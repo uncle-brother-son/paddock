@@ -1,5 +1,7 @@
 import type { ComponentPropsWithoutRef, ComponentPropsWithRef, MouseEvent } from 'react'
 
+import { SpinnerOver } from '@/components/ui/Spinner'
+
 // Figma "Button" (03 UI, 329:7955): 4px corners, its label in Label 12, 32px each side and 12px above and below.
 // Type=primary is Surface/Secondary with Text/Secondary, and Figma draws its hover the same as its rest.
 // Type=secondary is Surface/Card with Text/Primary, and Surface/Card Selected under a mouse. State=loading: the label
@@ -60,6 +62,13 @@ const WHILE_LOADING = {
   onClick: (event: MouseEvent<HTMLButtonElement>) => event.preventDefault(),
 } as const
 
+/**
+ * WQ109 (Wayne's choice A6, 28 Nov): loading with the ring in place of Figma's "Loading" words. The button keeps its
+ * fill and its words' colour, so the ring (in that colour) is seen; a mouse changes nothing; its label stays in place,
+ * unseen, so the button keeps its size and its name.
+ */
+const ringLook = (kind: ButtonType, big: boolean): string => `${big ? BIG : SMALL} relative cursor-default ${kind === 'primary' ? PRIMARY : SECONDARY}`
+
 /** The label sits in an element of its own: Label 12 is trimmed to its capitals, and the padding belongs to the button. */
 export function ButtonLabel({ children }: { children: React.ReactNode }) {
   return <span className="text-label-12 whitespace-nowrap">{children}</span>
@@ -68,9 +77,20 @@ export function ButtonLabel({ children }: { children: React.ReactNode }) {
 type ButtonProps = ComponentPropsWithRef<'button'> & {
   /** Figma's State=loading: the label reads "Loading", muted, and the button can't be pressed until it is done. */
   loading?: boolean
+  /** WQ109: while loading, the loading ring (components/ui/Spinner.tsx) in place of the label, rather than "Loading". */
+  ring?: boolean
 }
 
-function ButtonOf({ kind, big, loading = false, className, children, type = 'button', ...rest }: ButtonProps & { kind: ButtonType; big: boolean }) {
+function ButtonOf({ kind, big, loading = false, ring = false, className, children, type = 'button', ...rest }: ButtonProps & { kind: ButtonType; big: boolean }) {
+  if (loading && ring) {
+    return (
+      <button type={type} className={`${ringLook(kind, big)} ${className ?? ''}`} {...rest} {...WHILE_LOADING}>
+        <SpinnerOver>
+          <ButtonLabel>{children}</ButtonLabel>
+        </SpinnerOver>
+      </button>
+    )
+  }
   return (
     <button type={type} className={`${look(kind, big, loading)} ${className ?? ''}`} {...rest} {...(loading ? WHILE_LOADING : {})}>
       <ButtonLabel>{loading ? 'Loading' : children}</ButtonLabel>
@@ -80,6 +100,8 @@ function ButtonOf({ kind, big, loading = false, className, children, type = 'but
 
 type BigButtonProps = ComponentPropsWithoutRef<'button'> & {
   loading?: boolean
+  /** WQ109: while loading, the loading ring in place of the label, rather than "Loading". */
+  ring?: boolean
   /**
    * W74c (WQ51): a second label that takes the first one's place while a mouse is over the button (the `label-swap`
    * utility in app/globals.css). It is for the eye only: the button's name stays its own label, which is what a
@@ -89,7 +111,16 @@ type BigButtonProps = ComponentPropsWithoutRef<'button'> & {
 }
 
 /** Type=primary, Big=Yes (329:7958): "Add to bag". */
-export function BigButton({ className, children, hoverLabel, loading = false, type = 'button', ...rest }: BigButtonProps) {
+export function BigButton({ className, children, hoverLabel, loading = false, ring = false, type = 'button', ...rest }: BigButtonProps) {
+  if (loading && ring) {
+    return (
+      <button type={type} className={`${ringLook('primary', true)} ${className ?? ''}`} {...rest} {...WHILE_LOADING}>
+        <SpinnerOver>
+          <ButtonLabel>{children}</ButtonLabel>
+        </SpinnerOver>
+      </button>
+    )
+  }
   if (hoverLabel !== undefined && !loading) {
     // Each label fills the button, so each travels the button's whole height and is clipped at its edge.
     return (

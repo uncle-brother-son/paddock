@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { parseStylesheet, readGlobalsCss, ruleNamed } from '@/lib/design/read-stylesheet'
 import tokens from '@/lib/design/figma-tokens.json'
 
-import { DURATION_LONG, DURATION_SHORT, EASE_SMOOTH, EASE_SMOOTH_BEZIER, EASE_SMOOTH_CSS, INTRO_PAUSE } from './tokens'
+import { DURATION_LONG, DURATION_SHORT, DURATION_SPIN, DURATION_SPIN_REDUCED, EASE_SMOOTH, EASE_SMOOTH_BEZIER, EASE_SMOOTH_CSS, EASE_STEADY_CSS, INTRO_PAUSE } from './tokens'
 
 // Brief W71, item 5 (WQ20-WQ23), W74c (WQ53) and WQ88 (Wayne, 27 Nov): the curve, the two durations and the intro's
 // pause are written twice, as constants for Motion (tokens.ts, seconds) and as CSS variables (app/globals.css,
@@ -38,6 +38,16 @@ describe('motion tokens: Motion and the stylesheet hold the same curve and durat
   it('the stylesheet and tokens.ts agree', () => {
     expect(motionIn(theme)).toEqual(constants)
     expect(theme['--ease-smooth']).toBe(EASE_SMOOTH_CSS)
+  })
+
+  // WQ109 (Wayne, 28 Nov): the loading ring turns steadily, every 0.8 s, and every 2.4 s with reduced motion.
+  it("the loading ring's turn: the stylesheet and tokens.ts agree, and it is Wayne's steady 0.8 s (2.4 s with reduced motion)", () => {
+    expect([theme['--duration-spin'], theme['--duration-spin-reduced'], theme['--ease-steady']]).toEqual([`${DURATION_SPIN * 1000}ms`, `${DURATION_SPIN_REDUCED * 1000}ms`, EASE_STEADY_CSS])
+    expect([DURATION_SPIN, DURATION_SPIN_REDUCED, EASE_STEADY_CSS]).toEqual([0.8, 2.4, 'linear'])
+    // With reduced motion it turns slower, never stops: its own rule outranks the one that cuts every animation short.
+    const css = readFileSync(path.resolve(__dirname, '../../app/globals.css'), 'utf8')
+    expect(css).toMatch(/@utility spinner-turn \{\s*animation-name: spinner-turn;\s*animation-duration: var\(--duration-spin\);\s*animation-timing-function: var\(--ease-steady\);\s*animation-iteration-count: infinite;\s*\}/)
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.spinner-turn \{\s*animation-duration: var\(--duration-spin-reduced\) !important;\s*animation-iteration-count: infinite !important;\s*\}\s*\}/)
   })
 
   it("both are the values Wayne chose: the one bezier (WQ88), 320 ms and 640 ms, and the intro's 480 ms pause (WQ53)", () => {

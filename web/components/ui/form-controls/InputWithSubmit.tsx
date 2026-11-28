@@ -1,8 +1,9 @@
 'use client'
 
-import { useId, type ComponentPropsWithoutRef } from 'react'
+import { useId, type ComponentPropsWithoutRef, type MouseEvent } from 'react'
 
 import { Icon } from '@/components/brand/Icon'
+import { BusyNote, Spinner } from '@/components/ui/Spinner'
 
 type InputWithSubmitProps = Omit<ComponentPropsWithoutRef<'input'>, 'value' | 'onChange' | 'className' | 'placeholder' | 'id'> & {
   /** The prompt inside the field while it is empty, and its name for a screen reader. */
@@ -13,8 +14,13 @@ type InputWithSubmitProps = Omit<ComponentPropsWithoutRef<'input'>, 'value' | 'o
   submitLabel: string
   /** What is wrong, in words; null or left out when nothing is. */
   error?: string | null
-  /** While what was sent is on its way: the arrow says it can't be pressed again yet. */
+  /**
+   * While what was sent is on its way: the arrow can't be pressed again yet. WQ109: the loading ring takes the arrow's
+   * place (the button keeps its size), the button is `aria-busy`, and a screen reader hears `sendingWords`.
+   */
   sending?: boolean
+  /** What a screen reader hears while it is sending ("Sending your code"). */
+  sendingWords?: string
   className?: string
 }
 
@@ -29,7 +35,7 @@ type InputWithSubmitProps = Omit<ComponentPropsWithoutRef<'input'>, 'value' | 'o
  * (docs/build-standards.md, section 1: Forms) the prompt is also the field's hidden label, and the message is tied
  * to the field and read out at once.
  */
-export function InputWithSubmit({ label, value, onValue, submitLabel, error = null, sending = false, className, type = 'text', ...rest }: InputWithSubmitProps) {
+export function InputWithSubmit({ label, value, onValue, submitLabel, error = null, sending = false, sendingWords = 'Sending', className, type = 'text', ...rest }: InputWithSubmitProps) {
   const fieldId = useId()
   const messageId = useId()
   return (
@@ -55,11 +61,13 @@ export function InputWithSubmit({ label, value, onValue, submitLabel, error = nu
           type="submit"
           aria-label={submitLabel}
           aria-disabled={sending}
-          className={`flex size-32 shrink-0 items-center justify-center rounded-s text-text-primary transition-colors duration-short ease-smooth ${value !== '' ? 'bg-surface-card' : ''}`}
+          {...(sending ? { 'aria-busy': true, onClick: (event: MouseEvent<HTMLButtonElement>) => event.preventDefault() } : {})}
+          className={`flex size-32 shrink-0 items-center justify-center rounded-s text-text-primary transition-colors duration-short ease-smooth ${sending ? 'cursor-default' : ''} ${value !== '' ? 'bg-surface-card' : ''}`}
         >
-          <Icon name="arrow" />
+          {sending ? <Spinner /> : <Icon name="arrow" />}
         </button>
       </div>
+      <BusyNote busy={sending} words={sendingWords} />
       <div aria-live="assertive" className="empty:hidden">
         {error ? (
           <p id={messageId} className="text-copy-12 text-text-error">

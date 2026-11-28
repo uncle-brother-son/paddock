@@ -4,6 +4,7 @@ import { useId, type FormEvent, type ReactNode, type RefObject } from 'react'
 
 import { Icon } from '@/components/brand/Icon'
 import { FRAME_BUTTON, FrameButtonLabel } from '@/components/frame/FrameButton'
+import { BusyNote, SpinnerOver } from '@/components/ui/Spinner'
 import { TextLink } from '@/components/ui/TextLink'
 import { BigButton } from '@/components/ui/buttons/Button'
 import { Checkbox } from '@/components/ui/form-controls/Checkbox'
@@ -33,8 +34,12 @@ export type SignInModalProps = {
   privacyHref?: string | null
   onClose: () => void
   closeButton?: RefObject<HTMLButtonElement | null>
-  /** A press is on its way (sending the email, checking the code, creating the account). */
-  busy?: boolean
+  /**
+   * What is on its way, if anything (WQ109: its control shows the loading ring, can't be pressed again, is `aria-busy`,
+   * and a screen reader hears what it is): the email being sent (the arrow), the code being checked or a new one sent
+   * (Resend code's place: the code step's one action), the account being made (Create account).
+   */
+  busy?: SignInBusy | null
 
   email: string
   onEmail: (email: string) => void
@@ -63,10 +68,24 @@ export type SignInModalProps = {
   onCreate: () => void
 }
 
+/** What the popup has on its way (WQ109). */
+export type SignInBusy = 'email' | 'check' | 'resend' | 'create'
+
 const TITLES: Record<SignInStep, string> = { email: COPY.emailTitle, code: COPY.codeTitle, create: COPY.createTitle }
 
-/** Figma's text link in Copy 12: Link 12, muted, underlined (the "Change" and "Resend code" of the code step). */
-function LinkButton({ onClick, disabled = false, children }: { onClick: () => void; disabled?: boolean; children: ReactNode }) {
+/**
+ * Figma's text link in Copy 12: Link 12, muted, underlined (the "Change" and "Resend code" of the code step). WQ109:
+ * `ring`, the loading ring in Text/Primary over its words (which stay in place unseen, so nothing moves), and it can't
+ * be pressed.
+ */
+function LinkButton({ onClick, disabled = false, ring = false, children }: { onClick: () => void; disabled?: boolean; ring?: boolean; children: ReactNode }) {
+  if (ring) {
+    return (
+      <button type="button" aria-disabled="true" aria-busy="true" className="relative cursor-default text-link-12 text-text-primary">
+        <SpinnerOver inline>{children}</SpinnerOver>
+      </button>
+    )
+  }
   return (
     <button type="button" onClick={onClick} aria-disabled={disabled} className="text-link-12 text-text-muted-primary transition-colors duration-short ease-smooth hover:text-text-primary">
       {children}
@@ -132,7 +151,7 @@ function LegalLink({ href, children }: { href: string | null; children: string }
   )
 }
 
-function EmailStep({ email, onEmail, emailError = null, onSendCode, busy = false, termsHref = null, privacyHref = null }: SignInModalProps) {
+function EmailStep({ email, onEmail, emailError = null, onSendCode, busy = null, termsHref = null, privacyHref = null }: SignInModalProps) {
   const send = (event: FormEvent) => {
     event.preventDefault()
     if (!busy) onSendCode()
@@ -151,7 +170,8 @@ function EmailStep({ email, onEmail, emailError = null, onSendCode, busy = false
           value={email}
           onValue={onEmail}
           error={emailError}
-          sending={busy}
+          sending={busy === 'email'}
+          sendingWords={COPY.sendingCode}
         />
       </form>
       <p className="text-copy-12 text-text-muted-primary">
@@ -164,9 +184,12 @@ function EmailStep({ email, onEmail, emailError = null, onSendCode, busy = false
   )
 }
 
-function CodeStep({ email, code, onCode, wrong = false, resent = false, codeError = null, keepSignedIn, onKeepSignedIn, onChangeEmail, onResend, busy = false }: SignInModalProps) {
+function CodeStep({ email, code, onCode, wrong = false, resent = false, codeError = null, keepSignedIn, onKeepSignedIn, onChangeEmail, onResend, busy = null }: SignInModalProps) {
   const messageId = useId()
   const message = wrong ? COPY.wrongCode : codeError
+  // WQ109: the code step has no button of its own (the code is checked once six digits are in): while it is checked,
+  // or a new one is sent, the ring stands in Resend code's place, the step's one action, which can't be pressed then.
+  const waiting = busy === 'check' || busy === 'resend'
   return (
     <>
       <div className="flex flex-col gap-8">
@@ -185,14 +208,25 @@ function CodeStep({ email, code, onCode, wrong = false, resent = false, codeErro
             The live region is a flex box (Level 3, 28 Nov): as plain inline text it had a line of its own round what it
             holds, which sat Resend code lower than the other two; now it is trimmed to its capitals as they are. */}
         <span aria-live="polite" className="flex">
-          {resent ? <span className="text-link-12 text-text-muted-primary">{COPY.resent}</span> : <LinkButton onClick={onResend} disabled={busy}>{COPY.resend}</LinkButton>}
+          {waiting ? (
+            <LinkButton onClick={onResend} ring>
+              {COPY.resend}
+            </LinkButton>
+          ) : resent ? (
+            <span className="text-link-12 text-text-muted-primary">{COPY.resent}</span>
+          ) : (
+            <LinkButton onClick={onResend} disabled={busy !== null}>
+              {COPY.resend}
+            </LinkButton>
+          )}
         </span>
       </div>
+      <BusyNote busy={waiting} words={busy === 'check' ? COPY.checkingCode : COPY.sendingNewCode} />
     </>
   )
 }
 
-function CreateStep({ email, account, onAccount, createErrors = {}, createError = null, onCreate, busy = false }: SignInModalProps) {
+function CreateStep({ email, account, onAccount, createErrors = {}, createError = null, onCreate, busy = null }: SignInModalProps) {
   const set = (change: Partial<NewAccount>) => onAccount({ ...account, ...change })
   const create = (event: FormEvent) => {
     event.preventDefault()
@@ -233,9 +267,10 @@ function CreateStep({ email, account, onAccount, createErrors = {}, createError 
           {COPY.news}
         </Checkbox>
         <div className="flex flex-col gap-8">
-          <BigButton type="submit" loading={busy}>
+          <BigButton type="submit" loading={busy === 'create'} ring>
             {COPY.create}
           </BigButton>
+          <BusyNote busy={busy === 'create'} words={COPY.creatingAccount} />
           <div aria-live="assertive" className="empty:hidden">
             {createError ? <ErrorLine>{createError}</ErrorLine> : null}
           </div>

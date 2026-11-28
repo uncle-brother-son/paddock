@@ -144,6 +144,15 @@
   --duration-short: 320ms;
   --duration-long: 640ms;
   --intro-pause: 480ms;
+  /*
+   * The loading ring's turn (WQ109, Wayne, 28 Nov; not in Figma yet): the one motion that is not the smooth curve, as
+   * a turning ring has no start or end to settle into: a steady turn every 0.8 s, and every 2.4 s with reduced motion
+   * (slower, never stopped: it says something is on its way). components/ui/Spinner.tsx; lib/motion/tokens.ts holds
+   * the same.
+   */
+  --duration-spin: 800ms;
+  --duration-spin-reduced: 2400ms;
+  --ease-steady: linear;
   --default-transition-duration: var(--duration-short);
   --default-transition-timing-function: var(--ease-smooth);
 }
@@ -1139,5 +1148,29 @@ body {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/*
+ * The loading ring (WQ109; components/ui/Spinner.tsx): a steady turn, on and on while something is on its way. With
+ * reduced motion it turns slower rather than stopping (the rule above would stop it: this one, a class, outranks it).
+ */
+@keyframes spinner-turn {
+  to {
+    rotate: 360deg;
+  }
+}
+
+@utility spinner-turn {
+  animation-name: spinner-turn;
+  animation-duration: var(--duration-spin);
+  animation-timing-function: var(--ease-steady);
+  animation-iteration-count: infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner-turn {
+    animation-duration: var(--duration-spin-reduced) !important;
+    animation-iteration-count: infinite !important;
   }
 }

@@ -3,7 +3,7 @@
 import { usePathname, useRouter } from 'next/navigation'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 
-import { SignInModal, type CreateErrors, type NewAccount, type SignInStep } from '@/components/modules/sign-in/SignInModal'
+import { SignInModal, type CreateErrors, type NewAccount, type SignInBusy, type SignInStep } from '@/components/modules/sign-in/SignInModal'
 import { Overlay } from '@/components/ui/media/Overlay'
 import { usePopup } from '@/components/ui/usePopup'
 import type { FrameContent } from '@/lib/frame/content'
@@ -157,7 +157,20 @@ function SignInPopup({ opening, onDone, check, status, legalPages }: SignInPopup
   const [account, setAccount] = useState<NewAccount>(EMPTY_ACCOUNT)
   const [createErrors, setCreateErrors] = useState<CreateErrors>({})
   const [createError, setCreateError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  // WQ109: what is on its way; its control shows the loading ring. The ref is asked first, so two presses quicker than
+  // a redraw can't both go: only one thing is ever on its way.
+  const [busy, setBusyState] = useState<SignInBusy | null>(null)
+  const onItsWay = useRef<SignInBusy | null>(null)
+  const start = (what: SignInBusy): boolean => {
+    if (onItsWay.current !== null) return false
+    onItsWay.current = what
+    setBusyState(what)
+    return true
+  }
+  const finish = () => {
+    onItsWay.current = null
+    setBusyState(null)
+  }
 
   // Each opening starts afresh, where the opening says.
   const [shown, setShown] = useState<Opening | null>(null)
@@ -175,7 +188,8 @@ function SignInPopup({ opening, onDone, check, status, legalPages }: SignInPopup
       setAccount(EMPTY_ACCOUNT)
       setCreateErrors({})
       setCreateError(null)
-      setBusy(false)
+      // The ring goes; a request still on its way from before clears the ref itself when it ends.
+      setBusyState(null)
     }
   }
 
@@ -236,10 +250,10 @@ function SignInPopup({ opening, onDone, check, status, legalPages }: SignInPopup
 
   const onSendCode = async () => {
     if (!looksLikeEmail(email)) return setEmailError(COPY.invalidEmail)
-    setBusy(true)
+    if (!start('email')) return
     setEmailError(null)
     const result = await sendTo()
-    setBusy(false)
+    finish()
     if (result !== 'sent') return setEmailError(result)
     // A sign-in lasts until log out unless the box is unticked (Wayne, 30 Nov: ticked at first).
     setKeepSignedIn(true)
@@ -251,11 +265,10 @@ function SignInPopup({ opening, onDone, check, status, legalPages }: SignInPopup
   }
 
   const onResend = async () => {
-    if (busy || resent) return
-    setBusy(true)
+    if (resent || !start('resend')) return
     setCodeError(null)
     const result = await sendTo()
-    setBusy(false)
+    finish()
     if (result !== 'sent') return setCodeError(result)
     setCode('')
     setWrong(false)
@@ -266,14 +279,13 @@ function SignInPopup({ opening, onDone, check, status, legalPages }: SignInPopup
     setCode(typed)
     setWrong(false)
     setCodeError(null)
-    if (typed.length < 6 || busy) return
-    setBusy(true)
+    if (typed.length < 6 || !start('check')) return
     noteKeepSignedIn(keepSignedIn)
     const result = await verifyCode(email, typed)
     if (result === 'signed_in') await afterCode()
     else if (result === 'wrong') setWrong(true)
     else setCodeError(result === 'too_soon' ? COPY.tooSoon : COPY.fault)
-    setBusy(false)
+    finish()
   }
 
   const onKeepSignedIn = (keep: boolean) => {
@@ -289,7 +301,7 @@ function SignInPopup({ opening, onDone, check, status, legalPages }: SignInPopup
   }
 
   const onCreate = async () => {
-    setBusy(true)
+    if (!start('create')) return
     setCreateErrors({})
     setCreateError(null)
     const login = await signedInLogin()
@@ -299,10 +311,10 @@ function SignInPopup({ opening, onDone, check, status, legalPages }: SignInPopup
     if (made.kind === 'ok') {
       // Kept for the newsletter's own sign-up (Klaviyo, later): the tick itself is saved by the Worker.
       if (account.news && login) void subscribeToNewsletter(login.email)
-      setBusy(false)
+      finish()
       return signedIn()
     }
-    setBusy(false)
+    finish()
     if (made.kind === 'refused') {
       if (made.refusal.reason === 'email_linked_elsewhere') {
         await signOutHere()

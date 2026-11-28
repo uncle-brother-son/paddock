@@ -66,3 +66,14 @@ export const DURATION_LONG = 0.64
  * mask. Seconds. A wait between two animations, never an animation's own duration.
  */
 export const INTRO_PAUSE = 0.48
+
+/**
+ * The loading ring's steady turn (WQ109, Wayne, 28 Nov): once every 0.8 seconds, and every 2.4 with reduced motion
+ * (slower, never stopped). Seconds. In CSS `--duration-spin`, `--duration-spin-reduced` and `--ease-steady`, the
+ * `spinner-turn` utility (components/ui/Spinner.tsx); tokens.test.ts holds the two together.
+ */
+export const DURATION_SPIN = 0.8
+export const DURATION_SPIN_REDUCED = 2.4
+
+/** The ring's steady turn as CSS writes it: the value of `--ease-steady`, and what a browser reports for it. */
+export const EASE_STEADY_CSS = 'linear'

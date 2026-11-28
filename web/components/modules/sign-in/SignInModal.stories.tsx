@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, waitFor } from 'storybook/test'
 
+import { DURATION_SPIN, EASE_STEADY_CSS } from '@/lib/motion/tokens'
 import { SIGN_IN_COPY as COPY } from '@/lib/sign-in/words'
 
 import { SignInModal, type NewAccount, type SignInModalProps } from './SignInModal'
@@ -256,3 +257,93 @@ export const Fault: Story = {
     await expect(canvas.getByText(COPY.fault)).toBeVisible()
   },
 }
+
+// WQ109 (Wayne's choice A6, 28 Nov; not in Figma yet): Loading. While something is on its way its control shows the
+// loading ring in place of its arrow or label: 14px, a 1px line, in the control's words' colour, turning steadily every
+// 0.8 s. The control keeps its size, can't be pressed again, is aria-busy, and a screen reader hears what is on its way.
+
+/** The ring inside `control`: there, 14px, turning steadily every 0.8 s, on and on. */
+async function expectRing(control: HTMLElement) {
+  const ring = control.querySelector('[data-spinner]') as SVGElement
+  await expect(ring).not.toBeNull()
+  const style = getComputedStyle(ring)
+  await expect([Math.round(box(ring).width), Math.round(box(ring).height)]).toEqual([14, 14])
+  await expect([style.animationName, style.animationDuration, style.animationTimingFunction, style.animationIterationCount]).toEqual(['spinner-turn', `${DURATION_SPIN}s`, EASE_STEADY_CSS, 'infinite'])
+  // In the words' colour of where it sits (the track at about 20%, the quarter whole).
+  await expect(style.color).toBe(getComputedStyle(control).color)
+  await expect(control).toHaveAttribute('aria-busy', 'true')
+  await expect(control).toHaveAttribute('aria-disabled', 'true')
+}
+
+/** What a screen reader hears, in the popup's always-there note. */
+const noteSays = (canvasElement: HTMLElement, words: string) =>
+  expect([...canvasElement.querySelectorAll('[data-busy-note]')].map((note) => note.textContent)).toContain(words)
+
+/** Loading: the email being sent. The arrow's place, the same 32px square; a press sends nothing more. */
+export const EmailSending: Story = {
+  name: 'Step=email, Loading (sending)',
+  globals: DESKTOP,
+  args: { step: 'email', email: BOB, busy: 'email' },
+  play: async ({ canvas, canvasElement, args }) => {
+    const arrow = canvas.getByRole('button', { name: COPY.emailSubmit })
+    await expectRing(arrow)
+    await expect([Math.round(box(arrow).width), Math.round(box(arrow).height)]).toEqual([32, 32])
+    await noteSays(canvasElement, COPY.sendingCode)
+    await userEvent.click(arrow)
+    await userEvent.keyboard('{Enter}')
+    await expect(args.onSendCode).not.toHaveBeenCalled()
+  },
+}
+
+export const EmailSendingMobile: Story = { ...EmailSending, name: 'Step=email, Loading (sending), on a phone', globals: MOBILE, play: undefined }
+
+/** Loading: the code being checked. The ring in Resend code's place (the step's one action), which can't be pressed. */
+export const CodeChecking: Story = {
+  name: 'Step=code, Loading (checking the code)',
+  globals: DESKTOP,
+  args: { step: 'code', email: BOB, code: '482913', busy: 'check' },
+  play: async ({ canvas, canvasElement, args }) => {
+    const resend = canvas.getByRole('button', { name: COPY.resend })
+    await expectRing(resend)
+    await noteSays(canvasElement, COPY.checkingCode)
+    await userEvent.click(resend)
+    await expect(args.onResend).not.toHaveBeenCalled()
+    // Nothing moves: "Sent to", Change and the ring's place stay on one line.
+    await expectSentRowOnOneLine(canvasElement)
+  },
+}
+
+/** Loading: a new code being sent (Resend code pressed). */
+export const CodeResending: Story = {
+  name: 'Step=code, Loading (sending a new code)',
+  globals: DESKTOP,
+  args: { step: 'code', email: BOB, busy: 'resend' },
+  play: async ({ canvas, canvasElement, args }) => {
+    const resend = canvas.getByRole('button', { name: COPY.resend })
+    await expectRing(resend)
+    // The ring takes the words' place: the button is as wide as "Resend code" was.
+    await expect(Math.round(box(resend).width)).toBe(Math.round(box(resend.querySelector('.opacity-0') as HTMLElement).width))
+    await noteSays(canvasElement, COPY.sendingNewCode)
+    await userEvent.click(resend)
+    await expect(args.onResend).not.toHaveBeenCalled()
+  },
+}
+
+export const CodeResendingMobile: Story = { ...CodeResending, name: 'Step=code, Loading (sending a new code), on a phone', globals: MOBILE, play: undefined }
+
+/** Loading: the account being made. Create account keeps its size and its fill; its label gives way to the ring. */
+export const CreateCreating: Story = {
+  name: 'Step=create account, Loading (creating)',
+  globals: DESKTOP,
+  args: { step: 'create', email: BOB, account: { firstName: 'Bob', lastName: 'Test', mobile: '', news: false }, busy: 'create' },
+  play: async ({ canvas, canvasElement, args }) => {
+    const create = canvas.getByRole('button', { name: COPY.create })
+    await expectRing(create)
+    await expect([Math.round(box(create).width), Math.round(box(create).height)]).toEqual([Math.round(box(create.parentElement!).width), 40])
+    await noteSays(canvasElement, COPY.creatingAccount)
+    await userEvent.click(create)
+    await expect(args.onCreate).not.toHaveBeenCalled()
+  },
+}
+
+export const CreateCreatingMobile: Story = { ...CreateCreating, name: 'Step=create account, Loading (creating), on a phone', globals: MOBILE, play: undefined }

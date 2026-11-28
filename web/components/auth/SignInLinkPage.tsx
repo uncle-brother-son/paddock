@@ -1,11 +1,12 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { Fence } from '@/components/brand/Logo'
 import { useAccount } from '@/components/frame/useAccount'
 import { Grid } from '@/components/layout/Grid'
+import { BusyNote } from '@/components/ui/Spinner'
 import { SecondaryButton } from '@/components/ui/buttons/Button'
 import { signIn } from '@/lib/frame/sign-in'
 import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
@@ -24,6 +25,8 @@ type SignInLinkPageProps = {
   confirm: (tokenHash: string) => Promise<'signed_in' | 'expired' | 'fault'>
   /** For Storybook: where the page starts. */
   initialState?: SignInLinkState
+  /** For Storybook: Sign in already pressed, the link on its way (the loading ring). */
+  initialPressed?: boolean
 }
 
 /**
@@ -38,25 +41,31 @@ type SignInLinkPageProps = {
  * this site (else home). There the frame links the login to its customer (W85a), and a new email is shown Create your
  * account at once. "Send a new link" opens the sign-in popup, going back to the same page.
  */
-export function SignInLinkPage({ tokenHash, next, confirm, initialState }: SignInLinkPageProps) {
+export function SignInLinkPage({ tokenHash, next, confirm, initialState, initialPressed = false }: SignInLinkPageProps) {
   const router = useRouter()
   const { check } = useAccount()
   const [state, setState] = useState<SignInLinkState>(initialState ?? (tokenHash ? 'ready' : 'expired'))
   const [fault, setFault] = useState(false)
+  // WQ109: while the link is used up on the server, Sign in shows the loading ring and can't be pressed again (the
+  // ref is asked first, so two presses quicker than a redraw can't both go).
+  const [pressed, setPressed] = useState(initialPressed)
+  const onItsWay = useRef(false)
 
   const goBackTo = (): string => returnPath(next, window.location.origin)
 
   const press = async () => {
-    if (!tokenHash || state === 'signing_in') return
+    if (!tokenHash || onItsWay.current) return
+    onItsWay.current = true
     setFault(false)
-    setState('signing_in')
+    setPressed(true)
     const result = await confirm(tokenHash)
+    onItsWay.current = false
+    setPressed(false)
     if (result === 'expired') return setState('expired')
-    if (result === 'fault') {
-      setFault(true)
-      return setState('ready')
-    }
-    // Signed in: the page gone back to finishes it (a new email: Create your account, over that page).
+    if (result === 'fault') return setFault(true)
+    // Signed in: Figma's loading screen while the page gone back to comes, which finishes it (a new email: Create your
+    // account, over that page).
+    setState('signing_in')
     sessionStorage.setItem(FINISH_SIGN_IN, '1')
     router.replace(goBackTo(), { transitionTypes: PAGE_TRANSITION_TYPES })
     void check()
@@ -85,8 +94,11 @@ export function SignInLinkPage({ tokenHash, next, confirm, initialState }: SignI
           {expired ? (
             <SecondaryButton onClick={() => signIn({ next: goBackTo() })}>{COPY.sendNewLink}</SecondaryButton>
           ) : (
-            <SecondaryButton onClick={() => void press()}>{COPY.signIn}</SecondaryButton>
+            <SecondaryButton onClick={() => void press()} loading={pressed} ring>
+              {COPY.signIn}
+            </SecondaryButton>
           )}
+          <BusyNote busy={pressed} words={COPY.signingIn} />
           <div aria-live="assertive" className="empty:hidden">
             {fault ? <p className="text-copy-12 text-text-error">{SIGN_IN_COPY.fault}</p> : null}
           </div>

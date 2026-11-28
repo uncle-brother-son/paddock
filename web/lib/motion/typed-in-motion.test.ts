@@ -27,6 +27,9 @@ const TOKEN_LINES: Readonly<Record<string, readonly RegExp[]>> = {
     /^--ease-smooth: cubic-bezier\(0\.22, 1, 0\.36, 1\);$/,
     /^--duration-(short|long): \d+ms;$/,
     /^--intro-pause: \d+ms;$/,
+    // WQ109: the loading ring's steady turn (components/ui/Spinner.tsx).
+    /^--duration-spin(-reduced)?: \d+ms;$/,
+    /^--ease-steady: linear;$/,
     /^(animation|transition)-duration: 0\.01ms !important;$/,
   ],
 }
@@ -101,16 +104,22 @@ describe('no animation has a curve or a duration of its own (W71, WQ21 and WQ23)
 
   it('the stylesheet does hold the token lines, and they are the only lines let through', () => {
     const css = readFileSync(path.join(WEB, 'app/globals.css'), 'utf8')
-    // Read as any other file, the stylesheet's own token lines are findings: the four tokens, and the two
-    // reduced-motion lines.
+    // Read as any other file, the stylesheet's own token lines are findings: the four tokens, the loading ring's three
+    // (WQ109), and the two reduced-motion lines.
     expect([...new Set(typedInMotion('components/Somewhere.css', css).map((finding) => finding.text))]).toEqual([
       `--ease-smooth: ${EASE_SMOOTH_CSS};`,
       '--duration-short: 320ms;',
       '--duration-long: 640ms;',
       '--intro-pause: 480ms;',
+      '--duration-spin: 800ms;',
+      '--duration-spin-reduced: 2400ms;',
+      '--ease-steady: linear;',
       'animation-duration: 0.01ms !important;',
       'transition-duration: 0.01ms !important;',
     ])
+    // WQ109: the ring's turn is let through as its own tokens only, not as a steady curve or a duration elsewhere.
+    expect(found('app/globals.css', '  --ease-steadier: linear;')).toEqual(['an ease keyword'])
+    expect(found('app/globals.css', '  --duration-spinning: 900ms;')).toEqual(['a duration in milliseconds'])
     // A token line is let through only as written: a third duration, or a curve under another name, is not.
     expect(found('app/globals.css', '  --duration-medium: 480ms;')).toEqual(['a duration in milliseconds'])
     expect(found('app/globals.css', '  --ease-snappy: cubic-bezier(0.4, 0, 0.2, 1);')).toEqual(['a typed-in curve (cubic-bezier)'])

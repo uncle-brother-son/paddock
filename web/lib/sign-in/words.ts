@@ -34,6 +34,12 @@ export const SIGN_IN_COPY = {
 
   close: 'Close',
 
+  /** Not drawn (WQ109): what a screen reader hears while the loading ring turns. */
+  sendingCode: 'Sending your code',
+  checkingCode: 'Checking your code',
+  sendingNewCode: 'Sending a new code',
+  creatingAccount: 'Creating your account',
+
   /** Not drawn: something that isn't an email address (the newsletter's words). */
   invalidEmail: NEWSLETTER_INVALID_EMAIL,
   /** Not drawn: Supabase refused to send another code so soon. */

@@ -1,9 +1,13 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, fn, userEvent, waitFor } from 'storybook/test'
 
+import { DURATION_SPIN, EASE_STEADY_CSS } from '@/lib/motion/tokens'
 import { LINK_COPY as COPY } from '@/lib/sign-in/words'
 
 import { SignInLinkPage } from './SignInLinkPage'
+
+/** What the page uses the link up with (app/auth/confirm/actions.ts). */
+type Confirm = (tokenHash: string) => Promise<'signed_in' | 'expired' | 'fault'>
 
 // Brief W85: the email link page (/auth/confirm; backend log 27), its two drawn states and the one before the button is
 // pressed (the expired page's layout, Wayne 30 Nov). Nothing is used up until Sign in is pressed.
@@ -12,7 +16,7 @@ const meta = {
   title: 'Auth/Sign-in link page',
   component: SignInLinkPage,
   parameters: { layout: 'fullscreen', nextjs: { appDirectory: true } },
-  args: { tokenHash: 'a1b2c3d4e5f60718293a4b5c6d7e8f90', next: 'https://paddock.example/shop/hoodie', confirm: fn(async () => 'expired' as const) },
+  args: { tokenHash: 'a1b2c3d4e5f60718293a4b5c6d7e8f90', next: 'https://paddock.example/shop/hoodie', confirm: fn<Confirm>(async () => 'expired') },
 } satisfies Meta<typeof SignInLinkPage>
 
 export default meta
@@ -36,6 +40,41 @@ export const Ready: Story = {
 }
 
 export const ReadyMobile: Story = { ...Ready, name: 'Before Sign in is pressed, on a phone', globals: MOBILE, play: undefined }
+
+/**
+ * WQ109: Loading. Sign in pressed, the link on its way to the server: the loading ring in place of the label, the
+ * button keeping its size, aria-busy, and a second press sends nothing more. A screen reader hears "Signing in".
+ */
+export const SignInLoading: Story = {
+  name: 'Sign in pressed, Loading',
+  globals: DESKTOP,
+  // An answer that never comes, so the ring stays.
+  args: { confirm: fn<Confirm>(() => new Promise(() => {})) },
+  play: async ({ canvas, canvasElement, args }) => {
+    const button = canvas.getByRole('button', { name: COPY.signIn })
+    const before = button.getBoundingClientRect()
+    await userEvent.click(button)
+    await waitFor(() => expect(button).toHaveAttribute('aria-busy', 'true'))
+    const ring = button.querySelector('[data-spinner]') as SVGElement
+    const style = getComputedStyle(ring)
+    await expect([Math.round(ring.getBoundingClientRect().width), style.animationName, style.animationDuration, style.animationTimingFunction]).toEqual([14, 'spinner-turn', `${DURATION_SPIN}s`, EASE_STEADY_CSS])
+    await expect(style.color).toBe(getComputedStyle(button).color)
+    const after = button.getBoundingClientRect()
+    await expect([after.width, after.height]).toEqual([before.width, before.height])
+    await expect(canvasElement.querySelector('[data-busy-note]')?.textContent).toBe(COPY.signingIn)
+    await userEvent.click(button)
+    await expect(args.confirm).toHaveBeenCalledTimes(1)
+  },
+}
+
+export const SignInLoadingMobile: Story = {
+  name: 'Sign in pressed, Loading, on a phone',
+  globals: MOBILE,
+  args: { initialPressed: true },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole('button', { name: COPY.signIn })).toHaveAttribute('aria-busy', 'true')
+  },
+}
 
 /** Figma "Sign in link — Signing in" (1180:24731): the generic loading screen, the Fence in the middle. */
 export const SigningIn: Story = {
