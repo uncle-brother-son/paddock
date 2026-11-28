@@ -1078,6 +1078,48 @@ body {
   --color-selection-text: inherit;
 }
 
+/*
+ * A field the browser fills in (autofill, and its preview while a suggestion is pointed at) looks as it does typed
+ * into (Level 3, Wayne, 28 Nov): every input, select and textarea, here once. A browser paints its own background over
+ * a filled field (Chrome pale blue, Safari pale yellow, with !important) and its own text colour, which no rule of the
+ * site can take back; so the field's own fill is drawn over it as inset shadows, the words by -webkit-text-fill-color,
+ * and the caret and the font as the field's. The field colours are see-through (Surface/Card is 4% over the page), so
+ * the shadow is three layers, top first: the field's own fill by its state (`--autofill-fill`: Surface/Card, Selected
+ * while it has focus, Error when it is wrong, Disabled), what it sits on when that is not the page itself
+ * (`--field-tint`: the footer's newsletter panel sets Surface/Card), and the theme's Surface/Primary, solid, beneath.
+ * Every layer is a theme token, so it follows the theme the field is in (Light, Dark, Fjord, Mud). A field whose fill
+ * is drawn round it rather than on it (InputWithSubmit: the input is see-through inside its box) gets the same colour
+ * on its own box, so nothing shows at the join. `:is()` passes over a pseudo-class a browser does not know.
+ */
+:is(input, textarea, select):is(:autofill, :-webkit-autofill) {
+  --autofill-fill: var(--color-surface-card);
+  --autofill-text: var(--color-text-primary);
+  box-shadow:
+    inset 0 0 0 100vmax var(--autofill-fill),
+    inset 0 0 0 100vmax var(--field-tint, transparent),
+    inset 0 0 0 100vmax var(--color-surface-primary);
+  -webkit-text-fill-color: var(--autofill-text);
+  caret-color: var(--autofill-text);
+}
+/* Under a pointer the rule above stands (no field has a fill of its own for hover); with focus, Selected. */
+:is(input, textarea, select):is(:autofill, :-webkit-autofill):focus {
+  --autofill-fill: var(--color-surface-card-selected);
+}
+:is(input, textarea, select):is(:autofill, :-webkit-autofill)[aria-invalid='true'] {
+  --autofill-fill: var(--color-surface-card-error);
+}
+:is(input, textarea, select):is(:autofill, :-webkit-autofill):disabled {
+  --autofill-fill: var(--color-surface-card-disabled);
+  --autofill-text: var(--color-text-muted-primary);
+}
+/* Chrome draws a suggestion's preview in the system font: the field's own, as typed. */
+:is(input, textarea):is(:autofill, :-webkit-autofill)::first-line {
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  letter-spacing: inherit;
+}
+
 /* The two durations as utilities, for a CSS transition: `transition-opacity duration-short ease-smooth`. */
 @utility duration-short {
   --tw-duration: var(--duration-short);

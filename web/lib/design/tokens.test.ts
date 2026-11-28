@@ -111,8 +111,12 @@ describe('colours: the palette and the four theme modes are Figma\'s (W71, item 
     // After a pointer the same controls have no ring, the browser's own included.
     expect(ruleNamed(css, ':root[data-input="pointer"] :where(a, button, summary, [tabindex]:not([tabindex="-1"])):focus-visible').declarations).toEqual({ 'outline-style': 'none' })
     const stylesheet = readFileSync(path.join(WEB, 'app/globals.css'), 'utf8')
-    // No ring for a mouse or a finger: nothing styles plain `:focus`.
-    expect(stylesheet).not.toMatch(/:focus(?!-visible)/)
+    // No ring for a mouse or a finger: nothing styles plain `:focus`, but for the one rule that gives a field the browser
+    // filled in its designed focus fill (Level 3, 28 Nov: a field's own focus state, as Figma's Input; never a ring), and
+    // that rule sets nothing but the fill.
+    const autofillFocus = /:is\(input, textarea, select\):is\(:autofill, :-webkit-autofill\):focus \{\n {2}--autofill-fill: var\(--color-surface-card-selected\);\n\}\n/
+    expect(stylesheet).toMatch(autofillFocus)
+    expect(stylesheet.replace(autofillFocus, '')).not.toMatch(/:focus(?!-visible)/)
     // A ring drawn round a control that is not seen follows the same rule, through the one variant.
     expect(stylesheet).toContain('@custom-variant has-keyboard-focus (:root:not([data-input="pointer"]) &:has(:focus-visible));')
     const read = (file: string) => readFileSync(path.join(WEB, file), 'utf8')

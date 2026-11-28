@@ -64,7 +64,8 @@ export function Footer({ variant = 'global', content }: FooterProps) {
   return (
     <footer data-behind-popups="" className="bg-surface-primary pt-120 pb-16">
       <Grid className="gap-y-80">
-        <section aria-label="Newsletter" className="col-span-full flex flex-col gap-24 rounded-s bg-surface-card p-16 md:col-span-8 md:col-start-9">
+        {/* `--field-tint`: the panel the newsletter field sits on, for a field the browser fills in (app/globals.css). */}
+        <section aria-label="Newsletter" className="col-span-full flex flex-col gap-24 rounded-s bg-surface-card p-16 [--field-tint:var(--color-surface-card)] md:col-span-8 md:col-start-9">
           {heading ? <h2 className="text-h2">{heading}</h2> : null}
           {text ? <p className="text-copy-12">{text}</p> : null}
           <NewsletterForm />
