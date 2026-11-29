@@ -237,7 +237,12 @@ type FactsRow = Omit<BasketFacts, 'sessions' | 'events' | 'membership_credits' |
   redeemed_gift_cards: BasketRedeemedGiftCardFacts[] | null
 }
 
-const FACTS_SQL = `
+/**
+ * W86e: `extra` is more columns for the same one statement (the website's bag quote: each session's online state and
+ * start, each event's start), starting with a comma, which may use `bk`, `london` and the parameters. Empty: the
+ * statement as it always was.
+ */
+const factsSql = (extra: string): string => `
 WITH london AS (SELECT (now() AT TIME ZONE 'Europe/London')::date AS today),
 bk AS (SELECT * FROM jsonb_to_recordset($2::jsonb) AS b(position int, session_id uuid, party int))
 SELECT
@@ -428,7 +433,7 @@ SELECT
   (SELECT jsonb_build_object(
             'standard_price', ps.standard_price::text, 'express_price', ps.express_price::text,
             'free_shipping_threshold', ps.free_shipping_threshold::text)
-   FROM postage_settings ps LIMIT 1) AS postage
+   FROM postage_settings ps LIMIT 1) AS postage${extra}
 `
 
 function validFrequency(value: string | null | undefined): 'monthly' | 'yearly' | null {
@@ -437,8 +442,18 @@ function validFrequency(value: string | null | undefined): 'monthly' | 'yearly' 
 
 const unique = (values: Array<string | null | undefined>): string[] => [...new Set(values.filter((value): value is string => Boolean(value)))]
 
+const FACTS_SQL = factsSql('')
+
 /** One read for the whole basket, whatever is in it (W86b: however many bookings, events and gift cards). */
 export async function loadBasketFacts(q: Queryable, input: BasketQuoteInput): Promise<BasketFacts> {
+  return loadBasketFactsWith<object>(q, input, '')
+}
+
+/**
+ * W86e: the same one read with more columns (`extra`, as factsSql says), answered beside the facts under their own
+ * names. The website's bag quote uses it; nothing else does.
+ */
+export async function loadBasketFactsWith<E extends object>(q: Queryable, input: BasketQuoteInput, extra: string): Promise<BasketFacts & E> {
   const { bookings, events, giftCards, giftCardsUsed, replacesMembershipId } = basketLists(input)
   const attached = bookings.flatMap((booking) => booking.addons ?? [])
   const addonLines = [...attached, ...(input.standaloneAddons ?? [])]
@@ -473,7 +488,7 @@ export async function loadBasketFacts(q: Queryable, input: BasketQuoteInput): Pr
     unique(giftCardsUsed.map((card) => card.giftCardId)),
     input.promoCode?.trim() || null,
   ]
-  const row = (await q.query<FactsRow>(FACTS_SQL, params))[0] as FactsRow
+  const row = (await q.query<FactsRow & E>(extra ? factsSql(extra) : FACTS_SQL, params))[0] as FactsRow & E
   const sessions = row.sessions ?? []
   const eventFacts = row.events ?? []
   return {

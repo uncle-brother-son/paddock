@@ -22,8 +22,11 @@ export function inPlaceOrder(attendees: readonly BasketEventAttendee[]): BasketE
   return [...attendees.filter((a) => a.isAccountHolder === true), ...attendees.filter((a) => a.isAccountHolder !== true)]
 }
 
-/** The attendee list and the quote. Everything else is in `facts`. */
-export function checkEvent(event: BasketEvent, facts: BasketEventFacts | null): { line: PricedEvent | null; problem: BasketProblem | null } {
+/**
+ * The attendee list and the quote. Everything else is in `facts`. W86e: `checkDetails` false (the website's bag, which
+ * knows only how many places) skips the names, the account holder's date of birth and the 18+ tick.
+ */
+export function checkEvent(event: BasketEvent, facts: BasketEventFacts | null, checkDetails = true): { line: PricedEvent | null; problem: BasketProblem | null } {
   const stop = (reason: string, message: string) => ({ line: null, problem: refusal(reason, message) })
 
   if (!facts) return stop('event_not_found', EVENT_BLOCK_MESSAGES.event_not_found)
@@ -43,16 +46,16 @@ export function checkEvent(event: BasketEvent, facts: BasketEventFacts | null): 
     )
   }
 
-  if (attendees.some((a) => !(a.name ?? '').trim())) return stop('event_attendee_name_required', 'Every attendee needs a name.')
+  if (checkDetails && attendees.some((a) => !(a.name ?? '').trim())) return stop('event_attendee_name_required', 'Every attendee needs a name.')
 
   const holder = holders[0]
-  if (holder) {
+  if (checkDetails && holder) {
     const name = (holder.name ?? '').trim()
     if (!holder.dateOfBirth) return stop('event_attendee_dob_required', `${name} needs a date of birth.`)
     if (Number.isNaN(new Date(holder.dateOfBirth).getTime())) return stop('event_attendee_dob_invalid', `${name}'s date of birth is not a valid date.`)
     if (!isAtLeastMinimumAge(holder.dateOfBirth, facts.event_date ?? '')) return stop('event_attendee_under_18', `${name} must be 18 or over on the event date.`)
   }
-  if (attendees.length > holders.length && event.guestsOver18Confirmed !== true) {
+  if (checkDetails && attendees.length > holders.length && event.guestsOver18Confirmed !== true) {
     return stop('guests_over_18_not_confirmed', GUESTS_OVER_18_NOT_CONFIRMED_MESSAGE)
   }
 

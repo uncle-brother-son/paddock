@@ -96,6 +96,18 @@ export interface PriceBasketOptions {
    * the order passes it, since T1 reads the lists turned back into single fields.
    */
   listForm?: boolean
+  /**
+   * W86e (W86a plan 6): whether the guests' and attendees' details are checked (names, the account holder's date of
+   * birth, the 18+ tick). Off only for the website's bag, which has no details yet: their number is still checked.
+   * Missing: on, as the staff quote and every order.
+   */
+  checkGuestDetails?: boolean
+  /**
+   * W86e: problems the caller found on bookings and events by a rule of its own (the website's online booking rule,
+   * WQ66), each naming its line. Put first among the basket's problems, and with `leaveOutFlagged` their lines are left
+   * out like any other flagged line. No staff route sets it.
+   */
+  lineProblems?: readonly BasketProblem[]
 }
 
 const money = (value: string): number => Number.parseFloat(value)
@@ -299,7 +311,8 @@ function seatCovers(
   facts: BasketFacts,
   skip: ReadonlySet<number>,
   plan: BasketFacts['plan'],
-  passType: BasketFacts['pass_type']
+  passType: BasketFacts['pass_type'],
+  listForm: boolean
 ): Covers {
   const covers = bookings.map((): SeatOneCover => PAID)
   const membershipCredit = bookings.map((): BasketMembershipCreditFacts | null => null)
@@ -368,7 +381,12 @@ function seatCovers(
     if (passType && passType.covers_sessions.includes(session.id) && usedNewPass < newPassSessions) {
       usedNewPass += 1
       covers[i] = { payBy: 'session_pass_credit', creditFrom: { kind: 'session_pass', id: null }, newPlanTerms: false }
+      continue
     }
+    // W86e (WQ119): beside a membership bought here that can't cover this session (its sessions used up, or a Peak
+    // session on Core), seat 1 is paid as a member of that plan pays (plan_seat_terms), not the public price. For a
+    // basket sent in list form only, as WQ113 (WQ117).
+    if (plan && listForm && session.plan_seat) covers[i] = { payBy: 'paid', creditFrom: null, newPlanTerms: true }
   }
   return { covers, membershipCredit, passCredit, newCreditShort }
 }
@@ -499,7 +517,7 @@ function priceLists(input: BasketQuoteInput, lists: BasketLists, facts: BasketFa
       refuse('event', 'event_twice', EVENT_TWICE_MESSAGE, eventRef(j))
       return null
     }
-    const checked = checkEvent(event, facts.events[j] ?? null)
+    const checked = checkEvent(event, facts.events[j] ?? null, options.checkGuestDetails !== false)
     if (checked.problem) problems.push({ ...checked.problem, line: eventRef(j) })
     return checked.line
   })
@@ -650,7 +668,7 @@ function priceLists(input: BasketQuoteInput, lists: BasketLists, facts: BasketFa
   }
 
   // --- Bookings. createOrder only reaches createBooking once all of the above has passed.
-  const { covers, membershipCredit, passCredit, newCreditShort } = seatCovers(bookings, facts, sourceRemoved, plan, passType)
+  const { covers, membershipCredit, passCredit, newCreditShort } = seatCovers(bookings, facts, sourceRemoved, plan, passType, options.listForm === true)
   const pricedBookings: Array<PricedBooking | null> = bookings.map((booking, i) =>
     sourceRemoved.has(i) ? null : priceBooking(booking, facts.sessions[i] ?? null, covers[i] ?? PAID, i)
   )
@@ -668,6 +686,7 @@ function priceLists(input: BasketQuoteInput, lists: BasketLists, facts: BasketFa
       passCredit: passCredit[i] ?? null,
       sameDayInBasket,
       newCreditShort: newCreditShort[i] ?? null,
+      checkGuestDetails: options.checkGuestDetails !== false,
     })
     return refused ? { ...refused, line: bookingRef(i) } : null
   })
@@ -1001,7 +1020,10 @@ function remapLine(problem: BasketProblem, kept: { booking: number[]; event: num
 export function priceFromFacts(input: BasketQuoteInput, facts: BasketFacts, given: PriceBasketOptions = {}): BasketQuoteOutput {
   const options: PriceBasketOptions = { ...given, listForm: given.listForm ?? sentAsLists(input) }
   const lists = basketLists(input)
-  const full = priceLists(input, lists, facts, options)
+  const priced = priceLists(input, lists, facts, options)
+  // W86e: the caller's own problems on lines (the website's online booking rule) come first.
+  const extra = options.lineProblems ?? []
+  const full = extra.length === 0 ? priced : { ...priced, problems: [...extra, ...priced.problems] }
   if (options.leaveOutFlagged !== true) return full
 
   // W86b (W86a plan 3, lead call L6): the bookings and events with a problem are left out, and the rest priced alone.

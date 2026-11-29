@@ -3526,3 +3526,54 @@ as before, and no recording moved for money.
   cap), `orders/place-order-postgres.test.ts` "W86c2" (two events in opposite basket order, 50 races),
   `orders/admin.test.ts` (an order whose event booking owes is Needs action, its row the total),
   `testing/migration-038.test.ts`, `orders/money-owed.test.ts`.
+
+## The website's bag quote (W86e)
+
+Brief W86e (W86a plan 6; WQ110-WQ120). Two routes, one rule: `POST /api/v1/shop/bag-quote` (`auth: 'public'`, nobody
+signed in: public prices, no credits, a members-only event refused on its line) and `POST /api/v1/customer/bag-quote`
+(`auth: 'customer'`: the customer is the token's). Both are reads (no Idempotency-Key, no audit row), a POST because a
+bag is a body; the public one is in `server/api-allowlist.test.ts` as the one public POST, never idempotent.
+- **What the website sends** (`contracts/bag.ts`, `bagQuoteInputSchema`, every object strict so an unknown key such as
+  a `customerId` or a price is refused): what its bag holds (`lib/shop/bag.ts`), which is **Sanity ids** for a product
+  (with its size), an add-on, an event, a plan, a pass and the gift card type, and a session's own id (Wayne, 29 Nov:
+  the W86a plan said database ids, which the site never has). Bookings (`session`, `people`, `addOns`), events
+  (`event`, `places`, `accountHolderAttending`), products (`product`, `size`, `quantity`, `fulfillment`), gift cards
+  (`giftCard`, `format`, `amount` as text, `recipient`), `membership`, `sessionPass`, `promoCode`, `postageMethod` and
+  `mode: 'bag' | 'checkout'`; in checkout mode the guests and attendees (the account holder first, with a date of
+  birth) and the 18+ tick. Never a price, an override, a membership or pass id, a way to pay a session or a payment.
+  Caps as L1 (10 bookings, 10 events, 30 product lines, 10 gift cards), people 1-10, places 1-50.
+- **Two statements** (`orders/bag-quote.ts`): the ids read (`IDS_SQL`: the Sanity ids to the database's, and whether the
+  customer has an active membership), then the basket's one facts read with the bag's own columns
+  (`loadBasketFactsWith`, `BAG_EXTRA_SQL`: each session's online state, start and length, each event's start). The
+  staff statement is unchanged (`factsSql('')`). A Sanity id no row has becomes an id no row has, one per kind and place,
+  so the rule refuses that line with its own "not found". No gift card code is ever looked up (the checkout brief's).
+- **The one rule** (`priceFromFacts`) with `allowPriceOverrides: false`, `leaveOutFlagged: true`, list form, and two new
+  options no staff route sets: `checkGuestDetails` (false in bag mode: only how many people, `validateGuests`'
+  `checkDetails` and `checkEvent`'s) and `lineProblems` (the caller's own problems on lines, first, left out like any).
+  Every session is `auto` (WQ112, WQ116). **The online booking rule (WQ66) is asked again for every booking**
+  (`onlineBookingRefusal` on the read's state; `online_full`, `online_closed`, `online_unavailable`, `online_too_many`).
+- **Left out, the rest priced** (lead call L6): bookings and events by the rule; products with a problem by
+  bag-quote.ts, which then prices the rest again from the same facts (a gift card, membership or pass the rule refuses
+  is never priced by the rule itself, so it only needs its words). A
+  product short of stock is lowered to what is left (Figma 1175:16237: "Only 1 left. Quantity reduced to 1."), none
+  left is "Sold out." and left out.
+- **WQ119** (`price-basket.ts` `seatCovers`): an `auto` seat 1 beside a membership bought here that can't cover it (its
+  sessions used up, or Peak on Core) is paid at `plan_seat_terms`, for a list-form basket only (WQ117: the published
+  staff app's single fields keep the public price). Staff never send `auto`, so no staff recording moved.
+- **WQ120** (customer route only): a signed-in customer with an active membership can't buy another online: the
+  membership is left out before pricing, flagged "You already have a membership. To change it, contact us."
+- **The gift card's amount**: a preset of the type on sale when one has the amount (whatever Other allows), else an
+  Other amount by WQ63's rule (`checkOtherAmount`, its words); a type off sale is refused. Physical is `shipping`.
+- **Postage**: Standard unless Express is sent; `freeOver` is Postage settings' threshold (null at 0). No address is
+  sent, so the rule's "address required" is not shown (the checkout's).
+- **The answer** (`bagQuoteOutputSchema`, money as text): per booking its start (ISO with the UK offset), minutes,
+  type, band, seats (`you` / `guest`, `payBy`, price, `creditFrom` with `boughtHere`), add-ons, price, discount,
+  `leftOut`, `problem`; per event its start, places (with `publicPrice` for the struck-through figure), `placesLeft`;
+  per product its quantity as priced, `available`; per gift card its amount; the membership's `renewsOn` and
+  `creditsUsable`; the pass's sessions and `expiresOn` (both `addMonthsToIsoDate` on the database's London today, as the
+  order writes them); totals `creditsUsed.sessions`, `subtotal` (before promo and postage), `postage`, `promoDiscount`,
+  `total`; the bag's own problems (promo, empty bag only when nothing was sent, postage). Words: `orders/bag-words.ts`.
+- Rule tests: `orders/bag-quote.test.ts` (public vs signed in, the body's customer refused, WQ112, WQ113, WQ119 with
+  both its causes and its list-form gate, WQ120, a full session, not enough spaces, one booking a day, stock short and
+  sold out, a members-only event, unknown ids, the 30-minute cut-off at 31 and 30 minutes, the made-up-to date, bag and
+  checkout modes, gift card presets and Other, postage, promo, an empty bag, a pass, Figma's full bag).

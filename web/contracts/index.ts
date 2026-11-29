@@ -30,3 +30,5 @@ export * from './catalog-categories'
 export * from './shop'
 // W85a: the website's sign-in (link, create, who am I), last, for the same reason.
 export * from './sign-in'
+// W86e: the website's bag quote, last, for the same reason.
+export * from './bag'

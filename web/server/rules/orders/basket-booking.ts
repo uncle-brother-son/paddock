@@ -154,6 +154,8 @@ export interface BookingView {
   sameDayInBasket: boolean
   /** A membership or pass bought in this order has no session left for this booking. */
   newCreditShort: 'membership' | 'session_pass' | null
+  /** W86e: false for the website's bag, which has no guests' details yet: only their number is checked. Missing: checked. */
+  checkGuestDetails?: boolean
 }
 
 /** What createBooking would refuse with, in its order. Null when the booking can go ahead. */
@@ -165,7 +167,7 @@ export function bookingProblem(booking: BasketBooking, view: BookingView): Baske
 
   const isPublic = session.booking_type === 'public'
   const maxGuests = isPublic ? MAX_GUESTS_PER_PUBLIC_BOOKING : MAX_GUESTS_PER_PRIVATE_BOOKING
-  const guests = validateGuests(booking.guests, maxGuests, booking.guestsOver18Confirmed === true, view.today)
+  const guests = validateGuests(booking.guests, maxGuests, booking.guestsOver18Confirmed === true, view.today, view.checkGuestDetails !== false)
   if (guests) {
     return refusal(guests.reason, {
       ...(guests.reason === 'guests_over_18_not_confirmed' ? { message: GUESTS_OVER_18_NOT_CONFIRMED_MESSAGE } : {}),

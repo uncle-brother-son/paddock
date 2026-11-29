@@ -1,0 +1,556 @@
+// Brief W86e (W86a plan 6; WQ110-WQ120): the website's bag quote. The bag is priced by the one rule the order uses
+// (price-basket.ts), so the bag's figure and the money taken can't differ; this file only maps the website's bag onto
+// a basket and the rule's answer onto what the bag draws.
+import 'server-only'
+import type {
+  BagEventAnswer,
+  BagBookingAnswer,
+  BagGiftCardAnswer,
+  BagMembershipAnswer,
+  BagProblem,
+  BagProductAnswer,
+  BagQuoteInput,
+  BagQuoteOutput,
+  BagSessionPassAnswer,
+  BasketBooking,
+  BasketEvent,
+  BasketGiftCard,
+  BasketProblem,
+  BasketProductLine,
+  BasketQuoteInput,
+  BasketQuoteOutput,
+} from '@/contracts'
+import type { Queryable } from '@/server/db'
+import { GROUPS_SQL, SPOTS_LEFT_SQL } from '@/server/rules/shop/booking'
+import { londonIso } from '@/server/rules/shop/events'
+import { checkOtherAmount, otherAmountLimits } from '@/server/rules/shop/gift-card-amount'
+import { mostPeopleOnline, onlineBookingRefusal, onlineSessionStateSql, type GroupPrice, type OnlineSession, type OnlineSessionState } from '@/server/rules/shop/online-booking'
+import { addMonthsToIsoDate } from '@/server/rules/time/london-time'
+import { BAG_WORDS } from './bag-words'
+import { lineRef } from './basket-lists'
+import { loadBasketFactsWith, type BasketFacts } from './load-basket'
+import { priceFromFacts, type PriceBasketOptions } from './price-basket'
+
+/**
+ * Who is asking. Null: the public route (nobody signed in: public prices, no credits, a members-only event refused).
+ * Otherwise the customer the token names (never the body's: the input has no customer field).
+ */
+export type BagCustomer = string | null
+
+// --- The website's ids. Sanity's, but a session's (Wayne, 29 Nov): one read turns them into the database's.
+
+interface BagIds {
+  variants: Array<{ product: string; size: string | null; id: string }>
+  addons: Array<{ sanity: string; id: string }>
+  events: Array<{ sanity: string; id: string }>
+  plan_id: string | null
+  pass_type_id: string | null
+  gift_card_types: Array<{
+    sanity: string
+    id: string
+    active: boolean
+    custom_amount_enabled: boolean
+    custom_amount_min: string | null
+    custom_amount_max: string | null
+    presets: Array<{ id: string; amount: string }>
+  }>
+  /** WQ120: the signed-in customer has an active membership (as the basket's facts count one). */
+  has_active_membership: boolean
+}
+
+const IDS_SQL = `
+SELECT
+  (SELECT COALESCE(jsonb_agg(jsonb_build_object('product', p.sanity_product_id, 'size', pv.size, 'id', pv.id)), '[]'::jsonb)
+   FROM product_variants pv JOIN products p ON p.id = pv.product_id WHERE p.sanity_product_id = ANY($1::text[])) AS variants,
+  (SELECT COALESCE(jsonb_agg(jsonb_build_object('sanity', a.sanity_addon_id, 'id', a.id)), '[]'::jsonb)
+   FROM addons a WHERE a.sanity_addon_id = ANY($2::text[])) AS addons,
+  (SELECT COALESCE(jsonb_agg(jsonb_build_object('sanity', e.sanity_event_id, 'id', e.id)), '[]'::jsonb)
+   FROM events e WHERE e.sanity_event_id = ANY($3::text[])) AS events,
+  (SELECT mp.id FROM membership_plans mp WHERE mp.sanity_plan_id = $4::text) AS plan_id,
+  (SELECT spt.id FROM session_pass_types spt WHERE spt.sanity_pass_type_id = $5::text) AS pass_type_id,
+  (SELECT COALESCE(jsonb_agg(jsonb_build_object(
+            'sanity', gt.sanity_gift_card_type_id, 'id', gt.id, 'active', gt.active,
+            'custom_amount_enabled', gt.custom_amount_enabled,
+            'custom_amount_min', gt.custom_amount_min::text, 'custom_amount_max', gt.custom_amount_max::text,
+            'presets', (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', gp.id, 'amount', gp.amount::text) ORDER BY gp.amount), '[]'::jsonb)
+                        FROM gift_card_presets gp WHERE gp.gift_card_type_id = gt.id AND gp.active))), '[]'::jsonb)
+   FROM gift_card_types gt WHERE gt.sanity_gift_card_type_id = ANY($6::text[])) AS gift_card_types,
+  EXISTS (
+    SELECT 1 FROM customer_memberships cm
+    WHERE cm.customer_id = $7::uuid AND cm.subscription_status = 'active'
+      AND (cm.cancel_effective_date IS NULL OR cm.cancel_effective_date >= (now() AT TIME ZONE 'Europe/London')::date)) AS has_active_membership
+`
+
+/**
+ * An id no row has, for a Sanity id the database doesn't know: the rule then refuses the line with its own reason
+ * (not found), on the line it was sent on. One per kind and place, so two unknown events are never "the same event".
+ */
+const unknownId = (kind: number, index: number): string => `ffffffff-ffff-4fff-bfff-${String(kind).padStart(4, '0')}${String(index).padStart(8, '0')}`
+const UNKNOWN = { variant: 1, addon: 2, event: 3, plan: 4, pass: 5, giftCardType: 6 } as const
+
+// --- The same one facts read, with what only the bag needs (W86a plan 6: one statement for the prices).
+
+interface BagSessionExtra {
+  position: number
+  starts_at: string
+  minutes: number
+  booking_type: 'public' | 'private' | null
+  state: OnlineSessionState
+  spots_left: number
+  prices: GroupPrice[]
+}
+interface BagExtras {
+  bag_sessions: BagSessionExtra[] | null
+  bag_events: Array<{ position: number; starts_at: string }> | null
+}
+
+/** Each session's online state (WQ66, the one rule), its start and length; each event's start. */
+const BAG_EXTRA_SQL = `,
+  (SELECT jsonb_agg(jsonb_build_object(
+            'position', bk.position,
+            'starts_at', ${londonIso('s.start_time')},
+            'minutes', (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int,
+            'booking_type', st.booking_type,
+            'state', ${onlineSessionStateSql('s', 'st')},
+            'spots_left', ${SPOTS_LEFT_SQL},
+            'prices', ${GROUPS_SQL}))
+   FROM bk JOIN sessions s ON s.id = bk.session_id JOIN service_types st ON st.id = s.service_type_id) AS bag_sessions,
+  (SELECT jsonb_agg(jsonb_build_object('position', x.position, 'starts_at', ${londonIso('e.starts_at')}))
+   FROM jsonb_to_recordset($13::jsonb) AS x(position int, event_id uuid, places int, holder boolean)
+   JOIN events e ON e.id = x.event_id) AS bag_events`
+
+// --- Money
+
+const text = (amount: number): string => (Math.round(amount * 100) / 100).toFixed(2)
+const pence = (money: string): number => Math.round(Number(money) * 100)
+
+// --- The basket
+
+interface Mapped {
+  basket: BasketQuoteInput
+  /** A gift card refused before pricing (its amount, WQ63), by its place in the bag. */
+  giftCardProblems: Map<number, BagProblem>
+  /** Where each gift card sent sits in the basket (null: refused before pricing). */
+  giftCardAt: Array<number | null>
+  /** WQ120: the membership was left out because the customer already has one. */
+  alreadyAMember: boolean
+}
+
+const blankPeople = (n: number) => Array.from({ length: n }, () => ({ name: null, email: null, dateOfBirth: null }))
+
+function mapBag(input: BagQuoteInput, ids: BagIds, customer: BagCustomer): Mapped {
+  const checkout = input.mode === 'checkout'
+  const addonId = (sanity: string, i: number) => ids.addons.find((row) => row.sanity === sanity)?.id ?? unknownId(UNKNOWN.addon, i)
+
+  let addonCount = 0
+  const bookings: BasketBooking[] = (input.bookings ?? []).map((line) => ({
+    sessionId: line.session,
+    guests: checkout && line.guests ? line.guests.map((g) => ({ name: g.name, email: g.email ?? null, dateOfBirth: g.dateOfBirth ?? null })) : blankPeople(line.people),
+    // WQ112: the Worker chooses, always.
+    redemptionSource: 'auto',
+    addons: (line.addOns ?? []).map((addOn) => ({ addonId: addonId(addOn.addOn, addonCount++), quantity: addOn.quantity })),
+    ...(line.guestsOver18Confirmed !== undefined ? { guestsOver18Confirmed: line.guestsOver18Confirmed } : {}),
+    lineId: line.lineId,
+  }))
+
+  const events: BasketEvent[] = (input.events ?? []).map((line, j) => {
+    const holder = line.accountHolderAttending
+    const people = checkout && line.attendees ? line.attendees : blankPeople(line.places)
+    return {
+      eventId: ids.events.find((row) => row.sanity === line.event)?.id ?? unknownId(UNKNOWN.event, j),
+      attendees: people.map((person, i) => ({ name: person.name, email: person.email ?? null, dateOfBirth: person.dateOfBirth ?? null, isAccountHolder: holder && i === 0 })),
+      accountHolderAttending: holder,
+      ...(line.guestsOver18Confirmed !== undefined ? { guestsOver18Confirmed: line.guestsOver18Confirmed } : {}),
+      lineId: line.lineId,
+    }
+  })
+
+  const products: BasketProductLine[] = (input.products ?? []).map((line, i) => ({
+    productVariantId: ids.variants.find((row) => row.product === line.product && row.size === line.size)?.id ?? unknownId(UNKNOWN.variant, i),
+    quantity: line.quantity,
+    fulfillmentChoice: line.fulfillment ?? null,
+    lineId: line.lineId,
+  }))
+
+  // A gift card's amount: a preset's on sale, else an Other amount by WQ63's rule (whole pounds within the limits).
+  const giftCardProblems = new Map<number, BagProblem>()
+  const giftCards: BasketGiftCard[] = []
+  const giftCardAt: Array<number | null> = []
+  ;(input.giftCards ?? []).forEach((line, k) => {
+    const type = ids.gift_card_types.find((row) => row.sanity === line.giftCard)
+    const refuse = (problem: BagProblem) => {
+      giftCardProblems.set(k, problem)
+      giftCardAt.push(null)
+    }
+    if (type && !type.active) return refuse({ reason: 'not_on_sale', message: BAG_WORDS.not_on_sale.gift_card })
+    const common = {
+      fulfillmentMethod: line.format === 'physical' ? 'shipping' : 'digital',
+      recipientName: line.recipient?.name ?? null,
+      recipientEmail: line.recipient?.email ?? null,
+      giftMessage: line.recipient?.message ?? null,
+      lineId: line.lineId,
+    }
+    let card: BasketGiftCard
+    if (!type) card = { ...common, giftCardTypeId: unknownId(UNKNOWN.giftCardType, k), amount: 0 }
+    else {
+      const preset = Number.isFinite(Number(line.amount)) ? type.presets.find((row) => pence(row.amount) === pence(line.amount)) : undefined
+      if (preset) card = { ...common, giftCardPresetId: preset.id }
+      else {
+        const limits = otherAmountLimits(type.custom_amount_enabled, type.custom_amount_min, type.custom_amount_max)
+        if (!limits) return refuse({ reason: 'amount_not_allowed', message: BAG_WORDS.amount_not_allowed })
+        const other = checkOtherAmount(line.amount, limits)
+        if (!other.ok) return refuse({ reason: 'amount_not_allowed', message: other.message })
+        card = { ...common, giftCardTypeId: type.id, amount: Number(other.amount) }
+      }
+    }
+    giftCardAt.push(giftCards.length)
+    giftCards.push(card)
+  })
+
+  // WQ120: online, a signed-in customer with an active membership can't buy another (the customer route only).
+  const alreadyAMember = customer !== null && ids.has_active_membership && Boolean(input.membership)
+  const membership = alreadyAMember ? null : input.membership
+  const basket: BasketQuoteInput = {
+    ...(customer !== null ? { customerId: customer } : {}),
+    // Always the lists (sentAsLists): the website is a list-form basket (WQ113, WQ117, WQ119).
+    bookings,
+    events,
+    giftCards,
+    products,
+    ...(membership ? { membershipPlanId: ids.plan_id ?? unknownId(UNKNOWN.plan, 0), membershipBillingFrequency: membership.billing } : {}),
+    ...(input.sessionPass ? { sessionPassTypeId: ids.pass_type_id ?? unknownId(UNKNOWN.pass, 0) } : {}),
+    ...(input.promoCode ? { promoCode: input.promoCode } : {}),
+    // The bag's first choice is Standard; it only counts when something is posted.
+    postageMethod: input.postageMethod ?? 'standard',
+  }
+  return { basket, giftCardProblems, giftCardAt, alreadyAMember }
+}
+
+// --- The rule's reasons, in the customer's words
+
+const onLine = (problems: readonly BasketProblem[], kind: NonNullable<BasketProblem['line']>['kind'], index: number): BasketProblem | null =>
+  problems.find((problem) => problem.line?.kind === kind && problem.line.index === index) ?? null
+
+const DETAILS = new Set([
+  'no_guests',
+  'guest_name_required',
+  'guest_dob_required',
+  'guest_dob_invalid',
+  'guest_under_18',
+  'guests_over_18_not_confirmed',
+  'event_places_invalid',
+  'event_account_holder_invalid',
+  'event_attendee_name_required',
+  'event_attendee_dob_required',
+  'event_attendee_dob_invalid',
+  'event_attendee_under_18',
+])
+
+/** A booking's problem: the online rule's (first) or the order's own. */
+function bookingWords(problem: BasketProblem, session: BagSessionExtra | null, people: number): BagProblem {
+  const reason = problem.reason
+  const spaces = session?.spots_left ?? 0
+  const full = (): BagProblem => (spaces > 0 ? { reason: 'not_enough_spaces', message: BAG_WORDS.not_enough_spaces(spaces) } : { reason: 'session_full', message: BAG_WORDS.session_full })
+  if (reason === 'online_full' || reason === 'insufficient_capacity') return full()
+  if (reason === 'online_too_many' || reason === 'too_many_guests') {
+    const most = session ? mostPeopleOnline(onlineOf(session)) : 0
+    if (session?.booking_type === 'public' && spaces < people) return full()
+    return most > 0 ? { reason: 'too_many_people', message: BAG_WORDS.too_many_people(most) } : { reason: 'session_unavailable', message: BAG_WORDS.session_unavailable }
+  }
+  if (reason === 'online_closed' || reason === 'session_already_started') return { reason: 'booking_closed', message: BAG_WORDS.booking_closed }
+  if (reason === 'duplicate_day_booking') return { reason: 'already_booked_that_day', message: BAG_WORDS.already_booked_that_day }
+  if (DETAILS.has(reason)) return { reason: 'details_needed', message: problem.message ?? BAG_WORDS.details_needed }
+  if (reason.startsWith('addon_') || reason === 'invalid_addon_quantity') return { reason: 'addon_unavailable', message: BAG_WORDS.addon_unavailable }
+  return { reason: 'session_unavailable', message: BAG_WORDS.session_unavailable }
+}
+
+function eventWords(problem: BasketProblem, placesLeft: number | null): BagProblem {
+  switch (problem.reason) {
+    case 'event_full':
+      return (placesLeft ?? 0) > 0 ? { reason: 'not_enough_places', message: BAG_WORDS.not_enough_places(placesLeft ?? 0) } : { reason: 'event_full', message: BAG_WORDS.event_full }
+    case 'event_members_only':
+      return { reason: 'members_only', message: BAG_WORDS.members_only }
+    case 'event_not_released_yet':
+      return { reason: 'not_released_yet', message: BAG_WORDS.not_released_yet }
+    case 'event_started':
+      return { reason: 'event_started', message: BAG_WORDS.event_started }
+    case 'event_cancelled':
+      return { reason: 'event_cancelled', message: BAG_WORDS.event_cancelled }
+    case 'event_twice':
+      return { reason: 'event_twice', message: BAG_WORDS.event_twice }
+    default:
+      if (DETAILS.has(problem.reason)) return { reason: 'details_needed', message: problem.message ?? BAG_WORDS.details_needed }
+      return { reason: 'not_on_sale', message: BAG_WORDS.not_on_sale.event }
+  }
+}
+
+function productWords(problem: BasketProblem): BagProblem {
+  if (problem.reason === 'insufficient_stock') {
+    const left = problem.available ?? 0
+    return left > 0 ? { reason: 'quantity_reduced', message: BAG_WORDS.quantity_reduced(left) } : { reason: 'sold_out', message: BAG_WORDS.sold_out }
+  }
+  if (problem.reason === 'product_price_not_set' && problem.message?.includes('member')) {
+    return { reason: 'not_on_sale', message: BAG_WORDS.not_on_sale.members_only_product }
+  }
+  return { reason: 'not_on_sale', message: BAG_WORDS.not_on_sale.product }
+}
+
+const onlineOf = (session: BagSessionExtra): OnlineSession => ({
+  type: session.booking_type ?? 'public',
+  state: session.state,
+  spotsLeft: session.spots_left,
+  prices: session.prices,
+})
+
+const isMembershipProblem = (problem: BasketProblem) => !problem.line && problem.reason.startsWith('membership_plan')
+const isPassProblem = (problem: BasketProblem) => !problem.line && problem.reason.startsWith('session_pass_type')
+
+/** The bag's own problems: the promo, postage, an empty bag (only when nothing at all was sent). */
+function bagProblems(quote: BasketQuoteOutput, sentAnything: boolean): BagProblem[] {
+  return quote.problems.flatMap((problem): BagProblem[] => {
+    if (problem.line || isMembershipProblem(problem) || isPassProblem(problem)) return []
+    switch (problem.reason) {
+      case 'promo_code_invalid':
+        return [{ reason: 'promo_code', message: problem.message ?? BAG_WORDS.cannot_buy }]
+      case 'empty_order':
+        return sentAnything ? [] : [{ reason: 'empty_bag', message: BAG_WORDS.empty_bag }]
+      // The address is the checkout's (W86a plan 6: the bag sends none).
+      case 'shipping_address_required':
+        return []
+      case 'postage_settings_missing':
+      case 'postage_method_required':
+        return [{ reason: 'postage_unavailable', message: BAG_WORDS.postage_unavailable }]
+      default:
+        return [{ reason: 'cannot_buy', message: BAG_WORDS.cannot_buy }]
+    }
+  })
+}
+
+// --- The quote
+
+/**
+ * The bag priced, for `customer` (null: nobody signed in). Two reads: the website's ids, then the basket's one facts
+ * statement (with each session's online state). Everything after is priceFromFacts on those facts: a line with a
+ * problem is left out and the rest priced (lead call L6); a product short of stock is priced at what is left.
+ */
+export async function quoteBag(db: Queryable, input: BagQuoteInput, customer: BagCustomer): Promise<BagQuoteOutput> {
+  const sent = {
+    products: input.products ?? [],
+    giftCards: input.giftCards ?? [],
+    addOns: (input.bookings ?? []).flatMap((line) => line.addOns ?? []),
+  }
+  const [ids] = await db.query<BagIds>(IDS_SQL, [
+    [...new Set(sent.products.map((line) => line.product))],
+    [...new Set(sent.addOns.map((line) => line.addOn))],
+    [...new Set((input.events ?? []).map((line) => line.event))],
+    input.membership?.membershipPlan ?? null,
+    input.sessionPass?.sessionPass ?? null,
+    [...new Set(sent.giftCards.map((line) => line.giftCard))],
+    customer,
+  ])
+  const mapped = mapBag(input, ids as BagIds, customer)
+  const facts = await loadBasketFactsWith<BagExtras>(db, mapped.basket, BAG_EXTRA_SQL)
+
+  // WQ66: the online booking rule, asked again for every booking.
+  const sessionAt = (i: number): BagSessionExtra | null => facts.bag_sessions?.find((row) => row.position === i) ?? null
+  const online: BasketProblem[] = (input.bookings ?? []).flatMap((line, i) => {
+    const session = sessionAt(i)
+    const refused = session ? onlineBookingRefusal(onlineOf(session), line.people) : null
+    return refused ? [{ stage: 'booking' as const, reason: `online_${refused}`, line: lineRef('booking', i, line.lineId) }] : []
+  })
+  const options: PriceBasketOptions = {
+    allowPriceOverrides: false,
+    leaveOutFlagged: true,
+    listForm: true,
+    checkGuestDetails: input.mode === 'checkout',
+    lineProblems: online,
+  }
+  const first = priceFromFacts(mapped.basket, facts, options)
+
+  // Products with a problem are left out (or, short of stock, lowered to what is left), and the rest is priced again
+  // from the same facts.
+  let changed = false
+  const productAt: Array<number | null> = []
+  const products: BasketProductLine[] = []
+  ;(mapped.basket.products ?? []).forEach((line, i) => {
+    const problem = onLine(first.problems, 'product', i)
+    const quantity = !problem ? line.quantity : problem.reason === 'insufficient_stock' ? (problem.available ?? 0) : 0
+    if (quantity !== line.quantity) changed = true
+    productAt.push(quantity > 0 ? products.length : null)
+    if (quantity > 0) products.push({ ...line, quantity })
+  })
+  // A gift card, a membership or a pass the rule refuses is never in its lines or totals (priced at nothing): only its
+  // words are needed.
+  const membershipRefused = first.problems.find(isMembershipProblem) ?? null
+  const passRefused = first.problems.find(isPassProblem) ?? null
+  const quote = changed ? priceFromFacts({ ...mapped.basket, products }, facts, options) : first
+
+  return answer(input, { mapped, facts, first, quote, productAt, membershipRefused, passRefused, sessionAt })
+}
+
+interface Priced {
+  mapped: Mapped
+  facts: BasketFacts & BagExtras
+  first: BasketQuoteOutput
+  quote: BasketQuoteOutput
+  productAt: Array<number | null>
+  membershipRefused: BasketProblem | null
+  passRefused: BasketProblem | null
+  sessionAt: (i: number) => BagSessionExtra | null
+}
+
+function answer(input: BagQuoteInput, priced: Priced): BagQuoteOutput {
+  const { mapped, facts, first, quote, productAt, sessionAt } = priced
+  const lineOf = (key: string) => quote.lines.find((line) => line.key === key) ?? null
+
+  const bookings = (input.bookings ?? []).map((line, i): BagBookingAnswer => {
+    const priced = quote.bookings[i]
+    const session = sessionAt(i)
+    const problem = onLine(quote.problems, 'booking', i)
+    return {
+      lineId: line.lineId,
+      session: line.session,
+      startsAt: session?.starts_at ?? null,
+      minutes: session?.minutes ?? null,
+      bookingType: priced?.bookingType ?? null,
+      band: priced?.band?.name ?? null,
+      people: line.people,
+      seats:
+        priced?.bookingType === 'public'
+          ? priced.seats.map((seat) => ({
+              who: seat.kind === 'account_holder' ? ('you' as const) : ('guest' as const),
+              payBy: seat.payBy,
+              price: seat.payBy === 'paid' ? text(seat.unitPrice ?? 0) : '0.00',
+              creditFrom: seat.creditFrom ? { kind: seat.creditFrom.kind, boughtHere: seat.creditFrom.id === null } : null,
+            }))
+          : [],
+      addOns: (priced?.addons ?? []).map((addon, k) => ({
+        addOn: line.addOns?.[k]?.addOn ?? '',
+        name: addon.name,
+        quantity: addon.quantity,
+        charged: text(addon.charged),
+      })),
+      price: text(priced?.price ?? 0),
+      discount: text(priced?.discount ?? 0),
+      leftOut: priced?.leftOut ?? true,
+      problem: problem ? bookingWords(problem, session, line.people) : null,
+    }
+  })
+
+  const events = (input.events ?? []).map((line, j): BagEventAnswer => {
+    const priced = quote.events[j]
+    const eventFacts = facts.events[j] ?? null
+    const placesLeft = eventFacts?.places_left === null || eventFacts?.places_left === undefined ? null : Math.max(0, eventFacts.places_left)
+    const problem = onLine(quote.problems, 'event', j)
+    return {
+      lineId: line.lineId,
+      event: line.event,
+      startsAt: facts.bag_events?.find((row) => row.position === j)?.starts_at ?? null,
+      places: (priced?.places ?? []).map((place) => ({
+        who: place.attendeeType === 'account_holder' ? ('you' as const) : ('guest' as const),
+        priceLevel: place.priceLevel,
+        price: text(place.unitPrice),
+        publicPrice: eventFacts?.price_public ? text(Number(eventFacts.price_public)) : null,
+      })),
+      price: text(priced?.listTotal ?? 0),
+      discount: text(priced?.discount ?? 0),
+      placesLeft,
+      leftOut: priced?.leftOut ?? true,
+      problem: problem ? eventWords(problem, placesLeft) : null,
+    }
+  })
+
+  const products = (input.products ?? []).map((line, i): BagProductAnswer => {
+    const at = productAt[i] ?? null
+    const kept = at === null ? null : lineOf(`product:${at}`)
+    const before = onLine(first.problems, 'product', i)
+    const after = at === null ? null : onLine(quote.problems, 'product', at)
+    const problem = before ?? after
+    const shown = first.lines.find((row) => row.key === `product:${i}`)
+    return {
+      lineId: line.lineId,
+      product: line.product,
+      size: line.size,
+      quantity: kept?.quantity ?? 0,
+      unitPrice: text(kept?.unitPrice ?? shown?.unitPrice ?? 0),
+      lineTotal: text(kept?.lineTotal ?? 0),
+      discount: text(kept?.discount ?? 0),
+      available: kept !== null,
+      leftOut: kept === null,
+      problem: problem ? productWords(problem) : null,
+    }
+  })
+
+  const giftCards = (input.giftCards ?? []).map((line, k): BagGiftCardAnswer => {
+    // Its place in the basket (null: refused before pricing, by WQ63's rule or its type off sale).
+    const at = mapped.giftCardAt[k] ?? null
+    const refused = at === null ? null : onLine(quote.problems, 'gift_card', at)
+    const kept = at === null || refused ? null : (quote.giftCards[at] ?? null)
+    const early = mapped.giftCardProblems.get(k) ?? null
+    return {
+      lineId: line.lineId,
+      giftCard: line.giftCard,
+      format: line.format,
+      amount: text(kept?.amount ?? (Number.isFinite(Number(line.amount)) ? Number(line.amount) : 0)),
+      leftOut: kept === null,
+      problem: early ?? (refused ? { reason: 'not_on_sale', message: BAG_WORDS.not_on_sale.gift_card } : null),
+    }
+  })
+
+  let membership: BagMembershipAnswer | null = null
+  if (input.membership) {
+    const kept = lineOf('membership')
+    const problem: BagProblem | null = mapped.alreadyAMember
+      ? { reason: 'already_a_member', message: BAG_WORDS.already_a_member }
+      : priced.membershipRefused || !kept
+        ? { reason: 'not_on_sale', message: BAG_WORDS.not_on_sale.membership }
+        : null
+    const plan = facts.plan
+    membership = {
+      membershipPlan: input.membership.membershipPlan,
+      billing: input.membership.billing,
+      price: text(kept?.unitPrice ?? 0),
+      discount: text(kept?.discount ?? 0),
+      renewsOn: addMonthsToIsoDate(facts.today, input.membership.billing === 'yearly' ? 12 : 1),
+      creditsUsable: kept !== null && plan !== null && (plan.is_unlimited || (plan.sessions_included ?? 0) > 0),
+      leftOut: kept === null,
+      problem,
+    }
+  }
+
+  let sessionPass: BagSessionPassAnswer | null = null
+  if (input.sessionPass) {
+    const kept = lineOf('session_pass')
+    const passType = facts.pass_type
+    sessionPass = {
+      sessionPass: input.sessionPass.sessionPass,
+      price: text(kept?.unitPrice ?? 0),
+      discount: text(kept?.discount ?? 0),
+      sessions: passType?.sessions_included ?? 0,
+      expiresOn: addMonthsToIsoDate(facts.today, passType?.expiry_months ?? 12),
+      leftOut: kept === null,
+      problem: priced.passRefused || !kept ? { reason: 'not_on_sale', message: BAG_WORDS.not_on_sale.session_pass } : null,
+    }
+  }
+
+  const postage = quote.postage
+  const threshold = facts.postage ? Number(facts.postage.free_shipping_threshold) : 0
+  const sentAnything =
+    (input.bookings ?? []).length + (input.events ?? []).length + (input.products ?? []).length + (input.giftCards ?? []).length > 0 || Boolean(input.membership) || Boolean(input.sessionPass)
+  return {
+    bookings,
+    events,
+    products,
+    giftCards,
+    membership,
+    sessionPass,
+    totals: {
+      creditsUsed: { sessions: quote.totals.creditsUsed.sessions },
+      subtotal: text(quote.totals.orderTotal - (postage?.amount ?? 0)),
+      postage: postage?.method ? { method: postage.method, amount: text(postage.amount), freeOver: threshold > 0 ? text(threshold) : null } : null,
+      promoDiscount: text(quote.totals.promoDiscount),
+      total: text(quote.totals.amountDue),
+    },
+    problems: bagProblems(quote, sentAnything),
+  }
+}

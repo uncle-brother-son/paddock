@@ -27,13 +27,16 @@ const NO_ACCOUNT = '00000000-0000-0000-0000-000000000000'
 const dayText = (sql: string): string => `to_char(${sql}, 'YYYY-MM-DD')`
 const STATE = onlineSessionStateSql('s', 'st')
 
-/** A private session's size groups with a price, smallest first, none past the most people a booking may hold. */
-const GROUPS_SQL = `COALESCE((
+/**
+ * A private session's size groups with a price, smallest first, none past the most people a booking may hold. W86e:
+ * the bag quote (orders/bag-quote.ts) asks the online rule with it too; `s` and `st` are the session and its type.
+ */
+export const GROUPS_SQL = `COALESCE((
       SELECT jsonb_agg(jsonb_build_object('from', tier.min_people, 'to', LEAST(tier.max_people, ${MOST_PEOPLE.private}), 'price', tier.price::text) ORDER BY tier.min_people)
       FROM service_type_price_tiers tier
       WHERE st.booking_type = 'private' AND tier.service_type_id = s.service_type_id AND tier.band_id = s.band_id
         AND tier.price IS NOT NULL AND tier.min_people <= ${MOST_PEOPLE.private}), '[]'::jsonb)`
-const SPOTS_LEFT_SQL = 'GREATEST(s.capacity - s.total_booked, 0)'
+export const SPOTS_LEFT_SQL = 'GREATEST(s.capacity - s.total_booked, 0)'
 
 // --- Days
 

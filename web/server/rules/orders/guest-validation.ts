@@ -47,11 +47,13 @@ export function isAtLeastMinimumAge(dateOfBirth: string, asOfIsoDate: string): b
 /**
  * 1 to `maxGuests` guests, and every guest needs a name. Row 1 is the account holder, who also needs
  * a valid date of birth and must be 18 on `today`. Everyone else gives no date of birth: the booking
- * carries the "everyone else is 18 or over" tick instead. Null when the list is fine.
+ * carries the "everyone else is 18 or over" tick instead. Null when the list is fine. W86e: `checkDetails` false (the
+ * website's bag, which knows only how many) checks the number alone.
  */
-export function validateGuests(guests: readonly GuestDetails[], maxGuests: number, guestsOver18Confirmed: boolean, today: string): GuestProblem | null {
+export function validateGuests(guests: readonly GuestDetails[], maxGuests: number, guestsOver18Confirmed: boolean, today: string, checkDetails = true): GuestProblem | null {
   if (guests.length < MIN_GUESTS_PER_BOOKING) return { reason: 'no_guests' }
   if (guests.length > maxGuests) return { reason: 'too_many_guests' }
+  if (!checkDetails) return null
   const missingName = guests.findIndex((guest) => !(guest.name ?? '').trim())
   if (missingName >= 0) return { reason: 'guest_name_required', guestIndex: missingName }
   const dateOfBirth = guests[0]?.dateOfBirth
