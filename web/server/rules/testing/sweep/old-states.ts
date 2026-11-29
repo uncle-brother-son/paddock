@@ -74,3 +74,25 @@ export async function asTheOldCreateOrderRecordedIt(db: Db, orderId: string): Pr
 export async function asTheOldCodeStartedIt(db: Db, pendingId: string): Promise<void> {
   await db.query("UPDATE pending_reader_payments SET snapshot = snapshot - 'method' - 'request_id' - 'channel' - 'stripe_customer_id' - 'livemode' WHERE id = $1::uuid", [pendingId])
 }
+
+/**
+ * W86c1a (WQ118): a desk press on a booking of a held Worker order, as the desk could make it before WQ118. Until then a
+ * saved-card order held past 15 minutes stopped counting as being paid (bookings/load-booking.ts, ORDER_BEING_PAID_SQL),
+ * so its bookings could be cancelled, moved, added to or checked in; WQ118 refuses that however old the order is, but a
+ * booking changed before can still be there. The order's mark (its `method`) is taken off for the one press, so the
+ * guard reads the order as the 15-minute rule did, and put back straight after. A reader order's intent always held its
+ * bookings, so only a saved-card order past the window is accepted here.
+ */
+export async function asTheDeskCouldBeforeWQ118<T>(db: Db, orderId: string, press: () => Promise<T>): Promise<T> {
+  const [order] = await db.query<{ method: string | null; past: boolean }>(
+    "SELECT reader_payment->>'method' AS method, created_at <= now() - interval '15 minutes' AS past FROM orders WHERE id = $1::uuid AND payment_status = 'pending'",
+    [orderId]
+  )
+  if (order?.method !== 'card' || !order.past) throw new Error('Before WQ118 the desk could change only the bookings of a saved-card order held past 15 minutes.')
+  await db.query("UPDATE orders SET reader_payment = reader_payment - 'method' WHERE id = $1::uuid", [orderId])
+  try {
+    return await press()
+  } finally {
+    await db.query("UPDATE orders SET reader_payment = reader_payment || jsonb_build_object('method', 'card') WHERE id = $1::uuid", [orderId])
+  }
+}

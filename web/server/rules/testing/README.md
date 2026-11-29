@@ -109,6 +109,8 @@ recording. Since W65 this is the only replay.
   answers, Q4's confirmed figure, the same press sent twice under one key).
 - `sweep/old-states.ts`: SQL fixtures for states only code that is gone could make (an order or a flow with no mark of
   the Worker's, an old Add Guest's guest, an old membership order), for the rule tests that still meet them live.
+  W86c1a: `asTheDeskCouldBeforeWQ118`, a desk press on a booking of a held saved-card order as the desk could make it
+  before WQ118 (past 15 minutes), for the tests of what the undo and the manual close do with a booking changed since.
 - `sweep/coverage.test.ts`: every scenario is in exactly one sweep file or dropped, every recording is a swept
   scenario's, and every name the press forms and named breaches give is a scenario's.
 

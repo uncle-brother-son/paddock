@@ -75,7 +75,8 @@ export interface LoadedBooking {
   openFlows: OpenFlow[]
   /**
    * A pending order paying for this booking that still counts as open: one with a reader intent, or one under 15
-   * minutes old (the old NO_READER_PAYMENT_OPEN's second half).
+   * minutes old (the old NO_READER_PAYMENT_OPEN's second half), or (W86c1a, WQ118) a Worker card or reader order,
+   * however old.
    */
   orderBeingPaid: boolean
   figures: BookingMoneyLeft
@@ -88,13 +89,16 @@ const amount = (value: string | null): number => Number.parseFloat(value ?? '0')
 /**
  * For a booking aliased `b`: a pending order paying for it that still counts as open (one with a reader intent, or
  * one under 15 minutes old). W50: named, so the booking detail's read (admin.ts) asks the same question in the same
- * words; the statement below is the text it always was.
+ * words. W86c1a (WQ118, Wayne 29 Nov): also a Worker order on the saved card or the reader (its pending record names
+ * the method), however old, as Q10's guard counts it (load-basket.ts): its booking can't be changed at the desk until
+ * reconcile confirms or undoes the order, or staff close it from the stuck list.
  */
 export const ORDER_BEING_PAID_SQL = `EXISTS (
          SELECT 1 FROM orders paying
          JOIN order_line_items paying_line ON paying_line.order_id = paying.id
          WHERE paying_line.booking_id = b.id AND paying.payment_status = 'pending'
-           AND (paying.reader_payment->>'payment_intent_id' IS NOT NULL OR paying.created_at > now() - interval '15 minutes')
+           AND (paying.reader_payment->>'payment_intent_id' IS NOT NULL OR paying.created_at > now() - interval '15 minutes'
+                OR paying.reader_payment->>'method' IN ('card', 'reader'))
        )`
 
 /** The flows that hold a booking while a payment is taken on it (a pending pending_reader_payments row of one of them). */

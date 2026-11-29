@@ -14,6 +14,9 @@
 //   and add-ons, as it was never paid; an order of several bookings can have one changed (cancelled at the desk once
 //   its card payment was held past 15 minutes) and the others not. With nothing changed (a compensation finished by
 //   hand), it is the one undo, as the compensation would have ended. Q10 stops counting the order once it is gone.
+//   W86c1a (WQ118): the desk can no longer change a held Worker order's bookings at all (load-booking.ts,
+//   ORDER_BEING_PAID_SQL), and a booking something else now depends on (checked in, another order's add-on or line, a
+//   store credit row, a gift card payment) is never given back here: it is left as found, and says why.
 // - `changed_elsewhere`: a Worker order the old screens moved out of pending (W12a S1): recorded as sorted (an
 //   `order.close` row, which the stuck list and reconcile then leave out). Nothing moved.
 // - `subscription_left`: a subscription left live for an order (W13a to W13d), once a person has cancelled it and
@@ -82,6 +85,7 @@ import { compensationDefiniteSql, HELD_ORDER_CLOSE_REASONS, SUBSCRIPTIONS_LEFT_S
 import {
   bookingName,
   changedSince,
+  inUseWords,
   PARTS_SQL,
   partsForRecord,
   placesByEvent,
@@ -430,8 +434,10 @@ async function closeHeldOrder(db: Db, orderId: string, why: string, options: Clo
     // 4. Old code changed it: never a changed booking's places, pass session or add-ons; the rest as the undo gives it:
     //    W86c1, each booking nobody changed (an order of several bookings can have one changed and the others not, and
     //    those were never paid), every event booking still pending, every gift card used and every one bought.
+    //    W86c1a (WQ118): never a booking something else now depends on (checked in, another order's add-on or line, a
+    //    store credit row, a gift card payment): it is left as found, for a person.
     const { bookings, events } = parts
-    const back = unchangedBookings(snapshot, bookings)
+    const back = unchangedBookings(snapshot, parts)
     const backIds = back.map((booking) => booking.id)
     const left = bookings.filter((booking) => !backIds.includes(booking.id))
     const sessionsBack = placesBySession(back)
@@ -513,7 +519,12 @@ async function closeHeldOrder(db: Db, orderId: string, why: string, options: Clo
     }
     for (const booking of back) givenBack.push(`${nameOf(booking)}, which nobody had changed: its places, pass session and add-ons given back, and the booking removed`)
     const leftAsFound: string[] = []
-    for (const booking of left) leftAsFound.push(`${nameOf(booking)} (now ${booking.status}): its places, pass session and add-ons stay as they were left`)
+    // W86c1a (WQ118): a booking left because something now depends on it says what.
+    const usesOf = new Map(parts.bookings_in_use.map((use) => [use.id, use]))
+    for (const booking of left) {
+      const uses = inUseWords(usesOf.get(booking.id))
+      leftAsFound.push(`${nameOf(booking)} (now ${booking.status}): its places, pass session and add-ons stay as they were left${uses.length > 0 ? `, because it ${uses.join(' and ')}` : ''}`)
+    }
     heldBookings.forEach((entry, i) => {
       const there = entry.booking_id ? bookings.some((booking) => booking.id === entry.booking_id) : bookings.length > 0
       if (!there) leftAsFound.push(`${bookingName(i, total)}: it had already been removed`)

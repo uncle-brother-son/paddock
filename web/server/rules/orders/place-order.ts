@@ -268,7 +268,11 @@ function bookingsToWrite(
   return lists.bookings.map((booking, index) => {
     const quoted = quote.bookings[index]
     const session = facts.sessions[index] ?? null
-    if (!quoted || quoted.leftOut || !session?.booking_type) throw unpriced(`booking ${index + 1}`)
+    // W86c1a (W86c1 review S3): each by its place in the basket, so each must be this line's own session, as
+    // eventsToWrite checks each event (a quote or facts sorted another way would put one booking's prices on another).
+    if (!quoted || quoted.leftOut || !session?.booking_type || quoted.sessionId !== booking.sessionId || session.id !== booking.sessionId) {
+      throw unpriced(`booking ${index + 1}`)
+    }
     const line = listForm ? lineRef('booking', index, booking.lineId) : undefined
     const seat1: PayBy = quoted.seats[0]?.payBy ?? 'paid'
     const cover = quoted.seats[0]?.creditFrom
@@ -583,6 +587,9 @@ export const STORE_CREDIT_NOTE = 'Store credit redeemed at checkout.'
 /** As createOrder: five codes, then gift_card_code_exhausted. */
 export const GIFT_CARD_CODE_TRIES = 5
 
+/** W86c1a (M1): the cards an attempt whose code clashed wrote (`$1`: the ids its statement answered). */
+const REMOVE_ATTEMPT_CARDS_SQL = 'DELETE FROM gift_cards WHERE id = ANY($1::uuid[]) RETURNING id'
+
 /** The line kinds the order statement writes. A booking's line is the booking statement's. */
 const ORDER_LINE_KINDS = new Set(['event', 'addon', 'product', 'membership', 'session_pass', 'gift_card', 'postage'])
 
@@ -807,6 +814,14 @@ async function writeOrder(
     )[0] as OrderWritten
     if (!written.order_id) {
       if (cards.length === 0) throw new Error('The order was not written.')
+      // W86c1a (W86c1 review M1): ON CONFLICT skips only the card whose code was taken. The cards beside it in this
+      // attempt were written all the same (the card statement doesn't wait on `go`), and nothing else was. They are
+      // exactly the rows the statement answered, so only they go, before the next attempt writes its own.
+      const strays = written.gift_cards.map((card) => card.id)
+      if (strays.length > 0) {
+        const removed = await tx.query(REMOVE_ATTEMPT_CARDS_SQL, [strays])
+        if (removed.length !== strays.length) throw new Error(`The gift cards of a code that clashed were not removed: ${removed.length} of ${strays.length}.`)
+      }
       if (attempt < GIFT_CARD_CODE_TRIES) continue
       throw orderRefusal({ stage: 'gift_card', reason: 'gift_card_code_exhausted' })
     }

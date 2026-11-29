@@ -11,18 +11,21 @@ import { ID, mo, sam, seed } from '@/server/rules/testing/replay/scenarios'
 import { orderInput, postOrder, postReaderStep, withQuotedCardFigure, type OrderAnswer } from '@/server/rules/testing/sweep/order-presses'
 import { replay, REPLAY_USER, startReplay, type ReplayEnvironment } from '@/server/rules/testing/sweep/run'
 import { workerSide } from '@/server/rules/testing/sweep/worker'
+import { asTheDeskCouldBeforeWQ118 } from '@/server/rules/testing/sweep/old-states'
 import { POST as closeRoute } from '@/app/api/v1/staff/orders/stuck/close/route'
+import { READER_PAYMENT_OPEN_MESSAGE } from '@/server/rules/bookings/failure-messages'
 import { methodAtFinalise } from './finalise-order'
 import type { PendingSnapshot } from './pending-order'
 import { placeOrderPastNotBuiltForTests } from './place-order'
 import { reconcile, SCHEDULED_LIMITS } from './reconcile'
+import { stuckList } from './stuck-list'
 import { undoOrder } from './undo-order'
 
 // W86c1 (W86a plan 4 and 7.2): writing an order that holds several bookings and gift cards, and giving all of it back:
 // every booking, gift card bought and gift card used on its own rows, the credits and passes claimed once for the
 // order, the undo, the reader's cancel and the manual close over every part. On the replay seed (10 Nov 2026).
 
-const holder = vi.hoisted(() => ({ db: null as unknown }))
+const holder = vi.hoisted(() => ({ db: null as unknown, reordered: null as 'quote' | 'facts' | null }))
 vi.mock('@/server/db/connection', () => ({
   openRequestDb: () => holder.db as Db,
   closeRequestDb: () => {},
@@ -30,6 +33,28 @@ vi.mock('@/server/db/connection', () => ({
 vi.mock('@/server/stripe/client', async (importOriginal) => {
   const { stripeClientMock } = await import('@/server/rules/testing/replay/stripe-binding')
   return stripeClientMock(await importOriginal<typeof import('@/server/stripe/client')>())
+})
+// W86c1a (W86c1 review S3): the quote's bookings, or the facts' sessions, in another order than the basket's (as a later
+// change that sorted them by date would hand them to the write), only while a test asks for it.
+vi.mock('./price-basket', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./price-basket')>()
+  return {
+    ...real,
+    priceFromFacts: (...args: Parameters<typeof real.priceFromFacts>) => {
+      const quote = real.priceFromFacts(...args)
+      return holder.reordered === 'quote' ? { ...quote, bookings: [...quote.bookings].reverse() } : quote
+    },
+  }
+})
+vi.mock('./load-basket', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./load-basket')>()
+  return {
+    ...real,
+    loadBasketFacts: async (...args: Parameters<typeof real.loadBasketFacts>) => {
+      const facts = await real.loadBasketFacts(...args)
+      return holder.reordered === 'facts' ? { ...facts, sessions: [...facts.sessions].reverse() } : facts
+    },
+  }
 })
 
 let environment: ReplayEnvironment
@@ -249,6 +274,48 @@ describe('an order of several bookings and gift cards, written', () => {
       expect(await one('SELECT count(*)::int AS v FROM orders')).toBe(1)
       expect(await one("SELECT remaining_balance::text AS v FROM gift_cards WHERE code = 'SEEDCARD2'")).toBe('20.00')
       expect(await one("SELECT count(*)::int AS v FROM order_line_items WHERE item_type = 'gift_card' AND gift_card_id IS NOT NULL")).toBe(2)
+      // W86c1a (W86c1 review M1, R1): the first attempt's other card (W86C1-NEW-1, written beside the code that clashed)
+      // is gone: every card the customer bought is on a line of the order, so none is left unpaid with a balance.
+      const bought = await db.query<{ code: string; remaining_balance: string; on_a_line: boolean }>(
+        `SELECT g.code, g.remaining_balance::text AS remaining_balance, EXISTS (SELECT 1 FROM order_line_items l WHERE l.gift_card_id = g.id) AS on_a_line
+         FROM gift_cards g WHERE g.purchaser_id = $1 ORDER BY g.code`,
+        [ID.customer]
+      )
+      expect(bought).toEqual([
+        { code: 'W86C1-NEW-2', remaining_balance: '60.00', on_a_line: true },
+        { code: 'W86C1-NEW-3', remaining_balance: '60.00', on_a_line: true },
+      ])
+      expect(await one('SELECT count(*)::int AS v FROM gift_cards WHERE code = $1', ['W86C1-NEW-1'])).toBe(0)
+    })
+  })
+
+  // W86c1a (W86c1 review S3): each booking is written from its own quote and facts, by its place in the basket; a quote
+  // or facts that came back in another order would put one booking's prices and seats on another's session.
+  it.each(['quote', 'facts'] as const)("the %s's bookings in another order than the basket's: refused, and nothing is written", async (reordered) => {
+    await onASeed(async () => {
+      const input = await inCash({
+        customerId: ID.customer,
+        bookings: [
+          { sessionId: DAY15, guests: [sam], redemptionSource: 'paid', lineId: 'b-1' },
+          { sessionId: DAY16, guests: [sam], redemptionSource: 'paid', lineId: 'b-2' },
+        ],
+      })
+      const rows = async () => ({
+        bookings: await one<number>('SELECT count(*)::int AS v FROM bookings WHERE customer_id = $1', [ID.customer]),
+        orders: await one<number>('SELECT count(*)::int AS v FROM orders WHERE customer_id = $1', [ID.customer]),
+        places: await one<number[]>('SELECT array_agg(total_booked ORDER BY id) AS v FROM sessions WHERE id = ANY($1::uuid[])', [DAYS]),
+      })
+      const before = await rows()
+      expect(before.places).toEqual([0, 0, 0])
+      holder.reordered = reordered
+      try {
+        await expect(placeOrderPastNotBuiltForTests(db, input, { actor: { type: 'staff', id: ID.staff }, requestId: 'w86c1a-s3' })).rejects.toThrow('The order was priced without booking 1. Nothing was kept.')
+      } finally {
+        holder.reordered = null
+      }
+      expect(await rows()).toEqual(before)
+      // The control: the same basket, with the quote and the facts in the basket's order, is placed.
+      expect((await placeOrderPastNotBuiltForTests(db, input, { actor: { type: 'staff', id: ID.staff }, requestId: 'w86c1a-s3-control' })).bookingIds).toHaveLength(2)
     })
   })
 })
@@ -334,7 +401,7 @@ describe('the undo over every part (W86a plan risk 1)', () => {
     })
   })
 
-  it('held on the card, one booking cancelled at the desk past 15 minutes: reconcile leaves it; the manual close gives back the other two and everything else', async () => {
+  it('held on the card, one booking cancelled at the desk past 15 minutes (before WQ118): reconcile leaves it; the manual close gives back the other two and everything else', async () => {
     await onASeed(async (stripe) => {
       const before = await mosFigures()
       stripe.failNext('paymentIntents.create', { kind: 'unreachable' })
@@ -343,7 +410,10 @@ describe('the undo over every part (W86a plan risk 1)', () => {
       const orderId = await one<string>("SELECT id AS v FROM orders WHERE payment_status = 'pending'")
       const passBooking = await one<string>('SELECT id AS v FROM bookings WHERE session_id = $1 AND customer_id = $2', [DAY16, ID.member])
       vi.setSystemTime(Date.now() + 16 * 60_000)
-      expect(await workerSide()(db, stripe).call('cancelCreditBooking', { bookingId: passBooking })).toMatchObject({ cancelled: true })
+      // W86c1a (WQ118): the desk refuses the cancel now, however old the order; it is made as the desk could before.
+      const desk = workerSide()(db, stripe)
+      expect(await desk.call('cancelCreditBooking', { bookingId: passBooking })).toMatchObject({ cancelled: false, reason: 'reader_payment_open', message: READER_PAYMENT_OPEN_MESSAGE })
+      expect(await asTheDeskCouldBeforeWQ118(db, orderId, () => desk.call('cancelCreditBooking', { bookingId: passBooking }))).toMatchObject({ cancelled: true })
       replayStripe.current = stripe
       const asSystem = { actor: { type: 'system' as const, id: null }, requestId: 'w86c1-close', ...SCHEDULED_LIMITS }
       expect(await reconcile(db, stripe, asSystem)).toMatchObject({ items: [{ id: orderId, outcome: 'left', reason: 'changed_since', detail: 'booking 2 of 3 is cancelled' }] })
@@ -368,6 +438,72 @@ describe('the undo over every part (W86a plan risk 1)', () => {
       // Back as the seed had it: the cancelled booking's place and pass session came back with its own cancel.
       expect(await mosFigures()).toEqual({ ...before, bookings: 1 })
       expect(await one('SELECT status AS v FROM bookings WHERE id = $1', [passBooking])).toBe('cancelled')
+    })
+  })
+
+  it('R4a (W86c1a, WQ118): a towel paid in cash on booking 1 and booking 2 cancelled, before WQ118: the close leaves booking 1 and its towel for a person, and gives back booking 3', async () => {
+    await onASeed(async (stripe) => {
+      const before = await mosFigures()
+      stripe.failNext('paymentIntents.create', { kind: 'unreachable' })
+      stripe.failNext('paymentIntents.create', { kind: 'unreachable' })
+      expect((await postOrder(await withQuotedCardFigure(orderInput(mosThree('card'))))).body).toMatchObject({ ok: false, error: { code: 'PAYMENT_UNCONFIRMED' } })
+      const orderId = await one<string>("SELECT id AS v FROM orders WHERE payment_status = 'pending'")
+      const booking1 = await one<string>('SELECT id AS v FROM bookings WHERE session_id = $1 AND customer_id = $2', [DAY15, ID.member])
+      const booking2 = await one<string>('SELECT id AS v FROM bookings WHERE session_id = $1 AND customer_id = $2', [DAY16, ID.member])
+      vi.setSystemTime(Date.now() + 16 * 60_000)
+      const desk = workerSide()(db, stripe)
+      const towel = { bookingId: booking1, addons: [{ addonId: ID.addon, quantity: 1 }], payment: { method: 'cash' } }
+      // Refused at the desk now (WQ118), and nothing is written...
+      expect(await desk.call('addBookingGuest', towel)).toMatchObject({ added: false, reason: 'reader_payment_open', message: READER_PAYMENT_OPEN_MESSAGE })
+      expect(await one('SELECT count(*)::int AS v FROM addon_order_lines WHERE booking_id = $1 AND order_id IS DISTINCT FROM $2', [booking1, orderId])).toBe(0)
+      // ...so both are made as the desk could before WQ118: the towel on its own paid order, and booking 2 cancelled.
+      await asTheDeskCouldBeforeWQ118(db, orderId, async () => {
+        expect(await desk.call('addBookingGuest', towel)).toMatchObject({ added: true })
+        expect(await desk.call('cancelCreditBooking', { bookingId: booking2 })).toMatchObject({ cancelled: true })
+      })
+      const towelOrder = await one<string>('SELECT order_id AS v FROM addon_order_lines WHERE booking_id = $1 AND order_id IS DISTINCT FROM $2', [booking1, orderId])
+      expect(await one("SELECT payment_status || ' ' || order_total::text AS v FROM orders WHERE id = $1", [towelOrder])).toBe('paid 5.00')
+
+      replayStripe.current = stripe
+      const asSystem = { actor: { type: 'system' as const, id: null }, requestId: 'w86c1a-r4a', ...SCHEDULED_LIMITS }
+      expect(await reconcile(db, stripe, asSystem)).toMatchObject({
+        items: [{ id: orderId, outcome: 'left', reason: 'changed_since', detail: 'booking 1 of 3 has an add-on added since; booking 2 of 3 is cancelled' }],
+      })
+      // The stuck list can still close it (the desk can't change its bookings meanwhile).
+      expect((await stuckList(db)).checkout).toEqual([expect.objectContaining({ orderId, reason: 'changed_since', close: { kind: 'held_order', orderId } })])
+      const response = await closeRoute(
+        new Request('https://worker.test/api/v1/staff/orders/stuck/close', {
+          method: 'POST',
+          headers: { authorization: `Bearer ${process.env.STAFF_API_KEY}`, 'x-staff-email': REPLAY_USER.email, 'idempotency-key': crypto.randomUUID(), 'content-type': 'application/json' },
+          body: JSON.stringify({ kind: 'held_order', orderId, reason: 'The customer never paid; a towel paid at the desk.' }),
+        })
+      )
+      const closed = (await response.json()) as { ok: boolean; data: { givenBack: string[]; leftAsFound: string[] } }
+      expect(closed).toMatchObject({ ok: true })
+      expect(closed.data.leftAsFound).toEqual([
+        'booking 1 of 3 (now confirmed): its places, pass session and add-ons stay as they were left, because it has an add-on added since',
+        'booking 2 of 3 (now cancelled): its places, pass session and add-ons stay as they were left',
+      ])
+      expect(closed.data.givenBack).toEqual([
+        '2 items back in stock',
+        '£15.00 back on the gift cards it used',
+        '2 gift cards it was buying (never paid for) removed',
+        'booking 3 of 3, which nobody had changed: its places, pass session and add-ons given back, and the booking removed',
+      ])
+      // The towel the customer paid for is still on booking 1, on its own paid order; booking 1 is live, with its place,
+      // its credit and its robe's add-on credit as T1 took them (a person sorts it out); the held order is gone.
+      expect(await one('SELECT count(*)::int AS v FROM addon_order_lines WHERE order_id = $1 AND booking_id = $2', [towelOrder, booking1])).toBe(1)
+      expect(await one('SELECT payment_status AS v FROM orders WHERE id = $1', [towelOrder])).toBe('paid')
+      expect(await one('SELECT status AS v FROM bookings WHERE id = $1', [booking1])).toBe('confirmed')
+      expect(await one('SELECT count(*)::int AS v FROM orders WHERE id = $1', [orderId])).toBe(0)
+      expect(await mosFigures()).toEqual({
+        ...before,
+        places: [1, 0, 0],
+        creditsUsed: before.creditsUsed + 1,
+        addonCredits: before.addonCredits - 1,
+        bookings: before.bookings + 2,
+        orders: before.orders + 1,
+      })
     })
   })
 })

@@ -3,6 +3,7 @@
 // that leaves a pending order with nothing taken uses it. W13 adds the membership a buy-new booking
 // bought (its row and credit period go with the order), and the end of a compensation (membership.ts).
 // W86c1 (W86a plan 4.4, risk 1): every part of the order, however many of each: no part is read with LIMIT 1.
+// W86c1a (WQ118): a booking something else now depends on is never removed: the order is left for a person.
 import 'server-only'
 import { audit } from '@/server/audit'
 import { inOpenTransaction, isDeadlock, type Db, type Tx } from '@/server/db'
@@ -23,6 +24,8 @@ export type UndoOutcome =
    * wrote it (a booking cancelled, moved, or its party size changed; an event booking no longer
    * pending), so giving back the places and pass sessions T1 claimed could give them back twice: old
    * Cancel gives them back itself. Left pending for a person (the stuck list), as "amounts don't match".
+   * W86c1a (WQ118): also when something else now depends on a booking (checked in, another order's add-on or line,
+   * a store credit row, a gift card payment): removing it would take that with it, or fail on it.
    */
   | { undone: false; reason: 'changed_since'; changed: string[] }
   /**
@@ -63,6 +66,24 @@ export interface BookingPart {
   pass_to_give_back: string | null
 }
 
+/**
+ * W86c1a (WQ118; W86c1 review S1, S2): a booking of the order that something outside it now depends on, and what. The
+ * undo and the manual close never remove such a booking (left for a person): its DELETE would cascade another order's
+ * add-on line away, or fail on a store credit row, another order's line or a gift card payment, or remove a visit.
+ */
+export interface BookingInUse {
+  id: string
+  checked_in: boolean
+  /** An add-on line that isn't this order's (another order's, or one with no order: an add-on credit added since). */
+  other_addons: boolean
+  /** Another order's line names it (Add Guest's: a guest added since, paid on that order). */
+  other_lines: boolean
+  /** A store credit row names it (a refund to store credit, or store credit paid with since). */
+  store_credit: boolean
+  /** A gift card payment that isn't this order's names it (Add Guest's, Settle's, Move's). */
+  gift_card_uses: boolean
+}
+
 /** An event booking the order wrote. */
 export interface EventPart {
   booking_id: string
@@ -86,6 +107,8 @@ export interface OrderParts {
   passes_bought: string[]
   /** W13: the membership a buy-new booking bought (T1 wrote it so the booking could draw its credit). */
   memberships_bought: string[]
+  /** W86c1a (WQ118): the order's bookings something else now depends on, in id order. For the checks only, never recorded. */
+  bookings_in_use: BookingInUse[]
 }
 
 export const PARTS_SQL = `
@@ -116,7 +139,16 @@ SELECT
   (SELECT COALESCE(-sum(amount), 0)::text FROM store_credit_transactions WHERE order_id = $1::uuid AND reason = 'redemption') AS store_credit,
   (SELECT COALESCE(array_agg(gift_card_id ORDER BY created_at, id), '{}') FROM l WHERE item_type = 'gift_card' AND gift_card_id IS NOT NULL) AS gift_cards_bought,
   (SELECT COALESCE(array_agg(id), '{}') FROM bought_passes) AS passes_bought,
-  (SELECT COALESCE(array_agg(id), '{}') FROM bought_memberships) AS memberships_bought`
+  (SELECT COALESCE(array_agg(id), '{}') FROM bought_memberships) AS memberships_bought,
+  (SELECT COALESCE(json_agg(json_build_object('id', u.id, 'checked_in', u.checked_in, 'other_addons', u.other_addons,
+            'other_lines', u.other_lines, 'store_credit', u.store_credit, 'gift_card_uses', u.gift_card_uses) ORDER BY u.id), '[]'::json)
+   FROM (SELECT b.id, b.checked_in_at IS NOT NULL AS checked_in,
+                EXISTS (SELECT 1 FROM addon_order_lines a WHERE a.booking_id = b.id AND a.order_id IS DISTINCT FROM $1::uuid) AS other_addons,
+                EXISTS (SELECT 1 FROM order_line_items ol WHERE ol.booking_id = b.id AND ol.order_id IS DISTINCT FROM $1::uuid) AS other_lines,
+                EXISTS (SELECT 1 FROM store_credit_transactions t WHERE t.booking_id = b.id) AS store_credit,
+                EXISTS (SELECT 1 FROM gift_card_redemptions r WHERE r.booking_id = b.id AND r.order_id IS DISTINCT FROM $1::uuid) AS gift_card_uses
+         FROM bookings b WHERE b.id IN (SELECT booking_id FROM l WHERE booking_id IS NOT NULL)) u
+   WHERE u.checked_in OR u.other_addons OR u.other_lines OR u.store_credit OR u.gift_card_uses) AS bookings_in_use`
 
 /**
  * W86c1 (W86a lead call L7): the parts as the audit row records them. An order of one of each is recorded exactly as
@@ -125,8 +157,11 @@ SELECT
  */
 export function partsForRecord(parts: OrderParts): Record<string, unknown> {
   const { bookings, events, gift_cards_used: used, gift_cards_bought: bought, ...rest } = parts
+  // W86c1a (WQ118): what the bookings are in use for is the checks', never recorded (L7: single orders' rows don't move).
+  const recorded: Partial<OrderParts> = { ...rest }
+  delete recorded.bookings_in_use
   return {
-    ...rest,
+    ...recorded,
     booking: bookings[0] ?? null,
     event: events[0] ?? null,
     gift_card_used: used[0] ?? null,
@@ -285,17 +320,36 @@ export const bookingName = (index: number, total: number): string => (total > 1 
 const eventName = (index: number, total: number): string => (total > 1 ? `event booking ${index + 1} of ${total}` : 'the event booking')
 
 /**
+ * W86c1a (WQ118): what now depends on a booking of the order, each as the end of a sentence about it ("booking 2 of 3
+ * is checked in"). Empty when nothing does.
+ */
+export function inUseWords(use: BookingInUse | undefined): string[] {
+  if (!use) return []
+  return [
+    ...(use.checked_in ? ['is checked in'] : []),
+    ...(use.other_addons ? ['has an add-on added since'] : []),
+    ...(use.other_lines ? ['has a guest added since, on another order'] : []),
+    ...(use.store_credit ? ['has store credit recorded against it'] : []),
+    ...(use.gift_card_uses ? ['has a gift card payment recorded against it'] : []),
+  ]
+}
+
+/**
  * What old code has changed since T1 wrote the order (W10 review L1), read after the order's lock: each
  * booking must still be `confirmed`, on T1's session, with T1's party size (from the pending record's
  * `held_booking`, or W86c1's `held_bookings`, matched by the id T1 gave each booking), and each event booking still
- * `pending`. A record written before W12 holds no booking, so only the bookings' status is checked for it. Empty when
- * nothing has changed. An order of one booking and one event is worded exactly as before W86c1.
+ * `pending`. A record written before W12 holds no booking, so only the bookings' status is checked for it. W86c1a
+ * (WQ118): and nothing else may depend on a booking (`bookings_in_use`: checked in, another order's add-on or line, a
+ * store credit row, a gift card payment), whatever the record holds. Empty when nothing has changed. An order of one
+ * booking and one event is worded exactly as before W86c1.
  */
-export function changedSince(snapshot: PendingSnapshot | null, parts: Pick<OrderParts, 'bookings' | 'events'>): string[] {
+export function changedSince(snapshot: PendingSnapshot | null, parts: Pick<OrderParts, 'bookings' | 'events' | 'bookings_in_use'>): string[] {
   const changed: string[] = []
   const held = heldBookingsOf(snapshot)
   const bookings = parts.bookings
   const total = Math.max(held.length, bookings.length)
+  const inUse = new Map(parts.bookings_in_use.map((use) => [use.id, use]))
+  const dependsOn = (name: string, id: string): string[] => inUseWords(inUse.get(id)).map((words) => `${name} ${words}`)
   // Each held booking with the booking it is now: by id (W86c1's record), else (one booking) the order's one.
   const pairs = held.map((entry, i) => ({ entry, i, booking: entry.booking_id ? bookings.find((one) => one.id === entry.booking_id) : bookings[i] }))
   for (const { entry, i, booking } of pairs) {
@@ -307,11 +361,14 @@ export function changedSince(snapshot: PendingSnapshot | null, parts: Pick<Order
     if (booking.status !== 'confirmed') changed.push(`${name} is ${booking.status}`)
     if (booking.session_id !== entry.session_id) changed.push(`${name} was moved to another session`)
     if (booking.party_size !== entry.party_size) changed.push(`${total > 1 ? `${name}: ` : ''}the party size is ${booking.party_size}, not ${entry.party_size}`)
+    changed.push(...dependsOn(name, booking.id))
   }
-  // Any booking no held entry names (a record written before W12): its status only.
+  // Any booking no held entry names (a record written before W12): its status, and (W86c1a) what depends on it.
   const named = new Set(pairs.flatMap(({ booking }) => (booking ? [booking.id] : [])))
   bookings.forEach((booking, i) => {
-    if (!named.has(booking.id) && booking.status !== 'confirmed') changed.push(`${bookingName(i, total)} is ${booking.status}`)
+    if (named.has(booking.id)) return
+    if (booking.status !== 'confirmed') changed.push(`${bookingName(i, total)} is ${booking.status}`)
+    changed.push(...dependsOn(bookingName(i, total), booking.id))
   })
   parts.events.forEach((event, j) => {
     if (event.status !== 'pending') changed.push(`${eventName(j, parts.events.length)} is ${event.status}`)
@@ -323,13 +380,22 @@ export function changedSince(snapshot: PendingSnapshot | null, parts: Pick<Order
  * W86c1: the bookings of the order that nobody has changed since T1 wrote them: still `confirmed`, on T1's session,
  * with T1's party size, by the pending record (matched by id, or the one booking of an order the record names as
  * `held_booking`). A record that holds no booking (written before W12) can't say, so none counts as unchanged.
+ * W86c1a (WQ118): nor does one something else now depends on (`bookings_in_use`): it is left as found, for a person.
  */
-export function unchangedBookings(snapshot: PendingSnapshot | null, bookings: readonly BookingPart[]): BookingPart[] {
+export function unchangedBookings(snapshot: PendingSnapshot | null, parts: Pick<OrderParts, 'bookings' | 'bookings_in_use'>): BookingPart[] {
   const held = heldBookingsOf(snapshot)
+  const { bookings } = parts
+  const inUse = new Set(parts.bookings_in_use.map((use) => use.id))
   return bookings.filter((booking) => {
     const [only] = held
     const entry = held.find((one) => one.booking_id === booking.id) ?? (held.length === 1 && bookings.length === 1 && only && !only.booking_id ? only : undefined)
-    return entry !== undefined && booking.status === 'confirmed' && booking.session_id === entry.session_id && booking.party_size === entry.party_size
+    return (
+      entry !== undefined &&
+      !inUse.has(booking.id) &&
+      booking.status === 'confirmed' &&
+      booking.session_id === entry.session_id &&
+      booking.party_size === entry.party_size
+    )
   })
 }
 

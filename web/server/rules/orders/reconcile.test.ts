@@ -5,7 +5,7 @@ import { POST as reconcileRoute } from '@/app/api/v1/staff/orders/reconcile/rout
 import type { Db } from '@/server/db'
 import { fakeStripeErrors, type FakeStripe } from '@/server/stripe/fake'
 import { postFlowStep } from '@/server/rules/testing/sweep/flow-presses'
-import { asTheOldCheckoutStartedIt, asTheOldCodeStartedIt, theOldScreensCancelledItToStoreCredit } from '@/server/rules/testing/sweep/old-states'
+import { asTheDeskCouldBeforeWQ118, asTheOldCheckoutStartedIt, asTheOldCodeStartedIt, theOldScreensCancelledItToStoreCredit } from '@/server/rules/testing/sweep/old-states'
 import { replay, REPLAY_USER, startReplay, type ReplayEnvironment } from '@/server/rules/testing/sweep/run'
 import { workerSide } from '@/server/rules/testing/sweep/worker'
 import { orderInput, postOrder, postReaderStep, withCardMoves, withQuotedCardFigure, type OrderAnswer } from '@/server/rules/testing/sweep/order-presses'
@@ -253,7 +253,8 @@ describe('a Worker card order held pending (W10)', () => {
       const orderId = await pendingOrder()
       later(16)
       const bookingId = (await db.query<{ id: string }>('SELECT id FROM bookings WHERE customer_id = $1', [ID.customer]))[0]?.id
-      await workerSide()(db, stripe).call('cancelCreditBooking', { bookingId })
+      // W86c1a (WQ118): the desk refuses this now; made as the desk could before WQ118 (old-states.ts).
+      await asTheDeskCouldBeforeWQ118(db, orderId, () => workerSide()(db, stripe).call('cancelCreditBooking', { bookingId }))
       expect(await run(stripe)).toMatchObject({ undone: 0, left: 1 })
       expect(await reconcileRows(orderId)).toEqual([{ actor: 'system', outcome: 'left', reason: 'changed_since', detail: 'the booking is cancelled' }])
       expect((await stuckList(db)).checkout[0]).toMatchObject({ reason: 'changed_since' })

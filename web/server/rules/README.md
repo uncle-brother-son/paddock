@@ -3386,7 +3386,8 @@ answered exactly as before: no recording moved.
   `quote.events[j]`, the gift card line `gift_card` / `gift_card:<k>`), never by kind.
 - **ORDER_SQL.** N gift cards bought, each with its own new code; each gift card line finds its card by code, each event
   line its event booking by event, and each attendee its event booking by event (never a single `(SELECT id FROM card)`).
-  A code clash makes the whole statement run again with N new codes. The refusals name the line for a list-form basket:
+  A code clash makes the whole statement run again with N new codes (W86c1a: once the cards that attempt wrote beside
+  the clash are removed). The refusals name the line for a list-form basket:
   the event that found no room, the product line short of stock, the gift card used whose claim failed.
 - **BOOKINGS_SQL (`orders/write-booking.ts`): every booking in one statement.** One guarded claim per session, one per
   pass (as many sessions as the order's bookings on it, every one of their sessions covered), and one check per credit
@@ -3407,9 +3408,10 @@ answered exactly as before: no recording moved.
   row keeps the old `parts` (the first of each) and adds the lists only when there are several (L7).
 - **The manual close (`orders/close-stuck.ts`)** gives back what nobody changed, now per booking: an order of several
   bookings can have one cancelled at the desk (a saved-card payment held more than 15 minutes no longer counts as being
-  paid on the booking screens) and the others not, and those were never paid. A booking still as T1 wrote it goes back
-  as the undo gives it (places, pass session, add-on credits, the booking and its seats); a changed one is left as found.
-  Every event booking still pending, every gift card used and every one bought come back.
+  paid on the booking screens; W86c1a, WQ118: it does now, however old) and the others not, and those were never paid.
+  A booking still as T1 wrote it goes back as the undo gives it (places, pass session, add-on credits, the booking and
+  its seats); a changed one is left as found. Every event booking still pending, every gift card used and every one
+  bought come back.
 - **After a rollback**, the one-booking-a-day trigger's words carry the day, and a list-form order's refusal names its
   booking on that day. The overlap constraint names no row (time_conflict on the order; the facts' check names the line
   in every case but a race, and T1's one retry after a deadlock is unchanged).
@@ -3418,3 +3420,40 @@ answered exactly as before: no recording moved.
   `placeOrderPastNotBuiltForTests`, which only tests may call), `orders/place-order-postgres.test.ts` "W86c1" (the races,
   and the bookings statement writing nothing when one claim is short), `orders/lock-statements.test.ts` (every set
   sorted), `orders/undo-order.test.ts` (`changedSince` over several bookings).
+
+## A held order's bookings, and the W86c1 review's fixes (W86c1a)
+
+The W86c1 review's M1 and S1 to S4, with Wayne's WQ118 (29 Nov). No recording moved; nothing changed for a single-item
+order but what WQ118 decides.
+
+- **WQ118: a held Worker order holds its bookings at the desk, however old** (`bookings/load-booking.ts`,
+  `ORDER_BEING_PAID_SQL`). A pending order paying for a booking counts as being paid when it has a reader intent, is under
+  15 minutes old, or (new) is a Worker card or reader order (its pending record's `method`), as Q10's guard counts it. So
+  no desk action changes a held order's bookings (Add Guest and add-ons, Check In, Cancel & Refund, Cancel & return
+  credit and the club's cancels, Move, Part refund, Refund the rest, Remove Guest, Remove add-on, Take Payment, the
+  status) until reconcile confirms or undoes the order, or staff close it from the stuck list. Each refuses with its
+  existing words, and the booking window greys its buttons with them. A pending order without the Worker's mark keeps the
+  15-minute rule. Only `changed_since` and a compensation Stripe refused for good can be closed by hand, so an order
+  reconcile leaves for another reason (unclear, other mode, several payments) holds its bookings until reconcile settles
+  it.
+- **A booking something else depends on is never removed** (`orders/undo-order.ts`, PARTS_SQL's `bookings_in_use`):
+  checked in, or named by an add-on line that isn't the order's (another order's, or one with no order), another order's
+  line, a store credit row, or a gift card payment that isn't the order's (Settle's and Move's have no order).
+  `changedSince` names each ("the booking is checked in", "booking 1 of 3 has an add-on added since"), so the undo
+  answers `changed_since` (left for a person), and the manual close leaves such a booking as found and says why ("...,
+  because it is checked in"). Removing it would have cascaded another order's add-on line away, with the record of what
+  was paid for, or failed on the other keys. The list is the checks' only: it is never recorded (`partsForRecord`, L7).
+- **M1** (`orders/place-order.ts`, `writeOrder`): a code clash on one of several gift cards bought first removes the
+  cards that attempt wrote beside it (exactly the ids the statement answered), then runs again. T1 is still 7
+  statements; a clash adds one only when the attempt wrote another card.
+- **S3** (`bookingsToWrite`): each booking's quote and facts must be its basket line's own session (`unpriced`
+  otherwise), as `eventsToWrite` checks each event.
+- **S4**: a single booking's manual close on the changed path is pinned with its whole audit row
+  (`orders/close-stuck.test.ts`): `parts` as before W86c1, `removed` with W86c1's five booking counters (0 there; the
+  lead accepted them).
+- Rule tests: `bookings/held-order.test.ts` (WQ118: every desk action refused in its words at 16 minutes and three days
+  on, the window's words, the desk free once reconcile confirms the payment; a reader order held with no intent),
+  `orders/undo-order.test.ts` (the review's R4b, a check-in made before WQ118, PARTS_SQL kind by kind, the words),
+  `orders/several-of-each-order.test.ts` (R1's checks on the code clash, R4a, S3's quote and facts out of order). A test
+  that needs a held order's booking changed makes the change as the desk could before WQ118
+  (`testing/sweep/old-states.ts`, `asTheDeskCouldBeforeWQ118`).

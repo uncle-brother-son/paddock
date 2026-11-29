@@ -28,7 +28,7 @@ import {
 } from './stuck-list'
 import { changedElsewhereWords } from './changed-elsewhere'
 import { asWorkerFlow, postFlowStep } from '@/server/rules/testing/sweep/flow-presses'
-import { asTheOldCheckoutStartedIt, theOldScreensCancelledItToStoreCredit } from '@/server/rules/testing/sweep/old-states'
+import { asTheDeskCouldBeforeWQ118, asTheOldCheckoutStartedIt, theOldScreensCancelledItToStoreCredit } from '@/server/rules/testing/sweep/old-states'
 import { lapsedSeat } from '@/server/rules/testing/replay/scenarios'
 
 // Brief W14b item 4: the manual close, per item type, through the real route (Issue refunds, a reason), on PGlite
@@ -142,11 +142,14 @@ async function heldEverything(stripe: FakeStripe): Promise<string> {
   return pendingOrder()
 }
 
-/** 16 minutes on, old Cancel (the credit booking's) gives the place and the pass session back; reconcile leaves it changed_since. */
+/**
+ * 16 minutes on, old Cancel (the credit booking's) gives the place and the pass session back; reconcile leaves it
+ * changed_since. W86c1a (WQ118): the desk refuses that now, so it is made as the desk could before WQ118.
+ */
 async function changedSince(stripe: FakeStripe, orderId: string): Promise<void> {
   later(16)
   const booking = await bookingOf()
-  await workerSide()(db, stripe).call('cancelCreditBooking', { bookingId: booking?.id })
+  await asTheDeskCouldBeforeWQ118(db, orderId, () => workerSide()(db, stripe).call('cancelCreditBooking', { bookingId: booking?.id }))
   replayStripe.current = stripe
   expect(await run(stripe)).toMatchObject({ left: 1, items: [{ id: orderId, outcome: 'left', reason: 'changed_since' }] })
 }
@@ -164,6 +167,10 @@ describe('held_order: changed_since (W12 review L2)', () => {
       expect((await place({ customerId: ID.customer, products: [soap], payment: { method: 'card' } })).body).toMatchObject({ ok: false, error: { details: { reason: 'order_still_processing' } } })
 
       const callsBefore = stripe.calls.length
+      // W86c1a (W86c1 review S4): what the close's audit row must hold, read before the close removes it all.
+      const snapshot = (await db.query<{ reader_payment: Record<string, unknown> }>('SELECT reader_payment FROM orders WHERE id = $1', [orderId]))[0]?.reader_payment
+      const bookingId = (await bookingOf())?.id
+      const eventBookingId = (await db.query<{ id: string }>('SELECT id FROM event_bookings WHERE customer_id = $1', [ID.customer]))[0]?.id
       const key = crypto.randomUUID()
       const closed = dataOf(await postClose({ kind: 'held_order', orderId, reason: WHY }, { key }))
       expect(closed).toEqual({
@@ -184,6 +191,58 @@ describe('held_order: changed_since (W12 review L2)', () => {
       expect((await actions(orderId)).sort()).toEqual(['order.close', 'order.create', 'order.reconcile'])
       const row = (await db.query<{ actor_type: string; details: Record<string, unknown> }>("SELECT actor_type, details FROM audit_log WHERE action = 'order.close' AND entity_id = $1", [orderId]))[0]
       expect(row).toMatchObject({ actor_type: 'staff', details: { kind: 'held_order', why: WHY, reason: 'changed_since', changed: ['the booking is cancelled'] } })
+      // W86c1a (W86c1 review S4): the whole row of a single booking's close on the changed path. `parts` is recorded as
+      // before W86c1 (L7: the first of each, no lists, nothing of what the bookings are in use for). `removed` carries
+      // W86c1's five counters for the bookings given back, at 0 here (the lead accepted them, W86c1a).
+      expect(row?.details).toEqual({
+        kind: 'held_order',
+        why: WHY,
+        reason: 'changed_since',
+        changed: ['the booking is cancelled'],
+        snapshot,
+        parts: {
+          addon_credits: [],
+          stock: [{ variant_id: ID.variant, quantity: 1 }],
+          store_credit: '5.00',
+          passes_bought: [],
+          memberships_bought: [],
+          booking: {
+            id: bookingId,
+            session_id: ID.session,
+            party_size: 1,
+            status: 'cancelled',
+            booking_type: 'public',
+            redemption_source: 'session_pass_credit',
+            pass_to_give_back: ID.ownedPass,
+          },
+          event: { booking_id: eventBookingId, event_id: ID.event, places: 1, status: 'pending' },
+          gift_card_used: ID.giftCard,
+          gift_card_bought: null,
+        },
+        removed: {
+          orders_removed: 1,
+          variants_given_back: 1,
+          events_given_back: 1,
+          customers_given_back: 1,
+          gift_cards_given_back: 1,
+          event_bookings_removed: 1,
+          gift_cards_removed: 0,
+          passes_removed: 0,
+          memberships_removed: 0,
+          lines_removed: 3,
+          addon_lines_kept: 0,
+          ledger_rows_removed: 1,
+          gift_card_uses_removed: 1,
+          store_credit_rows_removed: 1,
+          sessions_given_back: 0,
+          passes_given_back: 0,
+          memberships_given_back: 0,
+          bookings_removed: 0,
+          addon_lines_removed: 0,
+        },
+        givenBack: ['1 item back in stock', '£5.00 store credit back to the customer', '£5.00 back on the gift card it used', '1 event place given back'],
+        leftAsFound: ['the booking (now cancelled): its places, pass session and add-ons stay as they were left'],
+      })
       expect((await stuckList(db)).checkout).toEqual([])
 
       // The same key: the same answer (nothing done twice). A new key: closed already.
@@ -252,7 +311,8 @@ describe('held_order: changed_since (W12 review L2)', () => {
     await onASeed(async (stripe) => {
       const orderId = await heldEverything(stripe)
       later(16)
-      await workerSide()(db, stripe).call('cancelCreditBooking', { bookingId: (await bookingOf())?.id })
+      const bookingId = (await bookingOf())?.id
+      await asTheDeskCouldBeforeWQ118(db, orderId, () => workerSide()(db, stripe).call('cancelCreditBooking', { bookingId }))
       replayStripe.current = stripe
       const before = await figures()
       // Reconcile hasn't looked yet (Stripe may still be dealing with its payment).
