@@ -1023,8 +1023,9 @@ describe('W32: the refund watch on a membership refund', () => {
       const [eventLine] = await db.query<{ id: string; event_booking_id: string }>("SELECT id, event_booking_id FROM order_line_items WHERE order_id = $1 AND item_type = 'event'", [orderId])
       // The membership was refunded, £30 of it to its card and £10 to store credit by design: stamped `card`, £10 short.
       await db.query("UPDATE order_line_items SET refunded_at = now(), refund_method = 'card', card_refunded_amount = 30 WHERE id = $1", [membershipLine])
-      // A place was cancelled and its card refund never reached the customer: owed on the order, the claim ended `owed`.
-      await db.query('UPDATE orders SET refund_owed_amount = $1::numeric WHERE id = $2', [eventPaid, orderId])
+      // A place was cancelled and its card refund never reached the customer: owed (W86c2, migration 038: on its event
+      // booking, where until W86c2 it was the order's), the claim ended `owed`.
+      await db.query('UPDATE event_bookings SET refund_owed_amount = $1::numeric WHERE id = $2', [eventPaid, eventLine?.event_booking_id])
       await db.query(
         "INSERT INTO audit_log (actor_type, actor_id, action, entity_type, entity_id, details) VALUES ('staff', $1, 'event_booking.refund_finished', 'event_booking', $2, $3::jsonb)",
         [ID.staff, eventLine?.event_booking_id, JSON.stringify({ claimId: crypto.randomUUID(), outcome: 'owed', owed: eventPaid, orderId })]
@@ -1053,8 +1054,9 @@ describe('W32: the refund watch on a membership refund', () => {
     expect(eventPaid).toBeGreaterThan(0)
     const [membershipLine] = await linesOf(orderId, 'membership')
     const [eventLine] = await db.query<{ id: string; event_booking_id: string }>("SELECT id, event_booking_id FROM order_line_items WHERE order_id = $1 AND item_type = 'event'", [orderId])
-    // A place's card refund never reached Sam: owed on the order, the claim ended `owed` (the row-19 test's set-up).
-    await db.query('UPDATE orders SET refund_owed_amount = $1::numeric WHERE id = $2', [eventPaid, orderId])
+    // A place's card refund never reached Sam: owed (W86c2, migration 038: on its event booking, where until W86c2 it
+    // was the order's), the claim ended `owed` (the row-19 test's set-up).
+    await db.query('UPDATE event_bookings SET refund_owed_amount = $1::numeric WHERE id = $2', [eventPaid, eventLine?.event_booking_id])
     await db.query(
       "INSERT INTO audit_log (actor_type, actor_id, action, entity_type, entity_id, details) VALUES ('staff', $1, 'event_booking.refund_finished', 'event_booking', $2, $3::jsonb)",
       [ID.staff, eventLine?.event_booking_id, JSON.stringify({ claimId: crypto.randomUUID(), outcome: 'owed', owed: eventPaid, orderId })]
@@ -1139,13 +1141,16 @@ describe('W32: the refund watch on a membership refund', () => {
   it("W47a (W47 review S1): the place's money owed again counts again. The Refund the rest that gave it fails later (it is the order's row now, of a claim that names the event's line): with the membership's £40 owed too, the owed money is the order's own payment's (row 19; the review's L6), and the place's part goes back on the event's line", async () => {
     await onASeed(async (stripe) => {
       const { orderId, own, intent, eventPaid, eventLine } = await eventMoneyGivenThenMembershipOwed(stripe)
-      // The refund that gave the place's money back fails after all, 10 days on: off the event's line, owed on the order.
+      // The refund that gave the place's money back fails after all, 10 days on: off the event's line, owed again. W86c2
+      // (migration 038): owed on the event booking it was taken off (its share of the card part was on its line), and
+      // the membership's £40 on the order's own figure; the order's figures read both together.
       const gave = stripe.refundsSent.find((sent) => sent.payment_intent === intent)
       stripe.settleRefund(gave?.id as string, 'failed')
       later(24 * 60)
       await runReconcile(stripe)
       const owed = Math.round((40 + eventPaid) * 100) / 100
-      expect(Number((await orderRow(orderId))?.owed)).toBe(owed)
+      expect(Number((await orderRow(orderId))?.owed)).toBe(40)
+      expect(Number((await db.query<{ owed: string }>('SELECT eb.refund_owed_amount::text AS owed FROM order_line_items oli JOIN event_bookings eb ON eb.id = oli.event_booking_id WHERE oli.id = $1', [eventLine]))[0]?.owed)).toBe(eventPaid)
       expect((await auditRows('order.refund_failed_later')).at(-1)?.details).toMatchObject({ refundId: gave?.id, owed: eventPaid })
       expect((await db.query<{ card: number }>('SELECT card_refunded_amount::float8 AS card FROM order_line_items WHERE id = $1', [eventLine]))[0]?.card).toBe(0)
       later()

@@ -12,6 +12,8 @@
 // - An open claim holds its subject. Any other refund on that order or event booking is refused until the claim is
 //   finished (`refund_open`). An order and its event booking share one card payment and one "money owed", so an open
 //   claim on either holds both; so does an open booking claim with a card part on that order's payment (step D).
+//   (W86c2, migration 038: each event booking has its own money owed figure now, but the order still settles it with
+//   its own, so the hold is unchanged.)
 //
 // What makes the look for an open claim hold (W27a; W27 review S1 and S2):
 // - Against an order's and an event booking's claims: the order's row lock. Both writers take it themselves, FOR
@@ -30,6 +32,7 @@
 import 'server-only'
 import type { Db, Queryable, Tx } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
+import type { OwedFrom } from '@/server/rules/orders/money-owed'
 import { EVENT_BOOKING_REFUND_OPEN_MESSAGE, ORDER_PAYMENT_REFUND_OPEN_MESSAGE, ORDER_REFUND_OPEN_MESSAGE } from './failure-messages'
 import {
   BOOKING_CLAIMS,
@@ -114,11 +117,18 @@ export interface OrderRefundLineClaim {
 export interface OrderClaimDetails extends StepEClaimCommon {
   kind: 'refund' | 'refund_owed'
   lines?: OrderRefundLineClaim[]
+  /**
+   * W86c2 (migration 038), a `refund_owed` only, and only when some of it was owed on the order's event bookings: what
+   * R1 took off each figure (the order's own, each event booking's), so the undo of a refused card part puts each back
+   * exactly. Absent when all of it was the order's own, as on every claim before W86c2.
+   */
+  owedFrom?: OwedFrom
 }
 
 /**
  * An event booking's claim: `cancel_places` (places cancelled with money back, W30). `orderId` is the one order that
- * paid for the booking: its card part and the money owed sit there, and an open claim holds that order too.
+ * paid for the booking: its card part sits there, and an open claim holds that order too. W86c2 (migration 038): the
+ * money owed sits on the event booking itself, where until W86c2 it was the order's.
  */
 export interface EventBookingClaimDetails extends StepEClaimCommon {
   kind: 'cancel_places'

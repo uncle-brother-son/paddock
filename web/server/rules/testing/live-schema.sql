@@ -234,7 +234,8 @@ CREATE TABLE public.event_bookings (
   created_at timestamp with time zone DEFAULT now() NOT NULL,
   updated_at timestamp with time zone DEFAULT now() NOT NULL,
   guests_over_18_confirmed_at timestamp with time zone,
-  cancelled_by uuid
+  cancelled_by uuid,
+  refund_owed_amount numeric(10,2) DEFAULT 0 NOT NULL
 );
 
 CREATE TABLE public.events (
@@ -1447,6 +1448,7 @@ ALTER TABLE public.event_attendees ADD CONSTRAINT event_attendees_waiver_method_
 ALTER TABLE public.event_bookings ADD CONSTRAINT event_bookings_pkey PRIMARY KEY (id);
 ALTER TABLE public.event_bookings ADD CONSTRAINT event_bookings_places_check CHECK (((places > 0) OR ((places = 0) AND (status = 'cancelled'::text))));
 ALTER TABLE public.event_bookings ADD CONSTRAINT event_bookings_price_paid_check CHECK ((price_paid >= (0)::numeric));
+ALTER TABLE public.event_bookings ADD CONSTRAINT event_bookings_refund_owed_amount_check CHECK ((refund_owed_amount >= (0)::numeric));
 ALTER TABLE public.event_bookings ADD CONSTRAINT event_bookings_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'confirmed'::text, 'cancelled'::text])));
 ALTER TABLE public.events ADD CONSTRAINT events_access_check CHECK ((access = ANY (ARRAY['public'::text, 'members_only'::text, 'members_first'::text])));
 ALTER TABLE public.events ADD CONSTRAINT events_capacity_check CHECK (((capacity IS NULL) OR (capacity > 0)));

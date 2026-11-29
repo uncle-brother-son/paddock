@@ -6,7 +6,10 @@ import { z } from 'zod'
 // In a file of its own, exported last from index.ts, so the types printed for the staff app (workerContracts.ts) only
 // gain these.
 
-/** An event booking the order paid for: shown beside the order, because its money owed is the order's (E-plan 4.4). */
+/**
+ * An event booking the order paid for: shown beside the order, because its money owed is settled on the order (E-plan
+ * 4.4; W86c2, migration 038: the event booking has its own figure, and the order's amount is both together).
+ */
 export const moneyOwedEventBookingSchema = z.object({
   eventBookingId: z.string(),
   eventId: z.string(),
@@ -19,7 +22,10 @@ export type MoneyOwedEventBooking = z.infer<typeof moneyOwedEventBookingSchema>
 
 /** One order or one booking with card refund money that never reached the customer (`refund_owed_amount` above £0). */
 export const moneyOwedItemSchema = z.object({
-  /** `order`: owed on an order (an event booking's money is its order's). `booking`: owed on a session booking. */
+  /**
+   * `order`: owed on an order (W86c2: its own figure and its event bookings' together, as its owed buttons settle them).
+   * `booking`: owed on a session booking.
+   */
   on: z.enum(['order', 'booking']),
   /** The order, for `order`; null for a booking. */
   orderId: z.string().nullable(),

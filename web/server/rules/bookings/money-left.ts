@@ -239,6 +239,12 @@ export interface BookingMoneyLeft {
  *
  * W70d (W70c noticed 1): and `addons_owed`, the add-ons' share of the money owed now: what the removed add-on lines
  * whose card refund never arrived are still short of (OWED_ADDON_LINES_SQL). The rest of what is owed is seat money.
+ *
+ * W86c2 (Wayne's WQ114): and, on each order, `seat_lines`: every booking line of that order, this booking's and its
+ * other bookings', in line order (created_at, id: the order the order was written in), each with the seat money it
+ * still holds (as `lines`) and whether it is this booking's (`own`). The order's gift card and store credit are shared
+ * over them once, in that order (shareOfOrder), where until W86c2 each booking of the order set them against its own
+ * seats in full.
  */
 const BOOKING_MONEY_LEFT_SQL = `
 WITH lines AS (
@@ -249,13 +255,22 @@ WITH lines AS (
   ${ADDONS_INSIDE_LINE}
   WHERE oli.booking_id = $1::uuid AND oli.item_type = 'booking'
 ),
-order_ids AS (SELECT DISTINCT order_id FROM lines)
+order_ids AS (SELECT DISTINCT order_id FROM lines),
+seat_lines AS (
+  SELECT oli.order_id, oli.created_at, oli.id, oli.booking_id = $1::uuid AS own,
+         GREATEST(oli.line_total - COALESCE(oli.discount_amount, 0) - oli.card_refunded_amount - inside.addons, 0)::text AS net_remaining
+  FROM order_line_items oli
+  ${ADDONS_INSIDE_LINE}
+  WHERE oli.order_id IN (SELECT order_id FROM order_ids) AND oli.item_type = 'booking' AND oli.booking_id IS NOT NULL
+)
 SELECT b.status, b.customer_id, b.price_paid::text AS price_paid, b.refund_owed_amount::text AS refund_owed_amount,
        (SELECT json_agg(json_build_object('id', l.id, 'order_id', l.order_id, 'net_remaining', l.net_remaining, 'no_seat_money', l.no_seat_money)
                         ORDER BY l.created_at DESC, l.id DESC) FROM lines l) AS lines,
        (SELECT json_agg(p) FROM (SELECT o.id AS order_id, ${ORDER_PORTION_COLUMNS},
                                         COALESCE((SELECT -SUM(sct.amount) FROM store_credit_transactions sct
-                                                  WHERE sct.order_id = o.id AND sct.reason IN ('redemption', 'redemption_reversal')), 0)::text AS store_credit_net
+                                                  WHERE sct.order_id = o.id AND sct.reason IN ('redemption', 'redemption_reversal')), 0)::text AS store_credit_net,
+                                        (SELECT json_agg(json_build_object('own', s.own, 'net_remaining', s.net_remaining) ORDER BY s.created_at, s.id)
+                                         FROM seat_lines s WHERE s.order_id = o.id) AS seat_lines
                                  FROM orders o WHERE o.id IN (SELECT order_id FROM order_ids)) p) AS portions,
        COALESCE((SELECT SUM(gcr.amount_used) FROM gift_card_redemptions gcr
                  WHERE gcr.booking_id = $1::uuid AND gcr.order_id IS NULL), 0)::text AS gift_card_no_order,
@@ -290,7 +305,7 @@ interface MoneyLeftRow {
   price_paid: string | null
   refund_owed_amount: string
   lines: Array<{ id: string; order_id: string; net_remaining: string; no_seat_money: boolean }> | null
-  portions: Array<OrderPortionRow & { order_id: string; store_credit_net: string }> | null
+  portions: Array<OrderPortionRow & { order_id: string; store_credit_net: string; seat_lines: SeatLineRow[] | null }> | null
   gift_card_no_order: string
   store_credit_no_order: string
   addons_off_order: string
@@ -299,6 +314,47 @@ interface MoneyLeftRow {
   credit_given_addons: string
   credit_on_addon_lines: string
   addons_owed: string
+}
+
+/** W86c2: one booking line of an order, in line order: the seat money it still holds, and whether it is this booking's. */
+interface SeatLineRow {
+  own: boolean
+  net_remaining: string
+}
+
+/**
+ * W86c2 (Wayne's WQ114, 28 Nov): what an order's gift card and store credit paid of THIS booking's seats, with the
+ * order's other bookings in it. They are shared over the order's booking lines once, in line order: each line takes
+ * the gift card first, up to the seat money it still holds, then the store credit up to the rest, and the next line
+ * takes what is left. This booking's share is its own lines' takings. Until W86c2 each booking of the order set the
+ * whole gift card and store credit against its own seats, so with two bookings on one order both read it as theirs.
+ *
+ * Only booking lines take part: they are the only lines whose refund splits the money by how it was paid (an order's
+ * other lines and its events go back to the card, or in cash, or to store credit, from the order's own figures). The
+ * seat money a line holds is less what has gone back to the card on it, so a booking cancelled to the card no longer
+ * takes a share; one given store credit still does, as store credit given back comes off the store credit and gift
+ * card first (W70c). An order with one booking line gives it exactly the order's figures, as before W86c2.
+ *
+ * Example: three bookings of £20, in that order, on one order paid with a £15 gift card, £15 of store credit and £30 by
+ * card. The first booking line takes the £15 gift card and £5 of store credit, the second £10 of store credit, the
+ * third none: £20, £10 and £0 of gift card and store credit, where each read £20 before.
+ */
+export function shareOfOrder(seatLines: readonly SeatLineRow[], giftCard: number, storeCredit: number): { giftCard: number; storeCredit: number } {
+  let giftCardLeft = Math.max(0, round2(giftCard))
+  let storeCreditLeft = Math.max(0, round2(storeCredit))
+  const share = { giftCard: 0, storeCredit: 0 }
+  for (const line of seatLines) {
+    const seat = Math.max(0, amount(line.net_remaining))
+    const fromGiftCard = round2(Math.min(seat, giftCardLeft))
+    const fromStoreCredit = round2(Math.min(round2(seat - fromGiftCard), storeCreditLeft))
+    giftCardLeft = round2(giftCardLeft - fromGiftCard)
+    storeCreditLeft = round2(storeCreditLeft - fromStoreCredit)
+    if (line.own) {
+      share.giftCard = round2(share.giftCard + fromGiftCard)
+      share.storeCredit = round2(share.storeCredit + fromStoreCredit)
+    }
+  }
+  return share
 }
 
 /**
@@ -356,11 +412,13 @@ export async function loadBookingMoneyLeft(db: Queryable, bookingId: string): Pr
   const addonsOffOrder = round2(amount(booking.addons_off_order))
   let giftCardPaid = Math.max(0, round2(giftCardNoOrder - addonsOffOrder))
   let storeCreditPaid = Math.max(0, round2(amount(booking.store_credit_no_order) - Math.max(0, round2(addonsOffOrder - giftCardNoOrder))))
-  // ...and on each order, what its gift card and then its store credit paid of the seat lines.
+  // ...and on each order, what its gift card and then its store credit paid of the seat lines. W86c2 (WQ114): this
+  // booking's share of them, with the order's other bookings taking theirs once, in line order (shareOfOrder).
   for (const portion of booking.portions ?? []) {
     const seat = seatLeft.get(portion.order_id) ?? 0
-    const giftCardOnSeats = Math.min(seat, round2(amount(portion.gift_card_used)))
-    const storeCreditOnSeats = Math.min(round2(seat - giftCardOnSeats), Math.max(0, round2(amount(portion.store_credit_net))))
+    const share = shareOfOrder(portion.seat_lines ?? [], amount(portion.gift_card_used), amount(portion.store_credit_net))
+    const giftCardOnSeats = Math.min(seat, share.giftCard)
+    const storeCreditOnSeats = Math.min(round2(seat - giftCardOnSeats), share.storeCredit)
     giftCardPaid = round2(giftCardPaid + giftCardOnSeats)
     storeCreditPaid = round2(storeCreditPaid + storeCreditOnSeats)
   }
@@ -544,13 +602,17 @@ export const CASH_HANDED_BACK_ON_LINE_SQL = `(oli.item_type = 'booking' AND o.st
 
 /**
  * W53 (W32 "Noticed" 4; the W35 audit's row 26): true when refund money is still owed on order `o`: on the order
- * itself (Q39), or on a booking that has a booking line or an add-on line on it. Fixed text.
+ * itself (Q39), or on a booking that has a booking line or an add-on line on it. W86c2 (migration 038): or on an event
+ * booking it has an event line for (its own figure; until W86c2 that money was the order's). Fixed text.
  */
 export const ORDER_MONEY_OWED_SQL = `(o.refund_owed_amount > 0 OR EXISTS (
          SELECT 1 FROM bookings owing
          WHERE owing.refund_owed_amount > 0
            AND (EXISTS (SELECT 1 FROM order_line_items x WHERE x.order_id = o.id AND x.booking_id = owing.id)
-                OR EXISTS (SELECT 1 FROM addon_order_lines a WHERE a.order_id = o.id AND a.booking_id = owing.id))))`
+                OR EXISTS (SELECT 1 FROM addon_order_lines a WHERE a.order_id = o.id AND a.booking_id = owing.id)))
+       OR EXISTS (
+         SELECT 1 FROM order_line_items x JOIN event_bookings owing_event ON owing_event.id = x.event_booking_id
+         WHERE x.order_id = o.id AND x.item_type = 'event' AND owing_event.refund_owed_amount > 0))`
 
 /**
  * The order's (`$1`) lines as its status counts them (orderPaymentStatusAfterRefunds, below, says what each count

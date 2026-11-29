@@ -41,6 +41,7 @@ import { BOOKING_ROW_SQL, BOOKING_ROW_TIMES, type BookingReader, type StaffFlagP
 import { LONDON_WALL_CLOCK_NOW_SQL, onOrAfterLondonDaySql, onOrBeforeLondonDaySql } from '@/server/rules/time/london-day-sql'
 import { likeContaining } from '@/server/rules/admin/like'
 import { ORDER_ADMIN_NEW_WORDS, ORDER_PAYMENT_METHOD_LABELS } from './admin-failure-messages'
+import { ORDER_OWED_TOTAL_SQL } from './money-owed'
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Who is reading, and the channel
@@ -80,7 +81,8 @@ function channelRead<Row extends Record<string, unknown>>(db: Queryable, reader:
 
 /**
  * GB22 (G-plan section 3; the W35 audit's F1): what makes an order (`o`) need action, as one condition:
- *  - money still to refund on it (W47: since then the old read counted this too);
+ *  - money still to refund on it (W47: since then the old read counted this too; W86c2: its own figure and its event
+ *    bookings' together, ORDER_OWED_TOTAL_SQL);
  *  - W53: a booking line whose booking is at Payment needed (the old read called such an order Complete: a member
  *    whose payment failed, with a booking to pay for, was under no view staff look at);
  *  - a product line not refunded and still to hand over, or a gift card line not refunded and still to be collected
@@ -88,7 +90,7 @@ function channelRead<Row extends Record<string, unknown>>(db: Queryable, reader:
  * Exported for the test that holds the three parts apart.
  */
 export const ORDER_NEEDS_ACTION_SQL = `
-    (o.refund_owed_amount > 0 OR EXISTS (
+    (${ORDER_OWED_TOTAL_SQL} > 0 OR EXISTS (
       SELECT 1 FROM order_line_items oli
       JOIN bookings bk ON bk.id = oli.booking_id
       WHERE oli.order_id = o.id
@@ -190,7 +192,7 @@ export async function listOrders(db: Queryable, input: OrderListRouteInput, read
   const sql = `
 SELECT o.id, o.customer_id, o.order_total::text AS order_total, o.payment_status, o.stripe_payment_intent_id, o.promo_code,
        o.discount_amount::text AS discount_amount, o.shipping_address, o.shipping_status, o.tracking_number, o.order_source,
-       o.created_at, o.updated_at, o.payment_method, o.reader_payment, o.refund_owed_amount::text AS refund_owed_amount,
+       o.created_at, o.updated_at, o.payment_method, o.reader_payment, ${ORDER_OWED_TOTAL_SQL}::text AS refund_owed_amount,
        c.first_name AS customer_first_name, c.last_name AS customer_last_name, c.email AS customer_email,
        CASE
          WHEN ${ORDER_NEEDS_ACTION_SQL} THEN 'needs_action'

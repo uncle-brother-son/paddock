@@ -684,14 +684,19 @@ describe('the attendee list (GET events/:eventId/attendees)', () => {
     expect((await listOf('not-an-id')).data).toEqual(none)
   })
 
-  it('F1: a fully cancelled booking whose card refund failed later is on the list, with the money owed on its order and the order to refund it from', async () => {
+  it('F1: a fully cancelled booking whose card refund failed later is on the list, with the money owed on it and the order to refund it from', async () => {
     const eventId = await fixtures.event(db)
     const gone = await booked(eventId, sam, ['Sam Test'], { order: true })
     await db.query("UPDATE event_bookings SET status = 'cancelled', places = 0, cancelled_at = now(), cancel_reason = 'Ill' WHERE id = $1", [gone.bookingId])
     await db.query("UPDATE event_attendees SET cancelled_at = now(), cancelled_value = 40, refunded_amount = 0, card_refunded_amount = 0, refund_method = 'card' WHERE event_booking_id = $1", [gone.bookingId])
-    await db.query('UPDATE orders SET refund_owed_amount = 40 WHERE id = $1', [gone.orderId])
+    // W86c2 (migration 038): the money owed is the event booking's own (until W86c2 this test set it on the order).
+    await db.query('UPDATE event_bookings SET refund_owed_amount = 40 WHERE id = $1', [gone.bookingId])
     const [booking] = (await listOf(eventId)).data?.bookings ?? []
     expect(booking).toMatchObject({ id: gone.bookingId, status: 'cancelled', places: 0, order_id: gone.orderId, refund_owed_amount: '40.00', refund_open: false })
+    // Money owed on the order alone (a product's) is not the event booking's, and no longer shows on its row.
+    await db.query('UPDATE event_bookings SET refund_owed_amount = 0 WHERE id = $1', [gone.bookingId])
+    await db.query('UPDATE orders SET refund_owed_amount = 40 WHERE id = $1', [gone.orderId])
+    expect((await listOf(eventId)).data?.bookings[0]).toMatchObject({ id: gone.bookingId, refund_owed_amount: '0.00' })
     expect(booking?.attendees.map((attendee) => [attendee.cancelled_value, attendee.refunded_amount, attendee.refund_method])).toEqual([['40.00', '0.00', 'card']])
   })
 

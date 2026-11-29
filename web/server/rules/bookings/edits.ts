@@ -16,7 +16,7 @@ import {
   STATUS_WORDS,
   staffSees,
 } from './failure-messages'
-import { lockAndLoadBooking, paymentOpen, type LoadedBooking } from './load-booking'
+import { cardPaymentOnly, lockAndLoadBooking, paymentOpen, type LoadedBooking } from './load-booking'
 
 export interface EditOptions {
   actor: { type: 'staff'; id: string }
@@ -103,8 +103,8 @@ export async function setStatus(db: Db, bookingId: string, status: string, optio
       // already set the booking confirmed with the amount in price_paid, so changing the status now could leave a
       // refundable price_paid for money never taken. The old setBookingStatus allowed it.
       if (paymentOpen(booking)) {
-        const cardOnly = booking.openFlows.length > 0 && booking.openFlows.every((flow) => flow.method === 'card')
-        throw cardOnly
+        // W86c2 (W86c1a "needs a decision" 2): the card words for a held Worker card order too (cardPaymentOnly).
+        throw cardPaymentOnly(booking)
           ? refusal('CONFLICT', 'status', 'card_payment_open', CARD_PAYMENT_OPEN_MESSAGE)
           : refusal('CONFLICT', 'status', 'reader_payment_open', READER_PAYMENT_OPEN_MESSAGE)
       }

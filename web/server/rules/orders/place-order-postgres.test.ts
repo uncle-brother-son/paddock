@@ -1709,15 +1709,19 @@ describe("W86c1: two orders on a member's last two credits", () => {
 })
 
 describe("W86c1: an order with a booking on auto holds the customer's own credits (W86b report, \"What W86c1 must know\")", () => {
+  /** W86c2: each probe as fixed text (eslint refuses SQL built in place; W86c1 built it from the table's name). */
+  const PROBE_SQL = {
+    membership_credit_periods: 'SELECT id FROM membership_credit_periods WHERE id = $1 FOR NO KEY UPDATE NOWAIT',
+    customer_session_passes: 'SELECT id FROM customer_session_passes WHERE id = $1 FOR NO KEY UPDATE NOWAIT',
+  } as const
   /**
    * Whether `prober` can take the row as an UPDATE would (FOR NO KEY UPDATE) now. Not FOR UPDATE: the booking's own
    * foreign key on its credit period takes KEY SHARE, which FOR UPDATE waits for and FOR NO KEY UPDATE doesn't, so only
    * the lock statement's own lock counts.
    */
-  async function updatable(table: string, id: string): Promise<boolean> {
+  async function updatable(table: keyof typeof PROBE_SQL, id: string): Promise<boolean> {
     try {
-      // Test data only: the table names are literals from this file.
-      await prober.transaction((tx) => tx.query(`SELECT id FROM ${table} WHERE id = $1 FOR NO KEY UPDATE NOWAIT`, [id]))
+      await prober.transaction((tx) => tx.query(PROBE_SQL[table], [id]))
       return true
     } catch (err) {
       if (err instanceof DbTimeoutError && /55P03/.test(err.detail ?? '')) return false
@@ -1806,4 +1810,59 @@ describe('W86c1: the bookings statement writes no booking unless every claim hol
     expect(answer.passes).toEqual([{ id: pass, remaining: 1, expired: false }])
     expect(answer.bookings_written).toEqual([])
   })
+})
+
+// W86c2 (the W86a plan 7.3): several events in one order are placed now (migration 038), so the plan's race with two
+// events is reachable through placeOrder itself. The events are locked in id order inside LOCK_ORDER's event place
+// (orders/locks.ts, W86c1), whatever the basket's order.
+describe('W86c2: two orders taking the last place of two events in opposite basket order', () => {
+  /** Two events with one place each (public, £40), and two customers. */
+  async function lastPlaces() {
+    return { x: await fixtures.event(first, { capacity: 1 }), y: await fixtures.event(first, { capacity: 1 }), a: await fixtures.customer(first), b: await fixtures.customer(first) }
+  }
+  /** The customer at each event, in the order given, each on its own line, in list form, in cash. */
+  const eventsOrder = (customerId: string, eventIds: readonly string[]): PlaceOrderInput => ({
+    customerId,
+    events: eventIds.map((eventId, i) => ({ ...eventPart(eventId), lineId: `event-${i}` })),
+    payment: { method: 'cash' },
+    confirmed: { toCollect: 40 * eventIds.length },
+  })
+  const eventBookingsOf = (customer: string) => count('SELECT count(*)::int AS n FROM event_bookings WHERE customer_id = $1', [customer])
+  /** As toldIn, as a real staff member (an event booking names who made it). */
+  async function toldAs(db: Db, input: PlaceOrderInput): Promise<string> {
+    try {
+      await db.transaction(() => placeOrder(db, input, asStaff))
+      return 'won'
+    } catch (err) {
+      const details = refusalDetails(err)
+      if (details) return `${details.reason} on ${details.line?.kind ?? 'the order'} ${details.line?.index ?? ''}`.trim()
+      return `${(err as Error).name}: ${(err as { detail?: string }).detail ?? (err as Error).message}`
+    }
+  }
+
+  it('the second waits on an event, then is refused naming its line; the first is written whole, each event its own booking', async () => {
+    const seed = await lastPlaces()
+    const baskets = { first: eventsOrder(seed.a, [seed.x, seed.y]), second: eventsOrder(seed.b, [seed.y, seed.x]) }
+    const result = await race(placing((who) => baskets[who], asStaff), 'commit', 'events')
+    expect(result.first).toHaveProperty('won')
+    expect(result.second).toMatchObject({ refused: { reason: 'event_full' } })
+    expect([await eventBookingsOf(seed.a), await eventBookingsOf(seed.b), await ordersFor(seed.b)]).toEqual([2, 0, 0])
+    expect([await placesBooked(seed.x), await placesBooked(seed.y)]).toEqual([1, 1])
+  })
+
+  it('one order whole, the other refused on its line, nothing partial and never a deadlock, in 50 free-running races', async () => {
+    const outcomes: Record<string, number> = {}
+    for (let round = 0; round < 50; round += 1) {
+      const seed = await lastPlaces()
+      const told = await Promise.all([toldAs(first, eventsOrder(seed.a, [seed.x, seed.y])), toldAs(second, eventsOrder(seed.b, [seed.y, seed.x]))])
+      const key = [...told].sort().join(' + ')
+      outcomes[key] = (outcomes[key] ?? 0) + 1
+      // Whoever won has both events; whoever lost has nothing: no event booking, no order, no place.
+      expect([await eventBookingsOf(seed.a), await eventBookingsOf(seed.b)].sort()).toEqual([0, 2])
+      expect([await placesBooked(seed.x), await placesBooked(seed.y)]).toEqual([1, 1])
+      expect((await ordersFor(seed.a)) + (await ordersFor(seed.b))).toBe(1)
+    }
+    // The loser's facts are read after the winner commits: both its events are full, its first line named first.
+    expect(outcomes).toEqual({ 'event_full on event 0 + won': 50 })
+  }, 120_000)
 })

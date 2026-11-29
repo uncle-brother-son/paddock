@@ -24,6 +24,7 @@ import {
   setOrderLineFulfilled,
   type OrderReader,
 } from './admin'
+import { ORDER_OWED_TOTAL_SQL } from './money-owed'
 import { ORDER_ADMIN_NEW_WORDS, ORDER_ADMIN_REASONS, ORDER_FLAG_REASONS, ORDER_PAYMENT_METHOD_LABELS } from './admin-failure-messages'
 
 vi.setConfig({ testTimeout: 60_000 })
@@ -184,6 +185,21 @@ describe('the order list: the four views (GB22; the W35 audit\'s F1)', () => {
     expect(all[made.upcomingAndOwed]).toBe('upcoming')
   })
 
+  it("W86c2 (migration 038): an order whose event booking owes is Needs action, its row showing what is owed on the order (its own figure and its event bookings' together); it leaves when they are cleared", async () => {
+    const events = await order(sam, { order_total: '130.00' })
+    const owing = await insert(db, 'event_bookings', { event_id: await fixtures.event(db), customer_id: sam, places: 2, status: 'confirmed', price_paid: '80.00', refund_owed_amount: '25.00' })
+    await line(events, { item_type: 'event', event_booking_id: owing, quantity: 2, unit_price: '40.00', line_total: '80.00' })
+    const second = await insert(db, 'event_bookings', { event_id: await fixtures.event(db), customer_id: sam, places: 1, status: 'confirmed', price_paid: '50.00', refund_owed_amount: '30.00' })
+    await line(events, { item_type: 'event', event_booking_id: second, quantity: 1, unit_price: '50.00', line_total: '50.00' })
+    const row = (rows: Listed) => rows.find((one) => one['id'] === events)
+    // The order's own figure is £0: until W86c2 the row read £0 and the order was not Needs action for it.
+    expect(row(await listed({ view: 'all' }))).toMatchObject({ computed_status: 'needs_action', refund_owed_amount: '55.00' })
+    expect(row(await listed({ view: 'needs_action' }))).toMatchObject({ refund_owed_amount: '55.00' })
+    await db.query('UPDATE event_bookings SET refund_owed_amount = 0 WHERE id = ANY($1::uuid[])', [[owing, second]])
+    expect(row(await listed({ view: 'all' }))).toMatchObject({ refund_owed_amount: '0.00' })
+    expect(row(await listed({ view: 'all' }))?.['computed_status']).not.toBe('needs_action')
+  })
+
   it('GB22 is the booking line\'s own booking: a Payment needed booking on another order doesn\'t move this one', async () => {
     const mine = await order(sam)
     await bookingLine(mine, sam, FUTURE)
@@ -193,7 +209,10 @@ describe('the order list: the four views (GB22; the W35 audit\'s F1)', () => {
   })
 
   it('the three parts of Needs action are each in the one condition both the status and the views use', () => {
-    expect(ORDER_NEEDS_ACTION_SQL).toContain('o.refund_owed_amount > 0')
+    // W86c2 (migration 038): money owed is the order's own figure and its event bookings' together.
+    expect(ORDER_NEEDS_ACTION_SQL).toContain(`${ORDER_OWED_TOTAL_SQL} > 0`)
+    expect(ORDER_OWED_TOTAL_SQL).toContain('o.refund_owed_amount + COALESCE((')
+    expect(ORDER_OWED_TOTAL_SQL).toContain('SUM(owing_event.refund_owed_amount)')
     expect(ORDER_NEEDS_ACTION_SQL).toContain("bk.status = 'payment_needed'")
     expect(ORDER_NEEDS_ACTION_SQL).toContain("oli.item_type = 'product' AND oli.fulfillment_status = 'pending'")
     expect(ORDER_NEEDS_ACTION_SQL).toContain("gc.fulfillment_method = 'pickup' AND gc.picked_up IS NOT TRUE")

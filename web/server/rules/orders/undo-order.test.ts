@@ -9,7 +9,7 @@ import { replayStripe } from '@/server/rules/testing/replay/stripe-binding'
 import { insert } from '@/server/rules/testing/database'
 import { asTheDeskCouldBeforeWQ118 } from '@/server/rules/testing/sweep/old-states'
 import { BOOKING_ADMIN_NEW_WORDS } from '@/server/rules/bookings/admin-failure-messages'
-import { READER_PAYMENT_OPEN_MESSAGE } from '@/server/rules/bookings/failure-messages'
+import { CARD_PAYMENT_OPEN_MESSAGE } from '@/server/rules/bookings/failure-messages'
 import type { PendingSnapshot } from './pending-order'
 import { reconcile, SCHEDULED_LIMITS } from './reconcile'
 import { changedSince, PARTS_SQL, unchangedBookings, undoOrder, type BookingInUse } from './undo-order'
@@ -149,7 +149,8 @@ describe('W86c1a (WQ118; W86c1 review S2): the undo never removes a booking some
     await heldThen(paidSeat([sam]), async ({ orderId, bookingId, stripe }) => {
       const desk = workerSide()(db, stripe)
       const towel = { bookingId, addons: [{ addonId: ID.addon, quantity: 1 }], payment: { method: 'cash' } }
-      expect(await desk.call('addBookingGuest', towel)).toMatchObject({ added: false, reason: 'reader_payment_open', message: READER_PAYMENT_OPEN_MESSAGE })
+      // W86c2 (W86c1a needs-decision 2): in the card words, as the order is held on the saved card.
+      expect(await desk.call('addBookingGuest', towel)).toMatchObject({ added: false, reason: 'card_payment_open', message: CARD_PAYMENT_OPEN_MESSAGE })
       expect(await asTheDeskCouldBeforeWQ118(db, orderId, () => desk.call('addBookingGuest', towel))).toMatchObject({ added: true })
       const towelOrder = (await db.query<{ order_id: string }>('SELECT order_id FROM addon_order_lines WHERE booking_id = $1 AND order_id IS DISTINCT FROM $2', [bookingId, orderId]))[0]?.order_id
       const before = await counts()

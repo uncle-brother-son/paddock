@@ -1621,6 +1621,14 @@
      "default": null,
      "generated": "",
      "identity": ""
+    },
+    {
+     "name": "refund_owed_amount",
+     "type": "numeric(10,2)",
+     "notNull": true,
+     "default": "0",
+     "generated": "",
+     "identity": ""
     }
    ]
   },
@@ -4936,6 +4944,12 @@
    "name": "event_bookings_price_paid_check",
    "type": "c",
    "definition": "CHECK ((price_paid >= (0)::numeric))"
+  },
+  {
+   "table": "event_bookings",
+   "name": "event_bookings_refund_owed_amount_check",
+   "type": "c",
+   "definition": "CHECK ((refund_owed_amount >= (0)::numeric))"
   },
   {
    "table": "event_bookings",

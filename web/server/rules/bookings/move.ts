@@ -242,6 +242,20 @@ async function currentMembershipPeriod(db: Queryable, bookingId: string): Promis
 const refusalOf = (code: ApiErrorCode, reason: string, message?: string): ApiError => moveRefusal(code, reason, message)
 
 /**
+ * W86c2 (the W86a plan 5.2 item 5): a line of the booking (`$1`) that a promo code discounted: its own share of a code
+ * (`discount_amount`, what the order wrote for each line since the Worker placed orders), not a code anywhere on its
+ * order. With several lines in one order, a code that took money off a T-shirt or another booking no longer stops this
+ * booking moving; one that took money off its seats does, as before. An order from the old code has a code and no
+ * share on any of its lines (the old code wrote none): which line the code paid for can't be told, so its booking is
+ * refused as before. Fixed text.
+ */
+const PROMO_ON_BOOKING_SQL = `SELECT oli.id FROM order_line_items oli JOIN orders o ON o.id = oli.order_id
+WHERE oli.booking_id = $1::uuid
+  AND (oli.discount_amount > 0
+       OR (o.promo_code IS NOT NULL AND NOT EXISTS (SELECT 1 FROM order_line_items x WHERE x.order_id = o.id AND x.discount_amount > 0)))
+LIMIT 1`
+
+/**
  * The checks and the price, in the old function's order: the booking (found, movable: confirmed or pending, never one
  * awaiting payment (W24a), not the same session, not paid with a promo code), the new session (found, the same type, open, not started), N1 (the one-booking-a-day rule, new
  * here, before anything costs money), the seat quote and the overlap check, then the price. Reads only; every refusal
@@ -255,11 +269,8 @@ async function priceTheMove(db: Queryable, booking: LoadedBooking | null, newSes
   if (booking.status !== 'confirmed' && booking.status !== 'pending') throw refusalOf('CONFLICT', 'booking_not_movable')
   if (booking.sessionId === newSessionId) throw refusalOf('CONFLICT', 'same_session')
   // A promo-discounted booking can never be moved: repricing from the new band would raise what was paid above what the
-  // customer paid with the code.
-  const promo = await db.query(
-    'SELECT o.id FROM order_line_items oli JOIN orders o ON o.id = oli.order_id WHERE oli.booking_id = $1::uuid AND o.promo_code IS NOT NULL LIMIT 1',
-    [booking.id]
-  )
+  // customer paid with the code. W86c2: a code on its own line (PROMO_ON_BOOKING_SQL), not anywhere on its order.
+  const promo = await db.query(PROMO_ON_BOOKING_SQL, [booking.id])
   if (promo.length > 0) throw refusalOf('CONFLICT', 'promo_discounted_booking', MOVE_WORDS.promoDiscounted)
   const newSession = (await db.query<NewSession>(NEW_SESSION_SQL, [newSessionId]))[0]
   if (!newSession) throw refusalOf('NOT_FOUND', 'session_not_found')

@@ -219,28 +219,37 @@ export function watchedForInvariants(scenario: Scenario, sweep: InvariantSweep, 
       }
 
       // Event bookings and orders (W05k): no more back than was paid, and the places' card money
-      // is what Stripe refunded on the event's payment.
+      // is what Stripe refunded on the event's payment. W86c2: the store credit is the event booking's own refunds (its
+      // rows name it since W86c2), where it was every booking-less refund on its order, which with two events in one
+      // order counted each event's store credit against the other too.
       const events = await context.db.query<{ id: string; paid: string; card: string; credit: string; intent: string | null; only_events: boolean }>(
         `SELECT eb.id, oli.line_total - COALESCE(oli.discount_amount, 0) AS paid,
                 (SELECT COALESCE(SUM(ea.card_refunded_amount), 0) FROM event_attendees ea WHERE ea.event_booking_id = eb.id) AS card,
                 (SELECT COALESCE(SUM(sct.amount), 0) FROM store_credit_transactions sct
-                 WHERE sct.order_id = oli.order_id AND sct.reason = 'refund' AND sct.booking_id IS NULL) AS credit,
+                 WHERE sct.order_id = oli.order_id AND sct.reason = 'refund' AND sct.booking_id IS NULL AND sct.event_booking_id = eb.id) AS credit,
                 o.stripe_payment_intent_id AS intent,
                 NOT EXISTS (SELECT 1 FROM order_line_items x WHERE x.order_id = o.id AND x.item_type <> 'event') AS only_events
          FROM event_bookings eb
          JOIN order_line_items oli ON oli.event_booking_id = eb.id AND oli.item_type = 'event'
          JOIN orders o ON o.id = oli.order_id`
       )
+      // W86c2: the places' card money is compared with Stripe once per payment, all the order's event bookings together,
+      // where it was each event booking's alone: with two events in one order, each held only its own places' share of
+      // what Stripe refunded on the payment. One event per order is checked as before, in the same words.
+      const placesCardByIntent = new Map<string, number>()
       for (const event of events) {
         const back = Number.parseFloat(event.card) + Number.parseFloat(event.credit)
         if (back > Number.parseFloat(event.paid) + 0.005) {
           wrong.push(`${scenario.name}: event booking £${back.toFixed(2)} back on £${Number.parseFloat(event.paid).toFixed(2)} paid`)
         }
         if (event.intent && event.only_events) {
-          const stripeBackForIt = (context.stripe.refundedByIntent.get(event.intent) ?? 0) / 100
-          if (Math.abs(stripeBackForIt - Number.parseFloat(event.card)) > 0.005) {
-            wrong.push(`${scenario.name}: the places say £${Number.parseFloat(event.card).toFixed(2)} went to the card, Stripe refunded £${stripeBackForIt.toFixed(2)}`)
-          }
+          placesCardByIntent.set(event.intent, Math.round(((placesCardByIntent.get(event.intent) ?? 0) + Number.parseFloat(event.card)) * 100) / 100)
+        }
+      }
+      for (const [intent, card] of placesCardByIntent) {
+        const stripeBackForIt = (context.stripe.refundedByIntent.get(intent) ?? 0) / 100
+        if (Math.abs(stripeBackForIt - card) > 0.005) {
+          wrong.push(`${scenario.name}: the places say £${card.toFixed(2)} went to the card, Stripe refunded £${stripeBackForIt.toFixed(2)}`)
         }
       }
       const orders = await context.db.query<{ id: string; total: string; card: string; credit: string }>(

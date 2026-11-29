@@ -46,8 +46,8 @@ export const REPLACES_MEMBERSHIP_CONFLICT_MESSAGE =
 export const basketTooLargeMessage = (what: string, most: number): string => `An order can hold at most ${most} ${what}. Take some out and try again.`
 export const EVENT_TWICE_MESSAGE = 'This event is already in the order. Change the number of places on that line instead.'
 export const GIFT_CARD_USED_TWICE_MESSAGE = 'This gift card is already used to pay this order. Change the amount on that line instead.'
-/** The order route until W86c2 (W86c1 places several bookings and gift cards, and `auto`): nothing half-built can take money. */
-export const SEVERAL_NOT_BUILT_MESSAGE = "An order with more than one event can't be placed yet."
+// W86c2: SEVERAL_NOT_BUILT_MESSAGE ("An order with more than one event can't be placed yet.") went with the refusal:
+// several events are placed now (migration 038).
 
 export const FAILURE_MESSAGES: Readonly<Record<string, string>> = {
   customer_not_found: 'That customer no longer exists.',
@@ -192,9 +192,13 @@ export const readerCustomerMismatchMessage = (paymentIntentId: string): string =
  * W12: words for reconcile, the reader flows and the stuck list (new; adjustable at W14).
  */
 
-/** The undo refused: old code changed the booking or event booking after T1 (W10 review L1). Left for a person. */
+/**
+ * The undo refused: old code changed the booking or event booking after T1 (W10 review L1). Left for a person.
+ * W86c2 (W86c1a "needs a decision" 3): the words name W86c1a's reasons too (the undo also leaves a booking that is
+ * checked in, has an add-on added, or has store credit or a gift card payment recorded against it: WQ118).
+ */
 export const CHANGED_SINCE_MESSAGE =
-  "This order's booking was changed after the order was started (cancelled, moved, or guests added or removed), so it wasn't cancelled automatically and nothing was given back. No payment was taken for it. Check the booking on the Bookings page (it stays as it is now), then press Close order on the Orders page to give back what the order still holds (needs the Issue refunds permission)."
+  "This order's booking was changed after the order was started (cancelled, moved, guests added or removed, checked in, an add-on added, or store credit or a gift card payment recorded against it), so it wasn't cancelled automatically and nothing was given back. No payment was taken for it. Check the booking on the Bookings page (it stays as it is now), then press Close order on the Orders page to give back what the order still holds (needs the Issue refunds permission)."
 
 /*
  * W13: words for memberships. The old route's where it had them (create-subscription/core.ts, through

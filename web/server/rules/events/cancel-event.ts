@@ -50,20 +50,15 @@ const EVENT_LOCKED_SQL = `${EVENT_SQL} FOR NO KEY UPDATE OF e`
 
 /**
  * The event's confirmed and pending bookings, oldest first: each confirmed one with the database's quote for every
- * place it has left (event_cancellation_quote) and the money still to refund on its order (Q39).
+ * place it has left (event_cancellation_quote) and the money still to refund on it (Q39). W86c2 (migration 038): the
+ * booking's own money owed, where until W86c2 it was its order's, which two events in one order would have shared.
  */
 const BOOKINGS_SQL = `
 SELECT eb.id, trim(concat_ws(' ', c.first_name, c.last_name)) AS name, eb.status, eb.places,
        CASE WHEN eb.status = 'confirmed' THEN public.event_cancellation_quote(eb.id, NULL::uuid[]) END AS quote,
-       COALESCE(paid.refund_owed_amount, 0)::text AS owed
+       eb.refund_owed_amount::text AS owed
 FROM event_bookings eb
 JOIN customers c ON c.id = eb.customer_id
-LEFT JOIN LATERAL (
-  SELECT o.refund_owed_amount
-  FROM order_line_items oli JOIN orders o ON o.id = oli.order_id
-  WHERE oli.event_booking_id = eb.id AND oli.item_type = 'event'
-  ORDER BY oli.created_at, oli.id LIMIT 1
-) paid ON true
 WHERE eb.event_id = $1::uuid AND eb.status IN ('confirmed', 'pending')
 ORDER BY eb.created_at, eb.id`
 
@@ -117,7 +112,7 @@ async function overviewOf(db: Queryable, eventId: string, event: EventRow): Prom
  * GET /events/:id/cancel/overview (getEventCancellationOverview): what the Cancel event dialog shows. The event's
  * name, whether it has ended or is cancelled already (and why), the customers with a payment in progress, and each
  * confirmed booking still to cancel with the full refund for the places it has left (the figure the screen sends back
- * with that booking's press, Q18), any problem (a place checked in) and any money owed on its order. Null for an
+ * with that booking's press, Q18), any problem (a place checked in) and any money owed on it (W86c2: its own). Null for an
  * event that is gone: the route answers NOT_FOUND (the old function answered null; W27 "Noticed" 3).
  */
 export async function eventCancelOverview(db: Queryable, eventId: string): Promise<EventCancelOverviewOutput | null> {

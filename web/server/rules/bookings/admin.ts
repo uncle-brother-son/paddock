@@ -64,7 +64,7 @@ import { adminRefusal, type AdminActor } from '@/server/rules/admin/refusal'
 import { LONDON_WALL_CLOCK_NOW_SQL, onOrAfterLondonDaySql, onOrBeforeLondonDaySql, withinLondonDaysSql } from '@/server/rules/time/london-day-sql'
 import { DEFAULT_WAIVER_VERSION, isWaiverMethodFor } from '@/server/rules/waivers/methods'
 import { BOOKING_ADMIN_NEW_WORDS, BOOKING_ADMIN_WORDS } from './admin-failure-messages'
-import { BOOKING_FLOWS_SQL, ORDER_BEING_PAID_SQL } from './load-booking'
+import { BOOKING_FLOWS_SQL, ORDER_BEING_PAID_NOT_ON_CARD_SQL, ORDER_BEING_PAID_SQL } from './load-booking'
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Who is reading, and the channel
@@ -226,9 +226,22 @@ const OPEN_FLOW_OF_BOOKING_SQL = `p.record_id = b.id AND p.flow IN ${BOOKING_FLO
 const PAYMENT_OPEN_ON_BOOKING_SQL = `(EXISTS (SELECT 1 FROM pending_reader_payments p WHERE ${OPEN_FLOW_OF_BOOKING_SQL}) OR ${ORDER_BEING_PAID_SQL})`
 
 /**
+ * W86c2 (W86c1a "needs a decision" 2): for a booking aliased `b`, nothing being paid on it is anything but the saved
+ * card: no open flow other than one the Worker started on a saved card, and no order being paid other than a Worker
+ * card order (load-booking.ts's ORDER_BEING_PAID_NOT_ON_CARD_SQL). Read beside PAYMENT_OPEN_ON_BOOKING_SQL: with a
+ * payment open, true means the card words. Until W86c2 an order being paid with no flow open was always the reader's.
+ */
+const CARD_ONLY_ON_BOOKING_SQL = `(NOT EXISTS (
+         SELECT 1 FROM pending_reader_payments p
+          WHERE ${OPEN_FLOW_OF_BOOKING_SQL} AND (p.snapshot->>'method' = 'card' AND (p.snapshot->>'request_id') IS NOT NULL) IS NOT TRUE
+       ) AND NOT ${ORDER_BEING_PAID_NOT_ON_CARD_SQL})`
+
+/**
  * What staff are told while a payment is still being taken on the booking, or null when none is: the card words when
  * every open flow on it is one the Worker started on a saved card (method `card` with its request id, as
  * load-booking.ts reads a flow), the reader words otherwise, including an order still being paid with no flow open.
+ * W86c2 (W86c1a "needs a decision" 2): the card words also for an order still being paid that is the Worker's on the
+ * saved card (CARD_ONLY_ON_BOOKING_SQL), as the desk's refusals now say (load-booking.ts, cardPaymentOnly).
  */
 export const paymentOpenWords = (open: boolean, cardOnly: boolean): string | null =>
   !open ? null : cardOnly ? BOOKING_ADMIN_WORDS.bookingPaymentOpenWords.cardPaymentOnBookingStillBeing : BOOKING_ADMIN_WORDS.readerPaymentOpen.cardReaderPaymentStillOpenOn
@@ -248,11 +261,7 @@ export async function getBookingDetail(db: Queryable, bookingId: string, reader:
     sql: `
 SELECT b.special_requests, b.refund_owed_amount::text AS refund_owed_amount,
        ${PAYMENT_OPEN_ON_BOOKING_SQL} AS payment_open,
-       COALESCE((
-         SELECT bool_and(p.snapshot->>'method' = 'card' AND (p.snapshot->>'request_id') IS NOT NULL)
-           FROM pending_reader_payments p
-          WHERE ${OPEN_FLOW_OF_BOOKING_SQL}
-       ), false) AS card_only
+       ${CARD_ONLY_ON_BOOKING_SQL} AS card_only
   FROM bookings b
  WHERE b.id = ${params.add(isUuid(bookingId) ? bookingId : null)}::uuid${ownOnly(reader, params)}`,
     params: params.values,

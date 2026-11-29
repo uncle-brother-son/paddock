@@ -19,7 +19,8 @@
 // and the old subscription's cancel (membership.ts), and T2. W86b: a basket with more than one booking, event or gift
 // card (bought or used), or a booking on `auto`, answers NOT_BUILT until W86c (oneOfEach). W86c1: T1 writes every
 // booking, gift card bought and gift card used of the basket, and a booking on `auto`; several events still answer
-// NOT_BUILT until W86c2 (their money owed is the order's, pooled).
+// NOT_BUILT until W86c2 (their money owed is the order's, pooled). W86c2 (migration 038): each event booking has its
+// own money owed, so several events are placed too, and nothing answers NOT_BUILT.
 import 'server-only'
 import type {
   BasketEventAttendee,
@@ -57,7 +58,6 @@ import {
   PAYMENT_UNCONFIRMED_MESSAGE,
   READER_INTENT_UNCONFIRMED_MESSAGE,
   REPLACED_UNCONFIRMED_MESSAGE,
-  SEVERAL_NOT_BUILT_MESSAGE,
   subscriptionWrongMessage,
 } from './failure-messages'
 import { finaliseOrder, MEMBERSHIP_DEFINITE, membershipPrecheck, type FinaliseOutcome } from './finalise-order'
@@ -147,14 +147,14 @@ function withoutLine(problem: BasketProblem): BasketProblem {
 
 /**
  * W86b (W86a plan 8), W86c1: a basket that can't be read at all (both forms of a kind, more than an order holds) is
- * refused as the quote refuses it, and several events answer NOT_BUILT before anything is touched until W86c2 (an
- * event booking's money owed is its order's, so two events in one order would share one figure: W86a plan 5.2 item
- * 3). Everything else is placed as sent, lists or single fields: T1 reads the lists either way.
+ * refused as the quote refuses it, before anything is touched. Everything else is placed as sent, lists or single
+ * fields: T1 reads the lists either way. W86c2 (migration 038): several events too, where until W86c2 they answered
+ * NOT_BUILT (an event booking's money owed was its order's, so two events in one order would have shared one figure:
+ * W86a plan 5.2 item 3). Each event booking has its own now.
  */
-function refuseNotBuilt(input: PlaceOrderInput): void {
+function refuseUnreadable(input: PlaceOrderInput): void {
   const shape = basketShapeProblem(input)
   if (shape) throw orderRefusal(shape)
-  if (basketLists(input).events.length > 1) throw new ApiError('NOT_BUILT', SEVERAL_NOT_BUILT_MESSAGE, { details: { notBuilt: ['several events'] } })
 }
 
 /** createOrder's first checks, which need no database. */
@@ -1660,18 +1660,7 @@ async function startReaderPayment(
 }
 
 export async function placeOrder(db: Db, sent: PlaceOrderInput, options: PlaceOrderOptions): Promise<PlaceOrderOutput> {
-  refuseNotBuilt(sent)
-  return placeBuilt(db, sent, options)
-}
-
-/**
- * W86c1: placeOrder past its NOT_BUILT refusal (several events, until W86c2), so the tests can prove now that T1, the
- * undo and the manual close already write and give back several events each on their own rows (the W86a plan's
- * planted bug 9). For tests only: no route calls it (place-order.test.ts holds that every file calling it is a test).
- */
-export const placeOrderPastNotBuiltForTests = (db: Db, sent: PlaceOrderInput, options: PlaceOrderOptions): Promise<PlaceOrderOutput> => {
-  const shape = basketShapeProblem(sent)
-  if (shape) throw orderRefusal(shape)
+  refuseUnreadable(sent)
   return placeBuilt(db, sent, options)
 }
 

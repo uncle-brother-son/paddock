@@ -413,6 +413,36 @@ const DECIMAL_TEXT = /^-?\d+(\.\d+)?$/
 export const samePence = (a: unknown, b: unknown): boolean =>
   typeof a === 'string' && typeof b === 'string' && DECIMAL_TEXT.test(a) && DECIMAL_TEXT.test(b) && Number(a).toFixed(2) === Number(b).toFixed(2)
 
+/**
+ * W86c2 (migration 038): columns added to a table after the recordings were made, each with the value it starts at.
+ * A recording made before then holds no such field on that table's rows, where the new side's row has it. It is passed
+ * over only at that starting value, on a row of that table: anything a press wrote there (an event booking left owing
+ * £20) is a difference like any other. Only these tables and columns.
+ */
+export const LATER_COLUMNS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  // 038: what is owed on the event booking itself, £0 until a place's card refund ends owed (brief W86c2 item 2).
+  event_bookings: { refund_owed_amount: '0.00' },
+}
+const TABLE_ROW_PATH = /^\.tables\.([a-z_]+)\.(?:added|changed)\[\d+\]$/
+/** True when `key` is one of LATER_COLUMNS on the row at `path`, and the new side holds the value it starts at. */
+export const laterColumnAtItsStart = (path: string, key: string, actual: unknown): boolean => {
+  const table = TABLE_ROW_PATH.exec(path)?.[1]
+  const columns = table === undefined ? undefined : LATER_COLUMNS[table]
+  return columns !== undefined && Object.hasOwn(columns, key) && columns[key] === actual
+}
+
+/**
+ * W86c2 (brief item 2): an event's store credit refund names its event booking (`event_booking_id`), so two events in
+ * one order each have their own. Every recording made before W86c2 holds null there. The new side's value is passed
+ * over only on a store credit row that is a refund on both sides, held null by the recording and naming an event
+ * booking the same run wrote (its `event_bookings#N` label): any other value, on any other row, is a difference.
+ */
+export function eventRefundNowNamesItsBooking(path: string, key: string, expected: Row, actual: Row): boolean {
+  if (TABLE_ROW_PATH.exec(path)?.[1] !== 'store_credit_transactions' || key !== 'event_booking_id') return false
+  const named = actual[key]
+  return expected[key] === null && typeof named === 'string' && /^event_bookings#\d+$/.test(named) && expected['reason'] === 'refund' && actual['reason'] === 'refund'
+}
+
 function walk(path: string, expected: unknown, actual: unknown, out: Difference[]): void {
   if (Array.isArray(expected) && Array.isArray(actual)) {
     const length = Math.max(expected.length, actual.length)
@@ -429,10 +459,14 @@ function walk(path: string, expected: unknown, actual: unknown, out: Difference[
     const a = expected as Row
     const b = actual as Row
     for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      // W86c2 (migration 038): a column the recording's table didn't have yet, at the value it starts at.
+      if (!(key in a) && laterColumnAtItsStart(path, key, b[key])) continue
       if (!(key in a)) out.push({ path: `${path}.${key}`, expected: undefined, actual: b[key] })
       else if (!(key in b)) out.push({ path: `${path}.${key}`, expected: a[key], actual: undefined })
       // W53 (migration 033): one of the fourteen columns' text, the same to the penny (`0` and `0.00`).
       else if (PENNY_TEXT_FIELDS.has(key) && a[key] !== b[key] && samePence(a[key], b[key])) continue
+      // W86c2: an event's store credit refund now names its event booking, where the recording held null.
+      else if (eventRefundNowNamesItsBooking(path, key, a, b)) continue
       else walk(`${path}.${key}`, a[key], b[key], out)
     }
     return

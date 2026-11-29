@@ -3856,7 +3856,7 @@ describe('staff app helpers', () => {
       describe('money owed on the attendee list (Q39)', () => {
         const page = () => readFileSync(path.join(appDir, 'frontend/pages/EventAttendeesPage.tsx'), 'utf8')
 
-        it("the old loader (as pinned from step G's old code: W61 deleted the staff app's) reads the order that paid for each booking and the money still to refund on it, as the Worker's loader does", async () => {
+        it("the old loader (as pinned from step G's old code: W61 deleted the staff app's) reads the order that paid for each booking and the money still to refund on it, as the Worker's loader does (W86c2: the booking's own money owed)", async () => {
           // W64a item 7: the old loader's two parts, as this test matched them in the old code, pinned in testing/old-words.json.
           const loader = OLD_WORDS.facts.attendeeListLoader
           const worker = readFileSync(path.join(appDir, '..', 'paddock/web/server/rules/events/attendee-list.ts'), 'utf8')
@@ -3864,8 +3864,12 @@ describe('staff app helpers', () => {
           const from = /LEFT JOIN LATERAL \(\s+SELECT o\.id AS order_id, o\.refund_owed_amount\s+FROM order_line_items oli JOIN orders o ON o\.id = oli\.order_id\s+WHERE oli\.event_booking_id = eb\.id AND oli\.item_type = 'event'\s+ORDER BY oli\.created_at, oli\.id LIMIT 1\s+\) paid ON true/
           expect(loader.read ?? '').toMatch(read)
           expect(loader.from ?? '').toMatch(from)
-          expect(worker).toMatch(read)
-          expect(worker).toMatch(from)
+          // W86c2 (migration 038): the Worker reads the same order that paid for the booking, and the booking's own money
+          // owed (event_bookings.refund_owed_amount), where the old loader and the Worker until W86c2 read the order's.
+          const workerRead = /paid\.order_id, eb\.refund_owed_amount::text AS refund_owed_amount/
+          const workerFrom = /LEFT JOIN LATERAL \(\s+SELECT oli\.order_id\s+FROM order_line_items oli\s+WHERE oli\.event_booking_id = eb\.id AND oli\.item_type = 'event'\s+ORDER BY oli\.created_at, oli\.id LIMIT 1\s+\) paid ON true/
+          expect(worker).toMatch(workerRead)
+          expect(worker).toMatch(workerFrom)
           // Read-only, as it was.
           expect(loader.writes).toBe(false)
         })

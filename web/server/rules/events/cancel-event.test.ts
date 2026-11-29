@@ -5,6 +5,7 @@ import { GET as overviewRoute } from '@/app/api/v1/staff/events/[eventId]/cancel
 import { POST as eventCancelRoute } from '@/app/api/v1/staff/events/[eventId]/cancel/route'
 import { POST as orderOwedRoute } from '@/app/api/v1/staff/orders/[orderId]/refunds/owed/route'
 import type { Db } from '@/server/db'
+import { ORDER_OWED_TOTAL_SQL } from '@/server/rules/orders/money-owed'
 import { EVENT_BOOKING_REFUND_OPEN_MESSAGE, REFUND_PATH_OFF_MESSAGE } from '@/server/rules/refunds/failure-messages'
 import { insert } from '@/server/rules/testing/database'
 import { BOOKING_KINDS_ON, withSwitch } from '@/server/rules/testing/sweep/booking-presses'
@@ -168,7 +169,12 @@ const placeRows = async (eventBookingId: string) =>
      FROM event_attendees WHERE event_booking_id = $1 ORDER BY created_at, id`,
     [eventBookingId]
   )
-const orderRow = async (orderId: string) => (await db.query<{ payment_status: string; owed: string }>('SELECT payment_status, refund_owed_amount::text AS owed FROM orders WHERE id = $1', [orderId]))[0]
+/**
+ * W86c2 (migration 038): `owed` is what is owed on the order as its Refund the rest takes it, its own figure and its
+ * event bookings' together; `own` the order's own figure alone (an event's money is its booking's own now).
+ */
+const ORDER_OWED_READ_SQL = `SELECT o.payment_status, ${ORDER_OWED_TOTAL_SQL}::numeric(10,2)::text AS owed, o.refund_owed_amount::text AS own FROM orders o WHERE o.id = $1`
+const orderRow = async (orderId: string) => (await db.query<{ payment_status: string; owed: string; own: string }>(ORDER_OWED_READ_SQL, [orderId]))[0]
 // In amount order: two rows written back to back can share a millisecond on the tests' database.
 const creditRefunds = async () => db.query<{ amount: string; customer_id: string }>("SELECT amount::text AS amount, customer_id FROM store_credit_transactions WHERE reason = 'refund' ORDER BY amount, id")
 const auditRows = async (action: string) => db.query<{ entity_id: string; actor_id: string | null; details: Record<string, unknown> }>('SELECT entity_id, actor_id, details FROM audit_log WHERE action = $1 ORDER BY at, ctid', [action])
@@ -678,7 +684,8 @@ describe("review L1 (W30 review, must): an undo after a refused card refund neve
         [true, '40.00', '0.00', '0.00'],
       ])
       expect(await eventRow()).toMatchObject({ active: false, cancelled: true, places_booked: 0 })
-      expect(await orderRow(sam.orderId)).toMatchObject({ owed: '80.00' })
+      // W86c2 (migration 038): owed on the event booking itself, and so on the order as its Refund the rest takes it.
+      expect(await orderRow(sam.orderId)).toMatchObject({ owed: '80.00', own: '0.00' })
       expect(await creditRefunds()).toHaveLength(0)
       expect(moneyBack(stripe)).toBe(before)
       const finished = await auditRows('event_booking.refund_finished')

@@ -19,10 +19,19 @@
 // claim finished.
 // - Refused (nothing went): marked on the claim, then R1 undone in one transaction (the places booked again), with the
 //   old words. Never store credit instead (Wayne, 14 Nov). If the released places have been sold since, or the undo
-//   fails, the cancel stands and the card money is owed on the booking's order with Stripe's reason (Q39).
+//   fails, the cancel stands and the card money is owed on the event booking with Stripe's reason (Q39).
 // - No clear answer: the claim is held and the places stay cancelled. No press ever sends it again: reconcile lists
-//   the refunds on the payment, matches `metadata.claim_id`, and runs R2 (found) or leaves the money owed on the order
-//   (not found). While a claim holds the order, every other cancel on the booking is refused (`refund_open`).
+//   the refunds on the payment, matches `metadata.claim_id`, and runs R2 (found) or leaves the money owed on the event
+//   booking (not found). While a claim holds the order, every other cancel on the booking is refused (`refund_open`).
+//
+// W86c2 (migration 038; the W86a plan 5.2 item 3 and 4), so two events in one order each keep their own money:
+// - Money owed is the event booking's own (event_bookings.refund_owed_amount), where until W86c2 it was its order's
+//   figure. Staff settle it from the order as before (Refund the rest and It already arrived on the order take its own
+//   figure and its event bookings' together: orders/refund-lines.ts).
+// - The card part is capped by the event line's own card money too (what its line still holds less what has gone back
+//   to the card on it), as a booking's card part is by its line, beside the order's card money left. The cash is capped
+//   by the order's cash left and by the places' value, which is what the event line still holds.
+// - Its store credit row names the event booking (store_credit_transactions.event_booking_id), as well as its order.
 //
 // Check-in (W52: on the Worker, server/rules/events/attendance.ts) holds the event's row FOR SHARE before its own
 // statement, so it and R1, which holds the same row FOR NO KEY UPDATE, take turns: a check-in pressed while a cancel
@@ -35,9 +44,9 @@
 // booking has left, no cut-off rule, Card or Store credit only (Q42: a cash booking goes to store credit there). On a
 // live event it is refused, so a screen can't use it to skip the cut-off. And (W30 review L1) the undo never puts
 // places back, or the booking back to confirmed, on an event cancelled since R1: the cancel stands and the card money
-// is owed on the order, as when the places have been resold. (A cancel made on an event that was already cancelled,
-// the whole-event run's own press, is still put back after a refusal: the booking is then still to cancel, and Retry
-// presses it again.)
+// is owed on the event booking (W86c2; on its order until then), as when the places have been resold. (A cancel made
+// on an event that was already cancelled, the whole-event run's own press, is still put back after a refusal: the
+// booking is then still to cancel, and Retry presses it again.)
 //
 // W33 (E-plan 4.11; Wayne's Q44, 15 Nov): the same R1 on the customer channel, for the website's cancel (the words and
 // the answer's shape are server/rules/customer/cancels.ts). The signed-in customer cancels their own booking's places
@@ -60,7 +69,7 @@ import type { StripeClient } from '@/server/stripe/client'
 import { stripeTiming, type StripeTiming } from '@/server/stripe/deadline'
 import { inC1 } from '@/server/rules/bookings/money-in'
 import { loadOrderCardPortion, recordOrderPaymentStatus } from '@/server/rules/bookings/money-left'
-import { raiseMoneyOwed } from '@/server/rules/orders/money-owed'
+import { raiseEventBookingMoneyOwed } from '@/server/rules/orders/money-owed'
 import { orderCashLeft } from '@/server/rules/orders/refund-lines'
 import {
   markStepEClaimRefused,
@@ -115,7 +124,7 @@ export interface EventFinishedBy {
   why?: string
 }
 
-/** What a claim ended with. `owed`: card money that never went, left on the booking's order as still to refund (Q39). */
+/** What a claim ended with. `owed`: card money that never went, left on the event booking as still to refund (Q39; W86c2). */
 export interface EventClaimOutcome {
   /** The card part, when it went. */
   went: CardPart[]
@@ -133,7 +142,7 @@ export interface EventClaimFinished {
   storeCreditRefunded: number
   cashRefunded: number
   storeCreditBalance?: number
-  /** What is still to refund on the booking's order after this. */
+  /** What is still to refund on the event booking after this (W86c2: its own; until then, its order's). */
   refundOwed: number
 }
 
@@ -261,20 +270,37 @@ async function bookingIds(db: Queryable, eventBookingId: string): Promise<Bookin
   return row ? { eventId: row.event_id, customerId: row.customer_id, lineId: row.line_id, orderId: row.order_id } : null
 }
 
-/** Where a refund of `value` would go, for the dialog: the card part and the rest of a Card refund, the cash Q42 allows, and any money owed. */
-async function destinations(db: Queryable, ids: BookingIds | null, value: number): Promise<Pick<EventCancelQuoteOutput, 'cardAmount' | 'storeCreditAmount' | 'cashAmount' | 'refundOwed'>> {
+/**
+ * W86c2 (the W86a plan 5.2 item 4): what the event's line can still give back to the card, as a booking's line caps its
+ * card part: its total less its promo share, less the card money that has gone back on it, never below £0. The order's
+ * card money left is shared by all its lines (whichever asks first), so with two events in one order this is what keeps
+ * one event's card refund to its own line. Fixed text.
+ */
+const EVENT_LINE_CARD_LEFT_SQL = 'SELECT GREATEST(line_total - COALESCE(discount_amount, 0) - card_refunded_amount, 0)::text AS card_left FROM order_line_items WHERE id = $1::uuid'
+/** W86c2 (migration 038): what is owed on the event booking itself. Fixed text. */
+const EVENT_BOOKING_OWED_SQL = 'SELECT refund_owed_amount::text AS owed FROM event_bookings WHERE id = $1::uuid'
+/** W86c2: the store credit row an event cancel's refund wrote names its event booking (store_credit_apply takes none). */
+const NAME_EVENT_BOOKING_ON_CREDIT_SQL = 'UPDATE store_credit_transactions SET event_booking_id = $1::uuid WHERE id = $2::uuid AND event_booking_id IS NULL RETURNING id'
+
+const eventLineCardLeft = async (db: Queryable, lineId: string): Promise<number> =>
+  Math.max(0, round2(amountOf((await db.query<{ card_left: string }>(EVENT_LINE_CARD_LEFT_SQL, [lineId]))[0]?.card_left)))
+const owedOnEventBooking = async (db: Queryable, eventBookingId: string): Promise<number> =>
+  round2(amountOf((await db.query<{ owed: string }>(EVENT_BOOKING_OWED_SQL, [eventBookingId]))[0]?.owed))
+
+/**
+ * Where a refund of `value` would go, for the dialog: the card part and the rest of a Card refund, the cash Q42 allows, and any money owed.
+ * W86c2: the card part capped by the event line's own card money too (as R1 caps it), and the money owed the event
+ * booking's own (migration 038), where it was its order's.
+ */
+async function destinations(db: Queryable, eventBookingId: string, ids: BookingIds | null, value: number): Promise<Pick<EventCancelQuoteOutput, 'cardAmount' | 'storeCreditAmount' | 'cashAmount' | 'refundOwed'>> {
   let cardAmount = 0
   let cashAmount = 0
-  let refundOwed = 0
-  if (ids?.orderId) {
-    if (value > 0) {
-      const portion = await loadOrderCardPortion(db, ids.orderId)
-      if (portion?.paymentIntentId) cardAmount = round2(Math.min(value, portion.cardPortionRemaining))
-      cashAmount = round2(Math.min(value, await orderCashLeft(db, ids.orderId)))
-    }
-    refundOwed = round2(amountOf((await db.query<{ owed: string }>('SELECT refund_owed_amount::text AS owed FROM orders WHERE id = $1::uuid', [ids.orderId]))[0]?.owed))
+  if (ids?.orderId && value > 0) {
+    const portion = await loadOrderCardPortion(db, ids.orderId)
+    if (portion?.paymentIntentId) cardAmount = round2(Math.min(value, portion.cardPortionRemaining, ids.lineId ? await eventLineCardLeft(db, ids.lineId) : 0))
+    cashAmount = round2(Math.min(value, await orderCashLeft(db, ids.orderId)))
   }
-  return { cardAmount, storeCreditAmount: round2(value - cardAmount), cashAmount, refundOwed }
+  return { cardAmount, storeCreditAmount: round2(value - cardAmount), cashAmount, refundOwed: await owedOnEventBooking(db, eventBookingId) }
 }
 
 const quoteOutput = (quote: Quote, where: Awaited<ReturnType<typeof destinations>>): EventCancelQuoteOutput => ({
@@ -290,7 +316,7 @@ const quoteOutput = (quote: Quote, where: Awaited<ReturnType<typeof destinations
 /**
  * POST /event-bookings/:id/cancel/quote (getEventCancellationQuote): what the Cancel place / Cancel booking dialog
  * shows and sends back (Q18): what the places are worth now, the cut-off (Q43), where a Card refund would go, the cash
- * that can be handed back (Q42) and any money owed on the booking's order (Q39). Refused, with the cancel's own words,
+ * that can be handed back (Q42) and any money owed on the booking (Q39; W86c2: its own). Refused, with the cancel's own words,
  * while a refund on the booking's order is still being checked: the cancel would be refused too.
  */
 export async function quoteEventPlacesCancel(db: Queryable, eventBookingId: string, attendeeIds: readonly string[] | undefined): Promise<EventCancelQuoteOutput> {
@@ -300,7 +326,7 @@ export async function quoteEventPlacesCancel(db: Queryable, eventBookingId: stri
     if (holding) throw refundOpenRefusal('event_booking', holding.on)
   }
   const quote = await quotePlaces(db, eventBookingId, attendeeIds, 'quote')
-  return quoteOutput(quote, await destinations(db, ids, quote.value))
+  return quoteOutput(quote, await destinations(db, eventBookingId, ids, quote.value))
 }
 
 // --- W33: the customer channel's own checks
@@ -426,7 +452,7 @@ async function cancelR1(tx: Tx, eventBookingId: string, input: CancelEventPlaces
   if (value > 0 && (!ids?.lineId || !ids.orderId)) throw eventCancelRefusal('NOT_FOUND', 'order_not_found', WORDS.orderLineNotFound)
 
   // The refund staff confirmed (Q18; bug E9: the dialog showed one figure and another went). £0 for No refund.
-  const asItStands = async (): Promise<EventCancelQuoteOutput> => quoteOutput(quote, await destinations(tx, ids, quote.value))
+  const asItStands = async (): Promise<EventCancelQuoteOutput> => quoteOutput(quote, await destinations(tx, eventBookingId, ids, quote.value))
   const confirmed = input.confirmed?.refund
   if (typeof confirmed !== 'number' || !Number.isFinite(confirmed)) {
     throw eventCancelRefusal('VALIDATION', 'amount_not_confirmed', NEW_WORDS.amountNotConfirmed, 'cancel_places', { field: 'confirmed', quote: await asItStands() })
@@ -436,7 +462,10 @@ async function cancelR1(tx: Tx, eventBookingId: string, input: CancelEventPlaces
   }
 
   // Where it goes: the card capped at the order's card money left, or Q42's cash capped at the cash paid on the order;
-  // the rest to store credit. No card payment on the order: it all goes to store credit, as before.
+  // the rest to store credit. No card payment on the order: it all goes to store credit, as before. W86c2 (the W86a
+  // plan 5.2 item 4): the card also capped at the event line's own card money left (EVENT_LINE_CARD_LEFT_SQL), as a
+  // booking's card part is at its line, and as the quote shows it; the cash is capped by `value`, the places' share of
+  // what the event line still holds.
   let cardAmount = 0
   let cash = 0
   let paymentIntentId: string | null = null
@@ -445,7 +474,7 @@ async function cancelR1(tx: Tx, eventBookingId: string, input: CancelEventPlaces
       const portion = await loadOrderCardPortion(tx, ids.orderId)
       if (!portion) throw eventCancelRefusal('NOT_FOUND', 'order_not_found', WORDS.orderNotFound)
       paymentIntentId = portion.paymentIntentId
-      if (paymentIntentId) cardAmount = round2(Math.min(value, portion.cardPortionRemaining))
+      if (paymentIntentId) cardAmount = round2(Math.min(value, portion.cardPortionRemaining, ids.lineId ? await eventLineCardLeft(tx, ids.lineId) : 0))
     }
     if (refund === 'cash') {
       const cashLeft = await orderCashLeft(tx, ids.orderId)
@@ -602,10 +631,11 @@ function cancelOf(claim: EventBookingClaim): EventPlacesCancelled {
  * R2, inside a transaction the caller opened: the booking's order locked (then its customer, the event and the event
  * booking), then, unless the claim is finished already (null): what was given back written on the claim's places
  * (shared out by unit price, the remainder on the last, as before); the card part that went added to the event line;
- * the plan's store credit given as one store credit refund linked to the order; card money that never went, or that
- * Stripe refused, left on the order as owed (Q39: never as store credit instead); the event line stamped once the
- * booking is fully cancelled; the order's status worked out again; the cancel's own row and the claim's finished row.
- * Throws on any failure, so the caller's transaction keeps nothing.
+ * the plan's store credit given as one store credit refund linked to the order (W86c2: and naming the event booking);
+ * card money that never went, or that Stripe refused, left on the event booking as owed (Q39: never as store credit
+ * instead; W86c2: on the event booking itself, where it was its order's); the event line stamped once the booking is
+ * fully cancelled; the order's status worked out again; the cancel's own row and the claim's finished row. Throws on any
+ * failure, so the caller's transaction keeps nothing.
  */
 export async function finishEventClaimInTransaction(tx: Tx, claim: EventBookingClaim, outcome: EventClaimOutcome, by: EventFinishedBy): Promise<EventClaimFinished | null> {
   const cancelled = cancelOf(claim)
@@ -645,15 +675,20 @@ export async function finishEventClaimInTransaction(tx: Tx, claim: EventBookingC
     // "The rest went back to the card" is said only when it did (a card part left owed hasn't gone back).
     const note = `${cash > 0 ? EVENT_STORE_CREDIT_AFTER_CASH_NOTE(eventName) : eventStoreCreditNote(eventName, cardRefunded)} [ref ${crypto.randomUUID()}]`
     const applied = (
-      await tx.query<{ result: { ok?: boolean; reason?: string; balance?: number | string } | null }>(
+      await tx.query<{ result: { ok?: boolean; reason?: string; balance?: number | string; transaction_id?: string } | null }>(
         'SELECT public.store_credit_apply($1::uuid, $2::numeric, $3::text, $4::uuid, NULL::uuid, $5::uuid, $6::text, NULL::uuid) AS result',
         [locks.customerId, storeCredit, 'refund', claim.orderId, claim.staffId, note]
       )
     )[0]?.result
     if (applied?.ok !== true) throw new Error(`The store credit refund was refused: ${applied?.reason ?? 'no answer'}.`)
+    // W86c2 (the W86a plan 5.2 item 4): the row names its event booking beside its order, so two events in one order
+    // each have their own (store_credit_apply takes a session booking, not an event booking). Its own row only.
+    const named = applied.transaction_id ? await tx.query(NAME_EVENT_BOOKING_ON_CREDIT_SQL, [claim.eventBookingId, applied.transaction_id]) : []
+    if (named.length !== 1) throw new Error(`The store credit refund of event refund claim ${claim.id} was not linked to its event booking.`)
     balance = applied.balance !== undefined && applied.balance !== null ? Number(applied.balance) : undefined
   }
-  const owedNow = owed > 0 ? await raiseMoneyOwed(tx, claim.orderId, owed) : round2(amountOf((await tx.query<{ owed: string }>('SELECT refund_owed_amount::text AS owed FROM orders WHERE id = $1::uuid', [claim.orderId]))[0]?.owed))
+  // W86c2 (migration 038): what never went is owed on the event booking itself, where it was its order's.
+  const owedNow = owed > 0 ? await raiseEventBookingMoneyOwed(tx, claim.eventBookingId, owed) : await owedOnEventBooking(tx, claim.eventBookingId)
   await stampEventLine(tx, claim.eventBookingId)
   await recordOrderPaymentStatus(tx, claim.orderId)
 
@@ -717,7 +752,8 @@ export async function finishEventClaim(db: Db, claim: EventBookingClaim, outcome
  * The undo can't put the places back: the places R1 released have been booked by someone else since, so the event has
  * no room for them; or (W31, W30 review L1) the whole event has been cancelled since R1, and a booking must never go
  * back to confirmed on a cancelled event. Thrown inside the undo's transaction, so nothing of the undo is kept: the
- * cancel stands, and the press finishes the claim there and then with the card money owed on the order (E-plan 4.4).
+ * cancel stands, and the press finishes the claim there and then with the card money owed on the event booking (E-plan
+ * 4.4; W86c2: on the event booking itself).
  */
 export class EventPlacesPutBackBlocked extends Error {
   /** `booked`: the event has no room for them any more. `event_cancelled` (W31): the event was cancelled after R1. */
@@ -803,7 +839,7 @@ type Pressed = { finished: EventClaimFinished; held?: Held } | { finished: null;
 
 /**
  * The card part was refused and the undo didn't put the places back (they have been sold, or it failed), so the cancel
- * stands. The claim is finished now with no card money gone and the card money owed on the order, Stripe's reason
+ * stands. The claim is finished now with no card money gone and the card money owed on the event booking, Stripe's reason
  * kept: a person uses Refund the rest. R2 gives the plan's store credit all the same, and the words name it (W30a). If the finish fails too, the claim stays open with the refusal's mark, and reconcile
  * finishes it the same way. Null when the claim was finished already (the undo's COMMIT went through and only its
  * answer was lost).
@@ -881,7 +917,7 @@ export async function cancelEventPlaces(db: Db, eventBookingId: string, input: C
   const timing = stripeTiming(options.startedAt ?? Date.now(), options.now ?? Date.now)
   const unlocked = await bookingIds(db, eventBookingId)
   // A COMMIT with no answer (INTERNAL) may have saved a claim whose card part was never sent: reconcile finds it,
-  // finds nothing in Stripe, and the money ends as owed on the booking's order (Refund the rest).
+  // finds nothing in Stripe, and the money ends as owed on the event booking (Refund the rest on its order).
   const started = await inC1(db, (tx) => cancelR1(tx, eventBookingId, input, refund, options, stripe?.keyLivemode ?? null, unlocked), notSaved)
   if (started.kind === 'done') return started.output
   if (!stripe) throw new Error('A card refund was planned with no Stripe client.')

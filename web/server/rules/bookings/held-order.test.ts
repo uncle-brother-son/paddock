@@ -9,12 +9,14 @@ import { replay, startReplay, type ReplayEnvironment } from '@/server/rules/test
 import { workerSide } from '@/server/rules/testing/sweep/worker'
 import { reconcile, SCHEDULED_LIMITS } from '@/server/rules/orders/reconcile'
 import { BOOKING_ADMIN_NEW_WORDS } from './admin-failure-messages'
-import { READER_PAYMENT_OPEN_MESSAGE } from './failure-messages'
+import { CARD_PAYMENT_OPEN_MESSAGE, READER_PAYMENT_OPEN_MESSAGE } from './failure-messages'
 
 // W86c1a (WQ118, Wayne 29 Nov; W86c1 review S2): a booking can't be changed at the desk while its Worker card or reader
 // payment is still unconfirmed, however old. It counts as being paid (load-booking.ts, ORDER_BEING_PAID_SQL) until
 // reconcile confirms or undoes the order, or staff close it from the stuck list. Each desk action the brief names is
 // pressed as its dialog presses it, through the staff app's own function, so what it answers is what the screen shows.
+// W86c2 (W86c1a "needs a decision" 2): a booking held by a Worker order on the saved card is refused in the card words
+// (CARD_PAYMENT_OPEN_MESSAGE), where W86c1a kept the reader's; one held by a reader order keeps the reader's.
 
 const holder = vi.hoisted(() => ({ db: null as unknown }))
 vi.mock('@/server/db/connection', () => ({
@@ -95,23 +97,23 @@ async function bookingState(bookingId: string) {
 }
 
 describe('W86c1a (WQ118): a held Worker order holds its bookings at the desk, however old', () => {
-  it("held on the saved card (the money taken, the answer lost twice): every desk action is refused in its existing words, at 16 minutes and three days on, and nothing changes; once reconcile confirms the payment, the desk can act", async () => {
+  it("held on the saved card (the money taken, the answer lost twice): every desk action is refused in the card words (W86c2), at 16 minutes and three days on, and nothing changes; once reconcile confirms the payment, the desk can act", async () => {
     await onASeed(async (stripe) => {
       const { orderId, bookingId } = await held(stripe, 'card', 'lost_response')
       const desk = workerSide()(db, stripe)
       const refusedEverywhere = async () => {
         const before = await bookingState(bookingId)
-        const refused = { reason: 'reader_payment_open', message: READER_PAYMENT_OPEN_MESSAGE }
+        const refused = { reason: 'card_payment_open', message: CARD_PAYMENT_OPEN_MESSAGE }
         // The booking window: the words every one of its buttons is greyed with (BookingDetailContent's blockedReason).
-        expect(await desk.call('getBookingDetail', { bookingId })).toMatchObject({ readerPaymentOpenMessage: READER_PAYMENT_OPEN_MESSAGE })
+        expect(await desk.call('getBookingDetail', { bookingId })).toMatchObject({ readerPaymentOpenMessage: CARD_PAYMENT_OPEN_MESSAGE })
         // Add Guest, and add-ons on their own (the same dialog and function).
         expect(await desk.call('addBookingGuest', { bookingId, guestName: 'Jo Guest', guestEmail: 'jo@example.com', guestsOver18Confirmed: true, payment: { method: 'cash' } })).toMatchObject({ added: false, ...refused })
         expect(await desk.call('addBookingGuest', { bookingId, addons: [{ addonId: ID.addon, quantity: 1 }], payment: { method: 'cash' } })).toMatchObject({ added: false, ...refused })
         // Check In: thrown in the Worker's words, which the Bookings page shows as its toast.
         await expect(desk.call('setBookingCheckedIn', { bookingId, checkedIn: true })).rejects.toThrow(BOOKING_ADMIN_NEW_WORDS.paymentOpenCheckIn)
         // Cancel & Refund, and Part refund: the dialogs show the refusal's words (the press here throws them, as the dialog shows them).
-        await expect(desk.call('refundBooking', { bookingId, refundMethod: 'card' })).rejects.toThrow(READER_PAYMENT_OPEN_MESSAGE)
-        await expect(desk.call('refundBooking', { bookingId, refundMethod: 'card', amount: 5, reason: 'A towel was missing.' })).rejects.toThrow(READER_PAYMENT_OPEN_MESSAGE)
+        await expect(desk.call('refundBooking', { bookingId, refundMethod: 'card' })).rejects.toThrow(CARD_PAYMENT_OPEN_MESSAGE)
+        await expect(desk.call('refundBooking', { bookingId, refundMethod: 'card', amount: 5, reason: 'A towel was missing.' })).rejects.toThrow(CARD_PAYMENT_OPEN_MESSAGE)
         // Move.
         expect(await desk.call('moveBooking', { bookingId, newSessionId: LATER, confirmed: true, payment: { method: 'cash' } })).toMatchObject({ moved: false, ...refused })
         expect(await bookingState(bookingId)).toEqual(before)

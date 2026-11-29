@@ -13,6 +13,11 @@
 // order (refunds/claims.ts, eventBookingRefundOpenSql): with two event bookings on one order, a refund of one being
 // checked no longer makes the other's settled shortfall read "still being checked". The one booking a place cancel
 // answers is unchanged: it doesn't carry `refund_open` (the screen reads the list again).
+//
+// W86c2 (migration 038): `refund_owed_amount` is the booking's own money owed (event_bookings.refund_owed_amount),
+// where until W86c2 it was its order's figure, which two events in one order would have shared (each row showing the
+// order's whole figure). `order_id` is still the order that paid for it: the owed bar's buttons act on that order, and
+// settle its own figure and its event bookings' together (orders/refund-lines.ts).
 import 'server-only'
 import type { EventAttendeeBooking, EventAttendeeRow, EventAttendeesRouteOutput } from '@/contracts'
 import type { Queryable } from '@/server/db'
@@ -33,12 +38,12 @@ SELECT eb.id, eb.customer_id, c.first_name AS customer_first_name, c.last_name A
        COALESCE((SELECT min(o.created_at) FROM order_line_items oli JOIN orders o ON o.id = oli.order_id
                  WHERE oli.event_booking_id = eb.id), eb.created_at) AS ordered_at,
        eb.cancelled_at, eb.cancel_reason,
-       paid.order_id, COALESCE(paid.refund_owed_amount, 0)::numeric(10,2)::text AS refund_owed_amount${more}
+       paid.order_id, eb.refund_owed_amount::text AS refund_owed_amount${more}
 FROM event_bookings eb
 JOIN customers c ON c.id = eb.customer_id
 LEFT JOIN LATERAL (
-  SELECT o.id AS order_id, o.refund_owed_amount
-  FROM order_line_items oli JOIN orders o ON o.id = oli.order_id
+  SELECT oli.order_id
+  FROM order_line_items oli
   WHERE oli.event_booking_id = eb.id AND oli.item_type = 'event'
   ORDER BY oli.created_at, oli.id LIMIT 1
 ) paid ON true

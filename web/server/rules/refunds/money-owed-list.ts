@@ -5,8 +5,12 @@
 // screens don't list (a refunded order, a cancelled or lapsed booking, a cancelled event booking). This read lists
 // every one, so staff no longer need to know where to look and the lead's live counts stop being needed.
 //
-// - An order and a booking each appear once. An event booking has no money owed of its own: its money is its order's
-//   (E-plan 4.4), so it is shown beside that order, never as a line of its own.
+// - An order and a booking each appear once. An event booking had no money owed of its own until W86c2: its money was
+//   its order's (E-plan 4.4), so it is shown beside that order, never as a line of its own. W86c2 (migration 038): it
+//   has its own figure now (event_bookings.refund_owed_amount), but its order settles it with the order's own (Refund
+//   the rest and It already arrived on the order take both), so it is still shown beside that order, and the order's
+//   amount is the two together (ORDER_OWED_TOTAL_SQL): an order owing nothing of its own whose event booking owes is
+//   listed.
 // - "How long it has been owed" is read from the records that raise it (a claim finished with money owed, a refund
 //   that failed later): the first one since money was last taken off (Refund the rest, It already arrived), or, when
 //   none is later than that (part of it was taken off and the rest stayed), the newest one before. Null when no
@@ -20,6 +24,7 @@ import type { LapsedKeptItem, MoneyOwedEventBooking, MoneyOwedItem, MoneyOwedOut
 import type { Queryable, SqlParam } from '@/server/db'
 import { BOOKING_LAPSED } from '@/server/rules/bookings/cancel'
 import { lapseFacts, type LapsedDetails } from '@/server/rules/bookings/lapse-facts'
+import { ORDER_OWED_TOTAL_SQL } from '@/server/rules/orders/money-owed'
 import { MONEY_OWED_WORDS } from './failure-messages'
 
 /** How far back the money kept on lapsed bookings is listed: it is for information, and nothing is done with it. */
@@ -29,12 +34,12 @@ const round2 = (n: number): number => Math.round(n * 100) / 100
 const iso = (value: unknown): string => (value instanceof Date ? value.toISOString() : String(value ?? ''))
 const name = (row: { first_name: string; last_name: string }): string => `${row.first_name} ${row.last_name}`.trim()
 
-/** Every order with money owed. */
+/** Every order with money owed: its own, or (W86c2) an event booking's it paid for, both together. */
 const ORDERS_OWED_SQL = `
-SELECT o.id, o.customer_id, o.refund_owed_amount::text AS owed, c.first_name, c.last_name
+SELECT o.id, o.customer_id, ${ORDER_OWED_TOTAL_SQL}::text AS owed, c.first_name, c.last_name
 FROM orders o
 JOIN customers c ON c.id = o.customer_id
-WHERE o.refund_owed_amount > 0
+WHERE ${ORDER_OWED_TOTAL_SQL} > 0
 ORDER BY o.created_at, o.id`
 
 /** The event bookings the order (`$1`) paid for: each has an event line on it. */

@@ -40,7 +40,8 @@ export const eventCancelQuoteRouteInputSchema = eventCancelQuoteInputSchema.exte
 /**
  * The quote, in the old function's fields: what the places are worth now (event_cancellation_quote), the cut-off, and
  * where a Card refund would go. New from W30: the cash that can be handed back (Q26) and any money owed on the
- * booking's order (Q39). A refusal is an ApiError whose details carry the old reason and words.
+ * booking (Q39; W86c2, migration 038: the booking's own, where it was its order's). A refusal is an ApiError whose
+ * details carry the old reason and words.
  */
 export const eventCancelQuoteOutputSchema = z.object({
   places: z.number(),
@@ -50,7 +51,10 @@ export const eventCancelQuoteOutputSchema = z.object({
   refundCutoffAt: z.string().nullable(),
   beforeCutoff: z.boolean(),
   eventStarted: z.boolean(),
-  /** The card part of a Card refund: capped at the order's card money still refundable, 0 with no card on the order. */
+  /**
+   * The card part of a Card refund: capped at the order's card money still refundable (W86c2: and at the event line's
+   * own), 0 with no card on the order.
+   */
   cardAmount: z.number(),
   /** The rest of a Card refund, to store credit. */
   storeCreditAmount: z.number(),
@@ -125,7 +129,10 @@ export const eventAttendeeBookingSchema = z.object({
   ordered_at: z.string(),
   cancelled_at: z.string().nullable(),
   cancel_reason: z.string().nullable(),
-  /** W30 (Q39): the order that paid for the booking (null when its order line is gone), and the money still to refund on it. */
+  /**
+   * W30 (Q39): the order that paid for the booking (null when its order line is gone), and the money still to refund on
+   * the booking (W86c2, migration 038: its own; its order's until then). The owed bar's buttons act on that order.
+   */
   order_id: id.nullable().optional(),
   refund_owed_amount: z.string().optional(),
   attendees: z.array(eventAttendeeRowSchema),
@@ -135,7 +142,8 @@ export type EventAttendeeBooking = z.infer<typeof eventAttendeeBookingSchema>
 /**
  * cancelEventPlaces's answer once the cancel (R1) has committed, in the old function's fields. `held`: a card refund
  * got no clear answer (or went and couldn't be recorded yet), so the claim is held for reconcile; the places stay
- * cancelled. `refundOwed`: money left on the booking's order as still to refund (Q39).
+ * cancelled. `refundOwed`: money left on the booking as still to refund (Q39; W86c2, migration 038: the booking's own,
+ * where it was its order's).
  */
 export const cancelEventPlacesOutputSchema = z.object({
   places: z.number(),
@@ -165,7 +173,10 @@ export const eventCancelOverviewBookingSchema = z.object({
   value: z.number(),
   /** Set when the booking can't be cancelled as things stand (a place is checked in). */
   problem: z.string().nullable(),
-  /** W31 (Q39): money still to refund on the booking's order, when there is any. `value` is the figure the screen sends back (Q18). */
+  /**
+   * W31 (Q39): money still to refund on the booking (W86c2: its own; its order's until then), when there is any. `value`
+   * is the figure the screen sends back (Q18).
+   */
   refundOwed: z.number().optional(),
 })
 export type EventCancelOverviewBooking = z.infer<typeof eventCancelOverviewBookingSchema>

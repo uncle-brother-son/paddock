@@ -970,6 +970,7 @@ changed:** step D's suite, replay and planted bugs pass as before.
 - `orders/money-owed.ts`: `orders.refund_owed_amount` (migration 023; Wayne's Q39): raise, lower (never below £0; any
   amount up to what is owed), read. An event booking's money owed is its order's (`moneyOwedOnEventBooking`): the
   failed card refund was on that order's payment and Refund the rest goes back to it, so one figure serves both.
+  (W86c2, migration 038: its own now, `event_bookings.refund_owed_amount`, settled from the order with the order's.)
 - `refunds/refund-switch.ts`: `ORDER_SWITCH` gains `order_refunds` and `event_cancels` (lead call L3), both off unless
   the secret names them; off answers `REFUND_PATH_OFF` (501) before anything is read. A cancel with no refund needs
   no kind. The value live runs today turns neither on.
@@ -3369,7 +3370,7 @@ order still places one of each until W86c.
 
 The W86a plan's W86c1 row (sections 4 and 5.2 item 1). The order writes every booking, gift card bought and gift card
 used, and a booking on `auto`; **several events still answer NOT_BUILT until W86c2** (an event booking's money owed is
-its order's, so two events would share one figure: plan 5.2 item 3). A single-field basket is written, undone and
+its order's, so two events would share one figure: plan 5.2 item 3; W86c2: placed now, below). A single-field basket is written, undone and
 answered exactly as before: no recording moved.
 
 - **Locks (`orders/locks.ts`).** Every kind is a list, sorted by id inside its LOCK_ORDER place (the statement sorts
@@ -3417,7 +3418,7 @@ answered exactly as before: no recording moved.
   in every case but a race, and T1's one retry after a deadlock is unchanged).
 - Rule tests: `orders/several-of-each-order.test.ts` (the rows of a three-booking order, `auto`, the undo, the reader's
   cancel and the manual close over every part, several events written and undone through the test-only
-  `placeOrderPastNotBuiltForTests`, which only tests may call), `orders/place-order-postgres.test.ts` "W86c1" (the races,
+  `placeOrderPastNotBuiltForTests`, which only tests may call; W86c2: gone, through `placeOrder` itself), `orders/place-order-postgres.test.ts` "W86c1" (the races,
   and the bookings statement writing nothing when one claim is short), `orders/lock-statements.test.ts` (every set
   sorted), `orders/undo-order.test.ts` (`changedSince` over several bookings).
 
@@ -3432,7 +3433,7 @@ order but what WQ118 decides.
   no desk action changes a held order's bookings (Add Guest and add-ons, Check In, Cancel & Refund, Cancel & return
   credit and the club's cancels, Move, Part refund, Refund the rest, Remove Guest, Remove add-on, Take Payment, the
   status) until reconcile confirms or undoes the order, or staff close it from the stuck list. Each refuses with its
-  existing words, and the booking window greys its buttons with them. A pending order without the Worker's mark keeps the
+  existing words (W86c2: a Worker card order's in the card words), and the booking window greys its buttons with them. A pending order without the Worker's mark keeps the
   15-minute rule. Only `changed_since` and a compensation Stripe refused for good can be closed by hand, so an order
   reconcile leaves for another reason (unclear, other mode, several payments) holds its bookings until reconcile settles
   it.
@@ -3457,3 +3458,67 @@ order but what WQ118 decides.
   `orders/several-of-each-order.test.ts` (R1's checks on the code clash, R4a, S3's quote and facts out of order). A test
   that needs a held order's booking changed makes the change as the desk could before WQ118
   (`testing/sweep/old-states.ts`, `asTheDeskCouldBeforeWQ118`).
+
+## Refunds and cancels on an order of several lines, and several events in one order (W86c2)
+
+The W86a plan's W86c2 row (sections 5.1 to 5.3; Wayne's WQ114), with migration 038. A single-line order refunds exactly
+as before, and no recording moved for money.
+
+- **The refund split (WQ114; `bookings/money-left.ts`, `shareOfOrder`).** Card money still goes back first, never more
+  than the card paid, to whichever booking asks first (as before). An order's gift card and store credit are now shared
+  over its booking lines once, in line order: each line takes the gift card first, up to the seat money it still holds
+  (less what has gone back to the card on it), then the store credit, and the next line takes what is left. Until W86c2
+  each booking of the order set the whole gift card and store credit against its own seats, so with two bookings on
+  one order both read them as theirs (the Part refund dialog's parts and the paid line counted them twice). Only
+  booking lines take part: they are the only lines whose refund splits money by how it was paid. Example: three £20
+  bookings paid with a £15 gift card, £15 of store credit and £30 by card; the first is cancelled to the card (£20
+  back); the second then reads £10 card and £10 gift card, the third £10 card and £10 store credit, where each read
+  £10 of the gift card before. **The cash a Part refund can hand back** (Q26, `cashLeftOn`) is still the order's cash,
+  whichever booking asks first, each up to its own seat, and never more cash out than cash in (the cash handed back
+  elsewhere on the order comes off, as before).
+- **Each event booking has its own money owed (migration 038, `event_bookings.refund_owed_amount`).** Card money a
+  place cancel should have given back and didn't (refused and not put back, never found, failed later) is owed on the
+  event booking itself (`events/cancel-places.ts` R2, `refunds/refund-watch-settle.ts`), where until W86c2 it was its
+  order's one figure, which two events in one order would have shared. The order's own figure is its other lines'.
+  **Staff settle both from the order**, as the attendee list's owed bar presses it: what is owed on the order is its
+  own figure and its event bookings' together (`orders/money-owed.ts`, `orderOwedParts`, `ORDER_OWED_TOTAL_SQL`: the
+  order's refund figures, the Orders list's row and Needs action, the money-owed list, the payment status recount).
+  Refund the rest takes all of it and records the card money on the lines in a fixed order: the order's own part on
+  its stamped `card` lines (not its event lines), then each event booking's part on its own event line
+  (`owedCardLines`; until W86c2 all of it went on the first event's line). It already arrived takes part of it the same
+  way: the order's own figure first, then each event booking in line order (`takeOffOwed`). A Refund the rest's claim
+  records what it took off each figure (`owedFrom`, only when an event booking's money was in it), so a refused card
+  part puts each back exactly, and card money that never went is owed again where it came from (`owedAgainFromLines`:
+  an event line's share on its event booking). The event line is owed while its booking's figure is above £0
+  (`EVENT_LINE_OWES_SQL`), where W30 to W47a read it from audit rows. The attendee list, the place cancel's quote and
+  answer, and the whole-event cancel's overview show each booking its own figure.
+- **An event's card part is capped by its own line too** (`EVENT_LINE_CARD_LEFT_SQL`: what the event line still holds
+  less what has gone back to the card on it), beside the order's card money left, in the quote and in R1, as a
+  booking's card part is by its line. The cash is capped by the places' value, which is the event line's own.
+- **An event's store credit row names its event booking** (`store_credit_transactions.event_booking_id`, set on the row
+  `store_credit_apply` wrote, which takes a session booking only), so two events in one order each have their own.
+- **Move's promo check is the booking's own line** (`bookings/move.ts`, `PROMO_ON_BOOKING_SQL`): a code's share on its
+  line (`discount_amount`), not a code anywhere on its order, so a code that only took money off a T-shirt no longer
+  stops a session moving. An order from the old code (a code and no share on any line) still refuses.
+- **Several events are placed** (`orders/place-order.ts`): nothing answers NOT_BUILT any more, and
+  `placeOrderPastNotBuiltForTests` and its guard test are gone.
+- **Words (W86c1a "needs a decision" 2 and 3).** A booking held by a Worker card order is refused in the card words
+  (`CARD_PAYMENT_OPEN_MESSAGE`, `card_payment_open`: `load-booking.ts` `cardPaymentOnly`, `ORDER_BEING_PAID_NOT_ON_CARD_SQL`),
+  at the desk, in the booking window and at the status select; a reader order's keeps the reader's. The stuck list's
+  `changed_since` words name WQ118's reasons too (checked in, an add-on added, store credit, a gift card payment).
+- **The replay** passes over two new things in recordings made before W86c2, by name (`testing/replay/compare.ts`):
+  `event_bookings.refund_owed_amount` at its £0 start (`LATER_COLUMNS`; any other figure is a difference), and an
+  event's store credit refund naming its event booking where the recording held null (`eventRefundNowNamesItsBooking`).
+  Both are pinned in `testing/replay-allowances.test.ts`.
+- **The sweep's event invariants** (`testing/replay/invariants.ts`) take several events in one order: an event
+  booking's store credit back is its own rows' (they name it), and the places' card money is compared with Stripe
+  once per payment, the order's event bookings together. One event per order is checked as before, in the same words.
+- Rule tests: `bookings/several-bookings-money.test.ts` (three bookings on card, store credit and a gift card cancelled
+  in turn each way, Part refunds sharing the card, the customer's online cancel of one, Q26's cash cap on three, a
+  single booking as before, the add-ons inside a line on a new order, Move's promo check, the words; the sweep's
+  invariants on the full cancels), `events/several-events-money.test.ts` (two events each way with the sweep's
+  invariants, money owed on each, Refund the rest per line, its undo and a card part Stripe never got, It already
+  arrived's order, a refund failing later, an event's and a product's both failing later, the overview, the line's card
+  cap), `orders/place-order-postgres.test.ts` "W86c2" (two events in opposite basket order, 50 races),
+  `orders/admin.test.ts` (an order whose event booking owes is Needs action, its row the total),
+  `testing/migration-038.test.ts`, `orders/money-owed.test.ts`.

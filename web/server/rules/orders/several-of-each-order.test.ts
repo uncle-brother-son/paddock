@@ -1,5 +1,3 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { BasketQuoteOutput, PlaceOrderInput, PlaceOrderOutput } from '@/contracts'
 import { POST as quoteRoute } from '@/app/api/v1/staff/quotes/basket/route'
@@ -13,10 +11,10 @@ import { replay, REPLAY_USER, startReplay, type ReplayEnvironment } from '@/serv
 import { workerSide } from '@/server/rules/testing/sweep/worker'
 import { asTheDeskCouldBeforeWQ118 } from '@/server/rules/testing/sweep/old-states'
 import { POST as closeRoute } from '@/app/api/v1/staff/orders/stuck/close/route'
-import { READER_PAYMENT_OPEN_MESSAGE } from '@/server/rules/bookings/failure-messages'
+import { CARD_PAYMENT_OPEN_MESSAGE } from '@/server/rules/bookings/failure-messages'
 import { methodAtFinalise } from './finalise-order'
 import type { PendingSnapshot } from './pending-order'
-import { placeOrderPastNotBuiltForTests } from './place-order'
+import { placeOrder } from './place-order'
 import { reconcile, SCHEDULED_LIMITS } from './reconcile'
 import { stuckList } from './stuck-list'
 import { undoOrder } from './undo-order'
@@ -269,7 +267,7 @@ describe('an order of several bookings and gift cards, written', () => {
     await onASeed(async () => {
       const codes = ['SEEDCARD2', 'W86C1-NEW-1', 'W86C1-NEW-2', 'W86C1-NEW-3']
       const input = await inCash({ customerId: ID.customer, giftCards: [preset('Ann', 'g-1'), preset('Bea', 'g-2')] })
-      const data = await placeOrderPastNotBuiltForTests(db, input, { actor: { type: 'staff', id: ID.staff }, requestId: 'w86c1-codes', giftCardCode: () => codes.shift() as string })
+      const data = await placeOrder(db, input, { actor: { type: 'staff', id: ID.staff }, requestId: 'w86c1-codes', giftCardCode: () => codes.shift() as string })
       expect(data.giftCards?.map((card) => card.code)).toEqual(['W86C1-NEW-2', 'W86C1-NEW-3'])
       expect(await one('SELECT count(*)::int AS v FROM orders')).toBe(1)
       expect(await one("SELECT remaining_balance::text AS v FROM gift_cards WHERE code = 'SEEDCARD2'")).toBe('20.00')
@@ -309,13 +307,13 @@ describe('an order of several bookings and gift cards, written', () => {
       expect(before.places).toEqual([0, 0, 0])
       holder.reordered = reordered
       try {
-        await expect(placeOrderPastNotBuiltForTests(db, input, { actor: { type: 'staff', id: ID.staff }, requestId: 'w86c1a-s3' })).rejects.toThrow('The order was priced without booking 1. Nothing was kept.')
+        await expect(placeOrder(db, input, { actor: { type: 'staff', id: ID.staff }, requestId: 'w86c1a-s3' })).rejects.toThrow('The order was priced without booking 1. Nothing was kept.')
       } finally {
         holder.reordered = null
       }
       expect(await rows()).toEqual(before)
       // The control: the same basket, with the quote and the facts in the basket's order, is placed.
-      expect((await placeOrderPastNotBuiltForTests(db, input, { actor: { type: 'staff', id: ID.staff }, requestId: 'w86c1a-s3-control' })).bookingIds).toHaveLength(2)
+      expect((await placeOrder(db, input, { actor: { type: 'staff', id: ID.staff }, requestId: 'w86c1a-s3-control' })).bookingIds).toHaveLength(2)
     })
   })
 })
@@ -411,8 +409,9 @@ describe('the undo over every part (W86a plan risk 1)', () => {
       const passBooking = await one<string>('SELECT id AS v FROM bookings WHERE session_id = $1 AND customer_id = $2', [DAY16, ID.member])
       vi.setSystemTime(Date.now() + 16 * 60_000)
       // W86c1a (WQ118): the desk refuses the cancel now, however old the order; it is made as the desk could before.
+      // W86c2 (W86c1a needs-decision 2): in the card words, as the order is held on the saved card.
       const desk = workerSide()(db, stripe)
-      expect(await desk.call('cancelCreditBooking', { bookingId: passBooking })).toMatchObject({ cancelled: false, reason: 'reader_payment_open', message: READER_PAYMENT_OPEN_MESSAGE })
+      expect(await desk.call('cancelCreditBooking', { bookingId: passBooking })).toMatchObject({ cancelled: false, reason: 'card_payment_open', message: CARD_PAYMENT_OPEN_MESSAGE })
       expect(await asTheDeskCouldBeforeWQ118(db, orderId, () => desk.call('cancelCreditBooking', { bookingId: passBooking }))).toMatchObject({ cancelled: true })
       replayStripe.current = stripe
       const asSystem = { actor: { type: 'system' as const, id: null }, requestId: 'w86c1-close', ...SCHEDULED_LIMITS }
@@ -453,8 +452,8 @@ describe('the undo over every part (W86a plan risk 1)', () => {
       vi.setSystemTime(Date.now() + 16 * 60_000)
       const desk = workerSide()(db, stripe)
       const towel = { bookingId: booking1, addons: [{ addonId: ID.addon, quantity: 1 }], payment: { method: 'cash' } }
-      // Refused at the desk now (WQ118), and nothing is written...
-      expect(await desk.call('addBookingGuest', towel)).toMatchObject({ added: false, reason: 'reader_payment_open', message: READER_PAYMENT_OPEN_MESSAGE })
+      // Refused at the desk now (WQ118; W86c2: in the card words), and nothing is written...
+      expect(await desk.call('addBookingGuest', towel)).toMatchObject({ added: false, reason: 'card_payment_open', message: CARD_PAYMENT_OPEN_MESSAGE })
       expect(await one('SELECT count(*)::int AS v FROM addon_order_lines WHERE booking_id = $1 AND order_id IS DISTINCT FROM $2', [booking1, orderId])).toBe(0)
       // ...so both are made as the desk could before WQ118: the towel on its own paid order, and booking 2 cancelled.
       await asTheDeskCouldBeforeWQ118(db, orderId, async () => {
@@ -508,7 +507,7 @@ describe('the undo over every part (W86a plan risk 1)', () => {
   })
 })
 
-describe('several events (W86c2 lifts the refusal; the write and the undo already hold them, W86a planted bug 9)', () => {
+describe('several events (W86c2 lifted the refusal; the write and the undo hold them, W86a planted bug 9)', () => {
   const attending = (eventId: string, guests = 0) => ({
     eventId,
     accountHolderAttending: true,
@@ -520,7 +519,7 @@ describe('several events (W86c2 lifts the refusal; the write and the undo alread
   it('each event booking has its own attendees and its own line; the undo gives back each event its places', async () => {
     await onASeed(async (stripe) => {
       const input = await inCash({ customerId: ID.customer, events: [attending(ID.event, 1), attending(EVENT_B)] })
-      const data = await placeOrderPastNotBuiltForTests(db, input, asStaff)
+      const data = await placeOrder(db, input, asStaff)
       const eventBookingIds = data.eventBookingIds as string[]
       expect(eventBookingIds).toHaveLength(2)
       const rows = await db.query<{ event_id: string; attendees: number; line_event_booking: string }>(
@@ -537,34 +536,13 @@ describe('several events (W86c2 lifts the refusal; the write and the undo alread
       const held = await places()
       stripe.failNext('paymentIntents.create', { kind: 'error', error: fakeStripeErrors.cardDeclined() })
       const card = await withQuotedCardFigure(orderInput({ customerId: ID.member, events: [attending(ID.event), attending(EVENT_B, 2)], payment: { method: 'card' } }))
-      await expect(placeOrderPastNotBuiltForTests(db, card, { ...asStaff, stripe: () => stripe })).rejects.toMatchObject({ code: 'PAYMENT_FAILED' })
+      await expect(placeOrder(db, card, { ...asStaff, stripe: () => stripe })).rejects.toMatchObject({ code: 'PAYMENT_FAILED' })
       expect(await places()).toEqual(held)
       expect(await one('SELECT count(*)::int AS v FROM event_bookings WHERE customer_id = $1', [ID.member])).toBe(0)
     })
   })
 
-  it('placeOrderPastNotBuiltForTests is called from tests only: no route or rule reaches past the refusal', () => {
-    // The Worker's web/ folder, where vitest runs.
-    const root = process.cwd()
-    expect(statSync(join(root, 'server', 'rules', 'orders', 'place-order.ts')).isFile()).toBe(true)
-    const callers: string[] = []
-    const walk = (dir: string) => {
-      for (const name of readdirSync(dir)) {
-        if (name === 'node_modules' || name.startsWith('.')) continue
-        const path = join(dir, name)
-        if (statSync(path).isDirectory()) walk(path)
-        else if (/\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name) && readFileSync(path, 'utf8').includes('placeOrderPastNotBuiltForTests')) callers.push(path.slice(root.length + 1))
-      }
-    }
-    for (const top of ['app', 'server', 'contracts', 'lib']) {
-      try {
-        walk(join(root, top))
-      } catch {
-        // A folder this checkout doesn't have.
-      }
-    }
-    expect(callers).toEqual(['server/rules/orders/place-order.ts'])
-  })
+  // W86c2: placeOrderPastNotBuiltForTests, and the test that held it to tests only, went with the refusal it reached past.
 })
 
 describe('an old pending record (held_booking) is still read', () => {

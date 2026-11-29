@@ -33,7 +33,7 @@ import { lockForBooking } from '@/server/rules/bookings/locks'
 import { recordBookingOrdersPaymentStatus, recordOrderPaymentStatus } from '@/server/rules/bookings/money-left'
 import { openRefundClaimOn, readClaim } from '@/server/rules/bookings/refunds'
 import { splitByUnitPrice } from '@/server/rules/events/cancel-places'
-import { raiseMoneyOwed } from '@/server/rules/orders/money-owed'
+import { owedAgainFromLines, raiseEventBookingMoneyOwed } from '@/server/rules/orders/money-owed'
 import { openClaimHoldingOrder, readEventBookingClaim } from './claims'
 import { lockForRefund } from './locks'
 import { listRefunds } from './pipeline'
@@ -154,7 +154,11 @@ async function failBookingWatch(db: Db, watch: WatchDetails, status: string, by:
   })
 }
 
-/** An order claim's refund that failed: the card money off its lines, and owed on the order (Q39). */
+/**
+ * An order claim's refund that failed: the card money off its lines, and owed on the order (Q39). W86c2 (migration
+ * 038): owed again where it came from: a Refund the rest's share on an event line on that event booking, the rest on
+ * the order (money-owed.ts, owedAgainFromLines).
+ */
 async function failOrderWatch(db: Db, watch: WatchDetails, status: string, by: WatchBy): Promise<WatchChecked> {
   return db.transaction(async (tx): Promise<WatchChecked> => {
     const locks = await lockForRefund(tx, { orderId: watch.subjectId })
@@ -170,7 +174,7 @@ async function failOrderWatch(db: Db, watch: WatchDetails, status: string, by: W
     }
     for (const line of watch.lines) await offOrderLine(tx, line.lineId, line.amount)
     const owed = round2(watch.amount)
-    await raiseMoneyOwed(tx, watch.subjectId, owed)
+    await owedAgainFromLines(tx, watch.subjectId, watch.lines, owed)
     await recordOrderPaymentStatus(tx, watch.subjectId)
     await audit.recordAll(tx, failedRows(by, watch, owed, status))
     return { outcome: 'failed', owed, status }
@@ -180,7 +184,8 @@ async function failOrderWatch(db: Db, watch: WatchDetails, status: string, by: W
 /**
  * An event booking claim's refund that failed: the places' figures as R2 writes them when the card part never went
  * (what the plan's store credit and cash gave, shared out by unit price, and no card money), the card money off the
- * event line, and owed on the order that paid for the booking (Q39). The places stay cancelled.
+ * event line, and owed on the event booking itself (Q39; W86c2, migration 038: until W86c2 on the order that paid for
+ * it). The places stay cancelled.
  */
 async function failEventWatch(db: Db, watch: WatchDetails, status: string, by: WatchBy): Promise<WatchChecked> {
   const claim = watch.claimId ? await readEventBookingClaim(db, watch.claimId) : null
@@ -206,7 +211,7 @@ async function failEventWatch(db: Db, watch: WatchDetails, status: string, by: W
     )
     for (const line of watch.lines) await offOrderLine(tx, line.lineId, line.amount)
     const owed = round2(watch.amount)
-    await raiseMoneyOwed(tx, orderId, owed)
+    await raiseEventBookingMoneyOwed(tx, watch.subjectId, owed)
     await recordOrderPaymentStatus(tx, orderId)
     await audit.recordAll(tx, failedRows(by, watch, owed, status))
     return { outcome: 'failed', owed, status }

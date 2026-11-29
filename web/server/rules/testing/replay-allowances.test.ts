@@ -1,0 +1,104 @@
+import { describe, expect, it } from 'vitest'
+import { compareRecordings, LATER_COLUMNS, type Recording, type Row, type TableChange } from './replay/compare'
+
+// W86c2: the replay's two allowances for what W86c2 adds (migration 038's column, and an event's store credit refund
+// naming its event booking), through compareRecordings itself. Each passes over only the one thing it names: anything
+// else on the row, on another table, or in an answer, is still a difference. Here, not in replay/: that folder holds
+// exactly the five files W65 kept (old-code-reach.test.ts).
+
+const recording = (tables: Recording['tables'], results: unknown[] = []): Recording => ({ scenario: 'w86c2 allowances', results, stripeCalls: [], tables })
+const added = (...rows: Row[]): TableChange => ({ added: rows, changed: [], removed: [], tied: 0 })
+const changed = (...rows: Row[]): TableChange => ({ added: [], changed: rows, removed: [], tied: 0 })
+
+describe("migration 038's column at the value it starts at (LATER_COLUMNS)", () => {
+  it('names one column of one table, at £0', () => {
+    expect(LATER_COLUMNS).toEqual({ event_bookings: { refund_owed_amount: '0.00' } })
+  })
+
+  it('an event booking a recording from before 038 holds without it, owing nothing of its own: no difference', () => {
+    const before = recording({ event_bookings: added({ id: 'event_bookings#1', places_booked: 2 }) })
+    const after = recording({ event_bookings: added({ id: 'event_bookings#1', places_booked: 2, refund_owed_amount: '0.00' }) })
+    expect(compareRecordings(before, after)).toEqual([])
+  })
+
+  it('one left owing £20 is a difference', () => {
+    const before = recording({ event_bookings: added({ id: 'event_bookings#1' }) })
+    const after = recording({ event_bookings: added({ id: 'event_bookings#1', refund_owed_amount: '20.00' }) })
+    expect(compareRecordings(before, after)).toEqual([{ path: '.tables.event_bookings.added[0].refund_owed_amount', expected: undefined, actual: '20.00' }])
+  })
+
+  it("a seed event booking whose figure a press changed is a difference (a changed row's column is [before, after])", () => {
+    const before = recording({ event_bookings: changed({ id: 'seed:event_booking', places_booked: [2, 1] }) })
+    const after = recording({ event_bookings: changed({ id: 'seed:event_booking', places_booked: [2, 1], refund_owed_amount: ['0.00', '20.00'] }) })
+    expect(compareRecordings(before, after)).toEqual([{ path: '.tables.event_bookings.changed[0].refund_owed_amount', expected: undefined, actual: ['0.00', '20.00'] }])
+  })
+
+  it('the same name on another table is a difference', () => {
+    const before = recording({ bookings: added({ id: 'bookings#1' }) })
+    const after = recording({ bookings: added({ id: 'bookings#1', refund_owed_amount: '0.00' }) })
+    expect(compareRecordings(before, after)).toEqual([{ path: '.tables.bookings.added[0].refund_owed_amount', expected: undefined, actual: '0.00' }])
+  })
+
+  it('a recording that holds the column (made after 038) is compared as any column: £20 recorded, £0 now, is a difference', () => {
+    const before = recording({ event_bookings: added({ id: 'event_bookings#1', refund_owed_amount: '20.00' }) })
+    const after = recording({ event_bookings: added({ id: 'event_bookings#1', refund_owed_amount: '0.00' }) })
+    expect(compareRecordings(before, after)).toEqual([{ path: '.tables.event_bookings.added[0].refund_owed_amount', expected: '20.00', actual: '0.00' }])
+  })
+
+  it('in an answer it is a difference (table rows only)', () => {
+    const before = recording({}, [{ eventBookingId: 'event_bookings#1' }])
+    const after = recording({}, [{ eventBookingId: 'event_bookings#1', refund_owed_amount: '0.00' }])
+    expect(compareRecordings(before, after)).toEqual([{ path: '.results[0].refund_owed_amount', expected: undefined, actual: '0.00' }])
+  })
+})
+
+describe('an event store credit refund naming its event booking (eventRefundNowNamesItsBooking)', () => {
+  const credit = (row: Row): Row => ({ id: 'store_credit_transactions#1', amount: '50.00', order_id: 'orders#1', booking_id: null, ...row })
+
+  it('a refund row the recording holds with none, now naming an event booking the run wrote: no difference', () => {
+    const before = recording({ store_credit_transactions: added(credit({ reason: 'refund', event_booking_id: null })) })
+    const after = recording({ store_credit_transactions: added(credit({ reason: 'refund', event_booking_id: 'event_bookings#2' })) })
+    expect(compareRecordings(before, after)).toEqual([])
+  })
+
+  it('on a row that is not a refund it is a difference', () => {
+    const before = recording({ store_credit_transactions: added(credit({ reason: 'redemption', event_booking_id: null })) })
+    const after = recording({ store_credit_transactions: added(credit({ reason: 'redemption', event_booking_id: 'event_bookings#1' })) })
+    expect(compareRecordings(before, after)).toEqual([{ path: '.tables.store_credit_transactions.added[0].event_booking_id', expected: null, actual: 'event_bookings#1' }])
+  })
+
+  it('a row that is a refund in the recording only is a difference, on both columns', () => {
+    const before = recording({ store_credit_transactions: added(credit({ reason: 'refund', event_booking_id: null })) })
+    const after = recording({ store_credit_transactions: added(credit({ reason: 'redemption', event_booking_id: 'event_bookings#1' })) })
+    expect(compareRecordings(before, after)).toEqual([
+      { path: '.tables.store_credit_transactions.added[0].reason', expected: 'refund', actual: 'redemption' },
+      { path: '.tables.store_credit_transactions.added[0].event_booking_id', expected: null, actual: 'event_bookings#1' },
+    ])
+  })
+
+  it('another event booking than the one recorded is a difference', () => {
+    const before = recording({ store_credit_transactions: added(credit({ reason: 'refund', event_booking_id: 'event_bookings#1' })) })
+    const after = recording({ store_credit_transactions: added(credit({ reason: 'refund', event_booking_id: 'event_bookings#2' })) })
+    expect(compareRecordings(before, after)).toEqual([{ path: '.tables.store_credit_transactions.added[0].event_booking_id', expected: 'event_bookings#1', actual: 'event_bookings#2' }])
+  })
+
+  it('none now, where the recording named one, is a difference', () => {
+    const before = recording({ store_credit_transactions: added(credit({ reason: 'refund', event_booking_id: 'event_bookings#1' })) })
+    const after = recording({ store_credit_transactions: added(credit({ reason: 'refund', event_booking_id: null })) })
+    expect(compareRecordings(before, after)).toEqual([{ path: '.tables.store_credit_transactions.added[0].event_booking_id', expected: 'event_bookings#1', actual: null }])
+  })
+
+  it("a value that is not an event booking the run wrote (an id the labeller didn't know) is a difference", () => {
+    const before = recording({ store_credit_transactions: added(credit({ reason: 'refund', event_booking_id: null })) })
+    const after = recording({ store_credit_transactions: added(credit({ reason: 'refund', event_booking_id: '10000000-0000-4000-8000-0000000086e1' })) })
+    expect(compareRecordings(before, after)).toEqual([
+      { path: '.tables.store_credit_transactions.added[0].event_booking_id', expected: null, actual: '10000000-0000-4000-8000-0000000086e1' },
+    ])
+  })
+
+  it("the same column on another table (an order line now naming an event booking) is a difference", () => {
+    const before = recording({ order_line_items: added({ id: 'order_line_items#1', item_type: 'event', reason: 'refund', event_booking_id: null }) })
+    const after = recording({ order_line_items: added({ id: 'order_line_items#1', item_type: 'event', reason: 'refund', event_booking_id: 'event_bookings#1' }) })
+    expect(compareRecordings(before, after)).toEqual([{ path: '.tables.order_line_items.added[0].event_booking_id', expected: null, actual: 'event_bookings#1' }])
+  })
+})

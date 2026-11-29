@@ -10,7 +10,7 @@ import { startReplay, type ReplayEnvironment } from '@/server/rules/testing/swee
 import { ID, PROMO, sam, seed, seedCorePass, seedExhaustedMembership } from '@/server/rules/testing/replay/scenarios'
 import { FakeStripe } from '@/server/stripe/fake'
 import { BASKET_CAPS } from './basket-lists'
-import { EVENT_TWICE_MESSAGE, GIFT_CARD_USED_TWICE_MESSAGE, SEVERAL_NOT_BUILT_MESSAGE } from './failure-messages'
+import { EVENT_TWICE_MESSAGE, GIFT_CARD_USED_TWICE_MESSAGE } from './failure-messages'
 import { priceBasket, type PriceBasketOptions } from './price-basket'
 
 // W86b (W86a plan 2, 3 and 7.2; WQ112-WQ116): one basket holding several bookings, events and gift cards, priced by
@@ -554,27 +554,21 @@ describe('leaveOutFlagged (W86a plan 3, lead call L6)', () => {
   })
 })
 
-describe('the order route: several of each (W86c1), several events not yet (W86c2)', () => {
+describe('the order route: several of each (W86c1), several events (W86c2)', () => {
   const orders = async () => (await db.query<{ n: number }>('SELECT count(*)::int AS n FROM orders'))[0]?.n ?? 0
   /** In cash, with the cash figure on the tick. */
   const send = (basket: Record<string, unknown>, amount: number) =>
     postOrder({ customerId: ID.customer, ...basket, payment: { method: 'cash', ...(basket['payment'] as object | undefined) }, confirmed: { toCollect: amount } })
 
-  it('several events: NOT_BUILT, before anything is touched', async () => {
-    const before = await orders()
-    const answer = await send({ events: [eventFor(ID.event), eventFor(EVENT_B)] }, 0)
-    expect(answer.status).toBe(501)
-    expect(answer.body).toMatchObject({ ok: false, error: { code: 'NOT_BUILT', message: SEVERAL_NOT_BUILT_MESSAGE, details: { notBuilt: ['several events'] } } })
-    expect(await orders()).toBe(before)
-  })
-
-  // W86c1 lifts W86b's NOT_BUILT for these: each goes into T1, refused here only because the cash figure on the tick is
-  // wrong, so nothing is kept (several-of-each-order.test.ts places them and proves the rows and the undo).
+  // W86c1 lifts W86b's NOT_BUILT for the first four, W86c2 (migration 038) for several events: each goes into T1, refused
+  // here only because the cash figure on the tick is wrong, so nothing is kept (several-of-each-order.test.ts places
+  // them and proves the rows and the undo; events/several-events-money.test.ts their money after).
   it.each([
     ['several bookings', { bookings: [on(DAY15), on(DAY16)] }],
     ['several gift cards', { giftCards: [{ giftCardPresetId: ID.giftCardPreset, fulfillmentMethod: 'digital' }, { giftCardPresetId: ID.giftCardPreset, fulfillmentMethod: 'digital' }] }],
     ['a booking on auto', { bookings: [auto(DAY15)] }],
     ['several gift cards used to pay', { products: [soap], payment: { method: 'cash', giftCards: [{ giftCardId: ID.giftCard, amount: 5 }, { giftCardId: CARD_B, amount: 5 }] } }],
+    ['several events', { events: [eventFor(ID.event), eventFor(EVENT_B)] }],
   ])('%s: no longer NOT_BUILT', async (_label, basket) => {
     const before = await orders()
     const answer = await send(basket, 999)

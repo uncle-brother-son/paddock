@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Db } from '@/server/db'
 import { fixtures, insert, startTestDatabase, type TestDatabase } from '@/server/rules/testing/database'
-import { lowerMoneyOwed, moneyOwedOnEventBooking, moneyOwedOnOrder, raiseMoneyOwed } from './money-owed'
+import { lowerEventBookingMoneyOwed, lowerMoneyOwed, moneyOwedOnEventBooking, moneyOwedOnOrder, orderOwedParts, raiseEventBookingMoneyOwed, raiseMoneyOwed, takeOffOwed, type OrderOwedParts } from './money-owed'
 
 // Brief W27 item 3 (E-plan 4.5; Wayne's Q39): money owed on an order, against orders.refund_owed_amount (migration
 // 023). Raise, lower, read. Not called by any route yet. The races under the order's lock are in
@@ -110,19 +110,47 @@ describe('money owed on an order (brief W27 item 3)', () => {
     expect((await db.query<Record<string, unknown>>('SELECT order_total, payment_status, payment_method, discount_amount FROM orders WHERE id = $1', [orderId]))[0]).toEqual(before)
   })
 
-  it("an event booking's money owed is its order's: read through the event line, with the order to act on", async () => {
-    const { orderId, customerId } = await anOrder('80.00')
+  it("W86c2 (migration 038): an event booking's money owed is its own, read through the event line with the order to act on; what is owed on the order is its own figure and its event bookings' together, each counted once", async () => {
+    const { orderId, customerId } = await anOrder('130.00')
     const eventId = await fixtures.event(db)
     const eventBookingId = await insert(db, 'event_bookings', { event_id: eventId, customer_id: customerId, places: 2, status: 'confirmed', price_paid: '80.00' })
-    await insert(db, 'order_line_items', { order_id: orderId, event_booking_id: eventBookingId, item_type: 'event', quantity: 2, unit_price: '40.00', line_total: '80.00' })
+    const lineId = await insert(db, 'order_line_items', { order_id: orderId, event_booking_id: eventBookingId, item_type: 'event', quantity: 2, unit_price: '40.00', line_total: '80.00' })
+    const secondEvent = await fixtures.event(db)
+    const secondBookingId = await insert(db, 'event_bookings', { event_id: secondEvent, customer_id: customerId, places: 1, status: 'confirmed', price_paid: '50.00' })
+    const secondLineId = await insert(db, 'order_line_items', { order_id: orderId, event_booking_id: secondBookingId, item_type: 'event', quantity: 1, unit_price: '50.00', line_total: '50.00' })
     expect(await moneyOwedOnEventBooking(db, eventBookingId)).toEqual({ orderId, owed: 0 })
+    // Owed on the order alone (a product's, say) is not an event booking's: until W86c2 every event booking read it.
     await raise(orderId, 40)
-    expect(await moneyOwedOnEventBooking(db, eventBookingId)).toEqual({ orderId, owed: 40 })
-    // One figure: what is owed on the booking is what is owed on the order, never counted twice.
+    expect(await moneyOwedOnEventBooking(db, eventBookingId)).toEqual({ orderId, owed: 0 })
     expect(await moneyOwedOnOrder(db, orderId)).toBe(40)
+    // Each event booking's own, on its own row, and the order's figure both together.
+    expect(await db.transaction((tx) => raiseEventBookingMoneyOwed(tx, eventBookingId, 25))).toBe(25)
+    expect(await db.transaction((tx) => raiseEventBookingMoneyOwed(tx, secondBookingId, 30))).toBe(30)
+    expect(await moneyOwedOnEventBooking(db, eventBookingId)).toEqual({ orderId, owed: 25 })
+    expect(await moneyOwedOnEventBooking(db, secondBookingId)).toEqual({ orderId, owed: 30 })
+    expect(await moneyOwedOnOrder(db, orderId)).toBe(95)
+    expect(await orderOwedParts(db, orderId)).toEqual({
+      own: 40,
+      eventBookings: [
+        { eventBookingId, lineId, owed: 25 },
+        { eventBookingId: secondBookingId, lineId: secondLineId, owed: 30 },
+      ],
+      total: 95,
+    })
+    expect(await stored(orderId)).toBe('40.00')
+    // Taken off in one fixed order: the order's own first, then each event booking in line order.
+    expect(takeOffOwed((await orderOwedParts(db, orderId)) as OrderOwedParts, 50)).toEqual({
+      order: 40,
+      eventBookings: [{ eventBookingId, amount: 10 }],
+      lines: [{ eventBookingId, lineId, amount: 10 }],
+    })
+    expect(await db.transaction((tx) => lowerEventBookingMoneyOwed(tx, eventBookingId, 25))).toBe(0)
+    await expect(db.transaction((tx) => lowerEventBookingMoneyOwed(tx, secondBookingId, 30.01))).rejects.toThrow(/changed under its order's lock/)
     // A booking with no order line (none can be sold without one) reads as null.
     const loose = await insert(db, 'event_bookings', { event_id: eventId, customer_id: customerId, places: 1, status: 'confirmed', price_paid: '0' })
     expect(await moneyOwedOnEventBooking(db, loose)).toBeNull()
+    // The database refuses an event booking's figure below £0 itself (migration 038's check).
+    await expect(db.query('UPDATE event_bookings SET refund_owed_amount = -0.01 WHERE id = $1', [secondBookingId])).rejects.toThrow(/event_bookings_refund_owed_amount_check/)
   })
 
   it("the database refuses a figure below £0 itself (migration 023's check), whatever the code does", async () => {

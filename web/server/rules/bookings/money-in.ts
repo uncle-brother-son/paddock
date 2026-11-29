@@ -9,7 +9,7 @@ import { DbCommitUnknownError, DbError, inOpenTransaction, isDeadlock, postgresR
 import { ApiError } from '@/server/http/errors'
 import { FAILURE_MESSAGES as ORDER_WORDS } from '@/server/rules/orders/failure-messages'
 import { CARD_PAYMENT_OPEN_MESSAGE, READER_PAYMENT_OPEN_MESSAGE } from './failure-messages'
-import type { LoadedBooking } from './load-booking'
+import { cardPaymentOnly, type LoadedBooking } from './load-booking'
 
 /** How an action builds its refusal: the old reason, the old function's words (if any), and what goes in details. */
 export type MoneyInRefusal<Extras> = (code: ApiErrorCode, reason: string, message: string | undefined, extras?: Extras) => ApiError
@@ -33,10 +33,13 @@ export function partAmount<E>(
   return sent
 }
 
-/** The held-payment refusal, with the card words when every open flow on the booking is a saved-card one (W18a). */
-export function paymentOpenRefusal<E>(booking: Pick<LoadedBooking, 'openFlows'>, refuse: MoneyInRefusal<E>): ApiError {
-  const cardOnly = booking.openFlows.length > 0 && booking.openFlows.every((flow) => flow.method === 'card')
-  return cardOnly ? refuse('CONFLICT', 'card_payment_open', CARD_PAYMENT_OPEN_MESSAGE) : refuse('CONFLICT', 'reader_payment_open', READER_PAYMENT_OPEN_MESSAGE)
+/**
+ * The held-payment refusal, with the card words when every open flow on the booking is a saved-card one (W18a) and,
+ * W86c2 (W86c1a "needs a decision" 2), every order still being paid for it is a Worker card order (cardPaymentOnly):
+ * until W86c2 a held card order's booking was refused in the reader's words.
+ */
+export function paymentOpenRefusal<E>(booking: Pick<LoadedBooking, 'openFlows' | 'orderBeingPaid' | 'orderBeingPaidOnCard'>, refuse: MoneyInRefusal<E>): ApiError {
+  return cardPaymentOnly(booking) ? refuse('CONFLICT', 'card_payment_open', CARD_PAYMENT_OPEN_MESSAGE) : refuse('CONFLICT', 'reader_payment_open', READER_PAYMENT_OPEN_MESSAGE)
 }
 
 export interface StoreCreditClaim {

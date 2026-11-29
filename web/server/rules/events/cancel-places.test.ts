@@ -9,6 +9,7 @@ import { POST as orderArrivedRoute } from '@/app/api/v1/staff/orders/[orderId]/r
 import { POST as orderRefundRoute } from '@/app/api/v1/staff/orders/[orderId]/refunds/route'
 import { POST as closeRoute } from '@/app/api/v1/staff/orders/stuck/close/route'
 import type { Db, Tx } from '@/server/db'
+import { ORDER_OWED_TOTAL_SQL } from '@/server/rules/orders/money-owed'
 import { reconcile } from '@/server/rules/orders/reconcile'
 import { EVENT_CLAIM_WAITING_WORDS, stuckList, WATCH_WORDS } from '@/server/rules/orders/stuck-list'
 import { MONEY_OWED_WORDS } from '@/server/rules/refunds/failure-messages'
@@ -158,7 +159,16 @@ const runReconcile = () => reconcile(db, replayStripe.current as FakeStripe, { a
 /** Past the window, so reconcile and the stuck list look at what is held. */
 const pastTheWindow = () => vi.setSystemTime(Date.now() + 16 * 60_000)
 
-const order = async (orderId: string) => (await db.query<{ payment_status: string; owed: string }>('SELECT payment_status, refund_owed_amount::text AS owed FROM orders WHERE id = $1', [orderId]))[0]
+/**
+ * W86c2 (migration 038): `owed` is what is owed on the order as its Refund the rest and It already arrived take it, its
+ * own figure and its event bookings' together (an event's money is its booking's own now: `eventOwed`; the order's own
+ * figure alone: `orderOwn`).
+ */
+const ORDER_OWED_READ_SQL = `SELECT o.payment_status, ${ORDER_OWED_TOTAL_SQL}::numeric(10,2)::text AS owed FROM orders o WHERE o.id = $1`
+const order = async (orderId: string) => (await db.query<{ payment_status: string; owed: string }>(ORDER_OWED_READ_SQL, [orderId]))[0]
+const orderOwn = async (orderId: string) => (await db.query<{ owed: string }>('SELECT refund_owed_amount::text AS owed FROM orders WHERE id = $1', [orderId]))[0]?.owed
+/** W86c2 (migration 038): what is owed on the event booking itself. */
+const eventOwed = async (eventBookingId: string) => (await db.query<{ owed: string }>('SELECT refund_owed_amount::text AS owed FROM event_bookings WHERE id = $1', [eventBookingId]))[0]?.owed
 const lineRows = async (orderId: string) =>
   db.query<{ id: string; item_type: string; refunded: boolean; refund_method: string | null; card: string }>(
     'SELECT id, item_type, refunded_at IS NOT NULL AS refunded, refund_method, card_refunded_amount::numeric(10,2)::text AS card FROM order_line_items WHERE order_id = $1 ORDER BY created_at, id',
@@ -629,7 +639,9 @@ describe('a card refund Stripe refuses', () => {
       expect(stands.held?.message).toContain('Use Refund the rest to give it another way.')
       expect(stands.booking).toMatchObject({ places: 1, order_id: orderId, refund_owed_amount: '40.00' })
       expect((await placeRows(eventBookingId))[0]).toMatchObject({ cancelled: true, value: '40.00', refunded: '0.00', card: '0.00', method: 'card' })
+      // W86c2 (migration 038): owed on the event booking itself, and so on the order as Refund the rest takes it.
       expect(await order(orderId)).toMatchObject({ owed: '40.00' })
+      expect([await orderOwn(orderId), await eventOwed(eventBookingId)]).toEqual(['0.00', '40.00'])
       expect(await creditRefunds()).toHaveLength(0)
       expect(moneyBack(stripe)).toBe(0)
       expect((await auditRows('event_booking.refund_finished'))[0]?.details).toMatchObject({ outcome: 'owed', owed: 40, cardRefunded: 0, refused: 'Failed to refund payment: This charge is disputed.', by: { how: 'undo_blocked' } })
@@ -738,8 +750,10 @@ describe('a card refund Stripe refuses', () => {
       const options: EventCancelOptions = { actor: { type: 'staff', id: ID.staff }, requestId: crypto.randomUUID(), canIssueRefunds: true, stripe: () => stripe }
       expect(await cancelEventPlaces(resoldAfterR1(1), eventBookingId, { attendeeIds: [first as string], refund: 'card', confirmed: { refund: 40 } }, options)).toMatchObject({ refundOwed: 40 })
       // Test data standing in for a soap refund of which £14 never reached the card: the line short by £14, and owed.
+      // W86c2 (migration 038): the £14 is the order's own figure; the place's £40 is its event booking's (54 until W86c2).
       await db.query('UPDATE order_line_items SET card_refunded_amount = 10 WHERE id = $1', [soapLine])
-      await db.query('UPDATE orders SET refund_owed_amount = 54 WHERE id = $1', [orderId])
+      await db.query('UPDATE orders SET refund_owed_amount = 14 WHERE id = $1', [orderId])
+      expect([(await order(orderId))?.owed, await orderOwn(orderId)]).toEqual(['54.00', '14.00'])
       const rest = await orderPost(orderOwedRoute as Handler, 'refunds/owed', orderId, { amount: 54, refundMethod: 'card' })
       expect(rest.body.data).toMatchObject({ cardRefundedAmount: 54, refundOwed: 0 })
       const cardOf = async (type: string) => (await lineRows(orderId)).find((line) => line.item_type === type)?.card

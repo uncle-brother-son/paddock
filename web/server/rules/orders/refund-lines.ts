@@ -72,7 +72,7 @@ import {
 import { lockForRefund } from '@/server/rules/refunds/locks'
 import { heldAnswer, ORDER_CLAIMS, sendCardPart, type CardPart, type CardPartLine } from '@/server/rules/refunds/pipeline'
 import { claimWatchEntries, refundSeen, refundsForRow, type RefundSeen } from '@/server/rules/refunds/refund-watch'
-import { lowerMoneyOwed, raiseMoneyOwed } from './money-owed'
+import { lowerEventBookingMoneyOwed, lowerMoneyOwed, moneyOwedOnOrder, orderOwedParts, owedAgainFrom, owedAgainFromLines, takeOffOwed, type OrderOwedParts } from './money-owed'
 import { cancelLeftWarning, cancelSubscriptionsAfterRefund, refundedSubscriptions, subscriptionsLeftByRefund } from './refund-subscription'
 import { overHalfPenny } from './amounts'
 
@@ -451,7 +451,9 @@ async function figuresFrom(db: Queryable, order: OrderRow, lines: readonly LineR
       : order.payment_status === 'refunded'
         ? null
         : { reason: 'order_not_paid', message: NEW_WORDS.orderNotPaid }
-  const refundOwed = round2(amountOf(order.refund_owed_amount))
+  // W86c2 (migration 038): what is owed on the order is its own figure and its event bookings' together, as Refund the
+  // rest and It already arrived take them (lockOwed).
+  const refundOwed = (await orderOwedParts(db, order.id))?.total ?? round2(amountOf(order.refund_owed_amount))
   // W47 (F3): the payment Refund the rest would use for the money owed, and what it can take: the press's own choice.
   const owedOn = refundOwed > 0 ? await owedPayment(db, order.id) : null
   return {
@@ -753,106 +755,85 @@ function owedOutput(finished: Pick<OrderClaimFinished, 'cardRefunded' | 'storeCr
 // --- R2: what went is recorded, the store credit given, what never went owed, the claim finished
 
 /**
- * The lines a Refund the rest's card money is recorded on (so the order's card money left stays right): the order's
- * refunded lines stamped `card`, oldest first, each up to what it has not had back to the card; anything over goes on
- * the first of them.
+ * True for an order line `oli` that is an event line whose booking owes money of its own (W86c2, migration 038:
+ * event_bookings.refund_owed_amount). Fixed text.
  *
- * W30a (W30 review S2): anything over goes on the order's event line with money owed when there is one (see below),
- * and on the first stamped line only otherwise.
- *
- * W30 (W28 review L2): with no line stamped `card`, the money owed is an event booking's (a place cancel whose card
- * refund never went, on a booking that still has places, so its event line isn't stamped). It is recorded on that
- * event line: the order's event line whose booking has a claim that ended owed. Before, it went on the order's oldest
- * line, refunded or not, which lowered an unrefunded product line's figure by the card money. Only with neither is the
- * oldest line used.
- *
- * W35a (W35 audit S1): an event line also has money owed when a place's card refund was accepted by Stripe and failed
- * later (the W32 watch: the claim's finished row still says `given`, and the failure is the booking's
- * `event_booking.refund_failed_later` row). Without it, on an order with another line, Refund the rest recorded the
- * place's card money on that other line (a £24 soap read £40 back to the card).
+ * W86c2: this is what said "an event booking's money is owed" from audit rows until W86c2 (W30, W30a, W35a, W47a's
+ * EVENT_LINE_OWED_SQL: a claim of its booking that ended owed or a refund of it that failed later, since the order last
+ * owed nothing; or a Refund the rest that put card money on the line and didn't stand). The money owed was the order's
+ * then, and the rows were the only record of whose it was. Each of those now raises the event booking's own figure
+ * (events/cancel-places.ts R2; refunds/refund-watch-settle.ts; money-owed.ts owedAgainFromLines), and settling it
+ * lowers that figure, so the figure says it exactly, for as long as it is owed.
  */
-/**
- * W47a (W47 review S1): when nothing was last owed on the order of line `oli`: its newest Refund the rest (the claim
- * takes all that is owed off the order before anything is sent) or its newest It already arrived that left nothing
- * owed. `-infinity` when there is neither. An It already arrived for part of what is owed is not one: the rest is
- * still owed, and still the same line's.
- */
-const ORDER_OWED_CLEARED_SQL = `COALESCE((
-              SELECT max(l.at) FROM audit_log l
-              WHERE l.entity_type = 'order' AND l.entity_id = oli.order_id::text
-                AND ((l.action = '${ORDER_CLAIMS.claimed}' AND l.details->>'kind' = 'refund_owed')
-                     OR (l.action = '${ORDER_OWED_ARRIVED}' AND COALESCE((l.details->>'owedAfter')::numeric, 0) <= 0))), '-infinity'::timestamptz)`
+const EVENT_LINE_OWES_SQL = `(oli.item_type = 'event' AND EXISTS (
+            SELECT 1 FROM event_bookings owing WHERE owing.id = oli.event_booking_id AND owing.refund_owed_amount > 0))`
 
 /**
- * True for an order line `oli` that is an event line whose booking's money is still owed (W30, W35a: above). Fixed
- * text.
- *
- * W47a (W47 review S1): "still". Until W47a this was true for ever once the booking had a claim that ended owed or a
- * refund that failed later, also after that money was given (Refund the rest) or had arrived (It already arrived).
- * W47 made the flag choose the payment too (owedPayment, below), so on a saved-card membership order a later owed
- * membership refund went to store credit instead of the membership's own payment. Now the line counts only while one
- * of these is later than the last time nothing was owed on the order (ORDER_OWED_CLEARED_SQL):
- * - a claim of its booking that ended owed, or a refund of its booking that failed later (as before); or
- * - a Refund the rest that put card money on this line and didn't stand: refused and put back, never found, or
- *   failed later (`order.refund_finished` with outcome `owed`, or `order.refund_failed_later`, of an order claim
- *   whose card part names the line). The same money is owed again, and it is still this line's: without this the
- *   second press would record it on another line. Such a row is always later than its own claim: the claim is
- *   committed first, Stripe is asked in between, and audit.recordAll stamps its rows after the clock's reading.
- */
-const EVENT_LINE_OWED_SQL = `(oli.item_type = 'event' AND EXISTS (
-            SELECT 1 FROM audit_log f
-            WHERE f.at > ${ORDER_OWED_CLEARED_SQL}
-              AND ((f.entity_type = 'event_booking' AND f.entity_id = oli.event_booking_id::text
-                    AND ((f.action = 'event_booking.refund_finished' AND f.details->>'outcome' = 'owed')
-                         OR f.action = 'event_booking.refund_failed_later'))
-                   OR (f.entity_type = 'order' AND f.entity_id = oli.order_id::text
-                       AND ((f.action = '${ORDER_CLAIMS.finished}' AND f.details->>'outcome' = 'owed')
-                            OR f.action = 'order.refund_failed_later')
-                       AND EXISTS (
-                         SELECT 1 FROM audit_log c
-                         WHERE c.entity_type = 'order' AND c.entity_id = oli.order_id::text AND c.action = '${ORDER_CLAIMS.claimed}'
-                           AND c.id::text = f.details->>'claimId'
-                           AND c.details->'plan'->'card' @> jsonb_build_array(jsonb_build_object('lines', jsonb_build_array(jsonb_build_object('lineId', oli.id::text)))))))))`
-
-/**
- * The order's lines for owedCardLines: those stamped `card` first, oldest first, as before; then an event line whose
- * booking's money is still owed (W47a: only while it is, EVENT_LINE_OWED_SQL); then the rest.
+ * The order's own lines (not its event lines, W86c2) for owedCardLines: those stamped `card` first, oldest first, then
+ * the rest, oldest first. W29 (Q40): `$2`, on an order with two card payments, only the lines the chosen payment took.
  */
 const OWED_CARD_LINES_SQL = `
-SELECT l.id, l.short, l.stamped, l.event_owed
+SELECT l.id, l.short, l.stamped
 FROM (
   SELECT oli.id, oli.created_at,
          GREATEST(oli.line_total - COALESCE(oli.discount_amount, 0) - oli.card_refunded_amount, 0)::text AS short,
-         (oli.refunded_at IS NOT NULL AND oli.refund_method = 'card') AS stamped,
-         ${EVENT_LINE_OWED_SQL} AS event_owed
+         (oli.refunded_at IS NOT NULL AND oli.refund_method = 'card') AS stamped
   FROM order_line_items oli
-  WHERE oli.order_id = $1::uuid AND ($2::boolean IS NULL OR (oli.item_type = 'membership') = $2::boolean)
+  WHERE oli.order_id = $1::uuid AND oli.item_type <> 'event' AND ($2::boolean IS NULL OR (oli.item_type = 'membership') = $2::boolean)
 ) l
-ORDER BY l.stamped DESC, (l.event_owed AND NOT l.stamped) DESC, l.created_at, l.id`
+ORDER BY l.stamped DESC, l.created_at, l.id`
 
-async function owedCardLines(tx: Queryable, orderId: string, amount: number, membershipLines: boolean | null = null): Promise<CardPartLine[]> {
+/** W86c2: the order's oldest line of any kind, for card money with no line of its own to go on (none, in practice). */
+const OLDEST_LINE_SQL = 'SELECT id FROM order_line_items WHERE order_id = $1::uuid ORDER BY created_at, id LIMIT 1'
+
+/**
+ * The lines a Refund the rest's card money is recorded on, and It already arrived's on the card (so the order's card
+ * money left stays right). `owed` is what of the money is the order's own and what each of its event bookings' (W86c2,
+ * money-owed.ts takeOffOwed), and the card money goes to them in that order:
+ * - the order's own part on its refunded lines stamped `card` (not its event lines), oldest first, each up to what it
+ *   has not had back to the card; anything over on the first of them, or the order's oldest line when none is stamped
+ *   (W28; a part of the order's own owed money with no stamped line is from an old screen);
+ * - each event booking's part on its own event line (W30, W28 review L2: never on the order's oldest line, refunded or
+ *   not, which lowered an unrefunded product line's figure by the card money).
+ * W86c2 (migration 038): until W86c2 the money owed was one figure on the order, and an event line was found by its
+ * booking's audit rows (EVENT_LINE_OWED_SQL; W30a: anything over went on the first such line), so with two events in
+ * one order all of it went on the first event's line. Each event booking's own figure says now how much is whose.
+ */
+async function owedCardLines(tx: Queryable, orderId: string, amount: number, membershipLines: boolean | null, owed: ReturnType<typeof takeOffOwed>): Promise<CardPartLine[]> {
   // W29 (Q40): on an order with two card payments, only the lines the chosen payment took (`membershipLines`: the
   // membership's lines, or every other line), so each payment's card money stays on its own lines.
-  const rows = await tx.query<{ id: string; short: string; stamped: boolean; event_owed: boolean }>(OWED_CARD_LINES_SQL, [orderId, membershipLines])
-  const first = rows[0]
-  if (!first) throw new Error(`Order ${orderId} has no line to record a card refund on.`)
-  let left = round2(amount)
+  const rows = await tx.query<{ id: string; short: string; stamped: boolean }>(OWED_CARD_LINES_SQL, [orderId, membershipLines])
   const shares: CardPartLine[] = []
+  const put = (lineId: string, take: number): void => {
+    const onIt = shares.find((share) => share.lineId === lineId)
+    if (onIt) onIt.amount = round2(onIt.amount + take)
+    else shares.push({ lineId, amount: take })
+  }
+  const fallback = async (): Promise<string> => {
+    const oldest = rows[0]?.id ?? (await tx.query<{ id: string }>(OLDEST_LINE_SQL, [orderId]))[0]?.id
+    if (!oldest) throw new Error(`Order ${orderId} has no line to record a card refund on.`)
+    return oldest
+  }
+  let left = round2(amount)
+  let own = round2(Math.min(left, owed.order))
+  left = round2(left - own)
   for (const row of rows.filter((one) => one.stamped)) {
-    const take = round2(Math.min(left, amountOf(row.short)))
+    if (own <= 0.005) break
+    const take = round2(Math.min(own, amountOf(row.short)))
     if (take <= 0) continue
-    shares.push({ lineId: row.id, amount: take })
+    put(row.id, take)
+    own = round2(own - take)
+  }
+  if (own > 0.005) put(await fallback(), own)
+  for (const line of owed.lines) {
+    if (left <= 0.005) break
+    const take = round2(Math.min(left, line.amount))
+    if (take <= 0) continue
+    put(line.lineId, take)
     left = round2(left - take)
   }
-  if (left > 0) {
-    // W30a (W30 review S2): what is left over is an event booking's owed money when the order has an event line with
-    // money owed, so it goes on that line, not on the oldest stamped line (a soap refunded to the card in full would
-    // read more back than it cost). Only without one does it go on `first`, as before.
-    const over = rows.find((row) => row.event_owed) ?? first
-    const onIt = shares.find((share) => share.lineId === over.id)
-    if (onIt) onIt.amount = round2(onIt.amount + left)
-    else shares.unshift({ lineId: over.id, amount: left })
-  }
+  // The card money is never more than what is owed, so nothing is left here; were it, it would still add up.
+  if (left > 0.005) put(await fallback(), left)
   return shares
 }
 
@@ -870,6 +851,8 @@ async function owedCardLines(tx: Queryable, orderId: string, amount: number, mem
  *
  * W47a (W47 review S1): only while that event line's money is still owed (EVENT_LINE_OWED_SQL). Once it has been
  * given or has arrived, a membership refund that later ends owed goes back to the membership's own payment again.
+ * W86c2 (migration 038): "still owed" is the event booking's own figure above £0 (EVENT_LINE_OWES_SQL), which says it
+ * exactly, where W47a read it from audit rows.
  */
 const OWED_SHORT_SQL = `
 SELECT COALESCE(SUM(s.short) FILTER (WHERE s.item_type = 'membership'), 0)::text AS membership,
@@ -878,7 +861,7 @@ SELECT COALESCE(SUM(s.short) FILTER (WHERE s.item_type = 'membership'), 0)::text
 FROM (SELECT oli.item_type,
              CASE WHEN oli.refunded_at IS NOT NULL AND oli.refund_method = 'card'
                   THEN GREATEST(oli.line_total - COALESCE(oli.discount_amount, 0) - oli.card_refunded_amount, 0) ELSE 0 END AS short,
-             ${EVENT_LINE_OWED_SQL} AS event_owed
+             ${EVENT_LINE_OWES_SQL} AS event_owed
       FROM order_line_items oli WHERE oli.order_id = $1::uuid) s`
 
 async function owedPayment(db: Queryable, orderId: string): Promise<{ card: CardLeft; membershipLines: boolean | null } | null> {
@@ -929,7 +912,11 @@ export async function finishOrderClaimInTransaction(tx: Tx, claim: OrderClaim, o
     if (applied?.ok !== true) throw new Error(`The store credit refund was refused: ${applied?.reason ?? 'no answer'}.`)
     balance = applied.balance !== undefined && applied.balance !== null ? Number(applied.balance) : undefined
   }
-  const owedNow = owed > 0 ? await raiseMoneyOwed(tx, claim.orderId, owed) : round2(amountOf((await tx.query<{ owed: string }>('SELECT refund_owed_amount::text AS owed FROM orders WHERE id = $1::uuid', [claim.orderId]))[0]?.owed))
+  // W86c2 (migration 038): card money that never went is owed again where it came from: the share of it on an event
+  // line on that event booking (a Refund the rest records each event booking's money on its own line), the rest on the
+  // order. What is still to refund on the order is then its own figure and its event bookings' together.
+  if (owed > 0) await owedAgainFromLines(tx, claim.orderId, plan.card[0]?.lines ?? [], owed)
+  const owedNow = round2((await moneyOwedOnOrder(tx, claim.orderId)) ?? 0)
   const status = await recordOrderPaymentStatus(tx, claim.orderId)
 
   const actor = { actorType: 'staff' as const, actorId: claim.staffId, entityType: 'order', entityId: claim.orderId, requestId: by.requestId }
@@ -1063,7 +1050,9 @@ async function undoOrderClaimOnce(db: Db, claim: OrderClaim, by: OrderFinishedBy
         await tx.query('UPDATE order_line_items SET refunded_at = NULL, refund_method = NULL, restocked = NULL WHERE id = $1::uuid', [line.id])
       }
     } else {
-      await raiseMoneyOwed(tx, claim.orderId, amount)
+      // W86c2 (migration 038): what R1 took off each figure, back on each (all of it on the order on a claim from
+      // before W86c2, or one whose money was all the order's own).
+      await owedAgainFrom(tx, claim.orderId, claim.details.owedFrom ?? { order: amount, eventBookings: [] })
     }
     await audit.recordAll(tx, [
       {
@@ -1237,19 +1226,42 @@ export async function refundOrderLines(db: Db, orderId: string, input: RefundOrd
   )
 }
 
-/** What Refund the rest and It already arrived both start with, under the order's lock. */
-async function lockOwed(tx: Tx, orderId: string, amount: unknown, action: Action): Promise<{ order: OrderRow; owed: number; amount: number; figures: () => Promise<OrderRefundFigures> }> {
+/**
+ * What Refund the rest and It already arrived both start with, under the order's lock. W86c2 (migration 038): what is
+ * owed is the order's own figure and its event bookings' together (`parts`), read under that lock: every writer of an
+ * event booking's figure holds its order's lock first (its place cancel, its refund watch, this order's own presses).
+ */
+async function lockOwed(tx: Tx, orderId: string, amount: unknown, action: Action): Promise<{ order: OrderRow; owed: number; parts: OrderOwedParts; amount: number; figures: () => Promise<OrderRefundFigures> }> {
   const order = await lockOrder(tx, orderId, action)
   const figures = async (): Promise<OrderRefundFigures> => figuresFrom(tx, order, await tx.query<LineRow>(ORDER_LINES_SQL, [orderId]))
   if (typeof amount !== 'number' || !Number.isFinite(amount) || !(round2(amount) > 0)) throw orderRefundRefusal('VALIDATION', 'amount_not_positive', NEW_WORDS.amountNotPositive, action, { field: 'amount' })
-  const owed = round2(amountOf(order.refund_owed_amount))
+  const parts = (await orderOwedParts(tx, orderId)) ?? { own: round2(amountOf(order.refund_owed_amount)), eventBookings: [], total: round2(amountOf(order.refund_owed_amount)) }
+  const owed = parts.total
   if (!(owed > 0)) throw orderRefundRefusal('CONFLICT', 'nothing_owed', NEW_WORDS.nothingOwed, action, { figures: await figures() })
-  return { order, owed, amount, figures }
+  return { order, owed, parts, amount, figures }
 }
+
+/**
+ * W86c2: takes `taken` (takeOffOwed's split) off the order's own figure and its event bookings', inside the order's
+ * lock. Answers what is owed on the order after, both together.
+ */
+async function takeOwedOff(tx: Tx, orderId: string, owed: number, taken: ReturnType<typeof takeOffOwed>): Promise<number> {
+  if (taken.order > 0) {
+    const lowered = await lowerMoneyOwed(tx, orderId, taken.order)
+    if (!lowered.ok) throw new Error(`The money owed on order ${orderId} changed under its lock.`)
+  }
+  for (const one of taken.eventBookings) await lowerEventBookingMoneyOwed(tx, one.eventBookingId, one.amount)
+  const after = round2(owed - taken.order - taken.eventBookings.reduce((total, one) => total + one.amount, 0))
+  return Math.max(0, after)
+}
+
+/** W86c2: what a press took off, for its own record, only when some of it was an event booking's (L7: as before otherwise). */
+const owedFromField = (taken: ReturnType<typeof takeOffOwed>): { owedFrom?: { order: number; eventBookings: Array<{ eventBookingId: string; amount: number }> } } =>
+  taken.eventBookings.length > 0 ? { owedFrom: { order: taken.order, eventBookings: taken.eventBookings } } : {}
 
 async function owedR1(tx: Tx, orderId: string, input: OrderRefundOwedInput, options: OrderRefundOptions, livemode: boolean | null): Promise<Started<OrderOwedOutput>> {
   const method = input.refundMethod as StepEClaimMethod
-  const { owed, amount, figures } = await lockOwed(tx, orderId, input.amount, 'refund_owed')
+  const { owed, parts, amount, figures } = await lockOwed(tx, orderId, input.amount, 'refund_owed')
   // My call (brief W28 item 3): exactly what is owed, as on a booking. Staff confirmed that figure, and one claim
   // clears it; part of it reaching the customer some other way is It already arrived's job (any amount).
   if (overHalfPenny(amount, owed) || overHalfPenny(owed, amount)) throw orderRefundRefusal('CONFLICT', 'owed_changed', NEW_WORDS.owedChanged(owed), 'refund_owed', { figures: await figures() })
@@ -1262,20 +1274,32 @@ async function owedR1(tx: Tx, orderId: string, input: OrderRefundOwedInput, opti
     throw orderRefundRefusal('CONFLICT', cashLeft > 0 ? 'more_than_cash_left' : 'no_cash_left', cashLeft > 0 ? NEW_WORDS.onlyCashLeft(cashLeft) : NEW_WORDS.noCashLeft, 'refund_owed', { figures: await figures() })
   }
   const cardAmount = card?.paymentIntentId ? round2(Math.min(owed, card.left)) : 0
-  const parts: CardPart[] =
-    cardAmount > 0 && card?.paymentIntentId ? [{ orderId, paymentIntentId: card.paymentIntentId, amount: cardAmount, lines: await owedCardLines(tx, orderId, cardAmount, owedOn?.membershipLines ?? null) }] : []
+  // W86c2 (migration 038): all of it, the order's own figure first and then each event booking's (takeOffOwed); the
+  // card money recorded on the lines in that order, each event booking's on its own event line.
+  const taken = takeOffOwed(parts, owed)
+  const cardParts: CardPart[] =
+    cardAmount > 0 && card?.paymentIntentId ? [{ orderId, paymentIntentId: card.paymentIntentId, amount: cardAmount, lines: await owedCardLines(tx, orderId, cardAmount, owedOn?.membershipLines ?? null, taken) }] : []
   const cash = method === 'cash' ? owed : 0
   const storeCredit = round2(owed - cardAmount - cash)
-  const plan: StepEPlan = { card: parts, storeCredit: storeCredit > 0.005 ? storeCredit : 0, cash, ownOrderId: orderId }
-  const lowered = await lowerMoneyOwed(tx, orderId, owed)
-  if (!lowered.ok) throw new Error(`The money owed on order ${orderId} changed under its lock.`)
+  const plan: StepEPlan = { card: cardParts, storeCredit: storeCredit > 0.005 ? storeCredit : 0, cash, ownOrderId: orderId }
+  await takeOwedOff(tx, orderId, owed, taken)
   const claim = await writeOrderClaim(
     tx,
     orderId,
-    { kind: 'refund_owed', amount: owed, method, reason: null, worker: true, plan, livemode: parts.length > 0 ? livemode : null, ...(cash > 0 ? { handedOverBy: options.actor.id } : {}) },
+    {
+      kind: 'refund_owed',
+      amount: owed,
+      method,
+      reason: null,
+      worker: true,
+      plan,
+      livemode: cardParts.length > 0 ? livemode : null,
+      ...(cash > 0 ? { handedOverBy: options.actor.id } : {}),
+      ...owedFromField(taken),
+    },
     options
   )
-  if (parts.length > 0) return { kind: 'card', claim }
+  if (cardParts.length > 0) return { kind: 'card', claim }
   const finished = await finishOrderClaimInTransaction(tx, claim, { went: [], owed: 0 }, { actor: options.actor, requestId: options.requestId, how: 'press' })
   if (!finished) throw new Error(`Refund claim ${claim.id} was finished in its own transaction.`)
   return { kind: 'done', output: owedOutput(finished) }
@@ -1311,7 +1335,7 @@ export async function orderOwedArrived(db: Db, orderId: string, input: OrderOwed
   return inC1(
     db,
     async (tx) => {
-      const { owed, amount, figures } = await lockOwed(tx, orderId, input.amount, 'owed_arrived')
+      const { owed, parts, amount, figures } = await lockOwed(tx, orderId, input.amount, 'owed_arrived')
       const reason = typeof input.reason === 'string' ? input.reason.trim() : ''
       if (!reason) throw orderRefundRefusal('VALIDATION', 'reason_required', NEW_WORDS.reasonRequired, 'owed_arrived', { field: 'reason' })
       if (reason.length > ORDER_REASON_MAX_LENGTH) throw orderRefundRefusal('VALIDATION', 'reason_too_long', NEW_WORDS.reasonTooLong(ORDER_REASON_MAX_LENGTH), 'owed_arrived', { field: 'reason' })
@@ -1332,27 +1356,37 @@ export async function orderOwedArrived(db: Db, orderId: string, input: OrderOwed
       // paid: the cash left then reads nothing.
       const onCard = input.arrivedOn === 'card'
       const inCash = input.arrivedOn === 'cash'
+      // W86c2 (migration 038): what arrived comes off the order's own figure first, then each event booking's in line
+      // order (takeOffOwed), the order Refund the rest records card money in; on the card, each part on its own lines.
+      const taken = takeOffOwed(parts, take)
       const owedOn = onCard ? await owedPayment(tx, orderId) : null
       const card = owedOn?.card.paymentIntentId ? round2(Math.min(take, owedOn.card.left)) : 0
-      const lines = card > 0 ? await owedCardLines(tx, orderId, card, owedOn?.membershipLines ?? null) : []
+      const lines = card > 0 ? await owedCardLines(tx, orderId, card, owedOn?.membershipLines ?? null, taken) : []
       for (const line of lines) {
         await tx.query('UPDATE order_line_items SET card_refunded_amount = card_refunded_amount + $1::numeric WHERE id = $2::uuid', [line.amount, line.lineId])
       }
-      const lowered = await lowerMoneyOwed(tx, orderId, take)
-      if (!lowered.ok) throw new Error(`The money owed on order ${orderId} changed under its lock.`)
+      const owedAfter = await takeOwedOff(tx, orderId, owed, taken)
       // W53 (W32 "Noticed" 4; W47 review point 1): the order's status is worked out again, as the booking's path does.
       // While money was owed the order read `partially_refunded` however its lines were stamped; with none left it
       // reads what its lines say.
       await recordOrderPaymentStatus(tx, orderId)
       await audit.recordAll(tx, [
-        { actorType: 'staff', actorId: options.actor.id, action: ORDER_OWED_ARRIVED, entityType: 'order', entityId: orderId, requestId: options.requestId, details: { amount: take, reason, owedBefore: owed, owedAfter: lowered.owed, ...(onCard ? { arrivedOn: 'card', card, lines } : inCash ? { arrivedOn: 'cash' } : {}) } },
+        {
+          actorType: 'staff',
+          actorId: options.actor.id,
+          action: ORDER_OWED_ARRIVED,
+          entityType: 'order',
+          entityId: orderId,
+          requestId: options.requestId,
+          details: { amount: take, reason, owedBefore: owed, owedAfter, ...(onCard ? { arrivedOn: 'card', card, lines } : inCash ? { arrivedOn: 'cash' } : {}), ...owedFromField(taken) },
+        },
       ])
       // W47a (W47 review L2): less than what arrived could be recorded as card money (the payment had less left, or
       // the order has no card payment). The cap stands; the answer now says so, with both figures, so staff who chose
       // the wrong place can see it.
       const other = round2(take - card)
       const short = onCard && other > 0.005 ? { arrivedOnCard: { recorded: card, other }, warning: arrivedCardShortWords('order', card, other) } : {}
-      return { cardRefundedAmount: 0, storeCreditRefundedAmount: 0, refundOwed: lowered.owed, ...short }
+      return { cardRefundedAmount: 0, storeCreditRefundedAmount: 0, refundOwed: owedAfter, ...short }
     },
     notSaved('owed_arrived')
   )
