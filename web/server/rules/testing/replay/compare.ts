@@ -419,9 +419,11 @@ export const samePence = (a: unknown, b: unknown): boolean =>
  * over only at that starting value, on a row of that table: anything a press wrote there (an event booking left owing
  * £20) is a difference like any other. Only these tables and columns.
  */
-export const LATER_COLUMNS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+export const LATER_COLUMNS: Readonly<Record<string, Readonly<Record<string, string | null>>>> = {
   // 038: what is owed on the event booking itself, £0 until a place's card refund ends owed (brief W86c2 item 2).
   event_bookings: { refund_owed_amount: '0.00' },
+  // 039 (brief W89b item 5): when a customer agreed to texts; nobody has until the checkout asks (W89c).
+  customers: { sms_consent_at: null },
 }
 const TABLE_ROW_PATH = /^\.tables\.([a-z_]+)\.(?:added|changed)\[\d+\]$/
 /** True when `key` is one of LATER_COLUMNS on the row at `path`, and the new side holds the value it starts at. */
@@ -429,6 +431,22 @@ export const laterColumnAtItsStart = (path: string, key: string, actual: unknown
   const table = TABLE_ROW_PATH.exec(path)?.[1]
   const columns = table === undefined ? undefined : LATER_COLUMNS[table]
   return columns !== undefined && Object.hasOwn(columns, key) && columns[key] === actual
+}
+
+/**
+ * W89b (migration 039, WQ133): columns numbered by a sequence, added after the recordings were made: an order's number
+ * (PAD-10001 upwards). It has no one value to start at, so a recording made before then is passed over only where the
+ * new side's row (an added one: a number never changes) holds a whole number of 10001 or more. Anything else there,
+ * on any other table or in an answer, is a difference. The sweep numbers each scenario's orders from 10001 again
+ * (run.ts, `RESTART IDENTITY`), so a recording made after 039 holds them as any column.
+ */
+export const LATER_NUMBERED_COLUMNS: Readonly<Record<string, readonly string[]>> = { orders: ['order_number'] }
+const ADDED_ROW_PATH = /^\.tables\.([a-z_]+)\.added\[\d+\]$/
+export const laterNumberedColumn = (path: string, key: string, actual: unknown): boolean => {
+  const table = ADDED_ROW_PATH.exec(path)?.[1]
+  const columns = table === undefined ? undefined : LATER_NUMBERED_COLUMNS[table]
+  const number = typeof actual === 'number' ? actual : typeof actual === 'string' && /^\d+$/.test(actual) ? Number(actual) : Number.NaN
+  return columns !== undefined && columns.includes(key) && Number.isSafeInteger(number) && number >= 10001
 }
 
 /**
@@ -461,6 +479,8 @@ function walk(path: string, expected: unknown, actual: unknown, out: Difference[
     for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
       // W86c2 (migration 038): a column the recording's table didn't have yet, at the value it starts at.
       if (!(key in a) && laterColumnAtItsStart(path, key, b[key])) continue
+      // W89b (migration 039): an order's number, which the recording's orders didn't have yet.
+      if (!(key in a) && laterNumberedColumn(path, key, b[key])) continue
       if (!(key in a)) out.push({ path: `${path}.${key}`, expected: undefined, actual: b[key] })
       else if (!(key in b)) out.push({ path: `${path}.${key}`, expected: a[key], actual: undefined })
       // W53 (migration 033): one of the fourteen columns' text, the same to the penny (`0` and `0.00`).

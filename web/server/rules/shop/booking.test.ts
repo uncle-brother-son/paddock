@@ -17,7 +17,7 @@ import { quoteBookingSeats } from '@/server/rules/pricing/quote-booking-seats'
 import { fixtures, freezeNow, insert, startTestDatabase, unfreezeNow, type TestDatabase } from '@/server/rules/testing/database'
 import { listShopAddons, readShopAddons, shopBookingDays, shopBookingQuote, shopSessions } from './booking'
 import { SHOP_WORDS } from './failure-messages'
-import { mostPeopleOnline, ONLINE_CUT_OFF_MINUTES, onlineBookingRefusal, type OnlineSession } from './online-booking'
+import { mostPeopleOnline, ONLINE_CUT_OFF_MINUTES, onlineBookingRefusal, type OnlineSession } from '@/server/rules/sessions/online-booking'
 
 // Brief W77a: the booking panel's reads and their public routes, on the live schema.
 vi.setConfig({ testTimeout: 60_000 })

@@ -1,6 +1,6 @@
 // Brief W77a (Wayne's WQ64-WQ66): what the website's booking panel reads, for a visitor who isn't signed in. Reads only.
 //
-// Whether a session can be booked is online-booking.ts's answer; which sessions a day has is available-sessions.ts's; a
+// Whether a session can be booked is sessions/online-booking.ts's answer; which sessions a day has is available-sessions.ts's; a
 // public price is quote_booking's, through band-pricing.ts, asked as somebody with no account; a private price is the
 // size group the checkout charges (service_type_price_tiers, as orders/load-basket.ts reads it). Every row is built field
 // by field: never a booking, who made it, a reason a session is blocked or a Stripe id.
@@ -19,24 +19,26 @@ import { LONDON_NOW_SQL, onOrAfterLondonDaySql, withinLondonDaysSql } from '@/se
 import { pence } from './display-prices'
 import { londonIso } from './events'
 import { SHOP_WORDS } from './failure-messages'
-import { groupPriceFor, MOST_PEOPLE, mostPeopleOnline, onlineBookingRefusal, onlineSessionStateSql, sessionDaySql, type GroupPrice, type OnlineSession, type OnlineSessionState } from './online-booking'
+import {
+  GROUPS_SQL,
+  groupPriceFor,
+  MOST_PEOPLE,
+  mostPeopleOnline,
+  onlineBookingRefusal,
+  onlineSessionStateSql,
+  sessionDaySql,
+  SPOTS_LEFT_SQL,
+  type GroupPrice,
+  type OnlineSession,
+  type OnlineSessionState,
+} from '@/server/rules/sessions/online-booking'
 
 /** Nobody: a price asked for a visitor. No customer has this id, so quote_booking finds no membership for it. */
 const NO_ACCOUNT = '00000000-0000-0000-0000-000000000000'
 
 const dayText = (sql: string): string => `to_char(${sql}, 'YYYY-MM-DD')`
 const STATE = onlineSessionStateSql('s', 'st')
-
-/**
- * A private session's size groups with a price, smallest first, none past the most people a booking may hold. W86e:
- * the bag quote (orders/bag-quote.ts) asks the online rule with it too; `s` and `st` are the session and its type.
- */
-export const GROUPS_SQL = `COALESCE((
-      SELECT jsonb_agg(jsonb_build_object('from', tier.min_people, 'to', LEAST(tier.max_people, ${MOST_PEOPLE.private}), 'price', tier.price::text) ORDER BY tier.min_people)
-      FROM service_type_price_tiers tier
-      WHERE st.booking_type = 'private' AND tier.service_type_id = s.service_type_id AND tier.band_id = s.band_id
-        AND tier.price IS NOT NULL AND tier.min_people <= ${MOST_PEOPLE.private}), '[]'::jsonb)`
-export const SPOTS_LEFT_SQL = 'GREATEST(s.capacity - s.total_booked, 0)'
+// W89b: GROUPS_SQL and SPOTS_LEFT_SQL are sessions/online-booking.ts's now, beside the rule they feed.
 
 // --- Days
 

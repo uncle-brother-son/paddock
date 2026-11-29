@@ -1,0 +1,529 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import type { BagQuoteInput, BagQuoteOutput, CustomerDetailsOutput, PlaceOrderInput } from '@/contracts'
+import { GET as detailsRoute } from '@/app/api/v1/customer/details/route'
+import { POST as customerRoute } from '@/app/api/v1/customer/bag-quote/route'
+import { POST as publicRoute } from '@/app/api/v1/shop/bag-quote/route'
+import type { Db } from '@/server/db'
+import { ApiError } from '@/server/http/errors'
+import { insert } from '@/server/rules/testing/database'
+import { ID, seed } from '@/server/rules/testing/replay/scenarios'
+import { startReplay, type ReplayEnvironment } from '@/server/rules/testing/sweep/run'
+import { FakeStripe } from '@/server/stripe/fake'
+import { quoteBag } from './bag-quote'
+import { CODE_WORDS } from './checkout-words'
+import { validateGuests } from './guest-validation'
+import { placeOrder } from './place-order'
+
+// Brief W89b (W89a plan 2.3, 2.4, 4 and 5; WQ129-WQ131, WQ140; L7, L16, L17): the website's checkout quote, the bag
+// quote in checkout mode, through its two routes as the website will call them, on the replay's seed and live schema
+// (its clock: 10 Nov 2026 09:00). A guest is always a new email (WQ140): the public route prices for nobody. Sam
+// (ID.customer: no membership, £30 store credit, a date of birth, a saved Visa 4242) and Mo (ID.member: Core, Herd,
+// 4 session credits this period, 2 add-on credits) sign in.
+
+vi.setConfig({ testTimeout: 60_000 })
+
+const holder = vi.hoisted(() => ({ db: null as unknown }))
+vi.mock('@/server/db/connection', () => ({
+  openRequestDb: () => holder.db as Db,
+  closeRequestDb: () => {},
+}))
+vi.mock('@/server/auth/customer', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/server/auth/customer')>()),
+  defaultTokenVerifier: () => async (token: string) => ({ authUserId: token }),
+}))
+// The routes' limiter: none (as outside the Worker) unless a test sets one, to see the routes pass it on.
+const limits = vi.hoisted(() => ({ allow: null as null | (() => Promise<boolean>) }))
+vi.mock('@/server/http/rate-limit', () => ({ codeLimiterFor: () => (limits.allow ? { allow: limits.allow } : null) }))
+
+const SAM = '33000000-0000-4000-8000-00000000e101'
+const MO = '33000000-0000-4000-8000-00000000e102'
+const DAY15 = '10000000-0000-4000-8000-0000000089b1'
+const DAY16 = '10000000-0000-4000-8000-0000000089b2'
+
+let environment: ReplayEnvironment
+let db: Db
+
+type Answer = { status: number; body: { ok: boolean; data?: BagQuoteOutput; error?: { code: string; message: string } } }
+
+async function ask(body: unknown, as: string | null = null): Promise<Answer> {
+  const route = (as ? customerRoute : publicRoute) as (request: Request) => Promise<Response>
+  const response = await route(
+    new Request(`https://worker.test/api/v1/${as ? 'customer' : 'shop'}/bag-quote`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(as ? { authorization: `Bearer ${as}` } : {}) },
+      body: JSON.stringify(body),
+    })
+  )
+  return { status: response.status, body: (await response.json()) as Answer['body'] }
+}
+/** The checkout's answer, failing the test on a refusal. */
+async function checkout(body: Record<string, unknown>, as: string | null = null): Promise<BagQuoteOutput & { checkout: NonNullable<BagQuoteOutput['checkout']> }> {
+  const answer = await ask({ mode: 'checkout', ...body }, as)
+  expect(answer.body.error ?? null).toBeNull()
+  const data = answer.body.data as BagQuoteOutput
+  expect(data.checkout).toBeDefined()
+  return data as BagQuoteOutput & { checkout: NonNullable<BagQuoteOutput['checkout']> }
+}
+
+class Undo extends Error {}
+/** Runs `work` with a change to the seed, inside a transaction that is then rolled back. */
+async function during<T>(change: string | string[], work: () => Promise<T>): Promise<T> {
+  let outcome: { value: T } | null = null
+  try {
+    await db.transaction(async (tx) => {
+      holder.db = tx
+      for (const statement of [change].flat()) await tx.query(statement)
+      outcome = { value: await work() }
+      throw new Undo()
+    })
+  } catch (err) {
+    if (!(err instanceof Undo)) throw err
+  } finally {
+    holder.db = db
+  }
+  return (outcome as unknown as { value: T }).value
+}
+
+const you = { name: 'Sam Test', dateOfBirth: '1990-01-01' }
+const guest = (name: string) => ({ name, email: `${name.split(' ')[0]?.toLowerCase()}@example.test` })
+/** A booking for `people`, the account holder first, every detail given. */
+const booking = (session: string, people: number, extra: Record<string, unknown> = {}) => ({
+  lineId: `b-${session.slice(-2)}`,
+  session,
+  people,
+  guests: [you, ...Array.from({ length: people - 1 }, (_, i) => guest(`Guest${i + 1} Test`))],
+  guestsOver18Confirmed: people > 1,
+  ...extra,
+})
+const seats = (answer: BagQuoteOutput) => answer.bookings.map((b) => b.seats.map((s) => [s.who, s.payBy, s.price]))
+const paths = (answer: { checkout: { fields: Array<{ path: string; reason: string }> } }) => answer.checkout.fields.map((field) => `${field.path} ${field.reason}`)
+const codes = (answer: { checkout: NonNullable<BagQuoteOutput['checkout']> }) => answer.checkout.codes.map((c) => [c.code, c.kind, c.last4, c.used, c.left, c.problem?.reason ?? null])
+
+beforeAll(async () => {
+  environment = await startReplay()
+  db = environment.database.db
+  holder.db = db
+  await environment.database.pg.exec(`RESET ROLE; INSERT INTO auth.users (id) VALUES ('${SAM}'), ('${MO}'); SET ROLE paddock_worker;`)
+  await seed(db, new FakeStripe())
+  await db.query('UPDATE customers SET auth_user_id = $1::uuid WHERE id = $2::uuid', [SAM, ID.customer])
+  await db.query('UPDATE customers SET auth_user_id = $1::uuid WHERE id = $2::uuid', [MO, ID.member])
+  await db.query("INSERT INTO sessions_made_up_to (made_up_to) VALUES ('2027-03-15')")
+  // Sam's own pass is put aside, so "no credit" means none.
+  await db.query('UPDATE customer_session_passes SET sessions_remaining = 0 WHERE customer_id = $1', [ID.customer])
+  const session = { service_type_id: ID.serviceType, type: 'public', capacity: 10, band_id: ID.band }
+  await insert(db, 'sessions', { ...session, id: DAY15, start_time: '2026-11-15 10:00:00+00', end_time: '2026-11-15 11:00:00+00' })
+  await insert(db, 'sessions', { ...session, id: DAY16, start_time: '2026-11-16 10:00:00+00', end_time: '2026-11-16 11:00:00+00' })
+  const sanity = async (table: string, column: string, value: string, id: string) => {
+    // Table and column are this file's own names, never a value.
+    const update = `UPDATE ${table} SET ${column} = $1 WHERE id = $2`
+    await db.query(update, [value, id])
+  }
+  await sanity('products', 'sanity_product_id', 'soap', ID.product)
+  await sanity('products', 'sanity_product_id', 'candle', ID.candle)
+  await sanity('products', 'sanity_product_id', 'mug', ID.mug)
+  await sanity('addons', 'sanity_addon_id', 'towel', ID.addon)
+  await sanity('events', 'sanity_event_id', 'full-moon', ID.event)
+  await sanity('membership_plans', 'sanity_plan_id', 'core-plan', ID.plan)
+  await sanity('session_pass_types', 'sanity_pass_type_id', 'five-pass', ID.passType)
+  await sanity('gift_card_types', 'sanity_gift_card_type_id', 'gift-card', ID.giftCardType)
+})
+afterAll(() => environment.stop())
+
+describe('the account holder not attending (backend log 1, W89a plan L16)', () => {
+  const away = (extra: Record<string, unknown> = {}) =>
+    booking(DAY15, 2, { accountHolderAttending: false, guests: [guest('Ann Guest'), guest('Bob Guest')], guestsOver18Confirmed: true, addOns: [{ addOn: 'towel', quantity: 1 }], ...extra })
+
+  it("Mo away: every seat a guest's at the public price, no credit, the towel paid; his credits all left", async () => {
+    const answer = await checkout({ bookings: [away()] }, MO)
+    expect(seats(answer)).toEqual([[['guest', 'paid', '20.00'], ['guest', 'paid', '20.00']]])
+    expect(answer.bookings[0]?.addOns.map((addOn) => addOn.charged)).toEqual(['5.00'])
+    expect(answer.checkout.credits).toEqual({
+      membership: { used: 0, left: 4, of: 4, boughtHere: false },
+      sessionPass: null,
+      addOns: { used: 0, left: 2, of: null, boughtHere: false },
+    })
+    expect([answer.checkout.toPay, answer.checkout.cardNeeded, answer.checkout.fields]).toEqual(['45.00', true, []])
+  })
+
+  it('attending, the same booking is his credit, the guest pays, the towel is his add-on credit', async () => {
+    const answer = await checkout({ bookings: [booking(DAY15, 2, { guests: [{ name: 'Mo Member' }, guest('Ann Guest')], addOns: [{ addOn: 'towel', quantity: 1 }] })] }, MO)
+    expect(seats(answer)).toEqual([[['you', 'membership_credit', '0.00'], ['guest', 'paid', '20.00']]])
+    expect(answer.bookings[0]?.addOns.map((addOn) => addOn.charged)).toEqual(['0.00'])
+    expect(answer.checkout.credits.membership).toEqual({ used: 1, left: 3, of: 4, boughtHere: false })
+    expect(answer.checkout.credits.addOns).toEqual({ used: 1, left: 1, of: null, boughtHere: false })
+    // His account holds a date of birth: never asked again (backend log 10).
+    expect(answer.checkout.fields).toEqual([])
+  })
+
+  it('away, everyone needs a name and an email and the 18+ tick, even one person; nobody a date of birth; a guest booking for others gives their own name in Contact (WQ131)', async () => {
+    const answer = await checkout({ bookings: [booking(DAY15, 1, { accountHolderAttending: false, guests: [{ name: 'Ann Guest' }], guestsOver18Confirmed: false })] })
+    expect(paths(answer)).toEqual(['bookings.0.guests.0.email required', 'bookings.0.guestsOver18Confirmed not_confirmed', 'buyer.firstName required', 'buyer.lastName required'])
+    expect([seats(answer), answer.checkout.contact]).toEqual([[[['guest', 'paid', '20.00']]], { nameNeeded: true, dateOfBirthNeeded: false }])
+  })
+
+  it('away, a booking takes no credit from a later one: one credit left goes to the session he attends', async () => {
+    const answer = await during(`UPDATE membership_credit_periods SET credits_allocated = 1 WHERE id = '${ID.creditPeriod}'`, () =>
+      checkout({ bookings: [booking(DAY15, 1, { accountHolderAttending: false, guests: [guest('Ann Guest')], guestsOver18Confirmed: true }), booking(DAY16, 1, { lineId: 'b2', guests: [{ name: 'Mo Member' }] })] }, MO)
+    )
+    expect(seats(answer)).toEqual([[['guest', 'paid', '20.00']], [['you', 'membership_credit', '0.00']]])
+    // A pass covers a session whatever the seat: one session left goes to the booking Sam attends, not the earlier one.
+    const pass = await during(`UPDATE customer_session_passes SET sessions_remaining = 1 WHERE customer_id = '${ID.customer}'`, () =>
+      checkout({ bookings: [booking(DAY15, 1, { accountHolderAttending: false, guests: [guest('Ann Guest')], guestsOver18Confirmed: true }), booking(DAY16, 1, { lineId: 'b2' })] }, SAM)
+    )
+    expect(seats(pass)).toEqual([[['guest', 'paid', '20.00']], [['you', 'session_pass_credit', '0.00']]])
+  })
+
+  it("on Peak, where Mo's own seat is 15% off: away, his seat is at the guests' price", async () => {
+    const peak = { lineId: 'p', session: ID.peakSession, people: 1 }
+    const attending = await checkout({ bookings: [{ ...peak, guests: [{ name: 'Mo Member' }] }] }, MO)
+    expect(seats(attending)).toEqual([[['you', 'paid', '21.68']]])
+    const away = await checkout({ bookings: [{ ...peak, accountHolderAttending: false, guests: [guest('Ann Guest')], guestsOver18Confirmed: true }] }, MO)
+    expect(seats(away)).toEqual([[['guest', 'paid', '25.50']]])
+  })
+
+  it('the rule for an order (validateGuests): away, nobody gives a date of birth, and the tick is needed even for one', () => {
+    expect(validateGuests([{ name: 'Ann Guest' }], 6, false, '2026-11-10', true, false)).toEqual({ reason: 'guests_over_18_not_confirmed' })
+    expect(validateGuests([{ name: 'Ann Guest' }], 6, true, '2026-11-10', true, false)).toBeNull()
+    expect(validateGuests([{ name: 'Ann Guest' }], 6, false, '2026-11-10', true, true)).toEqual({ reason: 'guest_dob_required', guestIndex: 0 })
+  })
+
+  it("the booking is still the payer's: away on a day Sam is booked, it is still his second that day", async () => {
+    const answer = await during(`INSERT INTO bookings (session_id, customer_id, party_size, price_paid, status) VALUES ('${DAY16}', '${ID.customer}', 1, 20, 'confirmed')`, () =>
+      checkout({ bookings: [booking(DAY16, 1, { accountHolderAttending: false, guests: [guest('Ann Guest')], guestsOver18Confirmed: true })] }, SAM)
+    )
+    expect(answer.bookings[0]?.problem?.reason).toBe('already_booked_that_day')
+  })
+
+  it('the order refuses it until W89c (NOT_BUILT), and an add-on credit left to the Worker too, with nothing touched', async () => {
+    const base: PlaceOrderInput = {
+      customerId: ID.customer,
+      bookings: [{ sessionId: DAY15, guests: [{ name: 'Ann Guest' }], redemptionSource: 'paid', accountHolderAttending: false, guestsOver18Confirmed: true }],
+      payment: { method: 'cash' },
+    }
+    const options = { actor: { type: 'staff' as const, id: ID.staff }, requestId: 'w89b-not-built' }
+    await expect(placeOrder(db, base, options)).rejects.toMatchObject({ code: 'NOT_BUILT' })
+    const auto: PlaceOrderInput = { ...base, bookings: [{ sessionId: DAY15, guests: [you], redemptionSource: 'paid', addons: [{ addonId: ID.addon, quantity: 1, redemptionSource: 'auto' }] }] }
+    await expect(placeOrder(db, auto, options)).rejects.toBeInstanceOf(ApiError)
+    await expect(placeOrder(db, auto, options)).rejects.toMatchObject({ code: 'NOT_BUILT' })
+    expect(await db.query("SELECT 1 FROM bookings WHERE session_id = $1 AND status <> 'cancelled'", [DAY15])).toEqual([])
+  })
+})
+
+describe('the credit ticks (WQ129) and add-on credits (L17)', () => {
+  const line = () => booking(DAY15, 1, { guests: [{ name: 'Mo Member' }], addOns: [{ addOn: 'towel', quantity: 1 }] })
+
+  it('all ticked: Mo pays nothing (NOTHING LEFT TO PAY, no card)', async () => {
+    const answer = await checkout({ bookings: [line()] }, MO)
+    expect([answer.checkout.toPay, answer.checkout.cardNeeded, answer.totals.total]).toEqual(['0.00', false, '0.00'])
+  })
+
+  it('membership credit and add-on credit unticked: the seat and the towel are paid, the rows say none used', async () => {
+    const answer = await checkout({ bookings: [line()], credits: { membership: false, sessionPass: true, addOns: false } }, MO)
+    expect(seats(answer)).toEqual([[['you', 'paid', '20.00']]])
+    expect(answer.bookings[0]?.addOns.map((addOn) => addOn.charged)).toEqual(['5.00'])
+    expect(answer.checkout.credits).toEqual({
+      membership: { used: 0, left: 4, of: 4, boughtHere: false },
+      sessionPass: null,
+      addOns: { used: 0, left: 2, of: null, boughtHere: false },
+    })
+    expect([answer.checkout.toPay, answer.checkout.cardNeeded]).toEqual(['25.00', true])
+  })
+
+  it("an add-on credit is a Herd member's only, for the whole line or not at all", async () => {
+    const sam = await checkout({ bookings: [booking(DAY15, 1, { addOns: [{ addOn: 'towel', quantity: 1 }] })] }, SAM)
+    expect([sam.bookings[0]?.addOns[0]?.charged, sam.checkout.credits.addOns]).toEqual(['5.00', null])
+    const three = await checkout({ bookings: [booking(DAY15, 1, { guests: [{ name: 'Mo Member' }], addOns: [{ addOn: 'towel', quantity: 3 }] })] }, MO)
+    expect([three.bookings[0]?.addOns[0]?.charged, three.checkout.credits.addOns]).toEqual(['15.00', { used: 0, left: 2, of: null, boughtHere: false }])
+    const notHerd = await during(`UPDATE customer_memberships SET is_herd = false WHERE id = '${ID.membership}'`, () => checkout({ bookings: [line()] }, MO))
+    expect([notHerd.bookings[0]?.addOns[0]?.charged, notHerd.checkout.credits.addOns]).toEqual(['5.00', null])
+  })
+
+  it('a membership bought here: unticked, its credit is not used either (the seat paid at its members\' price, WQ119)', async () => {
+    const body = { bookings: [booking(DAY15, 1, { guests: [{ name: 'Ann New', dateOfBirth: '1990-02-02' }] })], membership: { membershipPlan: 'core-plan', billing: 'monthly' } }
+    const unticked = await checkout({ ...body, credits: { membership: false, sessionPass: true, addOns: true } })
+    expect([seats(unticked), unticked.checkout.credits.membership]).toEqual([[[['you', 'paid', '20.00']]], { used: 0, left: 4, of: 4, boughtHere: true }])
+  })
+
+  it('a pass the customer has: its row, and unticked it is not used', async () => {
+    const restore = `UPDATE customer_session_passes SET sessions_remaining = 3 WHERE customer_id = '${ID.customer}'`
+    const used = await during(restore, () => checkout({ bookings: [booking(DAY15, 1)] }, SAM))
+    expect([seats(used), used.checkout.credits.sessionPass]).toEqual([[[['you', 'session_pass_credit', '0.00']]], { used: 1, left: 2, of: 5, boughtHere: false }])
+    const unticked = await during(restore, () => checkout({ bookings: [booking(DAY15, 1)], credits: { membership: true, sessionPass: false, addOns: true } }, SAM))
+    expect([seats(unticked), unticked.checkout.credits.sessionPass]).toEqual([[[['you', 'paid', '20.00']]], { used: 0, left: 3, of: 5, boughtHere: false }])
+  })
+})
+
+describe("the website's payment order (L7): store credit chosen, then gift cards in the order typed, then the card", () => {
+  const two = () => ({ bookings: [booking(DAY15, 2)] })
+
+  it('store credit: the amount chosen, never more than the balance or what is due; signed in only; unreadable is a field', async () => {
+    const twelve = await checkout({ ...two(), storeCredit: { amount: '12' } }, SAM)
+    expect([twelve.checkout.storeCredit, twelve.checkout.toPay]).toEqual([{ available: '30.00', used: '12.00', most: '30.00' }, '28.00'])
+    const fifty = await checkout({ ...two(), storeCredit: { amount: '50.00' } }, SAM)
+    expect([fifty.checkout.storeCredit?.used, fifty.checkout.toPay]).toEqual(['30.00', '10.00'])
+    const none = await checkout(two(), SAM)
+    expect([none.checkout.storeCredit?.used, none.checkout.toPay]).toEqual(['0.00', '40.00'])
+    const odd = await checkout({ ...two(), storeCredit: { amount: '12.345' } }, SAM)
+    expect([odd.checkout.storeCredit?.used, paths(odd)]).toEqual(['0.00', ['storeCredit.amount invalid']])
+    const guestTried = await checkout({ ...two(), storeCredit: { amount: '12' } })
+    expect([guestTried.checkout.storeCredit, guestTried.checkout.toPay]).toEqual([null, '40.00'])
+  })
+
+  it('a gift card by its code, in any case: what it pays and what it leaves; store credit first', async () => {
+    const card = await checkout({ ...two(), codes: [' seedcard '] }, SAM)
+    expect(codes(card)).toEqual([['SEEDCARD', 'gift_card', 'CARD', '40.00', '0.00', null]])
+    expect([card.checkout.giftCardsUsed, card.checkout.toPay, card.checkout.cardNeeded]).toEqual(['40.00', '0.00', false])
+    const both = await checkout({ ...two(), storeCredit: { amount: '12' }, codes: ['SEEDCARD'] }, SAM)
+    expect([codes(both), both.checkout.toPay]).toEqual([[['SEEDCARD', 'gift_card', 'CARD', '28.00', '12.00', null]], '0.00'])
+  })
+
+  it("several gift cards in the order typed; one that isn't needed, expired, voided or empty says so and pays nothing", async () => {
+    const cards = [
+      "INSERT INTO gift_cards (code, type, original_value, remaining_balance, origin, expiry_date) VALUES ('PWC-AAAA2222', 'monetary', 10, 10, 'customer_purchase', '2030-01-01')",
+      "INSERT INTO gift_cards (code, type, original_value, remaining_balance, origin, expiry_date) VALUES ('PWC-OLDD3333', 'monetary', 10, 10, 'customer_purchase', '2026-01-01')",
+      "INSERT INTO gift_cards (code, type, original_value, remaining_balance, origin, expiry_date, voided) VALUES ('PWC-VOID4444', 'monetary', 10, 10, 'customer_purchase', '2030-01-01', true)",
+      "INSERT INTO gift_cards (code, type, original_value, remaining_balance, origin, expiry_date) VALUES ('PWC-NONE5555', 'monetary', 10, 0, 'customer_purchase', '2030-01-01')",
+    ]
+    const answer = await during(cards, () => checkout({ ...two(), codes: ['PWC-AAAA2222', 'SEEDCARD', 'PWC-OLDD3333', 'PWC-VOID4444', 'PWC-NONE5555'] }))
+    expect(codes(answer)).toEqual([
+      ['PWC-AAAA2222', 'gift_card', '2222', '10.00', '0.00', null],
+      ['SEEDCARD', 'gift_card', 'CARD', '30.00', '10.00', null],
+      ['PWC-OLDD3333', 'gift_card', '3333', null, null, 'expired'],
+      ['PWC-VOID4444', 'gift_card', '4444', null, null, 'not_recognised'],
+      ['PWC-NONE5555', 'gift_card', '5555', null, null, 'no_balance'],
+    ])
+    expect([answer.checkout.giftCardsUsed, answer.checkout.toPay]).toEqual(['40.00', '0.00'])
+    const notNeeded = await during(cards, () => checkout({ ...two(), codes: ['SEEDCARD', 'PWC-AAAA2222'] }))
+    expect(codes(notNeeded)[1]).toEqual(['PWC-AAAA2222', 'gift_card', '2222', '0.00', '10.00', 'not_needed'])
+  })
+
+  it('codes are never in the answer beyond what was typed (only the last four of a card)', async () => {
+    const answer = await checkout({ ...two(), codes: ['seedcard'] })
+    const text = JSON.stringify(answer)
+    expect(text).not.toContain(ID.giftCard)
+    expect(answer.checkout.codes).toEqual([{ code: 'SEEDCARD', kind: 'gift_card', last4: 'CARD', used: '40.00', left: '0.00', problem: null }])
+  })
+})
+
+describe('discount codes (backend log 17): one per order, and why one can\'t be used', () => {
+  const two = () => ({ bookings: [booking(DAY15, 2)] })
+
+  it('one code: its saving; a second is "only one discount code per order"', async () => {
+    const answer = await checkout({ ...two(), codes: ['allten', 'FIVER'] })
+    expect(codes(answer)).toEqual([
+      ['ALLTEN', 'discount', null, '4.00', null, null],
+      ['FIVER', 'discount', null, null, null, 'one_discount_only'],
+    ])
+    expect([answer.totals.promoDiscount, answer.checkout.toPay]).toEqual(['4.00', '36.00'])
+  })
+
+  it('expired, minimum spend, nothing it applies to, not recognised: each in its words, nothing taken off', async () => {
+    for (const [code, reason] of [
+      ['OLDCODE', 'expired'],
+      ['SPEND150', 'minimum_spend'],
+      ['SOAPONLY', 'not_valid_for_bag'],
+      ['NOSUCHCODE', 'not_recognised'],
+    ] as const) {
+      const answer = await checkout({ ...two(), codes: [code] })
+      expect(answer.checkout.codes[0]?.problem, code).toEqual({ reason, message: CODE_WORDS[reason] })
+      expect(answer.checkout.toPay, code).toBe('40.00')
+    }
+  })
+})
+
+describe('the wrong-code limit (W89a plan 4)', () => {
+  const limiter = (allowed: number) => {
+    let calls = 0
+    return {
+      get calls() {
+        return calls
+      },
+      allow: async () => ++calls <= allowed,
+    }
+  }
+  const input = (body: Record<string, unknown>): BagQuoteInput => ({ mode: 'checkout', bookings: [booking(DAY15, 2)], ...body }) as BagQuoteInput
+
+  it('only a code that is neither a discount nor a gift card counts', async () => {
+    const counting = limiter(10)
+    await quoteBag(db, input({ codes: ['SEEDCARD', 'ALLTEN', 'NOPE1'] }), null, { codeLimiter: counting })
+    expect(counting.calls).toBe(1)
+  })
+
+  it('past the limit every code in the request is "too many tries" and none is used, the good ones too', async () => {
+    const answer = await quoteBag(db, input({ codes: ['NOPE1', 'NOPE2', 'SEEDCARD', 'ALLTEN'] }), null, { codeLimiter: limiter(1) })
+    expect(answer.checkout?.codes.map((c) => [c.code, c.kind, c.problem?.reason])).toEqual([
+      ['NOPE1', null, 'too_many_tries'],
+      ['NOPE2', null, 'too_many_tries'],
+      ['SEEDCARD', null, 'too_many_tries'],
+      ['ALLTEN', null, 'too_many_tries'],
+    ])
+    expect([answer.checkout?.toPay, answer.totals.promoDiscount]).toEqual(['40.00', '0.00'])
+  })
+
+  it('both routes pass the caller\'s limiter on', async () => {
+    limits.allow = async () => false
+    try {
+      for (const as of [null, SAM]) {
+        const answer = await checkout({ bookings: [booking(DAY15, 1)], codes: ['NOPE'] }, as)
+        expect(answer.checkout.codes[0]?.problem?.reason, String(as)).toBe('too_many_tries')
+      }
+    } finally {
+      limits.allow = null
+    }
+  })
+
+  it("the bag's promo code too: past the limit it isn't used, and the bag says why", async () => {
+    const answer = await quoteBag(db, { mode: 'bag', bookings: [{ lineId: 'b', session: DAY15, people: 2 }], promoCode: 'NOPE' }, null, { codeLimiter: limiter(0) })
+    expect(answer.problems).toEqual([{ reason: 'promo_code', message: CODE_WORDS.too_many_tries }])
+    expect(answer.checkout).toBeUndefined()
+  })
+})
+
+describe('a membership or pass at checkout: the agreement, the offer (WQ130), the buyer (WQ131, backend log 10)', () => {
+  it('a guest (a new email) buying Core monthly with a session: the session on it, the agreement figures, a card always', async () => {
+    const answer = await checkout({ bookings: [booking(DAY15, 1, { guests: [{ name: 'Ann New', dateOfBirth: '1990-02-02' }] })], membership: { membershipPlan: 'core-plan', billing: 'monthly' }, buyer: { firstName: 'Ann', lastName: 'New', dateOfBirth: '1990-02-02' } })
+    expect(seats(answer)).toEqual([[['you', 'membership_credit', '0.00']]])
+    expect(answer.checkout.membershipTerms).toEqual({ today: '40.00', recurring: '40.00', billing: 'monthly', renewsFrom: '2026-12-10', minimumMonths: 2 })
+    expect(answer.checkout.credits.membership).toEqual({ used: 1, left: 3, of: 4, boughtHere: true })
+    expect([answer.checkout.toPay, answer.checkout.cardNeeded, answer.checkout.contact]).toEqual(['40.00', true, { nameNeeded: false, dateOfBirthNeeded: true }])
+    expect(answer.checkout.membershipOffer).toEqual({ show: true })
+    expect(answer.checkout.fields).toEqual([])
+  })
+
+  it('yearly: no minimum term, renewing in a year; a membership is always a card, even with nothing left to pay', async () => {
+    const yearly = await checkout({ membership: { membershipPlan: 'core-plan', billing: 'yearly' }, buyer: { firstName: 'Ann', lastName: 'New', dateOfBirth: '1990-02-02' } })
+    expect(yearly.checkout.membershipTerms).toEqual({ today: '400.00', recurring: '400.00', billing: 'yearly', renewsFrom: '2027-11-10', minimumMonths: null })
+    // Sam's £30 of store credit, then the seed's £40 gift card for the rest: nothing to pay today, still a card.
+    const covered = await checkout({ membership: { membershipPlan: 'core-plan', billing: 'monthly' }, storeCredit: { amount: '30' }, codes: ['SEEDCARD'] }, SAM)
+    expect([covered.checkout.toPay, covered.checkout.cardNeeded, covered.checkout.membershipTerms?.today]).toEqual(['0.00', true, '0.00'])
+    expect(codes(covered)).toEqual([['SEEDCARD', 'gift_card', 'CARD', '10.00', '30.00', null]])
+    // A guest (no saved card) with a gift card: the way to pay is chosen later, so no saved card is asked for here.
+    const guestCard = await checkout({ membership: { membershipPlan: 'core-plan', billing: 'monthly' }, codes: ['SEEDCARD'], buyer: { firstName: 'Ann', lastName: 'New', dateOfBirth: '1990-02-02' } })
+    expect([guestCard.problems, guestCard.membership?.problem, guestCard.checkout.toPay, guestCard.checkout.membershipTerms?.today]).toEqual([[], null, '0.00', '0.00'])
+  })
+
+  it("the buyer: a guest's name and date of birth (18 or over); a signed-in customer's held date of birth isn't asked", async () => {
+    const missing = await checkout({ sessionPass: { sessionPass: 'five-pass' } })
+    expect(paths(missing)).toEqual(['buyer.firstName required', 'buyer.lastName required', 'buyer.dateOfBirth required'])
+    const young = await checkout({ sessionPass: { sessionPass: 'five-pass' }, buyer: { firstName: 'Kid', lastName: 'Young', dateOfBirth: '2010-01-01' } })
+    expect(paths(young)).toEqual(['buyer.dateOfBirth under_18'])
+    const badDate = await checkout({ sessionPass: { sessionPass: 'five-pass' }, buyer: { firstName: 'Ann', lastName: 'New', dateOfBirth: '1990-02-30' } })
+    expect(paths(badDate)).toEqual(['buyer.dateOfBirth invalid'])
+    const sam = await checkout({ sessionPass: { sessionPass: 'five-pass' } }, SAM)
+    expect([sam.checkout.contact, sam.checkout.fields]).toEqual([{ nameNeeded: false, dateOfBirthNeeded: false }, []])
+  })
+
+  it('the offer: a public session the customer attends, paid, with no credit of theirs; never for a member, away or a shop-only bag', async () => {
+    const show = async (body: Record<string, unknown>, as: string | null = null) => (await checkout(body, as)).checkout.membershipOffer.show
+    expect(await show({ bookings: [booking(DAY15, 1)] })).toBe(true)
+    expect(await show({ bookings: [booking(DAY15, 1)] }, SAM)).toBe(true)
+    expect(await show({ bookings: [booking(DAY15, 1, { guests: [{ name: 'Mo Member' }] })] }, MO)).toBe(false)
+    // A member who unticks their credit pays for the seat, and is still never offered a membership.
+    expect(await show({ bookings: [booking(DAY15, 1, { guests: [{ name: 'Mo Member' }] })], credits: { membership: false, sessionPass: true, addOns: true } }, MO)).toBe(false)
+    expect(await show({ bookings: [booking(DAY15, 1, { accountHolderAttending: false, guests: [guest('Ann Guest')], guestsOver18Confirmed: true })] })).toBe(false)
+    expect(await show({ products: [{ lineId: 'p', product: 'soap', size: null, quantity: 1 }] })).toBe(false)
+    expect(await show({ products: [{ lineId: 'p', product: 'soap', size: null, quantity: 1 }], sessionPass: { sessionPass: 'five-pass' } })).toBe(true)
+  })
+})
+
+describe('contact (WQ131) and delivery (backend log 12, WQ95, WQ96, L15)', () => {
+  const digital = { lineId: 'g', giftCard: 'gift-card', format: 'digital', amount: '60.00', recipient: null }
+
+  it("a guest buying only a digital gift card gives their name in Contact; a booking's \"You\" asks it instead; signed in, never", async () => {
+    const alone = await checkout({ giftCards: [digital] })
+    expect([alone.checkout.contact.nameNeeded, paths(alone)]).toEqual([true, ['buyer.firstName required', 'buyer.lastName required']])
+    const named = await checkout({ giftCards: [digital], buyer: { firstName: 'Ann', lastName: 'New' } })
+    expect(named.checkout.fields).toEqual([])
+    expect((await checkout({ giftCards: [digital], bookings: [booking(DAY15, 1)] })).checkout.contact.nameNeeded).toBe(false)
+    expect((await checkout({ giftCards: [digital] }, SAM)).checkout.contact.nameNeeded).toBe(false)
+  })
+
+  it('a product that can go either way: Collect keeps it, Deliver posts it and asks the address; Standard and Express with their prices', async () => {
+    const mug = [{ lineId: 'm', product: 'mug', size: null, quantity: 1 }]
+    const collect = await checkout({ products: mug, delivery: { method: 'collect' }, buyer: { firstName: 'Ann', lastName: 'New' } })
+    expect(collect.checkout.delivery).toEqual({ choice: true, posted: false, collected: true, addressRequired: false, options: [] })
+    expect(collect.totals.postage).toBeNull()
+    const deliver = await checkout({ products: mug, delivery: { method: 'deliver' } })
+    expect(deliver.checkout.delivery).toEqual({
+      choice: true,
+      posted: true,
+      collected: false,
+      addressRequired: true,
+      options: [
+        { method: 'standard', amount: '4.95' },
+        { method: 'express', amount: '9.95' },
+      ],
+    })
+    expect(paths(deliver)).toEqual(['delivery.address required'])
+    const address = { firstName: 'Ann', lastName: 'New', line1: '12 Market Street', city: 'Hebden Bridge', postcode: 'HX7 6AA' }
+    expect((await checkout({ products: mug, delivery: { method: 'deliver', address } })).checkout.fields).toEqual([])
+    const odd = await checkout({ products: mug, delivery: { method: 'deliver', address: { ...address, line1: ' ', postcode: 'NOT A CODE' } } })
+    expect(paths(odd)).toEqual(['delivery.address.line1 required', 'delivery.address.postcode invalid'])
+  })
+
+  it('posted-only items always post (free Standard over £50); a physical gift card follows Collect', async () => {
+    const candles = await checkout({ products: [{ lineId: 'c', product: 'candle', size: null, quantity: 3 }], delivery: { method: 'collect' } })
+    expect(candles.checkout.delivery).toMatchObject({ choice: false, posted: true, collected: false, options: [{ method: 'standard', amount: '0.00' }, { method: 'express', amount: '9.95' }] })
+    const physical = await checkout({ giftCards: [{ ...digital, format: 'physical' }], delivery: { method: 'collect' }, buyer: { firstName: 'Ann', lastName: 'New' } })
+    expect(physical.checkout.delivery).toMatchObject({ choice: true, posted: false, collected: true })
+  })
+})
+
+describe('the fields (backend log 12, 15b, 17): every one missing, each by its place', () => {
+  it('names, guests\' emails, the account holder\'s date of birth (18 or over), the 18+ tick, on bookings and events', async () => {
+    const answer = await checkout({
+      bookings: [booking(DAY15, 3, { guests: [{ name: 'Ann New', dateOfBirth: '2012-01-01' }, { name: ' ', email: 'b@example.test' }, { name: 'Cy', email: 'not-an-email' }], guestsOver18Confirmed: false })],
+      events: [{ lineId: 'e', event: 'full-moon', places: 2, accountHolderAttending: true, attendees: [{ name: 'Ann New' }, { name: 'Dee' }] }],
+    })
+    expect(paths(answer)).toEqual([
+      'bookings.0.guests.0.dateOfBirth under_18',
+      'bookings.0.guests.1.name required',
+      'bookings.0.guests.2.email invalid',
+      'bookings.0.guestsOver18Confirmed not_confirmed',
+      'events.0.attendees.0.dateOfBirth required',
+      'events.0.attendees.1.email required',
+      'events.0.guestsOver18Confirmed not_confirmed',
+    ])
+    // Nothing is left out of the totals for a missing detail.
+    expect([answer.bookings[0]?.leftOut, answer.events[0]?.leftOut]).toEqual([false, false])
+    expect(answer.checkout.fields.every((field) => field.message.length > 0)).toBe(true)
+  })
+
+  it("a line left out for another reason (a full session) isn't asked about", async () => {
+    const answer = await during(`UPDATE sessions SET total_booked = capacity WHERE id = '${DAY15}'`, () =>
+      checkout({ bookings: [booking(DAY15, 1, { guests: [{ name: ' ' }] })], buyer: { firstName: 'Ann', lastName: 'New' } })
+    )
+    expect([answer.bookings[0]?.leftOut, answer.checkout.fields]).toEqual([true, []])
+  })
+})
+
+describe('GET /api/v1/customer/details (W89a plan 2.4)', () => {
+  const details = async (as: string | null) => {
+    const response = await (detailsRoute as (request: Request) => Promise<Response>)(
+      new Request('https://worker.test/api/v1/customer/details', { method: 'GET', headers: as ? { authorization: `Bearer ${as}` } : {} })
+    )
+    return { status: response.status, body: (await response.json()) as { data?: CustomerDetailsOutput } }
+  }
+
+  it("the token's customer's own details: the date of birth held, the saved card, the store credit; no address until a whole one is saved", async () => {
+    expect((await details(SAM)).body.data).toEqual({
+      firstName: 'Sam',
+      lastName: 'Test',
+      email: 'sam@example.com',
+      phone: null,
+      dateOfBirth: '1990-01-01',
+      address: null,
+      savedCard: { brand: 'visa', last4: '4242' },
+      storeCredit: '30.00',
+    })
+    const saved = await during(`UPDATE customers SET address_line1 = '12 Market Street', city = 'Hebden Bridge', postcode = 'HX7 6AA' WHERE id = '${ID.customer}'`, () => details(SAM))
+    expect(saved.body.data?.address).toEqual({ line1: '12 Market Street', line2: null, city: 'Hebden Bridge', postcode: 'HX7 6AA' })
+    // Part of one (no postcode) isn't an address to post to.
+    const partial = await during(`UPDATE customers SET address_line1 = '12 Market Street', city = 'Hebden Bridge' WHERE id = '${ID.customer}'`, () => details(SAM))
+    expect(partial.body.data?.address).toBeNull()
+  })
+
+  it('no token, no details', async () => {
+    expect((await details(null)).status).toBe(401)
+  })
+})

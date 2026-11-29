@@ -1,6 +1,8 @@
 // Brief W77a (Wayne's WQ66): the one rule for "can this session still be booked online". Staff are not held to it: New
 // Order books a session up to its start. Every read for the booking panel asks it here; the website's checkout must ask
-// it too, again at Pay (briefs/W77a-report.md says where).
+// it too, again at Pay (briefs/W77a-report.md says where). W89b (W86e noticed 2): moved here from server/rules/shop/
+// with GROUPS_SQL and SPOTS_LEFT_SQL, since the bag and checkout quote (money) ask it: check:fast reads shop/ as Level
+// 1b by name, and this is Level 1.
 import 'server-only'
 import type { ShopBookingRefusal } from '@/contracts'
 import { MAX_GUESTS_PER_PRIVATE_BOOKING, MAX_GUESTS_PER_PUBLIC_BOOKING } from '@/server/rules/orders/guest-validation'
@@ -61,6 +63,19 @@ export const onlineSessionStateSql = (session: string, type: string): string => 
 
 /** The most people one booking may ever hold, from the checkout's own limits. */
 export const MOST_PEOPLE = { public: MAX_GUESTS_PER_PUBLIC_BOOKING, private: MAX_GUESTS_PER_PRIVATE_BOOKING } as const
+
+/**
+ * A private session's size groups with a price, smallest first, none past the most people a booking may hold. W86e:
+ * the bag quote (orders/bag-quote.ts) asks the online rule with it too; `s` and `st` are the session and its type.
+ * W89b: here from shop/booking.ts, beside the rule it feeds.
+ */
+export const GROUPS_SQL = `COALESCE((
+      SELECT jsonb_agg(jsonb_build_object('from', tier.min_people, 'to', LEAST(tier.max_people, ${MOST_PEOPLE.private}), 'price', tier.price::text) ORDER BY tier.min_people)
+      FROM service_type_price_tiers tier
+      WHERE st.booking_type = 'private' AND tier.service_type_id = s.service_type_id AND tier.band_id = s.band_id
+        AND tier.price IS NOT NULL AND tier.min_people <= ${MOST_PEOPLE.private}), '[]'::jsonb)`
+/** A session's spaces left (never below 0); `s` is the session. */
+export const SPOTS_LEFT_SQL = 'GREATEST(s.capacity - s.total_booked, 0)'
 
 /** A private session's price for a group of `from` to `to` people, the whole group's. */
 export interface GroupPrice {

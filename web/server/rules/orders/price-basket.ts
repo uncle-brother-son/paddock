@@ -108,6 +108,41 @@ export interface PriceBasketOptions {
    * out like any other flagged line. No staff route sets it.
    */
   lineProblems?: readonly BasketProblem[]
+  /**
+   * W89b (WQ129): the website's checkout ticks, one per kind of credit, "you may use these". Off, the Worker gives no
+   * credit of that kind to an `auto` booking or add-on (the customer's own or one bought in this order); it still
+   * chooses which sessions and which membership or pass (WQ112). Missing: every kind allowed. No staff route sets it.
+   */
+  creditsAllowed?: { membership: boolean; sessionPass: boolean; addOns: boolean }
+  /**
+   * W89b: the website's checkout quote, where the way to pay is chosen on the page after the quote: no method is asked
+   * for, and a membership needs no card saved beforehand (it comes with the payment, W89c). No staff route sets it.
+   */
+  paymentChosenLater?: boolean
+}
+
+/** W89b (WQ129): every kind of credit allowed (the staff routes, and the website before the customer unticks one). */
+const ALL_CREDITS = { membership: true, sessionPass: true, addOns: true } as const
+
+/**
+ * W89b (W89a plan L17, WQ113): the add-ons the Worker chooses for (`auto`): the customer's own Herd membership's add-on
+ * credits, while they allow them and the membership has enough for the whole line, in basket order, then paid. A
+ * booking its payer doesn't attend draws no credit (backend log 1). Staff-named lines are as sent.
+ */
+type ChosenAddonLine = Omit<BasketAddonLine, 'redemptionSource'> & { redemptionSource?: 'paid' | 'membership_credit' | undefined }
+
+function chooseAddonCredits(bookings: readonly BasketBooking[], own: BasketFacts['own_membership'], allowed: boolean): ChosenAddonLine[][] {
+  let left = own && own.is_herd && allowed ? own.addon_credits_remaining : 0
+  return bookings.map((booking) =>
+    (booking.addons ?? []).map((line): ChosenAddonLine => {
+      // A staff-named line is the same object as sent (nothing about it changes).
+      if (line.redemptionSource !== 'auto') return line as ChosenAddonLine
+      const credit = own !== null && booking.accountHolderAttending !== false && line.quantity >= 1 && left >= line.quantity
+      if (!credit) return { ...line, redemptionSource: 'paid' as const, membershipId: null }
+      left -= line.quantity
+      return { ...line, redemptionSource: 'membership_credit' as const, membershipId: own.id }
+    })
+  )
 }
 
 const money = (value: string): number => Number.parseFloat(value)
@@ -286,6 +321,17 @@ function stockProblems(lines: readonly BasketProductLine[], variants: ReadonlyMa
   return problems
 }
 
+/**
+ * W89b (L17): the add-on credit facts with the customer's own membership's beside them, so an add-on the Worker gave
+ * its credit (chooseAddonCredits) is checked as a staff-named one is. Its own row when it is named already.
+ */
+function withOwnAddonCredits(facts: BasketFacts): BasketFacts {
+  const own = facts.own_membership
+  const named = facts.addon_credits ?? []
+  if (!own || named.some((row) => row.id === own.id)) return facts
+  return { ...facts, addon_credits: [...named, { id: own.id, usable: true, is_herd: own.is_herd, addon_credits_remaining: own.addon_credits_remaining }] }
+}
+
 /** What is left of a credit once the bookings before have drawn theirs. */
 const creditsLeft = (membership: BasketMembershipCreditFacts, used: ReadonlyMap<string, number>): number =>
   (membership.credits_remaining ?? 0) - (used.get(membership.id) ?? 0)
@@ -312,7 +358,8 @@ function seatCovers(
   skip: ReadonlySet<number>,
   plan: BasketFacts['plan'],
   passType: BasketFacts['pass_type'],
-  listForm: boolean
+  listForm: boolean,
+  allowed: { membership: boolean; sessionPass: boolean } = ALL_CREDITS
 ): Covers {
   const covers = bookings.map((): SeatOneCover => PAID)
   const membershipCredit = bookings.map((): BasketMembershipCreditFacts | null => null)
@@ -355,30 +402,34 @@ function seatCovers(
 
   const autos = bookings
     .map((booking, i) => ({ booking, i, startsAt: facts.sessions[i]?.starts_at ?? '' }))
-    .filter(({ booking, i }) => booking.redemptionSource === 'auto' && !skip.has(i))
+    // W89b (backend log 1): a booking its payer doesn't attend draws no credit, and isn't priced at a plan's terms.
+    .filter(({ booking, i }) => booking.redemptionSource === 'auto' && booking.accountHolderAttending !== false && !skip.has(i))
     .sort((a, b) => (a.startsAt < b.startsAt ? -1 : a.startsAt > b.startsAt ? 1 : a.i - b.i))
   const own = facts.own_membership
   for (const { i } of autos) {
     const session = facts.sessions[i] ?? null
     const seat1 = session?.seats?.[0]
     if (!session || session.booking_type !== 'public' || !seat1) continue
-    if (own && seat1.credit_eligible && (own.is_unlimited || creditsLeft(own, usedMemberships) > 0)) {
+    // W89b (WQ129): only the kinds the customer allows, their own or one bought here.
+    if (allowed.membership && own && seat1.credit_eligible && (own.is_unlimited || creditsLeft(own, usedMemberships) > 0)) {
       bump(usedMemberships, own.id)
       covers[i] = { payBy: 'membership_credit', creditFrom: { kind: 'membership', id: own.id }, newPlanTerms: false }
       continue
     }
-    const pass = facts.pass_credits.find((row) => row.expiry_date >= facts.today && sessionsLeft(row, usedPasses) > 0 && row.covers_sessions.includes(session.id))
+    const pass = allowed.sessionPass
+      ? facts.pass_credits.find((row) => row.expiry_date >= facts.today && sessionsLeft(row, usedPasses) > 0 && row.covers_sessions.includes(session.id))
+      : undefined
     if (pass) {
       bump(usedPasses, pass.id)
       covers[i] = { payBy: 'session_pass_credit', creditFrom: { kind: 'session_pass', id: pass.id }, newPlanTerms: false }
       continue
     }
-    if (plan && session.plan_seat?.credit_eligible && usedNewMembership < newPlanSessions) {
+    if (allowed.membership && plan && session.plan_seat?.credit_eligible && usedNewMembership < newPlanSessions) {
       usedNewMembership += 1
       covers[i] = { payBy: 'membership_credit', creditFrom: { kind: 'membership', id: null }, newPlanTerms: true }
       continue
     }
-    if (passType && passType.covers_sessions.includes(session.id) && usedNewPass < newPassSessions) {
+    if (allowed.sessionPass && passType && passType.covers_sessions.includes(session.id) && usedNewPass < newPassSessions) {
       usedNewPass += 1
       covers[i] = { payBy: 'session_pass_credit', creditFrom: { kind: 'session_pass', id: null }, newPlanTerms: false }
       continue
@@ -529,7 +580,9 @@ function priceLists(input: BasketQuoteInput, lists: BasketLists, facts: BasketFa
     const addon = addons.get(line.addonId)
     return priceLine(line.unitPrice, addon ? addonSystemPrice(addon, catalogMember) : (line.unitPrice ?? 0), line.priceOverrideReason, allowOverrides)
   }
-  const attachedOf = bookings.map((booking) => booking.addons ?? [])
+  // W89b (L17): `auto` add-ons are given their credit or paid here, before anything reads them.
+  const allowedCredits = options.creditsAllowed ?? ALL_CREDITS
+  const attachedOf = chooseAddonCredits(bookings, facts.own_membership, allowedCredits.addOns)
   const pricedAttached = attachedOf.map((lines) => lines.map(priceAddon))
   const pricedStandalone = standalone.map(priceAddon)
   const pricedProducts = products.map((line) => {
@@ -652,7 +705,7 @@ function priceLists(input: BasketQuoteInput, lists: BasketLists, facts: BasketFa
   }
 
   const onReader = method === 'reader'
-  if (plan && payment && !onReader && !facts.customer?.has_saved_card) {
+  if (plan && payment && !onReader && !facts.customer?.has_saved_card && options.paymentChosenLater !== true) {
     refuse(
       'payment',
       'membership_no_saved_card',
@@ -668,7 +721,7 @@ function priceLists(input: BasketQuoteInput, lists: BasketLists, facts: BasketFa
   }
 
   // --- Bookings. createOrder only reaches createBooking once all of the above has passed.
-  const { covers, membershipCredit, passCredit, newCreditShort } = seatCovers(bookings, facts, sourceRemoved, plan, passType, options.listForm === true)
+  const { covers, membershipCredit, passCredit, newCreditShort } = seatCovers(bookings, facts, sourceRemoved, plan, passType, options.listForm === true, allowedCredits)
   const pricedBookings: Array<PricedBooking | null> = bookings.map((booking, i) =>
     sourceRemoved.has(i) ? null : priceBooking(booking, facts.sessions[i] ?? null, covers[i] ?? PAID, i)
   )
@@ -739,7 +792,7 @@ function priceLists(input: BasketQuoteInput, lists: BasketLists, facts: BasketFa
   const laterProblems = [
     ...(buysNew ? [promoProblem] : []),
     ...bookingRefusals,
-    ...addonCreditProblems(attached, facts, newMembership),
+    ...addonCreditProblems(attached, withOwnAddonCredits(facts), newMembership),
     ...stockProblems(products, variants),
     ...(buysNew ? [] : [promoProblem]),
     ...pricedEvents.map((priced, j) => {
@@ -816,7 +869,7 @@ function priceLists(input: BasketQuoteInput, lists: BasketLists, facts: BasketFa
       problems.push({ stage: 'payment', reason: 'gift_card_amount_exceeds_total', amountDueTotal })
     } else if (exceedsAmount(credits, totalDue)) {
       problems.push({ stage: 'payment', reason: 'store_credit_amount_exceeds_total', amountDueTotal })
-    } else if (payment && toCharge > 0 && !method) {
+    } else if (payment && toCharge > 0 && !method && options.paymentChosenLater !== true) {
       problems.push({ stage: 'payment', reason: 'payment_method_required', amountDueTotal })
     } else if (onReader && toCharge <= 0.005) {
       problems.push({

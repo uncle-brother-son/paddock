@@ -157,6 +157,10 @@ function refuseUnreadable(input: PlaceOrderInput): void {
   if (shape) throw orderRefusal(shape)
 }
 
+/** W89b: an order with a booking its payer doesn't attend, or an add-on credit left to the Worker, is W89c's. */
+export const WEBSITE_CHOICES_NOT_BUILT_MESSAGE =
+  "A booking the payer doesn't attend, or an add-on credit chosen by the booking system, can't be placed yet. Nothing was changed."
+
 /** createOrder's first checks, which need no database. */
 function refuseAtEntry(input: PlaceOrderInput, listForm: boolean): void {
   if (!input.customerId) throw orderRefusal({ stage: 'validation', reason: 'customer_id_required' })
@@ -170,6 +174,11 @@ function refuseAtEntry(input: PlaceOrderInput, listForm: boolean): void {
     giftCards.length === 0 &&
     events.length === 0
   if (empty) throw orderRefusal({ stage: 'validation', reason: 'empty_order' })
+  // W89b: the website's two new choices are priced by the checkout quote; W89c places them (seat 1 a guest when the
+  // payer doesn't attend, and an add-on credit the Worker chose). Until then the order refuses them, nothing touched.
+  if (bookings.some((booking) => booking.accountHolderAttending === false || (booking.addons ?? []).some((line) => line.redemptionSource === 'auto'))) {
+    throw new ApiError('NOT_BUILT', WEBSITE_CHOICES_NOT_BUILT_MESSAGE)
+  }
   const removed = bookings.findIndex((booking) => booking.redemptionSource === 'gift_card')
   if (removed >= 0) {
     const line = listForm ? { line: lineRef('booking', removed, bookings[removed]?.lineId) } : {}

@@ -26,6 +26,21 @@ SELECT json_build_object(
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
   ),
+  -- W89b (migration 039): the sequences (orders.order_number's), with the column each belongs to.
+  'sequences', (
+    SELECT json_agg(json_build_object(
+      'name', c.relname, 'type', format_type(s.seqtypid, NULL), 'start', s.seqstart::text, 'increment', s.seqincrement::text,
+      'min', s.seqmin::text, 'max', s.seqmax::text, 'cache', s.seqcache::text, 'cycle', s.seqcycle,
+      'ownedBy', (
+        SELECT t.relname || '.' || a.attname
+        FROM pg_depend d
+        JOIN pg_class t ON t.oid = d.refobjid
+        JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid
+        WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.refclassid = 'pg_class'::regclass AND d.deptype = 'a')
+    ) ORDER BY c.relname)
+    FROM pg_sequence s JOIN pg_class c ON c.oid = s.seqrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+  ),
   'constraints', (
     SELECT json_agg(json_build_object(
       'table', c.relname, 'name', k.conname, 'type', k.contype, 'definition', pg_get_constraintdef(k.oid)

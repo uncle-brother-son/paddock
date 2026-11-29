@@ -105,7 +105,9 @@ async function dumpTables(db: Db): Promise<TableDump> {
 
 async function emptyTables(database: TestDatabase): Promise<void> {
   const names = [...TABLES.keys()].map((table) => `public.${table}`).join(', ')
-  await database.pg.exec(`RESET ROLE; TRUNCATE ${names} CASCADE; SET ROLE paddock_worker;`)
+  // W89b (migration 039): RESTART IDENTITY numbers each scenario's orders from 10001 again, so a recording's order
+  // numbers don't depend on the scenarios run before it.
+  await database.pg.exec(`RESET ROLE; TRUNCATE ${names} RESTART IDENTITY CASCADE; SET ROLE paddock_worker;`)
 }
 
 export interface ReplayOptions {

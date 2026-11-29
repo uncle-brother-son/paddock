@@ -32,3 +32,5 @@ export * from './shop'
 export * from './sign-in'
 // W86e: the website's bag quote, last, for the same reason.
 export * from './bag'
+// W89b: the checkout's customer details, last, for the same reason.
+export * from './checkout'

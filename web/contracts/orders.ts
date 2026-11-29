@@ -30,7 +30,12 @@ export const basketAddonLineSchema = z.object({
   quantity: z.number(),
   /** Only used with Manage pricing: without it the system price stands. */
   unitPrice: z.number().optional(),
-  redemptionSource: z.enum(['paid', 'membership_credit']).optional(),
+  /**
+   * W89b (W89a plan L17): `auto` is the Worker choosing, as a booking's `auto` (the website's only value): the
+   * customer's own Herd membership's add-on credits when they allow them and have enough, else paid. Staff name theirs.
+   * The order refuses `auto` (NOT_BUILT) until W89c places website orders.
+   */
+  redemptionSource: z.enum(['paid', 'membership_credit', 'auto']).optional(),
   membershipId: id.nullish(),
   priceOverrideReason: looseText,
   lineId: lineId.optional(),
@@ -64,6 +69,13 @@ export const basketBookingSchema = z.object({
   addons: z.array(basketAddonLineSchema).optional(),
   specialRequests: looseText,
   guestsOver18Confirmed: z.boolean().optional(),
+  /**
+   * W89b (backend log 1, W89a plan L16): false when the customer paying doesn't attend: seat 1 is a guest like the
+   * others (named, no date of birth, covered by the 18+ tick), every seat at the public price and no credit; the booking
+   * is still the payer's (one a day). Missing: they attend, as every staff booking. The order refuses false (NOT_BUILT)
+   * until W89c places website orders.
+   */
+  accountHolderAttending: z.boolean().optional(),
   lineId: lineId.optional(),
 })
 export type BasketBooking = z.infer<typeof basketBookingSchema>

@@ -38,6 +38,14 @@ export const bagBookingSchema = z
     guests: z.array(bagPersonSchema).max(10).optional(),
     /** Checkout mode: "Everyone else in this booking is 18 or over". */
     guestsOver18Confirmed: z.boolean().optional(),
+    /**
+     * W89b (backend log 1): the customer paying attends this session ("I'm attending", on at first). Missing: they
+     * do. Off, the first person is a guest like the rest (a name and an email, no date of birth), every seat is at the
+     * public price and no credit is used.
+     */
+    accountHolderAttending: z.boolean().optional(),
+    /** W89b: "Include a message to your booking" (the booking's special requests). */
+    message: z.string().max(500).optional(),
   })
   .refine((booking) => booking.guests === undefined || booking.guests.length === booking.people, {
     message: 'Send one guest for each person in the booking.',
@@ -98,6 +106,43 @@ export const bagQuoteInputSchema = z.strictObject({
   promoCode: z.string().max(64).nullish(),
   /** Missing: Standard, the bag's first choice. Only counts when something is posted. */
   postageMethod: z.enum(['standard', 'express']).nullish(),
+  // --- W89b: the checkout's own choices (W89a plan 2.3). Read in checkout mode only; the bag sends none of them.
+  /**
+   * Collect or Deliver, once for the order (backend log 12): a product that can be either, and a physical gift card
+   * (W89a plan L15), go the way chosen; posted-only and collect-only items always go their own way. The address is
+   * typed (WQ95: no lookup), UK only.
+   */
+  delivery: z
+    .strictObject({
+      method: z.enum(['collect', 'deliver']),
+      address: z
+        .strictObject({
+          firstName: z.string().max(100),
+          lastName: z.string().max(100),
+          line1: z.string().max(200),
+          line2: z.string().max(200).optional(),
+          city: z.string().max(100),
+          postcode: z.string().max(12),
+        })
+        .optional(),
+    })
+    .optional(),
+  /** WQ129: the Payment section's ticks, one per kind of credit: "use these". Missing: every kind allowed. */
+  credits: z.strictObject({ membership: z.boolean(), sessionPass: z.boolean(), addOns: z.boolean() }).optional(),
+  /** The store credit chosen with the stepper, as money text ("12.00"): signed in only. Missing: none (unticked, as drawn). */
+  storeCredit: z.strictObject({ amount: z.string().max(12) }).optional(),
+  /**
+   * The codes typed into "Discount code or gift card", in the order typed: each is tried as a discount code, then as a
+   * gift card code (one discount code per order, several gift cards: WQ115).
+   */
+  codes: z.array(z.string().max(40)).max(11).optional(),
+  /**
+   * The customer's own name and date of birth where no other section asks for them (WQ131: a guest's name in Contact)
+   * and where a membership or pass needs them (the offer's fields; backend log 10: 18 or over).
+   */
+  buyer: z
+    .strictObject({ firstName: z.string().max(100).optional(), lastName: z.string().max(100).optional(), dateOfBirth: z.string().max(10).optional() })
+    .optional(),
 })
 export type BagQuoteInput = z.infer<typeof bagQuoteInputSchema>
 
@@ -250,6 +295,82 @@ export const bagSessionPassAnswerSchema = z.strictObject({
 })
 export type BagSessionPassAnswer = z.infer<typeof bagSessionPassAnswerSchema>
 
+// --- W89b: the checkout's own answer (W89a plan 2.3), only in checkout mode.
+
+/** Why a code typed in "Discount code or gift card" can't be used (backend log 17's errors). */
+export const checkoutCodeReasonSchema = z.enum([
+  'not_recognised',
+  'expired',
+  'already_used',
+  'not_valid_for_bag',
+  'minimum_spend',
+  'limit_reached',
+  'one_discount_only',
+  'no_balance',
+  'not_needed',
+  'too_many_tries',
+])
+export type CheckoutCodeReason = z.infer<typeof checkoutCodeReasonSchema>
+
+/** A field the checkout can't go ahead without, named by its place in the request ("bookings.0.guests.1.email"). */
+export const checkoutFieldReasonSchema = z.enum(['required', 'invalid', 'under_18', 'not_confirmed'])
+export type CheckoutFieldReason = z.infer<typeof checkoutFieldReasonSchema>
+
+/**
+ * One kind of credit in the Payment section (WQ129): what this order uses and what is left after it. `of`: the period's
+ * allowance or the pass's sessions ("3/4 available this month", "2/5 available"); null when unlimited or several passes.
+ * `boughtHere`: the membership or pass bought in this order. Null when the customer has none of the kind.
+ */
+const creditRowSchema = z
+  .strictObject({ used: z.number().int(), left: z.number().int().nullable(), of: z.number().int().nullable(), boughtHere: z.boolean() })
+  .nullable()
+
+export const bagCheckoutAnswerSchema = z.strictObject({
+  /** WQ131: a guest gives their name in Contact (no other section asks); a date of birth for a membership or pass. */
+  contact: z.strictObject({ nameNeeded: z.boolean(), dateOfBirthNeeded: z.boolean() }),
+  /** Collect or Deliver: `choice` when anything can go either way; `addressRequired` when anything is posted. */
+  delivery: z.strictObject({
+    choice: z.boolean(),
+    posted: z.boolean(),
+    collected: z.boolean(),
+    addressRequired: z.boolean(),
+    /** Standard and Express with what each would cost this order (empty when nothing is posted). */
+    options: z.array(z.strictObject({ method: z.enum(['standard', 'express']), amount: money })),
+  }),
+  /** WQ130: "Add a membership or pass" shows (it would cover a public session the customer attends; or one is chosen). */
+  membershipOffer: z.strictObject({ show: z.boolean() }),
+  credits: z.strictObject({ membership: creditRowSchema, sessionPass: creditRowSchema, addOns: creditRowSchema }),
+  /** Signed in with store credit: the balance, what this order uses, and the most it could. Null otherwise. */
+  storeCredit: z.strictObject({ available: money, used: money, most: money }).nullable(),
+  /** Each code typed, in order: a discount or a gift card, or why it can't be used. Never more than was typed. */
+  codes: z.array(
+    z.strictObject({
+      code: z.string(),
+      kind: z.enum(['discount', 'gift_card']).nullable(),
+      /** A gift card's last four characters ("PKDS"). */
+      last4: z.string().nullable(),
+      used: money.nullable(),
+      /** A gift card's balance left after this order. */
+      left: money.nullable(),
+      problem: z.strictObject({ reason: checkoutCodeReasonSchema, message: z.string() }).nullable(),
+    })
+  ),
+  /** Every gift card used, together (the summary's "Gift card" lines are each code's `used`). */
+  giftCardsUsed: money,
+  /** What the card or wallet pays: the basket and a membership's first payment, after store credit and gift cards. */
+  toPay: money,
+  /** False only when nothing is left to pay and no membership is bought (NOTHING LEFT TO PAY, Book now). */
+  cardNeeded: z.boolean(),
+  savedCard: z.strictObject({ brand: z.string().nullable(), last4: z.string().nullable() }).nullable(),
+  /** The membership agreement's figures: "I agree to pay £45.00 today and £45.00 monthly from 12 December ...". */
+  membershipTerms: z
+    .strictObject({ today: money, recurring: money, billing: z.enum(['monthly', 'yearly']), renewsFrom: z.string(), minimumMonths: z.number().int().nullable() })
+    .nullable(),
+  /** Every field the checkout can't go ahead without, each linked from CheckoutNotice (log 17). */
+  fields: z.array(z.strictObject({ path: z.string(), reason: checkoutFieldReasonSchema, message: z.string() })),
+})
+export type BagCheckoutAnswer = z.infer<typeof bagCheckoutAnswerSchema>
+
 export const bagQuoteOutputSchema = z.strictObject({
   /** Each line in the order sent, priced or left out. */
   bookings: z.array(bagBookingAnswerSchema),
@@ -271,5 +392,7 @@ export const bagQuoteOutputSchema = z.strictObject({
   }),
   /** The bag's own problems, on no line: the promo code, an empty bag, postage. */
   problems: z.array(bagProblemSchema),
+  /** W89b: checkout mode only (absent in bag mode, so the bag's answer is as it was). */
+  checkout: bagCheckoutAnswerSchema.optional(),
 })
 export type BagQuoteOutput = z.infer<typeof bagQuoteOutputSchema>

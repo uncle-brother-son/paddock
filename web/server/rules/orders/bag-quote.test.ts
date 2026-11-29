@@ -173,7 +173,10 @@ describe('who is asking', () => {
       ['you', 'herd', '20.00', '40.00'],
       ['guest', 'public', '40.00', '40.00'],
     ])
-    expect(mo.totals).toEqual({ creditsUsed: { sessions: 1 }, subtotal: '85.00', postage: null, promoDiscount: '0.00', total: '85.00' })
+    // W89b (W89a plan L17): Mo is Herd with add-on credits, so the Worker puts his towel on one (Figma's "× 1 credit"),
+    // where W86e charged it £5: 85.00 then.
+    expect(mo.bookings[0]?.addOns.map((addOn) => [addOn.name, addOn.charged])).toEqual([['Towel', '0.00']])
+    expect(mo.totals).toEqual({ creditsUsed: { sessions: 1 }, subtotal: '80.00', postage: null, promoDiscount: '0.00', total: '80.00' })
   })
 
   it('W88 (WQ122): the guests\' total on a booking and an event, for the bag\'s one guests row; none with no guests', async () => {
@@ -398,17 +401,20 @@ describe('the bag\'s details', () => {
     expect(answer.bookings[0]).toMatchObject({ startsAt: '2027-06-15T10:00:00+01:00', minutes: 90, problem: null })
   })
 
-  it('bag mode asks no guest details; checkout mode does', async () => {
+  it('bag mode asks no guest details; checkout mode does, as its fields (W89b), never taking the line out', async () => {
     const line = { bookings: [booking(DAY15, 2)], events: [{ lineId: 'e', event: 'full-moon', places: 2, accountHolderAttending: true }] }
     const inBag = await quote(line)
-    expect([inBag.bookings[0]?.problem, inBag.events[0]?.problem]).toEqual([null, null])
+    expect([inBag.bookings[0]?.problem, inBag.events[0]?.problem, inBag.checkout]).toEqual([null, null, undefined])
+    // W89b: in checkout mode the details are the checkout's fields (all of them, each linked), and the lines stay in the
+    // totals while the customer types (until W89b they were each line's first problem, `details_needed`, left out).
     const atCheckout = await quote({ ...line, mode: 'checkout' })
-    expect([atCheckout.bookings[0]?.problem?.reason, atCheckout.events[0]?.problem?.reason]).toEqual(['details_needed', 'details_needed'])
+    expect([atCheckout.bookings[0]?.problem, atCheckout.events[0]?.problem, atCheckout.bookings[0]?.leftOut]).toEqual([null, null, false])
+    expect(atCheckout.checkout?.fields.map((field) => field.path)).toEqual(['bookings.0.guests', 'events.0.attendees'])
     const given = await quote({
       mode: 'checkout',
       bookings: [booking(DAY15, 2, { guests: [{ name: 'Sam Test', dateOfBirth: '1990-01-01' }, { name: 'Alex', email: 'alex@example.com' }], guestsOver18Confirmed: true })],
     })
-    expect(given.bookings[0]?.problem).toBeNull()
+    expect([given.bookings[0]?.problem, given.checkout?.fields]).toEqual([null, []])
   })
 
   it('a gift card: a preset, an Other amount by WQ63\'s rule, and its words when refused', async () => {
@@ -474,12 +480,13 @@ describe('Figma "Bag — Old member, full bag" (1175:15830), on the seed\'s pric
       giftCards: [{ lineId: 'gift-card', giftCard: 'gift-card', format: 'physical', amount: '60.00', recipient: { name: 'Sam', email: 'sam@example.com', message: 'Enjoy' } }],
     }
     const answer = await quote(request, MO)
+    // W89b (L17): the towel is Mo's add-on credit now, as Figma draws it (W86e charged it: 185.00 then).
     expect(answer.totals).toEqual({
       creditsUsed: { sessions: 1 },
-      subtotal: '185.00',
+      subtotal: '180.00',
       postage: { method: 'standard', amount: '0.00', freeOver: '50.00' },
       promoDiscount: '0.00',
-      total: '185.00',
+      total: '180.00',
     })
     if (process.env.BAG_EXAMPLE_OUT) writeFileSync(process.env.BAG_EXAMPLE_OUT, JSON.stringify({ request, answer }, null, 2))
   })

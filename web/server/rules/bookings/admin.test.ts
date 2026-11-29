@@ -966,10 +966,11 @@ describe('the waiver rule for the website (brief item 7; G-plan 4.8; backend log
     return fixtures.session(db, { service_type_id: sauna, band_id: band, start_time: row?.start_time, end_time: row?.end_time })
   }
 
-  it('the methods are in one place: staff may record in person or the emailed link; a customer only the emailed link (the website adds `checkout`); the table allows exactly the staff two', () => {
+  it('the methods are in one place: staff may record in person or the emailed link; a customer only the emailed link; the table allows the staff two and `checkout` (039), which only the website order writes', () => {
     expect(WAIVER_METHODS).toEqual({ staff: ['in_person', 'email_link'], customer: ['email_link'] })
     const schema = readFileSync(path.join(__dirname, '../testing/live-schema.sql'), 'utf8')
-    expect(schema).toContain("booking_guests_waiver_method_check CHECK ((waiver_method = ANY (ARRAY['email_link'::text, 'in_person'::text])))")
+    // W89b: migration 039 adds `checkout` for the waiver ticked at checkout (W89c's order writes it; this rule never does).
+    expect(schema).toContain("booking_guests_waiver_method_check CHECK ((waiver_method = ANY (ARRAY['email_link'::text, 'in_person'::text, 'checkout'::text])))")
     for (const method of WAIVER_METHODS.customer) expect(WAIVER_METHODS.staff as readonly string[]).toContain(method)
   })
 

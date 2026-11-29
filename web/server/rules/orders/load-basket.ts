@@ -103,9 +103,22 @@ export interface BasketMembershipCreditFacts {
   credits_remaining: number | null
 }
 
+/**
+ * W89b: the customer's own membership (an `auto` basket's), with what the checkout's credit rows show: the period's
+ * allocation ("3/4 this month"), and its add-on credits (Herd only, WQ113) with the plan's allowance.
+ */
+export interface BasketOwnMembershipFacts extends BasketMembershipCreditFacts {
+  credits_allocated: number | null
+  is_herd: boolean
+  addon_credits_remaining: number
+  addons_included: number | null
+}
+
 export interface BasketPassCreditFacts {
   id: string
   sessions_remaining: number
+  /** W89b: the sessions its type gives ("2/5"). Absent in older fixtures. */
+  sessions_included?: number | null
   expiry_date: string
   /** W86b: the basket's sessions this pass covers (pass_covers_session). */
   covers_sessions: string[]
@@ -208,7 +221,7 @@ export interface BasketFacts {
    * W86b (WQ112): for a basket with an `auto` booking, the customer's own membership: their newest active one with a
    * level, the one quote_booking prices seat 1 by, with the credits left in the period covering today. Null otherwise.
    */
-  own_membership: BasketMembershipCreditFacts | null
+  own_membership: BasketOwnMembershipFacts | null
   /**
    * The customer's passes a booking names, and (for an `auto` booking) every pass of theirs with a session left and not
    * expired, soonest to expire first.
@@ -244,7 +257,7 @@ type FactsRow = Omit<BasketFacts, 'sessions' | 'events' | 'membership_credits' |
  */
 const factsSql = (extra: string): string => `
 WITH london AS (SELECT (now() AT TIME ZONE 'Europe/London')::date AS today),
-bk AS (SELECT * FROM jsonb_to_recordset($2::jsonb) AS b(position int, session_id uuid, party int))
+bk AS (SELECT * FROM jsonb_to_recordset($2::jsonb) AS b(position int, session_id uuid, party int, holder boolean))
 SELECT
   (SELECT today::text FROM london) AS today,
 
@@ -302,7 +315,8 @@ SELECT
                        'unit_price', q.unit_price::text,
                        'credit_eligible', q.credit_eligible,
                        'discount_percent', q.discount_percent::text) ORDER BY q.seat_no)
-              FROM quote_booking(s.id, $1::uuid, bk.party) q) END,
+              -- W89b: a payer who does not attend is quoted for nobody, so seat 1 is at the guests' price.
+              FROM quote_booking(s.id, CASE WHEN bk.holder THEN $1::uuid END, bk.party) q) END,
             'plan_seat', (
               SELECT jsonb_build_object(
                        'credit_eligible', p.credit_eligible,
@@ -335,7 +349,9 @@ SELECT
    WHERE cm.id = ANY($7::uuid[]) AND cm.customer_id = $1::uuid AND cm.subscription_status = 'active'
      AND (cm.cancel_effective_date IS NULL OR cm.cancel_effective_date >= (SELECT today FROM london))) AS membership_credits,
 
-  (SELECT jsonb_build_object('id', cm.id, 'is_unlimited', mcc.is_unlimited, 'credits_remaining', mcc.credits_remaining)
+  (SELECT jsonb_build_object('id', cm.id, 'is_unlimited', mcc.is_unlimited, 'credits_remaining', mcc.credits_remaining,
+            'credits_allocated', mcc.credits_allocated, 'is_herd', cm.is_herd,
+            'addon_credits_remaining', cm.addon_credits_remaining, 'addons_included', mp.addons_included)
    FROM customer_memberships cm
    JOIN membership_plans mp ON mp.id = cm.plan_id
    LEFT JOIN membership_current_credits mcc ON mcc.membership_id = cm.id
@@ -347,6 +363,7 @@ SELECT
 
   (SELECT jsonb_agg(jsonb_build_object(
             'id', csp.id, 'sessions_remaining', csp.sessions_remaining, 'expiry_date', csp.expiry_date::text,
+            'sessions_included', (SELECT spt2.sessions_included FROM session_pass_types spt2 WHERE spt2.id = csp.pass_type_id),
             'covers_sessions', (SELECT COALESCE(jsonb_agg(bk.session_id ORDER BY bk.position), '[]'::jsonb) FROM bk WHERE pass_covers_session(csp.pass_type_id, bk.session_id)))
             ORDER BY csp.expiry_date, csp.id)
    FROM customer_session_passes csp
@@ -462,6 +479,8 @@ export async function loadBasketFactsWith<E extends object>(q: Queryable, input:
     position,
     session_id: booking.sessionId,
     party: Math.min(booking.guests.length, MAX_GUESTS_PER_PRIVATE_BOOKING + 1),
+    // W89b: false only for a website booking its payer doesn't attend (backend log 1).
+    holder: booking.accountHolderAttending !== false,
   }))
   const eventRows = events.map((event, position) => ({
     position,

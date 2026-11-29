@@ -57,6 +57,15 @@
   "version_metadata": {
     "binding": "CF_VERSION_METADATA"
   },
+  // W89b (W89a plan 4): wrong codes typed at checkout, 10 a minute an address (server/http/rate-limit.ts). The
+  // namespace id is this account's own choice of number for the counter, not a resource made in the dashboard.
+  "ratelimits": [
+    {
+      "name": "CODE_LIMITER",
+      "namespace_id": "8901",
+      "simple": { "limit": 10, "period": 60 }
+    }
+  ],
   "workers_dev": true,
   "preview_urls": false,
   "observability": {

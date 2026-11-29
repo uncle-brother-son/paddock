@@ -1291,6 +1291,14 @@
      "default": "0",
      "generated": "",
      "identity": ""
+    },
+    {
+     "name": "sms_consent_at",
+     "type": "timestamp with time zone",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
     }
    ]
   },
@@ -2990,6 +2998,14 @@
      "default": "0",
      "generated": "",
      "identity": ""
+    },
+    {
+     "name": "order_number",
+     "type": "bigint",
+     "notNull": true,
+     "default": "nextval('orders_order_number_seq'::regclass)",
+     "generated": "",
+     "identity": ""
     }
    ]
   },
@@ -4428,6 +4444,19 @@
    ]
   }
  ],
+ "sequences": [
+  {
+   "name": "orders_order_number_seq",
+   "type": "bigint",
+   "start": "10001",
+   "increment": "1",
+   "min": "10001",
+   "max": "9223372036854775807",
+   "cache": "1",
+   "cycle": false,
+   "ownedBy": "orders.order_number"
+  }
+ ],
  "constraints": [
   {
    "table": "addon_order_lines",
@@ -4649,7 +4678,7 @@
    "table": "booking_guests",
    "name": "booking_guests_waiver_method_check",
    "type": "c",
-   "definition": "CHECK ((waiver_method = ANY (ARRAY['email_link'::text, 'in_person'::text])))"
+   "definition": "CHECK ((waiver_method = ANY (ARRAY['email_link'::text, 'in_person'::text, 'checkout'::text])))"
   },
   {
    "table": "bookings",
@@ -5454,6 +5483,12 @@
    "name": "orders_customer_id_fkey",
    "type": "f",
    "definition": "FOREIGN KEY (customer_id) REFERENCES customers(id)"
+  },
+  {
+   "table": "orders",
+   "name": "orders_order_number_key",
+   "type": "u",
+   "definition": "UNIQUE (order_number)"
   },
   {
    "table": "orders",

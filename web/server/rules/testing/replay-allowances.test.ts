@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compareRecordings, LATER_COLUMNS, type Recording, type Row, type TableChange } from './replay/compare'
+import { compareRecordings, LATER_COLUMNS, LATER_NUMBERED_COLUMNS, type Recording, type Row, type TableChange } from './replay/compare'
 
 // W86c2: the replay's two allowances for what W86c2 adds (migration 038's column, and an event's store credit refund
 // naming its event booking), through compareRecordings itself. Each passes over only the one thing it names: anything
@@ -11,8 +11,15 @@ const added = (...rows: Row[]): TableChange => ({ added: rows, changed: [], remo
 const changed = (...rows: Row[]): TableChange => ({ added: [], changed: rows, removed: [], tied: 0 })
 
 describe("migration 038's column at the value it starts at (LATER_COLUMNS)", () => {
-  it('names one column of one table, at £0', () => {
-    expect(LATER_COLUMNS).toEqual({ event_bookings: { refund_owed_amount: '0.00' } })
+  it("names one column of one table, at £0; W89b (039): and a customer's text consent, at none", () => {
+    expect(LATER_COLUMNS).toEqual({ event_bookings: { refund_owed_amount: '0.00' }, customers: { sms_consent_at: null } })
+  })
+
+  it('W89b (039): a customer the recording holds without text consent, now with none: no difference; with a time, a difference', () => {
+    const before = recording({ customers: added({ id: 'customers#1', email: 'a@example.test' }) })
+    expect(compareRecordings(before, recording({ customers: added({ id: 'customers#1', email: 'a@example.test', sms_consent_at: null }) }))).toEqual([])
+    const consented = recording({ customers: added({ id: 'customers#1', email: 'a@example.test', sms_consent_at: '2026-11-10T09:00:00.000Z' }) })
+    expect(compareRecordings(before, consented)).toEqual([{ path: '.tables.customers.added[0].sms_consent_at', expected: undefined, actual: '2026-11-10T09:00:00.000Z' }])
   })
 
   it('an event booking a recording from before 038 holds without it, owing nothing of its own: no difference', () => {
@@ -100,5 +107,35 @@ describe('an event store credit refund naming its event booking (eventRefundNowN
     const before = recording({ order_line_items: added({ id: 'order_line_items#1', item_type: 'event', reason: 'refund', event_booking_id: null }) })
     const after = recording({ order_line_items: added({ id: 'order_line_items#1', item_type: 'event', reason: 'refund', event_booking_id: 'event_bookings#1' }) })
     expect(compareRecordings(before, after)).toEqual([{ path: '.tables.order_line_items.added[0].event_booking_id', expected: null, actual: 'event_bookings#1' }])
+  })
+})
+
+describe("W89b (migration 039, WQ133): an order's number, which recordings made before 039 don't hold (LATER_NUMBERED_COLUMNS)", () => {
+  const order = (row: Row): Row => ({ id: 'orders#1', order_total: '20.00', ...row })
+
+  it('names one column of one table', () => {
+    expect(LATER_NUMBERED_COLUMNS).toEqual({ orders: ['order_number'] })
+  })
+
+  it('an order added, the recording without its number, now numbered 10001 (as the driver gives it, text) or more: no difference', () => {
+    const before = recording({ orders: added(order({})) })
+    expect(compareRecordings(before, recording({ orders: added(order({ order_number: '10001' })) }))).toEqual([])
+    expect(compareRecordings(before, recording({ orders: added(order({ order_number: 10437 })) }))).toEqual([])
+  })
+
+  it('a number below 10001, not a whole number, or none, is a difference', () => {
+    const before = recording({ orders: added(order({})) })
+    for (const odd of ['10000', '1.5', null, 'PAD-10001']) {
+      expect(compareRecordings(before, recording({ orders: added(order({ order_number: odd })) }))).toEqual([{ path: '.tables.orders.added[0].order_number', expected: undefined, actual: odd }])
+    }
+  })
+
+  it('on a changed order, another table or in an answer it is a difference; a recording that holds it is compared as any column', () => {
+    expect(compareRecordings(recording({ orders: changed({ id: 'seed:order' }) }), recording({ orders: changed({ id: 'seed:order', order_number: ['10001', '10002'] }) }))).toHaveLength(1)
+    expect(compareRecordings(recording({ bookings: added({ id: 'bookings#1' }) }), recording({ bookings: added({ id: 'bookings#1', order_number: '10001' }) }))).toHaveLength(1)
+    expect(compareRecordings(recording({}, [{ orderId: 'orders#1' }]), recording({}, [{ orderId: 'orders#1', order_number: '10001' }]))).toHaveLength(1)
+    expect(compareRecordings(recording({ orders: added(order({ order_number: '10001' })) }), recording({ orders: added(order({ order_number: '10002' })) }))).toEqual([
+      { path: '.tables.orders.added[0].order_number', expected: '10001', actual: '10002' },
+    ])
   })
 })

@@ -50,12 +50,22 @@ export function isAtLeastMinimumAge(dateOfBirth: string, asOfIsoDate: string): b
  * carries the "everyone else is 18 or over" tick instead. Null when the list is fine. W86e: `checkDetails` false (the
  * website's bag, which knows only how many) checks the number alone.
  */
-export function validateGuests(guests: readonly GuestDetails[], maxGuests: number, guestsOver18Confirmed: boolean, today: string, checkDetails = true): GuestProblem | null {
+export function validateGuests(
+  guests: readonly GuestDetails[],
+  maxGuests: number,
+  guestsOver18Confirmed: boolean,
+  today: string,
+  checkDetails = true,
+  holderAttends = true
+): GuestProblem | null {
   if (guests.length < MIN_GUESTS_PER_BOOKING) return { reason: 'no_guests' }
   if (guests.length > maxGuests) return { reason: 'too_many_guests' }
   if (!checkDetails) return null
   const missingName = guests.findIndex((guest) => !(guest.name ?? '').trim())
   if (missingName >= 0) return { reason: 'guest_name_required', guestIndex: missingName }
+  // W89b (backend log 1, 15b): the payer not attending gives no date of birth; everyone, row 1 too, is a guest under
+  // the 18+ tick.
+  if (!holderAttends) return guestsOver18Confirmed === true ? null : { reason: 'guests_over_18_not_confirmed' }
   const dateOfBirth = guests[0]?.dateOfBirth
   if (!dateOfBirth) return { reason: 'guest_dob_required', guestIndex: 0 }
   if (Number.isNaN(new Date(dateOfBirth).getTime())) return { reason: 'guest_dob_invalid', guestIndex: 0 }

@@ -13,6 +13,22 @@ import { startRealPostgres, type RealPostgres } from './real-postgres'
 const MIGRATION = path.resolve(__dirname, '../../../../supabase/migrations/023_orders_refund_owed_and_cash_refunds.sql')
 const CATALOG_QUERY = readFileSync(path.join(__dirname, 'live-catalog-query.sql'), 'utf8')
 
+/**
+ * W89b: migration 039 adds `orders.order_number` after 023's `orders.refund_owed_amount`, so 023 taken out and put back
+ * alone would put its column after 039's. 039 is taken out first (its own Down, from its file) and put back after, so
+ * the catalogue is compared, to the last character, as before.
+ */
+const MIGRATION_039 = readFileSync(path.resolve(__dirname, '../../../../supabase/migrations/039_checkout_waiver_sms_order_number.sql'), 'utf8')
+const DOWN_039 = (() => {
+  const lines = MIGRATION_039.split('\n')
+  const from = lines.findIndex((line) => line.startsWith('-- Down ('))
+  return lines
+    .slice(from + 1)
+    .filter((line) => /^-- {3}\S/.test(line))
+    .map((line) => line.replace(/^-- {3}/, ''))
+    .join('\n')
+})()
+
 /** 023's "Down", as the migration file gives it. */
 const DOWN = `
   DROP INDEX IF EXISTS public.audit_log_refund_claims_idx;
@@ -68,6 +84,7 @@ describe('migration 023 (brief W27 item 4): money owed on an order, cash refunds
 
   it('the saved schema with 023 taken out and applied again is the saved schema, exactly; applying it twice changes nothing', async () => {
     const saved = await catalog()
+    await pg.admin.begin((tx) => tx.unsafe(DOWN_039))
     await pg.admin.unsafe(DOWN)
     const without = await catalog()
     // Taken out for real: live's schema today (after 022).
@@ -79,6 +96,7 @@ describe('migration 023 (brief W27 item 4): money owed on an order, cash refunds
 
     const migration = readFileSync(MIGRATION, 'utf8')
     await pg.admin.unsafe(migration)
+    await pg.admin.begin((tx) => tx.unsafe(MIGRATION_039))
     const applied = await catalog()
     expect(applied).toEqual(saved)
     await pg.admin.unsafe(migration)

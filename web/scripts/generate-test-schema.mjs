@@ -61,6 +61,19 @@ export function buildSchema(catalog) {
     }
   }
 
+  // W89b (migration 039): sequences, made before the tables whose defaults call them, and tied to their column once the
+  // tables exist. A catalogue taken before 039 has none, and its schema is as it was.
+  const sequences = catalog.sequences ?? []
+  const sequenceSql = (s) =>
+    `CREATE SEQUENCE public.${s.name} AS ${s.type} START WITH ${s.start} INCREMENT BY ${s.increment} MINVALUE ${s.min} MAXVALUE ${s.max} CACHE ${s.cache}${s.cycle ? ' CYCLE' : ' NO CYCLE'};`
+  const sequenceSections =
+    sequences.length === 0
+      ? { before: [], after: [] }
+      : {
+          before: [`-- Sequences`, ...sequences.map(sequenceSql), ``],
+          after: [`-- Sequence owners`, ...sequences.filter((s) => s.ownedBy).map((s) => `ALTER SEQUENCE public.${s.name} OWNED BY public.${s.ownedBy};`), ``],
+        }
+
   const constraint = (k) => `ALTER TABLE public.${k.table} ADD CONSTRAINT ${k.name} ${k.definition};`
   const notForeign = catalog.constraints.filter((k) => k.type !== 'f')
   const foreign = catalog.constraints.filter((k) => k.type === 'f')
@@ -75,8 +88,10 @@ export function buildSchema(catalog) {
     `CREATE SCHEMA IF NOT EXISTS auth;`,
     `CREATE TABLE auth.users (id uuid PRIMARY KEY);`,
     ``,
+    ...sequenceSections.before,
     `-- Tables`,
     ...catalog.tables.map((t) => `CREATE TABLE public.${t.name} (\n${t.columns.map(columnSql).join(',\n')}\n);\n`),
+    ...sequenceSections.after,
     `-- Functions`,
     ...catalog.functions.map((f) => `${statement(f.definition)}\n`),
     `-- Primary keys, unique, check and exclusion constraints (a view's GROUP BY can rely on a primary key)`,

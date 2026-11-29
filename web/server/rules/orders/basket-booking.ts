@@ -99,17 +99,22 @@ export const bookingPromoKeys = (index: number) => ({
   whole: index === 0 ? 'booking' : `booking:${index}`,
 })
 
-export function priceBooking(booking: BasketBooking, session: BasketSessionFacts | null, cover: SeatOneCover, index: number): PricedBooking {
+export function priceBooking(booking: BasketBooking, session: BasketSessionFacts | null, given: SeatOneCover, index: number): PricedBooking {
   const source = booking.redemptionSource
   const buysNew = source === 'buy_new_membership' || source === 'buy_new_session_pass'
   const keys = bookingPromoKeys(index)
+  // W89b (backend log 1, W89a plan L16): the payer not attending: every seat a guest's, paid at the public price (the
+  // facts quoted seat 1 for nobody), and no credit (price-basket.ts gives these bookings none).
+  const attends = booking.accountHolderAttending !== false
+  const cover = attends ? given : PAID
+  const kindOf = (seatNo: number): BasketSeat['kind'] => (attends && seatNo === 1 ? 'account_holder' : 'guest')
 
   if (session?.booking_type === 'private') {
     const tierPrice = session.private_tier?.price
     const price = tierPrice ? money(tierPrice) : 0
     const seats = booking.guests.map((_, i): BasketSeat => ({
       seatNo: i + 1,
-      kind: i === 0 ? 'account_holder' : 'guest',
+      kind: kindOf(i + 1),
       payBy: 'paid',
       listPrice: null,
       unitPrice: null,
@@ -124,7 +129,7 @@ export function priceBooking(booking: BasketBooking, session: BasketSessionFacts
   const quoted = quotedSeats(session, cover)
   const seats = quoted.map((seat): BasketSeat => ({
     seatNo: seat.seat_no,
-    kind: seat.seat_kind,
+    kind: attends ? seat.seat_kind : kindOf(seat.seat_no),
     payBy: seat.seat_no === 1 ? cover.payBy : 'paid',
     listPrice: money(seat.list_price),
     unitPrice: money(seat.unit_price),
@@ -167,7 +172,7 @@ export function bookingProblem(booking: BasketBooking, view: BookingView): Baske
 
   const isPublic = session.booking_type === 'public'
   const maxGuests = isPublic ? MAX_GUESTS_PER_PUBLIC_BOOKING : MAX_GUESTS_PER_PRIVATE_BOOKING
-  const guests = validateGuests(booking.guests, maxGuests, booking.guestsOver18Confirmed === true, view.today, view.checkGuestDetails !== false)
+  const guests = validateGuests(booking.guests, maxGuests, booking.guestsOver18Confirmed === true, view.today, view.checkGuestDetails !== false, booking.accountHolderAttending !== false)
   if (guests) {
     return refusal(guests.reason, {
       ...(guests.reason === 'guests_over_18_not_confirmed' ? { message: GUESTS_OVER_18_NOT_CONFIRMED_MESSAGE } : {}),

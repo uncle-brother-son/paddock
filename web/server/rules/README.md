@@ -3577,3 +3577,69 @@ bag is a body; the public one is in `server/api-allowlist.test.ts` as the one pu
   both its causes and its list-form gate, WQ120, a full session, not enough spaces, one booking a day, stock short and
   sold out, a members-only event, unknown ids, the 30-minute cut-off at 31 and 30 minutes, the made-up-to date, bag and
   checkout modes, gift card presets and Other, postage, promo, an empty bag, a pass, Figma's full bag).
+
+## The checkout quote, the customer's details, migration 039 (W89b)
+
+Brief W89b (the W89a plan's W89b row, sections 2.3, 2.4, 4 and 5; WQ129-WQ131, WQ140). Reads only: nothing is held,
+nothing written. The order places none of it until W89c.
+
+- **The checkout quote is the bag quote in `mode: 'checkout'`** (the same two routes; `orders/bag-quote.ts`, and what only
+  the checkout adds in `orders/checkout-quote.ts`, pure, for W89c's order to use too). Its answer gains `checkout`
+  (`contracts/bag.ts`, absent in bag mode, so the bag's answer is as it was): whether a guest's name is asked in Contact
+  (WQ131: no other section asks it) and a date of birth for a membership or pass (not when the account holds one); Collect
+  or Deliver, what is posted, Standard and Express with their prices; the membership offer (WQ130: a public session the
+  customer attends, paid, with no credit of theirs, never beside an active membership; shown with one chosen); per kind
+  of credit (membership, pass, add-on) what this order uses and what is left; store credit; each code typed; what the
+  card pays (`toPay`, the reader's one amount: the basket and a membership's first payment); `cardNeeded` (false only
+  with nothing to pay and no membership); the saved card; the membership's agreement figures; and every field missing.
+  A guest is always a new email (WQ140): the public route prices for nobody.
+- **Details are fields, never line problems** (`checkGuestDetails: false` in both modes): `checkoutFields` lists every one
+  by its place in the request (a name always; a guest an email; the account holder attending a date of birth, 18 or
+  over, unless their account holds one; the 18+ tick whenever anyone but the account holder comes; the buyer; the
+  address when anything is posted, a UK postcode), so CheckoutNotice links each, and a missing name never takes a
+  booking out of the totals while the customer types. Until W89b checkout mode gave each line its first details problem
+  and left the line out. A line left out for another reason (a full session) isn't asked about.
+- **The account holder not attending** (backend log 1, L16; `BasketBooking.accountHolderAttending: false`): the facts
+  quote the booking for nobody (`quote_booking` with no customer: seat 1 at the guests' price), every seat is a guest's,
+  no credit and no plan terms are given (`seatCovers` skips it), add-on credits neither; the 18+ tick is needed even
+  for one person; nobody gives a date of birth. The booking is still the payer's (one a day). **The order refuses it
+  (NOT_BUILT) until W89c.**
+- **Add-on credits chosen by the Worker** (L17, WQ113; `BasketAddonLine.redemptionSource: 'auto'`, the website's only
+  value): the customer's own Herd membership's credits (the `own_membership` facts now carry `is_herd`,
+  `addon_credits_remaining`, `addons_included` and the period's `credits_allocated`), for the whole line or not at all,
+  in basket order, then paid (`chooseAddonCredits`); checked as a staff-named one is (`withOwnAddonCredits`). The bag
+  uses it too: a Herd member's towel in the bag is a credit, as Figma draws it (W86e charged it). **The order refuses
+  `auto` add-ons (NOT_BUILT) until W89c.**
+- **The credit ticks** (WQ129, `creditsAllowed`): an unticked kind is never given to an `auto` booking or add-on, the
+  customer's own or one bought here; the Worker still chooses which sessions and which membership or pass (WQ112).
+- **The website's payment order** (L7, `choosePayment`): the store credit chosen with the stepper (never more than the
+  balance or what is due; signed in only), then each gift card in the order typed, each up to its balance and what is
+  still due, then the card. Priced once more from the same facts with them (`paymentChosenLater`: no method is asked
+  for, and a membership needs no card saved beforehand), so every total is the rule's. A gift card that can't pay
+  (voided, expired, empty, not needed) says why and pays nothing. The staff app's `useStoreCredit` (gift cards first) is
+  unchanged.
+- **Codes** (W89a plan 4): the codes typed are looked up in the ids read (`IDS_SQL`: gift cards by code, which are made in
+  capitals, and which codes are discount codes, any case): the first discount code is the order's (a second: "only one
+  discount code per order"), a gift card is used by its id, never one from the page. A code that is neither counts
+  against the caller's address (`server/http/rate-limit.ts`, Cloudflare's `CODE_LIMITER` binding in `wrangler.jsonc`, 10
+  a minute); past it, every code in the request is "too many tries" and none is used, so the limit says nothing about
+  which codes exist. The bag's own promo code counts the same way. A discount refused by the promo rule is answered in
+  the checkout's reasons (`discountProblem`, from the rule's words). The answer holds only what was typed: a gift card's
+  last four, never its id.
+- **Delivery** (backend log 12, WQ95, WQ96, L15): in checkout mode `delivery.method` decides every product that can go
+  either way and a physical gift card (Collect keeps them; the bag still posts them); posted-only items always post. The
+  typed address is the basket's shipping address, the country fixed.
+- **`GET /api/v1/customer/details`** (`customer/details.ts`, `contracts/checkout.ts`): the token's customer's names,
+  email, phone, the date of birth held, the saved address (only a whole one), the saved card and the store credit.
+- **`server/rules/sessions/online-booking.ts`** (moved from `shop/`, with `GROUPS_SQL` and `SPOTS_LEFT_SQL`): the online
+  booking rule is the checkout's (money), so `check:fast` reads it as Level 1 (W86e noticed 2).
+- **Migration 039** (written, NOT applied: the lead applies it before W89c): `booking_guests_waiver_method_check` gains
+  `checkout`; `customers.sms_consent_at`; `orders.order_number` from `orders_order_number_seq` (10001 upwards, existing
+  orders numbered by when they were made; WQ133). The saved schema carries it, with its sequence: the catalogue query and
+  `scripts/generate-test-schema.mjs` learnt sequences for it, and the test role may use every sequence. The replay passes
+  over the two new columns in recordings made before 039 (`LATER_COLUMNS`: no text consent; `LATER_NUMBERED_COLUMNS`: an
+  added order numbered 10001 or more), and the sweep numbers each scenario's orders from 10001 again (`RESTART IDENTITY`).
+- Rule tests: `orders/checkout-quote.test.ts` (not attending, the ticks, add-on credits, store credit, gift cards and
+  discount codes each way, the limit, the membership's figures and offer, the buyer, Contact, delivery, the fields, the
+  details route, the order's NOT_BUILT), `orders/bag-quote.test.ts` (W89b's changes), `testing/migration-039.test.ts`,
+  `testing/replay-allowances.test.ts`.

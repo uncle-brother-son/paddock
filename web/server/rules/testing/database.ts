@@ -42,6 +42,8 @@ export const WORKER_ROLE_SQL = `
   GRANT USAGE ON SCHEMA public, extensions TO paddock_worker;
   GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO paddock_worker;
   GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO paddock_worker;
+  -- W89b: migration 039 grants the order number's sequence on live; every sequence here.
+  GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO paddock_worker;
 `
 
 /**

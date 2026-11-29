@@ -6,6 +6,9 @@ SET check_function_bodies = off;
 CREATE SCHEMA IF NOT EXISTS auth;
 CREATE TABLE auth.users (id uuid PRIMARY KEY);
 
+-- Sequences
+CREATE SEQUENCE public.orders_order_number_seq AS bigint START WITH 10001 INCREMENT BY 1 MINVALUE 10001 MAXVALUE 9223372036854775807 CACHE 1 NO CYCLE;
+
 -- Tables
 CREATE TABLE public.addon_order_lines (
   id uuid DEFAULT uuid_generate_v4() NOT NULL,
@@ -188,7 +191,8 @@ CREATE TABLE public.customers (
   updated_at timestamp with time zone DEFAULT now() NOT NULL,
   saved_card_last4 text,
   saved_card_brand text,
-  store_credit_balance numeric(10,2) DEFAULT 0 NOT NULL
+  store_credit_balance numeric(10,2) DEFAULT 0 NOT NULL,
+  sms_consent_at timestamp with time zone
 );
 
 CREATE TABLE public.event_attendees (
@@ -436,7 +440,8 @@ CREATE TABLE public.orders (
   updated_at timestamp with time zone DEFAULT now() NOT NULL,
   payment_method text,
   reader_payment jsonb,
-  refund_owed_amount numeric(10,2) DEFAULT 0 NOT NULL
+  refund_owed_amount numeric(10,2) DEFAULT 0 NOT NULL,
+  order_number bigint DEFAULT nextval('orders_order_number_seq'::regclass) NOT NULL
 );
 
 CREATE TABLE public.pending_reader_payments (
@@ -660,6 +665,9 @@ CREATE TABLE public.stripe_webhook_events (
   detail jsonb,
   error text
 );
+
+-- Sequence owners
+ALTER SEQUENCE public.orders_order_number_seq OWNED BY public.orders.order_number;
 
 -- Functions
 CREATE OR REPLACE FUNCTION public.allocate_membership_credit_periods()
@@ -1418,7 +1426,7 @@ ALTER TABLE public.booking_guests ADD CONSTRAINT booking_guests_guest_type_check
 ALTER TABLE public.booking_guests ADD CONSTRAINT booking_guests_pay_by_check CHECK ((pay_by = ANY (ARRAY['paid'::text, 'membership_credit'::text, 'session_pass_credit'::text])));
 ALTER TABLE public.booking_guests ADD CONSTRAINT booking_guests_pkey PRIMARY KEY (id);
 ALTER TABLE public.booking_guests ADD CONSTRAINT booking_guests_unit_price_check CHECK ((unit_price >= (0)::numeric));
-ALTER TABLE public.booking_guests ADD CONSTRAINT booking_guests_waiver_method_check CHECK ((waiver_method = ANY (ARRAY['email_link'::text, 'in_person'::text])));
+ALTER TABLE public.booking_guests ADD CONSTRAINT booking_guests_waiver_method_check CHECK ((waiver_method = ANY (ARRAY['email_link'::text, 'in_person'::text, 'checkout'::text])));
 ALTER TABLE public.bookings ADD CONSTRAINT bookings_no_cross_session_overlap EXCLUDE USING gist (tstzrange(start_time, end_time, '[)'::text) WITH &&, session_id WITH <>) WHERE ((status = ANY (ARRAY['pending'::text, 'confirmed'::text, 'payment_needed'::text])));
 ALTER TABLE public.bookings ADD CONSTRAINT bookings_part_refunded_amount_check CHECK ((part_refunded_amount >= (0)::numeric));
 ALTER TABLE public.bookings ADD CONSTRAINT bookings_pkey PRIMARY KEY (id);
@@ -1508,6 +1516,7 @@ ALTER TABLE public.order_line_items ADD CONSTRAINT order_line_items_item_type_ch
 ALTER TABLE public.order_line_items ADD CONSTRAINT order_line_items_pkey PRIMARY KEY (id);
 ALTER TABLE public.order_line_items ADD CONSTRAINT order_line_items_refund_method_check CHECK ((refund_method = ANY (ARRAY['card'::text, 'credit'::text, 'cash'::text])));
 ALTER TABLE public.order_line_items ADD CONSTRAINT order_line_items_system_unit_price_check CHECK (((system_unit_price IS NULL) OR (system_unit_price >= (0)::numeric)));
+ALTER TABLE public.orders ADD CONSTRAINT orders_order_number_key UNIQUE (order_number);
 ALTER TABLE public.orders ADD CONSTRAINT orders_order_source_check CHECK ((order_source = ANY (ARRAY['online'::text, 'staff_created'::text])));
 ALTER TABLE public.orders ADD CONSTRAINT orders_payment_method_check CHECK ((payment_method = ANY (ARRAY['card'::text, 'reader'::text, 'cash'::text, 'gift_card'::text, 'split'::text, 'store_credit'::text])));
 ALTER TABLE public.orders ADD CONSTRAINT orders_payment_status_check CHECK ((payment_status = ANY (ARRAY['pending'::text, 'paid'::text, 'failed'::text, 'refunded'::text, 'partially_refunded'::text])));
