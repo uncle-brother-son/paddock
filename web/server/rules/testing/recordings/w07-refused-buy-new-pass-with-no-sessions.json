@@ -23,6 +23,10 @@
             "error": {
               "code": "VALIDATION",
               "details": {
+                "line": {
+                  "kind": "booking",
+                  "index": 0
+                },
                 "stage": "validation",
                 "reason": "booking_session_pass_type_grants_no_sessions"
               },

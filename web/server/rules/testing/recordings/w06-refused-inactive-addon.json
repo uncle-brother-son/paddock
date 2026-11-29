@@ -23,6 +23,10 @@
             "error": {
               "code": "VALIDATION",
               "details": {
+                "line": {
+                  "kind": "addon",
+                  "index": 0
+                },
                 "stage": "validation",
                 "reason": "addon_inactive"
               },

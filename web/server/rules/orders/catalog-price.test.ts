@@ -205,8 +205,14 @@ describe("WQ46: the staff app's screens start a line at the Worker's price", () 
     // Add Guest's add-ons and New Order's repricing go through the same two functions.
     expect(file('frontend/components/AddGuestDialog.tsx')).toContain('return repriceLine(line, addon ? defaultPriceFor(addon, hasActiveMembership) : null)')
     const checkout = file('frontend/components/CheckoutDialog.tsx')
-    expect(checkout).toContain('return repriceLine(line, addon ? defaultPriceFor(addon, hasActiveMembership) : null)')
-    expect(checkout).toContain('return repriceLine(line, product ? variantPrice(product, line.productVariantId, hasActiveMembership) : null)')
+    // W86d (WQ113): New Order counts a membership bought in the order as the Worker does for its list-form basket (not a
+    // pass), reprices when one goes in or out, and gives the editors the same flag.
+    expect(checkout).toContain('const memberPrices = hasActiveMembership || Boolean(membershipPlanId)')
+    expect(checkout).toContain('return repriceLine(line, addon ? defaultPriceFor(addon, memberPrices) : null)')
+    expect(checkout).toContain('return repriceLine(line, product ? variantPrice(product, line.productVariantId, memberPrices) : null)')
+    expect(checkout).toContain('}, [ownCreditStatus, memberPrices])')
+    expect(checkout.match(/customerHasActiveMembership=\{memberPrices\}/g)).toHaveLength(3)
+    expect(checkout).not.toContain('customerHasActiveMembership={hasActiveMembership}')
     // The old chain (the member price first, whatever the sale) is in no screen.
     for (const name of ['frontend/components/checkout/ProductLineEditor.tsx', 'frontend/components/checkout/AddonLineEditor.tsx', 'frontend/components/AddGuestDialog.tsx', 'frontend/components/CheckoutDialog.tsx']) {
       expect(file(name), name).not.toMatch(/isMember && \w+\.member_price\) \|\|/)

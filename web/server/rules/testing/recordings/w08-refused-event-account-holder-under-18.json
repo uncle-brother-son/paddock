@@ -24,6 +24,10 @@
             "error": {
               "code": "VALIDATION",
               "details": {
+                "line": {
+                  "kind": "event",
+                  "index": 0
+                },
                 "stage": "event",
                 "reason": "event_attendee_under_18",
                 "message": "Sam Test must be 18 or over on the event date."

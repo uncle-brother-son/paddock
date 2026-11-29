@@ -3,7 +3,8 @@ import { POST as cancelRoute } from '@/app/api/v1/staff/orders/[orderId]/cancel/
 import { POST as finaliseRoute } from '@/app/api/v1/staff/orders/[orderId]/finalise/route'
 import { POST as ordersRoute } from '@/app/api/v1/staff/orders/route'
 import { POST as quoteRoute } from '@/app/api/v1/staff/quotes/basket/route'
-import type { Db } from '@/server/db'
+import type { Db, Queryable } from '@/server/db'
+import { addonPriceFor, variantPriceFor, type CatalogPrices, type VariantPrices } from '@/server/rules/orders/catalog-price'
 import type { FakeStripe } from '@/server/stripe/fake'
 import { replayStripe, stripeCallsTakeASecond } from '../replay/stripe-binding'
 import { holdSwitch, pressSwitch } from './booking-presses'
@@ -18,17 +19,83 @@ import { REPLAY_USER, type ReplaySide } from './run'
  * sweep and the Worker's own rule tests can place an order through the Worker with nothing of the old code loaded.
  */
 
-/** createOrder's params as the route takes them: the cash figure on the tick becomes `confirmed.toCollect`. */
+/**
+ * createOrder's params as the route takes them, in the form the staff app's New Order sends from W86d
+ * (CheckoutDialog `basketParams()`): the booking, event and gift card bought as lists of at most one, every list sent
+ * even when empty, and the gift card used as `payment.giftCards`. A list the caller sent is kept as sent. The cash
+ * figure on the tick becomes `confirmed.toCollect`.
+ */
 export function orderInput(params: Record<string, unknown>): PlaceOrderInput {
   // The Stripe key for a membership: nothing to do with an order the Worker builds now.
-  const { payment, ...rest } = params as Record<string, unknown> & { payment?: Record<string, unknown> }
+  const { payment, booking, event, giftCard, ...rest } = params as Record<string, unknown> & { payment?: Record<string, unknown> }
   const basket = Object.fromEntries(Object.entries(rest).filter(([name]) => name !== 'membershipIdempotencyKey'))
-  const { confirmedCashAmount, ...parts } = payment ?? {}
+  const { confirmedCashAmount, giftCard: giftCardUsed, ...parts } = payment ?? {}
+  const listOf = (single: unknown, list: unknown): unknown[] => (Array.isArray(list) ? list : single ? [single] : [])
+  const used = listOf(giftCardUsed, parts['giftCards'])
   return {
     ...(basket as PlaceOrderInput),
-    payment: parts as PlaceOrderInput['payment'],
+    bookings: listOf(booking, basket['bookings']) as PlaceOrderInput['bookings'],
+    events: listOf(event, basket['events']) as PlaceOrderInput['events'],
+    giftCards: listOf(giftCard, basket['giftCards']) as PlaceOrderInput['giftCards'],
+    payment: { ...parts, ...(used.length > 0 ? { giftCards: used } : {}) } as PlaceOrderInput['payment'],
     ...(typeof confirmedCashAmount === 'number' ? { confirmed: { toCollect: confirmedCashAmount } } : {}),
   }
+}
+
+/**
+ * W86d (WQ113): New Order's price boxes count a membership bought in the order (CheckoutDialog `memberPrices`), so a
+ * product or add-on line that follows its system price moves to what a member pays, as the screen's `repriceLine`
+ * moves it; a price staff typed stays (its reason kept only while it still differs). A customer who already is a
+ * member was recorded at the member price, so only a basket with a membership in it can change.
+ */
+export async function withTheMemberPricesShown(db: Queryable, input: PlaceOrderInput): Promise<PlaceOrderInput> {
+  if (!input.membershipPlanId) return input
+  const attached = (input.bookings ?? []).flatMap((one) => one.addons ?? [])
+  const addonIds = [...attached, ...(input.standaloneAddons ?? [])].map((line) => line.addonId)
+  const variantIds = (input.products ?? []).map((line) => line.productVariantId)
+  if (addonIds.length === 0 && variantIds.length === 0) return input
+  const addons = await db.query<CatalogPrices & { id: string }>(
+    'SELECT id, member_price::text AS member_price, sale_price::text AS sale_price, base_price::text AS base_price FROM addons WHERE id = ANY($1::uuid[])',
+    [addonIds]
+  )
+  const variants = await db.query<VariantPrices & { id: string }>(
+    `SELECT pv.id, p.member_price::text AS member_price, p.sale_price::text AS sale_price, p.base_price::text AS base_price,
+            pv.price_override::text AS price_override
+     FROM product_variants pv JOIN products p ON p.id = pv.product_id WHERE pv.id = ANY($1::uuid[])`,
+    [variantIds]
+  )
+  const addonLine = <Line extends AddonLine>(line: Line): Line => {
+    const row = addons.find((one) => one.id === line.addonId)
+    return repriced(line, row ? addonPriceFor(row, true) : null)
+  }
+  return {
+    ...input,
+    ...(input.bookings ? { bookings: input.bookings.map((one) => (one.addons ? { ...one, addons: one.addons.map(addonLine) } : one)) } : {}),
+    ...(input.standaloneAddons ? { standaloneAddons: input.standaloneAddons.map(addonLine) } : {}),
+    ...(input.products
+      ? {
+          products: input.products.map((line) => {
+            const row = variants.find((one) => one.id === line.productVariantId)
+            return repriced(line, row ? variantPriceFor(row, true) : null)
+          }),
+        }
+      : {}),
+  }
+}
+
+type AddonLine = NonNullable<PlaceOrderInput['standaloneAddons']>[number]
+
+/** The staff app's `repriceLine` (frontend/utils/quoteReadiness.ts), on the Worker's own catalogue price. */
+function repriced<Line extends { unitPrice?: number | null; systemUnitPrice?: number | null; priceOverrideReason?: string | null }>(line: Line, price: string | null): Line {
+  if (price === null || line.systemUnitPrice === undefined || line.systemUnitPrice === null) return line
+  const systemPrice = Number(price)
+  const cents = (amount: number) => Math.round(amount * 100)
+  if (cents(line.systemUnitPrice) === cents(systemPrice)) return line
+  const followsSystem = cents(line.unitPrice ?? 0) === cents(line.systemUnitPrice)
+  const unitPrice = followsSystem ? systemPrice : (line.unitPrice ?? 0)
+  const { priceOverrideReason, ...rest } = line
+  const keepReason = priceOverrideReason !== undefined && priceOverrideReason !== null && cents(unitPrice) !== cents(systemPrice)
+  return { ...rest, unitPrice, systemUnitPrice: systemPrice, ...(keepReason ? { priceOverrideReason } : {}) } as Line
 }
 
 /** A refusal in createOrder's shape, from the error's details. */
@@ -199,7 +266,7 @@ function oldReaderStepResult(answer: OrderAnswer): unknown {
  * the quote's card figure as confirmed.
  */
 export function newOrderSide(answers: OrderAnswer[] = [], adjust: (input: PlaceOrderInput) => PlaceOrderInput = (input) => input): (db: Db, stripe: FakeStripe) => ReplaySide {
-  return (_db, stripe) => {
+  return (db, stripe) => {
     replayStripe.current = stripe
     // W13: a subscription and a refund take time too (as W10's charges do).
     stripeCallsTakeASecond(stripe)
@@ -214,7 +281,7 @@ export function newOrderSide(answers: OrderAnswer[] = [], adjust: (input: PlaceO
           return oldReaderStepResult(answer)
         }
         if (action !== 'createOrder') throw new Error(`The order route builds createOrder, finaliseReaderOrder and cancelReaderOrder only, not ${action}.`)
-        const answer = await postOrder(adjust(await withQuotedCardFigure(orderInput(params as Record<string, unknown>))))
+        const answer = await postOrder(adjust(await withQuotedCardFigure(await withTheMemberPricesShown(db, orderInput(params as Record<string, unknown>)))))
         answers.push(answer)
         return oldResult(answer.body)
       },

@@ -24,6 +24,10 @@
             "error": {
               "code": "VALIDATION",
               "details": {
+                "line": {
+                  "kind": "booking",
+                  "index": 0
+                },
                 "stage": "validation",
                 "reason": "booking_session_pass_type_not_valid_for_band",
                 "message": "A Core pass can't be used for a Peak session. Choose an All-Access pass or another way to pay."

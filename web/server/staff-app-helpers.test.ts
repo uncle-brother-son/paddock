@@ -1442,7 +1442,7 @@ describe('staff app helpers', () => {
         const list = page('EventAttendeesPage.tsx')
         expect(list).toContain('const visibleBookings = useMemo(() => visibleAttendeeBookings(result?.bookings ?? [], { search, filter, showCancelled }), [result, search, filter, showCancelled])')
         expect(list).toContain('const refundOwed = refundOwedOn(b)')
-        expect(list).toMatch(/\{refundOwed > 0 && b\.order_id \? \(\s+<div className="px-4 py-3 border-b border-border">\s+<OrderOwedBar orderId=\{b\.order_id\} owed=\{refundOwed\} onChanged=\{onOwedChanged\} where="on this booking's order" \/>/)
+        expect(list).toMatch(/\{refundOwed > 0 && b\.order_id \? \(\s+<div className="px-4 py-3 border-b border-border">\s+<OrderOwedBar orderId=\{b\.order_id\} owed=\{refundOwed\} onChanged=\{onOwedChanged\} where="on this booking" lineOfOrder \/>/)
       })
 
       it('row 18 (item 9): a cancelled place\'s "didn\'t go through" figure says what it is now: still being checked, still to refund, or settled later on the order, when the words go', async () => {
@@ -3879,7 +3879,7 @@ describe('staff app helpers', () => {
           // W52: the figure is read by the list's own helper (utils/eventAttendance.ts), which the F1 rule shares.
           expect(source).toContain('const refundOwed = refundOwedOn(b)')
           expect(readFileSync(path.join(appDir, 'frontend/utils/eventAttendance.ts'), 'utf8')).toContain("return Number.parseFloat(booking.refund_owed_amount ?? '0') || 0")
-          expect(source).toMatch(/\{refundOwed > 0 && b\.order_id \? \(\s+<div className="px-4 py-3 border-b border-border">\s+<OrderOwedBar orderId=\{b\.order_id\} owed=\{refundOwed\} onChanged=\{onOwedChanged\} where="on this booking's order" \/>/)
+          expect(source).toMatch(/\{refundOwed > 0 && b\.order_id \? \(\s+<div className="px-4 py-3 border-b border-border">\s+<OrderOwedBar orderId=\{b\.order_id\} owed=\{refundOwed\} onChanged=\{onOwedChanged\} where="on this booking" lineOfOrder \/>/)
           expect(source).toContain('onOwedChanged={reload}')
           // The bar is W28's own: its buttons need Issue refunds, checked again by the Worker.
           const bar = readFileSync(path.join(appDir, 'frontend/components/OrderOwedBar.tsx'), 'utf8')

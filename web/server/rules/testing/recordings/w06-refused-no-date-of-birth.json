@@ -24,6 +24,10 @@
             "error": {
               "code": "VALIDATION",
               "details": {
+                "line": {
+                  "kind": "booking",
+                  "index": 0
+                },
                 "stage": "booking",
                 "reason": "guest_dob_required",
                 "guestIndex": 0,

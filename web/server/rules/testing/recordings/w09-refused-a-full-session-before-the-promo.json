@@ -24,6 +24,10 @@
             "error": {
               "code": "SESSION_FULL",
               "details": {
+                "line": {
+                  "kind": "booking",
+                  "index": 0
+                },
                 "stage": "booking",
                 "reason": "insufficient_capacity",
                 "bookingFailureReason": "insufficient_capacity"

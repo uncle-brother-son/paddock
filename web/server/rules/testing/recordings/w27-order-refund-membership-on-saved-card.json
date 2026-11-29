@@ -122,11 +122,14 @@
                 "storeCreditApplied": 0
               },
               "bookingId": null,
+              "giftCards": [],
+              "bookingIds": [],
               "giftCardId": null,
               "giftCardCode": null,
               "membershipId": "customer_memberships#1",
               "sessionPassId": null,
               "eventBookingId": null,
+              "eventBookingIds": [],
               "membershipSubscription": {
                 "invoiceId": "in_fake_0002",
                 "amountPaid": 40,

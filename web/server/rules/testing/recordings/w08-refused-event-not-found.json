@@ -24,6 +24,10 @@
             "error": {
               "code": "NOT_FOUND",
               "details": {
+                "line": {
+                  "kind": "event",
+                  "index": 0
+                },
                 "stage": "event",
                 "reason": "event_not_found",
                 "message": "That event no longer exists."

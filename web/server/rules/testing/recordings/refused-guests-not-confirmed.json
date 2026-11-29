@@ -25,6 +25,10 @@
             "error": {
               "code": "AGE_CONFIRMATION_REQUIRED",
               "details": {
+                "line": {
+                  "kind": "booking",
+                  "index": 0
+                },
                 "stage": "booking",
                 "reason": "guests_over_18_not_confirmed",
                 "message": "Confirm that everyone else in the booking is 18 or over.",

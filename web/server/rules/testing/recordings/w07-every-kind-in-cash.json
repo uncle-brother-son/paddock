@@ -65,10 +65,20 @@
                 "storeCreditApplied": 0
               },
               "bookingId": "bookings#1",
+              "giftCards": [
+                {
+                  "id": "gift_cards#1",
+                  "code": "<code#1>"
+                }
+              ],
+              "bookingIds": [
+                "bookings#1"
+              ],
               "giftCardId": "gift_cards#1",
               "giftCardCode": "<code#1>",
               "sessionPassId": "customer_session_passes#1",
-              "eventBookingId": null
+              "eventBookingId": null,
+              "eventBookingIds": []
             },
             "requestId": "gone#2"
           },

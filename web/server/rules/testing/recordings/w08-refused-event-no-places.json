@@ -24,6 +24,10 @@
             "error": {
               "code": "VALIDATION",
               "details": {
+                "line": {
+                  "kind": "event",
+                  "index": 0
+                },
                 "stage": "event",
                 "reason": "event_places_invalid",
                 "message": "Add at least one place (one attendee row per place)."

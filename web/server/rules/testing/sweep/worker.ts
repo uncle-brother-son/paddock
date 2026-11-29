@@ -29,7 +29,7 @@ import { EVENT_CANCEL_KINDS_ON, EVENT_PLACE_ACTIONS, eventPlacesAsTheDialogPress
 import { giftCardsAsTheScreensPress, W38_ACTIONS } from './gift-card-presses'
 import { lapseSweepAsTheWorkerRunsIt } from './lapse-presses'
 import { MEMBERSHIP_KINDS_ON, membershipsAsTheDialogPresses, W40_ACTIONS } from './membership-presses'
-import { oldResult, orderInput, postOrder, postReaderStep, withQuotedCardFigure, type OrderAnswer } from './order-presses'
+import { oldResult, orderInput, postOrder, postReaderStep, withQuotedCardFigure, withTheMemberPricesShown, type OrderAnswer } from './order-presses'
 import { refundOrderAsTheDialogPresses, settleHeldOrderRefund } from './order-refund-presses'
 import { PAYMENT_DATE_KINDS_ON, paymentDatesAsTheDialogPresses, W41_ACTIONS } from './payment-date-presses'
 import { REPLAY_USER, type ReplaySide } from './run'
@@ -147,7 +147,7 @@ export function workerSide(options: WorkerSideOptions = {}): (db: Db, stripe: Fa
       placing.on = true
       try {
         if (action === 'createOrder') {
-          const input = await withQuotedCardFigure(orderInput(params as Record<string, unknown>))
+          const input = await withQuotedCardFigure(await withTheMemberPricesShown(db, orderInput(params as Record<string, unknown>)))
           const sent: PlaceOrderInput = confirms ? { ...input, confirmed: { ...input.confirmed, toCollect: confirms.toCollect } } : input
           const answer = await postOrder(sent)
           orderAnswers?.push(answer)

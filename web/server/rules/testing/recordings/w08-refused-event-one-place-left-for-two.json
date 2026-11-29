@@ -24,6 +24,10 @@
             "error": {
               "code": "EVENT_SOLD_OUT",
               "details": {
+                "line": {
+                  "kind": "event",
+                  "index": 0
+                },
                 "stage": "event",
                 "reason": "event_full",
                 "message": "Not enough places are left on this event (or it has just gone off sale)."

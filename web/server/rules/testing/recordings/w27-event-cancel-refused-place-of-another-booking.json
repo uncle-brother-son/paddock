@@ -64,10 +64,15 @@
                 "storeCreditApplied": 0
               },
               "bookingId": null,
+              "giftCards": [],
+              "bookingIds": [],
               "giftCardId": null,
               "giftCardCode": null,
               "sessionPassId": null,
-              "eventBookingId": "event_bookings#1"
+              "eventBookingId": "event_bookings#1",
+              "eventBookingIds": [
+                "event_bookings#1"
+              ]
             },
             "requestId": "gone#2"
           },
@@ -94,10 +99,15 @@
                 "storeCreditApplied": 0
               },
               "bookingId": null,
+              "giftCards": [],
+              "bookingIds": [],
               "giftCardId": null,
               "giftCardCode": null,
               "sessionPassId": null,
-              "eventBookingId": "event_bookings#2"
+              "eventBookingId": "event_bookings#2",
+              "eventBookingIds": [
+                "event_bookings#2"
+              ]
             },
             "requestId": "gone#4"
           },
@@ -338,7 +348,8 @@
           "created_at": "<set>",
           "updated_at": "<set>",
           "guests_over_18_confirmed_at": "<set>",
-          "cancelled_by": null
+          "cancelled_by": null,
+          "refund_owed_amount": "0.00"
         },
         {
           "id": "event_bookings#2",
@@ -354,7 +365,8 @@
           "created_at": "<set>",
           "updated_at": "<set>",
           "guests_over_18_confirmed_at": null,
-          "cancelled_by": null
+          "cancelled_by": null,
+          "refund_owed_amount": "0.00"
         }
       ],
       "changed": [],

@@ -24,6 +24,10 @@
             "error": {
               "code": "VALIDATION",
               "details": {
+                "line": {
+                  "kind": "booking",
+                  "index": 0
+                },
                 "stage": "booking",
                 "reason": "no_guests",
                 "bookingFailureReason": "no_guests"

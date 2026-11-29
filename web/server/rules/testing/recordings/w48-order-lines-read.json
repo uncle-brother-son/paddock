@@ -395,10 +395,15 @@
                 "storeCreditApplied": 0
               },
               "bookingId": "bookings#1",
+              "giftCards": [],
+              "bookingIds": [
+                "bookings#1"
+              ],
               "giftCardId": null,
               "giftCardCode": null,
               "sessionPassId": null,
-              "eventBookingId": null
+              "eventBookingId": null,
+              "eventBookingIds": []
             },
             "requestId": "gone#2"
           },
@@ -425,10 +430,18 @@
                 "storeCreditApplied": 0
               },
               "bookingId": null,
+              "giftCards": [
+                {
+                  "id": "gift_cards#1",
+                  "code": "<code#1>"
+                }
+              ],
+              "bookingIds": [],
               "giftCardId": "gift_cards#1",
               "giftCardCode": "<code#1>",
               "sessionPassId": "customer_session_passes#1",
-              "eventBookingId": null
+              "eventBookingId": null,
+              "eventBookingIds": []
             },
             "requestId": "gone#4"
           },
@@ -455,10 +468,15 @@
                 "storeCreditApplied": 0
               },
               "bookingId": null,
+              "giftCards": [],
+              "bookingIds": [],
               "giftCardId": null,
               "giftCardCode": null,
               "sessionPassId": null,
-              "eventBookingId": "event_bookings#1"
+              "eventBookingId": "event_bookings#1",
+              "eventBookingIds": [
+                "event_bookings#1"
+              ]
             },
             "requestId": "gone#6"
           },
@@ -784,7 +802,8 @@
           "created_at": "<set>",
           "updated_at": "<set>",
           "guests_over_18_confirmed_at": "<set>",
-          "cancelled_by": null
+          "cancelled_by": null,
+          "refund_owed_amount": "0.00"
         }
       ],
       "changed": [],

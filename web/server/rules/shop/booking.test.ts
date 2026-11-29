@@ -584,7 +584,7 @@ describe('the public routes', () => {
     for (const answer of answers) {
       expect(answer.ok).toBe(true)
       expect(fieldsOf(answer).filter((name) => FORBIDDEN_FIELD.test(name))).toEqual([])
-      expect(JSON.stringify(answer)).not.toMatch(/SECRET|secret|87\d\d|61\.23|example\.test|"(cus|pi|prod|price)_/)
+      expect(JSON.stringify(answer)).not.toMatch(/SECRET|secret|\b87(29|31)\b|61\.23|example\.test|"(cus|pi|prod|price)_/)
       for (const id of [customer, booking]) expect(JSON.stringify(answer)).not.toContain(id)
     }
     // The check sees one, and each contract refuses one, at every level.

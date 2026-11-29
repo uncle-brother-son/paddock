@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { staffAppDir } from './rules/testing/staff-app-dir'
@@ -58,12 +59,45 @@ describe('the createOrder wrapper: what it sends and what the screen gets', () =
     expect(orderBody({ customerId: 'c1', payment: { method: 'cash', confirmedCashAmount: 12 } })).toEqual({ customerId: 'c1', payment: { method: 'cash' }, confirmed: { toCollect: 12 } })
   })
 
+  it('W86d: passes the basket\'s lists through, as New Order sends them', async () => {
+    const { orderBody } = await backend()
+    const booking = { sessionId: 's1', guests: [{ name: 'Sam' }], redemptionSource: 'paid' }
+    const params = {
+      customerId: 'c1',
+      bookings: [booking],
+      events: [],
+      giftCards: [],
+      payment: { method: 'cash', giftCards: [{ giftCardId: 'g1', amount: 5 }], confirmedCashAmount: 15 },
+    }
+    expect(orderBody(params)).toEqual({ customerId: 'c1', bookings: [booking], events: [], giftCards: [], payment: { method: 'cash', giftCards: [{ giftCardId: 'g1', amount: 5 }] }, confirmed: { toCollect: 15 } })
+  })
+
+  it('W86d: New Order builds lists of at most one, every list even when empty, and never the single fields', () => {
+    const dialog = readFileSync(path.join(appDir, 'frontend/components/CheckoutDialog.tsx'), 'utf8')
+    const builder = dialog.slice(dialog.indexOf('  function basketParams() {'), dialog.indexOf('  /** On the payment step the quote also takes'))
+    expect(builder).toContain('      bookings: booking.selectedSession\n        ? [\n')
+    expect(builder).toContain('        : [],\n')
+    expect(builder).toContain('      events: eventInput ? [eventInput] : [],\n')
+    expect(builder).toContain('      giftCards: giftCardInput ? [giftCardInput] : [],\n')
+    expect(builder).not.toMatch(/\b(booking|event|giftCard): /)
+    // The gift card used, in the quote and in the order.
+    expect(dialog.match(/giftCards: \[\{ giftCardId: payment\.selectedGiftCard\.id, amount: (payment\.giftCardAmount|giftCardAmount) \}\]/g)).toHaveLength(2)
+    expect(dialog).not.toMatch(/\{ giftCard: \{ giftCardId/)
+  })
+
   it("maps a paid order and a pending reader order to createOrder's fields", async () => {
     const { resultFromWorker } = await backend()
     const payment = { method: 'split', collected: 10, cardCharged: false, giftCardApplied: 5, storeCreditApplied: 0 }
+    // W86d: the lists are read, not the single fields (W86f removes them): a single that disagrees is ignored.
+    const lists = { bookingIds: ['b1'], eventBookingIds: [], giftCards: [] }
     expect(
-      resultFromWorker({ orderId: 'o1', status: 'paid', bookingId: 'b1', sessionPassId: null, giftCardId: null, giftCardCode: null, eventBookingId: null, membershipId: 'm1', membershipSubscription: { subscriptionId: 'sub_1', amountPaid: 40, invoiceId: null }, payment })
+      resultFromWorker({ orderId: 'o1', status: 'paid', bookingId: 'single', sessionPassId: null, giftCardId: null, giftCardCode: null, eventBookingId: null, ...lists, membershipId: 'm1', membershipSubscription: { subscriptionId: 'sub_1', amountPaid: 40, invoiceId: null }, payment })
     ).toEqual({ success: true, orderId: 'o1', bookingId: 'b1', membershipId: 'm1', cardCharged: false, cardAmount: 10, giftCardRedeemedAmount: 5, paymentMethodUsed: 'split', membershipSubscriptionId: 'sub_1', membershipAmountPaid: 40 })
+    // An event and a gift card bought: the first of each list, the gift card's code for staff to give the customer.
+    const cash = { method: 'cash', collected: 60, cardCharged: false, giftCardApplied: 0, storeCreditApplied: 0 }
+    expect(
+      resultFromWorker({ orderId: 'o3', status: 'paid', bookingId: null, sessionPassId: 'p1', giftCardId: null, giftCardCode: null, eventBookingId: null, bookingIds: [], eventBookingIds: ['e1'], giftCards: [{ id: 'g1', code: 'PADD-1234' }], payment: cash })
+    ).toEqual({ success: true, orderId: 'o3', eventBookingId: 'e1', giftCardId: 'g1', giftCardCode: 'PADD-1234', sessionPassId: 'p1', cardCharged: false, cardAmount: 60, paymentMethodUsed: 'cash' })
     const pendingReaderPayment = { orderId: 'o2', paymentIntentId: 'pi_1', clientSecret: 'secret', amount: 15 }
     expect(
       resultFromWorker({ orderId: 'o2', status: 'pending_reader', bookingId: null, sessionPassId: null, giftCardId: null, giftCardCode: null, eventBookingId: null, payment: { ...payment, method: 'reader' }, pendingReaderPayment })
@@ -247,6 +281,9 @@ describe('New Order on the basket quote', () => {
   it('the promo box reads the quote: the code, its total, each line named', async () => {
     const { appliedPromo, promoRefusal } = await quoteHelpers()
     expect(appliedPromo(quote)).toEqual({ code: 'FOUR', discountTotal: 4, perLine: [{ key: 'membership', label: 'Core', discount: 4 }] })
+    // W86d: a seat's key is its seat number from 1 (`seat:1` is the first), so the label is that number.
+    const seats = { ...quote, promo: { code: 'FOUR', discountTotal: 4, perLine: [{ key: 'seat:1', discount: 2 }, { key: 'seat:2', discount: 2 }] } }
+    expect(appliedPromo(seats)?.perLine.map((line: { label: string }) => line.label)).toEqual(['Booking seat 1', 'Booking seat 2'])
     expect(promoRefusal({ ...quote, promo: null, problems: [{ stage: 'validation', reason: 'promo_code_invalid', message: 'Promo code "X" does not exist.' }] })).toBe('Promo code "X" does not exist.')
     expect(promoRefusal(quote)).toBeNull()
   })

@@ -24,6 +24,10 @@
             "error": {
               "code": "VALIDATION",
               "details": {
+                "line": {
+                  "kind": "gift_card",
+                  "index": 0
+                },
                 "stage": "validation",
                 "reason": "gift_card_selection_required",
                 "message": "Select a gift card preset or a custom-amount gift card type."

@@ -25,6 +25,10 @@
             "error": {
               "code": "VALIDATION",
               "details": {
+                "line": {
+                  "kind": "booking",
+                  "index": 0
+                },
                 "stage": "booking",
                 "reason": "session_pass_not_valid_for_band",
                 "message": "This is a Core pass, which can't be used for Peak sessions. Choose another way to pay.",

@@ -168,11 +168,16 @@
                 "storeCreditApplied": 0
               },
               "bookingId": "bookings#1",
+              "giftCards": [],
+              "bookingIds": [
+                "bookings#1"
+              ],
               "giftCardId": null,
               "giftCardCode": null,
               "membershipId": "customer_memberships#1",
               "sessionPassId": "customer_session_passes#1",
               "eventBookingId": null,
+              "eventBookingIds": [],
               "pendingReaderPayment": {
                 "amount": 90,
                 "orderId": "orders#1",

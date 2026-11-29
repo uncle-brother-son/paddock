@@ -24,6 +24,10 @@
             "error": {
               "code": "VALIDATION",
               "details": {
+                "line": {
+                  "kind": "event",
+                  "index": 0
+                },
                 "stage": "event",
                 "reason": "event_account_holder_invalid",
                 "message": "The customer is not attending, so no attendee can be the account holder."

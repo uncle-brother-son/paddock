@@ -6,7 +6,7 @@
       "orderId": "orders#1",
       "membershipId": "customer_memberships#1",
       "cardCharged": true,
-      "cardAmount": 50,
+      "cardAmount": 48,
       "paymentMethodUsed": "card",
       "membershipSubscriptionId": "sub_fake_0003",
       "membershipAmountPaid": 40,
@@ -21,9 +21,9 @@
     },
     {
       "success": true,
-      "refundedAmount": 10,
+      "refundedAmount": 8,
       "refundMethod": "card",
-      "cardRefundedAmount": 10,
+      "cardRefundedAmount": 8,
       "orderPaymentStatus": "refunded"
     }
   ],
@@ -72,7 +72,7 @@
     {
       "method": "paymentIntents.create",
       "params": {
-        "amount": 1000,
+        "amount": 800,
         "currency": "gbp",
         "customer": "cus_seed",
         "payment_method": "pm_seed",
@@ -125,7 +125,7 @@
       "method": "refunds.create",
       "params": {
         "payment_intent": "pi_fake_0005",
-        "amount": 1000,
+        "amount": 800,
         "metadata": {
           "refund_key": "audit_log#12:refund:orders#1",
           "claim_id": "audit_log#12"
@@ -151,17 +151,20 @@
               "orderId": "orders#1",
               "payment": {
                 "method": "card",
-                "collected": 50,
+                "collected": 48,
                 "cardCharged": true,
                 "giftCardApplied": 0,
                 "storeCreditApplied": 0
               },
               "bookingId": null,
+              "giftCards": [],
+              "bookingIds": [],
               "giftCardId": null,
               "giftCardCode": null,
               "membershipId": "customer_memberships#1",
               "sessionPassId": null,
               "eventBookingId": null,
+              "eventBookingIds": [],
               "membershipSubscription": {
                 "invoiceId": "in_fake_0002",
                 "amountPaid": 40,
@@ -204,8 +207,8 @@
             "ok": true,
             "data": {
               "refundMethod": "card",
-              "refundedAmount": 10,
-              "cardRefundedAmount": 10,
+              "refundedAmount": 8,
+              "cardRefundedAmount": 8,
               "orderPaymentStatus": "refunded"
             },
             "requestId": "gone#6"
@@ -234,14 +237,14 @@
             "method": "card",
             "postage": null,
             "giftCard": null,
-            "amountDue": 50,
+            "amountDue": 48,
             "bookingId": null,
             "confirmed": {
-              "toCollect": 10,
+              "toCollect": 8,
               "firstInvoice": 40
             },
             "overrides": [],
-            "toCollect": 50,
+            "toCollect": 48,
             "awaitsCard": true,
             "giftCardId": null,
             "membership": {
@@ -253,7 +256,7 @@
               "firstPayment": 40,
               "billingFrequency": "monthly"
             },
-            "orderTotal": 50,
+            "orderTotal": 48,
             "storeCredit": 0,
             "addressSaved": false,
             "sessionPassId": null,
@@ -325,7 +328,7 @@
           "request_id": "gone#2",
           "details": {
             "method": "card",
-            "collected": 10,
+            "collected": 8,
             "membership": {
               "replaced": null,
               "firstInvoice": 4000,
@@ -522,11 +525,11 @@
                 {
                   "lines": [
                     {
-                      "amount": 10,
+                      "amount": 8,
                       "lineId": "order_line_items#1"
                     }
                   ],
-                  "amount": 10,
+                  "amount": 8,
                   "orderId": "orders#1",
                   "paymentIntentId": "pi_fake_0005"
                 }
@@ -538,13 +541,13 @@
             "lines": [
               {
                 "id": "order_line_items#1",
-                "amount": 10,
+                "amount": 8,
                 "method": "card",
                 "itemType": "addon",
                 "restocked": null
               }
             ],
-            "amount": 10,
+            "amount": 8,
             "method": "card",
             "reason": null,
             "worker": true,
@@ -562,13 +565,13 @@
           "request_id": "gone#6",
           "details": {
             "owed": 0,
-            "amount": 10,
+            "amount": 8,
             "method": "card",
             "restocked": [],
             "lineItemIds": [
               "order_line_items#1"
             ],
-            "cardRefunded": 10,
+            "cardRefunded": 8,
             "storeCreditRefunded": 0
           }
         },
@@ -587,14 +590,14 @@
             "outcome": "given",
             "refunds": [
               {
-                "amount": 10,
+                "amount": 8,
                 "status": "succeeded",
                 "orderId": "orders#1",
                 "refundId": "re_fake_0007",
                 "paymentIntentId": "pi_fake_0005"
               }
             ],
-            "cardRefunded": 10,
+            "cardRefunded": 8,
             "storeCreditRefunded": 0
           }
         },
@@ -611,12 +614,12 @@
             "on": "order",
             "lines": [
               {
-                "amount": 10,
+                "amount": 8,
                 "lineId": "order_line_items#1"
               }
             ],
             "state": "watching",
-            "amount": 10,
+            "amount": 8,
             "status": "succeeded",
             "claimId": "audit_log#12",
             "orderId": "orders#1",
@@ -684,16 +687,16 @@
           "gift_card_id": null,
           "item_type": "addon",
           "quantity": 1,
-          "unit_price": "10.00",
-          "line_total": "10.00",
+          "unit_price": "8.00",
+          "line_total": "8.00",
           "created_at": "<set>",
           "addon_id": "10000000-0000-4000-8000-000000000011",
           "refunded_at": "<set>",
           "refund_method": "card",
           "restocked": null,
           "fulfillment_status": null,
-          "card_refunded_amount": "10.00",
-          "system_unit_price": "10.00",
+          "card_refunded_amount": "8.00",
+          "system_unit_price": "8.00",
           "price_override_reason": null,
           "discount_amount": "0.00",
           "event_booking_id": null
@@ -732,7 +735,7 @@
         {
           "id": "orders#1",
           "customer_id": "10000000-0000-4000-8000-000000000005",
-          "order_total": "50.00",
+          "order_total": "48.00",
           "payment_status": "refunded",
           "stripe_payment_intent_id": "pi_fake_0005",
           "promo_code": null,
@@ -766,7 +769,7 @@
               "subscription_payment_intent_id": "pi_fake_0001"
             },
             "request_id": "gone#2",
-            "expected_amount": 10,
+            "expected_amount": 8,
             "payment_method_id": "pm_seed",
             "charge_description": "Staff-created order for add-ons",
             "stripe_customer_id": "cus_seed",

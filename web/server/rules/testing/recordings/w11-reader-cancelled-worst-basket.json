@@ -76,10 +76,22 @@
                 "storeCreditApplied": 10
               },
               "bookingId": "gone#3",
+              "giftCards": [
+                {
+                  "id": "gone#4",
+                  "code": "<gift card code>"
+                }
+              ],
+              "bookingIds": [
+                "gone#3"
+              ],
               "giftCardId": "gone#4",
               "giftCardCode": "<gift card code>",
               "sessionPassId": null,
               "eventBookingId": "gone#5",
+              "eventBookingIds": [
+                "gone#5"
+              ],
               "pendingReaderPayment": {
                 "amount": 164.95,
                 "orderId": "gone#2",

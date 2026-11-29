@@ -184,10 +184,15 @@
                 "storeCreditApplied": 0
               },
               "bookingId": null,
+              "giftCards": [],
+              "bookingIds": [],
               "giftCardId": null,
               "giftCardCode": null,
               "sessionPassId": null,
-              "eventBookingId": "event_bookings#1"
+              "eventBookingId": "event_bookings#1",
+              "eventBookingIds": [
+                "event_bookings#1"
+              ]
             },
             "requestId": "gone#2"
           },
@@ -680,7 +685,8 @@
           "created_at": "<set>",
           "updated_at": "<set>",
           "guests_over_18_confirmed_at": "<set>",
-          "cancelled_by": "10000000-0000-4000-8000-000000000001"
+          "cancelled_by": "10000000-0000-4000-8000-000000000001",
+          "refund_owed_amount": "0.00"
         }
       ],
       "changed": [],
@@ -757,7 +763,7 @@
           "staff_id": "10000000-0000-4000-8000-000000000001",
           "note": "Event refund: Full Moon Sauna. [ref gone#7]",
           "created_at": "<set>",
-          "event_booking_id": null
+          "event_booking_id": "event_bookings#1"
         },
         {
           "id": "store_credit_transactions#2",
@@ -771,7 +777,7 @@
           "staff_id": "10000000-0000-4000-8000-000000000001",
           "note": "Event refund: Full Moon Sauna. [ref gone#8]",
           "created_at": "<set>",
-          "event_booking_id": null
+          "event_booking_id": "event_bookings#1"
         }
       ],
       "changed": [],

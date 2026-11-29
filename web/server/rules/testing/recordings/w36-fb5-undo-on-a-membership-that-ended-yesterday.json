@@ -35,6 +35,10 @@
             "error": {
               "code": "NOT_FOUND",
               "details": {
+                "line": {
+                  "kind": "booking",
+                  "index": 0
+                },
                 "stage": "booking",
                 "reason": "membership_not_found",
                 "bookingFailureReason": "membership_not_found"
@@ -81,6 +85,10 @@
             "error": {
               "code": "NOT_FOUND",
               "details": {
+                "line": {
+                  "kind": "booking",
+                  "index": 0
+                },
                 "stage": "booking",
                 "reason": "membership_not_found",
                 "bookingFailureReason": "membership_not_found"

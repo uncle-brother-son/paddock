@@ -24,6 +24,10 @@
             "error": {
               "code": "NOT_FOUND",
               "details": {
+                "line": {
+                  "kind": "product",
+                  "index": 0
+                },
                 "stage": "validation",
                 "reason": "product_variant_not_found",
                 "productVariantId": "10000000-0000-4000-8000-000000000007"

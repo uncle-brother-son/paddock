@@ -69,10 +69,13 @@
                 "storeCreditApplied": 0
               },
               "bookingId": null,
+              "giftCards": [],
+              "bookingIds": [],
               "giftCardId": null,
               "giftCardCode": null,
               "sessionPassId": null,
-              "eventBookingId": null
+              "eventBookingId": null,
+              "eventBookingIds": []
             },
             "requestId": "gone#2"
           },

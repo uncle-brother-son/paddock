@@ -76,10 +76,15 @@
                 "storeCreditApplied": 0
               },
               "bookingId": "gone#3",
+              "giftCards": [],
+              "bookingIds": [
+                "gone#3"
+              ],
               "giftCardId": null,
               "giftCardCode": null,
               "sessionPassId": "gone#4",
               "eventBookingId": null,
+              "eventBookingIds": [],
               "pendingReaderPayment": {
                 "amount": 70,
                 "orderId": "gone#2",

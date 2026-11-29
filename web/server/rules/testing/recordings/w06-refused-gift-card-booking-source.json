@@ -24,6 +24,10 @@
             "error": {
               "code": "VALIDATION",
               "details": {
+                "line": {
+                  "kind": "booking",
+                  "index": 0
+                },
                 "stage": "validation",
                 "reason": "gift_card_source_removed",
                 "message": "Gift Card is no longer a booking option. Choose Paid and apply the gift card at payment."

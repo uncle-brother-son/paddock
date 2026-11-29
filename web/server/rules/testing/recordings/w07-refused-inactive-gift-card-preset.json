@@ -23,6 +23,10 @@
             "error": {
               "code": "VALIDATION",
               "details": {
+                "line": {
+                  "kind": "gift_card",
+                  "index": 0
+                },
                 "stage": "validation",
                 "reason": "gift_card_preset_inactive"
               },

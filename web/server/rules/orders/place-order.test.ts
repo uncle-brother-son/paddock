@@ -967,7 +967,7 @@ describe('the stock claim refuses on its own, without the checks T1 runs first',
     holder.db = staleDb
     try {
       const { recording, answer } = await placeThrough({ ...productsInCash, products: [{ ...soap, quantity: 6 }], payment: cash(72) })
-      expect(refusalOf(answer)).toEqual({ status: 409, code: 'OUT_OF_STOCK', stage: 'product', reason: 'insufficient_stock', productVariantId: ID.variant })
+      expect(refusalOf(answer)).toEqual({ status: 409, code: 'OUT_OF_STOCK', stage: 'product', reason: 'insufficient_stock', productVariantId: ID.variant, line: { kind: 'product', index: 0 } })
       expect(tablesTouched(recording)).toEqual(['api_idempotency'])
     } finally {
       holder.db = db
@@ -978,7 +978,7 @@ describe('the stock claim refuses on its own, without the checks T1 runs first',
   it('a claim that finds the stock gone: createOrder\'s reason, its variant and OUT_OF_STOCK, nothing kept', async () => {
     const skipped: WriteFailure = { table: 'product_variants', event: 'UPDATE', when: 'true' }
     const { recording, answer } = await placeThrough(productsInCash, undefined, (steps) => whileSkipping(db, skipped, steps))
-    expect(refusalOf(answer)).toEqual({ status: 409, code: 'OUT_OF_STOCK', stage: 'product', reason: 'insufficient_stock', productVariantId: ID.variant })
+    expect(refusalOf(answer)).toEqual({ status: 409, code: 'OUT_OF_STOCK', stage: 'product', reason: 'insufficient_stock', productVariantId: ID.variant, line: { kind: 'product', index: 0 } })
     expect(tablesTouched(recording)).toEqual(['api_idempotency'])
   })
 })
@@ -1073,7 +1073,8 @@ describe('the event claim refuses on its own, without the checks T1 runs first (
     }
   }
 
-  const eventFull = { status: 409, code: 'EVENT_SOLD_OUT', stage: 'event', reason: 'event_full', message: 'Not enough places are left on this event (or it has just gone off sale).' }
+  // W86d: the order goes in list form, as New Order now sends it, so a refusal names its line.
+  const eventFull = { status: 409, code: 'EVENT_SOLD_OUT', stage: 'event', reason: 'event_full', message: 'Not enough places are left on this event (or it has just gone off sale).', line: { kind: 'event', index: 0 } }
   const onSale = (event: EventFacts) => ({ ...event, block_reason: null, active: true, cancelled: false, places_left: 10 })
 
   it("facts that think there is room: the claim's own guard refuses, with createOrder's reason and words, after the stock, nothing kept", async () => {
@@ -1407,7 +1408,9 @@ describe('the claims refuse on their own, without the checks T1 runs first (W09)
     ...facts,
     redeemed_gift_cards: (facts.redeemed_gift_cards as BasketFacts['redeemed_gift_cards'] | null)?.map((card) => ({ ...card, remaining_balance: '40.00', voided: false, expiry_date: '2030-01-01' })) ?? [],
   })
-  const cardWords = refused('gift_card_insufficient_or_invalid', 'That gift card no longer has enough balance remaining.')
+  // W86d: the gift card used goes as `payment.giftCards`, as New Order now sends it, so the refusal names its line.
+  const cardRefusal = refused('gift_card_insufficient_or_invalid', 'That gift card no longer has enough balance remaining.')
+  const cardWords = { ...cardRefusal, details: { ...cardRefusal.details, line: { kind: 'gift_card_used', index: 0 } } }
 
   it.each([
     ['has too little left', `UPDATE gift_cards SET remaining_balance = '5.00' WHERE id = $1`],

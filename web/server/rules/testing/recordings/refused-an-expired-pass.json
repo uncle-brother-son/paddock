@@ -24,6 +24,10 @@
             "error": {
               "code": "VALIDATION",
               "details": {
+                "line": {
+                  "kind": "booking",
+                  "index": 0
+                },
                 "stage": "booking",
                 "reason": "insufficient_session_pass_credit",
                 "bookingFailureReason": "insufficient_session_pass_credit"
