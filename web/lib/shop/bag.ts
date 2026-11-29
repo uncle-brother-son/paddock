@@ -324,7 +324,10 @@ export function quoteInput(bag: readonly BagItem[]): BagQuoteInput {
   for (const item of bag) {
     if (item.kind === 'booking') bookings.push({ lineId: item.lineId, session: item.session, people: item.people, addOns: item.addOns })
     else if (item.kind === 'event') events.push({ lineId: item.lineId, event: item.event, places: item.places, accountHolderAttending: true })
-    else if (item.kind === 'product') products.push({ lineId: item.lineId, product: item.product, size: item.size, quantity: item.quantity })
+    // WQ96: the bag assumes Standard UK Delivery, so a product that can be posted or picked up is asked for as posted
+    // (the drawer's "Standard UK Delivery" row and its free-over line, as drawn). The Worker reads this only for such
+    // a product: one that is collect-only stays unposted. The checkout's own choice is its brief's.
+    else if (item.kind === 'product') products.push({ lineId: item.lineId, product: item.product, size: item.size, quantity: item.quantity, fulfillment: 'shipping' })
     else if (item.kind === 'gift_card') giftCards.push({ lineId: item.lineId, giftCard: item.giftCard, format: item.format, amount: item.amount, recipient: item.recipient })
     else if (item.kind === 'membership') membership = { membershipPlan: item.membershipPlan, billing: item.billing }
     else sessionPass = { sessionPass: item.sessionPass }

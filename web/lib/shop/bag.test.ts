@@ -156,6 +156,16 @@ describe('what the quote is asked (item 5)', () => {
     for (const line of [...(input.bookings ?? []), ...(input.events ?? []), ...(input.products ?? []), ...(input.giftCards ?? [])]) expect(items().map((item) => item.lineId)).toContain(line.lineId)
   })
 
+  it('WQ96: the bag assumes Standard UK Delivery: every product line is asked for as posted', () => {
+    addToBag({ product: 'tee', size: 'M' }, SHOW)
+    addToBag({ product: 'tee', size: 'L' }, SHOW)
+    addToBag({ product: 'mug', size: null }, SHOW)
+    const input = quoteInput(items())
+    expect(input.products?.map((line) => line.fulfillment)).toEqual(['shipping', 'shipping', 'shipping'])
+    expect(input.postageMethod ?? null).toBeNull()
+    expect(bagQuoteInputSchema.safeParse(input).success).toBe(true)
+  })
+
   it('the public route signed out, the customer route with the token signed in; no answer is null, never an error', async () => {
     const fetched = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true, data: EMPTY_ANSWER }) })
     vi.stubGlobal('fetch', fetched)
