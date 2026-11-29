@@ -10,6 +10,11 @@ import { z } from 'zod'
 const id = z.guid()
 /** The staff app sends empty or missing optional text in both forms. */
 const looseText = z.string().nullish()
+/**
+ * W86b (W86a plan 1): the bag's or the screen's own id for a line, at most 64 characters, echoed back on the line's
+ * quote and on its problems. The Worker never reads it for anything else.
+ */
+const lineId = z.string().max(64)
 
 // --- The basket
 
@@ -28,6 +33,7 @@ export const basketAddonLineSchema = z.object({
   redemptionSource: z.enum(['paid', 'membership_credit']).optional(),
   membershipId: id.nullish(),
   priceOverrideReason: looseText,
+  lineId: lineId.optional(),
 })
 export type BasketAddonLine = z.infer<typeof basketAddonLineSchema>
 
@@ -38,20 +44,27 @@ export const basketProductLineSchema = z.object({
   unitPrice: z.number().optional(),
   fulfillmentChoice: z.string().nullish(),
   priceOverrideReason: looseText,
+  lineId: lineId.optional(),
 })
 export type BasketProductLine = z.infer<typeof basketProductLineSchema>
 
 export const basketBookingSchema = z.object({
   sessionId: id,
   guests: z.array(basketGuestSchema),
-  /** A string, so 'gift_card' and unknown values get the old reasons. */
+  /**
+   * A string, so 'gift_card' and unknown values get the old reasons. W86b (WQ112): `auto` is the Worker choosing (the
+   * only value the website sends): the customer's own membership credit, then their own passes (soonest to expire
+   * first), then a membership or pass bought in this order, then paid, earliest session first. Staff name theirs.
+   */
   redemptionSource: z.string(),
   membershipId: id.nullish(),
   sessionPassId: id.nullish(),
+  /** The old place of the basket's `replacesMembershipId` (W86a lead call L3): read from either, refused if both differ. */
   cancelExhaustedMembershipId: id.nullish(),
   addons: z.array(basketAddonLineSchema).optional(),
   specialRequests: looseText,
   guestsOver18Confirmed: z.boolean().optional(),
+  lineId: lineId.optional(),
 })
 export type BasketBooking = z.infer<typeof basketBookingSchema>
 
@@ -63,6 +76,7 @@ export const basketGiftCardSchema = z.object({
   recipientEmail: looseText,
   giftMessage: looseText,
   fulfillmentMethod: z.string().nullish(),
+  lineId: lineId.optional(),
 })
 export type BasketGiftCard = z.infer<typeof basketGiftCardSchema>
 
@@ -79,6 +93,7 @@ export const basketEventSchema = z.object({
   attendees: z.array(basketEventAttendeeSchema),
   accountHolderAttending: z.boolean().optional(),
   guestsOver18Confirmed: z.boolean().optional(),
+  lineId: lineId.optional(),
 })
 export type BasketEvent = z.infer<typeof basketEventSchema>
 
@@ -92,9 +107,18 @@ export const basketShippingAddressSchema = z.object({
 })
 export type BasketShippingAddress = z.infer<typeof basketShippingAddressSchema>
 
+/** A gift card the customer already has, used to pay `amount` of the order. */
+export const basketGiftCardUsedSchema = z.object({ giftCardId: id, amount: z.number() })
+export type BasketGiftCardUsed = z.infer<typeof basketGiftCardUsedSchema>
+
 export const basketPaymentSchema = z.object({
   /** Redeeming an existing gift card. The basket's own `giftCard` is buying a new one. */
-  giftCard: z.object({ giftCardId: id, amount: z.number() }).optional(),
+  giftCard: basketGiftCardUsedSchema.optional(),
+  /**
+   * W86b (WQ115, backend log 17): several gift cards used to pay, in the order given (at most 10). Either this or
+   * `giftCard`, not both. Store credit is used first, then the gift cards in this order.
+   */
+  giftCards: z.array(basketGiftCardUsedSchema).optional(),
   storeCredit: z.object({ amount: z.number() }).optional(),
   /**
    * W58 (Wayne's Q55): the customer's store credit choice, the one input New Order's ticked line ("Use £22.50 store
@@ -110,18 +134,31 @@ export const basketPaymentSchema = z.object({
 })
 export type BasketPayment = z.infer<typeof basketPaymentSchema>
 
+/**
+ * W86b (W86a plan 1, WQ110): a basket holds several bookings, events and gift cards. Each kind is sent either as the old
+ * single field (`booking`, `event`, `giftCard`: what the published staff app sends) or as its list, never both
+ * (`basket_shape_conflict`). At most 10 bookings, 10 events, 10 gift cards bought, 10 used, 30 product lines and 20
+ * add-ons on their own (`basket_too_large`, before anything is read). The order route places one of each until W86c
+ * (NOT_BUILT for more).
+ */
 export const basketSchema = z.object({
   /** Missing for a website guest. */
   customerId: id.optional(),
   booking: basketBookingSchema.optional(),
+  bookings: z.array(basketBookingSchema).optional(),
   /** `membership_credit` here is refused by the rule, with its own reason: only an add-on on a booking can draw a credit. */
   standaloneAddons: z.array(basketAddonLineSchema).optional(),
   products: z.array(basketProductLineSchema).optional(),
   membershipPlanId: id.nullish(),
   membershipBillingFrequency: z.string().nullish(),
   sessionPassTypeId: id.nullish(),
+  /** The exhausted membership the one bought here replaces (W86a lead call L3; a booking's `cancelExhaustedMembershipId` until W86f). */
+  replacesMembershipId: id.nullish(),
   giftCard: basketGiftCardSchema.optional(),
+  giftCards: z.array(basketGiftCardSchema).optional(),
   event: basketEventSchema.optional(),
+  /** One line per event: the same event twice is refused (`event_twice`), its attendees are its places (W86a lead call L2). */
+  events: z.array(basketEventSchema).optional(),
   promoCode: looseText,
   postageMethod: z.string().nullish(),
   shippingAddress: basketShippingAddressSchema.optional(),
@@ -137,7 +174,19 @@ export type BasketQuoteInput = z.infer<typeof basketQuoteInputSchema>
 export const basketProblemStageSchema = z.enum(['validation', 'booking', 'event', 'product', 'payment', 'gift_card'])
 export type BasketProblemStage = z.infer<typeof basketProblemStageSchema>
 
-/** Something that stops the basket. The first is what the order would refuse with. */
+/**
+ * W86b (W86a plan 3): the line a problem belongs to: its kind, its place in its own list in the basket (from 0; an old
+ * single field is place 0), and its `lineId` when one was sent. An add-on on a booking is its booking's; a gift card
+ * used to pay is `gift_card_used`. None on a problem of the whole order (payment, promo, address, postage, empty).
+ */
+export const basketLineRefSchema = z.object({
+  kind: z.enum(['booking', 'event', 'product', 'addon', 'gift_card', 'gift_card_used']),
+  index: z.number(),
+  lineId: z.string().optional(),
+})
+export type BasketLineRef = z.infer<typeof basketLineRefSchema>
+
+/** Something that stops the basket. The first is what the order would refuse with. W86b: every line's problems, all of them. */
 export const basketProblemSchema = z.object({
   stage: basketProblemStageSchema,
   reason: z.string(),
@@ -147,6 +196,9 @@ export const basketProblemSchema = z.object({
   productVariantId: z.string().optional(),
   guestIndex: z.number().optional(),
   amountDueTotal: z.number().optional(),
+  /** W86b: on `insufficient_stock`, how many this line can still have (what earlier lines of the variant leave). */
+  available: z.number().optional(),
+  line: basketLineRefSchema.optional(),
 })
 export type BasketProblem = z.infer<typeof basketProblemSchema>
 
@@ -182,6 +234,11 @@ export const basketSeatSchema = z.object({
   creditEligible: z.boolean(),
   /** This seat's share of the promo. Nothing on a private booking, whose share is on the booking. */
   discount: z.number(),
+  /**
+   * W86b (W86a plan 2.1): the credit that covers this seat: a membership's or a pass's, its id null when it is the one
+   * bought in this order. Null on a paid seat.
+   */
+  creditFrom: z.object({ kind: z.enum(['membership', 'session_pass']), id: z.string().nullable() }).nullable(),
 })
 export type BasketSeat = z.infer<typeof basketSeatSchema>
 
@@ -213,6 +270,10 @@ export const basketBookingQuoteSchema = z.object({
   addons: z.array(basketBookingAddonSchema),
   /** Trimmed, at most 500 characters, null when empty. */
   specialRequests: z.string().nullable(),
+  /** W86b: the line's own id, as sent. */
+  lineId: z.string().nullable(),
+  /** W86b: left out of the totals and lines because it has a problem (`leaveOutFlagged`, the website's bag only). */
+  leftOut: z.boolean(),
 })
 export type BasketBookingQuote = z.infer<typeof basketBookingQuoteSchema>
 
@@ -231,8 +292,19 @@ export const basketEventQuoteSchema = z.object({
   listTotal: z.number(),
   discount: z.number(),
   placesLeft: z.number().nullable(),
+  /** W86b: as a booking's. */
+  lineId: z.string().nullable(),
+  leftOut: z.boolean(),
 })
 export type BasketEventQuote = z.infer<typeof basketEventQuoteSchema>
+
+/** W86b: a gift card bought, once its amount is known. */
+export const basketGiftCardQuoteSchema = z.object({
+  lineId: z.string().nullable(),
+  amount: z.number(),
+  fulfillmentMethod: z.string().nullable(),
+})
+export type BasketGiftCardQuote = z.infer<typeof basketGiftCardQuoteSchema>
 
 export const basketPostageSchema = z.object({
   method: z.enum(['standard', 'express']).nullable(),
@@ -286,13 +358,23 @@ export const basketTotalsSchema = z.object({
   toCollect: z.object({ card: z.number(), reader: z.number(), cash: z.number() }),
   /** What the subscription's first invoice takes from the saved card. Nothing on the reader. */
   firstInvoice: z.number(),
+  /** W86b: the session seats a credit covers (the bag's "Session Credit"). */
+  creditsUsed: z.object({ sessions: z.number() }),
+  /** W86b (WQ115): each gift card used to pay, in the order given; `giftCardApplied` is their sum. */
+  giftCardsApplied: z.array(z.object({ giftCardId: z.string(), amount: z.number() })),
 })
 export type BasketTotals = z.infer<typeof basketTotalsSchema>
 
 export const basketQuoteOutputSchema = z.object({
   lines: z.array(basketLineSchema),
+  /** The first of `bookings` (null with none), as the published staff app reads it, until W86f. */
   booking: basketBookingQuoteSchema.nullable(),
+  /** The first of `events`, the same way. */
   event: basketEventQuoteSchema.nullable(),
+  /** W86b: every booking, in basket order, priced or left out. */
+  bookings: z.array(basketBookingQuoteSchema),
+  events: z.array(basketEventQuoteSchema),
+  giftCards: z.array(basketGiftCardQuoteSchema),
   postage: basketPostageSchema.nullable(),
   delivery: basketDeliverySchema.nullable(),
   promo: basketPromoSchema.nullable(),
@@ -363,6 +445,15 @@ export const placeOrderOutputSchema = z.object({
   giftCardCode: z.string().nullable(),
   /** The event booking, when the order has an event (W08). */
   eventBookingId: z.string().nullable(),
+  /**
+   * W86b (W86a plan 1): every booking, event booking and gift card bought, in basket order, answered when the basket
+   * was sent in list form (`bookings`, `events`, `giftCards` or `payment.giftCards`). A basket of single fields (the
+   * published staff app's) is answered exactly as before, so its stored answers don't change. The single fields above
+   * are the first of each until W86f.
+   */
+  bookingIds: z.array(z.string()).optional(),
+  eventBookingIds: z.array(z.string()).optional(),
+  giftCards: z.array(z.object({ id: z.string(), code: z.string() })).optional(),
   /**
    * W13: the membership bought, once it exists: on the saved card once T2 has written it; on a buy-new
    * booking the row T1 wrote (also while a reader order waits for its tap). Absent with no membership.
@@ -451,6 +542,12 @@ export const orderRefusalDetailsSchema = z.object({
   productVariantId: z.string().optional(),
   amountDueTotal: z.number().optional(),
   guestIndex: z.number().optional(),
+  /**
+   * W86b: the line the refusal is about, as the quote's problem names it, and for short stock how many that line can
+   * have. Only for a basket sent in list form, as the order's lists (above).
+   */
+  line: basketLineRefSchema.optional(),
+  available: z.number().optional(),
 })
 export type OrderRefusalDetails = z.infer<typeof orderRefusalDetailsSchema>
 

@@ -5,6 +5,7 @@ import { insert } from '@/server/rules/testing/database'
 import { startRealPostgres, type RealPostgres } from '@/server/rules/testing/real-postgres'
 import { ID, PROMO, seed } from '@/server/rules/testing/replay/scenarios'
 import { FakeStripe } from '@/server/stripe/fake'
+import { loadBasketFacts } from './load-basket'
 import { priceBasket } from './price-basket'
 
 // The other suites run on PGlite, which is Postgres 18. This is the one read on the live version,
@@ -43,7 +44,8 @@ describe('the one read, on real Postgres', () => {
       postageMethod: 'standard',
       payment: { method: 'card', giftCard: { giftCardId: ID.giftCard, amount: 10 }, storeCredit: { amount: 5 } },
     })
-    // Seats 40, towel 5, robe 10, candle 20, pass 50, membership 40, gift card 60, event 30, postage 4.95.
+    // Seats 40, towel 5, robe 10, candle 20, pass 50, membership 40, gift card 60, event 30, postage 4.95. W86b: a basket
+    // of single fields, so WQ113's member price beside the membership bought here doesn't apply until W86d.
     expect(result.totals.orderTotal).toBe(259.95)
     expect(result.lines).toHaveLength(8)
   })
@@ -63,6 +65,49 @@ describe('the one read, on real Postgres', () => {
     })
     const result = await priceBasket(db, { customerId: ID.customer, booking: { sessionId: noBand, guests: [sam], redemptionSource: 'paid' } })
     expect(result.problems.map((p) => p.reason)).toEqual(['band_unpriced'])
+  })
+
+  it('W86b: three sessions and two events are read in ONE statement, each with its own quote, places and day check', async () => {
+    const at = (day: string) => ({ start_time: `2099-12-${day} 10:00:00+00`, end_time: `2099-12-${day} 11:00:00+00` })
+    const session = (day: string) => insert(db, 'sessions', { service_type_id: ID.serviceType, type: 'public', capacity: 10, band_id: ID.band, ...at(day) })
+    const [first, second, third] = [await session('01'), await session('02'), await session('03')]
+    // Sam is already booked later on the 2nd, so that day is taken.
+    const booked = await insert(db, 'sessions', { service_type_id: ID.serviceType, type: 'public', capacity: 10, band_id: ID.band, start_time: '2099-12-02 15:00:00+00', end_time: '2099-12-02 16:00:00+00' })
+    await insert(db, 'bookings', { session_id: booked, customer_id: ID.customer, party_size: 1, price_paid: '20', status: 'confirmed' })
+    const other = await insert(db, 'events', {
+      name: 'Second event',
+      starts_at: '2099-12-05 19:00:00+00',
+      ends_at: '2099-12-05 21:00:00+00',
+      refund_cutoff_at: '2099-12-04 19:00:00+00',
+      capacity: 10,
+      access: 'public',
+      active: true,
+      price_public: '50.00',
+      price_pre_herd: '40.00',
+      price_herd: '30.00',
+    })
+    const guests = (n: number) => [sam, ...Array.from({ length: n - 1 }, (_, i) => ({ name: `Guest ${i}` }))]
+    const holder = { ...sam, isAccountHolder: true }
+    const statements: string[] = []
+    const counting = { query: (sql: string, params?: unknown[]) => (statements.push(sql), db.query(sql, params as never)) } as unknown as Db
+    const facts = await loadBasketFacts(counting, {
+      customerId: ID.customer,
+      bookings: [first, second, third].map((sessionId, i) => ({ sessionId, guests: guests(i + 1), guestsOver18Confirmed: true, redemptionSource: 'paid' })),
+      events: [
+        { eventId: ID.event, accountHolderAttending: true, attendees: [holder] },
+        { eventId: other, accountHolderAttending: true, guestsOver18Confirmed: true, attendees: [holder, { name: 'Alex' }] },
+      ],
+    } as BasketQuoteInput)
+    expect(statements).toHaveLength(1)
+    expect(facts.sessions.map((s) => [s?.id, s?.seats?.length, s?.duplicate_day])).toEqual([
+      [first, 1, false],
+      [second, 2, true],
+      [third, 3, false],
+    ])
+    expect(facts.events.map((e) => [e?.id, e?.places?.map((p) => p.unit_price)])).toEqual([
+      [ID.event, ['40.00']],
+      [other, ['50.00', '50.00']],
+    ])
   })
 
   it('quote_event is held back from an event it would raise on', async () => {

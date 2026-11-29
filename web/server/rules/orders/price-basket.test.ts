@@ -47,6 +47,8 @@ const eventPlaces = {
 const quote = (input: Partial<BasketQuoteInput> & Record<string, unknown>, options = {}): Promise<BasketQuoteOutput> =>
   priceBasket(db, { customerId: ID.customer, ...input } as BasketQuoteInput, options)
 const reasons = (result: BasketQuoteOutput) => result.problems.map((p) => p.reason)
+/** W86b: the line a problem names (the old single fields are place 0 of their lists). */
+const onLine = (kind: string, index = 0) => ({ line: { kind, index } })
 
 class Undo extends Error {}
 
@@ -552,7 +554,7 @@ describe('refusals, in the old order', () => {
   it('the removed gift card source, with its words', async () => {
     const result = await quote({ booking: seat({ redemptionSource: 'gift_card' }) })
     expect(result.problems).toEqual([
-      { stage: 'validation', reason: 'gift_card_source_removed', message: 'Gift Card is no longer a booking option. Choose Paid and apply the gift card at payment.' },
+      { stage: 'validation', reason: 'gift_card_source_removed', message: 'Gift Card is no longer a booking option. Choose Paid and apply the gift card at payment.', ...onLine('booking') },
     ])
   })
 
@@ -570,7 +572,7 @@ describe('refusals, in the old order', () => {
 
   it('a credit on a private booking, before anything else about it', async () => {
     const result = await quote({ booking: seat({ sessionId: ID.privateSession, redemptionSource: 'membership_credit' }) })
-    expect(result.problems).toEqual([{ stage: 'booking', reason: 'private_booking_requires_real_payment' }])
+    expect(result.problems).toEqual([{ stage: 'booking', reason: 'private_booking_requires_real_payment', ...onLine('booking') }])
   })
 
   it('the first problem of several is the one the order would give', async () => {
@@ -585,7 +587,8 @@ describe('refusals, in the old order', () => {
 
   it('stock is shared between two lines of one variant', async () => {
     const result = await quote({ products: [{ ...soap, quantity: 3 }, { ...soap, quantity: 3 }] })
-    expect(result.problems).toEqual([{ stage: 'product', reason: 'insufficient_stock', productVariantId: ID.variant }])
+    // W86b: the second line is the one short, and can still have 2.
+    expect(result.problems).toEqual([{ stage: 'product', reason: 'insufficient_stock', productVariantId: ID.variant, available: 2, ...onLine('product', 1) }])
   })
 
   it('add-on credits are shared between two lines', async () => {
@@ -620,14 +623,14 @@ describe('refusals, in the old order', () => {
       price_herd: '20.00',
     })
     const result = await quote({ event: { ...eventPlaces, eventId: event } })
-    expect(result.problems).toEqual([{ stage: 'event', reason: 'event_full', message: 'Not enough places are left on this event (or it has just gone off sale).' }])
+    expect(result.problems).toEqual([{ stage: 'event', reason: 'event_full', message: 'Not enough places are left on this event (or it has just gone off sale).', ...onLine('event') }])
   })
 
   it('an event with no prices reads without an error: it can only be off sale', async () => {
     // quote_event raises on missing prices, and events_on_sale_complete keeps them off an active event.
     const event = await insert(db, 'events', { name: 'Unpriced', capacity: 10, access: 'public', active: false })
     const result = await quote({ event: { ...eventPlaces, eventId: event } })
-    expect(result.problems).toEqual([{ stage: 'event', reason: 'event_not_on_sale', message: 'That event is not on sale.' }])
+    expect(result.problems).toEqual([{ stage: 'event', reason: 'event_not_on_sale', message: 'That event is not on sale.', ...onLine('event') }])
   })
 
   it('a session with no band reads without an error, as a problem', async () => {
@@ -769,7 +772,7 @@ describe('a standalone add-on on a credit', () => {
 
   it('is refused with a membership named', async () => {
     const result = await quote({ customerId: ID.member, standaloneAddons: [{ ...towel, redemptionSource: 'membership_credit', membershipId: ID.membership }] })
-    expect(result.problems).toEqual([{ stage: 'validation', reason: 'standalone_addon_credit_not_allowed', message: words }])
+    expect(result.problems).toEqual([{ stage: 'validation', reason: 'standalone_addon_credit_not_allowed', message: words, ...onLine('addon') }])
   })
 
   it('is refused with none named', async () => {
@@ -789,7 +792,8 @@ describe('every createBooking reason', () => {
     const result = await during(change, () => quote(input))
     return result.problems[0]
   }
-  const asReason = (reason: string, extra: Record<string, unknown> = {}) => ({ stage: 'booking', reason, bookingFailureReason: reason, ...extra })
+  // W86b: every booking refusal names its booking.
+  const asReason = (reason: string, extra: Record<string, unknown> = {}) => ({ stage: 'booking', reason, bookingFailureReason: reason, ...onLine('booking'), ...extra })
 
   it('session_blocked', async () => {
     const problem = await firstProblem({ booking: seat() }, () => db.query(`UPDATE sessions SET status = 'blocked' WHERE id = $1`, [ID.session]))
@@ -998,7 +1002,7 @@ describe('W55a (W55 + W56 review S4): an item on sale with nothing to charge for
 
   it('a product with no price set at all, in its words, naming the variant', async () => {
     const result = await during(unpriceProduct, () => quote({ products: [soap] }))
-    expect(result.problems).toEqual([{ stage: 'validation', reason: 'product_price_not_set', productVariantId: ID.variant, message: PRODUCT_PRICE_NOT_SET_MESSAGE }])
+    expect(result.problems).toEqual([{ stage: 'validation', reason: 'product_price_not_set', productVariantId: ID.variant, message: PRODUCT_PRICE_NOT_SET_MESSAGE, ...onLine('product') }])
   })
 
   it('a product with any one price set is sold at it, as before', async () => {
@@ -1023,7 +1027,9 @@ describe('W55a (W55 + W56 review S4): an item on sale with nothing to charge for
   it('an add-on with no price set at all: on its own, on a booking, and on a booking paid with an add-on credit', async () => {
     for (const input of [{ standaloneAddons: [towel] }, { booking: seat({ addons: [towel] }) }, { customerId: ID.member, booking: seat({ addons: [{ ...towel, redemptionSource: 'membership_credit', membershipId: ID.membership }] }) }]) {
       const result = await during(unpriceTowel, () => quote(input))
-      expect(result.problems.find((problem) => problem.reason === 'addon_price_not_set'), JSON.stringify(input)).toEqual({ stage: 'validation', reason: 'addon_price_not_set', message: ADDON_PRICE_NOT_SET_MESSAGE })
+      // W86b: an add-on on a booking is its booking's line.
+      const line = 'booking' in input ? onLine('booking') : onLine('addon')
+      expect(result.problems.find((problem) => problem.reason === 'addon_price_not_set'), JSON.stringify(input)).toEqual({ stage: 'validation', reason: 'addon_price_not_set', message: ADDON_PRICE_NOT_SET_MESSAGE, ...line })
     }
   })
 
@@ -1063,7 +1069,7 @@ describe('W55b (W55a noticed 1): a member price only is not a free price for a n
     for (const customerId of [ID.customer, undefined]) {
       const result = await during(soapMemberOnly, () => quote({ customerId, products: [soap] }))
       expect(result.problems, String(customerId)).toEqual([
-        { stage: 'validation', reason: 'product_price_not_set', productVariantId: ID.variant, message: PRODUCT_MEMBER_PRICE_ONLY_MESSAGE },
+        { stage: 'validation', reason: 'product_price_not_set', productVariantId: ID.variant, message: PRODUCT_MEMBER_PRICE_ONLY_MESSAGE, ...onLine('product') },
       ])
     }
   })
@@ -1096,7 +1102,7 @@ describe('W55b (W55a noticed 1): a member price only is not a free price for a n
       expect(
         result.problems.find((problem) => problem.reason === 'addon_price_not_set'),
         JSON.stringify(lines)
-      ).toEqual({ stage: 'validation', reason: 'addon_price_not_set', message: ADDON_MEMBER_PRICE_ONLY_MESSAGE })
+      ).toEqual({ stage: 'validation', reason: 'addon_price_not_set', message: ADDON_MEMBER_PRICE_ONLY_MESSAGE, ...('booking' in lines ? onLine('booking') : onLine('addon')) })
     }
   })
 

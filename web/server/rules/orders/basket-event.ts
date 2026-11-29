@@ -71,15 +71,18 @@ export function checkEvent(event: BasketEvent, facts: BasketEventFacts | null): 
   }
 }
 
+/** W86b (W86a lead call L4): the promo's key for a place of the event at `index`: the first event keeps today's. */
+export const eventPlaceKey = (index: number, placeNo: number): string => (index === 0 ? `event:${placeNo}` : `event:${index}:${placeNo}`)
+
 /** One line per paid place. A place below the public price is member-priced. */
-export function eventPromoLines(line: PricedEvent): PromoEligibleLine[] {
+export function eventPromoLines(line: PricedEvent, index: number): PromoEligibleLine[] {
   const publicPrice = line.facts.price_public === null ? 0 : Number.parseFloat(line.facts.price_public)
   const lines: PromoEligibleLine[] = []
   for (const place of line.places) {
     const amount = Number.parseFloat(place.unit_price)
     if (!(amount > 0.005)) continue
     lines.push({
-      key: `event:${place.place_no}`,
+      key: eventPlaceKey(index, place.place_no),
       itemType: 'event',
       amount,
       isMemberPriced: place.price_level !== 'public' && amount < publicPrice - 0.005,

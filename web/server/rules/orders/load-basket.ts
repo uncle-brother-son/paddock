@@ -2,6 +2,7 @@ import 'server-only'
 import type { BasketQuoteInput, EventQuotePlace } from '@/contracts'
 import type { Queryable, SqlParam } from '@/server/db'
 import type { PromoCodeRow } from '@/server/rules/promo/promo-codes'
+import { basketLists } from './basket-lists'
 import { MAX_GUESTS_PER_PRIVATE_BOOKING } from './guest-validation'
 import { PROCESSING_MINUTES } from './pending-order'
 
@@ -43,7 +44,13 @@ export interface BasketSeatFacts {
 }
 
 export interface BasketSessionFacts {
+  /** W86b: the booking's place in the basket's list. */
+  position: number
   id: string
+  /** W86b: the session's start, London digits ("2026-11-12 10:00:00"), so earliest-first is a text order. */
+  starts_at: string
+  /** W86b: its London date, for one booking a day across the basket. */
+  session_date: string
   status: string
   capacity: number
   total_booked: number
@@ -85,12 +92,14 @@ export interface BasketPassTypeFacts {
   sessions_included: number | null
   /** How long a pass bought today lasts (W07: the pass row's expiry date). */
   expiry_months: number | null
-  covers_session: boolean
+  /** W86b: the basket's sessions this pass type covers (pass_covers_session). */
+  covers_sessions: string[]
 }
 
 export interface BasketMembershipCreditFacts {
   id: string
   is_unlimited: boolean | null
+  /** What is left of the period covering today: shared by every booking in the basket that draws on it (W86b). */
   credits_remaining: number | null
 }
 
@@ -98,7 +107,32 @@ export interface BasketPassCreditFacts {
   id: string
   sessions_remaining: number
   expiry_date: string
-  covers_session: boolean
+  /** W86b: the basket's sessions this pass covers (pass_covers_session). */
+  covers_sessions: string[]
+}
+
+export interface BasketGiftCardPresetFacts {
+  id: string
+  amount: string
+  active: boolean
+  /** The preset's type's (W07: the gift card's expiry date). */
+  expiry_months: number | null
+}
+
+export interface BasketGiftCardTypeFacts {
+  id: string
+  active: boolean
+  custom_amount_enabled: boolean
+  custom_amount_min: string | null
+  custom_amount_max: string | null
+  expiry_months: number | null
+}
+
+export interface BasketRedeemedGiftCardFacts {
+  id: string
+  remaining_balance: string
+  voided: boolean | null
+  expiry_date: string
 }
 
 export interface BasketExhaustedFacts {
@@ -140,6 +174,8 @@ export interface BasketAddonCreditFacts {
 }
 
 export interface BasketEventFacts {
+  /** W86b: the event line's place in the basket's list. */
+  position: number
   id: string
   name: string
   /** The London date of the event. */
@@ -155,36 +191,55 @@ export interface BasketEventFacts {
   places: EventQuotePlace[] | null
 }
 
+/**
+ * W86b (W86a plan 3): per line. `sessions` and `events` hold one entry per booking and per event line, in the basket's
+ * order, null where the session or event wasn't found; everything else that a line names is a list read by id.
+ */
 export interface BasketFacts {
   /** The London date, from the database's clock. */
   today: string
   customer: BasketCustomerFacts | null
-  session: BasketSessionFacts | null
+  sessions: Array<BasketSessionFacts | null>
   plan: BasketPlanFacts | null
   pass_type: BasketPassTypeFacts | null
-  membership_credit: BasketMembershipCreditFacts | null
-  pass_credit: BasketPassCreditFacts | null
+  /** The customer's active memberships a booking names for its credit. */
+  membership_credits: BasketMembershipCreditFacts[]
+  /**
+   * W86b (WQ112): for a basket with an `auto` booking, the customer's own membership: their newest active one with a
+   * level, the one quote_booking prices seat 1 by, with the credits left in the period covering today. Null otherwise.
+   */
+  own_membership: BasketMembershipCreditFacts | null
+  /**
+   * The customer's passes a booking names, and (for an `auto` booking) every pass of theirs with a session left and not
+   * expired, soonest to expire first.
+   */
+  pass_credits: BasketPassCreditFacts[]
   exhausted: BasketExhaustedFacts | null
   addons: BasketAddonFacts[] | null
   variants: BasketVariantFacts[] | null
   addon_credits: BasketAddonCreditFacts[] | null
-  event: BasketEventFacts | null
-  /** expiry_months is the preset's type's (W07: the gift card's expiry date). */
-  gift_card_preset: { amount: string; active: boolean; expiry_months: number | null } | null
-  gift_card_type: {
-    active: boolean
-    custom_amount_enabled: boolean
-    custom_amount_min: string | null
-    custom_amount_max: string | null
-    expiry_months: number | null
-  } | null
-  redeemed_gift_card: { id: string; remaining_balance: string; voided: boolean | null; expiry_date: string } | null
+  events: Array<BasketEventFacts | null>
+  gift_card_presets: BasketGiftCardPresetFacts[]
+  gift_card_types: BasketGiftCardTypeFacts[]
+  redeemed_gift_cards: BasketRedeemedGiftCardFacts[]
   promo: (PromoCodeRow & { total_uses: number; customer_uses: number }) | null
   postage: { standard_price: string; express_price: string; free_shipping_threshold: string } | null
 }
 
+/** The row as the statement answers it, before the per-line lists are put in the basket's order. */
+type FactsRow = Omit<BasketFacts, 'sessions' | 'events' | 'membership_credits' | 'pass_credits' | 'gift_card_presets' | 'gift_card_types' | 'redeemed_gift_cards'> & {
+  sessions: BasketSessionFacts[] | null
+  events: BasketEventFacts[] | null
+  membership_credits: BasketMembershipCreditFacts[] | null
+  pass_credits: BasketPassCreditFacts[] | null
+  gift_card_presets: BasketGiftCardPresetFacts[] | null
+  gift_card_types: BasketGiftCardTypeFacts[] | null
+  redeemed_gift_cards: BasketRedeemedGiftCardFacts[] | null
+}
+
 const FACTS_SQL = `
-WITH london AS (SELECT (now() AT TIME ZONE 'Europe/London')::date AS today)
+WITH london AS (SELECT (now() AT TIME ZONE 'Europe/London')::date AS today),
+bk AS (SELECT * FROM jsonb_to_recordset($2::jsonb) AS b(position int, session_id uuid, party int))
 SELECT
   (SELECT today::text FROM london) AS today,
 
@@ -204,8 +259,11 @@ SELECT
                 AND (o.reader_payment->>'method' IN ('card', 'reader') OR o.created_at > now() - interval '${PROCESSING_MINUTES} minutes')))
    FROM customers c WHERE c.id = $1::uuid) AS customer,
 
-  (SELECT jsonb_build_object(
+  (SELECT jsonb_agg(jsonb_build_object(
+            'position', bk.position,
             'id', s.id,
+            'starts_at', (s.start_time AT TIME ZONE 'UTC')::text,
+            'session_date', (s.start_time AT TIME ZONE 'UTC')::date::text,
             'status', s.status,
             'capacity', s.capacity,
             'total_booked', s.total_booked,
@@ -229,9 +287,9 @@ SELECT
               SELECT jsonb_build_object('price', t.price::text)
               FROM service_type_price_tiers t
               WHERE t.service_type_id = s.service_type_id AND t.band_id = s.band_id
-                AND t.min_people <= $3::int AND t.max_people >= $3::int
+                AND t.min_people <= bk.party AND t.max_people >= bk.party
               LIMIT 1),
-            'seats', CASE WHEN s.type = 'public' AND s.band_id IS NOT NULL AND $3::int >= 1 THEN (
+            'seats', CASE WHEN s.type = 'public' AND s.band_id IS NOT NULL AND bk.party >= 1 THEN (
               SELECT jsonb_agg(jsonb_build_object(
                        'seat_no', q.seat_no,
                        'seat_kind', q.seat_kind,
@@ -239,18 +297,18 @@ SELECT
                        'unit_price', q.unit_price::text,
                        'credit_eligible', q.credit_eligible,
                        'discount_percent', q.discount_percent::text) ORDER BY q.seat_no)
-              FROM quote_booking(s.id, $1::uuid, $3::int) q) END,
+              FROM quote_booking(s.id, $1::uuid, bk.party) q) END,
             'plan_seat', (
               SELECT jsonb_build_object(
                        'credit_eligible', p.credit_eligible,
                        'discount_percent', p.discount_percent::text,
                        'list_price', p.list_price::text,
                        'unit_price', p.unit_price::text)
-              FROM plan_seat_terms($4::uuid, s.id) p))
-   FROM sessions s
+              FROM plan_seat_terms($4::uuid, s.id) p)) ORDER BY bk.position)
+   FROM bk
+   JOIN sessions s ON s.id = bk.session_id
    LEFT JOIN service_types st ON st.id = s.service_type_id
-   LEFT JOIN session_bands sb ON sb.id = s.band_id
-   WHERE s.id = $2::uuid) AS session,
+   LEFT JOIN session_bands sb ON sb.id = s.band_id) AS sessions,
 
   (SELECT jsonb_build_object(
             'id', mp.id, 'name', mp.name,
@@ -263,19 +321,33 @@ SELECT
   (SELECT jsonb_build_object(
             'id', spt.id, 'name', spt.name, 'price', spt.price::text, 'active', spt.active,
             'sessions_included', spt.sessions_included, 'expiry_months', spt.expiry_months,
-            'covers_session', pass_covers_session(spt.id, $2::uuid))
+            'covers_sessions', (SELECT COALESCE(jsonb_agg(bk.session_id ORDER BY bk.position), '[]'::jsonb) FROM bk WHERE pass_covers_session(spt.id, bk.session_id)))
    FROM session_pass_types spt WHERE spt.id = $6::uuid) AS pass_type,
+
+  (SELECT jsonb_agg(jsonb_build_object('id', cm.id, 'is_unlimited', mcc.is_unlimited, 'credits_remaining', mcc.credits_remaining) ORDER BY cm.id)
+   FROM customer_memberships cm
+   LEFT JOIN membership_current_credits mcc ON mcc.membership_id = cm.id
+   WHERE cm.id = ANY($7::uuid[]) AND cm.customer_id = $1::uuid AND cm.subscription_status = 'active'
+     AND (cm.cancel_effective_date IS NULL OR cm.cancel_effective_date >= (SELECT today FROM london))) AS membership_credits,
 
   (SELECT jsonb_build_object('id', cm.id, 'is_unlimited', mcc.is_unlimited, 'credits_remaining', mcc.credits_remaining)
    FROM customer_memberships cm
+   JOIN membership_plans mp ON mp.id = cm.plan_id
    LEFT JOIN membership_current_credits mcc ON mcc.membership_id = cm.id
-   WHERE cm.id = $7::uuid AND cm.customer_id = $1::uuid AND cm.subscription_status = 'active'
-     AND (cm.cancel_effective_date IS NULL OR cm.cancel_effective_date >= (SELECT today FROM london))) AS membership_credit,
+   WHERE $3::boolean AND cm.customer_id = $1::uuid AND cm.subscription_status = 'active'
+     AND (cm.cancel_effective_date IS NULL OR cm.cancel_effective_date >= (SELECT today FROM london))
+     AND mp.level IS NOT NULL
+   ORDER BY cm.created_at DESC
+   LIMIT 1) AS own_membership,
 
-  (SELECT jsonb_build_object(
+  (SELECT jsonb_agg(jsonb_build_object(
             'id', csp.id, 'sessions_remaining', csp.sessions_remaining, 'expiry_date', csp.expiry_date::text,
-            'covers_session', pass_covers_session(csp.pass_type_id, $2::uuid))
-   FROM customer_session_passes csp WHERE csp.id = $8::uuid AND csp.customer_id = $1::uuid) AS pass_credit,
+            'covers_sessions', (SELECT COALESCE(jsonb_agg(bk.session_id ORDER BY bk.position), '[]'::jsonb) FROM bk WHERE pass_covers_session(csp.pass_type_id, bk.session_id)))
+            ORDER BY csp.expiry_date, csp.id)
+   FROM customer_session_passes csp
+   WHERE csp.customer_id = $1::uuid
+     AND (csp.id = ANY($8::uuid[])
+          OR ($3::boolean AND csp.sessions_remaining > 0 AND csp.expiry_date >= (SELECT today FROM london)))) AS pass_credits,
 
   (SELECT jsonb_build_object(
             'stripe_subscription_id', cm.stripe_subscription_id,
@@ -307,7 +379,8 @@ SELECT
             'addon_credits_remaining', cm.addon_credits_remaining))
    FROM customer_memberships cm WHERE cm.id = ANY($12::uuid[])) AS addon_credits,
 
-  (SELECT jsonb_build_object(
+  (SELECT jsonb_agg(jsonb_build_object(
+            'position', x.position,
             'id', e.id, 'name', e.name,
             'event_date', (e.starts_at AT TIME ZONE 'UTC')::date::text,
             'public_release_at', e.public_release_at,
@@ -317,28 +390,29 @@ SELECT
             'places_left', e.capacity - e.places_booked,
             'prices_set', e.price_public IS NOT NULL AND e.price_pre_herd IS NOT NULL AND e.price_herd IS NOT NULL,
             'block_reason', event_booking_block_reason(e.id, $1::uuid, $5::text),
-            'places', CASE WHEN $14::int >= 1 AND e.price_public IS NOT NULL AND e.price_pre_herd IS NOT NULL AND e.price_herd IS NOT NULL THEN (
+            'places', CASE WHEN x.places >= 1 AND e.price_public IS NOT NULL AND e.price_pre_herd IS NOT NULL AND e.price_herd IS NOT NULL THEN (
               SELECT jsonb_agg(jsonb_build_object(
                        'place_no', q.place_no,
                        'attendee_type', q.attendee_type,
                        'price_level', q.price_level,
                        'unit_price', q.unit_price::text) ORDER BY q.place_no)
-              FROM quote_event(e.id, $1::uuid, $14::int, $15::boolean, $5::text) q) END)
-   FROM events e WHERE e.id = $13::uuid) AS event,
+              FROM quote_event(e.id, $1::uuid, x.places, x.holder, $5::text) q) END) ORDER BY x.position)
+   FROM jsonb_to_recordset($13::jsonb) AS x(position int, event_id uuid, places int, holder boolean)
+   JOIN events e ON e.id = x.event_id) AS events,
 
-  (SELECT jsonb_build_object('amount', gp.amount::text, 'active', gp.active, 'expiry_months', gpt.expiry_months)
+  (SELECT jsonb_agg(jsonb_build_object('id', gp.id, 'amount', gp.amount::text, 'active', gp.active, 'expiry_months', gpt.expiry_months))
    FROM gift_card_presets gp LEFT JOIN gift_card_types gpt ON gpt.id = gp.gift_card_type_id
-   WHERE gp.id = $16::uuid) AS gift_card_preset,
+   WHERE gp.id = ANY($14::uuid[])) AS gift_card_presets,
 
-  (SELECT jsonb_build_object(
-            'active', gt.active, 'custom_amount_enabled', gt.custom_amount_enabled,
+  (SELECT jsonb_agg(jsonb_build_object(
+            'id', gt.id, 'active', gt.active, 'custom_amount_enabled', gt.custom_amount_enabled,
             'custom_amount_min', gt.custom_amount_min::text, 'custom_amount_max', gt.custom_amount_max::text,
-            'expiry_months', gt.expiry_months)
-   FROM gift_card_types gt WHERE gt.id = $17::uuid) AS gift_card_type,
+            'expiry_months', gt.expiry_months))
+   FROM gift_card_types gt WHERE gt.id = ANY($15::uuid[])) AS gift_card_types,
 
-  (SELECT jsonb_build_object(
-            'id', g.id, 'remaining_balance', g.remaining_balance::text, 'voided', g.voided, 'expiry_date', g.expiry_date::text)
-   FROM gift_cards g WHERE g.id = $18::uuid) AS redeemed_gift_card,
+  (SELECT jsonb_agg(jsonb_build_object(
+            'id', g.id, 'remaining_balance', g.remaining_balance::text, 'voided', g.voided, 'expiry_date', g.expiry_date::text))
+   FROM gift_cards g WHERE g.id = ANY($16::uuid[])) AS redeemed_gift_cards,
 
   (SELECT jsonb_build_object(
             'id', pc.id, 'code', pc.code, 'description', pc.description,
@@ -349,7 +423,7 @@ SELECT
             'restricted_customer_id', pc.restricted_customer_id, 'active', pc.active,
             'total_uses', (SELECT count(*) FROM promo_code_redemptions r WHERE r.promo_code_id = pc.id),
             'customer_uses', (SELECT count(*) FROM promo_code_redemptions r WHERE r.promo_code_id = pc.id AND r.customer_id = $1::uuid))
-   FROM promo_codes pc WHERE upper(pc.code) = upper($19::text) LIMIT 1) AS promo,
+   FROM promo_codes pc WHERE upper(pc.code) = upper($17::text) LIMIT 1) AS promo,
 
   (SELECT jsonb_build_object(
             'standard_price', ps.standard_price::text, 'express_price', ps.express_price::text,
@@ -361,38 +435,55 @@ function validFrequency(value: string | null | undefined): 'monthly' | 'yearly' 
   return value === 'monthly' || value === 'yearly' ? value : null
 }
 
-/** One read for the whole basket, whatever is in it. */
+const unique = (values: Array<string | null | undefined>): string[] => [...new Set(values.filter((value): value is string => Boolean(value)))]
+
+/** One read for the whole basket, whatever is in it (W86b: however many bookings, events and gift cards). */
 export async function loadBasketFacts(q: Queryable, input: BasketQuoteInput): Promise<BasketFacts> {
-  const { booking, event, giftCard } = input
-  const attached = booking?.addons ?? []
+  const { bookings, events, giftCards, giftCardsUsed, replacesMembershipId } = basketLists(input)
+  const attached = bookings.flatMap((booking) => booking.addons ?? [])
   const addonLines = [...attached, ...(input.standaloneAddons ?? [])]
-  const addonIds = [...new Set(addonLines.map((line) => line.addonId))]
-  const variantIds = [...new Set((input.products ?? []).map((line) => line.productVariantId))]
-  const creditIds = [...new Set(attached.flatMap((line) => (line.membershipId ? [line.membershipId] : [])))]
   // Past the largest party nothing can be booked, so the rule refuses it before using any price.
-  const partySize = Math.min(booking?.guests.length ?? 0, MAX_GUESTS_PER_PRIVATE_BOOKING + 1)
-  const eventPlaces = Math.min(event?.attendees.length ?? 0, 1_000)
+  const bookingRows = bookings.map((booking, position) => ({
+    position,
+    session_id: booking.sessionId,
+    party: Math.min(booking.guests.length, MAX_GUESTS_PER_PRIVATE_BOOKING + 1),
+  }))
+  const eventRows = events.map((event, position) => ({
+    position,
+    event_id: event.eventId,
+    places: Math.min(event.attendees.length, 1_000),
+    holder: event.accountHolderAttending === true,
+  }))
   const params: SqlParam[] = [
     input.customerId ?? null,
-    booking?.sessionId ?? null,
-    partySize,
+    bookingRows,
+    bookings.some((booking) => booking.redemptionSource === 'auto'),
     input.membershipPlanId ?? null,
     input.membershipPlanId ? validFrequency(input.membershipBillingFrequency) : null,
     input.sessionPassTypeId ?? null,
-    booking?.redemptionSource === 'membership_credit' ? booking.membershipId ?? null : null,
-    booking?.redemptionSource === 'session_pass_credit' ? booking.sessionPassId ?? null : null,
-    booking?.cancelExhaustedMembershipId ?? null,
-    addonIds,
-    variantIds,
-    creditIds,
-    event?.eventId ?? null,
-    eventPlaces,
-    event?.accountHolderAttending === true,
-    giftCard?.giftCardPresetId ?? null,
-    giftCard?.giftCardTypeId ?? null,
-    input.payment?.giftCard?.giftCardId ?? null,
+    unique(bookings.map((booking) => (booking.redemptionSource === 'membership_credit' ? booking.membershipId : null))),
+    unique(bookings.map((booking) => (booking.redemptionSource === 'session_pass_credit' ? booking.sessionPassId : null))),
+    replacesMembershipId,
+    unique(addonLines.map((line) => line.addonId)),
+    unique((input.products ?? []).map((line) => line.productVariantId)),
+    unique(attached.map((line) => line.membershipId)),
+    eventRows,
+    unique(giftCards.map((card) => card.giftCardPresetId)),
+    unique(giftCards.map((card) => card.giftCardTypeId)),
+    unique(giftCardsUsed.map((card) => card.giftCardId)),
     input.promoCode?.trim() || null,
   ]
-  const rows = await q.query<BasketFacts>(FACTS_SQL, params)
-  return rows[0] as BasketFacts
+  const row = (await q.query<FactsRow>(FACTS_SQL, params))[0] as FactsRow
+  const sessions = row.sessions ?? []
+  const eventFacts = row.events ?? []
+  return {
+    ...row,
+    sessions: bookings.map((_, position) => sessions.find((session) => session.position === position) ?? null),
+    events: events.map((_, position) => eventFacts.find((event) => event.position === position) ?? null),
+    membership_credits: row.membership_credits ?? [],
+    pass_credits: row.pass_credits ?? [],
+    gift_card_presets: row.gift_card_presets ?? [],
+    gift_card_types: row.gift_card_types ?? [],
+    redeemed_gift_cards: row.redeemed_gift_cards ?? [],
+  }
 }

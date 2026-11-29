@@ -3298,3 +3298,69 @@ Wayne's WQ46 and WQ47 (24 Nov 2026), from W74a's report ("For the lead" 1 and 5)
   (the quote, a sent price, the promo code, the shop against the quote), `orders/place-order.test.ts` "WQ46",
   `bookings/add-guest.test.ts` "WQ46", `shop/shop.test.ts` "WQ46", `shop/size-order.test.ts` "WQ47",
   `catalog/admin.test.ts` "WQ47" (the read's order; the screens).
+
+## Several bookings, events and gift cards in one basket: the shape and the quote (W86b)
+
+WQ110-WQ116 and the W86a plan (staff app repo, `briefs/W86a-plan.md`), lead calls L1-L7. The quote prices lists; the
+order still places one of each until W86c.
+
+- **The shape (`contracts/orders.ts`, `orders/basket-lists.ts`).** Each kind comes as its old single field (`booking`,
+  `event`, `giftCard`, `payment.giftCard`: what the published staff app sends) or as its list (`bookings`, `events`,
+  `giftCards`, `payment.giftCards`), never both (`basket_shape_conflict`). `basketLists()` turns either into lists, and
+  the rules read only lists. `replacesMembershipId` is the basket's (L3), read from a booking's
+  `cancelExhaustedMembershipId` too (two different ones: `replaces_membership_conflict`). Caps (L1): 10 bookings, 10
+  events, 10 gift cards bought, 10 used, 30 product lines, 20 add-ons on their own (`basket_too_large`). Both refusals
+  come before anything is read, in the quote and the order alike. Every line may carry a `lineId` (64 characters),
+  echoed on its quote and its problems.
+- **The facts (`orders/load-basket.ts`)** are still ONE statement: the bookings and the events are `jsonb_to_recordset`
+  of the basket's lines (with their place), so each session has its own `quote_booking`, private tier, `plan_seat_terms`,
+  day check and start, and each event its own `quote_event` and block reason; presets, types, gift cards used, the
+  memberships and passes named are read by id. For a booking on `auto` it also reads the customer's own membership
+  (their newest active one with a level, the one quote_booking prices by) and their usable passes, soonest to expire
+  first. `facts.sessions[i]` and `facts.events[j]` stand beside the basket's own lists, null where nothing was found.
+- **`priceFromFacts` over lists (`orders/price-basket.ts`).** Every section runs over its list in basket order, so a
+  basket of one of each is priced and refused exactly as before (no recording moved). Every line's problems are
+  collected (the old checks stopped at the first bad product or add-on), each naming its line (`line: { kind, index,
+  lineId }`; an add-on on a booking is its booking's, a gift card used is `gift_card_used`); the first is still the one
+  the order refuses with, because the sections keep createOrder's order (every quantity before every line).
+- **Session credits (W86a plan 2.1, WQ112; `seatCovers`).** Staff-named sources first, in basket order, each drawing on
+  what the bookings before it left: two bookings on a period with one credit left refuse the second
+  (`insufficient_membership_credit`), and the same for a pass's sessions and for a membership or pass bought in this
+  order (as many bookings as it has sessions). On `auto` (the website's only value) the Worker chooses, earliest session
+  first (its start, then basket order): the customer's own membership, then their own passes, soonest to expire first,
+  then the membership bought here, then the pass bought here, else paid; only a public seat a credit can cover (a Core
+  credit is never on Peak, which is paid at the member price). Each seat answers `creditFrom` (`{ kind, id }`, id null for
+  one bought here), the totals `creditsUsed.sessions`. A paid seat on `auto` is at quote_booking's price, as a staff
+  `paid` seat is (a membership bought here gives seat 1 its terms only when it covers it).
+- **WQ113: a membership bought in this order gives the member price on products and add-ons** at once (the system price
+  and the promo's member-price flag both follow); add-on credits stay Herd-only. **For a basket sent in list form only,
+  until W86d** (Wayne, 29 Nov): the published New Order fills its price boxes at the non-member price and sends them, so
+  beside a new membership a Manage pricing press would be refused for want of a reason, and anyone else's box would show
+  a price it isn't charged. `sentAsLists()` decides it; the order passes it to `priceFromFacts` (`listForm`), since T1
+  reads the lists turned back into single fields. W86d sends lists and counts the membership in its price boxes.
+- **Across the lines:** one booking a day: the later of two on one London day in the basket is refused
+  (`duplicate_day_booking`, WQ116); the same event twice is refused on the later line (`event_twice`, L2); stock of one
+  variant across lines refuses each line that goes over, with `available` (what earlier lines leave); add-on credits are
+  shared across every booking's add-ons.
+- **The promo (L4):** the first booking and event keep their keys (`seat:<n>`, `booking`, `event:<n>`); later ones are
+  `booking:<i>:seat:<n>`, `booking:<i>`, `event:<j>:<n>`. Lines are offered in basket order. Each booking and event in
+  the quote carries its own discount. The lines' own keys: `booking`, `booking:<i>`, `event`, `event:<j>:line`,
+  `gift_card`, `gift_card:<k>`.
+- **Gift cards used (WQ115):** each is checked on its own line (the same card twice: `gift_card_used_twice`), their sum is
+  `giftCardApplied` and `totals.giftCardsApplied` lists them in the order given; `useStoreCredit` fills what they leave.
+  Looking a code up is the checkout brief's.
+- **`leaveOutFlagged` (L6), the website bag's option; no route sets it yet.** The bookings and events with a problem are
+  answered `leftOut: true` with their problems, and the rest is priced as a basket of its own (a credit, a day or places
+  the flagged line would have taken go to the rest). The staff quote route never passes it, and the order never leaves
+  anything out.
+- **The answers.** The quote gains `bookings`, `events`, `giftCards` (every line, priced or not) and keeps `booking` and
+  `event` as before (the first, null when it couldn't be priced). The order's answer gains `bookingIds`,
+  `eventBookingIds` and `giftCards`, and a refusal's details its `line` and `available`, **only for a basket sent in list
+  form**: the idempotency rows hold each answer, so a single-field basket (the published staff app's) is answered byte
+  for byte as before and no recording moves.
+- **The order route (`orders/place-order.ts`, `oneOfEach`)** answers NOT_BUILT before anything is touched for more than
+  one booking, event, gift card bought or gift card used (`details.notBuilt` names which), and for a booking on `auto`
+  (its credit isn't known before T1's locks), until W86c. A list of one is turned back into the single fields T1 writes.
+- Rule tests: `orders/several-of-each.test.ts` (all of the above, the order route's refusals and answers),
+  `orders/price-basket-postgres.test.ts` "W86b" (three sessions and two events in one statement on real Postgres),
+  `orders/price-basket.test.ts` and `orders/w14a.test.ts` (the old problems with their line).

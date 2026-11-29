@@ -53,6 +53,9 @@ export function orderRefusal(
     ...(problem.productVariantId !== undefined ? { productVariantId: problem.productVariantId } : {}),
     ...(problem.amountDueTotal !== undefined ? { amountDueTotal: problem.amountDueTotal } : {}),
     ...(problem.guestIndex !== undefined ? { guestIndex: problem.guestIndex } : {}),
+    // W86b: the line the refusal is about, and for short stock how many that line can have.
+    ...(problem.line !== undefined ? { line: problem.line } : {}),
+    ...(problem.available !== undefined ? { available: problem.available } : {}),
   }
   return new ApiError(code, staffSees(problem, settings), { details })
 }

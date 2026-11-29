@@ -120,8 +120,9 @@ describe('GB21: a size group\'s range against a private quote, on real Postgres'
   /** A party of four's tier price in each band, as an order's basket reads it (load-basket.ts). */
   const quoteFour = async (db: Db): Promise<Array<string | null>> => {
     const guests = [1, 2, 3, 4].map((n) => ({ name: `Guest ${n}`, email: `g${n}@example.com`, dateOfBirth: '1990-01-01' }))
-    const facts = async (sessionId: string) => (await loadBasketFacts(db, { customerId: sam, booking: { sessionId, guests } } as unknown as BasketQuoteInput)) as unknown as { session: { private_tier: { price: string | null } | null } | null }
-    return [(await facts(coreSession)).session?.private_tier?.price ?? null, (await facts(peakSession)).session?.private_tier?.price ?? null]
+    // W86b: the facts are per booking.
+    const facts = async (sessionId: string) => (await loadBasketFacts(db, { customerId: sam, booking: { sessionId, guests } } as unknown as BasketQuoteInput)).sessions[0] ?? null
+    return [(await facts(coreSession))?.private_tier?.price ?? null, (await facts(peakSession))?.private_tier?.price ?? null]
   }
 
   it('while the change to 1 to 3 is written but not committed, a quote reads 1 to 4 in BOTH bands; after it, neither band prices four', async () => {

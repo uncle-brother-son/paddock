@@ -58,7 +58,8 @@ describe('W7-6: free postage is judged in pennies', () => {
 describe('W9-3 and W7-7: an amount with a fraction of a penny is refused, never rounded', () => {
   it('a custom gift card of £25.555', async () => {
     const answer = await quote({ giftCard: { giftCardTypeId: ID.giftCardType, amount: 25.555, fulfillmentMethod: 'digital' } })
-    expect(answer.problems[0]).toEqual({ stage: 'validation', reason: 'invalid_gift_card_amount', message: SUB_PENNY_GIFT_CARD_MESSAGE })
+    // W86b: the gift card bought is its line.
+    expect(answer.problems[0]).toEqual({ stage: 'validation', reason: 'invalid_gift_card_amount', message: SUB_PENNY_GIFT_CARD_MESSAGE, line: { kind: 'gift_card', index: 0 } })
     // £25.56 is fine.
     expect((await quote({ giftCard: { giftCardTypeId: ID.giftCardType, amount: 25.56, fulfillmentMethod: 'digital' } })).problems).toEqual([])
   })

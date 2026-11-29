@@ -17,7 +17,7 @@ import {
   PRODUCT_PRICE_NOT_SET_MESSAGE,
 } from './failure-messages'
 import { GIFT_CARD_CODE_FORMAT } from './gift-card-code'
-import type { BasketFacts } from './load-basket'
+import type { BasketEventFacts as EventFacts, BasketFacts } from './load-basket'
 import { refusalCode, refusalDetails } from './order-refusal'
 import { GIFT_CARD_CODE_TRIES, ORDER_NOT_SAVED_MESSAGE, placeOrder, recordedPaymentMethod, STORE_CREDIT_NOTE } from './place-order'
 import { amountChangedRefusal } from './amounts'
@@ -1001,15 +1001,16 @@ describe('B11 (W08): a database error writing any part of the event leaves nothi
 
 describe('the event claim refuses on its own, without the checks T1 runs first (W08)', () => {
   /** A client whose basket facts show the event as `change` makes it, whatever is really there. */
-  function staleEventDb(change: (event: NonNullable<BasketFacts['event']>) => NonNullable<BasketFacts['event']>): Db {
+  // W86b: the statement answers the events as a list, one per event line.
+  function staleEventDb(change: (event: EventFacts) => EventFacts): Db {
     const real = createPostgresDriver(environment.database.url)
     const stale = (session: DriverSession): DriverSession => ({
       async run<Row>(sql: string, params: Parameters<DriverSession['run']>[1]): Promise<Row[]> {
         const rows = await session.run<Row>(sql, params)
         if (!sql.trim().startsWith('WITH london')) return rows
         return rows.map((row) => {
-          const facts = row as unknown as BasketFacts
-          return { ...facts, event: facts.event && change(facts.event) } as unknown as Row
+          const facts = row as unknown as { events: EventFacts[] | null }
+          return { ...facts, events: facts.events && facts.events.map(change) } as unknown as Row
         })
       },
     })
@@ -1024,7 +1025,7 @@ describe('the event claim refuses on its own, without the checks T1 runs first (
     return createDb(driver)
   }
 
-  async function placeWithStaleFacts(change: (event: NonNullable<BasketFacts['event']>) => NonNullable<BasketFacts['event']>, prepare: (target: Db) => Promise<void>) {
+  async function placeWithStaleFacts(change: (event: EventFacts) => EventFacts, prepare: (target: Db) => Promise<void>) {
     const staleDb = staleEventDb(change)
     holder.db = staleDb
     try {
@@ -1036,7 +1037,7 @@ describe('the event claim refuses on its own, without the checks T1 runs first (
   }
 
   const eventFull = { status: 409, code: 'EVENT_SOLD_OUT', stage: 'event', reason: 'event_full', message: 'Not enough places are left on this event (or it has just gone off sale).' }
-  const onSale = (event: NonNullable<BasketFacts['event']>) => ({ ...event, block_reason: null, active: true, cancelled: false, places_left: 10 })
+  const onSale = (event: EventFacts) => ({ ...event, block_reason: null, active: true, cancelled: false, places_left: 10 })
 
   it("facts that think there is room: the claim's own guard refuses, with createOrder's reason and words, after the stock, nothing kept", async () => {
     const { recording, answer } = await placeWithStaleFacts(onSale, async (target) => {
@@ -1364,9 +1365,10 @@ describe('the claims refuse on their own, without the checks T1 runs first (W09)
     expect(tablesTouched(recording)).toEqual(['api_idempotency'])
   })
 
+  // W86b: the statement answers the gift cards used as a list (null when none).
   const cardThinksItIsFine = (facts: BasketFacts): BasketFacts => ({
     ...facts,
-    redeemed_gift_card: facts.redeemed_gift_card && { ...facts.redeemed_gift_card, remaining_balance: '40.00', voided: false, expiry_date: '2030-01-01' },
+    redeemed_gift_cards: (facts.redeemed_gift_cards as BasketFacts['redeemed_gift_cards'] | null)?.map((card) => ({ ...card, remaining_balance: '40.00', voided: false, expiry_date: '2030-01-01' })) ?? [],
   })
   const cardWords = refused('gift_card_insufficient_or_invalid', 'That gift card no longer has enough balance remaining.')
 

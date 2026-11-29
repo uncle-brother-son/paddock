@@ -10,7 +10,7 @@ import {
   type BasketQuoteInput,
 } from '@/contracts'
 import type { Db } from '@/server/db'
-import { bookingProblem, priceBooking } from '@/server/rules/orders/basket-booking'
+import { bookingProblem, PAID, priceBooking } from '@/server/rules/orders/basket-booking'
 import { MAX_GUESTS_PER_PRIVATE_BOOKING, MAX_GUESTS_PER_PUBLIC_BOOKING } from '@/server/rules/orders/guest-validation'
 import { loadBasketFacts } from '@/server/rules/orders/load-basket'
 import { quoteBookingSeats } from '@/server/rules/pricing/quote-booking-seats'
@@ -442,7 +442,10 @@ describe("the checkout's own rules say the same", () => {
   async function checkout(sessionId: string, people: number) {
     const booking = basket(sessionId, people)
     const facts = await loadBasketFacts(db, { booking } as BasketQuoteInput)
-    return { problem: bookingProblem(booking, facts)?.reason ?? null, price: priceBooking(booking, facts).price.toFixed(2) }
+    // W86b: the facts are per booking, and a booking's checks read its own view of them.
+    const session = facts.sessions[0] ?? null
+    const view = { session, today: facts.today, membershipCredit: null, passCredit: null, sameDayInBasket: false, newCreditShort: null }
+    return { problem: bookingProblem(booking, view)?.reason ?? null, price: priceBooking(booking, session, PAID, 0).price.toFixed(2) }
   }
 
   it('the limits are the checkout\'s', async () => {

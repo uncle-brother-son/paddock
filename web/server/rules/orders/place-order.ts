@@ -16,7 +16,8 @@
 // stages 4, 6, 18a, 25a and 31, and finaliseReaderOrder's membership): T1 writes the membership's line (and
 // on a buy-new booking its row, so the booking can draw its credit), and its pending record carries what
 // the subscription needs; then on the saved card the price check, the coupon, the subscription, the charge
-// and the old subscription's cancel (membership.ts), and T2. Nothing answers NOT_BUILT any more.
+// and the old subscription's cancel (membership.ts), and T2. W86b: a basket with more than one booking, event or gift
+// card (bought or used), or a booking on `auto`, answers NOT_BUILT until W86c (oneOfEach).
 import 'server-only'
 import type {
   BasketEventAttendee,
@@ -36,9 +37,11 @@ import { stripeTiming, type StripeTiming } from '@/server/stripe/deadline'
 import { amountChangedRefusal, cashDifferenceRefusal, round2 } from './amounts'
 import { GIFT_CARD_SOURCE_REMOVED_MESSAGE } from './basket-booking'
 import { eventFullRefusal, inPlaceOrder } from './basket-event'
+import { basketLists, basketShapeProblem, sentAsLists } from './basket-lists'
 import { COLLECT_DEADLINE_MS, collectSavedCard, type ChargeAnswer, type PendingCharge } from './collect-saved-card'
 import type Stripe from 'stripe'
 import {
+  AUTO_SOURCE_NOT_BUILT_MESSAGE,
   CHARGED_WITHOUT_ORDER_MESSAGE,
   COMPENSATION_HELD_MESSAGE,
   FAILURE_MESSAGES,
@@ -51,6 +54,7 @@ import {
   PAYMENT_UNCONFIRMED_MESSAGE,
   READER_INTENT_UNCONFIRMED_MESSAGE,
   REPLACED_UNCONFIRMED_MESSAGE,
+  SEVERAL_NOT_BUILT_MESSAGE,
   subscriptionWrongMessage,
 } from './failure-messages'
 import { finaliseOrder, MEMBERSHIP_DEFINITE, membershipPrecheck, type FinaliseOutcome } from './finalise-order'
@@ -121,9 +125,64 @@ interface PrepareMode {
    * "nothing was taken" only with a key of that same mode (W11 review L1). Null when no Stripe is needed.
    */
   keyLivemode: boolean | null
+  /**
+   * W86b: the basket was sent in list form. Only then does the answer carry the lists, and a refusal its line, so the
+   * published staff app's single-field baskets are answered (and stored against their keys) exactly as before.
+   */
+  listForm: boolean
+}
+
+/** W86b: a problem as a single-field basket's refusal names it: without the line, as before. */
+function withoutLine(problem: BasketProblem): BasketProblem {
+  const rest = { ...problem }
+  delete rest.line
+  delete rest.available
+  return rest
 }
 
 // --- Before anything is touched
+
+/**
+ * W86b (W86a plan 8): the order places one booking, one event, one gift card bought and one used, as before, until W86c
+ * writes and undoes lists: a basket with more than one of a kind, or a booking whose payment the Worker would choose
+ * (`auto`: its credit isn't locked before it is read), answers NOT_BUILT before anything is touched, so nothing half
+ * built can take money. The lists of one are turned back into the single fields T1 writes. A basket that can't be read
+ * at all (both forms of a kind, more than an order holds) is refused as the quote refuses it.
+ */
+function oneOfEach(input: PlaceOrderInput): PlaceOrderInput {
+  const shape = basketShapeProblem(input)
+  if (shape) throw orderRefusal(shape)
+  const lists = basketLists(input)
+  const several = [
+    lists.bookings.length > 1 ? 'several bookings' : null,
+    lists.events.length > 1 ? 'several events' : null,
+    lists.giftCards.length > 1 ? 'several gift cards bought' : null,
+    lists.giftCardsUsed.length > 1 ? 'several gift cards used to pay' : null,
+  ].filter((part): part is string => part !== null)
+  if (several.length > 0) throw new ApiError('NOT_BUILT', SEVERAL_NOT_BUILT_MESSAGE, { details: { notBuilt: several } })
+  if (lists.bookings.some((booking) => booking.redemptionSource === 'auto')) {
+    throw new ApiError('NOT_BUILT', AUTO_SOURCE_NOT_BUILT_MESSAGE, { details: { notBuilt: ['redemption source auto'] } })
+  }
+
+  const single: PlaceOrderInput = { ...input }
+  delete single.bookings
+  delete single.events
+  delete single.giftCards
+  const [booking] = lists.bookings
+  const [event] = lists.events
+  const [giftCard] = lists.giftCards
+  if (booking) single.booking = booking
+  if (event) single.event = event
+  if (giftCard) single.giftCard = giftCard
+  if (input.payment) {
+    const payment = { ...input.payment }
+    delete payment.giftCards
+    const [used] = lists.giftCardsUsed
+    if (used) payment.giftCard = used
+    single.payment = payment
+  }
+  return single
+}
 
 /** createOrder's first checks, which need no database. */
 function refuseAtEntry(input: PlaceOrderInput): void {
@@ -215,7 +274,8 @@ function bookingToWrite(
   const booking = input.booking
   if (!booking) return null
   const quoted = quote.booking
-  const session = facts.session
+  // W86b: the facts are per booking; T1 writes one until W86c.
+  const session = facts.sessions[0] ?? null
   if (!quoted || !session?.booking_type) throw unpriced('its booking')
   const seat1: PayBy = quoted.seats[0]?.payBy ?? 'paid'
   const isPublic = session.booking_type === 'public'
@@ -650,7 +710,10 @@ async function writeOrder(
   const giftCardLine = quote.lines.find((line) => line.kind === 'gift_card')
   const giftCard = input.giftCard
   if (giftCardLine && !giftCard) throw unpriced('the gift card it sells')
-  const giftCardMonths = (giftCard?.giftCardPresetId ? facts.gift_card_preset?.expiry_months : facts.gift_card_type?.expiry_months) ?? 12
+  const giftCardMonths =
+    (giftCard?.giftCardPresetId
+      ? facts.gift_card_presets.find((row) => row.id === giftCard.giftCardPresetId)?.expiry_months
+      : facts.gift_card_types.find((row) => row.id === giftCard?.giftCardTypeId)?.expiry_months) ?? 12
   const newCode = options.giftCardCode ?? generateGiftCardCode
   const giftCards = (): Array<Record<string, unknown>> =>
     giftCardLine && giftCard
@@ -824,7 +887,8 @@ function membershipPart(input: PlaceOrderInput, facts: BasketFacts, quote: Baske
 
 /** W13: the exhausted membership a buy-new membership replaces (Q8): its subscription, cancelled last, and its row, cancelled by T2. */
 function replacing(input: PlaceOrderInput, facts: BasketFacts): Pick<PendingSnapshot, 'exhausted_membership_stripe_id' | 'replaces_membership_id'> {
-  const id = input.booking?.cancelExhaustedMembershipId
+  // W86b (W86a lead call L3): the basket's replacesMembershipId, or the booking's, as the facts read it.
+  const id = basketLists(input).replacesMembershipId
   if (!id) return {}
   const subscription = facts.exhausted?.stripe_subscription_id
   return { replaces_membership_id: id, ...(subscription ? { exhausted_membership_stripe_id: subscription } : {}) }
@@ -930,7 +994,9 @@ async function prepare(tx: Tx, input: PlaceOrderInput, options: PlaceOrderOption
   // 2. Everything the price depends on, in one read, and the quote's own sums.
   const facts = await loadBasketFacts(tx, quoteInput)
   const method = input.payment?.method
-  const quote = priceFromFacts(quoteInput, facts, { allowPriceOverrides: options.allowPriceOverrides === true })
+  // W86b: T1 reads the lists turned back into single fields, so the basket's own form is passed on (WQ113's prices).
+  const priced = priceFromFacts(quoteInput, facts, { allowPriceOverrides: options.allowPriceOverrides === true, listForm: mode.listForm })
+  const quote = mode.listForm ? priced : { ...priced, problems: priced.problems.map(withoutLine) }
   // W13: a membership is always a Stripe order: its subscription charges the saved card (or the reader's tap
   // takes its first payment), whatever else pays. Cash is refused by the price checks (membership_cash_not_accepted).
   const hasMembership = quote.lines.some((line) => line.kind === 'membership')
@@ -1046,7 +1112,7 @@ async function prepare(tx: Tx, input: PlaceOrderInput, options: PlaceOrderOption
                 firstInvoice: membership.first_invoice,
                 coupon: membership.coupon_amount,
                 rowId: membership.membership_row_id ?? null,
-                replaces: input.booking?.cancelExhaustedMembershipId ?? null,
+                replaces: basketLists(input).replacesMembershipId,
               },
             }
           : {}),
@@ -1069,6 +1135,14 @@ async function prepare(tx: Tx, input: PlaceOrderInput, options: PlaceOrderOption
       giftCardId: order.giftCardId,
       giftCardCode: order.giftCardCode,
       eventBookingId: order.eventBookingId,
+      // W86b: the lists, of one until W86c, for a basket sent as lists.
+      ...(mode.listForm
+        ? {
+            bookingIds: bookingId ? [bookingId] : [],
+            eventBookingIds: order.eventBookingId ? [order.eventBookingId] : [],
+            giftCards: order.giftCardId && order.giftCardCode ? [{ id: order.giftCardId, code: order.giftCardCode }] : [],
+          }
+        : {}),
       // W13: the buy-new row T1 wrote; otherwise T2's (filled in once it has run).
       ...(membership ? { membershipId: bought?.id ?? null } : {}),
       payment: { method: awaitsReader ? 'reader' : paymentMethod, collected, cardCharged: awaitsCard, giftCardApplied, storeCreditApplied },
@@ -1480,8 +1554,9 @@ async function startReaderPayment(
   }
 }
 
-export async function placeOrder(db: Db, input: PlaceOrderInput, options: PlaceOrderOptions): Promise<PlaceOrderOutput> {
+export async function placeOrder(db: Db, sent: PlaceOrderInput, options: PlaceOrderOptions): Promise<PlaceOrderOutput> {
   const startedAt = options.startedAt ?? (options.now ?? Date.now)()
+  const input = oneOfEach(sent)
   refuseAtEntry(input)
   // Made before T1, so a card or reader order is never left pending with no way to reach Stripe: a
   // missing key fails here, with nothing written. W13: a membership always needs Stripe (cash is refused).
@@ -1489,7 +1564,8 @@ export async function placeOrder(db: Db, input: PlaceOrderInput, options: PlaceO
   const needsStripe = method === 'card' || method === 'reader' || (Boolean(input.membershipPlanId) && method !== 'cash')
   const stripe = needsStripe ? options.stripe?.() : undefined
   if (needsStripe && !stripe) throw new Error(`A ${method} order needs a Stripe client.`)
-  const placed = await inTransaction(db, (tx) => prepare(tx, input, options, { keyLivemode: stripe?.keyLivemode ?? null }))
+  const listForm = sentAsLists(sent)
+  const placed = await inTransaction(db, (tx) => prepare(tx, input, options, { keyLivemode: stripe?.keyLivemode ?? null, listForm }))
   if (placed.reader) {
     if (!stripe) throw new Error('A reader order needs a Stripe client.')
     return startReaderPayment(db, stripe, { ...placed, reader: placed.reader }, options, startedAt)

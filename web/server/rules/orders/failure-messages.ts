@@ -36,6 +36,21 @@ export const ADDON_MEMBER_PRICE_ONLY_MESSAGE = 'This add-on has a member price o
 /** When nothing else has words for it. Eight createBooking reasons have only this (W03-plan 1.1). */
 export const FALLBACK_MESSAGE = 'Failed to complete the order.'
 
+/*
+ * W86b (W86a plan 1 and 3): the several-of-each basket's own refusals. Each travels as its problem's message, as W55a's
+ * do, so the screens' map below stays the staff app's word for word.
+ */
+export const BASKET_SHAPE_CONFLICT_MESSAGE = 'Send each kind of item either on its own or as a list, not both. Reload the page and try again.'
+export const REPLACES_MEMBERSHIP_CONFLICT_MESSAGE =
+  'Two different memberships were named as the one this order replaces. Reload the page and try again.'
+export const basketTooLargeMessage = (what: string, most: number): string => `An order can hold at most ${most} ${what}. Take some out and try again.`
+export const EVENT_TWICE_MESSAGE = 'This event is already in the order. Change the number of places on that line instead.'
+export const GIFT_CARD_USED_TWICE_MESSAGE = 'This gift card is already used to pay this order. Change the amount on that line instead.'
+/** The order route until W86c: nothing half-built can take money. */
+export const SEVERAL_NOT_BUILT_MESSAGE = "An order with more than one booking, event, gift card bought or gift card used can't be placed yet."
+export const AUTO_SOURCE_NOT_BUILT_MESSAGE =
+  "A booking the Worker chooses the payment for (redemption source auto) can't be placed yet. Choose how the booking is paid."
+
 export const FAILURE_MESSAGES: Readonly<Record<string, string>> = {
   customer_not_found: 'That customer no longer exists.',
   event_full: 'Not enough places are left on this event (or it has just gone off sale).',
