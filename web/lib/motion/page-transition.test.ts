@@ -257,11 +257,13 @@ describe('the movement, in the stylesheet', () => {
     expect(read('lib/motion/page-transition.ts')).toMatch(/export function leavePage\(page: HTMLElement\): void \{\s*if \(page\.hasAttribute\(PAGE_LEAVING\)\) return/)
   })
 
-  it('the header and the menu are layers of their own above the two pages, shown live', () => {
+  it('the header, the menu and (W88, WQ125) the bag are layers of their own above the two pages, shown live', () => {
     expect(css).toMatch(/@utility frame-fixed-header \{\s*view-transition-name: frame-header;\s*\}/)
-    expect(css).toMatch(/::view-transition-group\(frame-header\),\s*::view-transition-group\(frame-menu\) \{\s*animation: none;\s*z-index: 1;\s*\}/)
+    expect(css).toMatch(/@utility frame-fixed-bag \{\s*view-transition-name: frame-bag;\s*\}/)
+    expect(css).toMatch(/::view-transition-group\(frame-header\),\s*::view-transition-group\(frame-menu\),\s*::view-transition-group\(frame-bag\) \{\s*animation: none;\s*z-index: 1;\s*\}/)
     expect(read('components/frame/Header.tsx')).toContain('frame-fixed-header fixed inset-x-0 top-0 z-10')
     expect(read('components/frame/Menu.tsx')).toContain('frame-fixed-menu fixed inset-x-0 top-0 z-30')
+    expect(read('components/modules/bag/BagDrawer.tsx')).toContain('frame-fixed-bag fixed inset-12 z-30')
   })
 
   // W74c, found on the real pages: with the window itself (the root) left in, the browser kept a picture of the whole
@@ -269,9 +271,9 @@ describe('the movement, in the stylesheet', () => {
   // navigation that carries no page transition. Watched in a browser: briefs/W74c-logs/tools/real-site.cjs.
   it('the window itself is never a picture: a navigation with no page transition (a colour swatch) swaps at once', () => {
     expect(css).toMatch(/\n:root \{\s*view-transition-name: none;\s*\}/)
-    // Only the two pages, the header and the menu have a place in a view transition.
+    // Only the two pages, the header, the menu and the bag have a place in a view transition.
     const named = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/view-transition-name: ([a-z-]+);/g)].map(([, name]) => name).sort()
-    expect(named).toEqual(['frame-header', 'frame-menu', 'none'])
+    expect(named).toEqual(['frame-bag', 'frame-header', 'frame-menu', 'none'])
   })
 
   it('reduced motion: nothing of a view transition is animated, so the page is swapped at once', () => {

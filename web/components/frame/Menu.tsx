@@ -1,7 +1,7 @@
 'use client'
 
 import { useLenis } from 'lenis/react'
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 
 import { Icon } from '@/components/brand/Icon'
 import { Grid } from '@/components/layout/Grid'
@@ -9,6 +9,7 @@ import { Overlay } from '@/components/ui/media/Overlay'
 import { SiteLink } from '@/components/ui/SiteLink'
 import type { FrameMenuLink } from '@/lib/frame/content'
 import { usePrefersReducedMotion } from '@/lib/motion/reduced-motion'
+import { DURATION_LONG, EASE_SMOOTH_CSS } from '@/lib/motion/tokens'
 
 import { FRAME_BUTTON, FrameButtonLabel } from './FrameButton'
 
@@ -21,6 +22,40 @@ type MenuProps = {
   returnFocusTo: RefObject<HTMLButtonElement | null>
   /** For Storybook and tests: reduced motion on or off, whatever the visitor's own setting. */
   reducedMotion?: boolean | undefined
+}
+
+/** W88 (WQ127): a thumbnail's mask in its three places: waiting below (nothing shown), shown, and gone above. */
+export const MENU_MASK = { below: 'inset(100% 0px 0px)', shown: 'inset(0px)', above: 'inset(0px 0px 100%)' } as const
+
+/**
+ * W88 (WQ127; Figma 04 Animations, Menu Hover 833:13484 to 833:13507): a link's thumbnail is masked, and the picture
+ * itself stays still beneath the mask. Pointed at, it is revealed from its bottom edge up; left, it is masked out
+ * upwards, its bottom edge rising to the top. Each over the long duration with the smooth curve (the prototype's hover
+ * runs Figma's Slow spring for 667 ms; the nearest of the two durations is 640). From one link to the next the old one
+ * masks out as the new one is revealed, at once. Left half-way, it goes from where it is. With reduced motion it is
+ * just shown or hidden.
+ */
+function MenuThumbnail({ shown, reducedMotion, kind, children }: { shown: boolean; reducedMotion: boolean; kind: 'video' | 'image'; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null)
+  const wasShown = useRef(false)
+
+  useEffect(() => {
+    const element = box.current
+    if (!element || shown === wasShown.current) return
+    wasShown.current = shown
+    // Where the mask is now (part way, if it is still moving), read before its movement is stopped.
+    const from = shown ? MENU_MASK.below : getComputedStyle(element).clipPath
+    const to = shown ? MENU_MASK.shown : MENU_MASK.above
+    for (const moving of element.getAnimations()) moving.cancel()
+    element.style.clipPath = to
+    if (!reducedMotion) element.animate([{ clipPath: from }, { clipPath: to }], { duration: DURATION_LONG * 1000, easing: EASE_SMOOTH_CSS })
+  }, [shown, reducedMotion])
+
+  return (
+    <div ref={box} data-menu-thumbnail={kind} data-shown={shown ? '' : undefined} style={{ clipPath: MENU_MASK.above }} className="absolute inset-0">
+      {children}
+    </div>
+  )
 }
 
 /**
@@ -63,15 +98,20 @@ function MenuVideo({ url, playing }: { url: string; playing: boolean }) {
 
 /**
  * The menu (W73; Figma "Menu Open" 833:13153 and 1213:32139, "Menu Hover" 833:13176). A Light panel that opens down
- * from the top of the window over a shade, in the short duration with the smooth curve, as the prototype's wrapper
- * grows over it; with reduced motion on it is just shown or hidden (the stylesheet's reduced-motion rule).
+ * from the top of the window over a shade, with the smooth curve, as the prototype's wrapper grows over it; with
+ * reduced motion on it is just shown or hidden (the stylesheet's reduced-motion rule).
  *
  * A popup by the build standards: focus moves in (to Close), the page behind is inert and does not scroll (Lenis
  * stopped, `data-lenis-prevent` here), Esc, Close and the shade close it, and focus goes back to the Menu button.
  * It is always in the page's HTML (hidden while shut), so its links are there for a reader that runs no script.
  *
  * Desktop: while a link is hovered or has keyboard focus the other links fade to Text/Muted Primary and that link's
- * page thumbnail opens out from its middle on the left. A phone has neither: its links stay dark (Wayne, 24 Nov).
+ * page thumbnail is revealed on the left, from its bottom edge up (W88, WQ127: MenuThumbnail). A phone has neither: its
+ * links stay dark (Wayne, 24 Nov).
+ *
+ * W88 (WQ126): it opens and closes over the long duration, as its shade does, and the hover's fade and mask take the
+ * long one too: Figma's prototype runs each (Homepage to Menu Hover and back, a link pointed at) on its Slow spring for
+ * 667 ms, and 640 is the nearer of the site's two durations.
  * W82 (WQ90): a thumbnail that is a video opens out as its poster and plays while the link is pointed at
  * (MenuVideo); with reduced motion it is the poster only.
  * W84 (WQ92): a link to the shop and a link to the gift card have thumbnails too (Shop Settings' Thumbnail, the gift
@@ -120,7 +160,7 @@ export function Menu({ id, open, links, onClose, returnFocusTo, reducedMotion: r
   return (
     <>
       {/* The shade over the page (Wayne's Overlay: blurred, textured). A click on it closes the menu. */}
-      <Overlay open={open} onClick={shutAndForget} />
+      <Overlay open={open} onClick={shutAndForget} opening="duration-long" />
       <div
         id={id}
         role="dialog"
@@ -131,7 +171,7 @@ export function Menu({ id, open, links, onClose, returnFocusTo, reducedMotion: r
         data-lenis-prevent=""
         // Shown at once on opening, so Close can take focus straight away; hidden only when the closing has finished.
         // W73b: a link pressed here shuts the menu as the page changes: it goes on shutting over the page transition (`frame-fixed-menu`).
-        className={`frame-fixed-menu fixed inset-x-0 top-0 z-30 max-h-dvh overflow-y-auto bg-surface-primary duration-short ease-smooth ${open ? 'visible transition-[clip-path] [clip-path:inset(0)]' : 'invisible transition-[clip-path,visibility] [clip-path:inset(0_0_100%_0)]'}`}
+        className={`frame-fixed-menu fixed inset-x-0 top-0 z-30 max-h-dvh overflow-y-auto bg-surface-primary duration-long ease-smooth ${open ? 'visible transition-[clip-path] [clip-path:inset(0)]' : 'invisible transition-[clip-path,visibility] [clip-path:inset(0_0_100%_0)]'}`}
       >
         <button ref={close} type="button" onClick={shutAndForget} className={`absolute top-16 right-16 md:top-24 ${FRAME_BUTTON}`}>
           <Icon name="close" />
@@ -143,11 +183,7 @@ export function Menu({ id, open, links, onClose, returnFocusTo, reducedMotion: r
             {everOpen
               ? links.map((link) =>
                   link.thumbnail ? (
-                    <div
-                      key={link.key}
-                      data-menu-thumbnail={link.thumbnail.videoUrl ? 'video' : 'image'}
-                      className={`absolute inset-0 transition-[clip-path] duration-short ease-smooth ${active === link.key ? '[clip-path:inset(0)]' : '[clip-path:inset(50%_0)]'}`}
-                    >
+                    <MenuThumbnail key={link.key} shown={active === link.key} reducedMotion={reducedMotion} kind={link.thumbnail.videoUrl ? 'video' : 'image'}>
                       {/* eslint-disable-next-line @next/next/no-img-element -- Next's image optimiser does not run on Workers: the address is Sanity's CDN, sized in lib/sanity/image.ts. */}
                       <img
                         src={link.thumbnail.picture.src}
@@ -160,7 +196,7 @@ export function Menu({ id, open, links, onClose, returnFocusTo, reducedMotion: r
                         className="absolute inset-0 size-full rounded-s object-cover"
                       />
                       {link.thumbnail.videoUrl && !reducedMotion ? <MenuVideo url={link.thumbnail.videoUrl} playing={open && active === link.key} /> : null}
-                    </div>
+                    </MenuThumbnail>
                   ) : null,
                 )
               : null}
@@ -175,7 +211,7 @@ export function Menu({ id, open, links, onClose, returnFocusTo, reducedMotion: r
                     onMouseEnter={() => setActive(link.key)}
                     onFocus={() => setActive(link.key)}
                     onBlur={() => setActive(null)}
-                    className={`block text-hero-caps text-text-primary transition-colors duration-short ease-smooth ${active !== null && active !== link.key ? 'md:text-text-muted-primary' : ''}`}
+                    className={`block text-hero-caps text-text-primary transition-colors duration-long ease-smooth ${active !== null && active !== link.key ? 'md:text-text-muted-primary' : ''}`}
                   >
                     {link.label}
                   </SiteLink>

@@ -5,6 +5,7 @@ import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 import { BagPanel } from '@/components/frame/BagPanel'
 import { Button } from '@/components/ui/buttons/Button'
 import { OverlayTexture } from '@/components/ui/media/Overlay'
+import { DURATION_LONG } from '@/lib/motion/tokens'
 import { bagStore, type BagItem } from '@/lib/shop/bag'
 import type { BagQuote } from '@/lib/shop/bag-quote'
 
@@ -14,6 +15,7 @@ import {
   ATTENTION_QUOTE,
   MEMBER_BAG,
   MEMBER_QUOTE,
+  MEMBERSHIPS_PAGE,
   NON_MEMBER_BAG,
   NON_MEMBER_QUOTE,
   ONE_TEE_LEFT_QUOTE,
@@ -23,12 +25,24 @@ import {
   TWO_TEES,
   WITH_MEMBERSHIP_BAG,
   WITH_MEMBERSHIP_QUOTE,
+  teeLine,
 } from './sample-bag'
 
-type OpenedProps = { items: BagItem[]; quote: BagQuoteState; onCount?: (lineId: string, count: number) => void; onRemove?: (lineId: string) => void; onEditAddOns?: (lineId: string) => void; onAnotherTime?: (lineId: string) => void; onCheckout?: () => void }
+type OpenedProps = {
+  items: BagItem[]
+  quote: BagQuoteState
+  onCount?: (lineId: string, count: number) => void
+  onRemove?: (lineId: string) => void
+  onEditAddOns?: (lineId: string) => void
+  onAnotherTime?: (lineId: string) => void
+  onCheckout?: () => void
+  shownLine?: string | null
+  shadeAtOnce?: boolean
+  onClose?: () => void
+}
 
 /** The drawer over a page, opened as the header's Bag opens it and closed by its own Close. */
-function Opened({ items, quote, onCount = fn(), onRemove = fn(), onEditAddOns = fn(), onAnotherTime = fn(), onCheckout = fn() }: OpenedProps) {
+function Opened({ items, quote, onCount = fn(), onRemove = fn(), onEditAddOns = fn(), onAnotherTime = fn(), onCheckout = fn(), shownLine = null, shadeAtOnce = false, onClose }: OpenedProps) {
   const [open, setOpen] = useState(true)
   return (
     <>
@@ -36,7 +50,22 @@ function Opened({ items, quote, onCount = fn(), onRemove = fn(), onEditAddOns = 
       <div className="flex min-h-dvh items-start justify-end p-16">
         <Button onClick={() => setOpen(true)}>Bag</Button>
       </div>
-      <BagDrawer open={open} onClose={() => setOpen(false)} items={items} quote={quote} onCount={onCount} onRemove={onRemove} onEditAddOns={onEditAddOns} onAnotherTime={onAnotherTime} onCheckout={onCheckout} />
+      <BagDrawer
+        open={open}
+        onClose={() => {
+          onClose?.()
+          setOpen(false)
+        }}
+        items={items}
+        quote={quote}
+        onCount={onCount}
+        onRemove={onRemove}
+        onEditAddOns={onEditAddOns}
+        onAnotherTime={onAnotherTime}
+        onCheckout={onCheckout}
+        shownLine={shownLine}
+        shadeAtOnce={shadeAtOnce}
+      />
     </>
   )
 }
@@ -58,7 +87,7 @@ type Play = NonNullable<Story['play']>
 const box = (element: Element) => element.getBoundingClientRect()
 const round = (...numbers: number[]) => numbers.map((number) => Math.round(number))
 const linesIn = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('[data-bag-line]')]
-/** An element's words as read, each piece of text apart ("1 Guest £15.00"): its spans have no spaces between them. */
+/** An element's words as read, each piece of text apart ("1 Guest £15"): its spans have no spaces between them. */
 const textOf = (element: Element | null | undefined) => {
   if (!element) return ''
   const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
@@ -107,18 +136,18 @@ export const Member: Story = {
     await expect(session.getByRole('heading', { name: 'Contrast Therapy' })).toBeVisible()
     await expect(session.getByText('08:00 - Thursday 12 November')).toBeVisible()
     await expect(session.getByText('60 min - Public - Off-Peak')).toBeVisible()
-    await expect([...lines[0]!.querySelectorAll('ul li')].map(textOf)).toEqual(['You 1 Credit', '1 Guest £15.00', 'One Towel Hire × 1 £3.00'])
+    await expect([...lines[0]!.querySelectorAll('ul li')].map(textOf)).toEqual(['You 1 Credit', '1 Guest £15', 'One Towel Hire × 1 £3'])
     await expect(session.getByRole('button', { name: 'Edit add-ons for Contrast Therapy' })).toBeVisible()
     await expect(session.getByRole('group', { name: 'Contrast Therapy: number of people' })).toHaveTextContent('2')
 
     const event = lines[1]!
-    await expect([...event.querySelectorAll('ul li')].map(textOf)).toEqual(['You - Member Price Was £25.00 £20.00', '1 Guest Price £25.00'])
+    await expect([...event.querySelectorAll('ul li')].map(textOf)).toEqual(['You - Member Price Was £25 £20', '1 Guest Price £25'])
     await expect(getComputedStyle(event.querySelector('s')!).textDecorationLine).toBe('line-through')
     await expect(within(lines[2]!).getByText('Brown - Medium')).toBeVisible()
-    await expect(within(lines[2]!).getByText('£90.00')).toBeVisible()
+    await expect(within(lines[2]!).getByText('£90')).toBeVisible()
     await expect(within(lines[3]!).getByText('Physical')).toBeVisible()
 
-    await expect(totalsOf(dialog)).toEqual(['Session Credit 1', 'Subtotal £213.00', 'Standard UK Delivery Free', 'Free to pick up and on Standard UK Delivery over £100', 'Total £213.00'])
+    await expect(totalsOf(dialog)).toEqual(['Session Credit 1', 'Subtotal £213', 'Standard UK Delivery Free', 'Free to pick up and on Standard UK Delivery over £100', 'Total £213'])
     const checkout = drawer.getByRole('button', { name: 'Checkout' })
     await expect(checkout).toBeEnabled()
     await expect(round(box(checkout).width, box(dialog).bottom - box(checkout).bottom)).toEqual([487, 24])
@@ -132,8 +161,8 @@ export const NonMember: Story = {
     const { dialog, drawer } = await opened(context)
     await expect(drawer.getByRole('heading', { name: 'Bag (4)' })).toBeVisible()
     const lines = linesIn(dialog)
-    await expect([...lines[0]!.querySelectorAll('ul li')].map(textOf)).toEqual(['1 Person £15.00', 'One Towel Hire × 1 £3.00'])
-    await expect([...lines[1]!.querySelectorAll('ul li')].map(textOf)).toEqual(['1 Person £25.00'])
+    await expect([...lines[0]!.querySelectorAll('ul li')].map(textOf)).toEqual(['1 Person £15', 'One Towel Hire × 1 £3'])
+    await expect([...lines[1]!.querySelectorAll('ul li')].map(textOf)).toEqual(['1 Person £25'])
     // A stepper at its least: its minus faded and doing nothing (shown only when reached).
     await expect(within(lines[2]!).getByRole('button', { name: 'One fewer' })).toHaveAttribute('aria-disabled', 'true')
     const gift = within(lines[3]!)
@@ -142,7 +171,7 @@ export const NonMember: Story = {
     await expect(see).toHaveAttribute('aria-expanded', 'false')
     await userEvent.click(see)
     await expect(gift.getByText('Happy birthday, Sam. Enjoy the sauna!')).toBeVisible()
-    await expect(totalsOf(dialog)).toEqual(['Subtotal £148.00', 'Standard UK Delivery £5.00', 'Free to pick up and on Standard UK Delivery over £100', 'Total £153.00'])
+    await expect(totalsOf(dialog)).toEqual(['Subtotal £148', 'Standard UK Delivery £5', 'Free to pick up and on Standard UK Delivery over £100', 'Total £153'])
   },
 }
 
@@ -156,11 +185,11 @@ export const WithMembership: Story = {
     const words = within(membership!)
     await expect(words.getByRole('heading', { name: 'Core - 4 Session Membership' })).toBeVisible()
     await expect(words.getByText('4 sessions a month')).toBeVisible()
-    await expect(words.getByText('£45.00')).toBeVisible()
+    await expect(words.getByText('£45')).toBeVisible()
     await expect(words.getByText('Monthly - Renews 12 December 2026')).toBeVisible()
     await expect(words.getByText('Your credits can be used on this order.')).toBeVisible()
     await expect(words.queryByRole('group')).toBeNull()
-    await expect(totalsOf(dialog).at(-1)).toBe('Total £218.00')
+    await expect(totalsOf(dialog).at(-1)).toBe('Total £218')
   },
 }
 
@@ -171,8 +200,8 @@ export const SessionPass: Story = {
     const { dialog } = await opened(context)
     const [pass] = linesIn(dialog)
     await expect(within(pass!).getByText('Valid for 3 months')).toBeVisible()
-    await expect(within(pass!).getByText('£80.00')).toBeVisible()
-    await expect(totalsOf(dialog)).toEqual(['Subtotal £80.00', 'Total £80.00'])
+    await expect(within(pass!).getByText('£80')).toBeVisible()
+    await expect(totalsOf(dialog)).toEqual(['Subtotal £80', 'Total £80'])
   },
 }
 
@@ -196,7 +225,7 @@ export const ItemsNeedAttention: Story = {
     await userEvent.click(full.getByRole('button', { name: 'Choose another time' }))
     await expect(args.onAnotherTime).toHaveBeenCalledWith('line-session')
     await expect(within(tee!).getByText('Only 1 left. Quantity reduced to 1.')).toBeVisible()
-    await expect(totalsOf(dialog).at(-1)).toBe('Total £50.00')
+    await expect(totalsOf(dialog).at(-1)).toBe('Total £50')
     await expect(drawer.getByRole('button', { name: 'Checkout' })).toBeEnabled()
   },
 }
@@ -220,7 +249,7 @@ export const Loading: Story = {
     const { dialog, drawer } = await opened(context)
     await expect(totalsOf(dialog)).toEqual([])
     await expect(dialog.querySelectorAll('[data-bag-line] ul')).toHaveLength(0)
-    await expect(within(linesIn(dialog)[2]!).queryByText('£45.00')).toBeNull()
+    await expect(within(linesIn(dialog)[2]!).queryByText('£45')).toBeNull()
     const checkout = drawer.getByRole('button', { name: 'Checkout' })
     await expect(checkout).toHaveAttribute('aria-busy', 'true')
     await expect(checkout.querySelector('[data-spinner]')).not.toBeNull()
@@ -232,7 +261,7 @@ export const Failed: Story = {
   args: { items: NON_MEMBER_BAG, quote: { status: 'failed', quote: NON_MEMBER_QUOTE } },
   play: async (context) => {
     const { dialog, drawer } = await opened(context)
-    await expect(totalsOf(dialog).at(-1)).toBe('Total £153.00')
+    await expect(totalsOf(dialog).at(-1)).toBe('Total £153')
     await expect(drawer.getByRole('alert')).toHaveTextContent(BAG_NOT_QUOTED)
     await expect(drawer.getByRole('button', { name: 'Checkout' })).toBeDisabled()
   },
@@ -254,6 +283,96 @@ export const Controls: Story = {
     await expect(args.onEditAddOns).toHaveBeenCalledWith('line-session')
     await userEvent.click(drawer.getByRole('button', { name: 'Checkout' }))
     await expect(args.onCheckout).toHaveBeenCalledTimes(1)
+  },
+}
+
+/**
+ * W88 (WQ125): a line's picture and its title link to its page: the event's, the product's colour's, the Gift Card
+ * page's, the Memberships & Passes page's. A session booking doesn't link. Following one closes the bag as the page
+ * changes. The title is the link a keyboard and a screen reader meet; the picture's is the same address, left out.
+ */
+export const Links: Story = {
+  args: { items: WITH_MEMBERSHIP_BAG, quote: ready(WITH_MEMBERSHIP_QUOTE), onClose: fn() },
+  play: async ({ args, ...context }) => {
+    const { dialog, drawer } = await opened({ args, ...context })
+    const linked = linesIn(dialog).map((line) => [line.dataset.bagLine, line.querySelector('h3 a')?.getAttribute('href') ?? null, line.querySelector('a[data-bag-picture]')?.getAttribute('href') ?? null])
+    await expect(linked).toEqual([
+      ['membership', MEMBERSHIPS_PAGE, MEMBERSHIPS_PAGE],
+      ['booking', null, null],
+      ['event', '/events/aufguss-session-with-henry', '/events/aufguss-session-with-henry'],
+      ['product', '/shop/the-paddock-t-shirt-brown', '/shop/the-paddock-t-shirt-brown'],
+      ['gift_card', '/shop/gift-card', '/shop/gift-card'],
+    ])
+    // One link each for a keyboard and a screen reader: the picture's is out of both.
+    const picture = dialog.querySelector('[data-bag-line="product"] a[data-bag-picture]') as HTMLElement
+    await expect([picture.tabIndex, picture.getAttribute('aria-hidden')]).toEqual([-1, 'true'])
+    const title = drawer.getByRole('link', { name: 'The Paddock T-Shirt' })
+    // As drawn: the title's own words and colour.
+    await expect(getComputedStyle(title).color).toBe(getComputedStyle(title.closest('h3')!).color)
+    await expect(getComputedStyle(title).textDecorationLine).toBe('none')
+    await userEvent.click(title)
+    await expect(args.onClose).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(getComputedStyle(dialog).visibility).toBe('hidden'), { timeout: 3000 })
+  },
+}
+
+/** W88 (WQ125): the picture's link closes the bag too. */
+export const LinkFromThePicture: Story = {
+  name: 'Link from the picture',
+  args: { items: MEMBER_BAG, quote: ready(MEMBER_QUOTE), onClose: fn() },
+  play: async ({ args, ...context }) => {
+    const { dialog } = await opened({ args, ...context })
+    await userEvent.click(dialog.querySelector('[data-bag-line="event"] a[data-bag-picture]') as HTMLElement)
+    await expect(args.onClose).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(getComputedStyle(dialog).visibility).toBe('hidden'), { timeout: 3000 })
+  },
+}
+
+/** Many T-shirts, each a line of its own, for the bag to scroll. */
+const LONG_BAG: BagItem[] = [...MEMBER_BAG, ...Array.from({ length: 6 }, (_, index) => ({ ...teeLine(1), lineId: `line-tee-${index}`, size: `Size ${index}` }))]
+
+/**
+ * W88 (WQ124): adding anything opens the bag showing what was added: the newest line is the last, and the lines are
+ * scrolled to it (only the lines: the page beneath doesn't move). Focus goes to Close, as on any opening.
+ */
+export const OpensOnTheLineAdded: Story = {
+  name: 'Opens on the line added',
+  globals: { viewport: { value: 'mobile', isRotated: false } },
+  args: { items: LONG_BAG, quote: ready(MEMBER_QUOTE), shownLine: 'line-tee-5' },
+  play: async (context) => {
+    const { dialog, drawer } = await opened(context)
+    const scroller = dialog.querySelector('[data-bag="lines"]') as HTMLElement
+    const added = dialog.querySelector('[data-line-id="line-tee-5"]') as HTMLElement
+    await expect(scroller.scrollTop).toBeGreaterThan(0)
+    await expect(box(added).bottom).toBeLessThanOrEqual(box(scroller).bottom + 1)
+    await expect(box(added).top).toBeGreaterThanOrEqual(box(scroller).top - 1)
+    await expect(drawer.getByRole('button', { name: 'Close' })).toHaveFocus()
+    await expect(document.documentElement.scrollTop).toBe(0)
+  },
+}
+
+/**
+ * W88 (WQ126): it slides in and away over the long duration with its shade (Figma's prototype, Homepage to Bag and
+ * back: its Slow spring, 667 ms; 640 the nearer). (WQ124) Taking the page from the booking panel, its shade is there
+ * at once, with no fade, so the shade never goes between the two.
+ */
+export const Timing: Story = {
+  play: async (context) => {
+    const { dialog } = await opened(context)
+    const shade = context.canvasElement.querySelector('[data-overlay="shade"]') as HTMLElement
+    await expect([getComputedStyle(dialog).transitionDuration, getComputedStyle(shade).transitionDuration]).toEqual([`${DURATION_LONG}s`, `${DURATION_LONG}s`])
+    await userEvent.keyboard('{Escape}')
+    await expect([getComputedStyle(dialog).transitionDuration, getComputedStyle(shade).transitionDuration]).toEqual([`${DURATION_LONG}s`, `${DURATION_LONG}s`])
+  },
+}
+
+export const ShadeAtOnce: Story = {
+  name: 'Shade at once (from the booking panel)',
+  args: { shadeAtOnce: true },
+  play: async ({ canvasElement }) => {
+    const shade = canvasElement.querySelector('[data-overlay="shade"]') as HTMLElement
+    // There already, with nothing to fade.
+    await expect([getComputedStyle(shade).opacity, getComputedStyle(shade).transitionProperty, shade.getAnimations().length]).toEqual(['1', 'none', 0])
   },
 }
 

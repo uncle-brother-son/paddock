@@ -129,7 +129,9 @@ type SignInPopupProps = {
  * The sign-in popup (W85; Figma SignInModal over a page, 917:2996; on a phone 1176:19632, 1176:19680, 1176:19757):
  * SignInModal on Wayne's Overlay, in the middle of the window from 768px and 16px in from the sides, 80px down, on a
  * phone. It slides up from below the window as the booking panel does, with no fade of its own, while the shade fades
- * in, over the short duration with the smooth curve (WQ88, 320 ms); with reduced motion it is just there or not.
+ * in, over the long duration with the smooth curve, both ways (W88, WQ126: Figma's prototype, Homepage to Account and
+ * back, runs its Slow spring for 667 ms; the nearer of the two durations is 640); with reduced motion it is just there
+ * or not.
  *
  * Passwordless (Supabase): the email is sent a code and a link back to the page (lib/sign-in/supabase.ts); the six
  * digits, once all are in, are checked; then W85a's link: a customer is signed in, and the popup closes back to the
@@ -332,7 +334,7 @@ function SignInPopup({ opening, onDone, check, status, legalPages }: SignInPopup
     // A layer of its own above the booking panel (both are z-30; this one comes later), holding its own shade.
     <div data-frame-popup="" className="pointer-events-none fixed inset-0 z-30">
       {/* The shade is drawn here; a press on it lands on the layer above it, which closes the popup as the shade would. */}
-      <Overlay open={open} />
+      <Overlay open={open} opening="duration-long" />
       {/* Above the shade (z-20), as every popup is (z-30): with no z-index of its own the shade, a positioned layer,
           painted over the popup (live bug, 28 Nov). */}
       <div
@@ -352,7 +354,7 @@ function SignInPopup({ opening, onDone, check, status, legalPages }: SignInPopup
           // scale: the nearest, 80, as W73's rule); from 768px 462px wide in the middle of the window (917:2996), by
           // its margins, so a popup taller than the window scrolls from its top. Shut, it waits below the window; shown
           // at once on opening, so focus can move in, and hidden once it has slid away.
-          className={`mx-16 mt-80 mb-16 duration-short ease-smooth md:m-auto md:w-[462px] ${open ? 'visible translate-y-0 transition-[translate]' : 'invisible translate-y-[100dvh] transition-[translate,visibility]'}`}
+          className={`mx-16 mt-80 mb-16 duration-long ease-smooth md:m-auto md:w-[462px] ${open ? 'visible translate-y-0 transition-[translate]' : 'invisible translate-y-[100dvh] transition-[translate,visibility]'}`}
         >
           {shown ? (
             <SignInModal

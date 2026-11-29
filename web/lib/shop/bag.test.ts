@@ -20,7 +20,7 @@ const SESSION_SHOW: BagShow = {
 }
 const items = () => bagStore.getState().items
 
-beforeEach(() => bagStore.setState({ items: [] }))
+beforeEach(() => bagStore.setState({ items: [], added: null }))
 
 describe('adding (item 1)', () => {
   it('the same product and size adds to its quantity; another size is a line of its own', () => {
@@ -49,6 +49,38 @@ describe('adding (item 1)', () => {
     expect(items().map((item) => item.kind)).toEqual(['product', 'session_pass'])
     addToBag({ membershipPlan: 'yearling-all', billing: 'yearly' }, SHOW)
     expect(items().map((item) => item.kind)).toEqual(['product', 'membership'])
+  })
+
+  it('W88 (WQ124): each add notes the line it went to, for the bag to open on: a new line, or the one that grew; a refused add notes nothing', () => {
+    const added = () => bagStore.getState().added
+    addToBag({ product: 'tee', size: 'M' }, SHOW)
+    const tee = items()[0]!.lineId
+    expect(added()).toEqual({ lineId: tee, turn: 1 })
+    addToBag({ event: 'aufguss', quantity: 2 }, SHOW)
+    const event = items()[1]!.lineId
+    expect(added()).toEqual({ lineId: event, turn: 2 })
+    // The same size again: the same line, and a new turn, so the bag opens again.
+    addToBag({ product: 'tee', size: 'M' }, SHOW)
+    expect(added()).toEqual({ lineId: tee, turn: 3 })
+    addToBag({ event: 'aufguss', quantity: 1 }, SHOW)
+    expect(added()).toEqual({ lineId: event, turn: 4 })
+    addToBag({ membershipPlan: 'foal-core', billing: 'monthly' }, SHOW)
+    expect(added()?.lineId).toBe(items().at(-1)!.lineId)
+    // Past the caps: nothing changes, so the bag isn't opened for it.
+    const before = added()
+    expect(addToBag({ event: 'aufguss', quantity: BAG_LIMITS.places }, SHOW)).toBe(false)
+    expect(added()).toBe(before)
+    // Never kept in storage: only the lines are.
+    expect(JSON.parse(SAFE_STORAGE.getItem('paddock-bag') as string).state).toEqual({ items: items() })
+  })
+
+  it('W88 (WQ125): a line keeps the address of the page it came from, and only a page of this site', () => {
+    const line = { lineId: 'l1', kind: 'product', product: 'tee', size: 'M', quantity: 1 }
+    expect(isBagItem({ ...line, show: { ...SHOW, href: '/shop/the-paddock-t-shirt-brown' } })).toBe(true)
+    expect(isBagItem({ ...line, show: SHOW })).toBe(true)
+    expect(isBagItem({ ...line, show: { ...SHOW, href: 'https://elsewhere.example/' } })).toBe(false)
+    expect(isBagItem({ ...line, show: { ...SHOW, href: 'javascript:alert(1)' } })).toBe(false)
+    expect(isBagItem({ ...line, show: { ...SHOW, href: '//elsewhere.example/' } })).toBe(false)
   })
 
   it('every line has its own id, unique and no longer than the quote takes (64)', () => {
@@ -209,6 +241,7 @@ const booking = (over: Partial<BagBookingAnswer> = {}): BagBookingAnswer => ({
   seats: [{ who: 'you', payBy: 'paid', price: '15.00', creditFrom: null }],
   addOns: [],
   price: '15.00',
+  guestsPrice: null,
   discount: '0.00',
   leftOut: false,
   problem: null,
@@ -216,34 +249,38 @@ const booking = (over: Partial<BagBookingAnswer> = {}): BagBookingAnswer => ({
 })
 
 describe('the answer, written out as drawn (items 5 and 6)', () => {
-  it('a visitor: "1 Person £15.00" and each add-on, from the Worker\'s figures', () => {
-    expect(bookingRows(booking({ addOns: [{ addOn: 'towel', name: 'One Towel Hire', quantity: 1, charged: '3.00' }] }))).toEqual([
-      { key: 'people', label: '1 Person', value: '£15.00', before: null },
-      { key: 'add-on-towel', label: 'One Towel Hire × 1', value: '£3.00', before: null },
+  it('a visitor: "1 Person £15" and each add-on, from the Worker\'s figures, whole pounds without ".00" (WQ123)', () => {
+    expect(bookingRows(booking({ addOns: [{ addOn: 'towel', name: 'One Towel Hire', quantity: 1, charged: '3.00' }, { addOn: 'brew', name: 'Cold Brew', quantity: 1, charged: '4.50' }] }))).toEqual([
+      { key: 'people', label: '1 Person', value: '£15', before: null },
+      { key: 'add-on-towel', label: 'One Towel Hire × 1', value: '£3', before: null },
+      { key: 'add-on-brew', label: 'Cold Brew × 1', value: '£4.50', before: null },
     ])
-    expect(bookingRows(booking({ people: 2, price: '30.00', seats: [{ who: 'you', payBy: 'paid', price: '15.00', creditFrom: null }, { who: 'guest', payBy: 'paid', price: '15.00', creditFrom: null }] }))[0]).toMatchObject({ label: '2 People', value: '£30.00' })
+    expect(bookingRows(booking({ people: 2, price: '30.00', guestsPrice: '15.00', seats: [{ who: 'you', payBy: 'paid', price: '15.00', creditFrom: null }, { who: 'guest', payBy: 'paid', price: '15.00', creditFrom: null }] }))[0]).toMatchObject({ label: '2 People', value: '£30' })
   })
 
-  it('a member: "You 1 Credit" and the guests with the booking\'s own figure (theirs are the only seats paid)', () => {
+  it('a member: "You 1 Credit" and the guests in one row with the Worker\'s total for them (WQ122)', () => {
     const credit = { who: 'you' as const, payBy: 'membership_credit' as const, price: '0.00', creditFrom: { kind: 'membership' as const, boughtHere: false } }
     const guest = { who: 'guest' as const, payBy: 'paid' as const, price: '15.00', creditFrom: null }
-    expect(bookingRows(booking({ people: 3, price: '30.00', seats: [credit, guest, guest] }))).toEqual([
+    expect(bookingRows(booking({ people: 3, price: '30.00', guestsPrice: '30.00', seats: [credit, guest, guest] }))).toEqual([
       { key: 'you', label: 'You', value: '1 Credit', before: null },
-      { key: 'guests', label: '2 Guests', value: '£30.00', before: null },
+      { key: 'guests', label: '2 Guests', value: '£30', before: null },
+    ])
+    expect(bookingRows(booking({ people: 2, price: '15.00', guestsPrice: '15.00', seats: [credit, guest] })).map((row) => [row.label, row.value])).toEqual([
+      ['You', '1 Credit'],
+      ['1 Guest', '£15'],
     ])
   })
 
-  it('no sum: with the account holder paid apart, each guest keeps a row of its own', () => {
+  it('WQ122: with the account holder paid apart, the guests are still one row, with the Worker\'s total for them', () => {
     const you = { who: 'you' as const, payBy: 'paid' as const, price: '12.00', creditFrom: null }
     const guest = { who: 'guest' as const, payBy: 'paid' as const, price: '15.00', creditFrom: null }
-    expect(bookingRows(booking({ people: 3, price: '42.00', seats: [you, guest, guest] })).map((row) => [row.label, row.value])).toEqual([
-      ['You', '£12.00'],
-      ['1 Guest', '£15.00'],
-      ['1 Guest', '£15.00'],
+    expect(bookingRows(booking({ people: 3, price: '42.00', guestsPrice: '30.00', seats: [you, guest, guest] })).map((row) => [row.label, row.value])).toEqual([
+      ['You', '£12'],
+      ['2 Guests', '£30'],
     ])
   })
 
-  it('an event: "You - Member Price" with the public price struck through, "1 Guest Price" each; a visitor "N People"', () => {
+  it('an event: "You - Member Price" with the public price struck through, the guests in one row (WQ122); a visitor "N People"', () => {
     const answer = {
       lineId: 'e1',
       event: 'aufguss',
@@ -253,17 +290,24 @@ describe('the answer, written out as drawn (items 5 and 6)', () => {
         { who: 'guest' as const, priceLevel: 'public' as const, price: '25.00', publicPrice: '25.00' },
       ],
       price: '45.00',
+      guestsPrice: '25.00',
       discount: '0.00',
       placesLeft: 6,
       leftOut: false,
       problem: null,
     }
     expect(eventRows(answer)).toEqual([
-      { key: 'you', label: 'You - Member Price', value: '£20.00', before: '£25.00' },
-      { key: 'guest-1', label: '1 Guest Price', value: '£25.00', before: null },
+      { key: 'you', label: 'You - Member Price', value: '£20', before: '£25' },
+      { key: 'guests', label: '1 Guest Price', value: '£25', before: null },
+    ])
+    const guest = { who: 'guest' as const, priceLevel: 'public' as const, price: '25.00', publicPrice: '25.00' }
+    const three = { ...answer, places: [...answer.places, guest], price: '70.00', guestsPrice: '50.00' }
+    expect(eventRows(three).map((row) => [row.label, row.value])).toEqual([
+      ['You - Member Price', '£20'],
+      ['2 Guests Price', '£50'],
     ])
     const visitor = { ...answer, places: answer.places.map((place) => ({ ...place, priceLevel: 'public' as const, price: '25.00' })), price: '50.00' }
-    expect(eventRows(visitor)).toEqual([{ key: 'people', label: '2 People', value: '£50.00', before: null }])
+    expect(eventRows(visitor)).toEqual([{ key: 'people', label: '2 People', value: '£50', before: null }])
   })
 
   it('flagged lines: the Worker\'s words, "Choose another time" for a session, a product lowered to what is left', () => {
@@ -278,11 +322,22 @@ describe('the answer, written out as drawn (items 5 and 6)', () => {
     }
     const [sessionLine, teeLine] = bagLines(items(), quote)
     expect(sessionLine).toMatchObject({ meta: '08:00 - Thursday 12 November', notes: ['60 min - Public - Off-Peak'], rows: [], leftOut: true, problem: { message: 'This session is now full.', anotherTime: true }, stepper: null, editAddOns: false })
-    expect(teeLine).toMatchObject({ price: '£45.00', reduced: 'Only 1 left. Quantity reduced to 1.', problem: null, stepper: { value: 2, max: 1 } })
+    expect(teeLine).toMatchObject({ price: '£45', reduced: 'Only 1 left. Quantity reduced to 1.', problem: null, stepper: { value: 2, max: 1 } })
     expect(reducedProducts(items(), quote)).toEqual([{ lineId: tee.lineId, quantity: 1 }])
     expect(canCheckOut(items(), quote)).toBe(true)
     expect(canCheckOut(items(), { ...quote, products: [] })).toBe(false)
     expect(canCheckOut([], quote)).toBe(false)
+  })
+
+  it('W88 (WQ125): a line links to the page it was added from; a session booking never does', () => {
+    addToBag({ product: 'tee', size: 'M' }, { ...SHOW, href: '/shop/the-paddock-t-shirt-brown' })
+    addToBag({ session: 's1', people: 1, addOns: [] }, { ...SESSION_SHOW, href: '/somewhere' })
+    addToBag({ giftCard: 'gift', format: 'physical', amount: '25.00', recipient: null }, SHOW)
+    expect(bagLines(items(), null).map((line) => [line.kind, line.href])).toEqual([
+      ['product', '/shop/the-paddock-t-shirt-brown'],
+      ['booking', null],
+      ['gift_card', null],
+    ])
   })
 
   it('before the Worker has answered a line shows its words, and no figure', () => {
@@ -298,18 +353,18 @@ describe('the answer, written out as drawn (items 5 and 6)', () => {
   it('a membership: billing and its renewal with the year, and whether its credits can be used on this order', () => {
     addToBag({ membershipPlan: 'foal-core', billing: 'monthly' }, SHOW)
     const quote: BagQuoteOutput = { ...EMPTY_ANSWER, membership: { membershipPlan: 'foal-core', billing: 'monthly', price: '45.00', discount: '0.00', renewsOn: '2026-12-12', creditsUsable: true, leftOut: false, problem: null } }
-    expect(bagLines(items(), quote)[0]).toMatchObject({ price: '£45.00', notes: ['Monthly - Renews 12 December 2026', 'Your credits can be used on this order.'] })
+    expect(bagLines(items(), quote)[0]).toMatchObject({ price: '£45', notes: ['Monthly - Renews 12 December 2026', 'Your credits can be used on this order.'] })
   })
 
   it('the totals are the Worker\'s: Session Credit only when used, Free postage, the free-over line, Total', () => {
     const totals = bagTotals({ ...EMPTY_ANSWER, totals: { creditsUsed: { sessions: 1 }, subtotal: '213.00', postage: { method: 'standard', amount: '0.00', freeOver: '100.00' }, promoDiscount: '0.00', total: '213.00' } })
     expect(totals.rows.map((row) => [row.label, row.value])).toEqual([
       ['Session Credit', '1'],
-      ['Subtotal', '£213.00'],
+      ['Subtotal', '£213'],
       ['Standard UK Delivery', 'Free'],
     ])
     expect(totals.freeOver).toBe('Free to pick up and on Standard UK Delivery over £100')
-    expect(totals.total).toMatchObject({ label: 'Total', value: '£213.00' })
+    expect(totals.total).toMatchObject({ label: 'Total', value: '£213' })
     const none = bagTotals({ ...EMPTY_ANSWER, totals: { ...EMPTY_ANSWER.totals, subtotal: '60.00', total: '60.00' } })
     expect(none.rows.map((row) => row.label)).toEqual(['Subtotal'])
     expect(none.freeOver).toBeNull()

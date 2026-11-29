@@ -67,7 +67,15 @@ export type BagShow = {
   picture: BagPicture | null
   startsAt?: string
   session?: BookedSession
+  /**
+   * W88 (WQ125): the page the line's picture and title link to in the bag: a product's colour's page, the event's
+   * page, the page with the Memberships and Session Passes cards, the Gift Card page. None for a session booking.
+   */
+  href?: string | null
 }
+
+/** W88 (WQ125): the address of the page a line is added from, as its link in the bag (only ever pressed, in the browser). */
+export const thisPage = (): string => (typeof window === 'undefined' ? '/' : window.location.pathname)
 
 /** A product's line under its name: its colour and its size, "Brown - Medium" (either alone; null with neither). */
 export const productDetail = (colour: string | null | undefined, size: string | null): string | null => [colour, size].filter((part): part is string => Boolean(part)).join(' - ') || null
@@ -166,7 +174,11 @@ const isCount = (value: unknown, most: number): value is number => typeof value 
 
 const isPicture = (value: unknown): value is BagPicture => isFields(value) && isText(value.src) && isText(value.srcSet) && isText(value.alt)
 const isShow = (value: unknown): value is BagShow =>
-  isFields(value) && isText(value.name) && (value.detail === null || isText(value.detail)) && (value.picture === null || isPicture(value.picture))
+  isFields(value) &&
+  isText(value.name) &&
+  (value.detail === null || isText(value.detail)) &&
+  (value.picture === null || isPicture(value.picture)) &&
+  (value.href === undefined || value.href === null || (isText(value.href) && value.href.startsWith('/') && !value.href.startsWith('//')))
 const isAddOns = (value: unknown): value is BookingLine['addOns'] =>
   Array.isArray(value) && value.every((one) => isFields(one) && isText(one.addOn) && isCount(one.quantity, 20))
 
@@ -196,7 +208,13 @@ export function isBagItem(value: unknown): value is BagItem {
   }
 }
 
-type BagState = { items: BagItem[] }
+/**
+ * W88 (WQ124): the line the last add went to (a new line, or the one whose quantity or places went up), and a count
+ * that tells one add from the next. Never kept in storage: the frame opens the bag on it, showing that line.
+ */
+export type BagAdded = { lineId: string; turn: number }
+
+type BagState = { items: BagItem[]; added: BagAdded | null }
 
 /**
  * The bag. It is read from storage only once the page has been drawn (`skipHydration`; the frame calls
@@ -204,7 +222,7 @@ type BagState = { items: BagItem[] }
  * header's count then follows.
  */
 export const bagStore = createStore<BagState>()(
-  persist(() => ({ items: [] as BagItem[] }), {
+  persist(() => ({ items: [] as BagItem[], added: null as BagAdded | null }), {
     name: BAG_STORAGE_KEY,
     version: 1,
     storage: createJSONStorage(() => SAFE_STORAGE),
@@ -216,6 +234,11 @@ export const bagStore = createStore<BagState>()(
 
 const items = (): BagItem[] => bagStore.getState().items
 const save = (next: BagItem[]) => bagStore.setState({ items: next })
+/** W88 (WQ124): the bag after an add, and the line the add went to, together. */
+const saveAdded = (next: BagItem[], lineId: string): true => {
+  bagStore.setState((state) => ({ items: next, added: { lineId, turn: (state.added?.turn ?? 0) + 1 } }))
+  return true
+}
 
 let made = 0
 /** A new line's own id: unique in the bag, at most 64 characters. */
@@ -241,7 +264,8 @@ function itemOf(line: BagLine, show: BagShow, lineId: string): BagItem {
  * - a session is a line of its own (the booking panel keeps a second session off a day that has one, WQ116);
  * - a membership or a pass takes the place of any membership or pass already in the bag (one per order);
  * - anything else is a line of its own.
- * False only when the line would take the bag past what the Worker's bag quote takes (`BAG_LIMITS`): then nothing
+ * W88 (WQ124): an add notes the line it went to (`added`), and the frame opens the bag on it. False only when the
+ * line would take the bag past what the Worker's bag quote takes (`BAG_LIMITS`): then nothing
  * changes.
  */
 export function addToBag(line: BagLine, show: BagShow): boolean {
@@ -252,25 +276,27 @@ export function addToBag(line: BagLine, show: BagShow): boolean {
     const same = now.find((one) => one.kind === 'product' && one.product === item.product && one.size === item.size)
     if (same?.kind === 'product') {
       if (same.quantity >= BAG_LIMITS.quantity) return false
-      save(now.map((one) => (one === same ? { ...same, quantity: same.quantity + 1 } : one)))
-      return true
+      return saveAdded(
+        now.map((one) => (one === same ? { ...same, quantity: same.quantity + 1 } : one)),
+        same.lineId,
+      )
     }
   }
   if (item.kind === 'event') {
     const same = now.find((one) => one.kind === 'event' && one.event === item.event)
     if (same?.kind === 'event') {
       if (same.places + item.places > BAG_LIMITS.places) return false
-      save(now.map((one) => (one === same ? { ...same, places: same.places + item.places } : one)))
-      return true
+      return saveAdded(
+        now.map((one) => (one === same ? { ...same, places: same.places + item.places } : one)),
+        same.lineId,
+      )
     }
   }
   if (item.kind === 'membership' || item.kind === 'session_pass') {
-    save([...now.filter((one) => one.kind !== 'membership' && one.kind !== 'session_pass'), item])
-    return true
+    return saveAdded([...now.filter((one) => one.kind !== 'membership' && one.kind !== 'session_pass'), item], item.lineId)
   }
   if (now.filter((one) => one.kind === item.kind).length >= BAG_LIMITS.lines[item.kind]) return false
-  save([...now, item])
-  return true
+  return saveAdded([...now, item], item.lineId)
 }
 
 /** W87: a booking line saved back from the booking panel ("Edit add-ons", "Choose another time"): the same line, in its place. */

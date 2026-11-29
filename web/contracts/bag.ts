@@ -102,7 +102,7 @@ export const bagQuoteInputSchema = z.strictObject({
 export type BagQuoteInput = z.infer<typeof bagQuoteInputSchema>
 
 // --- The answer. Money is text in pounds and pence ("28.00"), as every shop read; the website formats it with
-// `pounds` / `poundsAndPence` and makes no sum of its own (W77).
+// `pounds` ("£28", WQ123) and makes no sum of its own (W77).
 
 const money = z.string()
 
@@ -164,6 +164,11 @@ export const bagBookingAnswerSchema = z.strictObject({
   addOns: z.array(z.strictObject({ addOn: z.string(), name: z.string().nullable(), quantity: z.number().int(), charged: money })),
   /** The paid seats (or the private price), before the promo; the add-ons are apart. */
   price: money,
+  /**
+   * W88 (WQ122): the guests' seats together (every seat but the account holder's; a guest always pays), for the bag's
+   * one "2 Guests" row. Null on a private booking (priced as a whole) and with no guests.
+   */
+  guestsPrice: money.nullable(),
   discount: money,
   leftOut: z.boolean(),
   problem: bagProblemSchema.nullable(),
@@ -184,6 +189,8 @@ export const bagEventAnswerSchema = z.strictObject({
     })
   ),
   price: money,
+  /** W88 (WQ122): the guests' places together (every place but the account holder's), for the bag's one "2 Guests Price" row. Null with no guests. */
+  guestsPrice: money.nullable(),
   discount: money,
   placesLeft: z.number().int().nullable(),
   leftOut: z.boolean(),

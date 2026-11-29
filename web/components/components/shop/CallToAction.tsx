@@ -11,13 +11,14 @@ import { eventLive, type EventPrice, type EventView } from '@/lib/events/event'
 import { EVENT_CANCELLED, spacesLine } from '@/lib/events/format'
 import { signIn } from '@/lib/frame/sign-in'
 import { readAvailability } from '@/lib/shop/availability'
-import { addToBag, productDetail, type BagPicture } from '@/lib/shop/bag'
+import { addToBag, productDetail, thisPage, type BagPicture } from '@/lib/shop/bag'
 import {
   amountOf,
   firstChoice,
   FORMAT_LABELS,
   FORMAT_LINES,
   GIFT_CARD_FORMATS,
+  giftCardAddress,
   missingLabel,
   NO_RECIPIENT,
   OTHER_PROMPT,
@@ -159,7 +160,8 @@ function ProductBox({ product, readSizes = readAvailability, id, onSizeGuide }: 
     if (soldOut) return
     if (needsSize) return setAsked(true)
     const size = picked?.size ?? null
-    addToBag({ product: product.id, size }, { name: product.name, detail: productDetail(product.colourName, size), picture: product.picture ?? null })
+    // WQ125: the line links back to this page, this colour's.
+    addToBag({ product: product.id, size }, { name: product.name, detail: productDetail(product.colourName, size), picture: product.picture ?? null, href: thisPage() })
   }
 
   return (
@@ -244,7 +246,7 @@ function EventBox({ event, readLive = readEventAvailability }: EventCallToAction
           {open ? (
             <>
               <QuantityStepper value={chosen} max={spacesLeft} onChange={setQuantity} label="Number of places" />
-              <BigButton className="min-w-0 flex-1" onClick={() => addToBag({ event: event.id, quantity: chosen }, { name: event.name, detail: null, picture: event.picture ?? null, startsAt: event.startsAt })}>
+              <BigButton className="min-w-0 flex-1" onClick={() => addToBag({ event: event.id, quantity: chosen }, { name: event.name, detail: null, picture: event.picture ?? null, startsAt: event.startsAt, href: thisPage() })}>
                 Add to bag
               </BigButton>
             </>
@@ -311,7 +313,7 @@ function GiftCardBox({ giftCard, format, onFormat }: GiftCardCallToAction) {
         amount: amount.amount,
         recipient: gift ? { name: recipient.name.trim(), email: recipient.email.trim(), message: recipient.message.trim() } : null,
       },
-      { name: giftCard.name, detail: FORMAT_LABELS[format], picture: giftCard.picture ?? null },
+      { name: giftCard.name, detail: FORMAT_LABELS[format], picture: giftCard.picture ?? null, href: giftCardAddress(format) },
     )
   }
 

@@ -43,7 +43,7 @@ type Story = StoryObj<typeof meta>
 
 const box = (element: Element) => element.getBoundingClientRect()
 const round = (...numbers: number[]) => numbers.map((number) => Math.round(number))
-/** Each row's words as read, each piece of text apart ("1 Guest £15.00"): its spans have no spaces between them. */
+/** Each row's words as read, each piece of text apart ("1 Guest £15"): its spans have no spaces between them. */
 const rowsOf = (root: HTMLElement) =>
   [...root.querySelectorAll('ul ul li')].map((row) => {
     const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
@@ -58,14 +58,14 @@ const fontIn = async () => {
   await document.fonts.ready
 }
 
-/** Type=Booking, State=Default (934:13374): a visitor's session: "1 Person £15.00", the add-on, Edit add-ons, the stepper and Remove. */
+/** Type=Booking, State=Default (934:13374): a visitor's session: "1 Person £15", the add-on, Edit add-ons, the stepper and Remove. */
 export const TypeBookingStateDefault: Story = {
   name: 'Type=Booking, State=Default',
   play: async ({ canvasElement }) => {
     await fontIn()
     const line = canvasElement.querySelector('[data-bag-line]') as HTMLElement
     const canvas = within(line)
-    await expect(rowsOf(canvasElement)).toEqual(['1 Person £15.00', 'One Towel Hire × 1 £3.00'])
+    await expect(rowsOf(canvasElement)).toEqual(['1 Person £15', 'One Towel Hire × 1 £3'])
     await expect(canvas.getByText('60 min - Public - Off-Peak')).toBeVisible()
     const picture = line.firstElementChild as HTMLElement
     await expect(round(box(picture).width, box(picture).height)).toEqual([96, 120])
@@ -80,18 +80,23 @@ export const TypeBookingStateMember: Story = {
   name: 'Type=Booking, State=Member',
   args: { items: MEMBER_BAG, quote: MEMBER_QUOTE, lineId: 'line-session' },
   play: async ({ canvasElement }) => {
-    await expect(rowsOf(canvasElement)).toEqual(['You 1 Credit', '1 Guest £15.00', 'One Towel Hire × 1 £3.00'])
+    await expect(rowsOf(canvasElement)).toEqual(['You 1 Credit', '1 Guest £15', 'One Towel Hire × 1 £3'])
   },
 }
 
-/** Type=Event, State=Default (934:13440): "1 Person £25.00". */
+/** Type=Event, State=Default (934:13440): "1 Person £25". */
 export const TypeEventStateDefault: Story = {
   name: 'Type=Event, State=Default',
   args: { items: NON_MEMBER_BAG, quote: NON_MEMBER_QUOTE, lineId: 'line-event' },
   play: async ({ canvas, canvasElement }) => {
-    await expect(rowsOf(canvasElement)).toEqual(['1 Person £25.00'])
+    await expect(rowsOf(canvasElement)).toEqual(['1 Person £25'])
     await expect(canvas.getByText('16:00 - Sunday 27 December')).toBeVisible()
-    await expect(canvas.getByRole('img', { name: 'Two people in the cold plunge tubs' })).toBeVisible()
+    // W88 (WQ125): the picture is inside its link, which is the same address as the title's and is left out for a
+    // screen reader (the title names the line): seen, not read twice.
+    const picture = canvasElement.querySelector('a[data-bag-picture] img') as HTMLImageElement
+    await expect([picture.alt, picture.closest('a')!.getAttribute('aria-hidden')]).toEqual(['Two people in the cold plunge tubs', 'true'])
+    await expect(picture).toBeVisible()
+    await expect(canvas.getByRole('link', { name: 'Aufguss Session with Henry' })).toHaveAttribute('href', '/events/aufguss-session-with-henry')
   },
 }
 
@@ -100,7 +105,7 @@ export const TypeEventStateMember: Story = {
   name: 'Type=Event, State=Member',
   args: { items: MEMBER_BAG, quote: MEMBER_QUOTE, lineId: 'line-event' },
   play: async ({ canvasElement }) => {
-    await expect(rowsOf(canvasElement)).toEqual(['You - Member Price Was £25.00 £20.00', '1 Guest Price £25.00'])
+    await expect(rowsOf(canvasElement)).toEqual(['You - Member Price Was £25 £20', '1 Guest Price £25'])
     const struck = canvasElement.querySelector('s') as HTMLElement
     await expect([getComputedStyle(struck).textDecorationLine, getComputedStyle(struck).opacity]).toEqual(['line-through', '0.6'])
   },
@@ -112,7 +117,7 @@ export const TypeMerchStateDefault: Story = {
   args: { items: MEMBER_BAG, quote: MEMBER_QUOTE, lineId: 'line-tee' },
   play: async ({ canvas, canvasElement }) => {
     const line = canvasElement.querySelector('[data-bag-line]') as HTMLElement
-    const price = canvas.getByText('£90.00')
+    const price = canvas.getByText('£90')
     await expect(Math.round(box(line).right - box(price).right)).toBe(0)
     await expect(canvas.getByText('Brown - Medium')).toBeVisible()
     await expect(canvas.getByRole('group', { name: 'The Paddock T-Shirt: quantity' })).toHaveTextContent('2')
@@ -125,7 +130,7 @@ export const TypeGiftCardStateDefault: Story = {
   args: { items: NON_MEMBER_BAG, quote: NON_MEMBER_QUOTE, lineId: 'line-gift' },
   play: async ({ canvas }) => {
     await expect(canvas.getByText('Digital')).toBeVisible()
-    await expect(canvas.getByText('£60.00')).toBeVisible()
+    await expect(canvas.getByText('£60')).toBeVisible()
     const see = canvas.getByRole('button', { name: 'See message' })
     await expect(getComputedStyle(see).borderBottomStyle).toBe('dashed')
     await expect(canvas.queryByRole('group')).toBeNull()
@@ -148,7 +153,7 @@ export const TypeMembershipStatePass: Story = {
   args: { items: PASS_BAG, quote: PASS_QUOTE, lineId: 'line-pass' },
   play: async ({ canvas }) => {
     await expect(canvas.getByText('Valid for 3 months')).toBeVisible()
-    await expect(canvas.getByText('£80.00')).toBeVisible()
+    await expect(canvas.getByText('£80')).toBeVisible()
   },
 }
 

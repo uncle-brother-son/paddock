@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { parseStylesheet, readGlobalsCss, ruleNamed } from '@/lib/design/read-stylesheet'
 import tokens from '@/lib/design/figma-tokens.json'
 
-import { DURATION_LONG, DURATION_SHORT, DURATION_SPIN, DURATION_SPIN_REDUCED, EASE_SMOOTH, EASE_SMOOTH_BEZIER, EASE_SMOOTH_CSS, EASE_STEADY_CSS, INTRO_PAUSE } from './tokens'
+import { DURATION_LONG, DURATION_SHORT, DURATION_SPIN, DURATION_SPIN_REDUCED, EASE_SMOOTH, EASE_SMOOTH_BEZIER, EASE_SMOOTH_CSS, EASE_STEADY_CSS, INTRO_PAUSE, INTRO_WAIT } from './tokens'
 
 // Brief W71, item 5 (WQ20-WQ23), W74c (WQ53) and WQ88 (Wayne, 27 Nov): the curve, the two durations and the intro's
 // pause are written twice, as constants for Motion (tokens.ts, seconds) and as CSS variables (app/globals.css,
@@ -21,16 +21,16 @@ function bezierOf(easing: string): number[] {
 }
 
 /** The motion values a stylesheet declares, in Motion's units: the curve's four numbers, and seconds. */
-function motionIn(theme: Record<string, string>): { ease: number[]; short: number; long: number; pause: number } {
+function motionIn(theme: Record<string, string>): { ease: number[]; short: number; long: number; wait: number; pause: number } {
   const seconds = (name: string): number => {
     const match = /^(\d*\.?\d+)ms$/.exec(theme[name] ?? '')
     if (!match) throw new Error(`${name} is not a millisecond value: ${theme[name]}`)
     return Number(match[1]) / 1000
   }
-  return { ease: bezierOf(theme['--ease-smooth'] ?? ''), short: seconds('--duration-short'), long: seconds('--duration-long'), pause: seconds('--intro-pause') }
+  return { ease: bezierOf(theme['--ease-smooth'] ?? ''), short: seconds('--duration-short'), long: seconds('--duration-long'), wait: seconds('--intro-wait'), pause: seconds('--intro-pause') }
 }
 
-const constants = { ease: [...EASE_SMOOTH_BEZIER], short: DURATION_SHORT, long: DURATION_LONG, pause: INTRO_PAUSE }
+const constants = { ease: [...EASE_SMOOTH_BEZIER], short: DURATION_SHORT, long: DURATION_LONG, wait: INTRO_WAIT, pause: INTRO_PAUSE }
 
 describe('motion tokens: Motion and the stylesheet hold the same curve and durations (W71, W74c, WQ88)', () => {
   const theme = ruleNamed(readGlobalsCss(), '@theme static').declarations
@@ -50,13 +50,14 @@ describe('motion tokens: Motion and the stylesheet hold the same curve and durat
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.spinner-turn \{\s*animation-duration: var\(--duration-spin-reduced\) !important;\s*animation-iteration-count: infinite !important;\s*\}\s*\}/)
   })
 
-  it("both are the values Wayne chose: the one bezier (WQ88), 320 ms and 640 ms, and the intro's 480 ms pause (WQ53)", () => {
+  it("both are the values Wayne chose: the one bezier (WQ88), 320 ms and 640 ms, the intro's 400 ms wait (W88, WQ126: Figma's prototype) and 480 ms pause (WQ53)", () => {
     expect(constants.ease).toEqual([0.22, 1, 0.36, 1])
     expect(tokens.motion['ease-smooth'].startsWith(`${EASE_SMOOTH_CSS} `)).toBe(true)
     expect(tokens.motion['duration-short'].startsWith(`${theme['--duration-short']} `)).toBe(true)
     expect(tokens.motion['duration-long'].startsWith(`${theme['--duration-long']} `)).toBe(true)
+    expect(tokens.motion['intro-wait'].startsWith(`${theme['--intro-wait']} `)).toBe(true)
     expect(tokens.motion['intro-pause'].startsWith(`${theme['--intro-pause']} `)).toBe(true)
-    expect({ short: constants.short, long: constants.long, pause: constants.pause }).toEqual({ short: 0.32, long: 0.64, pause: 0.48 })
+    expect({ short: constants.short, long: constants.long, wait: constants.wait, pause: constants.pause }).toEqual({ short: 0.32, long: 0.64, wait: 0.4, pause: 0.48 })
   })
 
   it('Motion is given the same curve as CSS draws: the bezier itself, worked out for a moment of the time', () => {
@@ -87,6 +88,7 @@ describe('motion tokens: Motion and the stylesheet hold the same curve and durat
     expect(motionIn(changed('--duration-short: 300ms;'))).not.toEqual(constants)
     expect(motionIn(changed('--duration-long: 667ms;'))).not.toEqual(constants)
     expect(motionIn(changed('--intro-pause: 400ms;'))).not.toEqual(constants)
+    expect(motionIn(changed('--intro-wait: 480ms;'))).not.toEqual(constants)
     expect(motionIn(changed(`--ease-smooth: ${EASE_SMOOTH_CSS.replace(/1\)$/, '0.99)')};`))).not.toEqual(constants)
     expect(() => motionIn(changed('--ease-smooth: ease-out;'))).toThrow('not a cubic-bezier curve')
     expect(() => motionIn(changed('--ease-smooth: linear(0, 0.5 20%, 1);'))).toThrow('not a cubic-bezier curve')

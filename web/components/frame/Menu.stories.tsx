@@ -4,9 +4,11 @@ import { expect, userEvent, waitFor, within } from 'storybook/test'
 
 import { recordSampleVideo } from '@/components/modules/content/sample-media'
 import { OverlayTexture } from '@/components/ui/media/Overlay'
+import { DURATION_LONG, EASE_SMOOTH_CSS } from '@/lib/motion/tokens'
 
 import { Header } from './Header'
 import { HeaderLogo } from './HeaderLogo'
+import { MENU_MASK } from './Menu'
 import { EMPTY_FRAME, SAMPLE_FRAME, SAMPLE_MENU_EVERY_THUMBNAIL, SamplePage, withVideoThumbnail } from './sample-content'
 
 /** W82: the header with the first menu link's thumbnail a video, once the sample video has been made (a second or so). */
@@ -46,6 +48,17 @@ type Story = StoryObj<typeof meta>
 type Play = NonNullable<Story['play']>
 
 const dialogIn = (canvasElement: HTMLElement) => canvasElement.querySelector('[role="dialog"]') as HTMLElement
+
+/** W88 (WQ127): a thumbnail's mask as a browser reports it: shown, and gone above (its bottom edge risen to the top). */
+const SHOWN = MENU_MASK.shown
+const GONE = MENU_MASK.above
+
+/** A thumbnail's mask moving now: from where, to where, how long and on which curve. */
+const maskMoving = (thumbnail: Element) =>
+  thumbnail.getAnimations().map((animation) => {
+    const effect = animation.effect as KeyframeEffect
+    return { keyframes: effect.getKeyframes().map((frame) => frame.clipPath), duration: effect.getComputedTiming().duration, easing: effect.getTiming().easing }
+  })
 
 /** Opens the menu as a visitor does, and waits until it is fully open. */
 const openMenu: Play = async ({ canvas, canvasElement }) => {
@@ -90,7 +103,8 @@ export const Open: Story = {
 
 /**
  * Figma "Menu Hover": while a link is hovered (or has keyboard focus) the others fade to Text/Muted Primary and its
- * page's thumbnail opens out from its middle, four columns wide. A link whose page has no thumbnail shows none.
+ * page's thumbnail is revealed from its bottom edge up, four columns wide, the picture still beneath the mask (W88,
+ * WQ127; the long duration, as the prototype's 667 ms Slow spring). A link whose page has no thumbnail shows none.
  */
 export const Hover: Story = {
   globals: { viewport: { value: 'desktop', isRotated: false } },
@@ -104,20 +118,36 @@ export const Hover: Story = {
     await expect(thumbnails).toHaveLength(pictures.length)
     const primary = getComputedStyle(links[0]!).color
 
+    // Shut, each is masked out above.
+    await expect(thumbnails.map((thumbnail) => getComputedStyle(thumbnail).clipPath)).toEqual(thumbnails.map(() => GONE))
+    const still = pictures[0]!.getBoundingClientRect().top
     await userEvent.hover(links[0]!)
-    await waitFor(() => expect(getComputedStyle(thumbnails[0]!).clipPath).toBe('inset(0px)'))
-    await waitFor(() => expect(getComputedStyle(links[1]!).color).not.toBe(primary))
+    // Revealed from the bottom edge up, over the long duration with the smooth curve; the picture doesn't move.
+    await expect(maskMoving(thumbnails[0]!)).toEqual([{ keyframes: [MENU_MASK.below, MENU_MASK.shown], duration: DURATION_LONG * 1000, easing: EASE_SMOOTH_CSS }])
+    await expect(pictures[0]!.getBoundingClientRect().top).toBe(still)
+    await waitFor(() => expect(getComputedStyle(thumbnails[0]!).clipPath).toBe(SHOWN), { timeout: 3000 })
+    await waitFor(() => expect(getComputedStyle(links[1]!).color).not.toBe(primary), { timeout: 3000 })
+    // The links' fade takes the long duration too, as the prototype's hover does.
+    await expect(getComputedStyle(links[1]!).transitionDuration).toBe(`${DURATION_LONG}s`)
     await expect(getComputedStyle(links[0]!).color).toBe(primary)
     await expect(Math.round(pictures[0]!.getBoundingClientRect().width)).toBe(228)
     await expect(Math.round(pictures[0]!.getBoundingClientRect().height)).toBe(285)
-    await expect(getComputedStyle(thumbnails[1]!).clipPath).toBe('inset(50% 0px)')
+    await expect(pictures[0]!.getBoundingClientRect().top).toBe(still)
+    await expect(getComputedStyle(thumbnails[1]!).clipPath).toBe(GONE)
+
+    // Left: masked out upwards, the bottom edge rising to the top.
+    await userEvent.unhover(links[0]!)
+    await userEvent.hover(dialog.querySelector('button')!)
+    await expect(maskMoving(thumbnails[0]!)).toEqual([{ keyframes: [SHOWN, MENU_MASK.above], duration: DURATION_LONG * 1000, easing: EASE_SMOOTH_CSS }])
+    await waitFor(() => expect(getComputedStyle(thumbnails[0]!).clipPath).toBe(GONE), { timeout: 3000 })
   },
 }
 
 /**
  * W84 (WQ92): every one of the six links with a thumbnail. Shop and Gift Cards are not pages: the shop's is Shop
- * Settings' Thumbnail and the gift card's its own Menu Thumbnail (apart from its galleries), and each opens out while
- * its link is pointed at, exactly as a page's does. A link with the field left empty shows none (the Hover story).
+ * Settings' Thumbnail and the gift card's its own Menu Thumbnail (apart from its galleries), and each is revealed while
+ * its link is pointed at, exactly as a page's is. A link with the field left empty shows none (the Hover story).
+ * W88 (WQ127): from one link to the next, the old picture masks out as the new one is revealed, at the same time.
  */
 export const HoverEveryLinkWithAThumbnail: Story = {
   name: 'Hover, every link with a thumbnail',
@@ -138,10 +168,15 @@ export const HoverEveryLinkWithAThumbnail: Story = {
     ])
     await expect(thumbnails).toHaveLength(6)
 
-    // Each link in turn, Shop and Gift Cards as the pages: its own picture opens out, every other one is shut.
+    // Each link in turn, Shop and Gift Cards as the pages: its own picture is revealed, every other one is shut.
     for (const [index, link] of links.entries()) {
       await userEvent.hover(link)
-      await waitFor(() => expect(thumbnails.map((thumbnail) => getComputedStyle(thumbnail).clipPath)).toEqual(links.map((_, other) => (other === index ? 'inset(0px)' : 'inset(50% 0px)'))), {
+      if (index > 0) {
+        // At once, together: the last one masking out and this one being revealed.
+        await expect(maskMoving(thumbnails[index - 1]!).map((moving) => moving.keyframes.at(-1))).toEqual([MENU_MASK.above])
+        await expect(maskMoving(thumbnails[index]!).map((moving) => moving.keyframes)).toEqual([[MENU_MASK.below, MENU_MASK.shown]])
+      }
+      await waitFor(() => expect(thumbnails.map((thumbnail) => getComputedStyle(thumbnail).clipPath)).toEqual(links.map((_, other) => (other === index ? SHOWN : GONE))), {
         timeout: 3000,
       })
       const picture = thumbnails[index]!.querySelector('img')!
@@ -166,7 +201,7 @@ const openMenuWithAVideo: Play = async (context) => {
 }
 
 /**
- * W82 (WQ90): a page's thumbnail can be a video. It opens out as its poster and plays, muted, looped and inline,
+ * W82 (WQ90): a page's thumbnail can be a video. It is revealed as its poster and plays, muted, looped and inline,
  * while its link is pointed at; nothing of it is fetched until then. Leaving the link pauses it.
  */
 export const HoverWithAVideo: Story = {
@@ -195,7 +230,7 @@ export const HoverWithAVideo: Story = {
     await expect([...dialog.querySelectorAll('[data-menu-thumbnail]')].slice(1).map((other) => (other as HTMLElement).dataset.menuThumbnail)).toEqual(['image', 'image', 'image'])
 
     await userEvent.hover(links[0]!)
-    await waitFor(() => expect(getComputedStyle(thumbnail).clipPath).toBe('inset(0px)'))
+    await waitFor(() => expect(getComputedStyle(thumbnail).clipPath).toBe(SHOWN), { timeout: 3000 })
     await waitFor(() => expect(video!.paused).toBe(false), { timeout: 5000 })
     await expect([video!.muted, video!.getAttribute('src')?.startsWith('blob:')]).toEqual([true, true])
     await waitFor(() => expect(getComputedStyle(video!).visibility).toBe('visible'))
@@ -205,11 +240,14 @@ export const HoverWithAVideo: Story = {
     // Another link pointed at: this one closes and its video pauses.
     await userEvent.hover(links[1]!)
     await waitFor(() => expect(video!.paused).toBe(true))
-    await waitFor(() => expect(getComputedStyle(thumbnail).clipPath).toBe('inset(50% 0px)'))
+    await waitFor(() => expect(getComputedStyle(thumbnail).clipPath).toBe(GONE), { timeout: 3000 })
   },
 }
 
-/** W82: with reduced motion a video thumbnail is its poster only: there is no video, and nothing of it is fetched. */
+/**
+ * W82: with reduced motion a video thumbnail is its poster only: there is no video, and nothing of it is fetched.
+ * W88 (WQ127): and its mask doesn't move: the picture is just shown, and just hidden.
+ */
 export const HoverWithAVideoReducedMotion: Story = {
   name: 'Hover, with a video, reduced motion',
   args: { menuReducedMotion: true },
@@ -222,8 +260,13 @@ export const HoverWithAVideoReducedMotion: Story = {
     await expect([thumbnail.dataset.menuThumbnail, video]).toEqual(['video', null])
     await expect(dialog.querySelectorAll('video')).toHaveLength(0)
     await userEvent.hover(within(dialog).getAllByRole('link')[0]!)
-    await waitFor(() => expect(getComputedStyle(thumbnail).clipPath).toBe('inset(0px)'))
+    await waitFor(() => expect(getComputedStyle(thumbnail).clipPath).toBe(SHOWN))
+    await expect(thumbnail.getAnimations()).toHaveLength(0)
     await expect(thumbnail.querySelector('img')).toBeVisible()
+    await userEvent.unhover(within(dialog).getAllByRole('link')[0]!)
+    await userEvent.hover(dialog.querySelector('button')!)
+    await waitFor(() => expect(getComputedStyle(thumbnail).clipPath).toBe(GONE))
+    await expect(thumbnail.getAnimations()).toHaveLength(0)
   },
 }
 

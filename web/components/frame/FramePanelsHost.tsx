@@ -4,7 +4,6 @@ import { usePathname } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 
-import { AddedToBagToast } from '@/components/components/feedback/AddedToBagToast'
 import { BookingPanel, type BookEdit } from '@/components/modules/booking/BookingPanel'
 import { ACCOUNT_ADDRESS } from '@/lib/account/sections'
 import type { BookAddOn } from '@/lib/book/book'
@@ -43,8 +42,9 @@ const noStep = (): boolean => false
 /**
  * The frame's panels (W77): gives everything inside the frame `useFramePanels()`, and draws the booking panel over the
  * page. W85: Account, while no one is signed in, opens the sign-in popup (components/frame/SignInHost.tsx, round this),
- * going on to /account once signed in. W87: Bag opens the bag (BagPanel) over the page, and its count is the header's;
- * a session added from the booking panel shows the AddedToBagToast once the panel has gone (WQ111).
+ * going on to /account once signed in. W87: Bag opens the bag (BagPanel) over the page, and its count is the header's.
+ * W88 (WQ124, replacing WQ111): anything added to the bag, from any page, opens the bag showing that line; a session
+ * added from the booking panel opens it once the panel has gone (the AddedToBagToast is no longer shown).
  *
  * The booking panel opens over the page the visitor is on, and closing it leaves them there (WQ64):
  * - opening it (every link to /book asks, in SiteLink) adds a history step for the same address and opens the panel.
@@ -55,8 +55,10 @@ const noStep = (): boolean => false
  *   is not drawn again (components/frame/PageTransition.tsx counts /book as the home page's own address).
  *
  * W87: the bag has no address (docs/url-map.md). From the bag a session's "Edit add-ons" and "Choose another time"
- * open the booking panel over it for that line, and what the panel saves goes back to the same line. The toast, and
- * the bag from the panel's "View your bag", open only once the panel has gone, so one popup hands the page to the next.
+ * open the booking panel over it for that line, and what the panel saves goes back to the same line. W88: the bag
+ * from the booking panel (a session added, or "View your bag") opens only once the panel has slid away, and the shade
+ * stays all the while: the panel's own is kept up until then, and the bag's takes its place at once, with no fade
+ * (`handOver`), so nothing overlaps and the page beneath is never seen between the two.
  */
 export function FramePanelsHost({ bookAddOns, children }: { bookAddOns: readonly BookAddOn[]; children: ReactNode }) {
   const atBook = usePathname() === BOOK_ADDRESS
@@ -75,19 +77,34 @@ export function FramePanelsHost({ bookAddOns, children }: { bookAddOns: readonly
   }, [])
   const items = useStore(bagStore, (state) => state.items)
   const [bagOpen, setBagOpen] = useState(false)
-  const [toastOpen, setToastOpen] = useState(false)
+  // W88 (WQ124): the line the bag opens on, after an add.
+  const [shownLine, setShownLine] = useState<string | null>(null)
+  // W88: the booking panel handing the page to the bag. `waiting`: the panel is sliding away, its shade kept up;
+  // `done`: the bag has opened with its shade there at once, and the panel's has gone at once.
+  const [handOver, setHandOver] = useState<'waiting' | 'done' | null>(null)
   // A booking line the booking panel is opened for from the bag ("Edit add-ons", "Choose another time").
   const [editing, setEditing] = useState<{ lineId: string; start: 'add-ons' | 'sessions' } | null>(null)
-  // What opens once the booking panel has gone (its history step is taken back first): the toast, or the bag.
-  const [after, setAfter] = useState<'toast' | 'bag' | null>(null)
+  // Whether the bag opens once the booking panel has gone (its history step is taken back first).
+  const [after, setAfter] = useState<'bag' | null>(null)
   const [bookWasOpen, setBookWasOpen] = useState(bookOpen)
   if (bookOpen !== bookWasOpen) {
     setBookWasOpen(bookOpen)
     if (!bookOpen) {
       setEditing(null)
-      if (after === 'toast') setToastOpen(true)
-      if (after === 'bag') setBagOpen(true)
+      if (after === 'bag') setHandOver('waiting')
       setAfter(null)
+    } else setHandOver(null)
+  }
+
+  // W88 (WQ124): an add anywhere opens the bag on the line it went to. From the booking panel, the panel says so
+  // itself (onAdded) and the bag waits for it to go.
+  const added = useStore(bagStore, (state) => state.added)
+  const [addedSeen, setAddedSeen] = useState(added)
+  if (added !== addedSeen) {
+    setAddedSeen(added)
+    if (added) {
+      setShownLine(added.lineId)
+      if (!bookOpen) setBagOpen(true)
     }
   }
 
@@ -118,9 +135,9 @@ export function FramePanelsHost({ bookAddOns, children }: { bookAddOns: readonly
     else if (window.location.pathname === BOOK_ADDRESS) window.history.replaceState(null, '', '/')
   }, [])
 
-  // The booking panel's way out to the toast or the bag: it closes first, and what follows opens once it has gone.
+  // The booking panel's way out to the bag: it closes first, and the bag opens once it has gone.
   const closeBookThen = useCallback(
-    (next: 'toast' | 'bag' | null) => {
+    (next: 'bag' | null) => {
       setAfter(next)
       closeBook()
     },
@@ -142,7 +159,13 @@ export function FramePanelsHost({ bookAddOns, children }: { bookAddOns: readonly
       {children}
       <BagPanel
         open={bagOpen}
-        onClose={() => setBagOpen(false)}
+        onClose={() => {
+          setBagOpen(false)
+          setShownLine(null)
+          setHandOver(null)
+        }}
+        shownLine={shownLine}
+        shadeAtOnce={handOver === 'done'}
         onEditBooking={(lineId, start) => {
           setEditing({ lineId, start })
           openBook()
@@ -154,20 +177,15 @@ export function FramePanelsHost({ bookAddOns, children }: { bookAddOns: readonly
         addOns={bookAddOns}
         editing={bookEdit}
         daysInBag={daysInBag}
-        // WQ111: a session added to the bag shows the toast once the panel has gone; saved back from the bag, the bag is there beneath.
-        onAdded={() => closeBookThen('toast')}
+        // WQ124: a session added to the bag opens the bag once the panel has gone; saved back from the bag, the bag is there beneath.
+        onAdded={() => closeBookThen(bagOpen ? null : 'bag')}
         onSaved={() => closeBookThen(null)}
         onViewBag={() => closeBookThen(bagOpen ? null : 'bag')}
-      />
-      <AddedToBagToast
-        open={toastOpen}
-        onClose={() => setToastOpen(false)}
-        onBookAnother={() => {
-          setToastOpen(false)
-          openBook()
-        }}
-        onViewBag={() => {
-          setToastOpen(false)
+        shadeHeld={handOver === 'waiting'}
+        shadeAtOnce={handOver === 'done'}
+        onGone={() => {
+          if (handOver !== 'waiting') return
+          setHandOver('done')
           setBagOpen(true)
         }}
       />

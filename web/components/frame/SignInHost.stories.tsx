@@ -4,7 +4,7 @@ import { expect, fireEvent, userEvent, waitFor, within } from 'storybook/test'
 import { BigButton } from '@/components/ui/buttons/Button'
 import { OverlayTexture } from '@/components/ui/media/Overlay'
 import { signIn } from '@/lib/frame/sign-in'
-import { DURATION_SHORT, EASE_SMOOTH_CSS } from '@/lib/motion/tokens'
+import { DURATION_LONG, EASE_SMOOTH_CSS } from '@/lib/motion/tokens'
 import { SIGN_IN_COPY as COPY } from '@/lib/sign-in/words'
 
 import { FrameShell } from './FrameShell'
@@ -29,7 +29,7 @@ function PageWithSignIn() {
           className="max-w-[320px]"
           onClick={() => {
             panels.open('book')
-            window.setTimeout(() => signIn(), DURATION_SHORT * 1000 + 100)
+            window.setTimeout(() => signIn(), DURATION_LONG * 1000 + 100)
           }}
         >
           Book, then Log in
@@ -107,7 +107,10 @@ export const OverThePage: Story = {
     await expect(within(popup).getByRole('link', { name: COPY.terms })).toHaveAttribute('href', '/info/booking-terms')
     await expect(within(popup).getByRole('link', { name: COPY.privacy })).toHaveAttribute('href', '/info/privacy-notice')
     await waitFor(() => expect(canvasElement.ownerDocument.activeElement).toBe(canvas.getByRole('textbox', { name: COPY.email })))
-    await expect(getComputedStyle(popup).transitionDuration).toBe(`${DURATION_SHORT}s`)
+    // W88 (WQ126): the long duration, with its shade, as Figma's prototype (Homepage to Account: its Slow spring, 667 ms).
+    await expect(getComputedStyle(popup).transitionDuration).toBe(`${DURATION_LONG}s`)
+    const shade = popup.closest('[data-sign-in="layer"]')!.parentElement!.querySelector('[data-overlay="shade"]') as HTMLElement
+    await expect(getComputedStyle(shade).transitionDuration).toBe(`${DURATION_LONG}s`)
     await expect(getComputedStyle(popup).transitionTimingFunction).toBe(EASE_SMOOTH_CSS)
     const placed = box(popup)
     await expect(Math.round(placed.width)).toBe(462)

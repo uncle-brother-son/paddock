@@ -17,11 +17,12 @@ settling, never past its target. An animation of the short duration plays the sa
 numbers are written in two places only, the stylesheet's token and `lib/motion/tokens.ts`, and shown under the plot
 below.
 
-- **Short**: hovers, and the menu.
-- **Long**: page transitions, each of the intro's three transitions, and the Product Info Panel's slide.
+- **Short**: hovers, and the info panels; the booking panel's opening from 768px (as Figma's prototype has it).
+- **Long**: page transitions, each of the intro's three transitions, and (W88, WQ126: prototyped at Figma's Slow
+  spring, 667 ms) the menu and its hover, the booking panel, the bag and sign-in.
 
-The intro also has two pauses of 480 ms (`--intro-pause`, `INTRO_PAUSE`): waits between its transitions, not a
-third duration.
+The intro also has two holds: 400 ms on the full panel (`--intro-wait`, `INTRO_WAIT`; Figma's prototype, W88) and
+480 ms before the mask (`--intro-pause`, `INTRO_PAUSE`): waits between its transitions, not a third duration.
 
 Smooth scroll is Lenis, started once for the whole site. A panel that scrolls by itself (the menu, the bag, the
 booking panel) carries `data-lenis-prevent`, or Lenis takes its scrolling for the page behind it.

@@ -138,11 +138,14 @@
    * no other curve is written anywhere: lib/motion/typed-in-motion.test.ts lets the --ease-smooth line through with
    * these four numbers only.
    *
-   * --intro-pause (WQ53) is the intro's two holds: a wait between two animations, never an animation's duration.
+   * --intro-wait and --intro-pause are the intro's two holds, waits between two animations, never an animation's
+   * duration: the first on the full panel (W88, WQ126: Figma's prototype, Intro 1 waits 0.4 s; it was WQ53's 480), the
+   * second on the logo and the location before the mask (WQ53, as the prototype's Intro 3: 0.48 s).
    */
   --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
   --duration-short: 320ms;
   --duration-long: 640ms;
+  --intro-wait: 400ms;
   --intro-pause: 480ms;
   /*
    * The loading ring's turn (WQ109, Wayne, 28 Nov; not in Figma yet): the one motion that is not the smooth curve, as
@@ -567,8 +570,10 @@ body {
  * The intro (W73b; WQ20, WQ23 as amended; Figma 04 Animations, Intro 1, 2 and 3). components/frame/Intro.tsx puts
  * these on its panel and what is in it. The panel is not there at all until lib/frame/intro.ts sets
  * `data-intro="play"` on it: with no script (a search engine) or reduced motion it never shows. Then, with its two
- * pauses back (WQ53; 2,880 ms in all), each transition the long duration with the smooth curve:
- *   - a pause on the full panel;
+ * pauses (WQ53, and W88's first: Figma's 0.4 s; 2,800 ms in all), each transition the long duration with the smooth
+ * curve (W88, WQ126: the prototype's Intro 1 and 2 run Figma's Slow spring for 1,333 ms; the nearest of the site's two
+ * durations is 640):
+ *   - a wait on the full panel;
  *   1. the logo fades in, at the middle of the window;
  *   2. the logo slides up as the location fades in beneath it, so the two together sit at the middle;
  *   - a pause, the logo and the location held;
@@ -581,13 +586,13 @@ body {
 
   &[data-intro="play"] {
     display: flex;
-    animation: intro-mask var(--duration-long) var(--ease-smooth) calc(var(--intro-pause) * 2 + var(--duration-long) * 2) both;
+    animation: intro-mask var(--duration-long) var(--ease-smooth) calc(var(--intro-wait) + var(--intro-pause) + var(--duration-long) * 2) both;
   }
 }
 
 @utility intro-logo {
   [data-intro="play"] & {
-    animation: intro-fade var(--duration-long) var(--ease-smooth) var(--intro-pause) both;
+    animation: intro-fade var(--duration-long) var(--ease-smooth) var(--intro-wait) both;
   }
 }
 
@@ -595,13 +600,13 @@ body {
   --intro-rise: calc((var(--spacing-40) + 1cap) / 2);
 
   [data-intro="play"] & {
-    animation: intro-rise var(--duration-long) var(--ease-smooth) calc(var(--intro-pause) + var(--duration-long)) both;
+    animation: intro-rise var(--duration-long) var(--ease-smooth) calc(var(--intro-wait) + var(--duration-long)) both;
   }
 }
 
 @utility intro-place {
   [data-intro="play"] & {
-    animation: intro-fade var(--duration-long) var(--ease-smooth) calc(var(--intro-pause) + var(--duration-long)) both;
+    animation: intro-fade var(--duration-long) var(--ease-smooth) calc(var(--intro-wait) + var(--duration-long)) both;
   }
 }
 
@@ -760,6 +765,7 @@ body {
 /*
  * The header, and the menu while it shuts, stay as they are over a page transition: each is its own layer above the
  * two pages, shown live (so the header's words can change colour for the new page, and the menu goes on shutting).
+ * W88 (WQ125): the bag too, which a line's link closes as the page changes.
  */
 @utility frame-fixed-header {
   view-transition-name: frame-header;
@@ -769,19 +775,26 @@ body {
   view-transition-name: frame-menu;
 }
 
+@utility frame-fixed-bag {
+  view-transition-name: frame-bag;
+}
+
 ::view-transition-group(frame-header),
-::view-transition-group(frame-menu) {
+::view-transition-group(frame-menu),
+::view-transition-group(frame-bag) {
   animation: none;
   z-index: 1;
 }
 
 ::view-transition-old(frame-header),
-::view-transition-old(frame-menu) {
+::view-transition-old(frame-menu),
+::view-transition-old(frame-bag) {
   display: none;
 }
 
 ::view-transition-new(frame-header),
-::view-transition-new(frame-menu) {
+::view-transition-new(frame-menu),
+::view-transition-new(frame-bag) {
   animation: none;
 }
 

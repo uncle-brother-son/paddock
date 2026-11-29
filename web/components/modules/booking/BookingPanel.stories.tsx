@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/buttons/Button'
 import { OverlayTexture } from '@/components/ui/media/Overlay'
 import { painted } from '@/components/ui/story-kit'
 import { DAY_IN_BAG } from '@/lib/book/book'
+import { DURATION_LONG, DURATION_SHORT } from '@/lib/motion/tokens'
 import { bagStore } from '@/lib/shop/bag'
 
 import { BookingPanel, type BookEdit } from './BookingPanel'
@@ -40,6 +41,37 @@ function Opened({ day = 'available', addOns = true, daysInBag = [], editing = nu
         {...(onViewBag ? { onViewBag } : {})}
         {...(onSaved ? { onSaved } : {})}
         {...(onAdded ? { onAdded } : {})}
+      />
+    </>
+  )
+}
+
+/**
+ * W88 (WQ124): the panel handing the page to the bag, as the frame does it: closed, its shade stays up until it has
+ * slid away (`shadeHeld`), then goes at once (`shadeAtOnce`) as the bag's own takes its place.
+ */
+function HandingOver() {
+  const [open, setOpen] = useState(true)
+  const [hand, setHand] = useState<'waiting' | 'done' | null>(null)
+  const reads = useMemo(() => sampleReads({}), [])
+  return (
+    <>
+      <OverlayTexture />
+      <p data-handed={hand ?? ''} className="p-16 text-copy-14">
+        The page beneath.
+      </p>
+      <BookingPanel
+        open={open}
+        onClose={() => {
+          setOpen(false)
+          setHand('waiting')
+        }}
+        addOns={SAMPLE_ADD_ONS}
+        reads={reads}
+        today={SAMPLE_TODAY}
+        shadeHeld={hand === 'waiting'}
+        shadeAtOnce={hand === 'done'}
+        onGone={() => setHand('done')}
       />
     </>
   )
@@ -305,7 +337,7 @@ export const AddOns: Story = {
     await expect(within(summary).getByText('Contrast Therapy')).toBeVisible()
     await expect(within(summary).getByText('08:00 - Thursday 12 November')).toBeVisible()
     await expect(within(summary).getByText('60 min - Public - Off-Peak')).toBeVisible()
-    await expect(words(summary)).toEqual(['2 People', '£30.00', 'Total to pay', '£30.00'])
+    await expect(words(summary)).toEqual(['2 People', '£30', 'Total to pay', '£30'])
 
     // Add one towel hire, then a second; and a coffee, which has no picture.
     await userEvent.click(panel.getByRole('button', { name: 'Add One Towel Hire' }))
@@ -313,7 +345,7 @@ export const AddOns: Story = {
     await waitFor(() => expect(towels.getByRole('button', { name: 'One more' })).toHaveFocus())
     await userEvent.click(towels.getByRole('button', { name: 'One more' }))
     await userEvent.click(panel.getByRole('button', { name: 'Add Cold Brew Coffee with Oat Milk and Vanilla Syrup, Large' }))
-    await expect(words(summary)).toEqual(['2 People', '£30.00', 'One Towel Hire × 2', '£6.00', 'Cold Brew Coffee with Oat Milk and Vanilla Syrup, Large × 1', '£4.50', 'Total to pay', '£40.50'])
+    await expect(words(summary)).toEqual(['2 People', '£30', 'One Towel Hire × 2', '£6', 'Cold Brew Coffee with Oat Milk and Vanilla Syrup, Large × 1', '£4.50', 'Total to pay', '£40.50'])
     await expect(within(summary).getByRole('heading', { name: 'Add-Ons' })).toBeVisible()
     await expect(cards[5]!.querySelector('img')).toBeNull()
     await expect(cards[0]!.querySelector('img')).not.toBeNull()
@@ -417,7 +449,7 @@ export const EditAddOns: Story = {
     const { dialog, panel } = await opened({ args, ...context }, 0)
     const summary = await waitFor(() => panel.getByRole('region', { name: 'Your booking' }), { timeout: 3000 })
     const words = [...summary.querySelectorAll('dt, dd')].map((one) => one.textContent)
-    await expect(words).toEqual(['2 People', '£30.00', 'One Towel Hire × 1', '£3.00', 'Total to pay', '£33.00'])
+    await expect(words).toEqual(['2 People', '£30', 'One Towel Hire × 1', '£3', 'Total to pay', '£33'])
     await userEvent.click(within(dialog).getByRole('button', { name: 'Add Robe Hire' }))
     await userEvent.click(within(summary).getByRole('button', { name: 'Add to bag' }))
     await expect(args.onSaved).toHaveBeenCalledTimes(1)
@@ -429,7 +461,7 @@ export const EditAddOns: Story = {
   },
 }
 
-/** WQ111: a session added from the panel tells the frame, which shows the toast once the panel has gone. */
+/** WQ124: a session added from the panel tells the frame, which opens the bag once the panel has gone. */
 export const AddedToTheBag: Story = {
   args: { onAdded: fn() },
   play: async ({ args, ...context }) => {
@@ -440,6 +472,61 @@ export const AddedToTheBag: Story = {
     await userEvent.click(within(summary).getByRole('button', { name: 'Add to bag' }))
     await expect(args.onAdded).toHaveBeenCalledTimes(1)
     await expect(bagStore.getState().items).toMatchObject([{ kind: 'booking', session: EIGHT.id, people: 1, show: { name: 'Contrast Therapy', startsAt: EIGHT.startsAt } }])
-    bagStore.setState({ items: [] })
+    bagStore.setState({ items: [], added: null })
+  },
+}
+
+/** The panel's and its shade's transition times, as a browser reports them. */
+const timesOf = (canvasElement: HTMLElement) => {
+  const dialog = canvasElement.querySelector('[role="dialog"]') as HTMLElement
+  const shade = canvasElement.querySelector('[data-overlay="shade"]') as HTMLElement
+  return [getComputedStyle(dialog).transitionDuration, getComputedStyle(shade).transitionDuration]
+}
+
+/**
+ * W88 (WQ126), Figma's prototype (04 Animations): from 768px it slides in over the short duration (Homepage to Book:
+ * 320 ms, the site's curve) and away over the long one (Book to Homepage: its Slow spring, 667 ms; 640 the nearer),
+ * the shade with it each way.
+ */
+export const Timing: Story = {
+  play: async (context) => {
+    const { panel } = await opened(context)
+    await expect(timesOf(context.canvasElement)).toEqual([`${DURATION_SHORT}s`, `${DURATION_SHORT}s`])
+    await userEvent.click(panel.getByRole('button', { name: 'Close' }))
+    await expect(timesOf(context.canvasElement)).toEqual([`${DURATION_LONG}s`, `${DURATION_LONG}s`])
+  },
+}
+
+/** W88 (WQ126): on a phone the long duration both ways (the prototype's 667 ms Slow spring each way). */
+export const TimingOnAPhone: Story = {
+  name: 'Timing, on a phone',
+  globals: { viewport: { value: 'mobile', isRotated: false } },
+  play: async (context) => {
+    const { panel } = await opened(context, 0)
+    await expect(timesOf(context.canvasElement)).toEqual([`${DURATION_LONG}s`, `${DURATION_LONG}s`])
+    await userEvent.click(panel.getByRole('button', { name: 'Close' }))
+    await expect(timesOf(context.canvasElement)).toEqual([`${DURATION_LONG}s`, `${DURATION_LONG}s`])
+  },
+}
+
+/**
+ * W88 (WQ124): handing the page to the bag. Closed, the panel slides away while its shade stays; once it has gone
+ * (`onGone`) the shade goes at once, with no fade, as the bag's own takes its place: nothing overlaps, and the page is
+ * never seen between the two.
+ */
+export const HandsThePageToTheBag: Story = {
+  name: 'Hands the page to the bag',
+  render: () => <HandingOver />,
+  play: async (context) => {
+    const { dialog, panel } = await opened(context)
+    const shade = context.canvasElement.querySelector('[data-overlay="shade"]') as HTMLElement
+    const handed = context.canvasElement.querySelector('[data-handed]') as HTMLElement
+    await userEvent.click(panel.getByRole('button', { name: 'Close' }))
+    // Sliding away: the shade is still up.
+    await expect([handed.dataset.handed, getComputedStyle(shade).opacity, getComputedStyle(shade).visibility]).toEqual(['waiting', '1', 'visible'])
+    await waitFor(() => expect(handed.dataset.handed).toBe('done'), { timeout: 3000 })
+    // Gone: the panel is out of sight, and the shade has gone at once.
+    await expect(getComputedStyle(dialog).visibility).toBe('hidden')
+    await expect([getComputedStyle(shade).opacity, getComputedStyle(shade).visibility, getComputedStyle(shade).transitionProperty]).toEqual(['0', 'hidden', 'none'])
   },
 }

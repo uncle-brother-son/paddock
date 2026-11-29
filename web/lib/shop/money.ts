@@ -8,16 +8,14 @@ const parts = (money: string): { whole: string; pennies: string } => {
   return { whole: whole.replace(/\B(?=(\d{3})+(?!\d))/g, ','), pennies: pence.padEnd(2, '0').slice(0, 2) }
 }
 
-/** A price as the designs write it: "£45" for whole pounds, "£40.50" otherwise, "£1,308" past a thousand. */
+/**
+ * A price as the designs write it: "£45" for whole pounds, "£40.50" otherwise, "£1,308" past a thousand. W88 (WQ123):
+ * the only way money is written on the site, the bag and the booking panel's "Your booking" included (W77's
+ * `poundsAndPence`, which always wrote the pence, is gone).
+ */
 export function pounds(money: string): string {
   const { whole, pennies } = parts(money)
   return pennies === '00' ? `£${whole}` : `£${whole}.${pennies}`
-}
-
-/** W77: a price with its pence always written, as the booking panel's "Your booking" does: "£15.00", "£4.50", "£1,660.50". */
-export function poundsAndPence(money: string): string {
-  const { whole, pennies } = parts(money)
-  return `£${whole}.${pennies}`
 }
 
 /** A price as whole pence, to sort by: as text "100.00" would come before "28.00". */

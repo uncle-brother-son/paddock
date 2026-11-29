@@ -234,8 +234,8 @@ describe('prices on the cards', () => {
   })
 
   it('Add to bag hands the bag the plan and the billing, or the pass: never a price', () => {
-    expect(source('components/modules/content/Memberships.tsx')).toContain('onAdd({ membershipPlan: chosen.plan, billing }, { name: `${chosen.name} - ${card.name}`, detail: card.line, picture: null })')
-    expect(source('components/modules/content/SessionPasses.tsx')).toContain('onAdd({ sessionPass: chosen.pass }, { name: `${chosen.name} - ${card.name}`, detail: null, note: chosen.validFor, picture: null })')
+    expect(source('components/modules/content/Memberships.tsx')).toContain('onAdd({ membershipPlan: chosen.plan, billing }, { name: `${chosen.name} - ${card.name}`, detail: card.line, picture: null, href: thisPage() })')
+    expect(source('components/modules/content/SessionPasses.tsx')).toContain('onAdd({ sessionPass: chosen.pass }, { name: `${chosen.name} - ${card.name}`, detail: null, note: chosen.validFor, picture: null, href: thisPage() })')
     expect(source('lib/shop/bag.ts')).toContain("export type MembershipLine = { membershipPlan: string; billing: 'monthly' | 'yearly' }")
     expect(source('lib/shop/bag.ts')).toContain('export type SessionPassLine = { sessionPass: string }')
   })

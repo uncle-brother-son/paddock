@@ -176,6 +176,17 @@ describe('who is asking', () => {
     expect(mo.totals).toEqual({ creditsUsed: { sessions: 1 }, subtotal: '85.00', postage: null, promoDiscount: '0.00', total: '85.00' })
   })
 
+  it('W88 (WQ122): the guests\' total on a booking and an event, for the bag\'s one guests row; none with no guests', async () => {
+    const guests = (answer: BagQuoteOutput) => [answer.bookings.map((b) => b.guestsPrice), answer.events.map((e) => e.guestsPrice)]
+    expect(guests(await quote(sameBag))).toEqual([['20.00'], ['40.00']])
+    // Mo's own seat is a credit and Mo's own place the Herd price: the guests' total is still only theirs.
+    expect(guests(await quote(sameBag, MO))).toEqual([['20.00'], ['40.00']])
+    const three = { bookings: [booking(ID.session, 3)], events: [{ lineId: 'e1', event: 'full-moon', places: 3, accountHolderAttending: true }] }
+    expect(guests(await quote(three, MO))).toEqual([['40.00'], ['80.00']])
+    const alone = { bookings: [booking(ID.session, 1)], events: [{ lineId: 'e1', event: 'full-moon', places: 1, accountHolderAttending: true }] }
+    expect(guests(await quote(alone))).toEqual([[null], [null]])
+  })
+
   it('the customer is the token\'s: a customerId in the body is refused, and Sam is never priced as Mo', async () => {
     const refused = await bag({ mode: 'bag', customerId: ID.member, ...sameBag }, SAM)
     expect([refused.status, refused.body.error?.code]).toEqual([400, 'VALIDATION'])

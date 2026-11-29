@@ -23,7 +23,7 @@ export type BookEdit = { lineId: string; start: 'add-ons' | 'sessions'; line: Bo
 
 /** W87: what the panel tells the frame. */
 type BookOutcomes = {
-  /** A session was added to the bag (WQ111: the frame shows the toast once the panel has gone). */
+  /** A session was added to the bag (WQ124: the frame opens the bag once the panel has gone). */
   onAdded?: () => void
   /** A bag line opened for was saved back to the bag. */
   onSaved?: () => void
@@ -238,7 +238,21 @@ type BookingPanelProps = BookOutcomes & {
   editing?: BookEdit | null
   /** W87 (WQ116): the London days with a session in the bag already, but the line being changed. */
   daysInBag?: ReadonlySet<string>
+  /** W88 (WQ124): the shade stays up after the panel has closed, until the bag takes the page from it. */
+  shadeHeld?: boolean
+  /** W88: the shade goes at once, with no fade (the bag's own is there in its place). */
+  shadeAtOnce?: boolean
+  /** W88: the panel has finished sliding away. */
+  onGone?: () => void
 }
+
+/**
+ * W88 (WQ126): its times, as Figma's prototype has them (04 Animations): from 768px it slides in over the short
+ * duration (Homepage to Book, 320 ms) and away over the long one (Book to Homepage: Figma's Slow spring, 667 ms, to the
+ * nearest of the two, 640); on a phone the long one both ways (667 ms each way in the prototype).
+ */
+const OPENING = 'duration-long md:duration-short'
+const CLOSING = 'duration-long'
 
 /**
  * The booking panel (W77; WQ64-WQ66; Figma "BookingPanel", 1174:13346, over a page 931:10453 and 1399:30343): a Dark
@@ -249,9 +263,9 @@ type BookingPanelProps = BookOutcomes & {
  * shows Day=in bag (WQ116), and the bag's "Edit add-ons" and "Choose another time" open it for that bag line.
  *
  * It slides straight up from below the window, with no fade of its own, while the shade fades in behind it, and
- * closing is the same backwards (Figma 04 Animations, 833:13360 to 1569:60325; on a phone 1576:62740 to 1576:62766).
- * It opens and closes over the short duration with the smooth curve, as the info panel does (W78a; Wayne, 25 Nov:
- * the panels take 320 ms, where the prototype's spring ran 667). With reduced motion on it is just there or not.
+ * closing is the same backwards (Figma 04 Animations, 833:13360 to 1569:60325; on a phone 1576:62740 to 1576:62766),
+ * with the smooth curve in the prototype's own times (W88, WQ126: `OPENING`, `CLOSING`). With reduced motion on it is
+ * just there or not.
  *
  * A popup by the build standards (components/ui/usePopup.ts): focus moves in, to Close; the page behind is inert
  * and does not scroll; Esc, Close and the shade close it; focus goes back to what opened it. What opens and closes
@@ -260,7 +274,21 @@ type BookingPanelProps = BookOutcomes & {
  * Every day, session, price and limit in it is W77a's: the add-ons come with the page, and the days, sessions and
  * group prices are asked of the public routes when it opens (lib/book/api.ts).
  */
-export function BookingPanel({ open, onClose, addOns, reads = BOOK_READS, today, editing = null, daysInBag = NO_DAYS, onAdded, onSaved, onViewBag }: BookingPanelProps) {
+export function BookingPanel({
+  open,
+  onClose,
+  addOns,
+  reads = BOOK_READS,
+  today,
+  editing = null,
+  daysInBag = NO_DAYS,
+  onAdded,
+  onSaved,
+  onViewBag,
+  shadeHeld = false,
+  shadeAtOnce = false,
+  onGone,
+}: BookingPanelProps) {
   const panel = useRef<HTMLDivElement>(null)
   const close = useRef<HTMLButtonElement>(null)
   usePopup({ open, onClose, popup: panel, firstFocus: close })
@@ -279,7 +307,7 @@ export function BookingPanel({ open, onClose, addOns, reads = BOOK_READS, today,
 
   return (
     <>
-      <Overlay open={open} onClick={onClose} />
+      <Overlay open={open || shadeHeld} onClick={onClose} opening={OPENING} closing={CLOSING} still={shadeAtOnce} />
       <div
         ref={panel}
         role="dialog"
@@ -290,7 +318,10 @@ export function BookingPanel({ open, onClose, addOns, reads = BOOK_READS, today,
         data-frame-popup=""
         // Shut, it waits just below the window: its own height and the 12px it keeps from the edge. Shown at once on
         // opening, so Close can take focus straight away; hidden only when the slide away has finished.
-        className={`fixed inset-12 z-30 flex flex-col overflow-clip rounded-s bg-surface-primary pt-64 duration-short ease-smooth md:pt-80 ${open ? 'visible translate-y-0 transition-[translate]' : 'invisible translate-y-[calc(100%_+_var(--spacing-12))] transition-[translate,visibility]'}`}
+        onTransitionEnd={(event) => {
+          if (!open && event.target === event.currentTarget && event.propertyName === 'translate') onGone?.()
+        }}
+        className={`fixed inset-12 z-30 flex flex-col overflow-clip rounded-s bg-surface-primary pt-64 ease-smooth md:pt-80 ${open ? `visible translate-y-0 transition-[translate] ${OPENING}` : `invisible translate-y-[calc(100%_+_var(--spacing-12))] transition-[translate,visibility] ${CLOSING}`}`}
       >
         {visit > 0 ? (
           <BookFlow

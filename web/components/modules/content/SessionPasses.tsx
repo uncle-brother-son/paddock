@@ -4,7 +4,7 @@ import { useId, useState } from 'react'
 
 import { MembershipPlanCard } from '@/components/components/memberships/MembershipPlanCard'
 import { chosenLevel, type OfferLevel, type SessionPassesContent } from '@/lib/memberships/cards'
-import { addToBag, type BagLine, type BagShow } from '@/lib/shop/bag'
+import { addToBag, thisPage, type BagLine, type BagShow } from '@/lib/shop/bag'
 
 import { ModuleSection } from './ModuleSection'
 import { PlanCardRow } from './PlanCardRow'
@@ -60,7 +60,8 @@ export function SessionPasses({ heading, cards, theme, sectionId, onAdd = addToB
                 chosen={level}
                 onChoose={(value) => setLevels((now) => ({ ...now, [card.id]: value as OfferLevel }))}
                 onAdd={() => {
-                  if (chosen) onAdd({ sessionPass: chosen.pass }, { name: `${chosen.name} - ${card.name}`, detail: null, note: chosen.validFor, picture: null })
+                  // WQ125: the line links back to the page these cards are on (Memberships & Passes).
+                  if (chosen) onAdd({ sessionPass: chosen.pass }, { name: `${chosen.name} - ${card.name}`, detail: null, note: chosen.validFor, picture: null, href: thisPage() })
                 }}
                 features={chosen ? [{ key: 'valid', text: chosen.validFor }] : []}
               />

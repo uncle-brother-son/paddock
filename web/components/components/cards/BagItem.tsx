@@ -3,6 +3,7 @@
 import { useId, useState } from 'react'
 
 import { QuantityStepper } from '@/components/ui/form-controls/QuantityStepper'
+import { SiteLink } from '@/components/ui/SiteLink'
 import type { BagLineView, BagRow } from '@/lib/shop/bag-quote'
 import type { BagPicture } from '@/lib/shop/bag'
 
@@ -22,7 +23,18 @@ type BagItemProps = {
   onEditAddOns?: () => void
   /** A session's "Choose another time": the booking panel on this line's day. */
   onAnotherTime?: () => void
+  /** W88 (WQ125): the line's link was followed: the bag closes as the page changes. */
+  onFollow?: () => void
 }
+
+/** The picture's box, 96 by 120 on Object/Product BG, as drawn. */
+const PICTURE = 'relative block h-[120px] w-[96px] shrink-0 overflow-clip rounded-s bg-object-product-bg'
+
+const pictureOf = (picture: BagPicture | null) =>
+  picture ? (
+    // eslint-disable-next-line @next/next/no-img-element -- Next's image optimiser does not run on Workers: the address is Sanity's CDN, sized by the page that added the line.
+    <img src={picture.src} srcSet={picture.srcSet} sizes={BAG_PICTURE_SIZES} alt={picture.alt} loading="lazy" decoding="async" className="absolute inset-0 size-full object-cover" />
+  ) : null
 
 function Rows({ rows }: { rows: BagRow[] }) {
   return (
@@ -50,7 +62,7 @@ function Rows({ rows }: { rows: BagRow[] }) {
  * Object/Product BG (empty where the line has none, as Figma draws a session, a membership and a gift card), and 12px
  * beside it the line's words, 16px apart:
  * - Type=Booking: the session's name and when it is, the length and band (muted), the rows (who, and the Worker's
- *   figure: "You 1 Credit", "1 Guest £15.00", each add-on), "Edit add-ons", then the stepper for its people with Remove;
+ *   figure: "You 1 Credit", "1 Guest £15", each add-on), "Edit add-ons", then the stepper for its people with Remove;
  * - Type=Event: the name and when it is, the rows ("You - Member Price" with the public price struck through, a
  *   "1 Guest Price" for each guest, or "1 Person" for a visitor), then the stepper for its places with Remove;
  * - Type=Merch: the name with its figure at the right, its colour and size, then the stepper and Remove;
@@ -66,8 +78,12 @@ function Rows({ rows }: { rows: BagRow[] }) {
  *
  * A stepper is at its limit only when it is reached (QuantityStepper fades that end). Not drawn: what "See message"
  * opens. Here it shows the message under the line and hides it again (listed in the W87 report).
+ *
+ * W88 (WQ125): the picture and the title link to the line's page (`line.href`: a product's colour, the event, the
+ * Memberships & Passes page, the Gift Card page), looking just as drawn; a session booking has none. The title is the
+ * one link a keyboard or a screen reader meets: the picture's is the same address, so it is left out of both.
  */
-export function BagItem({ line, picture, onCount, onRemove, onEditAddOns, onAnotherTime }: BagItemProps) {
+export function BagItem({ line, picture, onCount, onRemove, onEditAddOns, onAnotherTime, onFollow }: BagItemProps) {
   const [message, setMessage] = useState(false)
   const messageId = useId()
   const attention = line.problem !== null || line.reduced !== null
@@ -85,7 +101,15 @@ export function BagItem({ line, picture, onCount, onRemove, onEditAddOns, onAnot
   const heading = (
     <div className="flex items-start gap-8">
       <div className="flex min-w-0 flex-1 flex-col gap-8">
-        <h3 className="text-label-12 text-text-primary">{title}</h3>
+        <h3 className="text-label-12 text-text-primary">
+          {line.href ? (
+            <SiteLink href={line.href} onClick={onFollow} className="relative after:absolute after:-inset-4">
+              {title}
+            </SiteLink>
+          ) : (
+            title
+          )}
+        </h3>
         {line.meta ? <p className="text-copy-12 text-text-primary">{line.meta}</p> : null}
       </div>
       {line.price ? <p className="shrink-0 text-label-12 text-text-primary">{line.price}</p> : null}
@@ -105,12 +129,15 @@ export function BagItem({ line, picture, onCount, onRemove, onEditAddOns, onAnot
 
   return (
     <li data-bag-line={line.kind} data-line-id={line.lineId} {...(line.leftOut ? { 'data-left-out': '' } : {})} className="flex gap-12">
-      <div className="relative h-[120px] w-[96px] shrink-0 overflow-clip rounded-s bg-object-product-bg">
-        {picture ? (
-          // eslint-disable-next-line @next/next/no-img-element -- Next's image optimiser does not run on Workers: the address is Sanity's CDN, sized by the page that added the line.
-          <img src={picture.src} srcSet={picture.srcSet} sizes={BAG_PICTURE_SIZES} alt={picture.alt} loading="lazy" decoding="async" className="absolute inset-0 size-full object-cover" />
-        ) : null}
-      </div>
+      {line.href ? (
+        <SiteLink href={line.href} onClick={onFollow} tabIndex={-1} aria-hidden="true" data-bag-picture="" className={PICTURE}>
+          {pictureOf(picture)}
+        </SiteLink>
+      ) : (
+        <div data-bag-picture="" className={PICTURE}>
+          {pictureOf(picture)}
+        </div>
+      )}
 
       {attention ? (
         <div className="flex min-h-[120px] min-w-0 flex-1 flex-col justify-between gap-16">

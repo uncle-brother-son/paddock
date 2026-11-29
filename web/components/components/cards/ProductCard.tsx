@@ -108,7 +108,7 @@ export function ProductCard({ card, sizes = LISTING_CARD_SIZES, priority = false
             className={`absolute inset-x-4 bottom-4 flex translate-y-8 rounded-s bg-surface-primary p-2 opacity-0 transition-[opacity,translate] duration-short ease-smooth group-hover:pointer-events-auto group-hover:translate-y-0 group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:translate-y-0 ${shown}`}
           >
             {card.sizes.map(({ size, available }) => (
-              <SizeButton key={size} size={size} available={available} aria-label={sizeName(size, available)} onClick={() => addToBag({ product: card.id, size }, { name: card.name, detail: productDetail(card.colourName, size), picture: bagPicture(picture) })} />
+              <SizeButton key={size} size={size} available={available} aria-label={sizeName(size, available)} onClick={() => addToBag({ product: card.id, size }, { name: card.name, detail: productDetail(card.colourName, size), picture: bagPicture(picture), href: card.href })} />
             ))}
           </div>
         </div>

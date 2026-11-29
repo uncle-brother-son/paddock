@@ -21,6 +21,10 @@ type BagPanelProps = {
   ask?: AskBagQuote
   /** The signed-in login's token: Supabase's unless a story gives its own. */
   token?: () => Promise<string | null>
+  /** W88 (WQ124): the line just added, which the bag opens showing. */
+  shownLine?: string | null
+  /** W88: its shade is there at once, taking the booking panel's place. */
+  shadeAtOnce?: boolean
 }
 
 const loginToken = async (): Promise<string | null> => (await signedInLogin())?.token ?? null
@@ -35,7 +39,7 @@ type Answered = { asked: string; quote: BagQuote | null; failed: boolean }
  * product the Worker priced at fewer than the bag held (fewer are left) has the bag's own quantity lowered to match,
  * and keeps the Worker's words and that limit while the bag is open.
  */
-export function BagPanel({ open, onClose, onEditBooking, ask = askBagQuote, token = loginToken }: BagPanelProps) {
+export function BagPanel({ open, onClose, onEditBooking, ask = askBagQuote, token = loginToken, shownLine = null, shadeAtOnce = false }: BagPanelProps) {
   const items = useStore(bagStore, (state) => state.items)
   const signedIn = useAccount().state.status === 'signed_in'
   const asked = `${signedIn ? 'customer' : 'public'}:${JSON.stringify(quoteInput(items))}`
@@ -85,6 +89,8 @@ export function BagPanel({ open, onClose, onEditBooking, ask = askBagQuote, toke
       onEditAddOns={(lineId) => onEditBooking(lineId, 'add-ons')}
       onAnotherTime={(lineId) => onEditBooking(lineId, 'sessions')}
       onCheckout={() => void goToCheckout()}
+      shownLine={shownLine}
+      shadeAtOnce={shadeAtOnce}
     />
   )
 }

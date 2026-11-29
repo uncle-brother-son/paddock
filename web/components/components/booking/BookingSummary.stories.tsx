@@ -38,7 +38,7 @@ const lines = (root: HTMLElement) => [...root.querySelectorAll('dt, dd')].map((o
 
 /**
  * Figma "BookingSummary", Scenario=Non Member - One session (1178:20011), 285px tall: the session's card ("Your
- * Booking"; the service with Change at its right; when it is; what it is; "1 Person" with "£15.00"), 12px beneath it
+ * Booking"; the service with Change at its right; when it is; what it is; "1 Person" with "£15"), 12px beneath it
  * the total's card ("Total to pay", then Add to bag and Book now, each half the card), and the two notes.
  */
 export const OneSession: Story = {
@@ -54,7 +54,7 @@ export const OneSession: Story = {
     const when = canvas.getByText('08:00 - Thursday 12 November')
     await expect(when.getAttribute('datetime')).toBe(PUBLIC.startsAt)
     await expect(canvas.getByText('60 min - Public - Off-Peak')).toBeVisible()
-    await expect(lines(canvasElement)).toEqual(['1 Person', '£15.00', 'Total to pay', '£15.00'])
+    await expect(lines(canvasElement)).toEqual(['1 Person', '£15', 'Total to pay', '£15'])
     await expect(canvas.queryByRole('heading', { name: 'Add-Ons' })).toBeNull()
     // Change: an underlined link at the service's right, in Text/Muted Primary.
     const change = canvas.getByRole('button', { name: 'Change the session' })
@@ -86,7 +86,7 @@ export const TwoPeopleWithAddOns: Story = {
   play: async ({ canvas, canvasElement }) => {
     await expect(near(box(canvas.getByRole('region', { name: 'Your booking' })).height, 388, 16)).toBe(true)
     await expect(canvas.getByRole('heading', { name: 'Add-Ons' })).toBeVisible()
-    await expect(lines(canvasElement)).toEqual(['2 People', '£30.00', 'One Towel Hire × 1', '£3.00', 'Smoothie High Brown Knoll × 2', '£12.00', 'Total to pay', '£45.00'])
+    await expect(lines(canvasElement)).toEqual(['2 People', '£30', 'One Towel Hire × 1', '£3', 'Smoothie High Brown Knoll × 2', '£12', 'Total to pay', '£45'])
   },
 }
 
@@ -95,7 +95,7 @@ export const PrivateFourPeople: Story = {
   args: { summary: bookingSummary(chosen('private', 4), SAMPLE_ADD_ONS, {}) },
   play: async ({ canvas, canvasElement }) => {
     await expect(canvas.getByText('60 min - Private')).toBeVisible()
-    await expect(lines(canvasElement)).toEqual(['4 People - Group price for 1 to 6', '£105.00', 'Total to pay', '£105.00'])
+    await expect(lines(canvasElement)).toEqual(['4 People - Group price for 1 to 6', '£105', 'Total to pay', '£105'])
   },
 }
 
@@ -106,6 +106,6 @@ export const LongAddOnList: Story = {
     await expect(lines(canvasElement).slice(-2)).toEqual(['Total to pay', '£67.50'])
     await expect(canvas.getByText('Cold Brew Coffee with Oat Milk and Vanilla Syrup, Large × 1')).toBeVisible()
     const figure = canvas.getByText('£4.50')
-    await expect(canvas.getAllByText('£12.00').map((one) => Math.round(box(one).right))).toEqual([Math.round(box(figure).right), Math.round(box(figure).right)])
+    await expect(canvas.getAllByText('£12').map((one) => Math.round(box(one).right))).toEqual([Math.round(box(figure).right), Math.round(box(figure).right)])
   },
 }

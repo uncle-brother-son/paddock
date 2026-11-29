@@ -7,7 +7,7 @@ import { Grid } from '@/components/layout/Grid'
 import { Toggle } from '@/components/ui/form-controls/Toggle'
 import { RichText } from '@/components/ui/RichText'
 import { BILLING_NAMES, billingsOf, cardsFor, chosenLevel, hasWords, HERD_BENEFITS_TITLE, saveUpToLine, type Billing, type MembershipsContent, type OfferLevel } from '@/lib/memberships/cards'
-import { addToBag, type BagLine, type BagShow } from '@/lib/shop/bag'
+import { addToBag, thisPage, type BagLine, type BagShow } from '@/lib/shop/bag'
 
 import { ModuleSection } from './ModuleSection'
 import { PlanCardRow } from './PlanCardRow'
@@ -104,7 +104,8 @@ export function Memberships({ heading, saveUpTo, cards, note, theme, sectionId, 
                 chosen={level}
                 onChoose={(value) => setLevels((now) => ({ ...now, [card.id]: value as OfferLevel }))}
                 onAdd={() => {
-                  if (chosen) onAdd({ membershipPlan: chosen.plan, billing }, { name: `${chosen.name} - ${card.name}`, detail: card.line, picture: null })
+                  // WQ125: the line links back to the page these cards are on (Memberships & Passes).
+                  if (chosen) onAdd({ membershipPlan: chosen.plan, billing }, { name: `${chosen.name} - ${card.name}`, detail: card.line, picture: null, href: thisPage() })
                 }}
                 features={card.benefits}
                 herdFeatures={card.herdBenefits}

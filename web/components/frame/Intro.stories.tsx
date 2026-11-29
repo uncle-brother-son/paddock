@@ -3,7 +3,7 @@ import { useRef } from 'react'
 import { expect, userEvent, waitFor } from 'storybook/test'
 
 import { INTRO_SEEN_KEY, startIntro } from '@/lib/frame/intro'
-import { DURATION_LONG, EASE_SMOOTH_CSS, INTRO_PAUSE } from '@/lib/motion/tokens'
+import { DURATION_LONG, EASE_SMOOTH_CSS, INTRO_PAUSE, INTRO_WAIT } from '@/lib/motion/tokens'
 
 import { IntroPanel } from './Intro'
 import { SamplePage } from './sample-content'
@@ -69,19 +69,21 @@ const letRun = (panel: HTMLElement) => {
 }
 
 const LONG = DURATION_LONG * 1000
+const WAIT = INTRO_WAIT * 1000
 const PAUSE = INTRO_PAUSE * 1000
 
 /** The panel with none of it masked away, as a browser reports its clip. */
 const WHOLE = /^inset\(0px( 0px 0%)?\)$/
 
-/** When each part of the intro starts, in milliseconds from its start (WQ53): 2,880 in all. */
-const AT = { logo: PAUSE, rise: PAUSE + LONG, held: PAUSE + LONG * 2, mask: PAUSE * 2 + LONG * 2, end: PAUSE * 2 + LONG * 3 }
+/** When each part of the intro starts, in milliseconds from its start (WQ53; W88, WQ126: the first wait Figma's 400): 2,800 in all. */
+const AT = { logo: WAIT, rise: WAIT + LONG, held: WAIT + LONG * 2, mask: WAIT + PAUSE + LONG * 2, end: WAIT + PAUSE + LONG * 3 }
 
 /**
  * Wayne's intro (Figma 04 Animations, Intro 1 to 3): press "Play the intro". A pause on the full Moss panel; the logo
  * fades in at the middle of the window; it slides up as "Hebden Bridge" fades in beneath it; a pause; the panel is
- * masked away to the top. Three transitions of the long duration with the smooth curve, and two pauses of 480 ms
- * (WQ53): 2,880 ms in all. A key or a click ends it at once.
+ * masked away to the top. Three transitions of the long duration with the smooth curve, a wait of 400 ms before the
+ * logo and a pause of 480 ms before the mask (Figma's prototype; W88, WQ126): 2,800 ms in all. A key or a click ends
+ * it at once.
  */
 export const PlayIt: Story = {
   name: 'Play it',
@@ -107,9 +109,9 @@ export const PlayIt: Story = {
         return `${(animation as CSSAnimation).animationName} ${timing.delay} ${timing.duration}`
       })
       .sort()
-    // (Sorted as words: "1120" comes before "480".)
+    // (Sorted as words: "1040" comes before "400".)
     await expect(timings).toEqual([`intro-fade ${AT.rise} ${LONG}`, `intro-fade ${AT.logo} ${LONG}`, `intro-mask ${AT.mask} ${LONG}`, `intro-rise ${AT.rise} ${LONG}`])
-    await expect([PAUSE, LONG, AT.end]).toEqual([480, 640, 2880])
+    await expect([WAIT, PAUSE, LONG, AT.end]).toEqual([400, 480, 640, 2800])
     // Each on the smooth curve, as the stylesheet's token has it (WQ88).
     for (const animation of running) {
       const [first] = (animation.effect as KeyframeEffect).getKeyframes()

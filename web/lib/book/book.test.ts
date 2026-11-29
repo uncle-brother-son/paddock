@@ -233,20 +233,20 @@ describe('"Your booking"', () => {
       when: '07:00 - Thursday 26 November',
       startsAt: '2026-11-26T07:00:00+00:00',
       detail: '60 min - Public - Off-Peak',
-      people: { key: 'people', label: '1 Person', value: '£15.00' },
+      people: { key: 'people', label: '1 Person', value: '£15' },
       addOns: [],
-      total: '£15.00',
+      total: '£15',
     })
     const three = bookingSummary(chosenSession('public', PUBLIC, 3, QUOTE)!, ADD_ONS, {})
-    expect([three.people.label, three.people.value, three.total]).toEqual(['3 People', '£45.00', '£45.00'])
+    expect([three.people.label, three.people.value, three.total]).toEqual(['3 People', '£45', '£45'])
   })
 
   it("a private booking says which group's price it is, and has no band in its line", () => {
     const quote = (people: number, total: string): BookingQuote => ({ session: PRIVATE.id, people, reason: null, mostPeople: 10, total, lines: [{ who: 'group', people, each: null, total }] })
     const four = bookingSummary(chosenSession('private', PRIVATE, 4, quote(4, '90.00'))!, ADD_ONS, {})
-    expect([four.detail, four.people.label, four.people.value, four.total]).toEqual(['60 min - Private', '4 People - Group price for 1 to 6', '£90.00', '£90.00'])
+    expect([four.detail, four.people.label, four.people.value, four.total]).toEqual(['60 min - Private', '4 People - Group price for 1 to 6', '£90', '£90'])
     const seven = bookingSummary(chosenSession('private', PRIVATE, 7, quote(7, '105.00'))!, ADD_ONS, {})
-    expect([seven.people.label, seven.people.value]).toEqual(['7 People - Group price for 7', '£105.00'])
+    expect([seven.people.label, seven.people.value]).toEqual(['7 People - Group price for 7', '£105'])
     const alone = bookingSummary(chosenSession('private', PRIVATE, 1, quote(1, '90.00'))!, ADD_ONS, {})
     expect(alone.people.label).toBe('1 Person - Group price for 1 to 6')
   })
@@ -254,14 +254,14 @@ describe('"Your booking"', () => {
   it('each add-on chosen has its line, in the add-ons\' own order, and the total is the lines added up in whole pence', () => {
     const summary = bookingSummary(chosenSession('public', PUBLIC, 3, QUOTE)!, ADD_ONS, { coffee: 3, towel: 2, knoll: 0, gone: 4 })
     expect(summary.addOns).toEqual([
-      { key: 'towel', label: 'One Towel Hire × 2', value: '£6.00' },
+      { key: 'towel', label: 'One Towel Hire × 2', value: '£6' },
       { key: 'coffee', label: 'Cold Brew × 3', value: '£13.50' },
     ])
     expect(summary.total).toBe('£64.50')
     // Pence that a sum in pounds gets wrong (0.10 three times is 0.30000000000000004): whole pence, so never.
     const pennies = bookingSummary(chosenSession('public', PUBLIC, 3, QUOTE)!, ADD_ONS, { tea: 3, coffee: 1 })
     expect([pennies.addOns.map((line) => line.value), pennies.total]).toEqual([['£4.50', '£0.30'], '£49.80'])
-    expect(bookingSummary(chosenSession('public', PUBLIC, 3, QUOTE)!, ADD_ONS, { towel: 99 }).total).toBe('£342.00')
+    expect(bookingSummary(chosenSession('public', PUBLIC, 3, QUOTE)!, ADD_ONS, { towel: 99 }).total).toBe('£342')
   })
 })
 

@@ -123,6 +123,9 @@ const BAG_EXTRA_SQL = `,
 
 const text = (amount: number): string => (Math.round(amount * 100) / 100).toFixed(2)
 const pence = (money: string): number => Math.round(Number(money) * 100)
+/** W88 (WQ122): prices added in whole pence, as text; null with none to add (no guests). */
+const together = (amounts: readonly number[]): string | null =>
+  amounts.length === 0 ? null : text(amounts.reduce((sum, amount) => sum + Math.round(amount * 100), 0) / 100)
 
 // --- The basket
 
@@ -431,6 +434,11 @@ function answer(input: BagQuoteInput, priced: Priced): BagQuoteOutput {
         charged: text(addon.charged),
       })),
       price: text(priced?.price ?? 0),
+      // WQ122: the guests' seats (a guest always pays, by the seat's own price; a private booking has none).
+      guestsPrice:
+        priced?.bookingType === 'public'
+          ? together(priced.seats.filter((seat) => seat.kind !== 'account_holder').map((seat) => (seat.payBy === 'paid' ? (seat.unitPrice ?? 0) : 0)))
+          : null,
       discount: text(priced?.discount ?? 0),
       leftOut: priced?.leftOut ?? true,
       problem: problem ? bookingWords(problem, session, line.people) : null,
@@ -453,6 +461,8 @@ function answer(input: BagQuoteInput, priced: Priced): BagQuoteOutput {
         publicPrice: eventFacts?.price_public ? text(Number(eventFacts.price_public)) : null,
       })),
       price: text(priced?.listTotal ?? 0),
+      // WQ122: every place but the account holder's, each at its own price.
+      guestsPrice: together((priced?.places ?? []).filter((place) => place.attendeeType !== 'account_holder').map((place) => place.unitPrice)),
       discount: text(priced?.discount ?? 0),
       placesLeft,
       leftOut: priced?.leftOut ?? true,

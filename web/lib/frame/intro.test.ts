@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { InlineScript } from '@/components/ui/InlineScript'
-import { DURATION_LONG, INTRO_PAUSE } from '@/lib/motion/tokens'
+import { DURATION_LONG, INTRO_PAUSE, INTRO_WAIT } from '@/lib/motion/tokens'
 
 import { INTRO_SCRIPT, INTRO_SEEN_KEY, startIntro } from './intro'
 
@@ -237,19 +237,20 @@ describe('the intro in the page and the stylesheet', () => {
     expect(css).toMatch(/@utility intro \{\s*display: none;\s*&\[data-intro="play"\] \{\s*display: flex;/)
   })
 
-  it('three transitions, each the long duration with the smooth curve, with its two pauses (WQ53): a pause, the logo, the rise and the location, a pause, the mask', () => {
+  it('three transitions, each the long duration with the smooth curve, with its two holds (WQ53, W88): a wait, the logo, the rise and the location, a pause, the mask', () => {
     const css = read('app/globals.css')
     const long = 'var(--duration-long)'
+    const wait = 'var(--intro-wait)'
     const pause = 'var(--intro-pause)'
-    // The logo waits out the first pause; the rise and the location follow the logo at once.
-    expect(css).toContain(`animation: intro-fade ${long} var(--ease-smooth) ${pause} both;`)
-    expect(css).toContain(`animation: intro-rise ${long} var(--ease-smooth) calc(${pause} + ${long}) both;`)
-    expect(css).toContain(`animation: intro-fade ${long} var(--ease-smooth) calc(${pause} + ${long}) both;`)
-    // The mask waits out both pauses and the two transitions before it.
-    expect(css).toContain(`animation: intro-mask ${long} var(--ease-smooth) calc(${pause} * 2 + ${long} * 2) both;`)
-    // 480 + 640 + 640 + 480 + 640: 2,880 ms in all.
-    expect([INTRO_PAUSE, DURATION_LONG]).toEqual([0.48, 0.64])
-    expect(INTRO_PAUSE * 2 + DURATION_LONG * 3).toBeCloseTo(2.88)
+    // The logo waits out the first hold; the rise and the location follow the logo at once.
+    expect(css).toContain(`animation: intro-fade ${long} var(--ease-smooth) ${wait} both;`)
+    expect(css).toContain(`animation: intro-rise ${long} var(--ease-smooth) calc(${wait} + ${long}) both;`)
+    expect(css).toContain(`animation: intro-fade ${long} var(--ease-smooth) calc(${wait} + ${long}) both;`)
+    // The mask waits out both holds and the two transitions before it.
+    expect(css).toContain(`animation: intro-mask ${long} var(--ease-smooth) calc(${wait} + ${pause} + ${long} * 2) both;`)
+    // W88 (WQ126), Figma's prototype: 400 + 640 + 640 + 480 + 640: 2,800 ms in all.
+    expect([INTRO_WAIT, INTRO_PAUSE, DURATION_LONG]).toEqual([0.4, 0.48, 0.64])
+    expect(INTRO_WAIT + INTRO_PAUSE + DURATION_LONG * 3).toBeCloseTo(2.8)
   })
 
   it('the pauses hold nothing up: the page is whole beneath the panel, and a key or a click still ends it at once', () => {

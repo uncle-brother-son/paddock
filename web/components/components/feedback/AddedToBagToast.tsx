@@ -21,7 +21,9 @@ type AddedToBagToastProps = {
 }
 
 /**
- * Figma "AddedToBagToast" (04 Components > Feedback, 1174:13138; over a page 934:11191, on a phone 1399:29959). WQ111:
+ * Figma "AddedToBagToast" (04 Components > Feedback, 1174:13138; over a page 934:11191, on a phone 1399:29959). W88
+ * (WQ124, replacing WQ111): no longer shown on the site, which opens the bag instead; kept, with its stories, as
+ * Figma still draws it, until Wayne says it can go. WQ111 was:
  * only a session booking shows it, once it is in the bag. Dark, 4px corners, 20px above, 16px each side and 24px
  * below: the tick and "Your booking has been Added to your bag" in Copy 12, and 24px under them "Book another session"
  * and "View bag" (Button Type=secondary, Big=No, 4px apart, wrapping on a phone as drawn), with Close at the top right

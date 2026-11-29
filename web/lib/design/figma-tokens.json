@@ -75,9 +75,10 @@
   },
   "motion": {
     "ease-smooth": "cubic-bezier(0.22, 1, 0.36, 1) (WQ88, Wayne, 27 Nov: the site's one curve, the same in CSS and in Motion; it replaces the spring of WQ55 and WQ56)",
-    "duration-short": "320ms (hovers; the menu)",
-    "duration-long": "640ms (page transitions; each of the intro's 3 transitions; the Product Info Panel's slide, as the Bag is prototyped)",
-    "intro-pause": "480ms (the intro's two holds: on the full panel before the logo, and before the mask; WQ53)",
+    "duration-short": "320ms (hovers; the info panels; the booking panel opening from 768px, as prototyped)",
+    "duration-long": "640ms (page transitions; each of the intro's 3 transitions; W88: the menu and its hover, the booking panel, the bag and sign-in, prototyped at Figma's Slow spring, 667ms)",
+    "intro-wait": "400ms (the intro's first hold, on the full panel before the logo: Figma's prototype, W88, WQ126)",
+    "intro-pause": "480ms (the intro's second hold, before the mask; WQ53)",
     "decisions": "WQ20-WQ23, WQ49, WQ53, WQ88 (the curve; it replaces WQ55 and WQ56; durations stay) in briefs/W03-decisions.md"
   }
 }

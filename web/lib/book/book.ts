@@ -1,6 +1,6 @@
 import { inLondon, MONTHS, WEEKDAYS, whenLine } from '@/lib/dates'
 import type { SizedImage } from '@/lib/sanity/image'
-import { inPence, pounds, poundsAndPence } from '@/lib/shop/money'
+import { inPence, pounds } from '@/lib/shop/money'
 
 import type { BookingQuote, PrivateSession, PublicSession } from './api'
 
@@ -193,8 +193,8 @@ export type BookingSummaryView = {
 
 const groupWords = (group: Pick<GroupPrice, 'from' | 'to'>): string => (group.from === group.to ? `Group price for ${group.to}` : `Group price for ${group.from} to ${group.to}`)
 
-/** Whole pence as money with its pence written, the site's one way: 4300 is "£43.00", 166050 "£1,660.50". Integers only, so nothing is rounded. */
-const penceAsPounds = (pence: number): string => poundsAndPence(`${Math.trunc(pence / 100)}.${two(pence % 100)}`)
+/** Whole pence as money, the site's one way (WQ123): 4300 is "£43", 450 "£4.50", 166050 "£1,660.50". Integers only, so nothing is rounded. */
+const penceAsPounds = (pence: number): string => pounds(`${Math.trunc(pence / 100)}.${two(pence % 100)}`)
 
 /**
  * "Your booking" for a visitor who isn't signed in: the session, one people line with booking-quote's total (a
@@ -217,7 +217,7 @@ export function bookingSummary(chosen: ChosenSession, addOns: readonly BookAddOn
     when: whenLine(session.startsAt),
     startsAt: session.startsAt,
     detail: view === 'public' ? `${sessionLength(session.minutes)} - Public - ${session.band}` : `${sessionLength(session.minutes)} - Private`,
-    people: { key: 'people', label: group ? `${peopleWord(people)} - ${groupWords(group)}` : peopleWord(people), value: poundsAndPence(chosen.total) },
+    people: { key: 'people', label: group ? `${peopleWord(people)} - ${groupWords(group)}` : peopleWord(people), value: pounds(chosen.total) },
     addOns: picked.map(({ addOn, quantity, pence }) => ({ key: addOn.id, label: `${addOn.name} × ${quantity}`, value: penceAsPounds(pence) })),
     total: penceAsPounds(total),
   }

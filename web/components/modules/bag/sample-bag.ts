@@ -13,6 +13,9 @@ const drawn = (colour: string, alt: string): BagPicture => {
   return { src, srcSet: `${src} 400w`, alt }
 }
 
+/** W88 (WQ125): where each line links, as the page that added it would say (Sanity's Memberships & Passes page). */
+export const MEMBERSHIPS_PAGE = '/memberships-and-passes'
+
 const SESSION_ID = '0b8f6a52-6c1e-4a3b-9d2f-1f5c7e9a0b11'
 const SESSION_AT = '2026-11-12T08:00:00+00:00'
 const EVENT_AT = '2026-12-27T16:00:00+00:00'
@@ -24,8 +27,8 @@ const SESSION_SHOW: BagShow = {
   startsAt: SESSION_AT,
   session: { view: 'public', session: { id: SESSION_ID, startsAt: SESSION_AT, minutes: 60, service: 'Contrast Therapy', band: 'Off-Peak' }, group: null },
 }
-const EVENT_SHOW: BagShow = { name: 'Aufguss Session with Henry', detail: null, picture: drawn('#3f6f73', 'Two people in the cold plunge tubs'), startsAt: EVENT_AT }
-const TEE_SHOW: BagShow = { name: 'The Paddock T-Shirt', detail: 'Brown - Medium', picture: drawn('#5b3424', 'The Paddock T-Shirt in brown') }
+const EVENT_SHOW: BagShow = { name: 'Aufguss Session with Henry', detail: null, picture: drawn('#3f6f73', 'Two people in the cold plunge tubs'), startsAt: EVENT_AT, href: '/events/aufguss-session-with-henry' }
+const TEE_SHOW: BagShow = { name: 'The Paddock T-Shirt', detail: 'Brown - Medium', picture: drawn('#5b3424', 'The Paddock T-Shirt in brown'), href: '/shop/the-paddock-t-shirt-brown' }
 
 export const sessionLine = (people: number, addOns: { addOn: string; quantity: number }[]): BagItem => ({
   lineId: 'line-session',
@@ -39,15 +42,15 @@ export const eventLine = (places: number): BagItem => ({ lineId: 'line-event', s
 export const teeLine = (quantity: number): BagItem => ({ lineId: 'line-tee', show: TEE_SHOW, kind: 'product', product: 'product-tee-brown', size: 'Medium', quantity })
 export const giftLine = (format: 'digital' | 'physical'): BagItem => ({
   lineId: 'line-gift',
-  show: { name: 'Gift Card', detail: format === 'digital' ? 'Digital' : 'Physical', picture: null },
+  show: { name: 'Gift Card', detail: format === 'digital' ? 'Digital' : 'Physical', picture: null, href: format === 'digital' ? '/shop/gift-card' : '/shop/gift-card?format=physical' },
   kind: 'gift_card',
   giftCard: 'gift-card',
   format,
   amount: '60.00',
   recipient: format === 'digital' ? { name: 'Sam', email: 'sam@gmail.com', message: 'Happy birthday, Sam. Enjoy the sauna!' } : null,
 })
-export const membershipLine: BagItem = { lineId: 'line-membership', show: { name: 'Core - 4 Session Membership', detail: '4 sessions a month', picture: null }, kind: 'membership', membershipPlan: 'plan-core-4', billing: 'monthly' }
-export const passLine: BagItem = { lineId: 'line-pass', show: { name: '5 Session Passes', detail: null, note: 'Valid for 3 months', picture: null }, kind: 'session_pass', sessionPass: 'pass-5-core' }
+export const membershipLine: BagItem = { lineId: 'line-membership', show: { name: 'Core - 4 Session Membership', detail: '4 sessions a month', picture: null, href: MEMBERSHIPS_PAGE }, kind: 'membership', membershipPlan: 'plan-core-4', billing: 'monthly' }
+export const passLine: BagItem = { lineId: 'line-pass', show: { name: '5 Session Passes', detail: null, note: 'Valid for 3 months', picture: null, href: MEMBERSHIPS_PAGE }, kind: 'session_pass', sessionPass: 'pass-5-core' }
 
 const TOWEL = [{ addOn: 'towel-one', quantity: 1 }]
 const TOWEL_CHARGED = [{ addOn: 'towel-one', name: 'One Towel Hire', quantity: 1, charged: '3.00' }]
@@ -70,6 +73,7 @@ const bookingAnswer = (over: Partial<BagBookingAnswer>): BagBookingAnswer => ({
   seats: [seat('you', '15.00')],
   addOns: TOWEL_CHARGED,
   price: '15.00',
+  guestsPrice: null,
   discount: '0.00',
   leftOut: false,
   problem: null,
@@ -84,6 +88,8 @@ const eventAnswer = (member: boolean, places: number): BagEventAnswer => ({
     index === 0 && member ? { who: 'you' as const, priceLevel: 'herd' as const, price: '20.00', publicPrice: '25.00' } : { who: index === 0 ? ('you' as const) : ('guest' as const), priceLevel: 'public' as const, price: '25.00', publicPrice: '25.00' },
   ),
   price: member ? '45.00' : '25.00',
+  // The guests' places together, as the Worker gives them (WQ122): each at the public £25.
+  guestsPrice: places > 1 ? `${25 * (places - 1)}.00` : null,
   discount: '0.00',
   placesLeft: 6,
   leftOut: false,
@@ -116,7 +122,7 @@ const totals = (credits: number, subtotal: string, postage: string, total: strin
 /** "Bag — Old member, full bag" (1175:15830): seven in the bag; a credit for the session, the member's price for the event, postage free. */
 export const MEMBER_BAG: BagItem[] = [sessionLine(2, TOWEL), eventLine(2), teeLine(2), giftLine('physical')]
 export const MEMBER_QUOTE: BagQuoteOutput = {
-  bookings: [bookingAnswer({ people: 2, seats: [seat('you', '15.00', true), seat('guest', '15.00')], price: '15.00' })],
+  bookings: [bookingAnswer({ people: 2, seats: [seat('you', '15.00', true), seat('guest', '15.00')], price: '15.00', guestsPrice: '15.00' })],
   events: [eventAnswer(true, 2)],
   products: [teeAnswer(2, '90.00')],
   giftCards: [giftAnswer('physical')],
@@ -143,7 +149,7 @@ export const NON_MEMBER_QUOTE: BagQuoteOutput = {
 export const WITH_MEMBERSHIP_BAG: BagItem[] = [sessionLine(2, TOWEL), eventLine(2), teeLine(1), giftLine('digital'), membershipLine]
 export const WITH_MEMBERSHIP_QUOTE: BagQuoteOutput = {
   ...MEMBER_QUOTE,
-  bookings: [bookingAnswer({ people: 2, seats: [{ ...seat('you', '15.00', true), creditFrom: { kind: 'membership', boughtHere: true } }, seat('guest', '15.00')], price: '15.00' })],
+  bookings: [bookingAnswer({ people: 2, seats: [{ ...seat('you', '15.00', true), creditFrom: { kind: 'membership', boughtHere: true } }, seat('guest', '15.00')], price: '15.00', guestsPrice: '15.00' })],
   products: [teeAnswer(1, '45.00')],
   giftCards: [giftAnswer('digital')],
   membership: { membershipPlan: 'plan-core-4', billing: 'monthly', price: '45.00', discount: '0.00', renewsOn: '2026-12-12', creditsUsable: true, leftOut: false, problem: null },

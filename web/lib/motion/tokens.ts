@@ -55,15 +55,25 @@ export function EASE_SMOOTH(progress: number): number {
   return MOVEMENT.at(t)
 }
 
-/** Hovers, the menu, and the shade behind it. Seconds. */
+/** Hovers, and the info panels with their shade; the booking panel's opening from 768px (W88, WQ126: as Figma's prototype). Seconds. */
 export const DURATION_SHORT = 0.32
 
-/** Page transitions, each of the intro's three transitions, and the Product Info Panel's slide with its shade (WQ49: as the Bag is prototyped). Seconds. */
+/**
+ * Page transitions, each of the intro's three transitions, and (W88, WQ126: Figma's prototype runs each on its Slow
+ * spring for 667 ms, and this is the nearer) the menu, its hover, the booking panel, the bag and sign-in, each with
+ * its shade. Seconds.
+ */
 export const DURATION_LONG = 0.64
 
 /**
- * The intro's two holds (WQ53): on the full panel before the logo, and on the logo and the location before the
- * mask. Seconds. A wait between two animations, never an animation's own duration.
+ * The intro's first hold, on the full panel before the logo (W88, WQ126: Figma's prototype, Intro 1's 0.4 s; it was
+ * WQ53's 480 ms). Seconds. A wait before an animation, never an animation's own duration.
+ */
+export const INTRO_WAIT = 0.4
+
+/**
+ * The intro's second hold (WQ53), on the logo and the location before the mask (the prototype's Intro 3: 0.48 s).
+ * Seconds. A wait between two animations, never an animation's own duration.
  */
 export const INTRO_PAUSE = 0.48
 

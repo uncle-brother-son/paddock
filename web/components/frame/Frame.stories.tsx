@@ -1,7 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
-import { expect, userEvent, waitFor } from 'storybook/test'
+import { expect, userEvent, waitFor, within } from 'storybook/test'
 
 import { OverlayTexture } from '@/components/ui/media/Overlay'
+import { addToBag, bagStore } from '@/lib/shop/bag'
 
 import { FrameShell } from './FrameShell'
 import { EMPTY_FRAME, SAMPLE_FRAME, SamplePage } from './sample-content'
@@ -75,6 +76,36 @@ export const SkipToContent: Story = {
     await expect(canvasElement.querySelector('#main')).toHaveFocus()
     // The next Tab goes on into the page, not back to the header.
     await expect(getComputedStyle(skip).opacity).toBe('0')
+  },
+}
+
+/**
+ * W88 (WQ124, replacing WQ111): adding anything to the bag, from any page (here a product's Add to bag, as its page
+ * calls it), opens the bag showing what was added; the same again opens it again. No toast is shown. (The bag's
+ * figures come from the Worker, which Storybook doesn't have: its "couldn't load" line shows.)
+ */
+export const AddingOpensTheBag: Story = {
+  name: 'Adding opens the bag',
+  globals: { viewport: { value: 'desktop', isRotated: false } },
+  play: async ({ canvasElement }) => {
+    bagStore.setState({ items: [], added: null })
+    const drawer = canvasElement.querySelector('[data-bag="drawer"]') as HTMLElement
+    await expect(getComputedStyle(drawer).visibility).toBe('hidden')
+    const tee = { name: 'The Paddock T-Shirt', detail: 'Brown - Medium', picture: null, href: '/shop/the-paddock-t-shirt-brown' }
+    addToBag({ product: 'product-tee-brown', size: 'Medium' }, tee)
+    await waitFor(() => expect(getComputedStyle(drawer).visibility).toBe('visible'))
+    const bag = within(drawer)
+    await expect(bag.getByRole('heading', { name: 'Bag (1)' })).toBeVisible()
+    await expect(bag.getByRole('link', { name: 'The Paddock T-Shirt' })).toHaveAttribute('href', tee.href)
+    await expect(canvasElement.querySelector('[data-toast]')).toBeNull()
+    await userEvent.click(bag.getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(getComputedStyle(drawer).visibility).toBe('hidden'), { timeout: 3000 })
+    // The same size again: the same line, one more, and the bag opens again on it.
+    addToBag({ product: 'product-tee-brown', size: 'Medium' }, tee)
+    await waitFor(() => expect(getComputedStyle(drawer).visibility).toBe('visible'))
+    await expect(bag.getByRole('heading', { name: 'Bag (2)' })).toBeVisible()
+    await userEvent.keyboard('{Escape}')
+    bagStore.setState({ items: [], added: null })
   },
 }
 

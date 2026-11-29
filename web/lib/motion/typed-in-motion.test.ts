@@ -26,7 +26,7 @@ const TOKEN_LINES: Readonly<Record<string, readonly RegExp[]>> = {
   'app/globals.css': [
     /^--ease-smooth: cubic-bezier\(0\.22, 1, 0\.36, 1\);$/,
     /^--duration-(short|long): \d+ms;$/,
-    /^--intro-pause: \d+ms;$/,
+    /^--intro-(wait|pause): \d+ms;$/,
     // WQ109: the loading ring's steady turn (components/ui/Spinner.tsx).
     /^--duration-spin(-reduced)?: \d+ms;$/,
     /^--ease-steady: linear;$/,
@@ -110,6 +110,7 @@ describe('no animation has a curve or a duration of its own (W71, WQ21 and WQ23)
       `--ease-smooth: ${EASE_SMOOTH_CSS};`,
       '--duration-short: 320ms;',
       '--duration-long: 640ms;',
+      '--intro-wait: 400ms;',
       '--intro-pause: 480ms;',
       '--duration-spin: 800ms;',
       '--duration-spin-reduced: 2400ms;',

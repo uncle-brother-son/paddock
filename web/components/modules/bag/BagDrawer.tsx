@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 
 import { Icon } from '@/components/brand/Icon'
 import { BagItem } from '@/components/components/cards/BagItem'
@@ -36,6 +36,10 @@ type BagDrawerProps = {
   onEditAddOns: (lineId: string) => void
   onAnotherTime: (lineId: string) => void
   onCheckout: () => void
+  /** W88 (WQ124): the line just added: the bag opens showing it (scrolled to, where the lines scroll). */
+  shownLine?: string | null
+  /** W88: its shade is there at once, with no fade, taking the booking panel's place. */
+  shadeAtOnce?: boolean
 }
 
 /** A line with a reduction kept from an earlier answer, as the answer that lowered it drew it. */
@@ -63,14 +67,29 @@ const inDrawnOrder = (lines: BagLineView[]): BagLineView[] => [...lines.filter((
  * every line left out.
  *
  * It slides in from the right with its shade, as the Product Info Panel does (WQ49: "as the Bag is prototyped"), over
- * the short duration with the smooth curve (WQ88); with reduced motion on it is just there or not. A popup by the
- * build standards (components/ui/usePopup.ts): focus moves in, to Close; the page behind is inert and does not scroll;
- * Esc, Close and the shade close it; focus goes back to what opened it. It has no address (docs/url-map.md).
+ * the long duration with the smooth curve, both ways and on every screen (W88, WQ126: Figma's prototype, Homepage to
+ * Bag and back, runs its Slow spring for 667 ms; the nearest of the two durations is 640); with reduced motion on it is
+ * just there or not. A popup by the build standards (components/ui/usePopup.ts): focus moves in, to Close; the page
+ * behind is inert and does not scroll; Esc, Close and the shade close it; focus goes back to what opened it. It has no
+ * address (docs/url-map.md). W88 (WQ124): an add opens it on the line added; (WQ125) a line's link closes it as the
+ * page changes, and it goes on closing over the page transition (`frame-fixed-bag`).
  */
-export function BagDrawer({ open, onClose, items, quote, reductions = {}, onCount, onRemove, onEditAddOns, onAnotherTime, onCheckout }: BagDrawerProps) {
+export function BagDrawer({ open, onClose, items, quote, reductions = {}, onCount, onRemove, onEditAddOns, onAnotherTime, onCheckout, shownLine = null, shadeAtOnce = false }: BagDrawerProps) {
   const drawer = useRef<HTMLDivElement>(null)
   const close = useRef<HTMLButtonElement>(null)
   usePopup({ open, onClose, popup: drawer, firstFocus: close })
+
+  // The line just added is brought into view where the lines scroll (the newest is the last), without moving focus.
+  // Only the lines' own box is scrolled: never the page beneath, which stays where it was.
+  useEffect(() => {
+    const list = drawer.current?.querySelector<HTMLElement>('[data-bag="lines"]')
+    const line = shownLine ? list?.querySelector<HTMLElement>(`[data-line-id="${CSS.escape(shownLine)}"]`) : null
+    if (!open || !list || !line) return
+    const top = line.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop
+    const bottom = top + line.offsetHeight
+    if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight
+    else if (top < list.scrollTop) list.scrollTop = top
+  }, [open, shownLine])
 
   const count = bagCount(items)
   const lines = inDrawnOrder(bagLines(items, quote.quote).map((line) => withReduction(line, reductions[line.lineId])))
@@ -81,7 +100,7 @@ export function BagDrawer({ open, onClose, items, quote, reductions = {}, onCoun
 
   return (
     <>
-      <Overlay open={open} onClick={onClose} />
+      <Overlay open={open} onClick={onClose} opening="duration-long" still={shadeAtOnce} />
       <div
         ref={drawer}
         role="dialog"
@@ -91,7 +110,7 @@ export function BagDrawer({ open, onClose, items, quote, reductions = {}, onCoun
         data-bag="drawer"
         data-frame-popup=""
         data-lenis-prevent=""
-        className={`fixed inset-12 z-30 flex flex-col gap-24 overflow-clip rounded-s bg-surface-primary px-16 pt-20 pb-24 duration-short ease-smooth md:left-auto md:w-[519px] ${open ? 'visible translate-x-0 transition-[translate]' : 'invisible translate-x-[calc(100%_+_var(--spacing-12))] transition-[translate,visibility]'}`}
+        className={`frame-fixed-bag fixed inset-12 z-30 flex flex-col gap-24 overflow-clip rounded-s bg-surface-primary px-16 pt-20 pb-24 duration-long ease-smooth md:left-auto md:w-[519px] ${open ? 'visible translate-x-0 transition-[translate]' : 'invisible translate-x-[calc(100%_+_var(--spacing-12))] transition-[translate,visibility]'}`}
       >
         <h2 id="bag-title" className="shrink-0 text-label-12 text-text-primary">
           Bag ({count})
@@ -111,6 +130,7 @@ export function BagDrawer({ open, onClose, items, quote, reductions = {}, onCoun
                     picture={pictures.get(line.lineId) ?? null}
                     onCount={(to) => onCount(line.lineId, to)}
                     onRemove={() => onRemove(line.lineId)}
+                    onFollow={onClose}
                     {...(line.kind === 'booking' ? { onEditAddOns: () => onEditAddOns(line.lineId), onAnotherTime: () => onAnotherTime(line.lineId) } : {})}
                   />
                 ))}
