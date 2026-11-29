@@ -3358,9 +3358,63 @@ order still places one of each until W86c.
   `eventBookingIds` and `giftCards`, and a refusal's details its `line` and `available`, **only for a basket sent in list
   form**: the idempotency rows hold each answer, so a single-field basket (the published staff app's) is answered byte
   for byte as before and no recording moves.
-- **The order route (`orders/place-order.ts`, `oneOfEach`)** answers NOT_BUILT before anything is touched for more than
-  one booking, event, gift card bought or gift card used (`details.notBuilt` names which), and for a booking on `auto`
-  (its credit isn't known before T1's locks), until W86c. A list of one is turned back into the single fields T1 writes.
+- **The order route (`orders/place-order.ts`, `oneOfEach`)** answered NOT_BUILT before anything was touched for more
+  than one booking, event, gift card bought or gift card used, and for a booking on `auto`, until W86c1 (below), which
+  keeps it only for several events (`refuseNotBuilt`) until W86c2.
 - Rule tests: `orders/several-of-each.test.ts` (all of the above, the order route's refusals and answers),
   `orders/price-basket-postgres.test.ts` "W86b" (three sessions and two events in one statement on real Postgres),
   `orders/price-basket.test.ts` and `orders/w14a.test.ts` (the old problems with their line).
+
+## Several bookings and gift cards in one order: the write, its locks and its undo (W86c1)
+
+The W86a plan's W86c1 row (sections 4 and 5.2 item 1). The order writes every booking, gift card bought and gift card
+used, and a booking on `auto`; **several events still answer NOT_BUILT until W86c2** (an event booking's money owed is
+its order's, so two events would share one figure: plan 5.2 item 3). A single-field basket is written, undone and
+answered exactly as before: no recording moved.
+
+- **Locks (`orders/locks.ts`).** Every kind is a list, sorted by id inside its LOCK_ORDER place (the statement sorts
+  before it locks): the sessions, the credit periods covering today, the passes, the memberships, the variants, the
+  events and the gift cards used. Two orders on the same sessions in opposite basket order queue instead of deadlocking
+  (the 50-race test and its control on real Postgres). **For a booking on `auto`** (`customersOwnCredits`) the periods
+  covering today of every active membership of the customer's and every pass of theirs with a session left are locked
+  before the facts are read, so what the facts choose is current until commit; the booking spends from the period it
+  locked (none locked: `insufficient_membership_credit`).
+- **T1 is still 7 statements** whatever the basket holds (BEGIN, the locks, the facts, the order, the bookings, the
+  audit rows, COMMIT; `place-order.test.ts` pins a basket of three bookings, two gift cards bought and two used). A
+  membership bought here and drawn on adds its two (the allocation and the read: one statement can't see rows the
+  allocation function inserts, so they stay two). Each line is written from its own quote (`quote.bookings[i]`,
+  `quote.events[j]`, the gift card line `gift_card` / `gift_card:<k>`), never by kind.
+- **ORDER_SQL.** N gift cards bought, each with its own new code; each gift card line finds its card by code, each event
+  line its event booking by event, and each attendee its event booking by event (never a single `(SELECT id FROM card)`).
+  A code clash makes the whole statement run again with N new codes. The refusals name the line for a list-form basket:
+  the event that found no room, the product line short of stock, the gift card used whose claim failed.
+- **BOOKINGS_SQL (`orders/write-booking.ts`): every booking in one statement.** One guarded claim per session, one per
+  pass (as many sessions as the order's bookings on it, every one of their sessions covered), and one check per credit
+  period: the live credit bookings already on it **plus this order's** may not pass `credits_allocated`. It replaces
+  the count inside each booking's insert, which can't see the sibling rows the same statement inserts (three bookings
+  on a two-credit period would each have found one left). The bookings are written only when every claim held, so a
+  claim short writes no booking at all; the refusal names the booking that goes over (the one past what the pass or
+  period has left). Add-on credits are one claim per membership for the whole order. The bookings' ids are made by T1
+  (the pending record names them).
+- **The pending record.** One booking: `held_booking`, as before. Several: `held_bookings` (each with its id). Both are
+  read (`heldBookingsOf`), so an order pending across the release is still undone right. Several gift cards used:
+  `gift_card_redemptions` (T2 records `split` for them on the reader). The charge says "bookings", "gift cards",
+  "events" in the plural; one of each is word for word as before (a retried charge sends T1's description).
+- **The undo (`orders/undo-order.ts`) over every part: no `LIMIT 1`.** Every booking of the order is locked in id order
+  straight after the order; every session's places, every pass's sessions (one per booking that took one), every
+  event's places, every event booking, every gift card used and every gift card bought come back or go. `changedSince`
+  checks every booking against the record (by id; "booking 2 of 3 is cancelled") and every event booking. Its audit
+  row keeps the old `parts` (the first of each) and adds the lists only when there are several (L7).
+- **The manual close (`orders/close-stuck.ts`)** gives back what nobody changed, now per booking: an order of several
+  bookings can have one cancelled at the desk (a saved-card payment held more than 15 minutes no longer counts as being
+  paid on the booking screens) and the others not, and those were never paid. A booking still as T1 wrote it goes back
+  as the undo gives it (places, pass session, add-on credits, the booking and its seats); a changed one is left as found.
+  Every event booking still pending, every gift card used and every one bought come back.
+- **After a rollback**, the one-booking-a-day trigger's words carry the day, and a list-form order's refusal names its
+  booking on that day. The overlap constraint names no row (time_conflict on the order; the facts' check names the line
+  in every case but a race, and T1's one retry after a deadlock is unchanged).
+- Rule tests: `orders/several-of-each-order.test.ts` (the rows of a three-booking order, `auto`, the undo, the reader's
+  cancel and the manual close over every part, several events written and undone through the test-only
+  `placeOrderPastNotBuiltForTests`, which only tests may call), `orders/place-order-postgres.test.ts` "W86c1" (the races,
+  and the bookings statement writing nothing when one claim is short), `orders/lock-statements.test.ts` (every set
+  sorted), `orders/undo-order.test.ts` (`changedSince` over several bookings).

@@ -8,9 +8,12 @@
 //   finished in Stripe by hand. In one transaction, the order locked first: what old code hasn't changed goes back
 //   exactly as the undo gives it (stock, a gift card used, store credit, the event places while the event booking
 //   is still pending, and anything the order was buying), then the order and its rows go, with an `order.close`
-//   row. The booking's places, its pass session and its add-ons are never given back here: old code owns the
-//   booking now, and its own cancel gives them back. With nothing changed (a compensation finished by hand), it
-//   is the one undo, as the compensation would have ended. Q10 stops counting the order once it is gone.
+//   row. A changed booking's places, its pass session and its add-ons are never given back here: old code owns the
+//   booking now, and its own cancel gives them back. W86c1: a booking of the order nobody has changed (still
+//   confirmed, on its session, with its party, by the pending record) goes back as the undo gives it, with its seats
+//   and add-ons, as it was never paid; an order of several bookings can have one changed (cancelled at the desk once
+//   its card payment was held past 15 minutes) and the others not. With nothing changed (a compensation finished by
+//   hand), it is the one undo, as the compensation would have ended. Q10 stops counting the order once it is gone.
 // - `changed_elsewhere`: a Worker order the old screens moved out of pending (W12a S1): recorded as sorted (an
 //   `order.close` row, which the stuck list and reconcile then leave out). Nothing moved.
 // - `subscription_left`: a subscription left live for an order (W13a to W13d), once a person has cancelled it and
@@ -74,9 +77,22 @@ import { sendOptions, stripeTiming, type StripeTiming } from '@/server/stripe/de
 import { CHANGED_ELSEWHERE, CHANGED_ELSEWHERE_DAYS, CHANGED_ELSEWHERE_WHERE, FINAL_FINDINGS, type ChangedElsewhereFinding } from './changed-elsewhere'
 import { lockForOrder } from './locks'
 import { SUBSCRIPTION_LEFT_ACTION } from './membership'
-import { PROCESSING_MINUTES } from './pending-order'
+import { heldBookingsOf, PROCESSING_MINUTES } from './pending-order'
 import { compensationDefiniteSql, HELD_ORDER_CLOSE_REASONS, SUBSCRIPTIONS_LEFT_SQL } from './stuck-list'
-import { changedSince, PARTS_SQL, undoInTransaction, type LockedOrder, type OrderParts } from './undo-order'
+import {
+  bookingName,
+  changedSince,
+  PARTS_SQL,
+  partsForRecord,
+  placesByEvent,
+  placesBySession,
+  sessionsByPass,
+  UNDO_BOOKING_LOCK_SQL,
+  unchangedBookings,
+  undoInTransaction,
+  type LockedOrder,
+  type OrderParts,
+} from './undo-order'
 import { FLOW_PAYMENT_WATCHED, FLOW_UNDO_BLOCKED_MESSAGE, FlowUndoBlocked, isWorkerCardFlow, isWorkerFlow, readFlow, undoFlowInTransaction } from './reader-flow'
 import { isMissing } from './reader-order'
 import { finishClaimInTransaction, readClaim, type CardPart } from '@/server/rules/bookings/refunds'
@@ -239,22 +255,46 @@ async function heldCompensation(tx: Tx, orderId: string): Promise<Record<string,
 /** W14c (S1): the latest held compensation row says Stripe refused every step left for good (`$1` the order). */
 const COMPENSATION_DEFINITE_ONE_SQL = `SELECT ${compensationDefiniteSql('$1::text')} AS definite`
 
-/** Gives back what old code hasn't changed and removes the order, in one statement (see the header). */
+/**
+ * Gives back what old code hasn't changed and removes the order, in one statement (see the header). W86c1: that
+ * includes each booking nobody has changed ($13, with its places $10, pass sessions $11 and add-on credits $12), as the
+ * undo gives it back: an order of several bookings can have one changed and the others not, and those were never paid.
+ */
 const CLOSE_SQL = `
-WITH stock AS (
+WITH capacity AS (
+  UPDATE sessions s
+  SET total_booked = CASE WHEN x.booking_type = 'private' THEN 0 ELSE s.total_booked - x.party END, updated_at = now()
+  FROM jsonb_to_recordset($10::jsonb) AS x(session_id uuid, booking_type text, party int)
+  WHERE s.id = x.session_id
+  RETURNING s.id
+),
+pass AS (
+  UPDATE customer_session_passes p SET sessions_remaining = p.sessions_remaining + x.n, updated_at = now()
+  FROM jsonb_to_recordset($11::jsonb) AS x(pass_id uuid, n int)
+  WHERE p.id = x.pass_id
+  RETURNING p.id
+),
+credits AS (
+  UPDATE customer_memberships m SET addon_credits_remaining = m.addon_credits_remaining + x.quantity, updated_at = now()
+  FROM jsonb_to_recordset($12::jsonb) AS x(membership_id uuid, quantity int)
+  WHERE m.id = x.membership_id
+  RETURNING m.id
+),
+stock AS (
   UPDATE product_variants v SET stock_quantity = v.stock_quantity + x.quantity, updated_at = now()
   FROM jsonb_to_recordset($2::jsonb) AS x(variant_id uuid, quantity int)
   WHERE v.id = x.variant_id
   RETURNING v.id
 ),
 places AS (
-  UPDATE events e SET places_booked = e.places_booked - $4::int, updated_at = now()
-  WHERE e.id = $3::uuid
+  UPDATE events e SET places_booked = e.places_booked - x.places, updated_at = now()
+  FROM jsonb_to_recordset($3::jsonb) AS x(event_id uuid, places int)
+  WHERE e.id = x.event_id
   RETURNING e.id
 ),
 credit AS (
-  UPDATE customers c SET store_credit_balance = c.store_credit_balance + $6::numeric, updated_at = now()
-  WHERE c.id = $5::uuid AND $6::numeric > 0
+  UPDATE customers c SET store_credit_balance = c.store_credit_balance + $5::numeric, updated_at = now()
+  WHERE c.id = $4::uuid AND $5::numeric > 0
   RETURNING c.id
 ),
 card AS (
@@ -262,19 +302,26 @@ card AS (
   SET remaining_balance = g.remaining_balance + r.amount_used,
       redeemed_at = CASE WHEN g.redeemed_at >= r.redeemed_at THEN NULL ELSE g.redeemed_at END,
       updated_at = now()
-  FROM gift_card_redemptions r
-  WHERE r.order_id = $1::uuid AND g.id = r.gift_card_id
+  FROM (SELECT gift_card_id, sum(amount_used) AS amount_used, min(redeemed_at) AS redeemed_at
+        FROM gift_card_redemptions WHERE order_id = $1::uuid GROUP BY gift_card_id) r
+  WHERE g.id = r.gift_card_id
   RETURNING g.id
 ),
-addon_lines AS (UPDATE addon_order_lines SET order_id = NULL WHERE order_id = $1::uuid RETURNING id),
+addon_lines AS (
+  UPDATE addon_order_lines SET order_id = NULL
+  WHERE order_id = $1::uuid AND (booking_id IS NULL OR NOT (booking_id = ANY($13::uuid[])))
+  RETURNING id
+),
+addon_lines_gone AS (DELETE FROM addon_order_lines WHERE order_id = $1::uuid AND booking_id = ANY($13::uuid[]) RETURNING id),
+booking AS (DELETE FROM bookings WHERE id = ANY($13::uuid[]) RETURNING id),
 ledger AS (DELETE FROM stock_adjustments WHERE reason = 'Sale (Order #' || $1::text || ')' RETURNING id),
 card_use AS (DELETE FROM gift_card_redemptions WHERE order_id = $1::uuid RETURNING id),
 credit_rows AS (DELETE FROM store_credit_transactions WHERE order_id = $1::uuid AND reason = 'redemption' RETURNING id),
 lines AS (DELETE FROM order_line_items WHERE order_id = $1::uuid RETURNING id),
-passes AS (DELETE FROM customer_session_passes WHERE id = ANY($7::uuid[]) RETURNING id),
-memberships AS (DELETE FROM customer_memberships WHERE id = ANY($8::uuid[]) AND stripe_subscription_id IS NULL RETURNING id),
-event_booking AS (DELETE FROM event_bookings WHERE id = $9::uuid RETURNING id),
-bought_card AS (DELETE FROM gift_cards WHERE id = $10::uuid RETURNING id),
+passes AS (DELETE FROM customer_session_passes WHERE id = ANY($6::uuid[]) RETURNING id),
+memberships AS (DELETE FROM customer_memberships WHERE id = ANY($7::uuid[]) AND stripe_subscription_id IS NULL RETURNING id),
+event_booking AS (DELETE FROM event_bookings WHERE id = ANY($8::uuid[]) RETURNING id),
+bought_card AS (DELETE FROM gift_cards WHERE id = ANY($9::uuid[]) RETURNING id),
 removed AS (DELETE FROM orders WHERE id = $1::uuid AND payment_status = 'pending' RETURNING id)
 SELECT (SELECT count(*)::int FROM removed) AS orders_removed,
        (SELECT count(*)::int FROM stock) AS variants_given_back,
@@ -289,9 +336,19 @@ SELECT (SELECT count(*)::int FROM removed) AS orders_removed,
        (SELECT count(*)::int FROM addon_lines) AS addon_lines_kept,
        (SELECT count(*)::int FROM ledger) AS ledger_rows_removed,
        (SELECT count(*)::int FROM card_use) AS gift_card_uses_removed,
-       (SELECT count(*)::int FROM credit_rows) AS store_credit_rows_removed`
+       (SELECT count(*)::int FROM credit_rows) AS store_credit_rows_removed,
+       (SELECT count(*)::int FROM capacity) AS sessions_given_back,
+       (SELECT count(*)::int FROM pass) AS passes_given_back,
+       (SELECT count(*)::int FROM credits) AS memberships_given_back,
+       (SELECT count(*)::int FROM booking) AS bookings_removed,
+       (SELECT count(*)::int FROM addon_lines_gone) AS addon_lines_removed`
 
 type Closed = Record<
+  | 'sessions_given_back'
+  | 'passes_given_back'
+  | 'memberships_given_back'
+  | 'bookings_removed'
+  | 'addon_lines_removed'
   | 'orders_removed'
   | 'variants_given_back'
   | 'events_given_back'
@@ -309,12 +366,26 @@ type Closed = Record<
   number
 >
 
-/** Anything the order was buying that something else uses now: removing it would break that (or fail on a key). */
+/**
+ * W86c1: the add-on credits drawn by the bookings the close gives back (`$2`), by membership, but not from a
+ * membership this order was buying (`$3`: it goes whole).
+ */
+const ADDON_CREDITS_BACK_SQL = `
+SELECT COALESCE(json_agg(json_build_object('membership_id', x.membership_id, 'quantity', x.quantity) ORDER BY x.membership_id), '[]'::json) AS credits
+FROM (SELECT redeemed_membership_id AS membership_id, sum(quantity)::int AS quantity FROM addon_order_lines
+      WHERE order_id = $1::uuid AND booking_id = ANY($2::uuid[]) AND redemption_source = 'membership_credit'
+        AND redeemed_membership_id IS NOT NULL AND NOT (redeemed_membership_id = ANY($3::uuid[]))
+      GROUP BY redeemed_membership_id) x`
+
+/**
+ * Anything the order was buying that something else uses now: removing it would break that (or fail on a key). W86c1:
+ * not the bookings the close gives back (`$5`), which go with it.
+ */
 const IN_USE_SQL = `
-SELECT EXISTS (SELECT 1 FROM bookings WHERE redeemed_session_pass_id = ANY($1::uuid[]) OR redeemed_membership_id = ANY($2::uuid[]))
-    OR EXISTS (SELECT 1 FROM addon_order_lines WHERE redeemed_membership_id = ANY($2::uuid[]))
-    OR EXISTS (SELECT 1 FROM gift_card_redemptions WHERE gift_card_id = $3::uuid AND order_id IS DISTINCT FROM $4::uuid)
-    OR EXISTS (SELECT 1 FROM store_credit_transactions WHERE gift_card_id = $3::uuid) AS in_use`
+SELECT EXISTS (SELECT 1 FROM bookings WHERE (redeemed_session_pass_id = ANY($1::uuid[]) OR redeemed_membership_id = ANY($2::uuid[])) AND NOT (id = ANY($5::uuid[])))
+    OR EXISTS (SELECT 1 FROM addon_order_lines WHERE redeemed_membership_id = ANY($2::uuid[]) AND (booking_id IS NULL OR NOT (booking_id = ANY($5::uuid[]))))
+    OR EXISTS (SELECT 1 FROM gift_card_redemptions WHERE gift_card_id = ANY($3::uuid[]) AND order_id IS DISTINCT FROM $4::uuid)
+    OR EXISTS (SELECT 1 FROM store_credit_transactions WHERE gift_card_id = ANY($3::uuid[])) AS in_use`
 
 async function closeHeldOrder(db: Db, orderId: string, why: string, options: CloseOptions): Promise<CloseStuckOutput> {
   return db.transaction(async (tx) => {
@@ -341,7 +412,9 @@ async function closeHeldOrder(db: Db, orderId: string, why: string, options: Clo
     const held = compensating ? await heldCompensation(tx, orderId) : null
     const byHand = { state: 'done', byHand: true, why, subscriptionId: held?.['subscriptionId'] ?? null, refunded: held?.['refunded'] ?? [], sortedByHand: held?.['left'] ?? [] }
 
-    // 3. What it holds now, and what old code has changed since T1.
+    // 3. What it holds now, and what old code has changed since T1. W86c1: its bookings locked first (straight after the
+    //    order, LOCK_ORDER), as the undo locks them: the close may give back the ones nobody changed.
+    await tx.query(UNDO_BOOKING_LOCK_SQL, [orderId])
     const parts = (await tx.query<OrderParts>(PARTS_SQL, [orderId]))[0] as OrderParts
     const changed = changedSince(snapshot, parts)
     const base = { kind: 'held_order', why, reason: last.reason, changed }
@@ -354,12 +427,20 @@ async function closeHeldOrder(db: Db, orderId: string, why: string, options: Clo
       return answer('held_order', orderId, { closed: true, message: CLOSE_WORDS.held_order_undone, givenBack: ['everything the order held (its places, stock, credit and gift card use)'], leftAsFound: [] })
     }
 
-    // 4. Old code changed it: never the booking's places, pass session or add-ons; the rest as the undo gives it.
-    const booking = parts.booking
-    const event = parts.event
-    const eventBack = event !== null && event.status === 'pending'
-    const inUse = (await tx.query<{ in_use: boolean }>(IN_USE_SQL, [parts.passes_bought, parts.memberships_bought, parts.gift_card_bought, orderId]))[0]?.in_use
+    // 4. Old code changed it: never a changed booking's places, pass session or add-ons; the rest as the undo gives it:
+    //    W86c1, each booking nobody changed (an order of several bookings can have one changed and the others not, and
+    //    those were never paid), every event booking still pending, every gift card used and every one bought.
+    const { bookings, events } = parts
+    const back = unchangedBookings(snapshot, bookings)
+    const backIds = back.map((booking) => booking.id)
+    const left = bookings.filter((booking) => !backIds.includes(booking.id))
+    const sessionsBack = placesBySession(back)
+    const passesBack = sessionsByPass(back)
+    const eventsBack = events.filter((event) => event.status === 'pending')
+    const eventPlaces = placesByEvent(eventsBack)
+    const inUse = (await tx.query<{ in_use: boolean }>(IN_USE_SQL, [parts.passes_bought, parts.memberships_bought, parts.gift_cards_bought, orderId, backIds]))[0]?.in_use
     if (inUse) return refused('held_order', orderId, 'bought_in_use')
+    const creditsBack = (await tx.query<{ credits: Array<{ membership_id: string; quantity: number }> }>(ADDON_CREDITS_BACK_SQL, [orderId, backIds, parts.memberships_bought]))[0]?.credits ?? []
 
     const giftCardAmount = Number(
       (await tx.query<{ n: string }>('SELECT COALESCE(sum(amount_used), 0)::text AS n FROM gift_card_redemptions WHERE order_id = $1::uuid', [orderId]))[0]?.n ?? 0
@@ -367,26 +448,30 @@ async function closeHeldOrder(db: Db, orderId: string, why: string, options: Clo
     await lockForOrder(tx, {
       customerId: order.customer_id,
       promoCode: null,
-      sessionId: null,
-      creditMembershipId: null,
-      sessionPassId: null,
-      addonMembershipIds: [],
+      sessionIds: sessionsBack.map((session) => session.session_id),
+      creditMembershipIds: [],
+      customersOwnCredits: false,
+      sessionPassIds: passesBack.map((pass) => pass.pass_id),
+      addonMembershipIds: creditsBack.map((credit) => credit.membership_id),
       productVariantIds: parts.stock.map((line) => line.variant_id),
-      eventId: eventBack ? event.event_id : null,
-      giftCardId: parts.gift_card_used,
+      eventIds: eventPlaces.map((event) => event.event_id),
+      giftCardIds: parts.gift_cards_used,
     })
     const done = (
       await tx.query<Closed>(CLOSE_SQL, [
         orderId,
         parts.stock,
-        eventBack ? event.event_id : null,
-        eventBack ? event.places : 0,
+        eventPlaces,
         order.customer_id,
         parts.store_credit,
         parts.passes_bought,
         parts.memberships_bought,
-        eventBack ? event.booking_id : null,
-        parts.gift_card_bought,
+        eventsBack.map((event) => event.booking_id),
+        parts.gift_cards_bought,
+        sessionsBack,
+        passesBack,
+        creditsBack,
+        backIds,
       ])
     )[0] as Closed
     const expect = (what: keyof Closed, count: number) => {
@@ -394,31 +479,53 @@ async function closeHeldOrder(db: Db, orderId: string, why: string, options: Clo
     }
     expect('orders_removed', 1)
     expect('variants_given_back', parts.stock.length)
-    expect('events_given_back', eventBack ? 1 : 0)
-    expect('event_bookings_removed', eventBack ? 1 : 0)
+    expect('events_given_back', eventPlaces.length)
+    expect('event_bookings_removed', eventsBack.length)
     expect('customers_given_back', Number(parts.store_credit) > 0 ? 1 : 0)
-    expect('gift_cards_given_back', parts.gift_card_used ? 1 : 0)
-    expect('gift_cards_removed', parts.gift_card_bought ? 1 : 0)
+    expect('gift_cards_given_back', parts.gift_cards_used.length)
+    expect('gift_cards_removed', parts.gift_cards_bought.length)
     expect('passes_removed', parts.passes_bought.length)
     expect('memberships_removed', parts.memberships_bought.length)
+    expect('sessions_given_back', sessionsBack.length)
+    expect('passes_given_back', passesBack.length)
+    expect('memberships_given_back', creditsBack.length)
+    expect('bookings_removed', back.length)
 
+    // An order of one of each is worded exactly as before W86c1.
     const givenBack: string[] = []
     const items = parts.stock.reduce((sum, line) => sum + line.quantity, 0)
     if (items > 0) givenBack.push(`${plural(items, 'item')} back in stock`)
     if (Number(parts.store_credit) > 0) givenBack.push(`${money(Number(parts.store_credit))} store credit back to the customer`)
-    if (parts.gift_card_used && giftCardAmount > 0) givenBack.push(`${money(giftCardAmount)} back on the gift card it used`)
-    if (eventBack) givenBack.push(`${plural(event.places, 'event place')} given back`)
-    if (parts.gift_card_bought) givenBack.push('the gift card it was buying (never paid for) removed')
+    if (parts.gift_cards_used.length > 0 && giftCardAmount > 0) {
+      givenBack.push(`${money(giftCardAmount)} back on the ${parts.gift_cards_used.length > 1 ? 'gift cards' : 'gift card'} it used`)
+    }
+    const placesBack = eventsBack.reduce((sum, event) => sum + event.places, 0)
+    if (eventsBack.length > 0) givenBack.push(`${plural(placesBack, 'event place')} given back`)
+    if (parts.gift_cards_bought.length === 1) givenBack.push('the gift card it was buying (never paid for) removed')
+    if (parts.gift_cards_bought.length > 1) givenBack.push(`${parts.gift_cards_bought.length} gift cards it was buying (never paid for) removed`)
     if (parts.passes_bought.length > 0) givenBack.push(`${plural(parts.passes_bought.length, 'pass', 'passes')} it was buying (never paid for) removed`)
     if (parts.memberships_bought.length > 0) givenBack.push('the membership it was buying (never paid for) removed')
+    const heldBookings = heldBookingsOf(snapshot)
+    const total = Math.max(heldBookings.length, bookings.length)
+    const nameOf = (booking: (typeof bookings)[number]): string => {
+      const at = heldBookings.findIndex((entry) => entry.booking_id === booking.id)
+      return bookingName(at >= 0 ? at : bookings.indexOf(booking), total)
+    }
+    for (const booking of back) givenBack.push(`${nameOf(booking)}, which nobody had changed: its places, pass session and add-ons given back, and the booking removed`)
     const leftAsFound: string[] = []
-    if (booking) leftAsFound.push(`the booking (now ${booking.status}): its places, pass session and add-ons stay as they were left`)
-    else if (snapshot.held_booking) leftAsFound.push('the booking: it had already been removed')
-    if (event && !eventBack) leftAsFound.push(`the event booking (now ${event.status}): its places stay as they were left`)
+    for (const booking of left) leftAsFound.push(`${nameOf(booking)} (now ${booking.status}): its places, pass session and add-ons stay as they were left`)
+    heldBookings.forEach((entry, i) => {
+      const there = entry.booking_id ? bookings.some((booking) => booking.id === entry.booking_id) : bookings.length > 0
+      if (!there) leftAsFound.push(`${bookingName(i, total)}: it had already been removed`)
+    })
+    events.forEach((event, j) => {
+      if (event.status === 'pending') return
+      leftAsFound.push(`${events.length > 1 ? `event booking ${j + 1} of ${events.length}` : 'the event booking'} (now ${event.status}): its places stay as they were left`)
+    })
 
     await audit.recordAll(tx, [
       ...(compensating ? [{ ...closeEntry(options, orderId, byHand), action: 'order.compensate' }] : []),
-      closeEntry(options, orderId, { ...base, snapshot, parts, removed: done, givenBack, leftAsFound }),
+      closeEntry(options, orderId, { ...base, snapshot, parts: partsForRecord(parts), removed: done, givenBack, leftAsFound }),
     ])
     return answer('held_order', orderId, { closed: true, message: CLOSE_WORDS.held_order, givenBack, leftAsFound })
   })

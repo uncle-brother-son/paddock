@@ -3,6 +3,7 @@
 // the reader's. W13 adds the membership's part (what the subscription needs) and the compensation mark.
 import 'server-only'
 import type { PlaceOrderInput } from '@/contracts'
+import { basketLists } from './basket-lists'
 
 /**
  * What a pending order carries in orders.reader_payment. A superset of the old reader snapshot
@@ -23,15 +24,22 @@ type PendingCommon = {
   /** The request that placed it, to find its log. */
   request_id: string
   gift_card_redemption?: { gift_card_id: string; amount: number }
+  /** W86c1 (WQ115): several gift cards used to pay, in the order given, instead of `gift_card_redemption`. */
+  gift_card_redemptions?: Array<{ gift_card_id: string; amount: number }>
   /** When T1 wrote it (the transaction's time). */
   created_at?: string
   /**
    * W12 (W10 review L1): the booking as T1 wrote it (it was written `confirmed`), so the undo can see
    * whether old code has changed it since (cancelled, moved, a guest added or removed) and refuse
    * (`changed_since`) rather than give its places and pass session back a second time. Absent on an
-   * order with no booking, and on a record written before W12.
+   * order with no booking, and on a record written before W12. W86c1: an order of one booking still writes it.
    */
   held_booking?: HeldBooking
+  /**
+   * W86c1 (W86a plan 4.4): an order of several bookings, each as T1 wrote it, with its id, in basket order, instead of
+   * `held_booking`. Read with heldBookingsOf, which also reads `held_booking` (orders pending across the release).
+   */
+  held_bookings?: Array<HeldBooking & { booking_id: string }>
   /**
    * W13: the membership the order sells, written by T1 with everything its subscription needs, so a
    * retry (here, or reconcile's) sends exactly the same requests under the same keys. The old reader
@@ -154,27 +162,58 @@ export type PendingSnapshot = CardSnapshot | ReaderSnapshot
  */
 export const PROCESSING_MINUTES = 15
 
-/** T1's booking, for the pending record (W12): its session and party size, as written (status `confirmed`). */
-export function heldBooking(input: PlaceOrderInput): { held_booking: HeldBooking } | Record<string, never> {
-  const booking = input.booking
-  if (!booking) return {}
-  return { held_booking: { session_id: booking.sessionId, party_size: booking.guests.length } }
+/**
+ * T1's bookings, for the pending record (W12): each one's session and party size, as written (status `confirmed`).
+ * W86c1 (W86a plan 4.4): one booking is recorded as before, in `held_booking`, so a single-booking order's record is
+ * unchanged; several are `held_bookings`, each with the id T1 gave it. `ids` are the bookings' ids, in basket order.
+ */
+export function heldBookings(input: PlaceOrderInput, ids: readonly string[]): Pick<PendingCommon, 'held_booking' | 'held_bookings'> {
+  const { bookings } = basketLists(input)
+  const [only] = bookings
+  if (!only) return {}
+  if (bookings.length === 1) return { held_booking: { session_id: only.sessionId, party_size: only.guests.length } }
+  return {
+    held_bookings: bookings.map((booking, i) => ({ booking_id: ids[i] as string, session_id: booking.sessionId, party_size: booking.guests.length })),
+  }
+}
+
+/**
+ * W86c1: what the record holds, as a list, whichever form it was written in: `held_bookings`; else the one
+ * `held_booking` of a record written before W86c1 (or of a single-booking order), with no id; else none.
+ */
+export function heldBookingsOf(snapshot: Pick<PendingCommon, 'held_booking' | 'held_bookings'> | null | undefined): Array<HeldBooking & { booking_id?: string }> {
+  if (snapshot?.held_bookings) return snapshot.held_bookings
+  return snapshot?.held_booking ? [snapshot.held_booking] : []
+}
+
+/**
+ * W86c1 (WQ115): the gift cards used to pay, for the pending record: one as before (`gift_card_redemption`), several
+ * as `gift_card_redemptions`.
+ */
+export function giftCardRedemptions(input: PlaceOrderInput): Pick<PendingCommon, 'gift_card_redemption' | 'gift_card_redemptions'> {
+  const used = basketLists(input).giftCardsUsed.map((card) => ({ gift_card_id: card.giftCardId, amount: card.amount }))
+  const [only] = used
+  if (!only) return {}
+  return used.length === 1 ? { gift_card_redemption: only } : { gift_card_redemptions: used }
 }
 
 /**
  * What the charge says on Stripe, word for word as createOrder built it: the kinds of thing in the
  * basket, in its order. A membership never appears: createOrder named it only when no subscription had
- * been made, which on the card can't happen (W13: the subscription comes before the charge).
+ * been made, which on the card can't happen (W13: the subscription comes before the charge). W86c1: several of a kind
+ * are said in the plural; one of each is word for word as before (a retried charge sends the description fixed at T1).
  */
 export function chargeDescription(input: PlaceOrderInput): string {
-  const addons = [...(input.booking?.addons ?? []), ...(input.standaloneAddons ?? [])]
+  const { bookings, giftCards, events } = basketLists(input)
+  const addons = [...bookings.flatMap((booking) => booking.addons ?? []), ...(input.standaloneAddons ?? [])]
+  const kind = (count: number, one: string, several: string): string | null => (count === 0 ? null : count === 1 ? one : several)
   const parts = [
-    input.booking ? 'booking' : null,
+    kind(bookings.length, 'booking', 'bookings'),
     addons.length > 0 ? 'add-ons' : null,
     (input.products ?? []).length > 0 ? 'merchandise' : null,
     input.sessionPassTypeId ? 'session pass' : null,
-    input.giftCard ? 'gift card' : null,
-    input.event ? 'event' : null,
+    kind(giftCards.length, 'gift card', 'gift cards'),
+    kind(events.length, 'event', 'events'),
   ]
   return `Staff-created order for ${parts.filter(Boolean).join(', ')}`
 }

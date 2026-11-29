@@ -1,6 +1,6 @@
 // The refusals of backend/paddock/createOrder.ts and createBooking.ts, as errors (W03-plan 2.3).
 import 'server-only'
-import type { ApiErrorCode, BasketProblem, OrderRefusalDetails } from '@/contracts'
+import type { ApiErrorCode, BasketLineRef, BasketProblem, OrderRefusalDetails } from '@/contracts'
 import { ApiError } from '@/server/http/errors'
 import { staffSees } from './failure-messages'
 
@@ -79,9 +79,12 @@ export function paymentUnconfirmed(reason: UnconfirmedReason, message: string, o
   return new ApiError('PAYMENT_UNCONFIRMED', message, { details: { stage: 'payment', reason, message, orderId }, logDetail })
 }
 
-/** A booking refusal: createOrder answered these with the reason twice, once as bookingFailureReason. */
-export function bookingRefusal(reason: string, message?: string): ApiError {
-  return orderRefusal({ stage: 'booking', reason, bookingFailureReason: reason, ...(message !== undefined ? { message } : {}) })
+/**
+ * A booking refusal: createOrder answered these with the reason twice, once as bookingFailureReason. W86c1: with the
+ * booking's line, for a basket sent in list form (a single-field basket's refusal names none, as before W86b).
+ */
+export function bookingRefusal(reason: string, message?: string, line?: BasketLineRef): ApiError {
+  return orderRefusal({ stage: 'booking', reason, bookingFailureReason: reason, ...(message !== undefined ? { message } : {}), ...(line ? { line } : {}) })
 }
 
 /** The refusal an ApiError carries, when it is one of these. */

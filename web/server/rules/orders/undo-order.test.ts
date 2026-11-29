@@ -149,22 +149,51 @@ describe('changedSince, rule by rule', () => {
     ...fields,
   })
   const event = (status: string) => ({ booking_id: 'e1', event_id: 'ev', places: 1, status })
+  // W86c1: the parts are lists; an order of one booking and one event, as these were written before.
+  type Booking = ReturnType<typeof booking>
+  type Event = ReturnType<typeof event>
+  const of = (one: Booking | null, ev: Event | null) => ({ bookings: one ? [one] : [], events: ev ? [ev] : [] })
 
   it('as T1 wrote it: nothing', () => {
-    expect(changedSince(record, { booking: booking({}), event: event('pending') })).toEqual([])
-    expect(changedSince(record, { booking: booking({}), event: null })).toEqual([])
-    expect(changedSince({} as PendingSnapshot, { booking: null, event: null })).toEqual([])
+    expect(changedSince(record, of(booking({}), event('pending')))).toEqual([])
+    expect(changedSince(record, of(booking({}), null))).toEqual([])
+    expect(changedSince({} as PendingSnapshot, of(null, null))).toEqual([])
   })
   it('each change on its own', () => {
-    expect(changedSince(record, { booking: null, event: null })).toEqual(['the booking is gone'])
-    expect(changedSince(record, { booking: booking({ status: 'cancelled' }), event: null })).toEqual(['the booking is cancelled'])
-    expect(changedSince(record, { booking: booking({ session_id: 's2' }), event: null })).toEqual(['the booking was moved to another session'])
-    expect(changedSince(record, { booking: booking({ party_size: 1 }), event: null })).toEqual(['the party size is 1, not 2'])
-    expect(changedSince(record, { booking: null, event: event('cancelled') })).toEqual(['the booking is gone', 'the event booking is cancelled'])
-    expect(changedSince(null, { booking: null, event: event('confirmed') })).toEqual(['the event booking is confirmed'])
+    expect(changedSince(record, of(null, null))).toEqual(['the booking is gone'])
+    expect(changedSince(record, of(booking({ status: 'cancelled' }), null))).toEqual(['the booking is cancelled'])
+    expect(changedSince(record, of(booking({ session_id: 's2' }), null))).toEqual(['the booking was moved to another session'])
+    expect(changedSince(record, of(booking({ party_size: 1 }), null))).toEqual(['the party size is 1, not 2'])
+    expect(changedSince(record, of(null, event('cancelled')))).toEqual(['the booking is gone', 'the event booking is cancelled'])
+    expect(changedSince(null, of(null, event('confirmed')))).toEqual(['the event booking is confirmed'])
   })
   it('a record from before W12 (no held_booking): the status only', () => {
-    expect(changedSince({} as PendingSnapshot, { booking: booking({ session_id: 's2', party_size: 9 }), event: null })).toEqual([])
-    expect(changedSince({} as PendingSnapshot, { booking: booking({ status: 'cancelled' }), event: null })).toEqual(['the booking is cancelled'])
+    expect(changedSince({} as PendingSnapshot, of(booking({ session_id: 's2', party_size: 9 }), null))).toEqual([])
+    expect(changedSince({} as PendingSnapshot, of(booking({ status: 'cancelled' }), null))).toEqual(['the booking is cancelled'])
+  })
+
+  // W86c1 (W86a plan 4.4): several bookings, matched to the record by the id T1 gave each.
+  const several = {
+    held_bookings: [
+      { booking_id: 'b1', session_id: 's1', party_size: 2 },
+      { booking_id: 'b2', session_id: 's2', party_size: 1 },
+      { booking_id: 'b3', session_id: 's3', party_size: 1 },
+    ],
+  } as unknown as PendingSnapshot
+  const three = [booking({}), booking({ session_id: 's2', party_size: 1 }), booking({ session_id: 's3', party_size: 1 })].map((one, i) => ({ ...one, id: `b${i + 1}` }))
+
+  it('several bookings as T1 wrote them: nothing, whatever order the lines read them in', () => {
+    expect(changedSince(several, { bookings: three, events: [] })).toEqual([])
+    expect(changedSince(several, { bookings: [...three].reverse(), events: [] })).toEqual([])
+  })
+  it('several bookings: each change names its booking', () => {
+    const [b1, b2, b3] = three as [Booking, Booking, Booking]
+    expect(changedSince(several, { bookings: [b1, b3], events: [] })).toEqual(['booking 2 of 3 is gone'])
+    expect(changedSince(several, { bookings: [b1, { ...b2, status: 'cancelled' }, { ...b3, session_id: 's9' }], events: [] })).toEqual([
+      'booking 2 of 3 is cancelled',
+      'booking 3 of 3 was moved to another session',
+    ])
+    expect(changedSince(several, { bookings: [b1, b2, { ...b3, party_size: 2 }], events: [] })).toEqual(['booking 3 of 3: the party size is 2, not 1'])
+    expect(changedSince(null, { bookings: three, events: [event('pending'), { ...event('cancelled'), booking_id: 'e2' }] })).toEqual(['event booking 2 of 2 is cancelled'])
   })
 })

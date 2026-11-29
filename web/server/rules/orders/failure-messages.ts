@@ -46,10 +46,8 @@ export const REPLACES_MEMBERSHIP_CONFLICT_MESSAGE =
 export const basketTooLargeMessage = (what: string, most: number): string => `An order can hold at most ${most} ${what}. Take some out and try again.`
 export const EVENT_TWICE_MESSAGE = 'This event is already in the order. Change the number of places on that line instead.'
 export const GIFT_CARD_USED_TWICE_MESSAGE = 'This gift card is already used to pay this order. Change the amount on that line instead.'
-/** The order route until W86c: nothing half-built can take money. */
-export const SEVERAL_NOT_BUILT_MESSAGE = "An order with more than one booking, event, gift card bought or gift card used can't be placed yet."
-export const AUTO_SOURCE_NOT_BUILT_MESSAGE =
-  "A booking the Worker chooses the payment for (redemption source auto) can't be placed yet. Choose how the booking is paid."
+/** The order route until W86c2 (W86c1 places several bookings and gift cards, and `auto`): nothing half-built can take money. */
+export const SEVERAL_NOT_BUILT_MESSAGE = "An order with more than one event can't be placed yet."
 
 export const FAILURE_MESSAGES: Readonly<Record<string, string>> = {
   customer_not_found: 'That customer no longer exists.',

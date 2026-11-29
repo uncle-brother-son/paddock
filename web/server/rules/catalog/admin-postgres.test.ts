@@ -73,7 +73,7 @@ describe('GB13: a stock adjustment on real Postgres', () => {
     })
     // An order taking 2 of the 5, as the order path does: the variant's lock (lockForOrder), then the stock.
     const order = first.transaction(async (tx) => {
-      await lockForOrder(tx, { customerId: sam, promoCode: null, sessionId: null, creditMembershipId: null, sessionPassId: null, addonMembershipIds: [], productVariantIds: [variant], eventId: null, giftCardId: null })
+      await lockForOrder(tx, { customerId: sam, promoCode: null, sessionIds: [], creditMembershipIds: [], customersOwnCredits: false, sessionPassIds: [], addonMembershipIds: [], productVariantIds: [variant], eventIds: [], giftCardIds: [] })
       await tx.query('UPDATE product_variants SET stock_quantity = stock_quantity - 2 WHERE id = $1', [variant])
       announce(await backendPid(tx))
       await gate.promise

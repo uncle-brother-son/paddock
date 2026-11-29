@@ -224,6 +224,19 @@ describe('what Postgres refuses is turned into its reason after the rollback', (
     expect(tablesTouched(recording)).toEqual(['api_idempotency'])
   })
 
+  // W86c1 (W86a plan 4.4): the trigger's words carry the day; a list-form order's refusal names its booking on it.
+  it('W86c1: a second booking that day caught by the trigger names the booking on that day, for a basket sent as lists', async () => {
+    const later = '10000000-0000-4000-8000-0000000086da'
+    const addLater = async (seedDb: Db) => {
+      await insert(seedDb, 'sessions', { id: later, service_type_id: ID.serviceType, type: 'public', capacity: 10, band_id: ID.band, start_time: '2026-11-16 10:00:00+00', end_time: '2026-11-16 11:00:00+00' })
+    }
+    const raise = `RAISE EXCEPTION 'This customer already has a booking on 2026-11-16. Only one booking per customer per day is allowed.'`
+    const listed = { customerId: ID.customer, bookings: [paidSeat([sam]), { ...paidSeat([sam]), sessionId: later, lineId: 'bag-2' }], payment: cash(40) }
+    const { recording, answer } = await placeThrough(listed, addLater, (steps) => whileRaising(db, 'bookings', raise, steps))
+    expect(refusalOf(answer)).toMatchObject({ status: 409, code: 'DAY_ALREADY_BOOKED', reason: 'duplicate_day_booking', line: { kind: 'booking', index: 1, lineId: 'bag-2' } })
+    expect(tablesTouched(recording)).toEqual(['api_idempotency'])
+  })
+
   it('an overlapping booking, caught by the exclusion constraint', async () => {
     const raise = `RAISE EXCEPTION 'conflicting key value violates exclusion constraint' USING ERRCODE = '23P01', CONSTRAINT = 'bookings_no_cross_session_overlap'`
     const { recording, answer } = await placeThrough(cashBooking, undefined, (steps) => whileRaising(db, 'bookings', raise, steps))
@@ -389,8 +402,9 @@ describe('before anything is touched', () => {
 
   describe('round trips (about 20 ms each through Hyperdrive)', () => {
     // BEGIN with the transaction's time limits (one round trip, W06 N2), the locks, the facts, the
-    // booking, the order, the audit rows, COMMIT.
-    const T1 = ['BEGIN; SELECT', 'SELECT s.id', 'WITH london', 'WITH clock', 'WITH clock', 'WITH clock', 'COMMIT']
+    // booking, the order, the audit rows, COMMIT. W86c1: the lock statement reads lists (`s.ids`), and every booking is
+    // one statement, so a basket of several bookings costs no more (the W86c1 case below).
+    const T1 = ['BEGIN; SELECT', 'SELECT s.ids', 'WITH london', 'WITH clock', 'WITH clock', 'WITH clock', 'COMMIT']
     const ROUTE = ['SELECT id,', 'INSERT INTO', ...T1, 'BEGIN; SELECT', 'UPDATE api_idempotency', 'COMMIT']
 
     it('a typical basket: a cash booking with a guest and an add-on', async () => {
@@ -419,7 +433,7 @@ describe('before anything is touched', () => {
       await freshSeed()
       const { result, statements } = await counting(() => postOrder(orderInput({ ...cashBooking, payment: cash(40) })))
       expect(refusalOf(result)).toMatchObject({ reason: 'cash_amount_changed' })
-      expect(statements).toEqual(['SELECT id,', 'INSERT INTO', 'BEGIN; SELECT', 'SELECT s.id', 'WITH london', 'ROLLBACK', 'BEGIN; SELECT', 'UPDATE api_idempotency', 'COMMIT'])
+      expect(statements).toEqual(['SELECT id,', 'INSERT INTO', 'BEGIN; SELECT', 'SELECT s.ids', 'WITH london', 'ROLLBACK', 'BEGIN; SELECT', 'UPDATE api_idempotency', 'COMMIT'])
     })
 
     // W07: the gift card, the stock, the ledger, the pass, the postage and the saved address are all
@@ -458,7 +472,7 @@ describe('before anything is touched', () => {
       await db.query('UPDATE events SET places_booked = capacity WHERE id = $1', [ID.event])
       const { result, statements } = await counting(() => postOrder(orderInput(eventAlone)))
       expect(refusalOf(result)).toMatchObject({ code: 'EVENT_SOLD_OUT', reason: 'event_full' })
-      expect(statements).toEqual(['SELECT id,', 'INSERT INTO', 'BEGIN; SELECT', 'SELECT s.id', 'WITH london', 'ROLLBACK', 'BEGIN; SELECT', 'UPDATE api_idempotency', 'COMMIT'])
+      expect(statements).toEqual(['SELECT id,', 'INSERT INTO', 'BEGIN; SELECT', 'SELECT s.ids', 'WITH london', 'ROLLBACK', 'BEGIN; SELECT', 'UPDATE api_idempotency', 'COMMIT'])
     })
 
     // W09: the promo's use, the store credit and the gift card are in the order's statement, and their
@@ -480,7 +494,30 @@ describe('before anything is touched', () => {
       await db.query('UPDATE promo_codes SET active = false WHERE id = $1', [ID.promoPercent])
       const { result, statements } = await counting(() => postOrder(orderInput(promoBooking)))
       expect(refusalOf(result)).toMatchObject({ code: 'VALIDATION', reason: 'promo_code_invalid' })
-      expect(statements).toEqual(['SELECT id,', 'INSERT INTO', 'BEGIN; SELECT', 'SELECT s.id', 'WITH london', 'ROLLBACK', 'BEGIN; SELECT', 'UPDATE api_idempotency', 'COMMIT'])
+      expect(statements).toEqual(['SELECT id,', 'INSERT INTO', 'BEGIN; SELECT', 'SELECT s.ids', 'WITH london', 'ROLLBACK', 'BEGIN; SELECT', 'UPDATE api_idempotency', 'COMMIT'])
+    })
+
+    // W86c1 (the ~20 ms rule): three bookings, two gift cards bought, two used and a product cost T1 no more than one
+    // booking: the locks, the facts, the order, the bookings and the audit rows are one statement each, whatever the
+    // basket holds. T1 is still 7 statements (BEGIN and COMMIT included), the route 12.
+    it("W86c1, three bookings, two gift cards bought and two used, and a soap: still T1's seven statements", async () => {
+      await freshSeed()
+      for (const day of [15, 16, 17]) {
+        await insert(db, 'sessions', { id: `10000000-0000-4000-8000-0000000086d${day - 14}`, service_type_id: ID.serviceType, type: 'public', capacity: 10, band_id: ID.band, start_time: `2026-11-${day} 10:00:00+00`, end_time: `2026-11-${day} 11:00:00+00` })
+      }
+      await insert(db, 'gift_cards', { id: '10000000-0000-4000-8000-0000000086d9', code: 'SEEDCARD2', type: 'monetary', original_value: '20.00', remaining_balance: '20.00', origin: 'customer_purchase', expiry_date: '2030-01-01' })
+      const input = {
+        customerId: ID.customer,
+        bookings: [1, 2, 3].map((n) => ({ ...paidSeat([sam]), sessionId: `10000000-0000-4000-8000-0000000086d${n}` })),
+        giftCards: [1, 2].map(() => ({ giftCardPresetId: ID.giftCardPreset, fulfillmentMethod: 'digital' })),
+        products: [{ productVariantId: ID.variant, quantity: 1 }],
+        // £60 of sessions, £120 of gift cards and a £12 soap, less £15 from the two gift cards used.
+        payment: { method: 'cash', confirmedCashAmount: 177, giftCards: [{ giftCardId: ID.giftCard, amount: 10 }, { giftCardId: '10000000-0000-4000-8000-0000000086d9', amount: 5 }] },
+      }
+      const { result, statements } = await counting(() => postOrder(orderInput(input)))
+      expect(result.body).toMatchObject({ ok: true, data: { bookingIds: [expect.any(String), expect.any(String), expect.any(String)] } })
+      expect(statements).toEqual(ROUTE)
+      expect(T1).toHaveLength(7)
     })
   })
 })

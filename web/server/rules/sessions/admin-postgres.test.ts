@@ -242,8 +242,8 @@ describe('GB5 and GB6: a new booking against a block or a start-time change on t
       announce = resolve
     })
     const placed = first.transaction(async (tx) => {
-      const held = await lockForOrder(tx, { customerId: sam, promoCode: null, sessionId: LOW, creditMembershipId: null, sessionPassId: null, addonMembershipIds: [], productVariantIds: [], eventId: null, giftCardId: null })
-      expect(held?.sessionId).toBe(LOW)
+      const held = await lockForOrder(tx, { customerId: sam, promoCode: null, sessionIds: [LOW], creditMembershipIds: [], customersOwnCredits: false, sessionPassIds: [], addonMembershipIds: [], productVariantIds: [], eventIds: [], giftCardIds: [] })
+      expect(held?.sessionIds).toEqual([LOW])
       await tx.query(
         "INSERT INTO bookings (session_id, customer_id, party_size, price_paid, status, redemption_source, start_time, end_time) VALUES ($1, $2, 1, 20, $3, 'paid', $4::timestamptz, $5::timestamptz)",
         [LOW, sam, status, `${SAT} 14:00:00+00`, `${SAT} 15:00:00+00`]
@@ -302,7 +302,7 @@ describe('GB5 and GB6: a new booking against a block or a start-time change on t
     const blocked = outcomeOf(blockSession(held.db, LOW, 'Staff training', pressBy(jo)))
     const holder = await held.holding
     const order = second.transaction(async (tx) => {
-      await lockForOrder(tx, { customerId: sam, promoCode: null, sessionId: LOW, creditMembershipId: null, sessionPassId: null, addonMembershipIds: [], productVariantIds: [], eventId: null, giftCardId: null })
+      await lockForOrder(tx, { customerId: sam, promoCode: null, sessionIds: [LOW], creditMembershipIds: [], customersOwnCredits: false, sessionPassIds: [], addonMembershipIds: [], productVariantIds: [], eventIds: [], giftCardIds: [] })
       // What the order's facts then read, after the wait: the session as the block left it.
       return (await tx.query<{ status: string }>('SELECT status FROM sessions WHERE id = $1', [LOW]))[0]?.status
     })

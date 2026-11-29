@@ -1,7 +1,7 @@
 // Ported from backend/paddock/createBooking.ts: the writes. Its checks are in basket-booking.ts (W05),
-// which T1 runs first, on rows place-order.ts has already locked.
+// which T1 runs first, on rows place-order.ts has already locked. W86c1: every booking of an order in one statement.
 import 'server-only'
-import type { BasketSeat } from '@/contracts'
+import type { BasketLineRef, BasketSeat } from '@/contracts'
 import type { Tx } from '@/server/db'
 import { bookingRefusal } from './order-refusal'
 
@@ -22,6 +22,11 @@ export interface SeatToWrite {
 }
 
 export interface BookingToWrite {
+  /**
+   * W86c1: the booking's id, made by T1 so the pending record can name each booking before it is written. Made here
+   * when missing.
+   */
+  id?: string
   sessionId: string
   customerId: string
   bookingType: 'public' | 'private'
@@ -31,7 +36,7 @@ export interface BookingToWrite {
   redemptionSource: PayBy
   redeemedMembershipId: string | null
   redeemedSessionPassId: string | null
-  /** Seat 1 on a membership credit: the period it spends from. The guarded insert re-checks it. */
+  /** Seat 1 on a membership credit: the period it spends from. The guarded claim re-checks it. */
   creditPeriodId: string | null
   /** Seat 1 on a pass: the pass a session is taken from. */
   passToClaim: string | null
@@ -41,6 +46,8 @@ export interface BookingToWrite {
   specialRequests: string | null
   /** In the order given: seat 1 is the account holder. */
   seats: readonly SeatToWrite[]
+  /** W86c1: the basket line a refusal names, for a basket sent in list form (W86b: none for single fields). */
+  line?: BasketLineRef
 }
 
 /** An add-on on the booking, as addon_order_lines records it. */
@@ -52,87 +59,136 @@ export interface BookingAddonToWrite {
   redeemedMembershipId: string | null
 }
 
-/**
- * The booking's part of an order that T1 has already written (W07): its order line, its add-ons
- * and the add-on credits they draw. The order is written first, so a pass bought in the same basket
- * exists before the booking claims a session from it.
- */
-export interface BookingOrderPart {
-  orderId: string
-  /** The clock the order's other lines were written from, as text, so this line sorts among them. */
-  linesAt: string
+/** W86c1: one booking's order line and its add-ons. */
+export interface BookingLinePart {
   /** The booking line's place among the order's lines, from 1. */
   linePosition: number
   /** The money seats, before any promo, and the promo's share of them. */
   linePrice: number
   lineDiscount: number
   addons: readonly BookingAddonToWrite[]
+}
+
+/**
+ * The booking's part of an order that T1 has already written (W07): its order line, its add-ons
+ * and the add-on credits they draw. The order is written first, so a pass bought in the same basket
+ * exists before the booking claims a session from it.
+ */
+export interface BookingOrderPart extends BookingLinePart {
+  orderId: string
+  /** The clock the order's other lines were written from, as text, so this line sorts among them. */
+  linesAt: string
   /** Add-on credits to draw, one entry per membership. */
   credits: ReadonlyArray<{ membershipId: string; quantity: number }>
 }
 
+/** W86c1: the order's part of every booking it writes: each booking's line (in the same order), and the add-on credits of all of them. */
+export interface BookingsOrderPart {
+  orderId: string
+  linesAt: string
+  lines: readonly BookingLinePart[]
+  /** One entry per membership, for every booking's add-ons together: one claim each for the whole order. */
+  credits: ReadonlyArray<{ membershipId: string; quantity: number }>
+}
+
 /**
- * The booking in one statement: the place (a private session takes all of it), the pass session,
- * the booking, then a row per seat. Each claim is a guarded UPDATE that re-checks inside itself, and
- * the booking is only written when they hold. The seats get created_at from the clock, a millisecond
- * apart in seat order, because now() doesn't move inside a transaction and the screens read seats
- * `ORDER BY created_at, id` with the account holder first (W03-plan 2.4 item 7). A millisecond, not
- * a microsecond, because the drivers read times to the millisecond: closer rows would read as tied.
+ * Every booking of the order in one statement (W86c1, W86a plan 4.2 item 3: the 20 ms rule, no statement per
+ * booking): the places (a private session takes all of it), the pass sessions, the credit periods, the bookings, then
+ * a row per seat. Each claim is one guarded UPDATE or check per session, per pass and per credit period that
+ * re-checks inside itself, and the bookings are only written when every one of them holds: a claim short of what was
+ * sent writes no booking at all. The seats get created_at from the clock, a millisecond apart in seat order, because
+ * now() doesn't move inside a transaction and the screens read a booking's seats `ORDER BY created_at, id` with the
+ * account holder first (W03-plan 2.4 item 7). A millisecond, not a microsecond, because the drivers read times to the
+ * millisecond: closer rows would read as tied.
  *
- * T1 has locked the session, the credit period and the pass and checked them before this runs, so
+ * - A pass is claimed once for every booking of the order on it: as many sessions as there are bookings
+ *   (`sessions_remaining >= n`), not expired, and covering every one of their sessions.
+ * - A credit period is checked once for every booking of the order on it: the live credit bookings already on it plus
+ *   this order's may not pass `credits_allocated` (or it is unlimited), and its membership must be live. Counted here,
+ *   not inside each booking's insert: an insert can't see the rows the same statement inserts beside it, so three
+ *   bookings counted one by one against a 2-credit period would each find a credit left (W86a "What surprised me" 3).
+ *
+ * T1 has locked the sessions, the credit periods and the passes and checked them before this runs, so
  * a claim that fails here means something changed that the locks should have stopped. Each one is
- * still refused with createBooking's reason, and the transaction rolls back.
+ * still refused with createBooking's reason, on the booking it fails for, and the transaction rolls back.
  *
  * The one difference from createBooking: when the guarded insert finds no credit, createBooking wrote
  * the seat as paid instead. Under the period lock that can't happen, and paying for the seat then
  * would take a figure the order has already checked against what staff confirmed, so it is refused.
  *
- * With an order (W07), the same statement writes the booking's order line, its add-ons with their
- * order, and the add-on credits they draw, as the order's statement did in W06. The line's created_at
- * comes from the clock the order's other lines used, so it keeps its place among them.
+ * With an order (W07), the same statement writes each booking's order line, its add-ons with their
+ * order, and the add-on credits they draw (one claim per membership for the whole order), as the order's statement did
+ * in W06. A line's created_at comes from the clock the order's other lines used, so it keeps its place among them.
  *
  * A promo (W09): createOrder took each seat's share off its written unit_price, and the booking's
  * share off price_paid, once createBooking had written them. Here they are written so, in the one
  * statement; the booking's line keeps the price before the promo, with the share as its discount.
+ *
+ * W86c1: exported for its own test (one session short writes nothing at all, place-order-postgres.test.ts).
  */
-const BOOKING_SQL = `
+export const BOOKINGS_SQL = `
 WITH clock AS (SELECT clock_timestamp() AS at),
+b AS (
+  SELECT * FROM jsonb_to_recordset($1::jsonb)
+    AS b(id uuid, session_id uuid, booking_type text, party int, price_paid numeric, redemption_source text,
+         redeemed_membership_id uuid, redeemed_session_pass_id uuid, pass_to_claim uuid, band_id uuid, credit_period_id uuid,
+         special_requests text)
+),
 capacity AS (
-  UPDATE sessions
-  SET total_booked = CASE WHEN $2::text = 'private' THEN capacity ELSE total_booked + $3::int END, updated_at = now()
-  WHERE id = $1::uuid AND status = 'open'
-    AND CASE WHEN $2::text = 'private' THEN total_booked = 0 ELSE (capacity - total_booked) >= $3::int END
-  RETURNING id, start_time, end_time
+  UPDATE sessions s
+  SET total_booked = CASE WHEN b.booking_type = 'private' THEN s.capacity ELSE s.total_booked + b.party END, updated_at = now()
+  FROM b
+  WHERE s.id = b.session_id AND s.status = 'open'
+    AND CASE WHEN b.booking_type = 'private' THEN s.total_booked = 0 ELSE (s.capacity - s.total_booked) >= b.party END
+  RETURNING s.id, s.start_time, s.end_time
+),
+held AS (SELECT (SELECT count(*) FROM capacity) = (SELECT count(*) FROM b) AS ok),
+pass_need AS (
+  SELECT pass_to_claim AS id, count(*)::int AS n, array_agg(session_id) AS session_ids
+  FROM b WHERE pass_to_claim IS NOT NULL GROUP BY pass_to_claim
 ),
 pass AS (
-  UPDATE customer_session_passes
-  SET sessions_remaining = sessions_remaining - 1, updated_at = now()
-  WHERE id = $4::uuid AND sessions_remaining >= 1
-    AND expiry_date >= (now() AT TIME ZONE 'Europe/London')::date
-    AND pass_covers_session(pass_type_id, $1::uuid)
-    AND EXISTS (SELECT 1 FROM capacity)
-  RETURNING id
+  UPDATE customer_session_passes p
+  SET sessions_remaining = p.sessions_remaining - need.n, updated_at = now()
+  FROM pass_need need
+  WHERE p.id = need.id AND p.sessions_remaining >= need.n
+    AND p.expiry_date >= (now() AT TIME ZONE 'Europe/London')::date
+    AND (SELECT bool_and(pass_covers_session(p.pass_type_id, covered.session_id)) FROM unnest(need.session_ids) AS covered(session_id))
+    AND (SELECT ok FROM held)
+  RETURNING p.id
+),
+period_need AS (
+  SELECT credit_period_id AS id, count(*)::int AS n FROM b WHERE credit_period_id IS NOT NULL GROUP BY credit_period_id
+),
+period AS (
+  SELECT need.id, need.n, COALESCE(p.is_unlimited, false) AS unlimited, p.credits_allocated AS allocated,
+         cm.subscription_status = 'active'
+           AND (cm.cancel_effective_date IS NULL OR cm.cancel_effective_date >= (now() AT TIME ZONE 'Europe/London')::date) AS active,
+         (SELECT count(*)::int FROM bookings x
+          WHERE x.credit_period_id = p.id AND x.redemption_source = 'membership_credit' AND x.status <> 'cancelled') AS used
+  FROM period_need need
+  JOIN membership_credit_periods p ON p.id = need.id
+  JOIN customer_memberships cm ON cm.id = p.membership_id
+),
+period_held AS (
+  SELECT id FROM period WHERE active AND (unlimited OR used + n <= allocated)
+),
+go AS (
+  SELECT (SELECT ok FROM held)
+     AND (SELECT count(*) FROM pass) = (SELECT count(*) FROM pass_need)
+     AND (SELECT count(*) FROM period_held) = (SELECT count(*) FROM period_need) AS ok
 ),
 booking AS (
   INSERT INTO bookings
-    (session_id, customer_id, party_size, status, price_paid, redemption_source, start_time, end_time,
+    (id, session_id, customer_id, party_size, status, price_paid, redemption_source, start_time, end_time,
      redeemed_membership_id, redeemed_session_pass_id, band_id, credit_period_id, special_requests,
      guests_over_18_confirmed_at)
-  SELECT capacity.id, $5::uuid, $3::int, 'confirmed', $6::numeric, $7::text, capacity.start_time, capacity.end_time,
-         $8::uuid, $9::uuid, $10::uuid, $11::uuid, $12::text, CASE WHEN $3::int > 1 THEN now() END
-  FROM capacity
-  WHERE ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM pass))
-    AND ($11::uuid IS NULL OR EXISTS (
-      SELECT 1
-      FROM membership_credit_periods p
-      JOIN customer_memberships cm ON cm.id = p.membership_id
-      WHERE p.id = $11::uuid
-        AND cm.subscription_status = 'active'
-        AND (cm.cancel_effective_date IS NULL OR cm.cancel_effective_date >= (now() AT TIME ZONE 'Europe/London')::date)
-        AND (p.is_unlimited OR (
-          SELECT count(*) FROM bookings b
-          WHERE b.credit_period_id = p.id AND b.redemption_source = 'membership_credit' AND b.status <> 'cancelled'
-        ) < p.credits_allocated)))
+  SELECT b.id, capacity.id, $2::uuid, b.party, 'confirmed', b.price_paid, b.redemption_source, capacity.start_time, capacity.end_time,
+         b.redeemed_membership_id, b.redeemed_session_pass_id, b.band_id, b.credit_period_id, b.special_requests,
+         CASE WHEN b.party > 1 THEN now() END
+  FROM b
+  JOIN capacity ON capacity.id = b.session_id
+  WHERE (SELECT ok FROM go)
   RETURNING id
 ),
 seats AS (
@@ -141,22 +197,25 @@ seats AS (
          clock.at + g.seat_no * interval '1 millisecond'
   FROM booking
   CROSS JOIN clock
-  CROSS JOIN jsonb_to_recordset($13::jsonb)
-    AS g(seat_no int, guest_type text, guest_name text, guest_email text, date_of_birth date, unit_price numeric, discount numeric, pay_by text)
+  JOIN jsonb_to_recordset($3::jsonb)
+    AS g(booking_id uuid, seat_no int, guest_type text, guest_name text, guest_email text, date_of_birth date, unit_price numeric,
+         discount numeric, pay_by text)
+    ON g.booking_id = booking.id
   RETURNING id
 ),
 line AS (
   INSERT INTO order_line_items (order_id, item_type, quantity, unit_price, line_total, booking_id, discount_amount, created_at)
-  SELECT $14::uuid, 'booking', 1, $15::numeric, $15::numeric, booking.id, $16::numeric,
-         $17::timestamptz + $18::int * interval '1 millisecond'
+  SELECT $4::uuid, 'booking', 1, l.price, l.price, booking.id, l.discount,
+         $5::timestamptz + l.position * interval '1 millisecond'
   FROM booking
-  WHERE $14::uuid IS NOT NULL
+  JOIN jsonb_to_recordset($6::jsonb) AS l(booking_id uuid, position int, price numeric, discount numeric) ON l.booking_id = booking.id
+  WHERE $4::uuid IS NOT NULL
   RETURNING id
 ),
 credits AS (
   UPDATE customer_memberships m
   SET addon_credits_remaining = m.addon_credits_remaining - x.quantity, updated_at = now()
-  FROM jsonb_to_recordset($19::jsonb) AS x(membership_id uuid, quantity int)
+  FROM jsonb_to_recordset($7::jsonb) AS x(membership_id uuid, quantity int)
   WHERE m.id = x.membership_id AND m.addon_credits_remaining >= x.quantity AND m.is_herd = true
     AND EXISTS (SELECT 1 FROM booking)
   RETURNING m.id
@@ -165,107 +224,198 @@ booking_addons AS (
   INSERT INTO addon_order_lines
     (booking_id, addon_id, quantity, price_at_purchase, sku_at_purchase, redemption_source, redeemed_membership_id, order_id, created_at)
   SELECT booking.id, a.addon_id, a.quantity, a.price_at_purchase, COALESCE(ad.sku, ad.id::text), a.redemption_source,
-         a.redeemed_membership_id, $14::uuid, clock.at + a.position * interval '1 millisecond'
+         a.redeemed_membership_id, $4::uuid, clock.at + a.position * interval '1 millisecond'
   FROM booking
   CROSS JOIN clock
-  CROSS JOIN jsonb_to_recordset($20::jsonb)
-    AS a(position int, addon_id uuid, quantity int, price_at_purchase numeric, redemption_source text, redeemed_membership_id uuid)
+  JOIN jsonb_to_recordset($8::jsonb)
+    AS a(booking_id uuid, position int, addon_id uuid, quantity int, price_at_purchase numeric, redemption_source text, redeemed_membership_id uuid)
+    ON a.booking_id = booking.id
   JOIN addons ad ON ad.id = a.addon_id
   RETURNING id
 )
-SELECT EXISTS (SELECT 1 FROM capacity) AS capacity_claimed,
-       EXISTS (SELECT 1 FROM pass) AS pass_claimed,
-       (SELECT id FROM booking) AS booking_id,
+SELECT (SELECT COALESCE(array_agg(id), '{}') FROM capacity) AS sessions_claimed,
+       (SELECT COALESCE(array_agg(id), '{}') FROM pass) AS passes_claimed,
+       (SELECT COALESCE(jsonb_agg(jsonb_build_object(
+                 'id', p.id, 'remaining', p.sessions_remaining,
+                 'expired', p.expiry_date < (now() AT TIME ZONE 'Europe/London')::date)), '[]'::jsonb)
+        FROM customer_session_passes p JOIN pass_need need ON need.id = p.id) AS passes,
+       (SELECT COALESCE(jsonb_agg(jsonb_build_object('booking_id', b.id, 'covers', pass_covers_session(p.pass_type_id, b.session_id))), '[]'::jsonb)
+        FROM b JOIN customer_session_passes p ON p.id = b.pass_to_claim) AS pass_covers,
+       (SELECT COALESCE(jsonb_agg(jsonb_build_object(
+                 'id', id, 'held', id IN (SELECT id FROM period_held), 'used', used, 'allocated', allocated,
+                 'unlimited', unlimited, 'active', active)), '[]'::jsonb)
+        FROM period) AS periods,
+       (SELECT COALESCE(array_agg(id), '{}') FROM booking) AS bookings_written,
        (SELECT count(*)::int FROM seats) AS seats_written,
        (SELECT count(*)::int FROM line) AS lines_written,
-       (SELECT count(*)::int FROM credits) AS credits_claimed,
-       (SELECT count(*)::int FROM booking_addons) AS addons_written,
-       (SELECT pass_covers_session(pass_type_id, $1::uuid) FROM customer_session_passes WHERE id = $4::uuid) AS pass_covers,
-       (SELECT sessions_remaining >= 1 AND expiry_date >= (now() AT TIME ZONE 'Europe/London')::date
-        FROM customer_session_passes WHERE id = $4::uuid) AS pass_usable`
+       (SELECT COALESCE(array_agg(id), '{}') FROM credits) AS credits_claimed,
+       (SELECT count(*)::int FROM booking_addons) AS addons_written`
 
-interface BookingWritten {
-  capacity_claimed: boolean
-  pass_claimed: boolean
-  booking_id: string | null
+export interface BookingsWritten {
+  sessions_claimed: string[]
+  passes_claimed: string[]
+  passes: Array<{ id: string; remaining: number; expired: boolean }>
+  pass_covers: Array<{ booking_id: string; covers: boolean | null }>
+  periods: Array<{ id: string; held: boolean; used: number; allocated: number | null; unlimited: boolean; active: boolean }>
+  bookings_written: string[]
   seats_written: number
   lines_written: number
-  credits_claimed: number
+  credits_claimed: string[]
   addons_written: number
-  pass_covers: boolean | null
-  pass_usable: boolean | null
 }
 
 const round2 = (n: number): number => Math.round(n * 100) / 100
 
-/**
- * Writes the booking and its seats, and with `order` its order line, add-ons and add-on credits, and
- * returns its id. Throws createBooking's refusal if a claim fails.
- */
-export async function writeBooking(tx: Tx, booking: BookingToWrite, order?: BookingOrderPart): Promise<string> {
-  const seats = booking.seats.map((seat, i) => ({
-    seat_no: i + 1,
-    guest_type: seat.guestType,
-    guest_name: seat.name,
-    guest_email: seat.email,
-    date_of_birth: seat.dateOfBirth,
-    unit_price: seat.unitPrice,
-    discount: seat.discount,
-    pay_by: seat.payBy,
-  }))
-  const rows = await tx.query<BookingWritten>(BOOKING_SQL, [
-    booking.sessionId,
-    booking.bookingType,
-    booking.seats.length,
-    booking.passToClaim,
-    booking.customerId,
-    round2(booking.pricePaid),
-    booking.redemptionSource,
-    booking.redeemedMembershipId,
-    booking.redeemedSessionPassId,
-    booking.bandId,
-    booking.creditPeriodId,
-    booking.specialRequests,
-    seats,
-    order?.orderId ?? null,
-    round2(order?.linePrice ?? 0),
-    round2(order?.lineDiscount ?? 0),
-    order?.linesAt ?? null,
-    order?.linePosition ?? 0,
-    (order?.credits ?? []).map((credit) => ({ membership_id: credit.membershipId, quantity: credit.quantity })),
-    (order?.addons ?? []).map((addon, i) => ({
-      position: i + 1,
-      addon_id: addon.addonId,
-      quantity: addon.quantity,
-      price_at_purchase: addon.priceAtPurchase,
-      redemption_source: addon.redemptionSource,
-      redeemed_membership_id: addon.redeemedMembershipId,
-    })),
-  ])
-  const written = rows[0] as BookingWritten
+/** W86c1: the bookings with their ids, as the statement writes them (an id made here where T1 made none). */
+export function withIds(bookings: readonly BookingToWrite[]): Array<BookingToWrite & { id: string }> {
+  return bookings.map((booking) => ({ ...booking, id: booking.id ?? crypto.randomUUID() }))
+}
 
-  if (!written.capacity_claimed) throw bookingRefusal('insufficient_capacity')
-  if (booking.passToClaim && !written.pass_claimed) {
-    if (written.pass_usable === true && written.pass_covers === false) {
+/** W86c1: BOOKINGS_SQL's parameters. Exported for its own test. */
+export function bookingsParams(bookings: ReadonlyArray<BookingToWrite & { id: string }>, order?: BookingsOrderPart): unknown[] {
+  const customerIds = new Set(bookings.map((booking) => booking.customerId))
+  if (customerIds.size > 1) throw new Error("An order's bookings are all its customer's.")
+  // A second booking on one session is on the same day, which the rule refuses (duplicate_day_booking, WQ116).
+  if (new Set(bookings.map((booking) => booking.sessionId)).size !== bookings.length) throw new Error('Two of the bookings to write are on one session.')
+  if (order && order.lines.length !== bookings.length) throw new Error(`The order has ${order.lines.length} booking lines for ${bookings.length} bookings.`)
+  // Add-ons take their created_at from one count across the order's bookings, so two bookings' add-ons never tie.
+  let addonPosition = 0
+  return [
+    bookings.map((booking) => ({
+      id: booking.id,
+      session_id: booking.sessionId,
+      booking_type: booking.bookingType,
+      party: booking.seats.length,
+      price_paid: round2(booking.pricePaid),
+      redemption_source: booking.redemptionSource,
+      redeemed_membership_id: booking.redeemedMembershipId,
+      redeemed_session_pass_id: booking.redeemedSessionPassId,
+      pass_to_claim: booking.passToClaim,
+      band_id: booking.bandId,
+      credit_period_id: booking.creditPeriodId,
+      special_requests: booking.specialRequests,
+    })),
+    bookings[0]?.customerId ?? null,
+    bookings.flatMap((booking) =>
+      booking.seats.map((seat, i) => ({
+        booking_id: booking.id,
+        seat_no: i + 1,
+        guest_type: seat.guestType,
+        guest_name: seat.name,
+        guest_email: seat.email,
+        date_of_birth: seat.dateOfBirth,
+        unit_price: seat.unitPrice,
+        discount: seat.discount,
+        pay_by: seat.payBy,
+      }))
+    ),
+    order?.orderId ?? null,
+    order?.linesAt ?? null,
+    order
+      ? bookings.map((booking, i) => {
+          const line = order.lines[i] as BookingLinePart
+          return { booking_id: booking.id, position: line.linePosition, price: round2(line.linePrice), discount: round2(line.lineDiscount) }
+        })
+      : [],
+    (order?.credits ?? []).map((credit) => ({ membership_id: credit.membershipId, quantity: credit.quantity })),
+    order
+      ? bookings.flatMap((booking, i) =>
+          (order.lines[i]?.addons ?? []).map((addon) => {
+            addonPosition += 1
+            return {
+              booking_id: booking.id,
+              position: addonPosition,
+              addon_id: addon.addonId,
+              quantity: addon.quantity,
+              price_at_purchase: addon.priceAtPurchase,
+              redemption_source: addon.redemptionSource,
+              redeemed_membership_id: addon.redeemedMembershipId,
+            }
+          })
+        )
+      : [],
+  ]
+}
+
+/** The claims' refusals, in createBooking's order (places, then the pass, then the credit), each on the booking it fails for. */
+function refuseShort(bookings: ReadonlyArray<BookingToWrite & { id: string }>, written: BookingsWritten): void {
+  const claimed = new Set(written.sessions_claimed)
+  const full = bookings.find((booking) => !claimed.has(booking.sessionId))
+  if (full) throw bookingRefusal('insufficient_capacity', undefined, full.line)
+
+  // In basket order of each pass's first booking. The booking that goes over is the one past what the pass has left.
+  const passesClaimed = new Set(written.passes_claimed)
+  for (const passId of new Set(bookings.flatMap((booking) => (booking.passToClaim ? [booking.passToClaim] : [])))) {
+    if (passesClaimed.has(passId)) continue
+    const onIt = bookings.filter((booking) => booking.passToClaim === passId)
+    const state = written.passes.find((pass) => pass.id === passId)
+    const usable = state !== undefined && !state.expired && state.remaining >= 1
+    const notCovered = onIt.find((booking) => written.pass_covers.find((row) => row.booking_id === booking.id)?.covers === false)
+    if (usable && notCovered) {
       // pass_covers_session is also false for a public session with no band: say so plainly.
       throw bookingRefusal(
         'session_pass_not_valid_for_band',
-        booking.bandId
+        notCovered.bandId
           ? "This is a Core pass, which can't be used for Peak sessions. Choose another way to pay."
-          : "This session has no time band set, so a pass can't be used. Set the session's band or choose another way to pay."
+          : "This session has no time band set, so a pass can't be used. Set the session's band or choose another way to pay.",
+        notCovered.line
       )
     }
-    throw bookingRefusal('insufficient_session_pass_credit')
+    const over = usable ? (onIt[state.remaining] ?? onIt[0]) : onIt[0]
+    throw bookingRefusal('insufficient_session_pass_credit', undefined, over?.line)
   }
-  if (booking.creditPeriodId && !written.booking_id) throw bookingRefusal('insufficient_membership_credit')
-  if (!written.booking_id || written.seats_written !== booking.seats.length) {
-    throw new Error(`The booking was not written whole: ${written.booking_id ? `${written.seats_written} of ${booking.seats.length} seats` : 'no booking row'}.`)
+
+  for (const periodId of new Set(bookings.flatMap((booking) => (booking.creditPeriodId ? [booking.creditPeriodId] : [])))) {
+    const state = written.periods.find((period) => period.id === periodId)
+    if (state?.held) continue
+    const onIt = bookings.filter((booking) => booking.creditPeriodId === periodId)
+    const left = state && state.active && !state.unlimited ? Math.max(0, (state.allocated ?? 0) - state.used) : 0
+    throw bookingRefusal('insufficient_membership_credit', undefined, (onIt[left] ?? onIt[0])?.line)
+  }
+}
+
+/**
+ * W86c1: writes every booking with its seats, and with `order` each one's order line, add-ons and the add-on credits
+ * they draw, in one statement, and returns their ids in the order given. Throws createBooking's refusal, on the booking
+ * it fails for, if a claim fails: nothing is written then.
+ */
+export async function writeBookings(tx: Tx, toWrite: readonly BookingToWrite[], order?: BookingsOrderPart): Promise<string[]> {
+  if (toWrite.length === 0) return []
+  const bookings = withIds(toWrite)
+  const written = (await tx.query<BookingsWritten>(BOOKINGS_SQL, bookingsParams(bookings, order) as never[]))[0] as BookingsWritten
+
+  refuseShort(bookings, written)
+  // Every claim held but a credit booking's row wasn't written: as createBooking's guarded insert that found no credit.
+  const rows = new Set(written.bookings_written)
+  const unwritten = bookings.find((booking) => !rows.has(booking.id))
+  if (unwritten?.creditPeriodId) throw bookingRefusal('insufficient_membership_credit', undefined, unwritten.line)
+  const seats = bookings.reduce((sum, booking) => sum + booking.seats.length, 0)
+  if (written.bookings_written.length !== bookings.length || written.seats_written !== seats) {
+    throw new Error(`The bookings were not written whole: ${written.bookings_written.length} of ${bookings.length} bookings, ${written.seats_written} of ${seats} seats.`)
   }
   if (order) {
-    if (written.credits_claimed !== order.credits.length) throw bookingRefusal('insufficient_addon_membership_credit')
-    if (written.lines_written !== 1 || written.addons_written !== order.addons.length) {
-      throw new Error(`The booking's order lines were not written whole: ${written.lines_written} of 1 line, ${written.addons_written} of ${order.addons.length} add-ons.`)
+    if (written.credits_claimed.length !== order.credits.length) {
+      // The first booking (in basket order) with an add-on on a membership whose credits fell short.
+      const claimed = new Set(written.credits_claimed)
+      const short = bookings.find((_, i) => (order.lines[i]?.addons ?? []).some((addon) => addon.redeemedMembershipId && order.credits.some((c) => c.membershipId === addon.redeemedMembershipId && !claimed.has(c.membershipId))))
+      throw bookingRefusal('insufficient_addon_membership_credit', undefined, short?.line)
+    }
+    const addons = order.lines.reduce((sum, line) => sum + line.addons.length, 0)
+    if (written.lines_written !== bookings.length || written.addons_written !== addons) {
+      throw new Error(`The bookings' order lines were not written whole: ${written.lines_written} of ${bookings.length} lines, ${written.addons_written} of ${addons} add-ons.`)
     }
   }
-  return written.booking_id
+  return bookings.map((booking) => booking.id)
+}
+
+/**
+ * Writes the booking and its seats, and with `order` its order line, add-ons and add-on credits, and
+ * returns its id. Throws createBooking's refusal if a claim fails. W86c1: one booking through writeBookings.
+ */
+export async function writeBooking(tx: Tx, booking: BookingToWrite, order?: BookingOrderPart): Promise<string> {
+  const part: BookingsOrderPart | undefined = order
+    ? { orderId: order.orderId, linesAt: order.linesAt, lines: [order], credits: order.credits }
+    : undefined
+  const [id] = await writeBookings(tx, [booking], part)
+  return id as string
 }

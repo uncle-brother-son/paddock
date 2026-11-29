@@ -7,6 +7,7 @@ import { startRealPostgres, type RealPostgres } from '@/server/rules/testing/rea
 import { ORDER_ROWS_SQL } from './order-rows'
 import { refusalDetails } from './order-refusal'
 import { placeOrder } from './place-order'
+import { BOOKINGS_SQL, bookingsParams, withIds, type BookingsWritten, type BookingToWrite } from './write-booking'
 
 // T1 on real Postgres 17.6, two (and for the lock order three) Worker clients at once, each a real
 // db.transaction() through the real driver. The races hold the first order open, after its writes,
@@ -286,7 +287,7 @@ describe('the last membership credit', () => {
     // against the holder's FOR UPDATE), with the count it read before waiting.
     expect(await waitingOn(pg, waiter)).toEqual(['membership_credit_periods'])
     const [waiting] = await pg.admin.unsafe<{ query: string }[]>('SELECT query FROM pg_stat_activity WHERE pid = $1', [waiter])
-    expect(waiting?.query).toMatch(/^\s*SELECT s\.id AS session_id, p\.id AS credit_period_id/)
+    expect(waiting?.query).toMatch(/^\s*SELECT s\.ids AS session_ids, p\.periods AS credit_periods/)
     await holder.finish('commit')
     expect(await order).toMatchObject({ refused: { reason: 'insufficient_membership_credit' } })
     expect(await creditUsed(period)).toBe(1)
@@ -504,6 +505,34 @@ describe('an overlapping booking in another service type', () => {
     )
     expect(told).toMatch(/^DbTimeoutError: 40P01/)
     expect(await ordersFor(customer)).toBe(0)
+  })
+
+  // W86c1 (W86a plan 4.3): the retry is still the order's one, whatever it holds. An order of two bookings in list form,
+  // the second on the sauna the writer's plunge overlaps: aborted in the deadlock, run once more, and refused with
+  // time_conflict on the sauna's own line (the facts see the writer's bookings on the second run).
+  it('W86c1: a list-form order of two bookings Postgres aborts in a deadlock runs once more, and is refused with time_conflict on its line', async () => {
+    const other = await session()
+    const { told, customer } = await deadlocked((customerId, sauna) =>
+      placeOrder(
+        first,
+        {
+          customerId,
+          bookings: [other.id, sauna].map((sessionId, i) => ({ sessionId, guests: [holderGuest], redemptionSource: 'paid', lineId: `line-${i}` })),
+          payment: { method: 'cash' },
+          confirmed: { toCollect: 40 },
+        },
+        options
+      ).then(
+        () => 'won',
+        (err: unknown) => {
+          const details = refusalDetails(err)
+          return details ? `${details.reason} on ${details.line?.kind} ${details.line?.index} (${details.line?.lineId})` : `${(err as Error).name}: ${(err as Error).message}`
+        }
+      )
+    )
+    expect(told).toBe('time_conflict on booking 1 (line-1)')
+    expect(await ordersFor(customer)).toBe(0)
+    expect(await bookingsOn(other.id)).toBe(0)
   })
 
   it('goes through if that booking rolls back', async () => {
@@ -735,7 +764,7 @@ describe('the last item in stock (W07)', () => {
     const waiter = await blockedBy(holder.pid)
     expect(await waitingOn(pg, waiter)).toEqual(['product_variants'])
     const [waiting] = await pg.admin.unsafe<{ query: string }[]>('SELECT query FROM pg_stat_activity WHERE pid = $1', [waiter])
-    expect(waiting?.query).toMatch(/^\s*SELECT s\.id AS session_id, p\.id AS credit_period_id/)
+    expect(waiting?.query).toMatch(/^\s*SELECT s\.ids AS session_ids, p\.periods AS credit_periods/)
     await holder.finish('commit')
     expect(await order).toMatchObject({ refused: { reason: 'insufficient_stock' } })
     expect(await stockOf(seed.variant)).toBe(0)
@@ -968,7 +997,7 @@ describe('the last place at an event (W08)', () => {
     const waiter = await blockedBy(holder.pid)
     expect(await waitingOn(pg, waiter)).toEqual(['events'])
     const [waiting] = await pg.admin.unsafe<{ query: string }[]>('SELECT query FROM pg_stat_activity WHERE pid = $1', [waiter])
-    expect(waiting?.query).toMatch(/^\s*SELECT s\.id AS session_id, p\.id AS credit_period_id/)
+    expect(waiting?.query).toMatch(/^\s*SELECT s\.ids AS session_ids, p\.periods AS credit_periods/)
     await holder.finish('commit')
     expect(await order).toMatchObject({ refused: { reason: 'event_full' } })
     expect(await placesBooked(seed.event)).toBe(1)
@@ -1245,7 +1274,7 @@ describe('a store credit balance spent by another order at the same time (W09)',
     const waiter = await blockedBy(holder.pid)
     expect(await waitingOn(pg, waiter)).toEqual(['customers'])
     const [waiting] = await pg.admin.unsafe<{ query: string }[]>('SELECT query FROM pg_stat_activity WHERE pid = $1', [waiter])
-    expect(waiting?.query).toMatch(/^\s*SELECT s\.id AS session_id, p\.id AS credit_period_id/)
+    expect(waiting?.query).toMatch(/^\s*SELECT s\.ids AS session_ids, p\.periods AS credit_periods/)
     await holder.finish('commit')
     expect(await pending).toMatchObject({ refused: { reason: 'store_credit_insufficient' } })
     expect(await balanceOf(seed.customer)).toBe('0.00')
@@ -1319,7 +1348,7 @@ describe('a gift card balance spent elsewhere (W09)', () => {
     const waiter = await blockedBy(holder.pid)
     expect(await waitingOn(pg, waiter)).toEqual(['gift_cards'])
     const [waiting] = await pg.admin.unsafe<{ query: string }[]>('SELECT query FROM pg_stat_activity WHERE pid = $1', [waiter])
-    expect(waiting?.query).toMatch(/^\s*SELECT s\.id AS session_id, p\.id AS credit_period_id/)
+    expect(waiting?.query).toMatch(/^\s*SELECT s\.ids AS session_ids, p\.periods AS credit_periods/)
     await holder.finish('commit')
     expect(await pending).toMatchObject({ refused: { reason: 'gift_card_insufficient_or_invalid' } })
     expect(await cardBalance(seed.card)).toBe('0.00')
@@ -1563,5 +1592,218 @@ describe('a promo code, a session, two variants, an event and a gift card in one
     })
     const settled = await Promise.allSettled([one, two])
     expect(settled.filter((outcome) => outcome.status === 'rejected' && isDeadlock(outcome.reason))).toHaveLength(1)
+  })
+})
+
+// --- W86c1: several bookings in one order (W86a plan 7.3)
+
+/** Paid bookings for the customer at £20 each, in the order given, each on its own line, in list form, in cash. */
+function bookingsOrder(customerId: string, sessionIds: readonly string[]): PlaceOrderInput {
+  return {
+    customerId,
+    bookings: sessionIds.map((sessionId, i) => ({ sessionId, guests: [holderGuest], redemptionSource: 'paid', lineId: `line-${i}` })),
+    payment: { method: 'cash' },
+    confirmed: { toCollect: 20 * sessionIds.length },
+  }
+}
+
+/** placeOrder in a transaction it joins (so it is never run again after a deadlock), told as a word: won, or its refusal and line. */
+async function toldIn(db: Db, input: PlaceOrderInput): Promise<string> {
+  try {
+    await db.transaction(() => placeOrder(db, input, options))
+    return 'won'
+  } catch (err) {
+    const details = refusalDetails(err)
+    if (details) return `${details.reason} on ${details.line?.kind ?? 'the order'} ${details.line?.index ?? ''}`.trim()
+    return `${(err as Error).name}: ${(err as { detail?: string }).detail ?? (err as Error).message}`
+  }
+}
+
+const bookingsOf = (customer: string) => count('SELECT count(*)::int AS n FROM bookings WHERE customer_id = $1', [customer])
+
+describe('W86c1: two orders taking the last place of two sessions in opposite basket order', () => {
+  /** Two sessions with one place each, and two customers (one booking a day each, so neither meets the day rule). */
+  async function lastPlaces() {
+    const x = await session({ capacity: 1 })
+    const y = await session({ capacity: 1 })
+    return { x: x.id, y: y.id, a: await fixtures.customer(first), b: await fixtures.customer(first) }
+  }
+
+  it('the second waits on a session, then is refused naming its line; the first is written whole', async () => {
+    const seed = await lastPlaces()
+    const baskets = { first: bookingsOrder(seed.a, [seed.x, seed.y]), second: bookingsOrder(seed.b, [seed.y, seed.x]) }
+    const result = await race(placing((who) => baskets[who]), 'commit', 'sessions')
+    expect(result.first).toHaveProperty('won')
+    expect(result.second).toMatchObject({ refused: { reason: 'insufficient_capacity' } })
+    expect([await bookingsOf(seed.a), await bookingsOf(seed.b), await ordersFor(seed.b)]).toEqual([2, 0, 0])
+  })
+
+  it('one order whole, the other refused on its line, nothing partial and never a deadlock, in 50 free-running races', async () => {
+    const outcomes: Record<string, number> = {}
+    for (let round = 0; round < 50; round += 1) {
+      const seed = await lastPlaces()
+      const told = await Promise.all([toldIn(first, bookingsOrder(seed.a, [seed.x, seed.y])), toldIn(second, bookingsOrder(seed.b, [seed.y, seed.x]))])
+      const key = [...told].sort().join(' + ')
+      outcomes[key] = (outcomes[key] ?? 0) + 1
+      // Whoever won has both places; whoever lost has nothing: no booking, no order, no place.
+      const held = [await bookingsOf(seed.a), await bookingsOf(seed.b)]
+      expect(held.sort()).toEqual([0, 2])
+      expect([await count('SELECT total_booked AS n FROM sessions WHERE id = $1', [seed.x]), await count('SELECT total_booked AS n FROM sessions WHERE id = $1', [seed.y])]).toEqual([1, 1])
+      expect((await ordersFor(seed.a)) + (await ordersFor(seed.b))).toBe(1)
+    }
+    // The loser's facts are read after the winner commits: both its sessions are full, the first line named first.
+    expect(outcomes).toEqual({ 'insufficient_capacity on booking 0 + won': 50 })
+  }, 120_000)
+
+  it('the control: locking the sessions in basket order instead deadlocks', async () => {
+    const seed = await lastPlaces()
+    const lock = 'SELECT id FROM sessions WHERE id = $1 FOR NO KEY UPDATE'
+    const xTaken = deferred()
+    const yTaken = deferred()
+    const one = first.transaction(async (tx) => {
+      await tx.query(lock, [seed.x])
+      xTaken.resolve()
+      await yTaken.promise
+      await tx.query(lock, [seed.y])
+    })
+    const two = second.transaction(async (tx) => {
+      await tx.query(lock, [seed.y])
+      yTaken.resolve()
+      await xTaken.promise
+      await tx.query(lock, [seed.x])
+    })
+    const settled = await Promise.allSettled([one, two])
+    expect(settled.filter((outcome) => outcome.status === 'rejected' && isDeadlock(outcome.reason))).toHaveLength(1)
+  })
+})
+
+describe("W86c1: two orders on a member's last two credits", () => {
+  /** Two bookings on the member's credit, on two days of their own. */
+  async function twoOnCredit(customer: string, membership: string): Promise<PlaceOrderInput> {
+    const days = [await session(), await session()]
+    return {
+      customerId: customer,
+      bookings: days.map((day, i) => ({ sessionId: day.id, guests: [holderGuest], redemptionSource: 'membership_credit', membershipId: membership, lineId: `credit-${i}` })),
+      payment: {},
+    }
+  }
+
+  it('the second waits on the customer, then finds both credits gone: refused on its first line; exactly two seats on credit', async () => {
+    const { customer, membership, period } = await member(2)
+    const orders = { first: await twoOnCredit(customer, membership), second: await twoOnCredit(customer, membership) }
+    const result = await race(placing((who) => orders[who]), 'commit', 'customers')
+    expect(result.first).toHaveProperty('won')
+    expect(result.second).toMatchObject({ refused: { reason: 'insufficient_membership_credit' } })
+    expect([await creditUsed(period), await ordersFor(customer), await bookingsOf(customer)]).toEqual([2, 1, 2])
+  })
+
+  it('in 20 free-running races, exactly two seats are covered in all, and never three', async () => {
+    for (let round = 0; round < 20; round += 1) {
+      const { customer, membership, period } = await member(2)
+      const orders = [await twoOnCredit(customer, membership), await twoOnCredit(customer, membership)]
+      const told = await Promise.all([toldIn(first, orders[0] as PlaceOrderInput), toldIn(second, orders[1] as PlaceOrderInput)])
+      expect([...told].sort()).toEqual(['insufficient_membership_credit on booking 0', 'won'])
+      expect([await creditUsed(period), await bookingsOf(customer)]).toEqual([2, 2])
+    }
+  }, 120_000)
+})
+
+describe("W86c1: an order with a booking on auto holds the customer's own credits (W86b report, \"What W86c1 must know\")", () => {
+  /**
+   * Whether `prober` can take the row as an UPDATE would (FOR NO KEY UPDATE) now. Not FOR UPDATE: the booking's own
+   * foreign key on its credit period takes KEY SHARE, which FOR UPDATE waits for and FOR NO KEY UPDATE doesn't, so only
+   * the lock statement's own lock counts.
+   */
+  async function updatable(table: string, id: string): Promise<boolean> {
+    try {
+      // Test data only: the table names are literals from this file.
+      await prober.transaction((tx) => tx.query(`SELECT id FROM ${table} WHERE id = $1 FOR NO KEY UPDATE NOWAIT`, [id]))
+      return true
+    } catch (err) {
+      if (err instanceof DbTimeoutError && /55P03/.test(err.detail ?? '')) return false
+      throw err
+    }
+  }
+
+  it('their period covering today and their pass with a session left are locked until the order commits, though the basket names neither', async () => {
+    const { customer, period } = await member(1)
+    const passType = await insert(first, 'session_pass_types', { name: `Auto ${crypto.randomUUID().slice(0, 6)}`, price: '30.00', sessions_included: 2, level: 'all_access' })
+    const pass = await insert(first, 'customer_session_passes', { customer_id: customer, pass_type_id: passType, sessions_remaining: 2, purchase_date: '2026-01-01', expiry_date: '2099-01-01' })
+    const day = await session()
+    const auto: PlaceOrderInput = { customerId: customer, bookings: [{ sessionId: day.id, guests: [holderGuest], redemptionSource: 'auto' }], payment: {} }
+    let whileHeld: boolean[] = []
+    await first.transaction(async () => {
+      await placeOrder(first, auto, options)
+      whileHeld = [await updatable('membership_credit_periods', period), await updatable('customer_session_passes', pass)]
+    })
+    expect(whileHeld).toEqual([false, false])
+    expect([await updatable('membership_credit_periods', period), await updatable('customer_session_passes', pass)]).toEqual([true, true])
+    // The credit came from the period it locked (the customer's own membership, first).
+    expect(await creditUsed(period)).toBe(1)
+  })
+})
+
+describe('W86c1: the bookings statement writes no booking unless every claim holds (W86a plan 4.2 item 3)', () => {
+  /** The statement on its own, in a transaction that is rolled back: what it answered. */
+  async function written(bookings: BookingToWrite[]): Promise<BookingsWritten> {
+    let answer: BookingsWritten | null = null
+    await first
+      .transaction(async (tx) => {
+        answer = (await tx.query<BookingsWritten>(BOOKINGS_SQL, bookingsParams(withIds(bookings)) as never[]))[0] as BookingsWritten
+        throw new Refused('rolled_back')
+      })
+      .catch((err: unknown) => {
+        if (!(err instanceof Refused)) throw err
+      })
+    return answer as unknown as BookingsWritten
+  }
+  const toWrite = (customerId: string, sessionId: string, fields: Partial<BookingToWrite> = {}): BookingToWrite => ({
+    sessionId,
+    customerId,
+    bookingType: 'public',
+    pricePaid: 20,
+    redemptionSource: 'paid',
+    redeemedMembershipId: null,
+    redeemedSessionPassId: null,
+    creditPeriodId: null,
+    passToClaim: null,
+    bandId: band,
+    specialRequests: null,
+    seats: [{ guestType: 'account_holder', name: 'Sam Test', email: null, dateOfBirth: null, unitPrice: '20.00', discount: 0, payBy: fields.redemptionSource ?? 'paid' }],
+    ...fields,
+  })
+
+  it('one session short (the second): its place is not claimed, and neither booking is written', async () => {
+    const customer = await fixtures.customer(first)
+    const open = await session()
+    const full = await session({ capacity: 1, total_booked: 1 })
+    const answer = await written([toWrite(customer, open.id), toWrite(customer, full.id)])
+    expect(answer.sessions_claimed).toEqual([open.id])
+    expect(answer.bookings_written).toEqual([])
+    expect(answer.seats_written).toBe(0)
+  })
+
+  it("three bookings on a period with two credits left: counted once for the order, and no booking written (the sibling rows can't count each other)", async () => {
+    const { customer, membership, period } = await member(2)
+    const days = [await session(), await session(), await session()]
+    const onCredit = { redemptionSource: 'membership_credit' as const, redeemedMembershipId: membership, creditPeriodId: period, pricePaid: 0 }
+    const answer = await written(days.map((day) => toWrite(customer, day.id, onCredit)))
+    expect(answer.periods).toEqual([{ id: period, held: false, used: 0, allocated: 2, unlimited: false, active: true }])
+    expect(answer.bookings_written).toEqual([])
+    // Two of the three: each period's count is the live credit bookings plus this order's, so both are written.
+    const two = await written(days.slice(0, 2).map((day) => toWrite(customer, day.id, onCredit)))
+    expect(two.bookings_written).toHaveLength(2)
+  })
+
+  it('two bookings on a pass with one session left: the pass is not claimed, and no booking is written', async () => {
+    const customer = await fixtures.customer(first)
+    const passType = await insert(first, 'session_pass_types', { name: `Two ${crypto.randomUUID().slice(0, 6)}`, price: '30.00', sessions_included: 2, level: 'all_access' })
+    const pass = await insert(first, 'customer_session_passes', { customer_id: customer, pass_type_id: passType, sessions_remaining: 1, purchase_date: '2026-01-01', expiry_date: '2099-01-01' })
+    const days = [await session(), await session()]
+    const onPass = { redemptionSource: 'session_pass_credit' as const, redeemedSessionPassId: pass, passToClaim: pass, pricePaid: 0 }
+    const answer = await written(days.map((day) => toWrite(customer, day.id, onPass)))
+    expect(answer.passes_claimed).toEqual([])
+    expect(answer.passes).toEqual([{ id: pass, remaining: 1, expired: false }])
+    expect(answer.bookings_written).toEqual([])
   })
 })

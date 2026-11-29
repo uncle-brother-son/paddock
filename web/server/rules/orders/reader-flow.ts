@@ -338,13 +338,14 @@ export async function finaliseFlowInTransaction(
     await lockForOrder(tx, {
       customerId: snapshot.customer_id,
       promoCode: null,
-      sessionId: isMove ? (snapshot.old_session_id ?? null) : null,
-      creditMembershipId: null,
-      sessionPassId: isMove && snapshot.release_session_pass_on_finalise ? (snapshot.old_redeemed_session_pass_id ?? null) : null,
+      sessionIds: isMove && snapshot.old_session_id ? [snapshot.old_session_id] : [],
+      creditMembershipIds: [],
+      customersOwnCredits: false,
+      sessionPassIds: isMove && snapshot.release_session_pass_on_finalise && snapshot.old_redeemed_session_pass_id ? [snapshot.old_redeemed_session_pass_id] : [],
       addonMembershipIds: [],
       productVariantIds: [],
-      eventId: null,
-      giftCardId: null,
+      eventIds: [],
+      giftCardIds: [],
     })
 
     const recorded = await tx.query<{ id: string }>('SELECT id FROM orders WHERE stripe_payment_intent_id = $1 LIMIT 1', [paymentIntent.id])
@@ -475,13 +476,14 @@ function undoFlow(db: Db, pendingId: string, options: Pick<ReaderRouteOptions, '
     await lockForOrder(tx, {
       customerId: snapshot.customer_id,
       promoCode: null,
-      sessionId: placesSession,
-      creditMembershipId: null,
-      sessionPassId: null,
+      sessionIds: placesSession ? [placesSession] : [],
+      creditMembershipIds: [],
+      customersOwnCredits: false,
+      sessionPassIds: [],
       addonMembershipIds: row.flow === 'add_guest' ? (snapshot.addon_credits ?? []).map((credit) => credit.membership_id) : [],
       productVariantIds: [],
-      eventId: null,
-      giftCardId: snapshot.gift_card?.gift_card_id ?? null,
+      eventIds: [],
+      giftCardIds: snapshot.gift_card?.gift_card_id ? [snapshot.gift_card.gift_card_id] : [],
     })
 
     if (row.flow === 'move' && snapshot.booking_id && snapshot.old_session_id) {

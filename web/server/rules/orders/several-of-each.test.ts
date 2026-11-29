@@ -554,28 +554,32 @@ describe('leaveOutFlagged (W86a plan 3, lead call L6)', () => {
   })
 })
 
-describe('the order route until W86c: one of each', () => {
+describe('the order route: several of each (W86c1), several events not yet (W86c2)', () => {
   const orders = async () => (await db.query<{ n: number }>('SELECT count(*)::int AS n FROM orders'))[0]?.n ?? 0
   /** In cash, with the cash figure on the tick. */
-  const send = (basket: Record<string, unknown>, amount: number) => postOrder({ customerId: ID.customer, ...basket, payment: { method: 'cash' }, confirmed: { toCollect: amount } })
+  const send = (basket: Record<string, unknown>, amount: number) =>
+    postOrder({ customerId: ID.customer, ...basket, payment: { method: 'cash', ...(basket['payment'] as object | undefined) }, confirmed: { toCollect: amount } })
 
-  it.each([
-    ['several bookings', { bookings: [on(DAY15), on(DAY16)] }, ['several bookings']],
-    ['several events', { events: [eventFor(ID.event), eventFor(EVENT_B)] }, ['several events']],
-    ['several gift cards', { giftCards: [{ giftCardPresetId: ID.giftCardPreset, fulfillmentMethod: 'digital' }, { giftCardPresetId: ID.giftCardPreset, fulfillmentMethod: 'digital' }] }, ['several gift cards bought']],
-  ])('%s: NOT_BUILT, before anything is touched', async (_label, basket, notBuilt) => {
+  it('several events: NOT_BUILT, before anything is touched', async () => {
     const before = await orders()
-    const answer = await send(basket, 0)
+    const answer = await send({ events: [eventFor(ID.event), eventFor(EVENT_B)] }, 0)
     expect(answer.status).toBe(501)
-    expect(answer.body).toMatchObject({ ok: false, error: { code: 'NOT_BUILT', message: SEVERAL_NOT_BUILT_MESSAGE, details: { notBuilt } } })
+    expect(answer.body).toMatchObject({ ok: false, error: { code: 'NOT_BUILT', message: SEVERAL_NOT_BUILT_MESSAGE, details: { notBuilt: ['several events'] } } })
     expect(await orders()).toBe(before)
   })
 
-  it('several gift cards used to pay, and a booking on auto: NOT_BUILT', async () => {
-    const used = await postOrder({ customerId: ID.customer, products: [soap], payment: { giftCards: [{ giftCardId: ID.giftCard, amount: 5 }, { giftCardId: CARD_B, amount: 5 }] } })
-    expect(used.body).toMatchObject({ ok: false, error: { code: 'NOT_BUILT', details: { notBuilt: ['several gift cards used to pay'] } } })
-    const onAuto = await send({ bookings: [auto(DAY15)] }, 0)
-    expect(onAuto.body).toMatchObject({ ok: false, error: { code: 'NOT_BUILT', details: { notBuilt: ['redemption source auto'] } } })
+  // W86c1 lifts W86b's NOT_BUILT for these: each goes into T1, refused here only because the cash figure on the tick is
+  // wrong, so nothing is kept (several-of-each-order.test.ts places them and proves the rows and the undo).
+  it.each([
+    ['several bookings', { bookings: [on(DAY15), on(DAY16)] }],
+    ['several gift cards', { giftCards: [{ giftCardPresetId: ID.giftCardPreset, fulfillmentMethod: 'digital' }, { giftCardPresetId: ID.giftCardPreset, fulfillmentMethod: 'digital' }] }],
+    ['a booking on auto', { bookings: [auto(DAY15)] }],
+    ['several gift cards used to pay', { products: [soap], payment: { method: 'cash', giftCards: [{ giftCardId: ID.giftCard, amount: 5 }, { giftCardId: CARD_B, amount: 5 }] } }],
+  ])('%s: no longer NOT_BUILT', async (_label, basket) => {
+    const before = await orders()
+    const answer = await send(basket, 999)
+    expect(answer.body).toMatchObject({ ok: false, error: { code: 'TOTAL_CHANGED', details: { reason: 'cash_amount_changed' } } })
+    expect(await orders()).toBe(before)
   })
 
   it('both forms of a kind: VALIDATION', async () => {

@@ -212,11 +212,12 @@ export function paymentMismatch(snapshot: PendingSnapshot, orderId: string, paym
 /**
  * What orders.payment_method records once a reader order is paid (W03-decisions Q9): the reader, or
  * `split` with a gift card. A reader order's T1 records none, as createOrder's reader branch left it
- * until finaliseReaderOrder wrote 'reader'. A saved-card order's T1 recorded it already, so none here.
+ * until finaliseReaderOrder wrote 'reader'. A saved-card order's T1 recorded it already, so none here. W86c1: several
+ * gift cards used (`gift_card_redemptions`) are `split` too.
  */
 export function methodAtFinalise(snapshot: PendingSnapshot): string | null {
   if (snapshot.method !== 'reader') return null
-  return snapshot.gift_card_redemption ? 'split' : 'reader'
+  return snapshot.gift_card_redemption || (snapshot.gift_card_redemptions ?? []).length > 0 ? 'split' : 'reader'
 }
 
 /**

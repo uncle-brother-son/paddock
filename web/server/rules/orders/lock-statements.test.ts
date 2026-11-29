@@ -86,8 +86,10 @@ describe("lockForOrder's statement (W06 to W09)", () => {
     ])
   })
 
+  // W86c1 (W86a plan 4.3): every kind is a set now, sorted by id before it locks, so two orders on the same sessions,
+  // periods, passes, events or gift cards in opposite basket order queue instead of deadlocking (the plan's planted bug 2).
   it('each lock waits for the one before it: every lateral names the one before, and each set is sorted before it locks', () => {
-    expect(problems(ORDER_LOCK_SQL, ['m', 'v'])).toEqual([])
+    expect(problems(ORDER_LOCK_SQL, ['s', 'p', 'sp', 'm', 'v', 'e', 'g'])).toEqual([])
   })
 })
 
@@ -117,14 +119,16 @@ describe('the reading itself catches what it is for', () => {
   }
 
   it('a lateral that stops naming the one before it is caught, in each statement', () => {
+    // W86c1: the order's laterals name the set before them (`.ids`).
     expect(problems(without(ORDER_LOCK_SQL, ' AND (pc.id IS NULL OR pc.id IS NOT NULL)'), ['m', 'v'])).toEqual(["s (sessions) doesn't name pc (promo_codes), the lock before it"])
-    expect(problems(without(ORDER_LOCK_SQL, ' AND (e.id IS NULL OR e.id IS NOT NULL)'), ['m', 'v'])).toEqual(["g (gift_cards) doesn't name e (events), the lock before it"])
+    expect(problems(without(ORDER_LOCK_SQL, ' AND (e.ids IS NULL OR e.ids IS NOT NULL)'), ['m', 'v'])).toEqual(["g (gift_cards) doesn't name e (events), the lock before it"])
     expect(problems(without(BOOKING_LOCK_SQL, ' AND (s.ids IS NULL OR s.ids IS NOT NULL)'), ['s', 'p', 'm'])).toEqual(["p (membership_credit_periods) doesn't name s (sessions), the lock before it"])
     expect(problems(without(BOOKING_LOCK_SQL, ' AND (m.ids IS NULL OR m.ids IS NOT NULL)'), ['s', 'p', 'm'])).toEqual(["g (gift_cards) doesn't name m (customer_memberships), the lock before it"])
   })
 
   it('a lateral naming an alias two steps back is caught: it must be the one straight before', () => {
-    const skipped = ORDER_LOCK_SQL.replace('(sp.id IS NULL OR sp.id IS NOT NULL)', '(p.id IS NULL OR p.id IS NOT NULL)')
+    const skipped = ORDER_LOCK_SQL.replace('(sp.ids IS NULL OR sp.ids IS NOT NULL)', '(p.ids IS NULL OR p.ids IS NOT NULL)')
+    expect(skipped).not.toBe(ORDER_LOCK_SQL)
     expect(problems(skipped, ['m', 'v'])).toEqual(["m (customer_memberships) doesn't name sp (customer_session_passes), the lock before it"])
   })
 
@@ -132,5 +136,9 @@ describe('the reading itself catches what it is for', () => {
     const unsorted = BOOKING_LOCK_SQL.replace(/WHERE id = ANY\(\$6::uuid\[\]\) AND \(sp\.id IS NULL OR sp\.id IS NOT NULL\)\n\s+ORDER BY id/, 'WHERE id = ANY($6::uuid[]) AND (sp.id IS NULL OR sp.id IS NOT NULL)')
     expect(unsorted).not.toBe(BOOKING_LOCK_SQL)
     expect(problems(unsorted, ['s', 'p', 'm'])).toEqual(["m isn't sorted by id before it locks"])
+    // W86c1: the order's sessions taken in basket order (the plan's planted bug 2) is caught the same way.
+    const sessionsUnsorted = ORDER_LOCK_SQL.replace(/WHERE id = ANY\(\$2::uuid\[\]\) AND \(pc\.id IS NULL OR pc\.id IS NOT NULL\)\n\s+ORDER BY id/, 'WHERE id = ANY($2::uuid[]) AND (pc.id IS NULL OR pc.id IS NOT NULL)')
+    expect(sessionsUnsorted).not.toBe(ORDER_LOCK_SQL)
+    expect(problems(sessionsUnsorted, ['s', 'p', 'sp', 'm', 'v', 'e', 'g'])).toEqual(["s isn't sorted by id before it locks"])
   })
 })

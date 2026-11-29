@@ -39,7 +39,7 @@ beforeEach(async () => {
   allTen = await insert(first, 'promo_codes', { code: 'ALLTEN', discount_type: 'percentage', discount_value: '10', applies_to: EVERY_KIND })
 })
 
-const noOtherLocks = { sessionId: null, creditMembershipId: null, sessionPassId: null, addonMembershipIds: [], productVariantIds: [], eventId: null, giftCardId: null }
+const noOtherLocks = { sessionIds: [], creditMembershipIds: [], customersOwnCredits: false, sessionPassIds: [], addonMembershipIds: [], productVariantIds: [], eventIds: [], giftCardIds: [] }
 /** An order using a code, as far as the code goes: the order's own lock (the customer, then the code), then its order and redemption rows. */
 async function orderUsing(tx: Tx, code: string): Promise<string | null> {
   const held = await lockForOrder(tx, { customerId: sam, promoCode: code, ...noOtherLocks })

@@ -17,13 +17,17 @@
 // on a buy-new booking its row, so the booking can draw its credit), and its pending record carries what
 // the subscription needs; then on the saved card the price check, the coupon, the subscription, the charge
 // and the old subscription's cancel (membership.ts), and T2. W86b: a basket with more than one booking, event or gift
-// card (bought or used), or a booking on `auto`, answers NOT_BUILT until W86c (oneOfEach).
+// card (bought or used), or a booking on `auto`, answers NOT_BUILT until W86c (oneOfEach). W86c1: T1 writes every
+// booking, gift card bought and gift card used of the basket, and a booking on `auto`; several events still answer
+// NOT_BUILT until W86c2 (their money owed is the order's, pooled).
 import 'server-only'
 import type {
   BasketEventAttendee,
+  BasketLineRef,
   BasketProblem,
   BasketQuoteInput,
   BasketQuoteOutput,
+  BasketSeat,
   PlaceOrderInput,
   PlaceOrderOutput,
 } from '@/contracts'
@@ -37,11 +41,10 @@ import { stripeTiming, type StripeTiming } from '@/server/stripe/deadline'
 import { amountChangedRefusal, cashDifferenceRefusal, round2 } from './amounts'
 import { GIFT_CARD_SOURCE_REMOVED_MESSAGE } from './basket-booking'
 import { eventFullRefusal, inPlaceOrder } from './basket-event'
-import { basketLists, basketShapeProblem, sentAsLists } from './basket-lists'
+import { basketLists, basketShapeProblem, lineRef, sentAsLists, type BasketLists } from './basket-lists'
 import { COLLECT_DEADLINE_MS, collectSavedCard, type ChargeAnswer, type PendingCharge } from './collect-saved-card'
 import type Stripe from 'stripe'
 import {
-  AUTO_SOURCE_NOT_BUILT_MESSAGE,
   CHARGED_WITHOUT_ORDER_MESSAGE,
   COMPENSATION_HELD_MESSAGE,
   FAILURE_MESSAGES,
@@ -79,11 +82,11 @@ import {
   type MadeSubscription,
   type Taken,
 } from './membership'
-import { chargeDescription, heldBooking, type CardSnapshot, type PendingMembership, type PendingSnapshot, type ReaderSnapshot } from './pending-order'
+import { chargeDescription, giftCardRedemptions, heldBookings, type CardSnapshot, type PendingMembership, type PendingSnapshot, type ReaderSnapshot } from './pending-order'
 import { priceFromFacts, storeCreditChangedMessage } from './price-basket'
 import { createReaderIntent, recordReaderIntent, type PendingReader } from './reader-intent'
 import { undoOrder } from './undo-order'
-import { writeBooking, type BookingOrderPart, type BookingToWrite, type PayBy } from './write-booking'
+import { writeBookings, type BookingLinePart, type BookingsOrderPart, type BookingToWrite, type PayBy } from './write-booking'
 
 /**
  * placeOrder runs T1: entry checks that need no database, then one transaction that locks, reads,
@@ -143,61 +146,34 @@ function withoutLine(problem: BasketProblem): BasketProblem {
 // --- Before anything is touched
 
 /**
- * W86b (W86a plan 8): the order places one booking, one event, one gift card bought and one used, as before, until W86c
- * writes and undoes lists: a basket with more than one of a kind, or a booking whose payment the Worker would choose
- * (`auto`: its credit isn't locked before it is read), answers NOT_BUILT before anything is touched, so nothing half
- * built can take money. The lists of one are turned back into the single fields T1 writes. A basket that can't be read
- * at all (both forms of a kind, more than an order holds) is refused as the quote refuses it.
+ * W86b (W86a plan 8), W86c1: a basket that can't be read at all (both forms of a kind, more than an order holds) is
+ * refused as the quote refuses it, and several events answer NOT_BUILT before anything is touched until W86c2 (an
+ * event booking's money owed is its order's, so two events in one order would share one figure: W86a plan 5.2 item
+ * 3). Everything else is placed as sent, lists or single fields: T1 reads the lists either way.
  */
-function oneOfEach(input: PlaceOrderInput): PlaceOrderInput {
+function refuseNotBuilt(input: PlaceOrderInput): void {
   const shape = basketShapeProblem(input)
   if (shape) throw orderRefusal(shape)
-  const lists = basketLists(input)
-  const several = [
-    lists.bookings.length > 1 ? 'several bookings' : null,
-    lists.events.length > 1 ? 'several events' : null,
-    lists.giftCards.length > 1 ? 'several gift cards bought' : null,
-    lists.giftCardsUsed.length > 1 ? 'several gift cards used to pay' : null,
-  ].filter((part): part is string => part !== null)
-  if (several.length > 0) throw new ApiError('NOT_BUILT', SEVERAL_NOT_BUILT_MESSAGE, { details: { notBuilt: several } })
-  if (lists.bookings.some((booking) => booking.redemptionSource === 'auto')) {
-    throw new ApiError('NOT_BUILT', AUTO_SOURCE_NOT_BUILT_MESSAGE, { details: { notBuilt: ['redemption source auto'] } })
-  }
-
-  const single: PlaceOrderInput = { ...input }
-  delete single.bookings
-  delete single.events
-  delete single.giftCards
-  const [booking] = lists.bookings
-  const [event] = lists.events
-  const [giftCard] = lists.giftCards
-  if (booking) single.booking = booking
-  if (event) single.event = event
-  if (giftCard) single.giftCard = giftCard
-  if (input.payment) {
-    const payment = { ...input.payment }
-    delete payment.giftCards
-    const [used] = lists.giftCardsUsed
-    if (used) payment.giftCard = used
-    single.payment = payment
-  }
-  return single
+  if (basketLists(input).events.length > 1) throw new ApiError('NOT_BUILT', SEVERAL_NOT_BUILT_MESSAGE, { details: { notBuilt: ['several events'] } })
 }
 
 /** createOrder's first checks, which need no database. */
-function refuseAtEntry(input: PlaceOrderInput): void {
+function refuseAtEntry(input: PlaceOrderInput, listForm: boolean): void {
   if (!input.customerId) throw orderRefusal({ stage: 'validation', reason: 'customer_id_required' })
+  const { bookings, giftCards, events } = basketLists(input)
   const empty =
-    !input.booking &&
+    bookings.length === 0 &&
     (input.standaloneAddons ?? []).length === 0 &&
     (input.products ?? []).length === 0 &&
     !input.membershipPlanId &&
     !input.sessionPassTypeId &&
-    !input.giftCard &&
-    !input.event
+    giftCards.length === 0 &&
+    events.length === 0
   if (empty) throw orderRefusal({ stage: 'validation', reason: 'empty_order' })
-  if (input.booking?.redemptionSource === 'gift_card') {
-    throw orderRefusal({ stage: 'validation', reason: 'gift_card_source_removed', message: GIFT_CARD_SOURCE_REMOVED_MESSAGE })
+  const removed = bookings.findIndex((booking) => booking.redemptionSource === 'gift_card')
+  if (removed >= 0) {
+    const line = listForm ? { line: lineRef('booking', removed, bookings[removed]?.lineId) } : {}
+    throw orderRefusal({ stage: 'validation', reason: 'gift_card_source_removed', message: GIFT_CARD_SOURCE_REMOVED_MESSAGE, ...line })
   }
 }
 
@@ -258,68 +234,99 @@ export function recordedPaymentMethod(method: string | null | undefined, collect
 
 const unpriced = (problem: string) => new Error(`The order was priced without ${problem}. Nothing was kept.`)
 
+/** W86c1: seat 1's credit is the membership or pass bought in this order (the quote's `creditFrom` with no id). */
+const fromNew = (cover: BasketSeat['creditFrom'] | undefined, kind: 'membership' | 'session_pass'): boolean => cover?.kind === kind && cover.id === null
+
+/** W86c1: whether a booking draws on the membership bought in this order: named by staff, or chosen for an `auto` one. */
+function onNewMembership(lists: BasketLists, quote: BasketQuoteOutput): boolean {
+  return lists.bookings.some(
+    (booking, i) => booking.redemptionSource === 'buy_new_membership' || (booking.redemptionSource === 'auto' && fromNew(quote.bookings[i]?.seats[0]?.creditFrom, 'membership'))
+  )
+}
+
+/** W86c1: the promo key of the booking line at `index` (price-basket.ts: the first keeps today's). */
+const bookingLineKey = (index: number): string => (index === 0 ? 'booking' : `booking:${index}`)
+
 /**
- * The booking as writeBooking takes it. `newPassId` is the pass this order has just written: on a
- * buy-new pass booking, seat 1 takes its session from it, through the same guarded claim as a pass
- * the customer already had.
+ * Each booking as writeBookings takes it, written from its own quote (`quote.bookings[i]`) and facts
+ * (`facts.sessions[i]`), never by kind. `newPassId` is the pass this order has just written: on a buy-new pass booking
+ * (or an `auto` one the quote put on it), seat 1 takes its session from it, through the same guarded claim as a pass
+ * the customer already had. `ids` are the ids T1 gave the bookings (the pending record names them). A refusal names the
+ * booking's line when the basket came as lists (`listForm`).
  */
-function bookingToWrite(
+function bookingsToWrite(
   input: PlaceOrderInput,
+  lists: BasketLists,
   facts: BasketFacts,
   quote: BasketQuoteOutput,
   locks: HeldLocks,
   newPassId: string | null,
-  newMembership: { id: string; creditPeriodId: string | null } | null
-): BookingToWrite | null {
-  const booking = input.booking
-  if (!booking) return null
-  const quoted = quote.booking
-  // W86b: the facts are per booking; T1 writes one until W86c.
-  const session = facts.sessions[0] ?? null
-  if (!quoted || !session?.booking_type) throw unpriced('its booking')
-  const seat1: PayBy = quoted.seats[0]?.payBy ?? 'paid'
-  const isPublic = session.booking_type === 'public'
-  const seatPrices = session.seats ?? []
-  if (isPublic && seatPrices.length !== booking.guests.length) throw unpriced('a price for every seat')
+  newMembership: { id: string; creditPeriodId: string | null } | null,
+  ids: readonly string[],
+  listForm: boolean
+): BookingToWrite[] {
+  return lists.bookings.map((booking, index) => {
+    const quoted = quote.bookings[index]
+    const session = facts.sessions[index] ?? null
+    if (!quoted || quoted.leftOut || !session?.booking_type) throw unpriced(`booking ${index + 1}`)
+    const line = listForm ? lineRef('booking', index, booking.lineId) : undefined
+    const seat1: PayBy = quoted.seats[0]?.payBy ?? 'paid'
+    const cover = quoted.seats[0]?.creditFrom
+    const isPublic = session.booking_type === 'public'
+    const seatPrices = session.seats ?? []
+    if (isPublic && seatPrices.length !== booking.guests.length) throw unpriced('a price for every seat')
+    const source = booking.redemptionSource
 
-  // The period T1 locked is the one this credit spends from. No period means no credit, which the
-  // facts have already refused. W13: on a buy-new membership booking, the period of the membership this
-  // order has just written (allocated in T1, so nobody else can see it yet).
-  const buysNewMembership = booking.redemptionSource === 'buy_new_membership'
-  if (buysNewMembership && !newMembership) throw unpriced('the membership the booking is paid with')
-  const creditPeriodId = seat1 === 'membership_credit' ? (buysNewMembership ? (newMembership?.creditPeriodId ?? null) : locks.creditPeriodId) : null
-  if (seat1 === 'membership_credit' && !creditPeriodId) throw bookingRefusal('insufficient_membership_credit')
+    // The period T1 locked is the one this credit spends from. No period means no credit, which the
+    // facts have already refused. W13: on a buy-new membership booking, the period of the membership this
+    // order has just written (allocated in T1, so nobody else can see it yet). W86c1: an `auto` booking spends from the
+    // membership the quote chose: the customer's own (its period locked before the facts were read) or the new one.
+    const buysNewMembership = source === 'buy_new_membership' || (source === 'auto' && fromNew(cover, 'membership'))
+    if (buysNewMembership && !newMembership) throw unpriced('the membership the booking is paid with')
+    const ownMembershipId = source === 'membership_credit' ? (booking.membershipId ?? null) : source === 'auto' && cover?.kind === 'membership' ? cover.id : null
+    const ownPeriod = locks.creditPeriods.find((period) => period.membershipId === ownMembershipId)?.id ?? null
+    const creditPeriodId = seat1 === 'membership_credit' ? (buysNewMembership ? (newMembership?.creditPeriodId ?? null) : ownPeriod) : null
+    if (seat1 === 'membership_credit' && !creditPeriodId) throw bookingRefusal('insufficient_membership_credit', undefined, line)
 
-  const buysNewPass = booking.redemptionSource === 'buy_new_session_pass'
-  if (buysNewPass && !newPassId) throw unpriced('the pass the booking is paid with')
-  const passId = buysNewPass ? newPassId : booking.redemptionSource === 'session_pass_credit' ? booking.sessionPassId ?? null : null
+    const buysNewPass = source === 'buy_new_session_pass' || (source === 'auto' && fromNew(cover, 'session_pass'))
+    if (buysNewPass && !newPassId) throw unpriced('the pass the booking is paid with')
+    const passId = buysNewPass
+      ? newPassId
+      : source === 'session_pass_credit'
+        ? (booking.sessionPassId ?? null)
+        : source === 'auto' && cover?.kind === 'session_pass'
+          ? cover.id
+          : null
 
-  return {
-    sessionId: booking.sessionId,
-    customerId: input.customerId as string,
-    bookingType: session.booking_type,
-    // createOrder took the promo's share off price_paid once createBooking had written it (W09).
-    pricePaid: round2(quoted.price - quoted.discount),
-    redemptionSource: quoted.redemptionSource,
-    redeemedMembershipId: quoted.redemptionSource === 'membership_credit' ? (buysNewMembership ? (newMembership?.id ?? null) : (booking.membershipId ?? null)) : null,
-    redeemedSessionPassId: passId,
-    creditPeriodId,
-    passToClaim: seat1 === 'session_pass_credit' ? passId : null,
-    bandId: session.band_id,
-    specialRequests: quoted.specialRequests,
-    seats: booking.guests.map((guest, i) => ({
-      guestType: i === 0 ? 'account_holder' : 'additional_guest',
-      name: (guest.name ?? '').trim(),
-      email: guest.email?.trim() || null,
-      dateOfBirth: i === 0 ? guest.dateOfBirth ?? null : null,
-      // W13: seat 1 of a buy-new membership booking at the new plan's terms (createBooking quoted it once
-      // the membership existed: a Peak seat a Core plan doesn't cover is paid at the member price).
-      unitPrice: isPublic ? (i === 0 && buysNewMembership && typeof quoted.seats[0]?.unitPrice === 'number' ? quoted.seats[0].unitPrice.toFixed(2) : (seatPrices[i]?.unit_price ?? null)) : null,
-      // And each seat's share off its unit_price (W09). A private booking's share is on its price alone.
-      discount: quoted.seats[i]?.discount ?? 0,
-      payBy: i === 0 ? seat1 : 'paid',
-    })),
-  }
+    return {
+      id: ids[index] as string,
+      sessionId: booking.sessionId,
+      customerId: input.customerId as string,
+      bookingType: session.booking_type,
+      // createOrder took the promo's share off price_paid once createBooking had written it (W09).
+      pricePaid: round2(quoted.price - quoted.discount),
+      redemptionSource: quoted.redemptionSource,
+      redeemedMembershipId: quoted.redemptionSource === 'membership_credit' ? (buysNewMembership ? (newMembership?.id ?? null) : ownMembershipId) : null,
+      redeemedSessionPassId: passId,
+      creditPeriodId,
+      passToClaim: seat1 === 'session_pass_credit' ? passId : null,
+      bandId: session.band_id,
+      specialRequests: quoted.specialRequests,
+      seats: booking.guests.map((guest, i) => ({
+        guestType: i === 0 ? 'account_holder' : 'additional_guest',
+        name: (guest.name ?? '').trim(),
+        email: guest.email?.trim() || null,
+        dateOfBirth: i === 0 ? guest.dateOfBirth ?? null : null,
+        // W13: seat 1 of a buy-new membership booking at the new plan's terms (createBooking quoted it once
+        // the membership existed: a Peak seat a Core plan doesn't cover is paid at the member price).
+        unitPrice: isPublic ? (i === 0 && buysNewMembership && typeof quoted.seats[0]?.unitPrice === 'number' ? quoted.seats[0].unitPrice.toFixed(2) : (seatPrices[i]?.unit_price ?? null)) : null,
+        // And each seat's share off its unit_price (W09). A private booking's share is on its price alone.
+        discount: quoted.seats[i]?.discount ?? 0,
+        payBy: i === 0 ? seat1 : 'paid',
+      })),
+      ...(line ? { line } : {}),
+    }
+  })
 }
 
 /**
@@ -331,7 +338,9 @@ function bookingToWrite(
  * The gift card's code must be new. Its INSERT skips a code already taken (ON CONFLICT DO NOTHING:
  * a failed statement would poison the transaction, W03-plan 2.4 item 3), and every other write here
  * waits on `go`, so a collision writes nothing at all and the statement is simply run again with a
- * new code, as createOrder retried its INSERT.
+ * new code, as createOrder retried its INSERT. W86c1: every gift card bought, each with its own code (a clash on any
+ * runs the whole statement again with new codes for all), and each gift card line finds its own card by its code;
+ * each event line, and each attendee, its own event booking by its event.
  *
  * The variants are locked already (locks.ts), so each stock claim is one guarded UPDATE per variant,
  * for the whole quantity the basket takes of it. A pass row is only written joined to its own line,
@@ -411,7 +420,7 @@ event_booking AS (
   JOIN jsonb_to_recordset($11::jsonb)
     AS x(event_id uuid, places int, account_holder_attending boolean, price_paid numeric, created_by_staff_id uuid, has_guests boolean)
     ON x.event_id = places.id
-  RETURNING id
+  RETURNING id, event_id
 ),
 attendees AS (
   INSERT INTO event_attendees (event_booking_id, attendee_type, name, email, date_of_birth, unit_price, price_level, created_at)
@@ -419,8 +428,9 @@ attendees AS (
          clock.at + a.position * interval '1 millisecond'
   FROM event_booking
   CROSS JOIN clock
-  CROSS JOIN jsonb_to_recordset($12::jsonb)
-    AS a(position int, attendee_type text, name text, email text, date_of_birth date, unit_price numeric, price_level text)
+  JOIN jsonb_to_recordset($12::jsonb)
+    AS a(event_id uuid, position int, attendee_type text, name text, email text, date_of_birth date, unit_price numeric, price_level text)
+    ON a.event_id = event_booking.event_id
   RETURNING id
 ),
 lines AS (
@@ -428,8 +438,8 @@ lines AS (
     (order_id, item_type, quantity, unit_price, line_total, addon_id, product_variant_id, session_pass_type_id, gift_card_id,
      event_booking_id, membership_plan_id, fulfillment_status, system_unit_price, price_override_reason, discount_amount, created_at)
   SELECT o.id, l.item_type, l.quantity, l.unit_price, l.line_total, l.addon_id, l.product_variant_id, l.session_pass_type_id,
-         CASE WHEN l.item_type = 'gift_card' THEN (SELECT id FROM card) END,
-         CASE WHEN l.item_type = 'event' THEN (SELECT id FROM event_booking) END,
+         CASE WHEN l.item_type = 'gift_card' THEN (SELECT card.id FROM card WHERE card.code = l.gift_card_code) END,
+         CASE WHEN l.item_type = 'event' THEN (SELECT event_booking.id FROM event_booking WHERE event_booking.event_id = l.event_id) END,
          l.membership_plan_id, l.fulfillment_status, l.system_unit_price, l.price_override_reason, l.discount_amount,
          clock.at + l.position * interval '1 millisecond'
   FROM o
@@ -437,8 +447,8 @@ lines AS (
   CROSS JOIN jsonb_to_recordset($6::jsonb)
     AS l(position int, item_type text, quantity int, unit_price numeric, line_total numeric, addon_id uuid, product_variant_id uuid,
          session_pass_type_id uuid, membership_plan_id uuid, fulfillment_status text, system_unit_price numeric, price_override_reason text,
-         discount_amount numeric)
-  RETURNING id, item_type, session_pass_type_id, membership_plan_id
+         discount_amount numeric, gift_card_code text, event_id uuid)
+  RETURNING id, item_type, session_pass_type_id, membership_plan_id, gift_card_id, event_booking_id
 ),
 stock AS (
   UPDATE product_variants v
@@ -515,17 +525,18 @@ gift_card_redemption AS (
 )
 SELECT (SELECT id FROM o) AS order_id,
        (SELECT at::text FROM clock) AS lines_at,
-       (SELECT id FROM card) AS gift_card_id,
-       (SELECT code FROM card) AS gift_card_code,
+       (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'code', code)), '[]'::jsonb) FROM card) AS gift_cards,
        (SELECT id FROM passes) AS session_pass_id,
        (SELECT count(*)::int FROM lines) AS lines_written,
+       (SELECT count(*)::int FROM lines WHERE item_type = 'gift_card' AND gift_card_id IS NOT NULL) AS gift_card_lines_joined,
+       (SELECT count(*)::int FROM lines WHERE item_type = 'event' AND event_booking_id IS NOT NULL) AS event_lines_joined,
        (SELECT COALESCE(array_agg(id), '{}') FROM stock) AS variants_claimed,
        (SELECT count(*)::int FROM ledger) AS ledger_written,
        (SELECT count(*)::int FROM passes) AS passes_written,
        (SELECT count(*)::int FROM bought_membership) AS memberships_written,
        (SELECT count(*)::int FROM customer WHERE address_saved) AS addresses_saved,
-       (SELECT count(*)::int FROM places) AS events_claimed,
-       (SELECT id FROM event_booking) AS event_booking_id,
+       (SELECT COALESCE(array_agg(id), '{}') FROM places) AS events_claimed,
+       (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'event_id', event_id)), '[]'::jsonb) FROM event_booking) AS event_bookings,
        (SELECT count(*)::int FROM attendees) AS attendees_written,
        (SELECT count(*)::int FROM promo_redemption) AS promo_redemptions_written,
        (SELECT count(*)::int FROM customer WHERE credit > 0) AS store_credit_claimed,
@@ -533,31 +544,36 @@ SELECT (SELECT id FROM o) AS order_id,
        (SELECT bool_or(round(c.store_credit_balance - x.credit, 2) < 0)
         FROM customers c CROSS JOIN jsonb_to_recordset($10::jsonb) AS x(address jsonb, credit numeric)
         WHERE c.id = $1::uuid) AS store_credit_short,
-       (SELECT count(*)::int FROM gift_card_claim) AS gift_cards_claimed,
+       (SELECT COALESCE(array_agg(id), '{}') FROM gift_card_claim) AS gift_cards_claimed,
        (SELECT count(*)::int FROM gift_card_redemption) AS gift_card_redemptions_written`
 
 interface OrderWritten {
-  /** Null when the gift card's code was taken: nothing was written. */
+  /** Null when a gift card's code was taken: nothing was written. */
   order_id: string | null
   lines_at: string
-  gift_card_id: string | null
-  gift_card_code: string | null
+  /** W86c1: every gift card bought, with its code (in no particular order: matched to the basket by code). */
+  gift_cards: Array<{ id: string; code: string }>
   session_pass_id: string | null
   lines_written: number
+  /** W86c1: the gift card and event lines that found their own card and event booking. */
+  gift_card_lines_joined: number
+  event_lines_joined: number
   variants_claimed: string[]
   ledger_written: number
   passes_written: number
   memberships_written: number
   addresses_saved: number
-  events_claimed: number
-  event_booking_id: string | null
+  /** W86c1: the events whose places were claimed. */
+  events_claimed: string[]
+  event_bookings: Array<{ id: string; event_id: string }>
   attendees_written: number
   promo_redemptions_written: number
   store_credit_claimed: number
   store_credit_rows_written: number
   /** Whether the balance before this statement was short of the store credit claimed (W09). */
   store_credit_short: boolean | null
-  gift_cards_claimed: number
+  /** W86c1: the gift cards used to pay whose claim held. */
+  gift_cards_claimed: string[]
   gift_card_redemptions_written: number
 }
 
@@ -589,27 +605,29 @@ interface OrderToWrite {
   /** What orders.payment_method recorded (W03-decisions Q9). */
   paymentMethod: string | null
   linesAt: string
-  giftCardId: string | null
-  giftCardCode: string | null
+  /** W86c1: every gift card bought, in basket order. */
+  giftCards: Array<{ id: string; code: string }>
   sessionPassId: string | null
-  eventBookingId: string | null
+  /** W86c1: every event booking, in basket order. */
+  eventBookingIds: string[]
 }
 
 /**
- * The event's booking and an attendee row per place, as writeEventBooking wrote them: at the quote's
+ * Each event's booking and an attendee row per place, as writeEventBooking wrote them: at the quote's
  * prices less each place's promo share, the account holder (when attending) first, names and emails
- * trimmed, and a date of birth for the account holder only (guests are covered by the 18+ tick).
+ * trimmed, and a date of birth for the account holder only (guests are covered by the 18+ tick). W86c1: from each
+ * event's own quote (`quote.events[j]`); each attendee names its event, so it joins its own event booking, and their
+ * times count on across the events, so no two tie.
  */
-function eventToWrite(input: PlaceOrderInput, quote: BasketQuoteOutput, options: PlaceOrderOptions): { events: Array<Record<string, unknown>>; attendees: Array<Record<string, unknown>> } {
-  const event = input.event
-  const quoted = quote.event
-  if (!event) return { events: [], attendees: [] }
-  if (!quoted) throw unpriced('its event')
-  const inOrder = inPlaceOrder(event.attendees)
-  if (inOrder.length !== quoted.places.length) throw unpriced('a place for every attendee')
-  return {
-    events: [
-      {
+function eventsToWrite(lists: BasketLists, quote: BasketQuoteOutput, options: PlaceOrderOptions): { events: Array<Record<string, unknown>>; attendees: Array<Record<string, unknown>> } {
+  let position = 0
+  const written = lists.events.map((event, j) => {
+    const quoted = quote.events[j]
+    if (!quoted || quoted.leftOut || quoted.eventId !== event.eventId) throw unpriced(`event ${j + 1}`)
+    const inOrder = inPlaceOrder(event.attendees)
+    if (inOrder.length !== quoted.places.length) throw unpriced('a place for every attendee')
+    return {
+      event: {
         event_id: quoted.eventId,
         places: quoted.places.length,
         account_holder_attending: event.accountHolderAttending === true,
@@ -617,20 +635,23 @@ function eventToWrite(input: PlaceOrderInput, quote: BasketQuoteOutput, options:
         created_by_staff_id: options.actor.type === 'staff' ? options.actor.id : null,
         has_guests: event.attendees.some((attendee) => attendee.isAccountHolder !== true),
       },
-    ],
-    attendees: quoted.places.map((place, i) => {
-      const attendee = inOrder[i] as BasketEventAttendee
-      return {
-        position: i + 1,
-        attendee_type: place.attendeeType,
-        name: (attendee.name ?? '').trim(),
-        email: attendee.email?.trim() || null,
-        date_of_birth: place.attendeeType === 'account_holder' ? attendee.dateOfBirth ?? null : null,
-        unit_price: Math.max(0, round2(place.unitPrice - place.discount)),
-        price_level: place.priceLevel,
-      }
-    }),
-  }
+      attendees: quoted.places.map((place, i) => {
+        const attendee = inOrder[i] as BasketEventAttendee
+        position += 1
+        return {
+          event_id: quoted.eventId,
+          position,
+          attendee_type: place.attendeeType,
+          name: (attendee.name ?? '').trim(),
+          email: attendee.email?.trim() || null,
+          date_of_birth: place.attendeeType === 'account_holder' ? attendee.dateOfBirth ?? null : null,
+          unit_price: Math.max(0, round2(place.unitPrice - place.discount)),
+          price_level: place.priceLevel,
+        }
+      }),
+    }
+  })
+  return { events: written.map((one) => one.event), attendees: written.flatMap((one) => one.attendees) }
 }
 
 /**
@@ -640,20 +661,25 @@ function eventToWrite(input: PlaceOrderInput, quote: BasketQuoteOutput, options:
 async function writeOrder(
   tx: Tx,
   input: PlaceOrderInput,
+  lists: BasketLists,
   facts: BasketFacts,
   quote: BasketQuoteOutput,
   locks: HeldLocks,
   options: PlaceOrderOptions,
   snapshot: PendingSnapshot | null,
-  boughtMembership: BoughtMembership | null
+  boughtMembership: BoughtMembership | null,
+  listForm: boolean
 ): Promise<OrderToWrite> {
   const customerId = input.customerId as string
   const products = input.products ?? []
   const { totals, promo } = quote
   // The amounts exactly as sent, as createOrder claimed them: the checks have passed, so each is over
   // nothing and within its balance and the total. store_credit_apply rounded the balance after, so
-  // the claim below does too.
-  const giftCardPaying = input.payment?.giftCard ?? null
+  // the claim below does too. W86c1 (WQ115): every gift card used to pay, each for its own amount.
+  const giftCardsPaying = lists.giftCardsUsed
+  const giftCardPaid = round2(giftCardsPaying.reduce((sum, card) => sum + card.amount, 0))
+  // A refusal's line, only for a basket sent as lists (W86b: a single-field basket's answer is unchanged).
+  const onLine = (line: BasketLineRef): { line?: BasketLineRef } => (listForm ? { line } : {})
   // W58 (Q55): the quote's figure, which is the amount sent when one is sent (the checks refuse any other), and the
   // Worker's own when staff (or the website) sent the choice instead. Never the sent field alone: with the choice
   // ticked it is missing, and the order would take nothing for what the quote said store credit paid.
@@ -668,29 +694,38 @@ async function writeOrder(
   const paymentMethod =
     snapshot?.method === 'reader'
       ? null
-      : recordedPaymentMethod(snapshot?.method ?? input.payment?.method, totals.toCollect.cash + firstInvoice, giftCardPaying?.amount ?? 0, storeCredit)
+      : recordedPaymentMethod(snapshot?.method ?? input.payment?.method, totals.toCollect.cash + firstInvoice, giftCardPaid, storeCredit)
 
-  const lines = quote.lines.flatMap((line, i) => {
-    if (line.kind === 'booking') return []
-    if (!ORDER_LINE_KINDS.has(line.kind)) throw unpriced(`a ${line.kind} line, which T1 doesn't write yet`)
-    return [
-      {
-        position: i + 1,
-        item_type: line.kind,
-        quantity: line.quantity,
-        unit_price: line.unitPrice,
-        line_total: line.lineTotal,
-        addon_id: line.kind === 'addon' ? line.itemId : null,
-        product_variant_id: line.kind === 'product' ? line.itemId : null,
-        session_pass_type_id: line.kind === 'session_pass' ? line.itemId : null,
-        membership_plan_id: line.kind === 'membership' ? line.itemId : null,
-        fulfillment_status: line.kind === 'product' ? 'pending' : null,
-        system_unit_price: line.systemUnitPrice,
-        price_override_reason: line.priceOverrideReason,
-        discount_amount: line.discount,
-      },
-    ]
-  })
+  // W86c1: the gift card line at basket place k (its promo key, price-basket.ts: the first keeps today's).
+  const giftCardKey = (k: number): string => (k === 0 ? 'gift_card' : `gift_card:${k}`)
+  // W86c1: each gift card line names its own card's code, and each event line its event, so each joins its own row
+  // (never a single `(SELECT id FROM card)`, which can only hold one).
+  const linesFor = (codes: readonly string[]) =>
+    quote.lines.flatMap((line, i) => {
+      if (line.kind === 'booking') return []
+      if (!ORDER_LINE_KINDS.has(line.kind)) throw unpriced(`a ${line.kind} line, which T1 doesn't write yet`)
+      const card = line.kind === 'gift_card' ? lists.giftCards.findIndex((_, k) => giftCardKey(k) === line.key) : -1
+      if (line.kind === 'gift_card' && codes[card] === undefined) throw unpriced(`a code for the gift card line ${line.key}`)
+      return [
+        {
+          position: i + 1,
+          item_type: line.kind,
+          quantity: line.quantity,
+          unit_price: line.unitPrice,
+          line_total: line.lineTotal,
+          addon_id: line.kind === 'addon' ? line.itemId : null,
+          product_variant_id: line.kind === 'product' ? line.itemId : null,
+          session_pass_type_id: line.kind === 'session_pass' ? line.itemId : null,
+          membership_plan_id: line.kind === 'membership' ? line.itemId : null,
+          fulfillment_status: line.kind === 'product' ? 'pending' : null,
+          system_unit_price: line.systemUnitPrice,
+          price_override_reason: line.priceOverrideReason,
+          discount_amount: line.discount,
+          gift_card_code: line.kind === 'gift_card' ? (codes[card] ?? null) : null,
+          event_id: line.kind === 'event' ? line.itemId : null,
+        },
+      ]
+    })
 
   // One claim per variant, for all the basket takes of it; one ledger row per line, as createOrder wrote.
   const byVariant = new Map<string, number>()
@@ -707,44 +742,45 @@ async function writeOrder(
     ? [{ pass_type_id: passType.id, purchase_date: today, sessions_remaining: passType.sessions_included ?? 0, expiry_date: addMonthsToIsoDate(today, passType.expiry_months ?? 12) }]
     : []
 
-  const giftCardLine = quote.lines.find((line) => line.kind === 'gift_card')
-  const giftCard = input.giftCard
-  if (giftCardLine && !giftCard) throw unpriced('the gift card it sells')
-  const giftCardMonths =
-    (giftCard?.giftCardPresetId
-      ? facts.gift_card_presets.find((row) => row.id === giftCard.giftCardPresetId)?.expiry_months
-      : facts.gift_card_types.find((row) => row.id === giftCard?.giftCardTypeId)?.expiry_months) ?? 12
+  // W86c1: every gift card bought, each from its own line (its amount) and its own preset or type (its months).
+  const giftCardLines = lists.giftCards.map((_, k) => quote.lines.find((line) => line.kind === 'gift_card' && line.key === giftCardKey(k)))
+  if (quote.lines.filter((line) => line.kind === 'gift_card').length !== lists.giftCards.length || giftCardLines.some((line) => !line)) {
+    throw unpriced('a line for every gift card it sells')
+  }
   const newCode = options.giftCardCode ?? generateGiftCardCode
-  const giftCards = (): Array<Record<string, unknown>> =>
-    giftCardLine && giftCard
-      ? [
-          {
-            code: newCode(),
-            amount: giftCardLine.unitPrice,
-            recipient_name: giftCard.recipientName ?? null,
-            recipient_email: giftCard.recipientEmail ?? null,
-            gift_message: giftCard.giftMessage ?? null,
-            issue_date: today,
-            expiry_date: addMonthsToIsoDate(today, giftCardMonths),
-            fulfillment_method: giftCard.fulfillmentMethod,
-          },
-        ]
-      : []
+  const giftCards = (): Array<Record<string, unknown> & { code: string }> =>
+    lists.giftCards.map((giftCard, k) => {
+      const months =
+        (giftCard.giftCardPresetId
+          ? facts.gift_card_presets.find((row) => row.id === giftCard.giftCardPresetId)?.expiry_months
+          : facts.gift_card_types.find((row) => row.id === giftCard.giftCardTypeId)?.expiry_months) ?? 12
+      return {
+        code: newCode(),
+        amount: giftCardLines[k]?.unitPrice ?? 0,
+        recipient_name: giftCard.recipientName ?? null,
+        recipient_email: giftCard.recipientEmail ?? null,
+        gift_message: giftCard.giftMessage ?? null,
+        issue_date: today,
+        expiry_date: addMonthsToIsoDate(today, months),
+        fulfillment_method: giftCard.fulfillmentMethod,
+      }
+    })
 
   const delivery = quote.delivery
   // With a card still to charge, T2 saves it (the snapshot says so): a refused card changes nothing about the customer.
   const savedAddress = delivery?.saveToCustomer && !snapshot ? delivery.address : null
-  const { events, attendees } = eventToWrite(input, quote, options)
+  const { events, attendees } = eventsToWrite(lists, quote, options)
 
-  // W09: the promo's use, the store credit (with the address, in the customer's one UPDATE) and the gift card used to pay.
+  // W09: the promo's use, the store credit (with the address, in the customer's one UPDATE) and the gift cards used to pay.
   if (promo && !locks.promoCodeId) throw unpriced('the promo code it locked')
   const customerChange = savedAddress || storeCredit > 0 ? [{ address: savedAddress, credit: storeCredit }] : []
-  const giftCardRedeemed = giftCardPaying ? [{ gift_card_id: giftCardPaying.giftCardId, amount: giftCardPaying.amount }] : []
+  const giftCardRedeemed = giftCardsPaying.map((card) => ({ gift_card_id: card.giftCardId, amount: card.amount }))
   // Who took the store credit, on its ledger row, as createOrder's acting staff member. Only bound when some is taken.
   const staffId = storeCredit > 0 && options.actor.type === 'staff' ? options.actor.id : null
 
   for (let attempt = 1; ; attempt += 1) {
     const cards = giftCards()
+    const lines = linesFor(cards.map((card) => card.code))
     const written = (
       await tx.query<OrderWritten>(ORDER_SQL, [
         customerId,
@@ -777,12 +813,20 @@ async function writeOrder(
 
     if (written.lines_written !== lines.length) throw new Error(`The order was not written whole: ${written.lines_written} of ${lines.length} lines.`)
     const claimed = new Set(written.variants_claimed)
-    const short = products.find((line) => !claimed.has(line.productVariantId))
-    if (short) throw orderRefusal({ stage: 'product', reason: 'insufficient_stock', productVariantId: short.productVariantId })
+    const short = products.findIndex((line) => !claimed.has(line.productVariantId))
+    if (short >= 0) {
+      const line = products[short] as (typeof products)[number]
+      throw orderRefusal({ stage: 'product', reason: 'insufficient_stock', productVariantId: line.productVariantId, ...onLine(lineRef('product', short, line.lineId)) })
+    }
     // The places, after the stock, as createOrder claimed them (stage 21 after stage 19). Attendees
     // are only written from the event booking, and an event always has one, so their count checks the
-    // booking as well.
-    if (written.events_claimed !== events.length) throw orderRefusal(eventFullRefusal())
+    // booking as well. W86c1: the event that found no room is named, by the event missing from the claims.
+    const placesClaimed = new Set(written.events_claimed)
+    const full = lists.events.findIndex((event) => !placesClaimed.has(event.eventId))
+    if (full >= 0) throw orderRefusal({ ...eventFullRefusal(), ...onLine(lineRef('event', full, lists.events[full]?.lineId)) })
+    if (written.event_bookings.length !== events.length || written.event_lines_joined !== events.length) {
+      throw new Error(`The events' bookings and lines were not written whole: ${written.event_bookings.length} bookings and ${written.event_lines_joined} lines of ${events.length}.`)
+    }
     if (written.attendees_written !== attendees.length) throw new Error(`The event's booking and attendees were not written whole: ${written.attendees_written} of ${attendees.length} attendees.`)
     // W09, after the places, as createOrder claimed them: the promo's use (stage 25a), then the store
     // credit, then the gift card (stage 30). Each is locked and was read after its lock, so a claim
@@ -793,53 +837,66 @@ async function writeOrder(
       throw orderRefusal({ stage: 'payment', reason: written.store_credit_short ? 'store_credit_insufficient' : 'store_credit_failed' })
     }
     if (written.store_credit_rows_written !== written.store_credit_claimed) throw new Error('The store credit taken was not recorded.')
-    if (written.gift_cards_claimed !== giftCardRedeemed.length) throw orderRefusal({ stage: 'payment', reason: 'gift_card_insufficient_or_invalid' })
+    const cardsClaimed = new Set(written.gift_cards_claimed)
+    const refused = giftCardsPaying.findIndex((card) => !cardsClaimed.has(card.giftCardId))
+    if (refused >= 0) throw orderRefusal({ stage: 'payment', reason: 'gift_card_insufficient_or_invalid', ...onLine(lineRef('gift_card_used', refused)) })
     if (written.gift_card_redemptions_written !== giftCardRedeemed.length) throw new Error("The gift card's use was not recorded.")
     if (written.ledger_written !== ledger.length) throw new Error(`The stock ledger was not written whole: ${written.ledger_written} of ${ledger.length} rows.`)
     if (written.passes_written !== passes.length) throw new Error(`The session pass and its line were not written together: ${written.passes_written} of ${passes.length} passes.`)
     if (written.memberships_written !== (boughtMembership ? 1 : 0)) throw new Error('The membership a buy-new booking needs was not written with its line.')
-    if (cards.length > 0 && !written.gift_card_id) throw new Error('The gift card was not written.')
+    // Each gift card bought, back in basket order by its code; each joined to its own line.
+    const bought = cards.map((card) => written.gift_cards.find((row) => row.code === card.code))
+    if (bought.some((card) => !card) || written.gift_card_lines_joined !== cards.length) throw new Error('The gift cards were not written whole, each with its line.')
     if (written.addresses_saved !== (savedAddress ? 1 : 0)) throw new Error("The delivery address was not saved to the customer.")
+    const eventBookingIds = lists.events.map((event) => written.event_bookings.find((row) => row.event_id === event.eventId)?.id as string)
     return {
       orderId: written.order_id,
       paymentMethod,
       linesAt: written.lines_at,
-      giftCardId: written.gift_card_id,
-      giftCardCode: written.gift_card_code,
+      giftCards: bought as Array<{ id: string; code: string }>,
       sessionPassId: written.session_pass_id,
-      eventBookingId: written.event_booking_id,
+      eventBookingIds,
     }
   }
 }
 
-/** The booking's line and add-ons, for the booking statement. */
-function bookingOrderPart(quote: BasketQuoteOutput, order: OrderToWrite, newMembershipId: string | null): BookingOrderPart {
-  const index = quote.lines.findIndex((line) => line.kind === 'booking')
-  const line = quote.lines[index]
-  if (!line) throw unpriced('its booking line')
-  const addons = quote.booking?.addons ?? []
+/**
+ * Each booking's line and add-ons, for the bookings statement, from its own quote and line (W86c1); the add-on credits
+ * of all of them together, one entry per membership, so each is claimed once for the whole order.
+ */
+function bookingsOrderPart(lists: BasketLists, quote: BasketQuoteOutput, order: OrderToWrite, newMembershipId: string | null): BookingsOrderPart {
   const creditsByMembership = new Map<string, number>()
   // W13: on a buy-new membership booking, an add-on credit with no membership named is the new one's (createOrder).
   const from = (addon: { membershipId: string | null }): string | null => addon.membershipId ?? newMembershipId
-  for (const addon of addons) {
-    if (addon.redemptionSource !== 'membership_credit') continue
-    const membershipId = from(addon)
-    if (!membershipId) throw unpriced('the membership an add-on credit comes from')
-    creditsByMembership.set(membershipId, (creditsByMembership.get(membershipId) ?? 0) + addon.quantity)
-  }
+  const lines = lists.bookings.map((_, i): BookingLinePart => {
+    const index = quote.lines.findIndex((line) => line.kind === 'booking' && line.key === bookingLineKey(i))
+    const line = quote.lines[index]
+    if (!line) throw unpriced(`the line of booking ${i + 1}`)
+    const addons = quote.bookings[i]?.addons ?? []
+    for (const addon of addons) {
+      if (addon.redemptionSource !== 'membership_credit') continue
+      const membershipId = from(addon)
+      if (!membershipId) throw unpriced('the membership an add-on credit comes from')
+      creditsByMembership.set(membershipId, (creditsByMembership.get(membershipId) ?? 0) + addon.quantity)
+    }
+    return {
+      linePosition: index + 1,
+      linePrice: line.unitPrice,
+      lineDiscount: line.discount,
+      addons: addons.map((addon) => ({
+        addonId: addon.addonId,
+        quantity: addon.quantity,
+        priceAtPurchase: addon.unitPrice,
+        redemptionSource: addon.redemptionSource,
+        redeemedMembershipId: addon.redemptionSource === 'membership_credit' ? from(addon) : null,
+      })),
+    }
+  })
+  if (quote.lines.filter((line) => line.kind === 'booking').length !== lists.bookings.length) throw unpriced('a line for every booking')
   return {
     orderId: order.orderId,
     linesAt: order.linesAt,
-    linePosition: index + 1,
-    linePrice: line.unitPrice,
-    lineDiscount: line.discount,
-    addons: addons.map((addon) => ({
-      addonId: addon.addonId,
-      quantity: addon.quantity,
-      priceAtPurchase: addon.unitPrice,
-      redemptionSource: addon.redemptionSource,
-      redeemedMembershipId: addon.redemptionSource === 'membership_credit' ? from(addon) : null,
-    })),
+    lines,
     credits: [...creditsByMembership].map(([membershipId, quantity]) => ({ membershipId, quantity })),
   }
 }
@@ -905,9 +962,9 @@ function cardSnapshot(
   quote: BasketQuoteOutput,
   options: PlaceOrderOptions,
   mode: PrepareMode,
-  membership: PendingMembership | null
+  membership: PendingMembership | null,
+  bookingIds: readonly string[]
 ): CardSnapshot {
-  const giftCard = input.payment?.giftCard
   return {
     flow: 'checkout',
     method: 'card',
@@ -920,8 +977,8 @@ function cardSnapshot(
     charge_description: chargeDescription(input),
     charge_payment_intent_id: null,
     request_id: options.requestId,
-    ...(giftCard ? { gift_card_redemption: { gift_card_id: giftCard.giftCardId, amount: giftCard.amount } } : {}),
-    ...heldBooking(input),
+    ...giftCardRedemptions(input),
+    ...heldBookings(input, bookingIds),
     ...(typeof mode.keyLivemode === 'boolean' ? { livemode: mode.keyLivemode } : {}),
     ...(membership ? { membership, ...replacing(input, facts) } : {}),
   }
@@ -939,9 +996,9 @@ function readerSnapshot(
   quote: BasketQuoteOutput,
   options: PlaceOrderOptions,
   mode: PrepareMode,
-  membership: PendingMembership | null
+  membership: PendingMembership | null,
+  bookingIds: readonly string[]
 ): ReaderSnapshot {
-  const giftCard = input.payment?.giftCard
   return {
     flow: 'checkout',
     method: 'reader',
@@ -951,8 +1008,8 @@ function readerSnapshot(
     save_address_to_customer: quote.delivery?.saveToCustomer === true,
     stripe_customer_id: facts.customer?.stripe_customer_id ?? null,
     request_id: options.requestId,
-    ...(giftCard ? { gift_card_redemption: { gift_card_id: giftCard.giftCardId, amount: giftCard.amount } } : {}),
-    ...heldBooking(input),
+    ...giftCardRedemptions(input),
+    ...heldBookings(input, bookingIds),
     ...(typeof mode.keyLivemode === 'boolean' ? { livemode: mode.keyLivemode } : {}),
     ...(membership ? { membership, ...replacing(input, facts) } : {}),
   }
@@ -969,32 +1026,50 @@ async function allocateNewMembershipPeriod(tx: Tx, membershipId: string): Promis
   return period[0]?.id ?? null
 }
 
-async function prepare(tx: Tx, input: PlaceOrderInput, options: PlaceOrderOptions, mode: PrepareMode): Promise<Placed> {
+/**
+ * W86c1: what T1 has learnt that the refusal after a rollback needs (afterRollback): each booking's London day (as the
+ * one-booking-a-day trigger words it) and its line, for a basket sent as lists.
+ */
+interface T1Seen {
+  bookingDays: Array<{ day: string; line: BasketLineRef }>
+}
+
+async function prepare(tx: Tx, input: PlaceOrderInput, options: PlaceOrderOptions, mode: PrepareMode, seen: T1Seen): Promise<Placed> {
   const { confirmed, ...basket } = input
   const customerId = input.customerId as string
-  const booking = input.booking
+  const lists = basketLists(input)
+  const { bookings } = lists
   // An order always has a payment: an empty one is nothing chosen, which the price checks need to see.
   const quoteInput: BasketQuoteInput = { ...basket, payment: input.payment ?? {} }
 
-  // 1. Locks, in LOCK_ORDER, before anything is read: what is read next is then current until commit.
-  const attached = booking?.addons ?? []
+  // 1. Locks, in LOCK_ORDER, before anything is read: what is read next is then current until commit. W86c1: every
+  //    booking's session, credit and pass, every event and every gift card used, each kind in id order; for a booking
+  //    on `auto`, the customer's own credits too, so what the facts choose from is current until commit.
+  const attached = bookings.flatMap((booking) => booking.addons ?? [])
   const locks = await lockForOrder(tx, {
     customerId,
-    sessionId: booking?.sessionId ?? null,
-    creditMembershipId: booking?.redemptionSource === 'membership_credit' ? booking.membershipId ?? null : null,
-    sessionPassId: booking?.redemptionSource === 'session_pass_credit' ? booking.sessionPassId ?? null : null,
+    sessionIds: bookings.map((booking) => booking.sessionId),
+    creditMembershipIds: bookings.flatMap((booking) => (booking.redemptionSource === 'membership_credit' && booking.membershipId ? [booking.membershipId] : [])),
+    customersOwnCredits: bookings.some((booking) => booking.redemptionSource === 'auto'),
+    sessionPassIds: bookings.flatMap((booking) => (booking.redemptionSource === 'session_pass_credit' && booking.sessionPassId ? [booking.sessionPassId] : [])),
     addonMembershipIds: attached.flatMap((line) => (line.redemptionSource === 'membership_credit' && line.membershipId ? [line.membershipId] : [])),
     productVariantIds: (input.products ?? []).map((line) => line.productVariantId),
-    eventId: input.event?.eventId ?? null,
+    eventIds: lists.events.map((event) => event.eventId),
     promoCode: input.promoCode?.trim() || null,
-    giftCardId: input.payment?.giftCard?.giftCardId ?? null,
+    giftCardIds: lists.giftCardsUsed.map((card) => card.giftCardId),
   })
   if (!locks) throw orderRefusal({ stage: 'validation', reason: 'customer_not_found' })
 
   // 2. Everything the price depends on, in one read, and the quote's own sums.
   const facts = await loadBasketFacts(tx, quoteInput)
+  if (mode.listForm) {
+    seen.bookingDays = bookings.flatMap((booking, i) => {
+      const day = facts.sessions[i]?.session_date
+      return day ? [{ day, line: lineRef('booking', i, booking.lineId) }] : []
+    })
+  }
   const method = input.payment?.method
-  // W86b: T1 reads the lists turned back into single fields, so the basket's own form is passed on (WQ113's prices).
+  // W86b: the basket's own form is passed on (WQ113's prices for a basket sent as lists).
   const priced = priceFromFacts(quoteInput, facts, { allowPriceOverrides: options.allowPriceOverrides === true, listForm: mode.listForm })
   const quote = mode.listForm ? priced : { ...priced, problems: priced.problems.map(withoutLine) }
   // W13: a membership is always a Stripe order: its subscription charges the saved card (or the reader's tap
@@ -1018,7 +1093,8 @@ async function prepare(tx: Tx, input: PlaceOrderInput, options: PlaceOrderOption
   refuseIfNeeded(input, quote)
 
   // W13: a buy-new membership booking needs the membership written first (Q3: with a pass too), its id made here.
-  const buysNewMembership = booking?.redemptionSource === 'buy_new_membership'
+  // W86c1: also when the quote put an `auto` booking on the membership bought here.
+  const buysNewMembership = onNewMembership(lists, quote)
   const membershipLine = quote.lines.find((line) => line.kind === 'membership')
   const plan = facts.plan
   const frequency = input.membershipBillingFrequency === 'yearly' ? 'yearly' : 'monthly'
@@ -1035,24 +1111,29 @@ async function prepare(tx: Tx, input: PlaceOrderInput, options: PlaceOrderOption
         }
       : null
   const membership = hasMembership ? membershipPart(input, facts, quote, method === 'reader', bought?.id ?? null) : null
+  // W86c1: the bookings' ids, made here so the pending record can name each one (held_bookings) before it is written.
+  const newBookingIds = bookings.map(() => crypto.randomUUID())
 
   // A card with something to take: the order is committed pending, with its snapshot, and the card
   // is charged after the commit (W03-plan 2.1, B14). Nothing to take on the card finishes here, as createOrder did.
   // W11: the reader the same way, its intent made after the commit (bug 14). Nothing to take on the reader
   // was refused above (reader_nothing_to_charge), as createOrder refused it.
   const snapshot: PendingSnapshot | null = awaitsCard
-    ? cardSnapshot(input, facts, quote, options, mode, membership)
+    ? cardSnapshot(input, facts, quote, options, mode, membership, newBookingIds)
     : awaitsReader
-      ? readerSnapshot(input, facts, quote, options, mode, membership)
+      ? readerSnapshot(input, facts, quote, options, mode, membership, newBookingIds)
       : null
 
-  // 3. The order, and everything in it that doesn't need the booking (W13: the membership a buy-new booking needs too).
-  const order = await writeOrder(tx, input, facts, quote, locks, options, snapshot, bought)
+  // 3. The order, and everything in it that doesn't need the bookings (W13: the membership a buy-new booking needs too).
+  const order = await writeOrder(tx, input, lists, facts, quote, locks, options, snapshot, bought, mode.listForm)
   const newMembership = bought ? { id: bought.id, creditPeriodId: await allocateNewMembershipPeriod(tx, bought.id) } : null
 
-  // 4. The booking, with its line, its add-ons and their credits.
-  const bookingWrite = bookingToWrite(input, facts, quote, locks, order.sessionPassId, newMembership)
-  const bookingId = bookingWrite ? await writeBooking(tx, bookingWrite, bookingOrderPart(quote, order, newMembership?.id ?? null)) : null
+  // 4. Every booking, with its line, its add-ons and their credits, in one statement (W86c1).
+  const toWrite = bookingsToWrite(input, lists, facts, quote, locks, order.sessionPassId, newMembership, newBookingIds, mode.listForm)
+  const bookingIds = toWrite.length > 0 ? await writeBookings(tx, toWrite, bookingsOrderPart(lists, quote, order, newMembership?.id ?? null)) : []
+  const bookingId = bookingIds[0] ?? null
+  const [firstGiftCard] = order.giftCards
+  const eventBookingId = order.eventBookingIds[0] ?? null
 
   // W13: what createOrder's subscription route refused once everything was written (create-subscription/core.ts):
   // no Stripe customer or card for a membership on the card, then a plan with no Stripe price for the frequency.
@@ -1081,6 +1162,10 @@ async function prepare(tx: Tx, input: PlaceOrderInput, options: PlaceOrderOption
   const overrides = quote.lines.flatMap((line) =>
     line.priceOverrideReason ? [{ line: line.key, unitPrice: line.unitPrice, systemUnitPrice: line.systemUnitPrice, reason: line.priceOverrideReason }] : []
   )
+  // W86a lead call L7: the row of an order of one of each is as before (the first of each, by its old name); the lists
+  // are added only when there are several.
+  const [firstUsed, ...laterUsed] = lists.giftCardsUsed
+  const severalOf = <T>(name: string, values: readonly T[]): Record<string, T[]> => (values.length > 1 ? { [name]: [...values] } : {})
   await audit.recordAll(tx, [
     {
       ...actor,
@@ -1088,15 +1173,19 @@ async function prepare(tx: Tx, input: PlaceOrderInput, options: PlaceOrderOption
       details: {
         method: method ?? null,
         bookingId,
+        ...severalOf('bookingIds', bookingIds),
         sessionPassId: order.sessionPassId,
-        giftCardId: order.giftCardId,
-        eventBookingId: order.eventBookingId,
+        giftCardId: firstGiftCard?.id ?? null,
+        ...severalOf('giftCardIds', order.giftCards.map((card) => card.id)),
+        eventBookingId,
+        ...severalOf('eventBookingIds', order.eventBookingIds),
         postage: quote.postage ? { method: quote.postage.method, amount: quote.postage.amount } : null,
         addressSaved: quote.delivery?.saveToCustomer === true,
         orderTotal: quote.totals.orderTotal,
         promo: quote.promo ? { code: quote.promo.code, discount: quote.promo.discountTotal } : null,
         amountDue: quote.totals.amountDue,
-        giftCard: input.payment?.giftCard ? { giftCardId: input.payment.giftCard.giftCardId, amount: giftCardApplied } : null,
+        giftCard: firstUsed ? { giftCardId: firstUsed.giftCardId, amount: laterUsed.length > 0 ? firstUsed.amount : giftCardApplied } : null,
+        ...severalOf('giftCards', lists.giftCardsUsed.map((card) => ({ giftCardId: card.giftCardId, amount: card.amount }))),
         storeCredit: storeCreditApplied,
         toCollect: collected,
         confirmed: confirmed ?? null,
@@ -1132,17 +1221,11 @@ async function prepare(tx: Tx, input: PlaceOrderInput, options: PlaceOrderOption
       status: awaitsReader ? 'pending_reader' : 'paid',
       bookingId,
       sessionPassId: order.sessionPassId,
-      giftCardId: order.giftCardId,
-      giftCardCode: order.giftCardCode,
-      eventBookingId: order.eventBookingId,
-      // W86b: the lists, of one until W86c, for a basket sent as lists.
-      ...(mode.listForm
-        ? {
-            bookingIds: bookingId ? [bookingId] : [],
-            eventBookingIds: order.eventBookingId ? [order.eventBookingId] : [],
-            giftCards: order.giftCardId && order.giftCardCode ? [{ id: order.giftCardId, code: order.giftCardCode }] : [],
-          }
-        : {}),
+      giftCardId: firstGiftCard?.id ?? null,
+      giftCardCode: firstGiftCard?.code ?? null,
+      eventBookingId,
+      // W86b: the lists, in basket order, for a basket sent as lists (the single fields above are the first of each).
+      ...(mode.listForm ? { bookingIds, eventBookingIds: order.eventBookingIds, giftCards: order.giftCards } : {}),
       // W13: the buy-new row T1 wrote; otherwise T2's (filled in once it has run).
       ...(membership ? { membershipId: bought?.id ?? null } : {}),
       payment: { method: awaitsReader ? 'reader' : paymentMethod, collected, cardCharged: awaitsCard, giftCardApplied, storeCreditApplied },
@@ -1161,10 +1244,17 @@ const DUPLICATE_DAY_TEXT = 'This customer already has a booking on'
  * after the rollback (W03-plan 2.4 items 4 and 6). The Herd gate's words name a setting, read once
  * the transaction has gone.
  */
-async function afterRollback(db: Db, err: unknown): Promise<unknown> {
+async function afterRollback(db: Db, err: unknown, seen: T1Seen): Promise<unknown> {
   const refused = postgresRefusal(err)
+  // The overlap constraint names no row: the order's (the facts' check names the booking in every case but a race).
   if (refused?.constraint === 'bookings_no_cross_session_overlap') return bookingRefusal('time_conflict')
-  if (refused?.code === 'P0001' && refused.message.startsWith(DUPLICATE_DAY_TEXT)) return bookingRefusal('duplicate_day_booking')
+  if (refused?.code === 'P0001' && refused.message.startsWith(DUPLICATE_DAY_TEXT)) {
+    // W86c1: the trigger's words carry the day ("... a booking on 2030-01-05."): the order's booking on it (the later,
+    // if two), for a basket sent as lists.
+    const day = /^This customer already has a booking on (\d{4}-\d{2}-\d{2})/.exec(refused.message)?.[1]
+    const line = seen.bookingDays.filter((booking) => booking.day === day).at(-1)?.line
+    return bookingRefusal('duplicate_day_booking', undefined, line)
+  }
   // createBooking took any failure to quote the seats as an unpriced band.
   if (refused?.code === 'P0001' && refused.where?.includes('quote_booking')) return bookingRefusal('band_unpriced')
 
@@ -1186,7 +1276,7 @@ async function afterRollback(db: Db, err: unknown): Promise<unknown> {
  * Postgres advises: the second attempt sees the other order committed and refuses with
  * time_conflict. Only when T1 opened the transaction: one it joined is its caller's, already failed.
  */
-async function inTransaction<T>(db: Db, work: (tx: Tx) => Promise<T>): Promise<T> {
+async function inTransaction<T>(db: Db, work: (tx: Tx) => Promise<T>, seen: T1Seen): Promise<T> {
   const opensItsOwn = !inOpenTransaction(db)
   try {
     try {
@@ -1196,7 +1286,7 @@ async function inTransaction<T>(db: Db, work: (tx: Tx) => Promise<T>): Promise<T
       return await db.transaction(work)
     }
   } catch (err) {
-    const refused = await afterRollback(db, err)
+    const refused = await afterRollback(db, err, seen)
     // Only a transaction T1 opened itself is known to be rolled back; one it joined is its caller's.
     throw opensItsOwn ? definiteRollback(refused) : refused
   }
@@ -1555,17 +1645,33 @@ async function startReaderPayment(
 }
 
 export async function placeOrder(db: Db, sent: PlaceOrderInput, options: PlaceOrderOptions): Promise<PlaceOrderOutput> {
+  refuseNotBuilt(sent)
+  return placeBuilt(db, sent, options)
+}
+
+/**
+ * W86c1: placeOrder past its NOT_BUILT refusal (several events, until W86c2), so the tests can prove now that T1, the
+ * undo and the manual close already write and give back several events each on their own rows (the W86a plan's
+ * planted bug 9). For tests only: no route calls it (place-order.test.ts holds that every file calling it is a test).
+ */
+export const placeOrderPastNotBuiltForTests = (db: Db, sent: PlaceOrderInput, options: PlaceOrderOptions): Promise<PlaceOrderOutput> => {
+  const shape = basketShapeProblem(sent)
+  if (shape) throw orderRefusal(shape)
+  return placeBuilt(db, sent, options)
+}
+
+async function placeBuilt(db: Db, input: PlaceOrderInput, options: PlaceOrderOptions): Promise<PlaceOrderOutput> {
   const startedAt = options.startedAt ?? (options.now ?? Date.now)()
-  const input = oneOfEach(sent)
-  refuseAtEntry(input)
+  const listForm = sentAsLists(input)
+  refuseAtEntry(input, listForm)
   // Made before T1, so a card or reader order is never left pending with no way to reach Stripe: a
   // missing key fails here, with nothing written. W13: a membership always needs Stripe (cash is refused).
   const method = input.payment?.method
   const needsStripe = method === 'card' || method === 'reader' || (Boolean(input.membershipPlanId) && method !== 'cash')
   const stripe = needsStripe ? options.stripe?.() : undefined
   if (needsStripe && !stripe) throw new Error(`A ${method} order needs a Stripe client.`)
-  const listForm = sentAsLists(sent)
-  const placed = await inTransaction(db, (tx) => prepare(tx, input, options, { keyLivemode: stripe?.keyLivemode ?? null, listForm }))
+  const seen: T1Seen = { bookingDays: [] }
+  const placed = await inTransaction(db, (tx) => prepare(tx, input, options, { keyLivemode: stripe?.keyLivemode ?? null, listForm }, seen), seen)
   if (placed.reader) {
     if (!stripe) throw new Error('A reader order needs a Stripe client.')
     return startReaderPayment(db, stripe, { ...placed, reader: placed.reader }, options, startedAt)

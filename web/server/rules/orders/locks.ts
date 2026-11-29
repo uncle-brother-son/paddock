@@ -1,5 +1,6 @@
 // New in W06: the row locks that make an order's checks hold until it commits (W03-plan 2.4). W09
-// adds the promo code and the gift card used to pay. W10 puts an existing order first.
+// adds the promo code and the gift card used to pay. W10 puts an existing order first. W86c1: every kind is a list,
+// sorted by id inside its place, and an `auto` booking locks the customer's own credits.
 import 'server-only'
 import type { Tx } from '@/server/db'
 
@@ -19,7 +20,8 @@ import type { Tx } from '@/server/db'
  * pending_reader_payments row, the claim), then the booking. T1 of an order never locks an existing booking (it
  * writes a new one). W19 (W17 review S2): step C's undo (undo-order.ts, and the manual close that runs it) does: it
  * deletes the order's booking, so it locks that booking straight after the order, before the customer. T2 writes no
- * booking row. server/rules/bookings/locks.ts takes these for a booking change.
+ * booking row. server/rules/bookings/locks.ts takes these for a booking change. W86c1: the undo locks every booking of
+ * the order there, in id order.
  *
  * W27 (E-plan 4.2): an existing event booking comes straight after its event. A refund of an order's lines or a
  * cancel of an event booking's places (step E) locks the order first, then the rows after it that its lines need, and
@@ -39,6 +41,10 @@ import type { Tx } from '@/server/db'
  * variant's stock) takes that row's own place: 'session' stays where it is, after the booking and the customer,
  * which is where an order's capacity claim and a booking change take it. W51 proves that place with a race test (a
  * block against a new order on the same session).
+ *
+ * W86c1 (W86a plan 4.3): inside each place, many rows of a kind are taken in id order, whatever order the basket
+ * lists them in, so two orders on the same sessions (or events, passes, periods, gift cards) the other way round
+ * queue instead of deadlocking.
  */
 export const LOCK_ORDER = [
   'admin_row',
@@ -60,50 +66,66 @@ export interface LockTargets {
   customerId: string
   /** The promo code as typed (trimmed), matched without case as the facts match it (W09). */
   promoCode: string | null
-  sessionId: string | null
-  /** The membership whose session credit pays seat 1: its current credit period is locked. */
-  creditMembershipId: string | null
-  sessionPassId: string | null
+  /** W86c1: every session the order claims places on, locked in id order. */
+  sessionIds: readonly string[]
+  /** Memberships whose session credit pays a seat 1: the credit period of each covering today is locked, in id order. */
+  creditMembershipIds: readonly string[]
+  /**
+   * W86c1 (W86b report, "What W86c1 must know"): a booking on `auto`, whose credit the Worker chooses from the facts. The
+   * customer's own credits are locked before the facts are read, so what is chosen is current until commit: the
+   * credit period covering today of every active membership of theirs, and every pass of theirs with a session left
+   * that hasn't expired.
+   */
+  customersOwnCredits: boolean
+  /** The passes a seat takes a session from (or gives one back to), locked in id order. */
+  sessionPassIds: readonly string[]
   /** Memberships an add-on credit is drawn from, locked in id order. */
   addonMembershipIds: readonly string[]
   /** Product variants whose stock the order claims, locked in id order (W07). */
   productVariantIds: readonly string[]
-  /** The event whose places the order claims (W08). */
-  eventId: string | null
-  /** The gift card used to pay (W09). Never the one bought in the same basket: that one is new. */
-  giftCardId: string | null
+  /** The events whose places the order claims (W08), locked in id order (W86c1). */
+  eventIds: readonly string[]
+  /**
+   * The gift cards used to pay (W09; W86c1: several, WQ115), locked in id order. Never one bought in the same basket:
+   * that one is new.
+   */
+  giftCardIds: readonly string[]
 }
 
 export interface HeldLocks {
-  sessionId: string | null
-  /** The membership's credit period covering today's London date, when it has one. */
-  creditPeriodId: string | null
-  sessionPassId: string | null
+  /** The sessions that exist, in the order locked (id order). */
+  sessionIds: string[]
+  /** The credit periods covering today's London date that were locked, each with its membership, in id order. */
+  creditPeriods: Array<{ id: string; membershipId: string }>
+  sessionPassIds: string[]
   membershipIds: string[]
   /** The variants that exist, in the order they were locked. */
   variantIds: string[]
-  /** The event, when it exists (W08). */
-  eventId: string | null
+  /** The events that exist (W08). */
+  eventIds: string[]
   /** The promo code's row, when the code exists (W09). */
   promoCodeId: string | null
-  /** The gift card used to pay, when it exists (W09). */
-  giftCardId: string | null
+  /** The gift cards used to pay that exist (W09). */
+  giftCardIds: string[]
 }
 
 /**
  * One statement that locks, in LOCK_ORDER, everything an order's checks depend on. Each lateral
  * subquery names the one before it, so Postgres can't run it until the one before has run and taken
- * its lock: the customer, then the session, then the credit period, then the pass, then the
- * memberships, sorted (a locking SELECT sorts before it locks), then the product variants, sorted the
- * same way (W07), so two orders taking the same variants in opposite basket order queue instead of
- * deadlocking, then the event (W08), so the places the facts count are current until commit. W09 adds
- * the promo code after the customer and the gift card used to pay last, so the uses the facts count
- * and the balance they read are current until commit too. The test on real Postgres proves the order
+ * its lock: the customer, then the sessions, then the credit periods, then the passes, then the
+ * memberships, then the product variants (W07), then the events (W08), each set sorted by id (a locking SELECT sorts
+ * before it locks), so two orders taking the same rows of a kind in opposite basket order queue instead of
+ * deadlocking, and the places the facts count are current until commit. W09 adds
+ * the promo code after the customer and the gift cards used to pay last, so the uses the facts count
+ * and the balances they read are current until commit too. The test on real Postgres proves the order
  * by holding each row in turn.
  *
- * The credit period is locked in its own statement, before anything reads it, because Postgres only
+ * The credit periods are locked in their own statement, before anything reads them, because Postgres only
  * re-checks a locked row that its holder changed: a guarded INSERT that waited for the lock would
  * still count the bookings it saw before waiting, and spend a credit that had gone (2.4 item 2).
+ * W86c1: with `$10` (a booking on `auto`), the periods of every active membership of the customer's and every pass of
+ * theirs with a session left are locked too: the facts choose among them (load-basket.ts, `own_membership` and
+ * `pass_credits`), and the order spends what they chose.
  *
  * FOR NO KEY UPDATE is the lock an UPDATE of the row takes. It waits for another order, a claim and
  * the old createBooking's FOR UPDATE OF p, as FOR UPDATE would, but not for an insert that only
@@ -123,30 +145,52 @@ export interface HeldLocks {
  * nothing a race test can see until the day the planner reorders them. The test reads lockForOrder's statement itself.
  */
 export const ORDER_LOCK_SQL = `
-SELECT s.id AS session_id, p.id AS credit_period_id, sp.id AS session_pass_id, m.ids AS membership_ids, v.ids AS variant_ids,
-       e.id AS event_id, pc.id AS promo_code_id, g.id AS gift_card_id
+SELECT s.ids AS session_ids, p.periods AS credit_periods, sp.ids AS session_pass_ids, m.ids AS membership_ids, v.ids AS variant_ids,
+       e.ids AS event_ids, pc.id AS promo_code_id, g.ids AS gift_card_ids
 FROM (SELECT id FROM customers WHERE id = $1::uuid FOR NO KEY UPDATE) c
 LEFT JOIN LATERAL (
   SELECT id FROM promo_codes WHERE upper(code) = upper($8::text) AND c.id IS NOT NULL FOR UPDATE
 ) pc ON true
 LEFT JOIN LATERAL (
-  SELECT id FROM sessions WHERE id = $2::uuid AND (pc.id IS NULL OR pc.id IS NOT NULL) FOR NO KEY UPDATE
+  SELECT array_agg(locked.id ORDER BY locked.id) AS ids
+  FROM (
+    SELECT id FROM sessions
+    WHERE id = ANY($2::uuid[]) AND (pc.id IS NULL OR pc.id IS NOT NULL)
+    ORDER BY id
+    FOR NO KEY UPDATE
+  ) locked
 ) s ON true
 LEFT JOIN LATERAL (
-  SELECT id FROM membership_credit_periods
-  WHERE membership_id = $3::uuid
-    AND (now() AT TIME ZONE 'Europe/London')::date BETWEEN period_start AND period_end
-    AND (s.id IS NULL OR s.id IS NOT NULL)
-  FOR NO KEY UPDATE
+  SELECT array_agg(locked.id ORDER BY locked.id) AS ids,
+         jsonb_agg(jsonb_build_object('id', locked.id, 'membership_id', locked.membership_id) ORDER BY locked.id) AS periods
+  FROM (
+    SELECT id, membership_id FROM membership_credit_periods
+    WHERE (membership_id = ANY($3::uuid[])
+           OR ($10::boolean AND membership_id IN (
+             SELECT cm.id FROM customer_memberships cm WHERE cm.customer_id = $1::uuid AND cm.subscription_status = 'active')))
+      AND (now() AT TIME ZONE 'Europe/London')::date BETWEEN period_start AND period_end
+      AND (s.ids IS NULL OR s.ids IS NOT NULL)
+    ORDER BY id
+    FOR NO KEY UPDATE
+  ) locked
 ) p ON true
 LEFT JOIN LATERAL (
-  SELECT id FROM customer_session_passes WHERE id = $4::uuid AND (p.id IS NULL OR p.id IS NOT NULL) FOR NO KEY UPDATE
+  SELECT array_agg(locked.id ORDER BY locked.id) AS ids
+  FROM (
+    SELECT id FROM customer_session_passes
+    WHERE (id = ANY($4::uuid[])
+           OR ($10::boolean AND customer_id = $1::uuid AND sessions_remaining > 0
+               AND expiry_date >= (now() AT TIME ZONE 'Europe/London')::date))
+      AND (p.ids IS NULL OR p.ids IS NOT NULL)
+    ORDER BY id
+    FOR NO KEY UPDATE
+  ) locked
 ) sp ON true
 LEFT JOIN LATERAL (
   SELECT array_agg(locked.id ORDER BY locked.id) AS ids
   FROM (
     SELECT id FROM customer_memberships
-    WHERE id = ANY($5::uuid[]) AND (sp.id IS NULL OR sp.id IS NOT NULL)
+    WHERE id = ANY($5::uuid[]) AND (sp.ids IS NULL OR sp.ids IS NOT NULL)
     ORDER BY id
     FOR NO KEY UPDATE
   ) locked
@@ -161,44 +205,59 @@ LEFT JOIN LATERAL (
   ) locked
 ) v ON true
 LEFT JOIN LATERAL (
-  SELECT id FROM events WHERE id = $7::uuid AND (v.ids IS NULL OR v.ids IS NOT NULL) FOR NO KEY UPDATE
+  SELECT array_agg(locked.id ORDER BY locked.id) AS ids
+  FROM (
+    SELECT id FROM events
+    WHERE id = ANY($7::uuid[]) AND (v.ids IS NULL OR v.ids IS NOT NULL)
+    ORDER BY id
+    FOR NO KEY UPDATE
+  ) locked
 ) e ON true
 LEFT JOIN LATERAL (
-  SELECT id FROM gift_cards WHERE id = $9::uuid AND (e.id IS NULL OR e.id IS NOT NULL) FOR NO KEY UPDATE
+  SELECT array_agg(locked.id ORDER BY locked.id) AS ids
+  FROM (
+    SELECT id FROM gift_cards
+    WHERE id = ANY($9::uuid[]) AND (e.ids IS NULL OR e.ids IS NOT NULL)
+    ORDER BY id
+    FOR NO KEY UPDATE
+  ) locked
 ) g ON true`
+
+const sortedIds = (ids: readonly string[]): string[] => [...new Set(ids)].sort()
 
 /** Null when the customer doesn't exist: nothing else is locked then. */
 export async function lockForOrder(tx: Tx, targets: LockTargets): Promise<HeldLocks | null> {
   const rows = await tx.query<{
-    session_id: string | null
-    credit_period_id: string | null
-    session_pass_id: string | null
+    session_ids: string[] | null
+    credit_periods: Array<{ id: string; membership_id: string }> | null
+    session_pass_ids: string[] | null
     membership_ids: string[] | null
     variant_ids: string[] | null
-    event_id: string | null
+    event_ids: string[] | null
     promo_code_id: string | null
-    gift_card_id: string | null
+    gift_card_ids: string[] | null
   }>(ORDER_LOCK_SQL, [
     targets.customerId,
-    targets.sessionId,
-    targets.creditMembershipId,
-    targets.sessionPassId,
-    [...new Set(targets.addonMembershipIds)].sort(),
-    [...new Set(targets.productVariantIds)].sort(),
-    targets.eventId,
+    sortedIds(targets.sessionIds),
+    sortedIds(targets.creditMembershipIds),
+    sortedIds(targets.sessionPassIds),
+    sortedIds(targets.addonMembershipIds),
+    sortedIds(targets.productVariantIds),
+    sortedIds(targets.eventIds),
     targets.promoCode,
-    targets.giftCardId,
+    sortedIds(targets.giftCardIds),
+    targets.customersOwnCredits,
   ])
   const row = rows[0]
   if (!row) return null
   return {
-    sessionId: row.session_id,
-    creditPeriodId: row.credit_period_id,
-    sessionPassId: row.session_pass_id,
+    sessionIds: row.session_ids ?? [],
+    creditPeriods: (row.credit_periods ?? []).map((period) => ({ id: period.id, membershipId: period.membership_id })),
+    sessionPassIds: row.session_pass_ids ?? [],
     membershipIds: row.membership_ids ?? [],
     variantIds: row.variant_ids ?? [],
-    eventId: row.event_id,
+    eventIds: row.event_ids ?? [],
     promoCodeId: row.promo_code_id,
-    giftCardId: row.gift_card_id,
+    giftCardIds: row.gift_card_ids ?? [],
   }
 }
