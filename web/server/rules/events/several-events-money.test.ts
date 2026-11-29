@@ -348,3 +348,74 @@ describe("the event line's own card money caps the card part (the W86a plan 5.2 
     })
   })
 })
+
+// W86c2a (the W86c2 review's S1 and its test R5a). An order of events only has no line of its own, so Refund the
+// rest puts the order's own part on its oldest line, an event line, beside that event booking's part. Until W86c2a,
+// card money that never went (or failed later) was owed again by the line's kind alone, so the order's own part came
+// back owed on that event booking. The claim now records whose money each line holds (`owedLines`).
+describe("the order's own money owed on an event line (W86c2 review S1)", () => {
+  /** Full Moon (Sam and Alex, £80) and New Moon (£50) on the card, £130; £30 owed on the order's own figure and £40 on Full Moon's. */
+  async function ownAndFullMoonOwed(): Promise<TwoEvents & { fullMoonLine: string }> {
+    const two = await samsTwoEvents({ method: 'card' })
+    // Test data standing in for £30 on the order's own figure (the W86c2 report's decision 9: an event's money owed by
+    // the old Worker between 038 and its push) and £40 of a place refund on Full Moon's booking that never went.
+    await db.query('UPDATE orders SET refund_owed_amount = 30 WHERE id = $1', [two.orderId])
+    await db.query('UPDATE event_bookings SET refund_owed_amount = 40 WHERE id = $1', [two.a])
+    const fullMoonLine = await one<string>("SELECT id AS v FROM order_line_items WHERE order_id = $1 AND item_type = 'event' AND event_booking_id = $2", [two.orderId, two.a])
+    return { ...two, fullMoonLine }
+  }
+
+  it("R5a: Refund the rest to the card, its card part failing later: the claim records both parts on Full Moon's line, and each figure is owed again as it was (£30 the order's, £40 Full Moon's)", async () => {
+    await onASeed(async (stripe) => {
+      const { orderId, a, b, intent, fullMoonLine } = await ownAndFullMoonOwed()
+      expect(await refundOrderOwed(db, orderId, { amount: 70, refundMethod: 'card' }, orderOptions(stripe))).toMatchObject({ cardRefundedAmount: 70, storeCreditRefundedAmount: 0, refundOwed: 0 })
+      expect(await newestRow('order.refund_claimed')).toMatchObject({
+        kind: 'refund_owed',
+        owedFrom: { order: 30, eventBookings: [{ eventBookingId: a, amount: 40 }] },
+        owedLines: [
+          { lineId: fullMoonLine, eventBookingId: null, amount: 30 },
+          { lineId: fullMoonLine, eventBookingId: a, amount: 40 },
+        ],
+        plan: { card: [{ amount: 70, lines: [{ lineId: fullMoonLine, amount: 70 }] }] },
+      })
+      expect([await orderOwn(orderId), await eventOwed(a), await eventOwed(b)]).toEqual(['0.00', '0.00', '0.00'])
+      vi.setSystemTime(Date.now() + 5 * 60_000)
+      stripe.settleRefund(stripe.refundsSent.at(-1)?.id as string, 'failed')
+      vi.setSystemTime(Date.now() + 25 * 60 * 60_000)
+      await reconcile(db, stripe, { actor: { type: 'system', id: null }, requestId: crypto.randomUUID(), maxItems: 50, budgetMs: 60_000 })
+      // The total is £70 either way; until W86c2a Full Moon read £70 and the order £0.
+      expect([await orderOwn(orderId), await eventOwed(a), await eventOwed(b)]).toEqual(['30.00', '40.00', '0.00'])
+      expect(await lineCard(a)).toBe('0.00')
+      // Stripe put the failed refund's money back on the payment.
+      expect(cardBack(stripe, intent)).toBe(0)
+      expect(await newestRow('order.refund_failed_later')).toMatchObject({ owed: 70 })
+    })
+  })
+
+  it("the same Refund the rest that Stripe never got: once reconcile finds no refund, each figure is owed again from the claim's record (£30 the order's, £40 Full Moon's)", async () => {
+    await onASeed(async (stripe) => {
+      const { orderId, a, b, intent } = await ownAndFullMoonOwed()
+      stripe.failNext('refunds.create', { kind: 'unreachable' })
+      stripe.failNext('refunds.create', { kind: 'unreachable' })
+      expect(await refundOrderOwed(db, orderId, { amount: 70, refundMethod: 'card' }, orderOptions(stripe))).toMatchObject({ held: { reason: 'refund_unconfirmed' } })
+      vi.setSystemTime(Date.now() + 16 * 60_000)
+      await reconcile(db, stripe, { actor: { type: 'system', id: null }, requestId: crypto.randomUUID(), maxItems: 50, budgetMs: 60_000 })
+      expect(await newestRow('order.refund_finished')).toMatchObject({ outcome: 'owed', cardRefunded: 0, owed: 70 })
+      expect([await orderOwn(orderId), await eventOwed(a), await eventOwed(b)]).toEqual(['30.00', '40.00', '0.00'])
+      expect(await lineCard(a)).toBe('0.00')
+      expect(cardBack(stripe, intent)).toBe(0)
+    })
+  })
+
+  it("a Refund the rest of only the order's own money records no owedLines (L7: as before W86c2a)", async () => {
+    await onASeed(async (stripe) => {
+      const { orderId } = await samsTwoEvents({ method: 'card' })
+      await db.query('UPDATE orders SET refund_owed_amount = 30 WHERE id = $1', [orderId])
+      expect(await refundOrderOwed(db, orderId, { amount: 30, refundMethod: 'card' }, orderOptions(stripe))).toMatchObject({ cardRefundedAmount: 30, refundOwed: 0 })
+      const claim = await newestRow('order.refund_claimed')
+      expect(claim).toMatchObject({ kind: 'refund_owed', amount: 30 })
+      expect(claim).not.toHaveProperty('owedFrom')
+      expect(claim).not.toHaveProperty('owedLines')
+    })
+  })
+})

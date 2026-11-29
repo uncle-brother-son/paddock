@@ -32,7 +32,7 @@
 import 'server-only'
 import type { Db, Queryable, Tx } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
-import type { OwedFrom } from '@/server/rules/orders/money-owed'
+import type { OwedFrom, OwedLine } from '@/server/rules/orders/money-owed'
 import { EVENT_BOOKING_REFUND_OPEN_MESSAGE, ORDER_PAYMENT_REFUND_OPEN_MESSAGE, ORDER_REFUND_OPEN_MESSAGE } from './failure-messages'
 import {
   BOOKING_CLAIMS,
@@ -123,6 +123,14 @@ export interface OrderClaimDetails extends StepEClaimCommon {
    * exactly. Absent when all of it was the order's own, as on every claim before W86c2.
    */
   owedFrom?: OwedFrom
+  /**
+   * W86c2a (W86c2 review S1), beside `owedFrom` and only with it, and only when the claim has a card part: whose money
+   * each of the card part's lines holds, as R1 placed it (orders/refund-lines.ts, owedCardLines), so card money that
+   * never went, or failed later, is owed again on the figure it was taken off (money-owed.ts, owedAgainFromLines).
+   * The order's own part can sit on an event line, which the line's kind would read as the event booking's. Absent on
+   * every claim before W86c2a: those read the line's kind.
+   */
+  owedLines?: OwedLine[]
 }
 
 /**

@@ -171,7 +171,9 @@ describe('the manual close racing reconcile', () => {
       expect(await actions(orderId, 'order.close'), `round ${round}`).toBe(1)
       expect(stripe.netPence, `round ${round}`).toBe(0)
     }
-  })
+    // W86c2a (the W86c2 review's S4): 20 rounds take about half a second alone, but ran past vitest's default 5 s once
+    // in a full run on a busy machine; the limit is for time, not for what the rounds check.
+  }, 30_000)
 
   it('two closes at once (two presses, two keys), 20 rounds: one closes it, the other answers closed already; the stock back once', async () => {
     for (let round = 0; round < 20; round += 1) {
@@ -184,5 +186,6 @@ describe('the manual close racing reconcile', () => {
       expect(await stockNow(), `round ${round}`).toBe(stock + 2)
       expect(await actions(orderId, 'order.close'), `round ${round}`).toBe(1)
     }
-  })
+    // W86c2a (the W86c2 review's S4): as the test above, a limit for a busy machine.
+  }, 30_000)
 })

@@ -1162,4 +1162,42 @@ describe('W32: the refund watch on a membership refund', () => {
       expect((await db.query<{ card: number }>('SELECT card_refunded_amount::float8 AS card FROM order_line_items WHERE id = $1', [eventLine]))[0]?.card).toBe(eventPaid)
     })
   })
+
+  // W86c2a (W86c2 review S1, its case b). The test above, one step on. The order's own payment took only the event
+  // place, so OWED_CARD_LINES_SQL has no line for the order's own part (the membership's £40) and it goes on the event's
+  // line, beside the place's part. Until W86c2a a failure read that line's kind alone, so all of it came back owed on
+  // the event booking and the order's own figure read £0. The claim now records whose money each line holds.
+  it("W86c2a (W86c2 review S1, case b): that Refund the rest fails later too: each figure is owed again as the claim placed it on the event's line, the order's own part on the order, not on the event booking", async () => {
+    await onASeed(async (stripe) => {
+      const { orderId, intent, eventPaid, eventLine } = await eventMoneyGivenThenMembershipOwed(stripe)
+      const gave = stripe.refundsSent.find((sent) => sent.payment_intent === intent)
+      stripe.settleRefund(gave?.id as string, 'failed')
+      later(24 * 60)
+      await runReconcile(stripe)
+      const eventBookingId = (await db.query<{ id: string }>('SELECT event_booking_id AS id FROM order_line_items WHERE id = $1', [eventLine]))[0]?.id as string
+      const eventOwed = async () => Number((await db.query<{ owed: string }>('SELECT refund_owed_amount::text AS owed FROM event_bookings WHERE id = $1', [eventBookingId]))[0]?.owed)
+      expect([Number((await orderRow(orderId))?.owed), await eventOwed()]).toEqual([40, eventPaid])
+      later()
+      const rest = await post('refunds/owed', orderId, { amount: Math.round((40 + eventPaid) * 100) / 100, refundMethod: 'card' })
+      expect(rest.body.data).toMatchObject({ cardRefundedAmount: eventPaid, storeCreditRefundedAmount: 40, refundOwed: 0 })
+      // The order's own part first (takeOffOwed's order), on the event's line, the one line its payment took; the
+      // event booking's part, if any card money is left for it, on the same line.
+      const ownShare = Math.min(40, eventPaid)
+      const placeShare = Math.round((eventPaid - ownShare) * 100) / 100
+      const claim = (await auditRows('order.refund_claimed')).at(-1)?.details
+      expect(claim).toMatchObject({
+        kind: 'refund_owed',
+        owedFrom: { order: 40, eventBookings: [{ eventBookingId, amount: eventPaid }] },
+        owedLines: [{ lineId: eventLine, eventBookingId: null, amount: ownShare }, ...(placeShare > 0 ? [{ lineId: eventLine, eventBookingId, amount: placeShare }] : [])],
+        plan: { card: [{ paymentIntentId: intent, amount: eventPaid, lines: [{ lineId: eventLine, amount: eventPaid }] }], storeCredit: 40 },
+      })
+      // That card part fails later: what never went is owed again where the claim took it from.
+      later()
+      stripe.settleRefund(stripe.refundsSent.at(-1)?.id as string, 'failed')
+      later(24 * 60)
+      await runReconcile(stripe)
+      expect([Number((await orderRow(orderId))?.owed), await eventOwed()]).toEqual([ownShare, placeShare])
+      expect((await auditRows('order.refund_failed_later')).at(-1)?.details).toMatchObject({ owed: eventPaid })
+    })
+  })
 })

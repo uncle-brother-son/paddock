@@ -45,7 +45,12 @@ ALTER TABLE public.event_bookings ADD COLUMN refund_owed_amount numeric(10,2) NO
 ALTER TABLE public.event_bookings ADD CONSTRAINT event_bookings_refund_owed_amount_check CHECK (refund_owed_amount >= 0);
 COMMENT ON COLUMN public.event_bookings.refund_owed_amount IS 'Card refund money still owed to the customer on this event booking: Stripe refused it, never got it, or failed it later. Given with Refund the rest on its order, or cleared with It already arrived; never given as store credit by the system.';
 
--- Down (only while no event booking owes anything: the first statement must answer 0, or what is owed would be lost):
---   SELECT count(*) FROM public.event_bookings WHERE refund_owed_amount <> 0;
+-- Down (only after the Worker is back on 2223382 or earlier: 2d9dcbd and later read and write this column in the
+-- Orders list, the money owed list, the attendee list, the order refund figures, Refund the rest, It already arrived and
+-- every place cancel, and all of them break without it). RUN IT AS ONE TRANSACTION: it locks event_bookings against
+-- writes, then stops with nothing dropped if any event booking still owes money (settle it first, or what is owed
+-- would be lost), and only then drops the check and the column (W86c2a, the W86c2 review's S2):
+--   LOCK TABLE public.event_bookings IN SHARE ROW EXCLUSIVE MODE;
+--   DO $$ BEGIN IF EXISTS (SELECT 1 FROM public.event_bookings WHERE refund_owed_amount <> 0) THEN RAISE EXCEPTION 'An event booking still owes money: settle it first'; END IF; END $$;
 --   ALTER TABLE public.event_bookings DROP CONSTRAINT event_bookings_refund_owed_amount_check;
 --   ALTER TABLE public.event_bookings DROP COLUMN refund_owed_amount;

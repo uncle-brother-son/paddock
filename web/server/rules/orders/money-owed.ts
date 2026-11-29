@@ -61,24 +61,45 @@ export function takeOffOwed(parts: OrderOwedParts, take: number): OwedFrom & { l
 const EVENT_LINES_OF_SQL = "SELECT id, event_booking_id FROM order_line_items WHERE id = ANY($1::uuid[]) AND item_type = 'event' AND event_booking_id IS NOT NULL"
 
 /**
- * W86c2 (migration 038): card money an order claim's card part should have given back and didn't (refused and not put
- * back, never found, failed later), owed again where it came from: the share of it on an event line on that event
- * booking, the rest on the order. A refund of the order's own lines has no event line in its card part; a Refund the
- * rest records each event booking's money on its own event line (owedCardLines), so what never went goes back to the
- * booking it was taken off. In the part's line order, each line up to its share; anything over (none, as the part's
- * lines add up to it) on the order. Inside the caller's transaction, which holds the order's lock.
+ * W86c2a (W86c2 review S1): whose money a Refund the rest's card part put on one of its lines, as owedCardLines placed
+ * it: an event booking's (`eventBookingId`), or the order's own (null). One line can hold both: the order's own part
+ * goes on an event line when the payment has no other line (an order of events only; a saved-card membership order
+ * whose own payment took only events), and that event booking's part on the same line.
  */
-export async function owedAgainFromLines(tx: Tx, orderId: string, lines: readonly CardPartLine[], amount: number): Promise<void> {
-  const ids = lines.map((line) => line.lineId)
-  const eventLines = new Map((ids.length > 0 ? await tx.query<{ id: string; event_booking_id: string }>(EVENT_LINES_OF_SQL, [ids]) : []).map((row) => [row.id, row.event_booking_id]))
+export interface OwedLine {
+  lineId: string
+  eventBookingId: string | null
+  amount: number
+}
+
+/**
+ * W86c2 (migration 038): card money an order claim's card part should have given back and didn't (refused and not put
+ * back, never found, failed later), owed again where it came from, the rest on the order.
+ * - W86c2a (review S1): with `owedLines`, the claim's record of whose money each line held (a Refund the rest's, when an
+ *   event booking's money was in it): each figure raised from that record, in its order, each up to its amount. The
+ *   order's own part can sit on an event line, so the line's kind alone would put it on that event booking.
+ * - Without it (a refund of the order's lines, a Refund the rest of only the order's own money, and every claim from
+ *   before W86c2a): from each line's kind, as W86c2 did. The share of it on an event line goes on that event booking,
+ *   the rest on the order. A refund of the order's own lines has no event line in its card part.
+ * In the record's (or the part's line) order, each up to its share; anything over (none, as they add up to it) on the
+ * order. Inside the caller's transaction, which holds the order's lock.
+ */
+export async function owedAgainFromLines(tx: Tx, orderId: string, lines: readonly CardPartLine[], amount: number, owedLines?: readonly OwedLine[]): Promise<void> {
+  let shares: ReadonlyArray<{ eventBookingId: string | null; amount: number }>
+  if (owedLines && owedLines.length > 0) {
+    shares = owedLines
+  } else {
+    const ids = lines.map((line) => line.lineId)
+    const eventLines = new Map((ids.length > 0 ? await tx.query<{ id: string; event_booking_id: string }>(EVENT_LINES_OF_SQL, [ids]) : []).map((row) => [row.id, row.event_booking_id]))
+    shares = lines.map((line) => ({ eventBookingId: eventLines.get(line.lineId) ?? null, amount: line.amount }))
+  }
   let left = round2(amount)
   let own = 0
-  for (const line of lines) {
+  for (const share of shares) {
     if (left <= 0.005) break
-    const take = round2(Math.min(left, line.amount))
+    const take = round2(Math.min(left, share.amount))
     if (take <= 0) continue
-    const eventBookingId = eventLines.get(line.lineId)
-    if (eventBookingId) await raiseEventBookingMoneyOwed(tx, eventBookingId, take)
+    if (share.eventBookingId) await raiseEventBookingMoneyOwed(tx, share.eventBookingId, take)
     else own = round2(own + take)
     left = round2(left - take)
   }

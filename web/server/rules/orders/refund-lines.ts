@@ -72,7 +72,7 @@ import {
 import { lockForRefund } from '@/server/rules/refunds/locks'
 import { heldAnswer, ORDER_CLAIMS, sendCardPart, type CardPart, type CardPartLine } from '@/server/rules/refunds/pipeline'
 import { claimWatchEntries, refundSeen, refundsForRow, type RefundSeen } from '@/server/rules/refunds/refund-watch'
-import { lowerEventBookingMoneyOwed, lowerMoneyOwed, moneyOwedOnOrder, orderOwedParts, owedAgainFrom, owedAgainFromLines, takeOffOwed, type OrderOwedParts } from './money-owed'
+import { lowerEventBookingMoneyOwed, lowerMoneyOwed, moneyOwedOnOrder, orderOwedParts, owedAgainFrom, owedAgainFromLines, takeOffOwed, type OrderOwedParts, type OwedLine } from './money-owed'
 import { cancelLeftWarning, cancelSubscriptionsAfterRefund, refundedSubscriptions, subscriptionsLeftByRefund } from './refund-subscription'
 import { overHalfPenny } from './amounts'
 
@@ -783,7 +783,11 @@ FROM (
 ) l
 ORDER BY l.stamped DESC, l.created_at, l.id`
 
-/** W86c2: the order's oldest line of any kind, for card money with no line of its own to go on (none, in practice). */
+/**
+ * W86c2: the order's oldest line of any kind, for card money with no line of its own to go on. W86c2a (review S1): that
+ * can be an event line: an order of events only, or a saved-card membership order whose own payment took only events
+ * (OWED_CARD_LINES_SQL then has no row).
+ */
 const OLDEST_LINE_SQL = 'SELECT id FROM order_line_items WHERE order_id = $1::uuid ORDER BY created_at, id LIMIT 1'
 
 /**
@@ -791,23 +795,36 @@ const OLDEST_LINE_SQL = 'SELECT id FROM order_line_items WHERE order_id = $1::uu
  * money left stays right). `owed` is what of the money is the order's own and what each of its event bookings' (W86c2,
  * money-owed.ts takeOffOwed), and the card money goes to them in that order:
  * - the order's own part on its refunded lines stamped `card` (not its event lines), oldest first, each up to what it
- *   has not had back to the card; anything over on the first of them, or the order's oldest line when none is stamped
- *   (W28; a part of the order's own owed money with no stamped line is from an old screen);
+ *   has not had back to the card; anything over on the first of the payment's lines that aren't event lines, or, when
+ *   the payment has no such line, the order's oldest line, which can be an event line (W28; W86c2a, review S1);
  * - each event booking's part on its own event line (W30, W28 review L2: never on the order's oldest line, refunded or
  *   not, which lowered an unrefunded product line's figure by the card money).
  * W86c2 (migration 038): until W86c2 the money owed was one figure on the order, and an event line was found by its
  * booking's audit rows (EVENT_LINE_OWED_SQL; W30a: anything over went on the first such line), so with two events in
  * one order all of it went on the first event's line. Each event booking's own figure says now how much is whose.
+ * W86c2a (W86c2 review S1): `owedLines` says whose money each line holds, as placed here (the order's own: null), for the
+ * claim's record. An event line can hold the order's own part beside its booking's, and only this record tells them
+ * apart when the card part never goes or fails later (money-owed.ts, owedAgainFromLines).
  */
-async function owedCardLines(tx: Queryable, orderId: string, amount: number, membershipLines: boolean | null, owed: ReturnType<typeof takeOffOwed>): Promise<CardPartLine[]> {
+async function owedCardLines(
+  tx: Queryable,
+  orderId: string,
+  amount: number,
+  membershipLines: boolean | null,
+  owed: ReturnType<typeof takeOffOwed>
+): Promise<{ lines: CardPartLine[]; owedLines: OwedLine[] }> {
   // W29 (Q40): on an order with two card payments, only the lines the chosen payment took (`membershipLines`: the
   // membership's lines, or every other line), so each payment's card money stays on its own lines.
   const rows = await tx.query<{ id: string; short: string; stamped: boolean }>(OWED_CARD_LINES_SQL, [orderId, membershipLines])
   const shares: CardPartLine[] = []
-  const put = (lineId: string, take: number): void => {
+  const owedLines: OwedLine[] = []
+  const put = (lineId: string, take: number, eventBookingId: string | null = null): void => {
     const onIt = shares.find((share) => share.lineId === lineId)
     if (onIt) onIt.amount = round2(onIt.amount + take)
     else shares.push({ lineId, amount: take })
+    const whose = owedLines.find((one) => one.lineId === lineId && one.eventBookingId === eventBookingId)
+    if (whose) whose.amount = round2(whose.amount + take)
+    else owedLines.push({ lineId, eventBookingId, amount: take })
   }
   const fallback = async (): Promise<string> => {
     const oldest = rows[0]?.id ?? (await tx.query<{ id: string }>(OLDEST_LINE_SQL, [orderId]))[0]?.id
@@ -829,12 +846,12 @@ async function owedCardLines(tx: Queryable, orderId: string, amount: number, mem
     if (left <= 0.005) break
     const take = round2(Math.min(left, line.amount))
     if (take <= 0) continue
-    put(line.lineId, take)
+    put(line.lineId, take, line.eventBookingId)
     left = round2(left - take)
   }
   // The card money is never more than what is owed, so nothing is left here; were it, it would still add up.
   if (left > 0.005) put(await fallback(), left)
-  return shares
+  return { lines: shares, owedLines }
 }
 
 /**
@@ -914,8 +931,10 @@ export async function finishOrderClaimInTransaction(tx: Tx, claim: OrderClaim, o
   }
   // W86c2 (migration 038): card money that never went is owed again where it came from: the share of it on an event
   // line on that event booking (a Refund the rest records each event booking's money on its own line), the rest on the
-  // order. What is still to refund on the order is then its own figure and its event bookings' together.
-  if (owed > 0) await owedAgainFromLines(tx, claim.orderId, plan.card[0]?.lines ?? [], owed)
+  // order. What is still to refund on the order is then its own figure and its event bookings' together. W86c2a (review
+  // S1): from the claim's record of whose money each line holds when it has one (a Refund the rest with an event
+  // booking's money in it), as the order's own part can sit on an event line.
+  if (owed > 0) await owedAgainFromLines(tx, claim.orderId, plan.card[0]?.lines ?? [], owed, details.owedLines)
   const owedNow = round2((await moneyOwedOnOrder(tx, claim.orderId)) ?? 0)
   const status = await recordOrderPaymentStatus(tx, claim.orderId)
 
@@ -1255,9 +1274,16 @@ async function takeOwedOff(tx: Tx, orderId: string, owed: number, taken: ReturnT
   return Math.max(0, after)
 }
 
-/** W86c2: what a press took off, for its own record, only when some of it was an event booking's (L7: as before otherwise). */
-const owedFromField = (taken: ReturnType<typeof takeOffOwed>): { owedFrom?: { order: number; eventBookings: Array<{ eventBookingId: string; amount: number }> } } =>
-  taken.eventBookings.length > 0 ? { owedFrom: { order: taken.order, eventBookings: taken.eventBookings } } : {}
+/**
+ * W86c2: what a press took off, for its own record, only when some of it was an event booking's (L7: as before
+ * otherwise). W86c2a (review S1): with `owedLines` (a Refund the rest's card part), whose money each of its lines holds,
+ * under the same condition.
+ */
+const owedFromField = (
+  taken: ReturnType<typeof takeOffOwed>,
+  owedLines: OwedLine[] = []
+): { owedFrom?: { order: number; eventBookings: Array<{ eventBookingId: string; amount: number }> }; owedLines?: OwedLine[] } =>
+  taken.eventBookings.length > 0 ? { owedFrom: { order: taken.order, eventBookings: taken.eventBookings }, ...(owedLines.length > 0 ? { owedLines } : {}) } : {}
 
 async function owedR1(tx: Tx, orderId: string, input: OrderRefundOwedInput, options: OrderRefundOptions, livemode: boolean | null): Promise<Started<OrderOwedOutput>> {
   const method = input.refundMethod as StepEClaimMethod
@@ -1277,8 +1303,8 @@ async function owedR1(tx: Tx, orderId: string, input: OrderRefundOwedInput, opti
   // W86c2 (migration 038): all of it, the order's own figure first and then each event booking's (takeOffOwed); the
   // card money recorded on the lines in that order, each event booking's on its own event line.
   const taken = takeOffOwed(parts, owed)
-  const cardParts: CardPart[] =
-    cardAmount > 0 && card?.paymentIntentId ? [{ orderId, paymentIntentId: card.paymentIntentId, amount: cardAmount, lines: await owedCardLines(tx, orderId, cardAmount, owedOn?.membershipLines ?? null, taken) }] : []
+  const placed = cardAmount > 0 && card?.paymentIntentId ? await owedCardLines(tx, orderId, cardAmount, owedOn?.membershipLines ?? null, taken) : null
+  const cardParts: CardPart[] = placed && card?.paymentIntentId ? [{ orderId, paymentIntentId: card.paymentIntentId, amount: cardAmount, lines: placed.lines }] : []
   const cash = method === 'cash' ? owed : 0
   const storeCredit = round2(owed - cardAmount - cash)
   const plan: StepEPlan = { card: cardParts, storeCredit: storeCredit > 0.005 ? storeCredit : 0, cash, ownOrderId: orderId }
@@ -1295,7 +1321,8 @@ async function owedR1(tx: Tx, orderId: string, input: OrderRefundOwedInput, opti
       plan,
       livemode: cardParts.length > 0 ? livemode : null,
       ...(cash > 0 ? { handedOverBy: options.actor.id } : {}),
-      ...owedFromField(taken),
+      // W86c2a (review S1): whose money each card part line holds, beside owedFrom.
+      ...owedFromField(taken, placed?.owedLines),
     },
     options
   )
@@ -1361,7 +1388,7 @@ export async function orderOwedArrived(db: Db, orderId: string, input: OrderOwed
       const taken = takeOffOwed(parts, take)
       const owedOn = onCard ? await owedPayment(tx, orderId) : null
       const card = owedOn?.card.paymentIntentId ? round2(Math.min(take, owedOn.card.left)) : 0
-      const lines = card > 0 ? await owedCardLines(tx, orderId, card, owedOn?.membershipLines ?? null, taken) : []
+      const lines = card > 0 ? (await owedCardLines(tx, orderId, card, owedOn?.membershipLines ?? null, taken)).lines : []
       for (const line of lines) {
         await tx.query('UPDATE order_line_items SET card_refunded_amount = card_refunded_amount + $1::numeric WHERE id = $2::uuid', [line.amount, line.lineId])
       }

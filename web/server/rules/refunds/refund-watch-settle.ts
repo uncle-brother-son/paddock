@@ -34,7 +34,7 @@ import { recordBookingOrdersPaymentStatus, recordOrderPaymentStatus } from '@/se
 import { openRefundClaimOn, readClaim } from '@/server/rules/bookings/refunds'
 import { splitByUnitPrice } from '@/server/rules/events/cancel-places'
 import { owedAgainFromLines, raiseEventBookingMoneyOwed } from '@/server/rules/orders/money-owed'
-import { openClaimHoldingOrder, readEventBookingClaim } from './claims'
+import { openClaimHoldingOrder, readEventBookingClaim, readOrderClaim } from './claims'
 import { lockForRefund } from './locks'
 import { listRefunds } from './pipeline'
 import { LATE_REFUND_STEP, watchCheckedEntry, watchEnded, watchEndEntry, type WatchBy, type WatchDue, type WatchDetails } from './refund-watch'
@@ -157,7 +157,8 @@ async function failBookingWatch(db: Db, watch: WatchDetails, status: string, by:
 /**
  * An order claim's refund that failed: the card money off its lines, and owed on the order (Q39). W86c2 (migration
  * 038): owed again where it came from: a Refund the rest's share on an event line on that event booking, the rest on
- * the order (money-owed.ts, owedAgainFromLines).
+ * the order (money-owed.ts, owedAgainFromLines). W86c2a (review S1): from the claim's record of whose money each line
+ * holds, when it has one.
  */
 async function failOrderWatch(db: Db, watch: WatchDetails, status: string, by: WatchBy): Promise<WatchChecked> {
   return db.transaction(async (tx): Promise<WatchChecked> => {
@@ -174,7 +175,12 @@ async function failOrderWatch(db: Db, watch: WatchDetails, status: string, by: W
     }
     for (const line of watch.lines) await offOrderLine(tx, line.lineId, line.amount)
     const owed = round2(watch.amount)
-    await owedAgainFromLines(tx, watch.subjectId, watch.lines, owed)
+    // W86c2a (W86c2 review S1): the claim's record of whose money each line of its card part holds, when it has one
+    // (a Refund the rest with an event booking's money in it) and this refund is that part's: the order's own part can
+    // sit on an event line, which the line's kind would read as the event booking's. Without it, the line's kind.
+    const claim = watch.claimId ? await readOrderClaim(tx, watch.claimId) : null
+    const ownPart = claim?.orderId === watch.subjectId && claim.details.plan.card.some((part) => part.paymentIntentId === watch.paymentIntentId)
+    await owedAgainFromLines(tx, watch.subjectId, watch.lines, owed, ownPart ? claim.details.owedLines : undefined)
     await recordOrderPaymentStatus(tx, watch.subjectId)
     await audit.recordAll(tx, failedRows(by, watch, owed, status))
     return { outcome: 'failed', owed, status }

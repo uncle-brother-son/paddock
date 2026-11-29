@@ -3484,11 +3484,15 @@ as before, and no recording moved for money.
   own figure and its event bookings' together (`orders/money-owed.ts`, `orderOwedParts`, `ORDER_OWED_TOTAL_SQL`: the
   order's refund figures, the Orders list's row and Needs action, the money-owed list, the payment status recount).
   Refund the rest takes all of it and records the card money on the lines in a fixed order: the order's own part on
-  its stamped `card` lines (not its event lines), then each event booking's part on its own event line
-  (`owedCardLines`; until W86c2 all of it went on the first event's line). It already arrived takes part of it the same
-  way: the order's own figure first, then each event booking in line order (`takeOffOwed`). A Refund the rest's claim
-  records what it took off each figure (`owedFrom`, only when an event booking's money was in it), so a refused card
-  part puts each back exactly, and card money that never went is owed again where it came from (`owedAgainFromLines`:
+  its stamped `card` lines, never an event line unless the payment has no other line (an order of events only, or a
+  saved-card membership order whose own payment took only events: then the order's oldest line, W86c2a), then each
+  event booking's part on its own event line (`owedCardLines`; until W86c2 all of it went on the first event's line).
+  It already arrived takes part of it the same way: the order's own figure first, then each event booking in line
+  order (`takeOffOwed`). A Refund the rest's claim records what it took off each figure (`owedFrom`, only when an event
+  booking's money was in it), and beside it whose money each line of its card part holds (`owedLines`, W86c2a, the W86c2
+  review's S1: an event line can hold the order's own part beside its booking's), so a refused card part puts each back
+  exactly, and card money that never went, or failed later (the refund watch reads its claim's record), is owed again
+  where it came from (`owedAgainFromLines`: from the record when the claim has one, else from each line's kind:
   an event line's share on its event booking). The event line is owed while its booking's figure is above £0
   (`EVENT_LINE_OWES_SQL`), where W30 to W47a read it from audit rows. The attendee list, the place cancel's quote and
   answer, and the whole-event cancel's overview show each booking its own figure.

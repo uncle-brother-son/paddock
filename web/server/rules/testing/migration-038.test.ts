@@ -14,6 +14,9 @@ import { ID, seed } from './replay/scenarios'
 // check; 038 applied again is the saved schema, to the last character of the catalogue) and holds what 038 is: no row
 // written, a figure below £0 refused, the header's own checks, a Down that counts what is owed first. What the Worker
 // does with the figure is held in server/rules/events/several-events-money.test.ts and the event and order refund tests.
+// W86c2a (the W86c2 review's S2): 038 is applied on live, so only its Down (a comment) changed: it says it runs only
+// after the Worker is back on 2223382 or earlier, and, run as one transaction, it locks event_bookings and refuses,
+// dropping nothing, while any event booking owes money. Its Up is held here unchanged, statement for statement.
 
 const MIGRATION = path.resolve(__dirname, '../../../../supabase/migrations/038_event_bookings_refund_owed_amount.sql')
 const CATALOG_QUERY = readFileSync(path.join(__dirname, 'live-catalog-query.sql'), 'utf8')
@@ -70,14 +73,8 @@ describe('migration 038 (brief W86c2 item 2): each event booking has its own mon
   const carries = (from: Catalog): boolean => columnOf(from) !== undefined
   /** The file as the lead applies it: one transaction. */
   const apply = async (): Promise<void> => void (await pg.admin.begin((tx) => tx.unsafe(migration())))
-  /** The Down's two statements after its count. */
-  const runDown = async (): Promise<void> => {
-    const [, dropCheck, dropColumn] = down()
-    await pg.admin.begin(async (tx) => {
-      await tx.unsafe(dropCheck as string)
-      await tx.unsafe(dropColumn as string)
-    })
-  }
+  /** The Down as its header says to run it: all of it, as one transaction. */
+  const runDown = async (): Promise<void> => void (await pg.admin.begin((tx) => tx.unsafe(down().join('\n'))))
   /** An event booking of the seed's customer on the seed's event, as the order statement writes one. */
   const eventBooking = (places: number): Promise<string> =>
     insert(db, 'event_bookings', { event_id: ID.event, customer_id: ID.customer, places, status: 'confirmed', account_holder_attending: true, price_paid: '20.00' })
@@ -102,18 +99,22 @@ describe('migration 038 (brief W86c2 item 2): each event booking has its own mon
     if (!carries(await catalog())) await apply()
   })
 
-  it('the file says it is not applied by W86c2 and must be applied as one transaction, and is: a lock time limit, the column with its check and its comment; its Down counts what is owed first', () => {
+  it('the file says it is not applied by W86c2 and must be applied as one transaction, and is: a lock time limit, the column with its check and its comment; its Down (W86c2a) only after the Worker is back on 2223382 or earlier, as one transaction, locked and refusing while anything is owed', () => {
     const sql = migration()
     expect(sql).toContain("-- NOT APPLIED by W86c2. The lead applies it, with Wayne's yes, BEFORE the W86c2 Worker is pushed")
     expect(sql).toContain('-- APPLY IT AS ONE TRANSACTION')
+    // The Up as applied on live: never changed.
     expect(statements()).toEqual([
       "SET LOCAL lock_timeout = '5s';",
       'ALTER TABLE public.event_bookings ADD COLUMN refund_owed_amount numeric(10,2) NOT NULL DEFAULT 0;',
       `ALTER TABLE public.event_bookings ADD CONSTRAINT ${CHECK} CHECK (refund_owed_amount >= 0);`,
       COMMENT,
     ])
+    expect(sql).toContain('-- Down (only after the Worker is back on 2223382 or earlier: ')
+    expect(sql).toContain('RUN IT AS ONE TRANSACTION')
     expect(down()).toEqual([
-      'SELECT count(*) FROM public.event_bookings WHERE refund_owed_amount <> 0;',
+      'LOCK TABLE public.event_bookings IN SHARE ROW EXCLUSIVE MODE;',
+      "DO $$ BEGIN IF EXISTS (SELECT 1 FROM public.event_bookings WHERE refund_owed_amount <> 0) THEN RAISE EXCEPTION 'An event booking still owes money: settle it first'; END IF; END $$;",
       `ALTER TABLE public.event_bookings DROP CONSTRAINT ${CHECK};`,
       'ALTER TABLE public.event_bookings DROP COLUMN refund_owed_amount;',
     ])
@@ -170,10 +171,42 @@ describe('migration 038 (brief W86c2 item 2): each event booking has its own mon
     expect((await pg.admin.unsafe(checkUnder('no event booking owes anything of its own yet')))[0]?.['count']).toBe('0')
   })
 
-  it("the Down's count answers what is owed first: 1 with an event booking owing, so the Down needs a decision then", async () => {
+  it('W86c2a (review S2): the Down, run as one transaction while an event booking owes money, refuses with its words and drops nothing: the column, its check and the figure are all still there', async () => {
     const owing = await eventBooking(1)
+    await eventBooking(2)
     await db.query('UPDATE event_bookings SET refund_owed_amount = 20 WHERE id = $1', [owing])
-    const [count] = down()
-    expect((await pg.admin.unsafe(count as string))[0]?.['count']).toBe('1')
+    const saved = await catalog()
+    await expect(runDown()).rejects.toThrow('An event booking still owes money: settle it first')
+    expect(await catalog()).toEqual(saved)
+    expect((await db.query<{ owed: string }>('SELECT refund_owed_amount::text AS owed FROM event_bookings WHERE id = $1', [owing]))[0]?.owed).toBe('20.00')
+    // Once it is settled, the same Down runs.
+    await db.query('UPDATE event_bookings SET refund_owed_amount = 0 WHERE id = $1', [owing])
+    await runDown()
+    expect(carries(await catalog())).toBe(false)
+  })
+
+  it("W86c2a (review S2): the Down's lock holds event_bookings against a write until it ends, so nothing can come to be owed between its check and its drops", async () => {
+    const owing = await eventBooking(1)
+    const writer = pg.connect()
+    let wrote = false
+    let write: Promise<unknown> = Promise.resolve()
+    await expect(
+      pg.admin.begin(async (tx) => {
+        const [lock, ...rest] = down()
+        await tx.unsafe(lock as string)
+        // A place cancel's write, from another connection, while the Down holds its lock: it waits.
+        write = writer.query('UPDATE event_bookings SET refund_owed_amount = 20 WHERE id = $1', [owing]).then(() => {
+          wrote = true
+        })
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        expect(wrote).toBe(false)
+        await tx.unsafe(rest.join('\n'))
+        throw new Error('rolled back on purpose')
+      })
+    ).rejects.toThrow('rolled back on purpose')
+    // The Down never committed: the write goes in after it, on the column still there.
+    await write
+    expect(wrote).toBe(true)
+    expect((await db.query<{ owed: string }>('SELECT refund_owed_amount::text AS owed FROM event_bookings WHERE id = $1', [owing]))[0]?.owed).toBe('20.00')
   })
 })
