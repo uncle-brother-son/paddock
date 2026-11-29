@@ -35,6 +35,8 @@ export type ShopCard = {
   id: string
   href: string
   name: string
+  /** W87: a product's colour, for its line in the bag ("Brown - Medium"); none for the gift card. */
+  colourName?: string | null
   /** The gallery's first picture (a video's poster stands for it), or none yet. */
   picture: CardPicture | null
   /** The gallery's second picture, shown on hover. */
@@ -84,6 +86,7 @@ export function productCard(content: SanityProduct, product: ShopProduct, today:
     id: content.id,
     href: `/shop/${content.slug}`,
     name: content.name,
+    colourName: content.colourName?.trim() || null,
     ...cardPictures(content.gallery),
     tag: cardTag(product, isNewIn(content.newInUntil, today)),
     soldOut: product.soldOut,

@@ -4,7 +4,7 @@ import { useId, useState } from 'react'
 
 import { MembershipPlanCard } from '@/components/components/memberships/MembershipPlanCard'
 import { chosenLevel, type OfferLevel, type SessionPassesContent } from '@/lib/memberships/cards'
-import { addToBag, type BagLine } from '@/lib/shop/bag'
+import { addToBag, type BagLine, type BagShow } from '@/lib/shop/bag'
 
 import { ModuleSection } from './ModuleSection'
 import { PlanCardRow } from './PlanCardRow'
@@ -17,7 +17,7 @@ const CARDS_DRAWN = 2
 
 type SessionPassesProps = SessionPassesContent & {
   /** Where "Add to bag" goes: the site's one seam. A story passes its own to see what was added. */
-  onAdd?: (line: BagLine) => unknown
+  onAdd?: (line: BagLine, show: BagShow) => unknown
 }
 
 /**
@@ -60,7 +60,7 @@ export function SessionPasses({ heading, cards, theme, sectionId, onAdd = addToB
                 chosen={level}
                 onChoose={(value) => setLevels((now) => ({ ...now, [card.id]: value as OfferLevel }))}
                 onAdd={() => {
-                  if (chosen) onAdd({ sessionPass: chosen.pass })
+                  if (chosen) onAdd({ sessionPass: chosen.pass }, { name: `${chosen.name} - ${card.name}`, detail: null, note: chosen.validFor, picture: null })
                 }}
                 features={chosen ? [{ key: 'valid', text: chosen.validFor }] : []}
               />

@@ -3,7 +3,7 @@
 import { useState } from 'react'
 
 import { SiteLink } from '@/components/ui/SiteLink'
-import { addToBag } from '@/lib/shop/bag'
+import { addToBag, bagPicture, productDetail } from '@/lib/shop/bag'
 import { LISTING_CARD_SIZES, type ShopCard } from '@/lib/shop/cards'
 
 import { SizeButton, sizeName } from '@/components/ui/form-controls/SizeSelect'
@@ -25,7 +25,7 @@ type ProductCardProps = {
  * - sold out (WQ40): no tag, the price struck through, and "Sold Out" beneath it;
  * - hover, on a device with a mouse: the gallery's second picture, and a strip of the sizes over the picture's foot
  *   (SizeSelect, a size that is gone in its OOS state). A size in the strip adds that size to the bag (the one
- *   `addToBag()` seam, which does nothing until the bag is built).
+ *   `addToBag()` seam; W87, WQ111: nothing is shown, and the header's count goes up).
  *
  * The card is one link. The strip's buttons come after it, so the keyboard and a screen reader meet the link first
  * and then the sizes; with keyboard focus anywhere in the card the strip shows. A touch screen never hovers: there
@@ -108,7 +108,7 @@ export function ProductCard({ card, sizes = LISTING_CARD_SIZES, priority = false
             className={`absolute inset-x-4 bottom-4 flex translate-y-8 rounded-s bg-surface-primary p-2 opacity-0 transition-[opacity,translate] duration-short ease-smooth group-hover:pointer-events-auto group-hover:translate-y-0 group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:translate-y-0 ${shown}`}
           >
             {card.sizes.map(({ size, available }) => (
-              <SizeButton key={size} size={size} available={available} aria-label={sizeName(size, available)} onClick={() => addToBag({ product: card.id, size })} />
+              <SizeButton key={size} size={size} available={available} aria-label={sizeName(size, available)} onClick={() => addToBag({ product: card.id, size }, { name: card.name, detail: productDetail(card.colourName, size), picture: bagPicture(picture) })} />
             ))}
           </div>
         </div>

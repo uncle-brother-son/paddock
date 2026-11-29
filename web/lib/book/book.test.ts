@@ -339,7 +339,7 @@ describe('where the panel gets things from, and where it sends them', () => {
   it('the days, sessions and prices are asked of the three public routes, never cached; Add to bag, Book now and Log in go to their one seam each', () => {
     expect(source('lib/book/api.ts')).toContain("fetch(address, { cache: 'no-store', ...(signal ? { signal } : {}) })")
     const panel = source('components/modules/booking/BookingPanel.tsx')
-    expect(panel).toContain("import { addToBag, type BookingLine } from '@/lib/shop/bag'")
+    expect(panel).toContain("import { addToBag, replaceBooking, type BagShow, type BookedSession, type BookingLine } from '@/lib/shop/bag'")
     expect(panel).toMatch(/onAddToBag=\{toBag\}[\s\S]*onBookNow=\{toBag\}/)
     expect(panel.match(/addToBag\(/g)).toHaveLength(1)
     const accountBar = source('components/components/booking/AccountBar.tsx')

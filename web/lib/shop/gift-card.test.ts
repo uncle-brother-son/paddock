@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { RichText } from '@/lib/sanity/schemas'
 
-import { addToBag } from './bag'
+import { addToBag, bagStore } from './bag'
 import {
   amountOf,
   charactersLeft,
@@ -133,9 +133,12 @@ describe('Add to bag (item 4)', () => {
     expect(missingLabel({ amount: chosen, recipient: { name: 'Sam', email: 'sam@example.com', message: '' } })).toBeNull()
     expect(missingLabel({ amount: chosen, recipient: null })).toBeNull()
   })
-  it('the bag takes a gift card line, and has nowhere to put it yet', () => {
-    expect(addToBag({ giftCard: 'gift', format: 'physical', amount: '15.00', recipient: null })).toBe(false)
-    expect(addToBag({ giftCard: 'gift', format: 'digital', amount: '200.00', recipient: { name: 'Sam', email: 'sam@example.com', message: '' } })).toBe(false)
+  it('the bag takes a gift card line (W87), each a line of its own', () => {
+    bagStore.setState({ items: [] })
+    expect(addToBag({ giftCard: 'gift', format: 'physical', amount: '15.00', recipient: null }, { name: 'Gift Card', detail: 'Physical', picture: null })).toBe(true)
+    expect(addToBag({ giftCard: 'gift', format: 'digital', amount: '200.00', recipient: { name: 'Sam', email: 'sam@example.com', message: '' } }, { name: 'Gift Card', detail: 'Digital', picture: null })).toBe(true)
+    expect(bagStore.getState().items.map((item) => item.kind)).toEqual(['gift_card', 'gift_card'])
+    bagStore.setState({ items: [] })
   })
 })
 

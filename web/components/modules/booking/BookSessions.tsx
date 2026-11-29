@@ -2,9 +2,10 @@ import { AccountBar } from '@/components/components/booking/AccountBar'
 import { BookingCalendar } from '@/components/components/booking/BookingCalendar'
 import { SessionRow, SessionRowLoading } from '@/components/components/booking/SessionRow'
 import { HELD, SessionsHeader } from '@/components/components/booking/SessionsHeader'
+import { SecondaryButton } from '@/components/ui/buttons/Button'
 import { Toggle } from '@/components/ui/form-controls/Toggle'
 import type { DaySessions, PrivateSession, PublicSession } from '@/lib/book/api'
-import { lengthLabel, NO_SESSIONS, SESSIONS_NOT_READ, viewNote, type BookView } from '@/lib/book/book'
+import { DAY_IN_BAG, lengthLabel, NO_SESSIONS, SESSIONS_NOT_READ, viewNote, type BookView } from '@/lib/book/book'
 
 import { FREE_ONE, FREE_TWO, SIX_COLUMNS, THIRTEEN_COLUMNS } from './columns'
 
@@ -37,6 +38,10 @@ type BookSessionsProps = {
   onBook: (session: PublicSession | PrivateSession) => void
   /** The session whose price is being asked, after Book was pressed. */
   asking: string | null
+  /** W87 (WQ116): the day chosen has a session in the bag already (Day=in bag). */
+  inBag?: boolean
+  /** Day=in bag's "View your bag". */
+  onViewBag?: () => void
 }
 
 /**
@@ -55,19 +60,22 @@ type BookSessionsProps = {
  * 120 min) as a second toggle; then the sessions, 12px apart. While a day is read, five loading rows; a day with
  * none, the no-sessions card in the list's place and no line above it, as drawn.
  *
- * Not built yet (WQ64; each waits for sign-in, the bag or the account):
+ * W87 (WQ116): Day=in bag (1174:13281, on a phone 1180:20848): a day with a session in the bag already shows, in the
+ * list's place, the card the no-sessions one is (Surface/Card, 8px round, 16px at its left) with Figma's words and
+ * "View your bag" (Button Type=secondary) at its right; on a phone the button is under the words, the card's width.
+ *
+ * Not built yet (WQ64; each waits for sign-in or the account):
  * - Member=yes: the bar under the calendar becomes "Logged in as" with Log out, and a row carries the member's line;
- * - Day=in bag (1174:13281) and Day=booked (1180:20312): a notice card in the list's place, in the same card as the
- *   no-sessions one, with its "View your bag" / "View booking" button at the right;
+ * - Day=booked (1180:20312): the in-bag card with "View booking";
  * - Step=move (1174:13345): a "Moving your booking" card above the list, and each row's button reads "Move here".
  */
 export function BookSessions(props: BookSessionsProps) {
-  const { day, view, sessions, mostPeople, people } = props
+  const { day, view, sessions, mostPeople, people, inBag = false } = props
   const read = typeof sessions === 'object' ? sessions : null
   const lengths = read?.private.filter((length) => length.sessions.length > 0) ?? []
   const length = lengths.find((one) => one.minutes === props.minutes) ?? lengths[0] ?? null
   const shown: readonly (PublicSession | PrivateSession)[] = read ? (view === 'public' ? read.public : (length?.sessions ?? [])) : []
-  const none = sessions !== 'loading' && shown.length === 0
+  const none = inBag || (sessions !== 'loading' && shown.length === 0)
   const most = mostPeople ? mostPeople[view] : null
   const [firstLength, ...moreLengths] = lengths.map((one) => ({ value: String(one.minutes), label: lengthLabel(one.minutes) }))
 
@@ -93,7 +101,16 @@ export function BookSessions(props: BookSessionsProps) {
 
         {/* From 768px this is what scrolls; it reaches 8px past its column each side so a focus ring at its edge is whole. */}
         <div data-lenis-prevent="" aria-busy={sessions === 'loading'} className="flex flex-col gap-32 md:-mx-8 md:min-h-0 md:flex-1 md:overflow-y-auto md:px-8">
-          {none ? (
+          {inBag ? (
+            <div data-book="in-bag" role="status" className="flex flex-col gap-16 rounded-s bg-surface-card py-16 pr-8 pl-16 md:flex-row md:items-center md:py-8">
+              <p className="min-w-0 flex-1 text-copy-12 text-text-primary">{DAY_IN_BAG}</p>
+              {props.onViewBag ? (
+                <SecondaryButton onClick={props.onViewBag} className="w-full shrink-0 md:w-auto">
+                  View your bag
+                </SecondaryButton>
+              ) : null}
+            </div>
+          ) : none ? (
             <p data-book="no-sessions" role="status" className="rounded-s bg-surface-card py-16 pr-8 pl-16 text-copy-12 text-text-primary md:py-8">
               {sessions === 'failed' ? SESSIONS_NOT_READ : NO_SESSIONS}
             </p>

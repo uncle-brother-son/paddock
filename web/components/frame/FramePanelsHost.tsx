@@ -1,14 +1,19 @@
 'use client'
 
 import { usePathname } from 'next/navigation'
-import { useCallback, useMemo, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useStore } from 'zustand'
 
-import { BookingPanel } from '@/components/modules/booking/BookingPanel'
+import { AddedToBagToast } from '@/components/components/feedback/AddedToBagToast'
+import { BookingPanel, type BookEdit } from '@/components/modules/booking/BookingPanel'
 import { ACCOUNT_ADDRESS } from '@/lib/account/sections'
 import type { BookAddOn } from '@/lib/book/book'
+import { londonDay } from '@/lib/dates'
 import { signIn } from '@/lib/frame/sign-in'
 import { BOOK_ADDRESS } from '@/lib/sanity/links'
+import { bagCount, bagStore, bookingDaysInBag } from '@/lib/shop/bag'
 
+import { BagPanel } from './BagPanel'
 import { useAccount } from './useAccount'
 import { FramePanelsContext, type FramePanel, type FramePanels } from './useFramePanels'
 
@@ -38,7 +43,8 @@ const noStep = (): boolean => false
 /**
  * The frame's panels (W77): gives everything inside the frame `useFramePanels()`, and draws the booking panel over the
  * page. W85: Account, while no one is signed in, opens the sign-in popup (components/frame/SignInHost.tsx, round this),
- * going on to /account once signed in. Bag still opens nothing (the buying stage).
+ * going on to /account once signed in. W87: Bag opens the bag (BagPanel) over the page, and its count is the header's;
+ * a session added from the booking panel shows the AddedToBagToast once the panel has gone (WQ111).
  *
  * The booking panel opens over the page the visitor is on, and closing it leaves them there (WQ64):
  * - opening it (every link to /book asks, in SiteLink) adds a history step for the same address and opens the panel.
@@ -47,6 +53,10 @@ const noStep = (): boolean => false
  * - /book itself (a link from an email, a new tab) is the home page with the panel open, because that is its
  *   address: closing it there changes the address to / where the page stands, with no navigation, so the home page
  *   is not drawn again (components/frame/PageTransition.tsx counts /book as the home page's own address).
+ *
+ * W87: the bag has no address (docs/url-map.md). From the bag a session's "Edit add-ons" and "Choose another time"
+ * open the booking panel over it for that line, and what the panel saves goes back to the same line. The toast, and
+ * the bag from the panel's "View your bag", open only once the panel has gone, so one popup hands the page to the next.
  */
 export function FramePanelsHost({ bookAddOns, children }: { bookAddOns: readonly BookAddOn[]; children: ReactNode }) {
   const atBook = usePathname() === BOOK_ADDRESS
@@ -58,18 +68,47 @@ export function FramePanelsHost({ bookAddOns, children }: { bookAddOns: readonly
   const accountStatus = useAccount().state.status
   const signInFirst = accountStatus === 'signed_out' || accountStatus === 'needs_details'
 
+  // W87: the bag, kept in this browser. It is read from storage once the page is drawn, so the server's page and the
+  // first drawing agree (an empty bag), and the header's count follows.
+  useEffect(() => {
+    void bagStore.persist.rehydrate()
+  }, [])
+  const items = useStore(bagStore, (state) => state.items)
+  const [bagOpen, setBagOpen] = useState(false)
+  const [toastOpen, setToastOpen] = useState(false)
+  // A booking line the booking panel is opened for from the bag ("Edit add-ons", "Choose another time").
+  const [editing, setEditing] = useState<{ lineId: string; start: 'add-ons' | 'sessions' } | null>(null)
+  // What opens once the booking panel has gone (its history step is taken back first): the toast, or the bag.
+  const [after, setAfter] = useState<'toast' | 'bag' | null>(null)
+  const [bookWasOpen, setBookWasOpen] = useState(bookOpen)
+  if (bookOpen !== bookWasOpen) {
+    setBookWasOpen(bookOpen)
+    if (!bookOpen) {
+      setEditing(null)
+      if (after === 'toast') setToastOpen(true)
+      if (after === 'bag') setBagOpen(true)
+      setAfter(null)
+    }
+  }
+
+  const openBook = useCallback(() => {
+    if (bookOpen) return
+    // No address given: the step is this page's own, and Next's router has nothing to follow.
+    window.history.pushState({ [BOOK_STEP]: true }, '')
+    for (const changed of watching) changed()
+  }, [bookOpen])
+
   const open = useCallback(
     (panel: FramePanel): boolean => {
       if (panel === 'account') return signInFirst && signIn({ next: ACCOUNT_ADDRESS })
-      if (panel !== 'book') return false
-      if (!bookOpen) {
-        // No address given: the step is this page's own, and Next's router has nothing to follow.
-        window.history.pushState({ [BOOK_STEP]: true }, '')
-        for (const changed of watching) changed()
+      if (panel === 'bag') {
+        setBagOpen(true)
+        return true
       }
+      openBook()
       return true
     },
-    [bookOpen, signInFirst],
+    [openBook, signInFirst],
   )
 
   const closeBook = useCallback(() => {
@@ -79,12 +118,59 @@ export function FramePanelsHost({ bookAddOns, children }: { bookAddOns: readonly
     else if (window.location.pathname === BOOK_ADDRESS) window.history.replaceState(null, '', '/')
   }, [])
 
-  const panels = useMemo<FramePanels>(() => ({ bagCount: 0, open }), [open])
+  // The booking panel's way out to the toast or the bag: it closes first, and what follows opens once it has gone.
+  const closeBookThen = useCallback(
+    (next: 'toast' | 'bag' | null) => {
+      setAfter(next)
+      closeBook()
+    },
+    [closeBook],
+  )
+
+  const editingItem = editing ? items.find((item) => item.lineId === editing.lineId) : undefined
+  const bookEdit: BookEdit | null =
+    editing && editingItem?.kind === 'booking' && editingItem.show.session
+      ? { lineId: editing.lineId, start: editing.start, line: { session: editingItem.session, people: editingItem.people, addOns: editingItem.addOns }, session: editingItem.show.session }
+      : null
+  const daysInBag = bookingDaysInBag(items, londonDay, bookEdit?.lineId ?? null)
+
+  const count = bagCount(items)
+  const panels = useMemo<FramePanels>(() => ({ bagCount: count, open }), [count, open])
 
   return (
     <FramePanelsContext value={panels}>
       {children}
-      <BookingPanel open={bookOpen} onClose={closeBook} addOns={bookAddOns} />
+      <BagPanel
+        open={bagOpen}
+        onClose={() => setBagOpen(false)}
+        onEditBooking={(lineId, start) => {
+          setEditing({ lineId, start })
+          openBook()
+        }}
+      />
+      <BookingPanel
+        open={bookOpen}
+        onClose={closeBook}
+        addOns={bookAddOns}
+        editing={bookEdit}
+        daysInBag={daysInBag}
+        // WQ111: a session added to the bag shows the toast once the panel has gone; saved back from the bag, the bag is there beneath.
+        onAdded={() => closeBookThen('toast')}
+        onSaved={() => closeBookThen(null)}
+        onViewBag={() => closeBookThen(bagOpen ? null : 'bag')}
+      />
+      <AddedToBagToast
+        open={toastOpen}
+        onClose={() => setToastOpen(false)}
+        onBookAnother={() => {
+          setToastOpen(false)
+          openBook()
+        }}
+        onViewBag={() => {
+          setToastOpen(false)
+          setBagOpen(true)
+        }}
+      />
     </FramePanelsContext>
   )
 }

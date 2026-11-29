@@ -8,62 +8,105 @@ import { Overlay } from '@/components/ui/media/Overlay'
 import { usePopup } from '@/components/ui/usePopup'
 import { BOOK_READS, type BookingDays, type BookReads, type DaySessions, type PrivateSession, type PublicSession } from '@/lib/book/api'
 import { bookingSummary, chosenSession, londonToday, monthOf, type BookAddOn, type BookView, type ChosenSession } from '@/lib/book/book'
-import { addToBag, type BookingLine } from '@/lib/shop/bag'
+import { londonDay } from '@/lib/dates'
+import { addToBag, replaceBooking, type BagShow, type BookedSession, type BookingLine } from '@/lib/shop/bag'
 
 import { BookAddOns } from './BookAddOns'
 import { BookSessions, type DayRead } from './BookSessions'
 import { STEP_ROW } from './columns'
 
-type BookFlowProps = {
+/**
+ * W87: a booking line of the bag the panel is opened for, from the bag's "Edit add-ons" (`start: 'add-ons'`) or
+ * "Choose another time" (`start: 'sessions'`, on the line's day). What the panel then saves goes back to that line.
+ */
+export type BookEdit = { lineId: string; start: 'add-ons' | 'sessions'; line: BookingLine; session: BookedSession }
+
+/** W87: what the panel tells the frame. */
+type BookOutcomes = {
+  /** A session was added to the bag (WQ111: the frame shows the toast once the panel has gone). */
+  onAdded?: () => void
+  /** A bag line opened for was saved back to the bag. */
+  onSaved?: () => void
+  /** Day=in bag's "View your bag". */
+  onViewBag?: () => void
+}
+
+type BookFlowProps = BookOutcomes & {
   addOns: readonly BookAddOn[]
   reads: BookReads
   today: string
+  editing: BookEdit | null
+  /** The London days with a session in the bag already (WQ116): such a day shows Day=in bag. */
+  daysInBag: ReadonlySet<string>
 }
+
+/** The quantities of the add-ons on a booking line, by add-on. */
+const quantitiesOf = (line: BookingLine | undefined): Record<string, number> => Object.fromEntries((line?.addOns ?? []).map((one) => [one.addOn, one.quantity]))
 
 /**
  * What the panel holds while it is open, from the first day with a session to book (WQ65) to "Your booking". It is
  * made afresh each time the panel opens, so a visitor always starts from what can be booked now: spaces are never
- * held, and the day's sessions are read again whenever the step is come back to.
+ * held, and the day's sessions are read again whenever the step is come back to. W87: opened for a bag line, it starts
+ * on that line's day, with its people and add-ons, and at its add-ons step once the session's price is asked again.
  */
-function BookFlow({ addOns, reads, today }: BookFlowProps) {
+function BookFlow({ addOns, reads, today, editing, daysInBag, onAdded, onSaved, onViewBag }: BookFlowProps) {
+  // The line it was opened for, as it was then: the panel works on its own copy until it saves.
+  const [edit] = useState(editing)
+  const editDay = edit ? londonDay(edit.session.session.startsAt) : null
   const [step, setStep] = useState<'sessions' | 'add-ons'>('sessions')
-  const [view, setView] = useState<BookView>('public')
+  const [view, setView] = useState<BookView>(edit?.session.view ?? 'public')
   const [minutes, setMinutes] = useState<number | null>(null)
-  const [month, setMonth] = useState(monthOf(today))
+  const [month, setMonth] = useState(monthOf(editDay ?? today))
   // This month's answer: the first day with a session to book, and the last day sessions are made for. Null: not read
   // yet, or it could not be read. W78b (WQ78): which days have a session is no longer asked month by month, since
   // every day from today on can be chosen and a day with none says so itself.
   const [opening, setOpening] = useState<BookingDays | null>(null)
-  const [day, setDay] = useState<string | null>(null)
+  const [day, setDay] = useState<string | null>(editDay)
   // The last day read. A day is read again when Book is refused and on Change (`turn`); what it showed stays until the new answer.
   const [read, setRead] = useState<{ day: string; sessions: DaySessions | null } | null>(null)
   const [turn, setTurn] = useState(0)
   const [mostPeople, setMostPeople] = useState<DaySessions['mostPeople'] | null>(null)
-  const [people, setPeople] = useState<Readonly<Record<string, number>>>({})
+  const [people, setPeople] = useState<Readonly<Record<string, number>>>(edit ? { [edit.line.session]: edit.line.people } : {})
   const [asking, setAsking] = useState<string | null>(null)
   const [chosen, setChosen] = useState<ChosenSession | null>(null)
-  const [quantities, setQuantities] = useState<Readonly<Record<string, number>>>({})
+  const [quantities, setQuantities] = useState<Readonly<Record<string, number>>>(quantitiesOf(edit?.line))
 
   const content = useRef<HTMLDivElement>(null)
   const summaryHeading = useRef<HTMLHeadingElement>(null)
   // The session whose Book led to the add-ons step: Change goes back to it.
-  const cameFrom = useRef<string | null>(null)
+  const cameFrom = useRef<string | null>(edit?.line.session ?? null)
   const stepShown = useRef(step)
 
   // This month first: its answer says which day the panel opens on (the first with a session to book, in any month).
+  // Opened for a bag line, it is on that line's day already.
   const thisMonth = monthOf(today)
   useEffect(() => {
     const stop = new AbortController()
     void reads.days(thisMonth, stop.signal).then((answer) => {
       if (stop.signal.aborted) return
       setOpening(answer)
+      if (editDay) return
       // With nothing to book on any day, it opens on today, which says so.
       const first = answer?.firstDay ?? today
       setDay(first)
       setMonth(monthOf(first))
     })
     return () => stop.abort()
-  }, [reads, thisMonth, today])
+  }, [reads, thisMonth, today, editDay])
+
+  // W87: "Edit add-ons": the session's price for its people is asked again (spaces are never held), and the panel goes
+  // to its add-ons step. If it can't be booked as it is now, the panel stays on its day, which shows why.
+  useEffect(() => {
+    if (!edit || edit.start !== 'add-ons') return
+    const stop = new AbortController()
+    const { session, view: kind, group } = edit.session
+    void reads.quote(session.id, edit.line.people, stop.signal).then((quote) => {
+      if (stop.signal.aborted || !quote || quote.reason !== null || quote.total === null) return
+      setChosen({ view: kind, session, people: edit.line.people, group, total: quote.total })
+      setStep('add-ons')
+    })
+    return () => stop.abort()
+  }, [edit, reads])
 
   // The day's sessions, each time a day is chosen and each time it is asked for again.
   useEffect(() => {
@@ -118,9 +161,17 @@ function BookFlow({ addOns, reads, today }: BookFlowProps) {
         }
       : null
 
+  // W87: and what the bag shows for it (the Worker's quote answers with ids): the session's name, when, and the session
+  // as chosen, so the bag's "Edit add-ons" comes back to it. Opened for a bag line, it goes back to that line.
   const toBag = () => {
     const booking = line()
-    if (booking) addToBag(booking)
+    if (!booking || !chosen) return
+    const show: BagShow = { name: chosen.session.service, detail: null, picture: null, startsAt: chosen.session.startsAt, session: { view: chosen.view, session: chosen.session, group: chosen.group } }
+    if (edit) {
+      if (replaceBooking(edit.lineId, booking, show)) onSaved?.()
+      return
+    }
+    if (addToBag(booking, show)) onAdded?.()
   }
 
   return (
@@ -163,13 +214,18 @@ function BookFlow({ addOns, reads, today }: BookFlowProps) {
           onPeople={(session, count) => setPeople((now) => ({ ...now, [session]: count }))}
           onBook={book}
           asking={asking}
+          inBag={day !== null && daysInBag.has(day)}
+          {...(onViewBag ? { onViewBag } : {})}
         />
       )}
     </div>
   )
 }
 
-type BookingPanelProps = {
+/** No session in the bag. */
+const NO_DAYS: ReadonlySet<string> = new Set()
+
+type BookingPanelProps = BookOutcomes & {
   open: boolean
   onClose: () => void
   /** The add-ons on sale, with their pictures (lib/book/read.ts). */
@@ -178,14 +234,19 @@ type BookingPanelProps = {
   reads?: BookReads
   /** Today in London ("2026-11-26"): the clock's, unless a story says. */
   today?: string
+  /** W87: the bag line it is opened for ("Edit add-ons", "Choose another time"); null to book afresh. */
+  editing?: BookEdit | null
+  /** W87 (WQ116): the London days with a session in the bag already, but the line being changed. */
+  daysInBag?: ReadonlySet<string>
 }
 
 /**
  * The booking panel (W77; WQ64-WQ66; Figma "BookingPanel", 1174:13346, over a page 931:10453 and 1399:30343): a Dark
  * panel 12px inside every edge of the window over Wayne's Overlay, with Close at its top right (Figma's MenuButton:
  * 12px in from 768px, 24px down and 16px in on a phone). It holds two steps: the sessions (a calendar, and a day's
- * sessions to book), then the add-ons with "Your booking". For a visitor who isn't signed in; the member's, in-bag,
- * booked and move states wait for sign-in, the bag and the account (see BookSessions and BookingSummary).
+ * sessions to book), then the add-ons with "Your booking". For a visitor who isn't signed in; the member's, booked
+ * and move states wait for the account (see BookSessions and BookingSummary). W87: a day with a session in the bag
+ * shows Day=in bag (WQ116), and the bag's "Edit add-ons" and "Choose another time" open it for that bag line.
  *
  * It slides straight up from below the window, with no fade of its own, while the shade fades in behind it, and
  * closing is the same backwards (Figma 04 Animations, 833:13360 to 1569:60325; on a phone 1576:62740 to 1576:62766).
@@ -199,7 +260,7 @@ type BookingPanelProps = {
  * Every day, session, price and limit in it is W77a's: the add-ons come with the page, and the days, sessions and
  * group prices are asked of the public routes when it opens (lib/book/api.ts).
  */
-export function BookingPanel({ open, onClose, addOns, reads = BOOK_READS, today }: BookingPanelProps) {
+export function BookingPanel({ open, onClose, addOns, reads = BOOK_READS, today, editing = null, daysInBag = NO_DAYS, onAdded, onSaved, onViewBag }: BookingPanelProps) {
   const panel = useRef<HTMLDivElement>(null)
   const close = useRef<HTMLButtonElement>(null)
   usePopup({ open, onClose, popup: panel, firstFocus: close })
@@ -231,7 +292,19 @@ export function BookingPanel({ open, onClose, addOns, reads = BOOK_READS, today 
         // opening, so Close can take focus straight away; hidden only when the slide away has finished.
         className={`fixed inset-12 z-30 flex flex-col overflow-clip rounded-s bg-surface-primary pt-64 duration-short ease-smooth md:pt-80 ${open ? 'visible translate-y-0 transition-[translate]' : 'invisible translate-y-[calc(100%_+_var(--spacing-12))] transition-[translate,visibility]'}`}
       >
-        {visit > 0 ? <BookFlow key={visit} addOns={addOns} reads={reads} today={day} /> : null}
+        {visit > 0 ? (
+          <BookFlow
+            key={visit}
+            addOns={addOns}
+            reads={reads}
+            today={day}
+            editing={editing}
+            daysInBag={daysInBag}
+            {...(onAdded ? { onAdded } : {})}
+            {...(onSaved ? { onSaved } : {})}
+            {...(onViewBag ? { onViewBag } : {})}
+          />
+        ) : null}
         {/* Its words are its name: "Close". Outside what scrolls, so it stays put. */}
         <button ref={close} type="button" onClick={onClose} className={`absolute top-24 right-16 md:top-12 md:right-12 ${FRAME_BUTTON}`}>
           <Icon name="close" />

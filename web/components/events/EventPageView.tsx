@@ -4,6 +4,7 @@ import { UpSellRow } from '@/components/modules/shop/UpSellRow'
 import { ProductGallery } from '@/components/shop/ProductGallery'
 import type { ShopEventAvailabilityRouteOutput } from '@/contracts/shop'
 import type { EventCardView, EventView } from '@/lib/events/event'
+import { galleryPicture } from '@/lib/shop/bag'
 
 import { eventInfoTabs } from './EventInfoTabs'
 
@@ -39,7 +40,7 @@ export function EventPageView({ view, others, listAddress, readLive, reducedMoti
         </div>
         <ProductInfoContainer
           type="event"
-          event={{ id, name, when, startsAt, live }}
+          event={{ id, name, when, startsAt, live, picture: galleryPicture(view.gallery) }}
           tabs={eventInfoTabs(view)}
           className="col-span-full md:col-span-7 md:col-start-15"
           {...(readLive === undefined ? {} : { readLive })}

@@ -140,6 +140,9 @@ export const NO_SESSIONS = 'There are no sessions on this day. Choose another da
 /** Not drawn: the sessions could not be read (no network, or the route refused). In the no-sessions card's place. */
 export const SESSIONS_NOT_READ = 'We couldn’t load the sessions. Please try again.'
 
+/** W87: Figma "Day=in bag" (1174:13281; WQ116): a day that has a session in the bag already. */
+export const DAY_IN_BAG = 'You have an active booking for this day. We only allow one booking per person per day. Select another day or view your bag to review this booking.'
+
 // --- The session chosen, and "Your booking" (Figma "BookingSummary", 1178:20011, the non-member scenarios).
 
 /** The session a visitor pressed Book on, with how many people and W77a's price for them. */

@@ -1,32 +1,57 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { useMemo, useState } from 'react'
-import { expect, userEvent, waitFor, within } from 'storybook/test'
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { Button } from '@/components/ui/buttons/Button'
 import { OverlayTexture } from '@/components/ui/media/Overlay'
 import { painted } from '@/components/ui/story-kit'
+import { DAY_IN_BAG } from '@/lib/book/book'
+import { bagStore } from '@/lib/shop/bag'
 
-import { BookingPanel } from './BookingPanel'
-import { SAMPLE_ADD_ONS, SAMPLE_TODAY, sampleNoSessions, sampleReads, sampleSessionsWithFull } from './sample-book'
+import { BookingPanel, type BookEdit } from './BookingPanel'
+import { SAMPLE_ADD_ONS, SAMPLE_TODAY, sampleNoSessions, samplePublic, sampleReads, sampleSessionsWithFull } from './sample-book'
 
 type Day = 'available' | 'full' | 'loading' | 'none'
 
+type OpenedProps = { day?: Day; addOns?: boolean; daysInBag?: string[]; editing?: BookEdit | null; onViewBag?: () => void; onSaved?: () => void; onAdded?: () => void }
+
 /** The panel over a page, opened as a visitor opens it and closed by its own Close; its three reads are answered by the samples. */
-function Opened({ day = 'available', addOns = true }: { day?: Day; addOns?: boolean }) {
+function Opened({ day = 'available', addOns = true, daysInBag = [], editing = null, onViewBag, onSaved, onAdded }: OpenedProps) {
   const [open, setOpen] = useState(true)
   const reads = useMemo(
     () => sampleReads(day === 'loading' ? { sessions: 'never' } : day === 'none' ? { sessions: sampleNoSessions } : day === 'full' ? { sessions: sampleSessionsWithFull } : {}),
     [day],
   )
+  const inBag = useMemo(() => new Set(daysInBag), [daysInBag])
   return (
     <>
       <OverlayTexture />
       <div className="flex min-h-dvh items-start p-16">
         <Button onClick={() => setOpen(true)}>Book</Button>
       </div>
-      <BookingPanel open={open} onClose={() => setOpen(false)} addOns={addOns ? SAMPLE_ADD_ONS : []} reads={reads} today={SAMPLE_TODAY} />
+      <BookingPanel
+        open={open}
+        onClose={() => setOpen(false)}
+        addOns={addOns ? SAMPLE_ADD_ONS : []}
+        reads={reads}
+        today={SAMPLE_TODAY}
+        editing={editing}
+        daysInBag={inBag}
+        {...(onViewBag ? { onViewBag } : {})}
+        {...(onSaved ? { onSaved } : {})}
+        {...(onAdded ? { onAdded } : {})}
+      />
     </>
   )
+}
+
+/** The 08:00 sample session, as a bag line holds it. */
+const EIGHT = samplePublic(SAMPLE_TODAY, '08:00')
+const EDITING: BookEdit = {
+  lineId: 'line-session',
+  start: 'add-ons',
+  line: { session: EIGHT.id, people: 2, addOns: [{ addOn: 'towel-one', quantity: 1 }] },
+  session: { view: 'public', session: { id: EIGHT.id, startsAt: EIGHT.startsAt, minutes: EIGHT.minutes, service: EIGHT.service, band: EIGHT.band }, group: null },
 }
 
 const meta = {
@@ -341,5 +366,80 @@ export const Mobile: Story = {
     await expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight)
     scroller.scrollTop = 200
     await expect(Math.round(box(close).top - box(dialog).top)).toBe(24)
+  },
+}
+
+/**
+ * W87, WQ116: Day=in bag (1174:13281). The 12th has a session in the bag already: in the list's place the card with
+ * Figma's words and "View your bag" at its right, 8px round and 16px at its left; the heading and toggle stay.
+ */
+export const DayInBag: Story = {
+  args: { daysInBag: [SAMPLE_TODAY], onViewBag: fn() },
+  play: async ({ args, ...context }) => {
+    const { dialog, panel } = await opened({ args, ...context }, 0)
+    const card = await waitFor(() => part(dialog, 'in-bag'))
+    await expect(card).toHaveTextContent(DAY_IN_BAG)
+    await expect(rowsIn(dialog)).toHaveLength(0)
+    await expect(part(dialog, 'note')).toBeNull()
+    const view = panel.getByRole('button', { name: 'View your bag' })
+    const words = card.querySelector('p') as HTMLElement
+    await expect(round(box(card).right - box(view).right, box(words).left - box(card).left, box(view).top - box(card).top)).toEqual([8, 16, 8])
+    await userEvent.click(view)
+    await expect(args.onViewBag).toHaveBeenCalledTimes(1)
+    // Another day is as it was.
+    await userEvent.click(panel.getByRole('button', { name: 'Friday 13 November 2026' }))
+    await waitFor(() => expect(rowsIn(dialog)).toHaveLength(5))
+    await expect(part(dialog, 'in-bag')).toBeNull()
+  },
+}
+
+/** Day=in bag on a phone (1180:20848): the button under the words, the card's width less its sides. */
+export const DayInBagMobile: Story = {
+  globals: { viewport: { value: 'mobile', isRotated: false } },
+  args: { daysInBag: [SAMPLE_TODAY], onViewBag: fn() },
+  play: async (context) => {
+    const { dialog, panel } = await opened(context, 0)
+    const card = await waitFor(() => part(dialog, 'in-bag'))
+    const view = panel.getByRole('button', { name: 'View your bag' })
+    const words = card.querySelector('p') as HTMLElement
+    await expect(round(box(view).top - box(words).bottom, box(view).left - box(card).left, box(card).right - box(view).right)).toEqual([16, 16, 8])
+  },
+}
+
+/**
+ * W87: the bag's "Edit add-ons" opens the panel at its add-ons step for that line, with its people and add-ons; Add to
+ * bag saves back to the same line (no new line, no toast).
+ */
+export const EditAddOns: Story = {
+  args: { editing: EDITING, onSaved: fn(), onAdded: fn() },
+  play: async ({ args, ...context }) => {
+    bagStore.setState({ items: [{ lineId: 'line-session', kind: 'booking', ...EDITING.line, show: { name: 'Contrast Therapy', detail: null, picture: null, startsAt: EIGHT.startsAt, session: EDITING.session } }] })
+    const { dialog, panel } = await opened({ args, ...context }, 0)
+    const summary = await waitFor(() => panel.getByRole('region', { name: 'Your booking' }), { timeout: 3000 })
+    const words = [...summary.querySelectorAll('dt, dd')].map((one) => one.textContent)
+    await expect(words).toEqual(['2 People', '£30.00', 'One Towel Hire × 1', '£3.00', 'Total to pay', '£33.00'])
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add Robe Hire' }))
+    await userEvent.click(within(summary).getByRole('button', { name: 'Add to bag' }))
+    await expect(args.onSaved).toHaveBeenCalledTimes(1)
+    await expect(args.onAdded).not.toHaveBeenCalled()
+    const items = bagStore.getState().items
+    await expect(items).toHaveLength(1)
+    await expect(items[0]).toMatchObject({ lineId: 'line-session', people: 2, addOns: [{ addOn: 'towel-one', quantity: 1 }, { addOn: 'robe', quantity: 1 }] })
+    bagStore.setState({ items: [] })
+  },
+}
+
+/** WQ111: a session added from the panel tells the frame, which shows the toast once the panel has gone. */
+export const AddedToTheBag: Story = {
+  args: { onAdded: fn() },
+  play: async ({ args, ...context }) => {
+    bagStore.setState({ items: [] })
+    const { dialog, panel } = await opened({ args, ...context })
+    await userEvent.click(within(rowsIn(dialog)[0]!).getByRole('button', { name: 'Book 08:00' }))
+    const summary = await waitFor(() => panel.getByRole('region', { name: 'Your booking' }))
+    await userEvent.click(within(summary).getByRole('button', { name: 'Add to bag' }))
+    await expect(args.onAdded).toHaveBeenCalledTimes(1)
+    await expect(bagStore.getState().items).toMatchObject([{ kind: 'booking', session: EIGHT.id, people: 1, show: { name: 'Contrast Therapy', startsAt: EIGHT.startsAt } }])
+    bagStore.setState({ items: [] })
   },
 }

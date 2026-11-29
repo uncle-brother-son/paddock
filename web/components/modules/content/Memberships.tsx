@@ -7,7 +7,7 @@ import { Grid } from '@/components/layout/Grid'
 import { Toggle } from '@/components/ui/form-controls/Toggle'
 import { RichText } from '@/components/ui/RichText'
 import { BILLING_NAMES, billingsOf, cardsFor, chosenLevel, hasWords, HERD_BENEFITS_TITLE, saveUpToLine, type Billing, type MembershipsContent, type OfferLevel } from '@/lib/memberships/cards'
-import { addToBag, type BagLine } from '@/lib/shop/bag'
+import { addToBag, type BagLine, type BagShow } from '@/lib/shop/bag'
 
 import { ModuleSection } from './ModuleSection'
 import { PlanCardRow } from './PlanCardRow'
@@ -20,7 +20,7 @@ const CARDS_DRAWN = 3
 
 type MembershipsProps = MembershipsContent & {
   /** Where "Add to bag" goes: the site's one seam. A story passes its own to see what was added. */
-  onAdd?: (line: BagLine) => unknown
+  onAdd?: (line: BagLine, show: BagShow) => unknown
 }
 
 /**
@@ -104,7 +104,7 @@ export function Memberships({ heading, saveUpTo, cards, note, theme, sectionId, 
                 chosen={level}
                 onChoose={(value) => setLevels((now) => ({ ...now, [card.id]: value as OfferLevel }))}
                 onAdd={() => {
-                  if (chosen) onAdd({ membershipPlan: chosen.plan, billing })
+                  if (chosen) onAdd({ membershipPlan: chosen.plan, billing }, { name: `${chosen.name} - ${card.name}`, detail: card.line, picture: null })
                 }}
                 features={card.benefits}
                 herdFeatures={card.herdBenefits}

@@ -1,0 +1,90 @@
+'use client'
+
+import { useEffect, useState } from 'react'
+import { useStore } from 'zustand'
+
+import { BagDrawer, type BagQuoteState, type KeptReduction } from '@/components/modules/bag/BagDrawer'
+import { bagStore, goToCheckout, quoteInput, removeFromBag, setCount } from '@/lib/shop/bag'
+import { askBagQuote, reducedProducts, type AskBagQuote, type BagQuote } from '@/lib/shop/bag-quote'
+import { signedInLogin } from '@/lib/sign-in/supabase'
+
+import { useAccount } from './useAccount'
+
+/** Where the bag's booking line goes back to the booking panel: its add-ons step, or its day's sessions. */
+export type EditBooking = (lineId: string, start: 'add-ons' | 'sessions') => void
+
+type BagPanelProps = {
+  open: boolean
+  onClose: () => void
+  onEditBooking: EditBooking
+  /** How the bag asks the Worker: W86e's routes unless a story gives its own. */
+  ask?: AskBagQuote
+  /** The signed-in login's token: Supabase's unless a story gives its own. */
+  token?: () => Promise<string | null>
+}
+
+const loginToken = async (): Promise<string | null> => (await signedInLogin())?.token ?? null
+
+/** The last answer, and which question it answered (the bag as asked, and whether someone was signed in). */
+type Answered = { asked: string; quote: BagQuote | null; failed: boolean }
+
+/**
+ * W87: the frame's bag. It draws the BagDrawer over the page from the bag kept in this browser (lib/shop/bag.ts), and
+ * asks the Worker's bag quote for its figures while it is open: when it opens, after any change to the bag, and when
+ * someone signs in or out (the public route signed out, the customer route with the login's token signed in). A
+ * product the Worker priced at fewer than the bag held (fewer are left) has the bag's own quantity lowered to match,
+ * and keeps the Worker's words and that limit while the bag is open.
+ */
+export function BagPanel({ open, onClose, onEditBooking, ask = askBagQuote, token = loginToken }: BagPanelProps) {
+  const items = useStore(bagStore, (state) => state.items)
+  const signedIn = useAccount().state.status === 'signed_in'
+  const asked = `${signedIn ? 'customer' : 'public'}:${JSON.stringify(quoteInput(items))}`
+
+  const [answered, setAnswered] = useState<Answered>({ asked: '', quote: null, failed: false })
+  const [reductions, setReductions] = useState<Readonly<Record<string, KeptReduction>>>({})
+  // Each opening starts afresh: reductions kept from an earlier look are let go.
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (open) setReductions({})
+  }
+
+  // `asked` is the bag and the sign-in as one question: each new question is asked, and an old answer is never taken
+  // for a newer one (the older request is let go).
+  const empty = items.length === 0
+  useEffect(() => {
+    if (!open || empty) return
+    const stop = new AbortController()
+    const bag = bagStore.getState().items
+    void (async () => {
+      const login = signedIn ? await token() : null
+      const quote = await ask(quoteInput(bag), login, stop.signal)
+      if (stop.signal.aborted) return
+      setAnswered((last) => ({ asked, quote: quote ?? last.quote, failed: quote === null }))
+      if (!quote) return
+      const lowered = reducedProducts(bag, quote)
+      if (lowered.length === 0) return
+      const words = (lineId: string): string => quote.products.find((answer) => answer.lineId === lineId)?.problem?.message ?? ''
+      setReductions((now) => ({ ...now, ...Object.fromEntries(lowered.map((one) => [one.lineId, { message: words(one.lineId), most: one.quantity }])) }))
+      for (const one of lowered) setCount(one.lineId, one.quantity)
+    })()
+    return () => stop.abort()
+  }, [open, empty, asked, signedIn, ask, token])
+
+  const state: BagQuoteState = { status: answered.asked !== asked ? 'loading' : answered.failed ? 'failed' : 'ready', quote: answered.quote }
+
+  return (
+    <BagDrawer
+      open={open}
+      onClose={onClose}
+      items={items}
+      quote={state}
+      reductions={reductions}
+      onCount={setCount}
+      onRemove={removeFromBag}
+      onEditAddOns={(lineId) => onEditBooking(lineId, 'add-ons')}
+      onAnotherTime={(lineId) => onEditBooking(lineId, 'sessions')}
+      onCheckout={() => void goToCheckout()}
+    />
+  )
+}

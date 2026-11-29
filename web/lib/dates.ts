@@ -36,6 +36,24 @@ export function whenLine(startsAt: string): string {
   return at ? `${at.time} - ${at.weekday} ${at.day} ${at.month}` : ''
 }
 
+/** W87: the London day a moment falls on, as "2026-11-12" (the booking panel's days); null for something that is no moment. */
+export function londonDay(moment: string): string | null {
+  const at = inLondon(moment)
+  if (!at) return null
+  const month = MONTHS.findIndex((name) => name === at.month) + 1
+  return `${at.year}-${String(month).padStart(2, '0')}-${String(at.day).padStart(2, '0')}`
+}
+
+/**
+ * W87: a membership's or a pass's date, which keeps its year (WQ69): "12 December 2026", from a London day
+ * ("2026-12-12", as the bag quote gives `renewsOn`). Empty for something that is no day.
+ */
+export function yearDayLine(day: string): string {
+  const at = /^\d{4}-\d{2}-\d{2}$/.test(day) ? new Date(`${day}T00:00:00Z`) : null
+  if (!at || Number.isNaN(at.getTime())) return ''
+  return `${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]} ${at.getUTCFullYear()}`
+}
+
 /** A London day ("2026-11-12") with no time, as the heading over a day's sessions: "Thursday 12 November". Empty for something that is no day. */
 export function dayLine(day: string): string {
   const at = /^\d{4}-\d{2}-\d{2}$/.test(day) ? new Date(`${day}T00:00:00Z`) : null

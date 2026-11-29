@@ -4,7 +4,7 @@ import type { ShopSize } from '@/contracts/shop'
 import type { GiftCard, Media, Product, ProductCard as SanityProduct } from '@/lib/sanity/schemas'
 
 import { availabilityAddress, availabilityFrom, readAvailability } from './availability'
-import { addToBag } from './bag'
+import { addToBag, bagStore } from './bag'
 import { cardTag, giftCardCard, isNewIn, londonToday, productCard, shopCategories, shopItems, type ShopItem } from './cards'
 import { itemCount, SHOP_PAGE_SIZE, shopAddress, shopListing, shopQuery, sortedItems } from './listing'
 import { inPence, pounds, poundsAndPence } from './money'
@@ -415,11 +415,14 @@ describe("the sizes asked again after load (W74a's availability route)", () => {
   })
 })
 
-describe('the bag (the buying stage builds it)', () => {
-  it('addToBag() is the one seam: it adds nothing yet, says so, and writes nothing to the console', () => {
+describe('the bag (W87: the buying stage built it)', () => {
+  it('addToBag() is the one seam: it adds, says so, and writes nothing to the console', () => {
+    bagStore.setState({ items: [] })
     const complaints = [vi.spyOn(console, 'error').mockImplementation(() => undefined), vi.spyOn(console, 'warn').mockImplementation(() => undefined), vi.spyOn(console, 'log').mockImplementation(() => undefined)]
-    expect(addToBag({ product: 'p1', size: 'M' })).toBe(false)
-    expect(addToBag({ product: 'p1', size: null })).toBe(false)
+    expect(addToBag({ product: 'p1', size: 'M' }, { name: 'P1', detail: 'M', picture: null })).toBe(true)
+    expect(addToBag({ product: 'p1', size: null }, { name: 'P1', detail: null, picture: null })).toBe(true)
+    expect(bagStore.getState().items).toHaveLength(2)
+    bagStore.setState({ items: [] })
     for (const complaint of complaints) expect(complaint).not.toHaveBeenCalled()
   })
 })

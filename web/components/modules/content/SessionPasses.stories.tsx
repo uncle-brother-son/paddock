@@ -100,10 +100,10 @@ export const AddToBag: Story = {
   play: async ({ canvasElement, args }) => {
     const card = (index: number) => within(parts(canvasElement).cards[index]!)
     await userEvent.click(card(0).getByRole('button', { name: 'Add to bag' }))
-    await expect(args.onAdd).toHaveBeenLastCalledWith({ sessionPass: 'pass-5-core' })
+    await expect(args.onAdd).toHaveBeenLastCalledWith({ sessionPass: 'pass-5-core' }, expect.anything())
     await userEvent.click(card(1).getByText('All-Access'))
     await userEvent.click(card(1).getByRole('button', { name: 'Add to bag' }))
-    await expect(args.onAdd).toHaveBeenLastCalledWith({ sessionPass: 'pass-10-all' })
+    await expect(args.onAdd).toHaveBeenLastCalledWith({ sessionPass: 'pass-10-all' }, expect.anything())
     await expect(card(1).getByRole('button', { name: 'Add to bag' })).toHaveAccessibleDescription('10 Session')
   },
 }
@@ -123,7 +123,7 @@ export const OneCardOneOption: Story = {
     await expect([near(box(cards[0]!).left), near(box(cards[0]!).width)]).toEqual([488, 464])
     await expect(Math.abs(box(cards[0]!).left + box(cards[0]!).width / 2 - box(section).width / 2)).toBeLessThan(0.5)
     await userEvent.click(only.getByRole('button', { name: 'Add to bag' }))
-    await expect(args.onAdd).toHaveBeenLastCalledWith({ sessionPass: 'pass-5-all' })
+    await expect(args.onAdd).toHaveBeenLastCalledWith({ sessionPass: 'pass-5-all' }, expect.anything())
   },
 }
 

@@ -160,7 +160,7 @@ export const OneOption: Story = {
     // The cards are still as tall as one another, and Foal's button stands 8px under its one offer.
     await expect(cards.map((card) => near(box(card).height))).toEqual(cards.map(() => near(box(cards[2]!).height)))
     await userEvent.click(foal.getByRole('button', { name: 'Add to bag' }))
-    await expect(args.onAdd).toHaveBeenLastCalledWith({ membershipPlan: 'plan-foal-core', billing: 'monthly' })
+    await expect(args.onAdd).toHaveBeenLastCalledWith({ membershipPlan: 'plan-foal-core', billing: 'monthly' }, expect.anything())
   },
 }
 
@@ -198,13 +198,13 @@ export const AddToBag: Story = {
   play: async ({ canvasElement, args }) => {
     const card = (index: number) => within(parts(canvasElement).cards[index]!)
     await userEvent.click(card(0).getByRole('button', { name: 'Add to bag' }))
-    await expect(args.onAdd).toHaveBeenLastCalledWith({ membershipPlan: 'plan-foal-core', billing: 'monthly' })
+    await expect(args.onAdd).toHaveBeenLastCalledWith({ membershipPlan: 'plan-foal-core', billing: 'monthly' }, expect.anything())
     await userEvent.click(card(2).getByText('All-Access'))
     await yearly(canvasElement)
     await userEvent.click(card(2).getByRole('button', { name: 'Add to bag' }))
-    await expect(args.onAdd).toHaveBeenLastCalledWith({ membershipPlan: 'plan-champion-all', billing: 'yearly' })
+    await expect(args.onAdd).toHaveBeenLastCalledWith({ membershipPlan: 'plan-champion-all', billing: 'yearly' }, expect.anything())
     await userEvent.click(card(1).getByRole('button', { name: 'Add to bag' }))
-    await expect(args.onAdd).toHaveBeenLastCalledWith({ membershipPlan: 'plan-yearling-core', billing: 'yearly' })
+    await expect(args.onAdd).toHaveBeenLastCalledWith({ membershipPlan: 'plan-yearling-core', billing: 'yearly' }, expect.anything())
     await expect(args.onAdd).toHaveBeenCalledTimes(3)
   },
 }

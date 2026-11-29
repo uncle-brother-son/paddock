@@ -11,7 +11,7 @@ import { eventLive, type EventPrice, type EventView } from '@/lib/events/event'
 import { EVENT_CANCELLED, spacesLine } from '@/lib/events/format'
 import { signIn } from '@/lib/frame/sign-in'
 import { readAvailability } from '@/lib/shop/availability'
-import { addToBag } from '@/lib/shop/bag'
+import { addToBag, productDetail, type BagPicture } from '@/lib/shop/bag'
 import {
   amountOf,
   firstChoice,
@@ -74,7 +74,8 @@ const NOTHING_WRONG = { name: null, email: null }
 
 export type ProductCallToAction = {
   type: 'product'
-  product: Pick<ProductView, 'id' | 'name' | 'colourName' | 'price' | 'sizes' | 'soldOut' | 'colours' | 'fulfilment'>
+  /** W87: `picture`: the gallery's first, for the product's line in the bag. */
+  product: Pick<ProductView, 'id' | 'name' | 'colourName' | 'price' | 'sizes' | 'soldOut' | 'colours' | 'fulfilment'> & { picture?: BagPicture | null }
   /**
    * The product's sizes now, asked once the page has loaded (lib/shop/availability.ts). Storybook and tests give
    * their own, or null to ask nothing.
@@ -84,7 +85,8 @@ export type ProductCallToAction = {
 
 export type EventCallToAction = {
   type: 'event'
-  event: Pick<EventView, 'id' | 'name' | 'when' | 'startsAt' | 'live'>
+  /** W87: `picture`: the gallery's first, for the event's line in the bag. */
+  event: Pick<EventView, 'id' | 'name' | 'when' | 'startsAt' | 'live'> & { picture?: BagPicture | null }
   /**
    * The event's spaces, state and prices now, asked once the page has loaded (lib/events/availability.ts). Storybook
    * and tests give their own, or null to ask nothing.
@@ -94,7 +96,8 @@ export type EventCallToAction = {
 
 export type GiftCardCallToAction = {
   type: 'gift card'
-  giftCard: Pick<GiftCardView, 'id' | 'name' | 'amounts' | 'other'>
+  /** W87: `picture`: the gallery's first for how it is sent, for the card's line in the bag. */
+  giftCard: Pick<GiftCardView, 'id' | 'name' | 'amounts' | 'other'> & { picture?: BagPicture | null }
   /** How it is sent: the page's switch, which also swaps the gallery beside these details. */
   format: GiftCardFormat
   onFormat: (format: GiftCardFormat) => void
@@ -125,7 +128,7 @@ export function CallToAction(props: CallToActionProps) {
  * and the line under it. Its states, as drawn: non-member ("Add to bag"); select size ("Please select a size" in
  * Text/Error under the sizes, when the button is pressed with none picked); sold out (every size struck through, the
  * button disabled and reading "Sold out"). The member's state waits for accounts. A press with a size picked goes to
- * the one `addToBag()` seam (lib/shop/bag.ts), which does nothing until the bag is built. While a size is still to
+ * the one `addToBag()` seam (lib/shop/bag.ts; W87, WQ111: the button stays, and the header's count goes up). While a size is still to
  * pick, a mouse over the button slides its label up and "Select size" in from beneath (WQ51); the button's name stays.
  *
  * The sizes it is sent with may be up to a minute old, so once it has loaded it asks the availability route and
@@ -155,7 +158,8 @@ function ProductBox({ product, readSizes = readAvailability, id, onSizeGuide }: 
   const add = () => {
     if (soldOut) return
     if (needsSize) return setAsked(true)
-    addToBag({ product: product.id, size: picked?.size ?? null })
+    const size = picked?.size ?? null
+    addToBag({ product: product.id, size }, { name: product.name, detail: productDetail(product.colourName, size), picture: product.picture ?? null })
   }
 
   return (
@@ -240,7 +244,7 @@ function EventBox({ event, readLive = readEventAvailability }: EventCallToAction
           {open ? (
             <>
               <QuantityStepper value={chosen} max={spacesLeft} onChange={setQuantity} label="Number of places" />
-              <BigButton className="min-w-0 flex-1" onClick={() => addToBag({ event: event.id, quantity: chosen })}>
+              <BigButton className="min-w-0 flex-1" onClick={() => addToBag({ event: event.id, quantity: chosen }, { name: event.name, detail: null, picture: event.picture ?? null, startsAt: event.startsAt })}>
                 Add to bag
               </BigButton>
             </>
@@ -300,12 +304,15 @@ function GiftCardBox({ giftCard, format, onFormat }: GiftCardCallToAction) {
       return
     }
     setAsked(false)
-    addToBag({
-      giftCard: giftCard.id,
-      format,
-      amount: amount.amount,
-      recipient: gift ? { name: recipient.name.trim(), email: recipient.email.trim(), message: recipient.message.trim() } : null,
-    })
+    addToBag(
+      {
+        giftCard: giftCard.id,
+        format,
+        amount: amount.amount,
+        recipient: gift ? { name: recipient.name.trim(), email: recipient.email.trim(), message: recipient.message.trim() } : null,
+      },
+      { name: giftCard.name, detail: FORMAT_LABELS[format], picture: giftCard.picture ?? null },
+    )
   }
 
   const price = priceShown(amount, giftCard.amounts)

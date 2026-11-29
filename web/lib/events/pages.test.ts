@@ -195,7 +195,7 @@ describe('where the events\' figures come from', () => {
   it('the page asks the public route again after load, and goes to the bag and to sign-in through their one seam each', () => {
     const buy = source('components/components/shop/CallToAction.tsx')
     expect(buy).toContain('function EventBox({ event, readLive = readEventAvailability }: EventCallToAction) {')
-    expect(buy).toContain('addToBag({ event: event.id, quantity: chosen })')
+    expect(buy).toContain('addToBag({ event: event.id, quantity: chosen }, { name: event.name, detail: null, picture: event.picture ?? null, startsAt: event.startsAt })')
     expect(buy).toContain('<BigButton onClick={() => signIn()}>Sign in</BigButton>')
     // The stepper never goes above the spaces left (WQ61).
     expect(buy).toContain('<QuantityStepper value={chosen} max={spacesLeft} onChange={setQuantity} label="Number of places" />')

@@ -2,6 +2,7 @@ import { ProductInfoContainer } from '@/components/components/shop/ProductInfoCo
 import { Grid } from '@/components/layout/Grid'
 import { UpSellRow } from '@/components/modules/shop/UpSellRow'
 import type { ShopAvailabilityRouteOutput } from '@/contracts/shop'
+import { galleryPicture } from '@/lib/shop/bag'
 import type { ShopCard } from '@/lib/shop/cards'
 import type { ProductView } from '@/lib/shop/product'
 
@@ -37,7 +38,7 @@ export function ProductPageView({ view, similar, readSizes, reducedMotion }: Pro
         </div>
         <ProductInfoContainer
           type="product"
-          product={{ id, name, colourName, price, sizes, soldOut, colours, fulfilment }}
+          product={{ id, name, colourName, price, sizes, soldOut, colours, fulfilment, picture: galleryPicture(view.gallery) }}
           tabs={productInfoTabs(view)}
           className="col-span-full md:col-span-7 md:col-start-15"
           {...(readSizes === undefined ? {} : { readSizes })}
