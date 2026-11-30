@@ -73,6 +73,12 @@ export interface StripeClient {
     update(id: string, params: Stripe.CustomerUpdateParams, options?: Stripe.RequestOptions): Promise<Stripe.Customer>
     search(params: Stripe.CustomerSearchParams, options?: Stripe.RequestOptions): Promise<Stripe.ApiSearchResult<Stripe.Customer>>
     /**
+     * W89c2 (W89c review S6): a guest's Stripe customer, deleted once the undo has removed the record a website order's
+     * T1 made for them (orders/made-customer-stripe.ts). A DELETE: Stripe takes no idempotency key, and a second delete
+     * answers "No such customer", which counts as done.
+     */
+    del(id: string, params?: Stripe.CustomerDeleteParams, options?: Stripe.RequestOptions): Promise<Stripe.DeletedCustomer>
+    /**
      * W32 (W13a review L1): a membership compensation puts back what the first invoice did to the customer's Stripe
      * balance, and lists the customer's balance transactions first so it is never done twice (membership.ts).
      */

@@ -86,6 +86,12 @@ const pennies = (amount: number): number => Math.round(amount * 100)
 const pounds = (pence: number): number => pence / 100
 const text = (pence: number): string => (pence / 100).toFixed(2)
 
+/**
+ * W89c2 (W89c review S1): Stripe's smallest card payment in GBP, in pence (docs.stripe.com/currencies, "Minimum charge
+ * amount by currency"). A PaymentIntent for less is refused (`amount_too_small`), so the card is never asked for 1p-29p.
+ */
+export const STRIPE_MINIMUM_PENCE = 30
+
 export interface CheckoutPayment {
   storeCredit: number
   giftCards: Array<{ giftCardId: string; amount: number }>
@@ -99,6 +105,11 @@ export interface CheckoutPayment {
  * Store credit first (the amount chosen, never more than the balance or what is due), then each gift card in the order
  * typed, each up to its balance and what is still due; a card that can't pay (voided, expired, empty) is answered
  * with why. `due` is what the order would take before either (the quote's amount due, after the discount).
+ *
+ * W89c2 (S1): when that leaves the card 1p to 29p, the shortfall to Stripe's 30p is taken back off the last gift card
+ * used (then the one before it, then the store credit), so the card pays exactly 30p and the rest stays on the gift
+ * card or the balance. Due £20.00 with a £19.85 gift card: the gift card pays £19.70, the card £0.30. When even all of
+ * them taken back can't make 30p (an order of under 30p in all), nothing is taken back.
  */
 export function choosePayment(args: {
   sorted: readonly SortedCode[]
@@ -118,24 +129,48 @@ export function choosePayment(args: {
   }
   const balance = args.balance === null ? 0 : Math.floor(args.balance * 100 + 1e-6)
   let left = Math.max(0, pennies(args.due))
-  const storeCredit = Math.min(wanted, balance, left)
+  let storeCredit = Math.min(wanted, balance, left)
   left -= storeCredit
 
-  const giftCards: CheckoutPayment['giftCards'] = []
-  const codes = args.sorted.map((row): BagCheckoutAnswer['codes'][number] => {
-    const base = { code: row.code, kind: row.kind, last4: row.kind === 'gift_card' ? row.code.slice(-4) : null, used: null, left: null, problem: row.problem }
-    if (row.kind !== 'gift_card' || row.problem) return base
+  type Code = BagCheckoutAnswer['codes'][number]
+  /** A gift card that can pay: its balance, what it pays, and whether it was needed at all before S1's take-back. */
+  type Paying = { id: string; has: number; use: number; needed: boolean }
+  const lines = args.sorted.map((row): { base: Code; paying: Paying | null } => {
+    const base: Code = { code: row.code, kind: row.kind, last4: row.kind === 'gift_card' ? row.code.slice(-4) : null, used: null, left: null, problem: row.problem }
+    if (row.kind !== 'gift_card' || row.problem) return { base, paying: null }
     const card = args.cards.find((found) => found.id === row.giftCardId)
-    if (!card || card.voided === true) return { ...base, problem: problem('not_recognised') }
+    if (!card || card.voided === true) return { base: { ...base, problem: problem('not_recognised') }, paying: null }
     // Valid through its expiry date (London), as the order checks it.
-    if (card.expiry_date < args.today) return { ...base, problem: problem('expired') }
+    if (card.expiry_date < args.today) return { base: { ...base, problem: problem('expired') }, paying: null }
     const has = pennies(Number(card.remaining_balance))
-    if (has <= 0) return { ...base, problem: problem('no_balance') }
+    if (has <= 0) return { base: { ...base, problem: problem('no_balance') }, paying: null }
     const use = Math.min(has, left)
-    if (use <= 0) return { ...base, used: text(0), left: text(has), problem: problem('not_needed') }
     left -= use
-    giftCards.push({ giftCardId: card.id, amount: pounds(use) })
-    return { ...base, used: text(use), left: text(has - use) }
+    return { base, paying: { id: card.id, has, use, needed: use > 0 } }
+  })
+
+  // W89c2 (S1): the card never pays 1p to 29p. The shortfall to 30p comes back off the last gift card used, then the
+  // ones before it, then the store credit, only when they can make it up between them.
+  if (left > 0 && left < STRIPE_MINIMUM_PENCE) {
+    const paying = lines.flatMap((line) => (line.paying && line.paying.use > 0 ? [line.paying] : []))
+    let short = STRIPE_MINIMUM_PENCE - left
+    if (paying.reduce((sum, card) => sum + card.use, 0) + storeCredit >= short) {
+      for (const card of paying.reverse()) {
+        const back = Math.min(card.use, short)
+        card.use -= back
+        short -= back
+      }
+      storeCredit -= Math.min(storeCredit, short)
+    }
+  }
+
+  const giftCards: CheckoutPayment['giftCards'] = []
+  const codes = lines.map(({ base, paying }): Code => {
+    if (!paying) return base
+    if (!paying.needed) return { ...base, used: text(0), left: text(paying.has), problem: problem('not_needed') }
+    // A card S1 took all of its part back from pays nothing in this order, though it was needed: no problem to show.
+    if (paying.use > 0) giftCards.push({ giftCardId: paying.id, amount: pounds(paying.use) })
+    return { ...base, used: text(paying.use), left: text(paying.has - paying.use) }
   })
   return { storeCredit: pounds(storeCredit), giftCards, codes, storeCreditInvalid }
 }

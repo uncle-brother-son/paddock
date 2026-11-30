@@ -20,13 +20,14 @@ import { quoteCustomerBookingCancel } from '@/server/rules/customer/cancels'
 import { insert } from '@/server/rules/testing/database'
 import { ID, seed, whileFailing } from '@/server/rules/testing/replay/scenarios'
 import { startReplay, type ReplayEnvironment } from '@/server/rules/testing/sweep/run'
-import { FakeStripe } from '@/server/stripe/fake'
+import { FakeStripe, fakeStripeErrors } from '@/server/stripe/fake'
+import { deleteMadeStripeCustomers } from './made-customer-stripe'
 import { closeStuckItem } from './close-stuck'
 import { reconcile } from './reconcile'
 import { stuckList, WEBSITE_STUCK_NOTE } from './stuck-list'
 import { undoOrder } from './undo-order'
 import { settleWebsiteOrder } from './website-settle'
-import { SETTLE_WORDS, WEBSITE_WORDS } from './website-words'
+import { ROUTE_DETAILS_WORDS, SETTLE_WORDS, WEBSITE_WORDS } from './website-words'
 
 // Brief W89c (the W89a plan's W89c row; 2.1, 3.1 to 3.8, 7, 9.2; WQ140): the website's order, through its routes as the
 // website will press them, on the replay's seed and live schema (its clock: 10 Nov 2026 09:00, standing still). The
@@ -53,11 +54,17 @@ const gates = vi.hoisted(() => ({
   stripe: null as unknown,
   /** The wrong-code limiter the routes are given (W89b's): none, as outside the Worker, unless a test sets one. */
   codes: null as null | (() => Promise<boolean>),
+  /** W89c2 (S7): the Turnstile actions asked for, in order. */
+  actions: [] as string[],
 }))
 vi.mock('@/server/http/rate-limit', () => ({ codeLimiterFor: () => (gates.codes ? { allow: gates.codes } : null), checkoutAllowed: async () => gates.allowed }))
 vi.mock('@/server/http/turnstile', () => ({
   TURNSTILE_HEADER: 'turnstile-token',
-  turnstilePasses: async (request: Request) => gates.turnstile && request.headers.get('turnstile-token') === 'good-token',
+  // W89c2 (S7): each check names its widget's action; the stand-in notes which, for the test that holds them.
+  turnstilePasses: async (request: Request, action: string) => {
+    gates.actions.push(action)
+    return gates.turnstile && request.headers.get('turnstile-token') === 'good-token'
+  },
 }))
 vi.mock('@/server/rules/orders/waiver-version', () => ({ readHealthAndSafetyVersion: async () => gates.version }))
 vi.mock('@/server/stripe/client', async (importOriginal) => ({
@@ -759,5 +766,233 @@ describe('the manual close of a held website order (W89a plan 3.6)', () => {
     expect(closed.closed).toBe(true)
     expect(await orderOf(order.orderId)).toBeUndefined()
     expect(await count("SELECT 1 FROM bookings WHERE id = $1 AND status = 'confirmed'", [bookingId])).toBe(1)
+  })
+})
+
+// =====================================================================================================================
+// Brief W89c2: the W89c review's fixes (S1 to S7). R2 to R6 are the review's scratch tests (briefs/W89c-review-logs),
+// brought in with what each fix now holds.
+// =====================================================================================================================
+
+describe("W89c2: the W89c review's fixes", () => {
+  const giftCard = (code: string, value: string) =>
+    db.query("INSERT INTO gift_cards (code, type, original_value, remaining_balance, origin, expiry_date) VALUES ($1, 'monetary', $2, $2, 'customer_purchase', '2030-01-01')", [code, value])
+  const balanceOf = async (code: string): Promise<string | undefined> =>
+    (await db.query<{ b: string }>('SELECT remaining_balance::text AS b FROM gift_cards WHERE code = $1', [code]))[0]?.b
+  const apiRows = () => count("SELECT 1 FROM api_idempotency WHERE endpoint = 'POST /api/v1/shop/orders'")
+  /** The guest's Stripe customer, from what ensureStripeCustomer sent for their email. */
+  const madeFor = (email: string) =>
+    stripe.calls
+      .filter((call) => call.method === 'customers.create' && (call.params as { email?: string }).email === email)
+      .map((call) => (call.params as { metadata: Record<string, string> }).metadata['supabase_customer_id'] as string)
+  const stripeCustomersTagged = async (recordId: string) => (await stripe.customers.search({ query: `metadata['supabase_customer_id']:'${recordId}'` })).data.length
+  const deletedRows = (recordId: string) => count("SELECT 1 FROM audit_log WHERE action = 'customer.stripe_deleted' AND entity_type = 'customer' AND entity_id = $1", [recordId])
+
+  beforeAll(async () => {
+    await db.query("UPDATE products SET sanity_product_id = 'mug' WHERE id = $1", [ID.mug])
+    await giftCard('PWC-W89C1985', '19.85')
+    await giftCard('PWC-W89C1971', '19.71')
+    await giftCard('PWC-W89C1950', '19.50')
+  })
+
+  describe('S1: the card is never asked for 1p to 29p (R3)', () => {
+    it("Stripe's 30p minimum, as the fake now holds it: a 15p intent is refused amount_too_small", async () => {
+      await expect(stripe.paymentIntents.create({ amount: 15, currency: 'gbp', payment_method_types: ['card'] })).rejects.toMatchObject({ code: 'amount_too_small' })
+      expect((await stripe.paymentIntents.create({ amount: 30, currency: 'gbp', payment_method_types: ['card'] })).amount).toBe(30)
+    })
+
+    for (const [left, code, keeps] of [
+      ['15p', 'PWC-W89C1985', '0.15'],
+      ['29p', 'PWC-W89C1971', '0.01'],
+    ] as const) {
+      it(`${left} left for the card: the quote and the order both take 30p by card, the gift card keeps ${keeps}; paid, split`, async () => {
+        const email = `pip${left}@example.test`
+        const body = { bookings: [booking(day(4), 1, { guests: [you(`Pip Pennies${left}`)] })], codes: [code], contact: { email } }
+        const shown = await quote(body, null)
+        expect([shown.checkout?.toPay, shown.checkout?.cardNeeded, shown.checkout?.codes.map((row) => [row.used, row.left, row.problem])]).toEqual(['0.30', true, [['19.70', keeps, null]]])
+        const answer = await placed(body, null)
+        expect([answer.status, answer.payment?.amount]).toEqual(['pending_payment', '0.30'])
+        expect(intentCreates(answer.orderId)[0]?.params).toMatchObject({ amount: 30 })
+        stripe.confirmCardPayment(answer.payment?.paymentIntentId as string)
+        expect((await settle(answer.orderId, null, answer.token)).body.data?.status).toBe('paid')
+        expect([(await orderOf(answer.orderId))?.payment_method, await balanceOf(code)]).toEqual(['split', keeps])
+      })
+    }
+  })
+
+  it("S2 (R4): the route layer's refusals reach the guest in the website's words: still working, stopped part way, another body, a bad shape", async () => {
+    const body = { bookings: [booking(day(5), 1, { guests: [you('Kay Stuck')] })], contact: { email: 'kay@example.test' } }
+    const figures = await quote(body, null).then((answer) => ({ amountDue: answer.totals.total, toPay: answer.checkout?.toPay ?? '0.00' }))
+    const sent = { agreed: { terms: true, safety: true }, ...body, confirmed: figures }
+    const { hashRequest } = await import('@/server/http/idempotency')
+    const pressed = async (minutesAgo: number) => {
+      const key = crypto.randomUUID()
+      await db.query(
+        "INSERT INTO api_idempotency (actor_type, actor_id, endpoint, key, request_hash, status, created_at) VALUES ('public', 'public', 'POST /api/v1/shop/orders', $1, $2, 'in_progress', now() - make_interval(mins => $3))",
+        [key, await hashRequest(sent), minutesAgo]
+      )
+      return key
+    }
+    const stuck = await pay(body, null, { key: await pressed(6), confirmed: figures })
+    expect([stuck.status, stuck.body.error?.code, stuck.body.error?.message, stuck.body.error?.details?.reason]).toEqual([409, 'CONFLICT', WEBSITE_WORDS.key_stuck, 'key_stuck'])
+    const running = await pay(body, null, { key: await pressed(0), confirmed: figures })
+    expect([running.status, running.body.error?.message, running.body.error?.details?.reason]).toEqual([409, WEBSITE_WORDS.still_working, 'still_working'])
+    const other = await pay({ ...body, contact: { email: 'kay2@example.test' } }, null, { key: await pressed(0), confirmed: figures })
+    expect([other.status, other.body.error?.code, other.body.error?.message, other.body.error?.details?.reason]).toEqual([422, 'IDEMPOTENCY_MISMATCH', WEBSITE_WORDS.refresh_needed, 'refresh_needed'])
+    const shape = await pay({ ...body, bookings: 'nope' }, null, { confirmed: figures })
+    expect([shape.status, shape.body.error?.message, shape.body.error?.details?.reason, shape.body.error?.details?.fields?.map((field) => field.path)]).toEqual([
+      400,
+      ROUTE_DETAILS_WORDS,
+      'details_needed',
+      ['bookings'],
+    ])
+    for (const answer of [stuck, running, other, shape]) expect(JSON.stringify(answer.body)).not.toMatch(/manager|Orders page|already being processed|Idempotency-Key/)
+  })
+
+  it('S3 (R5): a press the switch, the limit or Turnstile refuses writes no stored answer, and its key is still unused', async () => {
+    const body = { bookings: [booking(day(6), 1, { guests: [you('Ray Robot')] })], contact: { email: 'ray.robot@example.test' } }
+    const confirmed = await quote(body, null).then((answer) => ({ amountDue: answer.totals.total, toPay: answer.checkout?.toPay ?? '0.00' }))
+    const before = await apiRows()
+    for (let i = 0; i < 5; i += 1) expect((await pay(body, null, { turnstile: 'bad-token', confirmed })).body.error?.details?.reason).toBe('security_check')
+    gates.allowed = false
+    try {
+      expect((await pay(body, null, { confirmed })).body.error?.details?.reason).toBe('too_many_tries')
+    } finally {
+      gates.allowed = true
+    }
+    vi.stubEnv('ORDER_SWITCH', 'no_stripe')
+    try {
+      expect((await pay(body, null, { confirmed })).body.error?.details?.reason).toBe('switched_off')
+    } finally {
+      vi.stubEnv('ORDER_SWITCH', ON)
+    }
+    expect(await apiRows()).toBe(before)
+    // A key Turnstile refused, sent again with a token that passes: it was never used, so the order is placed.
+    const key = crypto.randomUUID()
+    expect((await pay(body, null, { key, turnstile: 'bad-token', confirmed })).body.error?.details?.reason).toBe('security_check')
+    const again = await pay(body, null, { key, confirmed })
+    expect([again.body.error ?? null, again.body.data?.status]).toEqual([null, 'pending_payment'])
+    expect(await apiRows()).toBe(before + 1)
+    // Sent once more with that key and a refused token: its stored answer, the gate not asked again.
+    const replay = await pay(body, null, { key, turnstile: 'bad-token', confirmed })
+    expect(replay.body.data?.orderId).toBe(again.body.data?.orderId)
+  })
+
+  it("S7: Pay asks Turnstile for its widget's action `pay` (both order routes), the email check for `email`", async () => {
+    gates.actions.length = 0
+    const confirmed = { amountDue: '20.00', toPay: '20.00' }
+    await pay({ bookings: [booking(day(0), 1)] }, SAM, { confirmed, turnstile: 'bad-token' })
+    await pay({ bookings: [booking(day(0), 1)], contact: { email: 'act@example.test' } }, null, { confirmed, turnstile: 'bad-token' })
+    await emailRoute(post('/api/v1/shop/checkout/email', { email: 'act@example.test' }, { 'turnstile-token': 'bad-token' }))
+    expect(gates.actions).toEqual(['pay', 'pay', 'email'])
+  })
+
+  it('S4 (R2): a guest who attends and has a product posted to someone else is recorded under their own name; with no place, the address names them', async () => {
+    const address = { firstName: 'Rita', lastName: 'Recipient', line1: '1 Gift Lane', city: 'Leeds', postcode: 'LS1 1AA' }
+    const mug = { lineId: 'm', product: 'mug', size: null, quantity: 1 }
+    await placed({ bookings: [booking(day(3), 1, { guests: [you('Gus Guestbuyer')] })], products: [mug], delivery: { method: 'deliver', address }, contact: { email: 'gus@example.test' } }, null)
+    const named = (email: string) => db.query<{ first_name: string; last_name: string }>('SELECT first_name, last_name FROM customers WHERE email = $1', [email]).then((rows) => rows[0])
+    expect(await named('gus@example.test')).toEqual({ first_name: 'Gus', last_name: 'Guestbuyer' })
+    await placed({ products: [mug], delivery: { method: 'deliver', address: { ...address, firstName: 'Hana', lastName: 'Homebuyer' } }, contact: { email: 'hana@example.test' } }, null)
+    expect(await named('hana@example.test')).toEqual({ first_name: 'Hana', last_name: 'Homebuyer' })
+  })
+
+  it("S5 + S6 (R6): no clear answer to the intent: the new words; meanwhile the email is on file; reconcile undoes it, removes the record and deletes its Stripe customer", async () => {
+    const body = { bookings: [booking(day(7), 1, { guests: [you('Lou Lost')] })], contact: { email: 'lou@example.test' } }
+    stripe.failNext('paymentIntents.create', { kind: 'lost_response' })
+    stripe.failNext('paymentIntents.create', { kind: 'unreachable' })
+    const first = await pay(body, null)
+    expect([first.status, first.body.error?.code, first.body.error?.details?.reason, first.body.error?.message]).toEqual([
+      502,
+      'PAYMENT_UNCONFIRMED',
+      'payment_unconfirmed',
+      "We couldn't start the payment, and nothing has been or will be charged. Please try again in 15 minutes.",
+    ])
+    const orderId = first.body.error?.details?.orderId as string
+    const recordId = (await orderOf(orderId))?.customer_id as string
+    expect(await stripeCustomersTagged(recordId)).toBe(1)
+    expect((await pay(body, null)).body.error?.details?.reason).toBe('email_needs_code')
+    const t0 = Date.now()
+    vi.setSystemTime(t0 + 20 * 60_000)
+    try {
+      const run = await runReconcile('w89c2-r6')
+      expect(run.items.find((item) => item.id === orderId)).toMatchObject({ outcome: 'undone' })
+    } finally {
+      vi.setSystemTime(t0)
+    }
+    expect([await orderOf(orderId), await count("SELECT 1 FROM customers WHERE email = 'lou@example.test'")]).toEqual([undefined, 0])
+    // The run's own housekeeping, after its items: the removed record's Stripe customer is gone, and says so once.
+    expect([await stripeCustomersTagged(recordId), await deletedRows(recordId)]).toEqual([0, 1])
+  })
+
+  describe("S6: a guest's Stripe customer goes with the record the undo removes", () => {
+    it('settle undoes a declined order: the record and its Stripe customer both go straight away (owed, then done)', async () => {
+      const email = 'del.declined@example.test'
+      const order = await placed({ bookings: [booking(day(8), 1, { guests: [you('Del Declined')] })], contact: { email } }, null)
+      const recordId = (await orderOf(order.orderId))?.customer_id as string
+      const [stripeCustomerId] = (await db.query<{ id: string }>('SELECT stripe_customer_id AS id FROM customers WHERE id = $1', [recordId])).map((row) => row.id)
+      stripe.declineCardPayment(order.payment?.paymentIntentId as string)
+      expect((await settle(order.orderId, null, order.token)).body.data?.status).toBe('not_paid')
+      const [owed] = await db.query<{ details: Record<string, unknown> }>("SELECT details FROM audit_log WHERE action = 'customer.stripe_to_delete' AND entity_id = $1", [recordId])
+      expect(owed?.details).toEqual({ orderId: order.orderId, stripeCustomerId })
+      expect(stripe.calls.filter((call) => call.method === 'customers.del').map((call) => (call.params as { id: string }).id)).toContain(stripeCustomerId)
+      expect([await stripeCustomersTagged(recordId), await deletedRows(recordId)]).toEqual([0, 1])
+      // The one deleted was the one made for this guest's record, and only one was ever made.
+      expect(madeFor(email)).toEqual([recordId])
+    })
+
+    it("a signed-in customer's order undone removes no record, so nothing is owed and no Stripe customer is deleted", async () => {
+      const deletes = stripe.calls.filter((call) => call.method === 'customers.del').length
+      // Day 12: Sam's presses on it above were all refused, so it is free for him (one booking a day).
+      const answer = await placed({ bookings: [booking(day(12), 1)], payWith: 'saved_card' }, SAM)
+      stripe.declineCardPayment(answer.payment?.paymentIntentId as string)
+      expect((await settle(answer.orderId, SAM)).body.data?.status).toBe('not_paid')
+      expect(await count("SELECT 1 FROM audit_log WHERE action = 'customer.stripe_to_delete' AND details->>'orderId' = $1", [answer.orderId])).toBe(0)
+      expect(stripe.calls.filter((call) => call.method === 'customers.del')).toHaveLength(deletes)
+    })
+
+    it('a definite refusal of the intent at Pay (payment_not_started) deletes it in the same press', async () => {
+      const email = 'nia.refused@example.test'
+      stripe.failNext('paymentIntents.create', { kind: 'error', error: fakeStripeErrors.cardDeclined() })
+      const answer = await pay({ bookings: [booking(day(9), 1, { guests: [you('Nia Refused')] })], contact: { email } }, null)
+      expect(answer.body.error?.details?.reason).toBe('payment_not_started')
+      const [recordId] = madeFor(email)
+      expect([await count('SELECT 1 FROM customers WHERE email = $1', [email]), await stripeCustomersTagged(recordId as string), await deletedRows(recordId as string)]).toEqual([0, 0, 1])
+    })
+
+    it('Stripe failing the delete leaves it owed; the next reconcile run deletes it, once', async () => {
+      const email = 'oli.later@example.test'
+      const order = await placed({ bookings: [booking(day(10), 1, { guests: [you('Oli Later')] })], contact: { email } }, null)
+      const recordId = (await orderOf(order.orderId))?.customer_id as string
+      stripe.declineCardPayment(order.payment?.paymentIntentId as string)
+      stripe.failNext('customers.del', { kind: 'error', error: fakeStripeErrors.server() })
+      expect((await settle(order.orderId, null, order.token)).body.data?.status).toBe('not_paid')
+      expect([await count('SELECT 1 FROM customers WHERE id = $1', [recordId]), await stripeCustomersTagged(recordId), await deletedRows(recordId)]).toEqual([0, 1, 0])
+      await runReconcile('w89c2-s6-retry')
+      await runReconcile('w89c2-s6-retry-2')
+      expect([await stripeCustomersTagged(recordId), await deletedRows(recordId)]).toEqual([0, 1])
+    })
+
+    it('a record that never learnt its Stripe customer: found by its tag, only once the search has caught up; one already gone counts as done', async () => {
+      const recordId = '10000000-0000-4000-8000-00000000c2a1'
+      await stripe.customers.create({ email: 'untold@example.test', metadata: { supabase_customer_id: recordId } })
+      const owe = (minutesAgo: number, id: string, stripeCustomerId: string | null) =>
+        db.query(
+          "INSERT INTO audit_log (at, actor_type, actor_id, action, entity_type, entity_id, request_id, details) VALUES (now() - make_interval(mins => $1), 'system', NULL, 'customer.stripe_to_delete', 'customer', $2, 'w89c2-owed', $3::jsonb)",
+          [minutesAgo, id, JSON.stringify({ orderId: `order-of-${id}`, stripeCustomerId })]
+        )
+      await owe(0, recordId, null)
+      const options = { actor: { type: 'system' as const, id: null }, requestId: 'w89c2-search', limit: 5 }
+      expect(await deleteMadeStripeCustomers(db, stripe, { ...options, orderId: `order-of-${recordId}` })).toEqual([{ customerId: recordId, outcome: 'left', detail: 'not searchable yet' }])
+      expect(await stripeCustomersTagged(recordId)).toBe(1)
+      await environment.database.pg.exec(`RESET ROLE; UPDATE audit_log SET at = at - interval '5 minutes' WHERE entity_id = '${recordId}'; SET ROLE paddock_worker;`)
+      expect(await deleteMadeStripeCustomers(db, stripe, { ...options, orderId: `order-of-${recordId}` })).toEqual([{ customerId: recordId, outcome: 'deleted' }])
+      expect([await stripeCustomersTagged(recordId), await deletedRows(recordId)]).toEqual([0, 1])
+      // Named but already deleted at Stripe (a second try after a lost answer): "No such customer" is done.
+      const gone = '10000000-0000-4000-8000-00000000c2a2'
+      await owe(0, gone, 'cus_never_there')
+      expect(await deleteMadeStripeCustomers(db, stripe, { ...options, orderId: `order-of-${gone}` })).toEqual([{ customerId: gone, outcome: 'deleted' }])
+      expect(await deleteMadeStripeCustomers(db, stripe, { ...options, orderId: `order-of-${gone}` })).toEqual([])
+    })
   })
 })

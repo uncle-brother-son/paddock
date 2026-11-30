@@ -9,12 +9,14 @@ import {
   claimIdempotencyKey,
   completeIdempotencyKey,
   hashRequest,
+  idempotencyKeySeen,
   readIdempotencyKey,
   type IdempotencyScope,
   type StoredResponse,
 } from './idempotency'
 import { redactForLog, type RequestLogEntry } from './log'
 import { resolveRequestId } from './request-id'
+import { inTheWebsitesWords } from './website-refusals'
 
 /**
  * Who a route answers. `staff`: an active staff member (the shared key, the signed-in email, its staff row, active).
@@ -42,6 +44,13 @@ export type RouteConfig<A extends AuthMode, I extends z.ZodType, O extends z.Zod
   output: O
   /** Requires an Idempotency-Key header and runs at most once per key. Set on every write. */
   idempotent?: boolean
+  /**
+   * W89c2 (W89c review S3): the route's own checks that need nothing from the database (a switch, a rate limit,
+   * Turnstile), run after the input is read and before the Idempotency-Key is claimed, so a press they refuse (by
+   * throwing) writes nothing and leaves its key unused. On an idempotent route only for a key with no row yet: a press
+   * sent again with a key already seen goes straight to its stored answer (or CONFLICT), as before.
+   */
+  gate?: (request: Request) => Promise<void>
 } & (A extends 'staff' ? { permission?: Permission } : { permission?: never }) &
   (A extends 'staff_sign_in' ? { idempotent?: never; method: 'GET' } : object) &
   (A extends 'customer_sign_in' ? { idempotent?: never } : object)
@@ -234,6 +243,7 @@ export function createRouteFactory(deps: RouteDeps) {
         } as RouteContext<A, I>
 
         if (idempotencyKey === null) {
+          if (config.gate) await config.gate(request)
           result = await run(context)
         } else {
           const scope: IdempotencyScope = {
@@ -241,6 +251,8 @@ export function createRouteFactory(deps: RouteDeps) {
             endpoint: `${request.method} ${path}`,
             key: idempotencyKey,
           }
+          // W89c2 (S3): the gate before the claim, for a key not seen before.
+          if (config.gate && !(await idempotencyKeySeen(openDb, scope))) await config.gate(request)
           const stored = await claimIdempotencyKey(openDb, scope, await hashRequest(rawInput))
           if (stored) {
             result = { ...stored, errorCode: null, replayed: true }
@@ -261,7 +273,8 @@ export function createRouteFactory(deps: RouteDeps) {
           }
         }
       } catch (err) {
-        result = failure(err, requestId)
+        // W89c2 (S2): the website's routes answer the route layer's own refusals in the website's words.
+        result = failure(config.auth === 'public' || config.auth === 'customer' ? inTheWebsitesWords(err) : err, requestId)
       }
 
       if (db) {

@@ -16,6 +16,7 @@ import { reconcile } from './reconcile'
 import { undoOrder } from './undo-order'
 import { placeWebsiteOrder, type WebsiteOrderDeps, type WebsiteWho } from './website-order'
 import { settleWebsiteOrder, type WebsiteSettleOutcome } from './website-settle'
+import { WEBSITE_WORDS } from './website-words'
 
 // Brief W89c (W89a plan 9.3, risk 1; W89b report "noticed" 2): the website's order on real Postgres 17.6, two or three
 // Worker clients at once through the real driver. The races hold the first transaction open, after its writes, until
@@ -166,7 +167,7 @@ const bookingsOf = (customer: string) => count("SELECT count(*)::int AS n FROM b
 const audits = (action: string, orderId: string) => count('SELECT count(*)::int AS n FROM audit_log WHERE action = $1 AND entity_id = $2', [action, orderId])
 
 describe('two presses (W89a plan 9.3 item 3)', () => {
-  it('one key, the second press while the first is inside Stripe: "already being processed"; one order, one intent, one record', async () => {
+  it("one key, the second press while the first is inside Stripe: \"still working\" (W89c2, S2: the website's words); one order, one intent, one record", async () => {
     const email = `w89c-twice-${crypto.randomUUID().slice(0, 8)}@example.test`
     const body = guestOrder(await session(), email)
     const key = crypto.randomUUID()
@@ -189,7 +190,7 @@ describe('two presses (W89a plan 9.3 item 3)', () => {
       const one = press(first)
       await inside.promise
       const two = await press(second)
-      expect([two.status, two.body.error?.code, two.body.error?.message]).toEqual([409, 'CONFLICT', 'This request is already being processed'])
+      expect([two.status, two.body.error?.code, two.body.error?.message]).toEqual([409, 'CONFLICT', WEBSITE_WORDS.still_working])
       letGo.resolve()
       const done = await one
       expect([done.status, done.body.data?.status]).toEqual([200, 'pending_payment'])

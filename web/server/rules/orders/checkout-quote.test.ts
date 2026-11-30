@@ -9,6 +9,7 @@ import { ID, seed } from '@/server/rules/testing/replay/scenarios'
 import { startReplay, type ReplayEnvironment } from '@/server/rules/testing/sweep/run'
 import { FakeStripe } from '@/server/stripe/fake'
 import { quoteBag } from './bag-quote'
+import { choosePayment, STRIPE_MINIMUM_PENCE, type SortedCode } from './checkout-quote'
 import { CODE_WORDS } from './checkout-words'
 import { validateGuests } from './guest-validation'
 import { placeOrder } from './place-order'
@@ -541,5 +542,58 @@ describe('GET /api/v1/customer/details (W89a plan 2.4)', () => {
 
   it('no token, no details', async () => {
     expect((await details(null)).status).toBe(401)
+  })
+})
+
+// Brief W89c2 (the W89c review's S1): Stripe's smallest card payment in GBP is 30p, so the card is never asked for 1p-29p.
+describe("the card never pays 1p to 29p (W89c2, S1): the shortfall to 30p comes back off the last gift card, then the store credit", () => {
+  const card = (id: string, balance: string) => ({ id, remaining_balance: balance, voided: false, expiry_date: '2030-01-01' })
+  const typed = (...ids: string[]): SortedCode[] => ids.map((id) => ({ code: `PWC-${id}`, kind: 'gift_card', giftCardId: id, problem: null }))
+  const pay = (due: number, cards: Array<ReturnType<typeof card>>, storeCredit: string | null = null) =>
+    choosePayment({ sorted: typed(...cards.map((c) => c.id)), cards, today: '2026-11-10', due, balance: storeCredit === null ? null : 100, chosen: storeCredit })
+  const toCard = (due: number, payment: ReturnType<typeof pay>) =>
+    Math.round(due * 100) - Math.round(payment.storeCredit * 100) - payment.giftCards.reduce((sum, used) => sum + Math.round(used.amount * 100), 0)
+  const lines = (payment: ReturnType<typeof pay>) => payment.codes.map((row) => [row.code, row.used, row.left, row.problem?.reason ?? null])
+
+  it('15p: a £19.85 gift card on £20.00 pays £19.70 and keeps 15p, and the card pays 30p', () => {
+    const payment = pay(20, [card('a', '19.85')])
+    expect([payment.giftCards, lines(payment), toCard(20, payment)]).toEqual([[{ giftCardId: 'a', amount: 19.7 }], [['PWC-a', '19.70', '0.15', null]], STRIPE_MINIMUM_PENCE])
+  })
+
+  it('29p: a £19.71 gift card pays £19.70 and keeps 1p; 1p: £19.99 pays £19.70 and keeps 29p', () => {
+    const p29 = pay(20, [card('a', '19.71')])
+    expect([lines(p29), toCard(20, p29)]).toEqual([[['PWC-a', '19.70', '0.01', null]], 30])
+    const p1 = pay(20, [card('a', '19.99')])
+    expect([lines(p1), toCard(20, p1)]).toEqual([[['PWC-a', '19.70', '0.29', null]], 30])
+  })
+
+  it('the store credit when there is no gift card: £19.85 chosen on £20.00 uses £19.70', () => {
+    const payment = pay(20, [], '19.85')
+    expect([payment.storeCredit, toCard(20, payment)]).toEqual([19.7, 30])
+  })
+
+  it('the last gift card first, then the one before it; a card left paying nothing is no line of the payment and has no problem', () => {
+    const payment = pay(20, [card('a', '19.80'), card('b', '0.10')])
+    expect([payment.giftCards, lines(payment), toCard(20, payment)]).toEqual([
+      [{ giftCardId: 'a', amount: 19.7 }],
+      [
+        ['PWC-a', '19.70', '0.10', null],
+        ['PWC-b', '0.00', '0.10', null],
+      ],
+      30,
+    ])
+  })
+
+  it('a gift card before the store credit: £19.00 store credit and a £0.90 card on £20.00, the card gives back 20p', () => {
+    const payment = pay(20, [card('a', '0.90')], '19.00')
+    expect([payment.storeCredit, payment.giftCards, toCard(20, payment)]).toEqual([19, [{ giftCardId: 'a', amount: 0.7 }], 30])
+  })
+
+  it('nothing changes at 0p, 30p or more, or when everything given back still could not make 30p (an order under 30p)', () => {
+    expect(toCard(20, pay(20, [card('a', '20.00')]))).toBe(0)
+    expect(lines(pay(20, [card('a', '19.70')]))).toEqual([['PWC-a', '19.70', '0.00', null]])
+    expect(lines(pay(20, [card('a', '19.69')]))).toEqual([['PWC-a', '19.69', '0.00', null]])
+    const tiny = pay(0.2, [], '0.10')
+    expect([tiny.storeCredit, toCard(0.2, tiny)]).toEqual([0.1, 10])
   })
 })

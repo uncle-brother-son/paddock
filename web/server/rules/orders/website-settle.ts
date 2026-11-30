@@ -19,6 +19,7 @@ import type { StripeClient } from '@/server/stripe/client'
 import { sendOptions, type StripeTiming } from '@/server/stripe/deadline'
 import type { ResolvedCard } from '@/server/stripe/saved-card'
 import { finaliseOrder, type FinaliseOutcome } from './finalise-order'
+import { deleteMadeStripeCustomers } from './made-customer-stripe'
 import type { PendingSnapshot, WebsiteSnapshot } from './pending-order'
 import { isMissing, settleIntent, stripeMessage } from './reader-order'
 import { undoOrder, type UndoOutcome } from './undo-order'
@@ -141,15 +142,21 @@ export async function finaliseWebsitePayment(
   return { status: 'paid', reason: outcome.alreadyPaid ? 'already_paid' : 'finalised', paymentIntentId: paymentIntent.id }
 }
 
-/** The one undo, as an outcome: given back and gone, or left for a person (changed since, or a fault). */
-export async function undoWebsiteOrder(db: Db, orderId: string, why: string, options: WebsiteSettleOptions): Promise<WebsiteSettleOutcome> {
+/**
+ * The one undo, as an outcome: given back and gone, or left for a person (changed since, or a fault). W89c2 (S6): a
+ * guest's record it removed has its Stripe customer deleted straight after (reconcile does it if this fails).
+ */
+export async function undoWebsiteOrder(db: Db, stripe: StripeClient, orderId: string, why: string, options: WebsiteSettleOptions): Promise<WebsiteSettleOutcome> {
   let undone: UndoOutcome
   try {
     undone = await undoOrder(db, orderId, { actor: options.actor, requestId: options.requestId, why })
   } catch (err) {
     return { status: 'pending', reason: 'undo_failed', detail: explain(err) }
   }
-  if (undone.undone) return { status: 'not_paid', reason: 'undone' }
+  if (undone.undone) {
+    await deleteMadeStripeCustomers(db, stripe, { actor: options.actor, requestId: options.requestId, orderId, limit: 1, ...(options.timing ? { timing: options.timing } : {}) })
+    return { status: 'not_paid', reason: 'undone' }
+  }
   switch (undone.reason) {
     case 'gone':
       return { status: 'not_paid', reason: 'gone' }
@@ -230,7 +237,7 @@ export async function settleWebsiteOrder(db: Db, stripe: StripeClient, orderId: 
       // Stripe answers 404 to a key of the other mode for an intent that exists (W11a): "never existed" only in its own.
       const sameMode = typeof record.livemode === 'boolean' && record.livemode === stripe.keyLivemode
       if (!sameMode || options.caller === 'webhook') return { status: 'pending', reason: sameMode ? 'not_found' : 'other_mode', detail: intentId }
-      return undoWebsiteOrder(db, orderId, `Stripe has no payment ${intentId} for this website order.`, options)
+      return undoWebsiteOrder(db, stripe, orderId, `Stripe has no payment ${intentId} for this website order.`, options)
     }
     return { status: 'pending', reason: 'unclear', detail: stripeMessage(err) ?? explain(err) }
   }
@@ -243,5 +250,5 @@ export async function settleWebsiteOrder(db: Db, stripe: StripeClient, orderId: 
   const settled = await settleIntent(stripe, { payment_intent_id: intentId, livemode: record.livemode }, options.timing)
   if (settled.kind === 'succeeded') return finaliseWebsitePayment(db, stripe, orderId, record, settled.paymentIntent, options)
   if (settled.kind === 'unclear') return { status: 'pending', reason: settled.cause === 'not_found' ? 'other_mode' : 'unclear', detail: settled.message }
-  return undoWebsiteOrder(db, orderId, `The website payment ${intentId} wasn't completed (${settled.status}): cancelled, and the order undone.`, options)
+  return undoWebsiteOrder(db, stripe, orderId, `The website payment ${intentId} wasn't completed (${settled.status}): cancelled, and the order undone.`, options)
 }

@@ -33,13 +33,28 @@ export const WEBSITE_WORDS = {
   waiver_unavailable: "We couldn't load the Health & Safety terms just now, so nothing has been booked or charged. Please try again in a moment.",
   /** The payment couldn't be started (W89a plan 3.1 step 5): the order was undone. */
   payment_not_started: "We couldn't start the payment. Nothing has been charged. Please try again.",
-  /** The payment's start got no clear answer: held for the automatic check. */
-  payment_unconfirmed: "We're still confirming your payment. You won't be charged twice. We'll email you as soon as it's done, or please try again in a few minutes.",
+  /**
+   * The payment's start got no clear answer: held for the automatic check. The page never got a way to pay, so nothing
+   * can be charged; reconcile undoes the order at 15 minutes, and until then Pay again is refused (W89c2, review S5:
+   * the lead's draft, 30 Nov, for Wayne on the preview).
+   */
+  payment_unconfirmed: "We couldn't start the payment, and nothing has been or will be charged. Please try again in 15 minutes.",
   /** T1 failed in the database and was rolled back. */
   not_saved: "Something went wrong and your order wasn't placed. Nothing has been charged. Please try again.",
   /** Anything with no words of its own. */
   cannot_buy: "We couldn't place your order. Nothing has been charged. Please check your order and try again, or get in touch.",
+  // W89c2 (W89c review S2; the lead's words, 30 Nov): the route layer's own refusals on a website route
+  // (server/http/website-refusals.ts), never the staff sentences.
+  /** CONFLICT: a press with this key is still running. */
+  still_working: "We're still working on your last request. Please wait a moment and try again.",
+  /** CONFLICT, `key_stuck`: a press with this key started over 5 minutes ago and never finished (the Worker stopped). */
+  key_stuck: 'Something went wrong part way through. Please check your email or your account before paying again.',
+  /** IDEMPOTENCY_MISMATCH: the key was used for a different body. */
+  refresh_needed: 'Something changed. Please check your order and try again.',
 } as const satisfies Record<WebsiteOrderRefusalReason, string | ((pence: number) => string)>
+
+/** W89c2 (S2): VALIDATION from the route layer (the request's shape), with the fields when known. */
+export const ROUTE_DETAILS_WORDS = 'Please check your details and try again.'
 
 /** What settle says about a payment that hasn't ended paid (W89a plan 3.1 step 7, L21). */
 export const SETTLE_WORDS = {

@@ -3625,7 +3625,9 @@ nothing written. The order places none of it until W89c.
   a minute); past it, every code in the request is "too many tries" and none is used, so the limit says nothing about
   which codes exist. The bag's own promo code counts the same way. A discount refused by the promo rule is answered in
   the checkout's reasons (`discountProblem`, from the rule's words). The answer holds only what was typed: a gift card's
-  last four, never its id.
+  last four, never its id. **WQ142 (Wayne, 30 Nov):** a once-per-customer code (`one_use_per_customer`) counts per
+  customer record online too, so a guest (always a new record, WQ140) can use it again under another real email; it is
+  not kept to signed-in customers. Nothing is built for it (W89c2).
 - **Delivery** (backend log 12, WQ95, WQ96, L15): in checkout mode `delivery.method` decides every product that can go
   either way and a physical gift card (Collect keeps them; the bag still posts them); posted-only items always post. The
   typed address is the basket's shipping address, the country fixed.
@@ -3662,8 +3664,8 @@ built). Behind the switch kind `website_orders`, which stays off: every staff ro
   CONFLICT DO NOTHING`, so an email on file in any case, or one another guest has just taken, writes nothing and T1
   refuses `email_needs_code`, 403). The pending record says `customer_made`, and the one undo removes the record
   (`REMOVE_MADE_CUSTOMER_SQL`, its own statement under the customer's lock) unless a login or anything else names it by
-  then; the audit row says `customerMade` and `customerRemoved`. Names come from Contact, else the delivery address,
-  else the holder's own place; a date of birth only when it is a real date. A signed-in customer's held date of birth is
+  then; the audit row says `customerMade` and `customerRemoved`. Names come from Contact, else the holder's own place,
+  else the delivery address (W89c2, S4); a date of birth only when it is a real date. A signed-in customer's held date of birth is
   used on their place and never sent back or written over; what the order brings (date of birth, mobile, address, the
   two news ticks) is saved only where the record holds none, by T2 (or T1 with nothing to pay).
 - **T1 is the staff order's** (`place-order.ts`: `orderLockTargets`, the one facts read with the bag's columns,
@@ -3708,3 +3710,46 @@ built). Behind the switch kind `website_orders`, which stays off: every staff ro
   in 50 races, two guests with one email, the undo against a staff order for the record each way),
   `orders/waiver-version.test.ts`, `server/http/link-token.test.ts` and `server/http/turnstile.test.ts`, and the older
   tests whose pins moved (named in the brief's report).
+
+## The W89c review's fixes (W89c2)
+
+Brief W89c2 (the W89c review's S1 to S7; WQ142). Still dark (`website_orders` off); staff routes, answers and words are
+unchanged.
+
+- **S1, the card never pays 1p to 29p** (`choosePayment`, `checkout-quote.ts`; `STRIPE_MINIMUM_PENCE`): Stripe's smallest
+  card payment in GBP is 30p, and a PaymentIntent for less is refused. When store credit and gift cards leave the card
+  1p to 29p, the shortfall to 30p is taken back off the last gift card used, then the ones before it, then the store
+  credit, so the card pays exactly 30p (due £20.00, a £19.85 gift card: it pays £19.70 and keeps 15p). The quote and
+  the order share the function, so they stay equal. When all of them together can't make 30p (an order of under 30p),
+  nothing is taken back (W89c2 report: a decision for later). The fake refuses an intent under 30p in GBP
+  (`amount_too_small`), as Stripe does.
+- **S2, the route layer's refusals in the website's words** (`server/http/website-refusals.ts`, from `defineRoute` on
+  `public` and `customer` routes only): CONFLICT is `still_working` (a press with the key still running) or `key_stuck`
+  (it stopped part way, over 5 minutes ago); IDEMPOTENCY_MISMATCH is `refresh_needed`; the route's VALIDATION (the
+  request's shape, a missing press key) is `details_needed`, "Please check your details and try again.", with each field
+  zod named (`fields`, "not valid") and `field` as before. The words are the lead's (`website-words.ts`). A handler's own
+  refusals are untouched.
+- **S3, a gate before the press key** (`RouteConfig.gate`, `idempotencyKeySeen`): the order routes' switch, link secret,
+  press limit and Turnstile run after the input is read and before the key is claimed, so a refused press writes no
+  `api_idempotency` row and its key stays unused. A key already seen goes straight to its stored answer (or CONFLICT,
+  or IDEMPOTENCY_MISMATCH) without the gate, as before: its Turnstile token was spent by its first press.
+- **S4, a guest's name:** Contact (`buyer`), then their own place on a booking or event they attend, then the delivery
+  address (it may be a friend's).
+- **S5, `payment_unconfirmed`:** "We couldn't start the payment, and nothing has been or will be charged. Please try
+  again in 15 minutes." (the lead's draft, for Wayne on the preview). Reconcile undoes such an order at 15 minutes;
+  until then the same customer is refused (Q10's `order_still_processing` signed in, `email_needs_code` as a guest).
+- **S6, a guest's Stripe customer goes with their record** (`made-customer-stripe.ts`): the undo that removes a record
+  T1 made writes `customer.stripe_to_delete` (the record, its order, its Stripe customer when known) in its own
+  transaction. Straight after, outside it, the press that undid the order deletes it (the order route's definite
+  refusal, settle); reconcile's scheduled run deletes whatever is still owed, at most 5 a run, after its items
+  (a failure, a Worker that died, reconcile's own undo, the manual close). `customer.stripe_deleted` says it is done. A
+  DELETE takes no key at Stripe; "No such customer" counts as done. A record that never learnt its Stripe customer is
+  found by its `supabase_customer_id` tag, only 2 minutes after the undo (Stripe's search lags). Owed for 30 days.
+- **S7, Turnstile tied to the check and the site** (`server/http/turnstile.ts`): siteverify's `action` must be the
+  widget's (`pay` on Pay, `email` on the email check) and its `hostname` one of the site's: the preview's
+  (`paddock.paddock-55d.workers.dev`), `localhost` off production, and each host in `TURNSTILE_HOSTNAMES` (commas; the
+  live domain at go-live). Cloudflare's dummy test keys answer `example.com`, so they don't pass on the preview.
+- Tests: `orders/website-order.test.ts` ("W89c2": the review's R2 to R6, the 15p and 29p cases, S6 each way),
+  `orders/checkout-quote.test.ts` (S1's walk-back), `server/http/idempotency.test.ts` (S2, S3 beside the staff words,
+  which are unchanged), `server/http/turnstile.test.ts` (S7), `orders/website-postgres.test.ts` (the CONFLICT words),
+  `server/api-allowlist.test.ts` (the guard is in the gate).

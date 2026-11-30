@@ -35,7 +35,8 @@ const PUBLIC_POST_READS: readonly string[] = ['app/api/v1/shop/bag-quote/route.t
  * finishes or undoes the one order its link token opens.
  */
 const PUBLIC_WRITES: Readonly<Record<string, { guard: RegExp; idempotent: boolean }>> = {
-  'app/api/v1/shop/orders/route.ts': { guard: /turnstilePasses\(request\)/, idempotent: true },
+  // W89c2 (W89c review S3, S7): Turnstile, for Pay's widget, inside the route's gate (run before its press key is claimed).
+  'app/api/v1/shop/orders/route.ts': { guard: /\bgate: async \(request\) => \{(?:(?!\n {4}\},)[\s\S])*turnstilePasses\(request, 'pay'\)/, idempotent: true },
   'app/api/v1/shop/orders/[orderId]/settle/route.ts': { guard: /orderTokenFits\(input\.orderId, input\.token\)/, idempotent: false },
 }
 /** A file Next answers requests with, whatever its extension. */

@@ -114,6 +114,7 @@ import {
 } from './reader-flow'
 import { cancelReaderOrder, finaliseReaderOrderFound, otherModeMessage, settleIntent, type ReaderRouteOptions } from './reader-order'
 import { undoOrder } from './undo-order'
+import { deleteMadeStripeCustomers, MAX_STRIPE_CUSTOMER_DELETES_PER_RUN } from './made-customer-stripe'
 import { CLAIMS_DUE_SQL, claimRefusal, findCardPart, finishClaim, readClaim, type CardPart, type Claim } from '@/server/rules/bookings/refunds'
 import { finishEventClaim } from '@/server/rules/events/cancel-places'
 import { EVENT_BOOKING_CLAIMS_DUE_SQL, ORDER_CLAIMS_DUE_SQL, readEventBookingClaim, readOrderClaim, stepEClaimRefusal, type EventBookingClaim, type OrderClaim } from '@/server/rules/refunds/claims'
@@ -2312,6 +2313,12 @@ export async function reconcile(db: Db, stripeClient: StripeClient, options: Rec
   }
   // W40 (L3): steps over the run's cap wait for the next run, as anything over its bounds does.
   result.deferred += stepsWaiting.length - steps.length
+  // W89c2 (W89c review S6): the Stripe customers of guests' records an undo removed, still owed a delete (this run's undos
+  // included). The scheduled run only, inside its budget, at most MAX_STRIPE_CUSTOMER_DELETES_PER_RUN, after everything
+  // else: housekeeping, never an item, and it never throws (one not done is owed again next run). Not after a refused key.
+  if (options.actor.type === 'system' && !result.stripeRefused && now() - started < options.budgetMs) {
+    await deleteMadeStripeCustomers(db, watched.client, { actor: options.actor, requestId: options.requestId, limit: MAX_STRIPE_CUSTOMER_DELETES_PER_RUN, ...(timing ? { timing } : {}) })
+  }
   // W67 (L-new): the memberships this run read, so each is read once a day. Only a note for the order: a run that can't
   // write it reads them again next run (nothing is listed twice: the listing looks for its own row).
   try {

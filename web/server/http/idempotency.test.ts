@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { ApiError } from './errors'
 import { hashRequest, KEY_STUCK_MESSAGE, KEY_STUCK_MINUTES, stableStringify, stripeIdempotencyKey } from './idempotency'
 import { fakeDb, staffRequest, testRouteFactory } from './test-helpers'
+import { ROUTE_DETAILS_WORDS, WEBSITE_WORDS } from '@/server/rules/orders/website-words'
 
 const KEY = '11111111-2222-4333-8444-555555555555'
 const input = z.object({ amount: z.number() })
@@ -219,6 +220,114 @@ describe('idempotent routes', () => {
     await route(post({ amount: 10 }))
 
     expect(seen).toHaveBeenCalledWith(KEY)
+  })
+})
+
+// Brief W89c2 (the W89c review's S2 and S3). The staff route's own words above are unchanged: these hold the website's.
+describe("W89c2: the website's routes (public, customer) word the route layer's refusals; a gate runs before the key is claimed", () => {
+  const sitePost = (body: unknown, key: string | null = KEY, headers: Record<string, string> = {}) =>
+    new Request('https://worker.test/api/v1/shop/orders', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(key ? { 'idempotency-key': key } : {}), ...headers },
+      body: JSON.stringify(body),
+    })
+
+  it('S2: still running, stopped part way, another body and a bad shape, each in the website\'s reason and words; never a staff sentence', async () => {
+    const fake = fakeDb()
+    const handler = vi.fn(() => new Promise<{ runs: number }>(() => {}))
+    const { defineRoute } = testRouteFactory(fake.db)
+    const route = defineRoute({ auth: 'public', input, output, idempotent: true }, handler)
+    void route(sitePost({ amount: 10 }))
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1))
+
+    const texts: string[] = []
+    const answer = async (request: Request) => {
+      const response = await route(request)
+      const text = await response.text()
+      texts.push(text)
+      return [response.status, JSON.parse(text) as unknown] as const
+    }
+    expect(await answer(sitePost({ amount: 10 }))).toMatchObject([
+      409,
+      { error: { code: 'CONFLICT', message: WEBSITE_WORDS.still_working, details: { reason: 'still_working', message: WEBSITE_WORDS.still_working } } },
+    ])
+    Object.assign([...fake.idempotency.values()][0] as object, { stuck: true })
+    expect(await answer(sitePost({ amount: 10 }))).toMatchObject([409, { error: { code: 'CONFLICT', message: WEBSITE_WORDS.key_stuck, details: { reason: 'key_stuck', message: WEBSITE_WORDS.key_stuck } } }])
+    expect(await answer(sitePost({ amount: 20 }))).toMatchObject([422, { error: { code: 'IDEMPOTENCY_MISMATCH', message: WEBSITE_WORDS.refresh_needed, details: { reason: 'refresh_needed' } } }])
+    expect(await answer(sitePost({ amount: 'ten' }, crypto.randomUUID()))).toMatchObject([
+      400,
+      { error: { code: 'VALIDATION', field: 'amount', message: ROUTE_DETAILS_WORDS, details: { reason: 'details_needed', fields: [{ path: 'amount', reason: 'invalid', message: "This isn't valid." }] } } },
+    ])
+    expect(await answer(sitePost({ amount: 10 }, null))).toMatchObject([
+      400,
+      { error: { code: 'VALIDATION', field: 'Idempotency-Key', message: ROUTE_DETAILS_WORDS, details: { reason: 'details_needed', fields: [] } } },
+    ])
+    for (const text of texts) expect(text).not.toMatch(/already being processed|manager|Orders page|Idempotency-Key was already used|expected number|16 to 128/)
+    expect(handler).toHaveBeenCalledTimes(1)
+  })
+
+  it("S2: a customer route the same; a handler's own refusal is left as it is", async () => {
+    const fake = fakeDb()
+    const { defineRoute } = testRouteFactory(fake.db)
+    const route = defineRoute({ auth: 'customer', input, output, idempotent: true }, async () => {
+      throw new ApiError('CONFLICT', 'Its own words.', { details: { reason: 'within_24_hours', message: 'Its own words.' } })
+    })
+    const signedIn = (body: unknown) => {
+      fake.query.mockResolvedValueOnce([{ id: 'customer-1', email: 'sam@example.com', auth_user_id: 'auth-1' }])
+      return route(sitePost(body, KEY, { authorization: 'Bearer a-token' }))
+    }
+    expect(await (await signedIn({ amount: 10 })).json()).toMatchObject({ error: { code: 'CONFLICT', message: 'Its own words.', details: { reason: 'within_24_hours' } } })
+    expect(await (await signedIn({ amount: 20 })).json()).toMatchObject({ error: { code: 'IDEMPOTENCY_MISMATCH', details: { reason: 'refresh_needed' } } })
+  })
+
+  it('S3: a press its gate refuses claims no key and stores nothing, and the key can be used once the gate passes', async () => {
+    const fake = fakeDb()
+    let open = false
+    const gate = vi.fn(async () => {
+      if (!open) throw new ApiError('FORBIDDEN', "We couldn't check this was you.", { details: { reason: 'security_check' } })
+    })
+    const handler = vi.fn(async () => ({ runs: 1 }))
+    const { defineRoute } = testRouteFactory(fake.db)
+    const route = defineRoute({ auth: 'public', input, output, idempotent: true, gate }, handler)
+    for (let i = 0; i < 5; i += 1) expect((await route(sitePost({ amount: 10 }, crypto.randomUUID()))).status).toBe(403)
+    const refused = await route(sitePost({ amount: 10 }))
+    expect(await refused.json()).toMatchObject({ error: { code: 'FORBIDDEN', details: { reason: 'security_check' } } })
+    expect(fake.idempotency.size).toBe(0)
+    expect(fake.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT INTO api_idempotency'))).toHaveLength(0)
+    expect(handler).not.toHaveBeenCalled()
+    // The same key, now passing: it was never used.
+    open = true
+    expect(await (await route(sitePost({ amount: 10 }))).json()).toMatchObject({ ok: true, data: { runs: 1 } })
+    expect(fake.idempotency.size).toBe(1)
+  })
+
+  it('S3: a key seen before goes to its stored answer without the gate (its token was redeemed by its first press)', async () => {
+    const fake = fakeDb()
+    const gate = vi.fn(async () => {})
+    const handler = vi.fn(async () => ({ runs: 1 }))
+    const { defineRoute } = testRouteFactory(fake.db)
+    const route = defineRoute({ auth: 'public', input, output, idempotent: true, gate }, handler)
+    const first = await (await route(sitePost({ amount: 10 }))).json()
+    gate.mockImplementation(async () => {
+      throw new ApiError('FORBIDDEN', 'refused')
+    })
+    const again = await route(sitePost({ amount: 10 }))
+    expect([await again.json(), again.headers.get('idempotency-replayed')]).toEqual([first, 'true'])
+    expect([gate.mock.calls.length, handler.mock.calls.length]).toEqual([1, 1])
+  })
+
+  it('S3: on a route with no key, the gate runs before the handler; the input is read first (a bad shape never reaches it)', async () => {
+    const fake = fakeDb()
+    const order: string[] = []
+    const { defineRoute } = testRouteFactory(fake.db)
+    const route = defineRoute(
+      { auth: 'public', input, output, gate: async () => void order.push('gate') },
+      async () => (order.push('handler'), { runs: 1 })
+    )
+    expect((await route(sitePost({ amount: 'ten' }, null))).status).toBe(400)
+    expect(order).toEqual([])
+    expect((await route(sitePost({ amount: 10 }, null))).status).toBe(200)
+    expect(order).toEqual(['gate', 'handler'])
   })
 })
 

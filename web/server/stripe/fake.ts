@@ -864,6 +864,8 @@ export class FakeStripe implements StripeClient {
   readonly paymentIntents: StripeClient['paymentIntents'] = {
     create: (params, options) =>
       this.run('paymentIntents.create', params, options, () => {
+        // W89c2 (W89c review S1): Stripe's smallest card payment in GBP is 30p; less is refused, as Stripe refuses it.
+        if (params.currency === 'gbp' && params.amount < 30) throw fakeStripeErrors.invalid('amount_too_small', 'Amount must be at least £0.30 gbp')
         const confirmed = params.confirm === true
         const customer = typeof params.customer === 'string' ? params.customer : null
         if (customer !== null) this.customer(customer)
@@ -1344,6 +1346,13 @@ export class FakeStripe implements StripeClient {
         )
         return { object: 'search_result', data: found, has_more: false, url: '/fake', next_page: null }
       }) as unknown as Promise<Stripe.ApiSearchResult<Stripe.Customer>>,
+
+    // W89c2 (S6): a DELETE, so Stripe takes no key (one is ignored); a customer already gone is "No such customer".
+    del: (id, _params, options) =>
+      this.run('customers.del', { id }, options?.idempotencyKey ? options : undefined, () => {
+        if (!this.customersById.delete(id)) throw fakeStripeErrors.missing(`customer: '${id}'`)
+        return { id, object: 'customer', deleted: true } as Stripe.DeletedCustomer
+      }),
 
     // W32: a customer balance transaction adds its amount to the customer's balance (below 0: credit), as Stripe's.
     createBalanceTransaction: (id, params, options) =>

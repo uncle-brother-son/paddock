@@ -120,6 +120,17 @@ export async function claimIdempotencyKey(
   return { status: existing.http_status, body: existing.response }
 }
 
+/**
+ * W89c2 (W89c review S3): whether the key has a row already (a press with it running, finished, or stopped part way),
+ * read without claiming it. A route's gate (defineRoute's `gate`) runs only for a key with none, before the claim, so a
+ * press the gate refuses writes nothing; a key seen before goes on to the claim as ever (its stored answer, CONFLICT or
+ * IDEMPOTENCY_MISMATCH), with no second gate (its Turnstile token was redeemed by its first press).
+ */
+export async function idempotencyKeySeen(db: Queryable, scope: IdempotencyScope): Promise<boolean> {
+  const rows = await db.query<IdempotencyRow>(CLAIMED_KEY_SQL, [scope.actorType, scope.actorId, scope.endpoint, scope.key])
+  return rows.length > 0
+}
+
 /** Stores the handler's final response against the claimed key. */
 export async function completeIdempotencyKey(db: Queryable, scope: IdempotencyScope, response: StoredResponse): Promise<void> {
   await db.query(

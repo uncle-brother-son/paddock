@@ -8,6 +8,7 @@ import 'server-only'
 import { audit } from '@/server/audit'
 import { inOpenTransaction, isDeadlock, type Db, type Tx } from '@/server/db'
 import { lockForOrder } from './locks'
+import { STRIPE_CUSTOMER_TO_DELETE } from './made-customer-stripe'
 import { heldBookingsOf, type PendingSnapshot } from './pending-order'
 
 export type UndoOutcome =
@@ -308,7 +309,7 @@ WHERE c.id = $1::uuid AND c.auth_user_id IS NULL
   AND NOT EXISTS (SELECT 1 FROM store_credit_transactions x WHERE x.customer_id = c.id)
   AND NOT EXISTS (SELECT 1 FROM promo_code_redemptions x WHERE x.customer_id = c.id)
   AND NOT EXISTS (SELECT 1 FROM promo_codes x WHERE x.restricted_customer_id = c.id)
-RETURNING c.id`
+RETURNING c.id, c.stripe_customer_id`
 
 /** W86c1: each session's places to give back (a private one goes back to empty), from every booking on it. */
 export function placesBySession(bookings: readonly BookingPart[]): Array<{ session_id: string; booking_type: string | null; party: number }> {
@@ -512,7 +513,11 @@ export async function undoInTransaction(tx: Tx, orderId: string, options: UndoOp
   // W89c (W89a plan L5): a guest's record this order's T1 made goes with it, unless something else names it now.
   const record = order.reader_payment
   const made = record?.method === 'website' && record.customer_made === true
-  const customerRemoved = made ? (await tx.query(REMOVE_MADE_CUSTOMER_SQL, [order.customer_id])).length === 1 : false
+  const removedRows = made ? await tx.query<{ id: string; stripe_customer_id: string | null }>(REMOVE_MADE_CUSTOMER_SQL, [order.customer_id]) : []
+  const customerRemoved = removedRows.length === 1
+  // W89c2 (S6): its Stripe customer, deleted after this transaction (made-customer-stripe.ts). The record's own id, else
+  // the one the order's intent was made for; none: found by its tag.
+  const stripeCustomerId = removedRows[0]?.stripe_customer_id ?? (record?.method === 'website' ? record.stripe_customer_id : null) ?? null
 
   // 5. The record, with the full snapshot and what went, as the rows themselves are gone (W03-decisions Q20).
   //    W13: after a compensation, what it cancelled and refunded first (order.compensate).
@@ -524,6 +529,10 @@ export async function undoInTransaction(tx: Tx, orderId: string, options: UndoOp
       action: 'order.undo',
       details: { why: options.why, snapshot: order.reader_payment, parts: partsForRecord(parts), removed: done, ...(made ? { customerMade: true, customerRemoved } : {}) },
     },
+    // W89c2 (S6): the removed record's Stripe customer is owed a delete until `customer.stripe_deleted` says it is done.
+    ...(customerRemoved
+      ? [{ ...entry, action: STRIPE_CUSTOMER_TO_DELETE, entityType: 'customer', entityId: order.customer_id, details: { orderId, stripeCustomerId } }]
+      : []),
   ])
   return { undone: true }
 }

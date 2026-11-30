@@ -115,6 +115,12 @@ export const websiteOrderRefusalReasonSchema = z.enum([
   'payment_unconfirmed',
   'not_saved',
   'cannot_buy',
+  // W89c2 (W89c review S2): the route layer's own refusals on the website's routes (`public` and `customer`), in the
+  // website's words: CONFLICT (a press with the key still running; `key_stuck`: it stopped part way, over 5 minutes ago),
+  // IDEMPOTENCY_MISMATCH (the key was used for another body). Its VALIDATION is `details_needed`.
+  'still_working',
+  'key_stuck',
+  'refresh_needed',
 ])
 export type WebsiteOrderRefusalReason = z.infer<typeof websiteOrderRefusalReasonSchema>
 

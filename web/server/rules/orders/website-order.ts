@@ -57,6 +57,7 @@ import { checkoutFields, choosePayment, codesTyped, discountCode, discountProble
 import { pence } from './collect-saved-card'
 import { loadBasketFactsWith, type BasketFacts } from './load-basket'
 import { lockForOrder } from './locks'
+import { deleteMadeStripeCustomers } from './made-customer-stripe'
 import { giftCardRedemptions, heldBookings, type WebsiteSnapshot } from './pending-order'
 import { bookingsOrderPart, bookingsToWrite, inTransaction, orderLockTargets, writeOrder, type T1Seen } from './place-order'
 import { priceFromFacts, type PriceBasketOptions } from './price-basket'
@@ -185,6 +186,9 @@ const WEBSITE_REASONS = new Set<string>([
   'payment_unconfirmed',
   'not_saved',
   'cannot_buy',
+  'still_working',
+  'key_stuck',
+  'refresh_needed',
 ])
 const isWebsiteReason = (reason: string): reason is WebsiteOrderRefusalReason => WEBSITE_REASONS.has(reason)
 
@@ -236,19 +240,21 @@ function splitName(name: string): { firstName: string; lastName: string } {
 }
 
 /**
- * The guest's names, in the order the checkout asks them (WQ131): Contact's (`buyer`) when no other section asks, else
- * the delivery address's, else their own place on the first booking or event they attend. Null when none is whole.
+ * The guest's names (WQ131 asks them in Contact only when no other section does). W89c2 (W89c review S4): Contact's
+ * (`buyer`) first, then their own place on the first booking or event they attend ("You" is always the guest), then the
+ * delivery address's last (it may be someone else's: a gift posted to a friend). Null when none is whole.
  */
 function guestNames(input: GuestOrderInput): { firstName: string; lastName: string } | null {
   const buyer = { firstName: trimmed(input.buyer?.firstName), lastName: trimmed(input.buyer?.lastName) }
   if (buyer.firstName && buyer.lastName) return buyer
-  const address = input.delivery?.address
-  if (address && trimmed(address.firstName) && trimmed(address.lastName)) return { firstName: trimmed(address.firstName), lastName: trimmed(address.lastName) }
   const own =
     (input.bookings ?? []).find((line) => line.accountHolderAttending !== false)?.guests?.[0]?.name ??
     (input.events ?? []).find((line) => line.accountHolderAttending)?.attendees?.[0]?.name
   const split = own ? splitName(own) : null
-  return split && split.firstName && split.lastName ? split : null
+  if (split && split.firstName && split.lastName) return split
+  const address = input.delivery?.address
+  if (address && trimmed(address.firstName) && trimmed(address.lastName)) return { firstName: trimmed(address.firstName), lastName: trimmed(address.lastName) }
+  return null
 }
 
 /** A day the calendar has, "YYYY-MM-DD" (a date the record's column can take). */
@@ -726,12 +732,15 @@ export async function placeWebsiteOrder(db: Db, input: CustomerOrderInput | Gues
   const timing = stripeTiming(deps.startedAt, deps.now ?? Date.now)
   const made = await createWebsiteIntent(db, stripe, pending, timing)
   if (made.outcome === 'definite') {
+    const actor = { type: 'customer' as const, id: placed.customerId }
     try {
-      await undoOrder(db, placed.orderId, { actor: { type: 'customer', id: placed.customerId }, requestId: deps.requestId, why: `The website payment couldn't be started. ${made.detail}` })
+      await undoOrder(db, placed.orderId, { actor, requestId: deps.requestId, why: `The website payment couldn't be started. ${made.detail}` })
     } catch (err) {
       // Nothing can be taken (no intent), so the refusal still stands; reconcile undoes the order.
       throw websiteRefusal('payment_not_started', { logDetail: `The undo failed: ${explain(err)}` })
     }
+    // W89c2 (S6): a guest's record the undo removed takes its Stripe customer with it (reconcile, if this fails).
+    await deleteMadeStripeCustomers(db, stripe, { actor, requestId: deps.requestId, orderId: placed.orderId, limit: 1, timing })
     throw websiteRefusal('payment_not_started', { logDetail: made.detail })
   }
   if (made.outcome === 'unknown') throw websiteRefusal('payment_unconfirmed', { orderId: placed.orderId, logDetail: made.detail })
