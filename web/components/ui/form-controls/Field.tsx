@@ -2,6 +2,8 @@
 
 import { useId, type ComponentPropsWithoutRef, type Ref } from 'react'
 
+import { Icon } from '@/components/brand/Icon'
+
 // Figma "Input" (03 UI, 948:9227) and "TextField" (1389:39131): a field on Surface/Card with 4px corners, 16px to
 // its left, its words in Copy 14. Its states, as drawn: empty (the prompt in Text/Muted Primary), focus
 // (Surface/Card Selected), full (the words in Text/Primary) and error (Surface/Card Error, with the message beneath
@@ -13,7 +15,7 @@ import { useId, type ComponentPropsWithoutRef, type Ref } from 'react'
 // field shows its designed focus state in place of the focus ring.
 
 /** What both fields share. Their words are Copy 14 untrimmed: a field draws its own line, so its height is set from the capitals below. */
-const FIELD = 'block w-full rounded-s pr-6 pl-16 text-copy-14 [text-box-trim:none] text-text-primary outline-none transition-colors duration-short ease-smooth placeholder:text-text-muted-primary'
+const FIELD = 'block w-full rounded-s pl-16 text-copy-14 [text-box-trim:none] text-text-primary outline-none transition-colors duration-short ease-smooth placeholder:text-text-muted-primary'
 
 const fill = (wrong: boolean): string => (wrong ? 'bg-surface-card-error' : 'bg-surface-card focus:bg-surface-card-selected')
 
@@ -60,31 +62,55 @@ const described = (note: string | null, noteId: string, error: string | null, er
   return ids.length > 0 ? { 'aria-describedby': ids.join(' ') } : {}
 }
 
-type TextInputProps = Shared & Omit<ComponentPropsWithoutRef<'input'>, 'value' | 'onChange' | 'className' | 'placeholder' | 'id'> & { ref?: Ref<HTMLInputElement> }
+type TextInputProps = Shared &
+  Omit<ComponentPropsWithoutRef<'input'>, 'value' | 'onChange' | 'className' | 'placeholder' | 'id'> & {
+    ref?: Ref<HTMLInputElement>
+    /**
+     * W90a: Figma Input's "Show Icon" (948:9227): an icon at the field's right, in its own box 6px in from the edge
+     * (Figma's 30px "menu", drawn 32 as InputWithSubmit's arrow: the nearest step, Wayne 24 Nov), in Text/Muted
+     * Primary as the checkout draws its `info`. Figma gives it no action and no words, so it is decoration only.
+     */
+    icon?: 'info' | null
+    /** The field's own id (a checkout field that CheckoutNotice links to); one of its own when left out. */
+    id?: string
+  }
 
 /**
  * One line (Figma "Input"): 16px above and below its capitals, as the option chips beside it (42px for Copy 14).
  * The browser sets the line in the middle of the field.
  */
-export function TextInput({ label, value, onValue, error = null, note = null, className, type = 'text', ref, ...rest }: TextInputProps) {
-  const id = useId()
+export function TextInput({ label, value, onValue, error = null, note = null, className, type = 'text', ref, icon = null, id: givenId, ...rest }: TextInputProps) {
+  const ownId = useId()
+  const id = givenId ?? ownId
+  const input = (
+    <input
+      ref={ref}
+      id={id}
+      type={type}
+      value={value}
+      onChange={(event) => onValue(event.target.value)}
+      placeholder={label}
+      aria-invalid={error !== null}
+      {...described(note, `${id}-note`, error, `${id}-error`)}
+      className={`${FIELD} h-[calc(1cap_+_var(--spacing-32))] ${icon ? 'pr-40' : 'pr-6'} ${fill(error !== null)} ${DISABLED}`}
+      {...rest}
+    />
+  )
   return (
     <div data-field="" className={`flex flex-col ${note || error ? 'pb-4' : ''} ${className ?? ''}`}>
       <label htmlFor={id} className="sr-only">
         {label}
       </label>
-      <input
-        ref={ref}
-        id={id}
-        type={type}
-        value={value}
-        onChange={(event) => onValue(event.target.value)}
-        placeholder={label}
-        aria-invalid={error !== null}
-        {...described(note, `${id}-note`, error, `${id}-error`)}
-        className={`${FIELD} h-[calc(1cap_+_var(--spacing-32))] ${fill(error !== null)} ${DISABLED}`}
-        {...rest}
-      />
+      {icon ? (
+        <div className="relative">
+          {input}
+          <span aria-hidden="true" data-field-icon={icon} className="pointer-events-none absolute inset-y-0 right-6 flex w-32 items-center justify-center text-text-muted-primary">
+            <Icon name={icon} />
+          </span>
+        </div>
+      ) : (
+        input
+      )}
       <Beneath note={note} noteId={`${id}-note`} error={error} errorId={`${id}-error`} />
     </div>
   )
@@ -117,7 +143,7 @@ export function TextArea({ label, value, onValue, error = null, note = null, cla
         <div
           aria-hidden="true"
           data-field-copy=""
-          className={`${FIELD} invisible col-start-1 row-start-1 min-h-[calc(1cap_+_1lh_+_var(--spacing-4)_+_var(--spacing-32))] whitespace-pre-wrap [overflow-wrap:break-word] ${AREA_TOP} pb-[calc(var(--spacing-16)_-_(1lh_-_1cap)_/_2_+_var(--spacing-4))]`}
+          className={`${FIELD} pr-6 invisible col-start-1 row-start-1 min-h-[calc(1cap_+_1lh_+_var(--spacing-4)_+_var(--spacing-32))] whitespace-pre-wrap [overflow-wrap:break-word] ${AREA_TOP} pb-[calc(var(--spacing-16)_-_(1lh_-_1cap)_/_2_+_var(--spacing-4))]`}
         >
           {`${value} `}
         </div>
@@ -130,7 +156,7 @@ export function TextArea({ label, value, onValue, error = null, note = null, cla
           placeholder={label}
           aria-invalid={error !== null}
           {...described(note, `${id}-note`, error, `${id}-error`)}
-          className={`${FIELD} col-start-1 row-start-1 resize-none overflow-hidden [overflow-wrap:break-word] ${AREA_TOP} pb-0 ${fill(error !== null)}`}
+          className={`${FIELD} pr-6 col-start-1 row-start-1 resize-none overflow-hidden [overflow-wrap:break-word] ${AREA_TOP} pb-0 ${fill(error !== null)}`}
           {...rest}
         />
       </div>

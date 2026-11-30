@@ -16,6 +16,11 @@ type PriceStepperProps = {
   /** What the amount is, for a screen reader: "Amount". */
   label: string
   className?: string
+  /**
+   * W90a: what the amount reads while it isn't being typed, when that isn't the whole pounds (the store credit's most,
+   * "36.50", as the Worker gives it). Left out: the whole pounds.
+   */
+  shown?: string
 }
 
 const clamp = (value: number, least: number, most: number): number => Math.min(Math.max(value, least), most)
@@ -39,7 +44,7 @@ const digitsOf = (typed: string): string => typed.replace(/\D/g, '').slice(0, 6)
  * them is said aloud. Figma draws no focus state: the fill turns Surface/Card Selected while the amount has focus,
  * as a text field's does (Field.tsx).
  */
-export function PriceStepper({ value, min, max, onChange, label, className }: PriceStepperProps) {
+export function PriceStepper({ value, min, max, onChange, label, className, shown: words }: PriceStepperProps) {
   const id = useId()
   // What is being typed, until it is taken; null while nothing is.
   const [draft, setDraft] = useState<string | null>(null)
@@ -75,7 +80,7 @@ export function PriceStepper({ value, min, max, onChange, label, className }: Pr
     }
   }
 
-  const shown = draft ?? String(value)
+  const shown = draft ?? words ?? String(value)
   const atLeast = typed() <= min
   const atMost = typed() >= max
 

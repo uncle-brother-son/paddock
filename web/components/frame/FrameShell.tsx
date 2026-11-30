@@ -4,6 +4,7 @@ import type { BookAddOn } from '@/lib/book/book'
 import type { FrameContent } from '@/lib/frame/content'
 
 import { Footer } from './Footer'
+import { FooterForPage } from './FooterForPage'
 import { FramePanelsHost } from './FramePanelsHost'
 import { Header } from './Header'
 import { HeaderLogo } from './HeaderLogo'
@@ -37,7 +38,12 @@ export function FrameShell({ variant = 'global', content, bookAddOns = [], child
           <main id="main" tabIndex={-1} data-behind-popups="" className="flex flex-1 flex-col outline-none">
             {children}
           </main>
-          <Footer variant={variant} content={content.footer} />
+          {/* W90a: the checkout's footer (Dark, as drawn) on the checkout's addresses, the site's anywhere else. */}
+          <FooterForPage
+            {...(variant === 'checkout' ? { forced: 'checkout' as const } : {})}
+            global={<Footer content={content.footer} />}
+            checkout={<Footer variant="checkout" theme="dark" content={content.footer} />}
+          />
         </PageTransition>
       </FramePanelsHost>
     </SignInHost>

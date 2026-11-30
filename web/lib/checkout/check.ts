@@ -1,0 +1,106 @@
+import type { BagCheckoutAnswer } from '@/contracts/bag'
+
+// W90a (W89b report; backend log 17): what stops Pay, and where each problem is shown. The Worker's checkout quote
+// names every field it can't go ahead without (`checkout.fields`, by its place in the request: "bookings.0.guests.1.
+// email"); the page adds only what the quote doesn't see: a guest's email, the two halves of a name (the quote takes
+// one name), and the ticks. Each problem has the id of the field it is about, so CheckoutNotice links to it and the
+// field shows the same words beneath it.
+
+/** A problem the page shows: its place (the quote's path, or the page's own), its words, and the field's id. */
+export type Problem = { path: string; message: string; fieldId: string }
+
+/** A field's id in the page, from its path: "bookings.0.guests.1.email" is "checkout-bookings-0-guests-1-email". */
+export const fieldIdOf = (path: string): string => `checkout-${path.replace(/[^A-Za-z0-9]+/g, '-')}`
+
+/**
+ * Where a quote's path is shown: a person's one `name` under their First name (the page asks it in two fields); a
+ * whole list missing ("bookings.0.guests") or a whole address ("delivery.address") at its first field.
+ */
+export function shownAt(path: string): string {
+  if (/\.(guests|attendees)\.\d+\.name$/.test(path)) return path.replace(/\.name$/, '.firstName')
+  if (/^(bookings|events)\.\d+\.(guests|attendees)$/.test(path)) return `${path}.0.firstName`
+  if (path === 'delivery.address') return 'delivery.address.firstName'
+  return path
+}
+
+/** The words for each of the page's own checks (lib/checkout/words.ts holds them; passed in so this stays plain). */
+export type OwnWords = {
+  emailRequired: string
+  emailInvalid: string
+  firstName: string
+  lastName: string
+  terms: string
+  safety: string
+  eventWaiver: string
+  membership: string
+}
+
+/** What the page checks itself. Each list is in the order the sections stand on the page. */
+export type OwnChecks = {
+  /** A guest's email in Contact (signed in: none). */
+  email: string | null
+  /** Every person whose name is asked: their place ("bookings.0.guests.1") and the two halves as typed. */
+  names: { path: string; firstName: string; lastName: string }[]
+  /** The ticks Confirm shows (and Payment's membership agreement), and whether each is ticked. */
+  ticks: { path: 'agreed.terms' | 'agreed.safety' | 'agreed.eventWaiver' | 'agreed.membership'; ticked: boolean }[]
+}
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+/**
+ * Every problem that stops Pay, in the page's order: Contact's email first, then the Worker's fields as it lists them
+ * (a person's last name beside their first), then the ticks. A name the quote already names (an empty name) isn't
+ * named twice.
+ */
+export function problemsOf(quoteFields: BagCheckoutAnswer['fields'], own: OwnChecks, words: OwnWords): Problem[] {
+  const problems: Problem[] = []
+  const add = (path: string, message: string) => {
+    if (problems.some((problem) => problem.path === path)) return
+    problems.push({ path, message, fieldId: fieldIdOf(path) })
+  }
+  if (own.email !== null) {
+    const email = own.email.trim()
+    if (email === '') add('contact.email', words.emailRequired)
+    else if (!EMAIL.test(email)) add('contact.email', words.emailInvalid)
+  }
+  const named = new Map(own.names.map((person) => [person.path, person]))
+  for (const field of quoteFields) {
+    const person = /^(.*)\.name$/.exec(field.path)?.[1]
+    // The quote takes one name, the page asks it in two fields: a name missing is shown under First name in its words.
+    add(shownAt(field.path), person && field.reason === 'required' ? words.firstName : field.message)
+    if (person && named.get(person)?.lastName.trim() === '') add(`${person}.lastName`, words.lastName)
+  }
+  // A name with one half missing goes through the quote (one name is enough for it): the page asks for both.
+  for (const person of own.names) {
+    if (person.firstName.trim() === '' && person.lastName.trim() !== '') add(`${person.path}.firstName`, words.firstName)
+    if (person.firstName.trim() !== '' && person.lastName.trim() === '') add(`${person.path}.lastName`, words.lastName)
+  }
+  for (const tick of own.ticks) if (!tick.ticked) add(tick.path, words[tick.path.slice('agreed.'.length) as 'terms' | 'safety' | 'eventWaiver' | 'membership'])
+  return problems.map((problem, index) => ({ problem, index })).sort((a, b) => rank(a.problem.path) - rank(b.problem.path) || a.index - b.index).map(({ problem }) => problem)
+}
+
+/** The page's sections from the top (Figma's order), so CheckoutNotice lists problems as they stand on the page. */
+const ORDER: readonly RegExp[] = [
+  /^contact\./,
+  /^buyer\.(firstName|lastName)$/,
+  /^delivery\./,
+  /^bookings\./,
+  /^events\./,
+  /^buyer\.dateOfBirth$/,
+  /^storeCredit\./,
+  /^agreed\.membership$/,
+  /^agreed\.safety$/,
+  /^agreed\.eventWaiver$/,
+  /^agreed\.terms$/,
+]
+
+function rank(path: string): number {
+  const found = ORDER.findIndex((pattern) => pattern.test(path))
+  if (found < 0) return ORDER.length
+  // Lines keep their own order: a booking's fields before the next booking's.
+  const line = /^(bookings|events)\.(\d+)\./.exec(path)
+  return found * 1000 + (line ? Number.parseInt(line[2] ?? '0', 10) : 0)
+}
+
+/** The words under one field: the first problem at its path. */
+export const problemAt = (problems: readonly Problem[], path: string): string | null => problems.find((problem) => problem.path === path)?.message ?? null

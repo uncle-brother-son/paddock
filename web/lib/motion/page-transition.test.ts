@@ -96,7 +96,8 @@ describe('what is animated, and when', () => {
 
   it('main and the footer together are the page; the header is outside it and stays', () => {
     const shell = read('components/frame/FrameShell.tsx')
-    expect(shell).toMatch(/<Header [\s\S]*?\/>\s*<PageTransition>\s*<main id="main"[\s\S]*<\/main>\s*<Footer [^>]*\/>\s*<\/PageTransition>/)
+    // W90a: the footer is the page's own (FooterForPage picks the checkout's or the site's by the address), still after main.
+    expect(shell).toMatch(/<Header [\s\S]*?\/>\s*<PageTransition>\s*<main id="main"[\s\S]*<\/main>\s*(\{\/\*[\s\S]*?\*\/\}\s*)?<FooterForPage[\s\S]*?<Footer [^>]*\/>\}[\s\S]*?<Footer [^>]*\/>\}\s*\/>\s*<\/PageTransition>/)
   })
 
   it('the page is keyed by the address\'s path, so a new path is one page leaving and another coming', () => {

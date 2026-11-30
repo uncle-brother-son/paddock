@@ -11,6 +11,11 @@ type PaymentMethodOptionProps = {
   /** Its words, in Copy 14 ("Card"): they are its name, and a press on them chooses it. */
   children: ReactNode
   className?: string
+  /**
+   * W90a: the payment marks at its right (Figma's "Payment types": PaymentMethodIcons 4px apart in a 20px row, which
+   * they overhang, as the checkout's phone options and the saved card draw them). Pictures only: the words name it.
+   */
+  marks?: ReactNode
 }
 
 /**
@@ -21,7 +26,7 @@ type PaymentMethodOptionProps = {
  *
  * The whole row is the radio's label, so a press anywhere on it chooses it.
  */
-export function PaymentMethodOption({ name, value, selected, onSelect, children, className }: PaymentMethodOptionProps) {
+export function PaymentMethodOption({ name, value, selected, onSelect, children, className, marks = null }: PaymentMethodOptionProps) {
   return (
     <label
       data-payment-method=""
@@ -29,6 +34,11 @@ export function PaymentMethodOption({ name, value, selected, onSelect, children,
     >
       <Radio name={name} value={value} checked={selected} onChange={onSelect} />
       <span className="min-w-0 flex-1 text-copy-14 text-text-primary">{children}</span>
+      {marks !== null ? (
+        <span aria-hidden="true" className="flex h-20 shrink-0 items-center gap-4">
+          {marks}
+        </span>
+      ) : null}
     </label>
   )
 }

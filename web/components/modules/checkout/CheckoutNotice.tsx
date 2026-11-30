@@ -1,0 +1,49 @@
+'use client'
+
+import type { MouseEvent } from 'react'
+
+import type { Problem } from '@/lib/checkout/check'
+import { CHECKOUT_COPY as COPY } from '@/lib/checkout/words'
+
+/** Figma's three types: the problems with Pay; a payment the bank didn't confirm (W90b); a total changed at Pay (W90b). */
+export type CheckoutNoticeContent = { type: 'errors'; problems: readonly Problem[] } | { type: 'payment not confirmed' } | { type: 'total changed'; total: string }
+
+/** A link to a field: to it, and focus in it (the window comes to it as focus moves). */
+function toField(event: MouseEvent<HTMLAnchorElement>, fieldId: string) {
+  const field = document.getElementById(fieldId)
+  if (!field) return
+  event.preventDefault()
+  field.scrollIntoView({ block: 'center' })
+  field.focus({ preventScroll: true })
+}
+
+/**
+ * Figma "CheckoutNotice" (05 Modules > Checkout, 1166:11851): words above the Pay button in Text/Error, with no box.
+ * Type=errors: "Please check the following before you pay:" in Copy 12, then each problem as a Link 12 in Text/Error
+ * in a bulleted list (18px in, as drawn), each going to its field (backend log 17). Type=payment not confirmed and
+ * Type=total changed: one line in Copy 12. It is read out when it appears (`role="alert"`): Figma draws nothing for
+ * that, and nothing about it shows.
+ */
+export function CheckoutNotice({ notice }: { notice: CheckoutNoticeContent }) {
+  if (notice.type === 'errors') {
+    return (
+      <div role="alert" data-checkout-notice="errors" className="flex flex-col gap-8">
+        <p className="text-copy-12 text-text-error">{COPY.checkBeforePay}</p>
+        <ul className="list-disc text-copy-12 text-text-error [text-box-trim:none]">
+          {notice.problems.map((problem) => (
+            <li key={problem.path} className="ms-[18px] text-copy-12 text-text-error [text-box-trim:none]">
+              <a href={`#${problem.fieldId}`} onClick={(event) => toField(event, problem.fieldId)} className="text-link-12 text-text-error [text-box-trim:none]">
+                {problem.message}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+    )
+  }
+  return (
+    <div role="alert" data-checkout-notice={notice.type}>
+      <p className="text-copy-12 text-text-error">{notice.type === 'payment not confirmed' ? COPY.paymentNotConfirmed : COPY.totalChanged(notice.total)}</p>
+    </div>
+  )
+}

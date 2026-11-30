@@ -7,6 +7,7 @@ import { Icon } from '@/components/brand/Icon'
 import { Grid } from '@/components/layout/Grid'
 import type { FrameMenuLink } from '@/lib/frame/content'
 import { PAGE_THEME, PAGE_THEME_EVENT, PAGE_THEMED, THEME_FADE } from '@/lib/modules/section'
+import { isCheckoutPath } from '@/lib/routes/checkout'
 import { BOOK_ADDRESS } from '@/lib/sanity/links'
 
 import { FrameButton, FrameButtonLabel, FrameLink } from './FrameButton'
@@ -56,11 +57,13 @@ type HeaderProps = {
  * first, as every link to /book does (components/ui/SiteLink.tsx): inside the frame the booking panel opens over the
  * page (W77); with no panel to open the link is followed. Bag asks useFramePanels too, and opens nothing yet.
  */
-export function Header({ variant = 'global', logo, menuLinks, menuReducedMotion }: HeaderProps) {
+export function Header({ variant: asked = 'global', logo, menuLinks, menuReducedMotion }: HeaderProps) {
   const header = useRef<HTMLElement>(null)
   const burger = useRef<HTMLButtonElement>(null)
   const menuId = useId()
   const pathname = usePathname()
+  // W90a: the checkout's own header on the checkout's addresses (one frame is drawn round every page).
+  const variant = asked === 'checkout' || isCheckoutPath(pathname) ? 'checkout' : 'global'
   const panels = useFramePanels()
 
   const [away, setAway] = useState(false)

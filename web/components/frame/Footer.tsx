@@ -11,6 +11,8 @@ type FooterProps = {
   /** `checkout`: the copyright line and the Terms and Privacy links only, on the checkout's narrower columns. */
   variant?: 'global' | 'checkout'
   content: FrameContent['footer']
+  /** W90a: a mode of its own (the checkout's pages are Dark, footer included, as every Stage 1 checkout frame draws them). */
+  theme?: 'dark'
 }
 
 /**
@@ -38,10 +40,10 @@ function FooterLink({ link }: { link: FrameLink }) {
  * Checkout: the copyright line and the Terms and Privacy links, in Copy 12 and Text/Muted Primary, on grid columns
  * 3 to 22 with the links from column 15 (Wayne, 24 Nov: the nearest columns to Figma's 141px inset and 458px column).
  */
-export function Footer({ variant = 'global', content }: FooterProps) {
+export function Footer({ variant = 'global', content, theme }: FooterProps) {
   if (variant === 'checkout') {
     return (
-      <footer data-behind-popups="" className="bg-surface-primary pt-80 pb-16 md:pt-120">
+      <footer data-behind-popups="" {...(theme ? { 'data-theme': theme } : {})} className="bg-surface-primary pt-80 pb-16 md:pt-120">
         <Grid className="gap-y-24 md:items-end">
           <p className="col-span-full text-copy-12 text-text-muted-primary md:col-span-12 md:col-start-3">{content.copyright}</p>
           {content.legalLinks.length > 0 ? (

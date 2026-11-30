@@ -361,10 +361,19 @@ export function quoteInput(bag: readonly BagItem[]): BagQuoteInput {
   return { mode: 'bag', bookings, events, products, giftCards, membership, sessionPass }
 }
 
+/** W90a: the checkout's address, where the bag's Checkout goes (BagPanel follows it with the page transition). */
+export const CHECKOUT_PAGE = '/checkout'
+
 /**
- * W87: the bag's Checkout. The checkout is its own brief: until it is built this goes nowhere and says so (false), as
- * the other seams did before their pages were built.
+ * W90a: the checkout's "Add a membership or pass" (MembershipOfferSection): the membership or pass chosen takes the place
+ * of any in the bag, as `addToBag` does, but opens nothing (the customer is at the checkout, which quotes again);
+ * null takes the one there out ("No Selection").
  */
-export function goToCheckout(): boolean {
-  return false
+export function chooseOffer(line: MembershipLine | SessionPassLine | null, show: BagShow | null): void {
+  const others = items().filter((one) => one.kind !== 'membership' && one.kind !== 'session_pass')
+  if (!line || !show) {
+    save(others)
+    return
+  }
+  save([...others, itemOf(line, show, newLineId())])
 }

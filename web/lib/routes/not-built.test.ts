@@ -34,8 +34,15 @@ describe('the list of pages not built yet', () => {
     }
   })
 
-  it("holds only the site's own addresses", () => {
-    expect(NOT_BUILT_ADDRESSES.filter((address) => !OWN_ADDRESSES.includes(address))).toEqual([])
+  it("holds only the site's own addresses, or one beneath one of them", () => {
+    expect(NOT_BUILT_ADDRESSES.filter((address) => !OWN_ADDRESSES.some((own) => address === own || address.startsWith(`${own}/`)))).toEqual([])
+  })
+
+  // W90a: the checkout is built; its confirmation (W90c) is on the list exactly while app/ has no folder for it.
+  it('/checkout has its page and is not on the list; /checkout/confirmation is, while it has no folder', () => {
+    expect(existsSync(inApp('/checkout', 'page.tsx'))).toBe(true)
+    expect((NOT_BUILT_ADDRESSES as readonly string[]).includes('/checkout')).toBe(false)
+    expect((NOT_BUILT_ADDRESSES as readonly string[]).includes('/checkout/confirmation')).toBe(!hasFolder('/checkout/confirmation'))
   })
 
   // W76: the gift card's page is a folder of its own beside the products' [slug], which a product can never be given.
@@ -55,7 +62,7 @@ describe('the list of pages not built yet', () => {
 })
 
 describe('whether an address has a page to open', () => {
-  it.each(['/events', '/events?month=12', '/events#list', '/checkout', '/checkout/confirmation/12', '/waiver/abc'])(
+  it.each(['/events', '/events?month=12', '/events#list', '/checkout/confirmation/12', '/waiver/abc'])(
     '%s: not yet',
     (href) => expect(isBuiltAddress(href)).toBe(false),
   )
@@ -81,6 +88,8 @@ describe('whether an address has a page to open', () => {
     // W76: the gift card's page, in either format.
     '/shop/gift-card',
     '/shop/gift-card?format=physical',
+    // W90a: the checkout.
+    '/checkout',
     // W77: the home page with the booking panel open.
     '/book',
     '/book?date=2026-12-01&type=public',

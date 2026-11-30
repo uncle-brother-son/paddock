@@ -1,0 +1,220 @@
+import type { BagCheckoutAnswer, BagQuoteOutput } from '@/contracts/bag'
+import type { CustomerDetails } from '@/lib/checkout/api'
+import type { Offer } from '@/lib/checkout/offers'
+import type { BagItem } from '@/lib/shop/bag'
+
+import { eventLine, giftLine, membershipLine, sessionLine, teeLine } from '@/components/modules/bag/sample-bag'
+
+// W90a: the checkout as Figma's Stage 1 frames draw it (02 Designs - Stage 1 > Checkout), as the bag holds it and as
+// the Worker's checkout quote would answer it. Figma's figures are its own examples; here they are the answer's, so
+// the page shows them as it would show the Worker's (where Figma's own figures disagree with each other, the W90a
+// report says so, and these are what the Worker would answer).
+
+const SESSION_AT = '2026-11-12T08:00:00+00:00'
+const TOWEL = [{ addOn: 'towel-one', quantity: 1 }]
+
+const NO_CREDITS: BagCheckoutAnswer['credits'] = { membership: null, sessionPass: null, addOns: null }
+
+/** A checkout answer with nothing to say but what is given. */
+export const checkoutAnswer = (over: Partial<BagCheckoutAnswer>): BagCheckoutAnswer => ({
+  contact: { nameNeeded: false, dateOfBirthNeeded: false },
+  delivery: { choice: false, posted: false, collected: false, addressRequired: false, options: [] },
+  membershipOffer: { show: false },
+  credits: NO_CREDITS,
+  storeCredit: null,
+  codes: [],
+  giftCardsUsed: '0.00',
+  toPay: '0.00',
+  cardNeeded: true,
+  savedCard: null,
+  membershipTerms: null,
+  fields: [],
+  ...over,
+})
+
+const seat = (who: 'you' | 'guest', price: string, credit: 'membership_credit' | null = null, boughtHere = false) => ({
+  who,
+  payBy: credit ?? ('paid' as const),
+  price: credit ? '0.00' : price,
+  creditFrom: credit ? { kind: 'membership' as const, boughtHere } : null,
+})
+
+const booking = (people: number, seats: ReturnType<typeof seat>[], price: string, guestsPrice: string | null, charged = '3.00'): BagQuoteOutput['bookings'][number] => ({
+  lineId: 'line-session',
+  session: '0b8f6a52-6c1e-4a3b-9d2f-1f5c7e9a0b11',
+  startsAt: SESSION_AT,
+  minutes: 60,
+  bookingType: 'public',
+  band: 'Off-Peak',
+  people,
+  seats,
+  addOns: [{ addOn: 'towel-one', name: 'One Towel Hire', quantity: 1, charged }],
+  price,
+  guestsPrice,
+  discount: '0.00',
+  leftOut: false,
+  problem: null,
+})
+
+const event = (places: number): BagQuoteOutput['events'][number] => ({
+  lineId: 'line-event',
+  event: 'event-aufguss',
+  startsAt: '2026-12-27T16:00:00+00:00',
+  places: Array.from({ length: places }, (_, index) => ({ who: index === 0 ? ('you' as const) : ('guest' as const), priceLevel: 'public' as const, price: '25.00', publicPrice: '25.00' })),
+  price: '50.00',
+  guestsPrice: places > 1 ? '25.00' : null,
+  discount: '0.00',
+  placesLeft: 8,
+  leftOut: false,
+  problem: null,
+})
+
+const tee = (lineTotal = '45.00'): BagQuoteOutput['products'][number] => ({
+  lineId: 'line-tee',
+  product: 'product-tee-brown',
+  size: 'Medium',
+  quantity: 1,
+  unitPrice: '45.00',
+  lineTotal,
+  discount: '0.00',
+  available: true,
+  leftOut: false,
+  problem: null,
+})
+
+const quote = (over: Partial<BagQuoteOutput>, totals: Partial<BagQuoteOutput['totals']>, checkout: BagCheckoutAnswer): BagQuoteOutput => ({
+  bookings: [],
+  events: [],
+  products: [],
+  giftCards: [],
+  membership: null,
+  sessionPass: null,
+  totals: { creditsUsed: { sessions: 0 }, subtotal: '0.00', postage: null, promoDiscount: '0.00', total: '0.00', ...totals },
+  problems: [],
+  checkout,
+  ...over,
+})
+
+const POSTAGE: BagCheckoutAnswer['delivery'] = {
+  choice: true,
+  posted: true,
+  collected: false,
+  addressRequired: true,
+  options: [
+    { method: 'standard', amount: '5.00' },
+    { method: 'express', amount: '10.00' },
+  ],
+}
+
+// --- "New (all sections)" 943:3079 / 968:11283: a guest; a session for 2 with a towel, an event for 2, a T-shirt to
+// deliver, a digital gift card.
+export const ALL_SECTIONS_BAG: BagItem[] = [sessionLine(2, TOWEL), eventLine(2), teeLine(1), giftLine('digital')]
+export const ALL_SECTIONS_QUOTE = quote(
+  {
+    bookings: [booking(2, [seat('you', '15.00'), seat('guest', '15.00')], '30.00', '15.00')],
+    events: [event(2)],
+    products: [tee()],
+    giftCards: [{ lineId: 'line-gift', giftCard: 'gift-card', format: 'digital', amount: '60.00', leftOut: false, problem: null }],
+  },
+  { subtotal: '188.00', postage: { method: 'standard', amount: '5.00', freeOver: '100.00' }, total: '193.00' },
+  checkoutAnswer({ delivery: POSTAGE, membershipOffer: { show: true }, toPay: '193.00' })
+)
+
+// --- "New (incl Membership)" 960:21133 / 1177:17876: a guest buying a Core membership, whose credit covers their own
+// place in a session for 2.
+export const WITH_MEMBERSHIP_BAG: BagItem[] = [membershipLine, sessionLine(2, TOWEL)]
+const MEMBERSHIP_TERMS: BagCheckoutAnswer['membershipTerms'] = { today: '45.00', recurring: '45.00', billing: 'monthly', renewsFrom: '2026-12-12', minimumMonths: 2 }
+export const WITH_MEMBERSHIP_QUOTE = quote(
+  {
+    bookings: [booking(2, [seat('you', '0.00', 'membership_credit', true), seat('guest', '15.00')], '15.00', '15.00')],
+    membership: { membershipPlan: 'plan-core-4', billing: 'monthly', price: '45.00', discount: '0.00', renewsOn: '2026-12-12', creditsUsable: true, leftOut: false, problem: null },
+  },
+  { creditsUsed: { sessions: 1 }, subtotal: '63.00', total: '63.00' },
+  checkoutAnswer({
+    contact: { nameNeeded: false, dateOfBirthNeeded: true },
+    membershipOffer: { show: true },
+    credits: { membership: { used: 1, left: 3, of: 4, boughtHere: true }, sessionPass: null, addOns: null },
+    toPay: '63.00',
+    membershipTerms: MEMBERSHIP_TERMS,
+  })
+)
+
+// --- "New (Errors)" 975:6575 / 1177:18282: the same bag signed in, Pay pressed with the 18+ tick, the agreement and the
+// Terms left. The credit is unticked, so the Worker prices the session's place too (Figma keeps its earlier figures).
+export const ERRORS_QUOTE = quote(
+  {
+    bookings: [booking(2, [seat('you', '15.00'), seat('guest', '15.00')], '30.00', '15.00')],
+    membership: WITH_MEMBERSHIP_QUOTE.membership,
+  },
+  { subtotal: '78.00', total: '78.00' },
+  checkoutAnswer({
+    membershipOffer: { show: true },
+    credits: { membership: { used: 0, left: 4, of: 4, boughtHere: true }, sessionPass: null, addOns: null },
+    toPay: '78.00',
+    membershipTerms: MEMBERSHIP_TERMS,
+    fields: [{ path: 'bookings.0.guestsOver18Confirmed', reason: 'not_confirmed', message: 'Please confirm everyone else is 18 or over.' }],
+  })
+)
+
+// --- "Member (Session)" 952:12767 / 1177:18582: a member, one place and a towel, both on credits.
+export const MEMBER_SESSION_BAG: BagItem[] = [sessionLine(1, TOWEL)]
+export const MEMBER_SESSION_QUOTE = quote(
+  { bookings: [booking(1, [seat('you', '0.00', 'membership_credit')], '0.00', null, '0.00')] },
+  { creditsUsed: { sessions: 1 }, subtotal: '0.00', total: '0.00' },
+  checkoutAnswer({
+    credits: { membership: { used: 1, left: 2, of: 4, boughtHere: false }, sessionPass: { used: 0, left: 2, of: 5, boughtHere: false }, addOns: { used: 1, left: 0, of: 1, boughtHere: false } },
+    storeCredit: { available: '12.00', used: '0.00', most: '0.00' },
+    toPay: '0.00',
+    cardNeeded: false,
+  })
+)
+
+// --- "Member (Session max public)" 960:21739 / 1177:18752: six places, the member's on credit, five guests at £15.
+export const MAX_PUBLIC_BAG: BagItem[] = [sessionLine(6, TOWEL)]
+export const MAX_PUBLIC_QUOTE = quote(
+  { bookings: [booking(6, [seat('you', '0.00', 'membership_credit'), ...Array.from({ length: 5 }, () => seat('guest', '15.00'))], '75.00', '75.00', '0.00')] },
+  { creditsUsed: { sessions: 1 }, subtotal: '75.00', total: '75.00' },
+  checkoutAnswer({
+    credits: { membership: { used: 1, left: 3, of: 8, boughtHere: false }, sessionPass: { used: 0, left: 2, of: 5, boughtHere: false }, addOns: { used: 1, left: 0, of: 1, boughtHere: false } },
+    storeCredit: { available: '12.00', used: '0.00', most: '12.00' },
+    toPay: '75.00',
+    savedCard: { brand: 'visa', last4: '1234' },
+  })
+)
+
+// --- "Account holder (Merch)" 952:14145 / 1177:19034: a T-shirt to collect, WELCOME10, a gift card, store credit.
+export const MERCH_BAG: BagItem[] = [teeLine(1)]
+export const MERCH_QUOTE = quote(
+  { products: [tee()] },
+  { subtotal: '45.00', promoDiscount: '4.50', total: '40.50' },
+  checkoutAnswer({
+    delivery: { choice: true, posted: false, collected: true, addressRequired: false, options: [] },
+    storeCredit: { available: '12.00', used: '12.00', most: '12.00' },
+    codes: [
+      { code: 'WELCOME10', kind: 'discount', last4: null, used: '4.50', left: null, problem: null },
+      { code: 'PWC-7H3KPKDS', kind: 'gift_card', last4: 'PKDS', used: '20.00', left: '30.00', problem: null },
+    ],
+    giftCardsUsed: '20.00',
+    toPay: '8.50',
+    savedCard: { brand: 'visa', last4: '1234' },
+  })
+)
+
+/** The signed-in customer of the member frames (W89b's details). */
+export const BOB: CustomerDetails = {
+  firstName: 'Bob',
+  lastName: 'Test',
+  email: 'bob@gmail.com',
+  phone: null,
+  dateOfBirth: '1990-01-01',
+  address: null,
+  savedCard: { brand: 'visa', last4: '1234' },
+  storeCredit: '12.00',
+}
+
+/** The offer's choices as W81's cards would give them (a Core and an All-Access membership, a pass). */
+export const SAMPLE_OFFERS: Offer[] = [
+  { kind: 'membership', value: 'membership:plan-core-4', label: 'Core - 4 Sessions Membership (From £45)', note: 'Core credits can’t be used on Peak sessions. You get 12.5% off Peak instead.', monthly: '£45', yearly: '£490', plan: 'plan-core-4', show: { name: 'Core - 4 Sessions Membership', detail: '4 sessions a month', picture: null } },
+  { kind: 'membership', value: 'membership:plan-all-8', label: 'All-Access - 8 Sessions Membership (From £80)', note: null, monthly: '£80', yearly: '£880', plan: 'plan-all-8', show: { name: 'All-Access - 8 Sessions Membership', detail: '8 sessions a month', picture: null } },
+  { kind: 'pass', value: 'pass:pass-all-10', label: 'All-Access - 10 Session Pass (£175)', note: 'This pass is valid for 6 months', pass: 'pass-all-10', show: { name: 'All-Access - 10 Session Pass', detail: null, note: 'Valid for 6 months', picture: null } },
+]

@@ -51,6 +51,20 @@ type CheckboxProps = {
   wrapped?: boolean
   disabled?: boolean
   className?: string
+  /**
+   * W90a: Figma Checkbox's "Show Note" (960:22442): words at the right, in Copy 12, Text/Muted Primary (or, `noteTone`
+   * primary, a price as the membership offer draws it), never wrapped, their capitals level with the box's middle.
+   */
+  note?: ReactNode
+  noteTone?: 'muted' | 'primary'
+  /**
+   * W90a: Figma Checkbox's "Show NumberInput": a control between the words and the note (the store credit's
+   * PriceStepper), in a 20px column so it sits on the box's middle. It is outside the label's press, so using it
+   * never ticks the box.
+   */
+  beside?: ReactNode
+  /** The real checkbox's id (a checkout tick that CheckoutNotice links to); one of its own when left out. */
+  inputId?: string
 }
 
 /**
@@ -70,23 +84,27 @@ const WRAPPED = 'rounded-s px-16 py-[calc((var(--spacing-6)_+_var(--spacing-16))
  * reader says its words and whether it is ticked; the message is tied to it and read out when it appears. Not
  * wrapped, the press reaches 2px above and below the box (24px in all), with no change to how it looks.
  */
-export function Checkbox({ checked, onChange, children, name, error = null, wrapped = false, disabled = false, className }: CheckboxProps) {
-  const id = useId()
+export function Checkbox({ checked, onChange, children, name, error = null, wrapped = false, disabled = false, className, note = null, noteTone = 'muted', beside = null, inputId }: CheckboxProps) {
+  const ownId = useId()
+  const id = inputId ?? ownId
   const wordsId = `${id}-words`
   const errorId = `${id}-error`
+  const noteId = `${id}-note`
   const frame = wrapped ? `${WRAPPED} ${disabled ? 'bg-surface-card-disabled' : 'bg-surface-card'}` : '-my-2 py-2'
   return (
     <label data-checkbox="" className={`group/checkbox flex items-start gap-8 ${disabled ? 'cursor-default' : 'cursor-pointer'} ${frame} ${className ?? ''}`}>
       <CheckboxControl checked={checked} disabled={disabled} wrong={error !== null}>
         <input
           type="checkbox"
+          id={id}
           {...(name ? { name } : {})}
           checked={checked}
           disabled={disabled}
           onChange={(event) => onChange(event.target.checked)}
-          // Its name is its words alone: the message beneath them is what describes it.
+          // Its name is its words alone: the message beneath them (and a note, "£12 available") is what describes it.
           aria-labelledby={wordsId}
-          {...(error !== null ? { 'aria-invalid': true, 'aria-describedby': errorId } : {})}
+          {...(error !== null || note !== null ? { 'aria-describedby': [error !== null ? errorId : null, note !== null ? noteId : null].filter(Boolean).join(' ') } : {})}
+          {...(error !== null ? { 'aria-invalid': true } : {})}
           className="sr-only"
         />
       </CheckboxControl>
@@ -103,6 +121,16 @@ export function Checkbox({ checked, onChange, children, name, error = null, wrap
           ) : null}
         </span>
       </span>
+      {beside !== null ? <span className="flex h-20 shrink-0 flex-col justify-center">{beside}</span> : null}
+      {note !== null ? (
+        <span
+          id={noteId}
+          data-checkbox-note=""
+          className={`shrink-0 pt-[calc((var(--spacing-20)_-_1cap)_/_2)] text-copy-12 whitespace-nowrap ${disabled || noteTone === 'muted' ? 'text-text-muted-primary' : 'text-text-primary'}`}
+        >
+          {note}
+        </span>
+      ) : null}
     </label>
   )
 }

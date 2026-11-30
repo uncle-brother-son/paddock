@@ -1,10 +1,13 @@
 'use client'
 
+import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 
+import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
+
 import { BagDrawer, type BagQuoteState, type KeptReduction } from '@/components/modules/bag/BagDrawer'
-import { bagStore, goToCheckout, quoteInput, removeFromBag, setCount } from '@/lib/shop/bag'
+import { bagStore, CHECKOUT_PAGE, quoteInput, removeFromBag, setCount } from '@/lib/shop/bag'
 import { askBagQuote, reducedProducts, type AskBagQuote, type BagQuote } from '@/lib/shop/bag-quote'
 import { signedInLogin } from '@/lib/sign-in/supabase'
 
@@ -41,6 +44,7 @@ type Answered = { asked: string; quote: BagQuote | null; failed: boolean }
  */
 export function BagPanel({ open, onClose, onEditBooking, ask = askBagQuote, token = loginToken, shownLine = null, shadeAtOnce = false }: BagPanelProps) {
   const items = useStore(bagStore, (state) => state.items)
+  const router = useRouter()
   const signedIn = useAccount().state.status === 'signed_in'
   const asked = `${signedIn ? 'customer' : 'public'}:${JSON.stringify(quoteInput(items))}`
 
@@ -88,7 +92,11 @@ export function BagPanel({ open, onClose, onEditBooking, ask = askBagQuote, toke
       onRemove={removeFromBag}
       onEditAddOns={(lineId) => onEditBooking(lineId, 'add-ons')}
       onAnotherTime={(lineId) => onEditBooking(lineId, 'sessions')}
-      onCheckout={() => void goToCheckout()}
+      // W90a: the bag closes and the checkout comes in with the page transition (already there: the bag just closes).
+      onCheckout={() => {
+        onClose()
+        if (window.location.pathname !== CHECKOUT_PAGE) router.push(CHECKOUT_PAGE, { transitionTypes: PAGE_TRANSITION_TYPES })
+      }}
       shownLine={shownLine}
       shadeAtOnce={shadeAtOnce}
     />
