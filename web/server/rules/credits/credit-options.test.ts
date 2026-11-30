@@ -60,6 +60,7 @@ describe('getCustomerCreditOptions', () => {
       sessionPasses: [],
       sessionPassesNotCoveringSession: 0,
       exhaustedMembership: null,
+      hasPastDueMembership: false,
     })
   })
 
@@ -113,6 +114,19 @@ describe('getCustomerCreditOptions', () => {
   it('a past_due membership is not usable', async () => {
     const { customer } = await memberWithCredits(1, { subscription_status: 'past_due' })
     expect((await getCustomerCreditOptions(t.db, customer)).membershipsWithSessionCredit).toEqual([])
+  })
+
+  it("W89d2 (WQ144): a past_due membership is flagged for New Order's warning, through its last day; an active, cancelled or ended one is not", async () => {
+    const flagged = async (row: Record<string, unknown>) => (await getCustomerCreditOptions(t.db, (await memberWithCredits(1, row)).customer)).hasPastDueMembership
+    expect(await flagged({ subscription_status: 'past_due' })).toBe(true)
+    expect(await flagged({ subscription_status: 'past_due', cancel_effective_date: today() })).toBe(true)
+    expect(await flagged({ subscription_status: 'past_due', cancel_effective_date: inDays(-1) })).toBe(false)
+    expect(await flagged({ subscription_status: 'active' })).toBe(false)
+    expect(await flagged({ subscription_status: 'cancelled' })).toBe(false)
+    // Beside an active membership of the same customer, still flagged.
+    const both = await memberWithCredits(2)
+    await addMembership(both.customer, 25, { subscription_status: 'past_due' })
+    expect((await getCustomerCreditOptions(t.db, both.customer)).hasPastDueMembership).toBe(true)
   })
 
   it('an unlimited membership is offered as unlimited, and is never exhausted', async () => {

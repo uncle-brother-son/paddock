@@ -34,6 +34,7 @@ import {
 } from '@/server/rules/sessions/online-booking'
 import { londonIso } from '@/server/rules/shop/events'
 import { checkOtherAmount, otherAmountLimits } from '@/server/rules/shop/gift-card-amount'
+import { LIVE_MEMBERSHIP_STATUSES } from '@/server/rules/customers/card-steps'
 import { MINIMUM_TERM_MONTHS } from '@/server/rules/memberships/cancel'
 import { addMonthsToIsoDate } from '@/server/rules/time/london-time'
 import { BAG_WORDS } from './bag-words'
@@ -78,8 +79,12 @@ interface BagIds {
     custom_amount_max: string | null
     presets: Array<{ id: string; amount: string }>
   }>
-  /** WQ120: the signed-in customer has an active membership (as the basket's facts count one). */
-  has_active_membership: boolean
+  /**
+   * WQ120 (W89d2 S1): the signed-in customer has a live membership, `active` or `past_due` (a renewal failing, its
+   * subscription still live in Stripe), its last day not passed. Online only: the basket's own `has_active_membership`
+   * (member prices, load-basket.ts) counts `active` alone and is unchanged.
+   */
+  has_live_membership: boolean
   /**
    * W89b: what the checkout shows of the signed-in customer: whether a date of birth is held (never asked again,
    * backend log 10), and their saved card. Null for a guest.
@@ -89,6 +94,12 @@ interface BagIds {
 
 /** W89b: the ids read with the codes typed (checkout-quote.ts). */
 export type BagIdsWithCodes = BagIds & CodeIds
+
+/**
+ * W89d2 (S1): the membership statuses WQ120 counts, as the card steps do (a failing renewal's subscription is still live
+ * in Stripe, and Stripe's next retry would bill it beside a second membership).
+ */
+const LIVE_STATUSES_SQL = `(${LIVE_MEMBERSHIP_STATUSES.map((status) => `'${status}'`).join(', ')})`
 
 const IDS_SQL = `
 SELECT
@@ -109,8 +120,8 @@ SELECT
    FROM gift_card_types gt WHERE gt.sanity_gift_card_type_id = ANY($6::text[])) AS gift_card_types,
   EXISTS (
     SELECT 1 FROM customer_memberships cm
-    WHERE cm.customer_id = $7::uuid AND cm.subscription_status = 'active'
-      AND (cm.cancel_effective_date IS NULL OR cm.cancel_effective_date >= (now() AT TIME ZONE 'Europe/London')::date)) AS has_active_membership,
+    WHERE cm.customer_id = $7::uuid AND cm.subscription_status IN ${LIVE_STATUSES_SQL}
+      AND (cm.cancel_effective_date IS NULL OR cm.cancel_effective_date >= (now() AT TIME ZONE 'Europe/London')::date)) AS has_live_membership,
   (SELECT jsonb_build_object('date_of_birth', c.date_of_birth::text, 'saved_card_brand', c.saved_card_brand, 'saved_card_last4', c.saved_card_last4)
    FROM customers c WHERE c.id = $7::uuid) AS customer,
   (SELECT COALESCE(jsonb_agg(jsonb_build_object('code', g.code, 'id', g.id)), '[]'::jsonb)
@@ -141,11 +152,14 @@ export interface BagExtras {
   bag_sessions: BagSessionExtra[] | null
   /** W89c: and whether the event has a waiver of its own (the checkout's Event Waiver tick, W89a plan L14). */
   bag_events: Array<{ position: number; starts_at: string; has_extra_waiver: boolean }> | null
+  /** W89d2 (S1): WQ120's flag (BagIds' `has_live_membership`), read again in T1 under the customer's lock. */
+  has_live_membership: boolean
 }
 
 /**
  * Each session's online state (WQ66, the one rule), its start and length; each event's start (W89c: and whether it has
  * a waiver of its own). Exported for the website's order (website-order.ts), which asks the same rule again at Pay.
+ * W89d2 (S1): and WQ120's live membership, for T1 to ask again under the customer's lock (`$1` is the customer).
  */
 export const BAG_EXTRA_SQL = `,
   (SELECT jsonb_agg(jsonb_build_object(
@@ -159,7 +173,11 @@ export const BAG_EXTRA_SQL = `,
    FROM bk JOIN sessions s ON s.id = bk.session_id JOIN service_types st ON st.id = s.service_type_id) AS bag_sessions,
   (SELECT jsonb_agg(jsonb_build_object('position', x.position, 'starts_at', ${londonIso('e.starts_at')}, 'has_extra_waiver', e.has_extra_waiver))
    FROM jsonb_to_recordset($13::jsonb) AS x(position int, event_id uuid, places int, holder boolean)
-   JOIN events e ON e.id = x.event_id) AS bag_events`
+   JOIN events e ON e.id = x.event_id) AS bag_events,
+  EXISTS (
+    SELECT 1 FROM customer_memberships cm
+    WHERE cm.customer_id = $1::uuid AND cm.subscription_status IN ${LIVE_STATUSES_SQL}
+      AND (cm.cancel_effective_date IS NULL OR cm.cancel_effective_date >= (SELECT today FROM london))) AS has_live_membership`
 
 // --- Money
 
@@ -261,8 +279,9 @@ export function mapBag(input: BagQuoteInput, ids: BagIds, customer: BagCustomer,
     giftCards.push(card)
   })
 
-  // WQ120: online, a signed-in customer with an active membership can't buy another (the customer route only).
-  const alreadyAMember = customer !== null && ids.has_active_membership && Boolean(input.membership)
+  // WQ120: online, a signed-in customer with a live membership (W89d2 S1: active, or its renewal failing) can't buy
+  // another (the customer route only).
+  const alreadyAMember = customer !== null && ids.has_live_membership && Boolean(input.membership)
   const membership = alreadyAMember ? null : input.membership
   const basket: BasketQuoteInput = {
     ...(customer !== null ? { customerId: customer } : {}),
@@ -569,13 +588,13 @@ function checkoutAnswer(input: BagQuoteInput, parts: CheckoutParts): BagCheckout
   }
 
   // --- The membership offer (WQ130, backend log 23): a public session the customer attends, paid, with no credit of
-  // theirs that could cover it; never beside an active membership (WQ120). Shown with one chosen.
+  // theirs that could cover it; never beside a live membership (WQ120; W89d2 S1: a failing one too). Shown with one chosen.
   const hasCreditFor = (sessionId: string) =>
     facts.own_membership !== null || facts.pass_credits.some((pass) => pass.sessions_remaining > 0 && pass.expiry_date >= facts.today && pass.covers_sessions.includes(sessionId))
   const wouldCover = bookingsKept.some(
     ({ booking, line }) => booking.bookingType === 'public' && attending(line) && booking.seats[0]?.payBy === 'paid' && !hasCreditFor(booking.sessionId)
   )
-  const membershipOffer = { show: buying || (!ids.has_active_membership && wouldCover) }
+  const membershipOffer = { show: buying || (!ids.has_live_membership && wouldCover) }
 
   // --- Credits (WQ129): per kind the customer has, what this order uses and what is left.
   const usedFrom = (kind: 'membership' | 'session_pass', id: string | null) => seats.filter((seat) => seat.creditFrom?.kind === kind && seat.creditFrom.id === id).length

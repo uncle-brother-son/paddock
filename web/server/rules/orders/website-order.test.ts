@@ -26,7 +26,7 @@ import { BAG_WORDS } from './bag-words'
 import { closeStuckItem } from './close-stuck'
 import { WEBSITE_COUPON_NAME } from './membership'
 import { reconcile } from './reconcile'
-import { stuckList, WEBSITE_STUCK_NOTE } from './stuck-list'
+import { STUCK_WORDS, stuckList, WEBSITE_STUCK_NOTE } from './stuck-list'
 import { undoOrder } from './undo-order'
 import { settleWebsiteOrder } from './website-settle'
 import { ROUTE_DETAILS_WORDS, SETTLE_WORDS, WEBSITE_WORDS } from './website-words'
@@ -1471,5 +1471,216 @@ describe('W89d: memberships and passes bought online', () => {
 
   it("a SetupIntent's client secret is never logged", () => {
     expect(redactForLog('stored seti_1AbCdEf_secret_ZyXw9 and pi_1AbC_secret_Qr8')).toBe('stored [secret] and [secret]')
+  })
+})
+
+describe("W89d2: the W89d review's fixes (S1, S2, S4, S5)", () => {
+  const agreedAll = { terms: true, safety: true, membership: true }
+  const monthlyCore = { membershipPlan: 'core-plan', billing: 'monthly' as const }
+  const subscriptionsOf = (orderId: string) => stripe.subscriptionsMade.filter((id) => stripe.subscription(id)?.metadata['order_id'] === orderId)
+  const refundsOf = (paymentIntentId: string) => stripe.refundsSent.filter((refund) => refund.payment_intent === paymentIntentId)
+  const emailFor = (tag: string) => `w89d2-${tag}-${crypto.randomUUID().slice(0, 6)}@example.test`
+
+  /**
+   * A signed-in Core member with a Stripe subscription on their saved card (`old`). `past_due`: their renewal has just
+   * failed (Stripe's subscription past due, its renewal invoice open for Smart Retries; the row as the webhook's
+   * invoice.payment_failed leaves it). From the W89d review's scratch tests (R1, R1a).
+   */
+  async function memberOf(n: string, name: string, status: 'active' | 'past_due') {
+    const auth = `33000000-0000-4000-8000-0000000d20${n}`
+    const id = `10000000-0000-4000-8000-0000000d20${n}`
+    const lower = name.toLowerCase()
+    const customer = `cus_w89d2_${lower}`
+    const subscription = `sub_w89d2_${lower}`
+    const oldCard = `pm_w89d2_${lower}_old`
+    await environment.database.pg.exec(`RESET ROLE; INSERT INTO auth.users (id) VALUES ('${auth}'); SET ROLE paddock_worker;`)
+    await insert(db, 'customers', {
+      id,
+      first_name: name,
+      last_name: 'Member',
+      email: `${lower}-w89d2@example.test`,
+      auth_user_id: auth,
+      date_of_birth: '1980-01-01',
+      stripe_customer_id: customer,
+      saved_payment_method_id: oldCard,
+      saved_card_last4: '0002',
+      saved_card_brand: 'visa',
+    })
+    stripe.addCustomer(customer, { email: `${lower}-w89d2@example.test` })
+    stripe.addSubscription(subscription, customer, 'price_seed_monthly')
+    await stripe.subscriptions.update(subscription, { default_payment_method: oldCard })
+    if (status === 'past_due') {
+      stripe.startRenewal(subscription)
+      stripe.renewalFails(subscription)
+    }
+    await insert(db, 'customer_memberships', {
+      customer_id: id,
+      plan_id: ID.plan,
+      start_date: '2026-09-10',
+      next_renewal_date: '2026-11-10',
+      subscription_status: status,
+      billing_frequency: 'monthly',
+      stripe_subscription_id: subscription,
+      addon_credits_remaining: 0,
+    })
+    return { auth, id, customer, subscription, oldCard }
+  }
+
+  it('S1 (WQ120): a member whose renewal is failing (past_due) is a member to the bag: the membership flagged and left out, and none offered beside a paid session', async () => {
+    const pia = await memberOf('01', 'Pia', 'past_due')
+    const flagged = await quote({ membership: monthlyCore }, pia.auth)
+    expect(flagged.membership).toMatchObject({ leftOut: true, problem: { reason: 'already_a_member', message: BAG_WORDS.already_a_member } })
+    // Her own session, paid (her failing membership's credit isn't counted here): no membership offered beside it.
+    const offered = await quote({ bookings: [booking(day(23), 1, { guests: [you('Pia Member', '1980-01-01')] })] }, pia.auth)
+    expect(offered.bookings[0]?.seats[0]?.payBy).toBe('paid')
+    expect(offered.checkout?.membershipOffer).toEqual({ show: false })
+    // A guest's bag (no record) still offers it and prices it.
+    expect((await quote({ bookings: [booking(day(23), 1)] }, null)).checkout?.membershipOffer).toEqual({ show: true })
+  })
+
+  it('S1 (R1a): the order refuses a membership for a member whose renewal is failing, in the bag\'s words, and writes nothing', async () => {
+    const quin = await memberOf('02', 'Quin', 'past_due')
+    const orders = await count('SELECT id FROM orders WHERE customer_id = $1', [quin.id])
+    const answer = await pay({ membership: monthlyCore, agreed: agreedAll }, quin.auth, { confirmed: { amountDue: '40.00', toPay: '40.00' } })
+    expect([answer.status, answer.body.error?.details?.reason, answer.body.error?.details?.line, answer.body.error?.message]).toEqual([409, 'line_unavailable', { kind: 'membership', index: 0 }, BAG_WORDS.already_a_member])
+    expect(await count('SELECT id FROM orders WHERE customer_id = $1', [quin.id])).toBe(orders)
+    expect(stripe.calls.filter((call) => call.method === 'paymentIntents.create' && JSON.stringify(call.params).includes(quin.customer))).toEqual([])
+  })
+
+  it('S1: T1 asks again under the lock: a renewal that failed after the ids read before T1 is refused there, nothing written', async () => {
+    const rae = await memberOf('03', 'Rae', 'past_due')
+    const orders = await count('SELECT id FROM orders WHERE customer_id = $1', [rae.id])
+    // The ids read before T1 (outside T1's transaction) sees no live membership, as if read just before the renewal
+    // failed; T1's own facts read (under the customer's lock, inside the transaction) sees the row as it is.
+    const read = db.query.bind(db)
+    const spy = vi.spyOn(db, 'query').mockImplementation((async (sql: string, params?: never) => {
+      const rows = (await read(sql, params)) as Array<Record<string, unknown>>
+      return sql.includes('AS gift_card_types') && sql.includes('AS has_live_membership') ? rows.map((row) => ({ ...row, has_live_membership: false })) : rows
+    }) as unknown as Db['query'])
+    try {
+      const answer = await pay({ membership: monthlyCore, agreed: agreedAll }, rae.auth, { confirmed: { amountDue: '40.00', toPay: '40.00' } })
+      expect([answer.status, answer.body.error?.details?.reason, answer.body.error?.message]).toEqual([409, 'line_unavailable', BAG_WORDS.already_a_member])
+    } finally {
+      spy.mockRestore()
+    }
+    expect(await count('SELECT id FROM orders WHERE customer_id = $1', [rae.id])).toBe(orders)
+  })
+
+  it('S2 (R6): the page settling a membership order that reconcile already refunded and undid is told about the refund, not "nothing has been charged"', async () => {
+    const answer = await placed({ membership: monthlyCore, buyer: { firstName: 'Gil', lastName: 'Gone', dateOfBirth: '1990-01-01' }, contact: { email: emailFor('gone') }, agreed: agreedAll }, null)
+    const intent = answer.payment?.paymentIntentId as string
+    // Paid in the browser; the tab closes before the page settles.
+    stripe.confirmCardPayment(intent)
+    await ageHeld(answer.orderId)
+    // The plan's Stripe price archived meanwhile: reconcile's settle compensates (refunds the payment) and undoes the order.
+    stripe.addPrice('price_seed_monthly', 4000, 'month', 'gbp', false)
+    try {
+      const run = await runReconcile('w89d2-gone')
+      expect(run.items.find((item) => item.id === answer.orderId)).toMatchObject({ outcome: 'undone' })
+    } finally {
+      stripe.addPrice('price_seed_monthly', 4000, 'month')
+    }
+    expect(refundsOf(intent)).toHaveLength(1)
+    // Stripe's notice of the payment arrives late: T2 records it as a charge without an order (the late refund then finds
+    // the compensation's refund under the same key). Both rows now name the order: the compensation's words win.
+    expect(await settleWebsiteOrder(db, stripe, answer.orderId, { actor: { type: 'system', id: null }, requestId: 'w89d2-late-notice', caller: 'webhook', paymentIntentId: intent })).toMatchObject({
+      status: 'not_paid',
+      reason: 'charged_without_order',
+    })
+    // The customer comes back; the page settles the order id it kept (W89a plan 3.5).
+    expect((await settle(answer.orderId, null, answer.token)).body.data).toEqual({ orderId: answer.orderId, status: 'not_paid', message: SETTLE_WORDS.membership_refunded })
+    // Still once: settling it again sends nothing.
+    expect(refundsOf(intent)).toHaveLength(1)
+  })
+
+  it('S2: a membership with nothing to pay today, compensated with only its card saved (nothing refunded): settled again later, still "nothing has been charged"', async () => {
+    await db.query("INSERT INTO gift_cards (code, type, original_value, remaining_balance, origin, expiry_date) VALUES ('PWC-W89D2040', 'monetary', '40.00', '40.00', 'customer_purchase', '2030-01-01')")
+    const answer = await placed({ membership: monthlyCore, codes: ['PWC-W89D2040'], buyer: { firstName: 'Cy', lastName: 'Saved', dateOfBirth: '1990-01-01' }, contact: { email: emailFor('setup-gone') }, agreed: agreedAll }, null)
+    expect(answer.payment?.kind).toBe('setup')
+    stripe.confirmCardSetup(answer.payment?.setupIntentId as string)
+    stripe.addPrice('price_seed_monthly', 4000, 'month', 'gbp', false)
+    try {
+      expect((await settle(answer.orderId, null, answer.token)).body.data?.message).toBe(SETTLE_WORDS.membership_not_set_up)
+    } finally {
+      stripe.addPrice('price_seed_monthly', 4000, 'month')
+    }
+    expect(await orderOf(answer.orderId)).toBeUndefined()
+    expect(await count("SELECT 1 FROM audit_log WHERE action = 'order.compensate' AND entity_id = $1 AND details->>'state' = 'done'", [answer.orderId])).toBe(1)
+    expect((await settle(answer.orderId, null, answer.token)).body.data).toEqual({ orderId: answer.orderId, status: 'not_paid', message: SETTLE_WORDS.not_paid })
+  })
+
+  it('S2: a payment that went through after its order was undone is "being refunded" to the page; an order undone with nothing taken is still "nothing has been charged"', async () => {
+    const order = await placed({ bookings: [booking(day(23), 1, { guests: [you('Ned Late')] })], contact: { email: emailFor('late') } }, null)
+    const id = order.payment?.paymentIntentId as string
+    // The order undone with its intent still open (as only a fault could leave it): the page hears nothing was charged.
+    await undoOrder(db, order.orderId, { actor: { type: 'system', id: null }, requestId: 'w89d2-undone', why: 'A test: undone with its intent open.' })
+    expect((await settle(order.orderId, null, order.token)).body.data).toEqual({ orderId: order.orderId, status: 'not_paid', message: SETTLE_WORDS.not_paid })
+    // Then the payment goes through, and Stripe's notice records it for the late refund (as the webhook's route settles).
+    stripe.confirmCardPayment(id)
+    expect(await settleWebsiteOrder(db, stripe, order.orderId, { actor: { type: 'system', id: null }, requestId: 'w89d2-notice', caller: 'webhook', paymentIntentId: id })).toMatchObject({
+      status: 'not_paid',
+      reason: 'charged_without_order',
+    })
+    expect((await settle(order.orderId, null, order.token)).body.data).toEqual({ orderId: order.orderId, status: 'not_paid', message: SETTLE_WORDS.refunding })
+  })
+
+  it('S4 (R5): a paid membership held because Stripe did not answer a step that moves no money is listed in its own words, not the fallback', async () => {
+    const answer = await placed({ membership: monthlyCore, buyer: { firstName: 'Hana', lastName: 'Held', dateOfBirth: '1990-01-01' }, contact: { email: emailFor('held') }, agreed: agreedAll }, null)
+    stripe.confirmCardPayment(answer.payment?.paymentIntentId as string)
+    stripe.failNext('customers.update', { kind: 'unreachable' })
+    expect((await settle(answer.orderId, null, answer.token)).body.data?.status).toBe('pending')
+    // Reconcile past the window and past the start's guard, Stripe still not answering that step.
+    await db.query("UPDATE orders SET reader_payment = jsonb_set(reader_payment, '{membership,subscription_started_at}', to_jsonb(now() - interval '3 minutes')) WHERE id = $1", [answer.orderId])
+    await ageHeld(answer.orderId)
+    stripe.failNext('customers.update', { kind: 'unreachable' })
+    const run = await runReconcile('w89d2-not-started')
+    expect(run.items.find((item) => item.id === answer.orderId)).toMatchObject({ outcome: 'left', reason: 'subscription_not_started' })
+    const listed = (await stuckList(db)).checkout.find((item) => item.orderId === answer.orderId)
+    expect(listed?.words).toContain(STUCK_WORDS['subscription_not_started'])
+    expect(listed?.words).not.toContain(STUCK_WORDS['unexpected'])
+    // W89c's two website reasons have words of their own too.
+    for (const reason of ['processing', 'no_intent']) expect([reason, STUCK_WORDS[reason]]).toEqual([reason, expect.stringContaining("don't take payment again")])
+    // Then Stripe answers: the next run past the last start's guard finishes it, one subscription.
+    await db.query("UPDATE orders SET reader_payment = jsonb_set(reader_payment, '{membership,subscription_started_at}', to_jsonb(now() - interval '3 minutes')) WHERE id = $1", [answer.orderId])
+    expect((await runReconcile('w89d2-not-started-2')).items.find((item) => item.id === answer.orderId)).toMatchObject({ outcome: 'finalised' })
+    expect(subscriptionsOf(answer.orderId)).toHaveLength(1)
+  })
+
+  it('S5: "Save this card" saves the card only when Stripe attached it to the customer: not attached, nothing saved and no membership moves; attached, saved and the membership follows it', async () => {
+    const una = await memberOf('04', 'Una', 'active')
+    const savedOf = async () => (await db.query<{ pm: string | null }>('SELECT saved_payment_method_id AS pm FROM customers WHERE id = $1', [una.id]))[0]?.pm
+    const cardSaves = () => count("SELECT 1 FROM audit_log WHERE action = 'customer.card_saved' AND entity_id = $1", [una.id])
+    // Not attached: paid, the old card still the saved one, the subscription still renewing on it.
+    const first = await placed({ bookings: [booking(day(21), 1, { guests: [you('Una Member', '1980-01-01')] })], saveCard: true }, una.auth)
+    expect(intentCreates(first.orderId)[0]?.params).toMatchObject({ setup_future_usage: 'off_session' })
+    stripe.confirmCardPayment(first.payment?.paymentIntentId as string, { paymentMethod: 'pm_w89d2_una_loose', attached: false })
+    expect((await settle(first.orderId, una.auth)).body.data?.status).toBe('paid')
+    expect([await savedOf(), stripe.subscriptionSettings(una.subscription)?.defaultPaymentMethod, await cardSaves()]).toEqual([una.oldCard, una.oldCard, 0])
+    // Attached: saved, and the membership follows it (W42).
+    const second = await placed({ bookings: [booking(day(22), 1, { guests: [you('Una Member', '1980-01-01')] })], saveCard: true }, una.auth)
+    stripe.confirmCardPayment(second.payment?.paymentIntentId as string, { paymentMethod: 'pm_w89d2_una_kept' })
+    expect((await settle(second.orderId, una.auth)).body.data?.status).toBe('paid')
+    expect([await savedOf(), stripe.subscriptionSettings(una.subscription)?.defaultPaymentMethod, await cardSaves()]).toEqual(['pm_w89d2_una_kept', 'pm_w89d2_una_kept', 1])
+  })
+
+  it("S5: the card to save can't be read: the paid order is held (never refunded, never finished without the card), and the next run saves it", async () => {
+    const answer = await placed({ bookings: [booking(day(20), 1, { guests: [you('Lee New', '1991-03-03')] })], saveCard: true }, LEE.auth)
+    const intent = answer.payment?.paymentIntentId as string
+    stripe.confirmCardPayment(intent, { paymentMethod: 'pm_w89d2_lee' })
+    // Its intent's answer never written onto it, and the tab closed: reconcile finds the payment by listing, which names
+    // its card by id only, so the card's check reads the payment again (the page's own read already has the card).
+    await db.query("UPDATE orders SET reader_payment = (reader_payment - 'payment_intent_id') || jsonb_build_object('created_at', now() - interval '20 minutes') WHERE id = $1", [answer.orderId])
+    const reads = () => stripe.calls.filter((call) => call.method === 'paymentIntents.retrieve' && JSON.stringify(call).includes(intent)).length
+    const before = reads()
+    stripe.failNext('paymentIntents.retrieve', { kind: 'unreachable' })
+    stripe.failNext('paymentIntents.retrieve', { kind: 'unreachable' })
+    const held = await runReconcile('w89d2-card-unread')
+    expect(reads() - before).toBe(2)
+    expect(held.items.find((item) => item.id === answer.orderId)).toMatchObject({ outcome: 'left', reason: 'unclear' })
+    expect([(await orderOf(answer.orderId))?.payment_status, refundsOf(intent).length]).toEqual(['pending', 0])
+    expect((await db.query<{ pm: string | null }>('SELECT saved_payment_method_id AS pm FROM customers WHERE id = $1', [LEE.id]))[0]?.pm).toBeNull()
+    // Stripe answers: the next run finishes it and saves the card.
+    expect((await runReconcile('w89d2-card-read')).items.find((item) => item.id === answer.orderId)).toMatchObject({ outcome: 'finalised' })
+    expect((await db.query<{ pm: string | null }>('SELECT saved_payment_method_id AS pm FROM customers WHERE id = $1', [LEE.id]))[0]?.pm).toBe('pm_w89d2_lee')
   })
 })

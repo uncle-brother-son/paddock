@@ -2956,3 +2956,61 @@ describe('W67 (H14): the late path meets a failed watched refund: the watch is r
     })
   })
 })
+
+// W89d2 (S3; the W89d builder's "Noticed" 1, live since W13): T1 allocates a buy-new row's first credit period from its
+// own London day; T2 patches the row's start to Stripe's day. Finished on a later day, the period moves with the start
+// (finalise-order.ts, `moved_period`), so the allocation adds none beside it: before, the exclusion constraint refused T2
+// on every try, and the paid order waited for a fix by hand (finalise_failed can't be closed from the stuck list).
+describe('W89d2 (S3): a buy-new membership finished on a later London day than T1 wrote it', () => {
+  const periodsOf = (membershipId: string) =>
+    db.query<{ id: string; s: string; e: string }>('SELECT id, period_start::text AS s, period_end::text AS e FROM membership_credit_periods WHERE membership_id = $1', [membershipId])
+  const bookingPeriod = async () => (await db.query<{ credit_period_id: string }>('SELECT credit_period_id FROM bookings'))[0]?.credit_period_id
+
+  it("the reader: placed and tapped at 23:58, finalised at 00:03: the row starts on Stripe's day and T1's period (the booking's) moves with it; finalised", async () => {
+    await onASeed(async (stripe) => {
+      vi.setSystemTime(new Date('2026-11-10T23:58:00.000Z'))
+      const placed = dataOf(await place(onTheReader({ booking: { ...paidSeat([sam, alex]), redemptionSource: 'buy_new_membership' } })))
+      const rowId = placed.membershipId as string
+      const [before] = await periodsOf(rowId)
+      expect(before).toMatchObject({ s: '2026-11-10', e: '2026-12-09' })
+      expect(await bookingPeriod()).toBe(before?.id)
+      stripe.completeReaderPayment(placed.pendingReaderPayment?.paymentIntentId as string, { generatedCard: 'pm_reader_saved' })
+      vi.setSystemTime(new Date('2026-11-11T00:03:00.000Z'))
+      const finalised = await postReaderStep('finalise', placed.orderId)
+      expect(finalised.body).toMatchObject({ ok: true, data: { finalised: true, membershipId: rowId } })
+      expect(await memberships()).toEqual([expect.objectContaining({ id: rowId, start_date: '2026-11-11', stripe_subscription_id: stripe.subscriptionsMade[0] })])
+      // One period, Stripe's day's, the same row the booking drew on.
+      expect(await periodsOf(rowId)).toEqual([{ id: before?.id, s: '2026-11-11', e: '2026-12-10' }])
+      expect(await bookingPeriod()).toBe(before?.id)
+      expect((await orders())[0]?.payment_status).toBe('paid')
+      await invariant(stripe)
+    })
+  })
+
+  it("the saved card: T1 at 23:59, the subscription made after midnight and the Worker died there; reconcile's T2 moves the period with the start; finalised", async () => {
+    await onASeed(async (stripe) => {
+      vi.setSystemTime(new Date('2026-11-10T23:59:00.000Z'))
+      // Stripe's subscription is made after London midnight (its first day the 11th), then the press dies.
+      const create = stripe.subscriptions.create
+      stripe.subscriptions.create = (async (...args: Parameters<typeof create>) => {
+        vi.setSystemTime(new Date('2026-11-11T00:01:00.000Z'))
+        return create(...args)
+      }) as typeof create
+      const dying = dyingOn(stripe, 'subscriptions', 'create', 'after')
+      replayStripe.current = dying.client
+      void place(core({ method: 'card' }, { booking: { ...paidSeat([sam]), redemptionSource: 'buy_new_membership' } }))
+      await dying.died
+      replayStripe.current = stripe
+      stripe.subscriptions.create = create
+      const [row] = await memberships()
+      const [before] = await periodsOf(row?.id as string)
+      expect([row?.start_date, row?.stripe_subscription_id, before?.s]).toEqual(['2026-11-10', null, '2026-11-10'])
+      later(16)
+      expect(await runReconcile(stripe)).toMatchObject({ finalised: 1 })
+      expect(await memberships()).toEqual([expect.objectContaining({ id: row?.id, start_date: '2026-11-11', stripe_subscription_id: stripe.subscriptionsMade[0] })])
+      expect(await periodsOf(row?.id as string)).toEqual([{ id: before?.id, s: '2026-11-11', e: '2026-12-10' }])
+      expect(await bookingPeriod()).toBe(before?.id)
+      await invariant(stripe)
+    })
+  })
+})

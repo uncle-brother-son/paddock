@@ -489,9 +489,10 @@ async function websiteT1(tx: Tx, plan: WebsitePlan, deps: WebsiteOrderDeps, keyL
   //    membership counts as something to pay whatever is left for the card (its card is saved for the renewals, and
   //    settle starts its subscription), as a staff saved-card membership does (W13), so two at once can't both be held.
   if ((pence(toPay) > 0 || membershipSent) && facts.customer?.has_order_processing) throw websiteRefusal('order_still_processing')
-  // W89d (WQ120): read again under the customer's lock (the ids read before T1 asked it too): online, a customer with an
-  // active membership can't buy another. A guest's record is new, with none.
-  if (membershipSent && facts.customer?.has_active_membership) throw boughtRefusal('membership', BAG_WORDS.already_a_member, 'already_a_member')
+  // W89d (WQ120): read again under the customer's lock (the ids read before T1 asked it too): online, a customer with a
+  // live membership can't buy another. A guest's record is new, with none. W89d2 (S1): live is `active` or `past_due`
+  // (BAG_EXTRA_SQL), never the basket's own `has_active_membership`, which counts `active` for member prices.
+  if (membershipSent && facts.has_live_membership) throw boughtRefusal('membership', BAG_WORDS.already_a_member, 'already_a_member')
   const buying = buysMembershipOrPass(plan.bag)
   const signedIn = plan.who.kind === 'customer'
   const dateOfBirthHeld = Boolean(plan.ids.customer?.date_of_birth)
@@ -832,7 +833,7 @@ export async function placeWebsiteOrder(db: Db, input: CustomerOrderInput | Gues
   const held = customer ? (ids.customer?.date_of_birth ?? null) : null
   const bag: BagQuoteInput = withHeldDateOfBirth({ ...input, mode: 'checkout' }, held)
   const mapped = mapBag(bag, ids, customer, discountCode(sorted))
-  // W89d (WQ120): online, a signed-in customer with an active membership can't buy another. The bag quote leaves it
+  // W89d (WQ120): online, a signed-in customer with a live membership can't buy another. The bag quote leaves it
   // out; the order refuses it, in the bag's words, rather than place an order without it. T1 asks again under the lock.
   if (mapped.alreadyAMember) throw boughtRefusal('membership', BAG_WORDS.already_a_member, 'already_a_member')
 

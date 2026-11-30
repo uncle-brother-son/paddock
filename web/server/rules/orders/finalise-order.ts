@@ -274,15 +274,17 @@ patched_membership AS (
     AND m.order_line_item_id = x.line_id AND m.stripe_subscription_id IS NULL
   RETURNING m.id, x.start_date
 ),
--- W89d (WQ136): a website order's buy-new row finished on a later London day than T1 wrote it (its tab closed late in the
--- evening, finished by reconcile after midnight) starts on Stripe's day now: the credit period T1 allocated for it, which
--- its booking drew on, moves with it, so the allocation below finds it there and adds none overlapping it (the exclusion
--- constraint would refuse T2 on every try). Only website orders ($10); the same day, nothing moves.
+-- W89d (WQ136): a buy-new row finished on a later London day than T1 wrote it (a website tab closed late in the evening,
+-- finished by reconcile after midnight) starts on Stripe's day now: the credit period T1 allocated for it, which its
+-- booking drew on, moves with it, so the allocation below finds it there and adds none overlapping it (the exclusion
+-- constraint would refuse T2 on every try). W89d2 (S3): every order's, not only the website's: a staff reader tap
+-- finalised after midnight, or a staff saved-card order reconcile finishes then, met the same refusal since W13. The
+-- same day, nothing moves.
 moved_period AS (
   UPDATE membership_credit_periods p
   SET period_start = pm.start_date, period_end = (pm.start_date + interval '1 month')::date - 1
   FROM patched_membership pm
-  WHERE $10::boolean AND p.membership_id = pm.id AND p.period_start <> pm.start_date
+  WHERE p.membership_id = pm.id AND p.period_start <> pm.start_date
   RETURNING p.id
 ),
 replaced AS (
@@ -514,8 +516,6 @@ export async function finaliseOrder(db: Db, orderId: string, paymentIntent: Stri
         withSubscription,
         membershipWrite,
         replaced,
-        // W89d (WQ136): a website order's buy-new row's T1 period moves with its start (PAID_SQL, `moved_period`).
-        record.method === 'website',
       ])
     )[0]
     if (written?.paid !== 1) throw new Error('The order was not marked paid.')

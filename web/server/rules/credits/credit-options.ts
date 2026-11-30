@@ -13,9 +13,19 @@ import type { Queryable } from '@/server/db'
  * cancellation (cancel_effective_date is the last day of access, so the comparison is inclusive).
  * Add-on credits are only spendable while the membership is Herd. The pass level rule lives in
  * the SQL function pass_covers_session, never in TypeScript.
+ *
+ * W89d2 (WQ144): and whether the customer has a membership whose renewal is failing (`past_due`, its last day not
+ * passed), for New Order's warning beside a membership added. It gives no credit (not `active`).
  */
+const PAST_DUE_MEMBERSHIP_SQL = `
+SELECT EXISTS (
+  SELECT 1 FROM customer_memberships cm
+  WHERE cm.customer_id = $1 AND cm.subscription_status = 'past_due'
+    AND (cm.cancel_effective_date IS NULL OR cm.cancel_effective_date >= (now() AT TIME ZONE 'Europe/London')::date)
+) AS past_due`
+
 export async function getCustomerCreditOptions(db: Queryable, customerId: string, sessionId?: string): Promise<CustomerCreditOptionsOutput> {
-  const [memberships, passes] = await Promise.all([
+  const [memberships, passes, pastDue] = await Promise.all([
     db.query<
       MembershipCreditCandidate & {
         start_date: string
@@ -55,6 +65,7 @@ export async function getCustomerCreditOptions(db: Queryable, customerId: string
            ORDER BY csp.expiry_date ASC, csp.id`,
           [customerId]
         ),
+    db.query<{ past_due: boolean }>(PAST_DUE_MEMBERSHIP_SQL, [customerId]),
   ])
 
   // Session-credit candidates: usable memberships that are unlimited or still have credit left
@@ -90,5 +101,6 @@ export async function getCustomerCreditOptions(db: Queryable, customerId: string
     sessionPasses,
     sessionPassesNotCoveringSession,
     exhaustedMembership,
+    hasPastDueMembership: pastDue[0]?.past_due === true,
   }
 }

@@ -82,6 +82,11 @@ export const STUCK_WORDS: Readonly<Record<string, string>> = {
   membership_line_missing: "This membership order is missing its membership, so it is being reversed automatically: don't take payment again. If this stays, tell a manager.",
   membership_row_missing: "This membership order is missing its membership, so it is being reversed automatically: don't take payment again. If this stays, tell a manager.",
   subscription_unconfirmed: "Stripe didn't confirm the membership's subscription. The automatic check looks again every 5 minutes: don't take payment again or start the membership again.",
+  // W89d2 (S4): a website order's own reasons (website-settle.ts), which fell back to `unexpected`.
+  subscription_not_started:
+    "Stripe didn't answer while the membership was being set up. Its payment is taken. The automatic check sets it up every 5 minutes: don't take payment again.",
+  processing: "The customer's bank is still processing this payment. The automatic check looks again every 5 minutes: don't take payment again.",
+  no_intent: "This order's payment wasn't written on it when it was made. The automatic check looks for it in Stripe every 5 minutes: don't take payment again.",
   // W19: a saved-card change's payment Stripe is still working on (reconcileCardFlow).
   payment_processing: "The card payment for this change is still being processed by the bank. The automatic check looks again every 5 minutes: don't take payment again.",
   // W21: a booking refund's claim (reconcile.ts, reconcileClaim).

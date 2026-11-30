@@ -288,3 +288,27 @@ describe('New Order on the basket quote', () => {
     expect(promoRefusal(quote)).toBeNull()
   })
 })
+
+describe("W89d2 (WQ144): New Order warns when a membership is added for a customer whose membership payment is failing", () => {
+  const warning = () => import(/* @vite-ignore */ path.join(appDir, 'frontend/utils/membershipWarning'))
+  const WORDS = "This customer's membership payment is failing. Update their card on the membership instead of selling a new one."
+
+  it("Wayne's words, only with a membership added and a past_due membership; never a refusal", async () => {
+    const { pastDueMembershipWarning, PAST_DUE_MEMBERSHIP_WARNING } = await warning()
+    expect(PAST_DUE_MEMBERSHIP_WARNING).toBe(WORDS)
+    expect(pastDueMembershipWarning({ hasPastDueMembership: true }, 'plan-core')).toBe(WORDS)
+    expect(pastDueMembershipWarning({ hasPastDueMembership: true }, null)).toBeNull()
+    expect(pastDueMembershipWarning({ hasPastDueMembership: false }, 'plan-core')).toBeNull()
+    // The customer's options not loaded yet (or an older Worker without the field): nothing said.
+    expect(pastDueMembershipWarning(null, 'plan-core')).toBeNull()
+    expect(pastDueMembershipWarning({}, 'plan-core')).toBeNull()
+  })
+
+  it("the dialog asks it from the customer's credit options and the plan (the Membership section or a booking's buy-new), and shows it in the basket; it never stops the order", () => {
+    const dialog = readFileSync(path.join(appDir, 'frontend/components/CheckoutDialog.tsx'), 'utf8')
+    expect(dialog).toContain('pastDueMembershipWarning(creditOptions, membershipPlanId)')
+    expect(dialog).toContain('{pastDueWarning ? (')
+    // Only drawn: no step's problem, the submit or the order's body reads it.
+    expect(dialog.match(/pastDueWarning/g)).toHaveLength(3)
+  })
+})

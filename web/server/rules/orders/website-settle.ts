@@ -107,25 +107,6 @@ export function cardOf(paymentIntent: Stripe.PaymentIntent): { brand: string | n
   return { brand: card?.brand ?? null, last4: card?.last4 ?? null, wallet: card?.wallet?.type ?? null }
 }
 
-/**
- * The card to save when the customer ticked "Save this card" (W89a plan 2.1): the payment's own card, which Stripe
- * attaches to the customer for off-session use when the intent asked for it (`setup_future_usage`), as T2 saves a tap's.
- */
-export function cardToSave(paymentIntent: Stripe.PaymentIntent): ResolvedCard | null {
-  const paymentMethodId = idOf(paymentIntent.payment_method)
-  if (!paymentMethodId) return null
-  const { brand, last4 } = cardOf(paymentIntent)
-  const charge = paymentIntent.latest_charge
-  return {
-    paymentMethodId,
-    reusable: paymentIntent.setup_future_usage === 'off_session',
-    last4,
-    brand,
-    stripeCustomerId: idOf(paymentIntent.customer),
-    tappedAt: typeof charge === 'object' && charge !== null && typeof charge.created === 'number' ? charge.created : null,
-  }
-}
-
 /** W89d: the card a website membership's payment or card-save left, with its wallet (for the order's record). */
 export interface OnlineCard extends ResolvedCard {
   wallet: string | null
@@ -173,7 +154,7 @@ export async function resolveOnlineCard(
 
 const explain = (err: unknown): string => (err instanceof Error ? `${err.name}: ${err.message}` : String(err))
 
-/** The payment read with its charge, which T2 records the card from. W89d: a membership's with its card too. */
+/** The payment read with its charge, which T2 records the card from. W89d: a membership's with its card too (W89d2: and a card to save). */
 async function readPayment(stripe: StripeClient, paymentIntentId: string, timing: StripeTiming | undefined, withCard = false): Promise<Stripe.PaymentIntent> {
   return stripe.paymentIntents.retrieve(paymentIntentId, { expand: withCard ? ['latest_charge', 'payment_method'] : ['latest_charge'] }, sendOptions(timing))
 }
@@ -201,9 +182,21 @@ export async function finaliseWebsitePayment(
   let paymentIntent = paid
   if (typeof paid.latest_charge !== 'object' || paid.latest_charge === null) {
     try {
-      paymentIntent = await readPayment(stripe, paid.id, options.timing)
+      paymentIntent = await readPayment(stripe, paid.id, options.timing, record.save_card)
     } catch {
       paymentIntent = paid
+    }
+  }
+  // W89d2 (S5): "Save this card" (W89a plan 2.1) saves the payment's card only when Stripe will charge it later for this
+  // customer, as a membership's card is checked (resolveOnlineCard: succeeded, kept for off-session use, attached to the
+  // order's Stripe customer). Otherwise T2 saves nothing and no membership moves to it. A read that fails holds the
+  // order (never refunded for it): the next settle, or reconcile, reads it again.
+  let saveCard: ResolvedCard | null = null
+  if (record.save_card && record.stripe_customer_id) {
+    try {
+      saveCard = await resolveOnlineCard(stripe, paymentIntent, record.stripe_customer_id, options.timing)
+    } catch (err) {
+      return { status: 'pending', reason: 'unclear', detail: `The card to save couldn't be read: ${stripeMessage(err) ?? explain(err)}` }
     }
   }
   let outcome: FinaliseOutcome
@@ -211,7 +204,7 @@ export async function finaliseWebsitePayment(
     outcome = await finaliseOrder(db, orderId, paymentIntent, {
       actor: options.actor,
       requestId: options.requestId,
-      saveCard: record.save_card ? cardToSave(paymentIntent) : null,
+      saveCard,
       paidWith: cardOf(paymentIntent),
       ...(options.orderSwitch === undefined ? {} : { orderSwitch: options.orderSwitch }),
     })
@@ -564,10 +557,33 @@ async function settleWebsiteSetup(db: Db, stripe: StripeClient, orderId: string,
   return undone.status === 'not_paid' && undone.reason === 'undone' ? { status: 'not_paid', reason: 'card_not_confirmed' } : undone
 }
 
+/**
+ * W89d2 (S2): what ended an order that is gone, from its audit rows (by order id, one read): a compensation that
+ * refunded what it took (`order.compensate`, done, the undo's row: membership.ts) is `refunded`; a payment that went
+ * through after the order was undone (`order.charge_without_order`, T2's row, refunded by reconcile) is
+ * `charged_without_order`; anything else (never paid, or no row of either) is `gone`, as before. The compensation
+ * first: its refund is the one the late refund then finds made, under the same key.
+ */
+const GONE_ORDER_ENDING_SQL = `
+SELECT
+  EXISTS (SELECT 1 FROM audit_log a
+          WHERE a.action = 'order.compensate' AND a.entity_type = 'order' AND a.entity_id = $1
+            AND a.details->>'state' = 'done' AND jsonb_array_length(COALESCE(a.details->'refunded', '[]'::jsonb)) > 0) AS refunded,
+  EXISTS (SELECT 1 FROM audit_log a
+          WHERE a.action = 'order.charge_without_order' AND a.entity_type = 'order' AND a.entity_id = $1) AS charged_without_order`
+
+async function goneOrderEnding(db: Db, orderId: string): Promise<WebsiteSettleOutcome> {
+  const [ended] = await db.query<{ refunded: boolean; charged_without_order: boolean }>(GONE_ORDER_ENDING_SQL, [orderId])
+  if (ended?.refunded) return { status: 'not_paid', reason: 'refunded' }
+  if (ended?.charged_without_order) return { status: 'not_paid', reason: 'charged_without_order' }
+  return { status: 'not_paid', reason: 'gone' }
+}
+
 /** POST /api/v1/{customer|shop}/orders/:orderId/settle, Stripe's notice and reconcile: how the order's payment ended. */
 export async function settleWebsiteOrder(db: Db, stripe: StripeClient, orderId: string, options: WebsiteSettleOptions): Promise<WebsiteSettleOutcome> {
   const row = await readWebsiteOrder(db, orderId)
-  if (!row) return options.paymentIntentId ? paidForUndoneOrder(db, stripe, orderId, options.paymentIntentId, options) : { status: 'not_paid', reason: 'gone' }
+  // W89d2 (S2): the page (either route) settling an order another press refunded and undid hears what happened to it.
+  if (!row) return options.paymentIntentId ? paidForUndoneOrder(db, stripe, orderId, options.paymentIntentId, options) : goneOrderEnding(db, orderId)
   const record = row.reader_payment
   // A website order: its record says so, or (nothing was left to pay, so it has none) it came from the website.
   const website = record?.method === 'website' || (record === null && row.order_source === 'online')
@@ -584,7 +600,8 @@ export async function settleWebsiteOrder(db: Db, stripe: StripeClient, orderId: 
 
   let paymentIntent: Stripe.PaymentIntent
   try {
-    paymentIntent = await readPayment(stripe, intentId, options.timing, Boolean(record.membership))
+    // W89d: a membership's with its card; W89d2 (S5): a card to save too (so its check reads nothing more).
+    paymentIntent = await readPayment(stripe, intentId, options.timing, Boolean(record.membership) || record.save_card)
   } catch (err) {
     if (isMissing(err)) {
       // Stripe answers 404 to a key of the other mode for an intent that exists (W11a): "never existed" only in its own.

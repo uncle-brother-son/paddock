@@ -190,6 +190,12 @@ export const customerCreditOptionsOutputSchema = z.object({
       stripe_subscription_id: z.string().nullable(),
     })
     .nullable(),
+  /**
+   * W89d2 (WQ144): the customer has a membership whose renewal is failing (`past_due`, its last day not passed). New
+   * Order warns when a membership is added beside it (staff can still go ahead): a new card saved by the order would
+   * move the failing subscription onto it, and Stripe's next retry would bill both.
+   */
+  hasPastDueMembership: z.boolean(),
 })
 export type CustomerCreditOptionsOutput = z.infer<typeof customerCreditOptionsOutputSchema>
 
