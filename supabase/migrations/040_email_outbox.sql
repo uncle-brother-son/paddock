@@ -3,6 +3,11 @@
 -- row here in the same transaction as every website order it marks paid, and in every guest waiver it signs, so
 -- without the table those transactions fail (the order is held for reconcile, the waiver isn't signed).
 -- APPLY IT AS ONE TRANSACTION (`apply_migration`, or the SQL editor's one multi-statement run).
+-- Applied on live by the lead on 30 Nov 2026. W89f2 added the REVOKE after the GRANT, as the lead then ran it on live:
+-- the database's default privileges (`ALTER DEFAULT PRIVILEGES` for postgres in public) give paddock_worker SELECT,
+-- INSERT, UPDATE and DELETE on every new table, so without it the Worker could delete an owed email. The REVOKE also
+-- names TRUNCATE, REFERENCES and TRIGGER, which the default privileges don't give paddock_worker today, so that a later
+-- change to them can't hand those over either.
 --
 -- Before:
 --   * nothing records an email the Worker owes anyone: the sign-in email is Supabase's, and no other email is sent.
@@ -22,7 +27,7 @@
 --
 -- What changes, exactly: one new table (empty) with its primary key, its unique key, three checks, a foreign key to
 -- orders (an order deleted takes its unsent emails with it), two indexes, row level security on, a comment and the
--- Worker's role's rights. No other table, column or row is touched.
+-- Worker's role's rights (read, add and change; the rest taken back). No other table, column or row is touched.
 --
 -- Locks: a new table, and a foreign key to orders, which takes orders for a moment (SHARE ROW EXCLUSIVE: orders being
 -- placed wait for it; it holds no row). lock_timeout is 5s: if a long transaction holds orders, it stops rather than
@@ -38,7 +43,7 @@
 --         SELECT (SELECT count(*) FROM public.email_outbox) AS rows, relrowsecurity FROM pg_class WHERE oid = 'public.email_outbox'::regclass;
 --     -> 0, true
 --   * the Worker's role can read, add and change a row, and nothing more:
---         SELECT has_table_privilege('paddock_worker', 'public.email_outbox', 'SELECT') AND has_table_privilege('paddock_worker', 'public.email_outbox', 'INSERT') AND has_table_privilege('paddock_worker', 'public.email_outbox', 'UPDATE') AND NOT has_table_privilege('paddock_worker', 'public.email_outbox', 'DELETE') AS rights;
+--         SELECT has_table_privilege('paddock_worker', 'public.email_outbox', 'SELECT') AND has_table_privilege('paddock_worker', 'public.email_outbox', 'INSERT') AND has_table_privilege('paddock_worker', 'public.email_outbox', 'UPDATE') AND NOT has_table_privilege('paddock_worker', 'public.email_outbox', 'DELETE') AND NOT has_table_privilege('paddock_worker', 'public.email_outbox', 'TRUNCATE') AND NOT has_table_privilege('paddock_worker', 'public.email_outbox', 'REFERENCES') AND NOT has_table_privilege('paddock_worker', 'public.email_outbox', 'TRIGGER') AS rights;
 --     -> true
 --   * standing, once the W89f Worker is live: emails still owed, and those given up (each should be 0 most of the time;
 --     a given-up one is on the staff Orders page's stuck list):
@@ -73,6 +78,7 @@ CREATE INDEX email_outbox_order_id_idx ON public.email_outbox (order_id);
 ALTER TABLE public.email_outbox ENABLE ROW LEVEL SECURITY;
 COMMENT ON TABLE public.email_outbox IS 'Emails the Worker owes (W89f, L13): one row per email, keyed by which email it is, written in the transaction that owes it, sent after commit and by the 5-minute schedule with Resend''s Idempotency-Key = key. Holds what to send, never the email itself.';
 GRANT SELECT, INSERT, UPDATE ON public.email_outbox TO paddock_worker;
+REVOKE DELETE, TRUNCATE, REFERENCES, TRIGGER ON public.email_outbox FROM paddock_worker;
 
 -- Down (only after the Worker is back on a version that writes none: W89e and earlier). RUN IT AS ONE TRANSACTION: it
 -- locks the table against writes, then stops with nothing dropped while any email is still owed (it would never be

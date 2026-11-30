@@ -3917,3 +3917,33 @@ orders owe no email (WQ137 is the website's checkout), so no recording moves.
   answers, the time limit, no code in any email but the gift card's, each email's contents, the signed copy only on a real
   sign, Sign's two versions, Resend's request), `lib/email/checkout-emails.test.ts`, `lib/calendar/ics.test.ts`,
   `testing/migration-040.test.ts`, `orders/order-view.test.ts` (Sign sends the versions).
+
+### W89f2: pictures, the welcome's card, the bundle, the run in workerd, 040's rights
+- **Pictures (WQ146)** (`email/pictures.ts`): the confirmation's product, event and gift card cards show their first
+  picture, read from Sanity's published content when the email is made: a product's colour's gallery, an event's
+  gallery, the gift card's gallery for its format (as the bag shows it); a gallery's first item, a video by its poster. A
+  session, a membership and a pass keep Figma's empty box. One POST to Sanity's query API (its CDN, published documents)
+  for the whole email, 2 s at most (`PICTURE_TIMEOUT_MS`); late, failing, unconfigured or in a shape it shouldn't be: no
+  pictures, never an error, the email still goes. Each is Sanity's image address at twice the 96 by 120 box, cropped round
+  the hotspot, as a JPEG, with alt text (the editor's, else the card's title). A gift card's own email has no picture,
+  and no picture's address or words carry a code. Plain `fetch` and plain shape checks, not Sanity's client or zod: the
+  schedule's copy of this code is bundled on its own and those two added about 1 MB. A later try can differ from an
+  earlier one by its pictures; Resend answers a changed email under a used key as "key already used", which the drain
+  reads as sent (the first went), so it is still sent once.
+- **Where the pictures are** (`server/email/resend.ts`): `NEXT_PUBLIC_SANITY_PROJECT_ID` and `NEXT_PUBLIC_SANITY_DATASET`.
+  The routes have them (Next writes them into its build); the 5-minute schedule only when they are Worker variables too.
+  Unset, the schedule's sends (retries, and emails owed by reconcile's T2) go with empty boxes.
+- **The welcome's card (WQ147)**: the plan on the confirmation's own PurchaseCard (`PurchaseCardBlock`, through the
+  generic email's `cards`): name, ACTIVE, the billing, the credits, the next payment, the card on file, the minimum term
+  (monthly), and the plan's first image from Sanity when it has one (`membershipPlan.images`; none has today, and the
+  membership card has no picture field), else the box.
+- **The bundle**: `prettier`, `prettier/standalone` and `prettier/plugins/html` are an empty module in `wrangler.jsonc`'s
+  `alias` (react-email imports Prettier only for `pretty`, which no email passes; `server/scheduled.test.ts` holds both).
+  OpenNext's own build still carries one copy inside its handler (about 250 KB), out of wrangler's reach.
+- **Proved in workerd** (W89f2 item 4; `briefs/W89f2-logs/workerd-harness.ts.txt`): the dry run's bundle in Miniflare on
+  real Postgres made and sent all six kinds from its schedule, and the signed copy from the Sign route's (Next-built) copy.
+- **040's rights**: the file now takes back DELETE, TRUNCATE, REFERENCES and TRIGGER after its GRANT, as the lead did on
+  live (the database's default privileges give paddock_worker SELECT, INSERT, UPDATE and DELETE on each new table); the
+  test databases' Worker role matches (`testing/database.ts`, WORKER_ROLE_SQL).
+- Tests: `email/pictures.test.ts`, `email/outbox.test.ts` ("W89f2 (WQ146): the pictures on the confirmation", the
+  welcome), `testing/migration-040.test.ts`, `server/scheduled.test.ts`.

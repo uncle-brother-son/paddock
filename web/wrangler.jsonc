@@ -14,8 +14,15 @@
   },
   // The custom worker reaches the server code directly, outside Next's build. Next swaps the `server-only`
   // marker for an empty module on the server; wrangler's bundle needs the same (vitest.unit.config.ts too).
+  // W89f2 (brief item 3): react-email's render imports Prettier only for its `pretty` option, which the Worker never
+  // passes (server/rules/email/compose.ts), so the three ways Prettier reaches the bundle are the same empty module:
+  // `prettier/standalone` and `prettier/plugins/html` (render's two imports, through the scheduled run's own copy of
+  // the email code) and `prettier` (the Next build's table of external packages). Asked for, Prettier would now fail.
   "alias": {
-    "server-only": "./node_modules/next/dist/compiled/server-only/empty.js"
+    "server-only": "./node_modules/next/dist/compiled/server-only/empty.js",
+    "prettier": "./node_modules/next/dist/compiled/server-only/empty.js",
+    "prettier/standalone": "./node_modules/next/dist/compiled/server-only/empty.js",
+    "prettier/plugins/html": "./node_modules/next/dist/compiled/server-only/empty.js"
   },
   "assets": {
     "directory": ".open-next/assets",

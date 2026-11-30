@@ -3,7 +3,7 @@ import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Db } from '@/server/db'
 import { FakeStripe } from '@/server/stripe/fake'
-import { insert } from './database'
+import { insert, startTestDatabase } from './database'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 import { ID, seed } from './replay/scenarios'
 
@@ -104,10 +104,13 @@ describe('migration 040 (brief W89f item 1): the email outbox', () => {
       'ALTER TABLE public.email_outbox ENABLE',
       'COMMENT ON TABLE public.email_outbox',
       'GRANT SELECT, INSERT, UPDATE',
+      'REVOKE DELETE, TRUNCATE, REFERENCES,',
     ])
     const body = statements().join('\n')
     expect(body).toContain('GRANT SELECT, INSERT, UPDATE ON public.email_outbox TO paddock_worker;')
-    expect(body).not.toMatch(/\b(UPDATE public|DELETE FROM|TRUNCATE|INSERT INTO|DROP|ALTER COLUMN)\b/i)
+    // W89f2: the rights the database's default privileges would add, taken back (as the lead did on live).
+    expect(body).toContain('REVOKE DELETE, TRUNCATE, REFERENCES, TRIGGER ON public.email_outbox FROM paddock_worker;')
+    expect(statements().filter((line) => !line.startsWith('REVOKE ')).join('\n')).not.toMatch(/\b(UPDATE public|DELETE FROM|TRUNCATE|INSERT INTO|DROP|ALTER COLUMN)\b/i)
     expect(body.match(/\bALTER TABLE\b/g)).toHaveLength(1)
     expect(down()).toEqual([
       'LOCK TABLE public.email_outbox IN SHARE ROW EXCLUSIVE MODE;',
@@ -186,4 +189,35 @@ describe('migration 040 (brief W89f item 1): the email outbox', () => {
     await runDown()
     expect(table(await catalog())).toBeUndefined()
   })
+
+  it("W89f2: applied where the default privileges give the Worker every right on a new table (live's give it SELECT, INSERT, UPDATE, DELETE), the Worker is left with SELECT, INSERT and UPDATE only, and the header's check says so", async () => {
+    const rights = async (): Promise<string[]> =>
+      (await pg.admin.unsafe("SELECT privilege_type FROM information_schema.role_table_grants WHERE grantee = 'paddock_worker' AND table_schema = 'public' AND table_name = 'email_outbox' ORDER BY privilege_type")).map((row) => String(row['privilege_type']))
+    await runDown()
+    await pg.admin.unsafe('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO paddock_worker')
+    try {
+      await apply()
+      expect(await rights()).toEqual(['INSERT', 'SELECT', 'UPDATE'])
+      expect(await first(checkUnder("the Worker's role can read"))).toEqual([true])
+      await expect(db.query('DELETE FROM email_outbox')).rejects.toThrow(/permission denied/)
+      await expect(db.query('TRUNCATE email_outbox')).rejects.toThrow(/permission denied|must be owner/)
+    } finally {
+      await pg.admin.unsafe('ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM paddock_worker')
+    }
+  })
+
+  it("W89f2: the test databases' Worker role matches live on the outbox, set up afresh: no DELETE (database.ts, WORKER_ROLE_SQL), on real Postgres and on PGlite", async () => {
+    const fresh = await startRealPostgres()
+    try {
+      expect(Object.values((await fresh.admin.unsafe("SELECT has_table_privilege('paddock_worker', 'public.email_outbox', 'DELETE') AS d"))[0] ?? {})).toEqual([false])
+    } finally {
+      await fresh.stop()
+    }
+    const lite = await startTestDatabase({ schema: 'live' })
+    try {
+      expect(await lite.db.query("SELECT has_table_privilege('paddock_worker', 'public.email_outbox', 'DELETE') AS d, has_table_privilege('paddock_worker', 'public.email_outbox', 'UPDATE') AS u")).toEqual([{ d: false, u: true }])
+    } finally {
+      await lite.stop()
+    }
+  }, 120_000)
 })

@@ -6,9 +6,11 @@
 // Never a gift card's code (L12): a gift card's card says only where it was sent.
 //
 // The template is given everything as words (compose.ts makes them from the order read, order-view.ts); it works
-// nothing out. Figma draws each card's picture; the database holds none (Sanity does), so the box is drawn empty in
-// Object/Product BG, as Figma draws it for a session and a gift card.
-import { Section, Text } from 'react-email'
+// nothing out. Figma draws each card's picture in its box (Object/Product BG). W89f2 (WQ146): a product, an event and a
+// gift card show their first picture from Sanity, given by the composer (server/rules/email/pictures.ts); a session, a
+// membership or a pass, or a picture Sanity didn't give in time, leaves the box empty, as Figma draws it for a session.
+// W89f2 (WQ147): the card (`PurchaseCardBlock`) is also the membership welcome's (generic-email.tsx).
+import { Img, Section, Text } from 'react-email'
 import { Fragment } from 'react'
 import { EMAIL_COLOURS } from './sign-in-code'
 import { BeforeYouArrive, between, Block, EmailButton, EmailFrame, FindUs, HelpLine, MORE_COLOURS, MUTED, px, TEXT, Title, TRIM } from './parts'
@@ -47,7 +49,12 @@ export interface PurchaseCard {
   /** Copy 12 lines after the rows; muted ones as Figma's delivery lines. */
   lines?: Array<{ text: string; muted?: boolean }>
   actions?: Array<{ label: string; href: string }>
+  /** W89f2: the picture in the box (Sanity's address, sized for it, and its alt text); none: the box is empty. */
+  picture?: { src: string; alt: string } | null
 }
+
+/** Figma's picture box on a card: 96 by 120. */
+const BOX = { width: 96, height: 120 } as const
 
 export interface OrderConfirmationProps {
   site: string
@@ -96,14 +103,26 @@ function cardTops(card: PurchaseCard): { subline: number; rows: number; lines: n
   return { subline: topAt(0), rows: topAt(1), lines: topAt(2), actions: 16 - (present.some(Boolean) ? TRIM.copy12.bottom : TRIM.label12.bottom) }
 }
 
-function Card({ card }: { card: PurchaseCard }) {
+/** One PurchaseCard: the picture's box at the left, then its title and tag, sublines, rows, lines and buttons. */
+export function PurchaseCardBlock({ card }: { card: PurchaseCard }) {
   const tops = cardTops(card)
   return (
     <table role="presentation" width="100%" cellPadding={0} cellSpacing={0} style={{ borderCollapse: 'separate', backgroundColor: EMAIL_COLOURS.card, borderRadius: '4px' }}>
       <tbody>
         <tr>
-          <td style={{ padding: '16px', verticalAlign: 'top', width: '96px' }}>
-            <div style={{ width: '96px', height: '120px', backgroundColor: MORE_COLOURS.productBg, borderRadius: '4px' }} />
+          <td style={{ padding: '16px', verticalAlign: 'top', width: px(BOX.width) }}>
+            {card.picture ? (
+              // The box's colour behind it while it loads, or where a mail client doesn't show pictures (its alt text then).
+              <Img
+                src={card.picture.src}
+                width={String(BOX.width)}
+                height={String(BOX.height)}
+                alt={card.picture.alt}
+                style={{ display: 'block', width: px(BOX.width), height: px(BOX.height), border: 0, borderRadius: '4px', backgroundColor: MORE_COLOURS.productBg, ...TEXT.label10 }}
+              />
+            ) : (
+              <div style={{ width: px(BOX.width), height: px(BOX.height), backgroundColor: MORE_COLOURS.productBg, borderRadius: '4px' }} />
+            )}
           </td>
           {/* 16 inside the card: the title's capitals 16 below its top; at the bottom a button's own 8 below it, or a line's descent, counts. */}
           <td style={{ padding: `${px(16 - TRIM.label12.top)} 16px ${px(card.actions && card.actions.length > 0 ? 8 : 16 - TRIM.copy12.bottom)} 0`, verticalAlign: 'top' }}>
@@ -140,6 +159,20 @@ function Card({ card }: { card: PurchaseCard }) {
   )
 }
 
+/** Cards one under another, 8 apart (Figma's PurchaseCard list). */
+export function PurchaseCards({ cards }: { cards: PurchaseCard[] }) {
+  return (
+    <>
+      {cards.map((card, index) => (
+        <Fragment key={index}>
+          {index > 0 ? <div style={{ height: '8px', lineHeight: '8px', fontSize: '1px' }}>&nbsp;</div> : null}
+          <PurchaseCardBlock card={card} />
+        </Fragment>
+      ))}
+    </>
+  )
+}
+
 export function OrderConfirmationEmail(props: OrderConfirmationProps) {
   const words = ORDER_CONFIRMATION_WORDS
   return (
@@ -161,12 +194,7 @@ export function OrderConfirmationEmail(props: OrderConfirmationProps) {
         <Text style={TEXT.label12}>{words.orderNumber(props.orderNumber)}</Text>
       </Block>
       <Block top={32 - TRIM.label12.bottom}>
-        {props.cards.map((card, index) => (
-          <Fragment key={index}>
-            {index > 0 ? <div style={{ height: '8px', lineHeight: '8px', fontSize: '1px' }}>&nbsp;</div> : null}
-            <Card card={card} />
-          </Fragment>
-        ))}
+        <PurchaseCards cards={props.cards} />
       </Block>
       <Block top={32 - TRIM.copy12.top}>
         <Rows rows={props.priceLines} top={0} />

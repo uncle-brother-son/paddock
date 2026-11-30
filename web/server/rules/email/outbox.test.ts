@@ -26,6 +26,7 @@ import { FakeStripe } from '@/server/stripe/fake'
 import { composeEmail, type EmailConfig } from './compose'
 import { drainOutbox, type DrainConfig, type EmailSender, type SendRequest, type SendResult } from './drain'
 import { EMAIL_MAX_ATTEMPTS, queueOrderEmails, type OutboxRow } from './outbox'
+import type { PictureFetch } from './pictures'
 
 // Brief W89f (the W89a plan's L13, L11, L12, 6.3, 6.4, 9.2, 9.5 bug 14; WQ135, WQ137): the emails a website order and a
 // guest's waiver owe, through the outbox, on W89e's harness (order-view.test.ts: the replay's seed and live schema with
@@ -61,7 +62,33 @@ vi.mock('@/server/stripe/client', async (importOriginal) => ({
 
 const SAM = '33000000-0000-4000-8000-00000000f101'
 const SECRET = 'w89f-the-link-signing-secret-for-these-tests-only'
-const CONFIG: DrainConfig = { from: RESEND_TEST_SENDER, site: 'https://paddock.test', linkSecret: SECRET, clubAddress: 'hello@paddock.test', staffAddress: 'orders@paddock.test' }
+/**
+ * W89f2 (WQ146): Sanity's answer for the cards' pictures, as the real read would give it, with real pictures of the
+ * club's own Sanity (read 30 Nov 2026) so the previews show them: the harness's product ('mug') a hoodie's first
+ * picture, its event ('full-moon') an event's, the gift card the robe of both its galleries. The plans have none (as
+ * live): the welcome keeps its box unless a test says otherwise. No test reads the real Sanity.
+ */
+const SANITY_PLACE = { projectId: 'qx4gqx7t', dataset: 'production' }
+const image = (ref: string, alt: string) => ({ kind: 'image', image: { ref, width: 1080, height: 1350, alt, crop: null, hotspot: null } })
+const HOODIE = image('image-d3096b68a51d9a786281c1ef4fee0c6a3ce7113e-1080x1620-webp', 'Front')
+const SAUNA = image('image-4980ec79816b34b2e2b57192a9afba61756b37ff-864x1080-jpg', 'Sauna')
+const ROBE = image('image-c44091d5758f1d641313fb3030e029108cb601de-1440x1840-jpg', 'A white Paddock robe hanging on horseshoe hooks against weathered wood')
+const sanityAnswer = (params: Record<string, unknown>, plans: Record<string, unknown> = {}) => {
+  const ids = (name: string): string[] => (params[name] as string[]) ?? []
+  return {
+    products: ids('products').filter((id) => id === 'mug').map((id) => ({ id, first: HOODIE })),
+    events: ids('events').filter((id) => id === 'full-moon').map((id) => ({ id, first: SAUNA })),
+    plans: ids('plans').filter((id) => id in plans).map((id) => ({ id, first: plans[id] })),
+    // The same picture in both galleries (as live), told apart by its words, so a card shows its own format's.
+    giftCard: params.giftCard ? { digital: ROBE, physical: { ...ROBE, image: { ...ROBE.image, alt: 'The physical gift card in its envelope' } } } : null,
+  }
+}
+const pictureReads: Array<Record<string, unknown>> = []
+const fakeSanity: PictureFetch = async (_query, params) => {
+  pictureReads.push(params)
+  return sanityAnswer(params)
+}
+const CONFIG: DrainConfig = { from: RESEND_TEST_SENDER, site: 'https://paddock.test', linkSecret: SECRET, clubAddress: 'hello@paddock.test', staffAddress: 'orders@paddock.test', sanity: SANITY_PLACE, pictureFetch: fakeSanity }
 
 let environment: ReplayEnvironment
 let db: Db
@@ -165,7 +192,7 @@ beforeAll(async () => {
   await db.query('UPDATE customers SET auth_user_id = $1::uuid WHERE id = $2::uuid', [SAM, ID.customer])
   await db.query("INSERT INTO sessions_made_up_to (made_up_to) VALUES ('2027-03-15')")
   await db.query('UPDATE customer_session_passes SET sessions_remaining = 0 WHERE customer_id = $1', [ID.customer])
-  for (let n = 0; n < 16; n += 1) {
+  for (let n = 0; n < 18; n += 1) {
     const start = new Date(Date.UTC(2026, 10, 15 + n, 10))
     const id = `10000000-0000-4000-8000-0000000089${String(n).padStart(2, '0')}`
     await insert(db, 'sessions', { id, service_type_id: ID.serviceType, type: 'public', capacity: 10, band_id: ID.band, start_time: start.toISOString(), end_time: new Date(start.getTime() + 3_600_000).toISOString() })
@@ -534,7 +561,7 @@ describe('W89f: what the emails hold', () => {
     expect(await composed(await claimed(`order_confirmation:${order.orderId}`), { ...CONFIG, linkSecret: null })).toMatchObject({ kind: 'fault', retry: true })
   })
 
-  it('a membership bought: the welcome, with the plan, billing, credits, next payment, the card that renews it and the minimum term', async () => {
+  it('a membership bought (W89f2, WQ147): the welcome shows the plan on the confirmation\'s card: its name and tag, the billing, the credits, the next payment, the card that renews it and the minimum term; the box empty (no plan has a picture), or the plan\'s picture once it has one', async () => {
     await endOthers()
     const order = await placed(
       {
@@ -552,9 +579,131 @@ describe('W89f: what the emails hold', () => {
     const made = await composed(await claimed(welcome?.key as string))
     if (made.kind !== 'email') throw new Error('no email')
     expect(made.email.subject).toBe('Welcome to The Paddock')
-    for (const words of ['Welcome to the Paddock', 'Hi Wren, your', 'membership has started.', 'Your membership:', 'Billing: Monthly,', 'a month', 'Next payment:', 'Card on file: Visa •••• 4242', 'Minimum term: 2 months', 'Book a session']) {
-      expect(made.email.html).toContain(words)
+    const html = made.email.html.replace(/<!-- -->/g, '')
+    const [plan] = await db.query<{ name: string }>('SELECT name FROM membership_plans WHERE id = $1', [ID.plan])
+    // In this order: the title, the intro, the card (its title, tag, billing, lines), then the button and the help line.
+    const words = ['Welcome to the Paddock', `Hi Wren, your ${plan?.name} membership has started.`, `>${plan?.name}</td>`, '>Active</span>', 'Monthly - £', 'Sessions:', 'Next payment:', 'Card on file: Visa •••• 4242', 'Minimum term: 2 months', 'Book a session', 'If you have any questions']
+    const at = words.map((one) => html.indexOf(one, html.indexOf('<h1')))
+    expect(at.every((index) => index >= 0)).toBe(true)
+    expect(at).toEqual([...at].sort((a, b) => a - b))
+    expect(html).not.toMatch(/Your membership:|Billing: /)
+    // The confirmation's card: Surface/Card with the empty 96 by 120 box in Object/Product BG.
+    expect(html).toContain('width:96px;height:120px;background-color:#d6d2c2')
+    expect(html).not.toContain('cdn.sanity.io')
+    expect(pictureReads.at(-1)).toEqual({ products: [], events: [], plans: ['core-plan'], giftCard: false })
+    // A plan with a picture in Sanity: it is in the box, with the editor's alt text (else the plan's name).
+    const withPicture = await composed(await claimed(welcome?.key as string), { ...CONFIG, pictureFetch: async (_query, params) => sanityAnswer(params, { 'core-plan': { ...ROBE.image, alt: '' } }) })
+    if (withPicture.kind !== 'email') throw new Error('no email')
+    expect(withPicture.email.html).toMatch(new RegExp(`<img alt="${plan?.name}"[^>]*src="https://cdn.sanity.io/images/qx4gqx7t/production/c44091d5758f1d641313fb3030e029108cb601de-1440x1840.jpg\\?(?:rect=[0-9,]+&amp;)?w=192&amp;h=240&amp;fm=jpg&amp;q=80&amp;fit=crop"`))
+    // The order's confirmation (brief item 2): its membership card keeps the box, and Sanity isn't asked for the plan.
+    pictureReads.length = 0
+    const confirmation = await composed(await claimed(`order_confirmation:${order.orderId}`), { ...CONFIG, pictureFetch: async (_query, params) => (pictureReads.push(params), sanityAnswer(params, { 'core-plan': ROBE.image })) })
+    if (confirmation.kind !== 'email') throw new Error('no email')
+    expect(confirmation.email.html).not.toContain('cdn.sanity.io')
+    expect(pictureReads).toEqual([])
+  })
+
+  describe('W89f2 (WQ146): the pictures on the confirmation', () => {
+    let order: WebsiteOrderOutput
+    beforeAll(async () => {
+      await endOthers()
+      order = await placed(
+        {
+          bookings: [booking(day(16), [you('Pia Pictures')])],
+          events: [{ lineId: 'e-p', event: 'full-moon', places: 1, accountHolderAttending: true, attendees: [you('Pia Pictures')] }],
+          products: [{ lineId: 'm', product: 'mug', size: null, quantity: 1 }],
+          giftCards: [{ lineId: 'g', giftCard: 'gift-card', format: 'digital', amount: '30.00', recipient: { name: 'Quin Picture', email: 'quin@example.test', message: 'Enjoy' } }],
+          delivery: { method: 'collect' },
+          agreed: { terms: true, safety: true, eventWaiver: true },
+          contact: { email: emailFor('pia') },
+        },
+        null
+      )
+      await paid(order)
+    })
+    const cardOf = (html: string, title: string): string => {
+      // A card is its own table; its title cell names it.
+      const cards = html.split('<table role="presentation" width="100%" cellPadding="0" cellSpacing="0" style="border-collapse:separate')
+      return cards.find((one) => one.includes(`>${title}</td>`)) ?? ''
     }
+
+    it("each product, event and gift card shows its first picture: Sanity's address at twice the 96 by 120 box, cropped, as a JPEG, with the editor's alt text; the session keeps its empty box; one read for the whole email, asking for those only", async () => {
+      pictureReads.length = 0
+      const made = await composed(await claimed(`order_confirmation:${order.orderId}`))
+      if (made.kind !== 'email') throw new Error('no email')
+      const html = made.email.html
+      expect(pictureReads).toEqual([{ products: ['mug'], events: ['full-moon'], plans: [], giftCard: true }])
+      const sized = '\\?(?:rect=[0-9,]+&amp;)?w=192&amp;h=240&amp;fm=jpg&amp;q=80&amp;fit=crop'
+      expect(cardOf(html, 'The Paddock Mug')).toMatch(new RegExp(`<img alt="Front" height="120" src="https://cdn.sanity.io/images/qx4gqx7t/production/d3096b68a51d9a786281c1ef4fee0c6a3ce7113e-1080x1620.webp${sized}" style="display:block;[^"]*width:96px;height:120px;border-radius:4px;background-color:#d6d2c2`))
+      expect(cardOf(html, 'Gift Card')).toMatch(new RegExp(`<img alt="A white Paddock robe hanging on horseshoe hooks against weathered wood"[^>]*src="https://cdn.sanity.io/images/qx4gqx7t/production/c44091d5758f1d641313fb3030e029108cb601de-1440x1840.jpg${sized}"`))
+      const [event] = await db.query<{ name: string }>('SELECT name FROM events WHERE id = $1', [ID.event])
+      expect(cardOf(html, event?.name as string)).toMatch(new RegExp(`<img alt="Sauna"[^>]*src="https://cdn.sanity.io/images/qx4gqx7t/production/4980ec79816b34b2e2b57192a9afba61756b37ff-864x1080.jpg${sized}"`))
+      const session = cardOf(html, 'Contrast Therapy')
+      expect(session).not.toContain('<img')
+      expect(session).toContain('width:96px;height:120px;background-color:#d6d2c2')
+      expect(html.match(/<img [^>]*cdn\.sanity\.io/g)).toHaveLength(3)
+      // Every picture has alt text (a picture with none from the editor takes the card's title).
+      const blank = await composed(await claimed(`order_confirmation:${order.orderId}`), {
+        ...CONFIG,
+        pictureFetch: async (_query, params) => {
+          const answer = sanityAnswer(params)
+          return { ...answer, products: answer.products.map((one) => ({ ...one, first: { ...HOODIE, image: { ...HOODIE.image, alt: '  ' } } })) }
+        },
+      })
+      if (blank.kind !== 'email') throw new Error('no email')
+      expect(cardOf(blank.email.html, 'The Paddock Mug')).toMatch(/<img alt="The Paddock Mug"/)
+      for (const tag of blank.email.html.match(/<img [^>]*>/g) ?? []) expect(tag).toMatch(/ alt="[^"]*"/)
+      expect((blank.email.html.match(/<img [^>]*cdn\.sanity\.io[^>]*>/g) ?? []).every((tag) => !tag.includes('alt=""'))).toBe(true)
+    })
+
+    it('a picture read that times out, fails or answers nonsense: the email is still made and sent, at once, with the boxes empty', async () => {
+      const never: PictureFetch = (_query, _params, signal) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))))
+      const started = Date.now()
+      const late = await composed(await claimed(`order_confirmation:${order.orderId}`), { ...CONFIG, pictureFetch: never, pictureTimeoutMs: 50 })
+      expect(Date.now() - started).toBeLessThan(2_000)
+      if (late.kind !== 'email') throw new Error('no email')
+      expect(late.email.html).not.toContain('cdn.sanity.io')
+      expect(late.email.html.match(/width:96px;height:120px;background-color:#d6d2c2/g)).toHaveLength(4)
+      for (const pictureFetch of [async () => Promise.reject(new Error('Sanity is down')), async () => ({ products: 'nonsense' }), async () => null] as PictureFetch[]) {
+        const made = await composed(await claimed(`order_confirmation:${order.orderId}`), { ...CONFIG, pictureFetch })
+        expect(made.kind === 'email' && !made.email.html.includes('cdn.sanity.io')).toBe(true)
+      }
+      // Through the drain: a Sanity that never answers holds nothing up; the email is sent once, under its key.
+      await db.query('UPDATE email_outbox SET sent_at = NULL, provider_id = NULL, attempts = 0, next_attempt_at = now() WHERE key = $1', [`order_confirmation:${order.orderId}`])
+      const { sender, sent } = recordingSender()
+      const result = await drainOutbox(db, sender, { ...CONFIG, pictureFetch: never, pictureTimeoutMs: 50 }, { filter: { key: `order_confirmation:${order.orderId}` }, limit: 5 })
+      expect(result).toMatchObject({ claimed: 1, sent: 1, failed: 0 })
+      expect(sent.map((one) => one.key)).toEqual([`order_confirmation:${order.orderId}`])
+      expect(sent[0]?.html).not.toContain('cdn.sanity.io')
+      // No Sanity settings: no read at all.
+      pictureReads.length = 0
+      const unset = await composed(await claimed(`order_confirmation:${order.orderId}`), { ...CONFIG, sanity: null })
+      expect(unset.kind === 'email' && !unset.email.html.includes('cdn.sanity.io')).toBe(true)
+      expect(pictureReads).toEqual([])
+    })
+
+    it("L12 with pictures: a gift card's own email has no picture and its code's line holds the code only; no picture's address or words ever hold a code", async () => {
+      const [bought] = await db.query<{ id: string; code: string }>('SELECT gc.id, gc.code FROM order_line_items l JOIN gift_cards gc ON gc.id = l.gift_card_id WHERE l.order_id = $1', [order.orderId])
+      const own = await composed(await claimed(`gift_card:${bought?.id}`))
+      if (own.kind !== 'email') throw new Error('no email')
+      expect(own.email.html).not.toContain('cdn.sanity.io')
+      expect(own.email.html.match(/<img [^>]*>/g)?.every((tag) => tag.includes('/email/paddock-wordmark.png'))).toBe(true)
+      // The code's box: one line of text, the code and nothing else.
+      const box = own.email.html.match(/<p style="[^"]*font-size:24px[^"]*"[^>]*>([^<]*)<\/p>/g) ?? []
+      expect(box.filter((line) => line.includes(bought?.code as string))).toEqual([expect.stringMatching(new RegExp(`>${bought?.code}</p>$`))])
+      // Sanity's words holding a code (an editor's slip): never in this email's code line, and the confirmation never names it.
+      const slipped: PictureFetch = async (_query, params) => {
+        const answer = sanityAnswer(params)
+        return { ...answer, giftCard: { digital: { ...ROBE, image: { ...ROBE.image, alt: 'PWC-SLIP0001' } }, physical: null } }
+      }
+      const confirmation = await composed(await claimed(`order_confirmation:${order.orderId}`), { ...CONFIG, pictureFetch: slipped })
+      if (confirmation.kind !== 'email') throw new Error('no email')
+      const pictures = (confirmation.email.html.match(/<img [^>]*cdn\.sanity\.io[^>]*>/g) ?? []).join('\n')
+      expect(pictures).not.toContain(bought?.code as string)
+      expect(`${confirmation.email.html}${confirmation.email.text}`).not.toContain(bought?.code as string)
+      const ownAgain = await composed(await claimed(`gift_card:${bought?.id}`), { ...CONFIG, pictureFetch: slipped })
+      expect(ownAgain.kind === 'email' && !ownAgain.email.html.includes('PWC-SLIP0001')).toBe(true)
+    })
   })
 })
 
@@ -690,15 +839,19 @@ describe('W89f: Resend from the Worker (server/email/resend.ts)', () => {
 
   it("the settings: none without a key; the test sender until EMAIL_FROM is set; the live site unless EMAIL_SITE_URL is an https origin; a short secret isn't one", () => {
     expect(emailSettings({})).toBeNull()
-    expect(emailSettings({ RESEND_API_KEY: 're_x' })?.config).toEqual({ from: RESEND_TEST_SENDER, site: 'https://thepaddockwellness.co.uk', linkSecret: null, clubAddress: null, staffAddress: null })
+    expect(emailSettings({ RESEND_API_KEY: 're_x' })?.config).toEqual({ from: RESEND_TEST_SENDER, site: 'https://thepaddockwellness.co.uk', linkSecret: null, clubAddress: null, staffAddress: null, sanity: null })
     expect(emailSettings({ RESEND_API_KEY: 're_x', EMAIL_FROM: 'The Paddock <hello@mail.example>', EMAIL_SITE_URL: 'https://preview.example/some/path', EMAIL_REPLY_TO: ' hello@paddock.test ', STAFF_ORDERS_EMAIL: 'orders@paddock.test', LINK_SIGNING_SECRET: 'short' })?.config).toEqual({
       from: 'The Paddock <hello@mail.example>',
       site: 'https://preview.example',
       linkSecret: null,
       clubAddress: 'hello@paddock.test',
       staffAddress: 'orders@paddock.test',
+      sanity: null,
     })
     expect(emailSettings({ RESEND_API_KEY: 're_x', EMAIL_SITE_URL: 'http://insecure.example' })?.config.site).toBe('https://thepaddockwellness.co.uk')
+    // W89f2: the pictures' Sanity, from the site's own two settings; both or none.
+    expect(emailSettings({ RESEND_API_KEY: 're_x', NEXT_PUBLIC_SANITY_PROJECT_ID: ' qx4gqx7t ', NEXT_PUBLIC_SANITY_DATASET: 'production' })?.config.sanity).toEqual(SANITY_PLACE)
+    expect(emailSettings({ RESEND_API_KEY: 're_x', NEXT_PUBLIC_SANITY_PROJECT_ID: 'qx4gqx7t' })?.config.sanity).toBeNull()
   })
 })
 
@@ -715,18 +868,25 @@ describe('W89f: the previews', () => {
       return row?.key as string
     }
     const [first] = await db.query<{ order_id: string }>("SELECT r.order_id FROM gift_card_redemptions r JOIN gift_cards gc ON gc.id = r.gift_card_id WHERE gc.code = 'PWC-W89F7731'")
-    const keys: Array<[string, string]> = [
+    // W89f2: the pictures as Sanity has them (the harness's fake answer, with the club's real pictures); and two more:
+    // the confirmation of an order with a session, an event, a product and a gift card, and the welcome as it will be
+    // once a plan has a picture in Sanity (none has today).
+    const [pictured] = await db.query<{ key: string }>("SELECT key FROM email_outbox WHERE kind = 'order_confirmation' AND recipient LIKE 'w89f-pia-%' LIMIT 1")
+    const planPicture: PictureFetch = async (_query, params) => sanityAnswer(params, { 'core-plan': ROBE.image })
+    const keys: Array<[string, string, Partial<DrainConfig>?]> = [
       ['order-confirmation', `order_confirmation:${first?.order_id}`],
+      ['order-confirmation-event-and-pictures', pictured?.key as string],
       ['guest-waiver-invite', await pick('guest_waiver', 'guest')],
       ['signed-waiver-copy', await pick('guest_waiver_signed', 'guest')],
       ['digital-gift-card', await pick('gift_card', null, 'sam.friend@example.test')],
       ['membership-welcome', await pick('membership_welcome')],
+      ['membership-welcome-with-plan-picture', await pick('membership_welcome'), { pictureFetch: planPicture }],
       ['staff-new-order', `staff_new_order:${first?.order_id}`],
     ]
-    for (const [name, key] of keys) {
+    for (const [name, key, more] of keys) {
       const [row] = await db.query<OutboxRow>(ROW_SQL, [key])
       if (!row) throw new Error(`No outbox row for ${name}`)
-      const made = await composeEmail(db, row, { ...CONFIG, site })
+      const made = await composeEmail(db, row, { ...CONFIG, site, ...more })
       if (made.kind !== 'email') {
         writeFileSync(path.join(out, `${name}.skipped.txt`), JSON.stringify(made))
         continue

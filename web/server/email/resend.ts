@@ -13,6 +13,9 @@
 //  - EMAIL_SITE_URL: the site's origin for links and pictures. Unset: the live domain (lib/site.ts); the preview sets
 //    its own so its links open the preview.
 //  - LINK_SIGNING_SECRET (secret, W89c): the order's and the waivers' links.
+//  - NEXT_PUBLIC_SANITY_PROJECT_ID and NEXT_PUBLIC_SANITY_DATASET (W89f2): where the cards' pictures are read. A route
+//    has them (Next writes them into its build); the schedule only when they are set as Worker variables too. Unset:
+//    the email goes with its picture boxes empty.
 import 'server-only'
 import { SITE_URL } from '@/lib/site'
 import type { Db } from '@/server/db'
@@ -89,6 +92,8 @@ export interface EmailEnv {
   STAFF_ORDERS_EMAIL?: string | undefined
   EMAIL_SITE_URL?: string | undefined
   LINK_SIGNING_SECRET?: string | undefined
+  NEXT_PUBLIC_SANITY_PROJECT_ID?: string | undefined
+  NEXT_PUBLIC_SANITY_DATASET?: string | undefined
 }
 
 const given = (value: string | undefined): string | null => (value && value.trim() !== '' ? value.trim() : null)
@@ -110,6 +115,8 @@ export function emailSettings(env: EmailEnv): { apiKey: string; config: DrainCon
   const apiKey = given(env.RESEND_API_KEY)
   if (!apiKey) return null
   const secret = given(env.LINK_SIGNING_SECRET)
+  const projectId = given(env.NEXT_PUBLIC_SANITY_PROJECT_ID)
+  const dataset = given(env.NEXT_PUBLIC_SANITY_DATASET)
   return {
     apiKey,
     config: {
@@ -118,6 +125,7 @@ export function emailSettings(env: EmailEnv): { apiKey: string; config: DrainCon
       linkSecret: secret && secret.length >= 32 ? secret : null,
       clubAddress: given(env.EMAIL_REPLY_TO),
       staffAddress: given(env.STAFF_ORDERS_EMAIL),
+      sanity: projectId && dataset ? { projectId, dataset } : null,
     },
   }
 }
@@ -132,6 +140,9 @@ export function processEmailEnv(): EmailEnv {
     STAFF_ORDERS_EMAIL: env.STAFF_ORDERS_EMAIL,
     EMAIL_SITE_URL: env.EMAIL_SITE_URL,
     LINK_SIGNING_SECRET: env.LINK_SIGNING_SECRET,
+    // Written out in full, so Next's build puts the values in (it does for `process.env.NEXT_PUBLIC_…` only).
+    NEXT_PUBLIC_SANITY_PROJECT_ID: process.env.NEXT_PUBLIC_SANITY_PROJECT_ID,
+    NEXT_PUBLIC_SANITY_DATASET: process.env.NEXT_PUBLIC_SANITY_DATASET,
   }
 }
 

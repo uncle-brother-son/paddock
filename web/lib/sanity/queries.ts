@@ -2,7 +2,7 @@
 // (studio/schemaTypes), in the shapes of ./schemas.ts. They read published documents only (./read.ts).
 
 /** The documents with no draft's id: the published perspective already leaves drafts out, and this says so in the query. */
-const PUBLISHED = '!(_id in path("drafts.**"))'
+export const PUBLISHED = '!(_id in path("drafts.**"))'
 
 const IS_HOME = '_id == *[_id == "siteSettings"][0].homePage._ref'
 
@@ -16,7 +16,8 @@ const PICTURE = `{
   "hotspot": hotspot{x, y, width, height}
 }`
 
-const pictureAt = (field: string): string => `select(defined(${field}.asset._ref) => ${field}${PICTURE}, null)`
+/** W89f2: exported for the Worker's email pictures (server/rules/email/pictures.ts), which read them as the site does. */
+export const pictureAt = (field: string): string => `select(defined(${field}.asset._ref) => ${field}${PICTURE}, null)`
 
 /**
  * A video's poster (WQ42): a plain image with a hotspot. It has no alt text of its own, so its `alt` is always ""
@@ -52,7 +53,7 @@ const MEDIA = `select(
 )`
 
 /** A gallery (W72a; WQ15): its pictures and videos in order. An item with no file is left out. */
-const galleryAt = (field: string): string => `coalesce(${field}[]{"item": ${MEDIA}}[defined(item)].item, [])`
+export const galleryAt = (field: string): string => `coalesce(${field}[]{"item": ${MEDIA}}[defined(item)].item, [])`
 
 /**
  * W82 (WQ90): a content page's or an info page's thumbnail, the media block: a picture, or a video with its poster

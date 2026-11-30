@@ -276,6 +276,17 @@ describe('the wiring', () => {
     expect(config).toMatch(/"crons": \["\*\/5 \* \* \* \*"\]/)
     expect(config).toMatch(/"server-only": "\.\/node_modules\/next\/dist\/compiled\/server-only\/empty\.js"/)
     expect(config).toMatch(/"localConnectionString": "postgres:\/\/postgres:postgres@127\.0\.0\.1:54322\/postgres"/)
+    // W89f2 (brief item 3): Prettier, which react-email's render imports only for `pretty` (never passed), is an empty
+    // module in wrangler's bundle, by each name it is asked for.
+    for (const name of ['prettier', 'prettier/standalone', 'prettier/plugins/html']) {
+      expect(config).toContain(`"${name}": "./node_modules/next/dist/compiled/server-only/empty.js"`)
+    }
+  })
+
+  it('W89f2: the emails never ask react-email for `pretty`, which needs the Prettier aliased away', () => {
+    for (const file of ['server/rules/email/compose.ts', 'lib/email/order-confirmation.tsx', 'lib/email/generic-email.tsx', 'lib/email/waiver-emails.tsx', 'lib/email/parts.tsx']) {
+      expect(read(file)).not.toMatch(/\bpretty\b/)
+    }
   })
 
   it("custom-worker.ts: OpenNext's generated worker wrapped with the schedule, and its Durable Object classes passed on", () => {

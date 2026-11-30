@@ -12,6 +12,11 @@
 //  - staff_new_order: what an order needs sending or getting ready, to the club's address.
 // A link's token is signed as at the row's own time, so every try makes the same email (Resend's key refuses a
 // different one for the same key: drain.ts).
+// W89f2 (WQ146, WQ147): the confirmation's product, event and gift card cards, and the welcome's plan card, show their
+// first picture from Sanity, read when the email is made (pictures.ts), best-effort: a read that fails or is late leaves
+// the boxes empty and the email still goes. So a later try can differ from an earlier one by its pictures; a try whose
+// answer was lost and is made again differently is answered "key already used" by Resend, which drain.ts reads as sent
+// (the first went), so it is still sent once.
 import 'server-only'
 import { createElement, type ReactElement } from 'react'
 import { render, toPlainText } from 'react-email'
@@ -30,9 +35,15 @@ import { CLUB_ADDRESS } from '@/lib/email/parts'
 import { GuestWaiverInviteEmail, SignedWaiverCopyEmail, WAIVER_EMAIL_WORDS } from '@/lib/email/waiver-emails'
 import { pounds } from '@/lib/shop/money'
 import type { OutboxRow } from './outbox'
+import { NO_PICTURES, readEmailPictures, type EmailPicture, type PictureAnswer, type PictureAsk, type PictureFetch, type SanityPlace } from './pictures'
 
 /** What the emails need from outside the database: the site's address for links and pictures, and the Worker's settings. */
 export interface EmailConfig {
+  /** W89f2: where the cards' pictures are read (Sanity's project and dataset); null: every box empty. */
+  sanity: SanityPlace | null
+  /** W89f2, tests only: Sanity's answer for the pictures, in place of the real read; and its time limit. */
+  pictureFetch?: PictureFetch
+  pictureTimeoutMs?: number
   /** The site's origin, no trailing slash ("https://thepaddockwellness.co.uk"; a test copy's own on the preview). */
   site: string
   /** LINK_SIGNING_SECRET: the order's and the waivers' links. Unset, no email with a link can be made (tried again). */
@@ -81,8 +92,7 @@ export const GENERIC_WORDS = {
     subject: 'Welcome to The Paddock',
     title: 'Welcome to the Paddock',
     intro: (name: string, plan: string) => `Hi ${name}, your ${plan} membership has started.`,
-    yourMembership: 'Your membership:',
-    billing: (yearly: boolean, price: string) => `Billing: ${yearly ? 'Yearly' : 'Monthly'}, ${price} a ${yearly ? 'year' : 'month'}`,
+    // W89f2 (WQ147): the plan is on a card as the confirmation's (`membershipCard`), its billing the card's subline.
     sessions: (count: number | null) => (count === null ? 'Sessions: unlimited' : `Sessions: ${count} a month`),
     addOns: (count: number) => `Add-ons: ${count} a month`,
     nextPayment: (day: string) => `Next payment: ${day}`,
@@ -172,22 +182,73 @@ const waiverNote = (signed: boolean, email: string | null): string | undefined =
 
 const tagOf = (status: string, upcoming: boolean): string => (status === 'cancelled' ? CARD_WORDS.cancelled : upcoming ? CARD_WORDS.upcoming : CARD_WORDS.past)
 
+/** What a membership's card shows: the confirmation's and (W89f2, WQ147) the welcome's. */
+interface MembershipFacts {
+  name: string
+  cancelled: boolean
+  yearly: boolean
+  /** Money text ("45.00"); null when the price isn't known (no card subline then). */
+  price: string | null
+  /** Session credits a month; null when unlimited. */
+  sessionsPerMonth: number | null
+  addOnsPerMonth: number
+  /** "YYYY-MM-DD". */
+  nextPaymentDate: string | null
+  /** "Visa •••• 4242". */
+  card: string | null
+  /** Monthly memberships' minimum term, on the welcome only. */
+  minimumTermMonths?: number
+}
+
+/** A membership's PurchaseCard: its plan, its billing, its credits, its next payment and the card that renews it. */
+function membershipCard(m: MembershipFacts): PurchaseCard {
+  return {
+    title: m.name,
+    tag: m.cancelled ? CARD_WORDS.cancelled : CARD_WORDS.active,
+    ...(m.price ? { subline: m.yearly ? CARD_WORDS.yearly(pounds(m.price)) : CARD_WORDS.monthly(pounds(m.price)) } : {}),
+    rows: [],
+    lines: [
+      { text: GENERIC_WORDS.welcome.sessions(m.sessionsPerMonth) },
+      ...(m.addOnsPerMonth > 0 ? [{ text: GENERIC_WORDS.welcome.addOns(m.addOnsPerMonth) }] : []),
+      ...(m.nextPaymentDate ? [{ text: GENERIC_WORDS.welcome.nextPayment(yearDayLine(m.nextPaymentDate)), muted: true }] : []),
+      ...(m.card ? [{ text: GENERIC_WORDS.welcome.card(m.card), muted: true }] : []),
+      ...(m.minimumTermMonths !== undefined ? [{ text: GENERIC_WORDS.welcome.minimumTerm(m.minimumTermMonths), muted: true }] : []),
+    ],
+  }
+}
+
+/** A card's picture with its alt text: the editor's, else the card's own title (a mail client showing no pictures reads it). */
+const pictured = (picture: EmailPicture | null | undefined, title: string): { picture?: EmailPicture } => (picture ? { picture: { src: picture.src, alt: picture.alt || title } } : {})
+
+/** What the confirmation's cards ask Sanity for (WQ146): products, events and the gift card; never a session, membership or pass. */
+export function confirmationPictureAsk(order: OrderView): PictureAsk {
+  const ids = (values: Array<string | null>): string[] => [...new Set(values.filter((id): id is string => Boolean(id)))]
+  return { products: ids(order.products.map((p) => p.sanityProductId)), events: ids(order.events.map((e) => e.sanityEventId)), plans: [], giftCard: order.giftCards.length > 0 }
+}
+
+const GIFT_CARD_TITLE = 'Gift Card'
+
 /** The order confirmation's props from the order read: words only, no sums (the read's are Postgres's). */
-export function orderConfirmationProps(order: OrderView, head: { orderNumber: string }, links: { site: string; viewOrderUrl: string; receiptUrl: string; helpUrl: string | null }): OrderConfirmationProps {
+export function orderConfirmationProps(
+  order: OrderView,
+  head: { orderNumber: string },
+  links: { site: string; viewOrderUrl: string; receiptUrl: string; helpUrl: string | null },
+  pictures: PictureAnswer = NO_PICTURES
+): OrderConfirmationProps {
   const calendar = (label: string) => [{ label, href: links.viewOrderUrl }]
   const cards: PurchaseCard[] = [
-    ...order.memberships.map((m): PurchaseCard => ({
-      title: m.name,
-      tag: m.status === 'cancelled' ? CARD_WORDS.cancelled : CARD_WORDS.active,
-      subline: m.billing === 'yearly' ? CARD_WORDS.yearly(pounds(m.price)) : CARD_WORDS.monthly(pounds(m.price)),
-      rows: [],
-      lines: [
-        { text: GENERIC_WORDS.welcome.sessions(m.unlimited ? null : (m.sessionsPerMonth ?? 0)) },
-        ...(m.addOnsPerMonth > 0 ? [{ text: GENERIC_WORDS.welcome.addOns(m.addOnsPerMonth) }] : []),
-        ...(m.nextPaymentDate ? [{ text: GENERIC_WORDS.welcome.nextPayment(yearDayLine(m.nextPaymentDate)), muted: true }] : []),
-        ...(m.renewalCard ? [{ text: GENERIC_WORDS.welcome.card(cardWords(m.renewalCard) ?? ''), muted: true }] : []),
-      ],
-    })),
+    ...order.memberships.map((m): PurchaseCard =>
+      membershipCard({
+        name: m.name,
+        cancelled: m.status === 'cancelled',
+        yearly: m.billing === 'yearly',
+        price: m.price,
+        sessionsPerMonth: m.unlimited ? null : (m.sessionsPerMonth ?? 0),
+        addOnsPerMonth: m.addOnsPerMonth,
+        nextPaymentDate: m.nextPaymentDate,
+        card: m.renewalCard ? cardWords(m.renewalCard) : null,
+      })
+    ),
     ...order.passes.map((p): PurchaseCard => ({
       title: p.name,
       tag: CARD_WORDS.active,
@@ -226,15 +287,19 @@ export function orderConfirmationProps(order: OrderView, head: { orderNumber: st
           return { name: attendee.holder ? `${CARD_WORDS.yourPlace}${attendee.priceLevel === 'public' ? '' : CARD_WORDS.memberPrice}` : attendee.name, ...(note ? { note } : {}), value: pounds(attendee.price) }
         }),
       actions: e.upcoming && e.calendar ? calendar(CARD_WORDS.addToCalendar) : [],
+      ...pictured(e.sanityEventId ? pictures.events.get(e.sanityEventId) : null, e.name),
     })),
     ...order.products.map((p): PurchaseCard => ({
       title: p.name,
       tag: p.fulfilled ? CARD_WORDS.fulfilled : CARD_WORDS.preparing,
       rows: [{ name: [p.size, `× ${p.quantity}`].filter((part): part is string => Boolean(part)).join(' - '), value: pounds(p.price) }],
       lines: deliveryLines(order.delivery),
+      ...pictured(p.sanityProductId ? pictures.products.get(p.sanityProductId) : null, p.name),
     })),
     ...order.giftCards.map((g): PurchaseCard => ({
-      title: 'Gift Card',
+      title: GIFT_CARD_TITLE,
+      // The gallery of its format, as the bag shows it; the picture's words are Sanity's or the title, never its code.
+      ...pictured(pictures.giftCard[g.format], GIFT_CARD_TITLE),
       tag: g.format === 'digital' ? CARD_WORDS.sent : CARD_WORDS.preparing,
       rows: [{ name: g.format === 'digital' ? CARD_WORDS.digital : CARD_WORDS.physical, value: pounds(g.amount) }],
       // Where it went, never its code (L12).
@@ -279,6 +344,10 @@ const calendarFile = (facts: CalendarFacts, stampedAt: string): Attachment | nul
   return content ? { filename: icsFileName(facts.title), content, contentType: 'text/calendar; charset=utf-8; method=PUBLISH' } : null
 }
 
+/** The pictures an email asks for, as the config says to read them: best-effort, never an error (pictures.ts). */
+const picturesFor = (config: EmailConfig, ask: PictureAsk): Promise<PictureAnswer> =>
+  readEmailPictures(config.sanity, ask, { ...(config.pictureFetch ? { fetch: config.pictureFetch } : {}), ...(config.pictureTimeoutMs !== undefined ? { timeoutMs: config.pictureTimeoutMs } : {}) })
+
 const notFound = (err: unknown): boolean => err instanceof ApiError && err.code === 'NOT_FOUND'
 const linkMissing: Composed = { kind: 'fault', error: 'LINK_SIGNING_SECRET is not set: the email has links that can’t be signed.', retry: true }
 
@@ -295,12 +364,18 @@ async function orderConfirmation(db: Queryable, row: OutboxRow, config: EmailCon
   if (!config.linkSecret) return linkMissing
   const token = await signLinkToken('order', row.order_id, ORDER_TOKEN_DAYS, config.linkSecret, Date.parse(row.created_at))
   const viewOrderUrl = `${config.site}/checkout/confirmation/${row.order_id}?token=${token}`
-  const props = orderConfirmationProps(read.order, read, {
-    site: config.site,
-    viewOrderUrl,
-    receiptUrl: `${config.site}/checkout/confirmation/${row.order_id}/receipt?token=${token}`,
-    helpUrl: config.clubAddress ? `mailto:${config.clubAddress}?subject=${encodeURIComponent(`Help with order ${read.orderNumber}`)}` : null,
-  })
+  const pictures = await picturesFor(config, confirmationPictureAsk(read.order))
+  const props = orderConfirmationProps(
+    read.order,
+    read,
+    {
+      site: config.site,
+      viewOrderUrl,
+      receiptUrl: `${config.site}/checkout/confirmation/${row.order_id}/receipt?token=${token}`,
+      helpUrl: config.clubAddress ? `mailto:${config.clubAddress}?subject=${encodeURIComponent(`Help with order ${read.orderNumber}`)}` : null,
+    },
+    pictures
+  )
   const attachments = [
     ...read.order.bookings.filter((b) => b.upcoming).map((b) => calendarFile(b.calendar, row.created_at)),
     ...read.order.events.filter((e) => e.upcoming && e.calendar).map((e) => calendarFile(e.calendar as CalendarFacts, row.created_at)),
@@ -381,7 +456,7 @@ async function giftCard(db: Queryable, row: OutboxRow, config: EmailConfig): Pro
 const MEMBERSHIP_SQL = `
 SELECT mp.name, m.billing_frequency, l.unit_price::text AS price, to_char(m.next_renewal_date, 'YYYY-MM-DD') AS next_renewal_date,
        mp.is_unlimited, mp.sessions_included, COALESCE(mp.addons_included, 0) AS addons_included, m.subscription_status,
-       c.first_name, c.saved_card_brand, c.saved_card_last4
+       c.first_name, c.saved_card_brand, c.saved_card_last4, mp.sanity_plan_id
   FROM customer_memberships m
   JOIN membership_plans mp ON mp.id = m.plan_id
   JOIN customers c ON c.id = m.customer_id
@@ -402,31 +477,31 @@ async function membershipWelcome(db: Queryable, row: OutboxRow, config: EmailCon
     first_name: string
     saved_card_brand: string | null
     saved_card_last4: string | null
+    sanity_plan_id: string | null
   }>(MEMBERSHIP_SQL, [row.subject_id])
   if (!m) return { kind: 'skip', reason: 'membership_gone' }
   if (m.subscription_status === 'cancelled') return { kind: 'skip', reason: 'membership_cancelled' }
   const words = GENERIC_WORDS.welcome
   const yearly = m.billing_frequency === 'yearly'
-  const card = m.saved_card_last4 ? cardWords({ brand: m.saved_card_brand, last4: m.saved_card_last4 }) : null
+  // W89f2 (WQ147): the plan on the confirmation's card, with the plan's picture from Sanity when it has one (WQ146).
+  const pictures = await picturesFor(config, { products: [], events: [], plans: m.sanity_plan_id ? [m.sanity_plan_id] : [], giftCard: false })
+  const plan = membershipCard({
+    name: m.name,
+    cancelled: false,
+    yearly,
+    price: m.price,
+    sessionsPerMonth: m.is_unlimited ? null : (m.sessions_included ?? 0),
+    addOnsPerMonth: m.addons_included,
+    nextPaymentDate: m.next_renewal_date,
+    card: m.saved_card_last4 ? cardWords({ brand: m.saved_card_brand, last4: m.saved_card_last4 }) : null,
+    ...(yearly ? {} : { minimumTermMonths: MINIMUM_TERM_MONTHS }),
+  })
   const props: GenericEmailProps = {
     site: config.site,
     preview: words.intro(m.first_name, m.name),
     title: words.title,
     paragraphs: [words.intro(m.first_name, m.name)],
-    sections: [
-      {
-        label: words.yourMembership,
-        lines: [
-          m.name,
-          ...(m.price ? [words.billing(yearly, pounds(m.price))] : []),
-          words.sessions(m.is_unlimited ? null : (m.sessions_included ?? 0)),
-          ...(m.addons_included > 0 ? [words.addOns(m.addons_included)] : []),
-          ...(m.next_renewal_date ? [words.nextPayment(yearDayLine(m.next_renewal_date))] : []),
-          ...(card ? [words.card(card)] : []),
-          ...(yearly ? [] : [words.minimumTerm(MINIMUM_TERM_MONTHS)]),
-        ],
-      },
-    ],
+    cards: [{ ...plan, ...pictured(m.sanity_plan_id ? pictures.plans.get(m.sanity_plan_id) : null, m.name) }],
     button: { label: words.button, href: `${config.site}/book` },
   }
   return { kind: 'email', email: { to: row.recipient, subject: words.subject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }

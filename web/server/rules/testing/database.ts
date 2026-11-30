@@ -44,6 +44,8 @@ export const WORKER_ROLE_SQL = `
   GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO paddock_worker;
   -- W89b: migration 039 grants the order number's sequence on live; every sequence here.
   GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO paddock_worker;
+  -- W89f2: migration 040 leaves the Worker no DELETE on the email outbox (live since the lead's REVOKE, 30 Nov).
+  DO $$ BEGIN IF to_regclass('public.email_outbox') IS NOT NULL THEN REVOKE DELETE ON public.email_outbox FROM paddock_worker; END IF; END $$;
 `
 
 /**
