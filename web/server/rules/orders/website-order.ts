@@ -84,6 +84,7 @@ import {
 import { priceFromFacts, type PriceBasketOptions } from './price-basket'
 import { addMonthsToIsoDate } from '@/server/rules/time/london-time'
 import { refusalCode } from './order-refusal'
+import { queueOrderEmails } from '@/server/rules/email/outbox'
 import { undoOrder } from './undo-order'
 import { websiteWords } from './website-words'
 import { writeBookings } from './write-booking'
@@ -645,6 +646,8 @@ async function websiteT1(tx: Tx, plan: WebsitePlan, deps: WebsiteOrderDeps, keyL
       ? []
       : [{ ...entry, action: 'order.paid', details: { method: order.paymentMethod, collected: 0, giftCard: quote.totals.giftCardApplied, storeCredit: quote.totals.storeCreditApplied } }]),
   ])
+  // W89f (L13): an order paid here (nothing left to pay) owes its emails now, in T1's transaction, as T2's do.
+  if (!snapshot) await queueOrderEmails(tx, order.orderId)
   return { customerId, orderId: order.orderId, orderNumber: order.orderNumber, toPay, snapshot }
 }
 

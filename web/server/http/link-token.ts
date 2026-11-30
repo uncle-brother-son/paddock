@@ -88,7 +88,14 @@ const WAIVER_LINK = /^(guest|attendee)\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 /** The waiver link for one row, or null when the secret isn't set. */
 export async function signWaiverLink(kind: WaiverLinkKind, rowId: string, now?: number): Promise<string | null> {
   const secret = linkSigningSecret()
-  if (!secret) return null
+  return secret ? signWaiverLinkWith(kind, rowId, secret, now) : null
+}
+
+/**
+ * W89f: the same link with the secret given, for the emails: the 5-minute schedule has no process.env (OpenNext fills
+ * it only for requests), so it passes the Worker's secret from its own env.
+ */
+export async function signWaiverLinkWith(kind: WaiverLinkKind, rowId: string, secret: string, now?: number): Promise<string> {
   const id = rowId.toLowerCase()
   return `${kind}.${id}.${await signLinkToken(`waiver:${kind}`, id, WAIVER_TOKEN_DAYS, secret, now)}`
 }

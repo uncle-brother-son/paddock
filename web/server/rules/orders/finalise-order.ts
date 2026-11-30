@@ -27,6 +27,7 @@ import { followSavedCard, lockCustomerForCardSteps, type CardStepsLeft } from '@
 import { cardMovesOn } from '@/server/rules/memberships/membership-switch'
 import type { ResolvedCard } from '@/server/stripe/saved-card'
 import { londonToday } from '@/server/rules/time/london-time'
+import { queueOrderEmails } from '@/server/rules/email/outbox'
 import { pence } from './collect-saved-card'
 import { LEFT_AT_T2, subscriptionLeftEntry, subscriptionMismatch, type MadeSubscription, type SubscriptionPutBackReason } from './membership'
 import type { PendingSnapshot } from './pending-order'
@@ -581,6 +582,10 @@ export async function finaliseOrder(db: Db, orderId: string, paymentIntent: Stri
           }]
         : []),
     ])
+    // W89f (L13): a website order's emails (its confirmation, each guest's waiver invite, a gift card, a membership's
+    // welcome, the staff's new order to fulfil) are owed from here, in this transaction: an order that rolls back owes
+    // none. Staff orders owe none (WQ137 is the website's checkout).
+    if (record.method === 'website') await queueOrderEmails(tx, orderId)
     // W42a: every live membership of the customer's, the one just written included, is to renew on their saved card
     // as it is now (read under the locks: a card replaced since the order was placed is the one that counts).
     const cardSteps = followsCard ? await followSavedCard(tx, order.customer_id, { actor: options.actor, requestId: options.requestId }) : null

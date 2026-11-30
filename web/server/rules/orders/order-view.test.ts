@@ -121,8 +121,14 @@ async function viewAsCustomer(orderId: string, as: string): Promise<Answer<Order
 async function waiverPage(link: string): Promise<Answer<WaiverViewOutput>> {
   return json<WaiverViewOutput>(await (waiverViewRoute as (request: Request) => Promise<Response>)(post('/api/v1/shop/waivers/view', { link }, {})))
 }
-async function signWaiver(link: string): Promise<Answer<WaiverViewOutput>> {
-  return json<WaiverViewOutput>(await (waiverSignRoute as (request: Request) => Promise<Response>)(post('/api/v1/shop/waivers/sign', { link, agreed: true }, {})))
+/**
+ * W89f: Sign sends the versions the page read: the Health & Safety page's (the page's own Sanity read: here the one the
+ * Worker reads too, unless given) and, for an event with its own waiver, the event's as the page read gave it.
+ */
+async function signWaiver(link: string, versions: { version?: string; eventVersion?: string | null } = {}): Promise<Answer<WaiverViewOutput>> {
+  const eventVersion = 'eventVersion' in versions ? versions.eventVersion : ((await waiverPage(link)).body.data?.waivers?.event?.version ?? undefined)
+  const body = { link, agreed: true, version: versions.version ?? gates.version ?? '2026-11-27T10:15:02Z', ...(eventVersion === undefined ? {} : { eventVersion }) }
+  return json<WaiverViewOutput>(await (waiverSignRoute as (request: Request) => Promise<Response>)(post('/api/v1/shop/waivers/sign', body, {})))
 }
 
 const you = (name: string, dateOfBirth = '1990-01-01') => ({ name, dateOfBirth })

@@ -1,0 +1,738 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import type { BagQuoteOutput, WaiverViewOutput, WebsiteOrderOutput, WebsiteOrderRefusalDetails, WebsiteSettleOutput } from '@/contracts'
+import { POST as customerOrderRoute } from '@/app/api/v1/customer/orders/route'
+import { POST as customerQuoteRoute } from '@/app/api/v1/customer/bag-quote/route'
+import { POST as guestOrderRoute } from '@/app/api/v1/shop/orders/route'
+import { POST as guestSettleRoute } from '@/app/api/v1/shop/orders/[orderId]/settle/route'
+import { POST as publicQuoteRoute } from '@/app/api/v1/shop/bag-quote/route'
+import { POST as waiverSignRoute } from '@/app/api/v1/shop/waivers/sign/route'
+import { POST as waiverViewRoute } from '@/app/api/v1/shop/waivers/view/route'
+import type { Db, Tx } from '@/server/db'
+import { emailSettings, RESEND_EMAILS_URL, RESEND_TEST_SENDER, resendSender, sendOwedEmailsNow } from '@/server/email/resend'
+import { signWaiverLink, waiverLinkFits } from '@/server/http/link-token'
+import { finaliseOrder } from '@/server/rules/orders/finalise-order'
+import { stuckList } from '@/server/rules/orders/stuck-list'
+import { signGuestWaiver } from '@/server/rules/waivers/guest-waiver'
+import { WAIVER_WORDS } from '@/server/rules/orders/website-words'
+import { runScheduledReconcile, type ScheduledDeps } from '@/server/scheduled'
+import { reconcile } from '@/server/rules/orders/reconcile'
+import { lapseSweep } from '@/server/rules/bookings/lapse-sweep'
+import { insert } from '@/server/rules/testing/database'
+import { ID, seed } from '@/server/rules/testing/replay/scenarios'
+import { startReplay, type ReplayEnvironment } from '@/server/rules/testing/sweep/run'
+import { FakeStripe } from '@/server/stripe/fake'
+import { composeEmail, type EmailConfig } from './compose'
+import { drainOutbox, type DrainConfig, type EmailSender, type SendRequest, type SendResult } from './drain'
+import { EMAIL_MAX_ATTEMPTS, queueOrderEmails, type OutboxRow } from './outbox'
+
+// Brief W89f (the W89a plan's L13, L11, L12, 6.3, 6.4, 9.2, 9.5 bug 14; WQ135, WQ137): the emails a website order and a
+// guest's waiver owe, through the outbox, on W89e's harness (order-view.test.ts: the replay's seed and live schema with
+// migration 040, its clock at 10 Nov 2026 09:00, the fake Stripe, Turnstile and the Health & Safety version as
+// stand-ins), through the routes as the site presses them. No real email: every send goes to a sender made here (and
+// resendSender is refused a real fetch under vitest). Each test books its own day.
+
+vi.setConfig({ testTimeout: 60_000 })
+
+const holder = vi.hoisted(() => ({ db: null as unknown }))
+vi.mock('@/server/db/connection', () => ({
+  openRequestDb: () => holder.db as Db,
+  closeRequestDb: () => {},
+}))
+vi.mock('@/server/auth/customer', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/server/auth/customer')>()),
+  defaultTokenVerifier: () => async (token: string) => ({ authUserId: token }),
+}))
+const gates = vi.hoisted(() => ({ version: '2026-11-27T10:15:02Z' as string | null, stripe: null as unknown }))
+vi.mock('@/server/http/rate-limit', () => ({ codeLimiterFor: () => null, checkoutAllowed: async () => true }))
+vi.mock('@/server/http/turnstile', () => ({
+  TURNSTILE_HEADER: 'turnstile-token',
+  turnstilePasses: async (request: Request) => request.headers.get('turnstile-token') === 'good-token',
+}))
+vi.mock('@/server/rules/orders/waiver-version', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/server/rules/orders/waiver-version')>()),
+  readHealthAndSafetyVersion: async () => gates.version,
+}))
+vi.mock('@/server/stripe/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/server/stripe/client')>()),
+  createStripeClient: () => gates.stripe,
+}))
+
+const SAM = '33000000-0000-4000-8000-00000000f101'
+const SECRET = 'w89f-the-link-signing-secret-for-these-tests-only'
+const CONFIG: DrainConfig = { from: RESEND_TEST_SENDER, site: 'https://paddock.test', linkSecret: SECRET, clubAddress: 'hello@paddock.test', staffAddress: 'orders@paddock.test' }
+
+let environment: ReplayEnvironment
+let db: Db
+let stripe: FakeStripe
+
+const DAYS: string[] = []
+const day = (n: number): string => DAYS[n] as string
+
+type Answer<T> = { status: number; body: { ok: boolean; data?: T; error?: { code: string; message: string; details?: WebsiteOrderRefusalDetails | { reason: string; message: string } } } }
+const json = async <T>(response: Response): Promise<Answer<T>> => ({ status: response.status, body: (await response.json()) as Answer<T>['body'] })
+function post(urlPath: string, body: unknown, headers: Record<string, string>): Request {
+  return new Request(`https://worker.test${urlPath}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) })
+}
+type Route = (request: Request, context: { params: Promise<Record<string, string>> }) => Promise<Response>
+
+const ORDER_ONLY = new Set(['agreed', 'confirmed', 'contact', 'payWith', 'saveCard'])
+async function quote(body: Record<string, unknown>, as: string | null): Promise<BagQuoteOutput> {
+  const bag = Object.fromEntries(Object.entries(body).filter(([key]) => !ORDER_ONLY.has(key)))
+  const route = (as ? customerQuoteRoute : publicQuoteRoute) as (request: Request) => Promise<Response>
+  const answer = await json<BagQuoteOutput>(await route(post(`/api/v1/${as ? 'customer' : 'shop'}/bag-quote`, { mode: 'checkout', ...bag }, as ? { authorization: `Bearer ${as}` } : {})))
+  expect(answer.body.error ?? null).toBeNull()
+  return answer.body.data as BagQuoteOutput
+}
+async function placed(body: Record<string, unknown>, as: string | null): Promise<WebsiteOrderOutput> {
+  const figures = await quote(body, as).then((answer) => ({ amountDue: answer.totals.total, toPay: answer.checkout?.toPay ?? '0.00' }))
+  const headers: Record<string, string> = { 'idempotency-key': crypto.randomUUID(), 'turnstile-token': 'good-token', ...(as ? { authorization: `Bearer ${as}` } : {}) }
+  const route = (as ? customerOrderRoute : guestOrderRoute) as (request: Request) => Promise<Response>
+  const answer = await json<WebsiteOrderOutput>(await route(post(`/api/v1/${as ? 'customer' : 'shop'}/orders`, { agreed: { terms: true, safety: true }, ...body, confirmed: figures }, headers)))
+  expect(answer.body.error ?? null).toBeNull()
+  return answer.body.data as WebsiteOrderOutput
+}
+async function settle(order: WebsiteOrderOutput): Promise<Answer<WebsiteSettleOutput>> {
+  return json<WebsiteSettleOutput>(await (guestSettleRoute as Route)(post(`/api/v1/shop/orders/${order.orderId}/settle`, { token: order.token }, {}), { params: Promise.resolve({ orderId: order.orderId }) }))
+}
+/** The customer confirms in the browser; the page settles. */
+async function paid(order: WebsiteOrderOutput): Promise<void> {
+  stripe.confirmCardPayment(order.payment?.paymentIntentId as string, { brand: 'visa', last4: '4242', wallet: null })
+  expect((await settle(order)).body.data?.status).toBe('paid')
+}
+async function waiverPage(link: string): Promise<WaiverViewOutput | undefined> {
+  return (await json<WaiverViewOutput>(await (waiverViewRoute as (request: Request) => Promise<Response>)(post('/api/v1/shop/waivers/view', { link }, {})))).body.data
+}
+async function signWaiver(link: string, version = gates.version ?? '', eventVersion?: string | null): Promise<Answer<WaiverViewOutput>> {
+  const body = { link, agreed: true, version, ...(eventVersion === undefined ? {} : { eventVersion }) }
+  return json<WaiverViewOutput>(await (waiverSignRoute as (request: Request) => Promise<Response>)(post('/api/v1/shop/waivers/sign', body, {})))
+}
+
+const you = (name: string, dateOfBirth = '1990-01-01') => ({ name, dateOfBirth })
+const guest = (name: string) => ({ name, email: `${name.split(' ')[0]?.toLowerCase()}@example.test` })
+const booking = (session: string, guests: Array<Record<string, unknown>>, extra: Record<string, unknown> = {}) => ({
+  lineId: `b-${session.slice(-2)}`,
+  session,
+  people: guests.length,
+  guests,
+  guestsOver18Confirmed: guests.length > 1,
+  ...extra,
+})
+const emailFor = (tag: string) => `w89f-${tag}-${crypto.randomUUID().slice(0, 6)}@example.test`
+const address = { firstName: 'Ann', lastName: 'Guestly', line1: '12 Market Street', city: 'Hebden Bridge', postcode: 'hx7 6aa' }
+
+/** The outbox rows of an order, by key's kind. */
+/** The first row of a kind (and of a waiver's row kind, or to an address), for the previews. */
+const PICK_SQL = `SELECT key FROM email_outbox WHERE kind = $1 AND ($2::text IS NULL OR details->>'row' = $2) AND ($3::text IS NULL OR recipient = $3) ORDER BY created_at LIMIT 1`
+/** One row as the sender claims it (outbox.ts), by its key. */
+const ROW_SQL = `SELECT id, key, kind, order_id, subject_id, recipient, details, attempts, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at FROM email_outbox WHERE key = $1`
+const rowsOf = async (orderId: string) =>
+  db.query<{ key: string; kind: string; recipient: string | null; sent: boolean; skipped_reason: string | null; attempts: number; given_up: boolean; provider_id: string | null; last_error: string | null }>(
+    `SELECT key, kind, recipient, sent_at IS NOT NULL AS sent, skipped_reason, attempts, given_up_at IS NOT NULL AS given_up, provider_id, last_error
+       FROM email_outbox WHERE order_id = $1::uuid ORDER BY kind, key`,
+    [orderId]
+  )
+const guestRow = async (orderId: string, name: string): Promise<string> =>
+  (await db.query<{ id: string }>(`SELECT g.id FROM booking_guests g JOIN order_line_items l ON l.booking_id = g.booking_id WHERE l.order_id = $1 AND l.item_type = 'booking' AND g.guest_name = $2`, [orderId, name]))[0]?.id as string
+
+/** A sender that records each request and answers as told (sent, with an id, unless `answer` says otherwise). */
+function recordingSender(answer?: (request: SendRequest, n: number) => Promise<SendResult> | SendResult) {
+  const sent: SendRequest[] = []
+  const sender: EmailSender = {
+    async send(request) {
+      sent.push(request)
+      return answer ? answer(request, sent.length) : { outcome: 'sent', id: `re_${sent.length}` }
+    },
+  }
+  return { sender, sent }
+}
+/** Every owed row due now (a test moves the next try forward instead of waiting for it). */
+const dueNow = () => db.query("UPDATE email_outbox SET next_attempt_at = now() - interval '1 second' WHERE sent_at IS NULL AND skipped_reason IS NULL AND given_up_at IS NULL")
+/** Ends every row left owed by earlier tests, so the schedule's run in a test sees only its own. */
+const endOthers = () => db.query("UPDATE email_outbox SET skipped_reason = 'ended by the test' WHERE sent_at IS NULL AND skipped_reason IS NULL AND given_up_at IS NULL")
+
+beforeAll(async () => {
+  environment = await startReplay()
+  db = environment.database.db
+  holder.db = db
+  stripe = new FakeStripe()
+  gates.stripe = stripe
+  vi.stubEnv('ORDER_SWITCH', 'website_orders,card_moves')
+  vi.stubEnv('LINK_SIGNING_SECRET', SECRET)
+  await environment.database.pg.exec(`RESET ROLE; INSERT INTO auth.users (id) VALUES ('${SAM}'); SET ROLE paddock_worker;`)
+  await seed(db, stripe)
+  await db.query('UPDATE customers SET auth_user_id = $1::uuid WHERE id = $2::uuid', [SAM, ID.customer])
+  await db.query("INSERT INTO sessions_made_up_to (made_up_to) VALUES ('2027-03-15')")
+  await db.query('UPDATE customer_session_passes SET sessions_remaining = 0 WHERE customer_id = $1', [ID.customer])
+  for (let n = 0; n < 16; n += 1) {
+    const start = new Date(Date.UTC(2026, 10, 15 + n, 10))
+    const id = `10000000-0000-4000-8000-0000000089${String(n).padStart(2, '0')}`
+    await insert(db, 'sessions', { id, service_type_id: ID.serviceType, type: 'public', capacity: 10, band_id: ID.band, start_time: start.toISOString(), end_time: new Date(start.getTime() + 3_600_000).toISOString() })
+    DAYS.push(id)
+  }
+  await db.query("UPDATE addons SET sanity_addon_id = 'towel', name = 'One Towel Hire' WHERE id = $1", [ID.addon])
+  // Figma's names, so the previews read as Figma does.
+  await db.query("UPDATE service_types SET name = 'Contrast Therapy' WHERE id = $1", [ID.serviceType])
+  await db.query("UPDATE products SET name = 'The Paddock Mug' WHERE id = $1", [ID.mug])
+  await db.query("UPDATE events SET sanity_event_id = 'full-moon', has_extra_waiver = true, extra_waiver_version = 'ew-2026-11' WHERE id = $1", [ID.event])
+  await db.query("UPDATE membership_plans SET sanity_plan_id = 'core-plan' WHERE id = $1", [ID.plan])
+  await db.query("UPDATE products SET sanity_product_id = 'mug' WHERE id = $1", [ID.mug])
+  await db.query("UPDATE gift_card_types SET sanity_gift_card_type_id = 'gift-card' WHERE id = $1", [ID.giftCardType])
+  await db.query("INSERT INTO gift_cards (code, type, original_value, remaining_balance, origin, expiry_date) VALUES ('PWC-W89F7731', 'monetary', '5.00', '5.00', 'customer_purchase', '2030-01-01')")
+})
+afterAll(() => environment.stop())
+
+describe('W89f: what a website order owes (L13), written with T2', () => {
+  let order: WebsiteOrderOutput
+  beforeAll(async () => {
+    order = await placed(
+      {
+        bookings: [booking(day(1), [you('Ann Guestly'), guest('Jim Test')], { addOns: [{ addOn: 'towel', quantity: 1 }] })],
+        products: [{ lineId: 'm', product: 'mug', size: null, quantity: 1 }],
+        giftCards: [
+          { lineId: 'g1', giftCard: 'gift-card', format: 'digital', amount: '60.00', recipient: { name: 'Sam Friend', email: 'sam.friend@example.test', message: 'Happy birthday' } },
+          { lineId: 'g2', giftCard: 'gift-card', format: 'digital', amount: '25.00', recipient: null },
+        ],
+        codes: ['PWC-W89F7731'],
+        delivery: { method: 'deliver', address },
+        postageMethod: 'standard',
+        contact: { email: emailFor('ann') },
+      },
+      null
+    )
+  })
+
+  it('nothing before the order is paid; once paid, one row per email, each to its address: the confirmation, the guest who gave an email, each digital gift card (to its recipient, or the buyer), the staff\'s new order to fulfil', async () => {
+    expect(await rowsOf(order.orderId)).toEqual([])
+    await paid(order)
+    const rows = await rowsOf(order.orderId)
+    const [buyer] = await db.query<{ email: string }>('SELECT c.email FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = $1', [order.orderId])
+    const cards = await db.query<{ id: string; recipient_email: string | null }>("SELECT gc.id, gc.recipient_email FROM order_line_items l JOIN gift_cards gc ON gc.id = l.gift_card_id WHERE l.order_id = $1 ORDER BY gc.original_value DESC", [order.orderId])
+    const jim = await guestRow(order.orderId, 'Jim Test')
+    expect(rows.map((row) => [row.key, row.recipient]).sort()).toEqual(
+      [
+        [`gift_card:${cards[0]?.id}`, 'sam.friend@example.test'],
+        [`gift_card:${cards[1]?.id}`, buyer?.email],
+        [`guest_waiver:${jim}`, 'jim@example.test'],
+        [`order_confirmation:${order.orderId}`, buyer?.email],
+        [`staff_new_order:${order.orderId}`, null],
+      ].sort()
+    )
+    // The account holder's own place owes nothing (signed at checkout); nothing sent yet (no Resend key in tests).
+    expect(rows.every((row) => !row.sent && row.attempts === 0)).toBe(true)
+  })
+
+  it('written again (settle pressed again, T2 or the queue run twice): the same rows, no second copy', async () => {
+    const before = await rowsOf(order.orderId)
+    expect((await settle(order)).body.data?.status).toBe('paid')
+    expect(await db.transaction((tx: Tx) => queueOrderEmails(tx, order.orderId))).toEqual([])
+    expect(await rowsOf(order.orderId)).toEqual(before)
+  })
+
+  it("plan 9.5 bug 14: T2 that rolls back after its writes owes nothing; the order stays pending, and the next settle writes the rows once", async () => {
+    const next = await placed({ bookings: [booking(day(2), [you('Bo Rollback'), guest('Cy Rollback')])], contact: { email: emailFor('bo') } }, null)
+    stripe.confirmCardPayment(next.payment?.paymentIntentId as string)
+    const paymentIntent = await stripe.paymentIntents.retrieve(next.payment?.paymentIntentId as string, { expand: ['latest_charge'] })
+    // A fault after every T2 write, before its commit.
+    const failing = Object.assign(Object.create(db) as Db, {
+      transaction: <T>(work: (tx: Tx) => Promise<T>) =>
+        db.transaction(async (tx: Tx) => {
+          await work(tx)
+          throw new Error('A fault after T2 wrote everything.')
+        }),
+    })
+    await expect(finaliseOrder(failing, next.orderId, paymentIntent, { actor: { type: 'system', id: null }, requestId: 'w89f-rollback' })).rejects.toThrow(/after T2 wrote/)
+    expect(await rowsOf(next.orderId)).toEqual([])
+    expect((await db.query<{ s: string }>('SELECT payment_status AS s FROM orders WHERE id = $1', [next.orderId]))[0]?.s).toBe('pending')
+    // The account holder's own place never owes an invite, even unsigned and with an email on it (plant P04: the guard
+    // behind the waiver and email checks).
+    await db.query("UPDATE booking_guests SET waiver_accepted = false, guest_email = 'bo@example.test' WHERE guest_type = 'account_holder' AND booking_id IN (SELECT booking_id FROM order_line_items WHERE order_id = $1)", [next.orderId])
+    expect((await settle(next)).body.data?.status).toBe('paid')
+    expect((await rowsOf(next.orderId)).map((row) => row.kind)).toEqual(['guest_waiver', 'order_confirmation'])
+  })
+
+  it('an order with nothing to pay is paid in T1 and owes its emails there, in the same transaction', async () => {
+    const covered = await placed({ bookings: [booking(day(3), [you('Sam Test')])], storeCredit: { amount: '20.00' } }, SAM)
+    expect([covered.status, covered.payment]).toEqual(['paid', null])
+    expect((await rowsOf(covered.orderId)).map((row) => row.kind)).toEqual(['order_confirmation'])
+  })
+
+  it('a staff order owes nothing: the outbox is the website\'s (WQ137)', async () => {
+    const staffOrders = await db.query<{ n: number }>("SELECT count(*)::int AS n FROM email_outbox x JOIN orders o ON o.id = x.order_id WHERE o.order_source <> 'online'")
+    expect(staffOrders[0]?.n).toBe(0)
+  })
+})
+
+describe('W89f: sending (drain.ts), after commit and by the schedule', () => {
+  it('each owed email sent once, under its own key as Resend\'s Idempotency-Key, from the test sender, replies to the club; a second run sends nothing', async () => {
+    await endOthers()
+    const order = await placed({ bookings: [booking(day(4), [you('Dee Sender'), guest('Eve Sender')])], contact: { email: emailFor('dee') } }, null)
+    await paid(order)
+    const { sender, sent } = recordingSender()
+    const first = await drainOutbox(db, sender, CONFIG, { filter: { orderId: order.orderId }, limit: 20 })
+    expect(first).toMatchObject({ claimed: 2, sent: 2, failed: 0 })
+    const rows = await rowsOf(order.orderId)
+    expect(sent.map((one) => one.key).sort()).toEqual(rows.map((row) => row.key).sort())
+    expect(sent.every((one) => one.from === RESEND_TEST_SENDER && one.replyTo === 'hello@paddock.test')).toBe(true)
+    expect(rows.map((row) => [row.sent, row.attempts, row.provider_id?.startsWith('re_')])).toEqual([
+      [true, 1, true],
+      [true, 1, true],
+    ])
+    expect(await drainOutbox(db, sender, CONFIG, { filter: { all: true }, limit: 20 })).toMatchObject({ claimed: 0 })
+    expect(sent).toHaveLength(2)
+  })
+
+  it('9.3 race: the drain after commit and the schedule at once send each email once (the second finds every row claimed)', async () => {
+    await endOthers()
+    const order = await placed({ bookings: [booking(day(5), [you('Fay Race'), guest('Gil Race'), guest('Hal Race')])], contact: { email: emailFor('fay') } }, null)
+    await paid(order)
+    const inner = recordingSender()
+    let raced: Awaited<ReturnType<typeof drainOutbox>> | null = null
+    const outer = recordingSender(async (_request, n) => {
+      // The schedule runs while the press's own drain is sending its first email.
+      if (n === 1) raced = await drainOutbox(db, inner.sender, CONFIG, { filter: { all: true }, limit: 50 })
+      return { outcome: 'sent', id: `re_outer_${n}` }
+    })
+    await drainOutbox(db, outer.sender, CONFIG, { filter: { orderId: order.orderId }, limit: 20 })
+    expect(raced).toMatchObject({ claimed: 0 })
+    expect([outer.sent.length, inner.sent.length]).toEqual([3, 0])
+    expect((await rowsOf(order.orderId)).every((row) => row.sent && row.attempts === 1)).toBe(true)
+  })
+
+  it('the 5-minute schedule sends what is owed, from its own env (no process.env), after reconcile', async () => {
+    await endOthers()
+    const order = await placed({ bookings: [booking(day(6), [you('Ida Schedule')])], contact: { email: emailFor('ida') } }, null)
+    await paid(order)
+    const { sender, sent } = recordingSender()
+    const logged: Array<Record<string, unknown>> = []
+    const deps: ScheduledDeps = {
+      openDb: () => Object.assign(Object.create(db) as Db, { close: async () => {} }),
+      stripe: () => stripe as never,
+      log: (entry) => logged.push(entry),
+      reconcile,
+      lapseSweep,
+      emailSender: () => sender,
+    }
+    const env = { HYPERDRIVE: { connectionString: 'postgres://hyperdrive.test/paddock' }, STRIPE_SECRET_KEY: 'sk_test_w89f', RESEND_API_KEY: 're_test_w89f', LINK_SIGNING_SECRET: SECRET, EMAIL_SITE_URL: 'https://paddock.test/' }
+    await runScheduledReconcile(env, Date.now(), deps)
+    expect(sent.map((one) => one.key)).toEqual([`order_confirmation:${order.orderId}`])
+    expect(sent[0]?.html).toContain(`https://paddock.test/checkout/confirmation/${order.orderId}?token=`)
+    expect(logged.find((entry) => entry['event'] === 'email.run')).toMatchObject({ claimed: 1, sent: 1 })
+    // No key: the run sends nothing and logs nothing about email.
+    const quiet = recordingSender()
+    await endOthers()
+    await runScheduledReconcile({ ...env, RESEND_API_KEY: undefined }, Date.now(), { ...deps, emailSender: () => quiet.sender })
+    expect(quiet.sent).toEqual([])
+  })
+
+  it('a failing send is tried again later (5, 10, 20, 40, 80 minutes), then given up after the sixth and listed for staff; a refusal for good is given up at once', async () => {
+    await endOthers()
+    const order = await placed({ bookings: [booking(day(7), [you('Jo Fails')])], contact: { email: emailFor('jo') } }, null)
+    await paid(order)
+    const failing = recordingSender(() => ({ outcome: 'failed', error: 'Resend 500 application_error: down', retry: true }))
+    const waits: number[] = []
+    for (let n = 1; n <= EMAIL_MAX_ATTEMPTS; n += 1) {
+      await drainOutbox(db, failing.sender, CONFIG, { filter: { orderId: order.orderId }, limit: 20 })
+      const [row] = await db.query<{ attempts: number; given_up: boolean; wait: number }>(
+        'SELECT attempts, given_up_at IS NOT NULL AS given_up, round(extract(epoch FROM next_attempt_at - now()) / 60)::int AS wait FROM email_outbox WHERE order_id = $1',
+        [order.orderId]
+      )
+      expect([row?.attempts, row?.given_up]).toEqual([n, n === EMAIL_MAX_ATTEMPTS])
+      waits.push(row?.wait as number)
+      // Not due yet: a run now sends nothing.
+      expect(await drainOutbox(db, failing.sender, CONFIG, { filter: { orderId: order.orderId }, limit: 20 })).toMatchObject({ claimed: 0 })
+      await dueNow()
+    }
+    expect(waits.slice(0, 5)).toEqual([5, 10, 20, 40, 80])
+    expect(failing.sent).toHaveLength(6)
+    const warning = (await stuckList(db)).warnings.find((one) => one.id === order.orderId)
+    expect(warning?.kind).toBe('order')
+    expect(warning?.warning).toMatch(/^We couldn't send the order confirmation to w89f-jo-.*@example\.test after 6 tries\. The last try said: Resend 500 application_error: down\. Check the address/)
+
+    const bad = await placed({ bookings: [booking(day(8), [you('Kay Badaddress')])], contact: { email: emailFor('kay') } }, null)
+    await paid(bad)
+    const refusing = recordingSender(() => ({ outcome: 'failed', error: 'Resend 422 validation_error: Invalid `to` field', retry: false }))
+    await drainOutbox(db, refusing.sender, CONFIG, { filter: { orderId: bad.orderId }, limit: 20 })
+    expect((await rowsOf(bad.orderId)).map((row) => [row.attempts, row.given_up])).toEqual([[1, true]])
+  })
+
+  it("Resend's answers: the key already used is sent (its email went); busy with the same key is let go, uncounted; no answer is a counted try; past the press's time the rest are left for the schedule", async () => {
+    await endOthers()
+    const order = await placed({ bookings: [booking(day(9), [you('Lu Answers'), guest('Max Answers'), guest('Ned Answers')])], contact: { email: emailFor('lu') } }, null)
+    await paid(order)
+    const answers: SendResult[] = [
+      { outcome: 'sent_before', detail: 'This idempotency key has already been used on a request that had a different payload.' },
+      { outcome: 'busy', detail: 'concurrent_idempotent_requests' },
+    ]
+    const sender = recordingSender(async (_request, n) => {
+      if (n <= answers.length) return answers[n - 1] as SendResult
+      throw new Error('socket hang up')
+    })
+    await drainOutbox(db, sender.sender, CONFIG, { filter: { orderId: order.orderId }, limit: 20 })
+    const rows = await db.query<{ sent: boolean; attempts: number; provider_id: string | null; last_error: string | null; soon: boolean }>(
+      "SELECT sent_at IS NOT NULL AS sent, attempts, provider_id, last_error, next_attempt_at <= now() + interval '61 seconds' AS soon FROM email_outbox WHERE order_id = $1 ORDER BY sent_at NULLS LAST, attempts DESC",
+      [order.orderId]
+    )
+    expect(rows.map((row) => [row.sent, row.attempts, row.provider_id])).toEqual([
+      [true, 1, null],
+      [false, 1, null],
+      [false, 0, null],
+    ])
+    expect(rows[0]?.last_error).toMatch(/^Resend had this key already/)
+    expect(rows[1]?.last_error).toMatch(/^No answer from Resend: Error: socket hang up/)
+    expect(rows[2]?.soon).toBe(true)
+
+    await endOthers()
+    const late = await placed({ bookings: [booking(day(10), [you('Ola Late'), guest('Pat Late')])], contact: { email: emailFor('ola') } }, null)
+    await paid(late)
+    let clock = 1_000
+    const slow = recordingSender(() => {
+      clock += 7_000
+      return { outcome: 'sent', id: 're_slow' }
+    })
+    const result = await drainOutbox(db, slow.sender, CONFIG, { filter: { orderId: late.orderId }, limit: 20, deadline: 6_000, now: () => clock })
+    expect([result.sent, result.busy, slow.sent.length]).toEqual([1, 1, 1])
+    expect((await rowsOf(late.orderId)).map((row) => [row.sent, row.attempts]).sort()).toEqual([
+      [false, 0],
+      [true, 1],
+    ])
+  })
+
+  it('the routes send after commit only when a Resend key is set; without one the rows wait (and no test can reach Resend)', async () => {
+    await endOthers()
+    const order = await placed({ bookings: [booking(day(11), [you('Quin Routes')])], contact: { email: emailFor('quin') } }, null)
+    await paid(order)
+    expect((await rowsOf(order.orderId)).map((row) => row.sent)).toEqual([false])
+    const { sender, sent } = recordingSender()
+    expect(await sendOwedEmailsNow(db, { orderId: order.orderId }, { env: { LINK_SIGNING_SECRET: SECRET } })).toBeNull()
+    expect(await sendOwedEmailsNow(db, { orderId: order.orderId }, { env: { RESEND_API_KEY: 're_test', LINK_SIGNING_SECRET: SECRET }, sender })).toMatchObject({ sent: 1 })
+    expect(sent[0]?.key).toBe(`order_confirmation:${order.orderId}`)
+    expect(() => resendSender({ apiKey: 're_test' })).toThrow(/No real email is sent from a test/)
+  })
+})
+
+describe('W89f: what the emails hold', () => {
+  const composed = async (row: OutboxRow, config: EmailConfig = CONFIG) => composeEmail(db, row, config)
+  const claimed = async (key: string): Promise<OutboxRow> => {
+    const [row] = await db.query<OutboxRow>(ROW_SQL, [key])
+    if (!row) throw new Error(`No outbox row ${key}`)
+    return row
+  }
+
+  it("L12: a gift card's code is in its own email and in no other: not the confirmation (the code that paid only by its last four), not the staff's, not a waiver invite", async () => {
+    await endOthers()
+    const order = await placed(
+      {
+        bookings: [booking(day(12), [you('Rae Codes'), guest('Sol Codes')])],
+        products: [{ lineId: 'm', product: 'mug', size: null, quantity: 1 }],
+        giftCards: [{ lineId: 'g', giftCard: 'gift-card', format: 'digital', amount: '40.00', recipient: { name: 'Tia Gift', email: 'tia@example.test', message: 'For you' } }],
+        delivery: { method: 'collect' },
+        contact: { email: emailFor('rae') },
+      },
+      null
+    )
+    await paid(order)
+    const [bought] = await db.query<{ id: string; code: string }>("SELECT gc.id, gc.code FROM order_line_items l JOIN gift_cards gc ON gc.id = l.gift_card_id WHERE l.order_id = $1", [order.orderId])
+    const all = await rowsOf(order.orderId)
+    expect(all.map((row) => row.kind)).toEqual(['gift_card', 'guest_waiver', 'order_confirmation', 'staff_new_order'])
+    for (const row of all) {
+      const made = await composed(await claimed(row.key))
+      if (made.kind !== 'email') throw new Error(`${row.key} made no email: ${JSON.stringify(made)}`)
+      const whole = `${made.email.subject}\n${made.email.html}\n${made.email.text}\n${made.email.attachments.map((file) => file.content).join('\n')}`
+      if (row.kind === 'gift_card') {
+        expect(whole).toContain(bought?.code)
+        expect(made.email.to).toBe('tia@example.test')
+        expect(made.email.html).toContain('For you')
+      } else {
+        expect(whole).not.toContain(bought?.code as string)
+        expect(whole).not.toMatch(/PWC-[A-Z0-9]{4,}/)
+      }
+    }
+    // The code that paid (the earlier order's) appears only by its last four.
+    const first = (await db.query<{ order_id: string }>("SELECT order_id FROM gift_card_redemptions r JOIN gift_cards gc ON gc.id = r.gift_card_id WHERE gc.code = 'PWC-W89F7731'"))[0]?.order_id as string
+    const confirmation = await composed(await claimed(`order_confirmation:${first}`))
+    if (confirmation.kind !== 'email') throw new Error('no confirmation')
+    expect(confirmation.email.html).toContain('Gift card •••• 7731')
+    expect(`${confirmation.email.html}${confirmation.email.text}`).not.toContain('PWC-W89F7731')
+  })
+
+  it("the order confirmation, as Figma draws it: the words, the order number, View your order and Download receipt by the order's link, Get help by email, each card, the totals and the card; Before you arrive and Find us with a session; the guests' line with guests; the tracking line only when something is posted; an .ics for the session", async () => {
+    const [first] = await db.query<{ order_id: string; number: string }>("SELECT r.order_id, 'PAD-' || o.order_number AS number FROM gift_card_redemptions r JOIN gift_cards gc ON gc.id = r.gift_card_id JOIN orders o ON o.id = r.order_id WHERE gc.code = 'PWC-W89F7731'")
+    const made = await composed(await claimed(`order_confirmation:${first?.order_id}`))
+    if (made.kind !== 'email') throw new Error('no email')
+    const html = made.email.html.replaceAll('&amp;', '&')
+    expect(made.email.subject).toBe(`Your order ${first?.number} at The Paddock`)
+    for (const words of [
+      'Thanks for your order',
+      'Here’s everything in your order.',
+      'We’ll email you tracking details when your delivery is on its way.',
+      `Order number: ${first?.number}`,
+      'Your place',
+      '(Waiver sent to jim@example.test)',
+      'Towel',
+      'Standard UK Delivery',
+      'Sent to Sam Friend at sam.friend@example.test with your message',
+      'Subtotal',
+      'Total paid',
+      '(Visa •••• 4242)',
+      'Before you arrive:',
+      'Your guests need to sign their waiver before they arrive. We’ve emailed each of them a link.',
+      'Find us at:',
+      'The Paddock, Old Town, Hebden Bridge, HX7 8SW',
+      'If you have any questions, you can contact us by replying to this email.',
+      '©2026 The Paddock Wellness Club',
+    ]) {
+      expect(html).toContain(words)
+    }
+    expect(html).toMatch(new RegExp(`href="https://paddock.test/checkout/confirmation/${first?.order_id}\\?token=v1\\.\\d+\\.[A-Za-z0-9_-]{43}"`))
+    expect(html).toMatch(new RegExp(`href="https://paddock.test/checkout/confirmation/${first?.order_id}/receipt\\?token=v1\\.`))
+    expect(html).toContain(`href="mailto:hello@paddock.test?subject=Help%20with%20order%20${first?.number}"`)
+    expect(html).not.toMatch(/Terms|Privacy|<style|<script|class="/)
+    expect(made.email.attachments.map((file) => [file.filename, file.contentType])).toEqual([['contrast-therapy.ics', 'text/calendar; charset=utf-8; method=PUBLISH']])
+    expect(made.email.attachments[0]?.content).toContain('DTSTART:20261116T100000Z')
+    // The same email on every try: its link is signed as at the row's own time.
+    const again = await composed(await claimed(`order_confirmation:${first?.order_id}`))
+    expect(again.kind === 'email' && again.email.html).toBe(made.email.html)
+
+    // A session only, nothing posted, no guests: no tracking line, no guests' line; Find us still there.
+    const plain = await placed({ bookings: [booking(day(13), [you('Uma Plain')])], contact: { email: emailFor('uma') } }, null)
+    await paid(plain)
+    const plainMade = await composed(await claimed(`order_confirmation:${plain.orderId}`))
+    if (plainMade.kind !== 'email') throw new Error('no email')
+    expect(plainMade.email.html).not.toContain('tracking details')
+    expect(plainMade.email.html).not.toContain('Your guests need to sign')
+    expect(plainMade.email.html).toContain('Find us at:')
+  })
+
+  it("a products-only order has no Before you arrive or Find us; the staff's email lists what to send and where, to the club's address", async () => {
+    await endOthers()
+    const order = await placed({ products: [{ lineId: 'm', product: 'mug', size: null, quantity: 2 }], delivery: { method: 'deliver', address }, postageMethod: 'express', contact: { email: emailFor('vic') } }, null)
+    await paid(order)
+    const confirmation = await composed(await claimed(`order_confirmation:${order.orderId}`))
+    if (confirmation.kind !== 'email') throw new Error('no email')
+    expect(confirmation.email.html).not.toMatch(/Before you arrive|Find us at/)
+    expect(confirmation.email.html).toContain('Express UK Delivery')
+    const staff = await composed(await claimed(`staff_new_order:${order.orderId}`))
+    if (staff.kind !== 'email') throw new Error('no email')
+    expect(staff.email.to).toBe('orders@paddock.test')
+    expect(staff.email.html).toMatch(/× 2/)
+    expect(staff.email.html).toContain('12 Market Street')
+    expect(staff.email.html).not.toContain('replying to this email')
+    // No club address set for new orders: a fault, tried again (listed if it stays).
+    expect(await composed(await claimed(`staff_new_order:${order.orderId}`), { ...CONFIG, staffAddress: null })).toMatchObject({ kind: 'fault', retry: true })
+    // A gift card voided before its email went: nothing is sent.
+    const giftKey = (await rowsOf((await db.query<{ order_id: string }>("SELECT r.order_id FROM gift_card_redemptions r JOIN gift_cards gc ON gc.id = r.gift_card_id WHERE gc.code = 'PWC-W89F7731'"))[0]?.order_id as string)).find((one) => one.recipient === 'sam.friend@example.test')?.key as string
+    const giftId = giftKey.split(':')[1] as string
+    await db.query('UPDATE gift_cards SET voided = true WHERE id = $1', [giftId])
+    try {
+      expect(await composed(await claimed(giftKey))).toEqual({ kind: 'skip', reason: 'gift_card_voided' })
+    } finally {
+      await db.query('UPDATE gift_cards SET voided = false WHERE id = $1', [giftId])
+    }
+    // No signing secret: no email with a link can be made.
+    expect(await composed(await claimed(`order_confirmation:${order.orderId}`), { ...CONFIG, linkSecret: null })).toMatchObject({ kind: 'fault', retry: true })
+  })
+
+  it('a membership bought: the welcome, with the plan, billing, credits, next payment, the card that renews it and the minimum term', async () => {
+    await endOthers()
+    const order = await placed(
+      {
+        membership: { membershipPlan: 'core-plan', billing: 'monthly' },
+        buyer: { firstName: 'Wren', lastName: 'Member', dateOfBirth: '1990-04-04' },
+        agreed: { terms: true, safety: true, membership: true },
+        contact: { email: emailFor('wren') },
+      },
+      null
+    )
+    stripe.confirmCardPayment(order.payment?.paymentIntentId as string, { brand: 'visa', last4: '4242', wallet: null })
+    expect((await settle(order)).body.data?.status).toBe('paid')
+    const welcome = (await rowsOf(order.orderId)).find((row) => row.kind === 'membership_welcome')
+    expect(welcome).toBeDefined()
+    const made = await composed(await claimed(welcome?.key as string))
+    if (made.kind !== 'email') throw new Error('no email')
+    expect(made.email.subject).toBe('Welcome to The Paddock')
+    for (const words of ['Welcome to the Paddock', 'Hi Wren, your', 'membership has started.', 'Your membership:', 'Billing: Monthly,', 'a month', 'Next payment:', 'Card on file: Visa •••• 4242', 'Minimum term: 2 months', 'Book a session']) {
+      expect(made.email.html).toContain(words)
+    }
+  })
+})
+
+describe("W89f: a guest's waiver emails (WQ135) and Sign's version (the lead's change to W89e decision 1)", () => {
+  it('the invite: the guest\'s own link, who booked them, the session; signed before it went, it is not sent', async () => {
+    await endOthers()
+    const order = await placed({ bookings: [booking(day(14), [you('Xia Booker'), guest('Yan Guest'), guest('Zed Guest')])], contact: { email: emailFor('xia') } }, null)
+    await paid(order)
+    const yan = await guestRow(order.orderId, 'Yan Guest')
+    const zed = await guestRow(order.orderId, 'Zed Guest')
+    // Zed signs (from another copy of the link) before the invites go.
+    expect((await signWaiver((await signWaiverLink('guest', zed)) as string)).body.data?.state).toBe('signed')
+    const { sender, sent } = recordingSender()
+    await drainOutbox(db, sender, CONFIG, { filter: { orderId: order.orderId }, limit: 20 })
+    const invite = sent.find((one) => one.key === `guest_waiver:${yan}`)
+    expect(invite?.to).toBe('yan@example.test')
+    expect(invite?.subject).toBe('Please sign your waiver for The Paddock')
+    expect(invite?.html).toContain('Hi Yan, Xia Booker has booked you into a session at the Paddock.')
+    expect(invite?.html).toContain('Your session:')
+    expect(invite?.html).toContain('10:00 - Sunday 29 November - 60 min')
+    const link = /href="https:\/\/paddock\.test\/waiver\/([^"]+)"/.exec(invite?.html ?? '')?.[1] as string
+    expect(await waiverLinkFits(link)).toEqual({ kind: 'guest', rowId: yan })
+    expect((await db.query<{ k: string; s: string | null }>('SELECT key AS k, skipped_reason AS s FROM email_outbox WHERE key = $1', [`guest_waiver:${zed}`]))[0]?.s).toBe('already_signed')
+  })
+
+  it("the signed copy only on a real sign: owed once, to the guest, with WQ135's line linking to the signed page and the .ics; signed again, cancelled or refused, nothing more", async () => {
+    await endOthers()
+    const order = await placed({ bookings: [booking(day(15), [you('Abe Booker'), guest('Bea Signer'), guest('Cal Cancel')])], contact: { email: emailFor('abe') } }, null)
+    await paid(order)
+    const bea = await guestRow(order.orderId, 'Bea Signer')
+    const link = (await signWaiverLink('guest', bea)) as string
+    const copies = () => db.query<{ key: string; recipient: string }>("SELECT key, recipient FROM email_outbox WHERE kind = 'guest_waiver_signed' AND subject_id = $1", [bea])
+    expect(await copies()).toEqual([])
+    // The version the page read isn't the version now: refused, nothing signed, nothing owed.
+    const refused = await signWaiver(link, '2026-11-01T00:00:00Z')
+    expect([refused.status, refused.body.error?.details]).toEqual([409, { reason: 'waiver_changed', message: WAIVER_WORDS.waiver_changed }])
+    expect(WAIVER_WORDS.waiver_changed).toBe('The waiver has just been updated. Please read it again before signing.')
+    expect(await copies()).toEqual([])
+    expect((await waiverPage(link))?.state).toBe('sign')
+    // Signed: one copy owed, sent at once (no key in tests: it waits).
+    expect((await signWaiver(link)).body.data?.state).toBe('signed')
+    expect(await copies()).toEqual([{ key: `guest_waiver_signed:${bea}`, recipient: 'bea@example.test' }])
+    expect((await signWaiver(link)).body.data?.state).toBe('signed')
+    expect(await copies()).toHaveLength(1)
+    const { sender, sent } = recordingSender()
+    await drainOutbox(db, sender, CONFIG, { filter: { key: `guest_waiver_signed:${bea}` }, limit: 5 })
+    const copy = sent[0]
+    expect([copy?.to, copy?.subject]).toEqual(['bea@example.test', 'Your waiver is signed'])
+    expect(copy?.html).toContain('Thanks Bea, you’re all set for your session at the Paddock.')
+    expect(copy?.html.replace(/<!-- -->/g, '')).toMatch(/You can view the waiver you signed <a href="https:\/\/paddock\.test\/waiver\/guest\.[^"]+"[^>]*>here<\/a>\./)
+    expect(copy?.attachments.map((file) => file.filename)).toEqual(['contrast-therapy.ics'])
+    // A cancelled booking: the sign writes nothing, owes nothing.
+    const cal = await guestRow(order.orderId, 'Cal Cancel')
+    await db.query("UPDATE bookings SET status = 'cancelled' WHERE id = (SELECT booking_id FROM booking_guests WHERE id = $1)", [cal])
+    expect((await signWaiver((await signWaiverLink('guest', cal)) as string)).body.data?.state).toBe('no_longer_valid')
+    expect(await db.query("SELECT 1 FROM email_outbox WHERE kind = 'guest_waiver_signed' AND subject_id = $1", [cal])).toEqual([])
+  })
+
+  it('a booking cancelled after Sign read the page but before its transaction: the guarded statement signs nothing, and nothing is owed', async () => {
+    const order = await placed({ bookings: [booking(day(2), [you('Dot Racer'), guest('Eli Racer')])], contact: { email: emailFor('dot') } }, null)
+    await paid(order)
+    const eli = await guestRow(order.orderId, 'Eli Racer')
+    const row = (await waiverLinkFits((await signWaiverLink('guest', eli)) as string)) as { kind: 'guest'; rowId: string }
+    const page = await signGuestWaiver(db, row, {
+      requestId: 'w89f-sign-race',
+      pageVersion: gates.version ?? '',
+      // The desk cancels the booking while Sign reads the waiver's version.
+      waiverVersion: async () => {
+        await db.query("UPDATE bookings SET status = 'cancelled' WHERE id = (SELECT booking_id FROM booking_guests WHERE id = $1)", [eli])
+        return gates.version
+      },
+    })
+    expect(page.state).toBe('no_longer_valid')
+    expect((await db.query<{ w: boolean }>('SELECT waiver_accepted AS w FROM booking_guests WHERE id = $1', [eli]))[0]?.w).toBe(false)
+    expect(await db.query("SELECT 1 FROM email_outbox WHERE kind = 'guest_waiver_signed' AND subject_id = $1", [eli])).toEqual([])
+  })
+
+  it("an event guest: the invite says the event has its own waiver; Sign refuses an event waiver version the page didn't show", async () => {
+    await endOthers()
+    const order = await placed(
+      {
+        events: [{ lineId: 'e-1', event: 'full-moon', places: 2, accountHolderAttending: true, attendees: [you('Dan Event'), guest('Ema Event')], guestsOver18Confirmed: true }],
+        agreed: { terms: true, safety: true, eventWaiver: true },
+        contact: { email: emailFor('dan') },
+      },
+      null
+    )
+    await paid(order)
+    const [ema] = await db.query<{ id: string }>("SELECT a.id FROM event_attendees a JOIN order_line_items l ON l.event_booking_id = a.event_booking_id WHERE l.order_id = $1 AND a.name = 'Ema Event'", [order.orderId])
+    const { sender, sent } = recordingSender()
+    await drainOutbox(db, sender, CONFIG, { filter: { orderId: order.orderId }, limit: 20 })
+    const invite = sent.find((one) => one.key === `guest_waiver:${ema?.id}`)
+    expect(invite?.html).toContain('booked you into an event at the Paddock.')
+    expect(invite?.html).toContain('this event has a waiver of its own too')
+    const link = (await signWaiverLink('attendee', ema?.id as string)) as string
+    const stale = await signWaiver(link, gates.version ?? '', 'ew-2026-10')
+    expect([stale.status, (stale.body.error?.details as { reason?: string })?.reason]).toEqual([409, 'waiver_changed'])
+    expect((await signWaiver(link, gates.version ?? '', 'ew-2026-11')).body.data?.state).toBe('signed')
+    expect((await db.query("SELECT 1 FROM email_outbox WHERE kind = 'guest_waiver_signed' AND subject_id = $1", [ema?.id])).length).toBe(1)
+  })
+})
+
+describe('W89f: Resend from the Worker (server/email/resend.ts)', () => {
+  it("one POST per email: the sending key, the row's key as Idempotency-Key, the email, the reply-to, each .ics as base64; Resend's answers read", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = []
+    const answers = [
+      new Response(JSON.stringify({ id: 're_123' }), { status: 200 }),
+      new Response(JSON.stringify({ name: 'invalid_idempotent_request', message: 'used' }), { status: 409 }),
+      new Response(JSON.stringify({ name: 'concurrent_idempotent_requests', message: 'busy' }), { status: 409 }),
+      new Response(JSON.stringify({ name: 'validation_error', message: 'Invalid `to` field' }), { status: 422 }),
+      new Response(JSON.stringify({ name: 'rate_limit_exceeded', message: 'slow down' }), { status: 429 }),
+    ]
+    const fake = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init: init ?? {} })
+      return answers[calls.length - 1] as Response
+    }) as typeof fetch
+    const sender = resendSender({ apiKey: 're_key', fetch: fake })
+    const request: SendRequest = { key: 'order_confirmation:abc', from: RESEND_TEST_SENDER, replyTo: 'hello@paddock.test', to: 'bob@example.test', subject: 'S', html: '<p>H</p>', text: 'H', attachments: [{ filename: 'a.ics', content: 'BEGIN:VCALENDAR', contentType: 'text/calendar' }] }
+    const results = []
+    for (let n = 0; n < answers.length; n += 1) results.push(await sender.send(request))
+    expect(results).toEqual([
+      { outcome: 'sent', id: 're_123' },
+      { outcome: 'sent_before', detail: 'used' },
+      { outcome: 'busy', detail: 'busy' },
+      { outcome: 'failed', error: 'Resend 422 validation_error: Invalid `to` field', retry: false },
+      { outcome: 'failed', error: 'Resend 429 rate_limit_exceeded: slow down', retry: true },
+    ])
+    const first = calls[0] as { url: string; init: RequestInit }
+    expect(first.url).toBe(RESEND_EMAILS_URL)
+    expect(first.init.headers).toMatchObject({ Authorization: 'Bearer re_key', 'Idempotency-Key': 'order_confirmation:abc' })
+    expect(JSON.parse(String(first.init.body))).toEqual({ from: RESEND_TEST_SENDER, to: ['bob@example.test'], subject: 'S', html: '<p>H</p>', text: 'H', reply_to: 'hello@paddock.test', attachments: [{ filename: 'a.ics', content: btoa('BEGIN:VCALENDAR'), content_type: 'text/calendar' }] })
+  })
+
+  it("the settings: none without a key; the test sender until EMAIL_FROM is set; the live site unless EMAIL_SITE_URL is an https origin; a short secret isn't one", () => {
+    expect(emailSettings({})).toBeNull()
+    expect(emailSettings({ RESEND_API_KEY: 're_x' })?.config).toEqual({ from: RESEND_TEST_SENDER, site: 'https://thepaddockwellness.co.uk', linkSecret: null, clubAddress: null, staffAddress: null })
+    expect(emailSettings({ RESEND_API_KEY: 're_x', EMAIL_FROM: 'The Paddock <hello@mail.example>', EMAIL_SITE_URL: 'https://preview.example/some/path', EMAIL_REPLY_TO: ' hello@paddock.test ', STAFF_ORDERS_EMAIL: 'orders@paddock.test', LINK_SIGNING_SECRET: 'short' })?.config).toEqual({
+      from: 'The Paddock <hello@mail.example>',
+      site: 'https://preview.example',
+      linkSecret: null,
+      clubAddress: 'hello@paddock.test',
+      staffAddress: 'orders@paddock.test',
+    })
+    expect(emailSettings({ RESEND_API_KEY: 're_x', EMAIL_SITE_URL: 'http://insecure.example' })?.config.site).toBe('https://thepaddockwellness.co.uk')
+  })
+})
+
+// The previews for Wayne (brief item 6): with W89F_EMAILS_OUT=<folder> set, each of the six emails is written there as
+// HTML, from this harness's own orders (made above), for the screenshots at 600 and 390 px.
+describe('W89f: the previews', () => {
+  it('writes the six emails when W89F_EMAILS_OUT is set', async () => {
+    const out = process.env.W89F_EMAILS_OUT
+    if (!out) return
+    mkdirSync(out, { recursive: true })
+    const site = process.env.W89F_EMAILS_SITE ?? CONFIG.site
+    const pick = async (kind: string, rowKind: string | null = null, recipient: string | null = null) => {
+      const [row] = await db.query<{ key: string }>(PICK_SQL, [kind, rowKind, recipient])
+      return row?.key as string
+    }
+    const [first] = await db.query<{ order_id: string }>("SELECT r.order_id FROM gift_card_redemptions r JOIN gift_cards gc ON gc.id = r.gift_card_id WHERE gc.code = 'PWC-W89F7731'")
+    const keys: Array<[string, string]> = [
+      ['order-confirmation', `order_confirmation:${first?.order_id}`],
+      ['guest-waiver-invite', await pick('guest_waiver', 'guest')],
+      ['signed-waiver-copy', await pick('guest_waiver_signed', 'guest')],
+      ['digital-gift-card', await pick('gift_card', null, 'sam.friend@example.test')],
+      ['membership-welcome', await pick('membership_welcome')],
+      ['staff-new-order', `staff_new_order:${first?.order_id}`],
+    ]
+    for (const [name, key] of keys) {
+      const [row] = await db.query<OutboxRow>(ROW_SQL, [key])
+      if (!row) throw new Error(`No outbox row for ${name}`)
+      const made = await composeEmail(db, row, { ...CONFIG, site })
+      if (made.kind !== 'email') {
+        writeFileSync(path.join(out, `${name}.skipped.txt`), JSON.stringify(made))
+        continue
+      }
+      writeFileSync(path.join(out, `${name}.html`), made.email.html)
+      writeFileSync(path.join(out, `${name}.txt`), `To: ${made.email.to}\nSubject: ${made.email.subject}\nAttachments: ${made.email.attachments.map((file) => file.filename).join(', ') || 'none'}\n\n${made.email.text}`)
+    }
+  })
+})

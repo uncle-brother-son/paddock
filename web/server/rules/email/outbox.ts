@@ -1,0 +1,256 @@
+// Brief W89f (the W89a plan's L13, 6.4; WQ137): the emails the Worker owes, through an outbox (migration 040).
+//
+// A row is written in the same transaction as what owes the email, so an order that rolls back owes nothing:
+//  - a website order marked paid (T2, finalise-order.ts; or T1 with nothing to pay, website-order.ts) owes its order
+//    confirmation, each guest's waiver invite (each guest who gave an email and hasn't signed: the event's waiver too),
+//    each digital gift card it bought (to its recipient, or the buyer when it is for them), the welcome for a membership
+//    it sold, and the staff's "new order to fulfil" when it holds a product or a physical gift card;
+//  - a guest's waiver signed by their link owes them the signed copy (waivers/guest-waiver.ts), written only when the
+//    guarded statement signed a row.
+// Staff orders owe nothing here (WQ137 is the website's checkout emails), so no staff recording moves.
+//
+// Each row's key says which email it is (`order_confirmation:<order>`, `guest_waiver:<row>`, ...), unique, so a second
+// copy can't be written (ON CONFLICT DO NOTHING: T2 run twice, or a sign pressed twice, owes one email). The row holds
+// what to send (the kind, the order, the row it is about, the address), never the email: it is made when it is sent
+// (compose.ts), from the database as it is then. A gift card's code is in its own email and nowhere else (L12).
+//
+// Sending (drain.ts) claims rows a few at a time (FOR UPDATE SKIP LOCKED, and a short claim, so the drain after commit
+// and the 5-minute schedule never take the same row together), sends each with Resend's Idempotency-Key = the key, and
+// records how it went: sent; nothing to send (`skipped_reason`: the guest was removed, the booking cancelled...); or a
+// failed try, tried again later, and given up after EMAIL_MAX_ATTEMPTS, when it is listed for staff (stuck-list.ts).
+import 'server-only'
+import type { Queryable, Tx } from '@/server/db'
+import { EXTRA_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
+
+export const EMAIL_KINDS = ['order_confirmation', 'guest_waiver', 'guest_waiver_signed', 'gift_card', 'membership_welcome', 'staff_new_order'] as const
+export type EmailKind = (typeof EMAIL_KINDS)[number]
+
+/** Which kind of row a waiver email is about: a session guest's place, or an event attendee's. */
+export type WaiverRowKind = 'guest' | 'attendee'
+
+/** How many tries before a row is given up and listed for staff. */
+export const EMAIL_MAX_ATTEMPTS = 6
+/** Minutes before the next try after the n-th failed one (n from 1): 5, 10, 20, 40, 80; the sixth gives up (about 2.5 hours in all, well inside Resend's 24 hours for a key). */
+export const retryMinutes = (attempts: number): number => 5 * 2 ** Math.max(0, attempts - 1)
+/** How long a claim holds a row while it is sent (a send takes seconds); a sender that stopped leaves it for the next. */
+export const EMAIL_CLAIM_MINUTES = 5
+/** How long a given-up email stays on the staff stuck list. */
+export const EMAIL_LISTED_DAYS = 7
+
+/** A row as the sender reads it. */
+export interface OutboxRow {
+  id: string
+  key: string
+  kind: EmailKind
+  order_id: string | null
+  subject_id: string | null
+  recipient: string | null
+  details: { row?: WaiverRowKind }
+  attempts: number
+  created_at: string
+}
+
+/** Not blank: an address someone typed. */
+const EMAIL_GIVEN = (column: string): string => `COALESCE(btrim(${column}), '') <> ''`
+
+/**
+ * Every email a website order owes once paid, one statement. `$1` the order. A guest's waiver only for a guest who gave
+ * an email and hasn't signed (an attendee: with the event's own waiver outstanding too), on a booking or event booking
+ * this order made; never the account holder's own place (they signed at checkout). DISTINCT ON the key: a booking with
+ * two lines names its guests once.
+ */
+const QUEUE_ORDER_SQL = `
+WITH o AS (
+  SELECT o.id, btrim(c.email) AS customer_email FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = $1::uuid
+),
+owed AS (
+  SELECT 'order_confirmation:' || o.id AS key, 'order_confirmation' AS kind, o.id AS subject_id, o.customer_email AS recipient, '{}'::jsonb AS details, 0 AS sort
+    FROM o
+  UNION ALL
+  SELECT 'guest_waiver:' || bg.id, 'guest_waiver', bg.id, btrim(bg.guest_email), '{"row": "guest"}'::jsonb, 1
+    FROM o
+    JOIN order_line_items l ON l.order_id = o.id AND l.item_type = 'booking'
+    JOIN booking_guests bg ON bg.booking_id = l.booking_id
+   WHERE bg.guest_type <> 'account_holder' AND ${EMAIL_GIVEN('bg.guest_email')} AND bg.waiver_accepted IS NOT TRUE
+  UNION ALL
+  SELECT 'guest_waiver:' || ea.id, 'guest_waiver', ea.id, btrim(ea.email), '{"row": "attendee"}'::jsonb, 2
+    FROM o
+    JOIN order_line_items l ON l.order_id = o.id AND l.item_type = 'event'
+    JOIN event_attendees ea ON ea.event_booking_id = l.event_booking_id
+    JOIN event_bookings eb ON eb.id = ea.event_booking_id
+    JOIN events e ON e.id = eb.event_id
+   WHERE ea.attendee_type <> 'account_holder' AND ${EMAIL_GIVEN('ea.email')} AND ea.cancelled_at IS NULL
+     AND (ea.waiver_accepted IS NOT TRUE OR ${EXTRA_WAIVER_OUTSTANDING_SQL})
+  UNION ALL
+  SELECT 'gift_card:' || gc.id, 'gift_card', gc.id, CASE WHEN ${EMAIL_GIVEN('gc.recipient_email')} THEN btrim(gc.recipient_email) ELSE o.customer_email END, '{}'::jsonb, 3
+    FROM o
+    JOIN order_line_items l ON l.order_id = o.id AND l.item_type = 'gift_card'
+    JOIN gift_cards gc ON gc.id = l.gift_card_id
+   WHERE gc.fulfillment_method = 'digital'
+  UNION ALL
+  SELECT 'membership_welcome:' || m.id, 'membership_welcome', m.id, o.customer_email, '{}'::jsonb, 4
+    FROM o
+    JOIN order_line_items l ON l.order_id = o.id AND l.item_type = 'membership'
+    JOIN customer_memberships m ON m.order_line_item_id = l.id
+  UNION ALL
+  SELECT 'staff_new_order:' || o.id, 'staff_new_order', o.id, NULL, '{}'::jsonb, 5
+    FROM o
+   WHERE EXISTS (SELECT 1 FROM order_line_items l LEFT JOIN gift_cards gc ON gc.id = l.gift_card_id
+                  WHERE l.order_id = o.id AND (l.item_type = 'product' OR (l.item_type = 'gift_card' AND gc.fulfillment_method IN ('pickup', 'shipping'))))
+)
+INSERT INTO email_outbox (key, kind, order_id, subject_id, recipient, details)
+SELECT DISTINCT ON (key) key, kind, $1::uuid, subject_id, recipient, details FROM owed ORDER BY key, sort
+ON CONFLICT (key) DO NOTHING
+RETURNING key`
+
+/**
+ * W89f: the emails a website order owes once paid, written in the caller's transaction (T2, or T1 with nothing to pay),
+ * so they exist exactly when the order is paid. Safe twice: a key already written is left as it is. Answers the keys
+ * this call wrote.
+ */
+export async function queueOrderEmails(tx: Tx, orderId: string): Promise<string[]> {
+  return (await tx.query<{ key: string }>(QUEUE_ORDER_SQL, [orderId])).map((row) => row.key)
+}
+
+/** The signed copy for a session guest's place: to the address their invite went to, with the order that made the booking. */
+const QUEUE_SIGNED_GUEST_SQL = `
+INSERT INTO email_outbox (key, kind, order_id, subject_id, recipient, details)
+SELECT 'guest_waiver_signed:' || bg.id, 'guest_waiver_signed',
+       (SELECT l.order_id FROM order_line_items l WHERE l.booking_id = bg.booking_id AND l.item_type = 'booking' ORDER BY l.created_at, l.id LIMIT 1),
+       bg.id, btrim(bg.guest_email), '{"row": "guest"}'::jsonb
+  FROM booking_guests bg
+ WHERE bg.id = $1::uuid AND ${EMAIL_GIVEN('bg.guest_email')}
+ON CONFLICT (key) DO NOTHING
+RETURNING key`
+
+/** The same for an event attendee's place. */
+const QUEUE_SIGNED_ATTENDEE_SQL = `
+INSERT INTO email_outbox (key, kind, order_id, subject_id, recipient, details)
+SELECT 'guest_waiver_signed:' || ea.id, 'guest_waiver_signed',
+       (SELECT l.order_id FROM order_line_items l WHERE l.event_booking_id = ea.event_booking_id AND l.item_type = 'event' ORDER BY l.created_at, l.id LIMIT 1),
+       ea.id, btrim(ea.email), '{"row": "attendee"}'::jsonb
+  FROM event_attendees ea
+ WHERE ea.id = $1::uuid AND ${EMAIL_GIVEN('ea.email')}
+ON CONFLICT (key) DO NOTHING
+RETURNING key`
+
+/**
+ * W89f (W89e report, Noticed 1): the signed copy, written in Sign's own transaction and only when its guarded statement
+ * signed the row. Answers the key written (none when the place has no email, or it was written already).
+ */
+export async function queueSignedWaiverEmail(tx: Tx, kind: WaiverRowKind, rowId: string): Promise<string | null> {
+  const [row] = await tx.query<{ key: string }>(kind === 'guest' ? QUEUE_SIGNED_GUEST_SQL : QUEUE_SIGNED_ATTENDEE_SQL, [rowId])
+  return row?.key ?? null
+}
+
+/** Which rows a drain may take: those of one order, or one key, or (the schedule) any. */
+export type OutboxFilter = { orderId: string } | { key: string } | { all: true }
+
+/**
+ * Claims up to `$1` owed rows that are due and not claimed by another sender, for EMAIL_CLAIM_MINUTES, counting the try
+ * now (so a sender that stops mid-send has used one). FOR UPDATE SKIP LOCKED: two senders at once never take the same
+ * row; the claim keeps it from the other until this one has recorded how it went.
+ */
+const CLAIM_SQL = `
+UPDATE email_outbox x
+   SET claimed_until = now() + make_interval(mins => ${EMAIL_CLAIM_MINUTES}), attempts = x.attempts + 1
+ WHERE x.id IN (
+   SELECT id FROM email_outbox
+    WHERE sent_at IS NULL AND skipped_reason IS NULL AND given_up_at IS NULL
+      AND next_attempt_at <= now() AND (claimed_until IS NULL OR claimed_until <= now())
+      AND ($2::uuid IS NULL OR order_id = $2::uuid) AND ($3::text IS NULL OR key = $3::text)
+    ORDER BY next_attempt_at, created_at, key
+    LIMIT $1
+    FOR UPDATE SKIP LOCKED)
+RETURNING x.id, x.key, x.kind, x.order_id, x.subject_id, x.recipient, x.details, x.attempts,
+          to_char(x.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at`
+
+export async function claimOwedEmails(db: Queryable, filter: OutboxFilter, limit: number): Promise<OutboxRow[]> {
+  const orderId = 'orderId' in filter ? filter.orderId : null
+  const key = 'key' in filter ? filter.key : null
+  return db.query<OutboxRow>(CLAIM_SQL, [limit, orderId, key])
+}
+
+/** Sent (Resend's id when it gave one: none when it answered that the key had sent already). Only while still claimed by this try. */
+const SENT_SQL = `
+UPDATE email_outbox SET sent_at = now(), provider_id = $2, claimed_until = NULL, last_error = $3
+ WHERE id = $1::uuid AND sent_at IS NULL AND skipped_reason IS NULL AND given_up_at IS NULL`
+
+export async function markEmailSent(db: Queryable, id: string, providerId: string | null, note: string | null = null): Promise<void> {
+  await db.query(SENT_SQL, [id, providerId, note])
+}
+
+/** Nothing to send (the guest removed, the booking cancelled, the order not paid): ended, never listed. */
+const SKIPPED_SQL = `
+UPDATE email_outbox SET skipped_reason = $2, claimed_until = NULL
+ WHERE id = $1::uuid AND sent_at IS NULL AND skipped_reason IS NULL AND given_up_at IS NULL`
+
+export async function markEmailSkipped(db: Queryable, id: string, reason: string): Promise<void> {
+  await db.query(SKIPPED_SQL, [id, reason])
+}
+
+/**
+ * A failed try: its error kept, the next try later (retryMinutes), or, at EMAIL_MAX_ATTEMPTS tries, given up (listed for
+ * staff). `retry: false` gives up at once (an email that can never be made, as a removed address).
+ */
+const FAILED_SQL = `
+UPDATE email_outbox
+   SET last_error = left($2, 1000), claimed_until = NULL,
+       given_up_at = CASE WHEN $3::boolean OR attempts >= ${EMAIL_MAX_ATTEMPTS} THEN now() END,
+       next_attempt_at = now() + make_interval(mins => $4::int)
+ WHERE id = $1::uuid AND sent_at IS NULL AND skipped_reason IS NULL AND given_up_at IS NULL
+RETURNING given_up_at IS NOT NULL AS given_up`
+
+export async function markEmailFailed(db: Queryable, row: Pick<OutboxRow, 'id' | 'attempts'>, error: string, options: { retry?: boolean } = {}): Promise<{ givenUp: boolean }> {
+  const [written] = await db.query<{ given_up: boolean }>(FAILED_SQL, [row.id, error, options.retry === false, retryMinutes(row.attempts)])
+  return { givenUp: written?.given_up === true }
+}
+
+/** A try that couldn't tell (Resend busy with the same key, or no answer): let go, not counted, tried again soon. */
+const RELEASE_SQL = `
+UPDATE email_outbox SET claimed_until = NULL, attempts = GREATEST(attempts - 1, 0), last_error = left($2, 1000), next_attempt_at = now() + make_interval(mins => 1)
+ WHERE id = $1::uuid AND sent_at IS NULL AND skipped_reason IS NULL AND given_up_at IS NULL`
+
+export async function releaseEmail(db: Queryable, id: string, why: string): Promise<void> {
+  await db.query(RELEASE_SQL, [id, why])
+}
+
+/** A given-up email, for the stuck list: what it was, to whom, its order, and why. */
+export interface GivenUpEmail {
+  key: string
+  kind: EmailKind
+  order_id: string | null
+  recipient: string | null
+  attempts: number
+  last_error: string | null
+  given_up_at: unknown
+}
+
+/** Emails given up in the last EMAIL_LISTED_DAYS, newest first. */
+export const GIVEN_UP_LISTED_SQL = `
+SELECT key, kind, order_id, recipient, attempts, last_error, given_up_at
+  FROM email_outbox
+ WHERE given_up_at IS NOT NULL AND given_up_at > now() - make_interval(days => ${EMAIL_LISTED_DAYS})
+ ORDER BY given_up_at DESC, key`
+
+export async function givenUpEmails(db: Queryable): Promise<GivenUpEmail[]> {
+  return db.query<GivenUpEmail>(GIVEN_UP_LISTED_SQL)
+}
+
+/** What each kind of email is, in the stuck list's words. */
+export const EMAIL_KIND_WORDS: Readonly<Record<EmailKind, string>> = {
+  order_confirmation: 'the order confirmation',
+  guest_waiver: "a guest's waiver email",
+  guest_waiver_signed: "a guest's signed waiver copy",
+  gift_card: 'a digital gift card',
+  membership_welcome: 'the membership welcome',
+  staff_new_order: 'the club’s new order to fulfil email',
+}
+
+/** The stuck list's line for an email given up: what, to whom, how many tries, Resend's last words, what to do. */
+export function emailNotSentWords(row: Pick<GivenUpEmail, 'kind' | 'recipient' | 'attempts' | 'last_error'>): string {
+  const to = row.recipient ? ` to ${row.recipient}` : ''
+  const why = row.last_error ? ` The last try said: ${row.last_error}.` : ''
+  const resend = row.kind === 'gift_card' ? ' To send a gift card again, its code is on the Gift cards page: never read it out to anyone but the person it is for.' : ''
+  return `We couldn't send ${EMAIL_KIND_WORDS[row.kind]}${to} after ${row.attempts} ${row.attempts === 1 ? 'try' : 'tries'}.${why} Check the address with the customer and send them what they need by hand, or tell a manager.${resend}`
+}

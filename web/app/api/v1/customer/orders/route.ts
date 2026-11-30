@@ -1,4 +1,5 @@
 import { customerOrderInputSchema, websiteOrderOutputSchema } from '@/contracts'
+import { sendOwedEmailsNow } from '@/server/email/resend'
 import { defineRoute } from '@/server/http/define-route'
 import { checkoutAllowed, codeLimiterFor } from '@/server/http/rate-limit'
 import { turnstilePasses } from '@/server/http/turnstile'
@@ -16,6 +17,7 @@ import { createStripeClient, ORDER_STRIPE_LIMITS } from '@/server/stripe/client'
  * without running this). Then T1, and the PaymentIntent the page confirms (server/rules/orders/website-order.ts).
  * W89c2 (W89c review S3): those checks are the route's `gate`, run before its press key is claimed, so a press they
  * refuse writes nothing (no stored answer) and its key stays unused.
+ * W89f: an order with nothing to pay is paid in T1: its emails are sent now (the 5-minute schedule sends any left).
  */
 export const POST = defineRoute(
   {
@@ -31,7 +33,7 @@ export const POST = defineRoute(
     },
   },
   async ({ db, input, customer, request, requestId, startedAt }) => {
-    return placeWebsiteOrder(db, input, { kind: 'customer', customerId: customer.customerId }, {
+    const answer = await placeWebsiteOrder(db, input, { kind: 'customer', customerId: customer.customerId }, {
       requestId,
       startedAt,
       stripe: () => createStripeClient(undefined, ORDER_STRIPE_LIMITS),
@@ -40,5 +42,7 @@ export const POST = defineRoute(
       // Signed in, their own account shows the order: no link token.
       orderToken: async () => null,
     })
+    if (answer.status === 'paid') await sendOwedEmailsNow(db, { orderId: answer.orderId })
+    return answer
   }
 )

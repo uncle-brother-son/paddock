@@ -195,6 +195,25 @@ CREATE TABLE public.customers (
   sms_consent_at timestamp with time zone
 );
 
+CREATE TABLE public.email_outbox (
+  id uuid DEFAULT gen_random_uuid() NOT NULL,
+  key text NOT NULL,
+  kind text NOT NULL,
+  order_id uuid,
+  subject_id uuid,
+  recipient text,
+  details jsonb DEFAULT '{}'::jsonb NOT NULL,
+  attempts integer DEFAULT 0 NOT NULL,
+  last_error text,
+  next_attempt_at timestamp with time zone DEFAULT now() NOT NULL,
+  claimed_until timestamp with time zone,
+  sent_at timestamp with time zone,
+  provider_id text,
+  skipped_reason text,
+  given_up_at timestamp with time zone,
+  created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
 CREATE TABLE public.event_attendees (
   id uuid DEFAULT uuid_generate_v4() NOT NULL,
   event_booking_id uuid NOT NULL,
@@ -1443,6 +1462,11 @@ ALTER TABLE public.customers ADD CONSTRAINT customers_email_key UNIQUE (email);
 ALTER TABLE public.customers ADD CONSTRAINT customers_pkey PRIMARY KEY (id);
 ALTER TABLE public.customers ADD CONSTRAINT customers_store_credit_balance_nonneg CHECK ((store_credit_balance >= (0)::numeric));
 ALTER TABLE public.customers ADD CONSTRAINT customers_stripe_customer_id_key UNIQUE (stripe_customer_id);
+ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_attempts_check CHECK ((attempts >= 0));
+ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_key_key UNIQUE (key);
+ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_kind_check CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text])));
+ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_one_ending_check CHECK ((num_nonnulls(sent_at, skipped_reason, given_up_at) <= 1));
+ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_pkey PRIMARY KEY (id);
 ALTER TABLE public.event_attendees ADD CONSTRAINT event_attendees_attendee_type_check CHECK ((attendee_type = ANY (ARRAY['account_holder'::text, 'guest'::text])));
 ALTER TABLE public.event_attendees ADD CONSTRAINT event_attendees_cancelled_value_check CHECK ((cancelled_value >= (0)::numeric));
 ALTER TABLE public.event_attendees ADD CONSTRAINT event_attendees_card_refunded_amount_check CHECK ((card_refunded_amount >= (0)::numeric));
@@ -1628,6 +1652,7 @@ ALTER TABLE public.customer_session_passes ADD CONSTRAINT customer_session_passe
 ALTER TABLE public.customer_session_passes ADD CONSTRAINT customer_session_passes_order_line_item_id_fkey FOREIGN KEY (order_line_item_id) REFERENCES order_line_items(id);
 ALTER TABLE public.customer_session_passes ADD CONSTRAINT customer_session_passes_pass_type_id_fkey FOREIGN KEY (pass_type_id) REFERENCES session_pass_types(id);
 ALTER TABLE public.customers ADD CONSTRAINT customers_auth_user_id_fkey FOREIGN KEY (auth_user_id) REFERENCES auth.users(id) ON DELETE SET NULL;
+ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_order_id_fkey FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE;
 ALTER TABLE public.event_attendees ADD CONSTRAINT event_attendees_cancelled_by_fkey FOREIGN KEY (cancelled_by) REFERENCES staff(id);
 ALTER TABLE public.event_attendees ADD CONSTRAINT event_attendees_event_booking_id_fkey FOREIGN KEY (event_booking_id) REFERENCES event_bookings(id) ON DELETE CASCADE;
 ALTER TABLE public.event_bookings ADD CONSTRAINT event_bookings_cancelled_by_fkey FOREIGN KEY (cancelled_by) REFERENCES staff(id);
@@ -1687,6 +1712,8 @@ CREATE INDEX audit_log_entity_idx ON public.audit_log USING btree (entity_type, 
 CREATE INDEX audit_log_refund_claims_idx ON public.audit_log USING btree (action, at) WHERE (action = ANY (ARRAY['booking.refund_claimed'::text, 'order.refund_claimed'::text, 'event_booking.refund_claimed'::text]));
 CREATE UNIQUE INDEX customers_auth_user_id_key ON public.customers USING btree (auth_user_id) WHERE (auth_user_id IS NOT NULL);
 CREATE UNIQUE INDEX customers_email_lower_key ON public.customers USING btree (lower(email));
+CREATE INDEX email_outbox_order_id_idx ON public.email_outbox USING btree (order_id);
+CREATE INDEX email_outbox_owed_idx ON public.email_outbox USING btree (next_attempt_at) WHERE ((sent_at IS NULL) AND (skipped_reason IS NULL) AND (given_up_at IS NULL));
 CREATE INDEX event_attendees_booking_idx ON public.event_attendees USING btree (event_booking_id);
 CREATE UNIQUE INDEX event_attendees_one_account_holder ON public.event_attendees USING btree (event_booking_id) WHERE (attendee_type = 'account_holder'::text);
 CREATE INDEX event_bookings_customer_id_idx ON public.event_bookings USING btree (customer_id);

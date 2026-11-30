@@ -7,13 +7,19 @@
 import 'server-only'
 import { createDb, type Db } from '@/server/db'
 import { createPostgresDriver } from '@/server/db/postgres-driver'
+import { emailSettings, resendSender, type EmailEnv } from '@/server/email/resend'
 import { pruneClientSecrets } from '@/server/http/idempotency'
 import { lapseSweep } from '@/server/rules/bookings/lapse-sweep'
+import { drainOutbox, type EmailSender } from '@/server/rules/email/drain'
 import { reconcile, SCHEDULED_LIMITS, type ReconcileResult } from '@/server/rules/orders/reconcile'
 import { createStripeClient, ORDER_STRIPE_LIMITS, type StripeClient } from '@/server/stripe/client'
 
-/** What the scheduled handler reads from the Worker's bindings and secrets. */
-export interface ScheduledEnv {
+/**
+ * What the scheduled handler reads from the Worker's bindings and secrets. W89f: and the email settings
+ * (server/email/resend.ts: RESEND_API_KEY, EMAIL_FROM, EMAIL_REPLY_TO, STAFF_ORDERS_EMAIL, EMAIL_SITE_URL,
+ * LINK_SIGNING_SECRET), read from here because a scheduled run has no process.env.
+ */
+export interface ScheduledEnv extends EmailEnv {
   HYPERDRIVE?: { connectionString: string }
   STRIPE_SECRET_KEY?: string
   /**
@@ -40,7 +46,13 @@ export interface ScheduledDeps {
   reconcile: typeof reconcile
   /** W43: the lapse sweep, run before reconcile. */
   lapseSweep: typeof lapseSweep
+  /** W89f: the email sender for the outbox's run (none: the outbox isn't sent from here). */
+  emailSender?: (apiKey: string) => EmailSender
 }
+
+/** W89f: how many owed emails one run sends at most, and for how long (the rest are the next run's). */
+export const SCHEDULED_EMAIL_LIMIT = 50
+export const SCHEDULED_EMAIL_BUDGET_MS = 60_000
 
 export const SCHEDULED_DEPS: ScheduledDeps = {
   openDb: (connectionString) => createDb(createPostgresDriver(connectionString)),
@@ -50,6 +62,7 @@ export const SCHEDULED_DEPS: ScheduledDeps = {
   log: (entry) => console.log(JSON.stringify(entry)),
   reconcile,
   lapseSweep,
+  emailSender: (apiKey) => resendSender({ apiKey }),
 }
 
 /**
@@ -100,6 +113,17 @@ export async function runScheduledReconcile(env: ScheduledEnv, scheduledTime: nu
     deps.log({ event: 'reconcile.failed', requestId, error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) })
     throw err
   } finally {
+    // W89f (L13): what the outbox owes, after reconcile (whose T2s owe emails too), and even when reconcile failed. Unset
+    // key: nothing is sent and nothing logged; the rows wait. A fault is logged and never stops the run.
+    try {
+      const settings = emailSettings(env)
+      if (settings && deps.emailSender) {
+        const sent = await drainOutbox(db, deps.emailSender(settings.apiKey), settings.config, { filter: { all: true }, limit: SCHEDULED_EMAIL_LIMIT, deadline: Date.now() + SCHEDULED_EMAIL_BUDGET_MS })
+        if (sent.claimed > 0) deps.log({ event: 'email.run', requestId, ...sent })
+      }
+    } catch (err) {
+      deps.log({ event: 'email.failed', requestId, error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) })
+    }
     await db.close()
   }
 }

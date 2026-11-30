@@ -96,6 +96,8 @@ export const ORDER_VIEW_WORDS = {
  */
 export const WAIVER_WORDS = {
   waiver_unavailable: "We couldn't load the waiver just now, so it hasn't been signed. Please try again in a moment.",
+  // W89f (the lead's change to W89e decision 1).
+  waiver_changed: 'The waiver has just been updated. Please read it again before signing.',
 } as const
 
 /** The words for a refusal reason (the one with a figure takes it). */

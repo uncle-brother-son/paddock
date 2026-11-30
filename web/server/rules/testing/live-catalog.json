@@ -1303,6 +1303,139 @@
    ]
   },
   {
+   "name": "email_outbox",
+   "columns": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "notNull": true,
+     "default": "gen_random_uuid()",
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "key",
+     "type": "text",
+     "notNull": true,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "kind",
+     "type": "text",
+     "notNull": true,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "order_id",
+     "type": "uuid",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "subject_id",
+     "type": "uuid",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "recipient",
+     "type": "text",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "details",
+     "type": "jsonb",
+     "notNull": true,
+     "default": "'{}'::jsonb",
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "attempts",
+     "type": "integer",
+     "notNull": true,
+     "default": "0",
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "last_error",
+     "type": "text",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "next_attempt_at",
+     "type": "timestamp with time zone",
+     "notNull": true,
+     "default": "now()",
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "claimed_until",
+     "type": "timestamp with time zone",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "sent_at",
+     "type": "timestamp with time zone",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "provider_id",
+     "type": "text",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "skipped_reason",
+     "type": "text",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "given_up_at",
+     "type": "timestamp with time zone",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "created_at",
+     "type": "timestamp with time zone",
+     "notNull": true,
+     "default": "now()",
+     "generated": "",
+     "identity": ""
+    }
+   ]
+  },
+  {
    "name": "event_attendees",
    "columns": [
     {
@@ -4861,6 +4994,42 @@
    "definition": "UNIQUE (stripe_customer_id)"
   },
   {
+   "table": "email_outbox",
+   "name": "email_outbox_attempts_check",
+   "type": "c",
+   "definition": "CHECK ((attempts >= 0))"
+  },
+  {
+   "table": "email_outbox",
+   "name": "email_outbox_key_key",
+   "type": "u",
+   "definition": "UNIQUE (key)"
+  },
+  {
+   "table": "email_outbox",
+   "name": "email_outbox_kind_check",
+   "type": "c",
+   "definition": "CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text])))"
+  },
+  {
+   "table": "email_outbox",
+   "name": "email_outbox_one_ending_check",
+   "type": "c",
+   "definition": "CHECK ((num_nonnulls(sent_at, skipped_reason, given_up_at) <= 1))"
+  },
+  {
+   "table": "email_outbox",
+   "name": "email_outbox_order_id_fkey",
+   "type": "f",
+   "definition": "FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE"
+  },
+  {
+   "table": "email_outbox",
+   "name": "email_outbox_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (id)"
+  },
+  {
    "table": "event_attendees",
    "name": "event_attendees_attendee_type_check",
    "type": "c",
@@ -6041,6 +6210,14 @@
   {
    "name": "customers_email_lower_key",
    "definition": "CREATE UNIQUE INDEX customers_email_lower_key ON public.customers USING btree (lower(email))"
+  },
+  {
+   "name": "email_outbox_order_id_idx",
+   "definition": "CREATE INDEX email_outbox_order_id_idx ON public.email_outbox USING btree (order_id)"
+  },
+  {
+   "name": "email_outbox_owed_idx",
+   "definition": "CREATE INDEX email_outbox_owed_idx ON public.email_outbox USING btree (next_attempt_at) WHERE ((sent_at IS NULL) AND (skipped_reason IS NULL) AND (given_up_at IS NULL))"
   },
   {
    "name": "event_attendees_booking_idx",

@@ -3859,3 +3859,61 @@ gains one field (below).
   link, a removed guest, a passed session, a cancelled booking, the version unreadable, an event's two waivers and a
   changed event waiver), `server/http/link-token.test.ts`, `orders/admin.test.ts` (the list's number),
   `testing/replay-allowances.test.ts`, `server/api-allowlist.test.ts`, `orders/website-order.test.ts` (W89d2 S2's words).
+
+## The checkout emails: the outbox, Resend from the Worker, migration 040 (W89f)
+
+Brief W89f (the W89a plan's W89f row; 6.2, 6.3, 6.4; L11, L12, L13; WQ98 amended, WQ135, WQ137, WQ139, WQ145). Six
+emails, owed through an outbox and sent by the Worker. The staff routes and their statements are as they were: staff
+orders owe no email (WQ137 is the website's checkout), so no recording moves.
+
+- **Migration 040** (`supabase/migrations/040_email_outbox.sql`; written, applied by the lead before this Worker is
+  pushed; the saved schema carries it): `email_outbox`, one row per email owed, its `key` unique
+  (`order_confirmation:<order>`, `guest_waiver:<booking guest or event attendee>`, `guest_waiver_signed:<the same>`,
+  `gift_card:<gift card>`, `membership_welcome:<membership>`, `staff_new_order:<order>`), what to send (kind, order, the
+  row it is about, the address), never the email itself; each try counted (`attempts`, `last_error`), and one ending at
+  most (`sent_at`, `skipped_reason` or `given_up_at`). The Worker's role reads, adds and changes rows; never deletes.
+- **Owed in the transaction that owes them** (`email/outbox.ts`): T2 (`orders/finalise-order.ts`) for a website order
+  (`reader_payment.method = 'website'`), and T1 for one with nothing to pay (`orders/website-order.ts`), write the
+  confirmation, each guest's waiver invite (a guest who gave an email and hasn't signed, on a booking or event booking
+  the order made; never the account holder's own place), each digital gift card (to its recipient, or the buyer when it
+  names none), the welcome for a membership the order sold, and the staff's "new order to fulfil" with a product or a
+  physical gift card. A rolled-back T2 owes nothing (plan 9.5 bug 14). Sign (`waivers/guest-waiver.ts`) writes the signed
+  copy only when its guarded statement signed the row. `ON CONFLICT (key) DO NOTHING`: owed once however often T2 or
+  Sign runs.
+- **Sent** (`email/drain.ts`): straight after commit by the routes that commit it (the two settle routes when paid, the
+  two order routes when paid in T1, Sign; `sendOwedEmailsNow` in `server/email/resend.ts`: at most 20 rows, 6 seconds,
+  then the rest are the schedule's), and every 5 minutes by `server/scheduled.ts` after reconcile (at most 50 rows, 60
+  seconds; even when reconcile failed). Stripe's notice doesn't send (its answer stays quick): the schedule sends what it
+  finished. Each row is claimed first (`FOR UPDATE SKIP LOCKED`, a 5-minute claim, the try counted), so the drain after
+  commit and the schedule never send one row together (plan 9.3), then made (`email/compose.ts`) from the database as it
+  is then, and sent with Resend's `Idempotency-Key` = the key. Resend's 409 `invalid_idempotent_request` (the key was used
+  already: that email went) is sent; `concurrent_idempotent_requests` is let go, uncounted; anything else is a failed try,
+  tried again after 5, 10, 20, 40 and 80 minutes (inside Resend's 24 hours for a key) and given up at the sixth, or at
+  once for a refusal that won't change (`validation_error` and the like). A given-up email is on the stuck list's
+  warnings (kind `order`, the order's id) for 7 days, in staff words (`emailNotSentWords`). Nothing to send (a guest
+  removed, a booking cancelled, an invite whose waiver was signed first, a gift card voided) ends the row (`skipped_reason`).
+- **What each holds** (`lib/email/`, React Email, rendered at run time; `react-email` is a dependency since W89f, WQ145):
+  the order confirmation (Figma 05 Emails 1194:48829 / 1205:26393) from the order read (`orders/order-view.ts`): "View
+  your order" and Download receipt are the order's link (`/checkout/confirmation/<order>?token=`, and `/receipt` after
+  the order: W90c's page), Get help is an email to the club with the order number (L23), Before you arrive and Find us only
+  with a session or event, the guests' point only with guests, the tracking line only when something is posted, an .ics
+  per booking and event attached (`lib/calendar/ics.ts`); the guest waiver invite and the signed copy (1218:343 / 1218:352,
+  1218:361 / 1218:370) from the waiver read, with the guest's own link (`/waiver/<link>`; WQ135: "You can view the waiver
+  you signed here."); the digital gift card, the membership welcome and the staff's new order in the generic format.
+  **A gift card's code is only in its own email** (L12): the confirmation names a code that paid by its last four. Links
+  are signed as at the row's own time, so every try makes the same email. Times are the site's one way (`whenLine`,
+  WQ69), money `pounds` (WQ123). The words Figma doesn't give are the lead's drafts (WQ139).
+- **The settings** (`server/email/resend.ts`; the routes read process.env, the schedule its own env):
+  `RESEND_API_KEY` (unset: nothing is sent, the rows wait), `EMAIL_FROM` (unset: Resend's test sender
+  `onboarding@resend.dev`, WQ98 amended), `EMAIL_REPLY_TO` (the club's address: replies and Get help), `STAFF_ORDERS_EMAIL`
+  (the new order to fulfil; unset: that email fails and is listed), `EMAIL_SITE_URL` (links and pictures; unset: the
+  live domain), `LINK_SIGNING_SECRET` (W89c). Under vitest no real fetch reaches Resend.
+- **Sign's version** (the lead's change to W89e decision 1): Sign takes the versions the page read and showed
+  (`version`, the Health & Safety page's `_updatedAt` from the page's own Sanity read; `eventVersion`, the read's
+  `waivers.event.version`); either not the version now is refused (`waiver_changed`, "The waiver has just been updated.
+  Please read it again before signing."), nothing signed; the event's is checked under the event's hold.
+- Tests: `email/outbox.test.ts` (one row per key, written with T2 and rolled back with it, T1 with nothing to pay, sent
+  once when the drain and the schedule race, the schedule's own env, retried then listed, given up at once, Resend's
+  answers, the time limit, no code in any email but the gift card's, each email's contents, the signed copy only on a real
+  sign, Sign's two versions, Resend's request), `lib/email/checkout-emails.test.ts`, `lib/calendar/ics.test.ts`,
+  `testing/migration-040.test.ts`, `orders/order-view.test.ts` (Sign sends the versions).

@@ -215,9 +215,14 @@ export const orderViewOutputSchema = z.strictObject({
 })
 export type OrderViewOutput = z.infer<typeof orderViewOutputSchema>
 
-/** A waiver page's read and its Sign: the guest's own link (`/waiver/<link>`), in the body. Sign needs the tick. */
+/**
+ * A waiver page's read and its Sign: the guest's own link (`/waiver/<link>`), in the body. Sign needs the tick, and
+ * (W89f) the versions of what the page showed: `version`, the Health & Safety info page's last published time as the
+ * page's own Sanity read gave it (its `_updatedAt`); `eventVersion`, for an event with its own waiver, `waivers.event.
+ * version` as this read gave it. Either one not the version now: nothing signed (`waiver_changed`).
+ */
 export const waiverViewInputSchema = z.strictObject({ link: z.string().max(200) })
-export const waiverSignInputSchema = z.strictObject({ link: z.string().max(200), agreed: z.literal(true) })
+export const waiverSignInputSchema = z.strictObject({ link: z.string().max(200), agreed: z.literal(true), version: z.string().max(100), eventVersion: z.string().max(200).nullable().optional() })
 
 /**
  * A waiver page (W89a plan 6.3; Figma Guest waiver "Sign", "Signed", "Link no longer valid"). `sign`: the waiver to
@@ -260,5 +265,5 @@ export const waiverViewOutputSchema = z.strictObject({
 export type WaiverViewOutput = z.infer<typeof waiverViewOutputSchema>
 
 /** Why a Sign was refused, in the guest's words (waivers/guest-waiver.ts). Nothing was written. */
-export const waiverRefusalReasonSchema = z.enum(['waiver_unavailable', 'details_needed'])
+export const waiverRefusalReasonSchema = z.enum(['waiver_unavailable', 'waiver_changed', 'details_needed'])
 export const waiverRefusalDetailsSchema = z.strictObject({ reason: waiverRefusalReasonSchema, message: z.string() })

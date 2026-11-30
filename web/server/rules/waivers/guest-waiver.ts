@@ -29,6 +29,7 @@ import { HEALTH_AND_SAFETY_SLUG } from '@/server/rules/orders/waiver-version'
 import { WAIVER_WORDS } from '@/server/rules/orders/website-words'
 import { ENDED_SQL } from '@/server/rules/events/cancel-event'
 import { EXTRA_WAIVER_OUTSTANDING_SQL, HOLD_EVENTS_OF_ATTENDEES_SQL } from '@/server/rules/events/attendance'
+import { queueSignedWaiverEmail } from '@/server/rules/email/outbox'
 import { londonIso } from '@/server/rules/shop/events'
 import { LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
 
@@ -197,21 +198,38 @@ UPDATE event_attendees ea
    AND (ea.waiver_accepted IS NOT TRUE OR ${EXTRA_WAIVER_OUTSTANDING_SQL})
 RETURNING ea.event_booking_id AS booking_id, ea.waiver_version, ea.event_waiver_version`
 
-/** What Sign needs from outside the database: the Health & Safety page's version now (waiver-version.ts). */
+/**
+ * What Sign needs from outside the database: the Health & Safety page's version now (waiver-version.ts), and (W89f, the
+ * lead's change to W89e decision 1) the versions the page read and showed: the Health & Safety page's last published
+ * time, and for an event with its own waiver, the event's waiver version as the page's read gave it.
+ */
 export interface SignWaiverDeps {
   waiverVersion: () => Promise<string | null>
   requestId: string
+  pageVersion: string
+  pageEventVersion?: string | null | undefined
 }
 
 function unavailable(): ApiError {
   return new ApiError('CONFLICT', WAIVER_WORDS.waiver_unavailable, { details: { reason: 'waiver_unavailable', message: WAIVER_WORDS.waiver_unavailable } })
 }
 
+/** W89f: the waiver changed since the page read it: nothing signed; the page reads it again. */
+function changed(): ApiError {
+  return new ApiError('CONFLICT', WAIVER_WORDS.waiver_changed, { details: { reason: 'waiver_changed', message: WAIVER_WORDS.waiver_changed } })
+}
+
+/** W89f: the event's own waiver version under the event's hold (it can't change while held). */
+const EVENT_WAIVER_VERSION_SQL = `
+SELECT e.has_extra_waiver, e.extra_waiver_version FROM event_attendees ea JOIN event_bookings eb ON eb.id = ea.event_booking_id JOIN events e ON e.id = eb.event_id WHERE ea.id = $1::uuid`
+
 /**
  * POST /api/v1/shop/waivers/sign: the guest signs their own waiver. Not `sign` (already signed, or no longer valid):
  * nothing is written and the page as it is comes back (safe twice). Otherwise the Health & Safety version is read
  * (unreadable: refused, nothing written), then one transaction: the booking or event held, the guarded statement, the
- * audit row. Whatever happened, the answer is the page read again after it.
+ * audit row. Whatever happened, the answer is the page read again after it. W89f: the version the page read must be the
+ * one now (and an event's own waiver's, checked under the event's hold), or nothing is signed (`waiver_changed`); a
+ * signed row owes the guest their signed copy (outbox.ts), in the same transaction.
  */
 export async function signGuestWaiver(db: Db, row: WaiverRow, deps: SignWaiverDeps): Promise<WaiverViewOutput> {
   const before = await readWaiverView(db, row)
@@ -220,10 +238,15 @@ export async function signGuestWaiver(db: Db, row: WaiverRow, deps: SignWaiverDe
   if (before.waivers?.event && before.waivers.event.version === null) throw unavailable()
   const version = await deps.waiverVersion()
   if (!version) throw unavailable()
+  if (deps.pageVersion !== version) throw changed()
 
   await db.transaction(async (tx) => {
     if (row.kind === 'guest') await tx.query(HOLD_BOOKING_OF_GUEST_SQL, [row.rowId])
-    else await tx.query(HOLD_EVENTS_OF_ATTENDEES_SQL, [[row.rowId]])
+    else {
+      await tx.query(HOLD_EVENTS_OF_ATTENDEES_SQL, [[row.rowId]])
+      const [event] = await tx.query<{ has_extra_waiver: boolean; extra_waiver_version: string | null }>(EVENT_WAIVER_VERSION_SQL, [row.rowId])
+      if (event?.has_extra_waiver && event.extra_waiver_version !== (deps.pageEventVersion ?? null)) throw changed()
+    }
     const [signed] = await tx.query<{ booking_id: string; waiver_version: string | null; event_waiver_version?: string | null }>(
       row.kind === 'guest' ? SIGN_GUEST_SQL : SIGN_ATTENDEE_SQL,
       [row.rowId, version]
@@ -247,6 +270,9 @@ export async function signGuestWaiver(db: Db, row: WaiverRow, deps: SignWaiverDe
           : { which: before.waivers?.event ? 'both' : 'standard', eventBookingId: signed.booking_id, version: signed.waiver_version, eventWaiverVersion: signed.event_waiver_version ?? null }),
       },
     })
+    // W89f (W89e report, Noticed 1): the signed copy is owed, in this transaction, only because the guarded statement
+    // signed the row (a sign that found it signed, cancelled or ended writes nothing, and owes nothing).
+    await queueSignedWaiverEmail(tx, row.kind, row.rowId)
   })
   return readWaiverView(db, row)
 }

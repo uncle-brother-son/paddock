@@ -27,6 +27,7 @@ import { WATCHED_PAYMENT_WORDS, WATCHED_PAYMENTS_LISTED_SQL, type ListedWatchedP
 import { PAYMENT_DATE_CHANGES_LISTED_SQL, PAYMENT_DATE_CLOSE_REASONS, PAYMENT_DATE_REFUND_WATCH_STEP, paymentDateListedReason, type ListedPaymentDateChange } from '@/server/rules/memberships/payment-date'
 import { INVOICES_PAID_AFTER_END_LISTED_SQL, type ListedInvoicePaidAfterEnd } from '@/server/rules/memberships/paid-after-end'
 import { formatIsoDate } from '@/server/rules/memberships/payment-date-status'
+import { emailNotSentWords, givenUpEmails } from '@/server/rules/email/outbox'
 import { PAID_AFTER_END, PAID_AFTER_END_CLOSE_KIND, PAID_AFTER_END_OWED_KIND, PAYMENT_RETRIES_LISTED_SQL, paymentRetryListedReason, type ListedPaymentRetry } from '@/server/rules/memberships/retry-payment'
 
 /**
@@ -755,6 +756,8 @@ export async function stuckList(db: Db, { olderThanMinutes = RECONCILE_WINDOW_MI
   }>(EVENT_CLAIMS_SQL, [olderThanMinutes])
   const refunds = await db.query<{ entity_type: string; entity_id: string; payment_intent_id: string; pence: number; state: string }>(REFUNDS_SQL)
   const warnings = await db.query<{ entity_type: string; entity_id: string; at: unknown; warning: string }>(WARNINGS_SQL, [WARNINGS_FOR_HOURS])
+  // W89f (L13): emails the Worker gave up sending (outbox.ts), for the last EMAIL_LISTED_DAYS, with the reconcile warnings.
+  const emailsNotSent = await givenUpEmails(db)
   const alert = (await db.query<{ at: unknown }>(ALERT_SQL, [ALERT_FOR_MINUTES]))[0]
   const subscriptionsLeft = await db.query<{ entity_id: string; at: unknown; subscription_id: string; state: string; found: string | null; missing?: boolean | null }>(SUBSCRIPTIONS_LEFT_SQL)
   // W41: payment date changes still pending past the window.
@@ -960,7 +963,8 @@ export async function stuckList(db: Db, { olderThanMinutes = RECONCILE_WINDOW_MI
           close: { kind: 'subscription_left', orderId: row.entity_id, subscriptionId: row.subscription_id },
         })
       )
-      .concat(warnings.map((row) => ({ kind: row.entity_type === 'order' ? 'order' : 'flow', id: row.entity_id, at: iso(row.at), warning: row.warning }))),
+      .concat(warnings.map((row) => ({ kind: row.entity_type === 'order' ? 'order' : 'flow', id: row.entity_id, at: iso(row.at), warning: row.warning })))
+      .concat(emailsNotSent.map((row): StuckWarning => ({ kind: 'order', id: row.order_id ?? row.key, at: iso(row.given_up_at), warning: emailNotSentWords(row) }))),
     watched,
     // W41 (F-plan 4.10): payment date changes still pending past the window, with what each is waiting on. Only one
     // the automatic check has left for a person can be closed by hand.

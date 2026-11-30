@@ -1,0 +1,495 @@
+// Brief W89f items 3 and 4 (WQ137, WQ135, L11, L12): an outbox row (outbox.ts) made into its email when it is sent,
+// from the database as it is then. A row whose email no longer makes sense is ended with nothing sent (`skip`): a
+// guest removed, a booking cancelled, a waiver already signed before its invite went, a gift card voided. Each kind:
+//  - order_confirmation: the order read the confirmation page uses (order-view.ts), as a guest's link sees it; "View
+//    your order" and Download receipt are the order's link (L11: signed, never stored, 400 days); an .ics per booking
+//    and event is attached (W89a plan 6.2);
+//  - guest_waiver / guest_waiver_signed: the guest's waiver page read (guest-waiver.ts) and its link; the invite only
+//    while there is something to sign, the copy only once it is signed (WQ135: a link to the signed page, no copy of the
+//    waiver attached; the .ics is);
+//  - gift_card: the one email with a gift card's code (L12), to its recipient or to the buyer when it is for them;
+//  - membership_welcome: the plan, billing, credits, next payment and the card that renews it;
+//  - staff_new_order: what an order needs sending or getting ready, to the club's address.
+// A link's token is signed as at the row's own time, so every try makes the same email (Resend's key refuses a
+// different one for the same key: drain.ts).
+import 'server-only'
+import { createElement, type ReactElement } from 'react'
+import { render, toPlainText } from 'react-email'
+import type { OrderView, WaiverViewOutput } from '@/contracts'
+import type { Queryable } from '@/server/db'
+import { ApiError } from '@/server/http/errors'
+import { ORDER_TOKEN_DAYS, signLinkToken, signWaiverLinkWith } from '@/server/http/link-token'
+import { MINIMUM_TERM_MONTHS } from '@/server/rules/memberships/cancel'
+import { readOrderView } from '@/server/rules/orders/order-view'
+import { readWaiverView } from '@/server/rules/waivers/guest-waiver'
+import { icsFile, icsFileName, type CalendarFacts } from '@/lib/calendar/ics'
+import { whenLine, yearDayLine } from '@/lib/dates'
+import { GenericEmail, type GenericEmailProps } from '@/lib/email/generic-email'
+import { OrderConfirmationEmail, ORDER_CONFIRMATION_WORDS, type CardRow, type OrderConfirmationProps, type PurchaseCard } from '@/lib/email/order-confirmation'
+import { CLUB_ADDRESS } from '@/lib/email/parts'
+import { GuestWaiverInviteEmail, SignedWaiverCopyEmail, WAIVER_EMAIL_WORDS } from '@/lib/email/waiver-emails'
+import { pounds } from '@/lib/shop/money'
+import type { OutboxRow } from './outbox'
+
+/** What the emails need from outside the database: the site's address for links and pictures, and the Worker's settings. */
+export interface EmailConfig {
+  /** The site's origin, no trailing slash ("https://thepaddockwellness.co.uk"; a test copy's own on the preview). */
+  site: string
+  /** LINK_SIGNING_SECRET: the order's and the waivers' links. Unset, no email with a link can be made (tried again). */
+  linkSecret: string | null
+  /** The club's address: replies go there, and Get help with this order writes to it (L23). */
+  clubAddress: string | null
+  /** Where the staff's "new order to fulfil" goes. */
+  staffAddress: string | null
+}
+
+export interface Attachment {
+  filename: string
+  content: string
+  contentType: string
+}
+
+export interface ComposedEmail {
+  to: string
+  subject: string
+  html: string
+  text: string
+  attachments: Attachment[]
+}
+
+/** The row's email, nothing to send (and why, kept on the row), or a fault to try again (`retry`) or to give up on. */
+export type Composed = { kind: 'email'; email: ComposedEmail } | { kind: 'skip'; reason: string } | { kind: 'fault'; error: string; retry: boolean }
+
+/** The lead's drafts for the generic-format emails (WQ139: Wayne approves them on the preview). */
+export const GENERIC_WORDS = {
+  giftCard: {
+    subjectToRecipient: (from: string) => `${from} has sent you a gift card for The Paddock`,
+    subjectToBuyer: 'Your gift card for The Paddock',
+    titleToRecipient: 'You’ve been sent a gift card',
+    titleToBuyer: 'Your gift card',
+    introToRecipient: (to: string, from: string) => `Hi ${to}, ${from} has sent you a gift card for The Paddock Wellness Club.`,
+    introToBuyer: (to: string) => `Hi ${to}, here is your gift card for The Paddock Wellness Club.`,
+    theirMessage: 'Their message:',
+    yourMessage: 'Your message:',
+    yourGiftCard: 'Your gift card:',
+    value: (amount: string) => `Value: ${amount}`,
+    useBy: (day: string) => `Use by: ${day}`,
+    howToUse: 'Enter the code at checkout on our website, or show this email at the desk.',
+    button: 'Book a session',
+  },
+  welcome: {
+    subject: 'Welcome to The Paddock',
+    title: 'Welcome to the Paddock',
+    intro: (name: string, plan: string) => `Hi ${name}, your ${plan} membership has started.`,
+    yourMembership: 'Your membership:',
+    billing: (yearly: boolean, price: string) => `Billing: ${yearly ? 'Yearly' : 'Monthly'}, ${price} a ${yearly ? 'year' : 'month'}`,
+    sessions: (count: number | null) => (count === null ? 'Sessions: unlimited' : `Sessions: ${count} a month`),
+    addOns: (count: number) => `Add-ons: ${count} a month`,
+    nextPayment: (day: string) => `Next payment: ${day}`,
+    card: (card: string) => `Card on file: ${card}`,
+    minimumTerm: (months: number) => `Minimum term: ${months} months`,
+    button: 'Book a session',
+  },
+  staff: {
+    subject: (orderNumber: string) => `New order to fulfil: ${orderNumber}`,
+    title: 'New order to fulfil',
+    intro: (orderNumber: string, who: string) => `${orderNumber} from ${who} has something to send or get ready.`,
+    toFulfil: 'To fulfil:',
+    delivery: 'Delivery:',
+    collect: 'Collect from the club',
+    physicalGiftCard: (amount: string) => `Gift card ${amount} (physical)`,
+  },
+} as const
+
+/** Lines a card or an email shares (drafts where Figma has none). */
+export const CARD_WORDS = {
+  upcoming: 'Upcoming',
+  past: 'Past',
+  cancelled: 'Cancelled',
+  preparing: 'Preparing',
+  fulfilled: 'Fulfilled',
+  sent: 'Sent',
+  active: 'Active',
+  yourPlace: 'Your place',
+  memberPrice: ' - Member price',
+  waiverAccepted: '(Waiver accepted)',
+  waiverSentTo: (email: string) => `(Waiver sent to ${email})`,
+  readyOnArrival: '(Ready on arrival)',
+  credits: (count: number) => (count === 1 ? '1 credit' : `${count} credits`),
+  people: (count: number) => (count === 1 ? '1 person' : `${count} people`),
+  addToCalendar: 'Add to calendar',
+  onItsWay: 'We’ll email you when it’s on its way.',
+  readyToCollect: 'We’ll email you when it’s ready to collect.',
+  standard: 'Standard UK Delivery',
+  express: 'Express UK Delivery',
+  postage: 'Postage',
+  digital: 'Digital',
+  physical: 'Physical',
+  sentTo: (name: string | null, email: string, withMessage: boolean) => `Sent to ${name ?? email}${name ? ` at ${email}` : ''}${withMessage ? ' with your message' : ''}`,
+  subtotal: 'Subtotal',
+  discount: (code: string | null) => (code ? `Discount (${code})` : 'Discount'),
+  sessionCredits: 'Session credits',
+  addOnCredits: 'Add-on credits',
+  storeCredit: 'Store credit',
+  giftCard: (last4: string) => `Gift card •••• ${last4}`,
+  sessions: (count: number) => (count === 1 ? '1 session' : `${count} sessions`),
+  useBy: (day: string) => `Use by ${day}`,
+  monthly: (price: string) => `Monthly - ${price} a month`,
+  yearly: (price: string) => `Yearly - ${price} a year`,
+} as const
+
+const minus = (money: string): string => `−${pounds(money)}`
+const someMoney = (money: string): boolean => Number(money) > 0
+const titleCase = (word: string): string => (word ? word.charAt(0).toUpperCase() + word.slice(1) : word)
+/** "Visa •••• 4242", "Apple Pay"; null when there is no card. */
+function cardWords(card: { brand: string | null; last4: string | null; wallet?: string | null } | null): string | null {
+  if (!card) return null
+  if (card.wallet === 'apple_pay') return 'Apple Pay'
+  if (card.wallet === 'google_pay') return 'Google Pay'
+  if (!card.last4) return card.brand ? titleCase(card.brand) : null
+  return `${card.brand ? titleCase(card.brand) : 'Card'} •••• ${card.last4}`
+}
+
+/** Where a posted or collected thing goes, as a card's lines. */
+function deliveryLines(delivery: OrderView['delivery']): Array<{ text: string; muted?: boolean }> {
+  if (!delivery) return []
+  if (delivery.method === 'collect' || !delivery.address) return [{ text: CARD_WORDS.readyToCollect }, { text: STAFF_COLLECT, muted: true }]
+  const address = delivery.address
+  return [
+    { text: CARD_WORDS.onItsWay },
+    { text: delivery.method === 'express' ? CARD_WORDS.express : CARD_WORDS.standard, muted: true },
+    { text: [address.line1, address.line2, address.city, address.postcode].filter((part) => part).join(', '), muted: true },
+  ]
+}
+const STAFF_COLLECT = GENERIC_WORDS.staff.collect
+
+/** A session's line: "08:00 - Thursday 12 November - 60 min - Public - Off-Peak - 2 people". */
+const sessionLine = (b: OrderView['bookings'][number]): string =>
+  [whenLine(b.startsAt), `${b.minutes} min`, b.type ? titleCase(b.type) : null, b.band, CARD_WORDS.people(b.people)].filter((part): part is string => Boolean(part)).join(' - ')
+
+/** A seat's or attendee's waiver note: signed, or where its link went. */
+const waiverNote = (signed: boolean, email: string | null): string | undefined => (signed ? CARD_WORDS.waiverAccepted : email ? CARD_WORDS.waiverSentTo(email) : undefined)
+
+const tagOf = (status: string, upcoming: boolean): string => (status === 'cancelled' ? CARD_WORDS.cancelled : upcoming ? CARD_WORDS.upcoming : CARD_WORDS.past)
+
+/** The order confirmation's props from the order read: words only, no sums (the read's are Postgres's). */
+export function orderConfirmationProps(order: OrderView, head: { orderNumber: string }, links: { site: string; viewOrderUrl: string; receiptUrl: string; helpUrl: string | null }): OrderConfirmationProps {
+  const calendar = (label: string) => [{ label, href: links.viewOrderUrl }]
+  const cards: PurchaseCard[] = [
+    ...order.memberships.map((m): PurchaseCard => ({
+      title: m.name,
+      tag: m.status === 'cancelled' ? CARD_WORDS.cancelled : CARD_WORDS.active,
+      subline: m.billing === 'yearly' ? CARD_WORDS.yearly(pounds(m.price)) : CARD_WORDS.monthly(pounds(m.price)),
+      rows: [],
+      lines: [
+        { text: GENERIC_WORDS.welcome.sessions(m.unlimited ? null : (m.sessionsPerMonth ?? 0)) },
+        ...(m.addOnsPerMonth > 0 ? [{ text: GENERIC_WORDS.welcome.addOns(m.addOnsPerMonth) }] : []),
+        ...(m.nextPaymentDate ? [{ text: GENERIC_WORDS.welcome.nextPayment(yearDayLine(m.nextPaymentDate)), muted: true }] : []),
+        ...(m.renewalCard ? [{ text: GENERIC_WORDS.welcome.card(cardWords(m.renewalCard) ?? ''), muted: true }] : []),
+      ],
+    })),
+    ...order.passes.map((p): PurchaseCard => ({
+      title: p.name,
+      tag: CARD_WORDS.active,
+      rows: [{ name: CARD_WORDS.sessions(p.sessions), value: pounds(p.price) }],
+      lines: [{ text: CARD_WORDS.useBy(yearDayLine(p.expiryDate)), muted: true }],
+    })),
+    ...order.bookings.map((b): PurchaseCard => ({
+      title: b.name,
+      tag: tagOf(b.status, b.upcoming),
+      subline: sessionLine(b),
+      rows: [
+        ...b.seats.map((seat): CardRow => {
+          const note = waiverNote(seat.waiverSigned, seat.holder ? null : seat.email)
+          const value = seat.paidBy === 'membership_credit' || seat.paidBy === 'session_pass_credit' ? CARD_WORDS.credits(1) : seat.price !== null ? pounds(seat.price) : undefined
+          return { name: seat.holder ? CARD_WORDS.yourPlace : seat.name, ...(note ? { note } : {}), ...(value ? { value } : {}) }
+        }),
+        ...b.addons
+          .filter((addon) => !addon.removed)
+          .map((addon): CardRow => ({
+            name: `${addon.name} × ${addon.quantity}`,
+            ...(addon.prepared ? { note: CARD_WORDS.readyOnArrival } : {}),
+            value: addon.credit ? CARD_WORDS.credits(addon.quantity) : pounds(addon.price),
+          })),
+      ],
+      actions: b.upcoming ? calendar(CARD_WORDS.addToCalendar) : [],
+    })),
+    ...order.events.map((e): PurchaseCard => ({
+      title: e.name,
+      tag: tagOf(e.status, e.upcoming),
+      subline: [e.startsAt ? whenLine(e.startsAt) : null, CARD_WORDS.people(e.places)].filter((part): part is string => Boolean(part)).join(' - '),
+      rows: e.attendees
+        .filter((attendee) => !attendee.cancelled)
+        .map((attendee): CardRow => {
+          const signed = attendee.waiverSigned && attendee.eventWaiverSigned !== false
+          const note = waiverNote(signed, attendee.holder ? null : attendee.email)
+          return { name: attendee.holder ? `${CARD_WORDS.yourPlace}${attendee.priceLevel === 'public' ? '' : CARD_WORDS.memberPrice}` : attendee.name, ...(note ? { note } : {}), value: pounds(attendee.price) }
+        }),
+      actions: e.upcoming && e.calendar ? calendar(CARD_WORDS.addToCalendar) : [],
+    })),
+    ...order.products.map((p): PurchaseCard => ({
+      title: p.name,
+      tag: p.fulfilled ? CARD_WORDS.fulfilled : CARD_WORDS.preparing,
+      rows: [{ name: [p.size, `× ${p.quantity}`].filter((part): part is string => Boolean(part)).join(' - '), value: pounds(p.price) }],
+      lines: deliveryLines(order.delivery),
+    })),
+    ...order.giftCards.map((g): PurchaseCard => ({
+      title: 'Gift Card',
+      tag: g.format === 'digital' ? CARD_WORDS.sent : CARD_WORDS.preparing,
+      rows: [{ name: g.format === 'digital' ? CARD_WORDS.digital : CARD_WORDS.physical, value: pounds(g.amount) }],
+      // Where it went, never its code (L12).
+      lines: g.format === 'digital' ? [{ text: CARD_WORDS.sentTo(g.recipientEmail ? g.recipientName : null, g.recipientEmail ?? order.customer.email, g.withMessage) }] : deliveryLines(order.delivery),
+    })),
+  ]
+  const totals = order.totals
+  const priceLines: CardRow[] = [
+    { name: CARD_WORDS.subtotal, value: pounds(totals.subtotal) },
+    ...(someMoney(totals.discount) ? [{ name: CARD_WORDS.discount(totals.promoCode), value: minus(totals.discount) }] : []),
+    ...(totals.sessionCredits > 0 ? [{ name: CARD_WORDS.sessionCredits, value: String(totals.sessionCredits) }] : []),
+    ...(totals.addOnCredits > 0 ? [{ name: CARD_WORDS.addOnCredits, value: String(totals.addOnCredits) }] : []),
+    ...(totals.postage ? [{ name: totals.postage.method === 'express' ? CARD_WORDS.express : totals.postage.method === 'standard' ? CARD_WORDS.standard : CARD_WORDS.postage, value: pounds(totals.postage.amount) }] : []),
+    ...(someMoney(totals.storeCredit) ? [{ name: CARD_WORDS.storeCredit, value: minus(totals.storeCredit) }] : []),
+    ...totals.giftCards.map((used) => ({ name: CARD_WORDS.giftCard(used.last4), value: minus(used.amount) })),
+  ]
+  const card = cardWords(order.card)
+  const guests = order.bookings.some((b) => b.seats.some((seat) => !seat.holder && seat.email)) || order.events.some((e) => e.attendees.some((a) => !a.holder && a.email && !a.cancelled))
+  const visits = order.bookings.length > 0 ? ORDER_CONFIRMATION_WORDS.sessionPoints : order.events.length > 0 ? ORDER_CONFIRMATION_WORDS.eventPoints : null
+  return {
+    site: links.site,
+    orderNumber: head.orderNumber,
+    preview: ORDER_CONFIRMATION_WORDS.intro,
+    viewOrderUrl: links.viewOrderUrl,
+    receiptUrl: links.receiptUrl,
+    helpUrl: links.helpUrl,
+    posted: order.delivery?.method === 'standard' || order.delivery?.method === 'express',
+    cards,
+    priceLines,
+    total: { note: card && someMoney(totals.totalPaid) ? `(${card})` : null, value: pounds(totals.totalPaid) },
+    beforeYouArrive: visits ? [...visits, ...(guests ? [ORDER_CONFIRMATION_WORDS.guestsPoint] : [])] : null,
+  }
+}
+
+async function rendered(element: ReactElement): Promise<{ html: string; text: string }> {
+  const html = await render(element)
+  return { html, text: toPlainText(html) }
+}
+
+const calendarFile = (facts: CalendarFacts, stampedAt: string): Attachment | null => {
+  const content = icsFile(facts, { location: CLUB_ADDRESS, stampedAt })
+  return content ? { filename: icsFileName(facts.title), content, contentType: 'text/calendar; charset=utf-8; method=PUBLISH' } : null
+}
+
+const notFound = (err: unknown): boolean => err instanceof ApiError && err.code === 'NOT_FOUND'
+const linkMissing: Composed = { kind: 'fault', error: 'LINK_SIGNING_SECRET is not set: the email has links that can’t be signed.', retry: true }
+
+async function orderConfirmation(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  if (!row.order_id || !row.recipient) return { kind: 'skip', reason: 'no_order' }
+  let read
+  try {
+    read = await readOrderView(db, row.order_id, { guestWithToken: true })
+  } catch (err) {
+    if (notFound(err)) return { kind: 'skip', reason: 'order_gone' }
+    throw err
+  }
+  if (read.status !== 'confirmed' || !read.order) return { kind: 'skip', reason: 'not_paid' }
+  if (!config.linkSecret) return linkMissing
+  const token = await signLinkToken('order', row.order_id, ORDER_TOKEN_DAYS, config.linkSecret, Date.parse(row.created_at))
+  const viewOrderUrl = `${config.site}/checkout/confirmation/${row.order_id}?token=${token}`
+  const props = orderConfirmationProps(read.order, read, {
+    site: config.site,
+    viewOrderUrl,
+    receiptUrl: `${config.site}/checkout/confirmation/${row.order_id}/receipt?token=${token}`,
+    helpUrl: config.clubAddress ? `mailto:${config.clubAddress}?subject=${encodeURIComponent(`Help with order ${read.orderNumber}`)}` : null,
+  })
+  const attachments = [
+    ...read.order.bookings.filter((b) => b.upcoming).map((b) => calendarFile(b.calendar, row.created_at)),
+    ...read.order.events.filter((e) => e.upcoming && e.calendar).map((e) => calendarFile(e.calendar as CalendarFacts, row.created_at)),
+  ].filter((file): file is Attachment => file !== null)
+  return { kind: 'email', email: { to: row.recipient, subject: ORDER_CONFIRMATION_WORDS.subject(read.orderNumber), ...(await rendered(createElement(OrderConfirmationEmail, props))), attachments } }
+}
+
+/** When a waiver's session or event is: "08:00 - Thursday 12 November - 60 min". */
+const waiverWhen = (booking: NonNullable<WaiverViewOutput['booking']>): string =>
+  [booking.startsAt ? whenLine(booking.startsAt) : null, booking.minutes ? `${booking.minutes} min` : null].filter((part): part is string => Boolean(part)).join(' - ')
+
+async function waiverEmail(db: Queryable, row: OutboxRow, config: EmailConfig, signed: boolean): Promise<Composed> {
+  const kind = row.details.row === 'attendee' ? 'attendee' : 'guest'
+  if (!row.subject_id) return { kind: 'skip', reason: 'no_row' }
+  const view = await readWaiverView(db, { kind, rowId: row.subject_id })
+  // The invite only while there is something to sign; the copy only once it is signed.
+  if (view.state !== (signed ? 'signed' : 'sign')) return { kind: 'skip', reason: view.state === 'no_longer_valid' ? 'no_longer_valid' : signed ? 'not_signed' : 'already_signed' }
+  if (!view.guest || !view.booking) return { kind: 'skip', reason: 'no_longer_valid' }
+  const to = view.guest.email ?? row.recipient
+  if (!to) return { kind: 'skip', reason: 'no_email' }
+  if (!config.linkSecret) return linkMissing
+  const link = await signWaiverLinkWith(kind, row.subject_id, config.linkSecret, Date.parse(row.created_at))
+  const base = { site: config.site, guestFirstName: view.guest.firstName, kind: view.booking.kind, what: view.booking.name, when: waiverWhen(view.booking), waiverUrl: `${config.site}/waiver/${link}` }
+  if (!signed) {
+    const element = createElement(GuestWaiverInviteEmail, { ...base, bookedBy: view.bookedBy ?? '', eventWaiver: view.waivers?.event !== null && view.waivers?.event !== undefined })
+    return { kind: 'email', email: { to, subject: WAIVER_EMAIL_WORDS.invite.subject, ...(await rendered(element)), attachments: [] } }
+  }
+  const file = view.booking.calendar ? calendarFile(view.booking.calendar, row.created_at) : null
+  return { kind: 'email', email: { to, subject: WAIVER_EMAIL_WORDS.signed.subject, ...(await rendered(createElement(SignedWaiverCopyEmail, base))), attachments: file ? [file] : [] } }
+}
+
+/** A digital gift card and who it is from and to. The code is read here and goes only into this email (L12). */
+const GIFT_CARD_SQL = `
+SELECT gc.code, gc.original_value::text AS amount, to_char(gc.expiry_date, 'YYYY-MM-DD') AS expiry_date, gc.recipient_name, gc.recipient_email,
+       gc.gift_message, COALESCE(gc.voided, false) AS voided, gc.fulfillment_method, c.first_name, c.last_name, c.email AS buyer_email
+  FROM gift_cards gc
+  LEFT JOIN customers c ON c.id = gc.purchaser_id
+ WHERE gc.id = $1::uuid`
+
+async function giftCard(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  if (!row.subject_id || !row.recipient) return { kind: 'skip', reason: 'no_row' }
+  const [card] = await db.query<{
+    code: string
+    amount: string
+    expiry_date: string
+    recipient_name: string | null
+    recipient_email: string | null
+    gift_message: string | null
+    voided: boolean
+    fulfillment_method: string
+    first_name: string | null
+    last_name: string | null
+    buyer_email: string | null
+  }>(GIFT_CARD_SQL, [row.subject_id])
+  if (!card) return { kind: 'skip', reason: 'gift_card_gone' }
+  if (card.voided) return { kind: 'skip', reason: 'gift_card_voided' }
+  const words = GENERIC_WORDS.giftCard
+  const from = [card.first_name, card.last_name].filter((part) => part && part.trim()).join(' ').trim() || 'Someone'
+  const toBuyer = !card.recipient_email?.trim() || card.recipient_email.trim().toLowerCase() === card.buyer_email?.trim().toLowerCase()
+  const toName = (toBuyer ? card.first_name : card.recipient_name?.trim().split(/\s+/)[0]) || 'there'
+  const message = card.gift_message?.trim() ?? ''
+  const props: GenericEmailProps = {
+    site: config.site,
+    preview: toBuyer ? words.introToBuyer(toName) : words.introToRecipient(toName, from),
+    title: toBuyer ? words.titleToBuyer : words.titleToRecipient,
+    paragraphs: [toBuyer ? words.introToBuyer(toName) : words.introToRecipient(toName, from)],
+    code: card.code,
+    sections: [
+      ...(message ? [{ label: toBuyer ? words.yourMessage : words.theirMessage, lines: [message] }] : []),
+      { label: words.yourGiftCard, lines: [words.value(pounds(card.amount)), words.useBy(yearDayLine(card.expiry_date)), words.howToUse] },
+    ],
+    button: { label: words.button, href: `${config.site}/book` },
+  }
+  return { kind: 'email', email: { to: row.recipient, subject: toBuyer ? words.subjectToBuyer : words.subjectToRecipient(from), ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
+}
+
+/** A membership this order sold, with its plan, its price, and the customer's saved card (which renews it). */
+const MEMBERSHIP_SQL = `
+SELECT mp.name, m.billing_frequency, l.unit_price::text AS price, to_char(m.next_renewal_date, 'YYYY-MM-DD') AS next_renewal_date,
+       mp.is_unlimited, mp.sessions_included, COALESCE(mp.addons_included, 0) AS addons_included, m.subscription_status,
+       c.first_name, c.saved_card_brand, c.saved_card_last4
+  FROM customer_memberships m
+  JOIN membership_plans mp ON mp.id = m.plan_id
+  JOIN customers c ON c.id = m.customer_id
+  LEFT JOIN order_line_items l ON l.id = m.order_line_item_id
+ WHERE m.id = $1::uuid`
+
+async function membershipWelcome(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  if (!row.subject_id || !row.recipient) return { kind: 'skip', reason: 'no_row' }
+  const [m] = await db.query<{
+    name: string
+    billing_frequency: string | null
+    price: string | null
+    next_renewal_date: string | null
+    is_unlimited: boolean
+    sessions_included: number | null
+    addons_included: number
+    subscription_status: string | null
+    first_name: string
+    saved_card_brand: string | null
+    saved_card_last4: string | null
+  }>(MEMBERSHIP_SQL, [row.subject_id])
+  if (!m) return { kind: 'skip', reason: 'membership_gone' }
+  if (m.subscription_status === 'cancelled') return { kind: 'skip', reason: 'membership_cancelled' }
+  const words = GENERIC_WORDS.welcome
+  const yearly = m.billing_frequency === 'yearly'
+  const card = m.saved_card_last4 ? cardWords({ brand: m.saved_card_brand, last4: m.saved_card_last4 }) : null
+  const props: GenericEmailProps = {
+    site: config.site,
+    preview: words.intro(m.first_name, m.name),
+    title: words.title,
+    paragraphs: [words.intro(m.first_name, m.name)],
+    sections: [
+      {
+        label: words.yourMembership,
+        lines: [
+          m.name,
+          ...(m.price ? [words.billing(yearly, pounds(m.price))] : []),
+          words.sessions(m.is_unlimited ? null : (m.sessions_included ?? 0)),
+          ...(m.addons_included > 0 ? [words.addOns(m.addons_included)] : []),
+          ...(m.next_renewal_date ? [words.nextPayment(yearDayLine(m.next_renewal_date))] : []),
+          ...(card ? [words.card(card)] : []),
+          ...(yearly ? [] : [words.minimumTerm(MINIMUM_TERM_MONTHS)]),
+        ],
+      },
+    ],
+    button: { label: words.button, href: `${config.site}/book` },
+  }
+  return { kind: 'email', email: { to: row.recipient, subject: words.subject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
+}
+
+const CUSTOMER_NAME_SQL = `SELECT c.first_name, c.last_name, c.email FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = $1::uuid`
+
+async function staffNewOrder(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  if (!row.order_id) return { kind: 'skip', reason: 'no_order' }
+  if (!config.staffAddress) return { kind: 'fault', error: 'STAFF_ORDERS_EMAIL is not set: the club’s address for new orders is missing.', retry: true }
+  let read
+  try {
+    read = await readOrderView(db, row.order_id, { guestWithToken: true })
+  } catch (err) {
+    if (notFound(err)) return { kind: 'skip', reason: 'order_gone' }
+    throw err
+  }
+  if (read.status !== 'confirmed' || !read.order) return { kind: 'skip', reason: 'not_paid' }
+  const order = read.order
+  const things = [
+    ...order.products.filter((p) => !p.refunded).map((p) => `${p.name}${p.size ? ` - ${p.size}` : ''} × ${p.quantity}`),
+    ...order.giftCards.filter((g) => g.format === 'physical' && !g.refunded).map((g) => GENERIC_WORDS.staff.physicalGiftCard(pounds(g.amount))),
+  ]
+  if (things.length === 0) return { kind: 'skip', reason: 'nothing_to_fulfil' }
+  const [who] = await db.query<{ first_name: string; last_name: string; email: string }>(CUSTOMER_NAME_SQL, [row.order_id])
+  const name = who ? `${who.first_name} ${who.last_name}`.trim() : order.customer.firstName
+  const words = GENERIC_WORDS.staff
+  const delivery = order.delivery
+  const address = delivery?.address
+  const props: GenericEmailProps = {
+    site: config.site,
+    preview: words.intro(read.orderNumber, name),
+    title: words.title,
+    paragraphs: [words.intro(read.orderNumber, `${name} (${order.customer.email})`)],
+    sections: [
+      { label: words.toFulfil, lines: things },
+      {
+        label: words.delivery,
+        lines:
+          !delivery || delivery.method === 'collect' || !address
+            ? [words.collect]
+            : [delivery.method === 'express' ? CARD_WORDS.express : CARD_WORDS.standard, ...[address.name, address.line1, address.line2, address.city, address.postcode].filter((part): part is string => Boolean(part))],
+      },
+    ],
+    help: false,
+  }
+  return { kind: 'email', email: { to: config.staffAddress, subject: words.subject(read.orderNumber), ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
+}
+
+/** The row's email as things are now: made, nothing to send, or a fault. A database fault throws (the drain counts the try). */
+export async function composeEmail(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  switch (row.kind) {
+    case 'order_confirmation':
+      return orderConfirmation(db, row, config)
+    case 'guest_waiver':
+      return waiverEmail(db, row, config, false)
+    case 'guest_waiver_signed':
+      return waiverEmail(db, row, config, true)
+    case 'gift_card':
+      return giftCard(db, row, config)
+    case 'membership_welcome':
+      return membershipWelcome(db, row, config)
+    case 'staff_new_order':
+      return staffNewOrder(db, row, config)
+  }
+}

@@ -1,4 +1,5 @@
 import { guestOrderInputSchema, websiteOrderOutputSchema } from '@/contracts'
+import { sendOwedEmailsNow } from '@/server/email/resend'
 import { defineRoute } from '@/server/http/define-route'
 import { linkSigningSecret, signOrderToken } from '@/server/http/link-token'
 import { checkoutAllowed, codeLimiterFor } from '@/server/http/rate-limit'
@@ -17,6 +18,7 @@ import { createStripeClient, ORDER_STRIPE_LIMITS } from '@/server/stripe/client'
  * carries the order's link token (L11), which its settle and its page take; with no signing secret nothing is placed (it
  * could never be settled). W89c2 (W89c review S3): those checks are the route's `gate`, run before its press key is
  * claimed, so a press they refuse writes nothing (no stored answer) and its key stays unused.
+ * W89f: an order with nothing to pay is paid in T1: its emails are sent now (the 5-minute schedule sends any left).
  */
 export const POST = defineRoute(
   {
@@ -33,7 +35,7 @@ export const POST = defineRoute(
     },
   },
   async ({ db, input, request, requestId, startedAt }) => {
-    return placeWebsiteOrder(db, input, { kind: 'guest' }, {
+    const answer = await placeWebsiteOrder(db, input, { kind: 'guest' }, {
       requestId,
       startedAt,
       stripe: () => createStripeClient(undefined, ORDER_STRIPE_LIMITS),
@@ -41,5 +43,7 @@ export const POST = defineRoute(
       waiverVersion: () => readHealthAndSafetyVersion(),
       orderToken: (orderId) => signOrderToken(orderId),
     })
+    if (answer.status === 'paid') await sendOwedEmailsNow(db, { orderId: answer.orderId })
+    return answer
   }
 )
