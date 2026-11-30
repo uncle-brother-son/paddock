@@ -3922,7 +3922,8 @@ orders owe no email (WQ137 is the website's checkout), so no recording moves.
 - **Pictures (WQ146)** (`email/pictures.ts`): the confirmation's product, event and gift card cards show their first
   picture, read from Sanity's published content when the email is made: a product's colour's gallery, an event's
   gallery, the gift card's gallery for its format (as the bag shows it); a gallery's first item, a video by its poster. A
-  session, a membership and a pass keep Figma's empty box. One POST to Sanity's query API (its CDN, published documents)
+  membership shows its plan's picture, as the welcome's card does (Wayne, 30 Nov follow-up); a session and a pass keep
+  Figma's empty box. One POST to Sanity's query API (its CDN, published documents)
   for the whole email, 2 s at most (`PICTURE_TIMEOUT_MS`); late, failing, unconfigured or in a shape it shouldn't be: no
   pictures, never an error, the email still goes. Each is Sanity's image address at twice the 96 by 120 box, cropped round
   the hotspot, as a JPEG, with alt text (the editor's, else the card's title). A gift card's own email has no picture,
@@ -3931,8 +3932,8 @@ orders owe no email (WQ137 is the website's checkout), so no recording moves.
   earlier one by its pictures; Resend answers a changed email under a used key as "key already used", which the drain
   reads as sent (the first went), so it is still sent once.
 - **Where the pictures are** (`server/email/resend.ts`): `NEXT_PUBLIC_SANITY_PROJECT_ID` and `NEXT_PUBLIC_SANITY_DATASET`.
-  The routes have them (Next writes them into its build); the 5-minute schedule only when they are Worker variables too.
-  Unset, the schedule's sends (retries, and emails owed by reconcile's T2) go with empty boxes.
+  The routes have them (Next writes them into its build); the 5-minute schedule reads them as Worker variables, which
+  `wrangler.jsonc`'s `vars` sets (Wayne, 30 Nov follow-up). Unset, an email goes with empty boxes.
 - **The welcome's card (WQ147)**: the plan on the confirmation's own PurchaseCard (`PurchaseCardBlock`, through the
   generic email's `cards`): name, ACTIVE, the billing, the credits, the next payment, the card on file, the minimum term
   (monthly), and the plan's first image from Sanity when it has one (`membershipPlan.images`; none has today, and the

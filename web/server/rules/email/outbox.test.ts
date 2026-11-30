@@ -595,12 +595,15 @@ describe('W89f: what the emails hold', () => {
     const withPicture = await composed(await claimed(welcome?.key as string), { ...CONFIG, pictureFetch: async (_query, params) => sanityAnswer(params, { 'core-plan': { ...ROBE.image, alt: '' } }) })
     if (withPicture.kind !== 'email') throw new Error('no email')
     expect(withPicture.email.html).toMatch(new RegExp(`<img alt="${plan?.name}"[^>]*src="https://cdn.sanity.io/images/qx4gqx7t/production/c44091d5758f1d641313fb3030e029108cb601de-1440x1840.jpg\\?(?:rect=[0-9,]+&amp;)?w=192&amp;h=240&amp;fm=jpg&amp;q=80&amp;fit=crop"`))
-    // The order's confirmation (brief item 2): its membership card keeps the box, and Sanity isn't asked for the plan.
+    // The order's confirmation (Wayne, 30 Nov follow-up): its membership card shows the plan's picture too, from one read.
     pictureReads.length = 0
     const confirmation = await composed(await claimed(`order_confirmation:${order.orderId}`), { ...CONFIG, pictureFetch: async (_query, params) => (pictureReads.push(params), sanityAnswer(params, { 'core-plan': ROBE.image })) })
     if (confirmation.kind !== 'email') throw new Error('no email')
-    expect(confirmation.email.html).not.toContain('cdn.sanity.io')
-    expect(pictureReads).toEqual([])
+    expect(pictureReads).toEqual([{ products: [], events: [], plans: ['core-plan'], giftCard: false }])
+    expect(confirmation.email.html.match(/<img [^>]*cdn\.sanity\.io[^>]*>/g)).toEqual([expect.stringMatching(new RegExp(`^<img alt="A white Paddock robe[^"]*"[^>]*c44091d5758f1d641313fb3030e029108cb601de-1440x1840\\.jpg`))])
+    // A plan with no picture in Sanity (as live today): the box.
+    const plain = await composed(await claimed(`order_confirmation:${order.orderId}`))
+    expect(plain.kind === 'email' && !plain.email.html.includes('cdn.sanity.io') && plain.email.html.includes('width:96px;height:120px;background-color:#d6d2c2')).toBe(true)
   })
 
   describe('W89f2 (WQ146): the pictures on the confirmation', () => {

@@ -5,6 +5,9 @@
 -- APPLY IT AS ONE TRANSACTION (`apply_migration`, or the SQL editor's one multi-statement run), at a quiet time: it
 -- holds orders for as long as it takes to number them (a few hundred rows), and an order placed meanwhile waits at most
 -- its own 5 s lock limit, then is refused with nothing written (the desk presses again).
+-- W89f2 follow-up (30 Nov 2026): the REVOKE after the GRANT, which the lead has applied on live. The database's default
+-- privileges give paddock_worker UPDATE on every new sequence as well, which would let it `setval` the order numbers
+-- (reset or jump them); `nextval` needs only USAGE, and no Worker code calls `setval`.
 --
 -- Before:
 --   * a session guest's waiver can be recorded only as `email_link` or `in_person`; an event attendee's already as
@@ -65,6 +68,7 @@ ALTER TABLE public.orders ALTER COLUMN order_number SET NOT NULL;
 ALTER TABLE public.orders ADD CONSTRAINT orders_order_number_key UNIQUE (order_number);
 COMMENT ON COLUMN public.orders.order_number IS 'What the customer reads as PAD-<number> (WQ133): 10001 upwards, in the order orders were made.';
 GRANT USAGE, SELECT ON SEQUENCE public.orders_order_number_seq TO paddock_worker;
+REVOKE UPDATE ON SEQUENCE public.orders_order_number_seq FROM paddock_worker;
 
 -- Down (only after the Worker is back on a version that reads none of it: W89b and earlier read none; W89c and later
 -- write `checkout` waivers and read order numbers). RUN IT AS ONE TRANSACTION: it locks booking_guests against writes,

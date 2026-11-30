@@ -128,6 +128,8 @@ describe('migration 039 (brief W89b item 5): the checkout waiver method, text co
       `ALTER TABLE public.orders ADD CONSTRAINT ${NUMBER_KEY} UNIQUE (order_number);`,
       "COMMENT ON COLUMN public.orders.order_number IS 'What the customer reads as PAD-<number> (WQ133): 10001 upwards, in the order orders were made.';",
       `GRANT USAGE, SELECT ON SEQUENCE public.${SEQUENCE} TO paddock_worker;`,
+      // W89f2 follow-up: the UPDATE the database's default privileges would add, taken back (as the lead did on live).
+      `REVOKE UPDATE ON SEQUENCE public.${SEQUENCE} FROM paddock_worker;`,
     ])
     expect(sql).toContain('-- Down (only after the Worker is back on a version that reads none of it')
     expect(sql).toContain('RUN IT AS ONE TRANSACTION')
@@ -220,5 +222,22 @@ describe('migration 039 (brief W89b item 5): the checkout waiver method, text co
     await db.query('UPDATE booking_guests SET waiver_method = NULL WHERE id = $1', [id])
     await runDown()
     expect(carries(await catalog())).toBe(false)
+  })
+
+  const SETVAL_SQL = `SELECT setval('public.${SEQUENCE}', 10001)`
+  it("W89f2 follow-up: applied where the default privileges give the Worker every right on a new sequence (live's give it USAGE, SELECT, UPDATE), the Worker can number an order but never setval the numbers", async () => {
+    const rights = async (): Promise<boolean[]> =>
+      Object.values((await pg.admin.unsafe(`SELECT has_sequence_privilege('paddock_worker', 'public.${SEQUENCE}', 'USAGE') AS u, has_sequence_privilege('paddock_worker', 'public.${SEQUENCE}', 'SELECT') AS s, has_sequence_privilege('paddock_worker', 'public.${SEQUENCE}', 'UPDATE') AS w`))[0] ?? {}) as boolean[]
+    await runDown()
+    await pg.admin.unsafe('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO paddock_worker')
+    try {
+      await apply()
+      expect(await rights()).toEqual([true, true, false])
+      await order('2026-11-01 10:00:00+00')
+      expect((await numbers()).map((one) => one.order_number)).toEqual(['10001'])
+      await expect(db.query(SETVAL_SQL)).rejects.toThrow(/permission denied/)
+    } finally {
+      await pg.admin.unsafe('ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM paddock_worker')
+    }
   })
 })

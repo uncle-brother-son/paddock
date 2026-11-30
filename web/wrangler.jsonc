@@ -24,6 +24,13 @@
     "prettier/standalone": "./node_modules/next/dist/compiled/server-only/empty.js",
     "prettier/plugins/html": "./node_modules/next/dist/compiled/server-only/empty.js"
   },
+  // W89f2 follow-up (Wayne, 30 Nov): where the emails' pictures are read (server/rules/email/pictures.ts), as Worker
+  // variables, because the 5-minute schedule has no process.env and Next writes these into the routes' build only.
+  // Both are public (the site's browser code holds them). Secrets aren't plain variables: a deploy leaves them be.
+  "vars": {
+    "NEXT_PUBLIC_SANITY_PROJECT_ID": "qx4gqx7t",
+    "NEXT_PUBLIC_SANITY_DATASET": "production"
+  },
   "assets": {
     "directory": ".open-next/assets",
     "binding": "ASSETS"

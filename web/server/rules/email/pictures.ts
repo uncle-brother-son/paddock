@@ -2,7 +2,8 @@
 // when the email is made, as the shop shows them: a product's colour's gallery, an event's gallery, the gift card's
 // gallery for its format (Digital or Physical, as the bag shows it), and a membership plan's first image (none today:
 // Sanity's plans have no image yet, and its membership cards no picture field). A gallery's first item stands for it (a
-// video by its poster). A session, a pass and (on the confirmation) a membership keep Figma's empty box.
+// video by its poster). A session and a pass keep Figma's empty box. A membership (the welcome's card, and since Wayne's
+// follow-up of 30 Nov the confirmation's too) shows its plan's picture.
 //
 // Best-effort: one read for the whole email, with its own time limit (PICTURE_TIMEOUT_MS). Sanity not answering in
 // time, not configured, or answering in a shape it shouldn't: no pictures, never an error, and the email is sent with

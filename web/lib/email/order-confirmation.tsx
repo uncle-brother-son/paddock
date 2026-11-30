@@ -6,9 +6,10 @@
 // Never a gift card's code (L12): a gift card's card says only where it was sent.
 //
 // The template is given everything as words (compose.ts makes them from the order read, order-view.ts); it works
-// nothing out. Figma draws each card's picture in its box (Object/Product BG). W89f2 (WQ146): a product, an event and a
-// gift card show their first picture from Sanity, given by the composer (server/rules/email/pictures.ts); a session, a
-// membership or a pass, or a picture Sanity didn't give in time, leaves the box empty, as Figma draws it for a session.
+// nothing out. Figma draws each card's picture in its box (Object/Product BG). W89f2 (WQ146): a product, an event, a
+// gift card and a membership's plan show their first picture from Sanity, given by the composer
+// (server/rules/email/pictures.ts); a session or a pass, or a picture Sanity didn't give in time, leaves the box empty, as
+// Figma draws it for a session.
 // W89f2 (WQ147): the card (`PurchaseCardBlock`) is also the membership welcome's (generic-email.tsx).
 import { Img, Section, Text } from 'react-email'
 import { Fragment } from 'react'

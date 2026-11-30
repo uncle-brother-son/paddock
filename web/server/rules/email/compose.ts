@@ -220,10 +220,18 @@ function membershipCard(m: MembershipFacts): PurchaseCard {
 /** A card's picture with its alt text: the editor's, else the card's own title (a mail client showing no pictures reads it). */
 const pictured = (picture: EmailPicture | null | undefined, title: string): { picture?: EmailPicture } => (picture ? { picture: { src: picture.src, alt: picture.alt || title } } : {})
 
-/** What the confirmation's cards ask Sanity for (WQ146): products, events and the gift card; never a session, membership or pass. */
+/**
+ * What the confirmation's cards ask Sanity for (WQ146): products, events, the gift card and (Wayne, 30 Nov: as the
+ * welcome's card) a membership's plan; never a session or a pass.
+ */
 export function confirmationPictureAsk(order: OrderView): PictureAsk {
   const ids = (values: Array<string | null>): string[] => [...new Set(values.filter((id): id is string => Boolean(id)))]
-  return { products: ids(order.products.map((p) => p.sanityProductId)), events: ids(order.events.map((e) => e.sanityEventId)), plans: [], giftCard: order.giftCards.length > 0 }
+  return {
+    products: ids(order.products.map((p) => p.sanityProductId)),
+    events: ids(order.events.map((e) => e.sanityEventId)),
+    plans: ids(order.memberships.map((m) => m.sanityPlanId)),
+    giftCard: order.giftCards.length > 0,
+  }
 }
 
 const GIFT_CARD_TITLE = 'Gift Card'
@@ -237,8 +245,8 @@ export function orderConfirmationProps(
 ): OrderConfirmationProps {
   const calendar = (label: string) => [{ label, href: links.viewOrderUrl }]
   const cards: PurchaseCard[] = [
-    ...order.memberships.map((m): PurchaseCard =>
-      membershipCard({
+    ...order.memberships.map((m): PurchaseCard => ({
+      ...membershipCard({
         name: m.name,
         cancelled: m.status === 'cancelled',
         yearly: m.billing === 'yearly',
@@ -247,8 +255,9 @@ export function orderConfirmationProps(
         addOnsPerMonth: m.addOnsPerMonth,
         nextPaymentDate: m.nextPaymentDate,
         card: m.renewalCard ? cardWords(m.renewalCard) : null,
-      })
-    ),
+      }),
+      ...pictured(m.sanityPlanId ? pictures.plans.get(m.sanityPlanId) : null, m.name),
+    })),
     ...order.passes.map((p): PurchaseCard => ({
       title: p.name,
       tag: CARD_WORDS.active,

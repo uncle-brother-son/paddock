@@ -281,6 +281,8 @@ describe('the wiring', () => {
     for (const name of ['prettier', 'prettier/standalone', 'prettier/plugins/html']) {
       expect(config).toContain(`"${name}": "./node_modules/next/dist/compiled/server-only/empty.js"`)
     }
+    // W89f2 follow-up: the schedule's emails read Sanity's place from the Worker's variables (it has no process.env).
+    expect(config).toMatch(/"vars": \{\s*"NEXT_PUBLIC_SANITY_PROJECT_ID": "qx4gqx7t",\s*"NEXT_PUBLIC_SANITY_DATASET": "production"\s*\}/)
   })
 
   it('W89f2: the emails never ask react-email for `pretty`, which needs the Prettier aliased away', () => {
