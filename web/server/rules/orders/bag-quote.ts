@@ -39,6 +39,7 @@ import { MINIMUM_TERM_MONTHS } from '@/server/rules/memberships/cancel'
 import { addMonthsToIsoDate } from '@/server/rules/time/london-time'
 import { BAG_WORDS } from './bag-words'
 import { lineRef } from './basket-lists'
+import { bookNowWay } from './book-now'
 import { CODE_WORDS, fieldWords } from './checkout-words'
 import {
   checkoutFields,
@@ -186,6 +187,19 @@ const pence = (money: string): number => Math.round(Number(money) * 100)
 /** W88 (WQ122): prices added in whole pence, as text; null with none to add (no guests). */
 const together = (amounts: readonly number[]): string | null =>
   amounts.length === 0 ? null : text(amounts.reduce((sum, amount) => sum + Math.round(amount * 100), 0) / 100)
+
+/**
+ * W90a2 (WQ148): a booking's figure: the credits used on it (each seat a membership or pass covers, and each add-on an
+ * add-on credit covers, by its quantity) and the money paid on it (the paid seats or the private price, and every
+ * add-on's charge), added in whole pence, before the discount.
+ */
+function bookingFigure(priced: BasketQuoteOutput['bookings'][number] | undefined): BagBookingAnswer['figure'] {
+  if (!priced) return { credits: 0, money: '0.00' }
+  const seatCredits = priced.bookingType === 'public' ? priced.seats.filter((seat) => seat.payBy !== 'paid').length : 0
+  const addOnCredits = priced.addons.filter((addon) => addon.redemptionSource === 'membership_credit').reduce((sum, addon) => sum + addon.quantity, 0)
+  const money = Math.round(priced.price * 100) + priced.addons.reduce((sum, addon) => sum + Math.round(addon.charged * 100), 0)
+  return { credits: seatCredits + addOnCredits, money: text(money / 100) }
+}
 
 // --- The basket
 
@@ -425,6 +439,11 @@ function bagProblems(quote: BasketQuoteOutput, sentAnything: boolean): BagProble
 export interface BagQuoteDeps {
   /** W89b (W89a plan 4): counts each code that is neither a discount code nor a gift card's against the caller. */
   codeLimiter?: CodeLimiter | null
+  /**
+   * W90a2 (WQ149): the Health & Safety page's version now (waiver-version.ts), for the checkout answer's `bookNow`. Asked
+   * only for a signed-in order Book now could place at once (book-now.ts); none given, `bookNow` is always `checkout`.
+   */
+  waiverVersion?: (() => Promise<string | null>) | null
 }
 
 /**
@@ -527,7 +546,10 @@ export async function quoteBag(db: Queryable, input: BagQuoteInput, customer: Ba
   }
   const quote = Object.keys(parts).length > 0 ? priceFromFacts({ ...kept, payment: parts }, facts, { ...options, paymentChosenLater: true }) : unpaid
   const bag = answer(input, { mapped, facts, first, quote, productAt, membershipRefused, passRefused, sessionAt })
-  return { ...bag, checkout: checkoutAnswer(input, { customer, ids, facts, quote, due: unpaid.totals.amountDue, balance, payment, sorted, mapped }) }
+  const priced: BagQuoteOutput = { ...bag, checkout: checkoutAnswer(input, { customer, ids, facts, quote, due: unpaid.totals.amountDue, balance, payment, sorted, mapped }) }
+  // W90a2 (WQ149): whether the booking panel's Book now places this order at once (book-now.ts).
+  const bookNow = await bookNowWay(db, { input, quote: priced, customer, dateOfBirthHeld: Boolean(ids.customer?.date_of_birth), waiverVersion: deps.waiverVersion ?? null })
+  return bookNow === 'direct' && priced.checkout ? { ...priced, checkout: { ...priced.checkout, bookNow } } : priced
 }
 
 // --- W89b: the checkout's own answer (W89a plan 2.3)
@@ -693,6 +715,8 @@ function checkoutAnswer(input: BagQuoteInput, parts: CheckoutParts): BagCheckout
     savedCard: signedIn && ids.customer?.saved_card_last4 ? { brand: ids.customer.saved_card_brand, last4: ids.customer.saved_card_last4 } : null,
     membershipTerms,
     fields,
+    // W90a2 (WQ149): `direct` only once book-now.ts has said so (quoteBag).
+    bookNow: 'checkout',
   }
 }
 
@@ -745,6 +769,7 @@ function answer(input: BagQuoteInput, priced: Priced): BagQuoteOutput {
           ? together(priced.seats.filter((seat) => seat.kind !== 'account_holder').map((seat) => (seat.payBy === 'paid' ? (seat.unitPrice ?? 0) : 0)))
           : null,
       discount: text(priced?.discount ?? 0),
+      figure: bookingFigure(priced),
       leftOut: priced?.leftOut ?? true,
       problem: problem ? bookingWords(problem, session, line.people) : null,
     }
@@ -769,6 +794,8 @@ function answer(input: BagQuoteInput, priced: Priced): BagQuoteOutput {
       // WQ122: every place but the account holder's, each at its own price.
       guestsPrice: together((priced?.places ?? []).filter((place) => place.attendeeType !== 'account_holder').map((place) => place.unitPrice)),
       discount: text(priced?.discount ?? 0),
+      // W90a2 (WQ148): an event takes no credits; its figure is its places' money (as `price`).
+      figure: { credits: 0, money: text(priced?.listTotal ?? 0) },
       placesLeft,
       leftOut: priced?.leftOut ?? true,
       problem: problem ? eventWords(problem, placesLeft) : null,

@@ -127,3 +127,32 @@ export const AlternateDefault: Story = {
     await expect(canvas.getByText('0 used - 2/5 left')).toBeVisible()
   },
 }
+
+/**
+ * W90a2 (the lead's call): a kind the customer has that covers nothing in this order (ticked, and the quote uses none
+ * of it: here the pass beside sessions it can't pay for) is drawn disabled and empty, as Figma's Session pass; the
+ * kinds the order uses stay ticked. Unticked by the customer, the same row stays as it is, so it can be ticked again.
+ */
+export const AlternateCoversNothing: Story = {
+  name: 'AlternatePaymentMethods, a credit that covers nothing',
+  render: () => <AlternatePaymentMethods {...credits({ credits: ALL_CREDITS })} />,
+  play: async ({ canvas, canvasElement }) => {
+    const pass = canvas.getByRole('checkbox', { name: 'Session pass' })
+    await expect([pass.hasAttribute('disabled'), (pass as HTMLInputElement).checked]).toEqual([true, false])
+    for (const name of ['Membership credit', 'Add-on credit']) await expect(canvas.getByRole('checkbox', { name })).toBeChecked()
+    const rows = [...canvasElement.querySelectorAll<HTMLElement>('[data-checkbox]')]
+    const fill = (row: HTMLElement | undefined) => (row ? getComputedStyle(row).backgroundColor : '')
+    // Surface/Card Disabled under the pass; Surface/Card under the others (as Checkbox's Disabled=yes draws it).
+    await expect(fill(rows[0])).not.toBe(fill(rows[1]))
+    await expect(fill(rows[1])).toBe(fill(rows[2]))
+  },
+}
+
+export const AlternateUntickedStaysOpen: Story = {
+  name: 'AlternatePaymentMethods, a credit unticked',
+  render: () => <AlternatePaymentMethods {...credits({ credits: ALL_CREDITS, allowed: { membership: true, sessionPass: false, addOns: true } })} />,
+  play: async ({ canvas }) => {
+    const pass = canvas.getByRole('checkbox', { name: 'Session pass' })
+    await expect([pass.hasAttribute('disabled'), (pass as HTMLInputElement).checked]).toEqual([false, false])
+  },
+}

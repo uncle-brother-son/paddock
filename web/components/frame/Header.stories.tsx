@@ -6,6 +6,7 @@ import { OverlayTexture } from '@/components/ui/media/Overlay'
 
 import { Header } from './Header'
 import { HeaderLogo } from './HeaderLogo'
+import { FramePanelsContext, type FramePanels } from './useFramePanels'
 import { SAMPLE_FRAME, SamplePage } from './sample-content'
 
 const meta = {
@@ -82,6 +83,33 @@ export const Checkout: Story = {
     await expect(canvas.getByRole('button', { name: 'Bag' })).toBeVisible()
     await expect(canvas.queryByRole('button', { name: 'Menu' })).toBeNull()
     await expect(canvas.queryByRole('dialog')).toBeNull()
+  },
+}
+
+/** Three in the bag (the frame's count), as the stories below give it. */
+const THREE_IN_THE_BAG: FramePanels = { bagCount: 3, open: () => true }
+
+/**
+ * W90a2 (W90a noticed 1): with something in the bag the header's Bag reads "BAG 3", and its name begins with the words
+ * seen ("Bag 3 items"), so a voice user saying what they see reaches it (axe's label-content-name-mismatch passes).
+ */
+export const BagWithACount: Story = {
+  globals: { viewport: { value: 'desktop', isRotated: false } },
+  decorators: [(Story) => <FramePanelsContext value={THREE_IN_THE_BAG}>{Story()}</FramePanelsContext>],
+  play: async ({ canvas }) => {
+    const bag = canvas.getByRole('button', { name: 'Bag 3 items' })
+    await expect(bag.textContent).toBe('Bag 3')
+  },
+}
+
+/** W90a2 (the lead's call): the checkout's header draws "BAG" with no count, as Figma does, whatever the bag holds. */
+export const CheckoutWithABag: Story = {
+  args: { variant: 'checkout', logo: <HeaderLogo animated={false} /> },
+  globals: { viewport: { value: 'desktop', isRotated: false } },
+  decorators: [(Story) => <FramePanelsContext value={THREE_IN_THE_BAG}>{Story()}</FramePanelsContext>],
+  play: async ({ canvas }) => {
+    const bag = canvas.getByRole('button', { name: 'Bag' })
+    await expect([bag.textContent, bag.hasAttribute('aria-label')]).toEqual(['Bag', false])
   },
 }
 

@@ -110,11 +110,20 @@ export function Header({ variant: asked = 'global', logo, menuLinks, menuReduced
     // Looked at again on a new page, and when the menu closes.
   }, [pathname, menuOpen])
 
+  // W90a2 (lead's call): the checkout's header draws "BAG" with no count, as Figma does. Elsewhere the count follows
+  // the word, and the name begins with the words seen ("Bag 3 items" for "BAG 3"), so what a voice user says works.
+  const count = variant === 'checkout' ? 0 : panels.bagCount
   const bag = (
-    <FrameButton onClick={() => panels.open('bag')} {...(panels.bagCount > 0 ? { 'aria-label': `Bag, ${panels.bagCount} ${panels.bagCount === 1 ? 'item' : 'items'}` } : {})}>
+    <FrameButton onClick={() => panels.open('bag')} {...(count > 0 ? { 'aria-label': `Bag ${count} ${count === 1 ? 'item' : 'items'}` } : {})}>
       <span className="flex items-center gap-4">
         <FrameButtonLabel>Bag</FrameButtonLabel>
-        {panels.bagCount > 0 ? <FrameButtonLabel>{panels.bagCount}</FrameButtonLabel> : null}
+        {/* A space between the two words, so the words seen read "Bag 3" (the gap draws it; this says it). */}
+        {count > 0 ? (
+          <>
+            {' '}
+            <FrameButtonLabel>{count}</FrameButtonLabel>
+          </>
+        ) : null}
       </span>
     </FrameButton>
   )

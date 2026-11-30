@@ -3,7 +3,7 @@
 import { useId, type ReactNode } from 'react'
 
 import { PaymentMark } from '@/components/brand/PaymentMark'
-import { Icon } from '@/components/brand/Icon'
+import { InfoNote } from '@/components/ui/InfoNote'
 import { Checkbox } from '@/components/ui/form-controls/Checkbox'
 import { TextInput } from '@/components/ui/form-controls/Field'
 import { PaymentMethodOption } from '@/components/ui/form-controls/PaymentMethodOption'
@@ -11,7 +11,7 @@ import { Radio } from '@/components/ui/form-controls/Radio'
 import type { BagCheckoutAnswer } from '@/contracts/bag'
 import { fieldIdOf } from '@/lib/checkout/check'
 import type { PayWith } from '@/lib/checkout/form'
-import { CHECKOUT_COPY as COPY } from '@/lib/checkout/words'
+import { CHECKOUT_COPY as COPY, INFO_NOTES } from '@/lib/checkout/words'
 import { MONTHS } from '@/lib/dates'
 import { pounds } from '@/lib/shop/money'
 
@@ -66,11 +66,8 @@ function StripeFieldBox({ field, prompt, info = false, slot, className }: { fiel
   return (
     <div data-stripe-field={field} id={fieldIdOf(`card.${field}`)} className={`flex h-[calc(1cap_+_var(--spacing-32))] min-w-0 shrink-0 items-center rounded-s bg-surface-card pr-6 pl-16 text-copy-14 [text-box-trim:none] ${className ?? ''}`}>
       <div className="min-w-0 flex-1 text-text-muted-primary">{slot ?? prompt}</div>
-      {info ? (
-        <span aria-hidden="true" className="flex w-32 shrink-0 items-center justify-center text-text-muted-primary">
-          <Icon name="info" />
-        </span>
-      ) : null}
+      {/* W90a2: the Security code's ⓘ says what the code is (components/ui/InfoNote.tsx). */}
+      {info ? <InfoNote name={INFO_NOTES.securityCode.name} words={INFO_NOTES.securityCode.words} className="relative w-32 shrink-0 self-stretch" /> : null}
     </div>
   )
 }

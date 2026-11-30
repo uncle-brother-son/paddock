@@ -4,12 +4,18 @@ import { useEffect, useRef, useState } from 'react'
 
 import { Icon } from '@/components/brand/Icon'
 import { FRAME_BUTTON, FrameButtonLabel } from '@/components/frame/FrameButton'
+import { useAccount } from '@/components/frame/useAccount'
 import { Overlay } from '@/components/ui/media/Overlay'
 import { usePopup } from '@/components/ui/usePopup'
+import { useTurnstile } from '@/components/modules/checkout/useTurnstile'
 import { BOOK_READS, type BookingDays, type BookReads, type DaySessions, type PrivateSession, type PublicSession } from '@/lib/book/api'
 import { bookingSummary, chosenSession, londonToday, monthOf, type BookAddOn, type BookView, type ChosenSession } from '@/lib/book/book'
+import { BOOK_NOW_WORDS, bookNowWay, confirmationAddress, placeBookNow, type BookNowDeps } from '@/lib/book/book-now'
+import type { CustomerOrderInput } from '@/contracts/website-order'
 import { londonDay } from '@/lib/dates'
-import { addToBag, replaceBooking, type BagShow, type BookedSession, type BookingLine } from '@/lib/shop/bag'
+import { addBookingForCheckout, addToBag, CHECKOUT_PAGE, replaceBooking, type BagShow, type BookedSession, type BookingLine } from '@/lib/shop/bag'
+import { askBagQuote } from '@/lib/shop/bag-quote'
+import { signedInLogin } from '@/lib/sign-in/supabase'
 
 import { BookAddOns } from './BookAddOns'
 import { BookSessions, type DayRead } from './BookSessions'
@@ -29,11 +35,23 @@ type BookOutcomes = {
   onSaved?: () => void
   /** Day=in bag's "View your bag". */
   onViewBag?: () => void
+  /**
+   * W90a2 (WQ149): Book now's way on: the panel closes and the page goes to `address` (the checkout, with the session
+   * added to the bag; or the confirmation of the order Book now placed at once).
+   */
+  onLeave?: (address: string) => void
 }
+
+/** W90a2 (WQ149): the site's own Book now: the login's token, the customer's checkout quote and order routes. */
+const BOOK_NOW: BookNowDeps = { token: async () => (await signedInLogin())?.token ?? null, ask: askBagQuote, place: placeBookNow }
+
+/** A Book now press that got no answer: sent again as it was, under the same key, so it can only ever be one order. */
+type KeptPress = { key: string; body: CustomerOrderInput; token: string; line: string }
 
 type BookFlowProps = BookOutcomes & {
   addOns: readonly BookAddOn[]
   reads: BookReads
+  bookNow: BookNowDeps
   today: string
   editing: BookEdit | null
   /** The London days with a session in the bag already (WQ116): such a day shows Day=in bag. */
@@ -49,7 +67,7 @@ const quantitiesOf = (line: BookingLine | undefined): Record<string, number> => 
  * held, and the day's sessions are read again whenever the step is come back to. W87: opened for a bag line, it starts
  * on that line's day, with its people and add-ons, and at its add-ons step once the session's price is asked again.
  */
-function BookFlow({ addOns, reads, today, editing, daysInBag, onAdded, onSaved, onViewBag }: BookFlowProps) {
+function BookFlow({ addOns, reads, bookNow, today, editing, daysInBag, onAdded, onSaved, onViewBag, onLeave }: BookFlowProps) {
   // The line it was opened for, as it was then: the panel works on its own copy until it saves.
   const [edit] = useState(editing)
   const editDay = edit ? londonDay(edit.session.session.startsAt) : null
@@ -163,15 +181,61 @@ function BookFlow({ addOns, reads, today, editing, daysInBag, onAdded, onSaved, 
 
   // W87: and what the bag shows for it (the Worker's quote answers with ids): the session's name, when, and the session
   // as chosen, so the bag's "Edit add-ons" comes back to it. Opened for a bag line, it goes back to that line.
+  const showOf = (session: ChosenSession): BagShow => ({ name: session.session.service, detail: null, picture: null, startsAt: session.session.startsAt, session: { view: session.view, session: session.session, group: session.group } })
   const toBag = () => {
     const booking = line()
     if (!booking || !chosen) return
-    const show: BagShow = { name: chosen.session.service, detail: null, picture: null, startsAt: chosen.session.startsAt, session: { view: chosen.view, session: chosen.session, group: chosen.group } }
+    const show = showOf(chosen)
     if (edit) {
       if (replaceBooking(edit.lineId, booking, show)) onSaved?.()
       return
     }
     if (addToBag(booking, show)) onAdded?.()
+  }
+
+  // W90a2 (WQ149): Book now. The session goes into the bag and the page to the checkout, unless the Worker says this
+  // booking can be placed at once (bookNowWay): then it is placed, and the page goes to its confirmation. A refusal
+  // (it no longer can) is the checkout too, which shows why; no answer keeps the press to send again as it was.
+  const turnstile = useTurnstile('pay')
+  const signedIn = useAccount().state.status === 'signed_in'
+  const [booking, setBooking] = useState(false)
+  const [bookNowProblem, setBookNowProblem] = useState<string | null>(null)
+  const kept = useRef<KeptPress | null>(null)
+  const toCheckout = (booked: BookingLine, show: BagShow) => {
+    // Opened for a bag line, the line is saved back; otherwise added as Add to bag adds it, opening nothing.
+    const saved = edit ? replaceBooking(edit.lineId, booked, show) : addBookingForCheckout(booked, show)
+    if (saved) onLeave?.(CHECKOUT_PAGE)
+  }
+  const bookNowPress = async () => {
+    const booked = line()
+    if (!booked || !chosen || booking) return
+    const show = showOf(chosen)
+    // A bag line being changed goes back to the bag and on to the checkout.
+    if (edit) return toCheckout(booked, show)
+    setBooking(true)
+    setBookNowProblem(null)
+    try {
+      const asked = JSON.stringify(booked)
+      // A press with no answer is sent again only for the same booking; a changed one is asked afresh.
+      let press = kept.current?.line === asked ? kept.current : null
+      if (!press) {
+        const token = await bookNow.token()
+        const way = await bookNowWay(booked, token, bookNow.ask)
+        if (way.kind === 'checkout' || !token) return toCheckout(booked, show)
+        press = { key: crypto.randomUUID(), body: way.body, token, line: asked }
+      }
+      const answer = await bookNow.place(press.body, press.key, press.token, await turnstile.token())
+      if (answer.kind === 'no_answer') {
+        kept.current = press
+        setBookNowProblem(BOOK_NOW_WORDS.noAnswer)
+        return
+      }
+      kept.current = null
+      if (answer.kind === 'booked') onLeave?.(confirmationAddress(answer.orderId))
+      else toCheckout(booked, show)
+    } finally {
+      setBooking(false)
+    }
   }
 
   return (
@@ -191,8 +255,9 @@ function BookFlow({ addOns, reads, today, editing, daysInBag, onAdded, onSaved, 
             setStep('sessions')
           }}
           onAddToBag={toBag}
-          // Book now will go on to the checkout once there is one (the buying stage); until then it adds to the bag as Add to bag does.
-          onBookNow={toBag}
+          onBookNow={() => void bookNowPress()}
+          bookNowBusy={booking}
+          bookNowProblem={bookNowProblem}
           summaryHeading={summaryHeading}
         />
       ) : (
@@ -218,6 +283,9 @@ function BookFlow({ addOns, reads, today, editing, daysInBag, onAdded, onSaved, 
           {...(onViewBag ? { onViewBag } : {})}
         />
       )}
+      {/* W90a2: Turnstile's `pay` check for Book now's order (unseen unless Cloudflare asks; empty, it takes no room).
+          Only for someone signed in at the add-ons step: nobody else can be booked at once. */}
+      {step === 'add-ons' && signedIn ? turnstile.box : null}
     </div>
   )
 }
@@ -232,6 +300,8 @@ type BookingPanelProps = BookOutcomes & {
   addOns: readonly BookAddOn[]
   /** The panel's three reads: the site's public routes unless a story gives its own. */
   reads?: BookReads
+  /** W90a2 (WQ149): Book now's token, quote and press: the site's routes unless a story gives its own. */
+  bookNow?: BookNowDeps
   /** Today in London ("2026-11-26"): the clock's, unless a story says. */
   today?: string
   /** W87: the bag line it is opened for ("Edit add-ons", "Choose another time"); null to book afresh. */
@@ -279,12 +349,14 @@ export function BookingPanel({
   onClose,
   addOns,
   reads = BOOK_READS,
+  bookNow = BOOK_NOW,
   today,
   editing = null,
   daysInBag = NO_DAYS,
   onAdded,
   onSaved,
   onViewBag,
+  onLeave,
   shadeHeld = false,
   shadeAtOnce = false,
   onGone,
@@ -328,12 +400,14 @@ export function BookingPanel({
             key={visit}
             addOns={addOns}
             reads={reads}
+            bookNow={bookNow}
             today={day}
             editing={editing}
             daysInBag={daysInBag}
             {...(onAdded ? { onAdded } : {})}
             {...(onSaved ? { onSaved } : {})}
             {...(onViewBag ? { onViewBag } : {})}
+            {...(onLeave ? { onLeave } : {})}
           />
         ) : null}
         {/* Its words are its name: "Close". Outside what scrolls, so it stays put. */}

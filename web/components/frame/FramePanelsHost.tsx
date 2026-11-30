@@ -1,7 +1,7 @@
 'use client'
 
-import { usePathname } from 'next/navigation'
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { usePathname, useRouter } from 'next/navigation'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 
 import { BookingPanel, type BookEdit } from '@/components/modules/booking/BookingPanel'
@@ -9,6 +9,7 @@ import { ACCOUNT_ADDRESS } from '@/lib/account/sections'
 import type { BookAddOn } from '@/lib/book/book'
 import { londonDay } from '@/lib/dates'
 import { signIn } from '@/lib/frame/sign-in'
+import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
 import { BOOK_ADDRESS } from '@/lib/sanity/links'
 import { bagCount, bagStore, bookingDaysInBag } from '@/lib/shop/bag'
 
@@ -144,6 +145,25 @@ export function FramePanelsHost({ bookAddOns, children }: { bookAddOns: readonly
     [closeBook],
   )
 
+  // W90a2 (WQ149): Book now's way out to another page (the checkout, or the confirmation of the order it placed): the
+  // panel closes first (its history step taken back, or /book's address made /), then the page goes there with the
+  // page transition, so Back from it is the page the panel was opened over.
+  const router = useRouter()
+  const leavingTo = useRef<string | null>(null)
+  useEffect(() => {
+    const to = leavingTo.current
+    if (bookOpen || !to) return
+    leavingTo.current = null
+    if (window.location.pathname !== to) router.push(to, { transitionTypes: PAGE_TRANSITION_TYPES })
+  }, [bookOpen, router])
+  const leaveBookFor = useCallback(
+    (address: string) => {
+      leavingTo.current = address
+      closeBookThen(null)
+    },
+    [closeBookThen],
+  )
+
   const editingItem = editing ? items.find((item) => item.lineId === editing.lineId) : undefined
   const bookEdit: BookEdit | null =
     editing && editingItem?.kind === 'booking' && editingItem.show.session
@@ -181,6 +201,11 @@ export function FramePanelsHost({ bookAddOns, children }: { bookAddOns: readonly
         onAdded={() => closeBookThen(bagOpen ? null : 'bag')}
         onSaved={() => closeBookThen(null)}
         onViewBag={() => closeBookThen(bagOpen ? null : 'bag')}
+        // W90a2 (WQ149): Book now goes on to the checkout, or to the confirmation of the order it placed.
+        onLeave={(address) => {
+          setBagOpen(false)
+          leaveBookFor(address)
+        }}
         shadeHeld={handOver === 'waiting'}
         shadeAtOnce={handOver === 'done'}
         onGone={() => {

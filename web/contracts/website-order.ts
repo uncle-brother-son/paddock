@@ -54,8 +54,14 @@ const orderShape = {
   saveCard: z.boolean().optional(),
 }
 
-/** `POST /api/v1/customer/orders`: the customer is the token's; their email is their account's. */
-export const customerOrderInputSchema = z.strictObject({ ...orderShape, contact: z.strictObject(contactShape).optional() })
+/**
+ * `POST /api/v1/customer/orders`: the customer is the token's; their email is their account's. W90a2 (WQ149): `bookNow`,
+ * the booking panel's Book now with nothing to pay: the Worker asks the checkout quote's `bookNow` again and refuses
+ * anything but `direct` (`checkout_needed`, nothing written). Placed, the customer's own place is filled from their
+ * record (their name, their held date of birth), and the Terms and the Health & Safety waiver are their earlier
+ * acceptance carried over (recorded at the current version, method `checkout`, as a checkout's): `agreed` is not read.
+ */
+export const customerOrderInputSchema = z.strictObject({ ...orderShape, contact: z.strictObject(contactShape).optional(), bookNow: z.literal(true).optional() })
 export type CustomerOrderInput = z.infer<typeof customerOrderInputSchema>
 
 /** `POST /api/v1/shop/orders`: a guest gives their email (a new one: one on file needs the emailed code, WQ140). */
@@ -139,6 +145,8 @@ export const websiteOrderRefusalReasonSchema = z.enum([
   'still_working',
   'key_stuck',
   'refresh_needed',
+  // W90a2 (WQ149): a Book now press the checkout quote no longer answers `direct` for: the panel goes to the checkout.
+  'checkout_needed',
 ])
 export type WebsiteOrderRefusalReason = z.infer<typeof websiteOrderRefusalReasonSchema>
 

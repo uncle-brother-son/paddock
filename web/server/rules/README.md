@@ -3948,3 +3948,46 @@ orders owe no email (WQ137 is the website's checkout), so no recording moves.
   test databases' Worker role matches (`testing/database.ts`, WORKER_ROLE_SQL).
 - Tests: `email/pictures.test.ts`, `email/outbox.test.ts` ("W89f2 (WQ146): the pictures on the confirmation", the
   welcome), `testing/migration-040.test.ts`, `server/scheduled.test.ts`.
+
+## A line's figure, and the booking panel's Book now (W90a2)
+
+Brief W90a2 (WQ148, WQ149, the lead's calls of 30 Nov). Reads, and the website's order with one more choice. No
+migration; the staff routes and their recordings are as they were.
+
+- **WQ148, a line's figure** (`orders/bag-quote.ts` `bookingFigure`; `contracts/bag.ts` `figure`): each booking and
+  each event in the bag quote (both modes) gains `{ credits, money }`: the credits used on the line (each seat a
+  membership or pass covers, and each add-on line an add-on credit covers, by its quantity; an add-on line is on a
+  credit whole or paid whole, the rule's own, so three towels past two credits are paid) and the money paid on it (the
+  paid seats or the private price, and every add-on's charge), added in whole pence, before the discount (the summary
+  takes that off on its own line). An event's is its places' money and never a credit. The site writes it as "1 credit
+  + £18", "2 credits" or "£75" and adds nothing. A quote isn't a stored answer, so no recording moves.
+- **WQ149, Book now** (`orders/book-now.ts`): the checkout answer's `bookNow` is `direct` only when the order is
+  signed in; holds only session bookings (one or more), each for the customer alone, kept, with no problem and none on
+  the bag; leaves nothing to pay by any means (the amount due after credits is nothing, so no store credit or gift card
+  either) and needs no card (no membership); the customer holds a date of birth; and they accepted the Health & Safety
+  version of today (the info page's last published time, WQ94) at checkout on an earlier booking or event place of their
+  own. Anything else is `checkout`. The version is read (Sanity, kept a minute) only for an order that passes everything
+  else; unreadable, `checkout`.
+- **Where the Terms acceptance is**: nowhere per customer. Every website order needs the Terms tick (`missingTicks`),
+  and only a website order writes method `checkout` on the account holder's own place (`booking_guests` with
+  `guest_type 'account_holder'`, or `event_attendees` with `attendee_type 'account_holder'`) with the version ticked, so
+  such a place at today's version is the Terms and today's Health & Safety accepted together. A desk's (`in_person`) or
+  an email link's acceptance never counts; a cancelled booking still does (the acceptance was made); an undone order took
+  its rows with it.
+- **The order** (`orders/website-order.ts` `bookNowOrder`; `contracts/website-order.ts`): `POST /api/v1/customer/orders`
+  takes `bookNow: true` (a guest's order can't: its contract has no such key). Before anything is written the checkout
+  quote is asked again for the order as sent, at the version read once, and anything but `direct` is refused
+  `checkout_needed` (409 CONFLICT, the customer's words in `website-words.ts`; nothing written). Then the order as any
+  checkout's: each booking's one place is the customer's own, named from their record and with their held date of birth,
+  and the Terms and the Health & Safety waiver are their earlier acceptance carried over, recorded on the new place at
+  that version with method `checkout` (`agreed` as sent is not read). T1 asks everything again under its locks,
+  `confirmed` included. Nothing is left to pay, so T1 pays it and the route sends its emails, as any such order. The
+  route's gates are unchanged: Turnstile's `pay` check is still asked (the panel runs the same unseen widget), the switch
+  `website_orders` and the press limit too.
+- Tests: `orders/book-now.test.ts` (the figure: credits only, money only, mixed, private, an event, three towels past
+  the add-on credits, before the discount; Book now: a first booking, the page updated since, unreadable, money to pay
+  (a guest, a paid towel, a Peak session, the credits unticked), no date of birth, signed out with no version read, an
+  event or a membership beside it, someone else in the customer's place, a desk's or an email link's acceptance, an
+  earlier event place accepted at checkout (and at the desk, by email link, or a guest's place), a day already booked;
+  the press placed and recorded, refused each way with nothing written, a guest's body refused, a credit
+  gone since the panel's quote).

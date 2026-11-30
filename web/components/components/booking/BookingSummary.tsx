@@ -24,6 +24,10 @@ type BookingSummaryProps = {
   onChange: () => void
   onAddToBag: () => void
   onBookNow: () => void
+  /** W90a2 (WQ149): Book now is asking the Worker (its loading ring; a press waits for it). */
+  bookNowBusy?: boolean
+  /** W90a2: what Book now came to when it got no answer, under the buttons (said to a screen reader). */
+  bookNowProblem?: string | null
   /** Its heading: the add-ons step moves focus here when it opens. */
   headingRef?: Ref<HTMLHeadingElement>
   className?: string
@@ -43,7 +47,7 @@ type BookingSummaryProps = {
  * The member's scenarios (the "You" and "N Guests" lines with credits, Session Credits and Add-on Credits above the
  * total, a member's price or a sale price on an add-on, a pass holder's) wait for sign-in (WQ64).
  */
-export function BookingSummary({ summary, onChange, onAddToBag, onBookNow, headingRef, className }: BookingSummaryProps) {
+export function BookingSummary({ summary, onChange, onAddToBag, onBookNow, bookNowBusy = false, bookNowProblem = null, headingRef, className }: BookingSummaryProps) {
   return (
     <section data-book="summary" aria-label="Your booking" className={`flex flex-col gap-12 ${className ?? ''}`}>
       <div className={`${CARD} py-16`}>
@@ -79,10 +83,15 @@ export function BookingSummary({ summary, onChange, onAddToBag, onBookNow, headi
           <Button onClick={onAddToBag} className="min-w-max flex-1">
             Add to bag
           </Button>
-          <Button onClick={onBookNow} className="min-w-max flex-1">
+          <Button onClick={onBookNow} loading={bookNowBusy} ring className="min-w-max flex-1">
             Book now
           </Button>
         </div>
+        {bookNowProblem ? (
+          <p role="alert" data-book-now-problem="" className="text-copy-12 text-text-error">
+            {bookNowProblem}
+          </p>
+        ) : null}
       </div>
 
       {/* One block of two lines, as drawn: a text style is trimmed to its capitals, so two blocks would touch. */}

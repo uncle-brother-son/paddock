@@ -106,7 +106,8 @@ describe('the order summary (Figma OrderSummary and SummaryItem): every figure t
   it('"New (all sections)": each line and the totals as drawn (WQ123: no ".00")', () => {
     const items = summaryItems(ALL_SECTIONS_BAG, ALL_SECTIONS_QUOTE)
     expect(items.map((item) => [item.title, ...item.lines, item.price])).toEqual([
-      ['Contrast Therapy', '08:00 - Thursday 12 November', '2 people - £15', 'One Towel Hire - × 1 - £3', '£30'],
+      // W90a2 (WQ148): the line's figure is the Worker's, with the towel: Figma's £33.
+      ['Contrast Therapy', '08:00 - Thursday 12 November', '2 people - £15', 'One Towel Hire - × 1 - £3', '£33'],
       ['Aufguss Session with Henry', '16:00 - Sunday 27 December', '2 people - £25', '£50'],
       ['The Paddock T-Shirt', 'Brown - Medium - × 1', '£45'],
       ['Gift Card', 'Digital', 'To: Sam (sam@gmail.com)', '£60'],
@@ -124,7 +125,8 @@ describe('the order summary (Figma OrderSummary and SummaryItem): every figure t
     const [membership, session] = summaryItems(WITH_MEMBERSHIP_BAG, WITH_MEMBERSHIP_QUOTE)
     expect(membership?.lines).toEqual(['4 sessions a month', 'Monthly - Renews 12 December 2026'])
     expect(session?.lines).toEqual(['08:00 - Thursday 12 November - 2 people', 'You 1 credit - Guest £15', 'One Towel Hire - × 1 - £3'])
-    expect(session?.price).toBe('1 credit + £15')
+    // W90a2 (WQ148): the guest and the towel together, the Worker's figure (Wayne's own example).
+    expect(session?.price).toBe('1 credit + £18')
     expect(summaryTotals(WITH_MEMBERSHIP_QUOTE).rows[0]).toEqual({ key: 'session-credits', label: 'Session credits', value: '1' })
   })
 

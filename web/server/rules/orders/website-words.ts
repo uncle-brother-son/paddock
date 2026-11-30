@@ -54,6 +54,11 @@ export const WEBSITE_WORDS = {
   key_stuck: 'Something went wrong part way through. Please check your email or your account before paying again.',
   /** IDEMPOTENCY_MISMATCH: the key was used for a different body. */
   refresh_needed: 'Something changed. Please check your order and try again.',
+  /**
+   * W90a2 (WQ149; the lead drafts, Wayne settles on the preview): Book now can't book at once any more (something to
+   * pay, the Health & Safety page updated, no date of birth held). The panel goes on to the checkout, which shows why.
+   */
+  checkout_needed: 'Please finish this booking at checkout. Nothing has been booked or charged.',
 } as const satisfies Record<WebsiteOrderRefusalReason, string | ((pence: number) => string)>
 
 /** W89c2 (S2): VALIDATION from the route layer (the request's shape), with the fields when known. */

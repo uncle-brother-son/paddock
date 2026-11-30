@@ -8,7 +8,7 @@ import { TextInput } from '@/components/ui/form-controls/Field'
 import { fieldIdOf } from '@/lib/checkout/check'
 import { DATE_LENGTH } from '@/lib/checkout/dates'
 import type { PersonFields } from '@/lib/checkout/form'
-import { CHECKOUT_COPY as COPY } from '@/lib/checkout/words'
+import { CHECKOUT_COPY as COPY, INFO_NOTES } from '@/lib/checkout/words'
 
 import { Note, SectionTitle } from './parts'
 
@@ -105,6 +105,7 @@ export function MembershipOfferSection({ choices, value, onChoose, billing, onBi
             autoComplete="bday"
             maxLength={DATE_LENGTH}
             icon="info"
+            iconNote={INFO_NOTES.dateOfBirth}
             value={buyer.person.dateOfBirth}
             onValue={(dateOfBirth) => buyer.onPerson({ dateOfBirth })}
             id={fieldIdOf('buyer.dateOfBirth')}

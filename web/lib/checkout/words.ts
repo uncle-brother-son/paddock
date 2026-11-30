@@ -189,3 +189,14 @@ export const CHECKOUT_COPY = {
   /** Not drawn: what a screen reader hears before a chip's words. */
   removeCode: 'Remove',
 } as const
+
+/**
+ * W90a2: what each field's ⓘ says (components/ui/InfoNote.tsx). Not drawn: the lead's words, which Wayne approves on the
+ * preview (WQ139); each name is the button's, for a screen reader.
+ */
+export const INFO_NOTES = {
+  email: { name: 'About email', words: 'We’ll send your confirmation and any booking updates here.' },
+  mobile: { name: 'About mobile number', words: 'Only used if we need to reach you about your booking.' },
+  dateOfBirth: { name: 'About date of birth', words: 'Everyone using the sauna and cold plunges must be 18 or over. We only ask once.' },
+  securityCode: { name: 'About security code', words: 'The 3 digits on the back of your card (4 on the front for American Express).' },
+} as const

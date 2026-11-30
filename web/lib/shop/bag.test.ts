@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { bagQuoteInputSchema, type BagBookingAnswer, type BagQuoteOutput } from '@/contracts/bag'
 
 import { addToBag, BAG_LIMITS, bagCount, bagStore, bookingDaysInBag, isBagItem, productDetail, quoteInput, removeFromBag, replaceBooking, SAFE_STORAGE, setCount, type BagItem, type BagShow } from './bag'
-import { askBagQuote, bagLines, bagTotals, bookingRows, canCheckOut, CUSTOMER_BAG_QUOTE, eventRows, PUBLIC_BAG_QUOTE, reducedProducts } from './bag-quote'
+import { askBagQuote, bagLines, bagTotals, bookingRows, canCheckOut, CUSTOMER_BAG_QUOTE, eventRows, lineFigure, PUBLIC_BAG_QUOTE, reducedProducts } from './bag-quote'
 
 // Brief W87: the bag. Kept in the browser with a line id each; what adding does; what the Worker's bag quote is asked
 // and how its answer is written out, with no sum made on the site.
@@ -243,9 +243,38 @@ const booking = (over: Partial<BagBookingAnswer> = {}): BagBookingAnswer => ({
   price: '15.00',
   guestsPrice: null,
   discount: '0.00',
+  figure: { credits: 0, money: '15.00' },
   leftOut: false,
   problem: null,
   ...over,
+})
+
+describe("W90a2 (WQ148): a line's one figure, the Worker's credits and money written out", () => {
+  it('"1 credit + £18", "2 credits", "£75" (no .00), "£4.50"; nothing at all is "£0"', () => {
+    expect(lineFigure({ credits: 1, money: '18.00' })).toBe('1 credit + £18')
+    expect(lineFigure({ credits: 2, money: '0.00' })).toBe('2 credits')
+    expect(lineFigure({ credits: 1, money: '0.00' })).toBe('1 credit')
+    expect(lineFigure({ credits: 0, money: '75.00' })).toBe('£75')
+    expect(lineFigure({ credits: 3, money: '1308.50' })).toBe('3 credits + £1,308.50')
+    expect(lineFigure({ credits: 0, money: '0.00' })).toBe('£0')
+  })
+
+  it('the bag draws it at the right of a session and an event (the rows stay beneath); none while left out', () => {
+    addToBag({ session: 's1', people: 1, addOns: [] }, SESSION_SHOW)
+    addToBag({ event: 'aufguss', quantity: 1 }, SHOW)
+    const [session, event] = items() as [BagItem, BagItem]
+    const quote: BagQuoteOutput = {
+      ...EMPTY_ANSWER,
+      bookings: [booking({ lineId: session.lineId, figure: { credits: 1, money: '18.00' } })],
+      events: [
+        { lineId: event.lineId, event: 'aufguss', startsAt: '2026-12-27T16:00:00+00:00', places: [{ who: 'you', priceLevel: 'public', price: '25.00', publicPrice: '25.00' }], price: '25.00', guestsPrice: null, discount: '0.00', figure: { credits: 0, money: '25.00' }, placesLeft: 6, leftOut: false, problem: null },
+      ],
+    }
+    const [sessionLine, eventLine] = bagLines(items(), quote)
+    expect([sessionLine?.price, sessionLine?.rows.length, eventLine?.price]).toEqual(['1 credit + £18', 1, '£25'])
+    const out = bagLines(items(), { ...quote, bookings: [booking({ lineId: session.lineId, leftOut: true, problem: { reason: 'session_full', message: 'This session is now full.' } })] })
+    expect(out[0]?.price).toBeNull()
+  })
 })
 
 describe('the answer, written out as drawn (items 5 and 6)', () => {
@@ -292,6 +321,7 @@ describe('the answer, written out as drawn (items 5 and 6)', () => {
       price: '45.00',
       guestsPrice: '25.00',
       discount: '0.00',
+      figure: { credits: 0, money: '45.00' },
       placesLeft: 6,
       leftOut: false,
       problem: null,

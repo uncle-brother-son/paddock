@@ -186,6 +186,15 @@ export type BagProblem = z.infer<typeof bagProblemSchema>
 /** How a credit covers a seat: the customer's own membership or pass, or one bought in this bag. */
 const creditFrom = z.strictObject({ kind: z.enum(['membership', 'session_pass']), boughtHere: z.boolean() }).nullable()
 
+/**
+ * W90a2 (WQ148): a booking's or an event's one figure, at the right of its line in the bag and the checkout summary:
+ * the credits used on the line (its seats a membership or pass covers, and its add-ons an add-on credit covers) and
+ * the money paid on it (the paid seats or the private price, the guests and the add-ons), before the discount, which
+ * the summary takes off on its own line. The site writes it as "1 credit + £18", "2 credits" or "£75" and adds nothing.
+ */
+export const bagLineFigureSchema = z.strictObject({ credits: z.number().int(), money: z.string() })
+export type BagLineFigure = z.infer<typeof bagLineFigureSchema>
+
 export const bagBookingAnswerSchema = z.strictObject({
   lineId: z.string(),
   session: z.string(),
@@ -215,6 +224,8 @@ export const bagBookingAnswerSchema = z.strictObject({
    */
   guestsPrice: money.nullable(),
   discount: money,
+  /** W90a2 (WQ148): the line's figure (credits and money). */
+  figure: bagLineFigureSchema,
   leftOut: z.boolean(),
   problem: bagProblemSchema.nullable(),
 })
@@ -237,6 +248,8 @@ export const bagEventAnswerSchema = z.strictObject({
   /** W88 (WQ122): the guests' places together (every place but the account holder's), for the bag's one "2 Guests Price" row. Null with no guests. */
   guestsPrice: money.nullable(),
   discount: money,
+  /** W90a2 (WQ148): the line's figure (an event takes no credits: its money only). */
+  figure: bagLineFigureSchema,
   placesLeft: z.number().int().nullable(),
   leftOut: z.boolean(),
   problem: bagProblemSchema.nullable(),
@@ -368,6 +381,14 @@ export const bagCheckoutAnswerSchema = z.strictObject({
     .nullable(),
   /** Every field the checkout can't go ahead without, each linked from CheckoutNotice (log 17). */
   fields: z.array(z.strictObject({ path: z.string(), reason: checkoutFieldReasonSchema, message: z.string() })),
+  /**
+   * W90a2 (WQ149): what the booking panel's Book now does with this order. `direct`: it is placed at once, with no
+   * checkout (signed in; only session bookings, each for the customer alone and kept; nothing to pay and no card
+   * needed; a date of birth held; and the current Health & Safety version, with the Terms, accepted at checkout on an
+   * earlier booking or event place of theirs). `checkout`: anything else; the panel goes to /checkout. The panel never
+   * decides this itself; the order asks it again (contracts/website-order.ts `bookNow`).
+   */
+  bookNow: z.enum(['direct', 'checkout']),
 })
 export type BagCheckoutAnswer = z.infer<typeof bagCheckoutAnswerSchema>
 

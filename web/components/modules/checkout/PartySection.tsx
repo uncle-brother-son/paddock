@@ -6,7 +6,7 @@ import { SecondaryButton } from '@/components/ui/buttons/Button'
 import { fieldIdOf } from '@/lib/checkout/check'
 import { DATE_LENGTH } from '@/lib/checkout/dates'
 import type { PersonFields } from '@/lib/checkout/form'
-import { CHECKOUT_COPY as COPY } from '@/lib/checkout/words'
+import { CHECKOUT_COPY as COPY, INFO_NOTES } from '@/lib/checkout/words'
 
 import { LinkButton, SectionTitle } from './parts'
 
@@ -112,6 +112,7 @@ export function PartySection(props: PartySectionProps) {
                     autoComplete="bday"
                     maxLength={DATE_LENGTH}
                     icon="info"
+                    iconNote={INFO_NOTES.dateOfBirth}
                     value={holder.dateOfBirth ?? person.dateOfBirth}
                     onValue={(dateOfBirth) => onPerson(index, { dateOfBirth })}
                     disabled={holder.dateOfBirth !== null}

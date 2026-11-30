@@ -4,7 +4,7 @@ import { Checkbox } from '@/components/ui/form-controls/Checkbox'
 import { TextInput } from '@/components/ui/form-controls/Field'
 import { fieldIdOf } from '@/lib/checkout/check'
 import type { AddressFields as Address } from '@/lib/checkout/form'
-import { CHECKOUT_COPY as COPY } from '@/lib/checkout/words'
+import { CHECKOUT_COPY as COPY, INFO_NOTES } from '@/lib/checkout/words'
 
 export type AddressFieldsProps = {
   address: Address
@@ -40,7 +40,7 @@ export function AddressFields({ address, onAddress, phone, onPhone, textNews, on
           <TextInput className="min-w-0 flex-1" label={COPY.postcode} autoComplete="shipping postal-code" autoCapitalize="characters" maxLength={12} value={address.postcode} onValue={(postcode) => onAddress({ postcode })} {...field('postcode')} />
         </div>
         <TextInput label={COPY.countryLabel} value={COPY.country} onValue={() => {}} disabled />
-        <TextInput label={COPY.mobile} type="tel" autoComplete="tel" maxLength={40} icon="info" value={phone} onValue={onPhone} id={fieldIdOf('contact.phone')} />
+        <TextInput label={COPY.mobile} type="tel" autoComplete="tel" maxLength={40} icon="info" iconNote={INFO_NOTES.mobile} value={phone} onValue={onPhone} id={fieldIdOf('contact.phone')} />
       </div>
       <Checkbox checked={textNews} onChange={onTextNews}>
         {COPY.textNews}

@@ -75,6 +75,8 @@ const bookingAnswer = (over: Partial<BagBookingAnswer>): BagBookingAnswer => ({
   price: '15.00',
   guestsPrice: null,
   discount: '0.00',
+  // W90a2 (WQ148): the line's figure as the Worker gives it: the paid place and the towel.
+  figure: { credits: 0, money: '18.00' },
   leftOut: false,
   problem: null,
   ...over,
@@ -91,6 +93,7 @@ const eventAnswer = (member: boolean, places: number): BagEventAnswer => ({
   // The guests' places together, as the Worker gives them (WQ122): each at the public £25.
   guestsPrice: places > 1 ? `${25 * (places - 1)}.00` : null,
   discount: '0.00',
+  figure: { credits: 0, money: member ? '45.00' : '25.00' },
   placesLeft: 6,
   leftOut: false,
   problem: null,
@@ -122,7 +125,7 @@ const totals = (credits: number, subtotal: string, postage: string, total: strin
 /** "Bag — Old member, full bag" (1175:15830): seven in the bag; a credit for the session, the member's price for the event, postage free. */
 export const MEMBER_BAG: BagItem[] = [sessionLine(2, TOWEL), eventLine(2), teeLine(2), giftLine('physical')]
 export const MEMBER_QUOTE: BagQuoteOutput = {
-  bookings: [bookingAnswer({ people: 2, seats: [seat('you', '15.00', true), seat('guest', '15.00')], price: '15.00', guestsPrice: '15.00' })],
+  bookings: [bookingAnswer({ people: 2, seats: [seat('you', '15.00', true), seat('guest', '15.00')], price: '15.00', guestsPrice: '15.00', figure: { credits: 1, money: '18.00' } })],
   events: [eventAnswer(true, 2)],
   products: [teeAnswer(2, '90.00')],
   giftCards: [giftAnswer('physical')],
@@ -149,7 +152,7 @@ export const NON_MEMBER_QUOTE: BagQuoteOutput = {
 export const WITH_MEMBERSHIP_BAG: BagItem[] = [sessionLine(2, TOWEL), eventLine(2), teeLine(1), giftLine('digital'), membershipLine]
 export const WITH_MEMBERSHIP_QUOTE: BagQuoteOutput = {
   ...MEMBER_QUOTE,
-  bookings: [bookingAnswer({ people: 2, seats: [{ ...seat('you', '15.00', true), creditFrom: { kind: 'membership', boughtHere: true } }, seat('guest', '15.00')], price: '15.00', guestsPrice: '15.00' })],
+  bookings: [bookingAnswer({ people: 2, seats: [{ ...seat('you', '15.00', true), creditFrom: { kind: 'membership', boughtHere: true } }, seat('guest', '15.00')], price: '15.00', guestsPrice: '15.00', figure: { credits: 1, money: '18.00' } })],
   products: [teeAnswer(1, '45.00')],
   giftCards: [giftAnswer('digital')],
   membership: { membershipPlan: 'plan-core-4', billing: 'monthly', price: '45.00', discount: '0.00', renewsOn: '2026-12-12', creditsUsable: true, leftOut: false, problem: null },
@@ -172,7 +175,7 @@ export const PASS_QUOTE: BagQuoteOutput = {
 /** "Bag — Items need attention" (1175:16237): the session is now full, and only one T-shirt is left. */
 export const ATTENTION_BAG: BagItem[] = [sessionLine(1, []), teeLine(1)]
 export const ATTENTION_QUOTE: BagQuoteOutput = {
-  bookings: [bookingAnswer({ addOns: [], price: '0.00', leftOut: true, problem: { reason: 'session_full', message: 'This session is now full.' } })],
+  bookings: [bookingAnswer({ addOns: [], price: '0.00', figure: { credits: 0, money: '0.00' }, leftOut: true, problem: { reason: 'session_full', message: 'This session is now full.' } })],
   events: [],
   products: [teeAnswer(1, '45.00', { reason: 'quantity_reduced', message: 'Only 1 left. Quantity reduced to 1.' })],
   giftCards: [],

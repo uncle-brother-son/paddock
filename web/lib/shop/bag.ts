@@ -299,6 +299,17 @@ export function addToBag(line: BagLine, show: BagShow): boolean {
   return saveAdded([...now, item], item.lineId)
 }
 
+/**
+ * W90a2 (WQ149): the booking panel's Book now going to the checkout: the session is added as Add to bag adds it (a line
+ * of its own, within `BAG_LIMITS`), but nothing opens (no `added`): the panel goes on to the checkout instead.
+ */
+export function addBookingForCheckout(line: BookingLine, show: BagShow): boolean {
+  const now = items()
+  if (now.filter((one) => one.kind === 'booking').length >= BAG_LIMITS.lines.booking) return false
+  save([...now, itemOf(line, show, newLineId())])
+  return true
+}
+
 /** W87: a booking line saved back from the booking panel ("Edit add-ons", "Choose another time"): the same line, in its place. */
 export function replaceBooking(lineId: string, line: BookingLine, show: BagShow): boolean {
   const now = items()

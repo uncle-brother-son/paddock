@@ -2,10 +2,13 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { useMemo, useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
+import { checkoutAnswer } from '@/components/checkout/sample-checkout'
 import { Button } from '@/components/ui/buttons/Button'
 import { OverlayTexture } from '@/components/ui/media/Overlay'
 import { painted } from '@/components/ui/story-kit'
+import type { BagQuoteOutput } from '@/contracts/bag'
 import { DAY_IN_BAG } from '@/lib/book/book'
+import type { BookNowDeps } from '@/lib/book/book-now'
 import { DURATION_LONG, DURATION_SHORT } from '@/lib/motion/tokens'
 import { bagStore } from '@/lib/shop/bag'
 
@@ -14,10 +17,21 @@ import { SAMPLE_ADD_ONS, SAMPLE_TODAY, sampleNoSessions, samplePublic, sampleRea
 
 type Day = 'available' | 'full' | 'loading' | 'none'
 
-type OpenedProps = { day?: Day; addOns?: boolean; daysInBag?: string[]; editing?: BookEdit | null; onViewBag?: () => void; onSaved?: () => void; onAdded?: () => void }
+type OpenedProps = {
+  day?: Day
+  addOns?: boolean
+  daysInBag?: string[]
+  editing?: BookEdit | null
+  onViewBag?: () => void
+  onSaved?: () => void
+  onAdded?: () => void
+  /** W90a2 (WQ149): Book now's way on, and its token, quote and press (a story's own). */
+  onLeave?: (address: string) => void
+  bookNow?: BookNowDeps
+}
 
 /** The panel over a page, opened as a visitor opens it and closed by its own Close; its three reads are answered by the samples. */
-function Opened({ day = 'available', addOns = true, daysInBag = [], editing = null, onViewBag, onSaved, onAdded }: OpenedProps) {
+function Opened({ day = 'available', addOns = true, daysInBag = [], editing = null, onViewBag, onSaved, onAdded, onLeave, bookNow }: OpenedProps) {
   const [open, setOpen] = useState(true)
   const reads = useMemo(
     () => sampleReads(day === 'loading' ? { sessions: 'never' } : day === 'none' ? { sessions: sampleNoSessions } : day === 'full' ? { sessions: sampleSessionsWithFull } : {}),
@@ -41,6 +55,8 @@ function Opened({ day = 'available', addOns = true, daysInBag = [], editing = nu
         {...(onViewBag ? { onViewBag } : {})}
         {...(onSaved ? { onSaved } : {})}
         {...(onAdded ? { onAdded } : {})}
+        {...(onLeave ? { onLeave } : {})}
+        {...(bookNow ? { bookNow } : {})}
       />
     </>
   )
@@ -528,5 +544,110 @@ export const HandsThePageToTheBag: Story = {
     // Gone: the panel is out of sight, and the shade has gone at once.
     await expect(getComputedStyle(dialog).visibility).toBe('hidden')
     await expect([getComputedStyle(shade).opacity, getComputedStyle(shade).visibility, getComputedStyle(shade).transitionProperty]).toEqual(['0', 'hidden', 'none'])
+  },
+}
+
+// --- W90a2 (WQ149): Book now. The Worker says which way it goes (the checkout quote's `bookNow`); the panel never
+// decides. Here the login, the quote and the press are a story's own.
+
+/** The signed-in customer's checkout quote for the panel's booking, saying which way Book now goes. */
+const quoteSaying = (bookNow: 'direct' | 'checkout'): BagQuoteOutput => ({
+  bookings: [],
+  events: [],
+  products: [],
+  giftCards: [],
+  membership: null,
+  sessionPass: null,
+  totals: { creditsUsed: { sessions: 1 }, subtotal: '0.00', postage: null, promoDiscount: '0.00', total: '0.00' },
+  problems: [],
+  checkout: checkoutAnswer({ cardNeeded: false, bookNow }),
+})
+
+/** Books the 08:00 session for one and presses Book now. */
+const pressBookNow = async (context: Parameters<Play>[0]) => {
+  bagStore.setState({ items: [], added: null })
+  const { dialog, panel } = await opened(context)
+  await userEvent.click(within(rowsIn(dialog)[0]!).getByRole('button', { name: 'Book 08:00' }))
+  const summary = await waitFor(() => panel.getByRole('region', { name: 'Your booking' }))
+  const now = within(summary).getByRole('button', { name: 'Book now' })
+  await userEvent.click(now)
+  return { summary, now }
+}
+
+/** Signed out: Book now adds the session (opening nothing) and goes to the checkout; nothing is asked of the Worker. */
+export const BookNowSignedOut: Story = {
+  args: { onAdded: fn(), onLeave: fn(), bookNow: { token: fn(async () => null), ask: fn(async () => null), place: fn(async () => ({ kind: 'refused' as const })) } },
+  play: async ({ args, ...context }) => {
+    await pressBookNow({ args, ...context })
+    await waitFor(() => expect(args.onLeave).toHaveBeenCalledWith('/checkout'))
+    await expect(bagStore.getState()).toMatchObject({ items: [{ kind: 'booking', session: EIGHT.id, people: 1 }], added: null })
+    await expect([args.onAdded, args.bookNow?.ask, args.bookNow?.place].map((one) => (one as ReturnType<typeof fn>).mock.calls.length)).toEqual([0, 0, 0])
+    bagStore.setState({ items: [], added: null })
+  },
+}
+
+/** Signed in, and the Worker's quote says the checkout (something to pay, a first booking...): the checkout too, nothing placed. */
+export const BookNowToCheckout: Story = {
+  args: { onLeave: fn(), bookNow: { token: fn(async () => 'login'), ask: fn(async () => quoteSaying('checkout')), place: fn(async () => ({ kind: 'refused' as const })) } },
+  play: async ({ args, ...context }) => {
+    await pressBookNow({ args, ...context })
+    await waitFor(() => expect(args.onLeave).toHaveBeenCalledWith('/checkout'))
+    await expect(args.bookNow?.ask).toHaveBeenCalledWith({ mode: 'checkout', bookings: [{ lineId: 'book-now', session: EIGHT.id, people: 1, addOns: [] }] }, 'login')
+    await expect(args.bookNow?.place).not.toHaveBeenCalled()
+    await expect(bagStore.getState().items).toHaveLength(1)
+    bagStore.setState({ items: [], added: null })
+  },
+}
+
+/** Signed in, `direct`: placed at once with a press key, the bag untouched, and on to the order's confirmation page. */
+export const BookNowDirect: Story = {
+  args: { onLeave: fn(), bookNow: { token: fn(async () => 'login'), ask: fn(async () => quoteSaying('direct')), place: fn(async () => ({ kind: 'booked' as const, orderId: 'order-1' })) } },
+  play: async ({ args, ...context }) => {
+    await pressBookNow({ args, ...context })
+    await waitFor(() => expect(args.onLeave).toHaveBeenCalledWith('/checkout/confirmation/order-1'))
+    const [body, key, token] = (args.bookNow?.place as ReturnType<typeof fn>).mock.calls[0] as [Record<string, unknown>, string, string]
+    await expect([body.bookNow, body.confirmed, token, key.length >= 16]).toEqual([true, { amountDue: '0.00', toPay: '0.00' }, 'login', true])
+    await expect(bagStore.getState().items).toEqual([])
+  },
+}
+
+/** `direct`, but the order refuses (it no longer qualifies, `checkout_needed`): the checkout, which shows why. */
+export const BookNowRefused: Story = {
+  args: { onLeave: fn(), bookNow: { token: fn(async () => 'login'), ask: fn(async () => quoteSaying('direct')), place: fn(async () => ({ kind: 'refused' as const })) } },
+  play: async ({ args, ...context }) => {
+    await pressBookNow({ args, ...context })
+    await waitFor(() => expect(args.onLeave).toHaveBeenCalledWith('/checkout'))
+    await expect(bagStore.getState().items).toMatchObject([{ kind: 'booking', session: EIGHT.id }])
+    bagStore.setState({ items: [], added: null })
+  },
+}
+
+/** How many times the no-answer story's press has been sent (Storybook clears a mock's queued answers before a play). */
+let placePresses = 0
+
+/**
+ * No answer: the panel stays, says so under the buttons, and the next press sends the same press again under the same
+ * key (so it can only ever be one order); its answer is then followed.
+ */
+export const BookNowNoAnswer: Story = {
+  args: {
+    onLeave: fn(),
+    bookNow: {
+      token: fn(async () => 'login'),
+      ask: fn(async () => quoteSaying('direct')),
+      // The first press gets no answer; the second, the same press sent again, its stored answer.
+      place: fn<BookNowDeps['place']>(async () => (placePresses++ === 0 ? { kind: 'no_answer' } : { kind: 'booked', orderId: 'order-2' })),
+    },
+  },
+  play: async ({ args, ...context }) => {
+    placePresses = 0
+    const { summary, now } = await pressBookNow({ args, ...context })
+    const words = await waitFor(() => within(summary).getByRole('alert'))
+    await expect(words).toHaveTextContent("We couldn't book this just now. Please try again.")
+    await expect(args.onLeave).not.toHaveBeenCalled()
+    await userEvent.click(now)
+    await waitFor(() => expect(args.onLeave).toHaveBeenCalledWith('/checkout/confirmation/order-2'))
+    const calls = (args.bookNow?.place as ReturnType<typeof fn>).mock.calls as Array<[unknown, string]>
+    await expect([calls.length, calls[0]?.[1] === calls[1]?.[1], (args.bookNow?.ask as ReturnType<typeof fn>).mock.calls.length]).toEqual([2, true, 1])
   },
 }

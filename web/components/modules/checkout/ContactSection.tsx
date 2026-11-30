@@ -8,7 +8,7 @@ import { CodeInput } from '@/components/ui/form-controls/CodeInput'
 import { TextInput } from '@/components/ui/form-controls/Field'
 import { InputWithSubmit } from '@/components/ui/form-controls/InputWithSubmit'
 import { fieldIdOf } from '@/lib/checkout/check'
-import { CHECKOUT_COPY as COPY } from '@/lib/checkout/words'
+import { CHECKOUT_COPY as COPY, INFO_NOTES } from '@/lib/checkout/words'
 
 import { LinkButton, SectionTitle } from './parts'
 
@@ -159,6 +159,7 @@ export function ContactSection(props: ContactSectionProps) {
               inputMode="email"
               maxLength={320}
               icon="info"
+              iconNote={INFO_NOTES.email}
               value={email}
               onValue={onEmail}
               onBlur={onEmailDone}

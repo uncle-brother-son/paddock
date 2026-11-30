@@ -339,9 +339,13 @@ describe('where the panel gets things from, and where it sends them', () => {
   it('the days, sessions and prices are asked of the three public routes, never cached; Add to bag, Book now and Log in go to their one seam each', () => {
     expect(source('lib/book/api.ts')).toContain("fetch(address, { cache: 'no-store', ...(signal ? { signal } : {}) })")
     const panel = source('components/modules/booking/BookingPanel.tsx')
-    expect(panel).toContain("import { addToBag, replaceBooking, type BagShow, type BookedSession, type BookingLine } from '@/lib/shop/bag'")
-    expect(panel).toMatch(/onAddToBag=\{toBag\}[\s\S]*onBookNow=\{toBag\}/)
+    expect(panel).toContain("import { addBookingForCheckout, addToBag, CHECKOUT_PAGE, replaceBooking, type BagShow, type BookedSession, type BookingLine } from '@/lib/shop/bag'")
+    // W90a2 (WQ149): Book now is its own press: the Worker's answer (lib/book/book-now.ts), then the checkout (the
+    // session added, opening nothing) or the order placed at once.
+    expect(panel).toMatch(/onAddToBag=\{toBag\}[\s\S]*onBookNow=\{\(\) => void bookNowPress\(\)\}/)
     expect(panel.match(/addToBag\(/g)).toHaveLength(1)
+    expect(panel.match(/addBookingForCheckout\(/g)).toHaveLength(1)
+    expect(panel).toContain('const way = await bookNowWay(booked, token, bookNow.ask)')
     const accountBar = source('components/components/booking/AccountBar.tsx')
     expect(accountBar).toContain("import { signIn } from '@/lib/frame/sign-in'")
     expect(accountBar).toContain('<SecondaryButton onClick={() => signIn()}>Log in</SecondaryButton>')

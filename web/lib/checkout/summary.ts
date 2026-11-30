@@ -1,6 +1,7 @@
 import type { BagBookingAnswer, BagEventAnswer, BagQuoteOutput } from '@/contracts/bag'
 import { whenLine, yearDayLine } from '@/lib/dates'
 import type { BagItem, BagPicture } from '@/lib/shop/bag'
+import { lineFigure } from '@/lib/shop/bag-quote'
 import { pounds } from '@/lib/shop/money'
 
 import { CHECKOUT_COPY as COPY } from './words'
@@ -36,9 +37,9 @@ function addOnLines(answer: BagBookingAnswer, addOnCreditsUsed: boolean): string
 /**
  * A session booking. Every seat paid alike (a visitor, a private booking): "08:00 - Thursday 12 November" and "2
  * people - £15" (each; a private booking's whole price). Otherwise "08:00 - Thursday 12 November - 2 people" and "You
- * 1 credit - Guest £15" (WQ122's guests in one: "4 Guests £15" each). The figure at the right: the credits and the
- * Worker's price for the paid seats ("2 credits + £75"). An add-on's charge stays on its own line: the Worker gives no
- * total of a booking with its add-ons, and the page adds nothing up (W90a report).
+ * 1 credit - Guest £15" (WQ122's guests in one: "4 Guests £15" each), and each add-on on its own line. The figure at
+ * the right is the Worker's for the whole line (W90a2, WQ148: credits used, and money paid with the guests and the
+ * add-ons): "1 credit + £18"; the page adds nothing up.
  */
 function bookingItem(item: BagItem, answer: BagBookingAnswer, addOnCreditsUsed: boolean): SummaryItemView {
   const startsAt = answer.startsAt ?? item.show.startsAt ?? null
@@ -60,11 +61,9 @@ function bookingItem(item: BagItem, answer: BagBookingAnswer, addOnCreditsUsed: 
     lines.push(parts.join(' - '))
   }
   lines.push(...addOnLines(answer, addOnCreditsUsed))
-  const seatCredits = answer.seats.filter((seat) => seat.payBy !== 'paid').length
-  const addOnCredits = addOnCreditsUsed ? answer.addOns.filter((addOn) => isNothing(addOn.charged)).reduce((count, addOn) => count + addOn.quantity, 0) : 0
-  const count = seatCredits + addOnCredits
-  const price = count === 0 ? pounds(answer.price) : isNothing(answer.price) ? credits(count) : `${credits(count)} + ${pounds(answer.price)}`
-  return { lineId: item.lineId, title: item.show.name, lines: lines.filter((line) => line !== ''), price, picture: item.show.picture }
+  // W90a2 (WQ148): the figure at the right is the Worker's (credits used and money paid on the line, guests and add-ons
+  // included): "1 credit + £18", "2 credits", "£75".
+  return { lineId: item.lineId, title: item.show.name, lines: lines.filter((line) => line !== ''), price: lineFigure(answer.figure), picture: item.show.picture }
 }
 
 /** An event: "16:00 - Sunday 27 December" and "2 people - £25" at one price; else "You £20 (member) - Guest £25". */
@@ -84,7 +83,7 @@ function eventItem(item: BagItem, answer: BagEventAnswer): SummaryItemView {
     if (guests[0]) parts.push(`${guests.length === 1 ? 'Guest' : `${guests.length} Guests`} ${pounds(guests[0].price)}`)
     lines.push(parts.join(' - '))
   }
-  return { lineId: item.lineId, title: item.show.name, lines: lines.filter((line) => line !== ''), price: pounds(answer.price), picture: item.show.picture }
+  return { lineId: item.lineId, title: item.show.name, lines: lines.filter((line) => line !== ''), price: lineFigure(answer.figure), picture: item.show.picture }
 }
 
 /** Each line the checkout keeps, as SummaryItem draws it, in the bag's order. */

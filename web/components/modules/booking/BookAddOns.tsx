@@ -22,6 +22,9 @@ type BookAddOnsProps = {
   onChange: () => void
   onAddToBag: () => void
   onBookNow: () => void
+  /** W90a2 (WQ149): Book now is asking the Worker, and what it came to with no answer. */
+  bookNowBusy?: boolean
+  bookNowProblem?: string | null
   summaryHeading?: Ref<HTMLHeadingElement>
 }
 
@@ -38,7 +41,7 @@ type BookAddOnsProps = {
  *
  * With no add-on on sale the step is "Your booking" alone, in its own place.
  */
-export function BookAddOns({ addOns, quantities, onQuantity, summary, onChange, onAddToBag, onBookNow, summaryHeading }: BookAddOnsProps) {
+export function BookAddOns({ addOns, quantities, onQuantity, summary, onChange, onAddToBag, onBookNow, bookNowBusy = false, bookNowProblem = null, summaryHeading }: BookAddOnsProps) {
   return (
     <>
       <div aria-hidden="true" className={FREE_ONE} />
@@ -65,6 +68,8 @@ export function BookAddOns({ addOns, quantities, onQuantity, summary, onChange, 
         onChange={onChange}
         onAddToBag={onAddToBag}
         onBookNow={onBookNow}
+        bookNowBusy={bookNowBusy}
+        bookNowProblem={bookNowProblem}
         {...(summaryHeading ? { headingRef: summaryHeading } : {})}
         className={`col-span-6 ${SEVEN_COLUMNS}`}
       />

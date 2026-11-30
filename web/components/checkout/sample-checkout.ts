@@ -29,6 +29,7 @@ export const checkoutAnswer = (over: Partial<BagCheckoutAnswer>): BagCheckoutAns
   savedCard: null,
   membershipTerms: null,
   fields: [],
+  bookNow: 'checkout',
   ...over,
 })
 
@@ -39,7 +40,8 @@ const seat = (who: 'you' | 'guest', price: string, credit: 'membership_credit' |
   creditFrom: credit ? { kind: 'membership' as const, boughtHere } : null,
 })
 
-const booking = (people: number, seats: ReturnType<typeof seat>[], price: string, guestsPrice: string | null, charged = '3.00'): BagQuoteOutput['bookings'][number] => ({
+/** A session line; `figure` is the line's as the Worker gives it (W90a2, WQ148: credits used, money paid with the towel). */
+const booking = (people: number, seats: ReturnType<typeof seat>[], price: string, guestsPrice: string | null, charged: string, figure: BagQuoteOutput['bookings'][number]['figure']): BagQuoteOutput['bookings'][number] => ({
   lineId: 'line-session',
   session: '0b8f6a52-6c1e-4a3b-9d2f-1f5c7e9a0b11',
   startsAt: SESSION_AT,
@@ -52,6 +54,7 @@ const booking = (people: number, seats: ReturnType<typeof seat>[], price: string
   price,
   guestsPrice,
   discount: '0.00',
+  figure,
   leftOut: false,
   problem: null,
 })
@@ -64,6 +67,7 @@ const event = (places: number): BagQuoteOutput['events'][number] => ({
   price: '50.00',
   guestsPrice: places > 1 ? '25.00' : null,
   discount: '0.00',
+  figure: { credits: 0, money: '50.00' },
   placesLeft: 8,
   leftOut: false,
   problem: null,
@@ -111,7 +115,7 @@ const POSTAGE: BagCheckoutAnswer['delivery'] = {
 export const ALL_SECTIONS_BAG: BagItem[] = [sessionLine(2, TOWEL), eventLine(2), teeLine(1), giftLine('digital')]
 export const ALL_SECTIONS_QUOTE = quote(
   {
-    bookings: [booking(2, [seat('you', '15.00'), seat('guest', '15.00')], '30.00', '15.00')],
+    bookings: [booking(2, [seat('you', '15.00'), seat('guest', '15.00')], '30.00', '15.00', '3.00', { credits: 0, money: '33.00' })],
     events: [event(2)],
     products: [tee()],
     giftCards: [{ lineId: 'line-gift', giftCard: 'gift-card', format: 'digital', amount: '60.00', leftOut: false, problem: null }],
@@ -126,7 +130,7 @@ export const WITH_MEMBERSHIP_BAG: BagItem[] = [membershipLine, sessionLine(2, TO
 const MEMBERSHIP_TERMS: BagCheckoutAnswer['membershipTerms'] = { today: '45.00', recurring: '45.00', billing: 'monthly', renewsFrom: '2026-12-12', minimumMonths: 2 }
 export const WITH_MEMBERSHIP_QUOTE = quote(
   {
-    bookings: [booking(2, [seat('you', '0.00', 'membership_credit', true), seat('guest', '15.00')], '15.00', '15.00')],
+    bookings: [booking(2, [seat('you', '0.00', 'membership_credit', true), seat('guest', '15.00')], '15.00', '15.00', '3.00', { credits: 1, money: '18.00' })],
     membership: { membershipPlan: 'plan-core-4', billing: 'monthly', price: '45.00', discount: '0.00', renewsOn: '2026-12-12', creditsUsable: true, leftOut: false, problem: null },
   },
   { creditsUsed: { sessions: 1 }, subtotal: '63.00', total: '63.00' },
@@ -143,7 +147,7 @@ export const WITH_MEMBERSHIP_QUOTE = quote(
 // Terms left. The credit is unticked, so the Worker prices the session's place too (Figma keeps its earlier figures).
 export const ERRORS_QUOTE = quote(
   {
-    bookings: [booking(2, [seat('you', '15.00'), seat('guest', '15.00')], '30.00', '15.00')],
+    bookings: [booking(2, [seat('you', '15.00'), seat('guest', '15.00')], '30.00', '15.00', '3.00', { credits: 0, money: '33.00' })],
     membership: WITH_MEMBERSHIP_QUOTE.membership,
   },
   { subtotal: '78.00', total: '78.00' },
@@ -159,7 +163,7 @@ export const ERRORS_QUOTE = quote(
 // --- "Member (Session)" 952:12767 / 1177:18582: a member, one place and a towel, both on credits.
 export const MEMBER_SESSION_BAG: BagItem[] = [sessionLine(1, TOWEL)]
 export const MEMBER_SESSION_QUOTE = quote(
-  { bookings: [booking(1, [seat('you', '0.00', 'membership_credit')], '0.00', null, '0.00')] },
+  { bookings: [booking(1, [seat('you', '0.00', 'membership_credit')], '0.00', null, '0.00', { credits: 2, money: '0.00' })] },
   { creditsUsed: { sessions: 1 }, subtotal: '0.00', total: '0.00' },
   checkoutAnswer({
     credits: { membership: { used: 1, left: 2, of: 4, boughtHere: false }, sessionPass: { used: 0, left: 2, of: 5, boughtHere: false }, addOns: { used: 1, left: 0, of: 1, boughtHere: false } },
@@ -172,7 +176,7 @@ export const MEMBER_SESSION_QUOTE = quote(
 // --- "Member (Session max public)" 960:21739 / 1177:18752: six places, the member's on credit, five guests at £15.
 export const MAX_PUBLIC_BAG: BagItem[] = [sessionLine(6, TOWEL)]
 export const MAX_PUBLIC_QUOTE = quote(
-  { bookings: [booking(6, [seat('you', '0.00', 'membership_credit'), ...Array.from({ length: 5 }, () => seat('guest', '15.00'))], '75.00', '75.00', '0.00')] },
+  { bookings: [booking(6, [seat('you', '0.00', 'membership_credit'), ...Array.from({ length: 5 }, () => seat('guest', '15.00'))], '75.00', '75.00', '0.00', { credits: 2, money: '75.00' })] },
   { creditsUsed: { sessions: 1 }, subtotal: '75.00', total: '75.00' },
   checkoutAnswer({
     credits: { membership: { used: 1, left: 3, of: 8, boughtHere: false }, sessionPass: { used: 0, left: 2, of: 5, boughtHere: false }, addOns: { used: 1, left: 0, of: 1, boughtHere: false } },

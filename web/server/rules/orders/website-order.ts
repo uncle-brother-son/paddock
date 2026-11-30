@@ -54,12 +54,14 @@ import {
   mapBag,
   onlineOf,
   productWords,
+  quoteBag,
   readBagIds,
   type BagExtras,
   type BagIdsWithCodes,
   type BagSessionExtra,
 } from './bag-quote'
 import { BAG_WORDS } from './bag-words'
+import { readBookNowRecord } from './book-now'
 import { basketLists, lineRef } from './basket-lists'
 import { CODE_WORDS, fieldWords } from './checkout-words'
 import { checkoutFields, choosePayment, codesTyped, discountCode, discountProblem, giftCardIdsToRead, sortCodes, type CodeLimiter, type SortedCode } from './checkout-quote'
@@ -125,6 +127,8 @@ const CODE_OF: Readonly<Partial<Record<WebsiteOrderRefusalReason, ApiErrorCode>>
   order_still_processing: 'CONFLICT',
   total_changed: 'TOTAL_CHANGED',
   waiver_unavailable: 'CONFLICT',
+  // W90a2 (WQ149): Book now's order no longer qualifies to be placed at once.
+  checkout_needed: 'CONFLICT',
   payment_not_started: 'PAYMENT_FAILED',
   payment_unconfirmed: 'PAYMENT_UNCONFIRMED',
   not_saved: 'INTERNAL',
@@ -822,13 +826,44 @@ export async function recordWebsiteIntent(db: Db, orderId: string, paymentIntent
   return written.length === 1
 }
 
+// --- W90a2 (WQ149): Book now
+
+/**
+ * The booking panel's Book now with nothing to pay (`bookNow: true`): the checkout quote is asked again for the order as
+ * sent, at the Health & Safety version read now, and anything but `direct` is refused (`checkout_needed`, nothing
+ * written: the panel goes on to the checkout). Then the order the rest of this file places: each booking's one place is
+ * the customer's own, named from their record (their held date of birth is added as for any order), and the Terms and
+ * the Health & Safety waiver are their earlier acceptance carried over, recorded at that version (`agreed` as sent is
+ * not read). T1 still asks everything again under its locks, `confirmed` included (a credit used since: `total_changed`).
+ */
+async function bookNowOrder(db: Db, input: CustomerOrderInput, customerId: string, deps: WebsiteOrderDeps): Promise<{ input: CustomerOrderInput; version: string }> {
+  const version = await deps.waiverVersion()
+  if (!version) throw websiteRefusal('checkout_needed', { logDetail: 'Book now: the Health & Safety version could not be read' })
+  // The codes are not counted again here (the order's own read counts them).
+  const quote = await quoteBag(db, { ...input, mode: 'checkout' }, customerId, { codeLimiter: null, waiverVersion: async () => version })
+  if (quote.checkout?.bookNow !== 'direct') throw websiteRefusal('checkout_needed', { logDetail: 'Book now: the checkout quote answered checkout' })
+  const record = await readBookNowRecord(db, customerId, version)
+  if (!record?.accepted) throw websiteRefusal('checkout_needed', { logDetail: 'Book now: no earlier acceptance at this version' })
+  return {
+    version,
+    input: {
+      ...input,
+      bookings: (input.bookings ?? []).map((line) => ({ ...line, guests: [{ name: record.name }], accountHolderAttending: true })),
+      agreed: { terms: true, safety: true },
+    },
+  }
+}
+
 // --- The order
 
 /**
  * POST /api/v1/{customer|shop}/orders, after the route's switch, rate limit and Turnstile. Everything up to T1 only
  * reads; T1 is all or nothing; after it the PaymentIntent (the order then waits, holding its claims, for settle).
  */
-export async function placeWebsiteOrder(db: Db, input: CustomerOrderInput | GuestOrderInput, who: WebsiteWho, deps: WebsiteOrderDeps): Promise<WebsiteOrderOutput> {
+export async function placeWebsiteOrder(db: Db, sent: CustomerOrderInput | GuestOrderInput, who: WebsiteWho, deps: WebsiteOrderDeps): Promise<WebsiteOrderOutput> {
+  // W90a2 (WQ149): Book now, asked again (a guest's body can't carry it: the contract has no `bookNow` there).
+  const bookNow = who.kind === 'customer' && (sent as CustomerOrderInput).bookNow === true ? await bookNowOrder(db, sent as CustomerOrderInput, who.customerId, deps) : null
+  const input = bookNow ? bookNow.input : sent
   const customer = who.kind === 'customer' ? who.customerId : null
   const typed = codesTyped({ codes: input.codes })
   const ids = await readBagIds(db, input, customer, typed)
@@ -860,8 +895,9 @@ export async function placeWebsiteOrder(db: Db, input: CustomerOrderInput | Gues
   }
 
   // The Health & Safety version (WQ94), only when the customer attends something: read before T1, refused if unreadable.
-  let safetyVersion: string | null = null
-  if (attendsAnything(bag) && input.agreed.safety === true) {
+  // W90a2 (WQ149): Book now's is the version the customer accepted before, read once (bookNowOrder).
+  let safetyVersion: string | null = bookNow?.version ?? null
+  if (!safetyVersion && attendsAnything(bag) && input.agreed.safety === true) {
     safetyVersion = await deps.waiverVersion()
     if (!safetyVersion) throw websiteRefusal('waiver_unavailable')
   }

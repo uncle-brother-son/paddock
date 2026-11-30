@@ -3,6 +3,7 @@
 import { useId, type ComponentPropsWithoutRef, type Ref } from 'react'
 
 import { Icon } from '@/components/brand/Icon'
+import { InfoNote } from '@/components/ui/InfoNote'
 
 // Figma "Input" (03 UI, 948:9227) and "TextField" (1389:39131): a field on Surface/Card with 4px corners, 16px to
 // its left, its words in Copy 14. Its states, as drawn: empty (the prompt in Text/Muted Primary), focus
@@ -71,6 +72,11 @@ type TextInputProps = Shared &
      * Primary as the checkout draws its `info`. Figma gives it no action and no words, so it is decoration only.
      */
     icon?: 'info' | null
+    /**
+     * W90a2: what the `info` icon says when pressed or pointed at (components/ui/InfoNote.tsx): its name for a screen
+     * reader and its words. Left out, the icon stays decoration.
+     */
+    iconNote?: { name: string; words: string } | null
     /** The field's own id (a checkout field that CheckoutNotice links to); one of its own when left out. */
     id?: string
   }
@@ -79,7 +85,7 @@ type TextInputProps = Shared &
  * One line (Figma "Input"): 16px above and below its capitals, as the option chips beside it (42px for Copy 14).
  * The browser sets the line in the middle of the field.
  */
-export function TextInput({ label, value, onValue, error = null, note = null, className, type = 'text', ref, icon = null, id: givenId, ...rest }: TextInputProps) {
+export function TextInput({ label, value, onValue, error = null, note = null, className, type = 'text', ref, icon = null, iconNote = null, id: givenId, ...rest }: TextInputProps) {
   const ownId = useId()
   const id = givenId ?? ownId
   const input = (
@@ -104,9 +110,13 @@ export function TextInput({ label, value, onValue, error = null, note = null, cl
       {icon ? (
         <div className="relative">
           {input}
-          <span aria-hidden="true" data-field-icon={icon} className="pointer-events-none absolute inset-y-0 right-6 flex w-32 items-center justify-center text-text-muted-primary">
-            <Icon name={icon} />
-          </span>
+          {iconNote ? (
+            <InfoNote name={iconNote.name} words={iconNote.words} className="absolute inset-y-0 right-6 w-32" />
+          ) : (
+            <span aria-hidden="true" data-field-icon={icon} className="pointer-events-none absolute inset-y-0 right-6 flex w-32 items-center justify-center text-text-muted-primary">
+              <Icon name={icon} />
+            </span>
+          )}
         </div>
       ) : (
         input

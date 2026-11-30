@@ -109,3 +109,34 @@ export const LongAddOnList: Story = {
     await expect(canvas.getAllByText('£12').map((one) => Math.round(box(one).right))).toEqual([Math.round(box(figure).right), Math.round(box(figure).right)])
   },
 }
+
+/**
+ * W90a2 (WQ149): Book now while it asks the Worker: its loading ring in the label's place (WQ109), busy and not
+ * pressable, its name still "Book now"; Add to bag as it is.
+ */
+export const BookNowWorking: Story = {
+  args: { bookNowBusy: true },
+  play: async ({ canvas, args }) => {
+    const now = canvas.getByRole('button', { name: 'Book now' })
+    await expect([now.getAttribute('aria-busy'), now.getAttribute('aria-disabled')]).toEqual(['true', 'true'])
+    await userEvent.click(now)
+    await expect(args.onBookNow).not.toHaveBeenCalled()
+    await expect(canvas.getByRole('button', { name: 'Add to bag' })).not.toHaveAttribute('aria-busy')
+  },
+}
+
+/**
+ * W90a2: Book now got no answer: the words under the buttons, in Text/Error, said to a screen reader (an alert); a
+ * press sends the same press again (BookingPanel).
+ */
+export const BookNowNoAnswer: Story = {
+  args: { bookNowProblem: "We couldn't book this just now. Please try again." },
+  play: async ({ canvas, args }) => {
+    const words = canvas.getByRole('alert')
+    await expect(words).toHaveTextContent("We couldn't book this just now. Please try again.")
+    const now = canvas.getByRole('button', { name: 'Book now' })
+    await expect(Math.round(box(words).top - box(now).bottom)).toBe(24)
+    await userEvent.click(now)
+    await expect(args.onBookNow).toHaveBeenCalledTimes(1)
+  },
+}

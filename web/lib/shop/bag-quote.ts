@@ -81,6 +81,18 @@ const ANOTHER_TIME = new Set<BagProblem['reason']>(['session_full', 'not_enough_
 /** A line left out for these keeps its stepper: fewer people or places is the way back in. */
 const FEWER_FIXES = new Set<BagProblem['reason']>(['not_enough_spaces', 'too_many_people', 'not_enough_places'])
 
+/**
+ * W90a2 (WQ148): a booking's or an event's one figure at the right of its line, in the bag and the checkout summary,
+ * written from the Worker's `figure` (credits used on the line, money paid on it): "1 credit + £18", "2 credits", "£75"
+ * (WQ123: no .00). Nothing is added up here.
+ */
+export function lineFigure(figure: BagBookingAnswer['figure']): string {
+  const credits = figure.credits === 1 ? '1 credit' : `${figure.credits} credits`
+  const money = /^0+(\.0+)?$/.test(figure.money.trim()) ? null : pounds(figure.money)
+  if (figure.credits > 0) return money ? `${credits} + ${money}` : credits
+  return pounds(figure.money)
+}
+
 const peopleWord = (people: number): string => (people === 1 ? '1 Person' : `${people} People`)
 const guestWord = (guests: number): string => (guests === 1 ? '1 Guest' : `${guests} Guests`)
 const CREDIT = '1 Credit'
@@ -162,6 +174,8 @@ export function bagLines(items: readonly BagItem[], quote: BagQuote | null): Bag
         ...base,
         meta: startsAt ? whenLine(startsAt) : null,
         notes: note ? [note] : [],
+        // W90a2 (WQ148): the line's one figure at its right; the rows stay beneath.
+        price: answer && !leftOut ? lineFigure(answer.figure) : null,
         rows: answer && !leftOut ? bookingRows(answer) : [],
         problem: problemOf(answer?.problem ?? null, reason !== null && ANOTHER_TIME.has(reason)),
         leftOut,
@@ -181,6 +195,7 @@ export function bagLines(items: readonly BagItem[], quote: BagQuote | null): Bag
       return {
         ...base,
         meta: startsAt ? whenLine(startsAt) : null,
+        price: answer && !leftOut ? lineFigure(answer.figure) : null,
         rows: answer && !leftOut ? eventRows(answer) : [],
         problem: problemOf(answer?.problem ?? null),
         leftOut,
