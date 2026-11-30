@@ -1593,7 +1593,7 @@ describe("W89d2: the W89d review's fixes (S1, S2, S4, S5)", () => {
     expect(refundsOf(intent)).toHaveLength(1)
   })
 
-  it('S2: a membership with nothing to pay today, compensated with only its card saved (nothing refunded): settled again later, still "nothing has been charged"', async () => {
+  it('S2, and W89e (W89d2 needs-decision 1): a membership with nothing to pay today, compensated with only its card saved (nothing refunded): settled again later, "we couldn\'t set up your membership", as the press that compensated said', async () => {
     await db.query("INSERT INTO gift_cards (code, type, original_value, remaining_balance, origin, expiry_date) VALUES ('PWC-W89D2040', 'monetary', '40.00', '40.00', 'customer_purchase', '2030-01-01')")
     const answer = await placed({ membership: monthlyCore, codes: ['PWC-W89D2040'], buyer: { firstName: 'Cy', lastName: 'Saved', dateOfBirth: '1990-01-01' }, contact: { email: emailFor('setup-gone') }, agreed: agreedAll }, null)
     expect(answer.payment?.kind).toBe('setup')
@@ -1606,7 +1606,7 @@ describe("W89d2: the W89d review's fixes (S1, S2, S4, S5)", () => {
     }
     expect(await orderOf(answer.orderId)).toBeUndefined()
     expect(await count("SELECT 1 FROM audit_log WHERE action = 'order.compensate' AND entity_id = $1 AND details->>'state' = 'done'", [answer.orderId])).toBe(1)
-    expect((await settle(answer.orderId, null, answer.token)).body.data).toEqual({ orderId: answer.orderId, status: 'not_paid', message: SETTLE_WORDS.not_paid })
+    expect((await settle(answer.orderId, null, answer.token)).body.data).toEqual({ orderId: answer.orderId, status: 'not_paid', message: SETTLE_WORDS.membership_not_set_up })
   })
 
   it('S2: a payment that went through after its order was undone is "being refunded" to the page; an order undone with nothing taken is still "nothing has been charged"', async () => {

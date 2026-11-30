@@ -251,6 +251,8 @@ describe('the order list: its fields and filters', () => {
         shipping_address: { name: 'Sam Test', line1: '1 Mill Lane', line2: null, city: 'Hebden Bridge', postcode: 'HX7 1AA', country: 'United Kingdom' },
         shipping_status: null,
         tracking_number: null,
+        // W89e (WQ133): its number as the customer sees it.
+        order_number: expect.stringMatching(/^PAD-\d{5,}$/),
         order_source: 'staff_created',
         created_at: expect.stringMatching(/^2027-07-01T10:00:\d\d\.000Z$/),
         updated_at: expect.stringMatching(/Z$/),
@@ -318,6 +320,14 @@ describe('the order list: its fields and filters', () => {
     expect(await listOrderLines(db, mine, customerReader(sam))).toHaveLength(1)
     expect(await listOrderLines(db, theirs, customerReader(sam))).toEqual([])
     expect(await listOrderLines(db, theirs, staffReader())).toHaveLength(1)
+  })
+
+  it("W89e (WQ133, brief item 4): each order in the list carries its number as the customer sees it, PAD- and the order's own", async () => {
+    const id = await order(sam)
+    const [number] = await db.query<{ n: string }>('SELECT order_number::text AS n FROM orders WHERE id = $1', [id])
+    const row = (await listOrders(db, { view: 'all' }, staffReader())).find((one) => one.id === id)
+    expect(row?.order_number).toBe(`PAD-${number?.n}`)
+    expect(row?.order_number).toMatch(/^PAD-\d{5,}$/)
   })
 })
 

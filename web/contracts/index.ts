@@ -36,3 +36,5 @@ export * from './bag'
 export * from './checkout'
 // W89c: the website's order, settle and email check, last, for the same reason.
 export * from './website-order'
+// W89e: the order read (the confirmation page) and a guest's waiver page, last, for the same reason.
+export * from './order-view'

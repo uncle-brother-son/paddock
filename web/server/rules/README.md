@@ -3813,3 +3813,49 @@ staff routes' answers and statements are as they were.
   notice), `orders/checkout-quote.test.ts` (WQ141 in the quote), `orders/website-postgres.test.ts` (real Postgres: the
   page and the notice in 20 free-running rounds; the page held inside Stripe's subscription create while the notice and
   reconcile arrive; two tabs).
+
+## The confirmation and the waivers, Worker side (W89e)
+
+Brief W89e (the W89a plan's W89e row; 6.1 to 6.3, 7, 8; L11, L12; WQ102, WQ103, WQ132, WQ133, WQ135). Reads, and one
+write (a guest's waiver). No migration. The staff routes' statements are as they were; the staff Orders list's answer
+gains one field (below).
+
+- **The order read** (`orders/order-view.ts`, `contracts/order-view.ts`): `GET /api/v1/customer/orders/:orderId` (the
+  token's customer: someone else's order, or none, is not found in the same words) and `POST
+  /api/v1/shop/orders/:orderId/view` (a guest: the order's link token in the body; another order's, a changed or an
+  ended one is not found). Paid (or refunded since) is `confirmed` with everything plan 6.1 lists: the order number
+  (`PAD-<n>`, WQ133), the customer's first name and email, each booking (its session, band, people, each place with its
+  name, the guest's email, its price or credit and whether its waiver is signed, its add-ons, Add to calendar's facts),
+  each event (its places and both waivers), the products, the gift cards bought (format, recipient, whether there is a
+  message: never a code, L12), a membership (plan, billing, status, start, next payment, minimum term, credits, the card
+  that renews it), a pass, the delivery (collect, or Standard or Express from the order's `order.create` audit row, and
+  the address), the totals (summed by Postgres: subtotal, discount, postage, credits used, store credit, each gift card
+  that paid by its code's last four, what the card paid) and the card that paid. `pending` answers settle's "still
+  being confirmed" and nothing more; a failed payment `not_paid`. Never a date of birth or the store credit balance.
+- **Add to calendar** (plan 6.2): the Worker gives the facts (a UID per booking or event, its name, its start and end
+  as ISO with London's offset); the site's `lib/` module makes the .ics, as the plan says.
+- **A guest's waiver** (`waivers/guest-waiver.ts`): the link is `<guest|attendee>.<row id>.<token>`, the token signed
+  over `waiver:<guest|attendee>:<row id>` for 400 days (`server/http/link-token.ts`, WQ135). `POST
+  /api/v1/shop/waivers/view` answers `sign` (live booking, session or event not ended, not signed), `signed` (however
+  long ago, while the link lasts) or `no_longer_valid` (a cancelled booking or place, a passed session unsigned, a removed
+  guest, a bad link: nothing else is said). `POST /api/v1/shop/waivers/sign` (the tick, `agreed: true`) holds the booking
+  (or the event) FOR SHARE, then one guarded statement records `email_link`, the Health & Safety version now (WQ94; read
+  as T1 reads it, unreadable: refused, nothing written) and the time on that row only, and an event's own waiver at the
+  event's version; signed already, it keeps how and when (safe twice). Audit: `booking.guest_waiver_set` or
+  `event_attendee.waiver_set`, actor `customer` with no id, `channel: 'waiver_link'`. The page draws the waiver's text
+  with the site's own Sanity reads (the Health & Safety info page by its slug, Events Settings' terms and the event's
+  extra waiver), as the checkout's popup does (WQ94).
+- **WQ103** (`customer/sign-in.ts`, `ME_SQL`): a booking, an event booking, a membership or a pass counts unless an
+  unpaid order (pending or failed) holds it on its own line; an order counts once paid. A pending checkout unlocks
+  nothing; an undone one is gone.
+- **The order number in answers** (WQ133): the website's order answers had it (W89c); the staff Orders list's rows gain
+  `order_number` ("PAD-10046"). The replay passes over it on a list row of a recording made before (`LATER_ANSWER_FIELDS`
+  in `testing/replay/compare.ts`), and nowhere else.
+- **W89d2 needs-decision 1** (`goneOrderEnding`): a compensation that refunded nothing (only a card saved) is
+  `membership_not_set_up` when the page settles again later.
+- **WQ132:** nothing here makes a login; "Create an account" is the site's sign-in popup.
+- Tests: `orders/order-view.test.ts` (both routes, every section, the totals, no code or date of birth, another order's
+  or customer's, a pending order, WQ103 each way, the waiver each state, 399 and 401 days, another row's or kind's
+  link, a removed guest, a passed session, a cancelled booking, the version unreadable, an event's two waivers and a
+  changed event waiver), `server/http/link-token.test.ts`, `orders/admin.test.ts` (the list's number),
+  `testing/replay-allowances.test.ts`, `server/api-allowlist.test.ts`, `orders/website-order.test.ts` (W89d2 S2's words).

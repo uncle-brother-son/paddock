@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { LINK_TOKEN_PATTERN, linkSigningSecret, linkTokenFits, ORDER_TOKEN_DAYS, orderTokenFits, signLinkToken, signOrderToken } from './link-token'
+import { LINK_TOKEN_PATTERN, linkSigningSecret, linkTokenFits, ORDER_TOKEN_DAYS, orderTokenFits, signLinkToken, signOrderToken, signWaiverLink, WAIVER_TOKEN_DAYS, waiverLinkFits } from './link-token'
 
 // Brief W89c (W89a plan L11, section 7): the order's link token, signed and never stored. It fits its own scope and
 // order until it ends, and nothing else; without a secret of 32 characters nothing is signed and nothing fits.
@@ -51,5 +51,47 @@ describe("the order's link token (W89c)", () => {
   it('its shape is what the request log takes out (log.ts)', async () => {
     const token = await signLinkToken('order', ORDER, ORDER_TOKEN_DAYS, SECRET, NOW)
     expect(`before ${token} after`.replace(LINK_TOKEN_PATTERN, '[token]')).toBe('before [token] after')
+  })
+})
+
+describe("a guest's waiver link (W89e; W89a plan L11, WQ135)", () => {
+  const GUEST_ROW = '20000000-0000-4000-8000-0000000000a1'
+  const ATTENDEE_ROW = '20000000-0000-4000-8000-0000000000b2'
+
+  it('opens its own row for 400 days (a signed view at 399 days, refused at 401), and no other row or kind', async () => {
+    vi.stubEnv('LINK_SIGNING_SECRET', SECRET)
+    const link = (await signWaiverLink('guest', GUEST_ROW, NOW)) as string
+    expect(link).toMatch(/^guest\.20000000-0000-4000-8000-0000000000a1\.v1\.\d{10}\.[A-Za-z0-9_-]{43}$/)
+    expect(await waiverLinkFits(link, NOW)).toEqual({ kind: 'guest', rowId: GUEST_ROW })
+    expect(await waiverLinkFits(link, NOW + 399 * DAY_MS)).toEqual({ kind: 'guest', rowId: GUEST_ROW })
+    expect(await waiverLinkFits(link, NOW + WAIVER_TOKEN_DAYS * DAY_MS)).toBeNull()
+    expect(await waiverLinkFits(link, NOW + 401 * DAY_MS)).toBeNull()
+    const token = link.slice(`guest.${GUEST_ROW}.`.length)
+    // The same signature put on another row, or on the other kind, opens nothing.
+    expect(await waiverLinkFits(`guest.${ATTENDEE_ROW}.${token}`, NOW)).toBeNull()
+    expect(await waiverLinkFits(`attendee.${GUEST_ROW}.${token}`, NOW)).toBeNull()
+    // An order's token for the same id is not a waiver's.
+    expect(await waiverLinkFits(`guest.${GUEST_ROW}.${await signLinkToken('order', GUEST_ROW, 400, SECRET, NOW)}`, NOW)).toBeNull()
+    const attendee = (await signWaiverLink('attendee', ATTENDEE_ROW, NOW)) as string
+    expect(await waiverLinkFits(attendee, NOW)).toEqual({ kind: 'attendee', rowId: ATTENDEE_ROW })
+  })
+
+  it('a changed or malformed link never fits; without the secret nothing is signed or fits', async () => {
+    vi.stubEnv('LINK_SIGNING_SECRET', SECRET)
+    const link = (await signWaiverLink('guest', GUEST_ROW, NOW)) as string
+    const signature = link.slice(-43)
+    const changed = `${link.slice(0, -43)}${signature.startsWith('A') ? 'B' : 'A'}${signature.slice(1)}`
+    for (const bad of [changed, link.slice(0, -1), `${link}A`, link.replace('guest.', 'host.'), link.toUpperCase(), '', `${GUEST_ROW}.${link}`]) {
+      expect(await waiverLinkFits(bad, NOW), bad).toBeNull()
+    }
+    vi.stubEnv('LINK_SIGNING_SECRET', '')
+    expect(await signWaiverLink('guest', GUEST_ROW, NOW)).toBeNull()
+    expect(await waiverLinkFits(link, NOW)).toBeNull()
+  })
+
+  it('the log takes its signature out, leaving only the kind and the row (log.ts)', async () => {
+    vi.stubEnv('LINK_SIGNING_SECRET', SECRET)
+    const link = (await signWaiverLink('attendee', ATTENDEE_ROW, NOW)) as string
+    expect(`sign ${link} now`.replace(LINK_TOKEN_PATTERN, '[token]')).toBe(`sign attendee.${ATTENDEE_ROW}.[token] now`)
   })
 })

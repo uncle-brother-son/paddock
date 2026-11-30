@@ -562,7 +562,9 @@ async function settleWebsiteSetup(db: Db, stripe: StripeClient, orderId: string,
  * refunded what it took (`order.compensate`, done, the undo's row: membership.ts) is `refunded`; a payment that went
  * through after the order was undone (`order.charge_without_order`, T2's row, refunded by reconcile) is
  * `charged_without_order`; anything else (never paid, or no row of either) is `gone`, as before. The compensation
- * first: its refund is the one the late refund then finds made, under the same key.
+ * first: its refund is the one the late refund then finds made, under the same key. W89e (W89d2 needs-decision 1, the
+ * lead's yes): a compensation done that refunded nothing (a membership with nothing to pay today, only its card saved)
+ * is `membership_not_set_up`, the words the press that compensated answered.
  */
 const GONE_ORDER_ENDING_SQL = `
 SELECT
@@ -570,11 +572,15 @@ SELECT
           WHERE a.action = 'order.compensate' AND a.entity_type = 'order' AND a.entity_id = $1
             AND a.details->>'state' = 'done' AND jsonb_array_length(COALESCE(a.details->'refunded', '[]'::jsonb)) > 0) AS refunded,
   EXISTS (SELECT 1 FROM audit_log a
+          WHERE a.action = 'order.compensate' AND a.entity_type = 'order' AND a.entity_id = $1
+            AND a.details->>'state' = 'done' AND jsonb_array_length(COALESCE(a.details->'refunded', '[]'::jsonb)) = 0) AS not_set_up,
+  EXISTS (SELECT 1 FROM audit_log a
           WHERE a.action = 'order.charge_without_order' AND a.entity_type = 'order' AND a.entity_id = $1) AS charged_without_order`
 
 async function goneOrderEnding(db: Db, orderId: string): Promise<WebsiteSettleOutcome> {
-  const [ended] = await db.query<{ refunded: boolean; charged_without_order: boolean }>(GONE_ORDER_ENDING_SQL, [orderId])
+  const [ended] = await db.query<{ refunded: boolean; not_set_up: boolean; charged_without_order: boolean }>(GONE_ORDER_ENDING_SQL, [orderId])
   if (ended?.refunded) return { status: 'not_paid', reason: 'refunded' }
+  if (ended?.not_set_up) return { status: 'not_paid', reason: 'membership_not_set_up' }
   if (ended?.charged_without_order) return { status: 'not_paid', reason: 'charged_without_order' }
   return { status: 'not_paid', reason: 'gone' }
 }

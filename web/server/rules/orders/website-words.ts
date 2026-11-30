@@ -80,6 +80,24 @@ export const SETTLE_WORDS = {
   not_found: "We couldn't find that order.",
 } as const
 
+/**
+ * W89e (W89a plan 6.1): what the order read says when there is no confirmation to show yet, or ever. Still being paid:
+ * settle's own words (the page settles it and asks again, L21). A payment that failed: plan 6.1's words.
+ */
+export const ORDER_VIEW_WORDS = {
+  pending: SETTLE_WORDS.pending,
+  not_paid: "This order wasn't completed and nothing was charged.",
+  not_found: SETTLE_WORDS.not_found,
+} as const
+
+/**
+ * W89e (W89a plan 6.3; WQ139: the lead drafts, Wayne settles them on the preview): a guest's waiver Sign refused. The
+ * Health & Safety page couldn't be read to record its version (WQ94): nothing was written.
+ */
+export const WAIVER_WORDS = {
+  waiver_unavailable: "We couldn't load the waiver just now, so it hasn't been signed. Please try again in a moment.",
+} as const
+
 /** The words for a refusal reason (the one with a figure takes it). */
 export function websiteWords(reason: WebsiteOrderRefusalReason, amountDuePence = 0): string {
   const words = WEBSITE_WORDS[reason]

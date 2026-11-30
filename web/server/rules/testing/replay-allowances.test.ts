@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compareRecordings, LATER_COLUMNS, LATER_NUMBERED_COLUMNS, type Recording, type Row, type TableChange } from './replay/compare'
+import { compareRecordings, LATER_ANSWER_FIELDS, LATER_COLUMNS, LATER_NUMBERED_COLUMNS, type Recording, type Row, type TableChange } from './replay/compare'
 
 // W86c2: the replay's two allowances for what W86c2 adds (migration 038's column, and an event's store credit refund
 // naming its event booking), through compareRecordings itself. Each passes over only the one thing it names: anything
@@ -136,6 +136,33 @@ describe("W89b (migration 039, WQ133): an order's number, which recordings made 
     expect(compareRecordings(recording({}, [{ orderId: 'orders#1' }]), recording({}, [{ orderId: 'orders#1', order_number: '10001' }]))).toHaveLength(1)
     expect(compareRecordings(recording({ orders: added(order({ order_number: '10001' })) }), recording({ orders: added(order({ order_number: '10002' })) }))).toEqual([
       { path: '.tables.orders.added[0].order_number', expected: '10001', actual: '10002' },
+    ])
+  })
+})
+
+describe("W89e (WQ133, brief item 4): the staff Orders list's rows gained the order's number (LATER_ANSWER_FIELDS)", () => {
+  const row = (extra: Row = {}): Row => ({ id: 'orders#1', computed_status: 'complete', payment_status: 'paid', ...extra })
+  const list = (...rows: Row[]): Recording => recording({}, [[...rows]])
+
+  it('names one answer field, of one read', () => {
+    expect(LATER_ANSWER_FIELDS).toEqual({ order_number: 'the staff Orders list (orders.list)' })
+  })
+
+  it("a list row the recording holds without its number, now PAD-10001 or more: no difference", () => {
+    expect(compareRecordings(list(row()), list(row({ order_number: 'PAD-10001' })))).toEqual([])
+    expect(compareRecordings(list(row(), row({ id: 'orders#2' })), list(row({ order_number: 'PAD-10002' }), row({ id: 'orders#2', order_number: 'PAD-10437' })))).toEqual([])
+  })
+
+  it('anything else is a difference: a plain number, under 10001, not PAD-, another field, a row that is no order list\'s, an answer that is no list', () => {
+    for (const odd of ['10001', 10001, 'PAD-10000', 'PAD-1.5', 'pad-10001', null]) {
+      expect(compareRecordings(list(row()), list(row({ order_number: odd }))), String(odd)).toEqual([{ path: '.results[0][0].order_number', expected: undefined, actual: odd }])
+    }
+    expect(compareRecordings(list(row()), list(row({ orderNumber: 'PAD-10001' })))).toHaveLength(1)
+    expect(compareRecordings(list({ id: 'orders#1' }), list({ id: 'orders#1', order_number: 'PAD-10001' }))).toHaveLength(1)
+    expect(compareRecordings(recording({}, [row()]), recording({}, [row({ order_number: 'PAD-10001' })]))).toHaveLength(1)
+    // A recording that holds it is compared as any field.
+    expect(compareRecordings(list(row({ order_number: 'PAD-10001' })), list(row({ order_number: 'PAD-10002' })))).toEqual([
+      { path: '.results[0][0].order_number', expected: 'PAD-10001', actual: 'PAD-10002' },
     ])
   })
 })

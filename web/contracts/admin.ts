@@ -1139,8 +1139,11 @@ export const orderListRouteInputSchema = z.object({
   view: z.string().optional(),
 })
 export type OrderListRouteInput = z.infer<typeof orderListRouteInputSchema>
-/** An order as the list answers it: the old row, and (L9) how it was paid, in words: null when nothing says. */
-export const orderListRouteOutputSchema = z.array(adminGetOrdersOutputSchema.element.extend({ payment_method_label: z.string().nullable() }))
+/**
+ * An order as the list answers it: the old row, and (L9) how it was paid, in words: null when nothing says. W89e (WQ133,
+ * additive): its number as the customer sees it, "PAD-10046" (no screen shows it yet: the staff app's own brief).
+ */
+export const orderListRouteOutputSchema = z.array(adminGetOrdersOutputSchema.element.extend({ payment_method_label: z.string().nullable(), order_number: z.string() }))
 export type OrderListRouteOutput = z.infer<typeof orderListRouteOutputSchema>
 
 /** `GET orders/:orderId/lines`: getOrderLineItems. An id that names no order answers no lines, as before. Answers adminGetOrderLineItemsOutputSchema. */

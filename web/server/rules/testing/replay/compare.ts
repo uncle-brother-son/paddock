@@ -437,7 +437,8 @@ export const laterColumnAtItsStart = (path: string, key: string, actual: unknown
  * W89b (migration 039, WQ133): columns numbered by a sequence, added after the recordings were made: an order's number
  * (PAD-10001 upwards). It has no one value to start at, so a recording made before then is passed over only where the
  * new side's row (an added one: a number never changes) holds a whole number of 10001 or more. Anything else there,
- * on any other table or in an answer, is a difference. The sweep numbers each scenario's orders from 10001 again
+ * on any other table or in an answer, is a difference (but the staff Orders list's rows since W89e: LATER_ANSWER_FIELDS,
+ * below). The sweep numbers each scenario's orders from 10001 again
  * (run.ts, `RESTART IDENTITY`), so a recording made after 039 holds them as any column.
  */
 export const LATER_NUMBERED_COLUMNS: Readonly<Record<string, readonly string[]>> = { orders: ['order_number'] }
@@ -447,6 +448,22 @@ export const laterNumberedColumn = (path: string, key: string, actual: unknown):
   const columns = table === undefined ? undefined : LATER_NUMBERED_COLUMNS[table]
   const number = typeof actual === 'number' ? actual : typeof actual === 'string' && /^\d+$/.test(actual) ? Number(actual) : Number.NaN
   return columns !== undefined && columns.includes(key) && Number.isSafeInteger(number) && number >= 10001
+}
+
+/**
+ * W89e (brief item 4, WQ133): the staff Orders list's answer gained each order's number, "PAD-10046" (an added answer
+ * field, listed here; no screen reads it yet). A recording made before then holds no such field. It is passed over only
+ * on a row of an answer that is a list of rows (`.results[i][j]`), that both sides read as an order list's row (it has
+ * `computed_status`, which only that read answers), and only as `PAD-` and a whole number of 10001 or more. Anything
+ * else in an answer (a plain number, another answer's field) is a difference, as before.
+ */
+export const LATER_ANSWER_FIELDS: Readonly<Record<string, string>> = { order_number: 'the staff Orders list (orders.list)' }
+const LIST_ANSWER_ROW_PATH = /^\.results\[\d+\]\[\d+\]$/
+export const laterAnswerField = (path: string, key: string, expected: Row, actual: Row): boolean => {
+  if (!LIST_ANSWER_ROW_PATH.test(path) || !Object.hasOwn(LATER_ANSWER_FIELDS, key) || !('computed_status' in expected) || !('computed_status' in actual)) return false
+  const shown = actual[key]
+  const number = typeof shown === 'string' && /^PAD-\d+$/.test(shown) ? Number(shown.slice(4)) : Number.NaN
+  return Number.isSafeInteger(number) && number >= 10001
 }
 
 /**
@@ -481,6 +498,8 @@ function walk(path: string, expected: unknown, actual: unknown, out: Difference[
       if (!(key in a) && laterColumnAtItsStart(path, key, b[key])) continue
       // W89b (migration 039): an order's number, which the recording's orders didn't have yet.
       if (!(key in a) && laterNumberedColumn(path, key, b[key])) continue
+      // W89e (WQ133): the staff Orders list's rows gained the order's number, which the recording's answers didn't have.
+      if (!(key in a) && laterAnswerField(path, key, a, b)) continue
       if (!(key in a)) out.push({ path: `${path}.${key}`, expected: undefined, actual: b[key] })
       else if (!(key in b)) out.push({ path: `${path}.${key}`, expected: a[key], actual: undefined })
       // W53 (migration 033): one of the fourteen columns' text, the same to the penny (`0` and `0.00`).

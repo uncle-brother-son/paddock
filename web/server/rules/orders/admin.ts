@@ -193,6 +193,7 @@ export async function listOrders(db: Queryable, input: OrderListRouteInput, read
 SELECT o.id, o.customer_id, o.order_total::text AS order_total, o.payment_status, o.stripe_payment_intent_id, o.promo_code,
        o.discount_amount::text AS discount_amount, o.shipping_address, o.shipping_status, o.tracking_number, o.order_source,
        o.created_at, o.updated_at, o.payment_method, o.reader_payment, ${ORDER_OWED_TOTAL_SQL}::text AS refund_owed_amount,
+       'PAD-' || o.order_number AS order_number,
        c.first_name AS customer_first_name, c.last_name AS customer_last_name, c.email AS customer_email,
        CASE
          WHEN ${ORDER_NEEDS_ACTION_SQL} THEN 'needs_action'

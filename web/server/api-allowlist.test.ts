@@ -24,20 +24,38 @@ const PUBLIC_ROUTES: readonly string[] = [
   'app/api/v1/shop/checkout/email/route.ts',
   'app/api/v1/shop/event-availability/route.ts',
   'app/api/v1/shop/orders/[orderId]/settle/route.ts',
+  'app/api/v1/shop/orders/[orderId]/view/route.ts',
   'app/api/v1/shop/orders/route.ts',
   'app/api/v1/shop/sessions/route.ts',
+  'app/api/v1/shop/waivers/sign/route.ts',
+  'app/api/v1/shop/waivers/view/route.ts',
 ]
-/** W86e: the public routes that are POSTs, each a read (the bag quote: the bag is a body; W89c: the checkout's email check). */
-const PUBLIC_POST_READS: readonly string[] = ['app/api/v1/shop/bag-quote/route.ts', 'app/api/v1/shop/checkout/email/route.ts']
+/**
+ * W86e: the public routes that are POSTs, each a read (the bag quote: the bag is a body; W89c: the checkout's email
+ * check; W89e: a guest's order and waiver page, whose link is a body, never an address).
+ */
+const PUBLIC_POST_READS: readonly string[] = [
+  'app/api/v1/shop/bag-quote/route.ts',
+  'app/api/v1/shop/checkout/email/route.ts',
+  'app/api/v1/shop/orders/[orderId]/view/route.ts',
+  'app/api/v1/shop/waivers/view/route.ts',
+]
+/** W89e (W89a plan L11): the public reads a link opens, each checking its link before anything is read. */
+const PUBLIC_LINK_READS: Readonly<Record<string, RegExp>> = {
+  'app/api/v1/shop/orders/[orderId]/view/route.ts': /if \(!\(await orderTokenFits\(input\.orderId, input\.token\)\)\) throw new ApiError\('NOT_FOUND'/,
+  'app/api/v1/shop/waivers/view/route.ts': /const row = await waiverLinkFits\(input\.link\)\n {2}return row \? readWaiverView\(db, row\) : NO_LONGER_VALID/,
+}
 /**
  * W89c (W89a plan L4, L11): the only public routes that write, each guarded by what it names here: a guest's order
  * (WQ140: always a new email), behind Turnstile, the one public route with a press key; and its settle, which only ever
- * finishes or undoes the one order its link token opens.
+ * finishes or undoes the one order its link token opens. W89e: a guest's waiver Sign, only the row its link opens.
  */
 const PUBLIC_WRITES: Readonly<Record<string, { guard: RegExp; idempotent: boolean }>> = {
   // W89c2 (W89c review S3, S7): Turnstile, for Pay's widget, inside the route's gate (run before its press key is claimed).
   'app/api/v1/shop/orders/route.ts': { guard: /\bgate: async \(request\) => \{(?:(?!\n {4}\},)[\s\S])*turnstilePasses\(request, 'pay'\)/, idempotent: true },
   'app/api/v1/shop/orders/[orderId]/settle/route.ts': { guard: /orderTokenFits\(input\.orderId, input\.token\)/, idempotent: false },
+  // W89e (W89a plan 6.3, L11): a guest's Sign, which signs only the one row its waiver link opens, safe twice.
+  'app/api/v1/shop/waivers/sign/route.ts': { guard: /const row = await waiverLinkFits\(input\.link\)\n {2}if \(!row\) return NO_LONGER_VALID/, idempotent: false },
 }
 /** A file Next answers requests with, whatever its extension. */
 const ROUTE_FILE = /^route\.(ts|tsx|js|jsx|mjs|cjs|mts|cts)$/
@@ -73,8 +91,11 @@ describe('the only routes are app/api/v1 and the two webhooks (W70a, L4)', () =>
       if (write?.idempotent) expect(sourceOf(file), file).toMatch(/\bidempotent: true\b/)
       else expect(sourceOf(file), file).not.toMatch(/idempotent/)
       if (write) expect(sourceOf(file), file).toMatch(write.guard)
+      const linkRead = PUBLIC_LINK_READS[file]
+      if (linkRead) expect(sourceOf(file), file).toMatch(linkRead)
     }
     expect(Object.keys(PUBLIC_WRITES).filter((file) => !PUBLIC_ROUTES.includes(file))).toEqual([])
+    expect(Object.keys(PUBLIC_LINK_READS).filter((file) => !PUBLIC_POST_READS.includes(file))).toEqual([])
     expect(Object.entries(PUBLIC_WRITES).filter(([, write]) => write.idempotent).map(([file]) => file)).toEqual(['app/api/v1/shop/orders/route.ts'])
     // Every route says who it answers as a literal in its own file, so the check above can't be stepped round.
     expect(routes.filter((file) => !/\bauth\s*:\s*'(staff|staff_sign_in|customer|customer_sign_in|public)'/.test(sourceOf(file)))).toEqual([])

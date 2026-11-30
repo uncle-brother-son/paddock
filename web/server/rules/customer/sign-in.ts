@@ -223,17 +223,39 @@ export function createSignInCustomer(db: Db, login: Login, input: CustomerSignIn
 }
 
 /**
+ * W89e (WQ103, W89a plan 8): an order that isn't paid: a checkout still being paid (`pending`, its rows written by T1
+ * before the money is taken), or one whose payment failed. Every other state was paid once (paid, partly refunded,
+ * refunded). Alias `uo`.
+ */
+const UNPAID_ORDER_SQL = "uo.payment_status IN ('pending', 'failed')"
+
+/**
  * Which account sections show (backend log 25), from what the customer has ever had: a session booking, an event
- * booking, an order (any state, cancelled included: their history is there); a membership, a pass, store credit (any
- * row of its ledger, or a balance: an imported balance may have no row), which stay once had. One statement.
+ * booking, an order (cancelled included: their history is there); a membership, a pass, store credit (any row of its
+ * ledger, or a balance: an imported balance may have no row), which stay once had. One statement.
+ *
+ * W89e (WQ103: a section unlocks only on a paid or confirmed row, never an unpaid or abandoned checkout): a booking,
+ * an event booking, a membership or a pass counts unless an unpaid order holds it (its own line on that order: a
+ * booking with no order, as many staff bookings, counts); an order counts once paid (paid, partly refunded, refunded).
+ * So T1's rows count only after T2, and an order undone takes its rows with it. A bought membership's row (active, no
+ * subscription yet) and a pass are lines of their order, so they wait for it too. Store credit as before: a
+ * redemption on a pending order is credit the customer already had.
  */
 const ME_SQL = `
 SELECT c.first_name, c.email,
-  EXISTS (SELECT 1 FROM bookings b WHERE b.customer_id = c.id) AS bookings,
-  EXISTS (SELECT 1 FROM event_bookings eb WHERE eb.customer_id = c.id) AS events,
-  EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id) AS orders,
-  EXISTS (SELECT 1 FROM customer_memberships m WHERE m.customer_id = c.id) AS membership,
-  EXISTS (SELECT 1 FROM customer_session_passes p WHERE p.customer_id = c.id) AS passes,
+  EXISTS (SELECT 1 FROM bookings b WHERE b.customer_id = c.id
+            AND NOT EXISTS (SELECT 1 FROM order_line_items l JOIN orders uo ON uo.id = l.order_id
+                             WHERE l.booking_id = b.id AND l.item_type = 'booking' AND ${UNPAID_ORDER_SQL})) AS bookings,
+  EXISTS (SELECT 1 FROM event_bookings eb WHERE eb.customer_id = c.id
+            AND NOT EXISTS (SELECT 1 FROM order_line_items l JOIN orders uo ON uo.id = l.order_id
+                             WHERE l.event_booking_id = eb.id AND ${UNPAID_ORDER_SQL})) AS events,
+  EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id AND o.payment_status IN ('paid', 'partially_refunded', 'refunded')) AS orders,
+  EXISTS (SELECT 1 FROM customer_memberships m WHERE m.customer_id = c.id
+            AND NOT EXISTS (SELECT 1 FROM order_line_items l JOIN orders uo ON uo.id = l.order_id
+                             WHERE l.id = m.order_line_item_id AND ${UNPAID_ORDER_SQL})) AS membership,
+  EXISTS (SELECT 1 FROM customer_session_passes p WHERE p.customer_id = c.id
+            AND NOT EXISTS (SELECT 1 FROM order_line_items l JOIN orders uo ON uo.id = l.order_id
+                             WHERE l.id = p.order_line_item_id AND ${UNPAID_ORDER_SQL})) AS passes,
   (c.store_credit_balance > 0 OR EXISTS (SELECT 1 FROM store_credit_transactions s WHERE s.customer_id = c.id)) AS store_credit
 FROM customers c
 WHERE c.id = $1::uuid`

@@ -1,7 +1,7 @@
 // Brief W89c (W89a plan L11, section 7): a link that proves who may see or finish one website order, signed, not stored:
 // HMAC-SHA256 with a Worker secret (LINK_SIGNING_SECRET), over its scope, the record's id and when it ends. W89c needs
-// the order's (`order:<id>`, 400 days, so an email's "View your order" keeps working): a guest's settle takes it. W89e
-// adds the waivers' (`waiver:<guest|attendee>:<row id>`) and the order read. A token is never logged (log.ts redacts
+// the order's (`order:<id>`, 400 days, so an email's "View your order" keeps working): a guest's settle and (W89e) the
+// order read take it. W89e adds the waivers' (`waiver:<guest|attendee>:<row id>`, below). A token is never logged (log.ts redacts
 // its shape) and goes in a request's body, never its address.
 import 'server-only'
 
@@ -67,4 +67,41 @@ export async function signOrderToken(orderId: string, now?: number): Promise<str
 export async function orderTokenFits(orderId: string, token: string, now?: number): Promise<boolean> {
   const secret = linkSigningSecret()
   return secret ? linkTokenFits('order', orderId, token, secret, now) : false
+}
+
+// Brief W89e (W89a plan L11, 6.3; WQ135): a guest's waiver link, one per row: a session guest's place
+// (`booking_guests`) or an event attendee's (`event_attendees`), signed over `waiver:<guest|attendee>:<row id>`. It
+// lasts 400 days from when it is made, so the signed copy's "view the waiver you signed" keeps working (WQ135); signing
+// itself is allowed only while the booking is live and before its session or event ends, which the database decides
+// (waivers/guest-waiver.ts), never the token. The link names its row, so the whole of it is one string for the page's
+// address (`/waiver/<link>`): `<guest|attendee>.<row id>.<the token>`. The token part has the order token's shape, so
+// the log's redaction (log.ts) takes it out wherever the link is written.
+
+/** Which row a waiver link is for. */
+export type WaiverLinkKind = 'guest' | 'attendee'
+
+/** A waiver link lasts 400 days (WQ135). */
+export const WAIVER_TOKEN_DAYS = 400
+
+const WAIVER_LINK = /^(guest|attendee)\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(v1\.\d{9,12}\.[A-Za-z0-9_-]{43})$/
+
+/** The waiver link for one row, or null when the secret isn't set. */
+export async function signWaiverLink(kind: WaiverLinkKind, rowId: string, now?: number): Promise<string | null> {
+  const secret = linkSigningSecret()
+  if (!secret) return null
+  const id = rowId.toLowerCase()
+  return `${kind}.${id}.${await signLinkToken(`waiver:${kind}`, id, WAIVER_TOKEN_DAYS, secret, now)}`
+}
+
+/**
+ * The row a waiver link opens, or null: not a link's shape, signed for another row or kind, changed, ended (400 days),
+ * or the secret isn't set. The signature is checked by linkTokenFits (WebCrypto's verify: constant time).
+ */
+export async function waiverLinkFits(link: string, now?: number): Promise<{ kind: WaiverLinkKind; rowId: string } | null> {
+  const secret = linkSigningSecret()
+  const parts = WAIVER_LINK.exec(link)
+  if (!secret || !parts) return null
+  const kind = parts[1] as WaiverLinkKind
+  const rowId = parts[2] as string
+  return (await linkTokenFits(`waiver:${kind}`, rowId, parts[3] as string, secret, now)) ? { kind, rowId } : null
 }
