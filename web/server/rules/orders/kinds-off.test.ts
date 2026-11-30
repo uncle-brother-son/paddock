@@ -7,6 +7,7 @@ import { cardMovePathOff, membershipChangePathOff, paymentDatePathOff, paymentRe
 import { customerCancelPathOff } from '@/server/rules/customer/cancel-switch'
 import { eventCancelPathOff, orderRefundPathOff } from '@/server/rules/refunds/refund-switch'
 import { ORDER_KINDS, orderPathOff, type OrderKind } from './order-switch'
+import { websiteOrdersOff } from './website-switch'
 
 // Brief W68 item 2 (H5; lead call L-H3; the W45 audit's rows 50 and 59): every switch kind is a stop. With one kind off and
 // every other on, what it gates refuses (or, for the lapse sweep, pauses): nothing is done another way. One test per kind;
@@ -36,6 +37,8 @@ const GATES: Readonly<Record<OrderKind, (switchValue: string) => Promise<string 
   },
   payment_retries: (on) => paymentRetryPathOff(on)?.code ?? null,
   plan_changes: (on) => planChangePathOff(on)?.code ?? null,
+  // W89c (W89a plan L19): the website's orders and the checkout's email check.
+  website_orders: (on) => websiteOrdersOff(on)?.code ?? null,
 }
 const EXPECTED: Readonly<Record<OrderKind, string>> = {
   no_stripe: 'ORDER_PATH_OFF',
@@ -53,6 +56,7 @@ const EXPECTED: Readonly<Record<OrderKind, string>> = {
   lapse_sweep: 'paused',
   payment_retries: 'MEMBERSHIP_PATH_OFF',
   plan_changes: 'MEMBERSHIP_PATH_OFF',
+  website_orders: 'ORDER_PATH_OFF',
 }
 
 describe('every switch kind off refuses or pauses (W68, H5)', () => {

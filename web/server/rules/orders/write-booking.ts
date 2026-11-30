@@ -19,6 +19,11 @@ export interface SeatToWrite {
   /** The promo's share of this seat, taken off unitPrice as createOrder took it off the written seat (W09). */
   discount: number
   payBy: PayBy
+  /**
+   * W89c (W89a plan L14): the website's account holder accepted the waiver at checkout: its version, written on this
+   * seat with the time and method `checkout`. Null (every staff seat, and every guest's): not accepted here.
+   */
+  waiverVersion?: string | null
 }
 
 export interface BookingToWrite {
@@ -44,8 +49,13 @@ export interface BookingToWrite {
   bandId: string | null
   /** Trimmed, at most 500 characters, null when empty. */
   specialRequests: string | null
-  /** In the order given: seat 1 is the account holder. */
+  /** In the order given: seat 1 is the account holder (W89c: a guest when `holderAway`). */
   seats: readonly SeatToWrite[]
+  /**
+   * W89c (backend log 1): the payer doesn't attend, so seat 1 is a guest and everyone is under the 18+ tick, which the
+   * rule required even for one person: it is stamped whatever the party size.
+   */
+  holderAway?: true
   /** W86c1: the basket line a refusal names, for a basket sent in list form (W86b: none for single fields). */
   line?: BasketLineRef
 }
@@ -132,7 +142,7 @@ b AS (
   SELECT * FROM jsonb_to_recordset($1::jsonb)
     AS b(id uuid, session_id uuid, booking_type text, party int, price_paid numeric, redemption_source text,
          redeemed_membership_id uuid, redeemed_session_pass_id uuid, pass_to_claim uuid, band_id uuid, credit_period_id uuid,
-         special_requests text)
+         special_requests text, holder_away boolean)
 ),
 capacity AS (
   UPDATE sessions s
@@ -185,21 +195,24 @@ booking AS (
      guests_over_18_confirmed_at)
   SELECT b.id, capacity.id, $2::uuid, b.party, 'confirmed', b.price_paid, b.redemption_source, capacity.start_time, capacity.end_time,
          b.redeemed_membership_id, b.redeemed_session_pass_id, b.band_id, b.credit_period_id, b.special_requests,
-         CASE WHEN b.party > 1 THEN now() END
+         CASE WHEN b.party > 1 OR b.holder_away IS TRUE THEN now() END
   FROM b
   JOIN capacity ON capacity.id = b.session_id
   WHERE (SELECT ok FROM go)
   RETURNING id
 ),
 seats AS (
-  INSERT INTO booking_guests (booking_id, guest_type, guest_name, guest_email, date_of_birth, waiver_accepted, unit_price, pay_by, created_at)
-  SELECT booking.id, g.guest_type, g.guest_name, g.guest_email, g.date_of_birth, false, g.unit_price - g.discount, g.pay_by,
-         clock.at + g.seat_no * interval '1 millisecond'
+  INSERT INTO booking_guests
+    (booking_id, guest_type, guest_name, guest_email, date_of_birth, waiver_accepted, waiver_version, waiver_accepted_at, waiver_method,
+     unit_price, pay_by, created_at)
+  SELECT booking.id, g.guest_type, g.guest_name, g.guest_email, g.date_of_birth, g.waiver_version IS NOT NULL, g.waiver_version,
+         CASE WHEN g.waiver_version IS NOT NULL THEN now() END, CASE WHEN g.waiver_version IS NOT NULL THEN 'checkout' END,
+         g.unit_price - g.discount, g.pay_by, clock.at + g.seat_no * interval '1 millisecond'
   FROM booking
   CROSS JOIN clock
   JOIN jsonb_to_recordset($3::jsonb)
     AS g(booking_id uuid, seat_no int, guest_type text, guest_name text, guest_email text, date_of_birth date, unit_price numeric,
-         discount numeric, pay_by text)
+         discount numeric, pay_by text, waiver_version text)
     ON g.booking_id = booking.id
   RETURNING id
 ),
@@ -294,6 +307,7 @@ export function bookingsParams(bookings: ReadonlyArray<BookingToWrite & { id: st
       band_id: booking.bandId,
       credit_period_id: booking.creditPeriodId,
       special_requests: booking.specialRequests,
+      holder_away: booking.holderAway === true,
     })),
     bookings[0]?.customerId ?? null,
     bookings.flatMap((booking) =>
@@ -307,6 +321,7 @@ export function bookingsParams(bookings: ReadonlyArray<BookingToWrite & { id: st
         unit_price: seat.unitPrice,
         discount: seat.discount,
         pay_by: seat.payBy,
+        waiver_version: seat.waiverVersion ?? null,
       }))
     ),
     order?.orderId ?? null,

@@ -4,7 +4,6 @@ import { GET as detailsRoute } from '@/app/api/v1/customer/details/route'
 import { POST as customerRoute } from '@/app/api/v1/customer/bag-quote/route'
 import { POST as publicRoute } from '@/app/api/v1/shop/bag-quote/route'
 import type { Db } from '@/server/db'
-import { ApiError } from '@/server/http/errors'
 import { insert } from '@/server/rules/testing/database'
 import { ID, seed } from '@/server/rules/testing/replay/scenarios'
 import { startReplay, type ReplayEnvironment } from '@/server/rules/testing/sweep/run'
@@ -194,17 +193,34 @@ describe('the account holder not attending (backend log 1, W89a plan L16)', () =
     expect(answer.bookings[0]?.problem?.reason).toBe('already_booked_that_day')
   })
 
-  it('the order refuses it until W89c (NOT_BUILT), and an add-on credit left to the Worker too, with nothing touched', async () => {
+  it('W89c places both (the order refused them with NOT_BUILT until then): seat 1 a guest with no date of birth and the 18+ stamp; an add-on the Worker found no Herd credit for, paid', async () => {
     const base: PlaceOrderInput = {
       customerId: ID.customer,
       bookings: [{ sessionId: DAY15, guests: [{ name: 'Ann Guest' }], redemptionSource: 'paid', accountHolderAttending: false, guestsOver18Confirmed: true }],
       payment: { method: 'cash' },
+      // One seat at the public price: the payer is quoted for nobody.
+      confirmed: { toCollect: 20 },
     }
-    const options = { actor: { type: 'staff' as const, id: ID.staff }, requestId: 'w89b-not-built' }
-    await expect(placeOrder(db, base, options)).rejects.toMatchObject({ code: 'NOT_BUILT' })
-    const auto: PlaceOrderInput = { ...base, bookings: [{ sessionId: DAY15, guests: [you], redemptionSource: 'paid', addons: [{ addonId: ID.addon, quantity: 1, redemptionSource: 'auto' }] }] }
-    await expect(placeOrder(db, auto, options)).rejects.toBeInstanceOf(ApiError)
-    await expect(placeOrder(db, auto, options)).rejects.toMatchObject({ code: 'NOT_BUILT' })
+    const options = { actor: { type: 'staff' as const, id: ID.staff }, requestId: 'w89c-placed' }
+    const away = await during([], async () => {
+      const tx = holder.db as Db
+      const placed = await placeOrder(tx, base, options)
+      const seats = await tx.query('SELECT guest_type, guest_name, date_of_birth, unit_price::text AS unit_price, waiver_accepted FROM booking_guests WHERE booking_id = $1', [placed.bookingId])
+      const [stamp] = await tx.query<{ stamped: boolean }>('SELECT guests_over_18_confirmed_at IS NOT NULL AS stamped FROM bookings WHERE id = $1', [placed.bookingId])
+      return { seats, stamped: stamp?.stamped }
+    })
+    expect(away).toEqual({ seats: [{ guest_type: 'additional_guest', guest_name: 'Ann Guest', date_of_birth: null, unit_price: '20.00', waiver_accepted: false }], stamped: true })
+    const auto: PlaceOrderInput = {
+      ...base,
+      bookings: [{ sessionId: DAY15, guests: [you], redemptionSource: 'paid', addons: [{ addonId: ID.addon, quantity: 1, redemptionSource: 'auto' }] }],
+      confirmed: { toCollect: 25 },
+    }
+    const lines = await during([], async () => {
+      const tx = holder.db as Db
+      const placed = await placeOrder(tx, auto, options)
+      return tx.query('SELECT redemption_source, redeemed_membership_id FROM addon_order_lines WHERE booking_id = $1', [placed.bookingId])
+    })
+    expect(lines).toEqual([{ redemption_source: 'paid', redeemed_membership_id: null }])
     expect(await db.query("SELECT 1 FROM bookings WHERE session_id = $1 AND status <> 'cancelled'", [DAY15])).toEqual([])
   })
 })

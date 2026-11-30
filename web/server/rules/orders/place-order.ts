@@ -63,7 +63,7 @@ import {
 import { finaliseOrder, MEMBERSHIP_DEFINITE, membershipPrecheck, type FinaliseOutcome } from './finalise-order'
 import { generateGiftCardCode } from './gift-card-code'
 import { loadBasketFacts, type BasketFacts } from './load-basket'
-import { lockForOrder, type HeldLocks } from './locks'
+import { lockForOrder, type HeldLocks, type LockTargets } from './locks'
 import { pence } from './collect-saved-card'
 import { bookingRefusal, orderRefusal, paymentUnconfirmed, refusalDetails } from './order-refusal'
 import {
@@ -157,10 +157,6 @@ function refuseUnreadable(input: PlaceOrderInput): void {
   if (shape) throw orderRefusal(shape)
 }
 
-/** W89b: an order with a booking its payer doesn't attend, or an add-on credit left to the Worker, is W89c's. */
-export const WEBSITE_CHOICES_NOT_BUILT_MESSAGE =
-  "A booking the payer doesn't attend, or an add-on credit chosen by the booking system, can't be placed yet. Nothing was changed."
-
 /** createOrder's first checks, which need no database. */
 function refuseAtEntry(input: PlaceOrderInput, listForm: boolean): void {
   if (!input.customerId) throw orderRefusal({ stage: 'validation', reason: 'customer_id_required' })
@@ -174,11 +170,8 @@ function refuseAtEntry(input: PlaceOrderInput, listForm: boolean): void {
     giftCards.length === 0 &&
     events.length === 0
   if (empty) throw orderRefusal({ stage: 'validation', reason: 'empty_order' })
-  // W89b: the website's two new choices are priced by the checkout quote; W89c places them (seat 1 a guest when the
-  // payer doesn't attend, and an add-on credit the Worker chose). Until then the order refuses them, nothing touched.
-  if (bookings.some((booking) => booking.accountHolderAttending === false || (booking.addons ?? []).some((line) => line.redemptionSource === 'auto'))) {
-    throw new ApiError('NOT_BUILT', WEBSITE_CHOICES_NOT_BUILT_MESSAGE)
-  }
+  // W89c: the website's two choices W89b priced are placed now (seat 1 a guest when the payer doesn't attend, L16; an
+  // add-on credit the Worker chose, L17), where until W89c the order refused them with NOT_BUILT.
   const removed = bookings.findIndex((booking) => booking.redemptionSource === 'gift_card')
   if (removed >= 0) {
     const line = listForm ? { line: lineRef('booking', removed, bookings[removed]?.lineId) } : {}
@@ -263,7 +256,7 @@ const bookingLineKey = (index: number): string => (index === 0 ? 'booking' : `bo
  * the customer already had. `ids` are the ids T1 gave the bookings (the pending record names them). A refusal names the
  * booking's line when the basket came as lists (`listForm`).
  */
-function bookingsToWrite(
+export function bookingsToWrite(
   input: PlaceOrderInput,
   lists: BasketLists,
   facts: BasketFacts,
@@ -272,7 +265,13 @@ function bookingsToWrite(
   newPassId: string | null,
   newMembership: { id: string; creditPeriodId: string | null } | null,
   ids: readonly string[],
-  listForm: boolean
+  listForm: boolean,
+  /**
+   * W89c (W89a plan L14): the website's account holder ticked the Health & Safety waiver at checkout: its version (the
+   * info page's last published date, WQ94), recorded on their own seat (method `checkout`). Null or missing: none, as
+   * every staff booking.
+   */
+  holderWaiverVersion: string | null = null
 ): BookingToWrite[] {
   return lists.bookings.map((booking, index) => {
     const quoted = quote.bookings[index]
@@ -310,6 +309,9 @@ function bookingsToWrite(
         : source === 'auto' && cover?.kind === 'session_pass'
           ? cover.id
           : null
+    // W89c (backend log 1, W89a plan L16): the payer not attending: seat 1 is a guest like the others (no date of birth,
+    // covered by the 18+ tick, which the rule asked for even for one person), and nobody signs a waiver here.
+    const attends = booking.accountHolderAttending !== false
 
     return {
       id: ids[index] as string,
@@ -325,11 +327,13 @@ function bookingsToWrite(
       passToClaim: seat1 === 'session_pass_credit' ? passId : null,
       bandId: session.band_id,
       specialRequests: quoted.specialRequests,
+      ...(attends ? {} : { holderAway: true }),
       seats: booking.guests.map((guest, i) => ({
-        guestType: i === 0 ? 'account_holder' : 'additional_guest',
+        guestType: i === 0 && attends ? 'account_holder' : 'additional_guest',
         name: (guest.name ?? '').trim(),
         email: guest.email?.trim() || null,
-        dateOfBirth: i === 0 ? guest.dateOfBirth ?? null : null,
+        dateOfBirth: i === 0 && attends ? guest.dateOfBirth ?? null : null,
+        waiverVersion: i === 0 && attends ? holderWaiverVersion : null,
         // W13: seat 1 of a buy-new membership booking at the new plan's terms (createBooking quoted it once
         // the membership existed: a Peak seat a Core plan doesn't cover is paid at the member price).
         unitPrice: isPublic ? (i === 0 && buysNewMembership && typeof quoted.seats[0]?.unitPrice === 'number' ? quoted.seats[0].unitPrice.toFixed(2) : (seatPrices[i]?.unit_price ?? null)) : null,
@@ -403,11 +407,11 @@ card AS (
 go AS (SELECT (SELECT count(*) FROM card) = jsonb_array_length($2::jsonb) AS ok),
 o AS (
   INSERT INTO orders (customer_id, order_total, payment_status, order_source, shipping_address, promo_code, discount_amount, payment_method, reader_payment)
-  SELECT $1::uuid, $3::numeric, CASE WHEN $19::jsonb IS NULL THEN 'paid' ELSE 'pending' END, 'staff_created', $4::jsonb, $13::text,
+  SELECT $1::uuid, $3::numeric, CASE WHEN $19::jsonb IS NULL THEN 'paid' ELSE 'pending' END, $21::text, $4::jsonb, $13::text,
          $14::numeric, $5::text, $19::jsonb || jsonb_build_object('created_at', now())
   FROM go
   WHERE go.ok
-  RETURNING id
+  RETURNING id, order_number
 ),
 promo_redemption AS (
   INSERT INTO promo_code_redemptions (promo_code_id, order_id, customer_id, discount_amount)
@@ -436,14 +440,26 @@ event_booking AS (
   RETURNING id, event_id
 ),
 attendees AS (
-  INSERT INTO event_attendees (event_booking_id, attendee_type, name, email, date_of_birth, unit_price, price_level, created_at)
+  INSERT INTO event_attendees
+    (event_booking_id, attendee_type, name, email, date_of_birth, unit_price, price_level, created_at,
+     waiver_accepted, waiver_version, waiver_accepted_at, waiver_method,
+     event_waiver_accepted, event_waiver_version, event_waiver_accepted_at, event_waiver_method)
   SELECT event_booking.id, a.attendee_type, a.name, a.email, a.date_of_birth, a.unit_price, a.price_level,
-         clock.at + a.position * interval '1 millisecond'
+         clock.at + a.position * interval '1 millisecond',
+         a.waiver_version IS NOT NULL, a.waiver_version, CASE WHEN a.waiver_version IS NOT NULL THEN now() END,
+         CASE WHEN a.waiver_version IS NOT NULL THEN 'checkout' END,
+         w.event_waiver, CASE WHEN w.event_waiver THEN ev.extra_waiver_version END, CASE WHEN w.event_waiver THEN now() END,
+         CASE WHEN w.event_waiver THEN 'checkout' END
   FROM event_booking
   CROSS JOIN clock
+  JOIN events ev ON ev.id = event_booking.event_id
   JOIN jsonb_to_recordset($12::jsonb)
-    AS a(event_id uuid, position int, attendee_type text, name text, email text, date_of_birth date, unit_price numeric, price_level text)
+    AS a(event_id uuid, position int, attendee_type text, name text, email text, date_of_birth date, unit_price numeric, price_level text,
+         waiver_version text, event_waiver boolean)
     ON a.event_id = event_booking.event_id
+  -- W89c (W89a plan L14): the event's own waiver is recorded at checkout only when it has one, at the version staff check
+  -- it against (events.extra_waiver_version, the Sanity text's fingerprint), as the desk's check-in records it.
+  CROSS JOIN LATERAL (SELECT a.event_waiver IS TRUE AND ev.has_extra_waiver AND ev.extra_waiver_version IS NOT NULL AS event_waiver) w
   RETURNING id
 ),
 lines AS (
@@ -537,6 +553,7 @@ gift_card_redemption AS (
   RETURNING id
 )
 SELECT (SELECT id FROM o) AS order_id,
+       (SELECT order_number FROM o) AS order_number,
        (SELECT at::text FROM clock) AS lines_at,
        (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', id, 'code', code)), '[]'::jsonb) FROM card) AS gift_cards,
        (SELECT id FROM passes) AS session_pass_id,
@@ -563,6 +580,8 @@ SELECT (SELECT id FROM o) AS order_id,
 interface OrderWritten {
   /** Null when a gift card's code was taken: nothing was written. */
   order_id: string | null
+  /** W89c (WQ133): the order's number (orders.order_number, a bigint: text or a number by driver). */
+  order_number: string | number | null
   lines_at: string
   /** W86c1: every gift card bought, with its code (in no particular order: matched to the basket by code). */
   gift_cards: Array<{ id: string; code: string }>
@@ -607,7 +626,7 @@ const ORDER_LINE_KINDS = new Set(['event', 'addon', 'product', 'membership', 'se
  * then the booking drawing its credit). Its id is made here, so the pending record can name it. It is
  * written active with no subscription (as createOrder's reader branch wrote it); T2 patches it.
  */
-type BoughtMembership = {
+export type BoughtMembership = {
   id: string
   plan_id: string
   start_date: string
@@ -616,8 +635,10 @@ type BoughtMembership = {
   billing_frequency: 'monthly' | 'yearly'
 }
 
-interface OrderToWrite {
+export interface OrderToWrite {
   orderId: string
+  /** W89c (WQ133): the order's number, as migration 039 gave it. */
+  orderNumber: number
   /** What orders.payment_method recorded (W03-decisions Q9). */
   paymentMethod: string | null
   linesAt: string
@@ -635,7 +656,12 @@ interface OrderToWrite {
  * event's own quote (`quote.events[j]`); each attendee names its event, so it joins its own event booking, and their
  * times count on across the events, so no two tie.
  */
-function eventsToWrite(lists: BasketLists, quote: BasketQuoteOutput, options: PlaceOrderOptions): { events: Array<Record<string, unknown>>; attendees: Array<Record<string, unknown>> } {
+function eventsToWrite(
+  lists: BasketLists,
+  quote: BasketQuoteOutput,
+  options: PlaceOrderOptions,
+  holderWaivers: HolderWaivers | null
+): { events: Array<Record<string, unknown>>; attendees: Array<Record<string, unknown>> } {
   let position = 0
   const written = lists.events.map((event, j) => {
     const quoted = quote.events[j]
@@ -654,15 +680,19 @@ function eventsToWrite(lists: BasketLists, quote: BasketQuoteOutput, options: Pl
       attendees: quoted.places.map((place, i) => {
         const attendee = inOrder[i] as BasketEventAttendee
         position += 1
+        // W89c (W89a plan L14): the website's account holder's own waivers, ticked at checkout, on their own place.
+        const holder = place.attendeeType === 'account_holder'
         return {
           event_id: quoted.eventId,
           position,
           attendee_type: place.attendeeType,
           name: (attendee.name ?? '').trim(),
           email: attendee.email?.trim() || null,
-          date_of_birth: place.attendeeType === 'account_holder' ? attendee.dateOfBirth ?? null : null,
+          date_of_birth: holder ? attendee.dateOfBirth ?? null : null,
           unit_price: Math.max(0, round2(place.unitPrice - place.discount)),
           price_level: place.priceLevel,
+          waiver_version: holder ? (holderWaivers?.safety ?? null) : null,
+          event_waiver: holder && holderWaivers?.eventWaiver === true,
         }
       }),
     }
@@ -671,10 +701,25 @@ function eventsToWrite(lists: BasketLists, quote: BasketQuoteOutput, options: Pl
 }
 
 /**
+ * W89c (W89a plan L14): the website's account holder's own waivers at checkout, for each event they attend: the Health &
+ * Safety version (the info page's last published date, WQ94), and whether they ticked the event's own waiver.
+ */
+export interface HolderWaivers {
+  safety: string | null
+  eventWaiver: boolean
+}
+
+/** W89c: what only a website order writes differently: where it came from (`online`), and the holder's waivers. */
+export interface WebsiteWrites {
+  orderSource: 'online'
+  holderWaivers: HolderWaivers
+}
+
+/**
  * The order statement, run again with a new code while the gift card's code was taken. `snapshot` is
  * the pending record of an order with a card still to charge (W10), null for one finished in T1.
  */
-async function writeOrder(
+export async function writeOrder(
   tx: Tx,
   input: PlaceOrderInput,
   lists: BasketLists,
@@ -684,7 +729,8 @@ async function writeOrder(
   options: PlaceOrderOptions,
   snapshot: PendingSnapshot | null,
   boughtMembership: BoughtMembership | null,
-  listForm: boolean
+  listForm: boolean,
+  website: WebsiteWrites | null = null
 ): Promise<OrderToWrite> {
   const customerId = input.customerId as string
   const products = input.products ?? []
@@ -707,8 +753,9 @@ async function writeOrder(
   // W13: on the card, a membership's first invoice is the card's too (createOrder recorded 'card' for any
   // subscription; Q9's table now decides, with the first invoice counted as taken by the card).
   const firstInvoice = snapshot?.method === 'card' ? (snapshot.membership?.first_invoice ?? 0) : 0
+  // W89c: a website order waiting for its payment records none either: T2 records `card` or `split` (W89a plan L1).
   const paymentMethod =
-    snapshot?.method === 'reader'
+    snapshot?.method === 'reader' || snapshot?.method === 'website'
       ? null
       : recordedPaymentMethod(snapshot?.method ?? input.payment?.method, totals.toCollect.cash + firstInvoice, giftCardPaid, storeCredit)
 
@@ -785,7 +832,7 @@ async function writeOrder(
   const delivery = quote.delivery
   // With a card still to charge, T2 saves it (the snapshot says so): a refused card changes nothing about the customer.
   const savedAddress = delivery?.saveToCustomer && !snapshot ? delivery.address : null
-  const { events, attendees } = eventsToWrite(lists, quote, options)
+  const { events, attendees } = eventsToWrite(lists, quote, options, website?.holderWaivers ?? null)
 
   // W09: the promo's use, the store credit (with the address, in the customer's one UPDATE) and the gift cards used to pay.
   if (promo && !locks.promoCodeId) throw unpriced('the promo code it locked')
@@ -819,6 +866,8 @@ async function writeOrder(
         giftCardRedeemed,
         snapshot,
         boughtMembership ? [boughtMembership] : [],
+        // W89c: `online` for the website's (W89a plan 3.1 step 3), as the staff app's always were `staff_created`.
+        website?.orderSource ?? 'staff_created',
       ])
     )[0] as OrderWritten
     if (!written.order_id) {
@@ -875,6 +924,7 @@ async function writeOrder(
     const eventBookingIds = lists.events.map((event) => written.event_bookings.find((row) => row.event_id === event.eventId)?.id as string)
     return {
       orderId: written.order_id,
+      orderNumber: Number(written.order_number),
       paymentMethod,
       linesAt: written.lines_at,
       giftCards: bought as Array<{ id: string; code: string }>,
@@ -888,7 +938,7 @@ async function writeOrder(
  * Each booking's line and add-ons, for the bookings statement, from its own quote and line (W86c1); the add-on credits
  * of all of them together, one entry per membership, so each is claimed once for the whole order.
  */
-function bookingsOrderPart(lists: BasketLists, quote: BasketQuoteOutput, order: OrderToWrite, newMembershipId: string | null): BookingsOrderPart {
+export function bookingsOrderPart(lists: BasketLists, quote: BasketQuoteOutput, order: OrderToWrite, newMembershipId: string | null): BookingsOrderPart {
   const creditsByMembership = new Map<string, number>()
   // W13: on a buy-new membership booking, an add-on credit with no membership named is the new one's (createOrder).
   const from = (addon: { membershipId: string | null }): string | null => addon.membershipId ?? newMembershipId
@@ -1054,8 +1104,34 @@ async function allocateNewMembershipPeriod(tx: Tx, membershipId: string): Promis
  * W86c1: what T1 has learnt that the refusal after a rollback needs (afterRollback): each booking's London day (as the
  * one-booking-a-day trigger words it) and its line, for a basket sent as lists.
  */
-interface T1Seen {
+export interface T1Seen {
   bookingDays: Array<{ day: string; line: BasketLineRef }>
+}
+
+/**
+ * The row locks T1 takes for a basket, in LOCK_ORDER (locks.ts). W86c1: every booking's session, credit and pass, every
+ * event and every gift card used, each kind in id order; for a booking on `auto`, the customer's own credits too, so what
+ * the facts choose from is current until commit. W89c (W89b "Noticed" 2): for an add-on on `auto`, the customer's own
+ * memberships too, so of two orders at once the second reads the add-on credits the first left. Exported for the
+ * website's T1 (website-order.ts), which takes the same.
+ */
+export function orderLockTargets(input: PlaceOrderInput): LockTargets {
+  const lists = basketLists(input)
+  const { bookings } = lists
+  const attached = bookings.flatMap((booking) => booking.addons ?? [])
+  return {
+    customerId: input.customerId as string,
+    sessionIds: bookings.map((booking) => booking.sessionId),
+    creditMembershipIds: bookings.flatMap((booking) => (booking.redemptionSource === 'membership_credit' && booking.membershipId ? [booking.membershipId] : [])),
+    customersOwnCredits: bookings.some((booking) => booking.redemptionSource === 'auto'),
+    customersOwnAddonCredits: attached.some((line) => line.redemptionSource === 'auto'),
+    sessionPassIds: bookings.flatMap((booking) => (booking.redemptionSource === 'session_pass_credit' && booking.sessionPassId ? [booking.sessionPassId] : [])),
+    addonMembershipIds: attached.flatMap((line) => (line.redemptionSource === 'membership_credit' && line.membershipId ? [line.membershipId] : [])),
+    productVariantIds: (input.products ?? []).map((line) => line.productVariantId),
+    eventIds: lists.events.map((event) => event.eventId),
+    promoCode: input.promoCode?.trim() || null,
+    giftCardIds: lists.giftCardsUsed.map((card) => card.giftCardId),
+  }
 }
 
 async function prepare(tx: Tx, input: PlaceOrderInput, options: PlaceOrderOptions, mode: PrepareMode, seen: T1Seen): Promise<Placed> {
@@ -1066,22 +1142,8 @@ async function prepare(tx: Tx, input: PlaceOrderInput, options: PlaceOrderOption
   // An order always has a payment: an empty one is nothing chosen, which the price checks need to see.
   const quoteInput: BasketQuoteInput = { ...basket, payment: input.payment ?? {} }
 
-  // 1. Locks, in LOCK_ORDER, before anything is read: what is read next is then current until commit. W86c1: every
-  //    booking's session, credit and pass, every event and every gift card used, each kind in id order; for a booking
-  //    on `auto`, the customer's own credits too, so what the facts choose from is current until commit.
-  const attached = bookings.flatMap((booking) => booking.addons ?? [])
-  const locks = await lockForOrder(tx, {
-    customerId,
-    sessionIds: bookings.map((booking) => booking.sessionId),
-    creditMembershipIds: bookings.flatMap((booking) => (booking.redemptionSource === 'membership_credit' && booking.membershipId ? [booking.membershipId] : [])),
-    customersOwnCredits: bookings.some((booking) => booking.redemptionSource === 'auto'),
-    sessionPassIds: bookings.flatMap((booking) => (booking.redemptionSource === 'session_pass_credit' && booking.sessionPassId ? [booking.sessionPassId] : [])),
-    addonMembershipIds: attached.flatMap((line) => (line.redemptionSource === 'membership_credit' && line.membershipId ? [line.membershipId] : [])),
-    productVariantIds: (input.products ?? []).map((line) => line.productVariantId),
-    eventIds: lists.events.map((event) => event.eventId),
-    promoCode: input.promoCode?.trim() || null,
-    giftCardIds: lists.giftCardsUsed.map((card) => card.giftCardId),
-  })
+  // 1. Locks, in LOCK_ORDER, before anything is read: what is read next is then current until commit.
+  const locks = await lockForOrder(tx, orderLockTargets(input))
   if (!locks) throw orderRefusal({ stage: 'validation', reason: 'customer_not_found' })
 
   // 2. Everything the price depends on, in one read, and the quote's own sums.
@@ -1300,7 +1362,7 @@ async function afterRollback(db: Db, err: unknown, seen: T1Seen): Promise<unknow
  * Postgres advises: the second attempt sees the other order committed and refuses with
  * time_conflict. Only when T1 opened the transaction: one it joined is its caller's, already failed.
  */
-async function inTransaction<T>(db: Db, work: (tx: Tx) => Promise<T>, seen: T1Seen): Promise<T> {
+export async function inTransaction<T>(db: Db, work: (tx: Tx) => Promise<T>, seen: T1Seen): Promise<T> {
   const opensItsOwn = !inOpenTransaction(db)
   try {
     try {

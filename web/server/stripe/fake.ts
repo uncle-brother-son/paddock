@@ -270,6 +270,8 @@ export class FakeStripe implements StripeClient {
   private readonly setupIntentsById = new Map<string, FakeSetupIntent>()
   /** The reusable cards Stripe generated for a tap, as payment methods: what paymentMethods.retrieve finds. */
   private readonly cardsById = new Map<string, { last4: string; brand: string }>()
+  /** W89c: a website payment's charge (the customer's card in the browser, or a wallet's): the card it took, by charge id. */
+  private readonly chargeCards = new Map<string, { brand: string; last4: string; wallet: string | null }>()
   private readonly subs = new Map<string, FakeSubscription>()
   /** W47r: renewal invoices, by id. */
   private readonly renewalInvoices = new Map<string, FakeRenewalInvoice>()
@@ -697,6 +699,36 @@ export class FakeStripe implements StripeClient {
   }
 
   /**
+   * W89c: the customer confirms a website PaymentIntent in the browser (Stripe Elements' confirmCardPayment, or a
+   * wallet's sheet) and the bank says yes, 3D Secure passed or not asked: it succeeds, taking its whole amount, with a
+   * charge naming the card (brand, last four, a wallet's type). Its card is the saved one it was made with, else a new
+   * one (`paymentMethod`). As Stripe, a cancelled intent can't be confirmed.
+   */
+  confirmCardPayment(id: string, card: { brand?: string; last4?: string; wallet?: string | null; paymentMethod?: string } = {}): void {
+    const intent = this.intents.get(id)
+    if (!intent) throw new Error(`The fake has no PaymentIntent ${id}.`)
+    if (intent.status === 'canceled') {
+      throw fakeStripeErrors.invalid('payment_intent_unexpected_state', "This PaymentIntent's status is canceled: a cancelled PaymentIntent can't be confirmed or captured.")
+    }
+    if (intent.status === 'succeeded') return
+    intent.status = 'succeeded'
+    intent.amount_received = intent.amount
+    intent.payment_method = intent.payment_method ?? card.paymentMethod ?? this.nextId('pm')
+    const charge = this.tapped(this.nextId('ch'))
+    intent.latest_charge = charge
+    this.chargeCards.set(charge, { brand: card.brand ?? 'visa', last4: card.last4 ?? '4242', wallet: card.wallet ?? null })
+  }
+
+  /** W89c: the bank declines the card the customer confirmed with: Stripe leaves the intent waiting for another card. */
+  declineCardPayment(id: string): void {
+    const intent = this.intents.get(id)
+    if (!intent) throw new Error(`The fake has no PaymentIntent ${id}.`)
+    intent.status = 'requires_payment_method'
+    intent.amount_received = 0
+    intent.latest_charge = null
+  }
+
+  /**
    * W11: the customer taps the reader to save a card with no charge: the SetupIntent succeeds. Its
    * attempt names the reusable card Stripe generates (none on the simulated reader). As Stripe, the
    * attempt's card_present carries no last four or brand: those are on the generated card.
@@ -852,8 +884,11 @@ export class FakeStripe implements StripeClient {
         const intent = this.intent(id)
         if (!params?.expand) return intent
         if (params.expand.join() !== 'latest_charge') throw new Error('The fake has not modelled expanding anything but latest_charge.')
+        // W89c: a website payment's charge names its card (and a wallet's type), as a card charge does in Stripe.
+        const card = intent.latest_charge ? this.chargeCards.get(intent.latest_charge) : undefined
         const card_present = { last4: '4242', brand: 'visa', generated_card: this.generatedCards.get(id) ?? null }
-        return { ...intent, latest_charge: intent.latest_charge && { id: intent.latest_charge, created: this.tapTimes.get(intent.latest_charge) ?? intent.created, payment_method_details: { card_present } } }
+        const details = card ? { type: 'card', card: { brand: card.brand, last4: card.last4, wallet: card.wallet ? { type: card.wallet } : null } } : { card_present }
+        return { ...intent, latest_charge: intent.latest_charge && { id: intent.latest_charge, created: this.tapTimes.get(intent.latest_charge) ?? intent.created, payment_method_details: details } }
       }) as unknown as Promise<Stripe.PaymentIntent>,
 
     cancel: (id) =>

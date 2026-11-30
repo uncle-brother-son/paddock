@@ -12,17 +12,32 @@ const APP = path.join(WEB, 'app')
 
 /** The only route files outside `app/api/v1/`, relative to web/. */
 const WEBHOOKS: readonly string[] = ['app/api/sanity/webhook/route.ts', 'app/api/stripe/webhook/route.ts']
-/** W74a, W75a, W77a: the only `app/api/v1/` routes that ask for no sign-in (`auth: 'public'`), each a read of what the site shows anyone. */
+/**
+ * W74a, W75a, W77a: the only `app/api/v1/` routes that ask for no sign-in (`auth: 'public'`), each a read of what the
+ * site shows anyone, but W89c's guest order and its settle (PUBLIC_WRITES).
+ */
 const PUBLIC_ROUTES: readonly string[] = [
   'app/api/v1/shop/availability/route.ts',
   'app/api/v1/shop/bag-quote/route.ts',
   'app/api/v1/shop/booking-days/route.ts',
   'app/api/v1/shop/booking-quote/route.ts',
+  'app/api/v1/shop/checkout/email/route.ts',
   'app/api/v1/shop/event-availability/route.ts',
+  'app/api/v1/shop/orders/[orderId]/settle/route.ts',
+  'app/api/v1/shop/orders/route.ts',
   'app/api/v1/shop/sessions/route.ts',
 ]
-/** W86e: the public routes that are POSTs, each a read (the bag quote: the bag is a body). */
-const PUBLIC_POST_READS: readonly string[] = ['app/api/v1/shop/bag-quote/route.ts']
+/** W86e: the public routes that are POSTs, each a read (the bag quote: the bag is a body; W89c: the checkout's email check). */
+const PUBLIC_POST_READS: readonly string[] = ['app/api/v1/shop/bag-quote/route.ts', 'app/api/v1/shop/checkout/email/route.ts']
+/**
+ * W89c (W89a plan L4, L11): the only public routes that write, each guarded by what it names here: a guest's order
+ * (WQ140: always a new email), behind Turnstile, the one public route with a press key; and its settle, which only ever
+ * finishes or undoes the one order its link token opens.
+ */
+const PUBLIC_WRITES: Readonly<Record<string, { guard: RegExp; idempotent: boolean }>> = {
+  'app/api/v1/shop/orders/route.ts': { guard: /turnstilePasses\(request\)/, idempotent: true },
+  'app/api/v1/shop/orders/[orderId]/settle/route.ts': { guard: /orderTokenFits\(input\.orderId, input\.token\)/, idempotent: false },
+}
 /** A file Next answers requests with, whatever its extension. */
 const ROUTE_FILE = /^route\.(ts|tsx|js|jsx|mjs|cjs|mts|cts)$/
 
@@ -49,10 +64,17 @@ describe('the only routes are app/api/v1 and the two webhooks (W70a, L4)', () =>
     expect(routes.filter((file) => !/^app\/api\/v1\/(staff|customer)\//.test(file))).toEqual(PUBLIC_ROUTES)
     expect(routes.filter((file) => asksNoSignIn(sourceOf(file)))).toEqual(PUBLIC_ROUTES)
     // W86e: the bag quote is a POST (a bag is a body), and still only a read: never idempotent, so it can't be a write.
+    // W89c (L4): the two public writes are named, each with its guard, and only the guest's order takes a press key.
     for (const file of PUBLIC_ROUTES) {
-      expect(sourceOf(file).match(/export const [A-Z]+/g), file).toEqual([PUBLIC_POST_READS.includes(file) ? 'export const POST' : 'export const GET'])
-      expect(sourceOf(file), file).not.toMatch(/idempotent/)
+      const write = PUBLIC_WRITES[file]
+      const post = PUBLIC_POST_READS.includes(file) || write !== undefined
+      expect(sourceOf(file).match(/export const [A-Z]+/g), file).toEqual([post ? 'export const POST' : 'export const GET'])
+      if (write?.idempotent) expect(sourceOf(file), file).toMatch(/\bidempotent: true\b/)
+      else expect(sourceOf(file), file).not.toMatch(/idempotent/)
+      if (write) expect(sourceOf(file), file).toMatch(write.guard)
     }
+    expect(Object.keys(PUBLIC_WRITES).filter((file) => !PUBLIC_ROUTES.includes(file))).toEqual([])
+    expect(Object.entries(PUBLIC_WRITES).filter(([, write]) => write.idempotent).map(([file]) => file)).toEqual(['app/api/v1/shop/orders/route.ts'])
     // Every route says who it answers as a literal in its own file, so the check above can't be stepped round.
     expect(routes.filter((file) => !/\bauth\s*:\s*'(staff|staff_sign_in|customer|customer_sign_in|public)'/.test(sourceOf(file)))).toEqual([])
     // W85a: a login with no customer yet is answered only by the two sign-in routes, both under customer/.

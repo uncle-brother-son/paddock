@@ -112,6 +112,12 @@ export interface FinaliseOptions {
    * handler, which a scheduled run doesn't go through).
    */
   orderSwitch?: string | null
+  /**
+   * W89c (W89a plan 3.1 step 7): a website order's card, as Stripe's charge gives it (brand, last four, wallet), kept on
+   * the order's record for the confirmation and the receipt. `saveCard` is the same card when the customer asked to save
+   * it (W89a plan 2.1), saved as a reader tap's is.
+   */
+  paidWith?: { brand: string | null; last4: string | null; wallet: string | null } | null
 }
 
 interface LockedOrder {
@@ -203,7 +209,8 @@ export function paymentMismatch(snapshot: PendingSnapshot, orderId: string, paym
   if (paymentIntent.currency !== 'gbp') return 'currency_mismatch'
   const expected = pence(snapshot.expected_amount)
   if (paymentIntent.amount !== expected) return 'amount_mismatch'
-  if (snapshot.method === 'reader' && paymentIntent.amount_received !== expected) return 'amount_mismatch'
+  // W89c: a website payment is confirmed by the customer in the browser, as a tap is: what it took must be it too.
+  if ((snapshot.method === 'reader' || snapshot.method === 'website') && paymentIntent.amount_received !== expected) return 'amount_mismatch'
   const customer = typeof paymentIntent.customer === 'string' ? paymentIntent.customer : (paymentIntent.customer?.id ?? null)
   if (customer === null || customer !== snapshot.stripe_customer_id) return 'customer_mismatch'
   return null
@@ -216,8 +223,11 @@ export function paymentMismatch(snapshot: PendingSnapshot, orderId: string, paym
  * gift cards used (`gift_card_redemptions`) are `split` too.
  */
 export function methodAtFinalise(snapshot: PendingSnapshot): string | null {
-  if (snapshot.method !== 'reader') return null
-  return snapshot.gift_card_redemption || (snapshot.gift_card_redemptions ?? []).length > 0 ? 'split' : 'reader'
+  if (snapshot.method === 'card') return null
+  const giftCards = Boolean(snapshot.gift_card_redemption) || (snapshot.gift_card_redemptions ?? []).length > 0
+  // W89c (W89a plan L1): a website order is a card payment like a saved card's, so every refund treats it as one.
+  if (snapshot.method === 'website') return giftCards ? 'split' : 'card'
+  return giftCards ? 'split' : 'reader'
 }
 
 /**
@@ -279,20 +289,28 @@ event AS (
 ),
 customer AS (
   UPDATE customers c
-  SET address_line1 = CASE WHEN x.save_address THEN paid.shipping_address->>'line1' ELSE c.address_line1 END,
-      address_line2 = CASE WHEN x.save_address THEN paid.shipping_address->>'line2' ELSE c.address_line2 END,
-      city = CASE WHEN x.save_address THEN paid.shipping_address->>'city' ELSE c.city END,
-      postcode = CASE WHEN x.save_address THEN paid.shipping_address->>'postcode' ELSE c.postcode END,
-      country = CASE WHEN x.save_address THEN paid.shipping_address->>'country' ELSE c.country END,
+  SET address_line1 = CASE WHEN x.save_address OR (x.address_if_none AND c.address_line1 IS NULL) THEN paid.shipping_address->>'line1' ELSE c.address_line1 END,
+      address_line2 = CASE WHEN x.save_address OR (x.address_if_none AND c.address_line1 IS NULL) THEN paid.shipping_address->>'line2' ELSE c.address_line2 END,
+      city = CASE WHEN x.save_address OR (x.address_if_none AND c.address_line1 IS NULL) THEN paid.shipping_address->>'city' ELSE c.city END,
+      postcode = CASE WHEN x.save_address OR (x.address_if_none AND c.address_line1 IS NULL) THEN paid.shipping_address->>'postcode' ELSE c.postcode END,
+      country = CASE WHEN x.save_address OR (x.address_if_none AND c.address_line1 IS NULL) THEN paid.shipping_address->>'country' ELSE c.country END,
       saved_payment_method_id = CASE WHEN $4::text IS NULL THEN c.saved_payment_method_id ELSE $4::text END,
       saved_card_last4 = CASE WHEN $4::text IS NULL THEN c.saved_card_last4 ELSE $5::text END,
       saved_card_brand = CASE WHEN $4::text IS NULL THEN c.saved_card_brand ELSE $6::text END,
+      -- W89c (W89a plan 2.1, 2.2): a website order saves what the customer gave only where their record holds none (a
+      -- date of birth is never written over one held), and its news ticks turn consent on, never off. Nothing for staff.
+      date_of_birth = COALESCE(c.date_of_birth, (x.details->>'date_of_birth')::date),
+      phone = COALESCE(c.phone, x.details->>'phone'),
+      marketing_consent = CASE WHEN (x.details->>'email_news')::boolean IS TRUE THEN true ELSE c.marketing_consent END,
+      sms_consent_at = CASE WHEN c.sms_consent_at IS NULL AND (x.details->>'text_news')::boolean IS TRUE THEN now() ELSE c.sms_consent_at END,
       updated_at = now()
   FROM paid
   CROSS JOIN LATERAL (
-    SELECT paid.shipping_address IS NOT NULL AND (paid.reader_payment->>'save_address_to_customer')::boolean IS TRUE AS save_address
+    SELECT paid.shipping_address IS NOT NULL AND (paid.reader_payment->>'save_address_to_customer')::boolean IS TRUE AS save_address,
+           paid.shipping_address IS NOT NULL AND (paid.reader_payment->'save_if_none'->>'address')::boolean IS TRUE AS address_if_none,
+           paid.reader_payment->'save_if_none' AS details
   ) x
-  WHERE c.id = paid.customer_id AND (x.save_address OR $4::text IS NOT NULL)
+  WHERE c.id = paid.customer_id AND (x.save_address OR $4::text IS NOT NULL OR x.details IS NOT NULL)
   RETURNING c.id, x.save_address AS address_saved, $4::text IS NOT NULL AS card_saved
 )
 SELECT (SELECT count(*)::int FROM paid) AS paid,
@@ -418,11 +436,15 @@ export async function finaliseOrder(db: Db, orderId: string, paymentIntent: Stri
 
     const method = methodAtFinalise(record)
     // The reusable card the tap left, when the customer agreed to save it. Whether it is saved is settled below.
-    const tapCard = record.method === 'reader' && record.save_card && options.saveCard?.reusable ? options.saveCard : null
+    // W89c: a website payment's card the same way, when the customer ticked "Save this card".
+    const tapCard = (record.method === 'reader' || record.method === 'website') && record.save_card && options.saveCard?.reusable ? options.saveCard : null
     const newRecord: PendingSnapshot =
       record.method === 'card'
         ? { ...record, charge_payment_intent_id: paymentIntent?.id ?? null }
-        : record
+        : record.method === 'website'
+          ? // W89c (W89a plan 3.1 step 7): the card that paid, for the confirmation and the receipt.
+            { ...record, card: options.paidWith ?? { brand: null, last4: null, wallet: null } }
+          : record
     const withSubscription: PendingSnapshot =
       membership && subscription
         ? { ...newRecord, membership: { ...membership, subscription_id: subscription.id, subscription_payment_intent_id: subscription.invoicePaymentIntentId } }
@@ -504,7 +526,7 @@ export async function finaliseOrder(db: Db, orderId: string, paymentIntent: Stri
           paymentIntentId: recordedIntent,
           eventBookingConfirmed: written.events_confirmed > 0,
           addressSaved: written.addresses_saved > 0,
-          ...(record.method === 'reader' ? { cardSaved: written.cards_saved > 0 } : {}),
+          ...(record.method === 'reader' || record.method === 'website' ? { cardSaved: written.cards_saved > 0 } : {}),
           ...(membership && subscription
             ? { membership: { membershipId: written.membership_id, subscriptionId: subscription.id, firstInvoice: subscription.amountPaid, replaced } }
             : {}),

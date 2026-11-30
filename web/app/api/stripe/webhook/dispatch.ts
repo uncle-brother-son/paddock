@@ -458,10 +458,45 @@ export async function recordInvoicePaid(
   return { ...result, detail: { ...result.detail, paid_after_end: await paidAfterEnd(stripe, subscriptionId, read.subscription, invoiceId, livemode, list, true) } }
 }
 
-export async function dispatchStripeEvent(event: Stripe.Event, functions: RpcClient, stripe: SubscriptionReader, list?: ListPaidAfterEnd, syncCancelDate?: SyncCancelDate): Promise<DispatchResult> {
+/**
+ * W89c (W89a plan 3.6): finishes a website order whose payment Stripe says succeeded: the order's one settle
+ * (server/rules/orders/website-settle.ts), which reads the payment live and acts on a success only, and records one for an
+ * order already undone for the automatic refund. Given by the route; a caller that gives none (a test of something
+ * else) gets the event ignored, as before W89c.
+ */
+export type SettleWebsitePayment = (orderId: string, paymentIntentId: string) => Promise<{ status: string; reason?: string }>
+
+/** W89c: the flow a website PaymentIntent names in its metadata (website-order.ts, websiteIntentRequest). */
+export const WEBSITE_FLOW = 'website'
+
+export async function dispatchStripeEvent(
+  event: Stripe.Event,
+  functions: RpcClient,
+  stripe: SubscriptionReader,
+  list?: ListPaidAfterEnd,
+  syncCancelDate?: SyncCancelDate,
+  settleWebsite?: SettleWebsitePayment
+): Promise<DispatchResult> {
   // W46b (S1): the event's own mode, as Stripe signed it. Anything but `false` is treated as live.
   const livemode = event.livemode
   switch (event.type) {
+    case 'payment_intent.succeeded': {
+      // W89c (W89a plan 3.6): only a website payment, by its metadata (the staff app's saved-card charges name no flow,
+      // the reader's `checkout`, a subscription's invoices none), and only its order: settle reads the payment again
+      // from Stripe and finishes the order (T2), or answers why not. Everything else Stripe sends this for is ignored.
+      const paymentIntent = event.data.object as Stripe.PaymentIntent
+      const orderId = paymentIntent.metadata?.['order_id']
+      if (paymentIntent.metadata?.['flow'] !== WEBSITE_FLOW || !orderId) return { outcome: 'ignored', detail: { reason: 'not_a_website_payment' } }
+      if (!settleWebsite) return { outcome: 'ignored', detail: { reason: 'no_settle' } }
+      const settled = await settleWebsite(orderId, paymentIntent.id)
+      // A fault (the database, or Stripe not answering the read): the notice is an error, so Stripe sends it again
+      // (reconcile finishes it at 15 minutes either way). Never refunded for it.
+      if (settled.status === 'pending' && (settled.reason === 'finalise_failed' || settled.reason === 'unclear' || settled.reason === 'undo_failed')) {
+        throw new Error(`The website order ${orderId} couldn't be finished yet (${settled.reason}): Stripe sends the notice again.`)
+      }
+      return { outcome: settled.status === 'not_website' ? 'ignored' : 'processed', detail: { order_id: orderId, status: settled.status, ...(settled.reason ? { reason: settled.reason } : {}) } }
+    }
+
     case 'invoice.paid': {
       const invoice = event.data.object as Stripe.Invoice
       // The membership row and its first credit period are created by the checkout/Retool

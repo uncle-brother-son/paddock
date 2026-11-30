@@ -1,0 +1,60 @@
+// Brief W89c (W89a plan 1's CheckoutNotice, 3.1, 3.2; WQ139: the lead drafts the words Figma doesn't give, Wayne
+// settles them on the preview): what a customer is told when the website's order is refused, and how a payment ended.
+// Plain words, no staff terms (no "reader", "T1", "reconcile", "Stripe", "claim" or "pending"), and nothing a customer
+// can't act on. The rules refuse with the staff reasons (place-order.ts, price-basket.ts); website-order.ts turns each
+// into one of these, so no staff sentence reaches the website (as customer/cancel-words.ts for the cancels).
+import 'server-only'
+import type { WebsiteOrderRefusalReason } from '@/contracts'
+
+const money = (pence: number): string => `£${(pence / 100).toFixed(2)}`
+
+export const WEBSITE_WORDS = {
+  /** ORDER_SWITCH's `website_orders` is off (W89a plan L19). */
+  switched_off: "Checkout isn't open at the moment, so nothing has been charged. Please try again later, or get in touch.",
+  /** A membership or pass in the bag: W89d's. */
+  not_built: "Memberships and passes can't be bought online just yet. Remove it from your bag to carry on, or get in touch.",
+  /** The order routes' and the email check's own limit (W89a plan 4). */
+  too_many_tries: 'Too many tries. Wait a minute and try again.',
+  /** Turnstile (WQ4) didn't pass, or the page sent no token. */
+  security_check: "We couldn't check this was you. Please try again.",
+  /** WQ140: the lead's draft (29 Nov), for Wayne. The page sends the code itself, as the sign-in popup does. */
+  email_needs_code: "This email already has an account. We've sent a 6-digit code to it. Enter it to carry on.",
+  details_needed: 'Please check the following before you pay.',
+  terms_needed: 'Please tick to confirm you have read and accept the terms before you pay.',
+  /** A line that can't be bought now (full, closed, a day already booked, stock short): its own words come with it. */
+  line_unavailable: "Something in your bag can't be booked or bought any more. Please check your order and press Pay now again.",
+  code_problem: "A code you entered can't be used. Please check it and press Pay now again.",
+  /** W03-decisions Q10 for a customer (W89a plan L18): another order of theirs is still being paid. */
+  order_still_processing: "Another order of yours is still being paid for. Please wait a few minutes, then try again.",
+  /** The amount due or the amount to pay isn't what the page showed (W89a plan 3.2). Nothing was charged. */
+  total_changed: (amountDuePence: number) =>
+    `The total for your order has changed to ${money(amountDuePence)} since you opened checkout. Nothing has been charged. Please check your order and press Pay now again.`,
+  /** The Health & Safety page couldn't be read to record its version (WQ94). Nothing was written. */
+  waiver_unavailable: "We couldn't load the Health & Safety terms just now, so nothing has been booked or charged. Please try again in a moment.",
+  /** The payment couldn't be started (W89a plan 3.1 step 5): the order was undone. */
+  payment_not_started: "We couldn't start the payment. Nothing has been charged. Please try again.",
+  /** The payment's start got no clear answer: held for the automatic check. */
+  payment_unconfirmed: "We're still confirming your payment. You won't be charged twice. We'll email you as soon as it's done, or please try again in a few minutes.",
+  /** T1 failed in the database and was rolled back. */
+  not_saved: "Something went wrong and your order wasn't placed. Nothing has been charged. Please try again.",
+  /** Anything with no words of its own. */
+  cannot_buy: "We couldn't place your order. Nothing has been charged. Please check your order and try again, or get in touch.",
+} as const satisfies Record<WebsiteOrderRefusalReason, string | ((pence: number) => string)>
+
+/** What settle says about a payment that hasn't ended paid (W89a plan 3.1 step 7, L21). */
+export const SETTLE_WORDS = {
+  /** Still being confirmed: the page asks again for a while, then shows this. */
+  pending: "Your payment is still being confirmed. We'll email you as soon as it's done. You won't be charged twice.",
+  /** Refused, cancelled or never confirmed (Figma's CheckoutNotice). */
+  not_paid: "Your bank didn't confirm the payment, so nothing has been charged. Please try again or use another card.",
+  /** The payment went through for an order that had already been undone: refunded automatically. */
+  refunding: "Your payment went through after your order had been cancelled, so we're refunding it in full. Nothing more will be charged.",
+  /** The order isn't this customer's, or the token doesn't fit it: the same words, so it never says one exists. */
+  not_found: "We couldn't find that order.",
+} as const
+
+/** The words for a refusal reason (the one with a figure takes it). */
+export function websiteWords(reason: WebsiteOrderRefusalReason, amountDuePence = 0): string {
+  const words = WEBSITE_WORDS[reason]
+  return typeof words === 'function' ? words(amountDuePence) : words
+}

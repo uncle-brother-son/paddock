@@ -14,11 +14,35 @@ interface RateLimitBinding {
 declare global {
   interface CloudflareEnv {
     CODE_LIMITER?: RateLimitBinding
+    /** W89c: the website's order presses and its email check (W89a plan 4, L20). */
+    CHECKOUT_LIMITER?: RateLimitBinding
   }
 }
 
 /** The binding's name, read by `server/http/rate-limit.test.ts` beside wrangler.jsonc. */
 export const CODE_LIMITER_BINDING = 'CODE_LIMITER'
+
+/**
+ * W89c (W89a plan 4, L4, L20): the website's own limit on its order presses (both routes) and on the checkout's email
+ * check, 10 a minute an address each (wrangler.jsonc `ratelimits`, CHECKOUT_LIMITER), beside Turnstile. Each has its
+ * own count (`orders:` and `email:`), so an email check never uses up a press. Read by its test beside wrangler.jsonc.
+ */
+export const CHECKOUT_LIMITER_BINDING = 'CHECKOUT_LIMITER'
+
+/**
+ * Whether this caller may press again now: false past the limit. True outside the Worker (`next dev`, tests: no
+ * Cloudflare context) and when the binding is missing, as the code limiter, so a press is never refused for that.
+ */
+export async function checkoutAllowed(request: Request, what: 'orders' | 'email'): Promise<boolean> {
+  let binding: RateLimitBinding | undefined
+  try {
+    binding = getCloudflareContext().env.CHECKOUT_LIMITER
+  } catch {
+    return true
+  }
+  if (!binding) return true
+  return (await binding.limit({ key: `${what}:${callerOf(request)}` })).success
+}
 
 /** Who is asking: Cloudflare's own header for the visitor's address (never one the request can set past Cloudflare). */
 export const callerOf = (request: Request): string => request.headers.get('cf-connecting-ip') ?? 'unknown'

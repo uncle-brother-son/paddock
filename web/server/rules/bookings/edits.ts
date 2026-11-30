@@ -15,8 +15,9 @@ import {
   STATUS_TIME_CONFLICT_MESSAGE,
   STATUS_WORDS,
   staffSees,
+  WEBSITE_PAYMENT_OPEN_MESSAGE,
 } from './failure-messages'
-import { cardPaymentOnly, lockAndLoadBooking, paymentOpen, type LoadedBooking } from './load-booking'
+import { cardPaymentOnly, lockAndLoadBooking, paymentOpen, websitePaymentOnly, type LoadedBooking } from './load-booking'
 
 export interface EditOptions {
   actor: { type: 'staff'; id: string }
@@ -104,9 +105,12 @@ export async function setStatus(db: Db, bookingId: string, status: string, optio
       // refundable price_paid for money never taken. The old setBookingStatus allowed it.
       if (paymentOpen(booking)) {
         // W86c2 (W86c1a "needs a decision" 2): the card words for a held Worker card order too (cardPaymentOnly).
-        throw cardPaymentOnly(booking)
-          ? refusal('CONFLICT', 'status', 'card_payment_open', CARD_PAYMENT_OPEN_MESSAGE)
-          : refusal('CONFLICT', 'status', 'reader_payment_open', READER_PAYMENT_OPEN_MESSAGE)
+        // W89c (W89a plan 3.7): the website's for a customer's payment there.
+        throw websitePaymentOnly(booking)
+          ? refusal('CONFLICT', 'status', 'website_payment_open', WEBSITE_PAYMENT_OPEN_MESSAGE)
+          : cardPaymentOnly(booking)
+            ? refusal('CONFLICT', 'status', 'card_payment_open', CARD_PAYMENT_OPEN_MESSAGE)
+            : refusal('CONFLICT', 'status', 'reader_payment_open', READER_PAYMENT_OPEN_MESSAGE)
       }
       await audit.record(tx, {
         actorType: options.actor.type,

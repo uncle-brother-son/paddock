@@ -452,9 +452,10 @@ describe('P1 (brief W41 item 3): every refusal, in the old order, with nothing w
 
   it("Q10's test is the order's own, word for word (orders/load-basket.ts)", () => {
     const basket = readFileSync(path.resolve(__dirname, '../orders/load-basket.ts'), 'utf8')
-    const condition = "o.payment_status = 'pending'\n                AND (o.reader_payment->>'method' IN ('card', 'reader') OR o.created_at > now() - interval '${PROCESSING_MINUTES} minutes')"
+    // W89c (W89a plan 3.8): both name the Worker's pending methods through the one list, the website's included.
+    const condition = "o.payment_status = 'pending'\n                AND (o.reader_payment->>'method' IN ${WORKER_PENDING_METHODS_SQL} OR o.created_at > now() - interval '${PROCESSING_MINUTES} minutes')"
     expect(basket).toContain(condition)
-    expect(ORDER_PROCESSING_SQL.replace(/\s+/g, ' ')).toContain("o.payment_status = 'pending' AND (o.reader_payment->>'method' IN ('card', 'reader') OR o.created_at > now() - interval '15 minutes')")
+    expect(ORDER_PROCESSING_SQL.replace(/\s+/g, ' ')).toContain("o.payment_status = 'pending' AND (o.reader_payment->>'method' IN ('card', 'reader', 'website') OR o.created_at > now() - interval '15 minutes')")
   })
 
   it('Q18 / FB4: the figure changed between the quote and the press: refused with the new figure, nothing charged; no figure sent is refused too; half a penny either way is the same figure', async () => {

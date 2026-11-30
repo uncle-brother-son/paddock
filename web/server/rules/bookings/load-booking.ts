@@ -5,6 +5,7 @@
 import 'server-only'
 import type { Queryable, Tx } from '@/server/db'
 import { lockForBooking, type BookingLockTargets, type HeldBookingLocks } from './locks'
+import { WORKER_PENDING_METHODS_SQL } from '@/server/rules/orders/pending-order'
 import { loadBookingMoneyLeft, type BookingMoneyLeft } from './money-left'
 
 /** The six statuses a booking can have (bookings.status). */
@@ -85,6 +86,11 @@ export interface LoadedBooking {
    * record of its method beside it.
    */
   orderBeingPaidOnCard: boolean
+  /**
+   * W89c (W89a plan 3.7, WQ118): every order still being paid for this booking is a customer's on the website (its
+   * pending record's method `website`), so the desk refuses in the website's words. False with none being paid.
+   */
+  orderBeingPaidOnWebsite: boolean
   figures: BookingMoneyLeft
 }
 
@@ -104,7 +110,7 @@ export const ORDER_BEING_PAID_SQL = `EXISTS (
          JOIN order_line_items paying_line ON paying_line.order_id = paying.id
          WHERE paying_line.booking_id = b.id AND paying.payment_status = 'pending'
            AND (paying.reader_payment->>'payment_intent_id' IS NOT NULL OR paying.created_at > now() - interval '15 minutes'
-                OR paying.reader_payment->>'method' IN ('card', 'reader'))
+                OR paying.reader_payment->>'method' IN ${WORKER_PENDING_METHODS_SQL})
        )`
 
 /**
@@ -120,8 +126,23 @@ export const ORDER_BEING_PAID_NOT_ON_CARD_SQL = `EXISTS (
          JOIN order_line_items paying_line ON paying_line.order_id = paying.id
          WHERE paying_line.booking_id = b.id AND paying.payment_status = 'pending'
            AND (paying.reader_payment->>'payment_intent_id' IS NOT NULL OR paying.created_at > now() - interval '15 minutes'
-                OR paying.reader_payment->>'method' IN ('card', 'reader'))
+                OR paying.reader_payment->>'method' IN ${WORKER_PENDING_METHODS_SQL})
            AND paying.reader_payment->>'method' IS DISTINCT FROM 'card'
+       )`
+
+/**
+ * W89c (W89a plan 3.7, WQ118): for a booking aliased `b`, an order still being paid for it (as ORDER_BEING_PAID_SQL
+ * counts one) that isn't a customer's on the website. With an order being paid and none of these (and no flow open),
+ * every payment held on the booking is a website one, and the desk refuses in the website's words
+ * (WEBSITE_PAYMENT_OPEN_MESSAGE).
+ */
+export const ORDER_BEING_PAID_NOT_ON_WEBSITE_SQL = `EXISTS (
+         SELECT 1 FROM orders paying
+         JOIN order_line_items paying_line ON paying_line.order_id = paying.id
+         WHERE paying_line.booking_id = b.id AND paying.payment_status = 'pending'
+           AND (paying.reader_payment->>'payment_intent_id' IS NOT NULL OR paying.created_at > now() - interval '15 minutes'
+                OR paying.reader_payment->>'method' IN ${WORKER_PENDING_METHODS_SQL})
+           AND paying.reader_payment->>'method' IS DISTINCT FROM 'website'
        )`
 
 /** The flows that hold a booking while a payment is taken on it (a pending pending_reader_payments row of one of them). */
@@ -134,7 +155,8 @@ SELECT b.id, b.customer_id, b.session_id, b.status, b.party_size, b.price_paid::
        b.start_time, b.end_time, b.payment_due_by, b.special_requests, b.cancelled_at, b.updated_at,
        s.service_type_id, st.booking_type, s.start_time AS session_start, s.end_time AS session_end, s.capacity,
        s.total_booked, s.status AS session_status, s.band_id AS session_band_id,
-       ${ORDER_BEING_PAID_SQL} AS order_being_paid, ${ORDER_BEING_PAID_NOT_ON_CARD_SQL} AS order_being_paid_not_on_card
+       ${ORDER_BEING_PAID_SQL} AS order_being_paid, ${ORDER_BEING_PAID_NOT_ON_CARD_SQL} AS order_being_paid_not_on_card,
+       ${ORDER_BEING_PAID_NOT_ON_WEBSITE_SQL} AS order_being_paid_not_on_website
 FROM bookings b
 JOIN sessions s ON s.id = b.session_id
 JOIN service_types st ON st.id = s.service_type_id
@@ -170,6 +192,7 @@ type BookingRow = {
   session_band_id: string | null
   order_being_paid: boolean
   order_being_paid_not_on_card: boolean
+  order_being_paid_not_on_website: boolean
 }
 
 /** A flow the Worker started names its method and request id (as reader-flow.ts's isWorkerFlow, card included). */
@@ -277,6 +300,7 @@ export async function loadBooking(db: Queryable, bookingId: string, reads: 'in_t
     openFlows: flows.map((flow) => ({ id: flow.id, flow: flow.flow, method: workerMethod(flow.method, flow.request_id), createdAt: iso(flow.created_at) })),
     orderBeingPaid: row.order_being_paid,
     orderBeingPaidOnCard: row.order_being_paid && !row.order_being_paid_not_on_card,
+    orderBeingPaidOnWebsite: row.order_being_paid && !row.order_being_paid_not_on_website,
     figures,
   }
 }
@@ -308,6 +332,13 @@ export const paymentOpen = (booking: Pick<LoadedBooking, 'openFlows' | 'orderBei
  */
 export const cardPaymentOnly = (booking: Pick<LoadedBooking, 'openFlows' | 'orderBeingPaid' | 'orderBeingPaidOnCard'>): boolean =>
   (booking.openFlows.length > 0 || booking.orderBeingPaid) && booking.openFlows.every((flow) => flow.method === 'card') && (!booking.orderBeingPaid || booking.orderBeingPaidOnCard)
+
+/**
+ * W89c (W89a plan 3.7, WQ118): the payment held on the booking is a customer's on the website, and nothing else is: no
+ * flow open, and every order still being paid for it is a website order. The desk refuses in the website's words.
+ */
+export const websitePaymentOnly = (booking: Pick<LoadedBooking, 'openFlows' | 'orderBeingPaid'> & Partial<Pick<LoadedBooking, 'orderBeingPaidOnWebsite'>>): boolean =>
+  booking.openFlows.length === 0 && booking.orderBeingPaid && booking.orderBeingPaidOnWebsite === true
 
 /**
  * Inside a change's transaction: locks the booking and `targets` in LOCK_ORDER, then reads it. Null when the booking

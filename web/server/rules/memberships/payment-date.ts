@@ -45,7 +45,7 @@ import { ApiError } from '@/server/http/errors'
 import { stripeIdempotencyKey } from '@/server/http/idempotency'
 import { accountRefusal } from '@/server/rules/account/refusal'
 import { pence } from '@/server/rules/orders/collect-saved-card'
-import { PROCESSING_MINUTES } from '@/server/rules/orders/pending-order'
+import { PROCESSING_MINUTES, WORKER_PENDING_METHODS_SQL } from '@/server/rules/orders/pending-order'
 import { watchCompensationRefund } from '@/server/rules/refunds/refund-watch'
 import { londonWallClockToUtc } from '@/server/rules/time/london-time'
 import type { StripeClient } from '@/server/stripe/client'
@@ -309,12 +309,13 @@ const LOCK_CHANGE_SQL = 'SELECT status, order_id, stripe_payment_intent_id FROM 
  * Q10 (lead call L8): the order's own test (orders/load-basket.ts, `has_order_processing`), word for word: a Worker
  * card or reader order still pending, however old, or any other pending order for 15 minutes. Read after the
  * customer's lock, so a card order placed at the same moment is seen. payment-date.test.ts holds the two together.
+ * W89c (W89a plan 3.8): a website order however old too, as the order's test counts it.
  */
 export const ORDER_PROCESSING_SQL = `
 SELECT EXISTS (
   SELECT 1 FROM orders o
   WHERE o.customer_id = $1::uuid AND o.payment_status = 'pending'
-    AND (o.reader_payment->>'method' IN ('card', 'reader') OR o.created_at > now() - interval '${PROCESSING_MINUTES} minutes')) AS processing`
+    AND (o.reader_payment->>'method' IN ${WORKER_PENDING_METHODS_SQL} OR o.created_at > now() - interval '${PROCESSING_MINUTES} minutes')) AS processing`
 
 /** The pending row, written only while the membership has none (the old statement's own guard, with no expiry). */
 const INSERT_PENDING_SQL = `

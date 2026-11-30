@@ -64,7 +64,8 @@ import { adminRefusal, type AdminActor } from '@/server/rules/admin/refusal'
 import { LONDON_WALL_CLOCK_NOW_SQL, onOrAfterLondonDaySql, onOrBeforeLondonDaySql, withinLondonDaysSql } from '@/server/rules/time/london-day-sql'
 import { DEFAULT_WAIVER_VERSION, isWaiverMethodFor } from '@/server/rules/waivers/methods'
 import { BOOKING_ADMIN_NEW_WORDS, BOOKING_ADMIN_WORDS } from './admin-failure-messages'
-import { BOOKING_FLOWS_SQL, ORDER_BEING_PAID_NOT_ON_CARD_SQL, ORDER_BEING_PAID_SQL } from './load-booking'
+import { WEBSITE_PAYMENT_OPEN_MESSAGE } from './failure-messages'
+import { BOOKING_FLOWS_SQL, ORDER_BEING_PAID_NOT_ON_CARD_SQL, ORDER_BEING_PAID_NOT_ON_WEBSITE_SQL, ORDER_BEING_PAID_SQL } from './load-booking'
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Who is reading, and the channel
@@ -243,8 +244,22 @@ const CARD_ONLY_ON_BOOKING_SQL = `(NOT EXISTS (
  * W86c2 (W86c1a "needs a decision" 2): the card words also for an order still being paid that is the Worker's on the
  * saved card (CARD_ONLY_ON_BOOKING_SQL), as the desk's refusals now say (load-booking.ts, cardPaymentOnly).
  */
-export const paymentOpenWords = (open: boolean, cardOnly: boolean): string | null =>
-  !open ? null : cardOnly ? BOOKING_ADMIN_WORDS.bookingPaymentOpenWords.cardPaymentOnBookingStillBeing : BOOKING_ADMIN_WORDS.readerPaymentOpen.cardReaderPaymentStillOpenOn
+export const paymentOpenWords = (open: boolean, cardOnly: boolean, websiteOnly = false): string | null =>
+  !open
+    ? null
+    : websiteOnly
+      ? WEBSITE_PAYMENT_OPEN_MESSAGE
+      : cardOnly
+        ? BOOKING_ADMIN_WORDS.bookingPaymentOpenWords.cardPaymentOnBookingStillBeing
+        : BOOKING_ADMIN_WORDS.readerPaymentOpen.cardReaderPaymentStillOpenOn
+
+/**
+ * W89c (W89a plan 3.7, WQ118): for a booking aliased `b`, what is being paid on it is a customer's on the website, and
+ * nothing else: no flow open, and every order still being paid for it a website order (load-booking.ts,
+ * websitePaymentOnly). Read beside PAYMENT_OPEN_ON_BOOKING_SQL: with a payment open, true means the website's words.
+ */
+const WEBSITE_ONLY_ON_BOOKING_SQL = `(NOT EXISTS (SELECT 1 FROM pending_reader_payments p WHERE ${OPEN_FLOW_OF_BOOKING_SQL})
+       AND ${ORDER_BEING_PAID_SQL} AND NOT ${ORDER_BEING_PAID_NOT_ON_WEBSITE_SQL})`
 
 /**
  * getBookingDetail (`GET bookings/:bookingId/detail`): the booking's guests, its add-on lines, its special requests,
@@ -256,12 +271,13 @@ export async function getBookingDetail(db: Queryable, bookingId: string, reader:
   const guests = await guestsOfBookings(db, ids, reader)
   const addonLines = await addonLinesOfBookings(db, ids, reader)
   const params = new Params()
-  const [row] = await channelRead<{ special_requests: string | null; refund_owed_amount: string; payment_open: boolean; card_only: boolean }>(db, reader, {
+  const [row] = await channelRead<{ special_requests: string | null; refund_owed_amount: string; payment_open: boolean; card_only: boolean; website_only: boolean }>(db, reader, {
     name: 'bookings.detail',
     sql: `
 SELECT b.special_requests, b.refund_owed_amount::text AS refund_owed_amount,
        ${PAYMENT_OPEN_ON_BOOKING_SQL} AS payment_open,
-       ${CARD_ONLY_ON_BOOKING_SQL} AS card_only
+       ${CARD_ONLY_ON_BOOKING_SQL} AS card_only,
+       ${WEBSITE_ONLY_ON_BOOKING_SQL} AS website_only
   FROM bookings b
  WHERE b.id = ${params.add(isUuid(bookingId) ? bookingId : null)}::uuid${ownOnly(reader, params)}`,
     params: params.values,
@@ -271,7 +287,7 @@ SELECT b.special_requests, b.refund_owed_amount::text AS refund_owed_amount,
     addonLines,
     specialRequests: row?.special_requests ?? null,
     refundOwedAmount: row?.refund_owed_amount ?? '0',
-    readerPaymentOpenMessage: row ? paymentOpenWords(row.payment_open === true, row.card_only === true) : null,
+    readerPaymentOpenMessage: row ? paymentOpenWords(row.payment_open === true, row.card_only === true, row.website_only === true) : null,
   }
 }
 

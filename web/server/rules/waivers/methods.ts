@@ -9,10 +9,10 @@ export type WaiverChannel = 'staff' | 'customer'
  * The methods each channel may record.
  *  - `in_person`: staff saw it signed. Never the customer's to claim.
  *  - `email_link`: signed from the link emailed to the guest. Staff may record it too (the old function let them).
- *  - `checkout` is the website's third (backend log 12: signed while checking out). It is NOT here yet: add it to
- *    `customer` when the website's checkout is built. A session guest's row can't hold it until then either:
- *    `booking_guests_waiver_method_check` allows only the two below (`event_attendees` already allows all three), so
- *    it needs the lead's migration first.
+ *  - `checkout` is the website's third (backend log 12: signed while checking out). W89c (W89a plan L14): the website
+ *    order's T1 writes it itself, on the account holder's own place only, at the Health & Safety page's version (and
+ *    an event's own waiver at the event's): no route records it from what it is sent, so it is in neither list.
+ *    Migration 039 let a session guest's row hold it (`event_attendees` already allowed all three).
  */
 export const WAIVER_METHODS = {
   staff: ['in_person', 'email_link'],

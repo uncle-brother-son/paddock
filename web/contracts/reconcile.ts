@@ -196,8 +196,11 @@ export const stuckOrderSchema = z.object({
   paymentIntentId: z.string().nullable(),
   createdAt: z.string(),
   ageMinutes: z.number(),
-  /** 'reader' or 'card' for an order the Worker made; null for a pending order with no mark of the Worker's. */
-  method: z.enum(['reader', 'card']).nullable(),
+  /**
+   * 'reader' or 'card' for an order the Worker made; null for a pending order with no mark of the Worker's. W89c: 'website'
+   * for a customer's payment on the website (its words say so).
+   */
+  method: z.enum(['reader', 'card', 'website']).nullable(),
   reason: z.string(),
   words: z.string(),
   paymentStatus: z.string().optional(),

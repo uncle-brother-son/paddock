@@ -1,0 +1,70 @@
+// Brief W89c (W89a plan L11, section 7): a link that proves who may see or finish one website order, signed, not stored:
+// HMAC-SHA256 with a Worker secret (LINK_SIGNING_SECRET), over its scope, the record's id and when it ends. W89c needs
+// the order's (`order:<id>`, 400 days, so an email's "View your order" keeps working): a guest's settle takes it. W89e
+// adds the waivers' (`waiver:<guest|attendee>:<row id>`) and the order read. A token is never logged (log.ts redacts
+// its shape) and goes in a request's body, never its address.
+import 'server-only'
+
+/** Its shape: `v1.<the second it ends>.<the signature, base64url>`. */
+export const LINK_TOKEN_PATTERN = /\bv1\.\d{9,12}\.[A-Za-z0-9_-]{43}\b/g
+
+/** An order's link lasts 400 days (W89a plan L11). */
+export const ORDER_TOKEN_DAYS = 400
+
+const encoder = new TextEncoder()
+
+const base64url = (bytes: Uint8Array): string => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+
+function fromBase64url(text: string): Uint8Array<ArrayBuffer> | null {
+  try {
+    const plain = atob(text.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (text.length % 4)) % 4))
+    return Uint8Array.from(plain, (char) => char.charCodeAt(0))
+  } catch {
+    return null
+  }
+}
+
+/** The secret: unset, nothing can be signed or checked (the guest's order is refused before anything is written). */
+export const linkSigningSecret = (): string | null => {
+  const secret = process.env.LINK_SIGNING_SECRET
+  return secret && secret.length >= 32 ? secret : null
+}
+
+async function keyOf(secret: string): Promise<CryptoKey> {
+  return crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify'])
+}
+
+const signedText = (scope: string, id: string, endsAt: number): string => `${scope}:${id}:${endsAt}`
+
+/** A token for `scope` and `id`, ending `days` from `now` (ms). */
+export async function signLinkToken(scope: string, id: string, days: number, secret: string, now: number = Date.now()): Promise<string> {
+  const endsAt = Math.floor(now / 1000) + days * 86_400
+  const signature = new Uint8Array(await crypto.subtle.sign('HMAC', await keyOf(secret), encoder.encode(signedText(scope, id, endsAt))))
+  return `v1.${endsAt}.${base64url(signature)}`
+}
+
+/**
+ * Whether `token` is this scope's and id's, and hasn't ended. The signature is checked by WebCrypto's own verify, which
+ * compares in constant time; a token for another id, a changed one, an ended one, or another scope's is false.
+ */
+export async function linkTokenFits(scope: string, id: string, token: string, secret: string, now: number = Date.now()): Promise<boolean> {
+  const parts = /^v1\.(\d{9,12})\.([A-Za-z0-9_-]{43})$/.exec(token)
+  if (!parts) return false
+  const endsAt = Number(parts[1])
+  if (!Number.isSafeInteger(endsAt) || endsAt * 1000 <= now) return false
+  const signature = fromBase64url(parts[2] as string)
+  if (!signature || signature.length !== 32) return false
+  return crypto.subtle.verify('HMAC', await keyOf(secret), signature, encoder.encode(signedText(scope, id, endsAt)))
+}
+
+/** An order's token (`order:<id>`), or null when the secret isn't set. */
+export async function signOrderToken(orderId: string, now?: number): Promise<string | null> {
+  const secret = linkSigningSecret()
+  return secret ? signLinkToken('order', orderId, ORDER_TOKEN_DAYS, secret, now) : null
+}
+
+/** Whether `token` opens this order (false when the secret isn't set). */
+export async function orderTokenFits(orderId: string, token: string, now?: number): Promise<boolean> {
+  const secret = linkSigningSecret()
+  return secret ? linkTokenFits('order', orderId, token, secret, now) : false
+}

@@ -88,7 +88,7 @@ interface BagIds {
 }
 
 /** W89b: the ids read with the codes typed (checkout-quote.ts). */
-type BagIdsWithCodes = BagIds & CodeIds
+export type BagIdsWithCodes = BagIds & CodeIds
 
 const IDS_SQL = `
 SELECT
@@ -128,7 +128,7 @@ const UNKNOWN = { variant: 1, addon: 2, event: 3, plan: 4, pass: 5, giftCardType
 
 // --- The same one facts read, with what only the bag needs (W86a plan 6: one statement for the prices).
 
-interface BagSessionExtra {
+export interface BagSessionExtra {
   position: number
   starts_at: string
   minutes: number
@@ -137,13 +137,17 @@ interface BagSessionExtra {
   spots_left: number
   prices: GroupPrice[]
 }
-interface BagExtras {
+export interface BagExtras {
   bag_sessions: BagSessionExtra[] | null
-  bag_events: Array<{ position: number; starts_at: string }> | null
+  /** W89c: and whether the event has a waiver of its own (the checkout's Event Waiver tick, W89a plan L14). */
+  bag_events: Array<{ position: number; starts_at: string; has_extra_waiver: boolean }> | null
 }
 
-/** Each session's online state (WQ66, the one rule), its start and length; each event's start. */
-const BAG_EXTRA_SQL = `,
+/**
+ * Each session's online state (WQ66, the one rule), its start and length; each event's start (W89c: and whether it has
+ * a waiver of its own). Exported for the website's order (website-order.ts), which asks the same rule again at Pay.
+ */
+export const BAG_EXTRA_SQL = `,
   (SELECT jsonb_agg(jsonb_build_object(
             'position', bk.position,
             'starts_at', ${londonIso('s.start_time')},
@@ -153,7 +157,7 @@ const BAG_EXTRA_SQL = `,
             'spots_left', ${SPOTS_LEFT_SQL},
             'prices', ${GROUPS_SQL}))
    FROM bk JOIN sessions s ON s.id = bk.session_id JOIN service_types st ON st.id = s.service_type_id) AS bag_sessions,
-  (SELECT jsonb_agg(jsonb_build_object('position', x.position, 'starts_at', ${londonIso('e.starts_at')}))
+  (SELECT jsonb_agg(jsonb_build_object('position', x.position, 'starts_at', ${londonIso('e.starts_at')}, 'has_extra_waiver', e.has_extra_waiver))
    FROM jsonb_to_recordset($13::jsonb) AS x(position int, event_id uuid, places int, holder boolean)
    JOIN events e ON e.id = x.event_id) AS bag_events`
 
@@ -167,7 +171,7 @@ const together = (amounts: readonly number[]): string | null =>
 
 // --- The basket
 
-interface Mapped {
+export interface Mapped {
   basket: BasketQuoteInput
   /** A gift card refused before pricing (its amount, WQ63), by its place in the bag. */
   giftCardProblems: Map<number, BagProblem>
@@ -179,7 +183,8 @@ interface Mapped {
 
 const blankPeople = (n: number) => Array.from({ length: n }, () => ({ name: null, email: null, dateOfBirth: null }))
 
-function mapBag(input: BagQuoteInput, ids: BagIds, customer: BagCustomer, promoCode: string | null): Mapped {
+/** W89c: exported for the website's order (website-order.ts), so the order's basket is the quote's own. */
+export function mapBag(input: BagQuoteInput, ids: BagIds, customer: BagCustomer, promoCode: string | null): Mapped {
   const checkout = input.mode === 'checkout'
   const addonId = (sanity: string, i: number) => ids.addons.find((row) => row.sanity === sanity)?.id ?? unknownId(UNKNOWN.addon, i)
   // W89b: Collect or Deliver, once for the order, in checkout mode (backend log 12). The bag keeps each line's own.
@@ -294,7 +299,8 @@ function mapBag(input: BagQuoteInput, ids: BagIds, customer: BagCustomer, promoC
 const onLine = (problems: readonly BasketProblem[], kind: NonNullable<BasketProblem['line']>['kind'], index: number): BasketProblem | null =>
   problems.find((problem) => problem.line?.kind === kind && problem.line.index === index) ?? null
 
-const DETAILS = new Set([
+/** The rule's reasons that are a person's details, never the line's availability. W89c: exported for the order's refusals. */
+export const DETAILS = new Set([
   'no_guests',
   'guest_name_required',
   'guest_dob_required',
@@ -309,8 +315,8 @@ const DETAILS = new Set([
   'event_attendee_under_18',
 ])
 
-/** A booking's problem: the online rule's (first) or the order's own. */
-function bookingWords(problem: BasketProblem, session: BagSessionExtra | null, people: number): BagProblem {
+/** A booking's problem: the online rule's (first) or the order's own. W89c: exported for the order's refusals too. */
+export function bookingWords(problem: BasketProblem, session: BagSessionExtra | null, people: number): BagProblem {
   const reason = problem.reason
   const spaces = session?.spots_left ?? 0
   const full = (): BagProblem => (spaces > 0 ? { reason: 'not_enough_spaces', message: BAG_WORDS.not_enough_spaces(spaces) } : { reason: 'session_full', message: BAG_WORDS.session_full })
@@ -327,7 +333,7 @@ function bookingWords(problem: BasketProblem, session: BagSessionExtra | null, p
   return { reason: 'session_unavailable', message: BAG_WORDS.session_unavailable }
 }
 
-function eventWords(problem: BasketProblem, placesLeft: number | null): BagProblem {
+export function eventWords(problem: BasketProblem, placesLeft: number | null): BagProblem {
   switch (problem.reason) {
     case 'event_full':
       return (placesLeft ?? 0) > 0 ? { reason: 'not_enough_places', message: BAG_WORDS.not_enough_places(placesLeft ?? 0) } : { reason: 'event_full', message: BAG_WORDS.event_full }
@@ -347,7 +353,7 @@ function eventWords(problem: BasketProblem, placesLeft: number | null): BagProbl
   }
 }
 
-function productWords(problem: BasketProblem): BagProblem {
+export function productWords(problem: BasketProblem): BagProblem {
   if (problem.reason === 'insufficient_stock') {
     const left = problem.available ?? 0
     return left > 0 ? { reason: 'quantity_reduced', message: BAG_WORDS.quantity_reduced(left) } : { reason: 'sold_out', message: BAG_WORDS.sold_out }
@@ -358,7 +364,7 @@ function productWords(problem: BasketProblem): BagProblem {
   return { reason: 'not_on_sale', message: BAG_WORDS.not_on_sale.product }
 }
 
-const onlineOf = (session: BagSessionExtra): OnlineSession => ({
+export const onlineOf = (session: BagSessionExtra): OnlineSession => ({
   type: session.booking_type ?? 'public',
   state: session.state,
   spotsLeft: session.spots_left,
@@ -401,16 +407,17 @@ export interface BagQuoteDeps {
   codeLimiter?: CodeLimiter | null
 }
 
-export async function quoteBag(db: Queryable, input: BagQuoteInput, customer: BagCustomer, deps: BagQuoteDeps = {}): Promise<BagQuoteOutput> {
-  const checkout = input.mode === 'checkout'
+/**
+ * The website's ids read (IDS_SQL): the Sanity ids sent to the database's, the codes typed, whether the customer has an
+ * active membership, and (signed in) their date of birth and saved card. W89c: exported for the website's order, which
+ * reads them the same way before its T1.
+ */
+export async function readBagIds(db: Queryable, input: Pick<BagQuoteInput, 'products' | 'giftCards' | 'bookings' | 'events' | 'membership' | 'sessionPass'>, customer: BagCustomer, typed: readonly string[]): Promise<BagIdsWithCodes> {
   const sent = {
     products: input.products ?? [],
     giftCards: input.giftCards ?? [],
     addOns: (input.bookings ?? []).flatMap((line) => line.addOns ?? []),
   }
-  // W89b: the codes typed (checkout: the "Discount code or gift card" field; the bag: its promo code), looked up in the
-  // same first read.
-  const typed = checkout ? codesTyped(input) : codesTyped({ promoCode: input.promoCode })
   const [found] = await db.query<BagIdsWithCodes>(IDS_SQL, [
     [...new Set(sent.products.map((line) => line.product))],
     [...new Set(sent.addOns.map((line) => line.addOn))],
@@ -419,9 +426,17 @@ export async function quoteBag(db: Queryable, input: BagQuoteInput, customer: Ba
     input.sessionPass?.sessionPass ?? null,
     [...new Set(sent.giftCards.map((line) => line.giftCard))],
     customer,
-    typed,
+    [...typed],
   ])
-  const ids = found as BagIdsWithCodes
+  return found as BagIdsWithCodes
+}
+
+export async function quoteBag(db: Queryable, input: BagQuoteInput, customer: BagCustomer, deps: BagQuoteDeps = {}): Promise<BagQuoteOutput> {
+  const checkout = input.mode === 'checkout'
+  // W89b: the codes typed (checkout: the "Discount code or gift card" field; the bag: its promo code), looked up in the
+  // same first read.
+  const typed = checkout ? codesTyped(input) : codesTyped({ promoCode: input.promoCode })
+  const ids = await readBagIds(db, input, customer, typed)
   const sorted = await sortCodes(typed, ids, deps.codeLimiter ?? null)
   const tooManyTries = sorted.some((row) => row.problem?.reason === 'too_many_tries')
   // The bag keeps W86e's promo code as typed (an unknown one is "does not exist"), unless past the limit.

@@ -288,6 +288,28 @@ type Undone = Record<
   number
 >
 
+/**
+ * W89c (W89a plan L5; WQ140: a guest is only ever a new email): a customer record a website order's T1 made, removed with
+ * the order when nothing else names it: no login, and no order, booking, event booking, membership, pass, gift card
+ * bought, store credit row, promo use or promo code of its own (every key that points at a customer). Its own statement,
+ * after the order's rows have gone, so every foreign key is checked against what is left. Locked already (the undo's
+ * lockForOrder holds it), so an order, a sign-in's link or a store credit change for it meanwhile waits for this, and
+ * one that went first is seen here and keeps it.
+ */
+export const REMOVE_MADE_CUSTOMER_SQL = `
+DELETE FROM customers c
+WHERE c.id = $1::uuid AND c.auth_user_id IS NULL
+  AND NOT EXISTS (SELECT 1 FROM orders x WHERE x.customer_id = c.id)
+  AND NOT EXISTS (SELECT 1 FROM bookings x WHERE x.customer_id = c.id)
+  AND NOT EXISTS (SELECT 1 FROM event_bookings x WHERE x.customer_id = c.id)
+  AND NOT EXISTS (SELECT 1 FROM customer_memberships x WHERE x.customer_id = c.id)
+  AND NOT EXISTS (SELECT 1 FROM customer_session_passes x WHERE x.customer_id = c.id)
+  AND NOT EXISTS (SELECT 1 FROM gift_cards x WHERE x.purchaser_id = c.id)
+  AND NOT EXISTS (SELECT 1 FROM store_credit_transactions x WHERE x.customer_id = c.id)
+  AND NOT EXISTS (SELECT 1 FROM promo_code_redemptions x WHERE x.customer_id = c.id)
+  AND NOT EXISTS (SELECT 1 FROM promo_codes x WHERE x.restricted_customer_id = c.id)
+RETURNING c.id`
+
 /** W86c1: each session's places to give back (a private one goes back to empty), from every booking on it. */
 export function placesBySession(bookings: readonly BookingPart[]): Array<{ session_id: string; booking_type: string | null; party: number }> {
   const bySession = new Map<string, { session_id: string; booking_type: string | null; party: number }>()
@@ -487,12 +509,21 @@ export async function undoInTransaction(tx: Tx, orderId: string, options: UndoOp
   // A membership bought here with a subscription on it was finished by T2 (paid, refused above): never removed.
   expect('memberships_removed', parts.memberships_bought.length)
 
+  // W89c (W89a plan L5): a guest's record this order's T1 made goes with it, unless something else names it now.
+  const record = order.reader_payment
+  const made = record?.method === 'website' && record.customer_made === true
+  const customerRemoved = made ? (await tx.query(REMOVE_MADE_CUSTOMER_SQL, [order.customer_id])).length === 1 : false
+
   // 5. The record, with the full snapshot and what went, as the rows themselves are gone (W03-decisions Q20).
   //    W13: after a compensation, what it cancelled and refunded first (order.compensate).
   const entry = { actorType: options.actor.type, actorId: options.actor.id, entityType: 'order', entityId: orderId, requestId: options.requestId }
   await audit.recordAll(tx, [
     ...(options.compensated ? [{ ...entry, action: 'order.compensate', details: options.compensated }] : []),
-    { ...entry, action: 'order.undo', details: { why: options.why, snapshot: order.reader_payment, parts: partsForRecord(parts), removed: done } },
+    {
+      ...entry,
+      action: 'order.undo',
+      details: { why: options.why, snapshot: order.reader_payment, parts: partsForRecord(parts), removed: done, ...(made ? { customerMade: true, customerRemoved } : {}) },
+    },
   ])
   return { undone: true }
 }

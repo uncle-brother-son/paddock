@@ -64,9 +64,11 @@ export const CUSTOMER_BOOKING_REFUSAL_WORDS: Readonly<Record<string, string>> = 
   not_cancellable: CUSTOMER_CANCEL_WORDS.notCancellable,
   within_24_hours: CUSTOMER_CANCEL_WORDS.within24Hours,
   pass_session_not_returned: CUSTOMER_CANCEL_WORDS.cannotCancelOnline,
-  // The two reasons a payment still open on the booking answers with (bookings/money-in.ts, paymentOpenRefusal).
+  // The reasons a payment still open on the booking answers with (bookings/money-in.ts, paymentOpenRefusal). W89c: and
+  // a payment on the website still being checked.
   card_payment_open: CUSTOMER_CANCEL_WORDS.paymentOpen,
   reader_payment_open: CUSTOMER_CANCEL_WORDS.paymentOpen,
+  website_payment_open: CUSTOMER_CANCEL_WORDS.paymentOpen,
   // The booking is still waiting for its first payment.
   booking_pending: CUSTOMER_CANCEL_WORDS.paymentOpen,
   refund_open: CUSTOMER_CANCEL_WORDS.refundOpen,

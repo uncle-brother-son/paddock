@@ -398,7 +398,8 @@ async function closeHeldOrder(db: Db, orderId: string, why: string, options: Clo
     if (!order) return (await closedBefore(tx, 'held_order', orderId)) ? alreadyClosed('held_order', orderId) : refused('held_order', orderId, 'gone')
     if (order.payment_status !== 'pending') return refused('held_order', orderId, 'settled')
     const snapshot = order.reader_payment
-    if (snapshot?.method !== 'card' && snapshot?.method !== 'reader') return refused('held_order', orderId, 'order_not_started_here')
+    // W89c (W89a plan 3.6): a held website order is closed as a held card order is.
+    if (snapshot?.method !== 'card' && snapshot?.method !== 'reader' && snapshot?.method !== 'website') return refused('held_order', orderId, 'order_not_started_here')
 
     // 2. Only what reconcile has left for a person: it has read Stripe, and nothing there is still open (it cancelled
     //    the order's intents, or found none) or the compensation's steps are the person's to finish.

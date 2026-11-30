@@ -899,8 +899,10 @@ describe('the switch kind `lapse_sweep` (brief W43 item 1)', () => {
     expect(ORDER_KINDS.indexOf('lapse_sweep')).toBe(12)
     // W47r, a named difference: one kind after it now (`payment_retries`, "Try the payment again now"). The twelve before it are as they were.
     // W48, a named difference: a second kind after it (`plan_changes`, step G's plan actions).
-    expect(ORDER_KINDS).toHaveLength(15)
-    expect(ORDER_KINDS.slice(13)).toEqual(['payment_retries', 'plan_changes'])
+    // W89c, a named difference: a third (`website_orders`, the website's own orders).
+    expect(ORDER_KINDS).toHaveLength(16)
+    expect(ORDER_KINDS.slice(13)).toEqual(['payment_retries', 'plan_changes', 'website_orders'])
+    expect(lapseSweepOn('website_orders')).toBe(false)
     expect(lapseSweepOn('payment_retries')).toBe(false)
     expect(lapseSweepOn('plan_changes')).toBe(false)
     expect(lapseSweepOn('lapse_sweep')).toBe(true)

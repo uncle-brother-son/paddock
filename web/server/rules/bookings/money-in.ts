@@ -8,8 +8,8 @@ import type { ApiErrorCode } from '@/contracts'
 import { DbCommitUnknownError, DbError, inOpenTransaction, isDeadlock, postgresRefusal, type Db, type Tx } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import { FAILURE_MESSAGES as ORDER_WORDS } from '@/server/rules/orders/failure-messages'
-import { CARD_PAYMENT_OPEN_MESSAGE, READER_PAYMENT_OPEN_MESSAGE } from './failure-messages'
-import { cardPaymentOnly, type LoadedBooking } from './load-booking'
+import { CARD_PAYMENT_OPEN_MESSAGE, READER_PAYMENT_OPEN_MESSAGE, WEBSITE_PAYMENT_OPEN_MESSAGE } from './failure-messages'
+import { cardPaymentOnly, websitePaymentOnly, type LoadedBooking } from './load-booking'
 
 /** How an action builds its refusal: the old reason, the old function's words (if any), and what goes in details. */
 export type MoneyInRefusal<Extras> = (code: ApiErrorCode, reason: string, message: string | undefined, extras?: Extras) => ApiError
@@ -38,7 +38,12 @@ export function partAmount<E>(
  * W86c2 (W86c1a "needs a decision" 2), every order still being paid for it is a Worker card order (cardPaymentOnly):
  * until W86c2 a held card order's booking was refused in the reader's words.
  */
-export function paymentOpenRefusal<E>(booking: Pick<LoadedBooking, 'openFlows' | 'orderBeingPaid' | 'orderBeingPaidOnCard'>, refuse: MoneyInRefusal<E>): ApiError {
+export function paymentOpenRefusal<E>(
+  booking: Pick<LoadedBooking, 'openFlows' | 'orderBeingPaid' | 'orderBeingPaidOnCard'> & Partial<Pick<LoadedBooking, 'orderBeingPaidOnWebsite'>>,
+  refuse: MoneyInRefusal<E>
+): ApiError {
+  // W89c (W89a plan 3.7): a customer's payment on the website, in its own words.
+  if (websitePaymentOnly(booking)) return refuse('CONFLICT', 'website_payment_open', WEBSITE_PAYMENT_OPEN_MESSAGE)
   return cardPaymentOnly(booking) ? refuse('CONFLICT', 'card_payment_open', CARD_PAYMENT_OPEN_MESSAGE) : refuse('CONFLICT', 'reader_payment_open', READER_PAYMENT_OPEN_MESSAGE)
 }
 

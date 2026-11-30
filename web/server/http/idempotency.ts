@@ -152,13 +152,16 @@ export const CLIENT_SECRET_WINDOW_MINUTES = 15
 export async function pruneClientSecrets(db: Queryable): Promise<number> {
   const rows = await db.query<{ key: string }>(
     `UPDATE api_idempotency
-        SET response = response #- '{data,pendingReaderPayment,clientSecret}' #- '{data,clientSecret}'
+        SET response = response #- '{data,pendingReaderPayment,clientSecret}' #- '{data,clientSecret}' #- '{data,payment,clientSecret}'
       WHERE (endpoint IN ('POST /api/v1/staff/orders', 'POST /api/v1/staff/terminal/setup-intents')
              -- W19: Settle on the reader keeps its intent's secret in its stored answer too; W20: so does Add Guest.
              OR endpoint LIKE 'POST /api/v1/staff/bookings/%/settle'
-             OR endpoint LIKE 'POST /api/v1/staff/bookings/%/guests')
+             OR endpoint LIKE 'POST /api/v1/staff/bookings/%/guests'
+             -- W89c: the website's order keeps its PaymentIntent's secret too (data, payment, clientSecret).
+             OR endpoint IN ('POST /api/v1/customer/orders', 'POST /api/v1/shop/orders'))
         AND created_at < now() - make_interval(mins => $1)
-        AND (response #> '{data,pendingReaderPayment,clientSecret}' IS NOT NULL OR response #> '{data,clientSecret}' IS NOT NULL)
+        AND (response #> '{data,pendingReaderPayment,clientSecret}' IS NOT NULL OR response #> '{data,clientSecret}' IS NOT NULL
+             OR response #> '{data,payment,clientSecret}' IS NOT NULL)
       RETURNING key`,
     [CLIENT_SECRET_WINDOW_MINUTES]
   )

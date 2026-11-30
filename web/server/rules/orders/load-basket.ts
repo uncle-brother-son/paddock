@@ -4,7 +4,7 @@ import type { Queryable, SqlParam } from '@/server/db'
 import type { PromoCodeRow } from '@/server/rules/promo/promo-codes'
 import { basketLists } from './basket-lists'
 import { MAX_GUESTS_PER_PRIVATE_BOOKING } from './guest-validation'
-import { PROCESSING_MINUTES } from './pending-order'
+import { PROCESSING_MINUTES, WORKER_PENDING_METHODS_SQL } from './pending-order'
 
 /**
  * Everything a basket's price depends on, read in ONE statement. A database round trip through
@@ -29,7 +29,8 @@ export interface BasketCustomerFacts {
   /**
    * An order of theirs still pending: a Worker card or reader order (`reader_payment.method` 'card' or
    * 'reader', W11) however old, until T2 or the undo settles it; any other pending order for 15 minutes
-   * (W03-decisions Q10, as changed by "W10 review calls", which W11 applies to the reader).
+   * (W03-decisions Q10, as changed by "W10 review calls", which W11 applies to the reader). W89c (W89a plan L18): a
+   * website order (`website`) however old too.
    */
   has_order_processing: boolean
 }
@@ -274,7 +275,7 @@ SELECT
             'has_order_processing', EXISTS (
               SELECT 1 FROM orders o
               WHERE o.customer_id = c.id AND o.payment_status = 'pending'
-                AND (o.reader_payment->>'method' IN ('card', 'reader') OR o.created_at > now() - interval '${PROCESSING_MINUTES} minutes')))
+                AND (o.reader_payment->>'method' IN ${WORKER_PENDING_METHODS_SQL} OR o.created_at > now() - interval '${PROCESSING_MINUTES} minutes')))
    FROM customers c WHERE c.id = $1::uuid) AS customer,
 
   (SELECT jsonb_agg(jsonb_build_object(

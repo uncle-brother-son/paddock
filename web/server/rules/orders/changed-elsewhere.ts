@@ -6,8 +6,10 @@
 // records what it finds (money taken or not, with the amount); it never cancels, refunds, finalises or undoes
 // them. The stuck list shows them for a person to put right by hand.
 //
-// Read-only: shared by reconcile.ts (which writes its `order.reconcile` rows itself) and stuck-list.ts.
+// Read-only: shared by reconcile.ts (which writes its `order.reconcile` rows itself) and stuck-list.ts. W89c: a website
+// order (method `website`) the same way, though WQ118 holds its bookings at the desk however old.
 import 'server-only'
+import { WORKER_PENDING_METHODS_SQL } from './pending-order'
 
 /** How far back (by the order's `created_at`) reconcile and the stuck list look for these orders. */
 export const CHANGED_ELSEWHERE_DAYS = 30
@@ -32,7 +34,7 @@ export const CHANGED_ELSEWHERE = 'changed_elsewhere'
 export const CHANGED_ELSEWHERE_WHERE = `
 o.payment_status NOT IN ('pending', 'paid')
 AND o.reader_payment IS NOT NULL
-AND o.reader_payment->>'method' IN ('card', 'reader')
+AND o.reader_payment->>'method' IN ${WORKER_PENDING_METHODS_SQL}
 AND o.stripe_payment_intent_id IS NULL
 AND o.created_at > now() - make_interval(days => $2::int)
 AND COALESCE((o.reader_payment->>'created_at')::timestamptz, o.created_at) < now() - make_interval(mins => $1::int)

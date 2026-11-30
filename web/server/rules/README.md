@@ -3643,3 +3643,68 @@ nothing written. The order places none of it until W89c.
   discount codes each way, the limit, the membership's figures and offer, the buyer, Contact, delivery, the fields, the
   details route, the order's NOT_BUILT), `orders/bag-quote.test.ts` (W89b's changes), `testing/migration-039.test.ts`,
   `testing/replay-allowances.test.ts`.
+
+## The website's order, dark (W89c)
+
+Brief W89c (the W89a plan's W89c row; sections 2.1, 3.1 to 3.8, 7; WQ140; lead calls L1 to L5, L14, L16 to L20; L6 not
+built). Behind the switch kind `website_orders`, which stays off: every staff route, answer and statement is as it was.
+
+- **Five routes** (`server/api-allowlist.test.ts` names the three public ones and each one's guard): a signed-in
+  customer's order `POST /api/v1/customer/orders` and a guest's `POST /api/v1/shop/orders` (each with a press key), their
+  settles `POST /api/v1/{customer,shop}/orders/:orderId/settle`, and the checkout's email check `POST
+  /api/v1/shop/checkout/email`. In order, before anything is read: the switch (`website-switch.ts`: ORDER_PATH_OFF in the
+  customer's words), the press limit (`checkoutAllowed`, the `CHECKOUT_LIMITER` binding, 10 a minute per address, its
+  own counter for orders and for email checks), Turnstile on Pay and on the email check (`server/http/turnstile.ts`: the
+  `Turnstile-Token` header, outside the request's hash; `TURNSTILE_SECRET_KEY` unset or Cloudflare unreachable refuses).
+  Every refusal is data in the customer's words (`website-words.ts`, `websiteRefusal`: a reason, the message, and the
+  line, fields, ticks, codes or new figures it is about); no staff sentence reaches the website (`forTheWebsite`).
+- **A guest is only ever a new email (WQ140, L5):** T1's first statement makes their record (`GUEST_RECORD_SQL`, `ON
+  CONFLICT DO NOTHING`, so an email on file in any case, or one another guest has just taken, writes nothing and T1
+  refuses `email_needs_code`, 403). The pending record says `customer_made`, and the one undo removes the record
+  (`REMOVE_MADE_CUSTOMER_SQL`, its own statement under the customer's lock) unless a login or anything else names it by
+  then; the audit row says `customerMade` and `customerRemoved`. Names come from Contact, else the delivery address,
+  else the holder's own place; a date of birth only when it is a real date. A signed-in customer's held date of birth is
+  used on their place and never sent back or written over; what the order brings (date of birth, mobile, address, the
+  two news ticks) is saved only where the record holds none, by T2 (or T1 with nothing to pay).
+- **T1 is the staff order's** (`place-order.ts`: `orderLockTargets`, the one facts read with the bag's columns,
+  `priceFromFacts` with `websiteOrder` (the only method `website`, one amount as the reader's), `writeOrder`,
+  `bookingsToWrite`, `writeBookings`, the audit rows), with the online booking rule asked again (WQ66), the checkout's
+  fields and ticks (terms; the safety tick when they attend; an event's own waiver), the codes, Q10 (L18, after the final
+  pricing), and the figures the page confirmed (`total_changed`, 409, with the new figures). `order_source 'online'`;
+  the account holder's waivers on their own place (L14: method `checkout`, the Health & Safety page's last published date
+  from Sanity, `waiver-version.ts`, read before T1 and refused if unreadable; an event's own at
+  `events.extra_waiver_version`). Not attending (L16: seat 1 a guest, no date of birth, the 18+ stamp) and `auto` add-ons
+  (L17) are placed now, staff and website alike; T1 locks the customer's active membership when an `auto` add-on may
+  draw on it (`customersOwnAddonCredits`), so a credit change at the desk and the order take turns. A membership or a
+  pass in the bag answers NOT_BUILT until W89d.
+- **The pending method `website` (L1)** in `orders.reader_payment` (`WebsiteSnapshot`), read as the Worker's own by every
+  pending read (`WORKER_PENDING_METHODS_SQL`): Q10, WQ118's held bookings (the desk refuses in the website's words,
+  `WEBSITE_PAYMENT_OPEN_MESSAGE`; the booking window says so), the customer's own cancel, a payment date change,
+  reconcile, the stuck list (method `website`, `WEBSITE_STUCK_NOTE`), the manual close and changed-elsewhere.
+- **The PaymentIntent** after T1 (`createWebsiteIntent`): the Worker's figure, gbp, `payment_method_types: ['card']`
+  (Apple Pay and Google Pay are cards), the saved card when chosen, `setup_future_usage: 'off_session'` when "Save this
+  card" is ticked, metadata `{ order_id, supabase_customer_id, flow: 'website' }`, "Paddock order PAD-<number>", no
+  receipt email, under `<orderId>:website-intent`. A definite refusal undoes the order; no clear answer leaves it for
+  reconcile. Its client secret is in the stored press answer only until `pruneClientSecrets`, and never in a log line.
+- **One settle (`website-settle.ts`) for the page, Stripe's `payment_intent.succeeded` and reconcile**, reading Stripe,
+  never the page's word: succeeded is T2 (paid, `card` or `split`, the card that paid kept on the record: brand, last
+  four, wallet; the card saved when asked; W42's card steps); processing is left (the page asks again); anything else
+  is the reader's read, cancel, read again (a success meanwhile is finished instead), then the undo, so nothing is held
+  between attempts (L2). The notice acts on a success only (a database fault throws, so Stripe sends it again); for an
+  order already undone it reads the payment and T2 records it (`order.charge_without_order`) for reconcile's late refund
+  (`<orderId>:refund-reader`), as a reader's late payment (plan risk 1). Reconcile settles a website order past 15
+  minutes, or finds its intent by `metadata.order_id` when it was never written down.
+- **The order's link token** (`server/http/link-token.ts`, L11): HMAC-SHA256 over `order:<id>` and when it ends (400
+  days), with `LINK_SIGNING_SECRET`, checked by WebCrypto's verify (constant time); a guest's settle takes it in the
+  body. Another order's, a changed or an ended one is not found, in the same words. `redactForLog` takes out its shape.
+- **The email check** answers only whether an email has an account, in any case, after the switch, the limit and
+  Turnstile.
+- Tests: `orders/website-order.test.ts` (the routes on the replay's seed: the gates, the record, the intent, settle each
+  way, the token, two presses, store credit, the saved card, Save this card, total changed, the wrong-code limit, a full
+  session, not attending, an add-on credit, the credit ticks, the event's waivers, Q10, WQ118, the customer's own cancel,
+  the stuck list, reconcile, the notice, 3D Secure while cancelling, a payment after the undo, no intent written, a T2
+  fault, the email check, a record kept, changed-elsewhere, the manual close), `orders/website-postgres.test.ts` (real Postgres: one key pressed twice, two tabs, the page, the notice and
+  reconcile at once, the undo and T2 each first, the last add-on credit each way, the last space against a staff order
+  in 50 races, two guests with one email, the undo against a staff order for the record each way),
+  `orders/waiver-version.test.ts`, `server/http/link-token.test.ts` and `server/http/turnstile.test.ts`, and the older
+  tests whose pins moved (named in the brief's report).

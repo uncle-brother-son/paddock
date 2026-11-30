@@ -154,13 +154,57 @@ export type ReaderSnapshot = PendingCommon & {
   livemode?: boolean
 }
 
-export type PendingSnapshot = CardSnapshot | ReaderSnapshot
+/**
+ * W89c (W89a plan L1): a website order, the reader's pieces for a customer's own card: T1 commits it before the
+ * PaymentIntent exists, then the Worker makes the intent (`<orderId>:website-intent`), writes it here
+ * (`payment_intent_id`, the reader's own field, so money-left.ts reads the order as one card payment, as a reader's),
+ * and the customer confirms it in the browser. One settle function finishes it (website-settle.ts): the page, Stripe's
+ * `payment_intent.succeeded` notice and reconcile. T2 records `card`, or `split` with a gift card.
+ */
+export type WebsiteSnapshot = Omit<PendingCommon, 'channel'> & {
+  method: 'website'
+  /** The customer, on the website (the order's own customer: the token's, or a guest's new record). */
+  channel: 'customer'
+  /** Save the card the customer pays with (their "Save this card"): the intent asks Stripe for a reusable one, T2 saves it. */
+  save_card: boolean
+  /** The customer's Stripe customer: as T1 read it (null when they have none yet), then the one the intent is for. */
+  stripe_customer_id: string | null
+  /** Paying with the customer's saved card (signed in): the card T1 read under the customer's lock, put on the intent. */
+  payment_method_id?: string
+  /** The intent, once Stripe has made it. */
+  payment_intent_id?: string
+  /** The Stripe mode of the key the intent is made with (true for live), as the reader's record. */
+  livemode?: boolean
+  /**
+   * W89a plan L5 (WQ140: a guest is only ever a new email): T1 made the customer's record. The undo removes it with the
+   * order when nothing else names it (undo-order.ts), so a refused first attempt leaves no account behind.
+   */
+  customer_made?: true
+  /**
+   * W89a plan 2.1 and 2.2: what T2 saves to a signed-in customer's record where it holds none (never over one held):
+   * the date of birth they gave, the mobile, and the delivery address (`address`: the order's own). The news ticks turn
+   * consent on, never off. Absent for a guest's new record, which T1 wrote with them.
+   */
+  save_if_none?: { date_of_birth?: string; phone?: string; address?: true; email_news?: true; text_news?: true }
+  /** T2: the card that paid, as Stripe's charge gives it (W89a plan 3.1 step 7: for the confirmation and the receipt). */
+  card?: { brand: string | null; last4: string | null; wallet: string | null }
+}
+
+export type PendingSnapshot = CardSnapshot | ReaderSnapshot | WebsiteSnapshot
 
 /**
  * How long a pending order that isn't a Worker card or reader order counts as still being processed
- * (W03-decisions Q10, Q14). A Worker card or reader order counts until it is settled, however old.
+ * (W03-decisions Q10, Q14). A Worker card or reader order counts until it is settled, however old. W89c (W89a plan L18):
+ * a website order too.
  */
 export const PROCESSING_MINUTES = 15
+
+/**
+ * W89c: the pending methods the Worker writes, as SQL text for `reader_payment->>'method' IN (...)`: the saved card, the
+ * reader and the website. Every read that asks "is this order still being paid?" (Q10, WQ118, reconcile, the stuck
+ * list, changed-elsewhere, the payment date change) names them through this, so a new method is added in one place.
+ */
+export const WORKER_PENDING_METHODS_SQL = "('card', 'reader', 'website')"
 
 /**
  * T1's bookings, for the pending record (W12): each one's session and party size, as written (status `confirmed`).

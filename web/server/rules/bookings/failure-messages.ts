@@ -355,6 +355,12 @@ export const CARD_FLOW_CHARGED_WITHOUT_RECORD_MESSAGE =
  */
 export const CARD_PAYMENT_OPEN_MESSAGE =
   "A card payment on this booking is still being checked. Don't take payment again: use Resolve now on the Orders page after 15 minutes."
+/**
+ * W89c (W89a plan 3.7, WQ118): the held-payment words when the booking's payment is a customer's on the website: it has
+ * no finish or cancel button here (the page, Stripe's notice or reconcile settles it), so staff wait, or Resolve now.
+ */
+export const WEBSITE_PAYMENT_OPEN_MESSAGE =
+  "This booking is being paid on the website, and the payment is still being checked. Don't change the booking or take payment: use Resolve now on the Orders page after 15 minutes."
 /** The reader routes (finalise, cancel) given a saved-card flow's pending id: nothing was touched. */
 export const NOT_A_READER_FLOW_MESSAGE = "This is a saved-card payment, not a card reader payment, so it can't be finished or cancelled on the reader."
 

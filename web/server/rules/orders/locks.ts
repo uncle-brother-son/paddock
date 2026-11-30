@@ -77,6 +77,13 @@ export interface LockTargets {
    * that hasn't expired.
    */
   customersOwnCredits: boolean
+  /**
+   * W89c (W89b "Noticed" 2): an add-on on `auto`, whose add-on credit the Worker chooses from the customer's own Herd
+   * membership (price-basket.ts, chooseAddonCredits). Every active membership of the customer's is locked, in the
+   * memberships' place, before the facts are read, so two orders at once can't both be priced with the last add-on
+   * credit: the second waits, then reads what the first left. Missing: false.
+   */
+  customersOwnAddonCredits?: boolean
   /** The passes a seat takes a session from (or gives one back to), locked in id order. */
   sessionPassIds: readonly string[]
   /** Memberships an add-on credit is drawn from, locked in id order. */
@@ -190,7 +197,8 @@ LEFT JOIN LATERAL (
   SELECT array_agg(locked.id ORDER BY locked.id) AS ids
   FROM (
     SELECT id FROM customer_memberships
-    WHERE id = ANY($5::uuid[]) AND (sp.ids IS NULL OR sp.ids IS NOT NULL)
+    WHERE (id = ANY($5::uuid[]) OR ($11::boolean AND customer_id = $1::uuid AND subscription_status = 'active'))
+      AND (sp.ids IS NULL OR sp.ids IS NOT NULL)
     ORDER BY id
     FOR NO KEY UPDATE
   ) locked
@@ -247,6 +255,7 @@ export async function lockForOrder(tx: Tx, targets: LockTargets): Promise<HeldLo
     targets.promoCode,
     sortedIds(targets.giftCardIds),
     targets.customersOwnCredits,
+    targets.customersOwnAddonCredits === true,
   ])
   const row = rows[0]
   if (!row) return null

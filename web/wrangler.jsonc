@@ -59,10 +59,16 @@
   },
   // W89b (W89a plan 4): wrong codes typed at checkout, 10 a minute an address (server/http/rate-limit.ts). The
   // namespace id is this account's own choice of number for the counter, not a resource made in the dashboard.
+  // W89c (W89a plan 4, L20): the website's order presses and its email check, 10 a minute an address each.
   "ratelimits": [
     {
       "name": "CODE_LIMITER",
       "namespace_id": "8901",
+      "simple": { "limit": 10, "period": 60 }
+    },
+    {
+      "name": "CHECKOUT_LIMITER",
+      "namespace_id": "8902",
       "simple": { "limit": 10, "period": 60 }
     }
   ],

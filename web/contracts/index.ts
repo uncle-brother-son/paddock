@@ -34,3 +34,5 @@ export * from './sign-in'
 export * from './bag'
 // W89b: the checkout's customer details, last, for the same reason.
 export * from './checkout'
+// W89c: the website's order, settle and email check, last, for the same reason.
+export * from './website-order'

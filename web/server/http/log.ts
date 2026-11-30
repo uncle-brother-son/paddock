@@ -1,4 +1,5 @@
 import 'server-only'
+import { LINK_TOKEN_PATTERN } from './link-token'
 
 export interface RequestLogEntry {
   event: 'api_request'
@@ -20,6 +21,10 @@ const MAX_DETAIL_LENGTH = 500
 export function redactForLog(text: string): string {
   return text
     .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)?/g, '[token]')
+    // W89c (W89a plan 7): an order's (later a waiver's) signed link token (link-token.ts), and a PaymentIntent's client
+    // secret, which the website's stored order answer carries for a while (Stripe asks that it isn't kept or logged).
+    .replace(LINK_TOKEN_PATTERN, '[token]')
+    .replace(/\bpi_[A-Za-z0-9]+_secret_[A-Za-z0-9]+\b/g, '[secret]')
     .replace(/\bBearer\s+\S+/gi, 'Bearer [token]')
     .replace(/[^\s@"'<>()]+@[^\s@"'<>()]+\.[^\s@"'<>()]+/g, '[email]')
     .replace(/\b(?:\d[ -]?){12,19}\b/g, '[number]')

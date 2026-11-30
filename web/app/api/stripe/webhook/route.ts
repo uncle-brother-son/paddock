@@ -3,9 +3,10 @@ import Stripe from 'stripe'
 import { closeRequestDb, openRequestDb } from '@/server/db/connection'
 import { syncCancelDateUnlessWanted } from '@/server/rules/memberships/cancel-kept'
 import { listPaidAfterEnd } from '@/server/rules/memberships/paid-after-end'
-import { createStripeClient, READ_STRIPE_LIMITS } from '@/server/stripe/client'
+import { settleWebsiteOrder } from '@/server/rules/orders/website-settle'
+import { createStripeClient, ORDER_STRIPE_LIMITS, READ_STRIPE_LIMITS } from '@/server/stripe/client'
 import { webhookStore } from './database'
-import type { ListPaidAfterEnd, SyncCancelDate } from './dispatch'
+import type { ListPaidAfterEnd, SettleWebsitePayment, SyncCancelDate } from './dispatch'
 import { processWebhookEvent } from './idempotency'
 
 function getStripe() {
@@ -66,7 +67,12 @@ export async function POST(request: NextRequest) {
     // pressed here still wants the last day (cancel-kept.ts). A notice that sets or moves an end is written by the
     // function alone, as before. A failure to write throws, the notice is an error, and Stripe sends it again.
     const syncCancelDate: SyncCancelDate = (params) => syncCancelDateUnlessWanted(db, params)
-    const result = await processWebhookEvent(event, webhookStore(db), createStripeClient(process.env.STRIPE_SECRET_KEY, READ_STRIPE_LIMITS), list, syncCancelDate)
+    // W89c (W89a plan 3.6): a website payment that succeeded finishes its order (the order's one settle: it reads the
+    // payment live, and acts on a success only; for an order already undone it records the payment for the automatic
+    // refund), as the system, under the order's own time limits.
+    const settleWebsite: SettleWebsitePayment = (orderId, paymentIntentId) =>
+      settleWebsiteOrder(db, createStripeClient(process.env.STRIPE_SECRET_KEY, ORDER_STRIPE_LIMITS), orderId, { actor: { type: 'system', id: null }, requestId: event.id, caller: 'webhook', paymentIntentId })
+    const result = await processWebhookEvent(event, webhookStore(db), createStripeClient(process.env.STRIPE_SECRET_KEY, READ_STRIPE_LIMITS), list, syncCancelDate, settleWebsite)
     return NextResponse.json(result.body, { status: result.status })
   } finally {
     await closeRequestDb(db)

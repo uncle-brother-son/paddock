@@ -504,7 +504,8 @@ describe('item 1: Stripe\'s update notice never clears a last day a cancel press
     expect(route).toContain('const syncCancelDate: SyncCancelDate = (params) => syncCancelDateUnlessWanted(db, params)')
     expect(route.match(/openRequestDb\(\)/g)).toHaveLength(1)
     expect(route).toMatch(/\} finally \{\s+await closeRequestDb\(db\)\s+\}/)
-    expect(route).toContain('createStripeClient(process.env.STRIPE_SECRET_KEY, READ_STRIPE_LIMITS), list, syncCancelDate)')
+    // W89c, a named difference: the call also gives the handler the website order's settle (website-order.test.ts).
+    expect(route).toContain('createStripeClient(process.env.STRIPE_SECRET_KEY, READ_STRIPE_LIMITS), list, syncCancelDate, settleWebsite)')
   })
 })
 

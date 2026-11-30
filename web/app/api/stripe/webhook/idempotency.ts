@@ -1,6 +1,6 @@
 import Stripe from 'stripe'
 import type { WebhookStore } from './database'
-import { dispatchStripeEvent, type ListPaidAfterEnd, type SubscriptionReader, type SyncCancelDate } from './dispatch'
+import { dispatchStripeEvent, type ListPaidAfterEnd, type SettleWebsitePayment, type SubscriptionReader, type SyncCancelDate } from './dispatch'
 
 export interface ProcessResult {
   status: number
@@ -19,7 +19,15 @@ const message = (err: unknown): string => (err instanceof Error ? err.message : 
 // W66 (H8, N1): `store` is the Worker's own database connection (database.ts), where it was Supabase's client. The
 // same steps in the same order, with the same answers: a step Supabase's client answered with an error now throws,
 // and is answered here exactly as that error was.
-export async function processWebhookEvent(event: Stripe.Event, store: WebhookStore, stripe: SubscriptionReader, list?: ListPaidAfterEnd, syncCancelDate?: SyncCancelDate): Promise<ProcessResult> {
+// W89c: `settleWebsite` finishes a website order on `payment_intent.succeeded` (dispatch.ts): a fault throws the same way.
+export async function processWebhookEvent(
+  event: Stripe.Event,
+  store: WebhookStore,
+  stripe: SubscriptionReader,
+  list?: ListPaidAfterEnd,
+  syncCancelDate?: SyncCancelDate,
+  settleWebsite?: SettleWebsitePayment
+): Promise<ProcessResult> {
   // Step 1: claim this event id. ON CONFLICT DO NOTHING — a conflict just means we've seen this
   // event before, which the lookup below distinguishes from a fresh claim.
   try {
@@ -49,7 +57,7 @@ export async function processWebhookEvent(event: Stripe.Event, store: WebhookSto
   }
 
   try {
-    const result = await dispatchStripeEvent(event, store, stripe, list, syncCancelDate)
+    const result = await dispatchStripeEvent(event, store, stripe, list, syncCancelDate, settleWebsite)
 
     // As before W66: the handler's writes are made, so a failure to record the outcome is logged and the event is
     // still answered 200 (its row is left unfinished, and a delivery Stripe sends again is handled afresh).

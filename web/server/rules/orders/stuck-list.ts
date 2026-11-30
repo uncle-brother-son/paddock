@@ -15,7 +15,7 @@ import { isWorkerCardFlow, isWorkerFlow, type FlowSnapshot } from './reader-flow
 import type { StuckCloseTarget, StuckPlanOutput } from '@/contracts'
 import { planStuckLines } from '@/server/rules/catalog/plan-stripe'
 import { sanityDeletesListed } from '@/server/rules/catalog/sanity-sync'
-import { PROCESSING_MINUTES as RECONCILE_WINDOW_MINUTES } from './pending-order'
+import { PROCESSING_MINUTES as RECONCILE_WINDOW_MINUTES, WORKER_PENDING_METHODS_SQL } from './pending-order'
 import { MEMBERSHIP_REFUND_WORDS } from '@/server/rules/refunds/failure-messages'
 import { LEFT_BY_REFUND } from './refund-subscription'
 import { LATE_REFUND_STEP, WATCH_DAYS, WATCHES_LISTED_SQL, type WatchDetails } from '@/server/rules/refunds/refund-watch'
@@ -167,6 +167,12 @@ export const COMPENSATION_REFUSED_WORDS =
 /** W13: added to a membership order's words while it is listed: its subscription may be live until it is settled. */
 export const MEMBERSHIP_STUCK_NOTE = "This order has a membership: its subscription may be live in Stripe until this is settled, so don't start it again."
 
+/**
+ * W89c (W89a plan 3.6): put before a website order's words while it is listed: the payment is the customer's own, made
+ * on the website, so there is nothing to finish or cancel here (the automatic check, or Close order, settles it).
+ */
+export const WEBSITE_STUCK_NOTE = 'A customer is paying for this order on the website.'
+
 export const REFUND_PENDING_WORDS = (amount: number, paymentIntentId: string): string =>
   `A payment of £${amount.toFixed(2)} (${paymentIntentId}) went through after its order or change had been cancelled. It is being refunded automatically: waiting for Stripe to confirm the refund. Nothing to do. Don't refund it by hand.`
 /** W14c (W14b N1): a failed refund is closed by hand once a person has refunded it in Stripe (`late_refund`). */
@@ -241,8 +247,11 @@ export interface StuckOrder {
   paymentIntentId: string | null
   createdAt: string
   ageMinutes: number
-  /** 'reader' or 'card' for an order the Worker made; null for a pending order with no mark of the Worker's (`unexpected_state`). */
-  method: 'reader' | 'card' | null
+  /**
+   * 'reader' or 'card' for an order the Worker made; null for a pending order with no mark of the Worker's
+   * (`unexpected_state`). W89c: 'website' for a customer's payment on the website.
+   */
+  method: 'reader' | 'card' | 'website' | null
   reason: string
   words: string
   /** W12a (S1), a changed-elsewhere order only: its payment status now, and what reconcile last found (null: not looked yet). */
@@ -455,7 +464,7 @@ SELECT o.id, o.order_total::text AS order_total,
 FROM orders o
 JOIN customers c ON c.id = o.customer_id
 WHERE o.payment_status = 'pending' AND o.reader_payment IS NOT NULL
-  AND (o.reader_payment->>'payment_intent_id' IS NOT NULL OR o.reader_payment->>'method' IN ('card', 'reader'))
+  AND (o.reader_payment->>'payment_intent_id' IS NOT NULL OR o.reader_payment->>'method' IN ${WORKER_PENDING_METHODS_SQL})
   AND COALESCE((o.reader_payment->>'created_at')::timestamptz, o.created_at) < now() - make_interval(mins => $1::int)
 ORDER BY 4, o.id`
 
@@ -789,7 +798,7 @@ export async function stuckList(db: Db, { olderThanMinutes = RECONCILE_WINDOW_MI
 
   return {
     checkout: orders.map((row): StuckOrder => {
-      const method = row.method === 'reader' || row.method === 'card' ? row.method : null
+      const method = row.method === 'reader' || row.method === 'card' || row.method === 'website' ? row.method : null
       const reason = reasonFor(method !== null, row.last)
       const createdAt = iso(row.created_at)
       // W14b: a Worker order reconcile left for a person, with the reason the close acts on (close-stuck.ts). W14c
@@ -797,7 +806,9 @@ export async function stuckList(db: Db, { olderThanMinutes = RECONCILE_WINDOW_MI
       const refusedForGood = row.compensating === true && row.compensation_definite === true
       const closable =
         method !== null && row.last?.outcome === 'left' && HELD_ORDER_CLOSE_REASONS.has(reason) && (reason !== 'compensation_unfinished' || refusedForGood)
-      const words = reason === 'compensation_unfinished' && refusedForGood ? COMPENSATION_REFUSED_WORDS : wordsFor(reason)
+      const said = reason === 'compensation_unfinished' && refusedForGood ? COMPENSATION_REFUSED_WORDS : wordsFor(reason)
+      // W89c (W89a plan 3.6): a website order's own words say whose payment it is.
+      const words = method === 'website' ? `${WEBSITE_STUCK_NOTE} ${said}` : said
       return {
         orderId: row.id,
         customerName: `${row.first_name} ${row.last_name}`.trim(),
@@ -820,7 +831,7 @@ export async function stuckList(db: Db, { olderThanMinutes = RECONCILE_WINDOW_MI
           paymentIntentId: null,
           createdAt,
           ageMinutes: ageMinutes(createdAt),
-          method: row.method === 'reader' ? 'reader' : 'card',
+          method: row.method === 'reader' ? 'reader' : row.method === 'website' ? 'website' : 'card',
           reason: CHANGED_ELSEWHERE,
           words: changedElsewhereWords(row.finding),
           paymentStatus: row.payment_status,

@@ -119,6 +119,13 @@ export interface PriceBasketOptions {
    * for, and a membership needs no card saved beforehand (it comes with the payment, W89c). No staff route sets it.
    */
   paymentChosenLater?: boolean
+  /**
+   * W89c (W89a plan L1, 3.3): the website's order, whose one way to pay is `website` (the customer's card in the browser):
+   * the only method accepted with it, and refused (`invalid_payment_method`) on every other route, so no staff press
+   * can place one. It takes the reader's one amount (the basket and a membership's first payment together, no invoice of
+   * its own), and nothing left to pay is no refusal: the order is paid in T1. No staff route sets it.
+   */
+  websiteOrder?: boolean
 }
 
 /** W89b (WQ129): every kind of credit allowed (the staff routes, and the website before the customer unticks one). */
@@ -659,8 +666,8 @@ function priceLists(input: BasketQuoteInput, lists: BasketLists, facts: BasketFa
 
   for (const card of giftCardsBought) if (card.problem) problems.push(card.problem)
 
-  // --- Payment parts
-  if (method && !['card', 'reader', 'cash'].includes(method)) refuse('validation', 'invalid_payment_method')
+  // --- Payment parts. W89c: `website` only on the website's order, and only it there.
+  if (method && !(options.websiteOrder === true ? ['website'] : ['card', 'reader', 'cash']).includes(method)) refuse('validation', 'invalid_payment_method')
   if (plan && method === 'cash') {
     refuse(
       'payment',
@@ -705,6 +712,8 @@ function priceLists(input: BasketQuoteInput, lists: BasketLists, facts: BasketFa
   }
 
   const onReader = method === 'reader'
+  // W89c (W89a plan 3.3): the website's one payment takes the basket and a membership's first payment, as the tap does.
+  const oneAmount = onReader || method === 'website'
   if (plan && payment && !onReader && !facts.customer?.has_saved_card && options.paymentChosenLater !== true) {
     refuse(
       'payment',
@@ -864,7 +873,7 @@ function priceLists(input: BasketQuoteInput, lists: BasketLists, facts: BasketFa
 
   // --- The amount checks, which mean nothing while something else is wrong
   if (problems.length === 0) {
-    const toCharge = onReader ? readerAmount : remainder
+    const toCharge = oneAmount ? readerAmount : remainder
     if (exceedsAmount(giftCardApplied, totalDue)) {
       problems.push({ stage: 'payment', reason: 'gift_card_amount_exceeds_total', amountDueTotal })
     } else if (exceedsAmount(credits, totalDue)) {
@@ -1054,7 +1063,7 @@ function priceLists(input: BasketQuoteInput, lists: BasketLists, facts: BasketFa
       spillFromGiftCard: round2(spill - spillFromStoreCredit),
       membershipToPay: round2(firstPayment - spill),
       toCollect: { card: round2(remainder), reader: readerAmount, cash: round2(remainder) },
-      firstInvoice: plan && !onReader ? round2(firstPayment - spill) : 0,
+      firstInvoice: plan && !oneAmount ? round2(firstPayment - spill) : 0,
       creditsUsed: { sessions: creditSeats },
       giftCardsApplied: giftCardsApplied.map((card) => ({ giftCardId: card.giftCardId, amount: round2(card.amount) })),
     },

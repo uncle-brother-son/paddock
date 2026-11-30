@@ -99,7 +99,8 @@ import {
   type Taken,
 } from './membership'
 import { SUBSCRIPTIONS_LEFT_SQL } from './stuck-list'
-import { PROCESSING_MINUTES, type CardSnapshot, type PendingSnapshot, type ReaderSnapshot } from './pending-order'
+import { PROCESSING_MINUTES, WORKER_PENDING_METHODS_SQL, type CardSnapshot, type PendingSnapshot, type ReaderSnapshot, type WebsiteSnapshot } from './pending-order'
+import { finaliseWebsitePayment, settleWebsiteOrder, type WebsiteSettleOutcome } from './website-settle'
 import {
   cancelReaderFlow,
   finaliseFlowInTransaction,
@@ -566,6 +567,12 @@ const runReaderCancel = (run: Run, orderId: string, more: Pick<ReaderRouteOption
 /** The reader's finalise for a succeeded intent the run found by listing. */
 const runReaderFinalise = (run: Run, orderId: string, snapshot: ReaderSnapshot, paymentIntent: Stripe.PaymentIntent, more: Pick<ReaderRouteOptions, 'subscriptionFound'>): Promise<FinaliseReaderOrderOutput> =>
   finaliseReaderOrderFound(run.db, run.stripe, orderId, snapshot, paymentIntent, { ...t2By(run), ...more }, run.timing)
+/** W89c: a website order's one settle (website-settle.ts), as the page and Stripe's notice run it, with the run's deadline. */
+const runWebsiteSettle = (run: Run, orderId: string): Promise<WebsiteSettleOutcome> =>
+  settleWebsiteOrder(run.db, run.stripe, orderId, { ...t2By(run), caller: 'reconcile', timing: run.timing })
+/** W89c: a website order's T2 for a succeeded intent the run found by listing (its intent was never written onto it). */
+const runWebsiteFinalise = (run: Run, orderId: string, snapshot: WebsiteSnapshot, paymentIntent: Stripe.PaymentIntent): Promise<WebsiteSettleOutcome> =>
+  finaliseWebsitePayment(run.db, run.stripe, orderId, snapshot, paymentIntent, { ...t2By(run), caller: 'reconcile', timing: run.timing })
 
 async function undoTheOrder(run: Run, orderId: string, why: string): Promise<ReconcileItem> {
   try {
@@ -612,6 +619,8 @@ async function settleOrderFromFound(run: Run, order: PendingOrder, snapshot: Pen
   if (settled.kind === 'succeeded') {
     // W12a (W12 review L4): a reader order goes through the reader's finalise, so its card is saved (or R6's warning).
     if (snapshot.method === 'reader') return finaliseHeldReaderOrder(run, order.id, snapshot, settled.paymentIntent)
+    // W89c: a website order through its own, so the card that paid is recorded and saved when asked.
+    if (snapshot.method === 'website') return websiteItem(order.id, await runWebsiteFinalise(run, order.id, snapshot, settled.paymentIntent))
     return finaliseTheOrder(run, order.id, settled.paymentIntent)
   }
   return undoTheOrder(run, order.id, intents.length === 0 ? nothingWhy : `Stripe's payments for this order were cancelled: ${intents.map((intent) => intent.id).join(', ')}`)
@@ -831,9 +840,45 @@ async function subscriptionFoundFor(run: Run, order: PendingOrder, snapshot: Rea
   return { found: live[0] ?? null }
 }
 
+/**
+ * W89c (W89a plan 3.6): a website order's settle outcome as reconcile's item: paid (finalised, or found paid), undone,
+ * or left with its reason (still processing, unclear, the other mode, changed since).
+ */
+function websiteItem(orderId: string, outcome: WebsiteSettleOutcome): ReconcileItem {
+  switch (outcome.status) {
+    case 'paid':
+      return outcome.reason === 'already_paid' ? { kind: 'order', id: orderId, outcome: 'settled_elsewhere', detail: 'paid' } : { kind: 'order', id: orderId, outcome: 'finalised', detail: outcome.paymentIntentId ?? '' }
+    case 'not_paid':
+      if (outcome.reason === 'undone') return { kind: 'order', id: orderId, outcome: 'undone', detail: 'the website payment was not completed' }
+      // T2 recorded the payment for the automatic refund (the refunds step, this run or the next).
+      if (outcome.reason === 'charged_without_order') return left('order', orderId, 'charged_without_order', outcome.detail)
+      return { kind: 'order', id: orderId, outcome: 'settled_elsewhere', detail: outcome.reason }
+    case 'pending':
+      return left('order', orderId, outcome.reason === 'not_found' ? 'unclear' : outcome.reason, outcome.detail)
+    case 'not_website':
+      return left('order', orderId, 'unexpected_state')
+  }
+}
+
+/**
+ * W89c (W89a plan 3.6): a website order past the window. With its intent on its record, the one settle (succeeded: T2;
+ * processing or unclear: left; anything else cancelled, then the undo, so a customer who closed the tab holds nothing).
+ * Without (its intent's answer never came, or the Worker stopped before writing it): the intents naming it, listed by
+ * `metadata.order_id` as a held reader order's; one that succeeded is finished, any other cancelled, then the undo.
+ * Reconcile never sends a charge.
+ */
+async function reconcileWebsiteOrder(run: Run, order: PendingOrder, snapshot: WebsiteSnapshot): Promise<ReconcileItem> {
+  if (typeof snapshot.payment_intent_id === 'string') return websiteItem(order.id, await runWebsiteSettle(run, order.id))
+  const found = await findIntents(run.stripe, run.timing, { customer: snapshot.stripe_customer_id ?? null, since: order.since, matches: (intent) => intent.metadata?.['order_id'] === order.id })
+  if (found.kind === 'unclear') return left('order', order.id, 'unclear', found.detail)
+  return settleOrderFromFound(run, order, snapshot, found.intents, "Stripe has no website payment for this order (its intent's answer was never written down)")
+}
+
 async function reconcileOrder(run: Run, order: PendingOrder): Promise<ReconcileItem> {
   const snapshot = order.reader_payment
   if (snapshot.compensation) return resumeCompensation(run, order, snapshot)
+  // W89c: a website order, before the reader's branch below (its record carries `payment_intent_id` too).
+  if (snapshot.method === 'website') return reconcileWebsiteOrder(run, order, snapshot)
   if (snapshot.method === 'card' && snapshot.membership) return reconcileMembershipCardOrder(run, order, snapshot)
   if (snapshot.method === 'card') return reconcileCardOrder(run, order, snapshot)
   if (typeof snapshot.payment_intent_id === 'string') return reconcileReaderOrder(run, order, snapshot as ReaderSnapshot & { payment_intent_id: string })
@@ -1911,7 +1956,7 @@ SELECT o.id, o.customer_id, o.reader_payment,
        COALESCE((o.reader_payment->>'created_at')::timestamptz, o.created_at) AS since
 FROM orders o
 WHERE o.payment_status = 'pending' AND o.reader_payment IS NOT NULL
-  AND o.reader_payment->>'method' IN ('card', 'reader')
+  AND o.reader_payment->>'method' IN ${WORKER_PENDING_METHODS_SQL}
   AND COALESCE((o.reader_payment->>'created_at')::timestamptz, o.created_at) < now() - make_interval(mins => $1::int)
 ORDER BY since, o.id`
 

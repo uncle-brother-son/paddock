@@ -30,6 +30,17 @@ const BYTE_ORDER_MARK = '\uFEFF'
 const trimmed = (value: string | null | undefined): string => (typeof value === 'string' ? value.trim() : '')
 
 /**
+ * W89c (W89a plan L5): the same rules for the email a guest gives at checkout, whose record the website's order makes
+ * (orders/website-order.ts): trimmed and lower-cased, the shape, no invisible character, at most the length staff may
+ * type. The address to store, or null when it can't be one.
+ */
+export function newCustomerEmail(asSent: string): string | null {
+  const email = trimmed(asSent).toLowerCase()
+  if (!email || !EMAIL_PATTERN.test(email) || INVISIBLE_PATTERN.test(email) || asSent.includes(BYTE_ORDER_MARK)) return null
+  return email.length > CUSTOMER_FIELD_LIMITS.email ? null : email
+}
+
+/**
  * Whether YYYY-MM-DD names a day the calendar has (FB23). The old function asked only whether JavaScript could read
  * the text, and JavaScript reads 1990-02-30 as 2 March, so the date reached the database and staff saw its words
  * ("date/time field value out of range"). Here the digits must come back unchanged from a real date.

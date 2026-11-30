@@ -2403,7 +2403,8 @@ describe('W47r-b: an invoice paid after its subscription had ended is always lis
     // opened once, after the signature check (nothing connects until the first statement), and closed afterwards.
     expect(route).toContain("const list: ListPaidAfterEnd = listPaidAfterEnd(db, { actor: { type: 'system', id: null }, requestId: event.id }, 'webhook')")
     // W47r-e, a named difference: the call also gives the handler the update notice's write (cancel-wins.test.ts holds it).
-    expect(route).toContain('createStripeClient(process.env.STRIPE_SECRET_KEY, READ_STRIPE_LIMITS), list, syncCancelDate)')
+    // W89c, a named difference: and the website order's settle (website-order.test.ts holds it).
+    expect(route).toContain('createStripeClient(process.env.STRIPE_SECRET_KEY, READ_STRIPE_LIMITS), list, syncCancelDate, settleWebsite)')
     expect(route.match(/openRequestDb\(\)/g)).toHaveLength(1)
     expect(route.indexOf('openRequestDb()')).toBeGreaterThan(route.indexOf('constructEventAsync('))
     expect(route.match(/await closeRequestDb\(db\)/g)).toHaveLength(1)
