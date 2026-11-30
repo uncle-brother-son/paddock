@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
-import { expect, fn } from 'storybook/test'
+import { expect, fn, userEvent } from 'storybook/test'
 
 import { NO_PERSON } from '@/lib/checkout/form'
 
@@ -50,6 +50,10 @@ export const AttendingYes: Story = {
     await expect(canvas.getByRole('button', { name: 'Remove guest' })).toBeVisible()
     await expect(canvas.getByRole('checkbox', { name: 'I confirm that everyone attending this booking is 18 or over' })).not.toBeChecked()
     await expect(canvas.getByRole('button', { name: 'Add a guest' })).toBeVisible()
+    // W90a3: a guest's Email ⓘ says what the email is for.
+    await userEvent.click(canvas.getByRole('button', { name: 'About guest email' }))
+    await expect(canvas.getByText('We’ll email them a link to sign the waiver before their session.')).toBeVisible()
+    await userEvent.keyboard('{Escape}')
   },
 }
 

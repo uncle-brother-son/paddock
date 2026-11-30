@@ -138,9 +138,9 @@ describe('the account holder not attending (backend log 1, W89a plan L16)', () =
     expect(seats(answer)).toEqual([[['guest', 'paid', '20.00'], ['guest', 'paid', '20.00']]])
     expect(answer.bookings[0]?.addOns.map((addOn) => addOn.charged)).toEqual(['5.00'])
     expect(answer.checkout.credits).toEqual({
-      membership: { used: 0, left: 4, of: 4, boughtHere: false },
+      membership: { used: 0, left: 4, of: 4, boughtHere: false, covers: false },
       sessionPass: null,
-      addOns: { used: 0, left: 2, of: null, boughtHere: false },
+      addOns: { used: 0, left: 2, of: null, boughtHere: false, covers: false },
     })
     expect([answer.checkout.toPay, answer.checkout.cardNeeded, answer.checkout.fields]).toEqual(['45.00', true, []])
   })
@@ -149,8 +149,8 @@ describe('the account holder not attending (backend log 1, W89a plan L16)', () =
     const answer = await checkout({ bookings: [booking(DAY15, 2, { guests: [{ name: 'Mo Member' }, guest('Ann Guest')], addOns: [{ addOn: 'towel', quantity: 1 }] })] }, MO)
     expect(seats(answer)).toEqual([[['you', 'membership_credit', '0.00'], ['guest', 'paid', '20.00']]])
     expect(answer.bookings[0]?.addOns.map((addOn) => addOn.charged)).toEqual(['0.00'])
-    expect(answer.checkout.credits.membership).toEqual({ used: 1, left: 3, of: 4, boughtHere: false })
-    expect(answer.checkout.credits.addOns).toEqual({ used: 1, left: 1, of: null, boughtHere: false })
+    expect(answer.checkout.credits.membership).toEqual({ used: 1, left: 3, of: 4, boughtHere: false, covers: true })
+    expect(answer.checkout.credits.addOns).toEqual({ used: 1, left: 1, of: null, boughtHere: false, covers: true })
     // His account holds a date of birth: never asked again (backend log 10).
     expect(answer.checkout.fields).toEqual([])
   })
@@ -239,9 +239,9 @@ describe('the credit ticks (WQ129) and add-on credits (L17)', () => {
     expect(seats(answer)).toEqual([[['you', 'paid', '20.00']]])
     expect(answer.bookings[0]?.addOns.map((addOn) => addOn.charged)).toEqual(['5.00'])
     expect(answer.checkout.credits).toEqual({
-      membership: { used: 0, left: 4, of: 4, boughtHere: false },
+      membership: { used: 0, left: 4, of: 4, boughtHere: false, covers: true },
       sessionPass: null,
-      addOns: { used: 0, left: 2, of: null, boughtHere: false },
+      addOns: { used: 0, left: 2, of: null, boughtHere: false, covers: true },
     })
     expect([answer.checkout.toPay, answer.checkout.cardNeeded]).toEqual(['25.00', true])
   })
@@ -250,7 +250,7 @@ describe('the credit ticks (WQ129) and add-on credits (L17)', () => {
     const sam = await checkout({ bookings: [booking(DAY15, 1, { addOns: [{ addOn: 'towel', quantity: 1 }] })] }, SAM)
     expect([sam.bookings[0]?.addOns[0]?.charged, sam.checkout.credits.addOns]).toEqual(['5.00', null])
     const three = await checkout({ bookings: [booking(DAY15, 1, { guests: [{ name: 'Mo Member' }], addOns: [{ addOn: 'towel', quantity: 3 }] })] }, MO)
-    expect([three.bookings[0]?.addOns[0]?.charged, three.checkout.credits.addOns]).toEqual(['15.00', { used: 0, left: 2, of: null, boughtHere: false }])
+    expect([three.bookings[0]?.addOns[0]?.charged, three.checkout.credits.addOns]).toEqual(['15.00', { used: 0, left: 2, of: null, boughtHere: false, covers: false }])
     const notHerd = await during(`UPDATE customer_memberships SET is_herd = false WHERE id = '${ID.membership}'`, () => checkout({ bookings: [line()] }, MO))
     expect([notHerd.bookings[0]?.addOns[0]?.charged, notHerd.checkout.credits.addOns]).toEqual(['5.00', null])
   })
@@ -258,15 +258,91 @@ describe('the credit ticks (WQ129) and add-on credits (L17)', () => {
   it('a membership bought here: unticked, its credit is not used either (the seat paid at its members\' price, WQ119)', async () => {
     const body = { bookings: [booking(DAY15, 1, { guests: [{ name: 'Ann New', dateOfBirth: '1990-02-02' }] })], membership: { membershipPlan: 'core-plan', billing: 'monthly' } }
     const unticked = await checkout({ ...body, credits: { membership: false, sessionPass: true, addOns: true } })
-    expect([seats(unticked), unticked.checkout.credits.membership]).toEqual([[[['you', 'paid', '20.00']]], { used: 0, left: 4, of: 4, boughtHere: true }])
+    expect([seats(unticked), unticked.checkout.credits.membership]).toEqual([[[['you', 'paid', '20.00']]], { used: 0, left: 4, of: 4, boughtHere: true, covers: true }])
   })
 
   it('a pass the customer has: its row, and unticked it is not used', async () => {
     const restore = `UPDATE customer_session_passes SET sessions_remaining = 3 WHERE customer_id = '${ID.customer}'`
     const used = await during(restore, () => checkout({ bookings: [booking(DAY15, 1)] }, SAM))
-    expect([seats(used), used.checkout.credits.sessionPass]).toEqual([[[['you', 'session_pass_credit', '0.00']]], { used: 1, left: 2, of: 5, boughtHere: false }])
+    expect([seats(used), used.checkout.credits.sessionPass]).toEqual([[[['you', 'session_pass_credit', '0.00']]], { used: 1, left: 2, of: 5, boughtHere: false, covers: true }])
     const unticked = await during(restore, () => checkout({ bookings: [booking(DAY15, 1)], credits: { membership: true, sessionPass: false, addOns: true } }, SAM))
-    expect([seats(unticked), unticked.checkout.credits.sessionPass]).toEqual([[[['you', 'paid', '20.00']]], { used: 0, left: 3, of: 5, boughtHere: false }])
+    expect([seats(unticked), unticked.checkout.credits.sessionPass]).toEqual([[[['you', 'paid', '20.00']]], { used: 0, left: 3, of: 5, boughtHere: false, covers: true }])
+  })
+})
+
+// Brief W90a3 item 3 (Wayne, 30 Nov): signed in with a membership and a pass, he unticked both kinds and his place was
+// still on a credit. The Worker priced the ticks it was sent, but its rows couldn't say whether a kind that covers nothing
+// in this answer would cover the place were the other kind unticked, so the page drew a ticked pass greyed and empty, as
+// if unticked: unticking the membership then put the place on that pass. `covers` says it.
+describe('W90a3: a membership and a pass, and the ticks (WQ129)', () => {
+  const MO_PASS = `INSERT INTO customer_session_passes (customer_id, pass_type_id, sessions_remaining, expiry_date) VALUES ('${ID.member}', '${ID.passType}', 3, '2030-01-01')`
+  const mine = (credits?: Record<string, boolean>) => ({ bookings: [booking(DAY15, 1, { guests: [{ name: 'Mo Member' }] })], ...(credits ? { credits } : {}) })
+  const covers = (answer: { checkout: NonNullable<BagQuoteOutput['checkout']> }) => [answer.checkout.credits.membership?.covers, answer.checkout.credits.sessionPass?.covers]
+
+  it('all ticked: the membership covers the place, and the pass row says it would cover it too (so it is drawn ticked)', async () => {
+    const answer = await during(MO_PASS, () => checkout(mine(), MO))
+    expect(seats(answer)).toEqual([[['you', 'membership_credit', '0.00']]])
+    expect([answer.checkout.credits.membership?.used, answer.checkout.credits.sessionPass?.used, covers(answer)]).toEqual([1, 0, [true, true]])
+  })
+
+  it('the membership unticked: the pass covers the place', async () => {
+    const answer = await during(MO_PASS, () => checkout(mine({ membership: false, sessionPass: true, addOns: true }), MO))
+    expect(seats(answer)).toEqual([[['you', 'session_pass_credit', '0.00']]])
+  })
+
+  it('both unticked: no credit is used and the place is priced as a member pays; each row still says it would cover it', async () => {
+    const answer = await during(MO_PASS, () => checkout(mine({ membership: false, sessionPass: false, addOns: true }), MO))
+    expect(seats(answer)).toEqual([[['you', 'paid', '20.00']]])
+    expect([answer.totals.creditsUsed.sessions, answer.bookings[0]?.figure, answer.checkout.credits.membership?.used, answer.checkout.credits.sessionPass?.used]).toEqual([0, { credits: 0, money: '20.00' }, 0, 0])
+    expect(covers(answer)).toEqual([true, true])
+    // On Peak a Core member pays 15% less: unticked, his place is at that price, never the public one.
+    const peak = await during(MO_PASS, () => checkout({ bookings: [{ lineId: 'p', session: ID.peakSession, people: 1, guests: [{ name: 'Mo Member' }] }], credits: { membership: false, sessionPass: false, addOns: true } }, MO))
+    expect(seats(peak)).toEqual([[['you', 'paid', '21.68']]])
+  })
+
+  it('a kind that could cover nothing in this order says so: Core credits on Peak; a Core pass on Peak; add-on credits with no add-on', async () => {
+    const corePass = [`INSERT INTO session_pass_types (id, name, price, sessions_included, level) VALUES ('${ID.corePass}', 'Core Five', '40.00', 5, 'core')`, MO_PASS.replace(ID.passType, ID.corePass)]
+    const answer = await during(corePass, () => checkout({ bookings: [{ lineId: 'p', session: ID.peakSession, people: 1, guests: [{ name: 'Mo Member' }] }] }, MO))
+    expect(covers(answer)).toEqual([false, false])
+    expect(answer.checkout.credits.addOns?.covers).toBe(false)
+    const towel = await checkout({ bookings: [booking(DAY15, 1, { guests: [{ name: 'Mo Member' }], addOns: [{ addOn: 'towel', quantity: 1 }] })], credits: { membership: true, sessionPass: true, addOns: false } }, MO)
+    expect([towel.checkout.credits.addOns?.used, towel.checkout.credits.addOns?.covers]).toEqual([0, true])
+  })
+})
+
+// Brief W90a3 item 4 (WQ150, tightening WQ130): "Add a membership or pass" only with a public session the customer
+// attends and no live membership or pass at all, whatever it has left and whether it could cover this session.
+describe('W90a3: the offer (WQ150)', () => {
+  const show = async (body: Record<string, unknown>, as: string | null = null) => (await checkout(body, as)).checkout.membershipOffer.show
+  const mo = { bookings: [booking(DAY15, 1, { guests: [{ name: 'Mo Member' }] })] }
+  const moPeak = { bookings: [{ lineId: 'p', session: ID.peakSession, people: 1, guests: [{ name: 'Mo Member' }] }] }
+  const samPeak = { bookings: [{ lineId: 'p', session: ID.peakSession, people: 1, guests: [you] }] }
+
+  it('a member with credits: never', async () => {
+    expect(await show(mo, MO)).toBe(false)
+    expect(await show(moPeak, MO)).toBe(false)
+  })
+
+  it('a member with none left this month: never', async () => {
+    expect(await during(`UPDATE membership_credit_periods SET credits_allocated = 0 WHERE id = '${ID.creditPeriod}'`, () => show(mo, MO))).toBe(false)
+  })
+
+  it('a past-due member: never', async () => {
+    expect(await during(`UPDATE customer_memberships SET subscription_status = 'past_due' WHERE id = '${ID.membership}'`, () => show(mo, MO))).toBe(false)
+  })
+
+  it('a pass holder: never, ticked or not, and even when the pass can\'t cover this session (a Core pass on Peak)', async () => {
+    const pass = `UPDATE customer_session_passes SET sessions_remaining = 3 WHERE customer_id = '${ID.customer}'`
+    expect(await during(pass, () => show({ bookings: [booking(DAY15, 1)] }, SAM))).toBe(false)
+    expect(await during(pass, () => show({ bookings: [booking(DAY15, 1)], credits: { membership: true, sessionPass: false, addOns: true } }, SAM))).toBe(false)
+    const core = [`INSERT INTO session_pass_types (id, name, price, sessions_included, level) VALUES ('${ID.corePass}', 'Core Five', '40.00', 5, 'core')`, `UPDATE customer_session_passes SET sessions_remaining = 3, pass_type_id = '${ID.corePass}' WHERE customer_id = '${ID.customer}'`]
+    expect(await during(core, () => show(samPeak, SAM))).toBe(false)
+  })
+
+  it('none of these: shown; a pass used up or expired is not live', async () => {
+    expect(await show({ bookings: [booking(DAY15, 1)] }, SAM)).toBe(true)
+    expect(await show(samPeak, SAM)).toBe(true)
+    expect(await during(`UPDATE customer_session_passes SET sessions_remaining = 3, expiry_date = '2026-11-09' WHERE customer_id = '${ID.customer}'`, () => show({ bookings: [booking(DAY15, 1)] }, SAM))).toBe(true)
   })
 })
 
@@ -401,7 +477,7 @@ describe('a membership or pass at checkout: the agreement, the offer (WQ130), th
     const answer = await checkout({ bookings: [booking(DAY15, 1, { guests: [{ name: 'Ann New', dateOfBirth: '1990-02-02' }] })], membership: { membershipPlan: 'core-plan', billing: 'monthly' }, buyer: { firstName: 'Ann', lastName: 'New', dateOfBirth: '1990-02-02' } })
     expect(seats(answer)).toEqual([[['you', 'membership_credit', '0.00']]])
     expect(answer.checkout.membershipTerms).toEqual({ today: '40.00', recurring: '40.00', billing: 'monthly', renewsFrom: '2026-12-10', minimumMonths: 2 })
-    expect(answer.checkout.credits.membership).toEqual({ used: 1, left: 3, of: 4, boughtHere: true })
+    expect(answer.checkout.credits.membership).toEqual({ used: 1, left: 3, of: 4, boughtHere: true, covers: true })
     expect([answer.checkout.toPay, answer.checkout.cardNeeded, answer.checkout.contact]).toEqual(['40.00', true, { nameNeeded: false, dateOfBirthNeeded: true }])
     expect(answer.checkout.membershipOffer).toEqual({ show: true })
     expect(answer.checkout.fields).toEqual([])
@@ -441,8 +517,8 @@ describe('a membership or pass at checkout: the agreement, the offer (WQ130), th
     })
     const towel = (answer: BagQuoteOutput & { checkout: NonNullable<BagQuoteOutput['checkout']> }) => [answer.bookings[0]?.addOns[0]?.charged, answer.checkout.credits.addOns]
     await during(`UPDATE membership_plans SET addons_included = 2 WHERE id = '${ID.plan}'`, async () => {
-      expect(towel(await checkout(bag('yearly', 1)))).toEqual(['0.00', { used: 1, left: 1, of: 2, boughtHere: true }])
-      expect(towel(await checkout(bag('yearly', 3)))).toEqual(['15.00', { used: 0, left: 2, of: 2, boughtHere: true }])
+      expect(towel(await checkout(bag('yearly', 1)))).toEqual(['0.00', { used: 1, left: 1, of: 2, boughtHere: true, covers: true }])
+      expect(towel(await checkout(bag('yearly', 3)))).toEqual(['15.00', { used: 0, left: 2, of: 2, boughtHere: true, covers: false }])
       expect((await checkout(bag('yearly', 1, { credits: { membership: true, sessionPass: true, addOns: false } }))).bookings[0]?.addOns[0]?.charged).toBe('5.00')
       const away = await checkout({ ...bag('yearly', 1), bookings: [booking(DAY15, 1, { accountHolderAttending: false, guests: [guest('Bo Guest')], guestsOver18Confirmed: true, addOns: [{ addOn: 'towel', quantity: 1 }] })] })
       expect(away.bookings[0]?.addOns[0]?.charged).toBe('5.00')

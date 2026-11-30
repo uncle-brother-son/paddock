@@ -50,7 +50,8 @@ export const LinkHoverAndFocus: Story = {
     const [first, second] = within(canvas.getByRole('navigation', { name: 'Footer' })).getAllByRole('link') as [HTMLElement, HTMLElement]
     const primary = getComputedStyle(second).color
     const muted = getComputedStyle(canvas.getByText('©2026 The Paddock Wellness Club')).color
-    await expect(getComputedStyle(first).color).toBe(primary)
+    // W90a3: each colour read waits for the colour to settle (a run of many stories at once can read one mid-fade).
+    await waitFor(() => expect(getComputedStyle(first).color).toBe(primary))
     await expect([getComputedStyle(first).transitionProperty.includes('color'), getComputedStyle(first).transitionDuration]).toEqual([true, `${DURATION_SHORT}s`])
 
     // The keyboard: Text/Muted Primary (the copyright line's colour), with the focus ring; the others stay as they were.
@@ -59,7 +60,7 @@ export const LinkHoverAndFocus: Story = {
     await expect(first).toHaveFocus()
     await waitFor(() => expect(getComputedStyle(first).color).toBe(muted))
     await expect(getComputedStyle(first).outlineStyle).toBe('solid')
-    await expect(getComputedStyle(second).color).toBe(primary)
+    await waitFor(() => expect(getComputedStyle(second).color).toBe(primary))
     await userEvent.tab()
     await waitFor(() => expect(getComputedStyle(first).color).toBe(primary))
 

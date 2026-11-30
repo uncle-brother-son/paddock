@@ -1168,7 +1168,7 @@ describe('W89d: memberships and passes bought online', () => {
     const yearly = await quote(yearlyBody, null)
     expect([yearly.bookings[0]?.addOns, yearly.checkout?.credits.addOns, yearly.checkout?.toPay]).toEqual([
       [{ addOn: 'towel', name: 'Towel', quantity: 1, charged: '0.00' }],
-      { used: 1, left: 1, of: 2, boughtHere: true },
+      { used: 1, left: 1, of: 2, boughtHere: true, covers: true },
       '450.00',
     ])
     const bought = await placed(yearlyBody, null)

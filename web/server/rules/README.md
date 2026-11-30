@@ -3991,3 +3991,27 @@ migration; the staff routes and their recordings are as they were.
   earlier event place accepted at checkout (and at the desk, by email link, or a guest's place), a day already booked;
   the press placed and recorded, refused each way with nothing written, a guest's body refused, a credit
   gone since the panel's quote).
+
+## The credit rows' `covers`, and the offer (W90a3)
+
+Brief W90a3 items 3 and 4 (Wayne, 30 Nov; WQ150). Reads only. No migration; the staff routes and their recordings are as
+they were (a quote isn't a stored answer).
+
+- **Why a place stayed on a credit with both kinds unticked.** The quote priced the ticks it was sent: a kind unticked was
+  never used. The fault was on the page: W90a2 drew a ticked kind that "covers nothing" greyed and empty, and it read
+  "covers nothing" as "this answer uses none of it". A pass beside a membership that took the place uses none, so it was
+  drawn as if unticked while it was still ticked, and unticking the membership put the place on it.
+- **`covers`** (`contracts/bag.ts`, each credit row; `orders/bag-quote.ts` `creditRows`): whether the kind would cover
+  something in this order were it the only kind ticked. The order is priced again from the same facts with that kind
+  alone (`priceFromFacts`, pure, no read), and the row asked of that price. A kind this answer uses covers. The page
+  greys a ticked kind only when `covers` is false (a Core pass beside only Peak sessions; add-on credits with no add-on
+  they can take).
+- **The offer (WQ150, tightening WQ130):** shown with a public session the customer attends and no live membership
+  (`active` or `past_due`, its last day not passed: WQ120's `has_live_membership`) or live pass at all
+  (`has_live_pass`: not expired, with a session left; a pass with every session used is finished), whatever either has
+  left this month or could cover here; or with a membership or pass chosen. With neither, nothing of theirs could cover
+  the session, so the earlier "paid, with no credit that could cover it" is no longer asked.
+- Tests: `orders/checkout-quote.test.ts`, "W90a3" (a membership and a pass: all ticked, the membership unticked, both
+  unticked at the member's price on Core and on Peak, kinds that could cover nothing; the offer for a member with
+  credits, one with none left this month, a past-due member, a pass holder ticked or not and with a Core pass on Peak,
+  and nobody, with a used-up or expired pass).

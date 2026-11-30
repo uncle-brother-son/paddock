@@ -1,10 +1,12 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
+import { ReactLenis, type LenisRef } from 'lenis/react'
 import { expect, fn, userEvent, waitFor } from 'storybook/test'
 
 import { AccountContext, type Account } from '@/components/frame/useAccount'
 import { OverlayTexture } from '@/components/ui/media/Overlay'
-import type { BagQuoteOutput } from '@/contracts/bag'
+import type { BagQuoteInput, BagQuoteOutput } from '@/contracts/bag'
 import { NO_PERSON, partyFor, type CheckoutFields } from '@/lib/checkout/form'
+import { DURATION_LONG, EASE_SMOOTH } from '@/lib/motion/tokens'
 import { bagStore, type BagItem } from '@/lib/shop/bag'
 
 import { Checkout, type CheckoutProps } from './Checkout'
@@ -17,6 +19,8 @@ import {
   MAX_PUBLIC_QUOTE,
   MEMBER_SESSION_BAG,
   MEMBER_SESSION_QUOTE,
+  MEMBER_WITH_PASS_BAG,
+  memberWithPassQuote,
   MERCH_BAG,
   MERCH_QUOTE,
   SAMPLE_OFFERS,
@@ -40,17 +44,40 @@ const INFO: CheckoutProps['info'] = {
   terms: { id: 'terms', label: 'Terms & Conditions', content: <p className="text-copy-14">The Terms page&apos;s words.</p> },
 }
 
-type Frame = { bag: BagItem[]; quote: BagQuoteOutput; signedIn?: boolean; initial?: Partial<CheckoutFields>; checked?: boolean; summaryOpen?: boolean; contactStart?: CheckoutProps['contactStart'] }
+type Frame = {
+  bag: BagItem[]
+  quote: BagQuoteOutput
+  /** W90a3: an answer that follows what the page sends (the credit ticks); without it every ask gets `quote`. */
+  answer?: (input: BagQuoteInput) => BagQuoteOutput
+  signedIn?: boolean
+  initial?: Partial<CheckoutFields>
+  checked?: boolean
+  summaryOpen?: boolean
+  contactStart?: CheckoutProps['contactStart']
+  /** W90a3: run Lenis, as the site does for a visitor without reduced motion. */
+  smooth?: boolean
+}
 
-function Page({ bag, quote, signedIn = false, initial, checked = false, summaryOpen = false, contactStart = 'guest' }: Frame) {
+/** Lenis as the story now on show runs it (`smooth`), for a play function to note what it is asked for. */
+let running: LenisRef | null = null
+
+function Page({ bag, quote, answer, signedIn = false, initial, checked = false, summaryOpen = false, contactStart = 'guest', smooth = false }: Frame) {
   bagStore.setState({ items: bag })
   const page = (
     <main className="flex min-h-dvh flex-col">
+      {smooth ? (
+        <ReactLenis
+          root
+          ref={(lenis) => {
+            running = lenis
+          }}
+        />
+      ) : null}
       <OverlayTexture />
       <Checkout
         offers={SAMPLE_OFFERS}
         info={INFO}
-        ask={async () => quote}
+        ask={async (input) => (answer ? answer(input) : quote)}
         askDetails={async () => BOB}
         askEmail={async () => ({ kind: 'answer', onFile: true })}
         token={async () => (signedIn ? 'token' : null)}
@@ -95,6 +122,27 @@ export const NewAllSections: Story = {
     await expect(canvas.getByRole('complementary', { name: 'Order Summary' })).toHaveTextContent('£193')
     await expect(canvas.getByText('Standard UK Delivery', { selector: 'span' })).toBeVisible()
     await expect(canvas.getByRole('button', { name: 'Pay Now' })).toBeVisible()
+  },
+}
+
+/** W90a3 (Wayne, 30 Nov): from 768px the order summary sticks as the page scrolls, clear of the header. */
+export const NewAllSectionsSticky: Story = {
+  name: 'New (all sections), the summary sticks (W90a3)',
+  args: NewAllSections.args,
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    const summary = await canvas.findByRole('complementary', { name: 'Order Summary' })
+    await canvas.findByRole('heading', { name: 'Payment' })
+    window.scrollTo(0, 0)
+    await waitFor(() => expect(window.scrollY).toBe(0))
+    const top = summary.getBoundingClientRect().top
+    // The header's 73px and Figma's 80 above it.
+    await expect(Math.round(top)).toBe(153)
+    await expect(document.documentElement.scrollHeight - window.innerHeight).toBeGreaterThan(400)
+    window.scrollTo(0, 400)
+    await waitFor(() => expect(Math.round(window.scrollY)).toBe(400))
+    await waitFor(() => expect(Math.round(summary.getBoundingClientRect().top)).toBe(153))
+    window.scrollTo(0, 0)
   },
 }
 
@@ -153,6 +201,42 @@ export const NewErrors: Story = {
 
 export const NewErrorsPhone: Story = { name: 'New (Errors), phone', args: NewErrors.args, globals: PHONE }
 
+/**
+ * W90a3 (Wayne, 30 Nov): with smooth scrolling running (Lenis, as the site has it for a visitor without reduced motion),
+ * a CheckoutNotice link glides to its field over the long duration on the one curve, the field clear of the header, and
+ * focus goes in it. With reduced motion (no Lenis, as the stories above) it jumps there.
+ */
+export const NewErrorsGlide: Story = {
+  name: 'New (Errors), a link glides to its field (W90a3)',
+  args: { ...NewErrors.args, smooth: true },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    await waitFor(() => expect(document.documentElement.classList.contains('lenis')).toBe(true))
+    const lenis = running?.lenis
+    if (!lenis) throw new Error('Lenis is not running in this story')
+    const link = await canvas.findByRole('link', { name: 'Please confirm everyone else is 18 or over.' })
+    // Down to the notice, as after pressing Pay.
+    window.scrollTo(0, document.documentElement.scrollHeight)
+    await waitFor(() => expect(link.getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight))
+    const asked: unknown[][] = []
+    const scrollTo = lenis.scrollTo.bind(lenis)
+    lenis.scrollTo = (target, options) => {
+      asked.push([target, options?.duration, options?.easing, options?.offset])
+      scrollTo(target, options)
+    }
+    await userEvent.click(link)
+    lenis.scrollTo = scrollTo
+    const field = canvas.getByRole('checkbox', { name: 'I confirm that everyone attending this booking is 18 or over' })
+    await expect(field).toHaveFocus()
+    const [target, duration, easing, offset] = asked.at(-1) ?? []
+    await expect([target, duration, easing]).toEqual([field, DURATION_LONG, EASE_SMOOTH])
+    // Room for the header (73px from 768px) and more: the field comes to the middle of the window.
+    await expect(offset).toBeLessThan(-73)
+    await waitFor(() => expect(field.getBoundingClientRect().top).toBeGreaterThan(73), { timeout: 3000 })
+    await waitFor(() => expect(field.getBoundingClientRect().bottom).toBeLessThan(window.innerHeight), { timeout: 3000 })
+  },
+}
+
 /** Figma "Member (Session)" (952:12767): a member, everything on credits: NOTHING LEFT TO PAY and Book now. */
 export const MemberSession: Story = {
   name: 'Member (Session)',
@@ -181,6 +265,38 @@ export const MemberSessionMaxPublic: Story = {
 }
 
 export const MemberSessionMaxPublicPhone: Story = { name: 'Member (Session max public), phone', args: MemberSessionMaxPublic.args, globals: PHONE }
+
+/**
+ * W90a3 (Wayne, 30 Nov): a member with a pass too unticked both kinds and his place was still on a credit. The pass,
+ * beside the membership that took the place, was drawn greyed and empty as if unticked, so unticking the membership put
+ * the place on it. Now each row the Worker says could cover the place is drawn ticked, and unticking both prices it.
+ * The answer here follows the ticks the page sends, as the Worker's does.
+ */
+export const MemberWithPassUntickBoth: Story = {
+  name: 'Member with a pass: both credits unticked (W90a3)',
+  args: {
+    bag: MEMBER_WITH_PASS_BAG,
+    quote: memberWithPassQuote({ membership: true, sessionPass: true }),
+    answer: (input) => memberWithPassQuote({ membership: input.credits?.membership ?? true, sessionPass: input.credits?.sessionPass ?? true }),
+    signedIn: true,
+  },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    const summary = await canvas.findByRole('complementary', { name: 'Order Summary' })
+    const membership = await canvas.findByRole('checkbox', { name: 'Membership credit' })
+    const pass = canvas.getByRole('checkbox', { name: 'Session pass' })
+    // The pass covers nothing yet, but would: it is drawn ticked, and can be unticked.
+    await expect([(membership as HTMLInputElement).checked, (pass as HTMLInputElement).checked, pass.hasAttribute('disabled')]).toEqual([true, true, false])
+    await expect(summary).toHaveTextContent('You 1 credit')
+    await userEvent.click(membership)
+    await waitFor(() => expect(canvas.getByText('1 used - 1/5 left')).toBeVisible(), { timeout: 3000 })
+    await userEvent.click(pass)
+    await waitFor(() => expect(summary).toHaveTextContent('1 person - £15'), { timeout: 3000 })
+    await expect(summary).not.toHaveTextContent('You 1 credit')
+    await expect(summary).not.toHaveTextContent('Session credits')
+    await expect([(membership as HTMLInputElement).checked, (pass as HTMLInputElement).checked]).toEqual([false, false])
+  },
+}
 
 /** Figma "Account holder (Merch)" (952:14145): collect; a discount code and a gift card; store credit with its stepper; the saved card. */
 export const AccountHolderMerch: Story = {

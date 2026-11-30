@@ -41,7 +41,7 @@ const seat = (who: 'you' | 'guest', price: string, credit: 'membership_credit' |
 })
 
 /** A session line; `figure` is the line's as the Worker gives it (W90a2, WQ148: credits used, money paid with the towel). */
-const booking = (people: number, seats: ReturnType<typeof seat>[], price: string, guestsPrice: string | null, charged: string, figure: BagQuoteOutput['bookings'][number]['figure']): BagQuoteOutput['bookings'][number] => ({
+const booking = (people: number, seats: BagQuoteOutput['bookings'][number]['seats'], price: string, guestsPrice: string | null, charged: string, figure: BagQuoteOutput['bookings'][number]['figure']): BagQuoteOutput['bookings'][number] => ({
   lineId: 'line-session',
   session: '0b8f6a52-6c1e-4a3b-9d2f-1f5c7e9a0b11',
   startsAt: SESSION_AT,
@@ -137,7 +137,7 @@ export const WITH_MEMBERSHIP_QUOTE = quote(
   checkoutAnswer({
     contact: { nameNeeded: false, dateOfBirthNeeded: true },
     membershipOffer: { show: true },
-    credits: { membership: { used: 1, left: 3, of: 4, boughtHere: true }, sessionPass: null, addOns: null },
+    credits: { membership: { used: 1, left: 3, of: 4, boughtHere: true, covers: true }, sessionPass: null, addOns: null },
     toPay: '63.00',
     membershipTerms: MEMBERSHIP_TERMS,
   })
@@ -153,7 +153,7 @@ export const ERRORS_QUOTE = quote(
   { subtotal: '78.00', total: '78.00' },
   checkoutAnswer({
     membershipOffer: { show: true },
-    credits: { membership: { used: 0, left: 4, of: 4, boughtHere: true }, sessionPass: null, addOns: null },
+    credits: { membership: { used: 0, left: 4, of: 4, boughtHere: true, covers: true }, sessionPass: null, addOns: null },
     toPay: '78.00',
     membershipTerms: MEMBERSHIP_TERMS,
     fields: [{ path: 'bookings.0.guestsOver18Confirmed', reason: 'not_confirmed', message: 'Please confirm everyone else is 18 or over.' }],
@@ -166,7 +166,7 @@ export const MEMBER_SESSION_QUOTE = quote(
   { bookings: [booking(1, [seat('you', '0.00', 'membership_credit')], '0.00', null, '0.00', { credits: 2, money: '0.00' })] },
   { creditsUsed: { sessions: 1 }, subtotal: '0.00', total: '0.00' },
   checkoutAnswer({
-    credits: { membership: { used: 1, left: 2, of: 4, boughtHere: false }, sessionPass: { used: 0, left: 2, of: 5, boughtHere: false }, addOns: { used: 1, left: 0, of: 1, boughtHere: false } },
+    credits: { membership: { used: 1, left: 2, of: 4, boughtHere: false, covers: true }, sessionPass: { used: 0, left: 2, of: 5, boughtHere: false, covers: false }, addOns: { used: 1, left: 0, of: 1, boughtHere: false, covers: true } },
     storeCredit: { available: '12.00', used: '0.00', most: '0.00' },
     toPay: '0.00',
     cardNeeded: false,
@@ -179,12 +179,41 @@ export const MAX_PUBLIC_QUOTE = quote(
   { bookings: [booking(6, [seat('you', '0.00', 'membership_credit'), ...Array.from({ length: 5 }, () => seat('guest', '15.00'))], '75.00', '75.00', '0.00', { credits: 2, money: '75.00' })] },
   { creditsUsed: { sessions: 1 }, subtotal: '75.00', total: '75.00' },
   checkoutAnswer({
-    credits: { membership: { used: 1, left: 3, of: 8, boughtHere: false }, sessionPass: { used: 0, left: 2, of: 5, boughtHere: false }, addOns: { used: 1, left: 0, of: 1, boughtHere: false } },
+    credits: { membership: { used: 1, left: 3, of: 8, boughtHere: false, covers: true }, sessionPass: { used: 0, left: 2, of: 5, boughtHere: false, covers: false }, addOns: { used: 1, left: 0, of: 1, boughtHere: false, covers: true } },
     storeCredit: { available: '12.00', used: '0.00', most: '12.00' },
     toPay: '75.00',
     savedCard: { brand: 'visa', last4: '1234' },
   })
 )
+
+// --- W90a3 (Wayne, 30 Nov): a member with a pass too, the Worker's answer to each set of ticks: the membership covers
+// their place, else the pass (which could cover it all along, so its row is drawn ticked), else they pay as a member.
+// The towel stays on the add-on credit.
+export const MEMBER_WITH_PASS_BAG: BagItem[] = MEMBER_SESSION_BAG
+export function memberWithPassQuote(allowed: { membership: boolean; sessionPass: boolean }): BagQuoteOutput {
+  const on = allowed.membership ? 'membership' : allowed.sessionPass ? 'pass' : 'paid'
+  const you =
+    on === 'membership'
+      ? seat('you', '0.00', 'membership_credit')
+      : on === 'pass'
+        ? { who: 'you' as const, payBy: 'session_pass_credit' as const, price: '0.00', creditFrom: { kind: 'session_pass' as const, boughtHere: false } }
+        : seat('you', '15.00')
+  const paid = on === 'paid'
+  return quote(
+    { bookings: [booking(1, [you], paid ? '15.00' : '0.00', null, '0.00', { credits: paid ? 1 : 2, money: paid ? '15.00' : '0.00' })] },
+    { creditsUsed: { sessions: paid ? 0 : 1 }, subtotal: paid ? '15.00' : '0.00', total: paid ? '15.00' : '0.00' },
+    checkoutAnswer({
+      credits: {
+        membership: { used: on === 'membership' ? 1 : 0, left: on === 'membership' ? 2 : 3, of: 4, boughtHere: false, covers: true },
+        sessionPass: { used: on === 'pass' ? 1 : 0, left: on === 'pass' ? 1 : 2, of: 5, boughtHere: false, covers: true },
+        addOns: { used: 1, left: 0, of: 1, boughtHere: false, covers: true },
+      },
+      toPay: paid ? '15.00' : '0.00',
+      cardNeeded: paid,
+      savedCard: { brand: 'visa', last4: '1234' },
+    })
+  )
+}
 
 // --- "Account holder (Merch)" 952:14145 / 1177:19034: a T-shirt to collect, WELCOME10, a gift card, store credit.
 export const MERCH_BAG: BagItem[] = [teeLine(1)]

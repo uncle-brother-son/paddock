@@ -196,6 +196,8 @@ export const CHECKOUT_COPY = {
  */
 export const INFO_NOTES = {
   email: { name: 'About email', words: 'We’ll send your confirmation and any booking updates here.' },
+  /** W90a3: a guest's Email, each guest after the account holder (the lead's words, W90a2 needs-decision 1). */
+  guestEmail: { name: 'About guest email', words: 'We’ll email them a link to sign the waiver before their session.' },
   mobile: { name: 'About mobile number', words: 'Only used if we need to reach you about your booking.' },
   dateOfBirth: { name: 'About date of birth', words: 'Everyone using the sauna and cold plunges must be 18 or over. We only ask once.' },
   securityCode: { name: 'About security code', words: 'The 3 digits on the back of your card (4 on the front for American Express).' },

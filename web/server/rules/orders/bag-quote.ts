@@ -87,6 +87,11 @@ interface BagIds {
    */
   has_live_membership: boolean
   /**
+   * W90a3 (WQ150): the signed-in customer holds a live pass: not expired (London), with a session left. A pass with every
+   * session used is finished, so it no longer hides the checkout's offer.
+   */
+  has_live_pass: boolean
+  /**
    * W89b: what the checkout shows of the signed-in customer: whether a date of birth is held (never asked again,
    * backend log 10), and their saved card. Null for a guest.
    */
@@ -123,6 +128,10 @@ SELECT
     SELECT 1 FROM customer_memberships cm
     WHERE cm.customer_id = $7::uuid AND cm.subscription_status IN ${LIVE_STATUSES_SQL}
       AND (cm.cancel_effective_date IS NULL OR cm.cancel_effective_date >= (now() AT TIME ZONE 'Europe/London')::date)) AS has_live_membership,
+  EXISTS (
+    SELECT 1 FROM customer_session_passes csp
+    WHERE csp.customer_id = $7::uuid AND csp.sessions_remaining > 0
+      AND csp.expiry_date >= (now() AT TIME ZONE 'Europe/London')::date) AS has_live_pass,
   (SELECT jsonb_build_object('date_of_birth', c.date_of_birth::text, 'saved_card_brand', c.saved_card_brand, 'saved_card_last4', c.saved_card_last4)
    FROM customers c WHERE c.id = $7::uuid) AS customer,
   (SELECT COALESCE(jsonb_agg(jsonb_build_object('code', g.code, 'id', g.id)), '[]'::jsonb)
@@ -546,7 +555,9 @@ export async function quoteBag(db: Queryable, input: BagQuoteInput, customer: Ba
   }
   const quote = Object.keys(parts).length > 0 ? priceFromFacts({ ...kept, payment: parts }, facts, { ...options, paymentChosenLater: true }) : unpaid
   const bag = answer(input, { mapped, facts, first, quote, productAt, membershipRefused, passRefused, sessionAt })
-  const priced: BagQuoteOutput = { ...bag, checkout: checkoutAnswer(input, { customer, ids, facts, quote, due: unpaid.totals.amountDue, balance, payment, sorted, mapped }) }
+  // W90a3: each kind of credit priced as the only one ticked, from the same facts, for its row's `covers`.
+  const alone = (kind: CreditKind): BasketQuoteOutput => priceFromFacts(kept, facts, { ...options, creditsAllowed: { membership: kind === 'membership', sessionPass: kind === 'sessionPass', addOns: kind === 'addOns' } })
+  const priced: BagQuoteOutput = { ...bag, checkout: checkoutAnswer(input, { customer, ids, facts, quote, alone, due: unpaid.totals.amountDue, balance, payment, sorted, mapped }) }
   // W90a2 (WQ149): whether the booking panel's Book now places this order at once (book-now.ts).
   const bookNow = await bookNowWay(db, { input, quote: priced, customer, dateOfBirthHeld: Boolean(ids.customer?.date_of_birth), waiverVersion: deps.waiverVersion ?? null })
   return bookNow === 'direct' && priced.checkout ? { ...priced, checkout: { ...priced.checkout, bookNow } } : priced
@@ -559,6 +570,8 @@ interface CheckoutParts {
   ids: BagIdsWithCodes
   facts: BasketFacts & BagExtras
   quote: BasketQuoteOutput
+  /** W90a3: the order priced with only that kind of credit ticked (the same facts, no payment parts). */
+  alone: (kind: CreditKind) => BasketQuoteOutput
   /** What the order takes before store credit and gift cards. */
   due: number
   balance: number | null
@@ -575,9 +588,7 @@ function checkoutAnswer(input: BagQuoteInput, parts: CheckoutParts): BagCheckout
   const bookingsKept = quote.bookings.map((booking, i) => ({ booking, line: input.bookings?.[i] })).filter(({ booking }) => !booking.leftOut)
   const attending = (line: { accountHolderAttending?: boolean | undefined } | undefined) => line?.accountHolderAttending !== false
   const eventsKept = quote.events.map((event, j) => ({ event, line: input.events?.[j] })).filter(({ event }) => !event.leftOut)
-  const seats = bookingsKept.flatMap(({ booking }) => booking.seats)
   const membershipLine = quote.lines.find((line) => line.kind === 'membership') ?? null
-  const passLine = quote.lines.find((line) => line.kind === 'session_pass') ?? null
   const buying = Boolean(input.membership) || Boolean(input.sessionPass)
 
   // --- Delivery (backend log 12; WQ95, WQ96)
@@ -609,54 +620,23 @@ function checkoutAnswer(input: BagQuoteInput, parts: CheckoutParts): BagCheckout
     dateOfBirthNeeded: buying && !(signedIn && dateOfBirthHeld),
   }
 
-  // --- The membership offer (WQ130, backend log 23): a public session the customer attends, paid, with no credit of
-  // theirs that could cover it; never beside a live membership (WQ120; W89d2 S1: a failing one too). Shown with one chosen.
-  const hasCreditFor = (sessionId: string) =>
-    facts.own_membership !== null || facts.pass_credits.some((pass) => pass.sessions_remaining > 0 && pass.expiry_date >= facts.today && pass.covers_sessions.includes(sessionId))
-  const wouldCover = bookingsKept.some(
-    ({ booking, line }) => booking.bookingType === 'public' && attending(line) && booking.seats[0]?.payBy === 'paid' && !hasCreditFor(booking.sessionId)
-  )
-  const membershipOffer = { show: buying || (!ids.has_live_membership && wouldCover) }
+  // --- The membership offer (WQ130, backend log 23; WQ150 tightens it): a public session the customer attends, and no
+  // live membership (WQ120; W89d2 S1: a failing one too) or live pass at all, whatever it has left or could cover here.
+  // Shown with one chosen. With neither, nothing of theirs can cover the session, so its seat is paid.
+  const attendsPublic = bookingsKept.some(({ booking, line }) => booking.bookingType === 'public' && attending(line))
+  const membershipOffer = { show: buying || (!ids.has_live_membership && !ids.has_live_pass && attendsPublic) }
 
-  // --- Credits (WQ129): per kind the customer has, what this order uses and what is left.
-  const usedFrom = (kind: 'membership' | 'session_pass', id: string | null) => seats.filter((seat) => seat.creditFrom?.kind === kind && seat.creditFrom.id === id).length
-  const own = facts.own_membership
-  let membership: BagCheckoutAnswer['credits']['membership'] = null
-  if (own) {
-    const used = usedFrom('membership', own.id)
-    membership = own.is_unlimited
-      ? { used, left: null, of: null, boughtHere: false }
-      : { used, left: Math.max(0, (own.credits_remaining ?? 0) - used), of: own.credits_allocated ?? null, boughtHere: false }
-  } else if (membershipLine && facts.plan) {
-    const used = usedFrom('membership', null)
-    const of = facts.plan.is_unlimited ? null : (facts.plan.sessions_included ?? 0)
-    membership = { used, left: of === null ? null : Math.max(0, of - used), of, boughtHere: true }
+  // --- Credits (WQ129): per kind the customer has, what this order uses and what is left. W90a3: and whether the kind,
+  // ticked alone, would cover something here (`covers`), so the page greys a ticked kind only when it can't be used.
+  const rows = creditRows(input, facts, quote)
+  const covers = (kind: CreditKind) => (creditRows(input, facts, parts.alone(kind))[kind]?.used ?? 0) > 0
+  const withCovers = (kind: CreditKind) => {
+    const row = rows[kind]
+    return row ? { ...row, covers: row.used > 0 || covers(kind) } : null
   }
-  const usablePasses = facts.pass_credits.filter((pass) => pass.sessions_remaining > 0 && pass.expiry_date >= facts.today)
-  let sessionPass: BagCheckoutAnswer['credits']['sessionPass'] = null
-  if (usablePasses.length > 0) {
-    const used = usablePasses.reduce((sum, pass) => sum + usedFrom('session_pass', pass.id), 0)
-    const left = usablePasses.reduce((sum, pass) => sum + pass.sessions_remaining, 0) - used
-    sessionPass = { used, left: Math.max(0, left), of: usablePasses.length === 1 ? (usablePasses[0]?.sessions_included ?? null) : null, boughtHere: false }
-  } else if (passLine && facts.pass_type) {
-    const used = usedFrom('session_pass', null)
-    const of = facts.pass_type.sessions_included ?? 0
-    sessionPass = { used, left: Math.max(0, of - used), of, boughtHere: true }
-  }
-  let addOns: BagCheckoutAnswer['credits']['addOns'] = null
-  if (own?.is_herd) {
-    const used = bookingsKept.reduce((sum, { booking }) => sum + booking.addons.filter((addon) => addon.redemptionSource === 'membership_credit').reduce((inner, addon) => inner + addon.quantity, 0), 0)
-    // `of`: the plan's monthly allowance ("1/1 available this month"); none when the plan gives none (bonus credits only).
-    addOns = { used, left: Math.max(0, own.addon_credits_remaining - used), of: own.addons_included ? own.addons_included : null, boughtHere: false }
-  } else if (membershipLine && facts.plan && input.membership?.billing === 'yearly' && (facts.plan.addons_included ?? 0) > 0) {
-    // W89d (WQ141): a yearly membership bought here is Herd from day one, so its add-on credits are this order's too.
-    const of = facts.plan.addons_included ?? 0
-    const used = bookingsKept.reduce(
-      (sum, { booking }) => sum + booking.addons.filter((addon) => addon.redemptionSource === 'membership_credit' && addon.membershipId === null).reduce((inner, addon) => inner + addon.quantity, 0),
-      0
-    )
-    addOns = { used, left: Math.max(0, of - used), of, boughtHere: true }
-  }
+  const membership = withCovers('membership')
+  const sessionPass = withCovers('sessionPass')
+  const addOns = withCovers('addOns')
 
   // --- Payment
   const storeCredit =
@@ -718,6 +698,60 @@ function checkoutAnswer(input: BagQuoteInput, parts: CheckoutParts): BagCheckout
     // W90a2 (WQ149): `direct` only once book-now.ts has said so (quoteBag).
     bookNow: 'checkout',
   }
+}
+
+/** The checkout's three kinds of credit, as its ticks name them (WQ129). */
+export type CreditKind = 'membership' | 'sessionPass' | 'addOns'
+type CreditRow = Omit<NonNullable<BagCheckoutAnswer['credits']['membership']>, 'covers'>
+
+/**
+ * WQ129: per kind the customer has (their own, or one bought here), what `quote` uses of it and what is left after it.
+ * W90a3: asked of the checkout's quote and of the order priced with one kind alone (`covers`).
+ */
+function creditRows(input: BagQuoteInput, facts: BasketFacts & BagExtras, quote: BasketQuoteOutput): Record<CreditKind, CreditRow | null> {
+  const bookingsKept = quote.bookings.filter((booking) => !booking.leftOut)
+  const seats = bookingsKept.flatMap((booking) => booking.seats)
+  const membershipLine = quote.lines.find((line) => line.kind === 'membership') ?? null
+  const passLine = quote.lines.find((line) => line.kind === 'session_pass') ?? null
+  const usedFrom = (kind: 'membership' | 'session_pass', id: string | null) => seats.filter((seat) => seat.creditFrom?.kind === kind && seat.creditFrom.id === id).length
+  const own = facts.own_membership
+  let membership: CreditRow | null = null
+  if (own) {
+    const used = usedFrom('membership', own.id)
+    membership = own.is_unlimited
+      ? { used, left: null, of: null, boughtHere: false }
+      : { used, left: Math.max(0, (own.credits_remaining ?? 0) - used), of: own.credits_allocated ?? null, boughtHere: false }
+  } else if (membershipLine && facts.plan) {
+    const used = usedFrom('membership', null)
+    const of = facts.plan.is_unlimited ? null : (facts.plan.sessions_included ?? 0)
+    membership = { used, left: of === null ? null : Math.max(0, of - used), of, boughtHere: true }
+  }
+  const usablePasses = facts.pass_credits.filter((pass) => pass.sessions_remaining > 0 && pass.expiry_date >= facts.today)
+  let sessionPass: CreditRow | null = null
+  if (usablePasses.length > 0) {
+    const used = usablePasses.reduce((sum, pass) => sum + usedFrom('session_pass', pass.id), 0)
+    const left = usablePasses.reduce((sum, pass) => sum + pass.sessions_remaining, 0) - used
+    sessionPass = { used, left: Math.max(0, left), of: usablePasses.length === 1 ? (usablePasses[0]?.sessions_included ?? null) : null, boughtHere: false }
+  } else if (passLine && facts.pass_type) {
+    const used = usedFrom('session_pass', null)
+    const of = facts.pass_type.sessions_included ?? 0
+    sessionPass = { used, left: Math.max(0, of - used), of, boughtHere: true }
+  }
+  let addOns: CreditRow | null = null
+  if (own?.is_herd) {
+    const used = bookingsKept.reduce((sum, booking) => sum + booking.addons.filter((addon) => addon.redemptionSource === 'membership_credit').reduce((inner, addon) => inner + addon.quantity, 0), 0)
+    // `of`: the plan's monthly allowance ("1/1 available this month"); none when the plan gives none (bonus credits only).
+    addOns = { used, left: Math.max(0, own.addon_credits_remaining - used), of: own.addons_included ? own.addons_included : null, boughtHere: false }
+  } else if (membershipLine && facts.plan && input.membership?.billing === 'yearly' && (facts.plan.addons_included ?? 0) > 0) {
+    // W89d (WQ141): a yearly membership bought here is Herd from day one, so its add-on credits are this order's too.
+    const of = facts.plan.addons_included ?? 0
+    const used = bookingsKept.reduce(
+      (sum, booking) => sum + booking.addons.filter((addon) => addon.redemptionSource === 'membership_credit' && addon.membershipId === null).reduce((inner, addon) => inner + addon.quantity, 0),
+      0
+    )
+    addOns = { used, left: Math.max(0, of - used), of, boughtHere: true }
+  }
+  return { membership, sessionPass, addOns }
 }
 
 interface Priced {

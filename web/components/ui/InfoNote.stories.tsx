@@ -88,8 +88,9 @@ export const Hovered: Story = {
   },
 }
 
-/** Each of the four notes' words, as the lead drafted them. */
+/** Each of the notes' words, as the lead drafted them (W90a3: a guest's email is the fifth). */
 export const TheFourNotes: Story = {
+  name: 'The notes',
   render: () => (
     <div className="flex flex-col items-start gap-16 pt-80">
       {Object.values(INFO_NOTES).map((note) => (
@@ -106,6 +107,7 @@ export const TheFourNotes: Story = {
     }
     await expect(Object.values(INFO_NOTES).map((note) => note.words)).toEqual([
       'We’ll send your confirmation and any booking updates here.',
+      'We’ll email them a link to sign the waiver before their session.',
       'Only used if we need to reach you about your booking.',
       'Everyone using the sauna and cold plunges must be 18 or over. We only ask once.',
       'The 3 digits on the back of your card (4 on the front for American Express).',

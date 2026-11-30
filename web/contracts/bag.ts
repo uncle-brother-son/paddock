@@ -332,10 +332,13 @@ export type CheckoutFieldReason = z.infer<typeof checkoutFieldReasonSchema>
 /**
  * One kind of credit in the Payment section (WQ129): what this order uses and what is left after it. `of`: the period's
  * allowance or the pass's sessions ("3/4 available this month", "2/5 available"); null when unlimited or several passes.
- * `boughtHere`: the membership or pass bought in this order. Null when the customer has none of the kind.
+ * `boughtHere`: the membership or pass bought in this order. W90a3: `covers`: this kind would cover something in this
+ * order were it the only kind ticked (a pass beside a membership that took the place: true; a Core pass beside only Peak
+ * sessions: false), so a ticked kind is drawn greyed only when it can't be used here at all. Null when the customer has
+ * none of the kind.
  */
 const creditRowSchema = z
-  .strictObject({ used: z.number().int(), left: z.number().int().nullable(), of: z.number().int().nullable(), boughtHere: z.boolean() })
+  .strictObject({ used: z.number().int(), left: z.number().int().nullable(), of: z.number().int().nullable(), boughtHere: z.boolean(), covers: z.boolean() })
   .nullable()
 
 export const bagCheckoutAnswerSchema = z.strictObject({
@@ -350,7 +353,10 @@ export const bagCheckoutAnswerSchema = z.strictObject({
     /** Standard and Express with what each would cost this order (empty when nothing is posted). */
     options: z.array(z.strictObject({ method: z.enum(['standard', 'express']), amount: money })),
   }),
-  /** WQ130: "Add a membership or pass" shows (it would cover a public session the customer attends; or one is chosen). */
+  /**
+   * WQ130, WQ150: "Add a membership or pass" shows with a public session the customer attends and no live membership or
+   * pass at all; or with one chosen.
+   */
   membershipOffer: z.strictObject({ show: z.boolean() }),
   credits: z.strictObject({ membership: creditRowSchema, sessionPass: creditRowSchema, addOns: creditRowSchema }),
   /** Signed in with store credit: the balance, what this order uses, and the most it could. Null otherwise. */

@@ -7,6 +7,7 @@ import { useStore } from 'zustand'
 import { useAccount } from '@/components/frame/useAccount'
 import { useFramePanels } from '@/components/frame/useFramePanels'
 import { Grid } from '@/components/layout/Grid'
+import { StickyColumn } from '@/components/layout/StickyColumn'
 import { useGridColumns } from '@/components/layout/useGridColumns'
 import { ConfirmSection } from '@/components/modules/checkout/ConfirmSection'
 import { ContactSection, type ContactBusy, type ContactState } from '@/components/modules/checkout/ContactSection'
@@ -41,6 +42,9 @@ import { SIGN_IN_COPY } from '@/lib/sign-in/words'
 const RESENT_FOR_MS = 6000
 /** A quote is asked this long after the last change while the customer types (the first is asked at once). */
 const QUOTE_PAUSE_MS = 300
+
+/** From 768px: the header's 73px, then Figma's 80 above each column (the summary keeps it as it sticks, W90a3). */
+const DESKTOP_TOP = 'pt-[calc(73px_+_var(--spacing-80))]'
 
 /** Reasons a line is left out that fewer people or places would fix: the add that caused it is taken back. */
 const TOO_MANY = new Set(['too_many_people', 'not_enough_spaces', 'not_enough_places'])
@@ -495,8 +499,9 @@ export function Checkout({
           <OrderSummary device="mobile" items={summary.items} totals={summary.totals} codes={codes} open={summaryOpen} onToggle={() => setSummaryOpen((open) => !open)} />
         </div>
       ) : null}
-      <Grid className={`items-start pb-120 ${wide ? 'pt-[calc(73px_+_var(--spacing-80))]' : quote ? 'pt-32' : 'pt-[57px]'}`}>
-        <div className="col-span-6 flex flex-col gap-64 md:col-span-11 md:col-start-3">
+      {/* From 768px the room under the header is each column's own (W90a3), so the summary keeps it as it sticks. */}
+      <Grid className={`items-start pb-120 ${wide ? '' : quote ? 'pt-32' : 'pt-[57px]'}`}>
+        <div className={`col-span-6 flex flex-col gap-64 md:col-span-11 md:col-start-3 ${wide ? DESKTOP_TOP : ''}`}>
           <ContactSection
             state={contactState}
             email={signedIn ? (me?.email ?? '') : fields.email}
@@ -729,10 +734,12 @@ export function Checkout({
             <p className="text-copy-12 text-text-muted-primary">{answered.failed ? SIGN_IN_COPY.fault : NOT_DRAWN.loading}</p>
           )}
         </div>
+        {/* W90a3 (Wayne, 30 Nov): the summary sticks as the page scrolls, as the product page's details do (a summary
+            taller than the window moves with the page until its end shows); the phone's drawer is as it was. */}
         {wide && quote ? (
-          <div className="md:col-span-8 md:col-start-15">
+          <StickyColumn place="md:col-span-8 md:col-start-15" data-checkout-summary="" className={DESKTOP_TOP}>
             <OrderSummary device="desktop" items={summary.items} totals={summary.totals} codes={codes} />
-          </div>
+          </StickyColumn>
         ) : null}
       </Grid>
       <ProductInfoPanel open={infoOpen} tabs={tabs} tab={infoTab} onTab={setInfoTab} onClose={() => setInfoOpen(false)} label={COPY.termsLink} />

@@ -1,20 +1,39 @@
 'use client'
 
+import { useLenis } from 'lenis/react'
 import type { MouseEvent } from 'react'
 
 import type { Problem } from '@/lib/checkout/check'
 import { CHECKOUT_COPY as COPY } from '@/lib/checkout/words'
+import { DURATION_LONG, EASE_SMOOTH } from '@/lib/motion/tokens'
 
 /** Figma's three types: the problems with Pay; a payment the bank didn't confirm (W90b); a total changed at Pay (W90b). */
 export type CheckoutNoticeContent = { type: 'errors'; problems: readonly Problem[] } | { type: 'payment not confirmed' } | { type: 'total changed'; total: string }
 
-/** A link to a field: to it, and focus in it (the window comes to it as focus moves). */
-function toField(event: MouseEvent<HTMLAnchorElement>, fieldId: string) {
+type Lenis = ReturnType<typeof useLenis>
+
+/** The fixed header's height (it comes back as the page scrolls up to a field), and a 24px gap below it. */
+const headerRoom = (): number => (document.querySelector<HTMLElement>('.frame-fixed-header')?.offsetHeight ?? 0) + 24
+
+/**
+ * A link to a field (W90a3): focus goes in it at once, and the page glides to it with Lenis over the long duration on
+ * the one curve, the field in the middle of the window and never under the header; with reduced motion (Lenis is not
+ * running) the page jumps there.
+ */
+function toField(event: MouseEvent<HTMLAnchorElement>, fieldId: string, lenis: Lenis) {
   const field = document.getElementById(fieldId)
   if (!field) return
   event.preventDefault()
-  field.scrollIntoView({ block: 'center' })
   field.focus({ preventScroll: true })
+  if (!lenis) {
+    field.scrollIntoView({ block: 'center' })
+    return
+  }
+  const middle = (window.innerHeight - field.getBoundingClientRect().height) / 2
+  // The page may have grown since Lenis last measured it (the notice itself, an answer just drawn): measured now, or
+  // it would stop short at the old end.
+  lenis.resize()
+  lenis.scrollTo(field, { offset: -Math.max(headerRoom(), middle), duration: DURATION_LONG, easing: EASE_SMOOTH })
 }
 
 /**
@@ -25,6 +44,7 @@ function toField(event: MouseEvent<HTMLAnchorElement>, fieldId: string) {
  * that, and nothing about it shows.
  */
 export function CheckoutNotice({ notice }: { notice: CheckoutNoticeContent }) {
+  const lenis = useLenis()
   if (notice.type === 'errors') {
     return (
       <div role="alert" data-checkout-notice="errors" className="flex flex-col gap-8">
@@ -32,7 +52,7 @@ export function CheckoutNotice({ notice }: { notice: CheckoutNoticeContent }) {
         <ul className="list-disc text-copy-12 text-text-error [text-box-trim:none]">
           {notice.problems.map((problem) => (
             <li key={problem.path} className="ms-[18px] text-copy-12 text-text-error [text-box-trim:none]">
-              <a href={`#${problem.fieldId}`} onClick={(event) => toField(event, problem.fieldId)} className="text-link-12 text-text-error [text-box-trim:none]">
+              <a href={`#${problem.fieldId}`} onClick={(event) => toField(event, problem.fieldId, lenis)} className="text-link-12 text-text-error [text-box-trim:none]">
                 {problem.message}
               </a>
             </li>

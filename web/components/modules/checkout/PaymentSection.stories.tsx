@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
-import { expect, fn } from 'storybook/test'
+import { expect, fn, userEvent } from 'storybook/test'
 
 import type { BagCheckoutAnswer } from '@/contracts/bag'
 
@@ -11,7 +11,7 @@ import { PaymentSection } from './PaymentSection'
 // 05 Modules > Checkout, each variant under Figma's name, in Dark. Every figure is as the Worker's quote gives it.
 
 const TERMS: BagCheckoutAnswer['membershipTerms'] = { today: '45.00', recurring: '45.00', billing: 'monthly', renewsFrom: '2026-12-12', minimumMonths: 2 }
-const ALL_CREDITS: BagCheckoutAnswer['credits'] = { membership: { used: 1, left: 2, of: 4, boughtHere: false }, sessionPass: { used: 0, left: 2, of: 5, boughtHere: false }, addOns: { used: 1, left: 0, of: 1, boughtHere: false } }
+const ALL_CREDITS: BagCheckoutAnswer['credits'] = { membership: { used: 1, left: 2, of: 4, boughtHere: false, covers: true }, sessionPass: { used: 0, left: 2, of: 5, boughtHere: false, covers: false }, addOns: { used: 1, left: 0, of: 1, boughtHere: false, covers: true } }
 const NONE: BagCheckoutAnswer['credits'] = { membership: null, sessionPass: null, addOns: null }
 
 const credits = (over: Partial<AlternatePaymentMethodsProps> = {}): AlternatePaymentMethodsProps => ({
@@ -85,7 +85,7 @@ export const StoreCredit: Story = {
 
 export const Membership: Story = {
   name: 'Type=membership',
-  args: { credits: credits({ credits: { ...NONE, membership: { used: 1, left: 3, of: 4, boughtHere: true } } }), methods: methods({ payWith: 'google_pay', membershipTerms: TERMS, saveOptional: false }) },
+  args: { credits: credits({ credits: { ...NONE, membership: { used: 1, left: 3, of: 4, boughtHere: true, covers: true } } }), methods: methods({ payWith: 'google_pay', membershipTerms: TERMS, saveOptional: false }) },
   play: async ({ canvas }) => {
     await expect(canvas.getByText('Pay with Google Pay when you press Pay now')).toBeVisible()
     await expect(canvas.getByText(/I agree to pay £45 today and £45 monthly from 12 December until I cancel \(2-month minimum\)\./)).toBeVisible()
@@ -129,9 +129,9 @@ export const AlternateDefault: Story = {
 }
 
 /**
- * W90a2 (the lead's call): a kind the customer has that covers nothing in this order (ticked, and the quote uses none
- * of it: here the pass beside sessions it can't pay for) is drawn disabled and empty, as Figma's Session pass; the
- * kinds the order uses stay ticked. Unticked by the customer, the same row stays as it is, so it can be ticked again.
+ * W90a2 (the lead's call): a kind the customer has that covers nothing in this order (here the pass beside sessions it
+ * can't pay for: W90a3, the Worker's `covers` false) is drawn disabled and empty, as Figma's Session pass; the kinds the
+ * order uses stay ticked. Unticked by the customer, the same row stays as it is, so it can be ticked again.
  */
 export const AlternateCoversNothing: Story = {
   name: 'AlternatePaymentMethods, a credit that covers nothing',
@@ -145,6 +145,23 @@ export const AlternateCoversNothing: Story = {
     // Surface/Card Disabled under the pass; Surface/Card under the others (as Checkbox's Disabled=yes draws it).
     await expect(fill(rows[0])).not.toBe(fill(rows[1]))
     await expect(fill(rows[1])).toBe(fill(rows[2]))
+  },
+}
+
+const COULD_COVER_TICKS = fn()
+
+/**
+ * W90a3: a pass beside a membership that took the place uses none of it, but would take the place were the membership
+ * unticked (the Worker's `covers`): it is drawn ticked, and unticking it is the customer's.
+ */
+export const AlternateCouldCover: Story = {
+  name: 'AlternatePaymentMethods, a credit that could cover the place (W90a3)',
+  render: () => <AlternatePaymentMethods {...credits({ credits: { ...ALL_CREDITS, sessionPass: { used: 0, left: 2, of: 5, boughtHere: false, covers: true } }, onAllowed: COULD_COVER_TICKS })} />,
+  play: async ({ canvas }) => {
+    const pass = canvas.getByRole('checkbox', { name: 'Session pass' })
+    await expect([pass.hasAttribute('disabled'), (pass as HTMLInputElement).checked]).toEqual([false, true])
+    await userEvent.click(pass)
+    await expect(COULD_COVER_TICKS).toHaveBeenCalledWith({ sessionPass: false })
   },
 }
 

@@ -120,7 +120,7 @@ export function PartySection(props: PartySectionProps) {
                   />
                 </>
               ) : (
-                <TextInput label={COPY.email} type="email" autoComplete="off" maxLength={320} icon={index > 0 ? 'info' : null} value={person.email} onValue={(email) => onPerson(index, { email })} {...field(index, 'email')} />
+                <TextInput label={COPY.email} type="email" autoComplete="off" maxLength={320} icon={index > 0 ? 'info' : null} iconNote={index > 0 ? INFO_NOTES.guestEmail : null} value={person.email} onValue={(email) => onPerson(index, { email })} {...field(index, 'email')} />
               )}
             </div>
           )

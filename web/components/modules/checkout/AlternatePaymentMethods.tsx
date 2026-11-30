@@ -30,14 +30,17 @@ export type AlternatePaymentMethodsProps = {
  * the note (PaymentSection says what remains to pay beneath). WQ129: one tick a kind the customer
  * has (Membership credit, Session pass, Add-on credit), ticked at first; the Worker still chooses which sessions and
  * which membership or pass; each note says what this order uses and what is left after it, from the quote.
- * W90a2 (lead's call): a kind the customer has that covers nothing in this order (ticked, and the quote uses none of
- * it: a Core pass beside only Peak sessions) is drawn disabled and empty, as Figma draws its Session pass; an unticked
- * one stays as it is, so it can be ticked again.
+ * W90a2 (lead's call): a kind the customer has that covers nothing in this order (a Core pass beside only Peak
+ * sessions) is drawn disabled and empty, as Figma draws its Session pass; an unticked one stays as it is, so it can be
+ * ticked again. W90a3: "covers nothing" is the Worker's `covers` (this kind alone would cover nothing here), never
+ * "uses none in this answer": a pass beside a membership that took the place would take it the moment the membership
+ * is unticked, so it is drawn ticked and can be unticked (Wayne, 30 Nov: unticking both kinds left his place on a
+ * pass that was drawn as if unticked).
  */
 export function AlternatePaymentMethods({ credits, storeCredit, allowed, onAllowed, storeCreditOn, storeCreditAmount, onStoreCredit, storeCreditError = null }: AlternatePaymentMethodsProps) {
   const row = (key: 'membership' | 'sessionPass' | 'addOns', words: string, credit: CreditRow | null, monthly: boolean) => {
     if (!credit) return null
-    const coversNothing = allowed[key] && credit.used === 0
+    const coversNothing = allowed[key] && !credit.covers
     return (
       <Checkbox
         key={key}
