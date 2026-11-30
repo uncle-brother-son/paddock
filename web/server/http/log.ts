@@ -25,6 +25,8 @@ export function redactForLog(text: string): string {
     // secret, which the website's stored order answer carries for a while (Stripe asks that it isn't kept or logged).
     .replace(LINK_TOKEN_PATTERN, '[token]')
     .replace(/\bpi_[A-Za-z0-9]+_secret_[A-Za-z0-9]+\b/g, '[secret]')
+    // W89d (W89a plan L10): and a SetupIntent's, which a membership's stored order answer carries the same way.
+    .replace(/\bseti_[A-Za-z0-9]+_secret_[A-Za-z0-9]+\b/g, '[secret]')
     .replace(/\bBearer\s+\S+/gi, 'Bearer [token]')
     .replace(/[^\s@"'<>()]+@[^\s@"'<>()]+\.[^\s@"'<>()]+/g, '[email]')
     .replace(/\b(?:\d[ -]?){12,19}\b/g, '[number]')

@@ -86,10 +86,15 @@ async function session(row: Record<string, unknown> = {}): Promise<string> {
   return fixtures.session(first, { service_type_id: serviceType, band_id: band, start_time: start, end_time: end, capacity: 10, ...row })
 }
 
-/** A Herd member with session credits in a period covering today, and `addonCredits` add-on credits. */
+/**
+ * A Herd member with session credits in a period covering today, and `addonCredits` add-on credits. W89d: the membership
+ * starts where its period does (as the replay seed's member), so allocate_membership_credit_periods, which a membership's
+ * T2 runs for every membership, finds that period already there and adds none overlapping it.
+ */
 async function member(addonCredits: number): Promise<{ customer: string; membership: string }> {
   const customer = await fixtures.customer(first)
   const membership = await fixtures.membership(first, { customer_id: customer, plan_id: plan, is_herd: true, addon_credits_remaining: addonCredits })
+  await first.query("UPDATE customer_memberships SET start_date = (now() AT TIME ZONE 'Europe/London')::date - 5 WHERE id = $1", [membership])
   await first.query(
     `INSERT INTO membership_credit_periods (membership_id, period_start, period_end, credits_allocated)
      VALUES ($1, (now() AT TIME ZONE 'Europe/London')::date - 5, (now() AT TIME ZONE 'Europe/London')::date + 25, 4)`,
@@ -474,5 +479,111 @@ describe("the undo of a guest's record while a staff order names it (W89a plan 9
     expect(result.second).toMatchObject({ refused: { reason: 'customer_not_found' } })
     expect([await count('SELECT count(*)::int AS n FROM customers WHERE id = $1', [record]), (await undoneDetails(orderId))?.customerRemoved]).toEqual([0, true])
     expect(await count('SELECT count(*)::int AS n FROM bookings WHERE session_id = $1', [desk])).toBe(0)
+  })
+})
+
+// Brief W89d (W89a plan 9.3 item 5, risk 2): a membership's subscription, which the page, Stripe's notice and reconcile
+// can all reach once its payment has succeeded. One start at a time (W13c): the press whose start is written makes it;
+// the others find the order paid, or are held off while that start is young, sending nothing. Never two subscriptions.
+describe('W89d: a membership the page, the notice and reconcile reach at once', () => {
+  beforeAll(async () => {
+    await fixtures.plan(first, {
+      name: 'Race Core',
+      level: 'core',
+      sessions_included: 4,
+      price_monthly: '40.00',
+      price_yearly: '400.00',
+      stripe_price_id: 'price_w89d_race',
+      stripe_price_id_yearly: 'price_w89d_race_yearly',
+      sanity_plan_id: 'race-plan',
+    })
+    stripe.addPrice('price_w89d_race', 4000, 'month')
+  })
+
+  const membershipOrder = (email: string): GuestOrderInput =>
+    ({
+      membership: { membershipPlan: 'race-plan', billing: 'monthly' },
+      buyer: { firstName: 'Ria', lastName: 'Race', dateOfBirth: '1990-01-01' },
+      contact: { email },
+      agreed: { terms: true, membership: true },
+      confirmed: { amountDue: '40.00', toPay: '40.00' },
+    }) as GuestOrderInput
+
+  /** A guest's membership placed and paid in the browser, not yet settled by anyone. */
+  async function paidMembership(): Promise<{ orderId: string; intent: string; customer: string }> {
+    const placed = await website(first, membershipOrder(`w89d-race-${crypto.randomUUID().slice(0, 8)}@example.test`), { kind: 'guest' })
+    const intent = placed.payment?.paymentIntentId as string
+    stripe.confirmCardPayment(intent)
+    const customer = (await first.query<{ customer_id: string }>('SELECT customer_id FROM orders WHERE id = $1', [placed.orderId]))[0]?.customer_id as string
+    return { orderId: placed.orderId, intent, customer }
+  }
+  const subscriptionsFor = (orderId: string) => stripe.subscriptionsMade.filter((id) => stripe.subscription(id)?.metadata['order_id'] === orderId)
+  const membershipRows = (customer: string) => count('SELECT count(*)::int AS n FROM customer_memberships WHERE customer_id = $1', [customer])
+  const page = (db: Db, orderId: string) => settleWebsiteOrder(db, stripe, orderId, { actor: system, requestId: 'w89d-race-page', caller: 'page' })
+  const notice = (db: Db, orderId: string, intent: string) => settleWebsiteOrder(db, stripe, orderId, { actor: system, requestId: 'w89d-race-notice', caller: 'webhook', paymentIntentId: intent })
+
+  /** One outcome: paid once, one membership row, one live subscription, nothing refunded. */
+  async function paidOnce(orderId: string, intent: string, customer: string): Promise<void> {
+    expect((await first.query<{ payment_status: string }>('SELECT payment_status FROM orders WHERE id = $1', [orderId]))[0]?.payment_status).toBe('paid')
+    expect([await audits('order.paid', orderId), await membershipRows(customer), subscriptionsFor(orderId).length]).toEqual([1, 1, 1])
+    expect(stripe.subscription(subscriptionsFor(orderId)[0] as string)?.status).toBe('active')
+    expect(stripe.refundsSent.filter((refund) => refund.payment_intent === intent)).toEqual([])
+  }
+
+  it('free-running, 20 rounds: the page and the notice at once: one subscription, paid once, one membership row; the other finds it paid or is held off, sending nothing', async () => {
+    const told: string[] = []
+    for (let round = 0; round < 20; round += 1) {
+      const { orderId, intent, customer } = await paidMembership()
+      const both = await Promise.all([page(first, orderId), notice(second, orderId, intent)])
+      const said = both.map((one) => (one.status === 'paid' ? one.reason : one.status === 'pending' ? one.reason : one.status))
+      expect(said.filter((one) => one === 'finalised')).toHaveLength(1)
+      for (const one of said) expect(['finalised', 'already_paid', 'subscription_starting']).toContain(one)
+      expect(stripe.calls.filter((call) => call.method === 'subscriptions.create' && call.idempotencyKey === `${orderId}:subscription`)).toHaveLength(1)
+      await paidOnce(orderId, intent, customer)
+      told.push(said.join('/'))
+    }
+    process.stdout.write(`\nW89d the page and the notice at once, free-running: ${JSON.stringify(told)}\n`)
+  })
+
+  it("held: the page inside Stripe's subscription create; the notice, and reconcile past the window, at that moment: both held off (its start is young), nothing sent; the page finishes it", async () => {
+    const { orderId, intent, customer } = await paidMembership()
+    await first.query("UPDATE orders SET reader_payment = jsonb_set(reader_payment, '{created_at}', to_jsonb(now() - interval '20 minutes')) WHERE id = $1", [orderId])
+    const create = stripe.subscriptions.create
+    const inside = deferred()
+    const letGo = deferred()
+    stripe.subscriptions.create = (async (...args: unknown[]) => {
+      inside.resolve()
+      await letGo.promise
+      return (create as (...given: unknown[]) => Promise<Stripe.Subscription>)(...args)
+    }) as typeof create
+    try {
+      const pressing = page(first, orderId)
+      await inside.promise
+      expect(await notice(second, orderId, intent)).toMatchObject({ status: 'pending', reason: 'subscription_starting' })
+      const run = await reconcile(third, stripe, { actor: system, requestId: 'w89d-race-reconcile', maxItems: 50, budgetMs: 60_000, orderSwitch: SWITCH })
+      expect(run.items.find((item) => item.id === orderId)).toMatchObject({ outcome: 'left', reason: 'subscription_starting' })
+      // Neither sent one (the page's own is still held before it reaches Stripe).
+      const creates = () => stripe.calls.filter((call) => call.method === 'subscriptions.create' && call.idempotencyKey === `${orderId}:subscription`)
+      expect(creates()).toHaveLength(0)
+      letGo.resolve()
+      expect(await pressing).toMatchObject({ status: 'paid', reason: 'finalised' })
+      expect(creates()).toHaveLength(1)
+    } finally {
+      stripe.subscriptions.create = create
+      letGo.resolve()
+    }
+    await paidOnce(orderId, intent, customer)
+    // Afterwards the notice and reconcile find it paid.
+    expect(await notice(second, orderId, intent)).toMatchObject({ status: 'paid', reason: 'already_paid' })
+  })
+
+  it('two tabs: a second membership order while the first is held (Q10 counts a membership whatever is left to pay): refused, one order', async () => {
+    const customer = await fixtures.customer(first, { stripe_customer_id: null })
+    const body = (): CustomerOrderInput =>
+      ({ membership: { membershipPlan: 'race-plan', billing: 'monthly' }, buyer: { dateOfBirth: '1990-01-01' }, agreed: { terms: true, membership: true }, confirmed: { amountDue: '40.00', toPay: '40.00' } }) as CustomerOrderInput
+    const result = await race((_tx, who) => website(who === 'first' ? first : second, body(), { kind: 'customer', customerId: customer }), 'commit', 'customers')
+    expect(result.first).toHaveProperty('won')
+    expect(result.second).toMatchObject({ refused: { reason: 'order_still_processing' } })
+    expect(await ordersFor(customer)).toBe(1)
   })
 })

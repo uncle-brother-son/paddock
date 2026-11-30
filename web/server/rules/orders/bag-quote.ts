@@ -371,8 +371,9 @@ export const onlineOf = (session: BagSessionExtra): OnlineSession => ({
   prices: session.prices,
 })
 
-const isMembershipProblem = (problem: BasketProblem) => !problem.line && problem.reason.startsWith('membership_plan')
-const isPassProblem = (problem: BasketProblem) => !problem.line && problem.reason.startsWith('session_pass_type')
+/** A refusal of the membership or the pass itself (not on sale, no price). W89d: exported for the order's refusals. */
+export const isMembershipProblem = (problem: BasketProblem) => !problem.line && problem.reason.startsWith('membership_plan')
+export const isPassProblem = (problem: BasketProblem) => !problem.line && problem.reason.startsWith('session_pass_type')
 
 /** The bag's own problems: the promo, postage, an empty bag (only when nothing at all was sent). */
 function bagProblems(quote: BasketQuoteOutput, sentAnything: boolean): BagProblem[] {
@@ -606,6 +607,14 @@ function checkoutAnswer(input: BagQuoteInput, parts: CheckoutParts): BagCheckout
     const used = bookingsKept.reduce((sum, { booking }) => sum + booking.addons.filter((addon) => addon.redemptionSource === 'membership_credit').reduce((inner, addon) => inner + addon.quantity, 0), 0)
     // `of`: the plan's monthly allowance ("1/1 available this month"); none when the plan gives none (bonus credits only).
     addOns = { used, left: Math.max(0, own.addon_credits_remaining - used), of: own.addons_included ? own.addons_included : null, boughtHere: false }
+  } else if (membershipLine && facts.plan && input.membership?.billing === 'yearly' && (facts.plan.addons_included ?? 0) > 0) {
+    // W89d (WQ141): a yearly membership bought here is Herd from day one, so its add-on credits are this order's too.
+    const of = facts.plan.addons_included ?? 0
+    const used = bookingsKept.reduce(
+      (sum, { booking }) => sum + booking.addons.filter((addon) => addon.redemptionSource === 'membership_credit' && addon.membershipId === null).reduce((inner, addon) => inner + addon.quantity, 0),
+      0
+    )
+    addOns = { used, left: Math.max(0, of - used), of, boughtHere: true }
   }
 
   // --- Payment

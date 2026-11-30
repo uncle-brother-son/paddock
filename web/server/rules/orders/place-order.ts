@@ -79,6 +79,7 @@ import {
   putBackSubscription,
   READER_COUPON_NAME,
   startSubscription,
+  WEBSITE_COUPON_NAME,
   type MadeSubscription,
   type Taken,
 } from './membership'
@@ -239,10 +240,21 @@ const unpriced = (problem: string) => new Error(`The order was priced without ${
 /** W86c1: seat 1's credit is the membership or pass bought in this order (the quote's `creditFrom` with no id). */
 const fromNew = (cover: BasketSeat['creditFrom'] | undefined, kind: 'membership' | 'session_pass'): boolean => cover?.kind === kind && cover.id === null
 
-/** W86c1: whether a booking draws on the membership bought in this order: named by staff, or chosen for an `auto` one. */
-function onNewMembership(lists: BasketLists, quote: BasketQuoteOutput): boolean {
+/**
+ * W86c1: whether a booking draws on the membership bought in this order: named by staff, or chosen for an `auto` one.
+ * W89d (WQ141): or an `auto` add-on the Worker gave the new yearly membership's add-on credit (price-basket.ts: such a
+ * line is answered on the credit with no membership named). Staff never send `auto`, so a staff order is as before.
+ * Exported for the website's T1 (website-order.ts), which writes the same row.
+ */
+export function onNewMembership(lists: BasketLists, quote: BasketQuoteOutput): boolean {
   return lists.bookings.some(
-    (booking, i) => booking.redemptionSource === 'buy_new_membership' || (booking.redemptionSource === 'auto' && fromNew(quote.bookings[i]?.seats[0]?.creditFrom, 'membership'))
+    (booking, i) =>
+      booking.redemptionSource === 'buy_new_membership' ||
+      (booking.redemptionSource === 'auto' && fromNew(quote.bookings[i]?.seats[0]?.creditFrom, 'membership')) ||
+      (booking.addons ?? []).some((sent, k) => {
+        const quoted = quote.bookings[i]?.addons[k]
+        return sent.redemptionSource === 'auto' && quoted?.redemptionSource === 'membership_credit' && !quoted.membershipId
+      })
   )
 }
 
@@ -754,8 +766,12 @@ export async function writeOrder(
   // subscription; Q9's table now decides, with the first invoice counted as taken by the card).
   const firstInvoice = snapshot?.method === 'card' ? (snapshot.membership?.first_invoice ?? 0) : 0
   // W89c: a website order waiting for its payment records none either: T2 records `card` or `split` (W89a plan L1).
+  // W89d (W89a plan L10): one with nothing to take by card (a membership whose card is only saved, by a SetupIntent) is
+  // recorded here as any order with nothing owed (Q9's table: the gift card, the store credit, `split` or none), and T2
+  // leaves it (methodAtFinalise): no card payment is ever recorded for it.
+  const awaitsWebsiteCard = snapshot?.method === 'website' && pence(snapshot.expected_amount) > 0
   const paymentMethod =
-    snapshot?.method === 'reader' || snapshot?.method === 'website'
+    snapshot?.method === 'reader' || awaitsWebsiteCard
       ? null
       : recordedPaymentMethod(snapshot?.method ?? input.payment?.method, totals.toCollect.cash + firstInvoice, giftCardPaid, storeCredit)
 
@@ -993,14 +1009,22 @@ interface Placed {
  * can't differ) and the plan T1 read: on the card the first invoice is what is left of the first payment
  * after the gift card and store credit spill (Q1, Q2) and the promo's share; on the reader the tap takes
  * it all, so the coupon covers the whole price (finaliseReaderOrder's `discountAmount: membership.price`).
+ * W89d (W89a plan L9): on the website the one payment takes it all too, as the reader's tap does (its own coupon name).
+ * Exported for the website's T1 (website-order.ts).
  */
-function membershipPart(input: PlaceOrderInput, facts: BasketFacts, quote: BasketQuoteOutput, onReader: boolean, rowId: string | null): PendingMembership | null {
+export function membershipPart(
+  input: PlaceOrderInput,
+  facts: BasketFacts,
+  quote: BasketQuoteOutput,
+  way: 'card' | 'reader' | 'website',
+  rowId: string | null
+): PendingMembership | null {
   const line = quote.lines.find((l) => l.kind === 'membership')
   const plan = facts.plan
   const frequency = input.membershipBillingFrequency
   if (!line || !plan || (frequency !== 'monthly' && frequency !== 'yearly')) return null
   const price = line.unitPrice
-  const firstInvoice = onReader ? 0 : quote.totals.firstInvoice
+  const firstInvoice = way === 'card' ? quote.totals.firstInvoice : 0
   return {
     plan_id: plan.id,
     plan_name: plan.name,
@@ -1009,7 +1033,7 @@ function membershipPart(input: PlaceOrderInput, facts: BasketFacts, quote: Baske
     first_payment_amount: quote.totals.membershipFirstPayment,
     first_invoice: firstInvoice,
     coupon_amount: round2(price - firstInvoice),
-    coupon_name: onReader ? READER_COUPON_NAME : CARD_COUPON_NAME,
+    coupon_name: way === 'reader' ? READER_COUPON_NAME : way === 'website' ? WEBSITE_COUPON_NAME : CARD_COUPON_NAME,
     stripe_price_id: (frequency === 'yearly' ? plan.stripe_price_id_yearly : plan.stripe_price_id) ?? '',
     addons_included: plan.addons_included ?? 0,
     ...(rowId ? { membership_row_id: rowId } : {}),
@@ -1089,8 +1113,11 @@ function readerSnapshot(
   }
 }
 
-/** W13: createOrder's buy-new flow allocated the new membership's first credit period at once, so the booking could draw it. */
-async function allocateNewMembershipPeriod(tx: Tx, membershipId: string): Promise<string | null> {
+/**
+ * W13: createOrder's buy-new flow allocated the new membership's first credit period at once, so the booking could draw it.
+ * W89d: exported for the website's T1 (website-order.ts).
+ */
+export async function allocateNewMembershipPeriod(tx: Tx, membershipId: string): Promise<string | null> {
   await tx.query('SELECT public.allocate_membership_credit_periods()')
   const period = await tx.query<{ id: string }>(
     `SELECT id FROM membership_credit_periods
@@ -1196,7 +1223,7 @@ async function prepare(tx: Tx, input: PlaceOrderInput, options: PlaceOrderOption
           billing_frequency: frequency,
         }
       : null
-  const membership = hasMembership ? membershipPart(input, facts, quote, method === 'reader', bought?.id ?? null) : null
+  const membership = hasMembership ? membershipPart(input, facts, quote, method === 'reader' ? 'reader' : 'card', bought?.id ?? null) : null
   // W86c1: the bookings' ids, made here so the pending record can name each one (held_bookings) before it is written.
   const newBookingIds = bookings.map(() => crypto.randomUUID())
 

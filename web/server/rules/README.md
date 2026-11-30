@@ -3678,7 +3678,7 @@ built). Behind the switch kind `website_orders`, which stays off: every staff ro
   `events.extra_waiver_version`). Not attending (L16: seat 1 a guest, no date of birth, the 18+ stamp) and `auto` add-ons
   (L17) are placed now, staff and website alike; T1 locks the customer's active membership when an `auto` add-on may
   draw on it (`customersOwnAddonCredits`), so a credit change at the desk and the order take turns. A membership or a
-  pass in the bag answers NOT_BUILT until W89d.
+  pass in the bag answered NOT_BUILT until W89d (below).
 - **The pending method `website` (L1)** in `orders.reader_payment` (`WebsiteSnapshot`), read as the Worker's own by every
   pending read (`WORKER_PENDING_METHODS_SQL`): Q10, WQ118's held bookings (the desk refuses in the website's words,
   `WEBSITE_PAYMENT_OPEN_MESSAGE`; the booking window says so), the customer's own cancel, a payment date change,
@@ -3753,3 +3753,63 @@ unchanged.
   `orders/checkout-quote.test.ts` (S1's walk-back), `server/http/idempotency.test.ts` (S2, S3 beside the staff words,
   which are unchanged), `server/http/turnstile.test.ts` (S7), `orders/website-postgres.test.ts` (the CONFLICT words),
   `server/api-allowlist.test.ts` (the guard is in the gate).
+
+## Memberships and passes bought online, dark (W89d)
+
+Brief W89d (the W89a plan's W89d row; 3.3, L9, L10; WQ120, WQ136, WQ140, WQ141). Still dark (`website_orders` off); the
+staff routes' answers and statements are as they were.
+
+- **A pass** is a line like any other: T1 writes it as a staff order does, and a session in the same order is drawn on
+  it only where its level's band terms let it (`pass_covers_session`: a Core pass never covers a Peak session, which is
+  then paid). The buyer of a membership or a pass gives a date of birth, 18 or over (a guest their name too: `buyer`), as
+  the checkout quote asks it.
+- **A membership's first payment is in the one payment** with the rest (L9, `membershipPart(..., 'website')`: its first
+  invoice covered by a coupon for the whole price, "Paid with the order online", as the reader's), and the intent asks
+  for the card to be kept (`setup_future_usage: off_session`) whichever card pays. The pending record carries the
+  membership as the card's and the reader's do, with `save_card` true unless the customer pays with their saved card
+  (theirs already). Its Stripe price is checked before the intent is made (refused: the undo; the plan's words, or
+  "couldn't start the payment" when Stripe didn't answer). The membership agreement is a tick (`agreed.membership`;
+  missing: `terms_needed` with `ticks: ['membership']`). Q10 counts a membership whatever is left for the card, so two
+  tabs can't hold two (as a staff saved-card membership, W13). WQ120: a signed-in customer with an active membership
+  is refused (`line_unavailable` on the membership's line, the bag's words) before T1, and again under T1's lock.
+- **Nothing to pay today** (L10: store credit or gift cards cover the first payment and the rest): a SetupIntent
+  (`<orderId>:website-setup`, `usage: off_session`, the saved card on it when chosen) saves the card with no charge; the
+  order answers `payment.kind: 'setup'` (Stripe.js `confirmCardSetup`). Its id is `setup_intent_id` on the record, never
+  `payment_intent_id`, so nothing reads it as a card payment; T1 records what paid (`gift_card`, `store_credit`,
+  `split`) and T2 leaves it (`methodAtFinalise`), with no PaymentIntent on the order. Settle reads it (expanded with its
+  card); never confirmed, it is cancelled (`setupIntents.cancel`) and the order undone (`card_not_confirmed`, its own
+  words). Stripe's notice is for payments only, so the page and reconcile finish these.
+- **Settle starts the subscription** (website-settle.ts, `finaliseWebsiteMembership`), whoever gets there first: the
+  page, Stripe's notice, or reconcile (WQ136: a paid membership nobody finished is finished, never refunded for being
+  left). The reader's finalise, step for step: the card the payment left must be one Stripe will charge later
+  (`resolveOnlineCard`: kept for off-session use, and attached to the order's Stripe customer); the price again; this
+  press's start (W13c: another press's young start holds it off, `subscription_starting`, nothing sent); the subscription
+  on that card with the coupon (`<orderId>:coupon`, `<orderId>:subscription`), or, after another press's expired start,
+  the one Stripe already has (listed first: that press may have made it under a key Stripe has since forgotten); then T2
+  (the membership, or the buy-new row patched; the card saved; W42's card steps). No Q8: online nothing is replaced.
+- **One rule per kind of failure:** Stripe refusing for good once something is taken (the card can't be kept, the price
+  changed, the subscription refused or not what was asked, a membership T2 can't write): the compensation (membership.ts:
+  the mark, the subscription cancelled, the payment refunded, the undo; `refunded`, "We couldn't set up your
+  membership, so we've refunded your payment in full"). Stripe not answering (a read, a step not sent in time,
+  `startSubscription`'s new `retryable` mark on a "nothing made" answer that wasn't Stripe refusing), or T2's database
+  fault: held, never refunded for it; the next settle or reconcile finishes it.
+- **The compensation's refund key** (the W89c review's note): a website payment is refunded under `<orderId>:refund-
+  reader` (`paymentRefundStep`), the key reconcile's late refund gives it, so a refund one of them made is seen by the
+  other as refunded under its key (W13a): one that fails later is the watch's line, never sent again automatically.
+- **WQ141:** a yearly membership bought here is Herd from day one: its add-on credits (the plan's `addons_included`)
+  cover `auto` add-ons in the same order, after the customer's own, whole lines only, while ticked, on a session they
+  attend (`chooseAddonCredits`; the line names no membership: the one being bought). The quote's `credits.addOns` row
+  says so (`boughtHere`). T1 writes the membership's row whenever a booking or such an add-on draws on it
+  (`onNewMembership`), and the add-on credit is claimed from it. Monthly waits for Herd, as before.
+- **After midnight** (WQ136): a buy-new row finished on a later London day than T1 wrote it starts on Stripe's day, and
+  T2 moves the credit period T1 allocated for it (the booking's) with it (`moved_period`, website orders only), so
+  `allocate_membership_credit_periods()` adds none overlapping it (its exclusion constraint refused every T2 before).
+- The fake (`server/stripe/fake.ts`): a website card is a payment method attached to the intent's customer when it is
+  kept (`setup_future_usage`, a card-save, or a saved card named on it); `confirmCardSetup`, `declineCardSetup`;
+  `payment_method` expanded on reads; a card-save's metadata, mode and cancel.
+- Tests: `orders/website-order.test.ts` ("W89d": monthly, a session on the new membership, WQ120, WQ141 in the quote and
+  the order, a pass and band terms, Q10, nothing to pay today and declined, the two compensations with item 6's failed
+  refund, reconcile finishing (WQ136), after midnight, a stopped press's subscription found, one start at a time, the
+  notice), `orders/checkout-quote.test.ts` (WQ141 in the quote), `orders/website-postgres.test.ts` (real Postgres: the
+  page and the notice in 20 free-running rounds; the page held inside Stripe's subscription create while the notice and
+  reconcile arrive; two tabs).

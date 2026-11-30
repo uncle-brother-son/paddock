@@ -22,7 +22,9 @@ import { ID, seed, whileFailing } from '@/server/rules/testing/replay/scenarios'
 import { startReplay, type ReplayEnvironment } from '@/server/rules/testing/sweep/run'
 import { FakeStripe, fakeStripeErrors } from '@/server/stripe/fake'
 import { deleteMadeStripeCustomers } from './made-customer-stripe'
+import { BAG_WORDS } from './bag-words'
 import { closeStuckItem } from './close-stuck'
+import { WEBSITE_COUPON_NAME } from './membership'
 import { reconcile } from './reconcile'
 import { stuckList, WEBSITE_STUCK_NOTE } from './stuck-list'
 import { undoOrder } from './undo-order'
@@ -222,12 +224,13 @@ describe('the gates, before anything is read (W89a plan L19, L4; WQ4)', () => {
     expect(await count('SELECT id FROM orders')).toBe(orders)
   })
 
-  it('a membership or a pass in the bag answers NOT_BUILT until W89d, nothing written', async () => {
+  it('W89d: a membership or a pass is placed now (no longer NOT_BUILT): without the membership agreement, or the buyer\'s date of birth, refused as data, nothing written', async () => {
     const customers = await count('SELECT id FROM customers')
-    const membership = await pay({ membership: { membershipPlan: 'core-plan', billing: 'monthly' }, contact: { email: 'm1@example.test' } }, null, { confirmed: { amountDue: '40.00', toPay: '40.00' } })
-    expect([membership.status, membership.body.error?.code, membership.body.error?.details?.reason]).toEqual([501, 'NOT_BUILT', 'not_built'])
-    const pass = await pay({ sessionPass: { sessionPass: 'five-pass' } }, SAM, { confirmed: { amountDue: '50.00', toPay: '50.00' } })
-    expect(pass.body.error?.code).toBe('NOT_BUILT')
+    const buyer = { firstName: 'Mem', lastName: 'Ber', dateOfBirth: '1990-01-01' }
+    const membership = await pay({ membership: { membershipPlan: 'core-plan', billing: 'monthly' }, buyer, contact: { email: 'm1@example.test' } }, null, { confirmed: { amountDue: '40.00', toPay: '40.00' } })
+    expect([membership.status, membership.body.error?.code, membership.body.error?.details?.reason, membership.body.error?.details?.ticks]).toEqual([400, 'VALIDATION', 'terms_needed', ['membership']])
+    const pass = await pay({ sessionPass: { sessionPass: 'five-pass' }, buyer: { firstName: 'Pas', lastName: 'Ser' }, contact: { email: 'p1@example.test' } }, null, { confirmed: { amountDue: '50.00', toPay: '50.00' } })
+    expect([pass.body.error?.details?.reason, pass.body.error?.details?.fields]).toEqual(['details_needed', [{ path: 'buyer.dateOfBirth', reason: 'required', message: expect.any(String) }]])
     expect(await count('SELECT id FROM customers')).toBe(customers)
   })
 
@@ -994,5 +997,479 @@ describe("W89c2: the W89c review's fixes", () => {
       expect(await deleteMadeStripeCustomers(db, stripe, { ...options, orderId: `order-of-${gone}` })).toEqual([{ customerId: gone, outcome: 'deleted' }])
       expect(await deleteMadeStripeCustomers(db, stripe, { ...options, orderId: `order-of-${gone}` })).toEqual([])
     })
+  })
+})
+
+// =====================================================================================================================
+// Brief W89d (the W89a plan's W89d row; 3.3, L9, L10; WQ120, WQ136, WQ140, WQ141): a membership or a pass bought online.
+// The seed's Core plan (£40 a month, £400 a year, its Stripe prices in the fake) and its All-Access five-session pass
+// (£50); and here a Core plan whose members get 2 add-on credits (£45, £450), a Core three-session pass (£30), and Pat
+// and Ray, signed in with nothing held. The first invoice of every subscription is covered by its coupon (the one payment
+// took it), as the reader's: the fake makes it for nothing, with no payment of its own.
+// =====================================================================================================================
+
+describe('W89d: memberships and passes bought online', () => {
+  const PAT = { auth: '33000000-0000-4000-8000-00000000c105', id: '10000000-0000-4000-8000-00000000c105' }
+  const RAY = { auth: '33000000-0000-4000-8000-00000000c106', id: '10000000-0000-4000-8000-00000000c106' }
+  const HERD_PLAN = '10000000-0000-4000-8000-0000000089a0'
+  const monthly = { membershipPlan: 'core-plan', billing: 'monthly' as const }
+  const herd = (billing: 'monthly' | 'yearly') => ({ membershipPlan: 'herd-plan', billing })
+  const agreed = { terms: true, safety: true, membership: true }
+  const buyerOf = (firstName: string, lastName: string, dateOfBirth = '1990-01-01') => ({ firstName, lastName, dateOfBirth })
+  const emailFor = (tag: string) => `w89d-${tag}-${crypto.randomUUID().slice(0, 6)}@example.test`
+  const giftCard = (code: string, value: string) =>
+    db.query("INSERT INTO gift_cards (code, type, original_value, remaining_balance, origin, expiry_date) VALUES ($1, 'monetary', $2, $2, 'customer_purchase', '2030-01-01')", [code, value])
+  const balanceOf = async (code: string): Promise<string | undefined> =>
+    (await db.query<{ b: string }>('SELECT remaining_balance::text AS b FROM gift_cards WHERE code = $1', [code]))[0]?.b
+  const subscriptionsFor = (orderId: string) => stripe.subscriptionsMade.filter((id) => stripe.subscription(id)?.metadata['order_id'] === orderId)
+  const subscriptionCreates = (orderId: string) => stripe.calls.filter((call) => call.method === 'subscriptions.create' && call.idempotencyKey === `${orderId}:subscription`)
+  const membershipsOf = (customerId: string) =>
+    db.query<Record<string, unknown>>(
+      `SELECT plan_id, billing_frequency, is_herd, subscription_status, stripe_subscription_id, addon_credits_remaining, order_line_item_id IS NOT NULL AS on_its_line
+       FROM customer_memberships WHERE customer_id = $1 ORDER BY created_at`,
+      [customerId]
+    )
+  const savedCardOf = async (customerId: string) =>
+    (await db.query<Record<string, unknown>>('SELECT saved_payment_method_id, saved_card_last4, saved_card_brand FROM customers WHERE id = $1', [customerId]))[0]
+  const cardOfIntent = async (paymentIntentId: string) => (await stripe.paymentIntents.retrieve(paymentIntentId)).payment_method as string
+  const refundsOf = (paymentIntentId: string) => stripe.refundsSent.filter((refund) => refund.payment_intent === paymentIntentId)
+  const setupCreates = (orderId: string) => stripe.calls.filter((call) => call.method === 'setupIntents.create' && call.idempotencyKey === `${orderId}:website-setup`)
+  const recordOf = async (orderId: string) => (await orderOf(orderId))?.reader_payment ?? {}
+  const noFunctions: RpcClient = {
+    rpc: async () => {
+      throw new Error('No membership function is asked for a payment notice.')
+    },
+  }
+  const notify = async (orderId: string, paymentIntentId: string, id = `evt_${paymentIntentId}`) =>
+    dispatchStripeEvent(
+      { id, type: 'payment_intent.succeeded', livemode: false, data: { object: await stripe.paymentIntents.retrieve(paymentIntentId) } } as unknown as Stripe.Event,
+      noFunctions,
+      stripe,
+      undefined,
+      undefined,
+      (order, intent) => settleWebsiteOrder(db, stripe, order, { actor: { type: 'system', id: null }, requestId: `w89d-notice-${orderId}`, caller: 'webhook', paymentIntentId: intent })
+    )
+
+  beforeAll(async () => {
+    await environment.database.pg.exec(`RESET ROLE; INSERT INTO auth.users (id) VALUES ('${PAT.auth}'), ('${RAY.auth}'); SET ROLE paddock_worker;`)
+    await insert(db, 'customers', { id: PAT.id, first_name: 'Pat', last_name: 'New', email: 'w89d-pat@example.test', auth_user_id: PAT.auth })
+    await insert(db, 'customers', { id: RAY.id, first_name: 'Ray', last_name: 'New', email: 'w89d-ray@example.test', auth_user_id: RAY.auth })
+    await insert(db, 'membership_plans', {
+      id: HERD_PLAN,
+      name: 'Core Herd',
+      level: 'core',
+      sessions_included: 4,
+      addons_included: 2,
+      price_monthly: '45.00',
+      price_yearly: '450.00',
+      stripe_product_id: 'prod_herd',
+      stripe_price_id: 'price_herd_monthly',
+      stripe_price_id_yearly: 'price_herd_yearly',
+      sanity_plan_id: 'herd-plan',
+    })
+    stripe.addPrice('price_herd_monthly', 4500, 'month')
+    stripe.addPrice('price_herd_yearly', 45000, 'year')
+    await insert(db, 'session_pass_types', { name: 'Core Three', price: '30.00', sessions_included: 3, level: 'core', expiry_months: 6, sanity_pass_type_id: 'core-pass' })
+    await giftCard('PWC-W89D0060', '60.00')
+    await giftCard('PWC-W89D0050', '50.00')
+  })
+
+  it('a guest buys a monthly membership: its first month in the one payment, the card kept; settle makes the subscription (a coupon covers its first invoice), T2 the membership and the saved card; safe twice', async () => {
+    const email = emailFor('monthly')
+    const body = { membership: monthly, buyer: buyerOf('Mia', 'Monthly'), contact: { email }, agreed }
+    const shown = (await quote(body, null)).checkout
+    expect([shown?.toPay, shown?.cardNeeded, shown?.membershipTerms]).toEqual(['40.00', true, { today: '40.00', recurring: '40.00', billing: 'monthly', renewsFrom: '2026-12-10', minimumMonths: 2 }])
+    // The buyer's date of birth, 18 or over (backend log 10).
+    const young = await pay({ ...body, buyer: buyerOf('Mia', 'Monthly', '2010-01-01') }, null)
+    expect([young.body.error?.details?.reason, young.body.error?.details?.fields?.map((field) => [field.path, field.reason])]).toEqual(['details_needed', [['buyer.dateOfBirth', 'under_18']]])
+
+    const before = stripe.calls.length
+    const answer = await placed(body, null)
+    expect([answer.status, answer.payment?.kind, answer.payment?.amount, answer.payment?.savedCard, answer.payment?.setupIntentId]).toEqual(['pending_payment', 'payment', '40.00', false, undefined])
+    const record = await recordOf(answer.orderId)
+    expect(record['membership']).toEqual({
+      plan_id: ID.plan,
+      plan_name: 'Core',
+      billing_frequency: 'monthly',
+      price: 40,
+      first_payment_amount: 40,
+      first_invoice: 0,
+      coupon_amount: 40,
+      coupon_name: WEBSITE_COUPON_NAME,
+      stripe_price_id: 'price_seed_monthly',
+      addons_included: 0,
+    })
+    expect([record['save_card'], record['customer_made'], record['expected_amount']]).toEqual([true, true, 40])
+    const [made] = await db.query<Record<string, unknown>>('SELECT id, first_name, last_name, date_of_birth::text AS dob FROM customers WHERE email = $1', [email])
+    expect([made?.['first_name'], made?.['last_name'], made?.['dob']]).toEqual(['Mia', 'Monthly', '1990-01-01'])
+    // The plan's Stripe price is read before anything can be paid; the intent keeps the card for the renewals.
+    const methods = stripe.calls.slice(before).map((call) => call.method)
+    expect(methods.indexOf('prices.retrieve')).toBeGreaterThanOrEqual(0)
+    expect(methods.indexOf('prices.retrieve')).toBeLessThan(methods.indexOf('paymentIntents.create'))
+    expect(intentCreates(answer.orderId)[0]?.params).toMatchObject({ amount: 4000, currency: 'gbp', payment_method_types: ['card'], setup_future_usage: 'off_session' })
+
+    const intent = answer.payment?.paymentIntentId as string
+    stripe.confirmCardPayment(intent, { brand: 'mastercard', last4: '5454' })
+    expect((await settle(answer.orderId, null, answer.token)).body.data).toEqual({ orderId: answer.orderId, status: 'paid' })
+    const paid = await orderOf(answer.orderId)
+    expect([paid?.payment_status, paid?.payment_method, paid?.stripe_payment_intent_id]).toEqual(['paid', 'card', intent])
+    const card = await cardOfIntent(intent)
+    const [subscriptionId] = subscriptionsFor(answer.orderId)
+    expect((paid?.reader_payment?.['membership'] as Record<string, unknown>)['subscription_id']).toBe(subscriptionId)
+    // Stripe: a once-off coupon covering the whole first invoice, the subscription on the card the payment left.
+    expect(stripe.coupon(`order-${answer.orderId}`)).toMatchObject({ amount_off: 4000, currency: 'gbp', duration: 'once', name: WEBSITE_COUPON_NAME })
+    expect(subscriptionCreates(answer.orderId)).toHaveLength(1)
+    expect(subscriptionCreates(answer.orderId)[0]?.params).toMatchObject({ items: [{ price: 'price_seed_monthly' }], default_payment_method: card, discounts: [{ coupon: `order-${answer.orderId}` }] })
+    expect(stripe.subscription(subscriptionId as string)).toMatchObject({ status: 'active', total: 0, amountPaid: 0, metadata: { order_id: answer.orderId, supabase_customer_id: made?.['id'] } })
+    // The membership (monthly: Herd waits), and the card the customer's one saved card.
+    expect(await membershipsOf(made?.['id'] as string)).toEqual([{ plan_id: ID.plan, billing_frequency: 'monthly', is_herd: false, subscription_status: 'active', stripe_subscription_id: subscriptionId, addon_credits_remaining: 0, on_its_line: true }])
+    expect(await savedCardOf(made?.['id'] as string)).toEqual({ saved_payment_method_id: card, saved_card_last4: '5454', saved_card_brand: 'mastercard' })
+    expect(await count("SELECT 1 FROM audit_log WHERE action = 'customer.card_saved' AND entity_id = $1", [made?.['id'] as string])).toBe(1)
+    // Safe twice: paid, and no second subscription.
+    expect((await settle(answer.orderId, null, answer.token)).body.data?.status).toBe('paid')
+    expect([subscriptionCreates(answer.orderId).length, subscriptionsFor(answer.orderId).length, refundsOf(intent).length]).toEqual([1, 1, 0])
+  })
+
+  it("signed in, a membership with a session it pays for: the session on the new membership's credit (its row written by T1, patched by T2); then, a member, another membership is refused (WQ120)", async () => {
+    const body = {
+      bookings: [booking(day(17), 1, { guests: [you('Pat New', '1992-02-02')] })],
+      membership: monthly,
+      buyer: { dateOfBirth: '1992-02-02' },
+      agreed,
+    }
+    const shown = await quote(body, PAT.auth)
+    expect([shown.bookings[0]?.seats[0]?.payBy, shown.bookings[0]?.seats[0]?.creditFrom, shown.checkout?.toPay]).toEqual(['membership_credit', { kind: 'membership', boughtHere: true }, '40.00'])
+    const answer = await placed(body, PAT.auth)
+    // T1 wrote the membership the booking draws on (active, no subscription yet), with its credit period.
+    const [row] = await membershipsOf(PAT.id)
+    expect(row).toMatchObject({ plan_id: ID.plan, subscription_status: 'active', stripe_subscription_id: null })
+    const record = await recordOf(answer.orderId)
+    const rowId = (record['membership'] as Record<string, unknown>)['membership_row_id'] as string
+    const [booked] = await db.query<Record<string, unknown>>('SELECT redemption_source, redeemed_membership_id FROM bookings WHERE id = $1', [await bookingOf(answer.orderId)])
+    expect(booked).toEqual({ redemption_source: 'membership_credit', redeemed_membership_id: rowId })
+    stripe.confirmCardPayment(answer.payment?.paymentIntentId as string)
+    expect((await settle(answer.orderId, PAT.auth)).body.data?.status).toBe('paid')
+    const [subscriptionId] = subscriptionsFor(answer.orderId)
+    expect(await membershipsOf(PAT.id)).toEqual([{ plan_id: ID.plan, billing_frequency: 'monthly', is_herd: false, subscription_status: 'active', stripe_subscription_id: subscriptionId, addon_credits_remaining: 0, on_its_line: true }])
+    // Their date of birth saved where the record held none.
+    expect((await db.query<{ dob: string }>('SELECT date_of_birth::text AS dob FROM customers WHERE id = $1', [PAT.id]))[0]?.dob).toBe('1992-02-02')
+
+    // WQ120: a member can't buy another online: the bag leaves it out, and the order refuses it, nothing written.
+    const orders = await count('SELECT id FROM orders WHERE customer_id = $1', [PAT.id])
+    const again = await pay({ membership: herd('monthly'), agreed }, PAT.auth, { confirmed: { amountDue: '45.00', toPay: '45.00' } })
+    expect([again.status, again.body.error?.details?.reason, again.body.error?.details?.line, again.body.error?.message]).toEqual([409, 'line_unavailable', { kind: 'membership', index: 0 }, BAG_WORDS.already_a_member])
+    expect(await count('SELECT id FROM orders WHERE customer_id = $1', [PAT.id])).toBe(orders)
+  })
+
+  it('WQ141: a yearly membership bought here is Herd from day one: its add-on credit covers the towel in the quote and the order; monthly, the towel is paid', async () => {
+    const withTowel = (name: string) => [booking(day(18), 1, { guests: [you(name)], addOns: [{ addOn: 'towel', quantity: 1 }] })]
+    // Yearly.
+    const yearlyBody = { bookings: withTowel('Yan Yearly'), membership: herd('yearly'), buyer: buyerOf('Yan', 'Yearly'), contact: { email: emailFor('yearly') }, agreed }
+    const yearly = await quote(yearlyBody, null)
+    expect([yearly.bookings[0]?.addOns, yearly.checkout?.credits.addOns, yearly.checkout?.toPay]).toEqual([
+      [{ addOn: 'towel', name: 'Towel', quantity: 1, charged: '0.00' }],
+      { used: 1, left: 1, of: 2, boughtHere: true },
+      '450.00',
+    ])
+    const bought = await placed(yearlyBody, null)
+    const [line] = await db.query<Record<string, unknown>>(
+      'SELECT a.redemption_source, a.redeemed_membership_id, m.addon_credits_remaining, m.is_herd FROM addon_order_lines a JOIN customer_memberships m ON m.id = a.redeemed_membership_id WHERE a.order_id = $1',
+      [bought.orderId]
+    )
+    expect(line).toEqual({ redemption_source: 'membership_credit', redeemed_membership_id: expect.any(String), addon_credits_remaining: 1, is_herd: true })
+    stripe.confirmCardPayment(bought.payment?.paymentIntentId as string)
+    expect((await settle(bought.orderId, null, bought.token)).body.data?.status).toBe('paid')
+    const customerId = (await orderOf(bought.orderId))?.customer_id as string
+    expect(await membershipsOf(customerId)).toEqual([
+      { plan_id: HERD_PLAN, billing_frequency: 'yearly', is_herd: true, subscription_status: 'active', stripe_subscription_id: subscriptionsFor(bought.orderId)[0], addon_credits_remaining: 1, on_its_line: true },
+    ])
+    // The membership credit unticked: the seat is paid at the members' price (WQ119), and the towel is still on the new
+    // membership's add-on credit, so T1 writes its row for the towel alone.
+    const unticked = await placed({ ...yearlyBody, bookings: withTowel('Una Ticked'), buyer: buyerOf('Una', 'Ticked'), contact: { email: emailFor('unticked') }, credits: { membership: false, sessionPass: true, addOns: true } }, null)
+    const [towelOnly] = await db.query<Record<string, unknown>>(
+      'SELECT a.redemption_source, m.addon_credits_remaining, b.redemption_source AS seat FROM addon_order_lines a JOIN customer_memberships m ON m.id = a.redeemed_membership_id JOIN bookings b ON b.id = a.booking_id WHERE a.order_id = $1',
+      [unticked.orderId]
+    )
+    expect(towelOnly).toEqual({ redemption_source: 'membership_credit', addon_credits_remaining: 1, seat: 'paid' })
+    stripe.declineCardPayment(unticked.payment?.paymentIntentId as string)
+    expect((await settle(unticked.orderId, null, unticked.token)).body.data?.status).toBe('not_paid')
+    // Monthly: Herd waits, so the towel is paid (£5) beside the first month.
+    const monthlyBody = { bookings: withTowel('Mo Nthly'), membership: herd('monthly'), buyer: buyerOf('Mon', 'Thly'), contact: { email: emailFor('herd-monthly') }, agreed }
+    const shown = await quote(monthlyBody, null)
+    expect([shown.bookings[0]?.addOns[0]?.charged, shown.checkout?.credits.addOns, shown.checkout?.toPay]).toEqual(['5.00', null, '50.00'])
+    const paidTowel = await placed(monthlyBody, null)
+    expect(await db.query('SELECT redemption_source, redeemed_membership_id FROM addon_order_lines WHERE order_id = $1', [paidTowel.orderId])).toEqual([{ redemption_source: 'paid', redeemed_membership_id: null }])
+    stripe.declineCardPayment(paidTowel.payment?.paymentIntentId as string)
+    expect((await settle(paidTowel.orderId, null, paidTowel.token)).body.data?.status).toBe('not_paid')
+  })
+
+  it("a pass bought online: written and paid as a staff order's, the session it covers drawn on it; a Core pass doesn't cover a Peak session (band terms), which is paid", async () => {
+    const email = emailFor('pass')
+    const body = { bookings: [booking(day(19), 1, { guests: [you('Pam Pass')] })], sessionPass: { sessionPass: 'five-pass' }, buyer: buyerOf('Pam', 'Pass'), contact: { email } }
+    const shown = await quote(body, null)
+    expect([shown.bookings[0]?.seats[0]?.creditFrom, shown.sessionPass?.sessions, shown.checkout?.toPay]).toEqual([{ kind: 'session_pass', boughtHere: true }, 5, '50.00'])
+    const answer = await placed(body, null)
+    const record = await recordOf(answer.orderId)
+    expect([record['membership'], record['save_card']]).toEqual([undefined, false])
+    expect(intentCreates(answer.orderId)[0]?.params).not.toHaveProperty('setup_future_usage')
+    const [pass] = await db.query<Record<string, unknown>>(
+      `SELECT p.id, p.sessions_remaining, p.expiry_date::text AS expires, b.redemption_source, b.redeemed_session_pass_id = p.id AS on_it
+       FROM customer_session_passes p JOIN order_line_items l ON l.id = p.order_line_item_id JOIN bookings b ON b.id = $2
+       WHERE l.order_id = $1`,
+      [answer.orderId, await bookingOf(answer.orderId)]
+    )
+    expect([pass?.['sessions_remaining'], pass?.['expires'], pass?.['redemption_source'], pass?.['on_it']]).toEqual([4, '2027-11-10', 'session_pass_credit', true])
+    stripe.confirmCardPayment(answer.payment?.paymentIntentId as string)
+    expect((await settle(answer.orderId, null, answer.token)).body.data?.status).toBe('paid')
+    expect([(await orderOf(answer.orderId))?.payment_method, subscriptionCreates(answer.orderId).length]).toEqual(['card', 0])
+
+    // A Core pass and a Peak session: the band's terms give it no credit, so the seat is paid at its price.
+    const peak = { bookings: [booking(ID.peakSession, 1, { guests: [you('Cora Core')] })], sessionPass: { sessionPass: 'core-pass' }, buyer: buyerOf('Cora', 'Core'), contact: { email: emailFor('core-pass') } }
+    const peakShown = await quote(peak, null)
+    expect([peakShown.bookings[0]?.seats[0]?.payBy, peakShown.checkout?.toPay]).toEqual(['paid', '55.50'])
+    const peakOrder = await placed(peak, null)
+    const [peakBooking] = await db.query<Record<string, unknown>>('SELECT redemption_source, redeemed_session_pass_id FROM bookings WHERE id = $1', [await bookingOf(peakOrder.orderId)])
+    expect(peakBooking).toEqual({ redemption_source: 'paid', redeemed_session_pass_id: null })
+    stripe.declineCardPayment(peakOrder.payment?.paymentIntentId as string)
+    expect((await settle(peakOrder.orderId, null, peakOrder.token)).body.data?.status).toBe('not_paid')
+  })
+
+  it("Q10 counts a membership with nothing to pay today: while another order of theirs is held it is refused, nothing written", async () => {
+    const held = await placed({ bookings: [booking(day(21), 1, { guests: [you('Ray New', '1991-03-03')] })] }, RAY.auth)
+    const orders = await count('SELECT id FROM orders WHERE customer_id = $1', [RAY.id])
+    const refused = await pay({ membership: monthly, codes: ['PWC-W89D0060'], buyer: { dateOfBirth: '1991-03-03' }, agreed }, RAY.auth, { confirmed: { amountDue: '40.00', toPay: '0.00' } })
+    expect(refused.body.error?.details?.reason).toBe('order_still_processing')
+    expect([await count('SELECT id FROM orders WHERE customer_id = $1', [RAY.id]), await balanceOf('PWC-W89D0060')]).toEqual([orders, '60.00'])
+    stripe.declineCardPayment(held.payment?.paymentIntentId as string)
+    expect((await settle(held.orderId, RAY.auth)).body.data?.status).toBe('not_paid')
+  })
+
+  it('nothing to pay today (L10): a gift card covers the first month; a SetupIntent saves the card with no charge, then the subscription; the order records the gift card, never a card payment', async () => {
+    const body = { membership: monthly, codes: ['PWC-W89D0060'], buyer: { dateOfBirth: '1991-03-03' }, agreed }
+    const shown = (await quote(body, RAY.auth)).checkout
+    expect([shown?.toPay, shown?.cardNeeded, shown?.membershipTerms?.today, shown?.codes[0]?.used]).toEqual(['0.00', true, '0.00', '40.00'])
+    const before = stripe.calls.length
+    const answer = await placed(body, RAY.auth)
+    expect([answer.status, answer.payment?.kind, answer.payment?.amount, answer.payment?.paymentIntentId, answer.payment?.clientSecret]).toEqual([
+      'pending_payment',
+      'setup',
+      '0.00',
+      undefined,
+      `${answer.payment?.setupIntentId ?? ''}_secret`,
+    ])
+    expect(stripe.calls.slice(before).filter((call) => call.method === 'paymentIntents.create')).toEqual([])
+    expect(setupCreates(answer.orderId)[0]?.params).toMatchObject({ payment_method_types: ['card'], usage: 'off_session', metadata: { order_id: answer.orderId, flow: 'website' } })
+    const record = await recordOf(answer.orderId)
+    expect([record['setup_intent_id'], record['payment_intent_id'], record['expected_amount'], (await orderOf(answer.orderId))?.payment_method]).toEqual([answer.payment?.setupIntentId, undefined, 0, 'gift_card'])
+    expect(await balanceOf('PWC-W89D0060')).toBe('20.00')
+
+    stripe.confirmCardSetup(answer.payment?.setupIntentId as string, { brand: 'visa', last4: '1111' })
+    expect((await settle(answer.orderId, RAY.auth)).body.data?.status).toBe('paid')
+    const paid = await orderOf(answer.orderId)
+    expect([paid?.payment_status, paid?.payment_method, paid?.stripe_payment_intent_id]).toEqual(['paid', 'gift_card', null])
+    const [subscriptionId] = subscriptionsFor(answer.orderId)
+    const card = stripe.setupIntentState(answer.payment?.setupIntentId as string)?.paymentMethod
+    expect(stripe.subscription(subscriptionId as string)).toMatchObject({ status: 'active', total: 0, amountPaid: 0 })
+    expect(stripe.subscriptionSettings(subscriptionId as string)?.defaultPaymentMethod).toBe(card)
+    expect(await membershipsOf(RAY.id)).toEqual([{ plan_id: ID.plan, billing_frequency: 'monthly', is_herd: false, subscription_status: 'active', stripe_subscription_id: subscriptionId, addon_credits_remaining: 0, on_its_line: true }])
+    expect(await savedCardOf(RAY.id)).toEqual({ saved_payment_method_id: card, saved_card_last4: '1111', saved_card_brand: 'visa' })
+    // Nothing was ever charged for it: no payment names the order.
+    expect(stripe.calls.filter((call) => call.method === 'paymentIntents.create' && JSON.stringify(call.params).includes(answer.orderId))).toEqual([])
+    expect((await settle(answer.orderId, RAY.auth)).body.data?.status).toBe('paid')
+    expect(subscriptionsFor(answer.orderId)).toHaveLength(1)
+  })
+
+  it("a card-save the bank declines: settle cancels it and undoes the order (the gift card's balance back, the guest's record gone), in its own words", async () => {
+    const email = emailFor('declined-setup')
+    const answer = await placed({ membership: monthly, codes: ['PWC-W89D0050'], buyer: buyerOf('Dee', 'Clined'), contact: { email }, agreed }, null)
+    expect([answer.payment?.kind, await balanceOf('PWC-W89D0050')]).toEqual(['setup', '10.00'])
+    stripe.declineCardSetup(answer.payment?.setupIntentId as string)
+    expect((await settle(answer.orderId, null, answer.token)).body.data).toEqual({ orderId: answer.orderId, status: 'not_paid', message: SETTLE_WORDS.card_not_confirmed })
+    expect(stripe.setupIntentState(answer.payment?.setupIntentId as string)?.status).toBe('canceled')
+    expect([await orderOf(answer.orderId), await balanceOf('PWC-W89D0050'), await count('SELECT id FROM customers WHERE email = $1', [email])]).toEqual([undefined, '50.00', 0])
+    expect(subscriptionsFor(answer.orderId)).toEqual([])
+  })
+
+  it("compensation: the plan's Stripe price changed before settle, so the payment is refunded under the late refund's own key and the order undone; that refund failing later is never sent again by the late refund (item 6)", async () => {
+    const email = emailFor('compensated')
+    const answer = await placed({ membership: herd('monthly'), buyer: buyerOf('Cam', 'Pensated'), contact: { email }, agreed }, null)
+    const intent = answer.payment?.paymentIntentId as string
+    stripe.addPrice('price_herd_monthly', 4500, 'month', 'gbp', false)
+    try {
+      stripe.confirmCardPayment(intent)
+      expect((await settle(answer.orderId, null, answer.token)).body.data).toEqual({ orderId: answer.orderId, status: 'not_paid', message: SETTLE_WORDS.membership_refunded })
+    } finally {
+      stripe.addPrice('price_herd_monthly', 4500, 'month')
+    }
+    const [refund] = refundsOf(intent)
+    expect([refundsOf(intent).length, refund?.amount, refund?.metadata['refund_key']]).toEqual([1, 4500, `${answer.orderId}:refund-reader`])
+    expect([subscriptionsFor(answer.orderId), await orderOf(answer.orderId), await count('SELECT id FROM customers WHERE email = $1', [email])]).toEqual([[], undefined, 0])
+    expect(await count("SELECT 1 FROM audit_log WHERE action = 'order.compensate' AND entity_id = $1", [answer.orderId])).toBe(1)
+
+    // The refund fails afterwards; Stripe's notice for the payment then arrives (the order is gone): recorded for the late
+    // refund, which finds the compensation's refund under its own key and sends nothing more (the watch lists it).
+    stripe.settleRefund(refund?.id as string, 'failed')
+    expect((await notify(answer.orderId, intent)).detail).toMatchObject({ status: 'not_paid', reason: 'charged_without_order' })
+    await runReconcile('w89d-late-refund')
+    await runReconcile('w89d-late-refund-2')
+    expect(refundsOf(intent)).toHaveLength(1)
+  })
+
+  it("the plan's Stripe price refused at Pay (as the reader checks it before the tap): no intent is made, the order undone, the membership's line in the bag's words", async () => {
+    const email = emailFor('price-at-pay')
+    const body = { membership: herd('monthly'), buyer: buyerOf('Pri', 'Ceoff'), contact: { email }, agreed }
+    const figures = await quote(body, null).then((answer) => ({ amountDue: answer.totals.total, toPay: answer.checkout?.toPay ?? '0.00' }))
+    const before = stripe.calls.length
+    stripe.addPrice('price_herd_monthly', 4600, 'month')
+    try {
+      const refused = await pay(body, null, { confirmed: figures })
+      expect([refused.status, refused.body.error?.details?.reason, refused.body.error?.details?.line, refused.body.error?.message]).toEqual([409, 'line_unavailable', { kind: 'membership', index: 0 }, BAG_WORDS.not_on_sale.membership])
+    } finally {
+      stripe.addPrice('price_herd_monthly', 4500, 'month')
+    }
+    expect(stripe.calls.slice(before).filter((call) => call.method === 'paymentIntents.create')).toEqual([])
+    expect(await count('SELECT id FROM customers WHERE email = $1', [email])).toBe(0)
+  })
+
+  it("nothing to pay today, the card saved, but the price changed before settle: nothing charged, the order undone (the gift card's balance back), in its own words", async () => {
+    await giftCard('PWC-W89D0045', '45.00')
+    const answer = await placed({ membership: herd('monthly'), codes: ['PWC-W89D0045'], buyer: buyerOf('Sal', 'Ved'), contact: { email: emailFor('saved-not-set-up') }, agreed }, null)
+    expect([answer.payment?.kind, await balanceOf('PWC-W89D0045')]).toEqual(['setup', '0.00'])
+    stripe.confirmCardSetup(answer.payment?.setupIntentId as string)
+    stripe.addPrice('price_herd_monthly', 4500, 'month', 'gbp', false)
+    try {
+      expect((await settle(answer.orderId, null, answer.token)).body.data).toEqual({ orderId: answer.orderId, status: 'not_paid', message: SETTLE_WORDS.membership_not_set_up })
+    } finally {
+      stripe.addPrice('price_herd_monthly', 4500, 'month')
+    }
+    expect([await orderOf(answer.orderId), await balanceOf('PWC-W89D0045'), subscriptionsFor(answer.orderId)]).toEqual([undefined, '45.00', []])
+  })
+
+  it("compensation: a card Stripe didn't keep for the customer can't carry the renewals: refunded, nothing started", async () => {
+    const answer = await placed({ membership: monthly, buyer: buyerOf('Nat', 'Kept'), contact: { email: emailFor('not-kept') }, agreed }, null)
+    const intent = answer.payment?.paymentIntentId as string
+    stripe.confirmCardPayment(intent, { attached: false })
+    expect((await settle(answer.orderId, null, answer.token)).body.data?.message).toBe(SETTLE_WORDS.membership_refunded)
+    expect([refundsOf(intent).length, subscriptionCreates(answer.orderId).length, await orderOf(answer.orderId)]).toEqual([1, 0, undefined])
+  })
+
+  it("signed in with a saved card, paying with it: the intent names it and still asks for it to be kept; the subscription renews on it; T2 saves nothing new", async () => {
+    const answer = await placed({ membership: monthly, payWith: 'saved_card', agreed }, SAM)
+    expect([answer.payment?.kind, answer.payment?.savedCard]).toEqual(['payment', true])
+    expect(intentCreates(answer.orderId)[0]?.params).toMatchObject({ payment_method: 'pm_seed', setup_future_usage: 'off_session', customer: 'cus_seed' })
+    expect((await recordOf(answer.orderId))['save_card']).toBe(false)
+    stripe.confirmCardPayment(answer.payment?.paymentIntentId as string)
+    expect((await settle(answer.orderId, SAM)).body.data?.status).toBe('paid')
+    const [subscriptionId] = subscriptionsFor(answer.orderId)
+    expect(stripe.subscriptionSettings(subscriptionId as string)?.defaultPaymentMethod).toBe('pm_seed')
+    expect(await savedCardOf(ID.customer)).toEqual({ saved_payment_method_id: 'pm_seed', saved_card_last4: '4242', saved_card_brand: 'visa' })
+    expect(await count("SELECT 1 FROM audit_log WHERE action = 'customer.card_saved' AND details->>'orderId' = $1", [answer.orderId])).toBe(0)
+  })
+
+  it("Stripe not answering a step that moves no money (the card as the invoice default): held, never refunded for it; the next settle, past the start's guard, finishes it", async () => {
+    const answer = await placed({ membership: monthly, buyer: buyerOf('Hal', 'Held'), contact: { email: emailFor('held-step') }, agreed }, null)
+    const intent = answer.payment?.paymentIntentId as string
+    stripe.confirmCardPayment(intent)
+    stripe.failNext('customers.update', { kind: 'unreachable' })
+    expect((await settle(answer.orderId, null, answer.token)).body.data?.status).toBe('pending')
+    expect([refundsOf(intent).length, subscriptionCreates(answer.orderId).length, (await orderOf(answer.orderId))?.payment_status]).toEqual([0, 0, 'pending'])
+    // Pressed again at once: that start is still young, so held off; past its guard (2 minutes), finished.
+    expect((await settle(answer.orderId, null, answer.token)).body.data?.status).toBe('pending')
+    await db.query("UPDATE orders SET reader_payment = jsonb_set(reader_payment, '{membership,subscription_started_at}', to_jsonb(now() - interval '3 minutes')) WHERE id = $1", [answer.orderId])
+    expect((await settle(answer.orderId, null, answer.token)).body.data?.status).toBe('paid')
+    expect([refundsOf(intent).length, subscriptionsFor(answer.orderId).length]).toEqual([0, 1])
+  })
+
+  it('WQ136: a paid membership nobody finished is finished by reconcile, with the same checks (the subscription started there), never refunded', async () => {
+    const answer = await placed({ membership: monthly, buyer: buyerOf('Rex', 'Conciled'), contact: { email: emailFor('reconciled') }, agreed }, null)
+    const intent = answer.payment?.paymentIntentId as string
+    stripe.confirmCardPayment(intent)
+    await ageHeld(answer.orderId)
+    const run = await runReconcile('w89d-finish')
+    expect(run.items.find((item) => item.id === answer.orderId)).toMatchObject({ outcome: 'finalised' })
+    expect([(await orderOf(answer.orderId))?.payment_status, subscriptionCreates(answer.orderId).length, refundsOf(intent).length]).toEqual(['paid', 1, 0])
+  })
+
+  it("WQ136 after midnight: placed at 23:55, its tab closed, finished by reconcile the next London day: the membership starts on Stripe's day and T1's credit period (the booking's) moves with it, paid", async () => {
+    const before = Date.now()
+    try {
+      vi.setSystemTime(new Date('2026-11-10T23:55:00.000Z'))
+      const answer = await placed(
+        { bookings: [booking(day(22), 1, { guests: [you('Late Night')] })], membership: monthly, buyer: buyerOf('Late', 'Night'), contact: { email: emailFor('midnight') }, agreed },
+        null
+      )
+      const record = await recordOf(answer.orderId)
+      const rowId = (record['membership'] as Record<string, unknown>)['membership_row_id'] as string
+      const periodOf = () => db.query<{ s: string; e: string }>('SELECT period_start::text AS s, period_end::text AS e FROM membership_credit_periods WHERE membership_id = $1', [rowId])
+      expect(await periodOf()).toEqual([{ s: '2026-11-10', e: '2026-12-09' }])
+      stripe.confirmCardPayment(answer.payment?.paymentIntentId as string)
+      vi.setSystemTime(new Date('2026-11-11T00:20:00.000Z'))
+      await ageHeld(answer.orderId)
+      const run = await runReconcile('w89d-midnight')
+      expect(run.items.find((item) => item.id === answer.orderId)).toMatchObject({ outcome: 'finalised' })
+      const [row] = await db.query<{ start: string; sub: string | null }>('SELECT start_date::text AS start, stripe_subscription_id AS sub FROM customer_memberships WHERE id = $1', [rowId])
+      expect(row).toEqual({ start: '2026-11-11', sub: subscriptionsFor(answer.orderId)[0] })
+      // One period, Stripe's, still the one the booking drew on.
+      const [period] = await db.query<{ id: string }>('SELECT id FROM membership_credit_periods WHERE membership_id = $1', [rowId])
+      expect(await periodOf()).toEqual([{ s: '2026-11-11', e: '2026-12-10' }])
+      expect((await db.query<{ credit_period_id: string }>('SELECT credit_period_id FROM bookings WHERE id = $1', [await bookingOf(answer.orderId)]))[0]?.credit_period_id).toBe(period?.id)
+    } finally {
+      vi.setSystemTime(before)
+    }
+  })
+
+  it("a press that stopped after Stripe made the subscription, its key forgotten since: the next start lists Stripe and uses that one, never a second", async () => {
+    const answer = await placed({ membership: monthly, buyer: buyerOf('Sid', 'Stopped'), contact: { email: emailFor('stopped') }, agreed }, null)
+    stripe.confirmCardPayment(answer.payment?.paymentIntentId as string)
+    // The subscription is made, but both answers are lost: held, no clear answer.
+    stripe.failNext('subscriptions.create', { kind: 'lost_response' })
+    stripe.failNext('subscriptions.create', { kind: 'lost_response' })
+    expect((await settle(answer.orderId, null, answer.token)).body.data?.status).toBe('pending')
+    expect(subscriptionsFor(answer.orderId)).toHaveLength(1)
+    // Hours later: Stripe has forgotten the key; the start is long past its guard.
+    stripe.forgetIdempotencyKeys()
+    await db.query(
+      "UPDATE orders SET reader_payment = jsonb_set(reader_payment, '{membership,subscription_started_at}', to_jsonb(now() - interval '3 hours')) WHERE id = $1",
+      [answer.orderId]
+    )
+    await ageHeld(answer.orderId)
+    const run = await runReconcile('w89d-relist')
+    expect(run.items.find((item) => item.id === answer.orderId)).toMatchObject({ outcome: 'finalised' })
+    expect(subscriptionsFor(answer.orderId)).toHaveLength(1)
+    expect((await orderOf(answer.orderId))?.payment_status).toBe('paid')
+  })
+
+  it("one start at a time (W13c): Stripe's notice arrives while the page is making the subscription: it is held off, sending nothing; the page finishes it", async () => {
+    const answer = await placed({ membership: herd('monthly'), buyer: buyerOf('Una', 'Atatime'), contact: { email: emailFor('one-start') }, agreed }, null)
+    const intent = answer.payment?.paymentIntentId as string
+    stripe.confirmCardPayment(intent)
+    const create = stripe.subscriptions.create
+    let inside: unknown = null
+    stripe.subscriptions.create = (async (...args: unknown[]) => {
+      stripe.subscriptions.create = create
+      inside = (await notify(answer.orderId, intent, 'evt_while_making')).detail
+      return (create as (...given: unknown[]) => Promise<Stripe.Subscription>)(...args)
+    }) as typeof create
+    try {
+      expect((await settle(answer.orderId, null, answer.token)).body.data?.status).toBe('paid')
+    } finally {
+      stripe.subscriptions.create = create
+    }
+    expect(inside).toMatchObject({ status: 'pending', reason: 'subscription_starting' })
+    expect([subscriptionCreates(answer.orderId).length, subscriptionsFor(answer.orderId).length]).toEqual([1, 1])
+    // The notice again, now: paid.
+    expect((await notify(answer.orderId, intent, 'evt_after')).detail).toMatchObject({ status: 'paid', reason: 'already_paid' })
+  })
+
+  it("Stripe's notice finishes a membership payment the page never settled: the subscription started, then T2", async () => {
+    const answer = await placed({ membership: herd('monthly'), buyer: buyerOf('Nia', 'Notice'), contact: { email: emailFor('notice') }, agreed }, null)
+    const intent = answer.payment?.paymentIntentId as string
+    stripe.confirmCardPayment(intent)
+    expect(await notify(answer.orderId, intent)).toEqual({ outcome: 'processed', detail: { order_id: answer.orderId, status: 'paid', reason: 'finalised' } })
+    expect([(await orderOf(answer.orderId))?.payment_status, subscriptionsFor(answer.orderId).length]).toEqual(['paid', 1])
+  })
+
+  it("a SetupIntent's client secret is never logged", () => {
+    expect(redactForLog('stored seti_1AbCdEf_secret_ZyXw9 and pi_1AbC_secret_Qr8')).toBe('stored [secret] and [secret]')
   })
 })

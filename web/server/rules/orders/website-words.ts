@@ -11,8 +11,11 @@ const money = (pence: number): string => `£${(pence / 100).toFixed(2)}`
 export const WEBSITE_WORDS = {
   /** ORDER_SWITCH's `website_orders` is off (W89a plan L19). */
   switched_off: "Checkout isn't open at the moment, so nothing has been charged. Please try again later, or get in touch.",
-  /** A membership or pass in the bag: W89d's. */
-  not_built: "Memberships and passes can't be bought online just yet. Remove it from your bag to carry on, or get in touch.",
+  /**
+   * Something the website can't buy yet. Until W89d a membership or a pass; since W89d nothing the website's order
+   * answers it (kept in the contract's reasons for anything later).
+   */
+  not_built: "This can't be bought online just yet. Remove it from your bag to carry on, or get in touch.",
   /** The order routes' and the email check's own limit (W89a plan 4). */
   too_many_tries: 'Too many tries. Wait a minute and try again.',
   /** Turnstile (WQ4) didn't pass, or the page sent no token. */
@@ -64,6 +67,15 @@ export const SETTLE_WORDS = {
   not_paid: "Your bank didn't confirm the payment, so nothing has been charged. Please try again or use another card.",
   /** The payment went through for an order that had already been undone: refunded automatically. */
   refunding: "Your payment went through after your order had been cancelled, so we're refunding it in full. Nothing more will be charged.",
+  /**
+   * W89d (the lead drafts, Wayne settles on the preview, WQ139): the payment went through but the membership couldn't
+   * be set up, so everything taken was refunded and the order cancelled.
+   */
+  membership_refunded: "We couldn't set up your membership, so we've refunded your payment in full and your order wasn't placed. Please try again, or get in touch.",
+  /** W89d (WQ139, as above): nothing to pay today, the card was saved, but the membership couldn't be set up. */
+  membership_not_set_up: "We couldn't set up your membership, so nothing has been charged and your order wasn't placed. Please try again, or get in touch.",
+  /** W89d (WQ139, as above): nothing to pay today, and the bank didn't confirm the card to be saved for the membership. */
+  card_not_confirmed: "Your bank didn't confirm your card, so nothing has been charged or saved. Please try again or use another card.",
   /** The order isn't this customer's, or the token doesn't fit it: the same words, so it never says one exists. */
   not_found: "We couldn't find that order.",
 } as const

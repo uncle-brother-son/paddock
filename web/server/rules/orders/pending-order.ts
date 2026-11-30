@@ -160,12 +160,23 @@ export type ReaderSnapshot = PendingCommon & {
  * (`payment_intent_id`, the reader's own field, so money-left.ts reads the order as one card payment, as a reader's),
  * and the customer confirms it in the browser. One settle function finishes it (website-settle.ts): the page, Stripe's
  * `payment_intent.succeeded` notice and reconcile. T2 records `card`, or `split` with a gift card.
+ *
+ * W89d (W89a plan 3.3, L9, L10): a membership bought here carries `membership` (PendingCommon's, as the card's and the
+ * reader's records do: the plan, its price, the Stripe price, a coupon covering its whole first invoice, as the reader's,
+ * since the one payment takes the first payment with the rest; and the buy-new row T1 wrote when the order draws on it),
+ * and settle starts its subscription before T2. With nothing to pay today (store credit or gift cards cover it all) the
+ * card is saved by a SetupIntent instead (`setup_intent_id`, never `payment_intent_id`, so nothing reads it as a card
+ * payment), and `expected_amount` is 0. Never `exhausted_membership_stripe_id` or `replaces_membership_id`: online, a
+ * customer with an active membership can't buy another (WQ120), so nothing is replaced (Q8 never arises).
  */
 export type WebsiteSnapshot = Omit<PendingCommon, 'channel'> & {
   method: 'website'
   /** The customer, on the website (the order's own customer: the token's, or a guest's new record). */
   channel: 'customer'
-  /** Save the card the customer pays with (their "Save this card"): the intent asks Stripe for a reusable one, T2 saves it. */
+  /**
+   * Save the card the customer pays with (their "Save this card", or W89d a membership bought with a new card): the
+   * intent asks Stripe for a reusable one, T2 saves it.
+   */
   save_card: boolean
   /** The customer's Stripe customer: as T1 read it (null when they have none yet), then the one the intent is for. */
   stripe_customer_id: string | null
@@ -173,6 +184,8 @@ export type WebsiteSnapshot = Omit<PendingCommon, 'channel'> & {
   payment_method_id?: string
   /** The intent, once Stripe has made it. */
   payment_intent_id?: string
+  /** W89d (W89a plan L10): a membership with nothing to pay today: its card-save (SetupIntent), once Stripe has made it. */
+  setup_intent_id?: string
   /** The Stripe mode of the key the intent is made with (true for live), as the reader's record. */
   livemode?: boolean
   /**

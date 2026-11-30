@@ -226,7 +226,9 @@ export function methodAtFinalise(snapshot: PendingSnapshot): string | null {
   if (snapshot.method === 'card') return null
   const giftCards = Boolean(snapshot.gift_card_redemption) || (snapshot.gift_card_redemptions ?? []).length > 0
   // W89c (W89a plan L1): a website order is a card payment like a saved card's, so every refund treats it as one.
-  if (snapshot.method === 'website') return giftCards ? 'split' : 'card'
+  // W89d (W89a plan L10): one whose card was only saved (a membership with nothing to pay today) took nothing by card:
+  // T1 recorded what paid (writeOrder), so it is left as it is.
+  if (snapshot.method === 'website') return pence(snapshot.expected_amount) === 0 ? null : giftCards ? 'split' : 'card'
   return giftCards ? 'split' : 'reader'
 }
 
@@ -270,7 +272,18 @@ patched_membership AS (
     AS x(row_id uuid, start_date date, next_renewal_date date, subscription_id text, line_id uuid)
   WHERE x.row_id IS NOT NULL AND m.id = x.row_id AND m.customer_id = paid.customer_id
     AND m.order_line_item_id = x.line_id AND m.stripe_subscription_id IS NULL
-  RETURNING m.id
+  RETURNING m.id, x.start_date
+),
+-- W89d (WQ136): a website order's buy-new row finished on a later London day than T1 wrote it (its tab closed late in the
+-- evening, finished by reconcile after midnight) starts on Stripe's day now: the credit period T1 allocated for it, which
+-- its booking drew on, moves with it, so the allocation below finds it there and adds none overlapping it (the exclusion
+-- constraint would refuse T2 on every try). Only website orders ($10); the same day, nothing moves.
+moved_period AS (
+  UPDATE membership_credit_periods p
+  SET period_start = pm.start_date, period_end = (pm.start_date + interval '1 month')::date - 1
+  FROM patched_membership pm
+  WHERE $10::boolean AND p.membership_id = pm.id AND p.period_start <> pm.start_date
+  RETURNING p.id
 ),
 replaced AS (
   UPDATE customer_memberships m
@@ -317,6 +330,7 @@ SELECT (SELECT count(*)::int FROM paid) AS paid,
        (SELECT COALESCE((SELECT id FROM new_membership), (SELECT id FROM patched_membership))) AS membership_id,
        (SELECT count(*)::int FROM new_membership) + (SELECT count(*)::int FROM patched_membership) AS memberships_written,
        (SELECT count(*)::int FROM replaced) AS memberships_replaced,
+       (SELECT count(*)::int FROM moved_period) AS periods_moved,
        (SELECT count(*)::int FROM event) AS events_confirmed,
        (SELECT count(*)::int FROM customer WHERE address_saved) AS addresses_saved,
        (SELECT count(*)::int FROM customer WHERE card_saved) AS cards_saved`
@@ -426,7 +440,9 @@ export async function finaliseOrder(db: Db, orderId: string, paymentIntent: Stri
     if (paymentIntent) {
       const wrong = paymentMismatch(record, orderId, paymentIntent)
       if (wrong) return { finalised: false, reason: wrong }
-    } else if (!(membership && record.method === 'card' && pence(record.expected_amount) === 0)) {
+    } else if (!(membership && (record.method === 'card' || (record.method === 'website' && Boolean(record.setup_intent_id))) && pence(record.expected_amount) === 0)) {
+      // W89d (W89a plan L10): a website membership with nothing to pay today has no payment either: its card was saved
+      // by a SetupIntent, which the caller read succeeded (website-settle.ts).
       return { finalised: false, reason: 'payment_missing' }
     }
     if (membership && subscription) {
@@ -484,6 +500,7 @@ export async function finaliseOrder(db: Db, orderId: string, paymentIntent: Stri
         membership_id: string | null
         memberships_written: number
         memberships_replaced: number
+        periods_moved: number
         events_confirmed: number
         addresses_saved: number
         cards_saved: number
@@ -497,6 +514,8 @@ export async function finaliseOrder(db: Db, orderId: string, paymentIntent: Stri
         withSubscription,
         membershipWrite,
         replaced,
+        // W89d (WQ136): a website order's buy-new row's T1 period moves with its start (PAID_SQL, `moved_period`).
+        record.method === 'website',
       ])
     )[0]
     if (written?.paid !== 1) throw new Error('The order was not marked paid.')
@@ -528,7 +547,16 @@ export async function finaliseOrder(db: Db, orderId: string, paymentIntent: Stri
           addressSaved: written.addresses_saved > 0,
           ...(record.method === 'reader' || record.method === 'website' ? { cardSaved: written.cards_saved > 0 } : {}),
           ...(membership && subscription
-            ? { membership: { membershipId: written.membership_id, subscriptionId: subscription.id, firstInvoice: subscription.amountPaid, replaced } }
+            ? {
+                membership: {
+                  membershipId: written.membership_id,
+                  subscriptionId: subscription.id,
+                  firstInvoice: subscription.amountPaid,
+                  replaced,
+                  // W89d: its T1 credit period moved to Stripe's later start (moved_period; website orders only).
+                  ...(written.periods_moved > 0 ? { periodMoved: true } : {}),
+                },
+              }
             : {}),
         },
       },

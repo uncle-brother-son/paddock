@@ -135,19 +135,32 @@ const ALL_CREDITS = { membership: true, sessionPass: true, addOns: true } as con
  * W89b (W89a plan L17, WQ113): the add-ons the Worker chooses for (`auto`): the customer's own Herd membership's add-on
  * credits, while they allow them and the membership has enough for the whole line, in basket order, then paid. A
  * booking its payer doesn't attend draws no credit (backend log 1). Staff-named lines are as sent.
+ *
+ * W89d (WQ141): then a yearly membership bought in this order, which is Herd from day one: its add-on credits (the plan's
+ * `addons_included`) cover add-ons in the same order, as its session credits cover sessions, after the customer's own
+ * (WQ112's order; online a customer with an active membership can't buy another, WQ120, so it is one or the other). A
+ * line given it names no membership (`membershipId` null: the one being bought), as a staff buy-new booking's add-on
+ * credit does. A monthly one still waits for Herd (`newPlan` null).
  */
 type ChosenAddonLine = Omit<BasketAddonLine, 'redemptionSource'> & { redemptionSource?: 'paid' | 'membership_credit' | undefined }
 
-function chooseAddonCredits(bookings: readonly BasketBooking[], own: BasketFacts['own_membership'], allowed: boolean): ChosenAddonLine[][] {
+function chooseAddonCredits(bookings: readonly BasketBooking[], own: BasketFacts['own_membership'], allowed: boolean, newPlan: { credits: number } | null): ChosenAddonLine[][] {
   let left = own && own.is_herd && allowed ? own.addon_credits_remaining : 0
+  let newLeft = newPlan && allowed ? newPlan.credits : 0
   return bookings.map((booking) =>
     (booking.addons ?? []).map((line): ChosenAddonLine => {
       // A staff-named line is the same object as sent (nothing about it changes).
       if (line.redemptionSource !== 'auto') return line as ChosenAddonLine
-      const credit = own !== null && booking.accountHolderAttending !== false && line.quantity >= 1 && left >= line.quantity
-      if (!credit) return { ...line, redemptionSource: 'paid' as const, membershipId: null }
-      left -= line.quantity
-      return { ...line, redemptionSource: 'membership_credit' as const, membershipId: own.id }
+      const attends = booking.accountHolderAttending !== false && line.quantity >= 1
+      if (attends && own !== null && left >= line.quantity) {
+        left -= line.quantity
+        return { ...line, redemptionSource: 'membership_credit' as const, membershipId: own.id }
+      }
+      if (attends && newLeft >= line.quantity) {
+        newLeft -= line.quantity
+        return { ...line, redemptionSource: 'membership_credit' as const, membershipId: null }
+      }
+      return { ...line, redemptionSource: 'paid' as const, membershipId: null }
     })
   )
 }
@@ -587,9 +600,15 @@ function priceLists(input: BasketQuoteInput, lists: BasketLists, facts: BasketFa
     const addon = addons.get(line.addonId)
     return priceLine(line.unitPrice, addon ? addonSystemPrice(addon, catalogMember) : (line.unitPrice ?? 0), line.priceOverrideReason, allowOverrides)
   }
-  // W89b (L17): `auto` add-ons are given their credit or paid here, before anything reads them.
+  // W89b (L17): `auto` add-ons are given their credit or paid here, before anything reads them. W89d (WQ141): a yearly
+  // membership bought here gives its add-on credits too.
   const allowedCredits = options.creditsAllowed ?? ALL_CREDITS
-  const attachedOf = chooseAddonCredits(bookings, facts.own_membership, allowedCredits.addOns)
+  const yearlyBought = plan && frequency === 'yearly' ? { credits: plan.addons_included ?? 0 } : null
+  const attachedOf = chooseAddonCredits(bookings, facts.own_membership, allowedCredits.addOns, yearlyBought)
+  // W89d (WQ141): whether the Worker gave an `auto` add-on the new membership's credit (none named: the one bought here).
+  const autoOnNewMembership = bookings.some((booking, i) =>
+    (booking.addons ?? []).some((sent, k) => sent.redemptionSource === 'auto' && attachedOf[i]?.[k]?.redemptionSource === 'membership_credit' && !attachedOf[i]?.[k]?.membershipId)
+  )
   const pricedAttached = attachedOf.map((lines) => lines.map(priceAddon))
   const pricedStandalone = standalone.map(priceAddon)
   const pricedProducts = products.map((line) => {
@@ -638,9 +657,11 @@ function priceLists(input: BasketQuoteInput, lists: BasketLists, facts: BasketFa
     if (!Number.isInteger(line.quantity) || line.quantity < 1) refuse('validation', 'invalid_addon_quantity', undefined, ref)
   }
   const creditWithoutMembership = (line: BasketAddonLine) => line.redemptionSource === 'membership_credit' && !line.membershipId
-  // On a buy-new booking a missing membership means the one being bought.
+  // On a buy-new booking a missing membership means the one being bought. W89d (WQ141): asked of the lines as sent, so a
+  // line the Worker gave the new yearly membership's credit (sent `auto`) is never refused for naming none. A staff line
+  // is the same object either way (chooseAddonCredits), so staff orders are as before.
   bookings.forEach((booking, i) => {
-    if (booking.redemptionSource !== 'buy_new_membership' && (attachedOf[i] ?? []).some(creditWithoutMembership)) {
+    if (booking.redemptionSource !== 'buy_new_membership' && (booking.addons ?? []).some(creditWithoutMembership)) {
       refuse('validation', 'addon_membership_id_required', undefined, bookingRef(i))
     }
   })
@@ -752,7 +773,8 @@ function priceLists(input: BasketQuoteInput, lists: BasketLists, facts: BasketFa
     })
     return refused ? { ...refused, line: bookingRef(i) } : null
   })
-  const newMembership = buysNewMembership && plan ? { credits: plan.addons_included ?? 0, isHerd: frequency === 'yearly' } : null
+  // W89d (WQ141): also when the Worker gave an `auto` add-on its credit, so that line is checked as a staff one is.
+  const newMembership = (buysNewMembership || autoOnNewMembership) && plan ? { credits: plan.addons_included ?? 0, isHerd: frequency === 'yearly' } : null
 
   // --- Promo. Gift cards, postage and attached add-ons are never eligible. Lines in basket order (W86b).
   const promoText = input.promoCode?.trim() ?? ''

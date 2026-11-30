@@ -111,7 +111,7 @@ interface FakePaymentIntent {
   livemode: boolean
 }
 
-/** W11: a reader card-save with no charge (createTerminalSetupIntent's). */
+/** W11: a reader card-save with no charge (createTerminalSetupIntent's). W89d: and a website membership's (W89a plan L10). */
 interface FakeSetupIntent {
   id: string
   object: 'setup_intent'
@@ -123,6 +123,11 @@ interface FakeSetupIntent {
   client_secret: string
   created: number
   latest_attempt: string | null
+  /** W89d: what it was made with, as Stripe keeps it (the reader card-save's route answers none of these). */
+  metadata: Record<string, string>
+  description: string | null
+  /** W89d: the mode of the key it was made with, as an intent's (W11a). */
+  livemode: boolean
 }
 
 interface FakeRefund {
@@ -272,6 +277,13 @@ export class FakeStripe implements StripeClient {
   private readonly cardsById = new Map<string, { last4: string; brand: string }>()
   /** W89c: a website payment's charge (the customer's card in the browser, or a wallet's): the card it took, by charge id. */
   private readonly chargeCards = new Map<string, { brand: string; last4: string; wallet: string | null }>()
+  /**
+   * W89d: the cards a website payment or card-save used, as payment methods (what `payment_method` expands to, and what
+   * paymentMethods.retrieve finds): their brand, last four, wallet, and the Stripe customer each is attached to (null:
+   * none). As Stripe: a saved card named on the intent is the customer's already; a new card is attached to the intent's
+   * customer when the payment succeeds with `setup_future_usage`, or the card-save succeeds (W89a plan 3.3).
+   */
+  private readonly websiteCards = new Map<string, { brand: string; last4: string; wallet: string | null; customer: string | null }>()
   private readonly subs = new Map<string, FakeSubscription>()
   /** W47r: renewal invoices, by id. */
   private readonly renewalInvoices = new Map<string, FakeRenewalInvoice>()
@@ -704,19 +716,77 @@ export class FakeStripe implements StripeClient {
    * charge naming the card (brand, last four, a wallet's type). Its card is the saved one it was made with, else a new
    * one (`paymentMethod`). As Stripe, a cancelled intent can't be confirmed.
    */
-  confirmCardPayment(id: string, card: { brand?: string; last4?: string; wallet?: string | null; paymentMethod?: string } = {}): void {
+  confirmCardPayment(id: string, card: { brand?: string; last4?: string; wallet?: string | null; paymentMethod?: string; attached?: boolean } = {}): void {
     const intent = this.intents.get(id)
     if (!intent) throw new Error(`The fake has no PaymentIntent ${id}.`)
     if (intent.status === 'canceled') {
       throw fakeStripeErrors.invalid('payment_intent_unexpected_state', "This PaymentIntent's status is canceled: a cancelled PaymentIntent can't be confirmed or captured.")
     }
     if (intent.status === 'succeeded') return
+    const saved = intent.payment_method !== null
     intent.status = 'succeeded'
     intent.amount_received = intent.amount
     intent.payment_method = intent.payment_method ?? card.paymentMethod ?? this.nextId('pm')
     const charge = this.tapped(this.nextId('ch'))
     intent.latest_charge = charge
-    this.chargeCards.set(charge, { brand: card.brand ?? 'visa', last4: card.last4 ?? '4242', wallet: card.wallet ?? null })
+    const brand = card.brand ?? 'visa'
+    const last4 = card.last4 ?? '4242'
+    this.chargeCards.set(charge, { brand, last4, wallet: card.wallet ?? null })
+    // W89d: a saved card is the customer's already; a new one is attached when the intent asked to keep it. `attached`
+    // false: Stripe didn't attach it (a test of a card that can't be kept).
+    const attached = card.attached ?? (saved || intent.setup_future_usage !== null)
+    this.websiteCards.set(intent.payment_method, { brand, last4, wallet: card.wallet ?? null, customer: attached ? intent.customer : (this.websiteCards.get(intent.payment_method)?.customer ?? null) })
+  }
+
+  /**
+   * W89d (W89a plan L10): the customer confirms a website card-save (SetupIntent) in the browser and the bank says yes:
+   * it succeeds with nothing charged, its card attached to its customer (`attached` false: not). Its card is the saved
+   * one it was made with, else a new one (`paymentMethod`). As Stripe, a cancelled one can't be confirmed.
+   */
+  confirmCardSetup(id: string, card: { brand?: string; last4?: string; wallet?: string | null; paymentMethod?: string; attached?: boolean } = {}): void {
+    const setupIntent = this.setupIntentsById.get(id)
+    if (!setupIntent) throw new Error(`The fake has no SetupIntent ${id}.`)
+    if (setupIntent.status === 'canceled') {
+      throw fakeStripeErrors.invalid('setup_intent_unexpected_state', "This SetupIntent's status is canceled: a cancelled SetupIntent can't be confirmed.")
+    }
+    if (setupIntent.status === 'succeeded') return
+    setupIntent.status = 'succeeded'
+    setupIntent.payment_method = setupIntent.payment_method ?? card.paymentMethod ?? this.nextId('pm')
+    setupIntent.latest_attempt = this.tapped(this.nextId('setatt'))
+    const attached = card.attached ?? true
+    this.websiteCards.set(setupIntent.payment_method, {
+      brand: card.brand ?? 'visa',
+      last4: card.last4 ?? '4242',
+      wallet: card.wallet ?? null,
+      customer: attached ? setupIntent.customer : (this.websiteCards.get(setupIntent.payment_method)?.customer ?? null),
+    })
+  }
+
+  /** W89d: the bank declines the card the customer confirmed a card-save with: Stripe leaves it waiting for another card. */
+  declineCardSetup(id: string): void {
+    const setupIntent = this.setupIntentsById.get(id)
+    if (!setupIntent) throw new Error(`The fake has no SetupIntent ${id}.`)
+    setupIntent.status = 'requires_payment_method'
+  }
+
+  /** W89d: a website card as Stripe holds it, for tests: the customer it is attached to (null: none). */
+  websiteCard(id: string): { brand: string; last4: string; wallet: string | null; customer: string | null } | null {
+    const card = this.websiteCards.get(id)
+    return card ? { ...card } : null
+  }
+
+  /** W89d: a card-save as Stripe holds it now, for tests (its status after a cancel, say). */
+  setupIntentState(id: string): { status: Stripe.SetupIntent.Status; paymentMethod: string | null } | null {
+    const setupIntent = this.setupIntentsById.get(id)
+    return setupIntent ? { status: setupIntent.status, paymentMethod: setupIntent.payment_method } : null
+  }
+
+  /** W89d: the payment method object a website intent's `payment_method` expands to (its card, and whose it is). */
+  private websitePaymentMethod(id: string | null): Record<string, unknown> | string | null {
+    if (id === null) return null
+    const card = this.websiteCards.get(id)
+    if (!card) return id
+    return { id, object: 'payment_method', type: 'card', customer: card.customer, card: { brand: card.brand, last4: card.last4, wallet: card.wallet ? { type: card.wallet } : null } }
   }
 
   /** W89c: the bank declines the card the customer confirmed with: Stripe leaves the intent waiting for another card. */
@@ -839,6 +909,13 @@ export class FakeStripe implements StripeClient {
     return intent
   }
 
+  /** W89d: as Stripe, a card-save made in the other mode is answered as missing (as an intent, W11a). */
+  private setupIntent(id: string): FakeSetupIntent {
+    const setupIntent = this.setupIntentsById.get(id)
+    if (!setupIntent || setupIntent.livemode !== (this.keyLivemode === true)) throw fakeStripeErrors.missing(`setupintent: '${id}'`)
+    return setupIntent
+  }
+
   private addIntent(fields: Partial<FakePaymentIntent> & { amount: number; currency: string }): FakePaymentIntent {
     const id = this.nextId('pi')
     const intent: FakePaymentIntent = {
@@ -885,12 +962,15 @@ export class FakeStripe implements StripeClient {
       this.run('paymentIntents.retrieve', { id, ...params }, undefined, () => {
         const intent = this.intent(id)
         if (!params?.expand) return intent
-        if (params.expand.join() !== 'latest_charge') throw new Error('The fake has not modelled expanding anything but latest_charge.')
+        // W89d: and its payment method with it (a website membership's card: whose it is, for the renewals).
+        const expand = params.expand.join()
+        if (expand !== 'latest_charge' && expand !== 'latest_charge,payment_method') throw new Error('The fake has not modelled expanding anything but latest_charge (and payment_method with it).')
         // W89c: a website payment's charge names its card (and a wallet's type), as a card charge does in Stripe.
         const card = intent.latest_charge ? this.chargeCards.get(intent.latest_charge) : undefined
         const card_present = { last4: '4242', brand: 'visa', generated_card: this.generatedCards.get(id) ?? null }
         const details = card ? { type: 'card', card: { brand: card.brand, last4: card.last4, wallet: card.wallet ? { type: card.wallet } : null } } : { card_present }
-        return { ...intent, latest_charge: intent.latest_charge && { id: intent.latest_charge, created: this.tapTimes.get(intent.latest_charge) ?? intent.created, payment_method_details: details } }
+        const read = { ...intent, latest_charge: intent.latest_charge && { id: intent.latest_charge, created: this.tapTimes.get(intent.latest_charge) ?? intent.created, payment_method_details: details } }
+        return expand === 'latest_charge' ? read : { ...read, payment_method: this.websitePaymentMethod(intent.payment_method) }
       }) as unknown as Promise<Stripe.PaymentIntent>,
 
     cancel: (id) =>
@@ -940,12 +1020,16 @@ export class FakeStripe implements StripeClient {
           object: 'setup_intent',
           status: 'requires_payment_method',
           customer,
-          payment_method: null,
+          // W89d: a website card-save on the customer's saved card names it (the reader's never names one).
+          payment_method: typeof params.payment_method === 'string' ? params.payment_method : null,
           payment_method_types: params.payment_method_types ?? ['card'],
           usage: params.usage ?? 'off_session',
           client_secret: `${id}_secret`,
           created: seconds(),
           latest_attempt: null,
+          metadata: { ...((params.metadata ?? {}) as Record<string, string>) },
+          description: params.description ?? null,
+          livemode: this.keyLivemode === true,
         }
         this.setupIntentsById.set(id, setupIntent)
         return setupIntent
@@ -953,12 +1037,25 @@ export class FakeStripe implements StripeClient {
 
     retrieve: (id, params) =>
       this.run('setupIntents.retrieve', { id, ...params }, undefined, () => {
-        const setupIntent = this.setupIntentsById.get(id)
-        if (!setupIntent) throw fakeStripeErrors.missing(`setupintent: '${id}'`)
+        const setupIntent = this.setupIntent(id)
         if (!params?.expand) return setupIntent
-        if (params.expand.join() !== 'latest_attempt') throw new Error('The fake has not modelled expanding anything but latest_attempt.')
+        // W89d: a website card-save's card, with whose it is (its customer), for the membership's renewals.
+        if (params.expand.join() === 'payment_method') return { ...setupIntent, payment_method: this.websitePaymentMethod(setupIntent.payment_method) }
+        if (params.expand.join() !== 'latest_attempt') throw new Error('The fake has not modelled expanding anything but latest_attempt (or a website card-save\'s payment_method).')
         const card_present = { generated_card: this.generatedCards.get(id) ?? null }
         return { ...setupIntent, latest_attempt: setupIntent.latest_attempt && { id: setupIntent.latest_attempt, created: this.tapTimes.get(setupIntent.latest_attempt) ?? setupIntent.created, payment_method_details: { card_present } } }
+      }) as unknown as Promise<Stripe.SetupIntent>,
+
+    // W89d: as Stripe, only one still waiting for its card or its customer can be cancelled (not one succeeded, cancelled
+    // or processing).
+    cancel: (id) =>
+      this.run('setupIntents.cancel', { id }, undefined, () => {
+        const setupIntent = this.setupIntent(id)
+        if (!['requires_payment_method', 'requires_confirmation', 'requires_action'].includes(setupIntent.status)) {
+          throw fakeStripeErrors.invalid('setup_intent_unexpected_state', `This SetupIntent could not be canceled: it is ${setupIntent.status}.`)
+        }
+        setupIntent.status = 'canceled'
+        return setupIntent
       }) as unknown as Promise<Stripe.SetupIntent>,
   }
 
@@ -966,8 +1063,11 @@ export class FakeStripe implements StripeClient {
     retrieve: (id) =>
       this.run('paymentMethods.retrieve', { id }, undefined, () => {
         const card = this.cardsById.get(id)
-        if (!card) throw fakeStripeErrors.missing(`payment_method: '${id}'`)
-        return { id, object: 'payment_method', type: 'card', card: { ...card } }
+        if (card) return { id, object: 'payment_method', type: 'card', card: { ...card } }
+        // W89d: a website card, with whose it is.
+        const website = this.websitePaymentMethod(this.websiteCards.has(id) ? id : null)
+        if (website && typeof website === 'object') return website
+        throw fakeStripeErrors.missing(`payment_method: '${id}'`)
       }) as unknown as Promise<Stripe.PaymentMethod>,
   }
 

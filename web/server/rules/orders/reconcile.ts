@@ -91,6 +91,7 @@ import {
   cancelSubscriptionChecked,
   compensateOrder,
   findOrderSubscriptions,
+  paymentRefundStep,
   retryLeftSubscription,
   subscriptionMismatch,
   type LeftSubscription,
@@ -714,7 +715,8 @@ function takenFrom(snapshot: PendingSnapshot, found: Extract<MembershipFound, { 
     if (subscription.invoicePaymentIntentId && subscription.amountPaid > 0) refunds.push({ step: 'refund-subscription', paymentIntentId: subscription.invoicePaymentIntentId })
   }
   for (const intent of found.intents) {
-    if (intent.status === 'succeeded') refunds.push({ step: snapshot.method === 'reader' ? 'refund-reader' : 'refund-charge', paymentIntentId: intent.id })
+    // W89d: a website payment under the late refund's own step (paymentRefundStep), so each sees the other's refund.
+    if (intent.status === 'succeeded') refunds.push({ step: paymentRefundStep(snapshot.method), paymentIntentId: intent.id })
   }
   // W32 (R6, R7): what the first invoice did to the customer's Stripe balance, put back with the rest.
   return { subscriptionId: live[0]?.id ?? null, refunds, ...balanceToPutBack(found.subscriptions) }
@@ -851,6 +853,10 @@ function websiteItem(orderId: string, outcome: WebsiteSettleOutcome): ReconcileI
       return outcome.reason === 'already_paid' ? { kind: 'order', id: orderId, outcome: 'settled_elsewhere', detail: 'paid' } : { kind: 'order', id: orderId, outcome: 'finalised', detail: outcome.paymentIntentId ?? '' }
     case 'not_paid':
       if (outcome.reason === 'undone') return { kind: 'order', id: orderId, outcome: 'undone', detail: 'the website payment was not completed' }
+      // W89d: a membership's card-save never confirmed; or a membership that couldn't be set up, its money refunded.
+      if (outcome.reason === 'card_not_confirmed') return { kind: 'order', id: orderId, outcome: 'undone', detail: "the website membership's card was not saved" }
+      if (outcome.reason === 'refunded') return { kind: 'order', id: orderId, outcome: 'undone', detail: `the website membership couldn't be set up, everything taken refunded: ${outcome.detail ?? ''}` }
+      if (outcome.reason === 'membership_not_set_up') return { kind: 'order', id: orderId, outcome: 'undone', detail: `the website membership couldn't be set up (only its card was saved): ${outcome.detail ?? ''}` }
       // T2 recorded the payment for the automatic refund (the refunds step, this run or the next).
       if (outcome.reason === 'charged_without_order') return left('order', orderId, 'charged_without_order', outcome.detail)
       return { kind: 'order', id: orderId, outcome: 'settled_elsewhere', detail: outcome.reason }
@@ -867,9 +873,14 @@ function websiteItem(orderId: string, outcome: WebsiteSettleOutcome): ReconcileI
  * Without (its intent's answer never came, or the Worker stopped before writing it): the intents naming it, listed by
  * `metadata.order_id` as a held reader order's; one that succeeded is finished, any other cancelled, then the undo.
  * Reconcile never sends a charge.
+ *
+ * W89d (WQ136): a membership the customer paid for (or whose card they saved, `setup_intent_id`) that nobody finished
+ * is finished by the same settle, with every check the page makes: its subscription started if no press started it
+ * (one start at a time, W13c), then T2. It is not refunded for being left. A card-save never written onto its order
+ * can't have been confirmed (no secret reached the page) and takes no money: the listing finds no payment, the undo.
  */
 async function reconcileWebsiteOrder(run: Run, order: PendingOrder, snapshot: WebsiteSnapshot): Promise<ReconcileItem> {
-  if (typeof snapshot.payment_intent_id === 'string') return websiteItem(order.id, await runWebsiteSettle(run, order.id))
+  if (typeof snapshot.payment_intent_id === 'string' || typeof snapshot.setup_intent_id === 'string') return websiteItem(order.id, await runWebsiteSettle(run, order.id))
   const found = await findIntents(run.stripe, run.timing, { customer: snapshot.stripe_customer_id ?? null, since: order.since, matches: (intent) => intent.metadata?.['order_id'] === order.id })
   if (found.kind === 'unclear') return left('order', order.id, 'unclear', found.detail)
   return settleOrderFromFound(run, order, snapshot, found.intents, "Stripe has no website payment for this order (its intent's answer was never written down)")

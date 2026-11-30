@@ -19,12 +19,16 @@ const moneyText = z.string().max(12)
 
 /**
  * The ticks in Confirm (W89a plan 1, WQ94): the Terms & Conditions, always; the Health & Safety tick when the customer
- * attends a session or an event; the event's own waiver when they attend an event that has one.
+ * attends a session or an event; the event's own waiver when they attend an event that has one. W89d (W89a plan 3.3):
+ * the membership agreement in Payment when a membership is bought ("I agree to pay £45.00 today and £45.00 monthly
+ * from 12 December until I cancel ... My card will be saved for renewals."), its figures the checkout quote's
+ * `membershipTerms`.
  */
 export const websiteOrderAgreedSchema = z.strictObject({
   terms: z.boolean(),
   safety: z.boolean().optional(),
   eventWaiver: z.boolean().optional(),
+  membership: z.boolean().optional(),
 })
 export type WebsiteOrderAgreed = z.infer<typeof websiteOrderAgreedSchema>
 
@@ -70,8 +74,22 @@ export const websiteOrderOutputSchema = z.strictObject({
   status: z.enum(['paid', 'pending_payment']),
   /** A guest's: what settle and the order's own page take to show it is theirs (W89a plan L11). Never logged. */
   token: z.string().optional(),
-  /** The payment to confirm in the browser, the Worker's own figure. Null when nothing is left to pay. */
-  payment: z.strictObject({ paymentIntentId: z.string(), clientSecret: z.string(), amount: moneyText, savedCard: z.boolean() }).nullable(),
+  /**
+   * What to confirm in the browser, the Worker's own figure. Null when nothing is left to pay. `kind`: `payment`, a
+   * PaymentIntent (`paymentIntentId`; Stripe.js confirmCardPayment, or a wallet's confirmPayment); W89d (W89a plan L10):
+   * `setup`, a SetupIntent (`setupIntentId`; confirmCardSetup) when a membership is bought and nothing is to be paid
+   * today (store credit or gift cards cover it): the card is saved for its renewals and nothing is charged.
+   */
+  payment: z
+    .strictObject({
+      kind: z.enum(['payment', 'setup']),
+      paymentIntentId: z.string().optional(),
+      setupIntentId: z.string().optional(),
+      clientSecret: z.string(),
+      amount: moneyText,
+      savedCard: z.boolean(),
+    })
+    .nullable(),
 })
 export type WebsiteOrderOutput = z.infer<typeof websiteOrderOutputSchema>
 
@@ -132,8 +150,8 @@ export const websiteOrderRefusalDetailsSchema = z.strictObject({
   line: z.strictObject({ kind: z.string(), index: z.number().int(), lineId: z.string().optional() }).optional(),
   /** `details_needed`: every field missing, by its place in the request, as the checkout quote names them. */
   fields: z.array(z.strictObject({ path: z.string(), reason: z.string(), message: z.string() })).optional(),
-  /** `terms_needed`: the ticks missing. */
-  ticks: z.array(z.enum(['terms', 'safety', 'eventWaiver'])).optional(),
+  /** `terms_needed`: the ticks missing (W89d: `membership`, the membership agreement). */
+  ticks: z.array(z.enum(['terms', 'safety', 'eventWaiver', 'membership'])).optional(),
   /** `code_problem`: each code that can't be used, with why. */
   codes: z.array(z.strictObject({ code: z.string(), reason: z.string(), message: z.string() })).optional(),
   /** `total_changed`: what is true now. */

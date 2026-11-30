@@ -23,10 +23,15 @@ export interface StripeClient {
     cancel(id: string, params?: Stripe.PaymentIntentCancelParams, options?: Stripe.RequestOptions): Promise<Stripe.PaymentIntent>
     list(params: Stripe.PaymentIntentListParams, options?: Stripe.RequestOptions): Promise<Stripe.ApiList<Stripe.PaymentIntent>>
   }
-  /** W11: the reader's card-save with no charge (createTerminalSetupIntent), and reading it back (resolve-saved-card). */
+  /**
+   * W11: the reader's card-save with no charge (createTerminalSetupIntent), and reading it back (resolve-saved-card).
+   * W89d (W89a plan L10): a website membership with nothing to pay today saves its card with one, which settle cancels
+   * when the customer never confirms it (as a website PaymentIntent is: nothing is held between attempts).
+   */
   setupIntents: {
     create(params: Stripe.SetupIntentCreateParams, options?: Stripe.RequestOptions): Promise<Stripe.SetupIntent>
     retrieve(id: string, params?: Stripe.SetupIntentRetrieveParams, options?: Stripe.RequestOptions): Promise<Stripe.SetupIntent>
+    cancel(id: string, params?: Stripe.SetupIntentCancelParams, options?: Stripe.RequestOptions): Promise<Stripe.SetupIntent>
   }
   /** W11: a generated card's last four and brand, when the tap carries none (resolve-saved-card). */
   paymentMethods: {

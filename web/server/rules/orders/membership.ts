@@ -40,6 +40,8 @@ export const couponId = (orderId: string): string => `order-${orderId}`
 /** The coupon names the old route gave, as the Stripe invoice shows them. */
 export const CARD_COUPON_NAME = 'Gift card / store credit'
 export const READER_COUPON_NAME = 'Paid on card reader'
+/** W89d (W89a plan L9): a website membership's first payment is taken with the order, as the reader's tap takes it. */
+export const WEBSITE_COUPON_NAME = 'Paid with the order online'
 
 const accessRefused = (err: unknown): boolean =>
   err instanceof Stripe.errors.StripeAuthenticationError || err instanceof Stripe.errors.StripePermissionError
@@ -182,8 +184,13 @@ export type SubscriptionAnswer =
   | { outcome: 'made'; subscription: MadeSubscription }
   /** Stripe made one, but not what was asked: it must be cancelled and its money refunded. */
   | { outcome: 'wrong'; subscription: MadeSubscription; detail: string }
-  /** Nothing was made and nothing taken. `reason` and `message` are the old route's, where it had them. */
-  | { outcome: 'definite'; reason: string; message: string; detail: string }
+  /**
+   * Nothing was made and nothing taken. `reason` and `message` are the old route's, where it had them. W89d:
+   * `retryable` when it wasn't Stripe refusing (a step not sent for lack of time, no clear answer to a step that moves
+   * no money, a refused key): the same steps may be sent again later under the same keys. The staff presses refuse
+   * either way, as before; the website's settle holds a paid order for reconcile to finish (WQ136) instead.
+   */
+  | { outcome: 'definite'; reason: string; message: string; detail: string; retryable?: true }
   /** No clear answer: a subscription may exist (and may have charged its first invoice). Never undone here. */
   | { outcome: 'unknown'; detail: string }
 
@@ -238,7 +245,8 @@ export async function startSubscription(stripe: StripeClient, request: Subscript
   try {
     await stripe.customers.update(request.stripeCustomerId, { invoice_settings: { default_payment_method: request.paymentMethodId } }, sendOptions(timing))
   } catch (err) {
-    return { outcome: 'definite', reason: 'membership_subscription_failed', message: accessRefused(err) ? MEMBERSHIP_STRIPE_REFUSED_MESSAGE : DEFAULT_CARD_FAILED_MESSAGE, detail: unclearOf(err) }
+    const retryable = readStripeFailure(err).outcome !== 'definite' ? { retryable: true as const } : {}
+    return { outcome: 'definite', reason: 'membership_subscription_failed', message: accessRefused(err) ? MEMBERSHIP_STRIPE_REFUSED_MESSAGE : DEFAULT_CARD_FAILED_MESSAGE, detail: unclearOf(err), ...retryable }
   }
 
   if (membership.coupon_amount > 0) {
@@ -254,12 +262,13 @@ export async function startSubscription(stripe: StripeClient, request: Subscript
         // After 24 hours Stripe may forget the key; the fixed id is then what says it was made.
         if (failure.code === 'resource_already_exists') made = true
         else if (failure.outcome === 'definite' || accessRefused(err) || err instanceof NoTimeLeft) {
-          return { outcome: 'definite', reason: 'membership_subscription_failed', message: accessRefused(err) ? MEMBERSHIP_STRIPE_REFUSED_MESSAGE : COUPON_FAILED_MESSAGE, detail: unclearOf(err) }
+          const retryable = failure.outcome !== 'definite' ? { retryable: true as const } : {}
+          return { outcome: 'definite', reason: 'membership_subscription_failed', message: accessRefused(err) ? MEMBERSHIP_STRIPE_REFUSED_MESSAGE : COUPON_FAILED_MESSAGE, detail: unclearOf(err), ...retryable }
         } else last = failure.message
       }
     }
     // A coupon moves no money: still unclear after two sends, the order is refused with nothing taken.
-    if (!made) return { outcome: 'definite', reason: 'membership_subscription_failed', message: COUPON_FAILED_MESSAGE, detail: last }
+    if (!made) return { outcome: 'definite', reason: 'membership_subscription_failed', message: COUPON_FAILED_MESSAGE, detail: last, retryable: true }
   }
 
   const key = stripeIdempotencyKey(orderId, 'subscription')
@@ -271,7 +280,9 @@ export async function startSubscription(stripe: StripeClient, request: Subscript
       options = sendOptions(timing, { idempotencyKey: key })
     } catch (err) {
       // Not sent: on the first send nothing can exist; on the second the first's answer is still unknown.
-      if (attempt === 1) return { outcome: 'definite', reason: 'membership_subscription_failed', message: PRICE_NOT_VERIFIED_MESSAGE.replace('verify Stripe price', 'start the subscription in time'), detail: message(err) }
+      if (attempt === 1) {
+        return { outcome: 'definite', reason: 'membership_subscription_failed', message: PRICE_NOT_VERIFIED_MESSAGE.replace('verify Stripe price', 'start the subscription in time'), detail: message(err), retryable: true }
+      }
       return { outcome: 'unknown', detail: `${last} (${message(err)})` }
     }
     try {
@@ -281,7 +292,7 @@ export async function startSubscription(stripe: StripeClient, request: Subscript
     } catch (err) {
       const failure = readStripeFailure(err)
       if (accessRefused(err) && attempt === 1) {
-        return { outcome: 'definite', reason: 'membership_subscription_failed', message: MEMBERSHIP_STRIPE_REFUSED_MESSAGE, detail: failure.message }
+        return { outcome: 'definite', reason: 'membership_subscription_failed', message: MEMBERSHIP_STRIPE_REFUSED_MESSAGE, detail: failure.message, retryable: true }
       }
       if (failure.outcome === 'definite') {
         // The old route: only a card failure is a decline; anything else is `unexpected`, with Stripe's words.
@@ -352,6 +363,14 @@ export async function cancelSubscriptionChecked(stripe: StripeClient, subscripti
 // --- 4. Compensation (W11 review L3: a definite failure after the subscription or the payment exists)
 
 export type RefundStep = 'refund-charge' | 'refund-subscription' | 'refund-reader'
+
+/**
+ * The step a compensation refunds an order's own payment under (its key `<orderId>:<step>`): the saved card's charge
+ * `refund-charge`, the reader's tap `refund-reader`. W89d (the W89c review's note for W89d): a website payment
+ * `refund-reader` too, the key reconcile's late refund gives it (`refundKey`: its PaymentIntent names a `flow`), so a
+ * payment one of them has refunded is seen by the other as refunded under its key (W13a), never refunded twice.
+ */
+export const paymentRefundStep = (method: 'card' | 'reader' | 'website'): RefundStep => (method === 'card' ? 'refund-charge' : 'refund-reader')
 
 /** What the order took that must go back, each by the step that took it. */
 export interface Taken {

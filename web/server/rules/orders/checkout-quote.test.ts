@@ -430,6 +430,26 @@ describe('a membership or pass at checkout: the agreement, the offer (WQ130), th
     expect([sam.checkout.contact, sam.checkout.fields]).toEqual([{ nameNeeded: false, dateOfBirthNeeded: false }, []])
   })
 
+  it("W89d (WQ141): a yearly membership bought here is Herd from day one, so its add-on credits cover the bag's add-ons; for the whole line or not at all, only ticked, only on a session they attend; monthly waits for Herd", async () => {
+    const ann = { name: 'Ann New', dateOfBirth: '1990-02-02' }
+    const buyer = { firstName: 'Ann', lastName: 'New', dateOfBirth: '1990-02-02' }
+    const bag = (billing: 'monthly' | 'yearly', towels: number, extra: Record<string, unknown> = {}) => ({
+      bookings: [booking(DAY15, 1, { guests: [ann], addOns: [{ addOn: 'towel', quantity: towels }] })],
+      membership: { membershipPlan: 'core-plan', billing },
+      buyer,
+      ...extra,
+    })
+    const towel = (answer: BagQuoteOutput & { checkout: NonNullable<BagQuoteOutput['checkout']> }) => [answer.bookings[0]?.addOns[0]?.charged, answer.checkout.credits.addOns]
+    await during(`UPDATE membership_plans SET addons_included = 2 WHERE id = '${ID.plan}'`, async () => {
+      expect(towel(await checkout(bag('yearly', 1)))).toEqual(['0.00', { used: 1, left: 1, of: 2, boughtHere: true }])
+      expect(towel(await checkout(bag('yearly', 3)))).toEqual(['15.00', { used: 0, left: 2, of: 2, boughtHere: true }])
+      expect((await checkout(bag('yearly', 1, { credits: { membership: true, sessionPass: true, addOns: false } }))).bookings[0]?.addOns[0]?.charged).toBe('5.00')
+      const away = await checkout({ ...bag('yearly', 1), bookings: [booking(DAY15, 1, { accountHolderAttending: false, guests: [guest('Bo Guest')], guestsOver18Confirmed: true, addOns: [{ addOn: 'towel', quantity: 1 }] })] })
+      expect(away.bookings[0]?.addOns[0]?.charged).toBe('5.00')
+      expect(towel(await checkout(bag('monthly', 1)))).toEqual(['5.00', null])
+    })
+  })
+
   it('the offer: a public session the customer attends, paid, with no credit of theirs; never for a member, away or a shop-only bag', async () => {
     const show = async (body: Record<string, unknown>, as: string | null = null) => (await checkout(body, as)).checkout.membershipOffer.show
     expect(await show({ bookings: [booking(DAY15, 1)] })).toBe(true)

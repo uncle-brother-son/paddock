@@ -11,7 +11,13 @@
 //  - the pending method `website` (L1): T1 commits the order pending, then the Worker makes the PaymentIntent
 //    (`<orderId>:website-intent`, cards and wallets only) and the customer confirms it in the browser. One settle
 //    finishes it (website-settle.ts). Nothing left to pay: paid in T1.
-// A membership or pass answers NOT_BUILT until W89d. The routes check the switch, the rate limit and Turnstile first.
+// W89d (W89a plan 3.3, L9, L10; WQ120, WQ136, WQ140, WQ141): a membership or a pass in the order. A pass is a line like
+// any other (written by T1, a booking in the same order drawing on it within its band terms). A membership's first
+// payment is in the one PaymentIntent with the rest (its subscription's first invoice covered by a coupon, as the
+// reader's), the card asked for for its renewals (`setup_future_usage`); with nothing to pay today a SetupIntent
+// (`<orderId>:website-setup`) saves the card instead. Its Stripe price is checked before either is made. Settle starts
+// the subscription (website-settle.ts). The buyer gives a name and a date of birth (18 or over), and ticks the
+// membership agreement. The routes check the switch, the rate limit and Turnstile first.
 import 'server-only'
 import type Stripe from 'stripe'
 import type {
@@ -43,6 +49,8 @@ import {
   bookingWords,
   DETAILS,
   eventWords,
+  isMembershipProblem,
+  isPassProblem,
   mapBag,
   onlineOf,
   productWords,
@@ -51,6 +59,7 @@ import {
   type BagIdsWithCodes,
   type BagSessionExtra,
 } from './bag-quote'
+import { BAG_WORDS } from './bag-words'
 import { basketLists, lineRef } from './basket-lists'
 import { CODE_WORDS, fieldWords } from './checkout-words'
 import { checkoutFields, choosePayment, codesTyped, discountCode, discountProblem, giftCardIdsToRead, sortCodes, type CodeLimiter, type SortedCode } from './checkout-quote'
@@ -58,9 +67,22 @@ import { pence } from './collect-saved-card'
 import { loadBasketFactsWith, type BasketFacts } from './load-basket'
 import { lockForOrder } from './locks'
 import { deleteMadeStripeCustomers } from './made-customer-stripe'
+import { checkMembershipPrice } from './membership'
 import { giftCardRedemptions, heldBookings, type WebsiteSnapshot } from './pending-order'
-import { bookingsOrderPart, bookingsToWrite, inTransaction, orderLockTargets, writeOrder, type T1Seen } from './place-order'
+import {
+  allocateNewMembershipPeriod,
+  bookingsOrderPart,
+  bookingsToWrite,
+  inTransaction,
+  membershipPart,
+  onNewMembership,
+  orderLockTargets,
+  writeOrder,
+  type BoughtMembership,
+  type T1Seen,
+} from './place-order'
 import { priceFromFacts, type PriceBasketOptions } from './price-basket'
+import { addMonthsToIsoDate } from '@/server/rules/time/london-time'
 import { refusalCode } from './order-refusal'
 import { undoOrder } from './undo-order'
 import { websiteWords } from './website-words'
@@ -140,6 +162,14 @@ function lineRefusal(problem: BasketProblem, facts: BasketFacts & BagExtras, inp
     code: code === 'VALIDATION' || code === 'NOT_FOUND' ? 'CONFLICT' : code,
     logDetail: `${problem.reason}: ${problem.message ?? ''}`,
   })
+}
+
+/**
+ * W89d: the membership or the pass itself can't be bought (not on sale, no price, its Stripe price not set up or not
+ * what the plan says; or, for the membership, WQ120: the customer already has one), in the bag's words, on its own line.
+ */
+function boughtRefusal(kind: 'membership' | 'session_pass', message: string, logDetail: string): ApiError {
+  return websiteRefusal('line_unavailable', { message, line: { kind, index: 0 }, code: 'CONFLICT', logDetail })
 }
 
 /**
@@ -380,16 +410,23 @@ SET date_of_birth = COALESCE(c.date_of_birth, ($2::jsonb->>'date_of_birth')::dat
 WHERE c.id = $1::uuid
 RETURNING c.id`
 
-/** The ticks the order needs that aren't ticked (W89a plan 1's Confirm; WQ94). */
-function missingTicks(plan: WebsitePlan, facts: BasketFacts & BagExtras): Array<'terms' | 'safety' | 'eventWaiver'> {
+/**
+ * The ticks the order needs that aren't ticked (W89a plan 1's Confirm; WQ94). W89d (W89a plan 3.3): the membership
+ * agreement, whenever a membership is bought ("I agree to pay ... My card will be saved for renewals").
+ */
+function missingTicks(plan: WebsitePlan, facts: BasketFacts & BagExtras): Array<'terms' | 'safety' | 'eventWaiver' | 'membership'> {
   const agreed = plan.input.agreed
-  const missing: Array<'terms' | 'safety' | 'eventWaiver'> = []
+  const missing: Array<'terms' | 'safety' | 'eventWaiver' | 'membership'> = []
   if (agreed.terms !== true) missing.push('terms')
   if (attendsAnything(plan.bag) && agreed.safety !== true) missing.push('safety')
   const waiverEvent = (plan.bag.events ?? []).some((line, j) => line.accountHolderAttending && facts.bag_events?.find((row) => row.position === j)?.has_extra_waiver === true)
   if (waiverEvent && agreed.eventWaiver !== true) missing.push('eventWaiver')
+  if (plan.bag.membership && agreed.membership !== true) missing.push('membership')
   return missing
 }
+
+/** W89d (backend log 10, 15b): a membership or a pass bought asks the buyer's name (a guest) and date of birth, 18 or over. */
+const buysMembershipOrPass = (input: BagQuoteInput): boolean => Boolean(input.membership) || Boolean(input.sessionPass)
 
 async function websiteT1(tx: Tx, plan: WebsitePlan, deps: WebsiteOrderDeps, keyLivemode: boolean | null, seen: T1Seen): Promise<WebsiteT1> {
   // 0. A guest's record, first (WQ140): nothing else is touched for an email on file.
@@ -445,17 +482,30 @@ async function websiteT1(tx: Tx, plan: WebsitePlan, deps: WebsiteOrderDeps, keyL
   }
   const quote: BasketQuoteOutput = payment.storeCredit > 0 || payment.giftCards.length > 0 ? priceFromFacts(finalInput, facts, options) : unpaid
   const toPay = quote.totals.toCollect.reader
+  // W89d: a membership is in the order (on sale or not: the rule says which below).
+  const membershipSent = Boolean(withCustomer.membershipPlanId)
 
-  // 4. The refusals, each as data, nothing written (T1 rolls back). Q10 first, as staff orders (W89a plan L18).
-  if (pence(toPay) > 0 && facts.customer?.has_order_processing) throw websiteRefusal('order_still_processing')
+  // 4. The refusals, each as data, nothing written (T1 rolls back). Q10 first, as staff orders (W89a plan L18). W89d: a
+  //    membership counts as something to pay whatever is left for the card (its card is saved for the renewals, and
+  //    settle starts its subscription), as a staff saved-card membership does (W13), so two at once can't both be held.
+  if ((pence(toPay) > 0 || membershipSent) && facts.customer?.has_order_processing) throw websiteRefusal('order_still_processing')
+  // W89d (WQ120): read again under the customer's lock (the ids read before T1 asked it too): online, a customer with an
+  // active membership can't buy another. A guest's record is new, with none.
+  if (membershipSent && facts.customer?.has_active_membership) throw boughtRefusal('membership', BAG_WORDS.already_a_member, 'already_a_member')
+  const buying = buysMembershipOrPass(plan.bag)
+  const signedIn = plan.who.kind === 'customer'
+  const dateOfBirthHeld = Boolean(plan.ids.customer?.date_of_birth)
   const fields = [
     ...contactFields(plan.input, plan.who),
     ...checkoutFields(plan.bag, {
-      signedIn: plan.who.kind === 'customer',
-      dateOfBirthHeld: Boolean(plan.ids.customer?.date_of_birth),
-      // WQ131: a guest's name is asked in Contact when no other section asks it.
-      nameNeeded: plan.who.kind === 'guest' && !guestNames(plan.input as GuestOrderInput),
-      dateOfBirthNeeded: false,
+      signedIn,
+      dateOfBirthHeld,
+      // WQ131: a guest's name is asked in Contact when no other section asks it. W89d: and with a membership or pass,
+      // in the offer's own fields (`buyer`), as the checkout quote asks it.
+      nameNeeded: plan.who.kind === 'guest' && (buying || !guestNames(plan.input as GuestOrderInput)),
+      // W89d (backend log 10): the buyer of a membership or pass gives a date of birth, 18 or over, unless their
+      // account holds one (as the checkout quote's `contact.dateOfBirthNeeded`).
+      dateOfBirthNeeded: buying && !(signedIn && dateOfBirthHeld),
       addressRequired: quote.postage !== null,
       bookingLeftOut: (plan.bag.bookings ?? []).map(() => false),
       eventLeftOut: (plan.bag.events ?? []).map(() => false),
@@ -481,6 +531,9 @@ async function websiteT1(tx: Tx, plan: WebsitePlan, deps: WebsiteOrderDeps, keyL
   const [first] = quote.problems
   if (first) {
     if (DETAILS.has(first.reason) || first.reason === 'shipping_address_required') throw websiteRefusal('details_needed', { fields: [], logDetail: first.reason })
+    // W89d: the membership or the pass itself (off sale, no price), on its own line, in the bag's words.
+    if (isMembershipProblem(first)) throw boughtRefusal('membership', BAG_WORDS.not_on_sale.membership, first.reason)
+    if (isPassProblem(first)) throw boughtRefusal('session_pass', BAG_WORDS.not_on_sale.session_pass, first.reason)
     throw first.line ? lineRefusal(first, facts, plan.bag) : websiteRefusal('cannot_buy', { logDetail: `${first.reason}: ${first.message ?? ''}` })
   }
   const shown = plan.input.confirmed
@@ -488,13 +541,34 @@ async function websiteT1(tx: Tx, plan: WebsitePlan, deps: WebsiteOrderDeps, keyL
     throw websiteRefusal('total_changed', { amountDue: text(quote.totals.amountDue), toPay: text(toPay) })
   }
 
-  // 5. The pending record (something to pay), then the writes, as staff orders.
+  // 5. The pending record (something to pay, or W89d a membership, whose card is saved for its renewals even with
+  //    nothing to pay today), then the writes, as staff orders.
   const lists = basketLists(finalInput)
   const bookingIds = lists.bookings.map(() => crypto.randomUUID())
   const savedCard = plan.input.payWith === 'saved_card' ? (facts.customer?.saved_payment_method_id ?? null) : null
   const details = saveIfNone(plan, quote.postage !== null)
+  // W89d (W86c1, WQ141): the membership a booking or an add-on in this order draws on is written now, as a staff buy-new
+  // order writes it (active, no subscription yet, its first credit period allocated below); T2 patches it.
+  const membershipLine = quote.lines.find((line) => line.kind === 'membership')
+  const yearly = withCustomer.membershipBillingFrequency === 'yearly'
+  const bought: BoughtMembership | null =
+    membershipLine && facts.plan && onNewMembership(lists, quote)
+      ? {
+          id: crypto.randomUUID(),
+          plan_id: facts.plan.id,
+          // London dates, as staff orders; T2 patches them from Stripe's first period.
+          start_date: facts.today,
+          next_renewal_date: addMonthsToIsoDate(facts.today, yearly ? 12 : 1),
+          addons_included: facts.plan.addons_included ?? 0,
+          billing_frequency: yearly ? 'yearly' : 'monthly',
+        }
+      : null
+  // W89d (W89a plan L9): what its subscription needs; the whole first payment is in the one payment (the coupon covers
+  // the first invoice). A plan whose Stripe price isn't set up for the billing chosen can't be sold.
+  const membership = membershipPart(finalInput, facts, quote, 'website', bought?.id ?? null)
+  if (membership && !membership.stripe_price_id) throw boughtRefusal('membership', BAG_WORDS.not_on_sale.membership, 'membership_plan_not_synced')
   const snapshot: WebsiteSnapshot | null =
-    pence(toPay) > 0
+    pence(toPay) > 0 || membership
       ? {
           flow: 'checkout',
           method: 'website',
@@ -502,7 +576,9 @@ async function websiteT1(tx: Tx, plan: WebsitePlan, deps: WebsiteOrderDeps, keyL
           expected_amount: toPay,
           save_address_to_customer: false,
           request_id: deps.requestId,
-          save_card: plan.input.saveCard === true && savedCard === null,
+          // W89d (W89a plan 3.4): a membership's card is always saved for its renewals: a new card becomes the customer's
+          // one saved card (and every live membership follows it, W42); their saved card is theirs already.
+          save_card: membership ? savedCard === null : plan.input.saveCard === true && savedCard === null,
           stripe_customer_id: facts.customer?.stripe_customer_id ?? null,
           ...(savedCard ? { payment_method_id: savedCard } : {}),
           ...giftCardRedemptions(finalInput),
@@ -510,14 +586,16 @@ async function websiteT1(tx: Tx, plan: WebsitePlan, deps: WebsiteOrderDeps, keyL
           ...(typeof keyLivemode === 'boolean' ? { livemode: keyLivemode } : {}),
           ...(plan.guest ? { customer_made: true as const } : {}),
           ...(details ? { save_if_none: details } : {}),
+          ...(membership ? { membership } : {}),
         }
       : null
   const actor = { type: 'customer' as const, id: customerId }
   const placeOptions = { actor, requestId: deps.requestId, ...(deps.giftCardCode ? { giftCardCode: deps.giftCardCode } : {}) }
   const holderWaivers = { safety: plan.safetyVersion, eventWaiver: plan.input.agreed.eventWaiver === true }
-  const order = await writeOrder(tx, finalInput, lists, facts, quote, locks, placeOptions, snapshot, null, true, { orderSource: 'online', holderWaivers })
-  const toWrite = bookingsToWrite(finalInput, lists, facts, quote, locks, order.sessionPassId, null, bookingIds, true, plan.safetyVersion)
-  const written = toWrite.length > 0 ? await writeBookings(tx, toWrite, bookingsOrderPart(lists, quote, order, null)) : []
+  const order = await writeOrder(tx, finalInput, lists, facts, quote, locks, placeOptions, snapshot, bought, true, { orderSource: 'online', holderWaivers })
+  const newMembership = bought ? { id: bought.id, creditPeriodId: await allocateNewMembershipPeriod(tx, bought.id) } : null
+  const toWrite = bookingsToWrite(finalInput, lists, facts, quote, locks, order.sessionPassId, newMembership, bookingIds, true, plan.safetyVersion)
+  const written = toWrite.length > 0 ? await writeBookings(tx, toWrite, bookingsOrderPart(lists, quote, order, newMembership?.id ?? null)) : []
   if (!snapshot && details) {
     const address = details.address ? (quote.delivery?.address ?? null) : null
     await tx.query(SAVE_IF_NONE_SQL, [customerId, details, address])
@@ -547,6 +625,19 @@ async function websiteT1(tx: Tx, plan: WebsitePlan, deps: WebsiteOrderDeps, keyL
         confirmed: plan.input.confirmed,
         ...(plan.guest ? { customerMade: true } : {}),
         ...(snapshot ? { awaitsWebsite: true } : {}),
+        // W89d: as a staff order's row names its membership (place-order.ts).
+        ...(membership
+          ? {
+              membership: {
+                planId: membership.plan_id,
+                billingFrequency: membership.billing_frequency,
+                firstPayment: membership.first_payment_amount,
+                firstInvoice: membership.first_invoice,
+                coupon: membership.coupon_amount,
+                rowId: membership.membership_row_id ?? null,
+              },
+            }
+          : {}),
       },
     },
     ...(snapshot
@@ -571,7 +662,8 @@ export interface PendingWebsite {
  * under the same key: the Worker's own figure, gbp, cards only (Apple Pay and Google Pay are cards: Klarna, Link and the
  * rest never show, W89a plan L8), the saved card when the customer chose it, a reusable card asked for when they ticked
  * "Save this card", the order in the metadata (`flow: 'website'`, which the webhook acts on), and "Paddock order" with
- * its number. No `receipt_email`: Stripe's receipts stay off (W89a plan 6.4).
+ * its number. No `receipt_email`: Stripe's receipts stay off (W89a plan 6.4). W89d (W89a plan 3.1 step 5, L9): a
+ * membership asks for the card to be kept too, whichever card pays: its renewals are charged to it off-session.
  */
 export function websiteIntentRequest(pending: PendingWebsite, stripeCustomerId: string): Stripe.PaymentIntentCreateParams {
   const { snapshot } = pending
@@ -581,11 +673,32 @@ export function websiteIntentRequest(pending: PendingWebsite, stripeCustomerId: 
     customer: stripeCustomerId,
     payment_method_types: ['card'],
     ...(snapshot.payment_method_id ? { payment_method: snapshot.payment_method_id } : {}),
-    ...(snapshot.save_card ? { setup_future_usage: 'off_session' as const } : {}),
+    ...(snapshot.save_card || snapshot.membership ? { setup_future_usage: 'off_session' as const } : {}),
     metadata: { supabase_customer_id: pending.customerId, order_id: pending.orderId, flow: 'website' },
     description: `Paddock order PAD-${pending.orderNumber}`,
   }
 }
+
+/**
+ * W89d (W89a plan L10): a membership with nothing to pay today (store credit or gift cards cover its first payment and
+ * the rest): its card is saved with no charge by a SetupIntent, which the customer confirms in the browser, before its
+ * subscription is started. The same parts as the payment's request (the customer, cards only, the saved card when
+ * chosen, the order in the metadata, its number), for off-session use, under `<orderId>:website-setup`.
+ */
+export function websiteSetupRequest(pending: PendingWebsite, stripeCustomerId: string): Stripe.SetupIntentCreateParams {
+  const { snapshot } = pending
+  return {
+    customer: stripeCustomerId,
+    payment_method_types: ['card'],
+    usage: 'off_session',
+    ...(snapshot.payment_method_id ? { payment_method: snapshot.payment_method_id } : {}),
+    metadata: { supabase_customer_id: pending.customerId, order_id: pending.orderId, flow: 'website' },
+    description: `Paddock order PAD-${pending.orderNumber}`,
+  }
+}
+
+/** W89d: whether the order's card is only to be saved (a membership with nothing to pay today, W89a plan L10). */
+export const onlySavesTheCard = (snapshot: Pick<WebsiteSnapshot, 'expected_amount' | 'membership'>): boolean => Boolean(snapshot.membership) && pence(snapshot.expected_amount) === 0
 
 export type WebsiteIntentAnswer =
   | { outcome: 'created'; paymentIntent: Stripe.PaymentIntent; stripeCustomerId: string }
@@ -627,6 +740,64 @@ export async function createWebsiteIntent(db: Db, stripe: StripeClient, pending:
   return { outcome: 'unknown', detail: last }
 }
 
+/** W89d (W89a plan L10): the card-save's way, as the payment's: the Stripe customer, then one create, sent once more on no clear answer. */
+export type WebsiteSetupAnswer =
+  | { outcome: 'created'; setupIntent: Stripe.SetupIntent; stripeCustomerId: string }
+  | { outcome: 'definite'; detail: string }
+  | { outcome: 'unknown'; detail: string }
+
+export async function createWebsiteSetup(db: Db, stripe: StripeClient, pending: PendingWebsite, timing: StripeTiming | undefined): Promise<WebsiteSetupAnswer> {
+  let stripeCustomerId: string
+  try {
+    stripeCustomerId = await ensureStripeCustomer(db, stripe, { id: pending.customerId, stripeCustomerId: pending.snapshot.stripe_customer_id }, timing)
+  } catch (err) {
+    return { outcome: 'definite', detail: `Finding the Stripe customer: ${explain(err)}` }
+  }
+  const request = websiteSetupRequest(pending, stripeCustomerId)
+  const key = stripeIdempotencyKey(pending.orderId, 'website-setup')
+  let last = ''
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    let options: Stripe.RequestOptions
+    try {
+      options = sendOptions(timing, { idempotencyKey: key })
+    } catch (err) {
+      if (attempt === 1) return { outcome: 'definite', detail: explain(err) }
+      return { outcome: 'unknown', detail: `${last} (not sent again: ${explain(err)})` }
+    }
+    try {
+      return { outcome: 'created', setupIntent: await stripe.setupIntents.create(request, options), stripeCustomerId }
+    } catch (err) {
+      const failure = readStripeFailure(err)
+      const refusedKey = err instanceof Error && (err.name === 'StripeAuthenticationError' || err.name === 'StripePermissionError')
+      if (failure.outcome === 'definite' || (refusedKey && attempt === 1)) return { outcome: 'definite', detail: explain(err) }
+      last = explain(err)
+    }
+  }
+  return { outcome: 'unknown', detail: last }
+}
+
+/**
+ * W89d: writes the card-save onto the pending record as the payment's is written (`setup_intent_id`, never
+ * `payment_intent_id`: nothing may read it as a card payment), only while the order is still a pending website order
+ * with no other. False when nothing was written.
+ */
+export async function recordWebsiteSetup(db: Db, orderId: string, setupIntent: Pick<Stripe.SetupIntent, 'id' | 'livemode'>, stripeCustomerId: string): Promise<boolean> {
+  const written = await db.transaction((tx) =>
+    tx.query<{ id: string }>(
+      `UPDATE orders
+       SET reader_payment = reader_payment
+             || jsonb_build_object('setup_intent_id', $2::text, 'stripe_customer_id', $3::text, 'livemode', $4::boolean),
+           updated_at = now()
+       WHERE id = $1::uuid AND payment_status = 'pending' AND reader_payment->>'method' = 'website'
+         AND NOT reader_payment ? 'payment_intent_id'
+         AND COALESCE(reader_payment->>'setup_intent_id', $2::text) = $2::text
+       RETURNING id`,
+      [orderId, setupIntent.id, stripeCustomerId, setupIntent.livemode]
+    )
+  )
+  return written.length === 1
+}
+
 /**
  * Writes the intent onto the pending record, in its own transaction (Postgres's limits bound it), only while the order
  * is still a pending website order with no other intent. False when nothing was written.
@@ -654,8 +825,6 @@ export async function recordWebsiteIntent(db: Db, orderId: string, paymentIntent
  * reads; T1 is all or nothing; after it the PaymentIntent (the order then waits, holding its claims, for settle).
  */
 export async function placeWebsiteOrder(db: Db, input: CustomerOrderInput | GuestOrderInput, who: WebsiteWho, deps: WebsiteOrderDeps): Promise<WebsiteOrderOutput> {
-  // A membership or pass: W89d's (the subscription, its card, its compensation).
-  if (input.membership || input.sessionPass) throw websiteRefusal('not_built')
   const customer = who.kind === 'customer' ? who.customerId : null
   const typed = codesTyped({ codes: input.codes })
   const ids = await readBagIds(db, input, customer, typed)
@@ -663,6 +832,9 @@ export async function placeWebsiteOrder(db: Db, input: CustomerOrderInput | Gues
   const held = customer ? (ids.customer?.date_of_birth ?? null) : null
   const bag: BagQuoteInput = withHeldDateOfBirth({ ...input, mode: 'checkout' }, held)
   const mapped = mapBag(bag, ids, customer, discountCode(sorted))
+  // W89d (WQ120): online, a signed-in customer with an active membership can't buy another. The bag quote leaves it
+  // out; the order refuses it, in the bag's words, rather than place an order without it. T1 asks again under the lock.
+  if (mapped.alreadyAMember) throw boughtRefusal('membership', BAG_WORDS.already_a_member, 'already_a_member')
 
   // A guest's record, decided before T1 (made as T1's first statement): its email and names must be whole.
   let guest: GuestRecord | null = null
@@ -727,22 +899,44 @@ export async function placeWebsiteOrder(db: Db, input: CustomerOrderInput | Gues
   const answer = { orderId: placed.orderId, orderNumber: `PAD-${placed.orderNumber}`, ...(token ? { token } : {}) }
   if (!placed.snapshot) return { ...answer, status: 'paid', payment: null }
 
-  // After T1 committed: the PaymentIntent, under the order's key, by the request's deadline.
+  // After T1 committed: the PaymentIntent (W89d: or, a membership with nothing to pay today, the SetupIntent), under the
+  // order's key, by the request's deadline.
   const pending: PendingWebsite = { orderId: placed.orderId, orderNumber: placed.orderNumber, customerId: placed.customerId, snapshot: placed.snapshot }
   const timing = stripeTiming(deps.startedAt, deps.now ?? Date.now)
-  const made = await createWebsiteIntent(db, stripe, pending, timing)
-  if (made.outcome === 'definite') {
-    const actor = { type: 'customer' as const, id: placed.customerId }
+  const actor = { type: 'customer' as const, id: placed.customerId }
+  /** Nothing can be taken (no intent): the one undo, and the refusal stands whatever it answers (reconcile undoes it if it fails). */
+  const undoThenRefuse = async (why: string, refusal: ApiError): Promise<never> => {
     try {
-      await undoOrder(db, placed.orderId, { actor, requestId: deps.requestId, why: `The website payment couldn't be started. ${made.detail}` })
+      await undoOrder(db, placed.orderId, { actor, requestId: deps.requestId, why })
     } catch (err) {
-      // Nothing can be taken (no intent), so the refusal still stands; reconcile undoes the order.
-      throw websiteRefusal('payment_not_started', { logDetail: `The undo failed: ${explain(err)}` })
+      throw new ApiError(refusal.code, refusal.message, { details: refusal.details, logDetail: `The undo failed: ${explain(err)}` })
     }
     // W89c2 (S6): a guest's record the undo removed takes its Stripe customer with it (reconcile, if this fails).
     await deleteMadeStripeCustomers(db, stripe, { actor, requestId: deps.requestId, orderId: placed.orderId, limit: 1, timing })
-    throw websiteRefusal('payment_not_started', { logDetail: made.detail })
+    throw refusal
   }
+
+  // W89d (W13, as the reader checks it before the tap): a membership's Stripe price, before anything can be paid, so
+  // nothing is taken for a membership that can't be set up (settle checks it again before the subscription). Refused,
+  // nothing was taken: the undo.
+  const membership = placed.snapshot.membership
+  if (membership) {
+    const price = await checkMembershipPrice(stripe, membership, timing)
+    if (!price.ok) {
+      const why = `The membership's Stripe price was refused before the payment: ${price.reason}`
+      // Not read at all (no answer, a refused key): the payment couldn't be started. Read and not what the plan says: not on sale.
+      const refusal =
+        price.reason === 'membership_subscription_failed'
+          ? websiteRefusal('payment_not_started', { logDetail: `${price.reason}: ${price.message}` })
+          : boughtRefusal('membership', BAG_WORDS.not_on_sale.membership, `${price.reason}: ${price.message}`)
+      return undoThenRefuse(why, refusal)
+    }
+  }
+
+  if (onlySavesTheCard(placed.snapshot)) return startWebsiteSetup(db, stripe, pending, timing, answer, undoThenRefuse)
+
+  const made = await createWebsiteIntent(db, stripe, pending, timing)
+  if (made.outcome === 'definite') return undoThenRefuse(`The website payment couldn't be started. ${made.detail}`, websiteRefusal('payment_not_started', { logDetail: made.detail }))
   if (made.outcome === 'unknown') throw websiteRefusal('payment_unconfirmed', { orderId: placed.orderId, logDetail: made.detail })
   const { paymentIntent, stripeCustomerId } = made
   const clientSecret = paymentIntent.client_secret
@@ -757,7 +951,40 @@ export async function placeWebsiteOrder(db: Db, input: CustomerOrderInput | Gues
   return {
     ...answer,
     status: 'pending_payment',
-    payment: { paymentIntentId: paymentIntent.id, clientSecret, amount: text(placed.toPay), savedCard: Boolean(placed.snapshot.payment_method_id) },
+    payment: { kind: 'payment', paymentIntentId: paymentIntent.id, clientSecret, amount: text(placed.toPay), savedCard: Boolean(placed.snapshot.payment_method_id) },
+  }
+}
+
+/**
+ * W89d (W89a plan L10): a membership with nothing to pay today: the SetupIntent that saves its card (`<orderId>:website-
+ * setup`), written onto the order, answered `pending_payment` with `kind: 'setup'` for the browser to confirm. Settle
+ * then starts the subscription (website-settle.ts). A definite refusal (no SetupIntent exists) is the undo; no clear
+ * answer leaves the order held for reconcile, which undoes it (no secret reached the page, and a card-save takes no money).
+ */
+async function startWebsiteSetup(
+  db: Db,
+  stripe: StripeClient,
+  pending: PendingWebsite,
+  timing: StripeTiming,
+  answer: Pick<WebsiteOrderOutput, 'orderId' | 'orderNumber' | 'token'>,
+  undoThenRefuse: (why: string, refusal: ApiError) => Promise<never>
+): Promise<WebsiteOrderOutput> {
+  const made = await createWebsiteSetup(db, stripe, pending, timing)
+  if (made.outcome === 'definite') return undoThenRefuse(`The website card-save couldn't be started. ${made.detail}`, websiteRefusal('payment_not_started', { logDetail: made.detail }))
+  if (made.outcome === 'unknown') throw websiteRefusal('payment_unconfirmed', { orderId: pending.orderId, logDetail: made.detail })
+  const { setupIntent, stripeCustomerId } = made
+  const clientSecret = setupIntent.client_secret
+  let recorded = false
+  try {
+    recorded = Boolean(clientSecret) && (await recordWebsiteSetup(db, pending.orderId, setupIntent, stripeCustomerId))
+  } catch (err) {
+    throw websiteRefusal('payment_unconfirmed', { orderId: pending.orderId, logDetail: `${setupIntent.id} could not be written onto the order: ${explain(err)}` })
+  }
+  if (!recorded || !clientSecret) throw websiteRefusal('payment_unconfirmed', { orderId: pending.orderId, logDetail: `${setupIntent.id} was not written onto the order` })
+  return {
+    ...answer,
+    status: 'pending_payment',
+    payment: { kind: 'setup', setupIntentId: setupIntent.id, clientSecret, amount: text(0), savedCard: Boolean(pending.snapshot.payment_method_id) },
   }
 }
 
