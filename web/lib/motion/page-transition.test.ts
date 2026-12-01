@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import { BOOK_ADDRESS, isBookAddress, linkHref } from '@/lib/sanity/links'
 
-import { animatesHistoryStep, arriveInPlace, hashId, PAGE_AT_ONCE, PAGE_AT_ONCE_TYPES, PAGE_IN, PAGE_IN_ABOVE, PAGE_LEAVING, PAGE_OUT, PAGE_OUT_SURFACES, PAGE_SURFACE, PAGE_TRANSITION, PAGE_TRANSITION_TYPES, pageOf, takeArrivalInPlace } from './page-transition'
+import { animatesHistoryStep, arriveInPlace, hashId, INFO_MENU, INFO_MENU_LEAVES, isWhollyInWindow, keepsInfoMenu, PAGE_AT_ONCE, PAGE_AT_ONCE_TYPES, PAGE_IN, PAGE_IN_ABOVE, PAGE_KEEPS, PAGE_LEAVING, PAGE_OUT, PAGE_OUT_SURFACES, PAGE_SURFACE, PAGE_TRANSITION, PAGE_TRANSITION_TYPES, pageOf, takeArrivalInPlace } from './page-transition'
 
 // Brief W73b, item 5 (WQ20), and W78a (WQ67, WQ68): the page transition is on every link from page to page inside
 // the site and on the browser's Back and Forward, takes the long duration with the smooth curve, and is an instant
@@ -249,7 +249,8 @@ describe('the movement, in the stylesheet', () => {
 
   it('WQ57: the page about to be left is told so before React changes the document, which is before the browser pictures it', () => {
     const component = read('components/frame/PageTransition.tsx')
-    expect(component).toMatch(/override getSnapshotBeforeUpdate\(before: \{ page: string \}\): null \{\s*const leaving = before\.page === this\.props\.page \? null : this\.stage\.current\?\.querySelector<HTMLElement>\(':scope > \[data-page-transition\]'\)\s*if \(leaving\) leavePage\(leaving\)\s*return null\s*\}/)
+    // (W90c5, WQ167: and, at the same moment, whether the info pages' menu stays in place: its own tests are below.)
+    expect(component).toMatch(/override getSnapshotBeforeUpdate\(before: \{ page: string \}\): null \{\s*const leaving = before\.page === this\.props\.page \? null : this\.stage\.current\?\.querySelector<HTMLElement>\(':scope > \[data-page-transition\]'\)\s*if \(leaving\) leavePage\(leaving\)\s*\/\/[^\n]*\n\s*if \(leaving\) keepAcrossPages\(leaving, before\.page, this\.props\.page\)\s*return null\s*\}/)
     expect(component).toContain('<div ref={this.stage} data-page-stage="" className="flex flex-1 flex-col">')
     // The stage is round the page whether or not this React has <ViewTransition>.
     expect(component).toContain('if (!ViewTransition) return <PageStage page={page}>{content}</PageStage>')
@@ -272,9 +273,80 @@ describe('the movement, in the stylesheet', () => {
   // navigation that carries no page transition. Watched in a browser: briefs/W74c-logs/tools/real-site.cjs.
   it('the window itself is never a picture: a navigation with no page transition (a colour swatch) swaps at once', () => {
     expect(css).toMatch(/\n:root \{\s*view-transition-name: none;\s*\}/)
-    // Only the two pages, the header, the menu and the bag have a place in a view transition.
+    // Only the two pages, the header, the menu and the bag have a place in a view transition; and (W90c5, WQ167) the
+    // info pages' menu, between two info pages only.
     const named = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/view-transition-name: ([a-z-]+);/g)].map(([, name]) => name).sort()
-    expect(named).toEqual(['frame-bag', 'frame-header', 'frame-menu', 'none'])
+    expect(named).toEqual(['frame-bag', 'frame-header', 'frame-menu', 'info-menu', 'none'])
+  })
+
+  // W90c5 (WQ167): from one info page to another the info pages' menu stays where it is, and only the rest of the
+  // page takes the page transition; to or from any other page the whole page does. Watched in a browser: the Info /
+  // Moving between info pages stories, and the site (briefs/W90c5-logs/tools/info-transition.cjs in the staff app's repo).
+  describe('WQ167: between two info pages the info menu stays where it is', () => {
+    const rules = css.replace(/\/\*[\s\S]*?\*\//g, '')
+
+    it('only a change from one info page to another keeps it: a menu link, a footer link, Back and Forward alike', () => {
+      expect(keepsInfoMenu('/info/terms-and-conditions', '/info/privacy-policy')).toBe(true)
+      expect(keepsInfoMenu('/info/privacy-policy', '/info/terms-and-conditions')).toBe(true)
+      // To or from any other page: the home page, a content page, the shop, the checkout.
+      expect([keepsInfoMenu('/info/privacy-policy', '/'), keepsInfoMenu('/', '/info/privacy-policy'), keepsInfoMenu('/info/privacy-policy', '/shop'), keepsInfoMenu('/exclusive-hire', '/info/terms-and-conditions'), keepsInfoMenu('/checkout', '/info/health-and-safety')]).toEqual([false, false, false, false, false])
+      // Neither is an info page; and an address that only looks like one.
+      expect([keepsInfoMenu('/', '/shop'), keepsInfoMenu('/info', '/info/privacy-policy'), keepsInfoMenu('/info/privacy-policy', '/info/privacy-policy/more'), keepsInfoMenu('/information/a', '/info/b')]).toEqual([false, false, false, false])
+      // The same page is no change of page.
+      expect(keepsInfoMenu('/info/privacy-policy', '/info/privacy-policy')).toBe(false)
+    })
+
+    // It can only stay where it is seen: on the page being left, and on the page coming in.
+    it('and only a menu that is wholly in the window: one out of sight, or partly, goes with its page', () => {
+      // A desktop's menu at rest (340 to 471 of 900) and stuck (180 to 311); a phone's Select under the header.
+      expect([isWhollyInWindow({ top: 340, bottom: 471 }, 900), isWhollyInWindow({ top: 180, bottom: 311 }, 900), isWhollyInWindow({ top: 73, bottom: 115 }, 844), isWhollyInWindow({ top: 0, bottom: 900 }, 900)]).toEqual([true, true, true, true])
+      // Gone up with the end of its row or with a phone's page; half gone; below the foot of a short window.
+      expect([isWhollyInWindow({ top: -381, bottom: -250 }, 900), isWhollyInWindow({ top: -1786, bottom: -1744 }, 844), isWhollyInWindow({ top: -40, bottom: 91 }, 900), isWhollyInWindow({ top: 340, bottom: 471 }, 400)]).toEqual([false, false, false, false])
+    })
+
+    it('<html> says so just before the page is left, from the two addresses and the menu of the page being left', () => {
+      const rule = read('lib/motion/page-transition.ts')
+      expect(rule).toMatch(/export function keepAcrossPages\(leaving: HTMLElement, from: string, to: string\): void \{\s*const root = document\.documentElement\s*if \(keepsInfoMenu\(from, to\) && menuInWindow\(leaving\.querySelector\(INFO_MENU_ELEMENT\)\)\) root\.setAttribute\(PAGE_KEEPS, INFO_MENU\)\s*else root\.removeAttribute\(PAGE_KEEPS\)\s*\}/)
+      expect(rule).toContain('const menuInWindow = (menu: Element | null): boolean => menu !== null && isWhollyInWindow(menu.getBoundingClientRect(), document.documentElement.clientHeight)')
+      expect(rule).toContain("const INFO_MENU_ELEMENT = '[data-info=\"menu\"]'")
+      expect([PAGE_KEEPS, INFO_MENU, INFO_MENU_LEAVES]).toEqual(['data-page-keeps', 'info-menu', 'info-menu-leaves'])
+      // Said where the page is told it is leaving: before React changes the document, so before the browser pictures it.
+      const stageCode = read('components/frame/PageTransition.tsx')
+      expect(stageCode).toMatch(/if \(leaving\) leavePage\(leaving\)\s*\/\/[^\n]*\n\s*if \(leaving\) keepAcrossPages\(leaving, before\.page, this\.props\.page\)/)
+      // Nothing else says it: the rule is in one place.
+      expect(stageCode.match(/keepAcrossPages\(/g)).toHaveLength(1)
+    })
+
+    it('once the new page is in and the window is where it will be, a menu kept stays kept only if the new page\'s is in the window', () => {
+      const rule = read('lib/motion/page-transition.ts')
+      expect(rule).toMatch(/export function settleKeptAcrossPages\(\): void \{\s*const root = document\.documentElement\s*if \(root\.getAttribute\(PAGE_KEEPS\) !== INFO_MENU\) return\s*if \(!menuInWindow\(document\.querySelector\(`\[data-page-transition\]:not\(\[\$\{PAGE_LEAVING\}\]\) \$\{INFO_MENU_ELEMENT\}`\)\)\) root\.setAttribute\(PAGE_KEEPS, INFO_MENU_LEAVES\)\s*\}/)
+      // After the window has been put where this page is seen (a link's top; where Back or Forward left it), in the
+      // same moment, which is before the browser pictures the new page.
+      const arrival = read('components/frame/PageTransition.tsx')
+      expect(arrival).toMatch(/if \(lenis\) lenis\.scrollTo\(top, \{ immediate: true, force: true \}\)\s+else if \(top === 0\) window\.scrollTo\(0, 0\)\s+const place = placeId \? document\.getElementById\(placeId\) : null\s+if \(place\) scrollToPlace\(place, lenis\)\s+\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*settleKeptAcrossPages\(\)/)
+      expect(arrival.match(/settleKeptAcrossPages\(/g)).toHaveLength(1)
+    })
+
+    it('the menu is a layer of its own only while that is said, and the menu is what the info pages draw', () => {
+      expect(rules).toMatch(/\[data-page-keeps="info-menu"\] \[data-info="menu"\] \{\s*view-transition-name: info-menu;\s*\}/)
+      // Nothing else gives it the name: not the menu itself, not the page.
+      expect(rules.match(/view-transition-name: info-menu;/g)).toHaveLength(1)
+      expect(read('components/info/InfoMenu.tsx')).toContain('<nav aria-label="Information" data-info="menu">')
+      expect(read('components/info/InfoMenu.tsx')).not.toMatch(/view-transition|viewTransition/)
+      expect(read('components/info/InfoPageView.tsx')).not.toMatch(/view-transition|viewTransition/)
+    })
+
+    it('its layer is above the two pages, shows the new page\'s menu live, and moves (when it has anywhere to go) with the page transition\'s own duration and curve', () => {
+      expect(rules).toMatch(/\[data-page-keeps="info-menu"\]::view-transition-group\(info-menu\) \{\s*animation-duration: var\(--duration-long\);\s*animation-timing-function: var\(--ease-smooth\);\s*z-index: 1;\s*\}/)
+      expect(rules).toMatch(/\[data-page-keeps="info-menu"\]::view-transition-old\(info-menu\) \{\s*display: none;\s*\}/)
+      expect(rules).toMatch(/\[data-page-keeps="info-menu"\]::view-transition-new\(info-menu\) \{\s*animation: none;\s*\}/)
+    })
+
+    it('a menu kept from the page being left, with none in the window to show in its place, goes as its page does and is covered as its page is', () => {
+      expect(rules).toMatch(/\[data-page-keeps="info-menu-leaves"\]::view-transition-old\(info-menu\) \{\s*animation: page-out var\(--duration-long\) var\(--ease-smooth\) both;\s*\}/)
+      // Its layer is given nothing else then: no place above the page coming in.
+      expect(rules.match(/\[data-page-keeps="info-menu-leaves"\]/g)).toHaveLength(1)
+    })
   })
 
   it('reduced motion: nothing of a view transition is animated, so the page is swapped at once', () => {

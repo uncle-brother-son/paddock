@@ -4,8 +4,8 @@
 export const infoAddress = (slug: string): string => `/info/${slug}`
 
 /**
- * Whether a path is an info page. Figma draws their whole frames on Fjord (Health & Safety 2031:46578, Terms &
- * Conditions 1283:28697 and the rest), so the site's own footer beneath them is Fjord too
+ * Whether a path is an info page. Figma draws their whole frames on Fjord (Health & Safety 2048:47596, Terms &
+ * Conditions 2048:47335 and the rest), so the site's own footer beneath them is Fjord too
  * (components/frame/FooterForPage.tsx).
  */
 export const isInfoPagePath = (path: string | null | undefined): boolean => {

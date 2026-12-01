@@ -3,8 +3,8 @@ import type { InfoMenu, RichText, SectionText } from '@/lib/sanity/schemas'
 
 // W90c2: what the info pages' stories (and the waiver's and the checkout popup's) are drawn from: each page as
 // Sanity's read of it answers (lib/sanity/queries.ts: INFO_PAGE_QUERY), with Figma's own words for everything Figma
-// draws (03 Designs - Stage 2: Health & Safety 2031:46578, Terms & Conditions 1283:28697, Privacy 1291:38717, Lost &
-// Found 1291:39151). Figma draws only each page's first section open: the text of every other section is this file's
+// draws (03 Designs - Stage 2: Health & Safety 2048:47596, Terms & Conditions 2048:47335, Privacy 2048:47162, Lost &
+// Found 2048:47803). Figma draws only each page's first section open: the text of every other section is this file's
 // own stand-in (`TO_COME`), never the site's.
 
 const span = (key: string, text: string, marks: string[] = []) => ({ _type: 'span' as const, _key: key, text, marks })
@@ -46,7 +46,7 @@ export const HEALTH_AND_SAFETY_HEADINGS = [
 ]
 
 /**
- * Health & Safety (2031:46578 / 2031:46661). The closing line is drawn on a guest's waiver page (1303:43647) and in
+ * Health & Safety (2048:47596 / 2031:46661). The closing line is drawn on a guest's waiver page (1303:43647) and in
  * the checkout's popup (1292:41956), not on the info page's own frame: Sanity holds one page, so it is on all three.
  */
 export const HEALTH_AND_SAFETY: InfoPartsOf & { title: string } = {
@@ -83,7 +83,7 @@ export const TERMS_HEADINGS = [
   'Contact Us',
 ]
 
-/** Terms & Conditions (1283:28697 / 1287:38288): three paragraphs of intro, 19 sections, the first with sub-headings, two closing paragraphs. */
+/** Terms & Conditions (2048:47335 / 1287:38288): three paragraphs of intro, 19 sections, the first with sub-headings, two closing paragraphs. */
 export const TERMS: InfoPartsOf & { title: string } = {
   title: 'Terms & Conditions',
   subHeading: 'The Paddock Wellness Club',
@@ -140,7 +140,7 @@ export const PRIVACY_HEADINGS = [
   'Contact Us',
 ]
 
-/** Privacy (1291:38717 / 1291:38816): 16 sections, the first of paragraphs, no closing text. */
+/** Privacy (2048:47162 / 1291:38816): 16 sections, the first of paragraphs, no closing text. */
 export const PRIVACY: InfoPartsOf & { title: string } = {
   title: 'Privacy Policy',
   subHeading: 'The Paddock Wellness Club',
@@ -168,7 +168,7 @@ export const PRIVACY: InfoPartsOf & { title: string } = {
   closing: [],
 }
 
-/** Lost & Found (1291:39151 / 1291:39233): no sub-heading, no date, no sections that open: an intro and plain text under headings with no numbers. */
+/** Lost & Found (2048:47803 / 1291:39233): no sub-heading, no date, no sections that open: an intro and plain text under headings with no numbers. */
 export const LOST_AND_FOUND: InfoPartsOf & { title: string } = {
   title: 'Lost & Found Policy',
   subHeading: null,

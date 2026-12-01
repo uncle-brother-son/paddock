@@ -23,9 +23,12 @@ import {
 } from './sample-info'
 
 // W90c2 (WQ157, WQ158): an info page as each of Figma's frames draws it (03 Designs - Stage 2), desktop and phone, on
-// Fjord: Health & Safety 2031:46578 / 2031:46661, Terms & Conditions 1283:28697 / 1287:38288, Privacy 1291:38717, Lost
-// & Found 1291:39151 / 1291:39233; then a page with none of the new parts yet, the sections by the keyboard, and the
-// menu. The pages' words are Figma's (sample-info.ts). Figma's own menu lists four pages; WQ158's lists them all.
+// Fjord: Health & Safety 2048:47596 / 2031:46661, Terms & Conditions 2048:47335 / 1287:38288, Privacy 2048:47162, Lost
+// & Found 2048:47803 / 1291:39233; then a page with none of the new parts yet, the sections by the keyboard, and the
+// menu. The pages' words are Figma's (sample-info.ts). Figma's own menu lists five pages; WQ158's lists them all.
+// W90c5 (WQ166): the desktop frames are Wayne's redrawn ones: the title 160px from the top of the page, 160px under
+// it, then the menu and the parts level in one row, the menu sticking 180px down; 160px above the footer. The phone
+// frames are as they were.
 // WQ163 (1 Dec): every section starts shut (Figma draws the first open; Wayne asked for none), so a story that
 // measures an open section opens it first.
 
@@ -88,9 +91,9 @@ const openCard = async (card: HTMLElement) => {
   await waitFor(() => expect(near(box(card).bottom - box(held).bottom)).toBe(16))
 }
 
-/** Health & Safety (2031:46578): the title, the menu beside the parts, every section shut; the first opened on its bullets. */
+/** Health & Safety (2048:47596): the title, the menu beside the parts, every section shut; the first opened on its bullets. */
 export const HealthAndSafetyDesktop: Story = {
-  name: 'Health & Safety, desktop (2031:46578)',
+  name: 'Health & Safety, desktop (2048:47596)',
   globals: DESKTOP,
   play: async ({ canvas, canvasElement }) => {
     const title = canvas.getByRole('heading', { level: 1, name: 'Health & Safety' })
@@ -98,13 +101,14 @@ export const HealthAndSafetyDesktop: Story = {
     const { page, part, cards, menu } = parts(canvasElement)
     // Fjord, from the top of the page.
     await expect([page.getAttribute('data-theme'), getComputedStyle(page).backgroundColor]).toEqual(['fjord', painted(title, 'bg-surface-primary')])
-    // The title: H1, 80px under the header's 73, on columns 7 to 21.
-    await expect([near(box(title).top), near(box(title).left), near(box(title).width), getComputedStyle(title).fontSize]).toEqual([153, ...MAIN, '28px'])
-    // The row beneath: 80px under the title, then 64 and 24: the menu's first line and the parts' first line are level.
+    // The title: H1, 160px from the top of the page (WQ166; the header's 73 lie over the first of them), on columns 7 to 21.
+    await expect([near(box(title).top), near(box(title).left), near(box(title).width), getComputedStyle(title).fontSize]).toEqual([160, ...MAIN, '28px'])
+    // The row beneath, 160px under the title: the menu's first line and the parts' first line are level.
     const name = canvas.getByText('Sauna & Cold Plunge Disclaimer')
     const firstLink = within(menu).getAllByRole('link')[0]!
-    await expect(near(box(name).top - box(title).bottom)).toBe(168)
+    await expect(near(box(name).top - box(title).bottom)).toBe(160)
     await expect(near(box(firstLink).top)).toBe(near(box(name).top))
+    await expect(near(box(menu).top)).toBe(near(box(name.closest('[data-info-parts]') as HTMLElement).top))
     await expect([near(box(menu).left), near(box(menu).width)]).toEqual(MENU)
     const column = name.closest('[data-info-parts]') as HTMLElement
     await expect([near(box(column).left), near(box(column).width)]).toEqual(MAIN)
@@ -140,9 +144,9 @@ export const HealthAndSafetyDesktop: Story = {
     await expect(items.map((item) => item.textContent)).toEqual(HEALTH_AND_SAFETY_BULLETS)
     await expect(near(box(items[0]!.querySelector('p') as HTMLElement).left - box(list).left)).toBe(21)
     // The closing line (drawn on the waiver and in the popup) is the page's own, so it is here too, 32px under the last
-    // section; then 120px to the footer.
+    // section; then 160px to the footer (WQ166).
     const closing = canvas.getByText(HEALTH_AND_SAFETY_CLOSING).closest('p') as HTMLElement
-    await expect([near(box(closing).top - box(cards[7]!).bottom), near(box(page).bottom - box(closing).bottom)]).toEqual([32, 120])
+    await expect([near(box(closing).top - box(cards[7]!).bottom), near(box(page).bottom - box(closing).bottom)]).toEqual([32, 160])
     await expect(part('body')).toBeNull()
     await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
   },
@@ -155,7 +159,7 @@ export const HealthAndSafetyPhone: Story = {
   play: async ({ canvas, canvasElement }) => {
     const title = canvas.getByRole('heading', { level: 1, name: 'Health & Safety' })
     await fontsIn()
-    const { cards, menu } = parts(canvasElement)
+    const { page, cards, menu } = parts(canvasElement)
     // The Select 16px under the header's 57, the window's width less its margins, showing the page being read.
     const select = menu.querySelector('[data-select]') as HTMLElement
     await expect([near(box(select).top), near(box(select).left), near(box(select).width), near(box(select).height)]).toEqual([73, 16, 358, 42])
@@ -170,13 +174,18 @@ export const HealthAndSafetyPhone: Story = {
     await expect(cards.map((card) => near(box(card).width))).toEqual(Array(8).fill(358))
     await expect(expanded(cards)).toEqual(Array(8).fill('false'))
     await expect(cards.map((card) => near(box(card).height))).toEqual(Array(8).fill(41))
+    // 120px above the footer, as it was: WQ166 redrew the desktop frames only.
+    const closing = canvas.getByText(HEALTH_AND_SAFETY_CLOSING).closest('p') as HTMLElement
+    await expect(near(box(page).bottom - box(closing).bottom)).toBe(120)
+    // Nothing sticks on a phone: the Select goes with the page.
+    await expect(getComputedStyle(menu.parentElement as HTMLElement).position).toBe('static')
     await expect(document.documentElement.scrollWidth).toBe(390)
   },
 }
 
-/** Terms & Conditions (1283:28697): three paragraphs of intro, 19 sections, the first with its sub-headings numbered, two closing paragraphs. */
+/** Terms & Conditions (2048:47335): three paragraphs of intro, 19 sections, the first with its sub-headings numbered, two closing paragraphs. */
 export const TermsDesktop: Story = {
-  name: 'Terms & Conditions, desktop (1283:28697)',
+  name: 'Terms & Conditions, desktop (2048:47335)',
   args: { page: TERMS, slug: 'terms-and-conditions' },
   globals: DESKTOP,
   parameters: { nextjs: { appDirectory: true, navigation: { pathname: '/info/terms-and-conditions' } } },
@@ -239,9 +248,9 @@ export const TermsPhone: Story = {
   },
 }
 
-/** Privacy (1291:38717): 16 sections, the first of plain paragraphs; no closing text. */
+/** Privacy (2048:47162): 16 sections, the first of plain paragraphs; no closing text. */
 export const PrivacyDesktop: Story = {
-  name: 'Privacy Policy, desktop (1291:38717)',
+  name: 'Privacy Policy, desktop (2048:47162)',
   args: { page: PRIVACY, slug: 'privacy-policy' },
   globals: DESKTOP,
   parameters: { nextjs: { appDirectory: true, navigation: { pathname: '/info/privacy-policy' } } },
@@ -255,9 +264,9 @@ export const PrivacyDesktop: Story = {
   },
 }
 
-/** Lost & Found (1291:39151): no sub-heading, no date and no sections that open: the intro, then plain text under headings with no numbers. */
+/** Lost & Found (2048:47803): no sub-heading, no date and no sections that open: the intro, then plain text under headings with no numbers. */
 export const LostAndFoundDesktop: Story = {
-  name: 'Lost & Found Policy, desktop (1291:39151)',
+  name: 'Lost & Found Policy, desktop (2048:47803)',
   args: { page: LOST_AND_FOUND, slug: 'lost-and-found-policy' },
   globals: DESKTOP,
   parameters: { nextjs: { appDirectory: true, navigation: { pathname: '/info/lost-and-found-policy' } } },
@@ -267,9 +276,9 @@ export const LostAndFoundDesktop: Story = {
     const { part, cards } = parts(canvasElement)
     await expect([part('sub-header'), part('sections'), part('closing'), cards.length]).toEqual([null, null, null, 0])
     await expect(canvas.queryByText(/^Last updated/)).toBeNull()
-    // The intro is the first thing in the column, 168px under the title; the text 32px under it.
+    // The intro is the first thing in the column, 160px under the title (WQ166); the text 32px under it.
     const intro = (part('intro') as HTMLElement).querySelector('p') as HTMLElement
-    await expect(near(box(intro).top - box(title).bottom)).toBe(168)
+    await expect([near(box(title).top), near(box(intro).top - box(title).bottom)]).toEqual([160, 160])
     const text = (part('body') as HTMLElement).querySelector('[data-section-text]') as HTMLElement
     await expect(near(box(text).top - box(intro).bottom)).toBe(32)
     // Five blocks 32px apart, each a heading of the page in Label 12 with no number, 16px above what is under it.
@@ -319,8 +328,13 @@ export const NotMovedYet: Story = {
     const { part, cards, menu } = parts(canvasElement)
     await expect([part('sub-header'), part('intro'), part('sections'), part('closing'), cards.length]).toEqual([null, null, null, null, 0])
     const words = canvas.getByText('To be written.').closest('p') as HTMLElement
-    await expect([near(box(words).top - box(title).bottom), near(box(words).left)]).toEqual([168, MAIN[0]])
+    await expect([near(box(words).top - box(title).bottom), near(box(words).left)]).toEqual([160, MAIN[0]])
     await expect(within(menu).getByRole('link', { name: 'Shipping & Returns' })).toHaveAttribute('aria-current', 'page')
+    // The menu is taller than this page's words, so the row is as tall as the menu, with the page's 160px under it
+    // (as Figma's Manage Cookies, 2048:47957, whose menu is the taller too). This page is shorter than the window,
+    // which it fills, so the 160px are read from the page, not measured to its foot.
+    const { page } = parts(canvasElement)
+    await expect([box(menu).bottom > box(words).bottom, getComputedStyle(page).paddingBottom]).toEqual([true, '160px'])
   },
 }
 
@@ -367,7 +381,14 @@ export const SectionsByKeyboard: Story = {
   },
 }
 
-/** WQ158: the menu lists every info page in the Studio's order, the page being read in Text/Primary and the rest muted; it stays in the window as the page scrolls. */
+/** The header's height from 768px (components/frame/Header.tsx): it lies over the top of the page, and comes back on any scroll up. */
+const HEADER = 73
+
+/**
+ * WQ158: the menu lists every info page in the Studio's order, the page being read in Text/Primary and the rest muted.
+ * WQ166: it stays in the window as the page scrolls, 180px from the window's top (Figma: the menu's frame is sticky at
+ * top 0 with 180px above its first line), so the header never lies over it when it comes back on a scroll up.
+ */
 export const MenuDesktop: Story = {
   name: 'The menu: every info page, this one marked',
   args: { page: TERMS, slug: 'terms-and-conditions' },
@@ -391,10 +412,20 @@ export const MenuDesktop: Story = {
     await expect(links.map((link) => getComputedStyle(link).color)).toEqual([primary, muted, muted, muted, muted, muted])
     await expect(links.map((link) => [getComputedStyle(link).fontSize, getComputedStyle(link).textTransform, getComputedStyle(link).textDecorationLine])).toEqual(Array(6).fill(['12px', 'uppercase', 'none']))
     await expect(links.slice(1).map((link, index) => near(box(link).top - box(links[index]!).bottom))).toEqual(Array(5).fill(16))
-    // It stays in the window as the page scrolls (Figma: sticky, top 0), 24px down.
+    // At rest its first line is level with the parts' first line, 160px under the title.
+    const title = canvas.getByRole('heading', { level: 1, name: 'Terms & Conditions' })
+    const column = canvasElement.querySelector('[data-info-parts]') as HTMLElement
     const top = near(box(links[0]!).top)
+    await expect([top, near(box(column).top - box(title).bottom)]).toEqual([near(box(column).top), 160])
+    // It stays in the window as the page scrolls (WQ166), its first line 180px down: 107px clear of the header, which
+    // is 73px high and comes back over the top of the window on a scroll up.
     window.scrollTo({ top: 600, behavior: 'instant' })
-    await waitFor(() => expect(near(box(links[0]!).top)).toBe(24))
+    await waitFor(() => expect(near(box(links[0]!).top)).toBe(180))
+    await expect(near(box(links[0]!).top) - HEADER).toBe(107)
+    // Scrolling back up it stays there until the page's own place for it comes down to it, and goes back with the page.
+    window.scrollTo({ top: 300, behavior: 'instant' })
+    await waitFor(() => expect(Math.round(window.scrollY)).toBe(300))
+    await expect(near(box(links[0]!).top)).toBe(180)
     window.scrollTo({ top: 0, behavior: 'instant' })
     await waitFor(() => expect(near(box(links[0]!).top)).toBe(top))
   },

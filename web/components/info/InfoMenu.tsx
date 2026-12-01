@@ -13,14 +13,20 @@ type InfoMenuProps = {
 }
 
 /**
- * W90c2 (WQ158): the info pages' menu (Figma "AccountNav" on Terms & Conditions 1287:38175 and each other info frame;
+ * W90c2 (WQ158): the info pages' menu (Figma "AccountNav" on Terms & Conditions 2048:47337 and each other info frame;
  * on a phone "Menu" 1340:35220 with Figma's Select). It lists every info page. From 768px a list in Label 12, 16px
  * apart, the page being read in Text/Primary and the rest in Text/Muted Primary, with no other mark (as the account's
  * menu, components/modules/account/AccountNav.tsx, whose layer the frames copy). On a phone it is the Select showing
  * the page being read; a choice of another goes to it.
  *
- * Figma's frames list four pages (Terms & Conditions, Privacy Policy, Lost & Found Policy, Manage Cookies) and mark
- * Privacy Policy on the Health & Safety frame; WQ158 is the rule: every info page, the one being read marked.
+ * Figma's redrawn frames (WQ166) list five pages (Terms & Conditions, Privacy Policy, Health & Safety, Lost & Found
+ * Policy, Manage Cookies), each marking its own; Shipping & Returns has no frame. WQ158 is the rule: every info page,
+ * the one being read marked.
+ *
+ * W90c5 (WQ167): `data-info="menu"` is what the page transition knows the menu by. From one info page to another
+ * it stays where it is while the rest of the page changes (keepAcrossPages in lib/motion/page-transition.ts, and
+ * the `info-menu` rules in app/globals.css), on a phone as from 768px: there the Select stays under the header,
+ * showing the page chosen.
  */
 export function InfoMenu({ entries }: InfoMenuProps) {
   const router = useRouter()

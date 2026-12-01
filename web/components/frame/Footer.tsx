@@ -69,7 +69,7 @@ export function Footer({ variant = 'global', content, theme }: FooterProps) {
   const { heading, text } = content.newsletter
   return (
     // W90c: Dark under a Dark page (an order's confirmation, a guest's waiver), as Figma draws those frames (988:6076, 989:5376).
-    // W90c2: Fjord under an info page, as Figma draws those (Health & Safety 2031:46578).
+    // W90c2: Fjord under an info page, as Figma draws those (Health & Safety 2048:47596).
     <footer data-behind-popups="" {...(theme ? { 'data-theme': theme } : {})} className="bg-surface-primary pt-120 pb-16">
       <Grid className="gap-y-80">
         {/* `--field-tint`: the panel the newsletter field sits on, for a field the browser fills in (app/globals.css). */}

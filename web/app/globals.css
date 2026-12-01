@@ -799,6 +799,42 @@ body {
 }
 
 /*
+ * W90c5 (WQ167): from one info page to another the info pages' menu stays where it is, and the rest of the page takes
+ * the page transition. It is a layer of its own only then, and only when it is wholly in the window: <html> says so
+ * just before the page is left (keepAcrossPages in lib/motion/page-transition.ts), so to or from any other page, or
+ * from a page whose menu is out of sight, the menu is part of its page's picture and moves with it. As the header:
+ * above the two pages, shown live (the new page's menu, with the new page marked), the old page's not drawn. At rest
+ * it is in the same place on both pages and does not move; where the window was scrolled, it goes from where it stuck
+ * to where it rests on the new page, with the page transition's own duration and curve.
+ */
+[data-page-keeps="info-menu"] [data-info="menu"] {
+  view-transition-name: info-menu;
+}
+
+[data-page-keeps="info-menu"]::view-transition-group(info-menu) {
+  animation-duration: var(--duration-long);
+  animation-timing-function: var(--ease-smooth);
+  z-index: 1;
+}
+
+[data-page-keeps="info-menu"]::view-transition-old(info-menu) {
+  display: none;
+}
+
+[data-page-keeps="info-menu"]::view-transition-new(info-menu) {
+  animation: none;
+}
+
+/*
+ * And when the new page arrives with its menu out of the window (Back or Forward to a page left at its foot;
+ * settleKeptAcrossPages): there is no menu to show in its place, so the menu of the page being left goes as its page
+ * does, with the same movement, and the page coming in covers it as it covers that page.
+ */
+[data-page-keeps="info-menu-leaves"]::view-transition-old(info-menu) {
+  animation: page-out var(--duration-long) var(--ease-smooth) both;
+}
+
+/*
  * The window itself (the root) is never a picture in a view transition (W74c, for WQ52): only the two pages, the
  * header and the menu are. Left in, the browser kept a picture of the whole page being left on every navigation and
  * faded it out over the new page by its own clock, a quarter of a second, even when nothing was to be animated. Now

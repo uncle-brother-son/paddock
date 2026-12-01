@@ -1,3 +1,4 @@
+import { isInfoPagePath } from '@/lib/routes/info'
 import { BOOK_ADDRESS } from '@/lib/sanity/links'
 
 // The page transition's names (W73b; WQ20, WQ22, WQ57), shared by what starts one (a link) and what draws it
@@ -83,6 +84,65 @@ export function leavePage(page: HTMLElement): void {
   }
   document.documentElement.style.setProperty(PAGE_OUT_SURFACES, layers.length > 0 ? layers.join(', ') : 'none')
   page.setAttribute(PAGE_LEAVING, '')
+}
+
+// W90c5 (WQ167): from one info page to another (a menu link, a footer link, Back and Forward) the info pages' menu
+// stays where it is, and only the rest of the page (the title, the sub-heading, the date, the content, the footer)
+// takes the page transition. To or from any other page the whole page moves, the menu with it, as before.
+//
+// The menu is a layer of its own in the view transition (`info-menu` in app/globals.css) only while <html> says so,
+// and it is told just before the page is left, as `leavePage` is: the browser's picture of the page being left is
+// then without its menu, and the page coming in is drawn without its own. Between the two the browser shows the new
+// page's menu, live, with the new page marked: at rest in the same place, so it does not move; where the window was
+// scrolled (the menu stuck 180px down) it goes back to its resting place with the window, over the long duration
+// with the smooth curve, as the page transition does.
+//
+// It can only stay where it is seen. A menu that is not wholly in the window on the page being left (a footer link
+// at the foot of a long page; a phone scrolled past its Select) is no layer: it is part of its page, and the whole
+// page changes. And when the new page arrives with its menu out of the window (Back or Forward to a page left at
+// its foot), the menu of the page being left goes as that page does, drifting up and fading with it.
+
+/** On <html>: what stays in place across the page change now under way, from just before the page is left until the next change of page. */
+export const PAGE_KEEPS = 'data-page-keeps'
+
+/** The info pages' menu, as `PAGE_KEEPS` names it and as its layer in the view transition is named. */
+export const INFO_MENU = 'info-menu'
+
+/** What `PAGE_KEEPS` says when the menu was a layer on the page being left and the new page's is out of the window: it leaves as its page does. */
+export const INFO_MENU_LEAVES = 'info-menu-leaves'
+
+/** The menu an info page draws (components/info/InfoMenu.tsx). */
+const INFO_MENU_ELEMENT = '[data-info="menu"]'
+
+/** WQ167: whether a change from the page at `from` to the page at `to` can keep the info pages' menu still: both are info pages. */
+export const keepsInfoMenu = (from: string, to: string): boolean => from !== to && isInfoPagePath(from) && isInfoPagePath(to)
+
+/** Whether a box (its top and bottom down the window) is wholly in a window of that height. */
+export const isWhollyInWindow = (box: { top: number; bottom: number }, windowHeight: number): boolean => box.top >= 0 && box.bottom <= windowHeight
+
+const menuInWindow = (menu: Element | null): boolean => menu !== null && isWhollyInWindow(menu.getBoundingClientRect(), document.documentElement.clientHeight)
+
+/**
+ * The page at `from` is about to give way to the page at `to`; `leaving` is the page being left, still in the
+ * document. Says on <html> what stays in place between the two, or that nothing does: the info menu, when both are
+ * info pages and the menu is wholly in the window. Call it where `leavePage` is called, before the browser takes its
+ * picture of the page being left.
+ */
+export function keepAcrossPages(leaving: HTMLElement, from: string, to: string): void {
+  const root = document.documentElement
+  if (keepsInfoMenu(from, to) && menuInWindow(leaving.querySelector(INFO_MENU_ELEMENT))) root.setAttribute(PAGE_KEEPS, INFO_MENU)
+  else root.removeAttribute(PAGE_KEEPS)
+}
+
+/**
+ * The new page is in and the window is where it will be, and the browser has not pictured the new page yet. If the
+ * info menu was kept and the new page's is not wholly in the window, it is not kept after all: the new page's menu is
+ * part of its page, and the old one leaves as its page does.
+ */
+export function settleKeptAcrossPages(): void {
+  const root = document.documentElement
+  if (root.getAttribute(PAGE_KEEPS) !== INFO_MENU) return
+  if (!menuInWindow(document.querySelector(`[data-page-transition]:not([${PAGE_LEAVING}]) ${INFO_MENU_ELEMENT}`))) root.setAttribute(PAGE_KEEPS, INFO_MENU_LEAVES)
 }
 
 // W78a (WQ68): the browser's Back and Forward are animated as a link is. Two things stand in the way, and

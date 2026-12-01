@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation'
 import * as React from 'react'
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 
-import { animatesHistoryStep, hashId, leavePage, PAGE_AT_ONCE, PAGE_IN, PAGE_IN_ABOVE, PAGE_OUT, PAGE_TRANSITION, pageOf, takeArrivalInPlace, type HistoryStepEvent } from '@/lib/motion/page-transition'
+import { animatesHistoryStep, hashId, keepAcrossPages, leavePage, PAGE_AT_ONCE, PAGE_IN, PAGE_IN_ABOVE, PAGE_OUT, PAGE_TRANSITION, pageOf, settleKeptAcrossPages, takeArrivalInPlace, type HistoryStepEvent } from '@/lib/motion/page-transition'
 import { REDUCED_MOTION } from '@/lib/motion/reduced-motion'
 import { DURATION_LONG, EASE_SMOOTH } from '@/lib/motion/tokens'
 
@@ -197,6 +197,9 @@ function usePageArrival(page: string) {
     else if (top === 0) window.scrollTo(0, 0)
     const place = placeId ? document.getElementById(placeId) : null
     if (place) scrollToPlace(place, lenis)
+    // W90c5 (WQ167): the window is where this page will be seen: an info menu kept from the last page stays kept only
+    // if this page's is in the window.
+    settleKeptAcrossPages()
 
     const main = document.getElementById('main')
     const heading = main?.querySelector('h1') ?? null
@@ -228,6 +231,8 @@ class PageStage extends React.Component<{ page: string; children: ReactNode }> {
   override getSnapshotBeforeUpdate(before: { page: string }): null {
     const leaving = before.page === this.props.page ? null : this.stage.current?.querySelector<HTMLElement>(':scope > [data-page-transition]')
     if (leaving) leavePage(leaving)
+    // W90c5 (WQ167): and, at the same moment, whether the info pages' menu stays where it is between the two pages.
+    if (leaving) keepAcrossPages(leaving, before.page, this.props.page)
     return null
   }
 
