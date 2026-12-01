@@ -47,7 +47,11 @@ export const Link12: Story = {
   },
 }
 
-/** In running text a link takes its paragraph's size. An outside address opens in the same tab unless the link says otherwise. */
+/**
+ * In running text a link takes its paragraph's size. An outside address opens in the same tab unless the link says
+ * otherwise; W90c4: an email address (mailto:) and a phone number (tel:), as an editor can now publish them, are plain
+ * links in the same tab too.
+ */
 export const InAParagraph: Story = {
   name: 'In a paragraph',
   render: () => (
@@ -57,11 +61,18 @@ export const InAParagraph: Story = {
       <TextLink href="https://example.com/waiver" newTab>
         new tab
       </TextLink>
-      .
+      . <TextLink href="mailto:hello@example.com">Email us</TextLink> or <TextLink href="tel:+441422000000">call us</TextLink>.
     </p>
   ),
   play: async ({ canvas }) => {
     await expect(canvas.getByRole('link', { name: 'Instagram' }).getAttribute('target')).toBeNull()
+    for (const [name, href] of [
+      ['Email us', 'mailto:hello@example.com'],
+      ['call us', 'tel:+441422000000'],
+    ] as const) {
+      const link = canvas.getByRole('link', { name })
+      await expect([link.getAttribute('href'), link.getAttribute('target'), link.getAttribute('rel')]).toEqual([href, null, null])
+    }
     const newTab = canvas.getByRole('link', { name: 'new tab' })
     await expect([newTab.getAttribute('target'), newTab.getAttribute('rel')]).toEqual(['_blank', 'noopener noreferrer'])
   },

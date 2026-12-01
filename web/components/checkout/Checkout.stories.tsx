@@ -283,7 +283,7 @@ export const TicksOpenTheirPopups: Story = {
     // Reading it ticks nothing: every box on the page is as it was.
     await expect(ticked()).toEqual(before)
     await userEvent.keyboard('{Escape}')
-    await waitFor(() => expect(dialog).not.toBeVisible())
+    await waitFor(() => expect(dialog).not.toBeVisible(), { timeout: 3000 })
     await expect(safety).toHaveFocus()
 
     // The Terms link opens the Terms, with their title over them.
@@ -293,14 +293,14 @@ export const TicksOpenTheirPopups: Story = {
     await expect(shown()).toEqual(['terms'])
     await expect(within(dialog).getByRole('button', { name: '1. Bookings & Payments' })).toHaveAttribute('aria-expanded', 'false')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
-    await waitFor(() => expect(dialog).not.toBeVisible())
+    await waitFor(() => expect(dialog).not.toBeVisible(), { timeout: 3000 })
 
     // And the Event Waiver its own.
     await userEvent.click(canvas.getByRole('button', { name: 'Event Waiver' }))
     await waitFor(() => expect(dialog).toBeVisible())
     await expect(shown()).toEqual(['eventWaiver'])
     await userEvent.keyboard('{Escape}')
-    await waitFor(() => expect(dialog).not.toBeVisible())
+    await waitFor(() => expect(dialog).not.toBeVisible(), { timeout: 3000 })
   },
 }
 

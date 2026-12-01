@@ -44,13 +44,15 @@ type InfoPopupProps = {
  * does not scroll; Esc, Close and the shade close it; focus goes back to the link that opened it. Every document's
  * words are in the page's HTML whether or not the popup is open (docs/build-standards.md, section 9).
  *
- * Figma draws no movement for it: it comes and goes with the shade, a fade over the short duration with the smooth
- * curve (the site's reduced-motion rule makes it instant).
+ * WQ165 (1 Dec): it rises into its place in the middle as the booking panel does (components/modules/booking/
+ * BookingPanel.tsx): straight up from just below the window, with no fade of its own, while the shade fades in behind
+ * it, over the long duration (0.64 s) with the smooth curve; closing is the same backwards. The site's reduced-motion
+ * rule makes it instant (app/globals.css).
  */
 export function InfoPopup({ documents, open, onClose }: InfoPopupProps) {
   const panel = useRef<HTMLDivElement>(null)
   const closeButton = useRef<HTMLButtonElement>(null)
-  // The document last asked for stays drawn while the popup fades out.
+  // The document last asked for stays drawn while the popup goes down out of the window.
   const [last, setLast] = useState(open)
   if (open !== null && open !== last) setLast(open)
   const shown = documents.find((one) => one.id === (open ?? last)) ?? documents[0]
@@ -59,7 +61,7 @@ export function InfoPopup({ documents, open, onClose }: InfoPopupProps) {
 
   return (
     <>
-      <Overlay open={isOpen} onClick={onClose} />
+      <Overlay open={isOpen} onClick={onClose} opening="duration-long" />
       <div
         ref={panel}
         role="dialog"
@@ -67,8 +69,9 @@ export function InfoPopup({ documents, open, onClose }: InfoPopupProps) {
         aria-label={shown?.label ?? 'Information'}
         data-theme="light"
         data-info="popup"
-        // Shown at once on opening, so Close can take focus straight away; hidden only when the fade out has finished.
-        className={`fixed inset-12 z-30 flex flex-col overflow-clip rounded-s bg-surface-primary pt-64 text-text-primary duration-short ease-smooth md:inset-x-auto md:left-1/2 md:w-[calc((100vw_-_var(--grid-margin)_*_2_-_var(--grid-gutter)_*_23)_/_24_*_14_+_var(--grid-gutter)_*_13)] md:-translate-x-1/2 ${isOpen ? 'visible opacity-100 transition-opacity' : 'invisible opacity-0 transition-[opacity,visibility]'}`}
+        // Shut, it waits just below the window: its own height and the 12px it keeps from the edge (as the booking panel).
+        // Shown at once on opening, so Close can take focus straight away; hidden only when it has gone down out of sight.
+        className={`fixed inset-12 z-30 flex flex-col overflow-clip rounded-s bg-surface-primary pt-64 text-text-primary duration-long ease-smooth md:inset-x-auto md:left-1/2 md:w-[calc((100vw_-_var(--grid-margin)_*_2_-_var(--grid-gutter)_*_23)_/_24_*_14_+_var(--grid-gutter)_*_13)] md:-translate-x-1/2 ${isOpen ? 'visible translate-y-0 transition-[translate]' : 'invisible translate-y-[calc(100%_+_var(--spacing-12))] transition-[translate,visibility]'}`}
       >
         {/* Its words are its name: "Close". */}
         <button ref={closeButton} type="button" onClick={onClose} className={`absolute top-12 right-12 ${FRAME_BUTTON}`}>

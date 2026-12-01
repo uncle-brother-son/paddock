@@ -17,6 +17,7 @@ import {
   checkValidityPlaceholder,
   hasPhoneVersion,
   checkVideoDescription,
+  LINK_SCHEMES,
   previousSlugsAfter,
   sameSlugs,
   SLUG_FREE_QUERY,
@@ -145,6 +146,20 @@ describe('links and buttons', () => {
     }
     // The menu's list of links names where each of them goes.
     expect(studioFile('schemaTypes/objects/navLink.ts')).toContain("giftCard: 'The gift card', book: 'The booking panel'")
+  })
+
+  // W90c4: publishing a mailto: or tel: address was refused (string.url.scheme-not-allowed). The rule was an array of
+  // rules from one function, which Sanity's deployed schema can't read: it kept only the url type's own http and https
+  // (briefs/W90c4-logs: Sanity's own converter, before and after).
+  it('W90c4: an outside address may start https, http, mailto or tel, and nothing else, in one chained rule', () => {
+    expect(LINK_SCHEMES).toEqual(['https', 'http', 'mailto', 'tel'])
+    const source = studioFile('schemaTypes/objects/linkTo.ts')
+    expect(source).toContain("validation: (rule) => rule.uri({ scheme: LINK_SCHEMES }).custom((value, context) => checkLinkPart('external', value, linkOf(context.parent))),")
+    expect(source).toContain("description: 'For example https://... , mailto:... or tel:...',")
+    // No field anywhere in the Studio writes its rules as an array from one function: its deployed rules would be lost.
+    for (const file of SCHEMA_FILES) expect(studioFile(`schemaTypes/${file}`), file).not.toMatch(/validation: \(rule\) => \[/)
+    expect(checkLinkPart('external', 'mailto:hello@example.com', { destination: 'external' })).toBe(true)
+    expect(checkLinkPart('external', 'tel:+441422000000', { destination: 'external' })).toBe(true)
   })
 
   it('W73b Level 3: a video has a "Has Sound" switch, off until an editor turns it on, and shown for a video only', () => {

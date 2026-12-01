@@ -1,6 +1,6 @@
 import { defineField, defineType } from 'sanity'
 import { LinkIcon } from '@sanity/icons'
-import { checkLinkPart, checkSectionLink, type LinkTo, type PageModuleValue } from '../../lib/checks'
+import { checkLinkPart, checkSectionLink, LINK_SCHEMES, type LinkTo, type PageModuleValue } from '../../lib/checks'
 
 const linkOf = (parent: unknown): LinkTo | undefined => parent as LinkTo | undefined
 
@@ -76,10 +76,8 @@ export const linkTo = defineType({
       type: 'url',
       description: 'For example https://... , mailto:... or tel:...',
       hidden: ({ parent }) => linkOf(parent)?.destination !== 'external',
-      validation: (rule) => [
-        rule.uri({ scheme: ['https', 'http', 'mailto', 'tel'] }),
-        rule.custom((value, context) => checkLinkPart('external', value, linkOf(context.parent))),
-      ],
+      // One chain, not an array: the deployed schema keeps these schemes only this way (LINK_SCHEMES).
+      validation: (rule) => rule.uri({ scheme: LINK_SCHEMES }).custom((value, context) => checkLinkPart('external', value, linkOf(context.parent))),
     }),
   ],
 })

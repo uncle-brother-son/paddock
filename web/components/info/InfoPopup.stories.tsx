@@ -59,13 +59,13 @@ const box = (element: Element) => element.getBoundingClientRect()
 const near = (value: number) => Math.round(value)
 const dialogIn = (canvasElement: HTMLElement) => canvasElement.querySelector('[role="dialog"]') as HTMLElement
 
-/** Opens the popup by one of the page's buttons, and waits until it has faded in. */
+/** Opens the popup by one of the page's buttons, and waits until it has risen into place, 12px from the top (WQ165). */
 const open = async (context: Parameters<Play>[0], label: string) => {
   const dialog = dialogIn(context.canvasElement)
   await expect(dialog).not.toBeVisible()
   await userEvent.click(context.canvas.getByRole('button', { name: `Open ${label}` }))
   await waitFor(() => expect(dialog).toBeVisible())
-  await waitFor(() => expect(getComputedStyle(dialog).opacity).toBe('1'), { timeout: 3000 })
+  await waitFor(() => expect(near(box(dialog).top)).toBe(12), { timeout: 3000 })
   await document.fonts.ready
   // The document on show: the others are in the page and hidden.
   const shown = [...dialog.querySelectorAll<HTMLElement>('[data-info-document]')].find((one) => !one.hidden) as HTMLElement
@@ -195,37 +195,49 @@ export const EventWaiverDesktop: Story = {
 
 /**
  * A popup by the build standards: the page behind is inert; Esc, Close and the shade each close it; focus goes back to
- * the link that opened it. It comes and goes as a fade over the short duration with the smooth curve.
+ * the link that opened it. WQ165: it rises into place as the booking panel does, straight up from just below the
+ * window over the long duration with the smooth curve, no fade of its own, the shade fading with it; closing is the
+ * same backwards.
  */
 export const OpensAndCloses: Story = {
-  name: 'Esc, Close and the shade close it; focus goes back',
+  name: 'It rises in as the booking panel does; Esc, Close and the shade close it; focus goes back',
   globals: DESKTOP,
   play: async (context) => {
     const { canvas, canvasElement } = context
     const opener = canvas.getByRole('button', { name: 'Open Health & Safety' })
     const behind = canvasElement.querySelector('[data-behind-popups]') as HTMLElement
-    const { dialog, panel } = await open(context, 'Health & Safety')
+    const shade = canvasElement.querySelector('[data-overlay="shade"]') as HTMLElement
+    const dialog = dialogIn(canvasElement)
+    const long = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--duration-long'))
+    const seconds = (value: string) => Number.parseFloat(value) * 1000
+    // Shut, it waits just below the window, in the middle from left to right.
+    await expect(near(box(dialog).top)).toBe(near(window.innerHeight))
+    await expect(near(box(dialog).left)).toBe(near(window.innerWidth - box(dialog).right))
+    const { panel } = await open(context, 'Health & Safety')
     await expect(behind.inert).toBe(true)
-    // The short duration (read from the page's token) and the smooth curve; open, only its opacity moves.
-    const short = getComputedStyle(document.documentElement).getPropertyValue('--duration-short')
-    await expect(Number.parseFloat(getComputedStyle(dialog).transitionDuration) * 1000).toBe(Number.parseFloat(short))
-    await expect([getComputedStyle(dialog).transitionTimingFunction, getComputedStyle(dialog).transitionProperty]).toEqual([EASE_SMOOTH_CSS, 'opacity'])
-    // Esc.
+    // Open: only its place moves (no fade of its own), over the long duration with the smooth curve; the shade fades in
+    // over the same time.
+    await expect([getComputedStyle(dialog).transitionProperty, getComputedStyle(dialog).transitionTimingFunction, getComputedStyle(dialog).opacity]).toEqual(['translate', EASE_SMOOTH_CSS, '1'])
+    await expect([seconds(getComputedStyle(dialog).transitionDuration), seconds(getComputedStyle(shade).transitionDuration)]).toEqual([long, long])
+    // Esc: the same backwards, down out of the window, then hidden.
     await userEvent.keyboard('{Escape}')
-    await waitFor(() => expect(dialog).not.toBeVisible())
+    await expect(seconds(getComputedStyle(dialog).transitionDuration)).toBe(long)
+    await expect(getComputedStyle(dialog).transitionProperty).toBe('translate, visibility')
+    await waitFor(() => expect(dialog).not.toBeVisible(), { timeout: 3000 })
+    await expect(near(box(dialog).top)).toBe(near(window.innerHeight))
     await expect(behind.inert).toBe(false)
     await expect(opener).toHaveFocus()
     // Close.
     await userEvent.click(opener)
     await waitFor(() => expect(dialog).toBeVisible())
     await userEvent.click(panel.getByRole('button', { name: 'Close' }))
-    await waitFor(() => expect(dialog).not.toBeVisible())
+    await waitFor(() => expect(dialog).not.toBeVisible(), { timeout: 3000 })
     await expect(opener).toHaveFocus()
     // The shade.
     await userEvent.click(opener)
     await waitFor(() => expect(dialog).toBeVisible())
-    await userEvent.click(canvasElement.querySelector('[data-overlay="shade"]') as HTMLElement)
-    await waitFor(() => expect(dialog).not.toBeVisible())
+    await userEvent.click(shade)
+    await waitFor(() => expect(dialog).not.toBeVisible(), { timeout: 3000 })
     await expect(behind.inert).toBe(false)
   },
 }

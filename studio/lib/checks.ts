@@ -71,6 +71,14 @@ export function checkVideoDescription(description: string | undefined, kind: str
 
 export type LinkTo = { destination?: string; page?: { _ref?: string }; event?: { _ref?: string }; url?: string; sectionId?: string }
 
+/**
+ * W90c4: what an outside address may start with (a web page, an email address, a phone number) and nothing else. The
+ * link's Address field gives these to one `rule.uri(...).custom(...)` chain: written as an array of rules from one
+ * function, Sanity's deployed schema kept only the url type's own http and https, and a published mailto: or tel: was
+ * refused (`string.url.scheme-not-allowed`).
+ */
+export const LINK_SCHEMES = ['https', 'http', 'mailto', 'tel']
+
 /** A link that has to go somewhere. */
 export function checkLinkSet(link: LinkTo | undefined): Verdict {
   return link?.destination ? true : 'Choose where the link goes.'
