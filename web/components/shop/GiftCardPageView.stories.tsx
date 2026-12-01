@@ -435,7 +435,8 @@ export const PhysicalShippingTab: Story = {
     const shown = within(within(dialog).getByRole('tabpanel'))
     await expect(shown.getByText(/^Orders are sent by Royal Mail/)).toBeVisible()
     await expect(['1. Delivery', '2. Returns'].map((name) => shown.getByRole('button', { name }).getAttribute('aria-expanded'))).toEqual(['false', 'false'])
-    await expect(shown.getByRole('link', { name: 'Shipping & Returns' })).toHaveAttribute('href', '/info/shipping-and-returns')
+    // Only the page's parts: no "Review our…" line, no link to the page, no "contact us" line (W90c7, WQ170).
+    await expect([shown.queryByRole('link'), shown.queryByText(/for more info|contact us/)]).toEqual([null, null])
   },
 }
 

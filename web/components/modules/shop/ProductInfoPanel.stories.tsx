@@ -228,8 +228,8 @@ export const MaterialsAndCare: Story = {
 /**
  * W90c6 (WQ168): what Tab=shipping & returns holds: the Shipping & Returns info page, drawn as the checkout's popups
  * draw a page (components/info/InfoParts.tsx), 64px under the tabs: its intro in Copy 14, 32px beneath it its
- * sections, cards 8px apart and every one shut (WQ163), and 32px beneath them "Review our Shipping & Returns pages for
- * more info." in Copy 14, the page's title a link to it (Figma 1802:39345 draws that line 32px under the summary).
+ * sections, cards 8px apart and every one shut (WQ163). Nothing comes after the page's parts: no "Review our Shipping &
+ * Returns pages for more info." line and no link to the page (W90c7, WQ170), though Figma 1802:39345 still draws one.
  */
 const expectShippingAndReturns = async (panel: Panel) => {
   const tab = panel.getByRole('tab', { name: 'Shipping & returns' })
@@ -246,11 +246,11 @@ const expectShippingAndReturns = async (panel: Panel) => {
   await expect(shown.getByText('Standard delivery, free over £60')).not.toBeVisible()
   const cards = sections.map((section) => section.closest('[data-accordion]') as HTMLElement)
   await expect([Math.round(box(cards[0]!).top - box(intro).bottom), Math.round(box(cards[1]!).top - box(cards[0]!).bottom)]).toEqual([32, 8])
-  const link = shown.getByRole('link', { name: 'Shipping & Returns' })
-  await expect(link).toHaveAttribute('href', '/info/shipping-and-returns')
-  const line = link.closest('p') as HTMLElement
-  await expect([line.textContent, getComputedStyle(line).fontSize, Math.round(box(line).top - box(cards[1]!).bottom)]).toEqual(['Review our Shipping & Returns pages for more info.', '14px', 32])
-  return { shown, sections, cards, line }
+  // The tab ends with the last card: no line or link after it (WQ170).
+  await expect([shown.queryByRole('link'), shown.queryByText(/for more info|contact us/)]).toEqual([null, null])
+  const tabEnd = shownPanel.querySelector('[data-shop="shipping-tab"]') as HTMLElement
+  await expect(Math.round(box(tabEnd).bottom - box(cards[1]!).bottom)).toBe(0)
+  return { shown, sections, cards, tabEnd }
 }
 
 /** Device=desktop, Tab=shipping & returns (1802:39345): the Shipping & Returns info page, the same on every product (WQ168). */
@@ -263,20 +263,20 @@ export const ShippingAndReturns: Story = {
   },
 }
 
-/** A section of the tab opened: its bullets show as the panel draws them, and the link's line stays 32px under the cards. */
+/** A section of the tab opened: its bullets show as the panel draws them, and the tab still ends with the last card. */
 export const ShippingAndReturnsSectionOpen: Story = {
   name: 'Tab=shipping & returns, a section open',
   globals: { viewport: { value: 'desktop', isRotated: false } },
   play: async (context) => {
     const { panel } = await open(context, 'Shipping & returns')
-    const { shown, sections, cards, line } = await expectShippingAndReturns(panel)
+    const { shown, sections, cards, tabEnd } = await expectShippingAndReturns(panel)
     await userEvent.click(sections[0]!)
     await expect(sections.map((section) => section.getAttribute('aria-expanded'))).toEqual(['true', 'false'])
     await waitFor(() => expect(shown.getByText('Standard delivery, free over £60')).toBeVisible())
     const bullets = within(cards[0]!).getAllByRole('listitem')
     await expect(bullets.map((bullet) => bullet.textContent)).toEqual(['Standard delivery, free over £60', 'Collection from the Paddock, free'])
     for (const bullet of bullets) await expectBullet(bullet)
-    await waitFor(() => expect([Math.round(box(cards[1]!).top - box(cards[0]!).bottom), Math.round(box(line).top - box(cards[1]!).bottom)]).toEqual([8, 32]))
+    await waitFor(() => expect([Math.round(box(cards[1]!).top - box(cards[0]!).bottom), Math.round(box(tabEnd).bottom - box(cards[1]!).bottom)]).toEqual([8, 0]))
   },
 }
 

@@ -88,7 +88,8 @@ export function fulfilmentLine(method: ShopProduct['fulfilmentMethod'], lines: F
 
 /**
  * W90c6 (WQ168): the Shipping & returns tab of the info panel, on every product and the physical gift card: the
- * Shipping & Returns info page (Site settings' Shipping & Returns Page) drawn as its own parts, with a link to it.
+ * Shipping & Returns info page (Site settings' Shipping & Returns Page) drawn as its own parts. Since W90c7 (WQ170)
+ * the tab draws no link to the page, so `href` is read by no component.
  */
 export type ShippingPage = Pick<InfoPage, 'title' | 'subHeading' | 'lastUpdated' | 'intro' | 'body' | 'sections' | 'closing'> & { href: string }
 
