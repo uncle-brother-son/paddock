@@ -19,6 +19,11 @@ beforeAll(async () => {
   pg = await startRealPostgres()
   db = pg.connect()
   await seed(db, new FakeStripe())
+  // The seed's event starts on 1 Dec 2026 and this file reads the real clock, so move it out of the past.
+  await db.query(
+    `UPDATE events SET starts_at = '2099-12-01 19:00:00+00', ends_at = '2099-12-01 21:00:00+00', refund_cutoff_at = '2099-11-30 19:00:00+00' WHERE id = $1`,
+    [ID.event],
+  )
 })
 afterAll(async () => {
   await db.close()

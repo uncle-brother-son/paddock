@@ -270,7 +270,7 @@ export const TicksOpenTheirPopups: Story = {
 
     const ticked = () => [...canvasElement.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map((tick) => tick.checked)
     const before = ticked()
-    const safety = canvas.getByRole('button', { name: 'Sauna & Cold Plunge Disclaimer' })
+    const safety = canvas.getByRole('button', { name: 'Safety Terms' })
     await userEvent.click(safety)
     await waitFor(() => expect(dialog).toBeVisible())
     await expect(dialog).toHaveAccessibleName('Health & Safety')
