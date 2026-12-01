@@ -4,6 +4,8 @@ import { useState, type ReactNode } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { AccountContext, type Account, type AccountState } from '@/components/frame/useAccount'
+import { HEALTH_AND_SAFETY_BULLETS, HEALTH_AND_SAFETY_CLOSING, HEALTH_AND_SAFETY_HEADINGS, HEALTH_AND_SAFETY_INTRO } from '@/components/info/sample-info'
+import { painted } from '@/components/ui/story-kit'
 import type { WaiverViewOutput } from '@/contracts/order-view'
 import type { CalendarFacts } from '@/lib/calendar/ics'
 import type { SignAsk, WaiverRead, WaiverSigned } from '@/lib/confirmation/api'
@@ -152,12 +154,29 @@ export const SignDesktop: Story = {
     await expect([near(box(title).top - box(eyebrow).bottom), near(box(note).top - box(title).bottom)]).toEqual([24, 24])
     const main = title.parentElement?.parentElement as HTMLElement
     await expect([near(box(main).left), near(box(main).width)]).toEqual(MAIN)
-    // The waiver's words: Sanity's page title in Figma's title's place, 64px under the intro, and its text.
+    // W90c2 (WQ156): the waiver's words are the Health & Safety page's own parts (Figma 1303:43617), 64px under the
+    // intro: the sub-heading in Copy 16, "Last updated" 16px under it in Copy 14 and muted, the intro 32px on, the eight
+    // sections 32px on, every one shut and 8px apart, and the closing line 32px under the last.
     const text = canvasElement.querySelector('[data-waiver-text]') as HTMLElement
+    await expect(text).toHaveAccessibleName('Health & Safety')
     await expect(near(box(text).top - box(note).bottom)).toBe(64)
-    await expect(within(text).getByRole('heading', { level: 2, name: 'Sauna & Cold Plunge Disclaimer' })).toBeVisible()
-    await expect(within(text).getByText(/^By making a booking and using the facilities/)).toBeVisible()
-    await expect(within(text).getByText(/reserves the right to refuse or terminate participation/)).toBeVisible()
+    const name = within(text).getByRole('heading', { level: 2, name: 'Sauna & Cold Plunge Disclaimer' })
+    const updated = within(text).getByText('Last updated: 20 October 2026')
+    const intro = within(text).getByText(HEALTH_AND_SAFETY_INTRO).closest('p') as HTMLElement
+    await expect([near(box(name).top - box(text).top), near(box(updated).top - box(name).bottom), near(box(intro).top - box(updated).bottom)]).toEqual([0, 16, 32])
+    await expect([getComputedStyle(name).fontSize, getComputedStyle(updated).fontSize, getComputedStyle(updated).color]).toEqual(['16px', '14px', painted(text, 'text-text-muted-primary', 'color')])
+    const cards = [...text.querySelectorAll<HTMLElement>('[data-accordion]')]
+    await expect(cards.map((card) => card.querySelector('button')?.textContent)).toEqual(HEALTH_AND_SAFETY_HEADINGS.map((heading, index) => `${index + 1}. ${heading}`))
+    // Each section is a heading of the page (under the waiver's own), its button saying it is shut.
+    await expect(within(text).getAllByRole('heading', { level: 3 })).toHaveLength(8)
+    await expect(cards.map((card) => card.querySelector('button')?.getAttribute('aria-expanded'))).toEqual(Array(8).fill('false'))
+    await expect([near(box(cards[0]!).top - box(intro).bottom), near(box(cards[0]!).width)]).toEqual([32, 641])
+    await expect(cards.map((card) => near(box(card).height))).toEqual(Array(8).fill(41))
+    await expect(cards.slice(1).map((card, index) => near(box(card).top - box(cards[index]!).bottom))).toEqual(Array(7).fill(8))
+    const closing = within(text).getByText(HEALTH_AND_SAFETY_CLOSING).closest('p') as HTMLElement
+    await expect([near(box(closing).top - box(cards[7]!).bottom), near(box(text).bottom - box(closing).bottom)]).toEqual([32, 0])
+    // A shut section's words are in the page, and not shown.
+    await expect(within(cards[0]!).getByText(HEALTH_AND_SAFETY_BULLETS[0]!)).not.toBeVisible()
     // The tick (unticked, on its card) 64px under the words, and Sign waiver 32px under it, the column's whole width.
     const tick = canvas.getByRole('checkbox', { name: 'I confirm I have read and accept The Paddock waiver and Safety Terms.' })
     await expect(tick).not.toBeChecked()
@@ -217,6 +236,44 @@ export const SignPhone: Story = {
     await userEvent.click(within(bar).getByRole('button', { name: 'Add to calendar' }))
     await expect(noted().calendars).toHaveLength(1)
     await expect(document.documentElement.scrollWidth).toBe(390)
+  },
+}
+
+/**
+ * W90c2: the waiver's sections open and shut by the keyboard, each saying which it is (`aria-expanded`); any number may
+ * be open at once, and the tick and Sign waiver stay where the Tab key finds them, after the last section.
+ */
+export const SectionsByKeyboard: Story = {
+  name: 'The sections open and shut by the keyboard',
+  args: { reads: [read(SIGN_VIEW)] },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Hi Jim, Bob Test has booked you in.' })
+    const text = canvasElement.querySelector('[data-waiver-text]') as HTMLElement
+    const first = within(text).getByRole('button', { name: '1. Health & Medical Conditions' })
+    const second = within(text).getByRole('button', { name: '2. Understanding & Accepting the Risks' })
+    first.focus()
+    await userEvent.keyboard('{Enter}')
+    await expect(first).toHaveAttribute('aria-expanded', 'true')
+    const held = document.getElementById(first.getAttribute('aria-controls') as string) as HTMLElement
+    await expect(held).toHaveAccessibleName('1. Health & Medical Conditions')
+    await waitFor(() => expect(within(held).getByText(HEALTH_AND_SAFETY_BULLETS[0]!)).toBeVisible())
+    await expect(within(held).getAllByRole('listitem')).toHaveLength(6)
+    // Tab goes on to the next section's heading: nothing inside the open one takes it (its words are plain text).
+    await userEvent.tab()
+    await expect(second).toHaveFocus()
+    await userEvent.keyboard(' ')
+    await expect([first.getAttribute('aria-expanded'), second.getAttribute('aria-expanded')]).toEqual(['true', 'true'])
+    // Shut again by the keyboard: hidden once it has finished shutting (WQ80).
+    await userEvent.keyboard('{Enter}')
+    await expect(second).toHaveAttribute('aria-expanded', 'false')
+    first.focus()
+    await userEvent.keyboard(' ')
+    await expect(first).toHaveAttribute('aria-expanded', 'false')
+    await waitFor(() => expect(held).not.toBeVisible())
+    // Opening a section sends nothing and ticks nothing.
+    await expect(noted().signs).toEqual([])
+    await expect(canvas.getByRole('checkbox', { name: COPY.confirm })).not.toBeChecked()
   },
 }
 
@@ -567,14 +624,29 @@ export const ReadHasNoAnswerPhone: Story = {
   },
 }
 
-/** Not drawn: Sanity has no Health & Safety page to show (or it couldn't be read): with no words to agree to there is nothing to sign. */
+/**
+ * Not drawn: Sanity has no Health & Safety page to show, it couldn't be read, or (W90c2, WQ157) it has no Last updated
+ * date, which is the version a signature records: the server hands the page no words (app/waiver/page.tsx), and with
+ * nothing to agree to there is nothing to tick or sign. The page's fault words, and Try again, which has the server
+ * read the page again (a date set since is then there).
+ */
 export const NoWaiverWords: Story = {
-  name: 'The waiver’s words can’t be read: nothing to sign',
-  args: { reads: [read(SIGN_VIEW)], safety: null },
+  name: 'No words, or no Last updated date: nothing to sign',
+  args: { reads: [read(SIGN_VIEW)], safety: null, safetyAfterRefresh: SAMPLE_WAIVER_TEXT },
   globals: DESKTOP,
   play: async ({ canvas }) => {
+    const refresh = getRouter().refresh
+    refresh.mockImplementation(() => serverReadsAgain())
     await expect(await canvas.findByText(COPY.fault)).toBeVisible()
+    await expect(canvas.getByRole('alert')).toHaveTextContent('We couldn’t load your waiver just now. Please try again.')
     await expect(canvas.queryByRole('button', { name: 'Sign waiver' })).toBeNull()
+    await expect(canvas.queryByRole('checkbox')).toBeNull()
+    await expect(noted().signs).toEqual([])
+    // Try again: the words are read again, and with a date on the page it can be signed.
+    await userEvent.click(canvas.getByRole('button', { name: 'Try again' }))
+    await expect(refresh).toHaveBeenCalledTimes(1)
+    await expect(await canvas.findByRole('button', { name: 'Sign waiver' })).toBeVisible()
+    await expect(canvas.getByText('Last updated: 20 October 2026')).toBeVisible()
   },
 }
 

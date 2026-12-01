@@ -14,8 +14,9 @@ type FooterProps = {
   /**
    * W90a: a mode of its own (the checkout's pages are Dark, footer included, as every Stage 1 checkout frame draws
    * them). W90c: the site's own footer too, under the Dark pages that follow the checkout (lib/routes/checkout.ts).
+   * W90c2: Fjord under an info page, whose frames are Fjord from the header to the footer (lib/routes/info.ts).
    */
-  theme?: 'dark'
+  theme?: 'dark' | 'fjord'
 }
 
 /**
@@ -68,6 +69,7 @@ export function Footer({ variant = 'global', content, theme }: FooterProps) {
   const { heading, text } = content.newsletter
   return (
     // W90c: Dark under a Dark page (an order's confirmation, a guest's waiver), as Figma draws those frames (988:6076, 989:5376).
+    // W90c2: Fjord under an info page, as Figma draws those (Health & Safety 2031:46578).
     <footer data-behind-popups="" {...(theme ? { 'data-theme': theme } : {})} className="bg-surface-primary pt-120 pb-16">
       <Grid className="gap-y-80">
         {/* `--field-tint`: the panel the newsletter field sits on, for a field the browser fills in (app/globals.css). */}

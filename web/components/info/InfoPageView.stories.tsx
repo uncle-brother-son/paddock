@@ -1,0 +1,408 @@
+import type { Meta, StoryObj } from '@storybook/nextjs-vite'
+import { getRouter } from '@storybook/nextjs-vite/navigation.mock'
+import { expect, userEvent, waitFor, within } from 'storybook/test'
+
+import { painted } from '@/components/ui/story-kit'
+import { infoMenuEntries } from '@/lib/info/view'
+import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
+
+import { InfoPageView } from './InfoPageView'
+import {
+  HEALTH_AND_SAFETY,
+  HEALTH_AND_SAFETY_BULLETS,
+  HEALTH_AND_SAFETY_CLOSING,
+  HEALTH_AND_SAFETY_HEADINGS,
+  HEALTH_AND_SAFETY_INTRO,
+  LOST_AND_FOUND,
+  NOT_MOVED_YET,
+  PRIVACY,
+  PRIVACY_HEADINGS,
+  SAMPLE_INFO_MENU,
+  TERMS,
+  TERMS_HEADINGS,
+} from './sample-info'
+
+// W90c2 (WQ157, WQ158): an info page as each of Figma's frames draws it (03 Designs - Stage 2), desktop and phone, on
+// Fjord: Health & Safety 2031:46578 / 2031:46661, Terms & Conditions 1283:28697 / 1287:38288, Privacy 1291:38717, Lost
+// & Found 1291:39151 / 1291:39233; then a page with none of the new parts yet, the sections by the keyboard, and the
+// menu. The pages' words are Figma's (sample-info.ts). Figma's own menu lists four pages; WQ158's lists them all.
+
+type Frame = { page: Parameters<typeof InfoPageView>[0]['page']; slug: string }
+
+function Page({ page, slug }: Frame) {
+  return (
+    <main className="flex min-h-dvh flex-col">
+      <InfoPageView page={page} menu={infoMenuEntries(SAMPLE_INFO_MENU, slug)} />
+    </main>
+  )
+}
+
+const meta = {
+  title: 'Info/Info page',
+  component: Page,
+  parameters: {
+    padded: false,
+    layout: 'fullscreen',
+    nextjs: { appDirectory: true, navigation: { pathname: '/info/health-and-safety' } },
+    // The pages are Fjord, as drawn, where the muted words ("Last updated", the menu's other pages) are 3.64:1 and small
+    // text needs 4.5:1 (docs/build-standards.md: a shortfall goes to Wayne, the code never changes a colour; WQ91
+    // accepts the same on the Memberships module). The rule is off for these stories and listed in the W90c2 report.
+    a11y: { config: { rules: [{ id: 'color-contrast', enabled: false }] } },
+  },
+  globals: { theme: 'fjord' },
+  args: { page: HEALTH_AND_SAFETY, slug: 'health-and-safety' },
+} satisfies Meta<typeof Page>
+
+export default meta
+type Story = StoryObj<typeof meta>
+
+const DESKTOP = { viewport: { value: 'desktop', isRotated: false }, theme: 'fjord' }
+const PHONE = { viewport: { value: 'mobile', isRotated: false }, theme: 'fjord' }
+
+const box = (element: Element) => element.getBoundingClientRect()
+const near = (value: number) => Math.round(value)
+/** The page's own fonts are in before anything is measured (a line of capitals differs by a pixel in the stand-in font). */
+const fontsIn = async () => {
+  await document.fonts.ready
+}
+
+/** The grid's columns 1 to 5 and 7 to 21 at 1440px: their left edge and width (Figma draws the menu 284 wide and the parts at 367 / 881). */
+const MENU = [16, 287]
+const MAIN = [370, 877]
+
+const parts = (canvasElement: HTMLElement) => {
+  const page = canvasElement.querySelector('[data-info="page"]') as HTMLElement
+  const part = (name: string) => page.querySelector<HTMLElement>(`[data-info-part="${name}"]`)
+  return { page, part, cards: [...page.querySelectorAll<HTMLElement>('[data-accordion]')], menu: page.querySelector('[data-info="menu"]') as HTMLElement }
+}
+
+/** The words of each card's heading, as its button holds them. */
+const headings = (cards: HTMLElement[]) => cards.map((card) => card.querySelector('button')?.textContent)
+const expanded = (cards: HTMLElement[]) => cards.map((card) => card.querySelector('button')?.getAttribute('aria-expanded'))
+
+/** Health & Safety (2031:46578): the title, the menu beside the parts, the first section open on its bullets. */
+export const HealthAndSafetyDesktop: Story = {
+  name: 'Health & Safety, desktop (2031:46578)',
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    const title = canvas.getByRole('heading', { level: 1, name: 'Health & Safety' })
+    await fontsIn()
+    const { page, part, cards, menu } = parts(canvasElement)
+    // Fjord, from the top of the page.
+    await expect([page.getAttribute('data-theme'), getComputedStyle(page).backgroundColor]).toEqual(['fjord', painted(title, 'bg-surface-primary')])
+    // The title: H1, 80px under the header's 73, on columns 7 to 21.
+    await expect([near(box(title).top), near(box(title).left), near(box(title).width), getComputedStyle(title).fontSize]).toEqual([153, ...MAIN, '28px'])
+    // The row beneath: 80px under the title, then 64 and 24: the menu's first line and the parts' first line are level.
+    const name = canvas.getByText('Sauna & Cold Plunge Disclaimer')
+    const firstLink = within(menu).getAllByRole('link')[0]!
+    await expect(near(box(name).top - box(title).bottom)).toBe(168)
+    await expect(near(box(firstLink).top)).toBe(near(box(name).top))
+    await expect([near(box(menu).left), near(box(menu).width)]).toEqual(MENU)
+    const column = name.closest('[data-info-parts]') as HTMLElement
+    await expect([near(box(column).left), near(box(column).width)]).toEqual(MAIN)
+    // The sub-heading is a line of text under the page's title (Copy 16), not a heading; "Last updated" 16px under it.
+    const updated = canvas.getByText('Last updated: 20 October 2026')
+    await expect([name.tagName, getComputedStyle(name).fontSize]).toEqual(['P', '16px'])
+    await expect([near(box(updated).top - box(name).bottom), getComputedStyle(updated).fontSize, getComputedStyle(updated).color]).toEqual([16, '14px', painted(name, 'text-text-muted-primary', 'color')])
+    // The intro 32px on, the sections 32px on.
+    const intro = canvas.getByText(HEALTH_AND_SAFETY_INTRO).closest('p') as HTMLElement
+    await expect([near(box(intro).top - box(updated).bottom), near(box(cards[0]!).top - box(intro).bottom)]).toEqual([32, 32])
+    // Eight sections, numbered in their order, each a heading of the page; the first open, the rest shut; 8px apart.
+    await expect(headings(cards)).toEqual(HEALTH_AND_SAFETY_HEADINGS.map((heading, index) => `${index + 1}. ${heading}`))
+    await expect(canvas.getAllByRole('heading', { level: 2 })).toHaveLength(8)
+    await expect(expanded(cards)).toEqual(['true', ...Array(7).fill('false')])
+    await expect(cards.slice(1).map((card, index) => near(box(card).top - box(cards[index]!).bottom))).toEqual(Array(7).fill(8))
+    await expect(cards.slice(1).map((card) => near(box(card).height))).toEqual(Array(7).fill(41))
+    // The open one: on Surface/Card, its heading 16px in, its words 24px under the heading and 16px above the card's
+    // foot, as wide as the heading (clear of the chevron, which is turned round).
+    const open = cards[0]!
+    const button = open.querySelector('button') as HTMLElement
+    const label = button.children[0] as HTMLElement
+    const chevron = button.querySelector('svg') as SVGElement
+    const list = within(open).getByRole('list')
+    await expect([getComputedStyle(open).backgroundColor, getComputedStyle(open).borderRadius]).toEqual([painted(open, 'bg-surface-card'), '4px'])
+    await expect([near(box(label).left - box(open).left), near(box(label).top - box(open).top), near(box(open).right - box(chevron).right)]).toEqual([16, 16, 16])
+    await expect([near(box(list).top - box(label).bottom), near(box(open).bottom - box(list).bottom), near(box(list).width - box(label).width)]).toEqual([24, 16, 0])
+    await expect(getComputedStyle(chevron).rotate).toBe('180deg')
+    // Six bullets, their words 21px in from the list's edge.
+    const items = within(list).getAllByRole('listitem')
+    await expect(items.map((item) => item.textContent)).toEqual(HEALTH_AND_SAFETY_BULLETS)
+    await expect(near(box(items[0]!.querySelector('p') as HTMLElement).left - box(list).left)).toBe(21)
+    // The closing line (drawn on the waiver and in the popup) is the page's own, so it is here too, 32px under the last
+    // section; then 120px to the footer.
+    const closing = canvas.getByText(HEALTH_AND_SAFETY_CLOSING).closest('p') as HTMLElement
+    await expect([near(box(closing).top - box(cards[7]!).bottom), near(box(page).bottom - box(closing).bottom)]).toEqual([32, 120])
+    await expect(part('body')).toBeNull()
+    await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
+  },
+}
+
+/** Health & Safety on a phone (2031:46661): the menu is the Select under the header, then the title and the parts. */
+export const HealthAndSafetyPhone: Story = {
+  name: 'Health & Safety, phone (2031:46661)',
+  globals: PHONE,
+  play: async ({ canvas, canvasElement }) => {
+    const title = canvas.getByRole('heading', { level: 1, name: 'Health & Safety' })
+    await fontsIn()
+    const { cards, menu } = parts(canvasElement)
+    // The Select 16px under the header's 57, the window's width less its margins, showing the page being read.
+    const select = menu.querySelector('[data-select]') as HTMLElement
+    await expect([near(box(select).top), near(box(select).left), near(box(select).width), near(box(select).height)]).toEqual([73, 16, 358, 42])
+    await expect(within(menu).getByRole('combobox', { name: 'Information page' })).toHaveValue('health-and-safety')
+    await expect(select).toHaveTextContent('Health & Safety')
+    // The list of links is the desktop's: not shown here.
+    await expect(within(menu).queryAllByRole('link')).toEqual([])
+    // The title: H1 at its phone size, 112px under the header; the parts 64px under it.
+    await expect([near(box(title).top), near(box(title).left), near(box(title).width), getComputedStyle(title).fontSize]).toEqual([169, 16, 358, '24px'])
+    const name = canvas.getByText('Sauna & Cold Plunge Disclaimer')
+    await expect(near(box(name).top - box(title).bottom)).toBe(64)
+    await expect(cards.map((card) => near(box(card).width))).toEqual(Array(8).fill(358))
+    await expect(expanded(cards)).toEqual(['true', ...Array(7).fill('false')])
+    await expect(cards.slice(1).map((card) => near(box(card).height))).toEqual(Array(7).fill(41))
+    await expect(document.documentElement.scrollWidth).toBe(390)
+  },
+}
+
+/** Terms & Conditions (1283:28697): three paragraphs of intro, 19 sections, the first with its sub-headings numbered, two closing paragraphs. */
+export const TermsDesktop: Story = {
+  name: 'Terms & Conditions, desktop (1283:28697)',
+  args: { page: TERMS, slug: 'terms-and-conditions' },
+  globals: DESKTOP,
+  parameters: { nextjs: { appDirectory: true, navigation: { pathname: '/info/terms-and-conditions' } } },
+  play: async ({ canvas, canvasElement }) => {
+    await expect(canvas.getByRole('heading', { level: 1, name: 'Terms & Conditions' })).toBeVisible()
+    await fontsIn()
+    const { part, cards } = parts(canvasElement)
+    await expect(canvas.getByText('The Paddock Wellness Club')).toBeVisible()
+    // The intro's paragraphs are one text, 16px apart.
+    const intro = [...(part('intro') as HTMLElement).querySelectorAll('p')]
+    await expect(intro).toHaveLength(3)
+    await expect(intro.slice(1).map((line, index) => near(box(line).top - box(intro[index]!).bottom))).toEqual([16, 16])
+    await expect(headings(cards)).toEqual(TERMS_HEADINGS.map((heading, index) => `${index + 1}. ${heading}`))
+    await expect(expanded(cards)).toEqual(['true', ...Array(18).fill('false')])
+    // The first section: three sub-sections 24px apart, each a sub-heading in Label 12 with its number from its order,
+    // 12px above its paragraphs, which are 16px apart.
+    const open = cards[0]!
+    const subs = within(open).getAllByRole('heading', { level: 3 })
+    await expect(subs.map((heading) => heading.textContent)).toEqual(['1.1 Making a Booking', '1.2 Session Pricing', '1.3 Booking Confirmation'])
+    await expect(subs.map((heading) => [getComputedStyle(heading).fontSize, getComputedStyle(heading).textTransform])).toEqual(Array(3).fill(['12px', 'uppercase']))
+    const label = (open.querySelector('button') as HTMLElement).children[0] as HTMLElement
+    await expect(near(box(subs[0]!).top - box(label).bottom)).toBe(24)
+    const groups = subs.map((heading) => heading.parentElement as HTMLElement)
+    await expect(groups.slice(1).map((group, index) => near(box(group).top - box(groups[index]!).bottom))).toEqual([24, 24])
+    const firstLines = [...groups[0]!.querySelectorAll('p')]
+    await expect(firstLines).toHaveLength(3)
+    await expect([near(box(firstLines[0]!).top - box(subs[0]!).bottom), near(box(firstLines[1]!).top - box(firstLines[0]!).bottom)]).toEqual([12, 16])
+    await expect(near(box(open).bottom - box(groups[2]!).bottom)).toBe(16)
+    // The closing text: two paragraphs, 32px under the last section and 32px apart.
+    const closing = [...(part('closing') as HTMLElement).querySelectorAll('p')]
+    await expect(closing.map((line) => line.textContent)).toEqual([
+      'By completing your booking, you confirm that you have read and agree to these Terms & Conditions and acknowledge the applicable Health & Safety Waiver.',
+      'We look forward to welcoming you to The Paddock Wellness Club.',
+    ])
+    await expect([near(box(closing[0]!).top - box(cards[18]!).bottom), near(box(closing[1]!).top - box(closing[0]!).bottom)]).toEqual([32, 32])
+  },
+}
+
+/** Terms & Conditions on a phone (1287:38288): two long headings take two lines, the chevron staying level with the first. */
+export const TermsPhone: Story = {
+  name: 'Terms & Conditions, phone (1287:38288)',
+  args: { page: TERMS, slug: 'terms-and-conditions' },
+  globals: PHONE,
+  parameters: { nextjs: { appDirectory: true, navigation: { pathname: '/info/terms-and-conditions' } } },
+  play: async ({ canvas, canvasElement }) => {
+    await expect(canvas.getByRole('heading', { level: 1, name: 'Terms & Conditions' })).toBeVisible()
+    await fontsIn()
+    const { cards, menu } = parts(canvasElement)
+    await expect(within(menu).getByRole('combobox', { name: 'Information page' })).toHaveValue('terms-and-conditions')
+    await expect(cards).toHaveLength(19)
+    await expect(within(cards[0]!).getAllByRole('heading', { level: 3 })).toHaveLength(3)
+    // A heading that wraps keeps its chevron at the top, 16px down.
+    for (const card of cards.slice(1)) {
+      const chevron = card.querySelector('button svg') as SVGElement
+      await expect(near(box(chevron).top - box(card).top)).toBe(16)
+    }
+    await expect(document.documentElement.scrollWidth).toBe(390)
+  },
+}
+
+/** Privacy (1291:38717): 16 sections, the first of plain paragraphs; no closing text. */
+export const PrivacyDesktop: Story = {
+  name: 'Privacy Policy, desktop (1291:38717)',
+  args: { page: PRIVACY, slug: 'privacy-policy' },
+  globals: DESKTOP,
+  parameters: { nextjs: { appDirectory: true, navigation: { pathname: '/info/privacy-policy' } } },
+  play: async ({ canvas, canvasElement }) => {
+    await expect(canvas.getByRole('heading', { level: 1, name: 'Privacy Policy' })).toBeVisible()
+    const { part, cards } = parts(canvasElement)
+    await expect(headings(cards)).toEqual(PRIVACY_HEADINGS.map((heading, index) => `${index + 1}. ${heading}`))
+    await expect(cards[0]!.querySelectorAll('[data-section-text] p')).toHaveLength(4)
+    await expect(within(cards[0]!).queryAllByRole('heading', { level: 3 })).toEqual([])
+    await expect(part('closing')).toBeNull()
+  },
+}
+
+/** Lost & Found (1291:39151): no sub-heading, no date and no sections that open: the intro, then plain text under headings with no numbers. */
+export const LostAndFoundDesktop: Story = {
+  name: 'Lost & Found Policy, desktop (1291:39151)',
+  args: { page: LOST_AND_FOUND, slug: 'lost-and-found-policy' },
+  globals: DESKTOP,
+  parameters: { nextjs: { appDirectory: true, navigation: { pathname: '/info/lost-and-found-policy' } } },
+  play: async ({ canvas, canvasElement }) => {
+    const title = canvas.getByRole('heading', { level: 1, name: 'Lost & Found Policy' })
+    await fontsIn()
+    const { part, cards } = parts(canvasElement)
+    await expect([part('sub-header'), part('sections'), part('closing'), cards.length]).toEqual([null, null, null, 0])
+    await expect(canvas.queryByText(/^Last updated/)).toBeNull()
+    // The intro is the first thing in the column, 168px under the title; the text 32px under it.
+    const intro = (part('intro') as HTMLElement).querySelector('p') as HTMLElement
+    await expect(near(box(intro).top - box(title).bottom)).toBe(168)
+    const text = (part('body') as HTMLElement).querySelector('[data-section-text]') as HTMLElement
+    await expect(near(box(text).top - box(intro).bottom)).toBe(32)
+    // Five blocks 32px apart, each a heading of the page in Label 12 with no number, 16px above what is under it.
+    const heads = within(text).getAllByRole('heading', { level: 2 })
+    await expect(heads.map((heading) => heading.textContent)).toEqual(['General Guidelines', 'Retention Periods', 'Claiming Lost Property', 'Unclaimed Items', 'Responsibility for Personal Belongings'])
+    const blocks = heads.map((heading) => heading.parentElement as HTMLElement)
+    await expect(blocks.slice(1).map((one, index) => near(box(one).top - box(blocks[index]!).bottom))).toEqual(Array(4).fill(32))
+    await expect(near(box(within(blocks[0]!).getByRole('list')).top - box(heads[0]!).bottom)).toBe(16)
+    // "Claiming Lost Property": two paragraphs, a list of three, a paragraph, each 16px from the last.
+    const claiming = [...(blocks[2]!.children[1] as HTMLElement).children] as HTMLElement[]
+    await expect(claiming.map((one) => one.tagName)).toEqual(['P', 'P', 'UL', 'P'])
+    await expect(claiming.slice(1).map((one, index) => near(box(one).top - box(claiming[index]!).bottom))).toEqual([16, 16, 16])
+    await expect(within(claiming[2]!).getAllByRole('listitem')).toHaveLength(3)
+  },
+}
+
+/** Lost & Found on a phone (1291:39233). */
+export const LostAndFoundPhone: Story = {
+  name: 'Lost & Found Policy, phone (1291:39233)',
+  args: { page: LOST_AND_FOUND, slug: 'lost-and-found-policy' },
+  globals: PHONE,
+  parameters: { nextjs: { appDirectory: true, navigation: { pathname: '/info/lost-and-found-policy' } } },
+  play: async ({ canvas, canvasElement }) => {
+    const title = canvas.getByRole('heading', { level: 1, name: 'Lost & Found Policy' })
+    await fontsIn()
+    const { part, menu } = parts(canvasElement)
+    await expect(within(menu).getByRole('combobox', { name: 'Information page' })).toHaveValue('lost-and-found-policy')
+    const intro = (part('intro') as HTMLElement).querySelector('p') as HTMLElement
+    await expect([near(box(intro).top - box(title).bottom), near(box(intro).width)]).toEqual([64, 358])
+    await expect(canvas.getAllByRole('heading', { level: 2 })).toHaveLength(5)
+    await expect(document.documentElement.scrollWidth).toBe(390)
+  },
+}
+
+/**
+ * Not drawn: a page whose words have not been moved into the new parts (every live page until the lead enters them;
+ * Shipping & Returns has no frame of its own): its title, the menu and its older text, in the Health & Safety layout.
+ */
+export const NotMovedYet: Story = {
+  name: 'A page with only its older text (Shipping & Returns: no frame)',
+  args: { page: NOT_MOVED_YET, slug: 'shipping-and-returns' },
+  globals: DESKTOP,
+  parameters: { nextjs: { appDirectory: true, navigation: { pathname: '/info/shipping-and-returns' } } },
+  play: async ({ canvas, canvasElement }) => {
+    const title = canvas.getByRole('heading', { level: 1, name: 'Shipping & Returns' })
+    await fontsIn()
+    const { part, cards, menu } = parts(canvasElement)
+    await expect([part('sub-header'), part('intro'), part('sections'), part('closing'), cards.length]).toEqual([null, null, null, null, 0])
+    const words = canvas.getByText('To be written.').closest('p') as HTMLElement
+    await expect([near(box(words).top - box(title).bottom), near(box(words).left)]).toEqual([168, MAIN[0]])
+    await expect(within(menu).getByRole('link', { name: 'Shipping & Returns' })).toHaveAttribute('aria-current', 'page')
+  },
+}
+
+/** The sections open and shut by the keyboard, each saying which it is; opening one leaves the others as they were. */
+export const SectionsByKeyboard: Story = {
+  name: 'The sections open and shut by the keyboard',
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    const { cards } = parts(canvasElement)
+    const first = canvas.getByRole('button', { name: '1. Health & Medical Conditions' })
+    const second = canvas.getByRole('button', { name: '2. Understanding & Accepting the Risks' })
+    const third = canvas.getByRole('button', { name: '3. Customer Responsibilities' })
+    // Each button names what it opens, and what it opens is named by it (the first is open from the start).
+    const held = (button: HTMLElement) => document.getElementById(button.getAttribute('aria-controls') as string) as HTMLElement
+    await expect(held(first)).toHaveAccessibleName('1. Health & Medical Conditions')
+    await expect(held(second).getAttribute('aria-labelledby')).toBe(second.id)
+    await expect(held(second)).not.toBeVisible()
+    // Tab reaches the headings in order; Enter and Space open and shut.
+    first.focus()
+    await userEvent.tab()
+    await expect(second).toHaveFocus()
+    await userEvent.keyboard('{Enter}')
+    await expect(expanded(cards).slice(0, 3)).toEqual(['true', 'true', 'false'])
+    await waitFor(() => expect(held(second)).toBeVisible())
+    await userEvent.tab()
+    await expect(third).toHaveFocus()
+    await userEvent.keyboard(' ')
+    await expect(expanded(cards).slice(0, 3)).toEqual(['true', 'true', 'true'])
+    // Shut by the keyboard: the first, which was open from the start, and the second.
+    first.focus()
+    await userEvent.keyboard('{Enter}')
+    await userEvent.tab()
+    await userEvent.keyboard(' ')
+    await expect(expanded(cards).slice(0, 3)).toEqual(['false', 'false', 'true'])
+    // Hidden once they have finished shutting (WQ80), and then out of the Tab order and a screen reader's way.
+    await waitFor(() => expect(held(first)).not.toBeVisible())
+    await waitFor(() => expect(held(second)).not.toBeVisible())
+    await expect(getComputedStyle(held(first)).visibility).toBe('hidden')
+  },
+}
+
+/** WQ158: the menu lists every info page in the Studio's order, the page being read in Text/Primary and the rest muted; it stays in the window as the page scrolls. */
+export const MenuDesktop: Story = {
+  name: 'The menu: every info page, this one marked',
+  args: { page: TERMS, slug: 'terms-and-conditions' },
+  globals: DESKTOP,
+  parameters: { nextjs: { appDirectory: true, navigation: { pathname: '/info/terms-and-conditions' } } },
+  play: async ({ canvas, canvasElement }) => {
+    await fontsIn()
+    const { menu } = parts(canvasElement)
+    await expect(canvas.getByRole('navigation', { name: 'Information' })).toBe(menu)
+    const links = within(menu).getAllByRole('link')
+    await expect(links.map((link) => [link.textContent, link.getAttribute('href'), link.getAttribute('aria-current')])).toEqual([
+      ['Terms & Conditions', '/info/terms-and-conditions', 'page'],
+      ['Privacy Policy', '/info/privacy-policy', null],
+      ['Health & Safety', '/info/health-and-safety', null],
+      ['Shipping & Returns', '/info/shipping-and-returns', null],
+      ['Lost & Found Policy', '/info/lost-and-found-policy', null],
+      ['Manage Cookies', '/info/manage-cookies', null],
+    ])
+    // Label 12, 16px apart; colour is the only mark.
+    const [primary, muted] = [painted(menu, 'text-text-primary', 'color'), painted(menu, 'text-text-muted-primary', 'color')]
+    await expect(links.map((link) => getComputedStyle(link).color)).toEqual([primary, muted, muted, muted, muted, muted])
+    await expect(links.map((link) => [getComputedStyle(link).fontSize, getComputedStyle(link).textTransform, getComputedStyle(link).textDecorationLine])).toEqual(Array(6).fill(['12px', 'uppercase', 'none']))
+    await expect(links.slice(1).map((link, index) => near(box(link).top - box(links[index]!).bottom))).toEqual(Array(5).fill(16))
+    // It stays in the window as the page scrolls (Figma: sticky, top 0), 24px down.
+    const top = near(box(links[0]!).top)
+    window.scrollTo({ top: 600, behavior: 'instant' })
+    await waitFor(() => expect(near(box(links[0]!).top)).toBe(24))
+    window.scrollTo({ top: 0, behavior: 'instant' })
+    await waitFor(() => expect(near(box(links[0]!).top)).toBe(top))
+  },
+}
+
+/** On a phone the menu is the Select: it shows the page being read, lists every page, and a choice of another goes there. */
+export const MenuPhone: Story = {
+  name: 'The menu on a phone: the Select goes to the page chosen',
+  globals: PHONE,
+  play: async ({ canvasElement }) => {
+    const { menu } = parts(canvasElement)
+    const select = within(menu).getByRole('combobox', { name: 'Information page' }) as HTMLSelectElement
+    await expect([...select.options].map((option) => [option.value, option.textContent])).toEqual([
+      ['terms-and-conditions', 'Terms & Conditions'],
+      ['privacy-policy', 'Privacy Policy'],
+      ['health-and-safety', 'Health & Safety'],
+      ['shipping-and-returns', 'Shipping & Returns'],
+      ['lost-and-found-policy', 'Lost & Found Policy'],
+      ['manage-cookies', 'Manage Cookies'],
+    ])
+    const push = getRouter().push
+    // The page being read again: nowhere to go.
+    await userEvent.selectOptions(select, 'health-and-safety')
+    await expect(push).not.toHaveBeenCalled()
+    await userEvent.selectOptions(select, 'privacy-policy')
+    await expect(push).toHaveBeenCalledTimes(1)
+    await expect(push).toHaveBeenCalledWith('/info/privacy-policy', { transitionTypes: PAGE_TRANSITION_TYPES })
+  },
+}

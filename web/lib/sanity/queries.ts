@@ -78,13 +78,22 @@ const LINK = `{
   "sectionId": select(destination == "section" => sectionId, null)
 }`
 
-const RICH_TEXT = `{
-  _type, _key, "style": coalesce(style, "normal"), "listItem": listItem, "level": level,
+/** A block of rich text; `style` is how its own style is read. */
+const richTextBlock = (style: string): string => `{
+  _type, _key, "style": ${style}, "listItem": listItem, "level": level,
   "children": coalesce(children[]{_type, _key, text, "marks": coalesce(marks, [])}, []),
   "markDefs": coalesce(markDefs[_type == "link" && defined(destination)]{_key, _type, "link": @${LINK}}, [])
 }`
 
+const RICH_TEXT = richTextBlock('coalesce(style, "normal")')
+
 const richTextAt = (field: string): string => `coalesce(${field}[]${RICH_TEXT}, [])`
+
+/**
+ * W90c2 (WQ157): the text of an info page's section: the one rich text, whose blocks may also be sub-headings (the
+ * Studio's `h3` style, studio/schemaTypes/objects/infoSection.ts). Any other style is a paragraph.
+ */
+const SECTION_TEXT = richTextBlock('select(style == "h3" => "h3", "normal")')
 
 const seoAt = (field: string): string => `select(defined(${field}) => ${field}{title, description, "shareImage": ${pictureAt('shareImage')}}, null)`
 
@@ -240,20 +249,25 @@ export const SESSION_PASS_CARDS_QUERY = `*[_type == "sessionPassCard" && ${PUBLI
   "allAccessPass": allAccessPass->_id
 }`
 
-/** The info page at /info/[slug] ($slug). */
-export const INFO_PAGE_QUERY = `*[_type == "infoPage" && ${PUBLISHED} && slug.current == $slug][0]{
-  "id": _id, title, "slug": slug.current, "thumbnail": ${thumbnailAt('thumbnail')}, "body": ${richTextAt('body')}, "seo": ${seoAt('seo')}
-}`
-
 /**
- * W90c: the Health & Safety info page as a guest's waiver page draws it ($slug: /waiver, app/waiver/page.tsx): its
- * title, its text, and when it was last published (`_updatedAt`), all of the one document in the one answer. The
- * waiver's Sign sends that time as the version the guest read (W89f), and the Worker refuses one that is no longer the
- * page's (server/rules/orders/waiver-version.ts reads the same field); so the time must be the text's own, never a
- * second read's. A read of its own, so the info page's (and its samples) stay as they are.
+ * The info page at /info/[slug] ($slug). W90c2 (WQ157): the parts Figma draws, each of which a page may leave empty:
+ * its sub-heading, its Last updated date (a day, "2026-10-20"), its intro, its sections in order (one with no heading
+ * is left out) and its closing text; `body` is the page's plain text, for a page (or the part of one) with no sections
+ * that open and close (Lost & Found: headings with no numbers over their paragraphs and bullets).
+ *
+ * The Health & Safety page is also the waiver (WQ156): a guest's waiver page (app/waiver/page.tsx) and the checkout's
+ * popup draw this same read. Its `lastUpdated` is the version a guest's Sign sends (W89f) and the Worker refuses one
+ * that is no longer the page's (server/rules/orders/waiver-version.ts reads the same field); so the date is the
+ * words' own, of the one document in the one answer, never a second read's.
  */
-export const WAIVER_PAGE_QUERY = `*[_type == "infoPage" && ${PUBLISHED} && slug.current == $slug][0]{
-  title, "updatedAt": _updatedAt, "body": ${richTextAt('body')}
+export const INFO_PAGE_QUERY = `*[_type == "infoPage" && ${PUBLISHED} && slug.current == $slug][0]{
+  "id": _id, title, "slug": slug.current, "thumbnail": ${thumbnailAt('thumbnail')},
+  subHeading, lastUpdated,
+  "intro": ${richTextAt('intro')},
+  "body": coalesce(body[]${SECTION_TEXT}, []),
+  "sections": coalesce(sections[defined(heading)]{"key": _key, heading, "body": coalesce(body[]${SECTION_TEXT}, [])}, []),
+  "closing": ${richTextAt('closing')},
+  "seo": ${seoAt('seo')}
 }`
 
 export const INFO_MENU_QUERY =`*[_type == "infoPage" && ${PUBLISHED} && defined(slug.current)] | order(menuOrder asc, title asc)${INFO_PAGE_LINK}`

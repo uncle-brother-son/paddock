@@ -222,9 +222,10 @@ export type OrderViewOutput = z.infer<typeof orderViewOutputSchema>
 /**
  * A waiver page's read and its Sign: the guest's own link (the page's address is `/waiver#<link>`, W90b2: after `#`, so
  * it reaches no request line or log), in the body. Sign needs the tick, and
- * (W89f) the versions of what the page showed: `version`, the Health & Safety info page's last published time as the
- * page's own Sanity read gave it (its `_updatedAt`); `eventVersion`, for an event with its own waiver, `waivers.event.
- * version` as this read gave it. Either one not the version now: nothing signed (`waiver_changed`).
+ * (W89f) the versions of what the page showed: `version`, the Health & Safety info page's Last updated date as the
+ * page's own Sanity read gave it (W90c2, WQ157: the date staff set on the page, "2026-12-01", not when it was last
+ * saved); `eventVersion`, for an event with its own waiver, `waivers.event.version` as this read gave it. Either one not
+ * the version now: nothing signed (`waiver_changed`).
  */
 export const waiverViewInputSchema = z.strictObject({ link: z.string().max(200) })
 export const waiverSignInputSchema = z.strictObject({ link: z.string().max(200), agreed: z.literal(true), version: z.string().max(100), eventVersion: z.string().max(200).nullable().optional() })
@@ -256,7 +257,7 @@ export const waiverViewOutputSchema = z.strictObject({
     .nullable(),
   /**
    * What is signed: the Health & Safety info page (WQ94: the page draws its text with the site's own read of the info
-   * page at this slug; `version` is its last published date, recorded when signed), and for an event with its own
+   * page at this slug; `version` is its Last updated date (WQ157), recorded when signed), and for an event with its own
    * waiver, that too (Events Settings' terms, then the event's extra waiver, as the event page shows them; `version` is
    * the event's, as staff check it). `signed`: what was recorded, or null.
    */

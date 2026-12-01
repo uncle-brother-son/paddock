@@ -1098,6 +1098,42 @@
         "hotspot": null
       }
     },
+    "subHeading": "The Paddock Wellness Club",
+    "lastUpdated": "2026-10-20",
+    "intro": [
+      {
+        "_type": "block",
+        "_key": "i1",
+        "style": "normal",
+        "listItem": null,
+        "level": null,
+        "children": [
+          {
+            "_type": "span",
+            "_key": "i1s",
+            "text": "Welcome to The Paddock Wellness Club.",
+            "marks": []
+          }
+        ],
+        "markDefs": []
+      },
+      {
+        "_type": "block",
+        "_key": "i2",
+        "style": "normal",
+        "listItem": null,
+        "level": null,
+        "children": [
+          {
+            "_type": "span",
+            "_key": "i2s",
+            "text": "Please read these carefully before your visit.",
+            "marks": []
+          }
+        ],
+        "markDefs": []
+      }
+    ],
     "body": [
       {
         "_type": "block",
@@ -1198,6 +1234,158 @@
             "_type": "span",
             "_key": "b1",
             "text": "A bullet",
+            "marks": []
+          }
+        ],
+        "markDefs": []
+      }
+    ],
+    "sections": [
+      {
+        "key": "s1",
+        "heading": "Health & Medical Conditions",
+        "body": [
+          {
+            "_type": "block",
+            "_key": "s1a",
+            "style": "normal",
+            "listItem": "bullet",
+            "level": 1,
+            "children": [
+              {
+                "_type": "span",
+                "_key": "s1as",
+                "text": "You confirm that you are fit to take part.",
+                "marks": []
+              }
+            ],
+            "markDefs": []
+          },
+          {
+            "_type": "block",
+            "_key": "s1b",
+            "style": "normal",
+            "listItem": "bullet",
+            "level": 1,
+            "children": [
+              {
+                "_type": "span",
+                "_key": "s1bs",
+                "text": "You must not use the facilities under the influence of alcohol.",
+                "marks": []
+              }
+            ],
+            "markDefs": []
+          }
+        ]
+      },
+      {
+        "key": "s2",
+        "heading": "Bookings & Payments",
+        "body": [
+          {
+            "_type": "block",
+            "_key": "s2a",
+            "style": "h3",
+            "listItem": null,
+            "level": null,
+            "children": [
+              {
+                "_type": "span",
+                "_key": "s2as",
+                "text": "Making a booking",
+                "marks": []
+              }
+            ],
+            "markDefs": []
+          },
+          {
+            "_type": "block",
+            "_key": "s2b",
+            "style": "normal",
+            "listItem": null,
+            "level": null,
+            "children": [
+              {
+                "_type": "span",
+                "_key": "s2bs",
+                "text": "All standard sessions must be booked in advance.",
+                "marks": []
+              }
+            ],
+            "markDefs": []
+          },
+          {
+            "_type": "block",
+            "_key": "s2c",
+            "style": "h3",
+            "listItem": null,
+            "level": null,
+            "children": [
+              {
+                "_type": "span",
+                "_key": "s2cs",
+                "text": "Session pricing",
+                "marks": []
+              }
+            ],
+            "markDefs": []
+          },
+          {
+            "_type": "block",
+            "_key": "s2d",
+            "style": "normal",
+            "listItem": null,
+            "level": null,
+            "children": [
+              {
+                "_type": "span",
+                "_key": "s2d1",
+                "text": "Prices vary. See ",
+                "marks": []
+              },
+              {
+                "_type": "span",
+                "_key": "s2d2",
+                "text": "the shop",
+                "marks": [
+                  "l1"
+                ]
+              }
+            ],
+            "markDefs": [
+              {
+                "_key": "l1",
+                "_type": "link",
+                "link": {
+                  "destination": "shop",
+                  "document": null,
+                  "url": null,
+                  "sectionId": null
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "key": "s3",
+        "heading": "Contact us",
+        "body": []
+      }
+    ],
+    "closing": [
+      {
+        "_type": "block",
+        "_key": "c1",
+        "style": "normal",
+        "listItem": null,
+        "level": null,
+        "children": [
+          {
+            "_type": "span",
+            "_key": "c1s",
+            "text": "We look forward to welcoming you to The Paddock Wellness Club.",
             "marks": []
           }
         ],
@@ -2166,121 +2354,5 @@
       "corePass": null,
       "allAccessPass": null
     }
-  ],
-  "waiverPage": {
-    "title": "Sauna & Cold Plunge Disclaimer",
-    "updatedAt": "2026-11-27T10:15:02Z",
-    "body": [
-      {
-        "_type": "block",
-        "_key": "a",
-        "style": "normal",
-        "listItem": null,
-        "level": null,
-        "children": [
-          {
-            "_type": "span",
-            "_key": "a1",
-            "text": "By making a booking you agree to the ",
-            "marks": []
-          },
-          {
-            "_type": "span",
-            "_key": "a2",
-            "text": "health and safety guidelines",
-            "marks": [
-              "strong"
-            ]
-          },
-          {
-            "_type": "span",
-            "_key": "a3",
-            "text": ". See the ",
-            "marks": []
-          },
-          {
-            "_type": "span",
-            "_key": "a4",
-            "text": "terms",
-            "marks": [
-              "l1"
-            ]
-          },
-          {
-            "_type": "span",
-            "_key": "a5",
-            "text": " or ",
-            "marks": []
-          },
-          {
-            "_type": "span",
-            "_key": "a6",
-            "text": "a page not published",
-            "marks": [
-              "l2"
-            ]
-          }
-        ],
-        "markDefs": [
-          {
-            "_key": "l1",
-            "_type": "link",
-            "link": {
-              "destination": "page",
-              "document": {
-                "type": "infoPage",
-                "slug": "terms",
-                "isHome": false,
-                "thumbnail": null
-              },
-              "url": null,
-              "sectionId": null
-            }
-          },
-          {
-            "_key": "l2",
-            "_type": "link",
-            "link": {
-              "destination": "page",
-              "document": null,
-              "url": null,
-              "sectionId": null
-            }
-          }
-        ]
-      },
-      {
-        "_type": "block",
-        "_key": "b",
-        "style": "normal",
-        "listItem": "bullet",
-        "level": 1,
-        "children": [
-          {
-            "_type": "span",
-            "_key": "b1",
-            "text": "Tell us about any medical condition.",
-            "marks": []
-          }
-        ],
-        "markDefs": []
-      },
-      {
-        "_type": "block",
-        "_key": "c",
-        "style": "normal",
-        "listItem": null,
-        "level": null,
-        "children": [
-          {
-            "_type": "span",
-            "_key": "c1",
-            "text": "The Paddock Wellness Club reserves the right to refuse participation.",
-            "marks": []
-          }
-        ],
-        "markDefs": []
-      }
-    ]
-  }
+  ]
 }

@@ -31,11 +31,14 @@ const PHONE_TOP = 'pt-[calc(57px_+_var(--spacing-80))]'
 
 /** The Health & Safety info page as Sanity holds it now, drawn on the server (app/waiver/page.tsx). */
 export type WaiverText = {
-  /** The page's title: where Figma has "Sauna & Cold Plunge Disclaimer". */
+  /** The page's title ("Health & Safety"): the waiver's name for a screen reader. Figma draws no title over the words. */
   title: string
-  /** When it was last published (`_updatedAt`), of the same read as the words: the version Sign sends (W89f). */
+  /** W90c2 (WQ157): the page's Last updated date ("2026-10-20"), of the same read as the words: the version Sign sends (W89f). */
   version: string
-  /** Its words, as the site's rich text draws them. */
+  /**
+   * W90c2 (WQ156): its parts as the info page has them (components/info/InfoParts.tsx): the sub-heading, "Last
+   * updated", the intro, the sections (all shut, as Figma's Sign frame draws them) and the closing line.
+   */
   text: ReactNode
 }
 
@@ -124,11 +127,13 @@ function NeedHelp() {
  * - `no_longer_valid` (a booking that has been or was cancelled, a link that fits nothing, no link at all): the one
  *   message, Visit The Paddock and Need help?, with nothing of any booking.
  *
- * The waiver's text is Sanity's Health & Safety info page, drawn on the server with its last published time, which
- * Sign sends as the version the guest read (W89f): the Worker signs nothing for a version that is no longer the
- * page's (`waiver_changed`: its words are shown, the text is read again and the box unticked). An event with a waiver
- * of its own has it under the text (Events settings' terms, then the event's extra waiver, as the Event page draws
- * them), signed with the same tick at the version the read gave. Until the text is there nothing can be signed.
+ * The waiver's text is Sanity's Health & Safety info page (W90c2, WQ156: its own parts, as the info page draws them,
+ * every section shut), drawn on the server with its Last updated date (WQ157), which Sign sends as the version the
+ * guest read (W89f): the Worker signs nothing for a version that is no longer the page's (`waiver_changed`: its words
+ * are shown, the text is read again and the box unticked). An event with a waiver of its own has it under the text
+ * (Events settings' terms, then the event's extra waiver, as the Event page draws them), signed with the same tick at
+ * the version the read gave. Until the text is there nothing can be signed: a page with no Last updated date is no
+ * waiver, and the page shows its fault words (`COPY.fault`) with Try again.
  */
 export function WaiverPage({ safety, eventTerms = null, readEventWaiver, ask = askWaiver, sign = signWaiver, link: takeLink = takeWaiverLink, saveCalendar = saveCalendarFile, summaryOpen = false }: WaiverPageProps) {
   const router = useRouter()
@@ -298,8 +303,8 @@ export function WaiverPage({ safety, eventTerms = null, readEventWaiver, ask = a
           {view.state === 'sign' && safety ? (
             <>
               <PageIntro eyebrow={COPY.consent} title={view.bookedBy ? COPY.bookedYouIn(guest.firstName, view.bookedBy) : COPY.youAreBookedIn(guest.firstName)} note={COPY.pleaseSign} heading={heading} />
-              <section aria-labelledby="waiver-text" data-waiver-text="" className="flex flex-col gap-32 text-text-primary">
-                <SectionTitle id="waiver-text">{safety.title}</SectionTitle>
+              {/* W90c2: the Health & Safety page's own parts (Figma 1303:43617), 64px under the intro and 64px above the tick. */}
+              <section aria-label={safety.title} data-waiver-text="" className="flex flex-col gap-32 text-text-primary">
                 {safety.text}
                 {event ? (
                   <Accordion label={COPY.eventWaiver} defaultOpen>

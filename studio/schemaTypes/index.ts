@@ -20,6 +20,7 @@ import { eventsSettings } from './eventsSettings'
 import { accordionItem, accordionList } from './objects/accordionList'
 import { galleryCarousel } from './objects/galleryCarousel'
 import { heroMedia } from './objects/heroMedia'
+import { infoSection, infoSectionText } from './objects/infoSection'
 import { leadText } from './objects/leadText'
 import { linkTo } from './objects/linkTo'
 import { media } from './objects/media'
@@ -74,6 +75,9 @@ export const schemaTypes = [
   leadText,
   moduleButton,
   planBenefit,
+  // W90c2 (WQ157): an info page's sections
+  infoSectionText,
+  infoSection,
 
   // A page's modules (05 Modules > Content)
   heroMedia,

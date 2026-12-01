@@ -18,7 +18,7 @@ import { PartySection } from '@/components/modules/checkout/PartySection'
 import { PaymentSection } from '@/components/modules/checkout/PaymentSection'
 import { useTurnstile } from '@/components/modules/checkout/useTurnstile'
 import { WalletButton } from '@/components/modules/checkout/WalletButton'
-import { ProductInfoPanel, type InfoTab } from '@/components/modules/shop/ProductInfoPanel'
+import { InfoPopup, type InfoDocument } from '@/components/info/InfoPopup'
 import type { CheckoutNoticeContent } from '@/components/modules/checkout/CheckoutNotice'
 import type { BagQuoteInput } from '@/contracts/bag'
 import { LinkButton } from '@/components/modules/checkout/parts'
@@ -81,7 +81,8 @@ const NONE_KEPT: Kept = { bookings: [], events: [], products: [], giftCards: [] 
 
 export type CheckoutProps = {
   offers: readonly Offer[]
-  info: Record<'safety' | 'eventWaiver' | 'terms', InfoTab | null>
+  /** What each Confirm tick's link opens (W90c2: one popup each, components/info/InfoPopup.tsx); null: nothing to show, and the link opens nothing. */
+  info: Record<'safety' | 'eventWaiver' | 'terms', InfoDocument | null>
   /** The seams a story or a test gives its own of: the Worker's three reads, the login's token, Supabase's code, Stripe, the order routes. */
   ask?: AskBagQuote
   askDetails?: AskDetails
@@ -812,13 +813,12 @@ export function Checkout({
     }
   }
 
-  // --- The popup the ticks' links open (WQ94).
-  const tabs = (['safety', 'eventWaiver', 'terms'] as const).flatMap((key) => {
-    const tab = info[key]
-    return tab && (key === 'terms' || ticks[key]) ? [tab] : []
+  // --- The popup the ticks' links open (WQ94). W90c2 (WQ156): one document each, as Figma draws them (no tabs).
+  const documents = (['safety', 'eventWaiver', 'terms'] as const).flatMap((key) => {
+    const document = info[key]
+    return document ? [document] : []
   })
-  const [infoOpen, setInfoOpen] = useState(false)
-  const [infoTab, setInfoTab] = useState('terms')
+  const [infoOpen, setInfoOpen] = useState<string | null>(null)
 
   const [summaryOpen, setSummaryOpen] = useState(openAtFirst)
   /** W90b2: "Try again" is asking who is signed in once more. */
@@ -1098,8 +1098,8 @@ export function Checkout({
               onAgreed={(change) => set({ agreed: { ...fields.agreed, ...change } })}
               errors={{ terms: errorAt('agreed.terms'), safety: errorAt('agreed.safety'), eventWaiver: errorAt('agreed.eventWaiver') }}
               onOpen={(page) => {
-                setInfoTab(info[page] ? page : (tabs[0]?.id ?? 'terms'))
-                if (tabs.length > 0) setInfoOpen(true)
+                // A document Sanity doesn't hold (or couldn't be read) has no popup to open.
+                if (info[page]) setInfoOpen(info[page].id)
               }}
               // The page's own problems first (each a link to its field); with none, what the last press came to.
               notice={checked && problems.length > 0 ? { type: 'errors', problems } : pressNotice}
@@ -1147,7 +1147,7 @@ export function Checkout({
           </StickyColumn>
         ) : null}
       </Grid>
-      <ProductInfoPanel open={infoOpen} tabs={tabs} tab={infoTab} onTab={setInfoTab} onClose={() => setInfoOpen(false)} label={COPY.termsLink} />
+      <InfoPopup documents={documents} open={infoOpen} onClose={() => setInfoOpen(null)} />
     </div>
   )
 }

@@ -1,10 +1,13 @@
 import type { Metadata } from 'next'
 import { connection } from 'next/server'
 
+import { InfoParts } from '@/components/info/InfoParts'
 import { RichText } from '@/components/ui/RichText'
 import { WaiverPage, type WaiverText } from '@/components/waiver/WaiverPage'
 import { WAIVER_COPY as COPY } from '@/lib/confirmation/words'
 import { readEventsSettings } from '@/lib/events/pages'
+import { HEALTH_AND_SAFETY_SLUG } from '@/lib/info/health-and-safety'
+import { waiverVersion } from '@/lib/info/view'
 import { readSanity } from '@/lib/sanity/read'
 
 import { readEventWaiver } from './actions'
@@ -13,8 +16,12 @@ import { readEventWaiver } from './actions'
 // valid". The guest's link is what follows `#`, which no browser sends to any server, so nothing here knows whose page
 // it is: the page itself is drawn in the browser (components/waiver/WaiverPage.tsx), which reads the link, takes it off
 // the address and asks the Worker with it in a request's body. The server reads only what the link can't give: the
-// waiver's own words (WQ94: the Health & Safety info page) with the time they were last published, which is the
-// version a guest signs (W89f), and Events settings' terms (the first part of an event's own waiver).
+// waiver's own words and Events settings' terms (the first part of an event's own waiver).
+//
+// W90c2 (WQ156, WQ157): the waiver's words are the Health & Safety info page's parts, from the info page's own read
+// (one source: the sub-heading, the Last updated date, the intro, the sections and the closing line), and the version
+// a guest signs is that page's Last updated date, from the same answer as the words. A page with no date is no waiver:
+// nothing can be signed against it (the Worker refuses it too), so the page is told there are no words.
 //
 // Kept out of search, and it tells no other site where a visitor came from (`referrer`: no Referer header at all on
 // anything this page asks for or links to).
@@ -25,14 +32,13 @@ export const metadata: Metadata = {
   referrer: 'no-referrer',
 }
 
-/** The Health & Safety info page's address after /info/ (the Worker reads its version by the same slug: server/rules/orders/waiver-version.ts). */
-const HEALTH_AND_SAFETY = 'health-and-safety'
-
-/** The waiver's words with their own last published time; null when Sanity has no such page, or can't be read just now. */
+/** The waiver's words with their own Last updated date; null when Sanity has no such page, it has no date, or it can't be read just now. */
 async function readWaiverText(): Promise<WaiverText | null> {
   try {
-    const page = await readSanity('waiverPage', HEALTH_AND_SAFETY)
-    return page ? { title: page.title, version: page.updatedAt, text: <RichText blocks={page.body} /> } : null
+    const page = await readSanity('infoPage', HEALTH_AND_SAFETY_SLUG)
+    const version = page ? waiverVersion(page) : null
+    // Figma's Sign frame draws every section shut (989:5376).
+    return page && version ? { title: page.title, version, text: <InfoParts page={page} firstOpen={false} outline="part" /> } : null
   } catch {
     return null
   }

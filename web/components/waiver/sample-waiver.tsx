@@ -1,32 +1,29 @@
+import { InfoParts } from '@/components/info/InfoParts'
+import { HEALTH_AND_SAFETY, paragraph } from '@/components/info/sample-info'
 import { RichText } from '@/components/ui/RichText'
 import type { WaiverViewOutput } from '@/contracts/order-view'
-import type { RichText as RichTextBlocks } from '@/lib/sanity/schemas'
 
 import type { WaiverText } from './WaiverPage'
 
 // W90c: what the waiver page's stories are drawn from: the Worker's waiver read as it answers each state (contracts/
 // order-view.ts), with Figma's own names and times (Guest waiver "Sign" 989:5376: Jim, booked in by Bob Test, Contrast
-// Therapy at 08:00 on Thursday 12 November), and the Health & Safety info page as Sanity holds one (a title and one
-// rich text: Figma's opening and closing paragraphs; its eight accordion sections have no place in Sanity yet).
+// Therapy at 08:00 on Thursday 12 November). W90c2 (WQ156): the waiver's words are the Health & Safety info page's own
+// parts (components/info/sample-info.ts), drawn as the server draws them for this page: every section shut.
 
-const paragraph = (key: string, text: string): RichTextBlocks[number] => ({ _type: 'block', _key: key, style: 'normal', listItem: null, level: null, children: [{ _type: 'span', _key: `${key}s`, text, marks: [] }], markDefs: [] })
-const bullet = (key: string, text: string): RichTextBlocks[number] => ({ ...paragraph(key, text), listItem: 'bullet', level: 1 })
+/** The waiver's words as the server hands them to the page, with the page's Last updated date (WQ157: the version signed). */
+export const SAMPLE_WAIVER_TEXT: WaiverText = { title: HEALTH_AND_SAFETY.title, version: '2026-10-20', text: <InfoParts page={HEALTH_AND_SAFETY} firstOpen={false} outline="part" /> }
 
-export const SAMPLE_WAIVER_BODY: RichTextBlocks = [
-  paragraph('a', 'By making a booking and using the facilities at The Paddock Wellness Club, you acknowledge that you have read, understood and agree to the following health and safety guidelines.'),
-  bullet('b', 'Tell us before your session about any medical condition that heat or cold could affect.'),
-  bullet('c', 'Leave the sauna or the plunge at once if you feel unwell.'),
-  paragraph('d', "The Paddock Wellness Club reserves the right to refuse or terminate participation where a guest's behaviour presents a risk to themselves, other guests or staff."),
-]
-
-/** The waiver's words as the server hands them to the page, with the time they were last published. */
-export const SAMPLE_WAIVER_TEXT: WaiverText = { title: 'Sauna & Cold Plunge Disclaimer', version: '2026-11-27T10:15:02Z', text: <RichText blocks={SAMPLE_WAIVER_BODY} /> }
-
-/** The same page published again since: what the server hands over after a refresh. */
+/** The same page with its waiver changed and its date moved: what the server hands over after a refresh. */
 export const SAMPLE_WAIVER_TEXT_UPDATED: WaiverText = {
-  title: 'Sauna & Cold Plunge Disclaimer',
-  version: '2026-12-01T09:00:00Z',
-  text: <RichText blocks={[...SAMPLE_WAIVER_BODY, paragraph('e', 'Children under 18 may not use the sauna or the plunge.')]} />,
+  title: HEALTH_AND_SAFETY.title,
+  version: '2026-12-01',
+  text: (
+    <InfoParts
+      page={{ ...HEALTH_AND_SAFETY, lastUpdated: '2026-12-01', closing: [...HEALTH_AND_SAFETY.closing, paragraph('e', 'Children under 18 may not use the sauna or the plunge.')] }}
+      firstOpen={false}
+      outline="part"
+    />
+  ),
 }
 
 /** Events settings' terms, as the server draws them for an event's own waiver. */
@@ -61,7 +58,7 @@ export const SIGN_VIEW: WaiverViewOutput = {
 export const SIGNED_VIEW: WaiverViewOutput = {
   ...SIGN_VIEW,
   state: 'signed',
-  waivers: { healthAndSafety: { slug: 'health-and-safety', signed: { version: '2026-11-27T10:15:02Z', at: '2026-11-10T19:02:11Z' } }, event: null },
+  waivers: { healthAndSafety: { slug: 'health-and-safety', signed: { version: '2026-10-20', at: '2026-11-10T19:02:11Z' } }, event: null },
 }
 
 /** "Guest waiver — Link no longer valid": every dead link's answer, with nothing of any booking. */
@@ -90,7 +87,7 @@ export const EVENT_SIGNED_VIEW: WaiverViewOutput = {
   ...EVENT_SIGN_VIEW,
   state: 'signed',
   waivers: {
-    healthAndSafety: { slug: 'health-and-safety', signed: { version: '2026-11-27T10:15:02Z', at: '2026-12-20T10:00:00Z' } },
+    healthAndSafety: { slug: 'health-and-safety', signed: { version: '2026-10-20', at: '2026-12-20T10:00:00Z' } },
     event: { sanityEventId: 'event-aufguss', version: '3f9a1c0b7d2e', signed: { version: '3f9a1c0b7d2e', at: '2026-12-20T10:00:00Z' } },
   },
 }

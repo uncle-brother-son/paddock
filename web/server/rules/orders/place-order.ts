@@ -280,7 +280,7 @@ export function bookingsToWrite(
   listForm: boolean,
   /**
    * W89c (W89a plan L14): the website's account holder ticked the Health & Safety waiver at checkout: its version (the
-   * info page's last published date, WQ94), recorded on their own seat (method `checkout`). Null or missing: none, as
+   * info page's Last updated date, WQ157), recorded on their own seat (method `checkout`). Null or missing: none, as
    * every staff booking.
    */
   holderWaiverVersion: string | null = null
@@ -714,7 +714,7 @@ function eventsToWrite(
 
 /**
  * W89c (W89a plan L14): the website's account holder's own waivers at checkout, for each event they attend: the Health &
- * Safety version (the info page's last published date, WQ94), and whether they ticked the event's own waiver.
+ * Safety version (the info page's Last updated date, WQ157), and whether they ticked the event's own waiver.
  */
 export interface HolderWaivers {
   safety: string | null

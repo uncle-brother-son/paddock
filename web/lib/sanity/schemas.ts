@@ -63,19 +63,26 @@ export const linkSchema = z.object({
 })
 export type Link = z.infer<typeof linkSchema>
 
+const richTextBlockSchema = z.object({
+  _type: z.literal('block'),
+  _key: z.string(),
+  style: z.literal('normal'),
+  listItem: z.literal('bullet').nullable(),
+  level: z.number().nullable(),
+  children: z.array(z.object({ _type: z.literal('span'), _key: z.string(), text: z.string(), marks: z.array(z.string()) })),
+  markDefs: z.array(z.object({ _key: z.string(), _type: z.literal('link'), link: linkSchema })),
+})
+
 /** Rich text: paragraphs and bullets of plain, bold and linked words. */
-export const richTextSchema = z.array(
-  z.object({
-    _type: z.literal('block'),
-    _key: z.string(),
-    style: z.literal('normal'),
-    listItem: z.literal('bullet').nullable(),
-    level: z.number().nullable(),
-    children: z.array(z.object({ _type: z.literal('span'), _key: z.string(), text: z.string(), marks: z.array(z.string()) })),
-    markDefs: z.array(z.object({ _key: z.string(), _type: z.literal('link'), link: linkSchema })),
-  }),
-)
+export const richTextSchema = z.array(richTextBlockSchema)
 export type RichText = z.infer<typeof richTextSchema>
+
+/**
+ * W90c2 (WQ157): the text of an info page's section: rich text whose blocks may also be sub-headings (`h3`: Terms &
+ * Conditions' "1.1 Making a booking"; the site numbers them from their order, lib/info/view.ts).
+ */
+export const sectionTextSchema = z.array(richTextBlockSchema.extend({ style: z.enum(['normal', 'h3']) }))
+export type SectionText = z.infer<typeof sectionTextSchema>
 
 export const seoSchema = z.object({ title: text, description: text, shareImage: pictureSchema.nullable() })
 export type Seo = z.infer<typeof seoSchema>
@@ -236,19 +243,29 @@ export const contentPageSchema = z.object({
 })
 export type ContentPage = z.infer<typeof contentPageSchema>
 
+/** W90c2 (WQ157): one section of an info page: its heading (without its number) and what opens beneath it. */
+export const infoSectionSchema = z.object({ key: z.string(), heading: z.string(), body: sectionTextSchema })
+export type InfoSection = z.infer<typeof infoSectionSchema>
+
+/**
+ * An info page. W90c2 (WQ157): the parts Figma draws, each of which may be empty: `subHeading`, `lastUpdated` (a day,
+ * "2026-10-20": on the Health & Safety page also the waiver's version), `intro`, `sections` and `closing`; `body` is
+ * the page's plain text (paragraphs, bullets and headings with no numbers), for words that are in no section.
+ */
 export const infoPageSchema = z.object({
   id: z.string(),
   title: z.string(),
   slug: z.string(),
   thumbnail: mediaSchema.nullable(),
-  body: richTextSchema,
+  subHeading: text,
+  lastUpdated: text,
+  intro: richTextSchema,
+  body: sectionTextSchema,
+  sections: z.array(infoSectionSchema),
+  closing: richTextSchema,
   seo: seoSchema.nullable(),
 })
 export type InfoPage = z.infer<typeof infoPageSchema>
-
-/** W90c: the Health & Safety info page as a guest's waiver page draws it; `updatedAt`: when it was last published, the version Sign sends. */
-export const waiverPageSchema = z.object({ title: z.string(), updatedAt: z.string(), body: richTextSchema })
-export type WaiverPage = z.infer<typeof waiverPageSchema>
 
 /** The left menu of the info pages, in order. */
 export const infoMenuSchema = z.array(infoPageLinkSchema)

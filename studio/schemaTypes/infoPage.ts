@@ -1,12 +1,15 @@
-import { defineField, defineType } from 'sanity'
+import { defineArrayMember, defineField, defineType } from 'sanity'
 import { InfoOutlineIcon } from '@sanity/icons'
-import { checkSlug } from '../lib/checks'
+import { checkLastUpdated, checkSlug } from '../lib/checks'
 import { isSlugFree } from '../lib/slugs'
 import { previousSlugs } from './fields/previousSlugs'
 import { NO_THUMBNAIL_AT_FIRST, thumbnail, THUMBNAIL_PREVIEW, thumbnailMedia } from './fields/thumbnail'
 import { NO_SEO_AT_FIRST } from './objects/seo'
 
 // Terms, Privacy, Health & Safety and the like, at /info/[slug] (WQ26).
+// W90c2 (WQ157): the parts Figma draws on an info page, each optional: a sub-heading, the Last Updated date, an intro,
+// numbered sections that open and close, and a closing text. The older single Text is kept, and still shown, for a
+// page not moved to sections yet.
 export const infoPage = defineType({
   name: 'infoPage',
   title: 'Info Page',
@@ -31,10 +34,45 @@ export const infoPage = defineType({
     previousSlugs,
     thumbnail,
     defineField({
+      name: 'subHeading',
+      title: 'Sub-heading',
+      type: 'string',
+      description: 'The line above the date. For example "Sauna & Cold Plunge Disclaimer"',
+    }),
+    defineField({
+      name: 'lastUpdated',
+      title: 'Last Updated',
+      type: 'date',
+      description:
+        'Shown on the page as "Last updated: 20 October 2026". On the Health & Safety page it is also the version of the waiver people sign: move it only when the waiver itself changes. Saving the page without moving the date asks nobody to sign again',
+      options: { dateFormat: 'D MMMM YYYY' },
+      validation: (rule) => rule.custom((date, context) => checkLastUpdated(date, (context.document?.slug as { current?: string } | undefined)?.current)),
+    }),
+    defineField({
+      name: 'intro',
+      title: 'Intro',
+      type: 'richText',
+      description: 'The text above the sections',
+    }),
+    defineField({
       name: 'body',
       title: 'Text',
+      type: 'infoSectionText',
+      description:
+        'For a page with no sections that open and close (Lost & Found). A Sub-heading here has no number. Shown under the intro, above any sections: empty it once its words have moved into sections',
+    }),
+    defineField({
+      name: 'sections',
+      title: 'Sections',
+      type: 'array',
+      description: 'Each opens and closes on the page, the first open. The site numbers them in this order (1, 2, 3): leave the numbers out',
+      of: [defineArrayMember({ type: 'infoSection' })],
+    }),
+    defineField({
+      name: 'closing',
+      title: 'Closing Text',
       type: 'richText',
-      validation: (rule) => rule.required(),
+      description: 'The text under the sections',
     }),
     defineField({
       name: 'menuOrder',

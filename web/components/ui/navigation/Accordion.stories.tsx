@@ -84,6 +84,31 @@ export const Open: Story = {
   },
 }
 
+/**
+ * W90c2: an info page's section (Health & Safety 2031:47059), which is no instance of Figma's Accordion: the same card
+ * with what it holds 24px under the heading and nothing more beneath it but the card's own 16px, and its heading a
+ * heading of the page that holds the button.
+ */
+export const InfoSection: Story = {
+  name: 'An info page’s section: 24px under the heading, 16px beneath',
+  args: { label: '1. Health & Medical Conditions', defaultOpen: true, spacing: 'section', headingLevel: 2 },
+  play: async ({ canvasElement }) => {
+    await document.fonts.ready
+    for (const accordion of accordions(canvasElement)) {
+      const { button, heading, chevron, held } = partsOf(accordion)
+      const words = held.querySelector('p')!
+      const [box, buttonBox, headingBox, chevronBox, wordsBox] = [accordion, button, heading, chevron, words].map((part) => part.getBoundingClientRect()) as [DOMRect, DOMRect, DOMRect, DOMRect, DOMRect]
+      // The button is still the whole of the heading's row, inside an h2 that takes its place.
+      await expect([button.parentElement?.tagName, near(buttonBox.width), near(buttonBox.top - box.top), near(buttonBox.left - box.left)]).toEqual(['H2', 698, 0, 0])
+      await expect([near(headingBox.left - box.left), near(headingBox.top - box.top), near(box.right - chevronBox.right), near(chevronBox.left - headingBox.right)]).toEqual([16, 16, 16, 8])
+      await expect(button.getAttribute('aria-expanded')).toBe('true')
+      await expect(held).toHaveAccessibleName('1. Health & Medical Conditions')
+      // What it holds: 24px under the heading's row (as tall as the chevron), as wide as the heading, 16px above the card's foot.
+      await expect([near(wordsBox.top - (box.top + 16 + 9)), near(wordsBox.width - headingBox.width), near(box.bottom - wordsBox.bottom)]).toEqual([24, 0, 16])
+    }
+  },
+}
+
 /** By the keyboard: Tab reaches the heading, Enter and Space open and shut it. */
 export const Keyboard: Story = {
   play: async ({ canvasElement }) => {

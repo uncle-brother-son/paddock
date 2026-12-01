@@ -44,6 +44,8 @@ export function FrameShell({ variant = 'global', content, bookAddOns = [], child
             global={<Footer content={content.footer} />}
             // W90c: the same footer in Dark, under an order's confirmation and a guest's waiver.
             dark={<Footer content={content.footer} theme="dark" />}
+            // W90c2: and in Fjord, under an info page.
+            fjord={<Footer content={content.footer} theme="fjord" />}
             checkout={<Footer variant="checkout" theme="dark" content={content.footer} />}
           />
         </PageTransition>

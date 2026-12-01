@@ -1,5 +1,6 @@
 // What the Studio refuses, as plain functions: each answers true, or the words an editor sees. No Sanity import here,
 // so web/lib/sanity/studio-checks.test.ts can test them (the website's build has no Studio packages).
+import { HEALTH_AND_SAFETY_SLUG } from '../../web/lib/info/health-and-safety'
 import { DEFAULT_SECTION_IDS, SECTION_ID_PATTERN } from '../../web/lib/modules/section'
 import { slugProblem, type SlugPlace } from '../../web/lib/routes/reserved-slugs'
 
@@ -203,6 +204,15 @@ export function checkRowCells(cells: readonly unknown[] | undefined, columns: re
 /** An opening time, 24-hour ("09:00"). */
 export function checkTime(time: string | undefined): Verdict {
   return !time || /^([01]\d|2[0-3]):[0-5]\d$/.test(time) ? true : 'Use the 24-hour time, for example 09:00.'
+}
+
+/**
+ * W90c2 (WQ157): an info page's Last Updated date is optional, but not on the Health & Safety page: that date is the
+ * version a waiver is signed at, and with none nothing can be signed (the Worker refuses it).
+ */
+export function checkLastUpdated(date: string | undefined, slug: string | undefined): Verdict {
+  if (date || slug !== HEALTH_AND_SAFETY_SLUG) return true
+  return 'Set the date. On this page it is the version of the waiver people sign: with no date nobody can sign it or book online.'
 }
 
 export const VALIDITY_PLACEHOLDER = '{validity}'

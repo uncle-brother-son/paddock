@@ -4,7 +4,7 @@ import { cache } from 'react'
 import { isReservedSlug } from '@/lib/routes/reserved-slugs'
 import { readSanity } from '@/lib/sanity/read'
 import { movedAddress, type SluggedPlace } from '@/lib/sanity/redirects'
-import type { ContentPage, InfoPage } from '@/lib/sanity/schemas'
+import type { ContentPage, InfoMenu, InfoPage } from '@/lib/sanity/schemas'
 
 // The pages Sanity holds (W73b): the home page at /, a content page at /[slug], an info page at /info/[slug]. Each
 // is read once for a request (React's `cache`), though its route asks twice: for its title and for the page itself.
@@ -46,4 +46,10 @@ export const findInfoPage = cache(async (slug: string): Promise<Found<InfoPage>>
   await connection()
   const page = await readSanity('infoPage', slug)
   return page ? { page, movedTo: null } : goneFrom('info', slug)
+})
+
+/** W90c2 (WQ158): every info page, in the order of the info pages' side menu. */
+export const readInfoMenu = cache(async (): Promise<InfoMenu> => {
+  await connection()
+  return readSanity('infoMenu')
 })

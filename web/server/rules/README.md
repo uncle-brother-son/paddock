@@ -3910,9 +3910,16 @@ orders owe no email (WQ137 is the website's checkout), so no recording moves.
   (the new order to fulfil; unset: that email fails and is listed), `EMAIL_SITE_URL` (links and pictures; unset: the
   live domain), `LINK_SIGNING_SECRET` (W89c). Under vitest no real fetch reaches Resend.
 - **Sign's version** (the lead's change to W89e decision 1): Sign takes the versions the page read and showed
-  (`version`, the Health & Safety page's `_updatedAt` from the page's own Sanity read; `eventVersion`, the read's
+  (`version`, the Health & Safety page's version from the page's own Sanity read; `eventVersion`, the read's
   `waivers.event.version`); either not the version now is refused (`waiver_changed`, "The waiver has just been updated.
   Please read it again before signing."), nothing signed; the event's is checked under the event's hold.
+- **The Health & Safety version is the page's Last updated date (W90c2, WQ157; replaces WQ94's last published time):**
+  `orders/waiver-version.ts` reads the info page's `lastUpdated` (the date staff set in the Studio, "2026-12-01"), not
+  `_updatedAt`. It is what a checkout acceptance, Book now's earlier acceptance (WQ149) and a guest's Sign all record and
+  compare. A save that leaves the date alone is the same version (nobody signs again); moving the date is a new one
+  (`waiver_changed` for a page drawn before). No date, or anything that is not a day: no version, so Sign and an order
+  with someone attending are refused (`waiver_unavailable`), nothing written. Tests: `orders/waiver-version.test.ts`,
+  `waivers/waiver-last-updated.test.ts` (through the routes, with a stand-in Sanity holding both fields).
 - Tests: `email/outbox.test.ts` (one row per key, written with T2 and rolled back with it, T1 with nothing to pay, sent
   once when the drain and the schedule race, the schedule's own env, retried then listed, given up at once, Resend's
   answers, the time limit, no code in any email but the gift card's, each email's contents, the signed copy only on a real

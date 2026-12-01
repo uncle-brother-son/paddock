@@ -86,12 +86,13 @@ export const askWaiver: AskWaiver = async (link) => {
 
 /**
  * What Sign came to: the page again (signed, or as it now is); refused with nothing written, in the Worker's words
- * (`waiver_changed`: the text was updated since the page drew it; `waiver_unavailable`: it couldn't be read just now;
+ * (`waiver_changed`: the waiver's date has moved since the page drew it; `waiver_unavailable`: it couldn't be read just
+ * now, or the page has no Last updated date;
  * `details_needed`); or no answer the page can read, which says nothing of whether it was signed.
  */
 export type WaiverSigned = { kind: 'answer'; view: WaiverViewOutput } | { kind: 'refused'; reason: string | null; message: string } | { kind: 'fault' }
 
-/** `version`: the Health & Safety page's last published time as this page drew it; `eventVersion`: the read's own, for an event with its own waiver. */
+/** `version`: the Health & Safety page's Last updated date as this page drew it (W90c2, WQ157: "2026-10-20"); `eventVersion`: the read's own, for an event with its own waiver. */
 export type SignAsk = { link: string; version: string; eventVersion: string | null }
 
 export type SignWaiver = (ask: SignAsk) => Promise<WaiverSigned>

@@ -13,8 +13,8 @@
 // The answer holds what the page shows and no more (W89a plan 7): the guest's own name and email, the booker's name,
 // the session or event, and what was signed. Never another guest, a price, or a date of birth.
 //
-// Sign (`email_link`, plan 6.3) records the waiver on that row only: the Health & Safety page's version now (WQ94: its
-// last published date, read from Sanity as T1 reads it at checkout; unreadable, nothing is written), and for an event
+// Sign (`email_link`, plan 6.3) records the waiver on that row only: the Health & Safety page's version now (WQ157: its
+// Last updated date, read from Sanity as T1 reads it at checkout; unreadable, nothing is written), and for an event
 // with its own waiver that one too, at the event's version (as staff check it). The booking (or the event) is held FOR
 // SHARE first, then one guarded statement, so a cancel at the same moment is either before (nothing signed) or after;
 // a waiver already signed keeps how and when it was signed (safe twice). An audit row says it was the guest's link.
@@ -200,8 +200,8 @@ RETURNING ea.event_booking_id AS booking_id, ea.waiver_version, ea.event_waiver_
 
 /**
  * What Sign needs from outside the database: the Health & Safety page's version now (waiver-version.ts), and (W89f, the
- * lead's change to W89e decision 1) the versions the page read and showed: the Health & Safety page's last published
- * time, and for an event with its own waiver, the event's waiver version as the page's read gave it.
+ * lead's change to W89e decision 1) the versions the page read and showed: the Health & Safety page's Last updated
+ * date (W90c2, WQ157), and for an event with its own waiver, the event's waiver version as the page's read gave it.
  */
 export interface SignWaiverDeps {
   waiverVersion: () => Promise<string | null>

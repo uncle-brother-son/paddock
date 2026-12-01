@@ -108,28 +108,62 @@ describe('W72a: galleries and categories', () => {
       'product',
       'productCards',
       'sessionPassCards',
-      // W90c: the Health & Safety page for a guest's waiver page (briefs/W90c-logs/tools/gen-waiver-sample.mjs).
-      'waiverPage',
+    ])
+    // W90c2: W90c's read of its own for a guest's waiver page is gone: the info page's read carries the waiver's date.
+    expect(Object.keys(reads)).not.toContain('waiverPage')
+  })
+
+  // W90c2 (WQ156, WQ157): an info page's parts, and the Health & Safety page as the waiver. Its sample was made by the
+  // real engine (briefs/W90c2-logs/tools/gen-info-samples.mjs, in the staff app repo) over: Terms, published, with every
+  // part and W82's thumbnail and text; a draft of it changed later, with another date; a page with none of the new
+  // parts; and a content page with the same slug.
+  const texts = (blocks: Array<{ style: string; listItem: string | null; children: Array<{ text: string }> }>) => blocks.map((block) => [block.style, block.listItem, block.children.map((span) => span.text).join('')])
+
+  it("W90c2: an info page has its sub-heading, its Last updated date, its intro, its sections in order and its closing text", () => {
+    const page = answers.infoPage
+    expect([page.subHeading, page.lastUpdated]).toEqual(['The Paddock Wellness Club', '2026-10-20'])
+    expect(texts(page.intro)).toEqual([
+      ['normal', null, 'Welcome to The Paddock Wellness Club.'],
+      ['normal', null, 'Please read these carefully before your visit.'],
+    ])
+    // A section with no heading is left out; one with no text yet has none; the numbers are the site's (lib/info/view.ts).
+    expect(page.sections.map((section) => [section.key, section.heading])).toEqual([
+      ['s1', 'Health & Medical Conditions'],
+      ['s2', 'Bookings & Payments'],
+      ['s3', 'Contact us'],
+    ])
+    expect(texts(page.sections[0]!.body)).toEqual([
+      ['normal', 'bullet', 'You confirm that you are fit to take part.'],
+      ['normal', 'bullet', 'You must not use the facilities under the influence of alcohol.'],
+    ])
+    // A sub-heading is the Studio's `h3`; a style the site doesn't know is a paragraph.
+    expect(texts(page.sections[1]!.body)).toEqual([
+      ['h3', null, 'Making a booking'],
+      ['normal', null, 'All standard sessions must be booked in advance.'],
+      ['h3', null, 'Session pricing'],
+      ['normal', null, 'Prices vary. See the shop'],
+    ])
+    expect(page.sections[2]!.body).toEqual([])
+    expect(texts(page.closing)).toEqual([['normal', null, 'We look forward to welcoming you to The Paddock Wellness Club.']])
+    // The older text is still read.
+    expect(texts(page.body)).toEqual([
+      ['normal', null, 'Soft and warm. See the terms or a page not published'],
+      ['normal', 'bullet', 'A bullet'],
     ])
   })
 
-  // W90c: a guest's waiver page draws the Health & Safety info page and sends its last published time as the version
-  // signed (W89f), so both come from the one answer. Its sample was made by the real engine over the published page,
-  // a draft of it changed later, another info page changed later still and a content page with the same slug.
-  it('W90c: the waiver page is the published info page at its slug, with its own last published time', async () => {
-    expect([answers.waiverPage.title, answers.waiverPage.updatedAt]).toEqual(['Sauna & Cold Plunge Disclaimer', '2026-11-27T10:15:02Z'])
-    expect(answers.waiverPage.body.map((block) => [block.listItem, block.children.map((span) => span.text).join('')])).toEqual([
-      [null, 'By making a booking you agree to the health and safety guidelines. See the terms or a page not published'],
-      ['bullet', 'Tell us about any medical condition.'],
-      [null, 'The Paddock Wellness Club reserves the right to refuse participation.'],
-    ])
-    // The text and the time are one document's, in one projection: never a second read's.
-    expect(reads.waiverPage.query).toMatch(/^\*\[_type == "infoPage" && !\(_id in path\("drafts\.\*\*"\)\) && slug\.current == \$slug\]\[0\]\{\n {2}title, "updatedAt": _updatedAt, "body": /)
-    // The time is the field the Worker reads as the version (server/rules/orders/waiver-version.ts).
-    expect(reads.waiverPage.query).toContain('"updatedAt": _updatedAt')
-    fetched.mockResolvedValue(answers.waiverPage)
-    expect((await readSanity('waiverPage', 'health-and-safety'))?.updatedAt).toBe('2026-11-27T10:15:02Z')
-    expect(fetched).toHaveBeenCalledWith(reads.waiverPage.query, { slug: 'health-and-safety' })
+  it('W90c2: the waiver is the info page: its words and its Last updated date are one document, in one answer', async () => {
+    // The date is the published page's, not its draft's (2026-12-01), and never when the document was last saved.
+    expect(answers.infoPage.lastUpdated).toBe('2026-10-20')
+    expect(reads.infoPage.query).toMatch(/^\*\[_type == "infoPage" && !\(_id in path\("drafts\.\*\*"\)\) && slug\.current == \$slug\]\[0\]\{\n/)
+    expect(reads.infoPage.query).toContain('\n  subHeading, lastUpdated,\n')
+    expect(reads.infoPage.query).not.toContain('_updatedAt')
+    fetched.mockResolvedValue(answers.infoPage)
+    expect((await readSanity('infoPage', 'health-and-safety'))?.lastUpdated).toBe('2026-10-20')
+    expect(fetched).toHaveBeenCalledWith(reads.infoPage.query, { slug: 'health-and-safety' })
+    // A page with none of the new parts (as every live page is until its words are entered) reads each of them empty.
+    const old = { ...answers.infoPage, subHeading: null, lastUpdated: null, intro: [], sections: [], closing: [] }
+    expect(reads.infoPage.schema.parse(old)).toEqual(old)
   })
 
   // W77: each add-on's first picture, for the booking panel's cards. Its sample was made by the real engine
