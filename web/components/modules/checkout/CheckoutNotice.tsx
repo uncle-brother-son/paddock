@@ -7,8 +7,17 @@ import type { Problem } from '@/lib/checkout/check'
 import { CHECKOUT_COPY as COPY } from '@/lib/checkout/words'
 import { DURATION_LONG, EASE_SMOOTH } from '@/lib/motion/tokens'
 
-/** Figma's three types: the problems with Pay; a payment the bank didn't confirm (W90b); a total changed at Pay (W90b). */
-export type CheckoutNoticeContent = { type: 'errors'; problems: readonly Problem[] } | { type: 'payment not confirmed' } | { type: 'total changed'; total: string }
+/**
+ * Figma's three types: the problems with Pay; a payment the bank didn't confirm; a total changed at Pay. W90b: a
+ * payment that wasn't taken has the Worker's own words when it gives them (a membership that couldn't be set up, a
+ * card that couldn't be saved: `message`), and any other refusal is its words alone (`words`), drawn as the other
+ * one-line types are.
+ */
+export type CheckoutNoticeContent =
+  | { type: 'errors'; problems: readonly Problem[] }
+  | { type: 'payment not confirmed'; message?: string }
+  | { type: 'total changed'; total: string }
+  | { type: 'words'; message: string }
 
 type Lenis = ReturnType<typeof useLenis>
 
@@ -61,9 +70,10 @@ export function CheckoutNotice({ notice }: { notice: CheckoutNoticeContent }) {
       </div>
     )
   }
+  const words = notice.type === 'total changed' ? COPY.totalChanged(notice.total) : notice.type === 'words' ? notice.message : (notice.message ?? COPY.paymentNotConfirmed)
   return (
     <div role="alert" data-checkout-notice={notice.type}>
-      <p className="text-copy-12 text-text-error">{notice.type === 'payment not confirmed' ? COPY.paymentNotConfirmed : COPY.totalChanged(notice.total)}</p>
+      <p className="text-copy-12 text-text-error">{words}</p>
     </div>
   )
 }

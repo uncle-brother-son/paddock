@@ -1,6 +1,7 @@
 import type { BagQuoteInput } from '@/contracts/bag'
 import { websiteOrderOutputSchema, type CustomerOrderInput } from '@/contracts/website-order'
-import { TURNSTILE_HEADER } from '@/lib/checkout/api'
+import { ORDER_ADDRESS, TURNSTILE_HEADER } from '@/lib/checkout/api'
+import { confirmationAddress } from '@/lib/routes/checkout'
 import { askBagQuote, type AskBagQuote } from '@/lib/shop/bag-quote'
 import type { BookingLine } from '@/lib/shop/bag'
 
@@ -10,10 +11,13 @@ import type { BookingLine } from '@/lib/shop/bag'
 // places it through the customer's order route (`bookNow: true`, which asks the rule again) and opens the order's
 // confirmation page. The panel never decides which itself; nothing here works a price out.
 
-export const CUSTOMER_ORDERS = '/api/v1/customer/orders'
+export const CUSTOMER_ORDERS = ORDER_ADDRESS.customer
 
-/** The order's confirmation page (docs/url-map.md 11.1; W90c builds it). */
-export const confirmationAddress = (orderId: string): string => `/checkout/confirmation/${encodeURIComponent(orderId)}`
+/**
+ * The order's confirmation page (docs/url-map.md 11.1; W90c builds it). W90b: the one address the checkout's own paid
+ * order goes to (lib/routes/checkout.ts), so Book now lands on the confirmation the same way.
+ */
+export { confirmationAddress }
 
 /** The panel's one line, as the quote and the order take it (the bag's own line id is not needed: it is never in the bag). */
 const LINE_ID = 'book-now'

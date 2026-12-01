@@ -336,6 +336,14 @@ export function removeFromBag(lineId: string): void {
   save(items().filter((item) => item.lineId !== lineId))
 }
 
+/**
+ * W90b (W89a plan 3.1 step 8, backend log 18): the bag emptied, and the header's count with it. Only ever called when
+ * an order is paid (lib/checkout/place-order.ts): a payment that failed, or one still being confirmed, keeps the bag.
+ */
+export function emptyBag(): void {
+  bagStore.setState({ items: [], added: null })
+}
+
 /** The London days of the sessions in the bag (WQ116: one booking a day), but the line being changed. */
 export function bookingDaysInBag(bag: readonly BagItem[], londonDay: (startsAt: string) => string | null, but: string | null = null): Set<string> {
   const days = new Set<string>()

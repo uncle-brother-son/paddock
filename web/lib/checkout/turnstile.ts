@@ -25,6 +25,29 @@ export const TURNSTILE_SCRIPT = 'https://challenges.cloudflare.com/turnstile/v0/
 /** How long a press waits for a token before it gives up (a check the visitor never finishes). */
 export const TOKEN_WAIT_MS = 60_000
 
+/** How long a token asked for ahead of its press is still handed to it. Cloudflare keeps a token for 5 minutes: 4 leaves room. */
+export const EARLY_TOKEN_FOR_MS = 4 * 60 * 1_000
+
+/**
+ * W90b: a token asked for ahead of its press (as a wallet's sheet opens, so it is there once the customer has agreed).
+ * What it gives back is the press's way of asking: the early token the first time, while it is young and one came;
+ * a fresh one otherwise, since a token is spent once and an old one is refused.
+ */
+export function tokenAhead(ask: () => Promise<string | null>, now: () => number = Date.now): () => Promise<string | null> {
+  const early = ask()
+  const at = now()
+  let used = false
+  return async () => {
+    const first = !used
+    used = true
+    if (first && now() - at < EARLY_TOKEN_FOR_MS) {
+      const token = await early
+      if (token !== null) return token
+    }
+    return ask()
+  }
+}
+
 /** Whether the stand-in is used: no site key, and not a production build. */
 export function usesStandIn(siteKey: string = TURNSTILE_SITE_KEY, mode: string | undefined = process.env.NODE_ENV): boolean {
   return siteKey === '' && mode !== 'production'

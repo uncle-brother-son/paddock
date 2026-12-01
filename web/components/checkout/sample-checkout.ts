@@ -1,4 +1,4 @@
-import type { BagCheckoutAnswer, BagQuoteOutput } from '@/contracts/bag'
+import type { BagCheckoutAnswer, BagQuoteInput, BagQuoteOutput } from '@/contracts/bag'
 import type { CustomerDetails } from '@/lib/checkout/api'
 import type { Offer } from '@/lib/checkout/offers'
 import type { BagItem } from '@/lib/shop/bag'
@@ -232,6 +232,119 @@ export const MERCH_QUOTE = quote(
     savedCard: { brand: 'visa', last4: '1234' },
   })
 )
+
+// --- W90b (W90a3 noticed 2): each frame's answer to what the page sends, so a tick, the store credit, a code, Collect
+// or Deliver and the postage change the figures in Storybook as they would on the site. Asked as the frame is drawn,
+// each gives its sample above to the penny (lib/checkout/checkout.test.ts holds that). This is a stand-in for the
+// Worker, so it adds up; the page still never does.
+
+const inPence = (text: string): number => Math.round(Number(text) * 100)
+const asMoney = (pennies: number): string => (pennies / 100).toFixed(2)
+
+/** "New (all sections)": Collect takes the postage off; Express is £10. */
+export function allSectionsAnswer(input: BagQuoteInput): BagQuoteOutput {
+  const collect = input.delivery?.method === 'collect'
+  const express = input.postageMethod === 'express'
+  if (!collect && !express) return ALL_SECTIONS_QUOTE
+  const postage = collect ? 0 : 1000
+  const total = asMoney(18800 + postage)
+  return {
+    ...ALL_SECTIONS_QUOTE,
+    totals: { ...ALL_SECTIONS_QUOTE.totals, postage: collect ? null : { method: 'express', amount: '10.00', freeOver: '100.00' }, total },
+    checkout: checkoutAnswer({ delivery: collect ? { choice: true, posted: false, collected: true, addressRequired: false, options: [] } : POSTAGE, membershipOffer: { show: true }, toPay: total }),
+  }
+}
+
+/**
+ * "New (incl Membership)" (a guest) and "New (Errors)" (signed in): the membership bought here covers the buyer's place
+ * only while its tick is on, and the 18+ tick is named until it is ticked. A guest is asked their date of birth.
+ */
+export const withMembershipAnswer =
+  (guest: boolean) =>
+  (input: BagQuoteInput): BagQuoteOutput => {
+    const base = input.credits?.membership === false ? ERRORS_QUOTE : WITH_MEMBERSHIP_QUOTE
+    const over18 = input.bookings?.[0]?.guestsOver18Confirmed === true
+    if (!base.checkout) return base
+    return { ...base, checkout: { ...base.checkout, fields: over18 ? [] : (ERRORS_QUOTE.checkout?.fields ?? []), contact: { nameNeeded: false, dateOfBirthNeeded: guest } } }
+  }
+
+/**
+ * The member frames ("Member (Session)", one place; "Member (Session max public)", six): the member's place on their
+ * membership credit and the towel on their add-on credit while those are ticked, else paid for; store credit, when
+ * ticked, up to what is due. The Session pass covers nothing here (a Core pass beside a session it can't pay for).
+ */
+function memberAnswer(people: number, membership: { left: number; of: number }, card: boolean, input: BagQuoteInput): BagQuoteOutput {
+  const onCredit = input.credits?.membership !== false
+  const towelOnCredit = input.credits?.addOns !== false
+  const guests = (people - 1) * 1500
+  const seats = (onCredit ? 0 : 1500) + guests
+  const towel = towelOnCredit ? 0 : 300
+  const due = seats + towel
+  const most = Math.min(1200, due)
+  const used = input.storeCredit ? Math.min(inPence(input.storeCredit.amount), most) : 0
+  return quote(
+    {
+      bookings: [
+        booking(
+          people,
+          [onCredit ? seat('you', '0.00', 'membership_credit') : seat('you', '15.00'), ...Array.from({ length: people - 1 }, () => seat('guest', '15.00'))],
+          asMoney(seats),
+          people > 1 ? asMoney(guests) : null,
+          asMoney(towel),
+          { credits: (onCredit ? 1 : 0) + (towelOnCredit ? 1 : 0), money: asMoney(due) }
+        ),
+      ],
+    },
+    { creditsUsed: { sessions: onCredit ? 1 : 0 }, subtotal: asMoney(due), total: asMoney(due) },
+    checkoutAnswer({
+      credits: {
+        membership: { used: onCredit ? 1 : 0, left: membership.left + (onCredit ? 0 : 1), of: membership.of, boughtHere: false, covers: true },
+        sessionPass: { used: 0, left: 2, of: 5, boughtHere: false, covers: false },
+        addOns: { used: towelOnCredit ? 1 : 0, left: towelOnCredit ? 0 : 1, of: 1, boughtHere: false, covers: true },
+      },
+      storeCredit: { available: '12.00', used: asMoney(used), most: asMoney(most) },
+      toPay: asMoney(due - used),
+      cardNeeded: due - used > 0,
+      ...(card ? { savedCard: { brand: 'visa', last4: '1234' } } : {}),
+    })
+  )
+}
+
+export const memberSessionAnswer = (input: BagQuoteInput): BagQuoteOutput => memberAnswer(1, { left: 2, of: 4 }, false, input)
+export const maxPublicAnswer = (input: BagQuoteInput): BagQuoteOutput => memberAnswer(6, { left: 3, of: 8 }, true, input)
+
+/**
+ * "Account holder (Merch)": WELCOME10 takes 10% off, then store credit (when ticked, the amount chosen), then the gift
+ * card, then the card (W89a plan L7); Deliver adds the postage. Any other code isn't recognised.
+ */
+export function merchAnswer(input: BagQuoteInput): BagQuoteOutput {
+  const typed = (input.codes ?? []).map((code) => code.trim().toUpperCase())
+  const discount = typed.includes('WELCOME10') ? 450 : 0
+  const posted = input.delivery?.method === 'deliver'
+  const postage = posted ? (input.postageMethod === 'express' ? 1000 : 500) : 0
+  const due = 4500 - discount + postage
+  const most = Math.min(1200, due)
+  const credit = input.storeCredit ? Math.min(inPence(input.storeCredit.amount), most) : 0
+  const gift = typed.includes('PWC-7H3KPKDS') ? Math.min(2000, due - credit) : 0
+  return quote(
+    { products: [tee()] },
+    { subtotal: '45.00', promoDiscount: asMoney(discount), total: asMoney(due), postage: posted ? { method: input.postageMethod === 'express' ? 'express' : 'standard', amount: asMoney(postage), freeOver: '100.00' } : null },
+    checkoutAnswer({
+      delivery: posted ? POSTAGE : { choice: true, posted: false, collected: true, addressRequired: false, options: [] },
+      storeCredit: { available: '12.00', used: asMoney(credit), most: asMoney(most) },
+      codes: typed.map((code) =>
+        code === 'WELCOME10'
+          ? { code, kind: 'discount' as const, last4: null, used: asMoney(discount), left: null, problem: null }
+          : code === 'PWC-7H3KPKDS'
+            ? { code, kind: 'gift_card' as const, last4: 'PKDS', used: asMoney(gift), left: asMoney(5000 - gift), problem: null }
+            : { code, kind: null, last4: null, used: null, left: null, problem: { reason: 'not_recognised' as const, message: 'We don’t recognise this code.' } }
+      ),
+      giftCardsUsed: asMoney(gift),
+      toPay: asMoney(due - credit - gift),
+      savedCard: { brand: 'visa', last4: '1234' },
+    })
+  )
+}
 
 /** The signed-in customer of the member frames (W89b's details). */
 export const BOB: CustomerDetails = {

@@ -93,6 +93,8 @@ describe('the static files Cloudflare answers itself are noindex too (public/_he
     expect(blocks).toEqual([
       { pattern: '/*', lines: [`X-Robots-Tag: ${NOINDEX}`] },
       { pattern: `https://${LIVE_HOST}/*`, lines: ['! X-Robots-Tag'] },
+      // W90b: the site's font files may be read by Stripe's card field frames (lib/checkout/payment.test.ts); nothing of search.
+      { pattern: '/_next/static/media/*', lines: ['Access-Control-Allow-Origin: https://js.stripe.com'] },
     ])
   })
 })

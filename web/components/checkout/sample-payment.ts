@@ -1,0 +1,179 @@
+import type { AttemptStorage } from '@/lib/checkout/attempt'
+import type { CardFieldName, PaymentSeam, StripeOutcome, WalletsHere } from '@/lib/checkout/payment-seam'
+import type { PressDeps } from '@/lib/checkout/place-order'
+
+// W90b: Stripe and the Worker's order routes as the stories and the page's tests fake them. Nothing here reaches
+// Stripe or the Worker: a fake card field is a plain box that only says whether it looks whole, the wallet's button is a
+// plain button, and the order routes answer what the story scripts. The page under test is the real one.
+
+/** What the faked Stripe does, and a note of what it was asked. */
+export type FakeStripeScript = {
+  /** Stripe can't be used at all (no key, the script blocked). */
+  ready?: boolean
+  /** The wallets this device has (both, unless said). */
+  wallets?: WalletsHere
+  /** The wallets whose own button is then drawn (as `wallets`, unless said: one Stripe says is there and draws no button for after all). */
+  drawn?: WalletsHere
+  /** What Stripe answers when a card (typed, or the saved one) is confirmed. */
+  card?: StripeOutcome
+  /** What the wallet's sheet answers when it is confirmed. */
+  wallet?: StripeOutcome
+}
+
+export type FakeStripe = PaymentSeam & { asked: string[] }
+
+const digits = (text: string): string => text.replace(/\D/g, '')
+
+/** How each fake field reads what is typed: whole, or wrong in Stripe's own words. */
+const READ: Record<CardFieldName, (text: string) => { complete: boolean; error: string | null }> = {
+  cardNumber: (text) => {
+    const number = digits(text)
+    if (number.length >= 16 && /^0+$/.test(number)) return { complete: false, error: 'Your card number is invalid.' }
+    return { complete: number.length >= 16, error: null }
+  },
+  cardExpiry: (text) => {
+    const date = digits(text)
+    if (date.length >= 4 && date.slice(2) < '26') return { complete: false, error: 'Your card’s expiry year is in the past.' }
+    return { complete: date.length >= 4, error: null }
+  },
+  cardCvc: (text) => ({ complete: digits(text).length >= 3, error: null }),
+}
+
+/** What Stripe says of a field left part-typed, once it loses focus. */
+const INCOMPLETE: Record<CardFieldName, string> = {
+  cardNumber: 'Your card number is incomplete.',
+  cardExpiry: 'Your card’s expiry date is incomplete.',
+  cardCvc: 'Your card’s security code is incomplete.',
+}
+
+/** Stripe, faked: plain fields in the page's boxes (drawn with the look the page read from its tokens) and a plain wallet button. */
+export function fakeStripe(script: FakeStripeScript = {}): FakeStripe {
+  const asked: string[] = []
+  const here = script.wallets ?? { applePay: true, googlePay: true }
+  const drawn = script.drawn ?? here
+  return {
+    asked,
+    ready: async () => script.ready ?? true,
+    mountCardField: (field, container, options) => {
+      if (script.ready === false) return { focus: () => {}, unmount: () => {} }
+      const input = container.ownerDocument.createElement('input')
+      input.setAttribute('aria-label', options.placeholder)
+      input.setAttribute('data-fake-stripe', field)
+      input.placeholder = options.placeholder
+      input.autocomplete = 'off'
+      input.className = 'block w-full bg-transparent outline-none placeholder:text-text-muted-primary'
+      Object.assign(input.style, { color: options.look.color, fontFamily: options.look.fontFamily, fontSize: options.look.fontSize, fontWeight: options.look.fontWeight })
+      const say = (blurred: boolean) => {
+        const read = READ[field](input.value)
+        const part = blurred && input.value !== '' && !read.complete && read.error === null
+        options.onChange({ empty: input.value === '', complete: read.complete, error: part ? INCOMPLETE[field] : read.error })
+      }
+      input.addEventListener('input', () => say(false))
+      input.addEventListener('focus', () => options.onFocus(true))
+      input.addEventListener('blur', () => {
+        options.onFocus(false)
+        say(true)
+      })
+      container.appendChild(input)
+      options.onReady()
+      return { focus: () => input.focus(), unmount: () => input.remove() }
+    },
+    confirmCard: async (payment, billing) => {
+      asked.push(`card ${payment.kind} ${billing.name} ${billing.postcode}`)
+      return script.card ?? { cardWords: null }
+    },
+    confirmSavedCard: async (payment) => {
+      asked.push(`saved card ${payment.kind}`)
+      return script.card ?? { cardWords: null }
+    },
+    wallets: async () => here,
+    mountWallet: (container, options) => {
+      const shown = options.wallet === 'apple_pay' ? drawn.applePay : drawn.googlePay
+      const button = container.ownerDocument.createElement('button')
+      if (shown) {
+        button.type = 'button'
+        button.textContent = options.wallet === 'apple_pay' ? 'Apple Pay' : 'Google Pay'
+        button.setAttribute('data-fake-wallet', options.wallet)
+        // The wallet's light style, Pay Now's size.
+        Object.assign(button.style, { display: 'block', width: '100%', height: `${options.height}px`, background: '#fff', color: '#000', borderRadius: options.radius, cursor: 'pointer' })
+        button.addEventListener('click', () => {
+          if (!options.onPress()) return void asked.push('sheet not opened')
+          asked.push(`sheet ${options.mode} ${options.amount}${options.recurring() ? ' recurring' : ''}`)
+          options.onConfirm({
+            submit: async () => ({ ok: true }),
+            confirm: async (payment) => {
+              asked.push(`wallet ${payment.kind}`)
+              return script.wallet ?? { cardWords: null }
+            },
+            failed: () => void asked.push('sheet failed'),
+          })
+        })
+        container.appendChild(button)
+      }
+      queueMicrotask(() => options.onShown(shown))
+      return { setAmount: (amount) => void asked.push(`amount ${amount}`), unmount: () => button.remove() }
+    },
+  }
+}
+
+/** One answer of a faked route: the Worker's answer (a status and its body), or none at all. */
+export type FakeAnswer = { status: number; body: unknown } | 'no answer'
+
+/** The order route's answer for an order placed (contracts/website-order.ts). */
+export const placed = (data: { orderId: string; status: 'paid' | 'pending_payment'; token?: string; payment?: { kind: 'payment' | 'setup'; clientSecret?: string; amount: string; savedCard: boolean } | null }): FakeAnswer => ({
+  status: 200,
+  body: { ok: true, data: { orderNumber: 'PAD-10046', payment: null, ...data } },
+})
+
+/** A refusal in the Worker's words, with its reason and what it is about. */
+export const refusedWith = (status: number, details: { reason: string; message: string } & Record<string, unknown>): FakeAnswer => ({ status, body: { ok: false, error: { code: 'REFUSED', message: details.message, details } } })
+
+/** Settle's answer. */
+export const settled = (status: 'paid' | 'pending' | 'not_paid', message?: string): FakeAnswer => ({ status: 200, body: { ok: true, data: { orderId: 'order-1', status, ...(message ? { message } : {}) } } })
+
+export type FakeOrders = Partial<PressDeps> & {
+  /** Every request sent, in order: its address, its headers and its body as text. */
+  sent: { address: string; headers: Record<string, string>; body: string }[]
+  /** What the tab's storage holds now. */
+  kept: Map<string, string>
+  /** Lets a settle that was held (`settleHeld`) answer. */
+  release: () => void
+}
+
+/**
+ * The Worker's two order routes and their settles, faked: each answers its script in order (the last answer again,
+ * once it runs out). Time is the story's own: a wait takes no time, and moves the clock on by what was waited.
+ * `settleHeld`: settle's answer waits until the story lets it go (the Worker taking its time).
+ */
+export function fakeOrders(script: { order?: readonly FakeAnswer[]; settle?: readonly FakeAnswer[]; settleHeld?: boolean }, kept: Map<string, string> = new Map()): FakeOrders {
+  const sent: FakeOrders['sent'] = []
+  let clock = 1_800_000_000_000
+  let orders = 0
+  let settles = 0
+  let release = () => {}
+  const held = script.settleHeld ? new Promise<void>((done) => (release = done)) : Promise.resolve()
+  const storage: AttemptStorage = {
+    getItem: (name) => kept.get(name) ?? null,
+    setItem: (name, value) => void kept.set(name, value),
+    removeItem: (name) => void kept.delete(name),
+  }
+  const next = (answers: readonly FakeAnswer[] | undefined, turn: number): FakeAnswer => answers?.[Math.min(turn, answers.length - 1)] ?? 'no answer'
+  return {
+    sent,
+    kept,
+    release: () => release(),
+    fetch: async (address, init) => {
+      sent.push({ address, headers: { ...(init.headers as Record<string, string>) }, body: String(init.body ?? '') })
+      if (address.endsWith('/settle')) await held
+      const answer = address.endsWith('/settle') ? next(script.settle, settles++) : next(script.order, orders++)
+      if (answer === 'no answer') throw new TypeError('Failed to fetch')
+      return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { 'content-type': 'application/json' } })
+    },
+    newKey: () => `press-key-${(orders + 1).toString().padStart(4, '0')}-${sent.length.toString().padStart(4, '0')}`,
+    storage: () => storage,
+    wait: async (ms) => {
+      clock += ms
+    },
+    now: () => clock,
+  }
+}

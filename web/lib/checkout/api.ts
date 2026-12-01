@@ -10,6 +10,12 @@ import { checkoutEmailOutputSchema } from '@/contracts/website-order'
 
 export const DETAILS_ADDRESS = '/api/v1/customer/details'
 export const EMAIL_CHECK_ADDRESS = '/api/v1/shop/checkout/email'
+/**
+ * W90b: the website's two order routes (W89c): the signed-in customer's (their login's token is who) and a guest's
+ * (always a new email, WQ140). Each has its settle beneath it, by the order's id.
+ */
+export const ORDER_ADDRESS = { customer: '/api/v1/customer/orders', guest: '/api/v1/shop/orders' } as const
+export const settleAddress = (guest: boolean, orderId: string): string => `${guest ? ORDER_ADDRESS.guest : ORDER_ADDRESS.customer}/${encodeURIComponent(orderId)}/settle`
 /** The header the Worker reads Turnstile's token from (server/http/turnstile.ts). */
 export const TURNSTILE_HEADER = 'turnstile-token'
 

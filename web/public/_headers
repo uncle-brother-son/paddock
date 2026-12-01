@@ -8,3 +8,10 @@
 
 https://thepaddockwellness.co.uk/*
   ! X-Robots-Tag
+
+# W90b: Stripe draws its card fields in frames of its own (js.stripe.com), which load the site's font file by its
+# address so they match the checkout's other fields (lib/checkout/field-look.ts). A browser only lets another origin
+# read a font with this header: Stripe's frames may, and no other site. lib/checkout/payment.test.ts holds it.
+
+/_next/static/media/*
+  Access-Control-Allow-Origin: https://js.stripe.com

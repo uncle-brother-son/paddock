@@ -112,8 +112,11 @@ export const CHECKOUT_COPY = {
   nameOnCard: 'Name on card',
   cardPostcode: 'Postcode',
   saveCard: 'Save this card for next time (Optional).',
-  /** Figma: "Pay with Apple Pay when you press Pay now" (no full stop). WQ128 changes this line (Wayne updates Figma). */
-  walletLine: (wallet: string): string => `Pay with ${wallet} when you press Pay now`,
+  /**
+   * Figma: "Pay with Apple Pay when you press Pay now". W90b (WQ128): Pay Now's place is the wallet's own button, so
+   * the line names that. Not drawn: a draft for Wayne (he updates the line in Figma).
+   */
+  walletLine: (wallet: string): string => `Pay with ${wallet} using the button below`,
   nothingLeftTitle: 'Nothing left to pay',
   /** Figma's words; L22 (lead) would name gift cards too: Wayne's call (W90a report). */
   nothingLeft: 'Your credits and store credit cover this order, so no card is needed. Press Book now to confirm.',
@@ -133,8 +136,11 @@ export const CHECKOUT_COPY = {
   /** Not drawn: the store credit stepper's name for a screen reader. */
   storeCreditAmount: 'Store credit to use',
   remainingToPay: (amount: string): string => `${amount} remaining to pay`,
-  /** Not drawn (WQ128): what stands in Pay Now's place until W90b puts Stripe's own wallet button there. */
-  walletButtonStandIn: (wallet: string): string => `${wallet} button (to come)`,
+  /**
+   * W90b. Not drawn: the line under the ways to pay when this device hasn't a wallet (its choice is greyed): one
+   * wallet, or both.
+   */
+  walletsUnavailable: (wallets: readonly string[]): string => `${wallets.join(' and ')} ${wallets.length === 1 ? 'isn’t' : 'aren’t'} available on this device.`,
   membershipAgreement: (today: string, recurring: string, billing: string, from: string, minimum: string): string =>
     `I agree to pay ${today} today and ${recurring} ${billing} from ${from} until I cancel${minimum}. `,
   membershipAgreementEnd: 'My card will be saved for renewals. Cancel any time from my account.',
@@ -188,6 +194,40 @@ export const CHECKOUT_COPY = {
   giftCardLine: (last4: string, used: string, left: string): string => `Gift card ••••${last4}: ${used} used - ${left} left on this card`,
   /** Not drawn: what a screen reader hears before a chip's words. */
   removeCode: 'Remove',
+} as const
+
+/**
+ * W90b: the page's own words for paying. A refusal the Worker gives a reason for is shown in the Worker's words, never
+ * these (lib/checkout/refusals.ts); these are for what the Worker can't say: the card's fields before anything is sent,
+ * Stripe not there, no answer at all, an answer the page can't read. None is drawn in Figma: drafts for Wayne (WQ139).
+ */
+export const PAYMENT_WORDS = {
+  // --- The card's fields, checked before Pay is sent (Stripe's own words show while a field holds something wrong).
+  cardNumber: 'Enter your card number.',
+  cardExpiry: 'Enter your card’s expiry date.',
+  cardCvc: 'Enter your card’s security code.',
+  cardName: 'Enter the name on your card.',
+  cardPostcode: 'Enter your card’s postcode.',
+  /** Stripe's script couldn't be loaded, or its key isn't set: no card can be taken, and no order is placed. */
+  cardUnavailable: 'Card payments aren’t available just now. Please try again in a moment.',
+  /** The wallet's sheet closed without Stripe taking what it gave (no order was placed). */
+  walletFailed: 'We couldn’t take payment from your wallet. Nothing has been charged. Please try again or use a card.',
+  // --- The press.
+  /** The order route gave no answer (the press is kept, to send again as it was). */
+  noAnswer: 'We couldn’t reach the checkout just now. Nothing has been charged. Please try again.',
+  /** Turnstile gave no token, so nothing was sent. */
+  securityCheck: 'We couldn’t run the security check just now. Please try again.',
+  /** A signed-in customer's login has ended. */
+  signInAgain: 'Please log in again to carry on. Nothing has been charged.',
+  /** A refusal with no reason the page knows. */
+  cannotPlace: 'We couldn’t place your order. Nothing has been charged. Please check your order and try again, or get in touch.',
+  /** An answer the page can't read: it can't say whether the order was placed. */
+  unclear: 'Something went wrong and we can’t tell whether your order went through. Please check your email before trying again.',
+  // --- How the payment ended, when the Worker's settle gave no words of its own.
+  /** Figma's CheckoutNotice, Type=payment not confirmed. */
+  notPaid: CHECKOUT_COPY.paymentNotConfirmed,
+  /** As the Worker's own (server/rules/orders/website-words.ts, `SETTLE_WORDS.pending`). */
+  stillConfirming: 'Your payment is still being confirmed. We’ll email you as soon as it’s done. You won’t be charged twice.',
 } as const
 
 /**

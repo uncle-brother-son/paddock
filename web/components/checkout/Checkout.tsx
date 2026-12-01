@@ -17,21 +17,28 @@ import { OrderSummary } from '@/components/modules/checkout/OrderSummary'
 import { PartySection } from '@/components/modules/checkout/PartySection'
 import { PaymentSection } from '@/components/modules/checkout/PaymentSection'
 import { useTurnstile } from '@/components/modules/checkout/useTurnstile'
+import { WalletButton } from '@/components/modules/checkout/WalletButton'
 import { ProductInfoPanel, type InfoTab } from '@/components/modules/shop/ProductInfoPanel'
-import { BIG_PRIMARY_BUTTON, ButtonLabel } from '@/components/ui/buttons/Button'
+import type { CheckoutNoticeContent } from '@/components/modules/checkout/CheckoutNotice'
 import type { BagQuoteInput } from '@/contracts/bag'
 import { askDetails as askDetailsRoute, askEmailOnFile, type AskDetails, type AskEmail } from '@/lib/checkout/api'
-import { problemAt, problemsOf, type OwnChecks, type Problem } from '@/lib/checkout/check'
+import { problemAt, problemsOf, type NamedField, type OwnChecks, type Problem } from '@/lib/checkout/check'
 import { typedDate } from '@/lib/checkout/dates'
 import { checkoutInput, NO_FIELDS, partyFor, type CheckoutFields, type Held, type PartyFields, type PayWith, type PersonFields } from '@/lib/checkout/form'
 import { offerValue, type Offer } from '@/lib/checkout/offers'
-import { orderBody, placeOrder as placeOrderSeam, type PlaceOrder } from '@/lib/checkout/place-order'
+import type { CardFieldChange, CardFieldName, PaymentSeam, WalletKind, WalletSheet, WalletsHere } from '@/lib/checkout/payment-seam'
+import { checkoutPress, orderBody, type PaymentAsked, type PressDeps, type PressResult, type SettledAttempt } from '@/lib/checkout/place-order'
+import { shownFor, type Kept } from '@/lib/checkout/refusals'
+import { STRIPE_SEAM } from '@/lib/checkout/stripe'
 import { summaryItems, summaryTotals } from '@/lib/checkout/summary'
-import { CHECKOUT_COPY as COPY } from '@/lib/checkout/words'
+import { tokenAhead } from '@/lib/checkout/turnstile'
+import { recurringFor, walletFor, wayToPay } from '@/lib/checkout/wallet'
+import { CHECKOUT_COPY as COPY, PAYMENT_WORDS as PAY } from '@/lib/checkout/words'
 import { whenLine } from '@/lib/dates'
 import { signIn } from '@/lib/frame/sign-in'
 import { looksLikeEmail } from '@/lib/frame/newsletter'
 import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
+import { confirmationAddress } from '@/lib/routes/checkout'
 import { BAG_LIMITS, bagStore, chooseOffer, setCount, type BagItem } from '@/lib/shop/bag'
 import { askBagQuote, type AskBagQuote, type BagQuote } from '@/lib/shop/bag-quote'
 import { pounds } from '@/lib/shop/money'
@@ -61,16 +68,26 @@ export type CheckoutAuth = { sendCode: (email: string, returnTo: string) => Prom
 
 const SUPABASE_AUTH: CheckoutAuth = { sendCode: sendCodeRoute, verifyCode: verifyCodeRoute }
 
+/** A card field before anything is typed in it (and whenever its box is drawn afresh). */
+const EMPTY_FIELD: CardFieldChange = { empty: true, complete: false, error: null }
+const EMPTY_CARD: Record<CardFieldName, CardFieldChange> = { cardNumber: EMPTY_FIELD, cardExpiry: EMPTY_FIELD, cardCvc: EMPTY_FIELD }
+
+/** No line kept (a stored attempt's answer names no field of this page). */
+const NONE_KEPT: Kept = { bookings: [], events: [], products: [], giftCards: [] }
+
 export type CheckoutProps = {
   offers: readonly Offer[]
   info: Record<'safety' | 'eventWaiver' | 'terms', InfoTab | null>
-  /** The seams a story or a test gives its own of: the Worker's three reads, the login's token, Supabase's code, Pay. */
+  /** The seams a story or a test gives its own of: the Worker's three reads, the login's token, Supabase's code, Stripe, the order routes. */
   ask?: AskBagQuote
   askDetails?: AskDetails
   askEmail?: AskEmail
   token?: () => Promise<string | null>
   auth?: CheckoutAuth
-  place?: PlaceOrder
+  /** W90b: Stripe in the browser (lib/checkout/stripe.ts), or a story's own. */
+  stripe?: PaymentSeam
+  /** W90b: what the press runs on (the order routes, the tab's storage, time), each a story's own where given. */
+  orders?: Partial<PressDeps>
   /** A story's fields as typed, Pay as pressed (the problems shown), the phone summary open, Contact's step. */
   initial?: Partial<CheckoutFields>
   checked?: boolean
@@ -111,9 +128,15 @@ const keptOf = <Line extends { leftOut: boolean }>(lines: readonly Line[]): numb
  * nothing the checkout can keep goes home with the bag open, which says why.
  *
  * Pay (or Book now) checks the page first: every field the quote names and the page's own (a guest's email, both
- * halves of a name, the ticks), listed in CheckoutNotice with a link to each and shown under each field (backend log
- * 17). A guest's email is checked first (WQ140): one on file is sent the code, in place in Contact. Then `placeOrder`,
- * W90b's seam, which does nothing yet.
+ * halves of a name, the ticks, the card's fields), listed in CheckoutNotice with a link to each and shown under each
+ * field (backend log 17). A guest's email is checked first (WQ140): one on file is sent the code, in place in Contact.
+ *
+ * W90b: then the order is placed and paid (lib/checkout/place-order.ts): the press with its key and Turnstile's token,
+ * the customer's card confirmed with Stripe in the browser (their card's fields, their saved card, or the wallet's own
+ * button in Pay Now's place, WQ128), and the Worker asked how it ended. Paid: the bag is emptied and the page goes to
+ * the order's confirmation. Not paid: the words above Pay (and the card's own under its fields), nothing held. Refused:
+ * the Worker's words, above Pay or under the field they name (lib/checkout/refusals.ts). An attempt this tab left
+ * unsettled (a reload, the checkout opened again) is settled before anything else.
  */
 export function Checkout({
   offers,
@@ -123,7 +146,8 @@ export function Checkout({
   askEmail = askEmailOnFile,
   token = loginToken,
   auth = SUPABASE_AUTH,
-  place = placeOrderSeam,
+  stripe: seam = STRIPE_SEAM,
+  orders,
   initial,
   checked: checkedAtFirst = false,
   summaryOpen: openAtFirst = false,
@@ -148,6 +172,18 @@ export function Checkout({
   useEffect(() => {
     fieldsRef.current = fields
   }, [fields])
+
+  // --- W90b: the press (lib/checkout/place-order.ts), one for the page, so a key kept after no answer is there for the
+  // next press. It empties the bag when an order is paid, and the page then goes to the order's confirmation.
+  const [machine] = useState(() => checkoutPress(orders))
+  /** A press is running, or this tab's unsettled attempt is being settled: Pay shows its ring. */
+  const [paying, setPaying] = useState(false)
+  /** The order is with the Worker or Stripe: what was sent can't be changed until it has ended. */
+  const [locked, setLocked] = useState(false)
+  /** The page is on its way to an order's confirmation (a bag emptied because it was paid for is not "nothing to check out"). */
+  const leaving = useRef(false)
+  /** The attempt this tab left unsettled, being settled (W89a plan 3.5): Pay and the email check wait for it. */
+  const settling = useRef<Promise<void> | null>(null)
 
   // --- Who is paying: the account's details (W89b), shown disabled where the account holds them.
   const [held, setHeld] = useState<Held | null>(null)
@@ -177,6 +213,9 @@ export function Checkout({
   // --- The checkout quote.
   const input = useMemo(() => checkoutInput(items, fields, heldNow), [items, fields, heldNow])
   const asked = `${signedIn ? 'customer' : 'public'}:${JSON.stringify(input)}`
+  // W90b: a refused order may mean the figures or the lines have changed: the same question is asked again (`turn`).
+  const [turn, setTurn] = useState(0)
+  const askedNow = `${turn}|${asked}`
   const [answered, setAnswered] = useState<Answered>({ asked: '', quote: null, failed: false })
   const waiting = useRef<((answer: Answered) => void)[]>([])
   /** An add whose answer may refuse it (too many people): taken back if so, and the line held at what it was. */
@@ -195,7 +234,7 @@ export function Checkout({
           const login = signedIn ? await token() : null
           const quote = await ask(body, login, stop.signal)
           if (stop.signal.aborted) return
-          const answer: Answered = { asked, quote, failed: quote === null }
+          const answer: Answered = { asked: askedNow, quote, failed: quote === null }
           setAnswered((last) => ({ ...answer, quote: quote ?? last.quote }))
           for (const done of waiting.current.splice(0)) done(answer)
           // An add the Worker can't take (more people than the session or the event has room for): back as it was.
@@ -215,11 +254,11 @@ export function Checkout({
       window.clearTimeout(timer)
       stop.abort()
     }
-  }, [read, items.length, knowsWho, asked, signedIn, token, ask, firstAsked])
+  }, [read, items.length, knowsWho, asked, askedNow, signedIn, token, ask, firstAsked])
 
   const quote = answered.quote
   const checkout = quote?.checkout ?? null
-  const fresh = answered.asked === asked && !answered.failed
+  const fresh = answered.asked === askedNow && !answered.failed
   /** The answer to what the page holds now: at once when it is in, else when it comes. */
   const freshAnswer = useCallback((): Promise<Answered> => (fresh ? Promise.resolve(answered) : new Promise((done) => waiting.current.push(done))), [fresh, answered])
 
@@ -227,13 +266,15 @@ export function Checkout({
   const keptCount = quote ? [...quote.bookings, ...quote.events, ...quote.products, ...quote.giftCards, ...(quote.membership ? [quote.membership] : []), ...(quote.sessionPass ? [quote.sessionPass] : [])].filter((line) => !line.leftOut).length : null
   const nothingKept = fresh && keptCount === 0
   useEffect(() => {
-    if (!read) return
+    // W90b: an order that is paid empties the bag while its press is still running, and the page then goes to its
+    // confirmation: neither is an empty bag to go home for.
+    if (!read || paying || leaving.current) return
     if (items.length === 0) router.replace('/', { transitionTypes: PAGE_TRANSITION_TYPES })
     else if (nothingKept) {
       router.replace('/', { transitionTypes: PAGE_TRANSITION_TYPES })
       panels.open('bag')
     }
-  }, [read, items.length, nothingKept, router, panels])
+  }, [read, items.length, nothingKept, router, panels, paying])
 
   // --- Contact: a guest, signing in in place (the code), or signed in.
   const [flow, setFlow] = useState<'guest' | 'login' | 'code' | 'email on file'>(contactStart)
@@ -282,6 +323,10 @@ export function Checkout({
     if (!looksLikeEmail(email)) return false
     if (checkedEmail === email.toLowerCase()) return true
     if (busy) return false
+    // W90b: an attempt of this tab's not yet settled keeps the guest's own new record, so their own email would read
+    // as "on file" and be sent a code. It is settled first; while one is still held, the email isn't asked about.
+    await settling.current
+    if (leaving.current || machine.held()) return false
     setBusy('email')
     setEmailError(null)
     try {
@@ -363,8 +408,56 @@ export function Checkout({
   const membershipItem = items.find((item): item is Extract<BagItem, { kind: 'membership' }> => item.kind === 'membership')
   const contactName = !signedIn && checkout?.contact.nameNeeded === true
   const offerBuyer = offerChosen !== undefined && (!signedIn || checkout?.contact.dateOfBirthNeeded === true)
-  const payWith: PayWith = fields.payWith ?? (savedCard?.last4 || checkout?.savedCard?.last4 ? 'saved_card' : 'card')
   const ticks = { safety: attendingSomewhere, eventWaiver: attendingEvent }
+
+  // --- W90b: how the customer pays. Stripe is asked for only when a card is (the quote's `cardNeeded`): whether it can
+  // be used at all, and which wallets this device has (WQ128: one it hasn't is greyed, and can't be the way to pay).
+  const cardNeeded = checkout?.cardNeeded ?? true
+  const cardAsked = checkout?.cardNeeded === true
+  const [stripeReady, setStripeReady] = useState<boolean | null>(null)
+  const [walletsHere, setWalletsHere] = useState<WalletsHere | null>(null)
+  useEffect(() => {
+    if (!cardAsked) return
+    let gone = false
+    void seam.ready().then((ready) => {
+      if (!gone) setStripeReady(ready)
+    })
+    void seam.wallets().then((here) => {
+      if (!gone) setWalletsHere(here)
+    })
+    return () => {
+      gone = true
+    }
+  }, [cardAsked, seam])
+  /** A wallet whose own button Stripe then drew nothing for: not here either, whatever was heard before or comes after. */
+  const [notDrawn, setNotDrawn] = useState<readonly WalletKind[]>([])
+  const unavailable: WalletKind[] = (['apple_pay', 'google_pay'] as const).filter((wallet) => notDrawn.includes(wallet) || (walletsHere !== null && !(wallet === 'apple_pay' ? walletsHere.applePay : walletsHere.googlePay)))
+  const usual: PayWith = savedCard?.last4 || checkout?.savedCard?.last4 ? 'saved_card' : 'card'
+  const chosen: PayWith = fields.payWith ?? usual
+  /** What a wallet's sheet would be for (the figure the card pays, the Worker's): null when no wallet button can be drawn. */
+  const sheetNow = checkout ? walletFor(checkout) : null
+  // A wallet is the way to pay only while its own button can be: on a device that has it, with a figure for its sheet.
+  const payWith = wayToPay(chosen, usual, { unavailable, cardAsked, sheet: sheetNow })
+  const walletKind: WalletKind | null = payWith === 'apple_pay' || payWith === 'google_pay' ? payWith : null
+  const walletSheet = walletKind ? sheetNow : null
+  const typingCard = cardAsked && payWith === 'card'
+
+  // The card's fields, as Stripe says they stand (never what is in them), and the bank's own words for a card it refused.
+  const [cardState, setCardState] = useState(EMPTY_CARD)
+  const [cardWords, setCardWords] = useState<string | null>(null)
+  const onCardChange = useCallback((field: CardFieldName, change: CardFieldChange) => {
+    setCardState((now) => ({ ...now, [field]: change }))
+    setCardWords(null)
+  }, [])
+  const cardProblems: { path: string; message: string }[] = !typingCard
+    ? []
+    : stripeReady === false
+      ? [{ path: 'card.cardNumber', message: PAY.cardUnavailable }]
+      : [
+          ...(['cardNumber', 'cardExpiry', 'cardCvc'] as const).flatMap((field) => (cardState[field].complete ? [] : [{ path: `card.${field}`, message: cardState[field].error ?? PAY[field] }])),
+          ...(fields.cardName.trim() === '' ? [{ path: 'card.name', message: PAY.cardName }] : []),
+          ...(fields.cardPostcode.trim() === '' ? [{ path: 'card.postcode', message: PAY.cardPostcode }] : []),
+        ]
 
   // --- What stops Pay.
   const own: OwnChecks = {
@@ -390,8 +483,11 @@ export function Checkout({
       ...(ticks.eventWaiver ? [{ path: 'agreed.eventWaiver' as const, ticked: fields.agreed.eventWaiver }] : []),
       { path: 'agreed.terms' as const, ticked: fields.agreed.terms },
     ],
+    card: cardProblems,
   }
-  const problems: Problem[] = checkout ? problemsOf(checkout.fields, own, COPY.own) : []
+  /** W90b: the fields and ticks a refused order named (lib/checkout/refusals.ts), until the next press. */
+  const [refused, setRefused] = useState<NamedField[]>([])
+  const problems: Problem[] = checkout ? problemsOf([...refused, ...checkout.fields], own, COPY.own) : []
   const [checked, setChecked] = useState(checkedAtFirst)
   const errorAt = (path: string): string | null => (checked ? problemAt(problems, path) : null)
 
@@ -443,31 +539,182 @@ export function Checkout({
     onRemove: (removed: string) => set({ codes: fields.codes.filter((code) => code.trim().toUpperCase() !== removed) }),
   }
 
-  // --- Pay.
-  const [paying, setPaying] = useState(false)
-  const onPay = async () => {
-    if (paying) return
+  // --- Pay (W90b).
+  /** What the last press came to, above Pay (the page's own problems take its place while there are any). */
+  const [pressNotice, setPressNotice] = useState<CheckoutNoticeContent | null>(null)
+
+  const toConfirmation = (orderId: string, linkToken: string | null) => {
+    leaving.current = true
+    router.push(confirmationAddress(orderId, linkToken), { transitionTypes: PAGE_TRANSITION_TYPES })
+  }
+
+  /** Shows what a press (or this tab's settled attempt) came to. `kept`: the lines the press sent, for the fields a refusal names. */
+  const show = (result: PressResult | SettledAttempt, kept: Kept) => {
+    if (result.kind === 'none' || result.kind === 'busy') return
+    // Paid: the bag is emptied (the press does it), and the order's confirmation is next.
+    if (result.kind === 'paid') return toConfirmation(result.orderId, result.token)
+    // Still being confirmed after 30 seconds (W89a plan L21): the confirmation's pending state asks again, and says so.
+    if (result.kind === 'pending') {
+      setPressNotice({ type: 'words', message: result.message })
+      return toConfirmation(result.orderId, result.token)
+    }
+    if (result.kind === 'not_paid') {
+      setPressNotice({ type: 'payment not confirmed', message: result.message })
+      setCardWords(result.cardWords)
+      return
+    }
+    if (result.kind === 'no_answer') return setPressNotice({ type: 'words', message: PAY.noAnswer })
+    const shown = shownFor(result.refusal, kept)
+    setPressNotice(shown.notice === null ? null : shown.notice.type === 'total changed' ? { type: 'total changed', total: pounds(shown.notice.total) } : shown.notice)
+    setRefused(shown.fields)
+    if (shown.codes.length > 0) {
+      // A code that can't be used any more is let go, with its words under the codes field.
+      const gone = new Set(shown.codes.map((row) => row.code.trim().toUpperCase()))
+      setCodeWords(shown.codes[0]?.message ?? null)
+      setFields((now) => ({ ...now, codes: now.codes.filter((code) => !gone.has(code.trim().toUpperCase())) }))
+    }
+    // WQ140: the email has an account after all: the code is sent, and asked for in place in Contact.
+    if (shown.sendCode && !signedIn) {
+      setCheckedEmail(null)
+      setBusy('send')
+      void sendTo(fieldsRef.current.email.trim(), 'email on file').finally(() => setBusy(null))
+    }
+    if (shown.requote) setTurn((now) => now + 1)
+  }
+
+  // An attempt this tab left unsettled (a reload, the checkout opened again) is settled before anything else (W89a
+  // plan 3.5): paid, it is the customer's order after all; not paid, it says so above Pay and nothing is held.
+  useEffect(() => {
+    if (!read || !knowsWho || settling.current || !machine.held()) return
+    settling.current = Promise.resolve().then(async () => {
+      setPaying(true)
+      try {
+        show(await machine.settleAttempt(token), NONE_KEPT)
+      } finally {
+        setPaying(false)
+      }
+    })
+    // Once a visit: `show` is this drawing's, and the attempt is the tab's.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [read, knowsWho, machine, token])
+
+  /** Stripe's confirm for a card: the customer's saved card as the Worker put it on the payment, or the card typed in. */
+  const confirmCard = (payment: PaymentAsked) =>
+    payment.savedCard ? seam.confirmSavedCard(payment) : seam.confirmCard(payment, { name: fieldsRef.current.cardName.trim(), postcode: fieldsRef.current.cardPostcode.trim() })
+
+  /**
+   * The press: the page's own checks, then the order (lib/checkout/place-order.ts). Null: the page stopped it, and
+   * nothing was sent. `sheetToPay`: the figure the wallet's sheet was opened with, which must still be what the card pays.
+   */
+  const sendPress = async (confirm: (payment: PaymentAsked) => ReturnType<PaymentSeam['confirmCard']>, turnstileToken: () => Promise<string | null>, sheetToPay: string | null): Promise<PressResult | null> => {
+    // Nothing can be charged for the order the Worker is still holding, and nothing new is sent until it has let go.
+    const waiting = machine.waiting()
+    if (waiting !== null) {
+      setPressNotice({ type: 'words', message: waiting })
+      return null
+    }
+    // This tab's own attempt first: until it is undone it holds its spaces and, for a guest, their record.
+    const before = await machine.settleAttempt(token)
+    if (before.kind !== 'none' && before.kind !== 'not_paid') {
+      show(before, NONE_KEPT)
+      return before
+    }
+    if (!signedIn && !(await checkEmail())) return null
+    const answer = await freshAnswer()
+    const now = answer.quote?.checkout
+    // The problems as the answer to what the page holds now says (the fields typed meanwhile included).
+    if (!answer.quote || !now || problemsOf(now.fields, own, COPY.own).length > 0) return null
+    if (sheetToPay !== null && now.toPay !== sheetToPay) {
+      // The wallet's sheet showed another figure than is true now: nothing is placed, and the new total is shown.
+      setPressNotice({ type: 'total changed', total: pounds(now.toPay) })
+      return null
+    }
+    // No order is placed that couldn't then be paid: Stripe must be there before a card is asked for.
+    if (now.cardNeeded && !(await seam.ready())) {
+      setPressNotice({ type: 'words', message: PAY.cardUnavailable })
+      return null
+    }
+    const kept: Kept = { bookings: keptOf(answer.quote.bookings), events: keptOf(answer.quote.events), products: keptOf(answer.quote.products), giftCards: keptOf(answer.quote.giftCards) }
+    const body = orderBody({
+      input,
+      fields: fieldsRef.current,
+      signedIn,
+      confirmed: { amountDue: answer.quote.totals.total, toPay: now.toPay },
+      keptBookings: kept.bookings,
+      keptEvents: kept.events,
+      keptProducts: kept.products,
+      keptGiftCards: kept.giftCards,
+      payWith,
+    })
+    setLocked(true)
+    try {
+      const result = await machine.placeOrder({ signedIn, body, turnstileToken, loginToken: token, confirm })
+      show(result, kept)
+      return result
+    } finally {
+      setLocked(false)
+    }
+  }
+
+  /** What the last press showed is let go as the next one starts. */
+  const startPress = () => {
     setChecked(true)
+    setPressNotice(null)
+    setRefused([])
+    setCardWords(null)
+  }
+
+  const onPay = async () => {
+    // With a wallet chosen and a card asked for, the wallet's own button is the only way to pay (WQ128).
+    if (paying || (walletKind !== null && cardNeeded)) return
+    startPress()
     setPaying(true)
     try {
-      if (!signedIn && !(await checkEmail())) return
-      const answer = await freshAnswer()
-      const now = answer.quote?.checkout
-      // The problems as the answer to what the page holds now says (the fields typed meanwhile included).
-      if (!answer.quote || !now || problemsOf(now.fields, own, COPY.own).length > 0) return
-      const body = orderBody({
-        input,
-        fields: fieldsRef.current,
-        signedIn,
-        confirmed: { amountDue: answer.quote.totals.total, toPay: now.toPay },
-        keptBookings: keptOf(answer.quote.bookings),
-        keptEvents: keptOf(answer.quote.events),
-        keptProducts: keptOf(answer.quote.products),
-        keptGiftCards: keptOf(answer.quote.giftCards),
-        payWith,
-      })
-      await place({ signedIn, body, turnstileToken: payCheck.token })
+      await sendPress(confirmCard, payCheck.token, null)
     } finally {
+      setPaying(false)
+    }
+  }
+
+  // --- The wallet's own button (WQ128). Its press is answered at once (Stripe allows a second): the page's problems
+  // as they stand, as Pay Now checks them; the checks that take an answer (a guest's email, the quote) run once the
+  // customer has agreed in the sheet, before any order is placed.
+  /** The figure the wallet's sheet was opened with. */
+  const sheetToPay = useRef<string | null>(null)
+  /** Turnstile's token, asked for as the sheet opens so it is there when the customer has agreed (lib/checkout/turnstile.ts). */
+  const earlyToken = useRef<(() => Promise<string | null>) | null>(null)
+  const onWalletPress = (): boolean => {
+    if (paying) return false
+    startPress()
+    if (!checkout || problems.length > 0) return false
+    sheetToPay.current = checkout.toPay
+    earlyToken.current = tokenAhead(payCheck.token)
+    return true
+  }
+  const onWalletConfirm = async (sheet: WalletSheet) => {
+    if (paying) return sheet.failed()
+    setPaying(true)
+    let reached = false
+    try {
+      const submitted = await sheet.submit()
+      if (!submitted.ok) {
+        setPressNotice({ type: 'words', message: submitted.message ?? PAY.walletFailed })
+        return
+      }
+      // The token asked for as the sheet opened, while it is young and unspent; a fresh one otherwise.
+      const turnstileToken = earlyToken.current ?? payCheck.token
+      earlyToken.current = null
+      await sendPress(
+        (payment) => {
+          reached = true
+          return sheet.confirm(payment)
+        },
+        turnstileToken,
+        sheetToPay.current
+      )
+    } finally {
+      // Nothing was given to Stripe to confirm (the page or the Worker stopped it): the sheet closes as not paid.
+      if (!reached) sheet.failed()
       setPaying(false)
     }
   }
@@ -485,8 +732,6 @@ export function Checkout({
   if (!read || items.length === 0 || !knowsWho) return <div data-theme="dark" className="flex-1 bg-surface-primary" />
 
   const summary = quote ? { items: summaryItems(items, quote), totals: summaryTotals(quote) } : { items: [], totals: { rows: [], total: '' } }
-  const wallet = payWith === 'apple_pay' ? COPY.applePay : payWith === 'google_pay' ? COPY.googlePay : null
-  const cardNeeded = checkout?.cardNeeded ?? true
   const addressTyped = fields.address.line1.trim() !== '' && fields.address.city.trim() !== '' && fields.address.postcode.trim() !== ''
 
   return (
@@ -495,13 +740,16 @@ export function Checkout({
       {/* The header lies over the top of the page (fixed, see-through): its own height first, 57px on a phone (16px
           round the 25px Bag) and 73 from 768px (24px round it), as Figma's checkout frames draw it. */}
       {!wide && quote ? (
-        <div className="pt-[57px]">
+        <div className="pt-[57px]" inert={locked}>
           <OrderSummary device="mobile" items={summary.items} totals={summary.totals} codes={codes} open={summaryOpen} onToggle={() => setSummaryOpen((open) => !open)} />
         </div>
       ) : null}
       {/* From 768px the room under the header is each column's own (W90a3), so the summary keeps it as it sticks. */}
       <Grid className={`items-start pb-120 ${wide ? '' : quote ? 'pt-32' : 'pt-[57px]'}`}>
         <div className={`col-span-6 flex flex-col gap-64 md:col-span-11 md:col-start-3 ${wide ? DESKTOP_TOP : ''}`}>
+          {/* W90b (backend log 17): while the order is being placed and paid the sections above Pay can't be changed
+              (what was sent is what is being paid for). They are drawn as they were: only what they take is held. */}
+          <div inert={locked} data-checkout-locked={locked ? '' : undefined} className="contents">
           <ContactSection
             state={contactState}
             email={signedIn ? (me?.email ?? '') : fields.email}
@@ -702,9 +950,25 @@ export function Checkout({
                 agreedMembership: fields.agreed.membership,
                 onAgreedMembership: (membership) => set({ agreed: { ...fields.agreed, membership } }),
                 membershipError: errorAt('agreed.membership'),
+                // W90b: Stripe's own card fields in the boxes. Stripe's words show as soon as what is typed is wrong;
+                // a field left empty says so once Pay is pressed, as every other field does.
+                card: {
+                  seam,
+                  onChange: onCardChange,
+                  errors: {
+                    cardNumber: cardState.cardNumber.error ?? errorAt('card.cardNumber'),
+                    cardExpiry: cardState.cardExpiry.error ?? errorAt('card.cardExpiry'),
+                    cardCvc: cardState.cardCvc.error ?? errorAt('card.cardCvc'),
+                    name: errorAt('card.name'),
+                    postcode: errorAt('card.postcode'),
+                    card: cardWords,
+                  },
+                },
+                unavailable,
               }}
             />
           ) : null}
+          </div>
 
           {checkout ? (
             <ConfirmSection
@@ -716,16 +980,33 @@ export function Checkout({
                 setInfoTab(info[page] ? page : (tabs[0]?.id ?? 'terms'))
                 if (tabs.length > 0) setInfoOpen(true)
               }}
-              notice={checked && problems.length > 0 ? { type: 'errors', problems } : null}
+              // The page's own problems first (each a link to its field); with none, what the last press came to.
+              notice={checked && problems.length > 0 ? { type: 'errors', problems } : pressNotice}
               nothingToPay={!cardNeeded}
               paying={paying}
               onPay={() => void onPay()}
               walletButton={
-                wallet && cardNeeded ? (
-                  // WQ128: Stripe's own wallet button goes here (W90b); until then a stand-in of Pay Now's size.
-                  <button type="button" data-wallet-button={payWith} onClick={() => void onPay()} className={BIG_PRIMARY_BUTTON}>
-                    <ButtonLabel>{COPY.walletButtonStandIn(wallet)}</ButtonLabel>
-                  </button>
+                walletKind && walletSheet ? (
+                  // WQ128: with a wallet chosen, Pay Now's place is Stripe's own Apple Pay or Google Pay button.
+                  <WalletButton
+                    seam={seam}
+                    wallet={walletKind}
+                    sheet={walletSheet}
+                    keepCard={checkout.membershipTerms !== null}
+                    recurring={recurringFor(checkout.membershipTerms, membershipItem?.show.name ?? null, window.location.origin)}
+                    onPress={onWalletPress}
+                    onConfirm={(sheet) => void onWalletConfirm(sheet)}
+                    onCancel={() => {
+                      earlyToken.current = null
+                    }}
+                    // Stripe drew no button after all: this device hasn't the wallet, and its choice is greyed.
+                    onShown={(shown) => {
+                      if (shown) return
+                      setNotDrawn((now) => (now.includes(walletKind) ? now : [...now, walletKind]))
+                    }}
+                    busy={paying}
+                    busyWords={COPY.paying}
+                  />
                 ) : null
               }
               security={payCheck.box}
@@ -738,7 +1019,9 @@ export function Checkout({
             taller than the window moves with the page until its end shows); the phone's drawer is as it was. */}
         {wide && quote ? (
           <StickyColumn place="md:col-span-8 md:col-start-15" data-checkout-summary="" className={DESKTOP_TOP}>
-            <OrderSummary device="desktop" items={summary.items} totals={summary.totals} codes={codes} />
+            <div inert={locked}>
+              <OrderSummary device="desktop" items={summary.items} totals={summary.totals} codes={codes} />
+            </div>
           </StickyColumn>
         ) : null}
       </Grid>

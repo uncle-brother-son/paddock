@@ -25,6 +25,7 @@
     "@portabletext/react": "^7.0.1",
     "@sanity/client": "^7.26.2",
     "@sanity/image-url": "^2.1.1",
+    "@stripe/stripe-js": "9.17.0",
     "@supabase/ssr": "^0.12.4",
     "@supabase/supabase-js": "^2.109.0",
     "framer-motion": "^13.1.0",

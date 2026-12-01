@@ -30,8 +30,8 @@ export type ConfirmSectionProps = {
   paying: boolean
   onPay: () => void
   /**
-   * WQ128: with Apple Pay or Google Pay chosen, Pay Now's place is Stripe's own button (W90b); here a stand-in of the
-   * same size. Null: the button.
+   * WQ128: with Apple Pay or Google Pay chosen, Pay Now's place is Stripe's own wallet button, the same size
+   * (W90b: WalletButton). Null: the button.
    */
   walletButton?: ReactNode
   /** W90a: Turnstile's Pay widget, drawn only when Cloudflare asks the visitor to do something. */

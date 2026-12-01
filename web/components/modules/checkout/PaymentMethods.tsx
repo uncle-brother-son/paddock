@@ -1,6 +1,6 @@
 'use client'
 
-import { useId, type ReactNode } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
 
 import { PaymentMark } from '@/components/brand/PaymentMark'
 import { InfoNote } from '@/components/ui/InfoNote'
@@ -11,9 +11,24 @@ import { Radio } from '@/components/ui/form-controls/Radio'
 import type { BagCheckoutAnswer } from '@/contracts/bag'
 import { fieldIdOf } from '@/lib/checkout/check'
 import type { PayWith } from '@/lib/checkout/form'
+import type { CardFieldChange, CardFieldName, MountedField, PaymentSeam, WalletKind } from '@/lib/checkout/payment-seam'
 import { CHECKOUT_COPY as COPY, INFO_NOTES } from '@/lib/checkout/words'
 import { MONTHS } from '@/lib/dates'
 import { pounds } from '@/lib/shop/money'
+
+import { StripeCardField } from './StripeCardField'
+
+/** W90b: Stripe's card fields in the boxes, and the words under each of the card's fields. */
+export type CardFieldsProps = {
+  seam: PaymentSeam
+  /** What Stripe says of a field as it is typed in: empty, whole, or its own words for what is wrong. */
+  onChange: (field: CardFieldName, change: CardFieldChange) => void
+  /**
+   * The words under each field (Stripe's while what is typed is wrong; the page's once Pay is pressed with one left
+   * empty), and under the card as a whole (`card`: the bank's own words for a card it refused).
+   */
+  errors: Partial<Record<CardFieldName | 'name' | 'postcode' | 'card', string | null>>
+}
 
 export type PaymentMethodsProps = {
   /** Figma's Device: the options in a row (desktop, from 768px) or stacked with the chosen one opened (mobile). */
@@ -22,7 +37,7 @@ export type PaymentMethodsProps = {
   savedCard: { brand: string | null; last4: string | null } | null
   payWith: PayWith
   onPayWith: (payWith: PayWith) => void
-  /** The card's own two fields (Name on card, Postcode: the page's, W89a plan L8); the card's number, expiry and code are Stripe's (W90b). */
+  /** The card's own two fields (Name on card, Postcode: the page's, W89a plan L8); the card's number, expiry and code are Stripe's. */
   cardName: string
   onCardName: (name: string) => void
   cardPostcode: string
@@ -36,8 +51,10 @@ export type PaymentMethodsProps = {
   agreedMembership: boolean
   onAgreedMembership: (agreed: boolean) => void
   membershipError?: string | null
-  /** W90b: Stripe's three card fields, mounted in the boxes (`data-stripe-field`). */
-  stripeSlot?: (field: 'cardNumber' | 'cardExpiry' | 'cardCvc') => ReactNode
+  /** W90b: Stripe's three card fields, mounted in the boxes (`data-stripe-field`). Left out, the boxes show their prompts only. */
+  card?: CardFieldsProps | null
+  /** W90b (WQ128): the wallets this device hasn't: each is greyed and can't be chosen, with a line saying so. */
+  unavailable?: readonly WalletKind[]
 }
 
 /** "12 December": the agreement's renewal day, the London date the Worker gives ("2026-12-12"), with no year (as drawn). */
@@ -59,15 +76,47 @@ export function MembershipAgreement({ terms }: { terms: NonNullable<BagCheckoutA
 }
 
 /**
- * A box drawn as Figma's Input where Stripe's own field goes (W90b, W89a plan L8: the split card fields inside Figma's
- * boxes): until then, the field's prompt only. The page never takes a card number itself.
+ * A box drawn as Figma's Input, holding one of Stripe's own card fields (W90b, W89a plan L8: the split card fields
+ * inside Figma's boxes). Its states are the Input's: Surface/Card, Surface/Card Selected while Stripe's field has
+ * focus, Surface/Card Error with the words beneath in Copy 12 and Text/Error. The page never takes a card number
+ * itself. A press on the box, or a CheckoutNotice link to it, puts focus in Stripe's field.
  */
-function StripeFieldBox({ field, prompt, info = false, slot, className }: { field: 'cardNumber' | 'cardExpiry' | 'cardCvc'; prompt: string; info?: boolean; slot: ReactNode; className?: string }) {
+function StripeFieldBox({ field, prompt, info = false, card, className }: { field: CardFieldName; prompt: string; info?: boolean; card: CardFieldsProps | null; className?: string }) {
+  const [focused, setFocused] = useState(false)
+  const mounted = useRef<MountedField | null>(null)
+  const id = fieldIdOf(`card.${field}`)
+  const error = card?.errors[field] ?? null
+  const fill = error ? 'bg-surface-card-error' : focused ? 'bg-surface-card-selected' : 'bg-surface-card'
   return (
-    <div data-stripe-field={field} id={fieldIdOf(`card.${field}`)} className={`flex h-[calc(1cap_+_var(--spacing-32))] min-w-0 shrink-0 items-center rounded-s bg-surface-card pr-6 pl-16 text-copy-14 [text-box-trim:none] ${className ?? ''}`}>
-      <div className="min-w-0 flex-1 text-text-muted-primary">{slot ?? prompt}</div>
-      {/* W90a2: the Security code's ⓘ says what the code is (components/ui/InfoNote.tsx). */}
-      {info ? <InfoNote name={INFO_NOTES.securityCode.name} words={INFO_NOTES.securityCode.words} className="relative w-32 shrink-0 self-stretch" /> : null}
+    <div data-field="" className={`flex min-w-0 flex-col ${error ? 'pb-4' : ''} ${className ?? ''}`}>
+      <div
+        data-stripe-field={field}
+        id={id}
+        tabIndex={-1}
+        // Focus on the box itself (a notice's link, a press beside the field) goes on into Stripe's field.
+        onFocus={(event) => {
+          if (event.target === event.currentTarget) mounted.current?.focus()
+        }}
+        {...(error ? { 'aria-describedby': `${id}-error` } : {})}
+        className={`flex h-[calc(1cap_+_var(--spacing-32))] min-w-0 shrink-0 items-center rounded-s pr-6 pl-16 text-copy-14 outline-none transition-colors duration-short ease-smooth [text-box-trim:none] ${fill}`}
+      >
+        <div className="min-w-0 flex-1">
+          {card ? (
+            <StripeCardField seam={card.seam} field={field} prompt={prompt} onChange={(change) => card.onChange(field, change)} onFocus={setFocused} handleRef={mounted} />
+          ) : (
+            <span className="text-text-muted-primary">{prompt}</span>
+          )}
+        </div>
+        {/* W90a2: the Security code's ⓘ says what the code is (components/ui/InfoNote.tsx). */}
+        {info ? <InfoNote name={INFO_NOTES.securityCode.name} words={INFO_NOTES.securityCode.words} className="relative w-32 shrink-0 self-stretch" /> : null}
+      </div>
+      <div aria-live="polite">
+        {error ? (
+          <p id={`${id}-error`} data-field-error="" className="mt-8 px-16 text-copy-12 text-text-error">
+            {error}
+          </p>
+        ) : null}
+      </div>
     </div>
   )
 }
@@ -87,12 +136,16 @@ const CARD_MARKS = (
  * choice asks for. Device=mobile: the options stacked 2px apart with their marks, the chosen one opened to hold what it
  * asks for (Figma's SelectedOption). What a choice asks for: a card, its fields (CardFields: Card number, Expiry
  * (MM/YY) and Security code with its ⓘ, Name on card, Postcode) and "Save this card for next time (Optional)."; a
- * wallet, "Pay with Apple Pay when you press Pay now" (WQ128: Stripe's own button takes Pay Now's place, W90b); and with
- * a membership, the agreement, wrapped (W89d: `agreed.membership`). Type=nothing is PaymentSection's.
+ * wallet, the line that says its own button pays (WQ128: Stripe's own button takes Pay Now's place); and with a
+ * membership, the agreement, wrapped (W89d: `agreed.membership`). Type=nothing is PaymentSection's.
+ *
+ * W90b: the card's number, expiry and security code are Stripe's own fields, mounted in the boxes; a wallet this
+ * device hasn't is greyed and can't be chosen, with a line saying so under the choices.
  */
 export function PaymentMethods(props: PaymentMethodsProps) {
-  const { device, savedCard, payWith, onPayWith, membershipTerms, stripeSlot } = props
+  const { device, savedCard, payWith, onPayWith, membershipTerms, card = null, unavailable = [] } = props
   const name = useId()
+  const unavailableId = useId()
   const hasSaved = savedCard !== null && savedCard.last4 !== null
   const options: { value: PayWith; words: string; marks: ReactNode }[] = [
     ...(hasSaved ? [{ value: 'saved_card' as const, words: COPY.savedCard(savedCard.last4 ?? ''), marks: <PaymentMark brand={savedCard.brand ?? ''} /> }] : []),
@@ -100,16 +153,29 @@ export function PaymentMethods(props: PaymentMethodsProps) {
     { value: 'apple_pay', words: COPY.applePay, marks: <PaymentMark brand="apple-pay" /> },
     { value: 'google_pay', words: COPY.googlePay, marks: <PaymentMark brand="google-pay" /> },
   ]
+  const greyed = (value: PayWith): boolean => (value === 'apple_pay' || value === 'google_pay') && unavailable.includes(value)
+  const missing = options.filter((option) => greyed(option.value)).map((option) => option.words)
 
   const cardFields = (
     <div data-checkout-card-fields="" className="flex flex-col gap-8">
-      <StripeFieldBox field="cardNumber" prompt={COPY.cardNumber} slot={stripeSlot?.('cardNumber')} />
+      <StripeFieldBox field="cardNumber" prompt={COPY.cardNumber} card={card} />
       <div className="flex items-start gap-8">
-        <StripeFieldBox field="cardExpiry" prompt={COPY.expiry} slot={stripeSlot?.('cardExpiry')} className="flex-1" />
-        <StripeFieldBox field="cardCvc" prompt={COPY.securityCode} info slot={stripeSlot?.('cardCvc')} className="flex-1" />
+        <StripeFieldBox field="cardExpiry" prompt={COPY.expiry} card={card} className="flex-1" />
+        <StripeFieldBox field="cardCvc" prompt={COPY.securityCode} info card={card} className="flex-1" />
       </div>
-      <TextInput label={COPY.nameOnCard} autoComplete="cc-name" maxLength={100} value={props.cardName} onValue={props.onCardName} id={fieldIdOf('card.name')} />
-      <TextInput label={COPY.cardPostcode} autoComplete="postal-code" autoCapitalize="characters" maxLength={12} value={props.cardPostcode} onValue={props.onCardPostcode} id={fieldIdOf('card.postcode')} />
+      <TextInput label={COPY.nameOnCard} autoComplete="cc-name" maxLength={100} value={props.cardName} onValue={props.onCardName} id={fieldIdOf('card.name')} error={card?.errors.name ?? null} />
+      {/* The last field and, under it, the bank's own words for a card it refused (W89a plan 3.1 step 7). They share a
+          place in the column, so the words' empty place takes no gap of its own. */}
+      <div className="flex flex-col">
+        <TextInput label={COPY.cardPostcode} autoComplete="postal-code" autoCapitalize="characters" maxLength={12} value={props.cardPostcode} onValue={props.onCardPostcode} id={fieldIdOf('card.postcode')} error={card?.errors.postcode ?? null} />
+        <div aria-live="polite">
+          {card?.errors.card ? (
+            <p data-card-words="" className="mt-8 px-16 pb-4 text-copy-12 text-text-error">
+              {card.errors.card}
+            </p>
+          ) : null}
+        </div>
+      </div>
     </div>
   )
   const wallet = payWith === 'apple_pay' ? COPY.applePay : payWith === 'google_pay' ? COPY.googlePay : null
@@ -132,31 +198,50 @@ export function PaymentMethods(props: PaymentMethodsProps) {
       : []),
     ...(wallet ? [<p key="wallet" className="text-copy-12 text-text-primary">{COPY.walletLine(wallet)}</p>] : []),
   ]
+  // W90b: the line that says why a wallet is greyed (Figma draws none): Copy 12, Text/Muted Primary, as the section's own note.
+  const unavailableLine =
+    missing.length > 0 ? (
+      <p id={unavailableId} data-wallets-unavailable="" className="text-copy-12 text-text-muted-primary">
+        {COPY.walletsUnavailable(missing)}
+      </p>
+    ) : null
+  const group = { role: 'radiogroup', 'aria-label': COPY.payment, id: fieldIdOf('payWith'), tabIndex: -1 } as const
 
   if (device === 'desktop') {
     const saved = options.filter((option) => option.value === 'saved_card')
     const row = options.filter((option) => option.value !== 'saved_card')
     const optionOf = (option: (typeof options)[number], marks: boolean) => (
-      <PaymentMethodOption key={option.value} name={name} value={option.value} selected={payWith === option.value} onSelect={() => onPayWith(option.value)} className="min-w-0 flex-1" marks={marks ? option.marks : null}>
+      <PaymentMethodOption
+        key={option.value}
+        name={name}
+        value={option.value}
+        selected={payWith === option.value}
+        onSelect={() => onPayWith(option.value)}
+        className="min-w-0 flex-1"
+        marks={marks ? option.marks : null}
+        disabled={greyed(option.value)}
+        {...(greyed(option.value) ? { describedBy: unavailableId } : {})}
+      >
         {option.words}
       </PaymentMethodOption>
     )
     return (
-      <div role="radiogroup" aria-label={COPY.payment} data-checkout-methods="desktop" className="flex flex-col gap-16">
+      <div {...group} data-checkout-methods="desktop" className="flex flex-col gap-16 outline-none">
         <p className="text-copy-12 text-text-muted-primary">{COPY.secure}</p>
         {saved.length > 0 ? <div className="flex flex-col overflow-clip rounded-s">{saved.map((option) => optionOf(option, true))}</div> : null}
         <div className="flex items-stretch gap-2 overflow-clip rounded-s">{row.map((option) => optionOf(option, false))}</div>
+        {unavailableLine}
         {extras}
       </div>
     )
   }
 
   return (
-    <div role="radiogroup" aria-label={COPY.payment} data-checkout-methods="mobile" className="flex flex-col gap-16">
+    <div {...group} data-checkout-methods="mobile" className="flex flex-col gap-16 outline-none">
       <p className="text-copy-12 text-text-muted-primary">{COPY.secure}</p>
       <div className="flex flex-col gap-2 overflow-clip rounded-s">
         {options.map((option) =>
-          option.value === payWith && extras.length > 0 ? (
+          option.value === payWith && extras.length > 0 && !greyed(option.value) ? (
             // Figma's SelectedOption: the chosen way to pay, opened, holding what it asks for.
             <div key={option.value} data-selected-option="" className="flex flex-col gap-12 bg-surface-card px-12 py-16">
               <label className="flex cursor-pointer items-center gap-12 px-4">
@@ -169,12 +254,22 @@ export function PaymentMethods(props: PaymentMethodsProps) {
               {extras}
             </div>
           ) : (
-            <PaymentMethodOption key={option.value} name={name} value={option.value} selected={payWith === option.value} onSelect={() => onPayWith(option.value)} marks={option.marks}>
+            <PaymentMethodOption
+              key={option.value}
+              name={name}
+              value={option.value}
+              selected={payWith === option.value}
+              onSelect={() => onPayWith(option.value)}
+              marks={option.marks}
+              disabled={greyed(option.value)}
+              {...(greyed(option.value) ? { describedBy: unavailableId } : {})}
+            >
               {option.words}
             </PaymentMethodOption>
           ),
         )}
       </div>
+      {unavailableLine}
     </div>
   )
 }

@@ -43,7 +43,16 @@ export type OwnChecks = {
   names: { path: string; firstName: string; lastName: string }[]
   /** The ticks Confirm shows (and Payment's membership agreement), and whether each is ticked. */
   ticks: { path: 'agreed.terms' | 'agreed.safety' | 'agreed.eventWaiver' | 'agreed.membership'; ticked: boolean }[]
+  /**
+   * W90b: the card's own fields when a card is typed in ("card.cardNumber", "card.name"): each one that isn't ready,
+   * with its words (Stripe's own for what is typed wrong, the page's for one left empty). Stripe's fields are only
+   * ever checked by Stripe: the page hears whether each is whole, never what is in it.
+   */
+  card?: { path: string; message: string }[]
 }
+
+/** A field the Worker can't go ahead without: the quote's (`checkout.fields`), or a refused order's (W90b). */
+export type NamedField = { path: string; reason: string; message: string }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -52,7 +61,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
  * (a person's last name beside their first), then the ticks. A name the quote already names (an empty name) isn't
  * named twice.
  */
-export function problemsOf(quoteFields: BagCheckoutAnswer['fields'], own: OwnChecks, words: OwnWords): Problem[] {
+export function problemsOf(quoteFields: BagCheckoutAnswer['fields'] | readonly NamedField[], own: OwnChecks, words: OwnWords): Problem[] {
   const problems: Problem[] = []
   const add = (path: string, message: string) => {
     if (problems.some((problem) => problem.path === path)) return
@@ -75,6 +84,7 @@ export function problemsOf(quoteFields: BagCheckoutAnswer['fields'], own: OwnChe
     if (person.firstName.trim() === '' && person.lastName.trim() !== '') add(`${person.path}.firstName`, words.firstName)
     if (person.firstName.trim() !== '' && person.lastName.trim() === '') add(`${person.path}.lastName`, words.lastName)
   }
+  for (const field of own.card ?? []) add(field.path, field.message)
   for (const tick of own.ticks) if (!tick.ticked) add(tick.path, words[tick.path.slice('agreed.'.length) as 'terms' | 'safety' | 'eventWaiver' | 'membership'])
   return problems.map((problem, index) => ({ problem, index })).sort((a, b) => rank(a.problem.path) - rank(b.problem.path) || a.index - b.index).map(({ problem }) => problem)
 }
@@ -88,6 +98,9 @@ const ORDER: readonly RegExp[] = [
   /^events\./,
   /^buyer\.dateOfBirth$/,
   /^storeCredit\./,
+  // W90b: Payment's ways to pay (a refused order's `payWith`), then the card's fields, as they stand in Payment.
+  /^payWith$/,
+  /^card\./,
   /^agreed\.membership$/,
   /^agreed\.safety$/,
   /^agreed\.eventWaiver$/,

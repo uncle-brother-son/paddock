@@ -1,0 +1,122 @@
+// W90b: what the checkout asks of Stripe in the browser, as a seam: the real one is lib/checkout/stripe.ts (Stripe.js);
+// a story or a test gives its own. Card details only ever go from Stripe's own fields to Stripe (W89a plan L8, WQ152):
+// the page holds no card number, expiry or security code, and never sees one.
+//
+// The page uses Stripe three ways:
+//  - a card typed in: Stripe's split fields (number, expiry, security code) mounted in the page's own boxes, confirmed
+//    with the page's Name on card and Postcode (`confirmCard`);
+//  - the customer's saved card: the Worker puts it on the payment, and the page confirms it as it is (`confirmSavedCard`),
+//    with Stripe's 3D Secure window if the bank asks;
+//  - Apple Pay or Google Pay (WQ128): Stripe's own wallet button in Pay Now's place (`mountWallet`).
+// Whatever Stripe answers, the page then asks the Worker how the payment ended (settle), which reads Stripe itself: the
+// page never takes Stripe.js's word for a payment.
+
+export type CardFieldName = 'cardNumber' | 'cardExpiry' | 'cardCvc'
+
+/** A card field as Stripe reports it: empty, well-formed and whole, and its own words when what is typed is wrong. */
+export type CardFieldChange = { empty: boolean; complete: boolean; error: string | null }
+
+/**
+ * How Stripe's fields are drawn, read from the site's tokens where they mount (the text style and colours of the box
+ * they sit in), so they follow the theme the checkout is drawn in. `fontSource`: the site's own font file for Stripe's
+ * frame to load (null: the fallback families).
+ */
+export type FieldLook = {
+  fontFamily: string
+  fontSize: string
+  fontWeight: string
+  color: string
+  placeholderColor: string
+  fontSource: { family: string; src: string; weight: string } | null
+}
+
+export type CardFieldOptions = {
+  /** The prompt inside the empty field (Figma's: "Card number"). */
+  placeholder: string
+  look: FieldLook
+  /** Stripe has drawn the field (until then the box shows the prompt itself). */
+  onReady: () => void
+  onChange: (change: CardFieldChange) => void
+  onFocus: (focused: boolean) => void
+}
+
+/** A field once mounted. `unmount` takes it away (the box is gone, or another way to pay is chosen). */
+export type MountedField = { focus: () => void; unmount: () => void }
+
+/** What the Worker's order answer gives to confirm: a PaymentIntent, or (W89d) a SetupIntent that only saves the card. */
+export type PaymentToConfirm = { kind: 'payment' | 'setup'; clientSecret: string }
+
+/** The card's own two fields the page holds (Name on card, Postcode; the country is GB). */
+export type CardBilling = { name: string; postcode: string }
+
+/**
+ * What Stripe.js answered. The page settles whatever this says. `cardWords`: Stripe's own words for a card it refused
+ * or couldn't read ("Your card was declined."), shown under the card fields; null when it went through, when the
+ * customer gave up, or when there are no words of the card's own.
+ */
+export type StripeOutcome = { cardWords: string | null }
+
+export type WalletKind = 'apple_pay' | 'google_pay'
+
+/** Apple Pay's recurring request for a membership (W89d: the plan, what it costs each month or year, from when). */
+export type RecurringRequest = {
+  /** The plan's name. */
+  description: string
+  /** The regular amount, in pence. */
+  amount: number
+  every: 'month' | 'year'
+  /** The first renewal, a London date ("2026-12-12"). */
+  from: string
+  /** Where the customer manages it (an absolute address). */
+  manageAt: string
+}
+
+/** The wallet's sheet once the customer has agreed to pay in it. */
+export type WalletSheet = {
+  /** Stripe checks what the wallet gave it. False (with its words, if any): the sheet has closed and nothing can be confirmed. */
+  submit: () => Promise<{ ok: true } | { ok: false; message: string | null }>
+  confirm: (payment: PaymentToConfirm) => Promise<StripeOutcome>
+  /** Closes the sheet as failed: the order wasn't placed, so there is nothing for it to pay. */
+  failed: () => void
+}
+
+export type WalletOptions = {
+  wallet: WalletKind
+  /** `payment`: the sheet shows `amount` (pence). `setup`: a membership with nothing to pay today (the card is only saved). */
+  mode: 'payment' | 'setup'
+  amount: number
+  /** The card is kept for a membership's renewals (the Worker asks the same of its payment). */
+  keepCard: boolean
+  /** As tall as Pay Now, in pixels, with its corners (a CSS length, the token's). */
+  height: number
+  radius: string
+  /** Read when the button is pressed, so it is today's figures. */
+  recurring: () => RecurringRequest | null
+  /**
+   * The button was pressed. Answered at once (Stripe allows a second): true opens the wallet's sheet, false doesn't
+   * (the page has problems to show first, as Pay Now does).
+   */
+  onPress: () => boolean
+  /** The customer agreed to pay in the sheet. */
+  onConfirm: (sheet: WalletSheet) => void
+  /** The customer closed the sheet without paying. */
+  onCancel: () => void
+  /** Whether Stripe drew the button (false: this device hasn't the wallet after all). */
+  onShown: (shown: boolean) => void
+}
+
+/** The wallet button once mounted. `setAmount`: the sheet's figure follows the quote. */
+export type MountedWallet = { setAmount: (amount: number) => void; unmount: () => void }
+
+export type WalletsHere = { applePay: boolean; googlePay: boolean }
+
+export interface PaymentSeam {
+  /** Whether Stripe can be used at all: its key is set and its script loaded. */
+  ready: () => Promise<boolean>
+  mountCardField: (field: CardFieldName, container: HTMLElement, options: CardFieldOptions) => MountedField
+  confirmCard: (payment: PaymentToConfirm, billing: CardBilling) => Promise<StripeOutcome>
+  confirmSavedCard: (payment: PaymentToConfirm) => Promise<StripeOutcome>
+  /** Which wallets this device can pay with now (both false when Stripe can't say). Asked once a page. */
+  wallets: () => Promise<WalletsHere>
+  mountWallet: (container: HTMLElement, options: WalletOptions) => MountedWallet
+}
