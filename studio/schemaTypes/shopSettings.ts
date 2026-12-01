@@ -28,13 +28,39 @@ export const shopSettings = defineType({
       description: 'The order of the shop when it is sorted by Featured',
       validation: (rule) => rule.unique(),
     }),
+    // W90c6 (WQ169): the line under a product's or the gift card's buy button. Which one shows is the staff app's
+    // fulfilment method; the physical gift card shows the first. Left empty, the site shows these same words.
     defineField({
-      name: 'shippingReturnsSummary',
-      title: 'Shipping & Returns Summary',
-      type: 'richText',
-      description: "Shown on every product's Shipping & Returns tab",
+      name: 'deliveryBothLine',
+      title: 'Delivery or collection',
+      type: 'string',
+      fieldset: 'buttonLines',
+      initialValue: 'Delivery or collection from the Paddock.',
+      description: 'For a product sent or collected, and the physical gift card',
+    }),
+    defineField({
+      name: 'deliveryOnlyLine',
+      title: 'Delivery only',
+      type: 'string',
+      fieldset: 'buttonLines',
+      initialValue: 'Delivery only.',
+    }),
+    defineField({
+      name: 'collectionOnlyLine',
+      title: 'Collection only',
+      type: 'string',
+      fieldset: 'buttonLines',
+      initialValue: 'Collection from the Paddock only.',
+    }),
+    defineField({
+      name: 'digitalGiftCardLine',
+      title: 'Digital gift card',
+      type: 'string',
+      fieldset: 'buttonLines',
+      initialValue: 'Your gift card will be sent by email',
     }),
     defineField({ name: 'seo', title: 'SEO', type: 'seo' }),
   ],
+  fieldsets: [{ name: 'buttonLines', title: 'Lines under the buy button', description: 'Left empty, the site shows the words it shows today' }],
   preview: { prepare: () => ({ title: 'Shop Settings' }) },
 })

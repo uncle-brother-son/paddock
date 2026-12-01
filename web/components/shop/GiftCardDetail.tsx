@@ -15,7 +15,7 @@ import { ProductGallery } from './ProductGallery'
 const showInAddressBar = (address: string): void => window.history.replaceState(null, '', address)
 
 type GiftCardDetailProps = {
-  giftCard: Pick<GiftCardView, 'id' | 'name' | 'galleries' | 'amounts' | 'other'>
+  giftCard: Pick<GiftCardView, 'id' | 'name' | 'galleries' | 'amounts' | 'other' | 'lines'>
   /** The format the address asked for (?format=physical): what the page opens on. */
   format: GiftCardFormat
   tabs: InfoTab[]
@@ -49,14 +49,14 @@ export function GiftCardDetail({ giftCard, format: asked, tabs, showAddress = sh
     showAddress(giftCardAddress(next))
   }
 
-  const { id, name, amounts, other } = giftCard
+  const { id, name, amounts, other, lines } = giftCard
   return (
     <Grid as="section" data-shop="gift-card" data-format={format} className="items-start">
       <div className="col-span-full -mx-16 md:col-span-12 md:mr-0">
         {/* Keyed by the format: the other card's gallery starts at its first picture. */}
         <ProductGallery key={format} items={giftCard.galleries[format]} label="Gift card pictures" {...(reducedMotion === undefined ? {} : { reducedMotion })} />
       </div>
-      <ProductInfoContainer type="gift card" giftCard={{ id, name, amounts, other, picture: galleryPicture(giftCard.galleries[format]) }} format={format} onFormat={choose} tabs={tabsForFormat(tabs, format)} className="col-span-full md:col-span-7 md:col-start-15" />
+      <ProductInfoContainer type="gift card" giftCard={{ id, name, amounts, other, lines, picture:galleryPicture(giftCard.galleries[format]) }} format={format} onFormat={choose} tabs={tabsForFormat(tabs, format)} className="col-span-full md:col-span-7 md:col-start-15" />
     </Grid>
   )
 }

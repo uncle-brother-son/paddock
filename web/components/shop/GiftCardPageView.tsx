@@ -25,10 +25,10 @@ type GiftCardPageViewProps = {
  */
 export function GiftCardPageView({ view, format, showAddress, reducedMotion }: GiftCardPageViewProps) {
   // Only what the gallery and the details draw goes to the browser with them: the tabs' words are drawn here, on the server.
-  const { id, name, galleries, amounts, other } = view
+  const { id, name, galleries, amounts, other, lines } = view
   return (
     <GiftCardDetail
-      giftCard={{ id, name, galleries, amounts, other }}
+      giftCard={{ id, name, galleries, amounts, other, lines }}
       format={format}
       tabs={giftCardInfoTabs(view)}
       {...(showAddress === undefined ? {} : { showAddress })}

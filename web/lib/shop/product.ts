@@ -1,8 +1,10 @@
 import type { ShopSize } from '@/contracts/shop'
+import { infoPageHasWords } from '@/lib/info/view'
 import type { HeroMediaPicture } from '@/lib/modules/hero-media'
+import { infoAddress } from '@/lib/routes/info'
 import { sizedImage } from '@/lib/sanity/image'
 import { stillOf, videoOf, type ScreenVideo } from '@/lib/sanity/media'
-import type { Media, Picture, Product, ProductCard as SanityProduct, RichText, ShopSettings, SizeGuide } from '@/lib/sanity/schemas'
+import type { InfoPage, Media, Picture, Product, ProductCard as SanityProduct, RichText, ShopSettings, SizeGuide } from '@/lib/sanity/schemas'
 
 import { CARD_RATIO, cardPictures, cardTag, isNewIn, type CardPicture, type ShopCard, type ShopItem } from './cards'
 import { pounds } from './money'
@@ -52,12 +54,49 @@ export function galleryItems(gallery: Media[]): GalleryItem[] {
   })
 }
 
-/** The line under the button, by how the product can be had; none when the staff app has not said. */
-export function fulfilmentLine(method: ShopProduct['fulfilmentMethod']): string | null {
-  if (method === 'both') return 'Delivery or collection from the Paddock.'
-  if (method === 'shipping') return 'Delivery only.'
-  if (method === 'pickup') return 'Collection from the Paddock only.'
+/**
+ * W90c6 (WQ169): the lines under the buy button. Shop settings holds them; these are the words the site shows for a
+ * field an editor left empty (the Studio's initial values are the same words), so a line is never blank.
+ */
+export type FulfilmentLines = { both: string; deliveryOnly: string; collectionOnly: string; digitalGiftCard: string }
+
+export const FULFILMENT_WORDS: FulfilmentLines = {
+  both: 'Delivery or collection from the Paddock.',
+  deliveryOnly: 'Delivery only.',
+  collectionOnly: 'Collection from the Paddock only.',
+  digitalGiftCard: 'Your gift card will be sent by email',
+}
+
+/** Shop settings' four lines, each the site's own words where the field is empty (or Shop settings isn't published). */
+export function fulfilmentLines(settings: Pick<ShopSettings, 'lines'> | null): FulfilmentLines {
+  const lines = settings?.lines
+  return {
+    both: filled(lines?.both) ?? FULFILMENT_WORDS.both,
+    deliveryOnly: filled(lines?.deliveryOnly) ?? FULFILMENT_WORDS.deliveryOnly,
+    collectionOnly: filled(lines?.collectionOnly) ?? FULFILMENT_WORDS.collectionOnly,
+    digitalGiftCard: filled(lines?.digitalGiftCard) ?? FULFILMENT_WORDS.digitalGiftCard,
+  }
+}
+
+/** The line under the button, by how the product can be had (the staff app's fulfilment method); none when it has not said. */
+export function fulfilmentLine(method: ShopProduct['fulfilmentMethod'], lines: FulfilmentLines = FULFILMENT_WORDS): string | null {
+  if (method === 'both') return lines.both
+  if (method === 'shipping') return lines.deliveryOnly
+  if (method === 'pickup') return lines.collectionOnly
   return null
+}
+
+/**
+ * W90c6 (WQ168): the Shipping & returns tab of the info panel, on every product and the physical gift card: the
+ * Shipping & Returns info page (Site settings' Shipping & Returns Page) drawn as its own parts, with a link to it.
+ */
+export type ShippingPage = Pick<InfoPage, 'title' | 'subHeading' | 'lastUpdated' | 'intro' | 'body' | 'sections' | 'closing'> & { href: string }
+
+/** The tab's page, or null when there is none or it has no words: the tab and its link are then hidden. */
+export function shippingPageOf(page: InfoPage | null): ShippingPage | null {
+  if (!page || !infoPageHasWords(page)) return null
+  const { title, subHeading, lastUpdated, intro, body, sections, closing } = page
+  return { title, subHeading, lastUpdated, intro, body, sections, closing, href: infoAddress(page.slug) }
 }
 
 /** Materials & Care: what an editor filled of the three; null when none is, and the tab is hidden. */
@@ -102,15 +141,18 @@ export type ProductView = {
   fulfilment: string | null
   description: RichText
   materials: Materials | null
-  /** Shop settings' Shipping & Returns summary, the same on every product. */
-  shipping: RichText
+  /** The Shipping & Returns info page, the same on every product; null hides its tab (WQ168). */
+  shipping: ShippingPage | null
   sizeGuide: SizeGuide | null
 }
 
-/** `today`: the London date (YYYY-MM-DD) that "New in until" is compared with, as the cards' is. */
-type ProductContent = { product: Product; onSale: ShopProduct; settings: ShopSettings | null; onSaleIds: ReadonlySet<string>; today: string }
+/**
+ * `today`: the London date (YYYY-MM-DD) that "New in until" is compared with, as the cards' is. `shippingPage`: the
+ * Shipping & Returns info page Site settings names, null with none.
+ */
+type ProductContent = { product: Product; onSale: ShopProduct; settings: ShopSettings | null; shippingPage: InfoPage | null; onSaleIds: ReadonlySet<string>; today: string }
 
-export function productView({ product, onSale, settings, onSaleIds, today }: ProductContent): ProductView {
+export function productView({ product, onSale, settings, shippingPage, onSaleIds, today }: ProductContent): ProductView {
   return {
     id: product.id,
     name: product.name,
@@ -121,10 +163,10 @@ export function productView({ product, onSale, settings, onSaleIds, today }: Pro
     soldOut: onSale.soldOut,
     tag: cardTag(onSale, isNewIn(product.newInUntil, today)),
     colours: colourSwatches(product, onSaleIds),
-    fulfilment: fulfilmentLine(onSale.fulfilmentMethod),
+    fulfilment: fulfilmentLine(onSale.fulfilmentMethod, fulfilmentLines(settings)),
     description: product.description,
     materials: materialsOf(product.info),
-    shipping: settings?.shippingReturnsSummary ?? [],
+    shipping: shippingPageOf(shippingPage),
     sizeGuide: product.sizeGuide,
   }
 }

@@ -93,6 +93,7 @@ describe('W72a: galleries and categories', () => {
   it('every read W72a and W73b changed has its query on record', () => {
     // W81: and the two reads of the Membership and Session Pass cards (briefs/W81-logs/tools/gen-page-samples.mjs).
     // W82: and the navigation and the info page (briefs/W82-logs/tools/gen-page-samples.mjs).
+    // W90c6: and Shop settings, its four lines under the buy button (briefs/W90c6-logs/tools/gen-shop-settings-sample.mjs).
     expect(Object.keys(madeFrom).sort()).toEqual([
       'addons',
       'contentPage',
@@ -108,6 +109,7 @@ describe('W72a: galleries and categories', () => {
       'product',
       'productCards',
       'sessionPassCards',
+      'shopSettings',
     ])
     // W90c2: W90c's read of its own for a guest's waiver page is gone: the info page's read carries the waiver's date.
     expect(Object.keys(reads)).not.toContain('waiverPage')

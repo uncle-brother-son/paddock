@@ -4,7 +4,7 @@ import type { RichText } from '@/lib/sanity/schemas'
 import type { ShopCard, ShopCategoryOption, ShopItem } from '@/lib/shop/cards'
 import type { GiftCardView } from '@/lib/shop/gift-card'
 import { inPence, pounds } from '@/lib/shop/money'
-import { priceLine, productSizes, type GalleryItem, type ProductView } from '@/lib/shop/product'
+import { FULFILMENT_WORDS, priceLine, productSizes, type GalleryItem, type ProductView, type ShippingPage } from '@/lib/shop/product'
 
 // For the Shop stories only: cards, a shop and a product as Figma draws them ("The Paddock T-Shirt", £45), with
 // pictures drawn on the spot so a story fetches nothing. The site's own come from Sanity and the Worker.
@@ -124,11 +124,23 @@ export const SAMPLE_DESCRIPTION: RichText = [
   block('d6', '100% heavyweight cotton', true),
 ]
 
-const SAMPLE_SHIPPING: RichText = [
-  block('s1', 'Orders are sent by Royal Mail within two working days, or can be collected from the Paddock.'),
-  block('s2', 'Standard delivery, free over £60', true),
-  block('s3', 'Returns within 30 days, unworn', true),
-]
+/**
+ * W90c6 (WQ168): the Shipping & Returns info page, as the Shipping & returns tab shows it: an intro and two sections
+ * that open. Its words are this file's own stand-ins, not the site's (the live page holds only older text so far).
+ */
+export const SAMPLE_SHIPPING_PAGE: ShippingPage = {
+  title: 'Shipping & Returns',
+  subHeading: null,
+  lastUpdated: null,
+  intro: [block('si', 'Orders are sent by Royal Mail within two working days, or can be collected from the Paddock.')],
+  body: [],
+  sections: [
+    { key: 'sd', heading: 'Delivery', body: [block('sd1', 'Standard delivery, free over £60', true), block('sd2', 'Collection from the Paddock, free', true)] },
+    { key: 'sr', heading: 'Returns', body: [block('sr1', 'Returns within 30 days, unworn', true)] },
+  ],
+  closing: [],
+  href: '/info/shipping-and-returns',
+}
 
 const size = (name: string, available = true, over: Partial<ShopSize> = {}): ShopSize => ({ size: name, available, price: '45.00', memberPrice: '40.00', priceBeforeSale: null, percentOff: null, ...over })
 
@@ -153,7 +165,7 @@ export const SAMPLE_PRODUCT: ProductView = {
   fulfilment: 'Delivery or collection from the Paddock.',
   description: SAMPLE_DESCRIPTION,
   materials: { composition: '100% heavyweight organic cotton, 280gsm', madeIn: 'Portugal', care: 'Wash at 30 degrees, inside out.\nDo not tumble dry.' },
-  shipping: SAMPLE_SHIPPING,
+  shipping: SAMPLE_SHIPPING_PAGE,
   sizeGuide: {
     title: 'T-shirts',
     columns: ['Size', 'Chest (cm)', 'Length (cm)'],
@@ -209,7 +221,8 @@ export const SAMPLE_GIFT_CARD: GiftCardView = {
   other: { lowest: '1.00', highest: '1000.00' },
   description: [block('gd1', 'A gift card for the Paddock: sauna and contrast therapy in Hebden Bridge. It can be spent on sessions, events and anything in the shop.')],
   terms: [block('gt1', 'Valid for 6 months from the day it is bought.'), block('gt2', 'It can be spent in one go or a little at a time', true), block('gt3', 'It can’t be exchanged for cash', true)],
-  shipping: SAMPLE_SHIPPING,
+  lines: { digital: FULFILMENT_WORDS.digitalGiftCard, physical: FULFILMENT_WORDS.both },
+  shipping: SAMPLE_SHIPPING_PAGE,
 }
 
 /** Similar Merch, as drawn: two New In, a plain one and one on sale. */

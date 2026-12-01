@@ -2,6 +2,8 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { OverlayTexture } from '@/components/ui/media/Overlay'
+import { formatLines } from '@/lib/shop/gift-card'
+import { fulfilmentLines } from '@/lib/shop/product'
 
 import { GiftCardPageView } from './GiftCardPageView'
 import { SAMPLE_GIFT_CARD } from './sample-shop'
@@ -407,13 +409,59 @@ export const Terms: Story = {
   },
 }
 
-/** With no Shipping & Returns summary in Shop settings that link and tab are not drawn, as on the Product page: even on a Physical card. */
-export const NoShippingSummary: Story = {
-  name: 'No Shipping & Returns summary',
+/**
+ * W90c6 (WQ168): with no Shipping & Returns info page (none named in Site settings, not published, or no words) that
+ * link and tab are not drawn, as on the Product page: even on a Physical card.
+ */
+export const NoShippingPage: Story = {
+  name: 'No Shipping & Returns page',
   globals: { viewport: { value: 'desktop', isRotated: false } },
-  args: { view: { ...SAMPLE_GIFT_CARD, shipping: [] }, format: 'physical' },
+  args: { view: { ...SAMPLE_GIFT_CARD, shipping: null }, format: 'physical' },
   play: async ({ canvas }) => {
     await expect(canvas.queryByRole('button', { name: 'Shipping & returns' })).toBeNull()
     await expect(canvas.getAllByRole('tab', { hidden: true })).toHaveLength(2)
+  },
+}
+
+/** Physical, with the Shipping & returns tab open: the Shipping & Returns info page, as on every product (WQ168). */
+export const PhysicalShippingTab: Story = {
+  name: 'Physical, Shipping & returns',
+  globals: { viewport: { value: 'desktop', isRotated: false } },
+  args: { format: 'physical' },
+  play: async ({ canvas, canvasElement }) => {
+    await userEvent.click(canvas.getByRole('button', { name: 'Shipping & returns' }))
+    const dialog = canvasElement.querySelector('[role="dialog"]') as HTMLElement
+    await waitFor(() => expect(dialog).toBeVisible())
+    const shown = within(within(dialog).getByRole('tabpanel'))
+    await expect(shown.getByText(/^Orders are sent by Royal Mail/)).toBeVisible()
+    await expect(['1. Delivery', '2. Returns'].map((name) => shown.getByRole('button', { name }).getAttribute('aria-expanded'))).toEqual(['false', 'false'])
+    await expect(shown.getByRole('link', { name: 'Shipping & Returns' })).toHaveAttribute('href', '/info/shipping-and-returns')
+  },
+}
+
+/**
+ * W90c6 (WQ169): the lines under the button are Shop settings': its digital gift card line for Digital, its "both"
+ * line for Physical. The words here are a story's own, as an editor might type them.
+ */
+export const LinesFromShopSettings: Story = {
+  name: 'Lines from Shop settings',
+  globals: { viewport: { value: 'desktop', isRotated: false } },
+  args: { view: { ...SAMPLE_GIFT_CARD, lines: formatLines(fulfilmentLines({ lines: { both: 'Posted to you, or collected.', deliveryOnly: null, collectionOnly: null, digitalGiftCard: 'Sent by email within the hour' } })) } },
+  play: async ({ canvas, canvasElement }) => {
+    await expect(part(canvasElement, 'fulfilment').textContent).toBe('Sent by email within the hour')
+    await userEvent.click(canvas.getByRole('radio', { name: 'Physical' }))
+    await expect(part(canvasElement, 'fulfilment').textContent).toBe('Posted to you, or collected.')
+  },
+}
+
+/** W90c6 (WQ169): Shop settings' lines left empty (or Shop settings not published): the site's own words, never a blank line. */
+export const LinesFallBack: Story = {
+  name: 'Lines left empty in Shop settings',
+  globals: { viewport: { value: 'desktop', isRotated: false } },
+  args: { view: { ...SAMPLE_GIFT_CARD, lines: formatLines(fulfilmentLines({ lines: { both: ' ', deliveryOnly: null, collectionOnly: null, digitalGiftCard: '' } })) } },
+  play: async ({ canvas, canvasElement }) => {
+    await expect(part(canvasElement, 'fulfilment').textContent).toBe('Your gift card will be sent by email')
+    await userEvent.click(canvas.getByRole('radio', { name: 'Physical' }))
+    await expect(part(canvasElement, 'fulfilment').textContent).toBe('Delivery or collection from the Paddock.')
   },
 }

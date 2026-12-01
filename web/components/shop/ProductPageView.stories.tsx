@@ -4,6 +4,7 @@ import { expect, userEvent, waitFor, within } from 'storybook/test'
 import { OverlayTexture } from '@/components/ui/media/Overlay'
 import type { ShopAvailabilityRouteOutput } from '@/contracts/shop'
 import { DURATION_SHORT, EASE_SMOOTH_CSS } from '@/lib/motion/tokens'
+import { fulfilmentLine, fulfilmentLines } from '@/lib/shop/product'
 
 import { ProductPageView } from './ProductPageView'
 import { SAMPLE_PRODUCT, SAMPLE_PRODUCT_ON_SALE, SAMPLE_PRODUCT_ONE_LEFT, SAMPLE_PRODUCT_SOLD_OUT, SAMPLE_SIMILAR, SAMPLE_SIZES } from './sample-shop'
@@ -320,5 +321,29 @@ export const NothingSimilar: Story = {
   args: { similar: [] },
   play: async ({ canvasElement }) => {
     await expect(part(canvasElement, 'similar')).toBeNull()
+  },
+}
+
+/**
+ * W90c6 (WQ169): the line under the button is Shop settings', the staff app's fulfilment method choosing which: here a
+ * product sent only, with words of an editor's own (a story's stand-in).
+ */
+export const LineFromShopSettings: Story = {
+  name: 'Line from Shop settings',
+  globals: { viewport: { value: 'desktop', isRotated: false } },
+  args: { view: { ...SAMPLE_PRODUCT, fulfilment: fulfilmentLine('shipping', fulfilmentLines({ lines: { both: null, deliveryOnly: 'Sent by Royal Mail only.', collectionOnly: null, digitalGiftCard: null } })) } },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText('Sent by Royal Mail only.')).toBeVisible()
+    await expect(canvas.queryByText('Delivery only.')).toBeNull()
+  },
+}
+
+/** W90c6 (WQ169): the same, its field left empty in Shop settings: the site's own words, never a blank line. */
+export const LineFallsBack: Story = {
+  name: 'Line left empty in Shop settings',
+  globals: { viewport: { value: 'desktop', isRotated: false } },
+  args: { view: { ...SAMPLE_PRODUCT, fulfilment: fulfilmentLine('pickup', fulfilmentLines({ lines: { both: null, deliveryOnly: null, collectionOnly: '  ', digitalGiftCard: null } })) } },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText('Collection from the Paddock only.')).toBeVisible()
   },
 }

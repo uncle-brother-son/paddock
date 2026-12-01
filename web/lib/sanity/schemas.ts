@@ -312,12 +312,15 @@ export const productSchema = productCardSchema.extend({
 })
 export type Product = z.infer<typeof productSchema>
 
-/** `featuredIds`: products and the gift card, in order. */
+/**
+ * `featuredIds`: products and the gift card, in order. `lines` (W90c6, WQ169): the lines under the buy button as an
+ * editor typed them, each null when left empty (the site then shows its own words: lib/shop/product.ts).
+ */
 export const shopSettingsSchema = z.object({
   title: z.string(),
   intro: text,
   featuredIds: z.array(z.string()),
-  shippingReturnsSummary: richTextSchema,
+  lines: z.object({ both: text, deliveryOnly: text, collectionOnly: text, digitalGiftCard: text }),
   seo: seoSchema.nullable(),
 })
 export type ShopSettings = z.infer<typeof shopSettingsSchema>

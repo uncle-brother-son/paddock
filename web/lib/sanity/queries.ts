@@ -301,7 +301,7 @@ export const SHOP_SETTINGS_QUERY = `*[_id == "shopSettings"][0]{
   title,
   intro,
   "featuredIds": coalesce(featuredOrder[defined(@->_id)]._ref, []),
-  "shippingReturnsSummary": ${richTextAt('shippingReturnsSummary')},
+  "lines": {"both": deliveryBothLine, "deliveryOnly": deliveryOnlyLine, "collectionOnly": collectionOnlyLine, "digitalGiftCard": digitalGiftCardLine},
   "seo": ${seoAt('seo')}
 }`
 

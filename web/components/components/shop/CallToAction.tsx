@@ -16,7 +16,6 @@ import {
   amountOf,
   firstChoice,
   FORMAT_LABELS,
-  FORMAT_LINES,
   GIFT_CARD_FORMATS,
   giftCardAddress,
   missingLabel,
@@ -97,8 +96,8 @@ export type EventCallToAction = {
 
 export type GiftCardCallToAction = {
   type: 'gift card'
-  /** W87: `picture`: the gallery's first for how it is sent, for the card's line in the bag. */
-  giftCard: Pick<GiftCardView, 'id' | 'name' | 'amounts' | 'other'> & { picture?: BagPicture | null }
+  /** W87: `picture`: the gallery's first for how it is sent, for the card's line in the bag. W90c6: `lines`, under the button. */
+  giftCard: Pick<GiftCardView, 'id' | 'name' | 'amounts' | 'other' | 'lines'> & { picture?: BagPicture | null }
   /** How it is sent: the page's switch, which also swaps the gallery beside these details. */
   format: GiftCardFormat
   onFormat: (format: GiftCardFormat) => void
@@ -363,7 +362,7 @@ function GiftCardBox({ giftCard, format, onFormat }: GiftCardCallToAction) {
           {nothingToBuy ? 'Unavailable' : 'Add to bag'}
         </BigButton>
         <p data-shop="fulfilment" className="text-copy-12 text-text-primary">
-          {FORMAT_LINES[format]}
+          {giftCard.lines[format]}
         </p>
       </div>
     </form>

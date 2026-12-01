@@ -1808,112 +1808,12 @@
       "gift",
       "prod-1"
     ],
-    "shippingReturnsSummary": [
-      {
-        "_type": "block",
-        "_key": "a",
-        "style": "normal",
-        "listItem": null,
-        "level": null,
-        "children": [
-          {
-            "_type": "span",
-            "_key": "a1",
-            "text": "Soft and ",
-            "marks": []
-          },
-          {
-            "_type": "span",
-            "_key": "a2",
-            "text": "warm",
-            "marks": [
-              "strong"
-            ]
-          },
-          {
-            "_type": "span",
-            "_key": "a3",
-            "text": ". See the ",
-            "marks": []
-          },
-          {
-            "_type": "span",
-            "_key": "a4",
-            "text": "terms",
-            "marks": [
-              "l1"
-            ]
-          },
-          {
-            "_type": "span",
-            "_key": "a5",
-            "text": " or ",
-            "marks": []
-          },
-          {
-            "_type": "span",
-            "_key": "a6",
-            "text": "a page not published",
-            "marks": [
-              "l2"
-            ]
-          }
-        ],
-        "markDefs": [
-          {
-            "_key": "l1",
-            "_type": "link",
-            "link": {
-              "destination": "page",
-              "document": {
-                "type": "infoPage",
-                "slug": "terms",
-                "isHome": false,
-                "thumbnail": {
-                  "kind": "image",
-                  "image": {
-                    "ref": "image-thumb-600x400-jpg",
-                    "width": 600,
-                    "height": 400,
-                    "alt": "Picture thumb",
-                    "crop": null,
-                    "hotspot": null
-                  }
-                }
-              },
-              "url": null,
-              "sectionId": null
-            }
-          },
-          {
-            "_key": "l2",
-            "_type": "link",
-            "link": {
-              "destination": "page",
-              "document": null,
-              "url": null,
-              "sectionId": null
-            }
-          }
-        ]
-      },
-      {
-        "_type": "block",
-        "_key": "b",
-        "style": "normal",
-        "listItem": "bullet",
-        "level": 1,
-        "children": [
-          {
-            "_type": "span",
-            "_key": "b1",
-            "text": "A bullet",
-            "marks": []
-          }
-        ],
-        "markDefs": []
-      }
-    ],
+    "lines": {
+      "both": "Sent to you, or collected from the Paddock.",
+      "deliveryOnly": "",
+      "collectionOnly": null,
+      "digitalGiftCard": "   "
+    },
     "seo": null
   },
   "eventCards": [

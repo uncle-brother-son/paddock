@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ShopSize } from '@/contracts/shop'
-import type { GiftCard, Media, Product, ProductCard as SanityProduct } from '@/lib/sanity/schemas'
+import type { GiftCard, InfoPage, Media, Product, ProductCard as SanityProduct } from '@/lib/sanity/schemas'
 
 import { availabilityAddress, availabilityFrom, readAvailability } from './availability'
 import { addToBag, bagStore } from './bag'
 import { cardTag, giftCardCard, isNewIn, londonToday, productCard, shopCategories, shopItems, type ShopItem } from './cards'
 import { itemCount, SHOP_PAGE_SIZE, shopAddress, shopListing, shopQuery, sortedItems } from './listing'
 import { inPence, pounds } from './money'
-import { colourSwatches, fulfilmentLine, galleryItems, materialsOf, metaDescription, plainText, priceLine, productSizes, productTitle, productView, similarCards } from './product'
+import { colourSwatches, FULFILMENT_WORDS, fulfilmentLine, fulfilmentLines, galleryItems, shippingPageOf,materialsOf, metaDescription, plainText, priceLine, productSizes, productTitle, productView, similarCards } from './product'
 import type { Shop, ShopProduct } from './read'
 
 // Brief W74: the Shop and the Product page are made from Sanity's words and pictures and the Worker's prices and sizes
@@ -292,6 +292,33 @@ describe("a product's page", () => {
       null,
     ])
   })
+  it("W90c6 (WQ169): the line is Shop settings', chosen by the staff app's fulfilment method; an empty field shows the site's words", () => {
+    const typed = { both: 'Sent or collected.', deliveryOnly: 'Sent only.', collectionOnly: 'Collected only.', digitalGiftCard: 'Sent by email.' }
+    const lines = fulfilmentLines({ lines: typed })
+    expect([fulfilmentLine('both', lines), fulfilmentLine('shipping', lines), fulfilmentLine('pickup', lines), fulfilmentLine(null, lines)]).toEqual(['Sent or collected.', 'Sent only.', 'Collected only.', null])
+    // Empty, only spaces, never set, or no Shop settings at all: the site's own words, never a blank line.
+    expect(fulfilmentLines({ lines: { both: '', deliveryOnly: '  ', collectionOnly: null, digitalGiftCard: 'Sent by email.' } })).toEqual({ ...FULFILMENT_WORDS, digitalGiftCard: 'Sent by email.' })
+    expect(fulfilmentLines(null)).toEqual(FULFILMENT_WORDS)
+    expect(FULFILMENT_WORDS).toEqual({
+      both: 'Delivery or collection from the Paddock.',
+      deliveryOnly: 'Delivery only.',
+      collectionOnly: 'Collection from the Paddock only.',
+      digitalGiftCard: 'Your gift card will be sent by email',
+    })
+  })
+  it('W90c6 (WQ168): the Shipping & returns tab is the Shipping & Returns info page, with its address; none with no words', () => {
+    const block = (text: string) => ({ _type: 'block' as const, _key: text, style: 'normal' as const, listItem: null, level: null, children: [{ _type: 'span' as const, _key: `${text}s`, text, marks: [] }], markDefs: [] })
+    const page: InfoPage = { id: 'info-shipping', title: 'Shipping & Returns', slug: 'shipping-and-returns', thumbnail: null, subHeading: null, lastUpdated: null, intro: [], body: [], sections: [], closing: [], seo: null }
+    expect(shippingPageOf(null)).toBeNull()
+    // No words at all, an empty paragraph left behind, or a date alone: the tab and its link are hidden.
+    expect(shippingPageOf(page)).toBeNull()
+    expect(shippingPageOf({ ...page, intro: [block('  ')], lastUpdated: '2026-12-01' })).toBeNull()
+    // Any part with words shows it: the live page has only its older text (body).
+    expect(shippingPageOf({ ...page, body: [block('To be written.')] })).toEqual({ title: 'Shipping & Returns', subHeading: null, lastUpdated: null, intro: [], body: [block('To be written.')], sections: [], closing: [], href: '/info/shipping-and-returns' })
+    expect(shippingPageOf({ ...page, sections: [{ key: 's', heading: 'Returns', body: [] }] })?.href).toBe('/info/shipping-and-returns')
+    expect(shippingPageOf({ ...page, subHeading: 'The Paddock' })).not.toBeNull()
+    expect(shippingPageOf({ ...page, closing: [block('Thank you.')] })).not.toBeNull()
+  })
   it('Materials & Care is hidden when all three are empty', () => {
     expect(materialsOf(null)).toBeNull()
     expect(materialsOf({ composition: ' ', madeIn: null, careInstructions: '' })).toBeNull()
@@ -317,11 +344,12 @@ describe("a product's page", () => {
     expect([still?.video, still?.picture.alt]).toEqual([null, 'The back'])
     expect(still!.picture.desktop.width / still!.picture.desktop.height).toBe(0.8)
   })
-  it('is made of both: the words of Sanity, the prices and sizes of the Worker, Shop settings\' Shipping & Returns', () => {
+  it('is made of both: the words of Sanity, the prices and sizes of the Worker; no Shipping & Returns page, no tab', () => {
     const view = productView({
       product: product('p1', { colourName: 'Brown' }),
       onSale: onSale('p1', { from: true, memberPrice: '40.00', fulfilmentMethod: 'pickup' }),
       settings: null,
+      shippingPage: null,
       onSaleIds: new Set(['p1']),
       today: TODAY,
     })
@@ -329,13 +357,13 @@ describe("a product's page", () => {
     expect([view.id, view.name, view.colourName, view.soldOut, view.fulfilment]).toEqual(['p1', 'Product p1', 'Brown', false, 'Collection from the Paddock only.'])
     expect(view.price).toEqual({ now: '£45', from: true, before: null, member: '£40' })
     expect(view.sizes.map((one) => one.size)).toEqual(['S', 'M'])
-    expect([view.shipping, view.materials, view.sizeGuide, view.colours]).toEqual([[], null, null, []])
+    expect([view.shipping, view.materials, view.sizeGuide, view.colours]).toEqual([null, null, null, []])
   })
   it('WQ154: the label above its name is the product card’s own tag, by the card’s rule', () => {
     const tagOf = (newInUntil: string | null, over: Parameters<typeof onSale>[1] = {}): [string | null, string | null] => {
       const sanity = { ...product('p1'), newInUntil }
       const worker = onSale('p1', over)
-      return [productView({ product: sanity, onSale: worker, settings: null, onSaleIds: new Set(['p1']), today: TODAY }).tag, productCard(sanity, worker, TODAY).tag]
+      return [productView({ product: sanity, onSale: worker, settings: null, shippingPage: null, onSaleIds: new Set(['p1']), today: TODAY }).tag, productCard(sanity, worker, TODAY).tag]
     }
     // New in until a day still to come; the sale wins over New In; sold out shows neither; plain shows nothing.
     expect(tagOf('2026-12-31')).toEqual(['New In', 'New In'])

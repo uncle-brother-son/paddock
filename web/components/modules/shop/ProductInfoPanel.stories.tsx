@@ -225,7 +225,12 @@ export const MaterialsAndCare: Story = {
   },
 }
 
-/** What Tab=shipping & returns holds: Shop settings' summary as the panel draws rich text: 32px between a paragraph and a list, bullets 12px apart. */
+/**
+ * W90c6 (WQ168): what Tab=shipping & returns holds: the Shipping & Returns info page, drawn as the checkout's popups
+ * draw a page (components/info/InfoParts.tsx), 64px under the tabs: its intro in Copy 14, 32px beneath it its
+ * sections, cards 8px apart and every one shut (WQ163), and 32px beneath them "Review our Shipping & Returns pages for
+ * more info." in Copy 14, the page's title a link to it (Figma 1802:39345 draws that line 32px under the summary).
+ */
 const expectShippingAndReturns = async (panel: Panel) => {
   const tab = panel.getByRole('tab', { name: 'Shipping & returns' })
   await expect(tab.getAttribute('aria-selected')).toBe('true')
@@ -233,21 +238,57 @@ const expectShippingAndReturns = async (panel: Panel) => {
   const shownPanel = panel.getByRole('tabpanel')
   await fontsIn(shownPanel)
   const shown = within(shownPanel)
-  const paragraph = shown.getByText(/^Orders are sent by Royal Mail/).closest('p') as HTMLElement
-  await expect([Math.round(box(paragraph).top - box(tab).bottom), getComputedStyle(paragraph).fontSize]).toEqual([64, '14px'])
-  const bullets = shown.getAllByRole('listitem')
-  await expect(bullets.map((bullet) => bullet.textContent)).toEqual(['Standard delivery, free over £60', 'Returns within 30 days, unworn'])
-  await expect([Math.round(box(bullets[0]!).top - box(paragraph).bottom), Math.round(box(bullets[1]!).top - box(bullets[0]!).bottom)]).toEqual([32, 12])
-  for (const bullet of bullets) await expectBullet(bullet)
+  const intro = shown.getByText(/^Orders are sent by Royal Mail/).closest('p') as HTMLElement
+  await expect([Math.round(box(intro).top - box(tab).bottom), getComputedStyle(intro).fontSize]).toEqual([64, '14px'])
+  const sections = ['1. Delivery', '2. Returns'].map((name) => shown.getByRole('button', { name }))
+  await expect(sections.map((section) => section.getAttribute('aria-expanded'))).toEqual(['false', 'false'])
+  // A section's words are in the page, shut away until it is opened.
+  await expect(shown.getByText('Standard delivery, free over £60')).not.toBeVisible()
+  const cards = sections.map((section) => section.closest('[data-accordion]') as HTMLElement)
+  await expect([Math.round(box(cards[0]!).top - box(intro).bottom), Math.round(box(cards[1]!).top - box(cards[0]!).bottom)]).toEqual([32, 8])
+  const link = shown.getByRole('link', { name: 'Shipping & Returns' })
+  await expect(link).toHaveAttribute('href', '/info/shipping-and-returns')
+  const line = link.closest('p') as HTMLElement
+  await expect([line.textContent, getComputedStyle(line).fontSize, Math.round(box(line).top - box(cards[1]!).bottom)]).toEqual(['Review our Shipping & Returns pages for more info.', '14px', 32])
+  return { shown, sections, cards, line }
 }
 
-/** Device=desktop, Tab=shipping & returns (1802:39345): Shop settings' summary, the same on every product. */
+/** Device=desktop, Tab=shipping & returns (1802:39345): the Shipping & Returns info page, the same on every product (WQ168). */
 export const ShippingAndReturns: Story = {
   name: 'Device=desktop, Tab=shipping & returns',
   globals: { viewport: { value: 'desktop', isRotated: false } },
   play: async (context) => {
     const { panel } = await open(context, 'Shipping & returns')
     await expectShippingAndReturns(panel)
+  },
+}
+
+/** A section of the tab opened: its bullets show as the panel draws them, and the link's line stays 32px under the cards. */
+export const ShippingAndReturnsSectionOpen: Story = {
+  name: 'Tab=shipping & returns, a section open',
+  globals: { viewport: { value: 'desktop', isRotated: false } },
+  play: async (context) => {
+    const { panel } = await open(context, 'Shipping & returns')
+    const { shown, sections, cards, line } = await expectShippingAndReturns(panel)
+    await userEvent.click(sections[0]!)
+    await expect(sections.map((section) => section.getAttribute('aria-expanded'))).toEqual(['true', 'false'])
+    await waitFor(() => expect(shown.getByText('Standard delivery, free over £60')).toBeVisible())
+    const bullets = within(cards[0]!).getAllByRole('listitem')
+    await expect(bullets.map((bullet) => bullet.textContent)).toEqual(['Standard delivery, free over £60', 'Collection from the Paddock, free'])
+    for (const bullet of bullets) await expectBullet(bullet)
+    await waitFor(() => expect([Math.round(box(cards[1]!).top - box(cards[0]!).bottom), Math.round(box(line).top - box(cards[1]!).bottom)]).toEqual([8, 32]))
+  },
+}
+
+/** With no Shipping & Returns page (none named, not published, or no words), its tab and its link are not drawn (WQ168). */
+export const NoShippingPage: Story = {
+  name: 'No Shipping & Returns page',
+  globals: { viewport: { value: 'desktop', isRotated: false } },
+  args: { view: { ...SAMPLE_PRODUCT, shipping: null } },
+  play: async (context) => {
+    await expect(context.canvas.queryByRole('button', { name: 'Shipping & returns' })).toBeNull()
+    const { panel } = await open(context, 'Description')
+    await expect(panel.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Description', 'Materials & care', 'Size Guide'])
   },
 }
 

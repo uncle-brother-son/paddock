@@ -8,6 +8,8 @@ import { SIZE_GUIDE_TAB, type Materials, type ProductView } from '@/lib/shop/pro
 
 import type { InfoTab } from '@/components/modules/shop/ProductInfoPanel'
 
+import { ShippingReturnsTab } from './ShippingReturnsTab'
+
 /** One heading of Materials & Care with what stands under it, 12px apart: the heading in Label 12, as drawn ("Composition:"). */
 function Fact({ heading, children }: { heading: string; children: ReactNode }) {
   return (
@@ -100,20 +102,22 @@ function SizeGuideTable({ guide }: { guide: SizeGuide }) {
 }
 
 /**
- * The Product Info Panel's tabs for a product, in order: Description, Materials & Care, Shipping & Returns (Shop
- * settings' summary, the same on every product) and, only for a product with a size guide, Size Guide (WQ39). A tab
- * with nothing to say is left out, and its link with it. Drawn on the server, so every tab's words are in the page.
+ * The Product Info Panel's tabs for a product, in order: Description, Materials & Care, Shipping & Returns (the
+ * Shipping & Returns info page, the same on every product: W90c6, WQ168) and, only for a product with a size guide,
+ * Size Guide (WQ39). A tab with nothing to say is left out, and its link with it. Drawn on the server, so every tab's
+ * words are in the page.
  *
  * W78b (WQ75): each tab is one of Figma's variants of ProductInfoPanel (1402:53321), the same on a desktop and a
- * phone but for its width. Description (1402:53320, 1402:53319) and Shipping & returns (1802:39345, 1802:39321) are
- * rich text as the panel draws it (32px between a paragraph and a list, bullets 12px apart, a link in Link 14);
- * Materials & care and Size Guide have layouts of their own, above. The labels are Figma's own words.
+ * phone but for its width. Description (1402:53320, 1402:53319) is rich text as the panel draws it (32px between a
+ * paragraph and a list, bullets 12px apart, a link in Link 14); Shipping & returns (1802:39345, 1802:39321) is the
+ * info page's parts (ShippingReturnsTab.tsx); Materials & care and Size Guide have layouts of their own, above. The
+ * labels are Figma's own words.
  */
 export function productInfoTabs(view: Pick<ProductView, 'description' | 'materials' | 'shipping' | 'sizeGuide'>): InfoTab[] {
   const tabs: InfoTab[] = []
   if (view.description.length > 0) tabs.push({ id: 'description', label: 'Description', content: <RichText blocks={view.description} spacing="panel" /> })
   if (view.materials) tabs.push({ id: 'materials', label: 'Materials & care', content: <MaterialsAndCare materials={view.materials} /> })
-  if (view.shipping.length > 0) tabs.push({ id: 'shipping', label: 'Shipping & returns', content: <RichText blocks={view.shipping} spacing="panel" /> })
+  if (view.shipping) tabs.push({ id: 'shipping', label: 'Shipping & returns', content: <ShippingReturnsTab page={view.shipping} /> })
   if (view.sizeGuide) tabs.push({ id: SIZE_GUIDE_TAB, label: 'Size Guide', content: <SizeGuideTable guide={view.sizeGuide} /> })
   return tabs
 }

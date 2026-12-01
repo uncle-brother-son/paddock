@@ -22,6 +22,7 @@ import {
   sameSlugs,
   SLUG_FREE_QUERY,
 } from '../../../studio/lib/checks'
+import { FULFILMENT_WORDS } from '../shop/product'
 import cases from './slug-cases.json'
 
 // Brief W72: what the Studio refuses (studio/lib/checks.ts). The slugs' own test is lib/routes/reserved-slugs.test.ts.
@@ -74,6 +75,27 @@ describe('W83: a new document has no empty share picture', () => {
     for (const file of withSeo.filter((one) => one !== 'siteSettings.ts')) expect(studioFile(`schemaTypes/${file}`), file).toMatch(/initialValue: (NO_SEO_AT_FIRST|\{ \.\.\.NO_(MENU_)?THUMBNAIL_AT_FIRST, \.\.\.NO_SEO_AT_FIRST \}),/)
     expect(studioFile('schemaTypes/siteSettings.ts')).toContain('initialValue: { defaultSeo: undefined },')
     expect(studioFile('schemaTypes/objects/seo.ts')).toContain('export const NO_SEO_AT_FIRST = { seo: undefined }')
+  })
+})
+
+describe('W90c6: Shop Settings', () => {
+  const shop = studioFile('schemaTypes/shopSettings.ts')
+
+  // WQ169: a new Shop Settings starts with the site's own words in each line (briefs/W90c6-logs/initial-values-3.txt:
+  // Sanity's own resolver), and the site shows the same words for a line left empty (lib/shop/product.ts).
+  it('the four lines under the buy button start as the words the site shows for an empty one', () => {
+    const initial = (field: string) => shop.match(new RegExp(`name: '${field}',[^]*?initialValue: '([^']*)'`))?.[1]
+    expect(['deliveryBothLine', 'deliveryOnlyLine', 'collectionOnlyLine', 'digitalGiftCardLine'].map(initial)).toEqual([
+      FULFILMENT_WORDS.both,
+      FULFILMENT_WORDS.deliveryOnly,
+      FULFILMENT_WORDS.collectionOnly,
+      FULFILMENT_WORDS.digitalGiftCard,
+    ])
+  })
+
+  // WQ168: the Shipping & returns tab shows the Shipping & Returns info page instead.
+  it('has no Shipping & Returns summary', () => {
+    expect(shop).not.toContain('shippingReturnsSummary')
   })
 })
 

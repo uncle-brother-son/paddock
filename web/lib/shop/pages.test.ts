@@ -69,17 +69,37 @@ const giftCardOnSale = (over: Partial<ShopGiftCardPage> = {}): ShopGiftCardPage 
   ...over,
 })
 
-/** Sanity, answering by the query it is sent. `giftCard`: what it publishes of the gift card (null: nothing). */
-const sanity = (products: Record<string, unknown>, moved: Record<string, { slug: string; isHome: boolean }> = {}, giftCard: unknown = answers.giftCard) => {
+/**
+ * W90c6 (WQ168): the Shipping & Returns info page Site settings names, the info page sample's parts under its own
+ * title and slug (as on live: Site settings' Shipping & Returns Page is "shipping-and-returns").
+ */
+const SHIPPING_PAGE = { ...answers.infoPage, id: 'info-shipping-and-returns', title: 'Shipping & Returns', slug: 'shipping-and-returns' }
+const SITE_SETTINGS = { ...answers.siteSettings, shippingReturnsPage: { title: 'Shipping & Returns', slug: 'shipping-and-returns' } }
+
+/**
+ * Sanity, answering by the query it is sent. `giftCard`: what it publishes of the gift card (null: nothing).
+ * `site`: Site settings; `infoPages`: the info pages it publishes, by slug.
+ */
+const sanity = (
+  products: Record<string, unknown>,
+  moved: Record<string, { slug: string; isHome: boolean }> = {},
+  giftCard: unknown = answers.giftCard,
+  { site = SITE_SETTINGS as unknown, infoPages = { 'shipping-and-returns': SHIPPING_PAGE } as Record<string, unknown> } = {},
+) => {
   fetched.mockImplementation(async (query: string, params: { slug?: string; type?: string }) => {
     if (query === reads.movedSlug.query) return moved[`${params.type} ${params.slug}`] ?? null
     if (query === reads.product.query) return products[params.slug ?? ''] ?? null
     if (query === reads.productCards.query) return answers.productCards
     if (query === reads.giftCard.query) return giftCard
     if (query === reads.shopSettings.query) return answers.shopSettings
+    if (query === reads.siteSettings.query) return site
+    if (query === reads.infoPage.query) return infoPages[params.slug ?? ''] ?? null
     throw new Error(`A read the shop's pages should not make: ${query.slice(0, 60)}`)
   })
 }
+
+/** How many times Sanity was sent a query. */
+const asked = (query: string) => fetched.mock.calls.filter(([sent]) => sent === query).length
 
 beforeEach(() => {
   vi.stubEnv('NEXT_PUBLIC_SANITY_PROJECT_ID', 'project')
@@ -136,8 +156,37 @@ describe('a product, at /shop/[slug]', () => {
       ['Moss', true],
       ['Sand', false],
     ])
-    expect(page?.view.fulfilment).toBe('Delivery or collection from the Paddock.')
-    expect(page?.view.shipping.length).toBeGreaterThan(0)
+    // W90c6 (WQ169): Shop settings' own "both" line (the sample's editor typed one).
+    expect(page?.view.fulfilment).toBe('Sent to you, or collected from the Paddock.')
+    // W90c6 (WQ168): the Shipping & Returns info page Site settings names, its parts and its address; read once.
+    expect([page?.view.shipping?.title, page?.view.shipping?.href, page?.view.shipping?.sections.length]).toEqual(['Shipping & Returns', '/info/shipping-and-returns', answers.infoPage.sections.length])
+    expect(page?.view.shipping?.intro).toEqual(answers.infoPage.intro)
+    expect([asked(reads.siteSettings.query), asked(reads.infoPage.query)]).toEqual([1, 1])
+    expect(fetched).toHaveBeenCalledWith(reads.infoPage.query, { slug: 'shipping-and-returns' })
+  })
+  it('W90c6 (WQ169): a line Shop settings leaves empty shows the site’s own words, never a blank', async () => {
+    sanity({ 'herd-hoodie-moss': answers.product })
+    // The sample's "delivery only" is an empty string and its "collection only" was never set.
+    readShop.mockResolvedValue(shopOf({ products: [onSale('prod-1', { fulfilmentMethod: 'shipping' }), onSale('prod-2', { fulfilmentMethod: 'pickup' })] }))
+    expect((await findProductPage('herd-hoodie-moss')).page?.view.fulfilment).toBe('Delivery only.')
+    sanity({ 'herd-hoodie-sand': { ...answers.product, id: 'prod-2', slug: 'herd-hoodie-sand' } })
+    expect((await findProductPage('herd-hoodie-sand')).page?.view.fulfilment).toBe('Collection from the Paddock only.')
+  })
+  it('W90c6 (WQ168): no Shipping & returns tab when Site settings names no page, the page is not published, or it has no words', async () => {
+    const shippingOf = async (options: Parameters<typeof sanity>[3]) => {
+      sanity({ 'herd-hoodie-moss': answers.product }, {}, answers.giftCard, options)
+      return (await findProductPage('herd-hoodie-moss')).page?.view.shipping
+    }
+    fetched.mockClear()
+    await expect(shippingOf({ site: { ...SITE_SETTINGS, shippingReturnsPage: null } })).resolves.toBeNull()
+    // No page named: the info page is not asked for.
+    expect(asked(reads.infoPage.query)).toBe(0)
+    await expect(shippingOf({ infoPages: {} })).resolves.toBeNull()
+    await expect(shippingOf({ infoPages: { 'shipping-and-returns': { ...SHIPPING_PAGE, subHeading: null, intro: [], body: [], sections: [], closing: [] } } })).resolves.toBeNull()
+    // Site settings that can't be read is none, as the frame takes it: the page still stands, without the tab.
+    await expect(shippingOf({ site: null })).resolves.toBeNull()
+    // The live page: only its older text.
+    await expect(shippingOf({ infoPages: { 'shipping-and-returns': { ...SHIPPING_PAGE, subHeading: null, lastUpdated: null, intro: [], sections: [], closing: [] } } })).resolves.toMatchObject({ body: SHIPPING_PAGE.body })
   })
   it('published in Sanity but off sale in the database: nothing (a 404)', async () => {
     sanity({ 'herd-hoodie-moss': answers.product })
@@ -181,7 +230,10 @@ describe('the gift card, at /shop/gift-card (W76)', () => {
     expect([page?.view.galleries.digital.map((item) => item.video !== null), page?.view.galleries.physical.map((item) => item.video !== null)]).toEqual([[true], [false]])
     // Sanity's "Valid for {validity}." with the staff app's six months.
     expect(page?.view.terms.map((block) => block.children.map((span) => span.text).join(''))).toEqual(['Valid for 6 months.'])
-    expect(page?.view.shipping.length).toBeGreaterThan(0)
+    // W90c6: the same Shipping & Returns page as every product (Physical only: tabsForFormat), and Shop settings' lines.
+    expect(page?.view.shipping?.href).toBe('/info/shipping-and-returns')
+    expect(page?.view.lines).toEqual({ digital: 'Your gift card will be sent by email', physical: 'Sent to you, or collected from the Paddock.' })
+    expect([asked(reads.siteSettings.query), asked(reads.infoPage.query)]).toEqual([1, 1])
     expect(page?.settings?.title).toBe('Shop')
   })
   it('published in Sanity but off sale in the database (or unknown there): nothing (a 404)', async () => {

@@ -63,6 +63,15 @@ export function hasWords(blocks: RichText | SectionText): boolean {
   return blocks.some((block) => block.children.some((span) => span.text.trim().length > 0))
 }
 
+/**
+ * W90c6 (WQ168): whether an info page has any words under its title: a sub-heading, an intro, its plain text, a
+ * section (its heading or its text) or closing text. A Last updated date alone is none.
+ */
+export function infoPageHasWords(page: Pick<InfoPage, 'subHeading' | 'intro' | 'body' | 'sections' | 'closing'>): boolean {
+  if (page.subHeading?.trim() || hasWords(page.intro) || hasWords(page.body) || hasWords(page.closing)) return true
+  return page.sections.some((section) => section.heading.trim().length > 0 || hasWords(section.body))
+}
+
 /** One entry of the side menu. */
 export type InfoMenuEntry = { title: string; slug: string; href: string; current: boolean }
 

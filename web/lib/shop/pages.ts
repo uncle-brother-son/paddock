@@ -1,10 +1,11 @@
 import { connection } from 'next/server'
 import { cache } from 'react'
 
-import type { Found } from '@/lib/pages/read'
+import { readSiteSettings } from '@/lib/frame/read'
+import { findInfoPage, type Found } from '@/lib/pages/read'
 import { readSanity } from '@/lib/sanity/read'
 import { movedAddress } from '@/lib/sanity/redirects'
-import type { GiftCard, Product, ShopSettings } from '@/lib/sanity/schemas'
+import type { GiftCard, InfoPage, Product, ShopSettings } from '@/lib/sanity/schemas'
 
 import { londonToday, shopCategories, shopItems, type ShopCard, type ShopCategoryOption, type ShopItem } from './cards'
 import { giftCardView, type GiftCardView } from './gift-card'
@@ -23,10 +24,21 @@ export type ShopCatalogue = {
   categories: ShopCategoryOption[]
 }
 
-/** Shop settings (its title, intro, Featured order, Shipping & Returns summary and SEO), or null when it isn't published. */
+/** Shop settings (its title, intro, Featured order, the lines under the buy button and SEO), or null when it isn't published. */
 export const readShopSettings = cache(async (): Promise<ShopSettings | null> => {
   await connection()
   return readSanity('shopSettings')
+})
+
+/**
+ * W90c6 (WQ168): the Shipping & Returns info page Site settings names (its Shipping & Returns Page), for the info
+ * panel's Shipping & returns tab; null when none is named or published. Site settings and the page are each read
+ * once for a request (the frame reads the same Site settings; an info page's read is shared with /info/[slug]).
+ */
+export const readShippingPage = cache(async (): Promise<InfoPage | null> => {
+  await connection()
+  const slug = (await readSiteSettings())?.shippingReturnsPage?.slug
+  return slug ? (await findInfoPage(slug)).page : null
 })
 
 /** The whole shop: Shop settings, every item on sale as its card, and the categories that hold one. */
@@ -57,12 +69,12 @@ export const findProductPage = cache(async (slug: string): Promise<Found<Product
     const movedTo = await movedAddress('product', slug)
     return movedTo ? { page: null, movedTo } : { page: null, movedTo: null }
   }
-  const [products, giftCard, settings, shop] = await Promise.all([readSanity('productCards'), readSanity('giftCard'), readShopSettings(), readShopKept()])
+  const [products, giftCard, settings, shop, shippingPage] = await Promise.all([readSanity('productCards'), readSanity('giftCard'), readShopSettings(), readShopKept(), readShippingPage()])
   const onSale =shop.products.find((one) => one.sanityId === product.id)
   if (!onSale) return { page: null, movedTo: null }
   const today = londonToday()
   const items = shopItems({ products, giftCard, shop, today })
-  const view = productView({ product, onSale, settings, onSaleIds: new Set(shop.products.map((one) => one.sanityId)), today })
+  const view = productView({ product, onSale, settings, shippingPage, onSaleIds: new Set(shop.products.map((one) => one.sanityId)), today })
   return { page: { product, view, similar: similarCards({ product, products, items }), settings }, movedTo: null }
 })
 
@@ -84,7 +96,7 @@ export const findGiftCardPage = cache(async (): Promise<GiftCardPage | null> => 
   await connection()
   const giftCard = await readSanity('giftCard')
   if (!giftCard) return null
-  const [onSale, settings] = await Promise.all([readShopGiftCardKept(giftCard.id), readShopSettings()])
+  const [onSale, settings, shippingPage] = await Promise.all([readShopGiftCardKept(giftCard.id), readShopSettings(), readShippingPage()])
   if (!onSale) return null
-  return { giftCard, view: giftCardView({ giftCard, onSale, settings }), settings }
+  return { giftCard, view: giftCardView({ giftCard, onSale, settings, shippingPage }), settings }
 })

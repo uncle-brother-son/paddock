@@ -1,10 +1,10 @@
 import { looksLikeEmail } from '@/lib/frame/newsletter'
 import { GIFT_CARD_ADDRESS } from '@/lib/sanity/links'
-import type { GiftCard, RichText, ShopSettings } from '@/lib/sanity/schemas'
+import type { GiftCard, InfoPage, RichText, ShopSettings } from '@/lib/sanity/schemas'
 
 import { checkOtherAmount, type OtherAmountLimits } from './gift-card-amount'
 import { pounds } from './money'
-import { galleryItems, type GalleryItem } from './product'
+import { fulfilmentLines, galleryItems, shippingPageOf, type FulfilmentLines, type GalleryItem, type ShippingPage } from './product'
 import type { ShopGiftCardPage } from './read'
 
 // W76: what the Gift Card page shows (Figma 1684:41964, 1684:41977 and their mobile frames), made from Sanity's gift
@@ -19,11 +19,11 @@ export type GiftCardFormat = (typeof GIFT_CARD_FORMATS)[number]
 /** The words on the switch (Figma "Toggle", 597:5432, on the page as Digital and Physical). */
 export const FORMAT_LABELS: Record<GiftCardFormat, string> = { digital: 'Digital', physical: 'Physical' }
 
-/** The line under the button, as drawn for each. */
-export const FORMAT_LINES: Record<GiftCardFormat, string> = {
-  digital: 'Your gift card will be sent by email',
-  physical: 'Delivery or collection from the Paddock.',
-}
+/**
+ * The line under the button for each format (W90c6, WQ169): Shop settings' digital gift card line, and for a physical
+ * card its "both" line (it is sent or collected); each the site's own words where the field is empty.
+ */
+export const formatLines = (lines: FulfilmentLines): Record<GiftCardFormat, string> => ({ digital: lines.digitalGiftCard, physical: lines.both })
 
 /** The info panel's Shipping & returns tab: its id, beside Description and Gift Card Terms & Conditions. */
 export const SHIPPING_TAB = 'shipping'
@@ -61,8 +61,10 @@ export type GiftCardView = {
   description: RichText
   /** Sanity's terms with {validity} filled from the staff app's setting ("6 months"). */
   terms: RichText
-  /** Shop settings' Shipping & Returns summary, the same on every product. */
-  shipping: RichText
+  /** The line under the button for each format (Shop settings', or the site's own words). */
+  lines: Record<GiftCardFormat, string>
+  /** The Shipping & Returns info page, as on every product (WQ168); null hides its tab. Physical only: `tabsForFormat`. */
+  shipping: ShippingPage | null
 }
 
 /** How long a card lasts, as the terms say it: "6 months", "1 month". */
@@ -77,9 +79,9 @@ export function filledTerms(terms: RichText, months: number): RichText {
   return terms.map((block) => ({ ...block, children: block.children.map((span) => ({ ...span, text: span.text.replaceAll(VALIDITY_PLACEHOLDER, validity) })) }))
 }
 
-type GiftCardContent = { giftCard: GiftCard; onSale: ShopGiftCardPage; settings: ShopSettings | null }
+type GiftCardContent = { giftCard: GiftCard; onSale: ShopGiftCardPage; settings: ShopSettings | null; shippingPage: InfoPage | null }
 
-export function giftCardView({ giftCard, onSale, settings }: GiftCardContent): GiftCardView {
+export function giftCardView({ giftCard, onSale, settings, shippingPage }: GiftCardContent): GiftCardView {
   return {
     id: giftCard.id,
     name: giftCard.name,
@@ -88,7 +90,8 @@ export function giftCardView({ giftCard, onSale, settings }: GiftCardContent): G
     other: onSale.other,
     description: giftCard.description,
     terms: filledTerms(giftCard.terms, onSale.expiryMonths),
-    shipping: settings?.shippingReturnsSummary ?? [],
+    lines: formatLines(fulfilmentLines(settings)),
+    shipping: shippingPageOf(shippingPage),
   }
 }
 

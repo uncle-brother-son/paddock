@@ -5,12 +5,13 @@ import { describe, expect, it } from 'vitest'
 import type { RichText } from '@/lib/sanity/schemas'
 
 import { addToBag, bagStore } from './bag'
+import { fulfilmentLines } from './product'
 import {
   amountOf,
   charactersLeft,
   filledTerms,
   firstChoice,
-  FORMAT_LINES,
+  formatLines,
   GIFT_MESSAGE_MOST,
   giftCardAddress,
   giftCardFormat,
@@ -59,8 +60,14 @@ describe('how the gift card is sent (item 1)', () => {
     expect([giftCardAddress('digital'), giftCardAddress('physical')]).toEqual(['/shop/gift-card', '/shop/gift-card?format=physical'])
     expect(giftCardFormat(new URL(giftCardAddress('physical'), 'https://x.test').searchParams.get('format'))).toBe('physical')
   })
-  it('the line under the button, as drawn for each', () => {
-    expect(FORMAT_LINES).toEqual({ digital: 'Your gift card will be sent by email', physical: 'Delivery or collection from the Paddock.' })
+  it('the line under the button, as drawn for each: with Shop settings empty, the site’s own words', () => {
+    expect(formatLines(fulfilmentLines(null))).toEqual({ digital: 'Your gift card will be sent by email', physical: 'Delivery or collection from the Paddock.' })
+  })
+  it('W90c6 (WQ169): Shop settings’ digital line for Digital, its “both” line for Physical (sent or collected)', () => {
+    const lines = { both: 'Sent or collected.', deliveryOnly: 'Sent only.', collectionOnly: 'Collected only.', digitalGiftCard: 'Sent by email.' }
+    expect(formatLines(fulfilmentLines({ lines }))).toEqual({ digital: 'Sent by email.', physical: 'Sent or collected.' })
+    // A field left empty shows the site's own words, never a blank.
+    expect(formatLines(fulfilmentLines({ lines: { ...lines, both: ' ', digitalGiftCard: null } }))).toEqual({ digital: 'Your gift card will be sent by email', physical: 'Delivery or collection from the Paddock.' })
   })
 })
 
