@@ -608,7 +608,10 @@ export function Checkout({
 
   /** Shows what a press (or this tab's settled attempt) came to. `kept`: the lines the press sent, for the fields a refusal names. */
   const show = (result: PressResult | SettledAttempt, kept: Kept) => {
-    if (result.kind === 'none' || result.kind === 'busy') return
+    if (result.kind === 'none') return
+    // W90c: turned away because another tab of this browser is placing or settling an order: said, above Pay. This
+    // page's own press already running says nothing (Pay is locked while it runs).
+    if (result.kind === 'busy') return result.otherTab ? setPressNotice({ type: 'words', message: PAY.otherTab }) : undefined
     // Paid: the bag is emptied (the press does it), and the order's confirmation is next.
     if (result.kind === 'paid') return toConfirmation(result.orderId, result.token)
     // Still being confirmed after 30 seconds (W89a plan L21): the confirmation's pending state asks again, and says so.
@@ -1131,7 +1134,7 @@ export function Checkout({
               security={payCheck.box}
             />
           ) : (
-            <p className="text-copy-12 text-text-muted-primary">{answered.failed ? SIGN_IN_COPY.fault : NOT_DRAWN.loading}</p>
+            <p className="text-copy-12 text-text-muted-primary">{answered.failed ? COPY.cannotOpen : NOT_DRAWN.loading}</p>
           )}
         </div>
         {/* W90a3 (Wayne, 30 Nov): the summary sticks as the page scrolls, as the product page's details do (a summary

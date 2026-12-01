@@ -1,0 +1,50 @@
+import type { WaiverViewOutput } from '@/contracts/order-view'
+import type { CalendarFacts } from '@/lib/calendar/ics'
+import { dayLine, londonDay, whenLine } from '@/lib/dates'
+
+// W90c: what a guest's waiver page draws of its booking, made from the Worker's waiver read (W89e: contracts/
+// order-view.ts) and nothing else. Words only. When a session or an event is, is written the site's one way (WQ69:
+// lib/dates.ts), on the desktop card as Figma draws it ("08:00 - Thursday 12 November") and in the phone's bar too,
+// where Figma's component shows another form ("08:00 Thursday 12 November 2026").
+
+/** The booking as the page's card and the phone's bar show it (Figma "BookingCard" 1031:9462, "WaiverSummaryCard" 1031:11845). */
+export type WaiverBooking = {
+  /** The session's or the event's name: "Contrast Therapy". */
+  title: string
+  /** "08:00 - Thursday 12 November"; null for an event with no date yet. */
+  when: string | null
+  /** "60 min - Public - Booked by Bob Test": what the read gives of these, in that order. */
+  note: string | null
+  /** Add to calendar's facts; null when there is none to make (no date). */
+  calendar: CalendarFacts | null
+}
+
+type Words = { minutes: (minutes: number) => string; publicKind: string; privateKind: string; bookedBy: (name: string) => string }
+
+/** The page's booking, or null when the read holds none (a link no longer valid). */
+export function waiverBooking(view: WaiverViewOutput, words: Words): WaiverBooking | null {
+  const { booking } = view
+  if (!booking) return null
+  const parts = [
+    booking.minutes === null ? null : words.minutes(booking.minutes),
+    booking.type === 'public' ? words.publicKind : booking.type === 'private' ? words.privateKind : null,
+    view.bookedBy ? words.bookedBy(view.bookedBy) : null,
+  ].filter((part): part is string => part !== null)
+  const when = booking.startsAt ? whenLine(booking.startsAt) : ''
+  return { title: booking.name, when: when === '' ? null : when, note: parts.length > 0 ? parts.join(' - ') : null, calendar: booking.calendar }
+}
+
+/** The day the guest is expected, for "See you on Thursday 12 November."; null with no date. */
+export function visitDay(view: WaiverViewOutput): string | null {
+  const day = view.booking?.startsAt ? londonDay(view.booking.startsAt) : null
+  const line = day ? dayLine(day) : ''
+  return line === '' ? null : line
+}
+
+/** An event's extra waiver as its paragraphs: plain text an editor typed, a paragraph for each blank line between (as the Event page draws it). */
+export function waiverParagraphs(text: string | null): string[] {
+  return (text ?? '')
+    .split(/\n\s*\n/)
+    .map((paragraph) => paragraph.trim())
+    .filter((paragraph) => paragraph !== '')
+}

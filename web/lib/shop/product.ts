@@ -4,7 +4,7 @@ import { sizedImage } from '@/lib/sanity/image'
 import { stillOf, videoOf, type ScreenVideo } from '@/lib/sanity/media'
 import type { Media, Picture, Product, ProductCard as SanityProduct, RichText, ShopSettings, SizeGuide } from '@/lib/sanity/schemas'
 
-import { CARD_RATIO, cardPictures, type CardPicture, type ShopCard, type ShopItem } from './cards'
+import { CARD_RATIO, cardPictures, cardTag, isNewIn, type CardPicture, type ShopCard, type ShopItem } from './cards'
 import { pounds } from './money'
 import type { ShopProduct } from './read'
 
@@ -93,6 +93,11 @@ export type ProductView = {
   price: PriceLine
   sizes: ProductSize[]
   soldOut: boolean
+  /**
+   * WQ154 (Wayne, 1 Dec): "New In" or "15% Off", shown just above the name, by the product card's own rule (`cardTag`
+   * in ./cards.ts: none when sold out, then the sale, then New In), so the page and the card never differ.
+   */
+  tag: string | null
   colours: ColourSwatch[]
   fulfilment: string | null
   description: RichText
@@ -102,9 +107,10 @@ export type ProductView = {
   sizeGuide: SizeGuide | null
 }
 
-type ProductContent = { product: Product; onSale: ShopProduct; settings: ShopSettings | null; onSaleIds: ReadonlySet<string> }
+/** `today`: the London date (YYYY-MM-DD) that "New in until" is compared with, as the cards' is. */
+type ProductContent = { product: Product; onSale: ShopProduct; settings: ShopSettings | null; onSaleIds: ReadonlySet<string>; today: string }
 
-export function productView({ product, onSale, settings, onSaleIds }: ProductContent): ProductView {
+export function productView({ product, onSale, settings, onSaleIds, today }: ProductContent): ProductView {
   return {
     id: product.id,
     name: product.name,
@@ -113,6 +119,7 @@ export function productView({ product, onSale, settings, onSaleIds }: ProductCon
     price: priceLine(onSale, onSale.from),
     sizes: productSizes(onSale.sizes),
     soldOut: onSale.soldOut,
+    tag: cardTag(onSale, isNewIn(product.newInUntil, today)),
     colours: colourSwatches(product, onSaleIds),
     fulfilment: fulfilmentLine(onSale.fulfilmentMethod),
     description: product.description,

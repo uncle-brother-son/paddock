@@ -94,7 +94,8 @@ export function SignInHost({ legalPages = NO_LEGAL_PAGES, children }: { legalPag
     () =>
       listenForSignIn((request) => {
         const now = stateRef.current
-        setOpening({ request, step: now.status === 'needs_details' ? 'create' : 'email', email: now.status === 'needs_details' ? now.email : '', emailError: null })
+        // WQ132: an email the page gave is filled in (and its code sent, below); a login still to finish comes first.
+        setOpening({ request, step: now.status === 'needs_details' ? 'create' : 'email', email: now.status === 'needs_details' ? now.email : (request.email?.trim() ?? ''), emailError: null })
       }),
     []
   )
@@ -265,6 +266,22 @@ function SignInPopup({ opening, onDone, check, status, legalPages }: SignInPopup
     setCodeError(null)
     setStep('code')
   }
+
+  // WQ132 (W90c): opened with an email the page already knew ("Create an account" on a guest's confirmation or signed
+  // waiver): its code is sent as soon as the popup has opened, as if it had been typed and the arrow pressed. Once for
+  // each opening: the send is its own task after the drawing (never in the drawing itself), marked as it starts.
+  const sentFor = useRef<Opening | null>(null)
+  useEffect(() => {
+    if (!opening || opening.step !== 'email' || !opening.request.email || opening.email === '' || opening.emailError !== null) return
+    const timer = window.setTimeout(() => {
+      if (sentFor.current === opening) return
+      sentFor.current = opening
+      void onSendCode()
+    }, 0)
+    return () => window.clearTimeout(timer)
+    // `onSendCode` is this drawing's, which holds the opening's email.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opening])
 
   const onResend = async () => {
     if (resent || !start('resend')) return

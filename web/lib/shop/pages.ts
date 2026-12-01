@@ -60,8 +60,9 @@ export const findProductPage = cache(async (slug: string): Promise<Found<Product
   const [products, giftCard, settings, shop] = await Promise.all([readSanity('productCards'), readSanity('giftCard'), readShopSettings(), readShopKept()])
   const onSale =shop.products.find((one) => one.sanityId === product.id)
   if (!onSale) return { page: null, movedTo: null }
-  const items = shopItems({ products, giftCard, shop, today: londonToday() })
-  const view = productView({ product, onSale, settings, onSaleIds: new Set(shop.products.map((one) => one.sanityId)) })
+  const today = londonToday()
+  const items = shopItems({ products, giftCard, shop, today })
+  const view = productView({ product, onSale, settings, onSaleIds: new Set(shop.products.map((one) => one.sanityId)), today })
   return { page: { product, view, similar: similarCards({ product, products, items }), settings }, movedTo: null }
 })
 

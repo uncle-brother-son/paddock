@@ -5,7 +5,7 @@ import { expect, waitFor } from 'storybook/test'
 import { InBothModes, inEachMode } from '@/components/ui/story-kit'
 
 import { CodeInput } from './CodeInput'
-import { TextInput } from './Field'
+import { TextArea, TextInput } from './Field'
 import { InputWithSubmit } from './InputWithSubmit'
 
 // Level 3 (Wayne, 28 Nov): a field the browser fills in (autofill) looks as it does typed into, by one rule in
@@ -82,6 +82,9 @@ function Fields() {
       <Pair name="first name">{() => <TextInput label="First Name" autoComplete="given-name" value="Bob" onValue={keep} />}</Pair>
       <Pair name="mobile">{() => <TextInput label="Mobile (Optional)" type="tel" autoComplete="tel" value="07700 900123" onValue={keep} />}</Pair>
       <Pair name="last name, wrong">{() => <TextInput label="Last Name" value="T" onValue={keep} error="Please enter your last name." />}</Pair>
+      {/* W90c: the checkout's fields with the ⓘ at their right, and a field of several lines. */}
+      <Pair name="email with its note">{() => <TextInput label="Email" type="email" autoComplete="email" icon="info" value="bob@gmail.com" onValue={keep} />}</Pair>
+      <Pair name="message">{() => <TextArea label="Message" value="Happy birthday, Sam." onValue={keep} />}</Pair>
       {/* The footer's newsletter field, on its Surface/Card panel (which sets --field-tint). */}
       <Pair name="newsletter">
         {() => (
@@ -125,11 +128,14 @@ export const TypedAndFilledIn: Story = {
     // The site's rules were found and written out for the mark: the plain one, focus, wrong, disabled, the preview's font.
     await waitFor(() => expect(Number(canvasElement.querySelector('[data-autofill-rules]')?.getAttribute('data-autofill-rules'))).toBeGreaterThanOrEqual(5))
     for (const pair of inEachMode(canvasElement, '[data-pair]')) {
-      const [typed, filled] = [...pair.querySelectorAll('[data-as]')].map((side) => side.querySelector('input') as HTMLInputElement)
+      const [typed, filled] = [...pair.querySelectorAll('[data-as]')].map((side) => side.querySelector('input, textarea') as HTMLInputElement | HTMLTextAreaElement)
       const style = getComputedStyle(filled!)
       // The browser's paint is there (the stand-in), and covered: three inset layers over it.
       await expect(style.backgroundColor).toBe('rgb(232, 240, 254)')
       await expect(style.boxShadow.match(/inset/g)).toHaveLength(3)
+      // W90c: the browser's paint is kept to the words' own shape, so none of it shows along the rounded corners (it
+      // did, as light corners, plainly in Dark: compared pixel by pixel with a real autofill, the W90c report).
+      await expect(style.backgroundClip).toBe('text')
       // The words and the caret in the typed field's colour, whatever the browser set its colour to.
       await expect(style.webkitTextFillColor).toBe(getComputedStyle(typed!).color)
       await expect(style.caretColor).toBe(getComputedStyle(typed!).color)

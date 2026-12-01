@@ -1,0 +1,93 @@
+// W90c: the link a guest opens their order or their waiver with. It comes after `#` in the address (W90b2, the W90b
+// review's S5), which a browser sends to nobody: not in a request line, not in a Referer, not in a log. These pages
+// read it there once they are drawn, keep it in this tab for a reload (the tab's own storage, gone when the tab is
+// closed), and take it off the address at once, so it is not left on screen, in a bookmark or in a copied address.
+// From here it goes only into the body of a request to this site's own Worker (./api.ts). Never put it in a query, a
+// path, a `router.push`, a log or analytics.
+
+/** What the order's token follows in the address: `/checkout/confirmation/<order>#token=<token>` (lib/routes/checkout.ts). */
+export const ORDER_TOKEN_MARK = '#token='
+
+/** Where the tab keeps an order's token, by its order. */
+export const orderTokenKey = (orderId: string): string => `paddock-order-token:${orderId}`
+/** Where the tab keeps the waiver link it was opened with. */
+export const WAIVER_LINK_KEY = 'paddock-waiver-link'
+
+/** The Worker takes neither any longer (contracts/order-view.ts). */
+const LONGEST = 200
+
+type Tab = Pick<Storage, 'getItem' | 'setItem'>
+
+/** The tab's own storage, or none where the browser refuses it (the link then lasts as long as the page). */
+function tabStorage(): Tab | null {
+  try {
+    return window.sessionStorage
+  } catch {
+    return null
+  }
+}
+
+function kept(key: string): string | null {
+  try {
+    return tabStorage()?.getItem(key) ?? null
+  } catch {
+    return null
+  }
+}
+
+function keep(key: string, value: string): void {
+  try {
+    tabStorage()?.setItem(key, value)
+  } catch {
+    // Kept for this page only.
+  }
+}
+
+/**
+ * Takes what follows `#` off the address where the page stands: no navigation, no new history step, and the history
+ * step's own state (Next's router's) left as it was.
+ */
+function clearHash(): void {
+  window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`)
+}
+
+/**
+ * The order's link token: read from the address (then taken off it and kept in the tab), or the one the tab kept for
+ * this order on an earlier load. Null: the page was opened with none (a signed-in customer's own order, or a link whose
+ * end a mail scanner dropped).
+ */
+export function takeOrderToken(orderId: string): string | null {
+  const hash = window.location.hash
+  if (hash.startsWith(ORDER_TOKEN_MARK)) {
+    let token: string | null
+    try {
+      token = decodeURIComponent(hash.slice(ORDER_TOKEN_MARK.length))
+    } catch {
+      token = null
+    }
+    clearHash()
+    if (token && token.length <= LONGEST) {
+      keep(orderTokenKey(orderId), token)
+      return token
+    }
+  }
+  return kept(orderTokenKey(orderId))
+}
+
+/**
+ * A waiver link's shape: whose place it is, the place, and its signature (server/http/link-token.ts: `guest.<row>.
+ * <token>` or `attendee.<row>.<token>`). Anything else after `#` is not a link (the page's own "Skip to content" writes
+ * `#main` there) and is left alone.
+ */
+const WAIVER_LINK = /^(guest|attendee)\.[^.\s]+\.[^.\s]+$/
+
+/** The waiver link the page was opened with: read from the address (then taken off it and kept in the tab), or the one the tab kept. */
+export function takeWaiverLink(): string | null {
+  const link = window.location.hash.slice(1)
+  if (link.length <= LONGEST && WAIVER_LINK.test(link)) {
+    clearHash()
+    keep(WAIVER_LINK_KEY, link)
+    return link
+  }
+  return kept(WAIVER_LINK_KEY)
+}

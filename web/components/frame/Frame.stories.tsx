@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, userEvent, waitFor, within } from 'storybook/test'
 
 import { OverlayTexture } from '@/components/ui/media/Overlay'
-import { addToBag, bagStore } from '@/lib/shop/bag'
+import { addToBag, BAG_STORAGE_KEY, bagStore } from '@/lib/shop/bag'
 
 import { FrameShell } from './FrameShell'
 import { EMPTY_FRAME, SAMPLE_FRAME, SamplePage } from './sample-content'
@@ -106,6 +106,42 @@ export const AddingOpensTheBag: Story = {
     await expect(bag.getByRole('heading', { name: 'Bag (2)' })).toBeVisible()
     await userEvent.keyboard('{Escape}')
     bagStore.setState({ items: [], added: null })
+  },
+}
+
+/**
+ * W90c (W90b2 needs-decision 2): the bag is the browser's, so another tab's change to it is heard (`storage`, for
+ * `paddock-bag` only) and the bag read again: the header's count and the drawer follow, without opening anything.
+ */
+export const TheBagFollowsOtherTabs: Story = {
+  name: 'The bag follows other tabs',
+  globals: { viewport: { value: 'desktop', isRotated: false } },
+  play: async ({ canvas, canvasElement }) => {
+    bagStore.setState({ items: [], added: null })
+    const drawer = canvasElement.querySelector('[data-bag="drawer"]') as HTMLElement
+    const kept = window.localStorage.getItem(BAG_STORAGE_KEY)
+    const tee = { lineId: 'line-tee', kind: 'product', product: 'product-tee-brown', size: 'Medium', quantity: 2, show: { name: 'The Paddock T-Shirt', detail: 'Brown - Medium', picture: null, href: '/shop/the-paddock-t-shirt-brown' } }
+    try {
+      // Another tab adds two T-shirts: the browser's bag changes under this tab.
+      window.localStorage.setItem(BAG_STORAGE_KEY, JSON.stringify({ state: { items: [tee] }, version: 1 }))
+      // A change to something else the browser keeps is none of the bag's.
+      window.dispatchEvent(new StorageEvent('storage', { key: 'something-else' }))
+      await new Promise((soon) => setTimeout(soon, 200))
+      await expect(bagStore.getState().items).toEqual([])
+      // The bag's own change: read again, and the header counts it. Nothing opens.
+      window.dispatchEvent(new StorageEvent('storage', { key: BAG_STORAGE_KEY }))
+      await waitFor(() => expect(canvas.getByRole('button', { name: 'Bag 2 items' })).toBeVisible())
+      await expect(getComputedStyle(drawer).visibility).toBe('hidden')
+      // The other tab's order is paid: its lines have left the bag, here too.
+      window.localStorage.setItem(BAG_STORAGE_KEY, JSON.stringify({ state: { items: [] }, version: 1 }))
+      window.dispatchEvent(new StorageEvent('storage', { key: BAG_STORAGE_KEY }))
+      await waitFor(() => expect(bagStore.getState().items).toEqual([]))
+      await waitFor(() => expect(canvas.queryByRole('button', { name: 'Bag 2 items' })).toBeNull())
+    } finally {
+      if (kept === null) window.localStorage.removeItem(BAG_STORAGE_KEY)
+      else window.localStorage.setItem(BAG_STORAGE_KEY, kept)
+      bagStore.setState({ items: [], added: null })
+    }
   },
 }
 

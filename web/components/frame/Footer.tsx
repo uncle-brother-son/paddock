@@ -11,7 +11,10 @@ type FooterProps = {
   /** `checkout`: the copyright line and the Terms and Privacy links only, on the checkout's narrower columns. */
   variant?: 'global' | 'checkout'
   content: FrameContent['footer']
-  /** W90a: a mode of its own (the checkout's pages are Dark, footer included, as every Stage 1 checkout frame draws them). */
+  /**
+   * W90a: a mode of its own (the checkout's pages are Dark, footer included, as every Stage 1 checkout frame draws
+   * them). W90c: the site's own footer too, under the Dark pages that follow the checkout (lib/routes/checkout.ts).
+   */
   theme?: 'dark'
 }
 
@@ -64,7 +67,8 @@ export function Footer({ variant = 'global', content, theme }: FooterProps) {
 
   const { heading, text } = content.newsletter
   return (
-    <footer data-behind-popups="" className="bg-surface-primary pt-120 pb-16">
+    // W90c: Dark under a Dark page (an order's confirmation, a guest's waiver), as Figma draws those frames (988:6076, 989:5376).
+    <footer data-behind-popups="" {...(theme ? { 'data-theme': theme } : {})} className="bg-surface-primary pt-120 pb-16">
       <Grid className="gap-y-80">
         {/* `--field-tint`: the panel the newsletter field sits on, for a field the browser fills in (app/globals.css). */}
         <section aria-label="Newsletter" className="col-span-full flex flex-col gap-24 rounded-s bg-surface-card p-16 [--field-tint:var(--color-surface-card)] md:col-span-8 md:col-start-9">

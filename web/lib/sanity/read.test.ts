@@ -108,7 +108,28 @@ describe('W72a: galleries and categories', () => {
       'product',
       'productCards',
       'sessionPassCards',
+      // W90c: the Health & Safety page for a guest's waiver page (briefs/W90c-logs/tools/gen-waiver-sample.mjs).
+      'waiverPage',
     ])
+  })
+
+  // W90c: a guest's waiver page draws the Health & Safety info page and sends its last published time as the version
+  // signed (W89f), so both come from the one answer. Its sample was made by the real engine over the published page,
+  // a draft of it changed later, another info page changed later still and a content page with the same slug.
+  it('W90c: the waiver page is the published info page at its slug, with its own last published time', async () => {
+    expect([answers.waiverPage.title, answers.waiverPage.updatedAt]).toEqual(['Sauna & Cold Plunge Disclaimer', '2026-11-27T10:15:02Z'])
+    expect(answers.waiverPage.body.map((block) => [block.listItem, block.children.map((span) => span.text).join('')])).toEqual([
+      [null, 'By making a booking you agree to the health and safety guidelines. See the terms or a page not published'],
+      ['bullet', 'Tell us about any medical condition.'],
+      [null, 'The Paddock Wellness Club reserves the right to refuse participation.'],
+    ])
+    // The text and the time are one document's, in one projection: never a second read's.
+    expect(reads.waiverPage.query).toMatch(/^\*\[_type == "infoPage" && !\(_id in path\("drafts\.\*\*"\)\) && slug\.current == \$slug\]\[0\]\{\n {2}title, "updatedAt": _updatedAt, "body": /)
+    // The time is the field the Worker reads as the version (server/rules/orders/waiver-version.ts).
+    expect(reads.waiverPage.query).toContain('"updatedAt": _updatedAt')
+    fetched.mockResolvedValue(answers.waiverPage)
+    expect((await readSanity('waiverPage', 'health-and-safety'))?.updatedAt).toBe('2026-11-27T10:15:02Z')
+    expect(fetched).toHaveBeenCalledWith(reads.waiverPage.query, { slug: 'health-and-safety' })
   })
 
   // W77: each add-on's first picture, for the booking panel's cards. Its sample was made by the real engine

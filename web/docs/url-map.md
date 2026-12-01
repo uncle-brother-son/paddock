@@ -6,7 +6,7 @@ Agreed 4 Nov 2026; updated 24 Nov to match the Figma "00 Sitemap" page (Wayne's 
 - Lowercase, words joined with hyphens, no trailing slash.
 - Products and events use their Sanity slug. Account records use their ID. A changed slug redirects (301) from the old one (build standards).
 - The booking panel, bag and sign-in are popups over the current page. Only the booking panel has a URL (so emails and the menu can link to it); the bag and sign-in have none.
-- Access: Public, Signed in (signed-out visitors are asked to sign in, then returned to the page), or Email link (a one-time token in the URL).
+- Access: Public, Signed in (signed-out visitors are asked to sign in, then returned to the page), or Email link (a token in the link: the sign-in link's is used up by its press; an order's and a guest waiver's sit after `#`, last 400 days and can be used again).
 - Times are shown in 24-hour format (16:00) everywhere (decided 4 Nov).
 
 ## Main site
@@ -33,7 +33,8 @@ Agreed 4 Nov 2026; updated 24 Nov to match the Figma "00 Sitemap" page (Wayne's 
 | (no URL) | Bag | Popup | Public | 1 | Drawer from the header |
 | (no URL) | Sign in | Popup | Public | 1 | Email, code, create account; opens where the customer is |
 | /checkout (11) | Checkout | Flow step | Public | 1 | Guest or signed in. Empty bag: no checkout |
-| /checkout/confirmation/[order] (11.1) | Confirmation | Page | Signed in or Email link | 1 | Guests use a one-time token |
+| /checkout/confirmation/[order] (11.1) | Confirmation | Page | Signed in or Email link | 1 | Signed in: the customer's own order. A guest: the order's link, its token after `#` (`#token=`), which lasts 400 days and can be used again (W90c); the page reads it, takes it off the address and sends it in a request's body |
+| /checkout/confirmation/[order]/receipt | Receipt | Page | Signed in or Email link | 1 | The printable receipt (WQ134: the browser's Print to PDF). Opened as the confirmation is: signed in, or the same link token after `#` |
 
 ## Links from emails
 | URL | Page | Type | Access | Stage | Notes |

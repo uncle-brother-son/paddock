@@ -164,6 +164,24 @@ export const NotAnEmail: Story = {
 }
 
 /**
+ * W90c (WQ132): "Create an account" on a guest's confirmation or signed waiver opens the popup with their email filled
+ * in and sends its code at once. Storybook has no Supabase project, so the send ends in the popup's fault words here:
+ * that they show is the send having been tried, with nothing typed and nothing pressed. On the site it goes on to the
+ * code step.
+ */
+export const OpenedWithAnEmail: Story = {
+  name: 'Opened with an email: filled in, and its code sent (WQ132)',
+  globals: { viewport: { value: 'desktop', isRotated: false } },
+  play: async ({ canvas, canvasElement }) => {
+    await open(canvasElement, async () => {
+      signIn({ email: ' jim@gmail.com ' })
+    })
+    await expect(canvas.getByRole('textbox', { name: COPY.email })).toHaveValue('jim@gmail.com')
+    await expect(await canvas.findByText(COPY.fault)).toBeVisible()
+  },
+}
+
+/**
  * Over the booking panel (its AccountBar's Log in): the popup is on top of the panel and of its own shade, the panel is
  * out of reach while it is open, and Esc closes only the popup: the panel is still there, as it was.
  */

@@ -29,7 +29,7 @@ type ProductPageViewProps = {
  */
 export function ProductPageView({ view, similar, readSizes, reducedMotion }: ProductPageViewProps) {
   // Only what the details draw goes to the browser with them: the tabs' words are drawn here, on the server.
-  const { id, name, colourName, price, sizes, soldOut, colours, fulfilment } = view
+  const { id, name, colourName, price, sizes, soldOut, tag, colours, fulfilment } = view
   return (
     <>
       <Grid as="section" data-shop="product" className="items-start">
@@ -38,7 +38,7 @@ export function ProductPageView({ view, similar, readSizes, reducedMotion }: Pro
         </div>
         <ProductInfoContainer
           type="product"
-          product={{ id, name, colourName, price, sizes, soldOut, colours, fulfilment, picture: galleryPicture(view.gallery) }}
+          product={{ id, name, colourName, price, sizes, soldOut, tag, colours, fulfilment, picture: galleryPicture(view.gallery) }}
           tabs={productInfoTabs(view)}
           className="col-span-full md:col-span-7 md:col-start-15"
           {...(readSizes === undefined ? {} : { readSizes })}

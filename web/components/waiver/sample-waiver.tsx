@@ -1,0 +1,96 @@
+import { RichText } from '@/components/ui/RichText'
+import type { WaiverViewOutput } from '@/contracts/order-view'
+import type { RichText as RichTextBlocks } from '@/lib/sanity/schemas'
+
+import type { WaiverText } from './WaiverPage'
+
+// W90c: what the waiver page's stories are drawn from: the Worker's waiver read as it answers each state (contracts/
+// order-view.ts), with Figma's own names and times (Guest waiver "Sign" 989:5376: Jim, booked in by Bob Test, Contrast
+// Therapy at 08:00 on Thursday 12 November), and the Health & Safety info page as Sanity holds one (a title and one
+// rich text: Figma's opening and closing paragraphs; its eight accordion sections have no place in Sanity yet).
+
+const paragraph = (key: string, text: string): RichTextBlocks[number] => ({ _type: 'block', _key: key, style: 'normal', listItem: null, level: null, children: [{ _type: 'span', _key: `${key}s`, text, marks: [] }], markDefs: [] })
+const bullet = (key: string, text: string): RichTextBlocks[number] => ({ ...paragraph(key, text), listItem: 'bullet', level: 1 })
+
+export const SAMPLE_WAIVER_BODY: RichTextBlocks = [
+  paragraph('a', 'By making a booking and using the facilities at The Paddock Wellness Club, you acknowledge that you have read, understood and agree to the following health and safety guidelines.'),
+  bullet('b', 'Tell us before your session about any medical condition that heat or cold could affect.'),
+  bullet('c', 'Leave the sauna or the plunge at once if you feel unwell.'),
+  paragraph('d', "The Paddock Wellness Club reserves the right to refuse or terminate participation where a guest's behaviour presents a risk to themselves, other guests or staff."),
+]
+
+/** The waiver's words as the server hands them to the page, with the time they were last published. */
+export const SAMPLE_WAIVER_TEXT: WaiverText = { title: 'Sauna & Cold Plunge Disclaimer', version: '2026-11-27T10:15:02Z', text: <RichText blocks={SAMPLE_WAIVER_BODY} /> }
+
+/** The same page published again since: what the server hands over after a refresh. */
+export const SAMPLE_WAIVER_TEXT_UPDATED: WaiverText = {
+  title: 'Sauna & Cold Plunge Disclaimer',
+  version: '2026-12-01T09:00:00Z',
+  text: <RichText blocks={[...SAMPLE_WAIVER_BODY, paragraph('e', 'Children under 18 may not use the sauna or the plunge.')]} />,
+}
+
+/** Events settings' terms, as the server draws them for an event's own waiver. */
+export const SAMPLE_EVENT_TERMS = <RichText blocks={[paragraph('t', 'Events run in all weathers. Places can be cancelled for store credit up to the cut-off.')]} spacing="panel" />
+
+/** An event's extra waiver, as its editor typed it: two paragraphs. */
+export const SAMPLE_EXTRA_WAIVER = 'Aufguss is hot. Tell the sauna master if you feel unwell, and leave the sauna at once if you need to.\n\nDo not take part if you are pregnant or have a heart condition.'
+
+const SESSION = {
+  kind: 'session' as const,
+  name: 'Contrast Therapy',
+  sanityId: 'service-contrast-therapy',
+  startsAt: '2026-11-12T08:00:00+00:00',
+  endsAt: '2026-11-12T09:00:00+00:00',
+  minutes: 60,
+  type: 'public' as const,
+  calendar: { uid: 'booking-7c1f@thepaddockwellness.co.uk', title: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', endsAt: '2026-11-12T09:00:00+00:00' },
+}
+
+const JIM = { firstName: 'Jim', name: 'Jim Test', email: 'jim@gmail.com' }
+
+/** "Guest waiver — Sign": Jim's place on Bob's session, not signed yet. */
+export const SIGN_VIEW: WaiverViewOutput = {
+  state: 'sign',
+  guest: JIM,
+  bookedBy: 'Bob Test',
+  booking: SESSION,
+  waivers: { healthAndSafety: { slug: 'health-and-safety', signed: null }, event: null },
+}
+
+/** "Guest waiver — Signed": the same place, signed. */
+export const SIGNED_VIEW: WaiverViewOutput = {
+  ...SIGN_VIEW,
+  state: 'signed',
+  waivers: { healthAndSafety: { slug: 'health-and-safety', signed: { version: '2026-11-27T10:15:02Z', at: '2026-11-10T19:02:11Z' } }, event: null },
+}
+
+/** "Guest waiver — Link no longer valid": every dead link's answer, with nothing of any booking. */
+export const INVALID_VIEW: WaiverViewOutput = { state: 'no_longer_valid', guest: null, bookedBy: null, booking: null, waivers: null }
+
+/** Not drawn in Figma: a place at an event that has a waiver of its own, to be signed with the club's. */
+export const EVENT_SIGN_VIEW: WaiverViewOutput = {
+  state: 'sign',
+  guest: JIM,
+  bookedBy: 'Bob Test',
+  booking: {
+    kind: 'event',
+    name: 'Aufguss Session with Henry',
+    sanityId: 'event-aufguss',
+    startsAt: '2026-12-27T16:00:00+00:00',
+    endsAt: null,
+    minutes: null,
+    type: null,
+    calendar: { uid: 'event-52aa@thepaddockwellness.co.uk', title: 'Aufguss Session with Henry', startsAt: '2026-12-27T16:00:00+00:00', endsAt: null },
+  },
+  waivers: { healthAndSafety: { slug: 'health-and-safety', signed: null }, event: { sanityEventId: 'event-aufguss', version: '3f9a1c0b7d2e', signed: null } },
+}
+
+/** The same place signed: an event's Before you arrive. */
+export const EVENT_SIGNED_VIEW: WaiverViewOutput = {
+  ...EVENT_SIGN_VIEW,
+  state: 'signed',
+  waivers: {
+    healthAndSafety: { slug: 'health-and-safety', signed: { version: '2026-11-27T10:15:02Z', at: '2026-12-20T10:00:00Z' } },
+    event: { sanityEventId: 'event-aufguss', version: '3f9a1c0b7d2e', signed: { version: '3f9a1c0b7d2e', at: '2026-12-20T10:00:00Z' } },
+  },
+}

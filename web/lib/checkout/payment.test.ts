@@ -714,7 +714,8 @@ describe('W90b2 S7: the attempt is kept in this browser’s local storage, so a 
     expect(second.held()).toBe(true)
     expect(readAttempt(orders.storage?.())?.orderId).toBe('order-1')
     // Pay pressed there: nothing is sent (not a settle that would cancel the first tab's payment, not a second order).
-    expect(await second.placeOrder(request())).toEqual({ kind: 'busy' })
+    // W90c: turned away by another tab's lock, which the page says ("You're already paying in another tab.").
+    expect(await second.placeOrder(request())).toEqual({ kind: 'busy', otherTab: true })
     // Its own settle on arrival waits its turn.
     let settledThere: PressResult | { kind: 'none' } | null = null
     const waiting = second.settleAttempt(async () => null).then((result) => (settledThere = result))

@@ -173,6 +173,11 @@ export const CHECKOUT_COPY = {
    * signed in (it asks again).
    */
   tryAgain: 'Try again',
+  /**
+   * W90c (W90b2 noticed 2; the lead's words). Not drawn: the checkout's first quote had no answer, so there is nothing
+   * to draw under Contact yet. (It said the sign-in's sentence before.)
+   */
+  cannotOpen: 'We couldn’t open the checkout just now. Please try again.',
 
   // --- The page's own checks, in CheckoutNotice and under each field. Figma's samples where it draws them ("Please
   // accept the Terms & Conditions"); the field words are the Worker's own (checkout-words.ts), repeated here only for
@@ -220,8 +225,13 @@ export const PAYMENT_WORDS = {
   /** The wallet's sheet closed without Stripe taking what it gave (no order was placed). */
   walletFailed: 'We couldn’t take payment from your wallet. Nothing has been charged. Please try again or use a card.',
   // --- The press.
-  /** The order route gave no answer (the press is kept, to send again as it was). */
-  noAnswer: 'We couldn’t reach the checkout just now. Nothing has been charged. Please try again.',
+  /**
+   * The order route gave no answer (the press is kept, to send again as it was). W90c (W90b2 noticed 1): it no longer
+   * says nothing has been charged: an order with nothing left for a card may have gone through, its answer lost.
+   */
+  noAnswer: 'We couldn’t reach the checkout just now. Please try again.',
+  /** W90c (the lead's words, 1 Dec): Pay pressed while another tab of this browser is placing or settling an order. */
+  otherTab: 'You’re already paying in another tab.',
   /** Turnstile gave no token, so nothing was sent. */
   securityCheck: 'We couldn’t run the security check just now. Please try again.',
   /** A signed-in customer's login has ended, found before anything is sent (W90b2, S1: the only time this is said). */

@@ -19,6 +19,7 @@ import {
   SESSION_PASS_CARDS_QUERY,
   SHOP_SETTINGS_QUERY,
   SITE_SETTINGS_QUERY,
+  WAIVER_PAGE_QUERY,
 } from './queries'
 import {
   addonsSchema,
@@ -38,6 +39,7 @@ import {
   sessionPassCardsSchema,
   shopSettingsSchema,
   siteSettingsSchema,
+  waiverPageSchema,
 } from './schemas'
 
 // Every read of Sanity the site makes (W72): a query and the schema its answer must fit. A document that isn't there
@@ -53,6 +55,8 @@ export const reads = {
   homePage: read(HOME_PAGE_QUERY, contentPageSchema.nullable()),
   contentPage: read(CONTENT_PAGE_QUERY, contentPageSchema.nullable()),
   infoPage: read(INFO_PAGE_QUERY, infoPageSchema.nullable()),
+  // W90c: the Health & Safety info page with its last published time, for a guest's waiver page.
+  waiverPage: read(WAIVER_PAGE_QUERY, waiverPageSchema.nullable()),
   infoMenu: read(INFO_MENU_QUERY, infoMenuSchema),
   productCards: read(PRODUCT_CARDS_QUERY, productCardsSchema),
   product: read(PRODUCT_QUERY, productSchema.nullable()),
@@ -71,7 +75,7 @@ export const reads = {
 type Reads = typeof reads
 
 /** The reads of one document by its address, which take its slug. */
-type BySlug = 'contentPage' | 'infoPage' | 'product' | 'event'
+type BySlug = 'contentPage' | 'infoPage' | 'waiverPage' | 'product' | 'event'
 
 /** W72a: the read of where an old slug went takes the slug and the document type it was a slug of. */
 type ByOldSlug = 'movedSlug'

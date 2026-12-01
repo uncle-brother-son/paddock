@@ -55,7 +55,13 @@ export const Desktop: Story = {
     const colourAloud = name.querySelector('span') as HTMLElement
     await expect([colourAloud.textContent, getComputedStyle(colourAloud).position, Math.round(box(colourAloud).width), Math.round(box(colourAloud).height)]).toEqual([', Brown', 'absolute', 1, 1])
     await expect(name.firstChild?.textContent).toBe('The Paddock T-Shirt')
-    await expect(Math.round(box(name).top)).toBe(240)
+    // WQ154 (Figma 1802:39233): the card's tag, in the card's type, where the details start (240px down), and the
+    // name 24px under it.
+    const tag = details.querySelector('[data-product-tag]') as HTMLElement
+    await expect([tag.textContent, getComputedStyle(tag).textTransform, getComputedStyle(tag).fontSize]).toEqual(['New In', 'uppercase', '12px'])
+    await expect(getComputedStyle(tag).color).toBe(getComputedStyle(name).color)
+    await expect([Math.round(box(tag).top), Math.round(box(tag).left)]).toEqual([240, 842])
+    await expect(Math.round(box(name).top - box(tag).bottom)).toBe(24)
     await expect(getComputedStyle(name).fontSize).toBe('24px')
     // The price line: £45 (Member from £40), 24px under the name.
     const price = within(details).getByText('£45')
@@ -116,7 +122,10 @@ export const Mobile: Story = {
     // The page itself never scrolls sideways.
     await expect(document.documentElement.scrollWidth).toBe(390)
     const name = canvas.getByRole('heading', { level: 1 })
-    await expect([Math.round(box(name).left), Math.round(box(name).top - box(gallery).bottom)]).toEqual([16, 24])
+    // WQ154: the tag 24px under the gallery, the name 24px under the tag.
+    const tag = canvasElement.querySelector('[data-product-tag]') as HTMLElement
+    await expect([Math.round(box(tag).left), Math.round(box(tag).top - box(gallery).bottom)]).toEqual([16, 24])
+    await expect([Math.round(box(name).left), Math.round(box(name).top - box(tag).bottom)]).toEqual([16, 24])
     // Similar Merch: two cards to the window, the third begun.
     const cards = [...part(canvasElement, 'similar').querySelectorAll('article')]
     await expect(cards.slice(0, 3).map((card) => Math.round(box(card).left))).toEqual([16, 199, 382])
@@ -228,6 +237,8 @@ export const Sale: Story = {
     await expect(getComputedStyle(before).textDecorationLine).toBe('line-through')
     await expect(details.getByText('£40.50')).toBeVisible()
     await expect(canvas.getByText('(Member from £40)')).toBeVisible()
+    // WQ154: the sale's tag in New In's place, as on the card.
+    await expect(canvasElement.querySelector('[data-product-tag]')?.textContent).toBe('10% Off')
   },
 }
 
@@ -239,9 +250,12 @@ export const SoldOut: Story = {
   name: 'Sold out',
   globals: { viewport: { value: 'desktop', isRotated: false } },
   args: { view: SAMPLE_PRODUCT_SOLD_OUT },
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement }) => {
     const button = canvas.getByRole('button', { name: 'Sold out' })
     await expect(button).toBeDisabled()
+    // WQ154: as the card's (WQ40), a sold-out product has no tag, and the name is where the details start.
+    await expect(canvasElement.querySelector('[data-product-tag]')).toBeNull()
+    await expect(Math.round(canvas.getByRole('heading', { level: 1 }).getBoundingClientRect().top)).toBe(240)
     for (const size of ['S', 'M', 'L', 'XL']) await expect(canvas.getByRole('radio', { name: `${size}, sold out` })).toBeDisabled()
     await userEvent.click(button)
     await expect(canvas.queryByRole('alert')).toBeNull()

@@ -11,7 +11,7 @@ import { londonDay } from '@/lib/dates'
 import { signIn } from '@/lib/frame/sign-in'
 import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
 import { BOOK_ADDRESS } from '@/lib/sanity/links'
-import { bagCount, bagStore, bookingDaysInBag } from '@/lib/shop/bag'
+import { BAG_STORAGE_KEY, bagCount, bagStore, bookingDaysInBag } from '@/lib/shop/bag'
 
 import { BagPanel } from './BagPanel'
 import { useAccount } from './useAccount'
@@ -75,6 +75,18 @@ export function FramePanelsHost({ bookAddOns, children }: { bookAddOns: readonly
   // first drawing agree (an empty bag), and the header's count follows.
   useEffect(() => {
     void bagStore.persist.rehydrate()
+  }, [])
+  // W90c (W90b2 needs-decision 2): the bag is the browser's, not the tab's. When another tab changes it (something
+  // added or taken out, a paid order's lines gone), this tab reads it again, so the header's count and the drawer show
+  // the bag as it is, and this tab's next change is made to that bag, not to the one it read when it opened.
+  useEffect(() => {
+    const changed = (event: StorageEvent) => {
+      // No key: the whole storage was cleared.
+      if (event.key !== null && event.key !== BAG_STORAGE_KEY) return
+      void bagStore.persist.rehydrate()
+    }
+    window.addEventListener('storage', changed)
+    return () => window.removeEventListener('storage', changed)
   }, [])
   const items = useStore(bagStore, (state) => state.items)
   const [bagOpen, setBagOpen] = useState(false)

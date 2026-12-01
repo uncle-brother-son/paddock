@@ -1112,10 +1112,18 @@ body {
  * Every layer is a theme token, so it follows the theme the field is in (Light, Dark, Fjord, Mud). A field whose fill
  * is drawn round it rather than on it (InputWithSubmit: the input is see-through inside its box) gets the same colour
  * on its own box, so nothing shows at the join. `:is()` passes over a pseudo-class a browser does not know.
+ *
+ * The corners (W90c; Wayne, 1 Dec: a filled field showed light corners). The browser's paint and the shadows over it
+ * are each smoothed along the field's rounded corners by themselves, so along each curve a little of the pale paint
+ * showed through (plainly on a Dark page). The browser's paint is therefore kept to the shape of the field's words
+ * (`background-clip: text`, which its !important rules do not set), where the shadows cover all of it: nothing of it
+ * reaches a corner, and the corners are the shadows' alone, as a typed field's are its fill's.
  */
 :is(input, textarea, select):is(:autofill, :-webkit-autofill) {
   --autofill-fill: var(--color-surface-card);
   --autofill-text: var(--color-text-primary);
+  -webkit-background-clip: text;
+  background-clip: text;
   box-shadow:
     inset 0 0 0 100vmax var(--autofill-fill),
     inset 0 0 0 100vmax var(--field-tint, transparent),
@@ -1185,5 +1193,17 @@ body {
   .spinner-turn {
     animation-duration: var(--duration-spin-reduced) !important;
     animation-iteration-count: infinite !important;
+  }
+}
+
+/*
+ * W90c (WQ134): an order's receipt is printed, or saved as a PDF, with the browser's own Print. On paper only the
+ * receipt is there: the frame's header and footer are left out of a page that holds one (components/checkout/
+ * Receipt.tsx marks it `data-receipt`; its own two buttons leave themselves out with `print:hidden`). The receipt is
+ * drawn in Light, so its words print dark on the white of the paper with no colour set here.
+ */
+@media print {
+  body:has([data-receipt]) :is(header, footer) {
+    display: none !important;
   }
 }

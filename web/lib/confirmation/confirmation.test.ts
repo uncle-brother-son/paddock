@@ -1,0 +1,446 @@
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import path from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import type { OrderView } from '@/contracts/order-view'
+import { confirmationAddress, isCheckoutPath, isDarkPagePath, receiptAddress } from '@/lib/routes/checkout'
+
+import { askOrder, askWaiver, ORDER_VIEW_ADDRESS, signWaiver, WAIVER_SIGN_ADDRESS, WAIVER_VIEW_ADDRESS } from './api'
+import { CLUB_MAP } from './calendar'
+import { helpEmail } from './help'
+import { ORDER_TOKEN_MARK, orderTokenKey, takeOrderToken, takeWaiverLink, WAIVER_LINK_KEY } from './link'
+import { beforeYouArrive, cardWords, confirmationSections, confirmationTotals, hasVisit, pictureAsk } from './order'
+
+// W90c: the confirmation page, the receipt and a guest's waiver page. Three things are held here: the link's token
+// reaches the Worker only in a request's body (brief item 4: "a test that no request made by these pages carries the
+// token"); the page's cards and totals are the Worker's read, word for word, with no sum made; and the pages' own
+// files keep to both.
+
+const WEB = path.resolve(__dirname, '../..')
+const TOKEN = 'made-up.link-token_1'
+const LINK = 'guest.3f0c6f0e-1b7a-4a59-8f8e-1f2a3b4c5d6e.made-up_signature'
+const ORDER_ID = '0b6f1a52-7c1e-4d0a-9b1f-2f6f6a1c9d11'
+
+type Sent = { address: string; method: string; headers: Record<string, string>; body: string }
+
+/** The browser's fetch, standing in: notes what was sent and answers as told. */
+function fetchAnswering(status: number, body: unknown): Sent[] {
+  const sent: Sent[] = []
+  vi.stubGlobal('fetch', async (address: unknown, init?: RequestInit) => {
+    sent.push({ address: String(address), method: init?.method ?? 'GET', headers: { ...((init?.headers as Record<string, string>) ?? {}) }, body: String(init?.body ?? '') })
+    return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  })
+  return sent
+}
+
+const PENDING = { orderId: ORDER_ID, orderNumber: 'PAD-10482', status: 'pending', message: 'Still being confirmed.', order: null }
+const NO_LONGER_VALID = { state: 'no_longer_valid', guest: null, bookedBy: null, booking: null, waivers: null }
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('the link’s token goes to the Worker in a request’s body, and nowhere else', () => {
+  it('a guest’s order read: a POST to the order’s own route, the token in the body, not in the address or a header', async () => {
+    const sent = fetchAnswering(200, { ok: true, data: PENDING })
+    expect(await askOrder({ orderId: ORDER_ID, by: 'link', token: TOKEN })).toEqual({ kind: 'answer', answer: PENDING })
+    expect(sent).toHaveLength(1)
+    expect([sent[0]!.address, sent[0]!.method]).toEqual([`/api/v1/shop/orders/${ORDER_ID}/view`, 'POST'])
+    expect(JSON.parse(sent[0]!.body)).toEqual({ token: TOKEN })
+    expect(sent[0]!.address).not.toContain(TOKEN)
+    expect(JSON.stringify(sent[0]!.headers)).not.toContain(TOKEN)
+    expect(sent[0]!.address).not.toMatch(/[?#]/)
+  })
+
+  it('a signed-in customer’s order read: a GET with their login as its bearer, and no body', async () => {
+    const sent = fetchAnswering(200, { ok: true, data: PENDING })
+    await askOrder({ orderId: ORDER_ID, by: 'login', login: 'login-token' })
+    expect([sent[0]!.address, sent[0]!.method, sent[0]!.body]).toEqual([`/api/v1/customer/orders/${ORDER_ID}`, 'GET', ''])
+    expect(sent[0]!.headers).toEqual({ authorization: 'Bearer login-token' })
+  })
+
+  it('the waiver’s read and its Sign: the link in the body, the routes’ addresses fixed', async () => {
+    const sent = fetchAnswering(200, { ok: true, data: NO_LONGER_VALID })
+    expect(await askWaiver(LINK)).toEqual({ kind: 'answer', view: NO_LONGER_VALID })
+    await signWaiver({ link: LINK, version: '2026-11-27T10:15:02Z', eventVersion: null })
+    await signWaiver({ link: LINK, version: '2026-11-27T10:15:02Z', eventVersion: 'a1b2c3d4e5f6' })
+    expect(sent.map((request) => [request.address, request.method])).toEqual([
+      [WAIVER_VIEW_ADDRESS, 'POST'],
+      [WAIVER_SIGN_ADDRESS, 'POST'],
+      [WAIVER_SIGN_ADDRESS, 'POST'],
+    ])
+    expect(sent.map((request) => JSON.parse(request.body))).toEqual([
+      { link: LINK },
+      // The tick, and the version of what the page drew (W89f); the event's own only for an event with one.
+      { link: LINK, agreed: true, version: '2026-11-27T10:15:02Z' },
+      { link: LINK, agreed: true, version: '2026-11-27T10:15:02Z', eventVersion: 'a1b2c3d4e5f6' },
+    ])
+    for (const request of sent) {
+      expect(request.address).not.toContain(LINK)
+      expect(JSON.stringify(request.headers)).not.toContain(LINK)
+      expect(request.headers).toEqual({ 'content-type': 'application/json' })
+    }
+  })
+
+  it('the routes’ addresses hold only the order’s id', () => {
+    expect([ORDER_VIEW_ADDRESS.customer('a/b'), ORDER_VIEW_ADDRESS.guest('a/b')]).toEqual(['/api/v1/customer/orders/a%2Fb', '/api/v1/shop/orders/a%2Fb/view'])
+    expect([WAIVER_VIEW_ADDRESS, WAIVER_SIGN_ADDRESS]).toEqual(['/api/v1/shop/waivers/view', '/api/v1/shop/waivers/sign'])
+  })
+
+  it('"Find us" is the club’s address on a map: nothing of an order or a link', () => {
+    expect(CLUB_MAP).toBe('https://www.google.com/maps/search/?api=1&query=The%20Paddock%2C%20Old%20Town%2C%20Hebden%20Bridge%2C%20HX7%208SW')
+  })
+})
+
+describe('what an order read comes to', () => {
+  it('not found is the Worker’s own sentence; a login it won’t take is signed out; anything else is a fault', async () => {
+    fetchAnswering(404, { ok: false, error: { code: 'NOT_FOUND', message: "We couldn't find that order." } })
+    expect(await askOrder({ orderId: ORDER_ID, by: 'link', token: TOKEN })).toEqual({ kind: 'not_found', message: "We couldn't find that order." })
+    fetchAnswering(401, { ok: false, error: { code: 'UNAUTHENTICATED', message: 'Sign in.' } })
+    expect(await askOrder({ orderId: ORDER_ID, by: 'login', login: 'old' })).toEqual({ kind: 'signed_out' })
+    // By a link there is no login to end: the same answer is a fault.
+    expect(await askOrder({ orderId: ORDER_ID, by: 'link', token: TOKEN })).toEqual({ kind: 'fault' })
+    fetchAnswering(500, { ok: false, error: { code: 'INTERNAL', message: 'x' } })
+    expect(await askOrder({ orderId: ORDER_ID, by: 'link', token: TOKEN })).toEqual({ kind: 'fault' })
+    fetchAnswering(200, { ok: true, data: { orderId: ORDER_ID } })
+    expect(await askOrder({ orderId: ORDER_ID, by: 'link', token: TOKEN })).toEqual({ kind: 'fault' })
+    vi.stubGlobal('fetch', async () => {
+      throw new TypeError('Failed to fetch')
+    })
+    expect(await askOrder({ orderId: ORDER_ID, by: 'link', token: TOKEN })).toEqual({ kind: 'fault' })
+    expect(await askWaiver(LINK)).toEqual({ kind: 'fault' })
+    expect(await signWaiver({ link: LINK, version: 'v', eventVersion: null })).toEqual({ kind: 'fault' })
+  })
+
+  it('Sign refused: the Worker’s reason and words (the waiver changed, or can’t be read); a fault says nothing of signing', async () => {
+    const changed = { reason: 'waiver_changed', message: 'The waiver has just been updated. Please read it again before signing.' }
+    fetchAnswering(409, { ok: false, error: { code: 'CONFLICT', message: changed.message, details: changed } })
+    expect(await signWaiver({ link: LINK, version: 'old', eventVersion: null })).toEqual({ kind: 'refused', ...changed })
+    fetchAnswering(502, { ok: false, error: { code: 'INTERNAL', message: 'x' } })
+    expect(await signWaiver({ link: LINK, version: 'v', eventVersion: null })).toEqual({ kind: 'fault' })
+  })
+})
+
+/** A browser's window, as far as lib/confirmation/link.ts uses it. */
+function browser(hash: string) {
+  const kept = new Map<string, string>()
+  const replaced: Array<[unknown, string, string]> = []
+  const location = { pathname: `/checkout/confirmation/${ORDER_ID}`, search: '', hash }
+  const state = { next: 'router state' }
+  vi.stubGlobal('window', {
+    location,
+    history: {
+      state,
+      replaceState: (given: unknown, unused: string, address: string) => {
+        replaced.push([given, unused, address])
+        location.hash = ''
+      },
+    },
+    sessionStorage: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) },
+  })
+  return { kept, replaced, location, state }
+}
+
+describe('the link in the address', () => {
+  it('an order’s token: read after `#`, taken off the address where the page stands, kept in the tab for a reload', () => {
+    const page = browser(`${ORDER_TOKEN_MARK}${encodeURIComponent('a token/with+odd=characters')}`)
+    expect(takeOrderToken(ORDER_ID)).toBe('a token/with+odd=characters')
+    // The address without what followed `#`: no navigation, the history step's own state kept.
+    expect(page.replaced).toEqual([[page.state, '', `/checkout/confirmation/${ORDER_ID}`]])
+    expect(page.kept.get(orderTokenKey(ORDER_ID))).toBe('a token/with+odd=characters')
+    // A reload: nothing after `#` now, and the tab still has it. Another order's page has none.
+    expect(takeOrderToken(ORDER_ID)).toBe('a token/with+odd=characters')
+    expect(takeOrderToken('another-order')).toBeNull()
+    expect(page.replaced).toHaveLength(1)
+  })
+
+  it('no token, or something else after `#`: nothing is read and the address is left alone', () => {
+    for (const hash of ['', '#main', '#token', '#tokens=abc']) {
+      const page = browser(hash)
+      expect(takeOrderToken(ORDER_ID)).toBeNull()
+      expect(page.replaced).toEqual([])
+    }
+    // An empty one, one too long for the Worker, or one that can't be read is taken off the address and not kept.
+    for (const hash of [ORDER_TOKEN_MARK, `${ORDER_TOKEN_MARK}${'x'.repeat(201)}`, `${ORDER_TOKEN_MARK}%E0%A4%A`]) {
+      const page = browser(hash)
+      expect(takeOrderToken(ORDER_ID)).toBeNull()
+      expect(page.replaced).toHaveLength(1)
+      expect(page.kept.size).toBe(0)
+    }
+  })
+
+  it('a waiver link: the whole of what follows `#`, when it is one; the page’s own `#main` is not', () => {
+    const page = browser(`#${LINK}`)
+    page.location.pathname = '/waiver'
+    expect(takeWaiverLink()).toBe(LINK)
+    expect(page.replaced).toEqual([[page.state, '', '/waiver']])
+    expect(page.kept.get(WAIVER_LINK_KEY)).toBe(LINK)
+    expect(takeWaiverLink()).toBe(LINK)
+    for (const hash of ['', '#main', '#guest', '#guest.row', '#staff.row.signature', `#guest.row.${'x'.repeat(200)}`]) {
+      const other = browser(hash)
+      expect(takeWaiverLink()).toBeNull()
+      expect(other.replaced).toEqual([])
+    }
+    // An event attendee's link.
+    browser('#attendee.row-1.signature')
+    expect(takeWaiverLink()).toBe('attendee.row-1.signature')
+  })
+
+  it('a browser that refuses the tab’s storage still reads the link (it lasts as long as the page)', () => {
+    vi.stubGlobal('window', {
+      location: { pathname: '/waiver', search: '', hash: `#${LINK}` },
+      history: { state: null, replaceState: () => {} },
+      get sessionStorage(): never {
+        throw new Error('refused')
+      },
+    })
+    expect(takeWaiverLink()).toBe(LINK)
+  })
+})
+
+const NO_TOTALS: OrderView['totals'] = { subtotal: '0.00', discount: '0.00', promoCode: null, postage: null, sessionCredits: 0, addOnCredits: 0, storeCredit: '0.00', giftCards: [], totalPaid: '0.00' }
+const ORDER: OrderView = {
+  placedAt: '2026-11-01T10:15:00Z',
+  payment: 'paid',
+  customer: { firstName: 'Bob', email: 'bob@example.com' },
+  memberships: [],
+  passes: [],
+  bookings: [],
+  events: [],
+  products: [],
+  giftCards: [],
+  delivery: null,
+  totals: NO_TOTALS,
+  card: { brand: 'visa', last4: '1234', wallet: null },
+}
+const BOOKING: OrderView['bookings'][number] = {
+  bookingId: 'b1',
+  name: 'Contrast Therapy',
+  sanityServiceTypeId: null,
+  startsAt: '2026-11-12T08:00:00+00:00',
+  endsAt: '2026-11-12T09:00:00+00:00',
+  minutes: 60,
+  type: 'public',
+  band: 'Off-Peak',
+  people: 2,
+  status: 'confirmed',
+  upcoming: true,
+  seats: [
+    { holder: true, name: 'Bob Test', email: 'bob@example.com', price: '0.00', paidBy: 'membership_credit', waiverSigned: true },
+    { holder: false, name: 'Jim Test', email: 'jim@example.com', price: '15.00', paidBy: 'paid', waiverSigned: false },
+    { holder: false, name: 'Ann Test', email: null, price: null, paidBy: null, waiverSigned: false },
+  ],
+  addons: [
+    { name: 'One Towel Hire', sanityAddonId: null, quantity: 1, price: '3.00', credit: false, prepared: true, removed: false },
+    { name: 'Cold Brew', sanityAddonId: null, quantity: 2, price: '0.00', credit: true, prepared: false, removed: false },
+    { name: 'Robe', sanityAddonId: null, quantity: 1, price: '5.00', credit: false, prepared: false, removed: true },
+  ],
+  calendar: { uid: 'booking-b1@thepaddockwellness.co.uk', title: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', endsAt: '2026-11-12T09:00:00+00:00' },
+}
+const EVENT: OrderView['events'][number] = {
+  eventBookingId: 'e1',
+  name: 'Aufguss',
+  sanityEventId: 'event-aufguss',
+  startsAt: '2026-12-27T16:00:00+00:00',
+  endsAt: null,
+  places: 2,
+  status: 'confirmed',
+  upcoming: true,
+  attendees: [
+    { holder: true, name: 'Bob Test', email: 'bob@example.com', price: '20.00', priceLevel: 'herd', waiverSigned: true, eventWaiverSigned: false, cancelled: false },
+    { holder: false, name: 'Jim Test', email: 'jim@example.com', price: '25.00', priceLevel: 'public', waiverSigned: true, eventWaiverSigned: true, cancelled: false },
+    { holder: false, name: 'Gone Test', email: 'gone@example.com', price: '25.00', priceLevel: 'public', waiverSigned: false, eventWaiverSigned: null, cancelled: true },
+  ],
+  calendar: { uid: 'event-e1@thepaddockwellness.co.uk', title: 'Aufguss', startsAt: '2026-12-27T16:00:00+00:00', endsAt: null },
+}
+
+describe('the cards, from the Worker’s read', () => {
+  const rowsOf = (order: OrderView, signedIn = false) => confirmationSections(order, signedIn).flatMap((section) => section.cards.map((card) => card.rows.map((row) => [row.label, row.status, row.value])))
+
+  it('a session: when it is (WQ69), each place and add-on; a credit is "1 credit"; the holder’s own email is never shown; a removed add-on is gone', () => {
+    const [section] = confirmationSections({ ...ORDER, bookings: [BOOKING] }, false)
+    expect([section?.key, section?.title]).toEqual(['bookings', 'Your booking'])
+    const card = section?.cards[0]
+    expect([card?.type, card?.title, card?.tag, card?.meta]).toEqual(['booking', 'Contrast Therapy', 'Upcoming', '08:00 - Thursday 12 November - 60 min - Public - Off-Peak - 2 people'])
+    expect(rowsOf({ ...ORDER, bookings: [BOOKING] })).toEqual([
+      [
+        ['Your place', '(Waiver accepted)', '1 credit'],
+        ['Jim Test', '(Waiver sent to jim@example.com)', '£15'],
+        // No email to send a waiver to, and no price kept: neither is made up.
+        ['Ann Test', null, null],
+        ['One Towel Hire × 1', '(Ready on arrival)', '£3'],
+        ['Cold Brew × 2', null, '2 credits'],
+      ],
+    ])
+    expect(card?.calendar).toEqual(BOOKING.calendar)
+  })
+
+  it('Add to calendar is for what is still to come; a cancelled one says so', () => {
+    const cards = confirmationSections({ ...ORDER, bookings: [{ ...BOOKING, upcoming: false }, { ...BOOKING, bookingId: 'b2', upcoming: false, status: 'cancelled' }], events: [{ ...EVENT, calendar: null }] }, false)[0]?.cards ?? []
+    expect(cards.map((card) => [card.tag, card.calendar])).toEqual([
+      ['Past', null],
+      ['Cancelled', null],
+      ['Upcoming', null],
+    ])
+  })
+
+  it('an event: the member’s own price is named; its own waiver counts; a cancelled place is gone; its picture is asked by its Sanity id', () => {
+    const order = { ...ORDER, events: [EVENT] }
+    expect(confirmationSections(order, false)[0]?.cards[0]?.meta).toBe('16:00 - Sunday 27 December - 2 people')
+    expect(rowsOf(order)).toEqual([
+      [
+        // Signed the Health & Safety waiver but not the event's own (at its current version): not "accepted" yet.
+        ['Your place - Member price', null, '£20'],
+        ['Jim Test', '(Waiver accepted)', '£25'],
+      ],
+    ])
+    expect(confirmationSections(order, false)[0]?.cards[0]?.pictureOf).toEqual({ kind: 'event', id: 'event-aufguss' })
+    expect(pictureAsk({ ...order, events: [EVENT, EVENT], products: [{ name: 'Tee', sanityProductId: 'tee', size: 'M', quantity: 1, price: '45.00', fulfilled: false, refunded: false }] })).toEqual({ products: ['tee'], events: ['event-aufguss'] })
+  })
+
+  it('the account’s buttons are a signed-in customer’s only', () => {
+    const order: OrderView = {
+      ...ORDER,
+      bookings: [BOOKING],
+      events: [EVENT],
+      memberships: [{ name: 'Core', level: 'core', sanityPlanId: null, billing: 'yearly', price: '480.00', status: 'active', startDate: '2026-11-12', nextPaymentDate: null, minimumTermMonths: null, sessionsPerMonth: null, unlimited: true, addOnsPerMonth: 0, renewalCard: null }],
+    }
+    const into = (signedIn: boolean) => confirmationSections(order, signedIn).flatMap((section) => section.cards.map((card) => card.account))
+    expect(into(false)).toEqual([null, null, null])
+    expect(into(true)).toEqual([
+      { label: 'Manage Membership', href: '/account/membership' },
+      { label: 'View booking', href: '/account/bookings/b1' },
+      { label: 'View event booking', href: '/account/events/e1' },
+    ])
+    // A yearly membership has no minimum term (the year is the term) and, with no card kept, no card row.
+    const membership = confirmationSections(order, true)[0]?.cards[0]
+    expect([membership?.meta, membership?.rows.map((row) => [row.label, row.value])]).toEqual(['Started 12 November 2026', [['Membership', '£480 a year']]])
+  })
+
+  it('a product and a gift card: where they go, never a code; refunded says so', () => {
+    const order: OrderView = {
+      ...ORDER,
+      products: [
+        { name: 'Tee', sanityProductId: 'tee', size: 'Medium', quantity: 1, price: '45.00', fulfilled: false, refunded: false },
+        { name: 'Cap', sanityProductId: null, size: null, quantity: 2, price: '50.00', fulfilled: true, refunded: true },
+      ],
+      giftCards: [
+        { amount: '60.00', format: 'digital', recipientName: 'Sam', recipientEmail: 'sam@example.com', withMessage: true, refunded: false },
+        { amount: '30.00', format: 'digital', recipientName: null, recipientEmail: null, withMessage: false, refunded: false },
+        { amount: '15.00', format: 'physical', recipientName: null, recipientEmail: null, withMessage: false, refunded: false },
+      ],
+      delivery: { method: 'express', address: { name: 'Bob Test', line1: '12 Market Street', line2: 'Flat 2', city: 'Hebden Bridge', postcode: 'HX7 6AA', country: 'GB' } },
+    }
+    const [section] = confirmationSections(order, false)
+    expect(section?.title).toBe('Your order')
+    expect(section?.cards.map((card) => [card.type, card.title, card.tag, card.rows[0]?.label, card.rows[0]?.value, card.lines.map((line) => line.text)])).toEqual([
+      ['merch', 'Tee', 'Preparing', 'Medium - × 1', '£45', ['We’ll email you when it’s on its way.', 'Express UK Delivery', '12 Market Street, Flat 2, Hebden Bridge, HX7 6AA']],
+      ['merch', 'Cap', 'Refunded', '× 2', '£50', []],
+      ['giftcard', 'Gift Card', 'Sent', 'Digital', '£60', ['Sent to Sam at sam@example.com with your message']],
+      // Sent to the buyer themselves.
+      ['giftcard', 'Gift Card', 'Sent', 'Digital', '£30', ['Sent to bob@example.com']],
+      ['giftcard', 'Gift Card', 'Preparing', 'Physical', '£15', ['We’ll email you when it’s on its way.', 'Express UK Delivery', '12 Market Street, Flat 2, Hebden Bridge, HX7 6AA']],
+    ])
+  })
+
+  it('the totals are the Worker’s figures, in the email’s order; the card is named only when it paid something', () => {
+    const totals = confirmationTotals({
+      ...ORDER,
+      totals: { subtotal: '188.00', discount: '18.80', promoCode: 'WELCOME10', postage: { method: 'standard', amount: '5.00' }, sessionCredits: 1, addOnCredits: 2, storeCredit: '12.00', giftCards: [{ last4: '7K2M', amount: '20.00' }], totalPaid: '142.20' },
+    })
+    expect(totals.rows.map((row) => [row.label, row.value])).toEqual([
+      ['Subtotal', '£188'],
+      ['Discount (WELCOME10)', '−£18.80'],
+      ['Session credits', '1'],
+      ['Add-on credits', '2'],
+      ['Standard UK Delivery', '£5'],
+      ['Store credit', '−£12'],
+      ['Gift card •••• 7K2M', '−£20'],
+    ])
+    expect(totals.total).toEqual({ label: 'Total paid', note: '(Visa •••• 1234)', value: '£142.20' })
+    expect(totals.somethingPaid).toBe(true)
+    const nothing = confirmationTotals({ ...ORDER, totals: { ...NO_TOTALS, subtotal: '70.00', storeCredit: '70.00' } })
+    expect([nothing.rows.map((row) => row.label), nothing.total.note, nothing.total.value, nothing.somethingPaid]).toEqual([['Subtotal', 'Store credit'], null, '£0', false])
+    expect([cardWords({ brand: 'visa', last4: '1234', wallet: 'apple_pay' }), cardWords({ brand: null, last4: '1234' }), cardWords({ brand: 'amex', last4: null }), cardWords(null)]).toEqual(['Apple Pay', 'Card •••• 1234', 'Amex', null])
+  })
+
+  it('"Before you arrive" is for a visit; the guests’ point only with a guest who was emailed', () => {
+    expect([hasVisit(ORDER), beforeYouArrive(ORDER)]).toEqual([false, null])
+    expect(beforeYouArrive({ ...ORDER, bookings: [BOOKING] })).toHaveLength(3)
+    expect(beforeYouArrive({ ...ORDER, bookings: [{ ...BOOKING, seats: [BOOKING.seats[0]!, BOOKING.seats[2]!] }] })).toHaveLength(2)
+    expect(beforeYouArrive({ ...ORDER, events: [EVENT] })?.[0]).toBe('Arrive 10 minutes before your event starts to check in.')
+  })
+})
+
+describe('the frame round these pages', () => {
+  it('is the site’s own (only /checkout itself has the checkout’s), with its footer Dark under the confirmation and the waiver', () => {
+    expect([isCheckoutPath('/checkout'), isCheckoutPath(`/checkout/confirmation/${ORDER_ID}`), isCheckoutPath('/waiver'), isCheckoutPath(null)]).toEqual([true, false, false, false])
+    expect([`/checkout/confirmation/${ORDER_ID}`, '/waiver'].map(isDarkPagePath)).toEqual([true, true])
+    // Not the receipt (Light: it prints), the checkout, or anything else.
+    expect([`/checkout/confirmation/${ORDER_ID}/receipt`, '/checkout/confirmation', '/checkout', '/waiver/more', '/', '/shop', null, undefined].map(isDarkPagePath)).toEqual([false, false, false, false, false, false, false, false])
+    expect(receiptAddress('a/b')).toBe('/checkout/confirmation/a%2Fb/receipt')
+    // The checkout's own way here carries a guest's token after `#`, and nothing before it.
+    expect(confirmationAddress(ORDER_ID, TOKEN).split('#')).toEqual([`/checkout/confirmation/${ORDER_ID}`, `token=${encodeURIComponent(TOKEN)}`])
+  })
+})
+
+describe('Get help’s address', () => {
+  it('is the club’s reply address when one is set, and none otherwise', () => {
+    expect(helpEmail({ EMAIL_REPLY_TO: ' hello@paddock.test ' })).toBe('hello@paddock.test')
+    expect([helpEmail({}), helpEmail({ EMAIL_REPLY_TO: '' }), helpEmail({ EMAIL_REPLY_TO: 'The Paddock <hello@paddock.test>' })]).toEqual([null, null, null])
+  })
+})
+
+/** Every file under a folder (or the file itself), by its path from web/. */
+function filesIn(place: string): string[] {
+  const full = path.join(WEB, place)
+  if (!existsSync(full)) return []
+  if (statSync(full).isFile()) return [place]
+  return readdirSync(full).flatMap((name) => filesIn(path.join(place, name)))
+}
+
+/** The pages' own files: what is drawn, what reads the link and what asks the Worker (their tests and stories apart). */
+const PAGES = ['lib/confirmation', 'components/checkout/Confirmation.tsx', 'components/checkout/Receipt.tsx', 'components/checkout/useOrderRead.ts', 'components/checkout/confirmation-parts.tsx', 'components/components/cards/PurchaseCard.tsx', 'components/waiver', 'components/modules/waiver', 'app/checkout/confirmation', 'app/waiver']
+  .flatMap(filesIn)
+  .filter((file) => /\.tsx?$/.test(file) && !/\.(test|stories)\.tsx?$/.test(file))
+const source = (file: string): string => readFileSync(path.join(WEB, file), 'utf8')
+/** A file's code, without its comments (which say what is never done). */
+const code = (file: string): string =>
+  source(file)
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:'"`])\/\/.*$/gm, '$1')
+
+describe('the pages’ own files', () => {
+  it('are all there', () => {
+    for (const file of ['app/checkout/confirmation/[order]/page.tsx', 'app/checkout/confirmation/[order]/receipt/page.tsx', 'app/waiver/page.tsx', 'components/checkout/Confirmation.tsx', 'components/checkout/Receipt.tsx']) expect(PAGES, file).toContain(file)
+  })
+
+  it.each(['app/checkout/confirmation/[order]/page.tsx', 'app/checkout/confirmation/[order]/receipt/page.tsx', 'app/waiver/page.tsx'])('%s is kept out of search and tells nobody where it was opened from', (file) => {
+    const page = code(file)
+    expect(page).toContain("referrer: 'no-referrer'")
+    expect(page).toContain('robots: { index: false, follow: false }')
+    // The server never reads a token: what follows `#` never reaches it, and no page asks for one in a query.
+    expect(page).not.toMatch(/searchParams/)
+  })
+
+  it('never put a token or a link in an address, a navigation or a log', () => {
+    for (const file of PAGES) {
+      const text = code(file)
+      // A query or a path made with one; the address read whole; a log.
+      expect(text, file).not.toMatch(/[?&]token=|[?&]link=|token=\$\{|location\.href|useSearchParams|console\./)
+      // What follows `#` is read in one place only, which also writes the address back without it.
+      if (file !== 'lib/confirmation/link.ts') expect(text, file).not.toMatch(/location\.(hash|search)/)
+    }
+    // The receipt's address, as the confirmation page links to it, has no token: the tab keeps the order's.
+    expect(code('lib/routes/checkout.ts')).toContain('export const receiptAddress = (orderId: string): string => `${CHECKOUT_ADDRESS}/confirmation/${encodeURIComponent(orderId)}/receipt`')
+  })
+
+  it('ask only this site (but the club on a map, which is told nothing), and hold no server code and no sum', () => {
+    for (const file of PAGES) {
+      const text = code(file)
+      const hosts = text.match(/https?:\/\/[^\s'"`)]+/g) ?? []
+      expect(hosts.filter((host) => !host.startsWith('https://www.google.com/maps/search/')), file).toEqual([])
+      expect(text, file).not.toMatch(/from '@\/server\//)
+      // Every figure is the Worker's, written with `pounds`: none is parsed, rounded or added up here.
+      expect(text, file).not.toMatch(/parseFloat|parseInt|toFixed|Number\(|Math\.round/)
+    }
+  })
+})

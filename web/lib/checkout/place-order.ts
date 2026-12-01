@@ -99,7 +99,8 @@ export type PressResult =
   | { kind: 'not_paid'; message: string; cardWords: string | null }
   | { kind: 'refused'; refusal: Refusal }
   | { kind: 'no_answer' }
-  | { kind: 'busy' }
+  /** `otherTab` (W90c): it was another tab of this browser that held the lock, so the page can say so. */
+  | { kind: 'busy'; otherTab?: true }
 
 /** The same for what is kept in this browser, settled before anything else; `none`: there was nothing to settle. */
 export type SettledAttempt = PressResult | { kind: 'none' }
@@ -506,12 +507,13 @@ export function checkoutPress(given: Partial<PressDeps> = {}): CheckoutPress {
     return ended.kind === 'gone' ? { kind: 'refused', refusal: ownWords(WORDS.unclear) } : ended
   }
 
-  const alone = async <Result>(wait: boolean, run: () => Promise<Result>): Promise<Result | { kind: 'busy' }> => {
+  const alone = async <Result>(wait: boolean, run: () => Promise<Result>): Promise<Result | { kind: 'busy'; otherTab?: true }> => {
     if (busy) return { kind: 'busy' }
     busy = true
     try {
       const result = await deps.lock(wait, run)
-      return result === null ? { kind: 'busy' } : result
+      // The lock was another tab's (this page's own press is `busy` above): the page says so (W90c).
+      return result === null ? { kind: 'busy', otherTab: true } : result
     } finally {
       busy = false
     }

@@ -6,10 +6,11 @@
 // lib/routes/not-built.test.ts fails until this list and the folders in app/ agree. W76: /shop/gift-card is built, so
 // the Shop's gift card card and the menu's Gift Cards link are fetched ahead as any other. W77: /book is built (the
 // home page with the booking panel open; a link to it inside the site opens the panel where the visitor is). W85:
-// /account (the account's pages) and /auth (/auth/confirm, the email link page) are built. W90a: /checkout is built;
-// its confirmation beneath it (/checkout/confirmation/<order>, W90c) is not yet.
+// /account (the account's pages) and /auth (/auth/confirm, the email link page) are built. W90a: /checkout is built.
+// W90c: its confirmation beneath it (/checkout/confirmation/<order>, with the receipt) and a guest's waiver page
+// (/waiver) are built.
 
-export const NOT_BUILT_ADDRESSES = ['/blog', '/checkout/confirmation', '/events', '/waiver'] as const
+export const NOT_BUILT_ADDRESSES = ['/blog', '/events'] as const
 
 /**
  * W75: a not-built address whose pages beneath it are built. An event's page (/events/<slug>) is there and is fetched

@@ -84,6 +84,24 @@ export const GlobalOnAPhone: Story = {
   },
 }
 
+/**
+ * W90c: the same footer in Dark, as Figma draws it under an order's confirmation and a guest's waiver (988:6076,
+ * 989:5376: the whole frame is Dark). Its words, its links and the newsletter's field take the mode's colours.
+ */
+export const GlobalInDark: Story = {
+  name: 'Global, in Dark (under the confirmation and the waiver)',
+  args: { theme: 'dark' },
+  globals: { viewport: { value: 'desktop', isRotated: false }, theme: 'dark' },
+  play: async ({ canvas, canvasElement }) => {
+    const footer = canvasElement.querySelector('footer') as HTMLElement
+    await expect(footer.dataset.theme).toBe('dark')
+    // Its links are the mode's own Text/Primary (the colour a Dark section gives its words), and it stands on the mode's surface.
+    await expect(getComputedStyle(canvas.getByRole('link', { name: 'Instagram' })).color).toBe(getComputedStyle(footer).color)
+    await expect(getComputedStyle(footer).backgroundColor).not.toBe(getComputedStyle(footer).color)
+    await expect(canvas.getByRole('region', { name: 'Newsletter' })).toBeVisible()
+  },
+}
+
 /** Figma Footer, Type=checkout: the copyright line, and the Terms and Privacy pages Site settings picks. */
 export const Checkout: Story = {
   args: { variant: 'checkout' },

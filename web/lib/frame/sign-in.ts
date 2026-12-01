@@ -12,6 +12,11 @@ export type SignInRequest = {
   next?: string
   /** Closing the popup without signing in: what else happens (an /account page asked for while signed out: go home). */
   onGiveUp?: () => void
+  /**
+   * W90c (WQ132): an email the page already knows (a guest's, on their confirmation or their signed waiver): the popup
+   * opens with it filled in and sends its code at once, so it opens on the code step. The address can still be changed.
+   */
+  email?: string
 }
 
 type Opener = (request: SignInRequest) => void

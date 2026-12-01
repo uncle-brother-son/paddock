@@ -246,6 +246,10 @@ export const infoPageSchema = z.object({
 })
 export type InfoPage = z.infer<typeof infoPageSchema>
 
+/** W90c: the Health & Safety info page as a guest's waiver page draws it; `updatedAt`: when it was last published, the version Sign sends. */
+export const waiverPageSchema = z.object({ title: z.string(), updatedAt: z.string(), body: richTextSchema })
+export type WaiverPage = z.infer<typeof waiverPageSchema>
+
 /** The left menu of the info pages, in order. */
 export const infoMenuSchema = z.array(infoPageLinkSchema)
 export type InfoMenu = z.infer<typeof infoMenuSchema>

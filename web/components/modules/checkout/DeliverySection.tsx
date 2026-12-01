@@ -27,7 +27,7 @@ export type DeliverySectionProps = {
 
 /**
  * Figma "DeliverySection" (05 Modules > Checkout, 947:4303). State=Collect: the title, "Your products can be delivered
- * or collected from The Paddock.", the Collect / Deliver Toggle, and where to pick it up, its address as a Link 12 with
+ * or collected from The Paddock.", the Deliver / Collect Toggle (WQ155), and where to pick it up, its address as a Link 12 with
  * the arrow pointing out. State=Delivery: the title, the note, the Toggle, AddressFields, then ShippingMethod 64px
  * below. Shown only when something is posted or collected; the Toggle only when something can go either way, and the
  * pick-up words whenever something is collected (a collect-only product beside a posted one).
@@ -44,9 +44,10 @@ export function DeliverySection({ choice, method, onMethod, posted, collected, a
               label={COPY.delivery}
               name="checkout-delivery-method"
               value={method}
+              // WQ155 (Wayne, 1 Dec): Deliver on the left, Collect on the right (Deliver is still what a checkout opens on).
               options={[
-                { value: 'collect', label: COPY.collect },
                 { value: 'deliver', label: COPY.deliver },
+                { value: 'collect', label: COPY.collect },
               ]}
               onChange={onMethod}
               className="self-start"

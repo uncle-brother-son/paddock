@@ -33,6 +33,10 @@ export const Collect: Story = {
   play: async ({ canvas }) => {
     await expect(canvas.getByText('You can pick up your order any time from:')).toBeVisible()
     await expect(canvas.getByRole('link', { name: 'The Paddock, Old Town, Hebden Bridge, HX7 8SW' })).toBeVisible()
+    // WQ155 (Wayne, 1 Dec): Deliver on the left, Collect on the right, whichever is chosen.
+    const left = (name: string): number => (canvas.getByRole('radio', { name }).closest('label') as HTMLElement).getBoundingClientRect().left
+    await expect(left('Deliver')).toBeLessThan(left('Collect'))
+    await expect(canvas.getByRole('radio', { name: 'Collect' })).toBeChecked()
   },
 }
 
@@ -42,6 +46,11 @@ export const Delivery: Story = {
   play: async ({ canvas }) => {
     await expect(canvas.getByRole('textbox', { name: 'Address' })).toBeVisible()
     await expect(canvas.getByText('Enter your shipping address to view available shipping methods.')).toBeVisible()
+    // WQ155: the first of the two, at the Toggle's left edge, and chosen.
+    const toggle = canvas.getByRole('radiogroup', { name: 'Delivery' })
+    const deliver = canvas.getByRole('radio', { name: 'Deliver' })
+    await expect(deliver).toBeChecked()
+    await expect((deliver.closest('label') as HTMLElement).getBoundingClientRect().left).toBe(toggle.getBoundingClientRect().left)
   },
 }
 

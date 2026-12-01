@@ -245,7 +245,18 @@ export const INFO_PAGE_QUERY = `*[_type == "infoPage" && ${PUBLISHED} && slug.cu
   "id": _id, title, "slug": slug.current, "thumbnail": ${thumbnailAt('thumbnail')}, "body": ${richTextAt('body')}, "seo": ${seoAt('seo')}
 }`
 
-export const INFO_MENU_QUERY = `*[_type == "infoPage" && ${PUBLISHED} && defined(slug.current)] | order(menuOrder asc, title asc)${INFO_PAGE_LINK}`
+/**
+ * W90c: the Health & Safety info page as a guest's waiver page draws it ($slug: /waiver, app/waiver/page.tsx): its
+ * title, its text, and when it was last published (`_updatedAt`), all of the one document in the one answer. The
+ * waiver's Sign sends that time as the version the guest read (W89f), and the Worker refuses one that is no longer the
+ * page's (server/rules/orders/waiver-version.ts reads the same field); so the time must be the text's own, never a
+ * second read's. A read of its own, so the info page's (and its samples) stay as they are.
+ */
+export const WAIVER_PAGE_QUERY = `*[_type == "infoPage" && ${PUBLISHED} && slug.current == $slug][0]{
+  title, "updatedAt": _updatedAt, "body": ${richTextAt('body')}
+}`
+
+export const INFO_MENU_QUERY =`*[_type == "infoPage" && ${PUBLISHED} && defined(slug.current)] | order(menuOrder asc, title asc)${INFO_PAGE_LINK}`
 
 const PRODUCT_CARD = `"id": _id, name, colourName, "slug": slug.current, ${CATEGORY}, "family": family._ref, newInUntil, "gallery": ${galleryAt('gallery')}`
 

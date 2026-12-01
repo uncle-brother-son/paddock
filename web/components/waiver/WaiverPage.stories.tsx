@@ -1,0 +1,631 @@
+import type { Meta, StoryObj } from '@storybook/nextjs-vite'
+import { getRouter } from '@storybook/nextjs-vite/navigation.mock'
+import { useState, type ReactNode } from 'react'
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
+
+import { AccountContext, type Account, type AccountState } from '@/components/frame/useAccount'
+import type { WaiverViewOutput } from '@/contracts/order-view'
+import type { CalendarFacts } from '@/lib/calendar/ics'
+import type { SignAsk, WaiverRead, WaiverSigned } from '@/lib/confirmation/api'
+import { WAIVER_LINK_KEY } from '@/lib/confirmation/link'
+import { WAIVER_COPY as COPY } from '@/lib/confirmation/words'
+import { listenForSignIn, type SignInRequest } from '@/lib/frame/sign-in'
+
+import {
+  EVENT_SIGN_VIEW,
+  EVENT_SIGNED_VIEW,
+  INVALID_VIEW,
+  SAMPLE_EVENT_TERMS,
+  SAMPLE_EXTRA_WAIVER,
+  SAMPLE_WAIVER_TEXT,
+  SAMPLE_WAIVER_TEXT_UPDATED,
+  SIGN_VIEW,
+  SIGNED_VIEW,
+} from './sample-waiver'
+import { WaiverPage, type WaiverText } from './WaiverPage'
+
+// W90c: a guest's waiver page as Figma's three Stage 1 frames draw it (02 Designs - Stage 1: "Guest waiver — Sign"
+// 989:5376 / 1031:10759, "Signed" 989:5803 / 1177:19553, "Link no longer valid" 989:6191 / 1031:11942), desktop and
+// phone, in Dark, and the states Figma doesn't draw (the W90c report lists them). The Worker's two waiver routes, the
+// server's read of an event's waiver and the calendar file are each story's own stand-ins, which note what they were
+// asked: the link goes to the two routes' stand-ins and nowhere else.
+
+/** A link as the email gives it: whose place, the place, its signature. */
+const LINK = 'guest.2f6c1e0a-row.Zm9yLXN0b3JpZXMtb25seQ'
+
+const JIM_SIGNED_IN: AccountState = { status: 'signed_in', me: { firstName: 'Jim', email: 'jim@gmail.com', sections: ['dashboard'] } }
+const SIGNED_IN: Account = { state: JIM_SIGNED_IN, check: fn(async () => JIM_SIGNED_IN), logOut: fn(async () => {}) }
+
+const read = (view: WaiverViewOutput): WaiverRead => ({ kind: 'answer', view })
+const READ_FAULT: WaiverRead = { kind: 'fault' }
+
+type Frame = {
+  /** The waiver's words as the server handed them over; null: none could be read. */
+  safety?: WaiverText | null
+  /** What the server hands over when the page asks it again (`router.refresh()`). */
+  safetyAfterRefresh?: WaiverText
+  eventTerms?: ReactNode
+  /** The Worker's read, one answer for each ask, the last again once they run out. `held`: no answer at all. */
+  reads: readonly (WaiverRead | 'held')[]
+  /** The Worker's Sign, the same way. */
+  signs?: readonly (WaiverSigned | 'held')[]
+  /** The link the page was opened with; left out, the page reads the address itself. */
+  link?: string | null
+  /** An event's extra waiver, as the server action answers it. */
+  extraWaiver?: string | null
+  signedIn?: boolean
+  summaryOpen?: boolean
+}
+
+/** What the story's stand-ins were asked, for its play function. */
+type Asked = { reads: string[]; signs: SignAsk[]; events: string[]; calendars: CalendarFacts[] }
+let asked: Asked | null = null
+const noted = (): Asked => {
+  if (!asked) throw new Error('This story has drawn no waiver page yet')
+  return asked
+}
+/** Stands in for the server reading Sanity again: the page is given `safetyAfterRefresh`. */
+let serverReadsAgain: () => void = () => {}
+
+/** An ask that is never answered (the Worker taking its time). */
+const never = <Answer,>(): Promise<Answer> => new Promise<Answer>(() => {})
+
+function Page({ safety = SAMPLE_WAIVER_TEXT, safetyAfterRefresh, eventTerms = null, reads, signs = [], link, extraWaiver = null, signedIn = false, summaryOpen = false }: Frame) {
+  const [text, setText] = useState(safety)
+  const [seams] = useState(() => {
+    const made: Asked = { reads: [], signs: [], events: [], calendars: [] }
+    asked = made
+    serverReadsAgain = () => {
+      if (safetyAfterRefresh) setText(safetyAfterRefresh)
+    }
+    const next = <Answer,>(answers: readonly (Answer | 'held')[], index: number): Promise<Answer> => {
+      const answer = answers[Math.min(index, answers.length - 1)]
+      if (answer === undefined || answer === 'held') return never<Answer>()
+      return Promise.resolve(answer)
+    }
+    return {
+      ask: async (given: string) => {
+        made.reads.push(given)
+        return next(reads, made.reads.length - 1)
+      },
+      sign: async (given: SignAsk) => {
+        made.signs.push(given)
+        return next(signs, made.signs.length - 1)
+      },
+      readEventWaiver: async (id: string) => {
+        made.events.push(id)
+        return { extraWaiver }
+      },
+      saveCalendar: (facts: CalendarFacts) => {
+        made.calendars.push(facts)
+        return true
+      },
+    }
+  })
+  const page = (
+    <main className="flex min-h-dvh flex-col">
+      <WaiverPage safety={text} eventTerms={eventTerms} summaryOpen={summaryOpen} {...seams} {...(link === undefined ? {} : { link: () => link })} />
+    </main>
+  )
+  return signedIn ? <AccountContext value={SIGNED_IN}>{page}</AccountContext> : page
+}
+
+const meta = {
+  title: 'Waiver/Waiver page',
+  component: Page,
+  parameters: { padded: false, layout: 'fullscreen', nextjs: { appDirectory: true, navigation: { pathname: '/waiver' } } },
+  globals: { theme: 'dark' },
+  args: { link: LINK },
+} satisfies Meta<typeof Page>
+
+export default meta
+type Story = StoryObj<typeof meta>
+
+const DESKTOP = { viewport: { value: 'desktop', isRotated: false }, theme: 'dark' }
+const PHONE = { viewport: { value: 'mobile', isRotated: false }, theme: 'dark' }
+
+const box = (element: Element) => element.getBoundingClientRect()
+const near = (value: number) => Math.round(value)
+/** The page's own fonts are in before anything is measured (a line of capitals differs by a pixel in the stand-in font). */
+const fontsIn = async () => {
+  await document.fonts.ready
+}
+
+/** The left edge and width of the grid's columns 3 to 13 and 15 to 22 at 1440px (Figma draws them 133 / 633 and 841 / 458: the checkout's own columns). */
+const MAIN = [134, 641]
+const RIGHT = [842, 464]
+
+// --- Sign.
+
+/** "Guest waiver — Sign" (989:5376): the intro, the waiver's words as Sanity holds them, the tick and Sign waiver; the booking in the right column. */
+export const SignDesktop: Story = {
+  name: 'Sign, desktop (989:5376)',
+  args: { reads: [read(SIGN_VIEW)] },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    const title = await canvas.findByRole('heading', { level: 1, name: 'Hi Jim, Bob Test has booked you in.' })
+    await fontsIn()
+    const eyebrow = canvas.getByText('Waiver Consent')
+    const note = canvas.getByText('Please sign the waiver before your visit. It only takes a couple of minutes.')
+    // 80px under the header's 73, then 24px between the intro's three lines.
+    await expect(near(box(eyebrow).top)).toBe(153)
+    await expect([near(box(title).top - box(eyebrow).bottom), near(box(note).top - box(title).bottom)]).toEqual([24, 24])
+    const main = title.parentElement?.parentElement as HTMLElement
+    await expect([near(box(main).left), near(box(main).width)]).toEqual(MAIN)
+    // The waiver's words: Sanity's page title in Figma's title's place, 64px under the intro, and its text.
+    const text = canvasElement.querySelector('[data-waiver-text]') as HTMLElement
+    await expect(near(box(text).top - box(note).bottom)).toBe(64)
+    await expect(within(text).getByRole('heading', { level: 2, name: 'Sauna & Cold Plunge Disclaimer' })).toBeVisible()
+    await expect(within(text).getByText(/^By making a booking and using the facilities/)).toBeVisible()
+    await expect(within(text).getByText(/reserves the right to refuse or terminate participation/)).toBeVisible()
+    // The tick (unticked, on its card) 64px under the words, and Sign waiver 32px under it, the column's whole width.
+    const tick = canvas.getByRole('checkbox', { name: 'I confirm I have read and accept The Paddock waiver and Safety Terms.' })
+    await expect(tick).not.toBeChecked()
+    const tickCard = tick.closest('[data-checkbox]') as HTMLElement
+    await expect(near(box(tickCard).top - box(text).bottom)).toBe(64)
+    const sign = canvas.getByRole('button', { name: 'Sign waiver' })
+    await expect([near(box(sign).top - box(tickCard).bottom), near(box(sign).width)]).toEqual([32, 641])
+    // The right column: "Your booking" over its card, level with the intro.
+    const heading = canvas.getByRole('heading', { level: 2, name: 'Your booking' })
+    await expect([near(box(heading).top), near(box(heading).left)]).toEqual([153, RIGHT[0]])
+    const card = canvasElement.querySelector('[data-waiver-card]') as HTMLElement
+    await expect([near(box(card).left), near(box(card).width), near(box(card).top - box(heading).bottom)]).toEqual([...RIGHT, 16])
+    const booking = within(card)
+    await expect(booking.getByText('Contrast Therapy')).toBeVisible()
+    await expect(booking.getByText('08:00 - Thursday 12 November')).toBeVisible()
+    await expect(booking.getByText('60 min - Public - Booked by Bob Test')).toBeVisible()
+    // The club's address opens the map in a new tab, telling it nothing (no opener, no referrer; the address alone).
+    const map = booking.getByRole('link', { name: 'The Paddock, Old Town, Hebden Bridge, HX7 8SW' })
+    await expect([map.getAttribute('target'), map.getAttribute('rel')]).toEqual(['_blank', 'noopener noreferrer'])
+    await expect(map.getAttribute('href')).toBe('https://www.google.com/maps/search/?api=1&query=The%20Paddock%2C%20Old%20Town%2C%20Hebden%20Bridge%2C%20HX7%208SW')
+    // Add to calendar hands over this booking's file.
+    await userEvent.click(booking.getByRole('button', { name: 'Add to calendar' }))
+    await expect(noted().calendars).toEqual([SIGN_VIEW.booking?.calendar])
+    // The page was read with the link, once, and nothing was signed.
+    await expect(noted().reads).toEqual([LINK])
+    await expect(noted().signs).toEqual([])
+    await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
+  },
+}
+
+/** "Guest waiver — Sign", phone (1031:10759): the booking is the bar straight under the header, closed; a press opens it. */
+export const SignPhone: Story = {
+  name: 'Sign, phone (1031:10759)',
+  args: { reads: [read(SIGN_VIEW)] },
+  globals: PHONE,
+  play: async ({ canvas, canvasElement }) => {
+    const title = await canvas.findByRole('heading', { level: 1, name: 'Hi Jim, Bob Test has booked you in.' })
+    await fontsIn()
+    const bar = canvasElement.querySelector('[data-waiver-summary]') as HTMLElement
+    // Under the header's 57px, the window's whole width, 24px above and below its words.
+    await expect([near(box(bar).top), near(box(bar).left), near(box(bar).width)]).toEqual([57, 0, 390])
+    const toggle = within(bar).getByRole('button', { name: 'Your booking' })
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(near(box(toggle).top - box(bar).top)).toBe(24)
+    // The intro 32px under the bar, 16px in.
+    const eyebrow = canvas.getByText('Waiver Consent')
+    await expect([near(box(eyebrow).top - box(bar).bottom), near(box(eyebrow).left)]).toEqual([32, 16])
+    await expect(near(box(title).width)).toBe(358)
+    // No right column on a phone, and nothing wider than the window.
+    await expect(canvasElement.querySelector('[data-waiver-card]')).toBeNull()
+    await expect(document.documentElement.scrollWidth).toBe(390)
+    // Pressed, it opens in place: the booking, its address and Add to calendar.
+    await userEvent.click(toggle)
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await expect(within(bar).getByText('08:00 - Thursday 12 November')).toBeVisible()
+    await expect(within(bar).getByText('60 min - Public - Booked by Bob Test')).toBeVisible()
+    await userEvent.click(within(bar).getByRole('button', { name: 'Add to calendar' }))
+    await expect(noted().calendars).toHaveLength(1)
+    await expect(document.documentElement.scrollWidth).toBe(390)
+  },
+}
+
+/** Not drawn: Sign waiver pressed with the box unticked. Nothing is sent, and the box says what it needs (Figma's Checkbox, Error=yes). */
+export const SignWithoutTheTick: Story = {
+  name: 'Sign pressed without the tick: nothing is sent',
+  args: { reads: [read(SIGN_VIEW)], signs: [{ kind: 'answer', view: SIGNED_VIEW }] },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: 'Sign waiver' }))
+    const tick = canvas.getByRole('checkbox', { name: COPY.confirm })
+    await expect(await canvas.findByText(COPY.tickFirst)).toBeVisible()
+    await expect(tick).toHaveAttribute('aria-invalid', 'true')
+    await expect(noted().signs).toEqual([])
+    // Ticked, the words go.
+    await userEvent.click(tick)
+    await expect(canvas.queryByText(COPY.tickFirst)).toBeNull()
+  },
+}
+
+/**
+ * Sign: the link, the tick and the version of the words this page drew go to the Worker, once; while it works the
+ * button shows the ring and a second press sends nothing; signed, the page is "Signed" and focus is on its heading.
+ */
+export const SignSigns: Story = {
+  name: 'Sign: the version the page drew is sent, once; then the page is Signed',
+  args: { reads: [read(SIGN_VIEW)], signs: [{ kind: 'answer', view: SIGNED_VIEW }] },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    await userEvent.click(await canvas.findByRole('checkbox', { name: COPY.confirm }))
+    const sign = canvas.getByRole('button', { name: 'Sign waiver' })
+    await userEvent.click(sign)
+    await userEvent.click(sign)
+    const title = await canvas.findByRole('heading', { level: 1, name: 'Thanks Jim, you’re all set.' })
+    await expect(noted().signs).toEqual([{ link: LINK, version: SAMPLE_WAIVER_TEXT.version, eventVersion: null }])
+    await waitFor(() => expect(title).toHaveFocus())
+    await expect(canvas.queryByRole('button', { name: 'Sign waiver' })).toBeNull()
+    // The read was not asked again: Sign answers the page itself.
+    await expect(noted().reads).toEqual([LINK])
+  },
+}
+
+/** WQ109: while Sign is on its way the button is busy (the ring in its label's place) and can't be pressed again. */
+export const SignWorking: Story = {
+  name: 'Sign working: the ring, and no second press',
+  args: { reads: [read(SIGN_VIEW)], signs: ['held'] },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    await userEvent.click(await canvas.findByRole('checkbox', { name: COPY.confirm }))
+    const sign = canvas.getByRole('button', { name: 'Sign waiver' })
+    await userEvent.click(sign)
+    await waitFor(() => expect(sign).toHaveAttribute('aria-busy', 'true'))
+    await expect(canvas.getByText(COPY.signing)).toBeInTheDocument()
+    await userEvent.click(sign)
+    await expect(noted().signs).toHaveLength(1)
+  },
+}
+
+const CHANGED = 'The waiver has just been updated. Please read it again before signing.'
+
+/**
+ * W89f: the waiver was published again after this page drew it. The Worker signs nothing and says so; the page shows
+ * its words, has the server read the text again, asks the Worker for the page again and unticks the box. Ticked and
+ * pressed again, the new version is what is sent.
+ */
+export const WaiverChanged: Story = {
+  name: 'The waiver changed since the page drew it: its words, the text read again, the box unticked',
+  args: {
+    reads: [read(SIGN_VIEW)],
+    signs: [{ kind: 'refused', reason: 'waiver_changed', message: CHANGED }, { kind: 'answer', view: SIGNED_VIEW }],
+    safetyAfterRefresh: SAMPLE_WAIVER_TEXT_UPDATED,
+  },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    const refresh = getRouter().refresh
+    refresh.mockImplementation(() => serverReadsAgain())
+    const tick = await canvas.findByRole('checkbox', { name: COPY.confirm })
+    await userEvent.click(tick)
+    await userEvent.click(canvas.getByRole('button', { name: 'Sign waiver' }))
+    await waitFor(() => expect(canvas.getByRole('alert')).toHaveTextContent(CHANGED))
+    await expect(refresh).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(noted().reads).toEqual([LINK, LINK]))
+    await expect(tick).not.toBeChecked()
+    // The words as they are now.
+    await expect(await canvas.findByText('Children under 18 may not use the sauna or the plunge.')).toBeVisible()
+    await expect(canvas.getByRole('heading', { level: 1, name: 'Hi Jim, Bob Test has booked you in.' })).toBeVisible()
+    await userEvent.click(tick)
+    await userEvent.click(canvas.getByRole('button', { name: 'Sign waiver' }))
+    await canvas.findByRole('heading', { level: 1, name: 'Thanks Jim, you’re all set.' })
+    await expect(noted().signs.map((sent) => sent.version)).toEqual([SAMPLE_WAIVER_TEXT.version, SAMPLE_WAIVER_TEXT_UPDATED.version])
+  },
+}
+
+const UNAVAILABLE = "We couldn't load the waiver just now, so it hasn't been signed. Please try again in a moment."
+
+/** The Worker couldn't read the waiver's version just now: its words, nothing signed, and Sign stays as it was. */
+export const WaiverUnavailable: Story = {
+  name: 'The waiver can’t be read just now: the Worker’s words, and Sign stays',
+  args: { reads: [read(SIGN_VIEW)], signs: [{ kind: 'refused', reason: 'waiver_unavailable', message: UNAVAILABLE }] },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    const tick = await canvas.findByRole('checkbox', { name: COPY.confirm })
+    await userEvent.click(tick)
+    await userEvent.click(canvas.getByRole('button', { name: 'Sign waiver' }))
+    await waitFor(() => expect(canvas.getByRole('alert')).toHaveTextContent(UNAVAILABLE))
+    await expect(tick).toBeChecked()
+    await expect(canvas.getByRole('button', { name: 'Sign waiver' })).not.toHaveAttribute('aria-busy', 'true')
+    await expect(getRouter().refresh).not.toHaveBeenCalled()
+    await expect(noted().reads).toHaveLength(1)
+  },
+}
+
+/** Sign had no answer: the page's own words, which don't say whether it was signed; pressed again, it is. */
+export const SignNoAnswer: Story = {
+  name: 'Sign has no answer: the page’s words; pressed again, signed',
+  args: { reads: [read(SIGN_VIEW)], signs: [{ kind: 'fault' }, { kind: 'answer', view: SIGNED_VIEW }] },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    await userEvent.click(await canvas.findByRole('checkbox', { name: COPY.confirm }))
+    await userEvent.click(canvas.getByRole('button', { name: 'Sign waiver' }))
+    await waitFor(() => expect(canvas.getByRole('alert')).toHaveTextContent(COPY.signFault))
+    await expect(canvas.getByRole('heading', { level: 1, name: 'Hi Jim, Bob Test has booked you in.' })).toBeVisible()
+    await userEvent.click(canvas.getByRole('button', { name: 'Sign waiver' }))
+    await canvas.findByRole('heading', { level: 1, name: 'Thanks Jim, you’re all set.' })
+    await expect(noted().signs).toHaveLength(2)
+  },
+}
+
+// --- Signed.
+
+/** "Guest waiver — Signed" (989:5803): the intro, Before you arrive, Find us, Save your details and Visit The Paddock; the booking beside them. */
+export const SignedDesktop: Story = {
+  name: 'Signed, desktop (989:5803)',
+  args: { reads: [read(SIGNED_VIEW)] },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    const title = await canvas.findByRole('heading', { level: 1, name: 'Thanks Jim, you’re all set.' })
+    await fontsIn()
+    await expect(near(box(canvas.getByText('Waiver signed')).top)).toBe(153)
+    const note = canvas.getByText('We’ve emailed a copy of your signed waiver to jim@gmail.com. See you on Thursday 12 November.')
+    await expect(near(box(note).top - box(title).bottom)).toBe(24)
+    // Before you arrive: the session's two points; Find us 32px under them.
+    const before = canvas.getByRole('heading', { level: 2, name: 'Before you arrive:' })
+    await expect(near(box(before).top - box(note).bottom)).toBe(64)
+    await expect(canvas.getByText('Arrive 10 minutes before your session to check in.')).toBeVisible()
+    await expect(canvas.getByText('Bring swimwear and a water bottle. Towels and robes can be hired.')).toBeVisible()
+    await expect(canvas.queryByText(/Your guests need to sign/)).toBeNull()
+    await expect(canvas.getByRole('heading', { level: 2, name: 'Find us at:' })).toBeVisible()
+    // Save your details: its sentence, and Create an account, which opens sign-in with Jim's email (WQ132).
+    const card = canvasElement.querySelector('[data-save-your-details]') as HTMLElement
+    await expect([near(box(card).left), near(box(card).width)]).toEqual(MAIN)
+    await expect(within(card).getByText('Create an account with jim@gmail.com to book and manage your own visits.')).toBeVisible()
+    let opened: SignInRequest | null = null
+    const stop = listenForSignIn((request) => {
+      opened = request
+    })
+    try {
+      await userEvent.click(within(card).getByRole('button', { name: 'Create an account' }))
+      await expect(opened).toEqual({ email: 'jim@gmail.com' })
+    } finally {
+      stop()
+    }
+    // Visit The Paddock: the small secondary button, hugging its words, to the home page.
+    const visit = canvas.getByRole('link', { name: 'Visit The Paddock' })
+    await expect([visit.getAttribute('href'), near(box(visit).left), near(box(visit).top - box(card).bottom)]).toEqual(['/', MAIN[0], 64])
+    await expect(box(visit).width).toBeLessThan(220)
+    // The booking is still beside it, with Add to calendar. Nothing to sign.
+    const booking = within(canvasElement.querySelector('[data-waiver-card]') as HTMLElement)
+    await expect(booking.getByText('08:00 - Thursday 12 November')).toBeVisible()
+    await expect(booking.getByRole('button', { name: 'Add to calendar' })).toBeVisible()
+    await expect(canvas.queryByRole('checkbox')).toBeNull()
+    await expect(canvas.queryByRole('button', { name: 'Sign waiver' })).toBeNull()
+  },
+}
+
+/** "Guest waiver — Signed", phone (1177:19553): the bar under the header, then the same blocks in one column. */
+export const SignedPhone: Story = {
+  name: 'Signed, phone (1177:19553)',
+  args: { reads: [read(SIGNED_VIEW)] },
+  globals: PHONE,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Thanks Jim, you’re all set.' })
+    await fontsIn()
+    const bar = canvasElement.querySelector('[data-waiver-summary]') as HTMLElement
+    await expect([near(box(bar).top), near(box(bar).width)]).toEqual([57, 390])
+    await expect(near(box(canvas.getByText('Waiver signed')).top - box(bar).bottom)).toBe(32)
+    const card = canvasElement.querySelector('[data-save-your-details]') as HTMLElement
+    await expect([near(box(card).left), near(box(card).width)]).toEqual([16, 358])
+    // Create an account fills its card; Visit The Paddock hugs its words.
+    await expect(near(box(within(card).getByRole('button', { name: 'Create an account' })).width)).toBe(326)
+    await expect(box(canvas.getByRole('link', { name: 'Visit The Paddock' })).width).toBeLessThan(220)
+    await expect(document.documentElement.scrollWidth).toBe(390)
+  },
+}
+
+/** Not drawn: someone is signed in on this browser, so there is no account to make: no Save your details card. */
+export const SignedWhileSignedIn: Story = {
+  name: 'Signed, with someone signed in: no Save your details',
+  args: { reads: [read(SIGNED_VIEW)], signedIn: true },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Thanks Jim, you’re all set.' })
+    await expect(canvasElement.querySelector('[data-save-your-details]')).toBeNull()
+    await expect(canvas.getByRole('link', { name: 'Visit The Paddock' })).toBeVisible()
+  },
+}
+
+/** Not drawn: a guest whose place holds no email (staff added them): no copy was emailed, and there is no account to offer. */
+export const SignedWithNoEmail: Story = {
+  name: 'Signed, a guest with no email: no emailed copy, no Save your details',
+  args: { reads: [read({ ...SIGNED_VIEW, guest: { firstName: 'Jim', name: 'Jim Test', email: null } })] },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Thanks Jim, you’re all set.' })
+    await expect(canvas.getByText('See you on Thursday 12 November.')).toBeVisible()
+    await expect(canvas.queryByText(/emailed a copy/)).toBeNull()
+    await expect(canvasElement.querySelector('[data-save-your-details]')).toBeNull()
+  },
+}
+
+// --- Link no longer valid.
+
+/** "Guest waiver — Link no longer valid" (989:6191): the one message, Visit The Paddock, and Need help? in the right column. Nothing of any booking. */
+export const NoLongerValidDesktop: Story = {
+  name: 'Link no longer valid, desktop (989:6191)',
+  args: { reads: [read(INVALID_VIEW)] },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    const title = await canvas.findByRole('heading', { level: 1, name: 'This link is no longer valid.' })
+    await fontsIn()
+    await expect(near(box(canvas.getByText('Waiver')).top)).toBe(153)
+    const note = canvas.getByText('This booking has already taken place or has been cancelled, so the waiver can’t be signed. If you’ve been booked in again, look out for a new email.')
+    await expect(near(box(note).top - box(title).bottom)).toBe(24)
+    const visit = canvas.getByRole('link', { name: 'Visit The Paddock' })
+    await expect([visit.getAttribute('href'), near(box(visit).top - box(note).bottom)]).toEqual(['/', 64])
+    const help = canvasElement.querySelector('[data-waiver-help]') as HTMLElement
+    await expect([near(box(help).left), near(box(help).width), near(box(help).top)]).toEqual([...RIGHT, 153])
+    await expect(within(help).getByRole('heading', { level: 2, name: 'Need help?' })).toBeVisible()
+    await expect(help.textContent).toContain('Contact us at info@thepaddockwellnessclub.co.uk and we’ll sort it out.')
+    const mail = within(help).getByRole('link', { name: 'info@thepaddockwellnessclub.co.uk' })
+    await expect([mail.getAttribute('href'), getComputedStyle(mail).textDecorationLine]).toEqual(['mailto:info@thepaddockwellnessclub.co.uk', 'underline'])
+    // No booking, nothing to sign, nothing to add to a calendar.
+    await expect(canvasElement.querySelector('[data-waiver-booking]')).toBeNull()
+    await expect(canvas.queryByRole('button')).toBeNull()
+  },
+}
+
+/** "Guest waiver — Link no longer valid", phone (1031:11942): no bar; 80px under the header; the help card last, under the button. */
+export const NoLongerValidPhone: Story = {
+  name: 'Link no longer valid, phone (1031:11942)',
+  args: { reads: [read(INVALID_VIEW)] },
+  globals: PHONE,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'This link is no longer valid.' })
+    await fontsIn()
+    await expect(canvasElement.querySelector('[data-waiver-summary]')).toBeNull()
+    await expect(near(box(canvas.getByText('Waiver')).top)).toBe(137)
+    const visit = canvas.getByRole('link', { name: 'Visit The Paddock' })
+    const help = canvasElement.querySelector('[data-waiver-help]') as HTMLElement
+    await expect([near(box(help).top - box(visit).bottom), near(box(help).left), near(box(help).width)]).toEqual([64, 16, 358])
+    await expect(document.documentElement.scrollWidth).toBe(390)
+  },
+}
+
+/** Opened with no link at all (a mail scanner can drop what follows `#`): as any link that fits nothing, and the Worker is asked nothing. */
+export const NoLinkAtAll: Story = {
+  name: 'Opened with no link: no longer valid, and nothing is asked',
+  args: { reads: [read(SIGN_VIEW)], link: null },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'This link is no longer valid.' })
+    await expect(noted().reads).toEqual([])
+  },
+}
+
+// --- An event with a waiver of its own (not drawn in Figma).
+
+/**
+ * Not drawn: a guest's place at an event that has a waiver of its own, which is signed with the club's. Its words
+ * (Events settings' terms, then the event's extra waiver) are under the club's, asked of the server by the event's
+ * Sanity id alone; the tick names both; Sign sends the event's version as the read gave it.
+ */
+export const EventWithItsOwnWaiver: Story = {
+  name: 'An event with a waiver of its own: its words, one tick for both, its version sent',
+  args: { reads: [read(EVENT_SIGN_VIEW)], signs: [{ kind: 'answer', view: EVENT_SIGNED_VIEW }], eventTerms: SAMPLE_EVENT_TERMS, extraWaiver: SAMPLE_EXTRA_WAIVER },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Hi Jim, Bob Test has booked you in.' })
+    // The server was asked for the event's words by its Sanity id, never the link.
+    await expect(noted().events).toEqual(['event-aufguss'])
+    const event = canvasElement.querySelector('[data-waiver-event]') as HTMLElement
+    await expect(canvas.getByRole('button', { name: 'Event Waiver' })).toHaveAttribute('aria-expanded', 'true')
+    await expect(within(event).getByText(/^Events run in all weathers/)).toBeVisible()
+    await expect(within(event).getByText(/^Aufguss is hot/)).toBeVisible()
+    await expect(within(event).getByText('Do not take part if you are pregnant or have a heart condition.')).toBeVisible()
+    // The booking: an event has no length or kind to show.
+    const booking = within(canvasElement.querySelector('[data-waiver-card]') as HTMLElement)
+    await expect(booking.getByText('16:00 - Sunday 27 December')).toBeVisible()
+    await expect(booking.getByText('Booked by Bob Test')).toBeVisible()
+    await userEvent.click(canvas.getByRole('checkbox', { name: COPY.confirmWithEvent }))
+    await userEvent.click(canvas.getByRole('button', { name: 'Sign waiver' }))
+    await canvas.findByRole('heading', { level: 1, name: 'Thanks Jim, you’re all set.' })
+    await expect(noted().signs).toEqual([{ link: LINK, version: SAMPLE_WAIVER_TEXT.version, eventVersion: '3f9a1c0b7d2e' }])
+    // Signed: an event's Before you arrive.
+    await expect(canvas.getByText('Arrive 10 minutes before your event starts to check in.')).toBeVisible()
+    await expect(canvas.getByText(/See you on Sunday 27 December\./)).toBeVisible()
+  },
+}
+
+/** Not drawn: the event's own waiver can't be read, so it can't be shown, so nothing can be signed: the page's fault words and Try again. */
+export const EventWaiverCannotBeRead: Story = {
+  name: 'An event’s own waiver can’t be read: nothing to sign, Try again',
+  args: { reads: [read(EVENT_SIGN_VIEW)], extraWaiver: null },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText(COPY.fault)).toBeVisible()
+    await expect(canvas.queryByRole('button', { name: 'Sign waiver' })).toBeNull()
+    await expect(canvas.getByRole('button', { name: 'Try again' })).toBeVisible()
+  },
+}
+
+// --- The states Figma doesn't draw.
+
+/** Not drawn: the read had no answer. The page's fault words and Try again, which asks again (the waiver's words too). */
+export const ReadHasNoAnswer: Story = {
+  name: 'The page can’t be read: its fault words, and Try again',
+  args: { reads: [READ_FAULT, read(SIGN_VIEW)] },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText(COPY.fault)).toBeVisible()
+    await expect(canvas.queryByRole('checkbox')).toBeNull()
+    await userEvent.click(canvas.getByRole('button', { name: 'Try again' }))
+    await canvas.findByRole('heading', { level: 1, name: 'Hi Jim, Bob Test has booked you in.' })
+    await expect(noted().reads).toEqual([LINK, LINK])
+    await expect(getRouter().refresh).toHaveBeenCalledTimes(1)
+  },
+}
+
+/** The same on a phone: clear of the header that lies over the top of the page. */
+export const ReadHasNoAnswerPhone: Story = {
+  name: 'The page can’t be read, phone',
+  args: { reads: [READ_FAULT] },
+  globals: PHONE,
+  play: async ({ canvas }) => {
+    const words = await canvas.findByText(COPY.fault)
+    await expect(box(words).top).toBeGreaterThanOrEqual(57)
+    await expect(canvas.getByRole('button', { name: 'Try again' })).toBeVisible()
+  },
+}
+
+/** Not drawn: Sanity has no Health & Safety page to show (or it couldn't be read): with no words to agree to there is nothing to sign. */
+export const NoWaiverWords: Story = {
+  name: 'The waiver’s words can’t be read: nothing to sign',
+  args: { reads: [read(SIGN_VIEW)], safety: null },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText(COPY.fault)).toBeVisible()
+    await expect(canvas.queryByRole('button', { name: 'Sign waiver' })).toBeNull()
+  },
+}
+
+/** Not drawn: while the page is read there is the Dark page alone, and a screen reader is told. */
+export const Loading: Story = {
+  args: { reads: ['held'] },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await waitFor(() => expect(noted().reads).toEqual([LINK]))
+    await expect(canvas.getByText(COPY.loading)).toBeInTheDocument()
+    await expect(canvasElement.querySelector('[data-waiver="loading"]')).not.toBeNull()
+    await expect(canvas.queryByRole('heading')).toBeNull()
+  },
+}
+
+// --- The link (brief item 4).
+
+/** What follows `#` in this story's own address, put there before the page is drawn. */
+const ADDRESS_LINK = 'attendee.9d41c7aa-row.b25seS1pbi10aGUtYWRkcmVzcw'
+
+/**
+ * The page reads its link from what follows `#` in the address (lib/confirmation/link.ts), takes it off the address at
+ * once and keeps it in the tab for a reload; it goes to the Worker's read in a body and nowhere else. Here the story's
+ * own address is given the link before the page is drawn.
+ */
+export const TheLinkLeavesTheAddress: Story = {
+  name: 'The link is read from after #, taken off the address and kept in the tab',
+  args: { reads: [read(SIGN_VIEW)] },
+  globals: DESKTOP,
+  beforeEach: () => {
+    const kept = window.sessionStorage.getItem(WAIVER_LINK_KEY)
+    window.sessionStorage.removeItem(WAIVER_LINK_KEY)
+    window.history.replaceState(window.history.state, '', `#${ADDRESS_LINK}`)
+    return () => {
+      if (window.location.hash !== '') window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`)
+      if (kept === null) window.sessionStorage.removeItem(WAIVER_LINK_KEY)
+      else window.sessionStorage.setItem(WAIVER_LINK_KEY, kept)
+    }
+  },
+  render: (args) => <Page reads={args.reads} />,
+  play: async ({ canvas }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Hi Jim, Bob Test has booked you in.' })
+    // The Worker's read was given the link whole.
+    await expect(noted().reads).toEqual([ADDRESS_LINK])
+    // It is off the address (so it is in no copied address, no bookmark, and nothing a later request could name).
+    await expect(window.location.hash).toBe('')
+    await expect(window.location.href).not.toContain('b25seS1pbi10aGUtYWRkcmVzcw')
+    // Kept in the tab, for a reload.
+    await expect(window.sessionStorage.getItem(WAIVER_LINK_KEY)).toBe(ADDRESS_LINK)
+    // Nothing the browser has asked for since the page was drawn names it.
+    const named = performance.getEntriesByType('resource').filter((entry) => entry.name.includes('b25seS1pbi10aGUtYWRkcmVzcw'))
+    await expect(named).toEqual([])
+  },
+}

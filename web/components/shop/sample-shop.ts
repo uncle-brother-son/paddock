@@ -144,6 +144,8 @@ export const SAMPLE_PRODUCT: ProductView = {
   price: priceLine({ price: '45.00', memberPrice: '40.00', priceBeforeSale: null }, false),
   sizes: productSizes(SAMPLE_SIZES),
   soldOut: false,
+  // WQ154: as Figma's Product frames now draw it, just above the name.
+  tag: 'New In',
   colours: [
     { id: 'tee-brown', href: '/shop/tee-brown', name: 'Brown', picture: { ...tee(COLOURS.brown), alt: '' }, current: true },
     { id: 'tee-white', href: '/shop/tee-white', name: 'White', picture: { ...tee(COLOURS.white), alt: '' }, current: false },
@@ -168,12 +170,13 @@ export const SAMPLE_PRODUCT: ProductView = {
 /** On sale: 10% off every size. */
 export const SAMPLE_PRODUCT_ON_SALE: ProductView = {
   ...SAMPLE_PRODUCT,
+  tag: '10% Off',
   price: priceLine({ price: '40.50', memberPrice: '40.00', priceBeforeSale: '45.00' }, false),
   sizes: productSizes(SIZES.map((name) => size(name, true, { price: '40.50', priceBeforeSale: '45.00', percentOff: 10 }))),
 }
 
 /** Sold out: no size is left. */
-export const SAMPLE_PRODUCT_SOLD_OUT: ProductView = { ...SAMPLE_PRODUCT, soldOut: true, sizes: productSizes(SIZES.map((name) => size(name, false))) }
+export const SAMPLE_PRODUCT_SOLD_OUT: ProductView = { ...SAMPLE_PRODUCT, soldOut: true, tag: null, sizes: productSizes(SIZES.map((name) => size(name, false))) }
 
 /** One size left. */
 export const SAMPLE_PRODUCT_ONE_LEFT: ProductView = { ...SAMPLE_PRODUCT, sizes: productSizes(SIZES.map((name) => size(name, name === 'L'))) }

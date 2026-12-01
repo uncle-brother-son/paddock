@@ -323,11 +323,27 @@ describe("a product's page", () => {
       onSale: onSale('p1', { from: true, memberPrice: '40.00', fulfilmentMethod: 'pickup' }),
       settings: null,
       onSaleIds: new Set(['p1']),
+      today: TODAY,
     })
+    expect(view.tag).toBeNull()
     expect([view.id, view.name, view.colourName, view.soldOut, view.fulfilment]).toEqual(['p1', 'Product p1', 'Brown', false, 'Collection from the Paddock only.'])
     expect(view.price).toEqual({ now: '£45', from: true, before: null, member: '£40' })
     expect(view.sizes.map((one) => one.size)).toEqual(['S', 'M'])
     expect([view.shipping, view.materials, view.sizeGuide, view.colours]).toEqual([[], null, null, []])
+  })
+  it('WQ154: the label above its name is the product card’s own tag, by the card’s rule', () => {
+    const tagOf = (newInUntil: string | null, over: Parameters<typeof onSale>[1] = {}): [string | null, string | null] => {
+      const sanity = { ...product('p1'), newInUntil }
+      const worker = onSale('p1', over)
+      return [productView({ product: sanity, onSale: worker, settings: null, onSaleIds: new Set(['p1']), today: TODAY }).tag, productCard(sanity, worker, TODAY).tag]
+    }
+    // New in until a day still to come; the sale wins over New In; sold out shows neither; plain shows nothing.
+    expect(tagOf('2026-12-31')).toEqual(['New In', 'New In'])
+    expect(tagOf('2026-12-31', { price: '38.25', priceBeforeSale: '45.00', percentOff: 15 })).toEqual(['15% Off', '15% Off'])
+    expect(tagOf(null, { price: '38.25', priceBeforeSale: '45.00', percentOff: 15 })).toEqual(['15% Off', '15% Off'])
+    expect(tagOf('2026-12-31', { soldOut: true, percentOff: 15 })).toEqual([null, null])
+    expect(tagOf('2020-01-01')).toEqual([null, null])
+    expect(tagOf(null)).toEqual([null, null])
   })
 })
 

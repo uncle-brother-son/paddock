@@ -76,7 +76,7 @@ const NOTHING_WRONG = { name: null, email: null }
 export type ProductCallToAction = {
   type: 'product'
   /** W87: `picture`: the gallery's first, for the product's line in the bag. */
-  product: Pick<ProductView, 'id' | 'name' | 'colourName' | 'price' | 'sizes' | 'soldOut' | 'colours' | 'fulfilment'> & { picture?: BagPicture | null }
+  product: Pick<ProductView, 'id' | 'name' | 'colourName' | 'price' | 'sizes' | 'soldOut' | 'tag' | 'colours' | 'fulfilment'> & { picture?: BagPicture | null }
   /**
    * The product's sizes now, asked once the page has loaded (lib/shop/availability.ts). Storybook and tests give
    * their own, or null to ask nothing.
@@ -167,6 +167,15 @@ function ProductBox({ product, readSizes = readAvailability, id, onSizeGuide }: 
   return (
     <div className="flex flex-col gap-32">
       <div className="flex flex-col gap-24">
+        {/* WQ154 (Wayne, 1 Dec; Figma CallToAction Type=product, the Header's first line, 1802:39233): the product
+            card's own tag ("New In", "15% Off"), in the card's own type, 24px above the name. It works exactly as
+            the card's: none on a product that is sold out (as the sizes asked after load say), so nothing is left
+            behind when there is none. */}
+        {product.tag && !soldOut ? (
+          <p data-product-tag="" className="text-label-12 text-text-primary">
+            {product.tag}
+          </p>
+        ) : null}
         {/* Wayne, 26 Nov: the colours of a family share a name, so a screen reader hears the colour with it
             ("Paddock T-Shirt, Orange": what tells one colour's page from another's when focus arrives here after
             a swatch). Nothing seen changes: the colour is drawn in its own line below. */}

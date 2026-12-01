@@ -38,11 +38,13 @@ describe('the list of pages not built yet', () => {
     expect(NOT_BUILT_ADDRESSES.filter((address) => !OWN_ADDRESSES.some((own) => address === own || address.startsWith(`${own}/`)))).toEqual([])
   })
 
-  // W90a: the checkout is built; its confirmation (W90c) is on the list exactly while app/ has no folder for it.
-  it('/checkout has its page and is not on the list; /checkout/confirmation is, while it has no folder', () => {
+  // W90a: the checkout is built. W90c: so are its confirmation, the receipt beneath that, and a guest's waiver page.
+  it('/checkout, its confirmation with the receipt, and /waiver have their pages and are not on the list', () => {
     expect(existsSync(inApp('/checkout', 'page.tsx'))).toBe(true)
-    expect((NOT_BUILT_ADDRESSES as readonly string[]).includes('/checkout')).toBe(false)
-    expect((NOT_BUILT_ADDRESSES as readonly string[]).includes('/checkout/confirmation')).toBe(!hasFolder('/checkout/confirmation'))
+    expect(existsSync(inApp('/checkout/confirmation', '[order]', 'page.tsx'))).toBe(true)
+    expect(existsSync(inApp('/checkout/confirmation', '[order]', 'receipt', 'page.tsx'))).toBe(true)
+    expect(existsSync(inApp('/waiver', 'page.tsx'))).toBe(true)
+    for (const address of ['/checkout', '/checkout/confirmation', '/waiver']) expect((NOT_BUILT_ADDRESSES as readonly string[]).includes(address), address).toBe(false)
   })
 
   // W76: the gift card's page is a folder of its own beside the products' [slug], which a product can never be given.
@@ -62,7 +64,7 @@ describe('the list of pages not built yet', () => {
 })
 
 describe('whether an address has a page to open', () => {
-  it.each(['/events', '/events?month=12', '/events#list', '/checkout/confirmation/12', '/waiver/abc'])(
+  it.each(['/events', '/events?month=12', '/events#list', '/blog', '/blog/a-post'])(
     '%s: not yet',
     (href) => expect(isBuiltAddress(href)).toBe(false),
   )
@@ -88,8 +90,11 @@ describe('whether an address has a page to open', () => {
     // W76: the gift card's page, in either format.
     '/shop/gift-card',
     '/shop/gift-card?format=physical',
-    // W90a: the checkout.
+    // W90a: the checkout. W90c: an order's confirmation, its receipt, and a guest's waiver page.
     '/checkout',
+    '/checkout/confirmation/0b6f1a52-7c1e-4d0a-9b1f-2f6f6a1c9d11',
+    '/checkout/confirmation/0b6f1a52-7c1e-4d0a-9b1f-2f6f6a1c9d11/receipt',
+    '/waiver',
     // W77: the home page with the booking panel open.
     '/book',
     '/book?date=2026-12-01&type=public',

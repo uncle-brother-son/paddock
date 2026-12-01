@@ -885,7 +885,7 @@ const payButton = (): Element => {
 /** The orders the page has sent (not its settles). */
 const ordersPlaced = () => fakes().orders.sent.filter((request) => !request.address.endsWith('/settle'))
 /** The page's own words for no answer (lib/checkout/words.ts, `noAnswer`). */
-const COULD_NOT_REACH = 'We couldn’t reach the checkout just now. Nothing has been charged. Please try again.'
+const COULD_NOT_REACH = 'We couldn’t reach the checkout just now. Please try again.'
 const PAID_ORDER = () => fakeOrders({ order: [placed({ orderId: 'order-1', status: 'paid', token: 'guest-token-1' })] })
 
 /** What the quote's fake does in the stories below: set by a play function, read by its story's `answer`. */
@@ -1351,6 +1351,61 @@ export const PaidInAnotherTabWhilePayWaited: Story = {
       if (kept === null) window.localStorage.removeItem(BAG_STORAGE_KEY)
       else window.localStorage.setItem(BAG_STORAGE_KEY, kept)
     }
+  },
+}
+
+/**
+ * W90c (W90b2 needs-decision 3; the lead's words): Pay is pressed here in the moment another tab of this browser is
+ * placing its own order. The press is turned away (`busy`), nothing is sent, and the page says why. Once that tab is
+ * done, Pay pressed again places the order.
+ */
+export const PayingInAnotherTab: Story = {
+  name: 'W90c: Pay pressed while another tab is paying says so, and sends nothing',
+  args: {
+    ...PayByCardPaid.args,
+    // Deliver's quote takes a moment: that is the wait in which the other tab starts to pay.
+    answer: (input) =>
+      input.delivery?.method === 'deliver'
+        ? new Promise<BagQuoteOutput>((answered) => {
+            quoteNow.held = { release: () => answered(TEE_QUOTE) }
+          })
+        : TEE_QUOTE,
+    orders: PAID_ORDER,
+  },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    quoteNow.held = null
+    await typeCard(canvas)
+    await pause(600)
+    await userEvent.click(canvas.getByRole('radio', { name: 'Deliver' }))
+    await userEvent.click(payButton())
+    await waitFor(() => expect(quoteNow.held).not.toBeNull())
+    // The other tab's press takes the browser's lock between its tabs, and holds it while it is with the bank.
+    let otherTabDone: () => void = () => {}
+    const otherTab = fakes().orders.lock?.(false, () => new Promise<void>((done) => (otherTabDone = done)))
+    try {
+      releaseQuote()
+      await waitFor(() => expect(canvas.getByRole('alert')).toHaveTextContent('You’re already paying in another tab.'), { timeout: 3000 })
+      await waitFor(() => expect(payButton()).not.toHaveAttribute('aria-busy', 'true'))
+      await expect(ordersPlaced()).toHaveLength(0)
+    } finally {
+      otherTabDone()
+      await otherTab
+    }
+    // That tab is done: Pay, pressed again, places the order.
+    await userEvent.click(payButton())
+    await waitFor(() => expect(ordersPlaced()).toHaveLength(1), { timeout: 3000 })
+  },
+}
+
+/** W90c (W90b2 noticed 2): the checkout's first quote gets no answer: the checkout's own words, not the sign-in's. */
+export const FirstQuoteHasNoAnswer: Story = {
+  name: 'W90c: the first quote has no answer: “We couldn’t open the checkout just now.”',
+  args: { bag: TEE_BAG, quote: TEE_QUOTE, newEmail: true, answer: () => null },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText('We couldn’t open the checkout just now. Please try again.', undefined, { timeout: 3000 })).toBeVisible()
+    await expect(canvas.queryByText(/sign you in/)).toBeNull()
   },
 }
 
