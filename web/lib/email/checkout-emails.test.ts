@@ -17,8 +17,8 @@ const confirmation = () =>
       site,
       orderNumber: 'PAD-10482',
       preview: ORDER_CONFIRMATION_WORDS.intro,
-      viewOrderUrl: `${site}/checkout/confirmation/o?token=t`,
-      receiptUrl: `${site}/checkout/confirmation/o/receipt?token=t`,
+      viewOrderUrl: `${site}/checkout/confirmation/o#token=t`,
+      receiptUrl: `${site}/checkout/confirmation/o/receipt#token=t`,
       helpUrl: 'mailto:hello@paddock.test?subject=Help',
       posted: true,
       cards: [{ title: 'Contrast Therapy', tag: 'Upcoming', subline: '08:00 - Thursday 12 November - 60 min', rows: [{ name: 'Your place', note: '(Waiver accepted)', value: '1 credit' }], actions: [{ label: 'Add to calendar', href: `${site}/x` }] }],
@@ -27,8 +27,8 @@ const confirmation = () =>
       beforeYouArrive: [...ORDER_CONFIRMATION_WORDS.sessionPoints],
     })
   )
-const invite = () => render(createElement(GuestWaiverInviteEmail, { site, guestFirstName: 'Jim', bookedBy: 'Bob Test', kind: 'session', what: 'Contrast Therapy', when: '08:00 - Thursday 12 November - 60 min', waiverUrl: `${site}/waiver/l`, eventWaiver: false }))
-const signed = () => render(createElement(SignedWaiverCopyEmail, { site, guestFirstName: 'Jim', kind: 'session', what: 'Contrast Therapy', when: '08:00 - Thursday 12 November - 60 min', waiverUrl: `${site}/waiver/l` }))
+const invite = () => render(createElement(GuestWaiverInviteEmail, { site, guestFirstName: 'Jim', bookedBy: 'Bob Test', kind: 'session', what: 'Contrast Therapy', when: '08:00 - Thursday 12 November - 60 min', waiverUrl: `${site}/waiver#l`, eventWaiver: false }))
+const signed = () => render(createElement(SignedWaiverCopyEmail, { site, guestFirstName: 'Jim', kind: 'session', what: 'Contrast Therapy', when: '08:00 - Thursday 12 November - 60 min', waiverUrl: `${site}/waiver#l` }))
 const generic = () => render(createElement(GenericEmail, { site, preview: 'p', title: 'Your gift card', paragraphs: ['Hi Sam.'], code: 'PWC-ABCD1234', sections: [{ label: 'Your gift card:', lines: ['Value: £60'] }], button: { label: 'Book a session', href: `${site}/book` } }))
 
 describe('the checkout emails in mail clients (W89f item 4)', () => {

@@ -1,16 +1,16 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { getRouter } from '@storybook/nextjs-vite/navigation.mock'
 import { ReactLenis, type LenisRef } from 'lenis/react'
-import { useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { expect, fireEvent, fn, userEvent, waitFor } from 'storybook/test'
 
-import { AccountContext, type Account } from '@/components/frame/useAccount'
+import { AccountContext, type Account, type AccountState } from '@/components/frame/useAccount'
 import { OverlayTexture } from '@/components/ui/media/Overlay'
 import type { BagQuoteInput, BagQuoteOutput } from '@/contracts/bag'
-import { ATTEMPT_STORAGE_KEY } from '@/lib/checkout/attempt'
+import { ATTEMPT_STORAGE_KEY, PRESS_STORAGE_KEY } from '@/lib/checkout/attempt'
 import { NO_PERSON, partyFor, type CheckoutFields } from '@/lib/checkout/form'
 import { DURATION_LONG, EASE_SMOOTH } from '@/lib/motion/tokens'
-import { bagStore, type BagItem } from '@/lib/shop/bag'
+import { BAG_STORAGE_KEY, bagStore, type BagItem } from '@/lib/shop/bag'
 
 import { Checkout, type CheckoutProps } from './Checkout'
 import {
@@ -35,15 +35,16 @@ import {
   WITH_MEMBERSHIP_QUOTE,
   withMembershipAnswer,
 } from './sample-checkout'
-import { fakeOrders, fakeStripe, placed, refusedWith, settled, type FakeOrders, type FakeStripe } from './sample-payment'
+import { FAKE_NOW, fakeOrders, fakeStripe, keptAttempt, placed, refusedWith, settled, type FakeOrders, type FakeStripe } from './sample-payment'
 
 // W90a: the checkout page as each of Figma's Stage 1 checkout frames draws it (02 Designs - Stage 1), desktop and
 // phone, in Dark. Each story's bag is the frame's and the Worker's answer is the sample's (sample-checkout.ts): the
 // page shows what the Worker would answer, where Figma's own figures differ (the W90a report lists them).
 
+const BOB_SIGNED_IN: AccountState = { status: 'signed_in', me: { firstName: 'Bob', email: 'bob@gmail.com', sections: ['dashboard'] } }
 const SIGNED_IN: Account = {
-  state: { status: 'signed_in', me: { firstName: 'Bob', email: 'bob@gmail.com', sections: ['dashboard'] } },
-  check: fn(async () => ({ status: 'signed_in' as const, me: { firstName: 'Bob', email: 'bob@gmail.com', sections: ['dashboard' as const] } })),
+  state: BOB_SIGNED_IN,
+  check: fn(async () => BOB_SIGNED_IN),
   logOut: fn(async () => {}),
 }
 
@@ -56,9 +57,19 @@ const INFO: CheckoutProps['info'] = {
 type Frame = {
   bag: BagItem[]
   quote: BagQuoteOutput
-  /** W90a3: an answer that follows what the page sends (the credit ticks); without it every ask gets `quote`. */
-  answer?: (input: BagQuoteInput) => BagQuoteOutput
+  /**
+   * W90a3: an answer that follows what the page sends (the credit ticks); without it every ask gets `quote`. W90b2: it
+   * may come late (a promise) or not at all (null: the Worker or the network gave the quote no answer).
+   */
+  answer?: (input: BagQuoteInput) => BagQuoteOutput | null | Promise<BagQuoteOutput | null>
   signedIn?: boolean
+  /**
+   * W90b2: who is signed in, as the frame learns it, one state after another: the first as the page opens, the next
+   * each time the page asks again ("Try again") or the play function moves it on (`nextAccount`). Left out: `signedIn`.
+   */
+  accounts?: AccountState[]
+  /** W90b2 (S3): how long Pay waits for the quote, where a story shows the wait running out. */
+  quoteWaitMs?: number
   initial?: Partial<CheckoutFields>
   checked?: boolean
   summaryOpen?: boolean
@@ -79,19 +90,55 @@ type Frame = {
 let running: LenisRef | null = null
 
 /** W90b: the faked Stripe and order routes of the story now on show, and what it was asked, for its play function. */
-type Faked = { stripe: FakeStripe; orders: FakeOrders; emailChecks: string[]; codesSent: string[] }
+type Faked = { stripe: FakeStripe; orders: FakeOrders; emailChecks: string[]; codesSent: string[]; quotesAsked: BagQuoteInput[] }
 let faked: Faked | null = null
 const fakes = (): Faked => {
   if (!faked) throw new Error('This story has drawn no checkout yet')
   return faked
 }
+/** W90b2: moves the story's sign-in on to its next state (`accounts`), as a sign-in or a log-out does. */
+let nextAccount: () => void = () => {}
 
-function Page({ bag, quote, answer, signedIn = false, initial, checked = false, summaryOpen = false, contactStart = 'guest', smooth = false, stripe, orders, newEmail = false }: Frame) {
-  bagStore.setState({ items: bag })
+function Page({ bag, quote, answer, signedIn = false, accounts, quoteWaitMs, initial, checked = false, summaryOpen = false, contactStart = 'guest', smooth = false, stripe, orders, newEmail = false }: Frame) {
   const [made] = useState(() => {
-    faked = { stripe: (stripe ?? fakeStripe)(), orders: (orders ?? (() => fakeOrders({})))(), emailChecks: [], codesSent: [] }
+    // The story's bag, once: a paid order's lines then leave it, as on the site (W90b2).
+    bagStore.setState({ items: bag })
+    faked = { stripe: (stripe ?? fakeStripe)(), orders: (orders ?? (() => fakeOrders({})))(), emailChecks: [], codesSent: [], quotesAsked: [] }
     return faked
   })
+  const [turn, setTurn] = useState(0)
+  const states = accounts ?? []
+  const state = states[Math.min(turn, states.length - 1)]
+  useEffect(() => {
+    nextAccount = () => setTurn((now) => now + 1)
+  }, [])
+  const account: Account | null = state
+    ? {
+        state,
+        check: async () => {
+          const next = states[Math.min(turn + 1, states.length - 1)] ?? state
+          setTurn((now) => now + 1)
+          return next
+        },
+        logOut: async () => {},
+      }
+    : signedIn
+      ? SIGNED_IN
+      : null
+  // Who is signed in now, for the login's token: read when asked (the page keeps the one way of asking). Noted before
+  // the page's own effects run, so the page that has just learned of a sign-in is given its token.
+  const isLoggedIn = state ? state.status === 'signed_in' : signedIn
+  const loggedIn = useRef(isLoggedIn)
+  useLayoutEffect(() => {
+    loggedIn.current = isLoggedIn
+  }, [isLoggedIn])
+  const [seams] = useState(() => ({
+    ask: async (input: BagQuoteInput) => {
+      made.quotesAsked.push(input)
+      return answer ? answer(input) : quote
+    },
+    token: async () => (loggedIn.current ? 'token' : null),
+  }))
   const page = (
     <main className="flex min-h-dvh flex-col">
       {smooth ? (
@@ -106,13 +153,13 @@ function Page({ bag, quote, answer, signedIn = false, initial, checked = false, 
       <Checkout
         offers={SAMPLE_OFFERS}
         info={INFO}
-        ask={async (input) => (answer ? answer(input) : quote)}
+        ask={seams.ask}
         askDetails={async () => BOB}
         askEmail={async (email) => {
           made.emailChecks.push(email)
           return { kind: 'answer', onFile: !newEmail }
         }}
-        token={async () => (signedIn ? 'token' : null)}
+        token={seams.token}
         auth={{
           sendCode: async (email) => {
             made.codesSent.push(email)
@@ -126,11 +173,12 @@ function Page({ bag, quote, answer, signedIn = false, initial, checked = false, 
         checked={checked}
         summaryOpen={summaryOpen}
         contactStart={contactStart}
+        {...(quoteWaitMs === undefined ? {} : { quoteWaitMs })}
         {...(initial ? { initial } : {})}
       />
     </main>
   )
-  return signedIn ? <AccountContext value={SIGNED_IN}>{page}</AccountContext> : page
+  return account ? <AccountContext value={account}>{page}</AccountContext> : page
 }
 
 const meta = {
@@ -400,7 +448,12 @@ const AWAITING_PAYMENT = placed({ orderId: 'order-1', status: 'pending_payment',
 /** The Worker's own words (server/rules/orders/website-words.ts). */
 const NOT_PAID = "Your bank didn't confirm the payment, so nothing has been charged. Please try again or use another card."
 const STILL_CONFIRMING = "Your payment is still being confirmed. We'll email you as soon as it's done. You won't be charged twice."
-const CONFIRMATION = ['/checkout/confirmation/order-1?token=guest-token-1', { transitionTypes: ['page'] }] as const
+/** W90b2 (S5): a guest's link token goes after `#`, which never leaves the browser. */
+const CONFIRMATION = ['/checkout/confirmation/order-1#token=guest-token-1', { transitionTypes: ['page'] }] as const
+/** The T-shirt's line in the bag: the one line the T-shirt's order holds (W90b2, item 15). */
+const TEE_LINE = (MERCH_BAG[0] as BagItem).lineId
+/** What an earlier visit left in this browser: a guest's order awaiting its payment, for the T-shirt. */
+const KEPT_ATTEMPT = (): Map<string, string> => keptAttempt({ orderId: 'order-9', key: 'press-key-of-the-last-visit', token: 'guest-token-9', lines: [TEE_LINE] })
 
 const typeCard = async (canvas: Canvas, number = '4242 4242 4242 4242') => {
   await userEvent.type(await canvas.findByRole('textbox', { name: 'Card number' }), number)
@@ -523,9 +576,8 @@ export const TotalChanged: Story = {
     await typeCard(canvas)
     const summary = canvas.getByRole('complementary', { name: 'Order Summary' })
     await expect(summary).toHaveTextContent('£45')
-    // The page asks its quote a second time shortly after the first answer (W90a): that is let land before Pay, so
-    // only the ask the refusal brings can show the new figures.
-    await new Promise((landed) => setTimeout(landed, 600))
+    // W90b2 (item 12): the quote is asked once on opening, so only the ask the refusal brings can show the new figures
+    // (W90b asked a second time 300 ms after the first answer, and this story had to let that land first).
     await userEvent.click(canvas.getByRole('button', { name: 'Pay Now' }))
     await waitFor(() => expect(canvas.getByRole('alert')).toHaveTextContent('The total for your order has changed to £50 since you opened checkout. Nothing has been charged. Please check your order and press Pay now again.'))
     await waitFor(() => expect(summary).toHaveTextContent('£50'))
@@ -658,11 +710,11 @@ export const UnsettledAttemptPaid: Story = {
     bag: TEE_BAG,
     quote: TEE_QUOTE,
     newEmail: true,
-    orders: () => fakeOrders({ settle: [settled('paid')] }, new Map([[ATTEMPT_STORAGE_KEY, JSON.stringify({ orderId: 'order-9', key: 'press-key-of-the-last-visit', token: 'guest-token-9' })]])),
+    orders: () => fakeOrders({ settle: [settled('paid')] }, KEPT_ATTEMPT()),
   },
   globals: DESKTOP,
   play: async () => {
-    await waitFor(() => expect(getRouter().push).toHaveBeenLastCalledWith('/checkout/confirmation/order-9?token=guest-token-9', { transitionTypes: ['page'] }))
+    await waitFor(() => expect(getRouter().push).toHaveBeenLastCalledWith('/checkout/confirmation/order-9#token=guest-token-9', { transitionTypes: ['page'] }))
     const { orders } = fakes()
     await expect(orders.sent.map((request) => request.address)).toEqual(['/api/v1/shop/orders/order-9/settle'])
     await expect(orders.kept.has(ATTEMPT_STORAGE_KEY)).toBe(false)
@@ -674,7 +726,7 @@ export const UnsettledAttemptPaid: Story = {
 /** The same, not paid: nothing was taken and nothing is held; the page says so above Pay, and the bag is kept. */
 export const UnsettledAttemptNotPaid: Story = {
   name: 'An unsettled attempt is settled first: not paid (W90b)',
-  args: { ...UnsettledAttemptPaid.args, orders: () => fakeOrders({ settle: [settled('not_paid', NOT_PAID)] }, new Map([[ATTEMPT_STORAGE_KEY, JSON.stringify({ orderId: 'order-9', key: 'press-key-of-the-last-visit', token: 'guest-token-9' })]])) },
+  args: { ...UnsettledAttemptPaid.args, orders: () => fakeOrders({ settle: [settled('not_paid', NOT_PAID)] }, KEPT_ATTEMPT()) },
   globals: DESKTOP,
   play: async ({ canvas }) => {
     await waitFor(() => expect(canvas.getByRole('alert')).toHaveTextContent(NOT_PAID))
@@ -683,8 +735,6 @@ export const UnsettledAttemptNotPaid: Story = {
     await expect(getRouter().push).not.toHaveBeenCalled()
   },
 }
-
-const KEPT_ATTEMPT = (): Map<string, string> => new Map([[ATTEMPT_STORAGE_KEY, JSON.stringify({ orderId: 'order-9', key: 'press-key-of-the-last-visit', token: 'guest-token-9' })]])
 
 /**
  * WQ140: until a guest's own attempt is undone it keeps their new record, so their own email would read as "on file"
@@ -819,5 +869,504 @@ export const MemberSessionTicks: Story = {
     await waitFor(() => expect(canvas.getByText('£3 remaining to pay')).toBeVisible(), { timeout: 3000 })
     await userEvent.click(canvas.getByRole('checkbox', { name: 'Membership credit' }))
     await waitFor(() => expect(canvas.getByRole('button', { name: 'Book now' })).toBeVisible(), { timeout: 3000 })
+  },
+}
+
+// --- W90b2: the W90b review's fixes on the page (S2, S3, S4, S7) and W90b's follow-ups (items 10 to 12, 14, 15). The
+// first of S3 and the one of S4 are the review's own stories (briefs/W90b-review-logs/review-stories.txt), which failed
+// on 886ad96.
+
+const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
+const payButton = (): Element => {
+  const pay = document.querySelector('[data-checkout-pay]')
+  if (!pay) throw new Error('no Pay button')
+  return pay
+}
+/** The orders the page has sent (not its settles). */
+const ordersPlaced = () => fakes().orders.sent.filter((request) => !request.address.endsWith('/settle'))
+/** The page's own words for no answer (lib/checkout/words.ts, `noAnswer`). */
+const COULD_NOT_REACH = 'We couldn’t reach the checkout just now. Nothing has been charged. Please try again.'
+const PAID_ORDER = () => fakeOrders({ order: [placed({ orderId: 'order-1', status: 'paid', token: 'guest-token-1' })] })
+
+/** What the quote's fake does in the stories below: set by a play function, read by its story's `answer`. */
+const quoteNow: { down: boolean; held: { release: () => void } | null } = { down: false, held: null }
+/** Lets the quote a story is holding back answer. */
+const releaseQuote = (): void => quoteNow.held?.release()
+/** The quote as these stories answer it: none while it is down; for Deliver, as the story says; else the T-shirt's. */
+const teeQuoteUnless = (deliver: () => BagQuoteOutput | null | Promise<BagQuoteOutput | null>) => (input: BagQuoteInput) => (quoteNow.down ? null : input.delivery?.method === 'deliver' ? deliver() : TEE_QUOTE)
+
+/**
+ * S3 (the review's story): the page's last quote got no answer (the Worker or the network down for a second, as the
+ * customer changed something). Pay is pressed. The press ends: Pay asks the quote again itself, and the order goes.
+ */
+export const PayAfterAQuoteWithNoAnswer: Story = {
+  name: 'S3: Pay after a quote that got no answer asks again itself, and ends (W90b2)',
+  args: { ...PayByCardPaid.args, answer: () => (quoteNow.down ? null : TEE_QUOTE), orders: PAID_ORDER },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    quoteNow.down = false
+    try {
+      await typeCard(canvas)
+      await pause(600)
+      // The quote gets no answer just as the customer chooses Deliver.
+      quoteNow.down = true
+      await userEvent.click(canvas.getByRole('radio', { name: 'Deliver' }))
+      await pause(700)
+      quoteNow.down = false
+      await userEvent.click(payButton())
+      await pause(3000)
+      // (Once its order is paid the bag is empty and the page draws no Pay button: read as "not busy".)
+      const payBusy = document.querySelector('[data-checkout-pay]')?.getAttribute('aria-busy') ?? null
+      const ended = ordersPlaced().length > 0 || canvas.queryByRole('alert') !== null || payBusy !== 'true'
+      await expect({ ended, ordersSent: ordersPlaced().length, alert: canvas.queryByRole('alert')?.textContent ?? null, payBusy }).toMatchObject({ ended: true })
+      // It ended the right way: the quote was asked again, and the order placed for what the page shows.
+      await waitFor(() => expect(getRouter().push).toHaveBeenLastCalledWith(...CONFIRMATION))
+      await expect(ordersPlaced()).toHaveLength(1)
+    } finally {
+      quoteNow.down = false
+    }
+  },
+}
+
+/** S3: the quote gets no answer again when Pay asks: the page says it couldn't reach the checkout, and Pay can be pressed again. */
+export const PayWithNoQuoteAnswer: Story = {
+  name: 'S3: with no answer again, the page says so and the press ends (W90b2)',
+  args: { ...PayByCardPaid.args, answer: () => (quoteNow.down ? null : TEE_QUOTE), orders: PAID_ORDER },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    quoteNow.down = false
+    try {
+      await typeCard(canvas)
+      await pause(600)
+      quoteNow.down = true
+      await userEvent.click(canvas.getByRole('radio', { name: 'Deliver' }))
+      await pause(700)
+      await userEvent.click(payButton())
+      await waitFor(() => expect(canvas.getByRole('alert')).toHaveTextContent(COULD_NOT_REACH), { timeout: 3000 })
+      await waitFor(() => expect(payButton()).not.toHaveAttribute('aria-busy', 'true'))
+      await expect(ordersPlaced()).toHaveLength(0)
+      // The checkout answers again: Pay, pressed again, asks once more and the order goes.
+      quoteNow.down = false
+      await userEvent.click(payButton())
+      await waitFor(() => expect(getRouter().push).toHaveBeenLastCalledWith(...CONFIRMATION), { timeout: 3000 })
+      await expect(ordersPlaced()).toHaveLength(1)
+    } finally {
+      quoteNow.down = false
+    }
+  },
+}
+
+/** S3: a quote that never answers at all (a request left hanging): Pay waits only so long (10 seconds on the site; half a second here). */
+export const PayWhileTheQuoteNeverAnswers: Story = {
+  name: 'S3: a quote that never answers: Pay stops waiting, and says so (W90b2)',
+  args: { ...PayByCardPaid.args, quoteWaitMs: 500, answer: teeQuoteUnless(() => new Promise<BagQuoteOutput>(() => {})), orders: PAID_ORDER },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    quoteNow.down = false
+    await typeCard(canvas)
+    await pause(600)
+    await userEvent.click(canvas.getByRole('radio', { name: 'Deliver' }))
+    await userEvent.click(payButton())
+    await waitFor(() => expect(canvas.getByRole('alert')).toHaveTextContent(COULD_NOT_REACH), { timeout: 3000 })
+    await waitFor(() => expect(payButton()).not.toHaveAttribute('aria-busy', 'true'))
+    await expect(ordersPlaced()).toHaveLength(0)
+  },
+}
+
+/**
+ * S3: Pay is pressed while a quote is on its way, and the customer changes something before it lands. The answer that
+ * comes is for what the page holds now, not for what was pressed: nothing is placed, and Pay is pressed again.
+ */
+export const ChangedWhilePayWaited: Story = {
+  name: 'S3: something changed while Pay waited: nothing is placed for what the page no longer shows (W90b2)',
+  args: {
+    ...PayByCardPaid.args,
+    answer: teeQuoteUnless(
+      () =>
+        new Promise<BagQuoteOutput>((answered) => {
+          quoteNow.held = { release: () => answered(FIFTY_QUOTE) }
+        })
+    ),
+    orders: PAID_ORDER,
+  },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    quoteNow.down = false
+    quoteNow.held = null
+    await typeCard(canvas)
+    await pause(600)
+    await userEvent.click(canvas.getByRole('radio', { name: 'Deliver' }))
+    await userEvent.click(payButton())
+    await waitFor(() => expect(quoteNow.held).not.toBeNull())
+    // Pay is waiting for Deliver's figures. The customer changes their mind: Collect after all.
+    await userEvent.click(canvas.getByRole('radio', { name: 'Collect' }))
+    await waitFor(() => expect(payButton()).not.toHaveAttribute('aria-busy', 'true'), { timeout: 3000 })
+    await expect(ordersPlaced()).toHaveLength(0)
+    await expect(canvas.queryByRole('alert')).toBeNull()
+    releaseQuote()
+    // Pressed again, the order is placed for what the page shows now: Collect, £45.
+    await userEvent.click(payButton())
+    await waitFor(() => expect(ordersPlaced()).toHaveLength(1), { timeout: 3000 })
+    const sent = JSON.parse(ordersPlaced()[0]?.body ?? '{}') as { delivery: { method: string }; confirmed: { toPay: string } }
+    await expect([sent.delivery.method, sent.confirmed.toPay]).toEqual(['collect', '45.00'])
+  },
+}
+
+/**
+ * S4 (the review's story): the customer changes something that changes the total and presses Pay Now before the new
+ * total is on the screen (the quote for it is still on its way). No order is placed for a figure the page had not shown
+ * when Pay was pressed: Figma's "total changed" notice with the new total, as the wallet's press does, and Pay again.
+ */
+export const PayBeforeTheNewTotalShows: Story = {
+  name: 'S4: Pay pressed before a new total is on screen places nothing, and shows the new total (W90b2)',
+  args: {
+    ...PayByCardPaid.args,
+    // The quote for Deliver (postage added: £50) takes a moment, as a real one does.
+    answer: teeQuoteUnless(
+      () =>
+        new Promise<BagQuoteOutput>((answered) => {
+          quoteNow.held = { release: () => answered(FIFTY_QUOTE) }
+        })
+    ),
+    orders: PAID_ORDER,
+  },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    quoteNow.down = false
+    quoteNow.held = null
+    await typeCard(canvas)
+    await pause(600)
+    const summary = canvas.getByRole('complementary', { name: 'Order Summary' })
+    await userEvent.click(canvas.getByRole('radio', { name: 'Deliver' }))
+    // Pay is pressed at once: the page still shows £45.
+    await expect(summary).toHaveTextContent('£45')
+    await userEvent.click(payButton())
+    await waitFor(() => expect(quoteNow.held).not.toBeNull())
+    await expect(summary).toHaveTextContent('£45')
+    releaseQuote()
+    await pause(1500)
+    const sent = ordersPlaced()
+    const confirmed = sent.map((request) => (JSON.parse(request.body) as { confirmed: { toPay: string } }).confirmed.toPay)
+    await expect({ ordersSent: sent.length, confirmed }).toEqual({ ordersSent: 0, confirmed: [] })
+    // The customer is told, with the new total, and the summary shows it.
+    await expect(canvas.getByRole('alert')).toHaveTextContent('The total for your order has changed to £50 since you opened checkout. Nothing has been charged. Please check your order and press Pay now again.')
+    await expect(summary).toHaveTextContent('£50')
+    await expect(payButton()).not.toHaveAttribute('aria-busy', 'true')
+    // Pay pressed again, with £50 on the page: the order goes for that figure.
+    await userEvent.click(payButton())
+    await waitFor(() => expect(ordersPlaced()).toHaveLength(1), { timeout: 3000 })
+    await expect((JSON.parse(ordersPlaced()[0]?.body ?? '{}') as { confirmed: { toPay: string } }).confirmed.toPay).toBe('50.00')
+  },
+}
+
+/** The order's total up by £5 while the card still pays £45 (store credit takes the rest): what Deliver's quote answers in the story below. */
+const MORE_DUE_SAME_TO_PAY: BagQuoteOutput = { ...TEE_QUOTE, totals: { ...TEE_QUOTE.totals, subtotal: '50.00', total: '50.00' } }
+
+/**
+ * S4: both figures the customer agreed to are kept at the press: the order's total and what the card pays. Here only
+ * the total changes (the card pays the same): still nothing is placed for figures the page had not shown.
+ */
+export const PayBeforeTheNewAmountDueShows: Story = {
+  name: 'S4: the order’s total changed though the card pays the same: nothing is placed either (W90b2)',
+  args: {
+    ...PayByCardPaid.args,
+    answer: teeQuoteUnless(
+      () =>
+        new Promise<BagQuoteOutput>((answered) => {
+          quoteNow.held = { release: () => answered(MORE_DUE_SAME_TO_PAY) }
+        })
+    ),
+    orders: PAID_ORDER,
+  },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    quoteNow.down = false
+    quoteNow.held = null
+    await typeCard(canvas)
+    await pause(600)
+    await userEvent.click(canvas.getByRole('radio', { name: 'Deliver' }))
+    await userEvent.click(payButton())
+    await waitFor(() => expect(quoteNow.held).not.toBeNull())
+    releaseQuote()
+    await waitFor(() => expect(canvas.getByRole('alert')).toHaveTextContent('The total for your order has changed to £45 since you opened checkout.'), { timeout: 3000 })
+    await waitFor(() => expect(payButton()).not.toHaveAttribute('aria-busy', 'true'))
+    await expect(ordersPlaced()).toHaveLength(0)
+  },
+}
+
+/** Item 12 (W90b noticed 1): the quote is asked once as the checkout opens; W90b asked the same question again 300 ms after its first answer. */
+export const QuoteAskedOnceOnOpening: Story = {
+  name: 'The quote is asked once as the checkout opens (W90b2, item 12)',
+  args: { bag: TEE_BAG, quote: TEE_QUOTE, newEmail: true, initial: READY_TO_PAY },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    await canvas.findByRole('heading', { name: 'Payment' })
+    await pause(900)
+    await expect(fakes().quotesAsked).toHaveLength(1)
+    // A change still asks, once (a moment after it).
+    await userEvent.click(canvas.getByRole('radio', { name: 'Deliver' }))
+    await pause(900)
+    await expect(fakes().quotesAsked.map((asked) => asked.delivery?.method)).toEqual(['collect', 'deliver'])
+  },
+}
+
+/**
+ * Item 14 (the review's noticed 1): the Worker couldn't say who is signed in. W90b drew nothing at all. Now: the page's
+ * fault words and a press that asks again; nothing is priced or settled until it knows, and once it does, what this
+ * browser kept is settled as on any visit.
+ */
+export const CannotLearnWhoIsSignedIn: Story = {
+  name: 'The checkout can’t learn who is signed in: its fault words and Try again (W90b2, item 14)',
+  args: { bag: TEE_BAG, quote: TEE_QUOTE, newEmail: true, accounts: [{ status: 'unknown' }, { status: 'signed_out' }], orders: () => fakeOrders({ settle: [settled('not_paid', NOT_PAID)] }, KEPT_ATTEMPT()) },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText("We couldn't sign you in just now. Please try again.")).toBeVisible()
+    await expect(canvas.queryByRole('heading', { name: 'Contact' })).toBeNull()
+    await pause(400)
+    await expect(fakes().quotesAsked).toHaveLength(0)
+    await expect(fakes().orders.sent).toHaveLength(0)
+    await userEvent.click(canvas.getByRole('button', { name: 'Try again' }))
+    // It knows now (nobody is signed in): the checkout is drawn, and the attempt this browser kept is settled.
+    await canvas.findByRole('heading', { name: 'Contact' })
+    await waitFor(() => expect(canvas.getByRole('alert')).toHaveTextContent(NOT_PAID))
+    await expect(fakes().orders.sent.map((request) => request.address)).toEqual(['/api/v1/shop/orders/order-9/settle'])
+  },
+}
+
+export const CannotLearnWhoIsSignedInPhone: Story = {
+  name: 'The checkout can’t learn who is signed in, phone (W90b2, item 14)',
+  args: { bag: TEE_BAG, quote: TEE_QUOTE, accounts: [{ status: 'unknown' }] },
+  globals: PHONE,
+  play: async ({ canvas }) => {
+    const words = await canvas.findByText("We couldn't sign you in just now. Please try again.")
+    // Clear of the header that lies over the top of the page (57px on a phone).
+    await expect(words.getBoundingClientRect().top).toBeGreaterThanOrEqual(57)
+    await expect(canvas.getByRole('button', { name: 'Try again' })).toBeVisible()
+  },
+}
+
+/** WQ153 (Wayne, 1 Dec): a membership with nothing to pay today. The card is only saved, and the button reads JOIN NOW. */
+export const MembershipNothingToPayToday: Story = {
+  name: 'A membership with nothing to pay today: the button reads JOIN NOW (WQ153)',
+  args: {
+    bag: WITH_MEMBERSHIP_BAG,
+    quote: WITH_MEMBERSHIP_QUOTE,
+    // The membership's first payment is covered today: a card is still asked for, to save for the renewals.
+    answer: (input) => {
+      const base = withMembershipAnswer(true)(input)
+      return base.checkout ? { ...base, checkout: { ...base.checkout, toPay: '0.00', cardNeeded: true } } : base
+    },
+    newEmail: true,
+    initial: { ...ApplePayWithMembership.args?.initial, payWith: 'card', cardName: 'Sam Test', cardPostcode: 'HX7 8SW' },
+    orders: () => fakeOrders({ order: [placed({ orderId: 'order-1', status: 'pending_payment', token: 'guest-token-1', payment: { kind: 'setup', clientSecret: 'seti_1_secret_1', amount: '0.00', savedCard: false } })], settle: [settled('paid')] }),
+  },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    const join = await canvas.findByRole('button', { name: 'Join Now' })
+    await expect(canvas.queryByRole('button', { name: 'Pay Now' })).toBeNull()
+    await expect(canvas.queryByRole('button', { name: 'Book now' })).toBeNull()
+    await typeCard(canvas)
+    await userEvent.click(join)
+    await waitFor(() => expect(getRouter().push).toHaveBeenLastCalledWith(...CONFIRMATION))
+    // The card is only saved: Stripe is asked for a card-save, never a payment.
+    await expect(fakes().stripe.asked).toEqual(['card setup Sam Test HX7 8SW'])
+    await expect((JSON.parse(ordersPlaced()[0]?.body ?? '{}') as { confirmed: { toPay: string } }).confirmed.toPay).toBe('0.00')
+  },
+}
+
+/**
+ * S2: a signed-in customer's attempt, and nobody signed in (they logged out, or their login can't be read just now).
+ * W90b let it go unasked. Now it is kept: nothing is asked, nothing cleared, the page says to log in again and never
+ * that nothing was charged. When they are signed in again the page settles it at once: here it was paid all along.
+ */
+export const SignedInAttemptNobodySignedIn: Story = {
+  name: 'S2: a signed-in customer’s attempt with nobody signed in is kept, and settled when they log in again (W90b2)',
+  args: {
+    bag: TEE_BAG,
+    quote: TEE_QUOTE,
+    newEmail: true,
+    initial: READY_TO_PAY,
+    accounts: [{ status: 'signed_out' }, BOB_SIGNED_IN],
+    orders: () => fakeOrders({ order: [AWAITING_PAYMENT], settle: [settled('paid')] }, keptAttempt({ orderId: 'order-9', key: 'press-key-of-the-last-visit', token: null, lines: [TEE_LINE] })),
+  },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    await waitFor(() => expect(canvas.getByRole('alert')).toHaveTextContent('Please log in again to carry on.'))
+    await expect(canvas.getByRole('alert')).not.toHaveTextContent(/charged/i)
+    const { orders } = fakes()
+    await expect(orders.sent).toHaveLength(0)
+    await expect(orders.kept.has(ATTEMPT_STORAGE_KEY)).toBe(true)
+    // Pay pressed meanwhile places nothing new: the same words, the attempt still kept, the bag still full.
+    await typeCard(canvas)
+    await userEvent.click(payButton())
+    await waitFor(() => expect(payButton()).not.toHaveAttribute('aria-busy', 'true'))
+    await expect(canvas.getByRole('alert')).toHaveTextContent('Please log in again to carry on.')
+    await expect(orders.sent).toHaveLength(0)
+    await expect(bagStore.getState().items).toHaveLength(1)
+    // They log in again: settled at once, with their login. Paid: its confirmation, and its line leaves the bag.
+    nextAccount()
+    await waitFor(() => expect(getRouter().push).toHaveBeenLastCalledWith('/checkout/confirmation/order-9', { transitionTypes: ['page'] }), { timeout: 3000 })
+    await expect(orders.sent.map((request) => [request.address, request.headers.authorization])).toEqual([['/api/v1/customer/orders/order-9/settle', 'Bearer token']])
+    await expect(orders.kept.has(ATTEMPT_STORAGE_KEY)).toBe(false)
+    await expect(bagStore.getState().items).toEqual([])
+  },
+}
+
+/**
+ * Item 10: a press that had no answer, kept across a reload. The page asks about that same press again under its key,
+ * with no new Turnstile token (so an order is never placed that nobody pressed for). Here the Worker had placed the
+ * order: it is settled (its payment was never handed to any page), nothing is held, and the bag is kept.
+ */
+export const PressKeptAcrossAReload: Story = {
+  name: 'A press that had no answer, found after a reload: asked about again under its key (W90b2, item 10)',
+  args: {
+    bag: TEE_BAG,
+    quote: TEE_QUOTE,
+    newEmail: true,
+    orders: () =>
+      fakeOrders(
+        { order: [AWAITING_PAYMENT], settle: [settled('not_paid', NOT_PAID)] },
+        new Map([[PRESS_STORAGE_KEY, JSON.stringify({ key: 'press-key-of-the-last-visit', body: '{"the":"order as it was sent"}', signedIn: false, at: FAKE_NOW - 5_000, lines: [TEE_LINE] })]])
+      ),
+  },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    await waitFor(() => expect(canvas.getByRole('alert')).toHaveTextContent(NOT_PAID))
+    const { orders, stripe } = fakes()
+    const [again, settle] = orders.sent
+    await expect([again?.address, again?.headers['idempotency-key'], again?.body]).toEqual(['/api/v1/shop/orders', 'press-key-of-the-last-visit', '{"the":"order as it was sent"}'])
+    await expect(again?.headers).not.toHaveProperty('turnstile-token')
+    await expect([settle?.address, settle?.body]).toEqual(['/api/v1/shop/orders/order-1/settle', JSON.stringify({ token: 'guest-token-1' })])
+    await expect(orders.sent).toHaveLength(2)
+    // Stripe was never asked for a payment nobody pressed for.
+    await expect(stripe.asked).toEqual([])
+    await expect(orders.kept.size).toBe(0)
+    await expect(bagStore.getState().items).toHaveLength(1)
+  },
+}
+
+/**
+ * Item 15 (the review's noticed 4): an order found paid on a later visit takes only its own lines out of the bag. Here
+ * the order was for the T-shirt and the gift card; the session and the event (added since, or left out of it) stay.
+ */
+export const PaidOnArrivalTakesItsOwnLines: Story = {
+  name: 'An order found paid on arrival takes only its own lines out of the bag (W90b2, item 15)',
+  args: {
+    bag: ALL_SECTIONS_BAG,
+    quote: ALL_SECTIONS_QUOTE,
+    answer: allSectionsAnswer,
+    newEmail: true,
+    orders: () => fakeOrders({ settle: [settled('paid')] }, keptAttempt({ orderId: 'order-9', key: 'press-key-of-the-last-visit', token: 'guest-token-9', lines: ['line-tee', 'line-gift'] })),
+  },
+  globals: DESKTOP,
+  play: async () => {
+    await waitFor(() => expect(getRouter().push).toHaveBeenLastCalledWith('/checkout/confirmation/order-9#token=guest-token-9', { transitionTypes: ['page'] }))
+    await expect(bagStore.getState().items.map((item) => item.lineId)).toEqual(['line-session', 'line-event'])
+    await expect(fakes().orders.kept.size).toBe(0)
+  },
+}
+
+/**
+ * S7: the attempt is the browser's, so another tab's press changes what this tab holds. When another tab's order is
+ * paid, its lines leave the bag this browser keeps: this tab reads the bag again (here it is empty, so it goes home,
+ * as an empty bag does) rather than offer to pay for it a second time.
+ */
+export const AnotherTabPaidForThisBag: Story = {
+  name: 'S7: another tab paid for this bag: this tab reads the bag again (W90b2)',
+  args: { bag: TEE_BAG, quote: TEE_QUOTE, newEmail: true },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    await canvas.findByRole('heading', { name: 'Payment' })
+    const kept = window.localStorage.getItem(BAG_STORAGE_KEY)
+    try {
+      // A change to something else this browser keeps is none of the checkout's.
+      window.localStorage.setItem(BAG_STORAGE_KEY, JSON.stringify({ state: { items: [] }, version: 1 }))
+      window.dispatchEvent(new StorageEvent('storage', { key: 'something-else' }))
+      await pause(300)
+      await expect(bagStore.getState().items).toHaveLength(1)
+      // The other tab's order is paid: what it kept for it is gone, and its lines have left the bag.
+      window.dispatchEvent(new StorageEvent('storage', { key: ATTEMPT_STORAGE_KEY, newValue: null }))
+      await waitFor(() => expect(bagStore.getState().items).toEqual([]))
+      await waitFor(() => expect(getRouter().replace).toHaveBeenCalledWith('/', { transitionTypes: ['page'] }))
+      await expect(fakes().orders.sent).toHaveLength(0)
+    } finally {
+      if (kept === null) window.localStorage.removeItem(BAG_STORAGE_KEY)
+      else window.localStorage.setItem(BAG_STORAGE_KEY, kept)
+    }
+  },
+}
+
+/** Two T-shirts, a Medium and a Large, each a line of its own; the quote keeps both (the stories' figures stay the T-shirt's). */
+const LARGE_TEE: BagItem = { ...(MERCH_BAG[0] as BagItem), lineId: 'line-tee-large' }
+const TWO_TEES_BAG: BagItem[] = [MERCH_BAG[0] as BagItem, LARGE_TEE]
+const TWO_TEES_QUOTE: BagQuoteOutput = { ...TEE_QUOTE, products: [...TEE_QUOTE.products, ...TEE_QUOTE.products.map((line) => ({ ...line, lineId: LARGE_TEE.lineId }))] }
+
+/**
+ * S7: Pay is pressed here while another tab's press is still running, and waits. That tab's order is paid: its line
+ * (the Large) leaves the bag this browser keeps. This tab's press then finds the bag is no longer the one it holds, and
+ * places nothing for it (here before it has even heard of the change: no `storage` event is sent). The page shows the
+ * bag as it is now, and Pay, pressed again, places an order for what is left.
+ */
+export const PaidInAnotherTabWhilePayWaited: Story = {
+  name: 'S7: a line was paid for in another tab while Pay waited here: nothing is placed for the bag as it was (W90b2)',
+  args: {
+    ...PayByCardPaid.args,
+    bag: TWO_TEES_BAG,
+    quote: TWO_TEES_QUOTE,
+    // Deliver's quote takes a moment, as a real one does: that is the wait in which the other tab's order is paid.
+    answer: (input) =>
+      input.delivery?.method === 'deliver'
+        ? new Promise<BagQuoteOutput>((answered) => {
+            quoteNow.held = { release: () => answered(TWO_TEES_QUOTE) }
+          })
+        : (input.products ?? []).length === 2
+          ? TWO_TEES_QUOTE
+          : TEE_QUOTE,
+    orders: PAID_ORDER,
+  },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    quoteNow.held = null
+    await typeCard(canvas)
+    await pause(600)
+    await userEvent.click(canvas.getByRole('radio', { name: 'Deliver' }))
+    await userEvent.click(payButton())
+    await waitFor(() => expect(quoteNow.held).not.toBeNull())
+    const kept = window.localStorage.getItem(BAG_STORAGE_KEY)
+    try {
+      // The other tab's order is paid: the Large has left the bag this browser keeps.
+      window.localStorage.setItem(BAG_STORAGE_KEY, JSON.stringify({ state: { items: [MERCH_BAG[0]] }, version: 1 }))
+      releaseQuote()
+      // Nothing is placed for the bag as it was, and this tab now shows the bag as it is: the Medium alone.
+      await waitFor(() => expect(bagStore.getState().items.map((item) => item.lineId)).toEqual([TEE_LINE]), { timeout: 3000 })
+      await waitFor(() => expect(payButton()).not.toHaveAttribute('aria-busy', 'true'))
+      await expect(ordersPlaced()).toHaveLength(0)
+      // Pay pressed again: an order for what the bag holds now, and only that.
+      await userEvent.click(canvas.getByRole('radio', { name: 'Collect' }))
+      await pause(600)
+      await userEvent.click(payButton())
+      await waitFor(() => expect(ordersPlaced()).toHaveLength(1), { timeout: 3000 })
+      await expect((JSON.parse(ordersPlaced()[0]?.body ?? '{}') as { products: { lineId: string }[] }).products.map((line) => line.lineId)).toEqual([TEE_LINE])
+    } finally {
+      if (kept === null) window.localStorage.removeItem(BAG_STORAGE_KEY)
+      else window.localStorage.setItem(BAG_STORAGE_KEY, kept)
+    }
+  },
+}
+
+/** S7: an attempt another tab left in this browser (its tab closed part way) is settled here as soon as this tab hears of it. */
+export const AnotherTabLeftAnAttempt: Story = {
+  name: 'S7: an attempt another tab left is settled here when this tab hears of it (W90b2)',
+  args: { bag: TEE_BAG, quote: TEE_QUOTE, newEmail: true, orders: () => fakeOrders({ settle: [settled('not_paid', NOT_PAID)] }) },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    await canvas.findByRole('heading', { name: 'Payment' })
+    const { orders } = fakes()
+    await expect(orders.sent).toHaveLength(0)
+    for (const [name, value] of KEPT_ATTEMPT()) orders.kept.set(name, value)
+    window.dispatchEvent(new StorageEvent('storage', { key: ATTEMPT_STORAGE_KEY }))
+    await waitFor(() => expect(canvas.getByRole('alert')).toHaveTextContent(NOT_PAID))
+    await expect(orders.sent.map((request) => request.address)).toEqual(['/api/v1/shop/orders/order-9/settle'])
+    await expect(orders.kept.size).toBe(0)
   },
 }

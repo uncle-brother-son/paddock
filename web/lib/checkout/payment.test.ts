@@ -19,30 +19,49 @@ import {
   WITH_MEMBERSHIP_QUOTE,
   withMembershipAnswer,
 } from '@/components/checkout/sample-checkout'
-import { fakeOrders, placed, refusedWith, settled, type FakeAnswer } from '@/components/checkout/sample-payment'
+import { FAKE_NOW, fakeLock, fakeOrders, keptAttempt, placed, refusedWith, settled, type FakeAnswer } from '@/components/checkout/sample-payment'
 import { websiteOrderOutputSchema, websiteOrderRefusalReasonSchema, type GuestOrderInput, type WebsiteOrderRefusalReason } from '@/contracts/website-order'
 import { confirmationAddress as bookNowLanding } from '@/lib/book/book-now'
 import { confirmationAddress } from '@/lib/routes/checkout'
 import { SETTLE_WORDS, WEBSITE_WORDS, websiteWords } from '@/server/rules/orders/website-words'
 
-import { ATTEMPT_STORAGE_KEY, isAttempt, keepAttempt, readAttempt, WAIT_STORAGE_KEY, type AttemptStorage } from './attempt'
+import { ATTEMPT_STORAGE_KEY, browserStorage, isAttempt, isKeptPress, keepAttempt, KEPT_STORAGE_KEYS, PRESS_STORAGE_KEY, readAttempt, readPress, WAIT_STORAGE_KEY, type AttemptStorage } from './attempt'
 import { fontSourceFor } from './field-look'
 import { checkoutInput, NO_FIELDS, type CheckoutFields } from './form'
-import { checkoutPress, orderBody, readRefusal, SETTLE_EVERY_MS, SETTLE_FOR_MS, STILL_WORKING_TRIES, UNCONFIRMED_WAIT_MS, type PaymentAsked, type PlaceOrderRequest, type PressResult } from './place-order'
+import {
+  checkoutPress,
+  LET_GO_AFTER_MS,
+  orderBody,
+  orderLines,
+  readRefusal,
+  SETTLE_EVERY_MS,
+  SETTLE_FOR_MS,
+  STILL_WORKING_TRIES,
+  tabsLock,
+  UNCONFIRMED_WAIT_MS,
+  type CheckoutPress,
+  type PaymentAsked,
+  type PlaceOrderRequest,
+  type PressLock,
+  type PressResult,
+} from './place-order'
 import { pagePath, shownFor, type Kept } from './refusals'
 import { applePayOf, outcomeOf, styleOf, takeAway } from './stripe'
 import { EARLY_TOKEN_FOR_MS, tokenAhead } from './turnstile'
-import { penceOf, recurringFor, walletFor, wayToPay } from './wallet'
+import { cardSaveOnly, penceOf, recurringFor, walletFor, wayToPay } from './wallet'
 import { CHECKOUT_COPY as COPY, PAYMENT_WORDS as WORDS } from './words'
 
 // W90b: payment on the checkout page. The press (its key, Turnstile's token, the order routes), settle and its polling,
-// the attempt kept in the tab, what the page does with each refusal, and the bag emptied only when an order is paid.
+// the attempt kept in the browser, what the page does with each refusal, and a paid order's lines taken out of the bag
+// only when it is paid. W90b2: the W90b review's fixes (S1, S2, S5, S7) and W90b's follow-ups (items 10, 11 and 15).
 // Stripe and the Worker's routes are faked (components/checkout/sample-payment.ts); the press under test is the real one.
 
 const WEB = path.resolve(__dirname, '../..')
 
 const BODY: GuestOrderInput = { bookings: [], events: [], products: [], giftCards: [], agreed: { terms: true }, confirmed: { amountDue: '45.00', toPay: '45.00' }, payWith: 'card', saveCard: false, contact: { email: 'sam@example.com' } }
 const OTHER_BODY: GuestOrderInput = { ...BODY, confirmed: { amountDue: '50.00', toPay: '50.00' } }
+/** The bag lines the order holds (item 15). */
+const LINES = ['line-tee', 'line-mug']
 
 const TOKEN = 'guest-link-token-0123456789abcdefghijklmnopqrstuvwxyz'
 const AWAITING = placed({ orderId: 'order-1', status: 'pending_payment', token: TOKEN, payment: { kind: 'payment', clientSecret: 'pi_1_secret_1', amount: '45.00', savedCard: false } })
@@ -50,27 +69,34 @@ const PAID_AT_ONCE = placed({ orderId: 'order-1', status: 'paid', token: TOKEN }
 const REFUSED = refusedWith(409, { reason: 'line_unavailable', message: 'This session is now full.', line: { kind: 'booking', index: 0, lineId: 'line-session' } })
 const SWITCHED_OFF = refusedWith(501, { reason: 'switched_off', message: WEBSITE_WORDS.switched_off })
 const STILL_WORKING = refusedWith(409, { reason: 'still_working', message: WEBSITE_WORDS.still_working })
+/** The Worker's gate to a key it has never seen that comes with no Turnstile token (403 FORBIDDEN, nothing written). */
+const NEVER_SEEN = refusedWith(403, { reason: 'security_check', message: WEBSITE_WORDS.security_check })
 
-/** The real press on faked routes, with keys that count up and a bag that only notes when it is emptied. */
+/**
+ * The real press on faked routes, with keys that count up and a bag that only notes which lines were taken out of it.
+ * `press`: one page's. `tab()`: another page's on the same browser (its storage, its lock, the same Worker), as a
+ * reload or a second tab is.
+ */
 function rig(script: { order?: readonly FakeAnswer[]; settle?: readonly FakeAnswer[] }, kept?: Map<string, string>) {
   const orders = fakeOrders(script, kept)
-  const emptied = vi.fn()
+  const emptied = vi.fn<(lines: readonly string[]) => void>()
   let keys = 0
-  const press = checkoutPress({ ...orders, newKey: () => `press-key-${String(++keys).padStart(8, '0')}`, emptyBag: emptied })
+  const tab = (): CheckoutPress => checkoutPress({ ...orders, newKey: () => `press-key-${String(++keys).padStart(8, '0')}`, removePaid: emptied })
+  const press = tab()
   const ordersSent = () => orders.sent.filter((request) => !request.address.endsWith('/settle'))
   const settlesSent = () => orders.sent.filter((request) => request.address.endsWith('/settle'))
   const keysSent = () => ordersSent().map((request) => request.headers['idempotency-key'])
-  return { orders, emptied, press, ordersSent, settlesSent, keysSent }
+  return { orders, emptied, press, tab, ordersSent, settlesSent, keysSent }
 }
 
 type Asks = { turnstileToken: ReturnType<typeof vi.fn<() => Promise<string | null>>>; confirm: ReturnType<typeof vi.fn<(payment: PaymentAsked) => Promise<{ cardWords: string | null }>>> }
 
-/** What the page hands the press: the body, a Turnstile token for each ask, nobody signed in, and Stripe saying nothing. */
+/** What the page hands the press: the body and its lines, a Turnstile token for each ask, nobody signed in, and Stripe saying nothing. */
 function request(over: Partial<PlaceOrderRequest> = {}): PlaceOrderRequest & Asks {
   let tokens = 0
   const turnstileToken = vi.fn(async (): Promise<string | null> => `turnstile-${++tokens}`)
   const confirm = vi.fn(async (): Promise<{ cardWords: string | null }> => ({ cardWords: null }))
-  return { signedIn: false, body: BODY, turnstileToken, loginToken: async () => null, confirm, ...over } as PlaceOrderRequest & Asks
+  return { signedIn: false, body: BODY, lines: LINES, turnstileToken, loginToken: async () => null, confirm, ...over } as PlaceOrderRequest & Asks
 }
 
 afterEach(() => vi.restoreAllMocks())
@@ -134,11 +160,13 @@ describe('the press key: one a press, kept after no answer, new after any answer
     expect(keysSent()).toEqual(['press-key-00000001', 'press-key-00000002'])
   })
 
-  it('a changed body is a new key, even after no answer (the same key with another body would be refused)', async () => {
-    const { press, keysSent } = rig({ order: ['no answer', PAID_AT_ONCE] })
+  it('a changed body is a new key, even after no answer (the same key with another body would be refused): the press that had no answer is asked about first, as it was', async () => {
+    const { press, keysSent, ordersSent } = rig({ order: ['no answer', NEVER_SEEN, PAID_AT_ONCE] })
     await press.placeOrder(request())
-    await press.placeOrder(request({ body: OTHER_BODY }))
-    expect(keysSent()).toEqual(['press-key-00000001', 'press-key-00000002'])
+    expect((await press.placeOrder(request({ body: OTHER_BODY }))).kind).toBe('paid')
+    expect(keysSent()).toEqual(['press-key-00000001', 'press-key-00000001', 'press-key-00000002'])
+    // The kept key only ever goes with the body it was made for.
+    expect(ordersSent().map((sent) => sent.body)).toEqual([JSON.stringify(BODY), JSON.stringify(BODY), JSON.stringify(OTHER_BODY)])
   })
 
   it('"still working" is not an answer: the same key goes again every 2 seconds, then the Worker’s words, the key still kept', async () => {
@@ -167,7 +195,7 @@ describe('the press key: one a press, kept after no answer, new after any answer
   it('one press at a time: a second while the first is running sends nothing', async () => {
     let release: (answer: Response) => void = () => {}
     const fetched = vi.fn(() => new Promise<Response>((done) => (release = done)))
-    const press = checkoutPress({ ...fakeOrders({}), fetch: fetched, emptyBag: () => {} })
+    const press = checkoutPress({ ...fakeOrders({}), fetch: fetched, removePaid: () => {} })
     const first = press.placeOrder(request())
     await vi.waitFor(() => expect(fetched).toHaveBeenCalledTimes(1))
     expect(await press.placeOrder(request())).toEqual({ kind: 'busy' })
@@ -287,7 +315,7 @@ describe('settle’s polling (W89a plan L21): asked at once, then every 2 second
     expect(await press.placeOrder(request())).toEqual({ kind: 'pending', orderId: 'order-1', token: TOKEN, message: SETTLE_WORDS.pending })
     expect(settlesSent()).toHaveLength(16)
     expect((orders.now?.() ?? 0) - started).toBe(30_000)
-    expect(readAttempt(orders.storage?.())).toEqual({ orderId: 'order-1', key: 'press-key-00000001', token: TOKEN })
+    expect(readAttempt(orders.storage?.())).toEqual({ orderId: 'order-1', key: 'press-key-00000001', token: TOKEN, at: FAKE_NOW, lines: LINES })
     expect(emptied).not.toHaveBeenCalled()
   })
 
@@ -310,22 +338,207 @@ describe('settle’s polling (W89a plan L21): asked at once, then every 2 second
     expect(silent.orders.kept.has(ATTEMPT_STORAGE_KEY)).toBe(true)
   })
 
-  it('an order that isn’t this page’s to settle is let go; a login that has ended keeps it for when they are back', async () => {
-    const notOurs = rig({ order: [AWAITING], settle: [{ status: 404, body: { ok: false, error: { code: 'NOT_FOUND', message: SETTLE_WORDS.not_found } } }] })
+  it('an order that isn’t this page’s to settle is let go', async () => {
+    const notOurs = rig({ order: [AWAITING], settle: [NOT_FOUND] })
     expect(await notOurs.press.placeOrder(request())).toMatchObject({ kind: 'refused', refusal: { reason: null, message: WORDS.unclear } })
     expect(notOurs.orders.kept.size).toBe(0)
-
-    const ended = rig({ order: [placed({ orderId: 'order-1', status: 'pending_payment', payment: { kind: 'payment', clientSecret: 's', amount: '45.00', savedCard: true } })], settle: [{ status: 401, body: { ok: false, error: { code: 'UNAUTHORISED', message: 'x' } } }] })
-    expect(await ended.press.placeOrder(request({ signedIn: true, loginToken: async () => 'login-1' }))).toMatchObject({ kind: 'refused', refusal: { message: WORDS.signInAgain } })
-    expect(ended.orders.kept.has(ATTEMPT_STORAGE_KEY)).toBe(true)
   })
 })
 
-describe('the page’s own attempt, kept in the tab (W89a plan 3.5)', () => {
-  const stored = (attempt: { orderId: string; key: string; token: string | null }) => new Map([[ATTEMPT_STORAGE_KEY, JSON.stringify(attempt)]])
-  const GUESTS = { orderId: 'order-9', key: 'press-key-of-last-visit', token: TOKEN }
+const NOT_FOUND: FakeAnswer = { status: 404, body: { ok: false, error: { code: 'NOT_FOUND', message: SETTLE_WORDS.not_found } } }
+/** The Worker to a login it won't take (it has run out, or is no login at all). */
+const UNAUTHORISED: FakeAnswer = { status: 401, body: { ok: false, error: { code: 'UNAUTHORISED', message: 'Your session has ended. Sign in again.' } } }
+/** A signed-in customer's order awaiting its card (no link token: their login is who). */
+const THEIRS_AWAITING = placed({ orderId: 'order-1', status: 'pending_payment', payment: { kind: 'payment', clientSecret: 'pi_1_secret_1', amount: '45.00', savedCard: false } })
+/** What a signed-in customer's earlier visit left: an attempt with no token, a minute old. */
+const THEIRS = { orderId: 'order-9', key: 'press-key-of-last-visit', token: null, lines: LINES }
 
-  it('is kept from the moment the order is placed (its id, its press key, a guest’s token), before Stripe is asked', async () => {
+describe('W90b2 S1: a login that runs out while the customer is with their bank (3D Secure)', () => {
+  /**
+   * The W90b review's own test (briefs/W90b-review-logs/w90b-review.test.ts), which failed on 886ad96. The Worker's
+   * customer settle refuses a login that has run out (401) and answers "paid" to one that hasn't. The login the press
+   * took before Stripe was asked is `login-old`; by the time Stripe has answered it has run out, and the browser holds a
+   * fresh one (`login-new`: Supabase renews it).
+   */
+  function expiring() {
+    const kept = new Map<string, string>()
+    const sent: { address: string; authorization: string | undefined }[] = []
+    let stripeAnswered = false
+    let clock = FAKE_NOW
+    const emptied = vi.fn<(lines: readonly string[]) => void>()
+    const press = checkoutPress({
+      fetch: async (address, init) => {
+        const authorization = (init.headers as Record<string, string>).authorization
+        sent.push({ address, authorization })
+        const answer = !address.endsWith('/settle') ? THEIRS_AWAITING : authorization === 'Bearer login-new' ? settled('paid') : UNAUTHORISED
+        if (answer === 'no answer') throw new TypeError('Failed to fetch')
+        return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { 'content-type': 'application/json' } })
+      },
+      newKey: () => 'press-key-00000001',
+      storage: () => ({ getItem: (name) => kept.get(name) ?? null, setItem: (name, value) => void kept.set(name, value), removeItem: (name) => void kept.delete(name) }),
+      wait: async (ms) => void (clock += ms),
+      now: () => clock,
+      removePaid: emptied,
+      lock: fakeLock(),
+    })
+    const asked = request({
+      signedIn: true,
+      loginToken: async () => (stripeAnswered ? 'login-new' : 'login-old'),
+      // 3D Secure took longer than the login had left: the bank said yes, and the card is charged.
+      confirm: vi.fn(async () => {
+        stripeAnswered = true
+        return { cardWords: null }
+      }),
+    })
+    return { press, asked, kept, sent, emptied }
+  }
+
+  it('the settle after Stripe uses the login as it is then, so a paid order is shown as paid', async () => {
+    const { press, asked, sent, emptied } = expiring()
+    expect(await press.placeOrder(asked)).toEqual({ kind: 'paid', orderId: 'order-1', token: null })
+    expect(emptied).toHaveBeenCalledTimes(1)
+    // The order went with the login as it was at the press; settle asked for it again, and got the fresh one.
+    expect(sent).toEqual([
+      { address: '/api/v1/customer/orders', authorization: 'Bearer login-old' },
+      { address: '/api/v1/customer/orders/order-1/settle', authorization: 'Bearer login-new' },
+    ])
+  })
+
+  it('settle asks for the login before each try: one that comes back part way is used from then on', async () => {
+    const { orders, press, settlesSent } = rig({ order: [THEIRS_AWAITING], settle: [UNAUTHORISED, settled('paid')] })
+    let asks = 0
+    const logins: (string | null)[] = []
+    const loginToken = async () => {
+      asks += 1
+      // The press's own read, then settle's: it had run out, the browser can't read one, then it is renewed.
+      const login = asks === 1 ? 'login-1' : asks === 2 ? 'login-run-out' : asks === 3 ? null : 'login-renewed'
+      logins.push(login)
+      return login
+    }
+    expect(await press.placeOrder(request({ signedIn: true, loginToken }))).toEqual({ kind: 'paid', orderId: 'order-1', token: null })
+    expect(logins).toEqual(['login-1', 'login-run-out', null, 'login-renewed'])
+    // With no login to send nothing is asked of the Worker: two settles in all, 2 seconds apart, never one without a login.
+    expect(settlesSent().map((sent) => sent.headers.authorization)).toEqual(['Bearer login-run-out', 'Bearer login-renewed'])
+    expect((orders.now?.() ?? 0) - FAKE_NOW).toBe(2 * SETTLE_EVERY_MS)
+  })
+
+  it('a login the Worker won’t take once Stripe has answered never says nothing was charged: it is asked again for 30 seconds, then "still being confirmed", the attempt and the bag kept', async () => {
+    const { orders, press, emptied, settlesSent } = rig({ order: [THEIRS_AWAITING], settle: [UNAUTHORISED] })
+    const result = await press.placeOrder(request({ signedIn: true, loginToken: async () => 'login-1' }))
+    expect(result).toEqual({ kind: 'pending', orderId: 'order-1', token: null, message: WORDS.stillConfirming })
+    expect(JSON.stringify(result)).not.toMatch(/nothing has been charged/i)
+    expect(settlesSent()).toHaveLength(16)
+    expect((orders.now?.() ?? 0) - FAKE_NOW).toBe(SETTLE_FOR_MS)
+    expect(orders.kept.has(ATTEMPT_STORAGE_KEY)).toBe(true)
+    expect(emptied).not.toHaveBeenCalled()
+    // The same when the login can't be read at all after Stripe: nothing is sent without one, and it ends the same way.
+    const unread = rig({ order: [THEIRS_AWAITING], settle: [settled('paid')] })
+    let reads = 0
+    const gone = await unread.press.placeOrder(request({ signedIn: true, loginToken: async () => (++reads === 1 ? 'login-1' : null) }))
+    expect(gone).toEqual({ kind: 'pending', orderId: 'order-1', token: null, message: WORDS.stillConfirming })
+    expect(unread.settlesSent()).toHaveLength(0)
+    expect(unread.orders.kept.has(ATTEMPT_STORAGE_KEY)).toBe(true)
+  })
+
+  it('"Nothing has been charged" is said of a login only before anything is sent', async () => {
+    const { press, orders } = rig({ order: [THEIRS_AWAITING] })
+    expect(await press.placeOrder(request({ signedIn: true, loginToken: async () => null }))).toMatchObject({ kind: 'refused', refusal: { reason: null, message: WORDS.signInAgain } })
+    expect(orders.sent).toHaveLength(0)
+    expect(orders.kept.size).toBe(0)
+    expect(WORDS.signInAgain).toMatch(/Nothing has been charged\.$/)
+    expect(WORDS.logInAgain).not.toMatch(/charged/i)
+    // The press is the only place those words are used.
+    const source = readFileSync(path.join(WEB, 'lib/checkout/place-order.ts'), 'utf8')
+    expect(source.match(/WORDS\.signInAgain/g)).toHaveLength(1)
+  })
+})
+
+describe('W90b2 S2: a signed-in customer’s attempt when nobody is signed in', () => {
+  it('the W90b review’s test: it is kept (their payment may have gone through), to settle once they are signed in again', async () => {
+    const kept = keptAttempt(THEIRS)
+    const orders = fakeOrders({ settle: [settled('paid')] }, kept)
+    const emptied = vi.fn<(lines: readonly string[]) => void>()
+    const press = checkoutPress({ ...orders, removePaid: emptied })
+    // Supabase couldn't refresh the login at that moment (offline for a second), so the page has no token.
+    expect(await press.settleAttempt(async () => null)).toEqual({ kind: 'refused', refusal: { reason: null, message: WORDS.logInAgain, line: null, fields: [], ticks: [], codes: [], amountDue: null, toPay: null } })
+    expect(kept.has(ATTEMPT_STORAGE_KEY)).toBe(true)
+    // Nothing asked, nothing cleared, and no word that nothing was charged.
+    expect(orders.sent).toHaveLength(0)
+    expect(emptied).not.toHaveBeenCalled()
+    expect(press.held()).toBe(true)
+    // Signed in again: it is settled, and found paid.
+    expect(await press.settleAttempt(async () => 'login-1')).toEqual({ kind: 'paid', orderId: 'order-9', token: null })
+    expect(orders.sent.map((sent) => [sent.address, sent.headers.authorization])).toEqual([['/api/v1/customer/orders/order-9/settle', 'Bearer login-1']])
+    expect(emptied).toHaveBeenCalledWith(LINES)
+    expect(kept.has(ATTEMPT_STORAGE_KEY)).toBe(false)
+  })
+
+  it('Pay pressed while the login can’t be read keeps it too: no new order is sent, and it says to log in again', async () => {
+    const { press, orders } = rig({ order: [PAID_AT_ONCE], settle: [settled('paid')] }, keptAttempt(THEIRS))
+    for (const signedIn of [true, false]) {
+      const result = await press.placeOrder(request({ signedIn, loginToken: async () => null }))
+      expect(result, String(signedIn)).toMatchObject({ kind: 'refused', refusal: { reason: null, message: WORDS.logInAgain } })
+    }
+    expect(orders.sent).toHaveLength(0)
+    expect(orders.kept.has(ATTEMPT_STORAGE_KEY)).toBe(true)
+  })
+
+  it('a login the Worker won’t take, settling what an earlier visit kept: asked once, kept, and it says to log in again', async () => {
+    const { press, orders, settlesSent } = rig({ settle: [UNAUTHORISED] }, keptAttempt(THEIRS))
+    expect(await press.settleAttempt(async () => 'login-run-out')).toMatchObject({ kind: 'refused', refusal: { message: WORDS.logInAgain } })
+    expect(settlesSent()).toHaveLength(1)
+    expect(orders.kept.has(ATTEMPT_STORAGE_KEY)).toBe(true)
+  })
+
+  it('it is let go only on a definite answer: paid, not paid, or not found with a login', async () => {
+    const answers: [FakeAnswer, PressResult['kind'], boolean][] = [
+      [settled('paid'), 'paid', false],
+      [settled('not_paid', SETTLE_WORDS.not_paid), 'not_paid', false],
+      // Another customer signed in on this browser: not theirs, so not found. The Worker settles what is its own.
+      [NOT_FOUND, 'refused', false],
+      [settled('pending', SETTLE_WORDS.pending), 'pending', true],
+      ['no answer', 'pending', true],
+      [UNAUTHORISED, 'refused', true],
+      [{ status: 403, body: { ok: false, error: { code: 'CUSTOMER_NOT_LINKED', message: 'x' } } }, 'refused', true],
+    ]
+    for (const [answer, kind, keptAfter] of answers) {
+      const { press, orders } = rig({ settle: [answer] }, keptAttempt(THEIRS))
+      expect((await press.settleAttempt(async () => 'login-1')).kind, JSON.stringify(answer)).toBe(kind)
+      expect(orders.kept.has(ATTEMPT_STORAGE_KEY), JSON.stringify(answer)).toBe(keptAfter)
+    }
+  })
+
+  it('with nobody signed in it is let go once it is older than the Worker’s 15 minutes and a margin (25 in all), and not a second sooner', async () => {
+    expect(LET_GO_AFTER_MS).toBe(25 * 60 * 1_000)
+    const young = rig({}, keptAttempt({ ...THEIRS, at: FAKE_NOW - (25 * 60 * 1_000 - 1) }))
+    expect((await young.press.settleAttempt(async () => null)).kind).toBe('refused')
+    expect(young.orders.kept.has(ATTEMPT_STORAGE_KEY)).toBe(true)
+    const old = rig({ order: [PAID_AT_ONCE] }, keptAttempt({ ...THEIRS, at: FAKE_NOW - 25 * 60 * 1_000 }))
+    expect(await old.press.settleAttempt(async () => null)).toEqual({ kind: 'none' })
+    expect(old.orders.kept.has(ATTEMPT_STORAGE_KEY)).toBe(false)
+    expect(old.orders.sent).toHaveLength(0)
+    // However old, it is still asked about while its customer is signed in.
+    const signedIn = rig({ settle: [settled('paid')] }, keptAttempt({ ...THEIRS, at: FAKE_NOW - 26 * 60 * 1_000 }))
+    expect((await signedIn.press.settleAttempt(async () => 'login-1')).kind).toBe('paid')
+    // A guest's can always be asked about (its token is who), so its age lets nothing go.
+    const guest = rig({ settle: [settled('pending', SETTLE_WORDS.pending)] }, keptAttempt({ ...THEIRS, token: TOKEN, at: FAKE_NOW - 60 * 60 * 1_000 }))
+    expect((await guest.press.settleAttempt(async () => null)).kind).toBe('pending')
+    expect(guest.orders.kept.has(ATTEMPT_STORAGE_KEY)).toBe(true)
+  })
+
+  it('keeps the time it was made (this browser’s clock), from the moment the order is placed', async () => {
+    const { press, orders } = rig({ order: [AWAITING], settle: [settled('pending', SETTLE_WORDS.pending)] })
+    await orders.wait?.(5_000)
+    await press.placeOrder(request())
+    expect(readAttempt(orders.storage?.())?.at).toBe(FAKE_NOW + 5_000)
+  })
+})
+
+describe('the page’s own attempt, kept in the browser (W89a plan 3.5)', () => {
+  const stored = keptAttempt
+  const GUESTS = { orderId: 'order-9', key: 'press-key-of-last-visit', token: TOKEN, lines: LINES }
+
+  it('is kept from the moment the order is placed (its id, its press key, a guest’s token, its time and its lines), before Stripe is asked', async () => {
     const { press, orders } = rig({ order: [AWAITING], settle: [settled('paid')] })
     let keptWhileConfirming: unknown = null
     await press.placeOrder(
@@ -336,17 +549,18 @@ describe('the page’s own attempt, kept in the tab (W89a plan 3.5)', () => {
         },
       })
     )
-    expect(keptWhileConfirming).toEqual({ orderId: 'order-1', key: 'press-key-00000001', token: TOKEN })
+    expect(keptWhileConfirming).toEqual({ orderId: 'order-1', key: 'press-key-00000001', token: TOKEN, at: FAKE_NOW, lines: LINES })
     // Paid: let go.
     expect(orders.kept.size).toBe(0)
   })
 
-  it('on the next visit it is settled first: paid empties the bag and is that order’s confirmation', async () => {
+  it('on the next visit it is settled first: paid takes its lines out of the bag and is that order’s confirmation', async () => {
     const { press, orders, emptied, settlesSent } = rig({ settle: [settled('paid')] }, stored(GUESTS))
     expect(press.held()).toBe(true)
     expect(await press.settleAttempt(async () => null)).toEqual({ kind: 'paid', orderId: 'order-9', token: TOKEN })
     expect(settlesSent()[0]).toMatchObject({ address: '/api/v1/shop/orders/order-9/settle', body: JSON.stringify({ token: TOKEN }) })
     expect(emptied).toHaveBeenCalledTimes(1)
+    expect(emptied).toHaveBeenCalledWith(LINES)
     expect(orders.kept.size).toBe(0)
     expect(press.held()).toBe(false)
   })
@@ -379,25 +593,29 @@ describe('the page’s own attempt, kept in the tab (W89a plan 3.5)', () => {
     expect(pending.ordersSent()).toHaveLength(0)
   })
 
-  it('a signed-in customer’s is settled with their login; with nobody signed in it is let go (the Worker settles it)', async () => {
-    const theirs = { orderId: 'order-9', key: 'press-key-of-last-visit', token: null }
-    const signedIn = rig({ settle: [settled('paid')] }, stored(theirs))
+  it('a signed-in customer’s is settled with their login, and no token goes anywhere (with nobody signed in: S2, above)', async () => {
+    const signedIn = rig({ settle: [settled('paid')] }, stored(THEIRS))
     expect((await signedIn.press.settleAttempt(async () => 'login-1')).kind).toBe('paid')
-    expect(signedIn.settlesSent()[0]).toMatchObject({ address: '/api/v1/customer/orders/order-9/settle', headers: { authorization: 'Bearer login-1' } })
-
-    const signedOut = rig({ settle: [settled('paid')] }, stored(theirs))
-    expect(await signedOut.press.settleAttempt(async () => null)).toEqual({ kind: 'none' })
-    expect(signedOut.orders.sent).toHaveLength(0)
-    expect(signedOut.orders.kept.size).toBe(0)
-    expect(signedOut.emptied).not.toHaveBeenCalled()
+    expect(signedIn.settlesSent()[0]).toMatchObject({ address: '/api/v1/customer/orders/order-9/settle', body: '{}', headers: { authorization: 'Bearer login-1' } })
   })
 
   it('anything else kept under its name (an older shape, a hand-edited one) is no attempt', () => {
-    for (const kept of ['not json', '{}', '{"orderId":"","key":"k","token":null}', '{"orderId":"o","key":"k"}', '{"orderId":"o","key":"k","token":5}', 'null', '[]']) {
+    const whole = { orderId: 'o', key: 'k', token: null, at: FAKE_NOW, lines: ['line-1'] }
+    const others = [
+      'not json',
+      '{}',
+      'null',
+      '[]',
+      // W90b's own shape, before the time and the lines were kept with it.
+      '{"orderId":"o","key":"k","token":null}',
+      ...[{ orderId: '' }, { key: 5 }, { token: 5 }, { at: 'now' }, { at: -1 }, { lines: 'line-1' }, { lines: [5] }, { lines: [''] }].map((odd) => JSON.stringify({ ...whole, ...odd })),
+    ]
+    for (const kept of others) {
       const storage: AttemptStorage = { getItem: () => kept, setItem: () => {}, removeItem: () => {} }
       expect(readAttempt(storage), kept).toBeNull()
     }
-    expect(isAttempt({ orderId: 'o', key: 'k', token: null })).toBe(true)
+    expect(isAttempt(whole)).toBe(true)
+    expect(isAttempt({ ...whole, token: TOKEN, lines: [] })).toBe(true)
   })
 
   it('storage the browser refuses never stops a payment: the attempt is this page’s only', async () => {
@@ -412,10 +630,422 @@ describe('the page’s own attempt, kept in the tab (W89a plan 3.5)', () => {
         throw new Error('refused')
       },
     }
-    expect(() => keepAttempt({ orderId: 'o', key: 'k', token: null }, refuses)).not.toThrow()
+    expect(keepAttempt({ orderId: 'o', key: 'k', token: null, at: FAKE_NOW, lines: [] }, refuses)).toBe(false)
     const orders = fakeOrders({ order: [AWAITING], settle: [settled('paid')] })
-    const press = checkoutPress({ ...orders, storage: () => refuses, emptyBag: () => {} })
+    const press = checkoutPress({ ...orders, storage: () => refuses, removePaid: () => {} })
     expect((await press.placeOrder(request())).kind).toBe('paid')
+  })
+})
+
+/** A storage of its own, as a `Storage` is. */
+const storageOf = (kept: Map<string, string>): AttemptStorage => ({ getItem: (name) => kept.get(name) ?? null, setItem: (name, value) => void kept.set(name, value), removeItem: (name) => void kept.delete(name) })
+
+describe('W90b2 S7: the attempt is kept in this browser’s local storage, so a closed tab doesn’t lose it', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('is the browser’s local storage, never the tab’s session storage', () => {
+    const local = new Map<string, string>()
+    const session = new Map<string, string>()
+    vi.stubGlobal('window', { localStorage: storageOf(local), sessionStorage: storageOf(session) })
+    keepAttempt({ orderId: 'order-1', key: 'key-1', token: TOKEN, at: FAKE_NOW, lines: LINES }, browserStorage())
+    expect([...local.keys()]).toEqual([ATTEMPT_STORAGE_KEY])
+    expect(session.size).toBe(0)
+    // A new tab (a new page on the same browser) reads the same one.
+    expect(readAttempt()).toEqual({ orderId: 'order-1', key: 'key-1', token: TOKEN, at: FAKE_NOW, lines: LINES })
+    // Nothing in the checkout names the tab's storage any more.
+    for (const file of ['lib/checkout/attempt.ts', 'lib/checkout/place-order.ts', 'components/checkout/Checkout.tsx']) expect(readFileSync(path.join(WEB, file), 'utf8'), file).not.toMatch(/sessionStorage/)
+    expect(KEPT_STORAGE_KEYS).toEqual([ATTEMPT_STORAGE_KEY, PRESS_STORAGE_KEY, WAIT_STORAGE_KEY])
+  })
+
+  it('a browser that refuses storage keeps it for the page only, and nothing throws', () => {
+    vi.stubGlobal('window', {
+      get localStorage(): Storage {
+        throw new Error('The operation is insecure.')
+      },
+    })
+    const storage = browserStorage()
+    expect(keepAttempt({ orderId: 'order-m', key: 'key-m', token: null, at: FAKE_NOW, lines: [] }, storage)).toBe(true)
+    expect(readAttempt(storage)?.orderId).toBe('order-m')
+    storage.removeItem(ATTEMPT_STORAGE_KEY)
+  })
+
+  it('a closed tab: the checkout opened again in a new one settles what the first left, and takes that order’s lines out of the bag', async () => {
+    // Still being confirmed for the first tab's whole 30 seconds (sixteen asks), then paid.
+    const { press, tab, emptied, orders, settlesSent } = rig({ order: [AWAITING], settle: [...Array.from({ length: 16 }, () => settled('pending', SETTLE_WORDS.pending)), settled('paid')] })
+    // The first tab: paid at the bank, still being confirmed, and then the tab is closed.
+    let confirmed = false
+    const first = press.placeOrder(
+      request({
+        confirm: async () => {
+          confirmed = true
+          return { cardWords: null }
+        },
+      })
+    )
+    await vi.waitFor(() => expect(confirmed).toBe(true))
+    expect((await first).kind).toBe('pending')
+    const asked = settlesSent().length
+    // A new tab of the same browser: a press of its own, the same storage.
+    const second = tab()
+    expect(second.held()).toBe(true)
+    expect(await second.settleAttempt(async () => null)).toEqual({ kind: 'paid', orderId: 'order-1', token: TOKEN })
+    expect(settlesSent().length).toBe(asked + 1)
+    expect(emptied).toHaveBeenCalledWith(LINES)
+    expect(orders.kept.size).toBe(0)
+  })
+
+  it('two tabs: the same attempt, settled once; a press in the second sends nothing while the first is with the bank', async () => {
+    const { press, tab, orders, settlesSent, ordersSent, emptied } = rig({ order: [AWAITING], settle: [settled('paid')] })
+    let bankAnswers: () => void = () => {}
+    const atTheBank = new Promise<void>((answered) => (bankAnswers = answered))
+    let asking = false
+    const first = press.placeOrder(
+      request({
+        confirm: async () => {
+          asking = true
+          await atTheBank
+          return { cardWords: null }
+        },
+      })
+    )
+    await vi.waitFor(() => expect(asking).toBe(true))
+    // The second tab opens the checkout while the first is in 3D Secure: it sees the same attempt.
+    const second = tab()
+    expect(second.held()).toBe(true)
+    expect(readAttempt(orders.storage?.())?.orderId).toBe('order-1')
+    // Pay pressed there: nothing is sent (not a settle that would cancel the first tab's payment, not a second order).
+    expect(await second.placeOrder(request())).toEqual({ kind: 'busy' })
+    // Its own settle on arrival waits its turn.
+    let settledThere: PressResult | { kind: 'none' } | null = null
+    const waiting = second.settleAttempt(async () => null).then((result) => (settledThere = result))
+    await new Promise((soon) => setTimeout(soon, 20))
+    expect(settledThere).toBeNull()
+    expect(settlesSent()).toHaveLength(0)
+    expect(ordersSent()).toHaveLength(1)
+    // The bank answers; the first tab settles it: paid.
+    bankAnswers()
+    expect(await first).toEqual({ kind: 'paid', orderId: 'order-1', token: TOKEN })
+    await waiting
+    // The second tab's turn comes: there is nothing left to settle. One settle in all, the bag changed once.
+    expect(settledThere).toEqual({ kind: 'none' })
+    expect(settlesSent()).toHaveLength(1)
+    expect(emptied).toHaveBeenCalledTimes(1)
+    expect(second.held()).toBe(false)
+  })
+
+  it('two tabs: the first closed while with the bank lets its lock go (the browser does), and the second settles what it left', async () => {
+    // The browser's lock as a closed tab leaves it: let go, though what held it never finished.
+    let closeTab: () => void = () => {}
+    let held: Promise<void> | null = null
+    const lock: PressLock = async (wait, run) => {
+      if (held) {
+        if (!wait) return null
+        await held
+      }
+      held = new Promise<void>((letGo) => {
+        closeTab = () => {
+          held = null
+          letGo()
+        }
+      })
+      return run().finally(() => closeTab())
+    }
+    const orders = fakeOrders({ order: [AWAITING], settle: [settled('not_paid', SETTLE_WORDS.not_paid)] })
+    const settles = () => orders.sent.filter((sent) => sent.address.endsWith('/settle'))
+    let asking = false
+    // The first tab's press never comes back from the bank: its tab is closed while 3D Secure is open.
+    void checkoutPress({ ...orders, lock, removePaid: () => {} }).placeOrder(
+      request({
+        confirm: () => {
+          asking = true
+          return new Promise(() => {})
+        },
+      })
+    )
+    await vi.waitFor(() => expect(asking).toBe(true))
+    const second = checkoutPress({ ...orders, lock, removePaid: () => {} })
+    const waiting = second.settleAttempt(async () => null)
+    await new Promise((soon) => setTimeout(soon, 20))
+    expect(settles()).toHaveLength(0)
+    closeTab()
+    // Its turn: the attempt is still there, so this tab settles it (the Worker cancels a payment nobody finished).
+    expect(await waiting).toEqual({ kind: 'not_paid', message: SETTLE_WORDS.not_paid, cardWords: null })
+    expect(settles()).toHaveLength(1)
+    expect(orders.kept.size).toBe(0)
+  })
+
+  it('the real lock is the browser’s own between its tabs (Web Locks); a browser without it runs the press all the same', async () => {
+    const asked: { name: string; options: unknown }[] = []
+    let taken = false
+    vi.stubGlobal('navigator', {
+      locks: {
+        request: async (name: string, options: { ifAvailable?: boolean }, run: (lock: object | null) => Promise<unknown>) => {
+          asked.push({ name, options })
+          if (taken && options.ifAvailable) return run(null)
+          taken = true
+          try {
+            return await run({})
+          } finally {
+            taken = false
+          }
+        },
+      },
+    })
+    expect(await tabsLock(false, async () => 'ran')).toBe('ran')
+    // Taken by another tab: a press is told so at once; nothing runs.
+    taken = true
+    let ran = false
+    expect(
+      await tabsLock(false, async () => {
+        ran = true
+        return 'ran'
+      })
+    ).toBeNull()
+    expect(ran).toBe(false)
+    expect(asked).toEqual([
+      { name: 'paddock-checkout-press', options: { ifAvailable: true } },
+      { name: 'paddock-checkout-press', options: { ifAvailable: true } },
+    ])
+    // A settle waits its turn instead (no `ifAvailable`).
+    taken = false
+    expect(await tabsLock(true, async () => 'settled')).toBe('settled')
+    expect(asked.at(-1)).toEqual({ name: 'paddock-checkout-press', options: {} })
+    // No Web Locks at all, or a browser that refuses them here: the press runs, once.
+    vi.stubGlobal('navigator', {})
+    expect(await tabsLock(false, async () => 'ran')).toBe('ran')
+    let runs = 0
+    vi.stubGlobal('navigator', {
+      locks: {
+        request: async () => {
+          throw new DOMException('refused', 'SecurityError')
+        },
+      },
+    })
+    expect(await tabsLock(true, async () => ++runs)).toBe(1)
+    expect(runs).toBe(1)
+  })
+})
+
+describe('W90b2 item 10: the press is kept across a reload, and asked about again under its key', () => {
+  const pressKept = (orders: { kept: Map<string, string> }) => JSON.parse(orders.kept.get(PRESS_STORAGE_KEY) ?? 'null') as unknown
+
+  it('is kept as it is sent (its key, its body, whose it is, its time, its lines) and let go on any answer', async () => {
+    let keptWhileSending: unknown = null
+    const orders = fakeOrders({ order: [REFUSED] })
+    const fetched = orders.fetch
+    const press = checkoutPress({
+      ...orders,
+      newKey: () => 'press-key-00000001',
+      removePaid: () => {},
+      fetch: async (address, init) => {
+        keptWhileSending = pressKept(orders)
+        return (fetched as NonNullable<typeof fetched>)(address, init)
+      },
+    })
+    await press.placeOrder(request())
+    expect(keptWhileSending).toEqual({ key: 'press-key-00000001', body: JSON.stringify(BODY), signedIn: false, at: FAKE_NOW, lines: LINES })
+    expect(isKeptPress(keptWhileSending)).toBe(true)
+    // A refusal is an answer: let go (the next press is a new key).
+    expect(orders.kept.has(PRESS_STORAGE_KEY)).toBe(false)
+    // So is "placed": the attempt takes its place before Stripe is asked, and "paid" leaves nothing.
+    const placedThen = rig({ order: [AWAITING], settle: [settled('pending', SETTLE_WORDS.pending)] })
+    await placedThen.press.placeOrder(request())
+    expect([...placedThen.orders.kept.keys()]).toEqual([ATTEMPT_STORAGE_KEY])
+    const paidThen = rig({ order: [PAID_AT_ONCE] })
+    await paidThen.press.placeOrder(request())
+    expect(paidThen.orders.kept.size).toBe(0)
+    // No answer, and "still working" (not an answer), keep it.
+    for (const answer of ['no answer', STILL_WORKING] as const) {
+      const kept = rig({ order: [answer] })
+      await kept.press.placeOrder(request())
+      expect(readPress(kept.orders.storage?.()), String(answer)).toMatchObject({ key: 'press-key-00000001', body: JSON.stringify(BODY) })
+    }
+  })
+
+  it('after a reload with no answer the same press is sent again under the same key, with no new Turnstile token; the order it placed is settled, never paid for unasked', async () => {
+    const { press, tab, orders, ordersSent, settlesSent, emptied } = rig({ order: ['no answer', AWAITING], settle: [settled('not_paid', SETTLE_WORDS.not_paid)] })
+    expect(await press.placeOrder(request())).toEqual({ kind: 'no_answer' })
+    // The reload: a new page, with nothing in memory. It finds the press, and holds the email check until it knows.
+    const reloaded = tab()
+    expect(reloaded.held()).toBe(true)
+    expect(await reloaded.settleAttempt(async () => null)).toEqual({ kind: 'not_paid', message: SETTLE_WORDS.not_paid, cardWords: null })
+    const [first, again] = ordersSent()
+    expect(again?.address).toBe('/api/v1/shop/orders')
+    expect(again?.headers['idempotency-key']).toBe(first?.headers['idempotency-key'])
+    expect(again?.body).toBe(first?.body)
+    // No live press, so no new token: the Worker answers a key it took from what it stored, and refuses one it never saw.
+    expect(first?.headers['turnstile-token']).toBe('turnstile-1')
+    expect(again?.headers).not.toHaveProperty('turnstile-token')
+    // The order the Worker had placed is settled (its payment was never handed to this page), and nothing is held.
+    expect(settlesSent()).toHaveLength(1)
+    expect(orders.kept.size).toBe(0)
+    expect(emptied).not.toHaveBeenCalled()
+    expect(reloaded.held()).toBe(false)
+  })
+
+  it('each answer to the press asked about again: paid is that order; a press the Worker never saw is let go without a word; no answer keeps it', async () => {
+    // Paid at once (nothing was left to pay): that order, and its own lines leave the bag.
+    const paid = rig({ order: ['no answer', PAID_AT_ONCE] })
+    await paid.press.placeOrder(request())
+    expect(await paid.tab().settleAttempt(async () => null)).toEqual({ kind: 'paid', orderId: 'order-1', token: TOKEN })
+    expect(paid.emptied).toHaveBeenCalledWith(LINES)
+    expect(paid.orders.kept.size).toBe(0)
+
+    // Never seen (the Worker's gate, 403, nothing written), or a refusal it stored: nothing was placed, nothing to say.
+    for (const answer of [NEVER_SEEN, REFUSED, SWITCHED_OFF, refusedWith(403, { reason: 'email_needs_code', message: WEBSITE_WORDS.email_needs_code })]) {
+      const gone = rig({ order: ['no answer', answer] })
+      await gone.press.placeOrder(request())
+      expect(await gone.tab().settleAttempt(async () => null), JSON.stringify(answer)).toEqual({ kind: 'none' })
+      expect(gone.orders.kept.size, JSON.stringify(answer)).toBe(0)
+      expect(gone.settlesSent()).toHaveLength(0)
+    }
+
+    // No answer again, or a fault the Worker answered: nothing is known, so it is kept, and the page says it couldn't reach the checkout.
+    for (const answer of ['no answer', { status: 500, body: { ok: false, error: { code: 'INTERNAL', message: 'x' } } }] as const) {
+      const still = rig({ order: ['no answer', answer] })
+      await still.press.placeOrder(request())
+      expect(await still.tab().settleAttempt(async () => null), JSON.stringify(answer)).toEqual({ kind: 'no_answer' })
+      expect(still.orders.kept.has(PRESS_STORAGE_KEY)).toBe(true)
+    }
+
+    // Still being worked on: asked again 2 seconds apart, then the Worker's words, the press kept.
+    const working = rig({ order: ['no answer', STILL_WORKING] })
+    await working.press.placeOrder(request())
+    expect(await working.tab().settleAttempt(async () => null)).toMatchObject({ kind: 'refused', refusal: { reason: 'still_working' } })
+    expect(working.ordersSent()).toHaveLength(1 + 1 + STILL_WORKING_TRIES)
+    expect(working.orders.kept.has(PRESS_STORAGE_KEY)).toBe(true)
+
+    // "Payment unconfirmed": nothing can be charged; the wait is kept and the Worker's words shown, as at a press.
+    const unconfirmed = rig({ order: ['no answer', refusedWith(502, { reason: 'payment_unconfirmed', message: WEBSITE_WORDS.payment_unconfirmed, orderId: 'order-1' })] })
+    await unconfirmed.press.placeOrder(request())
+    expect(await unconfirmed.tab().settleAttempt(async () => null)).toMatchObject({ kind: 'refused', refusal: { reason: 'payment_unconfirmed', message: WEBSITE_WORDS.payment_unconfirmed } })
+    expect([...unconfirmed.orders.kept.keys()]).toEqual([WAIT_STORAGE_KEY])
+  })
+
+  it('an order the reload finds is only ever settled: Stripe is never asked for a payment nobody pressed for', async () => {
+    const { press, tab, settlesSent } = rig({ order: ['no answer', placed({ orderId: 'order-1', status: 'pending_payment', payment: { kind: 'payment', clientSecret: 'pi_1_secret_1', amount: '45.00', savedCard: true } })], settle: [settled('not_paid', SETTLE_WORDS.not_paid)] })
+    const asked = request({ signedIn: true, loginToken: async () => 'login-1' })
+    await press.placeOrder(asked)
+    expect((await tab().settleAttempt(async () => 'login-1')).kind).toBe('not_paid')
+    // Their saved card was on the payment: the page did not confirm it.
+    expect(asked.confirm).not.toHaveBeenCalled()
+    expect(settlesSent()).toHaveLength(1)
+  })
+
+  it('a signed-in customer’s press is theirs alone to ask about (S2): with nobody signed in nothing is sent or cleared, until it is 25 minutes old', async () => {
+    const { press, tab, orders, ordersSent } = rig({ order: ['no answer', PAID_AT_ONCE] })
+    await press.placeOrder(request({ signedIn: true, loginToken: async () => 'login-1' }))
+    const reloaded = tab()
+    expect(await reloaded.settleAttempt(async () => null)).toMatchObject({ kind: 'refused', refusal: { reason: null, message: WORDS.logInAgain } })
+    expect(ordersSent()).toHaveLength(1)
+    expect(orders.kept.has(PRESS_STORAGE_KEY)).toBe(true)
+    // A login the Worker won't take is not an answer about the press either.
+    const refused = rig({ order: ['no answer', UNAUTHORISED] })
+    await refused.press.placeOrder(request({ signedIn: true, loginToken: async () => 'login-1' }))
+    expect(await refused.tab().settleAttempt(async () => 'login-run-out')).toMatchObject({ kind: 'refused', refusal: { message: WORDS.logInAgain } })
+    expect(refused.orders.kept.has(PRESS_STORAGE_KEY)).toBe(true)
+    // Signed in again: asked about, with their login.
+    expect(await reloaded.settleAttempt(async () => 'login-2')).toEqual({ kind: 'paid', orderId: 'order-1', token: TOKEN })
+    expect(ordersSent()[1]?.headers.authorization).toBe('Bearer login-2')
+    // Too old to matter (the Worker has undone an order nobody could pay for): let go unasked.
+    const old = rig({ order: ['no answer', PAID_AT_ONCE] })
+    await old.press.placeOrder(request({ signedIn: true, loginToken: async () => 'login-1' }))
+    await old.orders.wait?.(LET_GO_AFTER_MS)
+    expect(await old.tab().settleAttempt(async () => null)).toEqual({ kind: 'none' })
+    expect(old.orders.kept.size).toBe(0)
+    expect(old.ordersSent()).toHaveLength(1)
+  })
+
+  it('Pay pressed again with the very same body goes again itself under the kept key, with a fresh token (a live press may place the order)', async () => {
+    const { press, tab, keysSent, ordersSent } = rig({ order: ['no answer', PAID_AT_ONCE] })
+    await press.placeOrder(request())
+    // After a reload too: the key is the browser's now, not the page's memory.
+    const reloaded = tab()
+    expect((await reloaded.placeOrder(request())).kind).toBe('paid')
+    expect(keysSent()).toEqual(['press-key-00000001', 'press-key-00000001'])
+    expect(ordersSent()[1]?.headers['turnstile-token']).toBe('turnstile-1')
+  })
+
+  it('Pay pressed with another body: the kept press is asked about first, and its order, if paid, is the answer (no second order)', async () => {
+    const { press, keysSent, ordersSent } = rig({ order: ['no answer', PAID_AT_ONCE] })
+    await press.placeOrder(request())
+    expect(await press.placeOrder(request({ body: OTHER_BODY }))).toEqual({ kind: 'paid', orderId: 'order-1', token: TOKEN })
+    expect(keysSent()).toEqual(['press-key-00000001', 'press-key-00000001'])
+    expect(ordersSent().every((sent) => sent.body === JSON.stringify(BODY))).toBe(true)
+    // With no answer about it, the new press is not sent either: nothing is placed on top of an order nobody can see.
+    const silent = rig({ order: ['no answer'] })
+    await silent.press.placeOrder(request())
+    expect(await silent.press.placeOrder(request({ body: OTHER_BODY }))).toEqual({ kind: 'no_answer' })
+    expect(silent.ordersSent().every((sent) => sent.body === JSON.stringify(BODY))).toBe(true)
+  })
+
+  it('anything else kept under the press’s name is no press', () => {
+    const whole = { key: 'k', body: '{}', signedIn: false, at: FAKE_NOW, lines: [] }
+    expect(isKeptPress(whole)).toBe(true)
+    for (const odd of [{ key: '' }, { body: 5 }, { body: '' }, { signedIn: 'no' }, { at: null }, { lines: null }]) expect(isKeptPress({ ...whole, ...odd }), JSON.stringify(odd)).toBe(false)
+    for (const kept of ['not json', '{}', 'null', '[]']) expect(readPress({ getItem: () => kept, setItem: () => {}, removeItem: () => {} }), kept).toBeNull()
+  })
+})
+
+describe('W90b2 item 15: a paid order takes its own lines out of the bag, and no others', () => {
+  const input = checkoutInput(ALL_SECTIONS_BAG, { ...NO_FIELDS }, null)
+  const ids = (kind: string) => ALL_SECTIONS_BAG.filter((item) => item.kind === kind).map((item) => item.lineId)
+
+  it('the lines the order holds are the lines it sends: the kept ones, and the membership or pass with them', () => {
+    const all = { keptBookings: [0], keptEvents: [0], keptProducts: (input.products ?? []).map((_line, index) => index), keptGiftCards: (input.giftCards ?? []).map((_line, index) => index) }
+    const sent = orderLines({ input, items: ALL_SECTIONS_BAG, ...all })
+    expect(sent.sort()).toEqual(ALL_SECTIONS_BAG.map((item) => item.lineId).sort())
+    expect(sent.length).toBeGreaterThan(2)
+    // A line the quote left out is not sent, so it is not the order's: it stays in the bag when the order is paid.
+    const without = orderLines({ input, items: ALL_SECTIONS_BAG, ...all, keptBookings: [], keptEvents: [] })
+    expect(without).not.toEqual(expect.arrayContaining(ids('booking')))
+    expect(without).not.toEqual(expect.arrayContaining(ids('event')))
+    expect(without).toEqual(expect.arrayContaining(ids('product')))
+    // A membership or a pass is the order's when the order names one.
+    const withMembership = checkoutInput(WITH_MEMBERSHIP_BAG, { ...NO_FIELDS }, null)
+    const membership = WITH_MEMBERSHIP_BAG.filter((item) => item.kind === 'membership').map((item) => item.lineId)
+    expect(membership).toHaveLength(1)
+    expect(orderLines({ input: withMembership, items: WITH_MEMBERSHIP_BAG, keptBookings: [], keptEvents: [], keptProducts: [], keptGiftCards: [] })).toEqual(membership)
+    expect(orderLines({ input: { ...withMembership, membership: null }, items: WITH_MEMBERSHIP_BAG, keptBookings: [], keptEvents: [], keptProducts: [], keptGiftCards: [] })).toEqual([])
+  })
+
+  it('every way an order ends paid takes exactly the lines it was sent with: at once, by card, on a later visit, and after a reload', async () => {
+    const paidAtOnce = rig({ order: [PAID_AT_ONCE] })
+    await paidAtOnce.press.placeOrder(request({ lines: ['a', 'b'] }))
+    expect(paidAtOnce.emptied.mock.calls).toEqual([[['a', 'b']]])
+
+    const byCard = rig({ order: [AWAITING], settle: [settled('paid')] })
+    await byCard.press.placeOrder(request({ lines: ['c'] }))
+    expect(byCard.emptied.mock.calls).toEqual([[['c']]])
+
+    // On a later visit the lines are the attempt's own, as kept: a line added to the bag since is not among them.
+    const later = rig({ settle: [settled('paid')] }, keptAttempt({ orderId: 'order-9', key: 'k', token: TOKEN, lines: ['d', 'e'] }))
+    await later.press.settleAttempt(async () => null)
+    expect(later.emptied.mock.calls).toEqual([[['d', 'e']]])
+
+    const reloaded = rig({ order: ['no answer', PAID_AT_ONCE] })
+    await reloaded.press.placeOrder(request({ lines: ['f'] }))
+    await reloaded.tab().settleAttempt(async () => null)
+    expect(reloaded.emptied.mock.calls).toEqual([[['f']]])
+
+    // An order the reload finds awaiting its payment, that turns out paid (Stripe's notice finished it): the press's own lines.
+    const found = rig({ order: ['no answer', AWAITING], settle: [settled('paid')] })
+    await found.press.placeOrder(request({ lines: ['g', 'h'] }))
+    expect(await found.tab().settleAttempt(async () => null)).toEqual({ kind: 'paid', orderId: 'order-1', token: TOKEN })
+    expect(found.emptied.mock.calls).toEqual([[['g', 'h']]])
+  })
+
+  it('the bag’s lines are taken out in one place, the bag’s own, and nothing empties the bag any more', () => {
+    const files = ['lib/checkout', 'components/modules/checkout', 'components/checkout', 'lib/shop'].flatMap((folder) =>
+      readdirSync(path.join(WEB, folder))
+        .filter((name) => /\.tsx?$/.test(name) && !/\.(test|stories)\.tsx?$/.test(name))
+        .map((name) => `${folder}/${name}`)
+    )
+    const naming = files.filter((file) => /removePaid\(/.test(readFileSync(path.join(WEB, file), 'utf8')))
+    expect(naming).toEqual(['lib/checkout/place-order.ts', 'lib/shop/bag.ts'])
+    // In the press: called once, where an order is paid.
+    expect(readFileSync(path.join(WEB, 'lib/checkout/place-order.ts'), 'utf8').match(/deps\.removePaid\(/g)).toHaveLength(1)
+    for (const file of files) expect(readFileSync(path.join(WEB, file), 'utf8'), file).not.toMatch(/emptyBag/)
   })
 })
 
@@ -623,8 +1253,27 @@ describe('a guest’s token: never logged, never in an address, never in what th
 
   it('the confirmation’s address is one function: the checkout’s and Book now’s land the same way', () => {
     expect(confirmationAddress('order-1')).toBe('/checkout/confirmation/order-1')
-    expect(confirmationAddress('order-1', 'a token/with?odd=signs')).toBe('/checkout/confirmation/order-1?token=a%20token%2Fwith%3Fodd%3Dsigns')
     expect(bookNowLanding).toBe(confirmationAddress)
+  })
+
+  it('W90b2 S5: a guest’s token goes after "#", which never leaves the browser: not in the path, not in the query', () => {
+    expect(confirmationAddress('order-1', 'a token/with?odd=signs')).toBe('/checkout/confirmation/order-1#token=a%20token%2Fwith%3Fodd%3Dsigns')
+    const address = new URL(confirmationAddress('2f4e9b6c-1d3a-4c5e-8f70-123456789abc', TOKEN), 'https://paddock.test')
+    // What a browser sends for it (the request line, and the Referer of what the page asks next) is the address without its fragment.
+    const sent = `${address.origin}${address.pathname}${address.search}`
+    expect(sent).toBe('https://paddock.test/checkout/confirmation/2f4e9b6c-1d3a-4c5e-8f70-123456789abc')
+    expect(sent).not.toContain(TOKEN)
+    expect(address.search).toBe('')
+    expect(address.hash).toBe(`#token=${TOKEN}`)
+    // The page reads it back as it was given.
+    expect(decodeURIComponent(new URL(confirmationAddress('order-1', 'a token/with?odd=signs'), 'https://paddock.test').hash.slice('#token='.length))).toBe('a token/with?odd=signs')
+  })
+
+  it('W90b2 S5, the belt: Cloudflare’s stored request logs keep nothing after "?" either', () => {
+    const wrangler = readFileSync(path.join(WEB, 'wrangler.jsonc'), 'utf8')
+    const observability = /"observability": \{[\s\S]*?\n {2}\}/.exec(wrangler)?.[0] ?? ''
+    expect(observability).toMatch(/\n {4}"redact_query_string": true,\n/)
+    expect(observability).toMatch(/"invocation_logs": true/)
   })
 })
 
@@ -667,6 +1316,19 @@ describe('the wallet’s sheet: the Worker’s own figure, digit for digit', () 
     expect(walletFor({ toPay: '45.00', cardNeeded: false, membershipTerms: terms })).toBeNull()
     expect(walletFor({ toPay: '0.00', cardNeeded: true, membershipTerms: null })).toBeNull()
     expect(walletFor({ toPay: 'lots', cardNeeded: true, membershipTerms: null })).toBeNull()
+  })
+
+  it('WQ153: a membership with nothing to pay today (its card is only saved) is the one case the button reads JOIN NOW', () => {
+    const terms = { today: '0.00', recurring: '45.00', billing: 'monthly' as const, renewsFrom: '2026-12-12', minimumMonths: 2 }
+    expect(cardSaveOnly({ toPay: '0.00', cardNeeded: true, membershipTerms: terms })).toBe(true)
+    // Something to pay today, no membership, or no card asked for at all (Book now): not it.
+    expect(cardSaveOnly({ toPay: '45.00', cardNeeded: true, membershipTerms: terms })).toBe(false)
+    expect(cardSaveOnly({ toPay: '0.00', cardNeeded: true, membershipTerms: null })).toBe(false)
+    expect(cardSaveOnly({ toPay: '0.00', cardNeeded: false, membershipTerms: terms })).toBe(false)
+    expect(cardSaveOnly({ toPay: 'lots', cardNeeded: true, membershipTerms: terms })).toBe(false)
+    // It is exactly when a wallet's sheet would only save the card.
+    for (const toPay of ['0.00', '45.00']) for (const cardNeeded of [true, false]) for (const membershipTerms of [terms, null]) expect(cardSaveOnly({ toPay, cardNeeded, membershipTerms })).toBe(walletFor({ toPay, cardNeeded, membershipTerms })?.mode === 'setup')
+    expect([COPY.joinNow, COPY.payNow, COPY.bookNow]).toEqual(['Join Now', 'Pay Now', 'Book now'])
   })
 
   it('a wallet is the way to pay only while its button can be drawn: otherwise the customer’s usual way', () => {

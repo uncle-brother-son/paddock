@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { bagQuoteInputSchema, type BagBookingAnswer, type BagQuoteOutput } from '@/contracts/bag'
 
-import { addToBag, BAG_LIMITS, bagCount, bagStore, bookingDaysInBag, isBagItem, productDetail, quoteInput, removeFromBag, replaceBooking, SAFE_STORAGE, setCount, type BagItem, type BagShow } from './bag'
+import { addToBag, BAG_LIMITS, BAG_STORAGE_KEY, bagCount, bagStore, bookingDaysInBag, isBagItem, productDetail, quoteInput, removeFromBag, removePaid, replaceBooking, SAFE_STORAGE, setCount, type BagItem, type BagShow } from './bag'
 import { askBagQuote, bagLines, bagTotals, bookingRows, canCheckOut, CUSTOMER_BAG_QUOTE, eventRows, lineFigure, PUBLIC_BAG_QUOTE, reducedProducts } from './bag-quote'
 
 // Brief W87: the bag. Kept in the browser with a line id each; what adding does; what the Worker's bag quote is asked
@@ -169,6 +169,42 @@ describe('kept in the browser (item 1)', () => {
     expect(isBagItem({ ...kept, kind: 'voucher' })).toBe(false)
     expect(isBagItem({ ...kept, lineId: 'x'.repeat(65) })).toBe(false)
     expect(isBagItem({ product: 'tee', size: 'M' })).toBe(false)
+  })
+})
+
+describe('W90b2 item 15: a paid order takes its own lines out of the bag, and no others', () => {
+  /** What this browser's storage holds for the bag. */
+  const kept = (): { state: { items: BagItem[] }; version: number } => JSON.parse(String(SAFE_STORAGE.getItem(BAG_STORAGE_KEY))) as { state: { items: BagItem[] }; version: number }
+
+  it('takes out the lines named and leaves the rest: a line the checkout left out stays in the bag', async () => {
+    addToBag({ product: 'tee', size: 'M' }, SHOW)
+    addToBag({ product: 'tee', size: 'L' }, SHOW)
+    addToBag({ event: 'full-moon', quantity: 2 }, SHOW)
+    const [medium, large, event] = items() as [BagItem, BagItem, BagItem]
+    await removePaid([medium.lineId, event.lineId])
+    expect(items()).toEqual([large])
+    expect(bagCount(items())).toBe(1)
+    expect(bagStore.getState().added).toBeNull()
+    // A line the bag no longer holds changes nothing; no lines at all changes nothing.
+    await removePaid(['a-line-long-gone'])
+    await removePaid([])
+    expect(items()).toEqual([large])
+    await removePaid([large.lineId])
+    expect(items()).toEqual([])
+    expect(kept().state.items).toEqual([])
+  })
+
+  it('reads the bag from this browser again first: a line another tab added since this page read it is kept', async () => {
+    addToBag({ product: 'tee', size: 'M' }, SHOW)
+    const [paidFor] = items() as [BagItem]
+    // Another tab adds a line: this browser's storage holds it; this page's own bag has not read it.
+    const added: BagItem = { ...paidFor, lineId: 'line-from-another-tab' }
+    const stored = kept()
+    SAFE_STORAGE.setItem(BAG_STORAGE_KEY, JSON.stringify({ ...stored, state: { items: [...stored.state.items, added] } }))
+    expect(items()).toEqual([paidFor])
+    await removePaid([paidFor.lineId])
+    expect(items()).toEqual([added])
+    expect(kept().state.items).toEqual([added])
   })
 })
 

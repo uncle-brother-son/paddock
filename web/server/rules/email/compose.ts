@@ -12,11 +12,16 @@
 //  - staff_new_order: what an order needs sending or getting ready, to the club's address.
 // A link's token is signed as at the row's own time, so every try makes the same email (Resend's key refuses a
 // different one for the same key: drain.ts).
+// W90b2 (the W90b review's S5; the lead's call): a link's token goes after `#`, never in the path or the query:
+// `/checkout/confirmation/<order>#token=…`, `/checkout/confirmation/<order>/receipt#token=…` and `/waiver#<link>`. What
+// follows `#` stays in the browser, so a token is in no request line, no Referer and no stored request log (Cloudflare
+// keeps each request's address and headers; its own redaction left some tokens whole). The page reads `location.hash`
+// and sends the token in a request's body, as every link route takes it.
 // W89f2 (WQ146, WQ147): the confirmation's product, event and gift card cards, and the welcome's plan card, show their
 // first picture from Sanity, read when the email is made (pictures.ts), best-effort: a read that fails or is late leaves
 // the boxes empty and the email still goes. So a later try can differ from an earlier one by its pictures; a try whose
 // answer was lost and is made again differently is answered "key already used" by Resend, which drain.ts reads as sent
-// (the first went), so it is still sent once.
+// only when an earlier try of that row had no answer (W90b2, S6), so it is still sent once.
 import 'server-only'
 import { createElement, type ReactElement } from 'react'
 import { render, toPlainText } from 'react-email'
@@ -372,7 +377,7 @@ async function orderConfirmation(db: Queryable, row: OutboxRow, config: EmailCon
   if (read.status !== 'confirmed' || !read.order) return { kind: 'skip', reason: 'not_paid' }
   if (!config.linkSecret) return linkMissing
   const token = await signLinkToken('order', row.order_id, ORDER_TOKEN_DAYS, config.linkSecret, Date.parse(row.created_at))
-  const viewOrderUrl = `${config.site}/checkout/confirmation/${row.order_id}?token=${token}`
+  const viewOrderUrl = `${config.site}/checkout/confirmation/${row.order_id}#token=${token}`
   const pictures = await picturesFor(config, confirmationPictureAsk(read.order))
   const props = orderConfirmationProps(
     read.order,
@@ -380,7 +385,7 @@ async function orderConfirmation(db: Queryable, row: OutboxRow, config: EmailCon
     {
       site: config.site,
       viewOrderUrl,
-      receiptUrl: `${config.site}/checkout/confirmation/${row.order_id}/receipt?token=${token}`,
+      receiptUrl: `${config.site}/checkout/confirmation/${row.order_id}/receipt#token=${token}`,
       helpUrl: config.clubAddress ? `mailto:${config.clubAddress}?subject=${encodeURIComponent(`Help with order ${read.orderNumber}`)}` : null,
     },
     pictures
@@ -407,7 +412,7 @@ async function waiverEmail(db: Queryable, row: OutboxRow, config: EmailConfig, s
   if (!to) return { kind: 'skip', reason: 'no_email' }
   if (!config.linkSecret) return linkMissing
   const link = await signWaiverLinkWith(kind, row.subject_id, config.linkSecret, Date.parse(row.created_at))
-  const base = { site: config.site, guestFirstName: view.guest.firstName, kind: view.booking.kind, what: view.booking.name, when: waiverWhen(view.booking), waiverUrl: `${config.site}/waiver/${link}` }
+  const base = { site: config.site, guestFirstName: view.guest.firstName, kind: view.booking.kind, what: view.booking.name, when: waiverWhen(view.booking), waiverUrl: `${config.site}/waiver#${link}` }
   if (!signed) {
     const element = createElement(GuestWaiverInviteEmail, { ...base, bookedBy: view.bookedBy ?? '', eventWaiver: view.waivers?.event !== null && view.waivers?.event !== undefined })
     return { kind: 'email', email: { to, subject: WAIVER_EMAIL_WORDS.invite.subject, ...(await rendered(element)), attachments: [] } }

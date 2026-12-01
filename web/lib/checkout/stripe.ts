@@ -17,6 +17,7 @@ import type {
   WalletOptions,
   WalletsHere,
 } from './payment-seam'
+import { publishableKey } from './publishable-key'
 
 // W90b (WQ152; W89a plan L8): Stripe in the browser, the checkout's real payment seam (payment-seam.ts says what the
 // page asks of it). Stripe.js is loaded from js.stripe.com only when the checkout asks for it (`@stripe/stripe-js/pure`:
@@ -32,8 +33,12 @@ import type {
 // Cards only, everywhere: no Payment Element, no Link (the card number's Link button is off), and of the wallet
 // button's payment methods only the wallet chosen.
 
-/** The build variable's value (Next writes it in at build time). Publishable: it is meant to be in the page. */
-export const STRIPE_PUBLISHABLE_KEY = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY ?? ''
+/**
+ * The build variable's value (Next writes it in at build time). Publishable: it is meant to be in the page. W90b2 (the
+ * W90b review's S9): used only when it is a publishable key by its start (`pk_test_`, `pk_live_`); the build itself
+ * stops on anything else (next.config.ts), so a secret key set here by mistake never reaches a page.
+ */
+export const STRIPE_PUBLISHABLE_KEY = publishableKey(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY)
 
 let loading: Promise<Stripe | null> | null = null
 

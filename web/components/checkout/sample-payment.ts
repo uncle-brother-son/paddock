@@ -1,6 +1,6 @@
-import type { AttemptStorage } from '@/lib/checkout/attempt'
+import { ATTEMPT_STORAGE_KEY, type AttemptStorage } from '@/lib/checkout/attempt'
 import type { CardFieldName, PaymentSeam, StripeOutcome, WalletsHere } from '@/lib/checkout/payment-seam'
-import type { PressDeps } from '@/lib/checkout/place-order'
+import type { PressDeps, PressLock } from '@/lib/checkout/place-order'
 
 // W90b: Stripe and the Worker's order routes as the stories and the page's tests fake them. Nothing here reaches
 // Stripe or the Worker: a fake card field is a plain box that only says whether it looks whole, the wallet's button is a
@@ -134,20 +134,51 @@ export const settled = (status: 'paid' | 'pending' | 'not_paid', message?: strin
 export type FakeOrders = Partial<PressDeps> & {
   /** Every request sent, in order: its address, its headers and its body as text. */
   sent: { address: string; headers: Record<string, string>; body: string }[]
-  /** What the tab's storage holds now. */
+  /** What the browser's storage holds now. */
   kept: Map<string, string>
   /** Lets a settle that was held (`settleHeld`) answer. */
   release: () => void
 }
 
+/** When the faked clock starts (epoch milliseconds). */
+export const FAKE_NOW = 1_800_000_000_000
+
+/** What an earlier visit left in the browser's storage: an order awaiting its payment (W90b2: with its time and its lines). */
+export const keptAttempt = (attempt: { orderId: string; key: string; token: string | null; at?: number; lines?: string[] }): Map<string, string> =>
+  new Map([[ATTEMPT_STORAGE_KEY, JSON.stringify({ at: FAKE_NOW - 60_000, lines: [], ...attempt })]])
+
+/**
+ * The browser's lock between its tabs, faked (W90b2, S7): one holder at a time. A press that finds it taken is told
+ * so at once; a settle waits its turn. Two presses given the same one are two tabs of one browser.
+ */
+export function fakeLock(): PressLock {
+  let queued = 0
+  let last: Promise<unknown> = Promise.resolve()
+  return async (wait, run) => {
+    if (!wait && queued > 0) return null
+    queued += 1
+    const turn = last.then(run)
+    last = turn.then(
+      () => {
+        queued -= 1
+      },
+      () => {
+        queued -= 1
+      }
+    )
+    return turn
+  }
+}
+
 /**
  * The Worker's two order routes and their settles, faked: each answers its script in order (the last answer again,
  * once it runs out). Time is the story's own: a wait takes no time, and moves the clock on by what was waited.
- * `settleHeld`: settle's answer waits until the story lets it go (the Worker taking its time).
+ * `settleHeld`: settle's answer waits until the story lets it go (the Worker taking its time). The lock between tabs is
+ * the fake's own, so two presses made from one fake are two tabs of one browser, and no story waits on another's.
  */
 export function fakeOrders(script: { order?: readonly FakeAnswer[]; settle?: readonly FakeAnswer[]; settleHeld?: boolean }, kept: Map<string, string> = new Map()): FakeOrders {
   const sent: FakeOrders['sent'] = []
-  let clock = 1_800_000_000_000
+  let clock = FAKE_NOW
   let orders = 0
   let settles = 0
   let release = () => {}
@@ -175,5 +206,6 @@ export function fakeOrders(script: { order?: readonly FakeAnswer[]; settle?: rea
       clock += ms
     },
     now: () => clock,
+    lock: fakeLock(),
   }
 }

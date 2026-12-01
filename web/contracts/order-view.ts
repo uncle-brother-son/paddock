@@ -139,7 +139,11 @@ export const orderViewMembershipSchema = z.strictObject({
   sessionsPerMonth: z.number().int().nullable(),
   unlimited: z.boolean(),
   addOnsPerMonth: z.number().int(),
-  /** The customer's one saved card, which renews it ("Card for renewals"). */
+  /**
+   * The card that renews it ("Card for renewals"). Signed in: the customer's one saved card, as it is today. By a link
+   * (and in the confirmation email): the order's own card, the one that paid it or that it saved, or null; never a card
+   * saved on the account since (W90b2).
+   */
   renewalCard: z.strictObject({ brand: z.string().nullable(), last4: z.string() }).nullable(),
 })
 
@@ -216,7 +220,8 @@ export const orderViewOutputSchema = z.strictObject({
 export type OrderViewOutput = z.infer<typeof orderViewOutputSchema>
 
 /**
- * A waiver page's read and its Sign: the guest's own link (`/waiver/<link>`), in the body. Sign needs the tick, and
+ * A waiver page's read and its Sign: the guest's own link (the page's address is `/waiver#<link>`, W90b2: after `#`, so
+ * it reaches no request line or log), in the body. Sign needs the tick, and
  * (W89f) the versions of what the page showed: `version`, the Health & Safety info page's last published time as the
  * page's own Sanity read gave it (its `_updatedAt`); `eventVersion`, for an event with its own waiver, `waivers.event.
  * version` as this read gave it. Either one not the version now: nothing signed (`waiver_changed`).

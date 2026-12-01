@@ -164,8 +164,15 @@ export const CHECKOUT_COPY = {
   payNow: 'Pay Now',
   /** PaymentMethods Type=nothing says "Press Book now to confirm."; the plan names the button BOOK NOW. */
   bookNow: 'Book now',
+  /** WQ153 (Wayne, 1 Dec): a membership with nothing to pay today (its card is only saved): the button reads JOIN NOW. */
+  joinNow: 'Join Now',
   /** Not drawn (WQ109): what a screen reader hears while Pay works. */
   paying: 'Checking your order',
+  /**
+   * W90b2 (the W90b review's noticed 1). Not drawn: the press under the page's fault words when it couldn't learn who is
+   * signed in (it asks again).
+   */
+  tryAgain: 'Try again',
 
   // --- The page's own checks, in CheckoutNotice and under each field. Figma's samples where it draws them ("Please
   // accept the Terms & Conditions"); the field words are the Worker's own (checkout-words.ts), repeated here only for
@@ -217,8 +224,13 @@ export const PAYMENT_WORDS = {
   noAnswer: 'We couldn’t reach the checkout just now. Nothing has been charged. Please try again.',
   /** Turnstile gave no token, so nothing was sent. */
   securityCheck: 'We couldn’t run the security check just now. Please try again.',
-  /** A signed-in customer's login has ended. */
+  /** A signed-in customer's login has ended, found before anything is sent (W90b2, S1: the only time this is said). */
   signInAgain: 'Please log in again to carry on. Nothing has been charged.',
+  /**
+   * W90b2 (S2): something of a signed-in customer's is kept in this browser (an order not yet settled, or a press that
+   * had no answer) and nobody is signed in to ask about it. It may have been paid, so this never says nothing was charged.
+   */
+  logInAgain: 'Please log in again to carry on.',
   /** A refusal with no reason the page knows. */
   cannotPlace: 'We couldn’t place your order. Nothing has been charged. Please check your order and try again, or get in touch.',
   /** An answer the page can't read: it can't say whether the order was placed. */

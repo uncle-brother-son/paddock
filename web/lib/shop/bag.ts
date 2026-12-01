@@ -337,11 +337,18 @@ export function removeFromBag(lineId: string): void {
 }
 
 /**
- * W90b (W89a plan 3.1 step 8, backend log 18): the bag emptied, and the header's count with it. Only ever called when
- * an order is paid (lib/checkout/place-order.ts): a payment that failed, or one still being confirmed, keeps the bag.
+ * W90b (W89a plan 3.1 step 8, backend log 18): what a paid order held is taken out of the bag, and the header's count
+ * follows. Only ever called when an order is paid (lib/checkout/place-order.ts): a payment that failed, or one still
+ * being confirmed, keeps the bag.
+ *
+ * W90b2 (item 15): only the lines the order held, by their ids. A line the checkout left out as unavailable stays, and
+ * so does one added in another tab after the order was placed: the bag is read from this browser's storage again
+ * first, so what is taken from is the bag as it is now, not as this page last knew it.
  */
-export function emptyBag(): void {
-  bagStore.setState({ items: [], added: null })
+export async function removePaid(lineIds: readonly string[]): Promise<void> {
+  await bagStore.persist.rehydrate()
+  const paid = new Set(lineIds)
+  bagStore.setState({ items: items().filter((item) => !paid.has(item.lineId)), added: null })
 }
 
 /** The London days of the sessions in the bag (WQ116: one booking a day), but the line being changed. */

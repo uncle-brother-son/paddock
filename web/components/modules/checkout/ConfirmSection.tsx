@@ -26,6 +26,8 @@ export type ConfirmSectionProps = {
   notice?: CheckoutNoticeContent | null
   /** NOTHING LEFT TO PAY: the button is Book now (Figma Member (Session)); else Pay Now. */
   nothingToPay: boolean
+  /** WQ153: a membership with nothing to pay today (its card is only saved): the button is Join Now. */
+  joining?: boolean
   /** WQ109: Pay is working; its ring shows and it can't be pressed again. */
   paying: boolean
   onPay: () => void
@@ -48,12 +50,13 @@ function Tick({ path, checked, onChange, error, children }: { path: string; chec
 
 /**
  * Figma "ConfirmSection" (05 Modules > Checkout, 950:12518): the ticks (Checkbox, not wrapped, 16px apart), Figma's
- * `showError` CheckoutNotice, and the Pay button (Button Type=primary, Big=Yes: "Pay Now", or "Book now" when nothing
- * is left to pay), 32px between the three. The ticks: the safety disclaimer (a session or an event the customer
- * attends), the Event Waiver (an event they attend), the Terms & Conditions (always). Each tick's link opens its page
- * in a popup (WQ94); it is a button inside the words, so pressing it never ticks the box.
+ * `showError` CheckoutNotice, and the Pay button (Button Type=primary, Big=Yes: "Pay Now", "Book now" when nothing
+ * is left to pay, or (WQ153) "Join Now" for a membership with nothing to pay today), 32px between the three. The ticks:
+ * the safety disclaimer (a session or an event the customer attends), the Event Waiver (an event they attend), the
+ * Terms & Conditions (always). Each tick's link opens its page in a popup (WQ94); it is a button inside the words, so
+ * pressing it never ticks the box.
  */
-export function ConfirmSection({ ticks, agreed, onAgreed, errors = {}, onOpen, notice = null, nothingToPay, paying, onPay, walletButton = null, security = null }: ConfirmSectionProps) {
+export function ConfirmSection({ ticks, agreed, onAgreed, errors = {}, onOpen, notice = null, nothingToPay, joining = false, paying, onPay, walletButton = null, security = null }: ConfirmSectionProps) {
   return (
     <section aria-label="Confirm" data-checkout-section="confirm" className="flex flex-col gap-32">
       <div className="flex flex-col gap-16">
@@ -82,7 +85,7 @@ export function ConfirmSection({ ticks, agreed, onAgreed, errors = {}, onOpen, n
       {walletButton ?? (
         <>
           <BigButton type="button" onClick={onPay} loading={paying} ring data-checkout-pay="">
-            {nothingToPay ? COPY.bookNow : COPY.payNow}
+            {nothingToPay ? COPY.bookNow : joining ? COPY.joinNow : COPY.payNow}
           </BigButton>
           <BusyNote busy={paying} words={COPY.paying} />
         </>

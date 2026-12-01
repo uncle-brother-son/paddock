@@ -45,10 +45,18 @@ export interface OutboxRow {
   order_id: string | null
   subject_id: string | null
   recipient: string | null
-  details: { row?: WaiverRowKind }
+  /**
+   * `row`: which kind of row a waiver email is about. `unanswered` (W90b2, the W90b review's S6): an earlier try of
+   * this row may have reached Resend with no answer coming back (the send had none, or its sender stopped part way), so
+   * Resend may hold this row's key from an email it did send.
+   */
+  details: { row?: WaiverRowKind; unanswered?: boolean }
   attempts: number
   created_at: string
 }
+
+/** The note on a row's `details` that a try of it went unanswered (S6). */
+const UNANSWERED_SQL = `'{"unanswered": true}'::jsonb`
 
 /** Not blank: an address someone typed. */
 const EMAIL_GIVEN = (column: string): string => `COALESCE(btrim(${column}), '') <> ''`
@@ -150,10 +158,15 @@ export type OutboxFilter = { orderId: string } | { key: string } | { all: true }
  * Claims up to `$1` owed rows that are due and not claimed by another sender, for EMAIL_CLAIM_MINUTES, counting the try
  * now (so a sender that stops mid-send has used one). FOR UPDATE SKIP LOCKED: two senders at once never take the same
  * row; the claim keeps it from the other until this one has recorded how it went.
+ *
+ * W90b2 (S6): every try that records how it went clears its claim. So a row found with a claim that has run out is one
+ * whose last sender stopped part way: it may have sent its request and never heard. That is noted on the row
+ * (`details.unanswered`) as it is claimed again.
  */
 const CLAIM_SQL = `
 UPDATE email_outbox x
-   SET claimed_until = now() + make_interval(mins => ${EMAIL_CLAIM_MINUTES}), attempts = x.attempts + 1
+   SET claimed_until = now() + make_interval(mins => ${EMAIL_CLAIM_MINUTES}), attempts = x.attempts + 1,
+       details = CASE WHEN x.claimed_until IS NOT NULL THEN x.details || ${UNANSWERED_SQL} ELSE x.details END
  WHERE x.id IN (
    SELECT id FROM email_outbox
     WHERE sent_at IS NULL AND skipped_reason IS NULL AND given_up_at IS NULL
@@ -191,18 +204,20 @@ export async function markEmailSkipped(db: Queryable, id: string, reason: string
 
 /**
  * A failed try: its error kept, the next try later (retryMinutes), or, at EMAIL_MAX_ATTEMPTS tries, given up (listed for
- * staff). `retry: false` gives up at once (an email that can never be made, as a removed address).
+ * staff). `retry: false` gives up at once (an email that can never be made, as a removed address). `unanswered` (W90b2,
+ * S6): the send had no answer, so Resend may have taken it: noted on the row, for the day Resend says its key was used.
  */
 const FAILED_SQL = `
 UPDATE email_outbox
    SET last_error = left($2, 1000), claimed_until = NULL,
        given_up_at = CASE WHEN $3::boolean OR attempts >= ${EMAIL_MAX_ATTEMPTS} THEN now() END,
-       next_attempt_at = now() + make_interval(mins => $4::int)
+       next_attempt_at = now() + make_interval(mins => $4::int),
+       details = CASE WHEN $5::boolean THEN details || ${UNANSWERED_SQL} ELSE details END
  WHERE id = $1::uuid AND sent_at IS NULL AND skipped_reason IS NULL AND given_up_at IS NULL
 RETURNING given_up_at IS NOT NULL AS given_up`
 
-export async function markEmailFailed(db: Queryable, row: Pick<OutboxRow, 'id' | 'attempts'>, error: string, options: { retry?: boolean } = {}): Promise<{ givenUp: boolean }> {
-  const [written] = await db.query<{ given_up: boolean }>(FAILED_SQL, [row.id, error, options.retry === false, retryMinutes(row.attempts)])
+export async function markEmailFailed(db: Queryable, row: Pick<OutboxRow, 'id' | 'attempts'>, error: string, options: { retry?: boolean; unanswered?: boolean } = {}): Promise<{ givenUp: boolean }> {
+  const [written] = await db.query<{ given_up: boolean }>(FAILED_SQL, [row.id, error, options.retry === false, retryMinutes(row.attempts), options.unanswered === true])
   return { givenUp: written?.given_up === true }
 }
 

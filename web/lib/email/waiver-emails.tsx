@@ -1,7 +1,7 @@
 // Brief W89f item 4 (WQ137, WQ135; W89a plan 6.3, 6.4): a guest's two waiver emails, from Figma 05 Emails.
 // - "Guest waiver invite" (desktop 1218:343, mobile 1218:352): who booked them, the session or event, SIGN WAIVER (the
-//   guest's own link, /waiver/<link>), Before you arrive, Find us. An event with its own waiver says so: the page asks
-//   for both.
+//   guest's own link, /waiver#<link>: after `#` since W90b2), Before you arrive, Find us. An event with its own waiver
+//   says so: the page asks for both.
 // - "Signed waiver copy" (desktop 1218:361, mobile 1218:370): the session, "You can view the waiver you signed here."
 //   with "here" a link to the waiver page in its signed state (WQ135: no attachment of the waiver), ADD TO CALENDAR (the
 //   same page, which has Add to calendar; the .ics is attached too), Before you arrive, Find us.

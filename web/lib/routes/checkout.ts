@@ -9,8 +9,11 @@ export const isCheckoutPath = (path: string | null | undefined): boolean => path
 
 /**
  * An order's confirmation page (docs/url-map.md 11.1; W90c builds it): where the checkout goes once an order is paid
- * (W90b) and where the booking panel's Book now lands (W90a2). A guest's has the order's link token as `?token=`
- * (W89a plan L11: the page takes it off the address bar once it has loaded); signed in, the account is who.
+ * (W90b) and where the booking panel's Book now lands (W90a2). Signed in, the account is who. A guest's has the order's
+ * link token after `#` (W90b2, the W90b review's S5; the lead's call): what follows `#` stays in the browser, so the
+ * token is in no request line, no Referer and no log (a `?token=` reached the Worker's own stored request logs). The
+ * page reads it from `location.hash` and sends it in a request's body. The emails' links are made the same way
+ * (server/rules/email/compose.ts).
  */
 export const confirmationAddress = (orderId: string, token: string | null = null): string =>
-  `${CHECKOUT_ADDRESS}/confirmation/${encodeURIComponent(orderId)}${token ? `?token=${encodeURIComponent(token)}` : ''}`
+  `${CHECKOUT_ADDRESS}/confirmation/${encodeURIComponent(orderId)}${token ? `#token=${encodeURIComponent(token)}` : ''}`

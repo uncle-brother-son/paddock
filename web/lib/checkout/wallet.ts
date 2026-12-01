@@ -33,6 +33,14 @@ export function walletFor(checkout: Pick<BagCheckoutAnswer, 'toPay' | 'cardNeede
 }
 
 /**
+ * WQ153 (Wayne, 1 Dec): a membership with nothing to pay today. A card is still asked for (`cardNeeded`), and only
+ * saved for the renewals (the Worker answers a SetupIntent): the button reads JOIN NOW, whichever way the card is given.
+ */
+export function cardSaveOnly(checkout: Pick<BagCheckoutAnswer, 'toPay' | 'cardNeeded' | 'membershipTerms'>): boolean {
+  return checkout.cardNeeded && checkout.membershipTerms !== null && penceOf(checkout.toPay) === 0
+}
+
+/**
  * The way to pay the page goes by. A wallet is that only while its own button can be drawn: on a device that has it
  * (WQ128) and, once a card is asked for, with a figure for its sheet. Otherwise it is the customer's usual way (their
  * saved card, or a card typed in), so Pay Now is never left with nothing behind it.

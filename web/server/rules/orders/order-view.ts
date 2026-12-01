@@ -5,7 +5,8 @@
 // order id, or one that doesn't exist, is not found, in the same words), and a guest only the one order its link token
 // opens (the route checks it: link-token.ts). What it never answers (W89a plan 7, L12): a gift card's code (only the
 // last four of a code that paid, as the checkout showed it), a date of birth, the customer's store credit balance, or
-// anything of another order. The guests' names and emails are on it: the booker typed them.
+// anything of another order. The guests' names and emails are on it: the booker typed them. By a link it holds nothing
+// of the account as it is today either (W90b2: a membership's renewal card is the order's own card there).
 //
 // The statuses: a paid order (or one refunded since, in part or whole) is `confirmed` with everything; a pending one
 // (still being paid) is `pending` with settle's words and nothing more (the page settles it first, L21); a failed one is
@@ -246,8 +247,18 @@ export async function readOrderView(db: Queryable, orderId: string, viewer: Orde
   const products = lines.filter((line) => line.item_type === 'product')
   const giftCards = lines.filter((line) => line.item_type === 'gift_card')
   const physical = products.length > 0 || giftCards.some((line) => line.fulfillment_method === 'shipping' || line.fulfillment_method === 'pickup')
-  const renewalCard = row.saved_card_last4 ? { brand: row.saved_card_brand, last4: row.saved_card_last4 } : null
   const card = row.card && (row.card.last4 || row.card.brand) ? { brand: row.card.brand ?? null, last4: row.card.last4 ?? null, wallet: row.card.wallet ?? null } : null
+  // W90b2 (the W90b review's S8): the card a membership renews on. Signed in, it is the account's saved card today
+  // (theirs to see). By a link (400 days, and emails get forwarded) it is only ever the order's own: the card that paid
+  // it or that it saved (T2 keeps it on the order), or none; never a card saved on the account since.
+  const renewalCard =
+    customerId !== null
+      ? row.saved_card_last4
+        ? { brand: row.saved_card_brand, last4: row.saved_card_last4 }
+        : null
+      : card?.last4
+        ? { brand: card.brand, last4: card.last4 }
+        : null
   const postageMethod = row.postage_method === 'standard' || row.postage_method === 'express' ? row.postage_method : null
 
   const order: OrderView = {

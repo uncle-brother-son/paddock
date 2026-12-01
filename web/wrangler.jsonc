@@ -88,9 +88,12 @@
   ],
   "workers_dev": true,
   "preview_urls": false,
+  // W90b2 (the W90b review's S5, a belt): Cloudflare keeps each request's address in its logs. No link token is in an
+  // address now (each goes after `#`, which never leaves the browser), and with this nothing after `?` is kept either.
   "observability": {
     "enabled": false,
     "head_sampling_rate": 1,
+    "redact_query_string": true,
     "logs": {
       "enabled": true,
       "head_sampling_rate": 1,

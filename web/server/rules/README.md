@@ -3828,7 +3828,7 @@ gains one field (below).
   name, the guest's email, its price or credit and whether its waiver is signed, its add-ons, Add to calendar's facts),
   each event (its places and both waivers), the products, the gift cards bought (format, recipient, whether there is a
   message: never a code, L12), a membership (plan, billing, status, start, next payment, minimum term, credits, the card
-  that renews it), a pass, the delivery (collect, or Standard or Express from the order's `order.create` audit row, and
+  that renews it: signed in, the account's saved card today; by a link, the order's own card, W90b2 below), a pass, the delivery (collect, or Standard or Express from the order's `order.create` audit row, and
   the address), the totals (summed by Postgres: subtotal, discount, postage, credits used, store credit, each gift card
   that paid by its code's last four, what the card paid) and the card that paid. `pending` answers settle's "still
   being confirmed" and nothing more; a failed payment `not_paid`. Never a date of birth or the store credit balance.
@@ -3887,18 +3887,19 @@ orders owe no email (WQ137 is the website's checkout), so no recording moves.
   finished. Each row is claimed first (`FOR UPDATE SKIP LOCKED`, a 5-minute claim, the try counted), so the drain after
   commit and the schedule never send one row together (plan 9.3), then made (`email/compose.ts`) from the database as it
   is then, and sent with Resend's `Idempotency-Key` = the key. Resend's 409 `invalid_idempotent_request` (the key was used
-  already: that email went) is sent; `concurrent_idempotent_requests` is let go, uncounted; anything else is a failed try,
+  on a different request already) is sent only when an earlier try of that row went unanswered, and a failed try
+  otherwise (W90b2, below); `concurrent_idempotent_requests` is let go, uncounted; anything else is a failed try,
   tried again after 5, 10, 20, 40 and 80 minutes (inside Resend's 24 hours for a key) and given up at the sixth, or at
   once for a refusal that won't change (`validation_error` and the like). A given-up email is on the stuck list's
   warnings (kind `order`, the order's id) for 7 days, in staff words (`emailNotSentWords`). Nothing to send (a guest
   removed, a booking cancelled, an invite whose waiver was signed first, a gift card voided) ends the row (`skipped_reason`).
 - **What each holds** (`lib/email/`, React Email, rendered at run time; `react-email` is a dependency since W89f, WQ145):
   the order confirmation (Figma 05 Emails 1194:48829 / 1205:26393) from the order read (`orders/order-view.ts`): "View
-  your order" and Download receipt are the order's link (`/checkout/confirmation/<order>?token=`, and `/receipt` after
-  the order: W90c's page), Get help is an email to the club with the order number (L23), Before you arrive and Find us only
+  your order" and Download receipt are the order's link (`/checkout/confirmation/<order>#token=`, and `/receipt` after
+  the order: W90c's page; the token after `#` since W90b2, below), Get help is an email to the club with the order number (L23), Before you arrive and Find us only
   with a session or event, the guests' point only with guests, the tracking line only when something is posted, an .ics
   per booking and event attached (`lib/calendar/ics.ts`); the guest waiver invite and the signed copy (1218:343 / 1218:352,
-  1218:361 / 1218:370) from the waiver read, with the guest's own link (`/waiver/<link>`; WQ135: "You can view the waiver
+  1218:361 / 1218:370) from the waiver read, with the guest's own link (`/waiver#<link>`; WQ135: "You can view the waiver
   you signed here."); the digital gift card, the membership welcome and the staff's new order in the generic format.
   **A gift card's code is only in its own email** (L12): the confirmation names a code that paid by its last four. Links
   are signed as at the row's own time, so every try makes the same email. Times are the site's one way (`whenLine`,
@@ -3930,7 +3931,8 @@ orders owe no email (WQ137 is the website's checkout), so no recording moves.
   and no picture's address or words carry a code. Plain `fetch` and plain shape checks, not Sanity's client or zod: the
   schedule's copy of this code is bundled on its own and those two added about 1 MB. A later try can differ from an
   earlier one by its pictures; Resend answers a changed email under a used key as "key already used", which the drain
-  reads as sent (the first went), so it is still sent once.
+  reads as sent when an earlier try of that row went unanswered (that one went), so it is still sent once (W90b2, below:
+  with every earlier try answered it is a failed try).
 - **Where the pictures are** (`server/email/resend.ts`): `NEXT_PUBLIC_SANITY_PROJECT_ID` and `NEXT_PUBLIC_SANITY_DATASET`.
   The routes have them (Next writes them into its build); the 5-minute schedule reads them as Worker variables, which
   `wrangler.jsonc`'s `vars` sets (Wayne, 30 Nov follow-up). Unset, an email goes with empty boxes.
@@ -4015,3 +4017,42 @@ they were (a quote isn't a stored answer).
   unticked at the member's price on Core and on Peak, kinds that could cover nothing; the offer for a member with
   credits, one with none left this month, a past-due member, a pass holder ticked or not and with a Core pass on Peak,
   and nobody, with a used-up or expired pass).
+
+## The W90b review's fixes, Worker side: the links, the 409, the renewal card (W90b2)
+
+Brief W90b2 (the W90b review's S5, S6 and S8; the lead's calls of 1 Dec). No route, switch or migration; no staff
+route's statement or answer changes, so no staff recording moves. The page's own fixes (S1 to S4, S7, S9) are the
+website's: `web/CLAUDE.md`, "Paying on the checkout".
+
+- **S5: a link's token goes after `#`** (`email/compose.ts`; `lib/routes/checkout.ts` for the page's own). The emails'
+  three links are `/checkout/confirmation/<order>#token=…`, `/checkout/confirmation/<order>/receipt#token=…` and
+  `/waiver#<link>`. What follows `#` never leaves the browser: it is in no request line and no Referer, so it can't
+  reach Cloudflare's stored request logs (Workers Logs keep each request's address and headers for 7 days; their own
+  redaction is a rule of thumb that left about 1 token in 170 whole, and no rule covers the Referer). The page reads
+  `location.hash` and sends the token in a request's body, as every link route already takes it (W90c). The token itself,
+  what it signs and how long it lasts are unchanged. As a belt, `wrangler.jsonc`'s `observability.redact_query_string`
+  is on: nothing after `?` is kept either.
+- **S6: Resend's "this key was used on a different request"** (`email/drain.ts`, `email/outbox.ts`). W89f read that 409
+  as "sent". That is right only when the earlier request under the key was one Resend took, and Resend doesn't say
+  whether it also keeps the key of a request it answered with an error. If it does: a first try answered 500, then a try
+  that differs (a picture read this time and not last, a guest who has signed since), is answered 409 with nothing ever
+  sent, and the row would have ended "sent" with no word to staff (for a gift card, its code reaching nobody). Now the
+  409 counts as sent only when an earlier try of that row may have reached Resend unheard: its send had no answer (noted
+  with the failed try), or its sender stopped part way (every try that records how it went clears its claim, so a row
+  claimed again with a claim that ran out is noted then). The note is `details.unanswered` on the row, beside what
+  `details` already held; it is never taken off. With every earlier try answered, the 409 is a failed try: tried again
+  as any other and listed for staff at the sixth. An answer from something in front of Resend (a gateway's 502) counts
+  as an answer: the safe side, since the worst of it is an email on the staff list that did go.
+  - Not decided here (in the report): one no answer and one answered refusal on the same row, in either order, then the
+    409. Built as the brief says (an earlier try with no answer: sent). W90d's test with the real key settles what
+    Resend keeps.
+- **S8: the card a membership renews on, by a link** (`orders/order-view.ts`). The order read gave the account's saved
+  card as it is today to every reader. A link lasts 400 days and emails get forwarded, so by a link (and in the
+  confirmation email, which is made from the link's read) it is now only ever the order's own: the card T2 kept on the
+  order (the one that paid it, or the one a membership with nothing to pay today saved), or none. The signed-in
+  customer's read still shows their saved card today. The contract's shape is unchanged.
+- Tests: `email/outbox.test.ts` ("W90b2 S6" each way, the note kept with a waiver row's own detail, a claim that ran
+  out; the three links after `#` and nothing token-shaped before it in any link or in the plain text; the confirmation's
+  card after the account's card changes), `orders/order-view.test.ts` (the renewal card by a link and signed in, before
+  and after the account's card changes, and with no card kept on the order), `lib/checkout/payment.test.ts` (the page's
+  address, and `redact_query_string`).

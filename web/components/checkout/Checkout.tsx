@@ -21,18 +21,20 @@ import { WalletButton } from '@/components/modules/checkout/WalletButton'
 import { ProductInfoPanel, type InfoTab } from '@/components/modules/shop/ProductInfoPanel'
 import type { CheckoutNoticeContent } from '@/components/modules/checkout/CheckoutNotice'
 import type { BagQuoteInput } from '@/contracts/bag'
+import { LinkButton } from '@/components/modules/checkout/parts'
 import { askDetails as askDetailsRoute, askEmailOnFile, type AskDetails, type AskEmail } from '@/lib/checkout/api'
+import { KEPT_STORAGE_KEYS } from '@/lib/checkout/attempt'
 import { problemAt, problemsOf, type NamedField, type OwnChecks, type Problem } from '@/lib/checkout/check'
 import { typedDate } from '@/lib/checkout/dates'
 import { checkoutInput, NO_FIELDS, partyFor, type CheckoutFields, type Held, type PartyFields, type PayWith, type PersonFields } from '@/lib/checkout/form'
 import { offerValue, type Offer } from '@/lib/checkout/offers'
 import type { CardFieldChange, CardFieldName, PaymentSeam, WalletKind, WalletSheet, WalletsHere } from '@/lib/checkout/payment-seam'
-import { checkoutPress, orderBody, type PaymentAsked, type PressDeps, type PressResult, type SettledAttempt } from '@/lib/checkout/place-order'
+import { checkoutPress, orderBody, orderLines, type PaymentAsked, type PressDeps, type PressResult, type SettledAttempt } from '@/lib/checkout/place-order'
 import { shownFor, type Kept } from '@/lib/checkout/refusals'
 import { STRIPE_SEAM } from '@/lib/checkout/stripe'
 import { summaryItems, summaryTotals } from '@/lib/checkout/summary'
 import { tokenAhead } from '@/lib/checkout/turnstile'
-import { recurringFor, walletFor, wayToPay } from '@/lib/checkout/wallet'
+import { cardSaveOnly, recurringFor, walletFor, wayToPay } from '@/lib/checkout/wallet'
 import { CHECKOUT_COPY as COPY, PAYMENT_WORDS as PAY } from '@/lib/checkout/words'
 import { whenLine } from '@/lib/dates'
 import { signIn } from '@/lib/frame/sign-in'
@@ -49,6 +51,8 @@ import { SIGN_IN_COPY } from '@/lib/sign-in/words'
 const RESENT_FOR_MS = 6000
 /** A quote is asked this long after the last change while the customer types (the first is asked at once). */
 const QUOTE_PAUSE_MS = 300
+/** W90b2 (S3): how long Pay waits for the quote's answer to what it holds before it says the checkout can't be reached. */
+const QUOTE_WAIT_MS = 10_000
 
 /** From 768px: the header's 73px, then Figma's 80 above each column (the summary keeps it as it sticks, W90a3). */
 const DESKTOP_TOP = 'pt-[calc(73px_+_var(--spacing-80))]'
@@ -86,8 +90,10 @@ export type CheckoutProps = {
   auth?: CheckoutAuth
   /** W90b: Stripe in the browser (lib/checkout/stripe.ts), or a story's own. */
   stripe?: PaymentSeam
-  /** W90b: what the press runs on (the order routes, the tab's storage, time), each a story's own where given. */
+  /** W90b: what the press runs on (the order routes, the browser's storage, time), each a story's own where given. */
   orders?: Partial<PressDeps>
+  /** W90b2 (S3): how long Pay waits for the quote (`QUOTE_WAIT_MS`), or a story's shorter wait. */
+  quoteWaitMs?: number
   /** A story's fields as typed, Pay as pressed (the problems shown), the phone summary open, Contact's step. */
   initial?: Partial<CheckoutFields>
   checked?: boolean
@@ -111,6 +117,15 @@ function useBagRead(given: boolean): boolean {
 
 type Answered = { asked: string; quote: BagQuote | null; failed: boolean }
 
+/** Before any answer. */
+const NOT_ASKED: Answered = { asked: '', quote: null, failed: false }
+
+/** The question itself (who asks, and what the page holds), without the count of times it was asked again (`askedNow`). */
+const questionOf = (askedNow: string): string => askedNow.slice(askedNow.indexOf('|') + 1)
+
+/** W90b2 (S4): the figures on the page as Pay is pressed (or as a wallet's sheet opens): the total, and what the card pays. */
+type Figures = { total: string; toPay: string }
+
 /** The kept lines' places in the quote's input (the order sends only those). */
 const keptOf = <Line extends { leftOut: boolean }>(lines: readonly Line[]): number[] => lines.flatMap((line, index) => (line.leftOut ? [] : [index]))
 
@@ -133,10 +148,11 @@ const keptOf = <Line extends { leftOut: boolean }>(lines: readonly Line[]): numb
  *
  * W90b: then the order is placed and paid (lib/checkout/place-order.ts): the press with its key and Turnstile's token,
  * the customer's card confirmed with Stripe in the browser (their card's fields, their saved card, or the wallet's own
- * button in Pay Now's place, WQ128), and the Worker asked how it ended. Paid: the bag is emptied and the page goes to
- * the order's confirmation. Not paid: the words above Pay (and the card's own under its fields), nothing held. Refused:
- * the Worker's words, above Pay or under the field they name (lib/checkout/refusals.ts). An attempt this tab left
- * unsettled (a reload, the checkout opened again) is settled before anything else.
+ * button in Pay Now's place, WQ128), and the Worker asked how it ended. Paid: the order's lines leave the bag and the
+ * page goes to the order's confirmation. Not paid: the words above Pay (and the card's own under its fields), nothing held. Refused:
+ * the Worker's words, above Pay or under the field they name (lib/checkout/refusals.ts). What this browser kept
+ * unsettled (an order awaiting its payment, a press that had no answer: a reload, a closed tab, the checkout opened
+ * again) is settled before anything else, and again when the sign-in changes or another tab changes it (W90b2).
  */
 export function Checkout({
   offers,
@@ -148,6 +164,7 @@ export function Checkout({
   auth = SUPABASE_AUTH,
   stripe: seam = STRIPE_SEAM,
   orders,
+  quoteWaitMs = QUOTE_WAIT_MS,
   initial,
   checked: checkedAtFirst = false,
   summaryOpen: openAtFirst = false,
@@ -173,16 +190,19 @@ export function Checkout({
     fieldsRef.current = fields
   }, [fields])
 
-  // --- W90b: the press (lib/checkout/place-order.ts), one for the page, so a key kept after no answer is there for the
-  // next press. It empties the bag when an order is paid, and the page then goes to the order's confirmation.
+  // --- W90b: the press (lib/checkout/place-order.ts), one for the page. It takes a paid order's lines out of the bag,
+  // and the page then goes to the order's confirmation. What it keeps is this browser's (W90b2: a reload finds it).
   const [machine] = useState(() => checkoutPress(orders))
-  /** A press is running, or this tab's unsettled attempt is being settled: Pay shows its ring. */
-  const [paying, setPaying] = useState(false)
+  /** How many presses and settles are running (a press; what this browser kept being settled): Pay shows its ring while any is. */
+  const [working, setWorking] = useState(0)
+  const paying = working > 0
+  const workStarted = useCallback(() => setWorking((now) => now + 1), [])
+  const workEnded = useCallback(() => setWorking((now) => now - 1), [])
   /** The order is with the Worker or Stripe: what was sent can't be changed until it has ended. */
   const [locked, setLocked] = useState(false)
   /** The page is on its way to an order's confirmation (a bag emptied because it was paid for is not "nothing to check out"). */
   const leaving = useRef(false)
-  /** The attempt this tab left unsettled, being settled (W89a plan 3.5): Pay and the email check wait for it. */
+  /** What this browser kept unsettled, being settled (W89a plan 3.5): Pay and the email check wait for it. */
   const settling = useRef<Promise<void> | null>(null)
 
   // --- Who is paying: the account's details (W89b), shown disabled where the account holds them.
@@ -216,13 +236,26 @@ export function Checkout({
   // W90b: a refused order may mean the figures or the lines have changed: the same question is asked again (`turn`).
   const [turn, setTurn] = useState(0)
   const askedNow = `${turn}|${asked}`
-  const [answered, setAnswered] = useState<Answered>({ asked: '', quote: null, failed: false })
+  const [answered, setAnswered] = useState<Answered>(NOT_ASKED)
   const waiting = useRef<((answer: Answered) => void)[]>([])
+  /**
+   * W90b2 (S3): the last answer as it came (a failed one too), and what the page asks now. A press that has waited on
+   * something else (this browser's kept attempt, a guest's email) reads them here, not from the drawing it was pressed in.
+   */
+  const lastAnswer = useRef<Answered>(NOT_ASKED)
+  const askedRef = useRef(askedNow)
+  useEffect(() => {
+    askedRef.current = askedNow
+  }, [askedNow])
+  /**
+   * W90b2 (item 12; W90b noticed 1): whether any answer has come yet (until one has, a question is asked at once). Held
+   * in a ref, out of the effect's list: as state it made the first answer ask the same question a second time.
+   */
+  const answeredOnce = useRef(false)
   /** An add whose answer may refuse it (too many people): taken back if so, and the line held at what it was. */
   const added = useRef<{ lineId: string; from: number } | null>(null)
   const [limits, setLimits] = useState<Readonly<Record<string, number>>>({})
   const knowsWho = status === 'signed_in' || status === 'signed_out' || status === 'needs_details'
-  const firstAsked = answered.asked === ''
 
   useEffect(() => {
     if (!read || items.length === 0 || !knowsWho) return
@@ -235,6 +268,8 @@ export function Checkout({
           const quote = await ask(body, login, stop.signal)
           if (stop.signal.aborted) return
           const answer: Answered = { asked: askedNow, quote, failed: quote === null }
+          answeredOnce.current = true
+          lastAnswer.current = answer
           setAnswered((last) => ({ ...answer, quote: quote ?? last.quote }))
           for (const done of waiting.current.splice(0)) done(answer)
           // An add the Worker can't take (more people than the session or the event has room for): back as it was.
@@ -248,19 +283,42 @@ export function Checkout({
             }
           }
         })(),
-      firstAsked ? 0 : QUOTE_PAUSE_MS
+      answeredOnce.current ? QUOTE_PAUSE_MS : 0
     )
     return () => {
       window.clearTimeout(timer)
       stop.abort()
     }
-  }, [read, items.length, knowsWho, asked, askedNow, signedIn, token, ask, firstAsked])
+  }, [read, items.length, knowsWho, asked, askedNow, signedIn, token, ask])
 
   const quote = answered.quote
   const checkout = quote?.checkout ?? null
   const fresh = answered.asked === askedNow && !answered.failed
-  /** The answer to what the page holds now: at once when it is in, else when it comes. */
-  const freshAnswer = useCallback((): Promise<Answered> => (fresh ? Promise.resolve(answered) : new Promise((done) => waiting.current.push(done))), [fresh, answered])
+
+  /**
+   * W90b2 (S3): the quote's answer to what a press holds (`question`: the press's own `asked`). In already: that one.
+   * On its way: waited for, up to `quoteWaitMs`. The last ask for it failed, so nothing would ask again: Pay asks again
+   * itself and waits the same. Null: no answer in time, or none again. `changed`: the page holds something else by now
+   * (a field was changed while the press waited), so no answer is this press's, and nothing is placed.
+   */
+  const answerFor = async (question: string): Promise<Answered | 'changed' | null> => {
+    /** An answer is this press's only when it is to the question this press holds. */
+    const ifMine = (answer: Answered): Answered | 'changed' => (questionOf(answer.asked) === question ? answer : 'changed')
+    const last = lastAnswer.current
+    if (last.asked === askedRef.current) {
+      if (!last.failed) return ifMine(last)
+      setTurn((now) => now + 1)
+    }
+    const next = await new Promise<Answered | null>((done) => {
+      const timer = window.setTimeout(() => done(null), quoteWaitMs)
+      waiting.current.push((answer) => {
+        window.clearTimeout(timer)
+        done(answer)
+      })
+    })
+    if (next === null || next.failed) return null
+    return ifMine(next)
+  }
 
   // --- Nothing to check out: home (docs/url-map.md), with the bag open when it holds lines the checkout can't keep.
   const keptCount = quote ? [...quote.bookings, ...quote.events, ...quote.products, ...quote.giftCards, ...(quote.membership ? [quote.membership] : []), ...(quote.sessionPass ? [quote.sessionPass] : [])].filter((line) => !line.leftOut).length : null
@@ -582,21 +640,42 @@ export function Checkout({
     if (shown.requote) setTurn((now) => now + 1)
   }
 
-  // An attempt this tab left unsettled (a reload, the checkout opened again) is settled before anything else (W89a
-  // plan 3.5): paid, it is the customer's order after all; not paid, it says so above Pay and nothing is held.
+  // What this browser kept unsettled (an order awaiting its payment, a press that had no answer) is settled before
+  // anything else (W89a plan 3.5): paid, it is the customer's order after all; not paid, it says so above Pay and
+  // nothing is held. W90b2: it is the browser's, not the tab's (S7), so it is looked at when the page opens, again
+  // whenever the sign-in changes (S2: a signed-in customer's can only be asked about with their login) and again when
+  // another tab changes it. One at a time: the press's lock waits its turn behind another tab.
+  const who = account.state.status === 'signed_in' ? `signed_in:${account.state.me.email}` : status
+  /** Counts the changes another tab made to what the checkout keeps in this browser. */
+  const [keptTurn, setKeptTurn] = useState(0)
   useEffect(() => {
-    if (!read || !knowsWho || settling.current || !machine.held()) return
-    settling.current = Promise.resolve().then(async () => {
-      setPaying(true)
+    const changed = (event: StorageEvent) => {
+      // No key: the whole storage was cleared.
+      if (event.key !== null && !KEPT_STORAGE_KEYS.includes(event.key)) return
+      // Another tab's press made or settled something: a paid order's lines have left the bag this browser keeps, so
+      // this page reads the bag again before anything more is pressed here.
+      void bagStore.persist.rehydrate()
+      setKeptTurn((now) => now + 1)
+    }
+    window.addEventListener('storage', changed)
+    return () => window.removeEventListener('storage', changed)
+  }, [])
+  useEffect(() => {
+    if (!read || !knowsWho || !machine.held()) return
+    const earlier = settling.current
+    settling.current = (async () => {
+      // One at a time, in turn; one that failed doesn't hold the next back.
+      await earlier?.catch(() => undefined)
+      workStarted()
       try {
         show(await machine.settleAttempt(token), NONE_KEPT)
       } finally {
-        setPaying(false)
+        workEnded()
       }
-    })
-    // Once a visit: `show` is this drawing's, and the attempt is the tab's.
+    })()
+    // `show` is this drawing's: what it does with a settled attempt needs nothing newer.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [read, knowsWho, machine, token])
+  }, [read, knowsWho, who, keptTurn, machine, token])
 
   /** Stripe's confirm for a card: the customer's saved card as the Worker put it on the payment, or the card typed in. */
   const confirmCard = (payment: PaymentAsked) =>
@@ -604,28 +683,38 @@ export function Checkout({
 
   /**
    * The press: the page's own checks, then the order (lib/checkout/place-order.ts). Null: the page stopped it, and
-   * nothing was sent. `sheetToPay`: the figure the wallet's sheet was opened with, which must still be what the card pays.
+   * nothing was sent. `shown`: the figures on the page as Pay was pressed (or as the wallet's sheet was opened), which
+   * must still be the Worker's (W90b2, S4: the customer agreed to those, so no order is placed for any others).
    */
-  const sendPress = async (confirm: (payment: PaymentAsked) => ReturnType<PaymentSeam['confirmCard']>, turnstileToken: () => Promise<string | null>, sheetToPay: string | null): Promise<PressResult | null> => {
+  const sendPress = async (confirm: (payment: PaymentAsked) => ReturnType<PaymentSeam['confirmCard']>, turnstileToken: () => Promise<string | null>, shown: Figures): Promise<PressResult | null> => {
     // Nothing can be charged for the order the Worker is still holding, and nothing new is sent until it has let go.
     const waiting = machine.waiting()
     if (waiting !== null) {
       setPressNotice({ type: 'words', message: waiting })
       return null
     }
-    // This tab's own attempt first: until it is undone it holds its spaces and, for a guest, their record.
+    // What this browser kept first: until an order is undone it holds its spaces and, for a guest, their record.
     const before = await machine.settleAttempt(token)
     if (before.kind !== 'none' && before.kind !== 'not_paid') {
       show(before, NONE_KEPT)
       return before
     }
     if (!signedIn && !(await checkEmail())) return null
-    const answer = await freshAnswer()
-    const now = answer.quote?.checkout
+    // W90b2 (S3): the answer to what this press holds, asked again here if the last ask failed, and never waited for
+    // without end. With none, the page says so and the press ends.
+    const answer = await answerFor(asked)
+    // The page holds something else by now: nothing is placed for what it no longer shows (Pay is pressed again).
+    if (answer === 'changed') return null
+    const now = answer?.quote?.checkout
+    if (!answer?.quote || !now) {
+      setPressNotice({ type: 'words', message: PAY.noAnswer })
+      return null
+    }
     // The problems as the answer to what the page holds now says (the fields typed meanwhile included).
-    if (!answer.quote || !now || problemsOf(now.fields, own, COPY.own).length > 0) return null
-    if (sheetToPay !== null && now.toPay !== sheetToPay) {
-      // The wallet's sheet showed another figure than is true now: nothing is placed, and the new total is shown.
+    if (problemsOf(now.fields, own, COPY.own).length > 0) return null
+    if (answer.quote.totals.total !== shown.total || now.toPay !== shown.toPay) {
+      // W90b2 (S4): the page (or the wallet's sheet) showed other figures than are true now: nothing is placed, and
+      // the new total is shown.
       setPressNotice({ type: 'total changed', total: pounds(now.toPay) })
       return null
     }
@@ -635,20 +724,17 @@ export function Checkout({
       return null
     }
     const kept: Kept = { bookings: keptOf(answer.quote.bookings), events: keptOf(answer.quote.events), products: keptOf(answer.quote.products), giftCards: keptOf(answer.quote.giftCards) }
-    const body = orderBody({
-      input,
-      fields: fieldsRef.current,
-      signedIn,
-      confirmed: { amountDue: answer.quote.totals.total, toPay: now.toPay },
-      keptBookings: kept.bookings,
-      keptEvents: kept.events,
-      keptProducts: kept.products,
-      keptGiftCards: kept.giftCards,
-      payWith,
-    })
+    const keptLines = { keptBookings: kept.bookings, keptEvents: kept.events, keptProducts: kept.products, keptGiftCards: kept.giftCards }
+    const body = orderBody({ input, fields: fieldsRef.current, signedIn, confirmed: { amountDue: answer.quote.totals.total, toPay: now.toPay }, ...keptLines, payWith })
+    // W90b2 (S7): the bag is the browser's, and this press may have waited its turn behind another tab's (whose order,
+    // once paid, took its lines out of the bag). The bag as this browser keeps it now: if it is no longer the bag this
+    // press holds, nothing is placed for it. The page draws the bag as it is, and Pay is pressed again.
+    await bagStore.persist.rehydrate()
+    if (JSON.stringify(bagStore.getState().items) !== JSON.stringify(items)) return null
     setLocked(true)
     try {
-      const result = await machine.placeOrder({ signedIn, body, turnstileToken, loginToken: token, confirm })
+      // W90b2 (item 15): the bag lines this order holds go with the press: paid, those leave the bag and no others.
+      const result = await machine.placeOrder({ signedIn, body, lines: orderLines({ input, items, ...keptLines }), turnstileToken, loginToken: token, confirm })
       show(result, kept)
       return result
     } finally {
@@ -664,36 +750,40 @@ export function Checkout({
     setCardWords(null)
   }
 
+  /** The figures the page shows now (the last good answer's): what the customer sees as they press. */
+  const figuresShown: Figures | null = quote && checkout ? { total: quote.totals.total, toPay: checkout.toPay } : null
+
   const onPay = async () => {
     // With a wallet chosen and a card asked for, the wallet's own button is the only way to pay (WQ128).
-    if (paying || (walletKind !== null && cardNeeded)) return
+    if (paying || figuresShown === null || (walletKind !== null && cardNeeded)) return
     startPress()
-    setPaying(true)
+    workStarted()
     try {
-      await sendPress(confirmCard, payCheck.token, null)
+      await sendPress(confirmCard, payCheck.token, figuresShown)
     } finally {
-      setPaying(false)
+      workEnded()
     }
   }
 
   // --- The wallet's own button (WQ128). Its press is answered at once (Stripe allows a second): the page's problems
   // as they stand, as Pay Now checks them; the checks that take an answer (a guest's email, the quote) run once the
   // customer has agreed in the sheet, before any order is placed.
-  /** The figure the wallet's sheet was opened with. */
-  const sheetToPay = useRef<string | null>(null)
+  /** The figures the wallet's sheet was opened with. */
+  const sheetShown = useRef<Figures | null>(null)
   /** Turnstile's token, asked for as the sheet opens so it is there when the customer has agreed (lib/checkout/turnstile.ts). */
   const earlyToken = useRef<(() => Promise<string | null>) | null>(null)
   const onWalletPress = (): boolean => {
     if (paying) return false
     startPress()
-    if (!checkout || problems.length > 0) return false
-    sheetToPay.current = checkout.toPay
+    if (!checkout || figuresShown === null || problems.length > 0) return false
+    sheetShown.current = figuresShown
     earlyToken.current = tokenAhead(payCheck.token)
     return true
   }
   const onWalletConfirm = async (sheet: WalletSheet) => {
-    if (paying) return sheet.failed()
-    setPaying(true)
+    const shown = sheetShown.current
+    if (paying || shown === null) return sheet.failed()
+    workStarted()
     let reached = false
     try {
       const submitted = await sheet.submit()
@@ -710,12 +800,12 @@ export function Checkout({
           return sheet.confirm(payment)
         },
         turnstileToken,
-        sheetToPay.current
+        shown
       )
     } finally {
       // Nothing was given to Stripe to confirm (the page or the Worker stopped it): the sheet closes as not paid.
       if (!reached) sheet.failed()
-      setPaying(false)
+      workEnded()
     }
   }
 
@@ -728,8 +818,36 @@ export function Checkout({
   const [infoTab, setInfoTab] = useState('terms')
 
   const [summaryOpen, setSummaryOpen] = useState(openAtFirst)
+  /** W90b2: "Try again" is asking who is signed in once more. */
+  const [askingWho, setAskingWho] = useState(false)
 
-  if (!read || items.length === 0 || !knowsWho) return <div data-theme="dark" className="flex-1 bg-surface-primary" />
+  if (!read || items.length === 0) return <div data-theme="dark" className="flex-1 bg-surface-primary" />
+  // W90b2 (the W90b review's noticed 1): the Worker couldn't say who is signed in, so nothing can be priced for them
+  // yet. Not a blank page: the page's fault words, and a press that asks again. Once it knows, what this browser kept
+  // is settled as on any visit.
+  if (status === 'unknown') {
+    return (
+      <div data-theme="dark" data-checkout="" className="flex-1 bg-surface-primary">
+        <h1 className="sr-only">{COPY.pageTitle}</h1>
+        <Grid className={`items-start pb-120 ${wide ? '' : 'pt-[57px]'}`}>
+          <div className={`col-span-6 flex flex-col items-start gap-16 md:col-span-11 md:col-start-3 ${wide ? DESKTOP_TOP : 'pt-32'}`}>
+            <p className="text-copy-12 text-text-muted-primary">{SIGN_IN_COPY.fault}</p>
+            <LinkButton
+              disabled={askingWho}
+              onClick={() => {
+                if (askingWho) return
+                setAskingWho(true)
+                void account.check().finally(() => setAskingWho(false))
+              }}
+            >
+              {COPY.tryAgain}
+            </LinkButton>
+          </div>
+        </Grid>
+      </div>
+    )
+  }
+  if (!knowsWho) return <div data-theme="dark" className="flex-1 bg-surface-primary" />
 
   const summary = quote ? { items: summaryItems(items, quote), totals: summaryTotals(quote) } : { items: [], totals: { rows: [], total: '' } }
   const addressTyped = fields.address.line1.trim() !== '' && fields.address.city.trim() !== '' && fields.address.postcode.trim() !== ''
@@ -983,6 +1101,7 @@ export function Checkout({
               // The page's own problems first (each a link to its field); with none, what the last press came to.
               notice={checked && problems.length > 0 ? { type: 'errors', problems } : pressNotice}
               nothingToPay={!cardNeeded}
+              joining={cardSaveOnly(checkout)}
               paying={paying}
               onPay={() => void onPay()}
               walletButton={

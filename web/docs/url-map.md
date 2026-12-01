@@ -39,8 +39,8 @@ Agreed 4 Nov 2026; updated 24 Nov to match the Figma "00 Sitemap" page (Wayne's 
 | URL | Page | Type | Access | Stage | Notes |
 |---|---|---|---|---|---|
 | /auth/confirm?token_hash=&next= | Sign-in link | Link | Email link | 1 | Page with a Sign in button (so email scanners can't use up the link). States: loading, link expired or used. Then goes to `next`. See backend log 27 |
-| /waiver/[token] | Guest waiver | Link | Email link | 1 | States: sign, signed, no longer valid. See backend log 18 |
-| /checkout/confirmation/[order]?token= | Order (guest) | Link | Email link | 1 | "View your order" in the order confirmation email |
+| /waiver#[link] | Guest waiver | Link | Email link | 1 | States: sign, signed, no longer valid. See backend log 18. The link is after `#` (W90b2): it never reaches a request line or a log; the page reads `location.hash` and sends it in a request's body |
+| /checkout/confirmation/[order]#token= | Order (guest) | Link | Email link | 1 | "View your order" in the order confirmation email (and `/checkout/confirmation/[order]/receipt#token=` for Download receipt). The token is after `#` (W90b2), as the waiver's link |
 
 ## Account (all Signed in)
 | URL | Page | Type | Stage | Notes |

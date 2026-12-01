@@ -1,6 +1,13 @@
 import type { NextConfig } from "next";
 
+import { publishableKeyProblem } from "./lib/checkout/publishable-key";
 import { LIVE_HOST_RULE, NOINDEX_HEADER } from "./lib/site";
+
+// W90b2 (the W90b review's S9): a `NEXT_PUBLIC_…` value is written into the page's script for anyone to read, so the
+// build stops here when `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` is set to anything but a publishable key (a secret key
+// pasted in by mistake). Unset is fine: the checkout then says card payments aren't available.
+const keyProblem = publishableKeyProblem(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY);
+if (keyProblem) throw new Error(keyProblem);
 
 // Next 16 removed the `eslint` config key entirely — it no longer runs ESLint during
 // `next build` at all, so there's nothing to ignore. Linting stays a separate `npm run lint` step.

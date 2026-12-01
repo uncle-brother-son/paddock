@@ -344,7 +344,7 @@ describe('W89f: sending (drain.ts), after commit and by the schedule', () => {
     const env = { HYPERDRIVE: { connectionString: 'postgres://hyperdrive.test/paddock' }, STRIPE_SECRET_KEY: 'sk_test_w89f', RESEND_API_KEY: 're_test_w89f', LINK_SIGNING_SECRET: SECRET, EMAIL_SITE_URL: 'https://paddock.test/' }
     await runScheduledReconcile(env, Date.now(), deps)
     expect(sent.map((one) => one.key)).toEqual([`order_confirmation:${order.orderId}`])
-    expect(sent[0]?.html).toContain(`https://paddock.test/checkout/confirmation/${order.orderId}?token=`)
+    expect(sent[0]?.html).toContain(`https://paddock.test/checkout/confirmation/${order.orderId}#token=`)
     expect(logged.find((entry) => entry['event'] === 'email.run')).toMatchObject({ claimed: 1, sent: 1 })
     // No key: the run sends nothing and logs nothing about email.
     const quiet = recordingSender()
@@ -384,31 +384,25 @@ describe('W89f: sending (drain.ts), after commit and by the schedule', () => {
     expect((await rowsOf(bad.orderId)).map((row) => [row.attempts, row.given_up])).toEqual([[1, true]])
   })
 
-  it("Resend's answers: the key already used is sent (its email went); busy with the same key is let go, uncounted; no answer is a counted try; past the press's time the rest are left for the schedule", async () => {
+  it("Resend's answers: busy with the same key is let go, uncounted; no answer is a counted try, noted on the row; past the press's time the rest are left for the schedule", async () => {
     await endOthers()
-    const order = await placed({ bookings: [booking(day(9), [you('Lu Answers'), guest('Max Answers'), guest('Ned Answers')])], contact: { email: emailFor('lu') } }, null)
+    const order = await placed({ bookings: [booking(day(9), [you('Lu Answers'), guest('Max Answers')])], contact: { email: emailFor('lu') } }, null)
     await paid(order)
-    const answers: SendResult[] = [
-      { outcome: 'sent_before', detail: 'This idempotency key has already been used on a request that had a different payload.' },
-      { outcome: 'busy', detail: 'concurrent_idempotent_requests' },
-    ]
     const sender = recordingSender(async (_request, n) => {
-      if (n <= answers.length) return answers[n - 1] as SendResult
+      if (n === 1) return { outcome: 'busy', detail: 'concurrent_idempotent_requests' }
       throw new Error('socket hang up')
     })
     await drainOutbox(db, sender.sender, CONFIG, { filter: { orderId: order.orderId }, limit: 20 })
-    const rows = await db.query<{ sent: boolean; attempts: number; provider_id: string | null; last_error: string | null; soon: boolean }>(
-      "SELECT sent_at IS NOT NULL AS sent, attempts, provider_id, last_error, next_attempt_at <= now() + interval '61 seconds' AS soon FROM email_outbox WHERE order_id = $1 ORDER BY sent_at NULLS LAST, attempts DESC",
+    const rows = await db.query<{ sent: boolean; attempts: number; provider_id: string | null; last_error: string | null; soon: boolean; unanswered: string | null }>(
+      "SELECT sent_at IS NOT NULL AS sent, attempts, provider_id, last_error, next_attempt_at <= now() + interval '61 seconds' AS soon, details->>'unanswered' AS unanswered FROM email_outbox WHERE order_id = $1 ORDER BY attempts DESC",
       [order.orderId]
     )
-    expect(rows.map((row) => [row.sent, row.attempts, row.provider_id])).toEqual([
-      [true, 1, null],
-      [false, 1, null],
-      [false, 0, null],
+    expect(rows.map((row) => [row.sent, row.attempts, row.provider_id, row.unanswered])).toEqual([
+      [false, 1, null, 'true'],
+      [false, 0, null, null],
     ])
-    expect(rows[0]?.last_error).toMatch(/^Resend had this key already/)
-    expect(rows[1]?.last_error).toMatch(/^No answer from Resend: Error: socket hang up/)
-    expect(rows[2]?.soon).toBe(true)
+    expect(rows[0]?.last_error).toMatch(/^No answer from Resend: Error: socket hang up/)
+    expect(rows[1]?.soon).toBe(true)
 
     await endOthers()
     const late = await placed({ bookings: [booking(day(10), [you('Ola Late'), guest('Pat Late')])], contact: { email: emailFor('ola') } }, null)
@@ -424,6 +418,88 @@ describe('W89f: sending (drain.ts), after commit and by the schedule', () => {
       [false, 0],
       [true, 1],
     ])
+  })
+
+  it('W90b2 S6: Resend\'s "this key was used on a different request" counts as sent only when an earlier try of that row had no answer; with every earlier try answered it is a failed try, and ends on the staff list', async () => {
+    await endOthers()
+    // What resendSender reads Resend's 409 `invalid_idempotent_request` as (below, "Resend from the Worker").
+    const USED: SendResult = { outcome: 'sent_before', detail: 'This idempotency key has already been used on a request that had a different payload.' }
+    const DOWN: SendResult = { outcome: 'failed', error: 'Resend 500 application_error: down', retry: true }
+    const rowOf = async (orderId: string) =>
+      (
+        await db.query<{ sent: boolean; attempts: number; given_up: boolean; last_error: string | null; unanswered: string | null; row: string | null }>(
+          "SELECT sent_at IS NOT NULL AS sent, attempts, given_up_at IS NOT NULL AS given_up, last_error, details->>'unanswered' AS unanswered, details->>'row' AS row FROM email_outbox WHERE order_id = $1",
+          [orderId]
+        )
+      )[0]
+    const run = (orderId: string, sender: EmailSender) => drainOutbox(db, sender, CONFIG, { filter: { orderId }, limit: 20 })
+    const ordered = async (session: string, name: string) => {
+      const order = await placed({ bookings: [booking(session, [you(name)])], contact: { email: emailFor(name.split(' ')[0]?.toLowerCase() ?? 'x') } }, null)
+      await paid(order)
+      return order.orderId
+    }
+
+    // 1. Every earlier try was answered: Resend refused it (a 500). If Resend keeps a refused request's key, the next
+    //    try, which differs (a picture read this time and not last), is answered "key used": nothing was ever sent.
+    const answered = await ordered(day(0), 'Rae Answered')
+    const refusing = recordingSender((_request, n) => (n === 1 ? DOWN : USED))
+    await run(answered, refusing.sender)
+    expect(await rowOf(answered)).toMatchObject({ sent: false, attempts: 1, unanswered: null })
+    await dueNow()
+    expect(await run(answered, refusing.sender)).toMatchObject({ sent: 0, failed: 1, givenUp: 0 })
+    const refused = await rowOf(answered)
+    expect(refused).toMatchObject({ sent: false, attempts: 2, given_up: false, unanswered: null })
+    expect(refused?.last_error).toBe(`Resend says this email's key was used on a different request, and every earlier try was answered as not sent, so nothing is known to have gone: ${USED.detail}`)
+    // Tried again as any failed try is, and given up at the sixth: listed for staff, never quietly "sent".
+    for (let n = 3; n <= EMAIL_MAX_ATTEMPTS; n += 1) {
+      await dueNow()
+      await run(answered, refusing.sender)
+    }
+    expect(await rowOf(answered)).toMatchObject({ sent: false, attempts: EMAIL_MAX_ATTEMPTS, given_up: true })
+    expect((await stuckList(db)).warnings.find((one) => one.id === answered)?.warning).toMatch(/^We couldn't send the order confirmation to w89f-rae-.*@example\.test after 6 tries\. The last try said: Resend says this email's key was used on a different request/)
+
+    // 2. An earlier try had no answer (Resend may have taken it): noted on the row, and "key used" then means it went.
+    const unheard = await ordered(day(0), 'Sol Unheard')
+    const silent = recordingSender((_request, n) => {
+      if (n === 1) throw new Error('The operation was aborted due to timeout')
+      return USED
+    })
+    await run(unheard, silent.sender)
+    expect(await rowOf(unheard)).toMatchObject({ sent: false, attempts: 1, unanswered: 'true' })
+    await dueNow()
+    expect(await run(unheard, silent.sender)).toMatchObject({ sent: 1, failed: 0 })
+    const went = await rowOf(unheard)
+    expect(went).toMatchObject({ sent: true, attempts: 2, given_up: false })
+    expect(went?.last_error).toBe(`Resend had this key already, from a try that had no answer: ${USED.detail}`)
+
+    // 3. The note stays on the row through a later answered failure, and keeps what the row already held.
+    const waiver = await placed({ bookings: [booking(day(17), [you('Tam Mixed'), guest('Uli Mixed')])], contact: { email: emailFor('tam') } }, null)
+    await paid(waiver)
+    const uli = await guestRow(waiver.orderId, 'Uli Mixed')
+    const mixed = recordingSender((_request, n) => {
+      if (n === 1) throw new Error('socket hang up')
+      return n === 2 ? DOWN : USED
+    })
+    const invite = { key: `guest_waiver:${uli}` }
+    for (let n = 1; n <= 3; n += 1) {
+      await drainOutbox(db, mixed.sender, CONFIG, { filter: invite, limit: 5 })
+      await dueNow()
+    }
+    expect((await db.query<{ sent: boolean; details: unknown }>('SELECT sent_at IS NOT NULL AS sent, details FROM email_outbox WHERE key = $1', [invite.key]))[0]).toEqual({ sent: true, details: { row: 'guest', unanswered: true } })
+
+    // 4. A sender that stopped part way (the Worker ended mid-send): its claim ran out with nothing written back. It may
+    //    have sent its request, so the row is noted as it is claimed again, and "key used" means it went.
+    const stopped = await ordered(day(17), 'Val Stopped')
+    await db.query("UPDATE email_outbox SET attempts = 1, claimed_until = now() - interval '1 second' WHERE order_id = $1", [stopped])
+    const after = recordingSender(() => USED)
+    expect(await run(stopped, after.sender)).toMatchObject({ claimed: 1, sent: 1 })
+    expect(await rowOf(stopped)).toMatchObject({ sent: true, attempts: 2, unanswered: 'true' })
+    // A row claimed for the first time, or again after a try that recorded how it went, carries no such note.
+    const fresh = await ordered(day(0), 'Wim Fresh')
+    await run(fresh, recordingSender(() => DOWN).sender)
+    await dueNow()
+    await run(fresh, recordingSender(() => DOWN).sender)
+    expect(await rowOf(fresh)).toMatchObject({ sent: false, attempts: 2, unanswered: null })
   })
 
   it('the routes send after commit only when a Resend key is set; without one the rows wait (and no test can reach Resend)', async () => {
@@ -512,8 +588,18 @@ describe('W89f: what the emails hold', () => {
     ]) {
       expect(html).toContain(words)
     }
-    expect(html).toMatch(new RegExp(`href="https://paddock.test/checkout/confirmation/${first?.order_id}\\?token=v1\\.\\d+\\.[A-Za-z0-9_-]{43}"`))
-    expect(html).toMatch(new RegExp(`href="https://paddock.test/checkout/confirmation/${first?.order_id}/receipt\\?token=v1\\.`))
+    // W90b2 (the W90b review's S5): the order's link token goes after "#", which never leaves the browser.
+    expect(html).toMatch(new RegExp(`href="https://paddock.test/checkout/confirmation/${first?.order_id}#token=v1\\.\\d+\\.[A-Za-z0-9_-]{43}"`))
+    expect(html).toMatch(new RegExp(`href="https://paddock.test/checkout/confirmation/${first?.order_id}/receipt#token=v1\\.\\d+\\.[A-Za-z0-9_-]{43}"`))
+    // No link in the email, and no line of its plain text, has a token anywhere a request would carry it (the path or
+    // the query): what a browser sends for each link is the link without its fragment.
+    const TOKEN_SHAPE = /v1\.\d{9,12}\.[A-Za-z0-9_-]{43}/
+    const links = [...html.matchAll(/href="([^"]+)"/g)].map((match) => match[1] as string)
+    expect(links.filter((link) => TOKEN_SHAPE.test(link))).toHaveLength(links.filter((link) => link.includes('/checkout/confirmation/')).length)
+    expect(links.filter((link) => TOKEN_SHAPE.test(link)).length).toBeGreaterThanOrEqual(2)
+    for (const link of links) expect(link.split('#')[0], link).not.toMatch(TOKEN_SHAPE)
+    for (const link of made.email.text.match(/https?:\/\/\S+/g) ?? []) expect(link.split('#')[0], link).not.toMatch(TOKEN_SHAPE)
+    expect(`${html}${made.email.text}`).not.toMatch(/[?&]token=/)
     expect(html).toContain(`href="mailto:hello@paddock.test?subject=Help%20with%20order%20${first?.number}"`)
     expect(html).not.toMatch(/Terms|Privacy|<style|<script|class="/)
     expect(made.email.attachments.map((file) => [file.filename, file.contentType])).toEqual([['contrast-therapy.ics', 'text/calendar; charset=utf-8; method=PUBLISH']])
@@ -604,6 +690,14 @@ describe('W89f: what the emails hold', () => {
     // A plan with no picture in Sanity (as live today): the box.
     const plain = await composed(await claimed(`order_confirmation:${order.orderId}`))
     expect(plain.kind === 'email' && !plain.email.html.includes('cdn.sanity.io') && plain.email.html.includes('width:96px;height:120px;background-color:#d6d2c2')).toBe(true)
+    // W90b2 (the W90b review's S8): the confirmation is the order as its link shows it, so the card on its membership
+    // is the order's own (the one that paid it), never a card saved on the account since.
+    expect(plain.kind === 'email' && plain.email.html).toContain('Card on file: Visa •••• 4242')
+    await db.query("UPDATE customers SET saved_card_brand = 'mastercard', saved_card_last4 = '5454' WHERE id = (SELECT customer_id FROM orders WHERE id = $1)", [order.orderId])
+    const later = await composed(await claimed(`order_confirmation:${order.orderId}`))
+    if (later.kind !== 'email') throw new Error('no email')
+    expect(later.email.html).toContain('Card on file: Visa •••• 4242')
+    expect(`${later.email.html}${later.email.text}`).not.toMatch(/5454|Mastercard/)
   })
 
   describe('W89f2 (WQ146): the pictures on the confirmation', () => {
@@ -727,8 +821,12 @@ describe("W89f: a guest's waiver emails (WQ135) and Sign's version (the lead's c
     expect(invite?.html).toContain('Hi Yan, Xia Booker has booked you into a session at the Paddock.')
     expect(invite?.html).toContain('Your session:')
     expect(invite?.html).toContain('10:00 - Sunday 29 November - 60 min')
-    const link = /href="https:\/\/paddock\.test\/waiver\/([^"]+)"/.exec(invite?.html ?? '')?.[1] as string
+    // W90b2 (S5): the guest's own link goes after "#" (`/waiver#<link>`), never in the path a request carries.
+    const link = /href="https:\/\/paddock\.test\/waiver#([^"]+)"/.exec(invite?.html ?? '')?.[1] as string
     expect(await waiverLinkFits(link)).toEqual({ kind: 'guest', rowId: yan })
+    for (const found of [...(invite?.html ?? '').matchAll(/href="([^"]+)"/g)].map((match) => match[1] as string)) expect(found.split('#')[0], found).not.toMatch(/v1\.\d{9,12}\.|guest\.[0-9a-f]{8}-/)
+    expect(invite?.html).not.toContain('/waiver/')
+    expect(invite?.text).toContain(`https://paddock.test/waiver#${link}`)
     expect((await db.query<{ k: string; s: string | null }>('SELECT key AS k, skipped_reason AS s FROM email_outbox WHERE key = $1', [`guest_waiver:${zed}`]))[0]?.s).toBe('already_signed')
   })
 
@@ -756,7 +854,8 @@ describe("W89f: a guest's waiver emails (WQ135) and Sign's version (the lead's c
     const copy = sent[0]
     expect([copy?.to, copy?.subject]).toEqual(['bea@example.test', 'Your waiver is signed'])
     expect(copy?.html).toContain('Thanks Bea, you’re all set for your session at the Paddock.')
-    expect(copy?.html.replace(/<!-- -->/g, '')).toMatch(/You can view the waiver you signed <a href="https:\/\/paddock\.test\/waiver\/guest\.[^"]+"[^>]*>here<\/a>\./)
+    expect(copy?.html.replace(/<!-- -->/g, '')).toMatch(/You can view the waiver you signed <a href="https:\/\/paddock\.test\/waiver#guest\.[^"]+"[^>]*>here<\/a>\./)
+    expect(copy?.html).not.toContain('/waiver/')
     expect(copy?.attachments.map((file) => file.filename)).toEqual(['contrast-therapy.ics'])
     // A cancelled booking: the sign writes nothing, owes nothing.
     const cal = await guestRow(order.orderId, 'Cal Cancel')

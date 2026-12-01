@@ -74,8 +74,9 @@ export async function orderTokenFits(orderId: string, token: string, now?: numbe
 // lasts 400 days from when it is made, so the signed copy's "view the waiver you signed" keeps working (WQ135); signing
 // itself is allowed only while the booking is live and before its session or event ends, which the database decides
 // (waivers/guest-waiver.ts), never the token. The link names its row, so the whole of it is one string for the page's
-// address (`/waiver/<link>`): `<guest|attendee>.<row id>.<the token>`. The token part has the order token's shape, so
-// the log's redaction (log.ts) takes it out wherever the link is written.
+// address: `<guest|attendee>.<row id>.<the token>`, after `#` (`/waiver#<link>`; W90b2, the W90b review's S5: what
+// follows `#` stays in the browser, so it is in no request line, Referer or stored request log). The token part has the
+// order token's shape, so the log's redaction (log.ts) takes it out wherever the link is written.
 
 /** Which row a waiver link is for. */
 export type WaiverLinkKind = 'guest' | 'attendee'

@@ -305,6 +305,25 @@ describe('the order read signed in (W89a plan 6.1, 7, 8; Figma Confirmation "Mem
     expect(membership?.renewalCard?.last4).toBe('4242')
     expect(view.bookings[0]?.seats.map((seat) => [seat.holder, seat.paidBy])).toEqual([[true, 'membership_credit']])
     expect(view.totals.sessionCredits).toBe(1)
+
+    // W90b2 (the W90b review's S8): the card for renewals. By the order's link (400 days, and emails get forwarded) it
+    // is the order's own card, the one that paid it; signed in, it is the account's saved card as it is today.
+    const renewalCard = (read: Answer<OrderViewOutput>) => read.body.data?.order?.memberships[0]?.renewalCard
+    const link = await signLinkToken('order', order.orderId, 400, SECRET)
+    expect(renewalCard(await viewAsGuest(order.orderId, link))).toEqual({ brand: 'visa', last4: '4242' })
+    // Long after, the customer saves another card on their account.
+    await db.query("UPDATE customers SET saved_card_brand = 'mastercard', saved_card_last4 = '5454' WHERE id = $1", [KIT.id])
+    expect(renewalCard(await viewAsCustomer(order.orderId, KIT.auth))).toEqual({ brand: 'mastercard', last4: '5454' })
+    const byLink = await viewAsGuest(order.orderId, link)
+    expect(renewalCard(byLink)).toEqual({ brand: 'visa', last4: '4242' })
+    // Nothing of the account as it is today is on the link's read: not the new card's brand, not its last four.
+    expect(JSON.stringify(byLink.body.data)).not.toMatch(/5454|mastercard/i)
+    expect(byLink.body.data?.order?.card).toEqual({ brand: 'visa', last4: '4242', wallet: null })
+    // An order that kept no card (none paid, or it was never recorded): none by the link, never the account's.
+    await db.query("UPDATE orders SET reader_payment = reader_payment - 'card' WHERE id = $1", [order.orderId])
+    expect(renewalCard(await viewAsGuest(order.orderId, link))).toBeNull()
+    expect(JSON.stringify((await viewAsGuest(order.orderId, link)).body.data)).not.toMatch(/5454|mastercard/i)
+    expect(renewalCard(await viewAsCustomer(order.orderId, KIT.auth))).toEqual({ brand: 'mastercard', last4: '5454' })
   })
 })
 
