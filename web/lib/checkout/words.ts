@@ -153,10 +153,10 @@ export const CHECKOUT_COPY = {
   // --- Confirm (ConfirmSection 950:12518)
   safetyStart: 'I understand that using the sauna and cold plunges involves certain risks and I agree to abide by all safety protocols as outlined in the ',
   /**
-   * WQ161 (1 Dec): as the checkout frames draw it ("New (Errors)" 975:6584, mobile 997:19062); the ConfirmSection
-   * component still says "Sauna & Cold Plunge Disclaimer". It opens the Health & Safety popup (WQ94, WQ156).
+   * WQ162 (1 Dec, replaces WQ161): as the ConfirmSection component and every checkout frame draw it. It opens the
+   * Health & Safety popup, whose title stays "Health & Safety" (WQ94, WQ156).
    */
-  safetyLink: 'Safety Terms',
+  safetyLink: 'Sauna & Cold Plunge Disclaimer',
   safetyEnd: '. I acknowledge that failure to follow these guidelines may result in injury or health issues for which The Paddock Wellness Club cannot be held liable.',
   eventWaiverStart: 'I have read and accept the ',
   eventWaiverLink: 'Event Waiver',
@@ -192,8 +192,8 @@ export const CHECKOUT_COPY = {
     lastName: 'Enter a last name.',
     /** Figma's sample, as drawn. */
     terms: 'Please accept the Terms & Conditions',
-    /** Not drawn. Names the link as it reads (WQ161). */
-    safety: 'Please accept the Safety Terms',
+    /** Not drawn. Names the link as it reads (WQ162). */
+    safety: 'Please accept the Sauna & Cold Plunge Disclaimer',
     /** Not drawn. */
     eventWaiver: 'Please accept the Event Waiver',
     /** Not drawn. */

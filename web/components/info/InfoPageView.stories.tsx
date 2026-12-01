@@ -26,6 +26,8 @@ import {
 // Fjord: Health & Safety 2031:46578 / 2031:46661, Terms & Conditions 1283:28697 / 1287:38288, Privacy 1291:38717, Lost
 // & Found 1291:39151 / 1291:39233; then a page with none of the new parts yet, the sections by the keyboard, and the
 // menu. The pages' words are Figma's (sample-info.ts). Figma's own menu lists four pages; WQ158's lists them all.
+// WQ163 (1 Dec): every section starts shut (Figma draws the first open; Wayne asked for none), so a story that
+// measures an open section opens it first.
 
 type Frame = { page: Parameters<typeof InfoPageView>[0]['page']; slug: string }
 
@@ -79,8 +81,14 @@ const parts = (canvasElement: HTMLElement) => {
 /** The words of each card's heading, as its button holds them. */
 const headings = (cards: HTMLElement[]) => cards.map((card) => card.querySelector('button')?.textContent)
 const expanded = (cards: HTMLElement[]) => cards.map((card) => card.querySelector('button')?.getAttribute('aria-expanded'))
+/** Opens a shut section by its heading and waits until it has finished growing (its words 16px above the card's foot). */
+const openCard = async (card: HTMLElement) => {
+  const held = card.querySelector('[data-accordion-held]') as HTMLElement
+  await userEvent.click(card.querySelector('button') as HTMLElement)
+  await waitFor(() => expect(near(box(card).bottom - box(held).bottom)).toBe(16))
+}
 
-/** Health & Safety (2031:46578): the title, the menu beside the parts, the first section open on its bullets. */
+/** Health & Safety (2031:46578): the title, the menu beside the parts, every section shut; the first opened on its bullets. */
 export const HealthAndSafetyDesktop: Story = {
   name: 'Health & Safety, desktop (2031:46578)',
   globals: DESKTOP,
@@ -107,15 +115,17 @@ export const HealthAndSafetyDesktop: Story = {
     // The intro 32px on, the sections 32px on.
     const intro = canvas.getByText(HEALTH_AND_SAFETY_INTRO).closest('p') as HTMLElement
     await expect([near(box(intro).top - box(updated).bottom), near(box(cards[0]!).top - box(intro).bottom)]).toEqual([32, 32])
-    // Eight sections, numbered in their order, each a heading of the page; the first open, the rest shut; 8px apart.
+    // Eight sections, numbered in their order, each a heading of the page; every one shut (WQ163); 8px apart.
     await expect(headings(cards)).toEqual(HEALTH_AND_SAFETY_HEADINGS.map((heading, index) => `${index + 1}. ${heading}`))
     await expect(canvas.getAllByRole('heading', { level: 2 })).toHaveLength(8)
-    await expect(expanded(cards)).toEqual(['true', ...Array(7).fill('false')])
+    await expect(expanded(cards)).toEqual(Array(8).fill('false'))
     await expect(cards.slice(1).map((card, index) => near(box(card).top - box(cards[index]!).bottom))).toEqual(Array(7).fill(8))
-    await expect(cards.slice(1).map((card) => near(box(card).height))).toEqual(Array(7).fill(41))
-    // The open one: on Surface/Card, its heading 16px in, its words 24px under the heading and 16px above the card's
-    // foot, as wide as the heading (clear of the chevron, which is turned round).
+    await expect(cards.map((card) => near(box(card).height))).toEqual(Array(8).fill(41))
+    // The first, opened: on Surface/Card, its heading 16px in, its words 24px under the heading and 16px above the
+    // card's foot, as wide as the heading (clear of the chevron, which is turned round).
     const open = cards[0]!
+    await openCard(open)
+    await expect(expanded(cards)).toEqual(['true', ...Array(7).fill('false')])
     const button = open.querySelector('button') as HTMLElement
     const label = button.children[0] as HTMLElement
     const chevron = button.querySelector('svg') as SVGElement
@@ -123,7 +133,8 @@ export const HealthAndSafetyDesktop: Story = {
     await expect([getComputedStyle(open).backgroundColor, getComputedStyle(open).borderRadius]).toEqual([painted(open, 'bg-surface-card'), '4px'])
     await expect([near(box(label).left - box(open).left), near(box(label).top - box(open).top), near(box(open).right - box(chevron).right)]).toEqual([16, 16, 16])
     await expect([near(box(list).top - box(label).bottom), near(box(open).bottom - box(list).bottom), near(box(list).width - box(label).width)]).toEqual([24, 16, 0])
-    await expect(getComputedStyle(chevron).rotate).toBe('180deg')
+    // (The chevron turns on its own transition: wait for it to finish.)
+    await waitFor(() => expect(getComputedStyle(chevron).rotate).toBe('180deg'))
     // Six bullets, their words 21px in from the list's edge.
     const items = within(list).getAllByRole('listitem')
     await expect(items.map((item) => item.textContent)).toEqual(HEALTH_AND_SAFETY_BULLETS)
@@ -157,8 +168,8 @@ export const HealthAndSafetyPhone: Story = {
     const name = canvas.getByText('Sauna & Cold Plunge Disclaimer')
     await expect(near(box(name).top - box(title).bottom)).toBe(64)
     await expect(cards.map((card) => near(box(card).width))).toEqual(Array(8).fill(358))
-    await expect(expanded(cards)).toEqual(['true', ...Array(7).fill('false')])
-    await expect(cards.slice(1).map((card) => near(box(card).height))).toEqual(Array(7).fill(41))
+    await expect(expanded(cards)).toEqual(Array(8).fill('false'))
+    await expect(cards.map((card) => near(box(card).height))).toEqual(Array(8).fill(41))
     await expect(document.documentElement.scrollWidth).toBe(390)
   },
 }
@@ -179,10 +190,11 @@ export const TermsDesktop: Story = {
     await expect(intro).toHaveLength(3)
     await expect(intro.slice(1).map((line, index) => near(box(line).top - box(intro[index]!).bottom))).toEqual([16, 16])
     await expect(headings(cards)).toEqual(TERMS_HEADINGS.map((heading, index) => `${index + 1}. ${heading}`))
-    await expect(expanded(cards)).toEqual(['true', ...Array(18).fill('false')])
-    // The first section: three sub-sections 24px apart, each a sub-heading in Label 12 with its number from its order,
-    // 12px above its paragraphs, which are 16px apart.
+    await expect(expanded(cards)).toEqual(Array(19).fill('false'))
+    // The first section, opened: three sub-sections 24px apart, each a sub-heading in Label 12 with its number from its
+    // order, 12px above its paragraphs, which are 16px apart.
     const open = cards[0]!
+    await openCard(open)
     const subs = within(open).getAllByRole('heading', { level: 3 })
     await expect(subs.map((heading) => heading.textContent)).toEqual(['1.1 Making a Booking', '1.2 Session Pricing', '1.3 Booking Confirmation'])
     await expect(subs.map((heading) => [getComputedStyle(heading).fontSize, getComputedStyle(heading).textTransform])).toEqual(Array(3).fill(['12px', 'uppercase']))
@@ -216,7 +228,8 @@ export const TermsPhone: Story = {
     const { cards, menu } = parts(canvasElement)
     await expect(within(menu).getByRole('combobox', { name: 'Information page' })).toHaveValue('terms-and-conditions')
     await expect(cards).toHaveLength(19)
-    await expect(within(cards[0]!).getAllByRole('heading', { level: 3 })).toHaveLength(3)
+    // (Shut, the first section's sub-headings are in the page but hidden: WQ163.)
+    await expect(within(cards[0]!).getAllByRole('heading', { level: 3, hidden: true })).toHaveLength(3)
     // A heading that wraps keeps its chevron at the top, 16px down.
     for (const card of cards.slice(1)) {
       const chevron = card.querySelector('button svg') as SVGElement
@@ -237,7 +250,7 @@ export const PrivacyDesktop: Story = {
     const { part, cards } = parts(canvasElement)
     await expect(headings(cards)).toEqual(PRIVACY_HEADINGS.map((heading, index) => `${index + 1}. ${heading}`))
     await expect(cards[0]!.querySelectorAll('[data-section-text] p')).toHaveLength(4)
-    await expect(within(cards[0]!).queryAllByRole('heading', { level: 3 })).toEqual([])
+    await expect(within(cards[0]!).queryAllByRole('heading', { level: 3, hidden: true })).toEqual([])
     await expect(part('closing')).toBeNull()
   },
 }
@@ -320,13 +333,18 @@ export const SectionsByKeyboard: Story = {
     const first = canvas.getByRole('button', { name: '1. Health & Medical Conditions' })
     const second = canvas.getByRole('button', { name: '2. Understanding & Accepting the Risks' })
     const third = canvas.getByRole('button', { name: '3. Customer Responsibilities' })
-    // Each button names what it opens, and what it opens is named by it (the first is open from the start).
+    // Each button names what it opens, and what it opens is named by it. Every one starts shut (WQ163).
     const held = (button: HTMLElement) => document.getElementById(button.getAttribute('aria-controls') as string) as HTMLElement
-    await expect(held(first)).toHaveAccessibleName('1. Health & Medical Conditions')
+    await expect(held(first).getAttribute('aria-labelledby')).toBe(first.id)
     await expect(held(second).getAttribute('aria-labelledby')).toBe(second.id)
-    await expect(held(second)).not.toBeVisible()
+    await expect(expanded(cards)).toEqual(Array(8).fill('false'))
+    await expect([held(first), held(second)].map((one) => getComputedStyle(one).visibility)).toEqual(['hidden', 'hidden'])
     // Tab reaches the headings in order; Enter and Space open and shut.
     first.focus()
+    await userEvent.keyboard('{Enter}')
+    await expect(expanded(cards).slice(0, 3)).toEqual(['true', 'false', 'false'])
+    await waitFor(() => expect(held(first)).toBeVisible())
+    await expect(held(first)).toHaveAccessibleName('1. Health & Medical Conditions')
     await userEvent.tab()
     await expect(second).toHaveFocus()
     await userEvent.keyboard('{Enter}')
@@ -336,7 +354,7 @@ export const SectionsByKeyboard: Story = {
     await expect(third).toHaveFocus()
     await userEvent.keyboard(' ')
     await expect(expanded(cards).slice(0, 3)).toEqual(['true', 'true', 'true'])
-    // Shut by the keyboard: the first, which was open from the start, and the second.
+    // Shut by the keyboard: the first and the second.
     first.focus()
     await userEvent.keyboard('{Enter}')
     await userEvent.tab()

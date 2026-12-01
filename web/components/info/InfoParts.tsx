@@ -11,11 +11,6 @@ export type InfoPartsOf = Pick<InfoPage, 'subHeading' | 'lastUpdated' | 'intro' 
 type InfoPartsProps = {
   page: InfoPartsOf
   /**
-   * Whether the first section starts open. Figma draws it open on the info pages and in the checkout's popup, and
-   * every section shut on a guest's waiver page (989:5376).
-   */
-  firstOpen: boolean
-  /**
    * Where its headings come in the page's outline. `page`: under the page's own title (an info page): the sub-heading
    * is a line of text, the sections are h2. `part`: one part of a page or a popup with a title of its own (the waiver,
    * the checkout's popup): the sub-heading is this part's heading, an h2, and the sections are h3.
@@ -38,8 +33,11 @@ type InfoPartsProps = {
  * The same parts are a guest's waiver page's middle (989:5376: 1303:43617) and the checkout popup's (1292:41922): the
  * Health & Safety page is the waiver (WQ156). Drawn on the server: every section's words are in the page's HTML,
  * open or not.
+ *
+ * WQ163 (1 Dec): every section starts shut, everywhere (Figma draws the first open on the info pages and in the
+ * checkout's popup; Wayne asked for none open).
  */
-export function InfoParts({ page, firstOpen, outline, nameId }: InfoPartsProps) {
+export function InfoParts({ page, outline, nameId }: InfoPartsProps) {
   const updated = lastUpdatedLine(page.lastUpdated)
   const sections = numberedSections(page.sections)
   const Name = outline === 'page' ? 'p' : 'h2'
@@ -68,8 +66,8 @@ export function InfoParts({ page, firstOpen, outline, nameId }: InfoPartsProps) 
       ) : null}
       {sections.length > 0 ? (
         <div data-info-part="sections" className="flex flex-col gap-8">
-          {sections.map((section, index) => (
-            <Accordion key={section.key} label={section.label} defaultOpen={firstOpen && index === 0} spacing="section" headingLevel={sectionLevel}>
+          {sections.map((section) => (
+            <Accordion key={section.key} label={section.label} spacing="section" headingLevel={sectionLevel}>
               <SectionText blocks={section.blocks} headingLevel={sectionLevel === 2 ? 3 : 4} layout="card" />
             </Accordion>
           ))}

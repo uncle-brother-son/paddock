@@ -37,8 +37,8 @@ async function readWaiverText(): Promise<WaiverText | null> {
   try {
     const page = await readSanity('infoPage', HEALTH_AND_SAFETY_SLUG)
     const version = page ? waiverVersion(page) : null
-    // Figma's Sign frame draws every section shut (989:5376).
-    return page && version ? { title: page.title, version, text: <InfoParts page={page} firstOpen={false} outline="part" /> } : null
+    // Figma's Sign frame draws every section shut (989:5376), as every page does since WQ163.
+    return page && version ? { title: page.title, version, text: <InfoParts page={page} outline="part" /> } : null
   } catch {
     return null
   }

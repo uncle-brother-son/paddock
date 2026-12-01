@@ -11,7 +11,7 @@ import type { WaiverText } from './WaiverPage'
 // parts (components/info/sample-info.ts), drawn as the server draws them for this page: every section shut.
 
 /** The waiver's words as the server hands them to the page, with the page's Last updated date (WQ157: the version signed). */
-export const SAMPLE_WAIVER_TEXT: WaiverText = { title: HEALTH_AND_SAFETY.title, version: '2026-10-20', text: <InfoParts page={HEALTH_AND_SAFETY} firstOpen={false} outline="part" /> }
+export const SAMPLE_WAIVER_TEXT: WaiverText = { title: HEALTH_AND_SAFETY.title, version: '2026-10-20', text: <InfoParts page={HEALTH_AND_SAFETY} outline="part" /> }
 
 /** The same page with its waiver changed and its date moved: what the server hands over after a refresh. */
 export const SAMPLE_WAIVER_TEXT_UPDATED: WaiverText = {
@@ -20,7 +20,6 @@ export const SAMPLE_WAIVER_TEXT_UPDATED: WaiverText = {
   text: (
     <InfoParts
       page={{ ...HEALTH_AND_SAFETY, lastUpdated: '2026-12-01', closing: [...HEALTH_AND_SAFETY.closing, paragraph('e', 'Children under 18 may not use the sauna or the plunge.')] }}
-      firstOpen={false}
       outline="part"
     />
   ),

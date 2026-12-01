@@ -43,13 +43,13 @@ export default async function CheckoutPage() {
   // What each tick's link opens; one with nothing to say is left out, and its link opens nothing.
   const info: Record<'safety' | 'eventWaiver' | 'terms', InfoDocument | null> = {
     // Figma's Health & Safety popup (1292:41504) draws no title over the words: it starts at the page's sub-heading.
-    safety: safety.page ? { id: 'safety', label: safety.page.title, title: null, content: <InfoParts page={safety.page} firstOpen outline="part" /> } : null,
+    safety: safety.page ? { id: 'safety', label: safety.page.title, title: null, content: <InfoParts page={safety.page} outline="part" /> } : null,
     eventWaiver:
       events && events.termsSummary.length > 0
         ? { id: 'eventWaiver', label: COPY.eventWaiverLink, title: COPY.eventWaiverLink, content: <RichText blocks={events.termsSummary} spacing="panel" /> }
         : null,
     // Figma's Terms popup (1301:42862) has the page's title over them, in Label 12.
-    terms: terms ? { id: 'terms', label: terms.title, title: terms.title, content: <InfoParts page={terms} firstOpen outline="part" /> } : null,
+    terms: terms ? { id: 'terms', label: terms.title, title: terms.title, content: <InfoParts page={terms} outline="part" /> } : null,
   }
 
   return <Checkout offers={offers(memberships.cards, passes, passMonths)} info={info} />

@@ -13,12 +13,13 @@ import { HEALTH_AND_SAFETY, HEALTH_AND_SAFETY_BULLETS, HEALTH_AND_SAFETY_CLOSING
 // W90c2 (WQ156): the popup the checkout's ticks open, as Figma draws each (02 Designs - Stage 1): Health & Safety
 // 1292:41504 / 1305:43670, Terms & Conditions 1301:42862 / 1305:44550, Event Waiver 1301:42398. On a Dark page, as the
 // checkout is, opened by the page's own buttons, as a visitor opens it. What each holds is what the checkout's server
-// hands over (app/checkout/page.tsx): the two info pages' own parts, the first section open.
+// hands over (app/checkout/page.tsx): the two info pages' own parts, every section shut (WQ163: Figma draws the first
+// open; Wayne asked for none).
 
 const DOCUMENTS: InfoDocument[] = [
-  { id: 'safety', label: 'Health & Safety', title: null, content: <InfoParts page={HEALTH_AND_SAFETY} firstOpen outline="part" /> },
+  { id: 'safety', label: 'Health & Safety', title: null, content: <InfoParts page={HEALTH_AND_SAFETY} outline="part" /> },
   { id: 'eventWaiver', label: 'Event Waiver', title: 'Event Waiver', content: <p className="text-copy-14">Events run in all weathers. Places can be cancelled for store credit up to the cut-off.</p> },
-  { id: 'terms', label: 'Terms & Conditions', title: 'Terms & Conditions', content: <InfoParts page={TERMS} firstOpen outline="part" /> },
+  { id: 'terms', label: 'Terms & Conditions', title: 'Terms & Conditions', content: <InfoParts page={TERMS} outline="part" /> },
 ]
 
 /** A Dark page with the three links, as the checkout's Confirm section has them. */
@@ -74,7 +75,7 @@ const open = async (context: Parameters<Play>[0], label: string) => {
 /**
  * Health & Safety (1292:41504): a Light panel in the middle of the window, 12px from its top and bottom, 14 columns
  * wide (Figma's 808 is no column: 818); Close at its top right; the words 80px down and 16px in: the sub-heading (no
- * title over it), "Last updated", the intro, the eight sections with the first open, and the closing line.
+ * title over it), "Last updated", the intro, the eight sections all shut (WQ163), and the closing line.
  */
 export const HealthAndSafetyDesktop: Story = {
   name: 'Health & Safety, desktop (1292:41504)',
@@ -101,16 +102,20 @@ export const HealthAndSafetyDesktop: Story = {
     const intro = within(shown).getByText(HEALTH_AND_SAFETY_INTRO).closest('p') as HTMLElement
     await expect([near(box(updated).top - box(name).bottom), near(box(intro).top - box(updated).bottom)]).toEqual([16, 32])
     await expect(getComputedStyle(updated).color).toBe(painted(updated, 'text-text-muted-primary', 'color'))
-    // The sections: the first open on its six bullets, 24px under its heading; the rest shut, 8px apart.
+    // The sections: all shut (WQ163), 8px apart. Opened, the first shows its six bullets 24px under its heading.
     const cards = [...shown.querySelectorAll<HTMLElement>('[data-accordion]')]
     await expect(cards.map((card) => card.querySelector('button')?.textContent)).toEqual(HEALTH_AND_SAFETY_HEADINGS.map((heading, index) => `${index + 1}. ${heading}`))
-    await expect(cards.map((card) => card.querySelector('button')?.getAttribute('aria-expanded'))).toEqual(['true', ...Array(7).fill('false')])
+    await expect(cards.map((card) => card.querySelector('button')?.getAttribute('aria-expanded'))).toEqual(Array(8).fill('false'))
     await expect(within(shown).getAllByRole('heading', { level: 3 })).toHaveLength(8)
-    const list = within(cards[0]!).getByRole('list')
+    await expect(near(box(cards[0]!).top - box(intro).bottom)).toBe(32)
+    await expect(cards.slice(1).map((card, index) => near(box(card).top - box(cards[index]!).bottom))).toEqual(Array(7).fill(8))
+    const list = within(cards[0]!).getByRole('list', { hidden: true })
+    await expect(list).not.toBeVisible()
+    await userEvent.click(cards[0]!.querySelector('button') as HTMLElement)
+    await waitFor(() => expect(list).toBeVisible())
     const label = (cards[0]!.querySelector('button') as HTMLElement).children[0] as HTMLElement
     await expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual(HEALTH_AND_SAFETY_BULLETS)
-    await expect([near(box(cards[0]!).top - box(intro).bottom), near(box(list).top - box(label).bottom), near(box(cards[0]!).bottom - box(list).bottom)]).toEqual([32, 24, 16])
-    await expect(cards.slice(1).map((card, index) => near(box(card).top - box(cards[index]!).bottom))).toEqual(Array(7).fill(8))
+    await waitFor(() => expect([near(box(list).top - box(label).bottom), near(box(cards[0]!).bottom - box(list).bottom)]).toEqual([24, 16]))
     await expect(getComputedStyle(cards[0]!).backgroundColor).toBe(painted(cards[0]!, 'bg-surface-card'))
     // The closing line 32px under the last section, with 80px beneath it when the words are scrolled to their end.
     const closing = within(shown).getByText(HEALTH_AND_SAFETY_CLOSING).closest('p') as HTMLElement
@@ -151,7 +156,8 @@ export const TermsDesktop: Story = {
     await expect(near(box(name).top - box(title).bottom)).toBe(32)
     const cards = [...shown.querySelectorAll<HTMLElement>('[data-accordion]')]
     await expect(cards).toHaveLength(19)
-    await expect(within(cards[0]!).getAllByRole('heading', { level: 4 }).map((heading) => heading.textContent)).toEqual(['1.1 Making a Booking', '1.2 Session Pricing', '1.3 Booking Confirmation'])
+    // (Shut, the first section's sub-headings are in the page but hidden: WQ163.)
+    await expect(within(cards[0]!).getAllByRole('heading', { level: 4, hidden: true }).map((heading) => heading.textContent)).toEqual(['1.1 Making a Booking', '1.2 Session Pricing', '1.3 Booking Confirmation'])
     await expect(panel.getByText('We look forward to welcoming you to The Paddock Wellness Club.')).toBeInTheDocument()
     // Only this document is shown; the others are in the page, hidden.
     await expect([...dialog.querySelectorAll<HTMLElement>('[data-info-document]')].map((one) => [one.getAttribute('data-info-document'), one.hidden])).toEqual([
@@ -239,6 +245,9 @@ export const SectionsByKeyboard: Story = {
     await expect(words).toHaveFocus()
     await userEvent.tab()
     await expect(first).toHaveFocus()
+    // Every section starts shut (WQ163): Enter opens the first and shuts it again.
+    await expect(first).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.keyboard('{Enter}')
     await expect(first).toHaveAttribute('aria-expanded', 'true')
     await userEvent.keyboard('{Enter}')
     await expect(first).toHaveAttribute('aria-expanded', 'false')

@@ -51,10 +51,10 @@ const SIGNED_IN: Account = {
 }
 
 const INFO: CheckoutProps['info'] = {
-  // W90c2: what the server hands over (app/checkout/page.tsx): the two info pages' own parts, the first section open.
-  safety: { id: 'safety', label: 'Health & Safety', title: null, content: <InfoParts page={HEALTH_AND_SAFETY} firstOpen outline="part" /> },
+  // W90c2: what the server hands over (app/checkout/page.tsx): the two info pages' own parts, every section shut (WQ163).
+  safety: { id: 'safety', label: 'Health & Safety', title: null, content: <InfoParts page={HEALTH_AND_SAFETY} outline="part" /> },
   eventWaiver: { id: 'eventWaiver', label: 'Event Waiver', title: 'Event Waiver', content: <p className="text-copy-14">Events settings&apos; terms.</p> },
-  terms: { id: 'terms', label: 'Terms & Conditions', title: 'Terms & Conditions', content: <InfoParts page={TERMS} firstOpen outline="part" /> },
+  terms: { id: 'terms', label: 'Terms & Conditions', title: 'Terms & Conditions', content: <InfoParts page={TERMS} outline="part" /> },
 }
 
 type Frame = {
@@ -254,7 +254,7 @@ export const NewAllSectionsPhone: Story = {
 /**
  * W90c2 (WQ156): each Confirm tick's link opens its own popup, as Figma draws them (Health & Safety 1292:41504, Event
  * Waiver 1301:42398, Terms & Conditions 1301:42862): one document, no tabs. The Health & Safety one shows that info
- * page's own parts with its first section open; opening it ticks nothing; closed, focus is back on the link.
+ * page's own parts with every section shut (WQ163); opening it ticks nothing; closed, focus is back on the link.
  */
 export const TicksOpenTheirPopups: Story = {
   name: 'Each tick’s link opens its own popup (W90c2)',
@@ -270,14 +270,14 @@ export const TicksOpenTheirPopups: Story = {
 
     const ticked = () => [...canvasElement.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map((tick) => tick.checked)
     const before = ticked()
-    const safety = canvas.getByRole('button', { name: 'Safety Terms' })
+    const safety = canvas.getByRole('button', { name: 'Sauna & Cold Plunge Disclaimer' })
     await userEvent.click(safety)
     await waitFor(() => expect(dialog).toBeVisible())
     await expect(dialog).toHaveAccessibleName('Health & Safety')
     await expect(shown()).toEqual(['safety'])
     await expect(within(dialog).queryAllByRole('tab')).toEqual([])
     const first = within(dialog).getByRole('button', { name: '1. Health & Medical Conditions' })
-    await expect(first).toHaveAttribute('aria-expanded', 'true')
+    await expect(first).toHaveAttribute('aria-expanded', 'false')
     await expect(within(dialog.querySelector('[data-info-document="safety"]') as HTMLElement).getByText('Last updated: 20 October 2026')).toBeVisible()
     await expect(within(dialog).getByRole('button', { name: '8. Acknowledgement & Agreement' })).toHaveAttribute('aria-expanded', 'false')
     // Reading it ticks nothing: every box on the page is as it was.
@@ -291,7 +291,7 @@ export const TicksOpenTheirPopups: Story = {
     await waitFor(() => expect(dialog).toBeVisible())
     await expect(dialog).toHaveAccessibleName('Terms & Conditions')
     await expect(shown()).toEqual(['terms'])
-    await expect(within(dialog).getByRole('button', { name: '1. Bookings & Payments' })).toHaveAttribute('aria-expanded', 'true')
+    await expect(within(dialog).getByRole('button', { name: '1. Bookings & Payments' })).toHaveAttribute('aria-expanded', 'false')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(dialog).not.toBeVisible())
 

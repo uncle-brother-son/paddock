@@ -41,7 +41,7 @@ export function InfoPageView({ page, menu }: InfoPageViewProps) {
         <h1 className="text-h1 text-text-primary">{page.title}</h1>
       </div>
       <div className="col-span-full pt-32 md:col-span-15 md:col-start-7 md:row-start-2 md:mt-64 md:pt-24">
-        <InfoParts page={page} firstOpen outline="page" />
+        <InfoParts page={page} outline="page" />
       </div>
     </Grid>
   )
