@@ -4,7 +4,7 @@ import { useMemo } from 'react'
 import { expect, userEvent, waitFor, within } from 'storybook/test'
 
 import { checkoutAnswer } from '@/components/checkout/sample-checkout'
-import { SAMPLE_ADD_ONS, SAMPLE_TODAY, sampleReads } from '@/components/modules/booking/sample-book'
+import { SAMPLE_ADD_ONS, SAMPLE_SERVICE_TYPE, SAMPLE_SESSION_PICTURES, SAMPLE_TODAY, sampleReads } from '@/components/modules/booking/sample-book'
 import { Button } from '@/components/ui/buttons/Button'
 import { OverlayTexture } from '@/components/ui/media/Overlay'
 import type { BagQuoteOutput } from '@/contracts/bag'
@@ -28,12 +28,13 @@ function Page() {
   )
 }
 
-function Framed({ bookNow }: { bookNow: BookNowDeps }) {
+/** W90d4 (WQ183): `pictures`: the frame is given the session types' pictures, as the site's frame reads them. */
+function Framed({ bookNow, pictures = false }: { bookNow: BookNowDeps; pictures?: boolean }) {
   const reads = useMemo(() => sampleReads({}), [])
   return (
     <>
       <OverlayTexture />
-      <FramePanelsHost bookAddOns={SAMPLE_ADD_ONS} book={{ reads, bookNow, today: SAMPLE_TODAY }}>
+      <FramePanelsHost bookAddOns={SAMPLE_ADD_ONS} {...(pictures ? { bookPictures: SAMPLE_SESSION_PICTURES } : {})} book={{ reads, bookNow, today: SAMPLE_TODAY }}>
         <Page />
       </FramePanelsHost>
     </>
@@ -152,6 +153,26 @@ export const BookNowGoesToTheCheckout: Story = {
       await expect(bagStore.getState()).toMatchObject({ items: [{ kind: 'booking', people: 1 }], added: null })
       // The bag did not open over the page on the way.
       await expect(shown(context.canvasElement.querySelector('[data-bag="drawer"]') as HTMLElement)).toBe('hidden')
+    } finally {
+      next.stop()
+    }
+  },
+}
+
+/**
+ * W90d4 (WQ183): the frame hands the panel the session types' pictures it read, so the line a booking puts in the bag
+ * keeps its session type's picture (here by Book now on its way to the checkout); without them it keeps none.
+ */
+export const SessionPictureReachesTheBag: Story = {
+  name: 'W90d4: the frame’s session pictures reach the bag line (WQ183)',
+  args: { pictures: true, bookNow: { token: async () => null, ask: async () => null, place: async () => ({ kind: 'refused' }) } },
+  play: async (context) => {
+    const next = nextRouter()
+    try {
+      await pressBookNow(context)
+      await waitFor(() => expect(bagStore.getState().items).toHaveLength(1), { timeout: 3000 })
+      const { src, alt } = SAMPLE_SESSION_PICTURES[SAMPLE_SERVICE_TYPE]!
+      await expect(bagStore.getState().items[0]?.show.picture).toMatchObject({ src, alt })
     } finally {
       next.stop()
     }

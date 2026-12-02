@@ -4,7 +4,7 @@ import { useId, useState } from 'react'
 
 import { MembershipPlanCard } from '@/components/components/memberships/MembershipPlanCard'
 import { chosenLevel, type OfferLevel, type SessionPassesContent } from '@/lib/memberships/cards'
-import { addToBag, thisPage, type BagLine, type BagShow } from '@/lib/shop/bag'
+import { addToBag, bagPicture, thisPage, type BagLine, type BagShow } from '@/lib/shop/bag'
 
 import { ModuleSection } from './ModuleSection'
 import { PlanCardRow } from './PlanCardRow'
@@ -27,7 +27,9 @@ type SessionPassesProps = SessionPassesContent & {
  * ticked line, "Valid for N months": how long the pass that is chosen lasts, from the Worker's read. Core is chosen
  * at first on each card. With no card the module draws nothing.
  *
- * Add to bag goes to `addToBag()` with the pass chosen (its Sanity document id): never a price.
+ * Add to bag goes to `addToBag()` with the pass chosen (its Sanity document id): never a price. W90d4 (WQ183): the
+ * line keeps the pass type's first Sanity picture, when it has one, for its box in the bag and the checkout's summary
+ * (Figma draws a pass's box plain; the card itself has no picture).
  *
  * Figma draws no heading. One an editor gives is the section's h2 for screen readers only, and the cards' names are
  * then h3s under it (h2s without one).
@@ -61,7 +63,7 @@ export function SessionPasses({ heading, cards, theme, sectionId, onAdd = addToB
                 onChoose={(value) => setLevels((now) => ({ ...now, [card.id]: value as OfferLevel }))}
                 onAdd={() => {
                   // WQ125: the line links back to the page these cards are on (Memberships & Passes).
-                  if (chosen) onAdd({ sessionPass: chosen.pass }, { name: `${chosen.name} - ${card.name}`, detail: null, note: chosen.validFor, picture: null, href: thisPage() })
+                  if (chosen) onAdd({ sessionPass: chosen.pass }, { name: `${chosen.name} - ${card.name}`, detail: null, note: chosen.validFor, picture: bagPicture(chosen.picture), href: thisPage() })
                 }}
                 features={chosen ? [{ key: 'valid', text: chosen.validFor }] : []}
               />

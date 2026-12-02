@@ -92,8 +92,13 @@ export const askWaiver: AskWaiver = async (link) => {
  */
 export type WaiverSigned = { kind: 'answer'; view: WaiverViewOutput } | { kind: 'refused'; reason: string | null; message: string } | { kind: 'fault' }
 
-/** `version`: the Health & Safety page's Last updated date as this page drew it (W90c2, WQ157: "2026-10-20"); `eventVersion`: the read's own, for an event with its own waiver. */
-export type SignAsk = { link: string; version: string; eventVersion: string | null }
+/**
+ * `version`: the Health & Safety page's Last updated date as this page drew it (W90c2, WQ157: "2026-10-20");
+ * `eventVersion`: the read's own, for an event with its own waiver. W90d4 (WQ178): `version` is null when the page
+ * showed no Health & Safety waiver (an event that asks only its own), and is sent as null: the Worker is told what was
+ * shown, and nothing that wasn't.
+ */
+export type SignAsk = { link: string; version: string | null; eventVersion: string | null }
 
 export type SignWaiver = (ask: SignAsk) => Promise<WaiverSigned>
 

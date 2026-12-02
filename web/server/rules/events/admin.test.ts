@@ -13,6 +13,7 @@ import { ApiError } from '@/server/http/errors'
 import { FLAG_CHANNEL_NOT_ACCEPTED_MESSAGE } from '@/server/rules/admin/flag'
 import type { AdminActor } from '@/server/rules/admin/refusal'
 import { CHANGED_SINCE_WORDS } from '@/server/rules/admin/stamp'
+import { getCustomerDetail } from '@/server/rules/customers/read'
 import { cutoffInForce, cutoffToKeep, EVENT_DETAILS_COLUMNS, eventTimeWords, upToTheMinute } from '@/server/rules/catalog/events'
 import { BOOKING_CLAIMS, EVENT_BOOKING_CLAIMS, ORDER_CLAIMS } from '@/server/rules/refunds/pipeline'
 import { STAFF_ADMIN_WORDS } from '@/server/rules/staff/failure-messages'
@@ -665,7 +666,8 @@ describe('the attendee list (GET events/:eventId/attendees)', () => {
     const second = await booked(eventId, mo, ['Mo Member'])
     await waiverSigned(first.attendees[1] as string)
     const list = (await listOf(eventId)).data
-    expect(list?.event).toEqual({ id: eventId, name: expect.any(String), starts_at: START, ends_at: END, capacity: 10, places_booked: 3, has_extra_waiver: true, refund_cutoff_at: CUTOFF, cancelled_at: null, cancel_reason: null })
+    // W90d4 (WQ178): and whether the event asks for the Sauna & Cold Plunge Disclaimer (on, as every event starts).
+    expect(list?.event).toEqual({ id: eventId, name: expect.any(String), starts_at: START, ends_at: END, capacity: 10, places_booked: 3, has_extra_waiver: true, refund_cutoff_at: CUTOFF, cancelled_at: null, cancel_reason: null, needs_disclaimer: true })
     expect(list?.checkInWindow).toBe('not_open')
     expect(list?.bookings.map((booking) => [booking.id, booking.status, booking.places, booking.price_paid, booking.order_id, booking.refund_owed_amount, booking.refund_open])).toEqual([
       [first.bookingId, 'confirmed', 2, '80.00', first.orderId, '0.00', false],
@@ -1214,13 +1216,143 @@ describe("W52's new words and reasons", () => {
     expect(NEW.attendeeChanged).toBe('This attendee changed while this was being saved, so nothing was changed. Reload the page and try again.')
     // W52a: no words of its own for someone else's attendee, which is answered as one that isn't there.
     // W58b (W52 "For later" 3): the two overflow sentences.
-    expect(Object.keys(NEW).sort()).toEqual(['attendeeChanged', 'capacityTooLarge', 'customerCannotRevoke', 'customerEventPassed', 'customerWaiverMethod', 'cutoffCleared', 'cutoffEarlier', 'priceTooLarge'])
+    // W90d4 (WQ178): the standard waiver on an event that doesn't ask for it.
+    expect(Object.keys(NEW).sort()).toEqual(['attendeeChanged', 'capacityTooLarge', 'customerCannotRevoke', 'customerEventPassed', 'customerWaiverMethod', 'cutoffCleared', 'cutoffEarlier', 'noStandardWaiver', 'priceTooLarge'])
+    expect(NEW.noStandardWaiver).toBe("This event doesn't ask for the Sauna & Cold Plunge Disclaimer, so there is no standard waiver to mark.")
     expect(NEW.capacityTooLarge).toBe('Capacity is too large: enter a number of places of 2,147,483,647 or fewer.')
     expect(NEW.priceTooLarge).toBe('Prices can be at most £99,999,999.99.')
     expect(NEW.customerEventPassed).toBe('This event has already taken place, so the waiver can no longer be signed online. Please speak to the team at the club.')
     expect(NEW.customerCannotRevoke).toBe('A signed waiver can only be withdrawn by the team at the club.')
     expect(NEW.customerWaiverMethod).toBe("That isn't a way a waiver can be signed online.")
     expect(EVENT_WHOLE_CANCEL_NEW_WORDS.noRefundNeedsIssueRefunds).toBe('The club has cancelled this event, so cancelling a place on it with no refund needs the Issue refunds permission.')
-    expect([...EVENT_ADMIN_NEW_REASONS]).toEqual(['cutoff_earlier', 'changed_since', 'attendee_changed', 'event_passed', 'customer_cannot_revoke', 'waiver_method_not_allowed'])
+    expect([...EVENT_ADMIN_NEW_REASONS]).toEqual(['cutoff_earlier', 'changed_since', 'attendee_changed', 'event_passed', 'customer_cannot_revoke', 'waiver_method_not_allowed', 'no_standard_waiver'])
+  })
+})
+
+// Brief W90d4 item 1 (WQ178): each event's own switch, "Needs the Sauna & Cold Plunge Disclaimer"
+// (events.needs_disclaimer, migration 041), at the desk. Every test asks both ways, on two events side by side: one
+// with the switch on, as every event was until now, and one with it off, whose places are asked only for the event's
+// own waiver (if it has one). The website's side (the checkout quote, the order, a guest's link, the order read, the
+// emails) is in orders/order-view.test.ts, "W90d4 (WQ178)"; the webhook that writes the switch in
+// app/api/sanity/webhook/route.test.ts.
+describe("W90d4 (WQ178): an event's own switch for the Sauna & Cold Plunge Disclaimer, at the desk", () => {
+  /** "Full Moon Sauna" asks for the disclaimer; "Garden Talk" doesn't. Sam and Alex on the first, Mo and Bea on the second; nobody has signed anything. */
+  async function twoEvents(both: Record<string, unknown> = {}) {
+    const asks = await fixtures.event(db, { name: 'Full Moon Sauna', ...both })
+    const quiet = await fixtures.event(db, { name: 'Garden Talk', needs_disclaimer: false, ...both })
+    const onAsks = (await booked(asks, sam, ['Sam Test', 'Alex Guest'])).attendees as [string, string]
+    const onQuiet = (await booked(quiet, mo, ['Mo Member', 'Bea Guest'])).attendees as [string, string]
+    return { asks, quiet, onAsks, onQuiet }
+  }
+  const standardOf = async (attendeeId: string) => {
+    const row = await attendeeRow(attendeeId)
+    return [row?.['waiver_accepted'], row?.['waiver_method'], row?.['waiver_version']]
+  }
+
+  it("the attendee list's event says whether it asks: on, as every event starts; off once its switch is", async () => {
+    const { asks, quiet } = await twoEvents()
+    expect((await listOf(asks)).data?.event?.needs_disclaimer).toBe(true)
+    expect((await listOf(quiet)).data?.event?.needs_disclaimer).toBe(false)
+  })
+
+  it("today's events and the waiver gaps: nothing standard is outstanding on the event that doesn't ask, and its places are no gap; with a waiver of its own, only that one is", async () => {
+    const { quiet } = await twoEvents()
+    await nowIs(LONDON.onTheDayNoon)
+    const card = async () => {
+      const read = (await get<AdminGetTodaysEventsOutput>(todayRoute)).data
+      return {
+        events: read?.events.map((event) => [event.name, event.standard_waivers_outstanding, event.extra_waivers_outstanding]),
+        gaps: read?.waiverGaps.map((gap) => [gap.event_name, gap.name, gap.standard_outstanding, gap.extra_outstanding]),
+      }
+    }
+    expect(await card()).toEqual({
+      events: [['Full Moon Sauna', 2, 0], ['Garden Talk', 0, 0]],
+      gaps: [['Full Moon Sauna', 'Alex Guest', true, false], ['Full Moon Sauna', 'Sam Test', true, false]],
+    })
+    await db.query("UPDATE events SET has_extra_waiver = true, extra_waiver_version = 'talk-v1' WHERE id = $1", [quiet])
+    expect(await card()).toEqual({
+      events: [['Full Moon Sauna', 2, 0], ['Garden Talk', 0, 2]],
+      gaps: [
+        ['Full Moon Sauna', 'Alex Guest', true, false],
+        ['Full Moon Sauna', 'Sam Test', true, false],
+        ['Garden Talk', 'Bea Guest', false, true],
+        ['Garden Talk', 'Mo Member', false, true],
+      ],
+    })
+    // Turned on again, the same places are asked for the disclaimer as any event's.
+    await db.query('UPDATE events SET needs_disclaimer = true WHERE id = $1', [quiet])
+    expect((await card()).events).toEqual([['Full Moon Sauna', 2, 0], ['Garden Talk', 2, 2]])
+  })
+
+  it("check-in: a place on the event that doesn't ask goes in with nothing signed, and \"Mark signed\" marks nothing standard on it; on the event that asks it is refused until marked", async () => {
+    const { onAsks, onQuiet } = await twoEvents()
+    const [samId, alexId] = onAsks
+    const [moId, beaId] = onQuiet
+    await nowIs(LONDON.onTheDayNoon)
+    expect(outcomes(await checkIn([samId, moId]))).toEqual(['waivers_outstanding', 'checked in'])
+    expect([(await attendeeRow(samId))?.['checked_in'], (await attendeeRow(moId))?.['checked_in']]).toEqual([false, true])
+    expect(await standardOf(moId)).toEqual([false, null, null])
+    // With "Mark signed in person": Alex is signed at the desk; Bea's standard waiver is left exactly as it is.
+    expect(outcomes(await checkIn([alexId, beaId], { markWaiversSignedInPerson: true }))).toEqual(['checked in', 'checked in'])
+    expect(await standardOf(alexId)).toEqual([true, 'in_person', 'v1'])
+    expect(await standardOf(beaId)).toEqual([false, null, null])
+    // What the check-in answers of Bea: checked in, the standard waiver not accepted (it was never asked).
+    const [again] = (await checkIn([beaId])).data?.results ?? []
+    expect(again).toMatchObject({ attendeeId: beaId, updated: true, attendee: { waiver_accepted: false, waiver_method: null, extra_waiver_state: 'not_needed' } })
+  })
+
+  it("check-in on an event that asks only its own waiver: refused while that one is outstanding, and \"Mark signed\" signs it alone; a standard waiver signed before the switch went off stays as it was signed", async () => {
+    const { onQuiet } = await twoEvents({ has_extra_waiver: true, extra_waiver_version: 'talk-v1' })
+    const [moId, beaId] = onQuiet
+    await waiverSigned(beaId)
+    await nowIs(LONDON.onTheDayNoon)
+    expect(outcomes(await checkIn([moId, beaId]))).toEqual(['waivers_outstanding', 'waivers_outstanding'])
+    expect(outcomes(await checkIn([moId, beaId], { markWaiversSignedInPerson: true }))).toEqual(['checked in', 'checked in'])
+    expect(await attendeeRow(moId)).toMatchObject({ waiver_accepted: false, waiver_method: null, waiver_version: null, event_waiver_accepted: true, event_waiver_method: 'in_person', event_waiver_version: 'talk-v1' })
+    expect(await attendeeRow(beaId)).toMatchObject({ waiver_accepted: true, waiver_method: 'email_link', waiver_version: 'v1', event_waiver_accepted: true, event_waiver_method: 'in_person' })
+  })
+
+  it("the desk's waiver flag: the standard waiver is neither marked nor revoked on the event that doesn't ask, alone or with the extra one, in its own words; the extra one still is; on the event that asks, all as ever", async () => {
+    const { onAsks, onQuiet } = await twoEvents({ has_extra_waiver: true, extra_waiver_version: 'talk-v1' })
+    const [samId] = onAsks
+    const [moId, beaId] = onQuiet
+    const refused = { status: 409, reason: 'no_standard_waiver', words: "This event doesn't ask for the Sauna & Cold Plunge Disclaimer, so there is no standard waiver to mark." }
+    expect(refusedWith(await waiver(moId, signed))).toEqual(refused)
+    expect(refusedWith(await waiver(moId, { which: 'both', accepted: true, method: 'in_person' }))).toEqual(refused)
+    expect(await attendeeRow(moId)).toMatchObject({ waiver_accepted: false, event_waiver_accepted: false })
+    expect((await waiver(moId, { which: 'extra', accepted: true, method: 'in_person' })).data).toMatchObject({ waiver_accepted: false, extra_waiver_state: 'accepted', event_waiver_method: 'in_person' })
+    // One signed before the switch went off stays as it is: the desk can't revoke it either.
+    await waiverSigned(beaId)
+    expect(refusedWith(await waiver(beaId, { which: 'standard', accepted: false }))).toEqual(refused)
+    expect(await standardOf(beaId)).toEqual([true, 'email_link', 'v1'])
+    // Only the one extra waiver marked left a record.
+    expect((await eventAuditRows()).map((row) => [row.action, row.entity_id, row.details['which']])).toEqual([['event_attendee.waiver_set', moId, 'extra']])
+    // The event that asks: marked, revoked and marked with the extra one, as before.
+    expect((await waiver(samId, signed)).data).toMatchObject({ waiver_accepted: true, waiver_method: 'in_person' })
+    expect((await waiver(samId, { which: 'standard', accepted: false })).data).toMatchObject({ waiver_accepted: false, waiver_method: null })
+    expect((await waiver(samId, { which: 'both', accepted: true, method: 'in_person' })).data).toMatchObject({ waiver_accepted: true, extra_waiver_state: 'accepted' })
+  })
+
+  it("the website's customer on the flag: the same refusal for the standard waiver on their own place at an event that doesn't ask", async () => {
+    const { onQuiet } = await twoEvents({ has_extra_waiver: true, extra_waiver_version: 'talk-v1' })
+    const [moId] = onQuiet
+    const byMo: EventWaiverPress = { channel: 'customer', customerId: mo, requestId: 'req_site', pressKey: crypto.randomUUID() }
+    expect(await refusalOf(setEventAttendeeWaiver(db, moId, { which: 'both', accepted: true, method: 'email_link' }, byMo))).toEqual({
+      status: 409,
+      reason: 'no_standard_waiver',
+      words: "This event doesn't ask for the Sauna & Cold Plunge Disclaimer, so there is no standard waiver to mark.",
+    })
+    expect(await setEventAttendeeWaiver(db, moId, { which: 'extra', accepted: true, method: 'email_link' }, { ...byMo, pressKey: crypto.randomUUID() })).toMatchObject({ waiver_accepted: false, extra_waiver_state: 'accepted' })
+  })
+
+  it("the customer's profile: an event booking's waivers outstanding count only what its event asks for", async () => {
+    const { quiet } = await twoEvents()
+    const outstanding = async (customerId: string) => (await getCustomerDetail(db, customerId)).eventBookings.map((booking) => [booking.event_name, booking.waivers_outstanding])
+    expect(await outstanding(sam)).toEqual([['Full Moon Sauna', 2]])
+    expect(await outstanding(mo)).toEqual([['Garden Talk', 0]])
+    await db.query("UPDATE events SET has_extra_waiver = true, extra_waiver_version = 'talk-v1' WHERE id = $1", [quiet])
+    expect(await outstanding(mo)).toEqual([['Garden Talk', 2]])
+    await db.query('UPDATE events SET has_extra_waiver = false, needs_disclaimer = true WHERE id = $1', [quiet])
+    expect(await outstanding(mo)).toEqual([['Garden Talk', 2]])
   })
 })

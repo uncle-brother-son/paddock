@@ -24,8 +24,17 @@ const isListOf = <One>(value: unknown, isOne: (one: unknown) => one is One): val
 /** What a route answered (`{ ok: true, data }`), or null for a refusal or anything else. */
 const dataOf = (answer: unknown): Fields | null => (isFields(answer) && answer.ok === true && isFields(answer.data) ? answer.data : null)
 
+// W90d4 (WQ183): `sanityServiceTypeId` is the service type's Sanity document id, or null when it has none: only ever
+// used to find the session type's picture for the line a booking adds to the bag.
 const isShown = (session: Fields): boolean =>
-  isText(session.id) && isText(session.startsAt) && isCount(session.minutes) && isText(session.service) && isText(session.band) && (session.state === 'bookable' || session.state === 'full') && isCount(session.mostPeople)
+  isText(session.id) &&
+  isText(session.startsAt) &&
+  isCount(session.minutes) &&
+  isText(session.service) &&
+  (session.sanityServiceTypeId === null || isText(session.sanityServiceTypeId)) &&
+  isText(session.band) &&
+  (session.state === 'bookable' || session.state === 'full') &&
+  isCount(session.mostPeople)
 
 const isPublicSession = (value: unknown): value is PublicSession => isFields(value) && isShown(value) && isCount(value.spotsLeft) && isText(value.price)
 

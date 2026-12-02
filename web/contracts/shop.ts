@@ -110,6 +110,12 @@ const sessionShown = {
   startsAt: z.string(),
   minutes: z.number().int(),
   service: z.string(),
+  /**
+   * W90d4 (WQ183): the service type's Sanity document id, so the booking panel can keep the session type's picture with
+   * the line it adds to the bag (the site reads the picture from Sanity by this id). Null for a service type with no
+   * Sanity document. Content only: nothing is priced or decided by it.
+   */
+  sanityServiceTypeId: z.string().nullable(),
   /** The time band's name (Off-Peak). */
   band: z.string(),
   /** `full`: no space left, or (private) taken. One that can't be had for any other reason is left out. */

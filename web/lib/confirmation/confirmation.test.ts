@@ -2,14 +2,15 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { OrderView } from '@/contracts/order-view'
+import { waiverSignInputSchema, type OrderView } from '@/contracts/order-view'
 import { confirmationAddress, isCheckoutPath, isDarkPagePath, receiptAddress } from '@/lib/routes/checkout'
 
 import { askOrder, askWaiver, ORDER_VIEW_ADDRESS, signWaiver, WAIVER_SIGN_ADDRESS, WAIVER_VIEW_ADDRESS } from './api'
 import { CLUB_MAP } from './calendar'
 import { helpEmail } from './help'
 import { ORDER_TOKEN_MARK, orderTokenKey, takeOrderToken, takeWaiverLink, WAIVER_LINK_KEY } from './link'
-import { beforeYouArrive, cardWords, confirmationSections, confirmationTotals, hasVisit, pictureAsk } from './order'
+import { asksForPictures } from './pictures'
+import { attendeeWaivers, beforeYouArrive, cardWords,confirmationSections, confirmationTotals, hasVisit, pictureAsk } from './order'
 
 // W90c: the confirmation page, the receipt and a guest's waiver page. Three things are held here: the link's token
 // reaches the Worker only in a request's body (brief item 4: "a test that no request made by these pages carries the
@@ -83,6 +84,19 @@ describe('the link’s token goes to the Worker in a request’s body, and nowhe
       expect(JSON.stringify(request.headers)).not.toContain(LINK)
       expect(request.headers).toEqual({ 'content-type': 'application/json' })
     }
+  })
+
+  it('W90d4 (WQ178): Sign for an event that asks only its own waiver says so: `version` goes as null, written into the body, with the event’s own', async () => {
+    const sent = fetchAnswering(200, { ok: true, data: NO_LONGER_VALID })
+    await signWaiver({ link: ATTENDEE_LINK, version: null, eventVersion: 'a1b2c3d4e5f6' })
+    expect(JSON.parse(sent[0]!.body)).toEqual({ link: ATTENDEE_LINK, agreed: true, version: null, eventVersion: 'a1b2c3d4e5f6' })
+    // Not left out: the Worker is told the page showed no Health & Safety waiver.
+    expect(sent[0]!.body).toContain('"version":null')
+    // Each body the page sends is one the Worker's own contract takes (a null version, one given, an event's or none).
+    await signWaiver({ link: LINK, version: '2026-10-20', eventVersion: null })
+    await signWaiver({ link: ATTENDEE_LINK, version: '2026-10-20', eventVersion: 'a1b2c3d4e5f6' })
+    for (const request of sent) expect(waiverSignInputSchema.safeParse(JSON.parse(request.body)).success, request.body).toBe(true)
+    expect(sent).toHaveLength(3)
   })
 
   it('the routes’ addresses hold only the order’s id', () => {
@@ -302,7 +316,28 @@ describe('the cards, from the Worker’s read', () => {
       ],
     ])
     expect(confirmationSections(order, false)[0]?.cards[0]?.pictureOf).toEqual({ kind: 'event', id: 'event-aufguss' })
-    expect(pictureAsk({ ...order, events: [EVENT, EVENT], products: [{ name: 'Tee', sanityProductId: 'tee', size: 'M', quantity: 1, price: '45.00', fulfilled: false, refunded: false }] })).toEqual({ products: ['tee'], events: ['event-aufguss'] })
+    expect(pictureAsk({ ...order, events: [EVENT, EVENT], products: [{ name: 'Tee', sanityProductId: 'tee', size: 'M', quantity: 1, price: '45.00', fulfilled: false, refunded: false }] })).toEqual({ products: ['tee'], events: ['event-aufguss'], serviceTypes: [], passTypes: [] })
+  })
+
+  // W90d4 (WQ183): a session's card shows its session type's picture and a pass's its pass type's, asked by the Sanity
+  // ids the order read gives; one with no Sanity id asks nothing and keeps the plain box.
+  it('W90d4 (WQ183): a session\'s picture is asked by its session type\'s Sanity id and a pass\'s by its pass type\'s, each once', () => {
+    const pass: OrderView['passes'][number] = { name: '5 Session - Core', level: 'core', sanityPassTypeId: 'pass-5-core', price: '70.00', sessions: 5, sessionsLeft: 5, expiryDate: '2027-02-12' }
+    const order: OrderView = { ...ORDER, passes: [pass], bookings: [{ ...BOOKING, sanityServiceTypeId: 'service-contrast' }, { ...BOOKING, bookingId: 'b2', sanityServiceTypeId: 'service-contrast' }, { ...BOOKING, bookingId: 'b3' }] }
+    const cards = confirmationSections(order, false).flatMap((section) => section.cards)
+    expect(cards.map((card) => [card.key, card.pictureOf])).toEqual([
+      ['pass-0', { kind: 'pass', id: 'pass-5-core' }],
+      ['booking-b1', { kind: 'session', id: 'service-contrast' }],
+      ['booking-b2', { kind: 'session', id: 'service-contrast' }],
+      // No Sanity document for its session type: nothing to ask, the plain box.
+      ['booking-b3', null],
+    ])
+    expect(pictureAsk(order)).toEqual({ products: [], events: [], serviceTypes: ['service-contrast'], passTypes: ['pass-5-core'] })
+    expect(confirmationSections({ ...ORDER, passes: [{ ...pass, sanityPassTypeId: null }] }, false)[0]?.cards[0]?.pictureOf).toBeNull()
+    // An order of a gift card alone asks nothing at all; any of the four kinds asks.
+    const nothing = pictureAsk(ORDER)
+    expect(asksForPictures(nothing)).toBe(false)
+    for (const one of ['products', 'events', 'serviceTypes', 'passTypes'] as const) expect(asksForPictures({ ...nothing, [one]: ['an-id'] }), one).toBe(true)
   })
 
   it('the account’s buttons are a signed-in customer’s only', () => {
@@ -376,6 +411,69 @@ describe('the cards, from the Worker’s read', () => {
     expect(beforeYouArrive({ ...ORDER, bookings: [BOOKING] })).toHaveLength(3)
     expect(beforeYouArrive({ ...ORDER, bookings: [{ ...BOOKING, seats: [BOOKING.seats[0]!, BOOKING.seats[2]!] }] })).toHaveLength(2)
     expect(beforeYouArrive({ ...ORDER, events: [EVENT] })?.[0]).toBe('Arrive 10 minutes before your event starts to check in.')
+  })
+})
+
+// W90d4 (WQ178; the waiver page helper's block): an event has its own switch for the Sauna & Cold Plunge Disclaimer.
+// The Worker's read says what each place is asked: `waiverSigned` null, the disclaimer isn't asked of it (and it signed
+// none); `eventWaiverSigned` null, the event has no waiver of its own. The page's notes follow that, and nothing else.
+describe('an event place’s waiver note, from what the place is asked (W90d4, WQ178)', () => {
+  type Attendee = OrderView['events'][number]['attendees'][number]
+  const place = (over: Partial<Attendee> = {}): Attendee => ({ holder: false, name: 'Jim Test', email: 'jim@example.com', price: '25.00', priceLevel: 'public', waiverSigned: false, eventWaiverSigned: null, cancelled: false, ...over })
+  const notes = (attendees: Attendee[]) => confirmationSections({ ...ORDER, events: [{ ...EVENT, attendees }] }, false)[0]?.cards[0]?.rows.map((row) => [row.label, row.status])
+
+  it('where a place’s waivers stand: nothing asked, signed, or outstanding', () => {
+    expect(attendeeWaivers({ waiverSigned: null, eventWaiverSigned: null })).toBe('nothing')
+    // Asked for the disclaimer alone (an event with no waiver of its own, as every event was).
+    expect([attendeeWaivers({ waiverSigned: false, eventWaiverSigned: null }), attendeeWaivers({ waiverSigned: true, eventWaiverSigned: null })]).toEqual(['outstanding', 'signed'])
+    // Asked for the event's own alone (its disclaimer switch is off).
+    expect([attendeeWaivers({ waiverSigned: null, eventWaiverSigned: false }), attendeeWaivers({ waiverSigned: null, eventWaiverSigned: true })]).toEqual(['outstanding', 'signed'])
+    // Asked for both: signed only when both are.
+    const both: Array<[boolean, boolean]> = [[false, false], [true, false], [false, true], [true, true]]
+    expect(both.map(([waiverSigned, eventWaiverSigned]) => attendeeWaivers({ waiverSigned, eventWaiverSigned }))).toEqual(['outstanding', 'outstanding', 'outstanding', 'signed'])
+  })
+
+  it('a place asked for no waiver has no note at all: none was sent and none accepted, a guest’s or the holder’s own', () => {
+    expect(notes([place({ holder: true, name: 'Bob Test', email: 'bob@example.com', waiverSigned: null }), place({ waiverSigned: null })])).toEqual([
+      ['Your place', null],
+      ['Jim Test', null],
+    ])
+  })
+
+  it('an event that asks only its own waiver: sent to the guest until it is signed, then accepted; the disclaimer is not waited for', () => {
+    expect(notes([place({ waiverSigned: null, eventWaiverSigned: false }), place({ name: 'Ann Test', email: 'ann@example.com', waiverSigned: null, eventWaiverSigned: true })])).toEqual([
+      ['Jim Test', '(Waiver sent to jim@example.com)'],
+      ['Ann Test', '(Waiver accepted)'],
+    ])
+    // The holder's own place never names an email.
+    expect(notes([place({ holder: true, waiverSigned: null, eventWaiverSigned: false }), place({ holder: true, waiverSigned: null, eventWaiverSigned: true })])).toEqual([
+      ['Your place', null],
+      ['Your place', '(Waiver accepted)'],
+    ])
+  })
+
+  it('an event that asks for the disclaimer is as it was: with a waiver of its own, accepted only when both are', () => {
+    const sent = '(Waiver sent to jim@example.com)'
+    expect(
+      notes([place({ waiverSigned: false }), place({ waiverSigned: true }), place({ waiverSigned: true, eventWaiverSigned: false }), place({ waiverSigned: false, eventWaiverSigned: true }), place({ waiverSigned: true, eventWaiverSigned: true })])?.map((row) => row[1])
+    ).toEqual([sent, '(Waiver accepted)', sent, sent, '(Waiver accepted)'])
+  })
+
+  it('a disclaimer signed before the switch went off is still accepted: the read keeps it', () => {
+    expect(notes([place({ waiverSigned: true, eventWaiverSigned: null })])).toEqual([['Jim Test', '(Waiver accepted)']])
+  })
+
+  it('the guests’ point ("We’ve emailed each of them a link.") only with a guest who is asked for a waiver', () => {
+    const points = (attendees: Attendee[]) => beforeYouArrive({ ...ORDER, events: [{ ...EVENT, attendees }] })
+    // The guest is asked for nothing: the event's two points, and no word of a link nobody was sent.
+    expect(points([place({ waiverSigned: null })])).toEqual(['Arrive 10 minutes before your event starts to check in.', 'Bring swimwear and a water bottle. Towels and robes can be hired.'])
+    // Asked for the event's own waiver alone, or for the disclaimer: the guests' point is there.
+    expect(points([place({ waiverSigned: null, eventWaiverSigned: false })])?.[2]).toBe('Your guests need to sign their waiver before they arrive. We’ve emailed each of them a link.')
+    expect(points([place({ waiverSigned: false })])).toHaveLength(3)
+    // A guest with no email, a cancelled place and the holder's own never bring it, as before.
+    expect(points([place({ email: null }), place({ cancelled: true }), place({ holder: true })])).toHaveLength(2)
+    // A session's guest in the same order still does.
+    expect(beforeYouArrive({ ...ORDER, bookings: [BOOKING], events: [{ ...EVENT, attendees: [place({ waiverSigned: null })] }] })).toHaveLength(3)
   })
 })
 

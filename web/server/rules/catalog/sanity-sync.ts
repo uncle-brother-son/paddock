@@ -65,6 +65,12 @@ export interface SanityMirror {
   /** Events only. */
   hasExtraWaiver?: boolean
   extraWaiverVersion?: string | null
+  /**
+   * Events only. W90d4 (WQ178): the event's switch "Needs the Sauna & Cold Plunge Disclaimer" (`events.needs_disclaimer`,
+   * migration 041). Only an explicit `false` turns it off: an event with no word about it (every event published before
+   * the switch existed) asks for the disclaimer.
+   */
+  needsDisclaimer?: boolean
 }
 
 // Each statement is a literal per kind: no table or column name is ever built from what Sanity sends.
@@ -99,9 +105,10 @@ const UPSERT_KEEPING_CATEGORY_SQL: Readonly<Record<'product' | 'addon', string>>
     ON CONFLICT (sanity_addon_id) DO UPDATE SET name = EXCLUDED.name, thumbnail_url = EXCLUDED.thumbnail_url, updated_at = now()
     RETURNING id, (xmax = 0) AS created, stripe_product_id`,
 }
-const UPSERT_EVENT_SQL = `INSERT INTO events (sanity_event_id, name, thumbnail_url, has_extra_waiver, extra_waiver_version, active) VALUES ($1, $2, $3, $4::boolean, $5, false)
+const UPSERT_EVENT_SQL = `INSERT INTO events (sanity_event_id, name, thumbnail_url, has_extra_waiver, extra_waiver_version, needs_disclaimer, active)
+    VALUES ($1, $2, $3, $4::boolean, $5, $6::boolean, false)
     ON CONFLICT (sanity_event_id) DO UPDATE SET name = EXCLUDED.name, thumbnail_url = EXCLUDED.thumbnail_url, has_extra_waiver = EXCLUDED.has_extra_waiver,
-      extra_waiver_version = EXCLUDED.extra_waiver_version, updated_at = now()
+      extra_waiver_version = EXCLUDED.extra_waiver_version, needs_disclaimer = EXCLUDED.needs_disclaimer, updated_at = now()
     RETURNING id, (xmax = 0) AS created, NULL::text AS stripe_product_id`
 
 // --- Product categories (W72a)
@@ -178,7 +185,7 @@ async function upsert(tx: Tx, kind: SanityKind, documentId: string, mirror: Sani
       ? await tx.query<Upserted>(UPSERT_WITH_CATEGORY_SQL[kind], [documentId, mirror.name, mirror.category ?? null, mirror.thumbnailUrl])
       : await tx.query<Upserted>(UPSERT_KEEPING_CATEGORY_SQL[kind], [documentId, mirror.name, mirror.thumbnailUrl])
   } else if (kind === 'event') {
-    rows = await tx.query<Upserted>(UPSERT_EVENT_SQL, [documentId, mirror.name, mirror.thumbnailUrl, mirror.hasExtraWaiver === true, mirror.extraWaiverVersion ?? null])
+    rows = await tx.query<Upserted>(UPSERT_EVENT_SQL, [documentId, mirror.name, mirror.thumbnailUrl, mirror.hasExtraWaiver === true, mirror.extraWaiverVersion ?? null, mirror.needsDisclaimer !== false])
   } else {
     rows = await tx.query<Upserted>(UPSERT_SQL[kind], [documentId, mirror.name, mirror.thumbnailUrl])
   }

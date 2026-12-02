@@ -1,5 +1,6 @@
 import { membershipCards, passCards, type MembershipCardView, type PassCardView } from '@/lib/memberships/cards'
 import type { MembershipCard, RichText, SessionPassCard } from '@/lib/sanity/schemas'
+import type { CardPicture } from '@/lib/shop/cards'
 import type { ShopPass, ShopPlan } from '@/lib/shop/read'
 
 // For the stories of W81's Memberships and SessionPasses modules and their card: Figma's own words (1842:46324,
@@ -114,3 +115,16 @@ export const SAMPLE_PASS_CARDS_TWO_LENGTHS: PassCardView[] = passCards({
   cards: SAMPLE_PASS_DOCUMENTS,
   passes: SAMPLE_PASSES.map((one) => (one.sanityId === 'pass-10-all' ? { ...one, expiryMonths: 12 } : one)),
 })
+
+/** W90d4 (WQ183): a drawn stand-in for a pass type's photograph, 4 by 5, as a card's cut of it (lib/shop/cards.ts). */
+const drawnPass = (colour: string, alt: string): CardPicture => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 500"><rect width="400" height="500" fill="#d6d2c2"/><rect x="110" y="170" width="180" height="160" rx="12" fill="${colour}"/></svg>`
+  const src = `data:image/svg+xml,${encodeURIComponent(svg)}`
+  return { src, srcSet: `${src} 400w`, width: 400, height: 500, alt }
+}
+
+/** W90d4 (WQ183): the pass types' pictures as the site reads them: 5 Session - Core has one; no other pass does. */
+export const SAMPLE_PASS_PICTURES: Record<string, CardPicture> = { 'pass-5-core': drawnPass('#3d4a3f', 'Five passes on a bench') }
+
+/** W90d4 (WQ183): the cards with those pictures, each on the pass it is of. */
+export const SAMPLE_PASS_CARDS_WITH_PICTURES: PassCardView[] = passCards({ cards: SAMPLE_PASS_DOCUMENTS, passes: SAMPLE_PASSES, pictures: SAMPLE_PASS_PICTURES })

@@ -171,10 +171,15 @@ SELECT eb.id, e.name, e.sanity_event_id, ${londonIso('e.starts_at')} AS starts_a
  WHERE l.order_id = $1::uuid AND l.item_type = 'event'
  ORDER BY e.starts_at NULLS LAST, l.created_at, eb.id`
 
-/** Their places: the account holder's first. The event's own waiver counts only at its current version. */
+/**
+ * Their places: the account holder's first. The event's own waiver counts only at its current version. W90d4 (WQ178):
+ * the standard waiver (the Sauna & Cold Plunge Disclaimer) is said only for an event that asks for it
+ * (events.needs_disclaimer), or for a place that signed one before the event's switch went off (it stays signed);
+ * otherwise null: nothing was asked.
+ */
 const ATTENDEES_SQL = `
 SELECT ea.event_booking_id, (ea.attendee_type = 'account_holder') AS holder, ea.name, ea.email, ea.unit_price::text AS unit_price,
-       ea.price_level, ea.waiver_accepted AS waiver_signed,
+       ea.price_level, CASE WHEN e.needs_disclaimer OR ea.waiver_accepted THEN ea.waiver_accepted END AS waiver_signed,
        CASE WHEN e.has_extra_waiver THEN NOT ${EXTRA_WAIVER_OUTSTANDING_SQL} END AS event_waiver_signed,
        (ea.cancelled_at IS NOT NULL) AS cancelled
   FROM event_attendees ea
@@ -468,7 +473,8 @@ interface AttendeeRow {
   email: string | null
   unit_price: string
   price_level: 'public' | 'pre_herd' | 'herd'
-  waiver_signed: boolean
+  /** W90d4 (WQ178): null when the event doesn't ask for the standard waiver and the place never signed one. */
+  waiver_signed: boolean | null
   event_waiver_signed: boolean | null
   cancelled: boolean
 }

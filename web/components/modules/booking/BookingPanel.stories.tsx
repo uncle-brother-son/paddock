@@ -13,7 +13,7 @@ import { DURATION_LONG, DURATION_SHORT } from '@/lib/motion/tokens'
 import { bagStore } from '@/lib/shop/bag'
 
 import { BookingPanel, type BookEdit } from './BookingPanel'
-import { SAMPLE_ADD_ONS, SAMPLE_TODAY, sampleNoSessions, samplePublic, sampleReads, sampleSessionsWithFull } from './sample-book'
+import { SAMPLE_ADD_ONS, SAMPLE_SERVICE_TYPE, SAMPLE_SESSION_PICTURES, SAMPLE_TODAY, sampleNoSessions, samplePublic, sampleReads, sampleSessionsWithFull } from './sample-book'
 
 type Day = 'available' | 'full' | 'loading' | 'none'
 
@@ -28,10 +28,12 @@ type OpenedProps = {
   /** W90a2 (WQ149): Book now's way on, and its token, quote and press (a story's own). */
   onLeave?: (address: string) => void
   bookNow?: BookNowDeps
+  /** W90d4 (WQ183): the session types' pictures are given to the panel, as the frame gives them. */
+  pictures?: boolean
 }
 
 /** The panel over a page, opened as a visitor opens it and closed by its own Close; its three reads are answered by the samples. */
-function Opened({ day = 'available', addOns = true, daysInBag = [], editing = null, onViewBag, onSaved, onAdded, onLeave, bookNow }: OpenedProps) {
+function Opened({ day = 'available', addOns = true, daysInBag = [], editing = null, onViewBag, onSaved, onAdded, onLeave, bookNow, pictures = false }: OpenedProps) {
   const [open, setOpen] = useState(true)
   const reads = useMemo(
     () => sampleReads(day === 'loading' ? { sessions: 'never' } : day === 'none' ? { sessions: sampleNoSessions } : day === 'full' ? { sessions: sampleSessionsWithFull } : {}),
@@ -48,6 +50,7 @@ function Opened({ day = 'available', addOns = true, daysInBag = [], editing = nu
         open={open}
         onClose={() => setOpen(false)}
         addOns={addOns ? SAMPLE_ADD_ONS : []}
+        {...(pictures ? { sessionPictures: SAMPLE_SESSION_PICTURES } : {})}
         reads={reads}
         today={SAMPLE_TODAY}
         editing={editing}
@@ -649,5 +652,110 @@ export const BookNowNoAnswer: Story = {
     await waitFor(() => expect(args.onLeave).toHaveBeenCalledWith('/checkout/confirmation/order-2'))
     const calls = (args.bookNow?.place as ReturnType<typeof fn>).mock.calls as Array<[unknown, string]>
     await expect([calls.length, calls[0]?.[1] === calls[1]?.[1], (args.bookNow?.ask as ReturnType<typeof fn>).mock.calls.length]).toEqual([2, true, 1])
+  },
+}
+
+// --- W90d4 (WQ183): a session type's picture, kept with the line a booking adds to the bag. Figma draws a session's
+// line with the plain box everywhere (BagItem 934:13374, SummaryItem 956:15637); with a picture in Sanity the box is
+// filled as an event's and a product's are. The bag and the checkout's summary draw what the line keeps.
+
+/** What the bag keeps of a picture: its address, its widths and its words. */
+const KEPT_PICTURE = (() => {
+  const { src, srcSet, alt } = SAMPLE_SESSION_PICTURES[SAMPLE_SERVICE_TYPE]!
+  return { src, srcSet, alt }
+})()
+
+/** Add to bag: the line keeps its session type's picture, and its Sanity id with the session, so "Edit add-ons" finds it again. */
+export const AddedToTheBagWithItsPicture: Story = {
+  args: { onAdded: fn(), pictures: true },
+  play: async ({ args, ...context }) => {
+    bagStore.setState({ items: [] })
+    const { dialog, panel } = await opened({ args, ...context })
+    await userEvent.click(within(rowsIn(dialog)[0]!).getByRole('button', { name: 'Book 08:00' }))
+    const summary = await waitFor(() => panel.getByRole('region', { name: 'Your booking' }))
+    await userEvent.click(within(summary).getByRole('button', { name: 'Add to bag' }))
+    await expect(args.onAdded).toHaveBeenCalledTimes(1)
+    const [line] = bagStore.getState().items
+    await expect(line?.show.picture).toEqual(KEPT_PICTURE)
+    await expect(line?.show.session?.session.sanityServiceTypeId).toBe(SAMPLE_SERVICE_TYPE)
+    bagStore.setState({ items: [], added: null })
+  },
+}
+
+/** A session type with no picture (the private sessions' here, which has no Sanity document): the line keeps none, as before. */
+export const AddedToTheBagWithNoPicture: Story = {
+  args: { onAdded: fn(), pictures: true },
+  play: async ({ args, ...context }) => {
+    bagStore.setState({ items: [] })
+    const { dialog, panel } = await opened({ args, ...context })
+    await userEvent.click(panel.getByRole('radio', { name: 'Private' }))
+    const row = await waitFor(() => {
+      const first = rowsIn(dialog)[0]
+      if (!first || !wordsOf(first).includes('Private - Off-Peak')) throw new Error('the private sessions are not in yet')
+      return first
+    })
+    await userEvent.click(within(row).getByRole('button', { name: 'Book 08:00' }))
+    const summary = await waitFor(() => panel.getByRole('region', { name: 'Your booking' }))
+    await userEvent.click(within(summary).getByRole('button', { name: 'Add to bag' }))
+    await expect(args.onAdded).toHaveBeenCalledTimes(1)
+    const [line] = bagStore.getState().items
+    await expect([line?.kind, line?.show.session?.view, line?.show.picture]).toEqual(['booking', 'private', null])
+    bagStore.setState({ items: [], added: null })
+  },
+}
+
+/** With no pictures given (the frame couldn't read them), a session's line keeps none. */
+export const AddedToTheBagWhenPicturesWereNotRead: Story = {
+  args: { onAdded: fn() },
+  play: async ({ args, ...context }) => {
+    bagStore.setState({ items: [] })
+    const { dialog, panel } = await opened({ args, ...context })
+    await userEvent.click(within(rowsIn(dialog)[0]!).getByRole('button', { name: 'Book 08:00' }))
+    const summary = await waitFor(() => panel.getByRole('region', { name: 'Your booking' }))
+    await userEvent.click(within(summary).getByRole('button', { name: 'Add to bag' }))
+    await expect(bagStore.getState().items[0]?.show.picture).toBeNull()
+    bagStore.setState({ items: [], added: null })
+  },
+}
+
+/** The 08:00 session as a bag line holds it since W90d4: with its session type's Sanity id. */
+const EDITING_WITH_ITS_TYPE: BookEdit = { ...EDITING, session: { ...EDITING.session, session: { ...EDITING.session.session, sanityServiceTypeId: SAMPLE_SERVICE_TYPE } } }
+
+/** "Edit add-ons" saved back to its line: the line has its picture, whatever it held before. */
+export const EditAddOnsKeepsThePicture: Story = {
+  args: { editing: EDITING_WITH_ITS_TYPE, onSaved: fn(), pictures: true },
+  play: async ({ args, ...context }) => {
+    bagStore.setState({ items: [{ lineId: 'line-session', kind: 'booking', ...EDITING.line, show: { name: 'Contrast Therapy', detail: null, picture: null, startsAt: EIGHT.startsAt, session: EDITING_WITH_ITS_TYPE.session } }] })
+    const { panel } = await opened({ args, ...context }, 0)
+    const summary = await waitFor(() => panel.getByRole('region', { name: 'Your booking' }), { timeout: 3000 })
+    await userEvent.click(within(summary).getByRole('button', { name: 'Add to bag' }))
+    await expect(args.onSaved).toHaveBeenCalledTimes(1)
+    await expect(bagStore.getState().items[0]?.show.picture).toEqual(KEPT_PICTURE)
+    bagStore.setState({ items: [] })
+  },
+}
+
+/** A line the bag kept from before W90d4 holds no Sanity id for its session type: saved back, it still has no picture. */
+export const EditAddOnsOnAnOlderLine: Story = {
+  args: { editing: EDITING, onSaved: fn(), pictures: true },
+  play: async ({ args, ...context }) => {
+    bagStore.setState({ items: [{ lineId: 'line-session', kind: 'booking', ...EDITING.line, show: { name: 'Contrast Therapy', detail: null, picture: null, startsAt: EIGHT.startsAt, session: EDITING.session } }] })
+    const { panel } = await opened({ args, ...context }, 0)
+    const summary = await waitFor(() => panel.getByRole('region', { name: 'Your booking' }), { timeout: 3000 })
+    await userEvent.click(within(summary).getByRole('button', { name: 'Add to bag' }))
+    await expect(args.onSaved).toHaveBeenCalledTimes(1)
+    await expect(bagStore.getState().items[0]?.show.picture).toBeNull()
+    bagStore.setState({ items: [] })
+  },
+}
+
+/** Book now on its way to the checkout (signed out): the session it puts in the bag has its picture too. */
+export const BookNowToCheckoutKeepsThePicture: Story = {
+  args: { onLeave: fn(), pictures: true, bookNow: { token: fn(async () => null), ask: fn(async () => null), place: fn(async () => ({ kind: 'refused' as const })) } },
+  play: async ({ args, ...context }) => {
+    await pressBookNow({ args, ...context })
+    await waitFor(() => expect(args.onLeave).toHaveBeenCalledWith('/checkout'))
+    await expect(bagStore.getState().items[0]?.show.picture).toEqual(KEPT_PICTURE)
+    bagStore.setState({ items: [], added: null })
   },
 }

@@ -9,11 +9,11 @@ import { Overlay } from '@/components/ui/media/Overlay'
 import { usePopup } from '@/components/ui/usePopup'
 import { useTurnstile } from '@/components/modules/checkout/useTurnstile'
 import { BOOK_READS, type BookingDays, type BookReads, type DaySessions, type PrivateSession, type PublicSession } from '@/lib/book/api'
-import { bookingSummary, chosenSession, londonToday, monthOf, type BookAddOn, type BookView, type ChosenSession } from '@/lib/book/book'
+import { bookingSummary, chosenSession, londonToday, monthOf, sessionPicture, type BookAddOn, type BookView, type ChosenSession, type SessionPictures } from '@/lib/book/book'
 import { BOOK_NOW_WORDS, bookNowWay, confirmationAddress, placeBookNow, type BookNowDeps } from '@/lib/book/book-now'
 import type { CustomerOrderInput } from '@/contracts/website-order'
 import { londonDay } from '@/lib/dates'
-import { addBookingForCheckout, addToBag, CHECKOUT_PAGE, replaceBooking, type BagShow, type BookedSession, type BookingLine } from '@/lib/shop/bag'
+import { addBookingForCheckout, addToBag, bagPicture, CHECKOUT_PAGE, replaceBooking, type BagShow, type BookedSession, type BookingLine } from '@/lib/shop/bag'
 import { askBagQuote } from '@/lib/shop/bag-quote'
 import { signedInLogin } from '@/lib/sign-in/supabase'
 
@@ -50,6 +50,7 @@ type KeptPress = { key: string; body: CustomerOrderInput; token: string; line: s
 
 type BookFlowProps = BookOutcomes & {
   addOns: readonly BookAddOn[]
+  sessionPictures: SessionPictures
   reads: BookReads
   bookNow: BookNowDeps
   today: string
@@ -67,7 +68,7 @@ const quantitiesOf = (line: BookingLine | undefined): Record<string, number> => 
  * held, and the day's sessions are read again whenever the step is come back to. W87: opened for a bag line, it starts
  * on that line's day, with its people and add-ons, and at its add-ons step once the session's price is asked again.
  */
-function BookFlow({ addOns, reads, bookNow, today, editing, daysInBag, onAdded, onSaved, onViewBag, onLeave }: BookFlowProps) {
+function BookFlow({ addOns, sessionPictures, reads, bookNow, today, editing, daysInBag, onAdded, onSaved, onViewBag, onLeave }: BookFlowProps) {
   // The line it was opened for, as it was then: the panel works on its own copy until it saves.
   const [edit] = useState(editing)
   const editDay = edit ? londonDay(edit.session.session.startsAt) : null
@@ -181,7 +182,15 @@ function BookFlow({ addOns, reads, bookNow, today, editing, daysInBag, onAdded, 
 
   // W87: and what the bag shows for it (the Worker's quote answers with ids): the session's name, when, and the session
   // as chosen, so the bag's "Edit add-ons" comes back to it. Opened for a bag line, it goes back to that line.
-  const showOf = (session: ChosenSession): BagShow => ({ name: session.session.service, detail: null, picture: null, startsAt: session.session.startsAt, session: { view: session.view, session: session.session, group: session.group } })
+  // W90d4 (WQ183): and its session type's picture, when Sanity has one (the frame read them: `sessionPictures`), so
+  // the line's box in the bag and in the checkout's summary shows it; none is the plain box, as before.
+  const showOf = (session: ChosenSession): BagShow => ({
+    name: session.session.service,
+    detail: null,
+    picture: bagPicture(sessionPicture(session, sessionPictures)),
+    startsAt: session.session.startsAt,
+    session: { view: session.view, session: session.session, group: session.group },
+  })
   const toBag = () => {
     const booking = line()
     if (!booking || !chosen) return
@@ -293,11 +302,19 @@ function BookFlow({ addOns, reads, bookNow, today, editing, daysInBag, onAdded, 
 /** No session in the bag. */
 const NO_DAYS: ReadonlySet<string> = new Set()
 
+/** No session type's picture. */
+const NO_PICTURES: SessionPictures = {}
+
 type BookingPanelProps = BookOutcomes & {
   open: boolean
   onClose: () => void
   /** The add-ons on sale, with their pictures (lib/book/read.ts). */
   addOns: readonly BookAddOn[]
+  /**
+   * W90d4 (WQ183): the session types' pictures, by their Sanity document ids (lib/book/read.ts): the picture a
+   * booking's line keeps for the bag. Left out, or with none for a session's type, the line has none.
+   */
+  sessionPictures?: SessionPictures
   /** The panel's three reads: the site's public routes unless a story gives its own. */
   reads?: BookReads
   /** W90a2 (WQ149): Book now's token, quote and press: the site's routes unless a story gives its own. */
@@ -348,6 +365,7 @@ export function BookingPanel({
   open,
   onClose,
   addOns,
+  sessionPictures = NO_PICTURES,
   reads = BOOK_READS,
   bookNow = BOOK_NOW,
   today,
@@ -399,6 +417,7 @@ export function BookingPanel({
           <BookFlow
             key={visit}
             addOns={addOns}
+            sessionPictures={sessionPictures}
             reads={reads}
             bookNow={bookNow}
             today={day}

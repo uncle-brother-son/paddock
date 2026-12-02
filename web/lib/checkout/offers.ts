@@ -56,7 +56,8 @@ export function offers(memberships: readonly MembershipCardView[], passes: reado
         label: COPY.passOption(name, offer.price),
         note: months === undefined ? offer.validFor : COPY.passValidFor(months),
         pass: offer.pass,
-        show: { name, detail: null, note: offer.validFor, picture: null },
+        // W90d4 (WQ183): the pass type's picture, as its own card's Add to bag keeps it (a `BagPicture`'s three fields).
+        show: { name, detail: null, note: offer.validFor, picture: offer.picture ? { src: offer.picture.src, srcSet: offer.picture.srcSet, alt: offer.picture.alt } : null },
       }
     })
   )

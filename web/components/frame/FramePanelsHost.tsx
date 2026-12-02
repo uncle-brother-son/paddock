@@ -6,7 +6,7 @@ import { useStore } from 'zustand'
 
 import { BookingPanel, type BookEdit } from '@/components/modules/booking/BookingPanel'
 import { ACCOUNT_ADDRESS } from '@/lib/account/sections'
-import type { BookAddOn } from '@/lib/book/book'
+import type { BookAddOn, SessionPictures } from '@/lib/book/book'
 import { londonDay } from '@/lib/dates'
 import { signIn } from '@/lib/frame/sign-in'
 import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
@@ -63,8 +63,11 @@ type BookSeams = Pick<ComponentProps<typeof BookingPanel>, 'reads' | 'bookNow' |
  * from the booking panel (a session added, or "View your bag") opens only once the panel has slid away, and the shade
  * stays all the while: the panel's own is kept up until then, and the bag's takes its place at once, with no fade
  * (`handOver`), so nothing overlaps and the page beneath is never seen between the two.
+ *
+ * W90d4 (WQ183): `bookPictures` are the session types' pictures, read with the frame (lib/book/read.ts): the panel
+ * keeps a session's with the line it adds to the bag. Left out (a story of the frame), a session's line has none.
  */
-export function FramePanelsHost({ bookAddOns, book, children }: { bookAddOns: readonly BookAddOn[]; book?: BookSeams; children: ReactNode }) {
+export function FramePanelsHost({ bookAddOns, bookPictures, book, children }: { bookAddOns: readonly BookAddOn[]; bookPictures?: SessionPictures; book?: BookSeams; children: ReactNode }) {
   const atBook = usePathname() === BOOK_ADDRESS
   const stepOpen = useSyncExternalStore(watchStep, onBookStep, noStep)
   const bookOpen = stepOpen || atBook
@@ -229,6 +232,7 @@ export function FramePanelsHost({ bookAddOns, book, children }: { bookAddOns: re
         open={bookOpen}
         onClose={closeBook}
         addOns={bookAddOns}
+        {...(bookPictures ? { sessionPictures: bookPictures } : {})}
         editing={bookEdit}
         daysInBag={daysInBag}
         // WQ124: a session added to the bag opens the bag once the panel has gone; saved back from the bag, the bag is there beneath.

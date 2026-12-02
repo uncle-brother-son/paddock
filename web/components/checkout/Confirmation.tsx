@@ -14,7 +14,7 @@ import { BusyNote } from '@/components/ui/Spinner'
 import { ACCOUNT_ADDRESS } from '@/lib/account/sections'
 import { saveCalendarFile } from '@/lib/confirmation/calendar'
 import { beforeYouArrive, confirmationSections, confirmationTotals, hasVisit, pictureAsk, productLine, type PurchaseCardView } from '@/lib/confirmation/order'
-import { NO_PICTURES, type AskPictures, type OrderPictures } from '@/lib/confirmation/pictures'
+import { asksForPictures, NO_PICTURES, type AskPictures, type OrderPictures } from '@/lib/confirmation/pictures'
 import { CONFIRMATION_COPY as COPY } from '@/lib/confirmation/words'
 import { signIn } from '@/lib/frame/sign-in'
 import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
@@ -144,7 +144,8 @@ function Confirmed({ state, orderId, helpEmail, askPictures, signedOut }: { stat
   const asked = JSON.stringify(pictureAsk(order))
   useEffect(() => {
     const ask = JSON.parse(asked) as ReturnType<typeof pictureAsk>
-    if (ask.products.length === 0 && ask.events.length === 0) return
+    // W90d4 (WQ183): a session's and a pass's are asked for too; an order with none of the four asks nothing.
+    if (!asksForPictures(ask)) return
     let stopped = false
     askPictures(ask)
       .then((answer) => {
@@ -159,6 +160,9 @@ function Confirmed({ state, orderId, helpEmail, askPictures, signedOut }: { stat
   const pictured = (card: PurchaseCardView) => {
     if (!card.pictureOf) return { card, picture: null }
     if (card.pictureOf.kind === 'event') return { card, picture: pictures.events[card.pictureOf.id]?.picture ?? null }
+    // W90d4 (WQ183): a session's is its session type's picture, a pass's its pass type's; none is the plain box.
+    if (card.pictureOf.kind === 'session') return { card, picture: pictures.serviceTypes?.[card.pictureOf.id]?.picture ?? null }
+    if (card.pictureOf.kind === 'pass') return { card, picture: pictures.passTypes?.[card.pictureOf.id]?.picture ?? null }
     const found = pictures.products[card.pictureOf.id]
     // "Brown - Medium - × 1": the colour is Sanity's, and joins the line once it is known.
     const line = card.product && found?.colour ? productLine(found.colour, card.product.size, card.product.quantity) : null

@@ -458,8 +458,8 @@ attendees AS (
      event_waiver_accepted, event_waiver_version, event_waiver_accepted_at, event_waiver_method)
   SELECT event_booking.id, a.attendee_type, a.name, a.email, a.date_of_birth, a.unit_price, a.price_level,
          clock.at + a.position * interval '1 millisecond',
-         a.waiver_version IS NOT NULL, a.waiver_version, CASE WHEN a.waiver_version IS NOT NULL THEN now() END,
-         CASE WHEN a.waiver_version IS NOT NULL THEN 'checkout' END,
+         w.waiver_version IS NOT NULL, w.waiver_version, CASE WHEN w.waiver_version IS NOT NULL THEN now() END,
+         CASE WHEN w.waiver_version IS NOT NULL THEN 'checkout' END,
          w.event_waiver, CASE WHEN w.event_waiver THEN ev.extra_waiver_version END, CASE WHEN w.event_waiver THEN now() END,
          CASE WHEN w.event_waiver THEN 'checkout' END
   FROM event_booking
@@ -471,7 +471,10 @@ attendees AS (
     ON a.event_id = event_booking.event_id
   -- W89c (W89a plan L14): the event's own waiver is recorded at checkout only when it has one, at the version staff check
   -- it against (events.extra_waiver_version, the Sanity text's fingerprint), as the desk's check-in records it.
-  CROSS JOIN LATERAL (SELECT a.event_waiver IS TRUE AND ev.has_extra_waiver AND ev.extra_waiver_version IS NOT NULL AS event_waiver) w
+  -- W90d4 (WQ178): and the Sauna & Cold Plunge Disclaimer (waiver_version) only on an event that asks for it
+  -- (events.needs_disclaimer): ticked for a session in the same order, it is recorded on the session's place alone.
+  CROSS JOIN LATERAL (SELECT a.event_waiver IS TRUE AND ev.has_extra_waiver AND ev.extra_waiver_version IS NOT NULL AS event_waiver,
+                             CASE WHEN ev.needs_disclaimer THEN a.waiver_version END AS waiver_version) w
   RETURNING id
 ),
 lines AS (

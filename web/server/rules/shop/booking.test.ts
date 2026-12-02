@@ -55,9 +55,10 @@ beforeEach(async () => {
   await asOwner('TRUNCATE bookings, sessions, service_type_price_tiers, service_types, session_bands, sessions_made_up_to, customers, addons CASCADE')
   offPeak = await fixtures.band(db, { name: 'Off-Peak', price: '25.00' })
   peak = await fixtures.band(db, { name: 'Peak', price: '30.00' })
-  sauna = await fixtures.serviceType(db, { name: 'Sauna & Plunge', active: true })
+  // W90d4 (WQ183): a session type with a Sanity document, one with none, and one whose id is empty.
+  sauna = await fixtures.serviceType(db, { name: 'Sauna & Plunge', active: true, sanity_service_type_id: 'service-sauna' })
   hour = await fixtures.serviceType(db, { name: 'Private 60', booking_type: 'private', active: true })
-  twoHours = await fixtures.serviceType(db, { name: 'Private 120', booking_type: 'private', active: true })
+  twoHours = await fixtures.serviceType(db, { name: 'Private 120', booking_type: 'private', active: true, sanity_service_type_id: '' })
   await tier(hour, offPeak, 1, 6, '105.00')
   await tier(hour, offPeak, 7, 7, '120.00')
   await tier(hour, offPeak, 8, 8, '140.00')
@@ -332,23 +333,26 @@ describe("a day's sessions", () => {
     const shortPeak = await privateSession(DAY, '19:30', { band_id: peak })
     const long = await longSession(DAY, '14:00')
     const base = { band: 'Off-Peak', state: 'bookable' }
+    // W90d4 (WQ183): each session says its service type's Sanity document id (for its picture on the site): the id its
+    // row holds, and none for a row with no id or an empty one.
+    const sanity = { sauna: { sanityServiceTypeId: 'service-sauna' }, none: { sanityServiceTypeId: null } }
     expect(await shopSessions(db, DAY)).toEqual({
       date: DAY,
       mostPeople: { public: 6, private: 10 },
       public: [
-        { ...base, id: first, startsAt: '2026-12-10T10:00:00+00:00', minutes: 60, service: 'Sauna & Plunge', spotsLeft: 6, mostPeople: 6, price: '25.00' },
-        { ...base, id: peakOne, startsAt: '2026-12-10T18:00:00+00:00', minutes: 60, service: 'Sauna & Plunge', band: 'Peak', spotsLeft: 4, mostPeople: 4, price: '30.00' },
+        { ...base, ...sanity.sauna, id: first, startsAt: '2026-12-10T10:00:00+00:00', minutes: 60, service: 'Sauna & Plunge', spotsLeft: 6, mostPeople: 6, price: '25.00' },
+        { ...base, ...sanity.sauna, id: peakOne, startsAt: '2026-12-10T18:00:00+00:00', minutes: 60, service: 'Sauna & Plunge', band: 'Peak', spotsLeft: 4, mostPeople: 4, price: '30.00' },
       ],
       private: [
         {
           minutes: 60,
           sessions: [
             // 9 people has no price yet, and a group of more than 10 can't be booked.
-            { ...base, id: short, startsAt: '2026-12-10T12:00:00+00:00', minutes: 60, service: 'Private 60', mostPeople: 10, prices: [{ from: 1, to: 6, price: '105.00' }, { from: 7, to: 7, price: '120.00' }, { from: 8, to: 8, price: '140.00' }, { from: 10, to: 10, price: '170.00' }] },
-            { ...base, id: shortPeak, startsAt: '2026-12-10T19:30:00+00:00', minutes: 60, service: 'Private 60', band: 'Peak', mostPeople: 6, prices: [{ from: 1, to: 6, price: '130.00' }] },
+            { ...base, ...sanity.none, id: short, startsAt: '2026-12-10T12:00:00+00:00', minutes: 60, service: 'Private 60', mostPeople: 10, prices: [{ from: 1, to: 6, price: '105.00' }, { from: 7, to: 7, price: '120.00' }, { from: 8, to: 8, price: '140.00' }, { from: 10, to: 10, price: '170.00' }] },
+            { ...base, ...sanity.none, id: shortPeak, startsAt: '2026-12-10T19:30:00+00:00', minutes: 60, service: 'Private 60', band: 'Peak', mostPeople: 6, prices: [{ from: 1, to: 6, price: '130.00' }] },
           ],
         },
-        { minutes: 120, sessions: [{ ...base, id: long, startsAt: '2026-12-10T14:00:00+00:00', minutes: 120, service: 'Private 120', mostPeople: 6, prices: [{ from: 1, to: 6, price: '210.00' }] }] },
+        { minutes: 120, sessions: [{ ...base, ...sanity.none, id: long, startsAt: '2026-12-10T14:00:00+00:00', minutes: 120, service: 'Private 120', mostPeople: 6, prices: [{ from: 1, to: 6, price: '210.00' }] }] },
       ],
     })
   })

@@ -46,11 +46,13 @@ import {
   checkoutFields,
   choosePayment,
   codesTyped,
+  creditRowsShown,
   discountCode,
   discountProblem,
   giftCardIdsToRead,
   offerShown,
   sortCodes,
+  waiverTicks,
   type CheckoutPayment,
   type CodeIds,
   type CodeLimiter,
@@ -162,8 +164,11 @@ export interface BagSessionExtra {
 }
 export interface BagExtras {
   bag_sessions: BagSessionExtra[] | null
-  /** W89c: and whether the event has a waiver of its own (the checkout's Event Waiver tick, W89a plan L14). */
-  bag_events: Array<{ position: number; starts_at: string; has_extra_waiver: boolean }> | null
+  /**
+   * W89c: and whether the event has a waiver of its own (the checkout's Event Waiver tick, W89a plan L14). W90d4
+   * (WQ178): and whether it asks for the Sauna & Cold Plunge Disclaimer (`needs_disclaimer`, the event's own switch).
+   */
+  bag_events: Array<{ position: number; starts_at: string; has_extra_waiver: boolean; needs_disclaimer: boolean }> | null
   /** W89d2 (S1): WQ120's flag (BagIds' `has_live_membership`), read again in T1 under the customer's lock. */
   has_live_membership: boolean
 }
@@ -183,7 +188,7 @@ export const BAG_EXTRA_SQL = `,
             'spots_left', ${SPOTS_LEFT_SQL},
             'prices', ${GROUPS_SQL}))
    FROM bk JOIN sessions s ON s.id = bk.session_id JOIN service_types st ON st.id = s.service_type_id) AS bag_sessions,
-  (SELECT jsonb_agg(jsonb_build_object('position', x.position, 'starts_at', ${londonIso('e.starts_at')}, 'has_extra_waiver', e.has_extra_waiver))
+  (SELECT jsonb_agg(jsonb_build_object('position', x.position, 'starts_at', ${londonIso('e.starts_at')}, 'has_extra_waiver', e.has_extra_waiver, 'needs_disclaimer', e.needs_disclaimer))
    FROM jsonb_to_recordset($13::jsonb) AS x(position int, event_id uuid, places int, holder boolean)
    JOIN events e ON e.id = x.event_id) AS bag_events,
   EXISTS (
@@ -637,10 +642,13 @@ function checkoutAnswer(input: BagQuoteInput, parts: CheckoutParts): BagCheckout
 
   // --- Credits (WQ129): per kind the customer has, what this order uses and what is left. W90a3: and whether the kind,
   // ticked alone, would cover something here (`covers`), so the page greys a ticked kind only when it can't be used.
+  // W90d4 (WQ185): and no row at all for a kind the order holds nothing for (`creditRowsShown`): a session credit with
+  // no public session kept in the order, an add-on credit with no session booking kept in it.
   const rows = creditRows(input, facts, quote)
+  const shown = creditRowsShown({ publicSessions: bookingsKept.filter(({ booking }) => booking.bookingType === 'public').length, sessionBookings: bookingsKept.length })
   const covers = (kind: CreditKind) => (creditRows(input, facts, parts.alone(kind))[kind]?.used ?? 0) > 0
   const withCovers = (kind: CreditKind) => {
-    const row = rows[kind]
+    const row = shown[kind] ? rows[kind] : null
     return row ? { ...row, covers: row.used > 0 || covers(kind) } : null
   }
   const membership = withCovers('membership')
@@ -705,9 +713,28 @@ function checkoutAnswer(input: BagQuoteInput, parts: CheckoutParts): BagCheckout
     savedCard: signedIn && ids.customer?.saved_card_last4 ? { brand: ids.customer.saved_card_brand, last4: ids.customer.saved_card_last4 } : null,
     membershipTerms,
     fields,
+    // W90d4 (WQ178): Confirm's waiver ticks, for the sessions and events kept in the order.
+    ticks: orderWaiverTicks(input, facts, { booking: (i) => !(quote.bookings[i]?.leftOut ?? true), event: (j) => !(quote.events[j]?.leftOut ?? true) }),
     // W90a2 (WQ149): `direct` only once book-now.ts has said so (quoteBag).
     bookNow: 'checkout',
   }
+}
+
+/**
+ * W90d4 (WQ178): Confirm's waiver ticks for an order (`waiverTicks`, checkout-quote.ts), from the bag as sent and the
+ * facts read: the sessions and events kept in it (`kept`, by their place in the bag) that the customer attends. An
+ * event the read holds nothing for asks the disclaimer (the safe side). Exported for the order (website-order.ts),
+ * which keeps every line.
+ */
+export function orderWaiverTicks(input: BagQuoteInput, facts: BagExtras, kept: { booking: (i: number) => boolean; event: (j: number) => boolean }): { safety: boolean; eventWaiver: boolean } {
+  return waiverTicks({
+    attendsSession: (input.bookings ?? []).some((line, i) => kept.booking(i) && line.accountHolderAttending !== false),
+    events: (input.events ?? []).flatMap((line, j) => {
+      if (!kept.event(j) || line.accountHolderAttending !== true) return []
+      const row = facts.bag_events?.find((one) => one.position === j)
+      return [{ needsDisclaimer: row?.needs_disclaimer !== false, hasOwnWaiver: row?.has_extra_waiver === true }]
+    }),
+  })
 }
 
 /** The checkout's three kinds of credit, as its ticks name them (WQ129). */

@@ -419,11 +419,14 @@ export const samePence = (a: unknown, b: unknown): boolean =>
  * over only at that starting value, on a row of that table: anything a press wrote there (an event booking left owing
  * £20) is a difference like any other. Only these tables and columns.
  */
-export const LATER_COLUMNS: Readonly<Record<string, Readonly<Record<string, string | null>>>> = {
+export const LATER_COLUMNS: Readonly<Record<string, Readonly<Record<string, string | boolean | null>>>> = {
   // 038: what is owed on the event booking itself, £0 until a place's card refund ends owed (brief W86c2 item 2).
   event_bookings: { refund_owed_amount: '0.00' },
   // 039 (brief W89b item 5): when a customer agreed to texts; nobody has until the checkout asks (W89c).
   customers: { sms_consent_at: null },
+  // 041 (brief W90d4 item 1, WQ178): whether the event asks for the Sauna & Cold Plunge Disclaimer; every event does
+  // until staff turn its switch off in Sanity, which no recorded scenario does.
+  events: { needs_disclaimer: true },
 }
 const TABLE_ROW_PATH = /^\.tables\.([a-z_]+)\.(?:added|changed)\[\d+\]$/
 /** True when `key` is one of LATER_COLUMNS on the row at `path`, and the new side holds the value it starts at. */
@@ -467,6 +470,22 @@ export const laterAnswerField = (path: string, key: string, expected: Row, actua
 }
 
 /**
+ * W90d4 (brief item 1, WQ178): the event attendee list's answer says of its event whether it asks for the Sauna & Cold
+ * Plunge Disclaimer (`needs_disclaimer`, migration 041's column), so the list's screen can leave the standard waiver
+ * out for an event that doesn't. A recording made before then holds no such field. It is passed over only on the
+ * `event` of an answer (`.results[i].event`) that both sides read as that list's event (it has `has_extra_waiver` and
+ * `refund_cutoff_at`, as only that read's event does), and only as `true`, which every event was before the switch
+ * existed. `false`, or the field anywhere else in an answer, is a difference.
+ */
+export const LATER_EVENT_ANSWER_FIELDS: Readonly<Record<string, string>> = { needs_disclaimer: "the event attendee list's event (events.attendees)" }
+const ANSWER_EVENT_PATH = /^\.results\[\d+\]\.event$/
+export const laterEventAnswerField = (path: string, key: string, expected: Row, actual: Row): boolean =>
+  ANSWER_EVENT_PATH.test(path) &&
+  Object.hasOwn(LATER_EVENT_ANSWER_FIELDS, key) &&
+  ['has_extra_waiver', 'refund_cutoff_at'].every((name) => name in expected && name in actual) &&
+  actual[key] === true
+
+/**
  * W86c2 (brief item 2): an event's store credit refund names its event booking (`event_booking_id`), so two events in
  * one order each have their own. Every recording made before W86c2 holds null there. The new side's value is passed
  * over only on a store credit row that is a refund on both sides, held null by the recording and naming an event
@@ -500,6 +519,8 @@ function walk(path: string, expected: unknown, actual: unknown, out: Difference[
       if (!(key in a) && laterNumberedColumn(path, key, b[key])) continue
       // W89e (WQ133): the staff Orders list's rows gained the order's number, which the recording's answers didn't have.
       if (!(key in a) && laterAnswerField(path, key, a, b)) continue
+      // W90d4 (WQ178): the event attendee list's event says whether it asks for the disclaimer, which the recording's didn't.
+      if (!(key in a) && laterEventAnswerField(path, key, a, b)) continue
       if (!(key in a)) out.push({ path: `${path}.${key}`, expected: undefined, actual: b[key] })
       else if (!(key in b)) out.push({ path: `${path}.${key}`, expected: a[key], actual: undefined })
       // W53 (migration 033): one of the fourteen columns' text, the same to the penny (`0` and `0.00`).

@@ -77,6 +77,8 @@ export async function shopBookingDays(db: Queryable, month: string): Promise<Sho
 interface SessionRow extends Record<string, unknown> {
   id: string
   service: string
+  /** W90d4 (WQ183): the service type's Sanity document id, for its picture on the site; null when its row has none. */
+  sanity_service_type_id: string | null
   booking_type: 'public' | 'private'
   band_id: string
   band: string
@@ -89,7 +91,7 @@ interface SessionRow extends Record<string, unknown> {
 
 /** The day's sessions as available-sessions.ts has them, with the online rule's answer, in one statement. */
 const SESSIONS_SQL = `WITH on_day AS (${AVAILABLE_SESSIONS_SQL})
-SELECT s.id, o.service_type_name AS service, o.booking_type, o.band_id, o.band_name AS band, ${londonIso('s.start_time')} AS starts_at,
+SELECT s.id, o.service_type_name AS service, st.sanity_service_type_id, o.booking_type, o.band_id, o.band_name AS band, ${londonIso('s.start_time')} AS starts_at,
        (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes, ${SPOTS_LEFT_SQL}::int AS spots_left, ${STATE} AS state, ${GROUPS_SQL} AS prices
   FROM on_day o JOIN sessions s ON s.id = o.id JOIN service_types st ON st.id = s.service_type_id
  ORDER BY s.start_time, o.service_type_name, s.id`
@@ -127,6 +129,8 @@ export async function shopSessions(db: Queryable, date: string): Promise<ShopSes
     startsAt: row.starts_at,
     minutes: row.minutes,
     service: row.service,
+    // W90d4 (WQ183): only so the site can find the session type's picture in Sanity. An empty id is none.
+    sanityServiceTypeId: row.sanity_service_type_id || null,
     band: row.band,
     state: row.state,
     mostPeople: mostPeopleOnline(onlineSession(row)),

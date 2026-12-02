@@ -458,8 +458,6 @@ export function Checkout({
 
   const keptBookings = quote ? keptOf(quote.bookings) : []
   const keptEvents = quote ? keptOf(quote.events) : []
-  const attendingSomewhere = keptBookings.some((index) => partyOf(bookingItems[index]?.lineId ?? '', 0).attending) || keptEvents.some((index) => partyOf(eventItems[index]?.lineId ?? '', 0).attending)
-  const attendingEvent = keptEvents.some((index) => partyOf(eventItems[index]?.lineId ?? '', 0).attending)
   const offerChosen = offers.find((offer) => {
     const line = items.find((item) => item.kind === 'membership' || item.kind === 'session_pass')
     return line && (line.kind === 'membership' || line.kind === 'session_pass') && offer.value === offerValue(line.kind === 'membership' ? { membershipPlan: line.membershipPlan, billing: line.billing } : { sessionPass: line.sessionPass })
@@ -470,7 +468,12 @@ export function Checkout({
   // (`contact.dateOfBirthNeeded`: they attend nothing in the order; a guest's name comes with it). One who attends a
   // session or an event gave their name and date of birth on their own place, and is not asked twice.
   const offerBuyer = offerChosen !== undefined && checkout?.contact.dateOfBirthNeeded === true
-  const ticks = { safety: attendingSomewhere, eventWaiver: attendingEvent }
+  // W90d4 (WQ178, and the lead's call of 2 Dec): which waiver ticks Confirm shows is the Worker's to say, by the rule
+  // the order asks them with (the quote's `ticks`; `waiverTicks` in server/rules/orders/checkout-quote.ts): the
+  // Sauna & Cold Plunge Disclaimer for a session the customer attends, or an event of theirs that asks for it (each
+  // event's own switch); the Event Waiver only for an event of theirs with a waiver of its own. Until W90d4 the page
+  // showed both for any session or event the customer attended. Until the quote answers, neither.
+  const ticks = checkout?.ticks ?? { safety: false, eventWaiver: false }
 
   // --- W90b: how the customer pays. Stripe is asked for only when a card is (the quote's `cardNeeded`): whether it can
   // be used at all, and (W90d3) each wallet's own button, which says for itself whether it is here.

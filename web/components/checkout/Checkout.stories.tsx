@@ -32,10 +32,12 @@ import {
   MERCH_BAG,
   MERCH_QUOTE,
   merchAnswer,
+  NO_TICKS,
   PASS_ALONE_BAG,
   PASS_FROM_ITS_PAGE,
   passAloneAnswer,
   SAMPLE_OFFERS,
+  SESSION_TICKS,
   WITH_MEMBERSHIP_BAG,
   WITH_MEMBERSHIP_QUOTE,
   withMembershipAnswer,
@@ -215,6 +217,53 @@ export const NewAllSections: Story = {
     await expect(canvas.getByRole('complementary', { name: 'Order Summary' })).toHaveTextContent('£193')
     await expect(canvas.getByText('Standard UK Delivery', { selector: 'span' })).toBeVisible()
     await expect(canvas.getByRole('button', { name: 'Pay Now' })).toBeVisible()
+  },
+}
+
+// --- W90d4 (WQ178, and the lead's call of 2 Dec): Confirm's two waiver ticks are the Worker's to say (the quote's
+// `ticks`, by the rule the order asks them with). The same bag as "New (all sections)", told each way: the page draws
+// exactly the ticks the answer names, Terms always, and Pay asks only for those.
+const ticksAre = (ticks: NonNullable<BagQuoteOutput['checkout']>['ticks']) => (input: BagQuoteInput): BagQuoteOutput => {
+  const answer = allSectionsAnswer(input)
+  return answer.checkout ? { ...answer, checkout: { ...answer.checkout, ticks } } : answer
+}
+const tickNames = (canvas: ReturnType<typeof within>) =>
+  [/Sauna & Cold Plunge Disclaimer/, /Event Waiver/, /Terms/].map((name) => canvas.queryByRole('checkbox', { name }) !== null)
+
+/** An event with no waiver of its own (as "Aufguss Session with Henry" on the W90d test): no Event Waiver tick. */
+export const TicksEventWithNoWaiverOfItsOwn: Story = {
+  name: 'W90d4: an event with no waiver of its own: no Event Waiver tick',
+  args: { ...NewAllSections.args, quote: { ...ALL_SECTIONS_QUOTE, checkout: { ...ALL_SECTIONS_QUOTE.checkout!, ticks: SESSION_TICKS } }, answer: ticksAre(SESSION_TICKS) },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    await canvas.findByRole('button', { name: 'Pay Now' })
+    await expect(tickNames(canvas)).toEqual([true, false, true])
+  },
+}
+
+/** An event whose disclaimer switch is off, with a waiver of its own, and nothing else attended: the Event Waiver alone. */
+export const TicksEventAsksOnlyItsOwnWaiver: Story = {
+  name: 'W90d4: an event that asks only its own waiver: no disclaimer tick',
+  args: { ...NewAllSections.args, quote: { ...ALL_SECTIONS_QUOTE, checkout: { ...ALL_SECTIONS_QUOTE.checkout!, ticks: { safety: false, eventWaiver: true } } }, answer: ticksAre({ safety: false, eventWaiver: true }) },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    await canvas.findByRole('button', { name: 'Pay Now' })
+    await expect(tickNames(canvas)).toEqual([false, true, true])
+    // Pay with nothing ticked names the two ticks shown, never the one the Worker didn't ask.
+    await userEvent.click(canvas.getByRole('button', { name: 'Pay Now' }))
+    await waitFor(() => expect(canvas.getAllByText('Please accept the Event Waiver').length).toBeGreaterThan(0))
+    await expect(canvas.queryAllByText('Please accept the Sauna & Cold Plunge Disclaimer')).toEqual([])
+  },
+}
+
+/** An event that asks for nothing, and no session: the Terms tick alone. */
+export const TicksNothingToSign: Story = {
+  name: 'W90d4: an event that asks for nothing: the Terms tick alone',
+  args: { ...NewAllSections.args, quote: { ...ALL_SECTIONS_QUOTE, checkout: { ...ALL_SECTIONS_QUOTE.checkout!, ticks: NO_TICKS } }, answer: ticksAre(NO_TICKS) },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    await canvas.findByRole('button', { name: 'Pay Now' })
+    await expect(tickNames(canvas)).toEqual([false, false, true])
   },
 }
 

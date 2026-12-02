@@ -343,7 +343,9 @@ export type CheckoutFieldReason = z.infer<typeof checkoutFieldReasonSchema>
  * `boughtHere`: the membership or pass bought in this order. W90a3: `covers`: this kind would cover something in this
  * order were it the only kind ticked (a pass beside a membership that took the place: true; a Core pass beside only Peak
  * sessions: false), so a ticked kind is drawn greyed only when it can't be used here at all. Null when the customer has
- * none of the kind.
+ * none of the kind. W90d4 (WQ185): null too when the order holds nothing that kind of credit pays for: a membership's or
+ * a pass's with no public session kept in it, an add-on credit's with no session booking kept in it. So a bag of a
+ * pass, a membership, a gift card, products or events alone has no credit row at all.
  */
 const creditRowSchema = z
   .strictObject({ used: z.number().int(), left: z.number().int().nullable(), of: z.number().int().nullable(), boughtHere: z.boolean(), covers: z.boolean() })
@@ -403,6 +405,14 @@ export const bagCheckoutAnswerSchema = z.strictObject({
     .nullable(),
   /** Every field the checkout can't go ahead without, each linked from CheckoutNotice (log 17). */
   fields: z.array(z.strictObject({ path: z.string(), reason: checkoutFieldReasonSchema, message: z.string() })),
+  /**
+   * W90d4 (WQ178): which of Confirm's two waiver ticks this order asks for, by the rule the order asks them with
+   * (`waiverTicks` in server/rules/orders/checkout-quote.ts). `safety`, the Sauna & Cold Plunge Disclaimer: the
+   * customer attends a session kept in the order, or an event kept in it that asks for the disclaimer (the event's own
+   * switch, on unless staff turn it off). `eventWaiver`: they attend an event kept in the order that has a waiver of
+   * its own. The Terms tick is always asked; the membership agreement goes by `membershipTerms`.
+   */
+  ticks: z.strictObject({ safety: z.boolean(), eventWaiver: z.boolean() }),
   /**
    * W90a2 (WQ149): what the booking panel's Book now does with this order. `direct`: it is placed at once, with no
    * checkout (signed in; only session bookings, each for the customer alone and kept; nothing to pay and no card

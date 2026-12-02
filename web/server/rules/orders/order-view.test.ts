@@ -16,6 +16,7 @@ import { readMe } from '@/server/rules/customer/sign-in'
 import { insert } from '@/server/rules/testing/database'
 import { ID, seed } from '@/server/rules/testing/replay/scenarios'
 import { startReplay, type ReplayEnvironment } from '@/server/rules/testing/sweep/run'
+import { signGuestWaiver } from '@/server/rules/waivers/guest-waiver'
 import { FakeStripe } from '@/server/stripe/fake'
 import { ORDER_VIEW_WORDS, WAIVER_WORDS } from './website-words'
 
@@ -386,7 +387,7 @@ describe("a guest's waiver page and Sign (W89a plan 6.3, L11; WQ135)", () => {
 
     const signed = (await signWaiver(link)).body.data as WaiverViewOutput
     expect(signed.state).toBe('signed')
-    expect(signed.waivers?.healthAndSafety.signed?.version).toBe(gates.version)
+    expect(signed.waivers?.healthAndSafety?.signed?.version).toBe(gates.version)
     const recorded = await waiverOf(jim)
     expect([recorded?.['waiver_accepted'], recorded?.['waiver_version'], recorded?.['waiver_method']]).toEqual([true, gates.version, 'email_link'])
     // Only that row: Kim is still to sign.
@@ -520,5 +521,263 @@ describe("a guest's waiver page and Sign (W89a plan 6.3, L11; WQ135)", () => {
     } finally {
       await db.query("UPDATE events SET extra_waiver_version = 'ew-2026-11' WHERE id = $1", [ID.event])
     }
+  })
+})
+
+// Brief W90d4 item 1 (WQ178): each event's own switch, "Needs the Sauna & Cold Plunge Disclaimer"
+// (events.needs_disclaimer, migration 041), on the website's side, through the routes the pages press. One event of
+// its own ("Garden Talk"), set each way for each case: the switch on or off, with a waiver of its own or without. The
+// desk's side is in events/admin.test.ts, "W90d4 (WQ178)".
+describe("W90d4 (WQ178): an event's own switch for the Sauna & Cold Plunge Disclaimer, on the website", () => {
+  const TALK = '10000000-0000-4000-8000-0000000090d4'
+  /** The event as staff set it in Sanity: whether it asks for the disclaimer, and whether it has a waiver of its own. */
+  const talkIs = (asks: 'asks' | 'does not ask', own: 'own waiver' | 'no waiver of its own') =>
+    db.query('UPDATE events SET needs_disclaimer = $2::boolean, has_extra_waiver = $3::boolean, extra_waiver_version = $4 WHERE id = $1', [TALK, asks === 'asks', own === 'own waiver', own === 'own waiver' ? 'talk-v1' : null])
+  const talk = (attendees: Array<Record<string, unknown>>, extra: Record<string, unknown> = {}) => ({
+    lineId: 'e-talk',
+    event: 'garden-talk',
+    places: attendees.length,
+    accountHolderAttending: true,
+    attendees,
+    guestsOver18Confirmed: attendees.length > 1,
+    ...extra,
+  })
+  /** Presses Pay as a guest with the quote's own figures, with exactly the ticks given: the order, or its refusal. */
+  async function press(body: Record<string, unknown>): Promise<Answer<WebsiteOrderOutput>> {
+    const figures = await quote(body, null).then((answer) => ({ amountDue: answer.totals.total, toPay: answer.checkout?.toPay ?? '0.00' }))
+    const headers = { 'idempotency-key': crypto.randomUUID(), 'turnstile-token': 'good-token' }
+    return json<WebsiteOrderOutput>(await (guestOrderRoute as (request: Request) => Promise<Response>)(post('/api/v1/shop/orders', { ...body, confirmed: figures }, headers)))
+  }
+  const refusal = (answer: Answer<WebsiteOrderOutput>) => {
+    const details = answer.body.error?.details as WebsiteOrderRefusalDetails | undefined
+    return details ? [details.reason, details.ticks ?? null] : ['placed', null]
+  }
+  /** A place on the talk an order made, by name: its row's id and its two waivers as recorded. */
+  const place = async (orderId: string, name: string) => {
+    const [row] = await db.query<{ id: string; standard: unknown[]; own: unknown[] }>(
+      `SELECT a.id, jsonb_build_array(a.waiver_accepted, a.waiver_version, a.waiver_method) AS standard,
+              jsonb_build_array(a.event_waiver_accepted, a.event_waiver_version, a.event_waiver_method) AS own
+         FROM event_attendees a JOIN order_line_items l ON l.event_booking_id = a.event_booking_id WHERE l.order_id = $1 AND a.name = $2`,
+      [orderId, name]
+    )
+    return row as { id: string; standard: unknown[]; own: unknown[] }
+  }
+  /** Sign with exactly what a page would send: the Health & Safety version it showed (or none), the event's (or none). */
+  const sign = async (link: string, sent: { version?: string | null; eventVersion?: string | null }) =>
+    json<WaiverViewOutput>(await (waiverSignRoute as (request: Request) => Promise<Response>)(post('/api/v1/shop/waivers/sign', { link, agreed: true, ...sent }, {})))
+  const waiverEmailsOwed = async (orderId: string) => (await db.query<{ key: string }>("SELECT key FROM email_outbox WHERE order_id = $1 AND kind = 'guest_waiver' ORDER BY key", [orderId])).map((row) => row.key)
+  const NOTHING_SIGNED = [false, null, null]
+
+  beforeAll(async () => {
+    await insert(db, 'events', {
+      id: TALK,
+      sanity_event_id: 'garden-talk',
+      name: 'Garden Talk',
+      starts_at: '2026-12-02 19:00:00+00',
+      ends_at: '2026-12-02 21:00:00+00',
+      refund_cutoff_at: '2026-12-01 19:00:00+00',
+      capacity: 60,
+      access: 'public',
+      active: true,
+      price_public: '10.00',
+      price_pre_herd: '8.00',
+      price_herd: '6.00',
+    })
+  })
+
+  it("the checkout quote's ticks, each way: the safety tick only for a session, or an event that asks; the Event Waiver tick only for an event with a waiver of its own; neither for places the customer doesn't attend", async () => {
+    const ticks = async (body: Record<string, unknown>) => (await quote(body, null)).checkout?.ticks
+    const attending = { events: [talk([you('Ola Event')])] }
+    await talkIs('asks', 'no waiver of its own')
+    expect(await ticks(attending)).toEqual({ safety: true, eventWaiver: false })
+    await talkIs('asks', 'own waiver')
+    expect(await ticks(attending)).toEqual({ safety: true, eventWaiver: true })
+    await talkIs('does not ask', 'own waiver')
+    expect(await ticks(attending)).toEqual({ safety: false, eventWaiver: true })
+    await talkIs('does not ask', 'no waiver of its own')
+    expect(await ticks(attending)).toEqual({ safety: false, eventWaiver: false })
+    // A session beside it still asks the safety tick, for the session.
+    expect(await ticks({ ...attending, bookings: [booking(day(14), [you('Ola Event')])] })).toEqual({ safety: true, eventWaiver: false })
+    // Booked for others only: nothing of the customer's own to tick, whatever the event asks (theirs is the emailed link).
+    const others = { events: [talk([guest('Pip Event'), guest('Quin Event')], { accountHolderAttending: false })] }
+    expect(await ticks(others)).toEqual({ safety: false, eventWaiver: false })
+    await talkIs('asks', 'own waiver')
+    expect(await ticks(others)).toEqual({ safety: false, eventWaiver: false })
+    // Nothing attended at all: a product alone asks neither.
+    expect(await ticks({ products: [{ lineId: 'p-1', product: 'mug', size: null, quantity: 1 }] })).toEqual({ safety: false, eventWaiver: false })
+  })
+
+  it("the order: an event that doesn't ask is placed with no safety tick and records no standard waiver on the customer's place; one that asks is refused without the tick", async () => {
+    const body = () => ({ events: [talk([you('Ola Event')])], contact: { email: emailFor('talk') } })
+    await talkIs('asks', 'no waiver of its own')
+    expect(refusal(await press({ ...body(), agreed: { terms: true } }))).toEqual(['terms_needed', ['safety']])
+    await talkIs('does not ask', 'no waiver of its own')
+    const order = await press({ ...body(), agreed: { terms: true } })
+    expect(refusal(order)).toEqual(['placed', null])
+    const mine = await place(order.body.data?.orderId as string, 'Ola Event')
+    expect([mine.standard, mine.own]).toEqual([NOTHING_SIGNED, NOTHING_SIGNED])
+    // The same event asking: ticked, the customer's place records the version ticked, at checkout.
+    await talkIs('asks', 'no waiver of its own')
+    const asked = await press({ ...body(), agreed: { terms: true, safety: true } })
+    expect((await place(asked.body.data?.orderId as string, 'Ola Event')).standard).toEqual([true, gates.version, 'checkout'])
+  })
+
+  it("an event that asks only its own waiver: that tick alone is needed, and only it is recorded; a safety tick sent anyway (a page drawn before the switch went off) records nothing standard", async () => {
+    await talkIs('does not ask', 'own waiver')
+    const body = () => ({ events: [talk([you('Ola Event')])], contact: { email: emailFor('talk') } })
+    expect(refusal(await press({ ...body(), agreed: { terms: true } }))).toEqual(['terms_needed', ['eventWaiver']])
+    const order = await press({ ...body(), agreed: { terms: true, eventWaiver: true } })
+    const mine = await place(order.body.data?.orderId as string, 'Ola Event')
+    expect([mine.standard, mine.own]).toEqual([NOTHING_SIGNED, [true, 'talk-v1', 'checkout']])
+    const stale = await press({ ...body(), agreed: { terms: true, safety: true, eventWaiver: true } })
+    expect((await place(stale.body.data?.orderId as string, 'Ola Event')).standard).toEqual(NOTHING_SIGNED)
+  })
+
+  it("a session beside an event that doesn't ask: the safety tick is needed for the session, and is recorded on the session's place alone", async () => {
+    await talkIs('does not ask', 'no waiver of its own')
+    const body = () => ({ bookings: [booking(day(14), [you('Ola Event')])], events: [talk([you('Ola Event')])], contact: { email: emailFor('talk') } })
+    expect(refusal(await press({ ...body(), agreed: { terms: true } }))).toEqual(['terms_needed', ['safety']])
+    const order = await press({ ...body(), agreed: { terms: true, safety: true } })
+    const orderId = order.body.data?.orderId as string
+    expect(await waiverOf(await guestRow(orderId, 'Ola Event'))).toMatchObject({ waiver_accepted: true, waiver_version: gates.version, waiver_method: 'checkout' })
+    expect((await place(orderId, 'Ola Event')).standard).toEqual(NOTHING_SIGNED)
+  })
+
+  it("the Health & Safety page unreadable: an event that doesn't ask is still placed (it needs no version); one that asks is refused, nothing written", async () => {
+    const body = () => ({ events: [talk([you('Ola Event')])], contact: { email: emailFor('talk') }, agreed: { terms: true, safety: true } })
+    const orders = async () => (await db.query<{ n: number }>('SELECT count(*)::int AS n FROM event_bookings WHERE event_id = $1', [TALK]))[0]?.n
+    gates.version = null
+    try {
+      await talkIs('asks', 'no waiver of its own')
+      const before = await orders()
+      expect(refusal(await press(body()))).toEqual(['waiver_unavailable', null])
+      expect(await orders()).toBe(before)
+      await talkIs('does not ask', 'no waiver of its own')
+      const order = await press(body())
+      expect(refusal(order)).toEqual(['placed', null])
+      expect((await place(order.body.data?.orderId as string, 'Ola Event')).standard).toEqual(NOTHING_SIGNED)
+    } finally {
+      gates.version = '2026-11-27T10:15:02Z'
+    }
+  })
+
+  it("a guest's link on an event that asks only its own waiver: the page has no Health & Safety waiver, Sign takes no version for it and signs the event's alone; a page that showed both is told to read again", async () => {
+    await talkIs('does not ask', 'own waiver')
+    const order = await placed({ events: [talk([you('Ola Event'), guest('Pip Event'), guest('Quin Event')])], agreed: { terms: true, eventWaiver: true }, contact: { email: emailFor('talk') } }, null)
+    await paid(order, null)
+    const pip = await place(order.orderId, 'Pip Event')
+    const quin = await place(order.orderId, 'Quin Event')
+    // Each guest is owed their invite: there is something to sign.
+    expect(await waiverEmailsOwed(order.orderId)).toEqual([`guest_waiver:${pip.id}`, `guest_waiver:${quin.id}`].sort())
+    const link = (await signWaiverLink('attendee', pip.id)) as string
+    const page = (await waiverPage(link)).body.data as WaiverViewOutput
+    expect([page.state, page.waivers]).toEqual(['sign', { healthAndSafety: null, event: { sanityEventId: 'garden-talk', version: 'talk-v1', signed: null } }])
+    // A page that showed the Health & Safety waiver too (drawn before the switch went off) signs nothing.
+    const shownBoth = await sign(link, { version: gates.version, eventVersion: 'talk-v1' })
+    expect([shownBoth.status, shownBoth.body.error?.details]).toEqual([409, { reason: 'waiver_changed', message: WAIVER_WORDS.waiver_changed }])
+    expect((await place(order.orderId, 'Pip Event')).own).toEqual(NOTHING_SIGNED)
+    // The page as it is: no version for a waiver it didn't show.
+    const signed = (await sign(link, { version: null, eventVersion: 'talk-v1' })).body.data as WaiverViewOutput
+    expect([signed.state, signed.waivers]).toEqual(['signed', { healthAndSafety: null, event: { sanityEventId: 'garden-talk', version: 'talk-v1', signed: { version: 'talk-v1', at: expect.any(String) } } }])
+    const after = await place(order.orderId, 'Pip Event')
+    expect([after.standard, after.own]).toEqual([NOTHING_SIGNED, [true, 'talk-v1', 'email_link']])
+    expect(await db.query("SELECT details->>'which' AS which, details->>'version' AS version, details->>'eventWaiverVersion' AS event_version FROM audit_log WHERE action = 'event_attendee.waiver_set' AND entity_id = $1", [pip.id])).toEqual([
+      { which: 'extra', version: null, event_version: 'talk-v1' },
+    ])
+    // The Health & Safety page unreadable: it isn't asked, so Quin still signs.
+    gates.version = null
+    try {
+      expect((await sign((await signWaiverLink('attendee', quin.id)) as string, { eventVersion: 'talk-v1' })).body.data?.state).toBe('signed')
+    } finally {
+      gates.version = '2026-11-27T10:15:02Z'
+    }
+    // The order read: nothing standard was asked of anyone; the event's own is signed by each.
+    const attendees = (await viewAsGuest(order.orderId, order.token as string)).body.data?.order?.events[0]?.attendees
+    expect(attendees?.map((one) => [one.name, one.waiverSigned, one.eventWaiverSigned])).toEqual([
+      ['Ola Event', null, true],
+      ['Pip Event', null, true],
+      ['Quin Event', null, true],
+    ])
+  })
+
+  it('the mirror: an event that asks for both is signed only by a page that showed both (its version sent), and then both are recorded', async () => {
+    await talkIs('asks', 'own waiver')
+    const order = await placed({ events: [talk([you('Ola Event'), guest('Pip Event')])], agreed: { terms: true, safety: true, eventWaiver: true }, contact: { email: emailFor('talk') } }, null)
+    await paid(order, null)
+    const pip = await place(order.orderId, 'Pip Event')
+    const link = (await signWaiverLink('attendee', pip.id)) as string
+    expect((await waiverPage(link)).body.data?.waivers).toEqual({ healthAndSafety: { slug: 'health-and-safety', signed: null }, event: { sanityEventId: 'garden-talk', version: 'talk-v1', signed: null } })
+    const shownOne = await sign(link, { version: null, eventVersion: 'talk-v1' })
+    expect([shownOne.status, shownOne.body.error?.details]).toEqual([409, { reason: 'waiver_changed', message: WAIVER_WORDS.waiver_changed }])
+    expect((await sign(link, { version: gates.version, eventVersion: 'talk-v1' })).body.data?.state).toBe('signed')
+    const after = await place(order.orderId, 'Pip Event')
+    expect([after.standard, after.own]).toEqual([[true, gates.version, 'email_link'], [true, 'talk-v1', 'email_link']])
+  })
+
+  it("an event that asks for neither: no waiver email is owed to its guests, their link opens nothing and signs nothing, and the order read says nothing was asked; one that asks owes each guest an invite", async () => {
+    await talkIs('does not ask', 'no waiver of its own')
+    const order = await placed({ events: [talk([you('Ola Event'), guest('Pip Event')])], agreed: { terms: true }, contact: { email: emailFor('talk') } }, null)
+    await paid(order, null)
+    const pip = await place(order.orderId, 'Pip Event')
+    expect(await waiverEmailsOwed(order.orderId)).toEqual([])
+    const link = (await signWaiverLink('attendee', pip.id)) as string
+    expect((await waiverPage(link)).body.data).toEqual({ state: 'no_longer_valid', guest: null, bookedBy: null, booking: null, waivers: null })
+    expect((await sign(link, { version: gates.version })).body.data?.state).toBe('no_longer_valid')
+    expect((await sign(link, {})).body.data?.state).toBe('no_longer_valid')
+    expect([pip.standard, (await place(order.orderId, 'Pip Event')).standard]).toEqual([NOTHING_SIGNED, NOTHING_SIGNED])
+    const attendees = async () => (await viewAsGuest(order.orderId, order.token as string)).body.data?.order?.events[0]?.attendees.map((one) => [one.name, one.waiverSigned, one.eventWaiverSigned])
+    expect(await attendees()).toEqual([['Ola Event', null, null], ['Pip Event', null, null]])
+    // The switch turned on afterwards: the same places are now asked, and the same link opens to sign.
+    await talkIs('asks', 'no waiver of its own')
+    expect((await waiverPage(link)).body.data?.state).toBe('sign')
+    expect(await attendees()).toEqual([['Ola Event', false, null], ['Pip Event', false, null]])
+    // And an order placed while it asks owes its guest the invite.
+    const asked = await placed({ events: [talk([you('Ola Event'), guest('Pip Event')])], contact: { email: emailFor('talk') } }, null)
+    await paid(asked, null)
+    expect(await waiverEmailsOwed(asked.orderId)).toEqual([`guest_waiver:${(await place(asked.orderId, 'Pip Event')).id}`])
+  })
+
+  it('a waiver signed before the switch went off stays as it is: the page still shows it signed, with its version, and the order read says signed', async () => {
+    await talkIs('asks', 'no waiver of its own')
+    const order = await placed({ events: [talk([you('Ola Event'), guest('Pip Event'), guest('Quin Event')])], contact: { email: emailFor('talk') } }, null)
+    await paid(order, null)
+    const pip = await place(order.orderId, 'Pip Event')
+    const link = (await signWaiverLink('attendee', pip.id)) as string
+    expect((await sign(link, { version: gates.version })).body.data?.state).toBe('signed')
+    const signedRow = (await place(order.orderId, 'Pip Event')).standard
+    await talkIs('does not ask', 'no waiver of its own')
+    const page = (await waiverPage(link)).body.data as WaiverViewOutput
+    expect([page.state, page.waivers]).toEqual(['signed', { healthAndSafety: { slug: 'health-and-safety', signed: { version: gates.version, at: expect.any(String) } }, event: null }])
+    expect((await place(order.orderId, 'Pip Event')).standard).toEqual(signedRow)
+    // Ola ticked at checkout and Pip signed by link: both stay signed. Quin never signed, and is no longer asked.
+    const attendees = (await viewAsGuest(order.orderId, order.token as string)).body.data?.order?.events[0]?.attendees
+    expect(attendees?.map((one) => [one.name, one.waiverSigned])).toEqual([['Ola Event', true], ['Pip Event', true], ['Quin Event', null]])
+  })
+
+  it("the switch moved between Sign's read and its hold on the event, either way: nothing is signed and the page is told to read again", async () => {
+    await talkIs('asks', 'own waiver')
+    const order = await placed({ events: [talk([you('Ola Event'), guest('Pip Event')])], agreed: { terms: true, safety: true, eventWaiver: true }, contact: { email: emailFor('talk') } }, null)
+    await paid(order, null)
+    const pip = await place(order.orderId, 'Pip Event')
+    /** Sign with the switch set to `then` after Sign has read the place and before its transaction begins. */
+    const signWhileItMoves = (then: boolean, pageVersion: string | null) => {
+      const moving: Db = {
+        query: db.query.bind(db),
+        transaction: async (run) => {
+          await db.query('UPDATE events SET needs_disclaimer = $2::boolean WHERE id = $1', [TALK, then])
+          return db.transaction(run)
+        },
+      } as Db
+      return signGuestWaiver(moving, { kind: 'attendee', rowId: pip.id }, { waiverVersion: async () => gates.version, requestId: 'w90d4-moved', pageVersion, pageEventVersion: 'talk-v1' }).then(
+        (view) => view.state,
+        (err: unknown) => (err as { details?: { reason?: string } }).details?.reason
+      )
+    }
+    // Read as asking for both; switched off before the hold.
+    expect(await signWhileItMoves(false, gates.version)).toBe('waiver_changed')
+    expect([(await place(order.orderId, 'Pip Event')).standard, (await place(order.orderId, 'Pip Event')).own]).toEqual([NOTHING_SIGNED, NOTHING_SIGNED])
+    // Read as asking only its own (the switch is off now); switched on before the hold: never a standard signature with no version.
+    expect(await signWhileItMoves(true, null)).toBe('waiver_changed')
+    expect([(await place(order.orderId, 'Pip Event')).standard, (await place(order.orderId, 'Pip Event')).own]).toEqual([NOTHING_SIGNED, NOTHING_SIGNED])
   })
 })

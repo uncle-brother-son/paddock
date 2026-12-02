@@ -240,6 +240,39 @@ export function offerShown(facts: { buying: boolean; chosenInOffer: boolean; off
   return (facts.chosenInOffer && facts.offerable) || facts.owes.name || facts.owes.dateOfBirth
 }
 
+/**
+ * W90d4 (WQ178, and the lead's call of 2 Dec): which of Confirm's two waiver ticks an order asks for. One rule, asked
+ * by the checkout quote (its answer's `ticks`, which the page draws) and by the order (website-order.ts, `missingTicks`).
+ *  - `safety`, the Sauna & Cold Plunge Disclaimer (the Health & Safety waiver): the customer attends a session, or an
+ *    event that asks for the disclaimer (`needsDisclaimer`: the event's own switch in Sanity, on unless staff turn it
+ *    off). An event with the switch off never asks it; a session beside it still does, for the session.
+ *  - `eventWaiver`: the customer attends an event that has a waiver of its own (`hasOwnWaiver`). Until W90d4 the page
+ *    showed this tick for every event (its popup is Events settings' terms) while the order asked it, and recorded it,
+ *    only for an event with its own waiver; now both go by this.
+ * `attendsSession`: a session kept in the order that the customer attends. `events`: the events kept in the order
+ * that they attend. Guests are never asked here: theirs is the emailed link (waivers/guest-waiver.ts).
+ */
+export function waiverTicks(order: { attendsSession: boolean; events: ReadonlyArray<{ needsDisclaimer: boolean; hasOwnWaiver: boolean }> }): { safety: boolean; eventWaiver: boolean } {
+  return {
+    safety: order.attendsSession || order.events.some((event) => event.needsDisclaimer),
+    eventWaiver: order.events.some((event) => event.hasOwnWaiver),
+  }
+}
+
+/**
+ * W90d4 (WQ185): which kinds of credit have a row in Payment at all, whatever the customer holds. A session credit (a
+ * membership's or a pass's) pays only for a place on a public session, and an add-on credit only for an add-on, which
+ * is always on a session booking. So with no public session kept in the order there is no membership or pass row, and
+ * with no session booking kept in it no add-on row: a bag of a pass, a membership, a gift card, products or events
+ * alone has none (seen on the W90d test: a pass alone in the bag, "Session pass 0 used - 5/5 left", greyed). With a
+ * session there, a kind that can't cover it is still a row, greyed by its `covers` (W90a3: a Core pass beside a Peak
+ * session, credits all used, a booking the customer doesn't attend, no add-on to take).
+ */
+export function creditRowsShown(order: { publicSessions: number; sessionBookings: number }): { membership: boolean; sessionPass: boolean; addOns: boolean } {
+  const sessionCredit = order.publicSessions > 0
+  return { membership: sessionCredit, sessionPass: sessionCredit, addOns: order.sessionBookings > 0 }
+}
+
 export interface FieldContext {
   /** The signed-in customer, or null (a guest: always a new email, WQ140). */
   signedIn: boolean

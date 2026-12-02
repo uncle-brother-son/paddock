@@ -161,6 +161,11 @@ export const WAIVER_COPY = {
    * guest's page). The checkout's own name for that waiver, added to Figma's sentence.
    */
   confirmWithEvent: 'I confirm I have read and accept The Paddock waiver and Safety Terms, and the Event Waiver.',
+  /**
+   * Not drawn, a draft for Wayne (W90d4, WQ178): the tick for an event that asks only its own waiver (its Sauna & Cold
+   * Plunge Disclaimer switch is off), so The Paddock's own isn't on the page. Figma's sentence, naming that waiver alone.
+   */
+  confirmEventOnly: 'I confirm I have read and accept the Event Waiver.',
   /** Not drawn: the event's own waiver's heading on this page (the checkout's name for it, lib/checkout/words.ts). */
   eventWaiver: 'Event Waiver',
   signWaiver: 'Sign waiver',
@@ -190,6 +195,14 @@ export const WAIVER_COPY = {
   seeYouOn: (day: string): string => `See you on ${day}.`,
   /** The Save your details card's sentence here (the confirmation page's is another). */
   saveYourDetailsBody: (email: string): string => `Create an account with ${email} to book and manage your own visits.`,
+  /**
+   * Not drawn (W90d4, WQ184; the words are Wayne's): the line under the thanks for a guest whose email already has an
+   * account, "Have an account? Log in to see your bookings.": `logIn` between the two is the press that opens sign-in
+   * with their email filled in.
+   */
+  haveAnAccount: 'Have an account? ',
+  logIn: 'Log in',
+  toSeeYourBookings: ' to see your bookings.',
   visit: 'Visit The Paddock',
 
   // --- Link no longer valid.

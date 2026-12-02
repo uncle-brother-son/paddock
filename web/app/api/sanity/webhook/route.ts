@@ -45,6 +45,8 @@ interface SanityDocument {
   digitalGallery?: unknown
   physicalGallery?: unknown
   extraWaiver?: unknown
+  /** W90d4 (WQ178): an event's switch "Needs the Sauna & Cold Plunge Disclaimer". Missing on every event published before it existed. */
+  needsDisclaimer?: unknown
   title: string
   order?: unknown
 }
@@ -178,7 +180,9 @@ function sortOrderOf(order: unknown): number | null {
  * The row's fields from the document. A product's or add-on's category only when the document has the field, so a
  * document without one leaves the row's as it is (as the client's update did). Events: whether there is an extra
  * waiver, with a short fingerprint of its text as the version, so a changed waiver is a new version for attendees who
- * accept it later.
+ * accept it later. W90d4 (WQ178): and whether the event asks for the Sauna & Cold Plunge Disclaimer: off only when
+ * the document's `needsDisclaimer` is exactly `false`. Missing (every event published before the switch existed), or
+ * anything else, is on: the side that asks for the waiver.
  */
 function mirrorOf(kind: SanityKind, payload: SanityDocument): SanityMirror {
   const mirror: SanityMirror = { name: payload.name, thumbnailUrl: thumbnailOf(kind, payload) }
@@ -191,6 +195,7 @@ function mirrorOf(kind: SanityKind, payload: SanityDocument): SanityMirror {
     const waiverText = typeof payload.extraWaiver === 'string' ? payload.extraWaiver.trim() : ''
     mirror.hasExtraWaiver = waiverText.length > 0
     mirror.extraWaiverVersion = waiverText.length > 0 ? crypto.createHash('sha256').update(waiverText).digest('hex').slice(0, 12) : null
+    mirror.needsDisclaimer = payload.needsDisclaimer !== false
   }
   return mirror
 }

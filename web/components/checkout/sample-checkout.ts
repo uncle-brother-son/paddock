@@ -15,6 +15,15 @@ const TOWEL = [{ addOn: 'towel-one', quantity: 1 }]
 
 const NO_CREDITS: BagCheckoutAnswer['credits'] = { membership: null, sessionPass: null, addOns: null }
 
+/**
+ * W90d4 (WQ178): Confirm's two waiver ticks as the Worker answers them: none (nothing the customer attends: products,
+ * a gift card, a pass alone); the safety tick (a session they attend); and both (a session and an event they attend,
+ * the event, as Figma's frame draws it, with a waiver of its own and asking for the disclaimer).
+ */
+export const NO_TICKS: BagCheckoutAnswer['ticks'] = { safety: false, eventWaiver: false }
+export const SESSION_TICKS: BagCheckoutAnswer['ticks'] = { safety: true, eventWaiver: false }
+export const SESSION_AND_EVENT_TICKS: BagCheckoutAnswer['ticks'] = { safety: true, eventWaiver: true }
+
 /** A checkout answer with nothing to say but what is given. */
 export const checkoutAnswer = (over: Partial<BagCheckoutAnswer>): BagCheckoutAnswer => ({
   contact: { nameNeeded: false, dateOfBirthNeeded: false },
@@ -29,6 +38,7 @@ export const checkoutAnswer = (over: Partial<BagCheckoutAnswer>): BagCheckoutAns
   savedCard: null,
   membershipTerms: null,
   fields: [],
+  ticks: NO_TICKS,
   bookNow: 'checkout',
   ...over,
 })
@@ -121,7 +131,7 @@ export const ALL_SECTIONS_QUOTE = quote(
     giftCards: [{ lineId: 'line-gift', giftCard: 'gift-card', format: 'digital', amount: '60.00', leftOut: false, problem: null }],
   },
   { subtotal: '188.00', postage: { method: 'standard', amount: '5.00', freeOver: '100.00' }, total: '193.00' },
-  checkoutAnswer({ delivery: POSTAGE, membershipOffer: { show: true }, toPay: '193.00' })
+  checkoutAnswer({ delivery: POSTAGE, membershipOffer: { show: true }, toPay: '193.00', ticks: SESSION_AND_EVENT_TICKS })
 )
 
 // --- "New (incl Membership)" 960:21133 / 1177:17876: a guest buying a Core membership, whose credit covers their own
@@ -140,6 +150,7 @@ export const WITH_MEMBERSHIP_QUOTE = quote(
     credits: { membership: { used: 1, left: 3, of: 4, boughtHere: true, covers: true }, sessionPass: null, addOns: null },
     toPay: '63.00',
     membershipTerms: MEMBERSHIP_TERMS,
+    ticks: SESSION_TICKS,
   })
 )
 
@@ -156,6 +167,7 @@ export const ERRORS_QUOTE = quote(
     toPay: '78.00',
     membershipTerms: MEMBERSHIP_TERMS,
     fields: [{ path: 'bookings.0.guestsOver18Confirmed', reason: 'not_confirmed', message: 'Please confirm everyone else is 18 or over.' }],
+    ticks: SESSION_TICKS,
   })
 )
 
@@ -169,6 +181,7 @@ export const MEMBER_SESSION_QUOTE = quote(
     storeCredit: { available: '12.00', used: '0.00', most: '0.00' },
     toPay: '0.00',
     cardNeeded: false,
+    ticks: SESSION_TICKS,
   })
 )
 
@@ -182,6 +195,7 @@ export const MAX_PUBLIC_QUOTE = quote(
     storeCredit: { available: '12.00', used: '0.00', most: '12.00' },
     toPay: '75.00',
     savedCard: { brand: 'visa', last4: '1234' },
+    ticks: SESSION_TICKS,
   })
 )
 
@@ -210,6 +224,7 @@ export function memberWithPassQuote(allowed: { membership: boolean; sessionPass:
       toPay: paid ? '15.00' : '0.00',
       cardNeeded: paid,
       savedCard: { brand: 'visa', last4: '1234' },
+      ticks: SESSION_TICKS,
     })
   )
 }
@@ -258,7 +273,7 @@ export function allSectionsAnswer(input: BagQuoteInput): BagQuoteOutput {
   return {
     ...ALL_SECTIONS_QUOTE,
     totals: { ...ALL_SECTIONS_QUOTE.totals, postage: collect ? null : { method: 'express', amount: '10.00', freeOver: '100.00' }, total },
-    checkout: checkoutAnswer({ delivery: collect ? { choice: true, posted: false, collected: true, addressRequired: false, options: [] } : POSTAGE, membershipOffer, toPay: total }),
+    checkout: checkoutAnswer({ delivery: collect ? { choice: true, posted: false, collected: true, addressRequired: false, options: [] } : POSTAGE, membershipOffer, toPay: total, ticks: SESSION_AND_EVENT_TICKS }),
   }
 }
 
@@ -346,6 +361,7 @@ function memberAnswer(people: number, membership: { left: number; of: number }, 
       toPay: asMoney(due - used),
       cardNeeded: due - used > 0,
       ...(card ? { savedCard: { brand: 'visa', last4: '1234' } } : {}),
+      ticks: SESSION_TICKS,
     })
   )
 }

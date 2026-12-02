@@ -4,12 +4,13 @@ import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { AccountContext, type Account, type AccountState } from '@/components/frame/useAccount'
-import type { OrderViewOutput } from '@/contracts/order-view'
+import type { OrderView, OrderViewOutput } from '@/contracts/order-view'
 import { ORDER_VIEW_ADDRESS, type OrderAsk, type OrderRead } from '@/lib/confirmation/api'
 import { orderTokenKey } from '@/lib/confirmation/link'
-import type { OrderPicturesAsk } from '@/lib/confirmation/pictures'
+import type { OrderPictures, OrderPicturesAsk } from '@/lib/confirmation/pictures'
 import { listenForSignIn, type SignInRequest } from '@/lib/frame/sign-in'
 import { bagStore, type BagItem } from '@/lib/shop/bag'
+import type { CardPicture } from '@/lib/shop/cards'
 
 import { Confirmation } from './Confirmation'
 import { MERCH_BAG } from './sample-checkout'
@@ -39,6 +40,8 @@ type Frame = {
   /** What the bag holds as the page opens. */
   bag?: BagItem[]
   helpEmail?: string | null
+  /** W90d4 (WQ183): what Sanity answers for the cards' pictures. Left out: the sample orders' (a product's and an event's, as Figma draws). */
+  pictures?: OrderPictures
 }
 
 /** What the story now on show was asked, for its play function. */
@@ -49,7 +52,7 @@ const askedNow = (): Asked => {
   return asked
 }
 
-function Page({ answers, who = { status: 'signed_out' }, link = 'guest-token-1', orders, bag = [], helpEmail = 'hello@thepaddockwellness.co.uk' }: Frame) {
+function Page({ answers, who = { status: 'signed_out' }, link = 'guest-token-1', orders, bag = [], helpEmail = 'hello@thepaddockwellness.co.uk', pictures = SAMPLE_PICTURES }: Frame) {
   const [made] = useState(() => {
     bagStore.setState({ items: bag })
     asked = { orders: [], pictures: [], payment: orders ? orders() : null, signIns: [] }
@@ -65,7 +68,7 @@ function Page({ answers, who = { status: 'signed_out' }, link = 'guest-token-1',
     linkToken: () => link,
     askPictures: async (ask: OrderPicturesAsk) => {
       made.pictures.push(ask)
-      return SAMPLE_PICTURES
+      return pictures
     },
   }))
   return (
@@ -133,7 +136,9 @@ export const Guest: Story = {
     // The pictures Figma draws (the event's and the product's), asked for by their Sanity ids alone; the product's
     // colour comes with its picture.
     await waitFor(() => expect(order.getByText('Brown - Medium - × 1')).toBeVisible())
-    await expect(askedNow().pictures).toEqual([{ products: ['tee-brown'], events: ['event-aufguss'] }])
+    // W90d4 (WQ183): the session's is asked for too, by its session type's id; Sanity has none for it here, so its
+    // box is plain, as Figma draws this frame.
+    await expect(askedNow().pictures).toEqual([{ products: ['tee-brown'], events: ['event-aufguss'], serviceTypes: ['service-contrast'], passTypes: [] }])
     await expect(cards.map((card) => card.querySelector('[data-purchase-picture] img') !== null)).toEqual([false, true, true, false])
     // The totals: the Worker's own figures, the postage by its method's name, and the card that paid.
     await expect(totalsOf(canvasElement)).toEqual(['Subtotal', '£188', 'Standard UK Delivery', '£5', 'Total paid (Visa •••• 1234)', '£193'])
@@ -209,8 +214,10 @@ export const MemberWithNewMembership: Story = {
     await expect(Math.round(box(home).left - box(toAccount).right)).toBe(16)
     // Asked with the login, and nothing of a link.
     await expect(askedNow().orders).toEqual([{ orderId: SAMPLE_ORDER_ID, by: 'login', login: 'login-token' }])
-    // Nothing to picture: nothing is asked of Sanity.
-    await expect(askedNow().pictures).toEqual([])
+    // W90d4 (WQ183): the one thing asked of Sanity is the session's picture, by its session type's id (until W90d4
+    // nothing was: Figma draws neither card with a picture, and Sanity has none for this session type here).
+    await expect(askedNow().pictures).toEqual([{ products: [], events: [], serviceTypes: ['service-contrast'], passTypes: [] }])
+    await expect([...canvasElement.querySelectorAll('[data-purchase-picture] img')]).toEqual([])
   },
 }
 
@@ -262,6 +269,36 @@ export const PassPaidByStoreCredit: Story = {
     await expect(totalsOf(canvasElement)).toEqual(['Subtotal', '£70', 'Store credit', '−£70', 'Total paid', '£0'])
     await expect(canvas.queryByRole('link', { name: 'Get help with this order' })).toBeNull()
     await expect(canvas.getByRole('link', { name: 'Download receipt' })).toBeVisible()
+  },
+}
+
+/**
+ * W90d4 (WQ183): Sanity has a first image for the session's type and for the pass's type: each card shows its own in
+ * the box (Figma draws both boxes plain, as there was none), asked for by the type's Sanity id alone.
+ */
+const plainPicture = (colour: string): CardPicture => {
+  const src = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 120"><rect width="96" height="120" fill="${colour}"/></svg>`)}`
+  return { src, srcSet: `${src} 96w`, width: 96, height: 120, alt: '' }
+}
+const SESSION_TYPE_PICTURE = plainPicture('#3d4a3f')
+const PASS_TYPE_PICTURE = plainPicture('#8a6d3b')
+const WITH_TYPE_PICTURES: OrderPictures = {
+  ...SAMPLE_PICTURES,
+  serviceTypes: { 'service-contrast': { picture: SESSION_TYPE_PICTURE } },
+  passTypes: { 'pass-core-5': { picture: PASS_TYPE_PICTURE } },
+}
+export const SessionAndPassPictures: Story = {
+  name: 'W90d4: a session’s and a pass’s pictures, their types’ first images (WQ183)',
+  args: { answers: [{ ...GUEST_ORDER, order: { ...(GUEST_ORDER.order as OrderView), passes: (PASS_ORDER.order as OrderView).passes } }], pictures: WITH_TYPE_PICTURES },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Thank you, Bob. You’re booked in.' })
+    const pictureOf = (title: string) =>
+      ([...canvasElement.querySelectorAll('[data-purchase-card]')].find((card) => card.querySelector('h3')?.textContent === title)?.querySelector('[data-purchase-picture] img') ?? null) as HTMLImageElement | null
+    await waitFor(() => expect(pictureOf('Contrast Therapy')).not.toBeNull())
+    await expect(askedNow().pictures).toEqual([{ products: ['tee-brown'], events: ['event-aufguss'], serviceTypes: ['service-contrast'], passTypes: ['pass-core-5'] }])
+    // Each card its own type's picture, never another line's.
+    await expect([pictureOf('Contrast Therapy')?.getAttribute('src'), pictureOf('Core - 5 Session Pass')?.getAttribute('src')]).toEqual([SESSION_TYPE_PICTURE.src, PASS_TYPE_PICTURE.src])
   },
 }
 

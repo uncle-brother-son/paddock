@@ -1,5 +1,6 @@
 import type { SectionSettings } from '@/lib/modules/section'
 import type { MembershipCard, RichText, SessionPassCard } from '@/lib/sanity/schemas'
+import type { CardPicture } from '@/lib/shop/cards'
 import { pounds } from '@/lib/shop/money'
 import type { ShopLevel, ShopPass, ShopPlan } from '@/lib/shop/read'
 
@@ -108,23 +109,33 @@ export const saveUpToLine = (percent: number): string => `Save up to ${percent}%
 /** The words over a card's Herd list (Figma: HerdFeatures' Title). */
 export const HERD_BENEFITS_TITLE = 'Herd benefits'
 
-/** One level of a Session Pass card: its pass (the Sanity document id), its price, and how long the pass lasts. */
-export type PassOffer = { level: OfferLevel; pass: string; name: string; description: string; price: string; validFor: string }
+/**
+ * One level of a Session Pass card: its pass (the Sanity document id), its price, and how long the pass lasts.
+ * W90d4 (WQ183): `picture`, the pass type's first Sanity image as a card draws it, for the pass's line in the bag and
+ * the checkout's summary (the card itself draws none: Figma's Session Pass card has no picture); null with none.
+ */
+export type PassOffer = { level: OfferLevel; pass: string; name: string; description: string; price: string; validFor: string; picture: CardPicture | null }
 
 export type PassCardView = { id: string; name: string; line: string | null; offers: PassOffer[] }
 
 /** W80a's expiry as a card writes it: "Valid for 3 months". */
 export const validForLine = (months: number): string => `Valid for ${months} ${months === 1 ? 'month' : 'months'}`
 
-/** The Session Pass cards the site shows, in Sanity's order, by the same rule as the Membership cards. */
-export function passCards({ cards, passes }: { cards: readonly SessionPassCard[]; passes: readonly ShopPass[] }): PassCardView[] {
+/**
+ * The Session Pass cards the site shows, in Sanity's order, by the same rule as the Membership cards. W90d4 (WQ183):
+ * `pictures` are the pass types' pictures by their document ids (lib/shop/cards.ts, `cardPicturesById`): each level
+ * offered carries its own pass's, or none.
+ */
+export function passCards({ cards, passes, pictures = {} }: { cards: readonly SessionPassCard[]; passes: readonly ShopPass[]; pictures?: Readonly<Record<string, CardPicture>> }): PassCardView[] {
   const onSale = new Map(passes.map((pass) => [pass.sanityId, pass]))
+  // Its own entry only: a pass's id is never read as one of an object's built-in names.
+  const pictureOf = (id: string): CardPicture | null => (Object.hasOwn(pictures, id) ? (pictures[id] ?? null) : null)
   return cards.flatMap((card) => {
     const offers = OFFER_LEVELS.flatMap((level): PassOffer[] => {
       const id = level === 'core' ? card.corePass : card.allAccessPass
       const pass = id === null ? undefined : onSale.get(id)
       if (!pass || pass.level !== SHOP_LEVEL[level]) return []
-      return [{ level, pass: pass.sanityId, ...OFFER_WORDS[level], price: pounds(pass.price), validFor: validForLine(pass.expiryMonths) }]
+      return [{ level, pass: pass.sanityId, ...OFFER_WORDS[level], price: pounds(pass.price), validFor: validForLine(pass.expiryMonths), picture: pictureOf(pass.sanityId) }]
     })
     return offers.length === 0 ? [] : [{ id: card.id, name: card.name.trim(), line: words(card.line), offers }]
   })

@@ -29,8 +29,11 @@ export type PurchaseCardView = {
   meta: string | null
   rows: PurchaseRow[]
   lines: PurchaseLine[]
-  /** Whose picture it shows, by its Sanity id (Figma draws a product's and an event's); null: the plain box. */
-  pictureOf: { kind: 'product' | 'event'; id: string } | null
+  /**
+   * Whose picture it shows, by its Sanity id (Figma draws a product's and an event's); null: the plain box. W90d4
+   * (WQ183): a session's is its session type's and a pass's its pass type's, when Sanity has one for it.
+   */
+  pictureOf: { kind: 'product' | 'event' | 'session' | 'pass'; id: string } | null
   /** A product's own line, whose colour comes with its picture: "Medium - × 1" until then, "Brown - Medium - × 1" after. */
   product: { size: string | null; quantity: number } | null
   /** Add to calendar's facts: an upcoming session or event only. */
@@ -79,6 +82,18 @@ const joined = (parts: Array<string | null>): string => parts.filter((part): par
 /** A place's waiver note: accepted, or where its link went. The account holder's own never names an email. */
 const waiverNote = (signed: boolean, email: string | null): string | null => (signed ? COPY.waiverAccepted : email ? COPY.waiverSentTo(email) : null)
 
+/**
+ * W90d4 (WQ178): where an event place's waivers stand, from what the read says the place is asked. `waiverSigned`
+ * null: the event doesn't ask for the Sauna & Cold Plunge Disclaimer (its own switch is off) and the place signed
+ * none; `eventWaiverSigned` null: the event has no waiver of its own. Asked neither, the place needs `nothing`: no
+ * waiver was sent and none accepted, so it has no note. Otherwise it is `signed` once nothing asked is outstanding
+ * (an event with a waiver of its own only when both are).
+ */
+export function attendeeWaivers(attendee: { waiverSigned: boolean | null; eventWaiverSigned: boolean | null }): 'nothing' | 'signed' | 'outstanding' {
+  if (attendee.waiverSigned === null && attendee.eventWaiverSigned === null) return 'nothing'
+  return attendee.waiverSigned !== false && attendee.eventWaiverSigned !== false ? 'signed' : 'outstanding'
+}
+
 const tagOf = (status: string, upcoming: boolean): string => (status === 'cancelled' ? COPY.cancelled : upcoming ? COPY.upcoming : COPY.past)
 
 /** "Brown - Medium - × 1": a product's line, with its colour once Sanity has given it. */
@@ -122,6 +137,8 @@ export function confirmationSections(order: OrderView, signedIn: boolean): Confi
       meta: null,
       rows: [{ key: 'sessions', label: COPY.sessions(p.sessions), status: null, value: pounds(p.price) }],
       lines: [{ text: COPY.useBy(yearDayLine(p.expiryDate)), muted: true }],
+      // W90d4 (WQ183): the pass type's picture.
+      pictureOf: p.sanityPassTypeId ? { kind: 'pass', id: p.sanityPassTypeId } : null,
     })
   )
 
@@ -156,6 +173,8 @@ export function confirmationSections(order: OrderView, signedIn: boolean): Confi
           ),
       ],
       lines: [],
+      // W90d4 (WQ183): the session type's picture.
+      pictureOf: b.sanityServiceTypeId ? { kind: 'session', id: b.sanityServiceTypeId } : null,
       calendar: b.upcoming ? b.calendar : null,
       account: into(COPY.viewBooking, `/account/bookings/${encodeURIComponent(b.bookingId)}`),
     })
@@ -171,15 +190,16 @@ export function confirmationSections(order: OrderView, signedIn: boolean): Confi
       meta: joined([e.startsAt ? whenLine(e.startsAt) : null, COPY.people(e.places)]),
       rows: e.attendees
         .filter((attendee) => !attendee.cancelled)
-        .map(
-          (attendee, index): PurchaseRow => ({
+        .map((attendee, index): PurchaseRow => {
+          const waivers = attendeeWaivers(attendee)
+          return {
             key: `attendee-${index}`,
             label: attendee.holder ? `${COPY.yourPlace}${attendee.priceLevel === 'public' ? '' : COPY.memberPrice}` : attendee.name,
-            // An event with a waiver of its own is signed only when both are.
-            status: waiverNote(attendee.waiverSigned && attendee.eventWaiverSigned !== false, attendee.holder ? null : attendee.email),
+            // W90d4 (WQ178): a place asked for no waiver has no note; one asked is accepted only when all it is asked are.
+            status: waivers === 'nothing' ? null : waiverNote(waivers === 'signed', attendee.holder ? null : attendee.email),
             value: pounds(attendee.price),
-          })
-        ),
+          }
+        }),
       lines: [],
       pictureOf: e.sanityEventId ? { kind: 'event', id: e.sanityEventId } : null,
       calendar: e.upcoming ? e.calendar : null,
@@ -267,12 +287,23 @@ export const hasVisit = (order: OrderView): boolean => order.bookings.length > 0
 export function beforeYouArrive(order: OrderView): string[] | null {
   const points = order.bookings.length > 0 ? COPY.sessionPoints : order.events.length > 0 ? COPY.eventPoints : null
   if (!points) return null
-  const guests = order.bookings.some((b) => b.seats.some((seat) => !seat.holder && seat.email)) || order.events.some((e) => e.attendees.some((a) => !a.holder && a.email && !a.cancelled))
+  // W90d4 (WQ178): an event's guest counts only when their place is asked for a waiver (one asked for none is emailed no link).
+  const guests =
+    order.bookings.some((b) => b.seats.some((seat) => !seat.holder && seat.email)) ||
+    order.events.some((e) => e.attendees.some((a) => !a.holder && a.email && !a.cancelled && attendeeWaivers(a) !== 'nothing'))
   return [...points, ...(guests ? [COPY.guestsPoint] : [])]
 }
 
-/** What the page asks Sanity for (the pictures Figma draws: a product's and an event's), each id once. */
-export function pictureAsk(order: OrderView): { products: string[]; events: string[] } {
+/**
+ * What the page asks Sanity for, each id once: the pictures Figma draws (a product's and an event's) and, W90d4
+ * (WQ183), a session's and a pass's, by their session type's and pass type's Sanity ids.
+ */
+export function pictureAsk(order: OrderView): { products: string[]; events: string[]; serviceTypes: string[]; passTypes: string[] } {
   const once = (ids: Array<string | null>): string[] => [...new Set(ids.filter((id): id is string => Boolean(id)))]
-  return { products: once(order.products.map((p) => p.sanityProductId)), events: once(order.events.map((e) => e.sanityEventId)) }
+  return {
+    products: once(order.products.map((p) => p.sanityProductId)),
+    events: once(order.events.map((e) => e.sanityEventId)),
+    serviceTypes: once(order.bookings.map((b) => b.sanityServiceTypeId)),
+    passTypes: once(order.passes.map((p) => p.sanityPassTypeId)),
+  }
 }

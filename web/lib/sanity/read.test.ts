@@ -94,6 +94,8 @@ describe('W72a: galleries and categories', () => {
     // W81: and the two reads of the Membership and Session Pass cards (briefs/W81-logs/tools/gen-page-samples.mjs).
     // W82: and the navigation and the info page (briefs/W82-logs/tools/gen-page-samples.mjs).
     // W90c6: and Shop settings, its four lines under the buy button (briefs/W90c6-logs/tools/gen-shop-settings-sample.mjs).
+    // W90d4 (WQ183): and the session types' and the pass types' first pictures
+    // (briefs/W90d4-logs/item3/tools/gen-line-picture-samples.mjs).
     expect(Object.keys(madeFrom).sort()).toEqual([
       'addons',
       'contentPage',
@@ -106,8 +108,10 @@ describe('W72a: galleries and categories', () => {
       'membershipCards',
       'movedSlug',
       'navigation',
+      'passTypePictures',
       'product',
       'productCards',
+      'serviceTypePictures',
       'sessionPassCards',
       'shopSettings',
     ])
@@ -184,6 +188,22 @@ describe('W72a: galleries and categories', () => {
     expect(answers.addons[0]!.picture).toMatchObject({ width: 1200, height: 1500, crop: { top: 0.1, right: 0.05 }, hotspot: { x: 0.5, y: 0.4 } })
     expect(reads.addons.query).toContain('_type == "addon" && !(_id in path("drafts.**"))')
     expect(reads.addons.query).toContain('images[0]')
+  })
+
+  // W90d4 (WQ183): each session type's and each session pass type's first picture, for their lines' picture boxes. The
+  // samples were made by the real engine (briefs/W90d4-logs/item3/tools/gen-line-picture-samples.mjs, in the staff app
+  // repo) over, for each type: one with two pictures (a crop and a hotspot on the first), one whose picture has no alt
+  // text written, one with no pictures, one whose first picture has no file yet, and a draft; and an add-on with a
+  // picture, which is neither.
+  it.each([
+    ['serviceTypePictures', 'serviceType', [['service-contrast', 'image-sauna-1200x1500-jpg', 'The sauna, lit'], ['service-private-60', 'image-plunge-800x800-jpg', ''], ['service-private-120', null, null], ['service-soon', null, null]]],
+    ['passTypePictures', 'sessionPassType', [['pass-5-core', 'image-pass-1000x1250-jpg', 'Five passes on a bench'], ['pass-5-all', 'image-plunge-800x800-jpg', ''], ['pass-10-core', null, null], ['pass-10-all', null, null]]],
+  ] as const)('W90d4 (WQ183): %s: each %s has its first picture, or none; drafts and other types are not read', (name, type, rows) => {
+    expect(answers[name].map((row) => [row.id, row.picture?.ref ?? null, row.picture?.alt ?? null])).toEqual(rows)
+    // The first picture's own crop and hotspot come with it, as an add-on's.
+    expect(answers[name][0]!.picture).toMatchObject({ crop: { top: expect.any(Number) }, hotspot: { x: expect.any(Number) } })
+    expect(reads[name].query).toContain(`_type == "${type}" && !(_id in path("drafts.**"))`)
+    expect(reads[name].query).toContain('images[0]')
   })
 
   // W75 (WQ60): the page that holds the Upcoming Events list, found by its module. Its sample was made by the real

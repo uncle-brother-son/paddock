@@ -20,7 +20,7 @@
 // failed try, tried again later, and given up after EMAIL_MAX_ATTEMPTS, when it is listed for staff (stuck-list.ts).
 import 'server-only'
 import type { Queryable, Tx } from '@/server/db'
-import { EXTRA_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
+import { EXTRA_WAIVER_OUTSTANDING_SQL, STANDARD_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
 
 export const EMAIL_KINDS = ['order_confirmation', 'guest_waiver', 'guest_waiver_signed', 'gift_card', 'membership_welcome', 'staff_new_order'] as const
 export type EmailKind = (typeof EMAIL_KINDS)[number]
@@ -65,7 +65,9 @@ const EMAIL_GIVEN = (column: string): string => `COALESCE(btrim(${column}), '') 
  * Every email a website order owes once paid, one statement. `$1` the order. A guest's waiver only for a guest who gave
  * an email and hasn't signed (an attendee: with the event's own waiver outstanding too), on a booking or event booking
  * this order made; never the account holder's own place (they signed at checkout). DISTINCT ON the key: a booking with
- * two lines names its guests once.
+ * two lines names its guests once. W90d4 (WQ178): an attendee's standard waiver counts only on an event that asks for
+ * the Sauna & Cold Plunge Disclaimer (STANDARD_WAIVER_OUTSTANDING_SQL), so an event with its switch off and no waiver
+ * of its own owes its guests no waiver email at all.
  */
 const QUEUE_ORDER_SQL = `
 WITH o AS (
@@ -88,7 +90,7 @@ owed AS (
     JOIN event_bookings eb ON eb.id = ea.event_booking_id
     JOIN events e ON e.id = eb.event_id
    WHERE ea.attendee_type <> 'account_holder' AND ${EMAIL_GIVEN('ea.email')} AND ea.cancelled_at IS NULL
-     AND (ea.waiver_accepted IS NOT TRUE OR ${EXTRA_WAIVER_OUTSTANDING_SQL})
+     AND (${STANDARD_WAIVER_OUTSTANDING_SQL} OR ${EXTRA_WAIVER_OUTSTANDING_SQL})
   UNION ALL
   SELECT 'gift_card:' || gc.id, 'gift_card', gc.id, CASE WHEN ${EMAIL_GIVEN('gc.recipient_email')} THEN btrim(gc.recipient_email) ELSE o.customer_email END, '{}'::jsonb, 3
     FROM o

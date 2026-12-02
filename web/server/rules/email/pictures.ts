@@ -2,8 +2,9 @@
 // when the email is made, as the shop shows them: a product's colour's gallery, an event's gallery, the gift card's
 // gallery for its format (Digital or Physical, as the bag shows it), and a membership plan's first image (none today:
 // Sanity's plans have no image yet, and its membership cards no picture field). A gallery's first item stands for it (a
-// video by its poster). A session and a pass keep Figma's empty box. A membership (the welcome's card, and since Wayne's
-// follow-up of 30 Nov the confirmation's too) shows its plan's picture.
+// video by its poster). A membership (the welcome's card, and since Wayne's follow-up of 30 Nov the confirmation's too)
+// shows its plan's picture. W90d4 (WQ183): a session shows its session type's first image and a pass its pass type's,
+// as the bag, the checkout and the confirmation page do; with none in Sanity they keep Figma's empty box.
 //
 // Best-effort: one read for the whole email, with its own time limit (PICTURE_TIMEOUT_MS). Sanity not answering in
 // time, not configured, or answering in a shape it shouldn't: no pictures, never an error, and the email is sent with
@@ -28,11 +29,16 @@ export interface EmailPicture {
   alt: string
 }
 
-/** What one email asks for, by Sanity document id. `giftCard`: whether the shop's one gift card's galleries are wanted. */
+/**
+ * What one email asks for, by Sanity document id. `giftCard`: whether the shop's one gift card's galleries are wanted.
+ * W90d4 (WQ183): `serviceTypes` and `passTypes`, a session's and a pass's (missing: none).
+ */
 export interface PictureAsk {
   products: string[]
   events: string[]
   plans: string[]
+  serviceTypes?: string[]
+  passTypes?: string[]
   giftCard: boolean
 }
 
@@ -40,6 +46,9 @@ export interface PictureAnswer {
   products: ReadonlyMap<string, EmailPicture>
   events: ReadonlyMap<string, EmailPicture>
   plans: ReadonlyMap<string, EmailPicture>
+  /** W90d4 (WQ183): a session's picture, by its session type's Sanity id; a pass's by its pass type's. */
+  serviceTypes: ReadonlyMap<string, EmailPicture>
+  passTypes: ReadonlyMap<string, EmailPicture>
   giftCard: { digital: EmailPicture | null; physical: EmailPicture | null }
 }
 
@@ -55,10 +64,11 @@ export const PICTURE_BOX = { width: 96, height: 120 } as const
 /** Sanity's query API version, as the site's reads (lib/sanity/read.ts). */
 export const SANITY_API_VERSION = '2025-02-19'
 
-export const NO_PICTURES: PictureAnswer = { products: new Map(), events: new Map(), plans: new Map(), giftCard: { digital: null, physical: null } }
+export const NO_PICTURES: PictureAnswer = { products: new Map(), events: new Map(), plans: new Map(), serviceTypes: new Map(), passTypes: new Map(), giftCard: { digital: null, physical: null } }
 
 /** Ask for nothing: no read at all. */
-export const asksNothing = (ask: PictureAsk): boolean => ask.products.length === 0 && ask.events.length === 0 && ask.plans.length === 0 && !ask.giftCard
+export const asksNothing = (ask: PictureAsk): boolean =>
+  ask.products.length === 0 && ask.events.length === 0 && ask.plans.length === 0 && (ask.serviceTypes ?? []).length === 0 && (ask.passTypes ?? []).length === 0 && !ask.giftCard
 
 const firstOf = (gallery: string): string => `${galleryAt(gallery)}[0]`
 
@@ -67,6 +77,8 @@ export const EMAIL_PICTURES_QUERY = `{
   "products": *[_type == "product" && ${PUBLISHED} && _id in $products]{"id": _id, "first": ${firstOf('gallery')}},
   "events": *[_type == "event" && ${PUBLISHED} && _id in $events]{"id": _id, "first": ${firstOf('gallery')}},
   "plans": *[_type == "membershipPlan" && ${PUBLISHED} && _id in $plans]{"id": _id, "first": ${pictureAt('images[0]')}},
+  "serviceTypes": *[_type == "serviceType" && ${PUBLISHED} && _id in $serviceTypes]{"id": _id, "first": ${pictureAt('images[0]')}},
+  "passTypes": *[_type == "sessionPassType" && ${PUBLISHED} && _id in $passTypes]{"id": _id, "first": ${pictureAt('images[0]')}},
   "giftCard": select($giftCard => (*[_type == "giftCardType" && ${PUBLISHED}] | order(_createdAt asc))[0]{
     "digital": ${firstOf('digitalGallery')},
     "physical": ${firstOf('physicalGallery')}
@@ -150,13 +162,17 @@ function byId(place: SanityPlace, items: unknown, still: (first: unknown) => { p
 export function picturesFrom(place: SanityPlace, answer: unknown): PictureAnswer {
   if (!isRecord(answer)) return NO_PICTURES
   const card = isRecord(answer.giftCard) ? answer.giftCard : {}
+  // A plan's, a session type's and a pass type's first picture is a plain image (picture-only: WQ90 amended).
+  const plain = (first: unknown) => {
+    const picture = stillPicture(first)
+    return picture ? { picture, alt: picture.alt } : null
+  }
   return {
     products: byId(place, answer.products, stillOfItem),
     events: byId(place, answer.events, stillOfItem),
-    plans: byId(place, answer.plans, (first) => {
-      const picture = stillPicture(first)
-      return picture ? { picture, alt: picture.alt } : null
-    }),
+    plans: byId(place, answer.plans, plain),
+    serviceTypes: byId(place, answer.serviceTypes, plain),
+    passTypes: byId(place, answer.passTypes, plain),
     giftCard: { digital: made(place, stillOfItem(card.digital)), physical: made(place, stillOfItem(card.physical)) },
   }
 }
@@ -192,7 +208,8 @@ export async function readEmailPictures(place: SanityPlace | null, ask: PictureA
     }, options.timeoutMs ?? PICTURE_TIMEOUT_MS)
   })
   try {
-    const read = (options.fetch ?? sanityFetch(place))(EMAIL_PICTURES_QUERY, { products: ask.products, events: ask.events, plans: ask.plans, giftCard: ask.giftCard }, controller.signal)
+    const params = { products: ask.products, events: ask.events, plans: ask.plans, serviceTypes: ask.serviceTypes ?? [], passTypes: ask.passTypes ?? [], giftCard: ask.giftCard }
+    const read = (options.fetch ?? sanityFetch(place))(EMAIL_PICTURES_QUERY, params, controller.signal)
     // A read that ends after the race is lost; its rejection must not go unhandled.
     read.catch(() => {})
     const answer = await Promise.race([read, late])

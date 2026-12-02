@@ -283,7 +283,8 @@ CREATE TABLE public.events (
   cancelled_by uuid,
   cancel_reason text,
   created_at timestamp with time zone DEFAULT now() NOT NULL,
-  updated_at timestamp with time zone DEFAULT now() NOT NULL
+  updated_at timestamp with time zone DEFAULT now() NOT NULL,
+  needs_disclaimer boolean DEFAULT true NOT NULL
 );
 
 CREATE TABLE public.gift_card_presets (

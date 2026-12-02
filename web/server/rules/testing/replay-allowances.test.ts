@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compareRecordings, LATER_ANSWER_FIELDS, LATER_COLUMNS, LATER_NUMBERED_COLUMNS, type Recording, type Row, type TableChange } from './replay/compare'
+import { compareRecordings, LATER_ANSWER_FIELDS, LATER_COLUMNS, LATER_EVENT_ANSWER_FIELDS, LATER_NUMBERED_COLUMNS, type Recording, type Row, type TableChange } from './replay/compare'
 
 // W86c2: the replay's two allowances for what W86c2 adds (migration 038's column, and an event's store credit refund
 // naming its event booking), through compareRecordings itself. Each passes over only the one thing it names: anything
@@ -11,8 +11,22 @@ const added = (...rows: Row[]): TableChange => ({ added: rows, changed: [], remo
 const changed = (...rows: Row[]): TableChange => ({ added: [], changed: rows, removed: [], tied: 0 })
 
 describe("migration 038's column at the value it starts at (LATER_COLUMNS)", () => {
-  it("names one column of one table, at £0; W89b (039): and a customer's text consent, at none", () => {
-    expect(LATER_COLUMNS).toEqual({ event_bookings: { refund_owed_amount: '0.00' }, customers: { sms_consent_at: null } })
+  it("names one column of one table, at £0; W89b (039): and a customer's text consent, at none; W90d4 (041): and an event's disclaimer switch, on", () => {
+    expect(LATER_COLUMNS).toEqual({ event_bookings: { refund_owed_amount: '0.00' }, customers: { sms_consent_at: null }, events: { needs_disclaimer: true } })
+  })
+
+  it('W90d4 (041): an event the recording holds without its switch, now asking for the disclaimer: no difference; switched off, on a changed row or on another table, a difference', () => {
+    const before = recording({ events: added({ id: 'events#1', name: 'Full Moon Sauna' }) })
+    expect(compareRecordings(before, recording({ events: added({ id: 'events#1', name: 'Full Moon Sauna', needs_disclaimer: true }) }))).toEqual([])
+    expect(compareRecordings(before, recording({ events: added({ id: 'events#1', name: 'Full Moon Sauna', needs_disclaimer: false }) }))).toEqual([
+      { path: '.tables.events.added[0].needs_disclaimer', expected: undefined, actual: false },
+    ])
+    // A seed event whose switch a press turned off (a changed row's column is [before, after]).
+    const sold = recording({ events: changed({ id: 'seed:event', places_booked: [0, 2] }) })
+    expect(compareRecordings(sold, recording({ events: changed({ id: 'seed:event', places_booked: [0, 2], needs_disclaimer: [true, false] }) }))).toEqual([
+      { path: '.tables.events.changed[0].needs_disclaimer', expected: undefined, actual: [true, false] },
+    ])
+    expect(compareRecordings(recording({ event_bookings: added({ id: 'event_bookings#1' }) }), recording({ event_bookings: added({ id: 'event_bookings#1', needs_disclaimer: true }) }))).toHaveLength(1)
   })
 
   it('W89b (039): a customer the recording holds without text consent, now with none: no difference; with a time, a difference', () => {
@@ -163,6 +177,34 @@ describe("W89e (WQ133, brief item 4): the staff Orders list's rows gained the or
     // A recording that holds it is compared as any field.
     expect(compareRecordings(list(row({ order_number: 'PAD-10001' })), list(row({ order_number: 'PAD-10002' })))).toEqual([
       { path: '.results[0][0].order_number', expected: 'PAD-10001', actual: 'PAD-10002' },
+    ])
+  })
+})
+
+describe("W90d4 (WQ178, brief item 1): the event attendee list's event says whether it asks for the disclaimer (LATER_EVENT_ANSWER_FIELDS)", () => {
+  const event = (extra: Row = {}): Row => ({ id: 'events#1', name: 'Full Moon Sauna', has_extra_waiver: true, refund_cutoff_at: null, ...extra })
+  const answer = (shown: Row, more: Row = {}): Recording => recording({}, [{ success: true }, { event: shown, checkInWindow: 'open', bookings: [], ...more }])
+
+  it('names one answer field, of one read', () => {
+    expect(LATER_EVENT_ANSWER_FIELDS).toEqual({ needs_disclaimer: "the event attendee list's event (events.attendees)" })
+  })
+
+  it("the list's event the recording holds without it, now asking for the disclaimer: no difference", () => {
+    expect(compareRecordings(answer(event()), answer(event({ needs_disclaimer: true })))).toEqual([])
+  })
+
+  it('anything else is a difference: switched off, not a yes or no, another field, an object that is not that event, beside the event, on a booking', () => {
+    for (const odd of [false, 'true', null, 1]) {
+      expect(compareRecordings(answer(event()), answer(event({ needs_disclaimer: odd }))), String(odd)).toEqual([{ path: '.results[1].event.needs_disclaimer', expected: undefined, actual: odd }])
+    }
+    expect(compareRecordings(answer(event()), answer(event({ needsDisclaimer: true })))).toHaveLength(1)
+    // An `event` with no extra-waiver flag or refund cut-off is some other answer's (a place cancel's, an order's).
+    expect(compareRecordings(answer({ id: 'events#1' }), answer({ id: 'events#1', needs_disclaimer: true }))).toHaveLength(1)
+    expect(compareRecordings(answer(event()), answer(event(), { needs_disclaimer: true }))).toHaveLength(1)
+    expect(compareRecordings(recording({}, [{ bookings: [event()] }]), recording({}, [{ bookings: [event({ needs_disclaimer: true })] }]))).toHaveLength(1)
+    // A recording that holds it is compared as any field.
+    expect(compareRecordings(answer(event({ needs_disclaimer: true })), answer(event({ needs_disclaimer: false })))).toEqual([
+      { path: '.results[1].event.needs_disclaimer', expected: true, actual: false },
     ])
   })
 })

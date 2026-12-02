@@ -4,9 +4,10 @@ import { cache } from 'react'
 import { sizedImage } from '@/lib/sanity/image'
 import { readSanity } from '@/lib/sanity/read'
 import type { AddonPictures } from '@/lib/sanity/schemas'
+import { cardPicturesById } from '@/lib/shop/cards'
 import { readShopAddonsKept, type ShopAddon } from '@/lib/shop/read'
 
-import type { BookAddOn } from './book'
+import type { BookAddOn, SessionPictures } from './book'
 
 // W77: the booking panel's add-ons, read with the frame because the panel opens over every page. Which are on sale,
 // their names and what a visitor pays are the Worker's (W77a's `readShopAddons()`, through lib/shop/read.ts, at most a
@@ -45,4 +46,20 @@ export const readBookAddOns = cache(async (): Promise<BookAddOn[]> => {
     }),
   ])
   return bookAddOns(onSale, pictures)
+})
+
+/**
+ * W90d4 (WQ183): the session types' pictures for the panel, once for a request, read with the frame as the add-ons
+ * are: each session type's first Sanity image as a card draws it, by the session type's document id (which W77a's
+ * sessions name). The panel keeps a session's with the line it adds to the bag, so the bag and the checkout's summary
+ * show it. Pictures that can't be read are none: a session's line then has the plain box, and the frame stands.
+ */
+export const readBookSessionPictures = cache(async (): Promise<SessionPictures> => {
+  await connection()
+  try {
+    return cardPicturesById(await readSanity('serviceTypePictures'))
+  } catch (error) {
+    console.error("The booking panel could not read the session types' pictures from Sanity; a session's line is shown without one.", error)
+    return {}
+  }
 })

@@ -133,6 +133,7 @@ CREATE TABLE public.events (
   cancel_reason text,
   created_at timestamp with time zone DEFAULT now() NOT NULL,
   updated_at timestamp with time zone DEFAULT now() NOT NULL,
+  needs_disclaimer boolean DEFAULT true NOT NULL,
   CONSTRAINT events_access_check CHECK ((access = ANY (ARRAY['public'::text, 'members_only'::text, 'members_first'::text]))),
   CONSTRAINT events_capacity_check CHECK (((capacity IS NULL) OR (capacity > 0))),
   CONSTRAINT events_cutoff_before_start CHECK (((refund_cutoff_at IS NULL) OR (starts_at IS NULL) OR (refund_cutoff_at <= starts_at))),

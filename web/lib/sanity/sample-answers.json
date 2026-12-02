@@ -2270,5 +2270,89 @@
       "corePass": null,
       "allAccessPass": null
     }
+  ],
+  "serviceTypePictures": [
+    {
+      "id": "service-contrast",
+      "picture": {
+        "ref": "image-sauna-1200x1500-jpg",
+        "width": 1200,
+        "height": 1500,
+        "alt": "The sauna, lit",
+        "crop": {
+          "top": 0.1,
+          "bottom": 0,
+          "left": 0,
+          "right": 0.05
+        },
+        "hotspot": {
+          "x": 0.5,
+          "y": 0.4,
+          "width": 0.6,
+          "height": 0.6
+        }
+      }
+    },
+    {
+      "id": "service-private-60",
+      "picture": {
+        "ref": "image-plunge-800x800-jpg",
+        "width": 800,
+        "height": 800,
+        "alt": "",
+        "crop": null,
+        "hotspot": null
+      }
+    },
+    {
+      "id": "service-private-120",
+      "picture": null
+    },
+    {
+      "id": "service-soon",
+      "picture": null
+    }
+  ],
+  "passTypePictures": [
+    {
+      "id": "pass-5-core",
+      "picture": {
+        "ref": "image-pass-1000x1250-jpg",
+        "width": 1000,
+        "height": 1250,
+        "alt": "Five passes on a bench",
+        "crop": {
+          "top": 0,
+          "bottom": 0.2,
+          "left": 0.1,
+          "right": 0
+        },
+        "hotspot": {
+          "x": 0.4,
+          "y": 0.5,
+          "width": 0.5,
+          "height": 0.5
+        }
+      }
+    },
+    {
+      "id": "pass-5-all",
+      "picture": {
+        "ref": "image-plunge-800x800-jpg",
+        "width": 800,
+        "height": 800,
+        "alt": "",
+        "crop": null,
+        "hotspot": null
+      }
+    },
+    {
+      "id": "pass-10-core",
+      "picture": null
+    },
+    {
+      "id": "pass-10-all",
+      "picture": null
+    }
   ]
 }

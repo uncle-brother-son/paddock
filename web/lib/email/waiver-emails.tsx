@@ -1,7 +1,8 @@
 // Brief W89f item 4 (WQ137, WQ135; W89a plan 6.3, 6.4): a guest's two waiver emails, from Figma 05 Emails.
 // - "Guest waiver invite" (desktop 1218:343, mobile 1218:352): who booked them, the session or event, SIGN WAIVER (the
 //   guest's own link, /waiver#<link>: after `#` since W90b2), Before you arrive, Find us. An event with its own waiver
-//   says so: the page asks for both.
+//   says so: the page asks for both. W90d4 (WQ178): an event that asks only its own waiver (its disclaimer switch is
+//   off) says that alone (`disclaimer: false`, `inviteBody`).
 // - "Signed waiver copy" (desktop 1218:361, mobile 1218:370): the session, "You can view the waiver you signed here."
 //   with "here" a link to the waiver page in its signed state (WQ135: no attachment of the waiver), ADD TO CALENDAR (the
 //   same page, which has Add to calendar; the .ics is attached too), Before you arrive, Find us.
@@ -21,6 +22,11 @@ export const WAIVER_EMAIL_WORDS = {
     eventBody: 'Everyone needs to sign a waiver before the event. It only takes a minute.',
     /** Draft (WQ139): an event with its own waiver. */
     eventBodyWithOwnWaiver: 'Everyone needs to sign a waiver before the event, and this event has a waiver of its own too. It only takes a minute.',
+    /**
+     * Draft for Wayne (W90d4, WQ178; WQ139's way): an event that asks only its own waiver (its Sauna & Cold Plunge
+     * Disclaimer switch is off). It names that waiver alone: nothing here says everyone signs the club's.
+     */
+    eventBodyOwnWaiverOnly: 'This event has a waiver of its own, which everyone needs to sign before the event. It only takes a minute.',
     button: 'Sign waiver',
   },
   signed: {
@@ -54,6 +60,23 @@ export interface GuestWaiverInviteProps extends WaiverEmailBase {
   bookedBy: string
   /** An event with a waiver of its own. */
   eventWaiver: boolean
+  /**
+   * W90d4 (WQ178): whether the place is asked for the club's own waiver (the Sauna & Cold Plunge Disclaimer). Missing:
+   * true, as every session and every event was until the event's own switch. False: an event that asks only its own
+   * waiver (the composer sends no invite at all to a place asked for neither).
+   */
+  disclaimer?: boolean
+}
+
+/**
+ * The invite's one sentence about what is to be signed: a session's is Figma's, an event's three are drafts (WQ139).
+ * W90d4 (WQ178): with `disclaimer` false the event asks only its own waiver, and the sentence names that one alone.
+ */
+export function inviteBody(props: Pick<GuestWaiverInviteProps, 'kind' | 'eventWaiver' | 'disclaimer'>): string {
+  const words = WAIVER_EMAIL_WORDS.invite
+  if (props.kind === 'session') return words.body
+  if (props.disclaimer === false) return words.eventBodyOwnWaiverOnly
+  return props.eventWaiver ? words.eventBodyWithOwnWaiver : words.eventBody
 }
 
 function Session({ kind, what, when, top }: { kind: 'session' | 'event'; what: string; when: string; top: number }) {
@@ -78,7 +101,7 @@ function After({ site, kind }: { site: string; kind: 'session' | 'event' }) {
 
 export function GuestWaiverInviteEmail(props: GuestWaiverInviteProps) {
   const words = WAIVER_EMAIL_WORDS.invite
-  const body = props.kind === 'session' ? words.body : props.eventWaiver ? words.eventBodyWithOwnWaiver : words.eventBody
+  const body = inviteBody(props)
   const intro = words.intro(props.guestFirstName, props.bookedBy, props.kind)
   return (
     <EmailFrame site={props.site} preview={intro}>

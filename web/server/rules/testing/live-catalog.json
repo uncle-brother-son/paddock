@@ -1951,6 +1951,14 @@
      "default": "now()",
      "generated": "",
      "identity": ""
+    },
+    {
+     "name": "needs_disclaimer",
+     "type": "boolean",
+     "notNull": true,
+     "default": "true",
+     "generated": "",
+     "identity": ""
     }
    ]
   },

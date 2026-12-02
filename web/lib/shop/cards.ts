@@ -1,7 +1,7 @@
 import { sizedImage, type SizedImage } from '@/lib/sanity/image'
 import { GIFT_CARD_ADDRESS } from '@/lib/sanity/links'
 import { stillOf } from '@/lib/sanity/media'
-import type { GiftCard, Media, ProductCard as SanityProduct } from '@/lib/sanity/schemas'
+import type { FirstPictures, GiftCard, Media, Picture, ProductCard as SanityProduct } from '@/lib/sanity/schemas'
 
 import { inPence, pounds } from './money'
 import type { Shop, ShopProduct } from './read'
@@ -68,6 +68,26 @@ const sized = (media: Media | undefined): CardPicture | null => {
 export function cardPictures(gallery: Media[]): Pick<ShopCard, 'picture' | 'hoverPicture'> {
   const second = sized(gallery[1])
   return { picture: sized(gallery[0]), hoverPicture: second ? { src: second.src, srcSet: second.srcSet, width: second.width, height: second.height } : null }
+}
+
+/**
+ * W90d4 (WQ183): a plain image as a card draws it: a session type's or a session pass type's first image, which are
+ * no galleries (their `images` are picture-only: WQ90 amended). The same cut as a gallery's first picture, so a
+ * session's or a pass's line fills its picture box as an event's and a product's do. None is none: the plain box.
+ */
+export const cardPicture = (picture: Picture | null | undefined): CardPicture | null => (picture ? { ...sizedImage(picture, CARD_RATIO, CARD_WIDTHS), alt: picture.alt } : null)
+
+/**
+ * W90d4 (WQ183): the session types' (or the pass types') pictures as cards draw them, by each document's id, from the
+ * site's read of them (lib/sanity/read.ts: `serviceTypePictures`, `passTypePictures`). One with no picture is left out.
+ */
+export function cardPicturesById(rows: FirstPictures): Record<string, CardPicture> {
+  const found: Record<string, CardPicture> = {}
+  for (const { id, picture } of rows) {
+    const card = cardPicture(picture)
+    if (card) found[id] = card
+  }
+  return found
 }
 
 /** "New In" shows up to and including the editor's "New in until" day (`today`: the London date, YYYY-MM-DD). */

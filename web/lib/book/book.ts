@@ -148,7 +148,11 @@ export const DAY_IN_BAG = 'You have an active booking for this day. We only allo
 /** The session a visitor pressed Book on, with how many people and W77a's price for them. */
 export type ChosenSession = {
   view: BookView
-  session: Pick<PublicSession, 'id' | 'startsAt' | 'minutes' | 'service' | 'band'>
+  /**
+   * W90d4 (WQ183): `sanityServiceTypeId` is the session type's Sanity document id (W77a's own answer), by which its
+   * picture is found for the line in the bag. Missing on a line the bag kept from before it was answered: no picture.
+   */
+  session: Pick<PublicSession, 'id' | 'startsAt' | 'minutes' | 'service' | 'band'> & { sanityServiceTypeId?: string | null }
   people: number
   /** A private booking's size group; null for a public one. */
   group: Pick<GroupPrice, 'from' | 'to'> | null
@@ -160,8 +164,21 @@ export type ChosenSession = {
 export function chosenSession(view: BookView, session: PublicSession | PrivateSession, people: number, quote: BookingQuote): ChosenSession | null {
   if (quote.reason !== null || quote.total === null) return null
   const group = 'prices' in session ? groupFor(session, people) : null
-  const { id, startsAt, minutes, service, band } = session
-  return { view, session: { id, startsAt, minutes, service, band }, people, group, total: quote.total }
+  const { id, startsAt, minutes, service, band, sanityServiceTypeId } = session
+  return { view, session: { id, startsAt, minutes, service, band, sanityServiceTypeId }, people, group, total: quote.total }
+}
+
+/**
+ * W90d4 (WQ183): the session types' pictures as a card draws them, by their Sanity document ids, read with the frame
+ * (lib/book/read.ts). A session type with no picture isn't in it.
+ */
+export type SessionPictures = Readonly<Record<string, SizedImage & { alt: string }>>
+
+/** W90d4 (WQ183): the picture of the session chosen: its session type's, or none (the line's box stays plain). */
+export function sessionPicture(chosen: Pick<ChosenSession, 'session'>, pictures: SessionPictures): (SizedImage & { alt: string }) | null {
+  const id = chosen.session.sanityServiceTypeId
+  // Its own entry only: an id is never read as one of an object's built-in names.
+  return id && Object.hasOwn(pictures, id) ? (pictures[id] ?? null) : null
 }
 
 /** An add-on as its card shows it: W77a's name and price for a visitor, and its picture from Sanity (null: none). */

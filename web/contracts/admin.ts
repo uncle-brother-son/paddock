@@ -324,7 +324,7 @@ export type AdminSetEventAttendeesCheckInOutput = z.infer<typeof adminSetEventAt
 /** setEventAttendeeWaiver: POST events/attendees/:attendeeId/waiver. Level C; W52. */
 export const adminSetEventAttendeeWaiverInputSchema = z.object({ attendeeId: z.string(), which: z.string(), accepted: z.boolean(), method: z.string().optional() })
 export type AdminSetEventAttendeeWaiverInput = z.infer<typeof adminSetEventAttendeeWaiverInputSchema>
-export const adminSetEventAttendeeWaiverOutputSchema = z.union([z.object({ updated: z.literal(true), attendee: z.object({ id: z.string(), waiver_accepted: z.boolean(), waiver_method: z.enum(['email_link', 'in_person', 'checkout']).nullable(), waiver_accepted_at: z.string().nullable(), extra_waiver_state: z.enum(['not_needed', 'accepted', 'older_version', 'pending']), event_waiver_method: z.enum(['email_link', 'in_person', 'checkout']).nullable(), event_waiver_accepted_at: z.string().nullable(), checked_in_at: z.string().nullable() }) }), z.object({ updated: z.literal(false), reason: z.enum(['invalid_params', 'attendee_not_found', 'attendee_cancelled', 'booking_not_confirmed', 'extra_waiver_version_missing', 'no_extra_waiver']), message: z.string() })])
+export const adminSetEventAttendeeWaiverOutputSchema = z.union([z.object({ updated: z.literal(true), attendee: z.object({ id: z.string(), waiver_accepted: z.boolean(), waiver_method: z.enum(['email_link', 'in_person', 'checkout']).nullable(), waiver_accepted_at: z.string().nullable(), extra_waiver_state: z.enum(['not_needed', 'accepted', 'older_version', 'pending']), event_waiver_method: z.enum(['email_link', 'in_person', 'checkout']).nullable(), event_waiver_accepted_at: z.string().nullable(), checked_in_at: z.string().nullable() }) }), z.object({ updated: z.literal(false), reason: z.enum(['invalid_params', 'attendee_not_found', 'attendee_cancelled', 'booking_not_confirmed', 'extra_waiver_version_missing', 'no_extra_waiver', 'no_standard_waiver']), message: z.string() })])
 export type AdminSetEventAttendeeWaiverOutput = z.infer<typeof adminSetEventAttendeeWaiverOutputSchema>
 
 /** getPromoCodes: GET promo-codes. Level Read; W54. */
@@ -1080,11 +1080,15 @@ export type EventActiveRouteOutput = z.infer<typeof eventActiveRouteOutputSchema
 /**
  * `GET events/:eventId/attendees`: getEventAttendees. The old answer, and on each booking `refund_open`: a refund of
  * its own money is still being checked (W35 audit row 18; W52a: its own place cancel, or a Refund the rest on its
- * order). An id that names no event answers `event: null`, as before.
+ * order). An id that names no event answers `event: null`, as before. W90d4 (WQ178): the event says
+ * `needs_disclaimer`, its own switch for the Sauna & Cold Plunge Disclaimer (the standard waiver; on unless staff turn
+ * it off in Sanity). Off, a place's standard waiver is not asked for: it is never outstanding, a check-in doesn't wait
+ * for it or mark it, and marking or revoking it is refused (`no_standard_waiver`); one signed before stays as it is.
  */
 export const eventAttendeesRouteInputSchema = z.object({ eventId: z.string() })
 export type EventAttendeesRouteInput = z.infer<typeof eventAttendeesRouteInputSchema>
 export const eventAttendeesRouteOutputSchema = adminGetEventAttendeesOutputSchema.extend({
+  event: adminGetEventAttendeesOutputSchema.shape.event.unwrap().extend({ needs_disclaimer: z.boolean() }).nullable(),
   bookings: z.array(adminGetEventAttendeesOutputSchema.shape.bookings.element.extend({ refund_open: z.boolean() })),
 })
 export type EventAttendeesRouteOutput = z.infer<typeof eventAttendeesRouteOutputSchema>

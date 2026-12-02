@@ -141,13 +141,20 @@ LIMIT 100`
 const EXTRA_WAIVER_OUTSTANDING_SQL = `(e.has_extra_waiver AND (NOT ea.event_waiver_accepted
     OR ea.event_waiver_version IS DISTINCT FROM e.extra_waiver_version))`
 
+/**
+ * W90d4 (WQ178): an attendee's standard waiver is outstanding only on an event that asks for the Sauna & Cold Plunge
+ * Disclaimer (events/attendance.ts, STANDARD_WAIVER_OUTSTANDING_SQL: the same words, held together by
+ * events/needs-disclaimer.test.ts). Until W90d4 every event asked for it.
+ */
+const STANDARD_WAIVER_OUTSTANDING_SQL = '(e.needs_disclaimer AND NOT ea.waiver_accepted)'
+
 const EVENT_BOOKINGS_SQL = `
 SELECT eb.id, eb.event_id, e.name AS event_name, e.starts_at AS event_starts_at, eb.places, eb.status,
        eb.price_paid::text AS price_paid, eb.created_at,
        count(ea.id) FILTER (WHERE ea.cancelled_at IS NULL)::int AS attendee_count,
        count(ea.checked_in_at) FILTER (WHERE ea.cancelled_at IS NULL)::int AS checked_in_count,
        count(ea.id) FILTER (WHERE ea.cancelled_at IS NULL
-                              AND (NOT ea.waiver_accepted OR ${EXTRA_WAIVER_OUTSTANDING_SQL}))::int AS waivers_outstanding,
+                              AND (${STANDARD_WAIVER_OUTSTANDING_SQL} OR ${EXTRA_WAIVER_OUTSTANDING_SQL}))::int AS waivers_outstanding,
        count(ea.id)::int AS places_total,
        count(ea.cancelled_at)::int AS cancelled_places,
        COALESCE(sum(ea.refunded_amount), 0)::text AS refunded_amount,

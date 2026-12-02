@@ -60,8 +60,9 @@ describe('"Last updated" and the waiver\'s version (WQ157)', () => {
     for (const file of ['app/waiver/page.tsx', 'app/checkout/page.tsx', 'app/info/[slug]/page.tsx', 'components/waiver/WaiverPage.tsx', 'components/info/InfoParts.tsx', 'lib/info/view.ts', 'lib/sanity/read.ts']) {
       expect(source(file), file).not.toMatch(/_updatedAt|updatedAt/)
     }
-    // The page's fault block is what a waiver with no words shows, with nothing to tick or sign.
-    expect(source('components/waiver/WaiverPage.tsx')).toContain("if (!view || (view.state === 'sign' && !safety)) {")
+    // The page's fault block is what a waiver with no words shows, with nothing to tick or sign. W90d4 (WQ178): the
+    // Health & Safety words are needed only when the read asks for that waiver (an event can ask only its own).
+    expect(source('components/waiver/WaiverPage.tsx')).toContain("if (!view || (view.state === 'sign' && (asked.healthAndSafety ? !safety : !asked.event))) {")
   })
 })
 

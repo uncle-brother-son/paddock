@@ -93,10 +93,15 @@ export const EVENT_ADMIN_NEW_WORDS = {
   customerCannotRevoke: 'A signed waiver can only be withdrawn by the team at the club.',
   /** The website's customer: a method the website may not record (waivers/methods.ts). */
   customerWaiverMethod: "That isn't a way a waiver can be signed online.",
+  /**
+   * W90d4 (WQ178): the standard waiver marked or revoked on an event whose own switch for the Sauna & Cold Plunge
+   * Disclaimer is off (a page loaded before the switch was turned off; the list no longer offers it).
+   */
+  noStandardWaiver: "This event doesn't ask for the Sauna & Cold Plunge Disclaimer, so there is no standard waiver to mark.",
 } as const
 
-/** The reasons W52 adds to the old functions'. */
-export const EVENT_ADMIN_NEW_REASONS = ['cutoff_earlier', 'changed_since', 'attendee_changed', 'event_passed', 'customer_cannot_revoke', 'waiver_method_not_allowed'] as const
+/** The reasons W52 adds to the old functions'. W90d4 (WQ178): and `no_standard_waiver`. */
+export const EVENT_ADMIN_NEW_REASONS = ['cutoff_earlier', 'changed_since', 'attendee_changed', 'event_passed', 'customer_cannot_revoke', 'waiver_method_not_allowed', 'no_standard_waiver'] as const
 
 /** The reasons each old function's own result type names, in its order. */
 export const EVENT_ADMIN_REASONS = {

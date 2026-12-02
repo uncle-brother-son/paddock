@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-import type { BookAddOn } from '@/lib/book/book'
+import type { BookAddOn, SessionPictures } from '@/lib/book/book'
 import type { FrameContent } from '@/lib/frame/content'
 
 import { Footer } from './Footer'
@@ -14,6 +14,9 @@ import { SkipLink } from './SkipLink'
 
 export type FrameVariant = 'global' | 'checkout'
 
+/** No session type's picture: a frame drawn without them (a story's), where a session's line has the plain box. */
+const NO_BOOK_PICTURES: SessionPictures = {}
+
 /**
  * What every page sits in (W73): "Skip to content", the header with its menu, <main id="main"> and the footer.
  * `main` takes focus from the skip link (tabindex -1: by script only, never in the Tab order). A page whose first
@@ -23,15 +26,28 @@ export type FrameVariant = 'global' | 'checkout'
  * moves; the header stays where it is.
  *
  * W77: round them all is FramePanelsHost, which draws the booking panel over the page and gives every link to /book the
- * way to open it. `bookAddOns` are the panel's add-ons, read with the frame's own content (lib/book/read.ts).
+ * way to open it. `bookAddOns` are the panel's add-ons, read with the frame's own content (lib/book/read.ts), and
+ * (W90d4, WQ183) `bookPictures` the session types' pictures, by their Sanity document ids.
  *
  * W85: round that, SignInHost: who is signed in, for the whole frame (`useAccount()`), and the sign-in popup, drawn
  * after the booking panel so it can open over it.
  */
-export function FrameShell({ variant = 'global', content, bookAddOns = [], children }: { variant?: FrameVariant; content: FrameContent; bookAddOns?: readonly BookAddOn[]; children: ReactNode }) {
+export function FrameShell({
+  variant = 'global',
+  content,
+  bookAddOns = [],
+  bookPictures = NO_BOOK_PICTURES,
+  children,
+}: {
+  variant?: FrameVariant
+  content: FrameContent
+  bookAddOns?: readonly BookAddOn[]
+  bookPictures?: SessionPictures
+  children: ReactNode
+}) {
   return (
     <SignInHost legalPages={content.legalPages}>
-      <FramePanelsHost bookAddOns={bookAddOns}>
+      <FramePanelsHost bookAddOns={bookAddOns} bookPictures={bookPictures}>
         <SkipLink />
         <Header variant={variant} logo={<HeaderLogo animated={variant === 'global'} />} menuLinks={content.menuLinks} />
         <PageTransition>

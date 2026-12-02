@@ -66,6 +66,16 @@ export const EXTRA_WAIVER_OUTSTANDING_SQL = `(e.has_extra_waiver AND (NOT ea.eve
     OR ea.event_waiver_version IS DISTINCT FROM e.extra_waiver_version))`
 
 /**
+ * W90d4 (WQ178): the attendee's standard waiver (the Sauna & Cold Plunge Disclaimer) is outstanding: the event asks
+ * for it (`events.needs_disclaimer`, the event's own switch in Sanity, on unless staff turn it off; migration 041) and
+ * it isn't signed. Until W90d4 every event asked for it. With the switch off a place is asked only for the event's own
+ * waiver, if it has one: nothing here is outstanding, a check-in doesn't wait for it or mark it, and the desk can't
+ * mark or revoke it; one signed before the switch went off stays as it is. The one rule for every place that asks
+ * (the reads and flags below, a guest's waiver link, the waiver emails, the order read, the customer's profile).
+ */
+export const STANDARD_WAIVER_OUTSTANDING_SQL = '(e.needs_disclaimer AND NOT ea.waiver_accepted)'
+
+/**
  * The check-in window: open from the start of the event's London date until the end of that date, or until `ends_at`
  * when that is later; `not_open` before, `closed` after. An undated event is never open. The stored times are London
  * wall-clock digits labelled UTC, so they are read as UTC and compared with London's wall clock now.
@@ -123,7 +133,7 @@ const recordedOf = (row: RecordedRow): Readonly<Record<string, unknown>> => {
 
 const EVENT_OF_LIST_SQL = `
 SELECT e.id, e.name, e.starts_at, e.ends_at, e.capacity, e.places_booked, e.has_extra_waiver, e.refund_cutoff_at,
-       e.cancelled_at, e.cancel_reason, ${CHECK_IN_WINDOW_SQL} AS check_in_window
+       e.cancelled_at, e.cancel_reason, e.needs_disclaimer, ${CHECK_IN_WINDOW_SQL} AS check_in_window
   FROM events e
  WHERE e.id = $1::uuid`
 
@@ -156,7 +166,7 @@ const TODAYS_EVENTS_SQL = `
 SELECT e.id, e.name, e.starts_at, e.ends_at, e.capacity, e.places_booked, e.has_extra_waiver,
        count(ea.id)::int AS attendee_count,
        count(ea.checked_in_at)::int AS checked_in_count,
-       (count(ea.id) FILTER (WHERE NOT ea.waiver_accepted))::int AS standard_waivers_outstanding,
+       (count(ea.id) FILTER (WHERE ${STANDARD_WAIVER_OUTSTANDING_SQL}))::int AS standard_waivers_outstanding,
        (count(ea.id) FILTER (WHERE ${EXTRA_WAIVER_OUTSTANDING_SQL}))::int AS extra_waivers_outstanding
   FROM events e
   LEFT JOIN event_bookings eb ON eb.event_id = e.id AND eb.status = 'confirmed'
@@ -168,14 +178,14 @@ SELECT e.id, e.name, e.starts_at, e.ends_at, e.capacity, e.places_booked, e.has_
 const TODAYS_WAIVER_GAPS_SQL = `
 SELECT ea.id, ea.name, ea.attendee_type, e.id AS event_id, e.name AS event_name, e.starts_at,
        c.first_name AS customer_first_name, c.last_name AS customer_last_name,
-       NOT ea.waiver_accepted AS standard_outstanding, ${EXTRA_WAIVER_OUTSTANDING_SQL} AS extra_outstanding
+       ${STANDARD_WAIVER_OUTSTANDING_SQL} AS standard_outstanding, ${EXTRA_WAIVER_OUTSTANDING_SQL} AS extra_outstanding
   FROM event_attendees ea
   JOIN event_bookings eb ON eb.id = ea.event_booking_id AND eb.status = 'confirmed'
   JOIN events e ON e.id = eb.event_id
   JOIN customers c ON c.id = eb.customer_id
  WHERE ${TODAY_SQL}
    AND ea.cancelled_at IS NULL
-   AND (NOT ea.waiver_accepted OR ${EXTRA_WAIVER_OUTSTANDING_SQL})
+   AND (${STANDARD_WAIVER_OUTSTANDING_SQL} OR ${EXTRA_WAIVER_OUTSTANDING_SQL})
  ORDER BY e.starts_at, e.name, ea.name, ea.id`
 
 /**
@@ -256,6 +266,8 @@ const LOCK_ATTENDEES_SQL = 'SELECT ea.id FROM event_attendees ea WHERE ea.id = A
  * an extra waiver that has to be marked), and the UPDATE checks in every attendee that passes, with the same guards
  * again. With `$1` it stamps only the outstanding waivers as signed in person: a signature already there keeps its
  * method and time. An attendee already checked in keeps their first time. `$2` the ids, `$3` the standard version.
+ * W90d4 (WQ178): on an event that doesn't ask for the Sauna & Cold Plunge Disclaimer the standard waiver is never
+ * outstanding (STANDARD_WAIVER_OUTSTANDING_SQL): the check-in doesn't wait for it and never marks it signed.
  * Exported for the race test's control, which runs it without the event held first.
  */
 export const CHECK_IN_ATTENDEES_SQL = `
@@ -268,7 +280,7 @@ WITH target AS (
            WHEN e.cancelled_at IS NOT NULL THEN 'event_cancelled'
            WHEN ${CHECK_IN_WINDOW_SQL} = 'not_open' THEN 'check_in_not_open'
            WHEN ${CHECK_IN_WINDOW_SQL} = 'closed' THEN 'check_in_closed'
-           WHEN (NOT ea.waiver_accepted OR ${EXTRA_WAIVER_OUTSTANDING_SQL}) AND NOT $1::boolean THEN 'waivers_outstanding'
+           WHEN (${STANDARD_WAIVER_OUTSTANDING_SQL} OR ${EXTRA_WAIVER_OUTSTANDING_SQL}) AND NOT $1::boolean THEN 'waivers_outstanding'
            WHEN ${EXTRA_WAIVER_OUTSTANDING_SQL} AND e.extra_waiver_version IS NULL THEN 'extra_waiver_version_missing'
          END AS reason
     FROM unnest($2::uuid[]) WITH ORDINALITY AS t(id, ord)
@@ -279,10 +291,10 @@ WITH target AS (
 upd AS (
   UPDATE event_attendees ea
      SET checked_in_at = COALESCE(ea.checked_in_at, now()),
-         waiver_accepted = true,
-         waiver_method = CASE WHEN ea.waiver_accepted THEN ea.waiver_method ELSE 'in_person' END,
-         waiver_version = CASE WHEN ea.waiver_accepted THEN ea.waiver_version ELSE $3::text END,
-         waiver_accepted_at = CASE WHEN ea.waiver_accepted THEN ea.waiver_accepted_at ELSE now() END,
+         waiver_accepted = ea.waiver_accepted OR e.needs_disclaimer,
+         waiver_method = CASE WHEN ${STANDARD_WAIVER_OUTSTANDING_SQL} THEN 'in_person' ELSE ea.waiver_method END,
+         waiver_version = CASE WHEN ${STANDARD_WAIVER_OUTSTANDING_SQL} THEN $3::text ELSE ea.waiver_version END,
+         waiver_accepted_at = CASE WHEN ${STANDARD_WAIVER_OUTSTANDING_SQL} THEN now() ELSE ea.waiver_accepted_at END,
          event_waiver_accepted = ea.event_waiver_accepted OR ${EXTRA_WAIVER_OUTSTANDING_SQL},
          event_waiver_method = CASE WHEN ${EXTRA_WAIVER_OUTSTANDING_SQL} THEN 'in_person' ELSE ea.event_waiver_method END,
          event_waiver_version = CASE WHEN ${EXTRA_WAIVER_OUTSTANDING_SQL} THEN e.extra_waiver_version ELSE ea.event_waiver_version END,
@@ -295,7 +307,7 @@ upd AS (
      AND eb.status = 'confirmed'
      AND e.cancelled_at IS NULL
      AND ${CHECK_IN_WINDOW_SQL} = 'open'
-     AND ($1::boolean OR (ea.waiver_accepted AND NOT ${EXTRA_WAIVER_OUTSTANDING_SQL}))
+     AND ($1::boolean OR (NOT ${STANDARD_WAIVER_OUTSTANDING_SQL} AND NOT ${EXTRA_WAIVER_OUTSTANDING_SQL}))
      AND (NOT ${EXTRA_WAIVER_OUTSTANDING_SQL} OR e.extra_waiver_version IS NOT NULL)
   RETURNING ${ATTENDEE_RECORDED_COLUMNS_SQL}
 )
@@ -370,7 +382,7 @@ RETURNING ${ATTENDEE_RECORDED_COLUMNS_SQL}`
 
 /** An attendee as a refusal reads them: the place, its booking's status and customer, and the event's extra waiver and end. */
 const ATTENDEE_REFUSAL_SQL = `
-SELECT eb.status, eb.customer_id, (ea.cancelled_at IS NOT NULL) AS cancelled, e.has_extra_waiver, e.extra_waiver_version, ${ENDED_SQL} AS ended
+SELECT eb.status, eb.customer_id, (ea.cancelled_at IS NOT NULL) AS cancelled, e.has_extra_waiver, e.extra_waiver_version, e.needs_disclaimer, ${ENDED_SQL} AS ended
   FROM event_attendees ea
   JOIN event_bookings eb ON eb.id = ea.event_booking_id
   JOIN events e ON e.id = eb.event_id
@@ -381,6 +393,7 @@ interface AttendeeAsRefused {
   cancelled: boolean
   has_extra_waiver: boolean
   extra_waiver_version: string | null
+  needs_disclaimer: boolean
   ended: boolean
 }
 
@@ -453,6 +466,8 @@ export function waiverStatement(attendeeId: string, which: Which, accepted: bool
         `waiver_method = CASE WHEN ea.waiver_accepted THEN ea.waiver_method ELSE ${how}::text END`,
         `waiver_version = CASE WHEN ea.waiver_accepted THEN ea.waiver_version ELSE ${version}::text END`
       )
+      // W90d4 (WQ178): only on an event that asks for the standard waiver.
+      guards.push('e.needs_disclaimer')
     }
     if (which !== 'standard') {
       sets.push(
@@ -465,6 +480,8 @@ export function waiverStatement(attendeeId: string, which: Which, accepted: bool
     }
   } else if (which === 'standard') {
     sets.push('waiver_accepted = false', 'waiver_accepted_at = NULL', 'waiver_method = NULL', 'waiver_version = NULL')
+    // W90d4 (WQ178): one signed before the event's switch went off stays as it is: not revoked from the desk either.
+    guards.push('e.needs_disclaimer')
   } else {
     sets.push('event_waiver_accepted = false', 'event_waiver_accepted_at = NULL', 'event_waiver_method = NULL', 'event_waiver_version = NULL')
     guards.push('e.has_extra_waiver')
@@ -531,6 +548,9 @@ export async function setEventAttendeeWaiver(db: Db, attendeeId: string, input: 
         if (customerId !== null && attendee.customer_id !== customerId) return notFound()
         if (attendee.cancelled === true) return adminRefusal('CONFLICT', action, 'attendee_cancelled', words.attendee_cancelled)
         if (attendee.status !== 'confirmed') return adminRefusal('CONFLICT', action, 'booking_not_confirmed', words.booking_not_confirmed)
+        // W90d4 (WQ178): the event doesn't ask for the Sauna & Cold Plunge Disclaimer, so its standard waiver is
+        // neither marked nor revoked (alone or with the extra one: the extra is then marked on its own).
+        if (which !== 'extra' && attendee.needs_disclaimer !== true) return adminRefusal('CONFLICT', action, 'no_standard_waiver', NEW.noStandardWaiver)
         if (which !== 'standard' && attendee.has_extra_waiver !== true) return adminRefusal('CONFLICT', action, 'no_extra_waiver', words.no_extra_waiver)
         if (which !== 'standard' && accepted && !attendee.extra_waiver_version) return adminRefusal('CONFLICT', action, 'extra_waiver_version_missing', words.extra_waiver_version_missing)
         if (customerId !== null && attendee.ended === true) return adminRefusal('CONFLICT', action, 'event_passed', NEW.customerEventPassed)

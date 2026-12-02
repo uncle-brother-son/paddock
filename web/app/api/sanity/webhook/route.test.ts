@@ -372,6 +372,38 @@ describe("Sanity's webhook on the Worker's connection (W66)", () => {
     expect(await rowOf(info, documentId)).toHaveLength(1)
   })
 
+  // Brief W90d4 item 1 (WQ178; migration 041).
+  it("event: the switch \"Needs the Sauna & Cold Plunge Disclaimer\": on for an event with no word about it (every event before the switch existed), off only for exactly `false`, and written each way on a publish; nothing else of the row moves", async () => {
+    const documentId = `w90d4-event-${crypto.randomUUID()}`
+    const asks = async () => (await database.db.query<{ needs_disclaimer: boolean }>('SELECT needs_disclaimer FROM events WHERE sanity_event_id = $1', [documentId]))[0]?.needs_disclaimer
+    // A new event with no word about it (the Studio before the field, or a document saved before it): asks.
+    await published({ _type: 'event', _id: documentId, name: 'Garden talk' })
+    expect(await asks()).toBe(true)
+    await published({ _type: 'event', _id: documentId, name: 'Garden talk', needsDisclaimer: false })
+    expect(await asks()).toBe(false)
+    await published({ _type: 'event', _id: documentId, name: 'Garden talk', needsDisclaimer: true })
+    expect(await asks()).toBe(true)
+    // Anything that isn't exactly `false` asks: never off by a slip.
+    for (const odd of [null, 'false', 0, '']) {
+      await published({ _type: 'event', _id: documentId, name: 'Garden talk', needsDisclaimer: false })
+      expect(await asks()).toBe(false)
+      await published({ _type: 'event', _id: documentId, name: 'Garden talk', needsDisclaimer: odd })
+      expect(await asks(), JSON.stringify(odd)).toBe(true)
+    }
+    // A new event made with the switch already off arrives off sale as any, the switch off; staff's own columns are untouched by a publish.
+    const quiet = `w90d4-quiet-${crypto.randomUUID()}`
+    await published({ _type: 'event', _id: quiet, name: 'Quiet talk', needsDisclaimer: false })
+    await database.db.query("UPDATE events SET capacity = 12, price_public = '15.00', active = true, starts_at = '2099-06-15 18:00:00+00', refund_cutoff_at = '2099-06-14 18:00:00+00', price_pre_herd = '12.00', price_herd = '10.00' WHERE sanity_event_id = $1", [quiet])
+    await published({ _type: 'event', _id: quiet, name: 'Quiet talk', needsDisclaimer: false, extraWaiver: 'Mind the step.' })
+    expect((await database.db.query('SELECT needs_disclaimer, has_extra_waiver, capacity, price_public::text AS price_public, active FROM events WHERE sanity_event_id = $1', [quiet]))[0]).toEqual({
+      needs_disclaimer: false,
+      has_extra_waiver: true,
+      capacity: 12,
+      price_public: '15.00',
+      active: true,
+    })
+  })
+
   // One after the other (PGlite is one session). Two at once can't make two either: the row is made by one statement
   // that takes the existing row on the item's unique Sanity id (ON CONFLICT).
   it('the same new document delivered twice makes one row', async () => {

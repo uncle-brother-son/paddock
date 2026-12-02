@@ -7,7 +7,7 @@ import { BeforeYouArrive, FindUs, SaveYourDetails, SectionTitle } from '@/compon
 import { useAccount } from '@/components/frame/useAccount'
 import { Grid } from '@/components/layout/Grid'
 import { useGridColumns } from '@/components/layout/useGridColumns'
-import { LinkButton } from '@/components/modules/checkout/parts'
+import { InlineLinkButton, LinkButton } from '@/components/modules/checkout/parts'
 import { WaiverBookingDetails, WaiverSummary } from '@/components/modules/waiver/WaiverSummary'
 import { BigButton, ButtonLabel, SMALL_SECONDARY_LINK } from '@/components/ui/buttons/Button'
 import { Checkbox } from '@/components/ui/form-controls/Checkbox'
@@ -20,8 +20,9 @@ import { askWaiver, signWaiver, type AskWaiver, type SignWaiver } from '@/lib/co
 import { saveCalendarFile } from '@/lib/confirmation/calendar'
 import { takeWaiverLink } from '@/lib/confirmation/link'
 import { CONFIRMATION_COPY, WAIVER_COPY as COPY } from '@/lib/confirmation/words'
+import { signIn } from '@/lib/frame/sign-in'
 import type { CardPicture } from '@/lib/shop/cards'
-import { accountOffer, pictureEventOf, visitDay, waiverBooking, waiverParagraphs, type ReadEventPicture } from '@/lib/waiver/view'
+import { accountOffer, confirmWords, logInOffer, pictureEventOf, pictureSessionOf, signVersions, visitDay, waiverBooking, waiverParagraphs, waiversAsked, type ReadEventPicture } from '@/lib/waiver/view'
 
 /**
  * The header lies over the top of the page (fixed, see-through): its own height first, 57px on a phone and 73 from
@@ -44,7 +45,7 @@ export type WaiverText = {
 }
 
 export type WaiverPageProps = {
-  /** Null: the page couldn't be read from Sanity (or isn't published), so there is nothing to sign. */
+  /** Null: the page couldn't be read from Sanity (or isn't published), so a place asked for it has nothing to sign (W90d4: an event that asks only its own waiver is not asked for it). */
   safety: WaiverText | null
   /** Events settings' terms, drawn on the server: the first part of an event's own waiver. Null with none. */
   eventTerms?: ReactNode
@@ -58,6 +59,12 @@ export type WaiverPageProps = {
    * (app/waiver/actions.ts: by the event's Sanity id alone, never the link). Null: the plain box.
    */
   readEventPicture: ReadEventPicture
+  /**
+   * W90d4 (WQ183): a session's picture for the booking's card, its session type's first Sanity image, asked for once
+   * the read says which session type it is (app/waiver/actions.ts: by its Sanity id alone, never the link). Left out
+   * (a story's), or none: the plain box.
+   */
+  readSessionPicture?: ReadEventPicture
   /** The Worker's two waiver routes (lib/confirmation/api.ts), or a story's own answers. */
   ask?: AskWaiver
   sign?: SignWaiver
@@ -80,8 +87,11 @@ type PageState =
 /** What every dead link answers (the Worker's own, server/rules/waivers/guest-waiver.ts): also a page opened with no link at all. */
 const NO_LONGER_VALID: WaiverViewOutput = { state: 'no_longer_valid', guest: null, bookedBy: null, booking: null, waivers: null }
 
-/** The eyebrow, the title (the page's h1) and the muted line under it, 24px apart (Figma "PageIntro"). */
-function PageIntro({ eyebrow, title, note, heading }: { eyebrow: string; title: string; /** The muted line; empty, it is not drawn. */ note: string; heading: Ref<HTMLHeadingElement> }) {
+/**
+ * The eyebrow, the title (the page's h1) and the muted line under it, 24px apart (Figma "PageIntro"). `children`: a
+ * line more under the note, in the intro's own rhythm (W90d4: the signed page's Log in line, which Figma doesn't draw).
+ */
+function PageIntro({ eyebrow, title, note, heading, children }: { eyebrow: string; title: string; /** The muted line; empty, it is not drawn. */ note: string; heading: Ref<HTMLHeadingElement>; children?: ReactNode }) {
   return (
     <div className="flex flex-col gap-24">
       <p className="text-label-12 text-text-primary">{eyebrow}</p>
@@ -90,7 +100,25 @@ function PageIntro({ eyebrow, title, note, heading }: { eyebrow: string; title: 
         {title}
       </h1>
       {note ? <p className="text-copy-12 text-text-muted-primary">{note}</p> : null}
+      {children}
     </div>
+  )
+}
+
+/**
+ * W90d4 (WQ184), not drawn: "Have an account? Log in to see your bookings.", the line under the thanks for a guest
+ * whose email already has an account (the signed page offers them no Save your details, WQ179, and until now no way
+ * in at all). In the note's own style, Copy 12 and muted; "Log in" is a press inside the words, drawn as TextLink is
+ * (the checkout's InlineLinkButton), that opens the sign-in popup with their email filled in and its code sent, as
+ * Save your details' button does for a guest with none (WQ132: lib/frame/sign-in.ts).
+ */
+function LogInLine({ email }: { email: string }) {
+  return (
+    <p data-waiver-log-in="" className="text-copy-12 text-text-muted-primary">
+      {COPY.haveAnAccount}
+      <InlineLinkButton onClick={() => signIn({ email })}>{COPY.logIn}</InlineLinkButton>
+      {COPY.toSeeYourBookings}
+    </p>
   )
 }
 
@@ -135,8 +163,9 @@ function NeedHelp() {
  *   message, Visit The Paddock and Need help?, with nothing of any booking.
  *
  * The booking's card shows an event's picture where it has one (W90d3, WQ180: its gallery's first, the picture the
- * checkout shows for it), asked of the site's server by the event's Sanity id alone, as its waiver is. A session's box
- * is plain, as Figma draws it: the site reads no picture for a session.
+ * checkout shows for it), asked of the site's server by the event's Sanity id alone, as its waiver is. W90d4 (WQ183):
+ * a session's shows its session type's first Sanity image, asked the same way by the session type's id
+ * (`readSessionPicture`); with none in Sanity the box is plain, as Figma draws it.
  *
  * The waiver's text is Sanity's Health & Safety info page (W90c2, WQ156: its own parts, as the info page draws them,
  * every section shut), drawn on the server with its Last updated date (WQ157), which Sign sends as the version the
@@ -145,8 +174,19 @@ function NeedHelp() {
  * (Events settings' terms, then the event's extra waiver, as the Event page draws them), signed with the same tick at
  * the version the read gave. Until the text is there nothing can be signed: a page with no Last updated date is no
  * waiver, and the page shows its fault words (`COPY.fault`) with Try again.
+ *
+ * W90d4 (WQ178), not drawn: an event can be set not to ask for the Sauna & Cold Plunge Disclaimer (its own switch in
+ * Sanity). The Worker's read then holds no Health & Safety waiver (`waivers.healthAndSafety` is null), and the page to
+ * sign shows the event's own waiver alone: none of the club's words, the tick naming the event's waiver only, and Sign
+ * sending no Health & Safety version (`version: null`; lib/waiver/view.ts: `waiversAsked`, `signVersions`,
+ * `confirmWords`). Whether Sanity's Health & Safety page can be read no longer matters to such a place. An event that
+ * asks neither has no page: the Worker answers its link as no longer valid.
+ *
+ * W90d4 (WQ184), not drawn: the signed page of a guest whose email already has an account has one line more under
+ * the thanks, "Have an account? Log in to see your bookings.", whose Log in opens the sign-in popup with their email
+ * filled in (`logInOffer`: the mirror of Save your details, so a guest with an email is offered one or the other).
  */
-export function WaiverPage({ safety, eventTerms = null, readEventWaiver, readEventPicture, ask = askWaiver, sign = signWaiver, link: takeLink = takeWaiverLink, saveCalendar = saveCalendarFile, summaryOpen = false }: WaiverPageProps) {
+export function WaiverPage({ safety, eventTerms = null, readEventWaiver, readEventPicture, readSessionPicture, ask = askWaiver, sign = signWaiver, link: takeLink = takeWaiverLink, saveCalendar = saveCalendarFile, summaryOpen = false }: WaiverPageProps) {
   const router = useRouter()
   const account = useAccount()
   const wide = useGridColumns() >= 24
@@ -225,7 +265,25 @@ export function WaiverPage({ safety, eventTerms = null, readEventWaiver, readEve
     // The seam is the page's own for its whole life (a story's is made once).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pictureEvent])
-  const picture = pictured && pictured.event === pictureEvent ? pictured.picture : null
+  // W90d4 (WQ183): a session's is asked the same way, by its session type's Sanity id alone, and kept with that id.
+  const pictureSession = state.status === 'read' ? pictureSessionOf(state.view) : null
+  const [sessionPictured, setSessionPictured] = useState<{ session: string; picture: CardPicture | null } | null>(null)
+  useEffect(() => {
+    if (!pictureSession || !readSessionPicture) return
+    let stopped = false
+    readSessionPicture(pictureSession)
+      .then((answer) => {
+        if (!stopped) setSessionPictured({ session: pictureSession, picture: answer.picture })
+      })
+      .catch(() => undefined)
+    return () => {
+      stopped = true
+    }
+    // The seam is the page's own for its whole life (a story's is made once).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pictureSession])
+  const picture =
+    pictured && pictured.event === pictureEvent ? pictured.picture : sessionPictured && sessionPictured.session === pictureSession ? sessionPictured.picture : null
 
   const tryAgain = () => {
     setState({ status: 'loading' })
@@ -243,8 +301,14 @@ export function WaiverPage({ safety, eventTerms = null, readEventWaiver, readEve
   }
 
   const view = state.status === 'read' ? state.view : null
-  // To sign, the waiver's words must be on the page: with none read from Sanity there is nothing to agree to.
-  if (!view || (view.state === 'sign' && !safety)) {
+  // W90d4 (WQ178): what the page to sign asks, as the Worker's read says it: the club's own waiver (Health & Safety),
+  // an event's own, or both. An event whose disclaimer switch is off asks only its own.
+  const asked = view ? waiversAsked(view) : { healthAndSafety: false, event: false }
+  // To sign, the words of what is asked must be on the page: with the Health & Safety waiver asked and none read from
+  // Sanity there is nothing to agree to. It is not asked of an event that asks only its own waiver, whose words the
+  // page already holds (an event's that can't be read is a fault before this). A read to sign that asks for nothing
+  // has nothing to show either.
+  if (!view || (view.state === 'sign' && (asked.healthAndSafety ? !safety : !asked.event))) {
     return (
       <div data-theme="dark" data-waiver="fault" className="flex-1 bg-surface-primary">
         <h1 className="sr-only">{COPY.pageTitle}</h1>
@@ -292,12 +356,15 @@ export function WaiverPage({ safety, eventTerms = null, readEventWaiver, readEve
     setSignWords(null)
     if (!ticked) return setTickError(COPY.tickFirst)
     const link = held.current
-    if (!link || !safety) return
+    // Nothing is signed that wasn't shown: the Health & Safety words are on the page whenever the read asks for them.
+    if (!link || (asked.healthAndSafety && !safety)) return
     onItsWay.current = true
     setSigning(true)
     try {
-      // The versions of what this page showed: the Health & Safety page's as it was drawn, the event's as the read gave it.
-      const result = await sign({ link, version: safety.version, eventVersion: event ? event.version : null })
+      // The versions of what this page showed, and of nothing it didn't (W90d4, WQ178): the Health & Safety page's as
+      // it was drawn, only when the read asks for that waiver (null for an event that asks only its own); the event's
+      // as the read gave it.
+      const result = await sign({ link, ...signVersions(view, safety ? safety.version : null) })
       if (result.kind === 'answer') {
         moved.current = result.view.state !== 'sign'
         setState({ status: 'read', view: result.view, eventWaiver: state.status === 'read' ? state.eventWaiver : null })
@@ -321,6 +388,8 @@ export function WaiverPage({ safety, eventTerms = null, readEventWaiver, readEve
 
   // W90d3 (WQ179): the email Save your details is offered for; null when there is no account to make.
   const offer = accountOffer(view, account.state.status === 'signed_in')
+  // W90d4 (WQ184): the email the Log in line is for: a guest whose email has an account already; null otherwise.
+  const logIn = logInOffer(view, account.state.status === 'signed_in')
   const day = visitDay(view)
 
   return (
@@ -333,12 +402,14 @@ export function WaiverPage({ safety, eventTerms = null, readEventWaiver, readEve
       ) : null}
       <Grid className={`items-start pb-120 ${wide ? '' : booking ? 'pt-32' : PHONE_TOP}`}>
         <div className={`col-span-6 flex flex-col gap-64 md:col-span-11 md:col-start-3 ${wide ? DESKTOP_TOP : ''}`}>
-          {view.state === 'sign' && safety ? (
+          {view.state === 'sign' ? (
             <>
               <PageIntro eyebrow={COPY.consent} title={view.bookedBy ? COPY.bookedYouIn(guest.firstName, view.bookedBy) : COPY.youAreBookedIn(guest.firstName)} note={COPY.pleaseSign} heading={heading} />
-              {/* W90c2: the Health & Safety page's own parts (Figma 1303:43617), 64px under the intro and 64px above the tick. */}
-              <section aria-label={safety.title} data-waiver-text="" className="flex flex-col gap-32 text-text-primary">
-                {safety.text}
+              {/* W90c2: the Health & Safety page's own parts (Figma 1303:43617), 64px under the intro and 64px above the tick.
+                  W90d4 (WQ178), not drawn: an event that asks only its own waiver has that waiver's words alone here,
+                  with none of the club's (the fault above has seen to it that what is asked is on the page). */}
+              <section aria-label={asked.healthAndSafety && safety ? safety.title : COPY.eventWaiver} data-waiver-text="" className="flex flex-col gap-32 text-text-primary">
+                {asked.healthAndSafety && safety ? safety.text : null}
                 {event ? (
                   <Accordion label={COPY.eventWaiver} defaultOpen>
                     <div data-waiver-event="" className="flex flex-col gap-32">
@@ -362,7 +433,7 @@ export function WaiverPage({ safety, eventTerms = null, readEventWaiver, readEve
                   }}
                   error={tickError}
                 >
-                  {event ? COPY.confirmWithEvent : COPY.confirm}
+                  {confirmWords(view, COPY)}
                 </Checkbox>
                 {/* What the last press came to, when it signed nothing: read out as it arrives. */}
                 <div role="alert" className="empty:hidden">
@@ -381,7 +452,10 @@ export function WaiverPage({ safety, eventTerms = null, readEventWaiver, readEve
                 title={COPY.allSet(guest.firstName)}
                 note={[guest.email ? COPY.emailedCopy(guest.email) : null, day ? COPY.seeYouOn(day) : null].filter((part) => part !== null).join(' ')}
                 heading={heading}
-              />
+              >
+                {/* W90d4 (WQ184): a guest whose email already has an account: the way in, where one with none is offered Save your details below. */}
+                {logIn ? <LogInLine email={logIn} /> : null}
+              </PageIntro>
               <div className="flex flex-col gap-32">
                 <BeforeYouArrive points={view.booking?.kind === 'event' ? CONFIRMATION_COPY.eventPoints : CONFIRMATION_COPY.sessionPoints} />
                 <FindUs />

@@ -32,6 +32,7 @@ const answerWith = (bookNow: BagCheckoutAnswer['bookNow'] | null, toPay = '0.00'
           savedCard: null,
           membershipTerms: null,
           fields: [],
+          ticks: { safety: true, eventWaiver: false },
           bookNow,
         },
       }

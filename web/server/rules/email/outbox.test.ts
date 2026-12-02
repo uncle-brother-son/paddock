@@ -676,7 +676,7 @@ describe('W89f: what the emails hold', () => {
     // The confirmation's card: Surface/Card with the empty 96 by 120 box in Object/Product BG.
     expect(html).toContain('width:96px;height:120px;background-color:#d6d2c2')
     expect(html).not.toContain('cdn.sanity.io')
-    expect(pictureReads.at(-1)).toEqual({ products: [], events: [], plans: ['core-plan'], giftCard: false })
+    expect(pictureReads.at(-1)).toEqual({ products: [], events: [], plans: ['core-plan'], serviceTypes: [], passTypes: [], giftCard: false })
     // A plan with a picture in Sanity: it is in the box, with the editor's alt text (else the plan's name).
     const withPicture = await composed(await claimed(welcome?.key as string), { ...CONFIG, pictureFetch: async (_query, params) => sanityAnswer(params, { 'core-plan': { ...ROBE.image, alt: '' } }) })
     if (withPicture.kind !== 'email') throw new Error('no email')
@@ -685,7 +685,7 @@ describe('W89f: what the emails hold', () => {
     pictureReads.length = 0
     const confirmation = await composed(await claimed(`order_confirmation:${order.orderId}`), { ...CONFIG, pictureFetch: async (_query, params) => (pictureReads.push(params), sanityAnswer(params, { 'core-plan': ROBE.image })) })
     if (confirmation.kind !== 'email') throw new Error('no email')
-    expect(pictureReads).toEqual([{ products: [], events: [], plans: ['core-plan'], giftCard: false }])
+    expect(pictureReads).toEqual([{ products: [], events: [], plans: ['core-plan'], serviceTypes: [], passTypes: [], giftCard: false }])
     expect(confirmation.email.html.match(/<img [^>]*cdn\.sanity\.io[^>]*>/g)).toEqual([expect.stringMatching(new RegExp(`^<img alt="A white Paddock robe[^"]*"[^>]*c44091d5758f1d641313fb3030e029108cb601de-1440x1840\\.jpg`))])
     // A plan with no picture in Sanity (as live today): the box.
     const plain = await composed(await claimed(`order_confirmation:${order.orderId}`))
@@ -729,7 +729,8 @@ describe('W89f: what the emails hold', () => {
       const made = await composed(await claimed(`order_confirmation:${order.orderId}`))
       if (made.kind !== 'email') throw new Error('no email')
       const html = made.email.html
-      expect(pictureReads).toEqual([{ products: ['mug'], events: ['full-moon'], plans: [], giftCard: true }])
+      // W90d4 (WQ183): the session's type is asked for too; the harness's has no Sanity id, so none is.
+      expect(pictureReads).toEqual([{ products: ['mug'], events: ['full-moon'], plans: [], serviceTypes: [], passTypes: [], giftCard: true }])
       const sized = '\\?(?:rect=[0-9,]+&amp;)?w=192&amp;h=240&amp;fm=jpg&amp;q=80&amp;fit=crop'
       expect(cardOf(html, 'The Paddock Mug')).toMatch(new RegExp(`<img alt="Front" height="120" src="https://cdn.sanity.io/images/qx4gqx7t/production/d3096b68a51d9a786281c1ef4fee0c6a3ce7113e-1080x1620.webp${sized}" style="display:block;[^"]*width:96px;height:120px;border-radius:4px;background-color:#d6d2c2`))
       expect(cardOf(html, 'Gift Card')).toMatch(new RegExp(`<img alt="A white Paddock robe hanging on horseshoe hooks against weathered wood"[^>]*src="https://cdn.sanity.io/images/qx4gqx7t/production/c44091d5758f1d641313fb3030e029108cb601de-1440x1840.jpg${sized}"`))
@@ -751,6 +752,31 @@ describe('W89f: what the emails hold', () => {
       expect(cardOf(blank.email.html, 'The Paddock Mug')).toMatch(/<img alt="The Paddock Mug"/)
       for (const tag of blank.email.html.match(/<img [^>]*>/g) ?? []) expect(tag).toMatch(/ alt="[^"]*"/)
       expect((blank.email.html.match(/<img [^>]*cdn\.sanity\.io[^>]*>/g) ?? []).every((tag) => !tag.includes('alt=""'))).toBe(true)
+    })
+
+    it("W90d4 (WQ183): a session's card shows its session type's first picture, by the session type's Sanity id, in the same one read; with none in Sanity it keeps its box", async () => {
+      await db.query("UPDATE service_types SET sanity_service_type_id = 'service-contrast' WHERE id = $1", [ID.serviceType])
+      try {
+        pictureReads.length = 0
+        const withSession: PictureFetch = async (_query, params) => {
+          pictureReads.push(params)
+          const answer = sanityAnswer(params)
+          const types = (params.serviceTypes as string[]) ?? []
+          return { ...answer, serviceTypes: types.filter((id) => id === 'service-contrast').map((id) => ({ id, first: { ...SAUNA.image, alt: 'The sauna, lit' } })) }
+        }
+        const made = await composed(await claimed(`order_confirmation:${order.orderId}`), { ...CONFIG, pictureFetch: withSession })
+        if (made.kind !== 'email') throw new Error('no email')
+        expect(pictureReads).toEqual([{ products: ['mug'], events: ['full-moon'], plans: [], serviceTypes: ['service-contrast'], passTypes: [], giftCard: true }])
+        const sized = '\\?(?:rect=[0-9,]+&amp;)?w=192&amp;h=240&amp;fm=jpg&amp;q=80&amp;fit=crop'
+        expect(cardOf(made.email.html, 'Contrast Therapy')).toMatch(new RegExp(`<img alt="The sauna, lit"[^>]*src="https://cdn.sanity.io/images/qx4gqx7t/production/4980ec79816b34b2e2b57192a9afba61756b37ff-864x1080.jpg${sized}"`))
+        expect(made.email.html.match(/<img [^>]*cdn\.sanity\.io/g)).toHaveLength(4)
+        // Sanity has no picture for it: the box, as before.
+        const plain = await composed(await claimed(`order_confirmation:${order.orderId}`))
+        if (plain.kind !== 'email') throw new Error('no email')
+        expect(cardOf(plain.email.html, 'Contrast Therapy')).not.toContain('<img')
+      } finally {
+        await db.query('UPDATE service_types SET sanity_service_type_id = NULL WHERE id = $1', [ID.serviceType])
+      }
     })
 
     it('a picture read that times out, fails or answers nonsense: the email is still made and sent, at once, with the boxes empty', async () => {
@@ -905,6 +931,30 @@ describe("W89f: a guest's waiver emails (WQ135) and Sign's version (the lead's c
     expect([stale.status, (stale.body.error?.details as { reason?: string })?.reason]).toEqual([409, 'waiver_changed'])
     expect((await signWaiver(link, gates.version ?? '', 'ew-2026-11')).body.data?.state).toBe('signed')
     expect((await db.query("SELECT 1 FROM email_outbox WHERE kind = 'guest_waiver_signed' AND subject_id = $1", [ema?.id])).length).toBe(1)
+  })
+
+  it("W90d4 (WQ178): an event that asks only its own waiver: the guest's invite speaks of that waiver alone, never of the club's", async () => {
+    await endOthers()
+    await db.query('UPDATE events SET needs_disclaimer = false WHERE id = $1', [ID.event])
+    try {
+      const order = await placed(
+        {
+          events: [{ lineId: 'e-1', event: 'full-moon', places: 2, accountHolderAttending: true, attendees: [you('Fen Event'), guest('Gil Event')], guestsOver18Confirmed: true }],
+          agreed: { terms: true, eventWaiver: true },
+          contact: { email: emailFor('fen') },
+        },
+        null
+      )
+      await paid(order)
+      const [gil] = await db.query<{ id: string }>("SELECT a.id FROM event_attendees a JOIN order_line_items l ON l.event_booking_id = a.event_booking_id WHERE l.order_id = $1 AND a.name = 'Gil Event'", [order.orderId])
+      const { sender, sent } = recordingSender()
+      await drainOutbox(db, sender, CONFIG, { filter: { orderId: order.orderId }, limit: 20 })
+      const invite = sent.find((one) => one.key === `guest_waiver:${gil?.id}`)
+      expect(invite?.html).toContain('This event has a waiver of its own, which everyone needs to sign before the event.')
+      expect(invite?.html).not.toMatch(/Everyone needs to sign a waiver before the event|this event has a waiver of its own too/)
+    } finally {
+      await db.query('UPDATE events SET needs_disclaimer = true WHERE id = $1', [ID.event])
+    }
   })
 })
 

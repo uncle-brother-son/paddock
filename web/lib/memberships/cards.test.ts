@@ -1,12 +1,13 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { childNamed, readGlobalsCss, ruleNamed } from '@/lib/design/read-stylesheet'
 import { DEFAULT_SECTION_IDS } from '@/lib/modules/section'
 import { reads } from '@/lib/sanity/read'
 import answers from '@/lib/sanity/sample-answers.json'
-import { contentPageSchema, type MembershipCard, type SessionPassCard } from '@/lib/sanity/schemas'
+import { contentPageSchema, firstPicturesSchema, type MembershipCard, type SessionPassCard } from '@/lib/sanity/schemas'
+import { cardPicturesById } from '@/lib/shop/cards'
 import { pounds } from '@/lib/shop/money'
 import type { ShopPass, ShopPlan } from '@/lib/shop/read'
 
@@ -188,11 +189,44 @@ describe('the Session Pass cards the site shows', () => {
         name: '5 Session',
         line: 'Session Pass',
         offers: [
-          { level: 'core', pass: 'pass-5-core', name: 'Core', description: 'Off-Peak and Core times', price: '£70', validFor: 'Valid for 3 months' },
-          { level: 'allAccess', pass: 'pass-5-all', name: 'All-Access', description: 'Every session, including Peak', price: '£90', validFor: 'Valid for 3 months' },
+          { level: 'core', pass: 'pass-5-core', name: 'Core', description: 'Off-Peak and Core times', price: '£70', validFor: 'Valid for 3 months', picture: null },
+          { level: 'allAccess', pass: 'pass-5-all', name: 'All-Access', description: 'Every session, including Peak', price: '£90', validFor: 'Valid for 3 months', picture: null },
         ],
       },
     ])
+  })
+
+  // W90d4 (WQ183): a pass's line in the bag and the checkout's summary shows its pass type's first Sanity picture. The
+  // pictures are Sanity's own answer (lib/sanity/read.test.ts): `pass-5-core` has two pictures (the first is its),
+  // `pass-5-all` one with no alt text written; a pass type with none has none.
+  it('W90d4 (WQ183): each level offered carries its own pass type\'s picture as a card draws it, or none', () => {
+    vi.stubEnv('NEXT_PUBLIC_SANITY_PROJECT_ID', 'project')
+    vi.stubEnv('NEXT_PUBLIC_SANITY_DATASET', 'production')
+    const pictures = cardPicturesById(firstPicturesSchema.parse(answers.passTypePictures))
+    expect(Object.keys(pictures)).toEqual(['pass-5-core', 'pass-5-all'])
+    const [card] = passCards({ cards: PASS_CARDS, passes: PASSES, pictures })
+    expect(card!.offers.map((offer) => [offer.pass, offer.picture?.alt ?? null, offer.picture?.src.includes('/pass-1000x1250.jpg') ?? null])).toEqual([
+      ['pass-5-core', 'Five passes on a bench', true],
+      ['pass-5-all', '', false],
+    ])
+    // The shop's card cut (lib/shop/cards.ts): 4 by 5, the widths a card offers.
+    const core = card!.offers[0]!.picture!
+    expect([core.width, core.height, core.srcSet.split(', ').map((one) => one.split(' ')[1])]).toEqual([360, 450, ['360w', '240w', '480w', '720w', '960w']])
+    // A pass type with no picture, or pictures that could not be read at all: none, and the card is still shown.
+    expect(passCards({ cards: PASS_CARDS, passes: PASSES, pictures: { 'pass-5-core': core } })[0]!.offers.map((offer) => offer.picture !== null)).toEqual([true, false])
+    expect(passCards({ cards: PASS_CARDS, passes: PASSES, pictures: {} })[0]!.offers.map((offer) => offer.picture)).toEqual([null, null])
+    // A pass's id is only ever read as its own entry.
+    const named = passCards({ cards: [{ ...PASS_CARDS[0]!, corePass: 'constructor' }], passes: [pass('constructor', 'core', '70.00', 3)], pictures })
+    expect(named[0]!.offers.map((offer) => [offer.pass, offer.picture])).toEqual([['constructor', null]])
+    vi.unstubAllEnvs()
+  })
+
+  it('W90d4 (WQ183): the cards are read with the pass types\' pictures, and stand without them', () => {
+    const pages = source('lib/memberships/pages.ts')
+    expect(pages).toContain("readSanity('passTypePictures').catch((error: unknown) => {")
+    expect(pages).toContain('return passCards({ cards, passes: shop.passes, pictures: cardPicturesById(pictures) })')
+    // The checkout's own offer of a pass keeps the same picture for the line it adds.
+    expect(source('lib/checkout/offers.ts')).toContain('picture: offer.picture ? { src: offer.picture.src, srcSet: offer.picture.srcSet, alt: offer.picture.alt } : null')
   })
 
   it('a pass off sale, or of the other level, is not offered; nothing throws', () => {
@@ -235,7 +269,8 @@ describe('prices on the cards', () => {
 
   it('Add to bag hands the bag the plan and the billing, or the pass: never a price', () => {
     expect(source('components/modules/content/Memberships.tsx')).toContain('onAdd({ membershipPlan: chosen.plan, billing }, { name: `${chosen.name} - ${card.name}`, detail: card.line, picture: null, href: thisPage() })')
-    expect(source('components/modules/content/SessionPasses.tsx')).toContain('onAdd({ sessionPass: chosen.pass }, { name: `${chosen.name} - ${card.name}`, detail: null, note: chosen.validFor, picture: null, href: thisPage() })')
+    // W90d4 (WQ183): with the pass type's picture, when Sanity has one.
+    expect(source('components/modules/content/SessionPasses.tsx')).toContain('onAdd({ sessionPass: chosen.pass }, { name: `${chosen.name} - ${card.name}`, detail: null, note: chosen.validFor, picture: bagPicture(chosen.picture), href: thisPage() })')
     expect(source('lib/shop/bag.ts')).toContain("export type MembershipLine = { membershipPlan: string; billing: 'monthly' | 'yearly' }")
     expect(source('lib/shop/bag.ts')).toContain('export type SessionPassLine = { sessionPass: string }')
   })

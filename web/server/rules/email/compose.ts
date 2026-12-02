@@ -227,7 +227,8 @@ const pictured = (picture: EmailPicture | null | undefined, title: string): { pi
 
 /**
  * What the confirmation's cards ask Sanity for (WQ146): products, events, the gift card and (Wayne, 30 Nov: as the
- * welcome's card) a membership's plan; never a session or a pass.
+ * welcome's card) a membership's plan. W90d4 (WQ183): and a session's session type and a pass's pass type, whose
+ * first image their cards show, as the bag and the confirmation page do.
  */
 export function confirmationPictureAsk(order: OrderView): PictureAsk {
   const ids = (values: Array<string | null>): string[] => [...new Set(values.filter((id): id is string => Boolean(id)))]
@@ -235,6 +236,8 @@ export function confirmationPictureAsk(order: OrderView): PictureAsk {
     products: ids(order.products.map((p) => p.sanityProductId)),
     events: ids(order.events.map((e) => e.sanityEventId)),
     plans: ids(order.memberships.map((m) => m.sanityPlanId)),
+    serviceTypes: ids(order.bookings.map((b) => b.sanityServiceTypeId)),
+    passTypes: ids(order.passes.map((p) => p.sanityPassTypeId)),
     giftCard: order.giftCards.length > 0,
   }
 }
@@ -268,6 +271,8 @@ export function orderConfirmationProps(
       tag: CARD_WORDS.active,
       rows: [{ name: CARD_WORDS.sessions(p.sessions), value: pounds(p.price) }],
       lines: [{ text: CARD_WORDS.useBy(yearDayLine(p.expiryDate)), muted: true }],
+      // W90d4 (WQ183): the pass type's first picture, when Sanity has one.
+      ...pictured(p.sanityPassTypeId ? pictures.passTypes.get(p.sanityPassTypeId) : null, p.name),
     })),
     ...order.bookings.map((b): PurchaseCard => ({
       title: b.name,
@@ -288,6 +293,8 @@ export function orderConfirmationProps(
           })),
       ],
       actions: b.upcoming ? calendar(CARD_WORDS.addToCalendar) : [],
+      // W90d4 (WQ183): the session type's first picture, when Sanity has one.
+      ...pictured(b.sanityServiceTypeId ? pictures.serviceTypes.get(b.sanityServiceTypeId) : null, b.name),
     })),
     ...order.events.map((e): PurchaseCard => ({
       title: e.name,
@@ -296,8 +303,12 @@ export function orderConfirmationProps(
       rows: e.attendees
         .filter((attendee) => !attendee.cancelled)
         .map((attendee): CardRow => {
-          const signed = attendee.waiverSigned && attendee.eventWaiverSigned !== false
-          const note = waiverNote(signed, attendee.holder ? null : attendee.email)
+          // W90d4 (WQ178): a place asked for nothing (the event's disclaimer switched off, no waiver of its own, and
+          // nothing signed before) has no note: nothing was accepted and no link was sent. Otherwise it is signed when
+          // nothing it is asked for is outstanding.
+          const asked = attendee.waiverSigned !== null || attendee.eventWaiverSigned !== null
+          const signed = attendee.waiverSigned !== false && attendee.eventWaiverSigned !== false
+          const note = asked ? waiverNote(signed, attendee.holder ? null : attendee.email) : undefined
           return { name: attendee.holder ? `${CARD_WORDS.yourPlace}${attendee.priceLevel === 'public' ? '' : CARD_WORDS.memberPrice}` : attendee.name, ...(note ? { note } : {}), value: pounds(attendee.price) }
         }),
       actions: e.upcoming && e.calendar ? calendar(CARD_WORDS.addToCalendar) : [],
@@ -331,7 +342,11 @@ export function orderConfirmationProps(
     ...totals.giftCards.map((used) => ({ name: CARD_WORDS.giftCard(used.last4), value: minus(used.amount) })),
   ]
   const card = cardWords(order.card)
-  const guests = order.bookings.some((b) => b.seats.some((seat) => !seat.holder && seat.email)) || order.events.some((e) => e.attendees.some((a) => !a.holder && a.email && !a.cancelled))
+  // W90d4 (WQ178): an event's guest counts only when their place is asked for a waiver: one asked for none (the
+  // event's disclaimer switched off, no waiver of its own) is emailed no link, so the line would not be true for them.
+  const asked = (a: { waiverSigned: boolean | null; eventWaiverSigned: boolean | null }) => a.waiverSigned !== null || a.eventWaiverSigned !== null
+  const guests =
+    order.bookings.some((b) => b.seats.some((seat) => !seat.holder && seat.email)) || order.events.some((e) => e.attendees.some((a) => !a.holder && a.email && !a.cancelled && asked(a)))
   const visits = order.bookings.length > 0 ? ORDER_CONFIRMATION_WORDS.sessionPoints : order.events.length > 0 ? ORDER_CONFIRMATION_WORDS.eventPoints : null
   return {
     site: links.site,
@@ -473,7 +488,9 @@ async function waiverEmail(db: Queryable, row: OutboxRow, config: EmailConfig, s
   const link = await signWaiverLinkWith(kind, row.subject_id, config.linkSecret, Date.parse(row.created_at))
   const base = { site: config.site, guestFirstName: view.guest.firstName, kind: view.booking.kind, what: view.booking.name, when: waiverWhen(view.booking), waiverUrl: `${config.site}/waiver#${link}` }
   if (!signed) {
-    const element = createElement(GuestWaiverInviteEmail, { ...base, bookedBy: view.bookedBy ?? '', eventWaiver: view.waivers?.event !== null && view.waivers?.event !== undefined })
+    // W90d4 (WQ178): `disclaimer` false: an event that asks only its own waiver, so the email doesn't speak of the other.
+    const waivers = view.waivers
+    const element = createElement(GuestWaiverInviteEmail, { ...base, bookedBy: view.bookedBy ?? '', eventWaiver: Boolean(waivers?.event), disclaimer: Boolean(waivers?.healthAndSafety) })
     return { kind: 'email', email: { to, subject: WAIVER_EMAIL_WORDS.invite.subject, ...(await rendered(element)), attachments: [] } }
   }
   const file = view.booking.calendar ? calendarFile(view.booking.calendar, row.created_at) : null

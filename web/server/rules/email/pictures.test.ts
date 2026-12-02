@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { GUEST_ORDER, PASS_ORDER } from '@/components/checkout/sample-confirmation'
+import type { OrderView } from '@/contracts/order-view'
+import { confirmationPictureAsk, orderConfirmationProps } from './compose'
 import { EMAIL_PICTURES_QUERY, NO_PICTURES, PICTURE_TIMEOUT_MS, picturesFrom, readEmailPictures, type PictureFetch } from './pictures'
 
 // Brief W89f2 item 2 (WQ146): the email's one picture read (pictures.ts). What each email shows is held in
@@ -71,6 +74,46 @@ describe('W89f2: the email pictures read (pictures.ts)', () => {
     expect(Date.now() - deaf).toBeLessThan(1_000)
     const params: Array<Record<string, unknown>> = []
     await readEmailPictures(place, ask, { fetch: async (_query, given) => (params.push(given), {}) })
-    expect(params).toEqual([{ products: ['p1'], events: ['e1'], plans: ['plan1'], giftCard: true }])
+    // W90d4 (WQ183): an ask with no session or pass types sends both as none.
+    expect(params).toEqual([{ products: ['p1'], events: ['e1'], plans: ['plan1'], serviceTypes: [], passTypes: [], giftCard: true }])
+  })
+})
+
+// Brief W90d4 item 3 (WQ183): a session's card shows its session type's first image and a pass's its pass type's.
+describe("W90d4 (WQ183): a session's and a pass's pictures in the same read", () => {
+  it('asks for published session and pass types by id, each its first image; an ask of those alone is read, of nothing is not', async () => {
+    expect(EMAIL_PICTURES_QUERY).toContain('*[_type == "serviceType" && !(_id in path("drafts.**")) && _id in $serviceTypes]')
+    expect(EMAIL_PICTURES_QUERY).toContain('*[_type == "sessionPassType" && !(_id in path("drafts.**")) && _id in $passTypes]')
+    const params: Array<Record<string, unknown>> = []
+    const only = { products: [], events: [], plans: [], serviceTypes: ['service-contrast'], passTypes: ['five-pass'], giftCard: false }
+    await readEmailPictures(place, only, { fetch: async (_query, given) => (params.push(given), {}) })
+    expect(params).toEqual([only])
+    await readEmailPictures(place, { ...only, serviceTypes: [], passTypes: [] }, { fetch: async (_query, given) => (params.push(given), {}) })
+    expect(params).toHaveLength(1)
+  })
+
+  it("each is its own plain picture, by its id, with the editor's words; one Sanity answers wrongly is none", () => {
+    const answer = picturesFrom(place, {
+      serviceTypes: [{ id: 'service-contrast', first: picture(REF, 'The sauna, lit') }, { id: 'service-bad', first: { kind: 'image', image: picture(REF) } }],
+      passTypes: [{ id: 'five-pass', first: picture(REF, '') }, { id: 'ten-pass', first: null }],
+    })
+    const src = 'https://cdn.sanity.io/images/qx4gqx7t/production/4980ec79816b34b2e2b57192a9afba61756b37ff-864x1080.jpg?w=192&h=240&fm=jpg&q=80&fit=crop'
+    expect([...answer.serviceTypes]).toEqual([['service-contrast', { src, alt: 'The sauna, lit' }]])
+    expect([...answer.passTypes]).toEqual([['five-pass', { src, alt: '' }]])
+    expect([NO_PICTURES.serviceTypes.size, NO_PICTURES.passTypes.size]).toEqual([0, 0])
+  })
+
+  it("the confirmation asks for its session's and pass's types, and their cards show what comes back (alt: the editor's, else the card's title); none is the box", () => {
+    const pass = PASS_ORDER.order as OrderView
+    const guest = GUEST_ORDER.order as OrderView
+    expect([confirmationPictureAsk(pass).passTypes, confirmationPictureAsk(guest).serviceTypes]).toEqual([['pass-core-5'], ['service-contrast']])
+    const links = { site: 'https://paddock.test', viewOrderUrl: 'https://paddock.test/o', receiptUrl: 'https://paddock.test/r', helpUrl: null }
+    const shown = { src: 'https://cdn.sanity.io/images/x.jpg', alt: '' }
+    const pictures = { ...NO_PICTURES, serviceTypes: new Map([['service-contrast', { ...shown, alt: 'The sauna, lit' }]]), passTypes: new Map([['pass-core-5', shown]]) }
+    const passCard = orderConfirmationProps(pass, { orderNumber: 'PAD-1' }, links, pictures).cards.find((card) => card.title === 'Core - 5 Session Pass')
+    const sessionCard = orderConfirmationProps(guest, { orderNumber: 'PAD-1' }, links, pictures).cards.find((card) => card.title === 'Contrast Therapy')
+    expect([passCard?.picture, sessionCard?.picture]).toEqual([{ ...shown, alt: 'Core - 5 Session Pass' }, { ...shown, alt: 'The sauna, lit' }])
+    const plain = orderConfirmationProps(pass, { orderNumber: 'PAD-1' }, links, NO_PICTURES).cards.find((card) => card.title === 'Core - 5 Session Pass')
+    expect(plain?.picture).toBeUndefined()
   })
 })

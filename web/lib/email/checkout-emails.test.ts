@@ -5,7 +5,7 @@ import { GenericEmail } from './generic-email'
 import { OrderConfirmationEmail, ORDER_CONFIRMATION_WORDS } from './order-confirmation'
 import { CLUB_ADDRESS, CLUB_MAP_URL, FIND_US_ARROW, SHARED_WORDS } from './parts'
 import { SignInCodeEmail } from './sign-in-code'
-import { GuestWaiverInviteEmail, SignedWaiverCopyEmail } from './waiver-emails'
+import { GuestWaiverInviteEmail, inviteBody, SignedWaiverCopyEmail, WAIVER_EMAIL_WORDS } from './waiver-emails'
 
 // Brief W89f item 4: the checkout's emails work in mail clients as the sign-in email does (inline styles only, solid
 // colours, pictures as PNGs on the site), show Figma's words in Figma's order, and never show Terms or Privacy until
@@ -56,6 +56,44 @@ describe('the checkout emails in mail clients (W89f item 4)', () => {
     inOrder(await invite(), ['Sign your waiver', 'Hi Jim, Bob Test has booked you into a session at the Paddock.', 'Your session:', 'Contrast Therapy', 'Everyone needs to sign a waiver before their session. It only takes a minute.', 'Sign waiver', 'Before you arrive:', 'Find us at:', SHARED_WORDS.help])
     inOrder((await signed()).replace(/<!-- -->/g, ''), ['Your waiver is signed', 'Thanks Jim, you’re all set for your session at the Paddock.', 'Your session:', 'You can view the waiver you signed', '>here</a>.', 'Add to calendar', 'Before you arrive:', 'Find us at:'])
     expect(await invite()).toContain(`href="${CLUB_MAP_URL.replaceAll('&', '&amp;')}"`)
+  })
+})
+
+// Brief W90d4 item 1 (WQ178): an event can be set not to ask for the Sauna & Cold Plunge Disclaimer (its own switch in
+// Sanity). A guest of such an event who is asked for its own waiver is sent an invite that names that waiver alone
+// (`disclaimer: false`); one asked for neither is sent none (server/rules/email).
+describe('the waiver invite says what is to be signed (W90d4, WQ178)', () => {
+  const eventInvite = (props: { eventWaiver: boolean; disclaimer?: boolean }) =>
+    render(createElement(GuestWaiverInviteEmail, { site, guestFirstName: 'Jim', bookedBy: 'Bob Test', kind: 'event', what: 'Aufguss', when: '16:00 - Sunday 27 December', waiverUrl: `${site}/waiver#l`, ...props }))
+  const words = WAIVER_EMAIL_WORDS.invite
+
+  it('the one sentence, by what the place is asked: a session; an event; an event with a waiver of its own too; an event with only its own', () => {
+    expect(inviteBody({ kind: 'session', eventWaiver: false })).toBe('Everyone needs to sign a waiver before their session. It only takes a minute.')
+    expect(inviteBody({ kind: 'event', eventWaiver: false })).toBe('Everyone needs to sign a waiver before the event. It only takes a minute.')
+    expect(inviteBody({ kind: 'event', eventWaiver: true })).toBe('Everyone needs to sign a waiver before the event, and this event has a waiver of its own too. It only takes a minute.')
+    expect(inviteBody({ kind: 'event', eventWaiver: true, disclaimer: true })).toBe(words.eventBodyWithOwnWaiver)
+    expect(inviteBody({ kind: 'event', eventWaiver: true, disclaimer: false })).toBe('This event has a waiver of its own, which everyone needs to sign before the event. It only takes a minute.')
+    // A session always asks for the club's waiver: the switch is an event's.
+    expect(inviteBody({ kind: 'session', eventWaiver: false, disclaimer: false })).toBe(words.body)
+  })
+
+  it('an event that asks only its own waiver: the email says that, and nowhere that everyone signs a waiver as well', async () => {
+    const html = await eventInvite({ eventWaiver: true, disclaimer: false })
+    expect(html).toContain(words.eventBodyOwnWaiverOnly)
+    expect(html).not.toContain('Everyone needs to sign a waiver')
+    expect(html).not.toContain('of its own too')
+    // The rest is the invite as it was: its title, the event, and its button to the guest's own page.
+    for (const part of ['Sign your waiver', 'Hi Jim, Bob Test has booked you into an event at the Paddock.', 'Your event:', 'Aufguss', `href="${site}/waiver#l"`]) expect(html, part).toContain(part)
+  })
+
+  it('with the prop left out (every invite until now) or true, an event’s invite is as it was', async () => {
+    const before = await eventInvite({ eventWaiver: true })
+    expect(before).toContain(words.eventBodyWithOwnWaiver)
+    expect(before).not.toContain(words.eventBodyOwnWaiverOnly)
+    expect(await eventInvite({ eventWaiver: true, disclaimer: true })).toBe(before)
+    expect(await eventInvite({ eventWaiver: false })).toContain(words.eventBody)
+    // A session's invite never reads the switch.
+    expect(await render(createElement(GuestWaiverInviteEmail, { site, guestFirstName: 'Jim', bookedBy: 'Bob Test', kind: 'session', what: 'Contrast Therapy', when: '08:00 - Thursday 12 November - 60 min', waiverUrl: `${site}/waiver#l`, eventWaiver: false, disclaimer: false }))).toBe(await invite())
   })
 })
 

@@ -364,6 +364,13 @@ export type GiftCard = z.infer<typeof giftCardSchema>
 export const addonsSchema = z.array(z.object({ id: z.string(), picture: pictureSchema.nullable() }))
 export type AddonPictures = z.infer<typeof addonsSchema>
 
+/**
+ * W90d4 (WQ183): each session type's, and each session pass type's, first picture, by the document's id; null when it
+ * has none (the line's picture box stays plain). The two reads answer the same shape.
+ */
+export const firstPicturesSchema = z.array(z.object({ id: z.string(), picture: pictureSchema.nullable() }))
+export type FirstPictures = z.infer<typeof firstPicturesSchema>
+
 /** W81 (WQ86): one benefit of a Membership card, and the billing it is listed under. */
 const cardBenefitSchema = z.object({ key: z.string(), text: z.string(), showFor: z.enum(['both', 'monthly', 'yearly']) })
 

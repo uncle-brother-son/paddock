@@ -9,7 +9,7 @@ import { ID, seed } from '@/server/rules/testing/replay/scenarios'
 import { startReplay, type ReplayEnvironment } from '@/server/rules/testing/sweep/run'
 import { FakeStripe } from '@/server/stripe/fake'
 import { quoteBag } from './bag-quote'
-import { buyerOwes, choosePayment, offerShown, STRIPE_MINIMUM_PENCE, type SortedCode } from './checkout-quote'
+import { buyerOwes, choosePayment, creditRowsShown, offerShown, STRIPE_MINIMUM_PENCE, waiverTicks, type SortedCode } from './checkout-quote'
 import { CODE_WORDS } from './checkout-words'
 import { validateGuests } from './guest-validation'
 import { placeOrder } from './place-order'
@@ -815,5 +815,101 @@ describe("the card never pays 1p to 29p (W89c2, S1): the shortfall to 30p comes 
     expect(lines(pay(20, [card('a', '19.69')]))).toEqual([['PWC-a', '19.69', '0.00', null]])
     const tiny = pay(0.2, [], '0.10')
     expect([tiny.storeCredit, toCard(0.2, tiny)]).toEqual([0.1, 10])
+  })
+})
+
+// Brief W90d4 item 2 (WQ185; the W90d test: a pass alone in the bag, "Session pass 0 used - 5/5 left", greyed): a
+// credit row shows only when the order holds something those credits can pay for. A membership's or a pass's credit
+// pays for a place on a public session; an add-on credit for an add-on, which is always on a session booking. So a
+// bag of a pass, a membership, a gift card, products or events alone has no credit row. With a session there, a kind
+// that can't cover it is still a row, greyed by its `covers` (W90a3, above).
+describe('W90d4 (WQ185): a credit row only when the order holds something those credits can pay for', () => {
+  const NO_ROWS = { membership: null, sessionPass: null, addOns: null }
+  const buyer = { buyer: { firstName: 'Ann', lastName: 'New', dateOfBirth: '1990-02-02' } }
+  const pass = { sessionPass: { sessionPass: 'five-pass' } }
+  const soap = { products: [{ lineId: 'p', product: 'soap', size: null, quantity: 1 }] }
+  const giftCard = { giftCards: [{ lineId: 'g', giftCard: 'gift-card', format: 'digital', amount: '60.00', recipient: null }] }
+  const fullMoon = (name: string) => ({ events: [{ lineId: 'e', event: 'full-moon', places: 1, accountHolderAttending: true, attendees: [{ name }] }] })
+  const MO_PASS = `INSERT INTO customer_session_passes (customer_id, pass_type_id, sessions_remaining, expiry_date) VALUES ('${ID.member}', '${ID.passType}', 3, '2030-01-01')`
+
+  it('the rule: session credits need a public session kept in the order; add-on credits a session booking kept in it', () => {
+    expect(creditRowsShown({ publicSessions: 0, sessionBookings: 0 })).toEqual({ membership: false, sessionPass: false, addOns: false })
+    expect(creditRowsShown({ publicSessions: 1, sessionBookings: 1 })).toEqual({ membership: true, sessionPass: true, addOns: true })
+    // Private hire alone: no session credit pays for it, but its add-ons can still take an add-on credit.
+    expect(creditRowsShown({ publicSessions: 0, sessionBookings: 1 })).toEqual({ membership: false, sessionPass: false, addOns: true })
+  })
+
+  it("Wayne's case: a pass alone in the bag has no credit row, for a guest or signed in; beside a session it is the pass's row again", async () => {
+    expect((await checkout({ ...pass, ...buyer })).checkout.credits).toEqual(NO_ROWS)
+    expect((await checkout(pass, SAM)).checkout.credits).toEqual(NO_ROWS)
+    const beside = await checkout({ ...pass, bookings: [booking(DAY15, 1, { guests: [{ name: 'Ann New', dateOfBirth: '1990-02-02' }] })] })
+    expect(beside.checkout.credits.sessionPass).toMatchObject({ boughtHere: true, of: 5, covers: true })
+  })
+
+  it('a membership alone (yearly, so with add-on credits of its own too): no row; beside a session, its rows', async () => {
+    const yearly = { membership: { membershipPlan: 'core-plan', billing: 'yearly' } }
+    // The plan gives two add-on credits a month, so a yearly one bought here has add-on credits from day one (WQ141).
+    await during(`UPDATE membership_plans SET addons_included = 2 WHERE id = '${ID.plan}'`, async () => {
+      expect((await checkout({ ...yearly, ...buyer })).checkout.credits).toEqual(NO_ROWS)
+      const beside = await checkout({ ...yearly, bookings: [booking(DAY15, 1, { guests: [{ name: 'Ann New', dateOfBirth: '1990-02-02' }], addOns: [{ addOn: 'towel', quantity: 1 }] })] })
+      expect([beside.checkout.credits.membership?.boughtHere, beside.checkout.credits.addOns]).toEqual([true, { used: 1, left: 1, of: 2, boughtHere: true, covers: true }])
+    })
+  })
+
+  it('a member with session credits, add-on credits and a pass of his own: no row for products, a gift card or an event alone; every row beside a session', async () => {
+    for (const bag of [soap, giftCard, fullMoon('Mo Member'), { ...soap, ...giftCard, ...fullMoon('Mo Member') }]) {
+      const answer = await during(MO_PASS, () => checkout(bag, MO))
+      expect(answer.checkout.credits, Object.keys(bag).join(' + ')).toEqual(NO_ROWS)
+    }
+    const beside = await during(MO_PASS, () => checkout({ ...soap, bookings: [booking(DAY15, 1, { guests: [{ name: 'Mo Member' }] })] }, MO))
+    expect(beside.checkout.credits).toEqual({
+      membership: { used: 1, left: 3, of: 4, boughtHere: false, covers: true },
+      sessionPass: { used: 0, left: 3, of: 5, boughtHere: false, covers: true },
+      // No add-on in the order: still a row, greyed by its `covers` (W90a3), as before.
+      addOns: { used: 0, left: 2, of: null, boughtHere: false, covers: false },
+    })
+  })
+
+  it('private hire alone: no session credit row (a credit never pays for it); the add-on credits keep their row, for its add-ons', async () => {
+    const hire = { bookings: [{ lineId: 'pv', session: ID.privateSession, people: 2, guests: [{ name: 'Mo Member' }, guest('Ann Guest')], guestsOver18Confirmed: true, addOns: [{ addOn: 'towel', quantity: 1 }] }] }
+    const answer = await during(MO_PASS, () => checkout(hire, MO))
+    expect(answer.bookings[0]?.problem ?? null).toBeNull()
+    expect([answer.checkout.credits.membership, answer.checkout.credits.sessionPass]).toEqual([null, null])
+    expect(answer.checkout.credits.addOns).toMatchObject({ boughtHere: false })
+  })
+
+  it('a session left out of the checkout (full) is not something to pay for: no row', async () => {
+    const answer = await during(`UPDATE sessions SET total_booked = capacity WHERE id = '${DAY15}'`, () => checkout({ bookings: [booking(DAY15, 1, { guests: [{ name: 'Mo Member' }] })], ...soap }, MO))
+    expect(answer.bookings[0]?.problem?.reason).toBeDefined()
+    expect(answer.checkout.credits).toEqual(NO_ROWS)
+  })
+})
+
+// Brief W90d4 item 1 (WQ178, and the lead's call): Confirm's two waiver ticks, the one rule the quote and the order
+// ask. Through the routes, each way, in orders/order-view.test.ts ("W90d4 (WQ178)").
+describe("W90d4 (WQ178): Confirm's waiver ticks (waiverTicks)", () => {
+  const asks = { needsDisclaimer: true, hasOwnWaiver: false }
+  const quiet = { needsDisclaimer: false, hasOwnWaiver: false }
+  const own = { needsDisclaimer: false, hasOwnWaiver: true }
+  const both = { needsDisclaimer: true, hasOwnWaiver: true }
+
+  it('the safety tick: a session attended, or an event attended that asks for the disclaimer; never for an event that does not', () => {
+    expect(waiverTicks({ attendsSession: true, events: [] }).safety).toBe(true)
+    expect(waiverTicks({ attendsSession: false, events: [asks] }).safety).toBe(true)
+    expect(waiverTicks({ attendsSession: false, events: [quiet] }).safety).toBe(false)
+    expect(waiverTicks({ attendsSession: false, events: [own] }).safety).toBe(false)
+    // A session beside an event that doesn't ask still asks it, for the session; so does one asking event among several.
+    expect(waiverTicks({ attendsSession: true, events: [quiet] }).safety).toBe(true)
+    expect(waiverTicks({ attendsSession: false, events: [quiet, asks] }).safety).toBe(true)
+    expect(waiverTicks({ attendsSession: false, events: [] }).safety).toBe(false)
+  })
+
+  it("the Event Waiver tick: only an event attended that has a waiver of its own (the lead's call: until W90d4 the page showed it for every event)", () => {
+    expect(waiverTicks({ attendsSession: true, events: [] }).eventWaiver).toBe(false)
+    expect(waiverTicks({ attendsSession: false, events: [asks] }).eventWaiver).toBe(false)
+    expect(waiverTicks({ attendsSession: false, events: [quiet] }).eventWaiver).toBe(false)
+    expect(waiverTicks({ attendsSession: false, events: [own] }).eventWaiver).toBe(true)
+    expect(waiverTicks({ attendsSession: false, events: [both] })).toEqual({ safety: true, eventWaiver: true })
+    expect(waiverTicks({ attendsSession: false, events: [asks, own] })).toEqual({ safety: true, eventWaiver: true })
   })
 })

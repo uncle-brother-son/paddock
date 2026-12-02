@@ -114,7 +114,7 @@ export const WEBHOOK_FIELDS = {
   membershipPlan: ['name', 'images'],
   sessionPassType: ['name', 'images'],
   giftCardType: ['name', 'physicalGallery', 'digitalGallery'],
-  event: ['name', 'gallery', 'extraWaiver'],
+  event: ['name', 'gallery', 'extraWaiver', 'needsDisclaimer'],
   // W72a: a product category has a row of its own.
   productCategory: ['title', 'order'],
   ...WEBHOOK_BLOCKS,

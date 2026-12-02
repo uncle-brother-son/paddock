@@ -178,7 +178,7 @@ describe("WQ157: a waiver's version is the Health & Safety page's Last updated d
     expect((await waiverPage(link)).body.data?.state).toBe('sign')
     const signed = await sign(link, '2026-12-01')
     expect([signed.status, signed.body.data?.state]).toEqual([200, 'signed'])
-    expect(signed.body.data?.waivers?.healthAndSafety.signed?.version).toBe('2026-12-01')
+    expect(signed.body.data?.waivers?.healthAndSafety?.signed?.version).toBe('2026-12-01')
     expect(await waiverOf(jim)).toEqual({ waiver_accepted: true, waiver_version: '2026-12-01', waiver_method: 'email_link' })
     expect(await db.query("SELECT details->>'version' AS version FROM audit_log WHERE action = 'booking.guest_waiver_set' AND entity_id = $1", [jim])).toEqual([{ version: '2026-12-01' }])
     // Every read asked for the page by its slug, and for nothing but the date.
@@ -216,7 +216,7 @@ describe("WQ157: a waiver's version is the Health & Safety page's Last updated d
     expect(await waiverOf(amy)).toEqual({ waiver_accepted: true, waiver_version: '2026-12-05', waiver_method: 'email_link' })
     // Sanity's own save time is never a version, though it is the page's too.
     const other = (await signWaiverLink('guest', await guestRow(order.orderId, 'Eli Test'))) as string
-    expect((await waiverPage(other)).body.data?.waivers?.healthAndSafety.signed?.version).toBe('2026-12-01')
+    expect((await waiverPage(other)).body.data?.waivers?.healthAndSafety?.signed?.version).toBe('2026-12-01')
   })
 
   it("a page with no Last updated can't be signed, by a link or at checkout: refused in the Worker's words, nothing written", async () => {

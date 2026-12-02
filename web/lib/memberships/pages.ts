@@ -2,6 +2,8 @@ import { connection } from 'next/server'
 import { cache } from 'react'
 
 import { readSanity } from '@/lib/sanity/read'
+import type { FirstPictures } from '@/lib/sanity/schemas'
+import { cardPicturesById } from '@/lib/shop/cards'
 import { readShopMembershipsKept } from '@/lib/shop/read'
 
 import { membershipCards, passCards, type MembershipCardView, type PassCardView } from './cards'
@@ -18,9 +20,20 @@ export const readMembershipCards = cache(async (): Promise<{ cards: MembershipCa
   return { cards: membershipCards({ cards, plans: shop.plans }), saveUpTo: shop.saveUpTo }
 })
 
-/** The Session Pass cards to show. */
+/**
+ * The Session Pass cards to show. W90d4 (WQ183): each pass offered carries its pass type's first Sanity picture, for
+ * its line in the bag and the checkout's summary (the cards themselves draw none). The pictures are the one read here
+ * that may fail without the cards failing: a pass's line then has the plain box.
+ */
 export const readPassCards = cache(async (): Promise<PassCardView[]> => {
   await connection()
-  const [cards, shop] = await Promise.all([readSanity('sessionPassCards'), readShopMembershipsKept()])
-  return passCards({ cards, passes: shop.passes })
+  const [cards, shop, pictures] = await Promise.all([
+    readSanity('sessionPassCards'),
+    readShopMembershipsKept(),
+    readSanity('passTypePictures').catch((error: unknown) => {
+      console.error("The session passes' pictures could not be read from Sanity; a pass's line is shown without one.", error)
+      return [] as FirstPictures
+    }),
+  ])
+  return passCards({ cards, passes: shop.passes, pictures: cardPicturesById(pictures) })
 })

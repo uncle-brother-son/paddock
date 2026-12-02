@@ -13,7 +13,7 @@ import { CARD_RATIO, cardPictures } from '@/lib/shop/cards'
 const fetched = vi.hoisted(() => vi.fn())
 vi.mock('@sanity/client', () => ({ createClient: () => ({ fetch: fetched }) }))
 
-const { readEventPicture } = await import('./actions')
+const { readEventPicture, readSessionPicture } = await import('./actions')
 const { readOrderPictures } = await import('../checkout/confirmation/actions')
 
 /** Sanity, answering the one read the picture needs. */
@@ -72,5 +72,46 @@ describe("an event's picture for the waiver page's booking card", () => {
     expect(await readEventPicture('event-1')).toEqual({ picture: null })
     sanity([{ id: 'event-1', name: 'Solstice' }])
     expect(await readEventPicture('event-1')).toEqual({ picture: null })
+  })
+})
+
+// W90d4 (WQ183): a session's picture for the same card: its session type's first Sanity image, by the session type's
+// Sanity id alone, the picture the confirmation shows for the same session (the sample: `service-contrast` has one,
+// `service-private-120` none).
+describe("a session's picture for the waiver page's booking card (W90d4, WQ183)", () => {
+  const sessionSanity = (serviceTypePictures: unknown = answers.serviceTypePictures) => {
+    fetched.mockImplementation(async (query: string) => {
+      if (query === reads.serviceTypePictures.query) return serviceTypePictures
+      throw new Error(`A read the booking card's picture should not make: ${query.slice(0, 60)}`)
+    })
+  }
+
+  it("is its session type's first image as a card draws it, and the picture the confirmation shows for the same session", async () => {
+    sessionSanity()
+    const { picture } = await readSessionPicture('service-contrast')
+    expect(picture?.src).toMatch(/^https:\/\/cdn\.sanity\.io\/images\//)
+    expect(picture?.alt).toBe('The sauna, lit')
+    expect((picture?.width ?? 0) / (picture?.height ?? 1)).toBeCloseTo(CARD_RATIO, 2)
+    const confirmation = await readOrderPictures({ products: [], events: [], serviceTypes: ['service-contrast'], passTypes: [] })
+    expect(picture).toEqual(confirmation.serviceTypes?.['service-contrast']?.picture)
+  })
+
+  it('asks Sanity one thing, the published session types, and tells it nothing', async () => {
+    sessionSanity()
+    await readSessionPicture('service-contrast')
+    expect(fetched.mock.calls).toEqual([[reads.serviceTypePictures.query, {}]])
+  })
+
+  it('a session type with no picture, or not among them: none; what is not a Sanity id never reaches Sanity; Sanity failing: none, nothing thrown', async () => {
+    sessionSanity()
+    expect(await readSessionPicture('service-private-120')).toEqual({ picture: null })
+    expect(await readSessionPicture('service-gone')).toEqual({ picture: null })
+    fetched.mockClear()
+    for (const id of ['', 'service contrast', '../service-contrast', 's'.repeat(101), null, 7]) {
+      expect(await readSessionPicture(id as string), JSON.stringify(id)).toEqual({ picture: null })
+    }
+    expect(fetched).not.toHaveBeenCalled()
+    fetched.mockRejectedValue(new Error('Sanity is down'))
+    expect(await readSessionPicture('service-contrast')).toEqual({ picture: null })
   })
 })

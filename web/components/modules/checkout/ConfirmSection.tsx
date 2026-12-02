@@ -56,7 +56,9 @@ function Tick({ path, checked, onChange, error, children }: { path: string; chec
  * is left to pay, or (WQ153) "Join Now" for a membership with nothing to pay today), 32px between the three. The ticks:
  * the safety disclaimer (a session or an event the customer attends), the Event Waiver (an event they attend), the
  * Terms & Conditions (always). Each tick's link opens its page in a popup (WQ94); it is a button inside the words, so
- * pressing it never ticks the box.
+ * pressing it never ticks the box. W90d4 (WQ178): which of the first two show is the Worker's to say (`ticks`, the
+ * checkout quote's): the disclaimer only for an event that asks for it, the Event Waiver only for an event with a
+ * waiver of its own.
  */
 export function ConfirmSection({ ticks, agreed, onAgreed, errors = {}, onOpen, notice = null, nothingToPay, joining = false, paying, onPay, wallets = null, walletChosen = false, security = null }: ConfirmSectionProps) {
   return (

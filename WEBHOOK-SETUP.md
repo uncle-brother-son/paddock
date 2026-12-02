@@ -17,7 +17,7 @@ Sanity owns the content. Prices, stock and whether an item is on sale are set in
 | `membershipPlan` | `membership_plans` | name, thumbnail (the first of its `images`); its Stripe product made once and renamed (below) |
 | `sessionPassType` | `session_pass_types` | name, thumbnail (the first of its `images`) |
 | `giftCardType` | `gift_card_types` | name, thumbnail (the first image of its Physical gallery, else of its Digital one) |
-| `event` | `events` | name, thumbnail (the first image of its gallery), whether it has an extra waiver and that waiver's version |
+| `event` | `events` | name, thumbnail (the first image of its gallery), whether it has an extra waiver and that waiver's version, and (W90d4, migration 041) whether it needs the Sauna & Cold Plunge Disclaimer (`needs_disclaimer`: off only when the switch is turned off; an event saved before the switch existed reads as on) |
 | `productCategory` | `product_categories` | title, order (W72a; migration 035) |
 
 Every other document (pages, info pages, blog posts, families, size guides, settings) stays in Sanity: the webhook answers 200 and writes nothing.

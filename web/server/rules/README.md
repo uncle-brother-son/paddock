@@ -4170,3 +4170,68 @@ Stripe.js for: `web/CLAUDE.md`, "Paying on the checkout".
   in the addressee's name); `waivers/guest-waiver-account.test.ts` (each kind of record, both
   kinds of place, and the tie with the checkout's own check); `email/plain-text.test.ts` and `email/outbox.test.ts`,
   "W90d3 (W90d2 noticed 1)" (every email read against its own HTML: no address followed straight by a letter).
+
+## An event's own switch for the Sauna & Cold Plunge Disclaimer; the credits rows; session and pass pictures (W90d4)
+
+Brief W90d4 (WQ178, WQ183-WQ185; the lead's call of 2 Dec on the Event Waiver tick). Migration 041 (written, applied
+by the lead with Wayne's yes before this Worker is pushed; the saved schema carries it). Contract changes: the checkout
+quote's answer gains `ticks`; the waiver view's `waivers.healthAndSafety` may be null and Sign's `version` may be
+missing or null; the order read's event attendee `waiverSigned` may be null; the staff attendee list's event says
+`needs_disclaimer`; the desk's waiver flag can refuse `no_standard_waiver`; the shop's sessions say
+`sanityServiceTypeId`.
+
+- **Migration 041** (`supabase/migrations/041_events_needs_disclaimer.sql`): `events.needs_disclaimer boolean NOT NULL
+  DEFAULT true`. No row is written: every event reads true, as before. Its Down drops the column (only after the
+  Worker is back on W90d3). `testing/migration-041.test.ts`.
+- **Where it comes from** (`catalog/sanity-sync.ts`, `app/api/sanity/webhook/route.ts`): the Sanity event's
+  `needsDisclaimer`, "Needs the Sauna & Cold Plunge Disclaimer". Off only when it is exactly `false`; an event saved
+  before the switch existed has no value and reads as on (the Studio draws it on too). Written on every publish, as
+  `has_extra_waiver` is. `WEBHOOK_FIELDS` (`scripts/check-fast-level.mjs`) names it.
+- **The one rule for a place** (`events/attendance.ts`, `STANDARD_WAIVER_OUTSTANDING_SQL`): the standard waiver is
+  outstanding only when the event asks for it (`e.needs_disclaimer AND NOT ea.waiver_accepted`). Used by today's
+  events and the waiver gaps, check-in (a place on an event that doesn't ask goes in with nothing signed, and "Mark
+  signed" marks nothing standard on it), a guest's waiver link, the waiver emails' queue (`email/outbox.ts`) and the
+  customer profile (`customers/read.ts`, the same words, held to it by its test). The attendee list's event says
+  `needs_disclaimer` (the screen reads outstanding itself). A waiver already signed stays as it is everywhere.
+- **The desk's waiver flag**: the standard waiver is neither marked nor revoked on an event that doesn't ask for it
+  (`no_standard_waiver`, `EVENT_ADMIN_NEW_WORDS.noStandardWaiver`, alone or with the extra one), by staff or the
+  customer channel; the guard is in the statement too (`e.needs_disclaimer`). The extra one still is.
+- **The checkout's ticks** (`orders/checkout-quote.ts` `waiverTicks`; `orders/bag-quote.ts` `orderWaiverTicks`): the
+  safety tick for a session the customer attends, or an event they attend that asks for the disclaimer; the Event
+  Waiver tick only for an event they attend with a waiver of its own. The quote answers them (`checkout.ticks`, kept
+  lines only) and the order asks the same (`website-order.ts` `ticksAsked`, every line), so a page and an order can't
+  differ. Until W90d4 the page showed the Event Waiver tick for any event, and the order asked and recorded it only
+  for an event with its own waiver.
+- **The order** (`website-order.ts`, `place-order.ts`): the customer's own event place records the standard waiver at
+  checkout only when the event asks for it (a safety tick sent anyway, for a session in the same order or from a page
+  drawn before the switch went off, records nothing on the event's place). The Health & Safety version is read before
+  T1 when the customer attends anything and ticked it, as before; unreadable, an order with a session they attend is
+  refused there as before, and one whose places are all events' is refused in T1 only if one of those events asks for
+  the disclaimer (an event that doesn't needs no version).
+- **A guest's waiver link** (`waivers/guest-waiver.ts`): an attendee's page asks the standard waiver only while the
+  event's switch is on (`waivers.healthAndSafety` null otherwise) and the event's own when it has one. Asked for
+  neither, a place that signed nothing has no page (`no_longer_valid`; its order owes no invite), and one that signed
+  something before the switch went off shows it signed. Sign takes the Health & Safety version only from a page that
+  showed that waiver: a version sent for a waiver not asked, or none for one asked, is `waiver_changed`, nothing
+  signed; and the switch is read again under the event's hold, so one that moved between the read and the hold is
+  `waiver_changed` too (never a standard signature with no version). An event that asks only its own waiver signs
+  it alone (audit `which: 'extra'`), and an unreadable Health & Safety page doesn't stop it.
+- **The order read** (`orders/order-view.ts`): an attendee's `waiverSigned` is null when the event doesn't ask for
+  the disclaimer and the place never signed one. The confirmation email's notes follow it as the page's do
+  (`email/compose.ts`: a place asked for nothing has no note, and its guest doesn't count for "Your guests need to
+  sign…"); the invite says `disclaimer` false for an event that asks only its own waiver.
+- **WQ185, the credits rows** (`orders/checkout-quote.ts` `creditRowsShown`, used in `bag-quote.ts`): a membership's or
+  a pass's row only with a public session kept in the order (a session credit pays for nothing else), an add-on
+  credit's only with a session booking kept in it. So a bag of a pass, a membership, a gift card, products or events
+  alone has no credit row (the W90d test: a pass alone, "Session pass 0 used - 5/5 left", greyed). With a session there,
+  a kind that can't cover it is still a row, greyed by `covers` (W90a3). Prices are unchanged: only the rows.
+- **WQ183, pictures** (`shop/booking.ts`): a day's sessions say their service type's Sanity id
+  (`sanityServiceTypeId`), so the site can keep the session type's picture with the bag line; and the confirmation
+  email (`email/pictures.ts`, the one read) asks for the session types' and pass types' first images, which their cards
+  show (none: Figma's empty box). The site's own reads are `web/CLAUDE.md`'s.
+- Tests: `events/admin.test.ts` "W90d4 (WQ178)" (both ways at the desk: the list, today's events and gaps, check-in,
+  the flag, the profile); `orders/order-view.test.ts` "W90d4 (WQ178)" (the quote's ticks, the order, an unreadable
+  version, a guest's link and Sign each way, no invite for an event that asks nothing, a signature kept, the switch
+  moving under Sign); `orders/checkout-quote.test.ts` "W90d4 (WQ185)" and "W90d4 (WQ178)"; `app/api/sanity/webhook/
+  route.test.ts` (the switch each way); `email/event-waivers.test.ts`, `email/pictures.test.ts`, `email/outbox.test.ts`;
+  `testing/replay-allowances.test.ts` (the recordings made before 041: the column at its start, the list's new field).

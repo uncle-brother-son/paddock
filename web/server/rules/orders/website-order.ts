@@ -53,6 +53,7 @@ import {
   isPassProblem,
   mapBag,
   onlineOf,
+  orderWaiverTicks,
   productWords,
   quoteBag,
   readBagIds,
@@ -316,9 +317,14 @@ function holderDateOfBirth(input: BagQuoteInput): string | null {
 
 // --- The plan: what is read and decided before T1
 
-/** Whether the customer attends a session or an event in the order (the safety tick, and their waiver, L14). */
-const attendsAnything = (input: BagQuoteInput): boolean =>
-  (input.bookings ?? []).some((line) => line.accountHolderAttending !== false) || (input.events ?? []).some((line) => line.accountHolderAttending)
+/** Whether the customer attends a session in the order: its place always asks for the safety tick (L14; W90d4, WQ178). */
+const attendsSession = (input: BagQuoteInput): boolean => (input.bookings ?? []).some((line) => line.accountHolderAttending !== false)
+
+/**
+ * Whether the customer attends a session or an event in the order (their own details, L14). W90d4 (WQ178): no longer
+ * the safety tick by itself: an event asks for it only while its own switch is on (`ticksAsked`, read in T1).
+ */
+const attendsAnything = (input: BagQuoteInput): boolean => attendsSession(input) || (input.events ?? []).some((line) => line.accountHolderAttending)
 
 /**
  * W89a plan 2.2: a signed-in customer's held date of birth is never asked again and never sent back; the Worker uses
@@ -416,16 +422,25 @@ WHERE c.id = $1::uuid
 RETURNING c.id`
 
 /**
+ * W90d4 (WQ178): Confirm's two waiver ticks as this order asks them, by the checkout quote's own rule (`waiverTicks`,
+ * checkout-quote.ts; an order keeps every line): the safety tick when the customer attends a session, or an event that
+ * asks for the Sauna & Cold Plunge Disclaimer; the event's own waiver when they attend an event that has one.
+ */
+const ticksAsked = (plan: WebsitePlan, facts: BagExtras): { safety: boolean; eventWaiver: boolean } =>
+  orderWaiverTicks(plan.bag, facts, { booking: () => true, event: () => true })
+
+/**
  * The ticks the order needs that aren't ticked (W89a plan 1's Confirm; WQ94). W89d (W89a plan 3.3): the membership
- * agreement, whenever a membership is bought ("I agree to pay ... My card will be saved for renewals").
+ * agreement, whenever a membership is bought ("I agree to pay ... My card will be saved for renewals"). W90d4 (WQ178):
+ * an event with the disclaimer switched off doesn't ask the safety tick (`ticksAsked`).
  */
 function missingTicks(plan: WebsitePlan, facts: BasketFacts & BagExtras): Array<'terms' | 'safety' | 'eventWaiver' | 'membership'> {
   const agreed = plan.input.agreed
+  const asked = ticksAsked(plan, facts)
   const missing: Array<'terms' | 'safety' | 'eventWaiver' | 'membership'> = []
   if (agreed.terms !== true) missing.push('terms')
-  if (attendsAnything(plan.bag) && agreed.safety !== true) missing.push('safety')
-  const waiverEvent = (plan.bag.events ?? []).some((line, j) => line.accountHolderAttending && facts.bag_events?.find((row) => row.position === j)?.has_extra_waiver === true)
-  if (waiverEvent && agreed.eventWaiver !== true) missing.push('eventWaiver')
+  if (asked.safety && agreed.safety !== true) missing.push('safety')
+  if (asked.eventWaiver && agreed.eventWaiver !== true) missing.push('eventWaiver')
   if (plan.bag.membership && agreed.membership !== true) missing.push('membership')
   return missing
 }
@@ -529,6 +544,9 @@ async function websiteT1(tx: Tx, plan: WebsitePlan, deps: WebsiteOrderDeps, keyL
   if (fields.length > 0) throw websiteRefusal('details_needed', { fields })
   const ticks = missingTicks(plan, facts)
   if (ticks.length > 0) throw websiteRefusal('terms_needed', { ticks })
+  // W90d4 (WQ178): the safety tick is asked and ticked, and its version couldn't be read before T1 (an event's own
+  // switch is known only here; a session's was refused before T1, as always): nothing can be recorded, so nothing is.
+  if (ticksAsked(plan, facts).safety && !plan.safetyVersion) throw websiteRefusal('waiver_unavailable')
   if (plan.sorted.some((row) => row.problem?.reason === 'too_many_tries')) throw websiteRefusal('too_many_tries', { message: CODE_WORDS.too_many_tries })
   const discount = discountProblem(quote.problems)
   const codes = [
@@ -900,10 +918,13 @@ export async function placeWebsiteOrder(db: Db, sent: CustomerOrderInput | Guest
 
   // The Health & Safety version (WQ94), only when the customer attends something: read before T1, refused if unreadable.
   // W90a2 (WQ149): Book now's is the version the customer accepted before, read once (bookNowOrder).
+  // W90d4 (WQ178): unreadable, an order with a session the customer attends is refused here, as before. One whose only
+  // places are events' is decided in T1, where each event's own switch is read: an event that doesn't ask for the
+  // disclaimer needs no version, so it is never refused for one.
   let safetyVersion: string | null = bookNow?.version ?? null
   if (!safetyVersion && attendsAnything(bag) && input.agreed.safety === true) {
     safetyVersion = await deps.waiverVersion()
-    if (!safetyVersion) throw websiteRefusal('waiver_unavailable')
+    if (!safetyVersion && attendsSession(bag)) throw websiteRefusal('waiver_unavailable')
   }
 
   const plan: WebsitePlan = {

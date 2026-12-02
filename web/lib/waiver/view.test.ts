@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import type { WaiverViewOutput } from '@/contracts/order-view'
 import { WAIVER_COPY } from '@/lib/confirmation/words'
 
-import { accountOffer, pictureEventOf, visitDay, waiverBooking, waiverParagraphs } from './view'
+import { accountOffer, confirmWords, logInOffer, pictureEventOf, pictureSessionOf, signVersions, visitDay, waiverBooking, waiverParagraphs, waiversAsked } from './view'
 
 // W90c: what a guest's waiver page shows of its booking, from the Worker's waiver read alone. W90d3: and whether it
 // offers an account (WQ179), and whose picture it asks the site for (WQ180).
@@ -86,16 +86,112 @@ describe('"Save your details / Create an account" on the signed page (W90d3, WQ1
   })
 })
 
+// --- W90d4 (the waiver page helper's block): WQ184's Log in line, and WQ178's event that asks only its own waiver.
+
+describe('"Have an account? Log in to see your bookings." on the signed page (W90d4, WQ184)', () => {
+  const SIGNED: WaiverViewOutput = { ...SESSION, state: 'signed' }
+  const guestIs = (over: Partial<NonNullable<WaiverViewOutput['guest']>>): WaiverViewOutput => ({ ...SIGNED, guest: { ...SIGNED.guest!, ...over } })
+
+  it('is offered, with their email, to a guest whose email already has an account, with nobody signed in', () => {
+    expect(logInOffer(guestIs({ hasAccount: true }), false)).toBe('jim@gmail.com')
+  })
+
+  it('is not offered to a guest whose email has no account: they are offered Save your details', () => {
+    expect(logInOffer(SIGNED, false)).toBeNull()
+    expect(accountOffer(SIGNED, false)).toBe('jim@gmail.com')
+  })
+
+  it('is not offered with someone signed in on this browser, with no email, or with no guest at all', () => {
+    expect(logInOffer(guestIs({ hasAccount: true }), true)).toBeNull()
+    expect(logInOffer(guestIs({ hasAccount: true, email: null }), false)).toBeNull()
+    expect(logInOffer(guestIs({ hasAccount: true, email: '' }), false)).toBeNull()
+    expect(logInOffer({ state: 'no_longer_valid', guest: null, bookedBy: null, booking: null, waivers: null }, false)).toBeNull()
+  })
+
+  it('a guest with an email is offered one of the two, never both; someone signed in neither', () => {
+    for (const hasAccount of [true, false]) {
+      const view = guestIs({ hasAccount })
+      expect([accountOffer(view, false), logInOffer(view, false)].filter((offer) => offer !== null)).toEqual(['jim@gmail.com'])
+      expect([accountOffer(view, true), logInOffer(view, true)]).toEqual([null, null])
+    }
+  })
+
+  it('the words are Wayne’s, with Log in between them as the press', () => {
+    expect(`${WAIVER_COPY.haveAnAccount}${WAIVER_COPY.logIn}${WAIVER_COPY.toSeeYourBookings}`).toBe('Have an account? Log in to see your bookings.')
+  })
+})
+
+describe('what the page to sign asks, and what Sign sends (W90d4, WQ178)', () => {
+  const EVENT = withBooking({ kind: 'event', name: 'Aufguss', sanityId: 'event-aufguss', minutes: null, type: null })
+  const OWN = { sanityEventId: 'event-aufguss', version: '3f9a1c0b7d2e', signed: null }
+  const both: WaiverViewOutput = { ...EVENT, waivers: { healthAndSafety: { slug: 'health-and-safety', signed: null }, event: OWN } }
+  const eventOnly: WaiverViewOutput = { ...EVENT, waivers: { healthAndSafety: null, event: OWN } }
+  const noLongerValid: WaiverViewOutput = { state: 'no_longer_valid', guest: null, bookedBy: null, booking: null, waivers: null }
+
+  it('a session asks the club’s waiver; an event with a waiver of its own, both; an event with its disclaimer switched off, only its own', () => {
+    expect(waiversAsked(SESSION)).toEqual({ healthAndSafety: true, event: false })
+    expect(waiversAsked(both)).toEqual({ healthAndSafety: true, event: true })
+    expect(waiversAsked(eventOnly)).toEqual({ healthAndSafety: false, event: true })
+    expect(waiversAsked(noLongerValid)).toEqual({ healthAndSafety: false, event: false })
+  })
+
+  it('Sign sends the Health & Safety version only when that waiver was shown: null for an event that asks only its own, whatever the server read', () => {
+    expect(signVersions(SESSION, '2026-10-20')).toEqual({ version: '2026-10-20', eventVersion: null })
+    expect(signVersions(both, '2026-10-20')).toEqual({ version: '2026-10-20', eventVersion: '3f9a1c0b7d2e' })
+    expect(signVersions(eventOnly, '2026-10-20')).toEqual({ version: null, eventVersion: '3f9a1c0b7d2e' })
+    expect(signVersions(eventOnly, null)).toEqual({ version: null, eventVersion: '3f9a1c0b7d2e' })
+  })
+
+  it('the one tick names what is asked; the event’s waiver alone never names the club’s', () => {
+    expect(confirmWords(SESSION, WAIVER_COPY)).toBe('I confirm I have read and accept The Paddock waiver and Safety Terms.')
+    expect(confirmWords(both, WAIVER_COPY)).toBe('I confirm I have read and accept The Paddock waiver and Safety Terms, and the Event Waiver.')
+    expect(confirmWords(eventOnly, WAIVER_COPY)).toBe('I confirm I have read and accept the Event Waiver.')
+    expect(WAIVER_COPY.confirmEventOnly).not.toMatch(/Paddock|Safety/)
+  })
+})
+
+describe('the waiver page follows the read for what it asks and offers (W90d4)', () => {
+  const page = readFileSync(path.join(path.resolve(__dirname, '../..'), 'components/waiver/WaiverPage.tsx'), 'utf8')
+
+  it('what is shown, what the tick says and what Sign sends each go by the one read of what is asked (WQ178)', () => {
+    expect(page).toContain('const asked = view ? waiversAsked(view) : { healthAndSafety: false, event: false }')
+    // The "no words, nothing to sign" fault is for a place that is asked for the Health & Safety waiver.
+    expect(page).toContain("if (!view || (view.state === 'sign' && (asked.healthAndSafety ? !safety : !asked.event))) {")
+    expect(page).toContain('{asked.healthAndSafety && safety ? safety.text : null}')
+    expect(page).toContain('{confirmWords(view, COPY)}')
+    expect(page).toContain('const result = await sign({ link, ...signVersions(view, safety ? safety.version : null) })')
+    // Sign is sent from one place, with no version of its own making.
+    expect(page.match(/await sign\(/g)).toHaveLength(1)
+    expect(page).not.toMatch(/version: safety/)
+  })
+
+  it('the Log in line is the read’s to offer (WQ184): the one rule, in the one place, opening sign-in with that email', () => {
+    expect(page).toContain("const logIn = logInOffer(view, account.state.status === 'signed_in')")
+    expect(page).toContain('{logIn ? <LogInLine email={logIn} /> : null}')
+    expect(page.match(/<LogInLine /g)).toHaveLength(1)
+    expect(page).toContain('<InlineLinkButton onClick={() => signIn({ email })}>{COPY.logIn}</InlineLinkButton>')
+    expect(page.match(/signIn\(/g)).toHaveLength(1)
+  })
+})
+
 describe('the booking card’s picture (W90d3, WQ180)', () => {
   it('an event: its picture is asked for by its Sanity id', () => {
     expect(pictureEventOf(withBooking({ kind: 'event', name: 'Aufguss', sanityId: 'event-aufguss', minutes: null, type: null }))).toBe('event-aufguss')
   })
 
-  it('a session has none to ask for (the site reads no picture for a session), nor an event with no Sanity id, nor no booking', () => {
+  it("a session is not an event's to ask for, nor an event with no Sanity id, nor no booking", () => {
     expect(pictureEventOf(SESSION)).toBeNull()
     expect(pictureEventOf(withBooking({ kind: 'event', sanityId: null }))).toBeNull()
     expect(pictureEventOf(withBooking({ kind: 'event', sanityId: '' }))).toBeNull()
     expect(pictureEventOf({ state: 'no_longer_valid', guest: null, bookedBy: null, booking: null, waivers: null })).toBeNull()
+  })
+
+  it("W90d4 (WQ183): a session's is asked for by its session type's Sanity id; an event's, a type with none and no booking ask nothing here", () => {
+    expect(pictureSessionOf(SESSION)).toBe('service-contrast-therapy')
+    expect(pictureSessionOf(withBooking({ kind: 'event', sanityId: 'event-aufguss' }))).toBeNull()
+    expect(pictureSessionOf(withBooking({ sanityId: null }))).toBeNull()
+    expect(pictureSessionOf(withBooking({ sanityId: '' }))).toBeNull()
+    expect(pictureSessionOf({ state: 'no_longer_valid', guest: null, bookedBy: null, booking: null, waivers: null })).toBeNull()
   })
 })
 
@@ -136,6 +232,13 @@ describe('the waiver page’s files', () => {
     expect(page.match(/readEventPicture\(/g)).toHaveLength(1)
     expect(page).not.toMatch(/readEvent(Picture|Waiver)\([^)]*(link|held)/)
     expect(source('app/waiver/page.tsx')).toContain('readEventWaiver={readEventWaiver} readEventPicture={readEventPicture}')
+    // W90d4 (WQ183): a session's picture the same way: by its session type's Sanity id alone, in one place.
+    expect(page).toContain("const pictureSession = state.status === 'read' ? pictureSessionOf(state.view) : null")
+    expect(page).toContain('readSessionPicture(pictureSession)')
+    expect(page.match(/readSessionPicture\(/g)).toHaveLength(1)
+    expect(page).not.toMatch(/readSessionPicture\([^)]*(link|held)/)
+    expect(source('app/waiver/page.tsx')).toContain('readSessionPicture={readSessionPicture}')
+    expect(action).toContain("readSanity('serviceTypePictures')")
   })
 
   it('the signed page offers an account only as the read decides (WQ179): the one rule, in the one place', () => {

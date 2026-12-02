@@ -102,3 +102,21 @@ export const EVENT_SIGNED_VIEW: WaiverViewOutput = {
     event: { sanityEventId: 'event-aufguss', version: '3f9a1c0b7d2e', signed: { version: '3f9a1c0b7d2e', at: '2026-12-20T10:00:00Z' } },
   },
 }
+
+// --- W90d4 (the waiver page helper's block; WQ178): an event whose Sauna & Cold Plunge Disclaimer switch is off.
+
+/**
+ * Not drawn in Figma: a place at an event that asks only its own waiver. The Worker's read holds no Health & Safety
+ * waiver (`healthAndSafety: null`), so the page to sign shows the event's waiver alone.
+ */
+export const EVENT_ONLY_SIGN_VIEW: WaiverViewOutput = {
+  ...EVENT_SIGN_VIEW,
+  waivers: { healthAndSafety: null, event: { sanityEventId: 'event-aufguss', version: '3f9a1c0b7d2e', signed: null } },
+}
+
+/** The same place signed: only the event's own waiver was asked, and is what was recorded. */
+export const EVENT_ONLY_SIGNED_VIEW: WaiverViewOutput = {
+  ...EVENT_SIGN_VIEW,
+  state: 'signed',
+  waivers: { healthAndSafety: null, event: { sanityEventId: 'event-aufguss', version: '3f9a1c0b7d2e', signed: { version: '3f9a1c0b7d2e', at: '2026-12-20T10:00:00Z' } } },
+}

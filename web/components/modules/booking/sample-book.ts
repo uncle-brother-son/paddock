@@ -1,5 +1,5 @@
 import type { BookingDays, BookingQuote, BookReads, DaySessions, PrivateSession, PublicSession } from '@/lib/book/api'
-import type { BookAddOn } from '@/lib/book/book'
+import type { BookAddOn, SessionPictures } from '@/lib/book/book'
 import type { SizedImage } from '@/lib/sanity/image'
 
 // For the Book stories only: a month, its days and their sessions as Figma draws them (November 2026, Thursday the
@@ -24,11 +24,15 @@ const at = (date: string, time: string): string => `${date}T${time}:00+00:00`
 
 const TIMES = ['08:00', '09:15', '10:30', '11:30', '12:45'] as const
 
+/** W90d4 (WQ183): the public sessions' session type, as its Sanity document's id: the one with a picture (below). */
+export const SAMPLE_SERVICE_TYPE = 'service-contrast'
+
 export const samplePublic = (date: string, time: string, over: Partial<PublicSession> = {}): PublicSession => ({
   id: `public-${date}-${time}`,
   startsAt: at(date, time),
   minutes: 60,
   service: 'Contrast Therapy',
+  sanityServiceTypeId: SAMPLE_SERVICE_TYPE,
   band: 'Off-Peak',
   state: 'bookable',
   mostPeople: 3,
@@ -48,6 +52,8 @@ export const samplePrivate = (date: string, time: string, minutes: 60 | 120, ove
   startsAt: at(date, time),
   minutes,
   service: 'Contrast Therapy',
+  // W90d4 (WQ183): the private sessions' session type has no Sanity document here, so no picture.
+  sanityServiceTypeId: null,
   band: 'Off-Peak',
   state: 'bookable',
   mostPeople: 10,
@@ -147,6 +153,14 @@ const sampleAddOn = (id: string, name: string, price: string, colour: string | n
   price,
   picture: colour ? { ...drawn(colour, '<rect x="160" y="190" width="80" height="6" fill="#f1eee3"/>'), alt: '' } : null,
 })
+
+/**
+ * W90d4 (WQ183): the session types' pictures as the frame reads them (lib/book/read.ts): the public sessions' type has
+ * one, drawn here; no other type does.
+ */
+export const SAMPLE_SESSION_PICTURES: SessionPictures = {
+  [SAMPLE_SERVICE_TYPE]: { ...drawn('#3d4a3f', '<rect x="150" y="330" width="100" height="10" fill="#f1eee3"/>'), alt: 'The sauna, lit' },
+}
 
 /** The six add-ons Figma draws; the last has no picture in Sanity, so its picture's place is empty. */
 export const SAMPLE_ADD_ONS: BookAddOn[] = [

@@ -19,6 +19,7 @@ import {
   monthWeeks,
   privateBand,
   rowPrice,
+  sessionPicture,
   sessionTime,
   spotsLine,
   viewNote,
@@ -39,7 +40,7 @@ vi.mock('@/server/rules/shop/reads', () => ({ readShop: vi.fn(), readShopGiftCar
 vi.mock('@/server/rules/shop/events', () => ({ readShopEvents: vi.fn(), readShopEvent: vi.fn() }))
 vi.mock('@/server/rules/shop/booking', () => ({ readShopAddons }))
 
-const { bookAddOns, readBookAddOns } = await import('./read')
+const { bookAddOns, readBookAddOns, readBookSessionPictures } = await import('./read')
 
 beforeEach(() => {
   vi.stubEnv('NEXT_PUBLIC_SANITY_PROJECT_ID', 'project')
@@ -52,12 +53,26 @@ afterEach(() => {
   readShopAddons.mockReset()
 })
 
-const PUBLIC: PublicSession = { id: '3333b108-0000-4000-8000-000000000001', startsAt: '2026-11-26T07:00:00+00:00', minutes: 60, service: 'Contrast Therapy', band: 'Off-Peak', state: 'bookable', mostPeople: 6, spotsLeft: 6, price: '15.00' }
+// W90d4 (WQ183): each session names its session type's Sanity document (the sample read's `service-contrast` has a
+// picture); a session type with no Sanity document names none.
+const PUBLIC: PublicSession = {
+  id: '3333b108-0000-4000-8000-000000000001',
+  startsAt: '2026-11-26T07:00:00+00:00',
+  minutes: 60,
+  service: 'Contrast Therapy',
+  sanityServiceTypeId: 'service-contrast',
+  band: 'Off-Peak',
+  state: 'bookable',
+  mostPeople: 6,
+  spotsLeft: 6,
+  price: '15.00',
+}
 const PRIVATE: PrivateSession = {
   id: '2d8b075b-0000-4000-8000-000000000002',
   startsAt: '2026-11-26T07:00:00+00:00',
   minutes: 60,
   service: 'Contrast Therapy - Private 60 min',
+  sanityServiceTypeId: null,
   band: 'Off-Peak',
   state: 'bookable',
   mostPeople: 10,
@@ -193,6 +208,12 @@ describe("what W77a's routes answer", () => {
     expect(sessionsFrom(ok({ ...DAY, private: [{ minutes: 60, sessions: [{ ...PRIVATE, prices: [{ from: 1, to: 6 }] }] }] }), '2026-11-26')).toBeNull()
     expect(sessionsFrom(ok({ ...DAY, mostPeople: { public: 6 } }), '2026-11-26')).toBeNull()
     expect(sessionsFrom({ ok: false }, '2026-11-26')).toBeNull()
+    // W90d4 (WQ183): a session type's Sanity id is a text or null, as the route answers it: anything else spoils the day.
+    expect(sessionsFrom(ok({ ...DAY, public: [{ ...PUBLIC, sanityServiceTypeId: null }] }), '2026-11-26')?.public[0]?.sanityServiceTypeId).toBeNull()
+    expect(sessionsFrom(ok({ ...DAY, public: [{ ...PUBLIC, sanityServiceTypeId: 7 }] }), '2026-11-26')).toBeNull()
+    const older: Record<string, unknown> = { ...PUBLIC }
+    delete older.sanityServiceTypeId
+    expect(sessionsFrom(ok({ ...DAY, public: [older] }), '2026-11-26')).toBeNull()
   })
 
   it("a group's price: the answer for that session and that many people, or nothing", () => {
@@ -213,9 +234,10 @@ describe('"Your booking"', () => {
   const ADD_ONS = [addOn('towel', 'One Towel Hire', '3.00'), addOn('knoll', 'High Brown Knoll', '5.00'), addOn('coffee', 'Cold Brew', '4.50'), addOn('tea', 'Tea', '0.10')]
 
   it('the session chosen carries booking-quote\'s own total; a refusal chooses nothing', () => {
+    // W90d4 (WQ183): the session chosen keeps its session type's Sanity id, by which its picture is found for the bag.
     expect(chosenSession('public', PUBLIC, 3, QUOTE)).toEqual({
       view: 'public',
-      session: { id: PUBLIC.id, startsAt: PUBLIC.startsAt, minutes: 60, service: 'Contrast Therapy', band: 'Off-Peak' },
+      session: { id: PUBLIC.id, startsAt: PUBLIC.startsAt, minutes: 60, service: 'Contrast Therapy', band: 'Off-Peak', sanityServiceTypeId: 'service-contrast' },
       people: 3,
       group: null,
       total: '45.00',
@@ -308,6 +330,65 @@ describe('the add-ons the panel is given', () => {
   })
 })
 
+// W90d4 (WQ183): a session's line in the bag (and so the checkout's summary) shows its session type's first Sanity
+// picture. The frame reads them (lib/book/read.ts), the route says which session type a session is of, and the panel
+// keeps the picture with the line it adds.
+describe("W90d4 (WQ183): a session type's picture for the booking's line", () => {
+  it('the frame reads each session type\'s first picture as a card draws it, by its Sanity id; one with none is left out', async () => {
+    fetched.mockResolvedValue(answers.serviceTypePictures)
+    const pictures = await readBookSessionPictures()
+    expect(fetched).toHaveBeenCalledWith(expect.stringContaining('_type == "serviceType"'), {})
+    expect(Object.keys(pictures)).toEqual(['service-contrast', 'service-private-60'])
+    const picture = pictures['service-contrast']!
+    // The shop's card cut (4 by 5, lib/shop/cards.ts), which the bag draws 96px wide.
+    expect([picture.width, picture.height, picture.alt]).toEqual([360, 450, 'The sauna, lit'])
+    expect(picture.src).toContain('https://cdn.sanity.io/images/project/production/sauna-1200x1500.jpg')
+    expect(picture.srcSet.split(', ').map((one) => one.split(' ')[1])).toEqual(['360w', '240w', '480w', '720w', '960w'])
+  })
+
+  it('the frame stands without them: pictures that can\'t be read are none, and it says so once', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    fetched.mockRejectedValue(new Error('Sanity is not reachable'))
+    expect(await readBookSessionPictures()).toEqual({})
+    expect(said).toHaveBeenCalledTimes(1)
+    // An answer in a shape it shouldn't be is none too, never a fault in the frame.
+    fetched.mockResolvedValue([{ id: 7 }])
+    expect(await readBookSessionPictures()).toEqual({})
+    expect(said).toHaveBeenCalledTimes(2)
+  })
+
+  it('the session chosen has its session type\'s picture, or none: no Sanity id, an id with no picture, a line kept before ids were answered', async () => {
+    fetched.mockResolvedValue(answers.serviceTypePictures)
+    const pictures = await readBookSessionPictures()
+    const chosen = chosenSession('public', PUBLIC, 1, { ...QUOTE, people: 1, total: '15.00' })!
+    expect(sessionPicture(chosen, pictures)?.alt).toBe('The sauna, lit')
+    expect(sessionPicture(chosen, {})).toBeNull()
+    // A private session whose type has no Sanity document, and one whose document has no picture.
+    const group: BookingQuote = { session: PRIVATE.id, people: 4, reason: null, mostPeople: 10, total: '90.00', lines: [{ who: 'group', people: 4, each: null, total: '90.00' }] }
+    expect(sessionPicture(chosenSession('private', PRIVATE, 4, group)!, pictures)).toBeNull()
+    expect(sessionPicture({ session: { ...chosen.session, sanityServiceTypeId: 'service-private-120' } }, pictures)).toBeNull()
+    // A line the bag kept from an earlier visit holds no id at all.
+    const { id, startsAt, minutes, service, band } = chosen.session
+    expect(sessionPicture({ session: { id, startsAt, minutes, service, band } }, pictures)).toBeNull()
+    // An id is only ever read as its own entry, never as one of an object's built-in names.
+    expect(sessionPicture({ session: { ...chosen.session, sanityServiceTypeId: 'constructor' } }, pictures)).toBeNull()
+    expect(sessionPicture({ session: { ...chosen.session, sanityServiceTypeId: '__proto__' } }, pictures)).toBeNull()
+  })
+
+  it('the panel keeps it with the line it adds to the bag, however the booking leaves the panel', () => {
+    const web = path.resolve(__dirname, '../..')
+    const panel = readFileSync(path.join(web, 'components/modules/booking/BookingPanel.tsx'), 'utf8')
+    // One place makes what the bag shows for a booking, and Add to bag, a saved bag line and Book now's way to the checkout all use it.
+    expect(panel).toContain('picture: bagPicture(sessionPicture(session, sessionPictures)),')
+    expect(panel.match(/picture: /g)).toHaveLength(1)
+    expect(panel.match(/showOf\(chosen\)/g)).toHaveLength(2)
+    expect(panel).not.toContain('picture: null')
+    // The route's answer is where the id comes from (lib/book/api.ts), and the Worker's read answers it.
+    expect(readFileSync(path.join(web, 'lib/book/api.ts'), 'utf8')).toContain('(session.sanityServiceTypeId === null || isText(session.sanityServiceTypeId)) &&')
+    expect(readFileSync(path.join(web, 'lib/book/book.ts'), 'utf8')).toContain('return { view, session: { id, startsAt, minutes, service, band, sanityServiceTypeId }, people, group, total: quote.total }')
+  })
+})
+
 describe('where the panel gets things from, and where it sends them', () => {
   const web = path.resolve(__dirname, '../..')
   const filesIn = (folder: string): string[] =>
@@ -339,7 +420,7 @@ describe('where the panel gets things from, and where it sends them', () => {
   it('the days, sessions and prices are asked of the three public routes, never cached; Add to bag, Book now and Log in go to their one seam each', () => {
     expect(source('lib/book/api.ts')).toContain("fetch(address, { cache: 'no-store', ...(signal ? { signal } : {}) })")
     const panel = source('components/modules/booking/BookingPanel.tsx')
-    expect(panel).toContain("import { addBookingForCheckout, addToBag, CHECKOUT_PAGE, replaceBooking, type BagShow, type BookedSession, type BookingLine } from '@/lib/shop/bag'")
+    expect(panel).toContain("import { addBookingForCheckout, addToBag, bagPicture, CHECKOUT_PAGE, replaceBooking, type BagShow, type BookedSession, type BookingLine } from '@/lib/shop/bag'")
     // W90a2 (WQ149): Book now is its own press: the Worker's answer (lib/book/book-now.ts), then the checkout (the
     // session added, opening nothing) or the order placed at once.
     expect(panel).toMatch(/onAddToBag=\{toBag\}[\s\S]*onBookNow=\{\(\) => void bookNowPress\(\)\}/)
@@ -359,9 +440,12 @@ describe('where the panel gets things from, and where it sends them', () => {
     expect(host).toContain("else if (window.location.pathname === BOOK_ADDRESS) window.history.replaceState(null, '', '/')")
     expect(host).toContain("window.addEventListener('popstate', changed)")
     expect(host).toContain('const bookOpen = stepOpen || atBook')
-    // The frame puts it round everything, with the add-ons read beside the frame's own content.
-    expect(source('components/frame/FrameShell.tsx')).toMatch(/<FramePanelsHost bookAddOns=\{bookAddOns\}>[\s\S]*<\/FramePanelsHost>/)
-    expect(source('components/frame/Frame.tsx')).toContain('const [content, bookAddOns] = await Promise.all([readFrame(), readBookAddOns()])')
+    // The frame puts it round everything, with the add-ons read beside the frame's own content. W90d4 (WQ183): and
+    // the session types' pictures, which go to the panel.
+    expect(source('components/frame/FrameShell.tsx')).toMatch(/<FramePanelsHost bookAddOns=\{bookAddOns\} bookPictures=\{bookPictures\}>[\s\S]*<\/FramePanelsHost>/)
+    expect(source('components/frame/Frame.tsx')).toContain('const [content, bookAddOns, bookPictures] = await Promise.all([readFrame(), readBookAddOns(), readBookSessionPictures()])')
+    expect(source('components/frame/Frame.tsx')).toContain('<FrameShell variant={variant} content={content} bookAddOns={bookAddOns} bookPictures={bookPictures}>')
+    expect(host).toContain('{...(bookPictures ? { sessionPictures: bookPictures } : {})}')
   })
 
   // W90d2 (the W90d test run, test 7): Book now placed the order and the panel shut, but the page stayed where it was.

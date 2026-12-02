@@ -31,7 +31,7 @@ import { calendarFacts } from '@/server/rules/orders/order-view'
 import { HEALTH_AND_SAFETY_SLUG } from '@/server/rules/orders/waiver-version'
 import { WAIVER_WORDS } from '@/server/rules/orders/website-words'
 import { ENDED_SQL } from '@/server/rules/events/cancel-event'
-import { EXTRA_WAIVER_OUTSTANDING_SQL, HOLD_EVENTS_OF_ATTENDEES_SQL } from '@/server/rules/events/attendance'
+import { EXTRA_WAIVER_OUTSTANDING_SQL, HOLD_EVENTS_OF_ATTENDEES_SQL, STANDARD_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
 import { queueSignedWaiverEmail } from '@/server/rules/email/outbox'
 import { londonIso } from '@/server/rules/shop/events'
 import { LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
@@ -83,7 +83,7 @@ SELECT ea.name, ea.email, ${HAS_ACCOUNT_SQL('ea.email')} AS has_account,
        ${utcIso('ea.event_waiver_accepted_at')} AS extra_signed_at,
        eb.id AS booking_id, (eb.status <> 'confirmed' OR ea.cancelled_at IS NOT NULL OR e.cancelled_at IS NOT NULL) AS cancelled,
        btrim(c.first_name || ' ' || c.last_name) AS booked_by,
-       e.name AS title, e.sanity_event_id AS sanity_id, e.has_extra_waiver, e.extra_waiver_version,
+       e.name AS title, e.sanity_event_id AS sanity_id, e.has_extra_waiver, e.extra_waiver_version, e.needs_disclaimer,
        ${londonIso('e.starts_at')} AS starts_at, ${londonIso('e.ends_at')} AS ends_at, ${ENDED_SQL} AS ended
   FROM event_attendees ea
   JOIN event_bookings eb ON eb.id = ea.event_booking_id
@@ -114,6 +114,8 @@ type AttendeeRow = PlaceRow & {
   extra_signed_at: string | null
   has_extra_waiver: boolean
   extra_waiver_version: string | null
+  /** W90d4 (WQ178): the event asks for the Sauna & Cold Plunge Disclaimer (its own switch, events.needs_disclaimer). */
+  needs_disclaimer: boolean
 }
 
 export const NO_LONGER_VALID: WaiverViewOutput = { state: 'no_longer_valid', guest: null, bookedBy: null, booking: null, waivers: null }
@@ -152,9 +154,17 @@ export async function readWaiverView(db: Queryable, row: WaiverRow): Promise<Wai
   }
   const [place] = await db.query<AttendeeRow>(ATTENDEE_SQL, [row.rowId])
   if (!place || place.cancelled) return NO_LONGER_VALID
-  const signed = place.standard_signed && (!place.has_extra_waiver || place.extra_signed)
-  const state = signed ? 'signed' : place.ended ? 'no_longer_valid' : 'sign'
+  // W90d4 (WQ178): what this place is asked for. The standard waiver only while the event's own switch is on; the
+  // event's own waiver when it has one. Asked for nothing, a place that signed something before the switch went off
+  // still shows it; one that signed nothing has no page at all (no email is sent for it either).
+  const standardOwed = place.needs_disclaimer && !place.standard_signed
+  const extraOwed = place.has_extra_waiver && !place.extra_signed
+  const somethingSigned = place.standard_signed || place.extra_signed
+  const state = standardOwed || extraOwed ? (place.ended ? 'no_longer_valid' : 'sign') : somethingSigned ? 'signed' : 'no_longer_valid'
   if (state === 'no_longer_valid') return NO_LONGER_VALID
+  // To sign, the Health & Safety waiver is part of the page only when the event asks for it; signed, also when one
+  // was signed before the switch went off (it stays as it is).
+  const standardOnPage = place.needs_disclaimer || (state === 'signed' && place.standard_signed)
   return {
     state,
     guest: guestOf(place),
@@ -170,7 +180,7 @@ export async function readWaiverView(db: Queryable, row: WaiverRow): Promise<Wai
       calendar: place.starts_at ? calendarFacts('event', place.booking_id, place.title, place.starts_at, place.ends_at) : null,
     },
     waivers: {
-      healthAndSafety: { slug: HEALTH_AND_SAFETY_SLUG, signed: place.standard_signed ? { version: place.signed_version, at: place.signed_at } : null },
+      healthAndSafety: standardOnPage ? { slug: HEALTH_AND_SAFETY_SLUG, signed: place.standard_signed ? { version: place.signed_version, at: place.signed_at } : null } : null,
       event: place.has_extra_waiver
         ? {
             sanityEventId: place.sanity_id,
@@ -199,13 +209,17 @@ RETURNING bg.booking_id, bg.waiver_version`
  * Signs an event attendee's waivers: the standard one (kept as it was when already signed) and the event's own when it
  * has one, at its current version (as the desk records it). Only while the place, the booking and the event are live
  * and the event hasn't ended, and only when something is still to sign. `$2` the Health & Safety version.
+ * W90d4 (WQ178): the standard one only on an event that asks for it (STANDARD_WAIVER_OUTSTANDING_SQL): with the
+ * event's switch off it is left exactly as it is and only the event's own is signed, and `$2` is then null. Sign runs
+ * it only once it has seen, under the event's hold, that the switch is as its own read found it (signGuestWaiver), so
+ * an event that asks for the standard waiver always comes with a version.
  */
 const SIGN_ATTENDEE_SQL = `
 UPDATE event_attendees ea
-   SET waiver_accepted = true,
-       waiver_accepted_at = CASE WHEN ea.waiver_accepted THEN ea.waiver_accepted_at ELSE now() END,
-       waiver_method = CASE WHEN ea.waiver_accepted THEN ea.waiver_method ELSE '${GUEST_WAIVER_METHOD}' END,
-       waiver_version = CASE WHEN ea.waiver_accepted THEN ea.waiver_version ELSE $2::text END,
+   SET waiver_accepted = ea.waiver_accepted OR e.needs_disclaimer,
+       waiver_accepted_at = CASE WHEN ${STANDARD_WAIVER_OUTSTANDING_SQL} THEN now() ELSE ea.waiver_accepted_at END,
+       waiver_method = CASE WHEN ${STANDARD_WAIVER_OUTSTANDING_SQL} THEN '${GUEST_WAIVER_METHOD}' ELSE ea.waiver_method END,
+       waiver_version = CASE WHEN ${STANDARD_WAIVER_OUTSTANDING_SQL} THEN $2::text ELSE ea.waiver_version END,
        event_waiver_accepted = CASE WHEN e.has_extra_waiver THEN true ELSE ea.event_waiver_accepted END,
        event_waiver_accepted_at = CASE WHEN ${EXTRA_WAIVER_OUTSTANDING_SQL} THEN now() ELSE ea.event_waiver_accepted_at END,
        event_waiver_method = CASE WHEN ${EXTRA_WAIVER_OUTSTANDING_SQL} THEN '${GUEST_WAIVER_METHOD}' ELSE ea.event_waiver_method END,
@@ -215,7 +229,7 @@ UPDATE event_attendees ea
  WHERE ea.id = $1::uuid AND eb.id = ea.event_booking_id AND eb.status = 'confirmed' AND ea.cancelled_at IS NULL AND e.cancelled_at IS NULL
    AND NOT ${ENDED_SQL}
    AND NOT (e.has_extra_waiver AND e.extra_waiver_version IS NULL)
-   AND (ea.waiver_accepted IS NOT TRUE OR ${EXTRA_WAIVER_OUTSTANDING_SQL})
+   AND (${STANDARD_WAIVER_OUTSTANDING_SQL} OR ${EXTRA_WAIVER_OUTSTANDING_SQL})
 RETURNING ea.event_booking_id AS booking_id, ea.waiver_version, ea.event_waiver_version`
 
 /**
@@ -226,7 +240,8 @@ RETURNING ea.event_booking_id AS booking_id, ea.waiver_version, ea.event_waiver_
 export interface SignWaiverDeps {
   waiverVersion: () => Promise<string | null>
   requestId: string
-  pageVersion: string
+  /** W90d4 (WQ178): none when the page showed no Health & Safety waiver (an event that asks only its own). */
+  pageVersion?: string | null | undefined
   pageEventVersion?: string | null | undefined
 }
 
@@ -239,9 +254,9 @@ function changed(): ApiError {
   return new ApiError('CONFLICT', WAIVER_WORDS.waiver_changed, { details: { reason: 'waiver_changed', message: WAIVER_WORDS.waiver_changed } })
 }
 
-/** W89f: the event's own waiver version under the event's hold (it can't change while held). */
+/** W89f: the event's own waiver version under the event's hold (it can't change while held). W90d4 (WQ178): and its switch. */
 const EVENT_WAIVER_VERSION_SQL = `
-SELECT e.has_extra_waiver, e.extra_waiver_version FROM event_attendees ea JOIN event_bookings eb ON eb.id = ea.event_booking_id JOIN events e ON e.id = eb.event_id WHERE ea.id = $1::uuid`
+SELECT e.has_extra_waiver, e.extra_waiver_version, e.needs_disclaimer FROM event_attendees ea JOIN event_bookings eb ON eb.id = ea.event_booking_id JOIN events e ON e.id = eb.event_id WHERE ea.id = $1::uuid`
 
 /**
  * POST /api/v1/shop/waivers/sign: the guest signs their own waiver. Not `sign` (already signed, or no longer valid):
@@ -256,16 +271,27 @@ export async function signGuestWaiver(db: Db, row: WaiverRow, deps: SignWaiverDe
   if (before.state !== 'sign') return before
   // An event whose own waiver's text hasn't reached the database yet can't be signed (as the desk refuses it).
   if (before.waivers?.event && before.waivers.event.version === null) throw unavailable()
-  const version = await deps.waiverVersion()
-  if (!version) throw unavailable()
-  if (deps.pageVersion !== version) throw changed()
+  // W90d4 (WQ178): the Health & Safety waiver is this place's to sign only when the read says so (a session guest's
+  // always; an event's while its own switch is on). What the page showed must be what is asked: a page that showed it
+  // sends its version, one that showed the event's own waiver alone sends none. Either way round, nothing is signed
+  // and the page reads again.
+  const asksStandard = Boolean(before.waivers?.healthAndSafety)
+  if ((typeof deps.pageVersion === 'string') !== asksStandard) throw changed()
+  let version: string | null = null
+  if (asksStandard) {
+    version = await deps.waiverVersion()
+    if (!version) throw unavailable()
+    if (deps.pageVersion !== version) throw changed()
+  }
 
   await db.transaction(async (tx) => {
     if (row.kind === 'guest') await tx.query(HOLD_BOOKING_OF_GUEST_SQL, [row.rowId])
     else {
       await tx.query(HOLD_EVENTS_OF_ATTENDEES_SQL, [[row.rowId]])
-      const [event] = await tx.query<{ has_extra_waiver: boolean; extra_waiver_version: string | null }>(EVENT_WAIVER_VERSION_SQL, [row.rowId])
+      const [event] = await tx.query<{ has_extra_waiver: boolean; extra_waiver_version: string | null; needs_disclaimer: boolean }>(EVENT_WAIVER_VERSION_SQL, [row.rowId])
       if (event?.has_extra_waiver && event.extra_waiver_version !== (deps.pageEventVersion ?? null)) throw changed()
+      // W90d4 (WQ178): the event's switch moved between the read above and this hold (it can't move while held).
+      if (event && event.needs_disclaimer !== asksStandard) throw changed()
     }
     const [signed] = await tx.query<{ booking_id: string; waiver_version: string | null; event_waiver_version?: string | null }>(
       row.kind === 'guest' ? SIGN_GUEST_SQL : SIGN_ATTENDEE_SQL,
@@ -287,7 +313,13 @@ export async function signGuestWaiver(db: Db, row: WaiverRow, deps: SignWaiverDe
         method: GUEST_WAIVER_METHOD,
         ...(row.kind === 'guest'
           ? { bookingId: signed.booking_id, version: signed.waiver_version }
-          : { which: before.waivers?.event ? 'both' : 'standard', eventBookingId: signed.booking_id, version: signed.waiver_version, eventWaiverVersion: signed.event_waiver_version ?? null }),
+          : {
+              // W90d4 (WQ178): `extra`: an event that asks only its own waiver (the desk's own three words for which).
+              which: before.waivers?.event ? (asksStandard ? 'both' : 'extra') : 'standard',
+              eventBookingId: signed.booking_id,
+              version: signed.waiver_version,
+              eventWaiverVersion: signed.event_waiver_version ?? null,
+            }),
       },
     })
     // W89f (W89e report, Noticed 1): the signed copy is owed, in this transaction, only because the guarded statement

@@ -1440,9 +1440,34 @@ describe('staff app helpers', () => {
         expect(shown({ search: 'mo mem' })).toEqual([['b2', 1]])
         // The page uses the helper, and the booking group shows the order's owed bar with the figure.
         const list = page('EventAttendeesPage.tsx')
-        expect(list).toContain('const visibleBookings = useMemo(() => visibleAttendeeBookings(result?.bookings ?? [], { search, filter, showCancelled }), [result, search, filter, showCancelled])')
+        // W90d4 (WQ178): with the event's disclaimer switch.
+        expect(list).toMatch(/const visibleBookings = useMemo\(\s+\(\) => visibleAttendeeBookings\(result\?\.bookings \?\? \[\], \{ search, filter, showCancelled, needsDisclaimer \}\),\s+\[result, search, filter, showCancelled, needsDisclaimer\]\s+\)/)
         expect(list).toContain('const refundOwed = refundOwedOn(b)')
         expect(list).toMatch(/\{refundOwed > 0 && b\.order_id \? \(\s+<div className="px-4 py-3 border-b border-border">\s+<OrderOwedBar orderId=\{b\.order_id\} owed=\{refundOwed\} onChanged=\{onOwedChanged\} where="on this booking" lineOfOrder \/>/)
+      })
+
+      it("W90d4 (WQ178): an event that doesn't ask for the Sauna & Cold Plunge Disclaimer: no place's standard waiver is outstanding on the list, its filter or the counts, and the page offers no Mark or Revoke for it; an older Worker's answer (no switch) asks, as before", async () => {
+        const { outstandingWaivers, eventNeedsDisclaimer, visibleAttendeeBookings } = await util('eventAttendance.ts')
+        const unsigned = attendee({ waiver_accepted: false, waiver_method: null })
+        expect([outstandingWaivers(unsigned, false), outstandingWaivers(unsigned, true), outstandingWaivers(unsigned)]).toEqual([
+          { standard: false, extra: false },
+          { standard: true, extra: false },
+          { standard: true, extra: false },
+        ])
+        // Its own waiver is still outstanding when unsigned.
+        expect(outstandingWaivers(attendee({ waiver_accepted: false, extra_waiver_state: 'pending' }), false)).toEqual({ standard: false, extra: true })
+        expect([eventNeedsDisclaimer({ needs_disclaimer: false }), eventNeedsDisclaimer({ needs_disclaimer: true }), eventNeedsDisclaimer({}), eventNeedsDisclaimer(null)]).toEqual([false, true, true, true])
+        const list = [booking({}, [unsigned])]
+        const outstanding = (needsDisclaimer?: boolean) =>
+          (visibleAttendeeBookings(list, { search: '', filter: 'waiver_outstanding', showCancelled: false, ...(needsDisclaimer === undefined ? {} : { needsDisclaimer }) }) as unknown[]).length
+        expect([outstanding(false), outstanding(true), outstanding()]).toEqual([0, 1, 1])
+        const page = readFileSync(path.join(appDir, 'frontend/pages/EventAttendeesPage.tsx'), 'utf8')
+        expect(page).toContain('const needsDisclaimer = eventNeedsDisclaimer(event)')
+        expect(page).toContain('{!needsDisclaimer ? null : missing.standard ? (')
+        expect(page).toContain("if (!a.waiver_accepted) return needsDisclaimer ? 'Pending' : 'Not needed'")
+        expect(page.match(/outstandingWaivers\(/g)?.length).toBe(page.match(/outstandingWaivers\([^)]*, needsDisclaimer\)/g)?.length)
+        // Overview's gap row after a waiver is marked: a standard waiver the Worker didn't call outstanding never becomes so.
+        expect(readFileSync(path.join(appDir, 'frontend/pages/OverviewPage.tsx'), 'utf8')).toContain('const standardNow = gap.standard_outstanding && !state.waiver_accepted')
       })
 
       it('row 18 (item 9): a cancelled place\'s "didn\'t go through" figure says what it is now: still being checked, still to refund, or settled later on the order, when the words go', async () => {

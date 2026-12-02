@@ -79,7 +79,11 @@ export const orderViewAttendeeSchema = z.strictObject({
   email: z.string().nullable(),
   price: money,
   priceLevel: z.enum(['public', 'pre_herd', 'herd']),
-  waiverSigned: z.boolean(),
+  /**
+   * The Sauna & Cold Plunge Disclaimer (the Health & Safety waiver). W90d4 (WQ178): null when the event doesn't ask
+   * for it (its own switch is off) and the place never signed one; one signed before the switch went off stays true.
+   */
+  waiverSigned: z.boolean().nullable(),
   /** The event's own waiver: null when it has none; false when it isn't signed at the event's current version. */
   eventWaiverSigned: z.boolean().nullable(),
   cancelled: z.boolean(),
@@ -225,10 +229,17 @@ export type OrderViewOutput = z.infer<typeof orderViewOutputSchema>
  * (W89f) the versions of what the page showed: `version`, the Health & Safety info page's Last updated date as the
  * page's own Sanity read gave it (W90c2, WQ157: the date staff set on the page, "2026-12-01", not when it was last
  * saved); `eventVersion`, for an event with its own waiver, `waivers.event.version` as this read gave it. Either one not
- * the version now: nothing signed (`waiver_changed`).
+ * the version now: nothing signed (`waiver_changed`). W90d4 (WQ178): `version` is sent only when the page showed the
+ * Health & Safety waiver (`waivers.healthAndSafety` was not null): an event that doesn't ask for it is signed with its
+ * own waiver alone, and what the page was shown no longer being what the place is asked is `waiver_changed` too.
  */
 export const waiverViewInputSchema = z.strictObject({ link: z.string().max(200) })
-export const waiverSignInputSchema = z.strictObject({ link: z.string().max(200), agreed: z.literal(true), version: z.string().max(100), eventVersion: z.string().max(200).nullable().optional() })
+export const waiverSignInputSchema = z.strictObject({
+  link: z.string().max(200),
+  agreed: z.literal(true),
+  version: z.string().max(100).nullable().optional(),
+  eventVersion: z.string().max(200).nullable().optional(),
+})
 
 /**
  * A waiver page (W89a plan 6.3; Figma Guest waiver "Sign", "Signed", "Link no longer valid"). `sign`: the waiver to
@@ -264,11 +275,15 @@ export const waiverViewOutputSchema = z.strictObject({
    * What is signed: the Health & Safety info page (WQ94: the page draws its text with the site's own read of the info
    * page at this slug; `version` is its Last updated date (WQ157), recorded when signed), and for an event with its own
    * waiver, that too (Events Settings' terms, then the event's extra waiver, as the event page shows them; `version` is
-   * the event's, as staff check it). `signed`: what was recorded, or null.
+   * the event's, as staff check it). `signed`: what was recorded, or null. W90d4 (WQ178): `healthAndSafety` is null
+   * for an event that doesn't ask for the Sauna & Cold Plunge Disclaimer (the event's own switch is off): to sign,
+   * the page then shows the event's own waiver alone. Signed, it is still there when the place signed one before the
+   * switch went off. An event that asks for neither has no page at all: its link is `no_longer_valid`, unless
+   * something was signed before.
    */
   waivers: z
     .strictObject({
-      healthAndSafety: z.strictObject({ slug: z.string(), signed: z.strictObject({ version: z.string().nullable(), at: z.string().nullable() }).nullable() }),
+      healthAndSafety: z.strictObject({ slug: z.string(), signed: z.strictObject({ version: z.string().nullable(), at: z.string().nullable() }).nullable() }).nullable(),
       event: z.strictObject({ sanityEventId: z.string().nullable(), version: z.string().nullable(), signed: z.strictObject({ version: z.string().nullable(), at: z.string().nullable() }).nullable() }).nullable(),
     })
     .nullable(),

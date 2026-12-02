@@ -3,7 +3,7 @@ import { expect, fn, userEvent, within } from 'storybook/test'
 
 import { painted } from '@/components/ui/story-kit'
 
-import { SAMPLE_PASS_CARDS, SAMPLE_PASS_CARDS_TWO_LENGTHS } from './sample-memberships'
+import { SAMPLE_PASS_CARDS, SAMPLE_PASS_CARDS_TWO_LENGTHS, SAMPLE_PASS_CARDS_WITH_PICTURES, SAMPLE_PASS_PICTURES } from './sample-memberships'
 import { SessionPasses } from './SessionPasses'
 import { box, DESKTOP, fontsIn, inDark, MOBILE, near } from './story-parts'
 
@@ -105,6 +105,29 @@ export const AddToBag: Story = {
     await userEvent.click(card(1).getByRole('button', { name: 'Add to bag' }))
     await expect(args.onAdd).toHaveBeenLastCalledWith({ sessionPass: 'pass-10-all' }, expect.anything())
     await expect(card(1).getByRole('button', { name: 'Add to bag' })).toHaveAccessibleDescription('10 Session')
+  },
+}
+
+/**
+ * W90d4 (WQ183): Add to bag hands the bag the pass type's first Sanity picture with the line (its address, widths and
+ * words: what the bag and the checkout's summary draw in the line's box), or none for a pass type with no picture.
+ * The card itself draws no picture, as Figma has it.
+ */
+export const AddToBagWithItsPicture: Story = {
+  name: "Add to bag: the pass type's picture goes with the line",
+  globals: DESKTOP,
+  args: { cards: SAMPLE_PASS_CARDS_WITH_PICTURES },
+  play: async ({ canvasElement, args }) => {
+    const card = (index: number) => within(parts(canvasElement).cards[index]!)
+    const { src, srcSet, alt } = SAMPLE_PASS_PICTURES['pass-5-core']!
+    await userEvent.click(card(0).getByRole('button', { name: 'Add to bag' }))
+    await expect(args.onAdd).toHaveBeenLastCalledWith({ sessionPass: 'pass-5-core' }, expect.objectContaining({ name: 'Core - 5 Session', picture: { src, srcSet, alt } }))
+    // The same card's All-Access pass has no picture in Sanity: its line has none.
+    await userEvent.click(card(0).getByText('All-Access'))
+    await userEvent.click(card(0).getByRole('button', { name: 'Add to bag' }))
+    await expect(args.onAdd).toHaveBeenLastCalledWith({ sessionPass: 'pass-5-all' }, expect.objectContaining({ name: 'All-Access - 5 Session', picture: null }))
+    // No picture is drawn on the card.
+    await expect(parts(canvasElement).section.querySelector('img')).toBeNull()
   },
 }
 
