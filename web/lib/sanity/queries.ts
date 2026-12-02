@@ -91,9 +91,10 @@ const richTextAt = (field: string): string => `coalesce(${field}[]${RICH_TEXT}, 
 
 /**
  * W90c2 (WQ157): the text of an info page's section: the one rich text, whose blocks may also be sub-headings (the
- * Studio's `h3` style, studio/schemaTypes/objects/infoSection.ts). Any other style is a paragraph.
+ * Studio's `h3` style, studio/schemaTypes/objects/infoSection.ts; W90c10, WQ173: `h4`, one with no number). Any other
+ * style is a paragraph.
  */
-const SECTION_TEXT = richTextBlock('select(style == "h3" => "h3", "normal")')
+const SECTION_TEXT = richTextBlock('select(style in ["h3", "h4"] => style, "normal")')
 
 const seoAt = (field: string): string => `select(defined(${field}) => ${field}{title, description, "shareImage": ${pictureAt('shareImage')}}, null)`
 

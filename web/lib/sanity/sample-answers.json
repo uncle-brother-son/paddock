@@ -1317,6 +1317,22 @@
           },
           {
             "_type": "block",
+            "_key": "s2e",
+            "style": "h4",
+            "listItem": null,
+            "level": null,
+            "children": [
+              {
+                "_type": "span",
+                "_key": "s2es",
+                "text": "Group bookings",
+                "marks": []
+              }
+            ],
+            "markDefs": []
+          },
+          {
+            "_type": "block",
             "_key": "s2c",
             "style": "h3",
             "listItem": null,

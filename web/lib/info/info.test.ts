@@ -16,7 +16,7 @@ import { hasWords, infoMenuEntries, isDay, lastUpdatedLine, numberedBlocks, numb
 const web = path.resolve(__dirname, '../..')
 const source = (file: string): string => readFileSync(path.join(web, file), 'utf8')
 
-const block = (key: string, text: string, style: 'normal' | 'h3' = 'normal'): SectionText[number] => ({ _type: 'block', _key: key, style, listItem: null, level: null, children: [{ _type: 'span', _key: `${key}s`, text, marks: [] }], markDefs: [] })
+const block = (key: string, text: string, style: SectionText[number]['style'] = 'normal'): SectionText[number] => ({ _type: 'block', _key: key, style, listItem: null, level: null, children: [{ _type: 'span', _key: `${key}s`, text, marks: [] }], markDefs: [] })
 
 describe('"Last updated" and the waiver\'s version (WQ157)', () => {
   it('the line is Figma\'s: "Last updated: 20 October 2026", the day with no leading zero, whatever the clock\'s zone', () => {
@@ -91,6 +91,32 @@ describe('the sections and their numbers (WQ157)', () => {
     expect(numbered[2]?.blocks.map((one) => one.number)).toEqual([null, '3.1'])
     // The words themselves are as typed: the number is beside them, never in them.
     expect(numbered[0]?.blocks[0]?.children[0]?.text).toBe('Making a Booking')
+  })
+
+  it('W90c10 (WQ173): a sub-heading with no number has none and is not counted: 5.1, none, 5.2', () => {
+    const mixed = [
+      block('m1', 'Sauna Sessions', 'h3'),
+      block('m2', 'Allow time to cool down.'),
+      block('m3', 'Swimwear', 'h4'),
+      block('m4', 'Swimwear must be worn.'),
+      block('m5', 'Towels', 'h4'),
+      block('m6', 'Bring your own.'),
+      block('m7', 'Leaving the Sauna', 'h3'),
+    ]
+    expect(numberedBlocks(mixed, 5).map((one) => [one.style, one.number])).toEqual([
+      ['h3', '5.1'],
+      ['normal', null],
+      ['h4', null],
+      ['normal', null],
+      ['h4', null],
+      ['normal', null],
+      ['h3', '5.2'],
+    ])
+    // One before any numbered sub-heading changes nothing either; with no section, nothing is numbered.
+    expect(numberedBlocks([block('n1', 'Swimwear', 'h4'), block('n2', 'Making a Booking', 'h3')], 1).map((one) => one.number)).toEqual([null, '1.1'])
+    expect(numberedBlocks(mixed, null).map((one) => one.number)).toEqual(Array(7).fill(null))
+    // Its words are as typed.
+    expect(numberedBlocks(mixed, 5)[2]?.children[0]?.text).toBe('Swimwear')
   })
 
   it('text that is in no section has headings with no number (Lost & Found)', () => {
@@ -175,9 +201,13 @@ describe('the Studio (WQ157)', () => {
     const section = studio('schemaTypes/objects/infoSection.ts')
     expect(section).toContain("{ title: 'Paragraph', value: 'normal' },")
     expect(section).toContain("{ title: 'Sub-heading', value: 'h3' },")
+    // W90c10 (WQ173): and the one with no number.
+    expect(section).toContain("{ title: 'Sub-heading (no number)', value: 'h4' },")
+    expect(section).toContain('A Sub-heading (no number) looks the same but has none, and is not counted')
     expect(section).toContain("lists: [{ title: 'Bullets', value: 'bullet' }],")
     expect(studio('schemaTypes/index.ts')).toMatch(/\n {2}infoSectionText,\n {2}infoSection,\n/)
-    // The site reads that style, and any other as a paragraph.
-    expect(source('lib/sanity/queries.ts')).toContain(`richTextBlock('select(style == "h3" => "h3", "normal")')`)
+    // The site reads those two styles, and any other as a paragraph; both start a group under a heading.
+    expect(source('lib/sanity/queries.ts')).toContain(`richTextBlock('select(style in ["h3", "h4"] => style, "normal")')`)
+    expect(source('components/info/SectionText.tsx')).toContain("if (block.style === 'h3' || block.style === 'h4') {")
   })
 })

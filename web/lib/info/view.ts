@@ -38,7 +38,10 @@ export type SectionBlock = SectionText[number] & { number: string | null }
 /** A section as the page draws it: "1. Health & Medical Conditions" and its text. */
 export type NumberedSection = { key: string; number: number; label: string; blocks: SectionBlock[] }
 
-/** A section's text with each sub-heading numbered from its order in the section (`within` 1: "1.1", "1.2"); null: no numbers. */
+/**
+ * A section's text with each sub-heading numbered from its order in the section (`within` 1: "1.1", "1.2"); null: no
+ * numbers. W90c10 (WQ173): a sub-heading with no number (`h4`) has none and is not counted (1.1, none, 1.2).
+ */
 export function numberedBlocks(blocks: SectionText, within: number | null): SectionBlock[] {
   let count = 0
   return blocks.map((block) => {

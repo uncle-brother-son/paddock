@@ -16,6 +16,8 @@ export const paragraph = (key: string, text: string): RichText[number] => block(
 const bullet = (key: string, text: string): SectionText[number] => ({ ...block(key, text), listItem: 'bullet', level: 1 })
 /** A sub-heading inside a section's text (the Studio's Sub-heading style). */
 const sub = (key: string, text: string): SectionText[number] => ({ ...block(key, text), style: 'h3' })
+/** W90c10 (WQ173): a sub-heading with no number (the Studio's Sub-heading (no number)). */
+const plainSub = (key: string, text: string): SectionText[number] => ({ ...block(key, text), style: 'h4' })
 
 /** Not Figma's: the text of a section Figma draws shut. */
 const TO_COME = 'The words of this section are to come.'
@@ -119,6 +121,32 @@ export const TERMS: InfoPartsOf & { title: string } = {
     paragraph('c1', 'By completing your booking, you confirm that you have read and agree to these Terms & Conditions and acknowledge the applicable Health & Safety Waiver.'),
     paragraph('c2', 'We look forward to welcoming you to The Paddock Wellness Club.'),
   ],
+}
+
+/**
+ * W90c10 (WQ173): Terms & Conditions with its fifth section's text mixing numbered sub-headings and ones with no number
+ * (as the lead will enter Terms' bold lines). Not drawn by Figma: the section's words are this file's own stand-ins.
+ */
+export const TERMS_MIXED_SECTION = 5
+export const TERMS_MIXED: InfoPartsOf & { title: string } = {
+  ...TERMS,
+  sections: TERMS.sections.map((section, index) =>
+    index === TERMS_MIXED_SECTION - 1
+      ? {
+          ...section,
+          body: [
+            sub('t5a', 'Sauna Sessions'),
+            paragraph('t5b', 'Allow time to cool down between rounds.'),
+            plainSub('t5c', 'Swimwear'),
+            paragraph('t5d', 'Swimwear must be worn in every part of the club.'),
+            plainSub('t5e', 'Towels'),
+            paragraph('t5f', 'Bring a towel to sit on in the sauna.'),
+            sub('t5g', 'Leaving the Sauna'),
+            paragraph('t5h', 'Leave slowly and sit for a moment if you feel light-headed.'),
+          ],
+        }
+      : section,
+  ),
 }
 
 export const PRIVACY_HEADINGS = [

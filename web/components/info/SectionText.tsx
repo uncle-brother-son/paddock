@@ -29,7 +29,7 @@ type Group = { key: string; heading: SectionBlock | null; parts: Array<{ key: st
 function grouped(blocks: readonly SectionBlock[]): Group[] {
   const groups: Group[] = []
   for (const block of blocks) {
-    if (block.style === 'h3') {
+    if (block.style === 'h3' || block.style === 'h4') {
       groups.push({ key: block._key, heading: block, parts: [] })
       continue
     }
@@ -57,7 +57,8 @@ type SectionTextProps = {
 /**
  * W90c2 (WQ157): the text of an info page's section, as its frames draw it: paragraphs and bullets in Copy 14, and
  * sub-headings in Label 12 (Terms & Conditions' "1.1 Making a Booking", numbered by lib/info/view.ts; Lost & Found's
- * plain headings, with no number). Each sub-heading starts a group with the text under it.
+ * plain headings, with no number). Each sub-heading starts a group with the text under it. W90c10 (WQ173): the
+ * Studio's Sub-heading (no number), `h4`, is drawn and spaced as the numbered one, at the same heading level.
  *
  * Figma writes a group's paragraphs as one text 8px apart and its bullets 4px apart, in line heights; every text style
  * here is trimmed to its capitals, which makes those the spacing scale's 16 and 12 (as the site's rich text has them).

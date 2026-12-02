@@ -138,10 +138,12 @@ describe('W72a: galleries and categories', () => {
       ['normal', 'bullet', 'You confirm that you are fit to take part.'],
       ['normal', 'bullet', 'You must not use the facilities under the influence of alcohol.'],
     ])
-    // A sub-heading is the Studio's `h3`; a style the site doesn't know is a paragraph.
+    // A sub-heading is the Studio's `h3`, one with no number its `h4` (W90c10: briefs/W90c10-logs/tools/gen-info-samples.mjs);
+    // a style the site doesn't know is a paragraph.
     expect(texts(page.sections[1]!.body)).toEqual([
       ['h3', null, 'Making a booking'],
       ['normal', null, 'All standard sessions must be booked in advance.'],
+      ['h4', null, 'Group bookings'],
       ['h3', null, 'Session pricing'],
       ['normal', null, 'Prices vary. See the shop'],
     ])

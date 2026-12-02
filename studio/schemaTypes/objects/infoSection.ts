@@ -6,6 +6,8 @@ import { checkLinkSet, type LinkTo } from '../../lib/checks'
  * W90c2 (WQ157): the text of one section of an info page. The one rich text (paragraphs, bullets, bold, links) with one
  * more style, a sub-heading, for a page that draws them inside a section (Terms & Conditions: "1.1 Making a booking").
  * The site numbers the sub-headings from their order in the section (1.1, 1.2): nobody types a number.
+ * W90c10 (WQ173): and a sub-heading with no number (`h4`), drawn as the numbered one but never numbered or counted
+ * (Terms and Privacy's "Swimwear", "Payment information").
  */
 export const infoSectionText = defineType({
   name: 'infoSectionText',
@@ -17,6 +19,7 @@ export const infoSectionText = defineType({
       styles: [
         { title: 'Paragraph', value: 'normal' },
         { title: 'Sub-heading', value: 'h3' },
+        { title: 'Sub-heading (no number)', value: 'h4' },
       ],
       lists: [{ title: 'Bullets', value: 'bullet' }],
       marks: {
@@ -55,7 +58,7 @@ export const infoSection = defineType({
       name: 'body',
       title: 'Text',
       type: 'infoSectionText',
-      description: 'A Sub-heading is numbered by the site too (1.1, 1.2): leave its number out',
+      description: 'A Sub-heading is numbered by the site too (1.1, 1.2): leave its number out. A Sub-heading (no number) looks the same but has none, and is not counted',
       validation: (rule) => rule.required(),
     }),
   ],

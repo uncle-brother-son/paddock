@@ -79,9 +79,10 @@ export type RichText = z.infer<typeof richTextSchema>
 
 /**
  * W90c2 (WQ157): the text of an info page's section: rich text whose blocks may also be sub-headings (`h3`: Terms &
- * Conditions' "1.1 Making a booking"; the site numbers them from their order, lib/info/view.ts).
+ * Conditions' "1.1 Making a booking"; the site numbers them from their order, lib/info/view.ts), or sub-headings with
+ * no number (`h4`, W90c10: WQ173).
  */
-export const sectionTextSchema = z.array(richTextBlockSchema.extend({ style: z.enum(['normal', 'h3']) }))
+export const sectionTextSchema = z.array(richTextBlockSchema.extend({ style: z.enum(['normal', 'h3', 'h4']) }))
 export type SectionText = z.infer<typeof sectionTextSchema>
 
 export const seoSchema = z.object({ title: text, description: text, shareImage: pictureSchema.nullable() })

@@ -20,6 +20,8 @@ import {
   SAMPLE_INFO_MENU,
   TERMS,
   TERMS_HEADINGS,
+  TERMS_MIXED,
+  TERMS_MIXED_SECTION,
 } from './sample-info'
 
 // W90c2 (WQ157, WQ158): an info page as each of Figma's frames draws it (03 Designs - Stage 2), desktop and phone, on
@@ -246,6 +248,56 @@ export const TermsPhone: Story = {
     }
     await expect(document.documentElement.scrollWidth).toBe(390)
   },
+}
+
+/** What a sub-heading's look is made of: every one in a section must match the numbered one's. */
+const LOOK = ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'textTransform', 'color'] as const
+const look = (element: Element) => LOOK.map((name) => getComputedStyle(element)[name])
+
+/**
+ * W90c10 (WQ173): a section mixing numbered sub-headings and ones with no number ("5.1", "Swimwear", "Towels", "5.2"):
+ * every one is a heading of the page at the same level, in the same Label 12 and spaced the same (sub-sections 24px
+ * apart, each 12px above its text); the ones with no number are not counted.
+ */
+const playMixed: Story['play'] = async ({ canvas, canvasElement }) => {
+  await expect(canvas.getByRole('heading', { level: 1, name: 'Terms & Conditions' })).toBeVisible()
+  await fontsIn()
+  const { cards } = parts(canvasElement)
+  const open = cards[TERMS_MIXED_SECTION - 1]!
+  await openCard(open)
+  const subs = within(open).getAllByRole('heading', { level: 3 })
+  await expect(subs.map((heading) => heading.textContent)).toEqual(['5.1 Sauna Sessions', 'Swimwear', 'Towels', '5.2 Leaving the Sauna'])
+  await expect(subs.map((heading) => heading.tagName)).toEqual(Array(4).fill('H3'))
+  // The same type as the numbered one (Label 12: 12px, capitals), and the same height.
+  await expect([getComputedStyle(subs[0]!).fontSize, getComputedStyle(subs[0]!).textTransform]).toEqual(['12px', 'uppercase'])
+  await expect(subs.map(look)).toEqual(Array(4).fill(look(subs[0]!)))
+  await expect(subs.map((heading) => near(box(heading).height))).toEqual(Array(4).fill(near(box(subs[0]!).height)))
+  // The same space above and below: 24px under the card's heading, sub-sections 24px apart, each 12px above its text.
+  const label = (open.querySelector('button') as HTMLElement).children[0] as HTMLElement
+  await expect(near(box(subs[0]!).top - box(label).bottom)).toBe(24)
+  const groups = subs.map((heading) => heading.parentElement as HTMLElement)
+  await expect(groups.slice(1).map((group, index) => near(box(group).top - box(groups[index]!).bottom))).toEqual([24, 24, 24])
+  await expect(subs.map((heading) => near(box(heading.parentElement!.querySelector('p') as HTMLElement).top - box(heading).bottom))).toEqual([12, 12, 12, 12])
+  await expect(near(box(open).bottom - box(groups[3]!).bottom)).toBe(16)
+  // The other sections are as they were.
+  await expect(headings(cards)).toEqual(TERMS_HEADINGS.map((heading, index) => `${index + 1}. ${heading}`))
+  await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
+}
+
+export const MixedSubHeadingsDesktop: Story = {
+  name: 'Sub-headings with and without numbers, desktop (WQ173)',
+  args: { page: TERMS_MIXED, slug: 'terms-and-conditions' },
+  globals: DESKTOP,
+  parameters: { nextjs: { appDirectory: true, navigation: { pathname: '/info/terms-and-conditions' } } },
+  play: playMixed,
+}
+
+export const MixedSubHeadingsPhone: Story = {
+  name: 'Sub-headings with and without numbers, phone (WQ173)',
+  args: { page: TERMS_MIXED, slug: 'terms-and-conditions' },
+  globals: PHONE,
+  parameters: { nextjs: { appDirectory: true, navigation: { pathname: '/info/terms-and-conditions' } } },
+  play: playMixed,
 }
 
 /** Privacy (2048:47162): 16 sections, the first of plain paragraphs; no closing text. */
