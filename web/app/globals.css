@@ -828,10 +828,41 @@ body {
 /*
  * And when the new page arrives with its menu out of the window (Back or Forward to a page left at its foot;
  * settleKeptAcrossPages): there is no menu to show in its place, so the menu of the page being left goes as its page
- * does, with the same movement, and the page coming in covers it as it covers that page.
+ * does (W90c8: it fades out with it), and the page coming in fades in where it was.
  */
 [data-page-keeps="info-menu-leaves"]::view-transition-old(info-menu) {
-  animation: page-out var(--duration-long) var(--ease-smooth) both;
+  animation: page-fade-out var(--duration-short) var(--ease-smooth) both;
+}
+
+/*
+ * W90c8 (WQ171): between two info pages the rest of the page (the title, the sub-heading, the date, the content, the
+ * footer) does not rise. The page being left fades out over the short duration, then the page coming in fades in over
+ * the short duration, with the smooth curve; neither moves. Both together are the long duration, so the menu's layer
+ * above them (still, or gliding from where it stuck) ends with them. The still background of the page being left
+ * (W74d, `::view-transition-group(.page-out)`) is untouched: the old page fades off it and the new one fades in over
+ * it. Said by <html> as the menu is (both values: the menu kept, and the menu leaving with its page); to or from any
+ * other page nothing is said, and the page transition above is as it was.
+ */
+[data-page-keeps="info-menu"]::view-transition-old(.page-out),
+[data-page-keeps="info-menu-leaves"]::view-transition-old(.page-out) {
+  animation: page-fade-out var(--duration-short) var(--ease-smooth) both;
+}
+
+[data-page-keeps="info-menu"]::view-transition-new(.page-in),
+[data-page-keeps="info-menu-leaves"]::view-transition-new(.page-in) {
+  animation: page-fade-in var(--duration-short) var(--ease-smooth) var(--duration-short) both;
+}
+
+@keyframes page-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes page-fade-in {
+  from {
+    opacity: 0;
+  }
 }
 
 /*

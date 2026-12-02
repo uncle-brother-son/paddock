@@ -100,7 +100,11 @@ export function leavePage(page: HTMLElement): void {
 // It can only stay where it is seen. A menu that is not wholly in the window on the page being left (a footer link
 // at the foot of a long page; a phone scrolled past its Select) is no layer: it is part of its page, and the whole
 // page changes. And when the new page arrives with its menu out of the window (Back or Forward to a page left at
-// its foot), the menu of the page being left goes as that page does, drifting up and fading with it.
+// its foot), the menu of the page being left goes as that page does, fading out with it.
+//
+// W90c8 (WQ171): whenever <html> says either, the rest of the page does not rise: the page being left fades out over
+// the short duration, then the page coming in fades in over the short duration (app/globals.css, `page-fade-out` and
+// `page-fade-in`). Nothing here changed for it: what is said, and when, is W90c5's.
 
 /** On <html>: what stays in place across the page change now under way, from just before the page is left until the next change of page. */
 export const PAGE_KEEPS = 'data-page-keeps'

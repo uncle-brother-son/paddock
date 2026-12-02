@@ -7,7 +7,7 @@ import { expect, userEvent, waitFor, within } from 'storybook/test'
 import { PageTransitionView } from '@/components/frame/PageTransition'
 import { infoMenuEntries } from '@/lib/info/view'
 import { INFO_MENU, keepAcrossPages, leavePage, PAGE_IN, PAGE_KEEPS, PAGE_OUT } from '@/lib/motion/page-transition'
-import { DURATION_LONG, EASE_SMOOTH_CSS } from '@/lib/motion/tokens'
+import { DURATION_LONG, DURATION_SHORT, EASE_SMOOTH_CSS } from '@/lib/motion/tokens'
 
 import { InfoPageView } from './InfoPageView'
 import { HEALTH_AND_SAFETY, LOST_AND_FOUND, NOT_MOVED_YET, PRIVACY, SAMPLE_INFO_MENU, TERMS } from './sample-info'
@@ -16,6 +16,10 @@ import { HEALTH_AND_SAFETY, LOST_AND_FOUND, NOT_MOVED_YET, PRIVACY, SAMPLE_INFO_
 // footer link; on the site Back and Forward too) only the title, the sub-heading, the date and the content take the
 // page transition: the menu stays where it is, with the new page marked. To or from any other page the whole page
 // moves, the menu with it, as every page does.
+//
+// W90c8 (WQ171): and between two info pages the title and the content do not rise: the page being left fades out over
+// the short duration (320 ms), then the page coming in fades in over the short duration, opacity only. To or from any
+// other page the page transition is as it was.
 //
 // On the site React starts the transition when a navigation lands; the React that Storybook runs can't yet, so this
 // does by hand what React does there, as the Frame / Page transition page does: it names the page going and the page
@@ -189,10 +193,68 @@ const menuLayerPlaces = () => {
 /** Whether a layer's place is an element's, to the pixel the browser rounds it to. */
 const isAt = (place: number, top: number) => Math.abs(place - top) <= 1
 
+const SHORT = DURATION_SHORT * 1000
+const NOT_CHANGES = new Set(['offset', 'computedOffset', 'easing', 'composite'])
+
+/** One page's picture's animation: its keyframes' name, how long it takes, how long it waits, its curve and what it changes. */
+const motionOf = (animation: CSSAnimation) => {
+  const effect = animation.effect as KeyframeEffect
+  const timing = effect.getComputedTiming()
+  const frames = effect.getKeyframes()
+  const changes = [...new Set(frames.flatMap((frame) => Object.keys(frame).filter((key) => !NOT_CHANGES.has(key))))].sort()
+  return { name: animation.animationName, duration: timing.duration, delay: timing.delay ?? 0, easing: frames[0]!.easing, changes }
+}
+/** How the page going and the page coming each move, while one gives way to the other. */
+const pagesMotion = () => {
+  const [out] = animationsOf(NAMES.out) as [CSSAnimation]
+  const [into] = animationsOf(NAMES.in) as [CSSAnimation]
+  return { out: motionOf(out), in: motionOf(into) }
+}
+/** WQ171, between two info pages: out over the short duration at once, then in over the short duration; opacity only. */
+const FADES = {
+  out: { name: 'page-fade-out', duration: SHORT, delay: 0, easing: EASE_SMOOTH_CSS, changes: ['opacity'] },
+  in: { name: 'page-fade-in', duration: SHORT, delay: SHORT, easing: EASE_SMOOTH_CSS, changes: ['opacity'] },
+}
+/** To or from any other page, the page transition as it was: the page going drifts up and fades, the page coming rises. */
+const RISES = {
+  out: { name: PAGE_OUT, duration: LONG, delay: 0, easing: EASE_SMOOTH_CSS, changes: ['opacity', 'translate'] },
+  in: { name: PAGE_IN, duration: LONG, delay: 0, easing: EASE_SMOOTH_CSS, changes: ['translate'] },
+}
+
+/**
+ * The two pages' opacity at a moment of the transition (ms from its start): every animation of it is paused there,
+ * read, and left paused for the next look; `playOn` lets them run on to their end.
+ */
+const seenAt = (ms: number) => {
+  const all = document.getAnimations().filter((animation) => ((animation.effect as KeyframeEffect | null)?.pseudoElement ?? '').startsWith('::view-transition'))
+  for (const animation of all) {
+    animation.pause()
+    animation.currentTime = ms
+  }
+  const opacity = (pseudo: string) => Number(getComputedStyle(document.documentElement, pseudo).opacity)
+  return { out: opacity(`::view-transition-old(${NAMES.out})`), in: opacity(`::view-transition-new(${NAMES.in})`) }
+}
+const playOn = () => {
+  for (const animation of document.getAnimations()) {
+    if (!((animation.effect as KeyframeEffect | null)?.pseudoElement ?? '').startsWith('::view-transition')) continue
+    // A Web Animation's play(), not a story's: the rule reads any `.play()` as a story's.
+    // eslint-disable-next-line storybook/context-in-play-function
+    animation.play()
+  }
+}
+/** Out then in: half way through the fade out the new page is not seen yet; half way through the fade in the old page is gone. */
+const outThenIn = async () => {
+  const first = seenAt(SHORT / 2)
+  const second = seenAt(SHORT + SHORT / 2)
+  // On from where the second look left them (played from their end they would start again).
+  playOn()
+  await expect([first.out > 0 && first.out < 1, first.in, second.out, second.in > 0 && second.in < 1]).toEqual([true, 0, 0, true])
+}
+
 /**
  * From Terms & Conditions to Privacy Policy by the menu, then on by a footer link: the menu is a layer of its own,
- * above the two pages, and does not move; the new page is marked in it at once; the rest of the page takes the page
- * transition (the old content drifts up and fades, the new page slides up from below).
+ * above the two pages, and does not move; the new page is marked in it at once; the rest of the page fades out, then
+ * the new page fades in (W90c8, WQ171), neither moving.
  */
 export const MenuStays: Story = {
   name: 'Info page to info page: the menu stays where it is',
@@ -219,10 +281,9 @@ export const MenuStays: Story = {
     await expect(within(menuOf(canvasElement)).getByRole('link', { name: 'Terms & Conditions' })).not.toHaveAttribute('aria-current')
     // Above the page coming in, which would otherwise cover it as it rises.
     await expect(getComputedStyle(root, `::view-transition-group(${INFO_MENU})`).zIndex).toBe('1')
-    // The rest of the page takes the page transition, as between any two pages.
-    const [out] = animationsOf(NAMES.out) as [CSSAnimation]
-    const [into] = animationsOf(NAMES.in) as [CSSAnimation]
-    await expect([out.animationName, out.effect!.getComputedTiming().duration, into.animationName, into.effect!.getComputedTiming().duration]).toEqual([PAGE_OUT, LONG, PAGE_IN, LONG])
+    // W90c8 (WQ171): the rest of the page fades out, then the new page fades in, 320 ms each; neither moves.
+    await expect(pagesMotion()).toEqual(FADES)
+    await outThenIn()
     await transitionOver()
     const title = canvas.getByRole('heading', { level: 1, name: 'Privacy Policy' })
     await expect(title).toHaveFocus()
@@ -240,6 +301,7 @@ export const MenuStays: Story = {
     await expect(menuLayer()).toEqual(LAYER)
     const comesBack = menuLayerPlaces()
     await expect([isAt(comesBack.from, left), isAt(comesBack.to, rest)]).toEqual([true, true])
+    await expect(pagesMotion()).toEqual(FADES)
     await transitionOver()
     await expect(canvas.getByRole('heading', { level: 1, name: 'Terms & Conditions' })).toHaveFocus()
     await expect(box(menuOf(canvasElement)).top).toBe(rest)
@@ -265,6 +327,9 @@ export const FromAScrolledPage: Story = {
     await expect(menuLayer()).toEqual(LAYER)
     const goesBack = menuLayerPlaces()
     await expect([goesBack.from, isAt(goesBack.to, rest), rest > 300]).toEqual([180, true, true])
+    // W90c8: the menu glides over the long duration while the page fades out and the new one fades in, 320 ms each.
+    await expect(pagesMotion()).toEqual(FADES)
+    await outThenIn()
     await transitionOver()
     await expect([Math.round(window.scrollY), box(menuOf(canvasElement)).top]).toEqual([0, rest])
     await expect(canvas.getByRole('heading', { level: 1, name: 'Privacy Policy' })).toHaveFocus()
@@ -284,21 +349,27 @@ export const ToAndFromAnotherPage: Story = {
     await userEvent.click(footerLink(canvasElement, 'Another page'))
     await waitFor(() => expect(animationsOf(NAMES.out).length + animationsOf(NAMES.in).length).toBe(2))
     await expect([animationsOf(INFO_MENU), kept() !== null, menuOf(canvasElement)]).toEqual([[], false, null])
+    // W90c8: the page transition as it was, not the info pages' fade.
+    await expect(pagesMotion()).toEqual(RISES)
     await transitionOver()
     await expect(canvas.getByRole('heading', { level: 1, name: 'Another page' })).toHaveFocus()
     // And back to an info page.
     await userEvent.click(footerLink(canvasElement, 'Privacy Policy'))
     await waitFor(() => expect(animationsOf(NAMES.out).length + animationsOf(NAMES.in).length).toBe(2))
     await expect([animationsOf(INFO_MENU), kept() !== null, getComputedStyle(menuOf(canvasElement)).viewTransitionName]).toEqual([[], false, 'none'])
+    await expect(pagesMotion()).toEqual(RISES)
     await transitionOver()
-    // After an info page to an info page (the menu a layer), a way out to another page takes the layer away again.
+    // After an info page to an info page (the menu a layer, the pages fading), a way out to another page takes the
+    // layer away again, and the page rises as it did.
     await userEvent.click(footerLink(canvasElement, 'Terms & Conditions'))
     await waitFor(() => expect(animationsOf(INFO_MENU)).toHaveLength(1))
+    await expect(pagesMotion()).toEqual(FADES)
     await transitionOver()
     await expect(kept()).toBe(INFO_MENU)
     await userEvent.click(footerLink(canvasElement, 'Another page'))
     await waitFor(() => expect(animationsOf(NAMES.out).length + animationsOf(NAMES.in).length).toBe(2))
     await expect([animationsOf(INFO_MENU), kept() !== null]).toEqual([[], false])
+    await expect(pagesMotion()).toEqual(RISES)
     await transitionOver()
   },
 }
@@ -319,6 +390,8 @@ export const OutOfTheWindow: Story = {
     await userEvent.click(link)
     await waitFor(() => expect(animationsOf(NAMES.out).length + animationsOf(NAMES.in).length).toBe(2))
     await expect([animationsOf(INFO_MENU), kept(), getComputedStyle(menuOf(canvasElement)).viewTransitionName]).toEqual([[], null, 'none'])
+    // W90c8: nothing is kept, so the page transition as it was (WQ171 is the case W90c5 keeps the menu in).
+    await expect(pagesMotion()).toEqual(RISES)
     await transitionOver()
     await expect(canvas.getByRole('heading', { level: 1, name: 'Privacy Policy' })).toHaveFocus()
     await expect(Math.round(window.scrollY)).toBe(0)
@@ -348,6 +421,7 @@ export const PhoneSelectStays: Story = {
     const stays = menuLayerPlaces()
     await expect([stays.from === stays.to, isAt(stays.from, rest)]).toEqual([true, true])
     await expect(select()).toHaveValue('privacy-policy')
+    await expect(pagesMotion()).toEqual(FADES)
     await transitionOver()
     await expect(canvas.getByRole('heading', { level: 1, name: 'Privacy Policy' })).toHaveFocus()
     await expect(box(menuOf(canvasElement)).top).toBe(rest)

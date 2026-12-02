@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { BOOK_ADDRESS, isBookAddress, linkHref } from '@/lib/sanity/links'
 
 import { animatesHistoryStep, arriveInPlace, hashId, INFO_MENU, INFO_MENU_LEAVES, isWhollyInWindow, keepsInfoMenu, PAGE_AT_ONCE, PAGE_AT_ONCE_TYPES, PAGE_IN, PAGE_IN_ABOVE, PAGE_KEEPS, PAGE_LEAVING, PAGE_OUT, PAGE_OUT_SURFACES, PAGE_SURFACE, PAGE_TRANSITION, PAGE_TRANSITION_TYPES, pageOf, takeArrivalInPlace } from './page-transition'
+import { DURATION_LONG, DURATION_SHORT } from './tokens'
 
 // Brief W73b, item 5 (WQ20), and W78a (WQ67, WQ68): the page transition is on every link from page to page inside
 // the site and on the browser's Back and Forward, takes the long duration with the smooth curve, and is an instant
@@ -214,10 +215,12 @@ describe('the movement, in the stylesheet', () => {
     // Nothing in a view transition animates a clip or a mask: the one clip there is stands still (next test).
     expect(transitionRules.replace(/\s+/g, ' ').match(/clip-path: [^;]+;/g)).toEqual(['clip-path: inset(var(--page-in-above, 0px) 0 0 0);'])
     expect(transitionRules).not.toMatch(/mask/)
-    // The one opacity in a view transition is the page going's: nothing else there fades.
+    // The opacities in a view transition are the page going's, and (W90c8, WQ171) the fade out and the fade in
+    // between two info pages (tested below): nothing else there fades.
     expect(transitionRules).toContain('@keyframes page-out')
     expect(transitionRules).toContain('::view-transition-new(frame-menu)')
-    expect(transitionRules.match(/opacity/g)).toHaveLength(1)
+    expect(transitionRules.match(/opacity/g)).toHaveLength(3)
+    expect(transitionRules.match(/@keyframes page-fade-(out|in) \{[^}]*opacity/g)).toEqual(['@keyframes page-fade-out {\n  to {\n    opacity', '@keyframes page-fade-in {\n  from {\n    opacity'])
   })
 
   // After Back or Forward the new page arrives where it was left, so part of it lies above the window. The browser's
@@ -342,10 +345,54 @@ describe('the movement, in the stylesheet', () => {
       expect(rules).toMatch(/\[data-page-keeps="info-menu"\]::view-transition-new\(info-menu\) \{\s*animation: none;\s*\}/)
     })
 
-    it('a menu kept from the page being left, with none in the window to show in its place, goes as its page does and is covered as its page is', () => {
-      expect(rules).toMatch(/\[data-page-keeps="info-menu-leaves"\]::view-transition-old\(info-menu\) \{\s*animation: page-out var\(--duration-long\) var\(--ease-smooth\) both;\s*\}/)
-      // Its layer is given nothing else then: no place above the page coming in.
-      expect(rules.match(/\[data-page-keeps="info-menu-leaves"\]/g)).toHaveLength(1)
+    it('a menu kept from the page being left, with none in the window to show in its place, goes as its page does (W90c8: fades out with it)', () => {
+      expect(rules).toMatch(/\[data-page-keeps="info-menu-leaves"\]::view-transition-old\(info-menu\) \{\s*animation: page-fade-out var\(--duration-short\) var\(--ease-smooth\) both;\s*\}/)
+      // Its layer is given nothing else then: no place above the page coming in. (Its other two mentions are the two
+      // pages' fades, W90c8 below.)
+      expect(rules.match(/\[data-page-keeps="info-menu-leaves"\]::view-transition-[a-z]+\(info-menu\)/g)).toHaveLength(1)
+      expect(rules.match(/\[data-page-keeps="info-menu-leaves"\]/g)).toHaveLength(3)
+    })
+  })
+
+  // W90c8 (WQ171): between two info pages the title and the content (and the footer, which is the page's) fade out over
+  // the short duration, then the new ones fade in over the short duration, with the smooth curve and no movement. To or
+  // from any other page the page transition is as it was. Watched in a browser: the Info / Moving between info pages
+  // stories, and the site (briefs/W90c8-logs/ in the staff app's repo).
+  describe('WQ171: between two info pages the page fades out, then the new one fades in, and neither moves', () => {
+    const rules = css.replace(/\/\*[\s\S]*?\*\//g, '')
+    const ruleFor = (selector: RegExp) => new RegExp(`${selector.source} \\{([^}]*)\\}`).exec(rules)?.[1]?.replace(/\s+/g, ' ').trim()
+
+    it('only while <html> says the menu stays or leaves with its page: the two cases W90c5 names, from one info page to another', () => {
+      const out = /\[data-page-keeps="info-menu"\]::view-transition-old\(\.page-out\),\s*\[data-page-keeps="info-menu-leaves"\]::view-transition-old\(\.page-out\)/
+      const into = /\[data-page-keeps="info-menu"\]::view-transition-new\(\.page-in\),\s*\[data-page-keeps="info-menu-leaves"\]::view-transition-new\(\.page-in\)/
+      // Out over the short duration at once; in over the short duration once out is done: 320 ms, then 320 ms.
+      expect(ruleFor(out)).toBe('animation: page-fade-out var(--duration-short) var(--ease-smooth) both;')
+      expect(ruleFor(into)).toBe('animation: page-fade-in var(--duration-short) var(--ease-smooth) var(--duration-short) both;')
+      // Nothing else names the two fades, and nothing else changes either page's picture for a page kept.
+      expect(rules.match(/animation: page-fade-out /g)).toHaveLength(2)
+      expect(rules.match(/animation: page-fade-in /g)).toHaveLength(1)
+      expect(rules.match(/\[data-page-keeps="[a-z-]+"\]::view-transition-(old|new|group)\(\.page-(out|in)\)/g)).toHaveLength(4)
+    })
+
+    it('opacity only: no movement out or in, no clip, no mask', () => {
+      const fadeOut = /@keyframes page-fade-out \{[\s\S]*?\n\}/.exec(css)?.[0] ?? ''
+      const fadeIn = /@keyframes page-fade-in \{[\s\S]*?\n\}/.exec(css)?.[0] ?? ''
+      expect(fadeOut).toMatch(/^@keyframes page-fade-out \{\s*to \{\s*opacity: 0;\s*\}\s*\}$/)
+      expect(fadeIn).toMatch(/^@keyframes page-fade-in \{\s*from \{\s*opacity: 0;\s*\}\s*\}$/)
+      expect(`${fadeOut}${fadeIn}`).not.toMatch(/translate|transform|clip-path|mask/)
+    })
+
+    it('the two together take the long duration, which the menu\'s layer (still, or gliding) takes too; no new numbers', () => {
+      expect(DURATION_SHORT * 2).toBe(DURATION_LONG)
+      expect(rules).toMatch(/\[data-page-keeps="info-menu"\]::view-transition-group\(info-menu\) \{\s*animation-duration: var\(--duration-long\);/)
+    })
+
+    it('to or from any other page, the page transition is as it was; the still background of the page going is untouched', () => {
+      // The unqualified rules are unchanged (tested above); a page kept only ever overrides them, never the group.
+      expect(rules).toContain(`::view-transition-old(.${PAGE_OUT}) {\n  animation: page-out var(--duration-long) var(--ease-smooth) both;\n}`)
+      expect(rules).toContain(`::view-transition-new(.${PAGE_IN}) {\n  animation: page-in var(--duration-long) var(--ease-smooth) both;\n  clip-path: inset(var(--page-in-above, 0px) 0 0 0);\n}`)
+      expect(rules).not.toMatch(/\[data-page-keeps[^\]]*\]::view-transition-group\(\.page-out\)/)
+      // Reduced motion: every view transition animation is off, these with them (the rule below).
     })
   })
 
