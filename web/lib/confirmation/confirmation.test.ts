@@ -18,7 +18,12 @@ import { beforeYouArrive, cardWords, confirmationSections, confirmationTotals, h
 
 const WEB = path.resolve(__dirname, '../..')
 const TOKEN = 'made-up.link-token_1'
-const LINK = 'guest.3f0c6f0e-1b7a-4a59-8f8e-1f2a3b4c5d6e.made-up_signature'
+// W90d1: made up, but in the shape the Worker signs (server/http/link-token.ts): whose place it is, the row's id, and a
+// token with dots of its own (`v1.<the second it ends>.<a signature of 43 characters>`). Five parts between dots, not
+// three: while the link here had three, the page's own idea of a link was never tried on a real one, and it took none.
+const SIGNATURE = 'made-up_signature-'.padEnd(43, '0')
+const LINK = `guest.3f0c6f0e-1b7a-4a59-8f8e-1f2a3b4c5d6e.v1.1893456000.${SIGNATURE}`
+const ATTENDEE_LINK = `attendee.7c9e6679-7425-40de-944b-e07fc1f90ae7.v1.1893456000.${SIGNATURE}`
 const ORDER_ID = '0b6f1a52-7c1e-4d0a-9b1f-2f6f6a1c9d11'
 
 type Sent = { address: string; method: string; headers: Record<string, string>; body: string }
@@ -168,20 +173,24 @@ describe('the link in the address', () => {
   })
 
   it('a waiver link: the whole of what follows `#`, when it is one; the page’s own `#main` is not', () => {
+    // W90d1: as the Worker signs it, the link is five parts between dots (its token has two dots of its own).
+    expect([LINK.split('.').length, ATTENDEE_LINK.split('.').length]).toEqual([5, 5])
     const page = browser(`#${LINK}`)
     page.location.pathname = '/waiver'
     expect(takeWaiverLink()).toBe(LINK)
     expect(page.replaced).toEqual([[page.state, '', '/waiver']])
     expect(page.kept.get(WAIVER_LINK_KEY)).toBe(LINK)
     expect(takeWaiverLink()).toBe(LINK)
-    for (const hash of ['', '#main', '#guest', '#guest.row', '#staff.row.signature', `#guest.row.${'x'.repeat(200)}`]) {
+    // Not a link: nothing, the page's own anchor, a kind with no row or no token, another kind, one too long.
+    for (const hash of ['', '#main', '#guest', '#guest.row', '#guest.row.', '#guest..token', '#staff.row.signature', `#guest.row.${'x'.repeat(200)}`]) {
       const other = browser(hash)
-      expect(takeWaiverLink()).toBeNull()
+      expect(takeWaiverLink(), hash).toBeNull()
       expect(other.replaced).toEqual([])
     }
     // An event attendee's link.
-    browser('#attendee.row-1.signature')
-    expect(takeWaiverLink()).toBe('attendee.row-1.signature')
+    const attendee = browser(`#${ATTENDEE_LINK}`)
+    expect(takeWaiverLink()).toBe(ATTENDEE_LINK)
+    expect(attendee.kept.get(WAIVER_LINK_KEY)).toBe(ATTENDEE_LINK)
   })
 
   it('a browser that refuses the tab’s storage still reads the link (it lasts as long as the page)', () => {

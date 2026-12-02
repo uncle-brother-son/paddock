@@ -75,11 +75,15 @@ export function takeOrderToken(orderId: string): string | null {
 }
 
 /**
- * A waiver link's shape: whose place it is, the place, and its signature (server/http/link-token.ts: `guest.<row>.
- * <token>` or `attendee.<row>.<token>`). Anything else after `#` is not a link (the page's own "Skip to content" writes
- * `#main` there) and is left alone.
+ * A waiver link's shape: whose place it is, the place, and its token (server/http/link-token.ts: `guest.<row id>.
+ * <token>` or `attendee.<row id>.<token>`). The token has dots of its own (`v1.<the second it ends>.<signature>`), so a
+ * link is five parts between dots. W90d1: this asked for three, so the page took no link the Worker ever signed and
+ * showed "no longer valid" without asking it. Only what tells a link from anything else after `#` is looked for here
+ * (the page's own "Skip to content" writes `#main` there, which is left alone): whether a link opens anything is the
+ * Worker's to say, and a second copy of the token's own shape here could only fall out of step with it.
+ * server/http/link-token.test.ts holds that a link the Worker signs is one this takes.
  */
-const WAIVER_LINK = /^(guest|attendee)\.[^.\s]+\.[^.\s]+$/
+const WAIVER_LINK = /^(guest|attendee)\.[^.\s]+\.\S+$/
 
 /** The waiver link the page was opened with: read from the address (then taken off it and kept in the tab), or the one the tab kept. */
 export function takeWaiverLink(): string | null {

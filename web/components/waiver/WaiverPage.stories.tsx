@@ -32,8 +32,12 @@ import { WaiverPage, type WaiverText } from './WaiverPage'
 // server's read of an event's waiver and the calendar file are each story's own stand-ins, which note what they were
 // asked: the link goes to the two routes' stand-ins and nowhere else.
 
-/** A link as the email gives it: whose place, the place, its signature. */
-const LINK = 'guest.2f6c1e0a-row.Zm9yLXN0b3JpZXMtb25seQ'
+/**
+ * A link as the email gives it: whose place, the place's id, and its token, which has dots of its own (`v1.<the second
+ * it ends>.<a signature of 43 characters>`; server/http/link-token.ts). W90d1: made up, but in that shape: while the
+ * links here had three parts between dots, no story showed that the page took no real one.
+ */
+const LINK = `guest.2f6c1e0a-7b3d-4c5e-9f10-a1b2c3d4e5f6.v1.1893456000.${'made-up_for-stories-'.padEnd(43, '0')}`
 
 const JIM_SIGNED_IN: AccountState = { status: 'signed_in', me: { firstName: 'Jim', email: 'jim@gmail.com', sections: ['dashboard'] } }
 const SIGNED_IN: Account = { state: JIM_SIGNED_IN, check: fn(async () => JIM_SIGNED_IN), logOut: fn(async () => {}) }
@@ -664,8 +668,9 @@ export const Loading: Story = {
 
 // --- The link (brief item 4).
 
-/** What follows `#` in this story's own address, put there before the page is drawn. */
-const ADDRESS_LINK = 'attendee.9d41c7aa-row.b25seS1pbi10aGUtYWRkcmVzcw'
+/** What follows `#` in this story's own address, put there before the page is drawn: a link in the Worker's own shape (W90d1). */
+const ADDRESS_SIGNATURE = 'made-up_in-the-address-'.padEnd(43, '0')
+const ADDRESS_LINK = `attendee.9d41c7aa-2e5f-4b6a-8c7d-0f1e2d3c4b5a.v1.1893456000.${ADDRESS_SIGNATURE}`
 
 /**
  * The page reads its link from what follows `#` in the address (lib/confirmation/link.ts), takes it off the address at
@@ -693,11 +698,11 @@ export const TheLinkLeavesTheAddress: Story = {
     await expect(noted().reads).toEqual([ADDRESS_LINK])
     // It is off the address (so it is in no copied address, no bookmark, and nothing a later request could name).
     await expect(window.location.hash).toBe('')
-    await expect(window.location.href).not.toContain('b25seS1pbi10aGUtYWRkcmVzcw')
+    await expect(window.location.href).not.toContain(ADDRESS_SIGNATURE)
     // Kept in the tab, for a reload.
     await expect(window.sessionStorage.getItem(WAIVER_LINK_KEY)).toBe(ADDRESS_LINK)
     // Nothing the browser has asked for since the page was drawn names it.
-    const named = performance.getEntriesByType('resource').filter((entry) => entry.name.includes('b25seS1pbi10aGUtYWRkcmVzcw'))
+    const named = performance.getEntriesByType('resource').filter((entry) => entry.name.includes(ADDRESS_SIGNATURE))
     await expect(named).toEqual([])
   },
 }

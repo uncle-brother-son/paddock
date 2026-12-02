@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { LINK_TOKEN_PATTERN, linkSigningSecret, linkTokenFits, ORDER_TOKEN_DAYS, orderTokenFits, signLinkToken, signOrderToken, signWaiverLink, WAIVER_TOKEN_DAYS, waiverLinkFits } from './link-token'
+import { orderTokenKey, takeOrderToken, takeWaiverLink, WAIVER_LINK_KEY } from '@/lib/confirmation/link'
+import { confirmationAddress, receiptAddress, WAIVER_ADDRESS } from '@/lib/routes/checkout'
+import { LINK_TOKEN_PATTERN, linkSigningSecret, linkTokenFits, ORDER_TOKEN_DAYS, orderTokenFits, signLinkToken, signOrderToken, signWaiverLink, signWaiverLinkWith, WAIVER_TOKEN_DAYS, waiverLinkFits } from './link-token'
 
 // Brief W89c (W89a plan L11, section 7): the order's link token, signed and never stored. It fits its own scope and
 // order until it ends, and nothing else; without a secret of 32 characters nothing is signed and nothing fits.
@@ -12,6 +14,7 @@ const DAY_MS = 86_400_000
 
 afterEach(() => {
   vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
 })
 
 describe("the order's link token (W89c)", () => {
@@ -93,5 +96,57 @@ describe("a guest's waiver link (W89e; W89a plan L11, WQ135)", () => {
     vi.stubEnv('LINK_SIGNING_SECRET', SECRET)
     const link = (await signWaiverLink('attendee', ATTENDEE_ROW, NOW)) as string
     expect(`sign ${link} now`.replace(LINK_TOKEN_PATTERN, '[token]')).toBe(`sign attendee.${ATTENDEE_ROW}.[token] now`)
+  })
+})
+
+// Brief W90d1: a link signed here reaches a route only through a page, which reads it off the address first
+// (lib/confirmation/link.ts). The waiver page took a link of three parts between dots; a waiver link is five (its token
+// has two dots of its own: `v1.<when it ends>.<signature>`), so it took none the Worker ever signed and showed "This
+// link is no longer valid" without asking. Every test and story of the page had a made-up link of three parts. Here
+// the links are the signer's own, written into an address as the emails write them (rules/email/compose.ts) and read
+// by the pages' own reader: whatever is signed here must be what the page takes, whole, and what a route then opens.
+describe('a link signed here is the link its page takes off the address (W90d1)', () => {
+  const ROW = '20000000-0000-4000-8000-0000000000c3'
+  const SITE = 'https://paddock.test'
+
+  /** A browser's window opened at `address`, as far as lib/confirmation/link.ts uses it. */
+  function opened(address: string) {
+    const url = new URL(address)
+    const kept = new Map<string, string>()
+    const location = { pathname: url.pathname, search: url.search, hash: url.hash }
+    vi.stubGlobal('window', {
+      location,
+      // The address written back without what followed `#`.
+      history: { state: null, replaceState: () => void (location.hash = '') },
+      sessionStorage: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) },
+    })
+    return { location, kept }
+  }
+
+  it.each(['guest', 'attendee'] as const)('a waiver link (%s), as its email writes it: taken whole, off the address, kept in the tab, and it opens its row', async (kind) => {
+    vi.stubEnv('LINK_SIGNING_SECRET', SECRET)
+    // The emails' signer (compose.ts) and the one that reads the secret itself make the same link.
+    const link = await signWaiverLinkWith(kind, ROW, SECRET, NOW)
+    expect(await signWaiverLink(kind, ROW, NOW)).toBe(link)
+    const page = opened(`${SITE}${WAIVER_ADDRESS}#${link}`)
+    const taken = takeWaiverLink()
+    expect(taken).toBe(link)
+    expect(page.location.hash).toBe('')
+    expect(page.kept.get(WAIVER_LINK_KEY)).toBe(link)
+    expect(await waiverLinkFits(taken as string, NOW)).toEqual({ kind, rowId: ROW })
+  })
+
+  it("an order's token, as its email and the checkout write it (`#token=`): taken whole, and it opens its order", async () => {
+    vi.stubEnv('LINK_SIGNING_SECRET', SECRET)
+    const token = (await signOrderToken(ORDER, NOW)) as string
+    // The email's View your order and Download receipt (compose.ts), and the checkout's own way to the page.
+    for (const address of [`${SITE}/checkout/confirmation/${ORDER}#token=${token}`, `${SITE}${receiptAddress(ORDER)}#token=${token}`, `${SITE}${confirmationAddress(ORDER, token)}`]) {
+      const page = opened(address)
+      const taken = takeOrderToken(ORDER)
+      expect(taken, address).toBe(token)
+      expect(page.location.hash).toBe('')
+      expect(page.kept.get(orderTokenKey(ORDER))).toBe(token)
+      expect(await orderTokenFits(ORDER, taken as string, NOW)).toBe(true)
+    }
   })
 })

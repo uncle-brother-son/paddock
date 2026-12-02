@@ -4063,3 +4063,24 @@ website's: `web/CLAUDE.md`, "Paying on the checkout".
   card after the account's card changes), `orders/order-view.test.ts` (the renewal card by a link and signed in, before
   and after the account's card changes, and with no card kept on the order), `lib/checkout/payment.test.ts` (the page's
   address, and `redact_query_string`).
+
+## A waiver link is five parts, and the page that reads it first (W90d1)
+
+Brief W90d1 (W90d test 4: a fresh guest waiver link opened as "This link is no longer valid"). No rule, route,
+contract, switch or migration changes, and no link changes: every link already sent opens.
+
+- **The cause was the page, not the Worker.** A waiver link is `<guest|attendee>.<row id>.<token>` and the token is
+  `v1.<the second it ends>.<signature>`, so a link is five parts between dots. The waiver page reads it off the address
+  (`lib/confirmation/link.ts`, `takeWaiverLink`) before it asks anything, and its own idea of a link was three parts:
+  it took no link signed here, kept nothing, asked no route, and showed its own "no longer valid" words. Given the same
+  link, the live route answered `sign`. Every test and story of the page (W90c) had a made-up link of three parts, and
+  no real order could be opened while the switch was off.
+- **Now** the page tells a link from anything else after `#` by its kind, a row and a token, and leaves whether it
+  opens anything to `waiverLinkFits`. The order's token (`#token=…`) was never read by its shape and did not share this.
+- **Held by** `server/http/link-token.test.ts` ("a link signed here is the link its page takes off the address"): the
+  signer's own links, a guest's and an attendee's, written into an address as the emails write them, are taken whole by
+  the page's own reader and open their row; and the order's token the same way, from the email's two addresses and the
+  checkout's. A change to what is signed here, or to what the page looks for, that parts the two fails there.
+- Noticed, not changed (the W90d1 report): the emails read `LINK_SIGNING_SECRET` trimmed (`email/resend.ts`, `given`)
+  and the routes read it as it is stored (`http/link-token.ts`, `linkSigningSecret`). The live secret is stored clean,
+  so they are one key today.
