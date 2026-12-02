@@ -6,7 +6,7 @@ import { expect, userEvent, waitFor, within } from 'storybook/test'
 
 import { PageTransitionView } from '@/components/frame/PageTransition'
 import { infoMenuEntries } from '@/lib/info/view'
-import { INFO_MENU, keepAcrossPages, leavePage, PAGE_IN, PAGE_KEEPS, PAGE_OUT } from '@/lib/motion/page-transition'
+import { INFO_MENU, INFO_PAGE, keepAcrossPages, leavePage, PAGE_IN, PAGE_KEEPS, PAGE_OUT } from '@/lib/motion/page-transition'
 import { DURATION_LONG, DURATION_SHORT, EASE_SMOOTH_CSS } from '@/lib/motion/tokens'
 
 import { InfoPageView } from './InfoPageView'
@@ -20,6 +20,9 @@ import { HEALTH_AND_SAFETY, LOST_AND_FOUND, NOT_MOVED_YET, PRIVACY, SAMPLE_INFO_
 // W90c8 (WQ171): and between two info pages the title and the content do not rise: the page being left fades out over
 // the short duration (320 ms), then the page coming in fades in over the short duration, opacity only. To or from any
 // other page the page transition is as it was.
+//
+// W90c9 (WQ172): every change from one info page to another fades, the one with the menu out of the window on the page
+// being left too (a footer link at the foot of a long page): the menu is no layer then, and fades with its page.
 //
 // On the site React starts the transition when a navigation lands; the React that Storybook runs can't yet, so this
 // does by hand what React does there, as the Frame / Page transition page does: it names the page going and the page
@@ -55,7 +58,11 @@ const FOOTER_LINKS = [
   { href: ANOTHER_PAGE, label: 'Another page' },
 ]
 
-function SamplePages({ start }: { start: string }) {
+/**
+ * `tallFooter`: the footer at least a window high with its links at its foot, as the site's is (the newsletter and the
+ * house above the links), so at the foot of the page the menu's row has gone up out of the window, on a desktop too.
+ */
+function SamplePages({ start, tallFooter = false }: { start: string; tallFooter?: boolean }) {
   const holder = useRef<HTMLDivElement>(null)
   const [path, setPath] = useState(start)
 
@@ -123,7 +130,7 @@ function SamplePages({ start }: { start: string }) {
             </section>
           )}
         </main>
-        <footer data-theme={info ? 'fjord' : 'light'} className="flex flex-wrap gap-24 bg-surface-primary p-16">
+        <footer data-theme={info ? 'fjord' : 'light'} className={tallFooter ? 'flex min-h-dvh flex-wrap content-end gap-24 bg-surface-primary p-16' : 'flex flex-wrap gap-24 bg-surface-primary p-16'}>
           {FOOTER_LINKS.map((link) => (
             <a key={link.href} href={link.href} className="py-8 text-label-12 text-text-primary">
               {link.label}
@@ -376,10 +383,10 @@ export const ToAndFromAnotherPage: Story = {
 
 /**
  * The menu can only stay where it is seen. On a phone scrolled past the Select, a footer link to another info page
- * changes the whole page, the Select with it: it is no layer, and arrives with its page.
+ * changes the whole page, the Select with it: it is no layer, and fades out and in with its page (W90c9, WQ172).
  */
 export const OutOfTheWindow: Story = {
-  name: 'The menu out of the window: the whole page changes',
+  name: 'The menu out of the window: the whole page fades',
   globals: PHONE,
   play: async ({ canvas, canvasElement }) => {
     await expect(canvas.getByRole('heading', { level: 1, name: 'Terms & Conditions' })).toBeVisible()
@@ -389,9 +396,10 @@ export const OutOfTheWindow: Story = {
     await waitFor(() => expect(box(menuOf(canvasElement)).bottom).toBeLessThan(0))
     await userEvent.click(link)
     await waitFor(() => expect(animationsOf(NAMES.out).length + animationsOf(NAMES.in).length).toBe(2))
-    await expect([animationsOf(INFO_MENU), kept(), getComputedStyle(menuOf(canvasElement)).viewTransitionName]).toEqual([[], null, 'none'])
-    // W90c8: nothing is kept, so the page transition as it was (WQ171 is the case W90c5 keeps the menu in).
-    await expect(pagesMotion()).toEqual(RISES)
+    await expect([animationsOf(INFO_MENU), kept(), getComputedStyle(menuOf(canvasElement)).viewTransitionName]).toEqual([[], INFO_PAGE, 'none'])
+    // W90c9 (WQ172): the menu is not kept, but it is still info page to info page, so the pages fade (WQ171).
+    await expect(pagesMotion()).toEqual(FADES)
+    await outThenIn()
     await transitionOver()
     await expect(canvas.getByRole('heading', { level: 1, name: 'Privacy Policy' })).toHaveFocus()
     await expect(Math.round(window.scrollY)).toBe(0)
@@ -399,6 +407,46 @@ export const OutOfTheWindow: Story = {
     await userEvent.selectOptions(within(menuOf(canvasElement)).getByRole('combobox', { name: 'Information page' }), 'terms-and-conditions')
     await waitFor(() => expect(animationsOf(INFO_MENU)).toHaveLength(1))
     await expect(kept()).toBe(INFO_MENU)
+    await transitionOver()
+  },
+}
+
+/**
+ * W90c9 (WQ172): on a desktop, a footer link at the foot of a long info page, under a footer as tall as the site's.
+ * The menu's row has gone up out of the window, so the menu is no layer; the page is still an info page going to
+ * another, so it fades out and the new one fades in, the menu with each. From the top, the menu is kept again.
+ */
+export const FooterLinkAtTheFoot: Story = {
+  name: 'A footer link at the foot of a long page: the whole page fades',
+  globals: DESKTOP,
+  args: { tallFooter: true },
+  play: async ({ canvas, canvasElement }) => {
+    await expect(canvas.getByRole('heading', { level: 1, name: 'Terms & Conditions' })).toBeVisible()
+    await fontsIn()
+    const rest = box(menuOf(canvasElement)).top
+    const link = footerLink(canvasElement, 'Privacy Policy')
+    link.scrollIntoView({ block: 'end', behavior: 'instant' })
+    await waitFor(() => expect(box(menuOf(canvasElement)).bottom).toBeLessThan(0))
+    await userEvent.click(link)
+    await waitFor(() => expect(animationsOf(NAMES.out).length + animationsOf(NAMES.in).length).toBe(2))
+    await expect([animationsOf(INFO_MENU), kept(), getComputedStyle(menuOf(canvasElement)).viewTransitionName]).toEqual([[], INFO_PAGE, 'none'])
+    await expect(pagesMotion()).toEqual(FADES)
+    await outThenIn()
+    await transitionOver()
+    await expect(canvas.getByRole('heading', { level: 1, name: 'Privacy Policy' })).toHaveFocus()
+    await expect([Math.round(window.scrollY), box(menuOf(canvasElement)).top]).toEqual([0, rest])
+    // From the top, where the menu is seen, it is kept again, and the pages fade as before.
+    await userEvent.click(within(menuOf(canvasElement)).getByRole('link', { name: 'Terms & Conditions' }))
+    await waitFor(() => expect(animationsOf(INFO_MENU)).toHaveLength(1))
+    await expect([kept(), pagesMotion()]).toEqual([INFO_MENU, FADES])
+    await transitionOver()
+    // And to a page that is not an info page, from the foot: the page transition as it was.
+    footerLink(canvasElement, 'Another page').scrollIntoView({ block: 'end', behavior: 'instant' })
+    await waitFor(() => expect(box(menuOf(canvasElement)).bottom).toBeLessThan(0))
+    await userEvent.click(footerLink(canvasElement, 'Another page'))
+    await waitFor(() => expect(animationsOf(NAMES.out).length + animationsOf(NAMES.in).length).toBe(2))
+    await expect([animationsOf(INFO_MENU), kept()]).toEqual([[], null])
+    await expect(pagesMotion()).toEqual(RISES)
     await transitionOver()
   },
 }

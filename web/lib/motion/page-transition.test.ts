@@ -1,10 +1,10 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { BOOK_ADDRESS, isBookAddress, linkHref } from '@/lib/sanity/links'
 
-import { animatesHistoryStep, arriveInPlace, hashId, INFO_MENU, INFO_MENU_LEAVES, isWhollyInWindow, keepsInfoMenu, PAGE_AT_ONCE, PAGE_AT_ONCE_TYPES, PAGE_IN, PAGE_IN_ABOVE, PAGE_KEEPS, PAGE_LEAVING, PAGE_OUT, PAGE_OUT_SURFACES, PAGE_SURFACE, PAGE_TRANSITION, PAGE_TRANSITION_TYPES, pageOf, takeArrivalInPlace } from './page-transition'
+import { animatesHistoryStep, arriveInPlace, hashId, INFO_MENU, INFO_MENU_LEAVES, INFO_PAGE, isWhollyInWindow, keepAcrossPages, keepsInfoMenu, PAGE_AT_ONCE, PAGE_AT_ONCE_TYPES, PAGE_IN, PAGE_IN_ABOVE, PAGE_KEEPS, PAGE_LEAVING, PAGE_OUT, PAGE_OUT_SURFACES, PAGE_SURFACE, PAGE_TRANSITION, PAGE_TRANSITION_TYPES, pageOf, takeArrivalInPlace } from './page-transition'
 import { DURATION_LONG, DURATION_SHORT } from './tokens'
 
 // Brief W73b, item 5 (WQ20), and W78a (WQ67, WQ68): the page transition is on every link from page to page inside
@@ -309,15 +309,57 @@ describe('the movement, in the stylesheet', () => {
 
     it('<html> says so just before the page is left, from the two addresses and the menu of the page being left', () => {
       const rule = read('lib/motion/page-transition.ts')
-      expect(rule).toMatch(/export function keepAcrossPages\(leaving: HTMLElement, from: string, to: string\): void \{\s*const root = document\.documentElement\s*if \(keepsInfoMenu\(from, to\) && menuInWindow\(leaving\.querySelector\(INFO_MENU_ELEMENT\)\)\) root\.setAttribute\(PAGE_KEEPS, INFO_MENU\)\s*else root\.removeAttribute\(PAGE_KEEPS\)\s*\}/)
+      // W90c9 (WQ172): between two info pages something is always said: the menu kept, or (out of the window) the fade alone.
+      expect(rule).toMatch(/export function keepAcrossPages\(leaving: HTMLElement, from: string, to: string\): void \{\s*const root = document\.documentElement\s*if \(!keepsInfoMenu\(from, to\)\) root\.removeAttribute\(PAGE_KEEPS\)\s*else root\.setAttribute\(PAGE_KEEPS, menuInWindow\(leaving\.querySelector\(INFO_MENU_ELEMENT\)\) \? INFO_MENU : INFO_PAGE\)\s*\}/)
       expect(rule).toContain('const menuInWindow = (menu: Element | null): boolean => menu !== null && isWhollyInWindow(menu.getBoundingClientRect(), document.documentElement.clientHeight)')
       expect(rule).toContain("const INFO_MENU_ELEMENT = '[data-info=\"menu\"]'")
-      expect([PAGE_KEEPS, INFO_MENU, INFO_MENU_LEAVES]).toEqual(['data-page-keeps', 'info-menu', 'info-menu-leaves'])
+      expect([PAGE_KEEPS, INFO_MENU, INFO_MENU_LEAVES, INFO_PAGE]).toEqual(['data-page-keeps', 'info-menu', 'info-menu-leaves', 'info-page'])
       // Said where the page is told it is leaving: before React changes the document, so before the browser pictures it.
       const stageCode = read('components/frame/PageTransition.tsx')
       expect(stageCode).toMatch(/if \(leaving\) leavePage\(leaving\)\s*\/\/[^\n]*\n\s*if \(leaving\) keepAcrossPages\(leaving, before\.page, this\.props\.page\)/)
       // Nothing else says it: the rule is in one place.
       expect(stageCode.match(/keepAcrossPages\(/g)).toHaveLength(1)
+    })
+
+    // W90c9 (WQ172): what <html> says for each change, run for real against a stand-in window 900px high. A menu that
+    // is wholly in it is kept; one out of it, partly out, or missing leaves only the fade; any other page says nothing.
+    describe('the truth table: what <html> says for each change', () => {
+      afterEach(() => {
+        vi.unstubAllGlobals()
+      })
+
+      const said = (from: string, to: string, menu: { top: number; bottom: number } | null, before: string | null = null): string | null => {
+        const attributes = new Map<string, string>(before === null ? [] : [[PAGE_KEEPS, before]])
+        const root = { clientHeight: 900, getAttribute: (name: string) => attributes.get(name) ?? null, setAttribute: (name: string, value: string) => attributes.set(name, value), removeAttribute: (name: string) => attributes.delete(name) }
+        vi.stubGlobal('document', { documentElement: root })
+        const leaving = { querySelector: (selector: string) => (selector === '[data-info="menu"]' && menu ? { getBoundingClientRect: () => menu } : null) }
+        keepAcrossPages(leaving as unknown as HTMLElement, from, to)
+        return root.getAttribute(PAGE_KEEPS)
+      }
+      const TERMS = '/info/terms-and-conditions'
+      const PRIVACY = '/info/privacy-policy'
+      const AT_REST = { top: 340, bottom: 471 }
+      const STUCK = { top: 180, bottom: 311 }
+      const GONE_UP = { top: -381, bottom: -250 }
+      const HALF_GONE = { top: -40, bottom: 91 }
+
+      it.each([
+        ['info to info, the menu at rest (a menu link)', TERMS, PRIVACY, AT_REST, INFO_MENU],
+        ['info to info, the menu stuck (scrolled; a footer link on a short page)', PRIVACY, TERMS, STUCK, INFO_MENU],
+        ['info to info, the menu gone up (a footer link at the foot of a long page)', TERMS, PRIVACY, GONE_UP, INFO_PAGE],
+        ['info to info, the menu half out of the window', TERMS, PRIVACY, HALF_GONE, INFO_PAGE],
+        ['info to info, no menu found', TERMS, PRIVACY, null, INFO_PAGE],
+        ['info to another page, the menu at rest', TERMS, '/', AT_REST, null],
+        ['info to another page, the menu gone up', TERMS, '/shop', GONE_UP, null],
+        ['another page to info', '/', TERMS, null, null],
+        ['the same info page', TERMS, TERMS, AT_REST, null],
+      ])('%s', (_, from, to, menu, expected) => {
+        expect(said(from, to, menu)).toBe(expected)
+      })
+
+      it('what the last change said never outlives the next one', () => {
+        expect([said(TERMS, '/', AT_REST, INFO_PAGE), said(TERMS, PRIVACY, AT_REST, INFO_PAGE), said(TERMS, PRIVACY, GONE_UP, INFO_MENU), said(TERMS, PRIVACY, GONE_UP, INFO_MENU_LEAVES)]).toEqual([null, INFO_MENU, INFO_PAGE, INFO_PAGE])
+      })
     })
 
     it('once the new page is in and the window is where it will be, a menu kept stays kept only if the new page\'s is in the window', () => {
@@ -352,6 +394,14 @@ describe('the movement, in the stylesheet', () => {
       expect(rules.match(/\[data-page-keeps="info-menu-leaves"\]::view-transition-[a-z]+\(info-menu\)/g)).toHaveLength(1)
       expect(rules.match(/\[data-page-keeps="info-menu-leaves"\]/g)).toHaveLength(3)
     })
+
+    it('W90c9 (WQ172): with the menu out of the window on the page being left it is no layer, and fades with its page', () => {
+      // `info-page` gives the menu no name and its layer nothing: its only two mentions are the two pages' fades (below).
+      expect(rules.match(/\[data-page-keeps="info-page"\]/g)).toHaveLength(2)
+      expect(rules).not.toMatch(/\[data-page-keeps="info-page"\][^{]*(info-menu|data-info)/)
+      // Once the new page is in, only a menu kept is looked at again: the fade alone stays as it was said.
+      expect(read('lib/motion/page-transition.ts')).toContain('if (root.getAttribute(PAGE_KEEPS) !== INFO_MENU) return')
+    })
   })
 
   // W90c8 (WQ171): between two info pages the title and the content (and the footer, which is the page's) fade out over
@@ -362,16 +412,17 @@ describe('the movement, in the stylesheet', () => {
     const rules = css.replace(/\/\*[\s\S]*?\*\//g, '')
     const ruleFor = (selector: RegExp) => new RegExp(`${selector.source} \\{([^}]*)\\}`).exec(rules)?.[1]?.replace(/\s+/g, ' ').trim()
 
-    it('only while <html> says the menu stays or leaves with its page: the two cases W90c5 names, from one info page to another', () => {
-      const out = /\[data-page-keeps="info-menu"\]::view-transition-old\(\.page-out\),\s*\[data-page-keeps="info-menu-leaves"\]::view-transition-old\(\.page-out\)/
-      const into = /\[data-page-keeps="info-menu"\]::view-transition-new\(\.page-in\),\s*\[data-page-keeps="info-menu-leaves"\]::view-transition-new\(\.page-in\)/
+    // W90c9 (WQ172): and `info-page`, the third: every change from one info page to another says one of the three.
+    it('only while <html> says the menu stays, leaves with its page, or (WQ172) was out of the window: from one info page to another', () => {
+      const out = /\[data-page-keeps="info-menu"\]::view-transition-old\(\.page-out\),\s*\[data-page-keeps="info-menu-leaves"\]::view-transition-old\(\.page-out\),\s*\[data-page-keeps="info-page"\]::view-transition-old\(\.page-out\)/
+      const into = /\[data-page-keeps="info-menu"\]::view-transition-new\(\.page-in\),\s*\[data-page-keeps="info-menu-leaves"\]::view-transition-new\(\.page-in\),\s*\[data-page-keeps="info-page"\]::view-transition-new\(\.page-in\)/
       // Out over the short duration at once; in over the short duration once out is done: 320 ms, then 320 ms.
       expect(ruleFor(out)).toBe('animation: page-fade-out var(--duration-short) var(--ease-smooth) both;')
       expect(ruleFor(into)).toBe('animation: page-fade-in var(--duration-short) var(--ease-smooth) var(--duration-short) both;')
       // Nothing else names the two fades, and nothing else changes either page's picture for a page kept.
       expect(rules.match(/animation: page-fade-out /g)).toHaveLength(2)
       expect(rules.match(/animation: page-fade-in /g)).toHaveLength(1)
-      expect(rules.match(/\[data-page-keeps="[a-z-]+"\]::view-transition-(old|new|group)\(\.page-(out|in)\)/g)).toHaveLength(4)
+      expect(rules.match(/\[data-page-keeps="[a-z-]+"\]::view-transition-(old|new|group)\(\.page-(out|in)\)/g)).toHaveLength(6)
     })
 
     it('opacity only: no movement out or in, no clip, no mask', () => {

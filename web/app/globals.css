@@ -802,7 +802,8 @@ body {
  * W90c5 (WQ167): from one info page to another the info pages' menu stays where it is, and the rest of the page takes
  * the page transition. It is a layer of its own only then, and only when it is wholly in the window: <html> says so
  * just before the page is left (keepAcrossPages in lib/motion/page-transition.ts), so to or from any other page, or
- * from a page whose menu is out of sight, the menu is part of its page's picture and moves with it. As the header:
+ * from a page whose menu is out of sight (W90c9: `info-page`, below), the menu is part of its page's picture and moves
+ * with it. As the header:
  * above the two pages, shown live (the new page's menu, with the new page marked), the old page's not drawn. At rest
  * it is in the same place on both pages and does not move; where the window was scrolled, it goes from where it stuck
  * to where it rests on the new page, with the page transition's own duration and curve.
@@ -840,16 +841,20 @@ body {
  * the short duration, with the smooth curve; neither moves. Both together are the long duration, so the menu's layer
  * above them (still, or gliding from where it stuck) ends with them. The still background of the page being left
  * (W74d, `::view-transition-group(.page-out)`) is untouched: the old page fades off it and the new one fades in over
- * it. Said by <html> as the menu is (both values: the menu kept, and the menu leaving with its page); to or from any
- * other page nothing is said, and the page transition above is as it was.
+ * it. Said by <html> as the menu is (both values: the menu kept, and the menu leaving with its page); and (W90c9,
+ * WQ172) `info-page`, between two info pages with the menu out of the window on the page being left: the menu is no
+ * layer then, and fades with its page. To or from any other page nothing is said, and the page transition above is
+ * as it was.
  */
 [data-page-keeps="info-menu"]::view-transition-old(.page-out),
-[data-page-keeps="info-menu-leaves"]::view-transition-old(.page-out) {
+[data-page-keeps="info-menu-leaves"]::view-transition-old(.page-out),
+[data-page-keeps="info-page"]::view-transition-old(.page-out) {
   animation: page-fade-out var(--duration-short) var(--ease-smooth) both;
 }
 
 [data-page-keeps="info-menu"]::view-transition-new(.page-in),
-[data-page-keeps="info-menu-leaves"]::view-transition-new(.page-in) {
+[data-page-keeps="info-menu-leaves"]::view-transition-new(.page-in),
+[data-page-keeps="info-page"]::view-transition-new(.page-in) {
   animation: page-fade-in var(--duration-short) var(--ease-smooth) var(--duration-short) both;
 }
 

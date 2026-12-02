@@ -104,7 +104,11 @@ export function leavePage(page: HTMLElement): void {
 //
 // W90c8 (WQ171): whenever <html> says either, the rest of the page does not rise: the page being left fades out over
 // the short duration, then the page coming in fades in over the short duration (app/globals.css, `page-fade-out` and
-// `page-fade-in`). Nothing here changed for it: what is said, and when, is W90c5's.
+// `page-fade-in`).
+//
+// W90c9 (WQ172): every change from one info page to another fades, the one with the menu out of the window on the page
+// being left too. <html> then says `info-page`: the menu is no layer (it is part of its page and fades with it), and
+// the two pages fade as above. To or from any other page nothing is said, as before.
 
 /** On <html>: what stays in place across the page change now under way, from just before the page is left until the next change of page. */
 export const PAGE_KEEPS = 'data-page-keeps'
@@ -114,6 +118,9 @@ export const INFO_MENU = 'info-menu'
 
 /** What `PAGE_KEEPS` says when the menu was a layer on the page being left and the new page's is out of the window: it leaves as its page does. */
 export const INFO_MENU_LEAVES = 'info-menu-leaves'
+
+/** What `PAGE_KEEPS` says between two info pages when the menu is not wholly in the window on the page being left: no layer, the pages fade (WQ172). */
+export const INFO_PAGE = 'info-page'
 
 /** The menu an info page draws (components/info/InfoMenu.tsx). */
 const INFO_MENU_ELEMENT = '[data-info="menu"]'
@@ -129,13 +136,13 @@ const menuInWindow = (menu: Element | null): boolean => menu !== null && isWholl
 /**
  * The page at `from` is about to give way to the page at `to`; `leaving` is the page being left, still in the
  * document. Says on <html> what stays in place between the two, or that nothing does: the info menu, when both are
- * info pages and the menu is wholly in the window. Call it where `leavePage` is called, before the browser takes its
- * picture of the page being left.
+ * info pages and the menu is wholly in the window; the info page's fade alone (WQ172), when both are info pages and it
+ * is not. Call it where `leavePage` is called, before the browser takes its picture of the page being left.
  */
 export function keepAcrossPages(leaving: HTMLElement, from: string, to: string): void {
   const root = document.documentElement
-  if (keepsInfoMenu(from, to) && menuInWindow(leaving.querySelector(INFO_MENU_ELEMENT))) root.setAttribute(PAGE_KEEPS, INFO_MENU)
-  else root.removeAttribute(PAGE_KEEPS)
+  if (!keepsInfoMenu(from, to)) root.removeAttribute(PAGE_KEEPS)
+  else root.setAttribute(PAGE_KEEPS, menuInWindow(leaving.querySelector(INFO_MENU_ELEMENT)) ? INFO_MENU : INFO_PAGE)
 }
 
 /**
