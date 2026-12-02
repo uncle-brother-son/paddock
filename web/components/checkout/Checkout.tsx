@@ -34,7 +34,7 @@ import { shownFor, type Kept } from '@/lib/checkout/refusals'
 import { STRIPE_SEAM } from '@/lib/checkout/stripe'
 import { summaryItems, summaryTotals } from '@/lib/checkout/summary'
 import { tokenAhead } from '@/lib/checkout/turnstile'
-import { cardSaveOnly, recurringFor, walletFor, wayToPay } from '@/lib/checkout/wallet'
+import { cardSaveOnly, recurringFor, walletFor, walletsOffered, wayToPay } from '@/lib/checkout/wallet'
 import { CHECKOUT_COPY as COPY, PAYMENT_WORDS as PAY } from '@/lib/checkout/words'
 import { whenLine } from '@/lib/dates'
 import { signIn } from '@/lib/frame/sign-in'
@@ -470,7 +470,8 @@ export function Checkout({
   const ticks = { safety: attendingSomewhere, eventWaiver: attendingEvent }
 
   // --- W90b: how the customer pays. Stripe is asked for only when a card is (the quote's `cardNeeded`): whether it can
-  // be used at all, and which wallets this device has (WQ128: one it hasn't is greyed, and can't be the way to pay).
+  // be used at all, and which wallets this device has (W90d2, WQ175: only those are offered; one it hasn't is not
+  // drawn, and can't be the way to pay).
   const cardNeeded = checkout?.cardNeeded ?? true
   const cardAsked = checkout?.cardNeeded === true
   const [stripeReady, setStripeReady] = useState<boolean | null>(null)
@@ -490,13 +491,14 @@ export function Checkout({
   }, [cardAsked, seam])
   /** A wallet whose own button Stripe then drew nothing for: not here either, whatever was heard before or comes after. */
   const [notDrawn, setNotDrawn] = useState<readonly WalletKind[]>([])
-  const unavailable: WalletKind[] = (['apple_pay', 'google_pay'] as const).filter((wallet) => notDrawn.includes(wallet) || (walletsHere !== null && !(wallet === 'apple_pay' ? walletsHere.applePay : walletsHere.googlePay)))
+  /** W90d2 (WQ175): the wallets this device can pay with, which are the only ones offered (none until Stripe has said). */
+  const wallets = walletsOffered(walletsHere, notDrawn)
   const usual: PayWith = savedCard?.last4 || checkout?.savedCard?.last4 ? 'saved_card' : 'card'
   const chosen: PayWith = fields.payWith ?? usual
   /** What a wallet's sheet would be for (the figure the card pays, the Worker's): null when no wallet button can be drawn. */
   const sheetNow = checkout ? walletFor(checkout) : null
   // A wallet is the way to pay only while its own button can be: on a device that has it, with a figure for its sheet.
-  const payWith = wayToPay(chosen, usual, { unavailable, cardAsked, sheet: sheetNow })
+  const payWith = wayToPay(chosen, usual, { wallets, cardAsked, sheet: sheetNow })
   const walletKind: WalletKind | null = payWith === 'apple_pay' || payWith === 'google_pay' ? payWith : null
   const walletSheet = walletKind ? sheetNow : null
   const typingCard = cardAsked && payWith === 'card'
@@ -621,7 +623,10 @@ export function Checkout({
       return toConfirmation(result.orderId, result.token)
     }
     if (result.kind === 'not_paid') {
-      setPressNotice({ type: 'payment not confirmed', message: result.message })
+      // W90d2 (WQ174): a card the bank refused has Stripe's own line for it (under the card's fields, when they are
+      // on the page), and the notice then says only that nothing was charged. With no line of the card's own (3D
+      // Secure not completed, or an attempt an earlier visit left) the Worker's words stand: "Your bank didn't confirm…".
+      setPressNotice({ type: 'payment not confirmed', message: result.cardWords === null ? result.message : PAY.cardRefused })
       setCardWords(result.cardWords)
       return
     }
@@ -1085,7 +1090,7 @@ export function Checkout({
                     card: cardWords,
                   },
                 },
-                unavailable,
+                wallets,
               }}
             />
           ) : null}
@@ -1121,7 +1126,7 @@ export function Checkout({
                     onCancel={() => {
                       earlyToken.current = null
                     }}
-                    // Stripe drew no button after all: this device hasn't the wallet, and its choice is greyed.
+                    // Stripe drew no button after all: this device hasn't the wallet, and its choice goes (WQ175).
                     onShown={(shown) => {
                       if (shown) return
                       setNotDrawn((now) => (now.includes(walletKind) ? now : [...now, walletKind]))

@@ -1,7 +1,10 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { orderTokenKey, takeOrderToken, takeWaiverLink, WAIVER_LINK_KEY } from '@/lib/confirmation/link'
 import { confirmationAddress, receiptAddress, WAIVER_ADDRESS } from '@/lib/routes/checkout'
-import { LINK_TOKEN_PATTERN, linkSigningSecret, linkTokenFits, ORDER_TOKEN_DAYS, orderTokenFits, signLinkToken, signOrderToken, signWaiverLink, signWaiverLinkWith, WAIVER_TOKEN_DAYS, waiverLinkFits } from './link-token'
+import { emailSettings } from '@/server/email/resend'
+import { LINK_TOKEN_PATTERN, linkSigningSecret, linkTokenFits, ORDER_TOKEN_DAYS, orderTokenFits, readLinkSecret, signLinkToken, signOrderToken, signWaiverLink, signWaiverLinkWith, WAIVER_TOKEN_DAYS, waiverLinkFits } from './link-token'
 
 // Brief W89c (W89a plan L11, section 7): the order's link token, signed and never stored. It fits its own scope and
 // order until it ends, and nothing else; without a secret of 32 characters nothing is signed and nothing fits.
@@ -148,5 +151,81 @@ describe('a link signed here is the link its page takes off the address (W90d1)'
       expect(page.kept.get(orderTokenKey(ORDER))).toBe(token)
       expect(await orderTokenFits(ORDER, taken as string, NOW)).toBe(true)
     }
+  })
+})
+
+// Brief W90d2 (W90d1 noticed 1): the signing secret was read two ways. The emails trimmed it (server/email/resend.ts);
+// the routes took it as stored. Stored with a space or a new line at an end they were two keys: every link an email
+// carried (the order's and the waiver's) was refused by the routes, while the checkout's own page, whose token the
+// route signed, still opened. Now there is one reader, `readLinkSecret` (trimmed, then 32 characters or more), for
+// both. The live secret is stored clean, so nothing changes there; and the emails always signed with the trimmed
+// secret, so every email already sent keeps opening. Made-up secrets only.
+describe('one reader for the signing secret, for the emails and the routes (W90d2)', () => {
+  /** 64 characters with `+` and `/` in them, as `openssl rand -base64 48` gives. Made up. */
+  const CLEAN = `${'Ab3'.repeat(7)}+${'cD4'.repeat(7)}/${'eF5'.repeat(6)}+/`
+  const ROW = '20000000-0000-4000-8000-0000000000c3'
+
+  /** One stored secret, read by the emails and by the routes; then the emails' links given to the routes' checks. */
+  async function bothWays(stored: string) {
+    const emailSecret = emailSettings({ RESEND_API_KEY: 're_made_up', LINK_SIGNING_SECRET: stored })?.config.linkSecret ?? null
+    vi.stubEnv('LINK_SIGNING_SECRET', stored)
+    const routeSecret = linkSigningSecret()
+    if (emailSecret === null || routeSecret === null) return { emailSecret, routeSecret }
+    const emailWaiver = await signWaiverLinkWith('guest', ROW, emailSecret, NOW)
+    const emailOrder = await signLinkToken('order', ORDER, ORDER_TOKEN_DAYS, emailSecret, NOW)
+    const pageOrder = (await signOrderToken(ORDER, NOW)) as string
+    return {
+      lengths: [emailSecret.length, routeSecret.length],
+      oneKey: emailSecret === routeSecret,
+      emailWaiverLinkOpens: (await waiverLinkFits(emailWaiver, NOW)) !== null,
+      emailOrderLinkOpens: await orderTokenFits(ORDER, emailOrder, NOW),
+      checkoutPageTokenOpens: await orderTokenFits(ORDER, pageOrder, NOW),
+    }
+  }
+  const ONE_KEY = { lengths: [64, 64], oneKey: true, emailWaiverLinkOpens: true, emailOrderLinkOpens: true, checkoutPageTokenOpens: true }
+
+  it('stored clean (as on live): one key, and every link opens', async () => {
+    expect(CLEAN).toHaveLength(64)
+    expect(await bothWays(CLEAN)).toEqual(ONE_KEY)
+  })
+
+  it.each([
+    ['a new line after it', `${CLEAN}\n`],
+    ['a space before it', ` ${CLEAN}`],
+    ['a tab, spaces and new lines round it', ` \t${CLEAN}\r\n `],
+  ])('stored with %s: still one key, the secret itself, and every link in an email opens', async (_name, stored) => {
+    expect(await bothWays(stored)).toEqual(ONE_KEY)
+    expect(linkSigningSecret()).toBe(CLEAN)
+    // And a link signed with the clean secret (an email sent before, or by the schedule) opens for the routes.
+    expect(await orderTokenFits(ORDER, await signLinkToken('order', ORDER, ORDER_TOKEN_DAYS, CLEAN, NOW), NOW)).toBe(true)
+  })
+
+  it('32 characters are counted after the trim, the same for both: 31 and a space is no secret for either, 32 with spaces round it is one', async () => {
+    expect(await bothWays(`${'x'.repeat(31)} `)).toEqual({ emailSecret: null, routeSecret: null })
+    expect(await signOrderToken(ORDER, NOW)).toBeNull()
+    expect(await bothWays(`  ${'y'.repeat(32)}\n`)).toEqual({ ...ONE_KEY, lengths: [32, 32] })
+  })
+
+  it('readLinkSecret is that reader: trimmed, then 32 or more; unset, empty, only spaces or too short is no secret', () => {
+    expect([readLinkSecret(undefined), readLinkSecret(null), readLinkSecret(''), readLinkSecret('    '), readLinkSecret('too-short'), readLinkSecret(` ${'z'.repeat(31)} `)]).toEqual([null, null, null, null, null, null])
+    expect([readLinkSecret(CLEAN), readLinkSecret(`\n${CLEAN} `), readLinkSecret(SECRET)]).toEqual([CLEAN, CLEAN, SECRET])
+  })
+
+  it('the routes and the emails both go through it, and nothing else reads the secret from an environment', () => {
+    const web = path.join(__dirname, '../..')
+    const read = (file: string) => readFileSync(path.join(web, file), 'utf8')
+    expect(read('server/http/link-token.ts')).toContain('export const linkSigningSecret = (): string | null => readLinkSecret(process.env.LINK_SIGNING_SECRET)')
+    const resend = read('server/email/resend.ts')
+    expect(resend).toContain('linkSecret: readLinkSecret(env.LINK_SIGNING_SECRET),')
+    // The emails' settings no longer trim and measure it themselves (the request's process.env is only handed on, as it is, to that reader).
+    expect(resend).not.toMatch(/given\(env\.LINK_SIGNING_SECRET\)|secret\.length/)
+    // No other file under server/ or app/ reads it from an environment.
+    const sources = (folder: string): string[] =>
+      readdirSync(path.join(web, folder), { withFileTypes: true }).flatMap((entry) => {
+        const file = `${folder}/${entry.name}`
+        return entry.isDirectory() ? sources(file) : /\.(ts|tsx)$/.test(entry.name) && !/\.test\.ts$/.test(entry.name) ? [file] : []
+      })
+    const readers = [...sources('server'), ...sources('app'), 'custom-worker.ts'].filter((file) => /env\??\.LINK_SIGNING_SECRET|env\[['"]LINK_SIGNING_SECRET['"]\]/.test(read(file)))
+    expect(readers.sort()).toEqual(['server/email/resend.ts', 'server/http/link-token.ts'])
   })
 })

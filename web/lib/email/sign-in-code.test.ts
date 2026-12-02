@@ -76,6 +76,41 @@ describe('the sign-in email (W85a item 5)', () => {
     expect(page).toMatch(/padding:10px 32px 10\.5px/)
   })
 
+  // Brief W90d2 item 5 (WQ176): the email's background reaches the bottom of the mail window (as the checkout's emails:
+  // checkout-emails.test.ts). The colour is on <html> and <body> (a style, and `bgcolor`), and on one outer table as wide
+  // and as tall as the window, which holds the email at its top; the email itself is as it was.
+  it('fills the mail window: the colour on <html> and <body> as a style and as bgcolor, and one outer table as tall as the window with the email at its top', async () => {
+    const page = await html()
+    const surface = EMAIL_COLOURS.surface
+    expect(surface).toBe('#f1eee3')
+    const firstTag = (text: string, name: string): string => new RegExp(`<${name}\\b[^>]*>`).exec(text)?.[0] ?? ''
+    const styleOf = (tag: string): string[] => (/\sstyle="([^"]*)"/.exec(tag)?.[1] ?? '').split(';')
+    const root = firstTag(page, 'html')
+    expect(root).toContain(`bgcolor="${surface}"`)
+    expect(styleOf(root)).toEqual(expect.arrayContaining([`background-color:${surface}`, 'height:100%']))
+    const body = firstTag(page, 'body')
+    expect(body).toContain(`bgcolor="${surface}"`)
+    expect(styleOf(body)).toEqual(expect.arrayContaining([`background-color:${surface}`, 'height:100%', 'margin:0', 'padding:0']))
+    expect(page).not.toContain('lang="en"')
+    const inBody = page.slice(page.indexOf('<body'))
+    const outer = firstTag(inBody, 'table')
+    for (const attribute of ['role="presentation"', 'width="100%"', 'height="100%"', `bgcolor="${surface}"`, 'border="0"', 'cellPadding="0"', 'cellSpacing="0"']) expect(outer).toContain(attribute)
+    expect(styleOf(outer)).toEqual(expect.arrayContaining([`background-color:${surface}`, 'height:100%', 'width:100%']))
+    const inOuter = inBody.slice(inBody.indexOf(outer) + outer.length)
+    const cell = firstTag(inOuter, 'td')
+    expect(cell).toContain(`bgcolor="${surface}"`)
+    // A cell sets what it holds in its middle unless told otherwise: the email stays at the top of a tall window.
+    expect(cell).toContain('valign="top"')
+    expect(styleOf(cell)).toEqual(expect.arrayContaining([`background-color:${surface}`, 'vertical-align:top', 'padding:0']))
+    expect(cell).not.toMatch(/\salign=/)
+    // The email's own 600px table is the cell's one child, exactly as it was.
+    const emailTable = `<table align="center" width="100%" border="0" cellPadding="0" cellSpacing="0" role="presentation" style="max-width:600px;width:100%;background-color:${surface}">`
+    expect(inOuter.slice(inOuter.indexOf(cell) + cell.length).startsWith(emailTable)).toBe(true)
+    expect(page.split(emailTable)).toHaveLength(2)
+    expect(page).toMatch(/<\/table><\/td><\/tr><\/tbody><\/table>(?:<!--[^>]*-->)*<\/body><\/html>$/)
+    expect(inBody.match(/height="100%"/g)).toHaveLength(1)
+  })
+
   it('writes the two templates for Supabase when SIGN_IN_EMAIL_OUT is set', async () => {
     const out = process.env.SIGN_IN_EMAIL_OUT
     if (!out) return

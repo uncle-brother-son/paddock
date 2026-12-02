@@ -4,10 +4,10 @@ import { Checkbox } from '@/components/ui/form-controls/Checkbox'
 import { TextInput } from '@/components/ui/form-controls/Field'
 import { SecondaryButton } from '@/components/ui/buttons/Button'
 import { fieldIdOf } from '@/lib/checkout/check'
-import { DATE_LENGTH } from '@/lib/checkout/dates'
 import type { PersonFields } from '@/lib/checkout/form'
 import { CHECKOUT_COPY as COPY, INFO_NOTES } from '@/lib/checkout/words'
 
+import { DateOfBirthInput } from './DateOfBirthInput'
 import { LinkButton, SectionTitle } from './parts'
 
 /** What the account holder's own fields show when their account holds them (W89b's details): disabled, never sent back. */
@@ -106,18 +106,8 @@ export function PartySection(props: PartySectionProps) {
                 <>
                   {/* The account holder's email is Contact's (the order's own): shown here as drawn, never typed twice. */}
                   <TextInput label={COPY.email} type="email" value={holder.email ?? ''} onValue={() => {}} disabled />
-                  <TextInput
-                    label={COPY.dateOfBirth}
-                    inputMode="numeric"
-                    autoComplete="bday"
-                    maxLength={DATE_LENGTH}
-                    icon="info"
-                    iconNote={INFO_NOTES.dateOfBirth}
-                    value={holder.dateOfBirth ?? person.dateOfBirth}
-                    onValue={(dateOfBirth) => onPerson(index, { dateOfBirth })}
-                    disabled={holder.dateOfBirth !== null}
-                    {...field(index, 'dateOfBirth')}
-                  />
+                  {/* W90d2 (WQ177): it formats as it is typed, "01/01/1980" (DateOfBirthInput). */}
+                  <DateOfBirthInput value={holder.dateOfBirth ?? person.dateOfBirth} onValue={(dateOfBirth) => onPerson(index, { dateOfBirth })} disabled={holder.dateOfBirth !== null} {...field(index, 'dateOfBirth')} />
                 </>
               ) : (
                 <TextInput label={COPY.email} type="email" autoComplete="off" maxLength={320} icon={index > 0 ? 'info' : null} iconNote={index > 0 ? INFO_NOTES.guestEmail : null} value={person.email} onValue={(email) => onPerson(index, { email })} {...field(index, 'email')} />

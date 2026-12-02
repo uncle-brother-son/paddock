@@ -6,10 +6,10 @@ import { Radio } from '@/components/ui/form-controls/Radio'
 import { Select } from '@/components/ui/form-controls/Select'
 import { TextInput } from '@/components/ui/form-controls/Field'
 import { fieldIdOf } from '@/lib/checkout/check'
-import { DATE_LENGTH } from '@/lib/checkout/dates'
 import type { PersonFields } from '@/lib/checkout/form'
-import { CHECKOUT_COPY as COPY, INFO_NOTES } from '@/lib/checkout/words'
+import { CHECKOUT_COPY as COPY } from '@/lib/checkout/words'
 
+import { DateOfBirthInput } from './DateOfBirthInput'
 import { Note, SectionTitle } from './parts'
 
 /** One thing the offer's Select can add: a plan (with its two prices) or a pass. Every figure is the Worker's (W80a). */
@@ -99,18 +99,8 @@ export function MembershipOfferSection({ choices, value, onChoose, billing, onBi
               error={errorAt('buyer.lastName')}
             />
           </div>
-          <TextInput
-            label={COPY.dateOfBirth}
-            inputMode="numeric"
-            autoComplete="bday"
-            maxLength={DATE_LENGTH}
-            icon="info"
-            iconNote={INFO_NOTES.dateOfBirth}
-            value={buyer.person.dateOfBirth}
-            onValue={(dateOfBirth) => buyer.onPerson({ dateOfBirth })}
-            id={fieldIdOf('buyer.dateOfBirth')}
-            error={errorAt('buyer.dateOfBirth')}
-          />
+          {/* W90d2 (WQ177): it formats as it is typed, "01/01/1980" (DateOfBirthInput). */}
+          <DateOfBirthInput value={buyer.person.dateOfBirth} onValue={(dateOfBirth) => buyer.onPerson({ dateOfBirth })} id={fieldIdOf('buyer.dateOfBirth')} error={errorAt('buyer.dateOfBirth')} />
         </div>
       ) : null}
     </section>

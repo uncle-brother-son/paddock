@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { GenericEmail } from './generic-email'
 import { OrderConfirmationEmail, ORDER_CONFIRMATION_WORDS } from './order-confirmation'
 import { CLUB_ADDRESS, CLUB_MAP_URL, FIND_US_ARROW, SHARED_WORDS } from './parts'
+import { SignInCodeEmail } from './sign-in-code'
 import { GuestWaiverInviteEmail, SignedWaiverCopyEmail } from './waiver-emails'
 
 // Brief W89f item 4: the checkout's emails work in mail clients as the sign-in email does (inline styles only, solid
@@ -55,5 +56,65 @@ describe('the checkout emails in mail clients (W89f item 4)', () => {
     inOrder(await invite(), ['Sign your waiver', 'Hi Jim, Bob Test has booked you into a session at the Paddock.', 'Your session:', 'Contrast Therapy', 'Everyone needs to sign a waiver before their session. It only takes a minute.', 'Sign waiver', 'Before you arrive:', 'Find us at:', SHARED_WORDS.help])
     inOrder((await signed()).replace(/<!-- -->/g, ''), ['Your waiver is signed', 'Thanks Jim, you’re all set for your session at the Paddock.', 'Your session:', 'You can view the waiver you signed', '>here</a>.', 'Add to calendar', 'Before you arrive:', 'Find us at:'])
     expect(await invite()).toContain(`href="${CLUB_MAP_URL.replaceAll('&', '&amp;')}"`)
+  })
+})
+
+// Brief W90d2 item 5 (WQ176): the email's background (Surface/Primary) reaches the bottom of the mail window, not only
+// the end of the email. A mail client reads a colour from different places, so it is in all of them: on <html> and
+// <body> (as a style, and as `bgcolor` for a client that drops styles there), and on one outer table as wide and as
+// tall as the window, which holds the email. The email itself is as it was, at the top of that table.
+const SURFACE = '#f1eee3'
+/** The email's own 600px table, as it has always been written. */
+const EMAIL_TABLE = `<table align="center" width="100%" border="0" cellPadding="0" cellSpacing="0" role="presentation" style="max-width:600px;width:100%;background-color:${SURFACE}">`
+/** The first tag of that name in the text, as written. */
+const firstTag = (html: string, name: string): string => new RegExp(`<${name}\\b[^>]*>`).exec(html)?.[0] ?? ''
+const styleOf = (tag: string): string => /\sstyle="([^"]*)"/.exec(tag)?.[1] ?? ''
+
+describe('the checkout emails fill the mail window (W90d2 item 5, WQ176)', () => {
+  it('the background colour is on <html> and <body> as a style and as bgcolor, each as tall as the window', async () => {
+    for (const html of [await confirmation(), await invite(), await signed(), await generic()]) {
+      const root = firstTag(html, 'html')
+      expect(root).toContain(`bgcolor="${SURFACE}"`)
+      expect(styleOf(root).split(';')).toEqual(expect.arrayContaining([`background-color:${SURFACE}`, 'height:100%']))
+      const body = firstTag(html, 'body')
+      expect(body).toContain(`bgcolor="${SURFACE}"`)
+      expect(styleOf(body).split(';')).toEqual(expect.arrayContaining([`background-color:${SURFACE}`, 'height:100%', 'margin:0', 'padding:0']))
+      // The language is the page's own all the way in (a client that keeps only the tables still has it).
+      expect(html).not.toContain('lang="en"')
+    }
+  })
+
+  it('one outer table as wide and as tall as the window holds the email, which stays at its top and is as it was', async () => {
+    for (const html of [await confirmation(), await invite(), await signed(), await generic()]) {
+      const inBody = html.slice(html.indexOf('<body'))
+      const outer = firstTag(inBody, 'table')
+      for (const attribute of ['role="presentation"', 'width="100%"', 'height="100%"', `bgcolor="${SURFACE}"`, 'border="0"', 'cellPadding="0"', 'cellSpacing="0"']) expect(outer).toContain(attribute)
+      expect(styleOf(outer).split(';')).toEqual(expect.arrayContaining([`background-color:${SURFACE}`, 'height:100%', 'width:100%']))
+      const inOuter = inBody.slice(inBody.indexOf(outer) + outer.length)
+      const cell = firstTag(inOuter, 'td')
+      expect(cell).toContain(`bgcolor="${SURFACE}"`)
+      // A cell sets what it holds in its middle unless told otherwise: the email stays at the top of a tall window.
+      expect(cell).toContain('valign="top"')
+      expect(styleOf(cell).split(';')).toEqual(expect.arrayContaining([`background-color:${SURFACE}`, 'vertical-align:top', 'padding:0']))
+      // Nothing that would move the email's own words: no `align` on the cell (it centres text in everything inside).
+      expect(cell).not.toMatch(/\salign=/)
+      // The email's own table is the cell's one child, exactly as it was before the outer table was put round it.
+      expect(inOuter.slice(inOuter.indexOf(cell) + cell.length).startsWith(EMAIL_TABLE)).toBe(true)
+      expect(html.split(EMAIL_TABLE)).toHaveLength(2)
+      // The outer table is the first and the last thing drawn in the body (whatever a mail client keeps of the page,
+      // the email is inside it), and the only thing given the window's height.
+      expect(html).toMatch(/<\/table><\/td><\/tr><\/tbody><\/table>(?:<!--[^>]*-->)*<\/body><\/html>$/)
+      expect(inBody.match(/height="100%"/g)).toHaveLength(1)
+    }
+  })
+
+  it('every email has the one outer frame, the sign-in email’s too: the same <html>, <body>, outer table and cell', async () => {
+    const frameOf = (html: string): string[] => {
+      const inBody = html.slice(html.indexOf('<body'))
+      const outer = firstTag(inBody, 'table')
+      return [firstTag(html, 'html'), firstTag(html, 'body'), outer, firstTag(inBody.slice(inBody.indexOf(outer) + outer.length), 'td')]
+    }
+    const signIn = frameOf(await render(createElement(SignInCodeEmail)))
+    for (const html of [await confirmation(), await invite(), await signed(), await generic()]) expect(frameOf(html)).toEqual(signIn)
   })
 })

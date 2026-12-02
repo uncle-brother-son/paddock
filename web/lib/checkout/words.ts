@@ -136,11 +136,6 @@ export const CHECKOUT_COPY = {
   /** Not drawn: the store credit stepper's name for a screen reader. */
   storeCreditAmount: 'Store credit to use',
   remainingToPay: (amount: string): string => `${amount} remaining to pay`,
-  /**
-   * W90b. Not drawn: the line under the ways to pay when this device hasn't a wallet (its choice is greyed): one
-   * wallet, or both.
-   */
-  walletsUnavailable: (wallets: readonly string[]): string => `${wallets.join(' and ')} ${wallets.length === 1 ? 'isn’t' : 'aren’t'} available on this device.`,
   membershipAgreement: (today: string, recurring: string, billing: string, from: string, minimum: string): string =>
     `I agree to pay ${today} today and ${recurring} ${billing} from ${from} until I cancel${minimum}. `,
   membershipAgreementEnd: 'My card will be saved for renewals. Cancel any time from my account.',
@@ -251,6 +246,12 @@ export const PAYMENT_WORDS = {
   // --- How the payment ended, when the Worker's settle gave no words of its own.
   /** Figma's CheckoutNotice, Type=payment not confirmed. */
   notPaid: CHECKOUT_COPY.paymentNotConfirmed,
+  /**
+   * W90d2 (WQ174; Wayne, 2 Dec). Not drawn: the notice above Pay when the bank refused the card (a decline, a wrong
+   * security code: Stripe's own line for it stands under the card's fields). "Your bank didn’t confirm the payment…"
+   * (above, and the Worker's settle) is for a payment that never got as far as a refusal: 3D Secure not completed.
+   */
+  cardRefused: 'Nothing has been charged. Please try again or use another card.',
   /** As the Worker's own (server/rules/orders/website-words.ts, `SETTLE_WORDS.pending`). */
   stillConfirming: 'Your payment is still being confirmed. We’ll email you as soon as it’s done. You won’t be charged twice.',
 } as const

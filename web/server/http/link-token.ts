@@ -24,11 +24,19 @@ function fromBase64url(text: string): Uint8Array<ArrayBuffer> | null {
   }
 }
 
-/** The secret: unset, nothing can be signed or checked (the guest's order is refused before anything is written). */
-export const linkSigningSecret = (): string | null => {
-  const secret = process.env.LINK_SIGNING_SECRET
-  return secret && secret.length >= 32 ? secret : null
+/**
+ * W90d2 (W90d1 noticed 1): the one reader of the signing secret, whoever holds it: a route (`process.env`, below) or
+ * the emails (the Worker's own env, server/email/resend.ts). Trimmed, then 32 characters or more; anything else is no
+ * secret. The two once read it apart (the emails trimmed it, the routes took it as stored), so a secret stored with a
+ * space or a new line at an end would have signed every email's link with a key no route checked against.
+ */
+export const readLinkSecret = (stored: string | null | undefined): string | null => {
+  const secret = stored?.trim() ?? ''
+  return secret.length >= 32 ? secret : null
 }
+
+/** The secret: unset, nothing can be signed or checked (the guest's order is refused before anything is written). */
+export const linkSigningSecret = (): string | null => readLinkSecret(process.env.LINK_SIGNING_SECRET)
 
 async function keyOf(secret: string): Promise<CryptoKey> {
   return crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify'])

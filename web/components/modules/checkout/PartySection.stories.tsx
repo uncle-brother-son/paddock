@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
+import { useState, type ComponentProps } from 'react'
 import { expect, fn, userEvent } from 'storybook/test'
 
 import { NO_PERSON } from '@/lib/checkout/form'
@@ -11,6 +12,21 @@ import { Message, PartySection } from './PartySection'
 const BOB = { firstName: 'Bob', lastName: 'Test', email: 'bob@gmail.com', dateOfBirth: null }
 const NO_ERRORS: (path: string) => string | null = () => null
 const GUEST_HOLDER = { firstName: null, lastName: null, email: 'bob@gmail.com', dateOfBirth: null }
+
+/** The section holding its people's fields, as the checkout does (the other stories only show what they are given). */
+function Held({ people: start, onPerson, ...rest }: ComponentProps<typeof PartySection>) {
+  const [people, setPeople] = useState(start)
+  return (
+    <PartySection
+      {...rest}
+      people={people}
+      onPerson={(index, change) => {
+        setPeople((now) => now.map((person, at) => (at === index ? { ...person, ...change } : person)))
+        onPerson(index, change)
+      }}
+    />
+  )
+}
 
 const meta = {
   title: 'Modules/Checkout/SessionBookingSection',
@@ -96,5 +112,70 @@ export const WithErrors: Story = {
   play: async ({ canvas }) => {
     await expect(canvas.getByText('Please confirm everyone else is 18 or over.')).toBeVisible()
     await expect(canvas.getByText('Enter a name.')).toBeVisible()
+  },
+}
+
+/**
+ * W90d2 (WQ177): the date of birth formats as it is typed, as the card's expiry does: digits only, the two slashes
+ * added by the field, Backspace back through them, and a digit corrected in the middle keeps the caret beside it.
+ */
+export const DateOfBirthAsTyped: Story = {
+  name: 'Date of birth, as it is typed',
+  args: { holder: GUEST_HOLDER },
+  render: (args) => <Held {...args} />,
+  play: async ({ canvas, args }) => {
+    const field = canvas.getByRole<HTMLInputElement>('textbox', { name: 'Date of birth (DD/MM/YYYY)' })
+    await userEvent.type(field, '01011980')
+    await expect(field).toHaveValue('01/01/1980')
+    await expect(args.onPerson).toHaveBeenLastCalledWith(0, { dateOfBirth: '01/01/1980' })
+    // A ninth digit, and a letter, add nothing.
+    await userEvent.keyboard('5x')
+    await expect(field).toHaveValue('01/01/1980')
+    // Backspace goes back through both slashes, each with the digit before it, down to nothing.
+    await userEvent.keyboard('{Backspace}{Backspace}{Backspace}{Backspace}')
+    await expect(field).toHaveValue('01/01/')
+    await userEvent.keyboard('{Backspace}')
+    await expect(field).toHaveValue('01/0')
+    await userEvent.keyboard('{Backspace}')
+    await expect(field).toHaveValue('01/')
+    await userEvent.keyboard('{Backspace}')
+    await expect(field).toHaveValue('0')
+    await userEvent.keyboard('{Backspace}')
+    await expect(field).toHaveValue('')
+    // A separator typed after one digit fills the day, and the month, out.
+    await userEvent.keyboard('7/3/1990')
+    await expect(field).toHaveValue('07/03/1990')
+    // A digit corrected in the middle: the caret stays beside it, never thrown to the end.
+    field.setSelectionRange(2, 2)
+    await userEvent.keyboard('{Backspace}')
+    await expect(field).toHaveValue('00/31/990')
+    await expect(field.selectionStart).toBe(1)
+    await userEvent.keyboard('8')
+    await expect(field).toHaveValue('08/03/1990')
+    await expect(field.selectionStart).toBe(2)
+    // A letter typed there changes nothing, and neither does Backspace over a slash in the middle: the caret stays put.
+    await userEvent.keyboard('x')
+    await expect(field).toHaveValue('08/03/1990')
+    await expect(field.selectionStart).toBe(2)
+    field.setSelectionRange(3, 3)
+    await userEvent.keyboard('{Backspace}')
+    await expect(field).toHaveValue('08/03/1990')
+    await expect(field.selectionStart).toBe(2)
+    // A whole date pasted with spaces round its slashes is longer than the field shows, and keeps its year.
+    await userEvent.clear(field)
+    await userEvent.paste('01 / 01 / 1980')
+    await expect(field).toHaveValue('01/01/1980')
+    await expect(args.onPerson).toHaveBeenLastCalledWith(0, { dateOfBirth: '01/01/1980' })
+  },
+}
+
+/** Signed in with a date of birth on the account: shown as the account holds it, disabled, as before. */
+export const DateOfBirthHeld: Story = {
+  name: 'Date of birth, the account’s own',
+  args: { holder: { ...BOB, dateOfBirth: '07/03/1990' } },
+  play: async ({ canvas }) => {
+    const field = canvas.getByRole('textbox', { name: 'Date of birth (DD/MM/YYYY)' })
+    await expect(field).toHaveValue('07/03/1990')
+    await expect(field).toBeDisabled()
   },
 }

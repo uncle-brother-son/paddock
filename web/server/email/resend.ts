@@ -12,13 +12,15 @@
 //  - STAFF_ORDERS_EMAIL: where the staff's "new order to fulfil" goes.
 //  - EMAIL_SITE_URL: the site's origin for links and pictures. Unset: the live domain (lib/site.ts); the preview sets
 //    its own so its links open the preview.
-//  - LINK_SIGNING_SECRET (secret, W89c): the order's and the waivers' links.
+//  - LINK_SIGNING_SECRET (secret, W89c): the order's and the waivers' links. Read by the routes' own reader
+//    (server/http/link-token.ts `readLinkSecret`, W90d2), so the emails and the routes always hold the same key.
 //  - NEXT_PUBLIC_SANITY_PROJECT_ID and NEXT_PUBLIC_SANITY_DATASET (W89f2): where the cards' pictures are read. A route
 //    has them (Next writes them into its build); the schedule only when they are set as Worker variables too. Unset:
 //    the email goes with its picture boxes empty.
 import 'server-only'
 import { SITE_URL } from '@/lib/site'
 import type { Db } from '@/server/db'
+import { readLinkSecret } from '@/server/http/link-token'
 import { drainOutbox, type DrainConfig, type DrainResult, type EmailSender, type SendRequest, type SendResult } from '@/server/rules/email/drain'
 import type { OutboxFilter } from '@/server/rules/email/outbox'
 
@@ -114,7 +116,6 @@ function siteOrigin(value: string | undefined): string {
 export function emailSettings(env: EmailEnv): { apiKey: string; config: DrainConfig } | null {
   const apiKey = given(env.RESEND_API_KEY)
   if (!apiKey) return null
-  const secret = given(env.LINK_SIGNING_SECRET)
   const projectId = given(env.NEXT_PUBLIC_SANITY_PROJECT_ID)
   const dataset = given(env.NEXT_PUBLIC_SANITY_DATASET)
   return {
@@ -122,7 +123,8 @@ export function emailSettings(env: EmailEnv): { apiKey: string; config: DrainCon
     config: {
       from: given(env.EMAIL_FROM) ?? RESEND_TEST_SENDER,
       site: siteOrigin(env.EMAIL_SITE_URL),
-      linkSecret: secret && secret.length >= 32 ? secret : null,
+      // W90d2: read as the routes read it (the one reader), so a link an email carries is one a route opens.
+      linkSecret: readLinkSecret(env.LINK_SIGNING_SECRET),
       clubAddress: given(env.EMAIL_REPLY_TO),
       staffAddress: given(env.STAFF_ORDERS_EMAIL),
       sanity: projectId && dataset ? { projectId, dataset } : null,

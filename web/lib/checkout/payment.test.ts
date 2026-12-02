@@ -48,7 +48,7 @@ import {
 import { pagePath, shownFor, type Kept } from './refusals'
 import { applePayOf, outcomeOf, styleOf, takeAway } from './stripe'
 import { EARLY_TOKEN_FOR_MS, tokenAhead } from './turnstile'
-import { cardSaveOnly, penceOf, recurringFor, walletFor, wayToPay } from './wallet'
+import { cardSaveOnly, penceOf, recurringFor, walletFor, walletsOffered, wayToPay } from './wallet'
 import { CHECKOUT_COPY as COPY, PAYMENT_WORDS as WORDS } from './words'
 
 // W90b: payment on the checkout page. The press (its key, Turnstile's token, the order routes), settle and its polling,
@@ -1334,21 +1334,43 @@ describe('the wallet’s sheet: the Worker’s own figure, digit for digit', () 
 
   it('a wallet is the way to pay only while its button can be drawn: otherwise the customer’s usual way', () => {
     const sheet = { mode: 'payment' as const, amount: 4500, toPay: '45.00' }
-    const here = { unavailable: [], cardAsked: true, sheet }
+    const BOTH = ['apple_pay', 'google_pay'] as const
+    const here = { wallets: BOTH, cardAsked: true, sheet }
     expect(wayToPay('apple_pay', 'card', here)).toBe('apple_pay')
     expect(wayToPay('google_pay', 'saved_card', here)).toBe('google_pay')
     // WQ128: a wallet this device hasn't can't be the way to pay; the other one still can.
-    expect(wayToPay('apple_pay', 'card', { ...here, unavailable: ['apple_pay'] })).toBe('card')
-    expect(wayToPay('google_pay', 'saved_card', { ...here, unavailable: ['apple_pay', 'google_pay'] })).toBe('saved_card')
-    expect(wayToPay('google_pay', 'card', { ...here, unavailable: ['apple_pay'] })).toBe('google_pay')
+    expect(wayToPay('apple_pay', 'card', { ...here, wallets: ['google_pay'] })).toBe('card')
+    expect(wayToPay('google_pay', 'saved_card', { ...here, wallets: [] })).toBe('saved_card')
+    expect(wayToPay('google_pay', 'card', { ...here, wallets: ['google_pay'] })).toBe('google_pay')
     // A card asked for and no figure for the sheet: no wallet button could be drawn, so Pay Now must have a card behind it.
     expect(wayToPay('apple_pay', 'card', { ...here, sheet: null })).toBe('card')
     expect(wayToPay('google_pay', 'saved_card', { ...here, sheet: null })).toBe('saved_card')
-    // Nothing asked of a card (nothing to pay, or the quote not here yet): the customer's choice is kept.
-    expect(wayToPay('apple_pay', 'card', { unavailable: [], cardAsked: false, sheet: null })).toBe('apple_pay')
+    // Nothing asked of a card (nothing to pay now): a wallet the device has, chosen earlier, is kept.
+    expect(wayToPay('apple_pay', 'card', { wallets: BOTH, cardAsked: false, sheet: null })).toBe('apple_pay')
     // A card, typed in or saved, is never changed.
-    expect(wayToPay('card', 'saved_card', { unavailable: ['apple_pay', 'google_pay'], cardAsked: true, sheet: null })).toBe('card')
-    expect(wayToPay('saved_card', 'saved_card', { unavailable: ['apple_pay', 'google_pay'], cardAsked: true, sheet: null })).toBe('saved_card')
+    expect(wayToPay('card', 'saved_card', { wallets: [], cardAsked: true, sheet: null })).toBe('card')
+    expect(wayToPay('saved_card', 'saved_card', { wallets: [], cardAsked: true, sheet: null })).toBe('saved_card')
+  })
+
+  it('WQ175: only the wallets Stripe has said this device can pay with are offered: none until it has said, and never one whose button it then drew nothing for', () => {
+    // Not said yet: none is offered (a wallet is never drawn and then taken away).
+    expect(walletsOffered(null, [])).toEqual([])
+    expect(walletsOffered({ applePay: true, googlePay: true }, [])).toEqual(['apple_pay', 'google_pay'])
+    expect(walletsOffered({ applePay: false, googlePay: true }, [])).toEqual(['google_pay'])
+    expect(walletsOffered({ applePay: true, googlePay: false }, [])).toEqual(['apple_pay'])
+    expect(walletsOffered({ applePay: false, googlePay: false }, [])).toEqual([])
+    // Stripe said the device has it, then drew no button for it: not here after all.
+    expect(walletsOffered({ applePay: true, googlePay: true }, ['apple_pay'])).toEqual(['google_pay'])
+    expect(walletsOffered({ applePay: true, googlePay: false }, ['apple_pay'])).toEqual([])
+    // A wallet that isn't offered is never the way to pay, so the two can't disagree.
+    for (const said of [null, { applePay: false, googlePay: false }, { applePay: true, googlePay: false }]) {
+      const offered = walletsOffered(said, [])
+      expect(wayToPay('google_pay', 'card', { wallets: offered, cardAsked: true, sheet: { mode: 'payment', amount: 4500, toPay: '45.00' } })).toBe('card')
+    }
+    // The words for a greyed wallet are gone with it, and WQ174's sentence is the page's own.
+    expect(Object.keys(COPY)).not.toContain('walletsUnavailable')
+    expect(WORDS.cardRefused).toBe('Nothing has been charged. Please try again or use another card.')
+    expect(COPY.paymentNotConfirmed).toBe('Your bank didn’t confirm the payment, so nothing has been charged. Please try again or use another card.')
   })
 
   it('Apple Pay’s recurring request is the membership’s own terms (W89d), managed at /account/membership', () => {

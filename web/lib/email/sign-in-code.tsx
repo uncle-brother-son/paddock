@@ -15,8 +15,8 @@
 // inside the code's card, 12px inside the button). No email client trims text, so each block's padding is Figma's gap
 // less where its line puts the capitals and the baseline, measured with the site's fonts (`TRIM` below): what is seen
 // between the words is Figma's gap.
-import { Body, Button, Container, Head, Heading, Html, Img, Link, Preview, Section, Text } from 'react-email'
-import type { CSSProperties } from 'react'
+import { Button, Container, Head, Heading, Html, Img, Link, Preview, Section, Text } from 'react-email'
+import type { CSSProperties, ReactNode } from 'react'
 
 /** Supabase's own template fields, left as they are for Supabase to fill. */
 export const SUPABASE_FIELDS = {
@@ -70,6 +70,46 @@ export const EMAIL_COLOURS = {
   buttonText: '#f1eee3',
 } as const
 
+/** What a mail client reads where it drops an element's style: the old attributes (React's types name `bgcolor` for a table only). */
+const FILLED = { bgcolor: EMAIL_COLOURS.surface } as const
+const AS_TALL_AS_THE_WINDOW = { height: '100%' } as const
+
+/**
+ * Brief W90d2 item 5 (WQ176): the outside of every email, this one's and the checkout's (parts.tsx, `EmailFrame`). It
+ * fills the mail window with the email's background, Surface/Primary, however short the email is: Apple Mail showed
+ * white under a short one. A mail client takes a background from different places, so the colour is in each of them:
+ *  - on <html> and on <body>, as a style and as `bgcolor`, each as tall as the window;
+ *  - on one outer table, the only thing drawn in the body: as wide and as tall as the window, the colour on it and on
+ *    its one cell as a style and as `bgcolor`. The cell holds the email at its top (a cell sets what it holds in its
+ *    middle otherwise). A table's 100% is of <body>'s height, so in a client that keeps neither <html>'s nor <body>'s
+ *    the table is as tall as the email and no taller: it still paints the email's whole width.
+ * It stands where react-email's Body did, which can give <body> a colour but no height, and whose own table is only
+ * as tall as the email. As there, the cell says the page's direction and language again, for a client that turns
+ * <body> into something else.
+ *
+ * The email itself is `children`, in the 600px table it has always had: nothing of how it looks changes.
+ */
+export function EmailWindow({ preview, children }: { preview: string; children: ReactNode }) {
+  const colour = EMAIL_COLOURS.surface
+  return (
+    <Html lang="en-GB" {...FILLED} style={{ backgroundColor: colour, height: '100%' }}>
+      <Head />
+      <Preview>{preview}</Preview>
+      <body dir="ltr" lang="en-GB" {...FILLED} style={{ backgroundColor: colour, height: '100%', margin: 0, padding: 0 }}>
+        <table border={0} width="100%" cellPadding="0" cellSpacing="0" role="presentation" {...AS_TALL_AS_THE_WINDOW} bgcolor={colour} style={{ width: '100%', height: '100%', backgroundColor: colour }}>
+          <tbody>
+            <tr>
+              <td dir="ltr" lang="en-GB" valign="top" {...FILLED} style={{ backgroundColor: colour, verticalAlign: 'top', padding: 0 }}>
+                <Container style={{ maxWidth: '600px', width: '100%', backgroundColor: colour }}>{children}</Container>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </body>
+    </Html>
+  )
+}
+
 const SERIF = "'GT Sectra Fine', Georgia, 'Times New Roman', serif"
 const SANS = "'GT America', 'Helvetica Neue', Helvetica, Arial, sans-serif"
 
@@ -101,57 +141,52 @@ const gapAbove = (above: number): CSSProperties => ({ padding: `${px(above)} ${p
 export function SignInCodeEmail() {
   const site = SUPABASE_FIELDS.siteUrl
   return (
-    <Html lang="en-GB">
-      <Head />
-      <Preview>{SIGN_IN_EMAIL_WORDS.intro}</Preview>
-      <Body style={{ backgroundColor: EMAIL_COLOURS.surface, margin: 0, padding: 0 }}>
-        <Container style={{ maxWidth: '600px', width: '100%', backgroundColor: EMAIL_COLOURS.surface }}>
-          {/* Header (1932:39358): the wordmark alone. Figma's header is 89px: 32 above and below a 25px box the 34.4px
-              wordmark overflows evenly, so 27 + 35 + 27 here. */}
-          <Section style={{ padding: `27px ${px(MARGIN)}` }}>
-            <Link href={site}>
-              <Img src={`${site}${EMAIL_WORDMARK.path}`} width={String(EMAIL_WORDMARK.width)} height={String(EMAIL_WORDMARK.height)} alt="The Paddock Wellness Club" style={{ display: 'block', border: 0 }} />
-            </Link>
-          </Section>
+    // W90d2 (WQ176): the outside is every email's (EmailWindow, above): the background fills the mail window.
+    <EmailWindow preview={SIGN_IN_EMAIL_WORDS.intro}>
+      {/* Header (1932:39358): the wordmark alone. Figma's header is 89px: 32 above and below a 25px box the 34.4px
+          wordmark overflows evenly, so 27 + 35 + 27 here. */}
+      <Section style={{ padding: `27px ${px(MARGIN)}` }}>
+        <Link href={site}>
+          <Img src={`${site}${EMAIL_WORDMARK.path}`} width={String(EMAIL_WORDMARK.width)} height={String(EMAIL_WORDMARK.height)} alt="The Paddock Wellness Club" style={{ display: 'block', border: 0 }} />
+        </Link>
+      </Section>
 
-          {/* The content (32 round it and between its blocks). */}
-          <Section style={gapAbove(GAP - TRIM.h1.top)}>
-            <Heading as="h1" style={h1}>
-              {SIGN_IN_EMAIL_WORDS.title}
-            </Heading>
-          </Section>
-          <Section style={gapAbove(GAP - TRIM.h1.bottom - TRIM.copy12.top)}>
-            <Text style={copy12}>{SIGN_IN_EMAIL_WORDS.intro}</Text>
-          </Section>
-          {/* The code in H1's size on Surface/Card, 16 round it, 4px corners. */}
-          <Section style={gapAbove(GAP - TRIM.copy12.bottom)}>
-            <Section style={{ backgroundColor: EMAIL_COLOURS.card, borderRadius: '4px' }}>
-              <Text style={{ ...h1, padding: `${px(16 - TRIM.h1.top)} 16px ${px(16 - TRIM.h1.bottom)}` }}>{SUPABASE_FIELDS.token}</Text>
-            </Section>
-          </Section>
-          <Section style={gapAbove(GAP - TRIM.copy12.top)}>
-            <Text style={copy12}>{SIGN_IN_EMAIL_WORDS.orButton}</Text>
-          </Section>
-          {/* Button Type=primary: 32 each side, 12 above and below its words, 4px corners. */}
-          <Section style={gapAbove(GAP - TRIM.copy12.bottom)}>
-            <Button
-              href={SIGN_IN_LINK}
-              style={{ ...label12, color: EMAIL_COLOURS.buttonText, backgroundColor: EMAIL_COLOURS.button, borderRadius: '4px', padding: `${px(12 - TRIM.label12.top)} 32px ${px(12 - TRIM.label12.bottom)}`, display: 'inline-block' }}
-            >
-              {SIGN_IN_EMAIL_WORDS.button}
-            </Button>
-          </Section>
-          <Section style={{ ...gapAbove(GAP - TRIM.copy12.top), paddingBottom: px(GAP - TRIM.copy12.bottom) }}>
-            <Text style={copy12}>{SIGN_IN_EMAIL_WORDS.ignore}</Text>
-          </Section>
+      {/* The content (32 round it and between its blocks). */}
+      <Section style={gapAbove(GAP - TRIM.h1.top)}>
+        <Heading as="h1" style={h1}>
+          {SIGN_IN_EMAIL_WORDS.title}
+        </Heading>
+      </Section>
+      <Section style={gapAbove(GAP - TRIM.h1.bottom - TRIM.copy12.top)}>
+        <Text style={copy12}>{SIGN_IN_EMAIL_WORDS.intro}</Text>
+      </Section>
+      {/* The code in H1's size on Surface/Card, 16 round it, 4px corners. */}
+      <Section style={gapAbove(GAP - TRIM.copy12.bottom)}>
+        <Section style={{ backgroundColor: EMAIL_COLOURS.card, borderRadius: '4px' }}>
+          <Text style={{ ...h1, padding: `${px(16 - TRIM.h1.top)} 16px ${px(16 - TRIM.h1.bottom)}` }}>{SUPABASE_FIELDS.token}</Text>
+        </Section>
+      </Section>
+      <Section style={gapAbove(GAP - TRIM.copy12.top)}>
+        <Text style={copy12}>{SIGN_IN_EMAIL_WORDS.orButton}</Text>
+      </Section>
+      {/* Button Type=primary: 32 each side, 12 above and below its words, 4px corners. */}
+      <Section style={gapAbove(GAP - TRIM.copy12.bottom)}>
+        <Button
+          href={SIGN_IN_LINK}
+          style={{ ...label12, color: EMAIL_COLOURS.buttonText, backgroundColor: EMAIL_COLOURS.button, borderRadius: '4px', padding: `${px(12 - TRIM.label12.top)} 32px ${px(12 - TRIM.label12.bottom)}`, display: 'inline-block' }}
+        >
+          {SIGN_IN_EMAIL_WORDS.button}
+        </Button>
+      </Section>
+      <Section style={{ ...gapAbove(GAP - TRIM.copy12.top), paddingBottom: px(GAP - TRIM.copy12.bottom) }}>
+        <Text style={copy12}>{SIGN_IN_EMAIL_WORDS.ignore}</Text>
+      </Section>
 
-          {/* Footer (1932:39368): the copyright line alone, in Label 10, Text/Muted Primary, 32 above and below. */}
-          <Section style={{ padding: `${px(GAP - TRIM.label10.top)} ${px(MARGIN)} ${px(GAP - TRIM.label10.bottom)}` }}>
-            <Text style={label10}>{SIGN_IN_EMAIL_WORDS.copyright}</Text>
-          </Section>
-        </Container>
-      </Body>
-    </Html>
+      {/* Footer (1932:39368): the copyright line alone, in Label 10, Text/Muted Primary, 32 above and below. */}
+      <Section style={{ padding: `${px(GAP - TRIM.label10.top)} ${px(MARGIN)} ${px(GAP - TRIM.label10.bottom)}` }}>
+        <Text style={label10}>{SIGN_IN_EMAIL_WORDS.copyright}</Text>
+      </Section>
+    </EmailWindow>
   )
 }
 

@@ -7,9 +7,9 @@
 //
 // Nothing here reads the database or works anything out: a template is given its words and figures (compose.ts).
 // Money is written the site's one way (`pounds`, WQ123) and times its one way (`whenLine`, WQ69), by the composer.
-import { Body, Button, Container, Head, Heading, Html, Img, Link, Preview, Section, Text } from 'react-email'
+import { Button, Heading, Img, Link, Section, Text } from 'react-email'
 import type { CSSProperties, ReactNode } from 'react'
-import { EMAIL_COLOURS, EMAIL_WORDMARK } from './sign-in-code'
+import { EMAIL_COLOURS, EMAIL_WORDMARK, EmailWindow } from './sign-in-code'
 
 /** Figma's colours the checkout's emails add, solid. */
 export const MORE_COLOURS = {
@@ -67,27 +67,22 @@ export function Block({ top, children, bottom = 0 }: { top: number; children: Re
 
 /**
  * The frame round every email: the header's wordmark (a link home), the content, then the footer's copyright line.
- * Terms and Privacy aren't in the footer until those pages exist (W89a plan 6.4).
+ * Terms and Privacy aren't in the footer until those pages exist (W89a plan 6.4). W90d2 (WQ176): its outside is the
+ * sign-in email's own (`EmailWindow`, sign-in-code.tsx), which fills the mail window with the email's background.
  */
 export function EmailFrame({ site, preview, children }: { site: string; preview: string; children: ReactNode }) {
   return (
-    <Html lang="en-GB">
-      <Head />
-      <Preview>{preview}</Preview>
-      <Body style={{ backgroundColor: EMAIL_COLOURS.surface, margin: 0, padding: 0 }}>
-        <Container style={{ maxWidth: '600px', width: '100%', backgroundColor: EMAIL_COLOURS.surface }}>
-          <Section style={{ padding: `27px ${px(MARGIN)}` }}>
-            <Link href={site}>
-              <Img src={`${site}${EMAIL_WORDMARK.path}`} width={String(EMAIL_WORDMARK.width)} height={String(EMAIL_WORDMARK.height)} alt="The Paddock Wellness Club" style={{ display: 'block', border: 0 }} />
-            </Link>
-          </Section>
-          {children}
-          <Section style={{ padding: `${px(32 - TRIM.label10.top)} ${px(MARGIN)} ${px(32 - TRIM.label10.bottom)}` }}>
-            <Text style={{ ...TEXT.label10, ...MUTED }}>{SHARED_WORDS.copyright}</Text>
-          </Section>
-        </Container>
-      </Body>
-    </Html>
+    <EmailWindow preview={preview}>
+      <Section style={{ padding: `27px ${px(MARGIN)}` }}>
+        <Link href={site}>
+          <Img src={`${site}${EMAIL_WORDMARK.path}`} width={String(EMAIL_WORDMARK.width)} height={String(EMAIL_WORDMARK.height)} alt="The Paddock Wellness Club" style={{ display: 'block', border: 0 }} />
+        </Link>
+      </Section>
+      {children}
+      <Section style={{ padding: `${px(32 - TRIM.label10.top)} ${px(MARGIN)} ${px(32 - TRIM.label10.bottom)}` }}>
+        <Text style={{ ...TEXT.label10, ...MUTED }}>{SHARED_WORDS.copyright}</Text>
+      </Section>
+    </EmailWindow>
   )
 }
 

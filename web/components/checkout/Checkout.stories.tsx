@@ -543,16 +543,31 @@ export const PayByCardPaid: Story = {
   },
 }
 
-/** A card the bank refuses: Stripe's own words under the card's fields, the Worker's above Pay, nothing held, the bag kept. */
+/** WQ174 (Wayne, 2 Dec): what the notice above Pay says once the bank has refused the card (Stripe's own line is under the card's fields). */
+const CARD_REFUSED = 'Nothing has been charged. Please try again or use another card.'
+
+/**
+ * A card the bank refuses: Stripe's own words under the card's fields, nothing held, the bag kept. W90d2 (WQ174): the
+ * notice above Pay then says only that nothing was charged, not the Worker's "Your bank didn't confirm the payment…",
+ * which is for a 3D Secure check that wasn't completed (the next story but one).
+ */
 export const CardDeclined: Story = {
-  name: 'Card declined: the bank’s words under the card, nothing held (W90b)',
+  name: 'Card declined: the bank’s words under the card, “Nothing has been charged” above Pay (W90b, WQ174)',
   args: { ...PayByCardPaid.args, stripe: () => fakeStripe({ card: { cardWords: 'Your card was declined.' } }), orders: () => fakeOrders({ order: [AWAITING_PAYMENT], settle: [settled('not_paid', NOT_PAID)] }) },
   globals: DESKTOP,
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement }) => {
     await typeCard(canvas, '4000 0000 0000 0002')
     await userEvent.click(canvas.getByRole('button', { name: 'Pay Now' }))
-    await waitFor(() => expect(canvas.getByRole('alert')).toHaveTextContent(NOT_PAID))
-    await expect(canvas.getByText('Your card was declined.')).toBeVisible()
+    const notice = await canvas.findByRole('alert')
+    // The whole of the notice is WQ174's sentence: the Worker's words for a payment that wasn't made are not shown.
+    await waitFor(() => expect(notice.textContent).toBe(CARD_REFUSED))
+    await expect(notice).toHaveAttribute('data-checkout-notice', 'payment not confirmed')
+    await expect(canvas.queryByText(/didn['’]t confirm/)).toBeNull()
+    // Stripe's line stays where it was: under the card's last field.
+    const line = canvas.getByText('Your card was declined.')
+    await expect(line).toBeVisible()
+    await expect(line).toHaveAttribute('data-card-words')
+    await expect(canvasElement.querySelector('[data-checkout-card-fields]')?.contains(line)).toBe(true)
     await expect(bagStore.getState().items).toHaveLength(1)
     await expect(fakes().orders.kept.size).toBe(0)
     await expect(getRouter().push).not.toHaveBeenCalled()
@@ -580,15 +595,20 @@ export const CardFieldErrors: Story = {
   },
 }
 
-/** 3D Secure given up: Stripe has no words of the card's own; the Worker says the payment wasn't confirmed, and nothing is held. */
+/**
+ * 3D Secure given up: Stripe has no words of the card's own; the Worker says the payment wasn't confirmed, and nothing
+ * is held. WQ174: these are the only words that keep "Your bank didn't confirm the payment…".
+ */
 export const ThreeDSecureCancelled: Story = {
-  name: '3D Secure cancelled: nothing charged, nothing held (W90b)',
+  name: '3D Secure not completed: “Your bank didn’t confirm the payment”, nothing held (W90b, WQ174)',
   args: { ...PayByCardPaid.args, orders: () => fakeOrders({ order: [AWAITING_PAYMENT], settle: [settled('not_paid', NOT_PAID)] }) },
   globals: DESKTOP,
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement }) => {
     await typeCard(canvas, '4000 0027 6000 3184')
     await userEvent.click(canvas.getByRole('button', { name: 'Pay Now' }))
-    await waitFor(() => expect(canvas.getByRole('alert')).toHaveTextContent(NOT_PAID))
+    const notice = await canvas.findByRole('alert')
+    await waitFor(() => expect(notice.textContent).toBe(NOT_PAID))
+    await expect(canvasElement.querySelector('[data-card-words]')).toBeNull()
     await expect(canvas.queryByText('Your card was declined.')).toBeNull()
     await expect(bagStore.getState().items).toHaveLength(1)
     await expect(fakes().orders.kept.size).toBe(0)
@@ -647,23 +667,96 @@ export const TotalChanged: Story = {
   },
 }
 
-/** WQ128: a device with neither wallet: both choices are greyed and can't be made, with a line saying so; the saved card stays the way to pay. */
-export const WalletUnavailable: Story = {
-  name: 'Apple Pay and Google Pay not on this device (W90b)',
+// --- W90d2 (WQ175; Wayne, 2 Dec): a wallet the device can't pay with is not drawn at all (W90b greyed it, with a line
+// saying so). Only what Stripe has said is here is offered, so nothing is drawn and then taken away.
+
+/** The ways to pay as the page now draws them: each radio's value, in order. */
+const waysToPay = (canvasElement: HTMLElement): string[] => [...canvasElement.querySelectorAll<HTMLInputElement>('[data-checkout-methods] input[type="radio"]')].map((radio) => radio.value)
+
+/** Lets Stripe's answers about the device land (the fake's come at once; the page then draws again). */
+const stripeHasSaid = () => new Promise((soon) => setTimeout(soon, 150))
+
+/**
+ * A device with neither wallet, a customer with a saved card: two choices, Saved Card and New Card, with no greyed
+ * wallet and no line about the device; the saved card stays the way to pay.
+ */
+export const NeitherWalletSavedCard: Story = {
+  name: 'Neither wallet on this device, a saved card: Saved Card and New Card (WQ175)',
   args: { bag: MAX_PUBLIC_BAG, quote: MAX_PUBLIC_QUOTE, answer: maxPublicAnswer, signedIn: true, stripe: () => fakeStripe({ wallets: { applePay: false, googlePay: false } }) },
   globals: DESKTOP,
-  play: async ({ canvas }) => {
-    const apple = await canvas.findByRole('radio', { name: 'Apple Pay' })
-    await waitFor(() => expect(apple).toBeDisabled())
-    await expect(canvas.getByRole('radio', { name: 'Google Pay' })).toBeDisabled()
-    await expect(canvas.getByText('Apple Pay and Google Pay aren’t available on this device.')).toBeVisible()
-    await expect(apple).toHaveAccessibleDescription('Apple Pay and Google Pay aren’t available on this device.')
-    await expect(canvas.getByRole('radio', { name: /Saved Card \(•••• 1234\)/ })).toBeChecked()
+  play: async ({ canvas, canvasElement }) => {
+    await expect(await canvas.findByRole('radio', { name: /Saved Card \(•••• 1234\)/ })).toBeChecked()
+    await stripeHasSaid()
+    await expect(waysToPay(canvasElement)).toEqual(['saved_card', 'card'])
+    await expect(canvas.getByRole('radio', { name: 'New Card' })).not.toBeChecked()
+    await expect(canvas.queryByText(/available on this device/)).toBeNull()
     await expect(canvas.getByRole('button', { name: 'Pay Now' })).toBeVisible()
+    // New Card can be chosen, and its fields then show.
+    await userEvent.click(canvas.getByText('New Card', { selector: 'span' }))
+    await expect(await canvas.findByRole('textbox', { name: 'Card number' })).toBeVisible()
+    await expect(waysToPay(canvasElement)).toEqual(['saved_card', 'card'])
   },
 }
 
-export const WalletUnavailablePhone: Story = { name: 'Apple Pay and Google Pay not on this device, phone (W90b)', args: WalletUnavailable.args, globals: PHONE }
+export const NeitherWalletSavedCardPhone: Story = { name: 'Neither wallet on this device, a saved card, phone (WQ175)', args: NeitherWalletSavedCard.args, globals: PHONE, play: NeitherWalletSavedCard.play! }
+
+/**
+ * A device with neither wallet and no saved card: there is nothing to choose, so no choice is drawn and the card's
+ * fields come straight after "All payments are secure and encrypted.". The card is the way to pay, and pays.
+ */
+export const NeitherWalletNoSavedCard: Story = {
+  name: 'Neither wallet on this device, no saved card: the card fields straight away (WQ175)',
+  args: { ...PayByCardPaid.args, stripe: () => fakeStripe({ wallets: { applePay: false, googlePay: false } }) },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('textbox', { name: 'Card number' })
+    await stripeHasSaid()
+    await expect(waysToPay(canvasElement)).toEqual([])
+    await expect(canvasElement.querySelector('[data-checkout-methods]')).toHaveAttribute('data-checkout-choice', 'none')
+    await expect(canvasElement.querySelector('[data-checkout-methods]')).not.toHaveAttribute('role')
+    await expect(canvas.queryByText(/available on this device/)).toBeNull()
+    // The fields are 16px under the note: the section's own gap, with no row between them.
+    const note = canvas.getByText('All payments are secure and encrypted.')
+    const fields = canvasElement.querySelector('[data-checkout-card-fields]') as HTMLElement
+    await expect(Math.round(fields.getBoundingClientRect().top - note.getBoundingClientRect().bottom)).toBe(16)
+    await typeCard(canvas)
+    await userEvent.click(canvas.getByRole('button', { name: 'Pay Now' }))
+    await waitFor(() => expect(getRouter().push).toHaveBeenLastCalledWith(...CONFIRMATION))
+    await expect(fakes().stripe.asked).toEqual(['card payment Sam Test HX7 8SW'])
+    await expect(JSON.parse(fakes().orders.sent[0]?.body ?? '{}').payWith).toBe('card')
+  },
+}
+
+export const NeitherWalletNoSavedCardPhone: Story = { name: 'Neither wallet on this device, no saved card, phone (WQ175)', args: NeitherWalletNoSavedCard.args, globals: PHONE, play: NeitherWalletNoSavedCard.play! }
+
+/** One wallet only (Google Pay, say, in Chrome): Card and that wallet, and no trace of the other. */
+export const OneWalletOnly: Story = {
+  name: 'One wallet on this device: Card and that wallet only (WQ175)',
+  args: { ...PayByCardPaid.args, stripe: () => fakeStripe({ wallets: { applePay: false, googlePay: true } }) },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('radio', { name: 'Google Pay' })
+    await expect(waysToPay(canvasElement)).toEqual(['card', 'google_pay'])
+    await expect(canvas.queryByText('Apple Pay')).toBeNull()
+    // Chosen, its own button takes Pay Now's place, as before.
+    await userEvent.click(canvas.getByText('Google Pay', { selector: 'span' }))
+    await expect(await canvas.findByRole('button', { name: 'Google Pay' })).toBeVisible()
+    await expect(canvas.queryByRole('button', { name: 'Pay Now' })).toBeNull()
+  },
+}
+
+/** Until Stripe has said which wallets the device has, none is offered: a wallet is never drawn and then taken away. */
+export const WalletsNotOfferedUntilStripeSays: Story = {
+  name: 'No wallet is offered until Stripe has said the device has it (WQ175)',
+  args: { ...PayByCardPaid.args, stripe: () => ({ ...fakeStripe(), wallets: () => new Promise(() => {}) }) },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('textbox', { name: 'Card number' })
+    await stripeHasSaid()
+    await expect(waysToPay(canvasElement)).toEqual([])
+    await expect(canvas.getByRole('button', { name: 'Pay Now' })).toBeVisible()
+  },
+}
 
 const sam = { ...NO_PERSON, firstName: 'Sam', lastName: 'Test' }
 
@@ -724,11 +817,11 @@ export const ApplePayPageNotReady: Story = {
 }
 
 /**
- * Stripe says the device has Apple Pay, then draws no button for it after all: its choice is greyed with the line
- * saying so, and the way to pay goes back to a card, so Pay Now always has something behind it.
+ * Stripe says the device has Apple Pay, then draws no button for it after all: its choice goes (WQ175: it was greyed,
+ * with a line saying so), and the way to pay goes back to a card, so Pay Now always has something behind it.
  */
 export const WalletButtonNotDrawn: Story = {
-  name: 'Apple Pay chosen, its button not drawn after all: back to a card (W90b)',
+  name: 'Apple Pay chosen, its button not drawn after all: its choice goes, back to a card (W90b, WQ175)',
   args: {
     bag: TEE_BAG,
     quote: TEE_QUOTE,
@@ -738,10 +831,11 @@ export const WalletButtonNotDrawn: Story = {
     orders: () => fakeOrders({ order: [AWAITING_PAYMENT], settle: [settled('paid')] }),
   },
   globals: DESKTOP,
-  play: async ({ canvas }) => {
-    const apple = await canvas.findByRole('radio', { name: 'Apple Pay' })
-    await waitFor(() => expect(apple).toBeDisabled())
-    await expect(canvas.getByText('Apple Pay isn’t available on this device.')).toBeVisible()
+  play: async ({ canvas, canvasElement }) => {
+    // Stripe has said both are here (Google Pay is offered); Apple Pay's own button then draws nothing, and it goes.
+    await canvas.findByRole('radio', { name: 'Google Pay' })
+    await waitFor(() => expect(waysToPay(canvasElement)).toEqual(['card', 'google_pay']))
+    await expect(canvas.queryByText(/available on this device/)).toBeNull()
     await expect(canvas.getByRole('radio', { name: 'Google Pay' })).toBeEnabled()
     // A card is the way to pay again: its fields, and Pay Now in its place.
     await expect(canvas.getByRole('radio', { name: /^Card/ })).toBeChecked()
@@ -839,6 +933,32 @@ export const SavedCardPaid: Story = {
     await expect([order?.address, order?.headers.authorization, JSON.parse(order?.body ?? '{}').payWith]).toEqual(['/api/v1/customer/orders', 'Bearer token', 'saved_card'])
     await expect([settle?.address, settle?.body, settle?.headers.authorization]).toEqual(['/api/v1/customer/orders/order-1/settle', '{}', 'Bearer token'])
     await expect(bagStore.getState().items).toEqual([])
+  },
+}
+
+/**
+ * W90d2 (WQ174): the saved card refused by the bank. No card fields are on the page for Stripe's own line to stand
+ * under, so the notice alone says it: nothing has been charged. (Whether Stripe's line should show here too is not
+ * drawn and is Wayne's to say: the W90d2 report.)
+ */
+export const SavedCardDeclined: Story = {
+  name: 'Saved card declined: “Nothing has been charged” above Pay, nothing held (WQ174)',
+  args: {
+    ...SavedCardPaid.args,
+    stripe: () => fakeStripe({ card: { cardWords: 'Your card was declined.' } }),
+    orders: () => fakeOrders({ order: [placed({ orderId: 'order-1', status: 'pending_payment', payment: { kind: 'payment', clientSecret: 'pi_1_secret_1', amount: '75.00', savedCard: true } })], settle: [settled('not_paid', NOT_PAID)] }),
+  },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await expect(await canvas.findByRole('radio', { name: /Saved Card \(•••• 1234\)/ })).toBeChecked()
+    await userEvent.click(canvas.getByRole('button', { name: 'Pay Now' }))
+    const notice = await canvas.findByRole('alert')
+    await waitFor(() => expect(notice.textContent).toBe(CARD_REFUSED))
+    await expect(canvasElement.querySelector('[data-card-words]')).toBeNull()
+    await expect(bagStore.getState().items.length).toBeGreaterThan(0)
+    await expect(fakes().orders.kept.size).toBe(0)
+    await expect(getRouter().push).not.toHaveBeenCalled()
+    await expect(canvas.getByRole('button', { name: 'Pay Now' })).not.toHaveAttribute('aria-busy')
   },
 }
 

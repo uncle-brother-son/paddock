@@ -42,12 +42,23 @@ export function cardSaveOnly(checkout: Pick<BagCheckoutAnswer, 'toPay' | 'cardNe
 
 /**
  * The way to pay the page goes by. A wallet is that only while its own button can be drawn: on a device that has it
- * (WQ128) and, once a card is asked for, with a figure for its sheet. Otherwise it is the customer's usual way (their
+ * (WQ128; W90d2, WQ175: `here.wallets`, the wallets Stripe has said this device can pay with, which are the only ones
+ * offered) and, once a card is asked for, with a figure for its sheet. Otherwise it is the customer's usual way (their
  * saved card, or a card typed in), so Pay Now is never left with nothing behind it.
  */
-export function wayToPay(chosen: PayWith, usual: PayWith, wallets: { unavailable: readonly PayWith[]; cardAsked: boolean; sheet: WalletFor | null }): PayWith {
+export function wayToPay(chosen: PayWith, usual: PayWith, here: { wallets: readonly PayWith[]; cardAsked: boolean; sheet: WalletFor | null }): PayWith {
   const wallet = chosen === 'apple_pay' || chosen === 'google_pay'
-  return wallet && (wallets.unavailable.includes(chosen) || (wallets.cardAsked && wallets.sheet === null)) ? usual : chosen
+  return wallet && (!here.wallets.includes(chosen) || (here.cardAsked && here.sheet === null)) ? usual : chosen
+}
+
+/**
+ * W90d2 (WQ175): the wallets this device can pay with, which are the only ones the page offers: what Stripe has said
+ * is here (`said` null: it hasn't said yet, so none), less any whose own button it then drew nothing for. A wallet the
+ * device hasn't is not drawn at all (it was greyed, with a line saying so, until WQ175).
+ */
+export function walletsOffered(said: { applePay: boolean; googlePay: boolean } | null, notDrawn: readonly PayWith[]): ('apple_pay' | 'google_pay')[] {
+  if (said === null) return []
+  return (['apple_pay', 'google_pay'] as const).filter((wallet) => (wallet === 'apple_pay' ? said.applePay : said.googlePay) && !notDrawn.includes(wallet))
 }
 
 /** Where a customer manages their membership (docs/url-map.md), which Apple Pay shows beside the recurring payment. */

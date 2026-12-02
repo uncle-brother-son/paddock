@@ -53,8 +53,11 @@ export type PaymentMethodsProps = {
   membershipError?: string | null
   /** W90b: Stripe's three card fields, mounted in the boxes (`data-stripe-field`). Left out, the boxes show their prompts only. */
   card?: CardFieldsProps | null
-  /** W90b (WQ128): the wallets this device hasn't: each is greyed and can't be chosen, with a line saying so. */
-  unavailable?: readonly WalletKind[]
+  /**
+   * W90d2 (WQ175): the wallets this device can pay with (lib/checkout/wallet.ts `walletsOffered`). Only these are
+   * offered: a wallet the device hasn't is not drawn at all.
+   */
+  wallets: readonly WalletKind[]
 }
 
 /** "12 December": the agreement's renewal day, the London date the Worker gives ("2026-12-12"), with no year (as drawn). */
@@ -139,22 +142,29 @@ const CARD_MARKS = (
  * wallet, the line that says its own button pays (WQ128: Stripe's own button takes Pay Now's place); and with a
  * membership, the agreement, wrapped (W89d: `agreed.membership`). Type=nothing is PaymentSection's.
  *
- * W90b: the card's number, expiry and security code are Stripe's own fields, mounted in the boxes; a wallet this
- * device hasn't is greyed and can't be chosen, with a line saying so under the choices.
+ * W90b: the card's number, expiry and security code are Stripe's own fields, mounted in the boxes.
+ *
+ * W90d2 (WQ175; Wayne, 2 Dec): a wallet this device can't pay with is not drawn (it was greyed, with a line saying
+ * so). Figma draws every arrangement with both wallets, so the three WQ175 makes are the component's own layout with
+ * the missing options left out, as Figma's auto layout would leave them (the W90d2 report lists them as not drawn):
+ *  - one wallet: the row holds two, sharing it equally (each fills, as the three do); the phone's stack holds two;
+ *  - neither wallet, no saved card: there is nothing to choose, so no choice is drawn: the note, then what the card
+ *    asks for, 16px below (the column's own gap), on a phone too;
+ *  - neither wallet, a saved card: two choices, Saved Card and New Card: from 768px the saved card on its own row and
+ *    New Card alone in the row beneath, the row's whole width; on a phone the stack of two.
  */
 export function PaymentMethods(props: PaymentMethodsProps) {
-  const { device, savedCard, payWith, onPayWith, membershipTerms, card = null, unavailable = [] } = props
+  const { device, savedCard, payWith, onPayWith, membershipTerms, card = null, wallets } = props
   const name = useId()
-  const unavailableId = useId()
   const hasSaved = savedCard !== null && savedCard.last4 !== null
   const options: { value: PayWith; words: string; marks: ReactNode }[] = [
     ...(hasSaved ? [{ value: 'saved_card' as const, words: COPY.savedCard(savedCard.last4 ?? ''), marks: <PaymentMark brand={savedCard.brand ?? ''} /> }] : []),
     { value: 'card', words: hasSaved ? COPY.newCard : COPY.card, marks: CARD_MARKS },
-    { value: 'apple_pay', words: COPY.applePay, marks: <PaymentMark brand="apple-pay" /> },
-    { value: 'google_pay', words: COPY.googlePay, marks: <PaymentMark brand="google-pay" /> },
+    ...(wallets.includes('apple_pay') ? [{ value: 'apple_pay' as const, words: COPY.applePay, marks: <PaymentMark brand="apple-pay" /> }] : []),
+    ...(wallets.includes('google_pay') ? [{ value: 'google_pay' as const, words: COPY.googlePay, marks: <PaymentMark brand="google-pay" /> }] : []),
   ]
-  const greyed = (value: PayWith): boolean => (value === 'apple_pay' || value === 'google_pay') && unavailable.includes(value)
-  const missing = options.filter((option) => greyed(option.value)).map((option) => option.words)
+  /** WQ175: with a card as the only way to pay there is no choice to draw. */
+  const choice = options.length > 1
 
   const cardFields = (
     <div data-checkout-card-fields="" className="flex flex-col gap-8">
@@ -198,39 +208,37 @@ export function PaymentMethods(props: PaymentMethodsProps) {
       : []),
     ...(wallet ? [<p key="wallet" className="text-copy-12 text-text-primary">{COPY.walletLine(wallet)}</p>] : []),
   ]
-  // W90b: the line that says why a wallet is greyed (Figma draws none): Copy 12, Text/Muted Primary, as the section's own note.
-  const unavailableLine =
-    missing.length > 0 ? (
-      <p id={unavailableId} data-wallets-unavailable="" className="text-copy-12 text-text-muted-primary">
-        {COPY.walletsUnavailable(missing)}
-      </p>
-    ) : null
-  const group = { role: 'radiogroup', 'aria-label': COPY.payment, id: fieldIdOf('payWith'), tabIndex: -1 } as const
+  // A choice of ways to pay is a radio group; with one way there are no radios, so it is not called one. Either way a
+  // CheckoutNotice link can still go to it.
+  const group = { ...(choice ? ({ role: 'radiogroup', 'aria-label': COPY.payment } as const) : {}), id: fieldIdOf('payWith'), tabIndex: -1 } as const
+  const note = <p className="text-copy-12 text-text-muted-primary">{COPY.secure}</p>
+
+  // WQ175: nothing to choose (a card, on a device with neither wallet): the note, then what the card asks for, each
+  // 16px below the last, at any width.
+  if (!choice) {
+    return (
+      <div {...group} data-checkout-methods={device} data-checkout-choice="none" className="flex flex-col gap-16 outline-none">
+        {note}
+        {extras}
+      </div>
+    )
+  }
 
   if (device === 'desktop') {
     const saved = options.filter((option) => option.value === 'saved_card')
     const row = options.filter((option) => option.value !== 'saved_card')
     const optionOf = (option: (typeof options)[number], marks: boolean) => (
-      <PaymentMethodOption
-        key={option.value}
-        name={name}
-        value={option.value}
-        selected={payWith === option.value}
-        onSelect={() => onPayWith(option.value)}
-        className="min-w-0 flex-1"
-        marks={marks ? option.marks : null}
-        disabled={greyed(option.value)}
-        {...(greyed(option.value) ? { describedBy: unavailableId } : {})}
-      >
+      <PaymentMethodOption key={option.value} name={name} value={option.value} selected={payWith === option.value} onSelect={() => onPayWith(option.value)} className="min-w-0 flex-1" marks={marks ? option.marks : null}>
         {option.words}
       </PaymentMethodOption>
     )
     return (
       <div {...group} data-checkout-methods="desktop" className="flex flex-col gap-16 outline-none">
-        <p className="text-copy-12 text-text-muted-primary">{COPY.secure}</p>
+        {note}
         {saved.length > 0 ? <div className="flex flex-col overflow-clip rounded-s">{saved.map((option) => optionOf(option, true))}</div> : null}
-        <div className="flex items-stretch gap-2 overflow-clip rounded-s">{row.map((option) => optionOf(option, false))}</div>
-        {unavailableLine}
+        <div data-checkout-methods-row="" className="flex items-stretch gap-2 overflow-clip rounded-s">
+          {row.map((option) => optionOf(option, false))}
+        </div>
         {extras}
       </div>
     )
@@ -238,10 +246,10 @@ export function PaymentMethods(props: PaymentMethodsProps) {
 
   return (
     <div {...group} data-checkout-methods="mobile" className="flex flex-col gap-16 outline-none">
-      <p className="text-copy-12 text-text-muted-primary">{COPY.secure}</p>
+      {note}
       <div className="flex flex-col gap-2 overflow-clip rounded-s">
         {options.map((option) =>
-          option.value === payWith && extras.length > 0 && !greyed(option.value) ? (
+          option.value === payWith && extras.length > 0 ? (
             // Figma's SelectedOption: the chosen way to pay, opened, holding what it asks for.
             <div key={option.value} data-selected-option="" className="flex flex-col gap-12 bg-surface-card px-12 py-16">
               <label className="flex cursor-pointer items-center gap-12 px-4">
@@ -254,22 +262,12 @@ export function PaymentMethods(props: PaymentMethodsProps) {
               {extras}
             </div>
           ) : (
-            <PaymentMethodOption
-              key={option.value}
-              name={name}
-              value={option.value}
-              selected={payWith === option.value}
-              onSelect={() => onPayWith(option.value)}
-              marks={option.marks}
-              disabled={greyed(option.value)}
-              {...(greyed(option.value) ? { describedBy: unavailableId } : {})}
-            >
+            <PaymentMethodOption key={option.value} name={name} value={option.value} selected={payWith === option.value} onSelect={() => onPayWith(option.value)} marks={option.marks}>
               {option.words}
             </PaymentMethodOption>
           ),
         )}
       </div>
-      {unavailableLine}
     </div>
   )
 }

@@ -4083,4 +4083,34 @@ contract, switch or migration changes, and no link changes: every link already s
   checkout's. A change to what is signed here, or to what the page looks for, that parts the two fails there.
 - Noticed, not changed (the W90d1 report): the emails read `LINK_SIGNING_SECRET` trimmed (`email/resend.ts`, `given`)
   and the routes read it as it is stored (`http/link-token.ts`, `linkSigningSecret`). The live secret is stored clean,
-  so they are one key today.
+  so they are one key today. (W90d2 made them one reader: the next section.)
+
+## One reader for the link secret; Book now's way to the confirmation (W90d2)
+
+Brief W90d2 (fixes from the W90d test run). No rule, route, contract, switch or migration changes; no link changes,
+and every link already sent opens.
+
+- **One reader for `LINK_SIGNING_SECRET`** (W90d1 noticed 1): `readLinkSecret` in `server/http/link-token.ts`
+  (trimmed, then 32 characters or more; anything else is no secret). The routes read it through `linkSigningSecret()`
+  and the emails through `emailSettings` (`server/email/resend.ts`), which the 5-minute schedule uses too. Before, a
+  secret stored with a space or a new line at an end was two keys: every link an email carried was refused by the
+  routes, while the checkout's own page still opened. The emails always signed with the trimmed secret, so trimming
+  the routes' reading keeps every email already sent working, and on live (stored clean) nothing changes. The 32
+  characters are counted after the trim for both, so a secret of 31 and a space is now no secret for either (the
+  guest's order is refused `switched_off` before anything is written, as with none set).
+  **Held by** `server/http/link-token.test.ts` ("one reader for the signing secret"): W90d1's test of the two
+  readings, turned round: one key however the secret is stored, the emails' links open at the routes' checks, and no
+  other file under `server/` or `app/` reads the secret from an environment.
+- **Book now placed its order and the page stayed where it was** (W90d test 7, PAD-10055). Not a rule: the order, its
+  booking and its emails were right. The website's frame (`components/frame/FramePanelsHost.tsx`) closed the booking
+  panel by going back the panel's own history step and then asked Next for the confirmation; Next restores a history
+  step with priority and throws away a page asked for just before it, so the page was never changed. Now the panel's
+  step loses its mark and the new page takes its place, with no step back (at `/book`, where the address holds the
+  panel open, nothing changed: it never took a step). The same way out goes to `/checkout` when Book now can't place
+  the order at once, and it was broken the same way. The bag is untouched by an order placed at once (it holds the
+  panel's booking alone, which was never in the bag). Held by the stories `Frame/Booking panel in the frame` and
+  `lib/book/book.test.ts`; pressed on the real router before and after (the W90d2 report).
+- The page's words for a card the bank refused (WQ174) are the page's own (`lib/checkout/words.ts`,
+  `PAYMENT_WORDS.cardRefused`), shown when Stripe gave the card's own line. Settle's words here are unchanged:
+  `SETTLE_WORDS.not_paid` is now what a customer reads only when there is no such line (3D Secure not completed, or an
+  attempt an earlier visit left).

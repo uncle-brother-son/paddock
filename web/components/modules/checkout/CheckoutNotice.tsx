@@ -11,7 +11,9 @@ import { DURATION_LONG, EASE_SMOOTH } from '@/lib/motion/tokens'
  * Figma's three types: the problems with Pay; a payment the bank didn't confirm; a total changed at Pay. W90b: a
  * payment that wasn't taken has the Worker's own words when it gives them (a membership that couldn't be set up, a
  * card that couldn't be saved: `message`), and any other refusal is its words alone (`words`), drawn as the other
- * one-line types are.
+ * one-line types are. W90d2 (WQ174): a card the bank refused is this type too, with the page's own sentence as its
+ * `message` ("Nothing has been charged. Please try again or use another card."); Figma's sentence stays for a 3D
+ * Secure check that wasn't completed.
  */
 export type CheckoutNoticeContent =
   | { type: 'errors'; problems: readonly Problem[] }

@@ -96,30 +96,6 @@ export const Selected: Story = {
   },
 }
 
-/**
- * W90b (WQ128): a way to pay this device hasn't (Apple Pay on a device without it). Figma draws no such state: it is
- * greyed as the checkout's disabled Checkbox is (Surface/Card Disabled, its words in Text/Muted Primary, the Radio empty
- * on Surface/Card Disabled), and it can't be chosen by a press or the keyboard.
- */
-export const Disabled: Story = {
-  name: 'Disabled (W90b: a wallet this device hasn’t)',
-  args: { children: 'Apple Pay', value: 'apple_pay', disabled: true },
-  play: async ({ canvasElement, args }) => {
-    const found = options(canvasElement)
-    await expect(found).toHaveLength(2)
-    for (const option of found) {
-      const [circle, words] = [option.children[0] as HTMLElement, option.children[1] as HTMLElement]
-      await expect(getComputedStyle(option).backgroundColor).toBe(painted(option, 'bg-surface-card-disabled'))
-      await expect(getComputedStyle(circle).backgroundColor).toBe(painted(option, 'bg-surface-card-disabled'))
-      await expect(getComputedStyle(words).color).toBe(painted(option, 'text-text-muted-primary', 'color'))
-      await expect(option.querySelector('input')).toBeDisabled()
-      await userEvent.click(words)
-      await expect(option.querySelector('input')).not.toBeChecked()
-    }
-    await expect(args.onSelect).not.toHaveBeenCalled()
-  },
-}
-
 /** Choosing: a press anywhere on the row, its words included, or Space on the radio. */
 export const Choosing: Story = {
   play: async ({ canvasElement, args }) => {

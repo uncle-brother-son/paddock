@@ -363,4 +363,25 @@ describe('where the panel gets things from, and where it sends them', () => {
     expect(source('components/frame/FrameShell.tsx')).toMatch(/<FramePanelsHost bookAddOns=\{bookAddOns\}>[\s\S]*<\/FramePanelsHost>/)
     expect(source('components/frame/Frame.tsx')).toContain('const [content, bookAddOns] = await Promise.all([readFrame(), readBookAddOns()])')
   })
+
+  // W90d2 (the W90d test run, test 7): Book now placed the order and the panel shut, but the page stayed where it was.
+  // The way on went back the panel's history step and then asked Next for the new page; Next restores a history step
+  // with priority and throws away a page asked for just before it. What the page then does is held by the stories
+  // (components/frame/FramePanelsHost.stories.tsx) and was pressed on the real site (the W90d2 report); this holds the
+  // code's shape, so a later tidy-up can't put the step back in the way.
+  it("Book now's way on to another page never goes back the panel's step first: the step loses its mark and the new page takes its place (W90d2)", () => {
+    const host = source('components/frame/FramePanelsHost.tsx')
+    const leave = host.slice(host.indexOf('const leaveBookFor = useCallback('), host.indexOf('const editingItem'))
+    expect(leave.length).toBeGreaterThan(200)
+    expect(leave).not.toMatch(/history\.back|closeBook\(\)/)
+    // Opened over a page: the step keeps its place and address without the mark (no address: Next follows nothing),
+    // whoever watches the step is told, and the new page replaces it.
+    expect(leave).toMatch(/window\.history\.replaceState\(null, ''\)\n\s+for \(const changed of watching\) changed\(\)\n\s+router\.replace\(address, \{ transitionTypes: PAGE_TRANSITION_TYPES \}\)/)
+    // Only with no step of the panel's own (at /book, where the address holds it open; or already on that page) is it shut the ordinary way.
+    expect(leave).toMatch(/if \(window\.location\.pathname === address\) return closeBookThen\(null\)\n\s+if \(!onBookStep\(\)\) \{\n\s+leavingTo\.current = address\n\s+return closeBookThen\(null\)\n\s+\}/)
+    // The one step back in the frame is Close's (and Add to bag's, Save's and View your bag's, which go nowhere).
+    expect(host.match(/window\.history\.back\(\)/g)).toHaveLength(1)
+    // The frame's panel takes a story's own reads and Book now seams, and nothing else of the panel's.
+    expect(host).toContain("type BookSeams = Pick<ComponentProps<typeof BookingPanel>, 'reads' | 'bookNow' | 'today'>")
+  })
 })

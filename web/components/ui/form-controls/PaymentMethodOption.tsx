@@ -16,13 +16,6 @@ type PaymentMethodOptionProps = {
    * they overhang, as the checkout's phone options and the saved card draw them). Pictures only: the words name it.
    */
   marks?: ReactNode
-  /**
-   * W90b (WQ128): a way to pay this device hasn't (Apple Pay on a device without it): it can't be chosen. Figma draws
-   * no such state: it is greyed as the checkout's disabled Checkbox is (Surface/Card Disabled, its words in
-   * Text/Muted Primary), and `describedBy` is the id of the line that says why.
-   */
-  disabled?: boolean
-  describedBy?: string
 }
 
 /**
@@ -31,14 +24,15 @@ type PaymentMethodOptionProps = {
  * once chosen, Surface/Card Selected (State=selected). Under a mouse (State=hover, WQ80) one not chosen is Surface/Card
  * Selected too, its Radio still unchosen. Its corners are square, as drawn: the options stand one on another.
  *
- * The whole row is the radio's label, so a press anywhere on it chooses it.
+ * The whole row is the radio's label, so a press anywhere on it chooses it. W90d2 (WQ175): it has no disabled state
+ * (Figma draws none): a way to pay the device hasn't is not drawn at all (the greyed one W90b added is gone).
  */
-export function PaymentMethodOption({ name, value, selected, onSelect, children, className, marks = null, disabled = false, describedBy }: PaymentMethodOptionProps) {
-  const fill = disabled ? 'cursor-default bg-surface-card-disabled' : `cursor-pointer ${selected ? 'bg-surface-card-selected' : 'bg-surface-card hover:bg-surface-card-selected'}`
+export function PaymentMethodOption({ name, value, selected, onSelect, children, className, marks = null }: PaymentMethodOptionProps) {
+  const fill = selected ? 'bg-surface-card-selected' : 'bg-surface-card hover:bg-surface-card-selected'
   return (
-    <label data-payment-method="" {...(disabled ? { 'data-disabled': '' } : {})} className={`flex items-center gap-12 p-16 transition-colors duration-short ease-smooth ${fill} ${className ?? ''}`}>
-      <Radio name={name} value={value} checked={selected} onChange={onSelect} disabled={disabled} {...(describedBy ? { describedBy } : {})} />
-      <span className={`min-w-0 flex-1 text-copy-14 ${disabled ? 'text-text-muted-primary' : 'text-text-primary'}`}>{children}</span>
+    <label data-payment-method="" className={`flex cursor-pointer items-center gap-12 p-16 transition-colors duration-short ease-smooth ${fill} ${className ?? ''}`}>
+      <Radio name={name} value={value} checked={selected} onChange={onSelect} />
+      <span className="min-w-0 flex-1 text-copy-14 text-text-primary">{children}</span>
       {marks !== null ? (
         <span aria-hidden="true" className="flex h-20 shrink-0 items-center gap-4">
           {marks}

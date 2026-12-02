@@ -1,7 +1,7 @@
 'use client'
 
 import { usePathname, useRouter } from 'next/navigation'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 
 import { BookingPanel, type BookEdit } from '@/components/modules/booking/BookingPanel'
@@ -40,6 +40,9 @@ const onBookStep = (): boolean => isBookStep(window.history.state)
 /** While the page is drawn on the server there is no history: the panel is shut unless the address is /book. */
 const noStep = (): boolean => false
 
+/** W90d2: the booking panel's own seams, for a story of the frame (its three reads, Book now's token, quote and press, the day): the site's routes and clock when left out. */
+type BookSeams = Pick<ComponentProps<typeof BookingPanel>, 'reads' | 'bookNow' | 'today'>
+
 /**
  * The frame's panels (W77): gives everything inside the frame `useFramePanels()`, and draws the booking panel over the
  * page. W85: Account, while no one is signed in, opens the sign-in popup (components/frame/SignInHost.tsx, round this),
@@ -61,7 +64,7 @@ const noStep = (): boolean => false
  * stays all the while: the panel's own is kept up until then, and the bag's takes its place at once, with no fade
  * (`handOver`), so nothing overlaps and the page beneath is never seen between the two.
  */
-export function FramePanelsHost({ bookAddOns, children }: { bookAddOns: readonly BookAddOn[]; children: ReactNode }) {
+export function FramePanelsHost({ bookAddOns, book, children }: { bookAddOns: readonly BookAddOn[]; book?: BookSeams; children: ReactNode }) {
   const atBook = usePathname() === BOOK_ADDRESS
   const stepOpen = useSyncExternalStore(watchStep, onBookStep, noStep)
   const bookOpen = stepOpen || atBook
@@ -158,8 +161,18 @@ export function FramePanelsHost({ bookAddOns, children }: { bookAddOns: readonly
   )
 
   // W90a2 (WQ149): Book now's way out to another page (the checkout, or the confirmation of the order it placed): the
-  // panel closes first (its history step taken back, or /book's address made /), then the page goes there with the
-  // page transition, so Back from it is the page the panel was opened over.
+  // panel shuts and the page goes there with the page transition, so Back from it is the page the panel was opened over.
+  //
+  // W90d2 (the W90d test run, test 7): never by going back the panel's history step first. Next restores a history
+  // step as soon as the browser reports it, and gives it priority: a page asked for just before is thrown away
+  // (next/dist/client/components/app-router-instance.js, `dispatchAction`). The frame hears of the step before Next
+  // does, so the page it then asked for was always the one thrown away: the panel shut and the visitor was left where
+  // they were, with their order placed. So:
+  //  - opened over a page (its own history step): the step stays where it is and loses its mark, which shuts the
+  //    panel, and the new page takes that step's place (`router.replace`). The history is the page, then the new page,
+  //    as going back and on again would have left it;
+  //  - at /book (no step: the address holds the panel open): the address becomes / where the page stands, which is no
+  //    history step, and once the panel has shut the page goes on (`router.push`).
   const router = useRouter()
   const leavingTo = useRef<string | null>(null)
   useEffect(() => {
@@ -170,10 +183,19 @@ export function FramePanelsHost({ bookAddOns, children }: { bookAddOns: readonly
   }, [bookOpen, router])
   const leaveBookFor = useCallback(
     (address: string) => {
-      leavingTo.current = address
-      closeBookThen(null)
+      // The page it leads to is the one the panel is over: shutting the panel is all.
+      if (window.location.pathname === address) return closeBookThen(null)
+      if (!onBookStep()) {
+        leavingTo.current = address
+        return closeBookThen(null)
+      }
+      setAfter(null)
+      // No address given: the step keeps its place and its address, and Next's router has nothing to follow.
+      window.history.replaceState(null, '')
+      for (const changed of watching) changed()
+      router.replace(address, { transitionTypes: PAGE_TRANSITION_TYPES })
     },
-    [closeBookThen],
+    [closeBookThen, router],
   )
 
   const editingItem = editing ? items.find((item) => item.lineId === editing.lineId) : undefined
@@ -225,6 +247,7 @@ export function FramePanelsHost({ bookAddOns, children }: { bookAddOns: readonly
           setHandOver('done')
           setBagOpen(true)
         }}
+        {...book}
       />
     </FramePanelsContext>
   )

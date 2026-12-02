@@ -29,3 +29,76 @@ export function typedDate(sent: string): string {
   const [, year = '', month = '', day = ''] = parts
   return `${day}/${month}/${year}`
 }
+
+// W90d2 (WQ177): the field formats as it is typed, as the card's expiry does: `01011980` shows `01/01/1980`. Digits
+// only, the two slashes added by the field. Still only the shape: nothing here says whether the date is real.
+
+/** A whole date pasted with something between its parts ("1/1/1980", "01-01-1980", "01 / 01 / 1980"). */
+const PASTED = /^\D*(\d{1,2})\D+(\d{1,2})\D+(\d{1,4})\D*$/
+/** What can be typed between a day, a month and a year. */
+const SEPARATOR = /^[/.\-\s]$/
+
+const digitsOf = (text: string): string => text.replace(/\D/g, '')
+
+/** Up to eight digits as the field shows them: the day, the month, the year, with a slash after each part that is whole. */
+function withSlashes(digits: string): string {
+  const day = digits.slice(0, 2)
+  const month = digits.slice(2, 4)
+  const year = digits.slice(4, 8)
+  return `${day}${day.length === 2 ? '/' : ''}${month}${month.length === 2 ? '/' : ''}${year}`
+}
+
+/** What a change took out of the field and what it put in: what lies between the parts the two share at each end. */
+function changeOf(next: string, previous: string): { removed: string; inserted: string } {
+  let start = 0
+  while (start < next.length && start < previous.length && next[start] === previous[start]) start += 1
+  let end = 0
+  while (end < next.length - start && end < previous.length - start && next[next.length - 1 - end] === previous[previous.length - 1 - end]) end += 1
+  return { removed: previous.slice(start, previous.length - end), inserted: next.slice(start, next.length - end) }
+}
+
+/**
+ * What the date of birth field shows after a change: `next` is what the browser now holds, `previous` what the field
+ * showed before it. Never more than DD/MM/YYYY's ten characters.
+ *  - Digits only, with a slash at once after a whole day and a whole month: "01" shows "01/", `01011980` "01/01/1980".
+ *  - Backspace over the slash at the end takes the digit before it too ("01/" becomes "0"): the slash alone would
+ *    come straight back.
+ *  - A separator typed after one digit of a day or a month fills it out ("1" then "/" is "01/"), as the card's expiry
+ *    does; a nought alone is no day, and is left.
+ *  - More than one character at once is a paste or the browser's own fill: a whole date with separators has its day
+ *    and month filled out ("1/1/1980"), and a date as the browser keeps one ("1980-01-01") is turned round.
+ *  - Anything else keeps the digits in their order: one deleted or typed in the middle moves the rest along.
+ */
+export function dateAsTyped(next: string, previous: string): string {
+  const { removed, inserted } = changeOf(next, previous)
+  const digits = digitsOf(next)
+  if (inserted.length > 1) {
+    const whole = next.trim()
+    if (SENT.test(whole)) return typedDate(whole)
+    const parts = PASTED.exec(whole)
+    if (parts) {
+      const [, day = '', month = '', year = ''] = parts
+      return withSlashes(`${day.padStart(2, '0')}${month.padStart(2, '0')}${year}`)
+    }
+  }
+  if (inserted === '' && removed === '/' && next === previous.slice(0, -1)) return withSlashes(digits.slice(0, -1))
+  const afterOneDigit = (digits.length === 1 || digits.length === 3) && !digits.endsWith('0')
+  if (removed === '' && SEPARATOR.test(inserted) && next === `${previous}${inserted}` && afterOneDigit) return withSlashes(`${digits.slice(0, -1)}0${digits.slice(-1)}`)
+  return withSlashes(digits)
+}
+
+/** How many digits lie before a place in the field's words (the caret's, in what the browser holds). */
+export const digitsBefore = (text: string, place: number): number => digitsOf(text.slice(0, place)).length
+
+/**
+ * The place straight after that many digits in what the field shows: where the caret goes back to once the words are
+ * drawn in their shape, so it stays with the digits it was among. Fewer digits than that: the end.
+ */
+export function caretAfter(shown: string, digits: number): number {
+  let seen = 0
+  for (let place = 0; place < shown.length; place += 1) {
+    if (seen === digits) return place
+    if (/\d/.test(shown[place] ?? '')) seen += 1
+  }
+  return shown.length
+}

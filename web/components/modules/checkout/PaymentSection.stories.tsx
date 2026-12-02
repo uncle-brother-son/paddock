@@ -42,6 +42,8 @@ const methods = (over: Partial<PaymentMethodsProps> = {}): PaymentMethodsProps =
   membershipTerms: null,
   agreedMembership: false,
   onAgreedMembership: fn(),
+  // Both wallets, as every Figma variant draws them (W90d2, WQ175: the page gives only those the device has).
+  wallets: ['apple_pay', 'google_pay'],
   ...over,
 })
 
@@ -177,28 +179,112 @@ export const CardFieldsWithErrorsPhone: Story = {
   globals: { theme: 'dark', viewport: { value: 'mobile', isRotated: false } },
 }
 
-/** WQ128: a wallet this device hasn't is greyed and can't be chosen, with a line saying so under the ways to pay. */
-export const WalletsNotOnThisDevice: Story = {
-  name: 'A wallet this device hasn’t (W90b)',
-  args: { methods: methods({ saveOptional: false, unavailable: ['apple_pay'] }) },
-  play: async ({ canvas }) => {
-    const apple = canvas.getByRole('radio', { name: 'Apple Pay' })
-    await expect(apple).toBeDisabled()
-    await expect(apple).toHaveAccessibleDescription('Apple Pay isn’t available on this device.')
-    await expect(canvas.getByRole('radio', { name: 'Google Pay' })).toBeEnabled()
-    await userEvent.click(canvas.getByText('Apple Pay', { selector: 'span' }))
-    await expect(apple).not.toBeChecked()
-    await expect(canvas.getByRole('radio', { name: 'Card' })).toBeChecked()
+// --- W90d2 (WQ175; Wayne, 2 Dec): a wallet this device can't pay with is not drawn (W90b greyed it, with a line saying
+// so). Figma draws every arrangement with both wallets, so the three below are not drawn (the W90d2 report lists them):
+// they are the component's own layout with the missing options left out, as Figma's auto layout would leave them.
+
+const PHONE = { theme: 'dark', viewport: { value: 'mobile', isRotated: false } }
+const optionOf = (radio: HTMLElement) => radio.closest('[data-payment-method]') as HTMLElement
+const box = (element: Element) => element.getBoundingClientRect()
+const values = (radios: HTMLElement[]) => radios.map((radio) => radio.getAttribute('value'))
+
+/** One wallet only: the row holds two, sharing it equally (each fills it, as Figma's three do), 2px apart; nothing says the other is missing. */
+export const OneWalletOnly: Story = {
+  name: 'One wallet only: a row of two (WQ175)',
+  args: { methods: methods({ saveOptional: false, wallets: ['google_pay'] }) },
+  play: async ({ canvas, canvasElement, args }) => {
+    const radios = canvas.getAllByRole('radio')
+    await expect(values(radios)).toEqual(['card', 'google_pay'])
+    await expect(canvas.queryByText('Apple Pay')).toBeNull()
+    await expect(canvas.queryByText(/available on this device/)).toBeNull()
+    const row = box(canvasElement.querySelector('[data-checkout-methods-row]') as HTMLElement)
+    const [card, google] = radios.map((radio) => box(optionOf(radio))) as [DOMRect, DOMRect]
+    // The two fill the row between them: the same width each, 2px apart, from edge to edge.
+    await expect([Math.round(card.width * 10), Math.round(google.left - card.right), Math.round(card.left - row.left), Math.round(row.right - google.right)]).toEqual([Math.round(google.width * 10), 2, 0, 0])
+    await userEvent.click(canvas.getByText('Google Pay', { selector: 'span' }))
+    await expect(args.methods.onPayWith).toHaveBeenCalledWith('google_pay')
   },
 }
 
-export const WalletsNotOnThisDevicePhone: Story = {
-  name: 'Neither wallet on this device, phone (W90b)',
-  args: { methods: methods({ saveOptional: false, device: 'mobile', unavailable: ['apple_pay', 'google_pay'] }) },
-  globals: { theme: 'dark', viewport: { value: 'mobile', isRotated: false } },
+export const OneWalletOnlyPhone: Story = {
+  name: 'One wallet only, phone: a stack of two (WQ175)',
+  args: { methods: methods({ saveOptional: false, device: 'mobile', wallets: ['apple_pay'], card: { seam: STRIPE, onChange: fn(), errors: {} } }) },
+  globals: PHONE,
+  play: async ({ canvas, canvasElement }) => {
+    await expect(values(canvas.getAllByRole('radio'))).toEqual(['card', 'apple_pay'])
+    // The chosen one is opened (Figma's SelectedOption), the other a plain option 2px beneath it.
+    const opened = canvasElement.querySelector('[data-selected-option]') as HTMLElement
+    const apple = optionOf(canvas.getByRole('radio', { name: 'Apple Pay' }))
+    await expect(Math.round(box(apple).top - box(opened).bottom)).toBe(2)
+    await expect(canvas.queryByText('Google Pay')).toBeNull()
+  },
+}
+
+/**
+ * Neither wallet and no saved card: nothing to choose, so no choice is drawn. "All payments are secure and encrypted.",
+ * then the card's fields 16px below it (the section's own gap) at the section's whole width, then the Save tick.
+ */
+export const NeitherWalletNoSavedCard: Story = {
+  name: 'Neither wallet, no saved card: the card fields straight away (WQ175)',
+  args: { methods: methods({ saveOptional: true, wallets: [], card: { seam: STRIPE, onChange: fn(), errors: {} } }) },
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('textbox', { name: 'Card number' })
+    await expect(canvas.queryAllByRole('radio')).toHaveLength(0)
+    await expect(canvas.queryByRole('radiogroup')).toBeNull()
+    await expect(canvasElement.querySelector('[data-selected-option]')).toBeNull()
+    const methodsBox = canvasElement.querySelector('[data-checkout-methods]') as HTMLElement
+    await expect(methodsBox).toHaveAttribute('data-checkout-choice', 'none')
+    const note = box(canvas.getByText('All payments are secure and encrypted.'))
+    const fields = box(canvasElement.querySelector('[data-checkout-card-fields]') as HTMLElement)
+    const save = box(canvas.getByRole('checkbox', { name: 'Save this card for next time (Optional).' }).closest('[data-checkbox]') as HTMLElement)
+    await expect([Math.round(fields.top - note.bottom), Math.round(save.top - fields.bottom), Math.round(fields.width)]).toEqual([16, 16, Math.round(box(methodsBox).width)])
+    // A CheckoutNotice link can still go to the ways to pay.
+    await expect([methodsBox.id.length > 0, methodsBox.tabIndex]).toEqual([true, -1])
+  },
+}
+
+export const NeitherWalletNoSavedCardPhone: Story = {
+  name: 'Neither wallet, no saved card, phone (WQ175)',
+  args: { methods: methods({ saveOptional: true, device: 'mobile', wallets: [], card: { seam: STRIPE, onChange: fn(), errors: {} } }) },
+  globals: PHONE,
+  play: NeitherWalletNoSavedCard.play!,
+}
+
+/** Neither wallet, a saved card: two choices. From 768px the saved card on its own row (as drawn) and New Card alone in the row beneath, its whole width, 16px below. */
+export const NeitherWalletSavedCard: Story = {
+  name: 'Neither wallet, a saved card: Saved Card and New Card (WQ175)',
+  args: { methods: methods({ wallets: [], savedCard: { brand: 'visa', last4: '1234' }, payWith: 'saved_card' }) },
+  play: async ({ canvas, args }) => {
+    const radios = canvas.getAllByRole('radio')
+    await expect(values(radios)).toEqual(['saved_card', 'card'])
+    await expect(canvas.getByRole('radio', { name: 'Saved Card (•••• 1234)' })).toBeChecked()
+    const [saved, fresh] = radios.map((radio) => box(optionOf(radio))) as [DOMRect, DOMRect]
+    await expect([Math.round(fresh.width), Math.round(fresh.left), Math.round(fresh.top - saved.bottom)]).toEqual([Math.round(saved.width), Math.round(saved.left), 16])
+    await userEvent.click(canvas.getByText('New Card', { selector: 'span' }))
+    await expect(args.methods.onPayWith).toHaveBeenCalledWith('card')
+  },
+}
+
+/** The same with New Card chosen: its fields beneath the two. */
+export const NeitherWalletSavedCardNewChosen: Story = {
+  name: 'Neither wallet, a saved card, New Card chosen (WQ175)',
+  args: { methods: methods({ wallets: [], savedCard: { brand: 'visa', last4: '1234' }, payWith: 'card', card: { seam: STRIPE, onChange: fn(), errors: {} } }) },
   play: async ({ canvas }) => {
-    for (const name of ['Apple Pay', 'Google Pay']) await expect(canvas.getByRole('radio', { name })).toBeDisabled()
-    await expect(canvas.getByText('Apple Pay and Google Pay aren’t available on this device.')).toBeVisible()
+    await expect(canvas.getByRole('radio', { name: 'New Card' })).toBeChecked()
+    await expect(await canvas.findByRole('textbox', { name: 'Card number' })).toBeVisible()
+  },
+}
+
+/** On a phone: the stack of two, 2px apart, each with its marks. */
+export const NeitherWalletSavedCardPhone: Story = {
+  name: 'Neither wallet, a saved card, phone (WQ175)',
+  args: { methods: methods({ device: 'mobile', wallets: [], savedCard: { brand: 'visa', last4: '1234' }, payWith: 'saved_card' }) },
+  globals: PHONE,
+  play: async ({ canvas }) => {
+    const radios = canvas.getAllByRole('radio')
+    await expect(values(radios)).toEqual(['saved_card', 'card'])
+    const [saved, fresh] = radios.map((radio) => box(optionOf(radio))) as [DOMRect, DOMRect]
+    await expect([Math.round(fresh.width), Math.round(fresh.top - saved.bottom)]).toEqual([Math.round(saved.width), 2])
   },
 }
 
