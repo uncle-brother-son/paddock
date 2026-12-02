@@ -42,12 +42,14 @@ import { lineRef } from './basket-lists'
 import { bookNowWay } from './book-now'
 import { CODE_WORDS, fieldWords } from './checkout-words'
 import {
+  buyerOwes,
   checkoutFields,
   choosePayment,
   codesTyped,
   discountCode,
   discountProblem,
   giftCardIdsToRead,
+  offerShown,
   sortCodes,
   type CheckoutPayment,
   type CodeIds,
@@ -612,19 +614,26 @@ function checkoutAnswer(input: BagQuoteInput, parts: CheckoutParts): BagCheckout
         ]
       : []
 
-  // --- Contact (WQ131): a guest gives their name where no other section asks for it.
-  const nameAskedElsewhere = posted || bookingsKept.some(({ line }) => attending(line)) || eventsKept.some(({ line }) => line?.accountHolderAttending === true) || buying
+  // --- Contact (WQ131): a guest gives their name where no other section asks for it. W90d3 (WQ181): the buyer of a
+  // membership or pass gives their own details in the offer's fields only when no place of theirs in the order has
+  // them (`buyerOwes`): one who attends a session or an event kept in the order gave them there.
+  const attendsSomething = bookingsKept.some(({ line }) => attending(line)) || eventsKept.some(({ line }) => line?.accountHolderAttending === true)
+  const nameAskedElsewhere = posted || attendsSomething || buying
   const dateOfBirthHeld = Boolean(ids.customer?.date_of_birth)
+  const owes = buyerOwes({ buying, attends: attendsSomething, signedIn, dateOfBirthHeld })
   const contact = {
     nameNeeded: !signedIn && !nameAskedElsewhere,
-    dateOfBirthNeeded: buying && !(signedIn && dateOfBirthHeld),
+    dateOfBirthNeeded: owes.dateOfBirth,
   }
 
   // --- The membership offer (WQ130, backend log 23; WQ150 tightens it): a public session the customer attends, and no
   // live membership (WQ120; W89d2 S1: a failing one too) or live pass at all, whatever it has left or could cover here.
-  // Shown with one chosen. With neither, nothing of theirs can cover the session, so its seat is paid.
+  // With neither, nothing of theirs can cover the session, so its seat is paid. W90d3 (WQ181): never for a membership
+  // or pass already in the bag, but one chosen in the offer itself, or one whose buyer still owes their details here
+  // (`offerShown`).
   const attendsPublic = bookingsKept.some(({ booking, line }) => booking.bookingType === 'public' && attending(line))
-  const membershipOffer = { show: buying || (!ids.has_live_membership && !ids.has_live_pass && attendsPublic) }
+  const offerable = !ids.has_live_membership && !ids.has_live_pass && attendsPublic
+  const membershipOffer = { show: offerShown({ buying, chosenInOffer: buying && input.offerChosen === true, offerable, owes }) }
 
   // --- Credits (WQ129): per kind the customer has, what this order uses and what is left. W90a3: and whether the kind,
   // ticked alone, would cover something here (`covers`), so the page greys a ticked kind only when it can't be used.
@@ -672,9 +681,10 @@ function checkoutAnswer(input: BagQuoteInput, parts: CheckoutParts): BagCheckout
   const fields = checkoutFields(input, {
     signedIn,
     dateOfBirthHeld,
-    // The buyer's name: in Contact (WQ131), or in the membership offer for a guest buying one (its own fields).
-    nameNeeded: contact.nameNeeded || (!signedIn && buying),
-    dateOfBirthNeeded: contact.dateOfBirthNeeded,
+    // The buyer's name: in Contact (WQ131), or in the membership offer's own fields for a guest buying one who attends
+    // nothing in the order (W90d3: one who attends gave it on their own place).
+    nameNeeded: contact.nameNeeded || owes.name,
+    dateOfBirthNeeded: owes.dateOfBirth,
     addressRequired: posted,
     bookingLeftOut: quote.bookings.map((booking) => booking.leftOut),
     eventLeftOut: quote.events.map((event) => event.leftOut),

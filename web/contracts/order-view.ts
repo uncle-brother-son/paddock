@@ -238,8 +238,13 @@ export const waiverSignInputSchema = z.strictObject({ link: z.string().max(200),
  */
 export const waiverViewOutputSchema = z.strictObject({
   state: z.enum(['sign', 'signed', 'no_longer_valid']),
-  /** "Hi Jim": the guest's own name, and their email for "We've emailed a copy … to jim@…" and Create an account. */
-  guest: z.strictObject({ firstName: z.string(), name: z.string(), email: z.string().nullable() }).nullable(),
+  /**
+   * "Hi Jim": the guest's own name, and their email for "We've emailed a copy … to jim@…" and Create an account.
+   * `hasAccount` (W90d3, WQ179): that email already has an account, so the signed page offers no Create an account.
+   * The checkout's own meaning of it (WQ140, `checkoutEmailOnFile`): a customer record with the email in any case,
+   * with a login yet or not. Nothing else of the account is said; false with no email.
+   */
+  guest: z.strictObject({ firstName: z.string(), name: z.string(), email: z.string().nullable(), hasAccount: z.boolean() }).nullable(),
   /** "Bob Test has booked you in." */
   bookedBy: z.string().nullable(),
   booking: z

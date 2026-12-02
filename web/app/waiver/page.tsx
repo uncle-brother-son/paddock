@@ -10,7 +10,7 @@ import { HEALTH_AND_SAFETY_SLUG } from '@/lib/info/health-and-safety'
 import { waiverVersion } from '@/lib/info/view'
 import { readSanity } from '@/lib/sanity/read'
 
-import { readEventWaiver } from './actions'
+import { readEventPicture, readEventWaiver } from './actions'
 
 // W90c: a guest's waiver page, `/waiver#<link>` (docs/url-map.md; W89a plan 6.3): Sign, Signed and "Link no longer
 // valid". The guest's link is what follows `#`, which no browser sends to any server, so nothing here knows whose page
@@ -22,6 +22,9 @@ import { readEventWaiver } from './actions'
 // (one source: the sub-heading, the Last updated date, the intro, the sections and the closing line), and the version
 // a guest signs is that page's Last updated date, from the same answer as the words. A page with no date is no waiver:
 // nothing can be signed against it (the Worker refuses it too), so the page is told there are no words.
+//
+// W90d3 (WQ180): the booking card's picture (an event's) is asked of the server the same way the event's own waiver
+// is, once the page knows which event it is: by the event's Sanity id alone (app/waiver/actions.ts).
 //
 // Kept out of search, and it tells no other site where a visitor came from (`referrer`: no Referer header at all on
 // anything this page asks for or links to).
@@ -49,5 +52,5 @@ export default async function GuestWaiverPage() {
   await connection()
   const [safety, events] = await Promise.all([readWaiverText(), readEventsSettings().catch(() => null)])
   const eventTerms = events && events.termsSummary.length > 0 ? <RichText blocks={events.termsSummary} spacing="panel" /> : null
-  return <WaiverPage safety={safety} eventTerms={eventTerms} readEventWaiver={readEventWaiver} />
+  return <WaiverPage safety={safety} eventTerms={eventTerms} readEventWaiver={readEventWaiver} readEventPicture={readEventPicture} />
 }

@@ -71,6 +71,27 @@ describe('the checkout quote asked (contracts/bag.ts, mode checkout)', () => {
     const input = checkoutInput(MERCH_BAG, fields({ codes: Array.from({ length: 20 }, (_, i) => `CODE${i}`.padEnd(60, 'X')) }), null)
     expect(bagQuoteInputSchema.safeParse(input).success).toBe(true)
   })
+
+  it('W90d3 (WQ181): says a membership or pass was chosen in the offer only when it was; one from its own page says nothing, and the order never carries it', () => {
+    // "New (incl Membership)": the membership came from its own page.
+    const fromItsPage = checkoutInput(WITH_MEMBERSHIP_BAG, fields(), null)
+    expect(fromItsPage).not.toHaveProperty('offerChosen')
+    expect(fromItsPage.membership).toEqual({ membershipPlan: 'plan-core-4', billing: 'monthly' })
+    // The same line as the checkout's own offer saves it.
+    const chosenHere = WITH_MEMBERSHIP_BAG.map((item) => (item.kind === 'membership' ? { ...item, fromOffer: true as const } : item))
+    const fromTheOffer = checkoutInput(chosenHere, fields(), null)
+    expect(fromTheOffer.offerChosen).toBe(true)
+    // The mark is the page's alone: the line the Worker is sent is the same either way, and both pass the contract.
+    expect(fromTheOffer.membership).toEqual(fromItsPage.membership)
+    expect(bagQuoteInputSchema.safeParse(fromTheOffer).success).toBe(true)
+    expect(bagQuoteInputSchema.safeParse({ ...fromTheOffer, offerChosen: 'yes' }).success).toBe(false)
+    // With no membership or pass in the bag there is nothing to say.
+    expect(checkoutInput(ALL_SECTIONS_BAG, fields(), null)).not.toHaveProperty('offerChosen')
+    // It changes only what the checkout shows, so the order's body leaves it out.
+    const body = orderBody({ input: fromTheOffer, fields: fields(), signedIn: false, confirmed: { amountDue: '63.00', toPay: '63.00' }, keptBookings: [0], keptEvents: [], keptProducts: [], keptGiftCards: [], payWith: 'card' })
+    expect(body).not.toHaveProperty('offerChosen')
+    expect(guestOrderInputSchema.safeParse({ ...body, contact: { email: 'sam@example.com' } }).success).toBe(true)
+  })
 })
 
 describe('what stops Pay (backend log 17)', () => {

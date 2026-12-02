@@ -1,6 +1,7 @@
 'use server'
 
 import { readSanity } from '@/lib/sanity/read'
+import { cardPictures, type CardPicture } from '@/lib/shop/cards'
 
 // W90c: an event's extra waiver, for a guest's waiver page (components/waiver/WaiverPage.tsx). The page learns which
 // event it is only in the browser, from the Worker's read of the guest's link, so it asks here once it knows: by the
@@ -8,6 +9,8 @@ import { readSanity } from '@/lib/sanity/read'
 // routes, in a request's body). What is answered is what the Event page already shows anyone: the event's own waiver
 // text, published in Sanity. Found with the site's existing reads (the events with an address, then the event at its
 // slug): no query of its own.
+//
+// W90d3 (WQ180): and the event's picture for the page's booking card, asked the same way and for the same reason.
 
 /** A Sanity document id: letters, digits, dots, dashes and underscores, never longer than Sanity allows. */
 const LOOKS_LIKE_AN_ID = /^[A-Za-z0-9._-]{1,100}$/
@@ -22,5 +25,21 @@ export async function readEventWaiver(sanityEventId: string): Promise<{ extraWai
     return { extraWaiver: event?.id === sanityEventId ? event.extraWaiver?.trim() || null : null }
   } catch {
     return { extraWaiver: null }
+  }
+}
+
+/**
+ * W90d3 (WQ180): the event's picture for the booking card: its gallery's first picture as a card draws it
+ * (lib/shop/cards.ts), which is the picture the checkout's summary and the confirmation show for the same event
+ * (app/checkout/confirmation/actions.ts). By the event's Sanity id alone, from the events any visitor is shown. Null
+ * when the event isn't published, has no picture, or can't be read. Never throws: no picture is the card's plain box.
+ */
+export async function readEventPicture(sanityEventId: string): Promise<{ picture: CardPicture | null }> {
+  if (typeof sanityEventId !== 'string' || !LOOKS_LIKE_AN_ID.test(sanityEventId)) return { picture: null }
+  try {
+    const card = (await readSanity('eventCards')).find((event) => event.id === sanityEventId)
+    return { picture: card ? cardPictures(card.gallery).picture : null }
+  } catch {
+    return { picture: null }
   }
 }

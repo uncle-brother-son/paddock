@@ -12,17 +12,20 @@ import type { SignAsk, WaiverRead, WaiverSigned } from '@/lib/confirmation/api'
 import { WAIVER_LINK_KEY } from '@/lib/confirmation/link'
 import { WAIVER_COPY as COPY } from '@/lib/confirmation/words'
 import { listenForSignIn, type SignInRequest } from '@/lib/frame/sign-in'
+import type { CardPicture } from '@/lib/shop/cards'
 
 import {
   EVENT_SIGN_VIEW,
   EVENT_SIGNED_VIEW,
   INVALID_VIEW,
+  SAMPLE_EVENT_PICTURE,
   SAMPLE_EVENT_TERMS,
   SAMPLE_EXTRA_WAIVER,
   SAMPLE_WAIVER_TEXT,
   SAMPLE_WAIVER_TEXT_UPDATED,
   SIGN_VIEW,
   SIGNED_VIEW,
+  withAccount,
 } from './sample-waiver'
 import { WaiverPage, type WaiverText } from './WaiverPage'
 
@@ -59,12 +62,14 @@ type Frame = {
   link?: string | null
   /** An event's extra waiver, as the server action answers it. */
   extraWaiver?: string | null
+  /** W90d3 (WQ180): the event's picture, as the server action answers it (null: none); `fails`: the ask itself fails. */
+  picture?: CardPicture | null | 'fails'
   signedIn?: boolean
   summaryOpen?: boolean
 }
 
-/** What the story's stand-ins were asked, for its play function. */
-type Asked = { reads: string[]; signs: SignAsk[]; events: string[]; calendars: CalendarFacts[] }
+/** What the story's stand-ins were asked, for its play function. `pictures`: the Sanity ids the picture was asked by. */
+type Asked = { reads: string[]; signs: SignAsk[]; events: string[]; pictures: string[]; calendars: CalendarFacts[] }
 let asked: Asked | null = null
 const noted = (): Asked => {
   if (!asked) throw new Error('This story has drawn no waiver page yet')
@@ -76,10 +81,10 @@ let serverReadsAgain: () => void = () => {}
 /** An ask that is never answered (the Worker taking its time). */
 const never = <Answer,>(): Promise<Answer> => new Promise<Answer>(() => {})
 
-function Page({ safety = SAMPLE_WAIVER_TEXT, safetyAfterRefresh, eventTerms = null, reads, signs = [], link, extraWaiver = null, signedIn = false, summaryOpen = false }: Frame) {
+function Page({ safety = SAMPLE_WAIVER_TEXT, safetyAfterRefresh, eventTerms = null, reads, signs = [], link, extraWaiver = null, picture = null, signedIn = false, summaryOpen = false }: Frame) {
   const [text, setText] = useState(safety)
   const [seams] = useState(() => {
-    const made: Asked = { reads: [], signs: [], events: [], calendars: [] }
+    const made: Asked = { reads: [], signs: [], events: [], pictures: [], calendars: [] }
     asked = made
     serverReadsAgain = () => {
       if (safetyAfterRefresh) setText(safetyAfterRefresh)
@@ -101,6 +106,11 @@ function Page({ safety = SAMPLE_WAIVER_TEXT, safetyAfterRefresh, eventTerms = nu
       readEventWaiver: async (id: string) => {
         made.events.push(id)
         return { extraWaiver }
+      },
+      readEventPicture: async (id: string) => {
+        made.pictures.push(id)
+        if (picture === 'fails') throw new Error('The picture could not be asked for')
+        return { picture }
       },
       saveCalendar: (facts: CalendarFacts) => {
         made.calendars.push(facts)
@@ -207,6 +217,10 @@ export const SignDesktop: Story = {
     // The page was read with the link, once, and nothing was signed.
     await expect(noted().reads).toEqual([LINK])
     await expect(noted().signs).toEqual([])
+    // W90d3 (WQ180): a session's box is plain, as the frame draws it: there is no picture to ask the server for.
+    const pictureBox = card.querySelector('[data-waiver-picture]') as HTMLElement
+    await expect([near(box(pictureBox).width), near(box(pictureBox).height), pictureBox.querySelector('img')]).toEqual([48, 60, null])
+    await expect(noted().pictures).toEqual([])
     await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
   },
 }
@@ -306,7 +320,7 @@ export const SignSigns: Story = {
   name: 'Sign: the version the page drew is sent, once; then the page is Signed',
   args: { reads: [read(SIGN_VIEW)], signs: [{ kind: 'answer', view: SIGNED_VIEW }] },
   globals: DESKTOP,
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement }) => {
     await userEvent.click(await canvas.findByRole('checkbox', { name: COPY.confirm }))
     const sign = canvas.getByRole('button', { name: 'Sign waiver' })
     await userEvent.click(sign)
@@ -317,6 +331,8 @@ export const SignSigns: Story = {
     await expect(canvas.queryByRole('button', { name: 'Sign waiver' })).toBeNull()
     // The read was not asked again: Sign answers the page itself.
     await expect(noted().reads).toEqual([LINK])
+    // W90d3 (WQ179): Jim has no account (Sign's answer says so too), so he is offered one.
+    await expect(within(canvasElement.querySelector('[data-save-your-details]') as HTMLElement).getByRole('button', { name: 'Create an account' })).toBeVisible()
   },
 }
 
@@ -488,13 +504,69 @@ export const SignedWhileSignedIn: Story = {
 /** Not drawn: a guest whose place holds no email (staff added them): no copy was emailed, and there is no account to offer. */
 export const SignedWithNoEmail: Story = {
   name: 'Signed, a guest with no email: no emailed copy, no Save your details',
-  args: { reads: [read({ ...SIGNED_VIEW, guest: { firstName: 'Jim', name: 'Jim Test', email: null } })] },
+  args: { reads: [read({ ...SIGNED_VIEW, guest: { firstName: 'Jim', name: 'Jim Test', email: null, hasAccount: false } })] },
   globals: DESKTOP,
   play: async ({ canvas, canvasElement }) => {
     await canvas.findByRole('heading', { level: 1, name: 'Thanks Jim, you’re all set.' })
     await expect(canvas.getByText('See you on Thursday 12 November.')).toBeVisible()
     await expect(canvas.queryByText(/emailed a copy/)).toBeNull()
     await expect(canvasElement.querySelector('[data-save-your-details]')).toBeNull()
+  },
+}
+
+/**
+ * W90d3 (WQ179), not drawn: the guest's email already has an account (the Worker's read says so: `guest.hasAccount`),
+ * so there is none to make. No Save your details card; Visit The Paddock follows Find us at the column's own 64px, as
+ * it does for someone signed in. Everything else of the signed page is as drawn.
+ */
+export const SignedWithAnAccount: Story = {
+  name: 'Signed, the guest’s email already has an account: no Save your details (WQ179)',
+  args: { reads: [read(withAccount(SIGNED_VIEW))] },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Thanks Jim, you’re all set.' })
+    await fontsIn()
+    await expect(canvasElement.querySelector('[data-save-your-details]')).toBeNull()
+    await expect(canvas.queryByRole('button', { name: 'Create an account' })).toBeNull()
+    await expect(canvas.queryByText(/Create an account with/)).toBeNull()
+    // The emailed copy is still said, and the booking is still beside it.
+    await expect(canvas.getByText('We’ve emailed a copy of your signed waiver to jim@gmail.com. See you on Thursday 12 November.')).toBeVisible()
+    await expect(within(canvasElement.querySelector('[data-waiver-card]') as HTMLElement).getByRole('button', { name: 'Add to calendar' })).toBeVisible()
+    const findUs = canvas.getByRole('heading', { level: 2, name: 'Find us at:' }).closest('section') as HTMLElement
+    const visit = canvas.getByRole('link', { name: 'Visit The Paddock' })
+    await expect([visit.getAttribute('href'), near(box(visit).left), near(box(visit).top - box(findUs).bottom)]).toEqual(['/', MAIN[0], 64])
+  },
+}
+
+/** The same on a phone: the one column without the card, and nothing wider than the window. */
+export const SignedWithAnAccountPhone: Story = {
+  name: 'Signed, the guest’s email already has an account, phone',
+  args: { reads: [read(withAccount(SIGNED_VIEW))] },
+  globals: PHONE,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Thanks Jim, you’re all set.' })
+    await expect(canvasElement.querySelector('[data-save-your-details]')).toBeNull()
+    await expect(canvas.queryByRole('button', { name: 'Create an account' })).toBeNull()
+    await expect(canvas.getByRole('link', { name: 'Visit The Paddock' })).toBeVisible()
+    await expect(document.documentElement.scrollWidth).toBe(390)
+  },
+}
+
+/**
+ * W90d3 (WQ179): Sign's own answer is the page as it now is, the guest's account with it. Signed from this page, a
+ * guest whose email has an account is offered none ("Sign: … then the page is Signed" holds the guest who has none).
+ */
+export const SignedFromThePageWithAnAccount: Story = {
+  name: 'Sign, for a guest whose email has an account: Signed, with no Save your details',
+  args: { reads: [read(withAccount(SIGN_VIEW))], signs: [{ kind: 'answer', view: withAccount(SIGNED_VIEW) }] },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await userEvent.click(await canvas.findByRole('checkbox', { name: COPY.confirm }))
+    await userEvent.click(canvas.getByRole('button', { name: 'Sign waiver' }))
+    await canvas.findByRole('heading', { level: 1, name: 'Thanks Jim, you’re all set.' })
+    await expect(canvasElement.querySelector('[data-save-your-details]')).toBeNull()
+    await expect(canvas.queryByRole('button', { name: 'Create an account' })).toBeNull()
+    await expect(canvas.getByRole('link', { name: 'Visit The Paddock' })).toBeVisible()
   },
 }
 
@@ -596,6 +668,118 @@ export const EventWaiverCannotBeRead: Story = {
     await expect(await canvas.findByText(COPY.fault)).toBeVisible()
     await expect(canvas.queryByRole('button', { name: 'Sign waiver' })).toBeNull()
     await expect(canvas.getByRole('button', { name: 'Try again' })).toBeVisible()
+  },
+}
+
+// --- The booking's picture (W90d3, WQ180).
+
+/**
+ * W90d3 (WQ180). The waiver's own frames draw a session, whose box is plain; an event's picture is drawn in the same
+ * 48 by 60 box as Figma's SummaryItem draws an event's (956:15638, "Aufguss Session with Henry"): filling the box, cut
+ * to its 4px corners. The site's server is asked for it once, by the event's Sanity id alone: never with the link.
+ */
+export const EventPictureDesktop: Story = {
+  name: 'An event’s picture in the booking card (WQ180)',
+  args: { reads: [read(EVENT_SIGNED_VIEW)], picture: SAMPLE_EVENT_PICTURE },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Thanks Jim, you’re all set.' })
+    await expect(SAMPLE_EVENT_PICTURE).not.toBeNull()
+    const card = canvasElement.querySelector('[data-waiver-card]') as HTMLElement
+    await waitFor(() => expect(card.querySelector('[data-waiver-picture] img')).not.toBeNull())
+    const pictureBox = card.querySelector('[data-waiver-picture]') as HTMLElement
+    const image = pictureBox.querySelector('img') as HTMLImageElement
+    // The event's first gallery picture as a card draws it, at the box's own width; it says nothing the title beside it doesn't.
+    await expect([image.getAttribute('src'), image.getAttribute('srcset'), image.getAttribute('sizes'), image.getAttribute('alt')]).toEqual([SAMPLE_EVENT_PICTURE?.src, SAMPLE_EVENT_PICTURE?.srcSet, '48px', ''])
+    // The box as drawn: 48 by 60, 16px inside the card, the words 16px from it. The picture fills it, cut to its 4px corners.
+    await expect([near(box(pictureBox).width), near(box(pictureBox).height), near(box(pictureBox).left - box(card).left), near(box(pictureBox).top - box(card).top)]).toEqual([48, 60, 16, 16])
+    await expect([near(box(image).width), near(box(image).height), near(box(image).left - box(pictureBox).left), near(box(image).top - box(pictureBox).top)]).toEqual([48, 60, 0, 0])
+    await expect([getComputedStyle(image).objectFit, getComputedStyle(pictureBox).borderRadius, getComputedStyle(pictureBox).overflow]).toEqual(['cover', '4px', 'clip'])
+    await expect(near(box(within(card).getByText('Aufguss Session with Henry')).left - box(pictureBox).right)).toBe(16)
+    // Asked by the event's Sanity id alone, once. The link went to the Worker's read and nowhere else.
+    await expect(noted().pictures).toEqual(['event-aufguss'])
+    await expect(noted().reads).toEqual([LINK])
+  },
+}
+
+/** The same in the phone's bar, opened: the picture in its box at the bar's left edge, 16px in. */
+export const EventPicturePhone: Story = {
+  name: 'An event’s picture in the phone’s bar, opened',
+  args: { reads: [read(EVENT_SIGNED_VIEW)], picture: SAMPLE_EVENT_PICTURE, summaryOpen: true },
+  globals: PHONE,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Thanks Jim, you’re all set.' })
+    const bar = canvasElement.querySelector('[data-waiver-summary]') as HTMLElement
+    await waitFor(() => expect(bar.querySelector('[data-waiver-picture] img')).not.toBeNull())
+    const pictureBox = bar.querySelector('[data-waiver-picture]') as HTMLElement
+    const image = pictureBox.querySelector('img') as HTMLImageElement
+    await expect([near(box(pictureBox).width), near(box(pictureBox).height), near(box(pictureBox).left)]).toEqual([48, 60, 16])
+    await expect([near(box(image).width), near(box(image).height), image.getAttribute('alt'), getComputedStyle(image).objectFit]).toEqual([48, 60, '', 'cover'])
+    await expect(noted().pictures).toEqual(['event-aufguss'])
+    await expect(document.documentElement.scrollWidth).toBe(390)
+  },
+}
+
+/** To sign, too: the picture is the booking's, whatever the page's state. */
+export const EventPictureToSign: Story = {
+  name: 'An event’s picture on the page to sign',
+  args: { reads: [read(EVENT_SIGN_VIEW)], eventTerms: SAMPLE_EVENT_TERMS, extraWaiver: SAMPLE_EXTRA_WAIVER, picture: SAMPLE_EVENT_PICTURE },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Hi Jim, Bob Test has booked you in.' })
+    const card = canvasElement.querySelector('[data-waiver-card]') as HTMLElement
+    await waitFor(() => expect(card.querySelector('[data-waiver-picture] img')).not.toBeNull())
+    // Its waiver and its picture were each asked for by the event's Sanity id, once.
+    await expect([noted().events, noted().pictures]).toEqual([['event-aufguss'], ['event-aufguss']])
+  },
+}
+
+/**
+ * A second link opened in the same tab (only what follows `#` changes): the page is read again, and the first booking's
+ * picture is not kept for the second's. Here an event's place, then a session's: the box is plain again, and the
+ * server was asked for a picture once, for the event.
+ */
+export const PictureIsItsOwnBookings: Story = {
+  name: 'Another link in the same tab: the first booking’s picture is not shown for the second',
+  args: { reads: [read(EVENT_SIGNED_VIEW), read(SIGNED_VIEW)], picture: SAMPLE_EVENT_PICTURE },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Thanks Jim, you’re all set.' })
+    const card = canvasElement.querySelector('[data-waiver-card]') as HTMLElement
+    await waitFor(() => expect(card.querySelector('[data-waiver-picture] img')).not.toBeNull())
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    await waitFor(() => expect(within(canvasElement.querySelector('[data-waiver-card]') as HTMLElement).getByText('Contrast Therapy')).toBeVisible())
+    await expect(canvasElement.querySelector('[data-waiver-card] [data-waiver-picture] img')).toBeNull()
+    await expect(noted().reads).toEqual([LINK, LINK])
+    await expect(noted().pictures).toEqual(['event-aufguss'])
+  },
+}
+
+/** An event with no picture in Sanity: the plain box on Object/Product BG, as a session's. */
+export const EventWithNoPicture: Story = {
+  name: 'An event with no picture: the plain box',
+  args: { reads: [read(EVENT_SIGNED_VIEW)], picture: null },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Thanks Jim, you’re all set.' })
+    await waitFor(() => expect(noted().pictures).toEqual(['event-aufguss']))
+    const pictureBox = canvasElement.querySelector('[data-waiver-card] [data-waiver-picture]') as HTMLElement
+    const fill = painted(pictureBox, 'bg-object-product-bg')
+    await expect([near(box(pictureBox).width), near(box(pictureBox).height), pictureBox.querySelector('img'), getComputedStyle(pictureBox).backgroundColor]).toEqual([48, 60, null, fill])
+  },
+}
+
+/** The picture can't be asked for (the server's read fails): the plain box, and the page stands as it is. */
+export const EventPictureCannotBeRead: Story = {
+  name: 'An event’s picture can’t be asked for: the plain box, and the page stands',
+  args: { reads: [read(EVENT_SIGNED_VIEW)], picture: 'fails' },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Thanks Jim, you’re all set.' })
+    await waitFor(() => expect(noted().pictures).toEqual(['event-aufguss']))
+    await expect(canvasElement.querySelector('[data-waiver-card] [data-waiver-picture] img')).toBeNull()
+    await expect(within(canvasElement.querySelector('[data-waiver-card]') as HTMLElement).getByText('Aufguss Session with Henry')).toBeVisible()
+    await expect(canvas.queryByText(COPY.fault)).toBeNull()
   },
 }
 

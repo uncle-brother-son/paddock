@@ -138,11 +138,19 @@ export const bagQuoteInputSchema = z.strictObject({
   codes: z.array(z.string().max(40)).max(11).optional(),
   /**
    * The customer's own name and date of birth where no other section asks for them (WQ131: a guest's name in Contact)
-   * and where a membership or pass needs them (the offer's fields; backend log 10: 18 or over).
+   * and where a membership or pass needs them (the offer's fields; backend log 10: 18 or over). W90d3 (WQ181): a
+   * customer who attends a session or an event in the order has given both on their own place ("You"), so `buyer` is
+   * asked only of one who attends nothing.
    */
   buyer: z
     .strictObject({ firstName: z.string().max(100).optional(), lastName: z.string().max(100).optional(), dateOfBirth: z.string().max(10).optional() })
     .optional(),
+  /**
+   * W90d3 (WQ181): the membership or pass in this bag was chosen in the checkout's own "Add a membership or pass", on
+   * this checkout (the page says so; it changes only whether that section is still shown, never a price or a rule).
+   * Missing or false: it was in the bag already (bought from its own page), and the section is not an offer to show.
+   */
+  offerChosen: z.boolean().optional(),
 })
 export type BagQuoteInput = z.infer<typeof bagQuoteInputSchema>
 
@@ -342,7 +350,12 @@ const creditRowSchema = z
   .nullable()
 
 export const bagCheckoutAnswerSchema = z.strictObject({
-  /** WQ131: a guest gives their name in Contact (no other section asks); a date of birth for a membership or pass. */
+  /**
+   * WQ131: a guest gives their name in Contact (`nameNeeded`: no other section asks). `dateOfBirthNeeded` (W90d3,
+   * WQ181): the buyer of a membership or pass who attends nothing in the order, and whose account holds no date of
+   * birth, gives their own details in the offer's fields (`buyer`: a date of birth, and a guest their name too). One
+   * who attends a session or an event gave them on their own place, and is not asked twice.
+   */
   contact: z.strictObject({ nameNeeded: z.boolean(), dateOfBirthNeeded: z.boolean() }),
   /** Collect or Deliver: `choice` when anything can go either way; `addressRequired` when anything is posted. */
   delivery: z.strictObject({
@@ -355,7 +368,10 @@ export const bagCheckoutAnswerSchema = z.strictObject({
   }),
   /**
    * WQ130, WQ150: "Add a membership or pass" shows with a public session the customer attends and no live membership or
-   * pass at all; or with one chosen.
+   * pass at all. W90d3 (WQ181): and never when the bag already holds a membership or pass, with two exceptions: one
+   * chosen in this section on this checkout (`offerChosen`: the section stays, so the choice can be changed or taken
+   * back), and one whose buyer still owes their own details here (`contact.dateOfBirthNeeded`: the section's fields
+   * are the only place they are asked).
    */
   membershipOffer: z.strictObject({ show: z.boolean() }),
   credits: z.strictObject({ membership: creditRowSchema, sessionPass: creditRowSchema, addOns: creditRowSchema }),

@@ -250,9 +250,11 @@ export function PaymentMethods(props: PaymentMethodsProps) {
       <div className="flex flex-col gap-2 overflow-clip rounded-s">
         {options.map((option) =>
           option.value === payWith && extras.length > 0 ? (
-            // Figma's SelectedOption: the chosen way to pay, opened, holding what it asks for.
-            <div key={option.value} data-selected-option="" className="flex flex-col gap-12 bg-surface-card px-12 py-16">
-              <label className="flex cursor-pointer items-center gap-12 px-4">
+            // Figma's SelectedOption: the chosen way to pay, opened, holding what it asks for. W90d3 (Figma 975:5692,
+            // 975:5712, read fresh): a wallet's box has 16px at its sides and its radio row none of its own; a card's
+            // has 12, and its row 4 (975:5447). The radio stands 16px in either way.
+            <div key={option.value} data-selected-option="" className={`flex flex-col gap-12 bg-surface-card py-16 ${wallet ? 'px-16' : 'px-12'}`}>
+              <label className={`flex cursor-pointer items-center gap-12 ${wallet ? '' : 'px-4'}`}>
                 <Radio name={name} value={option.value} checked onChange={() => onPayWith(option.value)} />
                 <span className="min-w-0 flex-1 text-copy-14 text-text-primary">{option.words}</span>
                 <span aria-hidden="true" className="flex h-20 shrink-0 items-center gap-4">

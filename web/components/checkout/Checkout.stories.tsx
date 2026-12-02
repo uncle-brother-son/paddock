@@ -32,6 +32,9 @@ import {
   MERCH_BAG,
   MERCH_QUOTE,
   merchAnswer,
+  PASS_ALONE_BAG,
+  PASS_FROM_ITS_PAGE,
+  passAloneAnswer,
   SAMPLE_OFFERS,
   WITH_MEMBERSHIP_BAG,
   WITH_MEMBERSHIP_QUOTE,
@@ -307,17 +310,101 @@ export const TicksOpenTheirPopups: Story = {
 /** Figma "New (incl Membership)" (960:21133): a guest buying a Core membership; its credit on their own place; the agreement. */
 export const NewInclMembership: Story = {
   name: 'New (incl Membership)',
-  args: { bag: WITH_MEMBERSHIP_BAG, quote: WITH_MEMBERSHIP_QUOTE, answer: withMembershipAnswer(true) },
+  args: { bag: WITH_MEMBERSHIP_BAG, quote: WITH_MEMBERSHIP_QUOTE, answer: withMembershipAnswer },
   globals: DESKTOP,
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement }) => {
     await canvas.findByText('Log in or create an account')
     await expect(canvas.getByRole('checkbox', { name: 'Membership credit' })).toBeChecked()
     await expect(canvas.getByText('1 used - 3/4 left this month')).toBeVisible()
     await expect(canvas.getByText(/I agree to pay £45 today and £45 monthly from 12 December until I cancel \(2-month minimum\)\./)).toBeVisible()
+    // W90d3 (WQ181): the membership was in the bag already, so there is no "Add a membership or pass", as the frame
+    // draws it (Contact, the session, Payment, Confirm); and the buyer's own name and date of birth are the session's
+    // "You" fields alone, asked once.
+    await expect(canvas.queryByRole('heading', { name: 'Add a Membership or pass' })).toBeNull()
+    await expect(canvasElement.querySelector('[data-checkout-section="offer"]')).toBeNull()
+    await expect(canvas.getAllByRole('textbox', { name: 'Date of birth (DD/MM/YYYY)' })).toHaveLength(1)
+    await expect(fakes().quotesAsked.at(-1)?.offerChosen).toBeUndefined()
   },
 }
 
-export const NewInclMembershipPhone: Story = { name: 'New (incl Membership), phone', args: NewInclMembership.args, globals: PHONE }
+export const NewInclMembershipPhone: Story = { name: 'New (incl Membership), phone', args: NewInclMembership.args, globals: PHONE, play: NewInclMembership.play! }
+
+/**
+ * W90d3 (WQ181): a pass already in the bag (added from its own page) beside a session the customer attends: there is
+ * no "Add a membership or pass". On Wayne's test (2 Dec) it showed, with the bag's pass preselected: the Worker's
+ * rule showed the section for anything of the kind in the bag (server/rules/orders/checkout-quote.ts, `offerShown`).
+ */
+export const PassAlreadyInTheBag: Story = {
+  name: 'A pass already in the bag: no “Add a membership or pass” (WQ181)',
+  args: { ...NewAllSections.args, bag: [...ALL_SECTIONS_BAG, PASS_FROM_ITS_PAGE] },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { name: 'Payment' })
+    await expect(canvas.queryByRole('heading', { name: 'Add a Membership or pass' })).toBeNull()
+    await expect(canvasElement.querySelector('[data-checkout-section="offer"]')).toBeNull()
+    // The Worker was told of the pass, and never that it was chosen in the offer.
+    const asked = fakes().quotesAsked.at(-1)
+    await expect(asked?.sessionPass).toEqual({ sessionPass: 'pass-all-10' })
+    await expect(asked?.offerChosen).toBeUndefined()
+    for (const name of ['Delivery', 'Contrast Therapy Info', 'Aufguss Session with Henry', 'Payment']) await expect(canvas.getByRole('heading', { name })).toBeVisible()
+  },
+}
+
+/**
+ * W90d3 (WQ181): a membership chosen in the offer itself. Its line is marked as chosen there, the page tells the
+ * Worker so, and the section stays (Figma's State=membership), so the choice can be changed or taken back. The buyer
+ * attends the session, whose "You" fields hold their name and date of birth: the offer asks for neither again.
+ */
+export const ChosenInTheOffer: Story = {
+  name: 'A membership chosen in the offer: the section stays, and can be taken back (WQ181)',
+  args: NewAllSections.args,
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    const select = await canvas.findByRole('combobox', { name: 'Add a Membership or pass' })
+    await expect(select).toHaveValue('none')
+    await userEvent.selectOptions(select, 'membership:plan-core-4')
+    await waitFor(() => expect(bagStore.getState().items.find((item) => item.kind === 'membership')).toMatchObject({ membershipPlan: 'plan-core-4', billing: 'monthly', fromOffer: true }))
+    await waitFor(() => expect(fakes().quotesAsked.at(-1)).toMatchObject({ offerChosen: true, membership: { membershipPlan: 'plan-core-4', billing: 'monthly' } }))
+    const offer = canvasElement.querySelector('[data-checkout-section="offer"]') as HTMLElement
+    await expect(offer).toBeVisible()
+    await expect(within(offer).getByRole('combobox', { name: 'Add a Membership or pass' })).toHaveValue('membership:plan-core-4')
+    await expect(within(offer).getByRole('radio', { name: /Monthly/ })).toBeChecked()
+    // No second name and date of birth in the offer.
+    await expect(within(offer).queryByRole('textbox')).toBeNull()
+    // Yearly: still the choice made here.
+    await userEvent.click(within(offer).getByRole('radio', { name: /Yearly/ }))
+    await waitFor(() => expect(fakes().quotesAsked.at(-1)).toMatchObject({ offerChosen: true, membership: { billing: 'yearly' } }))
+    await expect(canvasElement.querySelector('[data-checkout-section="offer"]')).not.toBeNull()
+    // Taken back: "No Selection", and the page says nothing more of an offer chosen.
+    await userEvent.selectOptions(within(offer).getByRole('combobox', { name: 'Add a Membership or pass' }), 'none')
+    await waitFor(() => expect(bagStore.getState().items.some((item) => item.kind === 'membership')).toBe(false))
+    await waitFor(() => expect(fakes().quotesAsked.at(-1)?.offerChosen).toBeUndefined())
+    await expect(canvas.getByRole('combobox', { name: 'Add a Membership or pass' })).toHaveValue('none')
+  },
+}
+
+/**
+ * W90d3 (WQ181). Not drawn: a pass alone in a guest's bag. They attend nothing, so nothing else on the page asks their
+ * name or date of birth: the Worker asks them in the offer's own fields and keeps the section on show for them, with
+ * the pass in it. Figma has no checkout like this one (the W90d3 report lists it for a decision).
+ */
+export const PassAloneBuyerFields: Story = {
+  name: 'Not drawn: a pass alone, a guest who attends nothing: the section stays for their name and date of birth (WQ181)',
+  args: { bag: PASS_ALONE_BAG, quote: passAloneAnswer({ mode: 'checkout' }), answer: passAloneAnswer },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    const offer = await waitFor(() => {
+      const section = canvasElement.querySelector<HTMLElement>('[data-checkout-section="offer"]')
+      if (!section) throw new Error('The offer section is not on the page')
+      return section
+    })
+    await expect(within(offer).getByRole('combobox', { name: 'Add a Membership or pass' })).toHaveValue('pass:pass-all-10')
+    for (const name of ['First name', 'Last name', 'Date of birth (DD/MM/YYYY)']) await expect(within(offer).getByRole('textbox', { name })).toBeVisible()
+    // Asked here and nowhere else.
+    await expect(canvas.getAllByRole('textbox', { name: 'Date of birth (DD/MM/YYYY)' })).toHaveLength(1)
+    await expect(fakes().quotesAsked.at(-1)?.offerChosen).toBeUndefined()
+  },
+}
 
 /** Figma "New (Errors)" (975:6575): signed in, Pay pressed with problems: under each field and listed above Pay, each a link to its field. */
 export const NewErrors: Story = {
@@ -325,7 +412,7 @@ export const NewErrors: Story = {
   args: {
     bag: WITH_MEMBERSHIP_BAG,
     quote: ERRORS_QUOTE,
-    answer: withMembershipAnswer(false),
+    answer: withMembershipAnswer,
     signedIn: true,
     checked: true,
     initial: { credits: { membership: false, sessionPass: true, addOns: true }, agreed: { terms: false, safety: true, eventWaiver: false, membership: false }, parties: { 'line-session': { ...partyFor(undefined, 2), people: [bob, { ...NO_PERSON, firstName: 'Jim', lastName: 'Test', email: 'jim@gmail.com' }] } } },
@@ -677,6 +764,42 @@ const waysToPay = (canvasElement: HTMLElement): string[] => [...canvasElement.qu
 const stripeHasSaid = () => new Promise((soon) => setTimeout(soon, 150))
 
 /**
+ * W90d3: a wallet's own button (the fake's), once its wallet is the way to pay and the button is in Pay Now's place.
+ * Both wallets' buttons are in the page from the moment a card is asked for, unseen and out of reach until chosen, so
+ * a button is looked for in the place that is on show, never by its name alone.
+ */
+const walletButton = (canvasElement: HTMLElement, wallet: 'apple_pay' | 'google_pay'): Promise<HTMLElement> =>
+  waitFor(() => {
+    const button = canvasElement.querySelector<HTMLElement>(`[data-wallet-button="${wallet}"][data-wallet-chosen] [data-fake-wallet="${wallet}"]`)
+    if (!button) throw new Error(`${wallet}: its button is not in Pay Now's place`)
+    return button
+  })
+
+/**
+ * A wallet's button as it is kept until its wallet is chosen: in the page, unseen, a pixel high, out of reach, and at
+ * the top of the window however far down the page Pay is (a browser draws a frame from another site only while it is
+ * in the window, and Stripe's frame has no size until it is drawn: so the button can say it is drawn before anyone
+ * has scrolled to Pay).
+ */
+const keptUnseen = async (canvasElement: HTMLElement, wallet: 'apple_pay' | 'google_pay') => {
+  const holder = canvasElement.querySelector<HTMLElement>(`[data-wallet-button="${wallet}"]`) as HTMLElement
+  await expect(holder).not.toBeNull()
+  await expect(holder).not.toHaveAttribute('data-wallet-chosen')
+  await expect(holder.inert).toBe(true)
+  await expect(holder).not.toBeVisible()
+  const place = holder.getBoundingClientRect()
+  await expect([getComputedStyle(holder).position, Math.round(place.top), Math.round(place.height), place.width > 0, place.left]).toEqual(['fixed', 0, 1, true, 0])
+}
+
+/** The chosen wallet's button is in Pay's place, as wide as it and Pay Now's height. */
+const inPaysPlace = async (canvasElement: HTMLElement, wallet: 'apple_pay' | 'google_pay') => {
+  const holder = canvasElement.querySelector<HTMLElement>(`[data-wallet-button="${wallet}"][data-wallet-chosen]`) as HTMLElement
+  const place = canvasElement.querySelector<HTMLElement>('[data-checkout-pay-place]') as HTMLElement
+  await expect(place.contains(holder)).toBe(true)
+  await expect([getComputedStyle(holder).position, Math.round(holder.getBoundingClientRect().height), Math.round(holder.getBoundingClientRect().width), holder.inert]).toEqual(['static', 40, Math.round(place.getBoundingClientRect().width), false])
+}
+
+/**
  * A device with neither wallet, a customer with a saved card: two choices, Saved Card and New Card, with no greyed
  * wallet and no line about the device; the saved card stays the way to pay.
  */
@@ -740,23 +863,78 @@ export const OneWalletOnly: Story = {
     await expect(canvas.queryByText('Apple Pay')).toBeNull()
     // Chosen, its own button takes Pay Now's place, as before.
     await userEvent.click(canvas.getByText('Google Pay', { selector: 'span' }))
-    await expect(await canvas.findByRole('button', { name: 'Google Pay' })).toBeVisible()
+    await expect(await walletButton(canvasElement, 'google_pay')).toBeVisible()
     await expect(canvas.queryByRole('button', { name: 'Pay Now' })).toBeNull()
   },
 }
 
-/** Until Stripe has said which wallets the device has, none is offered: a wallet is never drawn and then taken away. */
+/**
+ * Until a wallet's own button has said its wallet can be used here, the wallet is not offered: a wallet is never drawn
+ * and then taken away. W90d3: both buttons are in the page already, unseen, and here neither ever says anything.
+ */
 export const WalletsNotOfferedUntilStripeSays: Story = {
-  name: 'No wallet is offered until Stripe has said the device has it (WQ175)',
-  args: { ...PayByCardPaid.args, stripe: () => ({ ...fakeStripe(), wallets: () => new Promise(() => {}) }) },
+  name: 'No wallet is offered until its own button has said it is here (WQ175, W90d3)',
+  args: { ...PayByCardPaid.args, stripe: () => fakeStripe({ silent: ['apple_pay', 'google_pay'] }) },
   globals: DESKTOP,
   play: async ({ canvas, canvasElement }) => {
     await canvas.findByRole('textbox', { name: 'Card number' })
     await stripeHasSaid()
     await expect(waysToPay(canvasElement)).toEqual([])
     await expect(canvas.getByRole('button', { name: 'Pay Now' })).toBeVisible()
+    // Each wallet's button has been made, once, and is kept unseen: it is the one that will be asked.
+    await expect(fakes().stripe.made).toEqual({ apple_pay: 1, google_pay: 1 })
+    await keptUnseen(canvasElement, 'apple_pay')
+    await keptUnseen(canvasElement, 'google_pay')
   },
 }
+
+/**
+ * W90d3: a wallet is offered once its own button says its wallet can be used here, and no sooner; and choosing it shows
+ * that very button in Pay Now's place. Nothing is made again for the choice, so there is no second button to fail (the
+ * fault on Wayne's iPhone: the wallet was offered on another element's word, and the button made when it was chosen
+ * drew nothing). The button is told when it is the one on show: only then is it ever given up on for drawing nothing.
+ */
+export const WalletOfferedByItsOwnButton: Story = {
+  name: 'A wallet is offered once its own button says so, and choosing it shows that same button (W90d3)',
+  args: { ...PayByCardPaid.args, stripe: () => fakeStripe({ saysAfterMs: 500 }) },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('textbox', { name: 'Card number' })
+    // The buttons are in the page and have said nothing yet: no wallet is offered, and Pay Now is there.
+    await expect(waysToPay(canvasElement)).toEqual([])
+    const made = canvasElement.querySelector<HTMLElement>('[data-fake-wallet="apple_pay"]')
+    await expect(made).not.toBeNull()
+    await keptUnseen(canvasElement, 'apple_pay')
+    await expect(canvas.getByRole('button', { name: 'Pay Now' })).toBeVisible()
+    // Each says it is here: now both are offered, and a card is still the way to pay.
+    await waitFor(() => expect(waysToPay(canvasElement)).toEqual(['card', 'apple_pay', 'google_pay']))
+    await expect(canvas.getByRole('button', { name: 'Pay Now' })).toBeVisible()
+    await keptUnseen(canvasElement, 'apple_pay')
+    // Neither is the button on show yet, and each is told so.
+    const onShow = () => [fakes().stripe.onShow('apple_pay'), fakes().stripe.onShow('google_pay')]
+    await expect(onShow()).toEqual([false, false])
+    await userEvent.click(canvas.getByText('Apple Pay', { selector: 'span' }))
+    const button = await walletButton(canvasElement, 'apple_pay')
+    await waitFor(() => expect(onShow()).toEqual([true, false]))
+    // The very button that answered, now on show at Pay Now's size.
+    await expect(button).toBe(made)
+    await expect(fakes().stripe.made).toEqual({ apple_pay: 1, google_pay: 1 })
+    await expect(button).toBeVisible()
+    await expect(Math.round(button.getBoundingClientRect().height)).toBe(40)
+    await inPaysPlace(canvasElement, 'apple_pay')
+    await expect(canvas.queryByRole('button', { name: 'Pay Now' })).toBeNull()
+    await expect(canvas.getByText('Pay with Apple Pay using the button below')).toBeVisible()
+    // The other wallet's button stays unseen, and back it goes when the choice moves on.
+    await keptUnseen(canvasElement, 'google_pay')
+    await userEvent.click(canvas.getByText('Google Pay', { selector: 'span' }))
+    await expect(await walletButton(canvasElement, 'google_pay')).toBeVisible()
+    await keptUnseen(canvasElement, 'apple_pay')
+    await waitFor(() => expect(onShow()).toEqual([false, true]))
+    await expect(fakes().stripe.made).toEqual({ apple_pay: 1, google_pay: 1 })
+  },
+}
+
+export const WalletOfferedByItsOwnButtonPhone: Story = { name: 'A wallet is offered once its own button says so, phone (W90d3)', args: WalletOfferedByItsOwnButton.args, globals: PHONE, play: WalletOfferedByItsOwnButton.play! }
 
 const sam = { ...NO_PERSON, firstName: 'Sam', lastName: 'Test' }
 
@@ -770,7 +948,7 @@ export const ApplePayWithMembership: Story = {
   args: {
     bag: WITH_MEMBERSHIP_BAG,
     quote: WITH_MEMBERSHIP_QUOTE,
-    answer: withMembershipAnswer(true),
+    answer: withMembershipAnswer,
     newEmail: true,
     initial: {
       email: 'sam@example.com',
@@ -783,8 +961,8 @@ export const ApplePayWithMembership: Story = {
     orders: () => fakeOrders({ order: [placed({ orderId: 'order-1', status: 'pending_payment', token: 'guest-token-1', payment: { kind: 'payment', clientSecret: 'pi_1_secret_1', amount: '63.00', savedCard: false } })], settle: [settled('paid')] }),
   },
   globals: DESKTOP,
-  play: async ({ canvas }) => {
-    const button = await canvas.findByRole('button', { name: 'Apple Pay' })
+  play: async ({ canvas, canvasElement }) => {
+    const button = await walletButton(canvasElement, 'apple_pay')
     await expect(canvas.queryByRole('button', { name: 'Pay Now' })).toBeNull()
     await expect(canvas.getByText('Pay with Apple Pay using the button below')).toBeVisible()
     // Pay Now's size: 40px tall, the width of the column.
@@ -807,8 +985,8 @@ export const ApplePayPageNotReady: Story = {
   name: 'Apple Pay pressed with a tick missing: the sheet stays shut (W90b)',
   args: { ...ApplePayWithMembership.args, initial: { ...ApplePayWithMembership.args?.initial, agreed: { terms: false, safety: true, eventWaiver: false, membership: true } } },
   globals: DESKTOP,
-  play: async ({ canvas }) => {
-    await userEvent.click(await canvas.findByRole('button', { name: 'Apple Pay' }))
+  play: async ({ canvas, canvasElement }) => {
+    await userEvent.click(await walletButton(canvasElement, 'apple_pay'))
     await expect(await canvas.findByRole('alert')).toHaveTextContent('Please accept the Terms & Conditions')
     const { orders, stripe } = fakes()
     await expect(stripe.asked).toContain('sheet not opened')
@@ -816,36 +994,190 @@ export const ApplePayPageNotReady: Story = {
   },
 }
 
+/** The card pays, and no wallet's sheet was ever opened (the tail of the stories below). */
+const paysByCard = async (canvas: Canvas) => {
+  await typeCard(canvas)
+  await userEvent.click(canvas.getByRole('button', { name: 'Pay Now' }))
+  await waitFor(() => expect(getRouter().push).toHaveBeenLastCalledWith(...CONFIRMATION))
+  const { stripe } = fakes()
+  await expect(stripe.asked).toContain('card payment Sam Test HX7 8SW')
+  await expect(stripe.asked.filter((line) => line.startsWith('sheet') || line.startsWith('wallet'))).toEqual([])
+}
+
 /**
- * Stripe says the device has Apple Pay, then draws no button for it after all: its choice goes (WQ175: it was greyed,
- * with a line saying so), and the way to pay goes back to a card, so Pay Now always has something behind it.
+ * Apple Pay's own button says it isn't here (this device hasn't Apple Pay): it is never offered (WQ175), though it was
+ * the way to pay this page was opened with, and a card is the way to pay, so Pay Now always has something behind it.
  */
 export const WalletButtonNotDrawn: Story = {
-  name: 'Apple Pay chosen, its button not drawn after all: its choice goes, back to a card (W90b, WQ175)',
+  name: 'Apple Pay’s own button says it isn’t here: never offered, a card is the way to pay (W90b, WQ175)',
   args: {
     bag: TEE_BAG,
     quote: TEE_QUOTE,
     newEmail: true,
     initial: { ...READY_TO_PAY, payWith: 'apple_pay' },
-    stripe: () => fakeStripe({ drawn: { applePay: false, googlePay: true } }),
+    stripe: () => fakeStripe({ wallets: { applePay: false, googlePay: true } }),
     orders: () => fakeOrders({ order: [AWAITING_PAYMENT], settle: [settled('paid')] }),
   },
   globals: DESKTOP,
   play: async ({ canvas, canvasElement }) => {
-    // Stripe has said both are here (Google Pay is offered); Apple Pay's own button then draws nothing, and it goes.
     await canvas.findByRole('radio', { name: 'Google Pay' })
     await waitFor(() => expect(waysToPay(canvasElement)).toEqual(['card', 'google_pay']))
-    await expect(canvas.queryByText(/available on this device/)).toBeNull()
+    await expect(canvas.queryByText(/available/)).toBeNull()
     await expect(canvas.getByRole('radio', { name: 'Google Pay' })).toBeEnabled()
-    // A card is the way to pay again: its fields, and Pay Now in its place.
+    // A card is the way to pay: its fields, and Pay Now in its place. Nothing was taken away, so nothing is said.
     await expect(canvas.getByRole('radio', { name: /^Card/ })).toBeChecked()
+    await expect(canvas.queryByRole('alert')).toBeNull()
+    await paysByCard(canvas)
+  },
+}
+
+/**
+ * W90d3, the fault on Wayne's iPhone, at the page: Apple Pay's button is made, draws nothing and never says anything
+ * (Stripe.js threw at what it was asked, inside itself). It is never offered, whatever the page was opened with, so
+ * there is always a way to pay: Pay Now, with a card behind it. (Before W90d3 the wallet was offered on another
+ * element's word: chosen, it left the line "Pay with Apple Pay using the button below", no button and no Pay Now.)
+ */
+export const WalletButtonNeverAnswers: Story = {
+  name: 'A wallet whose button never answers is never offered: Pay Now is always there (W90d3)',
+  args: { ...WalletButtonNotDrawn.args, stripe: () => fakeStripe({ silent: ['apple_pay'] }) },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('radio', { name: 'Google Pay' })
+    await stripeHasSaid()
+    await expect(waysToPay(canvasElement)).toEqual(['card', 'google_pay'])
+    await expect(canvas.queryByText('Pay with Apple Pay using the button below')).toBeNull()
+    await expect(canvas.getByRole('button', { name: 'Pay Now' })).toBeVisible()
+    await expect(canvas.getByRole('radio', { name: /^Card/ })).toBeChecked()
+    await keptUnseen(canvasElement, 'apple_pay')
+    await paysByCard(canvas)
+  },
+}
+
+export const WalletButtonNeverAnswersPhone: Story = { name: 'A wallet whose button never answers is never offered, phone (W90d3)', args: WalletButtonNeverAnswers.args, globals: PHONE, play: WalletButtonNeverAnswers.play! }
+
+const WALLET_GONE = 'Apple Pay isn’t available just now. Nothing has been charged. Please pay by card instead.'
+
+/**
+ * W90d3: Apple Pay is offered (its button says it is here) and chosen, and then its button says it isn't after all:
+ * on show it drew nothing, or Stripe says the wallet can no longer be used here, or it failed to load when it was made
+ * again (lib/checkout/wallet-button.test.ts holds each of those to the one word the page hears). The page falls back
+ * to a card and says so above Pay: its choice goes, the card's fields and Pay Now are back, and the card pays. Never
+ * a wallet chosen with nothing to press.
+ */
+export const WalletButtonGoes: Story = {
+  name: 'Apple Pay chosen, then its button goes: back to a card, with a line saying so (W90d3)',
+  args: { ...PayByCardPaid.args },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await userEvent.click(await canvas.findByText('Apple Pay', { selector: 'span' }))
+    await expect(await walletButton(canvasElement, 'apple_pay')).toBeVisible()
+    await expect(canvas.getByText('Pay with Apple Pay using the button below')).toBeVisible()
+    await expect(canvas.queryByRole('button', { name: 'Pay Now' })).toBeNull()
+    fakes().stripe.lose('apple_pay')
+    // A card is the way to pay again, with Pay Now in its place, and Apple Pay is no longer offered.
+    await waitFor(() => expect(canvas.getByRole('button', { name: 'Pay Now' })).toBeVisible())
+    await expect(waysToPay(canvasElement)).toEqual(['card', 'google_pay'])
+    await expect(canvas.getByRole('radio', { name: /^Card/ })).toBeChecked()
+    await expect(canvas.queryByText('Pay with Apple Pay using the button below')).toBeNull()
+    await expect(canvasElement.querySelector('[data-wallet-chosen]')).toBeNull()
+    // The page says so, above Pay, and it is read out.
+    const notice = canvas.getByRole('alert')
+    await expect(notice.textContent).toBe(WALLET_GONE)
+    await expect(notice).toHaveAttribute('data-checkout-notice', 'words')
+    const pay = canvas.getByRole('button', { name: 'Pay Now' })
+    await expect(notice.compareDocumentPosition(pay) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // The line is about the last thing that happened only. Pay pressed (here with the card's fields still empty, so
+    // the page lists what is missing instead): it is let go, and it does not come back once the card is typed.
+    await userEvent.click(pay)
+    await waitFor(() => expect(canvas.getByRole('alert')).toHaveTextContent('Enter your card number.'))
+    await expect(canvas.getByRole('alert').textContent).not.toContain(WALLET_GONE)
     await typeCard(canvas)
+    await waitFor(() => expect(canvas.queryByRole('alert')).toBeNull())
+    // And the card pays: no wallet's sheet was ever opened.
     await userEvent.click(canvas.getByRole('button', { name: 'Pay Now' }))
     await waitFor(() => expect(getRouter().push).toHaveBeenLastCalledWith(...CONFIRMATION))
-    // Paid by the card typed in; no wallet's sheet was ever opened.
     const { stripe } = fakes()
     await expect(stripe.asked).toContain('card payment Sam Test HX7 8SW')
     await expect(stripe.asked.filter((line) => line.startsWith('sheet') || line.startsWith('wallet'))).toEqual([])
+  },
+}
+
+export const WalletButtonGoesPhone: Story = { name: 'Apple Pay chosen, then its button goes, phone (W90d3)', args: WalletButtonGoes.args, globals: PHONE, play: WalletButtonGoes.play! }
+
+/**
+ * The same with a saved card: the way to pay goes back to the customer's usual one, their saved card. And the line is
+ * about the last thing that happened only: choosing a way to pay lets it go.
+ */
+export const WalletButtonGoesSavedCard: Story = {
+  name: 'Apple Pay chosen, then its button goes, a saved card: back to the saved card; the line goes when a way to pay is chosen (W90d3)',
+  args: { bag: MAX_PUBLIC_BAG, quote: MAX_PUBLIC_QUOTE, answer: maxPublicAnswer, signedIn: true },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await expect(await canvas.findByRole('radio', { name: /Saved Card \(•••• 1234\)/ })).toBeChecked()
+    await userEvent.click(await canvas.findByText('Apple Pay', { selector: 'span' }))
+    await expect(await walletButton(canvasElement, 'apple_pay')).toBeVisible()
+    fakes().stripe.lose('apple_pay')
+    await waitFor(() => expect(canvas.getByRole('button', { name: 'Pay Now' })).toBeVisible())
+    await expect(waysToPay(canvasElement)).toEqual(['saved_card', 'card', 'google_pay'])
+    await expect(canvas.getByRole('radio', { name: /Saved Card \(•••• 1234\)/ })).toBeChecked()
+    await expect(canvas.getByRole('alert').textContent).toBe(WALLET_GONE)
+    // Google Pay chosen instead: its own button, and the line about Apple Pay is gone.
+    await userEvent.click(canvas.getByText('Google Pay', { selector: 'span' }))
+    await expect(await walletButton(canvasElement, 'google_pay')).toBeVisible()
+    await expect(canvas.queryByRole('alert')).toBeNull()
+    await expect(canvas.queryByRole('button', { name: 'Pay Now' })).toBeNull()
+  },
+}
+
+/**
+ * A wallet that was offered and not chosen, whose button then goes: it is simply no longer offered. Nothing the
+ * customer chose was taken away, so nothing is said, and the way to pay doesn't move.
+ */
+export const WalletNotChosenGoes: Story = {
+  name: 'A wallet offered but not chosen, whose button goes: no longer offered, nothing said (W90d3)',
+  args: { ...PayByCardPaid.args },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('radio', { name: 'Apple Pay' })
+    await userEvent.click(canvas.getByText('Google Pay', { selector: 'span' }))
+    await expect(await walletButton(canvasElement, 'google_pay')).toBeVisible()
+    fakes().stripe.lose('apple_pay')
+    await waitFor(() => expect(waysToPay(canvasElement)).toEqual(['card', 'google_pay']))
+    await expect(canvas.getByRole('radio', { name: 'Google Pay' })).toBeChecked()
+    await expect(await walletButton(canvasElement, 'google_pay')).toBeVisible()
+    await expect(canvas.queryByRole('alert')).toBeNull()
+  },
+}
+
+/**
+ * W90d3: the wallet the customer was paying with goes, and later its button is drawn again (the page follows what the
+ * button says for as long as it is there). It is offered again, and that is all: their choice was let go when it
+ * went, so the way to pay is still the card the page told them about, never the wallet again behind their back.
+ */
+export const WalletComesBack: Story = {
+  name: 'Apple Pay chosen, gone, then back: offered again, never chosen again for them (W90d3)',
+  args: { ...PayByCardPaid.args },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await userEvent.click(await canvas.findByText('Apple Pay', { selector: 'span' }))
+    await expect(await walletButton(canvasElement, 'apple_pay')).toBeVisible()
+    fakes().stripe.lose('apple_pay')
+    await waitFor(() => expect(waysToPay(canvasElement)).toEqual(['card', 'google_pay']))
+    await expect(canvas.getByRole('alert').textContent).toBe(WALLET_GONE)
+    fakes().stripe.back('apple_pay')
+    await waitFor(() => expect(waysToPay(canvasElement)).toEqual(['card', 'apple_pay', 'google_pay']))
+    await stripeHasSaid()
+    await expect(canvas.getByRole('radio', { name: /^Card/ })).toBeChecked()
+    await expect(canvas.getByRole('button', { name: 'Pay Now' })).toBeVisible()
+    await expect(canvasElement.querySelector('[data-wallet-chosen]')).toBeNull()
+    await keptUnseen(canvasElement, 'apple_pay')
+    // An unseen button can open no sheet, even pressed by a script.
+    canvasElement.querySelector<HTMLElement>('[data-fake-wallet="apple_pay"]')?.click()
+    await expect(fakes().stripe.asked.filter((line) => line.startsWith('sheet'))).toEqual(['sheet not opened'])
+    // Chosen again by the customer, it is the way to pay again, and the line about it is gone.
+    await userEvent.click(canvas.getByText('Apple Pay', { selector: 'span' }))
+    await expect(await walletButton(canvasElement, 'apple_pay')).toBeVisible()
+    await expect(canvas.queryByRole('alert')).toBeNull()
   },
 }
 
@@ -937,6 +1269,33 @@ export const SavedCardPaid: Story = {
 }
 
 /**
+ * W90d3: a wallet's button that is not the way to pay is in the page all the same, unseen and out of reach. Were it
+ * pressed anyway (a script, an extension), on a page with nothing left to fix, it opens no sheet and places no order:
+ * only the way to pay can. The saved card then pays as it always did.
+ */
+export const UnseenWalletCannotPay: Story = {
+  name: 'An unseen wallet button opens no sheet and places no order, even with nothing left to fix (W90d3)',
+  args: { ...SavedCardPaid.args },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await expect(await canvas.findByRole('radio', { name: /Saved Card \(•••• 1234\)/ })).toBeChecked()
+    await waitFor(() => expect(waysToPay(canvasElement)).toEqual(['saved_card', 'card', 'apple_pay', 'google_pay']))
+    for (const wallet of ['apple_pay', 'google_pay'] as const) {
+      await keptUnseen(canvasElement, wallet)
+      canvasElement.querySelector<HTMLElement>(`[data-fake-wallet="${wallet}"]`)?.click()
+    }
+    await stripeHasSaid()
+    const { orders, stripe } = fakes()
+    await expect(stripe.asked).toEqual(['sheet not opened', 'sheet not opened'])
+    await expect(orders.sent).toHaveLength(0)
+    await expect(canvas.queryByRole('alert')).toBeNull()
+    await userEvent.click(canvas.getByRole('button', { name: 'Pay Now' }))
+    await waitFor(() => expect(getRouter().push).toHaveBeenLastCalledWith('/checkout/confirmation/order-1', { transitionTypes: ['page'] }))
+    await expect(stripe.asked).toEqual(['sheet not opened', 'sheet not opened', 'saved card payment'])
+  },
+}
+
+/**
  * W90d2 (WQ174): the saved card refused by the bank. No card fields are on the page for Stripe's own line to stand
  * under, so the notice alone says it: nothing has been charged. (Whether Stripe's line should show here too is not
  * drawn and is Wayne's to say: the W90d2 report.)
@@ -971,8 +1330,8 @@ export const ApplePayFigureChanged: Story = {
   name: 'Apple Pay: the figure changed since its sheet opened, so nothing is placed (W90b)',
   args: { ...SavedCardPaid.args, initial: { ...MEMBER_READY, payWith: 'apple_pay' }, orders: () => fakeOrders({ order: [AWAITING_PAYMENT] }) },
   globals: DESKTOP,
-  play: async ({ canvas }) => {
-    const button = await canvas.findByRole('button', { name: 'Apple Pay' })
+  play: async ({ canvas, canvasElement }) => {
+    const button = await walletButton(canvasElement, 'apple_pay')
     // Store credit is ticked and, before the Worker has answered that, the wallet's button is pressed.
     await fireEvent.click(canvas.getByRole('checkbox', { name: 'Store Credit' }))
     await fireEvent.click(button)
@@ -1329,7 +1688,7 @@ export const MembershipNothingToPayToday: Story = {
     quote: WITH_MEMBERSHIP_QUOTE,
     // The membership's first payment is covered today: a card is still asked for, to save for the renewals.
     answer: (input) => {
-      const base = withMembershipAnswer(true)(input)
+      const base = withMembershipAnswer(input)
       return base.checkout ? { ...base, checkout: { ...base.checkout, toPay: '0.00', cardNeeded: true } } : base
     },
     newEmail: true,

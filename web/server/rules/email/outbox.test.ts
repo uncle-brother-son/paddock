@@ -20,7 +20,7 @@ import { runScheduledReconcile, type ScheduledDeps } from '@/server/scheduled'
 import { reconcile } from '@/server/rules/orders/reconcile'
 import { lapseSweep } from '@/server/rules/bookings/lapse-sweep'
 import { insert } from '@/server/rules/testing/database'
-import { ID, seed } from '@/server/rules/testing/replay/scenarios'
+import { ID, PROMO, seed } from '@/server/rules/testing/replay/scenarios'
 import { startReplay, type ReplayEnvironment } from '@/server/rules/testing/sweep/run'
 import { FakeStripe } from '@/server/stripe/fake'
 import { composeEmail, type EmailConfig } from './compose'
@@ -905,6 +905,212 @@ describe("W89f: a guest's waiver emails (WQ135) and Sign's version (the lead's c
     expect([stale.status, (stale.body.error?.details as { reason?: string })?.reason]).toEqual([409, 'waiver_changed'])
     expect((await signWaiver(link, gates.version ?? '', 'ew-2026-11')).body.data?.state).toBe('signed')
     expect((await db.query("SELECT 1 FROM email_outbox WHERE kind = 'guest_waiver_signed' AND subject_id = $1", [ema?.id])).length).toBe(1)
+  })
+})
+
+// Brief W90d3 (W90d2 noticed 1): every email's plain-text version. A mail client that shows no HTML shows this text and
+// makes its own links from the addresses in it, so each address must end where it ends, and the words of two parts of
+// the email (two cells of a row, a bullet and its point, two buttons) must stand apart. Read against the email's own
+// HTML, for every email this harness has made: each of the six kinds, and every kind of line an order has. The pieces
+// are held one by one in plain-text.test.ts.
+
+/** HTML's character references, as the emails' text and addresses hold them. */
+const decoded = (text: string): string =>
+  text
+    .replace(/&#x([0-9a-f]+);/gi, (_whole, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_whole, digits: string) => String.fromCodePoint(Number.parseInt(digits, 10)))
+    .replaceAll('&quot;', '"')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&nbsp;', ' ')
+    .replaceAll('&amp;', '&')
+/** The two characters the emails use only for layout, by their numbers (neither can be seen in a source file). */
+const NO_BREAK_SPACE = String.fromCodePoint(0xa0)
+const ZERO_WIDTH_SPACE = String.fromCodePoint(0x200b)
+/** Words: what white space parts (a no-break space is white space here; a zero-width space is read as one too). */
+const wordsOf = (text: string): string[] =>
+  text
+    .replaceAll(ZERO_WIDTH_SPACE, ' ')
+    .split(/\s+/)
+    .filter((word) => word !== '')
+
+/**
+ * What is wrong with an email's plain text, read against its HTML (none is right):
+ *  - each address the HTML links to (a `mailto:` as the plain text writes it, without that word) is followed in the
+ *    text by white space, the text's end or a sentence's punctuation: never a letter, a digit or another address;
+ *  - every other word of the text is a word of ONE piece of the HTML's text (what lies between two tags). A word made
+ *    of two pieces ("TherapyUpcoming", "£20Jim", "•Arrive") is two parts of the email run together.
+ */
+function plainTextProblems(html: string, text: string): string[] {
+  const links = [...new Set([...html.matchAll(/href="([^"]+)"/g)].map((match) => decoded(match[1] as string).replace(/^mailto:/, '')))].sort((a, b) => b.length - a.length)
+  // Comments go first (React's between two pieces of text, Outlook's inside a button): what a comment parts is one piece.
+  const pieces = html
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .split(/<[^>]*>/)
+    .map(decoded)
+  const known = new Set(pieces.flatMap(wordsOf).map((word) => word.toUpperCase()))
+  const problems: string[] = []
+  for (const line of text.split('\n')) {
+    for (const word of wordsOf(line)) {
+      // A word of one piece of the HTML is itself (an address someone typed into a message is such a word too).
+      if (known.has(word.toUpperCase())) continue
+      const link = links.find((one) => word.startsWith(one))
+      if (link) {
+        const after = word.slice(link.length)
+        if (after !== '' && !/^[.,;:!?)]+$/.test(after)) problems.push(`an address runs into what follows it: "…${word.slice(Math.max(0, link.length - 16))}"`)
+      } else problems.push(`${/https?:\/\/|@/.test(word) ? 'words run into an address' : 'two parts of the email run together'}: "${word}" in "${line.trim()}"`)
+    }
+  }
+  return problems
+}
+
+describe("W90d3 (W90d2 noticed 1): every email's plain-text version", () => {
+  const MO = '33000000-0000-4000-8000-00000000f102'
+  /** Every row the harness has written, as the sender claims one (ROW_SQL), oldest first. */
+  const ALL_ROWS_SQL = `SELECT id, key, kind, order_id, subject_id, recipient, details, attempts, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at FROM email_outbox ORDER BY created_at, key`
+  /** The pictures as Sanity would give them (a plan's too), with no note kept of the read (the tests above count theirs). */
+  const QUIET: DrainConfig = { ...CONFIG, pictureFetch: async (_query, params) => sanityAnswer(params, { 'core-plan': ROBE.image }) }
+  const emailOf = async (key: string) => {
+    const [row] = await db.query<OutboxRow>(ROW_SQL, [key])
+    if (!row) throw new Error(`No outbox row ${key}`)
+    const made = await composeEmail(db, row, QUIET)
+    if (made.kind !== 'email') throw new Error(`${key} made no email: ${JSON.stringify(made)}`)
+    return made.email
+  }
+  /** The text a line at a time, a no-break space (the emails' layout) read as a space. */
+  const linesOf = (text: string): string[] => text.split('\n').map((line) => line.replaceAll(NO_BREAK_SPACE, ' ').trim())
+  /** The order made below with a product and a physical gift card, both posted. */
+  let posted: WebsiteOrderOutput
+
+  beforeAll(async () => {
+    await endOthers()
+    // The kinds of line no order above has: a pass, with the session it covers; a physical gift card and a product
+    // that is only ever posted, sent Express, with a discount code; a member's session and towel on their credits.
+    await db.query("UPDATE session_pass_types SET sanity_pass_type_id = 'five-pass' WHERE id = $1", [ID.passType])
+    await db.query("UPDATE products SET sanity_product_id = 'candle', name = 'The Paddock Candle' WHERE id = $1", [ID.candle])
+    await environment.database.pg.exec(`RESET ROLE; INSERT INTO auth.users (id) VALUES ('${MO}'); SET ROLE paddock_worker;`)
+    await db.query('UPDATE customers SET auth_user_id = $1::uuid WHERE id = $2::uuid', [MO, ID.member])
+    const pass = await placed({ bookings: [booking(day(13), [you('Ivy Passer')])], sessionPass: { sessionPass: 'five-pass' }, buyer: { firstName: 'Ivy', lastName: 'Passer', dateOfBirth: '1990-01-01' }, contact: { email: emailFor('ivy') } }, null)
+    await paid(pass)
+    posted = await placed(
+      {
+        products: [{ lineId: 'c', product: 'candle', size: null, quantity: 1 }],
+        giftCards: [{ lineId: 'gp', giftCard: 'gift-card', format: 'physical', amount: '30.00', recipient: null }],
+        codes: [PROMO.percent],
+        delivery: { method: 'deliver', address },
+        postageMethod: 'express',
+        contact: { email: emailFor('kit') },
+      },
+      null
+    )
+    await paid(posted)
+    const onCredits = await placed({ bookings: [booking(day(8), [you('Mo Member', '1985-05-05')], { addOns: [{ addOn: 'towel', quantity: 1 }] })] }, MO)
+    expect([onCredits.status, onCredits.payment]).toEqual(['paid', null])
+    // And an event's guest who hasn't signed yet (the one above has): their invite, for an event with its own waiver.
+    const event = await placed(
+      {
+        events: [{ lineId: 'e-2', event: 'full-moon', places: 2, accountHolderAttending: true, attendees: [you('Nia Event'), guest('Oz Event')], guestsOver18Confirmed: true }],
+        agreed: { terms: true, safety: true, eventWaiver: true },
+        contact: { email: emailFor('nia') },
+      },
+      null
+    )
+    await paid(event)
+  })
+
+  it('every email the Worker composes (the six kinds, and between them every kind of line an order has): no address is followed straight by a letter, a digit or another address, and no two parts of the email run together', async () => {
+    const rows = await db.query<OutboxRow>(ALL_ROWS_SQL)
+    const made: Array<{ key: string; kind: string; html: string; text: string }> = []
+    for (const row of rows) {
+      const email = await composeEmail(db, row, QUIET)
+      if (email.kind === 'email') made.push({ key: row.key, kind: row.kind, html: email.email.html, text: email.email.text })
+    }
+    expect([...new Set(made.map((one) => one.kind))].sort()).toEqual(['gift_card', 'guest_waiver', 'guest_waiver_signed', 'membership_welcome', 'order_confirmation', 'staff_new_order'])
+    expect(made.length).toBeGreaterThanOrEqual(30)
+    // Between them the confirmations hold a session, an event, a product, a pass, a membership, both gift cards, guests
+    // signed and not, credits, and every line of the totals.
+    const confirmations = made.filter((one) => one.kind === 'order_confirmation').map((one) => one.text).join('\n').replaceAll(NO_BREAK_SPACE, ' ')
+    for (const words of [
+      'Contrast Therapy',
+      'Full Moon Sauna',
+      'The Paddock Mug',
+      'The Paddock Candle',
+      'Five Sessions',
+      'Monthly - £40 a month',
+      'Digital',
+      'Physical',
+      '(Waiver accepted)',
+      '(Waiver sent to',
+      'One Towel Hire × 1',
+      '1 credit',
+      'Collect from the club',
+      'Subtotal',
+      `Discount (${PROMO.percent})`,
+      'Session credits',
+      'Add-on credits',
+      'Standard UK Delivery',
+      'Express UK Delivery',
+      'Store credit',
+      'Gift card •••• 7731',
+      'Total paid',
+    ]) {
+      expect(confirmations, words).toContain(words)
+    }
+    // A session's guest and an event's, each with their invite and their signed copy; a gift card to its recipient and to its buyer.
+    const textsOf = (kind: string): string[] => made.filter((one) => one.kind === kind).map((one) => one.text)
+    for (const words of ['booked you into a session at the Paddock.', 'this event has a waiver of its own too']) expect(textsOf('guest_waiver').some((text) => text.includes(words)), words).toBe(true)
+    for (const words of ['all set for your session at the Paddock.', 'all set for your event at the Paddock.']) expect(textsOf('guest_waiver_signed').some((text) => text.includes(words)), words).toBe(true)
+    for (const words of ['has sent you a gift card for The Paddock Wellness Club.', 'here is your gift card for The Paddock Wellness Club.']) expect(textsOf('gift_card').some((text) => text.includes(words)), words).toBe(true)
+    const problems = made.flatMap((one) => plainTextProblems(one.html, one.text).map((problem) => `${one.key}: ${problem}`))
+    expect(problems).toEqual([])
+  })
+
+  it("an order's confirmation, a line at a time: each row of a card and of the totals is a line, a name and its figure a space apart, a note beside its name; a point a line; Download receipt's address ends its line and Get help starts the next", async () => {
+    const [first] = await db.query<{ order_id: string; number: string }>("SELECT r.order_id, 'PAD-' || o.order_number AS number FROM gift_card_redemptions r JOIN gift_cards gc ON gc.id = r.gift_card_id JOIN orders o ON o.id = r.order_id WHERE gc.code = 'PWC-W89F7731'")
+    const email = await emailOf(`order_confirmation:${first?.order_id}`)
+    const lines = linesOf(email.text)
+    for (const line of [
+      'Contrast Therapy Upcoming',
+      'Your place (Waiver accepted) £20',
+      'Jim Test (Waiver sent to jim@example.test) £20',
+      'One Towel Hire × 1 £5',
+      'The Paddock Mug Preparing',
+      '× 1 £15',
+      'Gift Card Sent',
+      'Digital £60',
+      'Digital £25',
+      'Subtotal £145',
+      'Standard UK Delivery £4.95',
+      'Gift card •••• 7731 −£5',
+      'Total paid (Visa •••• 4242) £144.95',
+      '• Arrive 10 minutes before your session to check in.',
+      '• Bring swimwear and a water bottle. Towels and robes can be hired.',
+      '• Your guests need to sign their waiver before they arrive. We’ve emailed each of them a link.',
+    ]) {
+      expect(lines, line).toContain(line)
+    }
+    const token = 'v1\\.\\d+\\.[A-Za-z0-9_-]{43}'
+    const receipt = lines.findIndex((line) => line.startsWith('Download receipt '))
+    expect(lines[receipt]).toMatch(new RegExp(`^Download receipt https://paddock\\.test/checkout/confirmation/${first?.order_id}/receipt#token=${token}$`))
+    expect(lines[receipt + 1]).toBe(`Get help with this order hello@paddock.test?subject=Help%20with%20order%20${first?.number}`)
+    // Each button's address is the last thing on its line, so a mail client's own link ends where the address does.
+    for (const line of lines.filter((one) => /^(View your order|Add to calendar|Download receipt) /.test(one))) expect(line).toMatch(new RegExp(`#token=${token}$`))
+    // Nothing else changed: the HTML is the same email (its links, its words), and the text still names each address once per button.
+    expect(email.text.match(/https:\/\/paddock\.test\/checkout\/confirmation\//g)).toHaveLength(3)
+  })
+
+  it("the other emails, a line at a time: the welcome's plan and its tag; an order with a physical gift card, and the staff's list for it; a waiver copy's link still inside its sentence", async () => {
+    const pick = async (kind: string, like: string): Promise<string> => (await db.query<{ key: string }>('SELECT key FROM email_outbox WHERE kind = $1 AND recipient LIKE $2 ORDER BY created_at LIMIT 1', [kind, like]))[0]?.key as string
+    const welcome = linesOf((await emailOf(await pick('membership_welcome', 'w89f-wren-%'))).text)
+    for (const line of ['Core Active', 'Monthly - £40 a month', 'Sessions: 4 a month', 'Minimum term: 2 months', 'Book a session https://paddock.test/book']) expect(welcome, line).toContain(line)
+    const confirmation = linesOf((await emailOf(`order_confirmation:${posted.orderId}`)).text)
+    for (const line of ['The Paddock Candle Preparing', '× 1 £20', 'Gift Card Preparing', 'Physical £30', 'Subtotal £50', `Discount (${PROMO.percent}) −£2`, 'Express UK Delivery £9.95']) expect(confirmation, line).toContain(line)
+    const staff = linesOf((await emailOf(`staff_new_order:${posted.orderId}`)).text)
+    for (const line of ['The Paddock Candle × 1', 'Gift card £30 (physical)', 'Express UK Delivery', '12 Market Street']) expect(staff, line).toContain(line)
+    // A link inside a sentence is not a button: it stays in its sentence, the full stop after it.
+    const copy = (await emailOf(await pick('guest_waiver_signed', 'zed@example.test'))).text
+    expect(copy).toMatch(/^You can view the waiver you signed here https:\/\/paddock\.test\/waiver#guest\.[0-9a-f-]{36}\.v1\.\d+\.[A-Za-z0-9_-]{43}\.$/m)
+    expect(copy).toMatch(/^Add to calendar https:\/\/paddock\.test\/waiver#guest\.[0-9a-f-]{36}\.v1\.\d+\.[A-Za-z0-9_-]{43}$/m)
   })
 })
 

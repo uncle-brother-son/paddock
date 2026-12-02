@@ -1,5 +1,5 @@
 import type { BagPerson, BagQuoteInput } from '@/contracts/bag'
-import { quoteInput, type BagItem } from '@/lib/shop/bag'
+import { offerChosenIn, quoteInput, type BagItem } from '@/lib/shop/bag'
 
 import { sentDate } from './dates'
 
@@ -167,5 +167,8 @@ export function checkoutInput(items: readonly BagItem[], fields: CheckoutFields,
       lastName: cut(held ? held.lastName : fields.buyer.lastName, 100),
       ...(buyerDateOfBirth ? { dateOfBirth: buyerDateOfBirth } : {}),
     },
+    // W90d3 (WQ181): the bag's membership or pass was chosen in this checkout's own offer, so the Worker keeps that
+    // section on show for it. One that came from its own page says nothing here, and the section is no offer to show.
+    ...(offerChosenIn(items) ? { offerChosen: true } : {}),
   }
 }

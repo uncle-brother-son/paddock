@@ -90,14 +90,21 @@ export const galleryPicture = (gallery: readonly { picture: { desktop: { src: st
   return first ? { src: first.picture.desktop.src, srcSet: first.picture.desktop.srcSet, alt: first.picture.alt } : null
 }
 
+/**
+ * W90d3 (WQ181): a membership or pass that was chosen in the checkout's own "Add a membership or pass" (`chooseOffer`),
+ * not added from its page. The checkout tells the Worker (lib/checkout/form.ts), which then keeps that section on show
+ * for it; one added from its own page never brings the section up.
+ */
+type FromOffer = { fromOffer?: true }
+
 /** A line in the bag, as kept: its id, what it is, and what it shows. */
 export type BagItem = { lineId: string; show: BagShow } & (
   | { kind: 'product'; product: string; size: string | null; quantity: number }
   | { kind: 'event'; event: string; places: number }
   | ({ kind: 'gift_card' } & GiftCardLine)
   | ({ kind: 'booking' } & BookingLine)
-  | ({ kind: 'membership' } & MembershipLine)
-  | ({ kind: 'session_pass' } & SessionPassLine)
+  | ({ kind: 'membership' } & MembershipLine & FromOffer)
+  | ({ kind: 'session_pass' } & SessionPassLine & FromOffer)
 )
 
 export type BagKind = BagItem['kind']
@@ -200,9 +207,9 @@ export function isBagItem(value: unknown): value is BagItem {
     case 'booking':
       return isText(value.session) && isCount(value.people, BAG_LIMITS.people) && isAddOns(value.addOns)
     case 'membership':
-      return isText(value.membershipPlan) && (value.billing === 'monthly' || value.billing === 'yearly')
+      return isText(value.membershipPlan) && (value.billing === 'monthly' || value.billing === 'yearly') && (value.fromOffer === undefined || value.fromOffer === true)
     case 'session_pass':
-      return isText(value.sessionPass)
+      return isText(value.sessionPass) && (value.fromOffer === undefined || value.fromOffer === true)
     default:
       return false
   }
@@ -393,7 +400,8 @@ export const CHECKOUT_PAGE = '/checkout'
 /**
  * W90a: the checkout's "Add a membership or pass" (MembershipOfferSection): the membership or pass chosen takes the place
  * of any in the bag, as `addToBag` does, but opens nothing (the customer is at the checkout, which quotes again);
- * null takes the one there out ("No Selection").
+ * null takes the one there out ("No Selection"). W90d3 (WQ181): the line is marked as chosen there (`fromOffer`), which
+ * is what keeps the section on show for it; one added from its own page (`addToBag`) has no mark.
  */
 export function chooseOffer(line: MembershipLine | SessionPassLine | null, show: BagShow | null): void {
   const others = items().filter((one) => one.kind !== 'membership' && one.kind !== 'session_pass')
@@ -401,5 +409,10 @@ export function chooseOffer(line: MembershipLine | SessionPassLine | null, show:
     save(others)
     return
   }
-  save([...others, itemOf(line, show, newLineId())])
+  const lineId = newLineId()
+  const chosen: BagItem = 'membershipPlan' in line ? { lineId, show, kind: 'membership', ...line, fromOffer: true } : { lineId, show, kind: 'session_pass', ...line, fromOffer: true }
+  save([...others, chosen])
 }
+
+/** W90d3 (WQ181): whether the bag's membership or pass was chosen in the checkout's own offer (`chooseOffer`). */
+export const offerChosenIn = (bag: readonly BagItem[]): boolean => bag.some((item) => (item.kind === 'membership' || item.kind === 'session_pass') && item.fromOffer === true)

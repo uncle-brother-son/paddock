@@ -222,6 +222,12 @@ export const PAYMENT_WORDS = {
   cardUnavailable: 'Card payments aren’t available just now. Please try again in a moment.',
   /** The wallet's sheet closed without Stripe taking what it gave (no order was placed). */
   walletFailed: 'We couldn’t take payment from your wallet. Nothing has been charged. Please try again or use a card.',
+  /**
+   * W90d3. Not drawn (a draft for Wayne): the wallet the customer was paying with has no button of its own after all
+   * (it drew nothing, Stripe says the wallet can no longer be used here, or it didn't load), so the way to pay has
+   * gone back to a card. Above Pay, until they choose a way to pay or press Pay. `wallet`: "Apple Pay" or "Google Pay".
+   */
+  walletGone: (wallet: string): string => `${wallet} isn’t available just now. Nothing has been charged. Please pay by card instead.`,
   // --- The press.
   /**
    * The order route gave no answer (the press is kept, to send again as it was). W90c (W90b2 noticed 1): it no longer

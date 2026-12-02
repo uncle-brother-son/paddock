@@ -1,7 +1,7 @@
 import type { BagCheckoutAnswer } from '@/contracts/bag'
 
 import type { PayWith } from './form'
-import type { RecurringRequest } from './payment-seam'
+import type { RecurringRequest, WalletKind } from './payment-seam'
 
 // W90b (WQ128; W89d "What W90b must know" 1 and 3): what Stripe's wallet button is given from the checkout quote. The
 // wallet's sheet shows the figure the card pays, so it is the Worker's own (`checkout.toPay`), written in pence as
@@ -41,8 +41,8 @@ export function cardSaveOnly(checkout: Pick<BagCheckoutAnswer, 'toPay' | 'cardNe
 }
 
 /**
- * The way to pay the page goes by. A wallet is that only while its own button can be drawn: on a device that has it
- * (WQ128; W90d2, WQ175: `here.wallets`, the wallets Stripe has said this device can pay with, which are the only ones
+ * The way to pay the page goes by. A wallet is that only while its own button says it is here: on a device that has
+ * it (WQ128; W90d2, WQ175; W90d3: `here.wallets`, the wallets whose own button says so, which are the only ones
  * offered) and, once a card is asked for, with a figure for its sheet. Otherwise it is the customer's usual way (their
  * saved card, or a card typed in), so Pay Now is never left with nothing behind it.
  */
@@ -51,14 +51,22 @@ export function wayToPay(chosen: PayWith, usual: PayWith, here: { wallets: reado
   return wallet && (!here.wallets.includes(chosen) || (here.cardAsked && here.sheet === null)) ? usual : chosen
 }
 
+/** The two wallets, in the order the page offers them (as Figma draws: Apple Pay, then Google Pay). */
+export const WALLETS = ['apple_pay', 'google_pay'] as const satisfies readonly WalletKind[]
+
 /**
- * W90d2 (WQ175): the wallets this device can pay with, which are the only ones the page offers: what Stripe has said
- * is here (`said` null: it hasn't said yet, so none), less any whose own button it then drew nothing for. A wallet the
- * device hasn't is not drawn at all (it was greyed, with a line saying so, until WQ175).
+ * W90d3: what each wallet's own button has last said of itself (the seam's `onShown`): true, its wallet can be used
+ * here; false, it can't, or its button, on show, drew nothing. A wallet with no entry hasn't said yet.
  */
-export function walletsOffered(said: { applePay: boolean; googlePay: boolean } | null, notDrawn: readonly PayWith[]): ('apple_pay' | 'google_pay')[] {
-  if (said === null) return []
-  return (['apple_pay', 'google_pay'] as const).filter((wallet) => (wallet === 'apple_pay' ? said.applePay : said.googlePay) && !notDrawn.includes(wallet))
+export type WalletsSaid = Readonly<Partial<Record<WalletKind, boolean>>>
+
+/**
+ * The wallets the page offers (W90d2, WQ175: a wallet the device can't pay with is not drawn at all). W90d3: those
+ * whose own button says it is here, and no others: none until its button has said so (nothing is offered on another
+ * element's word, which is how Apple Pay came to be chosen with no button), and not one whose button has since said no.
+ */
+export function walletsOffered(said: WalletsSaid): WalletKind[] {
+  return WALLETS.filter((wallet) => said[wallet] === true)
 }
 
 /** Where a customer manages their membership (docs/url-map.md), which Apple Pay shows beside the recurring payment. */

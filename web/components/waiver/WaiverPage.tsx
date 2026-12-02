@@ -20,7 +20,8 @@ import { askWaiver, signWaiver, type AskWaiver, type SignWaiver } from '@/lib/co
 import { saveCalendarFile } from '@/lib/confirmation/calendar'
 import { takeWaiverLink } from '@/lib/confirmation/link'
 import { CONFIRMATION_COPY, WAIVER_COPY as COPY } from '@/lib/confirmation/words'
-import { visitDay, waiverBooking, waiverParagraphs } from '@/lib/waiver/view'
+import type { CardPicture } from '@/lib/shop/cards'
+import { accountOffer, pictureEventOf, visitDay, waiverBooking, waiverParagraphs, type ReadEventPicture } from '@/lib/waiver/view'
 
 /**
  * The header lies over the top of the page (fixed, see-through): its own height first, 57px on a phone and 73 from
@@ -52,6 +53,11 @@ export type WaiverPageProps = {
    * Sanity id alone, never the link). Null: there is none to read.
    */
   readEventWaiver: (sanityEventId: string) => Promise<{ extraWaiver: string | null }>
+  /**
+   * W90d3 (WQ180): an event's picture for the booking's card, asked for once the read says which event it is
+   * (app/waiver/actions.ts: by the event's Sanity id alone, never the link). Null: the plain box.
+   */
+  readEventPicture: ReadEventPicture
   /** The Worker's two waiver routes (lib/confirmation/api.ts), or a story's own answers. */
   ask?: AskWaiver
   sign?: SignWaiver
@@ -123,9 +129,14 @@ function NeedHelp() {
  * - `sign`: "Hi Jim, Bob Test has booked you in.", the waiver's text, the tick and Sign waiver, with the booking
  *   beside it (from 768px a card in the right column; on a phone the WaiverSummary bar under the header);
  * - `signed` (by this link, at checkout or by staff; also what Sign answers): "Thanks Jim, you're all set.", Before
- *   you arrive, Find us, Save your details (a guest with an email, while nobody is signed in) and Visit The Paddock;
+ *   you arrive, Find us, Save your details (a guest with an email, while nobody is signed in and, W90d3 WQ179, no
+ *   account has that email already: the Worker's read says, `guest.hasAccount`) and Visit The Paddock;
  * - `no_longer_valid` (a booking that has been or was cancelled, a link that fits nothing, no link at all): the one
  *   message, Visit The Paddock and Need help?, with nothing of any booking.
+ *
+ * The booking's card shows an event's picture where it has one (W90d3, WQ180: its gallery's first, the picture the
+ * checkout shows for it), asked of the site's server by the event's Sanity id alone, as its waiver is. A session's box
+ * is plain, as Figma draws it: the site reads no picture for a session.
  *
  * The waiver's text is Sanity's Health & Safety info page (W90c2, WQ156: its own parts, as the info page draws them,
  * every section shut), drawn on the server with its Last updated date (WQ157), which Sign sends as the version the
@@ -135,7 +146,7 @@ function NeedHelp() {
  * the version the read gave. Until the text is there nothing can be signed: a page with no Last updated date is no
  * waiver, and the page shows its fault words (`COPY.fault`) with Try again.
  */
-export function WaiverPage({ safety, eventTerms = null, readEventWaiver, ask = askWaiver, sign = signWaiver, link: takeLink = takeWaiverLink, saveCalendar = saveCalendarFile, summaryOpen = false }: WaiverPageProps) {
+export function WaiverPage({ safety, eventTerms = null, readEventWaiver, readEventPicture, ask = askWaiver, sign = signWaiver, link: takeLink = takeWaiverLink, saveCalendar = saveCalendarFile, summaryOpen = false }: WaiverPageProps) {
   const router = useRouter()
   const account = useAccount()
   const wide = useGridColumns() >= 24
@@ -194,6 +205,27 @@ export function WaiverPage({ safety, eventTerms = null, readEventWaiver, ask = a
     heading.current?.focus({ preventScroll: true })
     window.scrollTo({ top: 0 })
   }, [viewState])
+
+  // W90d3 (WQ180): the booking's picture. The read says which event it is; the site's server is then asked for that
+  // event's picture, by its Sanity id alone. Kept with the id it was asked by, so another link's booking never shows
+  // this one's. No answer, or none, is the plain box: the picture never fails the page.
+  const pictureEvent = state.status === 'read' ? pictureEventOf(state.view) : null
+  const [pictured, setPictured] = useState<{ event: string; picture: CardPicture | null } | null>(null)
+  useEffect(() => {
+    if (!pictureEvent) return
+    let stopped = false
+    readEventPicture(pictureEvent)
+      .then((answer) => {
+        if (!stopped) setPictured({ event: pictureEvent, picture: answer.picture })
+      })
+      .catch(() => undefined)
+    return () => {
+      stopped = true
+    }
+    // The seam is the page's own for its whole life (a story's is made once).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pictureEvent])
+  const picture = pictured && pictured.event === pictureEvent ? pictured.picture : null
 
   const tryAgain = () => {
     setState({ status: 'loading' })
@@ -287,7 +319,8 @@ export function WaiverPage({ safety, eventTerms = null, readEventWaiver, ask = a
     }
   }
 
-  const signedIn = account.state.status === 'signed_in'
+  // W90d3 (WQ179): the email Save your details is offered for; null when there is no account to make.
+  const offer = accountOffer(view, account.state.status === 'signed_in')
   const day = visitDay(view)
 
   return (
@@ -295,7 +328,7 @@ export function WaiverPage({ safety, eventTerms = null, readEventWaiver, ask = a
       {/* On a phone the booking is the bar straight under the header, closed at first. */}
       {!wide && booking ? (
         <div className="pt-[57px]">
-          <WaiverSummary booking={booking} open={open} onToggle={() => setOpen((now) => !now)} onAddToCalendar={addToCalendar} />
+          <WaiverSummary booking={booking} picture={picture} open={open} onToggle={() => setOpen((now) => !now)} onAddToCalendar={addToCalendar} />
         </div>
       ) : null}
       <Grid className={`items-start pb-120 ${wide ? '' : booking ? 'pt-32' : PHONE_TOP}`}>
@@ -353,8 +386,8 @@ export function WaiverPage({ safety, eventTerms = null, readEventWaiver, ask = a
                 <BeforeYouArrive points={view.booking?.kind === 'event' ? CONFIRMATION_COPY.eventPoints : CONFIRMATION_COPY.sessionPoints} />
                 <FindUs />
               </div>
-              {/* A guest only: someone signed in has their account already. */}
-              {guest.email && !signedIn ? <SaveYourDetails email={guest.email} body={COPY.saveYourDetailsBody(guest.email)} /> : null}
+              {/* A guest with no account only: someone signed in has theirs already, and so (WQ179) has a guest whose email the Worker says has one. */}
+              {offer ? <SaveYourDetails email={offer} body={COPY.saveYourDetailsBody(offer)} /> : null}
               <VisitThePaddock />
             </>
           )}
@@ -363,7 +396,7 @@ export function WaiverPage({ safety, eventTerms = null, readEventWaiver, ask = a
           <section aria-labelledby="waiver-your-booking" className={`flex flex-col gap-16 md:col-span-8 md:col-start-15 ${DESKTOP_TOP}`}>
             <SectionTitle id="waiver-your-booking">{COPY.yourBooking}</SectionTitle>
             <div data-waiver-card="" className="rounded-s bg-surface-card p-16">
-              <WaiverBookingDetails booking={booking} onAddToCalendar={addToCalendar} />
+              <WaiverBookingDetails booking={booking} picture={picture} onAddToCalendar={addToCalendar} />
             </div>
           </section>
         ) : null}

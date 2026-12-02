@@ -64,7 +64,7 @@ import { BAG_WORDS } from './bag-words'
 import { readBookNowRecord } from './book-now'
 import { basketLists, lineRef } from './basket-lists'
 import { CODE_WORDS, fieldWords } from './checkout-words'
-import { checkoutFields, choosePayment, codesTyped, discountCode, discountProblem, giftCardIdsToRead, sortCodes, type CodeLimiter, type SortedCode } from './checkout-quote'
+import { buyerOwes, checkoutFields, choosePayment, codesTyped, discountCode, discountProblem, giftCardIdsToRead, sortCodes, type CodeLimiter, type SortedCode } from './checkout-quote'
 import { pence } from './collect-saved-card'
 import { loadBasketFactsWith, type BasketFacts } from './load-basket'
 import { lockForOrder } from './locks'
@@ -501,6 +501,10 @@ async function websiteT1(tx: Tx, plan: WebsitePlan, deps: WebsiteOrderDeps, keyL
   const buying = buysMembershipOrPass(plan.bag)
   const signedIn = plan.who.kind === 'customer'
   const dateOfBirthHeld = Boolean(plan.ids.customer?.date_of_birth)
+  // W90d3 (WQ181): as the checkout quote asks it (`buyerOwes`): the buyer of a membership or pass who attends a
+  // session or an event in the order gave their name and date of birth on their own place, and `buyer` is asked only
+  // of one who attends nothing.
+  const owes = buyerOwes({ buying, attends: attendsAnything(plan.bag), signedIn, dateOfBirthHeld })
   const fields = [
     ...contactFields(plan.input, plan.who),
     ...checkoutFields(plan.bag, {
@@ -508,10 +512,10 @@ async function websiteT1(tx: Tx, plan: WebsitePlan, deps: WebsiteOrderDeps, keyL
       dateOfBirthHeld,
       // WQ131: a guest's name is asked in Contact when no other section asks it. W89d: and with a membership or pass,
       // in the offer's own fields (`buyer`), as the checkout quote asks it.
-      nameNeeded: plan.who.kind === 'guest' && (buying || !guestNames(plan.input as GuestOrderInput)),
+      nameNeeded: plan.who.kind === 'guest' && (owes.name || !guestNames(plan.input as GuestOrderInput)),
       // W89d (backend log 10): the buyer of a membership or pass gives a date of birth, 18 or over, unless their
       // account holds one (as the checkout quote's `contact.dateOfBirthNeeded`).
-      dateOfBirthNeeded: buying && !(signedIn && dateOfBirthHeld),
+      dateOfBirthNeeded: owes.dateOfBirth,
       addressRequired: quote.postage !== null,
       bookingLeftOut: (plan.bag.bookings ?? []).map(() => false),
       eventLeftOut: (plan.bag.events ?? []).map(() => false),

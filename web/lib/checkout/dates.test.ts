@@ -128,6 +128,93 @@ describe('a date of birth as it is typed (WQ177)', () => {
   })
 })
 
+// W90d3 (W90d2 noticed 4): Forward Delete. With the caret just before a slash it did nothing at all (the slash came
+// back and the caret was put before it again), and before the slash at the field's end it took the digit BEFORE the
+// caret, read as a Backspace. Backspace steps back over a slash in the middle without taking a digit; Forward Delete
+// is its mirror: it steps on past the slash, takes nothing, and the next press takes the digit after it.
+
+/**
+ * The field as the page keeps it (DateOfBirthInput): what it shows and where its caret is. `forwardDelete` is one press
+ * of Forward Delete: the browser takes the character after the caret out and leaves the caret where it was, then the
+ * page draws the date in its shape and puts the caret back with its digits.
+ */
+type Field = { shown: string; caret: number }
+const forwardDelete = (field: Field): Field => {
+  if (field.caret >= field.shown.length) return field
+  const held = `${field.shown.slice(0, field.caret)}${field.shown.slice(field.caret + 1)}`
+  const shown = dateAsTyped(held, field.shown, true)
+  return { shown, caret: field.caret < held.length ? caretAfter(shown, digitsBefore(held, field.caret), true) : shown.length }
+}
+const forwardDeletes = (from: Field, times: number): Field[] => {
+  const fields: Field[] = []
+  let field = from
+  for (let press = 0; press < times; press += 1) {
+    field = forwardDelete(field)
+    fields.push(field)
+  }
+  return fields
+}
+
+describe('Forward Delete in the date of birth field (W90d3)', () => {
+  it('just before a slash it goes on past the slash and takes nothing, at either slash', () => {
+    expect(forwardDelete({ shown: '08/03/1990', caret: 2 })).toEqual({ shown: '08/03/1990', caret: 3 })
+    expect(forwardDelete({ shown: '08/03/1990', caret: 5 })).toEqual({ shown: '08/03/1990', caret: 6 })
+  })
+
+  it('pressed again it takes the digit after the slash, and stays after the slash: held down, it takes a digit a press', () => {
+    expect(forwardDeletes({ shown: '08/03/1990', caret: 2 }, 8)).toEqual([
+      { shown: '08/03/1990', caret: 3 },
+      { shown: '08/31/990', caret: 3 },
+      { shown: '08/19/90', caret: 3 },
+      { shown: '08/99/0', caret: 3 },
+      { shown: '08/90/', caret: 3 },
+      { shown: '08/0', caret: 3 },
+      { shown: '08/', caret: 3 },
+      { shown: '08/', caret: 3 },
+    ])
+  })
+
+  it('before the slash at the end of the field it takes nothing either (never the digit before the caret): the caret goes to the end', () => {
+    expect(dateAsTyped('08', '08/', true)).toBe('08/')
+    expect(forwardDelete({ shown: '08/', caret: 2 })).toEqual({ shown: '08/', caret: 3 })
+    expect(forwardDelete({ shown: '08/03/', caret: 5 })).toEqual({ shown: '08/03/', caret: 6 })
+    // Backspace there is as it was: the slash goes with the digit before it.
+    expect(dateAsTyped('08', '08/')).toBe('0')
+    expect(dateAsTyped('08/03', '08/03/')).toBe('08/0')
+  })
+
+  it('inside a day, a month or a year it takes the digit after the caret, as it did, and the caret stays where it was', () => {
+    expect(forwardDelete({ shown: '08/03/1990', caret: 0 })).toEqual({ shown: '80/31/990', caret: 0 })
+    expect(forwardDelete({ shown: '08/03/1990', caret: 1 })).toEqual({ shown: '00/31/990', caret: 1 })
+    expect(forwardDelete({ shown: '08/03/1990', caret: 4 })).toEqual({ shown: '08/01/990', caret: 4 })
+    expect(forwardDelete({ shown: '08/03/1990', caret: 9 })).toEqual({ shown: '08/03/199', caret: 9 })
+    // At the very end there is nothing after the caret to take.
+    expect(forwardDelete({ shown: '08/03/1990', caret: 10 })).toEqual({ shown: '08/03/1990', caret: 10 })
+  })
+
+  it('only Forward Delete goes on past a slash: after Backspace, or a digit typed, the caret rests before it as before', () => {
+    expect(caretAfter('08/03/1990', 2, true)).toBe(3)
+    expect(caretAfter('08/03/1990', 4, true)).toBe(6)
+    expect(caretAfter('08/03/1990', 2)).toBe(2)
+    expect(caretAfter('08/03/1990', 4)).toBe(5)
+    expect(caretAfter('08/03/1990', 2, false)).toBe(2)
+    // Away from a slash it is the same place either way, and past the last digit it is the end.
+    for (const digits of [0, 1, 3, 5, 6, 7, 8]) expect([digits, caretAfter('08/03/1990', digits, true)]).toEqual([digits, caretAfter('08/03/1990', digits)])
+    expect(caretAfter('08/', 2, true)).toBe(3)
+    expect(caretAfter('08/', 5, true)).toBe(3)
+  })
+
+  it('never shows more than DD/MM/YYYY, and what it shows is sent as before', () => {
+    for (const shown of ['08/03/1990', '08/03/', '08/', '0', '']) {
+      for (let caret = 0; caret <= shown.length; caret += 1) {
+        const after = forwardDelete({ shown, caret })
+        expect([shown, caret, /^\d{0,2}(\/\d{0,2}(\/\d{0,4})?)?$/.test(after.shown), after.caret >= 0 && after.caret <= after.shown.length]).toEqual([shown, caret, true, true])
+      }
+    }
+    expect(sentDate(forwardDelete({ shown: '08/03/1990', caret: 2 }).shown)).toBe('1990-03-08')
+  })
+})
+
 describe('the caret stays with the digits it was among (WQ177)', () => {
   it('counts the digits before a place in what the browser holds', () => {
     expect(digitsBefore('051/01/1980', 2)).toBe(2)

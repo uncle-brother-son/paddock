@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { bagQuoteInputSchema, type BagBookingAnswer, type BagQuoteOutput } from '@/contracts/bag'
 
-import { addToBag, BAG_LIMITS, BAG_STORAGE_KEY, bagCount, bagStore, bookingDaysInBag, isBagItem, productDetail, quoteInput, removeFromBag, removePaid, replaceBooking, SAFE_STORAGE, setCount, type BagItem, type BagShow } from './bag'
+import { addToBag, BAG_LIMITS, BAG_STORAGE_KEY, bagCount, bagStore, bookingDaysInBag, chooseOffer, isBagItem, offerChosenIn, productDetail, quoteInput, removeFromBag, removePaid, replaceBooking, SAFE_STORAGE, setCount, type BagItem, type BagShow } from './bag'
 import { askBagQuote, bagLines, bagTotals, bookingRows, canCheckOut, CUSTOMER_BAG_QUOTE, eventRows, lineFigure, PUBLIC_BAG_QUOTE, reducedProducts } from './bag-quote'
 
 // Brief W87: the bag. Kept in the browser with a line id each; what adding does; what the Worker's bag quote is asked
@@ -49,6 +49,36 @@ describe('adding (item 1)', () => {
     expect(items().map((item) => item.kind)).toEqual(['product', 'session_pass'])
     addToBag({ membershipPlan: 'yearling-all', billing: 'yearly' }, SHOW)
     expect(items().map((item) => item.kind)).toEqual(['product', 'membership'])
+  })
+
+  it('W90d3 (WQ181): one chosen in the checkout’s offer is marked as chosen there; one added from its own page never is', () => {
+    const marked = () => items().map((item) => [item.kind, 'fromOffer' in item ? item.fromOffer : undefined])
+    // From their own pages: no mark, and the checkout is told nothing of an offer.
+    addToBag({ sessionPass: 'five-core' }, SHOW)
+    expect(marked()).toEqual([['session_pass', undefined]])
+    expect(offerChosenIn(items())).toBe(false)
+    addToBag({ membershipPlan: 'foal-core', billing: 'monthly' }, SHOW)
+    expect([marked(), offerChosenIn(items())]).toEqual([[['membership', undefined]], false])
+    // Chosen in the offer: it takes the place of the one there, marked; so does a change of its billing there.
+    addToBag({ product: 'tee', size: 'M' }, SHOW)
+    chooseOffer({ sessionPass: 'ten-all' }, SHOW)
+    expect([marked(), offerChosenIn(items())]).toEqual([[['product', undefined], ['session_pass', true]], true])
+    chooseOffer({ membershipPlan: 'foal-core', billing: 'yearly' }, SHOW)
+    expect([marked(), offerChosenIn(items())]).toEqual([[['product', undefined], ['membership', true]], true])
+    // Added again from its own page: it takes that one's place, and the mark is gone with it.
+    addToBag({ membershipPlan: 'foal-core', billing: 'yearly' }, SHOW)
+    expect([marked(), offerChosenIn(items())]).toEqual([[['product', undefined], ['membership', undefined]], false])
+    // "No Selection" takes the one there out, wherever it came from.
+    chooseOffer(null, null)
+    expect([marked(), offerChosenIn(items())]).toEqual([[['product', undefined]], false])
+    // The mark is kept with the bag, and is that or nothing; the bag's own quote is never asked with it.
+    chooseOffer({ sessionPass: 'ten-all' }, SHOW)
+    const kept = items().find((item) => item.kind === 'session_pass')
+    expect(isBagItem(kept)).toBe(true)
+    expect(isBagItem({ ...kept, fromOffer: false })).toBe(false)
+    expect(isBagItem({ ...kept, fromOffer: 'yes' })).toBe(false)
+    expect(quoteInput(items())).not.toHaveProperty('offerChosen')
+    expect(quoteInput(items()).sessionPass).toEqual({ sessionPass: 'ten-all' })
   })
 
   it('W88 (WQ124): each add notes the line it went to, for the bag to open on: a new line, or the one that grew; a refused add notes nothing', () => {

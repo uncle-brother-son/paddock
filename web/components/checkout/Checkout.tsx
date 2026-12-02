@@ -28,13 +28,13 @@ import { problemAt, problemsOf, type NamedField, type OwnChecks, type Problem } 
 import { typedDate } from '@/lib/checkout/dates'
 import { checkoutInput, NO_FIELDS, partyFor, type CheckoutFields, type Held, type PartyFields, type PayWith, type PersonFields } from '@/lib/checkout/form'
 import { offerValue, type Offer } from '@/lib/checkout/offers'
-import type { CardFieldChange, CardFieldName, PaymentSeam, WalletKind, WalletSheet, WalletsHere } from '@/lib/checkout/payment-seam'
+import type { CardFieldChange, CardFieldName, PaymentSeam, WalletKind, WalletSheet } from '@/lib/checkout/payment-seam'
 import { checkoutPress, orderBody, orderLines, type PaymentAsked, type PressDeps, type PressResult, type SettledAttempt } from '@/lib/checkout/place-order'
 import { shownFor, type Kept } from '@/lib/checkout/refusals'
 import { STRIPE_SEAM } from '@/lib/checkout/stripe'
 import { summaryItems, summaryTotals } from '@/lib/checkout/summary'
 import { tokenAhead } from '@/lib/checkout/turnstile'
-import { cardSaveOnly, recurringFor, walletFor, walletsOffered, wayToPay } from '@/lib/checkout/wallet'
+import { cardSaveOnly, recurringFor, walletFor, WALLETS, walletsOffered, wayToPay, type WalletsSaid } from '@/lib/checkout/wallet'
 import { CHECKOUT_COPY as COPY, PAYMENT_WORDS as PAY } from '@/lib/checkout/words'
 import { whenLine } from '@/lib/dates'
 import { signIn } from '@/lib/frame/sign-in'
@@ -466,42 +466,62 @@ export function Checkout({
   })
   const membershipItem = items.find((item): item is Extract<BagItem, { kind: 'membership' }> => item.kind === 'membership')
   const contactName = !signedIn && checkout?.contact.nameNeeded === true
-  const offerBuyer = offerChosen !== undefined && (!signedIn || checkout?.contact.dateOfBirthNeeded === true)
+  // W90d3 (WQ181): the buyer's own fields are in the offer only when the Worker asks them there
+  // (`contact.dateOfBirthNeeded`: they attend nothing in the order; a guest's name comes with it). One who attends a
+  // session or an event gave their name and date of birth on their own place, and is not asked twice.
+  const offerBuyer = offerChosen !== undefined && checkout?.contact.dateOfBirthNeeded === true
   const ticks = { safety: attendingSomewhere, eventWaiver: attendingEvent }
 
   // --- W90b: how the customer pays. Stripe is asked for only when a card is (the quote's `cardNeeded`): whether it can
-  // be used at all, and which wallets this device has (W90d2, WQ175: only those are offered; one it hasn't is not
-  // drawn, and can't be the way to pay).
+  // be used at all, and (W90d3) each wallet's own button, which says for itself whether it is here.
   const cardNeeded = checkout?.cardNeeded ?? true
   const cardAsked = checkout?.cardNeeded === true
   const [stripeReady, setStripeReady] = useState<boolean | null>(null)
-  const [walletsHere, setWalletsHere] = useState<WalletsHere | null>(null)
   useEffect(() => {
     if (!cardAsked) return
     let gone = false
     void seam.ready().then((ready) => {
       if (!gone) setStripeReady(ready)
     })
-    void seam.wallets().then((here) => {
-      if (!gone) setWalletsHere(here)
-    })
     return () => {
       gone = true
     }
   }, [cardAsked, seam])
-  /** A wallet whose own button Stripe then drew nothing for: not here either, whatever was heard before or comes after. */
-  const [notDrawn, setNotDrawn] = useState<readonly WalletKind[]>([])
-  /** W90d2 (WQ175): the wallets this device can pay with, which are the only ones offered (none until Stripe has said). */
-  const wallets = walletsOffered(walletsHere, notDrawn)
+  /**
+   * W90d3: what each wallet's own button has last said of itself. The buttons are made as soon as a card is asked for,
+   * unseen (WalletButton), and a wallet is offered only while its own button says its wallet can be used here (W90d2,
+   * WQ175: one that isn't is not drawn at all). Until W90d3 a separate, unseen element was asked instead: on Wayne's
+   * iPhone it said Apple Pay was there while the button itself drew nothing, so Apple Pay was chosen with no button
+   * and no Pay Now. Now the button that answers is the button that pays.
+   */
+  const [walletsSaid, setWalletsSaid] = useState<WalletsSaid>({})
+  const wallets = walletsOffered(walletsSaid)
   const usual: PayWith = savedCard?.last4 || checkout?.savedCard?.last4 ? 'saved_card' : 'card'
   const chosen: PayWith = fields.payWith ?? usual
   /** What a wallet's sheet would be for (the figure the card pays, the Worker's): null when no wallet button can be drawn. */
   const sheetNow = checkout ? walletFor(checkout) : null
-  // A wallet is the way to pay only while its own button can be: on a device that has it, with a figure for its sheet.
+  // A wallet is the way to pay only while its own button says it is here, with a figure for its sheet.
   const payWith = wayToPay(chosen, usual, { wallets, cardAsked, sheet: sheetNow })
   const walletKind: WalletKind | null = payWith === 'apple_pay' || payWith === 'google_pay' ? payWith : null
-  const walletSheet = walletKind ? sheetNow : null
   const typingCard = cardAsked && payWith === 'card'
+  const payWithRef = useRef(payWith)
+  useEffect(() => {
+    payWithRef.current = payWith
+  }, [payWith])
+  /**
+   * W90d3: the wallet the customer was paying with, whose own button says it isn't here after all (on show it drew
+   * nothing, Stripe says the wallet can no longer be used, or it failed to load when it was made again). The way to
+   * pay is their usual one again, and the page says so above Pay until they choose a way to pay or press Pay: never a
+   * wallet chosen with nothing to press.
+   */
+  const [walletGone, setWalletGone] = useState<WalletKind | null>(null)
+  const onWalletShown = (wallet: WalletKind, shown: boolean) => {
+    setWalletsSaid((now) => (now[wallet] === shown ? now : { ...now, [wallet]: shown }))
+    if (shown || payWithRef.current !== wallet) return
+    // Their choice is let go, so the wallet coming back later is offered again, not chosen behind their back.
+    set({ payWith: null })
+    setWalletGone(wallet)
+  }
 
   // The card's fields, as Stripe says they stand (never what is in them), and the bank's own words for a card it refused.
   const [cardState, setCardState] = useState(EMPTY_CARD)
@@ -755,6 +775,7 @@ export function Checkout({
   const startPress = () => {
     setChecked(true)
     setPressNotice(null)
+    setWalletGone(null)
     setRefused([])
     setCardWords(null)
   }
@@ -1064,7 +1085,10 @@ export function Checkout({
                 device,
                 savedCard: checkout.savedCard ?? savedCard,
                 payWith,
-                onPayWith: (chosen) => set({ payWith: chosen }),
+                onPayWith: (chosen) => {
+                  set({ payWith: chosen })
+                  setWalletGone(null)
+                },
                 cardName: fields.cardName,
                 onCardName: (cardName) => set({ cardName }),
                 cardPostcode: fields.cardPostcode,
@@ -1106,36 +1130,40 @@ export function Checkout({
                 // A document Sanity doesn't hold (or couldn't be read) has no popup to open.
                 if (info[page]) setInfoOpen(info[page].id)
               }}
-              // The page's own problems first (each a link to its field); with none, what the last press came to.
-              notice={checked && problems.length > 0 ? { type: 'errors', problems } : pressNotice}
+              // The page's own problems first (each a link to its field); with none, what the last press came to; with
+              // neither, that the wallet they were paying with has gone (W90d3).
+              notice={checked && problems.length > 0 ? { type: 'errors', problems } : (pressNotice ?? (walletGone ? { type: 'words', message: PAY.walletGone(walletGone === 'apple_pay' ? COPY.applePay : COPY.googlePay) } : null))}
               nothingToPay={!cardNeeded}
               joining={cardSaveOnly(checkout)}
               paying={paying}
               onPay={() => void onPay()}
-              walletButton={
-                walletKind && walletSheet ? (
-                  // WQ128: with a wallet chosen, Pay Now's place is Stripe's own Apple Pay or Google Pay button.
-                  <WalletButton
-                    seam={seam}
-                    wallet={walletKind}
-                    sheet={walletSheet}
-                    keepCard={checkout.membershipTerms !== null}
-                    recurring={recurringFor(checkout.membershipTerms, membershipItem?.show.name ?? null, window.location.origin)}
-                    onPress={onWalletPress}
-                    onConfirm={(sheet) => void onWalletConfirm(sheet)}
-                    onCancel={() => {
-                      earlyToken.current = null
-                    }}
-                    // Stripe drew no button after all: this device hasn't the wallet, and its choice goes (WQ175).
-                    onShown={(shown) => {
-                      if (shown) return
-                      setNotDrawn((now) => (now.includes(walletKind) ? now : [...now, walletKind]))
-                    }}
-                    busy={paying}
-                    busyWords={COPY.paying}
-                  />
-                ) : null
+              // WQ128: with a wallet chosen, Pay Now's place is Stripe's own Apple Pay or Google Pay button. W90d3: both
+              // wallets' buttons are made once a card is asked for, each unseen until it is the way to pay, and each
+              // says for itself whether it is here (the only thing a wallet is offered on).
+              wallets={
+                cardAsked && sheetNow
+                  ? WALLETS.map((wallet) => (
+                      <WalletButton
+                        key={wallet}
+                        seam={seam}
+                        wallet={wallet}
+                        chosen={walletKind === wallet}
+                        sheet={sheetNow}
+                        keepCard={checkout.membershipTerms !== null}
+                        recurring={recurringFor(checkout.membershipTerms, membershipItem?.show.name ?? null, window.location.origin)}
+                        onPress={onWalletPress}
+                        onConfirm={(sheet) => void onWalletConfirm(sheet)}
+                        onCancel={() => {
+                          earlyToken.current = null
+                        }}
+                        onShown={(shown) => onWalletShown(wallet, shown)}
+                        busy={paying}
+                        busyWords={COPY.paying}
+                      />
+                    ))
+                  : null
               }
+              walletChosen={walletKind !== null && cardAsked && sheetNow !== null}
               security={payCheck.box}
             />
           ) : (

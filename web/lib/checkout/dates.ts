@@ -68,8 +68,13 @@ function changeOf(next: string, previous: string): { removed: string; inserted: 
  *  - More than one character at once is a paste or the browser's own fill: a whole date with separators has its day
  *    and month filled out ("1/1/1980"), and a date as the browser keeps one ("1980-01-01") is turned round.
  *  - Anything else keeps the digits in their order: one deleted or typed in the middle moves the rest along.
+ *
+ * W90d3: `forward` says the change was a Forward Delete (the browser's own word for it, DateOfBirthInput). A slash
+ * it takes out comes straight back and no digit goes with it, at the field's end too: there the change looks just
+ * like Backspace's, and read as one it took the digit BEFORE the caret. The caret then goes on past the slash
+ * (`caretAfter`), as Backspace's steps back over one.
  */
-export function dateAsTyped(next: string, previous: string): string {
+export function dateAsTyped(next: string, previous: string, forward = false): string {
   const { removed, inserted } = changeOf(next, previous)
   const digits = digitsOf(next)
   if (inserted.length > 1) {
@@ -81,7 +86,7 @@ export function dateAsTyped(next: string, previous: string): string {
       return withSlashes(`${day.padStart(2, '0')}${month.padStart(2, '0')}${year}`)
     }
   }
-  if (inserted === '' && removed === '/' && next === previous.slice(0, -1)) return withSlashes(digits.slice(0, -1))
+  if (!forward && inserted === '' && removed === '/' && next === previous.slice(0, -1)) return withSlashes(digits.slice(0, -1))
   const afterOneDigit = (digits.length === 1 || digits.length === 3) && !digits.endsWith('0')
   if (removed === '' && SEPARATOR.test(inserted) && next === `${previous}${inserted}` && afterOneDigit) return withSlashes(`${digits.slice(0, -1)}0${digits.slice(-1)}`)
   return withSlashes(digits)
@@ -93,11 +98,15 @@ export const digitsBefore = (text: string, place: number): number => digitsOf(te
 /**
  * The place straight after that many digits in what the field shows: where the caret goes back to once the words are
  * drawn in their shape, so it stays with the digits it was among. Fewer digits than that: the end.
+ *
+ * W90d3: straight after a whole day or month that place is just before a slash, where Backspace wants it (its next
+ * press takes the digit behind). `onward` (a Forward Delete) puts it just after the slash instead, where the next
+ * press takes the digit ahead: so Forward Delete before a slash moves past it, and held down takes a digit a press.
  */
-export function caretAfter(shown: string, digits: number): number {
+export function caretAfter(shown: string, digits: number, onward = false): number {
   let seen = 0
   for (let place = 0; place < shown.length; place += 1) {
-    if (seen === digits) return place
+    if (seen === digits) return onward && shown[place] === '/' ? place + 1 : place
     if (/\d/.test(shown[place] ?? '')) seen += 1
   }
   return shown.length

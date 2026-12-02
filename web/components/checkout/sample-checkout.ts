@@ -125,7 +125,9 @@ export const ALL_SECTIONS_QUOTE = quote(
 )
 
 // --- "New (incl Membership)" 960:21133 / 1177:17876: a guest buying a Core membership, whose credit covers their own
-// place in a session for 2.
+// place in a session for 2. W90d3 (WQ181): the membership was in the bag already (from its own page), so the frame
+// draws no "Add a membership or pass", and the buyer's name and date of birth are the session's own "You" fields: the
+// Worker asks for neither a second time (`contact.dateOfBirthNeeded` false) and shows no offer.
 export const WITH_MEMBERSHIP_BAG: BagItem[] = [membershipLine, sessionLine(2, TOWEL)]
 const MEMBERSHIP_TERMS: BagCheckoutAnswer['membershipTerms'] = { today: '45.00', recurring: '45.00', billing: 'monthly', renewsFrom: '2026-12-12', minimumMonths: 2 }
 export const WITH_MEMBERSHIP_QUOTE = quote(
@@ -135,8 +137,6 @@ export const WITH_MEMBERSHIP_QUOTE = quote(
   },
   { creditsUsed: { sessions: 1 }, subtotal: '63.00', total: '63.00' },
   checkoutAnswer({
-    contact: { nameNeeded: false, dateOfBirthNeeded: true },
-    membershipOffer: { show: true },
     credits: { membership: { used: 1, left: 3, of: 4, boughtHere: true, covers: true }, sessionPass: null, addOns: null },
     toPay: '63.00',
     membershipTerms: MEMBERSHIP_TERMS,
@@ -152,7 +152,6 @@ export const ERRORS_QUOTE = quote(
   },
   { subtotal: '78.00', total: '78.00' },
   checkoutAnswer({
-    membershipOffer: { show: true },
     credits: { membership: { used: 0, left: 4, of: 4, boughtHere: true, covers: true }, sessionPass: null, addOns: null },
     toPay: '78.00',
     membershipTerms: MEMBERSHIP_TERMS,
@@ -241,32 +240,73 @@ export const MERCH_QUOTE = quote(
 const inPence = (text: string): number => Math.round(Number(text) * 100)
 const asMoney = (pennies: number): string => (pennies / 100).toFixed(2)
 
+/**
+ * W90d3 (WQ181), as the Worker's rule has it for these frames (the customer attends the session, so they owe nothing
+ * in the offer's own fields): the offer shows with no membership or pass in the bag, and for one chosen in the offer
+ * itself (`offerChosen`); never for one that was in the bag already.
+ */
+const offerFor = (input: BagQuoteInput): BagCheckoutAnswer['membershipOffer'] => ({ show: !(input.membership || input.sessionPass) || input.offerChosen === true })
+
 /** "New (all sections)": Collect takes the postage off; Express is £10. */
 export function allSectionsAnswer(input: BagQuoteInput): BagQuoteOutput {
   const collect = input.delivery?.method === 'collect'
   const express = input.postageMethod === 'express'
-  if (!collect && !express) return ALL_SECTIONS_QUOTE
+  const membershipOffer = offerFor(input)
+  if (!collect && !express) return ALL_SECTIONS_QUOTE.checkout ? { ...ALL_SECTIONS_QUOTE, checkout: { ...ALL_SECTIONS_QUOTE.checkout, membershipOffer } } : ALL_SECTIONS_QUOTE
   const postage = collect ? 0 : 1000
   const total = asMoney(18800 + postage)
   return {
     ...ALL_SECTIONS_QUOTE,
     totals: { ...ALL_SECTIONS_QUOTE.totals, postage: collect ? null : { method: 'express', amount: '10.00', freeOver: '100.00' }, total },
-    checkout: checkoutAnswer({ delivery: collect ? { choice: true, posted: false, collected: true, addressRequired: false, options: [] } : POSTAGE, membershipOffer: { show: true }, toPay: total }),
+    checkout: checkoutAnswer({ delivery: collect ? { choice: true, posted: false, collected: true, addressRequired: false, options: [] } : POSTAGE, membershipOffer, toPay: total }),
   }
 }
 
 /**
  * "New (incl Membership)" (a guest) and "New (Errors)" (signed in): the membership bought here covers the buyer's place
- * only while its tick is on, and the 18+ tick is named until it is ticked. A guest is asked their date of birth.
+ * only while its tick is on, and the 18+ tick is named until it is ticked. W90d3 (WQ181): the buyer attends the
+ * session, so their date of birth is asked on their own place and not again; and the membership, in the bag already,
+ * brings no offer (one chosen in the offer would: `offerFor`).
  */
-export const withMembershipAnswer =
-  (guest: boolean) =>
-  (input: BagQuoteInput): BagQuoteOutput => {
-    const base = input.credits?.membership === false ? ERRORS_QUOTE : WITH_MEMBERSHIP_QUOTE
-    const over18 = input.bookings?.[0]?.guestsOver18Confirmed === true
-    if (!base.checkout) return base
-    return { ...base, checkout: { ...base.checkout, fields: over18 ? [] : (ERRORS_QUOTE.checkout?.fields ?? []), contact: { nameNeeded: false, dateOfBirthNeeded: guest } } }
-  }
+export function withMembershipAnswer(input: BagQuoteInput): BagQuoteOutput {
+  const base = input.credits?.membership === false ? ERRORS_QUOTE : WITH_MEMBERSHIP_QUOTE
+  const over18 = input.bookings?.[0]?.guestsOver18Confirmed === true
+  if (!base.checkout) return base
+  return { ...base, checkout: { ...base.checkout, fields: over18 ? [] : (ERRORS_QUOTE.checkout?.fields ?? []), membershipOffer: offerFor(input) } }
+}
+
+/** W90d3 (WQ181): a pass that is one of the offer's own choices, as its own page added it to the bag (no mark of the offer on it). */
+export const PASS_FROM_ITS_PAGE: BagItem = {
+  lineId: 'line-pass-all',
+  show: { name: 'All-Access - 10 Session Pass', detail: null, note: 'Valid for 6 months', picture: null, href: '/memberships-and-passes' },
+  kind: 'session_pass',
+  sessionPass: 'pass-all-10',
+}
+
+/**
+ * W90d3 (WQ181). Not drawn: that pass alone in a guest's bag. They attend nothing in the order, so the Worker asks
+ * their name and date of birth in the offer's own fields (`contact.dateOfBirthNeeded`) and keeps that section on show
+ * for them, as the only place the checkout draws those fields; each is named until it is given.
+ */
+export const PASS_ALONE_BAG: BagItem[] = [PASS_FROM_ITS_PAGE]
+export function passAloneAnswer(input: BagQuoteInput): BagQuoteOutput {
+  const buyer = input.buyer ?? {}
+  const missing = (path: string, given: string | undefined, message: string) => (given?.trim() ? [] : [{ path, reason: 'required' as const, message }])
+  return quote(
+    { sessionPass: { sessionPass: 'pass-all-10', price: '175.00', discount: '0.00', sessions: 10, expiresOn: '2027-06-12', leftOut: false, problem: null } },
+    { subtotal: '175.00', total: '175.00' },
+    checkoutAnswer({
+      contact: { nameNeeded: false, dateOfBirthNeeded: true },
+      membershipOffer: { show: true },
+      toPay: '175.00',
+      fields: [
+        ...missing('buyer.firstName', buyer.firstName, 'Enter a first name.'),
+        ...missing('buyer.lastName', buyer.lastName, 'Enter a last name.'),
+        ...missing('buyer.dateOfBirth', buyer.dateOfBirth, 'Enter a date of birth.'),
+      ],
+    })
+  )
+}
 
 /**
  * The member frames ("Member (Session)", one place; "Member (Session max public)", six): the member's place on their

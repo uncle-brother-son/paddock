@@ -2,19 +2,29 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
+import { SAMPLE_EVENT_PICTURE } from '@/components/waiver/sample-waiver'
 import type { WaiverBooking } from '@/lib/waiver/view'
 
 import { WaiverBookingDetails, WaiverSummary } from './WaiverSummary'
 
 // W90c: Figma "WaiverSummary" (05 Modules > Waiver, 1031:11761), each variant under Figma's name, in Dark at a phone's
 // width as the pages use it (the set itself is drawn in Light, 373 wide), and the booking's own layout, which the
-// desktop pages' card shares ("BookingCard", 1031:9462).
+// desktop pages' card shares ("BookingCard", 1031:9462). W90d3 (WQ180): and an event's picture in the box, which the
+// waiver's own frames (a session) don't draw: as Figma's SummaryItem draws an event's in the same Image (956:15638).
 
 const BOOKING: WaiverBooking = {
   title: 'Contrast Therapy',
   when: '08:00 - Thursday 12 November',
   note: '60 min - Public - Booked by Bob Test',
   calendar: { uid: 'booking-7c1f@thepaddockwellness.co.uk', title: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', endsAt: '2026-11-12T09:00:00+00:00' },
+}
+
+/** An event's booking, as the page makes it from the Worker's read (an event has no length or kind). */
+const EVENT_BOOKING: WaiverBooking = {
+  title: 'Aufguss Session with Henry',
+  when: '16:00 - Sunday 27 December',
+  note: 'Booked by Bob Test',
+  calendar: { uid: 'event-52aa@thepaddockwellness.co.uk', title: 'Aufguss Session with Henry', startsAt: '2026-12-27T16:00:00+00:00', endsAt: null },
 }
 
 const meta = {
@@ -61,9 +71,10 @@ export const Open: Story = {
     await expect(toggle).toHaveAttribute('aria-expanded', 'true')
     const details = canvasElement.querySelector('[data-waiver-booking]') as HTMLElement
     await expect(Math.round(box(details).top - box(toggle).bottom)).toBe(24)
-    // The picture box, 48 by 60, with the words 16px from it.
+    // The picture box, 48 by 60, with the words 16px from it. Plain, as drawn: a session has no picture (W90d3, WQ180).
     const picture = details.firstElementChild as HTMLElement
     await expect([Math.round(box(picture).width), Math.round(box(picture).height), Math.round(box(picture).left)]).toEqual([48, 60, 16])
+    await expect([picture.hasAttribute('data-waiver-picture'), picture.querySelector('img'), getComputedStyle(picture).borderRadius]).toEqual([true, null, '4px'])
     const title = within(details).getByText('Contrast Therapy')
     await expect(Math.round(box(title).left - box(picture).right)).toBe(16)
     await expect(within(details).getByText('08:00 - Thursday 12 November')).toBeVisible()
@@ -113,6 +124,49 @@ export const DesktopCard: Story = {
     // The small button hugs its words (Figma: 181 by 33).
     await expect(box(add).width).toBeLessThan(200)
     await expect(Math.round(box(add).height)).toBe(33)
+  },
+}
+
+/**
+ * W90d3 (WQ180): an event's picture in the box, Open=yes. It fills the 48 by 60 box and is cut to its 4px corners, as
+ * Figma's SummaryItem draws an event's (956:15638); the words stay 16px from it, and nothing else moves.
+ */
+export const OpenWithPicture: Story = {
+  name: 'Open=yes, an event’s picture',
+  args: { open: true, booking: EVENT_BOOKING, picture: SAMPLE_EVENT_PICTURE },
+  play: async ({ canvas, canvasElement }) => {
+    await expect(SAMPLE_EVENT_PICTURE).not.toBeNull()
+    const details = canvasElement.querySelector('[data-waiver-booking]') as HTMLElement
+    const pictureBox = details.querySelector('[data-waiver-picture]') as HTMLElement
+    const image = pictureBox.querySelector('img') as HTMLImageElement
+    await expect([image.getAttribute('src'), image.getAttribute('srcset'), image.getAttribute('sizes'), image.getAttribute('alt')]).toEqual([SAMPLE_EVENT_PICTURE?.src, SAMPLE_EVENT_PICTURE?.srcSet, '48px', ''])
+    await expect([Math.round(box(pictureBox).width), Math.round(box(pictureBox).height), Math.round(box(pictureBox).left)]).toEqual([48, 60, 16])
+    await expect([Math.round(box(image).width), Math.round(box(image).height), Math.round(box(image).left - box(pictureBox).left), Math.round(box(image).top - box(pictureBox).top)]).toEqual([48, 60, 0, 0])
+    await expect([getComputedStyle(image).objectFit, getComputedStyle(pictureBox).borderRadius, getComputedStyle(pictureBox).overflow]).toEqual(['cover', '4px', 'clip'])
+    // The picture is not announced: the name beside it says what the booking is.
+    await expect(pictureBox).toHaveAttribute('aria-hidden', 'true')
+    await expect(Math.round(box(canvas.getByText('Aufguss Session with Henry')).left - box(pictureBox).right)).toBe(16)
+    await expect(document.documentElement.scrollWidth).toBe(390)
+  },
+}
+
+/** The desktop pages' card with an event's picture: the same box, 16px inside the card. */
+export const DesktopCardWithPicture: Story = {
+  name: 'The desktop card with an event’s picture',
+  globals: { theme: 'dark', viewport: { value: 'desktop', isRotated: false } },
+  args: { booking: EVENT_BOOKING, picture: SAMPLE_EVENT_PICTURE },
+  render: (args) => (
+    <div className="max-w-[464px] p-16">
+      <div data-card="" className="rounded-s bg-surface-card p-16">
+        <WaiverBookingDetails booking={args.booking} picture={args.picture ?? null} onAddToCalendar={args.onAddToCalendar} />
+      </div>
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const card = canvasElement.querySelector('[data-card]') as HTMLElement
+    const pictureBox = card.querySelector('[data-waiver-picture]') as HTMLElement
+    const image = pictureBox.querySelector('img') as HTMLImageElement
+    await expect([Math.round(box(pictureBox).left - box(card).left), Math.round(box(pictureBox).top - box(card).top), Math.round(box(image).width), Math.round(box(image).height)]).toEqual([16, 16, 48, 60])
   },
 }
 

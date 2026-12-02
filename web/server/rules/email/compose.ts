@@ -348,9 +348,68 @@ export function orderConfirmationProps(
   }
 }
 
+/**
+ * What html-to-text (which react-email's `toPlainText` is, and which ships no types) hands a formatter: the element, the
+ * walk over its children, and the text being built.
+ */
+interface TextBuilder {
+  /** Adds words to the line being built. White space alone adds one space before the next word, never two, never at a line's end. */
+  addInline: (text: string) => void
+  openBlock: (options: { leadingLineBreaks: number }) => void
+  closeBlock: (options: { trailingLineBreaks: number }) => void
+  /** Every formatter by its name, html-to-text's own among them (`anchor`: a link's words, then its address). */
+  options: { formatters: { anchor: TextFormatter } }
+}
+type TextFormatter = (element: { children: unknown[] }, walk: (nodes: unknown[], builder: TextBuilder) => void, builder: TextBuilder, options: Record<string, unknown>) => void
+
+/** Its words stand a space apart from what is before it and after it on the line. */
+const apart: TextFormatter = (element, walk, builder) => {
+  builder.addInline(' ')
+  walk(element.children, builder)
+  builder.addInline(' ')
+}
+
+/** A link on a line of its own, written as every link is (its words, then its address): the address ends the line. */
+const linkOnItsOwnLine: TextFormatter = (element, walk, builder, options) => {
+  builder.openBlock({ leadingLineBreaks: 1 })
+  builder.options.formatters.anchor(element, walk, builder, options)
+  builder.closeBlock({ trailingLineBreaks: 1 })
+}
+
+/**
+ * W90d3 (W90d2 noticed 1): how the emails' HTML reads as plain text, for a mail client that shows no HTML. The emails
+ * are laid out with tables (lib/email), and to the text version a table's rows and cells were nothing: a row's cells,
+ * a table's rows and two buttons side by side all ran into one line ("Subtotal£145Standard UK Delivery£4.95",
+ * "…#token=abcGet help with this order"). A client that makes its own links from the text then took the next words
+ * into the address. So the text is told what those pieces are:
+ *  - a table row is a line of its own, and its cells stand a space apart ("Subtotal £145", "• Arrive 10 minutes…");
+ *  - a part of a cell that the HTML sets apart with padding of its own (the muted note beside a name) stands apart too;
+ *  - a link that stands by itself in a cell (a button, the header's wordmark) is a line of its own, so nothing follows
+ *    its address but the line's end.
+ * A link inside a sentence stays in its sentence, as it was. The HTML is not changed, and no table is drawn as a grid.
+ */
+const PLAIN_TEXT = {
+  formatters: { apart, linkOnItsOwnLine },
+  selectors: [
+    { selector: 'tr', format: 'block', options: { leadingLineBreaks: 1, trailingLineBreaks: 1 } },
+    // A table's first row starts as far below what is above it as the table itself does (html-to-text's own 2 for a table), so every gap between two blocks is as it was.
+    { selector: 'tr:first-child', format: 'block', options: { leadingLineBreaks: 2, trailingLineBreaks: 1 } },
+    { selector: 'td', format: 'apart' },
+    { selector: 'th', format: 'apart' },
+    { selector: 'td > span', format: 'apart' },
+    // As react-email writes every link (its `plainTextSelectors`): no brackets round the address, and no address after words that are the address.
+    { selector: 'td > a', format: 'linkOnItsOwnLine', options: { linkBrackets: false, hideLinkHrefIfSameAsText: true } },
+  ],
+}
+
+/** An email's plain-text version, from its HTML: what a mail client that shows no HTML shows. */
+export function plainTextOf(html: string): string {
+  return toPlainText(html, PLAIN_TEXT)
+}
+
 async function rendered(element: ReactElement): Promise<{ html: string; text: string }> {
   const html = await render(element)
-  return { html, text: toPlainText(html) }
+  return { html, text: plainTextOf(html) }
 }
 
 const calendarFile = (facts: CalendarFacts, stampedAt: string): Attachment | null => {

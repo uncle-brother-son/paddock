@@ -1,4 +1,13 @@
-import type { Stripe, StripeCardCvcElement, StripeCardExpiryElement, StripeCardNumberElement, StripeElements, StripeElementStyle, StripeError } from '@stripe/stripe-js'
+import type {
+  Stripe,
+  StripeCardCvcElement,
+  StripeCardExpiryElement,
+  StripeCardNumberElement,
+  StripeElements,
+  StripeElementStyle,
+  StripeError,
+  StripeExpressCheckoutElementOptions,
+} from '@stripe/stripe-js'
 import { loadStripe } from '@stripe/stripe-js/pure'
 
 import { CHECKOUT_ADDRESS } from '@/lib/routes/checkout'
@@ -14,8 +23,8 @@ import type {
   PaymentToConfirm,
   RecurringRequest,
   StripeOutcome,
+  WalletKind,
   WalletOptions,
-  WalletsHere,
 } from './payment-seam'
 import { publishableKey } from './publishable-key'
 
@@ -30,8 +39,12 @@ import { publishableKey } from './publishable-key'
 // ['card']`), and the wallet button's Elements must be made the same way (`paymentMethodTypes: ['card']`), which the
 // next release ("Endive") no longer takes. The two move together.
 //
-// Cards only, everywhere: no Payment Element, no Link (the card number's Link button is off), and of the wallet
-// button's payment methods only the wallet chosen.
+// Cards only, everywhere: no Payment Element, no Link (the card number's Link button is off), and each wallet's
+// button draws its own wallet alone.
+//
+// W90d3: there is no longer a separate, unseen element that only asks which wallets the device has. It was made with
+// other options than the button, so it answered "Apple Pay is here" on Wayne's iPhone while the button itself, asked
+// for a layout Stripe.js refuses, drew nothing and said nothing. Each wallet's own button now answers for itself.
 
 /**
  * The build variable's value (Next writes it in at build time). Publishable: it is meant to be in the page. W90b2 (the
@@ -93,24 +106,86 @@ export function applePayOf(recurring: RecurringRequest) {
   }
 }
 
-/** Every payment method but the wallet chosen is off: only that wallet's button is ever drawn (WQ128). */
-const only = (wallet: 'apple_pay' | 'google_pay' | 'both') =>
+/** Every payment method but this wallet is off: only its button is ever drawn in its element (WQ128). */
+const only = (wallet: WalletKind) =>
   ({
-    applePay: wallet === 'google_pay' ? 'never' : 'auto',
-    googlePay: wallet === 'apple_pay' ? 'never' : 'auto',
+    applePay: wallet === 'apple_pay' ? 'auto' : 'never',
+    googlePay: wallet === 'google_pay' ? 'auto' : 'never',
     link: 'never',
     paypal: 'never',
     amazonPay: 'never',
     klarna: 'never',
   }) as const
 
-const NO_WALLETS: WalletsHere = { applePay: false, googlePay: false }
+/**
+ * What Stripe.js is asked for a wallet's button (W90b; W90d3): one button, Pay Now's height, in the wallet's light
+ * style, with every other payment method off.
+ *
+ * `layout` (W90d3, the fault found on Wayne's iPhone): Stripe.js takes `overflow: 'never'` (never its "show more"
+ * menu) only with `maxRows: 0` (as many rows as there are buttons, and there is one). W90b asked for `maxRows: 1`
+ * with it. Stripe.js checks that only once the element is in the page, and then throws inside itself ("options.layout.
+ * overflow: 'never' is only supported when options.layout.maxRows is 0"), where nothing here can catch it: the element
+ * draws nothing and sends no event at all, so the wallet stayed chosen with no button and no Pay Now.
+ * lib/checkout/payment.test.ts holds the rule to what is asked here.
+ */
+export function walletButtonOptions(options: Pick<WalletOptions, 'wallet' | 'height'>): StripeExpressCheckoutElementOptions {
+  return {
+    buttonHeight: options.height,
+    // WQ128: the wallet's light button on the Dark checkout.
+    buttonTheme: { applePay: 'white', googlePay: 'white' },
+    buttonType: { applePay: 'plain', googlePay: 'plain' },
+    paymentMethods: only(options.wallet),
+    layout: { maxColumns: 1, maxRows: 0, overflow: 'never' },
+    // The wallet is only a way to pay: the page has asked for everything else itself.
+    emailRequired: false,
+    phoneNumberRequired: false,
+    shippingAddressRequired: false,
+    billingAddressRequired: true,
+  }
+}
 
-/** How long the page waits to hear which wallets the device has before it takes it there are none. */
-const WALLETS_WAIT_MS = 15_000
+/**
+ * W90d3: how long a wallet's button is given to say anything at all. An option Stripe.js won't take is thrown inside
+ * Stripe.js once the element is in the page (above), and the element then never answers: silence this long is "this
+ * wallet's button isn't here", so nothing waits on it for ever.
+ */
+export const WALLET_WAIT_MS = 15_000
 
-/** A figure for the unseen button that only asks which wallets the device has (it is never pressed): £1, in pence. */
-const ASKING_AMOUNT = 100
+/**
+ * W90d3: once Stripe says the wallet can be used here, how long the button on show is given for its frame to take a
+ * button's size, and how often it is looked at. Only time spent on show and on screen counts (`chosen`, `onScreen`):
+ * a browser doesn't draw a frame from another site while it is out of the window, or the page isn't being shown, and
+ * Stripe's frame has no size until it is drawn (measured: 8px high for as long as it was below the fold, 48px within
+ * a second of being scrolled to). So this is never a clock running against a button nobody could have seen yet, and
+ * never against an unseen one: whether a browser sizes a frame it is hardly showing is the browser's own business.
+ */
+export const WALLET_DRAW_MS = 6_000
+export const WALLET_LOOK_EVERY_MS = 250
+
+/**
+ * W90d3: whether Stripe's frame in the container has a button's size. Stripe draws its button in a frame of its own
+ * and sizes that frame itself: with a button it is the button's height and a little more; with none it is a pixel or
+ * two (2px, measured on the deployed page with the fault above). Half Pay Now's height tells the two apart. It is
+ * the frame's own size, so a container that is unseen (clipped to a pixel, as the page keeps a wallet's button until
+ * its wallet is chosen) measures the same.
+ */
+export function drawnIn(container: Pick<HTMLElement, 'querySelector'>, height: number): boolean {
+  const frame = container.querySelector('iframe')?.getBoundingClientRect()
+  return frame !== undefined && frame.width > 0 && frame.height >= height / 2
+}
+
+/** Where the page is looked at from: whether it is being shown at all (not a tab in the background), and the window's size. */
+export type View = { visible: boolean; width: number; height: number }
+
+/** The window as it is now. Outside a browser there is none: taken as shown, and as large as anything. */
+const viewNow = (): View =>
+  typeof document === 'undefined' ? { visible: true, width: Number.POSITIVE_INFINITY, height: Number.POSITIVE_INFINITY } : { visible: document.visibilityState === 'visible', width: window.innerWidth, height: window.innerHeight }
+
+/** W90d3: whether any of the container is in the window of a page that is being shown: only then is Stripe's frame in it drawn at all. */
+export function onScreen(container: Pick<HTMLElement, 'getBoundingClientRect'>, view: View): boolean {
+  const box = container.getBoundingClientRect()
+  return view.visible && box.width > 0 && box.bottom > 0 && box.top < view.height && box.right > 0 && box.left < view.width
+}
 
 /**
  * Takes one of Stripe's elements away. Stripe throws when asked to destroy one it has already destroyed itself (one
@@ -129,10 +204,9 @@ type CardElement = StripeCardNumberElement | StripeCardExpiryElement | StripeCar
 /** The three card fields share one Elements group: Stripe confirms the number with the expiry and code beside it. */
 type CardGroup = { elements: StripeElements; fields: Map<CardFieldName, CardElement> }
 
-/** The real seam. One a page (the fields of one card form, the wallets asked once). */
-export function stripeSeam(load: () => Promise<Stripe | null> = stripeJs): PaymentSeam {
+/** The real seam. One a page (the fields of one card form; each wallet's own button). `view`: the window as it is now (a test gives its own). */
+export function stripeSeam(load: () => Promise<Stripe | null> = stripeJs, view: () => View = viewNow): PaymentSeam {
   let group: CardGroup | null = null
-  let walletsAsked: Promise<WalletsHere> | null = null
 
   const mountCardField = (field: CardFieldName, container: HTMLElement, options: CardFieldOptions): MountedField => {
     let gone = false
@@ -203,48 +277,94 @@ export function stripeSeam(load: () => Promise<Stripe | null> = stripeJs): Payme
     }
   }
 
-  const wallets = (): Promise<WalletsHere> => {
-    walletsAsked ??= load().then(
-      (stripe) =>
-        new Promise<WalletsHere>((resolve) => {
-          if (!stripe) return resolve(NO_WALLETS)
-          // An unseen wallet button, only to hear which wallets Stripe would draw on this device; then it is gone.
-          const holder = document.createElement('div')
-          holder.setAttribute('aria-hidden', 'true')
-          holder.inert = true
-          Object.assign(holder.style, { position: 'fixed', left: '-9999px', top: '0', width: '320px', height: '1px', overflow: 'hidden', opacity: '0', pointerEvents: 'none' })
-          document.body.appendChild(holder)
-          const element = stripe.elements({ mode: 'payment', amount: ASKING_AMOUNT, currency: 'gbp', paymentMethodTypes: ['card'] }).create('expressCheckout', { paymentMethods: only('both') })
-          let heard = false
-          const end = (here: WalletsHere) => {
-            if (heard) return
-            heard = true
-            window.clearTimeout(timer)
-            resolve(here)
-            // Taken away a moment later, never from inside its own event: Stripe is still using it while it tells us.
-            window.setTimeout(() => {
-              takeAway(element)
-              holder.remove()
-            }, 0)
-          }
-          const timer = window.setTimeout(() => end(NO_WALLETS), WALLETS_WAIT_MS)
-          element.on('ready', (event) => end({ applePay: event.availablePaymentMethods?.applePay === true, googlePay: event.availablePaymentMethods?.googlePay === true }))
-          element.on('loaderror', () => end(NO_WALLETS))
-          element.mount(holder)
-        }),
-    )
-    return walletsAsked
-  }
-
+  /**
+   * A wallet's own button (W90b; W90d3). The page goes by nothing but what this button says of itself (`onShown`), so
+   * every way it can fail ends in "not here", never in silence:
+   *  - Stripe.js says the wallet can be used here (`availablepaymentmethodschange`, the event Stripe now gives for
+   *    it; the `ready` event's older `availablePaymentMethods`, which Stripe has deprecated for that event, is
+   *    listened to only until the newer one has been heard): here. It is this very element's word, and enough to
+   *    offer the wallet;
+   *  - it says the wallet can't be, it fails to load, or Stripe.js refuses what it is asked (thrown here, or thrown
+   *    inside Stripe.js so that the element never answers: `WALLET_WAIT_MS`): not here;
+   *  - it says the wallet can be used and then, on show (`chosen`) and on screen for `WALLET_DRAW_MS`, has drawn
+   *    nothing, or has lost what it drew (`drawnIn`): not here, so the page goes back to a card and says so. That
+   *    stands (the page has told the customer the wallet isn't available) until Stripe says the wallet went and came
+   *    back: its frame being drawn again where it is kept unseen brings nothing back. An unseen button is never
+   *    given up on;
+   *  - and it is followed for as long as it is mounted: a later answer from Stripe changes what the page is told.
+   */
   const mountWallet = (container: HTMLElement, options: WalletOptions): MountedWallet => {
     let gone = false
     let elements: StripeElements | null = null
     // The sheet's figure: the quote's as it stands when Stripe has loaded, and each one after.
     let amount = options.amount
     let unmount = () => {}
+    /** What the button last said of itself (null: nothing yet). The page is told only when that changes. */
+    let said: boolean | null = null
+    /** On show and on screen `WALLET_DRAW_MS` in all with nothing drawn. Only Stripe saying the wallet went and came back ends that. */
+    let givenUp = false
+    /** How long it has been on show and on screen with nothing drawn, since it was last seen drawn there (or Stripe last said the wallet came). */
+    let seen = 0
+    let waiting: ReturnType<typeof setTimeout> | undefined
+    let looking: ReturnType<typeof setInterval> | undefined
+    const say = (shown: boolean) => {
+      if (gone || said === shown) return
+      said = shown
+      options.onShown(shown)
+    }
+    const stopLooking = () => {
+      clearInterval(looking)
+      looking = undefined
+    }
+    /**
+     * One look at a button Stripe says can be used here, every `WALLET_LOOK_EVERY_MS` for as long as it says so. The
+     * button on show, on screen `WALLET_DRAW_MS` in all since it was last seen drawn there with no frame of a button's
+     * size (never drawn, or drawn and then gone), isn't here, and the looking ends. Time unseen, out of the window, or
+     * in a page not being shown never counts (`chosen`, `onScreen`).
+     */
+    const look = () => {
+      // Only the button on show has anything to tell: an unseen one is offered on its own word, drawn or not.
+      if (!options.chosen()) return
+      if (drawnIn(container, options.height)) {
+        seen = 0
+        return
+      }
+      if (!onScreen(container, view())) return
+      seen += WALLET_LOOK_EVERY_MS
+      if (seen < WALLET_DRAW_MS) return
+      givenUp = true
+      stopLooking()
+      say(false)
+    }
+    /** The element's own answer about this wallet, each time it gives one. */
+    const answered = (here: boolean) => {
+      clearTimeout(waiting)
+      if (!here) {
+        // The wallet went: whatever was thought of its button is over, and one that comes back starts from nothing.
+        stopLooking()
+        givenUp = false
+        seen = 0
+        return say(false)
+      }
+      // Said over again of a button already given up on, it changes nothing: nothing was drawn when it was on show.
+      if (givenUp) return
+      // Its own word is enough to offer it; from here on it is looked at.
+      say(true)
+      looking ??= setInterval(look, WALLET_LOOK_EVERY_MS)
+    }
     void load().then((stripe) => {
       if (gone) return
-      if (!stripe) return options.onShown(false)
+      if (!stripe) return say(false)
+      // An element that never answers at all (Stripe.js threw inside itself: see `walletButtonOptions`) is not here.
+      waiting = setTimeout(() => answered(false), WALLET_WAIT_MS)
+      try {
+        mountIn(stripe)
+      } catch {
+        // Stripe.js refused outright what it was asked: there is no button.
+        answered(false)
+      }
+    })
+    const mountIn = (stripe: Stripe) => {
       // The Worker's intent is for cards only and, with a membership, keeps the card for its renewals: the same here.
       const kept = options.keepCard ? { setupFutureUsage: 'off_session' as const } : {}
       // The button's corners are Pay Now's (the Appearance API's one setting a wallet button takes).
@@ -254,24 +374,18 @@ export function stripeSeam(load: () => Promise<Stripe | null> = stripeJs): Payme
           ? stripe.elements({ mode: 'payment', amount, currency: 'gbp', paymentMethodTypes: ['card'], appearance, ...kept })
           : stripe.elements({ mode: 'setup', currency: 'gbp', paymentMethodTypes: ['card'], setupFutureUsage: 'off_session', appearance })
       elements = group
-      const element = group.create('expressCheckout', {
-        buttonHeight: options.height,
-        // WQ128: the wallet's light button on the Dark checkout.
-        buttonTheme: { applePay: 'white', googlePay: 'white' },
-        buttonType: { applePay: 'plain', googlePay: 'plain' },
-        paymentMethods: only(options.wallet),
-        layout: { maxColumns: 1, maxRows: 1, overflow: 'never' },
-        // The wallet is only a way to pay: the page has asked for everything else itself.
-        emailRequired: false,
-        phoneNumberRequired: false,
-        shippingAddressRequired: false,
-        billingAddressRequired: true,
+      const element = group.create('expressCheckout', walletButtonOptions(options))
+      unmount = () => takeAway(element)
+      const mine = options.wallet === 'apple_pay' ? 'applePay' : 'googlePay'
+      let changeHeard = false
+      element.on('availablepaymentmethodschange', (event) => {
+        changeHeard = true
+        answered(event.paymentMethods?.[mine]?.available === true)
       })
       element.on('ready', (event) => {
-        const here = event.availablePaymentMethods
-        options.onShown(options.wallet === 'apple_pay' ? here?.applePay === true : here?.googlePay === true)
+        if (!changeHeard) answered(event.availablePaymentMethods?.[mine] === true)
       })
-      element.on('loaderror', () => options.onShown(false))
+      element.on('loaderror', () => answered(false))
       element.on('click', (event) => {
         if (!options.onPress()) return event.reject()
         const recurring = options.recurring()
@@ -305,8 +419,7 @@ export function stripeSeam(load: () => Promise<Stripe | null> = stripeJs): Payme
         })
       })
       element.mount(container)
-      unmount = () => takeAway(element)
-    })
+    }
     return {
       setAmount: (next) => {
         amount = next
@@ -314,12 +427,14 @@ export function stripeSeam(load: () => Promise<Stripe | null> = stripeJs): Payme
       },
       unmount: () => {
         gone = true
+        clearTimeout(waiting)
+        stopLooking()
         unmount()
       },
     }
   }
 
-  return { ready: async () => (await load()) !== null, mountCardField, confirmCard, confirmSavedCard, wallets, mountWallet }
+  return { ready: async () => (await load()) !== null, mountCardField, confirmCard, confirmSavedCard, mountWallet }
 }
 
 /** The page's one seam (a story gives its own). */

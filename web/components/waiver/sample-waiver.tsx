@@ -1,7 +1,9 @@
+import { SAMPLE_PICTURES } from '@/components/checkout/sample-confirmation'
 import { InfoParts } from '@/components/info/InfoParts'
 import { HEALTH_AND_SAFETY, paragraph } from '@/components/info/sample-info'
 import { RichText } from '@/components/ui/RichText'
 import type { WaiverViewOutput } from '@/contracts/order-view'
+import type { CardPicture } from '@/lib/shop/cards'
 
 import type { WaiverText } from './WaiverPage'
 
@@ -42,7 +44,17 @@ const SESSION = {
   calendar: { uid: 'booking-7c1f@thepaddockwellness.co.uk', title: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', endsAt: '2026-11-12T09:00:00+00:00' },
 }
 
-const JIM = { firstName: 'Jim', name: 'Jim Test', email: 'jim@gmail.com' }
+/** Jim, as Figma's frames have him: a guest with no account of his own (the Signed frame draws "Save your details"). */
+const JIM = { firstName: 'Jim', name: 'Jim Test', email: 'jim@gmail.com', hasAccount: false }
+
+/** W90d3 (WQ179): the same read for a guest whose email already has an account (`guest.hasAccount`). */
+export const withAccount = (view: WaiverViewOutput): WaiverViewOutput => ({ ...view, guest: view.guest ? { ...view.guest, hasAccount: true } : null })
+
+/**
+ * W90d3 (WQ180): what the site's server answers for the sample event's picture (its gallery's first, as a card draws
+ * it): the confirmation's own sample of the same event's picture (a flat colour, 4 by 5), so a story needs no file.
+ */
+export const SAMPLE_EVENT_PICTURE: CardPicture | null = SAMPLE_PICTURES.events['event-aufguss']?.picture ?? null
 
 /** "Guest waiver — Sign": Jim's place on Bob's session, not signed yet. */
 export const SIGN_VIEW: WaiverViewOutput = {

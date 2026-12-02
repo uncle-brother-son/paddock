@@ -378,7 +378,8 @@ describe("a guest's waiver page and Sign (W89a plan 6.3, L11; WQ135)", () => {
     const kim = await guestRow(order.orderId, 'Kim Waiver')
     const link = (await signWaiverLink('guest', jim)) as string
     const page = (await waiverPage(link)).body.data as WaiverViewOutput
-    expect([page.state, page.guest, page.bookedBy]).toEqual(['sign', { firstName: 'Jim', name: 'Jim Waiver', email: 'jim@example.test' }, 'Bob Test'])
+    // W90d3 (WQ179): nobody has an account with Jim's email (waivers/guest-waiver-account.test.ts holds the rule).
+    expect([page.state, page.guest, page.bookedBy]).toEqual(['sign', { firstName: 'Jim', name: 'Jim Waiver', email: 'jim@example.test', hasAccount: false }, 'Bob Test'])
     expect(page.booking).toMatchObject({ kind: 'session', type: 'public', minutes: 60, startsAt: '2026-11-23T10:00:00+00:00', endsAt: '2026-11-23T11:00:00+00:00' })
     expect(page.booking?.calendar?.uid).toMatch(/^booking-[0-9a-f-]{36}@thepaddockwellness\.co\.uk$/)
     expect(page.waivers).toEqual({ healthAndSafety: { slug: 'health-and-safety', signed: null }, event: null })

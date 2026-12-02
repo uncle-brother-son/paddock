@@ -11,7 +11,10 @@
 //  - `no_longer_valid`: anything else, with nothing of the booking in it (a removed guest's row is gone, so its link
 //    opens nothing).
 // The answer holds what the page shows and no more (W89a plan 7): the guest's own name and email, the booker's name,
-// the session or event, and what was signed. Never another guest, a price, or a date of birth.
+// the session or event, and what was signed. Never another guest, a price, or a date of birth. W90d3 (WQ179): and
+// whether the guest's own email already has an account (`guest.hasAccount`, one yes or no, nothing else of it), so the
+// signed page offers no "Create an account" to someone who has one. Safe to say: the page opens only by that guest's
+// own signed link.
 //
 // Sign (`email_link`, plan 6.3) records the waiver on that row only: the Health & Safety page's version now (WQ157: its
 // Last updated date, read from Sanity as T1 reads it at checkout; unreadable, nothing is written), and for an event
@@ -44,9 +47,21 @@ export interface WaiverRow {
 
 const utcIso = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`
 
+/**
+ * W90d3 (WQ179): the place's own email already has an account. The checkout's own meaning of it (WQ140,
+ * `checkoutEmailOnFile` in orders/website-order.ts): a customer record with the email in any case, with a login yet or
+ * not (a member imported, a customer staff served, a past guest checkout: sign-in links such a record the first time,
+ * so there is nothing left to create). The email as the place holds it, less the spaces round it (as its emails are
+ * sent, email/outbox.ts); none, or a blank one, has no account. guest-waiver-account.test.ts holds this and the
+ * checkout's check to one answer for the same email.
+ */
+const HAS_ACCOUNT_SQL = (email: string): string =>
+  `(COALESCE(btrim(${email}), '') <> '' AND EXISTS (SELECT 1 FROM customers held WHERE lower(held.email) = lower(btrim(${email}))))`
+
 /** A session guest's place, its booking and session, and who booked it. */
 const GUEST_SQL = `
-SELECT bg.guest_name AS name, bg.guest_email AS email, (bg.waiver_accepted IS TRUE) AS signed, bg.waiver_version AS signed_version,
+SELECT bg.guest_name AS name, bg.guest_email AS email, ${HAS_ACCOUNT_SQL('bg.guest_email')} AS has_account,
+       (bg.waiver_accepted IS TRUE) AS signed, bg.waiver_version AS signed_version,
        ${utcIso('bg.waiver_accepted_at')} AS signed_at,
        b.id AS booking_id, (b.status = 'cancelled') AS cancelled, btrim(c.first_name || ' ' || c.last_name) AS booked_by,
        st.name AS title, st.sanity_service_type_id AS sanity_id, st.booking_type, ${londonIso('s.start_time')} AS starts_at,
@@ -61,7 +76,8 @@ SELECT bg.guest_name AS name, bg.guest_email AS email, (bg.waiver_accepted IS TR
 
 /** An event attendee's place, its booking and event, and who booked it. */
 const ATTENDEE_SQL = `
-SELECT ea.name, ea.email, (ea.waiver_accepted IS TRUE) AS standard_signed, ea.waiver_version AS signed_version,
+SELECT ea.name, ea.email, ${HAS_ACCOUNT_SQL('ea.email')} AS has_account,
+       (ea.waiver_accepted IS TRUE) AS standard_signed, ea.waiver_version AS signed_version,
        ${utcIso('ea.waiver_accepted_at')} AS signed_at,
        (e.has_extra_waiver AND NOT ${EXTRA_WAIVER_OUTSTANDING_SQL}) AS extra_signed, ea.event_waiver_version AS extra_signed_version,
        ${utcIso('ea.event_waiver_accepted_at')} AS extra_signed_at,
@@ -78,6 +94,7 @@ SELECT ea.name, ea.email, (ea.waiver_accepted IS TRUE) AS standard_signed, ea.wa
 interface PlaceRow {
   name: string
   email: string | null
+  has_account: boolean
   signed_version: string | null
   signed_at: string | null
   booking_id: string
@@ -103,6 +120,9 @@ export const NO_LONGER_VALID: WaiverViewOutput = { state: 'no_longer_valid', gue
 
 const firstNameOf = (name: string): string => name.trim().split(/\s+/)[0] ?? ''
 
+/** The guest as their page shows them: their own name and email, and whether that email already has an account (WQ179). */
+const guestOf = (place: PlaceRow): NonNullable<WaiverViewOutput['guest']> => ({ firstName: firstNameOf(place.name), name: place.name, email: place.email, hasAccount: place.has_account })
+
 /** One row's page, or no longer valid. */
 export async function readWaiverView(db: Queryable, row: WaiverRow): Promise<WaiverViewOutput> {
   if (row.kind === 'guest') {
@@ -112,7 +132,7 @@ export async function readWaiverView(db: Queryable, row: WaiverRow): Promise<Wai
     if (state === 'no_longer_valid') return NO_LONGER_VALID
     return {
       state,
-      guest: { firstName: firstNameOf(place.name), name: place.name, email: place.email },
+      guest: guestOf(place),
       bookedBy: place.booked_by,
       booking: {
         kind: 'session',
@@ -137,7 +157,7 @@ export async function readWaiverView(db: Queryable, row: WaiverRow): Promise<Wai
   if (state === 'no_longer_valid') return NO_LONGER_VALID
   return {
     state,
-    guest: { firstName: firstNameOf(place.name), name: place.name, email: place.email },
+    guest: guestOf(place),
     bookedBy: place.booked_by,
     booking: {
       kind: 'event',

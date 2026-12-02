@@ -1,0 +1,76 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { reads } from '@/lib/sanity/read'
+import answers from '@/lib/sanity/sample-answers.json'
+import { eventCardsSchema } from '@/lib/sanity/schemas'
+import { CARD_RATIO, cardPictures } from '@/lib/shop/cards'
+
+// W90d3 (WQ180): the picture a guest's waiver page shows in its booking card: an event's first gallery picture, asked
+// of the site's server by the event's Sanity id alone. Sanity is stood in for by the sample its own engine made
+// (lib/sanity/sample-answers.json: the Solstice event, `event-1`, whose gallery holds one picture), answering by the
+// query it is sent, so the action's own read, schema and cut are the real ones.
+
+const fetched = vi.hoisted(() => vi.fn())
+vi.mock('@sanity/client', () => ({ createClient: () => ({ fetch: fetched }) }))
+
+const { readEventPicture } = await import('./actions')
+const { readOrderPictures } = await import('../checkout/confirmation/actions')
+
+/** Sanity, answering the one read the picture needs. */
+const sanity = (eventCards: unknown = answers.eventCards) => {
+  fetched.mockImplementation(async (query: string) => {
+    if (query === reads.eventCards.query) return eventCards
+    throw new Error(`A read the booking card's picture should not make: ${query.slice(0, 60)}`)
+  })
+}
+
+afterEach(() => {
+  fetched.mockReset()
+})
+
+describe("an event's picture for the waiver page's booking card", () => {
+  it("is the event's first gallery picture as a card draws it: 4 by 5, with its widths", async () => {
+    sanity()
+    const { picture } = await readEventPicture('event-1')
+    const [solstice] = eventCardsSchema.parse(answers.eventCards)
+    expect(picture).not.toBeNull()
+    expect(picture).toEqual(cardPictures(solstice!.gallery).picture)
+    expect(picture?.src).toMatch(/^https:\/\/cdn\.sanity\.io\/images\//)
+    expect(picture?.srcSet.split(', ').length).toBeGreaterThan(1)
+    expect((picture?.width ?? 0) / (picture?.height ?? 1)).toBeCloseTo(CARD_RATIO, 2)
+  })
+
+  it('is the picture the confirmation shows for the same event', async () => {
+    sanity()
+    const confirmation = await readOrderPictures({ products: [], events: ['event-1'] })
+    expect((await readEventPicture('event-1')).picture).toEqual(confirmation.events['event-1']?.picture)
+  })
+
+  it('asks Sanity one thing, the published events, and tells it nothing', async () => {
+    sanity()
+    await readEventPicture('event-1')
+    expect(fetched.mock.calls).toEqual([[reads.eventCards.query, {}]])
+  })
+
+  it('an event that is not among them, or whose gallery is empty: none', async () => {
+    sanity()
+    expect(await readEventPicture('event-2')).toEqual({ picture: null })
+    sanity([{ ...answers.eventCards[0], gallery: [] }])
+    expect(await readEventPicture('event-1')).toEqual({ picture: null })
+  })
+
+  it('what is not a Sanity id never reaches Sanity', async () => {
+    sanity()
+    for (const id of ['', ' ', 'event 1', '../event-1', 'event-1?x=1', '*[_type == "event"]', 'e'.repeat(101), null, undefined, 7, { id: 'event-1' }]) {
+      expect(await readEventPicture(id as string), JSON.stringify(id)).toEqual({ picture: null })
+    }
+    expect(fetched).not.toHaveBeenCalled()
+  })
+
+  it('Sanity failing, or answering what the site cannot read: none, and nothing thrown', async () => {
+    fetched.mockRejectedValue(new Error('Sanity is down'))
+    expect(await readEventPicture('event-1')).toEqual({ picture: null })
+    sanity([{ id: 'event-1', name: 'Solstice' }])
+    expect(await readEventPicture('event-1')).toEqual({ picture: null })
+  })
+})

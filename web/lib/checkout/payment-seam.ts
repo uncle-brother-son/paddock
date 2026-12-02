@@ -7,7 +7,10 @@
 //    with the page's Name on card and Postcode (`confirmCard`);
 //  - the customer's saved card: the Worker puts it on the payment, and the page confirms it as it is (`confirmSavedCard`),
 //    with Stripe's 3D Secure window if the bank asks;
-//  - Apple Pay or Google Pay (WQ128): Stripe's own wallet button in Pay Now's place (`mountWallet`).
+//  - Apple Pay or Google Pay (WQ128): Stripe's own wallet button in Pay Now's place (`mountWallet`). W90d3: each
+//    wallet's button is made as soon as a card is asked for, unseen, and the wallet is offered only while that button
+//    itself says its wallet can be used here (`onShown`); chosen, the same button is what shows, and if it then draws
+//    nothing it says so too, and the page goes back to a card.
 // Whatever Stripe answers, the page then asks the Worker how the payment ended (settle), which reads Stripe itself: the
 // page never takes Stripe.js's word for a payment.
 
@@ -93,6 +96,11 @@ export type WalletOptions = {
   /** Read when the button is pressed, so it is today's figures. */
   recurring: () => RecurringRequest | null
   /**
+   * W90d3: whether this is the button on show now (its wallet is the way to pay chosen, so it is in Pay Now's place),
+   * read each time the button is looked at. Only a button on show is ever given up on for drawing nothing.
+   */
+  chosen: () => boolean
+  /**
    * The button was pressed. Answered at once (Stripe allows a second): true opens the wallet's sheet, false doesn't
    * (the page has problems to show first, as Pay Now does).
    */
@@ -101,14 +109,18 @@ export type WalletOptions = {
   onConfirm: (sheet: WalletSheet) => void
   /** The customer closed the sheet without paying. */
   onCancel: () => void
-  /** Whether Stripe drew the button (false: this device hasn't the wallet after all). */
+  /**
+   * W90d3: what the button says of itself, each time that changes. True: this very element says its wallet can be
+   * used here. False: it says the wallet can't be used here, it failed to load, it said nothing at all in time, or,
+   * on show (`chosen`) and on screen, it drew nothing. Until the first call nothing is known. This is the only thing
+   * the page goes by: a wallet is offered while its own button says true, so the button that answers is the button
+   * that pays; and a wallet being paid with whose button says false gives way to a card.
+   */
   onShown: (shown: boolean) => void
 }
 
 /** The wallet button once mounted. `setAmount`: the sheet's figure follows the quote. */
 export type MountedWallet = { setAmount: (amount: number) => void; unmount: () => void }
-
-export type WalletsHere = { applePay: boolean; googlePay: boolean }
 
 export interface PaymentSeam {
   /** Whether Stripe can be used at all: its key is set and its script loaded. */
@@ -116,7 +128,9 @@ export interface PaymentSeam {
   mountCardField: (field: CardFieldName, container: HTMLElement, options: CardFieldOptions) => MountedField
   confirmCard: (payment: PaymentToConfirm, billing: CardBilling) => Promise<StripeOutcome>
   confirmSavedCard: (payment: PaymentToConfirm) => Promise<StripeOutcome>
-  /** Which wallets this device can pay with now (both false when Stripe can't say). Asked once a page. */
-  wallets: () => Promise<WalletsHere>
+  /**
+   * A wallet's own button, made in `container` (W90d3: as soon as a card is asked for, unseen until its wallet is
+   * chosen). There is no separate question about which wallets a device has: each button says so itself (`onShown`).
+   */
   mountWallet: (container: HTMLElement, options: WalletOptions) => MountedWallet
 }

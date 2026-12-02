@@ -4114,3 +4114,59 @@ and every link already sent opens.
   `PAYMENT_WORDS.cardRefused`), shown when Stripe gave the card's own line. Settle's words here are unchanged:
   `SETTLE_WORDS.not_paid` is now what a customer reads only when there is no such line (3D Secure not completed, or an
   attempt an earlier visit left).
+
+## The offer with a membership or pass already in the bag; the waiver view's `hasAccount`; the emails' plain text (W90d3)
+
+Brief W90d3 (WQ179, WQ180, WQ181 and fixes from the W90d test run). No route, switch or migration. Two contract
+changes, both additions: the bag quote's input takes `offerChosen`, and the waiver view's `guest` says `hasAccount`.
+The wallet fault of that test run (Apple Pay chosen, no button and no Pay Now) was the website's own, in what it asked
+Stripe.js for: `web/CLAUDE.md`, "Paying on the checkout".
+
+- **The offer and a membership or pass already in the bag (WQ181).** On Wayne's test the checkout showed "Add a
+  membership or pass" for a signed-in customer with a pass in the bag, the pass preselected, though the account already
+  held a live pass. **Why:** the rule was `show: buying || (no live membership, no live pass, a public session
+  attended)`. Anything of the kind in the bag (`buying`) showed the section before the account or the sessions were
+  looked at. The account's pass was read (`has_live_pass`: it was live on the test account, checked on the live
+  database) and never asked. The rule is now `offerShown` (`orders/checkout-quote.ts`):
+  - nothing of the kind in the bag: as before (WQ130, WQ150, WQ151);
+  - a membership or pass already in the bag (bought from its own page): never as an offer;
+  - one chosen in the section itself on this checkout stays while it is still offerable, so the choice can be changed
+    or taken back. Only the page knows that, so it says so: `offerChosen` on the checkout quote's input (set from a
+    mark the bag keeps on the line, `fromOffer`, `lib/shop/bag.ts`). It changes only whether the section shows: never
+    a price or a rule, and it never makes an offer of what is not one (a live membership or pass, no public session
+    attended). The order's body never carries it;
+  - and whenever the buyer still owes their own details there (below): the section's fields are the only place the
+    checkout draws them, so without it the order could not be placed. Figma draws no checkout like that one (a
+    membership or pass and nothing the buyer attends): where those fields should go is the lead's to say (the W90d3
+    report).
+- **The buyer's own details are asked once (`buyerOwes`, the same file).** Until W90d3 the buyer of a membership or
+  pass always owed a name (a guest) and a date of birth in `buyer`, the offer's own fields, even with a session of
+  their own in the order whose "You" fields had just asked both. With the section gone for a membership bought from
+  its own page those fields had nowhere to be typed, and the order would have been refused for them. Now one who
+  attends a session or an event kept in the order owes nothing in `buyer`: their own place holds their name and, unless
+  their account holds one, their date of birth, checked there as it always was (18 or over), and the customer record
+  already took both from that place first (`guestNames`, `holderDateOfBirth`). One who attends nothing owes them in
+  `buyer` as before. `contact.dateOfBirthNeeded` says when (a guest's name comes with it), and the quote
+  (`bag-quote.ts`) and the order (`website-order.ts`) ask the same. This is Figma's "Checkout — New (incl Membership)":
+  Contact, the session, Payment and Confirm, with no offer and no second set of fields.
+- **The waiver view's `hasAccount` (WQ179)** (`waivers/guest-waiver.ts`, `HAS_ACCOUNT_SQL`; `contracts/order-view.ts`):
+  whether a customer record has the place's own email (trimmed, in any case, with a login or not), which is the
+  checkout's own meaning of an email on file (`checkoutEmailOnFile`, WQ140). One yes or no, in `sign` and `signed` and
+  in Sign's own answer, false with no email; nothing else of the account. The signed page then offers no "Create an
+  account" to someone who has one. Safe to say: the page opens only by that guest's own signed link. The field is
+  required in a strict contract, so a waiver tab left open across the deploy shows the page's fault words until it is
+  reloaded.
+- **The emails' plain text** (`email/compose.ts`, `plainTextOf`). The emails are laid out with tables, and to the text
+  version a table's rows and cells were nothing, so a row's cells, a table's rows and two buttons side by side ran into
+  one line ("…#token=abcGet help with this order"): a mail client that makes its own links from the text then took the
+  next words into the address. Now a table row is a line of its own with its cells a space apart, a note beside a name
+  stands apart, and a link standing by itself in a cell (a button, the wordmark) is a line of its own, so nothing
+  follows its address but the line's end. A link inside a sentence stays in it. The HTML, who is sent what, and when,
+  are unchanged.
+- Tests: `orders/checkout-quote.test.ts`, "W90d3: the offer and a membership or pass already in the bag (WQ181)"
+  (Wayne's case first; every case of the two rules; the first three fail on the old rule); `orders/website-order.test.ts`,
+  "W90d3 (WQ181)" (a guest who attends and buys a pass is placed with no `buyer`, and their record is theirs by their
+  own place; one who attends nothing still owes them, and a name on a delivery address is not theirs: no record is made
+  in the addressee's name); `waivers/guest-waiver-account.test.ts` (each kind of record, both
+  kinds of place, and the tie with the checkout's own check); `email/plain-text.test.ts` and `email/outbox.test.ts`,
+  "W90d3 (W90d2 noticed 1)" (every email read against its own HTML: no address followed straight by a letter).

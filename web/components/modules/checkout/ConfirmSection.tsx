@@ -33,9 +33,11 @@ export type ConfirmSectionProps = {
   onPay: () => void
   /**
    * WQ128: with Apple Pay or Google Pay chosen, Pay Now's place is Stripe's own wallet button, the same size
-   * (W90b: WalletButton). Null: the button.
+   * (W90b: WalletButton). W90d3: the wallets' buttons are here from the moment a card is asked for (`wallets`), each
+   * unseen until its wallet is the way to pay (`walletChosen`), when Pay Now gives it its place.
    */
-  walletButton?: ReactNode
+  wallets?: ReactNode
+  walletChosen?: boolean
   /** W90a: Turnstile's Pay widget, drawn only when Cloudflare asks the visitor to do something. */
   security?: ReactNode
 }
@@ -56,7 +58,7 @@ function Tick({ path, checked, onChange, error, children }: { path: string; chec
  * Terms & Conditions (always). Each tick's link opens its page in a popup (WQ94); it is a button inside the words, so
  * pressing it never ticks the box.
  */
-export function ConfirmSection({ ticks, agreed, onAgreed, errors = {}, onOpen, notice = null, nothingToPay, joining = false, paying, onPay, walletButton = null, security = null }: ConfirmSectionProps) {
+export function ConfirmSection({ ticks, agreed, onAgreed, errors = {}, onOpen, notice = null, nothingToPay, joining = false, paying, onPay, wallets = null, walletChosen = false, security = null }: ConfirmSectionProps) {
   return (
     <section aria-label="Confirm" data-checkout-section="confirm" className="flex flex-col gap-32">
       <div className="flex flex-col gap-16">
@@ -82,14 +84,19 @@ export function ConfirmSection({ ticks, agreed, onAgreed, errors = {}, onOpen, n
       </div>
       {notice ? <CheckoutNotice notice={notice} /> : null}
       {security}
-      {walletButton ?? (
-        <>
-          <BigButton type="button" onClick={onPay} loading={paying} ring data-checkout-pay="">
-            {nothingToPay ? COPY.bookNow : joining ? COPY.joinNow : COPY.payNow}
-          </BigButton>
-          <BusyNote busy={paying} words={COPY.paying} />
-        </>
-      )}
+      {/* Pay's place: Pay Now, or the chosen wallet's own button. A wallet's button not yet chosen is in the page too,
+          unseen and out of its flow (WalletButton keeps it at the top of the window), and takes no room here. */}
+      <div data-checkout-pay-place="" className="flex flex-col">
+        {wallets}
+        {walletChosen ? null : (
+          <>
+            <BigButton type="button" onClick={onPay} loading={paying} ring data-checkout-pay="">
+              {nothingToPay ? COPY.bookNow : joining ? COPY.joinNow : COPY.payNow}
+            </BigButton>
+            <BusyNote busy={paying} words={COPY.paying} />
+          </>
+        )}
+      </div>
     </section>
   )
 }

@@ -1234,6 +1234,44 @@ describe('W89d: memberships and passes bought online', () => {
     expect((await settle(peakOrder.orderId, null, peakOrder.token)).body.data?.status).toBe('not_paid')
   })
 
+  it('W90d3 (WQ181): a guest who attends a session and buys a pass gives their name and date of birth once, on their own place: with no `buyer` the order is placed; one who attends nothing still owes them', async () => {
+    const email = emailFor('wq181')
+    // No `buyer` at all: the checkout no longer shows the offer's fields for a pass that was in the bag already.
+    const body = { bookings: [booking(day(19), 1, { guests: [you('Una Once', '1988-08-08')] })], sessionPass: { sessionPass: 'five-pass' }, contact: { email } }
+    const shown = await quote(body, null)
+    expect([shown.checkout?.fields, shown.checkout?.contact, shown.checkout?.membershipOffer]).toEqual([[], { nameNeeded: false, dateOfBirthNeeded: false }, { show: false }])
+    const answer = await placed(body, null)
+    // The record is theirs by their own place: the name as they gave it there, and its date of birth.
+    const [made] = await db.query<Record<string, unknown>>('SELECT c.first_name, c.last_name, c.date_of_birth::text AS born FROM customers c JOIN orders o ON o.customer_id = c.id WHERE o.id = $1', [answer.orderId])
+    expect(made).toEqual({ first_name: 'Una', last_name: 'Once', born: '1988-08-08' })
+    stripe.declineCardPayment(answer.payment?.paymentIntentId as string)
+    expect((await settle(answer.orderId, null, answer.token)).body.data?.status).toBe('not_paid')
+
+    // Their own place still asks what it always did: a date of birth, 18 or over. Nothing is written.
+    const fields = (refused: Awaited<ReturnType<typeof pay>>) => [refused.body.error?.details?.reason, refused.body.error?.details?.fields?.map((field) => [field.path, field.reason])]
+    const young = await pay({ ...body, bookings: [booking(day(19), 1, { guests: [you('Kid Young', '2010-01-01')] })], contact: { email: emailFor('wq181-young') } }, null)
+    expect(fields(young)).toEqual(['details_needed', [['bookings.0.guests.0.dateOfBirth', 'under_18']]])
+    const noDate = await pay({ ...body, bookings: [booking(day(19), 1, { guests: [{ name: 'Nia Nodate' }] })], contact: { email: emailFor('wq181-nodate') } }, null)
+    expect(fields(noDate)).toEqual(['details_needed', [['bookings.0.guests.0.dateOfBirth', 'required']]])
+
+    // A pass alone, or beside a session booked for someone else: nothing of theirs is in the order, so `buyer` is
+    // asked, as before: their name first (the record can't be made without it), then their date of birth.
+    const alone = await pay({ sessionPass: { sessionPass: 'five-pass' }, contact: { email: emailFor('wq181-alone') } }, null, { confirmed: { amountDue: '50.00', toPay: '50.00' } })
+    expect(fields(alone)).toEqual(['details_needed', [['buyer.firstName', 'required'], ['buyer.lastName', 'required']]])
+    const forSomeoneElse = { bookings: [booking(day(19), 1, { accountHolderAttending: false, guests: [{ name: 'Gus Guest', email: 'gus@example.test' }], guestsOver18Confirmed: true })], sessionPass: { sessionPass: 'five-pass' } }
+    const away = await pay({ ...forSomeoneElse, contact: { email: emailFor('wq181-away') } }, null)
+    expect(fields(away)).toEqual(['details_needed', [['buyer.firstName', 'required'], ['buyer.lastName', 'required']]])
+    const named = await pay({ ...forSomeoneElse, buyer: { firstName: 'Bea', lastName: 'Buyer' }, contact: { email: emailFor('wq181-named') } }, null)
+    expect(fields(named)).toEqual(['details_needed', [['buyer.dateOfBirth', 'required']]])
+    // A pass with something posted: the address has a name, which may be a friend's. It is not the buyer's own, so
+    // `buyer` is asked whole, and no record is made in the addressee's name.
+    const address = { firstName: 'Rita', lastName: 'Recipient', line1: '1 Gift Lane', city: 'Leeds', postcode: 'LS1 1AA' }
+    const postedTo = emailFor('wq181-posted')
+    const posted = await pay({ sessionPass: { sessionPass: 'five-pass' }, products: [{ lineId: 'm', product: 'mug', size: null, quantity: 1 }], delivery: { method: 'deliver', address }, contact: { email: postedTo } }, null)
+    expect(fields(posted)).toEqual(['details_needed', [['buyer.firstName', 'required'], ['buyer.lastName', 'required'], ['buyer.dateOfBirth', 'required']]])
+    expect(await count('SELECT id FROM customers WHERE email = $1', [postedTo])).toBe(0)
+  })
+
   it("Q10 counts a membership with nothing to pay today: while another order of theirs is held it is refused, nothing written", async () => {
     const held = await placed({ bookings: [booking(day(21), 1, { guests: [you('Ray New', '1991-03-03')] })] }, RAY.auth)
     const orders = await count('SELECT id FROM orders WHERE customer_id = $1', [RAY.id])

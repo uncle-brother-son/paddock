@@ -1,11 +1,15 @@
 import type { WaiverViewOutput } from '@/contracts/order-view'
 import type { CalendarFacts } from '@/lib/calendar/ics'
 import { dayLine, londonDay, whenLine } from '@/lib/dates'
+import type { CardPicture } from '@/lib/shop/cards'
 
 // W90c: what a guest's waiver page draws of its booking, made from the Worker's waiver read (W89e: contracts/
 // order-view.ts) and nothing else. Words only. When a session or an event is, is written the site's one way (WQ69:
 // lib/dates.ts), on the desktop card as Figma draws it ("08:00 - Thursday 12 November") and in the phone's bar too,
 // where Figma's component shows another form ("08:00 Thursday 12 November 2026").
+//
+// W90d3: and two things the read decides for the page: whether the signed page offers "Create an account" (WQ179), and
+// whose picture the booking's card asks the site for (WQ180).
 
 /** The booking as the page's card and the phone's bar show it (Figma "BookingCard" 1031:9462, "WaiverSummaryCard" 1031:11845). */
 export type WaiverBooking = {
@@ -40,6 +44,34 @@ export function visitDay(view: WaiverViewOutput): string | null {
   const line = day ? dayLine(day) : ''
   return line === '' ? null : line
 }
+
+/**
+ * W90d3 (WQ179): the email the signed page offers "Save your details / Create an account" for, or null when it offers
+ * none. Offered to a guest with an email, while nobody is signed in on this browser, and only when no account has that
+ * email already (the Worker's `hasAccount`: someone with an account has nothing to create).
+ */
+export function accountOffer(view: WaiverViewOutput, signedIn: boolean): string | null {
+  const guest = view.guest
+  return guest && guest.email && !signedIn && !guest.hasAccount ? guest.email : null
+}
+
+/**
+ * W90d3 (WQ180): the event whose picture the booking's card shows, by its Sanity id: all the page asks the site's
+ * server for (app/waiver/actions.ts), and nothing of the guest or their link. Null: nothing to ask, so the plain box.
+ * That is an event with no Sanity id, and every session: the site reads no picture for a session (the checkout's
+ * summary draws a session's box plain too, as Figma's SummaryItem and this card's own frames do).
+ */
+export function pictureEventOf(view: WaiverViewOutput): string | null {
+  const booking = view.booking
+  return booking && booking.kind === 'event' && booking.sanityId ? booking.sanityId : null
+}
+
+/**
+ * How the page asks for that picture: the site's server action, or a story's own answer. The event's first gallery
+ * picture as a card draws it (lib/shop/cards.ts: 4 by 5, the card's own box), or none. It never fails the page: no
+ * answer is the plain box.
+ */
+export type ReadEventPicture = (sanityEventId: string) => Promise<{ picture: CardPicture | null }>
 
 /** An event's extra waiver as its paragraphs: plain text an editor typed, a paragraph for each blank line between (as the Event page draws it). */
 export function waiverParagraphs(text: string | null): string[] {

@@ -288,6 +288,68 @@ export const NeitherWalletSavedCardPhone: Story = {
   },
 }
 
+/** The opened option on a phone: its box's padding (left, right, top, bottom), the gap under its radio row, that row's own side padding, and how far in the radio stands. */
+const openedOption = (canvasElement: HTMLElement) => {
+  const opened = canvasElement.querySelector('[data-selected-option]') as HTMLElement
+  const row = opened.querySelector('label') as HTMLElement
+  const [style, rowStyle] = [getComputedStyle(opened), getComputedStyle(row)]
+  const radio = row.firstElementChild as HTMLElement
+  return {
+    opened,
+    paddings: [style.paddingLeft, style.paddingRight, style.paddingTop, style.paddingBottom],
+    gap: style.rowGap,
+    rowSides: [rowStyle.paddingLeft, rowStyle.paddingRight],
+    radioIn: Math.round(box(radio).left - box(opened).left),
+    inside: Math.round(box(opened).width - 32),
+  }
+}
+
+/**
+ * W90d3 (W90d2 noticed 2; Figma PaymentMethods Device=mobile, Type=apple 975:5692, read fresh): a wallet's opened box
+ * has 16px at its sides, 16 above and below, and 12 under its radio row, which has no side padding of its own. With a
+ * membership the agreement comes first, then the line, each filling the box between its paddings (311 of 343).
+ */
+export const WalletOpenedBoxPhone: Story = {
+  name: 'A wallet’s opened box on a phone: 16px at its sides, as drawn (W90d3)',
+  args: { methods: methods({ device: 'mobile', payWith: 'apple_pay', membershipTerms: TERMS, saveOptional: false }) },
+  globals: PHONE,
+  play: async ({ canvas, canvasElement }) => {
+    const wallet = openedOption(canvasElement)
+    await expect([wallet.paddings, wallet.gap, wallet.rowSides, wallet.radioIn]).toEqual([['16px', '16px', '16px', '16px'], '12px', ['0px', '0px'], 16])
+    const line = canvas.getByText('Pay with Apple Pay using the button below')
+    await expect([Math.round(box(line).left - box(wallet.opened).left), Math.round(box(line).width)]).toEqual([16, wallet.inside])
+    const agreement = canvas.getByRole('checkbox', { name: /I agree to pay/ }).closest('[data-checkbox]') as HTMLElement
+    await expect([Math.round(box(agreement).left - box(wallet.opened).left), Math.round(box(agreement).width)]).toEqual([16, wallet.inside])
+    // The agreement, then the line.
+    await expect(agreement.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  },
+}
+
+/** The same for Google Pay (Type=google 975:5712). */
+export const GoogleOpenedBoxPhone: Story = {
+  name: 'Google Pay’s opened box on a phone: 16px at its sides (W90d3)',
+  args: { methods: methods({ device: 'mobile', payWith: 'google_pay', saveOptional: false }) },
+  globals: PHONE,
+  play: async ({ canvas, canvasElement }) => {
+    const wallet = openedOption(canvasElement)
+    await expect([wallet.paddings, wallet.gap, wallet.rowSides, wallet.radioIn]).toEqual([['16px', '16px', '16px', '16px'], '12px', ['0px', '0px'], 16])
+    const line = canvas.getByText('Pay with Google Pay using the button below')
+    await expect([Math.round(box(line).left - box(wallet.opened).left), Math.round(box(line).width)]).toEqual([16, wallet.inside])
+  },
+}
+
+/** A card's opened box is as it was (Type=card 975:5447): 12px at its sides and 4 more on its radio row, so its radio stands 16px in too. */
+export const CardOpenedBoxPhone: Story = {
+  name: 'A card’s opened box on a phone: 12px at its sides and 4 on its radio row, as drawn',
+  args: { methods: methods({ device: 'mobile', payWith: 'card', saveOptional: true, card: { seam: STRIPE, onChange: fn(), errors: {} } }) },
+  globals: PHONE,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('textbox', { name: 'Card number' })
+    const card = openedOption(canvasElement)
+    await expect([card.paddings, card.gap, card.rowSides, card.radioIn]).toEqual([['12px', '12px', '16px', '16px'], '12px', ['4px', '4px'], 16])
+  },
+}
+
 type Device = 'desktop' | 'mobile'
 const TYPES = { card: { payWith: 'card' }, saved: { payWith: 'saved_card', savedCard: { brand: 'visa', last4: '1234' } }, apple: { payWith: 'apple_pay' }, google: { payWith: 'google_pay' } } as const
 

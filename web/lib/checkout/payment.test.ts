@@ -48,7 +48,7 @@ import {
 import { pagePath, shownFor, type Kept } from './refusals'
 import { applePayOf, outcomeOf, styleOf, takeAway } from './stripe'
 import { EARLY_TOKEN_FOR_MS, tokenAhead } from './turnstile'
-import { cardSaveOnly, penceOf, recurringFor, walletFor, walletsOffered, wayToPay } from './wallet'
+import { cardSaveOnly, penceOf, recurringFor, walletFor, WALLETS, walletsOffered, wayToPay } from './wallet'
 import { CHECKOUT_COPY as COPY, PAYMENT_WORDS as WORDS } from './words'
 
 // W90b: payment on the checkout page. The press (its key, Turnstile's token, the order routes), settle and its polling,
@@ -1352,21 +1352,32 @@ describe('the wallet’s sheet: the Worker’s own figure, digit for digit', () 
     expect(wayToPay('saved_card', 'saved_card', { wallets: [], cardAsked: true, sheet: null })).toBe('saved_card')
   })
 
-  it('WQ175: only the wallets Stripe has said this device can pay with are offered: none until it has said, and never one whose button it then drew nothing for', () => {
+  it('WQ175, W90d3: only the wallets whose own button says it is here are offered: none until its button has said so, and not one whose button has since said no', () => {
     // Not said yet: none is offered (a wallet is never drawn and then taken away).
-    expect(walletsOffered(null, [])).toEqual([])
-    expect(walletsOffered({ applePay: true, googlePay: true }, [])).toEqual(['apple_pay', 'google_pay'])
-    expect(walletsOffered({ applePay: false, googlePay: true }, [])).toEqual(['google_pay'])
-    expect(walletsOffered({ applePay: true, googlePay: false }, [])).toEqual(['apple_pay'])
-    expect(walletsOffered({ applePay: false, googlePay: false }, [])).toEqual([])
-    // Stripe said the device has it, then drew no button for it: not here after all.
-    expect(walletsOffered({ applePay: true, googlePay: true }, ['apple_pay'])).toEqual(['google_pay'])
-    expect(walletsOffered({ applePay: true, googlePay: false }, ['apple_pay'])).toEqual([])
+    expect(walletsOffered({})).toEqual([])
+    expect(walletsOffered({ apple_pay: true, google_pay: true })).toEqual(['apple_pay', 'google_pay'])
+    expect(walletsOffered({ apple_pay: false, google_pay: true })).toEqual(['google_pay'])
+    expect(walletsOffered({ apple_pay: true, google_pay: false })).toEqual(['apple_pay'])
+    expect(walletsOffered({ apple_pay: false, google_pay: false })).toEqual([])
+    // One has said and the other hasn't yet: only the one that has.
+    expect(walletsOffered({ google_pay: true })).toEqual(['google_pay'])
+    expect(walletsOffered({ apple_pay: true })).toEqual(['apple_pay'])
+    // Apple Pay first, then Google Pay, as Figma draws them, whichever said first.
+    expect(WALLETS).toEqual(['apple_pay', 'google_pay'])
     // A wallet that isn't offered is never the way to pay, so the two can't disagree.
-    for (const said of [null, { applePay: false, googlePay: false }, { applePay: true, googlePay: false }]) {
-      const offered = walletsOffered(said, [])
+    for (const said of [{}, { apple_pay: false, google_pay: false }, { apple_pay: true, google_pay: false }, { apple_pay: true }]) {
+      const offered = walletsOffered(said)
       expect(wayToPay('google_pay', 'card', { wallets: offered, cardAsked: true, sheet: { mode: 'payment', amount: 4500, toPay: '45.00' } })).toBe('card')
     }
+    // W90d3: nothing asks another element which wallets the device has (the unseen one that said "Apple Pay is here"
+    // on Wayne's iPhone while the button itself drew nothing): the seam has the buttons alone.
+    const seamFile = readFileSync(path.join(WEB, 'lib/checkout/payment-seam.ts'), 'utf8')
+    const stripeFile = readFileSync(path.join(WEB, 'lib/checkout/stripe.ts'), 'utf8')
+    expect(seamFile).not.toMatch(/^\s*wallets: \(\)/m)
+    expect(stripeFile.match(/create\('expressCheckout'/g)).toHaveLength(1)
+    expect(readFileSync(path.join(WEB, 'components/checkout/Checkout.tsx'), 'utf8')).not.toMatch(/seam\.wallets\(/)
+    // The words for the wallet the customer was paying with, gone: said above Pay.
+    expect(WORDS.walletGone('Apple Pay')).toBe('Apple Pay isn’t available just now. Nothing has been charged. Please pay by card instead.')
     // The words for a greyed wallet are gone with it, and WQ174's sentence is the page's own.
     expect(Object.keys(COPY)).not.toContain('walletsUnavailable')
     expect(WORDS.cardRefused).toBe('Nothing has been charged. Please try again or use another card.')
@@ -1463,9 +1474,10 @@ describe('Stripe on the site: one loader, one release, cards only', () => {
     expect(stripe).toMatch(/disableLink: true/)
     expect(stripe).toMatch(/link: 'never'/)
     for (const method of ['paypal', 'amazonPay', 'klarna']) expect(stripe).toMatch(new RegExp(`${method}: 'never'`))
-    // Every Elements group made for a wallet (the one that only asks which wallets there are, a payment's, a card-save's) is for cards only.
+    // Every Elements group made for a wallet's button (a payment's, a card-save's) is for cards only. W90d3: there is no
+    // third, the unseen one that only asked which wallets there were.
     const groups = stripe.match(/stripe\.elements\(\{ mode: [^\n]*/g) ?? []
-    expect(groups).toHaveLength(3)
+    expect(groups).toHaveLength(2)
     for (const group of groups) expect(group).toMatch(/paymentMethodTypes: \['card'\]/)
   })
 
@@ -1533,7 +1545,7 @@ describe('the checkout stories’ answers follow what the page sends (W90a3 noti
 
   it('as each frame is drawn, the answer is the frame’s sample to the penny', () => {
     expect(allSectionsAnswer(asked(ALL_SECTIONS_BAG))).toEqual(ALL_SECTIONS_QUOTE)
-    expect(figures(withMembershipAnswer(true)(asked(WITH_MEMBERSHIP_BAG)))).toEqual(figures(WITH_MEMBERSHIP_QUOTE))
+    expect(figures(withMembershipAnswer(asked(WITH_MEMBERSHIP_BAG)))).toEqual(figures(WITH_MEMBERSHIP_QUOTE))
     expect(memberSessionAnswer(asked(MEMBER_SESSION_BAG))).toEqual(MEMBER_SESSION_QUOTE)
     expect(maxPublicAnswer(asked(MAX_PUBLIC_BAG))).toEqual(MAX_PUBLIC_QUOTE)
     expect(merchAnswer(asked(MERCH_BAG, { deliveryMethod: 'collect', storeCredit: { on: true, amount: '12.00' }, codes: ['WELCOME10', 'PWC-7H3KPKDS'] }))).toEqual(MERCH_QUOTE)
@@ -1542,7 +1554,7 @@ describe('the checkout stories’ answers follow what the page sends (W90a3 noti
   it('a tick, the store credit, a code, Collect and the postage each change the figures', () => {
     expect(allSectionsAnswer(asked(ALL_SECTIONS_BAG, { postage: 'express' })).checkout?.toPay).toBe('198.00')
     expect(allSectionsAnswer(asked(ALL_SECTIONS_BAG, { deliveryMethod: 'collect' })).checkout?.toPay).toBe('188.00')
-    expect(withMembershipAnswer(true)(asked(WITH_MEMBERSHIP_BAG, { credits: { membership: false, sessionPass: true, addOns: true } })).checkout?.toPay).toBe('78.00')
+    expect(withMembershipAnswer(asked(WITH_MEMBERSHIP_BAG, { credits: { membership: false, sessionPass: true, addOns: true } })).checkout?.toPay).toBe('78.00')
     const paid = memberSessionAnswer(asked(MEMBER_SESSION_BAG, { credits: { membership: false, sessionPass: true, addOns: false } }))
     expect([paid.checkout?.toPay, paid.checkout?.cardNeeded, paid.bookings[0]?.figure]).toEqual(['18.00', true, { credits: 0, money: '18.00' }])
     expect(maxPublicAnswer(asked(MAX_PUBLIC_BAG, { storeCredit: { on: true, amount: '12.00' } })).checkout?.toPay).toBe('63.00')

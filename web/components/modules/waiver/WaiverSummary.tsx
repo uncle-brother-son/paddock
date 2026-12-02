@@ -6,20 +6,45 @@ import { Icon } from '@/components/brand/Icon'
 import { ClubAddressLink } from '@/components/checkout/confirmation-parts'
 import { SecondaryButton } from '@/components/ui/buttons/Button'
 import { WAIVER_COPY as COPY } from '@/lib/confirmation/words'
+import type { CardPicture } from '@/lib/shop/cards'
 import type { WaiverBooking } from '@/lib/waiver/view'
+
+/** The picture is 48px wide, as drawn, whatever the window. */
+const BOOKING_PICTURE_SIZES = '48px'
 
 /**
  * A waiver page's booking, as both its desktop card (Figma "BookingCard", 1031:9462) and the phone's bar when open
- * ("WaiverSummaryCard", 1031:11845) lay it out: the picture box, 48 by 60 with 4px corners on Object/Product BG (Figma
- * draws no picture in it, and the Worker's read gives none), then, 16px from it, a column 16px apart: the name in
- * Label 12 with when it is 8px under it in Copy 12, and the muted note 12px under those ("60 min - Public - Booked by
- * Bob Test"); the club's address as a link; and Add to calendar (Button Type=secondary, 33px high), when there is a
- * date to add. Every word is given (lib/waiver/view.ts, from the Worker's read).
+ * ("WaiverSummaryCard", 1031:11845) lay it out: the picture box, 48 by 60 with 4px corners on Object/Product BG, then,
+ * 16px from it, a column 16px apart: the name in Label 12 with when it is 8px under it in Copy 12, and the muted note
+ * 12px under those ("60 min - Public - Booked by Bob Test"); the club's address as a link; and Add to calendar (Button
+ * Type=secondary, 33px high), when there is a date to add. Every word is given (lib/waiver/view.ts, from the Worker's
+ * read).
+ *
+ * W90d3 (WQ180): the box is Figma's Image, the one the checkout's SummaryItem uses (956:15641). The waiver's own
+ * frames draw a session, whose box is plain; an event's picture fills it, cut to the box's corners, as SummaryItem's
+ * Type=event draws "Aufguss Session with Henry" (956:15638). The picture is given (the page asks the site for the
+ * event's, lib/waiver/view.ts); none is the plain box. It says nothing a screen reader needs beyond the name beside it.
  */
-export function WaiverBookingDetails({ booking, onAddToCalendar }: { booking: WaiverBooking; /** Hands the visitor the booking's .ics file; left out, or with no date, there is no button. */ onAddToCalendar?: (() => void) | undefined }) {
+export function WaiverBookingDetails({
+  booking,
+  picture = null,
+  onAddToCalendar,
+}: {
+  booking: WaiverBooking
+  /** The booking's picture (an event's first gallery picture, as a card draws it); null: the plain box. */
+  picture?: CardPicture | null
+  /** Hands the visitor the booking's .ics file; left out, or with no date, there is no button. */
+  onAddToCalendar?: (() => void) | undefined
+}) {
   return (
     <div data-waiver-booking="" className="flex items-start gap-16">
-      <span aria-hidden="true" className="block h-[60px] w-[48px] shrink-0 rounded-s bg-object-product-bg" />
+      <span aria-hidden="true" data-waiver-picture="" className="relative block h-[60px] w-[48px] shrink-0 overflow-clip rounded-s bg-object-product-bg">
+        {picture ? (
+          <picture>
+            <img src={picture.src} srcSet={picture.srcSet} sizes={BOOKING_PICTURE_SIZES} alt="" loading="lazy" decoding="async" className="absolute inset-0 size-full object-cover" />
+          </picture>
+        ) : null}
+      </span>
       <div className="flex min-w-0 flex-1 flex-col items-start gap-16">
         <div className="flex flex-col gap-12">
           <div className="flex flex-col gap-8">
@@ -37,6 +62,8 @@ export function WaiverBookingDetails({ booking, onAddToCalendar }: { booking: Wa
 
 export type WaiverSummaryProps = {
   booking: WaiverBooking
+  /** W90d3 (WQ180): the booking's picture (an event's); null or left out: the plain box. */
+  picture?: CardPicture | null
   /** Figma's Open: yes or no. */
   open: boolean
   onToggle: () => void
@@ -50,7 +77,7 @@ export type WaiverSummaryProps = {
  * the chevron turned up, the booking 24px under the words), pushing the page down, as Figma's prototype changes it.
  * The whole bar is the button, which says whether it is open.
  */
-export function WaiverSummary({ booking, open, onToggle, onAddToCalendar }: WaiverSummaryProps) {
+export function WaiverSummary({ booking, picture = null, open, onToggle, onAddToCalendar }: WaiverSummaryProps) {
   const contentsId = useId()
   return (
     <aside aria-label={COPY.yourBooking} data-waiver-summary="" data-open={open} className="flex flex-col gap-24 bg-surface-card px-16 py-24">
@@ -59,7 +86,7 @@ export function WaiverSummary({ booking, open, onToggle, onAddToCalendar }: Waiv
         <Icon name="chevron" className={`text-text-primary transition-transform duration-short ease-smooth ${open ? 'rotate-180' : ''}`} />
       </button>
       <div id={contentsId} hidden={!open}>
-        {open ? <WaiverBookingDetails booking={booking} onAddToCalendar={onAddToCalendar} /> : null}
+        {open ? <WaiverBookingDetails booking={booking} picture={picture} onAddToCalendar={onAddToCalendar} /> : null}
       </div>
     </aside>
   )

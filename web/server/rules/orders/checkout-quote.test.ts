@@ -9,7 +9,7 @@ import { ID, seed } from '@/server/rules/testing/replay/scenarios'
 import { startReplay, type ReplayEnvironment } from '@/server/rules/testing/sweep/run'
 import { FakeStripe } from '@/server/stripe/fake'
 import { quoteBag } from './bag-quote'
-import { choosePayment, STRIPE_MINIMUM_PENCE, type SortedCode } from './checkout-quote'
+import { buyerOwes, choosePayment, offerShown, STRIPE_MINIMUM_PENCE, type SortedCode } from './checkout-quote'
 import { CODE_WORDS } from './checkout-words'
 import { validateGuests } from './guest-validation'
 import { placeOrder } from './place-order'
@@ -346,6 +346,124 @@ describe('W90a3: the offer (WQ150)', () => {
   })
 })
 
+// Brief W90d3 item 2 (WQ181): "Add a membership or pass" never shows when the bag already holds a membership or pass.
+// On Wayne's test (2 Dec) it showed for a signed-in customer with a pass in the bag, the pass preselected, though the
+// account already held a live pass (WQ150/151). Why: the rule was `show: buying || (no live membership, no live pass,
+// a public session attended)`. A membership or pass in the bag (`buying`) showed the section before the account or the
+// sessions were looked at: the account's pass was read (`has_live_pass`), and never asked. The first three tests are
+// that case and fail on the code as it was.
+describe('W90d3: the offer and a membership or pass already in the bag (WQ181)', () => {
+  const offered = async (body: Record<string, unknown>, as: string | null = null) => (await checkout(body, as)).checkout
+  const show = async (body: Record<string, unknown>, as: string | null = null) => (await offered(body, as)).membershipOffer.show
+  const pass = { sessionPass: { sessionPass: 'five-pass' } }
+  const core = { membership: { membershipPlan: 'core-plan', billing: 'monthly' } }
+  const soap = { products: [{ lineId: 'p', product: 'soap', size: null, quantity: 1 }] }
+  const livePass = `UPDATE customer_session_passes SET sessions_remaining = 3 WHERE customer_id = '${ID.customer}'`
+
+  it('Wayne’s case: signed in, a pass alone in the bag, and the account already holds a live pass: not shown', async () => {
+    expect(await during(livePass, () => show(pass, SAM))).toBe(false)
+    // With a session they attend beside it, too: the account's pass hides it whatever the bag holds.
+    expect(await during(livePass, () => show({ ...pass, bookings: [booking(DAY15, 1)] }, SAM))).toBe(false)
+  })
+
+  it('a pass or a membership alone in the bag, nothing owed (signed in, a date of birth held): not shown, whatever the account holds', async () => {
+    expect(await show(pass, SAM)).toBe(false)
+    expect(await show(core, SAM)).toBe(false)
+    expect(await show({ ...pass, ...soap }, SAM)).toBe(false)
+    // A member with a pass in the bag: never.
+    expect(await show({ ...pass, bookings: [booking(DAY15, 1, { guests: [{ name: 'Mo Member' }] })] }, MO)).toBe(false)
+  })
+
+  it('a membership or pass in the bag with a session the customer attends: not shown, though the same bag without it is offered one', async () => {
+    const session = { bookings: [booking(DAY15, 1)] }
+    expect(await show(session, SAM)).toBe(true)
+    expect(await show({ ...session, ...pass }, SAM)).toBe(false)
+    expect(await show({ ...session, ...core }, SAM)).toBe(false)
+    // A guest's, as Figma's "Checkout — New (incl Membership)" draws it: Contact, the session, Payment and Confirm, no offer.
+    expect(await show(session)).toBe(true)
+    expect(await show({ ...session, ...core })).toBe(false)
+    expect(await show({ ...session, ...pass })).toBe(false)
+  })
+
+  it('one who attends gave their name and date of birth on their own place: `buyer` is not asked, and nothing is asked twice', async () => {
+    // A guest, a session they attend and a membership, with no `buyer` at all: nothing is missing.
+    const guest = await offered({ bookings: [booking(DAY15, 1, { guests: [{ name: 'Ann New', dateOfBirth: '1990-02-02' }] })], ...core })
+    expect([guest.contact, guest.fields, guest.membershipOffer]).toEqual([{ nameNeeded: false, dateOfBirthNeeded: false }, [], { show: false }])
+    // Their own place still asks what it always did: a date of birth, 18 or over.
+    const young = await checkout({ bookings: [booking(DAY15, 1, { guests: [{ name: 'Kid Young', dateOfBirth: '2010-01-01' }] })], ...core })
+    expect(paths(young)).toEqual(['bookings.0.guests.0.dateOfBirth under_18'])
+    const none = await checkout({ bookings: [booking(DAY15, 1, { guests: [{ name: 'Ann New' }] })], ...pass })
+    expect(paths(none)).toEqual(['bookings.0.guests.0.dateOfBirth required'])
+    // An event they attend is their own place too.
+    const event = await offered({ events: [{ lineId: 'e', event: 'full-moon', places: 1, accountHolderAttending: true, attendees: [{ name: 'Ann New', dateOfBirth: '1990-02-02' }] }], ...pass })
+    expect([event.contact, event.fields, event.membershipOffer]).toEqual([{ nameNeeded: false, dateOfBirthNeeded: false }, [], { show: false }])
+    // Signed in with no date of birth held: asked on their place, once.
+    const noDate = await during(`UPDATE customers SET date_of_birth = NULL WHERE id = '${ID.customer}'`, () => checkout({ bookings: [booking(DAY15, 1, { guests: [{ name: 'Sam Test' }] })], ...pass }, SAM))
+    expect([noDate.checkout.contact.dateOfBirthNeeded, paths(noDate), noDate.checkout.membershipOffer]).toEqual([false, ['bookings.0.guests.0.dateOfBirth required'], { show: false }])
+  })
+
+  it('chosen in the offer itself (the page says so): the section stays while it is still an offer, so the choice can be changed or taken back', async () => {
+    const session = { bookings: [booking(DAY15, 1)] }
+    expect(await show({ ...session, ...pass, offerChosen: true }, SAM)).toBe(true)
+    expect(await show({ ...session, ...core, offerChosen: true }, SAM)).toBe(true)
+    expect(await show({ ...session, ...core, offerChosen: true })).toBe(true)
+    // Their own details are still not asked twice.
+    expect((await offered({ ...session, ...core, offerChosen: true })).contact).toEqual({ nameNeeded: false, dateOfBirthNeeded: false })
+    // The page's word never makes an offer of what is not one: a live pass or membership, or no public session they attend.
+    expect(await during(livePass, () => show({ ...session, ...pass, offerChosen: true }, SAM))).toBe(false)
+    expect(await show({ bookings: [booking(DAY15, 1, { guests: [{ name: 'Mo Member' }] })], ...pass, offerChosen: true }, MO)).toBe(false)
+    expect(await show({ ...soap, ...pass, offerChosen: true }, SAM)).toBe(false)
+    expect(await show({ bookings: [booking(DAY15, 1, { accountHolderAttending: false, guests: [guest('Ann Guest')], guestsOver18Confirmed: true })], ...pass, offerChosen: true }, SAM)).toBe(false)
+    // And with nothing of the kind in the bag it says nothing at all.
+    expect(await show({ ...session, offerChosen: true }, SAM)).toBe(true)
+    expect(await show({ ...soap, offerChosen: true }, SAM)).toBe(false)
+  })
+
+  it('the buyer who attends nothing and still owes their details: the section stays, as the only place its fields are drawn', async () => {
+    // A guest: a name and a date of birth.
+    const guestPass = await offered(pass)
+    expect([guestPass.membershipOffer, guestPass.contact, guestPass.fields.map((field) => `${field.path} ${field.reason}`)]).toEqual([
+      { show: true },
+      { nameNeeded: false, dateOfBirthNeeded: true },
+      ['buyer.firstName required', 'buyer.lastName required', 'buyer.dateOfBirth required'],
+    ])
+    expect(await show({ ...soap, ...core })).toBe(true)
+    // A session booked for someone else is no place of their own.
+    const away = await offered({ bookings: [booking(DAY15, 1, { accountHolderAttending: false, guests: [guest('Ann Guest')], guestsOver18Confirmed: true })], ...pass })
+    expect([away.membershipOffer, away.contact.dateOfBirthNeeded]).toEqual([{ show: true }, true])
+    // Signed in with no date of birth held: the date of birth alone.
+    const noDate = await during(`UPDATE customers SET date_of_birth = NULL WHERE id = '${ID.customer}'`, () => offered(pass, SAM))
+    expect([noDate.membershipOffer, noDate.contact, noDate.fields.map((field) => `${field.path} ${field.reason}`)]).toEqual([{ show: true }, { nameNeeded: false, dateOfBirthNeeded: true }, ['buyer.dateOfBirth required']])
+    // Given, nothing is missing; the section stays (the fields in it hold what was given).
+    const given = await offered({ ...pass, buyer: { firstName: 'Ann', lastName: 'New', dateOfBirth: '1990-02-02' } })
+    expect([given.fields, given.membershipOffer]).toEqual([[], { show: true }])
+  })
+
+  it('the rule itself, every case: who owes their own details, and when the section shows', () => {
+    const each = [true, false]
+    for (const buying of each) {
+      for (const attends of each) {
+        for (const signedIn of each) {
+          for (const dateOfBirthHeld of each) {
+            const owes = buyerOwes({ buying, attends, signedIn, dateOfBirthHeld })
+            // Nothing is owed here by one who buys neither, or who attends; a guest who does owes both; signed in, the date alone unless held.
+            expect(owes, JSON.stringify({ buying, attends, signedIn, dateOfBirthHeld })).toEqual({ name: buying && !attends && !signedIn, dateOfBirth: buying && !attends && !(signedIn && dateOfBirthHeld) })
+            for (const chosenInOffer of each) {
+              for (const offerable of each) {
+                const shown = offerShown({ buying, chosenInOffer, offerable, owes })
+                const expected = !buying ? offerable : (chosenInOffer && offerable) || owes.name || owes.dateOfBirth
+                expect(shown, JSON.stringify({ buying, attends, signedIn, dateOfBirthHeld, chosenInOffer, offerable })).toBe(expected)
+              }
+            }
+          }
+        }
+      }
+    }
+    // WQ181 in one line: already in the bag, not chosen here, nothing owed here: never, whatever else is true.
+    for (const offerable of each) expect(offerShown({ buying: true, chosenInOffer: false, offerable, owes: { name: false, dateOfBirth: false } })).toBe(false)
+  })
+})
+
 describe("the website's payment order (L7): store credit chosen, then gift cards in the order typed, then the card", () => {
   const two = () => ({ bookings: [booking(DAY15, 2)] })
 
@@ -478,8 +596,10 @@ describe('a membership or pass at checkout: the agreement, the offer (WQ130), th
     expect(seats(answer)).toEqual([[['you', 'membership_credit', '0.00']]])
     expect(answer.checkout.membershipTerms).toEqual({ today: '40.00', recurring: '40.00', billing: 'monthly', renewsFrom: '2026-12-10', minimumMonths: 2 })
     expect(answer.checkout.credits.membership).toEqual({ used: 1, left: 3, of: 4, boughtHere: true, covers: true })
-    expect([answer.checkout.toPay, answer.checkout.cardNeeded, answer.checkout.contact]).toEqual(['40.00', true, { nameNeeded: false, dateOfBirthNeeded: true }])
-    expect(answer.checkout.membershipOffer).toEqual({ show: true })
+    // W90d3 (WQ181): they attend the session, so their own place holds their name and date of birth (`buyer` is not
+    // asked), and a membership already in the bag is no offer to show.
+    expect([answer.checkout.toPay, answer.checkout.cardNeeded, answer.checkout.contact]).toEqual(['40.00', true, { nameNeeded: false, dateOfBirthNeeded: false }])
+    expect(answer.checkout.membershipOffer).toEqual({ show: false })
     expect(answer.checkout.fields).toEqual([])
   })
 
@@ -535,7 +655,11 @@ describe('a membership or pass at checkout: the agreement, the offer (WQ130), th
     expect(await show({ bookings: [booking(DAY15, 1, { guests: [{ name: 'Mo Member' }] })], credits: { membership: false, sessionPass: true, addOns: true } }, MO)).toBe(false)
     expect(await show({ bookings: [booking(DAY15, 1, { accountHolderAttending: false, guests: [guest('Ann Guest')], guestsOver18Confirmed: true })] })).toBe(false)
     expect(await show({ products: [{ lineId: 'p', product: 'soap', size: null, quantity: 1 }] })).toBe(false)
+    // W90d3 (WQ181): a pass in a shop-only bag is no offer. It shows here only because this guest attends nothing and
+    // still owes their name and date of birth, which the section's fields alone ask; signed in with a date of birth
+    // held, it does not show (the WQ181 tests above).
     expect(await show({ products: [{ lineId: 'p', product: 'soap', size: null, quantity: 1 }], sessionPass: { sessionPass: 'five-pass' } })).toBe(true)
+    expect(await show({ products: [{ lineId: 'p', product: 'soap', size: null, quantity: 1 }], sessionPass: { sessionPass: 'five-pass' } }, SAM)).toBe(false)
   })
 })
 

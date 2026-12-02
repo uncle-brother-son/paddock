@@ -1,26 +1,44 @@
 import { ATTEMPT_STORAGE_KEY, type AttemptStorage } from '@/lib/checkout/attempt'
-import type { CardFieldName, PaymentSeam, StripeOutcome, WalletsHere } from '@/lib/checkout/payment-seam'
+import type { CardFieldName, PaymentSeam, StripeOutcome, WalletKind } from '@/lib/checkout/payment-seam'
 import type { PressDeps, PressLock } from '@/lib/checkout/place-order'
 
 // W90b: Stripe and the Worker's order routes as the stories and the page's tests fake them. Nothing here reaches
 // Stripe or the Worker: a fake card field is a plain box that only says whether it looks whole, the wallet's button is a
 // plain button, and the order routes answer what the story scripts. The page under test is the real one.
 
+/** Which wallets' own buttons are drawn on the faked device. */
+export type WalletsHere = { applePay: boolean; googlePay: boolean }
+
 /** What the faked Stripe does, and a note of what it was asked. */
 export type FakeStripeScript = {
   /** Stripe can't be used at all (no key, the script blocked). */
   ready?: boolean
-  /** The wallets this device has (both, unless said). */
+  /** The wallets whose own button is there, and says so (both, unless said); the other's says it is not. */
   wallets?: WalletsHere
-  /** The wallets whose own button is then drawn (as `wallets`, unless said: one Stripe says is there and draws no button for after all). */
-  drawn?: WalletsHere
+  /**
+   * W90d3: wallets whose button draws nothing and never says anything at all: what Stripe.js does when it refuses what
+   * it was asked (it throws inside itself and the element sends no event, as the button did on Wayne's iPhone).
+   */
+  silent?: readonly WalletKind[]
+  /** W90d3: how long each wallet's button takes to say anything, in milliseconds (at once, unless said). */
+  saysAfterMs?: number
   /** What Stripe answers when a card (typed, or the saved one) is confirmed. */
   card?: StripeOutcome
   /** What the wallet's sheet answers when it is confirmed. */
   wallet?: StripeOutcome
 }
 
-export type FakeStripe = PaymentSeam & { asked: string[] }
+export type FakeStripe = PaymentSeam & {
+  asked: string[]
+  /** W90d3: how many times each wallet's button has been made (a wallet chosen shows the button that was offered: none is made for it). */
+  made: Record<WalletKind, number>
+  /** W90d3: the wallet's button goes: Stripe says the wallet can no longer be used here, and its button is no longer drawn. */
+  lose: (wallet: WalletKind) => void
+  /** W90d3: and comes back: Stripe says the wallet can be used here after all, and draws its button again. */
+  back: (wallet: WalletKind) => void
+  /** W90d3: whether the page says this wallet's button is the one on show now (what the real seam's look for a drawn button goes by). */
+  onShow: (wallet: WalletKind) => boolean
+}
 
 const digits = (text: string): string => text.replace(/\D/g, '')
 
@@ -50,9 +68,20 @@ const INCOMPLETE: Record<CardFieldName, string> = {
 export function fakeStripe(script: FakeStripeScript = {}): FakeStripe {
   const asked: string[] = []
   const here = script.wallets ?? { applePay: true, googlePay: true }
-  const drawn = script.drawn ?? here
+  const silent = script.silent ?? []
+  const made: Record<WalletKind, number> = { apple_pay: 0, google_pay: 0 }
+  /** Each wallet's buttons now in the page, for `lose`, `back` and `onShow`. */
+  const mounted: Record<WalletKind, Set<{ lose: () => void; back: () => void; chosen: () => boolean }>> = { apple_pay: new Set(), google_pay: new Set() }
   return {
     asked,
+    made,
+    lose: (wallet) => {
+      for (const button of [...mounted[wallet]]) button.lose()
+    },
+    back: (wallet) => {
+      for (const button of [...mounted[wallet]]) button.back()
+    },
+    onShow: (wallet) => [...mounted[wallet]].some((button) => button.chosen()),
     ready: async () => script.ready ?? true,
     mountCardField: (field, container, options) => {
       if (script.ready === false) return { focus: () => {}, unmount: () => {} }
@@ -86,10 +115,29 @@ export function fakeStripe(script: FakeStripeScript = {}): FakeStripe {
       asked.push(`saved card ${payment.kind}`)
       return script.card ?? { cardWords: null }
     },
-    wallets: async () => here,
     mountWallet: (container, options) => {
-      const shown = options.wallet === 'apple_pay' ? drawn.applePay : drawn.googlePay
+      made[options.wallet] += 1
+      const quiet = silent.includes(options.wallet)
+      const shown = !quiet && (options.wallet === 'apple_pay' ? here.applePay : here.googlePay)
       const button = container.ownerDocument.createElement('button')
+      let gone = false
+      /** The button says what it is, once: drawn, or not. A silent one never does. */
+      const say = () => {
+        if (!gone && !quiet) options.onShown(shown)
+      }
+      const mine = {
+        lose: () => {
+          button.remove()
+          if (!gone) options.onShown(false)
+        },
+        back: () => {
+          if (gone) return
+          container.appendChild(button)
+          options.onShown(true)
+        },
+        chosen: () => options.chosen(),
+      }
+      mounted[options.wallet].add(mine)
       if (shown) {
         button.type = 'button'
         button.textContent = options.wallet === 'apple_pay' ? 'Apple Pay' : 'Google Pay'
@@ -110,8 +158,16 @@ export function fakeStripe(script: FakeStripeScript = {}): FakeStripe {
         })
         container.appendChild(button)
       }
-      queueMicrotask(() => options.onShown(shown))
-      return { setAmount: (amount) => void asked.push(`amount ${amount}`), unmount: () => button.remove() }
+      if (script.saysAfterMs) setTimeout(say, script.saysAfterMs)
+      else queueMicrotask(say)
+      return {
+        setAmount: (amount) => void asked.push(`amount ${amount}`),
+        unmount: () => {
+          gone = true
+          mounted[options.wallet].delete(mine)
+          button.remove()
+        },
+      }
     },
   }
 }
