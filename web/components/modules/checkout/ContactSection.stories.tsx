@@ -1,10 +1,35 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
-import { expect, fn } from 'storybook/test'
+import { useState, type ComponentProps } from 'react'
+import { expect, fn, userEvent } from 'storybook/test'
 
-import { ContactSection } from './ContactSection'
+import { ContactSection, type ContactBuyer } from './ContactSection'
 
 // W90a: Figma "ContactSection" (05 Modules > Checkout, 947:2953), each State under Figma's name, in Dark as the
 // checkout is drawn.
+
+/** The buyer's fields, empty, asking what is given. */
+const buyerAsking = (asks: { name: boolean; dateOfBirth: boolean }): ContactBuyer => ({
+  ...asks,
+  person: { firstName: '', lastName: '', dateOfBirth: '' },
+  onPerson: fn(),
+  errors: { firstName: null, lastName: null, dateOfBirth: null },
+})
+
+/** The section holding what is typed in the buyer's fields, as the checkout does (the other stories only show what they are given). */
+function HoldsBuyer({ buyer, ...rest }: ComponentProps<typeof ContactSection>) {
+  const [person, setPerson] = useState<ContactBuyer['person']>(buyer?.person ?? { firstName: '', lastName: '', dateOfBirth: '' })
+  const held = buyer
+    ? {
+        ...buyer,
+        person,
+        onPerson: (change: Partial<ContactBuyer['person']>) => {
+          setPerson((now) => ({ ...now, ...change }))
+          buyer.onPerson(change)
+        },
+      }
+    : null
+  return <ContactSection {...rest} buyer={held} />
+}
 
 const meta = {
   title: 'Modules/Checkout/ContactSection',
@@ -18,7 +43,7 @@ const meta = {
     onEmailDone: fn(),
     emailNews: false,
     onEmailNews: fn(),
-    name: null,
+    buyer: null,
     onLogIn: fn(),
     onGuest: fn(),
     onSendCode: fn(),
@@ -45,14 +70,84 @@ export const Guest: Story = {
 /** WQ131: a guest's First name and Last name under Email, when no other section asks for them. */
 export const GuestWithName: Story = {
   name: 'State=guest, with the name (WQ131)',
-  args: { name: { firstName: '', lastName: '', onName: fn(), errors: { firstName: null, lastName: null } } },
+  args: { buyer: buyerAsking({ name: true, dateOfBirth: false }) },
   play: async ({ canvas }) => {
     await expect(canvas.getByRole('textbox', { name: 'First name' })).toBeVisible()
     await expect(canvas.getByRole('textbox', { name: 'Last name' })).toBeVisible()
+    await expect(canvas.queryByRole('textbox', { name: 'Date of birth (DD/MM/YYYY)' })).toBeNull()
   },
 }
 
 export const IfMembershipInBag: Story = { name: 'State=if membership in bag', args: { state: 'if membership in bag' } }
+
+/**
+ * W90d7 (WQ182), not drawn: a guest with a pass or membership alone, attending nothing: their name and date of birth
+ * under the email, as the session's "You" draws them. Each with the Worker's words beneath once named.
+ */
+export const IfMembershipInBagBuyer: Story = {
+  name: 'Not drawn: State=if membership in bag, the buyer’s name and date of birth (WQ182)',
+  args: { state: 'if membership in bag', buyer: buyerAsking({ name: true, dateOfBirth: true }) },
+  play: async ({ canvas, canvasElement }) => {
+    for (const name of ['First name', 'Last name', 'Date of birth (DD/MM/YYYY)']) await expect(canvas.getByRole('textbox', { name })).toBeVisible()
+    // Under the email, above "Email me with news and offers": Email, the names, the date, the tick, in that order.
+    const inOrder = [
+      canvas.getByRole('textbox', { name: 'Email' }),
+      canvas.getByRole('textbox', { name: 'First name' }),
+      canvas.getByRole('textbox', { name: 'Last name' }),
+      canvas.getByRole('textbox', { name: 'Date of birth (DD/MM/YYYY)' }),
+      canvas.getByRole('checkbox', { name: 'Email me with news and offers' }),
+    ]
+    for (const [at, field] of inOrder.entries()) if (at > 0) await expect(inOrder[at - 1]?.compareDocumentPosition(field) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    await expect(canvasElement.querySelector('[data-checkout-buyer]')).not.toBeNull()
+  },
+}
+
+export const IfMembershipInBagBuyerErrors: Story = {
+  name: 'Not drawn: State=if membership in bag, the buyer’s fields named (WQ182)',
+  args: { state: 'if membership in bag', buyer: { ...buyerAsking({ name: true, dateOfBirth: true }), person: { firstName: 'Kid', lastName: '', dateOfBirth: '01/01/2012' }, errors: { firstName: null, lastName: 'Enter a last name.', dateOfBirth: 'Everyone must be 18 or over.' } } },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText('Enter a last name.')).toBeVisible()
+    await expect(canvas.getByText('Everyone must be 18 or over.')).toBeVisible()
+  },
+}
+
+/** W90d7 (WQ182), not drawn: signed in, the account holding their name but no date of birth: the date alone. */
+export const LoggedInDateOfBirth: Story = {
+  name: 'Not drawn: State=logged in, no date of birth on the account (WQ182)',
+  args: { state: 'logged in', me: { firstName: 'Bob', email: 'bob@gmail.com' }, buyer: buyerAsking({ name: false, dateOfBirth: true }) },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText('Logged in as Bob')).toBeVisible()
+    await expect(canvas.getByRole('textbox', { name: 'Date of birth (DD/MM/YYYY)' })).toBeVisible()
+    await expect(canvas.queryByRole('textbox', { name: 'First name' })).toBeNull()
+  },
+}
+
+const onBuyer = fn()
+
+/**
+ * W90d2 (WQ177), in Contact since W90d7: the buyer's date of birth formats as it is typed, as the card's expiry does:
+ * digits only, the two slashes added by the field, and Backspace back through them.
+ */
+export const DateOfBirthAsTyped: Story = {
+  name: 'The buyer’s date of birth as it is typed (WQ177)',
+  args: { state: 'if membership in bag', buyer: { ...buyerAsking({ name: true, dateOfBirth: true }), onPerson: onBuyer } },
+  render: (args) => <HoldsBuyer {...args} />,
+  play: async ({ canvas }) => {
+    const field = canvas.getByRole<HTMLInputElement>('textbox', { name: 'Date of birth (DD/MM/YYYY)' })
+    await userEvent.type(field, '01011980')
+    await expect(field).toHaveValue('01/01/1980')
+    await expect(onBuyer).toHaveBeenLastCalledWith({ dateOfBirth: '01/01/1980' })
+    // Backspace through the year, then through a slash: it goes with the digit before it.
+    await userEvent.keyboard('{Backspace}{Backspace}{Backspace}{Backspace}')
+    await expect(field).toHaveValue('01/01/')
+    await userEvent.keyboard('{Backspace}')
+    await expect(field).toHaveValue('01/0')
+    // And on again as it was: the slash comes back by itself.
+    await userEvent.keyboard('11980')
+    await expect(field).toHaveValue('01/01/1980')
+    await expect(onBuyer).toHaveBeenLastCalledWith({ dateOfBirth: '01/01/1980' })
+  },
+}
 
 export const Login: Story = { name: 'State=login', args: { state: 'login' } }
 

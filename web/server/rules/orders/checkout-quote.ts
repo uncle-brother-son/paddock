@@ -211,12 +211,12 @@ function isRealDate(value: string): boolean {
 }
 
 /**
- * W90d3 (WQ181): what the buyer of a membership or pass still owes of their own details in `buyer` (the fields of the
- * checkout's "Add a membership or pass": backend log 10, 18 or over). One who attends a session or an event in the
- * order has given their name and date of birth on their own place ("You": the same person, checked there), and is
- * not asked twice: the checkout Figma draws for a membership bought with a session has those fields alone. One who
- * attends nothing gives them here: a guest their name, and anyone a date of birth unless their account holds one. The
- * quote and the order ask the same (bag-quote.ts, website-order.ts).
+ * W90d3 (WQ181): what the buyer of a membership or pass still owes of their own details in `buyer` (backend log 10, 18
+ * or over). One who attends a session or an event in the order has given their name and date of birth on their own
+ * place ("You": the same person, checked there), and is not asked twice: the checkout Figma draws for a membership
+ * bought with a session has those fields alone. One who attends nothing gives them in Contact (W90d7, WQ182): a guest
+ * their name, and anyone a date of birth unless their account holds one. The quote and the order ask the same
+ * (bag-quote.ts, website-order.ts).
  */
 export function buyerOwes(who: { buying: boolean; attends: boolean; signedIn: boolean; dateOfBirthHeld: boolean }): { name: boolean; dateOfBirth: boolean } {
   const here = who.buying && !who.attends
@@ -232,12 +232,12 @@ export function buyerOwes(who: { buying: boolean; attends: boolean; signedIn: bo
  *    showed for a pass in the bag of a customer who already held a live pass.
  *  - One chosen in this section on this checkout (`chosenInOffer`): it stays while it is still offerable, so the
  *    choice can be changed or taken back.
- *  - And whenever the buyer still owes their own details here (`buyerOwes`): the section's fields are the only place
- *    the checkout draws them, so without it the order could not be placed.
+ * W90d3 also kept it on show while the buyer still owed their own details (`buyerOwes`), its fields being then the only
+ * place the checkout drew them. W90d7 (WQ182): those fields are in Contact, so that exception is gone (WQ181, whole).
  */
-export function offerShown(facts: { buying: boolean; chosenInOffer: boolean; offerable: boolean; owes: { name: boolean; dateOfBirth: boolean } }): boolean {
+export function offerShown(facts: { buying: boolean; chosenInOffer: boolean; offerable: boolean }): boolean {
   if (!facts.buying) return facts.offerable
-  return (facts.chosenInOffer && facts.offerable) || facts.owes.name || facts.owes.dateOfBirth
+  return facts.chosenInOffer && facts.offerable
 }
 
 /**

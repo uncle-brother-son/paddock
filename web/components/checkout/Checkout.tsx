@@ -513,11 +513,13 @@ export function Checkout({
     return line && (line.kind === 'membership' || line.kind === 'session_pass') && offer.value === offerValue(line.kind === 'membership' ? { membershipPlan: line.membershipPlan, billing: line.billing } : { sessionPass: line.sessionPass })
   })
   const membershipItem = items.find((item): item is Extract<BagItem, { kind: 'membership' }> => item.kind === 'membership')
-  const contactName = !signedIn && checkout?.contact.nameNeeded === true
-  // W90d3 (WQ181): the buyer's own fields are in the offer only when the Worker asks them there
-  // (`contact.dateOfBirthNeeded`: they attend nothing in the order; a guest's name comes with it). One who attends a
-  // session or an event gave their name and date of birth on their own place, and is not asked twice.
-  const offerBuyer = offerChosen !== undefined && checkout?.contact.dateOfBirthNeeded === true
+  // The buyer's own fields in Contact, as the Worker's quote asks them (`contact`). WQ131: a guest's name where no other
+  // section asks it (`nameNeeded`). W90d3 (WQ181), W90d7 (WQ182): the buyer of a membership or pass who attends nothing
+  // in the order (`dateOfBirthNeeded`): a date of birth, unless the account holds one (the Worker reads the customer's
+  // own row), and a guest's name with it (`buyerOwes`: a signed-in buyer's name is the account's, which always holds
+  // one). One who attends a session or an event gave both on their own place, and is not asked twice.
+  const buyerDateOfBirth = checkout?.contact.dateOfBirthNeeded === true
+  const buyerName = !signedIn && (checkout?.contact.nameNeeded === true || buyerDateOfBirth)
   // W90d4 (WQ178, and the lead's call of 2 Dec): which waiver ticks Confirm shows is the Worker's to say, by the rule
   // the order asks them with (the quote's `ticks`; `waiverTicks` in server/rules/orders/checkout-quote.ts): the
   // Sauna & Cold Plunge Disclaimer for a session the customer attends, or an event of theirs that asks for it (each
@@ -626,7 +628,7 @@ export function Checkout({
         const party = partyOf(item.lineId, item.places)
         return party.people.flatMap((person, at) => (party.attending && at === 0 && heldNow ? [] : [{ path: `events.${index}.attendees.${at}`, firstName: person.firstName, lastName: person.lastName }]))
       }),
-      ...(contactName || (offerBuyer && !signedIn) ? [{ path: 'buyer', firstName: fields.buyer.firstName, lastName: fields.buyer.lastName }] : []),
+      ...(buyerName ? [{ path: 'buyer', firstName: fields.buyer.firstName, lastName: fields.buyer.lastName }] : []),
     ],
     ticks: [
       ...(checkout?.membershipTerms ? [{ path: 'agreed.membership' as const, ticked: fields.agreed.membership }] : []),
@@ -990,13 +992,14 @@ export function Checkout({
             onEmailDone={() => void checkEmail()}
             emailNews={fields.emailNews}
             onEmailNews={(emailNews) => set({ emailNews })}
-            name={
-              contactName
+            buyer={
+              buyerName || buyerDateOfBirth
                 ? {
-                    firstName: fields.buyer.firstName,
-                    lastName: fields.buyer.lastName,
-                    onName: (change) => set({ buyer: { ...fields.buyer, ...change } }),
-                    errors: { firstName: errorAt('buyer.firstName'), lastName: errorAt('buyer.lastName') },
+                    name: buyerName,
+                    dateOfBirth: buyerDateOfBirth,
+                    person: { firstName: fields.buyer.firstName, lastName: fields.buyer.lastName, dateOfBirth: fields.buyer.dateOfBirth },
+                    onPerson: (change) => set({ buyer: { ...fields.buyer, ...change } }),
+                    errors: { firstName: errorAt('buyer.firstName'), lastName: errorAt('buyer.lastName'), dateOfBirth: errorAt('buyer.dateOfBirth') },
                   }
                 : null
             }
@@ -1136,16 +1139,6 @@ export function Checkout({
               onBilling={(billing) => {
                 if (offerChosen?.kind === 'membership') chooseOffer({ membershipPlan: offerChosen.plan, billing }, offerChosen.show)
               }}
-              buyer={
-                offerBuyer
-                  ? {
-                      person: { ...fields.buyer, dateOfBirth: heldNow?.dateOfBirth ? typedDate(heldNow.dateOfBirth) : fields.buyer.dateOfBirth },
-                      onPerson: (change) => set({ buyer: { ...fields.buyer, ...change } }),
-                      held: { firstName: heldNow?.firstName ?? null, lastName: heldNow?.lastName ?? null },
-                    }
-                  : null
-              }
-              errorAt={errorAt}
             />
           ) : null}
 

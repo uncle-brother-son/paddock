@@ -93,10 +93,11 @@ export function problemsOf(quoteFields: BagCheckoutAnswer['fields'] | readonly N
 const ORDER: readonly RegExp[] = [
   /^contact\./,
   /^buyer\.(firstName|lastName)$/,
+  // W90d7 (WQ182): the buyer's date of birth is Contact's too, under their name (it was the offer's, below Events).
+  /^buyer\.dateOfBirth$/,
   /^delivery\./,
   /^bookings\./,
   /^events\./,
-  /^buyer\.dateOfBirth$/,
   /^storeCredit\./,
   // W90b: Payment's ways to pay (a refused order's `payWith`), then the card's fields, as they stand in Payment.
   /^payWith$/,

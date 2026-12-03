@@ -525,8 +525,8 @@ async function websiteT1(tx: Tx, plan: WebsitePlan, deps: WebsiteOrderDeps, keyL
     ...checkoutFields(plan.bag, {
       signedIn,
       dateOfBirthHeld,
-      // WQ131: a guest's name is asked in Contact when no other section asks it. W89d: and with a membership or pass,
-      // in the offer's own fields (`buyer`), as the checkout quote asks it.
+      // WQ131: a guest's name is asked in Contact when no other section asks it. W89d: and with a membership or pass
+      // (`buyer`; in Contact since W90d7), as the checkout quote asks it.
       nameNeeded: plan.who.kind === 'guest' && (owes.name || !guestNames(plan.input as GuestOrderInput)),
       // W89d (backend log 10): the buyer of a membership or pass gives a date of birth, 18 or over, unless their
       // account holds one (as the checkout quote's `contact.dateOfBirthNeeded`).

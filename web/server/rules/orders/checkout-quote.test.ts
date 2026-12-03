@@ -419,24 +419,30 @@ describe('W90d3: the offer and a membership or pass already in the bag (WQ181)',
     expect(await show({ ...soap, offerChosen: true }, SAM)).toBe(false)
   })
 
-  it('the buyer who attends nothing and still owes their details: the section stays, as the only place its fields are drawn', async () => {
+  // W90d7 (WQ182): until W90d3's interim went, the section stayed for this buyer as the only place its fields were
+  // drawn. They are in Contact now (the page asks them by `contact.dateOfBirthNeeded`), so the section never shows for
+  // one already in the bag (WQ181, whole); what the buyer owes, and its words, are unchanged.
+  it('the buyer who attends nothing and still owes their details: owed as before, and no section (the fields are in Contact, W90d7)', async () => {
     // A guest: a name and a date of birth.
     const guestPass = await offered(pass)
     expect([guestPass.membershipOffer, guestPass.contact, guestPass.fields.map((field) => `${field.path} ${field.reason}`)]).toEqual([
-      { show: true },
+      { show: false },
       { nameNeeded: false, dateOfBirthNeeded: true },
       ['buyer.firstName required', 'buyer.lastName required', 'buyer.dateOfBirth required'],
     ])
-    expect(await show({ ...soap, ...core })).toBe(true)
+    expect(await show({ ...soap, ...core })).toBe(false)
     // A session booked for someone else is no place of their own.
     const away = await offered({ bookings: [booking(DAY15, 1, { accountHolderAttending: false, guests: [guest('Ann Guest')], guestsOver18Confirmed: true })], ...pass })
-    expect([away.membershipOffer, away.contact.dateOfBirthNeeded]).toEqual([{ show: true }, true])
+    expect([away.membershipOffer, away.contact.dateOfBirthNeeded]).toEqual([{ show: false }, true])
     // Signed in with no date of birth held: the date of birth alone.
     const noDate = await during(`UPDATE customers SET date_of_birth = NULL WHERE id = '${ID.customer}'`, () => offered(pass, SAM))
-    expect([noDate.membershipOffer, noDate.contact, noDate.fields.map((field) => `${field.path} ${field.reason}`)]).toEqual([{ show: true }, { nameNeeded: false, dateOfBirthNeeded: true }, ['buyer.dateOfBirth required']])
-    // Given, nothing is missing; the section stays (the fields in it hold what was given).
+    expect([noDate.membershipOffer, noDate.contact, noDate.fields.map((field) => `${field.path} ${field.reason}`)]).toEqual([{ show: false }, { nameNeeded: false, dateOfBirthNeeded: true }, ['buyer.dateOfBirth required']])
+    // Under 18: refused in the same words as anywhere else.
+    const young = await offered({ ...pass, buyer: { firstName: 'Kid', lastName: 'Young', dateOfBirth: '2010-01-01' } })
+    expect(young.fields).toEqual([{ path: 'buyer.dateOfBirth', reason: 'under_18', message: 'Everyone must be 18 or over.' }])
+    // Given, nothing is missing.
     const given = await offered({ ...pass, buyer: { firstName: 'Ann', lastName: 'New', dateOfBirth: '1990-02-02' } })
-    expect([given.fields, given.membershipOffer]).toEqual([[], { show: true }])
+    expect([given.fields, given.membershipOffer]).toEqual([[], { show: false }])
   })
 
   it('the rule itself, every case: who owes their own details, and when the section shows', () => {
@@ -450,8 +456,9 @@ describe('W90d3: the offer and a membership or pass already in the bag (WQ181)',
             expect(owes, JSON.stringify({ buying, attends, signedIn, dateOfBirthHeld })).toEqual({ name: buying && !attends && !signedIn, dateOfBirth: buying && !attends && !(signedIn && dateOfBirthHeld) })
             for (const chosenInOffer of each) {
               for (const offerable of each) {
-                const shown = offerShown({ buying, chosenInOffer, offerable, owes })
-                const expected = !buying ? offerable : (chosenInOffer && offerable) || owes.name || owes.dateOfBirth
+                // W90d7 (WQ182): what is owed no longer keeps the section (the fields are in Contact).
+                const shown = offerShown({ buying, chosenInOffer, offerable })
+                const expected = !buying ? offerable : chosenInOffer && offerable
                 expect(shown, JSON.stringify({ buying, attends, signedIn, dateOfBirthHeld, chosenInOffer, offerable })).toBe(expected)
               }
             }
@@ -459,8 +466,8 @@ describe('W90d3: the offer and a membership or pass already in the bag (WQ181)',
         }
       }
     }
-    // WQ181 in one line: already in the bag, not chosen here, nothing owed here: never, whatever else is true.
-    for (const offerable of each) expect(offerShown({ buying: true, chosenInOffer: false, offerable, owes: { name: false, dateOfBirth: false } })).toBe(false)
+    // WQ181 in one line: already in the bag and not chosen here: never, whatever else is true.
+    for (const offerable of each) expect(offerShown({ buying: true, chosenInOffer: false, offerable })).toBe(false)
   })
 })
 
@@ -655,10 +662,9 @@ describe('a membership or pass at checkout: the agreement, the offer (WQ130), th
     expect(await show({ bookings: [booking(DAY15, 1, { guests: [{ name: 'Mo Member' }] })], credits: { membership: false, sessionPass: true, addOns: true } }, MO)).toBe(false)
     expect(await show({ bookings: [booking(DAY15, 1, { accountHolderAttending: false, guests: [guest('Ann Guest')], guestsOver18Confirmed: true })] })).toBe(false)
     expect(await show({ products: [{ lineId: 'p', product: 'soap', size: null, quantity: 1 }] })).toBe(false)
-    // W90d3 (WQ181): a pass in a shop-only bag is no offer. It shows here only because this guest attends nothing and
-    // still owes their name and date of birth, which the section's fields alone ask; signed in with a date of birth
-    // held, it does not show (the WQ181 tests above).
-    expect(await show({ products: [{ lineId: 'p', product: 'soap', size: null, quantity: 1 }], sessionPass: { sessionPass: 'five-pass' } })).toBe(true)
+    // W90d3 (WQ181): a pass in a shop-only bag is no offer. W90d7 (WQ182): not even for a guest who still owes their
+    // name and date of birth (asked in Contact now; the WQ181 tests above).
+    expect(await show({ products: [{ lineId: 'p', product: 'soap', size: null, quantity: 1 }], sessionPass: { sessionPass: 'five-pass' } })).toBe(false)
     expect(await show({ products: [{ lineId: 'p', product: 'soap', size: null, quantity: 1 }], sessionPass: { sessionPass: 'five-pass' } }, SAM)).toBe(false)
   })
 })

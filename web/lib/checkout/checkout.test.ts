@@ -7,16 +7,21 @@ import { customerOrderInputSchema, guestOrderInputSchema } from '@/contracts/web
 import {
   ALL_SECTIONS_BAG,
   ALL_SECTIONS_QUOTE,
+  BUYER_WORDS,
   MAX_PUBLIC_BAG,
   MAX_PUBLIC_QUOTE,
   MEMBER_SESSION_BAG,
   MEMBER_SESSION_QUOTE,
   MERCH_BAG,
   MERCH_QUOTE,
+  PASS_ALONE_BAG,
+  passAloneAnswer,
   WITH_MEMBERSHIP_BAG,
   WITH_MEMBERSHIP_QUOTE,
 } from '@/components/checkout/sample-checkout'
 import { sessionLine } from '@/components/modules/bag/sample-bag'
+import { buyerOwes, checkoutFields } from '@/server/rules/orders/checkout-quote'
+import { fieldWords } from '@/server/rules/orders/checkout-words'
 
 import { fieldIdOf, problemAt, problemsOf, shownAt, type OwnChecks } from './check'
 import { sentDate, typedDate } from './dates'
@@ -216,6 +221,53 @@ describe('the offer, and Turnstile in dev', () => {
     expect(usesStandIn('', 'development')).toBe(true)
     expect(usesStandIn('', 'production')).toBe(false)
     expect(usesStandIn('0x4AAA', 'development')).toBe(false)
+  })
+})
+
+// Brief W90d7 (WQ182): a pass or membership bought with nothing the buyer attends. Their name and date of birth are
+// typed in Contact (`fields.buyer`) and go to the Worker as `buyer`, as they did from the offer's fields; the Worker's
+// own rule then names a date under 18 in its own words, which the page shows at Contact's date field.
+describe('W90d7: the buyer of a pass alone, from Contact to the Worker (WQ182)', () => {
+  const typed = (buyer: Partial<CheckoutFields['buyer']>): CheckoutFields => ({ ...NO_FIELDS, email: 'ann@example.com', agreed: { ...NO_FIELDS.agreed, terms: true }, buyer: { ...NO_PERSON, ...buyer } })
+  const today = '2026-11-12'
+  /** The Worker's field check for this bag, as the checkout quote asks it of a guest who attends nothing. */
+  const workerFields = (fields: CheckoutFields) => {
+    const owes = buyerOwes({ buying: true, attends: false, signedIn: false, dateOfBirthHeld: false })
+    return checkoutFields(checkoutInput(PASS_ALONE_BAG, fields, null), { signedIn: false, dateOfBirthHeld: false, nameNeeded: owes.name, dateOfBirthNeeded: owes.dateOfBirth, addressRequired: false, bookingLeftOut: [], eventLeftOut: [], today })
+  }
+
+  it("sends what Contact's fields hold as `buyer`, the date turned round, and the order body carries it the same", () => {
+    const fields = typed({ firstName: 'Ann', lastName: 'New', dateOfBirth: '02/02/1990' })
+    const input = checkoutInput(PASS_ALONE_BAG, fields, null)
+    expect(input.buyer).toEqual({ firstName: 'Ann', lastName: 'New', dateOfBirth: '1990-02-02' })
+    expect(input.sessionPass).toEqual({ sessionPass: 'pass-all-10' })
+    expect(input).not.toHaveProperty('offerChosen')
+    const body = orderBody({ input, fields, confirmed: { amountDue: '175.00', toPay: '175.00' }, keptBookings: [], keptEvents: [], keptProducts: [], keptGiftCards: [], payWith: 'card', signedIn: false })
+    expect(guestOrderInputSchema.safeParse(body).success).toBe(true)
+    expect(body.buyer).toEqual({ firstName: 'Ann', lastName: 'New', dateOfBirth: '1990-02-02' })
+    expect(workerFields(fields)).toEqual([])
+  })
+
+  it("an under-18 date: the Worker's under_18 in its own words, shown at Contact's date field, listed with Contact", () => {
+    const named = workerFields(typed({ firstName: 'Kid', lastName: 'Young', dateOfBirth: '01/01/2012' }))
+    expect(named).toEqual([{ path: 'buyer.dateOfBirth', reason: 'under_18', message: 'Everyone must be 18 or over.' }])
+    const problems = problemsOf([{ path: 'delivery.address.line1', reason: 'required', message: 'Enter the first line of the address.' }, ...named], { email: '', names: [{ path: 'buyer', firstName: 'Kid', lastName: 'Young' }], ticks: [] }, COPY.own)
+    expect(problems.map((problem) => problem.path)).toEqual(['contact.email', 'buyer.dateOfBirth', 'delivery.address.line1'])
+    expect(problems[1]).toEqual({ path: 'buyer.dateOfBirth', message: 'Everyone must be 18 or over.', fieldId: 'checkout-buyer-dateOfBirth' })
+    // As the fields stand in Contact: the names, then the date, then Delivery, whatever order they were named in.
+    const both = problemsOf([{ path: 'delivery.address.line1', reason: 'required', message: 'Enter the first line of the address.' }, ...named, { path: 'bookings.0.guests.1.email', reason: 'required', message: 'Enter an email address.' }], { email: '', names: [{ path: 'buyer', firstName: '', lastName: 'Young' }], ticks: [] }, COPY.own)
+    expect(both.map((problem) => problem.path)).toEqual(['contact.email', 'buyer.firstName', 'buyer.dateOfBirth', 'delivery.address.line1', 'bookings.0.guests.1.email'])
+    // The day before the 18th birthday is under 18; the birthday itself is not.
+    expect(workerFields(typed({ firstName: 'Kid', lastName: 'Young', dateOfBirth: '13/11/2008' })).map((field) => field.reason)).toEqual(['under_18'])
+    expect(workerFields(typed({ firstName: 'Kid', lastName: 'Young', dateOfBirth: '12/11/2008' }))).toEqual([])
+  })
+
+  it("the stories' stand-in names the buyer's fields as the Worker does, in its own words", () => {
+    expect(BUYER_WORDS).toEqual({ firstName: fieldWords('required', 'firstName'), lastName: fieldWords('required', 'lastName'), dateOfBirth: fieldWords('required', 'dateOfBirth'), under18: fieldWords('under_18', 'dateOfBirth') })
+    for (const buyer of [{ firstName: 'Kid', lastName: 'Young', dateOfBirth: '01/01/2012' }, { dateOfBirth: '13/11/2008' }, { firstName: 'Kid', dateOfBirth: '12/11/2008' }, { firstName: 'Ann', lastName: 'New', dateOfBirth: '02/02/1990' }, {}]) {
+      const fields = typed(buyer)
+      expect(passAloneAnswer(checkoutInput(PASS_ALONE_BAG, fields, null)).checkout?.fields, JSON.stringify(buyer)).toEqual(workerFields(fields))
+    }
   })
 })
 

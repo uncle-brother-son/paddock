@@ -289,9 +289,9 @@ const inPence = (text: string): number => Math.round(Number(text) * 100)
 const asMoney = (pennies: number): string => (pennies / 100).toFixed(2)
 
 /**
- * W90d3 (WQ181), as the Worker's rule has it for these frames (the customer attends the session, so they owe nothing
- * in the offer's own fields): the offer shows with no membership or pass in the bag, and for one chosen in the offer
- * itself (`offerChosen`); never for one that was in the bag already.
+ * W90d3 (WQ181), as the Worker's rule has it for these frames (the customer attends the session): the offer shows with
+ * no membership or pass in the bag, and for one chosen in the offer itself (`offerChosen`); never for one that was in
+ * the bag already (W90d7, WQ182: whatever the buyer owes).
  */
 const offerFor = (input: BagQuoteInput): BagCheckoutAnswer['membershipOffer'] => ({ show: !(input.membership || input.sessionPass) || input.offerChosen === true })
 
@@ -332,29 +332,92 @@ export const PASS_FROM_ITS_PAGE: BagItem = {
 }
 
 /**
- * W90d3 (WQ181). Not drawn: that pass alone in a guest's bag. They attend nothing in the order, so the Worker asks
- * their name and date of birth in the offer's own fields (`contact.dateOfBirthNeeded`) and keeps that section on show
- * for them, as the only place the checkout draws those fields; each is named until it is given.
+ * The Worker's words for the buyer's fields (server/rules/orders/checkout-words.ts, which a story can't import: it is
+ * server-only). lib/checkout/checkout.test.ts holds them to the Worker's own.
  */
-export const PASS_ALONE_BAG: BagItem[] = [PASS_FROM_ITS_PAGE]
-export function passAloneAnswer(input: BagQuoteInput): BagQuoteOutput {
+export const BUYER_WORDS = {
+  firstName: 'Enter a first name.',
+  lastName: 'Enter a last name.',
+  dateOfBirth: 'Enter a date of birth.',
+  under18: 'Everyone must be 18 or over.',
+} as const
+
+/** The day these samples are quoted on (the session's day, the membership's start): 18 or over is born on or before 12 November 2008. */
+const SAMPLE_TODAY = '2026-11-12'
+const ADULT_BY = `${Number(SAMPLE_TODAY.slice(0, 4)) - 18}${SAMPLE_TODAY.slice(4)}`
+
+/** Who buys a pass or membership alone: a guest; signed in with no date of birth on the account; signed in with one. */
+export type AloneBuyer = 'guest' | 'signed in, no date of birth' | 'signed in, date of birth held'
+
+/**
+ * W90d3 (WQ181), W90d7 (WQ182): what the buyer of a membership or pass who attends nothing owes, as the Worker asks it
+ * (`buyerOwes`): a guest their name and a date of birth, someone signed in the date alone unless the account holds
+ * one. `contact.dateOfBirthNeeded` says so (a guest's name comes with it); each field is named until it is given, and a
+ * date under 18 in the Worker's words. Never an offer section for it (the fields are Contact's).
+ */
+function aloneAnswer(who: AloneBuyer, input: BagQuoteInput): BagCheckoutAnswer['fields'] {
   const buyer = input.buyer ?? {}
-  const missing = (path: string, given: string | undefined, message: string) => (given?.trim() ? [] : [{ path, reason: 'required' as const, message }])
-  return quote(
-    { sessionPass: { sessionPass: 'pass-all-10', price: '175.00', discount: '0.00', sessions: 10, expiresOn: '2027-06-12', leftOut: false, problem: null } },
-    { subtotal: '175.00', total: '175.00' },
-    checkoutAnswer({
-      contact: { nameNeeded: false, dateOfBirthNeeded: true },
-      membershipOffer: { show: true },
-      toPay: '175.00',
-      fields: [
-        ...missing('buyer.firstName', buyer.firstName, 'Enter a first name.'),
-        ...missing('buyer.lastName', buyer.lastName, 'Enter a last name.'),
-        ...missing('buyer.dateOfBirth', buyer.dateOfBirth, 'Enter a date of birth.'),
-      ],
-    })
-  )
+  const fields: BagCheckoutAnswer['fields'] = []
+  const missing = (path: string, given: string | undefined, message: string) => {
+    if (!given?.trim()) fields.push({ path, reason: 'required', message })
+  }
+  if (who === 'guest') {
+    missing('buyer.firstName', buyer.firstName, BUYER_WORDS.firstName)
+    missing('buyer.lastName', buyer.lastName, BUYER_WORDS.lastName)
+  }
+  if (who !== 'signed in, date of birth held') {
+    const date = buyer.dateOfBirth?.trim()
+    if (!date) missing('buyer.dateOfBirth', date, BUYER_WORDS.dateOfBirth)
+    else if (date > ADULT_BY) fields.push({ path: 'buyer.dateOfBirth', reason: 'under_18', message: BUYER_WORDS.under18 })
+  }
+  return fields
 }
+
+const owesDateOfBirth = (who: AloneBuyer) => who !== 'signed in, date of birth held'
+
+/** W90d3 (WQ181), W90d7 (WQ182). Not drawn: that pass alone in the bag, the buyer attending nothing in the order. */
+export const PASS_ALONE_BAG: BagItem[] = [PASS_FROM_ITS_PAGE]
+export const passAloneAnswerFor =
+  (who: AloneBuyer) =>
+  (input: BagQuoteInput): BagQuoteOutput =>
+    quote(
+      { sessionPass: { sessionPass: 'pass-all-10', price: '175.00', discount: '0.00', sessions: 10, expiresOn: '2027-06-12', leftOut: false, problem: null } },
+      { subtotal: '175.00', total: '175.00' },
+      checkoutAnswer({ contact: { nameNeeded: false, dateOfBirthNeeded: owesDateOfBirth(who) }, toPay: '175.00', fields: aloneAnswer(who, input) })
+    )
+export const passAloneAnswer = passAloneAnswerFor('guest')
+
+/**
+ * W90d7 (WQ182): that pass beside a session for 2 the guest attends, the pass's credit on their own place (as a
+ * membership's is in "New (incl Membership)"). Their name and date of birth are the session's "You" fields: the Worker
+ * asks nothing in `buyer` (`contact` all false) and shows no offer.
+ */
+export const PASS_WITH_SESSION_BAG: BagItem[] = [sessionLine(2, TOWEL), PASS_FROM_ITS_PAGE]
+export const PASS_WITH_SESSION_QUOTE = quote(
+  {
+    bookings: [
+      booking(2, [{ who: 'you', payBy: 'session_pass_credit', price: '0.00', creditFrom: { kind: 'session_pass', boughtHere: true } }, seat('guest', '15.00')], '15.00', '15.00', '3.00', { credits: 1, money: '18.00' }),
+    ],
+    sessionPass: { sessionPass: 'pass-all-10', price: '175.00', discount: '0.00', sessions: 10, expiresOn: '2027-06-12', leftOut: false, problem: null },
+  },
+  { creditsUsed: { sessions: 1 }, subtotal: '193.00', total: '193.00' },
+  checkoutAnswer({
+    credits: { membership: null, sessionPass: { used: 1, left: 9, of: 10, boughtHere: true, covers: true }, addOns: null },
+    toPay: '193.00',
+    ticks: SESSION_TICKS,
+  })
+)
+
+/** W90d7 (WQ182). Not drawn: a Core membership alone in the bag (from its own page), the buyer attending nothing. */
+export const MEMBERSHIP_ALONE_BAG: BagItem[] = [membershipLine]
+export const membershipAloneAnswerFor =
+  (who: AloneBuyer) =>
+  (input: BagQuoteInput): BagQuoteOutput =>
+    quote(
+      { membership: { membershipPlan: 'plan-core-4', billing: 'monthly', price: '45.00', discount: '0.00', renewsOn: '2026-12-12', creditsUsable: true, leftOut: false, problem: null } },
+      { subtotal: '45.00', total: '45.00' },
+      checkoutAnswer({ contact: { nameNeeded: false, dateOfBirthNeeded: owesDateOfBirth(who) }, toPay: '45.00', membershipTerms: MEMBERSHIP_TERMS, fields: aloneAnswer(who, input) })
+    )
 
 /**
  * The member frames ("Member (Session)", one place; "Member (Session max public)", six): the member's place on their

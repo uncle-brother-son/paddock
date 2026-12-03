@@ -10,6 +10,7 @@ import { InputWithSubmit } from '@/components/ui/form-controls/InputWithSubmit'
 import { fieldIdOf } from '@/lib/checkout/check'
 import { CHECKOUT_COPY as COPY, INFO_NOTES } from '@/lib/checkout/words'
 
+import { DateOfBirthInput } from './DateOfBirthInput'
 import { LinkButton, SectionTitle } from './parts'
 
 /**
@@ -22,6 +23,17 @@ export type ContactState = 'guest' | 'if membership in bag' | 'login' | 'code' |
 /** What Contact has on its way (WQ109: its control shows the ring): the email checked, the code sent, checked, sent again. */
 export type ContactBusy = 'email' | 'send' | 'check' | 'resend'
 
+/** The buyer's own fields in Contact (WQ131; W90d7, WQ182): which are asked, what they hold, and the words under each. */
+export type ContactBuyer = {
+  /** First name and Last name. */
+  name: boolean
+  /** Date of birth (DD/MM/YYYY), 18 or over. */
+  dateOfBirth: boolean
+  person: { firstName: string; lastName: string; dateOfBirth: string }
+  onPerson: (change: Partial<{ firstName: string; lastName: string; dateOfBirth: string }>) => void
+  errors: { firstName: string | null; lastName: string | null; dateOfBirth: string | null }
+}
+
 export type ContactSectionProps = {
   state: ContactState
   email: string
@@ -32,8 +44,13 @@ export type ContactSectionProps = {
   onEmailDone: () => void
   emailNews: boolean
   onEmailNews: (on: boolean) => void
-  /** WQ131: a guest's First name and Last name under Email, when no other section asks for them. */
-  name: { firstName: string; lastName: string; onName: (change: Partial<{ firstName: string; lastName: string }>) => void; errors: { firstName: string | null; lastName: string | null } } | null
+  /**
+   * The buyer's own fields under Email, only those still asked (null: none). WQ131: a guest's First name and Last name
+   * when no other section asks for them. W90d7 (WQ182): with a membership or pass in the bag and nothing in the order
+   * the buyer attends, their Date of birth too (18 or over), and a guest's name: a guest both, someone signed in with no
+   * date of birth on their account the date alone (the account holds their name).
+   */
+  buyer: ContactBuyer | null
   /** "Log in" (guest): the login state in place. */
   onLogIn: () => void
   /** "Checkout as guest" (login, code): back to the guest state. */
@@ -82,27 +99,55 @@ function SentRow({ email, onChangeEmail, onResend, resent, busy }: { email: stri
 }
 
 /**
+ * The buyer's fields as the session's "You" draws them (Figma "Checkout — New (incl Membership)" 960:21133, its
+ * SessionBookingSection's AttendeeFields I960:21141;948:10661): First name and Last name side by side (FieldRow,
+ * 948:10580), then Date of birth with its ⓘ (948:10584), 8px apart. "You" and its Email are not drawn here: Contact's
+ * own email is the buyer's, above. W90d2 (WQ177): the date formats as it is typed (DateOfBirthInput).
+ */
+function BuyerFields({ buyer }: { buyer: ContactBuyer }) {
+  if (!buyer.name && !buyer.dateOfBirth) return null
+  return (
+    <div data-checkout-buyer="" className="flex flex-col gap-8">
+      {buyer.name ? (
+        <div className="flex items-start gap-8">
+          <TextInput className="min-w-0 flex-1" label={COPY.firstName} autoComplete="given-name" maxLength={100} value={buyer.person.firstName} onValue={(firstName) => buyer.onPerson({ firstName })} error={buyer.errors.firstName} id={fieldIdOf('buyer.firstName')} />
+          <TextInput className="min-w-0 flex-1" label={COPY.lastName} autoComplete="family-name" maxLength={100} value={buyer.person.lastName} onValue={(lastName) => buyer.onPerson({ lastName })} error={buyer.errors.lastName} id={fieldIdOf('buyer.lastName')} />
+        </div>
+      ) : null}
+      {buyer.dateOfBirth ? <DateOfBirthInput value={buyer.person.dateOfBirth} onValue={(dateOfBirth) => buyer.onPerson({ dateOfBirth })} id={fieldIdOf('buyer.dateOfBirth')} error={buyer.errors.dateOfBirth} /> : null}
+    </div>
+  )
+}
+
+/**
  * Figma "ContactSection" (05 Modules > Checkout, 947:2953): "Contact" and, at its right, "Have an account? Log in"
  * (guest), "Log in or create an account" (a membership or pass in the bag) or "Checkout as guest" (login, code); then
  * the Email (Input with its ⓘ for a guest; InputWithSubmit with its arrow otherwise), "Email me with news and offers",
  * 12px apart. Code: CodeInput with "Sent to … Change · Resend code", in place (the sign-in popup's code step, the bag
  * kept). Logged in: "Logged in as Bob", the email beneath in Copy 12, muted, and "Not you?". Email on file (WQ140):
  * the words, then the code as in State=code.
+ *
+ * W90d7 (WQ182; not drawn, Wayne: no new styles): the buyer's own fields (`buyer`, BuyerFields) go under the email in
+ * State=guest and State=if membership in bag, Contact's 12px from it as the checkbox is; and under "Logged in as" in
+ * State=logged in, 12px from it (the date of birth alone: the account holds the name).
  */
 export function ContactSection(props: ContactSectionProps) {
-  const { state, email, onEmail, emailError = null, onEmailDone, emailNews, onEmailNews, name, busy = null } = props
+  const { state, email, onEmail, emailError = null, onEmailDone, emailNews, onEmailNews, buyer, busy = null } = props
   const messageId = useId()
 
   if (state === 'logged in') {
     return (
       <section aria-labelledby="checkout-contact" data-checkout-section="contact" data-state={state} className="flex flex-col gap-16">
         <SectionTitle id="checkout-contact">{COPY.contact}</SectionTitle>
-        <div className="flex items-start gap-8">
-          <div className="flex min-w-0 flex-1 flex-col gap-12">
-            <p className="text-copy-14 text-text-primary">{COPY.loggedInAs(props.me?.firstName ?? '')}</p>
-            <p className="text-copy-12 text-text-muted-primary">{props.me?.email ?? ''}</p>
+        <div className="flex flex-col gap-12">
+          <div className="flex items-start gap-8">
+            <div className="flex min-w-0 flex-1 flex-col gap-12">
+              <p className="text-copy-14 text-text-primary">{COPY.loggedInAs(props.me?.firstName ?? '')}</p>
+              <p className="text-copy-12 text-text-muted-primary">{props.me?.email ?? ''}</p>
+            </div>
+            <LinkButton onClick={props.onNotYou}>{COPY.notYou}</LinkButton>
           </div>
-          <LinkButton onClick={props.onNotYou}>{COPY.notYou}</LinkButton>
+          {buyer ? <BuyerFields buyer={buyer} /> : null}
         </div>
       </section>
     )
@@ -186,12 +231,7 @@ export function ContactSection(props: ContactSectionProps) {
             />
           </form>
         )}
-        {state === 'guest' && name ? (
-          <div className="flex items-start gap-8">
-            <TextInput className="min-w-0 flex-1" label={COPY.firstName} autoComplete="given-name" maxLength={100} value={name.firstName} onValue={(firstName) => name.onName({ firstName })} error={name.errors.firstName} id={fieldIdOf('buyer.firstName')} />
-            <TextInput className="min-w-0 flex-1" label={COPY.lastName} autoComplete="family-name" maxLength={100} value={name.lastName} onValue={(lastName) => name.onName({ lastName })} error={name.errors.lastName} id={fieldIdOf('buyer.lastName')} />
-          </div>
-        ) : null}
+        {(state === 'guest' || state === 'if membership in bag') && buyer ? <BuyerFields buyer={buyer} /> : null}
         {props.security}
         <Checkbox checked={emailNews} onChange={onEmailNews}>
           {COPY.emailNews}

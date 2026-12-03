@@ -4,12 +4,8 @@ import { useId } from 'react'
 
 import { Radio } from '@/components/ui/form-controls/Radio'
 import { Select } from '@/components/ui/form-controls/Select'
-import { TextInput } from '@/components/ui/form-controls/Field'
-import { fieldIdOf } from '@/lib/checkout/check'
-import type { PersonFields } from '@/lib/checkout/form'
 import { CHECKOUT_COPY as COPY } from '@/lib/checkout/words'
 
-import { DateOfBirthInput } from './DateOfBirthInput'
 import { Note, SectionTitle } from './parts'
 
 /** One thing the offer's Select can add: a plan (with its two prices) or a pass. Every figure is the Worker's (W80a). */
@@ -27,23 +23,21 @@ export type MembershipOfferSectionProps = {
   onChoose: (value: string) => void
   billing: 'monthly' | 'yearly'
   onBilling: (billing: 'monthly' | 'yearly') => void
-  /**
-   * The buyer's fields (Figma's AttendeeFields, `showGuest`): their name and date of birth (backend log 10: 18 or over).
-   * Null: none asked (signed in with a date of birth held). A name the account holds is shown disabled.
-   */
-  buyer: { person: PersonFields; onPerson: (change: Partial<PersonFields>) => void; held: { firstName: string | null; lastName: string | null } } | null
-  errorAt: (path: string) => string | null
 }
 
 /**
  * Figma "MembershipOfferSection" (05 Modules > Checkout, 1157:18617): "Add a Membership or pass" and a Select of the
  * plans and passes on sale. State=start: "No Selection". State=membership: the plan's note (Core's), then Monthly and
  * Yearly as two wrapped choices with their prices at the right (Figma draws Checkboxes with the Radio in the box's
- * place: one of the two), then the buyer's First name, Last name and Date of birth. State=pass: its line "This pass
- * is valid for 6 months" (and the buyer's fields, which Figma doesn't draw there but the Worker asks for). Choosing adds it to the bag in place of any other, and the checkout is quoted again (Figma's
- * own description); WQ130: shown only when the Worker's quote says so.
+ * place: one of the two). State=pass: its line "This pass is valid for 6 months". Choosing adds it to the bag in place
+ * of any other, and the checkout is quoted again (Figma's own description); WQ130: shown only when the Worker's quote
+ * says so.
+ *
+ * State=membership also draws the buyer's First name, Last name and Date of birth. They are not here: the section shows
+ * only for a customer who attends a public session (WQ130), whose "You" fields hold both (W90d3), and a buyer who
+ * attends nothing gives them in Contact (W90d7, WQ182), which is where the page asks them.
  */
-export function MembershipOfferSection({ choices, value, onChoose, billing, onBilling, buyer, errorAt }: MembershipOfferSectionProps) {
+export function MembershipOfferSection({ choices, value, onChoose, billing, onBilling }: MembershipOfferSectionProps) {
   const name = useId()
   const chosen = choices.find((choice) => choice.value === value) ?? null
   const options = [{ value: NO_OFFER, label: COPY.noSelection }, ...choices.map((choice) => ({ value: choice.value, label: choice.label }))]
@@ -70,37 +64,6 @@ export function MembershipOfferSection({ choices, value, onChoose, billing, onBi
                   </label>,
                 ],
           )}
-        </div>
-      ) : null}
-      {/* A pass needs them too (the Worker asks a date of birth for either: 18 or over), though State=pass draws none. */}
-      {chosen && buyer ? (
-        <div className="flex flex-col gap-8">
-          <div className="flex items-start gap-8">
-            <TextInput
-              className="min-w-0 flex-1"
-              label={COPY.firstName}
-              autoComplete="given-name"
-              maxLength={100}
-              value={buyer.held.firstName ?? buyer.person.firstName}
-              onValue={(firstName) => buyer.onPerson({ firstName })}
-              disabled={buyer.held.firstName !== null}
-              id={fieldIdOf('buyer.firstName')}
-              error={errorAt('buyer.firstName')}
-            />
-            <TextInput
-              className="min-w-0 flex-1"
-              label={COPY.lastName}
-              autoComplete="family-name"
-              maxLength={100}
-              value={buyer.held.lastName ?? buyer.person.lastName}
-              onValue={(lastName) => buyer.onPerson({ lastName })}
-              disabled={buyer.held.lastName !== null}
-              id={fieldIdOf('buyer.lastName')}
-              error={errorAt('buyer.lastName')}
-            />
-          </div>
-          {/* W90d2 (WQ177): it formats as it is typed, "01/01/1980" (DateOfBirthInput). */}
-          <DateOfBirthInput value={buyer.person.dateOfBirth} onValue={(dateOfBirth) => buyer.onPerson({ dateOfBirth })} id={fieldIdOf('buyer.dateOfBirth')} error={errorAt('buyer.dateOfBirth')} />
         </div>
       ) : null}
     </section>

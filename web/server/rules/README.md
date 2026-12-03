@@ -4299,3 +4299,16 @@ Brief W90d6 (WQ188; W90d5 noticed 1 to 6). No migration, no contract change, no 
   unchanged).
 - Pointers (noticed 2, 3): the profile's standard-waiver rule is held by `events/admin.test.ts` "W90d4 (WQ178)" (the
   file `events/needs-disclaimer.test.ts` named before never existed).
+
+## A pass or membership bought alone: the buyer's fields in Contact (W90d7)
+
+Brief W90d7 (WQ182, and WQ181 whole). No migration, no new route; the contract's shape is unchanged (its comments
+say where the fields are now).
+
+- **`offerShown`** (`orders/checkout-quote.ts`) loses W90d3's last exception: a membership or pass already in the bag
+  whose buyer still owed their own details kept "Add a membership or pass" on show, its fields being then the only
+  place the checkout drew them. The page now asks them in Contact, so the section shows for one in the bag only when
+  it was chosen in the section itself (`offerChosen`) and is still an offer. Display only: never a price or a rule.
+- **What the buyer owes is unchanged** (`buyerOwes`): the quote's `contact.dateOfBirthNeeded` says when, a guest's name
+  comes with it, the same words (18 or over: "Everyone must be 18 or over."), and the order asks the same. Held by
+  `orders/checkout-quote.test.ts` "W90d3: the offer and a membership or pass already in the bag (WQ181)".

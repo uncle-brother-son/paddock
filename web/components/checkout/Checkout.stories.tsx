@@ -9,6 +9,7 @@ import { InfoParts } from '@/components/info/InfoParts'
 import { HEALTH_AND_SAFETY, TERMS } from '@/components/info/sample-info'
 import { OverlayTexture } from '@/components/ui/media/Overlay'
 import type { BagQuoteInput, BagQuoteOutput } from '@/contracts/bag'
+import type { CustomerDetails } from '@/lib/checkout/api'
 import { ATTEMPT_STORAGE_KEY, PRESS_STORAGE_KEY } from '@/lib/checkout/attempt'
 import { NO_PERSON, partyFor, type CheckoutFields } from '@/lib/checkout/form'
 import { DURATION_LONG, EASE_SMOOTH } from '@/lib/motion/tokens'
@@ -20,6 +21,7 @@ import {
   ALL_SECTIONS_QUOTE,
   allSectionsAnswer,
   BOB,
+  BUYER_WORDS,
   ERRORS_QUOTE,
   MAX_PUBLIC_BAG,
   MAX_PUBLIC_QUOTE,
@@ -27,6 +29,8 @@ import {
   MEMBER_SESSION_BAG,
   MEMBER_SESSION_QUOTE,
   MEMBER_WITH_PASS_BAG,
+  MEMBERSHIP_ALONE_BAG,
+  membershipAloneAnswerFor,
   memberSessionAnswer,
   memberWithPassQuote,
   MERCH_BAG,
@@ -35,7 +39,10 @@ import {
   NO_TICKS,
   PASS_ALONE_BAG,
   PASS_FROM_ITS_PAGE,
+  PASS_WITH_SESSION_BAG,
+  PASS_WITH_SESSION_QUOTE,
   passAloneAnswer,
+  passAloneAnswerFor,
   SAMPLE_OFFERS,
   SESSION_TICKS,
   TWO_EVENTS_BAG,
@@ -99,6 +106,8 @@ type Frame = {
    * server would answer `readEventWaiver` (app/waiver/actions.ts). Left out, or an event not in it: none to show.
    */
   extraWaivers?: Readonly<Record<string, string>>
+  /** W90d7: what the signed-in account holds (W89b's details), as the page reads it. Left out: Bob, a date of birth held. */
+  details?: CustomerDetails
 }
 
 /** Lenis as the story now on show runs it (`smooth`), for a play function to note what it is asked for. */
@@ -114,7 +123,7 @@ const fakes = (): Faked => {
 /** W90b2: moves the story's sign-in on to its next state (`accounts`), as a sign-in or a log-out does. */
 let nextAccount: () => void = () => {}
 
-function Page({ bag, quote, answer, signedIn = false, accounts, quoteWaitMs, initial, checked = false, summaryOpen = false, contactStart = 'guest', smooth = false, stripe, orders, newEmail = false, extraWaivers = {} }: Frame) {
+function Page({ bag, quote, answer, signedIn = false, accounts, quoteWaitMs, initial, checked = false, summaryOpen = false, contactStart = 'guest', smooth = false, stripe, orders, newEmail = false, extraWaivers = {}, details = BOB }: Frame) {
   const [made] = useState(() => {
     // The story's bag, once: a paid order's lines then leave it, as on the site (W90b2).
     bagStore.setState({ items: bag })
@@ -174,7 +183,7 @@ function Page({ bag, quote, answer, signedIn = false, accounts, quoteWaitMs, ini
         info={INFO}
         readEventWaiver={seams.readEventWaiver}
         ask={seams.ask}
-        askDetails={async () => BOB}
+        askDetails={async () => details}
         askEmail={async (email) => {
           made.emailChecks.push(email)
           return { kind: 'answer', onFile: !newEmail }
@@ -618,28 +627,116 @@ export const ChosenInTheOffer: Story = {
   },
 }
 
-/**
- * W90d3 (WQ181). Not drawn: a pass alone in a guest's bag. They attend nothing, so nothing else on the page asks their
- * name or date of birth: the Worker asks them in the offer's own fields and keeps the section on show for them, with
- * the pass in it. Figma has no checkout like this one (the W90d3 report lists it for a decision).
- */
-export const PassAloneBuyerFields: Story = {
-  name: 'Not drawn: a pass alone, a guest who attends nothing: the section stays for their name and date of birth (WQ181)',
+// --- W90d7 (WQ182, and WQ181 whole). Not drawn (Wayne, 3 Dec: no frame; from the Contact section and the session's
+// "You" fields as drawn, no new styles): a pass or membership bought with nothing the buyer attends. Their name and
+// date of birth, only what is still owed, go in Contact under the email; "Add a membership or pass" never shows for
+// one already in the bag.
+
+const DATE_OF_BIRTH = 'Date of birth (DD/MM/YYYY)'
+
+/** Contact on the page, once the quote has answered. */
+const contactOf = async (canvas: Canvas) => (await canvas.findByRole('heading', { name: 'Contact' })).closest('section') as HTMLElement
+
+/** No offer section, and nothing typed in it ever told to the Worker as chosen there. */
+const noOffer = async (canvasElement: HTMLElement) => {
+  await expect(canvasElement.querySelector('[data-checkout-section="offer"]')).toBeNull()
+  await expect(fakes().quotesAsked.at(-1)?.offerChosen).toBeUndefined()
+}
+
+/** Signed in, the account holding a name but no date of birth (W89b's details). */
+const NO_DATE_OF_BIRTH: CustomerDetails = { ...BOB, dateOfBirth: null }
+
+export const PassAloneGuest: Story = {
+  name: 'Not drawn: a pass alone, a guest: name and date of birth in Contact (WQ182)',
   args: { bag: PASS_ALONE_BAG, quote: passAloneAnswer({ mode: 'checkout' }), answer: passAloneAnswer },
   globals: DESKTOP,
   play: async ({ canvas, canvasElement }) => {
-    const offer = await waitFor(() => {
-      const section = canvasElement.querySelector<HTMLElement>('[data-checkout-section="offer"]')
-      if (!section) throw new Error('The offer section is not on the page')
-      return section
-    })
-    await expect(within(offer).getByRole('combobox', { name: 'Add a Membership or pass' })).toHaveValue('pass:pass-all-10')
-    for (const name of ['First name', 'Last name', 'Date of birth (DD/MM/YYYY)']) await expect(within(offer).getByRole('textbox', { name })).toBeVisible()
+    const contact = await contactOf(canvas)
+    await waitFor(() => expect(within(contact).getByRole('textbox', { name: DATE_OF_BIRTH })).toBeVisible())
+    await expect(contact).toHaveAttribute('data-state', 'if membership in bag')
+    for (const name of ['Email', 'First name', 'Last name']) await expect(within(contact).getByRole('textbox', { name })).toBeVisible()
     // Asked here and nowhere else.
-    await expect(canvas.getAllByRole('textbox', { name: 'Date of birth (DD/MM/YYYY)' })).toHaveLength(1)
-    await expect(fakes().quotesAsked.at(-1)?.offerChosen).toBeUndefined()
+    await expect(canvas.getAllByRole('textbox', { name: DATE_OF_BIRTH })).toHaveLength(1)
+    await expect(canvas.getAllByRole('textbox', { name: 'First name' })).toHaveLength(1)
+    await noOffer(canvasElement)
   },
 }
+
+export const PassAloneGuestPhone: Story = { name: 'Not drawn: a pass alone, a guest, phone (WQ182)', args: PassAloneGuest.args, globals: PHONE, play: PassAloneGuest.play! }
+
+export const MembershipAloneGuest: Story = {
+  name: 'Not drawn: a membership alone, a guest: name and date of birth in Contact (WQ182)',
+  args: { bag: MEMBERSHIP_ALONE_BAG, quote: membershipAloneAnswerFor('guest')({ mode: 'checkout' }), answer: membershipAloneAnswerFor('guest') },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    const contact = await contactOf(canvas)
+    await waitFor(() => expect(within(contact).getByRole('textbox', { name: DATE_OF_BIRTH })).toBeVisible())
+    for (const name of ['First name', 'Last name']) await expect(within(contact).getByRole('textbox', { name })).toBeVisible()
+    await expect(canvas.getByText(/I agree to pay £45 today and £45 monthly/)).toBeVisible()
+    await expect(canvas.getAllByRole('textbox', { name: DATE_OF_BIRTH })).toHaveLength(1)
+    await noOffer(canvasElement)
+  },
+}
+
+export const MembershipAloneGuestPhone: Story = { name: 'Not drawn: a membership alone, a guest, phone (WQ182)', args: MembershipAloneGuest.args, globals: PHONE, play: MembershipAloneGuest.play! }
+
+export const PassAloneNoDateOfBirthHeld: Story = {
+  name: 'Not drawn: a pass alone, signed in, no date of birth on the account: the date alone in Contact (WQ182)',
+  args: { bag: PASS_ALONE_BAG, quote: passAloneAnswerFor('signed in, no date of birth')({ mode: 'checkout' }), answer: passAloneAnswerFor('signed in, no date of birth'), signedIn: true, details: NO_DATE_OF_BIRTH },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    const contact = await contactOf(canvas)
+    await waitFor(() => expect(within(contact).getByRole('textbox', { name: DATE_OF_BIRTH })).toBeVisible())
+    await expect(contact).toHaveAttribute('data-state', 'logged in')
+    await expect(within(contact).getByText('Logged in as Bob')).toBeVisible()
+    // The account holds their name: not asked.
+    await expect(canvas.queryByRole('textbox', { name: 'First name' })).toBeNull()
+    await noOffer(canvasElement)
+    // Typed, it goes as the buyer's; the name is the account's.
+    await userEvent.type(within(contact).getByRole('textbox', { name: DATE_OF_BIRTH }), '02021990')
+    await waitFor(() => expect(fakes().quotesAsked.at(-1)?.buyer).toEqual({ firstName: 'Bob', lastName: 'Test', dateOfBirth: '1990-02-02' }))
+  },
+}
+
+export const PassAloneNoDateOfBirthHeldPhone: Story = { name: 'Not drawn: a pass alone, signed in, no date of birth on the account, phone (WQ182)', args: PassAloneNoDateOfBirthHeld.args, globals: PHONE, play: PassAloneNoDateOfBirthHeld.play! }
+
+export const PassAloneAllHeld: Story = {
+  name: 'A pass alone, signed in with a date of birth held: nothing more in Contact (WQ182)',
+  args: { bag: PASS_ALONE_BAG, quote: passAloneAnswerFor('signed in, date of birth held')({ mode: 'checkout' }), answer: passAloneAnswerFor('signed in, date of birth held'), signedIn: true },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    const contact = await contactOf(canvas)
+    await canvas.findByRole('heading', { name: 'Payment' })
+    await expect(within(contact).getByText('Logged in as Bob')).toBeVisible()
+    await expect(within(contact).queryByRole('textbox')).toBeNull()
+    await expect(canvasElement.querySelector('[data-checkout-buyer]')).toBeNull()
+    await noOffer(canvasElement)
+  },
+}
+
+export const PassAloneAllHeldPhone: Story = { name: 'A pass alone, signed in with a date of birth held, phone (WQ182)', args: PassAloneAllHeld.args, globals: PHONE, play: PassAloneAllHeld.play! }
+
+export const PassBesideSessionAttended: Story = {
+  name: 'A pass beside a session the guest attends: no new fields in Contact, the “You” fields as before (WQ182)',
+  args: { bag: PASS_WITH_SESSION_BAG, quote: PASS_WITH_SESSION_QUOTE },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    const contact = await contactOf(canvas)
+    await canvas.findByRole('heading', { name: 'Payment' })
+    await expect(within(contact).getAllByRole('textbox')).toHaveLength(1)
+    await expect(within(contact).getByRole('textbox', { name: 'Email' })).toBeVisible()
+    await expect(canvasElement.querySelector('[data-checkout-buyer]')).toBeNull()
+    // The session's own "You": name, email, date of birth, once.
+    const session = canvasElement.querySelector<HTMLElement>('[data-checkout-section="session"]')
+    await expect(session).not.toBeNull()
+    await expect(within(session as HTMLElement).getByText('You')).toBeVisible()
+    await expect(canvas.getAllByRole('textbox', { name: DATE_OF_BIRTH })).toHaveLength(1)
+    await expect(within(session as HTMLElement).getByRole('textbox', { name: DATE_OF_BIRTH })).toBeVisible()
+    await noOffer(canvasElement)
+  },
+}
+
+export const PassBesideSessionAttendedPhone: Story = { name: 'A pass beside a session the guest attends, phone (WQ182)', args: PassBesideSessionAttended.args, globals: PHONE, play: PassBesideSessionAttended.play! }
 
 /** Figma "New (Errors)" (975:6575): signed in, Pay pressed with problems: under each field and listed above Pay, each a link to its field. */
 export const NewErrors: Story = {
@@ -862,6 +959,60 @@ export const PayByCardPaid: Story = {
     // The guest's token goes in settle's body, never its address; the attempt is let go once paid.
     await expect(settle?.body).toBe(JSON.stringify({ token: 'guest-token-1' }))
     await expect(orders.kept.has(ATTEMPT_STORAGE_KEY)).toBe(false)
+  },
+}
+
+/** The pass's order, placed and waiting for its card payment (a guest's, with its link token). */
+const PASS_AWAITING_PAYMENT = placed({ orderId: 'order-1', status: 'pending_payment', token: 'guest-token-1', payment: { kind: 'payment', clientSecret: 'pi_1_secret_1', amount: '175.00', savedCard: false } })
+
+/**
+ * W90d7 (WQ182): what the buyer types in Contact is what Pay sends as `buyer`, as before (the order body is the
+ * quote's input: lib/checkout/form.ts `checkoutInput`, lib/checkout/place-order.ts).
+ */
+export const ContactBuyerSentByPay: Story = {
+  name: 'A pass alone, a guest: Pay sends the name and date of birth typed in Contact as the buyer (WQ182)',
+  args: {
+    ...PassAloneGuest.args,
+    newEmail: true,
+    initial: READY_TO_PAY,
+    orders: () => fakeOrders({ order: [PASS_AWAITING_PAYMENT], settle: [settled('paid')] }),
+  },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    const contact = await contactOf(canvas)
+    await userEvent.type(await within(contact).findByRole('textbox', { name: 'First name' }), 'Ann')
+    await userEvent.type(within(contact).getByRole('textbox', { name: 'Last name' }), 'New')
+    await userEvent.type(within(contact).getByRole('textbox', { name: DATE_OF_BIRTH }), '02021990')
+    await waitFor(() => expect(fakes().quotesAsked.at(-1)?.buyer).toEqual({ firstName: 'Ann', lastName: 'New', dateOfBirth: '1990-02-02' }))
+    await typeCard(canvas)
+    await userEvent.click(canvas.getByRole('button', { name: 'Pay Now' }))
+    await waitFor(() => expect(getRouter().push).toHaveBeenLastCalledWith(...CONFIRMATION))
+    const [order] = fakes().orders.sent
+    await expect(order?.address).toBe('/api/v1/shop/orders')
+    const body = JSON.parse(order?.body ?? '{}') as { buyer?: unknown; sessionPass?: unknown }
+    await expect(body.buyer).toEqual({ firstName: 'Ann', lastName: 'New', dateOfBirth: '1990-02-02' })
+    await expect(body.sessionPass).toEqual({ sessionPass: 'pass-all-10' })
+  },
+}
+
+/** W90d7 (WQ182): a date of birth under 18 in Contact is refused on the page, in the Worker's words, and nothing is sent. */
+export const ContactBuyerUnder18: Story = {
+  name: 'A pass alone, a guest under 18: refused in Contact in the existing words, nothing placed (WQ182)',
+  args: { ...PassAloneGuest.args, newEmail: true, initial: { ...READY_TO_PAY, buyer: { ...NO_PERSON, firstName: 'Kid', lastName: 'Young' } }, orders: () => fakeOrders({ order: [PASS_AWAITING_PAYMENT] }) },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    const contact = await contactOf(canvas)
+    await userEvent.type(await within(contact).findByRole('textbox', { name: DATE_OF_BIRTH }), '01012012')
+    await waitFor(() => expect(fakes().quotesAsked.at(-1)?.buyer?.dateOfBirth).toBe('2012-01-01'))
+    await typeCard(canvas)
+    await userEvent.click(canvas.getByRole('button', { name: 'Pay Now' }))
+    const notice = await canvas.findByRole('alert')
+    const link = within(notice).getByRole('link', { name: BUYER_WORDS.under18 })
+    // Under the field too, and the link goes to it.
+    await expect(within(contact).getByText(BUYER_WORDS.under18)).toBeVisible()
+    await userEvent.click(link)
+    await waitFor(() => expect(document.activeElement).toBe(within(contact).getByRole('textbox', { name: DATE_OF_BIRTH })))
+    await expect(fakes().orders.sent).toEqual([])
   },
 }
 
