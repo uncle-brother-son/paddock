@@ -501,6 +501,8 @@ function ringClearance(press: HTMLElement): [number, number] {
  * Confirm's three presses has the ring in the site's colour and width 1px out from it (the site's stands 2px out), with
  * 2px of room before it and 4px after. The ring runs over nothing: 1px clear of the press's own letters, about 1.9px of
  * the word before (it was 1.06px over) and 1px of the full stop after "Disclaimer" and "Conditions" (it was 4px over).
+ * Follow-up (Wayne, 3 Dec): "Event Waiver", followed by a space, has 2px of room after it, not 4px, so the gap before
+ * "for" is no longer about 6.9px; its ring still clears "for" by about 1.9px, and by no more than 2.5px.
  */
 export const ConfirmPressesRingClearsTheWords: Story = {
   name: "W90d6: Confirm's presses: the keyboard's ring clears the words either side",
@@ -510,10 +512,10 @@ export const ConfirmPressesRingClearsTheWords: Story = {
     await canvas.findByRole('heading', { name: 'Payment' })
     await document.fonts.ready
     const measured: Record<string, [number, number]> = {}
-    for (const [tick, name] of [
-      [/Sauna & Cold Plunge Disclaimer/, 'Sauna & Cold Plunge Disclaimer'],
-      [/Event Waiver/, 'Event Waiver'],
-      [/Terms/, 'Terms & Conditions'],
+    for (const [tick, name, roomAfter] of [
+      [/Sauna & Cold Plunge Disclaimer/, 'Sauna & Cold Plunge Disclaimer', '4px'],
+      [/Event Waiver/, 'Event Waiver', '2px'],
+      [/Terms/, 'Terms & Conditions', '4px'],
     ] as const) {
       const box = canvas.getByRole('checkbox', { name: tick })
       const press = canvas.getByRole('button', { name })
@@ -526,7 +528,7 @@ export const ConfirmPressesRingClearsTheWords: Story = {
       await expect([style.outlineStyle, style.outlineWidth, style.outlineOffset]).toEqual(['solid', '2px', '1px'])
       // The site's colour: Text/Primary, the colour a focused press turns (over the short duration).
       await waitFor(() => expect(style.outlineColor).toBe(style.color))
-      await expect([style.marginLeft, style.marginRight]).toEqual(['2px', '4px'])
+      await expect([style.marginLeft, style.marginRight], name).toEqual(['2px', roomAfter])
       measured[name] = ringClearance(press)
     }
     // The letters either side: each clear by at least half a pixel, the full stops after two of them included.
@@ -535,6 +537,8 @@ export const ConfirmPressesRingClearsTheWords: Story = {
       await expect(before, `${name} before: ${words}`).toBeGreaterThanOrEqual(0.5)
       await expect(after, `${name} after: ${words}`).toBeGreaterThanOrEqual(0.5)
     }
+    // "Event Waiver" then "for": a plain space and the 2px of room, not 4px (that measured about 3.9px).
+    await expect(measured['Event Waiver']?.[1], `Event Waiver after: ${words}`).toBeLessThanOrEqual(2.5)
   },
 }
 

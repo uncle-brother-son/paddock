@@ -44,8 +44,12 @@ export function LinkButton({ onClick, children, className, disabled = false }: {
  * straight after ("Disclaimer.", "Conditions.": the stop sits 4px from its word). The site's ring, 4px out with no
  * room, ran 1px over the one and 4px over the other. The Confirm ticks' presses. The waiver page's Log in keeps the
  * site's ring (W90d5).
+ *
+ * `roomAfter` (W90d6 follow-up, Wayne, 3 Dec): 2 for a press followed by a space ("Event Waiver for myself"), whose
+ * ring the space already keeps clear of the next word: 4px there made the gap before "for" about 6.9px. The ring
+ * still clears "for" by about 1.9px. A press followed by a full stop keeps 4.
  */
-export function InlineLinkButton({ onClick, tightRing = false, children }: { onClick: () => void; tightRing?: boolean; children: ReactNode }) {
+export function InlineLinkButton({ onClick, tightRing = false, roomAfter = 4, children }: { onClick: () => void; tightRing?: boolean; roomAfter?: 2 | 4; children: ReactNode }) {
   return (
     <button
       type="button"
@@ -53,7 +57,7 @@ export function InlineLinkButton({ onClick, tightRing = false, children }: { onC
         event.preventDefault()
         onClick()
       }}
-      className={`cursor-pointer underline text-text-muted-primary transition-colors duration-short ease-smooth hover:text-text-primary focus-visible:text-text-primary${tightRing ? ' ml-2 mr-4 focus-visible:outline-offset-1' : ''}`}
+      className={`cursor-pointer underline text-text-muted-primary transition-colors duration-short ease-smooth hover:text-text-primary focus-visible:text-text-primary${tightRing ? ` ml-2 ${roomAfter === 2 ? 'mr-2' : 'mr-4'} focus-visible:outline-offset-1` : ''}`}
     >
       {children}
     </button>
