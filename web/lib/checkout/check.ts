@@ -110,7 +110,8 @@ const ORDER: readonly RegExp[] = [
 
 function rank(path: string): number {
   const found = ORDER.findIndex((pattern) => pattern.test(path))
-  if (found < 0) return ORDER.length
+  // A path the list doesn't name goes last, after the last section (ranks step by 1000).
+  if (found < 0) return ORDER.length * 1000
   // Lines keep their own order: a booking's fields before the next booking's.
   const line = /^(bookings|events)\.(\d+)\./.exec(path)
   return found * 1000 + (line ? Number.parseInt(line[2] ?? '0', 10) : 0)

@@ -116,6 +116,18 @@ describe('what stops Pay (backend log 17)', () => {
     expect(problemAt(problems, 'agreed.terms')).toBe('Please accept the Terms & Conditions')
   })
 
+  it("lists a path the page's order doesn't name last, after the last tick, whatever order it came in", () => {
+    const problems = problemsOf(
+      [
+        { path: 'somethingNew', reason: 'invalid', message: 'Something new is wrong.' },
+        { path: 'bookings.3.guests.0.email', reason: 'required', message: 'Enter an email address.' },
+      ],
+      own({ email: '', ticks: [{ path: 'agreed.terms', ticked: false }] }),
+      COPY.own
+    )
+    expect(problems.map((problem) => problem.path)).toEqual(['contact.email', 'bookings.3.guests.0.email', 'agreed.terms', 'somethingNew'])
+  })
+
   it('asks for both halves of a name the quote takes as one', () => {
     const problems = problemsOf([], own({ names: [{ path: 'events.0.attendees.0', firstName: 'Bob', lastName: '' }] }), COPY.own)
     expect(problems).toEqual([{ path: 'events.0.attendees.0.lastName', message: COPY.own.lastName, fieldId: fieldIdOf('events.0.attendees.0.lastName') }])
