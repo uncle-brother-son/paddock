@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 
+import { readEventWaiver } from '@/app/waiver/actions'
 import { Checkout } from '@/components/checkout/Checkout'
 import { InfoParts } from '@/components/info/InfoParts'
 import type { InfoDocument } from '@/components/info/InfoPopup'
@@ -21,6 +22,10 @@ import { readShopMembershipsKept } from '@/lib/shop/read'
 // Health & Safety and Terms popups show those info pages' own parts (components/info/InfoParts.tsx), the first section
 // open. The Worker records the Health & Safety page's Last updated date as the version accepted (WQ157:
 // server/rules/orders/waiver-version.ts).
+// W90d5 (the W90d4 review's S1): the Event Waiver popup also shows the own waiver of each event the tick accepts,
+// after Events settings' terms. Which events those are is the checkout quote's to say (`eventWaivers`), in the browser,
+// so the page asks for each one's words there, by the event's Sanity id alone, with the guest's waiver page's own read
+// (app/waiver/actions.ts `readEventWaiver`).
 // Kept out of search, as /account is.
 
 export const metadata: Metadata = {
@@ -52,5 +57,5 @@ export default async function CheckoutPage() {
     terms: terms ? { id: 'terms', label: terms.title, title: terms.title, content: <InfoParts page={terms} outline="part" /> } : null,
   }
 
-  return <Checkout offers={offers(memberships.cards, passes, passMonths)} info={info} />
+  return <Checkout offers={offers(memberships.cards, passes, passMonths)} info={info} readEventWaiver={readEventWaiver} />
 }

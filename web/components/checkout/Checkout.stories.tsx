@@ -38,6 +38,8 @@ import {
   passAloneAnswer,
   SAMPLE_OFFERS,
   SESSION_TICKS,
+  TWO_EVENTS_BAG,
+  TWO_EVENTS_QUOTE,
   WITH_MEMBERSHIP_BAG,
   WITH_MEMBERSHIP_QUOTE,
   withMembershipAnswer,
@@ -92,13 +94,18 @@ type Frame = {
   orders?: () => FakeOrders
   /** What the email check answers a guest (WQ140): on file, unless the story says it is a new email. */
   newEmail?: boolean
+  /**
+   * W90d5 (the W90d4 review's S1): each event's own waiver as Sanity holds it, by the event's Sanity id, as the site's
+   * server would answer `readEventWaiver` (app/waiver/actions.ts). Left out, or an event not in it: none to show.
+   */
+  extraWaivers?: Readonly<Record<string, string>>
 }
 
 /** Lenis as the story now on show runs it (`smooth`), for a play function to note what it is asked for. */
 let running: LenisRef | null = null
 
 /** W90b: the faked Stripe and order routes of the story now on show, and what it was asked, for its play function. */
-type Faked = { stripe: FakeStripe; orders: FakeOrders; emailChecks: string[]; codesSent: string[]; quotesAsked: BagQuoteInput[] }
+type Faked = { stripe: FakeStripe; orders: FakeOrders; emailChecks: string[]; codesSent: string[]; quotesAsked: BagQuoteInput[]; extraWaiversAsked: string[] }
 let faked: Faked | null = null
 const fakes = (): Faked => {
   if (!faked) throw new Error('This story has drawn no checkout yet')
@@ -107,11 +114,11 @@ const fakes = (): Faked => {
 /** W90b2: moves the story's sign-in on to its next state (`accounts`), as a sign-in or a log-out does. */
 let nextAccount: () => void = () => {}
 
-function Page({ bag, quote, answer, signedIn = false, accounts, quoteWaitMs, initial, checked = false, summaryOpen = false, contactStart = 'guest', smooth = false, stripe, orders, newEmail = false }: Frame) {
+function Page({ bag, quote, answer, signedIn = false, accounts, quoteWaitMs, initial, checked = false, summaryOpen = false, contactStart = 'guest', smooth = false, stripe, orders, newEmail = false, extraWaivers = {} }: Frame) {
   const [made] = useState(() => {
     // The story's bag, once: a paid order's lines then leave it, as on the site (W90b2).
     bagStore.setState({ items: bag })
-    faked = { stripe: (stripe ?? fakeStripe)(), orders: (orders ?? (() => fakeOrders({})))(), emailChecks: [], codesSent: [], quotesAsked: [] }
+    faked = { stripe: (stripe ?? fakeStripe)(), orders: (orders ?? (() => fakeOrders({})))(), emailChecks: [], codesSent: [], quotesAsked: [], extraWaiversAsked: [] }
     return faked
   })
   const [turn, setTurn] = useState(0)
@@ -146,6 +153,10 @@ function Page({ bag, quote, answer, signedIn = false, accounts, quoteWaitMs, ini
       return answer ? answer(input) : quote
     },
     token: async () => (loggedIn.current ? 'token' : null),
+    readEventWaiver: async (sanityEventId: string) => {
+      made.extraWaiversAsked.push(sanityEventId)
+      return { extraWaiver: extraWaivers[sanityEventId] ?? null }
+    },
   }))
   const page = (
     <main className="flex min-h-dvh flex-col">
@@ -161,6 +172,7 @@ function Page({ bag, quote, answer, signedIn = false, accounts, quoteWaitMs, ini
       <Checkout
         offers={SAMPLE_OFFERS}
         info={INFO}
+        readEventWaiver={seams.readEventWaiver}
         ask={seams.ask}
         askDetails={async () => BOB}
         askEmail={async (email) => {
@@ -225,7 +237,8 @@ export const NewAllSections: Story = {
 // exactly the ticks the answer names, Terms always, and Pay asks only for those.
 const ticksAre = (ticks: NonNullable<BagQuoteOutput['checkout']>['ticks']) => (input: BagQuoteInput): BagQuoteOutput => {
   const answer = allSectionsAnswer(input)
-  return answer.checkout ? { ...answer, checkout: { ...answer.checkout, ticks } } : answer
+  // W90d5: the Worker names the event's own waiver only with the Event Waiver tick (`eventWaivers`).
+  return answer.checkout ? { ...answer, checkout: { ...answer.checkout, ticks, eventWaivers: ticks.eventWaiver ? answer.checkout.eventWaivers : [] } } : answer
 }
 const tickNames = (canvas: ReturnType<typeof within>) =>
   [/Sauna & Cold Plunge Disclaimer/, /Event Waiver/, /Terms/].map((name) => canvas.queryByRole('checkbox', { name }) !== null)
@@ -233,7 +246,7 @@ const tickNames = (canvas: ReturnType<typeof within>) =>
 /** An event with no waiver of its own (as "Aufguss Session with Henry" on the W90d test): no Event Waiver tick. */
 export const TicksEventWithNoWaiverOfItsOwn: Story = {
   name: 'W90d4: an event with no waiver of its own: no Event Waiver tick',
-  args: { ...NewAllSections.args, quote: { ...ALL_SECTIONS_QUOTE, checkout: { ...ALL_SECTIONS_QUOTE.checkout!, ticks: SESSION_TICKS } }, answer: ticksAre(SESSION_TICKS) },
+  args: { ...NewAllSections.args, quote: { ...ALL_SECTIONS_QUOTE, checkout: { ...ALL_SECTIONS_QUOTE.checkout!, ticks: SESSION_TICKS, eventWaivers: [] } }, answer: ticksAre(SESSION_TICKS) },
   globals: DESKTOP,
   play: async ({ canvas }) => {
     await canvas.findByRole('button', { name: 'Pay Now' })
@@ -259,7 +272,7 @@ export const TicksEventAsksOnlyItsOwnWaiver: Story = {
 /** An event that asks for nothing, and no session: the Terms tick alone. */
 export const TicksNothingToSign: Story = {
   name: 'W90d4: an event that asks for nothing: the Terms tick alone',
-  args: { ...NewAllSections.args, quote: { ...ALL_SECTIONS_QUOTE, checkout: { ...ALL_SECTIONS_QUOTE.checkout!, ticks: NO_TICKS } }, answer: ticksAre(NO_TICKS) },
+  args: { ...NewAllSections.args, quote: { ...ALL_SECTIONS_QUOTE, checkout: { ...ALL_SECTIONS_QUOTE.checkout!, ticks: NO_TICKS, eventWaivers: [] } }, answer: ticksAre(NO_TICKS) },
   globals: DESKTOP,
   play: async ({ canvas }) => {
     await canvas.findByRole('button', { name: 'Pay Now' })
@@ -351,6 +364,49 @@ export const TicksOpenTheirPopups: Story = {
     await userEvent.click(canvas.getByRole('button', { name: 'Event Waiver' }))
     await waitFor(() => expect(dialog).toBeVisible())
     await expect(shown()).toEqual(['eventWaiver'])
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(dialog).not.toBeVisible(), { timeout: 3000 })
+  },
+}
+
+/** W90d5: the Aufguss's own waiver as its editor typed it in Sanity: two paragraphs, the first of two lines. */
+const AUFGUSS_EXTRA_WAIVER = 'Aufguss is hot: tell the sauna master if you need to leave.\nStay seated through each round.\n\nDo not take part if you are pregnant.'
+
+/**
+ * W90d5 (the W90d4 review's S1), not drawn: two events in the bag, the Aufguss with a waiver of its own and a talk
+ * with none. The Event Waiver tick's popup shows Events settings' summary, then the Aufguss's own waiver, a paragraph
+ * for each blank line as a guest's waiver page draws it: what the order records the tick against (the event's own
+ * version) is what the customer is shown. The talk's is never asked for: the Worker names the Aufguss alone. Figma's
+ * Event Waiver popup (1301:42398) draws its title only.
+ */
+export const EventWaiverShowsTheEventsOwnWaiver: Story = {
+  name: 'W90d5: two events, one with its own waiver: the Event Waiver popup shows it',
+  args: { bag: TWO_EVENTS_BAG, quote: TWO_EVENTS_QUOTE, extraWaivers: { 'event-aufguss': AUFGUSS_EXTRA_WAIVER, 'event-garden-talk': 'Never shown: this event has no waiver of its own.' } },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { name: 'Payment' })
+    await expect(tickNames(canvas)).toEqual([true, true, true])
+    const dialog = canvasElement.querySelector('[data-info="popup"]') as HTMLElement
+    const words = dialog.querySelector('[data-info-document="eventWaiver"]') as HTMLElement
+    // In the page before the popup opens, once the event's waiver is read: by the Aufguss's Sanity id alone.
+    await waitFor(() => expect(words.querySelectorAll('[data-event-waiver]')).toHaveLength(2))
+    await expect(fakes().extraWaiversAsked).toEqual(['event-aufguss'])
+
+    await userEvent.click(canvas.getByRole('button', { name: 'Event Waiver' }))
+    await waitFor(() => expect(dialog).toBeVisible())
+    await expect(dialog).toHaveAccessibleName('Event Waiver')
+    // The title, Events settings' summary, then the event's own waiver, 32px apart, in that order.
+    await expect([...words.children].map((part) => part.textContent)).toEqual([
+      'Event Waiver',
+      "Events settings' terms.",
+      'Aufguss is hot: tell the sauna master if you need to leave.\nStay seated through each round.',
+      'Do not take part if you are pregnant.',
+    ])
+    const [summary, first, second] = [...words.children].slice(1).map((part) => part.getBoundingClientRect())
+    await expect(Math.round((first?.top ?? 0) - (summary?.bottom ?? 0))).toBe(32)
+    await expect(Math.round((second?.top ?? 0) - (first?.bottom ?? 0))).toBe(32)
+    await expect(within(dialog).getByText('Do not take part if you are pregnant.')).toBeVisible()
+    await expect(within(dialog).queryByText(/Never shown/)).toBeNull()
     await userEvent.keyboard('{Escape}')
     await waitFor(() => expect(dialog).not.toBeVisible(), { timeout: 3000 })
   },

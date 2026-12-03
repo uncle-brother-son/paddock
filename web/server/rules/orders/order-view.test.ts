@@ -607,6 +607,21 @@ describe("W90d4 (WQ178): an event's own switch for the Sauna & Cold Plunge Discl
     expect(await ticks({ products: [{ lineId: 'p-1', product: 'mug', size: null, quantity: 1 }] })).toEqual({ safety: false, eventWaiver: false })
   })
 
+  // Brief W90d5 (the W90d4 review's S1): which events the Event Waiver tick accepts the own waiver of, so the
+  // checkout's popup for it shows each one's words (the order records each at the event's own version).
+  it("W90d5 (S1): the quote names the events whose own waiver the Event Waiver tick accepts, by their Sanity ids, once each, in the bag's order; none when the tick isn't asked", async () => {
+    const named = async (body: Record<string, unknown>) => (await quote(body, null)).checkout?.eventWaivers
+    const moon = { lineId: 'e-moon', event: 'full-moon', places: 1, accountHolderAttending: true, attendees: [you('Ola Event')] }
+    await talkIs('asks', 'no waiver of its own')
+    expect(await named({ events: [talk([you('Ola Event')]), moon] })).toEqual(['full-moon'])
+    await talkIs('does not ask', 'own waiver')
+    expect(await named({ events: [talk([you('Ola Event')]), moon] })).toEqual(['garden-talk', 'full-moon'])
+    expect(await named({ events: [moon, talk([you('Ola Event')])] })).toEqual(['full-moon', 'garden-talk'])
+    // Booked for others only (theirs is the emailed link), or nothing attended: the tick isn't asked, nothing named.
+    expect(await named({ events: [talk([guest('Pip Event'), guest('Quin Event')], { accountHolderAttending: false })] })).toEqual([])
+    expect(await named({ products: [{ lineId: 'p-1', product: 'mug', size: null, quantity: 1 }] })).toEqual([])
+  })
+
   it("the order: an event that doesn't ask is placed with no safety tick and records no standard waiver on the customer's place; one that asks is refused without the tick", async () => {
     const body = () => ({ events: [talk([you('Ola Event')])], contact: { email: emailFor('talk') } })
     await talkIs('asks', 'no waiver of its own')

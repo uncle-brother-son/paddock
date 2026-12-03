@@ -46,6 +46,7 @@ import { askBagQuote, type AskBagQuote, type BagQuote } from '@/lib/shop/bag-quo
 import { pounds } from '@/lib/shop/money'
 import { noteKeepSignedIn, sendCode as sendCodeRoute, signedInLogin, verifyCode as verifyCodeRoute, type SendResult, type VerifyResult } from '@/lib/sign-in/supabase'
 import { SIGN_IN_COPY } from '@/lib/sign-in/words'
+import { waiverParagraphs } from '@/lib/waiver/view'
 
 /** How long "Code sent" stands in Resend code's place (as the sign-in popup's: 6 seconds). */
 const RESENT_FOR_MS = 6000
@@ -79,10 +80,46 @@ const EMPTY_CARD: Record<CardFieldName, CardFieldChange> = { cardNumber: EMPTY_F
 /** No line kept (a stored attempt's answer names no field of this page). */
 const NONE_KEPT: Kept = { bookings: [], events: [], products: [], giftCards: [] }
 
+/** No event's own waiver named (before the quote answers): one list for the page's life, so nothing is read again for it. */
+const NO_EVENT_WAIVERS: readonly string[] = []
+
+/**
+ * W90d5 (the W90d4 review's S1): what the Event Waiver tick's link opens. Events settings' summary (the server's, when
+ * it has one), then the own waiver of each event the tick accepts, each paragraph as a guest's waiver page draws an
+ * event's own waiver (components/waiver/WaiverPage.tsx), 32px apart. Figma's Event Waiver popup (1301:42398) draws its
+ * title alone, no words. With neither, nothing: the link opens nothing.
+ */
+function withEventWaivers(summary: InfoDocument | null, extraWaivers: readonly string[]): InfoDocument | null {
+  if (extraWaivers.length === 0) return summary
+  return {
+    id: summary?.id ?? 'eventWaiver',
+    label: summary?.label ?? COPY.eventWaiverLink,
+    title: summary ? summary.title : COPY.eventWaiverLink,
+    content: (
+      <>
+        {summary?.content}
+        {extraWaivers.flatMap((text, which) =>
+          waiverParagraphs(text).map((paragraph, index) => (
+            <p key={`${which}-${index}`} data-event-waiver="" className="text-copy-14 whitespace-pre-line">
+              {paragraph}
+            </p>
+          ))
+        )}
+      </>
+    ),
+  }
+}
+
 export type CheckoutProps = {
   offers: readonly Offer[]
   /** What each Confirm tick's link opens (W90c2: one popup each, components/info/InfoPopup.tsx); null: nothing to show, and the link opens nothing. */
   info: Record<'safety' | 'eventWaiver' | 'terms', InfoDocument | null>
+  /**
+   * W90d5 (the W90d4 review's S1): an event's own waiver, its Extra Waiver as its editor typed it, asked by the event's
+   * Sanity id alone (app/waiver/actions.ts, the guest's waiver page's own read), for each event the quote names
+   * (`eventWaivers`): the Event Waiver popup shows it after Events settings' summary. Null: none to show.
+   */
+  readEventWaiver: (sanityEventId: string) => Promise<{ extraWaiver: string | null }>
   /** The seams a story or a test gives its own of: the Worker's three reads, the login's token, Supabase's code, Stripe, the order routes. */
   ask?: AskBagQuote
   askDetails?: AskDetails
@@ -158,6 +195,7 @@ const keptOf = <Line extends { leftOut: boolean }>(lines: readonly Line[]): numb
 export function Checkout({
   offers,
   info,
+  readEventWaiver,
   ask = askBagQuote,
   askDetails = askDetailsRoute,
   askEmail = askEmailOnFile,
@@ -474,6 +512,23 @@ export function Checkout({
   // event's own switch); the Event Waiver only for an event of theirs with a waiver of its own. Until W90d4 the page
   // showed both for any session or event the customer attended. Until the quote answers, neither.
   const ticks = checkout?.ticks ?? { safety: false, eventWaiver: false }
+  // W90d5 (the W90d4 review's S1): the events whose own waiver the Event Waiver tick accepts (the quote's
+  // `eventWaivers`). Each one's Extra Waiver is read once for the page's life, by the event's Sanity id alone, as a
+  // guest's waiver page reads it, and the tick's popup shows it after Events settings' summary: the order records the
+  // event's own version, so that is what the customer is shown. Until a read answers (or with none to show) the popup
+  // has what it has.
+  const eventWaiverIds = checkout?.eventWaivers ?? NO_EVENT_WAIVERS
+  const [extraWaivers, setExtraWaivers] = useState<Readonly<Record<string, string | null>>>({})
+  const extraWaiversAsked = useRef(new Set<string>())
+  useEffect(() => {
+    for (const id of eventWaiverIds) {
+      if (extraWaiversAsked.current.has(id)) continue
+      extraWaiversAsked.current.add(id)
+      void readEventWaiver(id)
+        .catch(() => ({ extraWaiver: null }))
+        .then((read) => setExtraWaivers((now) => ({ ...now, [id]: read.extraWaiver })))
+    }
+  }, [eventWaiverIds, readEventWaiver])
 
   // --- W90b: how the customer pays. Stripe is asked for only when a card is (the quote's `cardNeeded`): whether it can
   // be used at all, and (W90d3) each wallet's own button, which says for itself whether it is here.
@@ -842,9 +897,20 @@ export function Checkout({
     }
   }
 
-  // --- The popup the ticks' links open (WQ94). W90c2 (WQ156): one document each, as Figma draws them (no tabs).
+  // --- The popup the ticks' links open (WQ94). W90c2 (WQ156): one document each, as Figma draws them (no tabs). W90d5
+  // (S1): the Event Waiver's is Events settings' summary, then the own waiver of each event the tick accepts.
+  const opens: Record<'safety' | 'eventWaiver' | 'terms', InfoDocument | null> = {
+    ...info,
+    eventWaiver: withEventWaivers(
+      info.eventWaiver,
+      eventWaiverIds.flatMap((id) => {
+        const text = extraWaivers[id]
+        return text ? [text] : []
+      })
+    ),
+  }
   const documents = (['safety', 'eventWaiver', 'terms'] as const).flatMap((key) => {
-    const document = info[key]
+    const document = opens[key]
     return document ? [document] : []
   })
   const [infoOpen, setInfoOpen] = useState<string | null>(null)
@@ -1131,7 +1197,8 @@ export function Checkout({
               errors={{ terms: errorAt('agreed.terms'), safety: errorAt('agreed.safety'), eventWaiver: errorAt('agreed.eventWaiver') }}
               onOpen={(page) => {
                 // A document Sanity doesn't hold (or couldn't be read) has no popup to open.
-                if (info[page]) setInfoOpen(info[page].id)
+                const document = opens[page]
+                if (document) setInfoOpen(document.id)
               }}
               // The page's own problems first (each a link to its field); with none, what the last press came to; with
               // neither, that the wallet they were paying with has gone (W90d3).

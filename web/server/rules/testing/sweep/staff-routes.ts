@@ -183,6 +183,8 @@ const STAFF_PATTERNS: Array<{ pattern: RegExp; load: () => Promise<unknown>; par
   { pattern: /^\/api\/v1\/staff\/bookings\/([^/]+)\/detail$/, load: () => import('@/app/api/v1/staff/bookings/[bookingId]/detail/route'), params: (m) => ({ bookingId: decodeURIComponent(m[1] ?? '') }) },
   { pattern: /^\/api\/v1\/staff\/bookings\/([^/]+)\/check-in$/, load: () => import('@/app/api/v1/staff/bookings/[bookingId]/check-in/route'), params: (m) => ({ bookingId: decodeURIComponent(m[1] ?? '') }) },
   { pattern: /^\/api\/v1\/staff\/bookings\/guests\/([^/]+)\/waiver$/, load: () => import('@/app/api/v1/staff/bookings/guests/[guestId]/waiver/route'), params: (m) => ({ guestId: decodeURIComponent(m[1] ?? '') }) },
+  // W90d5 (WQ187): the staff app's thin sendWaiverEmail, on a guest's place and (below) an attendee's.
+  { pattern: /^\/api\/v1\/staff\/bookings\/guests\/([^/]+)\/waiver-email$/, load: () => import('@/app/api/v1/staff/bookings/guests/[guestId]/waiver-email/route'), params: (m) => ({ guestId: decodeURIComponent(m[1] ?? '') }) },
   { pattern: /^\/api\/v1\/staff\/bookings\/addon-lines\/([^/]+)\/prepared$/, load: () => import('@/app/api/v1/staff/bookings/addon-lines/[lineId]/prepared/route'), params: (m) => ({ lineId: decodeURIComponent(m[1] ?? '') }) },
   { pattern: /^\/api\/v1\/staff\/bookings\/(?!addon-prep$|waiver-gaps$|day-conflict$)([^/]+)$/, load: () => import('@/app/api/v1/staff/bookings/[bookingId]/route'), params: (m) => ({ bookingId: decodeURIComponent(m[1] ?? '') }) },
   // W51: the staff app's thin blockDay, unblockDay and setSessionBand for a day (each with its quote); blockSession,
@@ -208,6 +210,7 @@ const STAFF_PATTERNS: Array<{ pattern: RegExp; load: () => Promise<unknown>; par
   { pattern: /^\/api\/v1\/staff\/catalog\/events\/([^/]+)\/active$/, load: () => import('@/app/api/v1/staff/catalog/events/[eventId]/active/route'), params: (m) => ({ eventId: decodeURIComponent(m[1] ?? '') }) },
   { pattern: /^\/api\/v1\/staff\/events\/attendees\/([^/]+)\/check-in\/undo$/, load: () => import('@/app/api/v1/staff/events/attendees/[attendeeId]/check-in/undo/route'), params: (m) => ({ attendeeId: decodeURIComponent(m[1] ?? '') }) },
   { pattern: /^\/api\/v1\/staff\/events\/attendees\/([^/]+)\/waiver$/, load: () => import('@/app/api/v1/staff/events/attendees/[attendeeId]/waiver/route'), params: (m) => ({ attendeeId: decodeURIComponent(m[1] ?? '') }) },
+  { pattern: /^\/api\/v1\/staff\/events\/attendees\/([^/]+)\/waiver-email$/, load: () => import('@/app/api/v1/staff/events/attendees/[attendeeId]/waiver-email/route'), params: (m) => ({ attendeeId: decodeURIComponent(m[1] ?? '') }) },
   { pattern: /^\/api\/v1\/staff\/events\/([^/]+)\/attendees$/, load: () => import('@/app/api/v1/staff/events/[eventId]/attendees/route'), params: (m) => ({ eventId: decodeURIComponent(m[1] ?? '') }) },
   // W53: the staff app's thin getOrderLineItems and setOrderLineItemFulfilled (`orders/lines/:lineItemId/...`: an
   // order's own paths are `orders/:orderId/...`, never `orders/lines`). getOrders is the exact path above.

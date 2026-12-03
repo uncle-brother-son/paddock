@@ -654,6 +654,9 @@ export const ADMIN_ACTIONS = [
   'event_attendee.check_in_undone',
   'event_attendee.waiver_set',
   'order_line.fulfilled_set',
+  // W90d5 (WQ187): Send waiver email, a guest's waiver invite sent by hand (waivers/staff-waiver-email.ts).
+  'booking.guest_waiver_emailed',
+  'event_attendee.waiver_emailed',
 ] as const
 export const adminActionSchema = z.enum(ADMIN_ACTIONS)
 export type AdminAction = z.infer<typeof adminActionSchema>
@@ -1039,8 +1042,12 @@ export type ScheduleSlotRemoveRouteInput = z.infer<typeof scheduleSlotRemoveRout
 // Every field the old function checked for itself is loose, so the rule answers in the old words. Kept last, so the
 // staff app's generated types keep their order.
 
-/** `GET catalog/events`: getEvents' rows, each with its stamp, which the edit dialog sends back with a save. */
-export const eventListRouteOutputSchema = z.array(adminGetEventsOutputSchema.element.extend({ stamp: z.string() }))
+/**
+ * `GET catalog/events`: getEvents' rows, each with its stamp, which the edit dialog sends back with a save. W90d5 (brief
+ * item 4): each also says `needs_disclaimer`, the event's switch for the Sauna & Cold Plunge Disclaimer (W90d4, WQ178),
+ * so Catalog → Events can mark an event that doesn't ask for it. Only this list: an edit's answer has no such field.
+ */
+export const eventListRouteOutputSchema = z.array(adminGetEventsOutputSchema.element.extend({ needs_disclaimer: z.boolean(), stamp: z.string() }))
 export type EventListRouteOutput = z.infer<typeof eventListRouteOutputSchema>
 
 /**

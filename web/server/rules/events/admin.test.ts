@@ -186,7 +186,8 @@ describe('the events list (GET catalog/events)', () => {
     const sooner = await fixtures.event(db, { name: 'C sooner', access: 'members_first', public_release_at: '2099-06-10 09:00:00+00' })
     const rows = await listEvents()
     expect(rows.map((row) => row.id)).toEqual([sooner, later, undated])
-    expect(Object.keys(rows[0] ?? {}).sort()).toEqual([...Object.keys(adminGetEventsOutputSchema.element.shape), 'stamp'].sort())
+    // W90d5 (brief item 4): and the event's disclaimer switch.
+    expect(Object.keys(rows[0] ?? {}).sort()).toEqual([...Object.keys(adminGetEventsOutputSchema.element.shape), 'needs_disclaimer', 'stamp'].sort())
     expect(rows[0]).toMatchObject({
       name: 'C sooner',
       starts_at: START,
@@ -204,6 +205,19 @@ describe('the events list (GET catalog/events)', () => {
     })
     expect(rows[2]).toMatchObject({ starts_at: null, capacity: null, price_public: null, active: false })
     for (const row of rows) expect(row.stamp).toMatch(/^fields#[0-9a-f]{32}$/)
+  })
+
+  it("W90d5 (brief item 4): each event says whether it asks for the disclaimer, as its switch is now (on unless staff turned it off in Sanity); the stamp doesn't follow it", async () => {
+    const asks = await fixtures.event(db, { name: 'A asks' })
+    const off = await fixtures.event(db, { name: 'B off', needs_disclaimer: false })
+    const switchOf = async () => Object.fromEntries((await listEvents()).map((row) => [row.name, row.needs_disclaimer]))
+    expect(await switchOf()).toEqual({ 'A asks': true, 'B off': false })
+    const stamp = await stampOf(asks)
+    await db.query('UPDATE events SET needs_disclaimer = false WHERE id = $1', [asks])
+    await db.query('UPDATE events SET needs_disclaimer = true WHERE id = $1', [off])
+    expect(await switchOf()).toEqual({ 'A asks': false, 'B off': true })
+    // The switch is Sanity's (the webhook writes it): an edit from a page read before it moved still saves.
+    expect(await stampOf(asks)).toBe(stamp)
   })
 
   it('GB14: the list, the attendee list and today\'s events each refuse an inactive account and a sign-in with no staff row (the old reads asked nobody); plain staff may read all three', async () => {

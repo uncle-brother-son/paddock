@@ -4235,3 +4235,46 @@ missing or null; the order read's event attendee `waiverSigned` may be null; the
   moving under Sign); `orders/checkout-quote.test.ts` "W90d4 (WQ185)" and "W90d4 (WQ178)"; `app/api/sanity/webhook/
   route.test.ts` (the switch each way); `email/event-waivers.test.ts`, `email/pictures.test.ts`, `email/outbox.test.ts`;
   `testing/replay-allowances.test.ts` (the recordings made before 041: the column at its start, the list's new field).
+
+## The Event Waiver popup shows each event's own waiver; Send waiver email; the events list's switch (W90d5)
+
+Brief W90d5 (the W90d4 review's S1; WQ187; W90d4 noticed 2; its Studio help text, WQ186, and the waiver page's Log
+in focus ring, W90d4 noticed 3, are outside the rules). No migration. Contract changes: the bag
+quote's checkout answer gains `eventWaivers`; two new staff routes with their own contract (`contracts/waiver-email.ts`,
+exported last); the staff events list's rows say `needs_disclaimer`; `ADMIN_ACTIONS` gains two actions (43 in all).
+
+- **The Event Waiver popup** (S1; `orders/bag-quote.ts` `orderWaiverTicks`, `components/checkout/Checkout.tsx`): the
+  quote names the events whose own waiver the Event Waiver tick accepts (`eventWaivers`: the Sanity ids of the kept
+  event lines the customer attends that have a waiver of their own, each once, in the bag's order: the same events the
+  tick is asked for and the order records it against). The checkout reads each one's words once, by the waiver page's
+  own server action (`app/waiver/actions.ts` `readEventWaiver`), and the popup shows them after Events settings'
+  summary, a paragraph for each blank line, as a guest's waiver page does. A read that fails leaves the popup as it was.
+- **Send waiver email** (WQ187; `waivers/staff-waiver-email.ts`, `email/outbox.ts` `queueInviteByHand`; `POST
+  /api/v1/staff/bookings/guests/:guestId/waiver-email` and `POST /api/v1/staff/events/attendees/:attendeeId/waiver-email`,
+  any active staff member, idempotent): queues the invite a website order queues (kind `guest_waiver`, the same row and
+  `details`, so the same email, made as it is sent, and the same waiver page) to the place's own email, under a key of
+  its own per press (`guest_waiver:<row>:<press key>`): a second press really sends a second email, the same press sent
+  again writes nothing. Only while the waiver page would ask the place to sign (the same rule: not signed; for an event,
+  the disclaimer while its switch is on or its own waiver at the current version) and before the session or event ends.
+  Answered as data: `sent`, `nothing_to_sign` (signed, nothing asked, or cancelled), `no_email` (none, or only spaces),
+  `ended`. Refused: a place that isn't there (the waiver flags' own reasons and words) and the booker's own place
+  (`account_holder`: the invite is worded for a guest someone else booked, and an order sends the booker none). One
+  transaction: the booking (or the event) held FOR SHARE first, as the waiver flags and Sign hold it; for `sent`, the
+  outbox row and an audit row (`booking.guest_waiver_emailed` / `event_attendee.waiver_emailed`: the press's key and the
+  outbox row's, never the address). The route sends it straight after commit (`sendOwedEmailsNow` by its key); the
+  5-minute schedule sends it if that can't. The email asks the waiver page again as it is sent (`email/compose.ts`), so
+  a guest who signs in between is sent nothing. Words: `waivers/failure-messages.ts` `STAFF_WAIVER_EMAIL_WORDS`.
+- **The events list's switch** (brief item 4; `catalog/events.ts`, `contracts/admin.ts` `eventListRouteOutputSchema`):
+  each row of `GET catalog/events` says `needs_disclaimer`, for Catalog → Events' "No disclaimer" badge. Not in the
+  stamp (Sanity sets it; an edit isn't refused because it moved) and not in an edit's answer. The recordings made before
+  W90d5 have no such field: `LATER_EVENT_ANSWER_FIELDS` (`testing/replay/compare.ts`) passes over it as `true` on a row
+  of a list answer that both sides read as that list's event, as on the attendee list's event since W90d4.
+- Tests: `waivers/staff-waiver-email.test.ts` (sent, a resend, each refusal and outcome, the switch off with no waiver
+  of its own, the same email and page as the order's invite, a guest who signs before it goes, the press and the page
+  held together place by place, the words); `waivers/staff-waiver-email-postgres.test.ts` (real Postgres: a press
+  racing a booking's cancel, or a place's, waits on the booking's or the event's row and then answers nothing to sign,
+  nothing queued; each with its control; a press on each kind of place); `orders/order-view.test.ts` and
+  `orders/checkout-quote.test.ts` "W90d5 (S1)"; `lib/waiver/view.test.ts`; `components/checkout/Checkout.stories.tsx`
+  "W90d5: two events, one with its own waiver"; `events/admin.test.ts` "W90d5 (brief item 4)";
+  `testing/replay-allowances.test.ts` "W90d5"; `admin/helpers.test.ts` (43 actions); `server/staff-app-helpers.test.ts`
+  "W90d5" (the staff app's thin call, its buttons and the badge).

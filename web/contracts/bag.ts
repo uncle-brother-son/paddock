@@ -414,6 +414,13 @@ export const bagCheckoutAnswerSchema = z.strictObject({
    */
   ticks: z.strictObject({ safety: z.boolean(), eventWaiver: z.boolean() }),
   /**
+   * W90d5 (the W90d4 review's S1): the events the Event Waiver tick accepts the own waiver of (`ticks.eventWaiver`), by
+   * their Sanity ids, each once, in the bag's order. The tick's popup shows each one's Extra Waiver after Events
+   * settings' summary, as a guest's waiver page does, so the order records (at the event's own version) what was shown.
+   * Empty when that tick isn't asked.
+   */
+  eventWaivers: z.array(sanityId),
+  /**
    * W90a2 (WQ149): what the booking panel's Book now does with this order. `direct`: it is placed at once, with no
    * checkout (signed in; only session bookings, each for the customer alone and kept; nothing to pay and no card
    * needed; a date of birth held; and the current Health & Safety version, with the Terms, accepted at checkout on an

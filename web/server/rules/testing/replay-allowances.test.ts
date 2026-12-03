@@ -185,8 +185,8 @@ describe("W90d4 (WQ178, brief item 1): the event attendee list's event says whet
   const event = (extra: Row = {}): Row => ({ id: 'events#1', name: 'Full Moon Sauna', has_extra_waiver: true, refund_cutoff_at: null, ...extra })
   const answer = (shown: Row, more: Row = {}): Recording => recording({}, [{ success: true }, { event: shown, checkInWindow: 'open', bookings: [], ...more }])
 
-  it('names one answer field, of one read', () => {
-    expect(LATER_EVENT_ANSWER_FIELDS).toEqual({ needs_disclaimer: "the event attendee list's event (events.attendees)" })
+  it('names one answer field, of two reads (W90d5: the events list too)', () => {
+    expect(LATER_EVENT_ANSWER_FIELDS).toEqual({ needs_disclaimer: "the event attendee list's event (events.attendees) and each row of the events list (events.list)" })
   })
 
   it("the list's event the recording holds without it, now asking for the disclaimer: no difference", () => {
@@ -206,5 +206,28 @@ describe("W90d4 (WQ178, brief item 1): the event attendee list's event says whet
     expect(compareRecordings(answer(event({ needs_disclaimer: true })), answer(event({ needs_disclaimer: false })))).toEqual([
       { path: '.results[1].event.needs_disclaimer', expected: true, actual: false },
     ])
+  })
+})
+
+describe('W90d5 (brief item 4): each row of the events list says it too (LATER_EVENT_ANSWER_FIELDS)', () => {
+  const row = (extra: Row = {}): Row => ({ id: 'events#1', name: 'Full Moon Sauna', has_extra_waiver: false, refund_cutoff_at: null, places_booked: 0, ...extra })
+  const list = (...rows: Row[]): Recording => recording({}, [[...rows]])
+
+  it('a list row the recording holds without it, now asking for the disclaimer: no difference', () => {
+    expect(compareRecordings(list(row()), list(row({ needs_disclaimer: true })))).toEqual([])
+    expect(compareRecordings(list(row(), row({ id: 'events#2' })), list(row({ needs_disclaimer: true }), row({ id: 'events#2', needs_disclaimer: true })))).toEqual([])
+  })
+
+  it("anything else is a difference: switched off, not a yes or no, a row that is no events list's, an answer that is no list", () => {
+    for (const odd of [false, 'true', null, 1]) {
+      expect(compareRecordings(list(row()), list(row({ needs_disclaimer: odd }))), String(odd)).toEqual([{ path: '.results[0][0].needs_disclaimer', expected: undefined, actual: odd }])
+    }
+    // A list row with no places booked, or no extra-waiver flag, is some other list's (products, add-ons, orders).
+    const noPlaces: Row = { id: 'events#1', name: 'Full Moon Sauna', has_extra_waiver: false, refund_cutoff_at: null }
+    expect(compareRecordings(list(noPlaces), list({ ...noPlaces, needs_disclaimer: true }))).toHaveLength(1)
+    expect(compareRecordings(list({ id: 'products#1', places_booked: 0 }), list({ id: 'products#1', places_booked: 0, needs_disclaimer: true }))).toHaveLength(1)
+    expect(compareRecordings(recording({}, [row()]), recording({}, [row({ needs_disclaimer: true })]))).toHaveLength(1)
+    // A recording that holds it is compared as any field.
+    expect(compareRecordings(list(row({ needs_disclaimer: true })), list(row({ needs_disclaimer: false })))).toEqual([{ path: '.results[0][0].needs_disclaimer', expected: true, actual: false }])
   })
 })

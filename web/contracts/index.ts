@@ -38,3 +38,5 @@ export * from './checkout'
 export * from './website-order'
 // W89e: the order read (the confirmation page) and a guest's waiver page, last, for the same reason.
 export * from './order-view'
+// W90d5: staff's Send waiver email, last, for the same reason.
+export * from './waiver-email'

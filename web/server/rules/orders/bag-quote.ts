@@ -699,6 +699,7 @@ function checkoutAnswer(input: BagQuoteInput, parts: CheckoutParts): BagCheckout
     today: facts.today,
   })
   if (payment.storeCreditInvalid) fields.push({ path: 'storeCredit.amount', reason: 'invalid', message: fieldWords('invalid', 'storeCredit') })
+  const waivers = orderWaiverTicks(input, facts, { booking: (i) => !(quote.bookings[i]?.leftOut ?? true), event: (j) => !(quote.events[j]?.leftOut ?? true) })
 
   return {
     contact,
@@ -713,8 +714,10 @@ function checkoutAnswer(input: BagQuoteInput, parts: CheckoutParts): BagCheckout
     savedCard: signedIn && ids.customer?.saved_card_last4 ? { brand: ids.customer.saved_card_brand, last4: ids.customer.saved_card_last4 } : null,
     membershipTerms,
     fields,
-    // W90d4 (WQ178): Confirm's waiver ticks, for the sessions and events kept in the order.
-    ticks: orderWaiverTicks(input, facts, { booking: (i) => !(quote.bookings[i]?.leftOut ?? true), event: (j) => !(quote.events[j]?.leftOut ?? true) }),
+    // W90d4 (WQ178): Confirm's waiver ticks, for the sessions and events kept in the order. W90d5 (S1): and the events
+    // whose own waiver the Event Waiver tick accepts, for its popup to show.
+    ticks: { safety: waivers.safety, eventWaiver: waivers.eventWaiver },
+    eventWaivers: waivers.eventWaivers,
     // W90a2 (WQ149): `direct` only once book-now.ts has said so (quoteBag).
     bookNow: 'checkout',
   }
@@ -725,16 +728,21 @@ function checkoutAnswer(input: BagQuoteInput, parts: CheckoutParts): BagCheckout
  * facts read: the sessions and events kept in it (`kept`, by their place in the bag) that the customer attends. An
  * event the read holds nothing for asks the disclaimer (the safe side). Exported for the order (website-order.ts),
  * which keeps every line.
+ *
+ * W90d5 (the W90d4 review's S1): and `eventWaivers`, the events whose own waiver the Event Waiver tick accepts, from
+ * the same events the tick is asked for: their Sanity ids as the bag sends them, each once, in the bag's order. The
+ * checkout's popup for that tick shows each one's Extra Waiver (the quote's `eventWaivers`).
  */
-export function orderWaiverTicks(input: BagQuoteInput, facts: BagExtras, kept: { booking: (i: number) => boolean; event: (j: number) => boolean }): { safety: boolean; eventWaiver: boolean } {
-  return waiverTicks({
-    attendsSession: (input.bookings ?? []).some((line, i) => kept.booking(i) && line.accountHolderAttending !== false),
-    events: (input.events ?? []).flatMap((line, j) => {
-      if (!kept.event(j) || line.accountHolderAttending !== true) return []
-      const row = facts.bag_events?.find((one) => one.position === j)
-      return [{ needsDisclaimer: row?.needs_disclaimer !== false, hasOwnWaiver: row?.has_extra_waiver === true }]
-    }),
+export function orderWaiverTicks(input: BagQuoteInput, facts: BagExtras, kept: { booking: (i: number) => boolean; event: (j: number) => boolean }): { safety: boolean; eventWaiver: boolean; eventWaivers: string[] } {
+  const events = (input.events ?? []).flatMap((line, j) => {
+    if (!kept.event(j) || line.accountHolderAttending !== true) return []
+    const row = facts.bag_events?.find((one) => one.position === j)
+    return [{ sanityEventId: line.event, needsDisclaimer: row?.needs_disclaimer !== false, hasOwnWaiver: row?.has_extra_waiver === true }]
   })
+  return {
+    ...waiverTicks({ attendsSession: (input.bookings ?? []).some((line, i) => kept.booking(i) && line.accountHolderAttending !== false), events }),
+    eventWaivers: [...new Set(events.filter((event) => event.hasOwnWaiver).map((event) => event.sanityEventId))],
+  }
 }
 
 /** The checkout's three kinds of credit, as its ticks name them (WQ129). */

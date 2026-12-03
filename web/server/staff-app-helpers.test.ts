@@ -6187,4 +6187,106 @@ describe('staff app helpers', () => {
       expect(source.match(/\{m\.addon_credits_remaining\}/g)).toHaveLength(1)
     })
   })
+
+  // Brief W90d5 (item 2, WQ187; item 4): Send waiver email is a thin call to the Worker's two routes, every answer as
+  // data but no answer; the button keeps its key after no answer and makes a new one after any answer; the two screens
+  // offer it only on a place that still owes a waiver, before the session or event ends. And the events list's badge.
+  // The rule itself is held in server/rules/waivers/staff-waiver-email.test.ts.
+  describe('W90d5: Send waiver email, and the events list says No disclaimer', () => {
+    const PLACE = '44444444-4444-4444-8444-444444444444'
+    const INACTIVE = 'This staff account is inactive. Ask an admin to reactivate it.'
+    const NO_ANSWER = "Sending the waiver email didn't get an answer, so it may or may not have gone. Press Send waiver email again: it won't send this one twice."
+    const fn = async () => (await import(/* @vite-ignore */ path.join(appDir, 'backend/paddock/sendWaiverEmail'))).default as (req: { params: Record<string, unknown>; user: typeof user }) => Promise<unknown>
+    const refused = (code: string, reason: string, message: string) => ({ data: { ok: false, error: { code, message, details: { reason, message, action: 'booking.guest_waiver_emailed' } }, requestId: 'worker-request' } })
+    const sent = () => rawRequest.mock.calls[0]?.[0] as { path: string; method: string; body?: unknown; headers: Record<string, string> }
+    const component = (name: string) => readFileSync(path.join(appDir, 'frontend/components', name), 'utf8')
+    const page = (name: string) => readFileSync(path.join(appDir, 'frontend/pages', name), 'utf8')
+    const util = (name: string) => import(/* @vite-ignore */ path.join(appDir, 'frontend/utils', name))
+
+    it.each([
+      ['guest', `/api/v1/staff/bookings/guests/${PLACE}/waiver-email`],
+      ['attendee', `/api/v1/staff/events/attendees/${PLACE}/waiver-email`],
+    ])("a %s's press asks only the Worker, on its own route, under the button's key, sending nothing else", async (place, route) => {
+      const query = vi.fn()
+      vi.stubGlobal('paddockData', { query })
+      const answer = { outcome: 'sent', message: 'Waiver email sent to jim@example.com.', email: 'jim@example.com' }
+      rawRequest.mockResolvedValue(success(answer))
+      expect(await (await fn())({ params: { place, id: PLACE, idempotencyKey: 'press-key-from-the-button' }, user })).toEqual(answer)
+      expect(rawRequest).toHaveBeenCalledTimes(1)
+      expect(sent()).toMatchObject({ method: 'POST', path: route, headers: { 'X-Staff-Email': user.email, 'Idempotency-Key': 'press-key-from-the-button' } })
+      expect(sent().body).toEqual({})
+      expect(query).not.toHaveBeenCalled()
+    })
+
+    it('the other three outcomes come back as the Worker answered them, and a refusal as data in its words; only no answer is thrown', async () => {
+      for (const answer of [
+        { outcome: 'nothing_to_sign', message: "This guest's waiver is already signed, so there's nothing to send.", email: null },
+        { outcome: 'no_email', message: 'This guest has no email address, so there is nowhere to send it. They can sign at the desk.', email: null },
+        { outcome: 'ended', message: 'This session has ended, so the waiver can no longer be signed online.', email: null },
+      ]) {
+        rawRequest.mockResolvedValue(success(answer))
+        expect(await (await fn())({ params: { place: 'guest', id: PLACE }, user }), answer.outcome).toEqual(answer)
+      }
+      const booker = "A waiver email goes only to the guests someone booked for, not to the booker's own place. The booker signs at the desk."
+      for (const [code, reason, message] of [
+        ['CONFLICT', 'account_holder', booker],
+        ['NOT_FOUND', 'attendee_not_found', 'This attendee no longer exists.'],
+      ] as const) {
+        rawRequest.mockResolvedValue(refused(code, reason, message))
+        expect(await (await fn())({ params: { place: 'attendee', id: PLACE }, user }), reason).toEqual({ outcome: 'refused', reason, message, email: null })
+      }
+      rawRequest.mockResolvedValue(refusal('FORBIDDEN', INACTIVE))
+      expect(await (await fn())({ params: { place: 'guest', id: PLACE }, user })).toEqual({ outcome: 'refused', reason: 'permission_denied', message: INACTIVE, email: null })
+      rawRequest.mockRejectedValue(new Error('socket hang up'))
+      await expect((await fn())({ params: { place: 'guest', id: PLACE }, user })).rejects.toThrow(new Error(NO_ANSWER))
+      // A place that is neither is never sent.
+      rawRequest.mockReset()
+      await expect((await fn())({ params: { place: 'customer', id: PLACE }, user })).rejects.toThrow('Send waiver email was called without a guest or an attendee.')
+      expect(rawRequest).not.toHaveBeenCalled()
+    })
+
+    it('the button: one key per press, kept after no answer and new after any answer; sent is a success, any other answer reads the screen again; no email says so and sends nothing', () => {
+      const button = component('SendWaiverEmailButton.tsx')
+      expect(button).toContain('const { trigger: send } = useSendWaiverEmail()')
+      expect(button).toMatch(/pressKey\.current \?\?= crypto\.randomUUID\(\)\s+try \{\s+const result: SendWaiverEmailResult = await send\(\{ place, id, idempotencyKey: pressKey\.current \}, \{ skipCache: true \}\)\s+\/\/ [^\n]*\n\s+pressKey\.current = null/)
+      // No answer keeps the key: the catch never clears it.
+      const caught = button.slice(button.indexOf('} catch (err) {'), button.indexOf('} finally {'))
+      expect(caught).toContain('toast.error(')
+      expect(caught).not.toContain('pressKey.current')
+      expect(button).toMatch(/if \(result\.outcome === 'sent'\) \{\s+toast\.success\(result\.message\)\s+return\s+\}/)
+      expect(button).toMatch(/if \(result\.outcome === 'refused'\) toast\.error\(result\.message\)\s+else toast\.warning\(result\.message\)\s+onStale\(\)/)
+      // No email on the place: the button says so, can't be pressed, and nothing is sent.
+      expect(button).toMatch(/if \(!email\?\.trim\(\)\) \{\s+return \(\s+<span title=\{NO_EMAIL_TITLE\}>\s+<Button variant="ghost" size="sm" disabled>\s+<MailX className="w-3\.5 h-3\.5" \/>\s+No email\s+<\/Button>/)
+    })
+
+    it("the booking's guest list offers it on a guest the booker booked for, unsigned, on a booking not cancelled, before the session ends; the attendee list on a guest's place with something outstanding, while the event isn't cancelled or over", () => {
+      const detail = component('BookingDetailContent.tsx')
+      expect(detail).toContain('const sessionEnded = booking.end_time.slice(0, 16) <= londonNowWallClock()')
+      expect(detail).toMatch(/\{isCancelled \? null : \([\s\S]{0,400}\{!g\.waiver_accepted && g\.guest_type !== 'account_holder' && !sessionEnded \? \(\s+<SendWaiverEmailButton place="guest" id=\{g\.id\} email=\{g\.guest_email\} onStale=\{\(\) => trigger\(\{ bookingId \}, \{ skipCache: true \}\)\} \/>/)
+      const list = page('EventAttendeesPage.tsx')
+      expect(list).toContain('const waiverEmailOpen = event !== null && !event.cancelled_at && !eventHasEnded(event, londonNowWallClock())')
+      expect(list).toMatch(/\{waiverEmailOpen && a\.attendee_type === 'guest' && hasOutstanding\(a, needsDisclaimer\) \? \(\s+<div className="mt-1">\s+<SendWaiverEmailButton place="attendee" id=\{a\.id\} email=\{a\.email\} disabled=\{rowBusy\} onStale=\{onListStale\} \/>/)
+      // Only on a place still booked: a cancelled place's row is drawn (and returned) before it, with no actions.
+      expect(list.indexOf('<SendWaiverEmailButton')).toBeGreaterThan(list.indexOf('// Cancelled place: kept for history, greyed, no actions.'))
+      expect(list).toContain('onListStale={reload}')
+    })
+
+    it("an event's end is the Worker's rule (ENDED_SQL), now in one place: after ends_at, or after its London date with none; an undated event never", async () => {
+      const { eventHasEnded } = await util('eventAttendance.ts')
+      const evening = { starts_at: '2026-12-01T19:00:00.000Z', ends_at: '2026-12-01T21:00:00.000Z' }
+      expect([eventHasEnded(evening, '2026-12-01T20:59'), eventHasEnded(evening, '2026-12-01T21:00')]).toEqual([false, true])
+      const noEnd = { starts_at: '2026-12-31T19:00:00.000Z', ends_at: null }
+      expect([eventHasEnded(noEnd, '2026-12-31T23:59'), eventHasEnded(noEnd, '2027-01-01T00:00')]).toEqual([false, true])
+      expect(eventHasEnded({ starts_at: null, ends_at: null }, '2099-01-01T00:00')).toBe(false)
+      const events = page('EventsPage.tsx')
+      expect(events).toContain('!eventHasEnded(ev, londonNowWallClock())')
+      expect(events).not.toMatch(/function hasEnded|function nextDay/)
+    })
+
+    it("item 4: the events list marks an event whose disclaimer switch is off, No disclaimer; an edit's answer keeps the list's switch", () => {
+      const events = page('EventsPage.tsx')
+      expect(events).toMatch(/\{eventNeedsDisclaimer\(ev\) \? null : \(\s+<Badge variant="secondary"[^>]*>\s+No disclaimer\s+<\/Badge>\s+\)\}/)
+      expect(events).toMatch(/const needsDisclaimer = updated\.needs_disclaimer \?\? r\.needs_disclaimer\s+return needsDisclaimer === undefined \? updated : \{ \.\.\.updated, needs_disclaimer: needsDisclaimer \}/)
+    })
+  })
 })

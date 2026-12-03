@@ -8,7 +8,7 @@ import { insert } from '@/server/rules/testing/database'
 import { ID, seed } from '@/server/rules/testing/replay/scenarios'
 import { startReplay, type ReplayEnvironment } from '@/server/rules/testing/sweep/run'
 import { FakeStripe } from '@/server/stripe/fake'
-import { quoteBag } from './bag-quote'
+import { orderWaiverTicks, quoteBag, type BagExtras } from './bag-quote'
 import { buyerOwes, choosePayment, creditRowsShown, offerShown, STRIPE_MINIMUM_PENCE, waiverTicks, type SortedCode } from './checkout-quote'
 import { CODE_WORDS } from './checkout-words'
 import { validateGuests } from './guest-validation'
@@ -911,5 +911,32 @@ describe("W90d4 (WQ178): Confirm's waiver ticks (waiverTicks)", () => {
     expect(waiverTicks({ attendsSession: false, events: [own] }).eventWaiver).toBe(true)
     expect(waiverTicks({ attendsSession: false, events: [both] })).toEqual({ safety: true, eventWaiver: true })
     expect(waiverTicks({ attendsSession: false, events: [asks, own] })).toEqual({ safety: true, eventWaiver: true })
+  })
+})
+
+// Brief W90d5 (the W90d4 review's S1): the quote names the events whose own waiver the Event Waiver tick accepts, so
+// the checkout's popup for that tick shows each one's words. Through the routes in orders/order-view.test.ts ("W90d5").
+describe("W90d5 (S1): the events the Event Waiver tick accepts the own waiver of (orderWaiverTicks' eventWaivers)", () => {
+  const line = (event: string, accountHolderAttending = true, lineId = `e-${event}`) => ({ lineId, event, places: 1, accountHolderAttending })
+  const read = (position: number, own: boolean, asks = true) => ({ position, starts_at: '2026-12-27T16:00:00+00:00', has_extra_waiver: own, needs_disclaimer: asks })
+  const facts = (rows: Array<ReturnType<typeof read>>): BagExtras => ({ bag_sessions: null, bag_events: rows, has_live_membership: false })
+  const everyLine = { booking: () => true, event: () => true }
+
+  it("each event attended and kept with a waiver of its own, by its Sanity id, in the bag's order; the switch makes no difference", () => {
+    const input: BagQuoteInput = { mode: 'checkout', events: [line('talk'), line('aufguss'), line('quiz')] }
+    expect(orderWaiverTicks(input, facts([read(0, false), read(1, true), read(2, true, false)]), everyLine)).toEqual({ safety: true, eventWaiver: true, eventWaivers: ['aufguss', 'quiz'] })
+    // None with a waiver of its own: the tick isn't asked, and no event is named.
+    expect(orderWaiverTicks(input, facts([read(0, false), read(1, false), read(2, false)]), everyLine)).toEqual({ safety: true, eventWaiver: false, eventWaivers: [] })
+  })
+
+  it('never an event the customer does not attend, one left out of the order, or one the read holds nothing for', () => {
+    const input: BagQuoteInput = { mode: 'checkout', events: [line('aufguss', false), line('quiz'), line('fire')] }
+    const answer = orderWaiverTicks(input, facts([read(0, true), read(1, true)]), { booking: () => true, event: (j) => j !== 1 })
+    expect(answer).toEqual({ safety: true, eventWaiver: false, eventWaivers: [] })
+  })
+
+  it('the same event twice in the bag is named once', () => {
+    const input: BagQuoteInput = { mode: 'checkout', events: [line('aufguss'), line('aufguss', true, 'e-again')] }
+    expect(orderWaiverTicks(input, facts([read(0, true), read(1, true)]), everyLine).eventWaivers).toEqual(['aufguss'])
   })
 })

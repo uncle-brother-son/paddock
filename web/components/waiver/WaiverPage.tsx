@@ -111,12 +111,18 @@ function PageIntro({ eyebrow, title, note, heading, children }: { eyebrow: strin
  * in at all). In the note's own style, Copy 12 and muted; "Log in" is a press inside the words, drawn as TextLink is
  * (the checkout's InlineLinkButton), that opens the sign-in popup with their email filled in and its code sent, as
  * Save your details' button does for a guest with none (WQ132: lib/frame/sign-in.ts).
+ *
+ * W90d5 (brief item 5; W90d4 noticed 3): the keyboard's focus ring (2px, 2px out: app/globals.css) is wider than this
+ * size's space, so round Log in it touched "account?" and "to". The press stands 2px further from each, so the ring
+ * clears them. Only here: the checkout's own presses are as they were.
  */
 function LogInLine({ email }: { email: string }) {
   return (
     <p data-waiver-log-in="" className="text-copy-12 text-text-muted-primary">
       {COPY.haveAnAccount}
-      <InlineLinkButton onClick={() => signIn({ email })}>{COPY.logIn}</InlineLinkButton>
+      <span className="mx-2">
+        <InlineLinkButton onClick={() => signIn({ email })}>{COPY.logIn}</InlineLinkButton>
+      </span>
       {COPY.toSeeYourBookings}
     </p>
   )

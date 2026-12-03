@@ -476,14 +476,20 @@ export const laterAnswerField = (path: string, key: string, expected: Row, actua
  * `event` of an answer (`.results[i].event`) that both sides read as that list's event (it has `has_extra_waiver` and
  * `refund_cutoff_at`, as only that read's event does), and only as `true`, which every event was before the switch
  * existed. `false`, or the field anywhere else in an answer, is a difference.
+ *
+ * W90d5 (brief item 4): the events list's rows (getEvents, events.list) say it too, for Catalog → Events' badge. Passed
+ * over the same way on a row of an answer that is a list of rows (`.results[i][j]`) that both sides read as that list's
+ * event (it has `has_extra_waiver`, `refund_cutoff_at` and `places_booked`), and only as `true`.
  */
-export const LATER_EVENT_ANSWER_FIELDS: Readonly<Record<string, string>> = { needs_disclaimer: "the event attendee list's event (events.attendees)" }
+export const LATER_EVENT_ANSWER_FIELDS: Readonly<Record<string, string>> = { needs_disclaimer: "the event attendee list's event (events.attendees) and each row of the events list (events.list)" }
 const ANSWER_EVENT_PATH = /^\.results\[\d+\]\.event$/
+const EVENT_LIST_ROW_FIELDS = ['has_extra_waiver', 'refund_cutoff_at', 'places_booked']
+const bothHave = (names: readonly string[], expected: Row, actual: Row): boolean => names.every((name) => name in expected && name in actual)
 export const laterEventAnswerField = (path: string, key: string, expected: Row, actual: Row): boolean =>
-  ANSWER_EVENT_PATH.test(path) &&
   Object.hasOwn(LATER_EVENT_ANSWER_FIELDS, key) &&
-  ['has_extra_waiver', 'refund_cutoff_at'].every((name) => name in expected && name in actual) &&
-  actual[key] === true
+  actual[key] === true &&
+  ((ANSWER_EVENT_PATH.test(path) && bothHave(['has_extra_waiver', 'refund_cutoff_at'], expected, actual)) ||
+    (LIST_ANSWER_ROW_PATH.test(path) && bothHave(EVENT_LIST_ROW_FIELDS, expected, actual)))
 
 /**
  * W86c2 (brief item 2): an event's store credit refund names its event booking (`event_booking_id`), so two events in
@@ -519,7 +525,8 @@ function walk(path: string, expected: unknown, actual: unknown, out: Difference[
       if (!(key in a) && laterNumberedColumn(path, key, b[key])) continue
       // W89e (WQ133): the staff Orders list's rows gained the order's number, which the recording's answers didn't have.
       if (!(key in a) && laterAnswerField(path, key, a, b)) continue
-      // W90d4 (WQ178): the event attendee list's event says whether it asks for the disclaimer, which the recording's didn't.
+      // W90d4 (WQ178): the event attendee list's event says whether it asks for the disclaimer, which the recording's
+      // didn't; W90d5: so does each row of the events list.
       if (!(key in a) && laterEventAnswerField(path, key, a, b)) continue
       if (!(key in a)) out.push({ path: `${path}.${key}`, expected: undefined, actual: b[key] })
       else if (!(key in b)) out.push({ path: `${path}.${key}`, expected: a[key], actual: undefined })

@@ -47,6 +47,8 @@ export const event = defineType({
     }),
     // W90d4 (WQ178). On unless turned off: an event saved before this field existed has no value for it, and reads as
     // on everywhere (the Worker's webhook takes only `false` as off; the switch is drawn on by OnUnlessOffInput).
+    // W90d5 (WQ186): the help ends with what turning it on later does: no email goes out by itself (the staff app's
+    // Send waiver email, WQ187).
     defineField({
       name: 'needsDisclaimer',
       title: 'Needs the Sauna & Cold Plunge Disclaimer',
@@ -54,7 +56,7 @@ export const event = defineType({
       initialValue: true,
       components: { input: OnUnlessOffInput },
       description:
-        'On: everyone attending accepts the Sauna & Cold Plunge Disclaimer, at checkout or by the link emailed to them. Turn it off for an event with no sauna or cold plunge: attendees are then asked only for the Extra Waiver below, if there is one, and for nothing if there is none. A waiver already signed is kept',
+        'On: everyone attending accepts the Sauna & Cold Plunge Disclaimer, at checkout or by the link emailed to them. Turn it off for an event with no sauna or cold plunge: attendees are then asked only for the Extra Waiver below, if there is one, and for nothing if there is none. A waiver already signed is kept. Turned on after people have booked: no email goes out by itself. Send it from the staff app, or they sign at the desk.',
     }),
     defineField({
       name: 'extraWaiver',

@@ -24,6 +24,12 @@ export const NO_TICKS: BagCheckoutAnswer['ticks'] = { safety: false, eventWaiver
 export const SESSION_TICKS: BagCheckoutAnswer['ticks'] = { safety: true, eventWaiver: false }
 export const SESSION_AND_EVENT_TICKS: BagCheckoutAnswer['ticks'] = { safety: true, eventWaiver: true }
 
+/**
+ * W90d5 (the W90d4 review's S1): the events whose own waiver the Event Waiver tick accepts, as the Worker names them
+ * (`eventWaivers`): the Aufguss of Figma's frames, which has one (`SESSION_AND_EVENT_TICKS`).
+ */
+export const AUFGUSS_OWN_WAIVER: BagCheckoutAnswer['eventWaivers'] = ['event-aufguss']
+
 /** A checkout answer with nothing to say but what is given. */
 export const checkoutAnswer = (over: Partial<BagCheckoutAnswer>): BagCheckoutAnswer => ({
   contact: { nameNeeded: false, dateOfBirthNeeded: false },
@@ -39,6 +45,7 @@ export const checkoutAnswer = (over: Partial<BagCheckoutAnswer>): BagCheckoutAns
   membershipTerms: null,
   fields: [],
   ticks: NO_TICKS,
+  eventWaivers: [],
   bookNow: 'checkout',
   ...over,
 })
@@ -131,7 +138,33 @@ export const ALL_SECTIONS_QUOTE = quote(
     giftCards: [{ lineId: 'line-gift', giftCard: 'gift-card', format: 'digital', amount: '60.00', leftOut: false, problem: null }],
   },
   { subtotal: '188.00', postage: { method: 'standard', amount: '5.00', freeOver: '100.00' }, total: '193.00' },
-  checkoutAnswer({ delivery: POSTAGE, membershipOffer: { show: true }, toPay: '193.00', ticks: SESSION_AND_EVENT_TICKS })
+  checkoutAnswer({ delivery: POSTAGE, membershipOffer: { show: true }, toPay: '193.00', ticks: SESSION_AND_EVENT_TICKS, eventWaivers: AUFGUSS_OWN_WAIVER })
+)
+
+// --- W90d5 (the W90d4 review's S1), not drawn: two events in the bag, a place on each for the customer alone: the
+// Aufguss, with a waiver of its own (as Figma's frames draw it), and a talk with none. Both ask for the disclaimer. The
+// Event Waiver tick accepts the Aufguss's own waiver, so the Worker names that event alone (`eventWaivers`), and the
+// tick's popup shows its words after Events settings' summary.
+const TALK_AT = '2026-12-28T18:00:00+00:00'
+const TALK_LINE: BagItem = { lineId: 'line-talk', show: { name: 'Garden Talk', detail: null, picture: null, startsAt: TALK_AT, href: '/events/garden-talk' }, kind: 'event', event: 'event-garden-talk', places: 1 }
+const onePlace = (lineId: string, sanityEvent: string, startsAt: string, price: string): BagQuoteOutput['events'][number] => ({
+  lineId,
+  event: sanityEvent,
+  startsAt,
+  places: [{ who: 'you', priceLevel: 'public', price, publicPrice: price }],
+  price,
+  guestsPrice: null,
+  discount: '0.00',
+  figure: { credits: 0, money: price },
+  placesLeft: 8,
+  leftOut: false,
+  problem: null,
+})
+export const TWO_EVENTS_BAG: BagItem[] = [eventLine(1), TALK_LINE]
+export const TWO_EVENTS_QUOTE = quote(
+  { events: [onePlace('line-event', 'event-aufguss', '2026-12-27T16:00:00+00:00', '25.00'), onePlace('line-talk', 'event-garden-talk', TALK_AT, '10.00')] },
+  { subtotal: '35.00', total: '35.00' },
+  checkoutAnswer({ toPay: '35.00', ticks: SESSION_AND_EVENT_TICKS, eventWaivers: AUFGUSS_OWN_WAIVER })
 )
 
 // --- "New (incl Membership)" 960:21133 / 1177:17876: a guest buying a Core membership, whose credit covers their own
@@ -273,7 +306,7 @@ export function allSectionsAnswer(input: BagQuoteInput): BagQuoteOutput {
   return {
     ...ALL_SECTIONS_QUOTE,
     totals: { ...ALL_SECTIONS_QUOTE.totals, postage: collect ? null : { method: 'express', amount: '10.00', freeOver: '100.00' }, total },
-    checkout: checkoutAnswer({ delivery: collect ? { choice: true, posted: false, collected: true, addressRequired: false, options: [] } : POSTAGE, membershipOffer, toPay: total, ticks: SESSION_AND_EVENT_TICKS }),
+    checkout: checkoutAnswer({ delivery: collect ? { choice: true, posted: false, collected: true, addressRequired: false, options: [] } : POSTAGE, membershipOffer, toPay: total, ticks: SESSION_AND_EVENT_TICKS, eventWaivers: AUFGUSS_OWN_WAIVER }),
   }
 }
 

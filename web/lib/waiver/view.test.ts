@@ -241,6 +241,14 @@ describe('the waiver page’s files', () => {
     expect(action).toContain("readSanity('serviceTypePictures')")
   })
 
+  it("W90d5 (the W90d4 review's S1): the checkout asks for an event's own waiver the same way, in one place, by the Sanity ids the quote names", () => {
+    const checkout = source('components/checkout/Checkout.tsx')
+    expect(checkout).toContain('const eventWaiverIds = checkout?.eventWaivers ?? NO_EVENT_WAIVERS')
+    expect(checkout).toContain('void readEventWaiver(id)')
+    expect(checkout.match(/readEventWaiver\(/g)).toHaveLength(1)
+    expect(source('app/checkout/page.tsx')).toContain('readEventWaiver={readEventWaiver}')
+  })
+
   it('the signed page offers an account only as the read decides (WQ179): the one rule, in the one place', () => {
     const page = source('components/waiver/WaiverPage.tsx')
     expect(page).toContain("const offer = accountOffer(view, account.state.status === 'signed_in')")

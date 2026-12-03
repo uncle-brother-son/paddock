@@ -12,6 +12,8 @@ import { cardPicture, cardPictures, type CardPicture } from '@/lib/shop/cards'
 //
 // W90d3 (WQ180): and the event's picture for the page's booking card, asked the same way and for the same reason.
 // W90d4 (WQ183): and a session's, its session type's first picture, by the session type's Sanity id alone.
+// W90d5 (the W90d4 review's S1): the extra waiver is also the checkout's (app/checkout/page.tsx), for its Event Waiver
+// popup: asked the same way, by the Sanity id of each event the checkout quote names (`eventWaivers`).
 
 /** A Sanity document id: letters, digits, dots, dashes and underscores, never longer than Sanity allows. */
 const LOOKS_LIKE_AN_ID = /^[A-Za-z0-9._-]{1,100}$/

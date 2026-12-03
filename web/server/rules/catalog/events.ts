@@ -65,15 +65,18 @@ const eventStampSql = (alias: string): string => fieldsStampSql(alias, EVENT_DET
 
 // --- The read
 
-/** Upcoming first by start time, events with no date yet last, then by name, as before (and by id, so two alike keep one order). */
+/**
+ * Upcoming first by start time, events with no date yet last, then by name, as before (and by id, so two alike keep one
+ * order). W90d5 (brief item 4): with each event's disclaimer switch, which the edit's answer (eventColumnsSql) leaves out.
+ */
 const EVENT_LIST_SQL = `
-SELECT ${eventColumnsSql('e')}, ${eventStampSql('e')} AS stamp
+SELECT ${eventColumnsSql('e')}, e.needs_disclaimer, ${eventStampSql('e')} AS stamp
   FROM events e
  ORDER BY e.starts_at ASC NULLS LAST, e.name, e.id`
 
 /**
  * getEvents (`GET catalog/events`): every event, for Catalog → Events and New Order's event picker, each with its
- * stamp. Any active staff member.
+ * stamp and (W90d5) its disclaimer switch. Any active staff member.
  */
 export function listEvents(db: Queryable, actor: AdminActor): Promise<EventListRouteOutput> {
   return adminRead<EventRow>(db, { name: 'events.list', needs: 'staff', sql: EVENT_LIST_SQL, times: EVENT_TIMES }, { actor })

@@ -6,7 +6,9 @@
 //    each digital gift card it bought (to its recipient, or the buyer when it is for them), the welcome for a membership
 //    it sold, and the staff's "new order to fulfil" when it holds a product or a physical gift card;
 //  - a guest's waiver signed by their link owes them the signed copy (waivers/guest-waiver.ts), written only when the
-//    guarded statement signed a row.
+//    guarded statement signed a row;
+//  - W90d5 (WQ187): staff pressing Send waiver email on a guest's place owe that guest the invite again
+//    (waivers/staff-waiver-email.ts), each press under a key of its own (`queueInviteByHand`).
 // Staff orders owe nothing here (WQ137 is the website's checkout emails), so no staff recording moves.
 //
 // Each row's key says which email it is (`order_confirmation:<order>`, `guest_waiver:<row>`, ...), unique, so a second
@@ -150,6 +152,45 @@ RETURNING key`
  */
 export async function queueSignedWaiverEmail(tx: Tx, kind: WaiverRowKind, rowId: string): Promise<string | null> {
   const [row] = await tx.query<{ key: string }>(kind === 'guest' ? QUEUE_SIGNED_GUEST_SQL : QUEUE_SIGNED_ATTENDEE_SQL, [rowId])
+  return row?.key ?? null
+}
+
+/**
+ * W90d5 (WQ187): the key of a waiver invite staff send by hand: the order's own invite key and the press's key, so each
+ * press is an email of its own (Resend sends nothing twice under one key) and the same press sent again is not.
+ */
+export const inviteByHandKey = (rowId: string, pressKey: string): string => `guest_waiver:${rowId}:${pressKey}`
+
+/** The invite by hand for a session guest's place: `$2` the key, `$3` the place's own address; the order that made the booking, as the signed copy has. */
+const QUEUE_BY_HAND_GUEST_SQL = `
+INSERT INTO email_outbox (key, kind, order_id, subject_id, recipient, details)
+SELECT $2::text, 'guest_waiver',
+       (SELECT l.order_id FROM order_line_items l WHERE l.booking_id = bg.booking_id AND l.item_type = 'booking' ORDER BY l.created_at, l.id LIMIT 1),
+       bg.id, $3::text, '{"row": "guest"}'::jsonb
+  FROM booking_guests bg
+ WHERE bg.id = $1::uuid
+ON CONFLICT (key) DO NOTHING
+RETURNING key`
+
+/** The same for an event attendee's place. */
+const QUEUE_BY_HAND_ATTENDEE_SQL = `
+INSERT INTO email_outbox (key, kind, order_id, subject_id, recipient, details)
+SELECT $2::text, 'guest_waiver',
+       (SELECT l.order_id FROM order_line_items l WHERE l.event_booking_id = ea.event_booking_id AND l.item_type = 'event' ORDER BY l.created_at, l.id LIMIT 1),
+       ea.id, $3::text, '{"row": "attendee"}'::jsonb
+  FROM event_attendees ea
+ WHERE ea.id = $1::uuid
+ON CONFLICT (key) DO NOTHING
+RETURNING key`
+
+/**
+ * W90d5 (WQ187): the invite a website order queues for a guest (kind `guest_waiver`, the same row and `details`, so the
+ * same email and the same waiver page: compose.ts makes it as it is sent, and sends nothing to a place that has signed
+ * by then), queued by staff by hand (waivers/staff-waiver-email.ts decides whether), under the press's own key. Written
+ * in the caller's transaction. Answers the key written, or null when this press's row was written already.
+ */
+export async function queueInviteByHand(tx: Tx, kind: WaiverRowKind, rowId: string, pressKey: string, recipient: string): Promise<string | null> {
+  const [row] = await tx.query<{ key: string }>(kind === 'guest' ? QUEUE_BY_HAND_GUEST_SQL : QUEUE_BY_HAND_ATTENDEE_SQL, [rowId, inviteByHandKey(rowId, pressKey), recipient])
   return row?.key ?? null
 }
 

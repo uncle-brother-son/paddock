@@ -153,6 +153,31 @@ const PHONE = { viewport: { value: 'mobile', isRotated: false }, theme: 'dark' }
 
 const box = (element: Element) => element.getBoundingClientRect()
 const near = (value: number) => Math.round(value)
+
+/** W90d5 (brief item 5): at least half a pixel of the page between the ring and each letter's box (0.94px with the press's 2px either side; -1.06px, touching, without). */
+const RING_CLEARS_BY = 0.5
+
+/**
+ * W90d5 (brief item 5; W90d4 noticed 3): how far the keyboard's focus ring round the line's press stands clear of the
+ * letters either side, in px: [before it, after it]. The ring reaches its outline's offset and width out from the
+ * press's box; each letter is the box a text range gives it (its advance, so its ink is inside). The line is its
+ * words, the press, then its words (`line.firstChild` and `line.lastChild` the two runs of text).
+ */
+function ringClearance(line: HTMLElement, press: HTMLElement): [number, number] {
+  const style = getComputedStyle(press)
+  const reach = Number.parseFloat(style.outlineOffset) + Number.parseFloat(style.outlineWidth)
+  const letter = (node: ChildNode | null, which: 'last' | 'first'): DOMRect => {
+    const text = node?.textContent ?? ''
+    const at = which === 'last' ? text.trimEnd().length - 1 : text.length - text.trimStart().length
+    const range = document.createRange()
+    range.setStart(node as Node, at)
+    range.setEnd(node as Node, at + 1)
+    return range.getBoundingClientRect()
+  }
+  const ring = box(press)
+  return [ring.left - reach - letter(line.firstChild, 'last').right, letter(line.lastChild, 'first').left - (ring.right + reach)]
+}
+
 /** The page's own fonts are in before anything is measured (a line of capitals differs by a pixel in the stand-in font). */
 const fontsIn = async () => {
   await document.fonts.ready
@@ -1151,6 +1176,11 @@ export const SignedLogInLine: Story = {
     } finally {
       stop()
     }
+    // W90d5 (brief item 5): focused from the keyboard, the site's ring (2px, 2px out) is drawn round Log in, and it
+    // clears the words either side, "account?" and "to", by at least a pixel each (in W90d4 it touched both).
+    await expect([getComputedStyle(logIn).outlineStyle, getComputedStyle(logIn).outlineWidth, getComputedStyle(logIn).outlineOffset]).toEqual(['solid', '2px', '2px'])
+    const clear = ringClearance(line, logIn)
+    await expect(Math.min(...clear), `the ring is ${clear[0].toFixed(2)}px from "account?" and ${clear[1].toFixed(2)}px from "to"`).toBeGreaterThanOrEqual(RING_CLEARS_BY)
     // One or the other: no Save your details beside it. The link was sent nowhere new.
     await expect(canvasElement.querySelector('[data-save-your-details]')).toBeNull()
     await expect(noted().reads).toEqual([LINK])
@@ -1171,6 +1201,13 @@ export const SignedLogInLinePhone: Story = {
     await expect(box(line).right).toBeLessThanOrEqual(374)
     await expect(within(line).getByRole('button', { name: 'Log in' })).toBeVisible()
     await expect(document.documentElement.scrollWidth).toBe(390)
+    // W90d5 (brief item 5): focused from the keyboard, the ring round Log in clears the words either side here too.
+    const logIn = within(line).getByRole('button', { name: 'Log in' })
+    logIn.focus()
+    await userEvent.keyboard('{ArrowRight}')
+    await expect(getComputedStyle(logIn).outlineStyle).toBe('solid')
+    const clear = ringClearance(line, logIn)
+    await expect(Math.min(...clear), `the ring is ${clear[0].toFixed(2)}px from "account?" and ${clear[1].toFixed(2)}px from "to"`).toBeGreaterThanOrEqual(RING_CLEARS_BY)
   },
 }
 
