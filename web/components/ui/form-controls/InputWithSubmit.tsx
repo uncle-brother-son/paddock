@@ -29,7 +29,8 @@ type InputWithSubmitProps = Omit<ComponentPropsWithoutRef<'input'>, 'value' | 'o
  * its left and 6px round the arrow, its words in Copy 14. Its states, as drawn: empty (the prompt in Text/Muted
  * Primary), focus (Surface/Card Selected), full (the words in Text/Primary, and the arrow gains Surface/Card) and
  * error (Surface/Card Error, with the message 8px beneath in Copy 12 and Text/Error). The arrow button is 32px, the
- * nearest spacing token to Figma's 30 (Wayne, 24 Nov).
+ * nearest spacing token to Figma's 30 (Wayne, 24 Nov). WQ190 (Wayne, 3 Dec): State=error (931:9378) now holds the
+ * message in a "Note wrapper" (2086:5278), 16px in at each side with 4px beneath, as Input draws it (Field.tsx).
  *
  * It goes inside the caller's <form>: the arrow is that form's submit button. By the build standards
  * (docs/build-standards.md, section 1: Forms) the prompt is also the field's hidden label, and the message is tied
@@ -70,7 +71,7 @@ export function InputWithSubmit({ label, value, onValue, submitLabel, error = nu
       <BusyNote busy={sending} words={sendingWords} />
       <div aria-live="assertive" className="empty:hidden">
         {error ? (
-          <p id={messageId} className="text-copy-12 text-text-error">
+          <p id={messageId} className="px-16 pb-4 text-copy-12 text-text-error">
             {error}
           </p>
         ) : null}

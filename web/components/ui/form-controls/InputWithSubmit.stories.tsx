@@ -106,7 +106,10 @@ export const Full: Story = {
   },
 }
 
-/** Something is wrong: Surface/Card Error, with the message 8px beneath in Copy 12 and Text/Error, tied to the field and read out at once. */
+/**
+ * Something is wrong: Surface/Card Error, with the message 8px beneath in Copy 12 and Text/Error, tied to the field and
+ * read out at once. WQ190: in Figma's Note wrapper (2086:5278), 16px in at each side with 4px beneath, as Input.
+ */
 export const Wrong: Story = {
   name: 'State=error',
   args: { typed: 'Input', error: 'Error message' },
@@ -118,6 +121,13 @@ export const Wrong: Story = {
       await expect(getComputedStyle(message).color).toBe(painted(field, 'text-text-error', 'color'))
       await expect(getComputedStyle(message).fontSize).toBe('12px')
       await expect(Math.round(message.getBoundingClientRect().top - boxOf(field).getBoundingClientRect().bottom)).toBe(8)
+      // WQ190: the words start 16px in from the field's left edge, the line keeps 16px at its right, and 4px is left
+      // beneath them, the last thing in the component.
+      const words = document.createRange()
+      words.selectNodeContents(message)
+      await expect(Math.round(words.getBoundingClientRect().left - boxOf(field).getBoundingClientRect().left)).toBe(16)
+      await expect([getComputedStyle(message).paddingLeft, getComputedStyle(message).paddingRight, getComputedStyle(message).paddingBottom]).toEqual(['16px', '16px', '4px'])
+      await expect(Math.round(field.closest('[data-input-with-submit]')!.getBoundingClientRect().bottom - message.getBoundingClientRect().bottom)).toBe(0)
       await expect([field.getAttribute('aria-invalid'), field.getAttribute('aria-describedby')]).toEqual(['true', message.id])
       await expect(message.parentElement?.getAttribute('aria-live')).toBe('assertive')
     }

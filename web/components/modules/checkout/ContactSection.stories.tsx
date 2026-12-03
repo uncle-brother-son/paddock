@@ -111,6 +111,38 @@ export const IfMembershipInBagBuyerErrors: Story = {
   },
 }
 
+/**
+ * WQ190: the email's words (InputWithSubmit) and the date's (Input) under each other in Contact: both 16px in from
+ * their field's edge, 8px under it, with 4px beneath, as Figma now draws both.
+ */
+export const IfMembershipInBagEmailAndDateNamed: Story = {
+  name: 'State=if membership in bag, the email and the date of birth named (WQ190)',
+  args: {
+    state: 'if membership in bag',
+    email: 'sam@example',
+    emailError: 'Enter a valid email address.',
+    buyer: { ...buyerAsking({ name: true, dateOfBirth: true }), person: { firstName: 'Kid', lastName: 'Young', dateOfBirth: '01/01/2012' }, errors: { firstName: null, lastName: null, dateOfBirth: 'Everyone must be 18 or over.' } },
+  },
+  play: async ({ canvas }) => {
+    const lines = ['Enter a valid email address.', 'Everyone must be 18 or over.'].map((words) => canvas.getByText(words))
+    const fields = [canvas.getByRole('textbox', { name: 'Email' }), canvas.getByRole('textbox', { name: 'Date of birth (DD/MM/YYYY)' })]
+    const edges = fields.map((field) => (field.closest('[data-input-with-submit]')?.firstElementChild ?? field).getBoundingClientRect())
+    const starts = lines.map((line) => {
+      const words = document.createRange()
+      words.selectNodeContents(line)
+      return words.getBoundingClientRect()
+    })
+    await expect(starts.map((start, at) => Math.round(start.left - (edges[at]?.left ?? 0)))).toEqual([16, 16])
+    await expect(lines.map((line, at) => Math.round(line.getBoundingClientRect().top - (edges[at]?.bottom ?? 0)))).toEqual([8, 8])
+    // 4px from the words' bottom to the field's own bottom (InputWithSubmit pads the line; Input pads its wrapper).
+    const beneath = lines.map((line, at) => {
+      const whole = fields[at]?.closest('[data-input-with-submit], [data-field]')?.getBoundingClientRect().bottom ?? 0
+      return Math.round(whole - (line.getBoundingClientRect().bottom - Number.parseFloat(getComputedStyle(line).paddingBottom)))
+    })
+    await expect(beneath).toEqual([4, 4])
+  },
+}
+
 /** W90d7 (WQ182), not drawn: signed in, the account holding their name but no date of birth: the date alone. */
 export const LoggedInDateOfBirth: Story = {
   name: 'Not drawn: State=logged in, no date of birth on the account (WQ182)',
