@@ -27,6 +27,7 @@ import { audit } from '@/server/audit'
 import type { Db, Queryable } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import type { WaiverLinkKind } from '@/server/http/link-token'
+import { HOLD_BOOKING_OF_GUEST_SQL } from '@/server/rules/bookings/admin'
 import { calendarFacts } from '@/server/rules/orders/order-view'
 import { HEALTH_AND_SAFETY_SLUG } from '@/server/rules/orders/waiver-version'
 import { WAIVER_WORDS } from '@/server/rules/orders/website-words'
@@ -191,9 +192,6 @@ export async function readWaiverView(db: Queryable, row: WaiverRow): Promise<Wai
     },
   }
 }
-
-/** The session booking of a guest's place, held FOR SHARE (as the desk's waiver flag holds it). W90d5: Send waiver email's too. */
-export const HOLD_BOOKING_OF_GUEST_SQL = 'SELECT b.id FROM bookings b WHERE b.id = (SELECT bg.booking_id FROM booking_guests bg WHERE bg.id = $1::uuid) FOR SHARE OF b'
 
 /** Signs a session guest's waiver: only while the booking is live and the session hasn't ended. `$2` the version. */
 const SIGN_GUEST_SQL = `

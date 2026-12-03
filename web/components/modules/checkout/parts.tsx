@@ -37,8 +37,15 @@ export function LinkButton({ onClick, children, className, disabled = false }: {
  * A press inside running words that opens a popup (the Confirm ticks' "Terms & Conditions"): underlined, in the
  * words' own size, Text/Muted Primary turning Text/Primary, as TextLink is drawn. A button, not a link: it opens the
  * page's words over the checkout, and pressing it never ticks the box its words are in.
+ *
+ * `tightRing` (W90d6, W90d5 noticed 1; Wayne, 3 Dec, from pictures of five ways): the keyboard's ring 1px out from
+ * the press, not 2px (the site's colour and width), with 2px of room before the press and 4px after it, so the ring
+ * runs over nothing: 1px clear of the press's own letters, about 1.9px of the word before and 1px of a full stop
+ * straight after ("Disclaimer.", "Conditions.": the stop sits 4px from its word). The site's ring, 4px out with no
+ * room, ran 1px over the one and 4px over the other. The Confirm ticks' presses. The waiver page's Log in keeps the
+ * site's ring (W90d5).
  */
-export function InlineLinkButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+export function InlineLinkButton({ onClick, tightRing = false, children }: { onClick: () => void; tightRing?: boolean; children: ReactNode }) {
   return (
     <button
       type="button"
@@ -46,7 +53,7 @@ export function InlineLinkButton({ onClick, children }: { onClick: () => void; c
         event.preventDefault()
         onClick()
       }}
-      className="cursor-pointer underline text-text-muted-primary transition-colors duration-short ease-smooth hover:text-text-primary focus-visible:text-text-primary"
+      className={`cursor-pointer underline text-text-muted-primary transition-colors duration-short ease-smooth hover:text-text-primary focus-visible:text-text-primary${tightRing ? ' ml-2 mr-4 focus-visible:outline-offset-1' : ''}`}
     >
       {children}
     </button>

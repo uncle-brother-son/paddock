@@ -13,7 +13,7 @@ import { ID, seed } from './replay/scenarios'
 // 041's Down run differs only in the column; 041 applied again is the saved schema, to the last character of the
 // catalogue) and holds what 041 is: no row written, every event true, never empty, the header's own checks, and a
 // column the Worker's own role reads and writes. What the Worker does with it is held where each rule is
-// (server/rules/events/needs-disclaimer.test.ts and the tests it names).
+// (server/rules/events/admin.test.ts, "W90d4 (WQ178)", and the tests it names).
 
 const MIGRATION = path.resolve(__dirname, '../../../../supabase/migrations/041_events_needs_disclaimer.sql')
 const CATALOG_QUERY = readFileSync(path.join(__dirname, 'live-catalog-query.sql'), 'utf8')

@@ -1999,7 +1999,8 @@ Dark: no route, nothing switched, no screen changed. What W49 to W57 build on (G
   staff app function per old function). Each answer is the old function's own, in its field names; each input is
   loose where the old function answered for itself (a word from a set is any text, a number may be empty), so the
   rule refuses in the old words. `adminRefusalDetailsSchema` is every step G refusal's `details` (the reason, the
-  words, the action); `ADMIN_ACTIONS` the 39 audit actions of G-plan 4.6. `replay/w48-contracts.test.ts` holds the
+  words, the action); `ADMIN_ACTIONS` the audit actions (G-plan 4.6's 39; 43 since W90d5, counted by
+  `admin/helpers.test.ts`). `replay/w48-contracts.test.ts` holds the
   file to every call the 271 step G scenarios make of the old functions.
 - **Words**, moved word for word and unused yet: `staff/failure-messages.ts`, `catalog/failure-messages.ts` (with
   the legacy routes' own refusals and the plan price move's), and `admin-failure-messages.ts` in `promo/`,
@@ -4191,7 +4192,8 @@ missing or null; the order read's event attendee `waiverSigned` may be null; the
   outstanding only when the event asks for it (`e.needs_disclaimer AND NOT ea.waiver_accepted`). Used by today's
   events and the waiver gaps, check-in (a place on an event that doesn't ask goes in with nothing signed, and "Mark
   signed" marks nothing standard on it), a guest's waiver link, the waiver emails' queue (`email/outbox.ts`) and the
-  customer profile (`customers/read.ts`, the same words, held to it by its test). The attendee list's event says
+  customer profile (`customers/read.ts`, the same words, held to it by `events/admin.test.ts`, "W90d4 (WQ178)": the
+  customer's profile). The attendee list's event says
   `needs_disclaimer` (the screen reads outstanding itself). A waiver already signed stays as it is everywhere.
 - **The desk's waiver flag**: the standard waiver is neither marked nor revoked on an event that doesn't ask for it
   (`no_standard_waiver`, `EVENT_ADMIN_NEW_WORDS.noStandardWaiver`, alone or with the extra one), by staff or the
@@ -4278,3 +4280,22 @@ exported last); the staff events list's rows say `needs_disclaimer`; `ADMIN_ACTI
   "W90d5: two events, one with its own waiver"; `events/admin.test.ts` "W90d5 (brief item 4)";
   `testing/replay-allowances.test.ts` "W90d5"; `admin/helpers.test.ts` (43 actions); `server/staff-app-helpers.test.ts`
   "W90d5" (the staff app's thin call, its buttons and the badge).
+
+## Each event's name over its own waiver; the waiver email's address trimmed; one hold, one race helper (W90d6)
+
+Brief W90d6 (WQ188; W90d5 noticed 1 to 6). No migration, no contract change, no new route.
+
+- **The Event Waiver popup** (WQ188; `components/checkout/Checkout.tsx` `withEventWaivers`): each event's own waiver
+  has the event's name over it, as the bag's line names it (one event alone is still named); the summary has none.
+  The page's own; nothing new is asked of the Worker or Sanity.
+- **A waiver email's address** (noticed 4; `email/compose.ts` `waiverEmail`): the invite and the signed copy go to the
+  place's email less the spaces round it, as the outbox records it (it was sent as typed). An address of spaces alone
+  falls back to the outbox row's, as an empty one did. Held by `waivers/staff-waiver-email.test.ts` "W90d6".
+- **One hold of a guest's booking** (noticed 5): `HOLD_BOOKING_OF_GUEST_SQL` is the desk's (`bookings/admin.ts`, W48
+  review L2), exported; a guest's Sign (`waivers/guest-waiver.ts`) and Send waiver email import it. The statement is
+  unchanged.
+- **One `finishesWithoutWaitingOn`** (noticed 6): in `testing/admin-race.ts` beside `sessionBlockedBy`, taking `pg` as
+  it does; the race tests of bookings, events and Send waiver email import it (their own copies are gone, the tests
+  unchanged).
+- Pointers (noticed 2, 3): the profile's standard-waiver rule is held by `events/admin.test.ts` "W90d4 (WQ178)" (the
+  file `events/needs-disclaimer.test.ts` named before never existed).

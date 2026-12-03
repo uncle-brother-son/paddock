@@ -378,6 +378,9 @@ const AUFGUSS_EXTRA_WAIVER = 'Aufguss is hot: tell the sauna master if you need 
  * for each blank line as a guest's waiver page draws it: what the order records the tick against (the event's own
  * version) is what the customer is shown. The talk's is never asked for: the Worker names the Aufguss alone. Figma's
  * Event Waiver popup (1301:42398) draws its title only.
+ *
+ * W90d6 (WQ188), not drawn: the Aufguss's words have its name over them (one event alone is still named), an h3 in
+ * Copy 16 under the popup's h2 title, 16px over its words; the summary has none; the talk's name is not in the popup.
  */
 export const EventWaiverShowsTheEventsOwnWaiver: Story = {
   name: 'W90d5: two events, one with its own waiver: the Event Waiver popup shows it',
@@ -395,20 +398,143 @@ export const EventWaiverShowsTheEventsOwnWaiver: Story = {
     await userEvent.click(canvas.getByRole('button', { name: 'Event Waiver' }))
     await waitFor(() => expect(dialog).toBeVisible())
     await expect(dialog).toHaveAccessibleName('Event Waiver')
-    // The title, Events settings' summary, then the event's own waiver, 32px apart, in that order.
-    await expect([...words.children].map((part) => part.textContent)).toEqual([
-      'Event Waiver',
-      "Events settings' terms.",
+    // The title, Events settings' summary, then the event's own waiver under its name, in that order.
+    const [title, summary, aufguss] = [...words.children] as HTMLElement[]
+    await expect(words.children).toHaveLength(3)
+    await expect(title?.textContent).toBe('Event Waiver')
+    await expect(summary?.textContent).toBe("Events settings' terms.")
+    await expect(aufguss?.dataset.eventWaiverOf).toBe('event-aufguss')
+    await expect(eventWaiverParts(aufguss!)).toEqual([
+      'Aufguss Session with Henry',
       'Aufguss is hot: tell the sauna master if you need to leave.\nStay seated through each round.',
       'Do not take part if you are pregnant.',
     ])
-    const [summary, first, second] = [...words.children].slice(1).map((part) => part.getBoundingClientRect())
-    await expect(Math.round((first?.top ?? 0) - (summary?.bottom ?? 0))).toBe(32)
+    // The outline: the popup's title an h2, the event's name an h3 under it (no level skipped); the summary has no name.
+    await expect(within(dialog).getAllByRole('heading').map((heading) => [heading.tagName, heading.textContent])).toEqual([
+      ['H2', 'Event Waiver'],
+      ['H3', 'Aufguss Session with Henry'],
+    ])
+    await expect(within(dialog).getByRole('heading', { level: 3, name: 'Aufguss Session with Henry' })).toHaveClass('text-copy-16')
+    // 32px from the summary to the name, 16px from the name to its words, 32px between its paragraphs.
+    const [name, first, second] = [...aufguss!.querySelectorAll('h3, [data-event-waiver]')].map((part) => part.getBoundingClientRect())
+    await expect(Math.round((name?.top ?? 0) - summary!.getBoundingClientRect().bottom)).toBe(32)
+    await expect(Math.round((first?.top ?? 0) - (name?.bottom ?? 0))).toBe(16)
     await expect(Math.round((second?.top ?? 0) - (first?.bottom ?? 0))).toBe(32)
     await expect(within(dialog).getByText('Do not take part if you are pregnant.')).toBeVisible()
     await expect(within(dialog).queryByText(/Never shown/)).toBeNull()
+    await expect(within(dialog).queryByText('Garden Talk')).toBeNull()
     await userEvent.keyboard('{Escape}')
     await waitFor(() => expect(dialog).not.toBeVisible(), { timeout: 3000 })
+  },
+}
+
+/** W90d6: the name and words of one event's own waiver in the Event Waiver popup, in the order drawn. */
+const eventWaiverParts = (block: HTMLElement): Array<string | null> => [...block.querySelectorAll('h3, [data-event-waiver]')].map((part) => part.textContent)
+
+/**
+ * W90d6 (WQ188), not drawn: both events with a waiver of their own. The Worker names both, in the bag's order, and the
+ * popup shows each event's words under its own name, 32px from the one before.
+ */
+export const EventWaiverNamesEachEvent: Story = {
+  name: 'W90d6: two events, each with its own waiver: each under its own name',
+  args: {
+    bag: TWO_EVENTS_BAG,
+    quote: { ...TWO_EVENTS_QUOTE, checkout: { ...TWO_EVENTS_QUOTE.checkout!, eventWaivers: ['event-aufguss', 'event-garden-talk'] } },
+    extraWaivers: { 'event-aufguss': AUFGUSS_EXTRA_WAIVER, 'event-garden-talk': 'Children must stay with an adult in the garden.' },
+  },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { name: 'Payment' })
+    const dialog = canvasElement.querySelector('[data-info="popup"]') as HTMLElement
+    const words = dialog.querySelector('[data-info-document="eventWaiver"]') as HTMLElement
+    await waitFor(() => expect(words.querySelectorAll('[data-event-waiver]')).toHaveLength(3))
+    await expect(fakes().extraWaiversAsked).toEqual(['event-aufguss', 'event-garden-talk'])
+
+    await userEvent.click(canvas.getByRole('button', { name: 'Event Waiver' }))
+    await waitFor(() => expect(dialog).toBeVisible())
+    const blocks = [...words.querySelectorAll<HTMLElement>('[data-event-waiver-of]')]
+    await expect(blocks.map((block) => block.dataset.eventWaiverOf)).toEqual(['event-aufguss', 'event-garden-talk'])
+    await expect(blocks.map(eventWaiverParts)).toEqual([
+      ['Aufguss Session with Henry', 'Aufguss is hot: tell the sauna master if you need to leave.\nStay seated through each round.', 'Do not take part if you are pregnant.'],
+      ['Garden Talk', 'Children must stay with an adult in the garden.'],
+    ])
+    await expect(within(dialog).getAllByRole('heading').map((heading) => [heading.tagName, heading.textContent])).toEqual([
+      ['H2', 'Event Waiver'],
+      ['H3', 'Aufguss Session with Henry'],
+      ['H3', 'Garden Talk'],
+    ])
+    const [aufguss, talk] = blocks.map((block) => block.getBoundingClientRect())
+    await expect(Math.round((talk?.top ?? 0) - (aufguss?.bottom ?? 0))).toBe(32)
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(dialog).not.toBeVisible(), { timeout: 3000 })
+  },
+}
+
+/**
+ * W90d6 (W90d5 noticed 1): how far the keyboard's ring round a press in a tick's words stands clear of the letters
+ * either side, in px: [before it, after it] (as the waiver page's Log in story measures it). The ring reaches its
+ * outline's offset and width out from the press's box; each letter is the box a text range gives it. A letter on
+ * another line can't meet the ring: Infinity.
+ */
+function ringClearance(press: HTMLElement): [number, number] {
+  const words = press.parentElement as HTMLElement
+  const style = getComputedStyle(press)
+  const reach = Number.parseFloat(style.outlineOffset) + Number.parseFloat(style.outlineWidth)
+  const ring = press.getBoundingClientRect()
+  const letter = (node: ChildNode | null, which: 'last' | 'first'): DOMRect | null => {
+    const text = node?.textContent ?? ''
+    const at = which === 'last' ? text.trimEnd().length - 1 : text.length - text.trimStart().length
+    const range = document.createRange()
+    range.setStart(node as Node, at)
+    range.setEnd(node as Node, at + 1)
+    const found = range.getBoundingClientRect()
+    const middle = (found.top + found.bottom) / 2
+    return middle > ring.top && middle < ring.bottom ? found : null
+  }
+  const before = letter(words.firstChild, 'last')
+  const after = letter(words.lastChild, 'first')
+  return [before ? ring.left - reach - before.right : Infinity, after ? after.left - (ring.right + reach) : Infinity]
+}
+
+/**
+ * W90d6 (W90d5 noticed 1; Wayne, 3 Dec: "Ring 1px out, room 2px/4px"), not drawn: focused from the keyboard, each of
+ * Confirm's three presses has the ring in the site's colour and width 1px out from it (the site's stands 2px out), with
+ * 2px of room before it and 4px after. The ring runs over nothing: 1px clear of the press's own letters, about 1.9px of
+ * the word before (it was 1.06px over) and 1px of the full stop after "Disclaimer" and "Conditions" (it was 4px over).
+ */
+export const ConfirmPressesRingClearsTheWords: Story = {
+  name: "W90d6: Confirm's presses: the keyboard's ring clears the words either side",
+  args: NewAllSections.args,
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    await canvas.findByRole('heading', { name: 'Payment' })
+    await document.fonts.ready
+    const measured: Record<string, [number, number]> = {}
+    for (const [tick, name] of [
+      [/Sauna & Cold Plunge Disclaimer/, 'Sauna & Cold Plunge Disclaimer'],
+      [/Event Waiver/, 'Event Waiver'],
+      [/Terms/, 'Terms & Conditions'],
+    ] as const) {
+      const box = canvas.getByRole('checkbox', { name: tick })
+      const press = canvas.getByRole('button', { name })
+      // From the tick to its press with the keyboard, as a customer moves.
+      box.focus()
+      await userEvent.tab()
+      await expect(document.activeElement).toBe(press)
+      const style = getComputedStyle(press)
+      // 1px out: the press's own letters are inside its box, so the ring is 1px clear of them.
+      await expect([style.outlineStyle, style.outlineWidth, style.outlineOffset]).toEqual(['solid', '2px', '1px'])
+      // The site's colour: Text/Primary, the colour a focused press turns (over the short duration).
+      await waitFor(() => expect(style.outlineColor).toBe(style.color))
+      await expect([style.marginLeft, style.marginRight]).toEqual(['2px', '4px'])
+      measured[name] = ringClearance(press)
+    }
+    // The letters either side: each clear by at least half a pixel, the full stops after two of them included.
+    const words = JSON.stringify(measured)
+    for (const [name, [before, after]] of Object.entries(measured)) {
+      await expect(before, `${name} before: ${words}`).toBeGreaterThanOrEqual(0.5)
+      await expect(after, `${name} after: ${words}`).toBeGreaterThanOrEqual(0.5)
+    }
   },
 }
 

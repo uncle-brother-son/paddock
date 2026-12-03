@@ -88,8 +88,15 @@ const NO_EVENT_WAIVERS: readonly string[] = []
  * it has one), then the own waiver of each event the tick accepts, each paragraph as a guest's waiver page draws an
  * event's own waiver (components/waiver/WaiverPage.tsx), 32px apart. Figma's Event Waiver popup (1301:42398) draws its
  * title alone, no words. With neither, nothing: the link opens nothing.
+ *
+ * W90d6 (WQ188): each event's own waiver has the event's name over it, as the bag's line names it (the name its
+ * section on this page has), one event alone included; the summary has none. Not drawn: the name is the popups'
+ * sub-heading (Copy 16, as the Terms popup's 1301:42862 and components/info/InfoParts.tsx), an h3 under the popup's
+ * h2 title, 16px over its words as the sub-heading is over its line. A name the bag no longer has (the quote not yet
+ * asked again after a change) leaves the words without one.
  */
-function withEventWaivers(summary: InfoDocument | null, extraWaivers: readonly string[]): InfoDocument | null {
+type EventWaiverShown = { event: string; name: string | null; text: string }
+function withEventWaivers(summary: InfoDocument | null, extraWaivers: readonly EventWaiverShown[]): InfoDocument | null {
   if (extraWaivers.length === 0) return summary
   return {
     id: summary?.id ?? 'eventWaiver',
@@ -98,13 +105,18 @@ function withEventWaivers(summary: InfoDocument | null, extraWaivers: readonly s
     content: (
       <>
         {summary?.content}
-        {extraWaivers.flatMap((text, which) =>
-          waiverParagraphs(text).map((paragraph, index) => (
-            <p key={`${which}-${index}`} data-event-waiver="" className="text-copy-14 whitespace-pre-line">
-              {paragraph}
-            </p>
-          ))
-        )}
+        {extraWaivers.map((waiver) => (
+          <div key={waiver.event} data-event-waiver-of={waiver.event} className="flex flex-col gap-16">
+            {waiver.name ? <h3 className="text-copy-16">{waiver.name}</h3> : null}
+            <div className="flex flex-col gap-32">
+              {waiverParagraphs(waiver.text).map((paragraph, index) => (
+                <p key={index} data-event-waiver="" className="text-copy-14 whitespace-pre-line">
+                  {paragraph}
+                </p>
+              ))}
+            </div>
+          </div>
+        ))}
       </>
     ),
   }
@@ -898,14 +910,15 @@ export function Checkout({
   }
 
   // --- The popup the ticks' links open (WQ94). W90c2 (WQ156): one document each, as Figma draws them (no tabs). W90d5
-  // (S1): the Event Waiver's is Events settings' summary, then the own waiver of each event the tick accepts.
+  // (S1): the Event Waiver's is Events settings' summary, then the own waiver of each event the tick accepts. W90d6
+  // (WQ188): each under the event's name, as its line in the bag has it.
   const opens: Record<'safety' | 'eventWaiver' | 'terms', InfoDocument | null> = {
     ...info,
     eventWaiver: withEventWaivers(
       info.eventWaiver,
       eventWaiverIds.flatMap((id) => {
         const text = extraWaivers[id]
-        return text ? [text] : []
+        return text ? [{ event: id, name: eventItems.find((item) => item.event === id)?.show.name ?? null, text }] : []
       })
     ),
   }

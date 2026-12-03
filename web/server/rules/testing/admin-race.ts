@@ -61,6 +61,33 @@ export async function sessionBlockedBy(pg: RealPostgres, holder: number): Promis
   throw new Error('The second press never waited on the first.')
 }
 
+/**
+ * Whether `work` finishes without Postgres ever reporting a session blocked by `holder`. Asked again and again until
+ * `work` has finished, so "it never waited" is what Postgres says, not a guess from timing. W90d6 (W90d5 noticed 6):
+ * the one copy, for the race tests of bookings, events and Send waiver email.
+ */
+export async function finishesWithoutWaitingOn<T>(pg: RealPostgres, holder: number, work: Promise<T>): Promise<{ finished: T } | 'waited'> {
+  let settled: { ok: true; value: T } | { ok: false; error: unknown } | null = null
+  void work.then(
+    (value) => {
+      settled = { ok: true, value }
+    },
+    (error: unknown) => {
+      settled = { ok: false, error }
+    }
+  )
+  for (;;) {
+    const now = settled as { ok: true; value: T } | { ok: false; error: unknown } | null
+    if (now) {
+      if (!now.ok) throw now.error
+      return { finished: now.value }
+    }
+    const blocked = await pg.admin.unsafe<{ pid: number }[]>('SELECT pid FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))', [holder])
+    if (blocked[0]) return 'waited'
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
 /** A press's outcome as a test reads it: its answer, or the reason it was refused (anything else is rethrown). */
 export type PressOutcome<T> = { answered: T } | { refused: string }
 export const outcomeOf = <T>(press: Promise<T>): Promise<PressOutcome<T>> =>

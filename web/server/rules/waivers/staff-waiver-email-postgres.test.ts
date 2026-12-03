@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Db, Tx } from '@/server/db'
 import { lockForBooking } from '@/server/rules/bookings/locks'
 import { cancelEventPlaces } from '@/server/rules/events/cancel-places'
-import { holdingAfter, outcomeOf, pressBy, sessionBlockedBy } from '@/server/rules/testing/admin-race'
+import { finishesWithoutWaitingOn, holdingAfter, outcomeOf, pressBy, sessionBlockedBy } from '@/server/rules/testing/admin-race'
 import { fixtures, insert } from '@/server/rules/testing/database'
 import { deferred, waitingOn } from '@/server/rules/testing/race'
 import { startRealPostgres, type RealPostgres } from '@/server/rules/testing/real-postgres'
@@ -100,29 +100,6 @@ const afterTheCancelsLocks = (sql: string) => sql.includes('FROM (SELECT id, cus
 const cancelPlace = (db: Db, bookingId: string, attendeeId: string) =>
   outcomeOf(cancelEventPlaces(db, bookingId, { attendeeIds: [attendeeId], refund: 'none', confirmed: { refund: 0 } }, { actor: { type: 'staff', id: jo }, requestId: crypto.randomUUID(), canIssueRefunds: true }))
 
-/** Whether `work` finishes without Postgres ever reporting a session blocked by `holder`: asked until `work` has finished. */
-async function finishesWithoutWaitingOn<T>(holder: number, work: Promise<T>): Promise<{ finished: T } | 'waited'> {
-  let settled: { ok: true; value: T } | { ok: false; error: unknown } | null = null
-  void work.then(
-    (value) => {
-      settled = { ok: true, value }
-    },
-    (error: unknown) => {
-      settled = { ok: false, error }
-    }
-  )
-  for (;;) {
-    const now = settled as { ok: true; value: T } | { ok: false; error: unknown } | null
-    if (now) {
-      if (!now.ok) throw now.error
-      return { finished: now.value }
-    }
-    const blocked = await pg.admin.unsafe<{ pid: number }[]>('SELECT pid FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))', [holder])
-    if (blocked[0]) return 'waited'
-    await new Promise((resolve) => setTimeout(resolve, 5))
-  }
-}
-
 /** The invites queued for a place: their keys, address, order and row. */
 const outboxOf = async (rowId: string) =>
   first.query<{ key: string; recipient: string; order_id: string | null; row: string }>("SELECT key, recipient, order_id, details->>'row' AS row FROM email_outbox WHERE subject_id = $1 ORDER BY key", [rowId])
@@ -151,7 +128,7 @@ describe("Send waiver email on a session guest's place against the booking's can
     const booking = await sessionBooking()
     const cancel = heldBookingCancel(booking.id)
     const holder = await cancel.holding
-    const alone = await finishesWithoutWaitingOn(holder, second.query<{ cancelled: boolean; owed: boolean; ended: boolean }>(GUEST_PLACE_SQL, [booking.alex]))
+    const alone = await finishesWithoutWaitingOn(pg, holder, second.query<{ cancelled: boolean; owed: boolean; ended: boolean }>(GUEST_PLACE_SQL, [booking.alex]))
     expect(alone === 'waited' ? alone : alone.finished.map((row) => [row.cancelled, row.owed, row.ended])).toEqual([[false, true, false]])
     cancel.release()
     await cancel.done
@@ -180,7 +157,7 @@ describe("Send waiver email on an event attendee's place against the place's can
     const cancel = holdingAfter(first, afterTheCancelsLocks)
     const cancelled = cancelPlace(cancel.db, booked.bookingId, booked.alex)
     const holder = await cancel.holding
-    const alone = await finishesWithoutWaitingOn(holder, second.query<{ cancelled: boolean; owed: boolean; ended: boolean }>(ATTENDEE_PLACE_SQL, [booked.alex]))
+    const alone = await finishesWithoutWaitingOn(pg, holder, second.query<{ cancelled: boolean; owed: boolean; ended: boolean }>(ATTENDEE_PLACE_SQL, [booked.alex]))
     expect(alone === 'waited' ? alone : alone.finished.map((row) => [row.cancelled, row.owed, row.ended])).toEqual([[false, true, false]])
     cancel.release()
     expect(await cancelled).toMatchObject({ answered: { places: 1 } })

@@ -144,7 +144,7 @@ const EXTRA_WAIVER_OUTSTANDING_SQL = `(e.has_extra_waiver AND (NOT ea.event_waiv
 /**
  * W90d4 (WQ178): an attendee's standard waiver is outstanding only on an event that asks for the Sauna & Cold Plunge
  * Disclaimer (events/attendance.ts, STANDARD_WAIVER_OUTSTANDING_SQL: the same words, held together by
- * events/needs-disclaimer.test.ts). Until W90d4 every event asked for it.
+ * events/admin.test.ts, "W90d4 (WQ178)": the customer's profile). Until W90d4 every event asked for it.
  */
 const STANDARD_WAIVER_OUTSTANDING_SQL = '(e.needs_disclaimer AND NOT ea.waiver_accepted)'
 

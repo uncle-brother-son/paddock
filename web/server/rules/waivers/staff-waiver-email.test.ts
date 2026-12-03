@@ -312,6 +312,24 @@ describe('the same invite, to the same waiver page, by the same rule', () => {
     expect(withoutLink(sent[1]?.html ?? 'order')).toBe(withoutLink(sent[0]?.html ?? 'by hand'))
   })
 
+  it('W90d6 (W90d5 noticed 4): an address typed with spaces round it is sent to trimmed, as the outbox records it', async () => {
+    const booking = await sessionBooking([{ name: 'Sam Test', booker: true }, { name: 'Jim Guest', email: '  jim@example.com ' }], { order: true })
+    const jim = booking.guests[1] as string
+    const place = await eventBooking([{ name: 'Sam Test', booker: true }, { name: 'Ann Guest', email: ' ann@example.com  ' }])
+    const ann = place.attendees[1] as string
+    await toGuest(jim, 'press-one-0123456789')
+    await toAttendee(ann, 'press-ann-0123456789')
+    await db.transaction((tx) => queueOrderEmails(tx, booking.orderId as string))
+    const keys = [`guest_waiver:${jim}:press-one-0123456789`, `guest_waiver:${ann}:press-ann-0123456789`, `guest_waiver:${jim}`]
+    const { sender, sent } = recordingSender()
+    for (const key of keys) expect(await drainOutbox(db, sender, CONFIG, { filter: { key }, limit: 5 }), key).toMatchObject({ sent: 1 })
+    expect(sent.map((email) => [email.key, email.to])).toEqual([
+      [keys[0], 'jim@example.com'],
+      [keys[1], 'ann@example.com'],
+      [keys[2], 'jim@example.com'],
+    ])
+  })
+
   it('a guest who signs before it goes is sent nothing (the email asks the page again as it is sent)', async () => {
     const booking = await sessionBooking([{ name: 'Sam Test', booker: true }, { name: 'Jim Guest' }])
     const jim = booking.guests[1] as string

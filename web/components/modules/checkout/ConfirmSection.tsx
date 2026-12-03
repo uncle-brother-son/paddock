@@ -58,7 +58,7 @@ function Tick({ path, checked, onChange, error, children }: { path: string; chec
  * Terms & Conditions (always). Each tick's link opens its page in a popup (WQ94); it is a button inside the words, so
  * pressing it never ticks the box. W90d4 (WQ178): which of the first two show is the Worker's to say (`ticks`, the
  * checkout quote's): the disclaimer only for an event that asks for it, the Event Waiver only for an event with a
- * waiver of its own.
+ * waiver of its own. W90d6: the presses' keyboard ring runs over none of the words round them (`tightRing`, parts.tsx).
  */
 export function ConfirmSection({ ticks, agreed, onAgreed, errors = {}, onOpen, notice = null, nothingToPay, joining = false, paying, onPay, wallets = null, walletChosen = false, security = null }: ConfirmSectionProps) {
   return (
@@ -67,20 +67,26 @@ export function ConfirmSection({ ticks, agreed, onAgreed, errors = {}, onOpen, n
         {ticks.safety ? (
           <Tick path="agreed.safety" checked={agreed.safety} onChange={(safety) => onAgreed({ safety })} error={errors.safety}>
             {COPY.safetyStart}
-            <InlineLinkButton onClick={() => onOpen('safety')}>{COPY.safetyLink}</InlineLinkButton>
+            <InlineLinkButton onClick={() => onOpen('safety')} tightRing>
+              {COPY.safetyLink}
+            </InlineLinkButton>
             {COPY.safetyEnd}
           </Tick>
         ) : null}
         {ticks.eventWaiver ? (
           <Tick path="agreed.eventWaiver" checked={agreed.eventWaiver} onChange={(eventWaiver) => onAgreed({ eventWaiver })} error={errors.eventWaiver}>
             {COPY.eventWaiverStart}
-            <InlineLinkButton onClick={() => onOpen('eventWaiver')}>{COPY.eventWaiverLink}</InlineLinkButton>
+            <InlineLinkButton onClick={() => onOpen('eventWaiver')} tightRing>
+              {COPY.eventWaiverLink}
+            </InlineLinkButton>
             {COPY.eventWaiverEnd}
           </Tick>
         ) : null}
         <Tick path="agreed.terms" checked={agreed.terms} onChange={(terms) => onAgreed({ terms })} error={errors.terms}>
           {COPY.termsStart}
-          <InlineLinkButton onClick={() => onOpen('terms')}>{COPY.termsLink}</InlineLinkButton>
+          <InlineLinkButton onClick={() => onOpen('terms')} tightRing>
+            {COPY.termsLink}
+          </InlineLinkButton>
           {COPY.termsEnd}
         </Tick>
       </div>

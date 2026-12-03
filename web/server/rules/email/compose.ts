@@ -482,7 +482,8 @@ async function waiverEmail(db: Queryable, row: OutboxRow, config: EmailConfig, s
   // The invite only while there is something to sign; the copy only once it is signed.
   if (view.state !== (signed ? 'signed' : 'sign')) return { kind: 'skip', reason: view.state === 'no_longer_valid' ? 'no_longer_valid' : signed ? 'not_signed' : 'already_signed' }
   if (!view.guest || !view.booking) return { kind: 'skip', reason: 'no_longer_valid' }
-  const to = view.guest.email ?? row.recipient
+  // W90d6 (W90d5 noticed 4): the place's email as the outbox records it, trimmed (it is kept as typed, spaces and all).
+  const to = view.guest.email?.trim() || row.recipient
   if (!to) return { kind: 'skip', reason: 'no_email' }
   if (!config.linkSecret) return linkMissing
   const link = await signWaiverLinkWith(kind, row.subject_id, config.linkSecret, Date.parse(row.created_at))

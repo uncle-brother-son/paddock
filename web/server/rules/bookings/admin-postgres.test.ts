@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Db, Tx } from '@/server/db'
-import { holdingAfter, outcomeOf, pressBy, sessionBlockedBy } from '@/server/rules/testing/admin-race'
+import { finishesWithoutWaitingOn, holdingAfter, outcomeOf, pressBy, sessionBlockedBy } from '@/server/rules/testing/admin-race'
 import { fixtures, insert } from '@/server/rules/testing/database'
 import { deferred, waitingOn } from '@/server/rules/testing/race'
 import { startRealPostgres, type RealPostgres } from '@/server/rules/testing/real-postgres'
@@ -106,32 +106,6 @@ async function openFlowIn(tx: Tx, bookingId: string): Promise<void> {
 /** A flow's opening started on the first connection and held open, after its record is written, until `release()`. */
 const heldOpening = (bookingId: string, ends: 'commit' | 'rollback' = 'commit') => heldChange((tx) => openFlowIn(tx, bookingId), ends)
 const openFlowsOf = async (bookingId: string) => (await first.query("SELECT 1 FROM pending_reader_payments WHERE record_id = $1 AND status = 'pending'", [bookingId])).length
-
-/**
- * Whether `work` finishes without Postgres ever reporting a session blocked by `holder`. Asked again and again until
- * `work` has finished, so "it never waited" is what Postgres says, not a guess from timing.
- */
-async function finishesWithoutWaitingOn<T>(holder: number, work: Promise<T>): Promise<{ finished: T } | 'waited'> {
-  let settled: { ok: true; value: T } | { ok: false; error: unknown } | null = null
-  void work.then(
-    (value) => {
-      settled = { ok: true, value }
-    },
-    (error: unknown) => {
-      settled = { ok: false, error }
-    }
-  )
-  for (;;) {
-    const now = settled as { ok: true; value: T } | { ok: false; error: unknown } | null
-    if (now) {
-      if (!now.ok) throw now.error
-      return { finished: now.value }
-    }
-    const blocked = await pg.admin.unsafe<{ pid: number }[]>('SELECT pid FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))', [holder])
-    if (blocked[0]) return 'waited'
-    await new Promise((resolve) => setTimeout(resolve, 5))
-  }
-}
 
 const statusOf = async (bookingId: string) => (await first.query<{ status: string }>('SELECT status FROM bookings WHERE id = $1', [bookingId]))[0]?.status
 const waiverOf = async (guestId: string) => (await first.query<{ waiver_accepted: boolean | null; waiver_method: string | null }>('SELECT waiver_accepted, waiver_method FROM booking_guests WHERE id = $1', [guestId]))[0]
@@ -427,7 +401,7 @@ describe("W50a: the customer channel never locks a booking that isn't the custom
     const cancel = heldCancel(booking.id)
     const holder = await cancel.holding
     // The cancel still holds the booking's row. A press that locked it (or tried to) would be reported waiting.
-    const outcome = await finishesWithoutWaitingOn(holder, outcomeOf(setGuestWaiver(second, booking.sam, link, byCustomer(stranger))))
+    const outcome = await finishesWithoutWaitingOn(pg, holder, outcomeOf(setGuestWaiver(second, booking.sam, link, byCustomer(stranger))))
     cancel.release()
     expect(await cancel.done).toBe('committed')
     expect(outcome).toEqual({ finished: { refused: 'not_their_booking' } })
@@ -441,7 +415,7 @@ describe("W50a: the customer channel never locks a booking that isn't the custom
     const press = holdingAfter(second, (sql) => sql.includes('FOR SHARE OF b'))
     const pressed = outcomeOf(setGuestWaiver(press.db, booking.sam, link, byCustomer(stranger)))
     const holder = await press.holding
-    const cancelled = await finishesWithoutWaitingOn(holder, first.transaction((tx) => cancelIn(tx, booking.id)).then(() => 'committed'))
+    const cancelled = await finishesWithoutWaitingOn(pg, holder, first.transaction((tx) => cancelIn(tx, booking.id)).then(() => 'committed'))
     press.release()
     expect(cancelled).toEqual({ finished: 'committed' })
     expect(await pressed).toEqual({ refused: 'not_their_booking' })
@@ -454,7 +428,7 @@ describe("W50a: the customer channel never locks a booking that isn't the custom
     const cancel = heldCancel(booking.id)
     const holder = await cancel.holding
     const pressed = outcomeOf(setGuestWaiver(second, booking.sam, link, byCustomer(owner)))
-    expect(await finishesWithoutWaitingOn(holder, pressed)).toBe('waited')
+    expect(await finishesWithoutWaitingOn(pg, holder, pressed)).toBe('waited')
     expect(await waitingOn(pg, await sessionBlockedBy(pg, holder))).toEqual(['bookings'])
     cancel.release()
     expect(await cancel.done).toBe('committed')

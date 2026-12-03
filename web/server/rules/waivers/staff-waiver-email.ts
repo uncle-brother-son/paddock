@@ -25,6 +25,7 @@ import { audit } from '@/server/audit'
 import type { Db } from '@/server/db'
 import { isUuid } from '@/server/rules/admin/locks'
 import { adminRefusal, requireAdminPermission, type AdminActor } from '@/server/rules/admin/refusal'
+import { HOLD_BOOKING_OF_GUEST_SQL } from '@/server/rules/bookings/admin'
 import { BOOKING_ADMIN_NEW_WORDS } from '@/server/rules/bookings/admin-failure-messages'
 import { inviteByHandKey, queueInviteByHand, type WaiverRowKind } from '@/server/rules/email/outbox'
 import { EVENT_ADMIN_WORDS } from '@/server/rules/events/admin-failure-messages'
@@ -32,7 +33,6 @@ import { EXTRA_WAIVER_OUTSTANDING_SQL, HOLD_EVENTS_OF_ATTENDEES_SQL, STANDARD_WA
 import { ENDED_SQL } from '@/server/rules/events/cancel-event'
 import { LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
 import { STAFF_WAIVER_EMAIL_WORDS as WORDS } from './failure-messages'
-import { HOLD_BOOKING_OF_GUEST_SQL } from './guest-waiver'
 
 /** A place as Send waiver email reads it, under its booking's (or event's) hold. */
 export interface WaiverEmailPlace {

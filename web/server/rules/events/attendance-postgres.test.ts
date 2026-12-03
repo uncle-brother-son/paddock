@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Db } from '@/server/db'
 import { listEvents, setEventDetails } from '@/server/rules/catalog/events'
-import { holdingAfter, outcomeOf, pressBy, sessionBlockedBy } from '@/server/rules/testing/admin-race'
+import { finishesWithoutWaitingOn, holdingAfter, outcomeOf, pressBy, sessionBlockedBy } from '@/server/rules/testing/admin-race'
 import { fixtures, insert } from '@/server/rules/testing/database'
 import { waitingOn } from '@/server/rules/testing/race'
 import { startRealPostgres, type RealPostgres } from '@/server/rules/testing/real-postgres'
@@ -89,29 +89,6 @@ const eventCancelled = async (eventId: string) => (await first.query('SELECT 1 F
 const checkedInOutcomes = (outcome: Awaited<ReturnType<typeof outcomeOf<Awaited<ReturnType<typeof checkInEventAttendees>>>>>) =>
   'answered' in outcome ? outcome.answered.results.map((one) => (one.updated ? 'checked in' : one.reason)) : [`refused: ${outcome.refused}`]
 
-/** Whether `work` finishes without Postgres ever reporting a session blocked by `holder`: asked until `work` has finished. */
-async function finishesWithoutWaitingOn<T>(holder: number, work: Promise<T>): Promise<{ finished: T } | 'waited'> {
-  let settled: { ok: true; value: T } | { ok: false; error: unknown } | null = null
-  void work.then(
-    (value) => {
-      settled = { ok: true, value }
-    },
-    (error: unknown) => {
-      settled = { ok: false, error }
-    }
-  )
-  for (;;) {
-    const now = settled as { ok: true; value: T } | { ok: false; error: unknown } | null
-    if (now) {
-      if (!now.ok) throw now.error
-      return { finished: now.value }
-    }
-    const blocked = await pg.admin.unsafe<{ pid: number }[]>('SELECT pid FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))', [holder])
-    if (blocked[0]) return 'waited'
-    await new Promise((resolve) => setTimeout(resolve, 5))
-  }
-}
-
 describe('check-in against a place cancel (W35 audit row 15)', () => {
   it("a check-in pressed while a place cancel is in progress waits for it on the event's row, and is then refused on what the cancel committed: the place is cancelled, not checked in, and no row says it was", async () => {
     const booked = await bookedToday()
@@ -150,7 +127,7 @@ describe('check-in against a place cancel (W35 audit row 15)', () => {
     const cancelled = cancelPlaces(cancel.db, booked, [booked.sam])
     const holder = await cancel.holding
     // The guarded statement alone: nothing of it waits on the event's row, which the cancel holds.
-    const alone = await finishesWithoutWaitingOn(holder, second.query<{ requested_id: string; reason: string | null; id: string | null }>(CHECK_IN_ATTENDEES_SQL, [false, [booked.sam], 'v1']))
+    const alone = await finishesWithoutWaitingOn(pg, holder, second.query<{ requested_id: string; reason: string | null; id: string | null }>(CHECK_IN_ATTENDEES_SQL, [false, [booked.sam], 'v1']))
     expect(alone).not.toBe('waited')
     expect(alone === 'waited' ? [] : alone.finished.map((row) => [row.reason, row.id])).toEqual([[null, booked.sam]])
     cancel.release()
@@ -182,7 +159,7 @@ describe('check-in against a place cancel (W35 audit row 15)', () => {
     const held = outcomeOf(checkInEventAttendees(press.db, { attendeeIds: [booked.sam] }, pressBy(tia, 'staff')))
     const holder = await press.holding
     // While the first press is still open, the other attendee is checked in, and has a waiver changed.
-    const other = await finishesWithoutWaitingOn(holder, outcomeOf(checkInEventAttendees(first, { attendeeIds: [booked.alex] }, pressBy(jo))))
+    const other = await finishesWithoutWaitingOn(pg, holder, outcomeOf(checkInEventAttendees(first, { attendeeIds: [booked.alex] }, pressBy(jo))))
     expect(other === 'waited' ? other : checkedInOutcomes(other.finished)).toEqual(['checked in'])
     press.release()
     expect(checkedInOutcomes(await held)).toEqual(['checked in'])
@@ -295,7 +272,7 @@ describe('undo and a waiver against a place cancel', () => {
     const cancelled = cancelPlaces(cancel.db, booked, [booked.alex])
     const holder = await cancel.holding
     const statement = waiverStatement(booked.alex, 'standard', false, undefined, null)
-    const alone = await finishesWithoutWaitingOn(holder, second.query<{ id: string; waiver_accepted: boolean }>(statement.sql, statement.params))
+    const alone = await finishesWithoutWaitingOn(pg, holder, second.query<{ id: string; waiver_accepted: boolean }>(statement.sql, statement.params))
     expect(alone === 'waited' ? alone : alone.finished.map((row) => [row.id, row.waiver_accepted])).toEqual([[booked.alex, false]])
     cancel.release()
     await cancelled
@@ -313,12 +290,12 @@ describe('undo and a waiver against a place cancel', () => {
     const cancel = holdingAfter(first, afterTheCancelsLocks)
     const cancelled = cancelPlaces(cancel.db, booked, [booked.alex])
     const holder = await cancel.holding
-    const outcome = await finishesWithoutWaitingOn(holder, outcomeOf(setEventAttendeeWaiver(second, booked.sam, sign, byCustomer(stranger))))
+    const outcome = await finishesWithoutWaitingOn(pg, holder, outcomeOf(setEventAttendeeWaiver(second, booked.sam, sign, byCustomer(stranger))))
     // W52a: answered exactly as an attendee that isn't there.
     expect(outcome).toEqual({ finished: { refused: 'attendee_not_found' } })
     // Their own attendee is held, as for staff: the press waits for the cancel.
     const own = outcomeOf(setEventAttendeeWaiver(second, booked.sam, sign, byCustomer(booked.customerId)))
-    expect(await finishesWithoutWaitingOn(holder, own)).toBe('waited')
+    expect(await finishesWithoutWaitingOn(pg, holder, own)).toBe('waited')
     cancel.release()
     await cancelled
     expect(await own).toMatchObject({ answered: { id: booked.sam, waiver_accepted: true, waiver_method: 'email_link' } })

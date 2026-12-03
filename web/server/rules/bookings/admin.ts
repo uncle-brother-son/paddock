@@ -429,8 +429,10 @@ export async function setBookingCheckedIn(db: Db, bookingId: string, checkedIn: 
  * waits for (and is waited for by) the lock every cancel, move, settle and refund takes on the booking, while two
  * flags on one booking don't wait for each other. The booking is the first lock the press takes, and its only one
  * besides the row it updates, so it can't be waiting for a booking while holding a row a booking change wants.
+ * The guest's own Sign (waivers/guest-waiver.ts) and Send waiver email (waivers/staff-waiver-email.ts) hold it too:
+ * this one statement (W90d6, W90d5 noticed 5).
  */
-const HOLD_BOOKING_OF_GUEST_SQL = 'SELECT b.id FROM bookings b WHERE b.id = (SELECT bg.booking_id FROM booking_guests bg WHERE bg.id = $1::uuid) FOR SHARE OF b'
+export const HOLD_BOOKING_OF_GUEST_SQL ='SELECT b.id FROM bookings b WHERE b.id = (SELECT bg.booking_id FROM booking_guests bg WHERE bg.id = $1::uuid) FOR SHARE OF b'
 const HOLD_BOOKING_OF_ADDON_LINE_SQL = 'SELECT b.id FROM bookings b WHERE b.id = (SELECT aol.booking_id FROM addon_order_lines aol WHERE aol.id = $1::uuid) FOR SHARE OF b'
 /**
  * W50a (W50 review L6a): the customer channel's hold. The same statement, limited to the signed-in customer's own
