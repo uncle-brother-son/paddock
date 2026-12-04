@@ -135,7 +135,7 @@ describe('what stops Pay (backend log 17)', () => {
       COPY.own
     )
     expect(problems.map((problem) => problem.path)).toEqual(['contact.code', 'buyer.lastName', 'buyer.dateOfBirth', 'agreed.terms'])
-    expect(problems[0]).toEqual({ path: 'contact.code', message: 'Enter the 6-digit code we have sent to your email.', fieldId: 'checkout-contact-code' })
+    expect(problems[0]).toEqual({ path: 'contact.code', message: "Enter the 6-digit code we've sent to your email.", fieldId: 'checkout-contact-code' })
     expect(problemsOf([], own({ email: 'sam@example.com', codeOwed: false }), COPY.own)).toEqual([])
   })
 

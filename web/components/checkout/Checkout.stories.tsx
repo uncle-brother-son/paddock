@@ -894,11 +894,33 @@ export const EmailOnFile: Story = {
     await canvas.findByText("This email already has an account. We've sent a 6-digit code to it. Enter it to carry on.")
     await expect(canvas.getByText('Sent to bob@gmail.com')).toBeVisible()
     await expect(canvas.getByRole('group', { name: 'Sign-in code' })).toBeVisible()
-    // W90d8: the field left, not a press: focus is not moved to the code (only a press takes them there). Checked once
-    // the check has wholly ended (Resend code pressable), and a moment more for any drawing after it.
+    // W90d8 follow-up (Wayne, 4 Dec): Tab from the email lands on its ⓘ, which goes with the field as the code takes its
+    // place: focus fell to the page body, so it is taken to the code's first field (until now it was simply lost).
+    await waitFor(() => expect(document.activeElement).toBe(canvas.getByRole('textbox', { name: 'Digit 1 of 6' })))
+    await expect(document.body.contains(document.activeElement)).toBe(true)
+  },
+}
+
+/**
+ * W90d8 follow-up (Wayne, 4 Dec): the email field left for something that stays on the page (here the news tick,
+ * clicked): focus stays where the customer put it, and the code is asked in Contact without taking them there.
+ */
+export const EmailOnFileFocusMovedOn: Story = {
+  name: 'Email on file, the field left for the news tick: focus stays there (W90d8 follow-up)',
+  args: EmailOnFile.args,
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    const [email] = await canvas.findAllByRole('textbox', { name: 'Email' })
+    if (!email) throw new Error('No email field')
+    await userEvent.type(email, 'bob@gmail.com')
+    const news = canvas.getByRole('checkbox', { name: 'Email me with news and offers' })
+    await userEvent.click(news)
+    await canvas.findByText("This email already has an account. We've sent a 6-digit code to it. Enter it to carry on.")
+    // Once the check has wholly ended (Resend code pressable), and a moment more for any drawing after it.
     await waitFor(() => expect(canvas.getByRole('button', { name: 'Resend code' })).not.toBeDisabled())
     await pause(300)
-    await expect(document.activeElement).not.toBe(canvas.getByRole('textbox', { name: 'Digit 1 of 6' }))
+    await expect(document.activeElement).toBe(news)
+    await expect(news).toBeChecked()
   },
 }
 
@@ -1741,7 +1763,7 @@ export const ApplePayFigureChanged: Story = {
 const NEEDS_CODE = "This email already has an account. We've sent a 6-digit code to it. Enter it to carry on."
 
 /** W90d8 (WQ191): the code owed, in the notice above Pay (lib/checkout/words.ts `own.codeOwed`). */
-const CODE_OWED = 'Enter the 6-digit code we have sent to your email.'
+const CODE_OWED = "Enter the 6-digit code we've sent to your email."
 /** The first of the code's six fields, where Pay and the notice take someone who owes it. */
 const firstDigit = (canvas: Canvas) => canvas.getByRole('textbox', { name: 'Digit 1 of 6' })
 
@@ -1916,7 +1938,30 @@ export const PassAloneEmailOnFileByTheArrow: Story = {
   },
 }
 
-export const MembershipAloneEmailOnFileAtPayPhone: Story ={ name: 'A membership alone, the email has an account, phone (WQ191)', args: MembershipAloneEmailOnFileAtPay.args, globals: PHONE, play: MembershipAloneEmailOnFileAtPay.play! }
+/**
+ * W90d8 follow-up (Wayne, 4 Dec): with a membership or pass in the bag, Contact's email is the field with the arrow
+ * (InputWithSubmit). Pay with it empty: the notice's "Enter an email address." goes to it (until now it had an id of
+ * its own, so the link went nowhere and only changed the address's hash).
+ */
+export const PassAloneEmailLinkFromNotice: Story = {
+  name: 'A pass alone, no email: the notice’s email line goes to the email with the arrow (W90d8 follow-up)',
+  args: { ...PassAloneGuest.args, initial: { ...PASS_ALONE_READY, email: '' } },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    const contact = await contactOf(canvas)
+    await typeCard(canvas)
+    await userEvent.click(payButton())
+    const link = within(await canvas.findByRole('alert')).getByRole('link', { name: 'Enter an email address.' })
+    await userEvent.click(link)
+    const email = within(contact).getByRole('textbox', { name: 'Email' })
+    await waitFor(() => expect(document.activeElement).toBe(email))
+    await expect(email).toHaveAttribute('id', 'checkout-contact-email')
+    await expect(canvasElement.ownerDocument.location.hash).toBe('')
+    await expect(fakes().orders.sent).toEqual([])
+  },
+}
+
+export const MembershipAloneEmailOnFileAtPayPhone: Story = { name: 'A membership alone, the email has an account, phone (WQ191)', args: MembershipAloneEmailOnFileAtPay.args, globals: PHONE, play: MembershipAloneEmailOnFileAtPay.play! }
 
 /**
  * W90d8 (WQ191): the code typed: signed in, the code is no longer listed, and Pay carries on with their login (the

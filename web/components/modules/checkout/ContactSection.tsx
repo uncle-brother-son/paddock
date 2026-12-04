@@ -246,6 +246,8 @@ export function ContactSection(props: ContactSectionProps) {
               error={emailError}
               sending={busy === 'email' || busy === 'send'}
               sendingWords={busy === 'send' ? COPY.sendingCode : COPY.checkingEmail}
+              // W90d8 follow-up: the notice's email line links here too (until now only the guest state's field had the id).
+              id={fieldIdOf('contact.email')}
             />
           </form>
         )}

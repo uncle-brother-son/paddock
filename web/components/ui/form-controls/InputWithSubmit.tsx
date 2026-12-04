@@ -21,6 +21,8 @@ type InputWithSubmitProps = Omit<ComponentPropsWithoutRef<'input'>, 'value' | 'o
   sending?: boolean
   /** What a screen reader hears while it is sending ("Sending your code"). */
   sendingWords?: string
+  /** W90d8: the field's id, so a link can take someone to it (the checkout's notice above Pay); left out, its own. */
+  id?: string
   className?: string
 }
 
@@ -36,8 +38,10 @@ type InputWithSubmitProps = Omit<ComponentPropsWithoutRef<'input'>, 'value' | 'o
  * (docs/build-standards.md, section 1: Forms) the prompt is also the field's hidden label, and the message is tied
  * to the field and read out at once.
  */
-export function InputWithSubmit({ label, value, onValue, submitLabel, error = null, sending = false, sendingWords = 'Sending', className, type = 'text', ...rest }: InputWithSubmitProps) {
-  const fieldId = useId()
+export function InputWithSubmit({ label, value, onValue, submitLabel, error = null, sending = false, sendingWords = 'Sending', id, className, type = 'text', ...rest }: InputWithSubmitProps) {
+  // Always made (hooks are called the same way every time); the caller's id, when given, is used instead.
+  const ownId = useId()
+  const fieldId = id ?? ownId
   const messageId = useId()
   return (
     <div data-input-with-submit="" className={`flex flex-col gap-8 ${className ?? ''}`}>

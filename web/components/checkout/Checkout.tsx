@@ -476,14 +476,21 @@ export function Checkout({
    * W90d8 (WQ191): a press that ends on the code owed (Pay, the wallet's button, Contact's arrow) takes the customer to
    * its first field, as the notice's link does: the page glides there and focus goes in it. Counted, so each press goes
    * once, after the drawing that shows the code's fields.
+   *
+   * W90d8 follow-up (Wayne, 4 Dec): the email field left (no press) only when focus fell with it (`ifLost`): Tab from
+   * the guest's email lands on its ⓘ, which goes as the code takes the field's place, and focus drops to the page body.
+   * Focus the customer moved to anything still on the page stays there. Looked at after that drawing, once the field
+   * (and the ⓘ) have left the page.
    */
   const lenis = useLenis()
-  const [codeAsked, setCodeAsked] = useState(0)
+  const [codeAsked, setCodeAsked] = useState({ count: 0, ifLost: false })
   const codeGoneTo = useRef(0)
-  const goToCode = () => setCodeAsked((now) => now + 1)
+  const goToCode = (ifLost = false) => setCodeAsked((now) => ({ count: now.count + 1, ifLost }))
   useEffect(() => {
-    if (codeAsked === codeGoneTo.current) return
-    codeGoneTo.current = codeAsked
+    if (codeAsked.count === codeGoneTo.current) return
+    codeGoneTo.current = codeAsked.count
+    const lost = document.activeElement === null || document.activeElement === document.body
+    if (codeAsked.ifLost && !lost) return
     goToField(fieldIdOf('contact.code'), lenis)
   }, [codeAsked, lenis])
 
@@ -1032,7 +1039,8 @@ export function Checkout({
             onEmailDone={(pressed) =>
               void checkEmail().then((email) => {
                 // W90d8: the arrow (or Enter) asked; the field it was in has gone, so focus goes to the code's first field.
-                if (pressed && email === 'code sent') goToCode()
+                // The field left (no press): only if focus fell to the page body with it (the follow-up, Wayne 4 Dec).
+                if (email === 'code sent') goToCode(!pressed)
               })
             }
             emailNews={fields.emailNews}
