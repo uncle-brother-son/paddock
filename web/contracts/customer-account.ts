@@ -43,11 +43,27 @@ export const customerPaymentSchema = z.strictObject({
   amount: money,
   /**
    * How the order was paid, in the order the money was taken (store credit, a gift card, then the card or cash). A
-   * card at the Paddock (the card reader, or the saved card) is `card`. Empty when the order cost nothing.
+   * card at the Paddock (the card reader, or the saved card) is `card`. Empty when the order took no money (it cost
+   * nothing, or credits paid for all of it).
    */
   paidWith: z.array(z.enum(['store_credit', 'gift_card', 'card', 'cash'])),
   /** The card, as the website's payment recorded it ("Visa •••• 1234", a wallet); null when none was recorded. */
   card: z.strictObject({ brand: z.string().nullable(), last4: z.string().nullable(), wallet: z.string().nullable() }).nullable(),
+})
+
+/**
+ * WQ197: one order that paid for a session booking, with the credits it used for it beside its money ("Paid 1 session
+ * credit"; "£18 + 1 session credit"). Counted as the staff order panel counts them (orders/order-detail.ts): the
+ * booking's places paid with a session credit are on the order that made the booking (its first booking line: a credit
+ * is taken when the booking is made); an add-on's credits are on its own order, every line of it (taken off since or
+ * not, as `amount` keeps a paid add-on's money; W92f shows what came back). An event booking's payments have none: no
+ * credit pays for an event (a member pays the event's member price, `priceLevel`).
+ */
+export const customerBookingPaymentSchema = customerPaymentSchema.extend({
+  /** Places paid with a session credit (a membership's or a session pass's). */
+  sessionCredits: z.number().int(),
+  /** Add-ons paid with the membership's add-on credits, counted by quantity. */
+  addOnCredits: z.number().int(),
 })
 
 /** "1 of 2 signed": each place's waiver, as it stands. */
@@ -134,7 +150,7 @@ export const customerBookingPlaceSchema = z.strictObject({
  */
 export const customerBookingDetailSchema = customerBookingSchema.extend({
   places: z.array(customerBookingPlaceSchema),
-  payments: z.array(customerPaymentSchema),
+  payments: z.array(customerBookingPaymentSchema),
   cutoffs: z.strictObject({ moveOrCancel: moment, addOns: moment }),
   offers: z.strictObject({ move: z.boolean(), cancel: z.boolean(), addOns: z.boolean() }),
 })
@@ -199,6 +215,7 @@ export const customerEventPlaceSchema = z.strictObject({
  */
 export const customerEventBookingDetailSchema = customerEventBookingSchema.extend({
   attendees: z.array(customerEventPlaceSchema),
+  /** Money only: no credit pays for an event (WQ197). */
   payments: z.array(customerPaymentSchema),
   cancelUntil: moment.nullable(),
   offers: z.strictObject({ cancel: z.boolean() }),

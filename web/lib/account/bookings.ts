@@ -18,9 +18,13 @@ import { ACCOUNT_BOOKINGS_COPY as COPY } from './words'
 // Every date is WQ69's ("08:00 - Thursday 12 November"): the frames that write a year (Booking Past, Event Past, and the
 // components' own words) are older than WQ69 (W92a report). The change buttons Figma draws on a detail page (Move,
 // Cancel, Add add-ons, Add Guest, Resend waiver) and the words that go with them (the cut-off note, the waiver note) are
-// their own slices' (W92e, W92f, W92l, W92m; Add Guest WQ195): none is made here.
+// their own slices' (W92e, W92f, W92l, W92m; Add Guest WQ195): none is made here. The lists' intros offer a change only
+// once its press is built (WQ198, lib/account/presses.ts).
 
-type CustomerPayment = CustomerBookingDetail['payments'][number]
+/** How an order paid, in money: an event booking's payment, and a session booking's less its credits. */
+type CustomerPayment = CustomerEventBookingDetail['payments'][number]
+/** A session booking's payment: also the credits its order used for the booking (WQ197). */
+type BookingPayment = CustomerBookingDetail['payments'][number]
 
 export type AccountTab = 'upcoming' | 'past'
 
@@ -164,16 +168,31 @@ export function paidWithWords(payment: CustomerPayment): string | null {
 }
 
 /**
- * The Payment section: each order that paid for the booking, "Paid (Visa •••• 1234) £18.00" then "Order PAD-10482",
- * oldest first (several orders: not drawn). A booking no order paid for (one made at the Paddock and settled there)
- * has one Paid row, its list card's words. A Payment needed booking's pay-by comes first (G8, not drawn).
+ * WQ197: what one order paid for a session booking, its money then the credits it used: "£18", "1 session credit" (it
+ * took no money), "£18 + 1 session credit"; add-on credits last ("£23 + 2 add-on credits": not drawn); "£0" when it took
+ * neither.
  */
-function paymentRows(payments: CustomerPayment[], paid: { money: string; credits: number }, payBy: string | null): DetailRowView[] {
+export function orderPaidWords(payment: Pick<BookingPayment, 'amount' | 'sessionCredits' | 'addOnCredits'>): string {
+  const credits = [
+    ...(payment.sessionCredits > 0 ? [COPY.sessionCredits(payment.sessionCredits)] : []),
+    ...(payment.addOnCredits > 0 ? [COPY.addOnCredits(payment.addOnCredits)] : []),
+  ]
+  if (credits.length === 0) return pounds(payment.amount)
+  return [...(someMoney(payment.amount) ? [pounds(payment.amount)] : []), ...credits].join(' + ')
+}
+
+/**
+ * The Payment section: each order that paid for the booking, "Paid (Visa •••• 1234) £18 + 1 session credit" then
+ * "Order PAD-10482", oldest first (several orders: not drawn); `paidOf` words each order's part. A booking no order paid
+ * for (one made at the Paddock and settled there) has one Paid row, `none` (its list card's words). A Payment needed
+ * booking's pay-by comes first (G8, not drawn).
+ */
+function paymentRows<Payment extends CustomerPayment>(payments: Payment[], paidOf: (payment: Payment) => string, none: string, payBy: string | null): DetailRowView[] {
   const rows: DetailRowView[] =
     payments.length === 0
-      ? [{ key: 'paid', label: COPY.paidRow, status: null, value: paidWords(paid) }]
+      ? [{ key: 'paid', label: COPY.paidRow, status: null, value: none }]
       : payments.flatMap((payment, index) => [
-          { key: `paid-${index}`, label: COPY.paidRow, status: paidWithWords(payment), value: pounds(payment.amount) },
+          { key: `paid-${index}`, label: COPY.paidRow, status: paidWithWords(payment), value: paidOf(payment) },
           { key: `order-${index}`, label: COPY.orderRow, status: null, value: payment.orderNumber },
         ])
   return [...payByRow(payBy), ...rows]
@@ -201,7 +220,7 @@ export function bookingDetail(booking: CustomerBookingDetail): BookingDetailView
       key: `place-${index}`,
       label: place.holder ? COPY.yourPlace : place.name,
       status: waiverNote(place, place.waiverSigned, ahead, false),
-      value: credit ? COPY.sessionCredit : place.price !== null ? pounds(place.price) : null,
+      value: credit ? COPY.sessionCredits(1) : place.price !== null ? pounds(place.price) : null,
     }
   })
   const addons: DetailRowView[] = booking.addons.map((addon, index) => ({
@@ -223,7 +242,7 @@ export function bookingDetail(booking: CustomerBookingDetail): BookingDetailView
       { key: 'people', title: COPY.whosComing, rows: people },
       // Not drawn: a booking with no add-ons has no Add-ons section (its Add Add-on button is W92l's).
       ...(addons.length > 0 ? [{ key: 'addons' as const, title: COPY.addOnsTitle, rows: addons }] : []),
-      { key: 'payment', title: COPY.payment, rows: paymentRows(booking.payments, booking.paid, booking.payBy) },
+      { key: 'payment', title: COPY.payment, rows: paymentRows(booking.payments, orderPaidWords, paidWords(booking.paid), booking.payBy) },
     ],
     pictureOf: booking.sanityServiceTypeId ? { kind: 'session', id: booking.sanityServiceTypeId } : null,
     calendar: booking.calendar,
@@ -258,7 +277,8 @@ export function eventBookingDetail(booking: CustomerEventBookingDetail, intro: s
     body: intro,
     sections: [
       { key: 'people', title: COPY.whosComing, rows: people },
-      { key: 'payment', title: COPY.payment, rows: paymentRows(booking.payments, { money: booking.paid, credits: 0 }, null) },
+      // Money only: no credit pays for an event (WQ197).
+      { key: 'payment', title: COPY.payment, rows: paymentRows(booking.payments, (payment) => pounds(payment.amount), pounds(booking.paid), null) },
     ],
     pictureOf: booking.sanityEventId ? { kind: 'event', id: booking.sanityEventId } : null,
     calendar: booking.calendar,

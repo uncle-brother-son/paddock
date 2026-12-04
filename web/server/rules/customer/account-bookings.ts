@@ -20,8 +20,9 @@
 // promo, less any part refund, Remove Guest or cheaper Move; a cancel never lowers it) and its paid add-ons; its credits
 // are its places and add-ons paid with credits. An add-on taken off before a cancel (refunded then) is not listed; on a
 // cancelled booking the add-ons cancelled with it are; one whose own order is still being paid, or failed, is not
-// (WQ103's rule, for a line). An event booking holds its price paid (net of any promo); its places are those still
-// booked, or, once cancelled, those cancelled with it.
+// (WQ103's rule, for a line). Each payment names, beside its order's money, the credits that order used (WQ197). An
+// event booking holds its price paid (net of any promo); its places are those still booked, or, once cancelled, those
+// cancelled with it. No credit pays for an event, so its payments are money only.
 //
 // L-A3 and L-A19: the cut-offs are the real moments 24 and 2 hours before the session's real start (across a clock
 // change too), written in London. What the page may offer now (`offers`) is the first cut, by the website cancel's own
@@ -132,8 +133,13 @@ const PAID_WITH_COLUMNS_SQL = `EXISTS (SELECT 1 FROM store_credit_transactions s
 
 /**
  * The orders that paid for a session booking (its booking lines, or its add-ons), oldest first, each with what it paid
- * for this booking (never more than the order took) and how. Only orders paid (refunded since or not): never one still
- * being paid or whose payment failed (WQ103). `$1`: the booking; `$2`: the customer.
+ * for this booking (never more than the order took), the credits it used for it, and how. Only orders paid (refunded
+ * since or not): never one still being paid or whose payment failed (WQ103). `$1`: the booking; `$2`: the customer.
+ *
+ * WQ197, counted as the staff order panel counts them (orders/order-detail.ts: PLACE_CREDITS_SQL, ADDON_CREDITS_SQL):
+ * the booking's places paid with a session credit are on the order that made the booking, its first booking line (a
+ * credit is taken when the booking is made; Add Guest never takes one); an add-on's credits are on its own order, every
+ * line of it, taken off since or not, as `amount` keeps a paid add-on's money.
  */
 const BOOKING_PAYMENTS_SQL = `
 SELECT o.id, 'PAD-' || o.order_number AS order_number,
@@ -143,6 +149,12 @@ SELECT o.id, 'PAD-' || o.order_number AS order_number,
              + COALESCE((SELECT sum(aol.price_at_purchase * aol.quantity) FROM addon_order_lines aol
                           WHERE aol.order_id = o.id AND aol.booking_id = $1::uuid AND aol.redemption_source IS DISTINCT FROM 'membership_credit'), 0)
        )::numeric(10,2)::text AS amount,
+       (CASE WHEN o.id = (SELECT x.order_id FROM order_line_items x WHERE x.booking_id = $1::uuid AND x.item_type = 'booking'
+                           ORDER BY x.created_at, x.id LIMIT 1)
+             THEN (SELECT count(*) FROM booking_guests g WHERE g.booking_id = $1::uuid AND g.pay_by IN ('membership_credit', 'session_pass_credit'))
+             ELSE 0 END)::int AS session_credits,
+       COALESCE((SELECT sum(aol.quantity) FROM addon_order_lines aol
+                  WHERE aol.order_id = o.id AND aol.booking_id = $1::uuid AND aol.redemption_source = 'membership_credit'), 0)::int AS addon_credits,
        ${PAID_WITH_COLUMNS_SQL}
   FROM orders o
  WHERE o.customer_id = $2::uuid AND o.payment_status IN ('paid', 'partially_refunded', 'refunded')
@@ -161,11 +173,17 @@ interface PaymentRow {
   card_facts: { brand?: unknown; last4?: unknown; wallet?: unknown } | null
 }
 
+/** A session booking's payment row: also the credits the order used for the booking (WQ197). */
+interface BookingPaymentRow extends PaymentRow {
+  session_credits: number
+  addon_credits: number
+}
+
 const textOrNull = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value : null)
 
 /** A payment row as the customer contract has it: how it was paid in the club's order, and the card as recorded. */
-function paymentOf(row: PaymentRow): CustomerBookingDetail['payments'][number] {
-  const paidWith: CustomerBookingDetail['payments'][number]['paidWith'] = []
+function paymentOf(row: PaymentRow): CustomerEventBookingDetail['payments'][number] {
+  const paidWith: CustomerEventBookingDetail['payments'][number]['paidWith'] = []
   if (row.store_credit) paidWith.push('store_credit')
   if (row.gift_card) paidWith.push('gift_card')
   if (row.card) paidWith.push('card')
@@ -180,6 +198,13 @@ function paymentOf(row: PaymentRow): CustomerBookingDetail['payments'][number] {
     card: card && (card.brand || card.last4 || card.wallet) ? card : null,
   }
 }
+
+/** A session booking's payment: the order's money and how, with the credits it used for the booking (WQ197). */
+const bookingPaymentOf = (row: BookingPaymentRow): CustomerBookingDetail['payments'][number] => ({
+  ...paymentOf(row),
+  sessionCredits: row.session_credits,
+  addOnCredits: row.addon_credits,
+})
 
 type GuestRow = Awaited<ReturnType<typeof guestsOfBookings>>[number]
 type AddonLineRow = Awaited<ReturnType<typeof addonLinesOfBookings>>[number]
@@ -267,7 +292,7 @@ export async function readCustomerBooking(db: Queryable, bookingId: string, cust
   const facts = row ? (await db.query<BookingFacts>(BOOKING_FACTS_SQL, [customerId, bookingId]))[0] : undefined
   if (!row || !facts) throw missing()
   const detail = await getBookingDetail(db, bookingId, reader)
-  const payments = (await db.query<PaymentRow>(BOOKING_PAYMENTS_SQL, [bookingId, customerId])).map(paymentOf)
+  const payments = (await db.query<BookingPaymentRow>(BOOKING_PAYMENTS_SQL, [bookingId, customerId])).map(bookingPaymentOf)
   const booking = bookingOf(row, facts, detail.guests, detail.addonLines)
 
   // The account holder's place first, then as written (the G read's seat order).

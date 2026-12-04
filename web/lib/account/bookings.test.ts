@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   CANCELLED_BOOKING,
+  CREDIT_ONLY_BOOKING,
   FREE_EVENT,
   NO_UPCOMING_BOOKINGS,
   NO_UPCOMING_EVENTS,
@@ -29,7 +30,9 @@ import {
 import type { RichText } from '@/lib/sanity/schemas'
 
 import { ACCOUNT_ASKS, ACCOUNT_READ_ADDRESS } from './api'
-import { bookingCard, bookingDetail, eventBookingCard, eventBookingDetail, firstParagraph, paidWithWords, paidWords, pictureAskOf, pictureFor, tabOf } from './bookings'
+import { bookingCard, bookingDetail, eventBookingCard, eventBookingDetail, firstParagraph, orderPaidWords, paidWithWords, paidWords, pictureAskOf, pictureFor, tabOf } from './bookings'
+import { ACCOUNT_PRESSES } from './presses'
+import { ACCOUNT_BOOKINGS_COPY as COPY } from './words'
 
 // W92a: what the account's Bookings and Events pages draw from the Worker's four customer reads, and how they ask.
 
@@ -39,6 +42,8 @@ const payment = (fields: Partial<CustomerBookingDetail['payments'][number]> = {}
   amount: '18.00',
   paidWith: ['card'],
   card: { brand: 'visa', last4: '1234', wallet: null },
+  sessionCredits: 0,
+  addOnCredits: 0,
   ...fields,
 })
 
@@ -120,6 +125,15 @@ describe('a list’s card (PurchaseCard, Summary=yes)', () => {
   it('the tab a list opens on', () => {
     expect([tabOf('past'), tabOf('upcoming'), tabOf(undefined), tabOf(['past']), tabOf('PAST')]).toEqual(['past', 'upcoming', 'upcoming', 'upcoming', 'upcoming'])
   })
+
+  it('WQ198: the intros offer only the presses built: none yet; cancel with W92f; move with W92m, after it', () => {
+    expect(ACCOUNT_PRESSES).toEqual({ cancel: false, move: false })
+    expect([COPY.bookingsIntro(ACCOUNT_PRESSES), COPY.eventsIntro(ACCOUNT_PRESSES)]).toEqual([null, 'Your event bookings.'])
+    const cancel = { cancel: true, move: false }
+    expect([COPY.bookingsIntro(cancel), COPY.eventsIntro(cancel)]).toEqual(['Cancel a booking up to 24 hours before it starts.', 'Your event bookings. Cancel before each event’s cut-off for store credit.'])
+    expect(COPY.bookingsIntro({ cancel: true, move: true })).toBe('Move or cancel a booking up to 24 hours before it starts.')
+    expect(COPY.bookingsIntro({ cancel: false, move: true })).toBeNull()
+  })
 })
 
 describe('a booking’s page (BookingDetailCard)', () => {
@@ -133,8 +147,9 @@ describe('a booking’s page (BookingDetailCard)', () => {
       ['Jim Test', '(Waiting on waiver)', '£15'],
     ])
     expect(rowsOf(view, 'addons')).toEqual([['One Towel Hire × 1', '(Ready on arrival)', '£3']])
+    // WQ197: the order's credit after its money (Figma draws "£18.00" alone).
     expect(rowsOf(view, 'payment')).toEqual([
-      ['Paid', '(Visa •••• 1234)', '£18'],
+      ['Paid', '(Visa •••• 1234)', '£18 + 1 session credit'],
       ['Order', null, 'PAD-10482'],
     ])
     expect([view.order, view.back, view.calendar]).toEqual(['/account/orders/order-1', '/account/bookings', UPCOMING_BOOKING.calendar])
@@ -177,15 +192,43 @@ describe('a booking’s page (BookingDetailCard)', () => {
   it('Payment needed (G8): Pay by first under Payment, back to Upcoming', () => {
     const view = bookingDetail(PAYMENT_NEEDED_BOOKING)
     expect([view.tag, view.back]).toEqual(['Payment needed', '/account/bookings'])
-    expect(rowsOf(view, 'payment')?.[0]).toEqual(['Pay by', null, '12:00 - Thursday 12 November'])
+    expect(rowsOf(view, 'payment')).toEqual([
+      ['Pay by', null, '12:00 - Thursday 12 November'],
+      ['Paid', null, '1 session credit'],
+      ['Order', null, 'PAD-10490'],
+    ])
+  })
+
+  it('WQ197: a booking paid only with a credit (as live PAD-10055) names it, with no note of how', () => {
+    expect(rowsOf(bookingDetail(CREDIT_ONLY_BOOKING), 'payment')).toEqual([
+      ['Paid', null, '1 session credit'],
+      ['Order', null, 'PAD-10491'],
+    ])
+  })
+
+  it('WQ197: an order’s money, then its session credits, then its add-on credits; £0 when it took none', () => {
+    const paid = (amount: string, sessionCredits: number, addOnCredits: number) => orderPaidWords({ amount, sessionCredits, addOnCredits })
+    expect(paid('18.00', 0, 0)).toBe('£18')
+    expect(paid('4.50', 0, 0)).toBe('£4.50')
+    expect(paid('0.00', 1, 0)).toBe('1 session credit')
+    expect(paid('18.00', 1, 0)).toBe('£18 + 1 session credit')
+    expect(paid('0.00', 2, 0)).toBe('2 session credits')
+    expect(paid('23.00', 0, 2)).toBe('£23 + 2 add-on credits')
+    expect(paid('0.00', 1, 1)).toBe('1 session credit + 1 add-on credit')
+    expect(paid('15.00', 1, 1)).toBe('£15 + 1 session credit + 1 add-on credit')
+    expect(paid('0.00', 0, 0)).toBe('£0')
   })
 
   it('payments: none (made and settled at the Paddock) is one Paid row; several, each with its order, oldest first', () => {
+    // No order: the list card's words (a booking the Worker makes always has its order; W92a report, WQ197).
     expect(rowsOf(bookingDetail({ ...UPCOMING_BOOKING, payments: [] }), 'payment')).toEqual([['Paid', null, '£18 + 1 credit']])
     expect(bookingDetail({ ...UPCOMING_BOOKING, payments: [] }).order).toBeNull()
-    const two = bookingDetail({ ...UPCOMING_BOOKING, payments: [payment(), payment({ orderId: 'order-2', orderNumber: 'PAD-10500', amount: '5.00', paidWith: ['cash'], card: null })] })
+    const two = bookingDetail({
+      ...UPCOMING_BOOKING,
+      payments: [payment({ sessionCredits: 1 }), payment({ orderId: 'order-2', orderNumber: 'PAD-10500', amount: '5.00', paidWith: ['cash'], card: null })],
+    })
     expect(rowsOf(two, 'payment')).toEqual([
-      ['Paid', '(Visa •••• 1234)', '£18'],
+      ['Paid', '(Visa •••• 1234)', '£18 + 1 session credit'],
       ['Order', null, 'PAD-10482'],
       ['Paid', '(Cash)', '£5'],
       ['Order', null, 'PAD-10500'],
@@ -298,7 +341,9 @@ describe('the four reads', () => {
   it('the stories’ samples are answers the Worker could give, each through its own contract', () => {
     for (const answer of [SAMPLE_BOOKINGS, NO_UPCOMING_BOOKINGS, WITH_PAYMENT_NEEDED]) expect(customerBookingsOutputSchema.safeParse(answer).success).toBe(true)
     for (const answer of [SAMPLE_EVENT_BOOKINGS, NO_UPCOMING_EVENTS]) expect(customerEventBookingsOutputSchema.safeParse(answer).success).toBe(true)
-    for (const booking of [UPCOMING_BOOKING, SECOND_BOOKING, PAST_BOOKING, CANCELLED_BOOKING, PAYMENT_NEEDED_BOOKING]) expect(customerBookingDetailSchema.safeParse(booking).success, booking.bookingId).toBe(true)
+    for (const booking of [UPCOMING_BOOKING, SECOND_BOOKING, PAST_BOOKING, CANCELLED_BOOKING, PAYMENT_NEEDED_BOOKING, CREDIT_ONLY_BOOKING]) {
+      expect(customerBookingDetailSchema.safeParse(booking).success, booking.bookingId).toBe(true)
+    }
     for (const booking of [UPCOMING_EVENT, FREE_EVENT, PAST_EVENT]) expect(customerEventBookingDetailSchema.safeParse(booking).success, booking.eventBookingId).toBe(true)
   })
 

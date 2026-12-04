@@ -10,7 +10,18 @@ import type { OrderPictures } from '@/lib/confirmation/pictures'
 import { AccountBooking } from './AccountBookingDetail'
 import { AccountBookings } from './AccountLists'
 import { AccountShell } from './AccountShell'
-import { answered, CANCELLED_BOOKING, NO_UPCOMING_BOOKINGS, PAST_BOOKING, PAYMENT_NEEDED_BOOKING, SAMPLE_ACCOUNT_PICTURES, SAMPLE_BOOKINGS, UPCOMING_BOOKING, WITH_PAYMENT_NEEDED } from './sample-bookings'
+import {
+  answered,
+  CANCELLED_BOOKING,
+  CREDIT_ONLY_BOOKING,
+  NO_UPCOMING_BOOKINGS,
+  PAST_BOOKING,
+  PAYMENT_NEEDED_BOOKING,
+  SAMPLE_ACCOUNT_PICTURES,
+  SAMPLE_BOOKINGS,
+  UPCOMING_BOOKING,
+  WITH_PAYMENT_NEEDED,
+} from './sample-bookings'
 
 // W92a: the account's Bookings (Figma 02 Designs - Stage 1, Light: Upcoming 1060:7319, Past 1122:14933, No upcoming
 // 1180:22205; on a phone 1176:15461, 1176:15601, 1180:22281) and a booking's own page (Booking detail, Upcoming
@@ -90,9 +101,9 @@ const summaryGaps = (card: HTMLElement): number[] => {
 // The list
 
 /**
- * Bookings, Upcoming (1060:7319): the heading 16 over its words; 32 on the tabs ("Upcoming (2)" chosen); 16 on the
- * cards, 8 apart; 32 on New Booking. Each card is PurchaseCard Summary=yes: People, Waivers, Add-ons, Paid; Add to
- * calendar and View booking.
+ * Bookings, Upcoming (1060:7319): the heading (WQ198: without Figma's "Move or cancel" line under it until those presses
+ * are built); 32 on the tabs ("Upcoming (2)" chosen); 16 on the cards, 8 apart; 32 on New Booking. Each card is
+ * PurchaseCard Summary=yes: People, Waivers, Add-ons, Paid; Add to calendar and View booking.
  */
 export const Upcoming: Story = {
   name: 'Bookings, Upcoming',
@@ -100,10 +111,10 @@ export const Upcoming: Story = {
   play: async ({ canvas, canvasElement }) => {
     const heading = await canvas.findByRole('heading', { level: 1, name: 'Bookings' })
     await fontIn(heading)
-    const intro = canvas.getByText('Move or cancel a booking up to 24 hours before it starts.')
-    await expect(gap(heading, intro)).toBe(16)
+    await expect(canvas.queryByText(/up to 24 hours before it starts/)).toBeNull()
+    await expect(canvasElement.querySelector('[data-page-intro] p')).toBeNull()
     const tabs = canvas.getByRole('radiogroup', { name: 'Bookings to show' })
-    await expect(gap(intro, tabs)).toBe(32)
+    await expect(gap(heading, tabs)).toBe(32)
     await expect(canvas.getByRole('radio', { name: 'Upcoming (2)' })).toBeChecked()
     await expect(canvas.getByRole('radio', { name: 'Past (2)' })).not.toBeChecked()
     const [first, second] = cards(canvasElement) as [HTMLElement, HTMLElement]
@@ -292,8 +303,8 @@ export const Fault: Story = {
 /**
  * Booking detail, Upcoming (1060:7473): Back to Bookings, 32 on the card. The picture beside one column, 32 apart:
  * the title and its tag, the line of when, the arrival words; Who's coming (your place on a credit, Jim's waiver still
- * to come); Add-ons (ready on arrival); Payment (the card and the order). Add to calendar and View Order: Move, Cancel,
- * Add Guest, Add Add-on and Resend waiver email are later slices'.
+ * to come); Add-ons (ready on arrival); Payment (the card, the money and the credit beside it, WQ197, and the order).
+ * Add to calendar and View Order: Move, Cancel, Add Guest, Add Add-on and Resend waiver email are later slices'.
  */
 export const BookingUpcoming: Story = {
   name: 'Booking, Upcoming',
@@ -330,7 +341,7 @@ export const BookingUpcoming: Story = {
     await expect(addons.getByText('£3')).toBeVisible()
     const payment = within(card.querySelector('[data-detail-section="payment"]') as HTMLElement)
     await expect(payment.getByText('(Visa •••• 1234)')).toBeVisible()
-    await expect(payment.getByText('£18')).toBeVisible()
+    await expect(payment.getByText('£18 + 1 session credit')).toBeVisible()
     await expect(payment.getByText('PAD-10482')).toBeVisible()
     await expect(canvas.getByRole('button', { name: 'Add to calendar' })).toBeVisible()
     await expect(canvas.getByRole('link', { name: 'View Order' })).toHaveAttribute('href', '/account/orders/order-1')
@@ -430,9 +441,43 @@ export const BookingPaymentNeeded: Story = {
     await canvas.findByRole('heading', { level: 1, name: 'Contrast Therapy' })
     await expect(canvas.getByText('Payment needed')).toBeVisible()
     const payment = canvasElement.querySelector('[data-detail-section="payment"]') as HTMLElement
-    const [first] = within(payment).getAllByRole('listitem') as [HTMLElement]
+    const [first, paid] = within(payment).getAllByRole('listitem') as [HTMLElement, HTMLElement]
     await expect(within(first).getByText('Pay by')).toBeVisible()
     await expect(within(first).getByText('12:00 - Thursday 12 November')).toBeVisible()
+    // WQ197: the order that made it took no money; its credit is named.
+    await expect(within(paid).getByText('1 session credit')).toBeVisible()
+  },
+}
+
+/**
+ * Not drawn (WQ197): a booking paid only with a session pass credit, as live PAD-10055 (a past Contrast Therapy for
+ * one): the Paid row names the credit alone, with no note of how (no money was taken), at the card's right edge.
+ */
+export const BookingCreditOnly: Story = {
+  name: 'Booking, paid with a credit (not drawn)',
+  ...shown('/account/bookings/booking-6', detail(CREDIT_ONLY_BOOKING)),
+  play: async ({ canvas, canvasElement }) => {
+    await fontIn(await canvas.findByRole('heading', { level: 1, name: 'Contrast Therapy' }))
+    const card = canvasElement.querySelector('[data-booking-detail="booking"]') as HTMLElement
+    const payment = card.querySelector('[data-detail-section="payment"]') as HTMLElement
+    const [paid, order] = within(payment).getAllByRole('listitem') as [HTMLElement, HTMLElement]
+    const figure = within(paid).getByText('1 session credit')
+    await expect(within(paid).getByText('Paid')).toBeVisible()
+    await expect(within(paid).queryByText(/^\(/)).toBeNull()
+    await expect(Math.round(box(card).right - box(figure).right)).toBe(16)
+    await expect(within(order).getByText('PAD-10491')).toBeVisible()
+    await expect(canvas.getByRole('link', { name: 'View Order' })).toHaveAttribute('href', '/account/orders/order-9')
+  },
+}
+
+export const BookingCreditOnlyMobile: Story = {
+  name: 'Booking, paid with a credit, on a phone (not drawn)',
+  ...shown('/account/bookings/booking-6', detail(CREDIT_ONLY_BOOKING), 'mobile'),
+  play: async ({ canvas, canvasElement }) => {
+    await fontIn(await canvas.findByRole('heading', { level: 1, name: 'Contrast Therapy' }))
+    const card = canvasElement.querySelector('[data-booking-detail="booking"]') as HTMLElement
+    await expect(within(card.querySelector('[data-detail-section="payment"]') as HTMLElement).getByText('1 session credit')).toBeVisible()
+    await expect(card.scrollWidth).toBe(card.clientWidth)
   },
 }
 

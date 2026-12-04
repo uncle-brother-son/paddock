@@ -34,7 +34,8 @@ export const UPCOMING_BOOKING: CustomerBookingDetail = {
     { holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '15.00', paidBy: 'membership_credit', waiverSigned: true },
     { holder: false, name: 'Jim Test', email: 'jim@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: false },
   ],
-  payments: [{ orderId: 'order-1', orderNumber: 'PAD-10482', amount: '18.00', paidWith: ['card'], card: VISA }],
+  // WQ197: Bob's place on the order's credit beside its money ("£18 + 1 session credit").
+  payments: [{ orderId: 'order-1', orderNumber: 'PAD-10482', amount: '18.00', paidWith: ['card'], card: VISA, sessionCredits: 1, addOnCredits: 0 }],
   cutoffs: { moveOrCancel: '2026-11-11T08:00:00+00:00', addOns: '2026-11-12T06:00:00+00:00' },
   offers: { move: true, cancel: true, addOns: true },
 }
@@ -68,8 +69,25 @@ export const PAST_BOOKING: CustomerBookingDetail = {
     { holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '15.00', paidBy: 'membership_credit', waiverSigned: true },
     { holder: false, name: 'Jim Test', email: 'jim@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: true },
   ],
-  payments: [{ orderId: 'order-3', orderNumber: 'PAD-10315', amount: '18.00', paidWith: ['card'], card: VISA }],
+  payments: [{ orderId: 'order-3', orderNumber: 'PAD-10315', amount: '18.00', paidWith: ['card'], card: VISA, sessionCredits: 1, addOnCredits: 0 }],
   offers: { move: false, cancel: false, addOns: false },
+}
+
+/**
+ * Not drawn (WQ197): a past booking for one paid only with a session pass credit, as live PAD-10055: its order took no
+ * money, so its Paid row names the credit alone ("Paid 1 session credit"), with no note of how.
+ */
+export const CREDIT_ONLY_BOOKING: CustomerBookingDetail = {
+  ...PAST_BOOKING,
+  bookingId: 'booking-6',
+  startsAt: '2026-11-05T10:45:00+00:00',
+  endsAt: '2026-11-05T11:45:00+00:00',
+  people: 1,
+  waivers: { signed: 1, of: 1 },
+  addons: [],
+  paid: { money: '0.00', credits: 1 },
+  places: [{ holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '0.00', paidBy: 'session_pass_credit', waiverSigned: true }],
+  payments: [{ orderId: 'order-9', orderNumber: 'PAD-10491', amount: '0.00', paidWith: [], card: null, sessionCredits: 1, addOnCredits: 0 }],
 }
 
 /** Not drawn: a cancelled booking (under Past, L-A17), paid with store credit and a card. */
@@ -86,7 +104,9 @@ export const CANCELLED_BOOKING: CustomerBookingDetail = {
   tag: 'cancelled',
   calendar: null,
   places: [{ holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '25.00', paidBy: 'paid', waiverSigned: true }],
-  payments: [{ orderId: 'order-4', orderNumber: 'PAD-10501', amount: '25.00', paidWith: ['store_credit', 'card'], card: { brand: 'mastercard', last4: '4444', wallet: null } }],
+  payments: [
+    { orderId: 'order-4', orderNumber: 'PAD-10501', amount: '25.00', paidWith: ['store_credit', 'card'], card: { brand: 'mastercard', last4: '4444', wallet: null }, sessionCredits: 0, addOnCredits: 0 },
+  ],
   offers: { move: false, cancel: false, addOns: false },
 }
 
@@ -104,7 +124,7 @@ export const PAYMENT_NEEDED_BOOKING: CustomerBookingDetail = {
   payBy: '2026-11-12T12:00:00+00:00',
   calendar: calendar('booking-booking-5', 'Contrast Therapy', '2026-11-15T10:00:00+00:00', '2026-11-15T11:00:00+00:00'),
   places: [{ holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '15.00', paidBy: 'membership_credit', waiverSigned: true }],
-  payments: [{ orderId: 'order-5', orderNumber: 'PAD-10490', amount: '0.00', paidWith: [], card: null }],
+  payments: [{ orderId: 'order-5', orderNumber: 'PAD-10490', amount: '0.00', paidWith: [], card: null, sessionCredits: 1, addOnCredits: 0 }],
   offers: { move: false, cancel: false, addOns: false },
 }
 

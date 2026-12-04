@@ -4371,6 +4371,12 @@ Reads only: nothing is written, no migration, no staff route changes. One new co
   to calendar's facts while it is to come. The page adds each place (holder first, its price or credit, its waiver),
   each payment (`PAD-` number, this booking's share of the order, never more than the order took, how it was paid in
   the club's order and the website's card), the cut-offs and `offers`.
+- **WQ197** (a W92a follow-up): each payment of a session booking also counts the credits its order used for the
+  booking ("Paid 1 session credit", "£18 + 1 session credit"), as the staff order panel counts them
+  (`orders/order-detail.ts`): the booking's credit places on the order that made it (its first booking line), an
+  add-on's credits on its own order (every line, taken off since or not, as the money). No credit pays for an event, so
+  an event booking's payments are money only (`customerPaymentSchema`; a session booking's is
+  `customerBookingPaymentSchema`).
 - **The cut-offs** (L-A3, L-A19): the real moments 24 hours (move, cancel) and 2 hours (add-ons) before the session's
   real start, written in London: across a clock change too (08:00 on 25 Oct 2026 closes at 09:00 BST the day before).
   `offers` is the first cut only, by the website cancel's own test (`startsWithinRealHours`, as `bookings/cancel.ts`),
@@ -4389,8 +4395,11 @@ Reads only: nothing is written, no migration, no staff route changes. One new co
   website cancel's own words (`CUSTOMER_CANCEL_WORDS`); no answer carries a staff field (special requests, cancel
   reasons, Stripe ids, who prepared or removed a line, staff names, money owed, dates of birth, the account email).
 - Known gaps (the W92a report): money with no order of its own (a desk Move to a dearer session, Settle) is in what a
-  booking holds but has no payment row; a promo on add-ons in a shared order can make that order's share a little high;
-  refunds are not shown (W92f).
+  booking holds but has no payment row; so are credits with no order (an add-on added at the Paddock with a credit when
+  nothing else was due); a promo on add-ons in a shared order can make that order's share a little high; refunds, and
+  credits given back, are not shown (W92f).
 - Tests: `customer/account-bookings.test.ts` (through the four routes: the lists' order and tags, every field of a card
   and a page, payments, WQ103 each way, another customer's, the offers, a 23:30 session, both clock changes moment by
-  moment against `startsWithinRealHours`, the event cut-off and Q43, no staff field in any answer).
+  moment against `startsWithinRealHours`, the event cut-off and Q43, no staff field in any answer; WQ197: a credit-only
+  order, a pass credit beside money, a later order never takes the booking's credit, add-on credits on their own
+  order).

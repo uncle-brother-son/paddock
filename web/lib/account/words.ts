@@ -5,12 +5,21 @@
 // doesn't give are marked "Not drawn" and listed in the W92a report for Wayne (WQ139: the lead drafts them, Wayne
 // approves on the preview). The Worker's own words (a booking that isn't found) are shown as they come.
 
+import type { AccountPresses } from './presses'
+
 export const ACCOUNT_BOOKINGS_COPY = {
   // --- The two lists.
   bookingsTitle: 'Bookings',
-  bookingsIntro: 'Move or cancel a booking up to 24 hours before it starts.',
+  /**
+   * WQ198: the line under Bookings offers only the presses that are built (lib/account/presses.ts): none yet, so no
+   * line. Once cancel is (W92f), "Cancel a booking up to 24 hours before it starts." (not drawn: Figma's line without
+   * "Move or"); once move is too (W92m), Figma's own.
+   */
+  bookingsIntro: (built: AccountPresses): string | null =>
+    built.cancel ? (built.move ? 'Move or cancel a booking up to 24 hours before it starts.' : 'Cancel a booking up to 24 hours before it starts.') : null,
   eventsTitle: 'Events',
-  eventsIntro: 'Your event bookings. Cancel before each event’s cut-off for store credit.',
+  /** WQ198: Figma's words, its cancel sentence only once cancel is built (W92f). */
+  eventsIntro: (built: AccountPresses): string => (built.cancel ? 'Your event bookings. Cancel before each event’s cut-off for store credit.' : 'Your event bookings.'),
   upcomingTab: (count: number): string => `Upcoming (${count})`,
   pastTab: (count: number): string => `Past (${count})`,
   /** Not drawn: what the two tabs choose, for a screen reader. */
@@ -83,8 +92,12 @@ export const ACCOUNT_BOOKINGS_COPY = {
   bothWaiversSigned: '(Both waivers signed)',
   waitingOnWaiver: '(Waiting on waiver)',
   waiverSentTo: (email: string): string => `(Waiver sent to ${email})`,
-  sessionCredit: '1 session credit',
-  /** Not drawn: an add-on paid with the membership's add-on credits. */
+  /**
+   * A place paid with a session credit (a membership's or a pass's): "1 session credit". WQ197: an order's Paid row names
+   * those it used after its money ("£18 + 1 session credit"); more than one is not drawn.
+   */
+  sessionCredits: (count: number): string => (count === 1 ? '1 session credit' : `${count} session credits`),
+  /** Not drawn: an add-on paid with the membership's add-on credits; an order's Paid row names them last (WQ197). */
   addOnCredits: (count: number): string => (count === 1 ? '1 add-on credit' : `${count} add-on credits`),
   readyOnArrival: '(Ready on arrival)',
   paidRow: 'Paid',

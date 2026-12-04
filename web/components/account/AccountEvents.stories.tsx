@@ -105,7 +105,9 @@ export const Upcoming: Story = {
   play: async ({ canvas, canvasElement }) => {
     const heading = await canvas.findByRole('heading', { level: 1, name: 'Events' })
     await fontIn(heading)
-    await expect(gap(heading, canvas.getByText('Your event bookings. Cancel before each event’s cut-off for store credit.'))).toBe(16)
+    // WQ198: Figma's words without their cancel sentence until cancel is built (W92f).
+    await expect(gap(heading, canvas.getByText('Your event bookings.'))).toBe(16)
+    await expect(canvas.queryByText(/cut-off for store credit/)).toBeNull()
     await expect(canvas.getByRole('radio', { name: 'Upcoming (2)' })).toBeChecked()
     await expect(canvas.getByRole('radio', { name: 'Past (1)' })).not.toBeChecked()
     const [first, second] = cards(canvasElement) as [HTMLElement, HTMLElement]

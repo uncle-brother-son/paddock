@@ -276,8 +276,11 @@ describe('W92a: GET bookings and GET bookings/:id', () => {
       { holder: false, name: 'Jim Test', email: 'jim@example.test', price: '15.00', paidBy: 'paid', waiverSigned: false },
     ])
     expect(detail.addons).toEqual([{ name: 'One Towel Hire', sanityAddonId: 'towel', quantity: 1, price: '3.00', credit: false, ready: true }])
-    // The order also sold a £25 product: only this booking's £15 place and £3 towel are its payment here.
-    expect(detail.payments).toEqual([{ orderId: firstOrder, orderNumber: await numberOf(firstOrder), amount: '18.00', paidWith: ['card'], card: { brand: 'visa', last4: '1234', wallet: null } }])
+    // The order also sold a £25 product: only this booking's £15 place and £3 towel are its payment here, with Sam's
+    // place on a membership credit ("£18 + 1 session credit", WQ197).
+    expect(detail.payments).toEqual([
+      { orderId: firstOrder, orderNumber: await numberOf(firstOrder), amount: '18.00', paidWith: ['card'], card: { brand: 'visa', last4: '1234', wallet: null }, sessionCredits: 1, addOnCredits: 0 },
+    ])
     expect(detail.cutoffs).toEqual({ moveOrCancel: '2026-11-11T08:00:00+00:00', addOns: '2026-11-12T06:00:00+00:00' })
     expect(detail.offers).toEqual({ move: true, cancel: true, addOns: true })
     expect(customerBookingDetailSchema.safeParse(detail).success).toBe(true)
@@ -286,8 +289,16 @@ describe('W92a: GET bookings and GET bookings/:id', () => {
   it('payments: store credit then the card online, the desk\'s cash order for an added guest, never an order still being paid; a refunded order stays listed', async () => {
     const detail = data(await bookingAs(later, SAM))
     expect(detail.payments).toEqual([
-      { orderId: laterOnline, orderNumber: await numberOf(laterOnline), amount: '20.00', paidWith: ['store_credit', 'card'], card: { brand: 'mastercard', last4: '4444', wallet: 'apple_pay' } },
-      { orderId: laterDesk, orderNumber: await numberOf(laterDesk), amount: '20.00', paidWith: ['cash'], card: null },
+      {
+        orderId: laterOnline,
+        orderNumber: await numberOf(laterOnline),
+        amount: '20.00',
+        paidWith: ['store_credit', 'card'],
+        card: { brand: 'mastercard', last4: '4444', wallet: 'apple_pay' },
+        sessionCredits: 0,
+        addOnCredits: 0,
+      },
+      { orderId: laterDesk, orderNumber: await numberOf(laterDesk), amount: '20.00', paidWith: ['cash'], card: null, sessionCredits: 0, addOnCredits: 0 },
     ])
     await db.query("UPDATE orders SET payment_status = 'refunded' WHERE id = $1", [laterDesk])
     try {
@@ -400,6 +411,84 @@ describe('W92a: the cut-offs, L-A3 and L-A19 (a 23:30 session, both clock change
         expect(data(await bookingAs(id, SAM)).offers.cancel, `${id} at ${moment}`).toBe(!startsWithinRealHours(stored, 24, new Date(moment)))
       }
     }
+  })
+})
+
+describe('WQ197: each payment names the credits its order used for the booking', () => {
+  let creditOnly = '' // Saturday 21 Nov 10:00: Sam's place on a membership credit, its order £0 (as live PAD-10055).
+  let passAndMoney = '' // Sunday 22 Nov 10:00: Sam's place on a pass credit, Jim's by card; Ann added at the desk in cash.
+  let addOnCredits = '' // Monday 23 Nov 10:00: towels on the membership's add-on credits, on two orders and on none.
+  let creditOrder = ''
+  let firstOrder = ''
+  let guestOrder = ''
+  let towelsOrder = ''
+  let deskTowelOrder = ''
+
+  beforeAll(async () => {
+    creditOnly = await booking(sam, '2026-11-21T10:00:00', [{ name: 'Sam Test', price: '0.00', payBy: 'membership_credit', signed: true }], {
+      price_paid: '0.00',
+      redemption_source: 'membership_credit',
+    })
+    creditOrder = await order(sam, { order_total: '0.00', created_at: '2026-11-05T09:00:00Z' })
+    await line(creditOrder, { item_type: 'booking', booking_id: creditOnly, unit_price: '0.00', line_total: '0.00' })
+
+    passAndMoney = await booking(
+      sam,
+      '2026-11-22T10:00:00',
+      [
+        { name: 'Sam Test', price: '0.00', payBy: 'session_pass_credit', signed: true },
+        { name: 'Jim Test', price: '20.00' },
+        { name: 'Ann Test', price: '20.00' },
+      ],
+      { price_paid: '40.00' }
+    )
+    // Ann's order is written first but made a day later: the credit is on the order that made the booking.
+    guestOrder = await order(sam, { order_total: '20.00', payment_method: 'cash', order_source: 'staff_created', created_at: '2026-11-07T09:00:00Z' })
+    await line(guestOrder, { item_type: 'booking', booking_id: passAndMoney, unit_price: '20.00', line_total: '20.00', created_at: '2026-11-07T09:00:00Z' })
+    firstOrder = await order(sam, { order_total: '20.00', payment_method: 'card', created_at: '2026-11-06T09:00:00Z' })
+    await line(firstOrder, { item_type: 'booking', booking_id: passAndMoney, unit_price: '20.00', line_total: '20.00', created_at: '2026-11-06T09:00:00Z' })
+
+    addOnCredits = await booking(sam, '2026-11-23T10:00:00', [{ name: 'Sam Test', price: '20.00', signed: true }], { price_paid: '20.00' })
+    towelsOrder = await order(sam, { order_total: '23.00', payment_method: 'card', created_at: '2026-11-08T09:00:00Z' })
+    await line(towelsOrder, { item_type: 'booking', booking_id: addOnCredits, unit_price: '20.00', line_total: '20.00' })
+    await towelOn(addOnCredits, { order_id: towelsOrder, quantity: 2, redemption_source: 'membership_credit' })
+    await towelOn(addOnCredits, { order_id: towelsOrder })
+    deskTowelOrder = await order(sam, { order_total: '3.00', payment_method: 'cash', order_source: 'staff_created', created_at: '2026-11-09T09:00:00Z' })
+    await towelOn(addOnCredits, { order_id: deskTowelOrder })
+    await towelOn(addOnCredits, { order_id: deskTowelOrder, redemption_source: 'membership_credit', removed_at: '2026-11-09T10:00:00Z', removed_by: jo, refund_method: 'credit_returned' })
+    // Added at the Paddock on a credit when nothing else was due: Add add-ons writes no order for that (add-guest.ts).
+    await towelOn(addOnCredits, { redemption_source: 'membership_credit' })
+  })
+
+  it('a booking paid only with a credit: its order took no money and used 1 session credit (as live PAD-10055)', async () => {
+    const detail = data(await bookingAs(creditOnly, SAM))
+    expect(detail.payments).toEqual([{ orderId: creditOrder, orderNumber: await numberOf(creditOrder), amount: '0.00', paidWith: [], card: null, sessionCredits: 1, addOnCredits: 0 }])
+    expect(customerBookingDetailSchema.safeParse(detail).success).toBe(true)
+  })
+
+  it('a pass credit beside money: on the order that made the booking (its first booking line), never on a later one', async () => {
+    const detail = data(await bookingAs(passAndMoney, SAM))
+    expect(detail.payments.map(({ orderId, amount, paidWith, sessionCredits, addOnCredits }) => ({ orderId, amount, paidWith, sessionCredits, addOnCredits }))).toEqual([
+      { orderId: firstOrder, amount: '20.00', paidWith: ['card'], sessionCredits: 1, addOnCredits: 0 },
+      { orderId: guestOrder, amount: '20.00', paidWith: ['cash'], sessionCredits: 0, addOnCredits: 0 },
+    ])
+  })
+
+  it("add-on credits on their own order, every line of it (one taken off since counts, as a paid add-on's money does); one with no order is on no payment", async () => {
+    const detail = data(await bookingAs(addOnCredits, SAM))
+    expect(detail.payments.map(({ orderId, amount, sessionCredits, addOnCredits }) => ({ orderId, amount, sessionCredits, addOnCredits }))).toEqual([
+      { orderId: towelsOrder, amount: '23.00', sessionCredits: 0, addOnCredits: 2 },
+      { orderId: deskTowelOrder, amount: '3.00', sessionCredits: 0, addOnCredits: 1 },
+    ])
+    // The card counts what the booking holds: the two towels on the first order and the one on no order.
+    expect(detail.paid).toEqual({ money: '26.00', credits: 3 })
+  })
+
+  it("the contracts: a session booking's payment with a field they don't name is refused; an event booking's payment has no credits", async () => {
+    const detail = data(await bookingAs(creditOnly, SAM))
+    const [first] = detail.payments
+    expect(customerBookingDetailSchema.safeParse({ ...detail, payments: [{ ...first, staffNote: 'x' }] }).success).toBe(false)
+    expect(Object.keys(customerEventBookingDetailSchema.shape.payments.element.shape)).toEqual(['orderId', 'orderNumber', 'amount', 'paidWith', 'card'])
   })
 })
 

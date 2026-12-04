@@ -7,6 +7,7 @@ import { EmptyState } from '@/components/components/feedback/EmptyState'
 import { Toggle } from '@/components/ui/form-controls/Toggle'
 import { ACCOUNT_ASKS, type AccountAsks } from '@/lib/account/api'
 import { bookingCard, eventBookingCard, pictureAskOf, pictureFor, type AccountTab } from '@/lib/account/bookings'
+import { ACCOUNT_PRESSES } from '@/lib/account/presses'
 import { ACCOUNT_BOOKINGS_COPY as COPY } from '@/lib/account/words'
 import type { PurchaseCardView } from '@/lib/confirmation/order'
 import type { AskPictures } from '@/lib/confirmation/pictures'
@@ -20,7 +21,8 @@ type Lists = { upcoming: PurchaseCardView[]; past: PurchaseCardView[] }
 type ListWords = {
   kind: 'bookings' | 'events'
   title: string
-  intro: string
+  /** The words under the heading; none on Bookings until a change is built (WQ198). */
+  intro: string | null
   /** The tabs' name, for a screen reader. */
   tabs: string
   loading: string
@@ -47,7 +49,8 @@ export type AccountListProps = {
  * Figma "Bookings" and "Events" (Upcoming 1060:7319 / 1061:7347, Past 1122:14933 / 1110:13775, No upcoming 1180:22205
  * / 1180:22339; on a phone 1176:15461, 1176:15601, 1180:22281 / 1176:15996, 1315:28230, 1180:22415), inside
  * AccountShell, a column 32px apart:
- * - PageIntro: the page's heading in Label 12, 16px on its words in Copy 12 Text/Muted Primary;
+ * - PageIntro: the page's heading in Label 12, 16px on its words in Copy 12 Text/Muted Primary (WQ198: the words
+ *   offer a change only once its press is built; Bookings has none until then, its heading alone);
  * - the TabbedList: the Toggle "Upcoming (2)" / "Past (6)", 16px on the tab's cards (PurchaseCard Summary=yes, 8px
  *   apart), or an EmptyState when the tab has none;
  * - the list's button ("New Booking", "Browse New events"), but where the EmptyState holds its own ("Book a session").
@@ -64,7 +67,7 @@ function AccountList({ words, state, retry, initialTab, more, askPictures }: { w
     <div data-account-list={words.kind} className="flex flex-col items-start gap-32">
       <div data-page-intro="" className="flex w-full flex-col gap-16">
         <h1 className="text-label-12 text-text-primary">{words.title}</h1>
-        <p className="text-copy-12 text-text-muted-primary">{words.intro}</p>
+        {words.intro ? <p className="text-copy-12 text-text-muted-primary">{words.intro}</p> : null}
       </div>
 
       {state.status === 'loading' ? <Loading words={words.loading} /> : null}
@@ -130,7 +133,7 @@ export function AccountBookings({ initialTab = 'upcoming', askPictures, token, a
       words={{
         kind: 'bookings',
         title: COPY.bookingsTitle,
-        intro: COPY.bookingsIntro,
+        intro: COPY.bookingsIntro(ACCOUNT_PRESSES),
         tabs: COPY.bookingsTabs,
         loading: COPY.loadingBookings,
         noUpcoming: { title: COPY.noUpcomingBookings, body: COPY.bookingsShowHere },
@@ -160,7 +163,7 @@ export function AccountEvents({ initialTab = 'upcoming', askPictures, token, lis
       words={{
         kind: 'events',
         title: COPY.eventsTitle,
-        intro: COPY.eventsIntro,
+        intro: COPY.eventsIntro(ACCOUNT_PRESSES),
         tabs: COPY.eventsTabs,
         loading: COPY.loadingEvents,
         noUpcoming: { title: COPY.noUpcomingEvents, body: COPY.eventsShowHere },
