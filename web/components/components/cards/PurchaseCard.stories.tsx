@@ -1,16 +1,19 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
-import { expect, within } from 'storybook/test'
+import { expect, waitFor, within } from 'storybook/test'
 
+import { UPCOMING_BOOKING, UPCOMING_EVENT } from '@/components/account/sample-bookings'
 import { GUEST_ORDER, MEMBER_ORDER, SAMPLE_PICTURES } from '@/components/checkout/sample-confirmation'
 import { ButtonLabel, SecondaryButton, SMALL_SECONDARY_LINK } from '@/components/ui/buttons/Button'
+import { bookingCard, eventBookingCard } from '@/lib/account/bookings'
 import { confirmationSections, type PurchaseCardView } from '@/lib/confirmation/order'
 
 import { PurchaseCard } from './PurchaseCard'
 
 // W90c: Figma "PurchaseCard" (04 Components > Cards, 1110:10327), Summary=no, each Type under Figma's name, at
 // Device=desktop (the confirmation page's 692px) and Device=mobile (a phone's 358px), in Dark as the pages draw it.
-// The card answers to its own width, so the two are the same component in a wider and a narrower box. Summary=yes is
-// the account's lists', which are not built yet.
+// The card answers to its own width, so the two are the same component in a wider and a narrower box.
+// W92a: Summary=yes, the account's Bookings and Events lists' (booking 1124:10329 and 1176:16526, event 1125:10326 and
+// 1176:16576), in Light as those pages draw it.
 
 const cardsOf = (answer: typeof GUEST_ORDER, signedIn: boolean): PurchaseCardView[] => (answer.order ? confirmationSections(answer.order, signedIn).flatMap((section) => section.cards) : [])
 const card = (cards: PurchaseCardView[], type: PurchaseCardView['type']): PurchaseCardView => {
@@ -179,4 +182,88 @@ export const GiftCardDesktop: Story = {
 export const GiftCardMobile: Story = {
   name: 'Type=giftcard, Summary=no, Device=mobile',
   ...drawn(card(GUEST, 'giftcard'), 'mobile'),
+}
+
+/** Summary=yes: the account list's card, its title under the page's heading (h2), in Light. */
+const summarised = (view: PurchaseCardView, device: keyof typeof WIDTHS, picture: NonNullable<Story['args']>['picture'] = null) => ({
+  ...drawn(view, device, picture),
+  args: { card: view, actions: buttons(view), picture, summary: true, titleAs: 'h2' as const },
+  globals: { theme: 'light', viewport: { value: device, isRotated: false } },
+})
+
+const SUMMARY_BOOKING = bookingCard(UPCOMING_BOOKING)
+const SUMMARY_EVENT = eventBookingCard(UPCOMING_EVENT)
+const AUFGUSS = SAMPLE_PICTURES.events['event-aufguss']?.picture ?? null
+
+/**
+ * A Summary=yes card's spacing top to bottom, box to box: 16 to the title, 16 to the line of when, 16 to the rows (8
+ * apart), 16 to the buttons, 16 to the edge. Figma counts a line of capitals as 9 where the browser draws about 8.5, so
+ * Figma's totals (191, 174, 249, 230) are not compared.
+ */
+const summaryGaps = async (canvasElement: HTMLElement): Promise<number[]> => {
+  const article = canvasElement.querySelector('[data-purchase-card]') as HTMLElement
+  const [title, meta, rows] = [article.querySelector('h2'), article.querySelector('p'), article.querySelector('dl')] as [HTMLElement, HTMLElement, HTMLElement]
+  await document.fonts.ready
+  await waitFor(() => expect(document.fonts.check(getComputedStyle(title).font)).toBe(true))
+  const actions = rows.nextElementSibling as HTMLElement
+  const lines = [...rows.children]
+  const gap = (above: Element, below: Element) => Math.round(box(below).top - box(above).bottom)
+  return [
+    Math.round(box(title).top - box(article).top),
+    gap(title, meta),
+    gap(meta, rows),
+    ...lines.slice(1).map((line, index) => gap(lines[index] as Element, line)),
+    gap(rows, actions),
+    Math.round(box(article).bottom - box(actions).bottom),
+  ]
+}
+
+/**
+ * Type=booking, Summary=yes, Device=desktop (1124:10329): the title and its tag, the line of when, then plain lines of
+ * a label and its figure at the right, 8px apart; Add to calendar and View booking.
+ */
+export const BookingSummaryDesktop: Story = {
+  name: 'Type=booking, Summary=yes, Device=desktop',
+  ...summarised(SUMMARY_BOOKING, 'desktop'),
+  play: async ({ canvas, canvasElement }) => {
+    await expect(await summaryGaps(canvasElement)).toEqual([16, 16, 16, 8, 8, 8, 16, 16])
+    const article = canvasElement.querySelector('[data-purchase-card="booking"]') as HTMLElement
+    await expect(canvas.getByRole('heading', { level: 2, name: 'Contrast Therapy' })).toBeVisible()
+    const rows = [...article.querySelectorAll('[data-purchase-row]')]
+    await expect(rows.map((row) => row.textContent)).toEqual(['People2', 'Waivers1 of 2 signed', 'Add-onsOne Towel Hire × 1', 'Paid£18 + 1 credit'])
+    const figure = within(rows[3] as HTMLElement).getByText('£18 + 1 credit')
+    await expect(Math.round(box(article).right - box(figure).right)).toBe(16)
+    // Its words are a label and its figure, for a screen reader too.
+    await expect(article.querySelectorAll('dt')).toHaveLength(4)
+  },
+}
+
+/** Device=mobile (1176:16526): the line of when in two lines, the buttons one to a line, 8 apart. */
+export const BookingSummaryMobile: Story = {
+  name: 'Type=booking, Summary=yes, Device=mobile',
+  ...summarised(SUMMARY_BOOKING, 'mobile'),
+  play: async ({ canvas, canvasElement }) => {
+    await expect(await summaryGaps(canvasElement)).toEqual([16, 16, 16, 8, 8, 8, 16, 16])
+    const [calendar, view] = [canvas.getByRole('button', { name: 'Add to calendar' }), canvas.getByRole('link', { name: 'View booking' })]
+    await expect(Math.round(box(view).top - box(calendar).bottom)).toBe(8)
+  },
+}
+
+/** Type=event, Summary=yes, Device=desktop (1125:10326): People, Waivers, Paid, the event's picture. */
+export const EventSummaryDesktop: Story = {
+  name: 'Type=event, Summary=yes, Device=desktop',
+  ...summarised(SUMMARY_EVENT, 'desktop', AUFGUSS),
+  play: async ({ canvasElement }) => {
+    await expect(await summaryGaps(canvasElement)).toEqual([16, 16, 16, 8, 8, 16, 16])
+  },
+}
+
+/** Device=mobile (1176:16576): the title in two lines beside its tag. */
+export const EventSummaryMobile: Story = {
+  name: 'Type=event, Summary=yes, Device=mobile',
+  ...summarised(SUMMARY_EVENT, 'mobile', AUFGUSS),
+  play: async ({ canvas, canvasElement }) => {
+    await expect(await summaryGaps(canvasElement)).toEqual([16, 16, 16, 8, 8, 16, 16])
+    await expect(box(canvas.getByRole('heading', { level: 2 })).height).toBeGreaterThan(18)
+  },
 }

@@ -1,0 +1,461 @@
+import type { Meta, StoryObj } from '@storybook/nextjs-vite'
+import type { ReactNode } from 'react'
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
+
+import { AccountContext, type Account } from '@/components/frame/useAccount'
+import type { CustomerBookingDetail, CustomerBookingsOutput } from '@/contracts/customer-account'
+import type { AccountRead } from '@/lib/account/api'
+import type { OrderPictures } from '@/lib/confirmation/pictures'
+
+import { AccountBooking } from './AccountBookingDetail'
+import { AccountBookings } from './AccountLists'
+import { AccountShell } from './AccountShell'
+import { answered, CANCELLED_BOOKING, NO_UPCOMING_BOOKINGS, PAST_BOOKING, PAYMENT_NEEDED_BOOKING, SAMPLE_ACCOUNT_PICTURES, SAMPLE_BOOKINGS, UPCOMING_BOOKING, WITH_PAYMENT_NEEDED } from './sample-bookings'
+
+// W92a: the account's Bookings (Figma 02 Designs - Stage 1, Light: Upcoming 1060:7319, Past 1122:14933, No upcoming
+// 1180:22205; on a phone 1176:15461, 1176:15601, 1180:22281) and a booking's own page (Booking detail, Upcoming
+// 1060:7473, Past 1122:14962; on a phone 1176:15739, 1176:15873), inside the account's layout, with Figma's samples
+// (components/account/sample-bookings.ts). The Worker's answers are given at once; the login is a story's own.
+
+const ACCOUNT: Account = {
+  state: { status: 'signed_in', me: { firstName: 'Bob', email: 'bob@gmail.com', sections: ['dashboard', 'bookings', 'events', 'orders', 'store_credit', 'details', 'preferences'] } },
+  check: fn(async () => ({ status: 'signed_out' as const })),
+  logOut: fn(async () => {}),
+}
+
+const TOKEN = async (): Promise<string> => 'story-login'
+const PICTURES = async (): Promise<OrderPictures> => SAMPLE_ACCOUNT_PICTURES
+
+const meta = {
+  title: 'Account/Bookings',
+  component: AccountShell,
+  // The page as it is at the device's width (no story padding: on a phone the column is Figma's 358).
+  parameters: { layout: 'fullscreen', padded: false, nextjs: { appDirectory: true, navigation: { pathname: '/account/bookings' } } },
+  args: { children: null },
+  render: (args) => (
+    <AccountContext value={ACCOUNT}>
+      <main className="flex min-h-dvh flex-col">
+        <AccountShell {...args} />
+      </main>
+    </AccountContext>
+  ),
+} satisfies Meta<typeof AccountShell>
+
+export default meta
+type Story = StoryObj<typeof meta>
+
+/** A page at its address, on a desktop, a phone (390) or the narrowest phone the site works on (320). */
+const shown = (pathname: string, children: ReactNode, device: 'desktop' | 'mobile' | 'w320' = 'desktop') => ({
+  args: { children },
+  parameters: { nextjs: { appDirectory: true, navigation: { pathname } } },
+  globals: { viewport: { value: device, isRotated: false } },
+})
+
+const list = (answer: CustomerBookingsOutput, initialTab: 'upcoming' | 'past' = 'upcoming') => <AccountBookings initialTab={initialTab} askPictures={PICTURES} token={TOKEN} ask={answered(answer)} />
+
+const detail = (booking: CustomerBookingDetail) => (
+  <AccountBooking bookingId={booking.bookingId} askPictures={PICTURES} token={TOKEN} ask={async (): Promise<AccountRead<CustomerBookingDetail>> => ({ kind: 'answer', answer: booking })} />
+)
+
+const box = (element: Element): DOMRect => element.getBoundingClientRect()
+const gap = (above: Element, below: Element): number => Math.round(box(below).top - box(above).bottom)
+/** Waits until the words' own font is in: a line that wraps, or a button's width, is measured in that font. */
+const fontIn = async (words: Element) => {
+  await document.fonts.ready
+  await waitFor(() => expect(document.fonts.check(getComputedStyle(words).font)).toBe(true))
+}
+const cards = (canvasElement: HTMLElement): HTMLElement[] => [...canvasElement.querySelectorAll<HTMLElement>('[data-purchase-card]')]
+const rowOf = (card: HTMLElement, key: string) => within(card.querySelector(`[data-purchase-row="${key}"]`) as HTMLElement)
+
+/**
+ * A list card's spacing top to bottom (PurchaseCard Summary=yes): 16 to the title, 16 to the line of when, 16 to the
+ * rows (8 apart), 16 to the buttons, 16 to the card's edge. Box to box: Figma counts a line of capitals as 9 where the
+ * browser draws about 8.5, so Figma's totals (191 high) are not compared.
+ */
+const summaryGaps = (card: HTMLElement): number[] => {
+  const [title, meta, rows] = [card.querySelector('h2'), card.querySelector('p'), card.querySelector('dl')] as [HTMLElement, HTMLElement, HTMLElement]
+  const actions = rows.nextElementSibling as HTMLElement
+  const lines = [...rows.children]
+  return [
+    Math.round(box(title).top - box(card).top),
+    gap(title, meta),
+    gap(meta, rows),
+    ...lines.slice(1).map((line, index) => gap(lines[index] as Element, line)),
+    gap(rows, actions),
+    Math.round(box(card).bottom - box(actions).bottom),
+  ]
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The list
+
+/**
+ * Bookings, Upcoming (1060:7319): the heading 16 over its words; 32 on the tabs ("Upcoming (2)" chosen); 16 on the
+ * cards, 8 apart; 32 on New Booking. Each card is PurchaseCard Summary=yes: People, Waivers, Add-ons, Paid; Add to
+ * calendar and View booking.
+ */
+export const Upcoming: Story = {
+  name: 'Bookings, Upcoming',
+  ...shown('/account/bookings', list(SAMPLE_BOOKINGS)),
+  play: async ({ canvas, canvasElement }) => {
+    const heading = await canvas.findByRole('heading', { level: 1, name: 'Bookings' })
+    await fontIn(heading)
+    const intro = canvas.getByText('Move or cancel a booking up to 24 hours before it starts.')
+    await expect(gap(heading, intro)).toBe(16)
+    const tabs = canvas.getByRole('radiogroup', { name: 'Bookings to show' })
+    await expect(gap(intro, tabs)).toBe(32)
+    await expect(canvas.getByRole('radio', { name: 'Upcoming (2)' })).toBeChecked()
+    await expect(canvas.getByRole('radio', { name: 'Past (2)' })).not.toBeChecked()
+    const [first, second] = cards(canvasElement) as [HTMLElement, HTMLElement]
+    await expect(gap(tabs, first)).toBe(16)
+    await expect(gap(first, second)).toBe(8)
+    await expect(summaryGaps(first)).toEqual([16, 16, 16, 8, 8, 8, 16, 16])
+    const picture = first.querySelector('[data-purchase-picture]') as HTMLElement
+    await expect([Math.round(box(picture).width), Math.round(box(picture).height), Math.round(box(picture).left - box(first).left)]).toEqual([96, 120, 16])
+    // The card's title is the list's second level; its rows are a label and its figure at the right.
+    await expect(within(first).getByRole('heading', { level: 2, name: 'Contrast Therapy' })).toBeVisible()
+    await expect(within(first).getByText('Upcoming')).toBeVisible()
+    await expect(within(first).getByText('08:00 - Thursday 12 November - 60 min - Public - Off-Peak')).toBeVisible()
+    await expect(rowOf(first, 'people').getByText('2')).toBeVisible()
+    await expect(rowOf(first, 'waivers').getByText('1 of 2 signed')).toBeVisible()
+    await expect(rowOf(first, 'add-ons').getByText('One Towel Hire × 1')).toBeVisible()
+    const paid = rowOf(first, 'paid').getByText('£18 + 1 credit')
+    await expect(Math.round(box(first).right - box(paid).right)).toBe(16)
+    await expect(within(first).getByRole('button', { name: 'Add to calendar' })).toBeVisible()
+    await expect(within(first).getByRole('link', { name: 'View booking' })).toHaveAttribute('href', '/account/bookings/booking-1')
+    const more = canvas.getByRole('link', { name: 'New Booking' })
+    await expect(more).toHaveAttribute('href', '/book')
+    await expect(gap(second, more)).toBe(32)
+    // Batch 1: no change is offered from the list.
+    await expect(canvas.queryByRole('button', { name: /move|cancel/i })).toBeNull()
+  },
+}
+
+/** On a phone (1176:15461): the line under the title in two lines, the buttons one to a line, 8 apart. */
+export const UpcomingMobile: Story = {
+  name: 'Bookings, Upcoming, on a phone',
+  ...shown('/account/bookings', list(SAMPLE_BOOKINGS), 'mobile'),
+  play: async ({ canvas, canvasElement }) => {
+    await fontIn(await canvas.findByRole('heading', { level: 1, name: 'Bookings' }))
+    const [first] = cards(canvasElement) as [HTMLElement]
+    await expect(summaryGaps(first)).toEqual([16, 16, 16, 8, 8, 8, 16, 16])
+    // Two lines of Copy 12 (Figma 26).
+    await expect(box(first.querySelector('p') as HTMLElement).height).toBeGreaterThan(20)
+    const [calendar, view] = [within(first).getByRole('button', { name: 'Add to calendar' }), within(first).getByRole('link', { name: 'View booking' })]
+    await expect(gap(calendar, view)).toBe(8)
+    // New Booking keeps its own width, at the left.
+    const more = canvas.getByRole('link', { name: 'New Booking' })
+    await expect(Math.round(box(more).left)).toBe(Math.round(box(first).left))
+    await expect(box(more).width).toBeLessThan(box(first).width)
+    for (const card of cards(canvasElement)) await expect(card.scrollWidth).toBe(card.clientWidth)
+  },
+}
+
+/**
+ * Not drawn: the narrowest phone the site works on (320, docs/build-standards.md). Nothing scrolls sideways: a card's
+ * buttons keep to its text column (144 wide here), their words wrapping.
+ */
+export const UpcomingNarrow: Story = {
+  name: 'Bookings, Upcoming, at 320 (not drawn)',
+  ...shown('/account/bookings', list(SAMPLE_BOOKINGS), 'w320'),
+  play: async ({ canvas, canvasElement }) => {
+    await fontIn(await canvas.findByRole('heading', { level: 1, name: 'Bookings' }))
+    await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
+    for (const card of cards(canvasElement)) await expect(card.scrollWidth).toBe(card.clientWidth)
+    const [first] = cards(canvasElement) as [HTMLElement]
+    const calendar = within(first).getByRole('button', { name: 'Add to calendar' })
+    await expect(Math.round(box(first).right - box(calendar).right)).toBeGreaterThanOrEqual(16)
+  },
+}
+
+/**
+ * Bookings, Past (1122:14933), as a past booking's Back link opens it: "Past (2)" chosen; a past booking tagged Past and
+ * a cancelled one tagged Cancelled (L-A17; not drawn), View booking alone (no calendar for what is over).
+ */
+export const Past: Story = {
+  name: 'Bookings, Past',
+  ...shown('/account/bookings', list(SAMPLE_BOOKINGS, 'past')),
+  play: async ({ canvas, canvasElement }) => {
+    await expect(await canvas.findByRole('radio', { name: 'Past (2)' })).toBeChecked()
+    const [cancelled, past] = cards(canvasElement) as [HTMLElement, HTMLElement]
+    await expect(within(cancelled).getByText('Cancelled')).toBeVisible()
+    await expect(within(cancelled).getByText('18:00 - Wednesday 25 November - 60 min - Public - Peak')).toBeVisible()
+    await expect(rowOf(cancelled, 'paid').getByText('£25')).toBeVisible()
+    await expect(within(past).getByText('Past')).toBeVisible()
+    await expect(rowOf(past, 'waivers').getByText('2 of 2 signed')).toBeVisible()
+    await expect(canvas.queryByRole('button', { name: 'Add to calendar' })).toBeNull()
+    await expect(canvas.getAllByRole('link', { name: 'View booking' })).toHaveLength(2)
+    await expect(canvas.getByRole('link', { name: 'New Booking' })).toBeVisible()
+  },
+}
+
+export const PastMobile: Story = {
+  name: 'Bookings, Past, on a phone',
+  ...shown('/account/bookings', list(SAMPLE_BOOKINGS, 'past'), 'mobile'),
+}
+
+/** The tabs: pressing Past shows the past cards; Upcoming again, the upcoming ones. */
+export const Tabs: Story = {
+  name: 'Bookings, pressing Past',
+  ...shown('/account/bookings', list(SAMPLE_BOOKINGS)),
+  play: async ({ canvas, canvasElement }) => {
+    await userEvent.click(await canvas.findByRole('radio', { name: 'Past (2)' }))
+    await waitFor(() => expect(canvas.getByRole('radio', { name: 'Past (2)' })).toBeChecked())
+    await expect(cards(canvasElement).map((card) => within(card).getByRole('heading', { level: 2 }).textContent)).toEqual(['Contrast Therapy', 'Contrast Therapy'])
+    await expect(canvas.queryByRole('button', { name: 'Add to calendar' })).toBeNull()
+    await userEvent.click(canvas.getByRole('radio', { name: 'Upcoming (2)' }))
+    await waitFor(() => expect(canvas.getAllByRole('button', { name: 'Add to calendar' })).toHaveLength(2))
+  },
+}
+
+/**
+ * Bookings, No upcoming (1180:22205): the EmptyState 16 under the tabs, its own Book a session; nothing under it.
+ * Inside it: 16, the title, 16, the words in Copy 14, 16, the button, 16.
+ */
+export const NoUpcoming: Story = {
+  name: 'Bookings, No upcoming',
+  ...shown('/account/bookings', list(NO_UPCOMING_BOOKINGS)),
+  play: async ({ canvas, canvasElement }) => {
+    const tabs = await canvas.findByRole('radiogroup', { name: 'Bookings to show' })
+    await expect(canvas.getByRole('radio', { name: 'Upcoming (0)' })).toBeChecked()
+    const empty = canvasElement.querySelector('[data-empty-state]') as HTMLElement
+    await expect(gap(tabs, empty)).toBe(16)
+    const title = within(empty).getByRole('heading', { level: 2, name: 'No upcoming bookings' })
+    const words = within(empty).getByText('Sessions you book will show here.')
+    const button = within(empty).getByRole('link', { name: 'Book a session' })
+    await expect([Math.round(box(title).top - box(empty).top), gap(title, words), gap(words, button), Math.round(box(empty).bottom - box(button).bottom)]).toEqual([16, 16, 16, 16])
+    await expect(getComputedStyle(words).fontSize).toBe('14px')
+    await expect(button).toHaveAttribute('href', '/book')
+    await expect(canvas.queryByRole('link', { name: 'New Booking' })).toBeNull()
+  },
+}
+
+export const NoUpcomingMobile: Story = {
+  name: 'Bookings, No upcoming, on a phone',
+  ...shown('/account/bookings', list(NO_UPCOMING_BOOKINGS), 'mobile'),
+}
+
+/** Not drawn: an empty Past tab. Its own words and no button; New Booking stays under it. */
+export const NoPast: Story = {
+  name: 'Bookings, nothing past (not drawn)',
+  ...shown('/account/bookings', list({ upcoming: SAMPLE_BOOKINGS.upcoming, past: [] }, 'past')),
+  play: async ({ canvas, canvasElement }) => {
+    await expect(await canvas.findByRole('heading', { level: 2, name: 'No past bookings' })).toBeVisible()
+    await expect(within(canvasElement.querySelector('[data-empty-state]') as HTMLElement).queryByRole('link')).toBeNull()
+    await expect(canvas.getByRole('link', { name: 'New Booking' })).toBeVisible()
+  },
+}
+
+/**
+ * Not drawn (G8): a booking waiting for a payment, tagged Payment needed, with its Pay by. StatusTag State=default:
+ * State=warning's Text/Error on the card in Light is 4.13:1, under AA (the a11y check refuses it; W92a report).
+ */
+export const PaymentNeeded: Story = {
+  name: 'Bookings, Payment needed (not drawn)',
+  ...shown('/account/bookings', list(WITH_PAYMENT_NEEDED)),
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('radio', { name: 'Upcoming (3)' })
+    const [first] = cards(canvasElement) as [HTMLElement]
+    await expect(within(first).getByText('Payment needed').closest('[data-status-tag]')).toHaveAttribute('data-status-tag', 'default')
+    await expect(rowOf(first, 'pay-by').getByText('12:00 - Thursday 12 November')).toBeVisible()
+    await expect(rowOf(first, 'paid').getByText('1 credit')).toBeVisible()
+  },
+}
+
+/** Not drawn: no answer. The words and Try again, which asks again. */
+export const Fault: Story = {
+  name: 'Bookings, no answer (not drawn)',
+  ...shown('/account/bookings', null),
+  render: (args) => {
+    let asked = 0
+    const ask = async (): Promise<AccountRead<CustomerBookingsOutput>> => (asked++ === 0 ? { kind: 'fault' } : { kind: 'answer', answer: SAMPLE_BOOKINGS })
+    return (
+      <AccountContext value={ACCOUNT}>
+        <main className="flex min-h-dvh flex-col">
+          <AccountShell {...args}>
+            <AccountBookings askPictures={PICTURES} token={TOKEN} ask={ask} />
+          </AccountShell>
+        </main>
+      </AccountContext>
+    )
+  },
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText('We couldn’t load this just now. Please try again.')).toBeVisible()
+    await userEvent.click(canvas.getByRole('button', { name: 'Try again' }))
+    await expect(await canvas.findByRole('radio', { name: 'Upcoming (2)' })).toBeChecked()
+  },
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A booking's page
+
+/**
+ * Booking detail, Upcoming (1060:7473): Back to Bookings, 32 on the card. The picture beside one column, 32 apart:
+ * the title and its tag, the line of when, the arrival words; Who's coming (your place on a credit, Jim's waiver still
+ * to come); Add-ons (ready on arrival); Payment (the card and the order). Add to calendar and View Order: Move, Cancel,
+ * Add Guest, Add Add-on and Resend waiver email are later slices'.
+ */
+export const BookingUpcoming: Story = {
+  name: 'Booking, Upcoming',
+  ...shown('/account/bookings/booking-1', detail(UPCOMING_BOOKING)),
+  play: async ({ canvas, canvasElement }) => {
+    const title = await canvas.findByRole('heading', { level: 1, name: 'Contrast Therapy' })
+    await fontIn(title)
+    const back = canvas.getByRole('link', { name: 'Back to Bookings' })
+    await expect(back).toHaveAttribute('href', '/account/bookings')
+    const card = canvasElement.querySelector('[data-booking-detail="booking"]') as HTMLElement
+    // From its words: the link has 8px more above and below them for a press (BackLink).
+    await expect(gap(within(back).getByText('Back to Bookings'), card)).toBe(32)
+    const picture = card.querySelector('[data-purchase-picture]') as HTMLElement
+    await expect([Math.round(box(picture).width), Math.round(box(picture).height), Math.round(box(picture).left - box(card).left), Math.round(box(picture).top - box(card).top)]).toEqual([96, 120, 16, 16])
+    await expect(Math.round(box(title).left - box(card).left)).toBe(128)
+    await expect(canvas.getByText('08:00 - Thursday 12 November - 60 min - Public - Off-Peak - 2 people')).toBeVisible()
+    await expect(canvas.getByText(/^Arrive 10 minutes early to check in\./)).toBeVisible()
+    const overview = card.querySelector('[data-detail-overview]') as HTMLElement
+    const people = card.querySelector('[data-detail-section="people"]') as HTMLElement
+    await expect(gap(overview, people)).toBe(32)
+    // Desktop: the sections are the column beside the picture.
+    await expect(Math.round(box(people).left - box(card).left)).toBe(128)
+    const heading = within(people).getByRole('heading', { level: 2, name: 'Who’s coming' })
+    const [mine, jim] = within(people).getAllByRole('listitem') as [HTMLElement, HTMLElement]
+    await expect(gap(heading, mine)).toBe(16)
+    await expect(gap(mine, jim)).toBe(8)
+    for (const words of ['Your place', '(Waiver accepted)', '1 session credit']) await expect(within(mine).getByText(words)).toBeVisible()
+    const [name, note, figure] = [within(jim).getByText('Jim Test'), within(jim).getByText('(Waiting on waiver)'), within(jim).getByText('£15')]
+    await expect(Math.round(box(note).left - box(name).right)).toBe(8)
+    await expect(Math.round(box(card).right - box(figure).right)).toBe(16)
+    const addons = within(card.querySelector('[data-detail-section="addons"]') as HTMLElement)
+    await expect(addons.getByText('One Towel Hire × 1')).toBeVisible()
+    await expect(addons.getByText('(Ready on arrival)')).toBeVisible()
+    await expect(addons.getByText('£3')).toBeVisible()
+    const payment = within(card.querySelector('[data-detail-section="payment"]') as HTMLElement)
+    await expect(payment.getByText('(Visa •••• 1234)')).toBeVisible()
+    await expect(payment.getByText('£18')).toBeVisible()
+    await expect(payment.getByText('PAD-10482')).toBeVisible()
+    await expect(canvas.getByRole('button', { name: 'Add to calendar' })).toBeVisible()
+    await expect(canvas.getByRole('link', { name: 'View Order' })).toHaveAttribute('href', '/account/orders/order-1')
+    // Batch 1 (W92a): none of the changes Figma draws.
+    for (const words of [/move/i, /cancel/i, /add guest/i, /add add-on/i]) await expect(canvas.queryByRole('button', { name: words })).toBeNull()
+    await expect(canvas.queryByText(/resend waiver/i)).toBeNull()
+    await expect(canvas.queryByText(/you can move or cancel/i)).toBeNull()
+  },
+}
+
+/**
+ * On a phone (1176:15739): the picture beside the title, its line and its words; the sections the card's whole width
+ * 16 under them; the buttons the whole width, one to a line, 8 apart. Nothing is wider than the card.
+ */
+export const BookingUpcomingMobile: Story = {
+  name: 'Booking, Upcoming, on a phone',
+  ...shown('/account/bookings/booking-1', detail(UPCOMING_BOOKING), 'mobile'),
+  play: async ({ canvas, canvasElement }) => {
+    await fontIn(await canvas.findByRole('heading', { level: 1, name: 'Contrast Therapy' }))
+    const card = canvasElement.querySelector('[data-booking-detail="booking"]') as HTMLElement
+    const picture = card.querySelector('[data-purchase-picture]') as HTMLElement
+    const overview = card.querySelector('[data-detail-overview]') as HTMLElement
+    const people = card.querySelector('[data-detail-section="people"]') as HTMLElement
+    await expect(Math.round(box(overview).left - box(picture).right)).toBe(16)
+    await expect(Math.round(box(people).left - box(card).left)).toBe(16)
+    await expect(Math.round(box(people).top - Math.max(box(picture).bottom, box(overview).bottom))).toBe(16)
+    const [calendar, order] = [canvas.getByRole('button', { name: 'Add to calendar' }), canvas.getByRole('link', { name: 'View Order' })]
+    await expect(gap(calendar, order)).toBe(8)
+    await expect(Math.round(box(calendar).width)).toBe(Math.round(box(card).width) - 32)
+    await expect(Math.round(box(order).width)).toBe(Math.round(box(card).width) - 32)
+    await expect(card.scrollWidth).toBe(card.clientWidth)
+  },
+}
+
+/** Not drawn: a booking's page at 320. Nothing scrolls sideways; the buttons the card's whole width. */
+export const BookingUpcomingNarrow: Story = {
+  name: 'Booking, Upcoming, at 320 (not drawn)',
+  ...shown('/account/bookings/booking-1', detail(UPCOMING_BOOKING), 'w320'),
+  play: async ({ canvas, canvasElement }) => {
+    await fontIn(await canvas.findByRole('heading', { level: 1, name: 'Contrast Therapy' }))
+    await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
+    const card = canvasElement.querySelector('[data-booking-detail]') as HTMLElement
+    await expect(card.scrollWidth).toBe(card.clientWidth)
+    await expect(Math.round(box(canvas.getByRole('link', { name: 'View Order' })).width)).toBe(Math.round(box(card).width) - 32)
+  },
+}
+
+/**
+ * Booking detail, Past (1122:14962): tagged Past; Jim signed; the towel has no note; View Order alone; Back to Bookings
+ * opens the Past tab.
+ */
+export const BookingPast: Story = {
+  name: 'Booking, Past',
+  ...shown('/account/bookings/booking-3', detail(PAST_BOOKING)),
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Contrast Therapy' })
+    await expect(canvas.getByRole('link', { name: 'Back to Bookings' })).toHaveAttribute('href', '/account/bookings?tab=past')
+    await expect(canvas.getByText('Past')).toBeVisible()
+    await expect(canvas.getByText('08:00 - Thursday 29 October - 60 min - Public - Off-Peak - 2 people')).toBeVisible()
+    await expect(canvas.getByText('(Waiver signed)')).toBeVisible()
+    await expect(canvas.queryByText('(Ready on arrival)')).toBeNull()
+    await expect(within(canvasElement.querySelector('[data-booking-detail]') as HTMLElement).queryByRole('button')).toBeNull()
+    await expect(within(canvasElement.querySelector('[data-detail-actions]') as HTMLElement).getAllByRole('link').map((link) => link.textContent)).toEqual(['View Order'])
+  },
+}
+
+export const BookingPastMobile: Story = {
+  name: 'Booking, Past, on a phone',
+  ...shown('/account/bookings/booking-3', detail(PAST_BOOKING), 'mobile'),
+}
+
+/** Not drawn: a cancelled booking (L-A17): tagged Cancelled, no arrival words, paid with store credit and a card. */
+export const BookingCancelled: Story = {
+  name: 'Booking, Cancelled (not drawn)',
+  ...shown('/account/bookings/booking-4', detail(CANCELLED_BOOKING)),
+  play: async ({ canvas }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Contrast Therapy' })
+    await expect(canvas.getByText('Cancelled')).toBeVisible()
+    await expect(canvas.queryByText(/^Arrive 10 minutes early/)).toBeNull()
+    await expect(canvas.getByText('(Store credit and Mastercard •••• 4444)')).toBeVisible()
+    await expect(canvas.getByRole('link', { name: 'Back to Bookings' })).toHaveAttribute('href', '/account/bookings?tab=past')
+    await expect(canvas.queryByRole('button', { name: 'Add to calendar' })).toBeNull()
+    await expect(canvas.getByRole('link', { name: 'View Order' })).toBeVisible()
+  },
+}
+
+export const BookingCancelledMobile: Story = {
+  name: 'Booking, Cancelled, on a phone (not drawn)',
+  ...shown('/account/bookings/booking-4', detail(CANCELLED_BOOKING), 'mobile'),
+}
+
+/** Not drawn (G8): waiting for a payment. Tagged Payment needed; Pay by first under Payment. */
+export const BookingPaymentNeeded: Story = {
+  name: 'Booking, Payment needed (not drawn)',
+  ...shown('/account/bookings/booking-5', detail(PAYMENT_NEEDED_BOOKING)),
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Contrast Therapy' })
+    await expect(canvas.getByText('Payment needed')).toBeVisible()
+    const payment = canvasElement.querySelector('[data-detail-section="payment"]') as HTMLElement
+    const [first] = within(payment).getAllByRole('listitem') as [HTMLElement]
+    await expect(within(first).getByText('Pay by')).toBeVisible()
+    await expect(within(first).getByText('12:00 - Thursday 12 November')).toBeVisible()
+  },
+}
+
+/** Not drawn: a booking that isn't this customer's (or isn't there): the Worker's words, and the way back. */
+export const BookingNotFound: Story = {
+  name: 'Booking, not found (not drawn)',
+  ...shown(
+    '/account/bookings/booking-9',
+    <AccountBooking bookingId="booking-9" askPictures={PICTURES} token={TOKEN} ask={async () => ({ kind: 'not_found', message: 'We couldn’t find that booking.' })} />
+  ),
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText('We couldn’t find that booking.')).toBeVisible()
+    await expect(canvas.getByRole('heading', { level: 1, name: 'Booking' })).toBeInTheDocument()
+    await expect(canvas.getByRole('link', { name: 'Back to Bookings' })).toHaveAttribute('href', '/account/bookings')
+  },
+}
+
+/** Not drawn: no answer for a booking's page. */
+export const BookingFault: Story = {
+  name: 'Booking, no answer (not drawn)',
+  ...shown('/account/bookings/booking-1', <AccountBooking bookingId="booking-1" askPictures={PICTURES} token={TOKEN} ask={async () => ({ kind: 'fault' })} />),
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText('We couldn’t load this just now. Please try again.')).toBeVisible()
+    await expect(canvas.getByRole('button', { name: 'Try again' })).toBeVisible()
+  },
+}

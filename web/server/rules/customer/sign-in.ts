@@ -230,6 +230,16 @@ export function createSignInCustomer(db: Db, login: Login, input: CustomerSignIn
 const UNPAID_ORDER_SQL = "uo.payment_status IN ('pending', 'failed')"
 
 /**
+ * W92a (L-A17): WQ103's rule for a booking `b` and an event booking `eb`: no unpaid order holds it (its own line on that
+ * order; one with no order, as many staff bookings, counts). Shared by "who am I" (which sections show, below) and the
+ * account's lists (customer/account-bookings.ts), so a section and its list always agree.
+ */
+export const BOOKING_NOT_UNPAID_SQL = `NOT EXISTS (SELECT 1 FROM order_line_items l JOIN orders uo ON uo.id = l.order_id
+                             WHERE l.booking_id = b.id AND l.item_type = 'booking' AND ${UNPAID_ORDER_SQL})`
+export const EVENT_BOOKING_NOT_UNPAID_SQL = `NOT EXISTS (SELECT 1 FROM order_line_items l JOIN orders uo ON uo.id = l.order_id
+                             WHERE l.event_booking_id = eb.id AND ${UNPAID_ORDER_SQL})`
+
+/**
  * Which account sections show (backend log 25), from what the customer has ever had: a session booking, an event
  * booking, an order (cancelled included: their history is there); a membership, a pass, store credit (any row of its
  * ledger, or a balance: an imported balance may have no row), which stay once had. One statement.
@@ -244,11 +254,9 @@ const UNPAID_ORDER_SQL = "uo.payment_status IN ('pending', 'failed')"
 const ME_SQL = `
 SELECT c.first_name, c.email,
   EXISTS (SELECT 1 FROM bookings b WHERE b.customer_id = c.id
-            AND NOT EXISTS (SELECT 1 FROM order_line_items l JOIN orders uo ON uo.id = l.order_id
-                             WHERE l.booking_id = b.id AND l.item_type = 'booking' AND ${UNPAID_ORDER_SQL})) AS bookings,
+            AND ${BOOKING_NOT_UNPAID_SQL}) AS bookings,
   EXISTS (SELECT 1 FROM event_bookings eb WHERE eb.customer_id = c.id
-            AND NOT EXISTS (SELECT 1 FROM order_line_items l JOIN orders uo ON uo.id = l.order_id
-                             WHERE l.event_booking_id = eb.id AND ${UNPAID_ORDER_SQL})) AS events,
+            AND ${EVENT_BOOKING_NOT_UNPAID_SQL}) AS events,
   EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id AND o.payment_status IN ('paid', 'partially_refunded', 'refunded')) AS orders,
   EXISTS (SELECT 1 FROM customer_memberships m WHERE m.customer_id = c.id
             AND NOT EXISTS (SELECT 1 FROM order_line_items l JOIN orders uo ON uo.id = l.order_id

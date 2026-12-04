@@ -1,0 +1,68 @@
+'use client'
+
+import type { ReactNode } from 'react'
+
+import { SecondaryButton, SMALL_SECONDARY_LINK } from '@/components/ui/buttons/Button'
+import { SiteLink } from '@/components/ui/SiteLink'
+import { BusyNote, Spinner } from '@/components/ui/Spinner'
+import { ACCOUNT_BOOKINGS_COPY as COPY } from '@/lib/account/words'
+import type { CalendarFacts } from '@/lib/calendar/ics'
+import { saveCalendarFile } from '@/lib/confirmation/calendar'
+
+// W92a: the parts the account's Bookings and Events pages share.
+
+/**
+ * Button Type=secondary, Big=No, with its hover (as SMALL_SECONDARY_LINK; these are never disabled), which keeps to
+ * what holds it. Not drawn: Figma's phone is 390 wide, where every button fits; on a narrower phone (the site works from
+ * 320 with no sideways scroll, docs/build-standards.md) a card's text column can be narrower than "View event booking"
+ * (201) or "Add to calendar" (181), and there the button keeps to the column and its words wrap, centred. At Figma's
+ * widths nothing wraps and the button is as drawn.
+ */
+const KEPT_IN = `${SMALL_SECONDARY_LINK} max-w-full`
+
+/** Label 12 as ButtonLabel draws it, but free to wrap when the button is held narrower than its words. */
+function KeptInLabel({ children }: { children: ReactNode }) {
+  return <span className="text-center text-label-12">{children}</span>
+}
+
+/** A button drawn as a link: "View booking", "View Order", "Book a session", "New Booking". */
+export function SecondaryLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <SiteLink href={href} className={KEPT_IN}>
+      <KeptInLabel>{children}</KeptInLabel>
+    </SiteLink>
+  )
+}
+
+/** Add to calendar: the booking's .ics file, made in the browser (the confirmation's; lib/confirmation/calendar.ts). */
+export function AddToCalendar({ facts }: { facts: CalendarFacts }) {
+  return (
+    <button type="button" className={KEPT_IN} onClick={() => saveCalendarFile(facts)}>
+      <KeptInLabel>{COPY.addToCalendar}</KeptInLabel>
+    </button>
+  )
+}
+
+/**
+ * Not drawn: the page is being read. The loading ring (WQ109) in Text/Muted Primary, and the words for a screen reader.
+ */
+export function Loading({ words }: { words: string }) {
+  return (
+    <div data-account-read="loading" className="text-text-muted-primary">
+      <Spinner />
+      <BusyNote busy words={words} />
+    </div>
+  )
+}
+
+/** Not drawn: the page couldn't be read. Its words, and Try again. */
+export function Fault({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div data-account-read="fault" className="flex flex-col items-start gap-16">
+      <p role="status" className="text-copy-14 text-text-primary">
+        {COPY.fault}
+      </p>
+      <SecondaryButton onClick={onRetry}>{COPY.tryAgain}</SecondaryButton>
+    </div>
+  )
+}

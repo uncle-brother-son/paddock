@@ -1,0 +1,561 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { GET as bookingRoute } from '@/app/api/v1/customer/bookings/[bookingId]/route'
+import { GET as bookingsRoute } from '@/app/api/v1/customer/bookings/route'
+import { GET as eventBookingRoute } from '@/app/api/v1/customer/event-bookings/[eventBookingId]/route'
+import { GET as eventBookingsRoute } from '@/app/api/v1/customer/event-bookings/route'
+import {
+  customerBookingDetailSchema,
+  customerBookingsOutputSchema,
+  customerEventBookingDetailSchema,
+  customerEventBookingsOutputSchema,
+  type CustomerBooking,
+  type CustomerBookingDetail,
+  type CustomerBookingsOutput,
+  type CustomerEventBookingDetail,
+  type CustomerEventBookingsOutput,
+} from '@/contracts'
+import type { Db } from '@/server/db'
+import { fixtures, insert, startTestDatabase, type TestDatabase } from '@/server/rules/testing/database'
+import { startsWithinRealHours } from '@/server/rules/time/london-time'
+import { CUSTOMER_CANCEL_WORDS } from './cancel-words'
+
+// Brief W92a (the W92 account plan, 5.2 "W92a" checks; L-A1, L-A3, L-A17, L-A19; R1, R12; WQ103, WQ196, Q43): the
+// account's four reads through their routes, as the website calls them, on the live schema. The login's token is stood
+// in for as its auth user id (how a real token is checked is server/auth/customer.test.ts's). The clock is vitest's
+// fake Date, which PGlite's now() follows too, so the rule's SQL, the database's own functions and the 24-hour test in
+// TypeScript all read the same moment. Each booking has a day of its own (one booking a day, and no two overlapping).
+
+vi.setConfig({ testTimeout: 60_000 })
+
+const holder = vi.hoisted(() => ({ db: null as unknown }))
+vi.mock('@/server/db/connection', () => ({
+  openRequestDb: () => holder.db as Db,
+  closeRequestDb: () => {},
+}))
+vi.mock('@/server/auth/customer', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/server/auth/customer')>()),
+  defaultTokenVerifier: () => async (token: string) => ({ authUserId: token }),
+}))
+
+const NOW = '2026-11-10T09:00:00Z'
+const SAM = '44000000-0000-4000-8000-0000000092a1'
+const KIT = '44000000-0000-4000-8000-0000000092a2'
+const MADE_UP = '10000000-0000-4000-8000-0000000092ff'
+
+// What staff hold that must never reach the website (L-A1, R12), planted on the rows these reads touch.
+const STAFF_NOTE = 'W92A-STAFF-NOTE'
+const STAFF_REASON = 'W92A-STAFF-REASON'
+const STRIPE_PAYMENT = 'pi_w92a_stripe_secret'
+const STRIPE_LATER_PAYMENT = 'pi_w92a_later_secret'
+const STRIPE_EVENT_PAYMENT = 'pi_w92a_event_secret'
+const STRIPE_CHARGE = 'ch_w92a_stripe_secret'
+const STAFF_LAST_NAME = 'Staffname'
+const STAFF_EMAIL = 'w92a-staff@example.com'
+const GUEST_BIRTHDAY = '1990-01-01'
+const EVENT_BIRTHDAY = '1991-02-03'
+const MONEY_OWED = '7.77'
+const SAM_EMAIL = 'w92a-sam@example.com'
+const PLANTED = [STAFF_NOTE, STAFF_REASON, STRIPE_PAYMENT, STRIPE_LATER_PAYMENT, STRIPE_EVENT_PAYMENT, STRIPE_CHARGE, STAFF_LAST_NAME, STAFF_EMAIL, GUEST_BIRTHDAY, EVENT_BIRTHDAY, MONEY_OWED, SAM_EMAIL]
+
+/** A website order's payment as the website's checkout records it (orders/order-detail.test.ts's `website`). */
+const websitePayment = (paymentIntent: string, card: { brand: string; last4: string; wallet: string | null }) => ({
+  stripe_payment_intent_id: paymentIntent,
+  reader_payment: JSON.stringify({ method: 'website', payment_intent_id: paymentIntent, card }),
+})
+
+let database: TestDatabase
+let db: Db
+let jo = ''
+let sam = ''
+let kit = ''
+let contrast = ''
+let privateHire = ''
+let band = ''
+let towel = ''
+
+type Answer<T> = { status: number; body: { ok: boolean; data?: T; error?: { code: string; message: string; details?: { reason?: string } } } }
+type Route = (request: Request, context: { params: Promise<Record<string, string>> }) => Promise<Response>
+
+async function get<T>(handler: unknown, path: string, as: string, params: Record<string, string> = {}): Promise<Answer<T>> {
+  const request = new Request(`https://worker.test/api/v1/customer/${path}`, { method: 'GET', headers: { authorization: `Bearer ${as}` } })
+  const response = await (handler as Route)(request, { params: Promise.resolve(params) })
+  return { status: response.status, body: (await response.json()) as Answer<T>['body'] }
+}
+const bookingsOf = (as: string) => get<CustomerBookingsOutput>(bookingsRoute, 'bookings', as)
+const bookingAs = (bookingId: string, as: string) => get<CustomerBookingDetail>(bookingRoute, `bookings/${bookingId}`, as, { bookingId })
+const eventBookingsOf = (as: string) => get<CustomerEventBookingsOutput>(eventBookingsRoute, 'event-bookings', as)
+const eventBookingAs = (eventBookingId: string, as: string) => get<CustomerEventBookingDetail>(eventBookingRoute, `event-bookings/${eventBookingId}`, as, { eventBookingId })
+
+const data = <T>(answer: Answer<T>): T => {
+  expect(answer.body.error ?? null).toBeNull()
+  expect(answer.status).toBe(200)
+  return answer.body.data as T
+}
+const ids = (list: ReadonlyArray<{ bookingId: string } | { eventBookingId: string }>) => list.map((item) => ('bookingId' in item ? item.bookingId : item.eventBookingId))
+
+/** The clock (Date, and with it PGlite's now()) at `instant` for one test; back to NOW after each test. */
+const at = (instant: string) => vi.setSystemTime(new Date(instant))
+
+/** A session at London wall-clock digits ("2026-11-12T08:00:00"), stored as those digits labelled UTC. */
+async function sessionAt(start: string, minutes = 60, serviceType = contrast): Promise<string> {
+  const end = new Date(new Date(`${start}Z`).getTime() + minutes * 60_000).toISOString()
+  return fixtures.session(db, { service_type_id: serviceType, band_id: band, start_time: `${start}Z`, end_time: end })
+}
+
+type Place = { name: string; email?: string; price?: string | null; payBy?: 'paid' | 'membership_credit' | 'session_pass_credit'; signed?: boolean }
+
+/** A booking on its own session, its account holder's place first. Every place has a date of birth: never shown. */
+async function booking(customer: string, start: string, places: Place[], row: Record<string, unknown> = {}, minutes = 60, serviceType = contrast): Promise<string> {
+  const session = await sessionAt(start, minutes, serviceType)
+  const [times] = await db.query<{ start_time: Date; end_time: Date }>('SELECT start_time, end_time FROM sessions WHERE id = $1', [session])
+  const id = await fixtures.booking(db, { session_id: session, customer_id: customer, party_size: places.length, redemption_source: 'paid', start_time: times?.start_time, end_time: times?.end_time, ...row })
+  for (const [i, place] of places.entries()) {
+    await insert(db, 'booking_guests', {
+      booking_id: id,
+      guest_type: i === 0 ? 'account_holder' : 'additional_guest',
+      guest_name: place.name,
+      guest_email: place.email ?? null,
+      date_of_birth: GUEST_BIRTHDAY,
+      unit_price: place.price === undefined ? '20.00' : place.price,
+      pay_by: place.payBy ?? 'paid',
+      waiver_accepted: place.signed ?? false,
+      created_at: `2026-11-01T09:00:0${i}Z`,
+    })
+  }
+  return id
+}
+const order = (customer: string, row: Record<string, unknown>) => insert(db, 'orders', { customer_id: customer, payment_status: 'paid', order_source: 'online', ...row })
+const line = (orderId: string, row: Record<string, unknown>) => insert(db, 'order_line_items', { order_id: orderId, quantity: 1, ...row })
+const towelOn = (bookingId: string, row: Record<string, unknown> = {}) =>
+  insert(db, 'addon_order_lines', { booking_id: bookingId, addon_id: towel, quantity: 1, price_at_purchase: '3.00', sku_at_purchase: 'TOWEL', redemption_source: 'paid', ...row })
+const numberOf = async (orderId: string) => (await db.query<{ n: string }>("SELECT 'PAD-' || order_number AS n FROM orders WHERE id = $1", [orderId]))[0]?.n
+
+beforeAll(async () => {
+  database = await startTestDatabase({ schema: 'live' })
+  db = database.db
+  holder.db = db
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(NOW) })
+  await database.pg.exec(`RESET ROLE; INSERT INTO auth.users (id) VALUES ('${SAM}'), ('${KIT}'); SET ROLE paddock_worker;`)
+  jo = await insert(db, 'staff', { role: 'admin', first_name: 'Jo', last_name: STAFF_LAST_NAME, email: STAFF_EMAIL })
+  sam = await fixtures.customer(db, { first_name: 'Sam', last_name: 'Test', email: SAM_EMAIL, auth_user_id: SAM })
+  kit = await fixtures.customer(db, { first_name: 'Kit', last_name: 'Other', email: 'w92a-kit@example.com', auth_user_id: KIT })
+  contrast = await fixtures.serviceType(db, { name: 'Contrast Therapy', sanity_service_type_id: 'contrast-therapy' })
+  privateHire = await fixtures.serviceType(db, { name: 'Private Hire', booking_type: 'private' })
+  band = await fixtures.band(db, { name: 'Off-Peak' })
+  towel = await insert(db, 'addons', { name: 'One Towel Hire', base_price: '3.00', sku: 'TOWEL', sanity_addon_id: 'towel' })
+}, 120_000)
+afterEach(() => {
+  vi.setSystemTime(new Date(NOW))
+})
+afterAll(async () => {
+  vi.useRealTimers()
+  await database.stop()
+})
+
+describe('W92a: GET bookings and GET bookings/:id', () => {
+  // Sam's bookings (now: Tuesday 10 November 2026, 09:00).
+  let upcoming = '' // Thursday 12 Nov 08:00: a credit place and Jim's paid one, a towel ready, paid by card with a product.
+  let later = '' // Friday 20 Nov 18:00: store credit and the card online, then Jim added at the desk in cash.
+  let paymentNeeded = '' // Sunday 15 Nov 10:00: a credit booking whose membership payment failed.
+  let past = '' // Sunday 1 Nov 10:00.
+  let cancelledAhead = '' // Wednesday 25 Nov 10:00, cancelled on 5 Nov: one towel taken off before, one with the cancel.
+  let cancelledPast = '' // Monday 2 Nov 10:00, cancelled.
+  let checkingOut = '' // Monday 16 Nov 10:00: an online checkout still being paid (WQ103).
+  let failed = '' // Tuesday 17 Nov 10:00: an online checkout whose payment failed (WQ103).
+  let checkedIn = '' // Wednesday 11 Nov 10:00: checked in already.
+  let privately = '' // Thursday 19 Nov 10:00: a private booking.
+  let kits = '' // Kit's, Wednesday 18 Nov 10:00.
+  let firstOrder = ''
+  let laterOnline = ''
+  let laterDesk = ''
+  let laterTowelOrder = ''
+
+  beforeAll(async () => {
+    upcoming = await booking(
+      sam,
+      '2026-11-12T08:00:00',
+      [
+        { name: 'Sam Test', price: '0.00', payBy: 'membership_credit', signed: true },
+        { name: 'Jim Test', email: 'jim@example.test', price: '15.00' },
+      ],
+      { price_paid: '15.00', redemption_source: 'membership_credit', special_requests: STAFF_NOTE, stripe_payment_id: STRIPE_CHARGE, refund_owed_amount: MONEY_OWED }
+    )
+    firstOrder = await order(sam, { order_total: '43.00', payment_method: 'card', ...websitePayment(STRIPE_PAYMENT, { brand: 'visa', last4: '1234', wallet: null }) })
+    await line(firstOrder, { item_type: 'booking', booking_id: upcoming, unit_price: '15.00', line_total: '15.00' })
+    await line(firstOrder, { item_type: 'product', unit_price: '25.00', line_total: '25.00' })
+    await towelOn(upcoming, { order_id: firstOrder, prepared: true, prepared_at: '2026-11-10T08:00:00Z', prepared_by: jo })
+
+    later = await booking(sam, '2026-11-20T18:00:00', [{ name: 'Sam Test', signed: true }, { name: 'Jim Test', email: 'jim@example.test', signed: true }], { price_paid: '40.00' }, 90)
+    laterOnline = await order(sam, { order_total: '20.00', payment_method: 'card', ...websitePayment(STRIPE_LATER_PAYMENT, { brand: 'mastercard', last4: '4444', wallet: 'apple_pay' }), created_at: '2026-11-03T09:00:00Z' })
+    await line(laterOnline, { item_type: 'booking', booking_id: later, unit_price: '20.00', line_total: '20.00' })
+    await insert(db, 'store_credit_transactions', { customer_id: sam, amount: '-5.00', balance_after: '0.00', reason: 'redemption', order_id: laterOnline })
+    laterDesk = await order(sam, { order_total: '20.00', payment_method: 'cash', order_source: 'staff_created', created_at: '2026-11-04T09:00:00Z' })
+    await line(laterDesk, { item_type: 'booking', booking_id: later, unit_price: '20.00', line_total: '20.00' })
+    laterTowelOrder = await order(sam, { order_total: '3.00', payment_status: 'pending', order_source: 'staff_created', created_at: '2026-11-05T09:00:00Z' })
+    await towelOn(later, { order_id: laterTowelOrder })
+
+    paymentNeeded = await booking(sam, '2026-11-15T10:00:00', [{ name: 'Sam Test', price: '0.00', payBy: 'membership_credit' }], {
+      status: 'payment_needed',
+      redemption_source: 'membership_credit',
+      payment_due_by: '2026-11-12T12:00:00Z',
+    })
+    past = await booking(sam, '2026-11-01T10:00:00', [{ name: 'Sam Test', signed: true }], { status: 'completed', price_paid: '20.00', checked_in_at: '2026-11-01T09:55:00Z' })
+    cancelledAhead = await booking(sam, '2026-11-25T10:00:00', [{ name: 'Sam Test', signed: true }], {
+      status: 'cancelled',
+      price_paid: '20.00',
+      cancelled_at: '2026-11-05T10:00:00Z',
+      cancel_reason: STAFF_REASON,
+    })
+    await towelOn(cancelledAhead, { removed_at: '2026-11-04T10:00:00Z', removed_by: jo, refunded_amount: '3.00', refund_method: 'card' })
+    await towelOn(cancelledAhead, { removed_at: '2026-11-05T10:00:00Z', removed_by: jo })
+    cancelledPast = await booking(sam, '2026-11-02T10:00:00', [{ name: 'Sam Test' }], { status: 'cancelled', price_paid: '20.00', cancelled_at: '2026-10-30T10:00:00Z' })
+
+    checkingOut = await booking(sam, '2026-11-16T10:00:00', [{ name: 'Sam Test' }], { price_paid: '20.00' })
+    const pending = await order(sam, { order_total: '20.00', payment_status: 'pending' })
+    await line(pending, { item_type: 'booking', booking_id: checkingOut, unit_price: '20.00', line_total: '20.00' })
+    failed = await booking(sam, '2026-11-17T10:00:00', [{ name: 'Sam Test' }], { price_paid: '20.00' })
+    const declined = await order(sam, { order_total: '20.00', payment_status: 'failed' })
+    await line(declined, { item_type: 'booking', booking_id: failed, unit_price: '20.00', line_total: '20.00' })
+
+    checkedIn = await booking(sam, '2026-11-11T10:00:00', [{ name: 'Sam Test', signed: true }], { price_paid: '20.00', checked_in_at: '2026-11-10T08:59:00Z' })
+    privately = await booking(sam, '2026-11-19T10:00:00', [{ name: 'Sam Test', signed: true }], { price_paid: '60.00' }, 60, privateHire)
+    kits = await booking(kit, '2026-11-18T10:00:00', [{ name: 'Kit Other' }], { price_paid: '20.00' })
+  })
+
+  it('L-A17: upcoming soonest first (Payment needed among them, tagged with its pay-by); past and cancelled newest first; nothing an unpaid checkout holds; nobody else\'s', async () => {
+    const list = data(await bookingsOf(SAM))
+    expect(ids(list.upcoming)).toEqual([checkedIn, upcoming, paymentNeeded, privately, later])
+    expect(list.upcoming.map((b) => b.tag)).toEqual(['upcoming', 'upcoming', 'payment_needed', 'upcoming', 'upcoming'])
+    expect(ids(list.past)).toEqual([cancelledAhead, cancelledPast, past])
+    expect(list.past.map((b) => b.tag)).toEqual(['cancelled', 'cancelled', 'past'])
+    // WQ103 and R1: an online checkout still being paid, or whose payment failed, and Kit's booking: none of them.
+    for (const hidden of [checkingOut, failed, kits]) expect([...ids(list.upcoming), ...ids(list.past)]).not.toContain(hidden)
+    expect(list.upcoming.find((b) => b.bookingId === paymentNeeded)?.payBy).toBe('2026-11-12T12:00:00+00:00')
+    expect(list.upcoming.filter((b) => b.bookingId !== paymentNeeded).map((b) => b.payBy)).toEqual([null, null, null, null])
+    // Kit sees only Kit's.
+    const kitsList = data(await bookingsOf(KIT))
+    expect([ids(kitsList.upcoming), ids(kitsList.past)]).toEqual([[kits], []])
+  })
+
+  it('a card: the session, its times in London, minutes, type, band, people, "1 of 2 signed", the add-ons, "£18.00 + 1 credit", and Add to calendar while it is to come', async () => {
+    const list = data(await bookingsOf(SAM))
+    const card = list.upcoming.find((b) => b.bookingId === upcoming)
+    expect(card).toEqual({
+      bookingId: upcoming,
+      name: 'Contrast Therapy',
+      sanityServiceTypeId: 'contrast-therapy',
+      startsAt: '2026-11-12T08:00:00+00:00',
+      endsAt: '2026-11-12T09:00:00+00:00',
+      minutes: 60,
+      type: 'public',
+      band: 'Off-Peak',
+      people: 2,
+      waivers: { signed: 1, of: 2 },
+      addons: [{ name: 'One Towel Hire', sanityAddonId: 'towel', quantity: 1, price: '3.00', credit: false, ready: true }],
+      paid: { money: '18.00', credits: 1 },
+      tag: 'upcoming',
+      payBy: null,
+      calendar: { uid: `booking-${upcoming}@thepaddockwellness.co.uk`, title: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', endsAt: '2026-11-12T09:00:00+00:00' },
+    } satisfies CustomerBooking)
+    // 90 minutes; the add-on on an order still being paid is neither listed nor counted (WQ103, for a line).
+    const laterCard = list.upcoming.find((b) => b.bookingId === later)
+    expect([laterCard?.minutes, laterCard?.addons, laterCard?.paid, laterCard?.waivers]).toEqual([90, [], { money: '40.00', credits: 0 }, { signed: 2, of: 2 }])
+    // A cancelled booking: what it held (its price paid and the towel cancelled with it, never the one refunded
+    // before); no calendar. A past one: no calendar either.
+    const cancelled = list.past.find((b) => b.bookingId === cancelledAhead)
+    expect([cancelled?.addons.length, cancelled?.paid, cancelled?.calendar]).toEqual([1, { money: '23.00', credits: 0 }, null])
+    expect(list.past.find((b) => b.bookingId === past)?.calendar).toBeNull()
+    // Each answer is the contract's, field by field (L-A1).
+    expect(customerBookingsOutputSchema.safeParse(list).success).toBe(true)
+  })
+
+  it("the booking page: each place (the holder's first) with its waiver and its price or credit, the add-ons, each payment by its order and card, the cut-offs and what it may offer", async () => {
+    const detail = data(await bookingAs(upcoming, SAM))
+    expect(detail.places).toEqual([
+      { holder: true, name: 'Sam Test', email: null, price: '0.00', paidBy: 'membership_credit', waiverSigned: true },
+      { holder: false, name: 'Jim Test', email: 'jim@example.test', price: '15.00', paidBy: 'paid', waiverSigned: false },
+    ])
+    expect(detail.addons).toEqual([{ name: 'One Towel Hire', sanityAddonId: 'towel', quantity: 1, price: '3.00', credit: false, ready: true }])
+    // The order also sold a £25 product: only this booking's £15 place and £3 towel are its payment here.
+    expect(detail.payments).toEqual([{ orderId: firstOrder, orderNumber: await numberOf(firstOrder), amount: '18.00', paidWith: ['card'], card: { brand: 'visa', last4: '1234', wallet: null } }])
+    expect(detail.cutoffs).toEqual({ moveOrCancel: '2026-11-11T08:00:00+00:00', addOns: '2026-11-12T06:00:00+00:00' })
+    expect(detail.offers).toEqual({ move: true, cancel: true, addOns: true })
+    expect(customerBookingDetailSchema.safeParse(detail).success).toBe(true)
+  })
+
+  it('payments: store credit then the card online, the desk\'s cash order for an added guest, never an order still being paid; a refunded order stays listed', async () => {
+    const detail = data(await bookingAs(later, SAM))
+    expect(detail.payments).toEqual([
+      { orderId: laterOnline, orderNumber: await numberOf(laterOnline), amount: '20.00', paidWith: ['store_credit', 'card'], card: { brand: 'mastercard', last4: '4444', wallet: 'apple_pay' } },
+      { orderId: laterDesk, orderNumber: await numberOf(laterDesk), amount: '20.00', paidWith: ['cash'], card: null },
+    ])
+    await db.query("UPDATE orders SET payment_status = 'refunded' WHERE id = $1", [laterDesk])
+    try {
+      expect(data(await bookingAs(later, SAM)).payments.map((p) => p.orderId)).toEqual([laterOnline, laterDesk])
+    } finally {
+      await db.query("UPDATE orders SET payment_status = 'paid' WHERE id = $1", [laterDesk])
+    }
+  })
+
+  it("R1: another customer's booking, a made-up one and one an unpaid checkout holds are all not found, in the same words", async () => {
+    const words = { code: 'NOT_FOUND', message: CUSTOMER_CANCEL_WORDS.bookingNotFound }
+    for (const [id, as] of [
+      [kits, SAM],
+      [upcoming, KIT],
+      [MADE_UP, SAM],
+      [checkingOut, SAM],
+      [failed, SAM],
+    ] as const) {
+      const answer = await bookingAs(id, as)
+      expect([answer.status, answer.body.error?.code, answer.body.error?.message]).toEqual([404, words.code, words.message])
+    }
+  })
+
+  it('WQ103: the checkout paid, its booking is listed and opens', async () => {
+    await db.query("UPDATE orders SET payment_status = 'paid' WHERE id IN (SELECT order_id FROM order_line_items WHERE booking_id = $1)", [checkingOut])
+    try {
+      expect(ids(data(await bookingsOf(SAM)).upcoming)).toContain(checkingOut)
+      expect(data(await bookingAs(checkingOut, SAM)).bookingId).toBe(checkingOut)
+    } finally {
+      await db.query("UPDATE orders SET payment_status = 'pending' WHERE id IN (SELECT order_id FROM order_line_items WHERE booking_id = $1)", [checkingOut])
+    }
+  })
+
+  it('L-A17: a cancelled booking opens tagged Cancelled, with what it held and nothing to offer', async () => {
+    const detail = data(await bookingAs(cancelledAhead, SAM))
+    expect([detail.tag, detail.addons.length, detail.paid, detail.calendar, detail.offers]).toEqual(['cancelled', 1, { money: '23.00', credits: 0 }, null, { move: false, cancel: false, addOns: false }])
+  })
+
+  it('offers (the first cut): none once checked in or at Payment needed; a private booking is never moved online (L-A19)', async () => {
+    expect(data(await bookingAs(checkedIn, SAM)).offers).toEqual({ move: false, cancel: false, addOns: false })
+    expect(data(await bookingAs(paymentNeeded, SAM)).offers).toEqual({ move: false, cancel: false, addOns: false })
+    const hire = data(await bookingAs(privately, SAM))
+    expect([hire.type, hire.offers]).toEqual(['private', { move: false, cancel: true, addOns: true }])
+  })
+
+  it('L-A1, R12: no staff field in either answer: no notes, cancel reasons, Stripe ids, staff names or emails, dates of birth, money owed, or the account email', async () => {
+    const answers: unknown[] = [data(await bookingsOf(SAM))]
+    for (const id of [upcoming, later, cancelledAhead, past]) answers.push(data(await bookingAs(id, SAM)))
+    for (const answer of answers) {
+      const text = JSON.stringify(answer)
+      for (const planted of PLANTED) expect(text, planted).not.toContain(planted)
+      expect(text).not.toContain(jo)
+    }
+  })
+})
+
+describe('W92a: the cut-offs, L-A3 and L-A19 (a 23:30 session, both clock changes)', () => {
+  let lateNight = ''
+  let autumn = ''
+  let spring = ''
+
+  beforeAll(async () => {
+    lateNight = await booking(sam, '2027-07-14T23:30:00', [{ name: 'Sam Test' }], { price_paid: '20.00' })
+    autumn = await booking(sam, '2026-10-25T08:00:00', [{ name: 'Sam Test' }], { price_paid: '20.00' })
+    spring = await booking(sam, '2027-03-28T08:00:00', [{ name: 'Sam Test' }], { price_paid: '20.00' })
+  })
+
+  it('a 23:30 session in summer: it ends after midnight, and its cut-offs are 23:30 the night before and 21:30 that evening, London time', async () => {
+    const detail = data(await bookingAs(lateNight, SAM))
+    expect([detail.startsAt, detail.endsAt, detail.minutes]).toEqual(['2027-07-14T23:30:00+01:00', '2027-07-15T00:30:00+01:00', 60])
+    expect(detail.cutoffs).toEqual({ moveOrCancel: '2027-07-13T23:30:00+01:00', addOns: '2027-07-14T21:30:00+01:00' })
+  })
+
+  it('the autumn change: 08:00 on Sunday 25 October 2026 (GMT) closes 24 real hours before, at 09:00 BST on the Saturday, and add-ons at 06:00 GMT', async () => {
+    at('2026-10-24T07:30:00Z') // 08:30 BST Saturday: a wall-clock count would already have closed at 08:00.
+    const detail = data(await bookingAs(autumn, SAM))
+    expect(detail.cutoffs).toEqual({ moveOrCancel: '2026-10-24T09:00:00+01:00', addOns: '2026-10-25T06:00:00+00:00' })
+    expect(detail.offers).toEqual({ move: true, cancel: true, addOns: true })
+    at('2026-10-24T08:00:00Z') // exactly 24 real hours before: still open, as the website cancel's own test says
+    expect(data(await bookingAs(autumn, SAM)).offers).toEqual({ move: true, cancel: true, addOns: true })
+    at('2026-10-24T08:00:01Z')
+    expect(data(await bookingAs(autumn, SAM)).offers).toEqual({ move: false, cancel: false, addOns: true })
+    at('2026-10-25T06:00:00Z')
+    expect(data(await bookingAs(autumn, SAM)).offers.addOns).toBe(true)
+    at('2026-10-25T06:00:01Z')
+    expect(data(await bookingAs(autumn, SAM)).offers.addOns).toBe(false)
+  })
+
+  it('the spring change: 08:00 on Sunday 28 March 2027 (BST) closes at 07:00 GMT on the Saturday, and add-ons at 06:00 BST', async () => {
+    at('2027-03-27T06:59:00Z')
+    const detail = data(await bookingAs(spring, SAM))
+    expect(detail.cutoffs).toEqual({ moveOrCancel: '2027-03-27T07:00:00+00:00', addOns: '2027-03-28T06:00:00+01:00' })
+    expect(detail.offers.cancel).toBe(true)
+    at('2027-03-27T07:30:00Z') // 07:30 GMT Saturday: a wall-clock count (08:00) would still be open.
+    expect(data(await bookingAs(spring, SAM)).offers).toEqual({ move: false, cancel: false, addOns: true })
+    at('2027-03-28T05:00:00Z')
+    expect(data(await bookingAs(spring, SAM)).offers.addOns).toBe(true)
+    at('2027-03-28T05:00:01Z')
+    expect(data(await bookingAs(spring, SAM)).offers.addOns).toBe(false)
+  })
+
+  it("each cut-off is the website cancel's own 24-hour test, moment for moment (startsWithinRealHours)", async () => {
+    for (const [id, stored, moments] of [
+      [autumn, '2026-10-25T08:00:00.000Z', ['2026-10-24T07:59:59Z', '2026-10-24T08:00:00Z', '2026-10-24T08:00:01Z']],
+      [spring, '2027-03-28T08:00:00.000Z', ['2027-03-27T06:59:59Z', '2027-03-27T07:00:00Z', '2027-03-27T07:00:01Z']],
+      [lateNight, '2027-07-14T23:30:00.000Z', ['2027-07-13T22:29:59Z', '2027-07-13T22:30:00Z', '2027-07-13T22:30:01Z']],
+    ] as const) {
+      for (const moment of moments) {
+        at(moment)
+        expect(data(await bookingAs(id, SAM)).offers.cancel, `${id} at ${moment}`).toBe(!startsWithinRealHours(stored, 24, new Date(moment)))
+      }
+    }
+  })
+})
+
+describe('W92a: GET event-bookings and GET event-bookings/:id', () => {
+  let aufguss = '' // Sunday 27 Dec 16:00, cut-off 26 Dec 16:00; its own waiver at ew-1; the disclaimer asked.
+  let noCutoff = '' // Saturday 5 Dec 10:00, no cut-off (Q43: its start); asks no waiver at all.
+  let pastEvent = '' // Sunday 1 Nov 18:00.
+  let cancelledByCustomer = '' // Saturday 12 Dec, cancelled on 5 Nov: one place cancelled before, one with it.
+  let clubCancelled = '' // Tuesday 15 Dec, the event cancelled by the club; the booking not yet.
+  let checkingOut = '' // Wednesday 16 Dec: an online checkout still being paid (WQ103).
+  let checkedIn = '' // Thursday 17 Dec: a place checked in.
+  let kits = ''
+  let aufgussOrder = ''
+
+  async function eventBooking(customer: string, event: string, places: Array<{ name: string; email?: string; price: string; level?: 'public' | 'pre_herd' | 'herd'; signed?: boolean; eventSigned?: string | null; cancelledAt?: string; checkedIn?: boolean }>, row: Record<string, unknown> = {}): Promise<string> {
+    const id = await insert(db, 'event_bookings', { event_id: event, customer_id: customer, places: places.filter((p) => !p.cancelledAt).length, status: 'confirmed', price_paid: '0.00', ...row })
+    for (const [i, place] of places.entries()) {
+      await insert(db, 'event_attendees', {
+        event_booking_id: id,
+        attendee_type: i === 0 ? 'account_holder' : 'guest',
+        name: place.name,
+        email: place.email ?? null,
+        date_of_birth: EVENT_BIRTHDAY,
+        unit_price: place.price,
+        price_level: place.level ?? 'public',
+        waiver_accepted: place.signed ?? false,
+        event_waiver_accepted: place.eventSigned != null,
+        event_waiver_version: place.eventSigned ?? null,
+        cancelled_at: place.cancelledAt ?? null,
+        cancel_reason: place.cancelledAt ? STAFF_REASON : null,
+        checked_in_at: place.checkedIn ? '2026-11-10T08:00:00Z' : null,
+        created_at: `2026-11-01T09:00:0${i}Z`,
+      })
+    }
+    return id
+  }
+  // Off sale: the reads never ask, and an event on sale must have a cut-off and can't be cancelled (events_on_sale_complete).
+  const event = (name: string, starts: string, row: Record<string, unknown> = {}) =>
+    fixtures.event(db, { name, starts_at: `${starts}Z`, ends_at: new Date(new Date(`${starts}Z`).getTime() + 7_200_000).toISOString(), refund_cutoff_at: null, active: false, ...row })
+
+  beforeAll(async () => {
+    const henry = await event('Aufguss Session with Henry', '2026-12-27T16:00:00', { sanity_event_id: 'aufguss-henry', refund_cutoff_at: '2026-12-26T16:00:00Z', has_extra_waiver: true, extra_waiver_version: 'ew-1' })
+    aufguss = await eventBooking(
+      sam,
+      henry,
+      [
+        { name: 'Sam Test', price: '20.00', level: 'herd', signed: true, eventSigned: 'ew-1' },
+        { name: 'Jim Test', email: 'jim@example.test', price: '25.00', signed: false, eventSigned: 'ew-0' },
+      ],
+      { price_paid: '45.00', created_by_staff_id: jo, refund_owed_amount: MONEY_OWED }
+    )
+    aufgussOrder = await order(sam, { order_total: '45.00', payment_method: 'card', ...websitePayment(STRIPE_EVENT_PAYMENT, { brand: 'mastercard', last4: '4444', wallet: null }) })
+    await line(aufgussOrder, { item_type: 'event', event_booking_id: aufguss, quantity: 2, unit_price: '22.50', line_total: '45.00' })
+
+    const open = await event('Open Morning', '2026-12-05T10:00:00', { needs_disclaimer: false })
+    noCutoff = await eventBooking(sam, open, [{ name: 'Sam Test', price: '0.00' }])
+    const autumnNight = await event('Autumn Night', '2026-11-01T18:00:00')
+    pastEvent = await eventBooking(sam, autumnNight, [{ name: 'Sam Test', price: '40.00', signed: true }], { price_paid: '40.00' })
+    const winter = await event('Winter Ritual', '2026-12-12T18:00:00')
+    cancelledByCustomer = await eventBooking(
+      sam,
+      winter,
+      [
+        { name: 'Sam Test', price: '40.00', cancelledAt: '2026-11-05T10:00:00Z' },
+        { name: 'Ann Early', price: '40.00', cancelledAt: '2026-11-03T10:00:00Z' },
+      ],
+      { status: 'cancelled', price_paid: '80.00', cancelled_at: '2026-11-05T10:00:00Z', cancel_reason: STAFF_REASON, cancelled_by: jo }
+    )
+    const called = await event('Called Off', '2026-12-15T18:00:00', { cancelled_at: '2026-11-08T10:00:00Z', cancel_reason: STAFF_REASON })
+    clubCancelled = await eventBooking(sam, called, [{ name: 'Sam Test', price: '40.00' }], { price_paid: '40.00' })
+    const busy = await event('Busy Night', '2026-12-16T18:00:00')
+    checkingOut = await eventBooking(sam, busy, [{ name: 'Sam Test', price: '40.00' }], { price_paid: '40.00' })
+    const pending = await order(sam, { order_total: '40.00', payment_status: 'pending' })
+    await line(pending, { item_type: 'event', event_booking_id: checkingOut, unit_price: '40.00', line_total: '40.00' })
+    const doors = await event('Doors Open', '2026-12-17T18:00:00')
+    checkedIn = await eventBooking(sam, doors, [{ name: 'Sam Test', price: '40.00', checkedIn: true }], { price_paid: '40.00' })
+    kits = await eventBooking(kit, henry, [{ name: 'Kit Other', price: '40.00' }], { price_paid: '40.00' })
+  })
+
+  it('L-A17: upcoming soonest first; past and cancelled (by the customer, or the whole event by the club) newest first; nothing an unpaid checkout holds; nobody else\'s', async () => {
+    const list = data(await eventBookingsOf(SAM))
+    expect(ids(list.upcoming)).toEqual([noCutoff, checkedIn, aufguss])
+    expect(ids(list.past)).toEqual([clubCancelled, cancelledByCustomer, pastEvent])
+    expect(list.past.map((b) => b.tag)).toEqual(['cancelled', 'cancelled', 'past'])
+    expect([...ids(list.upcoming), ...ids(list.past)]).not.toContain(checkingOut)
+    expect([...ids(list.upcoming), ...ids(list.past)]).not.toContain(kits)
+    expect(customerEventBookingsOutputSchema.safeParse(list).success).toBe(true)
+  })
+
+  it('a card: the event, its times in London, the places, "1 of 2 signed" (both waivers counted), what it holds, and Add to calendar while it is to come', async () => {
+    const list = data(await eventBookingsOf(SAM))
+    expect(list.upcoming.find((b) => b.eventBookingId === aufguss)).toEqual({
+      eventBookingId: aufguss,
+      name: 'Aufguss Session with Henry',
+      sanityEventId: 'aufguss-henry',
+      startsAt: '2026-12-27T16:00:00+00:00',
+      endsAt: '2026-12-27T18:00:00+00:00',
+      places: 2,
+      waivers: { signed: 1, of: 2 },
+      paid: '45.00',
+      tag: 'upcoming',
+      calendar: { uid: `event-${aufguss}@thepaddockwellness.co.uk`, title: 'Aufguss Session with Henry', startsAt: '2026-12-27T16:00:00+00:00', endsAt: '2026-12-27T18:00:00+00:00' },
+    })
+    // An event that asks no waiver says none; a cancelled booking counts the places cancelled with it, no calendar.
+    expect(list.upcoming.find((b) => b.eventBookingId === noCutoff)?.waivers).toBeNull()
+    const cancelled = list.past.find((b) => b.eventBookingId === cancelledByCustomer)
+    expect([cancelled?.places, cancelled?.paid, cancelled?.calendar]).toEqual([1, '80.00', null])
+  })
+
+  it("the event booking page: each place (the holder's first) with the member price and both waivers, the payment, the event's own cut-off and the cancel (whole booking, WQ196)", async () => {
+    const detail = data(await eventBookingAs(aufguss, SAM))
+    expect(detail.attendees).toEqual([
+      { holder: true, name: 'Sam Test', email: null, price: '20.00', priceLevel: 'herd', waiverSigned: true, eventWaiverSigned: true },
+      // Jim signed the event's waiver at an older version: not signed now.
+      { holder: false, name: 'Jim Test', email: 'jim@example.test', price: '25.00', priceLevel: 'public', waiverSigned: false, eventWaiverSigned: false },
+    ])
+    expect(detail.payments).toEqual([{ orderId: aufgussOrder, orderNumber: await numberOf(aufgussOrder), amount: '45.00', paidWith: ['card'], card: { brand: 'mastercard', last4: '4444', wallet: null } }])
+    expect([detail.cancelUntil, detail.offers]).toEqual(['2026-12-26T16:00:00+00:00', { cancel: true }])
+    expect(customerEventBookingDetailSchema.safeParse(detail).success).toBe(true)
+  })
+
+  it("Q43: the cancel closes at the event's own cut-off, or at its start when it has none; never with a place checked in, on a cancelled booking or a cancelled event", async () => {
+    at('2026-12-26T15:59:59Z')
+    expect(data(await eventBookingAs(aufguss, SAM)).offers.cancel).toBe(true)
+    at('2026-12-26T16:00:00Z')
+    expect(data(await eventBookingAs(aufguss, SAM)).offers.cancel).toBe(false)
+    at(NOW)
+    const open = data(await eventBookingAs(noCutoff, SAM))
+    expect([open.cancelUntil, open.offers.cancel, open.attendees[0]?.waiverSigned, open.attendees[0]?.eventWaiverSigned]).toEqual(['2026-12-05T10:00:00+00:00', true, null, null])
+    at('2026-12-05T10:00:00Z')
+    expect(data(await eventBookingAs(noCutoff, SAM)).offers.cancel).toBe(false)
+    at(NOW)
+    for (const id of [checkedIn, cancelledByCustomer, clubCancelled]) expect(data(await eventBookingAs(id, SAM)).offers.cancel, id).toBe(false)
+    // The cancelled booking lists the place cancelled with it, not the one cancelled before.
+    expect(data(await eventBookingAs(cancelledByCustomer, SAM)).attendees.map((a) => a.name)).toEqual(['Sam Test'])
+  })
+
+  it("R1 and WQ103: another customer's, a made-up one and one an unpaid checkout holds are all not found, in the same words", async () => {
+    for (const [id, as] of [
+      [kits, SAM],
+      [aufguss, KIT],
+      [MADE_UP, SAM],
+      [checkingOut, SAM],
+    ] as const) {
+      const answer = await eventBookingAs(id, as)
+      expect([answer.status, answer.body.error?.code, answer.body.error?.message]).toEqual([404, 'NOT_FOUND', CUSTOMER_CANCEL_WORDS.eventBookingNotFound])
+    }
+  })
+
+  it('L-A1, R12: no staff field in either answer', async () => {
+    const answers: unknown[] = [data(await eventBookingsOf(SAM))]
+    for (const id of [aufguss, cancelledByCustomer, clubCancelled]) answers.push(data(await eventBookingAs(id, SAM)))
+    for (const answer of answers) {
+      const text = JSON.stringify(answer)
+      for (const planted of PLANTED) expect(text, planted).not.toContain(planted)
+      expect(text).not.toContain(jo)
+    }
+  })
+})

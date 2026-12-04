@@ -1,0 +1,458 @@
+// Brief W92a (the W92 account plan, 5.2 "W92a"; lead calls L-A1, L-A3, L-A17, L-A19; risks R1, R12; WQ103, WQ196): the
+// customer account's Bookings and Events pages, as four reads (contracts/customer-account.ts). Nothing is written.
+//
+// Whose: the customer is always the token's (the route passes `customer.customerId`, never anything sent). Every
+// statement here is limited to that customer's own rows, and the session reads are step G's own (bookings/admin.ts:
+// listBookings, getBookingRow, getBookingDetail, guestsOfBookings, addonLinesOfBookings) on the customer channel, whose
+// `ownOnly` limit is in each statement. Another customer's booking, one that doesn't exist, and one an unpaid checkout
+// holds read the same: not found, in the website cancel's own words (cancel-words.ts), so the answer never says it is
+// there.
+//
+// L-A1 and R12: the G reads answer staff rows (special requests, cancel reasons, Stripe ids, who prepared or removed a
+// line, the money owed, the staff's open-payment words); only the fields the customer contracts name are taken from
+// them. Each read's test holds that no staff field reaches an answer (account-bookings.test.ts).
+//
+// L-A17 and WQ103: a cancelled booking is listed under Past, tagged Cancelled; a booking (or event booking) that an
+// unpaid order holds (a checkout still being paid, or one whose payment failed) is listed nowhere and read as not found.
+// The rule is sign-in.ts's, so the account menu's sections and these lists always agree.
+//
+// The figures are Postgres's sums (the site makes no sum): what a session booking holds is its price paid (net of any
+// promo, less any part refund, Remove Guest or cheaper Move; a cancel never lowers it) and its paid add-ons; its credits
+// are its places and add-ons paid with credits. An add-on taken off before a cancel (refunded then) is not listed; on a
+// cancelled booking the add-ons cancelled with it are; one whose own order is still being paid, or failed, is not
+// (WQ103's rule, for a line). An event booking holds its price paid (net of any promo); its places are those still
+// booked, or, once cancelled, those cancelled with it.
+//
+// L-A3 and L-A19: the cut-offs are the real moments 24 and 2 hours before the session's real start (across a clock
+// change too), written in London. What the page may offer now (`offers`) is the first cut, by the website cancel's own
+// 24-hour test (startsWithinRealHours, as bookings/cancel.ts); each change's own rule decides again under the booking's
+// lock when it is pressed, with its own words. An event booking's cancel is offered by the event's own rule (Q43:
+// event_cancellation_quote, the function the cancel itself asks), whole booking only (WQ196).
+import 'server-only'
+import type { CustomerBooking, CustomerBookingDetail, CustomerBookingsOutput, CustomerEventBooking, CustomerEventBookingDetail, CustomerEventBookingsOutput } from '@/contracts'
+import type { Queryable } from '@/server/db'
+import { ApiError } from '@/server/http/errors'
+import { isUuid } from '@/server/rules/admin/locks'
+import { addonLinesOfBookings, getBookingDetail, getBookingRow, guestsOfBookings, listBookings, type BookingReader } from '@/server/rules/bookings/admin'
+import { EXTRA_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
+import { calendarFacts } from '@/server/rules/orders/order-view'
+import { londonIso } from '@/server/rules/shop/events'
+import { LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
+import { startsWithinRealHours } from '@/server/rules/time/london-time'
+import { CUSTOMER_CANCEL_WORDS } from './cancel-words'
+import { BOOKING_NOT_UNPAID_SQL, EVENT_BOOKING_NOT_UNPAID_SQL } from './sign-in'
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Times
+
+/** The real moment a session starts: its stored London wall-clock digits read in London. */
+const SESSION_REAL_START_SQL = "((s.start_time AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/London')"
+
+/**
+ * A real moment (a timestamptz expression) as ISO with London's offset then: "2026-11-11T08:00:00+00:00". For the
+ * moments that aren't wall-clock columns: a pay-by, and a cut-off counted in real hours back from a real start.
+ * Exported for its test.
+ */
+export const londonIsoOfMoment = (moment: string): string =>
+  `to_char((${moment}) AT TIME ZONE 'Europe/London', 'YYYY-MM-DD"T"HH24:MI:SS') || '+' || to_char(((${moment}) AT TIME ZONE 'Europe/London') - ((${moment}) AT TIME ZONE 'UTC'), 'HH24:MI')`
+
+/** The hours before a session's real start that moving or cancelling online, and adding add-ons, close (L-A3). */
+export const MOVE_OR_CANCEL_HOURS = 24
+export const ADD_ONS_HOURS = 2
+
+const notFound = (words: string): ApiError => new ApiError('NOT_FOUND', words, { details: { reason: 'booking_not_found' } })
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Session bookings
+
+/**
+ * What the G reads don't give, for the customer's own bookings that no unpaid order holds (WQ103): the times in London,
+ * the band, the picture's id, whether the session is still to start, the figures, the pay-by, the cut-offs, and which
+ * add-on lines the booking holds with each line's price. `$1`: the customer; `$2`: one booking, or null for all.
+ */
+const BOOKING_FACTS_SQL = `
+SELECT b.id, st.sanity_service_type_id,
+       ${londonIso('s.start_time')} AS starts_at, ${londonIso('s.end_time')} AS ends_at,
+       (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes, sb.name AS band,
+       (s.start_time > ${LONDON_WALL_CLOCK_NOW_SQL}) AS to_start,
+       (b.price_paid + COALESCE(ad.money, 0))::numeric(10,2)::text AS paid_money,
+       ((SELECT count(*) FROM booking_guests bg WHERE bg.booking_id = b.id AND bg.pay_by IN ('membership_credit', 'session_pass_credit'))
+        + COALESCE(ad.credits, 0))::int AS credits,
+       ${londonIsoOfMoment('b.payment_due_by')} AS pay_by,
+       ${londonIsoOfMoment(`${SESSION_REAL_START_SQL} - interval '${MOVE_OR_CANCEL_HOURS} hours'`)} AS move_or_cancel_until,
+       ${londonIsoOfMoment(`${SESSION_REAL_START_SQL} - interval '${ADD_ONS_HOURS} hours'`)} AS add_ons_until,
+       COALESCE(ad.lines, '[]'::json) AS addon_lines
+  FROM bookings b
+  JOIN sessions s ON s.id = b.session_id
+  JOIN service_types st ON st.id = s.service_type_id
+  LEFT JOIN session_bands sb ON sb.id = COALESCE(b.band_id, s.band_id)
+  LEFT JOIN LATERAL (
+    SELECT sum(aol.price_at_purchase * aol.quantity) FILTER (WHERE aol.redemption_source IS DISTINCT FROM 'membership_credit') AS money,
+           sum(aol.quantity) FILTER (WHERE aol.redemption_source = 'membership_credit') AS credits,
+           json_agg(json_build_object(
+             'id', aol.id,
+             'price', CASE WHEN aol.redemption_source = 'membership_credit' THEN '0.00' ELSE (aol.price_at_purchase * aol.quantity)::numeric(10,2)::text END,
+             'sanity_addon_id', a.sanity_addon_id
+           ) ORDER BY aol.created_at, aol.id) AS lines
+      FROM addon_order_lines aol
+      JOIN addons a ON a.id = aol.addon_id
+     WHERE aol.booking_id = b.id AND (aol.removed_at IS NULL OR aol.removed_at >= b.cancelled_at)
+       AND NOT EXISTS (SELECT 1 FROM orders uo WHERE uo.id = aol.order_id AND uo.payment_status IN ('pending', 'failed'))
+  ) ad ON true
+ WHERE b.customer_id = $1::uuid AND ($2::uuid IS NULL OR b.id = $2::uuid)
+   AND ${BOOKING_NOT_UNPAID_SQL}`
+
+interface BookingFacts {
+  id: string
+  sanity_service_type_id: string | null
+  starts_at: string
+  ends_at: string
+  minutes: number
+  band: string | null
+  to_start: boolean
+  paid_money: string
+  credits: number
+  pay_by: string | null
+  move_or_cancel_until: string
+  add_ons_until: string
+  addon_lines: Array<{ id: string; price: string; sanity_addon_id: string | null }>
+}
+
+/**
+ * How an order (`o`) was paid, as booleans in the club's payment order, and its card as the website's payment recorded
+ * it. A card is any card payment (the website's, the saved card at the desk, the card reader: W91a's test, as
+ * orders/order-detail.ts); cash is an order recorded as cash.
+ */
+const PAID_WITH_COLUMNS_SQL = `EXISTS (SELECT 1 FROM store_credit_transactions sct WHERE sct.order_id = o.id AND sct.reason = 'redemption' AND sct.amount < 0) AS store_credit,
+       EXISTS (SELECT 1 FROM gift_card_redemptions gcr WHERE gcr.order_id = o.id AND gcr.amount_used > 0) AS gift_card,
+       (o.stripe_payment_intent_id IS NOT NULL OR o.reader_payment->>'method' = 'reader' OR COALESCE(o.reader_payment ? 'payment_intent_id', false)
+        OR o.payment_method IN ('card', 'reader')) AS card,
+       (o.payment_method = 'cash') AS cash,
+       o.reader_payment->'card' AS card_facts`
+
+/**
+ * The orders that paid for a session booking (its booking lines, or its add-ons), oldest first, each with what it paid
+ * for this booking (never more than the order took) and how. Only orders paid (refunded since or not): never one still
+ * being paid or whose payment failed (WQ103). `$1`: the booking; `$2`: the customer.
+ */
+const BOOKING_PAYMENTS_SQL = `
+SELECT o.id, 'PAD-' || o.order_number AS order_number,
+       LEAST(GREATEST(o.order_total - COALESCE(o.discount_amount, 0), 0),
+             COALESCE((SELECT sum(l.line_total - l.discount_amount) FROM order_line_items l
+                        WHERE l.order_id = o.id AND l.booking_id = $1::uuid AND l.item_type = 'booking'), 0)
+             + COALESCE((SELECT sum(aol.price_at_purchase * aol.quantity) FROM addon_order_lines aol
+                          WHERE aol.order_id = o.id AND aol.booking_id = $1::uuid AND aol.redemption_source IS DISTINCT FROM 'membership_credit'), 0)
+       )::numeric(10,2)::text AS amount,
+       ${PAID_WITH_COLUMNS_SQL}
+  FROM orders o
+ WHERE o.customer_id = $2::uuid AND o.payment_status IN ('paid', 'partially_refunded', 'refunded')
+   AND (EXISTS (SELECT 1 FROM order_line_items l WHERE l.order_id = o.id AND l.booking_id = $1::uuid AND l.item_type = 'booking')
+        OR EXISTS (SELECT 1 FROM addon_order_lines aol WHERE aol.order_id = o.id AND aol.booking_id = $1::uuid))
+ ORDER BY o.created_at, o.id`
+
+interface PaymentRow {
+  id: string
+  order_number: string
+  amount: string
+  store_credit: boolean
+  gift_card: boolean
+  card: boolean
+  cash: boolean
+  card_facts: { brand?: unknown; last4?: unknown; wallet?: unknown } | null
+}
+
+const textOrNull = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value : null)
+
+/** A payment row as the customer contract has it: how it was paid in the club's order, and the card as recorded. */
+function paymentOf(row: PaymentRow): CustomerBookingDetail['payments'][number] {
+  const paidWith: CustomerBookingDetail['payments'][number]['paidWith'] = []
+  if (row.store_credit) paidWith.push('store_credit')
+  if (row.gift_card) paidWith.push('gift_card')
+  if (row.card) paidWith.push('card')
+  else if (row.cash) paidWith.push('cash')
+  const facts = row.card_facts
+  const card = row.card && facts ? { brand: textOrNull(facts.brand), last4: textOrNull(facts.last4), wallet: textOrNull(facts.wallet) } : null
+  return {
+    orderId: row.id,
+    orderNumber: row.order_number,
+    amount: row.amount,
+    paidWith,
+    card: card && (card.brand || card.last4 || card.wallet) ? card : null,
+  }
+}
+
+type GuestRow = Awaited<ReturnType<typeof guestsOfBookings>>[number]
+type AddonLineRow = Awaited<ReturnType<typeof addonLinesOfBookings>>[number]
+type BookingRow = Awaited<ReturnType<typeof listBookings>>[number]
+
+/** How a place was paid, as the contract names it; null for anything a place hasn't recorded. */
+const PAID_BY = ['paid', 'membership_credit', 'session_pass_credit'] as const
+const paidByOf = (payBy: string | null): (typeof PAID_BY)[number] | null => PAID_BY.find((by) => by === payBy) ?? null
+
+/** The tag (L-A17): cancelled first, then past once the session has started, then Payment needed, else Upcoming. */
+function bookingTagOf(status: string, toStart: boolean): CustomerBooking['tag'] {
+  if (status === 'cancelled') return 'cancelled'
+  if (!toStart) return 'past'
+  return status === 'payment_needed' ? 'payment_needed' : 'upcoming'
+}
+
+/** One booking as the list shows it, from the G reads' rows and the facts. */
+function bookingOf(row: BookingRow, facts: BookingFacts, guests: readonly GuestRow[], lines: readonly AddonLineRow[]): CustomerBooking {
+  const tag = bookingTagOf(row.status, facts.to_start)
+  const byId = new Map(lines.map((line) => [line.id, line]))
+  const addons = facts.addon_lines.flatMap((held) => {
+    const line = byId.get(held.id)
+    return line
+      ? [{ name: line.addon_name, sanityAddonId: held.sanity_addon_id, quantity: line.quantity, price: held.price, credit: line.redemption_source === 'membership_credit', ready: line.prepared === true }]
+      : []
+  })
+  const ahead = tag === 'upcoming' || tag === 'payment_needed'
+  return {
+    bookingId: row.id,
+    name: row.service_type_name,
+    sanityServiceTypeId: facts.sanity_service_type_id,
+    startsAt: facts.starts_at,
+    endsAt: facts.ends_at,
+    minutes: facts.minutes,
+    type: row.booking_type,
+    band: facts.band,
+    people: row.party_size,
+    waivers: { signed: guests.filter((guest) => guest.waiver_accepted === true).length, of: guests.length },
+    addons,
+    paid: { money: facts.paid_money, credits: facts.credits },
+    tag,
+    payBy: tag === 'payment_needed' ? facts.pay_by : null,
+    calendar: ahead ? calendarFacts('booking', row.id, row.service_type_name, facts.starts_at, facts.ends_at) : null,
+  }
+}
+
+const groupBy = <Row extends { booking_id: string }>(rows: readonly Row[]): Map<string, Row[]> => {
+  const groups = new Map<string, Row[]>()
+  for (const row of rows) groups.set(row.booking_id, [...(groups.get(row.booking_id) ?? []), row])
+  return groups
+}
+
+/**
+ * GET /api/v1/customer/bookings: the customer's session bookings. Upcoming (Payment needed among them) soonest first;
+ * past and cancelled (L-A17) newest first, by their session's start.
+ */
+export async function listCustomerBookings(db: Queryable, customerId: string): Promise<CustomerBookingsOutput> {
+  const reader: BookingReader = { channel: 'customer', customerId }
+  // Every booking of the customer's, newest session first (the G read's order); WQ103's are dropped by the facts.
+  const rows = await listBookings(db, {}, reader)
+  const facts = new Map((await db.query<BookingFacts>(BOOKING_FACTS_SQL, [customerId, null])).map((row) => [row.id, row]))
+  const shown = rows.filter((row) => facts.has(row.id))
+  const ids = shown.map((row) => row.id)
+  const guests = groupBy(ids.length > 0 ? await guestsOfBookings(db, ids, reader) : [])
+  const lines = groupBy(ids.length > 0 ? await addonLinesOfBookings(db, ids, reader) : [])
+  const bookings = shown.flatMap((row) => {
+    const held = facts.get(row.id)
+    return held ? [bookingOf(row, held, guests.get(row.id) ?? [], lines.get(row.id) ?? [])] : []
+  })
+  return {
+    upcoming: bookings.filter((b) => b.tag === 'upcoming' || b.tag === 'payment_needed').reverse(),
+    past: bookings.filter((b) => b.tag === 'past' || b.tag === 'cancelled'),
+  }
+}
+
+/**
+ * GET /api/v1/customer/bookings/:bookingId: one of the customer's session bookings, with its places, its payments, its
+ * cut-offs and what the page may offer. Not found when it isn't theirs, doesn't exist, or an unpaid order holds it.
+ */
+export async function readCustomerBooking(db: Queryable, bookingId: string, customerId: string): Promise<CustomerBookingDetail> {
+  const missing = () => notFound(CUSTOMER_CANCEL_WORDS.bookingNotFound)
+  if (!isUuid(bookingId)) throw missing()
+  const reader: BookingReader = { channel: 'customer', customerId }
+  const row = await getBookingRow(db, bookingId, reader)
+  const facts = row ? (await db.query<BookingFacts>(BOOKING_FACTS_SQL, [customerId, bookingId]))[0] : undefined
+  if (!row || !facts) throw missing()
+  const detail = await getBookingDetail(db, bookingId, reader)
+  const payments = (await db.query<PaymentRow>(BOOKING_PAYMENTS_SQL, [bookingId, customerId])).map(paymentOf)
+  const booking = bookingOf(row, facts, detail.guests, detail.addonLines)
+
+  // The account holder's place first, then as written (the G read's seat order).
+  const places = [...detail.guests]
+    .sort((a, b) => Number(b.guest_type === 'account_holder') - Number(a.guest_type === 'account_holder'))
+    .map((guest) => ({
+      holder: guest.guest_type === 'account_holder',
+      name: guest.guest_name,
+      email: guest.guest_email,
+      price: guest.unit_price,
+      paidBy: paidByOf(guest.pay_by),
+      waiverSigned: guest.waiver_accepted === true,
+    }))
+
+  // L-A3, L-A19, L-A4: the first cut, by the website cancel's own test on the session's stored start. The G row's
+  // start_time is its stored London digits, as startsWithinRealHours reads them.
+  const open = row.status === 'confirmed' && row.checked_in_at === null
+  const before = (hours: number): boolean => open && !startsWithinRealHours(row.start_time, hours)
+  return {
+    ...booking,
+    places,
+    payments,
+    cutoffs: { moveOrCancel: facts.move_or_cancel_until, addOns: facts.add_ons_until },
+    offers: { move: before(MOVE_OR_CANCEL_HOURS) && booking.type === 'public', cancel: before(MOVE_OR_CANCEL_HOURS), addOns: before(ADD_ONS_HOURS) },
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Event bookings
+
+/** A place the event asks to sign anything: the Sauna & Cold Plunge Disclaimer (or one it signed), or its own waiver. */
+const PLACE_ASKED_SQL = '(e.needs_disclaimer OR ea.waiver_accepted OR e.has_extra_waiver)'
+/** A place asked nothing outstanding (W90d4, WQ178): order-view's attendee test, as one condition. */
+const PLACE_SIGNED_SQL = `((ea.waiver_accepted OR NOT e.needs_disclaimer) AND NOT ${EXTRA_WAIVER_OUTSTANDING_SQL})`
+/** The places an event booking (`eb`) holds: those still booked, or, once it is cancelled, those cancelled with it. */
+const PLACE_HELD_SQL = '(ea.cancelled_at IS NULL OR ea.cancelled_at >= eb.cancelled_at)'
+
+/**
+ * The customer's own event bookings that no unpaid order holds (WQ103), soonest event first (an event with no date
+ * last). `$1`: the customer; `$2`: one event booking, or null for all.
+ */
+const EVENT_BOOKINGS_SQL = `
+SELECT eb.id, e.name, e.sanity_event_id, ${londonIso('e.starts_at')} AS starts_at, ${londonIso('e.ends_at')} AS ends_at,
+       eb.status, (e.cancelled_at IS NOT NULL) AS event_cancelled,
+       (e.starts_at IS NULL OR e.starts_at > ${LONDON_WALL_CLOCK_NOW_SQL}) AS to_start,
+       eb.price_paid::numeric(10,2)::text AS paid,
+       COALESCE(pl.places, 0) AS places, COALESCE(pl.asked, 0) AS asked, COALESCE(pl.signed, 0) AS signed,
+       COALESCE(pl.checked_in, false) AS checked_in,
+       ${londonIso('COALESCE(e.refund_cutoff_at, e.starts_at)')} AS cancel_until
+  FROM event_bookings eb
+  JOIN events e ON e.id = eb.event_id
+  LEFT JOIN LATERAL (
+    SELECT count(*)::int AS places,
+           count(*) FILTER (WHERE ${PLACE_ASKED_SQL})::int AS asked,
+           count(*) FILTER (WHERE ${PLACE_ASKED_SQL} AND ${PLACE_SIGNED_SQL})::int AS signed,
+           bool_or(ea.checked_in_at IS NOT NULL) AS checked_in
+      FROM event_attendees ea
+     WHERE ea.event_booking_id = eb.id AND ${PLACE_HELD_SQL}
+  ) pl ON true
+ WHERE eb.customer_id = $1::uuid AND ($2::uuid IS NULL OR eb.id = $2::uuid)
+   AND ${EVENT_BOOKING_NOT_UNPAID_SQL}
+ ORDER BY e.starts_at NULLS LAST, eb.created_at, eb.id`
+
+interface EventBookingRow {
+  id: string
+  name: string
+  sanity_event_id: string | null
+  starts_at: string | null
+  ends_at: string | null
+  status: string
+  event_cancelled: boolean
+  to_start: boolean
+  paid: string
+  places: number
+  asked: number
+  signed: number
+  checked_in: boolean
+  cancel_until: string | null
+}
+
+/**
+ * The places of one event booking it holds, the account holder's first. Each waiver as the order read says it (W90d4,
+ * WQ178): the disclaimer null when the event doesn't ask for it and the place signed none; the event's own null when
+ * it has none, signed only at its current version. Never a date of birth. `$1`: the event booking; `$2`: the customer.
+ */
+const EVENT_PLACES_SQL = `
+SELECT (ea.attendee_type = 'account_holder') AS holder, ea.name, ea.email, ea.unit_price::text AS unit_price, ea.price_level,
+       CASE WHEN e.needs_disclaimer OR ea.waiver_accepted THEN ea.waiver_accepted END AS waiver_signed,
+       CASE WHEN e.has_extra_waiver THEN NOT ${EXTRA_WAIVER_OUTSTANDING_SQL} END AS event_waiver_signed
+  FROM event_attendees ea
+  JOIN event_bookings eb ON eb.id = ea.event_booking_id
+  JOIN events e ON e.id = eb.event_id
+ WHERE eb.id = $1::uuid AND eb.customer_id = $2::uuid AND ${PLACE_HELD_SQL}
+ ORDER BY (ea.attendee_type = 'account_holder') DESC, ea.created_at, ea.id`
+
+interface EventPlaceRow {
+  holder: boolean
+  name: string
+  email: string | null
+  unit_price: string
+  price_level: 'public' | 'pre_herd' | 'herd'
+  waiver_signed: boolean | null
+  event_waiver_signed: boolean | null
+}
+
+/** The orders that paid for an event booking, as BOOKING_PAYMENTS_SQL's. `$1`: the event booking; `$2`: the customer. */
+const EVENT_PAYMENTS_SQL = `
+SELECT o.id, 'PAD-' || o.order_number AS order_number,
+       LEAST(GREATEST(o.order_total - COALESCE(o.discount_amount, 0), 0),
+             COALESCE((SELECT sum(l.line_total - l.discount_amount) FROM order_line_items l
+                        WHERE l.order_id = o.id AND l.event_booking_id = $1::uuid AND l.item_type = 'event'), 0)
+       )::numeric(10,2)::text AS amount,
+       ${PAID_WITH_COLUMNS_SQL}
+  FROM orders o
+ WHERE o.customer_id = $2::uuid AND o.payment_status IN ('paid', 'partially_refunded', 'refunded')
+   AND EXISTS (SELECT 1 FROM order_line_items l WHERE l.order_id = o.id AND l.event_booking_id = $1::uuid AND l.item_type = 'event')
+ ORDER BY o.created_at, o.id`
+
+/** The event's own cancel rule (Q43), the function the cancel itself asks: whole booking (WQ196). `$1`: the event booking. */
+const EVENT_CANCEL_QUOTE_SQL = 'SELECT public.event_cancellation_quote($1::uuid, NULL) AS quote'
+
+/** L-A17: cancelled (by the customer, staff, or the club's whole-event cancel), then past once the event has started. */
+function eventTagOf(row: EventBookingRow): CustomerEventBooking['tag'] {
+  if (row.status === 'cancelled' || row.event_cancelled) return 'cancelled'
+  return row.to_start ? 'upcoming' : 'past'
+}
+
+function eventBookingOf(row: EventBookingRow): CustomerEventBooking {
+  const tag = eventTagOf(row)
+  return {
+    eventBookingId: row.id,
+    name: row.name,
+    sanityEventId: row.sanity_event_id,
+    startsAt: row.starts_at,
+    endsAt: row.ends_at,
+    places: row.places,
+    waivers: row.asked > 0 ? { signed: row.signed, of: row.asked } : null,
+    paid: row.paid,
+    tag,
+    calendar: tag === 'upcoming' && row.starts_at ? calendarFacts('event', row.id, row.name, row.starts_at, row.ends_at) : null,
+  }
+}
+
+/**
+ * GET /api/v1/customer/event-bookings: the customer's event bookings. Upcoming soonest first (an event with no date
+ * last); past and cancelled (L-A17) newest first.
+ */
+export async function listCustomerEventBookings(db: Queryable, customerId: string): Promise<CustomerEventBookingsOutput> {
+  const bookings = (await db.query<EventBookingRow>(EVENT_BOOKINGS_SQL, [customerId, null])).map(eventBookingOf)
+  const past = bookings.filter((b) => b.tag !== 'upcoming')
+  return {
+    upcoming: bookings.filter((b) => b.tag === 'upcoming'),
+    past: [...past.filter((b) => b.startsAt !== null).reverse(), ...past.filter((b) => b.startsAt === null)],
+  }
+}
+
+/**
+ * GET /api/v1/customer/event-bookings/:eventBookingId: one of the customer's event bookings, with its places, its
+ * payments and its cut-off. Not found when it isn't theirs, doesn't exist, or an unpaid order holds it.
+ */
+export async function readCustomerEventBooking(db: Queryable, eventBookingId: string, customerId: string): Promise<CustomerEventBookingDetail> {
+  const missing = () => notFound(CUSTOMER_CANCEL_WORDS.eventBookingNotFound)
+  if (!isUuid(eventBookingId)) throw missing()
+  const row = (await db.query<EventBookingRow>(EVENT_BOOKINGS_SQL, [customerId, eventBookingId]))[0]
+  if (!row) throw missing()
+  const places = await db.query<EventPlaceRow>(EVENT_PLACES_SQL, [eventBookingId, customerId])
+  const payments = (await db.query<PaymentRow>(EVENT_PAYMENTS_SQL, [eventBookingId, customerId])).map(paymentOf)
+  const quote = (await db.query<{ quote: Record<string, unknown> | null }>(EVENT_CANCEL_QUOTE_SQL, [eventBookingId]))[0]?.quote ?? null
+  const booking = eventBookingOf(row)
+  // WQ196: whole booking only. The event's own answer (Q43), on a booking still confirmed, with no place checked in.
+  const cancel =
+    booking.tag === 'upcoming' && row.status === 'confirmed' && !row.checked_in && quote?.['ok'] === true && quote['before_cutoff'] === true && quote['event_cancelled'] !== true
+  return {
+    ...booking,
+    attendees: places.map((place) => ({
+      holder: place.holder,
+      name: place.name,
+      email: place.email,
+      price: place.unit_price,
+      priceLevel: place.price_level,
+      waiverSigned: place.waiver_signed,
+      eventWaiverSigned: place.event_waiver_signed,
+    })),
+    payments,
+    cancelUntil: row.cancel_until,
+    offers: { cancel },
+  }
+}

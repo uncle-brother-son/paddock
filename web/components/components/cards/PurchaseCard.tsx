@@ -23,25 +23,48 @@ const PURCHASE_PICTURE_SIZES = '96px'
  * Every word and figure is given (lib/confirmation/order.ts, from the Worker's order read): the card works nothing
  * out. Its buttons are the page's (`actions`): Add to calendar, and a signed-in customer's way into their account.
  * The picture says nothing a screen reader needs beyond the title beside it.
+ *
+ * W92a: Summary=yes (1124:10329, 1125:10326; on a phone 1176:16526, 1176:16576), the account's Bookings and Events
+ * lists: the same card, whose list is plain lines of a label and its figure ("People 2", "Paid £18.00 + 1 credit"),
+ * 8px apart, the figure at the right in Text/Muted Primary, wrapping when it is long; no note, no lines of words.
+ * `titleAs`: its title's heading level (h3 under the confirmation's sections, h2 under a list page's own heading).
  */
-export function PurchaseCard({ card, picture = null, actions = null }: { card: PurchaseCardView; picture?: CardPicture | null; /** Its buttons; null with none. */ actions?: ReactNode }) {
+export function PurchaseCard({
+  card,
+  picture = null,
+  actions = null,
+  summary = false,
+  titleAs: Title = 'h3',
+}: {
+  card: PurchaseCardView
+  picture?: CardPicture | null
+  /** Its buttons; null with none. */
+  actions?: ReactNode
+  /** Figma's Summary=yes. */
+  summary?: boolean
+  titleAs?: 'h2' | 'h3'
+}) {
   return (
-    <article data-purchase-card={card.type} className="@container rounded-s bg-surface-card p-16">
+    <article data-purchase-card={card.type} {...(summary ? { 'data-purchase-summary': '' } : {})} className="@container rounded-s bg-surface-card p-16">
       <div className="flex items-start gap-16">
-        <span data-purchase-picture="" className="relative block h-[120px] w-[96px] shrink-0 overflow-clip rounded-s bg-object-product-bg">
-          {picture ? (
-            <picture>
-              <img src={picture.src} srcSet={picture.srcSet} sizes={PURCHASE_PICTURE_SIZES} alt="" loading="lazy" decoding="async" className="absolute inset-0 size-full object-cover" />
-            </picture>
-          ) : null}
-        </span>
+        <PurchasePicture picture={picture} />
         <div className="flex min-w-0 flex-1 flex-col items-start gap-16">
           <div className="flex w-full items-start gap-8">
-            <h3 className="min-w-0 flex-1 text-label-12 text-text-primary">{card.title}</h3>
+            <Title className="min-w-0 flex-1 text-label-12 text-text-primary">{card.title}</Title>
             <StatusTag className="shrink-0">{card.tag}</StatusTag>
           </div>
           {card.meta ? <p className="text-copy-12 text-text-muted-primary">{card.meta}</p> : null}
-          {card.rows.length > 0 ? (
+          {summary && card.rows.length > 0 ? (
+            <dl className="flex w-full flex-col gap-8">
+              {card.rows.map((row) => (
+                <div key={row.key} data-purchase-row={row.key} className="flex items-start gap-8">
+                  <dt className="shrink-0 text-copy-12 text-text-primary">{row.label}</dt>
+                  <dd className="min-w-0 flex-1 text-right text-copy-12 text-text-muted-primary">{row.value}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+          {!summary && card.rows.length > 0 ? (
             <ul className="flex w-full flex-col gap-8">
               {card.rows.map((row) => (
                 <li key={row.key} data-purchase-row={row.key} className={`flex items-start ${row.status ? 'gap-8' : 'gap-12'}`}>
@@ -67,5 +90,21 @@ export function PurchaseCard({ card, picture = null, actions = null }: { card: P
         </div>
       </div>
     </article>
+  )
+}
+
+/**
+ * The card's picture: 96 by 120 with 4px corners on Object/Product BG (empty when there is none), as PurchaseCard and
+ * BookingDetailCard draw it (Image, Ratio=4:5).
+ */
+export function PurchasePicture({ picture, className = '' }: { picture: CardPicture | null; className?: string }) {
+  return (
+    <span data-purchase-picture="" className={`relative block h-[120px] w-[96px] shrink-0 overflow-clip rounded-s bg-object-product-bg ${className}`}>
+      {picture ? (
+        <picture>
+          <img src={picture.src} srcSet={picture.srcSet} sizes={PURCHASE_PICTURE_SIZES} alt="" loading="lazy" decoding="async" className="absolute inset-0 size-full object-cover" />
+        </picture>
+      ) : null}
+    </span>
   )
 }

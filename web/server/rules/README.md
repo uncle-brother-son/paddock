@@ -4353,3 +4353,44 @@ last); additive, optional fields on four older reads (a staff app with W91a's ty
   `gift-cards/admin.test.ts`; `testing/replay-allowances.test.ts` "W91a"; `server/staff-app-helpers.test.ts` and
   `server/staff-app-orders-page.test.ts` "W91a" (the thin call, the search, the banner's groups and words, the panel's
   words, the stuck list's numbers through the staff app).
+
+## The account's Bookings and Events: four reads (W92a)
+
+Brief W92a (the W92 account plan, 5.2; lead calls L-A1, L-A3, L-A17, L-A19; risks R1, R12; WQ103, WQ194-WQ196).
+Reads only: nothing is written, no migration, no staff route changes. One new contracts file for the whole account
+(`contracts/customer-account.ts`, exported last; the later W92 slices add theirs to it). The rule is
+`customer/account-bookings.ts`; the customer is always the token's.
+
+- **`GET /api/v1/customer/bookings`** and **`GET /api/v1/customer/bookings/:bookingId`**: step G's own booking reads
+  (`bookings/admin.ts`) on the customer channel (`ownOnly` in every statement), with one statement of facts beside them
+  (`BOOKING_FACTS_SQL`: times in London, minutes, band, the picture's Sanity id, the figures, the pay-by, the cut-offs,
+  the add-on lines held). Upcoming (Payment needed among them, with its pay-by) soonest first; past and cancelled newest
+  first (L-A17: a cancelled booking is under Past, tagged Cancelled, with what it held). Each card: the session, start
+  and end, minutes, public or private, band, people, waivers "n of m", add-ons (`ready` = prepared), what it holds
+  (price paid, which a cancel never lowers, plus its paid add-ons; credits = credit places plus add-on credits) and Add
+  to calendar's facts while it is to come. The page adds each place (holder first, its price or credit, its waiver),
+  each payment (`PAD-` number, this booking's share of the order, never more than the order took, how it was paid in
+  the club's order and the website's card), the cut-offs and `offers`.
+- **The cut-offs** (L-A3, L-A19): the real moments 24 hours (move, cancel) and 2 hours (add-ons) before the session's
+  real start, written in London: across a clock change too (08:00 on 25 Oct 2026 closes at 09:00 BST the day before).
+  `offers` is the first cut only, by the website cancel's own test (`startsWithinRealHours`, as `bookings/cancel.ts`),
+  on a confirmed booking not checked in; Move never on a private booking (L-A19). Each change's own rule decides again
+  when it is pressed.
+- **`GET /api/v1/customer/event-bookings`** and **`GET /api/v1/customer/event-bookings/:eventBookingId`**: the
+  customer's event bookings, upcoming soonest first (no date last), past and cancelled (by the customer, staff or the
+  club's whole-event cancel) newest first; places held (still booked, or once cancelled, those cancelled with it), both
+  waivers as the order read says them (W90d4: an event that asks none says none), the price paid, the payments, the
+  cancel cut-off (Q43: the event's own, or its start) and `offers.cancel`, from `event_cancellation_quote`, the
+  function the cancel itself asks, whole booking only (WQ196).
+- **WQ103** (`customer/sign-in.ts` now exports `BOOKING_NOT_UNPAID_SQL` and `EVENT_BOOKING_NOT_UNPAID_SQL`, `ME_SQL`
+  uses them, its text unchanged): a booking or event booking an unpaid order holds is listed nowhere and read as not
+  found; an add-on line on an unpaid order is neither listed nor counted.
+- **R1, R12, L-A1**: another customer's booking, a made-up id and one an unpaid order holds are all not found in the
+  website cancel's own words (`CUSTOMER_CANCEL_WORDS`); no answer carries a staff field (special requests, cancel
+  reasons, Stripe ids, who prepared or removed a line, staff names, money owed, dates of birth, the account email).
+- Known gaps (the W92a report): money with no order of its own (a desk Move to a dearer session, Settle) is in what a
+  booking holds but has no payment row; a promo on add-ons in a shared order can make that order's share a little high;
+  refunds are not shown (W92f).
+- Tests: `customer/account-bookings.test.ts` (through the four routes: the lists' order and tags, every field of a card
+  and a page, payments, WQ103 each way, another customer's, the offers, a 23:30 session, both clock changes moment by
+  moment against `startsWithinRealHours`, the event cut-off and Q43, no staff field in any answer).

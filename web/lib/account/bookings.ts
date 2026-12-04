@@ -1,0 +1,275 @@
+import type { CustomerBooking, CustomerBookingDetail, CustomerEventBooking, CustomerEventBookingDetail } from '@/contracts/customer-account'
+import type { CalendarFacts } from '@/lib/calendar/ics'
+import { attendeeWaivers, cardWords, type PurchaseCardView, type PurchaseRow } from '@/lib/confirmation/order'
+import type { OrderPictures, OrderPicturesAsk } from '@/lib/confirmation/pictures'
+import { whenLine } from '@/lib/dates'
+import type { RichText } from '@/lib/sanity/schemas'
+import type { CardPicture } from '@/lib/shop/cards'
+import { pounds } from '@/lib/shop/money'
+
+import { SECTION_PAGES } from './sections'
+import { ACCOUNT_BOOKINGS_COPY as COPY } from './words'
+
+// W92a: what the account's Bookings and Events pages draw, made from the Worker's customer reads (contracts/customer-
+// account.ts) and nothing else. Words only: every figure is the Worker's (Postgres's sums), written the site's one way
+// (`pounds`, WQ123), and the site makes no sum. A list's card is Figma's PurchaseCard, Summary=yes (1124:10329); a
+// detail page's card is BookingDetailCard (1175:14282) with its DetailRows (1138:10948).
+//
+// Every date is WQ69's ("08:00 - Thursday 12 November"): the frames that write a year (Booking Past, Event Past, and the
+// components' own words) are older than WQ69 (W92a report). The change buttons Figma draws on a detail page (Move,
+// Cancel, Add add-ons, Add Guest, Resend waiver) and the words that go with them (the cut-off note, the waiver note) are
+// their own slices' (W92e, W92f, W92l, W92m; Add Guest WQ195): none is made here.
+
+type CustomerPayment = CustomerBookingDetail['payments'][number]
+
+export type AccountTab = 'upcoming' | 'past'
+
+/** The tab a list opens on, from its address (`?tab=past`): a detail page's Back link names it for a past booking. */
+export const tabOf = (given: unknown): AccountTab => (given === 'past' ? 'past' : 'upcoming')
+
+const PAST_TAB = '?tab=past'
+
+export const bookingAddress = (bookingId: string): string => `${SECTION_PAGES.bookings.path}/${encodeURIComponent(bookingId)}`
+export const eventBookingAddress = (eventBookingId: string): string => `${SECTION_PAGES.events.path}/${encodeURIComponent(eventBookingId)}`
+/** View Order: the account's own page of the order (W92b, the same release). */
+export const orderAddress = (orderId: string): string => `${SECTION_PAGES.orders.path}/${encodeURIComponent(orderId)}`
+
+/** Whether a figure is more than nothing, asked of its digits: the site does no sums on money. */
+const someMoney = (money: string): boolean => /[1-9]/.test(money)
+
+const joined = (parts: Array<string | null>): string => parts.filter((part): part is string => Boolean(part)).join(' - ')
+
+const kindOf = (type: CustomerBooking['type']): string | null => (type === 'public' ? COPY.publicKind : type === 'private' ? COPY.privateKind : null)
+
+/** "£18.00 + 1 credit" (WQ123 writes it "£18 + 1 credit"); "2 credits" with no money; "£0" with neither. */
+export function paidWords(paid: { money: string; credits: number }): string {
+  if (paid.credits === 0) return pounds(paid.money)
+  if (!someMoney(paid.money)) return COPY.credits(paid.credits)
+  return `${pounds(paid.money)} + ${COPY.credits(paid.credits)}`
+}
+
+const BOOKING_TAGS: Record<CustomerBooking['tag'], string> = {
+  upcoming: COPY.upcoming,
+  past: COPY.past,
+  cancelled: COPY.cancelled,
+  payment_needed: COPY.paymentNeeded,
+}
+
+const EVENT_TAGS: Record<CustomerEventBooking['tag'], string> = { upcoming: COPY.upcoming, past: COPY.past, cancelled: COPY.cancelled }
+
+/** A visit's card has no lines of words and is no product. */
+const NO_EXTRAS: Pick<PurchaseCardView, 'lines' | 'product'> = { lines: [], product: null }
+
+/** "One Towel Hire × 1"; several, one after another ("One Towel Hire × 1, Robe Hire × 2": not drawn). */
+const addonWords = (addons: CustomerBooking['addons']): string => addons.map((addon) => `${addon.name} × ${addon.quantity}`).join(', ')
+
+/** Not drawn (G8): when a Payment needed booking must be paid by. */
+const payByRow = (payBy: string | null): PurchaseRow[] => (payBy ? [{ key: 'pay-by', label: COPY.payBy, status: null, value: whenLine(payBy) }] : [])
+
+/** A session booking as the Bookings list's card draws it: People, Waivers, Add-ons, Paid. */
+export function bookingCard(booking: CustomerBooking): PurchaseCardView {
+  return {
+    ...NO_EXTRAS,
+    key: `booking-${booking.bookingId}`,
+    type: 'booking',
+    title: booking.name,
+    tag: BOOKING_TAGS[booking.tag],
+    // "08:00 - Thursday 12 November - 60 min - Public - Off-Peak" (WQ69).
+    meta: joined([whenLine(booking.startsAt), COPY.minutes(booking.minutes), kindOf(booking.type), booking.band]),
+    rows: [
+      { key: 'people', label: COPY.people, status: null, value: String(booking.people) },
+      { key: 'waivers', label: COPY.waivers, status: null, value: COPY.signedOf(booking.waivers.signed, booking.waivers.of) },
+      // Not drawn: a booking with no add-ons has no Add-ons row.
+      ...(booking.addons.length > 0 ? [{ key: 'add-ons', label: COPY.addOns, status: null, value: addonWords(booking.addons) }] : []),
+      { key: 'paid', label: COPY.paid, status: null, value: paidWords(booking.paid) },
+      ...payByRow(booking.payBy),
+    ],
+    pictureOf: booking.sanityServiceTypeId ? { kind: 'session', id: booking.sanityServiceTypeId } : null,
+    calendar: booking.calendar,
+    account: { label: COPY.viewBooking, href: bookingAddress(booking.bookingId) },
+  }
+}
+
+/** An event booking as the Events list's card draws it: People, Waivers (when any place is asked to sign), Paid. */
+export function eventBookingCard(booking: CustomerEventBooking): PurchaseCardView {
+  return {
+    ...NO_EXTRAS,
+    key: `event-${booking.eventBookingId}`,
+    type: 'event',
+    title: booking.name,
+    tag: EVENT_TAGS[booking.tag],
+    // "16:00 - Sunday 27 December" (WQ69); an event with no date yet has none.
+    meta: booking.startsAt ? whenLine(booking.startsAt) : null,
+    rows: [
+      { key: 'people', label: COPY.people, status: null, value: String(booking.places) },
+      ...(booking.waivers ? [{ key: 'waivers', label: COPY.waivers, status: null, value: COPY.signedOf(booking.waivers.signed, booking.waivers.of) }] : []),
+      { key: 'paid', label: COPY.paid, status: null, value: pounds(booking.paid) },
+    ],
+    pictureOf: booking.sanityEventId ? { kind: 'event', id: booking.sanityEventId } : null,
+    calendar: booking.calendar,
+    account: { label: COPY.viewEventBooking, href: eventBookingAddress(booking.eventBookingId) },
+  }
+}
+
+/** What a page asks Sanity for, each id once: its sessions' session types' and its events' pictures (WQ183). */
+export function pictureAskOf(items: ReadonlyArray<Pick<PurchaseCardView, 'pictureOf'>>): OrderPicturesAsk {
+  const of = (kind: 'session' | 'event'): string[] => [...new Set(items.flatMap((item) => (item.pictureOf?.kind === kind ? [item.pictureOf.id] : [])))]
+  return { products: [], events: of('event'), serviceTypes: of('session'), passTypes: [] }
+}
+
+/** A card's picture, once Sanity has answered: a session's is its session type's, an event's its own; none is the plain box. */
+export function pictureFor(pictureOf: PurchaseCardView['pictureOf'], pictures: OrderPictures): CardPicture | null {
+  if (pictureOf?.kind === 'session') return pictures.serviceTypes?.[pictureOf.id]?.picture ?? null
+  if (pictureOf?.kind === 'event') return pictures.events[pictureOf.id]?.picture ?? null
+  return null
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The detail pages
+
+/** Figma's DetailRow: a name, a muted note straight after it (in brackets), the figure at the right. */
+export type DetailRowView = { key: string; label: string; status: string | null; value: string | null }
+
+export type DetailSectionView = { key: 'people' | 'addons' | 'payment'; title: string; rows: DetailRowView[] }
+
+export type BookingDetailView = {
+  type: 'booking' | 'event'
+  title: string
+  tag: string
+  /** "08:00 - Thursday 12 November - 60 min - Public - Off-Peak - 2 people". */
+  meta: string
+  /** The words under it: a booking's arrival words; an event's own first paragraph (Sanity); none for a cancelled booking. */
+  body: string | null
+  sections: DetailSectionView[]
+  pictureOf: PurchaseCardView['pictureOf']
+  /** Add to calendar's facts: upcoming only. */
+  calendar: CalendarFacts | null
+  /** View Order: the order that made the booking (its first payment); null when no order paid for it. */
+  order: string | null
+  /** Back to its list, on the tab it is listed under. */
+  back: string
+}
+
+/** "store credit", "store credit and gift card", "store credit, gift card and Visa •••• 4444". */
+function listed(parts: string[]): string {
+  if (parts.length <= 1) return parts[0] ?? ''
+  return `${parts.slice(0, -1).join(', ')}${COPY.and}${parts[parts.length - 1]}`
+}
+
+/** "(Visa •••• 1234)" as Figma draws it; "(Store credit and Visa •••• 4444)", "(Cash)" (not drawn); none when nothing was paid. */
+export function paidWithWords(payment: CustomerPayment): string | null {
+  const parts = payment.paidWith.map((way) => (way === 'card' ? (cardWords(payment.card) ?? COPY.paidWith.card) : COPY.paidWith[way]))
+  const words = listed(parts)
+  return words ? `(${words.charAt(0).toUpperCase()}${words.slice(1)})` : null
+}
+
+/**
+ * The Payment section: each order that paid for the booking, "Paid (Visa •••• 1234) £18.00" then "Order PAD-10482",
+ * oldest first (several orders: not drawn). A booking no order paid for (one made at the Paddock and settled there)
+ * has one Paid row, its list card's words. A Payment needed booking's pay-by comes first (G8, not drawn).
+ */
+function paymentRows(payments: CustomerPayment[], paid: { money: string; credits: number }, payBy: string | null): DetailRowView[] {
+  const rows: DetailRowView[] =
+    payments.length === 0
+      ? [{ key: 'paid', label: COPY.paidRow, status: null, value: paidWords(paid) }]
+      : payments.flatMap((payment, index) => [
+          { key: `paid-${index}`, label: COPY.paidRow, status: paidWithWords(payment), value: pounds(payment.amount) },
+          { key: `order-${index}`, label: COPY.orderRow, status: null, value: payment.orderNumber },
+        ])
+  return [...payByRow(payBy), ...rows]
+}
+
+/**
+ * A place's waiver note, as the frames draw them: the account holder's signed "(Waiver accepted)", a guest's
+ * "(Waiver signed)"; unsigned before the visit "(Waiting on waiver)"; unsigned after it, where the guest's link went
+ * (Event Past) or nothing.
+ */
+function waiverNote(place: { holder: boolean; email: string | null }, signed: boolean, ahead: boolean, both: boolean): string | null {
+  if (signed) return place.holder ? (both ? COPY.bothWaiversAccepted : COPY.waiverAccepted) : both ? COPY.bothWaiversSigned : COPY.waiverSigned
+  if (ahead) return COPY.waitingOnWaiver
+  return !place.holder && place.email ? COPY.waiverSentTo(place.email) : null
+}
+
+const backTo = (list: string, ahead: boolean): string => (ahead ? list : `${list}${PAST_TAB}`)
+
+/** One session booking's page (Booking detail, Upcoming 1060:7473 and Past 1122:14962). */
+export function bookingDetail(booking: CustomerBookingDetail): BookingDetailView {
+  const ahead = booking.tag === 'upcoming' || booking.tag === 'payment_needed'
+  const people: DetailRowView[] = booking.places.map((place, index) => {
+    const credit = place.paidBy === 'membership_credit' || place.paidBy === 'session_pass_credit'
+    return {
+      key: `place-${index}`,
+      label: place.holder ? COPY.yourPlace : place.name,
+      status: waiverNote(place, place.waiverSigned, ahead, false),
+      value: credit ? COPY.sessionCredit : place.price !== null ? pounds(place.price) : null,
+    }
+  })
+  const addons: DetailRowView[] = booking.addons.map((addon, index) => ({
+    key: `addon-${index}`,
+    label: `${addon.name} × ${addon.quantity}`,
+    // Upcoming only: the past frame's add-on row has no note.
+    status: ahead && addon.ready ? COPY.readyOnArrival : null,
+    value: addon.credit ? COPY.addOnCredits(addon.quantity) : pounds(addon.price),
+  }))
+  const first = booking.payments[0]
+  return {
+    type: 'booking',
+    title: booking.name,
+    tag: BOOKING_TAGS[booking.tag],
+    meta: joined([whenLine(booking.startsAt), COPY.minutes(booking.minutes), kindOf(booking.type), booking.band, COPY.peopleCount(booking.people)]),
+    // Not drawn: a cancelled booking has no arrival words.
+    body: booking.tag === 'cancelled' ? null : COPY.arrive,
+    sections: [
+      { key: 'people', title: COPY.whosComing, rows: people },
+      // Not drawn: a booking with no add-ons has no Add-ons section (its Add Add-on button is W92l's).
+      ...(addons.length > 0 ? [{ key: 'addons' as const, title: COPY.addOnsTitle, rows: addons }] : []),
+      { key: 'payment', title: COPY.payment, rows: paymentRows(booking.payments, booking.paid, booking.payBy) },
+    ],
+    pictureOf: booking.sanityServiceTypeId ? { kind: 'session', id: booking.sanityServiceTypeId } : null,
+    calendar: booking.calendar,
+    order: first ? orderAddress(first.orderId) : null,
+    back: backTo(SECTION_PAGES.bookings.path, ahead),
+  }
+}
+
+/**
+ * One event booking's page (Event booking, Upcoming 1061:7499 and Past 1315:28218). `intro`: the event's own words
+ * under its time, the first paragraph of its Sanity description (Figma draws the event's own words there).
+ */
+export function eventBookingDetail(booking: CustomerEventBookingDetail, intro: string | null): BookingDetailView {
+  const ahead = booking.tag === 'upcoming'
+  const people: DetailRowView[] = booking.attendees.map((attendee, index) => {
+    const waivers = attendeeWaivers(attendee)
+    return {
+      key: `attendee-${index}`,
+      label: attendee.holder ? `${COPY.yourPlace}${attendee.priceLevel === 'public' ? '' : COPY.memberPrice}` : attendee.name,
+      // W90d4 (WQ178): a place asked for no waiver has no note; one asked is signed only when all it is asked are.
+      status: waivers === 'nothing' ? null : waiverNote(attendee, waivers === 'signed', ahead, attendee.waiverSigned !== null && attendee.eventWaiverSigned !== null),
+      value: pounds(attendee.price),
+    }
+  })
+  const first = booking.payments[0]
+  return {
+    type: 'event',
+    title: booking.name,
+    tag: EVENT_TAGS[booking.tag],
+    // "16:00 - Sunday 27 December - 2 people".
+    meta: joined([booking.startsAt ? whenLine(booking.startsAt) : null, COPY.peopleCount(booking.places)]),
+    body: intro,
+    sections: [
+      { key: 'people', title: COPY.whosComing, rows: people },
+      { key: 'payment', title: COPY.payment, rows: paymentRows(booking.payments, { money: booking.paid, credits: 0 }, null) },
+    ],
+    pictureOf: booking.sanityEventId ? { kind: 'event', id: booking.sanityEventId } : null,
+    calendar: booking.calendar,
+    order: first ? orderAddress(first.orderId) : null,
+    back: backTo(SECTION_PAGES.events.path, ahead),
+  }
+}
+
+/** An event's own words for its booking's page: the first paragraph of its description (not a bullet), in one line. */
+export function firstParagraph(description: RichText): string | null {
+  const block = description.find((one) => one.listItem === null)
+  const text = block ? block.children.map((span) => span.text).join('').replace(/\s+/g, ' ').trim() : ''
+  return text || null
+}

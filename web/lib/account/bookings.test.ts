@@ -1,0 +1,382 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import path from 'node:path'
+
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import {
+  CANCELLED_BOOKING,
+  FREE_EVENT,
+  NO_UPCOMING_BOOKINGS,
+  NO_UPCOMING_EVENTS,
+  PAST_BOOKING,
+  PAST_EVENT,
+  PAYMENT_NEEDED_BOOKING,
+  SAMPLE_BOOKINGS,
+  SAMPLE_EVENT_BOOKINGS,
+  SECOND_BOOKING,
+  UPCOMING_BOOKING,
+  UPCOMING_EVENT,
+  WITH_PAYMENT_NEEDED,
+} from '@/components/account/sample-bookings'
+import {
+  customerBookingDetailSchema,
+  customerBookingsOutputSchema,
+  customerEventBookingDetailSchema,
+  customerEventBookingsOutputSchema,
+  type CustomerBookingDetail,
+  type CustomerEventBookingDetail,
+} from '@/contracts/customer-account'
+import type { RichText } from '@/lib/sanity/schemas'
+
+import { ACCOUNT_ASKS, ACCOUNT_READ_ADDRESS } from './api'
+import { bookingCard, bookingDetail, eventBookingCard, eventBookingDetail, firstParagraph, paidWithWords, paidWords, pictureAskOf, pictureFor, tabOf } from './bookings'
+
+// W92a: what the account's Bookings and Events pages draw from the Worker's four customer reads, and how they ask.
+
+const payment = (fields: Partial<CustomerBookingDetail['payments'][number]> = {}): CustomerBookingDetail['payments'][number] => ({
+  orderId: 'order-1',
+  orderNumber: 'PAD-10482',
+  amount: '18.00',
+  paidWith: ['card'],
+  card: { brand: 'visa', last4: '1234', wallet: null },
+  ...fields,
+})
+
+const rowsOf = (view: ReturnType<typeof bookingDetail>, key: 'people' | 'addons' | 'payment') => view.sections.find((section) => section.key === key)?.rows.map(({ label, status, value }) => [label, status, value])
+
+describe('a list’s card (PurchaseCard, Summary=yes)', () => {
+  it('a session booking: Figma’s first card, word for word (WQ69 dates, WQ123 money)', () => {
+    const card = bookingCard(UPCOMING_BOOKING)
+    expect([card.type, card.title, card.tag, card.meta]).toEqual(['booking', 'Contrast Therapy', 'Upcoming', '08:00 - Thursday 12 November - 60 min - Public - Off-Peak'])
+    expect(card.rows.map(({ label, value }) => [label, value])).toEqual([
+      ['People', '2'],
+      ['Waivers', '1 of 2 signed'],
+      ['Add-ons', 'One Towel Hire × 1'],
+      ['Paid', '£18 + 1 credit'],
+    ])
+    expect(card.account).toEqual({ label: 'View booking', href: '/account/bookings/booking-1' })
+    expect(card.pictureOf).toEqual({ kind: 'session', id: 'service-contrast' })
+    expect(card.calendar).toEqual(UPCOMING_BOOKING.calendar)
+    expect([card.lines, card.product]).toEqual([[], null])
+  })
+
+  it('no add-ons, no Add-ons row; a private session with no band; several add-ons one after another', () => {
+    const card = bookingCard({ ...SECOND_BOOKING, type: 'private', band: null, addons: [] })
+    expect(card.meta).toBe('18:00 - Friday 20 November - 90 min - Private')
+    expect(card.rows.map((row) => row.key)).toEqual(['people', 'waivers', 'paid'])
+    const two = bookingCard({ ...SECOND_BOOKING, addons: [...SECOND_BOOKING.addons, { name: 'Robe Hire', sanityAddonId: null, quantity: 1, price: '5.00', credit: false, ready: false }] })
+    expect(two.rows.find((row) => row.key === 'add-ons')?.value).toBe('One Towel Hire × 2, Robe Hire × 1')
+  })
+
+  it('tags: Past, Cancelled (under Past, L-A17), and Payment needed with its Pay by (G8)', () => {
+    expect(bookingCard(PAST_BOOKING).tag).toBe('Past')
+    expect(bookingCard(CANCELLED_BOOKING).tag).toBe('Cancelled')
+    const needed = bookingCard(PAYMENT_NEEDED_BOOKING)
+    expect(needed.tag).toBe('Payment needed')
+    expect(needed.rows.slice(-2).map(({ label, value }) => [label, value])).toEqual([
+      ['Paid', '1 credit'],
+      ['Pay by', '12:00 - Thursday 12 November'],
+    ])
+  })
+
+  it('an event booking: People, Waivers, Paid; no Waivers row when nobody is asked to sign; none of a date it hasn’t', () => {
+    const card = eventBookingCard(UPCOMING_EVENT)
+    expect([card.type, card.title, card.tag, card.meta]).toEqual(['event', 'Aufguss Session with Henry', 'Upcoming', '16:00 - Sunday 27 December'])
+    expect(card.rows.map(({ label, value }) => [label, value])).toEqual([
+      ['People', '2'],
+      ['Waivers', '1 of 2 signed'],
+      ['Paid', '£45'],
+    ])
+    expect(card.account).toEqual({ label: 'View event booking', href: '/account/events/event-booking-1' })
+    expect(card.pictureOf).toEqual({ kind: 'event', id: 'event-aufguss' })
+    const free = eventBookingCard(FREE_EVENT)
+    expect(free.rows.map(({ label, value }) => [label, value])).toEqual([
+      ['People', '1'],
+      ['Paid', '£0'],
+    ])
+    expect(eventBookingCard({ ...FREE_EVENT, startsAt: null, endsAt: null, calendar: null }).meta).toBeNull()
+  })
+
+  it('paid: money, credits, both, neither', () => {
+    expect(paidWords({ money: '18.00', credits: 1 })).toBe('£18 + 1 credit')
+    expect(paidWords({ money: '231.00', credits: 0 })).toBe('£231')
+    expect(paidWords({ money: '4.50', credits: 0 })).toBe('£4.50')
+    expect(paidWords({ money: '0.00', credits: 2 })).toBe('2 credits')
+    expect(paidWords({ money: '0.00', credits: 0 })).toBe('£0')
+  })
+
+  it('pictures: each session type and event once; a card’s own, or the plain box', () => {
+    const cards = [...SAMPLE_BOOKINGS.upcoming, ...SAMPLE_BOOKINGS.past].map(bookingCard)
+    expect(pictureAskOf([...cards, eventBookingCard(UPCOMING_EVENT), eventBookingCard(PAST_EVENT)])).toEqual({ products: [], events: ['event-aufguss', 'event-sunrise'], serviceTypes: ['service-contrast'], passTypes: [] })
+    const picture = { src: 's', srcSet: 's 96w', width: 96, height: 120, alt: 'a' }
+    const pictures = { products: {}, events: { 'event-aufguss': { picture } }, serviceTypes: { 'service-contrast': { picture } } }
+    expect(pictureFor({ kind: 'session', id: 'service-contrast' }, pictures)).toBe(picture)
+    expect(pictureFor({ kind: 'event', id: 'event-aufguss' }, pictures)).toBe(picture)
+    expect(pictureFor({ kind: 'event', id: 'event-other' }, pictures)).toBeNull()
+    expect(pictureFor(null, pictures)).toBeNull()
+    expect(pictureFor({ kind: 'session', id: 'service-contrast' }, { products: {}, events: {} })).toBeNull()
+  })
+
+  it('the tab a list opens on', () => {
+    expect([tabOf('past'), tabOf('upcoming'), tabOf(undefined), tabOf(['past']), tabOf('PAST')]).toEqual(['past', 'upcoming', 'upcoming', 'upcoming', 'upcoming'])
+  })
+})
+
+describe('a booking’s page (BookingDetailCard)', () => {
+  it('Upcoming (1060:7473): word for word, without the changes batch 1 doesn’t make', () => {
+    const view = bookingDetail(UPCOMING_BOOKING)
+    expect([view.title, view.tag, view.meta]).toEqual(['Contrast Therapy', 'Upcoming', '08:00 - Thursday 12 November - 60 min - Public - Off-Peak - 2 people'])
+    expect(view.body).toBe('Arrive 10 minutes early to check in. Bring swimwear and a water bottle. The Paddock, Old Town, Hebden Bridge, HX7 8SW.')
+    expect(view.sections.map((section) => section.title)).toEqual(['Who’s coming', 'Add-ons', 'Payment'])
+    expect(rowsOf(view, 'people')).toEqual([
+      ['Your place', '(Waiver accepted)', '1 session credit'],
+      ['Jim Test', '(Waiting on waiver)', '£15'],
+    ])
+    expect(rowsOf(view, 'addons')).toEqual([['One Towel Hire × 1', '(Ready on arrival)', '£3']])
+    expect(rowsOf(view, 'payment')).toEqual([
+      ['Paid', '(Visa •••• 1234)', '£18'],
+      ['Order', null, 'PAD-10482'],
+    ])
+    expect([view.order, view.back, view.calendar]).toEqual(['/account/orders/order-1', '/account/bookings', UPCOMING_BOOKING.calendar])
+  })
+
+  it('Past (1122:14962): Jim signed; the add-on has no note; back to the Past tab', () => {
+    const view = bookingDetail(PAST_BOOKING)
+    expect(view.tag).toBe('Past')
+    expect(rowsOf(view, 'people')).toEqual([
+      ['Your place', '(Waiver accepted)', '1 session credit'],
+      ['Jim Test', '(Waiver signed)', '£15'],
+    ])
+    expect(rowsOf(view, 'addons')).toEqual([['One Towel Hire × 1', null, '£3']])
+    expect([view.back, view.calendar]).toEqual(['/account/bookings?tab=past', null])
+  })
+
+  it('a past guest who never signed: where the link went; with no email, no note', () => {
+    const places: CustomerBookingDetail['places'] = [
+      { holder: false, name: 'Jim Test', email: 'jim@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: false },
+      { holder: false, name: 'Ann Test', email: null, price: '15.00', paidBy: 'paid', waiverSigned: false },
+      { holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: false },
+    ]
+    expect(rowsOf(bookingDetail({ ...PAST_BOOKING, places }), 'people')).toEqual([
+      ['Jim Test', '(Waiver sent to jim@gmail.com)', '£15'],
+      ['Ann Test', null, '£15'],
+      ['Your place', null, '£15'],
+    ])
+  })
+
+  it('Cancelled (not drawn): no arrival words; under Past; how it was paid', () => {
+    const view = bookingDetail(CANCELLED_BOOKING)
+    expect([view.tag, view.body, view.back]).toEqual(['Cancelled', null, '/account/bookings?tab=past'])
+    expect(rowsOf(view, 'payment')).toEqual([
+      ['Paid', '(Store credit and Mastercard •••• 4444)', '£25'],
+      ['Order', null, 'PAD-10501'],
+    ])
+    expect(view.sections.map((section) => section.key)).toEqual(['people', 'payment'])
+  })
+
+  it('Payment needed (G8): Pay by first under Payment, back to Upcoming', () => {
+    const view = bookingDetail(PAYMENT_NEEDED_BOOKING)
+    expect([view.tag, view.back]).toEqual(['Payment needed', '/account/bookings'])
+    expect(rowsOf(view, 'payment')?.[0]).toEqual(['Pay by', null, '12:00 - Thursday 12 November'])
+  })
+
+  it('payments: none (made and settled at the Paddock) is one Paid row; several, each with its order, oldest first', () => {
+    expect(rowsOf(bookingDetail({ ...UPCOMING_BOOKING, payments: [] }), 'payment')).toEqual([['Paid', null, '£18 + 1 credit']])
+    expect(bookingDetail({ ...UPCOMING_BOOKING, payments: [] }).order).toBeNull()
+    const two = bookingDetail({ ...UPCOMING_BOOKING, payments: [payment(), payment({ orderId: 'order-2', orderNumber: 'PAD-10500', amount: '5.00', paidWith: ['cash'], card: null })] })
+    expect(rowsOf(two, 'payment')).toEqual([
+      ['Paid', '(Visa •••• 1234)', '£18'],
+      ['Order', null, 'PAD-10482'],
+      ['Paid', '(Cash)', '£5'],
+      ['Order', null, 'PAD-10500'],
+    ])
+    expect(two.order).toBe('/account/orders/order-1')
+  })
+
+  it('places and add-ons: a pass credit is a session credit; no price recorded, no figure; add-on credits', () => {
+    const view = bookingDetail({
+      ...UPCOMING_BOOKING,
+      places: [
+        { holder: true, name: 'Bob Test', email: null, price: null, paidBy: 'session_pass_credit', waiverSigned: true },
+        { holder: false, name: 'Jim Test', email: null, price: null, paidBy: null, waiverSigned: true },
+      ],
+      addons: [
+        { name: 'One Towel Hire', sanityAddonId: null, quantity: 1, price: '0.00', credit: true, ready: false },
+        { name: 'Robe Hire', sanityAddonId: null, quantity: 2, price: '0.00', credit: true, ready: true },
+      ],
+    })
+    expect(rowsOf(view, 'people')).toEqual([
+      ['Your place', '(Waiver accepted)', '1 session credit'],
+      ['Jim Test', '(Waiver signed)', null],
+    ])
+    expect(rowsOf(view, 'addons')).toEqual([
+      ['One Towel Hire × 1', null, '1 add-on credit'],
+      ['Robe Hire × 2', '(Ready on arrival)', '2 add-on credits'],
+    ])
+  })
+
+  it('how an order paid, in the order the money was taken', () => {
+    expect(paidWithWords(payment())).toBe('(Visa •••• 1234)')
+    expect(paidWithWords(payment({ paidWith: ['store_credit', 'gift_card', 'card'] }))).toBe('(Store credit, gift card and Visa •••• 1234)')
+    expect(paidWithWords(payment({ paidWith: ['gift_card'], card: null }))).toBe('(Gift card)')
+    expect(paidWithWords(payment({ paidWith: ['card'], card: null }))).toBe('(Card)')
+    expect(paidWithWords(payment({ paidWith: ['card'], card: { brand: null, last4: null, wallet: 'apple_pay' } }))).toBe('(Apple Pay)')
+    expect(paidWithWords(payment({ paidWith: [], card: null, amount: '0.00' }))).toBeNull()
+  })
+})
+
+describe('an event booking’s page', () => {
+  it('Upcoming (1061:7499): the member place with both waivers; Jim still to sign; the event’s own words', () => {
+    const view = eventBookingDetail(UPCOMING_EVENT, 'The event’s words.')
+    expect([view.type, view.title, view.tag, view.meta, view.body]).toEqual(['event', 'Aufguss Session with Henry', 'Upcoming', '16:00 - Sunday 27 December - 2 people', 'The event’s words.'])
+    expect(view.sections.map((section) => section.title)).toEqual(['Who’s coming', 'Payment'])
+    expect(rowsOf(view, 'people')).toEqual([
+      ['Your place - Member price', '(Both waivers accepted)', '£20'],
+      ['Jim Test', '(Waiting on waiver)', '£25'],
+    ])
+    expect(rowsOf(view, 'payment')).toEqual([
+      ['Paid', '(Visa •••• 1234)', '£45'],
+      ['Order', null, 'PAD-10483'],
+    ])
+    expect([view.order, view.back]).toEqual(['/account/orders/order-6', '/account/events'])
+  })
+
+  it('Past (1315:28218): one waiver accepted; Jim’s link; back to the Past tab; no words, none drawn', () => {
+    const view = eventBookingDetail(PAST_EVENT, null)
+    expect([view.tag, view.meta, view.body, view.back, view.calendar]).toEqual(['Past', '08:00 - Saturday 17 October - 2 people', null, '/account/events?tab=past', null])
+    expect(rowsOf(view, 'people')).toEqual([
+      ['Your place - Member price', '(Waiver accepted)', '£15'],
+      ['Jim Test', '(Waiver sent to jim@gmail.com)', '£25'],
+    ])
+  })
+
+  it('a public place has no Member price; a place asked to sign nothing has no note; two signed for a guest; cancelled', () => {
+    const attendees: CustomerEventBookingDetail['attendees'] = [
+      { holder: true, name: 'Bob Test', email: null, price: '0.00', priceLevel: 'public', waiverSigned: null, eventWaiverSigned: null },
+      { holder: false, name: 'Jim Test', email: null, price: '25.00', priceLevel: 'pre_herd', waiverSigned: true, eventWaiverSigned: true },
+      { holder: false, name: 'Ann Test', email: null, price: '25.00', priceLevel: 'public', waiverSigned: true, eventWaiverSigned: false },
+    ]
+    const view = eventBookingDetail({ ...FREE_EVENT, attendees }, null)
+    expect(rowsOf(view, 'people')).toEqual([
+      ['Your place', null, '£0'],
+      ['Jim Test', '(Both waivers signed)', '£25'],
+      ['Ann Test', '(Waiting on waiver)', '£25'],
+    ])
+    const cancelled = eventBookingDetail({ ...UPCOMING_EVENT, tag: 'cancelled', calendar: null }, null)
+    expect([cancelled.tag, cancelled.back]).toEqual(['Cancelled', '/account/events?tab=past'])
+  })
+
+  it('the event’s own words: its first paragraph that is not a bullet, in one line', () => {
+    const block = (text: string, listItem: 'bullet' | null = null) => ({ _type: 'block', _key: text, style: 'normal', listItem, markDefs: [], children: [{ _type: 'span', _key: `${text}-s`, text, marks: [] }] })
+    const description = [block('Bring a towel.', 'bullet'), block('A guided  Aufguss\nwith Henry.'), block('More.')] as unknown as RichText
+    expect(firstParagraph(description)).toBe('A guided Aufguss with Henry.')
+    expect(firstParagraph([block('Only a bullet.', 'bullet')] as unknown as RichText)).toBeNull()
+    expect(firstParagraph([] as unknown as RichText)).toBeNull()
+  })
+})
+
+describe('the four reads', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  const reply = (status: number, json: unknown) => vi.fn(async () => new Response(JSON.stringify(json), { status, headers: { 'content-type': 'application/json' } }))
+
+  it('ask this site with the login, never cached, the ids in the address', async () => {
+    const fetched = reply(200, { ok: true, data: SAMPLE_BOOKINGS })
+    vi.stubGlobal('fetch', fetched)
+    expect(await ACCOUNT_ASKS.bookings('login-1')).toEqual({ kind: 'answer', answer: SAMPLE_BOOKINGS })
+    const [address, init] = fetched.mock.calls[0] as unknown as [string, RequestInit]
+    expect([address, init.cache, init.headers]).toEqual(['/api/v1/customer/bookings', 'no-store', { authorization: 'Bearer login-1' }])
+    expect([ACCOUNT_READ_ADDRESS.booking('a/b'), ACCOUNT_READ_ADDRESS.eventBookings, ACCOUNT_READ_ADDRESS.eventBooking('e 1')]).toEqual([
+      '/api/v1/customer/bookings/a%2Fb',
+      '/api/v1/customer/event-bookings',
+      '/api/v1/customer/event-bookings/e%201',
+    ])
+  })
+
+  it('the stories’ samples are answers the Worker could give, each through its own contract', () => {
+    for (const answer of [SAMPLE_BOOKINGS, NO_UPCOMING_BOOKINGS, WITH_PAYMENT_NEEDED]) expect(customerBookingsOutputSchema.safeParse(answer).success).toBe(true)
+    for (const answer of [SAMPLE_EVENT_BOOKINGS, NO_UPCOMING_EVENTS]) expect(customerEventBookingsOutputSchema.safeParse(answer).success).toBe(true)
+    for (const booking of [UPCOMING_BOOKING, SECOND_BOOKING, PAST_BOOKING, CANCELLED_BOOKING, PAYMENT_NEEDED_BOOKING]) expect(customerBookingDetailSchema.safeParse(booking).success, booking.bookingId).toBe(true)
+    for (const booking of [UPCOMING_EVENT, FREE_EVENT, PAST_EVENT]) expect(customerEventBookingDetailSchema.safeParse(booking).success, booking.eventBookingId).toBe(true)
+  })
+
+  it('each answer is read through its own contract; one it doesn’t know is a fault', async () => {
+    vi.stubGlobal('fetch', reply(200, { ok: true, data: UPCOMING_EVENT }))
+    expect(await ACCOUNT_ASKS.eventBooking('login-1', 'event-booking-1')).toEqual({ kind: 'answer', answer: UPCOMING_EVENT })
+    vi.stubGlobal('fetch', reply(200, { ok: true, data: { ...UPCOMING_BOOKING, staffNote: 'x' } }))
+    expect(await ACCOUNT_ASKS.booking('login-1', 'booking-1')).toEqual({ kind: 'fault' })
+    vi.stubGlobal('fetch', reply(200, { ok: true, data: { upcoming: [] } }))
+    expect(await ACCOUNT_ASKS.eventBookings('login-1')).toEqual({ kind: 'fault' })
+  })
+
+  it('refusals: a login it won’t take; not found in the Worker’s words; an id that is no booking’s; anything else', async () => {
+    vi.stubGlobal('fetch', reply(401, { ok: false, error: { code: 'UNAUTHORIZED', message: 'Please sign in.' } }))
+    expect(await ACCOUNT_ASKS.bookings('login-1')).toEqual({ kind: 'signed_out' })
+    vi.stubGlobal('fetch', reply(403, { ok: false, error: { code: 'FORBIDDEN', message: 'x' } }))
+    expect(await ACCOUNT_ASKS.bookings('login-1')).toEqual({ kind: 'signed_out' })
+    vi.stubGlobal('fetch', reply(404, { ok: false, error: { code: 'NOT_FOUND', message: 'x', details: { message: "We couldn't find that booking." } } }))
+    expect(await ACCOUNT_ASKS.booking('login-1', 'b')).toEqual({ kind: 'not_found', message: "We couldn't find that booking." })
+    vi.stubGlobal('fetch', reply(404, { ok: false, error: { code: 'NOT_FOUND', message: "We couldn't find that event booking." } }))
+    expect(await ACCOUNT_ASKS.eventBooking('login-1', 'e')).toEqual({ kind: 'not_found', message: "We couldn't find that event booking." })
+    vi.stubGlobal('fetch', reply(400, { ok: false, error: { code: 'BAD_REQUEST', message: 'x' } }))
+    expect(await ACCOUNT_ASKS.booking('login-1', 'not-an-id')).toEqual({ kind: 'not_found', message: null })
+    vi.stubGlobal('fetch', reply(500, { ok: false, error: { code: 'INTERNAL', message: 'x' } }))
+    expect(await ACCOUNT_ASKS.bookings('login-1')).toEqual({ kind: 'fault' })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<html>', { status: 502 })))
+    expect(await ACCOUNT_ASKS.bookings('login-1')).toEqual({ kind: 'fault' })
+    vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))))
+    expect(await ACCOUNT_ASKS.bookings('login-1')).toEqual({ kind: 'fault' })
+  })
+})
+
+const WEB = path.resolve(__dirname, '../..')
+
+/** Every file under a folder (or the file itself), by its path from web/. */
+function filesIn(place: string): string[] {
+  const full = path.join(WEB, place)
+  if (statSync(full).isFile()) return [place]
+  return readdirSync(full).flatMap((name) => filesIn(path.join(place, name)))
+}
+
+/** The pages' own files (their tests and stories apart). */
+const PAGES = ['lib/account', 'components/account', 'app/account', 'components/components/cards/BookingDetailCard.tsx', 'components/components/cards/DetailRow.tsx', 'components/components/feedback/EmptyState.tsx']
+  .flatMap(filesIn)
+  .filter((file) => /\.tsx?$/.test(file) && !/\.(test|stories)\.tsx?$/.test(file) && !file.endsWith('sample-bookings.ts'))
+/** A file's code, without its comments (which say what is never done). */
+const code = (file: string): string =>
+  readFileSync(path.join(WEB, file), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:'"`])\/\/.*$/gm, '$1')
+
+describe('the pages’ own files', () => {
+  it('are all there', () => {
+    for (const file of ['app/account/bookings/page.tsx', 'app/account/bookings/[bookingId]/page.tsx', 'app/account/events/page.tsx', 'app/account/events/[eventBookingId]/page.tsx', 'app/account/actions.ts', 'lib/account/api.ts']) expect(PAGES).toContain(file)
+  })
+
+  it('ask only this site, hold no server code, make no sum and log nothing', () => {
+    for (const file of PAGES) {
+      const text = code(file)
+      expect(text.match(/https?:\/\/[^\s'"`)]+/g) ?? [], file).toEqual([])
+      expect(text, file).not.toMatch(/from '@\/server\//)
+      // Every figure is the Worker's, written with `pounds`: none is parsed, rounded or added up here.
+      expect(text, file).not.toMatch(/parseFloat|parseInt|toFixed|Number\(|Math\.round|console\./)
+    }
+  })
+
+  it('batch 1 offers no change: nothing reads what a change would use, nothing posts', () => {
+    for (const file of PAGES) {
+      const text = code(file)
+      // `offers` and `cutoffs` (and an event's `cancelUntil`) are for the change slices (W92e, W92f, W92l, W92m).
+      expect(text, file).not.toMatch(/\.offers\b|\.cutoffs\b|\.cancelUntil\b|method: 'POST'/)
+    }
+  })
+
+  it('the one server action asks Sanity only, by an id it checks, and never throws', () => {
+    const actions = code('app/account/actions.ts')
+    expect(actions).toMatch(/^'use server'/)
+    expect(actions).toContain('LOOKS_LIKE_AN_ID.test(sanityEventId)')
+    expect(actions).not.toMatch(/fetch\(|cookies\(|headers\(/)
+  })
+})
