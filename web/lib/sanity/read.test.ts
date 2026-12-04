@@ -96,6 +96,7 @@ describe('W72a: galleries and categories', () => {
     // W90c6: and Shop settings, its four lines under the buy button (briefs/W90c6-logs/tools/gen-shop-settings-sample.mjs).
     // W90d4 (WQ183): and the session types' and the pass types' first pictures
     // (briefs/W90d4-logs/item3/tools/gen-line-picture-samples.mjs).
+    // W92b: and the page that holds the Session Passes cards (briefs/W92b-logs/tools/gen-passes-page-sample.mjs).
     expect(Object.keys(madeFrom).sort()).toEqual([
       'addons',
       'contentPage',
@@ -109,6 +110,7 @@ describe('W72a: galleries and categories', () => {
       'movedSlug',
       'navigation',
       'passTypePictures',
+      'passesPage',
       'product',
       'productCards',
       'serviceTypePictures',
@@ -215,6 +217,18 @@ describe('W72a: galleries and categories', () => {
     expect(reads.eventsListPage.query).toContain('!(_id in path("drafts.**"))')
     expect(reads.eventsListPage.query).toContain('defined(slug.current)')
     expect(reads.eventsListPage.query).toContain('order(_createdAt asc)[0]')
+  })
+
+  // W92b: the page that holds the Session Passes cards, where the account's "Buy a pass" goes, found as the events
+  // list's is. Its sample was made by the real engine (briefs/W92b-logs/tools/gen-passes-page-sample.mjs, in the staff
+  // app repo) over six pages: the home page (none), a draft that holds them, a page with no address that holds them,
+  // Memberships & Passes (two SessionPasses modules, the first with a Section ID), a newer page with one, and another.
+  it('W92b: Buy a pass goes to the first-made published page that holds the Session Passes, by its first one\'s Section ID', () => {
+    expect(answers.passesPage).toEqual({ slug: 'memberships-and-passes', isHome: false, sectionId: 'session-passes' })
+    expect(reads.passesPage.query).toContain('modules[_type == "sessionPasses"]')
+    expect(reads.passesPage.query).toContain('!(_id in path("drafts.**"))')
+    expect(reads.passesPage.query).toContain('defined(slug.current)')
+    expect(reads.passesPage.query).toContain('order(_createdAt asc)[0]')
   })
 
   it("a gallery keeps its order, videos among the pictures; an item with no file is left out", () => {

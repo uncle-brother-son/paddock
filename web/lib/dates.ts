@@ -60,3 +60,30 @@ export function dayLine(day: string): string {
   if (!at || Number.isNaN(at.getTime())) return ''
   return `${WEEKDAYS[at.getUTCDay()]} ${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]}`
 }
+
+/** A London day as a date of its own, read as written (no time zone comes into it); null for something that is no day. */
+const asDay = (day: string): Date | null => {
+  const at = /^\d{4}-\d{2}-\d{2}$/.test(day) ? new Date(`${day}T00:00:00Z`) : null
+  return at && !Number.isNaN(at.getTime()) ? at : null
+}
+
+/**
+ * W92b: the day an order was placed, as Figma's Orders write it (Orders 1061:7629, Order detail 1061:7769): the day of
+ * the week and the year, "Tuesday 10 November 2026". Empty for something that is no day.
+ */
+export function orderDayLine(day: string): string {
+  const at = asDay(day)
+  return at ? `${WEEKDAYS[at.getUTCDay()]} ${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]} ${at.getUTCFullYear()}` : ''
+}
+
+/** W92b: a booking's day inside a sentence, as Figma's Store credit writes it ("Booking cancelled (Contrast Therapy, 9 October)"). */
+export function dayMonthLine(day: string): string {
+  const at = asDay(day)
+  return at ? `${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]}` : ''
+}
+
+/** W92b: a day in Store credit's history, as Figma types it there (1062:7815): "10/11/2026". */
+export function slashedDayLine(day: string): string {
+  const at = asDay(day)
+  return at ? `${String(at.getUTCDate()).padStart(2, '0')}/${String(at.getUTCMonth() + 1).padStart(2, '0')}/${at.getUTCFullYear()}` : ''
+}

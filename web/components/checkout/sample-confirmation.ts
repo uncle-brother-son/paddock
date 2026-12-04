@@ -22,6 +22,7 @@ const CONTRAST: OrderView['bookings'][number] = {
     { holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: true },
     { holder: false, name: 'Jim Test', email: 'jim@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: false },
   ],
+  paidTowards: null,
   addons: [{ name: 'One Towel Hire', sanityAddonId: 'addon-towel', quantity: 1, price: '3.00', credit: false, prepared: true, removed: false }],
   calendar: { uid: 'booking-booking-1@thepaddockwellness.co.uk', title: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', endsAt: '2026-11-12T09:00:00+00:00' },
 }
@@ -43,7 +44,7 @@ const AUFGUSS: OrderView['events'][number] = {
 }
 
 const TEE: OrderView['products'][number] = { name: 'The Paddock T-Shirt', sanityProductId: 'tee-brown', size: 'Medium', quantity: 1, price: '45.00', fulfilled: false, refunded: false }
-const GIFT: OrderView['giftCards'][number] = { amount: '60.00', format: 'digital', recipientName: 'Sam', recipientEmail: 'sam@gmail.com', withMessage: true, refunded: false }
+const GIFT: OrderView['giftCards'][number] = { amount: '60.00', format: 'digital', sentBy: 'email', fulfilled: false, recipientName: 'Sam', recipientEmail: 'sam@gmail.com', withMessage: true, refunded: false }
 const POSTED: OrderView['delivery'] = { method: 'standard', address: { name: 'Bob Test', line1: '12 Market Street', line2: null, city: 'Hebden Bridge', postcode: 'HX7 6AA', country: 'GB' } }
 const VISA: OrderView['card'] = { brand: 'visa', last4: '1234', wallet: null }
 
@@ -52,12 +53,16 @@ const NO_TOTALS: OrderView['totals'] = { subtotal: '0.00', discount: '0.00', pro
 const ORDER: OrderView = {
   placedAt: '2026-11-01T10:15:00Z',
   payment: 'paid',
+  channel: 'online',
+  paidBy: 'card',
   customer: { firstName: 'Bob', email: 'bob@gmail.com' },
   memberships: [],
+  membershipCharges: [],
   passes: [],
   bookings: [],
   events: [],
   products: [],
+  standaloneAddOns: [],
   giftCards: [],
   delivery: null,
   totals: NO_TOTALS,
@@ -107,7 +112,7 @@ export const MEMBER_ORDER: OrderViewOutput = confirmed({
 export const MERCH_ORDER: OrderViewOutput = confirmed({
   ...ORDER,
   products: [TEE, { ...TEE, name: 'The Paddock Cap', sanityProductId: 'cap-moss', size: null, quantity: 2, price: '50.00', fulfilled: true }],
-  giftCards: [{ ...GIFT, format: 'physical', recipientName: null, recipientEmail: null, withMessage: false }],
+  giftCards: [{ ...GIFT, format: 'physical', sentBy: 'collect', recipientName: null, recipientEmail: null, withMessage: false }],
   delivery: { method: 'collect', address: null },
   totals: { ...NO_TOTALS, subtotal: '155.00', discount: '15.50', promoCode: 'WELCOME10', giftCards: [{ last4: '7K2M', amount: '20.00' }], totalPaid: '119.50' },
 })
@@ -115,8 +120,9 @@ export const MERCH_ORDER: OrderViewOutput = confirmed({
 /** Not drawn: a session pass alone, paid in full by store credit (no card took anything). */
 export const PASS_ORDER: OrderViewOutput = confirmed({
   ...ORDER,
-  passes: [{ name: 'Core - 5 Session Pass', level: 'core', sanityPassTypeId: 'pass-core-5', price: '70.00', sessions: 5, sessionsLeft: 5, expiryDate: '2027-05-01' }],
+  passes: [{ name: 'Core - 5 Session Pass', level: 'core', sanityPassTypeId: 'pass-core-5', price: '70.00', sessions: 5, sessionsLeft: 5, expiryDate: '2027-05-01', expired: false }],
   totals: { ...NO_TOTALS, subtotal: '70.00', storeCredit: '70.00', totalPaid: '0.00' },
+  paidBy: null,
   card: null,
 })
 

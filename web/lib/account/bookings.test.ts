@@ -386,7 +386,15 @@ function filesIn(place: string): string[] {
 }
 
 /** The pages' own files (their tests and stories apart). */
-const PAGES = ['lib/account', 'components/account', 'app/account', 'components/components/cards/BookingDetailCard.tsx', 'components/components/cards/DetailRow.tsx', 'components/components/feedback/EmptyState.tsx']
+const PAGES = [
+  'lib/account',
+  'components/account',
+  'app/account',
+  'components/components/cards/BookingDetailCard.tsx',
+  'components/components/cards/DetailRow.tsx',
+  'components/components/cards/OrderCard.tsx',
+  'components/components/feedback/EmptyState.tsx',
+]
   .flatMap(filesIn)
   .filter((file) => /\.tsx?$/.test(file) && !/\.(test|stories)\.tsx?$/.test(file) && !file.endsWith('sample-bookings.ts'))
 /** A file's code, without its comments (which say what is never done). */
@@ -398,6 +406,21 @@ const code = (file: string): string =>
 describe('the pages’ own files', () => {
   it('are all there', () => {
     for (const file of ['app/account/bookings/page.tsx', 'app/account/bookings/[bookingId]/page.tsx', 'app/account/events/page.tsx', 'app/account/events/[eventBookingId]/page.tsx', 'app/account/actions.ts', 'lib/account/api.ts']) expect(PAGES).toContain(file)
+    // W92b's.
+    for (const file of [
+      'app/account/orders/page.tsx',
+      'app/account/orders/[orderId]/page.tsx',
+      'app/account/passes/page.tsx',
+      'app/account/store-credit/page.tsx',
+      'components/account/AccountOrders.tsx',
+      'components/account/AccountMoney.tsx',
+      'components/account/sample-orders.ts',
+      'components/components/cards/OrderCard.tsx',
+      'lib/account/orders.ts',
+      'lib/account/receipt.ts',
+    ]) {
+      expect(PAGES).toContain(file)
+    }
   })
 
   it('ask only this site, hold no server code, make no sum and log nothing', () => {

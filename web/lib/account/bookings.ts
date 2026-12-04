@@ -1,6 +1,6 @@
 import type { CustomerBooking, CustomerBookingDetail, CustomerEventBooking, CustomerEventBookingDetail } from '@/contracts/customer-account'
 import type { CalendarFacts } from '@/lib/calendar/ics'
-import { attendeeWaivers, cardWords, type PurchaseCardView, type PurchaseRow } from '@/lib/confirmation/order'
+import { accountWaiverNote, attendeeWaivers, cardWords, type PurchaseCardView, type PurchaseRow } from '@/lib/confirmation/order'
 import type { OrderPictures, OrderPicturesAsk } from '@/lib/confirmation/pictures'
 import { whenLine } from '@/lib/dates'
 import type { RichText } from '@/lib/sanity/schemas'
@@ -199,15 +199,11 @@ function paymentRows<Payment extends CustomerPayment>(payments: Payment[], paidO
 }
 
 /**
- * A place's waiver note, as the frames draw them: the account holder's signed "(Waiver accepted)", a guest's
- * "(Waiver signed)"; unsigned before the visit "(Waiting on waiver)"; unsigned after it, where the guest's link went
- * (Event Past) or nothing.
+ * A place's waiver note, as the frames draw them (lib/confirmation/order.ts, `accountWaiverNote`; W92b's order page
+ * writes them the same): the account holder's signed "(Waiver accepted)", a guest's "(Waiver signed)"; unsigned before
+ * the visit "(Waiting on waiver)"; unsigned after it, where the guest's link went (Event Past) or nothing.
  */
-function waiverNote(place: { holder: boolean; email: string | null }, signed: boolean, ahead: boolean, both: boolean): string | null {
-  if (signed) return place.holder ? (both ? COPY.bothWaiversAccepted : COPY.waiverAccepted) : both ? COPY.bothWaiversSigned : COPY.waiverSigned
-  if (ahead) return COPY.waitingOnWaiver
-  return !place.holder && place.email ? COPY.waiverSentTo(place.email) : null
-}
+const waiverNote = accountWaiverNote
 
 const backTo = (list: string, ahead: boolean): string => (ahead ? list : `${list}${PAST_TAB}`)
 

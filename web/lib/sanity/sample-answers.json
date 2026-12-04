@@ -2354,5 +2354,10 @@
       "id": "pass-10-all",
       "picture": null
     }
-  ]
+  ],
+  "passesPage": {
+    "slug": "memberships-and-passes",
+    "isHome": false,
+    "sectionId": "session-passes"
+  }
 }

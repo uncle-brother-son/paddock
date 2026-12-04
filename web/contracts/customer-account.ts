@@ -13,6 +13,9 @@ import { calendarFactsSchema } from './order-view'
 //   GET /api/v1/customer/bookings/:bookingId               one session booking
 //   GET /api/v1/customer/event-bookings                    the event bookings, upcoming and past
 //   GET /api/v1/customer/event-bookings/:eventBookingId    one event booking
+//   GET /api/v1/customer/orders                            W92b: the orders, newest first
+//   GET /api/v1/customer/passes                            W92b: the session passes
+//   GET /api/v1/customer/store-credit                      W92b: the balance and its movements (L-A11)
 //
 // The customer is always the token's. Another customer's booking, one that doesn't exist, and one an unpaid checkout
 // holds (WQ103) are all not found, in the same words. Money is text in pounds and pence ("45.00"), summed by Postgres:
@@ -221,3 +224,134 @@ export const customerEventBookingDetailSchema = customerEventBookingSchema.exten
   offers: z.strictObject({ cancel: z.boolean() }),
 })
 export type CustomerEventBookingDetail = z.infer<typeof customerEventBookingDetailSchema>
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Orders (W92b)
+//
+//   GET /api/v1/customer/orders           every order of theirs that was paid (refunded since or not), newest first
+//
+// One order's page is the order read the confirmation already uses (GET /api/v1/customer/orders/:orderId,
+// contracts/order-view.ts). An order still being paid, or whose payment failed, is listed nowhere (WQ103).
+
+/**
+ * G19: an order's StatusTag in the Orders list. `refunded` and `part_refunded`: its payment, refunded since in whole or
+ * in part. Otherwise, for an order with something to post or collect (a product, a physical gift card; one refunded is
+ * left out): `preparing` while any of them is still to be posted or handed over; then `dispatched` when any went by
+ * post, else `collected`. Anything else is `paid` (sessions, events, memberships, passes, digital gift cards). A
+ * membership order is `paid` (or refunded).
+ */
+export const customerOrderStatusSchema = z.enum(['paid', 'part_refunded', 'refunded', 'preparing', 'dispatched', 'collected'])
+
+/**
+ * One thing an order bought, a line of its card: "Contrast Therapy (2 people)", "The Paddock T-Shirt × 1", "Gift card
+ * £60". In the order page's order: memberships and passes, sessions, events, products and add-ons, gift cards.
+ */
+export const customerOrderItemSchema = z.strictObject({
+  /**
+   * `booking`: a session booking this order made; `booking_payment`: money it paid towards a booking another order
+   * made (at the Paddock: a guest added, a payment taken by card, a move to a dearer session); `add_on`: an add-on it
+   * added to a booking another order made, or one bought on its own; `membership`: a membership it sold (or a
+   * membership line whose membership isn't on the account); `payment_date_change`: the charge for moving a
+   * membership's payment date.
+   */
+  kind: z.enum(['membership', 'payment_date_change', 'session_pass', 'booking', 'booking_payment', 'event', 'product', 'add_on', 'gift_card']),
+  /** The session's, event's, product's, add-on's, plan's or pass's name; empty for a gift card. */
+  name: z.string(),
+  /** A booking's people (and an event booking's places bought), a product's or add-on's quantity; 1 for the rest. */
+  count: z.number().int(),
+  /** A gift card's value; null for the rest. */
+  amount: money.nullable(),
+  /** A membership's billing ("- first month"); null for the rest, and for a line whose membership isn't on the account. */
+  billing: z.enum(['monthly', 'yearly']).nullable(),
+})
+
+/** An order in the Orders list (Figma OrderCard, 1175:14716). */
+export const customerOrderSchema = z.strictObject({
+  /** For View order (the account's order page). */
+  orderId: z.string(),
+  /** "PAD-10482" (WQ133). */
+  orderNumber: z.string(),
+  /** The London day it was placed ("2026-11-10"). */
+  placedOn: z.string(),
+  /** Bought on the website, or at the Paddock's desk. */
+  channel: z.enum(['online', 'paddock']),
+  status: customerOrderStatusSchema,
+  /** What it took once credits, store credit and gift cards had paid their share: the order page's "Total paid". */
+  totalPaid: money,
+  items: z.array(customerOrderItemSchema),
+})
+export type CustomerOrder = z.infer<typeof customerOrderSchema>
+
+export const customerOrdersOutputSchema = z.strictObject({ orders: z.array(customerOrderSchema) })
+export type CustomerOrdersOutput = z.infer<typeof customerOrdersOutputSchema>
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Session passes (W92b)
+//
+//   GET /api/v1/customer/passes           every pass of theirs: the ones still to use first (soonest to expire first),
+//                                         then the used up and expired (newest bought first)
+
+/**
+ * A session pass. `active`: sessions left and not expired; `used`: none left (whatever its date); `expired`: sessions
+ * left, but its expiry day has gone by (London's date).
+ */
+export const customerPassSchema = z.strictObject({
+  passId: z.string(),
+  /** The pass type's name, as the club names it in its catalogue ("5 Session - All-Access"). */
+  name: z.string(),
+  /** Which sessions it is used for ("Used for all session types"): the pass type's level; null when it is neither. */
+  level: z.enum(['core', 'all_access']).nullable(),
+  /** London days ("2026-10-12"). */
+  boughtOn: z.string(),
+  expiresOn: z.string(),
+  /** "3 of 5 left": the sessions it gives, and those still to use. */
+  sessions: z.number().int(),
+  sessionsLeft: z.number().int(),
+  /** "Used up 30 September 2026": the London day its last session was booked, once none is left; null until then. */
+  usedUpOn: z.string().nullable(),
+  state: z.enum(['active', 'used', 'expired']),
+})
+export type CustomerPass = z.infer<typeof customerPassSchema>
+
+export const customerPassesOutputSchema = z.strictObject({ passes: z.array(customerPassSchema) })
+export type CustomerPassesOutput = z.infer<typeof customerPassesOutputSchema>
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Store credit (W92b)
+//
+//   GET /api/v1/customer/store-credit     the balance, and every movement of it, newest first
+
+/**
+ * L-A11: a movement of store credit, in what it means to the customer, never the staff's note or who made it.
+ * - `used`: spent (on an order; at the Paddock on a booking, which writes no order of its own: Q36);
+ * - `refund`: money back (from an order, or for a booking or event booking that wasn't cancelled by it: a guest
+ *   removed, a cheaper move);
+ * - `booking_cancelled`, `event_booking_cancelled`: money back for a booking or event booking that this refund
+ *   cancelled (the refund on or after its cancel);
+ * - `added`, `taken_off`: the club changed it by hand (staff's Adjust store credit);
+ * - `returned`: given back because the payment it went towards wasn't completed;
+ * - `gift_card_moved`: a gift card's balance moved to store credit.
+ */
+export const customerStoreCreditKindSchema = z.enum(['used', 'refund', 'booking_cancelled', 'event_booking_cancelled', 'added', 'taken_off', 'returned', 'gift_card_moved'])
+
+export const customerStoreCreditMovementSchema = z.strictObject({
+  /** The London day it happened ("2026-11-10"). */
+  on: z.string(),
+  /** Signed: "-12.00" spent, "15.00" given. */
+  amount: money,
+  kind: customerStoreCreditKindSchema,
+  /** "PAD-10482": the order it was used on, refunded from or went towards; null when it names none. */
+  orderNumber: z.string().nullable(),
+  /** The session booking or event booking it was for: its name and the London day it is on ("Contrast Therapy", "2026-10-09"). */
+  booking: z.strictObject({ kind: z.enum(['session', 'event']), name: z.string(), on: z.string().nullable() }).nullable(),
+  /** A gift card moved to store credit: the last four of its code only (L12). */
+  giftCardLast4: z.string().nullable(),
+})
+export type CustomerStoreCreditMovement = z.infer<typeof customerStoreCreditMovementSchema>
+
+export const customerStoreCreditOutputSchema = z.strictObject({
+  /** What can be spent now. */
+  balance: money,
+  movements: z.array(customerStoreCreditMovementSchema),
+})
+export type CustomerStoreCreditOutput = z.infer<typeof customerStoreCreditOutputSchema>

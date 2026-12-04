@@ -125,3 +125,121 @@ export const ACCOUNT_BOOKINGS_COPY = {
   bookingNotFound: 'We couldn’t find that booking.',
   eventBookingNotFound: 'We couldn’t find that event booking.',
 } as const
+
+/**
+ * W92b: the words of the account's Orders and an order's page, as Figma types them (02 Designs - Stage 1: Orders
+ * 1061:7629, on a phone 1090:18914; Order detail 1061:7769, on a phone 1110:12333; OrderCard 1175:14716). The cards on
+ * an order's page are the confirmation's (lib/confirmation/words.ts). Words Figma doesn't give are marked "Not drawn"
+ * and listed in the W92b report (WQ139: the lead drafts them, Wayne approves on the preview).
+ */
+export const ACCOUNT_ORDERS_COPY = {
+  ordersTitle: 'Orders',
+  /** "Orders (4)": how many orders the list holds. */
+  ordersHeading: (count: number): string => `Orders (${count})`,
+  ordersIntro: 'Everything you’ve bought online or at The Paddock.',
+  /** "Order number: PAD-10482", the card's title and the order page's heading. */
+  orderTitle: (orderNumber: string): string => `Order number: ${orderNumber}`,
+  /** "Tuesday 10 November 2026 - Online", "Wednesday 28 October 2026 - At The Paddock". */
+  online: 'Online',
+  atThePaddock: 'At The Paddock',
+  /** "4 items": the lines listed under it. */
+  items: (count: number): string => (count === 1 ? '1 item' : `${count} items`),
+  viewOrder: 'View order',
+  /**
+   * G19, an order's StatusTag: Paid, Dispatched and Refunded are drawn; Part refunded, Preparing and Collected are the
+   * lead's drafts. (Ready to collect, also drafted, is never said: nothing records that a thing is ready.)
+   */
+  status: { paid: 'Paid', part_refunded: 'Part refunded', refunded: 'Refunded', preparing: 'Preparing', dispatched: 'Dispatched', collected: 'Collected' },
+
+  // --- A line of an order's card: "Contrast Therapy (2 people)", "Gift card £60", "Core - 4 Sessions membership - first month".
+  people: (count: number): string => (count === 1 ? '1 person' : `${count} people`),
+  giftCard: 'Gift card',
+  membership: 'membership',
+  /** A membership's line with no plan named (an older sale at the Paddock). Not drawn. */
+  aMembership: 'Membership',
+  firstMonth: 'first month',
+  /** Not drawn: a yearly membership's first payment is its year. */
+  firstYear: 'first year',
+  /** Not drawn: the charge for moving a membership's payment date. */
+  paymentDateChange: 'payment date change',
+  /** Not drawn: "Membership payment date change", with no plan named. */
+  aPaymentDateChange: 'Membership payment date change',
+  /** Not drawn: money a later order paid towards a booking another order made ("Payment towards Contrast Therapy"). */
+  paymentTowards: (name: string): string => `Payment towards ${name}`,
+
+  // --- An order's page.
+  backToOrders: 'Back to orders',
+
+  // --- The states Figma doesn't draw (all Not drawn).
+  /** The order page's heading for a screen reader while it is read (the order number is its heading once it is). */
+  order: 'Order',
+  loadingOrders: 'Loading your orders',
+  loadingOrder: 'Loading your order',
+  /** Only when the Worker gave no words of its own (an address that is no order's): its own sentence otherwise. */
+  orderNotFound: 'We couldn’t find that order.',
+  noOrders: 'No orders yet',
+  ordersShowHere: 'Everything you buy online or at The Paddock will show here.',
+} as const
+
+/**
+ * W92b: the words of the account's Passes and Store credit, as Figma types them (Passes 1089:15849, on a phone
+ * 1090:16226; Store credit 1062:7815, on a phone 1089:15605). Not drawn: marked.
+ */
+export const ACCOUNT_MONEY_COPY = {
+  // --- Passes.
+  /** The section's name (the menu's, the browser tab's). */
+  passes: 'Passes',
+  passesTitle: 'Session passes',
+  /** Which sessions a pass is for: All-Access is drawn; Core is the Session Pass cards' own words (lib/memberships/cards.ts). */
+  levelWords: { all_access: 'Used for all session types', core: 'Used for Off-Peak and Core times' },
+  /** "Bought 12 October 2026 - Expires 12 January 2027". */
+  bought: (day: string): string => `Bought ${day}`,
+  expires: (day: string): string => `Expires ${day}`,
+  /** "3 of 5 left". */
+  left: (left: number, of: number): string => `${left} of ${of} left`,
+  usedUp: (day: string): string => `Used up ${day}`,
+  used: 'Used',
+  /** Not drawn: a pass with sessions left whose expiry day has gone by. */
+  expired: 'Expired',
+  expiredOn: (day: string): string => `Expired ${day}`,
+  buyAPass: 'Buy a pass',
+  /** Not drawn. */
+  loadingPasses: 'Loading your session passes',
+  noPasses: 'No session passes',
+  passesShowHere: 'Session passes you buy will show here.',
+
+  // --- Store credit.
+  storeCreditTitle: 'Store credit',
+  balance: 'Balance',
+  history: 'History',
+  canBeUsed: 'Store credit can be used at checkout.',
+  /** "Used on order PAD-10482". */
+  usedOnOrder: (orderNumber: string): string => `Used on order ${orderNumber}`,
+  /** Not drawn: spent at the Paddock on a booking, which writes no order of its own (Q36): "Used on booking (Contrast Therapy, 6 October)". */
+  usedOnBooking: (booking: string): string => `Used on ${booking}`,
+  /** Not drawn: spent, with nothing it can name. */
+  spent: 'Used',
+  /** "Refund for order PAD-10210". */
+  refundForOrder: (orderNumber: string): string => `Refund for order ${orderNumber}`,
+  /** Not drawn: money back for a booking that stayed (a guest removed, a cheaper move): "Refund for booking (…)". */
+  refundForBooking: (booking: string): string => `Refund for ${booking}`,
+  /** Not drawn. */
+  refund: 'Refund',
+  /** "Booking cancelled (Contrast Therapy, 9 October)"; with nothing to name, not drawn: "Booking cancelled". */
+  bookingCancelled: (booking: string | null): string => (booking ? `Booking cancelled (${booking})` : 'Booking cancelled'),
+  /** Not drawn. */
+  eventBookingCancelled: (booking: string | null): string => (booking ? `Event booking cancelled (${booking})` : 'Event booking cancelled'),
+  /** "Contrast Therapy, 9 October": what a line names, inside its brackets. */
+  bookingWords: (name: string, day: string | null): string => (day ? `${name}, ${day}` : name),
+  /** Not drawn: a booking named inside a line, "booking (Contrast Therapy, 6 October)", "event booking (Aufguss, 27 December)". */
+  aBooking: (kind: 'session' | 'event', words: string): string => `${kind === 'event' ? 'event booking' : 'booking'} (${words})`,
+  addedByThePaddock: 'Added by The Paddock',
+  /** Not drawn. */
+  takenOffByThePaddock: 'Taken off by The Paddock',
+  /** Not drawn: given back because the payment it went towards wasn't completed. */
+  returned: 'Returned: a payment wasn’t completed',
+  /** Not drawn: a gift card's balance moved to store credit, by the last four of its code only (L12). */
+  giftCardMoved: (last4: string | null): string => (last4 ? `Gift card •••• ${last4} moved to store credit` : 'Gift card moved to store credit'),
+  /** Not drawn. */
+  loadingStoreCredit: 'Loading your store credit',
+} as const

@@ -344,6 +344,10 @@ export type EventsSettings = z.infer<typeof eventsSettingsSchema>
 export const eventsListPageSchema = z.object({ slug: z.string(), isHome: z.boolean(), sectionId: text })
 export type EventsListPage = z.infer<typeof eventsListPageSchema>
 
+/** W92b: the page that holds the Session Passes cards (the account's "Buy a pass"): as the events list's page. */
+export const passesPageSchema = eventsListPageSchema
+export type PassesPage = EventsListPage
+
 /**
  * `terms` still holds its {validity} placeholder: the page fills it from the staff app's expiry setting. The two
  * galleries are the Physical and the Digital card's (WQ19).

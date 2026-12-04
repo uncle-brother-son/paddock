@@ -1,14 +1,22 @@
 import type { OrderView } from '@/contracts/order-view'
+import { ACCOUNT_BOOKINGS_COPY as ACCOUNT } from '@/lib/account/words'
 import type { CalendarFacts } from '@/lib/calendar/ics'
 import { whenLine, yearDayLine } from '@/lib/dates'
+import type { CardPicture } from '@/lib/shop/cards'
 import { pounds } from '@/lib/shop/money'
 
+import type { OrderPictures } from './pictures'
 import { CONFIRMATION_COPY as COPY } from './words'
 
 // W90c: what the confirmation page and the receipt draw, made from the Worker's order read (W89e: contracts/
 // order-view.ts) and nothing else. Words only: every figure is the Worker's (Postgres's sums), written the site's one
 // way (`pounds`), and the site makes no sum. The cards are the confirmation email's, line for line (server/rules/email/
 // compose.ts), in Figma's PurchaseCard (1110:10327). Never a gift card's code: the read holds none (L12).
+//
+// W92b: the account's order page (Figma Order detail 1061:7769) draws the same cards for every order of the customer's,
+// online and at the Paddock, so the cards also hold what a desk order can have (a membership charge, an add-on bought
+// on its own, money paid towards a booking another order made), and on that page (`forAccount`) a place's waiver and a
+// thing's tag say where it stands now, as the account's booking pages do.
 
 /** A line of a card's list: its name, a muted note straight after it, its figure at the right. */
 export type PurchaseRow = { key: string; label: string; status: string | null; value: string | null }
@@ -60,6 +68,10 @@ export function cardWords(card: { brand: string | null; last4: string | null; wa
   return `${card.brand ? titleCase(card.brand) : 'Card'} •••• ${card.last4}`
 }
 
+type Address = NonNullable<NonNullable<OrderView['delivery']>['address']>
+
+const addressLine = (address: Address): string => [address.line1, address.line2, address.city, address.postcode].filter((part) => part).join(', ')
+
 /** A posted or collected thing's lines: what happens next, how it travels and where to. */
 function deliveryLines(delivery: OrderView['delivery']): PurchaseLine[] {
   if (!delivery) return []
@@ -73,7 +85,19 @@ function deliveryLines(delivery: OrderView['delivery']): PurchaseLine[] {
   return [
     { text: COPY.onItsWay, muted: false },
     { text: delivery.method === 'express' ? COPY.express : COPY.standard, muted: true },
-    { text: [address.line1, address.line2, address.city, address.postcode].filter((part) => part).join(', '), muted: true },
+    { text: addressLine(address), muted: true },
+  ]
+}
+
+/**
+ * W92b (not drawn): a posted thing's lines once it has gone, on the account's order page: how it travelled and where
+ * to, with no promise of an email. One handed over at the club has none (its tag says Collected).
+ */
+function sentLines(delivery: OrderView['delivery']): PurchaseLine[] {
+  if (!delivery?.address) return []
+  return [
+    { text: delivery.method === 'express' ? COPY.express : COPY.standard, muted: true },
+    { text: addressLine(delivery.address), muted: true },
   ]
 }
 
@@ -81,6 +105,18 @@ const joined = (parts: Array<string | null>): string => parts.filter((part): par
 
 /** A place's waiver note: accepted, or where its link went. The account holder's own never names an email. */
 const waiverNote = (signed: boolean, email: string | null): string | null => (signed ? COPY.waiverAccepted : email ? COPY.waiverSentTo(email) : null)
+
+/**
+ * A place's waiver note on the account's pages (W92a's booking pages; W92b's order page, which Figma draws the same:
+ * Order detail 1061:7769), as the frames write them: the account holder's signed "(Waiver accepted)", a guest's
+ * "(Waiver signed)"; unsigned before the visit "(Waiting on waiver)"; unsigned after it, where the guest's link went
+ * (Event Past) or nothing. `both`: an event place asked for both waivers, which it has signed.
+ */
+export function accountWaiverNote(place: { holder: boolean; email: string | null }, signed: boolean, ahead: boolean, both: boolean): string | null {
+  if (signed) return place.holder ? (both ? ACCOUNT.bothWaiversAccepted : ACCOUNT.waiverAccepted) : both ? ACCOUNT.bothWaiversSigned : ACCOUNT.waiverSigned
+  if (ahead) return ACCOUNT.waitingOnWaiver
+  return !place.holder && place.email ? ACCOUNT.waiverSentTo(place.email) : null
+}
 
 /**
  * W90d4 (WQ178): where an event place's waivers stand, from what the read says the place is asked. `waiverSigned`
@@ -103,14 +139,22 @@ const NO_EXTRAS = { pictureOf: null, product: null, calendar: null, account: nul
 
 /**
  * The page's sections, in Figma's order: "Your membership", "Your booking(s)" (sessions, then events), "Your order"
- * (products, then gift cards). A section with no card is not there. `signedIn`: the page read the customer's own
- * order with their login, so each card may link into their account.
+ * (products and add-ons bought on their own, then gift cards). A section with no card is not there. `signedIn`: the
+ * page read the customer's own order with their login, so each card may link into their account.
+ *
+ * W92b: `forAccount`, the account's order page (Order detail 1061:7769), which shows the order as it stands now: a
+ * place's waiver as the account's booking pages write it ("(Waiting on waiver)" before the visit), "(Ready on arrival)"
+ * before the visit only, a product or physical gift card once it has gone "Dispatched" or "Collected" (G19: posted when
+ * the order has an address, or the gift card went by post), a pass "Used" or "Expired", and no renewal card on a
+ * cancelled membership. The confirmation page and the receipt keep their own words.
  */
-export function confirmationSections(order: OrderView, signedIn: boolean): ConfirmationSection[] {
+export function confirmationSections(order: OrderView, signedIn: boolean, forAccount = false): ConfirmationSection[] {
   const into = (label: string, href: string) => (signedIn ? { label, href } : null)
 
   const memberships = order.memberships.map((m, index): PurchaseCardView => {
     const card = cardWords(m.renewalCard)
+    // W92b: a cancelled membership renews on no card, so the account's order page names none.
+    const renews = card && !(forAccount && m.status === 'cancelled')
     return {
       ...NO_EXTRAS,
       key: `membership-${index}`,
@@ -120,12 +164,27 @@ export function confirmationSections(order: OrderView, signedIn: boolean): Confi
       meta: joined([COPY.started(yearDayLine(m.startDate)), m.minimumTermMonths ? COPY.minimumTerm(m.minimumTermMonths) : null]),
       rows: [
         { key: 'price', label: COPY.membership, status: null, value: m.billing === 'yearly' ? COPY.aYear(pounds(m.price)) : m.billing === 'monthly' ? COPY.aMonth(pounds(m.price)) : pounds(m.price) },
-        ...(card ? [{ key: 'card', label: COPY.cardForRenewals, status: null, value: card }] : []),
+        ...(renews ? [{ key: 'card', label: COPY.cardForRenewals, status: null, value: card }] : []),
       ],
       lines: [],
       account: into(COPY.manageMembership, '/account/membership'),
     }
   })
+
+  // W92b (not drawn): a membership line that sold no membership of its own: what moving a payment date cost, with the
+  // date it moved to, or an older sale at the Paddock whose membership isn't on the account.
+  const charges = order.membershipCharges.map(
+    (c, index): PurchaseCardView => ({
+      ...NO_EXTRAS,
+      key: `membership-charge-${index}`,
+      type: 'membership',
+      title: c.name ?? COPY.membership,
+      tag: c.refunded ? COPY.refunded : COPY.paid,
+      meta: null,
+      rows: [{ key: 'charge', label: c.kind === 'payment_date_change' ? COPY.paymentDateChange : COPY.membership, status: null, value: pounds(c.price) }],
+      lines: c.kind === 'payment_date_change' && c.newPaymentDate ? [{ text: COPY.newPaymentDate(yearDayLine(c.newPaymentDate)), muted: true }] : [],
+    })
+  )
 
   const passes = order.passes.map(
     (p, index): PurchaseCardView => ({
@@ -133,10 +192,11 @@ export function confirmationSections(order: OrderView, signedIn: boolean): Confi
       key: `pass-${index}`,
       type: 'membership',
       title: p.name,
-      tag: COPY.active,
+      // W92b: on the account's page, as the Passes page says it: none left is Used (whatever its date), then Expired.
+      tag: forAccount ? (p.sessionsLeft === 0 ? COPY.used : p.expired ? COPY.expired : COPY.active) : COPY.active,
       meta: null,
       rows: [{ key: 'sessions', label: COPY.sessions(p.sessions), status: null, value: pounds(p.price) }],
-      lines: [{ text: COPY.useBy(yearDayLine(p.expiryDate)), muted: true }],
+      lines: [{ text: forAccount && p.expired && p.sessionsLeft > 0 ? COPY.expiredOn(yearDayLine(p.expiryDate)) : COPY.useBy(yearDayLine(p.expiryDate)), muted: true }],
       // W90d4 (WQ183): the pass type's picture.
       pictureOf: p.sanityPassTypeId ? { kind: 'pass', id: p.sanityPassTypeId } : null,
     })
@@ -157,17 +217,19 @@ export function confirmationSections(order: OrderView, signedIn: boolean): Confi
           return {
             key: `seat-${index}`,
             label: seat.holder ? COPY.yourPlace : seat.name,
-            status: waiverNote(seat.waiverSigned, seat.holder ? null : seat.email),
+            status: forAccount ? accountWaiverNote(seat, seat.waiverSigned, b.upcoming, false) : waiverNote(seat.waiverSigned, seat.holder ? null : seat.email),
             value: credit ? COPY.credits(1) : seat.price !== null ? pounds(seat.price) : null,
           }
         }),
+        // W92b: a later order's money for a booking another order made (its places are on that order).
+        ...(b.paidTowards !== null ? [{ key: 'paid-towards', label: COPY.paidTowards, status: null, value: pounds(b.paidTowards) }] : []),
         ...b.addons
           .filter((addon) => !addon.removed)
           .map(
             (addon, index): PurchaseRow => ({
               key: `addon-${index}`,
               label: `${addon.name} × ${addon.quantity}`,
-              status: addon.prepared ? COPY.readyOnArrival : null,
+              status: addon.prepared && (b.upcoming || !forAccount) ? COPY.readyOnArrival : null,
               value: addon.credit ? COPY.credits(addon.quantity) : pounds(addon.price),
             })
           ),
@@ -192,20 +254,29 @@ export function confirmationSections(order: OrderView, signedIn: boolean): Confi
         .filter((attendee) => !attendee.cancelled)
         .map((attendee, index): PurchaseRow => {
           const waivers = attendeeWaivers(attendee)
+          const both = attendee.waiverSigned !== null && attendee.eventWaiverSigned !== null
           return {
             key: `attendee-${index}`,
             label: attendee.holder ? `${COPY.yourPlace}${attendee.priceLevel === 'public' ? '' : COPY.memberPrice}` : attendee.name,
             // W90d4 (WQ178): a place asked for no waiver has no note; one asked is accepted only when all it is asked are.
-            status: waivers === 'nothing' ? null : waiverNote(waivers === 'signed', attendee.holder ? null : attendee.email),
+            status:
+              waivers === 'nothing'
+                ? null
+                : forAccount
+                  ? accountWaiverNote(attendee, waivers === 'signed', e.upcoming, both)
+                  : waiverNote(waivers === 'signed', attendee.holder ? null : attendee.email),
             value: pounds(attendee.price),
           }
         }),
       lines: [],
       pictureOf: e.sanityEventId ? { kind: 'event', id: e.sanityEventId } : null,
       calendar: e.upcoming ? e.calendar : null,
-      account: into(COPY.viewEventBooking, `/account/events/${encodeURIComponent(e.eventBookingId)}`),
+      account: into(forAccount ? COPY.viewEvent : COPY.viewEventBooking, `/account/events/${encodeURIComponent(e.eventBookingId)}`),
     })
   )
+
+  /** W92b: posted when the order has an address (as the Orders list's status counts it, G19), else handed over. */
+  const goneTag = (posted: boolean): string => (posted ? COPY.dispatched : COPY.collected)
 
   const products = order.products.map(
     (p, index): PurchaseCardView => ({
@@ -213,12 +284,26 @@ export function confirmationSections(order: OrderView, signedIn: boolean): Confi
       key: `product-${index}`,
       type: 'merch',
       title: p.name,
-      tag: p.refunded ? COPY.refunded : p.fulfilled ? COPY.fulfilled : COPY.preparing,
+      tag: p.refunded ? COPY.refunded : !p.fulfilled ? COPY.preparing : forAccount ? goneTag(Boolean(order.delivery?.address)) : COPY.fulfilled,
       meta: null,
       rows: [{ key: 'line', label: productLine(null, p.size, p.quantity), status: null, value: pounds(p.price) }],
-      lines: p.refunded ? [] : deliveryLines(order.delivery),
+      lines: p.refunded ? [] : forAccount && p.fulfilled ? sentLines(order.delivery) : deliveryLines(order.delivery),
       pictureOf: p.sanityProductId ? { kind: 'product', id: p.sanityProductId } : null,
       product: { size: p.size, quantity: p.quantity },
+    })
+  )
+
+  // W92b (not drawn): an add-on bought on its own at the Paddock (a smoothie), on no booking: "× 2", its price.
+  const addOns = order.standaloneAddOns.map(
+    (a, index): PurchaseCardView => ({
+      ...NO_EXTRAS,
+      key: `add-on-${index}`,
+      type: 'merch',
+      title: a.name,
+      tag: a.refunded ? COPY.refunded : COPY.paid,
+      meta: null,
+      rows: [{ key: 'line', label: productLine(null, null, a.quantity), status: null, value: pounds(a.price) }],
+      lines: [],
     })
   )
 
@@ -228,7 +313,7 @@ export function confirmationSections(order: OrderView, signedIn: boolean): Confi
       key: `gift-card-${index}`,
       type: 'giftcard',
       title: COPY.giftCard,
-      tag: g.refunded ? COPY.refunded : g.format === 'digital' ? COPY.sent : COPY.preparing,
+      tag: g.refunded ? COPY.refunded : g.format === 'digital' ? COPY.sent : forAccount && g.fulfilled ? goneTag(g.sentBy === 'post') : COPY.preparing,
       meta: null,
       rows: [{ key: 'format', label: g.format === 'digital' ? COPY.digital : COPY.physical, status: null, value: pounds(g.amount) }],
       // Where it went, never its code (L12).
@@ -236,15 +321,19 @@ export function confirmationSections(order: OrderView, signedIn: boolean): Confi
         ? []
         : g.format === 'digital'
           ? [{ text: COPY.sentToRecipient(g.recipientEmail ? g.recipientName : null, g.recipientEmail ?? order.customer.email, g.withMessage), muted: false }]
-          : deliveryLines(order.delivery),
+          : forAccount && g.fulfilled
+            ? g.sentBy === 'post'
+              ? sentLines(order.delivery)
+              : []
+            : deliveryLines(order.delivery),
     })
   )
 
   const visits = [...bookings, ...events]
   const sections: ConfirmationSection[] = [
-    { key: 'membership', title: memberships.length > 0 ? COPY.yourMembership : COPY.yourPass, cards: [...memberships, ...passes] },
+    { key: 'membership', title: memberships.length + charges.length > 0 ? COPY.yourMembership : COPY.yourPass, cards: [...memberships, ...charges, ...passes] },
     { key: 'bookings', title: COPY.yourBookings(visits.length), cards: visits },
-    { key: 'order', title: COPY.yourOrder, cards: [...products, ...giftCards] },
+    { key: 'order', title: COPY.yourOrder, cards: [...products, ...addOns, ...giftCards] },
   ]
   return sections.filter((section) => section.cards.length > 0)
 }
@@ -259,10 +348,18 @@ export type ConfirmationTotals = {
   somethingPaid: boolean
 }
 
+/**
+ * What took the rest, for "Total paid (Visa •••• 1234)": the card as the website's payment recorded it; W92b, at the
+ * Paddock, "Card" (the card reader and the saved card keep no details) or "Cash"; null when the order recorded neither.
+ */
+export function paidWithWord(order: Pick<OrderView, 'card' | 'paidBy'>): string | null {
+  return cardWords(order.card) ?? (order.paidBy === 'card' ? COPY.card : order.paidBy === 'cash' ? COPY.cash : null)
+}
+
 /** The totals, in the email's order (Figma draws Subtotal, Session credits, the postage by its method's name, Store credit). */
 export function confirmationTotals(order: OrderView): ConfirmationTotals {
   const { totals } = order
-  const card = cardWords(order.card)
+  const card = paidWithWord(order)
   return {
     rows: [
       { key: 'subtotal', label: COPY.subtotal, value: pounds(totals.subtotal) },
@@ -278,6 +375,21 @@ export function confirmationTotals(order: OrderView): ConfirmationTotals {
     total: { label: COPY.totalPaid, note: card && someMoney(totals.totalPaid) ? `(${card})` : null, value: pounds(totals.totalPaid) },
     somethingPaid: someMoney(totals.totalPaid),
   }
+}
+
+/**
+ * A card with its picture, once Sanity has answered: a product's (and its colour, which joins its line: "Brown -
+ * Medium - × 1"), an event's, and (W90d4, WQ183) a session's by its session type and a pass's by its pass type. None is
+ * the plain box. W92b: the confirmation page's own, shared with the account's order page.
+ */
+export function picturedCard(card: PurchaseCardView, pictures: OrderPictures): { card: PurchaseCardView; picture: CardPicture | null } {
+  if (!card.pictureOf) return { card, picture: null }
+  if (card.pictureOf.kind === 'event') return { card, picture: pictures.events[card.pictureOf.id]?.picture ?? null }
+  if (card.pictureOf.kind === 'session') return { card, picture: pictures.serviceTypes?.[card.pictureOf.id]?.picture ?? null }
+  if (card.pictureOf.kind === 'pass') return { card, picture: pictures.passTypes?.[card.pictureOf.id]?.picture ?? null }
+  const found = pictures.products[card.pictureOf.id]
+  const line = card.product && found?.colour ? productLine(found.colour, card.product.size, card.product.quantity) : null
+  return { card: line ? { ...card, rows: card.rows.map((row, index) => (index === 0 ? { ...row, label: line } : row)) } : card, picture: found?.picture ?? null }
 }
 
 /** Whether the order books anybody in: a session or an event ("You're booked in.", Before you arrive, Find us). */

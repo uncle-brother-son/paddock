@@ -5,21 +5,36 @@ import {
   customerBookingsOutputSchema,
   customerEventBookingDetailSchema,
   customerEventBookingsOutputSchema,
+  customerOrdersOutputSchema,
+  customerPassesOutputSchema,
+  customerStoreCreditOutputSchema,
   type CustomerBookingDetail,
   type CustomerBookingsOutput,
   type CustomerEventBookingDetail,
   type CustomerEventBookingsOutput,
+  type CustomerOrdersOutput,
+  type CustomerPassesOutput,
+  type CustomerStoreCreditOutput,
 } from '@/contracts/customer-account'
+import { orderViewOutputSchema, type OrderViewOutput } from '@/contracts/order-view'
+import { ORDER_VIEW_ADDRESS } from '@/lib/confirmation/api'
 
 // W92a: what the account's Bookings and Events pages ask the Worker (contracts/customer-account.ts), from the browser,
 // with the signed-in login's token (Bearer), never cached. The customer is always the token's: nothing here names
 // them. An answer is read through its own contract, so a page only ever draws a shape it knows.
+//
+// W92b: the Orders, Passes and Store credit pages' too; an order's page asks the order read the confirmation uses
+// (contracts/order-view.ts) with the login.
 
 export const ACCOUNT_READ_ADDRESS = {
   bookings: '/api/v1/customer/bookings',
   booking: (bookingId: string): string => `/api/v1/customer/bookings/${encodeURIComponent(bookingId)}`,
   eventBookings: '/api/v1/customer/event-bookings',
   eventBooking: (eventBookingId: string): string => `/api/v1/customer/event-bookings/${encodeURIComponent(eventBookingId)}`,
+  orders: '/api/v1/customer/orders',
+  order: ORDER_VIEW_ADDRESS.customer,
+  passes: '/api/v1/customer/passes',
+  storeCredit: '/api/v1/customer/store-credit',
 } as const
 
 /**
@@ -64,12 +79,18 @@ async function ask<Answer>(address: string, login: string, schema: z.ZodType<Ans
   }
 }
 
-/** The four reads, as the pages take them (a story gives its own). */
+/** The reads, as the pages take them (a story gives its own). */
 export type AccountAsks = {
   bookings: (login: string) => Promise<AccountRead<CustomerBookingsOutput>>
   booking: (login: string, bookingId: string) => Promise<AccountRead<CustomerBookingDetail>>
   eventBookings: (login: string) => Promise<AccountRead<CustomerEventBookingsOutput>>
   eventBooking: (login: string, eventBookingId: string) => Promise<AccountRead<CustomerEventBookingDetail>>
+  /** W92b. */
+  orders: (login: string) => Promise<AccountRead<CustomerOrdersOutput>>
+  /** W92b: an order still being paid, or whose payment failed, is listed nowhere and its page says so (`status`). */
+  order: (login: string, orderId: string) => Promise<AccountRead<OrderViewOutput>>
+  passes: (login: string) => Promise<AccountRead<CustomerPassesOutput>>
+  storeCredit: (login: string) => Promise<AccountRead<CustomerStoreCreditOutput>>
 }
 
 export const ACCOUNT_ASKS: AccountAsks = {
@@ -77,4 +98,8 @@ export const ACCOUNT_ASKS: AccountAsks = {
   booking: (login, bookingId) => ask(ACCOUNT_READ_ADDRESS.booking(bookingId), login, customerBookingDetailSchema),
   eventBookings: (login) => ask(ACCOUNT_READ_ADDRESS.eventBookings, login, customerEventBookingsOutputSchema),
   eventBooking: (login, eventBookingId) => ask(ACCOUNT_READ_ADDRESS.eventBooking(eventBookingId), login, customerEventBookingDetailSchema),
+  orders: (login) => ask(ACCOUNT_READ_ADDRESS.orders, login, customerOrdersOutputSchema),
+  order: (login, orderId) => ask(ACCOUNT_READ_ADDRESS.order(orderId), login, orderViewOutputSchema),
+  passes: (login) => ask(ACCOUNT_READ_ADDRESS.passes, login, customerPassesOutputSchema),
+  storeCredit: (login) => ask(ACCOUNT_READ_ADDRESS.storeCredit, login, customerStoreCreditOutputSchema),
 }

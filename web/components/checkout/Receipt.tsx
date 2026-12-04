@@ -1,11 +1,12 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { useEffect } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 
 import { Button, ButtonLabel, SMALL_SECONDARY_LINK } from '@/components/ui/buttons/Button'
 import { SiteLink } from '@/components/ui/SiteLink'
 import { BusyNote } from '@/components/ui/Spinner'
+import { receiptBackToAccount } from '@/lib/account/receipt'
 import { CLUB_ADDRESS } from '@/lib/confirmation/calendar'
 import { cardWords, confirmationSections, confirmationTotals } from '@/lib/confirmation/order'
 import { CONFIRMATION_COPY, RECEIPT_COPY as COPY } from '@/lib/confirmation/words'
@@ -19,6 +20,9 @@ export type ReceiptProps = OrderReadSeams & {
   /** The order, from the page's address. */
   orderId: string
 }
+
+/** The tab's mark is set before this page opens and never changes while it is open: nothing to listen for. */
+const NO_CHANGES = (): (() => void) => () => undefined
 
 /** The header lies over the top of the page (57px on a phone, 73px from 768px), with the confirmation's 80px under it. On paper there is no header. */
 const PAGE = 'flex-1 bg-surface-primary px-16 pt-[calc(57px_+_var(--spacing-80))] pb-120 md:pt-[calc(73px_+_var(--spacing-80))] print:p-0'
@@ -37,6 +41,12 @@ const PAGE = 'flex-1 bg-surface-primary px-16 pt-[calc(57px_+_var(--spacing-80))
 export function Receipt({ orderId, ...seams }: ReceiptProps) {
   const router = useRouter()
   const { state } = useOrderRead(orderId, seams)
+  // W92b: opened from the account's order page, Back goes there (lib/account/receipt.ts); read in the browser only.
+  const backTo = useSyncExternalStore(
+    NO_CHANGES,
+    () => receiptBackToAccount(orderId),
+    () => null
+  )
   const elsewhere = state.status !== 'loading' && state.status !== 'confirmed'
   useEffect(() => {
     if (elsewhere) router.replace(confirmationAddress(orderId), { transitionTypes: PAGE_TRANSITION_TYPES })
@@ -54,9 +64,10 @@ export function Receipt({ orderId, ...seams }: ReceiptProps) {
   const sections = confirmationSections(order, false)
   const totals = confirmationTotals(order)
   const card = cardWords(order.card)
-  // "Paid by Visa •••• 1234"; with nothing left for a card, that no card was charged; an order that kept no card (a
-  // desk order) says neither.
-  const paidBy = totals.somethingPaid ? (card ? COPY.paidBy(card) : null) : COPY.nothingByCard
+  // "Paid by Visa •••• 1234"; with nothing left for a card, that no card was charged. W92b: a desk order keeps no card's
+  // details: "Paid by card" (the card reader, a saved card) or "Paid in cash"; one that recorded neither says nothing.
+  const deskWords = order.paidBy === 'card' ? COPY.paidByCard : order.paidBy === 'cash' ? COPY.paidInCash : null
+  const paidBy = totals.somethingPaid ? (card ? COPY.paidBy(card) : deskWords) : COPY.nothingByCard
   const placed = londonDay(order.placedAt)
 
   return (
@@ -126,7 +137,7 @@ export function Receipt({ orderId, ...seams }: ReceiptProps) {
 
         <div className="flex flex-wrap gap-16 print:hidden">
           <Button onClick={() => window.print()}>{COPY.print}</Button>
-          <SiteLink href={confirmationAddress(orderId)} className={SMALL_SECONDARY_LINK}>
+          <SiteLink href={backTo ?? confirmationAddress(orderId)} className={SMALL_SECONDARY_LINK}>
             <ButtonLabel>{COPY.backToOrder}</ButtonLabel>
           </SiteLink>
         </div>

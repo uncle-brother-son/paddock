@@ -327,6 +327,15 @@ export const EVENTS_SETTINGS_QUERY = `*[_id == "eventsSettings"][0]{"termsSummar
 export const EVENTS_LIST_PAGE_QUERY = `*[_type == "contentPage" && ${PUBLISHED} && defined(slug.current) && count(modules[_type == "upcomingEvents"]) > 0]
   | order(_createdAt asc)[0]{"slug": slug.current, "isHome": ${IS_HOME}, "sectionId": modules[_type == "upcomingEvents"][0].sectionId}`
 
+/**
+ * W92b: the page that holds the Session Passes cards, which is where the account's "Buy a pass" goes
+ * (/memberships-and-passes#passes: the slug is Sanity's, never typed into the site), found as the events list's page
+ * is: the first made, should two pages hold them, with the Section ID an editor gave its first SessionPasses module
+ * (null with none: it is then `passes`, W81's).
+ */
+export const PASSES_PAGE_QUERY = `*[_type == "contentPage" && ${PUBLISHED} && defined(slug.current) && count(modules[_type == "sessionPasses"]) > 0]
+  | order(_createdAt asc)[0]{"slug": slug.current, "isHome": ${IS_HOME}, "sectionId": modules[_type == "sessionPasses"][0].sectionId}`
+
 /** The one gift card (WQ19): the first made, should there ever be two. Its two galleries, swapped by the page's switch. */
 export const GIFT_CARD_QUERY = `*[_type == "giftCardType" && ${PUBLISHED}] | order(_createdAt asc)[0]{
   "id": _id, name, ${CATEGORY},

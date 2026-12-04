@@ -25,10 +25,13 @@ function KeptInLabel({ children }: { children: ReactNode }) {
   return <span className="text-center text-label-12">{children}</span>
 }
 
-/** A button drawn as a link: "View booking", "View Order", "Book a session", "New Booking". */
-export function SecondaryLink({ href, children }: { href: string; children: ReactNode }) {
+/**
+ * A button drawn as a link: "View booking", "View Order", "Book a session", "New Booking". W92b: `onPress`, something
+ * done as it is pressed before the link is followed (Download receipt marks the tab: lib/account/receipt.ts).
+ */
+export function SecondaryLink({ href, onPress, children }: { href: string; onPress?: () => void; children: ReactNode }) {
   return (
-    <SiteLink href={href} className={KEPT_IN}>
+    <SiteLink href={href} className={KEPT_IN} {...(onPress ? { onClick: onPress } : {})}>
       <KeptInLabel>{children}</KeptInLabel>
     </SiteLink>
   )

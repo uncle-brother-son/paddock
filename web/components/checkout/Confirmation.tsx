@@ -13,7 +13,7 @@ import { SiteLink } from '@/components/ui/SiteLink'
 import { BusyNote } from '@/components/ui/Spinner'
 import { ACCOUNT_ADDRESS } from '@/lib/account/sections'
 import { saveCalendarFile } from '@/lib/confirmation/calendar'
-import { beforeYouArrive, confirmationSections, confirmationTotals, hasVisit, pictureAsk, productLine, type PurchaseCardView } from '@/lib/confirmation/order'
+import { beforeYouArrive, confirmationSections, confirmationTotals, hasVisit, pictureAsk, picturedCard, type PurchaseCardView } from '@/lib/confirmation/order'
 import { asksForPictures, NO_PICTURES, type AskPictures, type OrderPictures } from '@/lib/confirmation/pictures'
 import { CONFIRMATION_COPY as COPY } from '@/lib/confirmation/words'
 import { signIn } from '@/lib/frame/sign-in'
@@ -157,17 +157,9 @@ function Confirmed({ state, orderId, helpEmail, askPictures, signedOut }: { stat
     }
   }, [asked, askPictures])
 
-  const pictured = (card: PurchaseCardView) => {
-    if (!card.pictureOf) return { card, picture: null }
-    if (card.pictureOf.kind === 'event') return { card, picture: pictures.events[card.pictureOf.id]?.picture ?? null }
-    // W90d4 (WQ183): a session's is its session type's picture, a pass's its pass type's; none is the plain box.
-    if (card.pictureOf.kind === 'session') return { card, picture: pictures.serviceTypes?.[card.pictureOf.id]?.picture ?? null }
-    if (card.pictureOf.kind === 'pass') return { card, picture: pictures.passTypes?.[card.pictureOf.id]?.picture ?? null }
-    const found = pictures.products[card.pictureOf.id]
-    // "Brown - Medium - × 1": the colour is Sanity's, and joins the line once it is known.
-    const line = card.product && found?.colour ? productLine(found.colour, card.product.size, card.product.quantity) : null
-    return { card: line ? { ...card, rows: card.rows.map((row, index) => (index === 0 ? { ...row, label: line } : row)) } : card, picture: found?.picture ?? null }
-  }
+  // Each card's picture (W90d4, WQ183: a session's and a pass's too), and a product's colour in its line ("Brown -
+  // Medium - × 1"), once Sanity has given them (lib/confirmation/order.ts, `picturedCard`).
+  const pictured = (card: PurchaseCardView) => picturedCard(card, pictures)
 
   return (
     <div data-theme="dark" data-confirmation="confirmed" className={PAGE}>

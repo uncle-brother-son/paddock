@@ -227,7 +227,17 @@ export function createSignInCustomer(db: Db, login: Login, input: CustomerSignIn
  * before the money is taken), or one whose payment failed. Every other state was paid once (paid, partly refunded,
  * refunded). Alias `uo`.
  */
-const UNPAID_ORDER_SQL = "uo.payment_status IN ('pending', 'failed')"
+export const UNPAID_ORDER_SQL = "uo.payment_status IN ('pending', 'failed')"
+
+/** W92b: an order (`o`) that was paid, refunded since or not: one the account lists (WQ103). Shared with the Orders list. */
+export const ORDER_WAS_PAID_SQL = "o.payment_status IN ('paid', 'partially_refunded', 'refunded')"
+
+/**
+ * W92b: WQ103's rule for a session pass `p`: no unpaid order holds it (its own line on that order; a pass with no order
+ * counts). Shared by "who am I" and the account's Passes (customer/account-money.ts), so the section and its list agree.
+ */
+export const PASS_NOT_UNPAID_SQL = `NOT EXISTS (SELECT 1 FROM order_line_items l JOIN orders uo ON uo.id = l.order_id
+                             WHERE l.id = p.order_line_item_id AND ${UNPAID_ORDER_SQL})`
 
 /**
  * W92a (L-A17): WQ103's rule for a booking `b` and an event booking `eb`: no unpaid order holds it (its own line on that
@@ -257,13 +267,12 @@ SELECT c.first_name, c.email,
             AND ${BOOKING_NOT_UNPAID_SQL}) AS bookings,
   EXISTS (SELECT 1 FROM event_bookings eb WHERE eb.customer_id = c.id
             AND ${EVENT_BOOKING_NOT_UNPAID_SQL}) AS events,
-  EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id AND o.payment_status IN ('paid', 'partially_refunded', 'refunded')) AS orders,
+  EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id AND ${ORDER_WAS_PAID_SQL}) AS orders,
   EXISTS (SELECT 1 FROM customer_memberships m WHERE m.customer_id = c.id
             AND NOT EXISTS (SELECT 1 FROM order_line_items l JOIN orders uo ON uo.id = l.order_id
                              WHERE l.id = m.order_line_item_id AND ${UNPAID_ORDER_SQL})) AS membership,
   EXISTS (SELECT 1 FROM customer_session_passes p WHERE p.customer_id = c.id
-            AND NOT EXISTS (SELECT 1 FROM order_line_items l JOIN orders uo ON uo.id = l.order_id
-                             WHERE l.id = p.order_line_item_id AND ${UNPAID_ORDER_SQL})) AS passes,
+            AND ${PASS_NOT_UNPAID_SQL}) AS passes,
   (c.store_credit_balance > 0 OR EXISTS (SELECT 1 FROM store_credit_transactions s WHERE s.customer_id = c.id)) AS store_credit
 FROM customers c
 WHERE c.id = $1::uuid`

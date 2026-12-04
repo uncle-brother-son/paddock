@@ -16,6 +16,13 @@
 // postage (every line at its price, before the discount); store credit and gift cards are what this order's own
 // redemptions took; what the card paid is the rest. Standard or Express is what T1 recorded on the order's
 // `order.create` audit row (the order itself keeps only the postage line's amount).
+//
+// Brief W92b (the W92 account plan, 5.2 "W92b"): the account's order page reads this for orders placed at the
+// Paddock too. Checked on each desk shape (cash, the card reader, the saved card, store credit, a gift card, split,
+// refunds, a membership on the reader), it now also says where the order was bought and what paid the rest (card or
+// cash), and keeps the lines a desk order can have that a website one can't: a membership line no membership names (a
+// payment date change, older sales), and add-ons bought on their own. A gift card says how it goes and whether staff
+// have posted it or handed it over; a pass whether it has expired.
 import 'server-only'
 import type { OrderView, OrderViewOutput } from '@/contracts'
 import type { Queryable } from '@/server/db'
@@ -23,7 +30,7 @@ import { ApiError } from '@/server/http/errors'
 import { MINIMUM_TERM_MONTHS } from '@/server/rules/memberships/cancel'
 import { EXTRA_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
 import { londonIso } from '@/server/rules/shop/events'
-import { LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
+import { LONDON_NOW_SQL, LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
 import { ORDER_VIEW_WORDS } from './website-words'
 
 /** Who is reading: the signed-in customer (their own orders only), or a guest whose link token the route checked. */
@@ -33,22 +40,53 @@ export type OrderViewer = { customerId: string } | { guestWithToken: true }
 const utcIso = (column: string): string => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`
 
 /**
+ * W92b: whether an order (`o`) took a card: the website's payment, or at the Paddock the saved card or the card reader
+ * (W91a's test, as orders/order-detail.ts; the account's booking payments use the same, customer/account-bookings.ts).
+ */
+export const ORDER_PAID_BY_CARD_SQL = `(o.stripe_payment_intent_id IS NOT NULL OR o.reader_payment->>'method' = 'reader' OR COALESCE(o.reader_payment ? 'payment_intent_id', false)
+        OR o.payment_method IN ('card', 'reader'))`
+
+/** W92b: what an order (`o`) took in store credit, and in gift cards: `sums` below, and the account's Orders list. */
+export const ORDER_STORE_CREDIT_TAKEN_SQL =
+  "COALESCE((SELECT -sum(s.amount) FROM store_credit_transactions s WHERE s.order_id = o.id AND s.reason = 'redemption'), 0)::numeric(10,2)"
+export const ORDER_GIFT_CARDS_TAKEN_SQL = 'COALESCE((SELECT sum(r.amount_used) FROM gift_card_redemptions r WHERE r.order_id = o.id), 0)::numeric(10,2)'
+/**
+ * W92b: "Total paid": what was left to pay once the discount, store credit and gift cards had paid their share, from a
+ * `sums` holding the two above. The order page and the Orders list say the same figure.
+ */
+export const ORDER_TOTAL_PAID_SQL = 'GREATEST(o.order_total - COALESCE(o.discount_amount, 0) - sums.store_credit - sums.gift_cards, 0)::numeric(10,2)'
+
+/**
+ * W92b: whether the order `orderId` made the booking `bookingId` (SQL expressions): it has the booking's first booking
+ * line, as the account's booking payments count a booking's credits (WQ197). A later order with a booking line for it
+ * paid towards it (at the Paddock: Add Guest, a payment taken by card, a move to a dearer session).
+ */
+export const orderMadeBookingSql = (orderId: string, bookingId: string): string =>
+  `COALESCE((SELECT f.order_id = ${orderId} FROM order_line_items f WHERE f.booking_id = ${bookingId} AND f.item_type = 'booking'
+              ORDER BY f.created_at, f.id LIMIT 1), false)`
+
+/** W92b: a physical gift card (`gc`) posted (staff's Mark Shipped) or handed over (Mark Picked Up). */
+export const GIFT_CARD_FULFILLED_SQL = "((gc.fulfillment_method = 'shipping' AND gc.shipped_at IS NOT NULL) OR (gc.fulfillment_method = 'pickup' AND gc.picked_up IS TRUE))"
+
+/**
  * The order, its customer's first name and email, and every figure the totals need, in one statement. `$2`: the
  * signed-in customer (null for a guest whose token fitted). The postage line and the store credit and gift cards this
- * order took are summed here.
+ * order took are summed here. W92b: where it was bought, and what took the money left to pay: a card when the order
+ * took one; otherwise cash when it was recorded as cash, or as split (a gift card beside other money) with no card, as
+ * the refund figures count the cash an order took (orders/refund-lines.ts, Q42). Nothing left to pay: neither.
  */
 const ORDER_SQL = `
 WITH o AS (
   SELECT o.id, o.customer_id, o.order_number, o.payment_status, o.created_at, o.promo_code, o.discount_amount, o.order_total,
-         o.shipping_address, o.reader_payment
+         o.shipping_address, o.reader_payment, o.order_source, o.payment_method, o.stripe_payment_intent_id
     FROM orders o WHERE o.id = $1::uuid AND ($2::uuid IS NULL OR o.customer_id = $2::uuid)
 ),
 sums AS (
   SELECT
     COALESCE((SELECT sum(l.line_total) FROM order_line_items l WHERE l.order_id = o.id AND l.item_type = 'postage'), 0)::numeric(10,2) AS postage,
     (SELECT count(*) FROM order_line_items l WHERE l.order_id = o.id AND l.item_type = 'postage') > 0 AS has_postage,
-    COALESCE((SELECT -sum(s.amount) FROM store_credit_transactions s WHERE s.order_id = o.id AND s.reason = 'redemption'), 0)::numeric(10,2) AS store_credit,
-    COALESCE((SELECT sum(r.amount_used) FROM gift_card_redemptions r WHERE r.order_id = o.id), 0)::numeric(10,2) AS gift_cards
+    ${ORDER_STORE_CREDIT_TAKEN_SQL} AS store_credit,
+    ${ORDER_GIFT_CARDS_TAKEN_SQL} AS gift_cards
   FROM o
 )
 SELECT o.id, 'PAD-' || o.order_number AS order_number, o.payment_status, ${utcIso('o.created_at')} AS placed_at,
@@ -57,10 +95,14 @@ SELECT o.id, 'PAD-' || o.order_number AS order_number, o.payment_status, ${utcIs
        (o.order_total - sums.postage)::numeric(10,2)::text AS subtotal,
        CASE WHEN sums.has_postage THEN sums.postage::text END AS postage,
        sums.store_credit::text AS store_credit,
-       GREATEST(o.order_total - COALESCE(o.discount_amount, 0) - sums.store_credit - sums.gift_cards, 0)::numeric(10,2)::text AS total_paid,
+       ${ORDER_TOTAL_PAID_SQL}::text AS total_paid,
        (SELECT a.details->'postage'->>'method' FROM audit_log a
          WHERE a.action = 'order.create' AND a.entity_type = 'order' AND a.entity_id = o.id::text
-         ORDER BY a.at LIMIT 1) AS postage_method
+         ORDER BY a.at LIMIT 1) AS postage_method,
+       CASE WHEN o.order_source = 'online' THEN 'online' ELSE 'paddock' END AS channel,
+       CASE WHEN ${ORDER_TOTAL_PAID_SQL} <= 0 THEN NULL
+            WHEN ${ORDER_PAID_BY_CARD_SQL} THEN 'card'
+            WHEN o.payment_method IN ('cash', 'split') THEN 'cash' END AS paid_by
   FROM o
   JOIN customers c ON c.id = o.customer_id
   CROSS JOIN sums`
@@ -83,6 +125,8 @@ interface OrderRow {
   store_credit: string
   total_paid: string
   postage_method: string | null
+  channel: 'online' | 'paddock'
+  paid_by: 'card' | 'cash' | null
 }
 
 /** The gift cards that paid, by the last four of their codes (L12), in the order they were used. */
@@ -92,13 +136,17 @@ SELECT right(gc.code, 4) AS last4, r.amount_used::text AS amount
  WHERE r.order_id = $1::uuid
  ORDER BY r.redeemed_at, r.id`
 
-/** The order's lines that aren't a booking's (products, gift cards bought, a membership, a pass), in basket order. */
+/**
+ * The order's products and gift cards bought, in basket order. W92b: a physical gift card is fulfilled once staff mark
+ * it shipped (posted) or picked up (collected).
+ */
 const LINES_SQL = `
 SELECT l.id, l.item_type, l.quantity, l.line_total::text AS line_total, (l.refunded_at IS NOT NULL) AS refunded,
        (l.fulfillment_status = 'fulfilled') AS fulfilled,
        p.name AS product_name, p.sanity_product_id, pv.size,
        gc.original_value::text AS gift_card_amount, gc.fulfillment_method, gc.recipient_name, gc.recipient_email,
-       (COALESCE(btrim(gc.gift_message), '') <> '') AS with_message
+       (COALESCE(btrim(gc.gift_message), '') <> '') AS with_message,
+       ${GIFT_CARD_FULFILLED_SQL} AS gift_card_fulfilled
   FROM order_line_items l
   LEFT JOIN product_variants pv ON pv.id = l.product_variant_id
   LEFT JOIN products p ON p.id = pv.product_id
@@ -117,10 +165,10 @@ SELECT mp.name, mp.level, mp.sanity_plan_id, m.billing_frequency, l.unit_price::
  WHERE l.order_id = $1::uuid AND l.item_type = 'membership'
  ORDER BY l.created_at, l.id`
 
-/** A pass this order sold, by its row. */
+/** A pass this order sold, by its row. W92b: whether its expiry day has gone by, by London's date. */
 const PASSES_SQL = `
 SELECT pt.name, pt.level, pt.sanity_pass_type_id, l.unit_price::text AS price, COALESCE(pt.sessions_included, 0) AS sessions,
-       p.sessions_remaining, to_char(p.expiry_date, 'YYYY-MM-DD') AS expiry_date
+       p.sessions_remaining, to_char(p.expiry_date, 'YYYY-MM-DD') AS expiry_date, (p.expiry_date < ${LONDON_NOW_SQL}::date) AS expired
   FROM order_line_items l
   JOIN customer_session_passes p ON p.order_line_item_id = l.id
   JOIN session_pass_types pt ON pt.id = p.pass_type_id
@@ -128,14 +176,42 @@ SELECT pt.name, pt.level, pt.sanity_pass_type_id, l.unit_price::text AS price, C
  ORDER BY l.created_at, l.id`
 
 /**
+ * W92b: the membership lines that sold no membership of their own (no membership names the line): a payment date
+ * change (its row names the order), or a sale at the Paddock whose membership isn't on the account. Never the change's
+ * staff fields (who, the override reason, any failure words).
+ */
+const MEMBERSHIP_CHARGES_SQL = `
+SELECT mp.name, l.line_total::text AS price, (l.refunded_at IS NOT NULL) AS refunded,
+       (SELECT to_char(d.new_renewal_date, 'YYYY-MM-DD') FROM membership_payment_date_changes d
+         WHERE d.order_id = l.order_id ORDER BY d.created_at DESC, d.id LIMIT 1) AS new_payment_date
+  FROM order_line_items l
+  LEFT JOIN membership_plans mp ON mp.id = l.membership_plan_id
+ WHERE l.order_id = $1::uuid AND l.item_type = 'membership'
+   AND NOT EXISTS (SELECT 1 FROM customer_memberships m WHERE m.order_line_item_id = l.id)
+ ORDER BY l.created_at, l.id`
+
+/** W92b: the add-ons this order bought on their own, on no booking (an add-on for a booking is an add-on line of it). */
+const STANDALONE_ADDONS_SQL = `
+SELECT a.name, a.sanity_addon_id, l.quantity, l.line_total::text AS price, (l.refunded_at IS NOT NULL) AS refunded
+  FROM order_line_items l
+  JOIN addons a ON a.id = l.addon_id
+ WHERE l.order_id = $1::uuid AND l.item_type = 'addon' AND l.booking_id IS NULL
+ ORDER BY l.created_at, l.id`
+
+/**
  * The session bookings this order made (its booking lines) or added to (its add-ons), soonest first. `own`: this
- * order made it, so its places are shown.
+ * order made it, so its places are shown. W92b: the order that made a booking is the one with its first booking line
+ * (as the account's booking payments say, WQ197); a later order with a booking line for it (at the Paddock: Add Guest,
+ * a payment taken by card, a move to a dearer session) paid `paid_towards` it, and shows no places (they, and their
+ * credits, are the making order's).
  */
 const BOOKINGS_SQL = `
 SELECT b.id, st.name, st.sanity_service_type_id, st.booking_type, ${londonIso('s.start_time')} AS starts_at, ${londonIso('s.end_time')} AS ends_at,
        (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes, sb.name AS band, b.party_size, b.status,
        (b.status <> 'cancelled' AND s.start_time > ${LONDON_WALL_CLOCK_NOW_SQL}) AS upcoming,
-       EXISTS (SELECT 1 FROM order_line_items l WHERE l.order_id = $1::uuid AND l.booking_id = b.id AND l.item_type = 'booking') AS own
+       ${orderMadeBookingSql('$1::uuid', 'b.id')} AS own,
+       (SELECT sum(l.line_total)::numeric(10,2)::text FROM order_line_items l
+         WHERE l.order_id = $1::uuid AND l.booking_id = b.id AND l.item_type = 'booking') AS booking_lines_total
   FROM bookings b
   JOIN sessions s ON s.id = b.session_id
   JOIN service_types st ON st.id = s.service_type_id
@@ -161,9 +237,17 @@ SELECT aol.booking_id, a.name, a.sanity_addon_id, aol.quantity, (aol.price_at_pu
  WHERE aol.order_id = $1::uuid
  ORDER BY aol.created_at, aol.id`
 
-/** The event bookings this order made, soonest first. */
+/**
+ * W92b: a place an event booking (`eb`) holds, as the account's event page says it (customer/account-bookings.ts): still
+ * booked, or, once the booking is cancelled, cancelled with it. A cancelled booking keeps no places of its own.
+ */
+const PLACE_HELD_SQL = '(ea.cancelled_at IS NULL OR (eb.status = \'cancelled\' AND ea.cancelled_at >= eb.cancelled_at))'
+
+/** The event bookings this order made, soonest first. W92b: a cancelled one's places are those it held (PLACE_HELD_SQL). */
 const EVENTS_SQL = `
-SELECT eb.id, e.name, e.sanity_event_id, ${londonIso('e.starts_at')} AS starts_at, ${londonIso('e.ends_at')} AS ends_at, eb.places, eb.status,
+SELECT eb.id, e.name, e.sanity_event_id, ${londonIso('e.starts_at')} AS starts_at, ${londonIso('e.ends_at')} AS ends_at,
+       CASE WHEN eb.status = 'cancelled' THEN (SELECT count(*)::int FROM event_attendees ea WHERE ea.event_booking_id = eb.id AND ${PLACE_HELD_SQL})
+            ELSE eb.places END AS places, eb.status,
        (eb.status <> 'cancelled' AND e.starts_at IS NOT NULL AND e.starts_at > ${LONDON_WALL_CLOCK_NOW_SQL}) AS upcoming
   FROM order_line_items l
   JOIN event_bookings eb ON eb.id = l.event_booking_id
@@ -181,7 +265,7 @@ const ATTENDEES_SQL = `
 SELECT ea.event_booking_id, (ea.attendee_type = 'account_holder') AS holder, ea.name, ea.email, ea.unit_price::text AS unit_price,
        ea.price_level, CASE WHEN e.needs_disclaimer OR ea.waiver_accepted THEN ea.waiver_accepted END AS waiver_signed,
        CASE WHEN e.has_extra_waiver THEN NOT ${EXTRA_WAIVER_OUTSTANDING_SQL} END AS event_waiver_signed,
-       (ea.cancelled_at IS NOT NULL) AS cancelled
+       (NOT ${PLACE_HELD_SQL}) AS cancelled
   FROM event_attendees ea
   JOIN event_bookings eb ON eb.id = ea.event_booking_id
   JOIN events e ON e.id = eb.event_id
@@ -236,13 +320,15 @@ export async function readOrderView(db: Queryable, orderId: string, viewer: Orde
   if (row.payment_status === 'pending') return { ...head, status: 'pending', message: ORDER_VIEW_WORDS.pending, order: null }
   if (row.payment_status === 'failed') return { ...head, status: 'not_paid', message: ORDER_VIEW_WORDS.not_paid, order: null }
 
-  const [giftCardsUsed, lines, memberships, passes, bookings, addons, events] = [
+  const [giftCardsUsed, lines, memberships, membershipCharges, passes, bookings, addons, standaloneAddOns, events] = [
     await db.query<{ last4: string; amount: string }>(GIFT_CARDS_USED_SQL, [orderId]),
     await db.query<LineRow>(LINES_SQL, [orderId]),
     await db.query<MembershipRow>(MEMBERSHIPS_SQL, [orderId]),
+    await db.query<MembershipChargeRow>(MEMBERSHIP_CHARGES_SQL, [orderId]),
     await db.query<PassRow>(PASSES_SQL, [orderId]),
     await db.query<BookingRow>(BOOKINGS_SQL, [orderId]),
     await db.query<AddonRow>(ADDONS_SQL, [orderId]),
+    await db.query<StandaloneAddOnRow>(STANDALONE_ADDONS_SQL, [orderId]),
     await db.query<EventRow>(EVENTS_SQL, [orderId]),
   ]
   const ownBookings = bookings.filter((booking) => booking.own).map((booking) => booking.id)
@@ -269,6 +355,8 @@ export async function readOrderView(db: Queryable, orderId: string, viewer: Orde
   const order: OrderView = {
     placedAt: row.placed_at,
     payment: row.payment_status,
+    channel: row.channel,
+    paidBy: row.paid_by,
     customer: { firstName: row.first_name, email: row.email },
     memberships: memberships.map((m) => ({
       name: m.name,
@@ -285,6 +373,13 @@ export async function readOrderView(db: Queryable, orderId: string, viewer: Orde
       addOnsPerMonth: m.addons_included,
       renewalCard,
     })),
+    membershipCharges: membershipCharges.map((charge) => ({
+      kind: charge.new_payment_date === null ? 'membership' : 'payment_date_change',
+      name: charge.name,
+      price: charge.price,
+      refunded: charge.refunded,
+      newPaymentDate: charge.new_payment_date,
+    })),
     passes: passes.map((p) => ({
       name: p.name,
       level: p.level,
@@ -293,6 +388,7 @@ export async function readOrderView(db: Queryable, orderId: string, viewer: Orde
       sessions: p.sessions,
       sessionsLeft: p.sessions_remaining,
       expiryDate: p.expiry_date,
+      expired: p.expired,
     })),
     bookings: bookings.map((b) => ({
       bookingId: b.id,
@@ -316,6 +412,7 @@ export async function readOrderView(db: Queryable, orderId: string, viewer: Orde
           paidBy: seat.pay_by,
           waiverSigned: seat.waiver_signed,
         })),
+      paidTowards: b.own ? null : b.booking_lines_total,
       addons: addons
         .filter((addon) => addon.booking_id === b.id)
         .map((addon) => ({ name: addon.name, sanityAddonId: addon.sanity_addon_id, quantity: addon.quantity, price: addon.price, credit: addon.credit, prepared: addon.prepared, removed: addon.removed })),
@@ -353,9 +450,18 @@ export async function readOrderView(db: Queryable, orderId: string, viewer: Orde
       fulfilled: line.fulfilled === true,
       refunded: line.refunded,
     })),
+    standaloneAddOns: standaloneAddOns.map((addOn) => ({
+      name: addOn.name,
+      sanityAddonId: addOn.sanity_addon_id,
+      quantity: addOn.quantity,
+      price: addOn.price,
+      refunded: addOn.refunded,
+    })),
     giftCards: giftCards.map((line) => ({
       amount: line.gift_card_amount ?? line.line_total,
       format: line.fulfillment_method === 'shipping' || line.fulfillment_method === 'pickup' ? 'physical' : 'digital',
+      sentBy: line.fulfillment_method === 'shipping' ? 'post' : line.fulfillment_method === 'pickup' ? 'collect' : 'email',
+      fulfilled: line.gift_card_fulfilled === true,
       recipientName: line.recipient_name,
       recipientEmail: line.recipient_email,
       withMessage: line.with_message === true,
@@ -393,6 +499,22 @@ interface LineRow {
   recipient_name: string | null
   recipient_email: string | null
   with_message: boolean | null
+  gift_card_fulfilled: boolean | null
+}
+
+interface MembershipChargeRow {
+  name: string | null
+  price: string
+  refunded: boolean
+  new_payment_date: string | null
+}
+
+interface StandaloneAddOnRow {
+  name: string
+  sanity_addon_id: string | null
+  quantity: number
+  price: string
+  refunded: boolean
 }
 
 interface MembershipRow {
@@ -417,6 +539,7 @@ interface PassRow {
   sessions: number
   sessions_remaining: number
   expiry_date: string
+  expired: boolean
 }
 
 interface BookingRow {
@@ -432,6 +555,7 @@ interface BookingRow {
   status: OrderView['bookings'][number]['status']
   upcoming: boolean
   own: boolean
+  booking_lines_total: string | null
 }
 
 interface SeatRow {

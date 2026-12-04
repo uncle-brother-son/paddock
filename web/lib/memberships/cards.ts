@@ -1,5 +1,5 @@
-import type { SectionSettings } from '@/lib/modules/section'
-import type { MembershipCard, RichText, SessionPassCard } from '@/lib/sanity/schemas'
+import { DEFAULT_SECTION_IDS, sectionIdOf, type SectionSettings } from '@/lib/modules/section'
+import type { MembershipCard, PassesPage, RichText, SessionPassCard } from '@/lib/sanity/schemas'
 import type { CardPicture } from '@/lib/shop/cards'
 import { pounds } from '@/lib/shop/money'
 import type { ShopLevel, ShopPass, ShopPlan } from '@/lib/shop/read'
@@ -8,6 +8,13 @@ import type { ShopLevel, ShopPass, ShopPlan } from '@/lib/shop/read'
 // and benefits) and the Worker's read (W80a: which plans and passes are on sale, every price, a yearly price's
 // before-price, how long a pass lasts). Nothing here reads either, and nothing here works a price out: a price is
 // only written the way the cards write it.
+
+/**
+ * W92b: where the account's "Buy a pass" goes: the Session Passes cards, on the page that holds them, at their section
+ * ("/memberships-and-passes#passes": the Section ID an editor gave them, else W81's `passes`), as an Event page's "All
+ * Events" goes to the events list (WQ60).
+ */
+export const passesAddress = (page: PassesPage): string => `${page.isHome ? '/' : `/${page.slug}`}#${sectionIdOf(page.sectionId) ?? DEFAULT_SECTION_IDS.sessionPasses}`
 
 /** How a membership is paid for. Monthly comes first, on the switch and when the module opens. */
 export type Billing = 'monthly' | 'yearly'

@@ -4403,3 +4403,57 @@ Reads only: nothing is written, no migration, no staff route changes. One new co
   moment against `startsWithinRealHours`, the event cut-off and Q43, no staff field in any answer; WQ197: a credit-only
   order, a pass credit beside money, a later order never takes the booking's credit, add-on credits on their own
   order).
+
+## The account's Orders, Passes and Store credit (W92b)
+
+Brief W92b (the W92 account plan, 5.2; lead calls L-A1, L-A11, L-A18, G19; risks R1, R12; WQ103). Reads only: nothing
+is written, no migration, no staff route changes. Three reads are new (`contracts/customer-account.ts`); one order's page
+is the confirmation's own read (`GET /api/v1/customer/orders/:orderId`, W89e), widened so it says the Paddock's orders
+too. The rules are `customer/account-orders.ts`, `customer/account-money.ts` and `orders/order-view.ts`; the customer is
+always the token's.
+
+- **`GET /api/v1/customer/orders`**: every paid order of the customer's (refunded since or not), online and at the
+  Paddock, newest first: its `PAD-` number, London day, where it was bought, its status, Total paid (the order page's
+  own figure, `ORDER_TOTAL_PAID_SQL`) and a line for each thing bought, in the order page's order. A booking is the
+  order's that made it (its first booking line, as WQ197): there it is the booking and its people; a later order with a
+  booking line for it paid towards it (`booking_payment`); one that only added add-ons lists them. A gift card is its
+  value, never its code (L12).
+- **G19, the status**: Refunded and Part refunded are the order's payment. Otherwise an order with something to post or
+  collect (a product; a physical gift card; one refunded since is left out) is Preparing while any of them waits (a
+  product until staff tick it fulfilled, a gift card until they mark it shipped or picked up), then Dispatched when any
+  went by post (a product on an order with an address; a gift card for shipping), else Collected. Anything else is
+  Paid (sessions, events, memberships, a membership order too, passes, emailed gift cards). Nothing records "ready to
+  collect", so it is never said.
+- **The order read on the desk's shapes** (each checked in `customer/account-orders.test.ts`): `channel`; `paidBy`, what
+  took the money left once credits, store credit and gift cards had paid (`card`: the website's payment, the saved card
+  or the reader, `ORDER_PAID_BY_CARD_SQL`, which the account's booking payments now share; `cash`: recorded as cash, or
+  as split with no card, as the refund figures count it; null when nothing was left); `membershipCharges` (a payment
+  date change, with its new date; an older desk sale whose membership isn't on the account); `standaloneAddOns`; a gift
+  card's `sentBy` and `fulfilled`; a pass's `expired` (London's date). A booking's places show only on the order that
+  made it; a later order's money for it is `paidTowards`. A cancelled event booking's places are those it held (as the
+  account's event page says them).
+- **`GET /api/v1/customer/passes`**: every session pass, the ones still to use first (soonest to expire first), then the
+  used up and the expired (newest bought first): name, level, bought, expires, sessions left of total, and for a used-up
+  pass the London day its last session was booked.
+- **`GET /api/v1/customer/store-credit`** (L-A11): the balance now and every movement newest first, said by what it
+  means (used on an order or a booking, a refund, a booking or event booking cancelled, added or taken off by the club,
+  given back when a payment wasn't completed, a gift card moved, by the last four of its code only), never from the
+  staff's note, never who made it, never the balance after. A refund given at or after its booking's cancel is that
+  cancel's; one before it (a guest taken off, a cheaper move) is a refund for the booking.
+- **WQ103** (`customer/sign-in.ts` now exports `UNPAID_ORDER_SQL`, `ORDER_WAS_PAID_SQL` and `PASS_NOT_UNPAID_SQL`;
+  `ME_SQL` uses them, its text unchanged): an order still being paid, or whose payment failed, is in no list, nor is its
+  pass or its store credit row; by its address its page says only that (the confirmation's words). While a checkout is
+  being paid its store credit is already held, so the balance is lower than the listed rows add up to until it is paid
+  or undone.
+- **R1, R12, L-A1**: another customer's order, and a made-up one, are not found in the same words; no answer carries a
+  staff field (notes, reasons, failure words, Stripe ids, staff names or ids, dates of birth, refund figures, money owed,
+  gift card codes).
+- Known gaps (the W92b report): a refund is shown on the order page as a whole (Refunded, Part refunded, each refunded
+  line), not as its own rows with amounts (W92f); a card reader keeps no card's details, so a desk card payment is
+  "Card".
+- Tests: `customer/account-orders.test.ts` (the list's order, statuses and lines; every desk shape on the order page:
+  cash, reader, saved card, split, store credit, gift card, a part refund, a refunded order with a cancelled event, a
+  yearly membership on the reader, a payment date change, an older desk membership, a guest added at the desk, add-ons
+  on their own; WQ103 each way; another customer's; no staff field; the contract), `customer/account-money.test.ts`
+  (the passes' order and states; every store credit reason and its words; WQ103; no note, maker, balance after or
+  code), `orders/order-view.test.ts` (the website shape keeps its answer).

@@ -15,6 +15,7 @@ import {
   MOVED_SLUG_QUERY,
   NAVIGATION_QUERY,
   PASS_TYPE_PICTURES_QUERY,
+  PASSES_PAGE_QUERY,
   PRODUCT_CARDS_QUERY,
   PRODUCT_QUERY,
   SERVICE_TYPE_PICTURES_QUERY,
@@ -36,6 +37,7 @@ import {
   membershipCardsSchema,
   movedSlugSchema,
   navigationSchema,
+  passesPageSchema,
   productCardsSchema,
   productSchema,
   sessionPassCardsSchema,
@@ -65,6 +67,8 @@ export const reads = {
   event: read(EVENT_QUERY, eventSchema.nullable()),
   eventsSettings: read(EVENTS_SETTINGS_QUERY, eventsSettingsSchema.nullable()),
   eventsListPage: read(EVENTS_LIST_PAGE_QUERY, eventsListPageSchema.nullable()),
+  // W92b: where the account's "Buy a pass" goes.
+  passesPage: read(PASSES_PAGE_QUERY, passesPageSchema.nullable()),
   giftCard: read(GIFT_CARD_QUERY, giftCardSchema.nullable()),
   addons: read(ADDONS_QUERY, addonsSchema),
   // W90d4 (WQ183): a session type's and a pass type's first picture, for their lines' picture boxes.

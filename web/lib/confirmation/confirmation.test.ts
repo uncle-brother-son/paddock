@@ -223,12 +223,16 @@ const NO_TOTALS: OrderView['totals'] = { subtotal: '0.00', discount: '0.00', pro
 const ORDER: OrderView = {
   placedAt: '2026-11-01T10:15:00Z',
   payment: 'paid',
+  channel: 'online',
+  paidBy: 'card',
   customer: { firstName: 'Bob', email: 'bob@example.com' },
   memberships: [],
+  membershipCharges: [],
   passes: [],
   bookings: [],
   events: [],
   products: [],
+  standaloneAddOns: [],
   giftCards: [],
   delivery: null,
   totals: NO_TOTALS,
@@ -251,6 +255,7 @@ const BOOKING: OrderView['bookings'][number] = {
     { holder: false, name: 'Jim Test', email: 'jim@example.com', price: '15.00', paidBy: 'paid', waiverSigned: false },
     { holder: false, name: 'Ann Test', email: null, price: null, paidBy: null, waiverSigned: false },
   ],
+  paidTowards: null,
   addons: [
     { name: 'One Towel Hire', sanityAddonId: null, quantity: 1, price: '3.00', credit: false, prepared: true, removed: false },
     { name: 'Cold Brew', sanityAddonId: null, quantity: 2, price: '0.00', credit: true, prepared: false, removed: false },
@@ -322,7 +327,7 @@ describe('the cards, from the Worker’s read', () => {
   // W90d4 (WQ183): a session's card shows its session type's picture and a pass's its pass type's, asked by the Sanity
   // ids the order read gives; one with no Sanity id asks nothing and keeps the plain box.
   it('W90d4 (WQ183): a session\'s picture is asked by its session type\'s Sanity id and a pass\'s by its pass type\'s, each once', () => {
-    const pass: OrderView['passes'][number] = { name: '5 Session - Core', level: 'core', sanityPassTypeId: 'pass-5-core', price: '70.00', sessions: 5, sessionsLeft: 5, expiryDate: '2027-02-12' }
+    const pass: OrderView['passes'][number] = { name: '5 Session - Core', level: 'core', sanityPassTypeId: 'pass-5-core', price: '70.00', sessions: 5, sessionsLeft: 5, expiryDate: '2027-02-12', expired: false }
     const order: OrderView = { ...ORDER, passes: [pass], bookings: [{ ...BOOKING, sanityServiceTypeId: 'service-contrast' }, { ...BOOKING, bookingId: 'b2', sanityServiceTypeId: 'service-contrast' }, { ...BOOKING, bookingId: 'b3' }] }
     const cards = confirmationSections(order, false).flatMap((section) => section.cards)
     expect(cards.map((card) => [card.key, card.pictureOf])).toEqual([
@@ -367,9 +372,9 @@ describe('the cards, from the Worker’s read', () => {
         { name: 'Cap', sanityProductId: null, size: null, quantity: 2, price: '50.00', fulfilled: true, refunded: true },
       ],
       giftCards: [
-        { amount: '60.00', format: 'digital', recipientName: 'Sam', recipientEmail: 'sam@example.com', withMessage: true, refunded: false },
-        { amount: '30.00', format: 'digital', recipientName: null, recipientEmail: null, withMessage: false, refunded: false },
-        { amount: '15.00', format: 'physical', recipientName: null, recipientEmail: null, withMessage: false, refunded: false },
+        { amount: '60.00', format: 'digital', sentBy: 'email', fulfilled: false, recipientName: 'Sam', recipientEmail: 'sam@example.com', withMessage: true, refunded: false },
+        { amount: '30.00', format: 'digital', sentBy: 'email', fulfilled: false, recipientName: null, recipientEmail: null, withMessage: false, refunded: false },
+        { amount: '15.00', format: 'physical', sentBy: 'post', fulfilled: false, recipientName: null, recipientEmail: null, withMessage: false, refunded: false },
       ],
       delivery: { method: 'express', address: { name: 'Bob Test', line1: '12 Market Street', line2: 'Flat 2', city: 'Hebden Bridge', postcode: 'HX7 6AA', country: 'GB' } },
     }

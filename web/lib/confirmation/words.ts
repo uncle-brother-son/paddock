@@ -36,6 +36,26 @@ export const CONFIRMATION_COPY = {
   refunded: 'Refunded',
   sent: 'Sent',
   active: 'Active',
+  /**
+   * W92b (G19; the account's order page): a product or a physical gift card that has gone: posted ("Dispatched", drawn
+   * on the Orders list), or handed over at the club ("Collected", the lead's draft).
+   */
+  dispatched: 'Dispatched',
+  collected: 'Collected',
+  /** Not drawn (W92b): something bought at the Paddock with nothing to post, book or send (an add-on on its own, a membership charge). */
+  paid: 'Paid',
+  /** Not drawn (W92b; the account's order page): a pass with no sessions left, or with sessions left past its expiry day. */
+  used: 'Used',
+  expired: 'Expired',
+  expiredOn: (day: string): string => `Expired ${day}`,
+  /**
+   * Not drawn (W92b): what a later order paid towards a booking another order made (at the Paddock: a guest added, a
+   * payment taken, a move to a dearer session).
+   */
+  paidTowards: 'Paid towards this booking',
+  /** Not drawn (W92b): the charge for moving a membership's payment date, and the date it moved to. */
+  paymentDateChange: 'Payment date change',
+  newPaymentDate: (day: string): string => `New payment date ${day}`,
   yourPlace: 'Your place',
   memberPrice: ' - Member price',
   waiverAccepted: '(Waiver accepted)',
@@ -71,6 +91,8 @@ export const CONFIRMATION_COPY = {
   addToCalendar: 'Add to calendar',
   viewBooking: 'View booking',
   viewEventBooking: 'View event booking',
+  /** W92b: the event card's button on the account's order page, as Figma's Order detail draws it (1061:7769, 1110:12333). */
+  viewEvent: 'View event',
   manageMembership: 'Manage Membership',
 
   // --- The totals.
@@ -82,6 +104,12 @@ export const CONFIRMATION_COPY = {
   storeCredit: 'Store credit',
   giftCardPaid: (last4: string): string => `Gift card •••• ${last4}`,
   totalPaid: 'Total paid',
+  /**
+   * Not drawn (W92b): what took the rest when no card was named ("Total paid (Card)", "(Cash)"): a card at the Paddock
+   * (the card reader or the saved card keeps no details), or cash. Figma draws "(Visa •••• 1234)" alone.
+   */
+  card: 'Card',
+  cash: 'Cash',
 
   downloadReceipt: 'Download receipt',
   getHelp: 'Get help with this order',
@@ -132,6 +160,9 @@ export const RECEIPT_COPY = {
   amount: 'Amount',
   /** "Paid by Visa •••• 1234". */
   paidBy: (card: string): string => `Paid by ${card}`,
+  /** W92b: an order paid at the Paddock: by a card that kept no details (the card reader, the saved card), or in cash. */
+  paidByCard: 'Paid by card',
+  paidInCash: 'Paid in cash',
   /** Nothing went to a card: credits, store credit or a gift card paid it all. */
   nothingByCard: 'No card payment was taken for this order.',
   partlyRefunded: 'Part of this order has since been refunded.',

@@ -1,8 +1,9 @@
-import { customerOrderInputSchema, websiteOrderOutputSchema } from '@/contracts'
+import { customerAccountListInputSchema, customerOrderInputSchema, customerOrdersOutputSchema, websiteOrderOutputSchema } from '@/contracts'
 import { sendOwedEmailsNow } from '@/server/email/resend'
 import { defineRoute } from '@/server/http/define-route'
 import { checkoutAllowed, codeLimiterFor } from '@/server/http/rate-limit'
 import { turnstilePasses } from '@/server/http/turnstile'
+import { listCustomerOrders } from '@/server/rules/customer/account-orders'
 import { readHealthAndSafetyVersion } from '@/server/rules/orders/waiver-version'
 import { placeWebsiteOrder, websiteRefusal } from '@/server/rules/orders/website-order'
 import { websiteOrdersOff } from '@/server/rules/orders/website-switch'
@@ -45,4 +46,13 @@ export const POST = defineRoute(
     if (answer.status === 'paid') await sendOwedEmailsNow(db, { orderId: answer.orderId })
     return answer
   }
+)
+
+/**
+ * Brief W92b (the W92 account plan, 5.2; G19, WQ103): the signed-in customer's own orders, for the account's Orders
+ * page: every paid order (refunded since or not), online and at the Paddock, newest first. The customer is the token's.
+ * A read.
+ */
+export const GET = defineRoute({ auth: 'customer', input: customerAccountListInputSchema, output: customerOrdersOutputSchema }, async ({ db, customer }) =>
+  listCustomerOrders(db, customer.customerId)
 )

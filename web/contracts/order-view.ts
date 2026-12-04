@@ -11,6 +11,12 @@ import { z } from 'zod'
 // or an event's time is the real moment, ISO with London's offset then ("2026-11-12T08:00:00+00:00"), as the shop's
 // reads give it. Never a gift card's code (L12), a date of birth, the customer's store credit, or anything of another
 // order.
+//
+// Brief W92b (the W92 account plan, 5.2 "W92b"): the account's order page reads it too, for orders placed at the
+// Paddock as well as online, so it also says where an order was bought (`channel`), what paid the rest (`paidBy`: card
+// or cash), the membership lines that sold no membership of their own (`membershipCharges`), add-ons bought on their
+// own (`standaloneAddOns`), how each gift card goes and whether it has (`sentBy`, `fulfilled`) and whether a pass has
+// expired (`expired`). Nothing staff-only: never a staff note, name or reason, a Stripe id, or a refund figure.
 
 const money = z.string()
 /** A session's or event's moment, ISO with London's offset (shop/events.ts, `londonIso`). */
@@ -67,8 +73,17 @@ export const orderViewBookingSchema = z.strictObject({
   status: z.enum(['pending', 'confirmed', 'payment_needed', 'cancelled', 'completed', 'no-show']),
   /** Not cancelled, and its session hasn't started (London's wall clock): UPCOMING. */
   upcoming: z.boolean(),
-  /** Its places, the account holder's first; empty when this order only added to a booking another order made. */
+  /**
+   * Its places, the account holder's first; empty when this order only added to a booking another order made. W92b:
+   * only the order that made the booking (its first booking line) shows them; a later order's money for it is
+   * `paidTowards`.
+   */
   seats: z.array(orderViewSeatSchema),
+  /**
+   * W92b: what this order paid towards a booking another order made (at the Paddock: a guest added, a payment taken, a
+   * move to a dearer session); null on the order that made it, and on an order that only added add-ons.
+   */
+  paidTowards: money.nullable(),
   addons: z.array(orderViewAddonSchema),
   calendar: calendarFactsSchema,
 })
@@ -86,6 +101,10 @@ export const orderViewAttendeeSchema = z.strictObject({
   waiverSigned: z.boolean().nullable(),
   /** The event's own waiver: null when it has none; false when it isn't signed at the event's current version. */
   eventWaiverSigned: z.boolean().nullable(),
+  /**
+   * The place was cancelled. W92b: on a cancelled booking, only a place taken off before the booking was cancelled is;
+   * the places cancelled with it are the ones it held (as the account's event page lists them).
+   */
   cancelled: z.boolean(),
 })
 
@@ -95,6 +114,7 @@ export const orderViewEventSchema = z.strictObject({
   sanityEventId: z.string().nullable(),
   startsAt: moment.nullable(),
   endsAt: moment.nullable(),
+  /** Its places now; W92b: once cancelled, the places it held when it was. */
   places: z.number().int(),
   status: z.enum(['pending', 'confirmed', 'cancelled']),
   upcoming: z.boolean(),
@@ -119,6 +139,13 @@ export const orderViewProductSchema = z.strictObject({
 export const orderViewGiftCardSchema = z.strictObject({
   amount: money,
   format: z.enum(['digital', 'physical']),
+  /**
+   * W92b: how it reaches its recipient: emailed (digital), posted, or collected from the club (a physical card bought
+   * for collection, online or at the Paddock's "Pickup").
+   */
+  sentBy: z.enum(['email', 'post', 'collect']),
+  /** W92b: a physical card posted (staff's Mark Shipped) or handed over (Mark Picked Up); false for an emailed one. */
+  fulfilled: z.boolean(),
   recipientName: z.string().nullable(),
   recipientEmail: z.string().nullable(),
   withMessage: z.boolean(),
@@ -160,6 +187,33 @@ export const orderViewPassSchema = z.strictObject({
   sessionsLeft: z.number().int(),
   /** "YYYY-MM-DD". */
   expiryDate: z.string(),
+  /** W92b: its expiry day has gone by (London's date). */
+  expired: z.boolean(),
+})
+
+/**
+ * W92b: a membership line that sold no membership of its own. `payment_date_change`: what moving a membership's
+ * payment date cost (staff's Change payment date, W41), with the new date. `membership`: a membership sold at the
+ * Paddock whose membership isn't on the account (older sales, before each membership named its line).
+ */
+export const orderViewMembershipChargeSchema = z.strictObject({
+  kind: z.enum(['membership', 'payment_date_change']),
+  /** The plan's name ("Foal - Core"); null when the line names no plan. */
+  name: z.string().nullable(),
+  price: money,
+  refunded: z.boolean(),
+  /** A payment date change's new payment date ("2026-12-05"); null for the rest. */
+  newPaymentDate: z.string().nullable(),
+})
+
+/** W92b: an add-on bought on its own, on no booking (a smoothie at the Paddock): "High Brown Knoll × 2". */
+export const orderViewStandaloneAddOnSchema = z.strictObject({
+  name: z.string(),
+  sanityAddonId: z.string().nullable(),
+  quantity: z.number().int(),
+  /** The line's price (each times how many). */
+  price: money,
+  refunded: z.boolean(),
 })
 
 export const orderViewDeliverySchema = z.strictObject({
@@ -191,13 +245,25 @@ export const orderViewSchema = z.strictObject({
   placedAt: z.string(),
   /** paid, or refunded since in part or whole. */
   payment: z.enum(['paid', 'partially_refunded', 'refunded']),
+  /** W92b: where it was bought: on the website (`online`), or at the Paddock's desk (`paddock`). */
+  channel: z.enum(['online', 'paddock']),
+  /**
+   * W92b: what took the money left once credits, store credit and gift cards had paid their share: a card (the
+   * website's, or at the Paddock the saved card or the card reader) or cash (recorded as cash, or as split with no card,
+   * as the refund figures count it). Null when nothing was left to pay, or the order recorded neither.
+   */
+  paidBy: z.enum(['card', 'cash']).nullable(),
   /** "Thank you, Bob": the customer's first name, and where the confirmation went. */
   customer: z.strictObject({ firstName: z.string(), email: z.string() }),
   memberships: z.array(orderViewMembershipSchema),
+  /** W92b: the membership lines that sold no membership of their own (a payment date change, older Paddock sales). */
+  membershipCharges: z.array(orderViewMembershipChargeSchema),
   passes: z.array(orderViewPassSchema),
   bookings: z.array(orderViewBookingSchema),
   events: z.array(orderViewEventSchema),
   products: z.array(orderViewProductSchema),
+  /** W92b: add-ons bought on their own, on no booking. */
+  standaloneAddOns: z.array(orderViewStandaloneAddOnSchema),
   giftCards: z.array(orderViewGiftCardSchema),
   /** Null when nothing is collected or posted. */
   delivery: orderViewDeliverySchema.nullable(),

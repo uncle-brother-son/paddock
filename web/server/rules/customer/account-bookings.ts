@@ -36,7 +36,7 @@ import { ApiError } from '@/server/http/errors'
 import { isUuid } from '@/server/rules/admin/locks'
 import { addonLinesOfBookings, getBookingDetail, getBookingRow, guestsOfBookings, listBookings, type BookingReader } from '@/server/rules/bookings/admin'
 import { EXTRA_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
-import { calendarFacts } from '@/server/rules/orders/order-view'
+import { calendarFacts, ORDER_PAID_BY_CARD_SQL } from '@/server/rules/orders/order-view'
 import { londonIso } from '@/server/rules/shop/events'
 import { LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
 import { startsWithinRealHours } from '@/server/rules/time/london-time'
@@ -122,12 +122,12 @@ interface BookingFacts {
 /**
  * How an order (`o`) was paid, as booleans in the club's payment order, and its card as the website's payment recorded
  * it. A card is any card payment (the website's, the saved card at the desk, the card reader: W91a's test, as
- * orders/order-detail.ts); cash is an order recorded as cash.
+ * orders/order-detail.ts); cash is an order recorded as cash. W92b: the card test is the order read's own
+ * (orders/order-view.ts), so the account's order page and a booking's payments say a card the same way.
  */
 const PAID_WITH_COLUMNS_SQL = `EXISTS (SELECT 1 FROM store_credit_transactions sct WHERE sct.order_id = o.id AND sct.reason = 'redemption' AND sct.amount < 0) AS store_credit,
        EXISTS (SELECT 1 FROM gift_card_redemptions gcr WHERE gcr.order_id = o.id AND gcr.amount_used > 0) AS gift_card,
-       (o.stripe_payment_intent_id IS NOT NULL OR o.reader_payment->>'method' = 'reader' OR COALESCE(o.reader_payment ? 'payment_intent_id', false)
-        OR o.payment_method IN ('card', 'reader')) AS card,
+       ${ORDER_PAID_BY_CARD_SQL} AS card,
        (o.payment_method = 'cash') AS cash,
        o.reader_payment->'card' AS card_facts`
 
