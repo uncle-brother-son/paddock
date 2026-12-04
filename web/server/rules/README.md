@@ -4431,7 +4431,9 @@ always the token's.
   date change, with its new date; an older desk sale whose membership isn't on the account); `standaloneAddOns`; a gift
   card's `sentBy` and `fulfilled`; a pass's `expired` (London's date). A booking's places show only on the order that
   made it; a later order's money for it is `paidTowards`. A cancelled event booking's places are those it held (as the
-  account's event page says them).
+  account's event page says them). WQ199: a private hire is priced as a whole (its places carry no price), so the order
+  that made it gives its price as `hirePrice`, that order's booking lines for it ("Private hire £105" on both pages);
+  null on a public booking and on a later order (its money is `paidTowards`).
 - **`GET /api/v1/customer/passes`**: every session pass, the ones still to use first (soonest to expire first), then the
   used up and the expired (newest bought first): name, level, bought, expires, sessions left of total, and for a used-up
   pass the London day its last session was booked.

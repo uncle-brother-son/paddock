@@ -23,6 +23,7 @@ const CONTRAST: OrderView['bookings'][number] = {
     { holder: false, name: 'Jim Test', email: 'jim@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: false },
   ],
   paidTowards: null,
+  hirePrice: null,
   addons: [{ name: 'One Towel Hire', sanityAddonId: 'addon-towel', quantity: 1, price: '3.00', credit: false, prepared: true, removed: false }],
   calendar: { uid: 'booking-booking-1@thepaddockwellness.co.uk', title: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', endsAt: '2026-11-12T09:00:00+00:00' },
 }

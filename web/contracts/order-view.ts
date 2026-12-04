@@ -17,6 +17,8 @@ import { z } from 'zod'
 // or cash), the membership lines that sold no membership of their own (`membershipCharges`), add-ons bought on their
 // own (`standaloneAddOns`), how each gift card goes and whether it has (`sentBy`, `fulfilled`) and whether a pass has
 // expired (`expired`). Nothing staff-only: never a staff note, name or reason, a Stripe id, or a refund figure.
+//
+// WQ199 (a W92b follow-up): a private hire's booking gives its price as a whole (`hirePrice`), as its places carry none.
 
 const money = z.string()
 /** A session's or event's moment, ISO with London's offset (shop/events.ts, `londonIso`). */
@@ -84,6 +86,11 @@ export const orderViewBookingSchema = z.strictObject({
    * move to a dearer session); null on the order that made it, and on an order that only added add-ons.
    */
   paidTowards: money.nullable(),
+  /**
+   * WQ199: a private hire's price, as a whole (its places carry none): this order's booking lines for it. Null on a
+   * public booking, and on a private one another order made (this order's money for it is `paidTowards`).
+   */
+  hirePrice: money.nullable(),
   addons: z.array(orderViewAddonSchema),
   calendar: calendarFactsSchema,
 })

@@ -256,6 +256,7 @@ const BOOKING: OrderView['bookings'][number] = {
     { holder: false, name: 'Ann Test', email: null, price: null, paidBy: null, waiverSigned: false },
   ],
   paidTowards: null,
+  hirePrice: null,
   addons: [
     { name: 'One Towel Hire', sanityAddonId: null, quantity: 1, price: '3.00', credit: false, prepared: true, removed: false },
     { name: 'Cold Brew', sanityAddonId: null, quantity: 2, price: '0.00', credit: true, prepared: false, removed: false },
@@ -299,6 +300,44 @@ describe('the cards, from the Worker’s read', () => {
       ],
     ])
     expect(card?.calendar).toEqual(BOOKING.calendar)
+  })
+
+  it('WQ199: a private hire is priced as a whole: its price is a row of its own, first, and its places carry no figure; the same on the account’s order page', () => {
+    const hire: OrderView['bookings'][number] = {
+      ...BOOKING,
+      name: 'Contrast Therapy - Private 60 min',
+      type: 'private',
+      band: 'Core',
+      people: 2,
+      seats: [
+        { holder: true, name: 'Bob Test', email: 'bob@example.com', price: null, paidBy: 'paid', waiverSigned: true },
+        { holder: false, name: 'Jim Test', email: 'jim@example.com', price: null, paidBy: 'paid', waiverSigned: false },
+      ],
+      hirePrice: '105.00',
+      addons: [BOOKING.addons[0]!],
+    }
+    const card = confirmationSections({ ...ORDER, bookings: [hire] }, false)[0]?.cards[0]
+    expect(card?.meta).toBe('08:00 - Thursday 12 November - 60 min - Private - Core - 2 people')
+    expect(rowsOf({ ...ORDER, bookings: [hire] })).toEqual([
+      [
+        ['Private hire', null, '£105'],
+        ['Your place', '(Waiver accepted)', null],
+        ['Jim Test', '(Waiver sent to jim@example.com)', null],
+        ['One Towel Hire × 1', '(Ready on arrival)', '£3'],
+      ],
+    ])
+    // The account's order page draws the same row (one builder), its places in the account's words.
+    const account = confirmationSections({ ...ORDER, bookings: [{ ...hire, upcoming: false }] }, true, true)[0]?.cards[0]
+    expect(account?.rows.map((row) => [row.label, row.status, row.value])).toEqual([
+      ['Private hire', null, '£105'],
+      ['Your place', '(Waiver accepted)', null],
+      ['Jim Test', '(Waiver sent to jim@example.com)', null],
+      ['One Towel Hire × 1', null, '£3'],
+    ])
+    // A later order's money for a private hire another order made is paid towards it, with no price as a whole; a
+    // public booking has none either.
+    expect(rowsOf({ ...ORDER, bookings: [{ ...hire, seats: [], hirePrice: null, paidTowards: '20.00', addons: [] }] })).toEqual([[['Paid towards this booking', null, '£20']]])
+    expect(rowsOf({ ...ORDER, bookings: [BOOKING] }).flat().map(([label]) => label)).not.toContain('Private hire')
   })
 
   it('Add to calendar is for what is still to come; a cancelled one says so', () => {

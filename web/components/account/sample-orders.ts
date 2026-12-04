@@ -164,6 +164,7 @@ const CONTRAST: OrderView['bookings'][number] = {
     { holder: false, name: 'Jim Test', email: 'jim@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: false },
   ],
   paidTowards: null,
+  hirePrice: null,
   addons: [{ name: 'One Towel Hire', sanityAddonId: 'addon-towel', quantity: 1, price: '3.00', credit: false, prepared: true, removed: false }],
   calendar: { uid: 'booking-booking-1@thepaddockwellness.co.uk', title: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', endsAt: '2026-11-12T09:00:00+00:00' },
 }
@@ -278,6 +279,36 @@ export const GONE_ORDER: OrderViewOutput = confirmed('order-10030', 'PAD-10030',
   delivery: { method: 'standard', address: { name: 'Bob Test', line1: '12 Market Street', line2: null, city: 'Hebden Bridge', postcode: 'HX7 6AA', country: 'GB' } },
   totals: { ...NO_TOTALS, subtotal: '95.00', postage: { method: 'standard', amount: '5.00' }, totalPaid: '100.00' },
   card: { brand: 'visa', last4: '1234', wallet: 'apple_pay' },
+})
+
+/**
+ * Not drawn (WQ199): a private hire at the Paddock's desk on the card reader (PAD-10021's shape: its session, time,
+ * add-on and figures). Priced as a whole, its price is its own row ("Private hire £105") and its place carries no
+ * figure. The session is past and its waiver was never signed.
+ */
+export const PRIVATE_HIRE_ORDER: OrderViewOutput = confirmed('order-10021', 'PAD-10021', {
+  ...BASE,
+  placedAt: '2026-10-22T16:59:30Z',
+  channel: 'paddock',
+  paidBy: 'card',
+  bookings: [
+    {
+      ...CONTRAST,
+      bookingId: 'booking-10021',
+      name: 'Contrast Therapy - Private 60 min',
+      startsAt: '2026-10-23T11:45:00+01:00',
+      endsAt: '2026-10-23T12:45:00+01:00',
+      type: 'private',
+      band: 'Core',
+      people: 1,
+      upcoming: false,
+      seats: [{ holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: null, paidBy: 'paid', waiverSigned: false }],
+      hirePrice: '105.00',
+      addons: [{ name: 'High Brown Knoll', sanityAddonId: 'addon-smoothie', quantity: 1, price: '5.00', credit: false, prepared: true, removed: false }],
+      calendar: { uid: 'booking-booking-10021@thepaddockwellness.co.uk', title: 'Contrast Therapy - Private 60 min', startsAt: '2026-10-23T11:45:00+01:00', endsAt: '2026-10-23T12:45:00+01:00' },
+    },
+  ],
+  totals: { ...NO_TOTALS, subtotal: '110.00', totalPaid: '110.00' },
 })
 
 type SamplePass = CustomerPassesOutput['passes'][number]

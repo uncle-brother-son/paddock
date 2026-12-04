@@ -53,6 +53,8 @@ export const CONFIRMATION_COPY = {
    * payment taken, a move to a dearer session).
    */
   paidTowards: 'Paid towards this booking',
+  /** Not drawn (WQ199): a private hire's price, as a whole ("Private hire £105"); its places carry none. */
+  privateHire: 'Private hire',
   /** Not drawn (W92b): the charge for moving a membership's payment date, and the date it moved to. */
   paymentDateChange: 'Payment date change',
   newPaymentDate: (day: string): string => `New payment date ${day}`,

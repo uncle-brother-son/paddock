@@ -11,7 +11,7 @@ import type { OrderPictures } from '@/lib/confirmation/pictures'
 import { AccountOrder, AccountOrders } from './AccountOrders'
 import { AccountShell } from './AccountShell'
 import { answered, SAMPLE_ACCOUNT_PICTURES } from './sample-bookings'
-import { DESK_CHARGES_ORDER, DESK_MEMBERSHIP_ORDER, DESK_ORDER, DESK_ORDERS, GONE_ORDER, SAMPLE_ORDERS, WEBSITE_ORDER } from './sample-orders'
+import { DESK_CHARGES_ORDER, DESK_MEMBERSHIP_ORDER, DESK_ORDER, DESK_ORDERS, GONE_ORDER, PRIVATE_HIRE_ORDER, SAMPLE_ORDERS, WEBSITE_ORDER } from './sample-orders'
 
 // W92b: the account's Orders (Figma 02 Designs - Stage 1, Light: Orders 1061:7629, on a phone 1090:18914) and an
 // order's own page (Order detail 1061:7769, on a phone 1110:12333), inside the account's layout, with Figma's samples
@@ -409,6 +409,33 @@ export const GoneOrder: Story = {
     ])
     await expect(canvas.queryByText('We’ll email you when it’s on its way.')).toBeNull()
     await expect((canvasElement.querySelector('[data-order-total]') as HTMLElement).textContent).toBe('Total paid (Apple Pay)£100')
+  },
+}
+
+/**
+ * Not drawn (WQ199): a private hire at the desk on the card reader (PAD-10021's shape). Priced as a whole, its price
+ * is its own row, first ("Private hire £105"); its place carries no figure; "Total paid (Card)".
+ */
+export const PrivateHire: Story = {
+  name: 'Order, a private hire at the Paddock (not drawn)',
+  ...shown('/account/orders/order-10021', page(PRIVATE_HIRE_ORDER)),
+  play: async ({ canvas, canvasElement }) => {
+    await fontIn(await canvas.findByRole('heading', { level: 1, name: 'Order number: PAD-10021' }))
+    await expect(canvas.getByText('Thursday 22 October 2026 - At The Paddock')).toBeVisible()
+    await expect(purchaseCards(canvasElement).map(wordsOf)).toEqual([['Contrast Therapy - Private 60 min', 'Past', ['Private hire | £105', 'Your place', 'High Brown Knoll × 1 | £5']]])
+    await expect(canvas.getByText('11:45 - Friday 23 October - 60 min - Private - Core - 1 person')).toBeVisible()
+    await expect((canvasElement.querySelector('[data-order-total]') as HTMLElement).textContent).toBe('Total paid (Card)£110')
+  },
+}
+
+export const PrivateHireMobile: Story = {
+  name: 'Order, a private hire at the Paddock, on a phone (not drawn)',
+  ...shown('/account/orders/order-10021', page(PRIVATE_HIRE_ORDER), 'mobile'),
+  play: async ({ canvas, canvasElement }) => {
+    await fontIn(await canvas.findByRole('heading', { level: 1, name: 'Order number: PAD-10021' }))
+    await expect(canvas.getByText('Private hire')).toBeVisible()
+    await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
+    for (const card of purchaseCards(canvasElement)) await expect(card.scrollWidth).toBe(card.clientWidth)
   },
 }
 

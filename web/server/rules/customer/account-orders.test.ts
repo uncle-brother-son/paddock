@@ -636,4 +636,30 @@ describe('W92b: GET orders, and the order page on every shape an order at the Pa
     const [first] = data(await ordersOf(SAM)).orders
     expect(customerOrdersOutputSchema.safeParse({ orders: [{ ...first, staffNote: 'x' }] }).success).toBe(false)
   })
+
+  // Written here, after the list's tests, so the list above stays as it is.
+  it('WQ199: a private hire is priced as a whole: the order that made it gives its booking lines as its price (its places carry none); a later payment towards it is paid towards; a public booking has none', async () => {
+    // As live PAD-10021: a private hire booked at the desk on the card reader with an add-on (here the towel); no price
+    // on its place.
+    const privateType = await fixtures.serviceType(db, { name: 'Contrast Therapy - Private 60 min', booking_type: 'private', sanity_service_type_id: 'contrast-private' })
+    const session = await fixtures.session(db, { service_type_id: privateType, band_id: band, type: 'private', capacity: 1, start_time: '2026-11-23T10:45:00Z', end_time: '2026-11-23T11:45:00Z' })
+    const hireBooking = await fixtures.booking(db, { session_id: session, customer_id: sam, party_size: 1, redemption_source: 'paid', start_time: '2026-11-23T10:45:00Z', end_time: '2026-11-23T11:45:00Z', price_paid: '105.00' })
+    await insert(db, 'booking_guests', { booking_id: hireBooking, guest_type: 'account_holder', guest_name: 'Sam Test', date_of_birth: BIRTHDAY, unit_price: null, pay_by: 'paid', waiver_accepted: false })
+    const hire = await order(sam, '2026-10-19T10:00:00Z', { order_total: '108.00', payment_method: 'reader', stripe_payment_intent_id: 'pi_wq199_hire', reader_payment: JSON.stringify({ method: 'reader', payment_intent_id: 'pi_wq199_hire' }) })
+    await line(hire, '2026-10-19T10:00:00Z', { item_type: 'booking', booking_id: hireBooking, unit_price: '105.00', line_total: '105.00' })
+    await towelOn(hireBooking, { order_id: hire, created_at: '2026-10-19T10:00:00Z' })
+    // Money paid towards it later, at the desk: a later order with a booking line for it (written by Add Guest,
+    // bookings/add-guest.ts, and by a dearer move on the card or the reader, orders/reader-flow.ts).
+    const towards = await order(sam, '2026-10-20T10:00:00Z', { order_total: '20.00', payment_method: 'cash' })
+    await line(towards, '2026-10-20T10:00:00Z', { item_type: 'booking', booking_id: hireBooking, unit_price: '20.00', line_total: '20.00' })
+
+    const made = await page(hire)
+    expect(made.bookings.map((b) => [b.type, b.hirePrice, b.paidTowards, b.seats.map((s) => [s.name, s.price]), b.addons.map((a) => a.price)])).toEqual([['private', '105.00', null, [['Sam Test', null]], ['3.00']]])
+    expect([made.paidBy, made.totals.subtotal, made.totals.totalPaid]).toEqual(['card', '108.00', '108.00'])
+    const later = await page(towards)
+    expect(later.bookings.map((b) => [b.type, b.hirePrice, b.paidTowards, b.seats])).toEqual([['private', null, '20.00', []]])
+    // A public booking's places carry its prices: no price as a whole.
+    expect((await page(o.deskCash)).bookings.map((b) => [b.type, b.hirePrice])).toEqual([['public', null]])
+    expect(orderViewOutputSchema.safeParse(data(await orderAs(hire, SAM))).success).toBe(true)
+  })
 })

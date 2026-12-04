@@ -17,6 +17,9 @@ import { CONFIRMATION_COPY as COPY } from './words'
 // online and at the Paddock, so the cards also hold what a desk order can have (a membership charge, an add-on bought
 // on its own, money paid towards a booking another order made), and on that page (`forAccount`) a place's waiver and a
 // thing's tag say where it stands now, as the account's booking pages do.
+//
+// WQ199 (a W92b follow-up): a private hire's booking card has its price as a row of its own, on both pages (the
+// confirmation email's card doesn't have it yet).
 
 /** A line of a card's list: its name, a muted note straight after it, its figure at the right. */
 export type PurchaseRow = { key: string; label: string; status: string | null; value: string | null }
@@ -212,6 +215,9 @@ export function confirmationSections(order: OrderView, signedIn: boolean, forAcc
       // "08:00 - Thursday 12 November - 60 min - Public - Off-Peak - 2 people" (WQ69).
       meta: joined([whenLine(b.startsAt), COPY.minutes(b.minutes), b.type === 'public' ? COPY.publicKind : b.type === 'private' ? COPY.privateKind : null, b.band, COPY.people(b.people)]),
       rows: [
+        // WQ199: a private hire is priced as a whole, so its price is a row of its own, first ("Private hire £105");
+        // its places below carry no figure.
+        ...(b.hirePrice !== null ? [{ key: 'private-hire', label: COPY.privateHire, status: null, value: pounds(b.hirePrice) }] : []),
         ...b.seats.map((seat, index): PurchaseRow => {
           const credit = seat.paidBy === 'membership_credit' || seat.paidBy === 'session_pass_credit'
           return {

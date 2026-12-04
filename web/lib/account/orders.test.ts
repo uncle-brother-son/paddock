@@ -13,6 +13,7 @@ import {
   GONE_ORDER,
   MORE_PASSES,
   NO_STORE_CREDIT,
+  PRIVATE_HIRE_ORDER,
   SAMPLE_ORDERS,
   SAMPLE_PASSES,
   SAMPLE_STORE_CREDIT,
@@ -179,6 +180,30 @@ describe('an order’s page: the confirmation’s cards, as the order stands now
     expect([charge({})?.title, charge({})?.tag, charge({})?.rows[0]?.label]).toEqual(['Membership', 'Refunded', 'Membership'])
   })
 
+  it('WQ199: a private hire at the desk on the card reader (PAD-10021): "Private hire £105" first, its place with no figure, "(Card)"', () => {
+    expect(cardsOf(PRIVATE_HIRE_ORDER)).toEqual([
+      [
+        'booking',
+        'Contrast Therapy - Private 60 min',
+        'Past',
+        [
+          ['Private hire', null, '£105'],
+          ['Your place', null, null],
+          ['High Brown Knoll × 1', null, '£5'],
+        ],
+        [],
+        'View booking',
+      ],
+    ])
+    const view = pageOf(PRIVATE_HIRE_ORDER)
+    expect([view.placed, view.cards[0]?.meta, view.totals.total.note, view.totals.total.value]).toEqual([
+      'Thursday 22 October 2026 - At The Paddock',
+      '11:45 - Friday 23 October - 60 min - Private - Core - 1 person',
+      '(Card)',
+      '£110',
+    ])
+  })
+
   it('things that have gone: a T-shirt posted is Dispatched (how and where, no promise of an email); a gift card handed over is Collected', () => {
     expect(cardsOf(GONE_ORDER)).toEqual([
       ['merch', 'The Paddock T-Shirt', 'Dispatched', [['Medium - × 1', null, '£45']], ['Standard UK Delivery', '12 Market Street, Hebden Bridge, HX7 6AA'], null],
@@ -328,7 +353,7 @@ describe('the four reads', () => {
     for (const answer of [SAMPLE_ORDERS, DESK_ORDERS]) expect(customerOrdersOutputSchema.safeParse(answer).success).toBe(true)
     for (const answer of [SAMPLE_PASSES, MORE_PASSES]) expect(customerPassesOutputSchema.safeParse(answer).success).toBe(true)
     for (const answer of [SAMPLE_STORE_CREDIT, EVERY_REASON, NO_STORE_CREDIT]) expect(customerStoreCreditOutputSchema.safeParse(answer).success).toBe(true)
-    for (const answer of [WEBSITE_ORDER, DESK_ORDER, DESK_MEMBERSHIP_ORDER, DESK_CHARGES_ORDER, GONE_ORDER]) expect(orderViewOutputSchema.safeParse(answer).success, answer.orderNumber).toBe(true)
+    for (const answer of [WEBSITE_ORDER, DESK_ORDER, DESK_MEMBERSHIP_ORDER, DESK_CHARGES_ORDER, GONE_ORDER, PRIVATE_HIRE_ORDER]) expect(orderViewOutputSchema.safeParse(answer).success, answer.orderNumber).toBe(true)
   })
 })
 

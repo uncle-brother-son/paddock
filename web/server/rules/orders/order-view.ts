@@ -23,6 +23,9 @@
 // cash), and keeps the lines a desk order can have that a website one can't: a membership line no membership names (a
 // payment date change, older sales), and add-ons bought on their own. A gift card says how it goes and whether staff
 // have posted it or handed it over; a pass whether it has expired.
+//
+// WQ199 (a W92b follow-up): a private hire's booking says its price as a whole (`hirePrice`, its booking lines on the
+// order that made it), as its places carry none.
 import 'server-only'
 import type { OrderView, OrderViewOutput } from '@/contracts'
 import type { Queryable } from '@/server/db'
@@ -413,6 +416,9 @@ export async function readOrderView(db: Queryable, orderId: string, viewer: Orde
           waiverSigned: seat.waiver_signed,
         })),
       paidTowards: b.own ? null : b.booking_lines_total,
+      // WQ199: a private hire is priced as a whole (its places carry no price): its price is the booking lines of the
+      // order that made it.
+      hirePrice: b.own && b.booking_type === 'private' ? b.booking_lines_total : null,
       addons: addons
         .filter((addon) => addon.booking_id === b.id)
         .map((addon) => ({ name: addon.name, sanityAddonId: addon.sanity_addon_id, quantity: addon.quantity, price: addon.price, credit: addon.credit, prepared: addon.prepared, removed: addon.removed })),
