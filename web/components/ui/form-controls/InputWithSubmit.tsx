@@ -51,6 +51,12 @@ export function InputWithSubmit({ label, value, onValue, submitLabel, error = nu
         <label htmlFor={fieldId} className="sr-only">
           {label}
         </label>
+        {/* WQ192: Copy 14 untrimmed, as Input's (Field.tsx). Trimmed, Chrome cut the box the words scroll in to the
+            capitals and the baseline: the bottoms of g, j, p and y were cut off, and a drag to select them scrolled
+            the words down 4px. The field is as tall as Input's (16px above and below its capitals), reaching over
+            the row's 6px above and below so the row stays 44px, and is set in the row's middle: Chrome places the
+            line by the field's own height, so the words and the prompt sit as Input's do (at any other height they
+            sat about 0.8px higher). */}
         <input
           id={fieldId}
           type={type}
@@ -59,7 +65,7 @@ export function InputWithSubmit({ label, value, onValue, submitLabel, error = nu
           onChange={(event) => onValue(event.target.value)}
           aria-invalid={error !== null}
           {...(error ? { 'aria-describedby': messageId } : {})}
-          className="min-w-0 flex-1 bg-transparent text-copy-14 text-text-primary outline-none placeholder:text-text-muted-primary"
+          className="-my-6 h-[calc(1cap_+_var(--spacing-32))] min-w-0 flex-1 bg-transparent text-copy-14 [text-box-trim:none] text-text-primary outline-none placeholder:text-text-muted-primary"
           {...rest}
         />
         <button

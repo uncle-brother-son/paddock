@@ -4,6 +4,7 @@ import { expect, fn, userEvent, waitFor } from 'storybook/test'
 
 import { CLEAR, InBothModes, inEachMode, painted } from '@/components/ui/story-kit'
 
+import { TextInput } from './Field'
 import { InputWithSubmit } from './InputWithSubmit'
 
 // Figma "InputWithSubmit" (03 UI, 911:9431): a story for each of Figma's four states, under Figma's name for it. On
@@ -130,6 +131,60 @@ export const Wrong: Story = {
       await expect(Math.round(field.closest('[data-input-with-submit]')!.getBoundingClientRect().bottom - message.getBoundingClientRect().bottom)).toBe(0)
       await expect([field.getAttribute('aria-invalid'), field.getAttribute('aria-describedby')]).toEqual(['true', message.id])
       await expect(message.parentElement?.getAttribute('aria-live')).toBe('assertive')
+    }
+  },
+}
+
+/** WQ192: the field with an Input (Field.tsx) under it, to compare the two. */
+function BesideInput({ onSend }: { onSend: (value: string) => void }) {
+  const [input, setInput] = useState('')
+  return (
+    <div className="flex flex-col gap-16">
+      <Sample onSend={onSend} />
+      <TextInput label="Input" value={input} onValue={setInput} />
+    </div>
+  )
+}
+
+/**
+ * WQ192 (Wayne, 4 Dec): the bottoms of g, j, p and y are whole, as in Input, and selecting the words doesn't move them.
+ * Copy 14 trimmed to its capitals (as it was) made Chrome cut the box the words scroll in at their baseline, and a
+ * drag to select them scrolled them down 4px. Now the field is untrimmed and as tall as Input's, set in the row's
+ * middle: nothing of the words lies outside its box, so nothing is cut and there is nowhere to scroll them.
+ */
+export const DescendersWhole: Story = {
+  name: 'Descenders whole, still when selected (WQ192)',
+  render: (args) => (
+    <InBothModes width="w-320">
+      <BesideInput onSend={args.onSend} />
+    </InBothModes>
+  ),
+  play: async ({ canvasElement }) => {
+    await document.fonts.ready
+    const inputs = inEachMode<HTMLInputElement>(canvasElement, '[data-field] input')
+    const found = inEachMode<HTMLInputElement>(canvasElement, '[data-input-with-submit] input')
+    await expect([found.length, inputs.length]).toEqual([2, 2])
+    for (const [index, field] of found.entries()) {
+      await userEvent.type(field, 'ygjp')
+      await expect(field.value).toBe('ygjp')
+      // Not cut: untrimmed, as Input, and the words take no more room than the field has (trimmed, Chrome gave them
+      // 29px in a 20px box and cut the rest).
+      await expect(getComputedStyle(field).getPropertyValue('text-box-trim')).toBe('none')
+      await expect(field.scrollHeight).toBeLessThanOrEqual(field.clientHeight)
+      // Set as Input sets its words: the same height (Chrome places the line by the field's own height), in the middle
+      // of the row, which stays 44px.
+      const own = field.getBoundingClientRect()
+      const row = boxOf(field).getBoundingClientRect()
+      await expect(own.height).toBe(inputs[index]!.getBoundingClientRect().height)
+      await expect(Math.abs((own.top + own.bottom) / 2 - (row.top + row.bottom) / 2)).toBeLessThan(0.01)
+      await expect(row.height).toBe(44)
+      // Selected, the words stay put: a drag scrolls them to keep the selection in sight, and here there is nowhere
+      // to scroll them to.
+      field.setSelectionRange(0, field.value.length)
+      field.scrollTop = 20
+      await expect([field.selectionStart, field.selectionEnd]).toEqual([0, 4])
+      await expect(field.scrollTop).toBe(0)
+      await expect(field.getBoundingClientRect().top).toBe(own.top)
     }
   },
 }
