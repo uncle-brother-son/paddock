@@ -86,9 +86,16 @@ describe('GET money-owed: the "Money still to refund" list (brief W47 item 1)', 
     expect(answer.total).toBe(96.5)
     const of = (customerName: string) => answer.owed.filter((item) => item.customerName === customerName)
 
+    // W91a (brief item 2, a named difference): an order with its number, "PAD-…", the list's name for it; a booking has none.
+    const numberOf = async (orderId: string) => (await db.query<{ number: string }>("SELECT 'PAD-' || order_number AS number FROM orders WHERE id = $1::uuid", [orderId]))[0]?.number
+    const oliveNumber = await numberOf(order.orderId)
+    expect(oliveNumber).toMatch(/^PAD-\d{5,}$/)
     expect(of('Olive Order')).toEqual([
-      { on: 'order', orderId: order.orderId, bookingId: null, customerId: order.customerId, customerName: 'Olive Order', amount: 24, owedSince: null, daysOwed: null, where: MONEY_OWED_WORDS.order },
+      { on: 'order', orderId: order.orderId, bookingId: null, customerId: order.customerId, customerName: 'Olive Order', amount: 24, owedSince: null, daysOwed: null, where: MONEY_OWED_WORDS.order, orderNumber: oliveNumber },
     ])
+    expect(of('Eve Event')[0]?.orderNumber).toBe(await numberOf(eventOrder.orderId))
+    expect(of('Eve Event')[0]?.orderNumber).not.toBe(oliveNumber)
+    for (const booking of answer.owed.filter((item) => item.on === 'booking')) expect(booking).not.toHaveProperty('orderNumber')
     expect(of('Liv Live')).toHaveLength(1)
     expect(of('Liv Live')[0]).toMatchObject({ on: 'booking', bookingId: live.bookingId, orderId: null, amount: 5, bookingStatus: 'confirmed', lapsed: false, where: MONEY_OWED_WORDS.booking })
     expect(of('Liv Live')[0]?.sessionStart).toMatch(/^2031-/)

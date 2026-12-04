@@ -265,6 +265,8 @@ export interface StuckOrder {
   finding?: ChangedElsewhereFinding | null
   /** W14b: what the manual close does for it (close-stuck.ts); absent when nothing can be closed by hand. */
   close?: StuckCloseTarget
+  /** W91a (brief item 2): the order's number, "PAD-10053" (ORDER_NUMBERS_SQL). */
+  orderNumber?: string
 }
 
 export interface StuckFlow {
@@ -298,6 +300,8 @@ export interface StuckClaim {
   reason: string
   words: string
   close?: StuckCloseTarget
+  /** W91a (brief item 2): the number of the order (`orderId`), "PAD-10053"; absent on a booking's claim. */
+  orderNumber?: string
 }
 
 export interface StuckRefund {
@@ -309,6 +313,8 @@ export interface StuckRefund {
   words: string
   /** W14c (W14b N1): a refund Stripe refused can be recorded as refunded by hand. */
   close?: StuckCloseTarget
+  /** W91a (brief item 2): an order's refund: the order's number, "PAD-10053"; absent on a flow's. */
+  orderNumber?: string
 }
 
 export interface StuckWarning {
@@ -318,6 +324,14 @@ export interface StuckWarning {
   warning: string
   /** W14b: a subscription left live can be marked sorted once a person has put it back in Stripe. */
   close?: StuckCloseTarget
+  /**
+   * W91a (brief item 1): what the line is about, so the banner heads each kind with its own count: `payment` (an order
+   * or a booking change the automatic check finished with a warning), `subscription` (a subscription left live for an
+   * order) or `email` (an email the Worker gave up sending, W89f). Until W91a the banner counted all three as payments.
+   */
+  about?: 'payment' | 'subscription' | 'email'
+  /** W91a (brief item 2): the order's number, "PAD-10053"; absent on a flow's, and on an email that had no order. */
+  orderNumber?: string
 }
 
 /** W32: a refund that failed after Stripe accepted it, or a watch that ran out (contracts/reconcile.ts, `watched`). */
@@ -337,6 +351,8 @@ export interface StuckWatched {
   at: string
   words: string
   close?: StuckCloseTarget
+  /** W91a (brief item 2): the number of the order (`orderId`), "PAD-10053"; absent when the refund names no order. */
+  orderNumber?: string
 }
 
 /** W36 (F-plan 4.10): a membership's Stripe step left to do after its database change (memberships/left.ts). */
@@ -454,6 +470,24 @@ export interface StuckListOutput {
 /** How long a finished order's warning stays on the list, and a refused key's alert. */
 const WARNINGS_FOR_HOURS = 24
 const ALERT_FOR_MINUTES = 30
+
+/** W91a (brief item 2): the number of each order the list names, "PAD-10053", in one read. */
+export const ORDER_NUMBERS_SQL = `SELECT o.id::text AS id, 'PAD-' || o.order_number AS number FROM orders o WHERE o.id = ANY($1::uuid[])`
+const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/**
+ * The orders' numbers by id, as a field to spread into an item: `{ orderNumber: 'PAD-10053' }`, or nothing for an id
+ * that names no order (or isn't one: an email's key), so an item that names no order keeps the shape it had.
+ */
+async function orderNumbers(db: Db, ids: ReadonlyArray<string | null | undefined>): Promise<(id: string | null | undefined) => { orderNumber?: string }> {
+  const wanted = [...new Set(ids.filter((id): id is string => typeof id === 'string' && UUID_TEXT.test(id)))]
+  const rows = wanted.length > 0 ? await db.query<{ id: string; number: string | null }>(ORDER_NUMBERS_SQL, [wanted]) : []
+  const numbers = new Map(rows.map((row) => [row.id.toLowerCase(), row.number]))
+  return (id) => {
+    const number = id ? numbers.get(id.toLowerCase()) : undefined
+    return number ? { orderNumber: number } : {}
+  }
+}
 
 const ORDERS_SQL = `
 SELECT o.id, o.order_total::text AS order_total,
@@ -803,6 +837,19 @@ export async function stuckList(db: Db, { olderThanMinutes = RECONCILE_WINDOW_MI
       close: { kind: 'refund_watch', orderId: row.id },
     })
   }
+  // W91a (brief item 2): every order the list names, by its number.
+  const numberOf = await orderNumbers(db, [
+    ...orders.map((row) => row.id),
+    ...changed.map((row) => row.id),
+    ...orderClaims.map((row) => row.order_id),
+    ...eventClaims.map((row) => row.order_id),
+    ...refunds.filter((row) => row.entity_type === 'order').map((row) => row.entity_id),
+    ...subscriptionsLeft.map((row) => row.entity_id),
+    ...warnings.filter((row) => row.entity_type === 'order').map((row) => row.entity_id),
+    ...emailsNotSent.map((row) => row.order_id),
+    ...watched.map((row) => row.orderId),
+  ])
+  for (const row of watched) Object.assign(row, numberOf(row.orderId))
 
   return {
     checkout: orders.map((row): StuckOrder => {
@@ -828,6 +875,7 @@ export async function stuckList(db: Db, { olderThanMinutes = RECONCILE_WINDOW_MI
         reason,
         words: row.has_membership ? `${words} ${MEMBERSHIP_STUCK_NOTE}` : words,
         ...(closable ? { close: { kind: 'held_order' as const, orderId: row.id } } : {}),
+        ...numberOf(row.id),
       }
     }).concat(
       changed.map((row): StuckOrder => {
@@ -846,6 +894,7 @@ export async function stuckList(db: Db, { olderThanMinutes = RECONCILE_WINDOW_MI
           finding: row.finding,
           // W14b: once nothing in Stripe can still be paid for it (or only a person can check: the other mode).
           ...(row.finding && CLOSABLE_FINDINGS.has(row.finding.state) ? { close: { kind: 'changed_elsewhere' as const, orderId: row.id } } : {}),
+          ...numberOf(row.id),
         }
       })
     ),
@@ -906,6 +955,7 @@ export async function stuckList(db: Db, { olderThanMinutes = RECONCILE_WINDOW_MI
           reason,
           words: reason === 'waiting' ? ORDER_CLAIM_WAITING_WORDS : (ORDER_CLAIM_WORDS[reason] ?? wordsFor(reason)),
           ...(closable ? { close: { kind: 'held_claim' as const, orderId: row.id } } : {}),
+          ...numberOf(row.order_id),
         }
       }),
       // W30: event booking claims (places cancelled with a card refund), after the orders', oldest first.
@@ -927,6 +977,7 @@ export async function stuckList(db: Db, { olderThanMinutes = RECONCILE_WINDOW_MI
           reason,
           words: reason === 'waiting' ? EVENT_CLAIM_WAITING_WORDS : (EVENT_CLAIM_WORDS[reason] ?? wordsFor(reason)),
           ...(closable ? { close: { kind: 'held_claim' as const, orderId: row.id } } : {}),
+          ...numberOf(row.order_id),
         }
       })
     ),
@@ -942,6 +993,7 @@ export async function stuckList(db: Db, { olderThanMinutes = RECONCILE_WINDOW_MI
         words: state === 'failed' ? REFUND_FAILED_WORDS(amount, row.payment_intent_id) : REFUND_PENDING_WORDS(amount, row.payment_intent_id),
         // W14c (W14b N1): only a refund Stripe refused; one still on its way is the automatic check's.
         ...(state === 'failed' ? { close: { kind: 'late_refund' as const, orderId: row.entity_id, paymentIntentId: row.payment_intent_id } } : {}),
+        ...(row.entity_type === 'order' ? numberOf(row.entity_id) : {}),
       }
     }),
     warnings: subscriptionsLeft
@@ -961,10 +1013,19 @@ export async function stuckList(db: Db, { olderThanMinutes = RECONCILE_WINDOW_MI
                 ? SUBSCRIPTION_REFUSED_WORDS(row.subscription_id)
                 : SUBSCRIPTION_LEFT_WORDS(row.subscription_id),
           close: { kind: 'subscription_left', orderId: row.entity_id, subscriptionId: row.subscription_id },
+          about: 'subscription',
+          ...numberOf(row.entity_id),
         })
       )
-      .concat(warnings.map((row) => ({ kind: row.entity_type === 'order' ? 'order' : 'flow', id: row.entity_id, at: iso(row.at), warning: row.warning })))
-      .concat(emailsNotSent.map((row): StuckWarning => ({ kind: 'order', id: row.order_id ?? row.key, at: iso(row.given_up_at), warning: emailNotSentWords(row) }))),
+      .concat(
+        warnings.map((row): StuckWarning => {
+          const onOrder = row.entity_type === 'order'
+          return { kind: onOrder ? 'order' : 'flow', id: row.entity_id, at: iso(row.at), warning: row.warning, about: 'payment', ...(onOrder ? numberOf(row.entity_id) : {}) }
+        })
+      )
+      .concat(
+        emailsNotSent.map((row): StuckWarning => ({ kind: 'order', id: row.order_id ?? row.key, at: iso(row.given_up_at), warning: emailNotSentWords(row), about: 'email', ...numberOf(row.order_id) }))
+      ),
     watched,
     // W41 (F-plan 4.10): payment date changes still pending past the window, with what each is waiting on. Only one
     // the automatic check has left for a person can be closed by hand.

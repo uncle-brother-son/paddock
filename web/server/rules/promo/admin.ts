@@ -48,9 +48,11 @@ export function listPromoCodes(db: Queryable, actor: AdminActor): Promise<PromoL
 /** W54a: one code's stamp as it is now, read under the code's lock by updatePromoCode. */
 const PROMO_STAMP_SQL = `SELECT ${rowStampSql('pc')} AS stamp FROM promo_codes pc WHERE pc.id = $1::uuid`
 
+/** W91a (brief item 2): each use with its order's number ("PAD-10052"), the Promo Codes page's name for the order. */
 const PROMO_REDEMPTIONS_SQL = `
 SELECT r.id, r.order_id, r.customer_id, r.discount_amount::text AS discount_amount, r.created_at,
-       o.created_at AS order_created_at, c.first_name AS customer_first_name, c.last_name AS customer_last_name
+       o.created_at AS order_created_at, c.first_name AS customer_first_name, c.last_name AS customer_last_name,
+       'PAD-' || o.order_number AS order_number
   FROM promo_code_redemptions r
   JOIN orders o ON o.id = r.order_id
   LEFT JOIN customers c ON c.id = r.customer_id

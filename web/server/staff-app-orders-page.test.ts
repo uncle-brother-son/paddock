@@ -165,6 +165,11 @@ describe("one stuck list, the Worker's (W12-5; W25: the staff app's own two quer
       expect(listed.checkout).toContainEqual(expect.objectContaining({ orderId: oldOrder, reason: 'unexpected_state', words: STUCK_WORDS['unexpected_state'] }))
       expect(STUCK_WORDS['unexpected_state']).toMatch(/tell a manager/)
       expect(listed.checkout.every((item) => !('madeBy' in item))).toBe(true)
+      // W91a (brief item 2): each with its order's number, from the Worker through the staff app's function (it maps
+      // the lines field by field), as the banner names it.
+      const numbers = (await db.query<{ id: string; number: string }>("SELECT id::text AS id, 'PAD-' || order_number AS number FROM orders WHERE id = ANY($1::uuid[])", [[oldOrder, workerOrder]]))
+      expect(numbers).toHaveLength(2)
+      for (const { id, number } of numbers) expect(listed.checkout).toContainEqual(expect.objectContaining({ orderId: id, orderNumber: number }))
       // After Resolve now, only the unmarked order is left, once.
       await old.call('reconcileOrders', {})
       const after = (await old.call('getStuckReaderPayments', { olderThanMinutes: 15 })) as typeof listed
@@ -311,6 +316,9 @@ describe("the banner's words (frontend/utils/stuckList.ts)", () => {
     expect(watchedLabel({ on: 'event_booking', state: 'expired', customerName: 'Sam Test' })).toBe('Event refund not confirmed · Sam Test')
     // A compensation's order was undone, so there is no customer to name.
     expect(watchedLabel({ on: 'compensation', state: 'failed', customerName: null })).toBe('Automatic refund failed')
+    // W91a (brief item 2): with the order's number where the Worker gives one; without one, as before.
+    expect(watchedLabel({ on: 'order', state: 'failed', customerName: 'Sam Test', orderNumber: 'PAD-10053' })).toBe('Order refund failed · PAD-10053 · Sam Test')
+    expect(watchedLabel({ on: 'event_booking', state: 'expired', customerName: null, orderNumber: 'PAD-10056' })).toBe('Event refund not confirmed · PAD-10056')
   })
 
   it("says what each run did, and a close's button and what it does", async () => {
@@ -323,9 +331,15 @@ describe("the banner's words (frontend/utils/stuckList.ts)", () => {
     // W47r, a named difference: `paymentRetryLabel`, the heading of a membership payment tried again from the desk and on hold.
     // W57, a named difference: `planLineLabel`, the heading of a membership plan's own line (a price change or a new
     // plan still being finished in Stripe, a plan's product or old price not confirmed).
+    // W91a (brief item 1), named differences: the kinds the banner heads with their own counts (`STUCK_KINDS`,
+    // `STUCK_KIND_WORDS`, `stuckKindCounts`, the heading of the payments still watched), what a warning line is about
+    // (`warningAbout`) and the order it names (`warningOrderName`).
     expect(Object.keys(helpers).sort()).toEqual([
       'NOTHING_STUCK_LINE',
+      'STUCK_KINDS',
+      'STUCK_KIND_WORDS',
       'STUCK_LIST_NOT_READ_LINE',
+      'STUCK_WATCHING_HEADING',
       'closeButtonLabel',
       'closeDialogText',
       'closeReasonHint',
@@ -340,6 +354,9 @@ describe("the banner's words (frontend/utils/stuckList.ts)", () => {
       'stuckCount',
       'stuckCounts',
       'stuckHeadline',
+      'stuckKindCounts',
+      'warningAbout',
+      'warningOrderName',
       'watchedLabel',
       'watchedPaymentLabel',
     ])
@@ -579,7 +596,11 @@ describe('W47: money still to refund, Resolve now with nothing listed, the banne
       expect(moneyOwedHeadline(owed)).toBe('1 refund still owed to a customer: £10.00 in all.')
       expect(moneyOwedTileLabel(1)).toBe('refund still owed to a customer (money still to refund)')
       expect(moneyOwedTileLabel(2)).toBe('refunds still owed to customers (money still to refund)')
-      expect(moneyOwedWhat(owed.owed[0] as never, String)).toBe(`Order ${orderId.slice(0, 8)}`)
+      // W91a (brief item 2), a named difference: the order by its number, from the Worker through the staff app's
+      // function (it was `Order ${orderId.slice(0, 8)}`).
+      const [numbered] = await db.query<{ number: string }>("SELECT 'PAD-' || order_number AS number FROM orders WHERE id = $1", [orderId])
+      expect(numbered?.number).toMatch(/^PAD-\d{5,}$/)
+      expect(moneyOwedWhat(owed.owed[0] as never, String)).toBe(numbered?.number)
       // Nothing records when this test's money became owed (it was set by hand), and the line says so.
       expect(owedForWords(owed.owed[0] as never)).toBe('owed (no date recorded)')
 
@@ -680,7 +701,9 @@ describe('W47: money still to refund, Resolve now with nothing listed, the banne
     expect(stuckAnythingToShow(empty)).toBe(false)
     // Card payments only, and only one.
     expect(stuckHeadline({ ...empty, checkout: [{ ageMinutes: 20 }] })).toBe('1 card payment needs attention (oldest 20 minutes ago). Each one says what to do.')
-    expect(stuckHeadline({ ...empty, checkout: [{ ageMinutes: 1 }], refunds: [{}] })).toBe('2 card payments need attention (oldest 1 minute ago). Each one says what to do.')
+    // W91a (brief item 1), a named difference: an automatic refund is a card refund, in its own words; it was counted
+    // as a second card payment ("2 card payments need attention").
+    expect(stuckHeadline({ ...empty, checkout: [{ ageMinutes: 1 }], refunds: [{}] })).toBe('1 card payment and 1 card refund need attention (oldest 1 minute ago). Each one says what to do.')
     // Membership changes only: a Stripe step left to do, a payment date change on hold. Never "card payments".
     expect(stuckHeadline({ ...empty, steps: [{}] })).toBe('1 membership change needs attention. Each one says what to do.')
     expect(stuckHeadline({ ...empty, steps: [{}], paymentDates: [{}] })).toBe('2 membership changes need attention. Each one says what to do.')
@@ -702,6 +725,91 @@ describe('W47: money still to refund, Resolve now with nothing listed, the banne
     expect(stuckCounts({ ...empty, alert: { at: 'now', words: 'x' }, webhook: { count: 3, oldestAt: 'x', words: 'w' } })).toEqual({ payments: 0, memberships: 0, watching: 0 })
     // A list from a Worker before W47 has neither new field, and reads as it did.
     expect(stuckCounts({ checkout: [{ ageMinutes: 5 }], flows: [], refunds: [], warnings: [], alert: null })).toEqual({ payments: 1, memberships: 0, watching: 0 })
+  })
+
+  it("W91a (brief item 1): each kind is counted and named in its own words, an email or a subscription never as a card payment; the two-way count and the quiet lines are as they were", async () => {
+    const { STUCK_KINDS, STUCK_KIND_WORDS, STUCK_WATCHING_HEADING, stuckKindCounts, stuckCounts, stuckHeadline, warningAbout, NOTHING_STUCK_LINE } = await stuckHelpers()
+    const empty = { checkout: [], flows: [], claims: [], refunds: [], warnings: [], watched: [], steps: [], paymentDates: [], watchedPayments: [], webhook: null, alert: null }
+    const email = { kind: 'order', id: 'o1', at: 'x', warning: 'We couldn\'t send…', about: 'email' }
+    const subscription = { kind: 'order', id: 'o2', at: 'x', warning: 'Subscription left…', about: 'subscription', close: { kind: 'subscription_left', orderId: 'o2', subscriptionId: 'sub_1' } }
+    const warning = { kind: 'flow', id: 'f1', at: 'x', warning: 'The card could not be saved.', about: 'payment' }
+    // The lead's example (2 Dec, gap 1): nine emails the Worker gave up on read "9 card payments need attention".
+    const nineEmails = { ...empty, warnings: Array.from({ length: 9 }, () => email) }
+    expect(stuckHeadline(nineEmails)).toBe('9 emails not sent need attention. Each one says what to do.')
+    expect(stuckKindCounts(nineEmails)).toEqual({ cardPayments: 0, cardRefunds: 0, memberships: 0, subscriptions: 0, emails: 9, warnings: 0 })
+    // Every kind at once, in the banner's order, with "and" before the last.
+    const all = {
+      ...empty,
+      checkout: [{ ageMinutes: 30 }],
+      flows: [{ ageMinutes: 20 }],
+      watchedPayments: [{ state: 'expired' }, { state: 'watching' }],
+      claims: [{ ageMinutes: 5 }],
+      refunds: [{}],
+      watched: [{}],
+      steps: [{}],
+      plans: [{}],
+      warnings: [email, email, subscription, warning],
+    }
+    expect(stuckKindCounts(all)).toEqual({ cardPayments: 3, cardRefunds: 3, memberships: 2, subscriptions: 1, emails: 2, warnings: 1 })
+    expect(stuckHeadline(all)).toBe(
+      '3 card payments, 3 card refunds, 2 membership changes, 1 subscription left in Stripe, 2 emails not sent and 1 payment warning need attention (oldest 30 minutes ago). Each one says what to do.'
+    )
+    // The two-way count other screens read is the kinds added up (memberships, and everything else), as before.
+    expect(stuckCounts(all)).toEqual({ payments: 10, memberships: 2, watching: 1 })
+    expect(stuckHeadline({ ...empty, warnings: [subscription] })).toBe('1 subscription left in Stripe needs attention. Each one says what to do.')
+    expect(stuckHeadline({ ...empty, warnings: [warning] })).toBe('1 payment warning needs attention. Each one says what to do.')
+    // A list from a Worker before W91a says nothing of what a warning is about: a subscription left live shows by its close, anything else is a payment's warning.
+    const older = (item: Record<string, unknown>) => Object.fromEntries(Object.entries(item).filter(([key]) => key !== 'about'))
+    expect(warningAbout(older(subscription))).toBe('subscription')
+    expect(warningAbout(older(email))).toBe('payment')
+    expect(stuckHeadline({ ...empty, warnings: [older(subscription), older(email)] })).toBe('1 subscription left in Stripe and 1 payment warning need attention. Each one says what to do.')
+    // The headings and their words.
+    expect(STUCK_KINDS).toEqual(['cardPayments', 'cardRefunds', 'memberships', 'subscriptions', 'emails', 'warnings'])
+    expect(STUCK_KINDS.map((kind: string) => STUCK_KIND_WORDS[kind].heading)).toEqual([
+      'Card payments',
+      'Card refunds',
+      'Membership changes',
+      'Subscriptions left in Stripe',
+      'Emails not sent',
+      'Payment warnings',
+    ])
+    expect(STUCK_WATCHING_HEADING).toBe('Being watched at the bank, nothing to do')
+    // With nothing for a person, the words are as they were (W47a).
+    expect(stuckHeadline(empty)).toBe('No card payments or membership changes need attention.')
+    expect(NOTHING_STUCK_LINE).toBe('No card payments or membership changes need attention. The automatic check runs every 5 minutes; Resolve now runs it straight away.')
+  })
+
+  it("W91a (brief item 2): a warning line names its order by its number, or by the start of its id; never a booking change's, nor an email's own key", async () => {
+    const { warningOrderName } = await stuckHelpers()
+    const id = '1a2b3c4d-1111-4111-8111-111111111111'
+    expect(warningOrderName({ kind: 'order', id, orderNumber: 'PAD-10053', about: 'payment' })).toBe('PAD-10053')
+    expect(warningOrderName({ kind: 'order', id, about: 'subscription' })).toBe('Order 1a2b3c4d')
+    // An order that is gone, from a Worker before W91a: the start of its id, as before.
+    expect(warningOrderName({ kind: 'order', id })).toBe('Order 1a2b3c4d')
+    expect(warningOrderName({ kind: 'flow', id, orderNumber: 'PAD-10053' })).toBeNull()
+    // An email with no order: `id` is the email's own key (it read "Order order_co: " until W91a).
+    expect(warningOrderName({ kind: 'order', id: `order_confirmation:${id}`, about: 'email' })).toBeNull()
+    expect(warningOrderName({ kind: 'order', id: `gift_card:${id}` })).toBeNull()
+    expect(warningOrderName({ kind: 'order', id, about: 'email' })).toBeNull()
+    expect(warningOrderName({ kind: 'order', id, about: 'email', orderNumber: 'PAD-10052' })).toBe('PAD-10052')
+  })
+
+  it("W91a (brief item 2): the staff app names an order by its number, \"PAD-10053\", and an order with none by the start of its id (frontend/utils/orderName.ts)", async () => {
+    const names = await import(/* @vite-ignore */ path.join(appDir, 'frontend/utils/orderName'))
+    expect(Object.keys(names).sort()).toEqual(['orderCell', 'orderName', 'shortOrderId'])
+    const id = 'abcdef12-3456-4789-8abc-def012345678'
+    expect(names.shortOrderId(id)).toBe('abcdef12')
+    expect(names.orderName('PAD-10053', id)).toBe('PAD-10053')
+    expect(names.orderName(null, id)).toBe('Order abcdef12')
+    expect(names.orderName(undefined, id)).toBe('Order abcdef12')
+    expect(names.orderCell('PAD-10053', id)).toBe('PAD-10053')
+    expect(names.orderCell(undefined, id)).toBe('abcdef12')
+    // The money list's lines, by number; without one, as before.
+    const { moneyOwedWhat } = await moneyOwedHelpers()
+    const session = (value: string) => `[${value}]`
+    expect(moneyOwedWhat({ on: 'order', orderId: id, orderNumber: 'PAD-10053' }, session)).toBe('PAD-10053')
+    expect(moneyOwedWhat({ on: 'order', orderId: id, orderNumber: 'PAD-10056', eventBookings: [{ eventName: 'Full moon swim' }] }, session)).toBe('PAD-10056 · event booking: Full moon swim')
+    expect(moneyOwedWhat({ on: 'order', orderId: id }, session)).toBe('Order abcdef12')
   })
 
   it("a watched payment's heading, Mark sorted and its dialog; Resolve now says how many are still watched and never calls one \"left for a person\"", async () => {
@@ -772,6 +880,175 @@ describe('W47: money still to refund, Resolve now with nothing listed, the banne
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+})
+
+// --- Brief W91a: the Orders page's order panel (items 3 to 5) and the banner's lines (items 1 and 2). The panel's words
+// on the Worker's real answers are in server/rules/orders/order-detail.test.ts; here, every branch of them.
+
+const panelWords = () => import(/* @vite-ignore */ path.join(appDir, 'frontend/utils/orderDetail'))
+
+describe("W91a: the order panel's words (frontend/utils/orderDetail.ts)", () => {
+  it('these are all of them', async () => {
+    expect(Object.keys(await panelWords()).sort()).toEqual([
+      'addonLineNote',
+      'addonLineStatus',
+      'deliveryAddressCopyText',
+      'deliveryAddressLines',
+      'deliveryHeading',
+      'linesTotalWords',
+      'paidTotalWords',
+      'partAmountWords',
+      'partBackWords',
+      'placeWords',
+      'placesOnOrderWords',
+    ])
+  })
+
+  it('a place: who, and how it was paid (a price, a pass credit or a membership credit); a private booking priced as a whole names no price', async () => {
+    const { placeWords } = await panelWords()
+    expect(placeWords({ name: 'Sam Test', guest_type: 'account_holder', unit_price: '20.00', pay_by: 'paid' })).toBe('Sam Test · account holder · £20.00')
+    expect(placeWords({ name: 'Alex Guest', guest_type: 'additional_guest', unit_price: '20.00', pay_by: 'session_pass_credit' })).toBe('Alex Guest · guest · pass credit')
+    expect(placeWords({ name: 'Mo Member', guest_type: 'account_holder', unit_price: '20.00', pay_by: 'membership_credit' })).toBe('Mo Member · account holder · membership credit')
+    expect(placeWords({ name: 'Sam Test', guest_type: 'account_holder', unit_price: null, pay_by: null })).toBe('Sam Test · account holder')
+    expect(placeWords({ name: 'Alex Guest', guest_type: 'additional_guest', unit_price: '17.50', pay_by: null })).toBe('Alex Guest · guest · £17.50')
+  })
+
+  it('an add-on under its booking: why it adds nothing when it does not, and where it is refunded', async () => {
+    const { addonLineNote, addonLineStatus, placesOnOrderWords } = await panelWords()
+    const addon = { source: 'addon_line', addon_redemption_source: 'paid', addon_in_session_line: false, line_total: '5.00', addon_removed_at: null }
+    expect(addonLineNote(addon)).toBeNull()
+    expect(addonLineNote({ ...addon, addon_redemption_source: 'membership_credit' })).toBe('On a membership credit: adds nothing to the total.')
+    expect(addonLineNote({ ...addon, addon_in_session_line: true })).toBe("£5.00 counted in the session line's price (an older order).")
+    // A line of the order's own is not an add-on bought with a booking, whatever its fields.
+    expect(addonLineNote({ ...addon, source: 'order_line', addon_redemption_source: 'membership_credit' })).toBeNull()
+    expect(addonLineStatus(addon, (value: string) => `[${value}]`)).toBe('Refund via booking (Remove add-on)')
+    expect(addonLineStatus({ ...addon, addon_removed_at: '2026-12-03T10:00:00.000Z' }, (value: string) => `[${value}]`)).toBe('Removed from the booking [2026-12-03T10:00:00.000Z]')
+    expect(placesOnOrderWords('PAD-10048')).toBe('The places are listed on PAD-10048.')
+  })
+
+  it('the lines and the parts: what they add up to, or both figures when that is not what the order came to; what went back to each part', async () => {
+    const { linesTotalWords, partAmountWords, partBackWords, paidTotalWords } = await panelWords()
+    expect(linesTotalWords({ lines_total: '60.00', lines_add_up: true, order_total: '60.00' })).toBe('Lines total £60.00')
+    expect(linesTotalWords({ lines_total: '17.50', lines_add_up: false, order_total: '35.00' })).toBe("The lines add up to £17.50, but the order's total is £35.00.")
+    expect(partAmountWords({ kind: 'card', amount: '20.00' })).toBe('£20.00')
+    expect(partAmountWords({ kind: 'discount', amount: '45.00' })).toBe('-£45.00')
+    expect(partAmountWords({ kind: 'pass_credit', amount: null })).toBe('—')
+    expect(partBackWords({ kind: 'card', refunded: '5.00' })).toBe('£5.00 refunded')
+    expect(partBackWords({ kind: 'cash', refunded: '2.50' })).toBe('£2.50 handed back')
+    expect(partBackWords({ kind: 'store_credit', refunded: '40.00' })).toBe('£40.00 put back')
+    expect(partBackWords({ kind: 'card', refunded: '0.00' })).toBeNull()
+    expect(partBackWords({ kind: 'gift_card', refunded: null })).toBeNull()
+    const paid = { paid_total: '60.00', paid_adds_up: true, order_total: '60.00', discount_amount: '0.00', given_back_as_store_credit: '0.00' }
+    expect(paidTotalWords(paid)).toBe('Paid £60.00')
+    // PAD-10028's shape: a code took all of a £45 membership.
+    expect(paidTotalWords({ ...paid, paid_total: '0.00', order_total: '45.00', discount_amount: '45.00' })).toBe('Paid £0.00')
+    expect(paidTotalWords({ ...paid, given_back_as_store_credit: '12.00' })).toBe('Paid £60.00. £12.00 given back as store credit on its refunds.')
+    expect(paidTotalWords({ ...paid, paid_total: '40.00', paid_adds_up: false, discount_amount: '5.00' })).toBe('The parts add up to £40.00, but the order came to £55.00.')
+    expect(paidTotalWords({ ...paid, paid_total: '40.00', paid_adds_up: false, discount_amount: '5.00', given_back_as_store_credit: '12.00' })).toBe(
+      'The parts add up to £40.00, but the order came to £55.00. £12.00 given back as store credit on its refunds.'
+    )
+  })
+
+  it('Delivery with the postage and its charge, or Collection at the club; the address shown and copied without its empty parts', async () => {
+    const { deliveryHeading, deliveryAddressLines, deliveryAddressCopyText } = await panelWords()
+    const address = { name: 'Sam Test', line1: '1 Mill Lane', line2: null, city: 'Hebden Bridge', postcode: 'HX7 8AA', country: 'GB' }
+    expect(deliveryHeading({ method: 'delivery', address, postage: 'standard', charge: '5.00' })).toBe('Delivery (Standard) · £5.00')
+    expect(deliveryHeading({ method: 'delivery', address, postage: 'express', charge: '9.50' })).toBe('Delivery (Express) · £9.50')
+    // Free delivery over the threshold: no postage line, so no charge; an order that recorded no method names none.
+    expect(deliveryHeading({ method: 'delivery', address, postage: 'standard', charge: null })).toBe('Delivery (Standard)')
+    expect(deliveryHeading({ method: 'delivery', address, postage: null, charge: null })).toBe('Delivery')
+    expect(deliveryHeading({ method: 'collection', address: null, postage: null, charge: null })).toBe('Collection at the club')
+    expect(deliveryAddressLines({ address })).toEqual(['Sam Test', '1 Mill Lane', 'Hebden Bridge HX7 8AA', 'GB'])
+    expect(deliveryAddressLines({ address: { ...address, line2: 'Flat 2', name: null } })).toEqual(['1 Mill Lane', 'Flat 2', 'Hebden Bridge HX7 8AA', 'GB'])
+    expect(deliveryAddressLines({ address: null })).toEqual([])
+    // As the Orders page always copied it: each part on a line of its own.
+    expect(deliveryAddressCopyText({ address })).toBe('Sam Test\n1 Mill Lane\nHebden Bridge\nHX7 8AA\nGB')
+    expect(deliveryAddressCopyText({ address: null })).toBe('')
+  })
+})
+
+describe("W91a: the stuck list's order numbers through the staff app (brief item 2)", () => {
+  it("getStuckReaderPayments keeps a held order's number (it maps those lines field by field); an older Worker's line has none, and the banner names it by the start of its id", async () => {
+    const fn = (await backendFunction('getStuckReaderPayments')).default as (req: { params: object; user: { email: string } }) => Promise<Record<string, unknown>>
+    const sent = { orderId: '1a2b3c4d-1111-4111-8111-111111111111', customerName: 'Sam Test', amount: 20, paymentIntentId: 'pi_1', createdAt: 'x', ageMinutes: 20, method: 'website', reason: 'waiting', words: 'w' }
+    const kept = { orderId: sent.orderId, customerName: 'Sam Test', amount: 20, paymentIntentId: 'pi_1', createdAt: 'x', ageMinutes: 20, reason: 'waiting', words: 'w' }
+    const answer = (checkout: unknown[]) => ({ data: { ok: true, data: { checkout, flows: [], claims: [], refunds: [], warnings: [], watched: [], steps: [], alert: null }, requestId: 'r' } })
+    try {
+      vi.stubGlobal('paddockWorkerV1', { rawRequest: vi.fn().mockResolvedValue(answer([{ ...sent, orderNumber: 'PAD-10053' }])) })
+      expect((await fn({ params: {}, user: { email: 'jo@example.com' } }))['checkout']).toEqual([{ ...kept, orderNumber: 'PAD-10053' }])
+      vi.stubGlobal('paddockWorkerV1', { rawRequest: vi.fn().mockResolvedValue(answer([sent])) })
+      expect((await fn({ params: {}, user: { email: 'jo@example.com' } }))['checkout']).toEqual([kept])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    const { orderName } = await import(/* @vite-ignore */ path.join(appDir, 'frontend/utils/orderName'))
+    expect(orderName(undefined, kept.orderId)).toBe('Order 1a2b3c4d')
+  })
+})
+
+describe('W91a: the screens, read as source (the order panel and the banner)', () => {
+  const component = (name: string) => readFileSync(path.join(appDir, 'frontend/components', name), 'utf8')
+
+  it("the panel reads the Worker's order detail, lists an add-on under its booking with no refund tick and no button, and shows the delivery, the totals and the parts", () => {
+    const table = component('OrderLineItemsTable.tsx')
+    expect(table).toContain('const { data, loading, error, trigger } = useGetOrderDetail()')
+    expect(table).not.toContain('useGetOrderLineItems')
+    // An add-on bought with a booking is refunded from its booking: never ticked here (its id is not a line of the order's).
+    expect(table).toMatch(/function isRefundable\(line: OrderDetailLine\): boolean \{\s+(\/\/[^\n]*\n\s*)+if \(line\.source === 'addon_line'\) return false/)
+    expect(table).toContain("{line.source === 'addon_line' ? (\n")
+    expect(table).toContain('<span className="text-xs text-muted-foreground">{addonLineStatus(line, formatDateTime)}</span>')
+    // Buttons only for a product or a gift card line, as before: an add-on line is neither.
+    expect(table).toContain(") : line.item_type === 'product' ? (")
+    // What each line adds to the total, so the column adds up to the line under it.
+    expect(table).toContain('<TableCell>{formatCurrency(line.counts_for)}</TableCell>')
+    expect(table).toContain('{linesTotalWords(detail)}')
+    expect(table).toContain('{line.places.map((place, i) => (')
+    expect(table).toContain('{placesOnOrderWords(line.places_on_order)}')
+    expect(table).toContain('{detail.payments.map((part, i) => (')
+    expect(table).toContain('{partBackWords(part) ?? \'—\'}')
+    expect(table).toContain('{paidTotalWords(detail)}')
+    expect(table).toContain('{detail.delivery ? <DeliveryBlock delivery={detail.delivery} /> : null}')
+    expect(table).toContain('void navigator.clipboard?.writeText(deliveryAddressCopyText(delivery)).then(')
+    // The panel names the order by its number; a read that failed says so instead of "No line items".
+    expect(table).toContain("<div className={SECTION_LABEL}>Line Items{detail.order_number ? ` · ${detail.order_number}` : ''}</div>")
+    expect(table).toContain('if (error && !loading) return <div className="text-destructive text-sm py-2">Error: {error}</div>')
+  })
+
+  it('the banner: each kind under its own heading and count, in the first line\'s order, each line in its own group; orders named by their numbers', () => {
+    const banner = component('StuckPaymentsBanner.tsx')
+    const groups = [...banner.matchAll(/<StuckGroup heading=\{([^}]+)\} count=\{([^}]+)\}>/g)].map((found) => [found[1], found[2]])
+    expect(groups).toEqual([
+      ['STUCK_KIND_WORDS.cardPayments.heading', 'kinds.cardPayments'],
+      ['STUCK_KIND_WORDS.cardRefunds.heading', 'kinds.cardRefunds'],
+      ['STUCK_KIND_WORDS.memberships.heading', 'kinds.memberships'],
+      ['STUCK_KIND_WORDS.subscriptions.heading', 'kinds.subscriptions'],
+      ['STUCK_KIND_WORDS.emails.heading', 'kinds.emails'],
+      ['STUCK_KIND_WORDS.warnings.heading', 'kinds.warnings'],
+      ['STUCK_WATCHING_HEADING', 'watchingPayments.length'],
+    ])
+    // Each group holds the lines its count counts (stuckKindCounts), and nothing else.
+    const group = (heading: string) => {
+      const from = banner.indexOf(`<StuckGroup heading={${heading}}`)
+      return banner.slice(from, banner.indexOf('</StuckGroup>', from))
+    }
+    const lists = (source: string) => [...source.matchAll(/\{(data\?\.\w+\??\.map|expiredPayments\.map|watchingPayments\.map|warningsAbout\('\w+'\)\.map)/g)].map((found) => found[1])
+    expect(lists(group('STUCK_KIND_WORDS.cardPayments.heading'))).toEqual(['data?.checkout.map', 'data?.flows.map', 'expiredPayments.map'])
+    expect(lists(group('STUCK_KIND_WORDS.cardRefunds.heading'))).toEqual(['data?.claims?.map', 'data?.refunds.map', 'data?.watched?.map'])
+    expect(lists(group('STUCK_KIND_WORDS.memberships.heading'))).toEqual(['data?.paymentDates?.map', 'data?.paymentRetries?.map', 'data?.steps?.map', 'data?.plans?.map'])
+    expect(lists(group('STUCK_KIND_WORDS.subscriptions.heading'))).toEqual(["warningsAbout('subscription').map"])
+    expect(lists(group('STUCK_KIND_WORDS.emails.heading'))).toEqual(["warningsAbout('email').map"])
+    expect(lists(group('STUCK_KIND_WORDS.warnings.heading'))).toEqual(["warningsAbout('payment').map"])
+    expect(lists(group('STUCK_WATCHING_HEADING'))).toEqual(['watchingPayments.map'])
+    // A heading only for a kind with lines, with its count.
+    expect(banner).toMatch(/function StuckGroup\(\{ heading, count, children \}: \{ heading: string; count: number; children: ReactNode \}\) \{\s+if \(count === 0\) return null/)
+    expect(banner).toContain('{heading} ({count})')
+    // Orders by their numbers (the start of the id from an older Worker), never the id cut short by hand.
+    expect(banner).toContain('{orderName(item.orderNumber, item.orderId)} · {item.customerName} · {formatCurrency(item.amount)} · {item.ageMinutes} min')
+    expect(banner).toContain("Refund{item.orderNumber ? ` · ${item.orderNumber}` : ''} · {item.customerName}")
+    expect(banner).toContain("{item.orderNumber ? `${item.orderNumber}: ` : ''}")
+    expect(banner).toContain('const order = warningOrderName(item)')
+    expect(banner).not.toContain('.slice(0, 8)')
   })
 })
 

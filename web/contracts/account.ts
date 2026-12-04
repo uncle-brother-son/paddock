@@ -516,6 +516,11 @@ export const giftCardRedemptionRowSchema = z.object({
   event_booking_id: z.string().nullable().optional(),
   amount_used: moneyText,
   redeemed_at: timeText,
+  /**
+   * W91a (brief item 2, additive): the order's number, "PAD-10052", the gift card history's name for it; null for a use
+   * with no order. Optional: a staff app with W91a's types still reads an older Worker's rows.
+   */
+  order_number: z.string().nullable().optional(),
 })
 export type GiftCardRedemptionRow = z.infer<typeof giftCardRedemptionRowSchema>
 export const giftCardRedemptionsOutputSchema = z.array(giftCardRedemptionRowSchema)

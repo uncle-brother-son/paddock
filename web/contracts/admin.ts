@@ -333,10 +333,14 @@ export type AdminGetPromoCodesInput = z.infer<typeof adminGetPromoCodesInputSche
 export const adminGetPromoCodesOutputSchema = z.array(z.object({ used_count: z.union([z.string(), z.number()]), restricted_customer_name: z.string().nullable(), id: z.string(), code: z.string(), description: z.string().nullable(), discount_type: z.string(), discount_value: z.string(), applies_to: z.array(z.string()), applies_on_member_prices: z.boolean(), expires_on: z.string().nullable(), max_total_uses: z.number().nullable(), one_use_per_customer: z.boolean(), min_spend: z.string().nullable(), restricted_customer_id: z.string().nullable(), active: z.boolean(), created_by: z.string().nullable(), created_at: z.string(), updated_at: z.string() }))
 export type AdminGetPromoCodesOutput = z.infer<typeof adminGetPromoCodesOutputSchema>
 
-/** getPromoCodeRedemptions: GET promo-codes/:promoCodeId/redemptions. Level Read; W54. */
+/**
+ * getPromoCodeRedemptions: GET promo-codes/:promoCodeId/redemptions. Level Read; W54. W91a (brief item 2, additive): each
+ * use's order by its number, "PAD-10052", the Promo Codes page's name for it. Optional: a staff app with W91a's types
+ * still reads an older Worker's rows (the short id then).
+ */
 export const adminGetPromoCodeRedemptionsInputSchema = z.object({ promoCodeId: z.string() })
 export type AdminGetPromoCodeRedemptionsInput = z.infer<typeof adminGetPromoCodeRedemptionsInputSchema>
-export const adminGetPromoCodeRedemptionsOutputSchema = z.array(z.object({ id: z.string(), order_id: z.string(), customer_id: z.string().nullable(), customer_first_name: z.string().nullable(), customer_last_name: z.string().nullable(), discount_amount: z.string(), created_at: z.string(), order_created_at: z.string() }))
+export const adminGetPromoCodeRedemptionsOutputSchema = z.array(z.object({ id: z.string(), order_id: z.string(), customer_id: z.string().nullable(), customer_first_name: z.string().nullable(), customer_last_name: z.string().nullable(), discount_amount: z.string(), created_at: z.string(), order_created_at: z.string(), order_number: z.string().optional() }))
 export type AdminGetPromoCodeRedemptionsOutput = z.infer<typeof adminGetPromoCodeRedemptionsOutputSchema>
 
 /** createPromoCode: POST promo-codes. Level B; W54. */

@@ -459,11 +459,27 @@ export const laterNumberedColumn = (path: string, key: string, actual: unknown):
  * on a row of an answer that is a list of rows (`.results[i][j]`), that both sides read as an order list's row (it has
  * `computed_status`, which only that read answers), and only as `PAD-` and a whole number of 10001 or more. Anything
  * else in an answer (a plain number, another answer's field) is a difference, as before.
+ *
+ * W91a (brief item 2): a promo code's uses (getPromoCodeRedemptions, promo.redemptions) gained it too, for the Promo
+ * Codes page. Passed over the same way on a row that both sides read as one of those uses (it has `order_created_at`,
+ * `customer_first_name` and `discount_amount`, as only that read's rows do), and only as `PAD-` and a whole number of
+ * 10001 or more. And a gift card's uses (getGiftCardRedemptions, `listGiftCardRedemptions`), for the gift card history:
+ * on a row that both sides read as one of those uses (it has `gift_card_id`, `amount_used` and `redeemed_at`, as only
+ * that read's rows do), the same way. That read says null for a use with no order; no recording made before W91a holds
+ * such a use in an answer, so null stays a difference there too.
  */
-export const LATER_ANSWER_FIELDS: Readonly<Record<string, string>> = { order_number: 'the staff Orders list (orders.list)' }
+export const LATER_ANSWER_FIELDS: Readonly<Record<string, string>> = {
+  order_number: "the staff Orders list (orders.list), a promo code's uses (promo.redemptions) and a gift card's uses (getGiftCardRedemptions)",
+}
 const LIST_ANSWER_ROW_PATH = /^\.results\[\d+\]\[\d+\]$/
+const PROMO_USE_ROW_FIELDS = ['order_created_at', 'customer_first_name', 'discount_amount']
+const GIFT_CARD_USE_ROW_FIELDS = ['gift_card_id', 'amount_used', 'redeemed_at']
 export const laterAnswerField = (path: string, key: string, expected: Row, actual: Row): boolean => {
-  if (!LIST_ANSWER_ROW_PATH.test(path) || !Object.hasOwn(LATER_ANSWER_FIELDS, key) || !('computed_status' in expected) || !('computed_status' in actual)) return false
+  if (!LIST_ANSWER_ROW_PATH.test(path) || !Object.hasOwn(LATER_ANSWER_FIELDS, key)) return false
+  const orderListRow = 'computed_status' in expected && 'computed_status' in actual
+  const promoUseRow = PROMO_USE_ROW_FIELDS.every((name) => name in expected && name in actual)
+  const giftCardUseRow = GIFT_CARD_USE_ROW_FIELDS.every((name) => name in expected && name in actual)
+  if (!orderListRow && !promoUseRow && !giftCardUseRow) return false
   const shown = actual[key]
   const number = typeof shown === 'string' && /^PAD-\d+$/.test(shown) ? Number(shown.slice(4)) : Number.NaN
   return Number.isSafeInteger(number) && number >= 10001

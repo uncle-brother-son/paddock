@@ -355,7 +355,8 @@ describe('a Worker reader order held pending (W11)', () => {
       later(16)
       const result = await run(stripe)
       expect(result.items).toEqual([expect.objectContaining({ id: orderId, outcome: 'finalised', warning: CARD_NOT_SAVED_WARNING })])
-      expect((await stuckList(db)).warnings).toEqual([{ kind: 'order', id: orderId, at: expect.any(String), warning: CARD_NOT_SAVED_WARNING }])
+      // W91a (brief items 1 and 2, a named difference): the warning says what it is about, and names its order's number.
+      expect((await stuckList(db)).warnings).toEqual([{ kind: 'order', id: orderId, at: expect.any(String), warning: CARD_NOT_SAVED_WARNING, about: 'payment', orderNumber: expect.stringMatching(/^PAD-\d{5,}$/) }])
     })
   })
 
@@ -1327,7 +1328,8 @@ describe('W12a L4: a held reader order found paid by listing goes through the re
     await onASeed(async ({ stripe }) => {
       const { orderId } = await tappedUnwritten(stripe, { simulatedReader: true })
       expect((await run(stripe)).items).toEqual([expect.objectContaining({ id: orderId, outcome: 'finalised', warning: CARD_NOT_SAVED_WARNING })])
-      expect((await stuckList(db)).warnings).toEqual([{ kind: 'order', id: orderId, at: expect.any(String), warning: CARD_NOT_SAVED_WARNING }])
+      // W91a (brief items 1 and 2, a named difference): the warning says what it is about, and names its order's number.
+      expect((await stuckList(db)).warnings).toEqual([{ kind: 'order', id: orderId, at: expect.any(String), warning: CARD_NOT_SAVED_WARNING, about: 'payment', orderNumber: expect.stringMatching(/^PAD-\d{5,}$/) }])
       expect(await savedCard()).toBe('pm_seed')
       await invariant(stripe)
     })

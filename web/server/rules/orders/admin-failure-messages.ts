@@ -62,3 +62,30 @@ export const ORDER_PAYMENT_METHOD_LABELS = {
   split: 'Split payment',
   nothingToPay: 'Nothing to pay',
 } as const
+
+const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`
+
+/**
+ * W91a (brief item 4; the lead's notes of 2 Dec, gap 4): an order's payment parts, in words (orders/order-detail.ts).
+ * A card as the order confirmation email words it ("Visa •••• 4242", email/compose.ts), with its wallet in front
+ * ("Apple Pay · Visa •••• 4242"); a gift card by its last four characters only, never its whole code (L12).
+ */
+export const ORDER_DETAIL_WORDS = {
+  /** The order is gone (a held order closed by hand since the list was read). */
+  notFound: 'That order is no longer in the booking system. Reload the page.',
+  /** A card payment whose card the order doesn't hold (every order but a website one), by how it was taken, in the Paid By column's words. */
+  card: 'Card',
+  savedCard: 'Saved card',
+  reader: 'Card reader',
+  /** W29 (Q40): the membership's first payment, taken beside the order's own. */
+  membershipOwnCard: "Card · the membership's own payment",
+  giftCard: (last4: string) => `Gift card •••• ${last4}`,
+  storeCredit: 'Store credit',
+  cash: 'Cash',
+  discount: (code: string | null) => (code ? `Discount code ${code}` : 'Discount'),
+  passCredit: (count: number, pass: string | null) => `${plural(count, 'pass session')} from ${pass ?? 'a session pass'}`,
+  membershipCredit: (count: number, plan: string | null) => `${plural(count, 'membership credit')} from ${plan ?? 'a membership'}`,
+  addonCredit: (count: number, plan: string | null) => `${plural(count, 'add-on credit')} from ${plan ?? 'a membership'}`,
+  /** A postage line with the method the order recorded. */
+  postage: (method: 'standard' | 'express') => `Postage (${method === 'express' ? 'Express' : 'Standard'})`,
+} as const

@@ -47,6 +47,11 @@ export const moneyOwedItemSchema = z.object({
   eventBookings: z.array(moneyOwedEventBookingSchema).optional(),
   /** Where Refund the rest runs for it, in plain words. */
   where: z.string(),
+  /**
+   * W91a (brief item 2): an order: its number, "PAD-10053", so the list names it as the Orders list does. Absent on a
+   * booking. Optional: a staff app with W91a's types still reads an older Worker's list (the short id then).
+   */
+  orderNumber: z.string().optional(),
 })
 export type MoneyOwedItem = z.infer<typeof moneyOwedItemSchema>
 

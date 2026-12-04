@@ -394,6 +394,12 @@ export async function orderCashLeft(db: Queryable, orderId: string): Promise<num
   return Math.max(0, round2(amountOf(row?.paid) - amountOf(row?.handed_back)))
 }
 
+/** W91a (brief item 4): the same two figures apart, the cash paid on the order and the cash handed back for it, for the Orders page's payment parts. */
+export async function orderCashFigures(db: Queryable, orderId: string): Promise<{ paid: number; handedBack: number }> {
+  const row = (await db.query<{ paid: string; handed_back: string }>(CASH_LEFT_SQL, [orderId]))[0]
+  return { paid: round2(amountOf(row?.paid)), handedBack: round2(amountOf(row?.handed_back)) }
+}
+
 /** One card payment a refund can go back to: what it can still take (nothing when it isn't named), and what it would if it were. */
 interface CardLeft {
   left: number

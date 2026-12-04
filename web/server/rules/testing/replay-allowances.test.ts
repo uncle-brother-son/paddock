@@ -158,8 +158,12 @@ describe("W89e (WQ133, brief item 4): the staff Orders list's rows gained the or
   const row = (extra: Row = {}): Row => ({ id: 'orders#1', computed_status: 'complete', payment_status: 'paid', ...extra })
   const list = (...rows: Row[]): Recording => recording({}, [[...rows]])
 
-  it('names one answer field, of one read', () => {
-    expect(LATER_ANSWER_FIELDS).toEqual({ order_number: 'the staff Orders list (orders.list)' })
+  // W91a (brief item 2): and a promo code's uses, for the Promo Codes page, and a gift card's uses, for its history
+  // (the second and third reads named here).
+  it('names one answer field, of three reads', () => {
+    expect(LATER_ANSWER_FIELDS).toEqual({
+      order_number: "the staff Orders list (orders.list), a promo code's uses (promo.redemptions) and a gift card's uses (getGiftCardRedemptions)",
+    })
   })
 
   it("a list row the recording holds without its number, now PAD-10001 or more: no difference", () => {
@@ -178,6 +182,54 @@ describe("W89e (WQ133, brief item 4): the staff Orders list's rows gained the or
     expect(compareRecordings(list(row({ order_number: 'PAD-10001' })), list(row({ order_number: 'PAD-10002' })))).toEqual([
       { path: '.results[0][0].order_number', expected: 'PAD-10001', actual: 'PAD-10002' },
     ])
+  })
+
+  describe("W91a (brief item 2): a promo code's uses gained it too (w48-promo-codes-read.json)", () => {
+    const use = (extra: Row = {}): Row => ({ id: 'promo_code_redemptions#1', order_id: 'orders#1', discount_amount: '2.00', order_created_at: '<time>', customer_first_name: 'Sam', ...extra })
+
+    it('a use the recording holds without its number, now PAD-10001 or more: no difference', () => {
+      expect(compareRecordings(list(use()), list(use({ order_number: 'PAD-10001' })))).toEqual([])
+    })
+
+    it("anything else is a difference: not PAD-, under 10001, a row missing one of the use's fields, another field", () => {
+      for (const odd of ['10001', 'PAD-9999', null]) expect(compareRecordings(list(use()), list(use({ order_number: odd }))), String(odd)).toHaveLength(1)
+      for (const missing of ['order_created_at', 'customer_first_name', 'discount_amount']) {
+        const without: Row = Object.fromEntries(Object.entries(use()).filter(([name]) => name !== missing))
+        expect(compareRecordings(list(without), list({ ...without, order_number: 'PAD-10001' })), missing).toHaveLength(1)
+      }
+      expect(compareRecordings(list(use()), list(use({ orderNumber: 'PAD-10001' })))).toHaveLength(1)
+      expect(compareRecordings(list(use({ order_number: 'PAD-10001' })), list(use({ order_number: 'PAD-10002' })))).toHaveLength(1)
+    })
+  })
+
+  describe("W91a (brief item 2): a gift card's uses gained it too (w36-gift-card-redemptions.json)", () => {
+    // The recording's own use row, as w36-gift-card-redemptions.json holds it.
+    const use = (extra: Row = {}): Row => ({
+      id: 'gift_card_redemptions#1',
+      gift_card_id: '10000000-0000-4000-8000-000000000009',
+      order_id: 'orders#1',
+      booking_id: null,
+      event_booking_id: null,
+      amount_used: '5.00',
+      redeemed_at: '<time>',
+      ...extra,
+    })
+
+    it('a use the recording holds without its number, now PAD-10001 or more: no difference', () => {
+      expect(compareRecordings(list(use()), list(use({ order_number: 'PAD-10001' })))).toEqual([])
+    })
+
+    it("anything else is a difference: null (a use with no order), not PAD-, under 10001, a row missing one of the use's fields, another field", () => {
+      for (const odd of [null, '10001', 'PAD-9999']) {
+        expect(compareRecordings(list(use()), list(use({ order_number: odd }))), String(odd)).toEqual([{ path: '.results[0][0].order_number', expected: undefined, actual: odd }])
+      }
+      for (const missing of ['gift_card_id', 'amount_used', 'redeemed_at']) {
+        const without: Row = Object.fromEntries(Object.entries(use()).filter(([name]) => name !== missing))
+        expect(compareRecordings(list(without), list({ ...without, order_number: 'PAD-10001' })), missing).toHaveLength(1)
+      }
+      expect(compareRecordings(list(use()), list(use({ orderNumber: 'PAD-10001' })))).toHaveLength(1)
+      expect(compareRecordings(list(use({ order_number: 'PAD-10001' })), list(use({ order_number: 'PAD-10002' })))).toHaveLength(1)
+    })
   })
 })
 

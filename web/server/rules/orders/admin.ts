@@ -167,7 +167,8 @@ type OrderRow = OrderListRouteOutput[number]
 
 /**
  * getOrders (`GET orders`): the orders made on a day from `startDate` to `endDate` (each optional, both included),
- * with the payment status and source asked for, whose customer's name or email holds `search`, under the view asked
+ * with the payment status and source asked for, whose customer's name or email, or (W91a) whose number ("PAD-10052"),
+ * holds `search`, under the view asked
  * for (`upcoming`, `complete`, `all`; anything else, or nothing, is Needs action, the page's first view), newest
  * first. Each with its customer, its worked-out status and how it was paid, in words.
  */
@@ -181,8 +182,11 @@ export async function listOrders(db: Queryable, input: OrderListRouteInput, read
   if (input.search) {
     // One value each, as the staff app's driver bound them (a placeholder used twice bound the wrong value there).
     // W58 (W53 "For later" 4): `%` and `_` typed in a search match themselves.
+    // W91a (brief item 2): and the order's number, as the page shows it: "PAD-10052" and "10052" both find PAD-10052.
     const like = likeContaining(input.search)
-    where.push(`(c.first_name ILIKE ${params.add(like)} ESCAPE '\\' OR c.last_name ILIKE ${params.add(like)} ESCAPE '\\' OR c.email ILIKE ${params.add(like)} ESCAPE '\\')`)
+    where.push(
+      `(c.first_name ILIKE ${params.add(like)} ESCAPE '\\' OR c.last_name ILIKE ${params.add(like)} ESCAPE '\\' OR c.email ILIKE ${params.add(like)} ESCAPE '\\' OR ('PAD-' || o.order_number) ILIKE ${params.add(like)} ESCAPE '\\')`
+    )
   }
   if (input.view === 'upcoming') where.push(`NOT (${ORDER_NEEDS_ACTION_SQL}) AND (${ORDER_UPCOMING_SQL})`)
   else if (input.view === 'complete') where.push(`NOT (${ORDER_NEEDS_ACTION_SQL}) AND NOT (${ORDER_UPCOMING_SQL})`)

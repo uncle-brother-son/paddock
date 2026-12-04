@@ -123,7 +123,11 @@ describe('GET promo-codes and GET promo-codes/:promoCodeId/redemptions (the read
     expect(answer.data).toHaveLength(1)
     // W53 (migration 033, carried by the saved schema): discount_amount is numeric(10,2), so its text is to the penny.
     expect(answer.data?.[0]).toMatchObject({ id: redemption, customer_id: sam, customer_first_name: 'Sam', customer_last_name: 'Test', discount_amount: '2.00' })
-    expect(Object.keys(answer.data?.[0] ?? {}).sort()).toEqual(['created_at', 'customer_first_name', 'customer_id', 'customer_last_name', 'discount_amount', 'id', 'order_created_at', 'order_id'])
+    // W91a (brief item 2, a named difference): each use with its order's number, the Promo Codes page's name for it.
+    expect(Object.keys(answer.data?.[0] ?? {}).sort()).toEqual(['created_at', 'customer_first_name', 'customer_id', 'customer_last_name', 'discount_amount', 'id', 'order_created_at', 'order_id', 'order_number'])
+    const numbered = await db.query<{ number: string }>("SELECT 'PAD-' || order_number AS number FROM orders WHERE id = $1::uuid", [String(answer.data?.[0]?.['order_id'])])
+    expect(answer.data?.[0]?.['order_number']).toBe(numbered[0]?.number)
+    expect(answer.data?.[0]?.['order_number']).toMatch(/^PAD-\d{5,}$/)
     expect((await uses(fiver)).data).toEqual([])
     expect((await uses(UNKNOWN_ID)).data).toEqual([])
     expect((await uses('not-an-id')).data).toEqual([])

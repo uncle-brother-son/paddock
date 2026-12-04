@@ -329,6 +329,27 @@ describe('the order list: its fields and filters', () => {
     expect(row?.order_number).toBe(`PAD-${number?.n}`)
     expect(row?.order_number).toMatch(/^PAD-\d{5,}$/)
   })
+
+  it('W91a (brief item 2): a search finds an order by its number, as the page shows it ("PAD-10052", any case) or by its digits alone ("10052"); names and emails as before', async () => {
+    const first = await order(sam)
+    const second = await order(mo)
+    const numberOf = async (id: string) => (await db.query<{ n: string }>('SELECT order_number::text AS n FROM orders WHERE id = $1', [id]))[0]?.n ?? ''
+    const [n1, n2] = [await numberOf(first), await numberOf(second)]
+    expect(n1).toMatch(/^\d{5,}$/)
+    expect(n1).not.toBe(n2)
+    const ids = async (search: string) => (await listed({ view: 'all', search })).map((row) => row['id']).sort()
+    expect(await ids(`PAD-${n1}`)).toEqual([first])
+    expect(await ids(`pad-${n1}`)).toEqual([first])
+    expect(await ids(n1)).toEqual([first])
+    expect(await ids(`PAD-${n2}`)).toEqual([second])
+    expect(await ids(n2)).toEqual([second])
+    expect(await ids('PAD-')).toEqual([first, second].sort())
+    expect(await ids(`PAD-${n1}9`)).toEqual([])
+    // The other searches are as they were, and a filter still applies with a number.
+    expect(await ids('SAM')).toEqual([first])
+    expect(await ids('mo@example')).toEqual([second])
+    expect((await listed({ view: 'all', search: `PAD-${n1}`, orderSource: 'online' })).map((row) => row['id'])).toEqual([])
+  })
 })
 
 describe('how an order was paid, in words (lead call L9)', () => {

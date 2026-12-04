@@ -207,6 +207,12 @@ export const stuckOrderSchema = z.object({
   finding: changedElsewhereFindingSchema.nullable().optional(),
   /** W14b: what the manual close does for it; absent when nothing can be closed by hand. */
   close: stuckCloseTargetSchema.optional(),
+  /**
+   * W91a (brief item 2): the order's number, "PAD-10053", so the banner names it as the Orders list does. A field of
+   * its own and optional: a staff app from before W91a reads the line as before, and one with W91a's types still reads
+   * an older Worker's (it names the order by its short id then).
+   */
+  orderNumber: z.string().optional(),
 })
 export type StuckOrderOutput = z.infer<typeof stuckOrderSchema>
 
@@ -245,6 +251,8 @@ export const stuckClaimSchema = z.object({
   reason: z.string(),
   words: z.string(),
   close: stuckCloseTargetSchema.optional(),
+  /** W91a (brief item 2): the number of the order (`orderId`), "PAD-10053"; absent on a booking's claim. Optional, as stuckOrderSchema's. */
+  orderNumber: z.string().optional(),
 })
 export type StuckClaimOutput = z.infer<typeof stuckClaimSchema>
 
@@ -257,6 +265,8 @@ export const stuckRefundSchema = z.object({
   words: z.string(),
   /** W14c (W14b N1): a failed refund can be recorded as refunded by hand (`late_refund`). */
   close: stuckCloseTargetSchema.optional(),
+  /** W91a (brief item 2): an order's refund: the order's number, "PAD-10053"; absent on a flow's. Optional, as stuckOrderSchema's. */
+  orderNumber: z.string().optional(),
 })
 export type StuckRefundOutput = z.infer<typeof stuckRefundSchema>
 
@@ -267,6 +277,15 @@ export const stuckWarningSchema = z.object({
   warning: z.string(),
   /** W14b: a subscription left live can be recorded as sorted (`subscription_left`). */
   close: stuckCloseTargetSchema.optional(),
+  /**
+   * W91a (brief item 1): what the line is about, so the banner heads each kind with its own count: `payment` (an order
+   * or a booking change the automatic check finished with a warning), `subscription` (a subscription left live for an
+   * order) or `email` (an email the Worker gave up sending, W89f, whose `id` is its order's, or the email's own key when
+   * it had no order). Until W91a the banner counted all three as card payments. Optional, as `orderNumber`.
+   */
+  about: z.enum(['payment', 'subscription', 'email']).optional(),
+  /** W91a (brief item 2): the order's number, "PAD-10053"; absent on a flow's, and on an email that had no order. */
+  orderNumber: z.string().optional(),
 })
 export type StuckWarningOutput = z.infer<typeof stuckWarningSchema>
 
@@ -293,6 +312,8 @@ export const stuckWatchedSchema = z.object({
   at: z.string(),
   words: z.string(),
   close: stuckCloseTargetSchema.optional(),
+  /** W91a (brief item 2): the number of the order (`orderId`), "PAD-10053"; absent when the refund names no order. Optional, as stuckOrderSchema's. */
+  orderNumber: z.string().optional(),
 })
 export type StuckWatchedOutput = z.infer<typeof stuckWatchedSchema>
 

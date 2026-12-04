@@ -34,9 +34,9 @@ const round2 = (n: number): number => Math.round(n * 100) / 100
 const iso = (value: unknown): string => (value instanceof Date ? value.toISOString() : String(value ?? ''))
 const name = (row: { first_name: string; last_name: string }): string => `${row.first_name} ${row.last_name}`.trim()
 
-/** Every order with money owed: its own, or (W86c2) an event booking's it paid for, both together. */
+/** Every order with money owed: its own, or (W86c2) an event booking's it paid for, both together. W91a: with its number. */
 const ORDERS_OWED_SQL = `
-SELECT o.id, o.customer_id, ${ORDER_OWED_TOTAL_SQL}::text AS owed, c.first_name, c.last_name
+SELECT o.id, o.customer_id, ${ORDER_OWED_TOTAL_SQL}::text AS owed, c.first_name, c.last_name, 'PAD-' || o.order_number AS order_number
 FROM orders o
 JOIN customers c ON c.id = o.customer_id
 WHERE ${ORDER_OWED_TOTAL_SQL} > 0
@@ -137,7 +137,7 @@ export async function moneyOwedList(db: Queryable, { now = Date.now }: { now?: (
   }
   const timing = (owedSince: string | null): Pick<MoneyOwedItem, 'owedSince' | 'daysOwed'> => ({ owedSince, daysOwed: owedSince ? daysBetween(owedSince, at) : null })
 
-  for (const row of await db.query<{ id: string; customer_id: string; owed: string; first_name: string; last_name: string }>(ORDERS_OWED_SQL)) {
+  for (const row of await db.query<{ id: string; customer_id: string; owed: string; first_name: string; last_name: string; order_number: string | null }>(ORDERS_OWED_SQL)) {
     const eventBookings = (await db.query<{ id: string; event_id: string; name: string; starts_at: unknown; status: string }>(ORDER_EVENT_BOOKINGS_SQL, [row.id])).map(
       (found): MoneyOwedEventBooking => ({ eventBookingId: found.id, eventId: found.event_id, eventName: found.name, startsAt: iso(found.starts_at), status: found.status })
     )
@@ -154,6 +154,8 @@ export async function moneyOwedList(db: Queryable, { now = Date.now }: { now?: (
         ...timing(owedSince),
         ...(eventBookings.length > 0 ? { eventBookings } : {}),
         where: eventBookings.length > 0 ? MONEY_OWED_WORDS.orderWithEvent : MONEY_OWED_WORDS.order,
+        // W91a (brief item 2): its number, for the list's name of it.
+        ...(row.order_number ? { orderNumber: row.order_number } : {}),
       },
     })
   }

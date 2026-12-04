@@ -40,3 +40,5 @@ export * from './website-order'
 export * from './order-view'
 // W90d5: staff's Send waiver email, last, for the same reason.
 export * from './waiver-email'
+// W91a: the staff Orders page's order detail (every line, the payments in parts, delivery), last, for the same reason.
+export * from './order-detail'

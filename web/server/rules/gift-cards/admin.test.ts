@@ -571,7 +571,8 @@ describe('the list and the history', () => {
         expect(listed).toHaveLength(3)
         for (const row of listed) expect(Object.keys(row).sort()).toEqual([...GIFT_CARD_COLUMNS, 'purchaser_first_name', 'purchaser_last_name', 'purchaser_email', 'reactivate_refused'].sort())
         const history = await listGiftCardRedemptions(db, ID.giftCard)
-        expect(history.map((row) => Object.keys(row).sort())).toEqual([['amount_used', 'booking_id', 'event_booking_id', 'gift_card_id', 'id', 'order_id', 'redeemed_at']])
+        // W91a (brief item 2, a named difference): each use with its order's number.
+        expect(history.map((row) => Object.keys(row).sort())).toEqual([['amount_used', 'booking_id', 'event_booking_id', 'gift_card_id', 'id', 'order_id', 'order_number', 'redeemed_at']])
         const flagged = await setGiftCardPickedUp(db, W36_ID.pickupCard, true, { actor: { type: 'staff', id: ID.staff, canIssueRefunds: false }, requestId: 'w38-test' })
         expect(Object.keys(flagged.giftCard).sort()).toEqual([...GIFT_CARD_COLUMNS].sort())
         expect(JSON.stringify([listed, history, flagged])).not.toContain('not for the screen')
@@ -645,8 +646,13 @@ describe('the list and the history', () => {
       const answer = await redemptions(ID.giftCard)
       const rows = answer.body.data as Array<Record<string, unknown>>
       expect(rows.map((row) => row['amount_used'])).toEqual(['2.50', '5.00'])
-      expect(Object.keys(rows[1] ?? {}).sort()).toEqual(['amount_used', 'booking_id', 'event_booking_id', 'gift_card_id', 'id', 'order_id', 'redeemed_at'])
+      // W91a (brief item 2, a named difference): each use with its order's number, "PAD-…"; null for a use with no order.
+      expect(Object.keys(rows[1] ?? {}).sort()).toEqual(['amount_used', 'booking_id', 'event_booking_id', 'gift_card_id', 'id', 'order_id', 'order_number', 'redeemed_at'])
       expect(rows[1]).toMatchObject({ gift_card_id: ID.giftCard, order_id: placed.orderId, booking_id: null, event_booking_id: null })
+      const numbered = await db.query<{ number: string }>("SELECT 'PAD-' || order_number AS number FROM orders WHERE id = $1::uuid", [placed.orderId ?? null])
+      expect(rows[1]?.['order_number']).toBe(numbered[0]?.number)
+      expect(rows[1]?.['order_number']).toMatch(/^PAD-\d{5,}$/)
+      expect(rows[0]).toMatchObject({ order_id: null, order_number: null })
       expect(typeof rows[1]?.['redeemed_at']).toBe('string')
       expect((await redemptions(W36_ID.pickupCard)).body.data).toEqual([])
       expect((await redemptions(W36_ID.unknown)).body.data).toEqual([])

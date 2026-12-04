@@ -2635,6 +2635,7 @@ applied (below).
 |---|---|---|
 | `getOrders` | `GET orders` | Read |
 | `getOrderLineItems` | `GET orders/:orderId/lines` | Read |
+| `getOrderDetail` (W91a: the panel reads this one; no screen calls `getOrderLineItems` since) | `GET orders/:orderId/detail` | Read |
 | `setOrderLineItemFulfilled` | `POST orders/lines/:lineItemId/fulfilled` | C |
 | `getPaymentAttentionItems` | `GET overview/payment-attention` (unchanged; its read moved here from `bookings/admin.ts`) | Read |
 
@@ -4312,3 +4313,41 @@ say where the fields are now).
 - **What the buyer owes is unchanged** (`buyerOwes`): the quote's `contact.dateOfBirthNeeded` says when, a guest's name
   comes with it, the same words (18 or over: "Everyone must be 18 or over."), and the order asks the same. Held by
   `orders/checkout-quote.test.ts` "W90d3: the offer and a membership or pass already in the bag (WQ181)".
+
+## The staff Orders page: PAD numbers, every line, the payment in parts, delivery or collection (W91a)
+
+Brief W91a (the lead's notes of 2 Dec, gaps 1 to 5; W89e needs-decision 1, 30 Nov; WQ133). Reads only: no money moves,
+no rule changes, no migration. One new staff route with its own contract (`contracts/order-detail.ts`, exported
+last); additive, optional fields on four older reads (a staff app with W91a's types still reads an older Worker).
+
+- **The order panel** (`orders/order-detail.ts`, `GET /api/v1/staff/orders/:orderId/detail`, any active staff member,
+  through `adminRead` as the lines read; refusals in `ORDER_DETAIL_WORDS`): every line (the lines read's rows,
+  unchanged, and the add-ons bought with a booking from `addon_order_lines`, each straight after its booking's line, or
+  last when that line is on another order); a booking's places (who, and how each was paid) on its first line, a later
+  line naming the order that lists them; what each line adds to the total (`counts_for`: nothing for an add-on on a
+  credit, or a paid one an order before W05c counted inside its session line, by `ADDONS_INSIDE_LINE`); how it was
+  paid in parts (card with brand, last four and wallet, from the order's record; the refund rules' own card figures,
+  `loadOrderCardPortion`, with a membership's own payment apart (Q40); cash paid and handed back, `orderCashFigures`
+  beside `CASH_LEFT_SQL`; each gift card by its last four (W89a L12); store credit; pass, membership and add-on credits
+  by where they came from; the discount code); store credit given back on refunds as one figure; and Delivery (the
+  address, Standard or Express from the `order.create` row, the postage line's charge) or Collection. Both sums are
+  said, never made to fit: `lines_add_up` (the lines against `order_total`) and `paid_adds_up` (the money parts against
+  the total less the discount). Live on 4 Dec only legacy PAD-10002 and PAD-10006 fall short.
+- **PAD numbers** (`'PAD-' || order_number`): the stuck list names every order it lists by its number (one read for the
+  whole list, `ORDER_NUMBERS_SQL`; an id that isn't a uuid, such as an email's key, is never sent) on its checkout,
+  changed-elsewhere, claim, refund, warning and watched lines; the money list (`orderNumber`), a promo code's uses and a
+  gift card's uses (`order_number`, null for a use with no order) carry it; the Orders list's search finds an order by
+  "PAD-10052" or "10052" beside names and emails.
+- **What a warning is about** (brief item 1): each stuck-list warning says `about`: `payment`, `subscription` or
+  `email`, so the banner heads each kind with its own count (it counted all three as card payments).
+- **The recordings** (`testing/replay/compare.ts`): `order_number` on a promo code's uses and on a gift card's uses
+  (`w36-gift-card-redemptions`) is passed over as on the Orders list's rows (W89e), each on a row with that read's own
+  fields, only as `PAD-` and a whole number of 10001 or more (a gift card use's null, for no order, stays a
+  difference); the sweep's staff routes add the detail route.
+- Tests: `orders/order-detail.test.ts` (each live test order PAD-10046 to PAD-10059 in its own shape, every line and
+  every part adding up; the shapes no test order has; who may read it; the card words; the staff app's panel words on
+  the route's own answers); `orders/stuck-list-numbers.test.ts`; `orders/admin.test.ts` "W91a (brief item 2)";
+  the named differences in `orders/reconcile.test.ts`, `refunds/money-owed-list.test.ts`, `promo/admin.test.ts` and
+  `gift-cards/admin.test.ts`; `testing/replay-allowances.test.ts` "W91a"; `server/staff-app-helpers.test.ts` and
+  `server/staff-app-orders-page.test.ts` "W91a" (the thin call, the search, the banner's groups and words, the panel's
+  words, the stuck list's numbers through the staff app).

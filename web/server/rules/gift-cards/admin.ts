@@ -245,13 +245,18 @@ export async function listGiftCards(db: Queryable, search: string | undefined): 
   }))
 }
 
-/** getGiftCardRedemptions: one card's uses, newest first. A card that doesn't exist has none, as before. */
+/**
+ * getGiftCardRedemptions: one card's uses, newest first. A card that doesn't exist has none, as before. W91a (brief
+ * item 2): each with its order's number ("PAD-10052"), null for a use with no order.
+ */
 export async function listGiftCardRedemptions(db: Queryable, giftCardId: string): Promise<GiftCardRedemptionRow[]> {
   const rows = await db.query<GiftCardRedemptionRow>(
-    `SELECT id, gift_card_id, order_id, booking_id, event_booking_id, amount_used::text AS amount_used, redeemed_at
-     FROM gift_card_redemptions
-     WHERE gift_card_id = $1::uuid
-     ORDER BY redeemed_at DESC, id`,
+    `SELECT r.id, r.gift_card_id, r.order_id, r.booking_id, r.event_booking_id, r.amount_used::text AS amount_used, r.redeemed_at,
+            'PAD-' || o.order_number AS order_number
+     FROM gift_card_redemptions r
+     LEFT JOIN orders o ON o.id = r.order_id
+     WHERE r.gift_card_id = $1::uuid
+     ORDER BY r.redeemed_at DESC, r.id`,
     [giftCardId]
   )
   return rows.map((row) => withTimes(row, ['redeemed_at']))

@@ -1688,6 +1688,8 @@ describe('staff app helpers', () => {
       ],
       ['getOrderLineItems', { orderId: ID }, 'GET', `/api/v1/staff/orders/${ID}/lines`, {}],
       ['setOrderLineItemFulfilled', { lineItemId: ID, fulfilled: true }, 'POST', `/api/v1/staff/orders/lines/${ID}/fulfilled`, { body: { fulfilled: true } }],
+      // W91a (brief items 3 to 5): the order panel's read, a thin call like the lines read beside it.
+      ['getOrderDetail', { orderId: ID }, 'GET', `/api/v1/staff/orders/${ID}/detail`, {}],
     ]
 
     it.each(thin)('%s asks only the Worker, on its own route, and an inactive account is refused in the same words as before', async (name, params, method, route, sends) => {
@@ -1710,7 +1712,7 @@ describe('staff app helpers', () => {
       expect(query).not.toHaveBeenCalled()
     })
 
-    it('none of the three reads the database, the legacy resource or the old staff lookups any more, and getPaymentAttentionItems still calls its own route', () => {
+    it('none of them reads the database, the legacy resource or the old staff lookups any more, and getPaymentAttentionItems still calls its own route', () => {
       for (const [name] of thin) {
         const source = readFileSync(path.join(appDir, `backend/paddock/${name}.ts`), 'utf8')
         expect(source, name).not.toMatch(/paddockData|paddockBackendApi2|resolveStaffId|requireStaffId/)
@@ -1728,6 +1730,10 @@ describe('staff app helpers', () => {
       expect(sent().queryParams).toEqual({})
       rawRequest.mockResolvedValue(success([{ id: 'line', item_name: 'Soap (Large)' }]))
       expect(await (await fn('getOrderLineItems'))({ params: { orderId: ID }, user })).toEqual([{ id: 'line', item_name: 'Soap (Large)' }])
+      // W91a: the order panel's detail comes back as the Worker answers it (its route and method: the table above).
+      const detail = { order_id: ID, order_number: 'PAD-10053', lines: [], payments: [], delivery: null }
+      rawRequest.mockResolvedValue(success(detail))
+      expect(await (await fn('getOrderDetail'))({ params: { orderId: ID }, user })).toEqual(detail)
     })
 
     it('the tick answers `updated: true` with the line, as before', async () => {
@@ -1769,12 +1775,26 @@ describe('staff app helpers', () => {
       const component = (name: string) => readFileSync(path.join(appDir, 'frontend/components', name), 'utf8')
       const page = (name: string) => readFileSync(path.join(appDir, 'frontend/pages', name), 'utf8')
 
-      it('the Orders page has a Paid By column that shows the Worker\'s words for how each order was paid, and every full-width row spans the nine columns', () => {
+      // W91a (brief item 2), a named difference: an Order column (the order's number), so a full-width row spans ten.
+      it('the Orders page has a Paid By column that shows the Worker\'s words for how each order was paid, an Order column with its number, and every full-width row spans the ten columns', () => {
         const orders = page('OrdersPage.tsx')
         expect(orders).toContain('<TableHead>Paid By</TableHead>')
         expect(orders).toContain("{order.payment_method_label ?? '—'}")
-        expect(orders.split('colSpan={9}')).toHaveLength(4)
-        expect(orders).not.toContain('colSpan={8}')
+        expect(orders).toContain('<TableHead>Order</TableHead>')
+        expect(orders).toContain('{orderCell(order.order_number, order.id)}</TableCell>')
+        expect(orders.split('colSpan={10}')).toHaveLength(4)
+        expect(orders).not.toMatch(/colSpan=\{[89]\}/)
+      })
+
+      it('W91a (brief item 2): the Orders page searches names, emails and order numbers, through every order whatever the view', () => {
+        const orders = page('OrdersPage.tsx')
+        // Sent with every read of the list, as the Gift Cards page sends its search.
+        expect(orders.split('...(search.trim() ? { search: search.trim() } : {}),')).toHaveLength(3)
+        expect(orders).toContain('placeholder="Name, email or PAD-10052"')
+        // A search moves the page to All: an order found by its number may be complete or upcoming.
+        expect(orders).toMatch(/function applyFilters\(\) \{\s+if \(search\.trim\(\) && view !== 'all'\) \{\s+setView\('all'\)\s+runQuery\('all'\)\s+\} else \{\s+runQuery\(\)\s+\}\s+\}/)
+        expect(orders).toContain("if (e.key === 'Enter') applyFilters()")
+        expect(orders).toContain('<Button onClick={() => applyFilters()}>Apply Filters</Button>')
       })
 
       it("the line table shows the Worker's words when the tick is refused or throws, reads the list again either way, and has a way back from Fulfilled", () => {
@@ -5765,7 +5785,13 @@ describe('staff app helpers', () => {
 
     it('item 4: a watched payment is a line of its own, with its close only when the Worker offers one', () => {
       const banner = component('StuckPaymentsBanner.tsx')
-      expect(banner).toContain('{data?.watchedPayments?.map((item) => (')
+      // W91a (brief item 1), a named difference: one line for each, as before, but one whose watch ran out is listed
+      // under Card payments and one still watched last, under its own heading (it was one run of lines).
+      expect(banner).toContain('const watchedPaymentLine = (item: StuckWatchedPayment) => (')
+      expect(banner).toContain("const expiredPayments = (data?.watchedPayments ?? []).filter((item) => item.state === 'expired')")
+      expect(banner).toContain("const watchingPayments = (data?.watchedPayments ?? []).filter((item) => item.state === 'watching')")
+      expect(banner).toContain('{expiredPayments.map(watchedPaymentLine)}')
+      expect(banner).toContain('{watchingPayments.map(watchedPaymentLine)}')
       expect(banner).toContain('{watchedPaymentLabel(item)} · since {formatDateTime(item.since)}')
       expect(banner).toContain('{closeButton(item.close, watchedPaymentLabel(item), item.words)}')
       expect(banner).toContain('const listed = counts.payments + counts.memberships + counts.watching')
