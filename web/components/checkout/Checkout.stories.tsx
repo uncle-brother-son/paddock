@@ -76,9 +76,10 @@ type Frame = {
   quote: BagQuoteOutput
   /**
    * W90a3: an answer that follows what the page sends (the credit ticks); without it every ask gets `quote`. W90b2: it
-   * may come late (a promise) or not at all (null: the Worker or the network gave the quote no answer).
+   * may come late (a promise) or not at all (null: the Worker or the network gave the quote no answer). W90d8: told
+   * whether someone is signed in as it is asked (a guest who types the code is signed in from then on).
    */
-  answer?: (input: BagQuoteInput) => BagQuoteOutput | null | Promise<BagQuoteOutput | null>
+  answer?: (input: BagQuoteInput, signedIn: boolean) => BagQuoteOutput | null | Promise<BagQuoteOutput | null>
   signedIn?: boolean
   /**
    * W90b2: who is signed in, as the frame learns it, one state after another: the first as the page opens, the next
@@ -101,6 +102,8 @@ type Frame = {
   orders?: () => FakeOrders
   /** What the email check answers a guest (WQ140): on file, unless the story says it is a new email. */
   newEmail?: boolean
+  /** W90d8: the code typed is right (Supabase signs them in, and `accounts` moves on); left out, every code is wrong. */
+  codeRight?: boolean
   /**
    * W90d5 (the W90d4 review's S1): each event's own waiver as Sanity holds it, by the event's Sanity id, as the site's
    * server would answer `readEventWaiver` (app/waiver/actions.ts). Left out, or an event not in it: none to show.
@@ -123,7 +126,7 @@ const fakes = (): Faked => {
 /** W90b2: moves the story's sign-in on to its next state (`accounts`), as a sign-in or a log-out does. */
 let nextAccount: () => void = () => {}
 
-function Page({ bag, quote, answer, signedIn = false, accounts, quoteWaitMs, initial, checked = false, summaryOpen = false, contactStart = 'guest', smooth = false, stripe, orders, newEmail = false, extraWaivers = {}, details = BOB }: Frame) {
+function Page({ bag, quote, answer, signedIn = false, accounts, quoteWaitMs, initial, checked = false, summaryOpen = false, contactStart = 'guest', smooth = false, stripe, orders, newEmail = false, codeRight = false, extraWaivers = {}, details = BOB }: Frame) {
   const [made] = useState(() => {
     // The story's bag, once: a paid order's lines then leave it, as on the site (W90b2).
     bagStore.setState({ items: bag })
@@ -159,7 +162,7 @@ function Page({ bag, quote, answer, signedIn = false, accounts, quoteWaitMs, ini
   const [seams] = useState(() => ({
     ask: async (input: BagQuoteInput) => {
       made.quotesAsked.push(input)
-      return answer ? answer(input) : quote
+      return answer ? answer(input, loggedIn.current) : quote
     },
     token: async () => (loggedIn.current ? 'token' : null),
     readEventWaiver: async (sanityEventId: string) => {
@@ -194,7 +197,7 @@ function Page({ bag, quote, answer, signedIn = false, accounts, quoteWaitMs, ini
             made.codesSent.push(email)
             return 'sent'
           },
-          verifyCode: async () => 'wrong',
+          verifyCode: async () => (codeRight ? 'signed_in' : 'wrong'),
         }}
         stripe={made.stripe}
         orders={made.orders}
@@ -891,6 +894,11 @@ export const EmailOnFile: Story = {
     await canvas.findByText("This email already has an account. We've sent a 6-digit code to it. Enter it to carry on.")
     await expect(canvas.getByText('Sent to bob@gmail.com')).toBeVisible()
     await expect(canvas.getByRole('group', { name: 'Sign-in code' })).toBeVisible()
+    // W90d8: the field left, not a press: focus is not moved to the code (only a press takes them there). Checked once
+    // the check has wholly ended (Resend code pressable), and a moment more for any drawing after it.
+    await waitFor(() => expect(canvas.getByRole('button', { name: 'Resend code' })).not.toBeDisabled())
+    await pause(300)
+    await expect(document.activeElement).not.toBe(canvas.getByRole('textbox', { name: 'Digit 1 of 6' }))
   },
 }
 
@@ -1732,9 +1740,18 @@ export const ApplePayFigureChanged: Story = {
 
 const NEEDS_CODE = "This email already has an account. We've sent a 6-digit code to it. Enter it to carry on."
 
-/** WQ140: the Worker finds the email has an account when Pay is pressed (it was new when the page asked): the code is sent, and asked for in place in Contact. */
+/** W90d8 (WQ191): the code owed, in the notice above Pay (lib/checkout/words.ts `own.codeOwed`). */
+const CODE_OWED = 'Enter the 6-digit code we have sent to your email.'
+/** The first of the code's six fields, where Pay and the notice take someone who owes it. */
+const firstDigit = (canvas: Canvas) => canvas.getByRole('textbox', { name: 'Digit 1 of 6' })
+
+/**
+ * WQ140: the Worker finds the email has an account when Pay is pressed (it was new when the page asked): the code is
+ * sent, and asked for in place in Contact. W90d8 (WQ191): the notice above Pay lists it, and focus goes to its first
+ * field (until W90d8 nothing above Pay said so).
+ */
 export const EmailOnFileAtPay: Story = {
-  name: 'The email has an account after all, found at Pay: the code is sent (W90b, WQ140)',
+  name: 'The email has an account after all, found at Pay: the code is sent, listed above Pay, focus in it (W90b, WQ140, WQ191)',
   args: { ...PayByCardPaid.args, orders: () => fakeOrders({ order: [refusedWith(403, { reason: 'email_needs_code', message: NEEDS_CODE })] }) },
   globals: DESKTOP,
   play: async ({ canvas }) => {
@@ -1744,9 +1761,192 @@ export const EmailOnFileAtPay: Story = {
     await expect(canvas.getByText('Sent to sam@example.com')).toBeVisible()
     await expect(canvas.getByRole('group', { name: 'Sign-in code' })).toBeVisible()
     await expect(fakes().codesSent).toEqual(['sam@example.com'])
-    // Contact says it where the code is typed: not a second time above Pay.
-    await expect(canvas.queryByRole('alert')).toBeNull()
+    const notice = await canvas.findByRole('alert')
+    await expect(within(notice).getByRole('link', { name: CODE_OWED })).toBeVisible()
+    await waitFor(() => expect(document.activeElement).toBe(firstDigit(canvas)))
     await expect(bagStore.getState().items).toHaveLength(1)
+  },
+}
+
+/** A pass alone in the bag, the buyer's own fields filled in and the card typed: all that is left is the email's. */
+const PASS_ALONE_READY: Partial<CheckoutFields> = { ...READY_TO_PAY, buyer: { ...NO_PERSON, firstName: 'Ann', lastName: 'New', dateOfBirth: '02/02/1990' } }
+
+/**
+ * W90d8 (WQ191, Wayne's live test of 4 Dec): a pass alone, the email typed has an account, and Pay is pressed. The
+ * code is sent and asked for in Contact (its words as built); the notice above Pay lists it, Pay takes the customer to
+ * its first field, and no order is sent. Pay pressed again while it is owed sends nothing, asks nothing and sends no
+ * second code: it takes them back to it. The notice's link goes there too.
+ */
+export const PassAloneEmailOnFileAtPay: Story = {
+  name: 'A pass alone, the email has an account: Pay lists the code above it and takes them to it, nothing sent (WQ191)',
+  args: { ...PassAloneGuest.args, initial: PASS_ALONE_READY, orders: () => fakeOrders({ order: [PASS_AWAITING_PAYMENT] }) },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    const contact = await contactOf(canvas)
+    await typeCard(canvas)
+    await userEvent.click(payButton())
+    await waitFor(() => expect(contact).toHaveAttribute('data-state', 'email on file'))
+    await expect(within(contact).getByText(NEEDS_CODE)).toBeVisible()
+    const notice = await canvas.findByRole('alert')
+    await expect(within(notice).getAllByRole('link').map((link) => link.textContent)).toEqual([CODE_OWED])
+    await waitFor(() => expect(document.activeElement).toBe(firstDigit(canvas)))
+    // In view: below the header, above the window's foot.
+    const box = firstDigit(canvas).getBoundingClientRect()
+    await expect(box.top).toBeGreaterThanOrEqual(0)
+    await expect(box.bottom).toBeLessThanOrEqual(window.innerHeight)
+    // The words above the code are read as a screen reader enters it.
+    await expect(within(contact).getByRole('group', { name: 'Sign-in code' })).toHaveAccessibleDescription(NEEDS_CODE)
+    const { orders, emailChecks, codesSent } = fakes()
+    await expect(orders.sent).toEqual([])
+    await expect([emailChecks, codesSent]).toEqual([['sam@example.com'], ['sam@example.com']])
+    // Pay again, from Pay: nothing asked or sent again, and back to the code.
+    payButton().scrollIntoView({ block: 'center' })
+    ;(payButton() as HTMLElement).focus()
+    await userEvent.click(payButton())
+    await waitFor(() => expect(document.activeElement).toBe(firstDigit(canvas)))
+    await waitFor(() => expect(payButton()).not.toHaveAttribute('aria-busy', 'true'))
+    await expect([emailChecks, codesSent]).toEqual([['sam@example.com'], ['sam@example.com']])
+    await expect(orders.sent).toEqual([])
+    // The notice's link goes there too.
+    ;(payButton() as HTMLElement).focus()
+    await userEvent.click(within(canvas.getByRole('alert')).getByRole('link', { name: CODE_OWED }))
+    await waitFor(() => expect(document.activeElement).toBe(firstDigit(canvas)))
+    await expect(canvasElement.ownerDocument.location.hash).toBe('')
+    await expect(bagStore.getState().items).toHaveLength(1)
+  },
+}
+
+export const PassAloneEmailOnFileAtPayPhone: Story = {
+  name: 'A pass alone, the email has an account, phone: Pay lists the code and takes them to it (WQ191)',
+  args: PassAloneEmailOnFileAtPay.args,
+  globals: PHONE,
+  play: async ({ canvas }) => {
+    const contact = await contactOf(canvas)
+    await typeCard(canvas)
+    // The story's frame is as tall as the page, so nothing can be out of its window here: what the page is asked to
+    // bring into view is noted instead (with reduced motion, as here, the browser's own jump; Lenis's: the next story).
+    const broughtIntoView: Element[] = []
+    const scrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = function (this: Element, options?: boolean | ScrollIntoViewOptions) {
+      broughtIntoView.push(this)
+      scrollIntoView.call(this, options)
+    }
+    try {
+      await userEvent.click(payButton())
+      await waitFor(() => expect(contact).toHaveAttribute('data-state', 'email on file'))
+      await expect(within(await canvas.findByRole('alert')).getByRole('link', { name: CODE_OWED })).toBeVisible()
+      await waitFor(() => expect(document.activeElement).toBe(firstDigit(canvas)))
+    } finally {
+      Element.prototype.scrollIntoView = scrollIntoView
+    }
+    await expect(broughtIntoView).toContain(firstDigit(canvas))
+    const box = firstDigit(canvas).getBoundingClientRect()
+    await expect(box.top).toBeGreaterThanOrEqual(0)
+    await expect(box.bottom).toBeLessThanOrEqual(window.innerHeight)
+    await expect(fakes().orders.sent).toEqual([])
+  },
+}
+
+/** W90d8 (WQ191): with smooth scrolling running, Pay glides to the code as the notice's links glide to their fields (W90a3). */
+export const PassAloneEmailOnFileAtPayGlide: Story = {
+  name: 'A pass alone, the email has an account, smooth scrolling: Pay glides to the code (WQ191)',
+  args: { ...PassAloneEmailOnFileAtPay.args, smooth: true },
+  globals: PHONE,
+  play: async ({ canvas }) => {
+    await waitFor(() => expect(document.documentElement.classList.contains('lenis')).toBe(true))
+    const lenis = running?.lenis
+    if (!lenis) throw new Error('Lenis is not running in this story')
+    await contactOf(canvas)
+    await typeCard(canvas)
+    const asked: unknown[][] = []
+    const scrollTo = lenis.scrollTo.bind(lenis)
+    lenis.scrollTo = (target, options) => {
+      asked.push([target, options?.duration, options?.easing])
+      scrollTo(target, options)
+    }
+    try {
+      await userEvent.click(payButton())
+      await waitFor(() => expect(document.activeElement).toBe(firstDigit(canvas)))
+    } finally {
+      lenis.scrollTo = scrollTo
+    }
+    await expect(asked.at(-1)).toEqual([firstDigit(canvas), DURATION_LONG, EASE_SMOOTH])
+    await waitFor(() => expect(firstDigit(canvas).getBoundingClientRect().top).toBeGreaterThan(0), { timeout: 3000 })
+    await waitFor(() => expect(firstDigit(canvas).getBoundingClientRect().bottom).toBeLessThan(window.innerHeight), { timeout: 3000 })
+    await expect(fakes().orders.sent).toEqual([])
+  },
+}
+
+/** W90d8 (WQ191): a membership alone, the same: the code listed with any other problem, first, and nothing sent. */
+export const MembershipAloneEmailOnFileAtPay: Story = {
+  name: 'A membership alone, the email has an account: the code listed first above Pay, focus in it, nothing sent (WQ191)',
+  args: { ...MembershipAloneGuest.args, initial: { ...PASS_ALONE_READY, agreed: { terms: false, safety: false, eventWaiver: false, membership: true } }, orders: () => fakeOrders({ order: [PASS_AWAITING_PAYMENT] }) },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    const contact = await contactOf(canvas)
+    await typeCard(canvas)
+    await userEvent.click(payButton())
+    await waitFor(() => expect(contact).toHaveAttribute('data-state', 'email on file'))
+    const notice = await canvas.findByRole('alert')
+    // The Terms left unticked: listed after the code, which is Contact's and first.
+    await waitFor(() => expect(within(notice).getAllByRole('link').map((link) => link.textContent)).toEqual([CODE_OWED, 'Please accept the Terms & Conditions']))
+    await waitFor(() => expect(document.activeElement).toBe(firstDigit(canvas)))
+    await expect(fakes().orders.sent).toEqual([])
+    await expect(fakes().codesSent).toEqual(['sam@example.com'])
+  },
+}
+
+/**
+ * W90d8 (WQ191): the email's own arrow pressed (a membership or pass in the bag: Contact's InputWithSubmit). The field
+ * it was in goes as the code is asked for, so focus goes to the code's first field; nothing is listed above Pay until
+ * Pay is pressed.
+ */
+export const PassAloneEmailOnFileByTheArrow: Story = {
+  name: 'A pass alone, the email has an account, found by the email’s arrow: focus goes to the code (WQ191)',
+  args: { ...PassAloneGuest.args, initial: { ...PASS_ALONE_READY, email: '' } },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    const contact = await contactOf(canvas)
+    await userEvent.type(within(contact).getByRole('textbox', { name: 'Email' }), 'sam@example.com')
+    await userEvent.click(within(contact).getByRole('button', { name: 'Continue' }))
+    await waitFor(() => expect(contact).toHaveAttribute('data-state', 'email on file'))
+    await waitFor(() => expect(document.activeElement).toBe(firstDigit(canvas)))
+    await expect(canvas.queryByRole('alert')).toBeNull()
+    await expect(fakes().codesSent).toEqual(['sam@example.com'])
+  },
+}
+
+export const MembershipAloneEmailOnFileAtPayPhone: Story ={ name: 'A membership alone, the email has an account, phone (WQ191)', args: MembershipAloneEmailOnFileAtPay.args, globals: PHONE, play: MembershipAloneEmailOnFileAtPay.play! }
+
+/**
+ * W90d8 (WQ191): the code typed: signed in, the code is no longer listed, and Pay carries on with their login (the
+ * Worker's answer for someone signed in with a date of birth held asks nothing more).
+ */
+export const PassAloneCodeTypedThenPay: Story = {
+  name: 'A pass alone, the email has an account: the code typed, signed in, Pay carries on (WQ191)',
+  args: {
+    ...PassAloneGuest.args,
+    answer: (input, signedIn) => passAloneAnswerFor(signedIn ? 'signed in, date of birth held' : 'guest')(input),
+    accounts: [{ status: 'signed_out' }, BOB_SIGNED_IN],
+    codeRight: true,
+    initial: PASS_ALONE_READY,
+    orders: () => fakeOrders({ order: [PASS_AWAITING_PAYMENT], settle: [settled('paid')] }),
+  },
+  globals: DESKTOP,
+  play: async ({ canvas }) => {
+    const contact = await contactOf(canvas)
+    await typeCard(canvas)
+    await userEvent.click(payButton())
+    await waitFor(() => expect(document.activeElement).toBe(firstDigit(canvas)))
+    await userEvent.keyboard('123456')
+    await waitFor(() => expect(contact).toHaveAttribute('data-state', 'logged in'))
+    // Nothing is owed now: no notice.
+    await waitFor(() => expect(canvas.queryByRole('alert')).toBeNull(), { timeout: 3000 })
+    await expect(fakes().orders.sent).toEqual([])
+    await userEvent.click(payButton())
+    await waitFor(() => expect(getRouter().push).toHaveBeenCalled(), { timeout: 3000 })
+    const [order] = fakes().orders.sent
+    await expect([order?.address, order?.headers.authorization]).toEqual(['/api/v1/customer/orders', 'Bearer token'])
   },
 }
 

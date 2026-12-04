@@ -27,6 +27,8 @@ export function shownAt(path: string): string {
 export type OwnWords = {
   emailRequired: string
   emailInvalid: string
+  /** W90d8 (WQ191): a guest's email already has an account, and the code sent to it isn't typed yet. */
+  codeOwed: string
   firstName: string
   lastName: string
   terms: string
@@ -39,6 +41,11 @@ export type OwnWords = {
 export type OwnChecks = {
   /** A guest's email in Contact (signed in: none). */
   email: string | null
+  /**
+   * W90d8 (WQ191): a guest's email already has an account (Contact's State=email on file, WQ140): nothing is placed
+   * until the code sent to it is typed. Shown at the first of the code's fields ("contact.code").
+   */
+  codeOwed?: boolean
   /** Every person whose name is asked: their place ("bookings.0.guests.1") and the two halves as typed. */
   names: { path: string; firstName: string; lastName: string }[]
   /** The ticks Confirm shows (and Payment's membership agreement), and whether each is ticked. */
@@ -57,7 +64,7 @@ export type NamedField = { path: string; reason: string; message: string }
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 /**
- * Every problem that stops Pay, in the page's order: Contact's email first, then the Worker's fields as it lists them
+ * Every problem that stops Pay, in the page's order: Contact's email (or the code it was sent) first, then the Worker's fields as it lists them
  * (a person's last name beside their first), then the ticks. A name the quote already names (an empty name) isn't
  * named twice.
  */
@@ -72,6 +79,7 @@ export function problemsOf(quoteFields: BagCheckoutAnswer['fields'] | readonly N
     if (email === '') add('contact.email', words.emailRequired)
     else if (!EMAIL.test(email)) add('contact.email', words.emailInvalid)
   }
+  if (own.codeOwed) add('contact.code', words.codeOwed)
   const named = new Map(own.names.map((person) => [person.path, person]))
   for (const field of quoteFields) {
     const person = /^(.*)\.name$/.exec(field.path)?.[1]

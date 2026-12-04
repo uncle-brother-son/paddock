@@ -128,6 +128,17 @@ describe('what stops Pay (backend log 17)', () => {
     expect(problems.map((problem) => problem.path)).toEqual(['contact.email', 'bookings.3.guests.0.email', 'agreed.terms', 'somethingNew'])
   })
 
+  it("W90d8 (WQ191): lists the code an email on file owes first, Contact's, linked to the code's first field", () => {
+    const problems = problemsOf(
+      [{ path: 'buyer.dateOfBirth', reason: 'required', message: 'Enter a date of birth.' }],
+      own({ email: 'sam@example.com', codeOwed: true, ticks: [{ path: 'agreed.terms', ticked: false }], names: [{ path: 'buyer', firstName: 'Ann', lastName: '' }] }),
+      COPY.own
+    )
+    expect(problems.map((problem) => problem.path)).toEqual(['contact.code', 'buyer.lastName', 'buyer.dateOfBirth', 'agreed.terms'])
+    expect(problems[0]).toEqual({ path: 'contact.code', message: 'Enter the 6-digit code we have sent to your email.', fieldId: 'checkout-contact-code' })
+    expect(problemsOf([], own({ email: 'sam@example.com', codeOwed: false }), COPY.own)).toEqual([])
+  })
+
   it('asks for both halves of a name the quote takes as one', () => {
     const problems = problemsOf([], own({ names: [{ path: 'events.0.attendees.0', firstName: 'Bob', lastName: '' }] }), COPY.own)
     expect(problems).toEqual([{ path: 'events.0.attendees.0.lastName', message: COPY.own.lastName, fieldId: fieldIdOf('events.0.attendees.0.lastName') }])

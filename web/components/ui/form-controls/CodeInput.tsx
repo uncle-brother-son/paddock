@@ -19,6 +19,10 @@ type CodeInputProps = {
   invalid?: boolean
   /** The id of those words, so they are read with each field. */
   describedBy?: string
+  /** W90d8: the first field's id, so a link (CheckoutNotice) or a press can take someone to it. */
+  id?: string
+  /** W90d8: the id of words about the whole code (why it is asked), read once as a screen reader enters the six fields. */
+  about?: string
   className?: string
 }
 
@@ -32,7 +36,7 @@ type CodeInputProps = {
  * next field, Backspace clears a field and then goes back, Left and Right move between them, and a code pasted or
  * filled in by the phone ("one-time-code") fills them all. Anything that is not a digit is left out.
  */
-export function CodeInput({ label, value, onValue, invalid = false, describedBy, className }: CodeInputProps) {
+export function CodeInput({ label, value, onValue, invalid = false, describedBy, id, about, className }: CodeInputProps) {
   const fields = useRef<(HTMLInputElement | null)[]>([])
   const focus = (index: number) => fields.current[Math.max(0, Math.min(CODE_LENGTH - 1, index))]?.focus()
 
@@ -81,10 +85,11 @@ export function CodeInput({ label, value, onValue, invalid = false, describedBy,
   }
 
   return (
-    <div role="group" aria-label={label} data-code-input="" className={`flex gap-8 ${className ?? ''}`}>
+    <div role="group" aria-label={label} {...(about ? { 'aria-describedby': about } : {})} data-code-input="" className={`flex gap-8 ${className ?? ''}`}>
       {PLACES.map((index) => (
         <input
           key={index}
+          {...(index === 0 && id ? { id } : {})}
           ref={(field) => {
             fields.current[index] = field
           }}

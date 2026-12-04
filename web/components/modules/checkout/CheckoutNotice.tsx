@@ -32,19 +32,27 @@ const headerRoom = (): number => (document.querySelector<HTMLElement>('.frame-fi
  * running) the page jumps there.
  */
 function toField(event: MouseEvent<HTMLAnchorElement>, fieldId: string, lenis: Lenis) {
+  if (goToField(fieldId, lenis)) event.preventDefault()
+}
+
+/**
+ * Takes someone to a field as a link above Pay does (W90a3). W90d8 (WQ191): Pay uses it too, for the code an email on
+ * file owes. False: the field isn't on the page.
+ */
+export function goToField(fieldId: string, lenis: Lenis): boolean {
   const field = document.getElementById(fieldId)
-  if (!field) return
-  event.preventDefault()
+  if (!field) return false
   field.focus({ preventScroll: true })
   if (!lenis) {
     field.scrollIntoView({ block: 'center' })
-    return
+    return true
   }
   const middle = (window.innerHeight - field.getBoundingClientRect().height) / 2
   // The page may have grown since Lenis last measured it (the notice itself, an answer just drawn): measured now, or
   // it would stop short at the old end.
   lenis.resize()
   lenis.scrollTo(field, { offset: -Math.max(headerRoom(), middle), duration: DURATION_LONG, easing: EASE_SMOOTH })
+  return true
 }
 
 /**

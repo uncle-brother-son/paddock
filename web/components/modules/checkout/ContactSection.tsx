@@ -40,8 +40,11 @@ export type ContactSectionProps = {
   onEmail: (email: string) => void
   /** The email's own line: a wrong address, the Worker's or Supabase's words. */
   emailError?: string | null
-  /** Guest and membership states: the email is checked (WQ140) when the field is left, or its arrow pressed. */
-  onEmailDone: () => void
+  /**
+   * Guest and membership states: the email is checked (WQ140) when the field is left, or its arrow pressed (or Enter).
+   * W90d8: `pressed` says which (a press is taken on to the code's first field if the code is then asked).
+   */
+  onEmailDone: (pressed: boolean) => void
   emailNews: boolean
   onEmailNews: (on: boolean) => void
   /**
@@ -134,6 +137,7 @@ function BuyerFields({ buyer }: { buyer: ContactBuyer }) {
 export function ContactSection(props: ContactSectionProps) {
   const { state, email, onEmail, emailError = null, onEmailDone, emailNews, onEmailNews, buyer, busy = null } = props
   const messageId = useId()
+  const onFileId = useId()
 
   if (state === 'logged in') {
     return (
@@ -157,7 +161,7 @@ export function ContactSection(props: ContactSectionProps) {
     event.preventDefault()
     if (busy) return
     if (state === 'login') props.onSendCode()
-    else onEmailDone()
+    else onEmailDone(true)
   }
   const aside =
     state === 'guest' ? (
@@ -180,11 +184,25 @@ export function ContactSection(props: ContactSectionProps) {
         {aside}
       </div>
       <div className="flex flex-col gap-12">
-        {state === 'email on file' ? <p className="text-copy-12 text-text-primary">{COPY.emailOnFile}</p> : null}
+        {state === 'email on file' ? (
+          <p id={onFileId} className="text-copy-12 text-text-primary">
+            {COPY.emailOnFile}
+          </p>
+        ) : null}
         {inCode ? (
           <>
             <div className="flex flex-col gap-8">
-              <CodeInput label={COPY.code} value={props.code} onValue={props.onCode} invalid={props.wrongCode ?? false} {...(codeMessage ? { describedBy: messageId } : {})} />
+              {/* W90d8 (WQ191): the first field is where Pay and the notice above it take someone who owes the code; the
+                  words above say why it is asked, read as a screen reader enters the fields. */}
+              <CodeInput
+                label={COPY.code}
+                value={props.code}
+                onValue={props.onCode}
+                invalid={props.wrongCode ?? false}
+                id={fieldIdOf('contact.code')}
+                {...(state === 'email on file' ? { about: onFileId } : {})}
+                {...(codeMessage ? { describedBy: messageId } : {})}
+              />
               <div aria-live="assertive" className="empty:hidden">
                 {codeMessage ? (
                   <p id={messageId} className="text-copy-12 text-text-error">
@@ -207,7 +225,7 @@ export function ContactSection(props: ContactSectionProps) {
               iconNote={INFO_NOTES.email}
               value={email}
               onValue={onEmail}
-              onBlur={onEmailDone}
+              onBlur={() => onEmailDone(false)}
               error={emailError}
               id={fieldIdOf('contact.email')}
               aria-busy={busy === 'email' || undefined}

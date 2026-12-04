@@ -1,5 +1,6 @@
 'use client'
 
+import { useLenis } from 'lenis/react'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useStore } from 'zustand'
@@ -19,12 +20,12 @@ import { PaymentSection } from '@/components/modules/checkout/PaymentSection'
 import { useTurnstile } from '@/components/modules/checkout/useTurnstile'
 import { WalletButton } from '@/components/modules/checkout/WalletButton'
 import { InfoPopup, type InfoDocument } from '@/components/info/InfoPopup'
-import type { CheckoutNoticeContent } from '@/components/modules/checkout/CheckoutNotice'
+import { goToField, type CheckoutNoticeContent } from '@/components/modules/checkout/CheckoutNotice'
 import type { BagQuoteInput } from '@/contracts/bag'
 import { LinkButton } from '@/components/modules/checkout/parts'
 import { askDetails as askDetailsRoute, askEmailOnFile, type AskDetails, type AskEmail } from '@/lib/checkout/api'
 import { KEPT_STORAGE_KEYS } from '@/lib/checkout/attempt'
-import { problemAt, problemsOf, type NamedField, type OwnChecks, type Problem } from '@/lib/checkout/check'
+import { fieldIdOf, problemAt, problemsOf, type NamedField, type OwnChecks, type Problem } from '@/lib/checkout/check'
 import { typedDate } from '@/lib/checkout/dates'
 import { checkoutInput, NO_FIELDS, partyFor, type CheckoutFields, type Held, type PartyFields, type PayWith, type PersonFields } from '@/lib/checkout/form'
 import { offerValue, type Offer } from '@/lib/checkout/offers'
@@ -425,45 +426,66 @@ export function Checkout({
 
   /**
    * WQ140: a guest's email is checked (Turnstile's `email` token, the Worker's answer) when its field is left, its arrow
-   * pressed, or Pay pressed; one already on file is sent the code, in place. True: the guest can carry on.
+   * pressed, or Pay pressed; one already on file is sent the code, in place. 'go': the guest can carry on; 'code sent':
+   * the email has an account, and the code is now asked for in Contact (W90d8); 'stop': anything else.
    */
-  const checkEmail = async (): Promise<boolean> => {
+  const checkEmail = async (): Promise<'go' | 'code sent' | 'stop'> => {
     const email = fieldsRef.current.email.trim()
-    if (!looksLikeEmail(email)) return false
-    if (checkedEmail === email.toLowerCase()) return true
-    if (busy) return false
+    if (!looksLikeEmail(email)) return 'stop'
+    if (checkedEmail === email.toLowerCase()) return 'go'
+    if (busy) return 'stop'
     // W90b: an attempt of this tab's not yet settled keeps the guest's own new record, so their own email would read
     // as "on file" and be sent a code. It is settled first; while one is still held, the email isn't asked about.
     await settling.current
-    if (leaving.current || machine.held()) return false
+    if (leaving.current || machine.held()) return 'stop'
     setBusy('email')
     setEmailError(null)
     try {
       const turnstile = await emailCheck.token()
       if (!turnstile) {
         setEmailError(NOT_DRAWN.emailCheckFault)
-        return false
+        return 'stop'
       }
       const answer = await askEmail(email, turnstile)
       if (answer.kind === 'refused') {
         setEmailError(answer.message)
-        return false
+        return 'stop'
       }
       if (answer.kind === 'fault') {
         setEmailError(NOT_DRAWN.emailCheckFault)
-        return false
+        return 'stop'
       }
       if (!answer.onFile) {
         setCheckedEmail(email.toLowerCase())
-        return true
+        return 'go'
       }
       setBusy('send')
-      await sendTo(email, 'email on file')
-      return false
+      return (await sendTo(email, 'email on file')) ? 'code sent' : 'stop'
     } finally {
       setBusy(null)
     }
   }
+
+  /**
+   * W90d8 (WQ191): the code an email on file was sent is owed (Contact's State=email on file): nothing is placed until
+   * it is typed, and the notice above Pay lists it with the page's other problems (until W90d8 only Contact, at the
+   * top of the page, said so).
+   */
+  const codeOwed = !signedIn && flow === 'email on file'
+  /**
+   * W90d8 (WQ191): a press that ends on the code owed (Pay, the wallet's button, Contact's arrow) takes the customer to
+   * its first field, as the notice's link does: the page glides there and focus goes in it. Counted, so each press goes
+   * once, after the drawing that shows the code's fields.
+   */
+  const lenis = useLenis()
+  const [codeAsked, setCodeAsked] = useState(0)
+  const codeGoneTo = useRef(0)
+  const goToCode = () => setCodeAsked((now) => now + 1)
+  useEffect(() => {
+    if (codeAsked === codeGoneTo.current) return
+    codeGoneTo.current = codeAsked
+    goToField(fieldIdOf('contact.code'), lenis)
+  }, [codeAsked, lenis])
 
   const onCode = async (typed: string) => {
     setCode(typed)
@@ -615,6 +637,7 @@ export function Checkout({
   // --- What stops Pay.
   const own: OwnChecks = {
     email: signedIn ? null : fields.email,
+    codeOwed,
     names: [
       ...keptBookings.flatMap((index) => {
         const item = bookingItems[index]
@@ -732,11 +755,16 @@ export function Checkout({
       setCodeWords(shown.codes[0]?.message ?? null)
       setFields((now) => ({ ...now, codes: now.codes.filter((code) => !gone.has(code.trim().toUpperCase())) }))
     }
-    // WQ140: the email has an account after all: the code is sent, and asked for in place in Contact.
+    // WQ140: the email has an account after all: the code is sent, and asked for in place in Contact. W90d8 (WQ191):
+    // listed above Pay, and the customer is taken to it.
     if (shown.sendCode && !signedIn) {
       setCheckedEmail(null)
       setBusy('send')
-      void sendTo(fieldsRef.current.email.trim(), 'email on file').finally(() => setBusy(null))
+      void sendTo(fieldsRef.current.email.trim(), 'email on file')
+        .then((sent) => {
+          if (sent) goToCode()
+        })
+        .finally(() => setBusy(null))
     }
     if (shown.requote) setTurn((now) => now + 1)
   }
@@ -800,7 +828,17 @@ export function Checkout({
       show(before, NONE_KEPT)
       return before
     }
-    if (!signedIn && !(await checkEmail())) return null
+    if (!signedIn) {
+      // W90d8 (WQ191): the code already sent is owed: the customer is taken to it, and nothing is asked or sent again
+      // (until now the press asked about the email once more and sent another code, emptying what was typed of it).
+      if (codeOwed) {
+        goToCode()
+        return null
+      }
+      const email = await checkEmail()
+      if (email === 'code sent') goToCode()
+      if (email !== 'go') return null
+    }
     // W90b2 (S3): the answer to what this press holds, asked again here if the last ask failed, and never waited for
     // without end. With none, the page says so and the press ends.
     const answer = await answerFor(asked)
@@ -877,6 +915,8 @@ export function Checkout({
   const onWalletPress = (): boolean => {
     if (paying) return false
     startPress()
+    // W90d8 (WQ191): the code owed is one of the problems; the press takes the customer to it, as Pay does.
+    if (codeOwed) goToCode()
     if (!checkout || figuresShown === null || problems.length > 0) return false
     sheetShown.current = figuresShown
     earlyToken.current = tokenAhead(payCheck.token)
@@ -989,7 +1029,12 @@ export function Checkout({
               setEmailError(null)
             }}
             emailError={emailError ?? errorAt('contact.email')}
-            onEmailDone={() => void checkEmail()}
+            onEmailDone={(pressed) =>
+              void checkEmail().then((email) => {
+                // W90d8: the arrow (or Enter) asked; the field it was in has gone, so focus goes to the code's first field.
+                if (pressed && email === 'code sent') goToCode()
+              })
+            }
             emailNews={fields.emailNews}
             onEmailNews={(emailNews) => set({ emailNews })}
             buyer={

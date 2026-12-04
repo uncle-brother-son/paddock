@@ -183,6 +183,8 @@ export const CHECKOUT_COPY = {
   own: {
     emailRequired: 'Enter an email address.',
     emailInvalid: 'Enter a valid email address.',
+    /** W90d8 (WQ191, Wayne 4 Dec): not drawn; the words as the lead's decision line gives them. */
+    codeOwed: 'Enter the 6-digit code we have sent to your email.',
     firstName: 'Enter a first name.',
     lastName: 'Enter a last name.',
     /** Figma's sample, as drawn. */
