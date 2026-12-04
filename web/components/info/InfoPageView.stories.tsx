@@ -300,6 +300,143 @@ export const MixedSubHeadingsPhone: Story = {
   play: playMixed,
 }
 
+/**
+ * W91b (W91a noticed; WQ189's treatment): the links in an info page's text, as Sanity gives them, the way Terms' and
+ * Privacy's contact lines have them ("Email: info@…", "Website: www.…"); then a link before a full stop, one starting
+ * its paragraph before a comma, one in a bullet, and one link whose second word is bold (two spans of one link). Not
+ * Figma's words: this file's own.
+ */
+const linkSpan = (key: string, text: string, mark: string, more: string[] = []) => ({ _type: 'span' as const, _key: key, text, marks: [...more, mark] })
+const plainSpan = (key: string, text: string) => ({ _type: 'span' as const, _key: key, text, marks: [] as string[] })
+const external = (key: string, url: string) => ({ _key: key, _type: 'link' as const, link: { destination: 'external' as const, document: null, url, sectionId: null } })
+const linked = (key: string, children: ReturnType<typeof plainSpan>[], markDefs: ReturnType<typeof external>[], listItem: 'bullet' | null = null) => ({
+  _type: 'block' as const,
+  _key: key,
+  style: 'normal' as const,
+  listItem,
+  level: listItem ? 1 : null,
+  children,
+  markDefs,
+})
+const TERMS_LINKS = {
+  ...TERMS,
+  sections: [
+    {
+      key: 'tl',
+      heading: TERMS_HEADINGS[0]!,
+      body: [
+        linked('l1', [plainSpan('l1a', 'Email: '), linkSpan('l1b', 'info@thepaddockwellnessclub.co.uk', 'm1')], [external('m1', 'mailto:info@thepaddockwellnessclub.co.uk')]),
+        linked('l2', [plainSpan('l2a', 'Website: '), linkSpan('l2b', 'www.thepaddockwellnessclub.co.uk', 'm2')], [external('m2', 'https://www.thepaddockwellnessclub.co.uk')]),
+        linked('l3', [plainSpan('l3a', 'How we keep your details is in our '), linkSpan('l3b', 'Privacy Policy', 'm3'), plainSpan('l3c', '.')], [external('m3', '/info/privacy-policy')]),
+        linked('l4', [linkSpan('l4a', 'Lost & Found', 'm4'), plainSpan('l4b', ', or ask at the desk.')], [external('m4', '/info/lost-and-found-policy')]),
+        linked('l5', [plainSpan('l5a', 'Instagram: '), linkSpan('l5b', '@thepaddock', 'm5')], [external('m5', 'https://www.instagram.com/')], 'bullet'),
+        linked('l6', [plainSpan('l6a', 'Questions? '), linkSpan('l6b', 'Call ', 'm6'), linkSpan('l6c', 'us', 'm6', ['strong']), plainSpan('l6d', ' any day.')], [external('m6', 'tel:+441422000000')]),
+      ],
+    },
+    ...TERMS.sections.slice(1),
+  ],
+}
+
+/**
+ * W91b: how far the keyboard's ring round a link in running text stands clear of the letters before and after it on
+ * its line, in px: [before, after] (negative: over them). Each letter is the box a text range gives it, found through
+ * the paragraph in reading order (the words round a link are spans of their own). A letter on another line, or none,
+ * can't meet the ring: Infinity.
+ */
+function ringClearanceInText(link: HTMLElement): [number, number] {
+  const style = getComputedStyle(link)
+  const reach = Number.parseFloat(style.outlineOffset) + Number.parseFloat(style.outlineWidth)
+  const letters: Array<{ own: boolean; rect: DOMRect }> = []
+  const walker = document.createTreeWalker(link.closest('p') as HTMLElement, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.textContent ?? ''
+    for (let at = 0; at < text.length; at++) {
+      if (/\s/.test(text[at]!)) continue
+      const range = document.createRange()
+      range.setStart(node, at)
+      range.setEnd(node, at + 1)
+      letters.push({ own: link.contains(node), rect: range.getBoundingClientRect() })
+    }
+  }
+  const first = letters.findIndex((letter) => letter.own)
+  let last = first
+  while (letters[last + 1]?.own) last++
+  const lines = [...link.getClientRects()]
+  const firstLine = lines[0]!
+  const lastLine = lines[lines.length - 1]!
+  const onLine = (rect: DOMRect, line: DOMRect) => (rect.top + rect.bottom) / 2 > line.top && (rect.top + rect.bottom) / 2 < line.bottom
+  const before = letters[first - 1]
+  const after = letters[last + 1]
+  return [before && onLine(before.rect, firstLine) ? firstLine.left - reach - before.rect.right : Infinity, after && onLine(after.rect, lastLine) ? after.rect.left - (lastLine.right + reach) : Infinity]
+}
+
+/**
+ * W91b (WQ189, as Confirm's presses have it since W90d6): reached with the keyboard, each link in the text has the
+ * ring in the site's colour and width 1px out (the site's stands 2px out), with 2px of room before it and 4px after
+ * when a full stop or comma follows, 2px otherwise; none before a link that starts its paragraph, and none inside a
+ * link split by bold. The ring runs over no letter: at least half a pixel clear either side. The site's ring with no
+ * room ran 0.56px over the colon of "Email:" and "Website:" (measured live on Terms and Privacy), so this fails on it.
+ */
+const playLinkRings: Story['play'] = async ({ canvas, canvasElement }) => {
+  await expect(canvas.getByRole('heading', { level: 1, name: 'Terms & Conditions' })).toBeVisible()
+  await fontsIn()
+  const { cards } = parts(canvasElement)
+  const open = cards[0]!
+  await openCard(open)
+  const links = [...open.querySelectorAll<HTMLElement>('p a')]
+  await expect(links.map((link) => link.textContent)).toEqual(['info@thepaddockwellnessclub.co.uk', 'www.thepaddockwellnessclub.co.uk', 'Privacy Policy', 'Lost & Found', '@thepaddock', 'Call ', 'us'])
+  // [before, after] for each: the colons, the full stop, the start of a paragraph then the comma, the bullet's colon,
+  // and the split link (nothing between its two spans).
+  const room = [
+    ['2px', '2px'],
+    ['2px', '2px'],
+    ['2px', '4px'],
+    ['0px', '4px'],
+    ['2px', '2px'],
+    ['2px', '0px'],
+    ['0px', '2px'],
+  ]
+  const measured: Record<string, [number, number]> = {}
+  // From the section's heading to each link in turn with the keyboard, as a visitor moves.
+  ;(open.querySelector('button') as HTMLElement).focus()
+  for (const [index, link] of links.entries()) {
+    await userEvent.tab()
+    await expect(document.activeElement).toBe(link)
+    const style = getComputedStyle(link)
+    await expect([style.outlineStyle, style.outlineWidth, style.outlineOffset]).toEqual(['solid', '2px', '1px'])
+    await waitFor(() => expect(style.outlineColor).toBe(style.color))
+    await expect([style.marginLeft, style.marginRight], link.textContent ?? '').toEqual(room[index])
+    measured[link.textContent ?? ''] = ringClearanceInText(link)
+  }
+  // The split link's two spans meet each other, not other words: measured as one link elsewhere, so left out here.
+  const words = JSON.stringify(measured)
+  for (const [name, [before, after]] of Object.entries(measured)) {
+    if (name === 'Call ' || name === 'us') continue
+    await expect(before, `${name} before: ${words}`).toBeGreaterThanOrEqual(0.5)
+    await expect(after, `${name} after: ${words}`).toBeGreaterThanOrEqual(0.5)
+  }
+  // The ones with a word or a stop straight after them, on the same line, are measured on both sides (none skipped).
+  await expect([measured['Privacy Policy']?.[1], measured['Lost & Found']?.[1]].every(Number.isFinite), words).toBe(true)
+  await expect([measured['info@thepaddockwellnessclub.co.uk']?.[0], measured['@thepaddock']?.[0]].every(Number.isFinite), words).toBe(true)
+  await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
+}
+
+export const LinkRingsDesktop: Story = {
+  name: 'W91b: links in the text: the keyboard ring clears the words either side, desktop',
+  args: { page: TERMS_LINKS, slug: 'terms-and-conditions' },
+  globals: DESKTOP,
+  parameters: { nextjs: { appDirectory: true, navigation: { pathname: '/info/terms-and-conditions' } } },
+  play: playLinkRings,
+}
+
+export const LinkRingsPhone: Story = {
+  name: 'W91b: links in the text: the keyboard ring clears the words either side, phone',
+  args: { page: TERMS_LINKS, slug: 'terms-and-conditions' },
+  globals: PHONE,
+  parameters: { nextjs: { appDirectory: true, navigation: { pathname: '/info/terms-and-conditions' } } },
+  play: playLinkRings,
+}
+
 /** Privacy (2048:47162): 16 sections, the first of plain paragraphs; no closing text. */
 export const PrivacyDesktop: Story = {
   name: 'Privacy Policy, desktop (2048:47162)',

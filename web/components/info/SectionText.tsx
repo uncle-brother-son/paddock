@@ -1,26 +1,8 @@
-import type { ReactNode } from 'react'
-
 import { Icon } from '@/components/brand/Icon'
-import { TextLink } from '@/components/ui/TextLink'
+// One block's words, plain, bold and linked, drawn by the site's rich text (W91b: its own copy here is gone, so the
+// links here get the same room for their keyboard ring).
+import { Spans } from '@/components/ui/RichText'
 import type { SectionBlock } from '@/lib/info/view'
-import { linkHref } from '@/lib/sanity/links'
-
-/** One block's words: plain, bold (Bold 14's weight) and linked, as the site's rich text draws them (components/ui/RichText.tsx). */
-function Spans({ block }: { block: SectionBlock }) {
-  return block.children.map((span) => {
-    let words: ReactNode = span.text
-    for (const mark of span.marks) {
-      if (mark === 'strong') {
-        words = <strong className="font-medium">{words}</strong>
-        continue
-      }
-      const link = block.markDefs.find((definition) => definition._key === mark)?.link
-      const href = link ? linkHref(link) : null
-      if (href) words = <TextLink href={href}>{words}</TextLink>
-    }
-    return <span key={span._key}>{words}</span>
-  })
-}
 
 /** A sub-heading and the text under it (or the text before the first sub-heading, with none). */
 type Group = { key: string; heading: SectionBlock | null; parts: Array<{ key: string; list: boolean; blocks: SectionBlock[] }> }

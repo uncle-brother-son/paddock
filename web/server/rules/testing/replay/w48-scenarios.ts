@@ -1739,9 +1739,12 @@ function bookingAndOrderScenarios(): Scenario[] {
       await call('getOrders', { view: 'all', startDate: '2026-12-01', endDate: '2026-12-02' })
     }),
     // Each kind of line with its worked-out name: a seat and its towel, soap, a pass, a gift card, postage, an event.
-    g('order-lines-read', async ({ call, db }) => {
+    // W91b: read through getOrderDetail, the order panel's read since W91a, whose lines are these lines (listOrderLines);
+    // getOrderLineItems and its route are gone. An order that isn't there is refused (not found) where the lines read
+    // answered no lines.
+    g('order-lines-read', async ({ call, attempt, db }) => {
       const seat = await twoSeatsAndATowel({ call, db })
-      await call('getOrderLineItems', { orderId: seat.orderId })
+      await call('getOrderDetail', { orderId: seat.orderId })
       const shop = (await call('createOrder', {
         customerId: ID.customer,
         products: [{ productVariantId: ID.candleVariant, quantity: 1, unitPrice: 20, systemUnitPrice: 20 }],
@@ -1753,14 +1756,14 @@ function bookingAndOrderScenarios(): Scenario[] {
         // £20 candle + £10 robe + £50 pass + £60 gift card + £4.95 postage.
         payment: { method: 'cash', confirmedCashAmount: 144.95 },
       })) as { orderId: string }
-      await call('getOrderLineItems', { orderId: shop.orderId })
+      await call('getOrderDetail', { orderId: shop.orderId })
       const places = (await call('createOrder', {
         customerId: ID.customer,
         event: { eventId: ID.event, accountHolderAttending: true, guestsOver18Confirmed: true, attendees: [{ ...sam, isAccountHolder: true }, { ...alexGuest, isAccountHolder: false }] },
         payment: { method: 'cash', confirmedCashAmount: 80 },
       })) as { orderId: string }
-      await call('getOrderLineItems', { orderId: places.orderId })
-      await call('getOrderLineItems', { orderId: W48_ID.unknown })
+      await call('getOrderDetail', { orderId: places.orderId })
+      await attempt('getOrderDetail', { orderId: W48_ID.unknown })
     }),
     g('order-line-fulfilled-who-may', async (context) => {
       const { lineId } = await soapOrder(context)
@@ -1810,7 +1813,8 @@ function bookingAndOrderScenarios(): Scenario[] {
         await call('getAddonPrepChecklistForRange', range)
         await call('getWaiverGapsForRange', range)
         await call('getOrders', { view: 'all' })
-        await call('getOrderLineItems', { orderId })
+        // W91b: the order panel's read (getOrderDetail), where it was getOrderLineItems (gone with its route).
+        await call('getOrderDetail', { orderId })
         await call('getPaymentAttentionItems', {})
         await call('getSessionsForRange', range)
         await call('getServiceTypesForSlot', { startTime: '2026-11-12T10:00:00.000Z' })

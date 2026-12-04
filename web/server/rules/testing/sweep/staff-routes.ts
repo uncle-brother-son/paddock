@@ -212,10 +212,10 @@ const STAFF_PATTERNS: Array<{ pattern: RegExp; load: () => Promise<unknown>; par
   { pattern: /^\/api\/v1\/staff\/events\/attendees\/([^/]+)\/waiver$/, load: () => import('@/app/api/v1/staff/events/attendees/[attendeeId]/waiver/route'), params: (m) => ({ attendeeId: decodeURIComponent(m[1] ?? '') }) },
   { pattern: /^\/api\/v1\/staff\/events\/attendees\/([^/]+)\/waiver-email$/, load: () => import('@/app/api/v1/staff/events/attendees/[attendeeId]/waiver-email/route'), params: (m) => ({ attendeeId: decodeURIComponent(m[1] ?? '') }) },
   { pattern: /^\/api\/v1\/staff\/events\/([^/]+)\/attendees$/, load: () => import('@/app/api/v1/staff/events/[eventId]/attendees/route'), params: (m) => ({ eventId: decodeURIComponent(m[1] ?? '') }) },
-  // W53: the staff app's thin getOrderLineItems and setOrderLineItemFulfilled (`orders/lines/:lineItemId/...`: an
-  // order's own paths are `orders/:orderId/...`, never `orders/lines`). getOrders is the exact path above.
+  // W53: the staff app's thin setOrderLineItemFulfilled (`orders/lines/:lineItemId/...`: an order's own paths are
+  // `orders/:orderId/...`, never `orders/lines`). getOrders is the exact path above. W91b: getOrderLineItems and its
+  // route (`orders/:orderId/lines`) are gone; the order panel reads getOrderDetail (below).
   { pattern: /^\/api\/v1\/staff\/orders\/lines\/([^/]+)\/fulfilled$/, load: () => import('@/app/api/v1/staff/orders/lines/[lineItemId]/fulfilled/route'), params: (m) => ({ lineItemId: decodeURIComponent(m[1] ?? '') }) },
-  { pattern: /^\/api\/v1\/staff\/orders\/([^/]+)\/lines$/, load: () => import('@/app/api/v1/staff/orders/[orderId]/lines/route'), params: (m) => ({ orderId: decodeURIComponent(m[1] ?? '') }) },
   // W91a: the staff app's thin getOrderDetail (an order as the Orders page opens it).
   { pattern: /^\/api\/v1\/staff\/orders\/([^/]+)\/detail$/, load: () => import('@/app/api/v1/staff/orders/[orderId]/detail/route'), params: (m) => ({ orderId: decodeURIComponent(m[1] ?? '') }) },
   // W55 + W56: the catalogue's writes and the two reads with an id (a variant's stock history, a pass type's level

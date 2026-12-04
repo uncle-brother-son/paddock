@@ -299,7 +299,8 @@ export function orderLineName(row: Pick<RawOrderLine, 'item_type' | 'service_typ
 }
 
 /**
- * getOrderLineItems (`GET orders/:orderId/lines`): the order's lines, oldest first, each with what it sold (the
+ * An order's lines (getOrderLineItems' read, `GET orders/:orderId/lines`, until W91b removed that route; the order
+ * panel's detail read, order-detail.ts, lists them): the order's lines, oldest first, each with what it sold (the
  * service type, the product and its size, the plan, the pass type, the gift card and how it is handed over, the
  * add-on, the event with each place), its name, and the two summary sentences: an event line's cancelled places, and
  * a booking line's add-ons paid on this order that were removed. An id that names no order answers none.

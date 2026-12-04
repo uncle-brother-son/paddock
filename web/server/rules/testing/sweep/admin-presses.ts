@@ -37,7 +37,8 @@ export const W52_WRITES: ReadonlySet<string> = new Set(['setEventActive', 'setEv
 export const W52_FLAGS: ReadonlySet<string> = new Set(['setEventAttendeeCheckIn', 'setEventAttendeesCheckIn', 'setEventAttendeeWaiver'])
 export const W52_ACTIONS: ReadonlySet<string> = new Set([...W52_READS, ...W52_WRITES, ...W52_FLAGS])
 /** W53: the two order reads and the fulfilled tick. (getPaymentAttentionItems moved with W50; its read only changed files.) */
-export const W53_READS: ReadonlySet<string> = new Set(['getOrders', 'getOrderLineItems'])
+// W91b: getOrderLineItems is gone (its route too); the order panel reads getOrderDetail, a read below.
+export const W53_READS: ReadonlySet<string> = new Set(['getOrders'])
 export const W53_FLAGS: ReadonlySet<string> = new Set(['setOrderLineItemFulfilled'])
 export const W53_ACTIONS: ReadonlySet<string> = new Set([...W53_READS, ...W53_FLAGS])
 /** W55: products, add-ons and stock: the three reads and eight writes. (updateCatalogItemPrice's membership plan branch stays on the legacy route until W57.) */
@@ -97,8 +98,11 @@ export const CREATES: ReadonlySet<string> = new Set([
  * (its dialog has the words). They still come back so, and the replay reads them as answers, as recorded.
  */
 export const ONE_OFF_REASONS_ANSWERED: ReadonlySet<string> = new Set(['service_type_not_found', 'service_type_incomplete', 'slot_already_exists'])
-/** The moved reads GB14's recording makes with `call`, which stops at the first throw. */
-export const READS: ReadonlySet<string> = new Set(['getStaff', 'getPromoCodes', 'getPromoCodeRedemptions', ...W50_READS, ...W51_READS, ...W52_READS, ...W53_READS, ...W55_READS, ...W56_READS, ...W57_READS])
+/**
+ * The moved reads GB14's recording makes with `call`, which stops at the first throw. W91b: and getOrderDetail (W91a's
+ * order panel read, a thin call loaded as the staff app's own file), which GB14 reads where it read getOrderLineItems.
+ */
+export const READS: ReadonlySet<string> = new Set(['getStaff', 'getPromoCodes', 'getPromoCodeRedemptions', 'getOrderDetail', ...W50_READS, ...W51_READS, ...W52_READS, ...W53_READS, ...W55_READS, ...W56_READS, ...W57_READS])
 
 export type CreateAnswer = { created?: boolean; adjusted?: boolean; updated?: boolean; reason?: string; message?: string; noAnswer?: boolean } | null
 

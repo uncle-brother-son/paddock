@@ -493,7 +493,12 @@ export type AdminGetOrdersInput = z.infer<typeof adminGetOrdersInputSchema>
 export const adminGetOrdersOutputSchema = z.array(z.object({ id: z.string(), customer_id: z.string(), customer_first_name: z.string(), customer_last_name: z.string(), customer_email: z.string(), order_total: z.string(), payment_status: z.enum(['pending', 'paid', 'failed', 'refunded', 'partially_refunded']), order_source: z.enum(['online', 'staff_created']).nullable(), discount_amount: z.string().nullable(), promo_code: z.string().nullable(), stripe_payment_intent_id: z.string().nullable(), tracking_number: z.string().nullable(), shipping_status: z.string().nullable(), created_at: z.string(), updated_at: z.string(), payment_method: z.string().nullable(), refund_owed_amount: z.string(), shipping_address: z.record(z.string(), z.unknown()).nullable(), reader_payment: z.record(z.string(), z.unknown()).nullable(), computed_status: z.enum(['needs_action', 'upcoming', 'complete']) }))
 export type AdminGetOrdersOutput = z.infer<typeof adminGetOrdersOutputSchema>
 
-/** getOrderLineItems: GET orders/:orderId/lines. Level Read; W53. */
+/**
+ * getOrderLineItems: GET orders/:orderId/lines. Level Read; W53. W91b: the staff function and its route are gone (no
+ * screen called them since W91a). Kept: the order detail read's lines are these rows (order-detail.ts's
+ * orderDetailLineSchema, listOrderLines), and ADMIN_CONTRACTS keeps every step G function by name, as for
+ * generateUpcomingSessions.
+ */
 export const adminGetOrderLineItemsInputSchema = z.object({ orderId: z.string() })
 export type AdminGetOrderLineItemsInput = z.infer<typeof adminGetOrderLineItemsInputSchema>
 export const adminGetOrderLineItemsOutputSchema = z.array(z.object({ id: z.string(), order_id: z.string(), item_type: z.enum(['product', 'addon', 'booking', 'session_pass', 'membership', 'event', 'gift_card', 'postage']), quantity: z.number(), unit_price: z.string(), line_total: z.string(), booking_id: z.string().nullable(), product_variant_id: z.string().nullable(), membership_plan_id: z.string().nullable(), session_pass_type_id: z.string().nullable(), gift_card_id: z.string().nullable(), addon_id: z.string().nullable(), refunded_at: z.string().nullable(), refund_method: z.string().nullable(), restocked: z.boolean().nullable(), fulfillment_status: z.enum(['pending', 'fulfilled']).nullable(), system_unit_price: z.string().nullable(), price_override_reason: z.string().nullable(), discount_amount: z.string().nullable(), service_type_name: z.string().nullable(), product_name: z.string().nullable(), product_variant_size: z.string().nullable(), membership_plan_name: z.string().nullable(), session_pass_type_name: z.string().nullable(), gift_card_code: z.string().nullable(), gift_card_fulfillment_method: z.enum(['shipping', 'pickup', 'digital']).nullable(), gift_card_picked_up: z.boolean().nullable(), gift_card_shipped_at: z.string().nullable(), addon_name: z.string().nullable(), event_booking_id: z.string().nullable(), event_name: z.string().nullable(), event_starts_at: z.string().nullable(), event_attendees: z.array(z.object({ attendee_type: z.enum(['account_holder', 'guest']), name: z.string(), price_level: z.enum(['public', 'pre_herd', 'herd']), unit_price: z.union([z.string(), z.number()]), cancelled_at: z.string().nullable(), refunded_amount: z.union([z.string(), z.number()]), card_refunded_amount: z.union([z.string(), z.number()]), refund_method: z.enum(['card', 'credit', 'none']).nullable() })).nullable(), event_cancelled_at: z.string().nullable(), event_cancellation_summary: z.string().nullable(), addon_refund_summary: z.string().nullable(), payment_date_change_extra_days: z.number().nullable(), created_at: z.string(), item_name: z.string() }))
@@ -1095,12 +1100,14 @@ export type EventActiveRouteOutput = z.infer<typeof eventActiveRouteOutputSchema
  * `needs_disclaimer`, its own switch for the Sauna & Cold Plunge Disclaimer (the standard waiver; on unless staff turn
  * it off in Sanity). Off, a place's standard waiver is not asked for: it is never outstanding, a check-in doesn't wait
  * for it or mark it, and marking or revoking it is refused (`no_standard_waiver`); one signed before stays as it is.
+ * W91b (brief item 1): each booking says `order_number`, the number of the order that paid for it ("PAD-10056"; null
+ * with no order), so the owed bar's dialog names the whole order. Optional: an older Worker doesn't send it.
  */
 export const eventAttendeesRouteInputSchema = z.object({ eventId: z.string() })
 export type EventAttendeesRouteInput = z.infer<typeof eventAttendeesRouteInputSchema>
 export const eventAttendeesRouteOutputSchema = adminGetEventAttendeesOutputSchema.extend({
   event: adminGetEventAttendeesOutputSchema.shape.event.unwrap().extend({ needs_disclaimer: z.boolean() }).nullable(),
-  bookings: z.array(adminGetEventAttendeesOutputSchema.shape.bookings.element.extend({ refund_open: z.boolean() })),
+  bookings: z.array(adminGetEventAttendeesOutputSchema.shape.bookings.element.extend({ refund_open: z.boolean(), order_number: z.string().nullable().optional() })),
 })
 export type EventAttendeesRouteOutput = z.infer<typeof eventAttendeesRouteOutputSchema>
 
@@ -1160,10 +1167,6 @@ export type OrderListRouteInput = z.infer<typeof orderListRouteInputSchema>
  */
 export const orderListRouteOutputSchema = z.array(adminGetOrdersOutputSchema.element.extend({ payment_method_label: z.string().nullable(), order_number: z.string() }))
 export type OrderListRouteOutput = z.infer<typeof orderListRouteOutputSchema>
-
-/** `GET orders/:orderId/lines`: getOrderLineItems. An id that names no order answers no lines, as before. Answers adminGetOrderLineItemsOutputSchema. */
-export const orderLinesRouteInputSchema = z.object({ orderId: z.string() })
-export type OrderLinesRouteInput = z.infer<typeof orderLinesRouteInputSchema>
 
 /** `POST orders/lines/:lineItemId/fulfilled`: setOrderLineItemFulfilled, on and off. Answers the line's row. */
 export const orderLineFulfilledRouteInputSchema = z.object({ lineItemId: z.string(), fulfilled: z.boolean() })

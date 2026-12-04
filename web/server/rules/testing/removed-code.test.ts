@@ -71,6 +71,8 @@ const DELETED_STAFF_APP_FILES = [
     'globals.ts',
     'validatePromoCode.ts',
   ].map((file) => `backend/paddock/${file}`),
+  // W91b (Wayne's yes, 4 Dec; W91a noticed 3): no screen called it since W91a's order panel (getOrderDetail).
+  'backend/paddock/getOrderLineItems.ts',
 ]
 
 /** Every file deleted from the Worker. */
@@ -140,6 +142,8 @@ const DELETED_WORKER_FILES = [
   'app/api/test/route.ts',
   // W68a (Wayne's yes, 23 Nov): it only refused, and no screen called it.
   'app/api/v1/staff/catalog/service-types/[serviceTypeId]/price/route.ts',
+  // W91b (Wayne's yes, 4 Dec): getOrderLineItems' route; its read (listOrderLines) stays, for the order detail read.
+  'app/api/v1/staff/orders/[orderId]/lines/route.ts',
 ]
 
 /** Every route deleted, as a caller writes the path (W68a: `*` stands for one part of it, an id). */
@@ -179,6 +183,8 @@ const DELETED_ROUTES = [
   '/api/test',
   // W68a
   '/api/v1/staff/catalog/service-types/*/price',
+  // W91b
+  '/api/v1/staff/orders/*/lines',
 ]
 
 /** Names removed from both repos (W16, W25: each guard scanned both). */
@@ -401,7 +407,8 @@ describe('removed code stays removed (H-plan 3.1; W64a item 7: the five removal 
   it('every deleted file is gone, in both repos', () => {
     expect(DELETED_STAFF_APP_FILES.filter((file) => existsSync(path.join(appDir, file)))).toEqual([])
     expect(DELETED_WORKER_FILES.filter((file) => existsSync(path.join(workerDir, file)))).toEqual([])
-    expect([DELETED_STAFF_APP_FILES.length, DELETED_WORKER_FILES.length]).toEqual([49, 62])
+    // W91b: one more in each (getOrderLineItems and its route).
+    expect([DELETED_STAFF_APP_FILES.length, DELETED_WORKER_FILES.length]).toEqual([50, 63])
   })
 
   it('no code or test in the Worker imports a deleted Worker file (W65b)', () => {
@@ -465,6 +472,11 @@ describe('removed code stays removed (H-plan 3.1; W64a item 7: the five removal 
     // W68a: a route with an id in it, written with one or built; its neighbours are not it.
     for (const path of ['/api/v1/staff/catalog/service-types/10000000-0000-4000-8000-000000000002/price', '/api/v1/staff/catalog/service-types/${encodeURIComponent(String(itemId))}/price']) expect(deletedRouteIn(path), path).toBe('/api/v1/staff/catalog/service-types/*/price')
     for (const path of ['/api/v1/staff/catalog/service-types/x/active', '/api/v1/staff/catalog/tiers/x/price', '/api/v1/staff/catalog/session-pass-types/x/price', '/api/v1/staff/catalog/service-types/x/price-list']) expect(deletedRouteIn(path), path).toBeUndefined()
+    // W91b: the lines route as getOrderLineItems built it; the order's routes that stay (the detail, the fulfilled tick) are not it.
+    expect(deletedRouteIn('/api/v1/staff/orders/${encodeURIComponent(String(orderId))}/lines')).toBe('/api/v1/staff/orders/*/lines')
+    for (const path of ['/api/v1/staff/orders/x/detail', '/api/v1/staff/orders/lines/x/fulfilled', '/api/v1/staff/orders/${encodeURIComponent(String(lineItemId))}/lines-fulfilled']) expect(deletedRouteIn(path), path).toBeUndefined()
+    expect(routesServing('/api/v1/staff/orders/0f0f0f0f-0000-4000-8000-000000000000/detail')).toHaveLength(1)
+    expect(routesServing('/api/v1/staff/orders/lines/0f0f0f0f-0000-4000-8000-000000000000/fulfilled')).toHaveLength(1)
     // W65b: an import of a deleted Worker file, by alias or relative path; the live London time helpers are not it.
     const importing = "import { getLondonOffsetMinutes } from '@/lib/london-time'\nimport { listPaymentIntentRefunds } from './payment-intent-refunds'\nimport { londonWallClockToUtc } from '@/server/rules/time/london-time'"
     expect(deletedWorkerImportsIn(path.join(workerDir, 'server/rules/payments/terminal.ts'), importing)).toEqual(['@/lib/london-time', './payment-intent-refunds'])

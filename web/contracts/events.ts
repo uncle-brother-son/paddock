@@ -135,6 +135,8 @@ export const eventAttendeeBookingSchema = z.object({
    */
   order_id: id.nullable().optional(),
   refund_owed_amount: z.string().optional(),
+  /** W91b (brief item 1): that order's number, "PAD-10056" (null with no order), for the owed bar's dialog. */
+  order_number: z.string().nullable().optional(),
   attendees: z.array(eventAttendeeRowSchema),
 })
 export type EventAttendeeBooking = z.infer<typeof eventAttendeeBookingSchema>

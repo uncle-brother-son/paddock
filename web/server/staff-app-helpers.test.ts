@@ -1443,7 +1443,8 @@ describe('staff app helpers', () => {
         // W90d4 (WQ178): with the event's disclaimer switch.
         expect(list).toMatch(/const visibleBookings = useMemo\(\s+\(\) => visibleAttendeeBookings\(result\?\.bookings \?\? \[\], \{ search, filter, showCancelled, needsDisclaimer \}\),\s+\[result, search, filter, showCancelled, needsDisclaimer\]\s+\)/)
         expect(list).toContain('const refundOwed = refundOwedOn(b)')
-        expect(list).toMatch(/\{refundOwed > 0 && b\.order_id \? \(\s+<div className="px-4 py-3 border-b border-border">\s+<OrderOwedBar orderId=\{b\.order_id\} owed=\{refundOwed\} onChanged=\{onOwedChanged\} where="on this booking" lineOfOrder \/>/)
+        // W91b (item 1), a named difference: the bar is given the order's number for its dialog.
+        expect(list).toMatch(/\{refundOwed > 0 && b\.order_id \? \(\s+<div className="px-4 py-3 border-b border-border">\s+<OrderOwedBar orderId=\{b\.order_id\} orderNumber=\{b\.order_number\} owed=\{refundOwed\} onChanged=\{onOwedChanged\} where="on this booking" lineOfOrder \/>/)
       })
 
       it("W90d4 (WQ178): an event that doesn't ask for the Sauna & Cold Plunge Disclaimer: no place's standard waiver is outstanding on the list, its filter or the counts, and the page offers no Mark or Revoke for it; an older Worker's answer (no switch) asks, as before", async () => {
@@ -1686,9 +1687,9 @@ describe('staff app helpers', () => {
         '/api/v1/staff/orders',
         { queryParams: { startDate: '2026-11-20', endDate: '2026-11-26', paymentStatus: 'paid', orderSource: 'online', search: 'sam', view: 'all' } },
       ],
-      ['getOrderLineItems', { orderId: ID }, 'GET', `/api/v1/staff/orders/${ID}/lines`, {}],
+      // W91b (brief item 2): getOrderLineItems is gone, with its route (removed-code.test.ts holds both gone).
       ['setOrderLineItemFulfilled', { lineItemId: ID, fulfilled: true }, 'POST', `/api/v1/staff/orders/lines/${ID}/fulfilled`, { body: { fulfilled: true } }],
-      // W91a (brief items 3 to 5): the order panel's read, a thin call like the lines read beside it.
+      // W91a (brief items 3 to 5): the order panel's read, a thin call (it replaced the lines read, W91b).
       ['getOrderDetail', { orderId: ID }, 'GET', `/api/v1/staff/orders/${ID}/detail`, {}],
     ]
 
@@ -1728,8 +1729,6 @@ describe('staff app helpers', () => {
       rawRequest.mockResolvedValue(success([row]))
       expect(await (await fn('getOrders'))({ params: {}, user })).toEqual([row])
       expect(sent().queryParams).toEqual({})
-      rawRequest.mockResolvedValue(success([{ id: 'line', item_name: 'Soap (Large)' }]))
-      expect(await (await fn('getOrderLineItems'))({ params: { orderId: ID }, user })).toEqual([{ id: 'line', item_name: 'Soap (Large)' }])
       // W91a: the order panel's detail comes back as the Worker answers it (its route and method: the table above).
       const detail = { order_id: ID, order_number: 'PAD-10053', lines: [], payments: [], delivery: null }
       rawRequest.mockResolvedValue(success(detail))
@@ -3924,7 +3923,8 @@ describe('staff app helpers', () => {
           // W52: the figure is read by the list's own helper (utils/eventAttendance.ts), which the F1 rule shares.
           expect(source).toContain('const refundOwed = refundOwedOn(b)')
           expect(readFileSync(path.join(appDir, 'frontend/utils/eventAttendance.ts'), 'utf8')).toContain("return Number.parseFloat(booking.refund_owed_amount ?? '0') || 0")
-          expect(source).toMatch(/\{refundOwed > 0 && b\.order_id \? \(\s+<div className="px-4 py-3 border-b border-border">\s+<OrderOwedBar orderId=\{b\.order_id\} owed=\{refundOwed\} onChanged=\{onOwedChanged\} where="on this booking" lineOfOrder \/>/)
+          // W91b (item 1), a named difference: with the order's number for the dialog's whole-order line.
+          expect(source).toMatch(/\{refundOwed > 0 && b\.order_id \? \(\s+<div className="px-4 py-3 border-b border-border">\s+<OrderOwedBar orderId=\{b\.order_id\} orderNumber=\{b\.order_number\} owed=\{refundOwed\} onChanged=\{onOwedChanged\} where="on this booking" lineOfOrder \/>/)
           expect(source).toContain('onOwedChanged={reload}')
           // The bar is W28's own: its buttons need Issue refunds, checked again by the Worker.
           const bar = readFileSync(path.join(appDir, 'frontend/components/OrderOwedBar.tsx'), 'utf8')

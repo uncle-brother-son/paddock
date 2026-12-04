@@ -796,7 +796,8 @@ describe('W47: money still to refund, Resolve now with nothing listed, the banne
 
   it("W91a (brief item 2): the staff app names an order by its number, \"PAD-10053\", and an order with none by the start of its id (frontend/utils/orderName.ts)", async () => {
     const names = await import(/* @vite-ignore */ path.join(appDir, 'frontend/utils/orderName'))
-    expect(Object.keys(names).sort()).toEqual(['orderCell', 'orderName', 'shortOrderId'])
+    // W91b (item 1): and wholeOrderWords, for the event attendee list's owed dialog (held below).
+    expect(Object.keys(names).sort()).toEqual(['orderCell', 'orderName', 'shortOrderId', 'wholeOrderWords'])
     const id = 'abcdef12-3456-4789-8abc-def012345678'
     expect(names.shortOrderId(id)).toBe('abcdef12')
     expect(names.orderName('PAD-10053', id)).toBe('PAD-10053')
@@ -1049,6 +1050,31 @@ describe('W91a: the screens, read as source (the order panel and the banner)', (
     expect(banner).toContain("{item.orderNumber ? `${item.orderNumber}: ` : ''}")
     expect(banner).toContain('const order = warningOrderName(item)')
     expect(banner).not.toContain('.slice(0, 8)')
+  })
+})
+
+describe("W91b (brief item 1; W91a noticed 2): the event attendee list's owed dialog names the whole order by its number", () => {
+  it('"The whole order (PAD-10056)", and as before without a number (frontend/utils/orderName.ts)', async () => {
+    const { wholeOrderWords } = await import(/* @vite-ignore */ path.join(appDir, 'frontend/utils/orderName'))
+    expect(wholeOrderWords('PAD-10056')).toBe('The whole order (PAD-10056)')
+    // No order number (an older Worker's answer, or no order): today's words.
+    expect(wholeOrderWords(undefined)).toBe('The whole order')
+    expect(wholeOrderWords(null)).toBe('The whole order')
+    expect(wholeOrderWords('')).toBe('The whole order')
+  })
+
+  it("the bar takes the number from the attendee list's booking and puts it in both whole-order sentences; the Orders page's bar is given none", () => {
+    const bar = readFileSync(path.join(appDir, 'frontend/components/OrderOwedBar.tsx'), 'utf8')
+    const page = readFileSync(path.join(appDir, 'frontend/pages/EventAttendeesPage.tsx'), 'utf8')
+    const orders = readFileSync(path.join(appDir, 'frontend/pages/OrdersPage.tsx'), 'utf8')
+    expect(page).toContain('<OrderOwedBar orderId={b.order_id} orderNumber={b.order_number} owed={refundOwed}')
+    expect(bar).toContain('const wholeOrder = wholeOrderWords(orderNumber)')
+    expect(bar).toContain('? `${wholeOrder} still owes ${money(owed)}: ${money(owedOnRow)} ${where} and ${money(round2(owed - owedOnRow))} on the rest of the order.`')
+    expect(bar).toContain(': `${wholeOrder} now owes ${money(owed)}.`')
+    expect(bar).not.toContain('The whole order still owes')
+    expect(bar).not.toContain('The whole order now owes')
+    // The Orders page's bar is the order's own (no lineOfOrder): it has no whole-order line to name.
+    expect(orders).toContain('<OrderOwedBar orderId={order.id} owed={refundOwed} onChanged={owedMayHaveChanged} />')
   })
 })
 

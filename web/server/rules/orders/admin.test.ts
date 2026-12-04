@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { GET as linesRoute } from '@/app/api/v1/staff/orders/[orderId]/lines/route'
+import { GET as detailRoute } from '@/app/api/v1/staff/orders/[orderId]/detail/route'
 import { POST as fulfilledRoute } from '@/app/api/v1/staff/orders/lines/[lineItemId]/fulfilled/route'
 import { GET as listRoute } from '@/app/api/v1/staff/orders/route'
 import { adminGetOrderLineItemsOutputSchema, orderLineFulfilledRouteOutputSchema, orderListRouteOutputSchema } from '@/contracts'
@@ -112,7 +112,11 @@ async function get<T = unknown>(route: AdminRouteHandler, query: Record<string, 
 }
 const list = async (query: Record<string, string> = {}, email: string | null = JO) => get<Listed>(listRoute, query, {}, email)
 const listed = async (query: Record<string, string> = {}) => (await list(query)).data ?? []
-const linesOf = async (orderId: string, email: string | null = JO) => get<Listed>(linesRoute, {}, { orderId }, email)
+// W91b (brief item 2): the lines route is gone (no screen called it since W91a). Its read, listOrderLines, stays: the
+// order panel's detail read (order-detail.ts) lists its lines with it. So the lines are read here as the detail read
+// reads them, and GB14's refusals go through the detail route, the one the panel calls.
+const linesOf = async (orderId: string) => ({ status: 200, data: (await listOrderLines(db, orderId, staffReader())) as Listed })
+const detailOf = async (orderId: string, email: string | null = JO) => get<{ lines: Listed }>(detailRoute, {}, { orderId }, email)
 const tick = (lineItemId: string, fulfilled: boolean, email: string | null = JO, key?: string) =>
   pressRoute<Record<string, unknown>>(fulfilledRoute, 'POST', { email, params: { lineItemId }, body: { fulfilled }, ...(key !== undefined ? { key } : {}) })
 const refusedWith = (answer: AdminAnswer) => ({ status: answer.status, reason: answer.reason, words: answer.error?.message })
@@ -304,11 +308,12 @@ describe('the order list: its fields and filters', () => {
   it('GB14: an inactive account, a sign-in with no staff row and no sign-in at all are refused both reads, in the words every staff route gives; any active staff member may read', async () => {
     const id = await order(sam)
     await productLine(id)
-    for (const read of [() => list({ view: 'all' }, INA), () => linesOf(id, INA)]) expect(refusedWith(await read())).toMatchObject({ status: 403, words: INACTIVE })
-    for (const read of [() => list({ view: 'all' }, NOBODY), () => linesOf(id, NOBODY)]) expect(refusedWith(await read())).toMatchObject({ status: 401, words: NO_STAFF_ROW })
-    for (const read of [() => list({ view: 'all' }, null), () => linesOf(id, null)]) expect((await read()).ok).toBe(false)
+    // W91b: the second read is the order panel's (the detail route), where it was the lines route until W91b.
+    for (const read of [() => list({ view: 'all' }, INA), () => detailOf(id, INA)]) expect(refusedWith(await read())).toMatchObject({ status: 403, words: INACTIVE })
+    for (const read of [() => list({ view: 'all' }, NOBODY), () => detailOf(id, NOBODY)]) expect(refusedWith(await read())).toMatchObject({ status: 401, words: NO_STAFF_ROW })
+    for (const read of [() => list({ view: 'all' }, null), () => detailOf(id, null)]) expect((await read()).ok).toBe(false)
     expect((await list({ view: 'all' }, TIA)).data).toHaveLength(1)
-    expect((await linesOf(id, TIA)).data).toHaveLength(1)
+    expect((await detailOf(id, TIA)).data?.lines).toHaveLength(1)
   })
 
   it('the customer channel (the website, later) is only ever shown its own orders and their lines', async () => {

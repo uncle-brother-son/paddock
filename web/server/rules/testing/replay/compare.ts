@@ -467,22 +467,41 @@ export const laterNumberedColumn = (path: string, key: string, actual: unknown):
  * on a row that both sides read as one of those uses (it has `gift_card_id`, `amount_used` and `redeemed_at`, as only
  * that read's rows do), the same way. That read says null for a use with no order; no recording made before W91a holds
  * such a use in an answer, so null stays a difference there too.
+ *
+ * W91b (brief item 1): an event booking as the attendee list shows it (events.attendees' `.results[i].bookings[j]`,
+ * and the booking a place cancel answers, `.results[i].booking`, which its key's record also keeps:
+ * `.tables.api_idempotency.added[i].response.data.booking`) gained it too, for the owed bar's dialog. Passed over
+ * on a booking that both sides read as one (it has `ordered_at`, `customer_phone` and `attendees`, as only those do):
+ * as `PAD-` and a whole number of 10001 or more where the new side names an order (`order_id`), and as null where both
+ * sides name none (a booking whose order line is gone). Anything else is a difference.
  */
 export const LATER_ANSWER_FIELDS: Readonly<Record<string, string>> = {
-  order_number: "the staff Orders list (orders.list), a promo code's uses (promo.redemptions) and a gift card's uses (getGiftCardRedemptions)",
+  order_number:
+    "the staff Orders list (orders.list), a promo code's uses (promo.redemptions), a gift card's uses (getGiftCardRedemptions) and an event booking on the attendee list (events.attendees, and a place cancel's booking)",
 }
 const LIST_ANSWER_ROW_PATH = /^\.results\[\d+\]\[\d+\]$/
 const PROMO_USE_ROW_FIELDS = ['order_created_at', 'customer_first_name', 'discount_amount']
 const GIFT_CARD_USE_ROW_FIELDS = ['gift_card_id', 'amount_used', 'redeemed_at']
+// The answer itself, and a place cancel's answer as its key's record keeps it (api_idempotency's `response`).
+const EVENT_BOOKING_PATH = /^(?:\.results\[\d+\]\.(?:booking|bookings\[\d+\])|\.tables\.api_idempotency\.added\[\d+\]\.response\.data\.booking)$/
+const EVENT_BOOKING_FIELDS = ['ordered_at', 'customer_phone', 'attendees']
+const padNumber = (shown: unknown): boolean => {
+  const number = typeof shown === 'string' && /^PAD-\d+$/.test(shown) ? Number(shown.slice(4)) : Number.NaN
+  return Number.isSafeInteger(number) && number >= 10001
+}
 export const laterAnswerField = (path: string, key: string, expected: Row, actual: Row): boolean => {
-  if (!LIST_ANSWER_ROW_PATH.test(path) || !Object.hasOwn(LATER_ANSWER_FIELDS, key)) return false
+  if (!Object.hasOwn(LATER_ANSWER_FIELDS, key)) return false
+  if (EVENT_BOOKING_PATH.test(path) && EVENT_BOOKING_FIELDS.every((name) => name in expected && name in actual)) {
+    const named = actual['order_id']
+    if (typeof named === 'string') return padNumber(actual[key])
+    return named === null && expected['order_id'] === null && actual[key] === null
+  }
+  if (!LIST_ANSWER_ROW_PATH.test(path)) return false
   const orderListRow = 'computed_status' in expected && 'computed_status' in actual
   const promoUseRow = PROMO_USE_ROW_FIELDS.every((name) => name in expected && name in actual)
   const giftCardUseRow = GIFT_CARD_USE_ROW_FIELDS.every((name) => name in expected && name in actual)
   if (!orderListRow && !promoUseRow && !giftCardUseRow) return false
-  const shown = actual[key]
-  const number = typeof shown === 'string' && /^PAD-\d+$/.test(shown) ? Number(shown.slice(4)) : Number.NaN
-  return Number.isSafeInteger(number) && number >= 10001
+  return padNumber(actual[key])
 }
 
 /**
@@ -539,7 +558,8 @@ function walk(path: string, expected: unknown, actual: unknown, out: Difference[
       if (!(key in a) && laterColumnAtItsStart(path, key, b[key])) continue
       // W89b (migration 039): an order's number, which the recording's orders didn't have yet.
       if (!(key in a) && laterNumberedColumn(path, key, b[key])) continue
-      // W89e (WQ133): the staff Orders list's rows gained the order's number, which the recording's answers didn't have.
+      // W89e (WQ133): the staff Orders list's rows gained the order's number, which the recording's answers didn't have
+      // (W91a: and promo code and gift card uses; W91b: and an event booking on the attendee list).
       if (!(key in a) && laterAnswerField(path, key, a, b)) continue
       // W90d4 (WQ178): the event attendee list's event says whether it asks for the disclaimer, which the recording's
       // didn't; W90d5: so does each row of the events list.

@@ -159,10 +159,11 @@ describe("W89e (WQ133, brief item 4): the staff Orders list's rows gained the or
   const list = (...rows: Row[]): Recording => recording({}, [[...rows]])
 
   // W91a (brief item 2): and a promo code's uses, for the Promo Codes page, and a gift card's uses, for its history
-  // (the second and third reads named here).
-  it('names one answer field, of three reads', () => {
+  // (the second and third reads named here). W91b (brief item 1): and an event booking on the attendee list (the fourth).
+  it('names one answer field, of four reads', () => {
     expect(LATER_ANSWER_FIELDS).toEqual({
-      order_number: "the staff Orders list (orders.list), a promo code's uses (promo.redemptions) and a gift card's uses (getGiftCardRedemptions)",
+      order_number:
+        "the staff Orders list (orders.list), a promo code's uses (promo.redemptions), a gift card's uses (getGiftCardRedemptions) and an event booking on the attendee list (events.attendees, and a place cancel's booking)",
     })
   })
 
@@ -229,6 +230,63 @@ describe("W89e (WQ133, brief item 4): the staff Orders list's rows gained the or
       }
       expect(compareRecordings(list(use()), list(use({ orderNumber: 'PAD-10001' })))).toHaveLength(1)
       expect(compareRecordings(list(use({ order_number: 'PAD-10001' })), list(use({ order_number: 'PAD-10002' })))).toHaveLength(1)
+    })
+  })
+
+  describe('W91b (brief item 1): an event booking on the attendee list gained it too (w48-event-attendees-read.json, the w27 place cancels)', () => {
+    // The recordings' own booking, as w27-event-cancel-one-place-to-card.json holds it (its attendees left empty here).
+    const booking = (extra: Row = {}): Row => ({
+      id: 'event_bookings#1',
+      customer_id: 'seed:customer',
+      customer_first_name: 'Sam',
+      customer_last_name: 'Seed',
+      customer_email: 'sam@example.com',
+      customer_phone: null,
+      status: 'confirmed',
+      places: 2,
+      price_paid: '30.00',
+      ordered_at: '<time>',
+      cancelled_at: null,
+      cancel_reason: null,
+      order_id: 'orders#1',
+      refund_owed_amount: '0.00',
+      attendees: [],
+      ...extra,
+    })
+    const cancelled = (shown: Row): Recording => recording({}, [{ success: true }, { ok: true, booking: shown }])
+    const listed = (...shown: Row[]): Recording => recording({}, [{ event: null, checkInWindow: 'open', bookings: shown }])
+
+    it("a booking the recording holds without its number, now PAD-10001 or more, or null where neither side names an order: no difference", () => {
+      expect(compareRecordings(cancelled(booking()), cancelled(booking({ order_number: 'PAD-10001' })))).toEqual([])
+      expect(compareRecordings(listed(booking(), booking({ id: 'event_bookings#2' })), listed(booking({ order_number: 'PAD-10001' }), booking({ id: 'event_bookings#2', order_number: 'PAD-10437' })))).toEqual([])
+      expect(compareRecordings(cancelled(booking({ order_id: null })), cancelled(booking({ order_id: null, order_number: null })))).toEqual([])
+      // The place cancel's answer as its key's record keeps it (api_idempotency's response).
+      const kept = (shown: Row): Recording => recording({ api_idempotency: added({ id: 'api_idempotency#1', response: { ok: true, data: { ok: true, booking: shown } } }) })
+      expect(compareRecordings(kept(booking()), kept(booking({ order_number: 'PAD-10001' })))).toEqual([])
+      expect(compareRecordings(kept(booking()), kept(booking({ order_number: 'PAD-9999' })))).toEqual([
+        { path: '.tables.api_idempotency.added[0].response.data.booking.order_number', expected: undefined, actual: 'PAD-9999' },
+      ])
+      // Not on another table, nor deeper in a stored response.
+      expect(compareRecordings(recording({ event_bookings: added(booking()) }), recording({ event_bookings: added(booking({ order_number: 'PAD-10001' })) }))).toHaveLength(1)
+      const deeper = (shown: Row): Recording => recording({ api_idempotency: added({ id: 'api_idempotency#1', response: { data: { result: { booking: shown } } } }) })
+      expect(compareRecordings(deeper(booking()), deeper(booking({ order_number: 'PAD-10001' })))).toHaveLength(1)
+    })
+
+    it("anything else is a difference: not PAD-, under 10001, null beside an order, a number with no order, a row missing one of the booking's fields, deeper in the answer, another field", () => {
+      for (const odd of [null, '10001', 'PAD-9999', 10001]) {
+        expect(compareRecordings(cancelled(booking()), cancelled(booking({ order_number: odd }))), String(odd)).toEqual([{ path: '.results[1].booking.order_number', expected: undefined, actual: odd }])
+      }
+      expect(compareRecordings(cancelled(booking({ order_id: null })), cancelled(booking({ order_id: null, order_number: 'PAD-10001' })))).toHaveLength(1)
+      for (const missing of ['ordered_at', 'customer_phone', 'attendees']) {
+        const without: Row = Object.fromEntries(Object.entries(booking()).filter(([name]) => name !== missing))
+        expect(compareRecordings(cancelled(without), cancelled({ ...without, order_number: 'PAD-10001' })), missing).toHaveLength(1)
+      }
+      expect(compareRecordings(recording({}, [{ result: { booking: booking() } }]), recording({}, [{ result: { booking: booking({ order_number: 'PAD-10001' }) } }]))).toHaveLength(1)
+      expect(compareRecordings(cancelled(booking()), cancelled(booking({ orderNumber: 'PAD-10001' })))).toHaveLength(1)
+      // A recording that holds it is compared as any field.
+      expect(compareRecordings(cancelled(booking({ order_number: 'PAD-10001' })), cancelled(booking({ order_number: 'PAD-10002' })))).toEqual([
+        { path: '.results[1].booking.order_number', expected: 'PAD-10001', actual: 'PAD-10002' },
+      ])
     })
   })
 })

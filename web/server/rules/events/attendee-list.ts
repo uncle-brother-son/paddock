@@ -18,6 +18,10 @@
 // where until W86c2 it was its order's figure, which two events in one order would have shared (each row showing the
 // order's whole figure). `order_id` is still the order that paid for it: the owed bar's buttons act on that order, and
 // settle its own figure and its event bookings' together (orders/refund-lines.ts).
+//
+// W91b (brief item 1; W91a noticed 2): `order_number`, that order's number ("PAD-10056"), so the owed bar's dialog
+// names the whole order it speaks of. Null with no order (an order always has a number since migration 039). Both the
+// list and the booking a place cancel answers carry it.
 import 'server-only'
 import type { EventAttendeeBooking, EventAttendeeRow, EventAttendeesRouteOutput } from '@/contracts'
 import type { Queryable } from '@/server/db'
@@ -38,7 +42,8 @@ SELECT eb.id, eb.customer_id, c.first_name AS customer_first_name, c.last_name A
        COALESCE((SELECT min(o.created_at) FROM order_line_items oli JOIN orders o ON o.id = oli.order_id
                  WHERE oli.event_booking_id = eb.id), eb.created_at) AS ordered_at,
        eb.cancelled_at, eb.cancel_reason,
-       paid.order_id, eb.refund_owed_amount::text AS refund_owed_amount${more}
+       paid.order_id, eb.refund_owed_amount::text AS refund_owed_amount,
+       (SELECT 'PAD-' || o.order_number FROM orders o WHERE o.id = paid.order_id) AS order_number${more}
 FROM event_bookings eb
 JOIN customers c ON c.id = eb.customer_id
 LEFT JOIN LATERAL (

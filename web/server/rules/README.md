@@ -2543,7 +2543,9 @@ calls: `getEvents`, `setEventActive`, `setEventDetails`, `getEventAttendees`, `g
 - `GET events/:eventId/attendees`: the old answer, and on each booking `refund_open` (row 18): a refund of the
   booking's own money is still being checked (W52a: `refunds/claims.ts`, `eventBookingRefundOpenSql`; as first built
   it was any claim that held the order). With `refund_owed_amount` the screen says what a cancelled place's shortfall is now. Cancelled
-  bookings were always in the answer; the SCREEN now keeps one with money owed in view (F1).
+  bookings were always in the answer; the SCREEN now keeps one with money owed in view (F1). W91b: each booking also
+  says `order_number` ("PAD-10056"; null with no order), as does the booking a place cancel answers, so the owed bar's
+  dialog names the whole order it speaks of.
 - `GET events/today`: by the London day the event's stored digits show (`time/london-day-sql.ts`), with London's
   today from the database's clock (`LONDON_NOW_SQL`). `starts_at` is London wall-clock digits labelled UTC, as a
   session's times are; the old read already took the digits as UTC, so no answer changes. What is closed is the
@@ -2634,8 +2636,8 @@ applied (below).
 | Staff app function | Route | Level |
 |---|---|---|
 | `getOrders` | `GET orders` | Read |
-| `getOrderLineItems` | `GET orders/:orderId/lines` | Read |
-| `getOrderDetail` (W91a: the panel reads this one; no screen calls `getOrderLineItems` since) | `GET orders/:orderId/detail` | Read |
+| `getOrderLineItems` (gone at W91b, with its route; its read `listOrderLines` stays for the detail read) | ~~`GET orders/:orderId/lines`~~ (404) | Read |
+| `getOrderDetail` (W91a: the panel reads this one) | `GET orders/:orderId/detail` | Read |
 | `setOrderLineItemFulfilled` | `POST orders/lines/:lineItemId/fulfilled` | C |
 | `getPaymentAttentionItems` | `GET overview/payment-attention` (unchanged; its read moved here from `bookings/admin.ts`) | Read |
 

@@ -4,13 +4,31 @@ import { Icon } from '@/components/brand/Icon'
 import { linkHref } from '@/lib/sanity/links'
 import type { RichText as RichTextBlocks } from '@/lib/sanity/schemas'
 
-import { TextLink } from './TextLink'
+import { TextLink, type TextLinkRoom } from './TextLink'
 
 type Block = RichTextBlocks[number]
 
-/** One block's words: plain, bold (Bold 14's weight) and linked. A link to a page that isn't published is plain words (WQ24). */
-function Spans({ block }: { block: Block }) {
-  return block.children.map((span) => {
+/**
+ * W91b (WQ189's treatment, as W90d6 gave Confirm's presses): the room either side of a link in running text, so its
+ * keyboard ring (1px out) runs over no letter. The site's ring, 4px out with no room, ran 0.56px over the colon of
+ * "Email:" before Terms' and Privacy's links. 2px before; after, 4px when a full stop or comma follows straight on (it
+ * sits close to the word), 2px otherwise. None where there is no letter to keep clear: before a link that starts its
+ * block, and between two spans of one link (part of it in bold), where room would open a gap in the link's words.
+ */
+export function linkRoom(children: Block['children'], index: number, mark: string): TextLinkRoom {
+  const previous = children[index - 1]
+  const next = children[index + 1]
+  const before = !previous || previous.marks.includes(mark) ? 0 : 2
+  const after = next?.marks.includes(mark) ? 0 : /^[.,]/.test(next?.text ?? '') ? 4 : 2
+  return { before, after }
+}
+
+/**
+ * One block's words: plain, bold (Bold 14's weight) and linked. A link to a page that isn't published is plain words
+ * (WQ24). W91b: the info pages' section text (components/info/SectionText.tsx) draws its words with this too.
+ */
+export function Spans({ block }: { block: Pick<Block, 'children' | 'markDefs'> }) {
+  return block.children.map((span, index) => {
     let words: ReactNode = span.text
     for (const mark of span.marks) {
       if (mark === 'strong') {
@@ -19,7 +37,12 @@ function Spans({ block }: { block: Block }) {
       }
       const link = block.markDefs.find((definition) => definition._key === mark)?.link
       const href = link ? linkHref(link) : null
-      if (href) words = <TextLink href={href}>{words}</TextLink>
+      if (href)
+        words = (
+          <TextLink href={href} room={linkRoom(block.children, index, mark)}>
+            {words}
+          </TextLink>
+        )
     }
     return <span key={span._key}>{words}</span>
   })

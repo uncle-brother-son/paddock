@@ -22,6 +22,7 @@ import { fixtures, freezeNow, insert, startTestDatabase, unfreezeNow, type TestD
 import { WAIVER_METHODS } from '@/server/rules/waivers/methods'
 import { EVENT_ADMIN_NEW_REASONS, EVENT_ADMIN_NEW_WORDS, EVENT_ADMIN_WORDS } from './admin-failure-messages'
 import { checkInEventAttendees, getTodaysEvents, MAX_ATTENDEES_PER_CHECK_IN, setEventAttendeeWaiver, undoEventAttendeeCheckIn, type EventWaiverPress } from './attendance'
+import { loadEventAttendeeBooking } from './attendee-list'
 import { EVENT_WHOLE_CANCEL_NEW_WORDS } from './failure-messages'
 
 vi.setConfig({ testTimeout: 60_000 })
@@ -692,6 +693,21 @@ describe('the attendee list (GET events/:eventId/attendees)', () => {
       ['Alex Guest', 'guest', '40.00', true, 'email_link', 'pending', null],
     ])
     expect(list?.bookings[0]).toMatchObject({ customer_first_name: 'Sam', customer_last_name: 'Test', customer_email: 'sam@example.com' })
+  })
+
+  it("W91b (brief item 1; W91a noticed 2): each booking names its order's number for the owed bar's dialog, \"PAD-\" and the order's own; null with no order; the booking a place cancel answers names it too", async () => {
+    const eventId = await fixtures.event(db)
+    const first = await booked(eventId, sam, ['Sam Test', 'Alex Guest'], { order: true })
+    const second = await booked(eventId, mo, ['Mo Member'])
+    const [numbered] = await db.query<{ number: string }>("SELECT 'PAD-' || order_number AS number FROM orders WHERE id = $1::uuid", [first.orderId])
+    expect(numbered?.number).toMatch(/^PAD-\d{5,}$/)
+    expect((await listOf(eventId)).data?.bookings.map((booking) => [booking.id, booking.order_id, booking.order_number])).toEqual([
+      [first.bookingId, first.orderId, numbered?.number],
+      [second.bookingId, null, null],
+    ])
+    // The same read gives the booking a place cancel answers (cancel-places.ts), so it names the order too.
+    expect(await loadEventAttendeeBooking(db, first.bookingId)).toMatchObject({ order_id: first.orderId, order_number: numbered?.number })
+    expect(await loadEventAttendeeBooking(db, second.bookingId)).toMatchObject({ order_id: null, order_number: null })
   })
 
   it("an event that isn't there, and an id that isn't one, answer no event and no bookings, as before", async () => {
