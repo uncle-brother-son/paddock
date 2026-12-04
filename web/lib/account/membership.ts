@@ -1,0 +1,179 @@
+import type { CustomerMembership, CustomerMembershipPeriod } from '@/contracts/customer-account'
+import { dayMonthLine, londonDay, shortDayMonthLine, yearDayLine } from '@/lib/dates'
+import { pounds } from '@/lib/shop/money'
+
+import type { MembershipPresses } from './presses'
+import { ACCOUNT_MEMBERSHIP_COPY as COPY } from './words'
+
+// W92c: what the account's Membership page draws (MembershipCard, Figma 1104:19510, and its seven states), made from
+// the Worker's read (contracts/customer-account.ts) and nothing else. Words only: every figure and day is the Worker's,
+// written the site's one way (`pounds`, the date lines), and nothing is worked out here but which words to use.
+
+/** A line of the card: its name at the left, its value at the right ("Next payment | £45 on 12 November 2026"). */
+export type MembershipRowView = { key: string; label: string; value: string }
+
+/**
+ * A credit period: its title ("12 Oct - 12 Nov", only when the card shows more than one: Figma's Herd=yes card; with
+ * one, its tag sits beside "Session credits", as the Herd=no card), its tag ("2 of 4 left", "Unlimited") and a row for
+ * each session its credits paid for ("Used 29 October | Contrast Therapy"), newest first.
+ */
+export type MembershipPeriodView = { key: string; title: string | null; tag: string; used: MembershipRowView[] }
+
+/**
+ * A press the card offers. Drawn: Update card (primary on a failed payment), Cancel membership, Keep my membership,
+ * Rejoin (primary, on an ended card). Each but Rejoin waits for its slice (lib/account/presses.ts).
+ */
+export type MembershipActionView = { kind: 'update_card' | 'cancel' | 'keep' | 'rejoin'; words: string; primary: boolean }
+
+/**
+ * A MembershipCard: its title and StatusTag; under them, the day the credits reset; a failed payment's note (G7); the
+ * session credits by period; the add-on credits; the summary's rows; its presses.
+ */
+export type MembershipCardView = {
+  key: string
+  state: CustomerMembership['status']
+  title: string
+  tag: string
+  meta: string | null
+  /** G7: a failed payment's lines (what wasn't taken, and the next try; the bookings to pay), in order; none otherwise. */
+  failedNote: string[]
+  periods: MembershipPeriodView[]
+  addOnCredits: { tag: string; note: string | null } | null
+  rows: MembershipRowView[]
+  actions: MembershipActionView[]
+}
+
+/** "Your membership"; not drawn, with more than one: "Your memberships". */
+export const membershipHeading = (count: number): string => (count > 1 ? COPY.titleMany : COPY.title)
+
+/** "Core - 4 Sessions - Monthly": the plan's name and how it is paid. */
+const titleOf = (membership: CustomerMembership): string => `${membership.name} - ${membership.billing === 'yearly' ? COPY.yearly : COPY.monthly}`
+
+function tagOf(membership: CustomerMembership): string {
+  if (membership.status === 'ended') return COPY.ended
+  if (membership.status === 'payment_failed') return COPY.paymentFailed
+  if (membership.status === 'cancelling' && membership.endsOn) return COPY.ends(dayMonthLine(membership.endsOn))
+  return COPY.active
+}
+
+const periodTag = (period: CustomerMembershipPeriod): string =>
+  period.unlimited || period.credits === null || period.left === null ? COPY.unlimited : COPY.left(period.left, period.credits)
+
+function periodsOf(membership: CustomerMembership): MembershipPeriodView[] {
+  const titled = membership.sessionCredits.length > 1
+  return membership.sessionCredits.map((period) => ({
+    key: period.from,
+    title: titled ? COPY.period(shortDayMonthLine(period.from), shortDayMonthLine(period.until)) : null,
+    tag: periodTag(period),
+    used: period.used.map((use, index) => ({ key: `${use.on}-${index}`, label: COPY.used(dayMonthLine(use.on)), value: use.name })),
+  }))
+}
+
+/**
+ * G7, WQ194: "We couldn’t take £45 on 12 November. We’ll try again on 13 November." and "1 booking needs paying by 14
+ * November." Stripe's next try, or, when it won't try again, that the membership is about to end; nothing of a try when
+ * it couldn't be told. "Update your card to keep your membership." only once Update card is built.
+ */
+function failedNoteOf(membership: CustomerMembership, presses: MembershipPresses): string[] {
+  const failed = membership.paymentFailed
+  if (!failed) return []
+  const amount = failed.amount ? pounds(failed.amount) : null
+  const day = failed.dueOn ? dayMonthLine(failed.dueOn) : null
+  const couldnt = amount && day ? COPY.couldntTake(amount, day) : amount ? COPY.couldntTakeAmount(amount) : day ? COPY.couldntTakeOn(day) : COPY.couldntTakePayment
+  const next = failed.nextTry.kind === 'on' ? COPY.tryAgainOn(dayMonthLine(failed.nextTry.day)) : failed.nextTry.kind === 'none' ? COPY.lastTry : null
+  const first = [couldnt, next, presses.updateCard ? COPY.updateToKeep : null].filter((part): part is string => part !== null).join(' ')
+  if (failed.bookingsToPay <= 0) return [first]
+  const payBy = failed.payBy ? londonDay(failed.payBy) : null
+  return [first, COPY.bookingsToPay(failed.bookingsToPay, payBy ? dayMonthLine(payBy) : null)]
+}
+
+/**
+ * Add-on credits: a Herd member's "1 of 1 left" (what the plan gives; "3 credits" when it gives none or they hold more)
+ * with "Available to spend in your next booking" while any is left; before the Herd, "1 credit" and the day they unlock.
+ * Not drawn: while a payment has failed nothing is spendable (a membership gives credit only while it is active:
+ * server/rules/credits/credit-options.ts), so the Herd member's note is left off; the credits stay theirs.
+ */
+function addOnCreditsOf(membership: CustomerMembership): MembershipCardView['addOnCredits'] {
+  const credits = membership.addOnCredits
+  const herd = membership.herd
+  if (!credits || !herd) return null
+  if (herd.member) {
+    const tag = credits.of !== null && credits.left <= credits.of ? COPY.left(credits.left, credits.of) : COPY.credits(credits.left)
+    return { tag, note: credits.left > 0 && membership.status !== 'payment_failed' ? COPY.availableNext : null }
+  }
+  return { tag: COPY.credits(credits.left), note: herd.on ? COPY.unlockedOn(yearDayLine(herd.on)) : COPY.unlocked }
+}
+
+function herdWords(herd: NonNullable<CustomerMembership['herd']>): string {
+  if (herd.member) return herd.on ? COPY.joinedHerd(yearDayLine(herd.on)) : COPY.inHerd
+  return herd.on ? COPY.joinsHerd(yearDayLine(herd.on)) : COPY.notInHerd
+}
+
+const isRow = (row: MembershipRowView | null): row is MembershipRowView => row !== null
+
+/**
+ * The summary: running, the next payment, the end ("Membership ends": first on the cancelling card, as drawn, where
+ * no payment is left; not drawn, after the payment still to come when there is one), the minimum term, the Herd and the
+ * first day ("Member since"); ended, the day it ended and the first day ("Member from").
+ */
+function rowsOf(membership: CustomerMembership): MembershipRowView[] {
+  const since = yearDayLine(membership.startedOn)
+  if (membership.status === 'ended') {
+    const ended: Array<MembershipRowView | null> = [
+      membership.endsOn ? { key: 'ended', label: COPY.membershipEnded, value: yearDayLine(membership.endsOn) } : null,
+      { key: 'from', label: COPY.memberFrom, value: since },
+    ]
+    return ended.filter(isRow)
+  }
+  const next = membership.nextPayment
+  const running: Array<MembershipRowView | null> = [
+    next ? { key: 'next', label: COPY.nextPayment, value: COPY.paymentOn(pounds(next.amount), yearDayLine(next.on)) } : null,
+    membership.endsOn ? { key: 'ends', label: COPY.membershipEnds, value: yearDayLine(membership.endsOn) } : null,
+    membership.minimumTerm ? { key: 'term', label: COPY.minimumTerm, value: COPY.months(membership.minimumTerm.months) } : null,
+    membership.herd ? { key: 'herd', label: COPY.herdStatus, value: herdWords(membership.herd) } : null,
+    { key: 'since', label: COPY.memberSince, value: since },
+  ]
+  return running.filter(isRow)
+}
+
+/**
+ * The presses, as drawn, each only once it is built: Update card (primary while a payment has failed) beside Cancel
+ * membership, or beside Keep my membership while it is cancelling; Rejoin on the ended card `rejoin` names.
+ */
+function actionsOf(membership: CustomerMembership, presses: MembershipPresses, rejoin: boolean): MembershipActionView[] {
+  if (membership.status === 'ended') return rejoin ? [{ kind: 'rejoin', words: COPY.rejoin, primary: true }] : []
+  const actions: MembershipActionView[] = []
+  if (presses.updateCard) actions.push({ kind: 'update_card', words: COPY.updateCard(membership.card?.last4 ?? null), primary: membership.status === 'payment_failed' })
+  if (membership.status === 'cancelling') {
+    if (presses.keepMembership) actions.push({ kind: 'keep', words: COPY.keepMembership, primary: false })
+  } else if (presses.cancelMembership) {
+    actions.push({ kind: 'cancel', words: COPY.cancelMembership, primary: false })
+  }
+  return actions
+}
+
+export function membershipCard(membership: CustomerMembership, presses: MembershipPresses, rejoin = false): MembershipCardView {
+  const ended = membership.status === 'ended'
+  return {
+    key: membership.membershipId,
+    state: membership.status,
+    title: titleOf(membership),
+    tag: tagOf(membership),
+    meta: !ended && membership.creditsResetOn ? COPY.creditsReset(yearDayLine(membership.creditsResetOn)) : null,
+    failedNote: failedNoteOf(membership, presses),
+    periods: ended ? [] : periodsOf(membership),
+    addOnCredits: ended ? null : addOnCreditsOf(membership),
+    rows: rowsOf(membership),
+    actions: actionsOf(membership, presses, rejoin),
+  }
+}
+
+/**
+ * Every card, in the Worker's order (running first, then the ended, the latest to end first). Rejoin goes on the
+ * latest to end, only when none is running and a page holds the Membership cards (`rejoinAddress`).
+ */
+export function accountMembershipCards(memberships: CustomerMembership[], presses: MembershipPresses, rejoinAddress: string | null): MembershipCardView[] {
+  const running = memberships.some((membership) => membership.status !== 'ended')
+  const rejoinOn = !running && rejoinAddress ? (memberships.find((membership) => membership.status === 'ended')?.membershipId ?? null) : null
+  return memberships.map((membership) => membershipCard(membership, presses, membership.membershipId === rejoinOn))
+}

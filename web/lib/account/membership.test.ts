@@ -1,0 +1,330 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import {
+  ACTIVE,
+  CANCELLING,
+  CANCELLING_IN_TERM,
+  ENDED,
+  EVERY_STATE,
+  HERD_ACTIVE,
+  HERD_BY_HAND,
+  HERD_CANCELLING,
+  HERD_ONE_PERIOD,
+  HERD_PAYMENT_FAILED,
+  KEPT_OUT,
+  LAST_TRY,
+  NO_ADD_ONS,
+  NO_MEMBERSHIPS,
+  NOT_DRAWN,
+  ONE_ACTIVE,
+  ONE_ENDED,
+  ONE_HERD,
+  PAYMENT_FAILED,
+  TRY_UNKNOWN,
+  TWO_ENDED,
+  TWO_RUNNING,
+  UNLIMITED,
+} from '@/components/account/sample-memberships'
+import { customerMembershipsOutputSchema, type CustomerMembership } from '@/contracts/customer-account'
+import { shortDayMonthLine } from '@/lib/dates'
+import { membershipsAddress } from '@/lib/memberships/cards'
+
+import { ACCOUNT_ASKS, ACCOUNT_READ_ADDRESS } from './api'
+import { accountMembershipCards, membershipCard, membershipHeading, type MembershipCardView } from './membership'
+import { MEMBERSHIP_PRESSES, type MembershipPresses } from './presses'
+
+// W92c: what the account's Membership page draws from the Worker's read, and how it asks. Figma's words are checked word
+// for word (MembershipCard 1104:19510 and its seven states; WQ123: "£45" for Figma's "£45.00"; WQ194: one try day).
+
+const OFF = MEMBERSHIP_PRESSES
+const ON: MembershipPresses = { updateCard: true, cancelMembership: true, keepMembership: true, payNow: true }
+
+/** A card as words, in the order the page draws them. */
+const wordsOf = (card: MembershipCardView) => ({
+  title: card.title,
+  tag: card.tag,
+  meta: card.meta,
+  failedNote: card.failedNote,
+  periods: card.periods.map((period) => [period.title, period.tag, period.used.map((row) => [row.label, row.value])]),
+  addOnCredits: card.addOnCredits,
+  rows: card.rows.map((row) => [row.label, row.value]),
+  actions: card.actions.map((action) => [action.words, action.primary ? 'primary' : 'secondary']),
+})
+
+const card = (membership: CustomerMembership, presses: MembershipPresses = OFF, rejoin = false) => wordsOf(membershipCard(membership, presses, rejoin))
+
+const SUMMARY = [
+  ['Next payment', '£45 on 12 November 2026'],
+  ['Minimum term', '2 months'],
+  ['Herd status', 'Joins the Herd 12 March 2027'],
+  ['Member since', '12 September 2026'],
+]
+const USED = [
+  ['Used 29 October', 'Contrast Therapy'],
+  ['Used 20 October', 'Contrast Therapy'],
+]
+
+describe('MembershipCard: Figma’s seven states, word for word', () => {
+  it('Herd Member=no, Status=active (1104:19509)', () => {
+    expect(card(ACTIVE, ON)).toEqual({
+      title: 'Core - 4 Sessions - Monthly',
+      tag: 'Active',
+      meta: 'Credits reset on 12 November 2026',
+      failedNote: [],
+      periods: [[null, '2 of 4 left', USED]],
+      addOnCredits: { tag: '1 credit', note: 'Unlocked when you join the Herd on the 12 March 2027' },
+      rows: SUMMARY,
+      actions: [
+        ['Update card (••••1234)', 'secondary'],
+        ['Cancel membership', 'secondary'],
+      ],
+    })
+  })
+
+  it('Herd Member=yes, Status=active (1104:19508): two periods, each titled with its days', () => {
+    expect(card(HERD_ACTIVE, ON)).toEqual({
+      title: 'Core - 4 Sessions - Monthly',
+      tag: 'Active',
+      meta: 'Credits reset on 12 November 2026',
+      failedNote: [],
+      periods: [
+        ['12 Oct - 12 Nov', '2 of 4 left', USED],
+        ['12 Nov - 12 Dec', '3 of 4 left', [['Used 22 November', 'Contrast Therapy']]],
+      ],
+      addOnCredits: { tag: '1 of 1 left', note: 'Available to spend in your next booking' },
+      // Not drawn: a Herd member's row (Figma's every card says "Joins the Herd 12 March 2027").
+      rows: [SUMMARY[0], SUMMARY[1], ['Herd status', 'Joined the Herd 12 March 2026'], ['Member since', '12 September 2025']],
+      actions: [
+        ['Update card (••••1234)', 'secondary'],
+        ['Cancel membership', 'secondary'],
+      ],
+    })
+  })
+
+  it('Herd Member=no, Status=payment failed (1170:11838): WQ194’s one try day; Update card primary', () => {
+    expect(card(PAYMENT_FAILED, ON)).toEqual({
+      title: 'Core - 4 Sessions - Monthly',
+      tag: 'Payment failed',
+      // None given while the renewal is unpaid: no reset day, no session credits (Figma draws the active card's).
+      meta: null,
+      failedNote: ['We couldn’t take £45 on 12 November. We’ll try again on 13 November. Update your card to keep your membership.', '1 booking needs paying by 14 November.'],
+      periods: [],
+      addOnCredits: { tag: '1 credit', note: 'Unlocked when you join the Herd on the 12 March 2027' },
+      rows: SUMMARY,
+      actions: [
+        ['Update card (••••1234)', 'primary'],
+        ['Cancel membership', 'secondary'],
+      ],
+    })
+  })
+
+  it('Herd Member=yes, Status=payment failed (1170:11937): the add-on credits stay, but nothing is spendable', () => {
+    const words = card(HERD_PAYMENT_FAILED, ON)
+    expect(words.tag).toBe('Payment failed')
+    expect(words.addOnCredits).toEqual({ tag: '1 of 1 left', note: null })
+    expect(words.actions).toEqual([
+      ['Update card (••••1234)', 'primary'],
+      ['Cancel membership', 'secondary'],
+    ])
+  })
+
+  it('Herd Member=no, Status=cancelling (1170:11890): "Ends 12 November", Membership ends first, Keep my membership', () => {
+    expect(card(CANCELLING, ON)).toEqual({
+      title: 'Core - 4 Sessions - Monthly',
+      tag: 'Ends 12 November',
+      // The credits would reset only on the day it ends: no reset day (Figma draws one).
+      meta: null,
+      failedNote: [],
+      periods: [[null, '2 of 4 left', USED]],
+      // It ends before its Herd day: no day is given (Figma draws "12 March 2027").
+      addOnCredits: { tag: '1 credit', note: 'Unlocked when you join the Herd' },
+      rows: [['Membership ends', '12 November 2026'], SUMMARY[1], ['Herd status', 'Not in the Herd'], SUMMARY[3]],
+      actions: [
+        ['Update card (••••1234)', 'secondary'],
+        ['Keep my membership', 'secondary'],
+      ],
+    })
+  })
+
+  it('Herd Member=yes, Status=cancelling (1170:11989)', () => {
+    const words = card(HERD_CANCELLING, ON)
+    expect([words.tag, words.addOnCredits]).toEqual(['Ends 12 November', { tag: '1 of 1 left', note: 'Available to spend in your next booking' }])
+  })
+
+  it('Herd Member=no, Status=ended (1185:4087): two rows and Rejoin; nothing else', () => {
+    expect(card(ENDED, ON, true)).toEqual({
+      title: 'Core - 4 Sessions - Monthly',
+      tag: 'Ended',
+      meta: null,
+      failedNote: [],
+      periods: [],
+      addOnCredits: null,
+      rows: [
+        ['Membership ended', '12 November 2026'],
+        ['Member from', '12 September 2026'],
+      ],
+      actions: [['Rejoin', 'primary']],
+    })
+  })
+})
+
+describe('MembershipCard: what Figma doesn’t draw', () => {
+  it('WQ194: Stripe won’t try again, the try couldn’t be read; the bookings to pay counted', () => {
+    expect(card(LAST_TRY, ON).failedNote).toEqual(['We couldn’t take £45 on 12 November. That was our last try, so your membership is about to end. Update your card to keep your membership.'])
+    expect(card(TRY_UNKNOWN, ON).failedNote).toEqual(['We couldn’t take £45 on 12 November. Update your card to keep your membership.', '2 bookings need paying by 14 November.'])
+    // Update card not built yet (W92h): its sentence is not offered either (WQ198's rule).
+    expect(card(PAYMENT_FAILED).failedNote).toEqual(['We couldn’t take £45 on 12 November. We’ll try again on 13 November.', '1 booking needs paying by 14 November.'])
+    expect(card(LAST_TRY).failedNote).toEqual(['We couldn’t take £45 on 12 November. That was our last try, so your membership is about to end.'])
+  })
+
+  it('a failed payment with no figure, no day or no pay-by time says what it can', () => {
+    const failed = PAYMENT_FAILED.paymentFailed as NonNullable<CustomerMembership['paymentFailed']>
+    const noted = (change: Partial<typeof failed>) => card({ ...PAYMENT_FAILED, paymentFailed: { ...failed, ...change } }).failedNote
+    expect(noted({ amount: null })).toEqual(['We couldn’t take your payment on 12 November. We’ll try again on 13 November.', '1 booking needs paying by 14 November.'])
+    expect(noted({ dueOn: null })).toEqual(['We couldn’t take £45. We’ll try again on 13 November.', '1 booking needs paying by 14 November.'])
+    expect(noted({ amount: null, dueOn: null, payBy: null })).toEqual(['We couldn’t take your payment. We’ll try again on 13 November.', '1 booking needs paying.'])
+    // Pence as the site writes them; the pay-by time's London day (23:30 on 14 November in GMT is still the 14th; 23:30Z in
+    // summer is the next London day).
+    expect(noted({ amount: '40.50' })[0]).toBe('We couldn’t take £40.50 on 12 November. We’ll try again on 13 November.')
+    expect(noted({ payBy: '2026-11-14T23:30:00+00:00' })[1]).toBe('1 booking needs paying by 14 November.')
+    expect(noted({ payBy: '2026-07-14T23:30:00+00:00' })[1]).toBe('1 booking needs paying by 15 July.')
+  })
+
+  it('a cancel inside the minimum term: the payment still to come, then the end', () => {
+    expect(card(CANCELLING_IN_TERM).rows).toEqual([
+      ['Next payment', '£45 on 12 November 2026'],
+      ['Membership ends', '12 December 2026'],
+      ['Minimum term', '2 months'],
+      ['Herd status', 'Not in the Herd'],
+      ['Member since', '12 October 2026'],
+    ])
+    expect(card(CANCELLING_IN_TERM).tag).toBe('Ends 12 December')
+  })
+
+  it('an unlimited yearly plan: "Unlimited", no reset day, no minimum term; money with its thousands marked', () => {
+    expect(card(UNLIMITED)).toEqual({
+      title: 'Champion - All-Access - Yearly',
+      tag: 'Active',
+      meta: null,
+      failedNote: [],
+      periods: [
+        [
+          null,
+          'Unlimited',
+          [
+            ['Used 8 November', 'Contrast Therapy'],
+            ['Used 3 November', 'Private Sauna (60 min)'],
+          ],
+        ],
+      ],
+      addOnCredits: { tag: '3 of 4 left', note: 'Available to spend in your next booking' },
+      rows: [
+        ['Next payment', '£1,600 on 1 February 2027'],
+        ['Herd status', 'Joined the Herd 1 February 2026'],
+        ['Member since', '1 February 2026'],
+      ],
+      actions: [],
+    })
+  })
+
+  it('add-on credits: none given and none held, none left, more held than given, a plan that gives none', () => {
+    expect(card(NO_ADD_ONS).addOnCredits).toBeNull()
+    expect(card(NO_ADD_ONS).periods).toEqual([[null, '4 of 4 left', []]])
+    const herd = (addOnCredits: CustomerMembership['addOnCredits']) => card({ ...HERD_ONE_PERIOD, addOnCredits }).addOnCredits
+    expect(herd({ left: 0, of: 1 })).toEqual({ tag: '0 of 1 left', note: null })
+    expect(herd({ left: 3, of: 1 })).toEqual({ tag: '3 credits', note: 'Available to spend in your next booking' })
+    expect(herd({ left: 2, of: null })).toEqual({ tag: '2 credits', note: 'Available to spend in your next booking' })
+    expect(card({ ...ACTIVE, addOnCredits: { left: 0, of: 1 } }).addOnCredits).toEqual({ tag: '0 credits', note: 'Unlocked when you join the Herd on the 12 March 2027' })
+  })
+
+  it('the Herd set by the club’s hand: in it with no day, kept out with none', () => {
+    expect(card(HERD_BY_HAND).rows[2]).toEqual(['Herd status', 'In the Herd'])
+    expect(card(KEPT_OUT).rows[2]).toEqual(['Herd status', 'Not in the Herd'])
+    expect(card(KEPT_OUT).addOnCredits).toEqual({ tag: '1 credit', note: 'Unlocked when you join the Herd' })
+  })
+
+  it('one period has no title, its tag beside "Session credits"; no saved card is Update card alone', () => {
+    expect(card(HERD_ONE_PERIOD).periods).toEqual([[null, '2 of 4 left', USED]])
+    expect(card({ ...ACTIVE, card: null }, ON).actions[0]).toEqual(['Update card', 'secondary'])
+  })
+
+  it('a period’s days as the Herd card writes them: "12 Oct", "1 Sep"', () => {
+    expect(['2026-10-12', '2026-09-01', '2027-01-31', 'not a day'].map(shortDayMonthLine)).toEqual(['12 Oct', '1 Sep', '31 Jan', ''])
+  })
+})
+
+describe('the page', () => {
+  it('"Your membership"; not drawn, "Your memberships" for more than one', () => {
+    expect([membershipHeading(0), membershipHeading(1), membershipHeading(2)]).toEqual(['Your membership', 'Your membership', 'Your memberships'])
+  })
+
+  it('no press is offered until it is built: today only Rejoin (W92g, W92h; pay now W92i)', () => {
+    expect(MEMBERSHIP_PRESSES).toEqual({ updateCard: false, cancelMembership: false, keepMembership: false, payNow: false })
+    for (const membership of EVERY_STATE.memberships) expect(membershipCard(membership, OFF).actions).toEqual([])
+    for (const membership of NOT_DRAWN.memberships) expect(membershipCard(membership, OFF).actions).toEqual([])
+  })
+
+  it('Rejoin goes on the latest to end, only when none is running and a page holds the Membership cards', () => {
+    const rejoined = (memberships: CustomerMembership[], address: string | null) => accountMembershipCards(memberships, OFF, address).map((view) => view.actions.map((action) => action.kind))
+    expect(rejoined(ONE_ENDED.memberships, '/memberships-and-passes#join')).toEqual([['rejoin']])
+    expect(rejoined(TWO_ENDED.memberships, '/memberships-and-passes#join')).toEqual([['rejoin'], []])
+    expect(rejoined(TWO_RUNNING.memberships, '/memberships-and-passes#join')).toEqual([[], [], []])
+    expect(rejoined(ONE_ENDED.memberships, null)).toEqual([[]])
+    expect(rejoined(NO_MEMBERSHIPS.memberships, '/memberships-and-passes#join')).toEqual([])
+    // In the Worker's order: the running ones first, then the ended.
+    expect(accountMembershipCards(TWO_RUNNING.memberships, OFF, null).map((view) => [view.title, view.tag])).toEqual([
+      ['Champion - All-Access - Yearly', 'Active'],
+      ['Foal - Core - Monthly', 'Active'],
+      ['Foal - All-Access - Monthly', 'Ended'],
+    ])
+  })
+
+  it('Rejoin goes to the Membership cards, on the page that holds them, at their section', () => {
+    expect([
+      membershipsAddress({ slug: 'memberships-and-passes', isHome: false, sectionId: null }),
+      membershipsAddress({ slug: 'memberships-and-passes', isHome: false, sectionId: 'join' }),
+      membershipsAddress({ slug: 'home', isHome: true, sectionId: null }),
+      // An id that is no Section ID is left out: the section's own.
+      membershipsAddress({ slug: 'memberships-and-passes', isHome: false, sectionId: 'Not An Id' }),
+    ]).toEqual(['/memberships-and-passes#memberships', '/memberships-and-passes#join', '/#memberships', '/memberships-and-passes#memberships'])
+  })
+})
+
+describe('the read', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  const reply = (status: number, json: unknown) => vi.fn(async () => new Response(JSON.stringify(json), { status, headers: { 'content-type': 'application/json' } }))
+
+  it('asks this site with the login, never cached', async () => {
+    expect(ACCOUNT_READ_ADDRESS.memberships).toBe('/api/v1/customer/memberships')
+    const fetched = reply(200, { ok: true, data: ONE_HERD })
+    vi.stubGlobal('fetch', fetched)
+    expect(await ACCOUNT_ASKS.memberships('login-1')).toEqual({ kind: 'answer', answer: ONE_HERD })
+    const [called, init] = fetched.mock.calls[0] as unknown as [string, RequestInit]
+    expect([called, init.cache, init.headers]).toEqual(['/api/v1/customer/memberships', 'no-store', { authorization: 'Bearer login-1' }])
+  })
+
+  it('reads the answer through its contract: a staff field, or a state it doesn’t know, is a fault', async () => {
+    const answers = [
+      { memberships: [{ ...ACTIVE, stripeSubscriptionId: 'sub_1' }] },
+      { memberships: [{ ...ACTIVE, herdOverride: true }] },
+      { memberships: [{ ...ACTIVE, pendingPaymentDate: '2026-12-01' }] },
+      { memberships: [{ ...ACTIVE, status: 'trialing' }] },
+      { memberships: [{ ...PAYMENT_FAILED, paymentFailed: { ...PAYMENT_FAILED.paymentFailed, nextTry: { kind: 'on', day: '2026-11-13', at: 1 } } }] },
+    ]
+    for (const answer of answers) {
+      vi.stubGlobal('fetch', reply(200, { ok: true, data: answer }))
+      expect(await ACCOUNT_ASKS.memberships('login-1')).toEqual({ kind: 'fault' })
+    }
+    vi.stubGlobal('fetch', reply(401, { ok: false, error: { code: 'UNAUTHORIZED', message: 'Sign in again.' } }))
+    expect(await ACCOUNT_ASKS.memberships('login-1')).toEqual({ kind: 'signed_out' })
+  })
+
+  it('the stories’ samples are answers the Worker could give, through its contract', () => {
+    for (const answer of [ONE_ACTIVE, ONE_HERD, ONE_ENDED, NO_MEMBERSHIPS, TWO_RUNNING, TWO_ENDED, EVERY_STATE, NOT_DRAWN]) {
+      expect(customerMembershipsOutputSchema.safeParse(answer).success).toBe(true)
+    }
+  })
+})

@@ -2359,5 +2359,10 @@
     "slug": "memberships-and-passes",
     "isHome": false,
     "sectionId": "session-passes"
+  },
+  "membershipsPage": {
+    "slug": "memberships-and-passes",
+    "isHome": false,
+    "sectionId": "join"
   }
 }

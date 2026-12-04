@@ -5,6 +5,7 @@ import {
   customerBookingsOutputSchema,
   customerEventBookingDetailSchema,
   customerEventBookingsOutputSchema,
+  customerMembershipsOutputSchema,
   customerOrdersOutputSchema,
   customerPassesOutputSchema,
   customerStoreCreditOutputSchema,
@@ -12,6 +13,7 @@ import {
   type CustomerBookingsOutput,
   type CustomerEventBookingDetail,
   type CustomerEventBookingsOutput,
+  type CustomerMembershipsOutput,
   type CustomerOrdersOutput,
   type CustomerPassesOutput,
   type CustomerStoreCreditOutput,
@@ -25,6 +27,8 @@ import { ORDER_VIEW_ADDRESS } from '@/lib/confirmation/api'
 //
 // W92b: the Orders, Passes and Store credit pages' too; an order's page asks the order read the confirmation uses
 // (contracts/order-view.ts) with the login.
+//
+// W92c: and the Membership page's.
 
 export const ACCOUNT_READ_ADDRESS = {
   bookings: '/api/v1/customer/bookings',
@@ -35,6 +39,7 @@ export const ACCOUNT_READ_ADDRESS = {
   order: ORDER_VIEW_ADDRESS.customer,
   passes: '/api/v1/customer/passes',
   storeCredit: '/api/v1/customer/store-credit',
+  memberships: '/api/v1/customer/memberships',
 } as const
 
 /**
@@ -91,6 +96,8 @@ export type AccountAsks = {
   order: (login: string, orderId: string) => Promise<AccountRead<OrderViewOutput>>
   passes: (login: string) => Promise<AccountRead<CustomerPassesOutput>>
   storeCredit: (login: string) => Promise<AccountRead<CustomerStoreCreditOutput>>
+  /** W92c: every membership, the ended ones too. */
+  memberships: (login: string) => Promise<AccountRead<CustomerMembershipsOutput>>
 }
 
 export const ACCOUNT_ASKS: AccountAsks = {
@@ -102,4 +109,5 @@ export const ACCOUNT_ASKS: AccountAsks = {
   order: (login, orderId) => ask(ACCOUNT_READ_ADDRESS.order(orderId), login, orderViewOutputSchema),
   passes: (login) => ask(ACCOUNT_READ_ADDRESS.passes, login, customerPassesOutputSchema),
   storeCredit: (login) => ask(ACCOUNT_READ_ADDRESS.storeCredit, login, customerStoreCreditOutputSchema),
+  memberships: (login) => ask(ACCOUNT_READ_ADDRESS.memberships, login, customerMembershipsOutputSchema),
 }

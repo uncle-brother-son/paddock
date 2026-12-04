@@ -243,3 +243,96 @@ export const ACCOUNT_MONEY_COPY = {
   /** Not drawn. */
   loadingStoreCredit: 'Loading your store credit',
 } as const
+
+/**
+ * W92c: the words of the account's Membership page, as Figma types them (02 Designs - Stage 1: Membership 1062:7645,
+ * on a phone 1090:16369; Ended 1185:24289, 1185:24428; MembershipCard 1104:19510 and its seven states). Words Figma
+ * doesn't give are marked "Not drawn" and listed in the W92c report (WQ139: the lead drafts them, Wayne approves on the
+ * preview).
+ */
+export const ACCOUNT_MEMBERSHIP_COPY = {
+  /** The section's name (the menu's, the browser tab's). */
+  membership: 'Membership',
+  title: 'Your membership',
+  /** Not drawn: more than one membership on the page. */
+  titleMany: 'Your memberships',
+  /** The card's title: the plan's name and how it is paid ("Core - 4 Sessions - Monthly"). */
+  monthly: 'Monthly',
+  /** Not drawn. */
+  yearly: 'Yearly',
+
+  // --- The title's StatusTag.
+  active: 'Active',
+  paymentFailed: 'Payment failed',
+  /** "Ends 12 November". */
+  ends: (day: string): string => `Ends ${day}`,
+  ended: 'Ended',
+  /** "Credits reset on 12 November 2026", under the title. */
+  creditsReset: (day: string): string => `Credits reset on ${day}`,
+
+  // --- A failed payment (G7, WQ194: only the next try, read from Stripe).
+  /** "We couldn’t take £45 on 12 November." */
+  couldntTake: (amount: string, day: string): string => `We couldn’t take ${amount} on ${day}.`,
+  /** Not drawn: no figure, or no day, to give. */
+  couldntTakeAmount: (amount: string): string => `We couldn’t take ${amount}.`,
+  couldntTakeOn: (day: string): string => `We couldn’t take your payment on ${day}.`,
+  couldntTakePayment: 'We couldn’t take your payment.',
+  /** WQ194: "We’ll try again on 13 November." (Figma's "on 13, 14 and 15 November", one day only). */
+  tryAgainOn: (day: string): string => `We’ll try again on ${day}.`,
+  /** Not drawn (WQ194): Stripe won't try again, so the membership is about to end. */
+  lastTry: 'That was our last try, so your membership is about to end.',
+  /** Only once Update card is built (W92h; lib/account/presses.ts). */
+  updateToKeep: 'Update your card to keep your membership.',
+  /** "1 booking needs paying by 14 November." */
+  bookingsToPay: (count: number, day: string | null): string => `${count === 1 ? '1 booking needs' : `${count} bookings need`} paying${day ? ` by ${day}` : ''}.`,
+
+  // --- Credits.
+  sessionCredits: 'Session credits',
+  /** A credit period, when more than one is shown: "12 Oct - 12 Nov". */
+  period: (from: string, until: string): string => `${from} - ${until}`,
+  /** "2 of 4 left". */
+  left: (left: number, of: number): string => `${left} of ${of} left`,
+  unlimited: 'Unlimited',
+  /** "Used 29 October", beside the session's name. */
+  used: (day: string): string => `Used ${day}`,
+  addOnCredits: 'Add-on credits',
+  /** "1 credit": add-on credits held before the Herd (and a Herd member's beyond what the plan gives). */
+  credits: (count: number): string => (count === 1 ? '1 credit' : `${count} credits`),
+  availableNext: 'Available to spend in your next booking',
+  /** As Figma types it: "Unlocked when you join the Herd on the 12 March 2027". */
+  unlockedOn: (day: string): string => `Unlocked when you join the Herd on the ${day}`,
+  /** Not drawn: no Herd day to give (the club set the Herd by hand, or a cancelling membership ends first). */
+  unlocked: 'Unlocked when you join the Herd',
+
+  // --- The summary's rows.
+  nextPayment: 'Next payment',
+  /** "£45 on 12 November 2026". */
+  paymentOn: (amount: string, day: string): string => `${amount} on ${day}`,
+  minimumTerm: 'Minimum term',
+  months: (count: number): string => (count === 1 ? '1 month' : `${count} months`),
+  herdStatus: 'Herd status',
+  joinsHerd: (day: string): string => `Joins the Herd ${day}`,
+  /** Not drawn: Figma's every card says "Joins the Herd …", the Herd members' too. */
+  joinedHerd: (day: string): string => `Joined the Herd ${day}`,
+  /** Not drawn: in the Herd by the club's hand (no day to give). */
+  inHerd: 'In the Herd',
+  /** Not drawn: no Herd day to give (kept out by the club's hand, or a cancelling membership that ends first). */
+  notInHerd: 'Not in the Herd',
+  memberSince: 'Member since',
+  membershipEnds: 'Membership ends',
+  membershipEnded: 'Membership ended',
+  memberFrom: 'Member from',
+
+  // --- Buttons (drawn; each hidden until its press is built: lib/account/presses.ts).
+  /** "Update card (••••1234)". */
+  updateCard: (last4: string | null): string => (last4 ? `Update card (••••${last4})` : 'Update card'),
+  cancelMembership: 'Cancel membership',
+  keepMembership: 'Keep my membership',
+  rejoin: 'Rejoin',
+
+  // --- The states Figma doesn't draw (all Not drawn).
+  loading: 'Loading your membership',
+  noMembership: 'No membership',
+  membershipShowsHere: 'Your membership will show here when you join.',
+  seeMemberships: 'See memberships',
+} as const

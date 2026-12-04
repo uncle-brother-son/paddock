@@ -16,6 +16,7 @@ import { calendarFactsSchema } from './order-view'
 //   GET /api/v1/customer/orders                            W92b: the orders, newest first
 //   GET /api/v1/customer/passes                            W92b: the session passes
 //   GET /api/v1/customer/store-credit                      W92b: the balance and its movements (L-A11)
+//   GET /api/v1/customer/memberships                       W92c: every membership, ended ones too
 //
 // The customer is always the token's. Another customer's booking, one that doesn't exist, and one an unpaid checkout
 // holds (WQ103) are all not found, in the same words. Money is text in pounds and pence ("45.00"), summed by Postgres:
@@ -355,3 +356,115 @@ export const customerStoreCreditOutputSchema = z.strictObject({
   movements: z.array(customerStoreCreditMovementSchema),
 })
 export type CustomerStoreCreditOutput = z.infer<typeof customerStoreCreditOutputSchema>
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Memberships (W92c)
+//
+//   GET /api/v1/customer/memberships      every membership of theirs, ended ones too (backend log 26): the ones still
+//                                         running first (the oldest first), then the ended (the latest to end first)
+//
+// Never the subscription's Stripe id, the staff's Herd override, or a payment date change's staff fields (the staff
+// read, `customerMemberships`, sends those). Days are London days ("2026-11-12").
+
+/**
+ * Where a membership stands, by London's date:
+ * - `active`: paid up. Stripe's "trialing", while a payment date change waits for its new date, is active here
+ *   (backend log 19): the membership's row stays active through it;
+ * - `payment_failed`: its renewal payment failed and hasn't been paid since (past due), with what is owed in
+ *   `paymentFailed`;
+ * - `cancelling`: it ends on `endsOn` and is in use until then;
+ * - `ended`: over (its last day has gone by, or it was cancelled with none left).
+ */
+export const customerMembershipStatusSchema = z.enum(['active', 'payment_failed', 'cancelling', 'ended'])
+
+/** A session one of a period's credits paid for: the London day it is on and its name ("Used 29 October", "Contrast Therapy"). */
+export const customerMembershipCreditUseSchema = z.strictObject({ on: z.string(), name: z.string() })
+
+/**
+ * A credit period ("12 Oct - 12 Nov", "2 of 4 left" or Unlimited): the one running today, and any later one given
+ * already. `from`: its first day; `until`: the day after its last (the credits reset then, or the membership ends).
+ * `credits` and `left` are null on an unlimited plan. `used`: each session paid for with one of its credits, newest
+ * first (never one an unpaid checkout holds, WQ103, though its credit is held: `left` counts it).
+ */
+export const customerMembershipPeriodSchema = z.strictObject({
+  from: z.string(),
+  until: z.string(),
+  unlimited: z.boolean(),
+  credits: z.number().int().nullable(),
+  left: z.number().int().nullable(),
+  used: z.array(customerMembershipCreditUseSchema),
+})
+export type CustomerMembershipPeriod = z.infer<typeof customerMembershipPeriodSchema>
+
+/**
+ * WQ194: Stripe's next try at a failed payment, read from Stripe (its newest invoice's `next_payment_attempt`): `on` a
+ * London day; `none` when Stripe will not try again (the membership is about to end); `unknown` when it can't be told
+ * just now (Stripe couldn't be read, or the invoice is no longer open), when nothing is said of a try.
+ */
+export const customerMembershipNextTrySchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('on'), day: z.string() }),
+  z.strictObject({ kind: z.literal('none') }),
+  z.strictObject({ kind: z.literal('unknown') }),
+])
+export type CustomerMembershipNextTry = z.infer<typeof customerMembershipNextTrySchema>
+
+export const customerMembershipSchema = z.strictObject({
+  /** For the presses that come later (cancel, keep, update card, pay now: W92g-W92i). */
+  membershipId: z.string(),
+  /** The plan's name, as the club names it ("Foal - Core"). */
+  name: z.string(),
+  level: z.enum(['core', 'all_access']).nullable(),
+  /** A membership with none recorded is monthly, as the cancel rule takes it (W40). */
+  billing: z.enum(['monthly', 'yearly']),
+  status: customerMembershipStatusSchema,
+  /** Its first day ("Member since", "Member from"). */
+  startedOn: z.string(),
+  /**
+   * The day it ends: the first day it no longer covers (W40's end date, the day after its last). Set while it is
+   * cancelling (and on a failing membership that has an end), and once it has ended ("Membership ended"); null while
+   * it runs on, or an ended one's day isn't known.
+   */
+  endsOn: z.string().nullable(),
+  /** "Credits reset on 12 November 2026": the running period's `until`. Null on an unlimited plan, once ended, or when it ends first. */
+  creditsResetOn: z.string().nullable(),
+  /** The running credit period and any later one given; none once ended. */
+  sessionCredits: z.array(customerMembershipPeriodSchema),
+  /**
+   * Add-on credits: `left` held now; `of` what the plan gives (null when it gives none). Usable once in the Herd
+   * (`herd.member`). Null once ended, or when the plan gives none and none are held.
+   */
+  addOnCredits: z.strictObject({ left: z.number().int(), of: z.number().int().nullable() }).nullable(),
+  /**
+   * The Herd: `member`, and `on` the day they joined; or not yet, and `on` the day they join. `on` is null when it
+   * can't be told (the club set their Herd status by hand), and, not yet in it, when the membership ends first (the day
+   * would fall on or after `endsOn`). Null once ended.
+   */
+  herd: z.strictObject({ member: z.boolean(), on: z.string().nullable() }).nullable(),
+  /**
+   * The next renewal: the plan's price for the billing, and its day. Null once ended, when no renewal falls before the
+   * end, or when it isn't known.
+   */
+  nextPayment: z.strictObject({ amount: money, on: z.string() }).nullable(),
+  /** Monthly: the minimum term (2 months) and whether it is complete (no payment due beyond the next). Null for yearly (the year is the term) or ended. */
+  minimumTerm: z.strictObject({ months: z.number().int(), complete: z.boolean() }).nullable(),
+  /** The card its renewals are taken from: the account's saved card (W42). Null when none, or ended. */
+  card: z.strictObject({ brand: z.string().nullable(), last4: z.string() }).nullable(),
+  /**
+   * A failed payment: what is still to pay (Stripe's own figure when it can be read, else the plan's price; null when
+   * neither is known), the day it was due, Stripe's next try (WQ194), and the bookings paid with this membership's
+   * credits that now need paying, with the soonest pay-by.
+   */
+  paymentFailed: z
+    .strictObject({
+      amount: money.nullable(),
+      dueOn: z.string().nullable(),
+      nextTry: customerMembershipNextTrySchema,
+      bookingsToPay: z.number().int(),
+      payBy: moment.nullable(),
+    })
+    .nullable(),
+})
+export type CustomerMembership = z.infer<typeof customerMembershipSchema>
+
+export const customerMembershipsOutputSchema = z.strictObject({ memberships: z.array(customerMembershipSchema) })
+export type CustomerMembershipsOutput = z.infer<typeof customerMembershipsOutputSchema>

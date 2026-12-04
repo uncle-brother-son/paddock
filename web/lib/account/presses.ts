@@ -7,3 +7,16 @@
 export type AccountPresses = { cancel: boolean; move: boolean }
 
 export const ACCOUNT_PRESSES: AccountPresses = { cancel: false, move: false }
+
+/**
+ * W92c: the Membership page's presses, drawn on MembershipCard (1104:19510) and built later: Cancel membership and Keep
+ * my membership (W92g), Update card (W92h). Until a press is built it isn't offered (lib/account/membership.ts gives
+ * no button for it), nor are the words that send the customer to it: a failed payment's "Update your card to keep your
+ * membership." waits for `updateCard`.
+ *
+ * `payNow` is W92i's (pay a failed renewal now): not drawn (G7), and nothing reads it yet. Q-A3 decides whether it is
+ * Update card's words on a failed payment ("Save card and pay £45", the plan's recommendation) or a press of its own.
+ */
+export type MembershipPresses = { updateCard: boolean; cancelMembership: boolean; keepMembership: boolean; payNow: boolean }
+
+export const MEMBERSHIP_PRESSES: MembershipPresses = { updateCard: false, cancelMembership: false, keepMembership: false, payNow: false }

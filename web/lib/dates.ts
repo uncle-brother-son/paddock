@@ -87,3 +87,9 @@ export function slashedDayLine(day: string): string {
   const at = asDay(day)
   return at ? `${String(at.getUTCDate()).padStart(2, '0')}/${String(at.getUTCMonth() + 1).padStart(2, '0')}/${at.getUTCFullYear()}` : ''
 }
+
+/** W92c: a credit period's first or last day, as Figma's MembershipCard writes them (1104:19508): "12 Oct". */
+export function shortDayMonthLine(day: string): string {
+  const at = asDay(day)
+  return at ? `${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]?.slice(0, 3) ?? ''}` : ''
+}

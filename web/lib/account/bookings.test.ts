@@ -421,6 +421,10 @@ describe('the pages’ own files', () => {
     ]) {
       expect(PAGES).toContain(file)
     }
+    // W92c's.
+    for (const file of ['app/account/membership/page.tsx', 'components/account/AccountMembership.tsx', 'components/account/sample-memberships.ts', 'lib/account/membership.ts', 'lib/account/presses.ts']) {
+      expect(PAGES).toContain(file)
+    }
   })
 
   it('ask only this site, hold no server code, make no sum and log nothing', () => {
@@ -436,8 +440,9 @@ describe('the pages’ own files', () => {
   it('batch 1 offers no change: nothing reads what a change would use, nothing posts', () => {
     for (const file of PAGES) {
       const text = code(file)
-      // `offers` and `cutoffs` (and an event's `cancelUntil`) are for the change slices (W92e, W92f, W92l, W92m).
-      expect(text, file).not.toMatch(/\.offers\b|\.cutoffs\b|\.cancelUntil\b|method: 'POST'/)
+      // `offers` and `cutoffs` (and an event's `cancelUntil`) are for the change slices (W92e, W92f, W92l, W92m). W92c: a
+      // membership's minimum term `complete` is for its cancel (W92g).
+      expect(text, file).not.toMatch(/\.offers\b|\.cutoffs\b|\.cancelUntil\b|\.complete\b|method: 'POST'/)
     }
   })
 

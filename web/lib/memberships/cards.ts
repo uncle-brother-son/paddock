@@ -1,5 +1,5 @@
 import { DEFAULT_SECTION_IDS, sectionIdOf, type SectionSettings } from '@/lib/modules/section'
-import type { MembershipCard, PassesPage, RichText, SessionPassCard } from '@/lib/sanity/schemas'
+import type { MembershipCard, MembershipsPage, PassesPage, RichText, SessionPassCard } from '@/lib/sanity/schemas'
 import type { CardPicture } from '@/lib/shop/cards'
 import { pounds } from '@/lib/shop/money'
 import type { ShopLevel, ShopPass, ShopPlan } from '@/lib/shop/read'
@@ -15,6 +15,12 @@ import type { ShopLevel, ShopPass, ShopPlan } from '@/lib/shop/read'
  * Events" goes to the events list (WQ60).
  */
 export const passesAddress = (page: PassesPage): string => `${page.isHome ? '/' : `/${page.slug}`}#${sectionIdOf(page.sectionId) ?? DEFAULT_SECTION_IDS.sessionPasses}`
+
+/**
+ * W92c: where the account's "Rejoin" goes: the Membership cards, on the page that holds them, at their section
+ * ("/memberships-and-passes#memberships": the Section ID an editor gave them, else W81's `memberships`).
+ */
+export const membershipsAddress = (page: MembershipsPage): string => `${page.isHome ? '/' : `/${page.slug}`}#${sectionIdOf(page.sectionId) ?? DEFAULT_SECTION_IDS.memberships}`
 
 /** How a membership is paid for. Monthly comes first, on the switch and when the module opens. */
 export type Billing = 'monthly' | 'yearly'

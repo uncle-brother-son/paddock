@@ -6,7 +6,7 @@ import type { FirstPictures } from '@/lib/sanity/schemas'
 import { cardPicturesById } from '@/lib/shop/cards'
 import { readShopMembershipsKept } from '@/lib/shop/read'
 
-import { membershipCards, passCards, passesAddress, type MembershipCardView, type PassCardView } from './cards'
+import { membershipCards, membershipsAddress, passCards, passesAddress, type MembershipCardView, type PassCardView } from './cards'
 
 // W81: what the Memberships and SessionPasses modules read. Names, lines and benefits are Sanity's (the Membership
 // and Session Pass cards); which plans and passes are on sale, every price, "Save up to N%" and how long a pass lasts
@@ -18,6 +18,13 @@ export const readPassesAddress = cache(async (): Promise<string | null> => {
   await connection()
   const page = await readSanity('passesPage')
   return page ? passesAddress(page) : null
+})
+
+/** W92c: where the account's "Rejoin" goes (the Membership cards' page), or null while no page holds them. */
+export const readMembershipsAddress = cache(async (): Promise<string | null> => {
+  await connection()
+  const page = await readSanity('membershipsPage')
+  return page ? membershipsAddress(page) : null
 })
 
 /** The Membership cards to show, with W80a's largest yearly saving (null when no yearly price saves). */

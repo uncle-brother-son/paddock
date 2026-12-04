@@ -240,6 +240,14 @@ export const PASS_NOT_UNPAID_SQL = `NOT EXISTS (SELECT 1 FROM order_line_items l
                              WHERE l.id = p.order_line_item_id AND ${UNPAID_ORDER_SQL})`
 
 /**
+ * W92c: WQ103's rule for a membership `m`: no unpaid order holds it (its own line on that order; one with no order
+ * counts). Shared by "who am I" and the account's Membership page (customer/account-memberships.ts), so the section and
+ * its list agree.
+ */
+export const MEMBERSHIP_NOT_UNPAID_SQL = `NOT EXISTS (SELECT 1 FROM order_line_items l JOIN orders uo ON uo.id = l.order_id
+                             WHERE l.id = m.order_line_item_id AND ${UNPAID_ORDER_SQL})`
+
+/**
  * W92a (L-A17): WQ103's rule for a booking `b` and an event booking `eb`: no unpaid order holds it (its own line on that
  * order; one with no order, as many staff bookings, counts). Shared by "who am I" (which sections show, below) and the
  * account's lists (customer/account-bookings.ts), so a section and its list always agree.
@@ -269,8 +277,7 @@ SELECT c.first_name, c.email,
             AND ${EVENT_BOOKING_NOT_UNPAID_SQL}) AS events,
   EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id AND ${ORDER_WAS_PAID_SQL}) AS orders,
   EXISTS (SELECT 1 FROM customer_memberships m WHERE m.customer_id = c.id
-            AND NOT EXISTS (SELECT 1 FROM order_line_items l JOIN orders uo ON uo.id = l.order_id
-                             WHERE l.id = m.order_line_item_id AND ${UNPAID_ORDER_SQL})) AS membership,
+            AND ${MEMBERSHIP_NOT_UNPAID_SQL}) AS membership,
   EXISTS (SELECT 1 FROM customer_session_passes p WHERE p.customer_id = c.id
             AND ${PASS_NOT_UNPAID_SQL}) AS passes,
   (c.store_credit_balance > 0 OR EXISTS (SELECT 1 FROM store_credit_transactions s WHERE s.customer_id = c.id)) AS store_credit

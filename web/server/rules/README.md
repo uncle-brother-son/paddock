@@ -4459,3 +4459,49 @@ always the token's.
   on their own; WQ103 each way; another customer's; no staff field; the contract), `customer/account-money.test.ts`
   (the passes' order and states; every store credit reason and its words; WQ103; no note, maker, balance after or
   code), `orders/order-view.test.ts` (the website shape keeps its answer).
+
+## The account's Membership (W92c)
+
+Brief W92c (the W92 account plan, 5.2; lead call L-A1; risks R1, R12; G7; WQ103, WQ194). Reads only: nothing is
+written, here or in Stripe, no migration, no staff route changes. One read is new (`contracts/customer-account.ts`);
+the rule is `customer/account-memberships.ts`; the customer is always the token's.
+
+- **`GET /api/v1/customer/memberships`**: every membership of the customer's, ended ones too: the running ones first
+  (oldest first), then the ended (the latest to end first). Each is its plan's name, level and billing (none kept reads
+  monthly, as W40 takes it), its state, its first day, the day it ends, the credits reset day, each credit period ending
+  today or later ("X of Y left", or unlimited, with each session its credits paid for: its London day and its session
+  type's name, newest first), the add-on credits held and what the plan gives, the Herd, the next payment (the plan's
+  price for the billing on `next_renewal_date`), the minimum term (monthly: 2 months, and whether a cancel now would end
+  at the next renewal), the account's saved card, and a failed payment's facts.
+- **The state, by London's date**: ended once cancelled (only an `active` membership gives credit,
+  `credits/credit-options.ts`) or past its last day (`cancel_effective_date`); payment failed while past due;
+  cancelling while it has a last day (it ends the day after: W40's end date); else active. A payment date change keeps
+  the row active (Stripe's "trialing" is never stored), so it reads as active with its moved renewal as its next payment.
+  `paused` (written by nothing) and no status read as active. An ended one's day is its end date, or, refunded with no
+  last day kept, the London day its line was refunded; never a day still to come (Stripe can end a subscription before
+  the last day kept: today in its place).
+- **The Herd day**: the first day `refresh_herd_flags()` makes it Herd: yearly, its first day; monthly, the first of the
+  four days from start + the waiting months (`membership_settings`) on which the job's own test passes (a start on 31
+  August joins on 1 March). Not told when the club set it by hand (`herd_override`, never sent), nor, before the Herd,
+  when the membership ends first (a cancelling one whose end day comes on or before it).
+- **WQ194, a failed payment's next try**, read from Stripe (two reads, nothing sent, only for a past-due membership, one
+  after another inside the request's Stripe deadline): the subscription (its customer must be the account's Stripe
+  customer), then its newest invoice. Open, with `next_payment_attempt` (before any `cancel_at`): tried again that London
+  day; open with none, or the subscription ended or ending: no further try ("the membership is about to end"); paid
+  already, voided, written off, or Stripe not read: nothing said of a try. What is still to pay is the open invoice's
+  `amount_remaining` when read, else the plan's price; the day it was due is `next_renewal_date` (it stays on the unpaid
+  renewal). The bookings to pay are those its credits paid for that wait for a payment
+  (`flag_uncovered_credit_bookings`), with the soonest pay-by.
+- **WQ103** (`customer/sign-in.ts` now exports `MEMBERSHIP_NOT_UNPAID_SQL`, which `ME_SQL` uses, its text unchanged): a
+  membership an unpaid order sold is listed nowhere; a session a period's credit paid for is counted in "left" while an
+  unpaid checkout holds it (its credit is held) but not named, and a booking to pay that one holds is not counted.
+- **R1, R12, L-A1**: never the subscription's or the customer's Stripe ids, the Herd override, a payment date change's
+  fields, bonus add-on credits, notes or staff.
+- Noticed (the W92c report): nothing refills add-on credits each month (`addon_credits_remaining` is set at purchase and
+  only spent, given back or changed by staff); and the database gives a credit period only from its first day, so the
+  next period is never there ahead of time.
+- Tests: `customer/account-memberships.test.ts` (every state; a date change waiting; eleven memberships in their order;
+  the four ways to end; unlimited and yearly; the Herd day at a month's end, by hand and with the setting changed;
+  add-on credits; London's date in summer; WQ103 each way; another customer's id ignored and no token refused; no staff
+  field; the next try from the fake Stripe: summer and winter days, none, unknown six ways, reads only, no Stripe for a
+  customer with no failed payment). The fake's renewal invoice now has `next_payment_attempt` (`setNextPaymentAttempt`).

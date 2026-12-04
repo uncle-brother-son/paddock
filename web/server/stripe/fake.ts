@@ -224,6 +224,12 @@ interface FakeRenewalInvoice {
   paymentIntent: string | null
   /** W47r-b: when it was paid, in seconds (Stripe's `status_transitions.paid_at`); null until it is. */
   status_transitions: { paid_at: number | null }
+  /**
+   * W92c (WQ194): when Stripe will next try to take it, in seconds; null when it won't (paid, voided, written off, or
+   * the last try has failed). A draft's is its finalising, an hour after it was made; after a failed charge the fake's
+   * own choice is the next day, which `setNextPaymentAttempt` changes.
+   */
+  next_payment_attempt: number | null
 }
 
 /**
@@ -482,6 +488,7 @@ export class FakeStripe implements StripeClient {
       created: seconds(),
       paymentIntent: null,
       status_transitions: { paid_at: null },
+      next_payment_attempt: seconds() + 3_600,
     })
     return sub.latest_invoice
   }
@@ -507,8 +514,16 @@ export class FakeStripe implements StripeClient {
     invoice.status = 'open'
     invoice.attempt_count = 1
     invoice.paymentIntent = intent.id
+    invoice.next_payment_attempt = seconds() + 86_400
     sub.status = 'past_due'
     return { invoice: invoice.id, paymentIntent: intent.id }
+  }
+
+  /** W92c (WQ194): when Stripe will next try an open invoice (seconds), or null: its last try has failed. */
+  setNextPaymentAttempt(id: string, at: number | null): void {
+    const invoice = this.renewalInvoice(id)
+    if (invoice.status !== 'open') throw new Error(`The fake's invoice ${id} is ${invoice.status}: only an open one is tried again.`)
+    invoice.next_payment_attempt = at
   }
 
   /** W47r: a renewal invoice as Stripe holds it now, for tests: its status, what was paid, its payment and the card that payment was last tried on. */
@@ -527,7 +542,9 @@ export class FakeStripe implements StripeClient {
 
   /** W47r: an invoice someone voided or wrote off in Stripe's dashboard. Nothing is taken for it by that. */
   setInvoiceStatus(id: string, status: 'void' | 'uncollectible'): void {
-    this.renewalInvoice(id).status = status
+    const invoice = this.renewalInvoice(id)
+    invoice.status = status
+    invoice.next_payment_attempt = null
   }
 
   /** W47r: the bank declines this card from now on (`false`: it takes it again). */
@@ -559,6 +576,7 @@ export class FakeStripe implements StripeClient {
     invoice.amount_paid = invoice.amount_due
     invoice.amount_remaining = 0
     invoice.status_transitions.paid_at = seconds()
+    invoice.next_payment_attempt = null
     // Stripe: paying the newest invoice of a subscription that is behind on it makes the subscription `active`
     // (docs, "How subscriptions work", past_due, read 19 Nov 2026). One that has ended stays ended.
     const sub = this.subs.get(invoice.subscription)

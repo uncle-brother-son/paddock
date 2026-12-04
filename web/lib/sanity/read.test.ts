@@ -97,6 +97,7 @@ describe('W72a: galleries and categories', () => {
     // W90d4 (WQ183): and the session types' and the pass types' first pictures
     // (briefs/W90d4-logs/item3/tools/gen-line-picture-samples.mjs).
     // W92b: and the page that holds the Session Passes cards (briefs/W92b-logs/tools/gen-passes-page-sample.mjs).
+    // W92c: and the page that holds the Membership cards (briefs/W92c-logs/tools/gen-memberships-page-sample.mjs).
     expect(Object.keys(madeFrom).sort()).toEqual([
       'addons',
       'contentPage',
@@ -107,6 +108,7 @@ describe('W72a: galleries and categories', () => {
       'homePage',
       'infoPage',
       'membershipCards',
+      'membershipsPage',
       'movedSlug',
       'navigation',
       'passTypePictures',
@@ -229,6 +231,18 @@ describe('W72a: galleries and categories', () => {
     expect(reads.passesPage.query).toContain('!(_id in path("drafts.**"))')
     expect(reads.passesPage.query).toContain('defined(slug.current)')
     expect(reads.passesPage.query).toContain('order(_createdAt asc)[0]')
+  })
+
+  // W92c: the page that holds the Membership cards, where the account's "Rejoin" goes, found as the Session Passes'
+  // page is. Its sample was made by the real engine (briefs/W92c-logs/tools/gen-memberships-page-sample.mjs, in the
+  // staff app repo) over six pages: the home page (none), a draft that holds them, a page with no address that holds
+  // them, Memberships & Passes (two Memberships modules, the first with a Section ID), a newer page with one, and another.
+  it("W92c: Rejoin goes to the first-made published page that holds the Membership cards, by its first one's Section ID", () => {
+    expect(answers.membershipsPage).toEqual({ slug: 'memberships-and-passes', isHome: false, sectionId: 'join' })
+    expect(reads.membershipsPage.query).toContain('modules[_type == "memberships"]')
+    expect(reads.membershipsPage.query).toContain('!(_id in path("drafts.**"))')
+    expect(reads.membershipsPage.query).toContain('defined(slug.current)')
+    expect(reads.membershipsPage.query).toContain('order(_createdAt asc)[0]')
   })
 
   it("a gallery keeps its order, videos among the pictures; an item with no file is left out", () => {

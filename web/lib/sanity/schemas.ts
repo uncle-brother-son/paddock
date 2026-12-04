@@ -348,6 +348,10 @@ export type EventsListPage = z.infer<typeof eventsListPageSchema>
 export const passesPageSchema = eventsListPageSchema
 export type PassesPage = EventsListPage
 
+/** W92c: the page that holds the Membership cards (the account's "Rejoin"): as the events list's page. */
+export const membershipsPageSchema = eventsListPageSchema
+export type MembershipsPage = EventsListPage
+
 /**
  * `terms` still holds its {validity} placeholder: the page fills it from the staff app's expiry setting. The two
  * galleries are the Physical and the Digital card's (WQ19).
