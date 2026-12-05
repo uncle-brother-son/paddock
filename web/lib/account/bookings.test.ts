@@ -127,12 +127,15 @@ describe('a list’s card (PurchaseCard, Summary=yes)', () => {
   })
 
   it('WQ198: the intros offer only the presses built: none yet; cancel with W92f; move with W92m, after it', () => {
-    expect(ACCOUNT_PRESSES).toEqual({ cancel: false, move: false })
+    // W92d: and the Dashboard's Pay now (a Payment needed booking) with W92n.
+    expect(ACCOUNT_PRESSES).toEqual({ cancel: false, move: false, payBooking: false })
     expect([COPY.bookingsIntro(ACCOUNT_PRESSES), COPY.eventsIntro(ACCOUNT_PRESSES)]).toEqual([null, 'Your event bookings.'])
-    const cancel = { cancel: true, move: false }
+    const cancel = { cancel: true, move: false, payBooking: false }
     expect([COPY.bookingsIntro(cancel), COPY.eventsIntro(cancel)]).toEqual(['Cancel a booking up to 24 hours before it starts.', 'Your event bookings. Cancel before each event’s cut-off for store credit.'])
-    expect(COPY.bookingsIntro({ cancel: true, move: true })).toBe('Move or cancel a booking up to 24 hours before it starts.')
-    expect(COPY.bookingsIntro({ cancel: false, move: true })).toBeNull()
+    expect(COPY.bookingsIntro({ cancel: true, move: true, payBooking: false })).toBe('Move or cancel a booking up to 24 hours before it starts.')
+    expect(COPY.bookingsIntro({ cancel: false, move: true, payBooking: false })).toBeNull()
+    // Paying for a booking offers nothing in the lists' intros.
+    expect([COPY.bookingsIntro({ ...ACCOUNT_PRESSES, payBooking: true }), COPY.eventsIntro({ ...ACCOUNT_PRESSES, payBooking: true })]).toEqual([null, 'Your event bookings.'])
   })
 })
 
@@ -394,6 +397,9 @@ const PAGES = [
   'components/components/cards/DetailRow.tsx',
   'components/components/cards/OrderCard.tsx',
   'components/components/feedback/EmptyState.tsx',
+  // W92d.
+  'components/components/cards/Stat.tsx',
+  'components/components/cards/AttentionCard.tsx',
 ]
   .flatMap(filesIn)
   .filter((file) => /\.tsx?$/.test(file) && !/\.(test|stories)\.tsx?$/.test(file) && !file.endsWith('sample-bookings.ts'))
@@ -423,6 +429,17 @@ describe('the pages’ own files', () => {
     }
     // W92c's.
     for (const file of ['app/account/membership/page.tsx', 'components/account/AccountMembership.tsx', 'components/account/sample-memberships.ts', 'lib/account/membership.ts', 'lib/account/presses.ts']) {
+      expect(PAGES).toContain(file)
+    }
+    // W92d's.
+    for (const file of [
+      'app/account/page.tsx',
+      'components/account/AccountDashboard.tsx',
+      'components/account/sample-dashboard.ts',
+      'components/components/cards/AttentionCard.tsx',
+      'components/components/cards/Stat.tsx',
+      'lib/account/dashboard.ts',
+    ]) {
       expect(PAGES).toContain(file)
     }
   })

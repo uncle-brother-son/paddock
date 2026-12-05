@@ -4,9 +4,15 @@
 // events) turns `cancel` on; W92m (move a booking), after it, `move`. The words follow (lib/account/words.ts); each
 // press itself is still its slice's to build.
 
-export type AccountPresses = { cancel: boolean; move: boolean }
+//
+// W92d: the Dashboard's AttentionCards follow the same rule (each card shows its words; its button only once its press
+// is built): a Payment needed booking's Pay now waits for `payBooking` (W92n, paying a booking online); Replace card (a
+// card expiring) and a failed payment's Update card wait for MEMBERSHIP_PRESSES.updateCard (W92h); Keep my membership
+// (a membership cancelling) for `keepMembership` (W92g). A pass expiring has Book a Session, a link that is there now.
 
-export const ACCOUNT_PRESSES: AccountPresses = { cancel: false, move: false }
+export type AccountPresses = { cancel: boolean; move: boolean; payBooking: boolean }
+
+export const ACCOUNT_PRESSES: AccountPresses = { cancel: false, move: false, payBooking: false }
 
 /**
  * W92c: the Membership page's presses, drawn on MembershipCard (1104:19510) and built later: Cancel membership and Keep

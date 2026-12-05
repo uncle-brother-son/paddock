@@ -10,6 +10,7 @@ import { createPostgresDriver } from '@/server/db/postgres-driver'
 import { emailSettings, resendSender, type EmailEnv } from '@/server/email/resend'
 import { pruneClientSecrets } from '@/server/http/idempotency'
 import { lapseSweep } from '@/server/rules/bookings/lapse-sweep'
+import { fillCardExpiries } from '@/server/rules/customers/card-expiry-fill'
 import { drainOutbox, type EmailSender } from '@/server/rules/email/drain'
 import { reconcile, SCHEDULED_LIMITS, type ReconcileResult } from '@/server/rules/orders/reconcile'
 import { createStripeClient, ORDER_STRIPE_LIMITS, type StripeClient } from '@/server/stripe/client'
@@ -25,6 +26,7 @@ export interface ScheduledEnv extends EmailEnv {
   /**
    * W42a: the switch secret, for `card_moves` on an order the run finalises (orders/finalise-order.ts). Unset: off.
    * W43: and for `lapse_sweep`, which turns the run's lapse sweep on (rules/bookings/lapse-sweep.ts).
+   * W92d: and for `card_expiry_fill`, which turns the run's card-expiry fill on (rules/customers/card-expiry-fill.ts).
    */
   ORDER_SWITCH?: string
 }
@@ -48,6 +50,8 @@ export interface ScheduledDeps {
   lapseSweep: typeof lapseSweep
   /** W89f: the email sender for the outbox's run (none: the outbox isn't sent from here). */
   emailSender?: (apiKey: string) => EmailSender
+  /** W92d (043, L-A15): the card-expiry fill, run after reconcile (none: not run from here). */
+  cardExpiryFill?: typeof fillCardExpiries
 }
 
 /** W89f: how many owed emails one run sends at most, and for how long (the rest are the next run's). */
@@ -63,6 +67,7 @@ export const SCHEDULED_DEPS: ScheduledDeps = {
   reconcile,
   lapseSweep,
   emailSender: (apiKey) => resendSender({ apiKey }),
+  cardExpiryFill: fillCardExpiries,
 }
 
 /**
@@ -72,6 +77,10 @@ export const SCHEDULED_DEPS: ScheduledDeps = {
  * W43: before reconcile, the lapse sweep (payment-needed bookings past their deadline are cancelled), when the switch
  * the handler was given names `lapse_sweep`. It is handed the switch from `env`, as reconcile is. It logs a line when
  * it found anything, and a fault in it is logged and never stops reconcile.
+ *
+ * W92d (043, L-A15): after reconcile, the card-expiry fill (the expiries of cards saved before 043, read from Stripe a
+ * few customers at a time), when the switch names `card_expiry_fill`, with reconcile's Stripe client. It logs a line
+ * when it read anything, and a fault in it is logged and never stops the run.
  */
 export async function runScheduledReconcile(env: ScheduledEnv, scheduledTime: number, deps: ScheduledDeps = SCHEDULED_DEPS): Promise<ReconcileResult | null> {
   const requestId = `reconcile-${new Date(scheduledTime).toISOString()}`
@@ -100,7 +109,8 @@ export async function runScheduledReconcile(env: ScheduledEnv, scheduledTime: nu
     } catch (err) {
       deps.log({ event: 'lapse_sweep.failed', requestId, error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) })
     }
-    const result = await deps.reconcile(db, deps.stripe(secretKey), { actor: { type: 'system', id: null }, requestId, orderSwitch: env.ORDER_SWITCH ?? null, readIntervals: true, ...SCHEDULED_LIMITS })
+    const stripe = deps.stripe(secretKey)
+    const result = await deps.reconcile(db, stripe, { actor: { type: 'system', id: null }, requestId, orderSwitch: env.ORDER_SWITCH ?? null, readIntervals: true, ...SCHEDULED_LIMITS })
     const { items, ...counts } = result
     // W59 (W35 audit row 33, W32a "Noticed" 3): every item the run handled is named by its outcome, not only those
     // left for a person (a refund that failed later is on the stuck list, and now in the log too); `leftCount` keeps
@@ -108,6 +118,24 @@ export async function runScheduledReconcile(env: ScheduledEnv, scheduledTime: nu
     const named = (outcome: string) => items.filter((item) => item.outcome === outcome).map((item) => ({ kind: item.kind, id: item.id, reason: item.reason }))
     const handled = Object.fromEntries([...new Set(items.map((item) => item.outcome))].filter((outcome) => outcome !== 'left').map((outcome) => [outcome, named(outcome)]))
     deps.log({ event: 'reconcile.run', requestId, ...counts, leftCount: counts.left, left: named('left'), handled })
+    // W92d: the card-expiry fill. Off (the kind not named): it reads nothing, asks Stripe nothing and logs nothing.
+    try {
+      const fill = deps.cardExpiryFill ? await deps.cardExpiryFill(db, stripe, { orderSwitch: env.ORDER_SWITCH ?? null }) : null
+      if (fill?.ran && fill.items.length > 0) {
+        const count = (outcome: string) => fill.items.filter((item) => item.outcome === outcome).length
+        deps.log({
+          event: 'card_expiry_fill.run',
+          requestId,
+          filled: count('filled'),
+          noExpiry: count('no_expiry'),
+          changed: count('changed'),
+          failed: fill.items.flatMap((item) => (item.outcome === 'failed' ? [{ id: item.customerId, error: item.error }] : [])),
+          left: fill.left,
+        })
+      }
+    } catch (err) {
+      deps.log({ event: 'card_expiry_fill.failed', requestId, error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) })
+    }
     return result
   } catch (err) {
     deps.log({ event: 'reconcile.failed', requestId, error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) })

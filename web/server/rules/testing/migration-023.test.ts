@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { DOWN_043, SQL_043 } from './migration-043'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 
 // Brief W27 item 4 (E-plan 4.2, 4.5, 4.6; lead call L1): migration 023 is written but NOT applied to live; the lead
@@ -84,6 +85,9 @@ describe('migration 023 (brief W27 item 4): money owed on an order, cash refunds
 
   it('the saved schema with 023 taken out and applied again is the saved schema, exactly; applying it twice changes nothing', async () => {
     const saved = await catalog()
+    // W92d: 043's three customers columns come after 039's sms_consent_at, so 043 is taken out first and put back last
+    // (migration-043.ts), as 039 is for 023.
+    await pg.admin.begin((tx) => tx.unsafe(DOWN_043))
     await pg.admin.begin((tx) => tx.unsafe(DOWN_039))
     await pg.admin.unsafe(DOWN)
     const without = await catalog()
@@ -97,6 +101,7 @@ describe('migration 023 (brief W27 item 4): money owed on an order, cash refunds
     const migration = readFileSync(MIGRATION, 'utf8')
     await pg.admin.unsafe(migration)
     await pg.admin.begin((tx) => tx.unsafe(MIGRATION_039))
+    await pg.admin.begin((tx) => tx.unsafe(SQL_043))
     const applied = await catalog()
     expect(applied).toEqual(saved)
     await pg.admin.unsafe(migration)

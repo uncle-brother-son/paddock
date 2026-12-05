@@ -423,7 +423,9 @@ export const LATER_COLUMNS: Readonly<Record<string, Readonly<Record<string, stri
   // 038: what is owed on the event booking itself, £0 until a place's card refund ends owed (brief W86c2 item 2).
   event_bookings: { refund_owed_amount: '0.00' },
   // 039 (brief W89b item 5): when a customer agreed to texts; nobody has until the checkout asks (W89c).
-  customers: { sms_consent_at: null },
+  // 043 (brief W92d, L-A15, backend log 28): the saved card's expiry, none until a card is saved with one (the fake
+  // Stripe gives a card none unless a test asks: stripe/fake.ts, `cardExpiry`), and booking reminders, on for everyone.
+  customers: { sms_consent_at: null, saved_card_exp_month: null, saved_card_exp_year: null, booking_reminders: true },
   // 041 (brief W90d4 item 1, WQ178): whether the event asks for the Sauna & Cold Plunge Disclaimer; every event does
   // until staff turn its switch off in Sanity, which no recorded scenario does.
   events: { needs_disclaimer: true },

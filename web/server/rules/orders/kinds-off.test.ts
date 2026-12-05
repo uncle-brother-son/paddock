@@ -3,9 +3,11 @@ import type { Db } from '@/server/db'
 import { lapseSweep } from '@/server/rules/bookings/lapse-sweep'
 import { bookingPathOff } from '@/server/rules/bookings/booking-switch'
 import { planChangePathOff } from '@/server/rules/catalog/plan-switch'
+import { fillCardExpiries } from '@/server/rules/customers/card-expiry-fill'
 import { cardMovePathOff, membershipChangePathOff, paymentDatePathOff, paymentRetryPathOff } from '@/server/rules/memberships/membership-switch'
 import { customerCancelPathOff } from '@/server/rules/customer/cancel-switch'
 import { eventCancelPathOff, orderRefundPathOff } from '@/server/rules/refunds/refund-switch'
+import type { StripeClient } from '@/server/stripe/client'
 import { ORDER_KINDS, orderPathOff, type OrderKind } from './order-switch'
 import { websiteOrdersOff } from './website-switch'
 
@@ -39,6 +41,14 @@ const GATES: Readonly<Record<OrderKind, (switchValue: string) => Promise<string 
   plan_changes: (on) => planChangePathOff(on)?.code ?? null,
   // W89c (W89a plan L19): the website's orders and the checkout's email check.
   website_orders: (on) => websiteOrdersOff(on)?.code ?? null,
+  // W92d (043, L-A15): the card-expiry fill. A database and a Stripe that note anything asked: off, nothing is.
+  card_expiry_fill: async (on) => {
+    const asked: string[] = []
+    const db = { query: async (sql: string) => (asked.push(sql), []) } as unknown as Db
+    const stripe = { paymentMethods: { retrieve: async (id: string) => (asked.push(id), {}) } } as unknown as StripeClient
+    const run = await fillCardExpiries(db, stripe, { orderSwitch: on })
+    return !run.ran && asked.length === 0 ? 'paused' : null
+  },
 }
 const EXPECTED: Readonly<Record<OrderKind, string>> = {
   no_stripe: 'ORDER_PATH_OFF',
@@ -57,6 +67,7 @@ const EXPECTED: Readonly<Record<OrderKind, string>> = {
   payment_retries: 'MEMBERSHIP_PATH_OFF',
   plan_changes: 'MEMBERSHIP_PATH_OFF',
   website_orders: 'ORDER_PATH_OFF',
+  card_expiry_fill: 'paused',
 }
 
 describe('every switch kind off refuses or pauses (W68, H5)', () => {

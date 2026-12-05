@@ -130,6 +130,13 @@ interface FakeSetupIntent {
   livemode: boolean
 }
 
+/** W92d: a card's expiry as Stripe answers it (both, or neither: `FakeStripe.cardExpiry`). */
+type FakeCardExpiry = { exp_month?: number; exp_year?: number }
+
+/** W92d: a card's expiry fields, only when it has them: an answer for a card with none has neither key, as before. */
+const expiryOf = (card: FakeCardExpiry | undefined): FakeCardExpiry =>
+  card?.exp_month !== undefined && card.exp_year !== undefined ? { exp_month: card.exp_month, exp_year: card.exp_year } : {}
+
 interface FakeRefund {
   id: string
   object: 'refund'
@@ -279,17 +286,28 @@ export class FakeStripe implements StripeClient {
     return id
   }
   private readonly setupIntentsById = new Map<string, FakeSetupIntent>()
+  /**
+   * W92d (migration 043, L-A15): the expiry Stripe gives each card made from now on, in every answer that carries a card
+   * (a reader charge's card_present, a generated card, a website charge's card and its payment method). None unless a
+   * test sets it: Stripe always gives one, but the recordings made before 043 saved their cards with none, and a card
+   * saved now with one would be a difference from them (testing/replay/compare.ts, LATER_COLUMNS).
+   */
+  cardExpiry: { exp_month: number; exp_year: number } | null = null
+  /** W92d: the expiry to give a card made now: `cardExpiry`'s, or none. */
+  private expiry(): FakeCardExpiry {
+    return this.cardExpiry ? { exp_month: this.cardExpiry.exp_month, exp_year: this.cardExpiry.exp_year } : {}
+  }
   /** The reusable cards Stripe generated for a tap, as payment methods: what paymentMethods.retrieve finds. */
-  private readonly cardsById = new Map<string, { last4: string; brand: string }>()
+  private readonly cardsById = new Map<string, { last4: string; brand: string } & FakeCardExpiry>()
   /** W89c: a website payment's charge (the customer's card in the browser, or a wallet's): the card it took, by charge id. */
-  private readonly chargeCards = new Map<string, { brand: string; last4: string; wallet: string | null }>()
+  private readonly chargeCards = new Map<string, { brand: string; last4: string; wallet: string | null } & FakeCardExpiry>()
   /**
    * W89d: the cards a website payment or card-save used, as payment methods (what `payment_method` expands to, and what
    * paymentMethods.retrieve finds): their brand, last four, wallet, and the Stripe customer each is attached to (null:
    * none). As Stripe: a saved card named on the intent is the customer's already; a new card is attached to the intent's
    * customer when the payment succeeds with `setup_future_usage`, or the card-save succeeds (W89a plan 3.3).
    */
-  private readonly websiteCards = new Map<string, { brand: string; last4: string; wallet: string | null; customer: string | null }>()
+  private readonly websiteCards = new Map<string, { brand: string; last4: string; wallet: string | null; customer: string | null } & FakeCardExpiry>()
   private readonly subs = new Map<string, FakeSubscription>()
   /** W47r: renewal invoices, by id. */
   private readonly renewalInvoices = new Map<string, FakeRenewalInvoice>()
@@ -722,10 +740,23 @@ export class FakeStripe implements StripeClient {
     intent.amount_received = intent.amount
     intent.latest_charge = this.tapped(this.nextId('ch'))
     if (options.generatedCard || options.simulatedReader) intent.payment_method = `${id}_card_present`
+    // W92d: the tapped card's expiry, on its card_present and on the card generated from it (`cardExpiry`; none unset).
+    this.tapExpiries.set(id, this.expiry())
     if (options.generatedCard) {
       this.generatedCards.set(id, options.generatedCard)
-      this.cardsById.set(options.generatedCard, { last4: '4242', brand: 'visa' })
+      this.cardsById.set(options.generatedCard, { last4: '4242', brand: 'visa', ...this.expiry() })
     }
+  }
+
+  /** W92d: each reader payment's tapped card's expiry, by intent id (what its charge's card_present gives). */
+  private readonly tapExpiries = new Map<string, FakeCardExpiry>()
+
+  /**
+   * W92d: a card Stripe holds as a payment method, as a customer's saved card from before 043 is (what the card-expiry
+   * fill reads: customers/card-expiry-fill.ts). Its expiry as given (none: leave both out).
+   */
+  addCard(id: string, card: { last4: string; brand: string } & FakeCardExpiry): void {
+    this.cardsById.set(id, { ...card })
   }
 
   /**
@@ -749,11 +780,17 @@ export class FakeStripe implements StripeClient {
     intent.latest_charge = charge
     const brand = card.brand ?? 'visa'
     const last4 = card.last4 ?? '4242'
-    this.chargeCards.set(charge, { brand, last4, wallet: card.wallet ?? null })
+    this.chargeCards.set(charge, { brand, last4, wallet: card.wallet ?? null, ...this.expiry() })
     // W89d: a saved card is the customer's already; a new one is attached when the intent asked to keep it. `attached`
     // false: Stripe didn't attach it (a test of a card that can't be kept).
     const attached = card.attached ?? (saved || intent.setup_future_usage !== null)
-    this.websiteCards.set(intent.payment_method, { brand, last4, wallet: card.wallet ?? null, customer: attached ? intent.customer : (this.websiteCards.get(intent.payment_method)?.customer ?? null) })
+    this.websiteCards.set(intent.payment_method, {
+      brand,
+      last4,
+      wallet: card.wallet ?? null,
+      customer: attached ? intent.customer : (this.websiteCards.get(intent.payment_method)?.customer ?? null),
+      ...this.expiry(),
+    })
   }
 
   /**
@@ -777,6 +814,7 @@ export class FakeStripe implements StripeClient {
       last4: card.last4 ?? '4242',
       wallet: card.wallet ?? null,
       customer: attached ? setupIntent.customer : (this.websiteCards.get(setupIntent.payment_method)?.customer ?? null),
+      ...this.expiry(),
     })
   }
 
@@ -804,7 +842,13 @@ export class FakeStripe implements StripeClient {
     if (id === null) return null
     const card = this.websiteCards.get(id)
     if (!card) return id
-    return { id, object: 'payment_method', type: 'card', customer: card.customer, card: { brand: card.brand, last4: card.last4, wallet: card.wallet ? { type: card.wallet } : null } }
+    return {
+      id,
+      object: 'payment_method',
+      type: 'card',
+      customer: card.customer,
+      card: { brand: card.brand, last4: card.last4, wallet: card.wallet ? { type: card.wallet } : null, ...expiryOf(card) },
+    }
   }
 
   /** W89c: the bank declines the card the customer confirmed with: Stripe leaves the intent waiting for another card. */
@@ -829,7 +873,7 @@ export class FakeStripe implements StripeClient {
     setupIntent.latest_attempt = this.tapped(this.nextId('setatt'))
     if (options.generatedCard) {
       this.generatedCards.set(id, options.generatedCard)
-      this.cardsById.set(options.generatedCard, { last4: '1881', brand: 'mastercard' })
+      this.cardsById.set(options.generatedCard, { last4: '1881', brand: 'mastercard', ...this.expiry() })
     }
   }
 
@@ -985,8 +1029,11 @@ export class FakeStripe implements StripeClient {
         if (expand !== 'latest_charge' && expand !== 'latest_charge,payment_method') throw new Error('The fake has not modelled expanding anything but latest_charge (and payment_method with it).')
         // W89c: a website payment's charge names its card (and a wallet's type), as a card charge does in Stripe.
         const card = intent.latest_charge ? this.chargeCards.get(intent.latest_charge) : undefined
-        const card_present = { last4: '4242', brand: 'visa', generated_card: this.generatedCards.get(id) ?? null }
-        const details = card ? { type: 'card', card: { brand: card.brand, last4: card.last4, wallet: card.wallet ? { type: card.wallet } : null } } : { card_present }
+        // W92d: each with its card's expiry when the fake gave it one (`cardExpiry`).
+        const card_present = { last4: '4242', brand: 'visa', ...expiryOf(this.tapExpiries.get(id)), generated_card: this.generatedCards.get(id) ?? null }
+        const details = card
+          ? { type: 'card', card: { brand: card.brand, last4: card.last4, wallet: card.wallet ? { type: card.wallet } : null, ...expiryOf(card) } }
+          : { card_present }
         const read = { ...intent, latest_charge: intent.latest_charge && { id: intent.latest_charge, created: this.tapTimes.get(intent.latest_charge) ?? intent.created, payment_method_details: details } }
         return expand === 'latest_charge' ? read : { ...read, payment_method: this.websitePaymentMethod(intent.payment_method) }
       }) as unknown as Promise<Stripe.PaymentIntent>,

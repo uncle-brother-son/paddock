@@ -30,7 +30,7 @@ import { ApiError } from '@/server/http/errors'
 import { sendCardSteps } from '@/server/rules/customers/card-steps'
 import type { StripeClient } from '@/server/stripe/client'
 import { sendOptions, type StripeTiming } from '@/server/stripe/deadline'
-import type { ResolvedCard } from '@/server/stripe/saved-card'
+import { cardExpiryOf, type ResolvedCard } from '@/server/stripe/saved-card'
 import { finaliseOrder, MEMBERSHIP_DEFINITE, paymentMismatch, type FinaliseOutcome } from './finalise-order'
 import { deleteMadeStripeCustomers } from './made-customer-stripe'
 import {
@@ -141,6 +141,8 @@ export async function resolveOnlineCard(
   const paid = read.object === 'payment_intent' ? cardOf(read) : { brand: null, last4: null, wallet: null }
   const charge = read.object === 'payment_intent' ? read.latest_charge : null
   const tappedAt = typeof charge === 'object' && charge !== null && typeof charge.created === 'number' ? charge.created : read.object === 'setup_intent' ? read.created : null
+  // W92d (043, L-A15): the card's expiry from the same read (its payment method, else the charge's card): no call of its own.
+  const chargeCard = typeof charge === 'object' && charge !== null ? charge.payment_method_details?.card : undefined
   return {
     paymentMethodId,
     reusable: read.status === 'succeeded' && kept && idOf(expanded?.customer ?? null) === stripeCustomerId,
@@ -149,6 +151,7 @@ export async function resolveOnlineCard(
     wallet: expanded?.card?.wallet?.type ?? paid.wallet,
     stripeCustomerId: idOf(read.customer),
     tappedAt,
+    ...cardExpiryOf(expanded?.card, chargeCard),
   }
 }
 

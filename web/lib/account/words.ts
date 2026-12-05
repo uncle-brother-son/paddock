@@ -348,3 +348,91 @@ export const ACCOUNT_MEMBERSHIP_COPY = {
   membershipShowsHere: 'Your membership will show here when you join.',
   seeMemberships: 'See memberships',
 } as const
+
+/**
+ * W92d: the words of the account's Dashboard, as Figma types them (02 Designs - Stage 1: Dashboard (Full) 1080:7833, on
+ * a phone 1231:25956; Dashboard (Sparse) 1231:27378, 1231:28363; Stat 1138:11298; AttentionCard 1236:4120). Words Figma
+ * doesn't give are marked "Not drawn" and listed in the W92d report (WQ139: the lead drafts them, Wayne approves on the
+ * preview). A card the Dashboard shares with a page (a visit, an event, a membership's figures) keeps that page's words.
+ */
+export const ACCOUNT_DASHBOARD_COPY = {
+  /** "Hey Bob": the page's heading (W85). */
+  greeting: (firstName: string): string => `Hey ${firstName}`,
+
+  // --- Stats (Stat 1138:11298).
+  storeCredit: 'Store credit',
+  useAtCheckout: 'Use at checkout',
+  history: 'History',
+  /** "Renews on 12 November 2026". */
+  renewsOn: (day: string): string => `Renews on ${day}`,
+  /** Not drawn: a cancelling membership's stat. */
+  endsOn: (day: string): string => `Ends on ${day}`,
+  /**
+   * Not drawn (the brief, after W92c2a): a Herd member's add-on credits under the stat's note, the Membership card's
+   * own count ("1 of 1 left + 2 bonus").
+   */
+  addOnCredits: (count: string): string => `Add-on credits: ${count}`,
+  /** Not drawn (W92c2a): an unlimited plan's add-on credits reset with its credit period: "Add-on credits reset on 1 January". */
+  addOnsResetOn: (day: string): string => `Add-on credits reset on ${day}`,
+  manageMembership: 'Manage Membership',
+  managePasses: 'Manage passes',
+
+  // --- Needs your attention (AttentionCard 1236:4120), in the Worker's order (L-A14).
+  needsAttention: 'Needs your attention',
+  /** Not drawn: a failed renewal; its words are the Membership card's first line (WQ194). */
+  membershipPaymentFailed: 'Membership payment failed',
+  /** Not drawn (G8): W92a's tag. */
+  paymentNeeded: 'Payment needed',
+  /** Not drawn (G8): "Your Contrast Therapy booking at 10:00 - Tuesday 8 December needs paying by 12:00 - Sunday 6 December." */
+  bookingNeedsPaying: (name: string, when: string, payBy: string | null): string => `Your ${name} booking at ${when} needs paying${payBy ? ` by ${payBy}` : ''}.`,
+  /** Not drawn: Pay now (W92n), shown once it is built. */
+  payNow: 'Pay now',
+  cardExpiring: 'Card expiring',
+  /** "Your Visa •••• 1234 expires at the end of March." Not drawn: no month known ("expires soon"). */
+  cardExpires: (card: string, month: string | null): string => (month ? `Your ${card} expires at the end of ${month}.` : `Your ${card} expires soon.`),
+  /** Not drawn: the card's last month has gone by (it stays the card saved until it is replaced). */
+  cardExpired: 'Card expired',
+  cardExpiredAt: (card: string, month: string | null): string => (month ? `Your ${card} expired at the end of ${month}.` : `Your ${card} has expired.`),
+  /** Drawn; shown once Update card is built (W92h). */
+  replaceCard: 'Replace card',
+  /** Not drawn: a card with no brand known. */
+  yourCard: 'card',
+  passExpiring: 'Session Pass expiring soon',
+  /** As drawn, with no full stop: "Your Session Pass expires on 12 January 2027". */
+  passExpires: (day: string): string => `Your Session Pass expires on ${day}`,
+  bookASession: 'Book a Session',
+  /** Not drawn. */
+  membershipEnding: 'Membership ending',
+  /** Not drawn: "Your Core - 4 Sessions membership ends on 20 January 2027." */
+  membershipEnds: (name: string, day: string): string => `Your ${name} membership ends on ${day}.`,
+
+  // --- Your next visit, your next event (PurchaseCard Summary=yes, as the Bookings and Events lists).
+  nextVisit: 'Your next visit',
+  /**
+   * The next visit's tag in place of "Upcoming": "In 2 days", from the Worker's London days. Not drawn: "Today" and
+   * "Tomorrow".
+   */
+  daysAway: (days: number): string => (days <= 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`),
+  nextEvent: 'Your next event',
+
+  // --- Your Info, Your Preferences.
+  yourInfo: 'Your Info',
+  name: 'Name',
+  email: 'Email',
+  phone: 'Phone',
+  deliveryAddress: 'Delivery Address',
+  savedCard: 'Saved Card',
+  editInfo: 'Edit Info',
+  yourPreferences: 'Your Preferences',
+  emailNews: 'Email news and offers',
+  textMessages: 'Text messages',
+  /** G16: only for a customer whose date of birth is kept. */
+  birthdayTreat: 'Birthday treat',
+  bookingReminders: 'Booking reminders',
+  yes: 'Yes',
+  no: 'No',
+  editPreferences: 'Edit Preferences',
+
+  // --- The states Figma doesn't draw (all Not drawn).
+  loading: 'Loading your dashboard',
+} as const

@@ -3,6 +3,7 @@ import type { z } from 'zod'
 import {
   customerBookingDetailSchema,
   customerBookingsOutputSchema,
+  customerDashboardOutputSchema,
   customerEventBookingDetailSchema,
   customerEventBookingsOutputSchema,
   customerMembershipsOutputSchema,
@@ -11,6 +12,7 @@ import {
   customerStoreCreditOutputSchema,
   type CustomerBookingDetail,
   type CustomerBookingsOutput,
+  type CustomerDashboardOutput,
   type CustomerEventBookingDetail,
   type CustomerEventBookingsOutput,
   type CustomerMembershipsOutput,
@@ -29,6 +31,8 @@ import { ORDER_VIEW_ADDRESS } from '@/lib/confirmation/api'
 // (contracts/order-view.ts) with the login.
 //
 // W92c: and the Membership page's.
+//
+// W92d: and the Dashboard's.
 
 export const ACCOUNT_READ_ADDRESS = {
   bookings: '/api/v1/customer/bookings',
@@ -40,6 +44,7 @@ export const ACCOUNT_READ_ADDRESS = {
   passes: '/api/v1/customer/passes',
   storeCredit: '/api/v1/customer/store-credit',
   memberships: '/api/v1/customer/memberships',
+  dashboard: '/api/v1/customer/dashboard',
 } as const
 
 /**
@@ -98,6 +103,8 @@ export type AccountAsks = {
   storeCredit: (login: string) => Promise<AccountRead<CustomerStoreCreditOutput>>
   /** W92c: every membership, the ended ones too. */
   memberships: (login: string) => Promise<AccountRead<CustomerMembershipsOutput>>
+  /** W92d: the Dashboard, in one read. */
+  dashboard: (login: string) => Promise<AccountRead<CustomerDashboardOutput>>
 }
 
 export const ACCOUNT_ASKS: AccountAsks = {
@@ -110,4 +117,5 @@ export const ACCOUNT_ASKS: AccountAsks = {
   passes: (login) => ask(ACCOUNT_READ_ADDRESS.passes, login, customerPassesOutputSchema),
   storeCredit: (login) => ask(ACCOUNT_READ_ADDRESS.storeCredit, login, customerStoreCreditOutputSchema),
   memberships: (login) => ask(ACCOUNT_READ_ADDRESS.memberships, login, customerMembershipsOutputSchema),
+  dashboard: (login) => ask(ACCOUNT_READ_ADDRESS.dashboard, login, customerDashboardOutputSchema),
 }

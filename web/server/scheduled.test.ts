@@ -5,8 +5,10 @@ import type { Db } from '@/server/db'
 import { FakeStripe } from '@/server/stripe/fake'
 import { fixtures, insert, startTestDatabase, type TestDatabase } from '@/server/rules/testing/database'
 import { lapseSweep, type LapseSweepOptions } from '@/server/rules/bookings/lapse-sweep'
+import { fillCardExpiries, type CardExpiryFillOptions } from '@/server/rules/customers/card-expiry-fill'
 import { reconcile, type ReconcileOptions } from '@/server/rules/orders/reconcile'
-import { runScheduledReconcile, withScheduled, type ScheduledDeps } from './scheduled'
+import type { StripeClient } from '@/server/stripe/client'
+import { runScheduledReconcile, SCHEDULED_DEPS, withScheduled, type ScheduledDeps } from './scheduled'
 
 // W12 item 4: the scheduled handler (server/scheduled.ts) the custom worker adds, tested as Cloudflare calls
 // it: `scheduled(controller, env, ctx)`, with the database from env.HYPERDRIVE and Stripe from
@@ -260,6 +262,91 @@ describe('the scheduled handler', () => {
     const [row] = await database.db.query<{ response: { data: Record<string, unknown> } }>(`SELECT response FROM api_idempotency WHERE key = 'w14-secret-key-0001'`)
     expect(row?.response.data).toEqual({ setupIntentId: 'seti_1', stripeCustomerId: 'cus_1' })
     expect(seen.logged[0]).toMatchObject({ event: 'idempotency.secrets_pruned', pruned: 1 })
+  })
+
+  // --- W92d (migration 043, L-A15): the card-expiry fill runs after reconcile, handed the switch from the handler's env.
+
+  it("W92d: the card-expiry fill runs after reconcile, with reconcile's Stripe client (one a run) and the switch from the env, never process.env", async () => {
+    const stripe = new FakeStripe()
+    const seen = depsFor(stripe)
+    const order: string[] = []
+    const asked: CardExpiryFillOptions[] = []
+    const clients: StripeClient[] = []
+    const deps: ScheduledDeps = {
+      ...seen.deps,
+      reconcile: (db, client, options) => (order.push('reconcile'), clients.push(client), reconcile(db, client, options)),
+      cardExpiryFill: (db, client, options) => (order.push('fill'), clients.push(client), asked.push(options), fillCardExpiries(db, client, options)),
+    }
+    vi.stubEnv('ORDER_SWITCH', 'card_expiry_fill')
+    try {
+      // The environment names the kind; the handler's env doesn't: the fill is told it is off.
+      await runScheduledReconcile(env, Date.parse('2026-12-05T09:00:00Z'), deps)
+      await runScheduledReconcile({ ...env, ORDER_SWITCH: 'no_stripe,card_expiry_fill' }, Date.parse('2026-12-05T09:05:00Z'), deps)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+    expect(order).toEqual(['reconcile', 'fill', 'reconcile', 'fill'])
+    expect(asked).toEqual([{ orderSwitch: null }, { orderSwitch: 'no_stripe,card_expiry_fill' }])
+    expect(clients.every((client) => client === stripe)).toBe(true)
+    // One Stripe client a run, shared by reconcile and the fill.
+    expect(seen.secrets).toEqual([env.STRIPE_SECRET_KEY, env.STRIPE_SECRET_KEY])
+    // Nothing to fill: no line of its own, and Stripe asked nothing.
+    expect(seen.logged.map((entry) => entry['event'])).toEqual(['reconcile.run', 'reconcile.run'])
+    expect(stripe.calls).toEqual([])
+  })
+
+  it("W92d: a saved card with no expiry is left by a run whose switch doesn't name `card_expiry_fill`, and filled by one that does, with a log line; Stripe is only read", async () => {
+    const stripe = new FakeStripe()
+    const seen = depsFor(stripe)
+    const deps: ScheduledDeps = { ...seen.deps, cardExpiryFill: fillCardExpiries }
+    const customerId = await fixtures.customer(database.db, { saved_payment_method_id: 'pm_w92d_scheduled', saved_card_last4: '4242', saved_card_brand: 'visa' })
+    stripe.addCard('pm_w92d_scheduled', { last4: '4242', brand: 'visa', exp_month: 3, exp_year: 2027 })
+    const expiryOf = async () =>
+      (await database.db.query<{ month: number | null; year: number | null }>('SELECT saved_card_exp_month AS month, saved_card_exp_year AS year FROM customers WHERE id = $1', [customerId]))[0]
+    await runScheduledReconcile({ ...env, ORDER_SWITCH: 'no_stripe,lapse_sweep,card_moves' }, Date.parse('2026-12-05T09:10:00Z'), deps)
+    expect(await expiryOf()).toEqual({ month: null, year: null })
+    expect(stripe.calls).toEqual([])
+    expect(seen.logged.map((entry) => entry['event'])).toEqual(['reconcile.run'])
+
+    await runScheduledReconcile({ ...env, ORDER_SWITCH: 'no_stripe,lapse_sweep,card_moves,card_expiry_fill' }, Date.parse('2026-12-05T09:15:00Z'), deps)
+    expect(await expiryOf()).toEqual({ month: 3, year: 2027 })
+    expect(seen.logged.slice(1)).toEqual([
+      expect.objectContaining({ event: 'reconcile.run', requestId: 'reconcile-2026-12-05T09:15:00.000Z' }),
+      { event: 'card_expiry_fill.run', requestId: 'reconcile-2026-12-05T09:15:00.000Z', filled: 1, noExpiry: 0, changed: 0, failed: [], left: 0 },
+    ])
+    expect(stripe.calls.map((call) => call.method)).toEqual(['paymentMethods.retrieve'])
+  })
+
+  it('W92d: a fill that throws is logged and never stops the run (reconcile answered, the database closed); its log line names each failed customer', async () => {
+    const seen = depsFor(new FakeStripe())
+    const broken = await runScheduledReconcile({ ...env, ORDER_SWITCH: 'card_expiry_fill' }, 0, { ...seen.deps, cardExpiryFill: async () => Promise.reject(new Error('fill broke')) })
+    expect(broken).toMatchObject({ checked: 0, left: 0 })
+    expect(seen.closed()).toBe(1)
+    await runScheduledReconcile({ ...env, ORDER_SWITCH: 'card_expiry_fill' }, 0, {
+      ...seen.deps,
+      cardExpiryFill: async () => ({
+        ran: true,
+        left: 3,
+        items: [
+          { customerId: 'c1', outcome: 'filled' },
+          { customerId: 'c2', outcome: 'no_expiry' },
+          { customerId: 'c3', outcome: 'changed' },
+          { customerId: 'c4', outcome: 'failed', error: 'Error: no' },
+        ],
+      }),
+    })
+    expect(seen.logged.filter((entry) => String(entry['event']).startsWith('card_expiry_fill'))).toEqual([
+      { event: 'card_expiry_fill.failed', requestId: 'reconcile-1970-01-01T00:00:00.000Z', error: 'Error: fill broke' },
+      { event: 'card_expiry_fill.run', requestId: 'reconcile-1970-01-01T00:00:00.000Z', filled: 1, noExpiry: 1, changed: 1, failed: [{ id: 'c4', error: 'Error: no' }], left: 3 },
+    ])
+  })
+
+  it("W92d: scheduled.ts hands the fill the env's switch and reconcile's Stripe client; the Worker's own deps include it", () => {
+    const source = readFileSync(path.join(__dirname, 'scheduled.ts'), 'utf8')
+    const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+    expect(code).toMatch(/deps\.cardExpiryFill\(db, stripe, \{ orderSwitch: env\.ORDER_SWITCH \?\? null \}\)/)
+    expect(code.match(/deps\.stripe\(/g)).toHaveLength(1)
+    expect(SCHEDULED_DEPS.cardExpiryFill).toBe(fillCardExpiries)
   })
 })
 

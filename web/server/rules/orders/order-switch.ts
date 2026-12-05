@@ -65,8 +65,33 @@ import { ApiError } from '@/server/http/errors'
  * end-to-end run, W90d); off, those routes answer "switched off" in the customer's words before anything is read. It
  * turns nothing else on, and no other kind turns it on. Settle, the webhook and reconcile never ask: an order placed
  * while it was on is still finished, or undone, once it is off.
+ *
+ * W92d (migration 043, lead call L-A15): `card_expiry_fill` is the card-expiry fill's own kind. On, each scheduled run
+ * (after reconcile) reads up to 5 customers' saved cards that have no expiry from Stripe and writes the two expiry
+ * columns (server/rules/customers/card-expiry-fill.ts); off, it reads and writes nothing. Every card saved from 043 on
+ * has its expiry already: the fill is for the cards saved before, so the lead turns it on after 043 is applied and the
+ * W92d Worker is live, and may turn it off once the run's log says none is left. No route asks for it, it turns
+ * nothing else on, and no other kind turns it on.
  */
-export const ORDER_KINDS = ['no_stripe', 'saved_card', 'reader', 'membership', 'reader_flows', 'booking_changes', 'order_refunds', 'event_cancels', 'customer_cancels', 'membership_changes', 'payment_date_changes', 'card_moves', 'lapse_sweep', 'payment_retries', 'plan_changes', 'website_orders'] as const
+export const ORDER_KINDS = [
+  'no_stripe',
+  'saved_card',
+  'reader',
+  'membership',
+  'reader_flows',
+  'booking_changes',
+  'order_refunds',
+  'event_cancels',
+  'customer_cancels',
+  'membership_changes',
+  'payment_date_changes',
+  'card_moves',
+  'lapse_sweep',
+  'payment_retries',
+  'plan_changes',
+  'website_orders',
+  'card_expiry_fill',
+] as const
 export type OrderKind = (typeof ORDER_KINDS)[number]
 
 /**
@@ -77,7 +102,9 @@ export type OrderKind = (typeof ORDER_KINDS)[number]
  *   to take (the order then refuses with its own reason, as placeOrder needs Stripe for either);
  * - anything else is `no_stripe`: cash, gift card or store credit alone, nothing owed, or no method.
  */
-export function orderKind(input: Pick<PlaceOrderInput, 'membershipPlanId' | 'payment'>): Exclude<OrderKind, 'reader_flows' | 'booking_changes' | 'order_refunds' | 'event_cancels' | 'customer_cancels' | 'membership_changes' | 'payment_date_changes' | 'card_moves' | 'lapse_sweep' | 'payment_retries' | 'plan_changes' | 'website_orders'> {
+export function orderKind(
+  input: Pick<PlaceOrderInput, 'membershipPlanId' | 'payment'>
+): Exclude<OrderKind, 'reader_flows' | 'booking_changes' | 'order_refunds' | 'event_cancels' | 'customer_cancels' | 'membership_changes' | 'payment_date_changes' | 'card_moves' | 'lapse_sweep' | 'payment_retries' | 'plan_changes' | 'website_orders' | 'card_expiry_fill'> {
   if (input.membershipPlanId) return 'membership'
   const method = input.payment?.method
   if (method === 'reader') return 'reader'

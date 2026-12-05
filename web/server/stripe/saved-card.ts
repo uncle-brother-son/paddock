@@ -22,6 +22,35 @@ export interface ResolvedCard {
    * later card saves, so an older tap never takes the place of a newer card (orders/finalise-order.ts).
    */
   tappedAt: number | null
+  /**
+   * W92d (migration 043, L-A15): the card's expiry, month (1-12) and four-digit year, as Stripe gives it, saved with
+   * the card on every save (customers.saved_card_exp_month, saved_card_exp_year). Both null when Stripe gave none, or
+   * gave something that isn't a month and a year (`cardExpiryOf`): the save never fails for it.
+   */
+  expMonth: number | null
+  expYear: number | null
+}
+
+/** W92d: a card's expiry as ResolvedCard holds it: both or neither (043's CHECK). */
+export type CardExpiry = Pick<ResolvedCard, 'expMonth' | 'expYear'>
+
+const NO_EXPIRY: CardExpiry = { expMonth: null, expYear: null }
+
+/**
+ * W92d (043, L-A15): a card's expiry from what Stripe answers (a PaymentMethod's `card`, a charge's
+ * `payment_method_details.card` or `.card_present`), kept only as a whole month 1 to 12 and a year 2000 to 2199, both
+ * or neither, so a save never sends what 043's CHECK would refuse (that would stop the whole save, an order's T2 with
+ * it). The first of `cards` that has both wins; none, neither.
+ */
+export function cardExpiryOf(...cards: Array<{ exp_month?: unknown; exp_year?: unknown } | null | undefined>): CardExpiry {
+  for (const card of cards) {
+    const month = card?.exp_month
+    const year = card?.exp_year
+    if (typeof month === 'number' && Number.isInteger(month) && month >= 1 && month <= 12 && typeof year === 'number' && Number.isInteger(year) && year >= 2000 && year <= 2199) {
+      return { expMonth: month, expYear: year }
+    }
+  }
+  return NO_EXPIRY
 }
 
 /** The tap: a reader charge with "save card" ticked, or a reader card-save (SetupIntent) with no charge. */
@@ -38,6 +67,9 @@ export class SavedCardError extends Error {
 interface CardPresentDetails {
   last4?: string | null
   brand?: string | null
+  /** W92d: a reader charge's card_present carries the card's expiry; a card-save's attempt carries none. */
+  exp_month?: number | null
+  exp_year?: number | null
   generated_card?: string | Stripe.PaymentMethod | null
 }
 
@@ -90,17 +122,21 @@ export async function resolveSavedCard(stripe: StripeClient, source: CardSource,
   const generatedCardId = idOf(cardPresent?.generated_card)
   let last4 = cardPresent?.last4 ?? null
   let brand = cardPresent?.brand ?? null
+  // W92d (043): the expiry from the same answers, and no read of its own: a reader charge's card_present has it, and a
+  // card-save's comes with the generated card read for its last four and brand (the attempt carries none of the three).
+  let expiry = cardExpiryOf(cardPresent)
   if ((!last4 || !brand) && generatedCardId) {
     try {
       const generated = await stripe.paymentMethods.retrieve(generatedCardId, undefined, send())
       last4 = last4 ?? generated.card?.last4 ?? null
       brand = brand ?? generated.card?.brand ?? null
+      if (expiry.expMonth === null) expiry = cardExpiryOf(generated.card)
     } catch {
       // Display only: never fail the save because of them, as the legacy route didn't.
     }
   }
 
-  return { paymentMethodId: generatedCardId ?? rawPaymentMethodId, reusable: Boolean(generatedCardId), last4, brand, stripeCustomerId, tappedAt }
+  return { paymentMethodId: generatedCardId ?? rawPaymentMethodId, reusable: Boolean(generatedCardId), last4, brand, stripeCustomerId, tappedAt, ...expiry }
 }
 
 /** The old words for a card Stripe won't let the club charge later (saveCustomerCardOnFile.ts). */

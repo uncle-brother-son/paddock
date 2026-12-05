@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { calendarFactsSchema } from './order-view'
+import { ACCOUNT_SECTIONS } from './sign-in'
 
 // Brief W92a (the W92 account plan, 5.2 "W92a"; lead calls L-A1, L-A17, L-A19; risks R1, R12): the customer account's
 // own reads, field by field. In one file of its own, exported last from index.ts, so the staff app's generated types keep
@@ -17,6 +18,7 @@ import { calendarFactsSchema } from './order-view'
 //   GET /api/v1/customer/passes                            W92b: the session passes
 //   GET /api/v1/customer/store-credit                      W92b: the balance and its movements (L-A11)
 //   GET /api/v1/customer/memberships                       W92c: every membership, ended ones too
+//   GET /api/v1/customer/dashboard                         W92d: the Dashboard, in one read
 //
 // The customer is always the token's. Another customer's booking, one that doesn't exist, and one an unpaid checkout
 // holds (WQ103) are all not found, in the same words. Money is text in pounds and pence ("45.00"), summed by Postgres:
@@ -408,6 +410,23 @@ export const customerMembershipNextTrySchema = z.discriminatedUnion('kind', [
 ])
 export type CustomerMembershipNextTry = z.infer<typeof customerMembershipNextTrySchema>
 
+/**
+ * A failed payment: what is still to pay (Stripe's own figure when it can be read, else the plan's price; null when
+ * neither is known), the day it was due, Stripe's next try (WQ194), and the bookings paid with this membership's
+ * credits that now need paying, with the soonest pay-by. W92d: named, for the Dashboard's attention item too.
+ */
+export const customerMembershipPaymentFailedSchema = z.strictObject({
+  amount: money.nullable(),
+  dueOn: z.string().nullable(),
+  nextTry: customerMembershipNextTrySchema,
+  bookingsToPay: z.number().int(),
+  payBy: moment.nullable(),
+})
+export type CustomerMembershipPaymentFailed = z.infer<typeof customerMembershipPaymentFailedSchema>
+
+/** The card a membership's renewals are taken from: the account's saved card (W42), as staff see it. */
+export const customerSavedCardSchema = z.strictObject({ brand: z.string().nullable(), last4: z.string() })
+
 export const customerMembershipSchema = z.strictObject({
   /** For the presses that come later (cancel, keep, update card, pay now: W92g-W92i). */
   membershipId: z.string(),
@@ -455,23 +474,99 @@ export const customerMembershipSchema = z.strictObject({
   /** Monthly: the minimum term (2 months) and whether it is complete (no payment due beyond the next). Null for yearly (the year is the term) or ended. */
   minimumTerm: z.strictObject({ months: z.number().int(), complete: z.boolean() }).nullable(),
   /** The card its renewals are taken from: the account's saved card (W42). Null when none, or ended. */
-  card: z.strictObject({ brand: z.string().nullable(), last4: z.string() }).nullable(),
-  /**
-   * A failed payment: what is still to pay (Stripe's own figure when it can be read, else the plan's price; null when
-   * neither is known), the day it was due, Stripe's next try (WQ194), and the bookings paid with this membership's
-   * credits that now need paying, with the soonest pay-by.
-   */
-  paymentFailed: z
-    .strictObject({
-      amount: money.nullable(),
-      dueOn: z.string().nullable(),
-      nextTry: customerMembershipNextTrySchema,
-      bookingsToPay: z.number().int(),
-      payBy: moment.nullable(),
-    })
-    .nullable(),
+  card: customerSavedCardSchema.nullable(),
+  /** A failed payment (`customerMembershipPaymentFailedSchema`); null unless its status is `payment_failed`. */
+  paymentFailed: customerMembershipPaymentFailedSchema.nullable(),
 })
 export type CustomerMembership = z.infer<typeof customerMembershipSchema>
 
 export const customerMembershipsOutputSchema = z.strictObject({ memberships: z.array(customerMembershipSchema) })
 export type CustomerMembershipsOutput = z.infer<typeof customerMembershipsOutputSchema>
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Dashboard (W92d)
+//
+//   GET /api/v1/customer/dashboard        the Dashboard in one read (backend log 28; the W92 plan's section 2): the
+//                                         stats, what needs the customer's attention (L-A14), the next visit and the
+//                                         next event, their info and preferences, and the menu's sections
+//
+// Made from the reads above, by their own rules (the bookings, event bookings, memberships, passes and store credit),
+// so the Dashboard and each section's page always say the same; and one statement of its own for the saved card's
+// expiry (043), the preferences and London's today. L-A1: never the card's payment method or a Stripe id, never the
+// date of birth (only whether there is one, for Birthday treat: G16), nothing staff-only. Backend log 28: a part with
+// nothing to show is left out (a store credit of nothing, no next event); the next visit is null when nothing is
+// booked (the page shows its Book a session prompt then).
+
+/**
+ * Needs your attention (L-A14), in this order, payment problems first:
+ * - `payment_failed`: a running membership whose renewal failed (its plan's name and billing, its card, what failed);
+ * - `payment_needed`: a session booking still to come that waits for a payment (its name, start and pay-by);
+ * - `card_expiring`: the saved card, from the first day of its last month (`expired` once that month has gone by: the
+ *   card is still the one saved until it is replaced);
+ * - `pass_expiring`: a pass with sessions left whose last day is within 14 days (today's included);
+ * - `membership_cancelling`: a membership set to end, and the day it ends (the first day it no longer covers).
+ * Within a kind, as each page lists them: memberships oldest first, bookings soonest first, passes soonest to expire.
+ */
+export const customerAttentionSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('payment_failed'),
+    membershipId: z.string(),
+    name: z.string(),
+    billing: z.enum(['monthly', 'yearly']),
+    card: customerSavedCardSchema.nullable(),
+    paymentFailed: customerMembershipPaymentFailedSchema,
+  }),
+  z.strictObject({ kind: z.literal('payment_needed'), bookingId: z.string(), name: z.string(), startsAt: moment, payBy: moment.nullable() }),
+  z.strictObject({
+    kind: z.literal('card_expiring'),
+    brand: z.string().nullable(),
+    last4: z.string(),
+    /** As Stripe gave them: the month (1-12) and the four-digit year. */
+    expMonth: z.number().int(),
+    expYear: z.number().int(),
+    expired: z.boolean(),
+  }),
+  z.strictObject({ kind: z.literal('pass_expiring'), passId: z.string(), name: z.string(), expiresOn: z.string(), sessionsLeft: z.number().int(), sessions: z.number().int() }),
+  z.strictObject({ kind: z.literal('membership_cancelling'), membershipId: z.string(), name: z.string(), billing: z.enum(['monthly', 'yearly']), endsOn: z.string() }),
+])
+export type CustomerAttention = z.infer<typeof customerAttentionSchema>
+
+export const customerDashboardOutputSchema = z.strictObject({
+  /** "Hey Bob". */
+  firstName: z.string(),
+  /** The menu's sections, as `GET me` gives them (contracts/sign-in.ts). */
+  sections: z.array(z.enum(ACCOUNT_SECTIONS)),
+  /** The store credit stat: the balance, when there is some to spend; null when there is none. */
+  storeCredit: money.nullable(),
+  /** A stat for each membership still running (any status but `ended`), as the Membership page reads it. */
+  memberships: z.array(customerMembershipSchema),
+  /** A stat for each pass still to use (`active`), soonest to expire first, as the Passes page reads it. */
+  passes: z.array(customerPassSchema),
+  attention: z.array(customerAttentionSchema),
+  /**
+   * Your next visit: the soonest session booking still to come (a Payment needed one included), as the Bookings list
+   * reads it, with `daysAway`, the London days from today to its day ("In 2 days": 0 today, 1 tomorrow). Null when
+   * nothing is booked.
+   */
+  nextVisit: customerBookingSchema.extend({ daysAway: z.number().int() }).nullable(),
+  /** Your next event: the soonest event booking still to come, as the Events list reads it. Null when none. */
+  nextEvent: customerEventBookingSchema.nullable(),
+  /**
+   * Your info. The phone, the delivery address (whole enough to post to: a first line, a town and a postcode) and the
+   * saved card only when the account holds them (as the checkout's details read them: contracts/checkout.ts).
+   */
+  info: z.strictObject({
+    firstName: z.string(),
+    lastName: z.string(),
+    email: z.string(),
+    phone: z.string().nullable(),
+    address: z.strictObject({ line1: z.string(), line2: z.string().nullable(), city: z.string(), postcode: z.string() }).nullable(),
+    card: customerSavedCardSchema.nullable(),
+  }),
+  /**
+   * Your preferences (backend log 28): Email news and offers, Text messages, Birthday treat (null without a date of
+   * birth: the row isn't shown, G16), Booking reminders (043; on unless turned off).
+   */
+  preferences: z.strictObject({ emailNews: z.boolean(), textMessages: z.boolean(), birthdayTreat: z.boolean().nullable(), bookingReminders: z.boolean() }),
+})
+export type CustomerDashboardOutput = z.infer<typeof customerDashboardOutputSchema>

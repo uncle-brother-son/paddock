@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Db } from '@/server/db'
 import { FakeStripe } from '@/server/stripe/fake'
 import { insert } from './database'
+import { DOWN_043, SQL_043 } from './migration-043'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 import { ID, seed } from './replay/scenarios'
 
@@ -153,6 +154,9 @@ describe('migration 039 (brief W89b item 5): the checkout waiver method, text co
     expect(saved.sequences).toEqual([
       { name: SEQUENCE, type: 'bigint', start: '10001', increment: '1', min: '10001', max: '9223372036854775807', cache: '1', cycle: false, ownedBy: 'orders.order_number' },
     ])
+    // W92d: 043's three customers columns come after 039's sms_consent_at, so 043 is taken out first and put back last
+    // (migration-043.ts): 039 put back alone would put its column after them.
+    await pg.admin.begin((tx) => tx.unsafe(DOWN_043))
     await runDown()
     const before = await catalog()
     expect(columnOf(before, 'orders', 'order_number')).toBeUndefined()
@@ -161,6 +165,7 @@ describe('migration 039 (brief W89b item 5): the checkout waiver method, text co
     expect(constraintOf(before, WAIVER_CHECK)?.definition).toBe("CHECK ((waiver_method = ANY (ARRAY['email_link'::text, 'in_person'::text])))")
     expect(before.sequences).toBeNull()
     await apply()
+    await pg.admin.begin((tx) => tx.unsafe(SQL_043))
     expect(await catalog()).toEqual(saved)
   })
 

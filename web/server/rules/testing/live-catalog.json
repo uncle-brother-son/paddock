@@ -1323,6 +1323,30 @@
      "default": null,
      "generated": "",
      "identity": ""
+    },
+    {
+     "name": "saved_card_exp_month",
+     "type": "integer",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "saved_card_exp_year",
+     "type": "integer",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "booking_reminders",
+     "type": "boolean",
+     "notNull": true,
+     "default": "true",
+     "generated": "",
+     "identity": ""
     }
    ]
   },
@@ -5024,6 +5048,12 @@
    "name": "customers_pkey",
    "type": "p",
    "definition": "PRIMARY KEY (id)"
+  },
+  {
+   "table": "customers",
+   "name": "customers_saved_card_expiry_check",
+   "type": "c",
+   "definition": "CHECK ((((saved_card_exp_month IS NULL) AND (saved_card_exp_year IS NULL)) OR ((saved_card_exp_month IS NOT NULL) AND (saved_card_exp_year IS NOT NULL) AND ((saved_card_exp_month >= 1) AND (saved_card_exp_month <= 12)) AND ((saved_card_exp_year >= 2000) AND (saved_card_exp_year <= 2199)))))"
   },
   {
    "table": "customers",

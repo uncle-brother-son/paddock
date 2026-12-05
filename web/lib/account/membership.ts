@@ -1,4 +1,4 @@
-import type { CustomerMembership, CustomerMembershipPeriod } from '@/contracts/customer-account'
+import type { CustomerMembership, CustomerMembershipPaymentFailed, CustomerMembershipPeriod } from '@/contracts/customer-account'
 import { dayMonthLine, londonDay, shortDayMonthLine, yearDayLine } from '@/lib/dates'
 import { pounds } from '@/lib/shop/money'
 
@@ -8,6 +8,9 @@ import { ACCOUNT_MEMBERSHIP_COPY as COPY } from './words'
 // W92c: what the account's Membership page draws (MembershipCard, Figma 1104:19510, and its seven states), made from
 // the Worker's read (contracts/customer-account.ts) and nothing else. Words only: every figure and day is the Worker's,
 // written the site's one way (`pounds`, the date lines), and nothing is worked out here but which words to use.
+//
+// W92d: the Dashboard's membership stat and its failed payment say what the card says, with the helpers exported here
+// (`membershipTitle`, `membershipTag`, `periodTag`, `membershipAddOnCredits`, `failedPaymentLines`).
 
 /** A line of the card: its name at the left, its value at the right ("Next payment | £45 on 12 November 2026"). */
 export type MembershipRowView = { key: string; label: string; value: string }
@@ -48,16 +51,18 @@ export type MembershipCardView = {
 export const membershipHeading = (count: number): string => (count > 1 ? COPY.titleMany : COPY.title)
 
 /** "Core - 4 Sessions - Monthly": the plan's name and how it is paid. */
-const titleOf = (membership: CustomerMembership): string => `${membership.name} - ${membership.billing === 'yearly' ? COPY.yearly : COPY.monthly}`
+export const membershipTitle = (membership: Pick<CustomerMembership, 'name' | 'billing'>): string => `${membership.name} - ${membership.billing === 'yearly' ? COPY.yearly : COPY.monthly}`
 
-function tagOf(membership: CustomerMembership): string {
+/** The card's StatusTag: "Active", "Payment failed", "Ends 12 November", "Ended". */
+export function membershipTag(membership: CustomerMembership): string {
   if (membership.status === 'ended') return COPY.ended
   if (membership.status === 'payment_failed') return COPY.paymentFailed
   if (membership.status === 'cancelling' && membership.endsOn) return COPY.ends(dayMonthLine(membership.endsOn))
   return COPY.active
 }
 
-const periodTag = (period: CustomerMembershipPeriod): string =>
+/** A credit period's tag: "2 of 4 left", or "Unlimited". */
+export const periodTag = (period: CustomerMembershipPeriod): string =>
   period.unlimited || period.credits === null || period.left === null ? COPY.unlimited : COPY.left(period.left, period.credits)
 
 function periodsOf(membership: CustomerMembership): MembershipPeriodView[] {
@@ -73,11 +78,10 @@ function periodsOf(membership: CustomerMembership): MembershipPeriodView[] {
 /**
  * G7, WQ194: "We couldn’t take £45 on 12 November. We’ll try again on 13 November." and "1 booking needs paying by 14
  * November." Stripe's next try, or, when it won't try again, that the membership is about to end; nothing of a try when
- * it couldn't be told. "Update your card to keep your membership." only once Update card is built.
+ * it couldn't be told. "Update your card to keep your membership." only once Update card is built. W92d: the
+ * Dashboard's "Membership payment failed" says the first line (its bookings to pay are items of their own).
  */
-function failedNoteOf(membership: CustomerMembership, presses: MembershipPresses): string[] {
-  const failed = membership.paymentFailed
-  if (!failed) return []
+export function failedPaymentLines(failed: CustomerMembershipPaymentFailed, presses: MembershipPresses): string[] {
   const amount = failed.amount ? pounds(failed.amount) : null
   const day = failed.dueOn ? dayMonthLine(failed.dueOn) : null
   const couldnt = amount && day ? COPY.couldntTake(amount, day) : amount ? COPY.couldntTakeAmount(amount) : day ? COPY.couldntTakeOn(day) : COPY.couldntTakePayment
@@ -87,6 +91,8 @@ function failedNoteOf(membership: CustomerMembership, presses: MembershipPresses
   const payBy = failed.payBy ? londonDay(failed.payBy) : null
   return [first, COPY.bookingsToPay(failed.bookingsToPay, payBy ? dayMonthLine(payBy) : null)]
 }
+
+const failedNoteOf = (membership: CustomerMembership, presses: MembershipPresses): string[] => (membership.paymentFailed ? failedPaymentLines(membership.paymentFailed, presses) : [])
 
 /**
  * Add-on credits: a Herd member's "1 of 1 left" (what the plan gives; "3 credits" when it gives none or they hold more)
@@ -98,7 +104,7 @@ function failedNoteOf(membership: CustomerMembership, presses: MembershipPresses
  * W92c2a (the W92c2 review's should-fix 7), not drawn: an unlimited plan's card says when the month's own reset, its
  * own line under them ("Resets on 28 December"), as the Worker gives the day (`resetsOn`).
  */
-function addOnCreditsOf(membership: CustomerMembership): MembershipCardView['addOnCredits'] {
+export function membershipAddOnCredits(membership: CustomerMembership): MembershipCardView['addOnCredits'] {
   const credits = membership.addOnCredits
   const herd = membership.herd
   if (!credits || !herd) return null
@@ -167,12 +173,12 @@ export function membershipCard(membership: CustomerMembership, presses: Membersh
   return {
     key: membership.membershipId,
     state: membership.status,
-    title: titleOf(membership),
-    tag: tagOf(membership),
+    title: membershipTitle(membership),
+    tag: membershipTag(membership),
     meta: !ended && membership.creditsResetOn ? COPY.creditsReset(yearDayLine(membership.creditsResetOn)) : null,
     failedNote: failedNoteOf(membership, presses),
     periods: ended ? [] : periodsOf(membership),
-    addOnCredits: ended ? null : addOnCreditsOf(membership),
+    addOnCredits: ended ? null : membershipAddOnCredits(membership),
     rows: rowsOf(membership),
     actions: actionsOf(membership, presses, rejoin),
   }

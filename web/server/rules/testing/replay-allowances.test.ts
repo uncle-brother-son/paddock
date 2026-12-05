@@ -11,10 +11,10 @@ const added = (...rows: Row[]): TableChange => ({ added: rows, changed: [], remo
 const changed = (...rows: Row[]): TableChange => ({ added: [], changed: rows, removed: [], tied: 0 })
 
 describe("migration 038's column at the value it starts at (LATER_COLUMNS)", () => {
-  it("names one column of one table, at £0; W89b (039): and a customer's text consent, at none; W90d4 (041): and an event's disclaimer switch, on; W92c2 (042): and the add-on credits' period and bonus, at none", () => {
+  it("names one column of one table, at £0; W89b (039): and a customer's text consent, at none; W90d4 (041): and an event's disclaimer switch, on; W92c2 (042): and the add-on credits' period and bonus, at none; W92d (043): and the saved card's expiry, at none, and booking reminders, on", () => {
     expect(LATER_COLUMNS).toEqual({
       event_bookings: { refund_owed_amount: '0.00' },
-      customers: { sms_consent_at: null },
+      customers: { sms_consent_at: null, saved_card_exp_month: null, saved_card_exp_year: null, booking_reminders: true },
       events: { needs_disclaimer: true },
       customer_memberships: { addon_credits_period_id: null },
       addon_order_lines: { addon_credits_period_id: null, bonus_credits_used: 0 },
@@ -51,6 +51,23 @@ describe("migration 038's column at the value it starts at (LATER_COLUMNS)", () 
       { path: '.tables.events.changed[0].needs_disclaimer', expected: undefined, actual: [true, false] },
     ])
     expect(compareRecordings(recording({ event_bookings: added({ id: 'event_bookings#1' }) }), recording({ event_bookings: added({ id: 'event_bookings#1', needs_disclaimer: true }) }))).toHaveLength(1)
+  })
+
+  it('W92d (043): a customer the recording holds without a card expiry or reminders, now with none and reminders on: no difference; a card saved with its expiry, or reminders off, a difference', () => {
+    const before = recording({ customers: added({ id: 'customers#1', email: 'a@example.test' }) })
+    const now = { id: 'customers#1', email: 'a@example.test', saved_card_exp_month: null, saved_card_exp_year: null, booking_reminders: true }
+    expect(compareRecordings(before, recording({ customers: added(now) }))).toEqual([])
+    expect(compareRecordings(before, recording({ customers: added({ ...now, booking_reminders: false }) }))).toEqual([
+      { path: '.tables.customers.added[0].booking_reminders', expected: undefined, actual: false },
+    ])
+    // A seed customer a press saved a card to (a changed row's column is [before, after]): its expiry is a difference.
+    const saved = recording({ customers: changed({ id: 'seed:customer', saved_payment_method_id: ['pm_seed', 'pm_reader_saved'] }) })
+    expect(
+      compareRecordings(saved, recording({ customers: changed({ id: 'seed:customer', saved_payment_method_id: ['pm_seed', 'pm_reader_saved'], saved_card_exp_month: [null, 12], saved_card_exp_year: [null, 2030] }) }))
+    ).toEqual([
+      { path: '.tables.customers.changed[0].saved_card_exp_month', expected: undefined, actual: [null, 12] },
+      { path: '.tables.customers.changed[0].saved_card_exp_year', expected: undefined, actual: [null, 2030] },
+    ])
   })
 
   it('W89b (039): a customer the recording holds without text consent, now with none: no difference; with a time, a difference', () => {

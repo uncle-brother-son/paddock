@@ -102,12 +102,14 @@ async function saveAndLeave(tx: Tx, customerId: string, card: ResolvedCard, sour
     throw accountRefusal('CONFLICT', 'saved_card', 'other_customer', SAVED_CARD_WORDS.otherCustomer)
   }
 
+  // W92d (migration 043, L-A15): the card's expiry with it, as resolved (none when Stripe gave none: never the old card's).
   const [row] = await tx.query<SaveCustomerCardOutput>(
     `UPDATE customers
-     SET saved_payment_method_id = $1, saved_card_last4 = $2, saved_card_brand = $3, updated_at = now()
+     SET saved_payment_method_id = $1, saved_card_last4 = $2, saved_card_brand = $3,
+         saved_card_exp_month = $5::integer, saved_card_exp_year = $6::integer, updated_at = now()
      WHERE id = $4::uuid
      RETURNING id, stripe_customer_id, saved_payment_method_id, saved_card_last4, saved_card_brand`,
-    [card.paymentMethodId, card.last4, card.brand, customerId]
+    [card.paymentMethodId, card.last4, card.brand, customerId, card.expMonth, card.expYear]
   )
   if (!row) throw new Error(`Customer ${customerId} was locked but not updated.`)
 

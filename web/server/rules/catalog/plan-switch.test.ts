@@ -17,8 +17,9 @@ describe("step G's switch kind (brief W48 item 2)", () => {
   it('ORDER_SWITCH knows the kind, and only by its exact name; it is the last in the list and the fourteen before it are as they were', () => {
     expect(PLAN_CHANGE_KINDS).toEqual(['plan_changes'])
     expect(ORDER_KINDS.indexOf('plan_changes')).toBe(14)
-    // W89c, a named difference: one kind after it now (`website_orders`, the website's own orders).
-    expect(ORDER_KINDS.slice(15)).toEqual(['website_orders'])
+    // W89c, a named difference: one kind after it now (`website_orders`, the website's own orders). W92d: and the
+    // card-expiry fill's (`card_expiry_fill`).
+    expect(ORDER_KINDS.slice(15)).toEqual(['website_orders', 'card_expiry_fill'])
     expect(ORDER_KINDS.slice(0, 14)).toEqual(['no_stripe', 'saved_card', 'reader', 'membership', 'reader_flows', 'booking_changes', 'order_refunds', 'event_cancels', 'customer_cancels', 'membership_changes', 'payment_date_changes', 'card_moves', 'lapse_sweep', 'payment_retries'])
     expect([...kindsOn(' Plan_Changes ,')]).toEqual(['plan_changes'])
     for (const typo of ['plan_change', 'plans_changes', 'plan-changes', 'planchanges', 'plans', 'changes', 'membership_changes', 'membership', 'price_changes']) expect(kindsOn(typo).has('plan_changes'), typo).toBe(false)
@@ -26,8 +27,9 @@ describe("step G's switch kind (brief W48 item 2)", () => {
 
   it('off by default: unset, empty, the value live runs today, and every other kind on. Deploying this Worker starts no plan action', () => {
     const everyOtherKind = ORDER_KINDS.filter((kind) => kind !== 'plan_changes').join(',')
-    // W89c: `website_orders` beside them, off live too.
-    expect(everyOtherKind.split(',').sort()).toEqual([...LIVE_TODAY.split(','), 'customer_cancels', 'payment_retries', 'website_orders'].sort())
+    // W89c: `website_orders` beside them, off live too. W92d: and `card_expiry_fill` (the card-expiry fill), off until
+    // the lead turns it on.
+    expect(everyOtherKind.split(',').sort()).toEqual([...LIVE_TODAY.split(','), 'customer_cancels', 'payment_retries', 'website_orders', 'card_expiry_fill'].sort())
     for (const value of [undefined, null, '', '   ', LIVE_TODAY, everyOtherKind]) {
       expect(planChangesOn(value), String(value)).toBe(false)
       expect(planChangePathOff(value), String(value)).toMatchObject({

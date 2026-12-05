@@ -241,7 +241,8 @@ export function methodAtFinalise(snapshot: PendingSnapshot): string | null {
  * four and brand exactly as resolved, even when unknown). One statement: the customer is one UPDATE,
  * as a statement can't update a row twice. Each part waits on the order being marked: a second T2
  * finds it paid already and writes nothing. W92c2a (WQ203): a replaced membership's bonus add-on credits move to the
- * new membership here too (`carried`), so they are never on both rows, nor on neither.
+ * new membership here too (`carried`), so they are never on both rows, nor on neither. W92d (migration 043, L-A15): a
+ * card saved here keeps its expiry ($10, $11) with it, none when Stripe gave none, never the old card's.
  */
 const PAID_SQL = `
 WITH paid AS (
@@ -323,6 +324,8 @@ customer AS (
       saved_payment_method_id = CASE WHEN $4::text IS NULL THEN c.saved_payment_method_id ELSE $4::text END,
       saved_card_last4 = CASE WHEN $4::text IS NULL THEN c.saved_card_last4 ELSE $5::text END,
       saved_card_brand = CASE WHEN $4::text IS NULL THEN c.saved_card_brand ELSE $6::text END,
+      saved_card_exp_month = CASE WHEN $4::text IS NULL THEN c.saved_card_exp_month ELSE $10::integer END,
+      saved_card_exp_year = CASE WHEN $4::text IS NULL THEN c.saved_card_exp_year ELSE $11::integer END,
       -- W89c (W89a plan 2.1, 2.2): a website order saves what the customer gave only where their record holds none (a
       -- date of birth is never written over one held), and its news ticks turn consent on, never off. Nothing for staff.
       date_of_birth = COALESCE(c.date_of_birth, (x.details->>'date_of_birth')::date),
@@ -542,6 +545,8 @@ export async function finaliseOrder(db: Db, orderId: string, paymentIntent: Stri
         withSubscription,
         membershipWrite,
         replaced,
+        card?.expMonth ?? null,
+        card?.expYear ?? null,
       ])
     )[0]
     if (written?.paid !== 1) throw new Error('The order was not marked paid.')

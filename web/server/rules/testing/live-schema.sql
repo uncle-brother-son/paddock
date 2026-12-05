@@ -195,7 +195,10 @@ CREATE TABLE public.customers (
   saved_card_last4 text,
   saved_card_brand text,
   store_credit_balance numeric(10,2) DEFAULT 0 NOT NULL,
-  sms_consent_at timestamp with time zone
+  sms_consent_at timestamp with time zone,
+  saved_card_exp_month integer,
+  saved_card_exp_year integer,
+  booking_reminders boolean DEFAULT true NOT NULL
 );
 
 CREATE TABLE public.email_outbox (
@@ -1480,6 +1483,7 @@ ALTER TABLE public.customer_memberships ADD CONSTRAINT customer_memberships_subs
 ALTER TABLE public.customer_session_passes ADD CONSTRAINT customer_session_passes_pkey PRIMARY KEY (id);
 ALTER TABLE public.customers ADD CONSTRAINT customers_email_key UNIQUE (email);
 ALTER TABLE public.customers ADD CONSTRAINT customers_pkey PRIMARY KEY (id);
+ALTER TABLE public.customers ADD CONSTRAINT customers_saved_card_expiry_check CHECK ((((saved_card_exp_month IS NULL) AND (saved_card_exp_year IS NULL)) OR ((saved_card_exp_month IS NOT NULL) AND (saved_card_exp_year IS NOT NULL) AND ((saved_card_exp_month >= 1) AND (saved_card_exp_month <= 12)) AND ((saved_card_exp_year >= 2000) AND (saved_card_exp_year <= 2199)))));
 ALTER TABLE public.customers ADD CONSTRAINT customers_store_credit_balance_nonneg CHECK ((store_credit_balance >= (0)::numeric));
 ALTER TABLE public.customers ADD CONSTRAINT customers_stripe_customer_id_key UNIQUE (stripe_customer_id);
 ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_attempts_check CHECK ((attempts >= 0));

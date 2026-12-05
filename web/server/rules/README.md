@@ -4609,3 +4609,59 @@ Brief W92c2a (the W92c2 review, 5 Dec 2026; WQ203). Migration 042 is amended, st
   day both ways), `testing/migration-042.test.ts` (the amended header and checks), `server/staff-app-helpers.test.ts`
   (the Subscriptions cell and the credit dialog's header), the Account/Membership story "Not drawn". Each new test
   fails on the code before W92c2a (the report gives each run).
+
+## The account's Dashboard; the saved card's expiry; booking reminders (W92d, migration 043)
+
+Brief W92d (the W92 account plan, 5.2 and section 2; lead calls L-A1, L-A14, L-A15; G16; backend log 28). Migration 043
+is not applied by the brief: the lead applies it, with Wayne's yes, before batch 1's push (after 042), and the Worker
+goes the same day. Without 043 this Worker can't finish any card order (T2's `PAID_SQL` names its columns), replace a
+card (K1) or read the Dashboard.
+
+- **043**: `customers.saved_card_exp_month` and `saved_card_exp_year` (both or neither; a month 1-12 and a four-digit
+  year: `customers_saved_card_expiry_check`) and `customers.booking_reminders boolean NOT NULL DEFAULT true`.
+- **The expiry is written on every card save (L-A15)**, with the card, by the two writers of `saved_payment_method_id`,
+  from what the save already read (no Stripe call of its own): T2's `PAID_SQL` (`orders/finalise-order.ts`, its
+  `customer` step; the card from `saveCard`) for the website's "Save this card" and a membership bought online
+  (`orders/website-settle.ts`, `resolveOnlineCard`: the PaymentIntent's or SetupIntent's card, else the charge's), and
+  a reader order that saves the card (`orders/reader-order.ts`, `resolveSavedCard`: the tap's generated card, else the
+  tap); K1 (`customers/saved-card.ts`, `replaceCustomerCard`) for Replace card. A card Stripe gives no expiry for (or
+  one that isn't a month and a four-digit year: `cardExpiryOf`, `stripe/saved-card.ts`) saves with none: never a
+  failed save. A T2 that saves no card leaves both columns as they were. The audit rows are unchanged (no expiry in
+  `customer.card_saved`).
+- **The fill (L-A15)**: cards saved before 043 have no expiry. `customers/card-expiry-fill.ts`, run by the scheduled
+  handler after reconcile (`scheduled.ts`, its own try: a fault there never stops the run), behind the ORDER_SWITCH kind
+  `card_expiry_fill` (off unless named: off, it reads nothing and asks Stripe nothing). Each run (every 5 minutes) takes
+  up to 5 such customers in random order (so one Stripe can't read never holds the rest up), reads each card from Stripe
+  (`paymentMethods.retrieve`, a read), and writes only the two expiry columns, and only while the card is the same one
+  and still has no expiry (a save since is kept); the customers trigger stamps `updated_at`. No audit row. One that
+  can't be read, or has no expiry, is left as it was and read again a later run. Its log line `card_expiry_fill.run`
+  (only from a run that read a card) counts each outcome and how many are `left`; the lead turns it off once `left` is
+  0, or once `left` stops falling and each run's line counts only `failed` and `noExpiry` (while the kind is on, those
+  cards are read again every run: at most 5 Stripe reads a run).
+- **`GET /api/v1/customer/dashboard`** (`customer/account-dashboard.ts`): the Dashboard in one read, made from the
+  account's reads so it always says what the pages say (WQ103 included): `readMe` (first name, sections),
+  `listCustomerBookings` (the next visit: the soonest still to come, a Payment needed one included, with `daysAway`, London
+  days from today; the Payment needed bookings), `listCustomerEventBookings` (the next event), `listCustomerMemberships`
+  (a stat per running membership; Stripe read only for a failing one, as that page), `listCustomerPasses` (a stat per
+  active pass), `readCustomerDetails` (Your info: the phone, a whole address and a chargeable saved card only when
+  held), and one statement of its own: London's today, the store credit (null unless there is some to spend), the card's
+  expiry and whether today is in or past its last month, the preferences (Email news and offers `marketing_consent`, Text
+  messages `sms_consent_at` kept, Birthday treat `birthday_marketing_consent` only with a date of birth (G16, else null),
+  Booking reminders `booking_reminders`), and the next visit's days.
+- **Needs your attention (L-A14)**, in this order: each running membership whose renewal failed (its plan, billing, card
+  and `paymentFailed`, as the Membership page has them); each Payment needed booking still to come (soonest first); the
+  saved card from the first day of its last month (`expired` from the first day after it; still listed: it is the card
+  saved until it is replaced); each active pass whose last day is within 14 days (`PASS_EXPIRING_DAYS`, today's
+  included); each cancelling membership and the day it ends.
+- **R1, R12, L-A1**: the customer is the token's; every field is named in `customerDashboardOutputSchema`; never the
+  card's payment method, a Stripe id, a note, staff or the date of birth.
+- Tests: `customer/account-dashboard.test.ts` (Figma's Full: the stats, the seven attention items in order, the next
+  visit past a cancelled and a held booking, the next event, info and preferences; the stats as the pages read them; a
+  sparse brand-new account with no Stripe; another account's preferences and half an address; London days for the next
+  visit in summer; the card from the first day of its last month in winter and summer, and expired after it; no item
+  without an expiry or a chargeable card; a pass at 14 and 15 days across London's midnight; another customer's id
+  ignored and no token refused; no staff field), `customers/card-expiry-fill.test.ts` (the switch, one read per card,
+  five a run, the two columns only, faults and changes on the way, the budget, the code's shape), `scheduled.test.ts`
+  (the fill after reconcile, its log, a throwing fill), `orders/website-order.test.ts`, `customers/saved-card.test.ts`,
+  `orders/reader.test.ts` and `orders/reader-postgres.test.ts` (the expiry on each save, none when Stripe gives none),
+  `orders/kinds-off.test.ts` (the new kind), `testing/migration-043.test.ts` (Up and Down; its header and checks).

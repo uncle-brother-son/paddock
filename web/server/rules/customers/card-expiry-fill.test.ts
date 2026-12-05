@@ -1,0 +1,203 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { fixtures, startTestDatabase, type TestDatabase } from '@/server/rules/testing/database'
+import { FakeStripe, fakeStripeErrors } from '@/server/stripe/fake'
+import { CARD_EXPIRY_FILL_LIMIT, cardExpiryFillOn, fillCardExpiries } from './card-expiry-fill'
+
+// Brief W92d (migration 043; the W92 account plan's lead call L-A15): the expiries of cards saved before 043, read from
+// Stripe a few customers at a time by the scheduled run, behind its own switch kind `card_expiry_fill` (off by default).
+// What must hold: off, nothing is read, asked or written; on, up to 5 customers a run, each read once from Stripe, and
+// only the two expiry columns written, only while their saved card is still the one read and still has none; a card
+// Stripe can't read, or that has no expiry, is left for a later run and never holds up the rest; no audit row.
+
+let database: TestDatabase
+beforeAll(async () => {
+  database = await startTestDatabase({ schema: 'live' })
+})
+afterAll(() => database.stop())
+
+const db = () => database.db
+const ON = 'card_expiry_fill'
+
+type CardRow = { card: string | null; month: number | null; year: number | null }
+const cardOf = async (customerId: string): Promise<CardRow | undefined> =>
+  (await db().query<CardRow>('SELECT saved_payment_method_id AS card, saved_card_exp_month AS month, saved_card_exp_year AS year FROM customers WHERE id = $1', [customerId]))[0]
+/** The whole row as text, but for the two expiry columns and updated_at (the customers table's own trigger stamps it). */
+const restOf = async (customerId: string) =>
+  (await db().query<{ row: Record<string, unknown> }>("SELECT to_jsonb(c) - 'saved_card_exp_month' - 'saved_card_exp_year' - 'updated_at' AS row FROM customers c WHERE id = $1", [customerId]))[0]?.row
+const auditRows = async () => Number((await db().query<{ n: number }>('SELECT count(*)::int AS n FROM audit_log'))[0]?.n ?? 0)
+const reads = (stripe: FakeStripe) => stripe.calls.map((call) => [call.method, (call.params as { id?: string }).id])
+
+/** A customer with the saved card `card` and no expiry (as every card saved before 043). */
+const savedBefore043 = (card: string) => fixtures.customer(db(), { saved_payment_method_id: card, saved_card_last4: '4242', saved_card_brand: 'visa' })
+
+beforeEach(async () => {
+  // Each test starts with no saved card left to fill: the ones an earlier test left are given theirs.
+  await db().query('UPDATE customers SET saved_card_exp_month = 1, saved_card_exp_year = 2030 WHERE saved_payment_method_id IS NOT NULL AND saved_card_exp_month IS NULL')
+})
+
+describe('the switch kind `card_expiry_fill`', () => {
+  it('off (unset, empty, or every other kind named): nothing read, Stripe asked nothing, nothing written; the run says it did not run', async () => {
+    const jo = await savedBefore043('pm_jo_before_043')
+    const stripe = new FakeStripe()
+    stripe.addCard('pm_jo_before_043', { last4: '4242', brand: 'visa', exp_month: 3, exp_year: 2027 })
+    for (const value of [null, '', '  ', 'no_stripe,saved_card,reader,membership,lapse_sweep,card_moves,website_orders', 'card_expiry', 'card-expiry-fill']) {
+      expect(cardExpiryFillOn(value), String(value)).toBe(false)
+      expect(await fillCardExpiries(db(), stripe, { orderSwitch: value })).toEqual({ ran: false, items: [], left: 0 })
+    }
+    expect(stripe.calls).toEqual([])
+    expect(await cardOf(jo)).toEqual({ card: 'pm_jo_before_043', month: null, year: null })
+    // Named among others, in any case, it is on.
+    expect(cardExpiryFillOn('no_stripe, Card_Expiry_Fill ,lapse_sweep')).toBe(true)
+  })
+})
+
+describe('the fill (card_expiry_fill on)', () => {
+  it("fills a saved card's expiry from one Stripe read; only the two expiry columns change (updated_at by the table's trigger); no audit row; then nothing is left", async () => {
+    const jo = await savedBefore043('pm_jo_visa')
+    const before = await restOf(jo)
+    const audits = await auditRows()
+    const stripe = new FakeStripe()
+    stripe.addCard('pm_jo_visa', { last4: '4242', brand: 'visa', exp_month: 3, exp_year: 2027 })
+    const run = await fillCardExpiries(db(), stripe, { orderSwitch: ON })
+    expect(run).toEqual({ ran: true, items: [{ customerId: jo, outcome: 'filled' }], left: 0 })
+    expect(await cardOf(jo)).toEqual({ card: 'pm_jo_visa', month: 3, year: 2027 })
+    expect(await restOf(jo)).toEqual(before)
+    expect(await auditRows()).toBe(audits)
+    // One read, and nothing sent.
+    expect(reads(stripe)).toEqual([['paymentMethods.retrieve', 'pm_jo_visa']])
+    // The next run finds nothing to fill, and asks Stripe nothing.
+    expect(await fillCardExpiries(db(), stripe, { orderSwitch: ON })).toEqual({ ran: true, items: [], left: 0 })
+    expect(stripe.calls).toHaveLength(1)
+  })
+
+  it('five customers a run at most; the rest are left for the next run, which fills them', async () => {
+    const stripe = new FakeStripe()
+    const ids: string[] = []
+    for (let n = 1; n <= 7; n += 1) {
+      ids.push(await savedBefore043(`pm_seven_${n}`))
+      stripe.addCard(`pm_seven_${n}`, { last4: '4242', brand: 'visa', exp_month: n, exp_year: 2028 })
+    }
+    expect(CARD_EXPIRY_FILL_LIMIT).toBe(5)
+    const first = await fillCardExpiries(db(), stripe, { orderSwitch: ON })
+    expect([first.items.length, first.items.every((item) => item.outcome === 'filled'), first.left]).toEqual([5, true, 2])
+    expect(stripe.calls).toHaveLength(5)
+    const second = await fillCardExpiries(db(), stripe, { orderSwitch: ON })
+    expect([second.items.length, second.items.every((item) => item.outcome === 'filled'), second.left]).toEqual([2, true, 0])
+    // Each customer read once, with their own card's expiry.
+    expect(new Set([...first.items, ...second.items].map((item) => item.customerId))).toEqual(new Set(ids))
+    for (const [n, id] of ids.entries()) expect(await cardOf(id)).toEqual({ card: `pm_seven_${n + 1}`, month: n + 1, year: 2028 })
+  })
+
+  it("never reads a customer with no saved card, or one whose card already has its expiry (saved from 043 on), and never writes over it", async () => {
+    const noCard = await fixtures.customer(db())
+    const saved = await fixtures.customer(db(), { saved_payment_method_id: 'pm_saved_after_043', saved_card_exp_month: 11, saved_card_exp_year: 2031 })
+    const stripe = new FakeStripe()
+    stripe.addCard('pm_saved_after_043', { last4: '4242', brand: 'visa', exp_month: 1, exp_year: 2029 })
+    expect(await fillCardExpiries(db(), stripe, { orderSwitch: ON })).toEqual({ ran: true, items: [], left: 0 })
+    expect(stripe.calls).toEqual([])
+    expect(await cardOf(noCard)).toEqual({ card: null, month: null, year: null })
+    expect(await cardOf(saved)).toEqual({ card: 'pm_saved_after_043', month: 11, year: 2031 })
+  })
+
+  it("a card Stripe can't read, or one with no expiry (or one 043's CHECK wouldn't hold), writes nothing, is named, and never holds up the rest; it is read again by a later run", async () => {
+    const gone = await savedBefore043('pm_gone_from_stripe')
+    const none = await savedBefore043('pm_no_expiry')
+    const odd = await savedBefore043('pm_two_digit_year')
+    const good = await savedBefore043('pm_good')
+    const stripe = new FakeStripe()
+    // pm_gone_from_stripe: Stripe has no such payment method.
+    stripe.addCard('pm_no_expiry', { last4: '4242', brand: 'visa' })
+    stripe.addCard('pm_two_digit_year', { last4: '4242', brand: 'visa', exp_month: 3, exp_year: 27 })
+    stripe.addCard('pm_good', { last4: '4242', brand: 'visa', exp_month: 12, exp_year: 2030 })
+    const run = await fillCardExpiries(db(), stripe, { orderSwitch: ON })
+    const byCustomer = new Map(run.items.map((item) => [item.customerId, item]))
+    expect(byCustomer.get(gone)).toEqual({ customerId: gone, outcome: 'failed', error: expect.stringContaining("No such payment_method: 'pm_gone_from_stripe'") })
+    expect(byCustomer.get(none)).toEqual({ customerId: none, outcome: 'no_expiry' })
+    expect(byCustomer.get(odd)).toEqual({ customerId: odd, outcome: 'no_expiry' })
+    expect(byCustomer.get(good)).toEqual({ customerId: good, outcome: 'filled' })
+    expect(run.left).toBe(3)
+    for (const id of [gone, none, odd]) expect((await cardOf(id))?.month, id).toBeNull()
+    expect(await cardOf(good)).toEqual({ card: 'pm_good', month: 12, year: 2030 })
+    // A later run reads the three again (Stripe may answer then), and only them.
+    stripe.addCard('pm_gone_from_stripe', { last4: '4242', brand: 'visa', exp_month: 6, exp_year: 2029 })
+    const again = await fillCardExpiries(db(), stripe, { orderSwitch: ON })
+    expect(new Set(again.items.map((item) => item.customerId))).toEqual(new Set([gone, none, odd]))
+    expect(await cardOf(gone)).toEqual({ card: 'pm_gone_from_stripe', month: 6, year: 2029 })
+    expect(again.left).toBe(2)
+  })
+
+  it('a Stripe fault (no answer) on one customer is named and the others are still filled', async () => {
+    const first = await savedBefore043('pm_fault_a')
+    const second = await savedBefore043('pm_fault_b')
+    const stripe = new FakeStripe()
+    stripe.addCard('pm_fault_a', { last4: '4242', brand: 'visa', exp_month: 2, exp_year: 2027 })
+    stripe.addCard('pm_fault_b', { last4: '4242', brand: 'visa', exp_month: 2, exp_year: 2027 })
+    stripe.failNext('paymentMethods.retrieve', { kind: 'error', error: fakeStripeErrors.server() })
+    const run = await fillCardExpiries(db(), stripe, { orderSwitch: ON })
+    expect(run.items.map((item) => item.outcome).sort()).toEqual(['failed', 'filled'])
+    const filled = run.items.find((item) => item.outcome === 'filled')?.customerId as string
+    const failed = run.items.find((item) => item.outcome === 'failed')?.customerId as string
+    expect(new Set([filled, failed])).toEqual(new Set([first, second]))
+    expect((await cardOf(filled))?.month).toBe(2)
+    expect((await cardOf(failed))?.month).toBeNull()
+    expect(run.left).toBe(1)
+  })
+
+  it('a card saved while the fill was reading Stripe is left as the save wrote it: another card, or the same card with its own expiry (`changed`)', async () => {
+    const swapped = await savedBefore043('pm_old_card')
+    const sameCard = await savedBefore043('pm_same_card')
+    const stripe = new FakeStripe()
+    stripe.addCard('pm_old_card', { last4: '4242', brand: 'visa', exp_month: 1, exp_year: 2027 })
+    stripe.addCard('pm_same_card', { last4: '4242', brand: 'visa', exp_month: 1, exp_year: 2027 })
+    // A save lands during each read: Replace card (a new card, no expiry from its tap), and the same card saved again with its expiry.
+    const retrieve = stripe.paymentMethods.retrieve.bind(stripe.paymentMethods)
+    stripe.paymentMethods.retrieve = (async (id: string) => {
+      const answer = await retrieve(id)
+      if (id === 'pm_old_card') await db().query("UPDATE customers SET saved_payment_method_id = 'pm_new_card', saved_card_exp_month = NULL, saved_card_exp_year = NULL WHERE id = $1", [swapped])
+      if (id === 'pm_same_card') await db().query('UPDATE customers SET saved_card_exp_month = 9, saved_card_exp_year = 2032 WHERE id = $1', [sameCard])
+      return answer
+    }) as typeof stripe.paymentMethods.retrieve
+    const run = await fillCardExpiries(db(), stripe, { orderSwitch: ON })
+    expect(new Map(run.items.map((item) => [item.customerId, item.outcome]))).toEqual(
+      new Map([
+        [swapped, 'changed'],
+        [sameCard, 'changed'],
+      ])
+    )
+    // The old card's expiry is never put on the new card; the save's own expiry is kept.
+    expect(await cardOf(swapped)).toEqual({ card: 'pm_new_card', month: null, year: null })
+    expect(await cardOf(sameCard)).toEqual({ card: 'pm_same_card', month: 9, year: 2032 })
+    // The new card is due now, and a later run reads that one.
+    expect(run.left).toBe(1)
+  })
+
+  it('no card is read once the fill has taken its time budget; the ones not reached are still due', async () => {
+    const ids = [await savedBefore043('pm_budget_1'), await savedBefore043('pm_budget_2'), await savedBefore043('pm_budget_3')]
+    const stripe = new FakeStripe()
+    for (const n of [1, 2, 3]) stripe.addCard(`pm_budget_${n}`, { last4: '4242', brand: 'visa', exp_month: n, exp_year: 2027 })
+    // Each read takes 10 s on this clock; the budget is 15 s: two are read, the third isn't started.
+    let clock = 0
+    const retrieve = stripe.paymentMethods.retrieve.bind(stripe.paymentMethods)
+    stripe.paymentMethods.retrieve = (async (id: string) => ((clock += 10_000), retrieve(id))) as typeof stripe.paymentMethods.retrieve
+    const run = await fillCardExpiries(db(), stripe, { orderSwitch: ON, budgetMs: 15_000, now: () => clock })
+    expect(run.items).toHaveLength(2)
+    expect(run.left).toBe(1)
+    expect(stripe.calls).toHaveLength(2)
+    const notReached = ids.filter((id) => !run.items.some((item) => item.customerId === id))
+    expect(notReached).toHaveLength(1)
+    expect((await cardOf(notReached[0] as string))?.month).toBeNull()
+  })
+
+  it('reads its switch only from what the run hands it (never process.env), and asks Stripe only to read a payment method', () => {
+    const source = readFileSync(path.join(__dirname, 'card-expiry-fill.ts'), 'utf8')
+    const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+    expect(code).not.toMatch(/process\.env/)
+    expect(code.match(/stripe\.[a-zA-Z.]+/g)).toEqual(['stripe.paymentMethods.retrieve'])
+    // Its one write: the two expiry columns, guarded by the card read and by "still none".
+    expect(code.match(/UPDATE customers SET [^\n]+/g)).toEqual(['UPDATE customers SET saved_card_exp_month = $3::integer, saved_card_exp_year = $4::integer'])
+    expect(code).toContain('WHERE id = $1::uuid AND saved_payment_method_id = $2::text AND saved_card_exp_month IS NULL AND saved_card_exp_year IS NULL')
+    expect(code).not.toMatch(/INSERT INTO|DELETE FROM|audit/i)
+  })
+})

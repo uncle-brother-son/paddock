@@ -155,6 +155,9 @@ const audited = (action: string) =>
   db.query<AuditRow>("SELECT action, actor_type, actor_id, entity_type, entity_id, details FROM audit_log WHERE action = $1 ORDER BY at, (details->>'state' = 'left') DESC NULLS LAST, details->>'stepId'", [action])
 const cardOf = async (customerId: string = ID.member) =>
   (await db.query<{ card: string | null; last4: string | null; brand: string | null }>('SELECT saved_payment_method_id AS card, saved_card_last4 AS last4, saved_card_brand AS brand FROM customers WHERE id = $1', [customerId]))[0]
+/** W92d (migration 043): the saved card and its expiry. */
+const expiryOf = async (customerId: string = ID.member) =>
+  (await db.query<{ card: string | null; month: number | null; year: number | null }>('SELECT saved_payment_method_id AS card, saved_card_exp_month AS month, saved_card_exp_year AS year FROM customers WHERE id = $1', [customerId]))[0]
 /** Every step row, oldest first: [kind, state, the card or cancel date it wants, its subscription]. */
 const stepRows = async () =>
   (await audited(STEP_LEFT_ACTION)).map((row) => {
@@ -321,6 +324,27 @@ describe('K1 and the move: one, two and no memberships (Q19)', () => {
       expect(updates(stripe)).toHaveLength(1)
       expect(await audited(CARD_SAVED_ACTION)).toHaveLength(1)
       expect(await cardStepIds()).toHaveLength(1)
+    })
+  })
+
+  it("W92d (migration 043, L-A15): K1 saves the tapped card's expiry with it; a card Stripe gives none for saves none (never the old card's); a refused tap writes nothing", async () => {
+    await onASeed(async (stripe) => {
+      // Mo's card from before 043: no expiry.
+      expect(await expiryOf()).toEqual({ card: 'pm_member', month: null, year: null })
+      stripe.cardExpiry = { exp_month: 3, exp_year: 2027 }
+      expect((await replace(stripe, 'pm_mos_new_card')).status).toBe(200)
+      expect(await expiryOf()).toEqual({ card: 'pm_mos_new_card', month: 3, year: 2027 })
+      // Sam's tap, refused for Mo: nothing saved, Mo's card and its expiry as they were.
+      stripe.cardExpiry = { exp_month: 8, exp_year: 2030 }
+      expect((await save(await tapped(stripe, SAM_STRIPE, 'pm_sams_card'))).status).toBe(409)
+      expect(await expiryOf()).toEqual({ card: 'pm_mos_new_card', month: 3, year: 2027 })
+      expect(await expiryOf(ID.customer)).toEqual({ card: 'pm_seed', month: null, year: null })
+      // A card Stripe gives no expiry for: saved with none.
+      stripe.cardExpiry = null
+      expect((await replace(stripe, 'pm_mos_third_card')).status).toBe(200)
+      expect(await expiryOf()).toEqual({ card: 'pm_mos_third_card', month: null, year: null })
+      // The audit row is as it was (the expiry is a fact on the customer's row, not a new field there).
+      expect((await audited(CARD_SAVED_ACTION)).map((row) => Object.keys(row.details).some((key) => /exp/i.test(key)))).toEqual([false, false])
     })
   })
 })
@@ -795,6 +819,25 @@ describe("W42a: an order's T2 runs the same rule (card_moves on)", () => {
     )
   })
 
+  it("W92d (migration 043, L-A15): T2 saves the tapped card's expiry with it; with card_moves off the card isn't saved, and nor is its expiry", async () => {
+    await onASeed(async (stripe) => {
+      stripe.cardExpiry = { exp_month: 4, exp_year: 2028 }
+      const finalised = await readerOrderSavingCard(stripe, 'pm_mos_reader_card', ORDER_KINDS_ON)
+      expect(finalised.body).toMatchObject({ ok: true, data: { finalised: true } })
+      expect(await expiryOf()).toEqual({ card: 'pm_mos_reader_card', month: 4, year: 2028 })
+    })
+    await onASeed(
+      async (stripe) => {
+        stripe.cardExpiry = { exp_month: 4, exp_year: 2028 }
+        const finalised = await readerOrderSavingCard(stripe, 'pm_mos_reader_card', ORDER_KINDS_NO_MOVES)
+        expect(finalised.body).toMatchObject({ ok: true, data: { finalised: true } })
+        expect(await expiryOf()).toEqual({ card: 'pm_member', month: null, year: null })
+      },
+      undefined,
+      ORDER_KINDS_NO_MOVES
+    )
+  })
+
   it('a reader order that saves no card (the simulated reader, or "save card" not ticked) and writes no membership leaves no step, with the kind on', async () => {
     await onASeed(async (stripe) => {
       const input = await withQuotedCardFigure(orderInput({ customerId: ID.member, standaloneAddons: [towel], payment: { method: 'reader' } }))
@@ -1247,8 +1290,10 @@ describe('W42b: the last card gaps before card_moves goes on (W42a review S1, S2
           if (statSync(file).isDirectory()) return /^(node_modules|testing|\.next|\.open-next|\.wrangler)$/.test(name) ? [] : sources(file)
           return /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name) ? [file] : []
         })
+      // W92d, a named difference: the saved card compared after WHERE, AND or OR is not a write of it (customers/
+      // card-expiry-fill.ts writes only a card's expiry, and only while the saved card is still the one it read).
       const writers = [...sources(path.join(web, 'server')), ...sources(path.join(web, 'app')), ...sources(path.join(web, 'lib'))]
-        .filter((file) => /saved_payment_method_id\s*=\s*(\$|CASE)/.test(readFileSync(file, 'utf8')))
+        .filter((file) => /(?<!\b(?:WHERE|AND|OR)\s+)saved_payment_method_id\s*=\s*(\$|CASE)/.test(readFileSync(file, 'utf8')))
         .map((file) => path.relative(web, file).split(path.sep).join('/'))
         .sort()
       expect(writers).toEqual(['server/rules/customers/saved-card.ts', 'server/rules/orders/finalise-order.ts'])

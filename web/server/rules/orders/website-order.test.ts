@@ -384,18 +384,34 @@ describe('signed in (W89a plan 2.1, 3.4)', () => {
     const body = { bookings: [booking(day(10), 1, { guests: [you('Kit New', '1992-02-02')] })], saveCard: true, contact: { phone: '07700 900456', emailNews: true } }
     const answer = await placed(body, KIT.auth)
     expect(intentCreates(answer.orderId)[0]?.params).toMatchObject({ setup_future_usage: 'off_session', payment_method_types: ['card'] })
+    // W92d (migration 043, L-A15): the card's expiry, as Stripe gives it, is saved with the card.
+    stripe.cardExpiry = { exp_month: 8, exp_year: 2029 }
     stripe.confirmCardPayment(answer.payment?.paymentIntentId as string, { brand: 'mastercard', last4: '5454', paymentMethod: 'pm_kit_new' })
+    stripe.cardExpiry = null
     expect((await settle(answer.orderId, KIT.auth)).body.data?.status).toBe('paid')
     const [kit] = await db.query<Record<string, unknown>>(
-      'SELECT saved_payment_method_id, saved_card_last4, saved_card_brand, date_of_birth::text AS dob, phone, marketing_consent FROM customers WHERE id = $1',
+      'SELECT saved_payment_method_id, saved_card_last4, saved_card_brand, saved_card_exp_month, saved_card_exp_year, date_of_birth::text AS dob, phone, marketing_consent FROM customers WHERE id = $1',
       [KIT.id]
     )
-    expect(kit).toEqual({ saved_payment_method_id: 'pm_kit_new', saved_card_last4: '5454', saved_card_brand: 'mastercard', dob: '1992-02-02', phone: '07700 900456', marketing_consent: true })
+    expect(kit).toEqual({
+      saved_payment_method_id: 'pm_kit_new',
+      saved_card_last4: '5454',
+      saved_card_brand: 'mastercard',
+      saved_card_exp_month: 8,
+      saved_card_exp_year: 2029,
+      dob: '1992-02-02',
+      phone: '07700 900456',
+      marketing_consent: true,
+    })
     // Sam's date of birth is held: never written over, and the held one is the one on the seat.
     const sam = await placed({ bookings: [booking(day(11), 1, { guests: [you('Sam Test', '2000-12-12')] })], payWith: 'saved_card' }, SAM)
+    // W92d: a payment on the saved card saves no card, so its expiry is left as it was (none: saved before 043).
+    stripe.cardExpiry = { exp_month: 2, exp_year: 2030 }
     stripe.confirmCardPayment(sam.payment?.paymentIntentId as string)
+    stripe.cardExpiry = null
     expect((await settle(sam.orderId, SAM)).body.data?.status).toBe('paid')
     expect((await db.query<{ dob: string }>('SELECT date_of_birth::text AS dob FROM customers WHERE id = $1', [ID.customer]))[0]?.dob).toBe('1990-01-01')
+    expect((await db.query('SELECT saved_payment_method_id AS card, saved_card_exp_month AS month, saved_card_exp_year AS year FROM customers WHERE id = $1', [ID.customer]))[0]).toEqual({ card: 'pm_seed', month: null, year: null })
     const [seat] = await db.query<{ dob: string }>(
       'SELECT g.date_of_birth::text AS dob FROM booking_guests g JOIN order_line_items l ON l.booking_id = g.booking_id WHERE l.order_id = $1',
       [sam.orderId]
@@ -1031,6 +1047,9 @@ describe('W89d: memberships and passes bought online', () => {
     )
   const savedCardOf = async (customerId: string) =>
     (await db.query<Record<string, unknown>>('SELECT saved_payment_method_id, saved_card_last4, saved_card_brand FROM customers WHERE id = $1', [customerId]))[0]
+  /** W92d (043): the saved card's expiry. */
+  const expiryOf = async (customerId: string) =>
+    (await db.query<{ month: number | null; year: number | null }>('SELECT saved_card_exp_month AS month, saved_card_exp_year AS year FROM customers WHERE id = $1', [customerId]))[0]
   const cardOfIntent = async (paymentIntentId: string) => (await stripe.paymentIntents.retrieve(paymentIntentId)).payment_method as string
   const refundsOf = (paymentIntentId: string) => stripe.refundsSent.filter((refund) => refund.payment_intent === paymentIntentId)
   const setupCreates = (orderId: string) => stripe.calls.filter((call) => call.method === 'setupIntents.create' && call.idempotencyKey === `${orderId}:website-setup`)
@@ -1109,7 +1128,10 @@ describe('W89d: memberships and passes bought online', () => {
     expect(intentCreates(answer.orderId)[0]?.params).toMatchObject({ amount: 4000, currency: 'gbp', payment_method_types: ['card'], setup_future_usage: 'off_session' })
 
     const intent = answer.payment?.paymentIntentId as string
+    // W92d (migration 043, L-A15): the card's expiry, as Stripe gives it, is saved with the card.
+    stripe.cardExpiry = { exp_month: 7, exp_year: 2031 }
     stripe.confirmCardPayment(intent, { brand: 'mastercard', last4: '5454' })
+    stripe.cardExpiry = null
     expect((await settle(answer.orderId, null, answer.token)).body.data).toEqual({ orderId: answer.orderId, status: 'paid' })
     const paid = await orderOf(answer.orderId)
     expect([paid?.payment_status, paid?.payment_method, paid?.stripe_payment_intent_id]).toEqual(['paid', 'card', intent])
@@ -1124,6 +1146,7 @@ describe('W89d: memberships and passes bought online', () => {
     // The membership (monthly: Herd waits), and the card the customer's one saved card.
     expect(await membershipsOf(made?.['id'] as string)).toEqual([{ plan_id: ID.plan, billing_frequency: 'monthly', is_herd: false, subscription_status: 'active', stripe_subscription_id: subscriptionId, addon_credits_remaining: 0, on_its_line: true }])
     expect(await savedCardOf(made?.['id'] as string)).toEqual({ saved_payment_method_id: card, saved_card_last4: '5454', saved_card_brand: 'mastercard' })
+    expect(await expiryOf(made?.['id'] as string)).toEqual({ month: 7, year: 2031 })
     expect(await count("SELECT 1 FROM audit_log WHERE action = 'customer.card_saved' AND entity_id = $1", [made?.['id'] as string])).toBe(1)
     // Safe twice: paid, and no second subscription.
     expect((await settle(answer.orderId, null, answer.token)).body.data?.status).toBe('paid')
@@ -1301,7 +1324,10 @@ describe('W89d: memberships and passes bought online', () => {
     expect([record['setup_intent_id'], record['payment_intent_id'], record['expected_amount'], (await orderOf(answer.orderId))?.payment_method]).toEqual([answer.payment?.setupIntentId, undefined, 0, 'gift_card'])
     expect(await balanceOf('PWC-W89D0060')).toBe('20.00')
 
+    // W92d (migration 043, L-A15): a card-save's card keeps its expiry too.
+    stripe.cardExpiry = { exp_month: 1, exp_year: 2028 }
     stripe.confirmCardSetup(answer.payment?.setupIntentId as string, { brand: 'visa', last4: '1111' })
+    stripe.cardExpiry = null
     expect((await settle(answer.orderId, RAY.auth)).body.data?.status).toBe('paid')
     const paid = await orderOf(answer.orderId)
     expect([paid?.payment_status, paid?.payment_method, paid?.stripe_payment_intent_id]).toEqual(['paid', 'gift_card', null])
@@ -1311,6 +1337,7 @@ describe('W89d: memberships and passes bought online', () => {
     expect(stripe.subscriptionSettings(subscriptionId as string)?.defaultPaymentMethod).toBe(card)
     expect(await membershipsOf(RAY.id)).toEqual([{ plan_id: ID.plan, billing_frequency: 'monthly', is_herd: false, subscription_status: 'active', stripe_subscription_id: subscriptionId, addon_credits_remaining: 0, on_its_line: true }])
     expect(await savedCardOf(RAY.id)).toEqual({ saved_payment_method_id: card, saved_card_last4: '1111', saved_card_brand: 'visa' })
+    expect(await expiryOf(RAY.id)).toEqual({ month: 1, year: 2028 })
     // Nothing was ever charged for it: no payment names the order.
     expect(stripe.calls.filter((call) => call.method === 'paymentIntents.create' && JSON.stringify(call.params).includes(answer.orderId))).toEqual([])
     expect((await settle(answer.orderId, RAY.auth)).body.data?.status).toBe('paid')
