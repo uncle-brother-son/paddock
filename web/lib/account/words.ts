@@ -305,6 +305,12 @@ export const ACCOUNT_MEMBERSHIP_COPY = {
   /** W92c2: the bonus alone, when the plan gives no add-on credits and none of the month's own are held. Not drawn. */
   bonusCredits: (count: number): string => (count === 1 ? '1 bonus credit' : `${count} bonus credits`),
   availableNext: 'Available to spend in your next booking',
+  /**
+   * W92c2a (the W92c2 review's should-fix 7), not drawn: an unlimited plan's card has no "Credits reset on …" (its
+   * sessions don't run out), so its add-on credits' reset day is its own line under them: "Resets on 28 December".
+   * Draft words for Wayne.
+   */
+  addOnsReset: (day: string): string => `Resets on ${day}`,
   /** As Figma types it: "Unlocked when you join the Herd on the 12 March 2027". */
   unlockedOn: (day: string): string => `Unlocked when you join the Herd on the ${day}`,
   /** Not drawn: no Herd day to give (the club set the Herd by hand, or a cancelling membership ends first). */

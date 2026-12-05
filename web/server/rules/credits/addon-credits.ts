@@ -85,3 +85,37 @@ export function addonCreditsBackFromLines(lines: string): string {
       WHERE ${drawn} AND a.addon_credits_period_id IS NOT DISTINCT FROM m.addon_credits_period_id), 0)::int,
     bonus_addon_credits = m.bonus_addon_credits + COALESCE((SELECT sum(a.bonus_credits_used) FROM addon_order_lines a WHERE ${drawn}), 0)::int`
 }
+
+/** W92c2a (the W92c2 review's should-fix 3): one credit line's give-back, as `addonCreditLinesBackSql` answers it. */
+export interface AddonCreditLineBack {
+  /** The add-on's name. */
+  addon: string
+  membershipId: string
+  /** The line's add-on credits. */
+  credits: number
+  /** What went back to the month's own count: none once a new month's credits have started since the line was paid. */
+  periodBack: number
+  /** What went back to the bonus: the line's bonus part, always. */
+  bonusBack: number
+}
+
+/**
+ * W92c2a (the W92c2 review's should-fix 3): what `addonCreditsBackFromLines` gave back, line by line, as a JSON list
+ * (the oldest line first), for the statement that gave it back to answer, so it records and words only what went back.
+ * Each credit line `lines` picks out of addon_order_lines `a` drawn on a membership the give-back's UPDATE returned
+ * (`given`: its CTE, answering the membership's `id` and `addon_credits_period_id`), with its add-on's name, its
+ * credits, and the two parts the give-back added: the bonus part always, the period part only while the count is still
+ * for the line's period. The same statement reads the same lines, so this is what went back.
+ */
+export function addonCreditLinesBackSql(given: string, lines: string): string {
+  return `(SELECT COALESCE(json_agg(json_build_object(
+          'addon', ad.name, 'membershipId', a.redeemed_membership_id, 'credits', a.quantity,
+          'periodBack', CASE WHEN a.addon_credits_period_id IS NOT DISTINCT FROM g.addon_credits_period_id THEN a.quantity - a.bonus_credits_used ELSE 0 END,
+          'bonusBack', a.bonus_credits_used)
+        ORDER BY a.created_at, a.id), '[]'::json)
+       FROM addon_order_lines a JOIN ${given} g ON g.id = a.redeemed_membership_id JOIN addons ad ON ad.id = a.addon_id
+       WHERE ${lines} AND a.redemption_source = 'membership_credit')`
+}
+
+/** W92c2a: a line's credits that didn't go back (its month's part, once a new month's credits had started). */
+export const creditsNotBack = (line: AddonCreditLineBack): number => line.credits - line.periodBack - line.bonusBack

@@ -4,6 +4,7 @@ import type { Db, Tx } from '@/server/db'
 import { deferred, Refused, waitingOn } from '@/server/rules/testing/race'
 import { fixtures, insert } from '@/server/rules/testing/database'
 import { startRealPostgres, type RealPostgres } from '@/server/rules/testing/real-postgres'
+import { adjustMembershipCredits } from '@/server/rules/memberships/credits'
 import { FakeStripe } from '@/server/stripe/fake'
 import { finaliseOrder } from './finalise-order'
 import { findOrderSubscriptions, markCompensating, markSubscriptionStarting, SUBSCRIPTION_START_GUARD_SECONDS } from './membership'
@@ -346,5 +347,91 @@ describe('W13c B1: the start and the mark on the locked row, each waiting on the
     expect(await startOf(orderId)).toMatchObject({ by: 'press-X' })
     // The same press again: its own start, not a replacement.
     expect(await markSubscriptionStarting(second, orderId, 'press-X')).toEqual({ kind: 'started', replaced: false })
+  })
+})
+
+describe("W92c2a (WQ203): T2 carries a replaced membership's bonus add-on credits while staff are changing them", () => {
+  let serviceType: string
+  let band: string
+  beforeAll(async () => {
+    serviceType = await fixtures.serviceType(first)
+    band = await fixtures.band(first, { price: '20.00' })
+    await insert(first, 'membership_band_terms', { membership_level: 'core', band_id: band, credit_eligible: true })
+  })
+
+  /**
+   * A reader buy-new membership replacing the customer's exhausted one (its credit period has none to give; 2 bonus
+   * add-on credits from staff), tapped: finalising it sends Q8's cancel of the old subscription, then T2.
+   */
+  let sessions = 0
+  async function tappedReplace() {
+    const { stripe, customerId, stripeId } = await stripeAndCustomer(null)
+    const oldSubscription = `sub_${crypto.randomUUID().slice(0, 8)}`
+    stripe.addSubscription(oldSubscription, stripeId, 'price_race')
+    const old = await fixtures.membership(first, { customer_id: customerId, plan_id: plan, billing_frequency: 'monthly', stripe_subscription_id: oldSubscription, bonus_addon_credits: 2 })
+    // Its period starts on its start date's anniversary, as the hourly job's would: a period off it would overlap the one
+    // allocate_membership_credit_periods() works out, and every later membership T1 and T2 in this database would fail.
+    await first.query("UPDATE customer_memberships SET start_date = (now() AT TIME ZONE 'Europe/London')::date - 5 WHERE id = $1", [old])
+    await first.query(
+      `INSERT INTO membership_credit_periods (membership_id, period_start, period_end, credits_allocated)
+       SELECT id, start_date, (start_date + interval '1 month')::date - 1, 0 FROM customer_memberships WHERE id = $1`,
+      [old]
+    )
+    // Two days on, so the seat falls in the new membership's first credit period; each at its own hour (one service type).
+    sessions += 1
+    const start = new Date(Date.now() + 2 * 86_400_000)
+    start.setUTCHours(8 + sessions, 0, 0, 0)
+    const sessionId = await fixtures.session(first, { service_type_id: serviceType, band_id: band, start_time: start.toISOString(), end_time: new Date(start.getTime() + 3_600_000).toISOString() })
+    const placed = await placeOrder(
+      first,
+      {
+        ...membership(customerId, { method: 'reader', readerSaveCard: true }, { toCollect: 40 }),
+        booking: { sessionId, guests: [{ name: 'Sam Test', email: 'sam@example.com', dateOfBirth: '1990-01-01' }], redemptionSource: 'buy_new_membership', cancelExhaustedMembershipId: old },
+      },
+      { ...asStaff(), stripe: () => stripe }
+    )
+    const intent = placed.pendingReaderPayment?.paymentIntentId as string
+    stripe.completeReaderPayment(intent, { generatedCard: `pm_${crypto.randomUUID().slice(0, 6)}` })
+    return { stripe, customerId, old, oldSubscription, orderId: placed.orderId }
+  }
+
+  const rowsOf = (customerId: string) =>
+    first.query<{ id: string; status: string; own: number; bonus: number }>(
+      'SELECT id, subscription_status AS status, addon_credits_remaining AS own, bonus_addon_credits AS bonus FROM customer_memberships WHERE customer_id = $1 ORDER BY created_at, id',
+      [customerId]
+    )
+  const carriedOf = async (orderId: string) =>
+    (await first.query<{ carried: number | null }>("SELECT (details->'membership'->>'bonusCarried')::int AS carried FROM audit_log WHERE entity_id = $1 AND action = 'order.paid'", [orderId]))[0]?.carried
+
+  it("held: staff take 1 of the old membership's 2 bonus and haven't committed; T2 waits on the old membership, then carries the 1 left (never the 2 from before the change)", async () => {
+    const { stripe, customerId, old, oldSubscription, orderId } = await tappedReplace()
+    const staff = await holding(second, () =>
+      adjustMembershipCredits(second, old, { amount: -1, creditType: 'addon', reason: 'W92c2a race' }, { actor: { type: 'staff', id: staffId, canIssueRefunds: true }, requestId: 'w92c2a-race' })
+    )
+    expect(staff.result).toEqual({ addon_credits_remaining: 0, bonus_addon_credits: 1 })
+    const finalising = finaliseReaderOrder(first, stripe, orderId, asSystem)
+    const waiter = await blockedBy(staff.pid)
+    expect(await waitingOn(pg, waiter)).toEqual(['customer_memberships'])
+    // T2 waits after Q8's cancel (the money is all taken by then) and before it has written anything.
+    expect(stripe.subscription(oldSubscription)?.status).toBe('canceled')
+    expect(await orderStatus(orderId)).toBe('pending')
+    await staff.finish()
+    expect(await finalising).toMatchObject({ finalised: true })
+    expect(await rowsOf(customerId)).toEqual([
+      { id: old, status: 'cancelled', own: 0, bonus: 0 },
+      { id: expect.any(String), status: 'active', own: 0, bonus: 1 },
+    ])
+    expect(await carriedOf(orderId)).toBe(1)
+    expect([await orderStatus(orderId), await paidRows(orderId), stripe.liveSubscriptions.length]).toEqual(['paid', 1, 1])
+  })
+
+  it('the same with nothing held: T2 carries all 2 at once', async () => {
+    const { stripe, customerId, old, orderId } = await tappedReplace()
+    expect(await finaliseReaderOrder(first, stripe, orderId, asSystem)).toMatchObject({ finalised: true })
+    expect(await rowsOf(customerId)).toEqual([
+      { id: old, status: 'cancelled', own: 0, bonus: 0 },
+      { id: expect.any(String), status: 'active', own: 0, bonus: 2 },
+    ])
+    expect(await carriedOf(orderId)).toBe(2)
   })
 })

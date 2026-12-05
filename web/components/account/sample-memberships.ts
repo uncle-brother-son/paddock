@@ -130,7 +130,11 @@ export const ENDED: CustomerMembership = {
   card: null,
 }
 
-/** Not drawn: a yearly unlimited plan (the live Champion's shape): "Unlimited", no reset day, no minimum term. */
+/**
+ * Not drawn: a yearly unlimited plan (the live Champion's shape): "Unlimited", no reset day under the title, no minimum
+ * term. W92c2a (the W92c2 review's should-fix 7): its add-on credits' reset day, the period's `until` ("Resets on 1
+ * December").
+ */
 export const UNLIMITED: CustomerMembership = {
   membershipId: 'membership-unlimited',
   name: 'Champion - All-Access',
@@ -153,7 +157,7 @@ export const UNLIMITED: CustomerMembership = {
       ],
     },
   ],
-  addOnCredits: { left: 3, of: 4 },
+  addOnCredits: { left: 3, of: 4, resetsOn: '2026-12-01' },
   herd: { member: true, on: '2026-02-01' },
   nextPayment: { amount: '1600.00', on: '2027-02-01' },
   minimumTerm: null,

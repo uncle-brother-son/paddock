@@ -244,11 +244,17 @@ function periodOf(period: PeriodFacts): CustomerMembershipPeriod {
  * The add-on credits: none once ended, or with a plan that gives none and nothing left. W92c2 (WQ201): `left` and `of`
  * are the period's own (reset each credit period, as the session credits); `bonus`, the bonus staff gave that is left
  * (spent after the period's own, never reset), only when there is some.
+ *
+ * W92c2a (the W92c2 review's should-fix 7): `periodResetsOn`, an unlimited plan's running period's `until` (the day
+ * after its last, when the next period starts), when the membership runs on past it; then `resetsOn` says when the
+ * period's own reset, while the plan gives some or some are held (each new period sets them to the plan's allowance:
+ * migration 042). Null otherwise.
  */
-function addOnCreditsOf(row: MembershipFacts, ended: boolean): CustomerMembership['addOnCredits'] {
+function addOnCreditsOf(row: MembershipFacts, ended: boolean, periodResetsOn: string | null): CustomerMembership['addOnCredits'] {
   const bonus = Math.max(0, Number(row.bonus_addon_credits ?? 0))
   if (ended || (row.addons_included <= 0 && row.addon_credits_remaining <= 0 && bonus <= 0)) return null
-  return { left: row.addon_credits_remaining, of: row.addons_included > 0 ? row.addons_included : null, ...(bonus > 0 ? { bonus } : {}) }
+  const resets = periodResetsOn !== null && (row.addons_included > 0 || row.addon_credits_remaining > 0) ? { resetsOn: periodResetsOn } : {}
+  return { left: row.addon_credits_remaining, of: row.addons_included > 0 ? row.addons_included : null, ...(bonus > 0 ? { bonus } : {}), ...resets }
 }
 
 /** Monthly: complete once no payment is due beyond the next renewal (W40: a cancel then ends at that renewal). */
@@ -267,6 +273,9 @@ function membershipOf(row: MembershipFacts, stripeSays: StripeSays | null): Cust
   // The running period is the first: none ends before today, and periods never overlap.
   const running = periods[0]
   const resetsOn = running && !running.unlimited && running.from <= row.today ? running.until : null
+  // W92c2a (the W92c2 review's should-fix 7): an unlimited plan's card has no `creditsResetOn`, but its period's own
+  // add-on credits still reset with the period (WQ201): the day, for the add-on credits.
+  const unlimitedResetsOn = running && running.unlimited && running.from <= row.today && (endsOn === null || running.until < endsOn) ? running.until : null
   const nextRenews = row.next_renewal_date !== null && row.price !== null && (endsOn === null || row.next_renewal_date < endsOn)
   return {
     membershipId: row.id,
@@ -278,7 +287,7 @@ function membershipOf(row: MembershipFacts, stripeSays: StripeSays | null): Cust
     endsOn,
     creditsResetOn: !ended && resetsOn !== null && (endsOn === null || resetsOn < endsOn) ? resetsOn : null,
     sessionCredits: periods,
-    addOnCredits: addOnCreditsOf(row, ended),
+    addOnCredits: addOnCreditsOf(row, ended, unlimitedResetsOn),
     herd: ended
       ? null
       : row.is_herd

@@ -1,11 +1,18 @@
 -- 042: add-on credits are given each credit period, like session credits; bonus add-on credits are spendable (brief
 -- W92c2; WQ201, 4 Dec 2026).
--- NOT APPLIED by W92c2. The lead applies it, with Wayne's yes, BEFORE the W92c2 Worker is pushed (batch 1): from then
--- on the Worker reads and writes the three new columns wherever an add-on credit is spent, given back or changed by
--- staff, so without them every add-on on credit, its cancel and its removal fail. The Worker live today, and the
--- batch's own Worker up to W92c (58ecb83), name none of them, so 042 can go on at any time before; push the Worker the
--- SAME DAY (not across London midnight), because until it is on, the old Worker gives a returned add-on credit back to
--- the count whatever period it was spent in.
+-- NOT APPLIED by W92c2. The lead applies it, with Wayne's yes, BEFORE the W92c2 Worker is pushed (batch 1), and runs
+-- the "Checks after" below on live just before the push: if the apply stopped (its 5s lock time limit), don't push.
+-- The W92c2 Worker (and every later one) names the new columns in statements that run on every booking order and every
+-- order undo, not only where an add-on credit is used, and Postgres refuses a whole statement that names a missing
+-- column, whatever rows it touches. So WITHOUT 042 THE W92c2 WORKER CAN'T take any booking order (a New Order, or a
+-- website order with a booking: even one paid seat with no add-on), undo any order (a declined card's, a product-only
+-- order's too: its stock, store credit, gift card and places stay taken, for a person to sort), close a held order by
+-- hand, or remove any add-on, paid or on credit; nor cancel a booking with add-ons (Cancel & Refund, the club's
+-- cancel, the customer's online cancel and its quote), nor add a guest with an add-on. (W92c2a, the W92c2 review's
+-- must-fix 2: these words said only add-ons on credit would fail.) The Worker live today, and the batch's own Worker up
+-- to W92c (58ecb83), name none of them, so 042 can go on at any time before; push the Worker the SAME DAY (not across
+-- London midnight), because until it is on, the old Worker gives a returned add-on credit back to the count whatever
+-- period it was spent in.
 -- APPLY IT AS ONE TRANSACTION (`apply_migration`, or the SQL editor's one multi-statement run).
 --
 -- Before:
@@ -54,6 +61,10 @@
 --   * no bonus below zero (the new CHECK would refuse it):
 --         SELECT count(*) FROM public.customer_memberships WHERE bonus_addon_credits < 0;
 --     -> 0
+--   * no add-on line with a quantity below zero (the new line CHECK reads 0 <= quantity on every line, and would
+--     refuse one; W92c2a, the review's should-fix 6):
+--         SELECT count(*) FROM public.addon_order_lines WHERE quantity < 0;
+--     -> 0
 --
 -- Checks after applying (each answers as shown):
 --   * the three columns:
@@ -65,6 +76,9 @@
 --   * the function tops up:
 --         SELECT pg_get_functiondef('public.allocate_membership_credit_periods()'::regprocedure) LIKE '%addon_credits_period_id = ins.id%' AS tops_up;
 --     -> true
+--   * the two CHECKs are on (W92c2a, the review's should-fix 6):
+--         SELECT count(*) FROM pg_constraint WHERE conname IN ('customer_memberships_bonus_addon_credits_check', 'addon_order_lines_bonus_credits_used_check');
+--     -> 2
 
 SET LOCAL lock_timeout = '5s';
 
@@ -142,12 +156,21 @@ $function$;
 -- other). When the next Worker brief refreshes it from live (web/server/rules/testing/README.md, "Refreshing the live
 -- schema"), it should show nothing new.
 --
--- Rollback: the Down below.
+-- Rollback: the Down below, with the bonus seen to first. Bonus add-on credits staff gave after 042 (from the W92c2
+-- Worker on, every staff +N goes to bonus_addon_credits) stay there after the Down, and the W92c Worker and earlier
+-- never spend them; and a later return of a line that used bonus goes to the count, as the line's parts are forgotten.
+-- So once the Worker is back on 58ecb83 or earlier, and before the Down, the lead moves each membership's bonus into
+-- its count, as a data change with Wayne's yes (W92c2a, the review's should-fix 5), for example:
+--         UPDATE public.customer_memberships SET addon_credits_remaining = addon_credits_remaining + bonus_addon_credits, bonus_addon_credits = 0 WHERE bonus_addon_credits > 0;
+--     and then checks:
+--         SELECT count(*) FROM public.customer_memberships WHERE bonus_addon_credits > 0;
+--     -> 0
 --
--- Down (only after the Worker is back on 58ecb83 (W92c) or earlier: the W92c2 Worker reads and writes these columns
--- wherever an add-on credit is spent, given back or changed by staff, and all of those fail without them). RUN IT AS
--- ONE TRANSACTION. Counts already topped up stay as they are; a line's period and bonus parts are forgotten, and the
--- old Worker gives a returned add-on credit back to the count, as before 042:
+-- Down (only after the Worker is back on 58ecb83 (W92c) or earlier: the W92c2 Worker names these columns in every
+-- booking order, order undo and held-order close, in every add-on removal, and in every cancel or Add Guest with an
+-- add-on, and all of those fail without them). RUN IT AS
+-- ONE TRANSACTION. Counts already topped up stay as they are (with any bonus moved into them, above); a line's period
+-- and bonus parts are forgotten, and the old Worker gives a returned add-on credit back to the count, as before 042:
 --   SET LOCAL lock_timeout = '5s';
 --   CREATE OR REPLACE FUNCTION public.allocate_membership_credit_periods()
 --    RETURNS integer

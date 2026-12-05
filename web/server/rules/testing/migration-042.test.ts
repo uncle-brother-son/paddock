@@ -179,6 +179,10 @@ describe('migration 042 (brief W92c2, WQ201): add-on credits are given each cred
   it('the file says it is not applied by W92c2 and must be applied as one transaction, and is: a lock time limit, the three columns with their comments, the two checks, and the function; its Down only after the Worker is back on W92c or earlier', () => {
     const sql = migration()
     expect(sql).toContain("-- NOT APPLIED by W92c2. The lead applies it, with Wayne's yes, BEFORE the W92c2 Worker is pushed")
+    // W92c2a (the W92c2 review's must-fix 2): what fails without it, in full, and the check before the push.
+    expect(sql).toContain('-- the "Checks after" below on live just before the push: if the apply stopped (its 5s lock time limit), don\'t push.')
+    expect(sql).toContain("WITHOUT 042 THE W92c2 WORKER CAN'T take any booking order")
+    expect(sql).not.toContain('every add-on on credit, its cancel and its removal fail')
     expect(sql).toContain('-- APPLY IT AS ONE TRANSACTION')
     const outside = statementsOutside()
     expect(outside.filter((line) => !line.startsWith('COMMENT ON COLUMN '))).toEqual([
@@ -397,6 +401,8 @@ describe('migration 042 (brief W92c2, WQ201): add-on credits are given each cred
     expect((await pg.admin.unsafe(checkUnder('nothing called addon_credits_period_id or bonus_credits_used yet')))[0]?.['count']).toBe('0')
     expect((await pg.admin.unsafe(checkUnder('no add-on credits ever given or taken by staff')))[0]?.['count']).toBe('0')
     expect((await pg.admin.unsafe(checkUnder('no bonus below zero')))[0]?.['count']).toBe('0')
+    // W92c2a (the review's should-fix 6): a line below zero would stop the apply at the new line CHECK.
+    expect((await pg.admin.unsafe(checkUnder('no add-on line with a quantity below zero')))[0]?.['count']).toBe('0')
     await apply()
     expect([...(await pg.admin.unsafe(checkUnder('the three columns:')))]).toEqual([
       { table_name: 'addon_order_lines', column_name: 'addon_credits_period_id', data_type: 'uuid', is_nullable: 'YES', column_default: null },
@@ -405,6 +411,24 @@ describe('migration 042 (brief W92c2, WQ201): add-on credits are given each cred
     ])
     expect((await pg.admin.unsafe(checkUnder('no count was changed and no line given a period by the migration')))[0]?.['count']).toBe('0')
     expect((await pg.admin.unsafe(checkUnder('the function tops up')))[0]?.['tops_up']).toBe(true)
+    expect((await pg.admin.unsafe(checkUnder('the two CHECKs are on')))[0]?.['count']).toBe('2')
+    // And with the Down run, they answer as before 042 again.
+    await runDown()
+    expect((await pg.admin.unsafe(checkUnder('the two CHECKs are on')))[0]?.['count']).toBe('0')
+    await apply()
+  })
+
+  it("W92c2a (the review's should-fix 5): the rollback's data change moves each membership's bonus into its count, and its check then answers 0; the Down after it keeps the counts", async () => {
+    const plan = await fixtures.plan(db, { sessions_included: 4, addons_included: 1 })
+    const jo = await member(plan, { addon_credits_remaining: 1, bonus_addon_credits: 2, is_herd: true })
+    const sam = await member(plan, { addon_credits_remaining: 0, bonus_addon_credits: 0, is_herd: true })
+    expect(migration()).toContain('-- Rollback: the Down below, with the bonus seen to first.')
+    await pg.admin.unsafe(checkUnder('its count, as a data change with Wayne'))
+    expect((await pg.admin.unsafe(checkUnder('and then checks:')))[0]?.['count']).toBe('0')
+    await runDown()
+    const counts = await db.query<{ id: string; n: number }>('SELECT id, addon_credits_remaining AS n FROM customer_memberships WHERE id = ANY($1::uuid[]) ORDER BY addon_credits_remaining DESC', [[jo, sam]])
+    expect(counts).toEqual([{ id: jo, n: 3 }, { id: sam, n: 0 }])
+    await apply()
   })
 
   it('the Down, run as one transaction, takes 042 away and nothing else: counts already topped up stay; 042 again is the saved schema', async () => {

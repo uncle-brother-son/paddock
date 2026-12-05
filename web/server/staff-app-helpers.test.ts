@@ -6122,7 +6122,6 @@ describe('staff app helpers', () => {
 
   describe('W63 (H-plan L-H5) + W63 fix: an ended membership shows "—" for its renewal and credits; Change payment date only when Active or Cancelling', () => {
     const page = (name: string) => readFileSync(path.join(appDir, 'frontend/pages', name), 'utf8')
-    const DASH = '<span className="text-xs text-muted-foreground">—</span>'
     const IMPORT = "import { membershipDisplayStatus, membershipIsLive, membershipOffersPaymentDateChange } from '../utils/membershipStatus'"
     type Rules = {
       membershipDisplayStatus: (m: { subscription_status: string | null; cancel_effective_date: string | null; refunded?: boolean }, today?: string) => string
@@ -6178,8 +6177,10 @@ describe('staff app helpers', () => {
       )
       // Session credits.
       expect(source).toMatch(/\{live \? \(\s+membershipCreditText\(\{[\s\S]{0,300}?\}, sub\.subscription_status\)\s+\) : \(\s+<span className="text-xs text-muted-foreground">—<\/span>\s+\)\}/)
-      // Add-on credits.
-      expect(source).toContain(`{live ? sub.addon_credits_remaining : ${DASH}}`)
+      // Add-on credits. W92c2a (the W92c2 review's should-fix 2): with the bonus beside them, as the Customers row has it.
+      expect(source).toMatch(
+        /\{live \? \(\s+<>\s+\{sub\.addon_credits_remaining\}\s+\{sub\.bonus_addon_credits \? \(\s+<span className="text-xs text-muted-foreground"> \(\+\{sub\.bonus_addon_credits\} bonus\)<\/span>\s+\) : null\}\s+<\/>\s+\) : \(\s+<span className="text-xs text-muted-foreground">—<\/span>\s+\)\}/
+      )
       // Change payment date: its own rule, not `live` (a "Payment overdue" row is live but has no button).
       expect(source).toContain("{membershipOffersPaymentDateChange(status) && sub.billing_frequency === 'monthly' ? (\n                    <ChangePaymentDateDialog")
       expect(source.match(/<ChangePaymentDateDialog /g)).toHaveLength(1)
@@ -6211,6 +6212,13 @@ describe('staff app helpers', () => {
       expect(source.match(/formatDate\(m\.next_renewal_date\)/g)).toHaveLength(1)
       expect(source.match(/membershipCreditText\(\{/g)).toHaveLength(1)
       expect(source.match(/\{m\.addon_credits_remaining\}/g)).toHaveLength(1)
+    })
+
+    it("W92c2a (the W92c2 review's should-fix 2): the credit dialog's header shows the bonus beside the month's own add-on credits", () => {
+      const dialog = readFileSync(path.join(appDir, 'frontend/components/MembershipCreditDialog.tsx'), 'utf8')
+      expect(dialog).toMatch(
+        /· Add-on credits:\{' '\}\s+\{membership\.addon_credits_remaining\}\s+(?:\{\/\*[^\n]*\*\/\}\s+)?\{membership\.bonus_addon_credits \? ` \(\+\$\{membership\.bonus_addon_credits\} bonus\)` : null\}\s+<\/DialogDescription>/
+      )
     })
   })
 

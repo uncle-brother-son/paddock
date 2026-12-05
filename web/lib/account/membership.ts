@@ -38,7 +38,8 @@ export type MembershipCardView = {
   /** G7: a failed payment's lines (what wasn't taken, and the next try; the bookings to pay), in order; none otherwise. */
   failedNote: string[]
   periods: MembershipPeriodView[]
-  addOnCredits: { tag: string; note: string | null } | null
+  /** W92c2a: `resets`, an unlimited plan's "Resets on 28 December", only when the Worker gives the day. */
+  addOnCredits: { tag: string; note: string | null; resets?: string } | null
   rows: MembershipRowView[]
   actions: MembershipActionView[]
 }
@@ -94,6 +95,8 @@ function failedNoteOf(membership: CustomerMembership, presses: MembershipPresses
  * server/rules/credits/credit-options.ts), so the Herd member's note is left off; the credits stay theirs.
  * W92c2 (WQ201): the bonus the club gave beside the month's own, "1 of 1 left + 2 bonus" (not drawn: words for Wayne);
  * with a plan that gives none and none of the month's own held, the bonus alone ("2 bonus credits").
+ * W92c2a (the W92c2 review's should-fix 7), not drawn: an unlimited plan's card says when the month's own reset, its
+ * own line under them ("Resets on 28 December"), as the Worker gives the day (`resetsOn`).
  */
 function addOnCreditsOf(membership: CustomerMembership): MembershipCardView['addOnCredits'] {
   const credits = membership.addOnCredits
@@ -101,13 +104,14 @@ function addOnCreditsOf(membership: CustomerMembership): MembershipCardView['add
   if (!credits || !herd) return null
   const bonus = credits.bonus ?? 0
   const withBonus = (own: string): string => (bonus > 0 ? COPY.plusBonus(own, bonus) : own)
+  const resets = credits.resetsOn ? { resets: COPY.addOnsReset(dayMonthLine(credits.resetsOn)) } : {}
   if (herd.member) {
     const own = credits.of !== null && credits.left <= credits.of ? COPY.left(credits.left, credits.of) : COPY.credits(credits.left)
     const tag = bonus > 0 && credits.of === null && credits.left <= 0 ? COPY.bonusCredits(bonus) : withBonus(own)
-    return { tag, note: credits.left + bonus > 0 && membership.status !== 'payment_failed' ? COPY.availableNext : null }
+    return { tag, note: credits.left + bonus > 0 && membership.status !== 'payment_failed' ? COPY.availableNext : null, ...resets }
   }
   const tag = bonus > 0 && credits.left <= 0 ? COPY.bonusCredits(bonus) : withBonus(COPY.credits(credits.left))
-  return { tag, note: herd.on ? COPY.unlockedOn(yearDayLine(herd.on)) : COPY.unlocked }
+  return { tag, note: herd.on ? COPY.unlockedOn(yearDayLine(herd.on)) : COPY.unlocked, ...resets }
 }
 
 function herdWords(herd: NonNullable<CustomerMembership['herd']>): string {

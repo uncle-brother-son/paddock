@@ -73,6 +73,22 @@ function SessionCredits({ periods }: { periods: MembershipPeriodView[] }) {
 }
 
 /**
+ * Under Add-on credits: its note (Copy 12 Text/Muted Primary). W92c2a (the W92c2 review's should-fix 7), not drawn: an
+ * unlimited plan's reset day ("Resets on 28 December") is its own line under it, 4px apart, as a failed payment's lines.
+ */
+function AddOnNotes({ note, resets }: { note: string | null; resets: string | null }) {
+  if (!resets) return note ? <p className="text-copy-12 text-text-muted-primary">{note}</p> : null
+  return (
+    <div className="flex flex-col gap-4">
+      {note ? <p className="text-copy-12 text-text-muted-primary">{note}</p> : null}
+      <p data-add-on-credits-reset="" className="text-copy-12 text-text-muted-primary">
+        {resets}
+      </p>
+    </div>
+  )
+}
+
+/**
  * A press, as drawn (Button Type=primary or secondary, Big=No). Rejoin goes to the Membership cards. The others are
  * shown only once their press is built (lib/account/presses.ts: W92g, W92h), which gives each what it does.
  */
@@ -91,7 +107,8 @@ function Action({ action, rejoinAddress }: { action: MembershipActionView; rejoi
  * A MembershipCard (1104:19510): on Surface/Card with 4px corners and 16px all round, its parts 32px apart: the title
  * (Label 12) with its StatusTag and, 16px under them, when the credits reset (Copy 12 Text/Muted Primary); a failed
  * payment's note (Copy 12, its lines 4px apart); Session credits; Add-on credits (its tag, and 16px under it its note in
- * Copy 12 Text/Muted Primary); the summary; the presses, 8px apart, the next line down when they don't fit.
+ * Copy 12 Text/Muted Primary; W92c2a, not drawn: an unlimited plan's reset day 4px under the note); the summary; the
+ * presses, 8px apart, the next line down when they don't fit.
  *
  * Not drawn as Figma colours it: the failed payment's note is in Text/Primary, not Text/Error (4.45:1 on the card, under
  * AA's 4.5:1), and its tag is State=default, not warning (4.13:1), as W92a's "Payment needed".
@@ -119,7 +136,7 @@ export function MembershipCard({ card, rejoinAddress }: { card: MembershipCardVi
       {card.addOnCredits ? (
         <div data-add-on-credits="" className="flex flex-col gap-16">
           <TitleWithTag title={COPY.addOnCredits} tag={card.addOnCredits.tag} level="h3" />
-          {card.addOnCredits.note ? <p className="text-copy-12 text-text-muted-primary">{card.addOnCredits.note}</p> : null}
+          <AddOnNotes note={card.addOnCredits.note} resets={card.addOnCredits.resets ?? null} />
         </div>
       ) : null}
 

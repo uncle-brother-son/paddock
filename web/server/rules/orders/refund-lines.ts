@@ -268,6 +268,8 @@ interface MembershipFound {
   subscriptionId: string | null
   status: string | null
   addonCredits: number
+  /** W92c2a (WQ203): its bonus add-on credits from staff, for the claim's record (R1 leaves them as they are). */
+  bonusAddonCredits: number
   cancelEffectiveDate: string | null
   /** Q41: credit sessions already taken with it (a seat held on its credit in a session that has started). */
   creditSessionsTaken: number
@@ -284,7 +286,7 @@ const STARTED = "(b.start_time AT TIME ZONE 'UTC') <= (now() AT TIME ZONE 'Europ
 
 /** The membership a line sold (`$1` the line), with Q41's two counts. Fixed text: STARTED is a constant. */
 const MEMBERSHIP_SQL = `
-SELECT m.id, m.stripe_subscription_id, m.subscription_status, m.addon_credits_remaining, m.cancel_effective_date::text AS cancel_effective_date,
+SELECT m.id, m.stripe_subscription_id, m.subscription_status, m.addon_credits_remaining, m.bonus_addon_credits, m.cancel_effective_date::text AS cancel_effective_date,
        (SELECT COUNT(*)::int FROM bookings b
         WHERE b.redeemed_membership_id = m.id AND b.redemption_source = 'membership_credit'
           AND b.status IN ('confirmed', 'completed', 'no-show') AND ${STARTED}) AS taken,
@@ -297,7 +299,16 @@ ORDER BY m.created_at, m.id LIMIT 1`
 /** The membership a line sold, as the old check read it, with Q41's two counts. */
 async function membershipFor(db: Queryable, lineId: string): Promise<MembershipFound | null> {
   const row = (
-    await db.query<{ id: string; stripe_subscription_id: string | null; subscription_status: string | null; addon_credits_remaining: number; cancel_effective_date: string | null; taken: number; future: number }>(MEMBERSHIP_SQL, [lineId])
+    await db.query<{
+      id: string
+      stripe_subscription_id: string | null
+      subscription_status: string | null
+      addon_credits_remaining: number
+      bonus_addon_credits: number
+      cancel_effective_date: string | null
+      taken: number
+      future: number
+    }>(MEMBERSHIP_SQL, [lineId])
   )[0]
   if (!row) return null
   return {
@@ -305,6 +316,7 @@ async function membershipFor(db: Queryable, lineId: string): Promise<MembershipF
     subscriptionId: row.stripe_subscription_id,
     status: row.subscription_status,
     addonCredits: Number(row.addon_credits_remaining),
+    bonusAddonCredits: Number(row.bonus_addon_credits),
     cancelEffectiveDate: row.cancel_effective_date,
     creditSessionsTaken: Number(row.taken),
     futureCreditBookings: Number(row.future),
@@ -579,6 +591,9 @@ async function cancelMembershipInR1(tx: Tx, membership: MembershipFound): Promis
     subscriptionId: membership.subscriptionId,
     status: membership.status,
     addonCredits: membership.addonCredits,
+    // W92c2a (WQ203): its bonus too, when it has some (only then, so a claim without is recorded as before). R1 leaves
+    // the bonus as it is, so the undo has nothing to put back: an absolute write could undo a staff change made since.
+    ...(membership.bonusAddonCredits > 0 ? { bonusAddonCredits: membership.bonusAddonCredits } : {}),
     cancelEffectiveDate: membership.cancelEffectiveDate,
     flaggedBookingIds: flagged,
   }

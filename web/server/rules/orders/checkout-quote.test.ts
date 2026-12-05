@@ -290,6 +290,79 @@ describe('the credit ticks (WQ129) and add-on credits (L17)', () => {
   })
 })
 
+// Brief W92c2a (the W92c2 review's should-fix 4): a customer can hold two live memberships (the desk allowed it before
+// WQ120; one live customer does). Online, an add-on's credit comes from their live Herd membership with the most add-on
+// credits to spend (the newer of two with as many), not only from the newest; a seat's session credit is still the newest
+// one's (WQ112). The checkout's two rows and the order follow.
+describe('W92c2a: two memberships: add-on credits from the live Herd one with the most to spend, session credits as before', () => {
+  const NEWER = '10000000-0000-4000-8000-0000000092e1'
+  /**
+   * Mo's second membership, a day newer than the seed's, on the same plan, with 2 session credits this period, `own`
+   * add-on credits of its month and `bonus` the club gave.
+   */
+  const newer = (herd: boolean, own: number, bonus = 0) => [
+    `INSERT INTO customer_memberships (id, customer_id, plan_id, start_date, subscription_status, billing_frequency, is_herd, addon_credits_remaining, bonus_addon_credits, created_at)
+     SELECT '${NEWER}', customer_id, plan_id, '2026-10-10', 'active', 'monthly', ${herd}, ${own}, ${bonus}, created_at + interval '1 day'
+     FROM customer_memberships WHERE id = '${ID.membership}'`,
+    `INSERT INTO membership_credit_periods (membership_id, period_start, period_end, credits_allocated) VALUES ('${NEWER}', '2026-11-10', '2026-12-09', 2)`,
+  ]
+  const towels = (quantity: number) => ({ bookings: [booking(DAY15, 1, { guests: [{ name: 'Mo Member' }], addOns: [{ addOn: 'towel', quantity }] })] })
+  const towel = (answer: BagQuoteOutput & { checkout: NonNullable<BagQuoteOutput['checkout']> }) => [answer.bookings[0]?.addOns[0]?.charged, answer.checkout.credits.addOns]
+
+  it("one Herd, one not: the newer isn't Herd (though it holds more add-on credits), so the towel is on the older Herd one's credit, and the seat on the newer one's session credit", async () => {
+    const answer = await during(newer(false, 3), () => checkout(towels(1), MO))
+    expect(seats(answer)).toEqual([[['you', 'membership_credit', '0.00']]])
+    expect(towel(answer)).toEqual(['0.00', { used: 1, left: 1, of: null, boughtHere: false, covers: true }])
+    expect(answer.checkout.credits.membership).toEqual({ used: 1, left: 1, of: 2, boughtHere: false, covers: true })
+    expect([answer.checkout.toPay, answer.checkout.cardNeeded]).toEqual(['0.00', false])
+  })
+
+  it('both Herd: the one with the most add-on credits pays, however old; with as many, the newer', async () => {
+    // The seed's (older) holds 2, the newer 1: two towels, on the older's.
+    expect(towel(await during(newer(true, 1), () => checkout(towels(2), MO)))).toEqual(['0.00', { used: 2, left: 0, of: null, boughtHere: false, covers: true }])
+    // The newer holds 3: three towels, on the newer's.
+    expect(towel(await during(newer(true, 3), () => checkout(towels(3), MO)))).toEqual(['0.00', { used: 3, left: 0, of: null, boughtHere: false, covers: true }])
+    // As many (2 each, the newer's 1 of its month and 1 bonus): the newer's, its month's first, then its bonus.
+    expect(towel(await during(newer(true, 1, 1), () => checkout(towels(1), MO)))).toEqual(['0.00', { used: 1, left: 0, of: null, boughtHere: false, covers: true, bonus: 1 }])
+  })
+
+  it("the order spends it there: the towel's line names the Herd membership and only its credits go down (its bonus after its month's); the seat takes the newer one's session credit", async () => {
+    const input: PlaceOrderInput = {
+      customerId: ID.member,
+      bookings: [
+        {
+          sessionId: DAY15,
+          guests: [{ name: 'Mo Member', dateOfBirth: '1985-05-05' }],
+          redemptionSource: 'auto',
+          addons: [{ addonId: ID.addon, quantity: 1, redemptionSource: 'auto' }],
+        },
+      ],
+      payment: { method: 'cash' },
+      confirmed: { toCollect: 0 },
+    }
+    const options = { actor: { type: 'staff' as const, id: ID.staff }, requestId: 'w92c2a-two-memberships' }
+    // The seed's (older, Herd) holds none of its month's and 2 bonus; the newer (not Herd) 3 of its month's.
+    const olderHolds = `UPDATE customer_memberships SET addon_credits_remaining = 0, bonus_addon_credits = 2 WHERE id = '${ID.membership}'`
+    const placed = await during([...newer(false, 3), olderHolds], async () => {
+      const tx = holder.db as Db
+      const order = await placeOrder(tx, input, options)
+      return {
+        line: await tx.query('SELECT redemption_source, redeemed_membership_id, bonus_credits_used FROM addon_order_lines WHERE booking_id = $1', [order.bookingId]),
+        seat: await tx.query('SELECT redemption_source, redeemed_membership_id FROM bookings WHERE id = $1', [order.bookingId]),
+        held: await tx.query('SELECT id, addon_credits_remaining AS own, bonus_addon_credits AS bonus FROM customer_memberships WHERE customer_id = $1 ORDER BY created_at', [ID.member]),
+      }
+    })
+    expect(placed).toEqual({
+      line: [{ redemption_source: 'membership_credit', redeemed_membership_id: ID.membership, bonus_credits_used: 1 }],
+      seat: [{ redemption_source: 'membership_credit', redeemed_membership_id: NEWER }],
+      held: [
+        { id: ID.membership, own: 0, bonus: 1 },
+        { id: NEWER, own: 3, bonus: 0 },
+      ],
+    })
+  })
+})
+
 // Brief W90a3 item 3 (Wayne, 30 Nov): signed in with a membership and a pass, he unticked both kinds and his place was
 // still on a credit. The Worker priced the ticks it was sent, but its rows couldn't say whether a kind that covers nothing
 // in this answer would cover the place were the other kind unticked, so the page drew a ticked pass greyed and empty, as

@@ -75,7 +75,7 @@ import 'server-only'
 import { audit, type AuditEntry } from '@/server/audit'
 import type { CloseStuckInput, CloseStuckOutput, StuckCloseKind } from '@/contracts'
 import type { Db, Tx } from '@/server/db'
-import { addonCreditsBackFromLines } from '@/server/rules/credits/addon-credits'
+import { addonCreditLinesBackSql, addonCreditsBackFromLines, creditsNotBack, type AddonCreditLineBack } from '@/server/rules/credits/addon-credits'
 import type { StripeClient } from '@/server/stripe/client'
 import { sendOptions, stripeTiming, type StripeTiming } from '@/server/stripe/deadline'
 import { CHANGED_ELSEWHERE, CHANGED_ELSEWHERE_DAYS, CHANGED_ELSEWHERE_WHERE, FINAL_FINDINGS, type ChangedElsewhereFinding } from './changed-elsewhere'
@@ -192,6 +192,20 @@ export const CLOSE_WORDS = {
 const money = (amount: number): string => `£${amount.toFixed(2)}`
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`
 
+/**
+ * W92c2a (the W92c2 review's should-fix 3): the add-on credits a held order's close couldn't give back, one line per
+ * add-on: a month's own credits, once the member's new month had started while the order was held (the bonus part always
+ * goes back). What `addonCreditPeriodOverNote` says on Remove add-on and Cancel & Refund. Draft words for Wayne (WQ139).
+ */
+export function addonCreditsNotBackWords(lines: readonly AddonCreditLineBack[]): string[] {
+  const lost = new Map<string, number>()
+  for (const line of lines) {
+    const credits = creditsNotBack(line)
+    if (credits > 0) lost.set(line.addon, (lost.get(line.addon) ?? 0) + credits)
+  }
+  return [...lost].map(([addon, credits]) => `last month's ${credits === 1 ? 'add-on credit' : `${credits} add-on credits`} for ${addon} couldn't be given back`)
+}
+
 function answer(kind: StuckCloseKind, orderId: string, fields: Omit<CloseStuckOutput, 'kind' | 'orderId'>): CloseStuckOutput {
   return { kind, orderId, ...fields }
 }
@@ -260,10 +274,14 @@ async function heldCompensation(tx: Tx, orderId: string): Promise<Record<string,
 /** W14c (S1): the latest held compensation row says Stripe refused every step left for good (`$1` the order). */
 const COMPENSATION_DEFINITE_ONE_SQL = `SELECT ${compensationDefiniteSql('$1::text')} AS definite`
 
+/** The add-on lines whose credits the close gives back: the order's, on the bookings it gives back (`$13`). */
+const BACK_LINES = 'a.order_id = $1::uuid AND a.booking_id = ANY($13::uuid[])'
+
 /**
  * Gives back what old code hasn't changed and removes the order, in one statement (see the header). W86c1: that
  * includes each booking nobody has changed ($13, with its places $10, pass sessions $11 and add-on credits $12), as the
  * undo gives it back: an order of several bookings can have one changed and the others not, and those were never paid.
+ * W92c2a (the W92c2 review's should-fix 3): it answers what went back of each add-on credit line (`addon_credit_lines`).
  */
 const CLOSE_SQL = `
 WITH capacity AS (
@@ -280,10 +298,10 @@ pass AS (
   RETURNING p.id
 ),
 credits AS (
-  UPDATE customer_memberships m SET ${addonCreditsBackFromLines('a.order_id = $1::uuid AND a.booking_id = ANY($13::uuid[])')}, updated_at = now()
+  UPDATE customer_memberships m SET ${addonCreditsBackFromLines(BACK_LINES)}, updated_at = now()
   FROM jsonb_to_recordset($12::jsonb) AS x(membership_id uuid, quantity int)
   WHERE m.id = x.membership_id
-  RETURNING m.id
+  RETURNING m.id, m.addon_credits_period_id
 ),
 stock AS (
   UPDATE product_variants v SET stock_quantity = v.stock_quantity + x.quantity, updated_at = now()
@@ -346,7 +364,8 @@ SELECT (SELECT count(*)::int FROM removed) AS orders_removed,
        (SELECT count(*)::int FROM pass) AS passes_given_back,
        (SELECT count(*)::int FROM credits) AS memberships_given_back,
        (SELECT count(*)::int FROM booking) AS bookings_removed,
-       (SELECT count(*)::int FROM addon_lines_gone) AS addon_lines_removed`
+       (SELECT count(*)::int FROM addon_lines_gone) AS addon_lines_removed,
+       ${addonCreditLinesBackSql('credits', BACK_LINES)} AS addon_credit_lines`
 
 type Closed = Record<
   | 'sessions_given_back'
@@ -431,7 +450,15 @@ async function closeHeldOrder(db: Db, orderId: string, why: string, options: Clo
       const undone = await undoInTransaction(tx, orderId, { actor: options.actor, requestId: options.requestId, why: `Closed by hand: ${why}`, ...(compensating ? { compensated: byHand } : {}) })
       if (!undone.undone) return refused('held_order', orderId, undone.reason === 'gone' ? 'gone' : 'settled')
       await audit.recordAll(tx, [closeEntry(options, orderId, { ...base, undone: true })])
-      return answer('held_order', orderId, { closed: true, message: CLOSE_WORDS.held_order_undone, givenBack: ['everything the order held (its places, stock, credit and gift card use)'], leftAsFound: [] })
+      // W92c2a (the W92c2 review's should-fix 3): a month's add-on credits that couldn't go back are named, and the rest
+      // is "everything else" (the undo's own row records what went back of each line).
+      const notBack = addonCreditsNotBackWords(undone.addonCreditsBack ?? [])
+      return answer('held_order', orderId, {
+        closed: true,
+        message: notBack.length > 0 ? CLOSE_WORDS.held_order : CLOSE_WORDS.held_order_undone,
+        givenBack: [`${notBack.length > 0 ? 'everything else' : 'everything'} the order held (its places, stock, credit and gift card use)`, ...notBack],
+        leftAsFound: [],
+      })
     }
 
     // 4. Old code changed it: never a changed booking's places, pass session or add-ons; the rest as the undo gives it:
@@ -466,8 +493,8 @@ async function closeHeldOrder(db: Db, orderId: string, why: string, options: Clo
       eventIds: eventPlaces.map((event) => event.event_id),
       giftCardIds: parts.gift_cards_used,
     })
-    const done = (
-      await tx.query<Closed>(CLOSE_SQL, [
+    const { addon_credit_lines: creditLines, ...done } = (
+      await tx.query<Closed & { addon_credit_lines: AddonCreditLineBack[] }>(CLOSE_SQL, [
         orderId,
         parts.stock,
         eventPlaces,
@@ -482,7 +509,7 @@ async function closeHeldOrder(db: Db, orderId: string, why: string, options: Clo
         creditsBack,
         backIds,
       ])
-    )[0] as Closed
+    )[0] as Closed & { addon_credit_lines: AddonCreditLineBack[] }
     const expect = (what: keyof Closed, count: number) => {
       if (done[what] !== count) throw new Error(`The close did not finish: ${what} ${done[what]} of ${count}.`)
     }
@@ -521,6 +548,10 @@ async function closeHeldOrder(db: Db, orderId: string, why: string, options: Clo
       return bookingName(at >= 0 ? at : bookings.indexOf(booking), total)
     }
     for (const booking of back) givenBack.push(`${nameOf(booking)}, which nobody had changed: its places, pass session and add-ons given back, and the booking removed`)
+    // W92c2a (the W92c2 review's should-fix 3): a month's add-on credits that couldn't go back (the member's new month
+    // started while the order was held) are named, and the record says what went back of each line.
+    const notBack = addonCreditsNotBackWords(creditLines)
+    givenBack.push(...notBack)
     const leftAsFound: string[] = []
     // W86c1a (WQ118): a booking left because something now depends on it says what.
     const usesOf = new Map(parts.bookings_in_use.map((use) => [use.id, use]))
@@ -539,7 +570,15 @@ async function closeHeldOrder(db: Db, orderId: string, why: string, options: Clo
 
     await audit.recordAll(tx, [
       ...(compensating ? [{ ...closeEntry(options, orderId, byHand), action: 'order.compensate' }] : []),
-      closeEntry(options, orderId, { ...base, snapshot, parts: partsForRecord(parts), removed: done, givenBack, leftAsFound }),
+      closeEntry(options, orderId, {
+        ...base,
+        snapshot,
+        parts: partsForRecord(parts),
+        removed: done,
+        givenBack,
+        leftAsFound,
+        ...(notBack.length > 0 ? { addonCreditsBack: creditLines } : {}),
+      }),
     ])
     return answer('held_order', orderId, { closed: true, message: CLOSE_WORDS.held_order, givenBack, leftAsFound })
   })

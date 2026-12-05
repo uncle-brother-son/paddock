@@ -38,7 +38,10 @@ export const CUSTOMER_MEMBERSHIP_COLUMNS = [
   'herd_override',
 ] as const
 
-/** What the Subscriptions list reads of customer_memberships, by name: the old list's own columns. */
+/**
+ * What the Subscriptions list reads of customer_memberships, by name: the old list's own columns, and (W92c2a, the
+ * W92c2 review's should-fix 2) the bonus add-on credits staff gave, which the list shows beside the month's own.
+ */
 export const MEMBERSHIP_LIST_COLUMNS = [
   'id',
   'customer_id',
@@ -48,6 +51,7 @@ export const MEMBERSHIP_LIST_COLUMNS = [
   'start_date',
   'next_renewal_date',
   'addon_credits_remaining',
+  'bonus_addon_credits',
   'is_herd',
   'herd_override',
   'created_at',

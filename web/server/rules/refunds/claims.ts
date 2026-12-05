@@ -105,6 +105,11 @@ export interface OrderRefundLineClaim {
     subscriptionId: string | null
     status: string | null
     addonCredits: number
+    /**
+     * W92c2a (WQ203): the membership's bonus add-on credits from staff when R1 ran, when it had some. For the record
+     * only: R1 leaves the bonus as it is, so the undo writes none back.
+     */
+    bonusAddonCredits?: number
     cancelEffectiveDate: string | null
     flaggedBookingIds: string[]
   }

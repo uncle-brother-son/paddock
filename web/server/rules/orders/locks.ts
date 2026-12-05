@@ -81,7 +81,8 @@ export interface LockTargets {
    * W89c (W89b "Noticed" 2): an add-on on `auto`, whose add-on credit the Worker chooses from the customer's own Herd
    * membership (price-basket.ts, chooseAddonCredits). Every active membership of the customer's is locked, in the
    * memberships' place, before the facts are read, so two orders at once can't both be priced with the last add-on
-   * credit: the second waits, then reads what the first left. Missing: false.
+   * credit: the second waits, then reads what the first left. Missing: false. W92c2a: the facts choose among them
+   * (load-basket.ts, `own_addon_membership`: their live Herd one with the most add-on credits to spend).
    */
   customersOwnAddonCredits?: boolean
   /** The passes a seat takes a session from (or gives one back to), locked in id order. */

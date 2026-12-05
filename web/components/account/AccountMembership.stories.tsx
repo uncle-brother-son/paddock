@@ -342,6 +342,12 @@ export const NotDrawn: Story = {
       ['Member since', '1 February 2026'],
     ])
     await expect(all[4]?.querySelector('[data-add-on-credits]')).toBeNull()
+    // W92c2a (the W92c2 review's should-fix 7): the unlimited plan's add-on credits say when they reset, 4px under the
+    // note; no other card says it there (a limited plan's day is under its title).
+    const reset = within(all[3] as HTMLElement).getByText('Resets on 1 December')
+    await expect(reset).toBeVisible()
+    await expect(gap(within(all[3] as HTMLElement).getByText('Available to spend in your next booking'), reset)).toBe(4)
+    await expect(all.map((card) => card.querySelectorAll('[data-add-on-credits-reset]').length)).toEqual([0, 0, 0, 1, 0, 0, 0, 0])
   },
 }
 

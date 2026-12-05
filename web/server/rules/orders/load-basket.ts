@@ -106,15 +106,26 @@ export interface BasketMembershipCreditFacts {
 
 /**
  * W89b: the customer's own membership (an `auto` basket's), with what the checkout's credit rows show: the period's
- * allocation ("3/4 this month"), and its add-on credits (Herd only, WQ113) with the plan's allowance.
+ * allocation ("3/4 this month"). W92c2a: its add-on credits are no longer read with it (`BasketOwnAddonMembershipFacts`).
  */
 export interface BasketOwnMembershipFacts extends BasketMembershipCreditFacts {
   credits_allocated: number | null
+}
+
+/**
+ * W92c2a (the W92c2 review's should-fix 4): the customer's own membership an `auto` add-on's credit comes from (WQ113),
+ * with what the checkout's add-on credit row shows: their active Herd membership with the most add-on credits to spend
+ * (the period's own and the bonus together), the newest of any that have as many. Not always the membership whose
+ * session credits an `auto` booking uses (`own_membership`, their newest with a level): a customer can hold two (the
+ * desk allowed it before WQ120), and the newer may not be Herd.
+ */
+export interface BasketOwnAddonMembershipFacts {
+  id: string
   is_herd: boolean
   /** The period's own add-on credits (W92c2: topped up each credit period). */
   addon_credits_remaining: number
-  /** W92c2 (WQ201): staff's bonus add-on credits, spent after the period's own. Absent in older fixtures: none. */
-  bonus_addon_credits?: number
+  /** W92c2 (WQ201): staff's bonus add-on credits, spent after the period's own. */
+  bonus_addon_credits: number
   addons_included: number | null
 }
 
@@ -229,6 +240,11 @@ export interface BasketFacts {
    * level, the one quote_booking prices seat 1 by, with the credits left in the period covering today. Null otherwise.
    */
   own_membership: BasketOwnMembershipFacts | null
+  /**
+   * W92c2a (the W92c2 review's should-fix 4): for a basket with an `auto` booking, the customer's own membership whose
+   * add-on credits an `auto` add-on may take: their active Herd one with the most to spend. Null otherwise.
+   */
+  own_addon_membership: BasketOwnAddonMembershipFacts | null
   /**
    * The customer's passes a booking names, and (for an `auto` booking) every pass of theirs with a session left and not
    * expired, soonest to expire first.
@@ -357,9 +373,7 @@ SELECT
      AND (cm.cancel_effective_date IS NULL OR cm.cancel_effective_date >= (SELECT today FROM london))) AS membership_credits,
 
   (SELECT jsonb_build_object('id', cm.id, 'is_unlimited', mcc.is_unlimited, 'credits_remaining', mcc.credits_remaining,
-            'credits_allocated', mcc.credits_allocated, 'is_herd', cm.is_herd,
-            'addon_credits_remaining', cm.addon_credits_remaining, 'bonus_addon_credits', cm.bonus_addon_credits,
-            'addons_included', mp.addons_included)
+            'credits_allocated', mcc.credits_allocated)
    FROM customer_memberships cm
    JOIN membership_plans mp ON mp.id = cm.plan_id
    LEFT JOIN membership_current_credits mcc ON mcc.membership_id = cm.id
@@ -368,6 +382,18 @@ SELECT
      AND mp.level IS NOT NULL
    ORDER BY cm.created_at DESC
    LIMIT 1) AS own_membership,
+
+  -- W92c2a (the W92c2 review's should-fix 4): the live Herd membership with the most add-on credits to spend.
+  (SELECT jsonb_build_object('id', cm.id, 'is_herd', cm.is_herd,
+            'addon_credits_remaining', cm.addon_credits_remaining, 'bonus_addon_credits', cm.bonus_addon_credits,
+            'addons_included', mp.addons_included)
+   FROM customer_memberships cm
+   JOIN membership_plans mp ON mp.id = cm.plan_id
+   WHERE $3::boolean AND cm.customer_id = $1::uuid AND cm.subscription_status = 'active'
+     AND (cm.cancel_effective_date IS NULL OR cm.cancel_effective_date >= (SELECT today FROM london))
+     AND cm.is_herd
+   ORDER BY cm.addon_credits_remaining + cm.bonus_addon_credits DESC, cm.created_at DESC, cm.id
+   LIMIT 1) AS own_addon_membership,
 
   (SELECT jsonb_agg(jsonb_build_object(
             'id', csp.id, 'sessions_remaining', csp.sessions_remaining, 'expiry_date', csp.expiry_date::text,

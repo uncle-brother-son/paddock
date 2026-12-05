@@ -106,13 +106,16 @@ const orders = async () =>
     'SELECT id, payment_status, stripe_payment_intent_id, payment_method, reader_payment FROM orders ORDER BY created_at'
   )
 const memberships = async () =>
-  db.query<{ id: string; stripe_subscription_id: string | null; subscription_status: string; order_line_item_id: string | null; start_date: string; next_renewal_date: string; is_herd: boolean; addon_credits_remaining: number }>(
-    `SELECT id, stripe_subscription_id, subscription_status, order_line_item_id, start_date::text, next_renewal_date::text, is_herd, addon_credits_remaining
+  db.query<{ id: string; stripe_subscription_id: string | null; subscription_status: string; order_line_item_id: string | null; start_date: string; next_renewal_date: string; is_herd: boolean; addon_credits_remaining: number; bonus_addon_credits: number }>(
+    `SELECT id, stripe_subscription_id, subscription_status, order_line_item_id, start_date::text, next_renewal_date::text, is_herd, addon_credits_remaining, bonus_addon_credits
      FROM customer_memberships WHERE customer_id = $1 ORDER BY created_at, id`,
     [ID.customer]
   )
 const auditOf = async (orderId: string) =>
   (await db.query<{ action: string }>('SELECT action FROM audit_log WHERE entity_id = $1 ORDER BY at, ctid', [orderId])).map((row) => row.action)
+/** T2's `order.paid` row's details. */
+const paidRecord = async (orderId: string) =>
+  (await db.query<{ details: { membership?: Record<string, unknown> } }>("SELECT details FROM audit_log WHERE action = 'order.paid' AND entity_id = $1", [orderId]))[0]?.details
 
 /** The places, stock, store credit and gift card an order can hold. Back to these = given back. */
 async function held() {
@@ -541,10 +544,30 @@ describe('Q8: the exhausted subscription cancelled last, once all the money is t
         expect(stripe.subscription('sub_exhausted')?.status).toBe('canceled')
         const rows = await memberships()
         expect(rows.find((row) => row.id === ID.exhausted)).toMatchObject({ subscription_status: 'cancelled', addon_credits_remaining: 0 })
-        expect(rows.find((row) => row.id === data.membershipId)).toMatchObject({ subscription_status: 'active' })
+        expect(rows.find((row) => row.id === data.membershipId)).toMatchObject({ subscription_status: 'active', bonus_addon_credits: 0 })
+        // W92c2a (WQ203): with no bonus to carry, T2's record is as before.
+        expect((await paidRecord(data.orderId))?.membership).not.toHaveProperty('bonusCarried')
         await invariant(stripe)
       },
       seedExhaustedMembership
+    )
+  })
+
+  it("W92c2a (WQ203): T2 moves the old membership's bonus add-on credits to the new one in the same statement (its month's own don't move); order.paid says how many", async () => {
+    await onASeed(
+      async (stripe) => {
+        const data = dataOf(await place(replacing))
+        const rows = await memberships()
+        expect(rows.find((row) => row.id === ID.exhausted)).toMatchObject({ subscription_status: 'cancelled', addon_credits_remaining: 0, bonus_addon_credits: 0 })
+        // The new membership's month's own are its plan's (the seed's plan gives none), plus the old one's 2 bonus.
+        expect(rows.find((row) => row.id === data.membershipId)).toMatchObject({ subscription_status: 'active', addon_credits_remaining: 0, bonus_addon_credits: 2 })
+        expect((await paidRecord(data.orderId))?.membership).toMatchObject({ replaced: ID.exhausted, bonusCarried: 2 })
+        await invariant(stripe)
+      },
+      async (seedDb, stripe) => {
+        await seedExhaustedMembership(seedDb, stripe)
+        await seedDb.query('UPDATE customer_memberships SET addon_credits_remaining = 1, bonus_addon_credits = 2 WHERE id = $1', [ID.exhausted])
+      }
     )
   })
 

@@ -385,6 +385,32 @@ describe('W92c: GET memberships', () => {
     })
   })
 
+  it("W92c2a (the W92c2 review's should-fix 7): an unlimited plan's add-on credits say when they reset (its period's `until`); a limited plan's don't (its card's `creditsResetOn` does); none for a bonus alone, or when it ends first", async () => {
+    const addOnsOf = async (id: string) => data(await membershipsOf(SAM)).memberships.find((one) => one.membershipId === id)?.addOnCredits
+    expect(await addOnsOf(m.unlimited)).toEqual({ left: 3, of: 4, resetsOn: '2026-12-01' })
+    expect(await addOnsOf(m.herd)).toEqual({ left: 1, of: 1 })
+    // A plan that gives none: what is held of the period's own still resets (to none); a bonus alone never does.
+    await database.pg.exec(`RESET ROLE; UPDATE membership_plans SET addons_included = 0 WHERE id = '${plan.champion}'; SET ROLE paddock_worker;`)
+    try {
+      expect(await addOnsOf(m.unlimited)).toEqual({ left: 3, of: null, resetsOn: '2026-12-01' })
+      await db.query('UPDATE customer_memberships SET addon_credits_remaining = 0, bonus_addon_credits = 2 WHERE id = $1', [m.unlimited])
+      expect(await addOnsOf(m.unlimited)).toEqual({ left: 0, of: null, bonus: 2 })
+      await db.query('UPDATE customer_memberships SET bonus_addon_credits = 0 WHERE id = $1', [m.unlimited])
+      expect(await addOnsOf(m.unlimited)).toBeNull()
+    } finally {
+      await db.query('UPDATE customer_memberships SET addon_credits_remaining = 3, bonus_addon_credits = 0 WHERE id = $1', [m.unlimited])
+      await database.pg.exec(`RESET ROLE; UPDATE membership_plans SET addons_included = 4 WHERE id = '${plan.champion}'; SET ROLE paddock_worker;`)
+    }
+    // Cancelled to end the day the period would reset (its last day 30 November, so it ends on 1 December): no reset.
+    await db.query("UPDATE customer_memberships SET cancel_effective_date = '2026-11-30' WHERE id = $1", [m.unlimited])
+    try {
+      expect(data(await membershipsOf(SAM)).memberships.find((one) => one.membershipId === m.unlimited)).toMatchObject({ status: 'cancelling', endsOn: '2026-12-01', addOnCredits: { left: 3, of: 4 } })
+      expect(await addOnsOf(m.unlimited)).toEqual({ left: 3, of: 4 })
+    } finally {
+      await db.query('UPDATE customer_memberships SET cancel_effective_date = NULL WHERE id = $1', [m.unlimited])
+    }
+  })
+
   it('a payment date change waiting (Stripe\'s "trialing") reads as active: the next payment is the moved renewal; credits reset on their own day', async () => {
     const trialing = data(await membershipsOf(SAM)).memberships.find((one) => one.membershipId === m.trialing)
     expect(trialing).toMatchObject({ status: 'active', endsOn: null, creditsResetOn: '2026-12-05', nextPayment: { amount: '45.00', on: '2026-11-25' }, paymentFailed: null })

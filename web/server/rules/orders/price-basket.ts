@@ -145,10 +145,14 @@ const ALL_CREDITS = { membership: true, sessionPass: true, addOns: true } as con
  *
  * W92c2 (WQ201): the customer's own membership's add-on credits are its period's own and its bonus together (the order
  * spends the period's own first: credits/addon-credits.ts).
+ *
+ * W92c2a (the W92c2 review's should-fix 4): "their own Herd membership" is their live Herd membership with the most add-on
+ * credits to spend (`own_addon_membership`), not the one whose session credits the bookings use: a customer holding a
+ * newer membership that isn't Herd still spends the older Herd one's.
  */
 type ChosenAddonLine = Omit<BasketAddonLine, 'redemptionSource'> & { redemptionSource?: 'paid' | 'membership_credit' | undefined }
 
-function chooseAddonCredits(bookings: readonly BasketBooking[], own: BasketFacts['own_membership'], allowed: boolean, newPlan: { credits: number } | null): ChosenAddonLine[][] {
+function chooseAddonCredits(bookings: readonly BasketBooking[], own: BasketFacts['own_addon_membership'], allowed: boolean, newPlan: { credits: number } | null): ChosenAddonLine[][] {
   let left = own && own.is_herd && allowed ? spendable(own) : 0
   let newLeft = newPlan && allowed ? newPlan.credits : 0
   return bookings.map((booking) =>
@@ -348,14 +352,15 @@ function stockProblems(lines: readonly BasketProductLine[], variants: ReadonlyMa
 
 /**
  * W89b (L17): the add-on credit facts with the customer's own membership's beside them, so an add-on the Worker gave
- * its credit (chooseAddonCredits) is checked as a staff-named one is. Its own row when it is named already.
+ * its credit (chooseAddonCredits) is checked as a staff-named one is. Its own row when it is named already. W92c2a: the
+ * membership the Worker chooses add-on credits from (`own_addon_membership`).
  */
 function withOwnAddonCredits(facts: BasketFacts): BasketFacts {
-  const own = facts.own_membership
+  const own = facts.own_addon_membership
   const named = facts.addon_credits ?? []
   if (!own || named.some((row) => row.id === own.id)) return facts
-  const bonus = own.bonus_addon_credits !== undefined ? { bonus_addon_credits: own.bonus_addon_credits } : {}
-  return { ...facts, addon_credits: [...named, { id: own.id, usable: true, is_herd: own.is_herd, addon_credits_remaining: own.addon_credits_remaining, ...bonus }] }
+  const row = { id: own.id, usable: true, is_herd: own.is_herd, addon_credits_remaining: own.addon_credits_remaining, bonus_addon_credits: own.bonus_addon_credits }
+  return { ...facts, addon_credits: [...named, row] }
 }
 
 /** What is left of a credit once the bookings before have drawn theirs. */
@@ -610,7 +615,7 @@ function priceLists(input: BasketQuoteInput, lists: BasketLists, facts: BasketFa
   // membership bought here gives its add-on credits too.
   const allowedCredits = options.creditsAllowed ?? ALL_CREDITS
   const yearlyBought = plan && frequency === 'yearly' ? { credits: plan.addons_included ?? 0 } : null
-  const attachedOf = chooseAddonCredits(bookings, facts.own_membership, allowedCredits.addOns, yearlyBought)
+  const attachedOf = chooseAddonCredits(bookings, facts.own_addon_membership, allowedCredits.addOns, yearlyBought)
   // W89d (WQ141): whether the Worker gave an `auto` add-on the new membership's credit (none named: the one bought here).
   const autoOnNewMembership = bookings.some((booking, i) =>
     (booking.addons ?? []).some((sent, k) => sent.redemptionSource === 'auto' && attachedOf[i]?.[k]?.redemptionSource === 'membership_credit' && !attachedOf[i]?.[k]?.membershipId)

@@ -7,14 +7,18 @@
 import 'server-only'
 import { audit } from '@/server/audit'
 import { inOpenTransaction, isDeadlock, type Db, type Tx } from '@/server/db'
-import { addonCreditsBackFromLines } from '@/server/rules/credits/addon-credits'
+import { addonCreditLinesBackSql, addonCreditsBackFromLines, creditsNotBack, type AddonCreditLineBack } from '@/server/rules/credits/addon-credits'
 import { lockForOrder } from './locks'
 import { STRIPE_CUSTOMER_TO_DELETE } from './made-customer-stripe'
 import { heldBookingsOf, type PendingSnapshot } from './pending-order'
 
 export type UndoOutcome =
-  /** Everything the order held is given back and its rows are gone. */
-  | { undone: true }
+  /**
+   * Everything the order held is given back and its rows are gone. W92c2a (the W92c2 review's should-fix 3): but for a
+   * month's add-on credits a new month's have replaced while the order was held; then `addonCreditsBack` says, line by
+   * line, what went back (the manual close words it).
+   */
+  | { undone: true; addonCreditsBack?: AddonCreditLineBack[] }
   /** Nothing to do: the order isn't there (undone already, or never written). Safe to run twice. */
   | { undone: false; reason: 'gone' }
   /**
@@ -182,7 +186,8 @@ export function partsForRecord(parts: OrderParts): Record<string, unknown> {
  *   pass as bookings took one); a membership credit is the booking itself, so it comes back with the booking;
  * - add-on credits (W92c2, WQ201: each line's from its own figures, read in this statement before its delete: the bonus
  *   part to bonus, the period part only while the membership's count is still for the line's period; `$4` names the
- *   memberships); stock, with the sale's ledger rows; each event's places, with its booking and attendees;
+ *   memberships; W92c2a: the statement answers what went back of each line, `addon_credit_lines`); stock, with the
+ *   sale's ledger rows; each event's places, with its booking and attendees;
  * - the store credit, with its ledger row: the balance goes back up by what was taken;
  * - each gift card used to pay: its balance, with its redemption row. `redeemed_at` is cleared only if it
  *   was set when this order used the card or later (T1 sets it to the redemption's own time), so a card
@@ -210,7 +215,7 @@ credits AS (
   UPDATE customer_memberships m SET ${addonCreditsBackFromLines('a.order_id = $1::uuid')}, updated_at = now()
   FROM jsonb_to_recordset($4::jsonb) AS x(membership_id uuid, quantity int)
   WHERE m.id = x.membership_id
-  RETURNING m.id
+  RETURNING m.id, m.addon_credits_period_id
 ),
 stock AS (
   UPDATE product_variants v SET stock_quantity = v.stock_quantity + x.quantity, updated_at = now()
@@ -267,7 +272,8 @@ SELECT (SELECT count(*)::int FROM removed) AS orders_removed,
        (SELECT count(*)::int FROM addon_lines) AS addon_lines_removed,
        (SELECT count(*)::int FROM ledger) AS ledger_rows_removed,
        (SELECT count(*)::int FROM card_use) AS gift_card_uses_removed,
-       (SELECT count(*)::int FROM credit_rows) AS store_credit_rows_removed`
+       (SELECT count(*)::int FROM credit_rows) AS store_credit_rows_removed,
+       ${addonCreditLinesBackSql('credits', 'a.order_id = $1::uuid')} AS addon_credit_lines`
 
 type Undone = Record<
   | 'orders_removed'
@@ -477,8 +483,8 @@ export async function undoInTransaction(tx: Tx, orderId: string, options: UndoOp
   })
 
   // 4. Given back and removed, in one statement.
-  const done = (
-    await tx.query<Undone>(UNDO_SQL, [
+  const { addon_credit_lines: creditLines, ...done } = (
+    await tx.query<Undone & { addon_credit_lines: AddonCreditLineBack[] }>(UNDO_SQL, [
       orderId,
       sessions,
       passes,
@@ -493,10 +499,14 @@ export async function undoInTransaction(tx: Tx, orderId: string, options: UndoOp
       events.map((event) => event.booking_id),
       parts.gift_cards_bought,
     ])
-  )[0] as Undone
+  )[0] as Undone & { addon_credit_lines: AddonCreditLineBack[] }
   const expect = (what: keyof Undone, count: number) => {
     if (done[what] !== count) throw new Error(`The undo did not finish: ${what} ${done[what]} of ${count}.`)
   }
+  // W92c2a (the W92c2 review's should-fix 3): part of a line's add-on credits didn't go back (a new month's credits had
+  // replaced its month's while the order was held), so the record says what did, line by line. Only then: an undo that
+  // gave every credit back is recorded as before.
+  const creditsBack = creditLines.some((line) => creditsNotBack(line) > 0) ? { addonCreditsBack: creditLines } : {}
   expect('orders_removed', 1)
   expect('sessions_given_back', sessions.length)
   expect('bookings_removed', bookings.length)
@@ -529,14 +539,21 @@ export async function undoInTransaction(tx: Tx, orderId: string, options: UndoOp
     {
       ...entry,
       action: 'order.undo',
-      details: { why: options.why, snapshot: order.reader_payment, parts: partsForRecord(parts), removed: done, ...(made ? { customerMade: true, customerRemoved } : {}) },
+      details: {
+        why: options.why,
+        snapshot: order.reader_payment,
+        parts: partsForRecord(parts),
+        removed: done,
+        ...creditsBack,
+        ...(made ? { customerMade: true, customerRemoved } : {}),
+      },
     },
     // W89c2 (S6): the removed record's Stripe customer is owed a delete until `customer.stripe_deleted` says it is done.
     ...(customerRemoved
       ? [{ ...entry, action: STRIPE_CUSTOMER_TO_DELETE, entityType: 'customer', entityId: order.customer_id, details: { orderId, stripeCustomerId } }]
       : []),
   ])
-  return { undone: true }
+  return { undone: true, ...creditsBack }
 }
 
 /**

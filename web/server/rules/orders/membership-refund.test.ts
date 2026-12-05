@@ -206,6 +206,8 @@ describe('the membership line (brief W29 items 1, 2 and 4)', () => {
       // The figure the dialog showed is what R1 flagged, and what the claim keeps for the undo.
       const claim = (await auditRows('order.refund_claimed'))[0]?.details as { lines: Array<{ membership?: { id: string; subscriptionId: string; flaggedBookingIds: string[]; status: string } }> }
       expect(claim.lines[0]?.membership).toMatchObject({ id: membershipId, subscriptionId: subscription, status: 'active', flaggedBookingIds: [future] })
+      // W92c2a (WQ203): no bonus add-on credits, so none recorded (a claim as before).
+      expect(claim.lines[0]?.membership).not.toHaveProperty('bonusAddonCredits')
       // Recorded as left with the money, then closed by the cancel: nothing on the stuck list.
       // (The test clock doesn't move during a Stripe call, so the two rows can carry the same time: compared as a set.)
       expect((await auditRows('order.subscription_left')).map((row) => [row.details['state'], row.details['found'], row.details['subscriptionId'], row.details['claimId']]).sort()).toEqual([
@@ -649,6 +651,25 @@ describe('the subscription is cancelled last, and a cancel that fails is left, l
       expect(cancelsSent(stripe)).toEqual([subscription])
       // And the add-on credits it had been given back go with it.
       expect(await membership()).toMatchObject({ status: 'cancelled', addons: 0 })
+    })
+  })
+
+  it("W92c2a (WQ203): the claim records the membership's bonus add-on credits beside its month's own; R1, and the undo after a refused card refund, leave the bonus as it is", async () => {
+    await onASeed(async (stripe) => {
+      const { orderId, line, membershipId } = await usedMembership()
+      await db.query('UPDATE customer_memberships SET addon_credits_remaining = 3, bonus_addon_credits = 2 WHERE id = $1', [membershipId])
+      const credits = async () =>
+        (await db.query<{ status: string; own: number; bonus: number }>('SELECT subscription_status AS status, addon_credits_remaining AS own, bonus_addon_credits AS bonus FROM customer_memberships WHERE id = $1', [membershipId]))[0]
+      stripe.failNext('refunds.create', { kind: 'error', error: fakeStripeErrors.cardDeclined() })
+      expect((await refund(orderId, [line], 'card')).status).toBe(402)
+      const claimed = async (i: number) => ((await auditRows('order.refund_claimed'))[i]?.details as { lines: Array<{ membership?: Record<string, unknown> }> }).lines[0]?.membership
+      expect(await claimed(0)).toMatchObject({ id: membershipId, status: 'active', addonCredits: 3, bonusAddonCredits: 2 })
+      // Put back as it was: the month's own by the undo, the bonus never moved.
+      expect(await credits()).toEqual({ status: 'active', own: 3, bonus: 2 })
+      // The same refund then goes through: the month's own go with the membership, the bonus is left on it (recorded).
+      expect((await refund(orderId, [line], 'card')).body.data).toMatchObject({ cardRefundedAmount: 40 })
+      expect(await claimed(1)).toMatchObject({ id: membershipId, addonCredits: 3, bonusAddonCredits: 2 })
+      expect(await credits()).toEqual({ status: 'cancelled', own: 0, bonus: 2 })
     })
   })
 

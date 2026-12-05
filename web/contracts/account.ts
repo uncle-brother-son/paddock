@@ -111,6 +111,8 @@ export const membershipListRowSchema = z.object({
   current_period_credits_allocated: z.number().nullable(),
   current_period_credits_remaining: z.number().nullable(),
   addon_credits_remaining: z.number(),
+  /** W92c2a (the W92c2 review's should-fix 2): the bonus add-on credits staff gave, spent after the month's own. */
+  bonus_addon_credits: z.number(),
   is_herd: z.boolean(),
   herd_override: z.boolean().nullable(),
   created_at: timeText,

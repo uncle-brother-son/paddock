@@ -956,13 +956,13 @@ export async function writeOrder(
 
 /**
  * W92c2 (WQ201): what each membership an add-on credit may come from has left of its period's own add-on credits, as
- * T1's facts read it under its locks (the memberships named, and the customer's own). A membership bought in this order
- * isn't here: all of its credits are its first period's.
+ * T1's facts read it under its locks (the memberships named, and the customer's own: W92c2a, the one an `auto` add-on
+ * takes its credit from). A membership bought in this order isn't here: all of its credits are its first period's.
  */
 export function addonPeriodLeft(facts: BasketFacts): Map<string, number> {
   const left = new Map<string, number>()
   for (const row of facts.addon_credits ?? []) left.set(row.id, row.addon_credits_remaining)
-  if (facts.own_membership) left.set(facts.own_membership.id, facts.own_membership.addon_credits_remaining)
+  if (facts.own_addon_membership) left.set(facts.own_addon_membership.id, facts.own_addon_membership.addon_credits_remaining)
   return left
 }
 

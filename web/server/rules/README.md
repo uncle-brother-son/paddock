@@ -4563,3 +4563,49 @@ applied by the brief: the lead applies it, with Wayne's yes, before batch 1's pu
   `credits-postgres.test.ts` (+N and −N), `customer/account-memberships.test.ts`, `lib/account/membership.test.ts`,
   `lib/checkout/checkout.test.ts`; the stories (Account/Membership "Bonus add-on credits", and at 320; PaymentSection's
   bonus row, and on a phone). Each new test fails on the code before W92c2 (but the new helper's own file).
+
+## The W92c2 review's fixes: a replaced membership's bonus, a held order's words, two memberships online (W92c2a)
+
+Brief W92c2a (the W92c2 review, 5 Dec 2026; WQ203). Migration 042 is amended, still not applied.
+
+- **A replaced membership's bonus moves with it (WQ203; must-fix 1).** A buy-new that replaces a membership (T2's
+  `PAID_SQL`, `orders/finalise-order.ts`) moves the old row's `bonus_addon_credits` to the new one in the same
+  statement (`carried`, from the statement's snapshot; `replaced` zeroes the old row's), so the bonus is never on both
+  rows nor on neither. Its month's own don't move. T2 locks the replaced row first (`REPLACED_MEMBERSHIP_LOCK_SQL`,
+  straight after the customer, as LOCK_ORDER has it), so a staff +N or −N (`CREDIT_ADJUSTMENT_LOCK_SQL`, the same row)
+  is wholly before T2's snapshot or waits for its commit: without it, the UPDATE that waited would follow the row's
+  newest version while `carried` kept the count from before. `order.paid` records `bonusCarried` (only when some). A
+  membership line's refund (R1, `orders/refund-lines.ts`) leaves the bonus as it is; its claim records
+  `bonusAddonCredits` (only when some) for the record only, and its undo writes none back (an absolute write could undo
+  a staff change made since).
+- **An undone order and a held order closed by hand say what came back (should-fix 3).** `addonCreditLinesBackSql`
+  (`credits/addon-credits.ts`) reads each credit line beside the membership's period as the give-back's own statement
+  found it (the `credits` CTE returns `addon_credits_period_id`): `periodBack` (only while the period is the line's) and
+  `bonusBack`. When some credit didn't go back (its month has passed), the `order.undo` and `order.close` rows record
+  `addonCreditsBack` (only then), and the close's answer is `CLOSE_WORDS.held_order` with "everything else the order
+  held (…)" and "last month's add-on credit for Towel couldn't be given back" (`addonCreditsNotBackWords`, a line per
+  add-on), not "everything".
+- **Two memberships online (should-fix 4).** An `auto` add-on's credit comes from `own_addon_membership`
+  (`orders/load-basket.ts`, with an `auto` booking): the customer's live Herd membership (active, not past its cancel
+  date) with the most add-on credits to spend (the period's own and the bonus together), the newer of two with as many.
+  `chooseAddonCredits`, `withOwnAddonCredits` (the check), `addonPeriodLeft` (T1's split) and the checkout's add-on row
+  (`bag-quote.ts`, counting the lines on that membership only) read it. A seat's session credit is still the newest
+  membership's with a level (`own_membership`, WQ112), which no longer carries add-on counts. The locks were already
+  right: with an `auto` add-on every active membership of the customer is locked before the facts are read.
+- **An unlimited plan's add-on credits say when they reset (should-fix 7).** The account's `addOnCredits.resetsOn`
+  (`customer/account-memberships.ts`): the running period's `until`, only on an unlimited plan's card (it has no
+  `creditsResetOn`), while the plan gives some or some of the period's own are held, and the membership runs on past
+  that day. The website draws "Resets on 28 December" under them (`lib/account/membership.ts`; draft words).
+- **Staff reads.** `memberships/list.ts` sends `bonus_addon_credits` (Subscriptions' "(+N bonus)", should-fix 2).
+- **042's words (must-fix 2; should-fixes 5 and 6).** Without 042 this Worker can't take any booking order, undo any
+  order, close a held order by hand or remove any add-on: the header says so and makes the "checks after" a gate before
+  the push. A fourth check first (no add-on line below zero), a fourth check after (the two CHECKs), and the Down's
+  note: bonus given after 042 goes into the count, with Wayne's yes, before the Down.
+- Tests: `orders/membership.test.ts` (the bonus moves; `bonusCarried`), `orders/membership-postgres.test.ts` (a staff
+  change racing T2's carry, on real Postgres), `orders/membership-refund.test.ts` (the claim's `bonusAddonCredits`),
+  `credits/addon-credits-routes.test.ts` (a held order closed by hand after a new period: its words and record, and
+  through the undo), `orders/checkout-quote.test.ts` (two memberships: one Herd, one not; both Herd, the most and a
+  tie; the order spends there), `customer/account-memberships.test.ts` and `lib/account/membership.test.ts` (the reset
+  day both ways), `testing/migration-042.test.ts` (the amended header and checks), `server/staff-app-helpers.test.ts`
+  (the Subscriptions cell and the credit dialog's header), the Account/Membership story "Not drawn". Each new test
+  fails on the code before W92c2a (the report gives each run).

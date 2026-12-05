@@ -217,7 +217,8 @@ describe('MembershipCard: what Figma doesn’t draw', () => {
           ],
         ],
       ],
-      addOnCredits: { tag: '3 of 4 left', note: 'Available to spend in your next booking' },
+      // W92c2a (the W92c2 review's should-fix 7): no reset day under the title, but one under the add-on credits.
+      addOnCredits: { tag: '3 of 4 left', note: 'Available to spend in your next booking', resets: 'Resets on 1 December' },
       rows: [
         ['Next payment', '£1,600 on 1 February 2027'],
         ['Herd status', 'Joined the Herd 1 February 2026'],
@@ -253,6 +254,24 @@ describe('MembershipCard: what Figma doesn’t draw', () => {
     expect(card({ ...ACTIVE, addOnCredits: { left: 0, of: 1, bonus: 2 } }).addOnCredits).toEqual({ tag: '2 bonus credits', note: 'Unlocked when you join the Herd on the 12 March 2027' })
     // An ended membership shows none.
     expect(card({ ...ENDED, addOnCredits: { left: 0, of: 1, bonus: 2 } }).addOnCredits).toBeNull()
+  })
+
+  it('W92c2a (the W92c2 review’s should-fix 7): the add-on credits’ reset day only when the Worker gives it (an unlimited plan’s), its own line', () => {
+    const unlimited = (addOnCredits: CustomerMembership['addOnCredits']) => card({ ...UNLIMITED, addOnCredits }).addOnCredits
+    expect(unlimited({ left: 4, of: 4, resetsOn: '2026-12-28' })).toEqual({ tag: '4 of 4 left', note: 'Available to spend in your next booking', resets: 'Resets on 28 December' })
+    // None given: no line (a bonus alone never resets).
+    expect(unlimited({ left: 0, of: null, bonus: 2 })).toEqual({ tag: '2 bonus credits', note: 'Available to spend in your next booking' })
+    // With nothing to spend, or a payment failed: still the day, as the counts.
+    expect(unlimited({ left: 0, of: 4, resetsOn: '2026-12-28' })).toEqual({ tag: '0 of 4 left', note: null, resets: 'Resets on 28 December' })
+    expect(card({ ...UNLIMITED, status: 'payment_failed', addOnCredits: { left: 2, of: 4, resetsOn: '2026-12-28' } }).addOnCredits).toEqual({ tag: '2 of 4 left', note: null, resets: 'Resets on 28 December' })
+    // Before the Herd.
+    expect(card({ ...UNLIMITED, herd: { member: false, on: '2027-02-01' }, addOnCredits: { left: 4, of: 4, resetsOn: '2026-12-28' } }).addOnCredits).toEqual({
+      tag: '4 credits',
+      note: 'Unlocked when you join the Herd on the 1 February 2027',
+      resets: 'Resets on 28 December',
+    })
+    // A limited plan's day is under its title ("Credits reset on …"), never twice.
+    expect(card(HERD_ONE_PERIOD).addOnCredits).not.toHaveProperty('resets')
   })
 
   it('the Herd set by the club’s hand: in it with no day, kept out with none', () => {

@@ -240,7 +240,8 @@ export function methodAtFinalise(snapshot: PendingSnapshot): string | null {
  * the card the tap left (as finaliseReaderOrder did through saveCustomerCardOnFile: the card's last
  * four and brand exactly as resolved, even when unknown). One statement: the customer is one UPDATE,
  * as a statement can't update a row twice. Each part waits on the order being marked: a second T2
- * finds it paid already and writes nothing.
+ * finds it paid already and writes nothing. W92c2a (WQ203): a replaced membership's bonus add-on credits move to the
+ * new membership here too (`carried`), so they are never on both rows, nor on neither.
  */
 const PAID_SQL = `
 WITH paid AS (
@@ -252,13 +253,21 @@ WITH paid AS (
   WHERE o.id = $1::uuid AND o.payment_status = 'pending'
   RETURNING o.id, o.customer_id, o.shipping_address, o.reader_payment
 ),
+-- W92c2a (WQ203): the replaced membership's bonus add-on credits, which go to the new membership (below) as the
+-- replaced part takes them off the old one. Every part of one statement reads the rows as they were when it began, so
+-- this is the bonus before that; T2 locked the row before this statement (REPLACED_MEMBERSHIP_LOCK_SQL), so nothing
+-- has changed it since. 0 when nothing is replaced. Its month's own don't move: they were that month's.
+carried AS (
+  SELECT COALESCE((SELECT m.bonus_addon_credits FROM customer_memberships m JOIN paid ON m.customer_id = paid.customer_id WHERE m.id = $9::uuid), 0) AS bonus
+),
 new_membership AS (
   INSERT INTO customer_memberships
-    (customer_id, plan_id, start_date, next_renewal_date, addon_credits_remaining, subscription_status,
+    (customer_id, plan_id, start_date, next_renewal_date, addon_credits_remaining, bonus_addon_credits, subscription_status,
      stripe_subscription_id, order_line_item_id, billing_frequency, is_herd)
-  SELECT paid.customer_id, x.plan_id, x.start_date, x.next_renewal_date, x.addons_included, 'active',
+  SELECT paid.customer_id, x.plan_id, x.start_date, x.next_renewal_date, x.addons_included, carried.bonus, 'active',
          x.subscription_id, x.line_id, x.billing_frequency, x.billing_frequency = 'yearly'
   FROM paid
+  CROSS JOIN carried
   CROSS JOIN jsonb_to_recordset($8::jsonb)
     AS x(row_id uuid, plan_id uuid, start_date date, next_renewal_date date, addons_included int, subscription_id text, line_id uuid, billing_frequency text)
   WHERE x.row_id IS NULL
@@ -267,8 +276,9 @@ new_membership AS (
 patched_membership AS (
   UPDATE customer_memberships m
   SET stripe_subscription_id = x.subscription_id, subscription_status = 'active', start_date = x.start_date,
-      next_renewal_date = x.next_renewal_date, updated_at = now()
+      next_renewal_date = x.next_renewal_date, bonus_addon_credits = m.bonus_addon_credits + carried.bonus, updated_at = now()
   FROM paid
+  CROSS JOIN carried
   CROSS JOIN jsonb_to_recordset($8::jsonb)
     AS x(row_id uuid, start_date date, next_renewal_date date, subscription_id text, line_id uuid)
   WHERE x.row_id IS NOT NULL AND m.id = x.row_id AND m.customer_id = paid.customer_id
@@ -290,7 +300,7 @@ moved_period AS (
 ),
 replaced AS (
   UPDATE customer_memberships m
-  SET subscription_status = 'cancelled', addon_credits_remaining = 0, updated_at = now()
+  SET subscription_status = 'cancelled', addon_credits_remaining = 0, bonus_addon_credits = 0, updated_at = now()
   FROM paid
   WHERE m.id = $9::uuid AND m.customer_id = paid.customer_id
   RETURNING m.id
@@ -333,10 +343,22 @@ SELECT (SELECT count(*)::int FROM paid) AS paid,
        (SELECT COALESCE((SELECT id FROM new_membership), (SELECT id FROM patched_membership))) AS membership_id,
        (SELECT count(*)::int FROM new_membership) + (SELECT count(*)::int FROM patched_membership) AS memberships_written,
        (SELECT count(*)::int FROM replaced) AS memberships_replaced,
+       (SELECT bonus FROM carried) AS bonus_carried,
        (SELECT count(*)::int FROM moved_period) AS periods_moved,
        (SELECT count(*)::int FROM event) AS events_confirmed,
        (SELECT count(*)::int FROM customer WHERE address_saved) AS addresses_saved,
        (SELECT count(*)::int FROM customer WHERE card_saved) AS cards_saved`
+
+/**
+ * W92c2a (WQ203; the W92c2 review's must-fix 1): the membership a buy-new replaces, locked before PAID_SQL, straight
+ * after the customer (LOCK_ORDER: customer, then membership; T2 holds nothing later at that point). PAID_SQL moves its
+ * bonus add-on credits to the new membership from the statement's own snapshot, and an UPDATE that waited on a row
+ * follows the row's newest version while the statement's reads keep the snapshot: without this lock a staff change
+ * committed between the two would be lost (the old row zeroed as it now stands, the new one given the bonus from
+ * before the change). With it, a staff change (CREDIT_ADJUSTMENT_LOCK_SQL takes the same row) is either all before
+ * T2's snapshot or waits for T2's commit.
+ */
+export const REPLACED_MEMBERSHIP_LOCK_SQL = 'SELECT id FROM customer_memberships WHERE id = $1::uuid AND customer_id = $2::uuid FOR NO KEY UPDATE'
 
 /** W42b: T2's row for a tap's card it did not save: a newer card is on file, or (W68) `card_moves` is off (`details.reason`). */
 export const CARD_NOT_SAVED_ACTION = 'customer.card_not_saved'
@@ -492,6 +514,8 @@ export async function finaliseOrder(db: Db, orderId: string, paymentIntent: Stri
     // W42b (W42a report, Noticed 1): and whatever the kind, a T2 that writes a membership takes the customer's lock
     // before the membership's, as the payment date change does, so the two can't each hold what the other waits for.
     if (followsCard || membershipWrite.length > 0) await lockCustomerForCardSteps(tx, order.customer_id)
+    // W92c2a (WQ203): the membership this one replaces, next (LOCK_ORDER), so PAID_SQL carries its bonus as it stands.
+    if (replaced) await tx.query(REPLACED_MEMBERSHIP_LOCK_SQL, [replaced, order.customer_id])
     // W42b (W42a review S2), with `card_moves` on: a card saved to the customer since this tap is their newer
     // instruction (a replace made while this order was held, say), so the tap's card is not saved over it.
     const newerOnFile =
@@ -503,6 +527,7 @@ export async function finaliseOrder(db: Db, orderId: string, paymentIntent: Stri
         membership_id: string | null
         memberships_written: number
         memberships_replaced: number
+        bonus_carried: number
         periods_moved: number
         events_confirmed: number
         addresses_saved: number
@@ -556,6 +581,8 @@ export async function finaliseOrder(db: Db, orderId: string, paymentIntent: Stri
                   replaced,
                   // W89d: its T1 credit period moved to Stripe's later start (moved_period; website orders only).
                   ...(written.periods_moved > 0 ? { periodMoved: true } : {}),
+                  // W92c2a (WQ203): the replaced membership's bonus add-on credits, now the new one's (only when some).
+                  ...(written.bonus_carried > 0 ? { bonusCarried: written.bonus_carried } : {}),
                 },
               }
             : {}),

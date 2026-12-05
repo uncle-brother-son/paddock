@@ -7,6 +7,7 @@ import { POST as removeRoute } from '@/app/api/v1/staff/bookings/addon-lines/[li
 import { POST as closeRoute } from '@/app/api/v1/staff/orders/stuck/close/route'
 import type { Db } from '@/server/db'
 import { addonCreditPeriodOverNote } from '@/server/rules/bookings/failure-messages'
+import { CLOSE_WORDS } from '@/server/rules/orders/close-stuck'
 import { reconcile, SCHEDULED_LIMITS } from '@/server/rules/orders/reconcile'
 import { insert } from '@/server/rules/testing/database'
 import { ID, mo, paidSeat, seed } from '@/server/rules/testing/replay/scenarios'
@@ -175,6 +176,26 @@ const claimedAddons = async (bookingId: string) =>
       )
     ).find((row) => row.details.kind === 'cancel')?.details.cancel?.addons ?? []
   )
+type Closed = { ok: boolean; data: { closed: boolean; message: string; givenBack: string[]; leftAsFound: string[] } }
+/** W92c2a: the Orders page's close of a held order, as staff press it. */
+async function closeHeld(orderId: string, reason: string): Promise<Closed> {
+  const response = await closeRoute(
+    new Request('https://worker.test/api/v1/staff/orders/stuck/close', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${KEY}`, 'x-staff-email': REPLAY_USER.email, 'idempotency-key': crypto.randomUUID(), 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: 'held_order', orderId, reason }),
+    })
+  )
+  return (await response.json()) as Closed
+}
+/** W92c2a: the order's latest `action` row's details (rows written back to back share `at`: `ctid` is write order). */
+const recordOf = async (action: string, orderId: string) =>
+  (
+    await db.query<{ details: Record<string, unknown> }>("SELECT details FROM audit_log WHERE action = $1 AND entity_type = 'order' AND entity_id = $2 ORDER BY at DESC, ctid DESC LIMIT 1", [
+      action,
+      orderId,
+    ])
+  )[0]?.details
 
 describe("W92c2 (WQ201): a spend takes the month's own add-on credits first, then the bonus", () => {
   it("New Order: line by line, the month's own first, then the bonus; each line records the month its credits were for and its bonus ones; more than both together is refused, nothing taken; the desk's picker offers both together", async () => {
@@ -345,6 +366,95 @@ describe("W92c2 (WQ201): credits go back where they came from; last month's own 
       expect(closed).toMatchObject({ ok: true })
       expect(closed.data.givenBack).toContain('booking 2 of 2, which nobody had changed: its places, pass session and add-ons given back, and the booking removed')
       expect(await mos()).toEqual({ own: 1, bonus: 2, period: ID.creditPeriod })
+      // W92c2a: every credit went back, so the record is as before.
+      expect(await recordOf('order.close', orderId)).not.toHaveProperty('addonCreditsBack')
+    })
+  })
+
+  // Brief W92c2a (the W92c2 review's should-fix 3): a held order can sit for days. Closed by hand once the member's new
+  // month has started, it gives back the bonus part of a credit line but not last month's own part (as Remove add-on
+  // and Cancel & Refund do), and it says so and records what went back, in both of its paths.
+  it("W92c2a: a held order closed by hand once this month's credits have started: last month's own credit stays gone, the bonus one comes back, and the close says so and records what went back", async () => {
+    await onMo(lastMonths(1, 1), async (stripe) => {
+      // Mo's paid seat on DAY15, and a paid seat on DAY16 with two towels on add-on credit (last month's own one and
+      // the bonus one); both charge attempts unanswered (held).
+      stripe.failNext('paymentIntents.create', { kind: 'unreachable' })
+      stripe.failNext('paymentIntents.create', { kind: 'unreachable' })
+      const held = await order({
+        bookings: [
+          { sessionId: DAY15, guests: [mo], redemptionSource: 'paid', lineId: 'b-1' },
+          { sessionId: DAY16, guests: [mo], redemptionSource: 'paid', addons: [onCredit(ID.addon, 2)], lineId: 'b-2' },
+        ],
+      })
+      expect(held.body).toMatchObject({ ok: false, error: { code: 'PAYMENT_UNCONFIRMED' } })
+      expect(await mos()).toEqual({ own: 0, bonus: 0, period: LAST_MONTH })
+      const orderId = (await db.query<{ id: string }>("SELECT id FROM orders WHERE payment_status = 'pending'"))[0]?.id ?? ''
+      const first = (await db.query<{ id: string }>('SELECT id FROM bookings WHERE session_id = $1', [DAY15]))[0]?.id ?? ''
+      const second = (await db.query<{ id: string }>('SELECT id FROM bookings WHERE session_id = $1', [DAY16]))[0]?.id ?? ''
+      expect(await lines(second)).toEqual([expect.objectContaining({ quantity: 2, bonus: 1, period: LAST_MONTH })])
+      // 16 minutes on, a towel paid in cash added to booking 1 at the desk (as it could before WQ118): reconcile leaves
+      // the order for a person.
+      vi.setSystemTime(Date.now() + 16 * 60_000)
+      const desk = workerSide()(db, stripe)
+      const towel = { bookingId: first, addons: [{ addonId: ID.addon, quantity: 1 }], payment: { method: 'cash' } }
+      expect(await asTheDeskCouldBeforeWQ118(db, orderId, () => desk.call('addBookingGuest', towel))).toMatchObject({ added: true })
+      replayStripe.current = stripe
+      expect(await reconcile(db, stripe, { actor: { type: 'system', id: null }, requestId: 'w92c2a-close', ...SCHEDULED_LIMITS })).toMatchObject({
+        items: [{ id: orderId, outcome: 'left', reason: 'changed_since' }],
+      })
+      // Mo's new month starts before staff close it.
+      await newMonthStarts()
+      const now = await thisMonth()
+      expect(await mos()).toEqual({ own: 1, bonus: 0, period: now })
+      const closed = await closeHeld(orderId, 'The customer never paid; a towel paid at the desk.')
+      expect(closed).toMatchObject({ ok: true, data: { closed: true, message: CLOSE_WORDS.held_order } })
+      expect(closed.data.givenBack).toEqual([
+        'booking 2 of 2, which nobody had changed: its places, pass session and add-ons given back, and the booking removed',
+        "last month's add-on credit for Towel couldn't be given back",
+      ])
+      expect(await mos()).toEqual({ own: 1, bonus: 1, period: now })
+      const record = await recordOf('order.close', orderId)
+      expect(record?.['addonCreditsBack']).toEqual([{ addon: 'Towel', membershipId: ID.membership, credits: 2, periodBack: 0, bonusBack: 1 }])
+      expect(record?.['givenBack']).toEqual(closed.data.givenBack)
+      expect(record?.['removed']).not.toHaveProperty('addon_credit_lines')
+    })
+  })
+
+  it("W92c2a: the same with nothing changed by the time of the close (marked a no-show and back): the close is the one undo, which gives back all but last month's own credit, says so, and records what went back", async () => {
+    await onMo(lastMonths(1, 1), async (stripe) => {
+      stripe.failNext('paymentIntents.create', { kind: 'unreachable' })
+      stripe.failNext('paymentIntents.create', { kind: 'unreachable' })
+      expect((await order(seat([onCredit(ID.addon, 2)], DAY16))).body).toMatchObject({ ok: false, error: { code: 'PAYMENT_UNCONFIRMED' } })
+      const orderId = (await db.query<{ id: string }>("SELECT id FROM orders WHERE payment_status = 'pending'"))[0]?.id ?? ''
+      const bookingId = (await db.query<{ id: string }>('SELECT id FROM bookings WHERE session_id = $1', [DAY16]))[0]?.id ?? ''
+      // 16 minutes on, marked a no-show at the desk (as it could before WQ118): reconcile leaves the order for a person.
+      vi.setSystemTime(Date.now() + 16 * 60_000)
+      const desk = workerSide()(db, stripe)
+      const status = (to: string) => asTheDeskCouldBeforeWQ118(db, orderId, () => desk.call('setBookingStatus', { bookingId, status: to }))
+      expect(await status('no-show')).toMatchObject({ status: 'no-show' })
+      replayStripe.current = stripe
+      expect(await reconcile(db, stripe, { actor: { type: 'system', id: null }, requestId: 'w92c2a-undo', ...SCHEDULED_LIMITS })).toMatchObject({
+        items: [{ id: orderId, outcome: 'left', reason: 'changed_since' }],
+      })
+      // Put back, so by the close nothing is changed; then Mo's new month starts.
+      expect(await status('confirmed')).toMatchObject({ status: 'confirmed' })
+      await newMonthStarts()
+      const now = await thisMonth()
+      const closed = await closeHeld(orderId, 'The customer never paid.')
+      expect(closed).toMatchObject({ ok: true })
+      expect(closed.data).toEqual({
+        kind: 'held_order',
+        orderId,
+        closed: true,
+        message: CLOSE_WORDS.held_order,
+        givenBack: ['everything else the order held (its places, stock, credit and gift card use)', "last month's add-on credit for Towel couldn't be given back"],
+        leftAsFound: [],
+      })
+      expect(await mos()).toEqual({ own: 1, bonus: 1, period: now })
+      expect(await db.query('SELECT id FROM orders WHERE id = $1', [orderId])).toEqual([])
+      const undo = await recordOf('order.undo', orderId)
+      expect(undo?.['addonCreditsBack']).toEqual([{ addon: 'Towel', membershipId: ID.membership, credits: 2, periodBack: 0, bonusBack: 1 }])
+      expect(undo?.['removed']).not.toHaveProperty('addon_credit_lines')
     })
   })
 })
