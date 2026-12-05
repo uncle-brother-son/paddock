@@ -179,6 +179,16 @@ export const NO_ADD_ONS: CustomerMembership = {
 export const HERD_BY_HAND: CustomerMembership = { ...HERD_ONE_PERIOD, membershipId: 'membership-herd-by-hand', herd: { member: true, on: null } }
 export const KEPT_OUT: CustomerMembership = { ...ACTIVE, membershipId: 'membership-kept-out', herd: { member: false, on: null } }
 
+/**
+ * W92c2 (WQ201), not drawn: bonus add-on credits the club gave, beside the month's own ("1 of 1 left + 2 bonus"); the
+ * month's own spent and the bonus left ("0 of 1 left + 2 bonus"); a plan that gives none, with a bonus alone ("1 bonus
+ * credit"); and before the Herd ("1 credit + 2 bonus").
+ */
+export const HERD_BONUS: CustomerMembership = { ...HERD_ONE_PERIOD, membershipId: 'membership-herd-bonus', addOnCredits: { left: 1, of: 1, bonus: 2 } }
+export const HERD_BONUS_OWN_SPENT: CustomerMembership = { ...HERD_ONE_PERIOD, membershipId: 'membership-herd-bonus-spent', addOnCredits: { left: 0, of: 1, bonus: 2 } }
+export const HERD_BONUS_ALONE: CustomerMembership = { ...HERD_ONE_PERIOD, membershipId: 'membership-herd-bonus-alone', addOnCredits: { left: 0, of: null, bonus: 1 } }
+export const BONUS_BEFORE_HERD: CustomerMembership = { ...ACTIVE, membershipId: 'membership-bonus-before-herd', addOnCredits: { left: 1, of: 1, bonus: 2 } }
+
 /** The pages' answers. */
 export const ONE_ACTIVE: CustomerMembershipsOutput = { memberships: [ACTIVE] }
 export const ONE_HERD: CustomerMembershipsOutput = { memberships: [HERD_ACTIVE] }
@@ -203,4 +213,9 @@ export const EVERY_STATE: CustomerMembershipsOutput = {
 /** Every state Figma doesn't draw. */
 export const NOT_DRAWN: CustomerMembershipsOutput = {
   memberships: [LAST_TRY, TRY_UNKNOWN, CANCELLING_IN_TERM, UNLIMITED, NO_ADD_ONS, HERD_BY_HAND, KEPT_OUT, HERD_ONE_PERIOD],
+}
+
+/** W92c2 (WQ201), not drawn: bonus add-on credits. */
+export const BONUS_CREDITS: CustomerMembershipsOutput = {
+  memberships: [HERD_BONUS, HERD_BONUS_OWN_SPENT, HERD_BONUS_ALONE, BONUS_BEFORE_HERD],
 }

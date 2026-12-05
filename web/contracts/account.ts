@@ -208,8 +208,13 @@ export const adjustMembershipCreditsOutputSchema = z.object({
       period_end: dateText,
     })
     .optional(),
-  /** An add-on adjustment: the balance after it. */
+  /** An add-on adjustment: the balance after it. W92c2 (WQ201): the period's own add-on credits after it. */
   addon_credits_remaining: z.number().optional(),
+  /**
+   * W92c2 (WQ201): an add-on adjustment: the bonus add-on credits after it. Staff's adjustments move the bonus (+N adds
+   * to it; −N takes from it first, then from the period's own).
+   */
+  bonus_addon_credits: z.number().optional(),
 })
 export type AdjustMembershipCreditsOutput = z.infer<typeof adjustMembershipCreditsOutputSchema>
 

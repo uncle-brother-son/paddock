@@ -514,6 +514,12 @@ export function addonCardRefundFailedMessage(names: string, count: number, detai
 export const ADDON_INSIDE_24_HOURS_NOTE = 'Inside 24 hours of the session, so no add-on money or credit was given back.'
 export const addonMembershipNotActiveNote = (name: string): string =>
   `The membership that paid for ${name} is no longer active, so its add-on credit couldn't be returned.`
+/**
+ * W92c2 (WQ201): a credit line paid in an earlier credit period: the month's add-on credits have been reset since, so
+ * that month's credits don't come back (bonus credits still do). Words for Wayne.
+ */
+export const addonCreditPeriodOverNote = (name: string): string =>
+  `${name} was paid with an earlier month's add-on credit, which can't be returned now this month's credits have started.`
 
 /** describeAddonCancellation: "1 add-on cancelled: £5.00 to the card, 1 add-on credit returned". */
 export function addonRemovalSummary(result: { count: number; cardRefundedAmount: number; storeCreditRefundedAmount: number; creditsReturned: number }): string {

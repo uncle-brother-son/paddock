@@ -345,10 +345,19 @@ export type CheckoutFieldReason = z.infer<typeof checkoutFieldReasonSchema>
  * sessions: false), so a ticked kind is drawn greyed only when it can't be used here at all. Null when the customer has
  * none of the kind. W90d4 (WQ185): null too when the order holds nothing that kind of credit pays for: a membership's or
  * a pass's with no public session kept in it, an add-on credit's with no session booking kept in it. So a bag of a
- * pass, a membership, a gift card, products or events alone has no credit row at all.
+ * pass, a membership, a gift card, products or events alone has no credit row at all. W92c2 (WQ201): on the add-on
+ * row, `left` and `of` are the period's own (they reset with the session credits); `bonus`, the bonus add-on credits
+ * staff gave that are left after this order (spent after the period's own, never reset), only when there are some.
  */
 const creditRowSchema = z
-  .strictObject({ used: z.number().int(), left: z.number().int().nullable(), of: z.number().int().nullable(), boughtHere: z.boolean(), covers: z.boolean() })
+  .strictObject({
+    used: z.number().int(),
+    left: z.number().int().nullable(),
+    of: z.number().int().nullable(),
+    boughtHere: z.boolean(),
+    covers: z.boolean(),
+    bonus: z.number().int().positive().optional(),
+  })
   .nullable()
 
 export const bagCheckoutAnswerSchema = z.strictObject({

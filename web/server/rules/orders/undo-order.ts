@@ -7,6 +7,7 @@
 import 'server-only'
 import { audit } from '@/server/audit'
 import { inOpenTransaction, isDeadlock, type Db, type Tx } from '@/server/db'
+import { addonCreditsBackFromLines } from '@/server/rules/credits/addon-credits'
 import { lockForOrder } from './locks'
 import { STRIPE_CUSTOMER_TO_DELETE } from './made-customer-stripe'
 import { heldBookingsOf, type PendingSnapshot } from './pending-order'
@@ -179,8 +180,9 @@ export function partsForRecord(parts: OrderParts): Record<string, unknown> {
  * (foreign keys are checked when the statement ends, so the order of the deletes doesn't matter):
  * - each session's places (a private session goes back to empty), and the pass sessions the seats took (as many per
  *   pass as bookings took one); a membership credit is the booking itself, so it comes back with the booking;
- * - add-on credits; stock, with the sale's ledger rows; each event's places, with its booking and
- *   attendees;
+ * - add-on credits (W92c2, WQ201: each line's from its own figures, read in this statement before its delete: the bonus
+ *   part to bonus, the period part only while the membership's count is still for the line's period; `$4` names the
+ *   memberships); stock, with the sale's ledger rows; each event's places, with its booking and attendees;
  * - the store credit, with its ledger row: the balance goes back up by what was taken;
  * - each gift card used to pay: its balance, with its redemption row. `redeemed_at` is cleared only if it
  *   was set when this order used the card or later (T1 sets it to the redemption's own time), so a card
@@ -205,7 +207,7 @@ pass AS (
   RETURNING p.id
 ),
 credits AS (
-  UPDATE customer_memberships m SET addon_credits_remaining = m.addon_credits_remaining + x.quantity, updated_at = now()
+  UPDATE customer_memberships m SET ${addonCreditsBackFromLines('a.order_id = $1::uuid')}, updated_at = now()
   FROM jsonb_to_recordset($4::jsonb) AS x(membership_id uuid, quantity int)
   WHERE m.id = x.membership_id
   RETURNING m.id

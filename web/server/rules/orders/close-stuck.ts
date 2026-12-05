@@ -75,6 +75,7 @@ import 'server-only'
 import { audit, type AuditEntry } from '@/server/audit'
 import type { CloseStuckInput, CloseStuckOutput, StuckCloseKind } from '@/contracts'
 import type { Db, Tx } from '@/server/db'
+import { addonCreditsBackFromLines } from '@/server/rules/credits/addon-credits'
 import type { StripeClient } from '@/server/stripe/client'
 import { sendOptions, stripeTiming, type StripeTiming } from '@/server/stripe/deadline'
 import { CHANGED_ELSEWHERE, CHANGED_ELSEWHERE_DAYS, CHANGED_ELSEWHERE_WHERE, FINAL_FINDINGS, type ChangedElsewhereFinding } from './changed-elsewhere'
@@ -279,7 +280,7 @@ pass AS (
   RETURNING p.id
 ),
 credits AS (
-  UPDATE customer_memberships m SET addon_credits_remaining = m.addon_credits_remaining + x.quantity, updated_at = now()
+  UPDATE customer_memberships m SET ${addonCreditsBackFromLines('a.order_id = $1::uuid AND a.booking_id = ANY($13::uuid[])')}, updated_at = now()
   FROM jsonb_to_recordset($12::jsonb) AS x(membership_id uuid, quantity int)
   WHERE m.id = x.membership_id
   RETURNING m.id
@@ -372,7 +373,8 @@ type Closed = Record<
 
 /**
  * W86c1: the add-on credits drawn by the bookings the close gives back (`$2`), by membership, but not from a
- * membership this order was buying (`$3`: it goes whole).
+ * membership this order was buying (`$3`: it goes whole). W92c2 (WQ201): this names the memberships (and locks them);
+ * CLOSE_SQL gives back each line's credits from the line's own figures, each part where it came from.
  */
 const ADDON_CREDITS_BACK_SQL = `
 SELECT COALESCE(json_agg(json_build_object('membership_id', x.membership_id, 'quantity', x.quantity) ORDER BY x.membership_id), '[]'::json) AS credits

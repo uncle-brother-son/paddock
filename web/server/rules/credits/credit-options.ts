@@ -12,7 +12,8 @@ import type { Queryable } from '@/server/db'
  * A membership is usable only while subscription_status = 'active' and it is not past a scheduled
  * cancellation (cancel_effective_date is the last day of access, so the comparison is inclusive).
  * Add-on credits are only spendable while the membership is Herd. The pass level rule lives in
- * the SQL function pass_covers_session, never in TypeScript.
+ * the SQL function pass_covers_session, never in TypeScript. W92c2 (WQ201): a membership's add-on credits here are
+ * its period's own and its bonus together (the bonus is spent after the period's own: credits/addon-credits.ts).
  *
  * W89d2 (WQ144): and whether the customer has a membership whose renewal is failing (`past_due`, its last day not
  * passed), for New Order's warning beside a membership added. It gives no credit (not `active`).
@@ -34,7 +35,7 @@ export async function getCustomerCreditOptions(db: Queryable, customerId: string
     >(
       `SELECT cm.id, cm.plan_id, mp.name AS plan_name,
               mcc.is_unlimited, mcc.credits_remaining, mcc.period_end,
-              cm.addon_credits_remaining, cm.next_renewal_date, cm.start_date, cm.stripe_subscription_id,
+              cm.addon_credits_remaining + cm.bonus_addon_credits AS addon_credits_remaining, cm.next_renewal_date, cm.start_date, cm.stripe_subscription_id,
               cm.is_herd, cm.herd_override
        FROM customer_memberships cm
        JOIN membership_plans mp ON mp.id = cm.plan_id

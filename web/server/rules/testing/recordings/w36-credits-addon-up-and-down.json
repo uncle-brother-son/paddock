@@ -3,11 +3,11 @@
   "results": [
     {
       "adjusted": true,
-      "addon_credits_remaining": 5
+      "addon_credits_remaining": 2
     },
     {
       "adjusted": true,
-      "addon_credits_remaining": 4
+      "addon_credits_remaining": 2
     },
     [
       {
@@ -52,7 +52,8 @@
           "response": {
             "ok": true,
             "data": {
-              "addon_credits_remaining": 5
+              "bonus_addon_credits": 3,
+              "addon_credits_remaining": 2
             },
             "requestId": "gone#2"
           },
@@ -69,7 +70,8 @@
           "response": {
             "ok": true,
             "data": {
-              "addon_credits_remaining": 4
+              "bonus_addon_credits": 2,
+              "addon_credits_remaining": 2
             },
             "requestId": "gone#4"
           },
@@ -94,6 +96,10 @@
           "request_id": "gone#2",
           "details": {
             "after": 5,
+            "bonus": {
+              "after": 3,
+              "before": 0
+            },
             "amount": 3,
             "before": 2,
             "reason": "Goodwill after a cold sauna",
@@ -112,6 +118,10 @@
           "request_id": "gone#4",
           "details": {
             "after": 4,
+            "bonus": {
+              "after": 2,
+              "before": 3
+            },
             "amount": -1,
             "before": 5,
             "reason": "Added one too many",
@@ -129,9 +139,9 @@
       "changed": [
         {
           "id": "10000000-0000-4000-8000-000000000010",
-          "addon_credits_remaining": [
-            2,
-            4
+          "bonus_addon_credits": [
+            0,
+            2
           ]
         }
       ],

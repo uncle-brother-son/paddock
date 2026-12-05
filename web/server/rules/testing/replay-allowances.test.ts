@@ -11,8 +11,32 @@ const added = (...rows: Row[]): TableChange => ({ added: rows, changed: [], remo
 const changed = (...rows: Row[]): TableChange => ({ added: [], changed: rows, removed: [], tied: 0 })
 
 describe("migration 038's column at the value it starts at (LATER_COLUMNS)", () => {
-  it("names one column of one table, at £0; W89b (039): and a customer's text consent, at none; W90d4 (041): and an event's disclaimer switch, on", () => {
-    expect(LATER_COLUMNS).toEqual({ event_bookings: { refund_owed_amount: '0.00' }, customers: { sms_consent_at: null }, events: { needs_disclaimer: true } })
+  it("names one column of one table, at £0; W89b (039): and a customer's text consent, at none; W90d4 (041): and an event's disclaimer switch, on; W92c2 (042): and the add-on credits' period and bonus, at none", () => {
+    expect(LATER_COLUMNS).toEqual({
+      event_bookings: { refund_owed_amount: '0.00' },
+      customers: { sms_consent_at: null },
+      events: { needs_disclaimer: true },
+      customer_memberships: { addon_credits_period_id: null },
+      addon_order_lines: { addon_credits_period_id: null, bonus_credits_used: 0 },
+    })
+  })
+
+  it('W92c2 (042): a credit line and a membership the recording holds without the new columns, at none: no difference; a period named or a bonus spent, a difference', () => {
+    const line = { id: 'addon_order_lines#1', quantity: 1, redemption_source: 'membership_credit' }
+    const before = recording({ addon_order_lines: added(line), customer_memberships: added({ id: 'customer_memberships#1' }) })
+    const after = recording({
+      addon_order_lines: added({ ...line, addon_credits_period_id: null, bonus_credits_used: 0 }),
+      customer_memberships: added({ id: 'customer_memberships#1', addon_credits_period_id: null }),
+    })
+    expect(compareRecordings(before, after)).toEqual([])
+    const spentBonus = recording({ addon_order_lines: added({ ...line, addon_credits_period_id: null, bonus_credits_used: 1 }), customer_memberships: added({ id: 'customer_memberships#1' }) })
+    expect(compareRecordings(before, spentBonus)).toEqual([{ path: '.tables.addon_order_lines.added[0].bonus_credits_used', expected: undefined, actual: 1 }])
+    const topped = recording({ addon_order_lines: added(line), customer_memberships: changed({ id: 'customer_memberships#1', addon_credits_period_id: [null, 'membership_credit_periods#2'] }) })
+    expect(compareRecordings(recording({ addon_order_lines: added(line), customer_memberships: changed({ id: 'customer_memberships#1' }) }), topped)).toEqual([
+      { path: '.tables.customer_memberships.changed[0].addon_credits_period_id', expected: undefined, actual: [null, 'membership_credit_periods#2'] },
+    ])
+    // The same name on another table is a difference.
+    expect(compareRecordings(recording({ bookings: added({ id: 'bookings#1' }) }), recording({ bookings: added({ id: 'bookings#1', bonus_credits_used: 0 }) }))).toHaveLength(1)
   })
 
   it('W90d4 (041): an event the recording holds without its switch, now asking for the disclaimer: no difference; switched off, on a changed row or on another table, a difference', () => {

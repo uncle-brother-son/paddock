@@ -73,6 +73,7 @@ import { deleteMadeStripeCustomers } from './made-customer-stripe'
 import { checkMembershipPrice } from './membership'
 import { giftCardRedemptions, heldBookings, type WebsiteSnapshot } from './pending-order'
 import {
+  addonPeriodLeft,
   allocateNewMembershipPeriod,
   bookingsOrderPart,
   bookingsToWrite,
@@ -623,7 +624,7 @@ async function websiteT1(tx: Tx, plan: WebsitePlan, deps: WebsiteOrderDeps, keyL
   const order = await writeOrder(tx, finalInput, lists, facts, quote, locks, placeOptions, snapshot, bought, true, { orderSource: 'online', holderWaivers })
   const newMembership = bought ? { id: bought.id, creditPeriodId: await allocateNewMembershipPeriod(tx, bought.id) } : null
   const toWrite = bookingsToWrite(finalInput, lists, facts, quote, locks, order.sessionPassId, newMembership, bookingIds, true, plan.safetyVersion)
-  const written = toWrite.length > 0 ? await writeBookings(tx, toWrite, bookingsOrderPart(lists, quote, order, newMembership?.id ?? null)) : []
+  const written = toWrite.length > 0 ? await writeBookings(tx, toWrite, bookingsOrderPart(lists, quote, order, newMembership?.id ?? null, addonPeriodLeft(facts))) : []
   if (!snapshot && details) {
     const address = details.address ? (quote.delivery?.address ?? null) : null
     await tx.query(SAVE_IF_NONE_SQL, [customerId, details, address])

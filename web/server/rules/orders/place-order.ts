@@ -35,6 +35,7 @@ import type {
 import { audit } from '@/server/audit'
 import { DbCommitUnknownError, DbError, inOpenTransaction, isDeadlock, postgresRefusal, type Db, type Tx } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
+import { bonusPerLine } from '@/server/rules/credits/addon-credits'
 import { sendCardSteps } from '@/server/rules/customers/card-steps'
 import { addMonthsToIsoDate } from '@/server/rules/time/london-time'
 import type { StripeClient } from '@/server/stripe/client'
@@ -954,43 +955,79 @@ export async function writeOrder(
 }
 
 /**
- * Each booking's line and add-ons, for the bookings statement, from its own quote and line (W86c1); the add-on credits
- * of all of them together, one entry per membership, so each is claimed once for the whole order.
+ * W92c2 (WQ201): what each membership an add-on credit may come from has left of its period's own add-on credits, as
+ * T1's facts read it under its locks (the memberships named, and the customer's own). A membership bought in this order
+ * isn't here: all of its credits are its first period's.
  */
-export function bookingsOrderPart(lists: BasketLists, quote: BasketQuoteOutput, order: OrderToWrite, newMembershipId: string | null): BookingsOrderPart {
-  const creditsByMembership = new Map<string, number>()
+export function addonPeriodLeft(facts: BasketFacts): Map<string, number> {
+  const left = new Map<string, number>()
+  for (const row of facts.addon_credits ?? []) left.set(row.id, row.addon_credits_remaining)
+  if (facts.own_membership) left.set(facts.own_membership.id, facts.own_membership.addon_credits_remaining)
+  return left
+}
+
+/**
+ * Each booking's line and add-ons, for the bookings statement, from its own quote and line (W86c1); the add-on credits
+ * of all of them together, one entry per membership, so each is claimed once for the whole order. W92c2 (WQ201): each
+ * membership's credit lines, in basket order, take its period's own credits first (`periodLeft`, a membership missing
+ * from it has only those), then its bonus; each line says how many of its credits are bonus, and the claim how many of
+ * the membership's.
+ */
+export function bookingsOrderPart(
+  lists: BasketLists,
+  quote: BasketQuoteOutput,
+  order: OrderToWrite,
+  newMembershipId: string | null,
+  periodLeft: ReadonlyMap<string, number>
+): BookingsOrderPart {
   // W13: on a buy-new membership booking, an add-on credit with no membership named is the new one's (createOrder).
   const from = (addon: { membershipId: string | null }): string | null => addon.membershipId ?? newMembershipId
+  const addonsOf = (i: number) => quote.bookings[i]?.addons ?? []
+  const quantities = new Map<string, number[]>()
+  lists.bookings.forEach((_, i) => {
+    for (const addon of addonsOf(i)) {
+      if (addon.redemptionSource !== 'membership_credit') continue
+      const membershipId = from(addon)
+      if (!membershipId) throw unpriced('the membership an add-on credit comes from')
+      quantities.set(membershipId, [...(quantities.get(membershipId) ?? []), addon.quantity])
+    }
+  })
+  const bonuses = new Map([...quantities].map(([membershipId, list]) => [membershipId, bonusPerLine(periodLeft.get(membershipId) ?? Number.POSITIVE_INFINITY, list)]))
+  const seen = new Map<string, number>()
   const lines = lists.bookings.map((_, i): BookingLinePart => {
     const index = quote.lines.findIndex((line) => line.kind === 'booking' && line.key === bookingLineKey(i))
     const line = quote.lines[index]
     if (!line) throw unpriced(`the line of booking ${i + 1}`)
-    const addons = quote.bookings[i]?.addons ?? []
-    for (const addon of addons) {
-      if (addon.redemptionSource !== 'membership_credit') continue
-      const membershipId = from(addon)
-      if (!membershipId) throw unpriced('the membership an add-on credit comes from')
-      creditsByMembership.set(membershipId, (creditsByMembership.get(membershipId) ?? 0) + addon.quantity)
-    }
     return {
       linePosition: index + 1,
       linePrice: line.unitPrice,
       lineDiscount: line.discount,
-      addons: addons.map((addon) => ({
-        addonId: addon.addonId,
-        quantity: addon.quantity,
-        priceAtPurchase: addon.unitPrice,
-        redemptionSource: addon.redemptionSource,
-        redeemedMembershipId: addon.redemptionSource === 'membership_credit' ? from(addon) : null,
-      })),
+      addons: addonsOf(i).map((addon) => {
+        const membershipId = addon.redemptionSource === 'membership_credit' ? from(addon) : null
+        const k = membershipId ? (seen.get(membershipId) ?? 0) : 0
+        if (membershipId) seen.set(membershipId, k + 1)
+        const bonus = membershipId ? (bonuses.get(membershipId)?.[k] ?? 0) : 0
+        return {
+          addonId: addon.addonId,
+          quantity: addon.quantity,
+          priceAtPurchase: addon.unitPrice,
+          redemptionSource: addon.redemptionSource,
+          redeemedMembershipId: membershipId,
+          ...(bonus > 0 ? { bonusCreditsUsed: bonus } : {}),
+        }
+      }),
     }
   })
   if (quote.lines.filter((line) => line.kind === 'booking').length !== lists.bookings.length) throw unpriced('a line for every booking')
+  const sum = (list: readonly number[]) => list.reduce((total, n) => total + n, 0)
   return {
     orderId: order.orderId,
     linesAt: order.linesAt,
     lines,
-    credits: [...creditsByMembership].map(([membershipId, quantity]) => ({ membershipId, quantity })),
+    credits: [...quantities].map(([membershipId, list]) => {
+      const fromBonus = sum(bonuses.get(membershipId) ?? [])
+      return { membershipId, quantity: sum(list), ...(fromBonus > 0 ? { fromBonus } : {}) }
+    }),
   }
 }
 
@@ -1246,7 +1283,7 @@ async function prepare(tx: Tx, input: PlaceOrderInput, options: PlaceOrderOption
 
   // 4. Every booking, with its line, its add-ons and their credits, in one statement (W86c1).
   const toWrite = bookingsToWrite(input, lists, facts, quote, locks, order.sessionPassId, newMembership, newBookingIds, mode.listForm)
-  const bookingIds = toWrite.length > 0 ? await writeBookings(tx, toWrite, bookingsOrderPart(lists, quote, order, newMembership?.id ?? null)) : []
+  const bookingIds = toWrite.length > 0 ? await writeBookings(tx, toWrite, bookingsOrderPart(lists, quote, order, newMembership?.id ?? null, addonPeriodLeft(facts))) : []
   const bookingId = bookingIds[0] ?? null
   const [firstGiftCard] = order.giftCards
   const eventBookingId = order.eventBookingIds[0] ?? null

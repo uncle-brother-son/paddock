@@ -185,6 +185,22 @@
      "default": null,
      "generated": "",
      "identity": ""
+    },
+    {
+     "name": "addon_credits_period_id",
+     "type": "uuid",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "bonus_credits_used",
+     "type": "integer",
+     "notNull": true,
+     "default": "0",
+     "generated": "",
+     "identity": ""
     }
    ]
   },
@@ -1013,6 +1029,14 @@
     {
      "name": "herd_override",
      "type": "boolean",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "addon_credits_period_id",
+     "type": "uuid",
      "notNull": false,
      "default": null,
      "generated": "",
@@ -4607,6 +4631,12 @@
   },
   {
    "table": "addon_order_lines",
+   "name": "addon_order_lines_bonus_credits_used_check",
+   "type": "c",
+   "definition": "CHECK (((bonus_credits_used >= 0) AND (bonus_credits_used <= quantity)))"
+  },
+  {
+   "table": "addon_order_lines",
    "name": "addon_order_lines_booking_id_fkey",
    "type": "f",
    "definition": "FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE CASCADE"
@@ -4910,6 +4940,12 @@
    "name": "customer_memberships_addon_credits_remaining_check",
    "type": "c",
    "definition": "CHECK ((addon_credits_remaining >= 0))"
+  },
+  {
+   "table": "customer_memberships",
+   "name": "customer_memberships_bonus_addon_credits_check",
+   "type": "c",
+   "definition": "CHECK ((bonus_addon_credits >= 0))"
   },
   {
    "table": "customer_memberships",
@@ -6463,7 +6499,7 @@
   {
    "name": "allocate_membership_credit_periods",
    "identity": "",
-   "definition": "CREATE OR REPLACE FUNCTION public.allocate_membership_credit_periods()\n RETURNS integer\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'public'\nAS $function$\ndeclare\n  today date := (now() at time zone 'Europe/London')::date;\n  inserted integer := 0;\nbegin\n  with eligible as (\n    select cm.id as membership_id, cm.start_date, cm.cancel_effective_date,\n           p.sessions_included, p.is_unlimited,\n           -- whole months elapsed since start (anchored to start day), never negative\n           greatest(0,\n             (extract(year from age(today, cm.start_date))::int * 12\n              + extract(month from age(today, cm.start_date))::int)) as n\n    from customer_memberships cm\n    join membership_plans p on p.id = cm.plan_id\n    where cm.start_date is not null\n      and cm.start_date <= today\n      and (\n        (cm.subscription_status = 'active' and (cm.cancel_effective_date is null or cm.cancel_effective_date >= today))\n        or (cm.subscription_status = 'cancelled' and cm.cancel_effective_date >= today)\n      )\n  ), periods as (\n    select membership_id, sessions_included, is_unlimited, cancel_effective_date,\n           (start_date + make_interval(months => n))::date as period_start,\n           ((start_date + make_interval(months => n + 1))::date - 1) as period_end\n    from eligible\n  ), ins as (\n    insert into membership_credit_periods\n      (membership_id, period_start, period_end, credits_allocated, is_unlimited)\n    select membership_id, period_start,\n           least(period_end, coalesce(cancel_effective_date, period_end)),\n           case when is_unlimited then 0 else coalesce(sessions_included, 0) end,\n           is_unlimited\n    from periods\n    where period_start <= today and period_end >= today\n    on conflict (membership_id, period_start) do nothing\n    returning 1\n  )\n  select count(*) into inserted from ins;\n  return inserted;\nend;\n$function$\n"
+   "definition": "CREATE OR REPLACE FUNCTION public.allocate_membership_credit_periods()\n RETURNS integer\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'public'\nAS $function$\ndeclare\n  today date := (now() at time zone 'Europe/London')::date;\n  inserted integer := 0;\nbegin\n  with eligible as (\n    select cm.id as membership_id, cm.start_date, cm.cancel_effective_date,\n           p.sessions_included, p.is_unlimited,\n           -- whole months elapsed since start (anchored to start day), never negative\n           greatest(0,\n             (extract(year from age(today, cm.start_date))::int * 12\n              + extract(month from age(today, cm.start_date))::int)) as n\n    from customer_memberships cm\n    join membership_plans p on p.id = cm.plan_id\n    where cm.start_date is not null\n      and cm.start_date <= today\n      and (\n        (cm.subscription_status = 'active' and (cm.cancel_effective_date is null or cm.cancel_effective_date >= today))\n        or (cm.subscription_status = 'cancelled' and cm.cancel_effective_date >= today)\n      )\n  ), periods as (\n    select membership_id, sessions_included, is_unlimited, cancel_effective_date,\n           (start_date + make_interval(months => n))::date as period_start,\n           ((start_date + make_interval(months => n + 1))::date - 1) as period_end\n    from eligible\n  ), ins as (\n    insert into membership_credit_periods\n      (membership_id, period_start, period_end, credits_allocated, is_unlimited)\n    select membership_id, period_start,\n           least(period_end, coalesce(cancel_effective_date, period_end)),\n           case when is_unlimited then 0 else coalesce(sessions_included, 0) end,\n           is_unlimited\n    from periods\n    where period_start <= today and period_end >= today\n    on conflict (membership_id, period_start) do nothing\n    returning id, membership_id, period_start\n  ), topped_up as (\n    -- 042 (WQ201): a new period after the membership's first sets its add-on credits to the plan's allowance (unused\n    -- ones don't carry over) and names the period they are for. Bonus add-on credits are left as they are. The first\n    -- period keeps what the purchase gave.\n    update customer_memberships cm\n    set addon_credits_remaining = coalesce(p.addons_included, 0),\n        addon_credits_period_id = ins.id,\n        updated_at = now()\n    from ins, membership_plans p\n    where cm.id = ins.membership_id\n      and p.id = cm.plan_id\n      and exists (select 1 from membership_credit_periods earlier\n                  where earlier.membership_id = ins.membership_id and earlier.period_start < ins.period_start)\n    returning cm.id\n  )\n  select count(*) into inserted from ins;\n  return inserted;\nend;\n$function$\n"
   },
   {
    "name": "band_for_session_start",

@@ -92,16 +92,22 @@ function failedNoteOf(membership: CustomerMembership, presses: MembershipPresses
  * with "Available to spend in your next booking" while any is left; before the Herd, "1 credit" and the day they unlock.
  * Not drawn: while a payment has failed nothing is spendable (a membership gives credit only while it is active:
  * server/rules/credits/credit-options.ts), so the Herd member's note is left off; the credits stay theirs.
+ * W92c2 (WQ201): the bonus the club gave beside the month's own, "1 of 1 left + 2 bonus" (not drawn: words for Wayne);
+ * with a plan that gives none and none of the month's own held, the bonus alone ("2 bonus credits").
  */
 function addOnCreditsOf(membership: CustomerMembership): MembershipCardView['addOnCredits'] {
   const credits = membership.addOnCredits
   const herd = membership.herd
   if (!credits || !herd) return null
+  const bonus = credits.bonus ?? 0
+  const withBonus = (own: string): string => (bonus > 0 ? COPY.plusBonus(own, bonus) : own)
   if (herd.member) {
-    const tag = credits.of !== null && credits.left <= credits.of ? COPY.left(credits.left, credits.of) : COPY.credits(credits.left)
-    return { tag, note: credits.left > 0 && membership.status !== 'payment_failed' ? COPY.availableNext : null }
+    const own = credits.of !== null && credits.left <= credits.of ? COPY.left(credits.left, credits.of) : COPY.credits(credits.left)
+    const tag = bonus > 0 && credits.of === null && credits.left <= 0 ? COPY.bonusCredits(bonus) : withBonus(own)
+    return { tag, note: credits.left + bonus > 0 && membership.status !== 'payment_failed' ? COPY.availableNext : null }
   }
-  return { tag: COPY.credits(credits.left), note: herd.on ? COPY.unlockedOn(yearDayLine(herd.on)) : COPY.unlocked }
+  const tag = bonus > 0 && credits.left <= 0 ? COPY.bonusCredits(bonus) : withBonus(COPY.credits(credits.left))
+  return { tag, note: herd.on ? COPY.unlockedOn(yearDayLine(herd.on)) : COPY.unlocked }
 }
 
 function herdWords(herd: NonNullable<CustomerMembership['herd']>): string {

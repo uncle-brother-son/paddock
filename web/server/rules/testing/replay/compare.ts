@@ -419,7 +419,7 @@ export const samePence = (a: unknown, b: unknown): boolean =>
  * over only at that starting value, on a row of that table: anything a press wrote there (an event booking left owing
  * £20) is a difference like any other. Only these tables and columns.
  */
-export const LATER_COLUMNS: Readonly<Record<string, Readonly<Record<string, string | boolean | null>>>> = {
+export const LATER_COLUMNS: Readonly<Record<string, Readonly<Record<string, string | number | boolean | null>>>> = {
   // 038: what is owed on the event booking itself, £0 until a place's card refund ends owed (brief W86c2 item 2).
   event_bookings: { refund_owed_amount: '0.00' },
   // 039 (brief W89b item 5): when a customer agreed to texts; nobody has until the checkout asks (W89c).
@@ -427,6 +427,11 @@ export const LATER_COLUMNS: Readonly<Record<string, Readonly<Record<string, stri
   // 041 (brief W90d4 item 1, WQ178): whether the event asks for the Sauna & Cold Plunge Disclaimer; every event does
   // until staff turn its switch off in Sanity, which no recorded scenario does.
   events: { needs_disclaimer: true },
+  // 042 (brief W92c2, WQ201): the credit period a membership's add-on count is for, none until a later period tops it
+  // up (no recorded scenario reaches one); a credit line's period, the same, and its credits from bonus, none until a
+  // scenario spends a bonus (none recorded before 042 could).
+  customer_memberships: { addon_credits_period_id: null },
+  addon_order_lines: { addon_credits_period_id: null, bonus_credits_used: 0 },
 }
 const TABLE_ROW_PATH = /^\.tables\.([a-z_]+)\.(?:added|changed)\[\d+\]$/
 /** True when `key` is one of LATER_COLUMNS on the row at `path`, and the new side holds the value it starts at. */

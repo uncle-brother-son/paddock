@@ -10,7 +10,7 @@ import type { MembershipPresses } from '@/lib/account/presses'
 import { AccountMembership } from './AccountMembership'
 import { AccountShell } from './AccountShell'
 import { answered } from './sample-bookings'
-import { EVERY_STATE, NO_MEMBERSHIPS, NOT_DRAWN, ONE_ENDED, ONE_HERD, PAYMENT_FAILED, TWO_ENDED, TWO_RUNNING } from './sample-memberships'
+import { BONUS_CREDITS, EVERY_STATE, NO_MEMBERSHIPS, NOT_DRAWN, ONE_ENDED, ONE_HERD, PAYMENT_FAILED, TWO_ENDED, TWO_RUNNING } from './sample-memberships'
 
 // W92c: the account's Membership (Figma 02 Designs - Stage 1, Light: 1062:7645, on a phone 1090:16369; Ended
 // 1185:24289, on a phone 1185:24428) and MembershipCard's seven states (04 Components 1104:19510), inside the account's
@@ -351,6 +351,33 @@ export const NotDrawnMobile: Story = {
   play: async ({ canvasElement }) => {
     await drawn(canvasElement)
     await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
+  },
+}
+
+/**
+ * W92c2 (WQ201), not drawn: bonus add-on credits the club gave, beside the month's own (which reset with the session
+ * credits); the bonus alone; before the Herd. Words for Wayne. On a phone and at 320 the tag still fits.
+ */
+export const BonusCredits: Story = {
+  name: 'Bonus add-on credits (not drawn)',
+  ...shown(page(BONUS_CREDITS)),
+  play: async ({ canvasElement }) => {
+    await drawn(canvasElement)
+    const all = cards(canvasElement)
+    await expect(all.map((card) => tags(card).at(-1))).toEqual(['1 of 1 left + 2 bonus', '0 of 1 left + 2 bonus', '1 bonus credit', '1 credit + 2 bonus'])
+    const notes = all.map((card) => card.querySelector('[data-add-on-credits]')?.textContent ?? '')
+    await expect(notes.map((words) => words.includes('Available to spend in your next booking'))).toEqual([true, true, true, false])
+    await expect(notes[3]).toContain('Unlocked when you join the Herd on the 12 March 2027')
+  },
+}
+
+export const BonusCreditsNarrow: Story = {
+  name: 'Bonus add-on credits, at 320 (not drawn)',
+  ...shown(page(BONUS_CREDITS), 'w320'),
+  play: async ({ canvasElement }) => {
+    await drawn(canvasElement)
+    await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
+    for (const card of cards(canvasElement)) await expect(card.scrollWidth).toBe(card.clientWidth)
   },
 }
 

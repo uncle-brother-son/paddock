@@ -215,6 +215,18 @@ describe('the store credit stepper (WQ129: £1 steps from the Worker’s most)',
   })
 })
 
+describe("a credit row's note (WQ129; W92c2, WQ201: bonus add-on credits)", () => {
+  it('what this order uses and what is left after it; the bonus left beside the month’s own; the bonus alone when the plan gives none', () => {
+    expect(COPY.creditUsed(1, 2, 4, true)).toBe('1 used - 2/4 left this month')
+    expect(COPY.creditUsed(0, 2, 5, false)).toBe('0 used - 2/5 left')
+    expect(COPY.creditUsed(1, 0, 1, true, 2)).toBe('1 used - 0/1 left this month + 2 bonus')
+    expect(COPY.creditUsed(0, 1, 1, true, 1)).toBe('0 used - 1/1 left this month + 1 bonus')
+    expect(COPY.creditUsed(1, 0, null, true, 2)).toBe('1 used - 2 bonus left')
+    expect(COPY.creditUsed(1, 1, null, true, 2)).toBe('1 used - 1 left this month + 2 bonus')
+    expect(COPY.creditUsed(3, 0, 1, true, 0)).toBe('3 used - 0/1 left this month')
+  })
+})
+
 describe("the order's body for W90b (contracts/website-order.ts)", () => {
   const input = checkoutInput(ALL_SECTIONS_BAG, fields(), null)
   const args = { input, fields: fields({ email: 'sam@example.com', agreed: { terms: true, safety: true, eventWaiver: true, membership: false } }), confirmed: { amountDue: '193.00', toPay: '193.00' }, keptBookings: [0], keptEvents: [], keptProducts: [0], keptGiftCards: [0], payWith: 'card' as const }

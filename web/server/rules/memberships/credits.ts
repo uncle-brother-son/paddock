@@ -36,6 +36,7 @@ JOIN LATERAL (
 interface CreditFacts {
   is_unlimited: boolean
   addon_credits_remaining: number
+  bonus_addon_credits: number
   period_id: string | null
   credits_allocated: number | null
   credits_used: number | null
@@ -49,7 +50,7 @@ interface CreditFacts {
  */
 async function readCreditFacts(tx: Tx, membershipId: string): Promise<CreditFacts | null> {
   const rows = await tx.query<CreditFacts>(
-    `SELECT mp.is_unlimited, cm.addon_credits_remaining, mcc.period_id, mcc.credits_allocated, mcc.credits_used,
+    `SELECT mp.is_unlimited, cm.addon_credits_remaining, cm.bonus_addon_credits, mcc.period_id, mcc.credits_allocated, mcc.credits_used,
             mcc.period_start::text AS period_start, mcc.period_end::text AS period_end
      FROM customer_memberships cm
      JOIN membership_plans mp ON mp.id = cm.plan_id
@@ -65,7 +66,9 @@ async function readCreditFacts(tx: Tx, membershipId: string): Promise<CreditFact
  * (FB10: the old function took an empty one). Then one transaction (FB8) under the locks above:
  *  - session: the current period's allocation moved by the amount from what is there now (FB7: the old function wrote
  *    a figure worked out before the write), refused if that would leave it below what is used;
- *  - add-on: the membership's balance moved by the amount, refused below zero (FB10);
+ *  - add-on: the membership's balance moved by the amount, refused below zero (FB10). W92c2 (WQ201; Wayne, 4 Dec
+ *    2026): staff's add-on credits are bonus: +N adds to the bonus (kept until spent, never reset by a new period); −N
+ *    takes from the bonus first, then from the period's own. The balance, before and after, is both together;
  *  - the adjustment row (membership_credit_adjustments) and a `membership.credits_adjusted` audit row.
  * The route's press key stops a repeated press adding twice (FB9). No upper limit (lead call L14).
  */
@@ -91,16 +94,25 @@ export async function adjustMembershipCredits(db: Db, membershipId: string, inpu
     let before: number
     let after: number
     let periodId: string | null = null
+    let bonus: { before: number; after: number } | null = null
     if (creditType === 'addon') {
-      before = facts.addon_credits_remaining
+      before = facts.addon_credits_remaining + facts.bonus_addon_credits
       after = before + amount
       if (after < 0) throw accountRefusal('CONFLICT', 'credits', 'addon_below_zero', MEMBERSHIP_CREDIT_NEW_WORDS.addonBelowZero(after))
-      const [row] = await tx.query<{ addon_credits_remaining: number }>(
-        'UPDATE customer_memberships SET addon_credits_remaining = addon_credits_remaining + $1, updated_at = now() WHERE id = $2::uuid RETURNING addon_credits_remaining',
-        [amount, membershipId]
+      // W92c2: the bonus moves first (all of +N; of −N, as much as it has), the period's own takes the rest of a −N.
+      const toBonus = amount > 0 ? amount : -Math.min(facts.bonus_addon_credits, -amount)
+      const [row] = await tx.query<{ addon_credits_remaining: number; bonus_addon_credits: number }>(
+        `UPDATE customer_memberships
+         SET bonus_addon_credits = bonus_addon_credits + $1, addon_credits_remaining = addon_credits_remaining + $2, updated_at = now()
+         WHERE id = $3::uuid
+         RETURNING addon_credits_remaining, bonus_addon_credits`,
+        [toBonus, amount - toBonus, membershipId]
       )
-      if (!row || row.addon_credits_remaining !== after) throw new Error(`Membership ${membershipId} was locked but its add-on credits didn't move as read.`)
-      output = { addon_credits_remaining: row.addon_credits_remaining }
+      if (!row || row.addon_credits_remaining + row.bonus_addon_credits !== after) {
+        throw new Error(`Membership ${membershipId} was locked but its add-on credits didn't move as read.`)
+      }
+      bonus = { before: facts.bonus_addon_credits, after: row.bonus_addon_credits }
+      output = { addon_credits_remaining: row.addon_credits_remaining, bonus_addon_credits: row.bonus_addon_credits }
     } else {
       if (facts.is_unlimited) throw accountRefusal('CONFLICT', 'credits', 'unlimited', MEMBERSHIP_CREDIT_WORDS.unlimited)
       if (!facts.period_id || !facts.period_start || !facts.period_end) throw accountRefusal('CONFLICT', 'credits', 'no_current_period', MEMBERSHIP_CREDIT_WORDS.noCurrentPeriod)
@@ -143,6 +155,8 @@ export async function adjustMembershipCredits(db: Db, membershipId: string, inpu
         after,
         adjustmentId: adjustment.id,
         ...(periodId ? { periodId, used: facts.credits_used ?? 0 } : {}),
+        // W92c2: of an add-on adjustment's balance, the bonus before and after it.
+        ...(bonus ? { bonus } : {}),
       },
     })
     return output

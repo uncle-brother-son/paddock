@@ -21,6 +21,7 @@ import { inOpenTransaction, isDeadlock, postgresRefusal, type Db, type Tx } from
 import type { StripeClient } from '@/server/stripe/client'
 import { sendOptions, stripeTiming, type StripeTiming } from '@/server/stripe/deadline'
 import { NOT_A_READER_FLOW_MESSAGE } from '@/server/rules/bookings/failure-messages'
+import { ADDON_CREDITS_BACK_SQL } from '@/server/rules/credits/addon-credits'
 import { pence } from './collect-saved-card'
 import { lockForOrder } from './locks'
 import { isMissing, settleIntent, stripeMessage, type ReaderRouteOptions } from './reader-order'
@@ -69,7 +70,12 @@ export interface FlowSnapshot {
   price_increment?: number
   claimed_extra_capacity?: boolean
   addon_line_ids?: string[]
-  addon_credits?: Array<{ membership_id: string; quantity: number }>
+  /**
+   * The add-on credits Add Guest took, one entry per line. W92c2 (WQ201): `from_bonus` of `quantity` from the
+   * membership's bonus (only when some were), and the credit period the rest were for (only when the membership's count
+   * names one): the undo gives each part back where it came from (credits/addon-credits.ts).
+   */
+  addon_credits?: Array<{ membership_id: string; quantity: number; from_bonus?: number; period_id?: string }>
   /** W25 (W20 review 5): this Add Guest's tick was the booking's first, so its undo clears guests_over_18_confirmed_at. */
   over_18_confirmed_here?: boolean
   // A flow the Worker started (W12; written by step D). W17: `card` for a saved-card flow (server/rules/bookings/flow.ts),
@@ -560,8 +566,10 @@ function undoFlow(db: Db, pendingId: string, options: Pick<ReaderRouteOptions, '
         )
       }
       if ((snapshot.addon_line_ids ?? []).length > 0) await tx.query('DELETE FROM addon_order_lines WHERE id = ANY($1::uuid[])', [snapshot.addon_line_ids ?? []])
+      // W92c2 (WQ201): each part back where it came from (the period part only while the count is still for its period).
       for (const credit of snapshot.addon_credits ?? []) {
-        await tx.query('UPDATE customer_memberships SET addon_credits_remaining = addon_credits_remaining + $1::int, updated_at = now() WHERE id = $2::uuid', [credit.quantity, credit.membership_id])
+        const fromBonus = credit.from_bonus ?? 0
+        await tx.query(ADDON_CREDITS_BACK_SQL, [credit.quantity - fromBonus, fromBonus, credit.period_id ?? null, credit.membership_id])
       }
       if (increment > 0 && snapshot.order_line_item_id) {
         // The order total first: it finds the order through the line, so the line must still exist.

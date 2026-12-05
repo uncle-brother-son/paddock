@@ -90,9 +90,11 @@ import { ApiError } from '@/server/http/errors'
 import { CUSTOMER_CANCEL_WORDS } from '@/server/rules/customer/cancel-words'
 import { PAYMENT_RETRY_HOLDS_LAPSE_MINUTES, RECENT_OPEN_RETRY_SQL } from '@/server/rules/memberships/retry-record'
 import { staffIdOf, type ClaimActor, type SystemActor } from '@/server/rules/refunds/pipeline'
+import { ADDON_CREDITS_BACK_WHILE_ACTIVE_SQL } from '@/server/rules/credits/addon-credits'
 import { startsWithinRealHours } from '@/server/rules/time/london-time'
 import {
   ADDON_INSIDE_24_HOURS_NOTE,
+  addonCreditPeriodOverNote,
   addonMembershipNotActiveNote,
   addonRemovalSummary,
   addonsAlreadyRemovedNote,
@@ -180,12 +182,16 @@ interface AddonRow {
   refunded_amount: string
   card_refunded_amount: string
   refund_method: string | null
+  /** W92c2 (WQ201): a credit line's period (its credits' generation) and how many of its credits were bonus. */
+  addon_credits_period_id: string | null
+  bonus_credits_used: number
 }
 
 const ADDON_LINES_SQL = `
 SELECT aol.id, aol.order_id, aol.quantity, aol.price_at_purchase::text AS price_at_purchase, aol.redemption_source,
        aol.redeemed_membership_id, a.name AS addon_name, aol.refunded_amount::text AS refunded_amount,
-       aol.card_refunded_amount::text AS card_refunded_amount, aol.refund_method
+       aol.card_refunded_amount::text AS card_refunded_amount, aol.refund_method,
+       aol.addon_credits_period_id, aol.bonus_credits_used
 FROM addon_order_lines aol
 JOIN addons a ON a.id = aol.addon_id
 WHERE aol.booking_id = $1::uuid AND aol.id = ANY($2::uuid[]) AND aol.removed_at IS NULL
@@ -692,17 +698,23 @@ async function cancelR1(tx: Tx, input: R1Input, options: R1Options, livemode: bo
       was: { refunded: row.refunded_amount, card: row.card_refunded_amount, method: row.refund_method },
     }
     if (isCreditLine(row) && !inside && row.redeemed_membership_id) {
-      const back = await tx.query<{ id: string }>(
-        `UPDATE customer_memberships
-         SET addon_credits_remaining = addon_credits_remaining + $1::int, updated_at = now()
-         WHERE id = $2::uuid AND subscription_status = 'active'
-           AND (cancel_effective_date IS NULL OR cancel_effective_date >= (now() AT TIME ZONE 'Europe/London')::date)
-         RETURNING id`,
-        [row.quantity, row.redeemed_membership_id]
-      )
-      if (back.length > 0) {
-        line.creditsReturned = row.quantity
-        line.stamp = 'credit_returned'
+      // W92c2 (WQ201): each part back where it came from: the bonus part to bonus; the period part to the count only
+      // while it is still for the period the line was paid in (a new period since has reset it: that part is gone).
+      const fromBonus = Math.min(row.quantity, row.bonus_credits_used)
+      const back = (
+        await tx.query<{ period_back: number; bonus_back: number }>(ADDON_CREDITS_BACK_WHILE_ACTIVE_SQL, [
+          row.quantity - fromBonus,
+          fromBonus,
+          row.addon_credits_period_id,
+          row.redeemed_membership_id,
+        ])
+      )[0]
+      if (back) {
+        line.creditsReturned = back.period_back + back.bonus_back
+        if (back.bonus_back > 0) line.bonusReturned = back.bonus_back
+        if (row.addon_credits_period_id) line.periodId = row.addon_credits_period_id
+        if (back.period_back < row.quantity - fromBonus) result.notes.push(addonCreditPeriodOverNote(row.addon_name))
+        line.stamp = line.creditsReturned > 0 ? 'credit_returned' : 'none'
       } else {
         result.notes.push(addonMembershipNotActiveNote(row.addon_name))
         line.stamp = 'none'

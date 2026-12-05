@@ -784,8 +784,18 @@ function creditRows(input: BagQuoteInput, facts: BasketFacts & BagExtras, quote:
   let addOns: CreditRow | null = null
   if (own?.is_herd) {
     const used = bookingsKept.reduce((sum, booking) => sum + booking.addons.filter((addon) => addon.redemptionSource === 'membership_credit').reduce((inner, addon) => inner + addon.quantity, 0), 0)
+    // W92c2 (WQ201): the period's own are spent first, then bonus. `left`: the period's own after this order; `bonus`:
+    // the bonus left after it, when there is some.
+    const fromPeriod = Math.min(used, Math.max(0, own.addon_credits_remaining))
+    const bonusLeft = Math.max(0, (own.bonus_addon_credits ?? 0) - (used - fromPeriod))
     // `of`: the plan's monthly allowance ("1/1 available this month"); none when the plan gives none (bonus credits only).
-    addOns = { used, left: Math.max(0, own.addon_credits_remaining - used), of: own.addons_included ? own.addons_included : null, boughtHere: false }
+    addOns = {
+      used,
+      left: Math.max(0, own.addon_credits_remaining - fromPeriod),
+      of: own.addons_included ? own.addons_included : null,
+      boughtHere: false,
+      ...(bonusLeft > 0 ? { bonus: bonusLeft } : {}),
+    }
   } else if (membershipLine && facts.plan && input.membership?.billing === 'yearly' && (facts.plan.addons_included ?? 0) > 0) {
     // W89d (WQ141): a yearly membership bought here is Herd from day one, so its add-on credits are this order's too.
     const of = facts.plan.addons_included ?? 0

@@ -415,6 +415,31 @@ export const AlternateCouldCover: Story = {
   },
 }
 
+/**
+ * W92c2 (WQ201), not drawn: the add-on row with bonus add-on credits left after the order ("+ 2 bonus"), and with only a
+ * bonus left where the plan gives none ("2 bonus left"). Words for Wayne. On a phone the note wraps inside the row.
+ */
+export const AlternateBonusAddOnCredits: Story = {
+  name: 'AlternatePaymentMethods, bonus add-on credits (W92c2, not drawn)',
+  render: () => (
+    <div className="flex flex-col gap-32">
+      <AlternatePaymentMethods {...credits({ credits: { ...ALL_CREDITS, addOns: { used: 1, left: 0, of: 1, boughtHere: false, covers: true, bonus: 2 } } })} />
+      <AlternatePaymentMethods {...credits({ credits: { ...NONE, addOns: { used: 1, left: 0, of: null, boughtHere: false, covers: true, bonus: 2 } } })} />
+    </div>
+  ),
+  play: async ({ canvas, canvasElement }) => {
+    await expect(canvas.getByText('1 used - 0/1 left this month + 2 bonus')).toBeVisible()
+    await expect(canvas.getByText('1 used - 2 bonus left')).toBeVisible()
+    await expect(canvasElement.scrollWidth).toBe(canvasElement.clientWidth)
+  },
+}
+
+export const AlternateBonusAddOnCreditsPhone: Story = {
+  ...AlternateBonusAddOnCredits,
+  name: 'AlternatePaymentMethods, bonus add-on credits, on a phone (W92c2, not drawn)',
+  globals: PHONE,
+}
+
 export const AlternateUntickedStaysOpen: Story = {
   name: 'AlternatePaymentMethods, a credit unticked',
   render: () => <AlternatePaymentMethods {...credits({ credits: ALL_CREDITS, allowed: { membership: true, sessionPass: false, addOns: true } })} />,

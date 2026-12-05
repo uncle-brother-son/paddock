@@ -111,7 +111,10 @@ export interface BasketMembershipCreditFacts {
 export interface BasketOwnMembershipFacts extends BasketMembershipCreditFacts {
   credits_allocated: number | null
   is_herd: boolean
+  /** The period's own add-on credits (W92c2: topped up each credit period). */
   addon_credits_remaining: number
+  /** W92c2 (WQ201): staff's bonus add-on credits, spent after the period's own. Absent in older fixtures: none. */
+  bonus_addon_credits?: number
   addons_included: number | null
 }
 
@@ -184,7 +187,10 @@ export interface BasketAddonCreditFacts {
   /** Belongs to this customer, active and not past a scheduled cancellation. */
   usable: boolean
   is_herd: boolean
+  /** The period's own add-on credits (W92c2: topped up each credit period). */
   addon_credits_remaining: number
+  /** W92c2 (WQ201): staff's bonus add-on credits, spent after the period's own. Absent in older fixtures: none. */
+  bonus_addon_credits?: number
 }
 
 export interface BasketEventFacts {
@@ -352,7 +358,8 @@ SELECT
 
   (SELECT jsonb_build_object('id', cm.id, 'is_unlimited', mcc.is_unlimited, 'credits_remaining', mcc.credits_remaining,
             'credits_allocated', mcc.credits_allocated, 'is_herd', cm.is_herd,
-            'addon_credits_remaining', cm.addon_credits_remaining, 'addons_included', mp.addons_included)
+            'addon_credits_remaining', cm.addon_credits_remaining, 'bonus_addon_credits', cm.bonus_addon_credits,
+            'addons_included', mp.addons_included)
    FROM customer_memberships cm
    JOIN membership_plans mp ON mp.id = cm.plan_id
    LEFT JOIN membership_current_credits mcc ON mcc.membership_id = cm.id
@@ -399,7 +406,7 @@ SELECT
             'usable', cm.customer_id IS NOT DISTINCT FROM $1::uuid AND cm.subscription_status = 'active'
                       AND (cm.cancel_effective_date IS NULL OR cm.cancel_effective_date >= (SELECT today FROM london)),
             'is_herd', cm.is_herd,
-            'addon_credits_remaining', cm.addon_credits_remaining))
+            'addon_credits_remaining', cm.addon_credits_remaining, 'bonus_addon_credits', cm.bonus_addon_credits))
    FROM customer_memberships cm WHERE cm.id = ANY($12::uuid[])) AS addon_credits,
 
   (SELECT jsonb_agg(jsonb_build_object(

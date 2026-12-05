@@ -90,20 +90,34 @@ const GOOD = { creditType: 'session', amount: 1, reason: 'Goodwill after a cold 
 
 interface State {
   allocated: number
+  /** The period's own add-on credits. */
   addon: number
+  /** W92c2 (WQ201): the bonus add-on credits (staff's adjustments move these first). */
+  bonus: number
   isHerd: boolean
   override: boolean | null
   adjustments: Array<{ credit_type: string; amount: number; reason: string; staff_id: string | null }>
   audit: Array<{ action: string; actor_id: string; details: Record<string, unknown> }>
 }
 async function state(membershipId: string = ID.membership): Promise<State> {
-  const [membership] = await db.query<{ addon: number; is_herd: boolean; herd_override: boolean | null }>('SELECT addon_credits_remaining AS addon, is_herd, herd_override FROM customer_memberships WHERE id = $1', [membershipId])
+  const [membership] = await db.query<{ addon: number; bonus: number; is_herd: boolean; herd_override: boolean | null }>(
+    'SELECT addon_credits_remaining AS addon, bonus_addon_credits AS bonus, is_herd, herd_override FROM customer_memberships WHERE id = $1',
+    [membershipId]
+  )
   const [period] = await db.query<{ allocated: number }>('SELECT credits_allocated AS allocated FROM membership_current_credits WHERE membership_id = $1', [membershipId])
   const adjustments = await db.query<State['adjustments'][number]>('SELECT credit_type, amount, reason, staff_id::text AS staff_id FROM membership_credit_adjustments WHERE membership_id = $1 ORDER BY created_at, id', [membershipId])
   const audit = await db.query<State['audit'][number]>(`SELECT action, actor_id, details FROM audit_log WHERE entity_type = 'membership' AND entity_id = $1 ORDER BY at, ctid`, [membershipId])
-  return { allocated: period?.allocated ?? -1, addon: membership?.addon ?? -1, isHerd: membership?.is_herd ?? false, override: membership?.herd_override ?? null, adjustments, audit }
+  return {
+    allocated: period?.allocated ?? -1,
+    addon: membership?.addon ?? -1,
+    bonus: membership?.bonus ?? -1,
+    isHerd: membership?.is_herd ?? false,
+    override: membership?.herd_override ?? null,
+    adjustments,
+    audit,
+  }
 }
-const UNTOUCHED: State = { allocated: 4, addon: 2, isHerd: true, override: null, adjustments: [], audit: [] }
+const UNTOUCHED: State = { allocated: 4, addon: 2, bonus: 0, isHerd: true, override: null, adjustments: [], audit: [] }
 
 /** A booking of Mo's paid with a session credit of this period (as New Order writes one), on a day of its own. */
 async function creditBooking(day: number): Promise<void> {
@@ -199,7 +213,8 @@ describe('the credits route: every refusal, with its words, and nothing changed'
       async () => {
         expect(refusal(await adjust(GOOD))).toBe(`409 CONFLICT unlimited: ${MEMBERSHIP_CREDIT_WORDS.unlimited}`)
         expect((await state()).allocated).toBe(4)
-        expect((await adjust({ ...GOOD, creditType: 'addon' })).body).toMatchObject({ ok: true, data: { addon_credits_remaining: 3 } })
+        // W92c2 (WQ201): staff's +1 is a bonus credit.
+        expect((await adjust({ ...GOOD, creditType: 'addon' })).body).toMatchObject({ ok: true, data: { addon_credits_remaining: 2, bonus_addon_credits: 1 } })
       },
       (seedDb) => seedDb.query('UPDATE membership_plans SET is_unlimited = true WHERE id = $1', [ID.plan]).then(() => undefined)
     )
@@ -216,7 +231,7 @@ describe('the credits route: every refusal, with its words, and nothing changed'
           expect(refusal(await adjust(GOOD)), prepare).toBe(`409 CONFLICT no_current_period: ${MEMBERSHIP_CREDIT_WORDS.noCurrentPeriod}`)
           expect((await db.query<{ n: number }>('SELECT COALESCE(sum(credits_allocated), 0)::int AS n FROM membership_credit_periods WHERE membership_id = $1', [ID.membership]))[0]?.n).toBe(prepare.startsWith('DELETE') ? 0 : 4)
           expect((await state()).adjustments).toEqual([])
-          expect((await adjust({ ...GOOD, creditType: 'addon' })).body).toMatchObject({ ok: true, data: { addon_credits_remaining: 3 } })
+          expect((await adjust({ ...GOOD, creditType: 'addon' })).body).toMatchObject({ ok: true, data: { addon_credits_remaining: 2, bonus_addon_credits: 1 } })
         },
         // Test data only: each statement is a literal above.
         (seedDb) => seedDb.query(prepare, [ID.membership]).then(() => undefined)
@@ -248,7 +263,7 @@ describe('the credits route: every refusal, with its words, and nothing changed'
       expect(refusal(await adjust({ ...GOOD, creditType: 'addon', amount: -5 }))).toBe('409 CONFLICT addon_below_zero: Adjustment rejected: the membership would be left with minus 3 add-on credit(s), below zero.')
       expect(refusal(await adjust({ ...GOOD, creditType: 'addon', amount: -3 }))).toBe(`409 CONFLICT addon_below_zero: ${MEMBERSHIP_CREDIT_NEW_WORDS.addonBelowZero(-1)}`)
       expect(await state()).toEqual(UNTOUCHED)
-      expect((await adjust({ ...GOOD, creditType: 'addon', amount: -2 })).body.data).toEqual({ addon_credits_remaining: 0 })
+      expect((await adjust({ ...GOOD, creditType: 'addon', amount: -2 })).body.data).toEqual({ addon_credits_remaining: 0, bonus_addon_credits: 0 })
       expect(refusal(await adjust({ ...GOOD, creditType: 'addon', amount: -1 }))).toBe(`409 CONFLICT addon_below_zero: ${MEMBERSHIP_CREDIT_NEW_WORDS.addonBelowZero(-1)}`)
       expect((await state()).addon).toBe(0)
       // Session credits have no such floor of their own: with none used, the allocation can come down to 0.
@@ -282,21 +297,43 @@ describe('the credits route: what a press that goes through writes', () => {
     })
   })
 
+  // W92c2 (WQ201; Wayne, 4 Dec 2026): staff's add-on credits are bonus: +N adds to the bonus; −N takes from the bonus
+  // first, then from the period's own. The balance before and after (the audit row's) is both together.
   it('add-on credits up and down: the balance moved from what is there, the record and its audit row; the period is not touched', async () => {
     await seeded(async () => {
-      expect((await adjust({ creditType: 'addon', amount: 3, reason: 'Goodwill' })).body.data).toEqual({ addon_credits_remaining: 5 })
-      expect((await adjust({ creditType: 'addon', amount: -1, reason: 'One too many' })).body.data).toEqual({ addon_credits_remaining: 4 })
+      expect((await adjust({ creditType: 'addon', amount: 3, reason: 'Goodwill' })).body.data).toEqual({ addon_credits_remaining: 2, bonus_addon_credits: 3 })
+      expect((await adjust({ creditType: 'addon', amount: -1, reason: 'One too many' })).body.data).toEqual({ addon_credits_remaining: 2, bonus_addon_credits: 2 })
       const after = await state()
-      expect(after.addon).toBe(4)
+      expect([after.addon, after.bonus]).toEqual([2, 2])
       expect(after.allocated).toBe(4)
       expect(after.adjustments).toEqual([
         { credit_type: 'addon', amount: 3, reason: 'Goodwill', staff_id: ID.staff },
         { credit_type: 'addon', amount: -1, reason: 'One too many', staff_id: ID.staff },
       ])
       expect(after.audit.map((row) => row.details)).toEqual([
-        { creditType: 'addon', amount: 3, reason: 'Goodwill', before: 2, after: 5, adjustmentId: expect.any(String) },
-        { creditType: 'addon', amount: -1, reason: 'One too many', before: 5, after: 4, adjustmentId: expect.any(String) },
+        { creditType: 'addon', amount: 3, reason: 'Goodwill', before: 2, after: 5, bonus: { before: 0, after: 3 }, adjustmentId: expect.any(String) },
+        { creditType: 'addon', amount: -1, reason: 'One too many', before: 5, after: 4, bonus: { before: 3, after: 2 }, adjustmentId: expect.any(String) },
       ])
+    })
+  })
+
+  it('W92c2 (WQ201): a −N larger than the bonus takes all the bonus, then the rest from the period\'s own; refused only below zero of both together', async () => {
+    await seeded(async () => {
+      expect((await adjust({ creditType: 'addon', amount: 1, reason: 'Goodwill' })).body.data).toEqual({ addon_credits_remaining: 2, bonus_addon_credits: 1 })
+      // 3 held (2 + 1 bonus): −4 is refused, in the words it always had for the balance as a whole.
+      expect(refusal(await adjust({ creditType: 'addon', amount: -4, reason: 'Too many' }))).toBe(`409 CONFLICT addon_below_zero: ${MEMBERSHIP_CREDIT_NEW_WORDS.addonBelowZero(-1)}`)
+      expect((await adjust({ creditType: 'addon', amount: -2, reason: 'Taken back' })).body.data).toEqual({ addon_credits_remaining: 1, bonus_addon_credits: 0 })
+      const after = await state()
+      expect([after.addon, after.bonus, after.allocated]).toEqual([1, 0, 4])
+      expect(after.audit.map((row) => row.details).at(-1)).toEqual({
+        creditType: 'addon',
+        amount: -2,
+        reason: 'Taken back',
+        before: 3,
+        after: 1,
+        bonus: { before: 1, after: 0 },
+        adjustmentId: expect.any(String),
+      })
     })
   })
 
@@ -320,7 +357,7 @@ describe('the credits route: what a press that goes through writes', () => {
   it('no upper limit (lead call L14): +500 session credits and +500 add-on credits go through', async () => {
     await seeded(async () => {
       expect((await adjust({ ...GOOD, amount: 500 })).body.data).toMatchObject({ period: { credits_allocated: 504 } })
-      expect((await adjust({ ...GOOD, creditType: 'addon', amount: 500 })).body.data).toEqual({ addon_credits_remaining: 502 })
+      expect((await adjust({ ...GOOD, creditType: 'addon', amount: 500 })).body.data).toEqual({ addon_credits_remaining: 2, bonus_addon_credits: 500 })
     })
   })
 })
@@ -330,7 +367,7 @@ describe('the credits route: a repeated press (FB9) and a record that fails (FB8
     await seeded(async () => {
       for (const [creditType, data] of [
         ['session', { period: { period_id: ID.creditPeriod, credits_allocated: 6, credits_used: 0, period_start: '2026-11-10', period_end: '2026-12-09' } }],
-        ['addon', { addon_credits_remaining: 4 }],
+        ['addon', { addon_credits_remaining: 2, bonus_addon_credits: 2 }],
       ] as const) {
         const key = crypto.randomUUID()
         const first = await adjust({ ...GOOD, creditType, amount: 2 }, { key })
@@ -343,7 +380,7 @@ describe('the credits route: a repeated press (FB9) and a record that fails (FB8
       }
       const after = await state()
       expect(after.allocated).toBe(6)
-      expect(after.addon).toBe(4)
+      expect([after.addon, after.bonus]).toEqual([2, 2])
       expect(after.adjustments).toHaveLength(2)
       expect(after.audit).toHaveLength(2)
     })
@@ -387,9 +424,9 @@ describe('the credits route: a repeated press (FB9) and a record that fails (FB8
           expect(await state()).toEqual(UNTOUCHED)
         }
         expect((await adjust({ ...GOOD, amount: 2 })).body.data).toMatchObject({ period: { credits_allocated: 6 } })
-        expect((await adjust({ ...GOOD, creditType: 'addon', amount: 2 })).body.data).toEqual({ addon_credits_remaining: 4 })
+        expect((await adjust({ ...GOOD, creditType: 'addon', amount: 2 })).body.data).toEqual({ addon_credits_remaining: 2, bonus_addon_credits: 2 })
         const after = await state()
-        expect([after.allocated, after.addon, after.adjustments.length, after.audit.length]).toEqual([6, 4, 2, 2])
+        expect([after.allocated, after.addon, after.bonus, after.adjustments.length, after.audit.length]).toEqual([6, 2, 2, 2, 2])
       })
     }
   })

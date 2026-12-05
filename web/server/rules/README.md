@@ -384,7 +384,8 @@ behind a press key, and has no switch kind.
   column the old `cm.*` and `csp.*` gave but `order_line_item_id`, which no screen reads and W36's contract left out
   (`CUSTOMER_MEMBERSHIP_COLUMNS`, `CUSTOMER_PASS_COLUMNS`, `CUSTOMER_COLUMNS_NOT_SENT`, held to the saved schema by
   `customers.test.ts`: a new column on either table fails the test until someone decides whether staff see it).
-  From W40 the membership rows are read by `memberships/list.ts`, with the Subscriptions list.
+  From W40 the membership rows are read by `memberships/list.ts`, with the Subscriptions list. W92c2 (WQ201):
+  `addon_credits_period_id` (migration 042) is not sent either: the Worker's own bookkeeping, no screen reads it.
 - `memberships/payment-date-status.ts`: why "Change payment date" is refused on a membership row, for the profile
   and, from W40, the Subscriptions list. Ported from the read part of the staff app's `shared/membershipPaymentDate.ts`.
   From W41 it is the rule's one home (the quote and the press read it too), with one change: a pending change holds
@@ -4496,12 +4497,69 @@ the rule is `customer/account-memberships.ts`; the customer is always the token'
   membership an unpaid order sold is listed nowhere; a session a period's credit paid for is counted in "left" while an
   unpaid checkout holds it (its credit is held) but not named, and a booking to pay that one holds is not counted.
 - **R1, R12, L-A1**: never the subscription's or the customer's Stripe ids, the Herd override, a payment date change's
-  fields, bonus add-on credits, notes or staff.
+  fields, notes or staff. (W92c left out bonus add-on credits too; from W92c2, WQ201, they are spendable, so the read
+  sends them: `addOnCredits.bonus`.)
 - Noticed (the W92c report): nothing refills add-on credits each month (`addon_credits_remaining` is set at purchase and
-  only spent, given back or changed by staff); and the database gives a credit period only from its first day, so the
-  next period is never there ahead of time.
+  only spent, given back or changed by staff): W92c2 (migration 042) tops them up each credit period; and the database
+  gives a credit period only from its first day, so the next period is never there ahead of time.
 - Tests: `customer/account-memberships.test.ts` (every state; a date change waiting; eleven memberships in their order;
   the four ways to end; unlimited and yearly; the Herd day at a month's end, by hand and with the setting changed;
   add-on credits; London's date in summer; WQ103 each way; another customer's id ignored and no token refused; no staff
   field; the next try from the fake Stripe: summer and winter days, none, unknown six ways, reads only, no Stripe for a
   customer with no failed payment). The fake's renewal invoice now has `next_payment_attempt` (`setNextPaymentAttempt`).
+
+## Add-on credits each credit period, and the bonus (W92c2, migration 042)
+
+Brief W92c2 (WQ201, Wayne 4 Dec 2026; staff +N and −N: Wayne's "Bonus" answer the same day). Migration 042 is not
+applied by the brief: the lead applies it, with Wayne's yes, before batch 1's push, and the Worker goes the same day.
+
+- **Two counts on the membership.** `customer_memberships.addon_credits_remaining` is the credit period's own:
+  042's `allocate_membership_credit_periods()` sets it to the plan's `addons_included` whenever it gives a membership a
+  new credit period after its first (set, not added: unused ones don't roll over, as session credits don't) and names
+  that period in `addon_credits_period_id` (null until the first top-up: what the purchase gave). `bonus_addon_credits`
+  is what staff gave: never reset (it rolls over until spent) and never touched by the top-up. The Herd rule is as
+  before (only a Herd member spends either; a member not yet in the Herd is topped up all the same). The count stays on
+  the membership, rather than one count per period on `membership_credit_periods`, because every reader and writer
+  already uses it (the claims, the staff dialog, the Customers page, the website): one column names the period it is
+  for, and each line records where its credits came from.
+- **The spend order** (`credits/addon-credits.ts`): the period's own first, then the bonus, line by line in the order
+  given (`bonusPerLine`). A claim is one guarded UPDATE (`CLAIM_ADDON_CREDITS_SQL`: Herd, enough of each, and bonus only
+  once the period's own are all taken). A line paid with them records `addon_order_lines.addon_credits_period_id` (the
+  membership's when spent) and `bonus_credits_used`: New Order and the website through `write-booking.ts`
+  (`place-order.ts`'s `addonPeriodLeft`, from the basket's facts), Add Guest through `bookings/add-guest.ts`
+  (`ADDON_COUNT_SQL` under the membership's lock, then the claim). What a member can spend (credit options, the
+  basket's checks, the checkout's choice) is both together (`spendable`).
+- **Every give-back puts each part where it came from**: the bonus part to the bonus always; the period part to the
+  count only while the count is still for the period it was spent in (`IS NOT DISTINCT FROM`, so a credit spent before
+  the first top-up goes back until that top-up). Remove add-on and Cancel & Refund (`ADDON_CREDITS_BACK_WHILE_ACTIVE_SQL`,
+  an active membership only, as before): a line whose month has passed says so (`addonCreditPeriodOverNote`) and,
+  nothing back, is stamped `none`; their claims record `bonusReturned` and `periodId`, so a refused card refund's undo
+  takes back exactly what was given (`TAKE_ADDON_CREDITS_BACK_SQL`: never below zero, and none of the period part once a
+  new period has reset it). The reader and Add Guest flows' undo reads the snapshot's `from_bonus` and `period_id`
+  (`ADDON_CREDITS_BACK_SQL`); an undone order and a held order closed by hand read the lines themselves
+  (`addonCreditsBackFromLines`).
+- **Staff +N and −N** (`memberships/credits.ts`): +N gives bonus credits (they roll over); −N takes the bonus first,
+  then the period's own, never below zero of both together. The dialog's words are unchanged; the answer carries
+  `bonus_addon_credits` and the audit row `bonus: { before, after }`.
+- **What screens read.** The checkout's add-on row: `left` and `of` the period's own after this order, `bonus` the bonus
+  left after it ("1 used - 0/1 left this month + 2 bonus"; "1 used - 2 bonus left" with a plan that gives none). The
+  account's Membership card: `addOnCredits.bonus` ("1 of 1 left + 2 bonus"; "2 bonus credits"). Staff: the Customers
+  page already shows "(+N bonus)", and New Order's picker counts both; `addon_credits_period_id` is never sent
+  (`CUSTOMER_COLUMNS_NOT_SENT`).
+- **Locks.** The function now also updates the rows of the memberships it gives a new period, inside its own
+  statement. Inside an order's transaction (a buy-new T1, or a reader membership's finalise) it can wait on another
+  member's row, or rarely deadlock, only on the day that member's new period is due and before the hourly job has given
+  it: T1 tries again once (`inTransaction`), and a claim made from a read taken before a top-up refuses (it fails safe).
+- **The window.** Between 042 and the Worker's push, the Worker of the day writes lines with no period and gives a
+  returned credit back to the count whatever the period: push the Worker the same day.
+- Tests: `credits/addon-credits-routes.test.ts` (through the routes: the spend order and each line's record in New
+  Order; Add Guest and its declined flow; Remove add-on and Cancel & Refund within the month and after a real top-up; a
+  refused card refund's undo; a declined New Order; a reader cancel, within the month and after a top-up; a held order
+  closed by hand), `credits/addon-credits.test.ts`, `testing/migration-042.test.ts` (the file and its Down; the saved
+  schema carries it; the top-up cases, a rerun, the ineligible, mark_paid and the hourly job; the claim's guards;
+  returns each way; the CHECKs; the worker role), `orders/place-order-postgres.test.ts` (the booking writer's claim on
+  real Postgres: no bonus while the period's own are left, and nothing claimed when either count is short of the split),
+  `orders/checkout-quote.test.ts` (the row), `memberships/credits.test.ts` and
+  `credits-postgres.test.ts` (+N and −N), `customer/account-memberships.test.ts`, `lib/account/membership.test.ts`,
+  `lib/checkout/checkout.test.ts`; the stories (Account/Membership "Bonus add-on credits", and at 320; PaymentSection's
+  bonus row, and on a phone). Each new test fails on the code before W92c2 (but the new helper's own file).

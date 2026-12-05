@@ -127,11 +127,15 @@ export const CHECKOUT_COPY = {
   storeCreditAvailable: (amount: string): string => `${amount} available`,
   /**
    * WQ129: a credit row says what this order uses and what is left after it. Not drawn (Figma: "3/4 available this
-   * month", "2/5 available"): the lead's draft from Figma's own words, for Wayne.
+   * month", "2/5 available"): the lead's draft from Figma's own words, for Wayne. W92c2 (WQ201): the add-on row adds
+   * the bonus add-on credits left after it, when there are some ("1 used - 0/1 left this month + 2 bonus"); with a plan
+   * that gives none and none of the period's own left, only the bonus ("1 used - 2 bonus left"). Not drawn: for Wayne.
    */
-  creditUsed: (used: number, left: number | null, of: number | null, monthly: boolean): string => {
+  creditUsed: (used: number, left: number | null, of: number | null, monthly: boolean, bonus = 0): string => {
+    if (bonus > 0 && of === null && (left ?? 0) === 0) return `${used} used - ${bonus} bonus left`
     const after = left === null ? null : of === null ? `${left} left` : `${left}/${of} left`
-    return [`${used} used`, after === null ? null : `${after}${monthly ? ' this month' : ''}`].filter(Boolean).join(' - ')
+    const plus = bonus > 0 ? ` + ${bonus} bonus` : ''
+    return [`${used} used`, after === null ? null : `${after}${monthly ? ' this month' : ''}${plus}`].filter(Boolean).join(' - ')
   },
   /** Not drawn: the store credit stepper's name for a screen reader. */
   storeCreditAmount: 'Store credit to use',

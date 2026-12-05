@@ -29,7 +29,9 @@ CREATE TABLE public.addon_order_lines (
   removed_by uuid,
   refunded_amount numeric(10,2) DEFAULT 0 NOT NULL,
   card_refunded_amount numeric(10,2) DEFAULT 0 NOT NULL,
-  refund_method text
+  refund_method text,
+  addon_credits_period_id uuid,
+  bonus_credits_used integer DEFAULT 0 NOT NULL
 );
 
 CREATE TABLE public.addons (
@@ -152,7 +154,8 @@ CREATE TABLE public.customer_memberships (
   billing_frequency text,
   cancel_effective_date date,
   is_herd boolean DEFAULT false NOT NULL,
-  herd_override boolean
+  herd_override boolean,
+  addon_credits_period_id uuid
 );
 
 CREATE TABLE public.customer_session_passes (
@@ -730,7 +733,21 @@ begin
     from periods
     where period_start <= today and period_end >= today
     on conflict (membership_id, period_start) do nothing
-    returning 1
+    returning id, membership_id, period_start
+  ), topped_up as (
+    -- 042 (WQ201): a new period after the membership's first sets its add-on credits to the plan's allowance (unused
+    -- ones don't carry over) and names the period they are for. Bonus add-on credits are left as they are. The first
+    -- period keeps what the purchase gave.
+    update customer_memberships cm
+    set addon_credits_remaining = coalesce(p.addons_included, 0),
+        addon_credits_period_id = ins.id,
+        updated_at = now()
+    from ins, membership_plans p
+    where cm.id = ins.membership_id
+      and p.id = cm.plan_id
+      and exists (select 1 from membership_credit_periods earlier
+                  where earlier.membership_id = ins.membership_id and earlier.period_start < ins.period_start)
+    returning cm.id
   )
   select count(*) into inserted from ins;
   return inserted;
@@ -1418,6 +1435,7 @@ END;
 $function$;
 
 -- Primary keys, unique, check and exclusion constraints (a view's GROUP BY can rely on a primary key)
+ALTER TABLE public.addon_order_lines ADD CONSTRAINT addon_order_lines_bonus_credits_used_check CHECK (((bonus_credits_used >= 0) AND (bonus_credits_used <= quantity)));
 ALTER TABLE public.addon_order_lines ADD CONSTRAINT addon_order_lines_card_refunded_amount_check CHECK ((card_refunded_amount >= (0)::numeric));
 ALTER TABLE public.addon_order_lines ADD CONSTRAINT addon_order_lines_card_within_refunded_check CHECK ((card_refunded_amount <= refunded_amount));
 ALTER TABLE public.addon_order_lines ADD CONSTRAINT addon_order_lines_pkey PRIMARY KEY (id);
@@ -1455,6 +1473,7 @@ ALTER TABLE public.bookings ADD CONSTRAINT bookings_refund_owed_amount_check CHE
 ALTER TABLE public.bookings ADD CONSTRAINT bookings_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'confirmed'::text, 'payment_needed'::text, 'cancelled'::text, 'completed'::text, 'no-show'::text])));
 ALTER TABLE public.closed_dates ADD CONSTRAINT closed_dates_pkey PRIMARY KEY (closed_on);
 ALTER TABLE public.customer_memberships ADD CONSTRAINT customer_memberships_addon_credits_remaining_check CHECK ((addon_credits_remaining >= 0));
+ALTER TABLE public.customer_memberships ADD CONSTRAINT customer_memberships_bonus_addon_credits_check CHECK ((bonus_addon_credits >= 0));
 ALTER TABLE public.customer_memberships ADD CONSTRAINT customer_memberships_pkey PRIMARY KEY (id);
 ALTER TABLE public.customer_memberships ADD CONSTRAINT customer_memberships_stripe_subscription_id_key UNIQUE (stripe_subscription_id);
 ALTER TABLE public.customer_memberships ADD CONSTRAINT customer_memberships_subscription_status_check CHECK ((subscription_status = ANY (ARRAY['active'::text, 'paused'::text, 'cancelled'::text, 'past_due'::text])));

@@ -48,7 +48,7 @@ export function AlternatePaymentMethods({ credits, storeCredit, allowed, onAllow
         checked={allowed[key] && !coversNothing}
         disabled={coversNothing}
         onChange={(on) => onAllowed({ [key]: on })}
-        note={COPY.creditUsed(credit.used, credit.left, credit.of, monthly)}
+        note={COPY.creditUsed(credit.used, credit.left, credit.of, monthly, credit.bonus ?? 0)}
       >
         {words}
       </Checkbox>

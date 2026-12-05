@@ -67,6 +67,11 @@ export interface BookingAddonToWrite {
   priceAtPurchase: number
   redemptionSource: 'paid' | 'membership_credit'
   redeemedMembershipId: string | null
+  /**
+   * W92c2 (WQ201): of a credit line's `quantity`, the credits from its membership's bonus (after the period's own:
+   * credits/addon-credits.ts). Missing: none.
+   */
+  bonusCreditsUsed?: number
 }
 
 /** W86c1: one booking's order line and its add-ons. */
@@ -88,8 +93,8 @@ export interface BookingOrderPart extends BookingLinePart {
   orderId: string
   /** The clock the order's other lines were written from, as text, so this line sorts among them. */
   linesAt: string
-  /** Add-on credits to draw, one entry per membership. */
-  credits: ReadonlyArray<{ membershipId: string; quantity: number }>
+  /** Add-on credits to draw, one entry per membership (W92c2: `fromBonus` of them from its bonus; missing, none). */
+  credits: ReadonlyArray<{ membershipId: string; quantity: number; fromBonus?: number }>
 }
 
 /** W86c1: the order's part of every booking it writes: each booking's line (in the same order), and the add-on credits of all of them. */
@@ -97,8 +102,11 @@ export interface BookingsOrderPart {
   orderId: string
   linesAt: string
   lines: readonly BookingLinePart[]
-  /** One entry per membership, for every booking's add-ons together: one claim each for the whole order. */
-  credits: ReadonlyArray<{ membershipId: string; quantity: number }>
+  /**
+   * One entry per membership, for every booking's add-ons together: one claim each for the whole order. W92c2 (WQ201):
+   * `fromBonus` of `quantity` from the membership's bonus, once its period's own are all taken (missing: none).
+   */
+  credits: ReadonlyArray<{ membershipId: string; quantity: number; fromBonus?: number }>
 }
 
 /**
@@ -129,6 +137,10 @@ export interface BookingsOrderPart {
  * With an order (W07), the same statement writes each booking's order line, its add-ons with their
  * order, and the add-on credits they draw (one claim per membership for the whole order), as the order's statement did
  * in W06. A line's created_at comes from the clock the order's other lines used, so it keeps its place among them.
+ * W92c2 (WQ201): each membership's claim is in two parts, its period's own credits and then its bonus (the caller's split,
+ * credits/addon-credits.ts), and the claim holds only with enough of each and no bonus taken while any of the period's
+ * own is left. Each credit line records the period the count was for (the claim's answer) and its credits from bonus,
+ * so a return gives each back where it came from.
  *
  * A promo (W09): createOrder took each seat's share off its written unit_price, and the booking's
  * share off price_paid, once createBooking had written them. Here they are written so, in the one
@@ -227,23 +239,29 @@ line AS (
 ),
 credits AS (
   UPDATE customer_memberships m
-  SET addon_credits_remaining = m.addon_credits_remaining - x.quantity, updated_at = now()
-  FROM jsonb_to_recordset($7::jsonb) AS x(membership_id uuid, quantity int)
-  WHERE m.id = x.membership_id AND m.addon_credits_remaining >= x.quantity AND m.is_herd = true
+  SET addon_credits_remaining = m.addon_credits_remaining - x.from_period, bonus_addon_credits = m.bonus_addon_credits - x.from_bonus,
+      updated_at = now()
+  FROM jsonb_to_recordset($7::jsonb) AS x(membership_id uuid, from_period int, from_bonus int)
+  WHERE m.id = x.membership_id AND m.addon_credits_remaining >= x.from_period AND m.bonus_addon_credits >= x.from_bonus
+    AND (x.from_bonus = 0 OR m.addon_credits_remaining = x.from_period) AND m.is_herd = true
     AND EXISTS (SELECT 1 FROM booking)
-  RETURNING m.id
+  RETURNING m.id, m.addon_credits_period_id
 ),
 booking_addons AS (
   INSERT INTO addon_order_lines
-    (booking_id, addon_id, quantity, price_at_purchase, sku_at_purchase, redemption_source, redeemed_membership_id, order_id, created_at)
+    (booking_id, addon_id, quantity, price_at_purchase, sku_at_purchase, redemption_source, redeemed_membership_id, order_id, created_at,
+     addon_credits_period_id, bonus_credits_used)
   SELECT booking.id, a.addon_id, a.quantity, a.price_at_purchase, COALESCE(ad.sku, ad.id::text), a.redemption_source,
-         a.redeemed_membership_id, $4::uuid, clock.at + a.position * interval '1 millisecond'
+         a.redeemed_membership_id, $4::uuid, clock.at + a.position * interval '1 millisecond',
+         drawn.addon_credits_period_id, a.bonus_credits_used
   FROM booking
   CROSS JOIN clock
   JOIN jsonb_to_recordset($8::jsonb)
-    AS a(booking_id uuid, position int, addon_id uuid, quantity int, price_at_purchase numeric, redemption_source text, redeemed_membership_id uuid)
+    AS a(booking_id uuid, position int, addon_id uuid, quantity int, price_at_purchase numeric, redemption_source text, redeemed_membership_id uuid,
+         bonus_credits_used int)
     ON a.booking_id = booking.id
   JOIN addons ad ON ad.id = a.addon_id
+  LEFT JOIN credits drawn ON a.redemption_source = 'membership_credit' AND drawn.id = a.redeemed_membership_id
   RETURNING id
 )
 SELECT (SELECT COALESCE(array_agg(id), '{}') FROM capacity) AS sessions_claimed,
@@ -332,7 +350,11 @@ export function bookingsParams(bookings: ReadonlyArray<BookingToWrite & { id: st
           return { booking_id: booking.id, position: line.linePosition, price: round2(line.linePrice), discount: round2(line.lineDiscount) }
         })
       : [],
-    (order?.credits ?? []).map((credit) => ({ membership_id: credit.membershipId, quantity: credit.quantity })),
+    (order?.credits ?? []).map((credit) => ({
+      membership_id: credit.membershipId,
+      from_period: credit.quantity - (credit.fromBonus ?? 0),
+      from_bonus: credit.fromBonus ?? 0,
+    })),
     order
       ? bookings.flatMap((booking, i) =>
           (order.lines[i]?.addons ?? []).map((addon) => {
@@ -345,6 +367,7 @@ export function bookingsParams(bookings: ReadonlyArray<BookingToWrite & { id: st
               price_at_purchase: addon.priceAtPurchase,
               redemption_source: addon.redemptionSource,
               redeemed_membership_id: addon.redeemedMembershipId,
+              bonus_credits_used: addon.bonusCreditsUsed ?? 0,
             }
           })
         )

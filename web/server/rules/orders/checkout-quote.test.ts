@@ -255,6 +255,26 @@ describe('the credit ticks (WQ129) and add-on credits (L17)', () => {
     expect([notHerd.bookings[0]?.addOns[0]?.charged, notHerd.checkout.credits.addOns]).toEqual(['5.00', null])
   })
 
+  it("W92c2 (WQ201): the bonus add-on credits the club gave are spent after the month's own, and the row says what is left of each", async () => {
+    // Mo's plan gives 1 add-on credit a month; Mo holds `own` of this month's and `bonus` the club gave.
+    const holding = (own: number, bonus: number) => [
+      `UPDATE membership_plans SET addons_included = 1 WHERE id = '${ID.plan}'`,
+      `UPDATE customer_memberships SET addon_credits_remaining = ${own}, bonus_addon_credits = ${bonus} WHERE id = '${ID.membership}'`,
+    ]
+    const towels = (quantity: number) => ({ bookings: [booking(DAY15, 1, { guests: [{ name: 'Mo Member' }], addOns: [{ addOn: 'towel', quantity }] })] })
+    const towel = (answer: BagQuoteOutput & { checkout: NonNullable<BagQuoteOutput['checkout']> }) => [answer.bookings[0]?.addOns[0]?.charged, answer.checkout.credits.addOns]
+    // One towel: the month's own; the bonus untouched.
+    expect(towel(await during(holding(1, 2), () => checkout(towels(1), MO)))).toEqual(['0.00', { used: 1, left: 0, of: 1, boughtHere: false, covers: true, bonus: 2 }])
+    // Three: the month's own, then both bonus credits; none of either left (no bonus on the row).
+    expect(towel(await during(holding(1, 2), () => checkout(towels(3), MO)))).toEqual(['0.00', { used: 3, left: 0, of: 1, boughtHere: false, covers: true }])
+    // The month's own spent: the bonus pays.
+    expect(towel(await during(holding(0, 2), () => checkout(towels(1), MO)))).toEqual(['0.00', { used: 1, left: 0, of: 1, boughtHere: false, covers: true, bonus: 1 }])
+    // Four: more than both together, so the line is paid (all or nothing), and both are left as they were.
+    expect(towel(await during(holding(1, 2), () => checkout(towels(4), MO)))).toEqual(['20.00', { used: 0, left: 1, of: 1, boughtHere: false, covers: false, bonus: 2 }])
+    // No bonus: the row as before.
+    expect(towel(await during(holding(1, 0), () => checkout(towels(1), MO)))).toEqual(['0.00', { used: 1, left: 0, of: 1, boughtHere: false, covers: true }])
+  })
+
   it('a membership bought here: unticked, its credit is not used either (the seat paid at its members\' price, WQ119)', async () => {
     const body = { bookings: [booking(DAY15, 1, { guests: [{ name: 'Ann New', dateOfBirth: '1990-02-02' }] })], membership: { membershipPlan: 'core-plan', billing: 'monthly' } }
     const unticked = await checkout({ ...body, credits: { membership: false, sessionPass: true, addOns: true } })

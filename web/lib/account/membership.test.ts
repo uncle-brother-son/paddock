@@ -237,6 +237,24 @@ describe('MembershipCard: what Figma doesn’t draw', () => {
     expect(card({ ...ACTIVE, addOnCredits: { left: 0, of: 1 } }).addOnCredits).toEqual({ tag: '0 credits', note: 'Unlocked when you join the Herd on the 12 March 2027' })
   })
 
+  it('W92c2 (WQ201): the bonus the club gave beside the month’s own; the bonus alone when the plan gives none and none are held', () => {
+    const herd = (addOnCredits: CustomerMembership['addOnCredits']) => card({ ...HERD_ONE_PERIOD, addOnCredits }).addOnCredits
+    const available = 'Available to spend in your next booking'
+    expect(herd({ left: 1, of: 1, bonus: 2 })).toEqual({ tag: '1 of 1 left + 2 bonus', note: available })
+    // The month's own all spent: the bonus is still there to spend.
+    expect(herd({ left: 0, of: 1, bonus: 2 })).toEqual({ tag: '0 of 1 left + 2 bonus', note: available })
+    expect(herd({ left: 0, of: null, bonus: 2 })).toEqual({ tag: '2 bonus credits', note: available })
+    expect(herd({ left: 0, of: null, bonus: 1 })).toEqual({ tag: '1 bonus credit', note: available })
+    expect(herd({ left: 3, of: 1, bonus: 1 })).toEqual({ tag: '3 credits + 1 bonus', note: available })
+    // While a payment has failed nothing is spendable: no note, the counts stay.
+    expect(card({ ...HERD_PAYMENT_FAILED, addOnCredits: { left: 0, of: 1, bonus: 2 } }).addOnCredits).toEqual({ tag: '0 of 1 left + 2 bonus', note: null })
+    // Before the Herd.
+    expect(card({ ...ACTIVE, addOnCredits: { left: 1, of: 1, bonus: 2 } }).addOnCredits).toEqual({ tag: '1 credit + 2 bonus', note: 'Unlocked when you join the Herd on the 12 March 2027' })
+    expect(card({ ...ACTIVE, addOnCredits: { left: 0, of: 1, bonus: 2 } }).addOnCredits).toEqual({ tag: '2 bonus credits', note: 'Unlocked when you join the Herd on the 12 March 2027' })
+    // An ended membership shows none.
+    expect(card({ ...ENDED, addOnCredits: { left: 0, of: 1, bonus: 2 } }).addOnCredits).toBeNull()
+  })
+
   it('the Herd set by the club’s hand: in it with no day, kept out with none', () => {
     expect(card(HERD_BY_HAND).rows[2]).toEqual(['Herd status', 'In the Herd'])
     expect(card(KEPT_OUT).rows[2]).toEqual(['Herd status', 'Not in the Herd'])

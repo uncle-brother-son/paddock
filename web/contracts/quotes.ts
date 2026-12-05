@@ -152,6 +152,10 @@ export const membershipCreditCandidateSchema = z.object({
   /** Null when no credit period covers today. */
   is_unlimited: z.boolean().nullable(),
   period_end: z.string().nullable(),
+  /**
+   * W92c2 (WQ201): the add-on credits that can be spent now: the period's own and the bonus staff gave, together (a
+   * spend takes the period's own first). The desk's picker shows it as "(N left)".
+   */
   addon_credits_remaining: z.number(),
   next_renewal_date: z.string().nullable(),
   is_herd: z.boolean(),

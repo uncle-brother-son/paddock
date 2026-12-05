@@ -21,10 +21,12 @@ import type { ApiErrorCode, RemoveAddonQuote, RemoveBookingAddonInput, RemoveBoo
 import { audit } from '@/server/audit'
 import type { Db, Queryable, Tx } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
+import { ADDON_CREDITS_BACK_WHILE_ACTIVE_SQL } from '@/server/rules/credits/addon-credits'
 import { startsWithinRealHours } from '@/server/rules/time/london-time'
 import {
   ADDON_INSIDE_24_HOURS_NOTE,
   addonCardRefundFailedMessage,
+  addonCreditPeriodOverNote,
   addonMembershipNotActiveNote,
   addonRemovalSummary,
   ISSUE_REFUNDS_NEEDED_MESSAGE,
@@ -81,12 +83,16 @@ interface LineRow {
   order_id: string | null
   removed: boolean
   session_started: boolean
+  /** W92c2 (WQ201): a credit line's period (its credits' generation) and how many of its credits were bonus. */
+  addon_credits_period_id: string | null
+  bonus_credits_used: number
 }
 
 // As the old lookup: a session counts as started once its London wall-clock start has passed.
 const LINE_SQL = `
 SELECT aol.id, aol.booking_id, a.name AS addon_name, aol.quantity, aol.price_at_purchase::text AS price_at_purchase,
        aol.redemption_source, aol.redeemed_membership_id, aol.order_id, aol.removed_at IS NOT NULL AS removed,
+       aol.addon_credits_period_id, aol.bonus_credits_used,
        (s.start_time AT TIME ZONE 'UTC') <= (now() AT TIME ZONE 'Europe/London') AS session_started
 FROM addon_order_lines aol
 JOIN addons a ON a.id = aol.addon_id
@@ -215,20 +221,24 @@ async function removeR1(
 
   if (!paid) {
     if (inside || !line.redeemed_membership_id) return removedWithNothingBack({ id: line.id, refunded: 0, card: 0, method: 'none' })
-    const released = await tx.query<{ id: string }>(
-      `UPDATE customer_memberships
-       SET addon_credits_remaining = addon_credits_remaining + $1::int, updated_at = now()
-       WHERE id = $2::uuid AND subscription_status = 'active'
-         AND (cancel_effective_date IS NULL OR cancel_effective_date >= (now() AT TIME ZONE 'Europe/London')::date)
-       RETURNING id`,
-      [line.quantity, line.redeemed_membership_id]
-    )
-    if (released.length === 0) {
+    // W92c2 (WQ201): each part back where it came from: the bonus part to bonus; the period part to the count only while
+    // it is still for the period the line was paid in (a new period since has reset it: that part is gone).
+    const fromBonus = Math.min(line.quantity, line.bonus_credits_used)
+    const released = (
+      await tx.query<{ period_back: number; bonus_back: number }>(ADDON_CREDITS_BACK_WHILE_ACTIVE_SQL, [
+        line.quantity - fromBonus,
+        fromBonus,
+        line.addon_credits_period_id,
+        line.redeemed_membership_id,
+      ])
+    )[0]
+    if (!released) {
       result.notes.push(addonMembershipNotActiveNote(line.addon_name))
       return removedWithNothingBack({ id: line.id, refunded: 0, card: 0, method: 'none' })
     }
-    result.creditsReturned = line.quantity
-    return removedWithNothingBack({ id: line.id, refunded: 0, card: 0, method: 'credit_returned' })
+    result.creditsReturned = released.period_back + released.bonus_back
+    if (released.period_back < line.quantity - fromBonus) result.notes.push(addonCreditPeriodOverNote(line.addon_name))
+    return removedWithNothingBack({ id: line.id, refunded: 0, card: 0, method: result.creditsReturned > 0 ? 'credit_returned' : 'none' })
   }
   if (choice === 'none' || refund <= 0) return removedWithNothingBack({ id: line.id, refunded: 0, card: 0, method: 'none' })
 

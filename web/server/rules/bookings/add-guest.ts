@@ -29,6 +29,7 @@ import type { Db, Queryable, Tx } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import type { StripeClient } from '@/server/stripe/client'
 import { stripeTiming } from '@/server/stripe/deadline'
+import { ADDON_COUNT_SQL, bonusPerLine, CLAIM_ADDON_CREDITS_SQL } from '@/server/rules/credits/addon-credits'
 import { amountChangedRefusal, cashDifferenceRefusal, exceedsAmount } from '@/server/rules/orders/amounts'
 import { COLLECT_DEADLINE_MS } from '@/server/rules/orders/collect-saved-card'
 import { addonPriceFor, addonPriceGap } from '@/server/rules/orders/catalog-price'
@@ -421,20 +422,26 @@ async function c1(tx: Tx, bookingId: string, input: AddBookingGuestInput, option
     )
     if (claimed.length === 0) throw refuse('CONFLICT', 'insufficient_capacity', undefined)
   }
-  const addonCredits: Array<{ membership_id: string; quantity: number }> = []
-  for (const line of addons) {
+  // W92c2 (WQ201): each line takes its membership's period credits first, then its bonus. The membership is locked
+  // above (lockAndLoadBooking), so the count read here is the one the claim changes. Each line records the period its
+  // credits were for and how many were bonus (`lineCredits`, by the line's place in `addons`), as the flow's undo does.
+  const addonCredits: Array<{ membership_id: string; quantity: number; from_bonus?: number; period_id?: string }> = []
+  const lineCredits: Array<{ periodId: string | null; bonus: number }> = addons.map(() => ({ periodId: null, bonus: 0 }))
+  for (const [i, line] of addons.entries()) {
     if (line.redemptionSource !== 'membership_credit' || !line.membershipId) continue
-    const taken = await tx.query(
-      `UPDATE customer_memberships SET addon_credits_remaining = addon_credits_remaining - $1::int, updated_at = now()
-       WHERE id = $2::uuid AND addon_credits_remaining >= $1::int AND is_herd = true
-       RETURNING id`,
-      [line.quantity, line.membershipId]
-    )
-    if (taken.length === 0) {
-      const why = (await tx.query<{ is_herd: boolean | null }>('SELECT is_herd FROM customer_memberships WHERE id = $1::uuid', [line.membershipId]))[0]
-      throw refuse('CONFLICT', why && why.is_herd !== true ? 'addon_membership_too_new' : 'insufficient_addon_membership_credit', undefined)
+    const counts = (await tx.query<{ addon_credits_remaining: number; is_herd: boolean | null }>(ADDON_COUNT_SQL, [line.membershipId]))[0]
+    const fromBonus = bonusPerLine(counts?.addon_credits_remaining ?? 0, [line.quantity])[0] ?? 0
+    const taken = (await tx.query<{ id: string; addon_credits_period_id: string | null }>(CLAIM_ADDON_CREDITS_SQL, [line.quantity - fromBonus, fromBonus, line.membershipId]))[0]
+    if (!taken) {
+      throw refuse('CONFLICT', counts && counts.is_herd !== true ? 'addon_membership_too_new' : 'insufficient_addon_membership_credit', undefined)
     }
-    addonCredits.push({ membership_id: line.membershipId, quantity: line.quantity })
+    lineCredits[i] = { periodId: taken.addon_credits_period_id, bonus: fromBonus }
+    addonCredits.push({
+      membership_id: line.membershipId,
+      quantity: line.quantity,
+      ...(fromBonus > 0 ? { from_bonus: fromBonus } : {}),
+      ...(taken.addon_credits_period_id ? { period_id: taken.addon_credits_period_id } : {}),
+    })
   }
   const description = addGuestDescription(bookingId, addingGuest, addons.length > 0)
   const storeCreditTransactionId =
@@ -505,13 +512,15 @@ async function c1(tx: Tx, bookingId: string, input: AddBookingGuestInput, option
   }
   // The add-on lines, in the order sent, on the order that paid for them (a card or reader flow's C2 links them).
   const addonLineIds: string[] = []
-  for (const line of addons) {
+  for (const [i, line] of addons.entries()) {
+    const drawn = lineCredits[i] ?? { periodId: null, bonus: 0 }
     const row = (
       await tx.query<{ id: string }>(
-        `INSERT INTO addon_order_lines (booking_id, addon_id, quantity, price_at_purchase, sku_at_purchase, redemption_source, redeemed_membership_id, order_id)
-         VALUES ($1::uuid, $2::uuid, $3::int, $4::numeric, $5::text, $6::text, $7::uuid, $8::uuid)
+        `INSERT INTO addon_order_lines (booking_id, addon_id, quantity, price_at_purchase, sku_at_purchase, redemption_source, redeemed_membership_id, order_id,
+                                        addon_credits_period_id, bonus_credits_used)
+         VALUES ($1::uuid, $2::uuid, $3::int, $4::numeric, $5::text, $6::text, $7::uuid, $8::uuid, $9::uuid, $10::int)
          RETURNING id`,
-        [bookingId, line.addonId, line.quantity, line.unitPrice, line.sku, line.redemptionSource, line.membershipId, orderId]
+        [bookingId, line.addonId, line.quantity, line.unitPrice, line.sku, line.redemptionSource, line.membershipId, orderId, drawn.periodId, drawn.bonus]
       )
     )[0]
     if (!row) throw new Error(`An add-on line on booking ${bookingId} was not written.`)

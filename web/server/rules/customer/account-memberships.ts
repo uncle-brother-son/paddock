@@ -78,7 +78,7 @@ SELECT m.id, mp.name, mp.level, m.billing_frequency, m.subscription_status,
        m.cancel_effective_date::text AS last_day, (m.cancel_effective_date + 1)::text AS end_date,
        to_char(rl.refunded_at AT TIME ZONE 'Europe/London', 'YYYY-MM-DD') AS refunded_on,
        ${LONDON_NOW_SQL}::date::text AS today,
-       mp.is_unlimited, COALESCE(mp.addons_included, 0) AS addons_included, m.addon_credits_remaining,
+       mp.is_unlimited, COALESCE(mp.addons_included, 0) AS addons_included, m.addon_credits_remaining, m.bonus_addon_credits,
        m.is_herd, (m.herd_override IS NULL) AS herd_by_rule, (${HERD_FROM_SQL})::text AS herd_from,
        (CASE WHEN m.billing_frequency = 'yearly' THEN mp.price_yearly ELSE mp.price_monthly END)::numeric(10,2)::text AS price,
        c.saved_card_brand, c.saved_card_last4,
@@ -137,6 +137,7 @@ interface MembershipFacts {
   is_unlimited: boolean
   addons_included: number
   addon_credits_remaining: number
+  bonus_addon_credits: number
   is_herd: boolean
   herd_by_rule: boolean
   herd_from: string | null
@@ -239,6 +240,17 @@ function periodOf(period: PeriodFacts): CustomerMembershipPeriod {
   }
 }
 
+/**
+ * The add-on credits: none once ended, or with a plan that gives none and nothing left. W92c2 (WQ201): `left` and `of`
+ * are the period's own (reset each credit period, as the session credits); `bonus`, the bonus staff gave that is left
+ * (spent after the period's own, never reset), only when there is some.
+ */
+function addOnCreditsOf(row: MembershipFacts, ended: boolean): CustomerMembership['addOnCredits'] {
+  const bonus = Math.max(0, Number(row.bonus_addon_credits ?? 0))
+  if (ended || (row.addons_included <= 0 && row.addon_credits_remaining <= 0 && bonus <= 0)) return null
+  return { left: row.addon_credits_remaining, of: row.addons_included > 0 ? row.addons_included : null, ...(bonus > 0 ? { bonus } : {}) }
+}
+
 /** Monthly: complete once no payment is due beyond the next renewal (W40: a cancel then ends at that renewal). */
 function minimumTermComplete(row: MembershipFacts): boolean {
   if (row.next_renewal_date === null) return false
@@ -266,7 +278,7 @@ function membershipOf(row: MembershipFacts, stripeSays: StripeSays | null): Cust
     endsOn,
     creditsResetOn: !ended && resetsOn !== null && (endsOn === null || resetsOn < endsOn) ? resetsOn : null,
     sessionCredits: periods,
-    addOnCredits: ended || (row.addons_included <= 0 && row.addon_credits_remaining <= 0) ? null : { left: row.addon_credits_remaining, of: row.addons_included > 0 ? row.addons_included : null },
+    addOnCredits: addOnCreditsOf(row, ended),
     herd: ended
       ? null
       : row.is_herd

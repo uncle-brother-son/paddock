@@ -50,7 +50,9 @@ const CANCEL_REASON = 'W92C-CANCEL-REASON'
 const STAFF_LAST_NAME = 'W92cStaffname'
 const STAFF_EMAIL = 'w92c-staff@example.com'
 const BIRTHDAY = '1990-01-01'
-const PLANTED = ['W92C_PLANTED', OVERRIDE_REASON, FAILURE_MESSAGE, SPECIAL_REQUEST, CANCEL_REASON, STAFF_LAST_NAME, STAFF_EMAIL, BIRTHDAY, '2031-07-07', '2031-08-08', '12.34', 'override', 'bonus']
+// W92c2 (WQ201): no longer 'bonus': the bonus add-on credits are spendable now, so the account shows them (its own
+// contract field, `addOnCredits.bonus`).
+const PLANTED = ['W92C_PLANTED', OVERRIDE_REASON, FAILURE_MESSAGE, SPECIAL_REQUEST, CANCEL_REASON, STAFF_LAST_NAME, STAFF_EMAIL, BIRTHDAY, '2031-07-07', '2031-08-08', '12.34', 'override']
 
 /** The fake Stripe's renewal price: £40.00, not the plan's £45.00, so the amount said shows which was read. */
 const STRIPE_PRICE = 'price_w92c_monthly'
@@ -342,7 +344,8 @@ describe('W92c: GET memberships', () => {
           ],
         },
       ],
-      addOnCredits: { left: 1, of: 1 },
+      // W92c2 (WQ201): the 5 bonus credits the club gave are spendable now (after the month's own), so they are shown.
+      addOnCredits: { left: 1, of: 1, bonus: 5 },
       herd: { member: false, on: '2027-03-12' },
       nextPayment: { amount: '45.00', on: '2026-11-12' },
       minimumTerm: { months: 2, complete: true },

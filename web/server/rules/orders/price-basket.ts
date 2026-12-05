@@ -22,6 +22,7 @@ import type {
   PromoEligibleLine,
 } from '@/contracts'
 import type { Queryable } from '@/server/db'
+import { spendable } from '@/server/rules/credits/addon-credits'
 import { applyPromoCode } from '@/server/rules/promo/promo-codes'
 import { amountLeftToPay, exceedsAmount, round2 } from './amounts'
 import {
@@ -141,11 +142,14 @@ const ALL_CREDITS = { membership: true, sessionPass: true, addOns: true } as con
  * (WQ112's order; online a customer with an active membership can't buy another, WQ120, so it is one or the other). A
  * line given it names no membership (`membershipId` null: the one being bought), as a staff buy-new booking's add-on
  * credit does. A monthly one still waits for Herd (`newPlan` null).
+ *
+ * W92c2 (WQ201): the customer's own membership's add-on credits are its period's own and its bonus together (the order
+ * spends the period's own first: credits/addon-credits.ts).
  */
 type ChosenAddonLine = Omit<BasketAddonLine, 'redemptionSource'> & { redemptionSource?: 'paid' | 'membership_credit' | undefined }
 
 function chooseAddonCredits(bookings: readonly BasketBooking[], own: BasketFacts['own_membership'], allowed: boolean, newPlan: { credits: number } | null): ChosenAddonLine[][] {
-  let left = own && own.is_herd && allowed ? own.addon_credits_remaining : 0
+  let left = own && own.is_herd && allowed ? spendable(own) : 0
   let newLeft = newPlan && allowed ? newPlan.credits : 0
   return bookings.map((booking) =>
     (booking.addons ?? []).map((line): ChosenAddonLine => {
@@ -291,7 +295,8 @@ interface AttachedAddon {
 
 /**
  * Claims run line by line, so two lines on one membership draw on the same credits, across every booking in the
- * basket. W86b: every line that goes over is refused, on its booking.
+ * basket. W86b: every line that goes over is refused, on its booking. W92c2 (WQ201): a membership's credits are its
+ * period's own and its bonus together.
  */
 function addonCreditProblems(lines: readonly AttachedAddon[], facts: BasketFacts, newMembership: { credits: number; isHerd: boolean } | null): BasketProblem[] {
   const spent = new Map<string, number>()
@@ -304,7 +309,7 @@ function addonCreditProblems(lines: readonly AttachedAddon[], facts: BasketFacts
       refuse('addon_membership_not_found', ref)
       continue
     }
-    const held = row ? { credits: row.addon_credits_remaining, isHerd: row.is_herd } : newMembership
+    const held = row ? { credits: spendable(row), isHerd: row.is_herd } : newMembership
     if (!held) continue
     const key = line.membershipId ?? 'new'
     const total = (spent.get(key) ?? 0) + line.quantity
@@ -349,7 +354,8 @@ function withOwnAddonCredits(facts: BasketFacts): BasketFacts {
   const own = facts.own_membership
   const named = facts.addon_credits ?? []
   if (!own || named.some((row) => row.id === own.id)) return facts
-  return { ...facts, addon_credits: [...named, { id: own.id, usable: true, is_herd: own.is_herd, addon_credits_remaining: own.addon_credits_remaining }] }
+  const bonus = own.bonus_addon_credits !== undefined ? { bonus_addon_credits: own.bonus_addon_credits } : {}
+  return { ...facts, addon_credits: [...named, { id: own.id, usable: true, is_herd: own.is_herd, addon_credits_remaining: own.addon_credits_remaining, ...bonus }] }
 }
 
 /** What is left of a credit once the bookings before have drawn theirs. */

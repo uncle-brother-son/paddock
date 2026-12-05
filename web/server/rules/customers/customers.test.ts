@@ -618,11 +618,14 @@ describe('the detail (getCustomerDetail)', () => {
       return body.split('\n').map((line) => line.trim().split(' ')[0] ?? '')
     }
     const sent = (table: string) => columnsOf(table).filter((column) => !(CUSTOMER_COLUMNS_NOT_SENT as readonly string[]).includes(column))
-    expect([...CUSTOMER_COLUMNS_NOT_SENT]).toEqual(['order_line_item_id'])
+    // W92c2 (WQ201): and the membership's add-on credit period (migration 042), which no screen reads.
+    expect([...CUSTOMER_COLUMNS_NOT_SENT]).toEqual(['order_line_item_id', 'addon_credits_period_id'])
     for (const table of ['customer_memberships', 'customer_session_passes']) expect(columnsOf(table), table).toContain('order_line_item_id')
+    expect(columnsOf('customer_memberships')).toContain('addon_credits_period_id')
     expect([...CUSTOMER_MEMBERSHIP_COLUMNS]).toEqual(sent('customer_memberships'))
     expect([...CUSTOMER_PASS_COLUMNS]).toEqual(sent('customer_session_passes'))
     expect(Object.keys(customerMembershipRowSchema.shape)).not.toContain('order_line_item_id')
+    expect(Object.keys(customerMembershipRowSchema.shape)).not.toContain('addon_credits_period_id')
     expect(Object.keys(customerSessionPassRowSchema.shape)).not.toContain('order_line_item_id')
     for (const column of CUSTOMER_MEMBERSHIP_COLUMNS) expect(Object.keys(customerMembershipRowSchema.shape), column).toContain(column)
     for (const column of CUSTOMER_PASS_COLUMNS) expect(Object.keys(customerSessionPassRowSchema.shape), column).toContain(column)

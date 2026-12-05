@@ -45,6 +45,7 @@ import type { ApiErrorCode, OwedArrivedInput, PartRefundInput, RefundBookingOutp
 import { audit, type AuditEntry } from '@/server/audit'
 import { isDeadlock, type Db, type Queryable, type Tx } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
+import { TAKE_ADDON_CREDITS_BACK_SQL } from '@/server/rules/credits/addon-credits'
 import type { StripeClient } from '@/server/stripe/client'
 import { stripeTiming, type StripeTiming } from '@/server/stripe/deadline'
 import {
@@ -177,6 +178,12 @@ export interface CancelAddonLine {
   /** A credit line's credits given back in R1, and to which membership (the undo takes them back). */
   creditsReturned: number
   membershipId: string | null
+  /**
+   * W92c2 (WQ201): of `creditsReturned`, those given back to the membership's bonus (only when some were), and the
+   * credit period the line was paid in (only when it names one), so the undo takes each part back from where it went.
+   */
+  bonusReturned?: number
+  periodId?: string
   /** The stamp R1 gave a line with no money back ('credit_returned' or 'none'); a refunded line is stamped in R2. */
   stamp: 'credit_returned' | 'none' | null
   /** The line's stamp before R1 claimed it, so the undo puts it back exactly. */
@@ -1594,10 +1601,13 @@ async function takeCreditBack(tx: Tx, periodId: string): Promise<void> {
  * spent pass session is, and staff get the blocked words. Before this, migration 025's check refused the write and the
  * undo failed with the "couldn't be put back" words; the money ended owed on the booking either way.
  */
-const TAKE_ADDON_CREDITS_BACK_SQL = `UPDATE customer_memberships SET addon_credits_remaining = addon_credits_remaining - $1::int, updated_at = now()
-WHERE id = $2::uuid AND addon_credits_remaining >= $1::int RETURNING id`
-async function takeAddonCreditsBack(tx: Tx, membershipId: string, credits: number): Promise<void> {
-  const taken = await tx.query(TAKE_ADDON_CREDITS_BACK_SQL, [credits, membershipId])
+// W92c2 (WQ201): each part from where R1 put it (credits/addon-credits.ts): the bonus part from bonus, the period part
+// from the count only while it is still for the line's period (a new period since has reset it: nothing to take).
+async function takeAddonCreditsBack(tx: Tx, line: Pick<CancelAddonLine, 'membershipId' | 'creditsReturned' | 'bonusReturned' | 'periodId'>): Promise<void> {
+  const membershipId = line.membershipId as string
+  const credits = line.creditsReturned
+  const bonus = line.bonusReturned ?? 0
+  const taken = await tx.query(TAKE_ADDON_CREDITS_BACK_SQL, [credits - bonus, bonus, line.periodId ?? null, membershipId])
   if (taken.length !== 1) throw new PutBackBlocked(`membership ${membershipId} has no ${credits === 1 ? 'add-on credit' : `${credits} add-on credits`} left to take back`)
 }
 
@@ -1701,7 +1711,7 @@ async function undoCancel(tx: Tx, bookingId: string, cancel: CancelClaim): Promi
   await takePlacesBack(tx, cancel.sessionId, cancel.placesReleased)
   if (cancel.passReturned) await takePassSessionBack(tx, cancel.passReturned)
   for (const line of cancel.addons) {
-    if (line.creditsReturned > 0 && line.membershipId) await takeAddonCreditsBack(tx, line.membershipId, line.creditsReturned)
+    if (line.creditsReturned > 0 && line.membershipId) await takeAddonCreditsBack(tx, line)
     await tx.query(
       'UPDATE addon_order_lines SET removed_at = NULL, removed_by = NULL, refunded_amount = $1::numeric, card_refunded_amount = $2::numeric, refund_method = $3::text WHERE id = $4::uuid',
       [line.was.refunded, line.was.card, line.was.method, line.id]

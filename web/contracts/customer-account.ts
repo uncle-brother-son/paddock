@@ -431,9 +431,13 @@ export const customerMembershipSchema = z.strictObject({
   sessionCredits: z.array(customerMembershipPeriodSchema),
   /**
    * Add-on credits: `left` held now; `of` what the plan gives (null when it gives none). Usable once in the Herd
-   * (`herd.member`). Null once ended, or when the plan gives none and none are held.
+   * (`herd.member`). Null once ended, or when the plan gives none and none are held. W92c2 (WQ201): `left` and `of` are
+   * this credit period's (they reset with the session credits on `creditsResetOn`); `bonus`, extra add-on credits the
+   * club gave that are left (used after the period's own, kept until used), only when there are some.
    */
-  addOnCredits: z.strictObject({ left: z.number().int(), of: z.number().int().nullable() }).nullable(),
+  addOnCredits: z
+    .strictObject({ left: z.number().int(), of: z.number().int().nullable(), bonus: z.number().int().positive().optional() })
+    .nullable(),
   /**
    * The Herd: `member`, and `on` the day they joined; or not yet, and `on` the day they join. `on` is null when it
    * can't be told (the club set their Herd status by hand), and, not yet in it, when the membership ends first (the day

@@ -7,7 +7,7 @@ import { startRealPostgres, type RealPostgres } from '@/server/rules/testing/rea
 import { ORDER_ROWS_SQL } from './order-rows'
 import { refusalDetails } from './order-refusal'
 import { placeOrder } from './place-order'
-import { BOOKINGS_SQL, bookingsParams, withIds, type BookingsWritten, type BookingToWrite } from './write-booking'
+import { BOOKINGS_SQL, bookingsParams, withIds, type BookingsOrderPart, type BookingsWritten, type BookingToWrite } from './write-booking'
 
 // T1 on real Postgres 17.6, two (and for the lock order three) Worker clients at once, each a real
 // db.transaction() through the real driver. The races hold the first order open, after its writes,
@@ -1809,6 +1809,51 @@ describe('W86c1: the bookings statement writes no booking unless every claim hol
     expect(answer.passes_claimed).toEqual([])
     expect(answer.passes).toEqual([{ id: pass, remaining: 1, expired: false }])
     expect(answer.bookings_written).toEqual([])
+  })
+
+  it("W92c2 (WQ201): an add-on claim taking bonus while the period's own are left, or more of either than there is, claims nothing; the right split claims each and writes the line's period and bonus", async () => {
+    const { customer, membership, period } = await member()
+    await first.query('UPDATE customer_memberships SET addon_credits_remaining = 1, bonus_addon_credits = 2, addon_credits_period_id = $2 WHERE id = $1', [membership, period])
+    const orderId = await insert(first, 'orders', { customer_id: customer, order_total: '20.00', payment_status: 'paid', payment_method: 'cash', order_source: 'staff_created' })
+    const day = await session()
+    /** `quantity` towels on add-on credit, `fromBonus` of them claimed from the bonus. */
+    const towels = (quantity: number, fromBonus: number): BookingsOrderPart => ({
+      orderId,
+      linesAt: new Date().toISOString(),
+      lines: [
+        {
+          linePosition: 1,
+          linePrice: 20,
+          lineDiscount: 0,
+          addons: [{ addonId: towel, quantity, priceAtPurchase: 0, redemptionSource: 'membership_credit', redeemedMembershipId: membership, bonusCreditsUsed: fromBonus }],
+        },
+      ],
+      credits: [{ membershipId: membership, quantity, fromBonus }],
+    })
+    /** The statement with the order's part, rolled back: what it claimed, the lines it wrote, and the counts then. */
+    async function claimed(order: BookingsOrderPart) {
+      let seen: { claimed: string[]; lines: Array<{ period: string | null; bonus: number }>; counts: { own: number; bonus: number } | undefined } | null = null
+      await first
+        .transaction(async (tx) => {
+          const answer = (await tx.query<BookingsWritten>(BOOKINGS_SQL, bookingsParams(withIds([toWrite(customer, day.id)]), order) as never[]))[0] as BookingsWritten
+          const lines = await tx.query<{ period: string | null; bonus: number }>('SELECT addon_credits_period_id AS period, bonus_credits_used AS bonus FROM addon_order_lines WHERE order_id = $1', [orderId])
+          const counts = (await tx.query<{ own: number; bonus: number }>('SELECT addon_credits_remaining AS own, bonus_addon_credits AS bonus FROM customer_memberships WHERE id = $1', [membership]))[0]
+          seen = { claimed: answer.credits_claimed, lines, counts }
+          throw new Refused('rolled_back')
+        })
+        .catch((err: unknown) => {
+          if (!(err instanceof Refused)) throw err
+        })
+      return seen as unknown as { claimed: string[]; lines: Array<{ period: string | null; bonus: number }>; counts: { own: number; bonus: number } }
+    }
+    // Two towels: the period's one, then one bonus.
+    expect(await claimed(towels(2, 1))).toEqual({ claimed: [membership], lines: [{ period, bonus: 1 }], counts: { own: 0, bonus: 1 } })
+    // Bonus while the period's own is left (the spend order): nothing claimed, the counts as they were.
+    expect(await claimed(towels(1, 1))).toMatchObject({ claimed: [], counts: { own: 1, bonus: 2 } })
+    expect(await claimed(towels(2, 2))).toMatchObject({ claimed: [], counts: { own: 1, bonus: 2 } })
+    // More of the period's own than there is, or more bonus than there is.
+    expect(await claimed(towels(2, 0))).toMatchObject({ claimed: [], counts: { own: 1, bonus: 2 } })
+    expect(await claimed(towels(4, 3))).toMatchObject({ claimed: [], counts: { own: 1, bonus: 2 } })
   })
 })
 

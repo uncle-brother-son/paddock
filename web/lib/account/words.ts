@@ -298,6 +298,12 @@ export const ACCOUNT_MEMBERSHIP_COPY = {
   addOnCredits: 'Add-on credits',
   /** "1 credit": add-on credits held before the Herd (and a Herd member's beyond what the plan gives). */
   credits: (count: number): string => (count === 1 ? '1 credit' : `${count} credits`),
+  /**
+   * W92c2 (WQ201): the bonus add-on credits beside the month's own: "1 of 1 left + 2 bonus". Not drawn: words for Wayne.
+   */
+  plusBonus: (own: string, bonus: number): string => `${own} + ${bonus} bonus`,
+  /** W92c2: the bonus alone, when the plan gives no add-on credits and none of the month's own are held. Not drawn. */
+  bonusCredits: (count: number): string => (count === 1 ? '1 bonus credit' : `${count} bonus credits`),
   availableNext: 'Available to spend in your next booking',
   /** As Figma types it: "Unlocked when you join the Herd on the 12 March 2027". */
   unlockedOn: (day: string): string => `Unlocked when you join the Herd on the ${day}`,
