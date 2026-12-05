@@ -849,7 +849,8 @@ describe('GET /api/v1/customer/details (W89a plan 2.4)', () => {
       phone: null,
       dateOfBirth: '1990-01-01',
       address: null,
-      savedCard: { brand: 'visa', last4: '4242' },
+      // W92e: the card's expiry, null until known (this card was saved with none).
+      savedCard: { brand: 'visa', last4: '4242', expMonth: null, expYear: null },
       storeCredit: '30.00',
     })
     const saved = await during(`UPDATE customers SET address_line1 = '12 Market Street', city = 'Hebden Bridge', postcode = 'HX7 6AA' WHERE id = '${ID.customer}'`, () => details(SAM))

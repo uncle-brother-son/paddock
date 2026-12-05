@@ -30,9 +30,10 @@ export const UPCOMING_BOOKING: CustomerBookingDetail = {
   tag: 'upcoming',
   payBy: null,
   calendar: calendar('booking-booking-1', 'Contrast Therapy', '2026-11-12T08:00:00+00:00', '2026-11-12T09:00:00+00:00'),
+  // W92e: Jim still to sign, with an email, before the session: Resend waiver email shows on his note.
   places: [
-    { holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '15.00', paidBy: 'membership_credit', waiverSigned: true },
-    { holder: false, name: 'Jim Test', email: 'jim@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: false },
+    { holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '15.00', paidBy: 'membership_credit', waiverSigned: true, guestId: 'guest-1', resendWaiver: false },
+    { holder: false, name: 'Jim Test', email: 'jim@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: false, guestId: 'guest-2', resendWaiver: true },
   ],
   // WQ197: Bob's place on the order's credit beside its money ("£18 + 1 session credit").
   payments: [{ orderId: 'order-1', orderNumber: 'PAD-10482', amount: '18.00', paidWith: ['card'], card: VISA, sessionCredits: 1, addOnCredits: 0 }],
@@ -66,8 +67,8 @@ export const PAST_BOOKING: CustomerBookingDetail = {
   tag: 'past',
   calendar: null,
   places: [
-    { holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '15.00', paidBy: 'membership_credit', waiverSigned: true },
-    { holder: false, name: 'Jim Test', email: 'jim@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: true },
+    { holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '15.00', paidBy: 'membership_credit', waiverSigned: true, guestId: 'guest-3', resendWaiver: false },
+    { holder: false, name: 'Jim Test', email: 'jim@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: true, guestId: 'guest-4', resendWaiver: false },
   ],
   payments: [{ orderId: 'order-3', orderNumber: 'PAD-10315', amount: '18.00', paidWith: ['card'], card: VISA, sessionCredits: 1, addOnCredits: 0 }],
   offers: { move: false, cancel: false, addOns: false },
@@ -86,7 +87,7 @@ export const CREDIT_ONLY_BOOKING: CustomerBookingDetail = {
   waivers: { signed: 1, of: 1 },
   addons: [],
   paid: { money: '0.00', credits: 1 },
-  places: [{ holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '0.00', paidBy: 'session_pass_credit', waiverSigned: true }],
+  places: [{ holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '0.00', paidBy: 'session_pass_credit', waiverSigned: true, guestId: 'guest-6', resendWaiver: false }],
   payments: [{ orderId: 'order-9', orderNumber: 'PAD-10491', amount: '0.00', paidWith: [], card: null, sessionCredits: 1, addOnCredits: 0 }],
 }
 
@@ -103,7 +104,7 @@ export const CANCELLED_BOOKING: CustomerBookingDetail = {
   paid: { money: '25.00', credits: 0 },
   tag: 'cancelled',
   calendar: null,
-  places: [{ holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '25.00', paidBy: 'paid', waiverSigned: true }],
+  places: [{ holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '25.00', paidBy: 'paid', waiverSigned: true, guestId: 'guest-7', resendWaiver: false }],
   payments: [
     { orderId: 'order-4', orderNumber: 'PAD-10501', amount: '25.00', paidWith: ['store_credit', 'card'], card: { brand: 'mastercard', last4: '4444', wallet: null }, sessionCredits: 0, addOnCredits: 0 },
   ],
@@ -123,7 +124,7 @@ export const PAYMENT_NEEDED_BOOKING: CustomerBookingDetail = {
   tag: 'payment_needed',
   payBy: '2026-11-12T12:00:00+00:00',
   calendar: calendar('booking-booking-5', 'Contrast Therapy', '2026-11-15T10:00:00+00:00', '2026-11-15T11:00:00+00:00'),
-  places: [{ holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '15.00', paidBy: 'membership_credit', waiverSigned: true }],
+  places: [{ holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '15.00', paidBy: 'membership_credit', waiverSigned: true, guestId: 'guest-8', resendWaiver: false }],
   payments: [{ orderId: 'order-5', orderNumber: 'PAD-10490', amount: '0.00', paidWith: [], card: null, sessionCredits: 1, addOnCredits: 0 }],
   offers: { move: false, cancel: false, addOns: false },
 }
@@ -155,9 +156,10 @@ export const UPCOMING_EVENT: CustomerEventBookingDetail = {
   paid: '45.00',
   tag: 'upcoming',
   calendar: calendar('event-event-booking-1', 'Aufguss Session with Henry', '2026-12-27T16:00:00+00:00', '2026-12-27T17:30:00+00:00'),
+  // W92e: Jim still to sign, with an email, before the event: Resend waiver email shows on his note.
   attendees: [
-    { holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '20.00', priceLevel: 'herd', waiverSigned: true, eventWaiverSigned: true },
-    { holder: false, name: 'Jim Test', email: 'jim@gmail.com', price: '25.00', priceLevel: 'public', waiverSigned: false, eventWaiverSigned: false },
+    { holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '20.00', priceLevel: 'herd', waiverSigned: true, eventWaiverSigned: true, attendeeId: 'attendee-1', resendWaiver: false },
+    { holder: false, name: 'Jim Test', email: 'jim@gmail.com', price: '25.00', priceLevel: 'public', waiverSigned: false, eventWaiverSigned: false, attendeeId: 'attendee-2', resendWaiver: true },
   ],
   payments: [{ orderId: 'order-6', orderNumber: 'PAD-10483', amount: '45.00', paidWith: ['card'], card: VISA }],
   cancelUntil: '2026-12-25T16:00:00+00:00',
@@ -176,7 +178,7 @@ export const FREE_EVENT: CustomerEventBookingDetail = {
   waivers: null,
   paid: '0.00',
   calendar: calendar('event-event-booking-2', 'Open Morning', '2027-01-09T09:00:00+00:00', '2027-01-09T11:00:00+00:00'),
-  attendees: [{ holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '0.00', priceLevel: 'public', waiverSigned: null, eventWaiverSigned: null }],
+  attendees: [{ holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '0.00', priceLevel: 'public', waiverSigned: null, eventWaiverSigned: null, attendeeId: 'attendee-3', resendWaiver: false }],
   payments: [{ orderId: 'order-7', orderNumber: 'PAD-10484', amount: '0.00', paidWith: [], card: null }],
   cancelUntil: '2027-01-09T09:00:00+00:00',
 }
@@ -199,8 +201,8 @@ export const PAST_EVENT: CustomerEventBookingDetail = {
   tag: 'past',
   calendar: null,
   attendees: [
-    { holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '15.00', priceLevel: 'herd', waiverSigned: true, eventWaiverSigned: null },
-    { holder: false, name: 'Jim Test', email: 'jim@gmail.com', price: '25.00', priceLevel: 'public', waiverSigned: false, eventWaiverSigned: null },
+    { holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '15.00', priceLevel: 'herd', waiverSigned: true, eventWaiverSigned: null, attendeeId: 'attendee-4', resendWaiver: false },
+    { holder: false, name: 'Jim Test', email: 'jim@gmail.com', price: '25.00', priceLevel: 'public', waiverSigned: false, eventWaiverSigned: null, attendeeId: 'attendee-5', resendWaiver: false },
   ],
   payments: [{ orderId: 'order-8', orderNumber: 'PAD-10315', amount: '40.00', paidWith: ['card'], card: VISA }],
   cancelUntil: null,

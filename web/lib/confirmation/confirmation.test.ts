@@ -411,9 +411,9 @@ describe('the cards, from the Worker’s read', () => {
         { name: 'Cap', sanityProductId: null, size: null, quantity: 2, price: '50.00', fulfilled: true, refunded: true },
       ],
       giftCards: [
-        { amount: '60.00', format: 'digital', sentBy: 'email', fulfilled: false, recipientName: 'Sam', recipientEmail: 'sam@example.com', withMessage: true, refunded: false },
-        { amount: '30.00', format: 'digital', sentBy: 'email', fulfilled: false, recipientName: null, recipientEmail: null, withMessage: false, refunded: false },
-        { amount: '15.00', format: 'physical', sentBy: 'post', fulfilled: false, recipientName: null, recipientEmail: null, withMessage: false, refunded: false },
+        { amount: '60.00', format: 'digital', sentBy: 'email', fulfilled: false, recipientName: 'Sam', recipientEmail: 'sam@example.com', withMessage: true, refunded: false, giftCardId: 'gc1', resend: true },
+        { amount: '30.00', format: 'digital', sentBy: 'email', fulfilled: false, recipientName: null, recipientEmail: null, withMessage: false, refunded: false, giftCardId: 'gc2', resend: true },
+        { amount: '15.00', format: 'physical', sentBy: 'post', fulfilled: false, recipientName: null, recipientEmail: null, withMessage: false, refunded: false, giftCardId: 'gc3', resend: false },
       ],
       delivery: { method: 'express', address: { name: 'Bob Test', line1: '12 Market Street', line2: 'Flat 2', city: 'Hebden Bridge', postcode: 'HX7 6AA', country: 'GB' } },
     }

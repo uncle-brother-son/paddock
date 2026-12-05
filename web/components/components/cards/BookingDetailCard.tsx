@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 
 import { StatusTag } from '@/components/ui/tags/StatusTag'
-import type { BookingDetailView } from '@/lib/account/bookings'
+import type { BookingDetailView, DetailSectionView } from '@/lib/account/bookings'
 import type { CardPicture } from '@/lib/shop/cards'
 
 import { DetailRow } from './DetailRow'
@@ -23,9 +23,22 @@ import { PurchasePicture } from './PurchaseCard'
  * The title is the page's heading (Figma draws no other); the sections' headings are under it. Every word is given
  * (lib/account/bookings.ts). The buttons are the page's (`actions`). A section ends with its rows: what Figma draws
  * under them (the waiver note and Add Guest, Add Add-on, the cut-off note) is each change's own slice's, and goes in
- * the section's column, 16px under its rows, with no other change to the card.
+ * the section's column, 16px under its rows (`under`, by the section's key), with no other change to the card. W92e:
+ * the WaiverNote with Resend waiver email, under Who's coming.
  */
-export function BookingDetailCard({ view, picture = null, actions = null }: { view: BookingDetailView; picture?: CardPicture | null; /** Its buttons; null with none. */ actions?: ReactNode }) {
+export function BookingDetailCard({
+  view,
+  picture = null,
+  actions = null,
+  under = {},
+}: {
+  view: BookingDetailView
+  picture?: CardPicture | null
+  /** Its buttons; null with none. */
+  actions?: ReactNode
+  /** What goes under a section's rows, by the section's key. */
+  under?: Partial<Record<DetailSectionView['key'], ReactNode>>
+}) {
   return (
     <article data-booking-detail={view.type} className="@container rounded-s bg-surface-card p-16">
       <div className="grid grid-cols-[96px_minmax(0,1fr)] items-start gap-x-16 gap-y-16 @min-[560px]:gap-y-32">
@@ -49,6 +62,7 @@ export function BookingDetailCard({ view, picture = null, actions = null }: { vi
                   <DetailRow key={row.key} label={row.label} status={row.status} value={row.value} />
                 ))}
               </ul>
+              {under[section.key] ?? null}
             </section>
           ))}
           {actions ? (

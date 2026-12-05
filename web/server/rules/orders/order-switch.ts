@@ -72,6 +72,13 @@ import { ApiError } from '@/server/http/errors'
  * has its expiry already: the fill is for the cards saved before, so the lead turns it on after 043 is applied and the
  * W92d Worker is live, and may turn it off once the run's log says none is left. No route asks for it, it turns
  * nothing else on, and no other kind turns it on.
+ *
+ * W92e (the W92 account plan's lead call L-A2): `customer_details` is the customer's own account changes on the
+ * website: Personal info (names, mobile, address), Preferences, and the Resend buttons (a guest's waiver email, a gift
+ * card's), each a route under /api/v1/customer/ checked by server/rules/customer/account-switch.ts in its gate, before
+ * its press key is claimed. Off until the lead adds it after batch 1's live check; off, the pages still show and read,
+ * and a press is refused (ACCOUNT_PATH_OFF) in the customer's words with nothing written. W92j's Change email joins it.
+ * It turns nothing else on, and no other kind turns it on. No money: nothing to finish or undo once it is off.
  */
 export const ORDER_KINDS = [
   'no_stripe',
@@ -91,6 +98,7 @@ export const ORDER_KINDS = [
   'plan_changes',
   'website_orders',
   'card_expiry_fill',
+  'customer_details',
 ] as const
 export type OrderKind = (typeof ORDER_KINDS)[number]
 
@@ -104,7 +112,7 @@ export type OrderKind = (typeof ORDER_KINDS)[number]
  */
 export function orderKind(
   input: Pick<PlaceOrderInput, 'membershipPlanId' | 'payment'>
-): Exclude<OrderKind, 'reader_flows' | 'booking_changes' | 'order_refunds' | 'event_cancels' | 'customer_cancels' | 'membership_changes' | 'payment_date_changes' | 'card_moves' | 'lapse_sweep' | 'payment_retries' | 'plan_changes' | 'website_orders' | 'card_expiry_fill'> {
+): Exclude<OrderKind, 'reader_flows' | 'booking_changes' | 'order_refunds' | 'event_cancels' | 'customer_cancels' | 'membership_changes' | 'payment_date_changes' | 'card_moves' | 'lapse_sweep' | 'payment_retries' | 'plan_changes' | 'website_orders' | 'card_expiry_fill' | 'customer_details'> {
   if (input.membershipPlanId) return 'membership'
   const method = input.payment?.method
   if (method === 'reader') return 'reader'

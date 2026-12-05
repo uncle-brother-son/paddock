@@ -901,8 +901,10 @@ describe('the switch kind `lapse_sweep` (brief W43 item 1)', () => {
     // W48, a named difference: a second kind after it (`plan_changes`, step G's plan actions).
     // W89c, a named difference: a third (`website_orders`, the website's own orders).
     // W92d, a named difference: a fourth (`card_expiry_fill`, the saved cards' expiries filled from Stripe).
-    expect(ORDER_KINDS).toHaveLength(17)
-    expect(ORDER_KINDS.slice(13)).toEqual(['payment_retries', 'plan_changes', 'website_orders', 'card_expiry_fill'])
+    // W92e, a named difference: a fifth (`customer_details`, the account's Personal info, Preferences and resends).
+    expect(ORDER_KINDS).toHaveLength(18)
+    expect(ORDER_KINDS.slice(13)).toEqual(['payment_retries', 'plan_changes', 'website_orders', 'card_expiry_fill', 'customer_details'])
+    expect(lapseSweepOn('customer_details')).toBe(false)
     expect(lapseSweepOn('card_expiry_fill')).toBe(false)
     expect(lapseSweepOn('website_orders')).toBe(false)
     expect(lapseSweepOn('payment_retries')).toBe(false)

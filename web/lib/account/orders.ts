@@ -100,6 +100,27 @@ export type OrderPageView = {
   receipt: string
   /** Get help's subject (L-A18): "Help with order PAD-10482". */
   helpSubject: string
+  /**
+   * W92e (G5): Resend gift card, on each digital gift card the Worker says can be sent again (`resend`: not voided,
+   * refunded or expired), by its card's key: the gift card's id, and who it goes to for the toast ("Gift card sent to
+   * Sam"): the recipient's name as the buyer gave it, else where it goes (the recipient's email, or the buyer's own when
+   * it was sent to them): not drawn.
+   */
+  giftCardResends: Record<string, { giftCardId: string; sentTo: string }>
+}
+
+/**
+ * The gift cards' resends, keyed as the confirmation keys their cards (lib/confirmation/order.ts: `gift-card-<n>`, in
+ * the order's own order).
+ */
+function giftCardResends(order: OrderView): OrderPageView['giftCardResends'] {
+  const resends: OrderPageView['giftCardResends'] = {}
+  order.giftCards.forEach((card, index) => {
+    if (!card.resend || card.giftCardId === null) return
+    const sentTo = card.recipientEmail ? card.recipientName?.trim() || card.recipientEmail : order.customer.email
+    resends[`gift-card-${index}`] = { giftCardId: card.giftCardId, sentTo }
+  })
+  return resends
 }
 
 export function orderPage(orderId: string, orderNumber: string, order: OrderView): OrderPageView {
@@ -111,6 +132,7 @@ export function orderPage(orderId: string, orderNumber: string, order: OrderView
     refundNote: order.payment === 'refunded' ? RECEIPT_COPY.refunded : order.payment === 'partially_refunded' ? RECEIPT_COPY.partlyRefunded : null,
     receipt: receiptAddress(orderId),
     helpSubject: CONFIRMATION_COPY.helpSubject(orderNumber),
+    giftCardResends: giftCardResends(order),
   }
 }
 

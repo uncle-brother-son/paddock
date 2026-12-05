@@ -16,8 +16,12 @@ export const customerDetailsOutputSchema = z.object({
   dateOfBirth: z.string().nullable(),
   /** The saved delivery address (UK), or null. */
   address: z.object({ line1: z.string(), line2: z.string().nullable(), city: z.string(), postcode: z.string() }).nullable(),
-  /** The one saved card (brand and last four, as staff see them), or null. */
-  savedCard: z.object({ brand: z.string().nullable(), last4: z.string() }).nullable(),
+  /**
+   * The one saved card (brand and last four, as staff see them), or null. W92e (Personal info's SavedCard, "Expires
+   * 08/28"): its expiry as Stripe gave it (043: the month 1-12 and the four-digit year), each null until it is known (a
+   * card saved before 043 has none until the card-expiry fill reads it).
+   */
+  savedCard: z.object({ brand: z.string().nullable(), last4: z.string(), expMonth: z.number().int().nullable(), expYear: z.number().int().nullable() }).nullable(),
   /** The store credit balance, money as text ("12.00"). */
   storeCredit: z.string(),
 })

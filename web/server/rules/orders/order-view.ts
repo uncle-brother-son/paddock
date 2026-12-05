@@ -149,7 +149,9 @@ SELECT l.id, l.item_type, l.quantity, l.line_total::text AS line_total, (l.refun
        p.name AS product_name, p.sanity_product_id, pv.size,
        gc.original_value::text AS gift_card_amount, gc.fulfillment_method, gc.recipient_name, gc.recipient_email,
        (COALESCE(btrim(gc.gift_message), '') <> '') AS with_message,
-       ${GIFT_CARD_FULFILLED_SQL} AS gift_card_fulfilled
+       ${GIFT_CARD_FULFILLED_SQL} AS gift_card_fulfilled,
+       gc.id AS gift_card_id,
+       (gc.id IS NOT NULL AND gc.fulfillment_method = 'digital' AND NOT COALESCE(gc.voided, false) AND gc.expiry_date >= ${LONDON_NOW_SQL}::date) AS gift_card_resend
   FROM order_line_items l
   LEFT JOIN product_variants pv ON pv.id = l.product_variant_id
   LEFT JOIN products p ON p.id = pv.product_id
@@ -472,6 +474,9 @@ export async function readOrderView(db: Queryable, orderId: string, viewer: Orde
       recipientEmail: line.recipient_email,
       withMessage: line.with_message === true,
       refunded: line.refunded,
+      // W92e: Resend gift card's (the account's order page). A refunded line's card can't be sent again either.
+      giftCardId: line.gift_card_id,
+      resend: line.gift_card_resend === true && !line.refunded,
     })),
     delivery: deliveryOf(row, physical),
     totals: {
@@ -506,6 +511,8 @@ interface LineRow {
   recipient_email: string | null
   with_message: boolean | null
   gift_card_fulfilled: boolean | null
+  gift_card_id: string | null
+  gift_card_resend: boolean | null
 }
 
 interface MembershipChargeRow {

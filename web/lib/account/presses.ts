@@ -26,3 +26,20 @@ export const ACCOUNT_PRESSES: AccountPresses = { cancel: false, move: false, pay
 export type MembershipPresses = { updateCard: boolean; cancelMembership: boolean; keepMembership: boolean; payNow: boolean }
 
 export const MEMBERSHIP_PRESSES: MembershipPresses = { updateCard: false, cancelMembership: false, keepMembership: false, payNow: false }
+
+/**
+ * W92e: the words on Personal info that offer presses built later, hidden with them (WQ198): "Replace it at any time."
+ * after the card's note, until Replace card (W92h; with Add card, only when there is no card, G14, neither built yet);
+ * the email's note ("If you change your email, we’ll send a 6-digit code…"), until Change email (W92j), the email
+ * showing as a field that can't be changed until then. Save details and Save address are built (W92e). Preferences'
+ * Your data (Download my data, Close my account: W92o) is not built at all (WQ198: hidden, not inert).
+ */
+export type DetailsPresses = { replaceCard: boolean; changeEmail: boolean }
+
+export const DETAILS_PRESSES: DetailsPresses = { replaceCard: false, changeEmail: false }
+
+/**
+ * W92e: whether the guests' waiver reminders are sent (W92p, L-A13). Until they are, the WaiverNote over Resend waiver
+ * email promises none (its first sentence, "We’ll remind Jim before your session.", waits: lib/account/words.ts).
+ */
+export const GUEST_WAIVER_REMINDERS = false

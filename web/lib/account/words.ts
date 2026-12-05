@@ -436,3 +436,103 @@ export const ACCOUNT_DASHBOARD_COPY = {
   // --- The states Figma doesn't draw (all Not drawn).
   loading: 'Loading your dashboard',
 } as const
+
+/**
+ * W92e: the words of Personal info and Preferences, as Figma types them (02 Designs - Stage 1: Personal info 1062:7950,
+ * on a phone 1081:12729; No saved cards 1180:23182, 1180:23367; Preferences 1062:8110, 1086:13060; 05 Modules
+ * PersonalDetailsForm 1080:11245 and AddressForm 1080:11265; 04 Components SavedCard 1080:11873 and Toast 1241:27194;
+ * the toasts on a phone, 1180:24451), and of the Resend buttons (BookingDetailCard's WaiverNote, 1175:14282 and the
+ * Event booking's 1175:14421; the order page's gift card, 1110:12179). Words Figma doesn't give are marked "Not drawn"
+ * and listed in the W92e report (WQ139: the lead drafts them, Wayne approves on the preview). A refusal is the Worker's
+ * own words (server/rules/customer/account-words.ts), shown as they come.
+ */
+export const ACCOUNT_DETAILS_COPY = {
+  // --- Personal info (PersonalDetailsForm). Figma's page heads it "Personal info"; the form on its own, "Your details".
+  personalInfo: 'Personal info',
+  firstName: 'First name',
+  lastName: 'Last name',
+  /** Not drawn: the email field's name for a screen reader (the field shows the address itself). */
+  email: 'Email',
+  /** Drawn under the email; shown once Change email is built (W92j: until then the email can't be changed here). */
+  emailNote: 'If you change your email, we’ll send a 6-digit code to the new address to confirm it.',
+  mobile: 'Mobile number',
+  dateOfBirth: 'Date of birth (DD/MM/YYYY)',
+  dateOfBirthNote: 'Date of birth can’t be changed online. Contact us if it’s wrong.',
+  /** Not drawn: no date of birth held (staff add one; a membership at checkout asks for it). */
+  noDateOfBirthNote: 'We don’t have your date of birth. Contact us to add it.',
+  saveDetails: 'Save details',
+
+  // --- Delivery address (AddressForm; WQ95: typed, no lookup).
+  deliveryAddress: 'Delivery address',
+  addressLine1: 'Address',
+  addressLine2: 'Apartment, suite, etc. (optional)',
+  city: 'Town or city',
+  postcode: 'Postcode',
+  /** The country field's name for a screen reader, and its words (UK only). */
+  countryLabel: 'Country',
+  country: 'United Kingdom',
+  saveAddress: 'Save address',
+  remove: 'Remove',
+
+  // --- Saved card (SavedCard; its presses, Replace card and Add card (only when there is none, G14), are W92h's).
+  savedCard: 'Saved card',
+  /** "Expires 08/28". */
+  expires: (month: number, year: number): string => `Expires ${String(month).padStart(2, '0')}/${String(year % 100).padStart(2, '0')}`,
+  expiresSoon: 'Expires soon',
+  /** Not drawn: the card's last month has gone by (it stays the card saved until it is replaced; the Dashboard's word). */
+  expired: 'Expired',
+  /** Drawn as one line with `replaceAnyTime`, which waits for Replace card (W92h, WQ198). */
+  cardNote: 'This card pays for your orders and your membership renewals.',
+  replaceAnyTime: 'Replace it at any time.',
+  noCard: 'No saved card yet. A card you save at checkout will show here.',
+
+  // --- Preferences.
+  marketingPreferences: 'Marketing Preferences',
+  emailNews: 'Email me news, events and offers',
+  textNews: 'Text me news, events and offers',
+  /** G16: only for a customer whose date of birth is kept. */
+  birthdayTreat: 'Send me a birthday treat',
+  changeAnyTime: 'You can change these at any time. We never share your details.',
+  bookingReminders: 'Booking reminders',
+  reminderTheDayBefore: 'Email me a reminder the day before my booking',
+  savePreferences: 'Save preferences',
+
+  // --- Toasts (Toast 1241:27194; its Close is the component's own word).
+  detailsSaved: 'Details saved',
+  /** Not drawn. */
+  addressSaved: 'Address saved',
+  /** Not drawn. */
+  addressRemoved: 'Address removed',
+  /** Not drawn. */
+  preferencesSaved: 'Preferences saved',
+  /** Drawn (the error toast): a save that got no answer. */
+  couldNotSave: 'Couldn’t save your changes. Please try again.',
+
+  // --- Resend waiver email (BookingDetailCard's WaiverNote) and Resend gift card (the order page's PurchaseCard).
+  resendWaiver: 'Resend waiver email',
+  /** Not drawn: more than one guest still to sign, a press for each. */
+  resendWaiverTo: (name: string): string => `Resend waiver email to ${name}`,
+  /** As the drawn toast: "Waiver email sent to Sam". */
+  waiverSentTo: (name: string): string => `Waiver email sent to ${name}`,
+  resendGiftCard: 'Resend gift card',
+  /** G5 (lead's): "Gift card sent to Sam". Not drawn: no recipient's name (the address it went to). */
+  giftCardSentTo: (name: string): string => `Gift card sent to ${name}`,
+  /** Not drawn: a resend that got no answer. */
+  couldNotSend: 'Couldn’t send the email. Please try again.',
+  /** Not drawn: a resend on its way, for a screen reader (the press shows the loading ring, WQ109). */
+  sendingEmail: 'Sending the email',
+  /**
+   * The WaiverNote above the Resend press. Figma's: "We’ll remind Jim before your session. If he hasn’t signed by then,
+   * he can sign when he arrives." (the event's: "before the event"), the guest's pronoun G18's "they". Its first
+   * sentence waits for the reminders (W92p, `GUEST_WAIVER_REMINDERS`); until then, not drawn: "If Jim hasn’t signed
+   * before your session, they can sign when they arrive."
+   */
+  waiverNote: (names: string, many: boolean, event: boolean, reminders: boolean): string =>
+    reminders
+      ? `We’ll remind ${names} before ${event ? 'the event' : 'your session'}. If they haven’t signed by then, they can sign when they arrive.`
+      : `If ${names} ${many ? 'haven’t' : 'hasn’t'} signed before ${event ? 'the event' : 'your session'}, they can sign when they arrive.`,
+
+  // --- The states Figma doesn't draw (all Not drawn).
+  loadingDetails: 'Loading your details',
+  loadingPreferences: 'Loading your preferences',
+} as const

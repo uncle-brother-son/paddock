@@ -247,6 +247,28 @@ describe('an order’s page: the confirmation’s cards, as the order stands now
   })
 })
 
+describe('Resend gift card (W92e, G5)', () => {
+  const order = orderOf(WEBSITE_ORDER)
+  const card = order.giftCards[0]!
+
+  it('on each gift card the Worker says can be sent again, by its card’s key, with who it went to for the toast', () => {
+    const view = pageOf(WEBSITE_ORDER)
+    expect(view.giftCardResends).toEqual({ 'gift-card-0': { giftCardId: 'gift-card-1', sentTo: 'Sam' } })
+    expect(view.cards.map((one) => one.key)).toContain('gift-card-0')
+    expect(pageOf(DESK_ORDER).giftCardResends).toEqual({})
+  })
+
+  it('none for a card that can’t be (voided, refunded, expired, physical) or has no id; the recipient’s email when no name; the buyer’s when sent to them', () => {
+    const resends = (giftCards: OrderView['giftCards']) => orderPage('o', 'PAD-1', { ...order, giftCards }).giftCardResends
+    expect(resends([{ ...card, resend: false }, { ...card, giftCardId: null }])).toEqual({})
+    expect(resends([{ ...card, recipientName: '  ' }])).toEqual({ 'gift-card-0': { giftCardId: 'gift-card-1', sentTo: 'sam@gmail.com' } })
+    expect(resends([{ ...card, recipientName: null, recipientEmail: null }, { ...card, giftCardId: 'gift-card-9' }])).toEqual({
+      'gift-card-0': { giftCardId: 'gift-card-1', sentTo: order.customer.email },
+      'gift-card-1': { giftCardId: 'gift-card-9', sentTo: 'Sam' },
+    })
+  })
+})
+
 describe('Passes: a PassCard', () => {
   it('Figma’s two, word for word; and an expired one with sessions left (not drawn)', () => {
     expect(MORE_PASSES.passes.map(passCard)).toEqual([

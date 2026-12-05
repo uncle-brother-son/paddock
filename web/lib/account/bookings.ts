@@ -7,8 +7,9 @@ import type { RichText } from '@/lib/sanity/schemas'
 import type { CardPicture } from '@/lib/shop/cards'
 import { pounds } from '@/lib/shop/money'
 
+import { GUEST_WAIVER_REMINDERS } from './presses'
 import { SECTION_PAGES } from './sections'
-import { ACCOUNT_BOOKINGS_COPY as COPY } from './words'
+import { ACCOUNT_DETAILS_COPY, ACCOUNT_BOOKINGS_COPY as COPY } from './words'
 
 // W92a: what the account's Bookings and Events pages draw, made from the Worker's customer reads (contracts/customer-
 // account.ts) and nothing else. Words only: every figure is the Worker's (Postgres's sums), written the site's one way
@@ -17,9 +18,9 @@ import { ACCOUNT_BOOKINGS_COPY as COPY } from './words'
 //
 // Every date is WQ69's ("08:00 - Thursday 12 November"): the frames that write a year (Booking Past, Event Past, and the
 // components' own words) are older than WQ69 (W92a report). The change buttons Figma draws on a detail page (Move,
-// Cancel, Add add-ons, Add Guest, Resend waiver) and the words that go with them (the cut-off note, the waiver note) are
-// their own slices' (W92e, W92f, W92l, W92m; Add Guest WQ195): none is made here. The lists' intros offer a change only
-// once its press is built (WQ198, lib/account/presses.ts).
+// Cancel, Add add-ons, Add Guest) and the words that go with them (the cut-off note) are their own slices' (W92f, W92l,
+// W92m; Add Guest WQ195): none is made here. The lists' intros offer a change only once its press is built (WQ198,
+// lib/account/presses.ts). W92e: Resend waiver email and its WaiverNote are (`waiverResends`, `waiverNoteWords`).
 
 /** How an order paid, in money: an event booking's payment, and a session booking's less its credits. */
 type CustomerPayment = CustomerEventBookingDetail['payments'][number]
@@ -136,6 +137,13 @@ export type DetailRowView = { key: string; label: string; status: string | null;
 
 export type DetailSectionView = { key: 'people' | 'addons' | 'payment'; title: string; rows: DetailRowView[] }
 
+/**
+ * W92e: a guest whose waiver email can be sent again (the Worker's `resendWaiver`: still to sign, with an email, the
+ * booking or event still to come and not cancelled): a session guest's place (`guest`) or an event's (`attendee`),
+ * with the first name the WaiverNote and the toast give them ("Jim").
+ */
+export type WaiverResendView = { kind: 'guest' | 'attendee'; id: string; firstName: string }
+
 export type BookingDetailView = {
   type: 'booking' | 'event'
   title: string
@@ -152,7 +160,25 @@ export type BookingDetailView = {
   order: string | null
   /** Back to its list, on the tab it is listed under. */
   back: string
+  /** W92e: the guests under Who's coming whose waiver email can be sent again, in the order they are listed. */
+  waiverResends: WaiverResendView[]
 }
+
+/** "Jim Test" is "Jim" (the WaiverNote's and the toast's word for a guest); a name of one word is itself. */
+export const firstNameOf = (name: string): string => name.trim().split(/\s+/)[0] ?? name
+
+/**
+ * The WaiverNote over Resend waiver email (Figma: "We’ll remind Jim before your session. If he hasn’t signed by then,
+ * he can sign when he arrives."; an event's "before the event"), with G18's "they", its guests named as a list is
+ * ("Jim", "Jim and Ann", "Jim, Ann and Sam"), and its first sentence only once the reminders are sent (W92p;
+ * lib/account/words.ts).
+ */
+export function waiverNoteWords(resends: WaiverResendView[], event: boolean, reminders: boolean = GUEST_WAIVER_REMINDERS): string {
+  return ACCOUNT_DETAILS_COPY.waiverNote(listed(resends.map((resend) => resend.firstName)), resends.length > 1, event, reminders)
+}
+
+/** The press under the WaiverNote: "Resend waiver email" (drawn); with more than one guest to sign, one each, named (not drawn). */
+export const resendWaiverWords = (resend: WaiverResendView, many: boolean): string => (many ? ACCOUNT_DETAILS_COPY.resendWaiverTo(resend.firstName) : ACCOUNT_DETAILS_COPY.resendWaiver)
 
 /** "store credit", "store credit and gift card", "store credit, gift card and Visa •••• 4444". */
 function listed(parts: string[]): string {
@@ -244,6 +270,7 @@ export function bookingDetail(booking: CustomerBookingDetail): BookingDetailView
     calendar: booking.calendar,
     order: first ? orderAddress(first.orderId) : null,
     back: backTo(SECTION_PAGES.bookings.path, ahead),
+    waiverResends: booking.places.filter((place) => place.resendWaiver && !place.holder).map((place) => ({ kind: 'guest', id: place.guestId, firstName: firstNameOf(place.name) })),
   }
 }
 
@@ -280,6 +307,9 @@ export function eventBookingDetail(booking: CustomerEventBookingDetail, intro: s
     calendar: booking.calendar,
     order: first ? orderAddress(first.orderId) : null,
     back: backTo(SECTION_PAGES.events.path, ahead),
+    waiverResends: booking.attendees
+      .filter((attendee) => attendee.resendWaiver && !attendee.holder)
+      .map((attendee) => ({ kind: 'attendee', id: attendee.attendeeId, firstName: firstNameOf(attendee.name) })),
   }
 }
 

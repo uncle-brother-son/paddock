@@ -1,5 +1,6 @@
 import type { z } from 'zod'
 
+import { customerDetailsOutputSchema, type CustomerDetailsOutput } from '@/contracts/checkout'
 import {
   customerBookingDetailSchema,
   customerBookingsOutputSchema,
@@ -9,6 +10,7 @@ import {
   customerMembershipsOutputSchema,
   customerOrdersOutputSchema,
   customerPassesOutputSchema,
+  customerPreferencesSchema,
   customerStoreCreditOutputSchema,
   type CustomerBookingDetail,
   type CustomerBookingsOutput,
@@ -18,6 +20,7 @@ import {
   type CustomerMembershipsOutput,
   type CustomerOrdersOutput,
   type CustomerPassesOutput,
+  type CustomerPreferences,
   type CustomerStoreCreditOutput,
 } from '@/contracts/customer-account'
 import { orderViewOutputSchema, type OrderViewOutput } from '@/contracts/order-view'
@@ -33,6 +36,8 @@ import { ORDER_VIEW_ADDRESS } from '@/lib/confirmation/api'
 // W92c: and the Membership page's.
 //
 // W92d: and the Dashboard's.
+//
+// W92e: and Personal info's (the checkout's own details read, contracts/checkout.ts) and Preferences'.
 
 export const ACCOUNT_READ_ADDRESS = {
   bookings: '/api/v1/customer/bookings',
@@ -45,6 +50,8 @@ export const ACCOUNT_READ_ADDRESS = {
   storeCredit: '/api/v1/customer/store-credit',
   memberships: '/api/v1/customer/memberships',
   dashboard: '/api/v1/customer/dashboard',
+  details: '/api/v1/customer/details',
+  preferences: '/api/v1/customer/preferences',
 } as const
 
 /**
@@ -105,6 +112,10 @@ export type AccountAsks = {
   memberships: (login: string) => Promise<AccountRead<CustomerMembershipsOutput>>
   /** W92d: the Dashboard, in one read. */
   dashboard: (login: string) => Promise<AccountRead<CustomerDashboardOutput>>
+  /** W92e: Personal info (the names, email, mobile, date of birth, address and saved card with its expiry). */
+  details: (login: string) => Promise<AccountRead<CustomerDetailsOutput>>
+  /** W92e: Preferences' four (Birthday treat null without a date of birth, G16). */
+  preferences: (login: string) => Promise<AccountRead<CustomerPreferences>>
 }
 
 export const ACCOUNT_ASKS: AccountAsks = {
@@ -118,4 +129,6 @@ export const ACCOUNT_ASKS: AccountAsks = {
   storeCredit: (login) => ask(ACCOUNT_READ_ADDRESS.storeCredit, login, customerStoreCreditOutputSchema),
   memberships: (login) => ask(ACCOUNT_READ_ADDRESS.memberships, login, customerMembershipsOutputSchema),
   dashboard: (login) => ask(ACCOUNT_READ_ADDRESS.dashboard, login, customerDashboardOutputSchema),
+  details: (login) => ask(ACCOUNT_READ_ADDRESS.details, login, customerDetailsOutputSchema),
+  preferences: (login) => ask(ACCOUNT_READ_ADDRESS.preferences, login, customerPreferencesSchema),
 }

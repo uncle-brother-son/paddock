@@ -499,11 +499,15 @@ describe('W92b: GET orders, and the order page on every shape an order at the Pa
     expect(reader.delivery).toEqual({ method: 'collect', address: null })
     const saved = await page(o.savedCard)
     expect([saved.channel, saved.paidBy]).toEqual(['paddock', 'card'])
-    expect(saved.giftCards).toEqual([{ amount: '25.00', format: 'physical', sentBy: 'collect', fulfilled: false, recipientName: null, recipientEmail: null, withMessage: false, refunded: false }])
+    // W92e: a card to collect is never sent again by email (no Resend gift card).
+    expect(saved.giftCards).toEqual([{ amount: '25.00', format: 'physical', sentBy: 'collect', fulfilled: false, recipientName: null, recipientEmail: null, withMessage: false, refunded: false, giftCardId: expect.any(String), resend: false }])
     expect(saved.delivery).toEqual({ method: 'collect', address: null })
     // Online: the card the website's payment recorded.
     const online = await page(o.website)
     expect([online.channel, online.paidBy, online.card]).toEqual(['online', 'card', { brand: 'visa', last4: '1234', wallet: null }])
+    // W92e: its digital gift card, still to use, offers Resend gift card, under the card's own id.
+    const emailed = await db.query<{ id: string }>("SELECT gift_card_id AS id FROM order_line_items WHERE order_id = $1 AND item_type = 'gift_card'", [o.website])
+    expect(online.giftCards.map((card) => [card.giftCardId, card.resend])).toEqual([[emailed[0]?.id, true]])
   })
 
   it('the order page: split (a gift card, then cash); store credit then cash; store credit alone; a gift card alone: each part by its own figure, the rest by what took it', async () => {

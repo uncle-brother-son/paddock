@@ -11,11 +11,15 @@
 //     (stripe/saved-card.ts, cardExpiryOf), then ONE UPDATE of the two expiry columns, and only while the customer's
 //     saved card is still that one and still has no expiry: a card saved meanwhile wrote its own expiry (or none) with
 //     it, and is left as it is (`changed`)
+//   WQ204 (W92d follow-up): the same UPDATE, from the same read (no other Stripe call), also writes the card's last four
+//     and brand, each only where the row has none (null or blank) and Stripe gave one: a value the row holds is never
+//     written over. A card saved before the last four was kept (live: 2 of 7 on 5 Dec) then shows on the account.
 //   answers what it did with each, and how many saved cards still have none, for the run's log line
 //
 // Nothing else is written: no other column (the customers table's own trigger stamps updated_at, as on every update of
 // a customer), no audit row (the fill records a fact Stripe holds, as the save would have from 043 on). A read that
-// fails, or a card with no expiry, is read again by a later run (`left` counts it): the run's log names them.
+// fails, or a card with no expiry, writes nothing (its last four and brand included) and is read again by a later run
+// (`left` counts it): the run's log names them.
 import 'server-only'
 import type { Db } from '@/server/db'
 import { kindsOn } from '@/server/rules/orders/order-switch'
@@ -42,7 +46,8 @@ export interface CardExpiryFillOptions {
 }
 
 /**
- * One customer read this run: `filled` (both columns written), `no_expiry` (Stripe's card has none, or one 043's CHECK
+ * One customer read this run: `filled` (both expiry columns written, and the last four and brand where the row had none:
+ * WQ204), `no_expiry` (Stripe's card has none, or one 043's CHECK
  * wouldn't hold: nothing written), `changed` (their saved card changed, or was given its expiry, since it was read:
  * nothing written), `failed` (Stripe's read failed: nothing written).
  */
@@ -63,11 +68,19 @@ WHERE saved_payment_method_id IS NOT NULL AND saved_card_exp_month IS NULL
 ORDER BY random()
 LIMIT $1::int`
 
-/** The two expiry columns, only while the card is still the one read and still has none. */
+/**
+ * The two expiry columns, only while the card is still the one read and still has none. WQ204: and its last four
+ * (`$5`) and brand (`$6`), each only where the row has none (null or blank) and Stripe gave one; a value held is kept.
+ */
 const FILL_SQL = `
-UPDATE customers SET saved_card_exp_month = $3::integer, saved_card_exp_year = $4::integer
+UPDATE customers SET saved_card_exp_month = $3::integer, saved_card_exp_year = $4::integer,
+       saved_card_last4 = CASE WHEN NULLIF(btrim(saved_card_last4), '') IS NULL AND $5::text IS NOT NULL THEN $5::text ELSE saved_card_last4 END,
+       saved_card_brand = CASE WHEN NULLIF(btrim(saved_card_brand), '') IS NULL AND $6::text IS NOT NULL THEN $6::text ELSE saved_card_brand END
 WHERE id = $1::uuid AND saved_payment_method_id = $2::text AND saved_card_exp_month IS NULL AND saved_card_exp_year IS NULL
 RETURNING id`
+
+/** A value Stripe gave, less the spaces round it; null when it gave none. */
+const given = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value.trim() : null)
 
 const LEFT_SQL = 'SELECT count(*)::int AS left FROM customers WHERE saved_payment_method_id IS NOT NULL AND saved_card_exp_month IS NULL'
 
@@ -94,7 +107,8 @@ export async function fillCardExpiries(db: Db, stripe: StripeClient, options: Ca
         items.push({ customerId: customer.id, outcome: 'no_expiry' })
         continue
       }
-      const written = await db.query<{ id: string }>(FILL_SQL, [customer.id, customer.saved_payment_method_id, expMonth, expYear])
+      // WQ204: the last four and brand from this same read, for a row that has none.
+      const written = await db.query<{ id: string }>(FILL_SQL, [customer.id, customer.saved_payment_method_id, expMonth, expYear, given(method.card?.last4), given(method.card?.brand)])
       items.push({ customerId: customer.id, outcome: written.length === 1 ? 'filled' : 'changed' })
     } catch (err) {
       items.push({ customerId: customer.id, outcome: 'failed', error: explain(err) })

@@ -30,7 +30,22 @@ import {
 import type { RichText } from '@/lib/sanity/schemas'
 
 import { ACCOUNT_ASKS, ACCOUNT_READ_ADDRESS } from './api'
-import { bookingCard, bookingDetail, eventBookingCard, eventBookingDetail, firstParagraph, orderPaidWords, paidWithWords, paidWords, pictureAskOf, pictureFor, tabOf } from './bookings'
+import {
+  bookingCard,
+  bookingDetail,
+  eventBookingCard,
+  eventBookingDetail,
+  firstNameOf,
+  firstParagraph,
+  orderPaidWords,
+  paidWithWords,
+  paidWords,
+  pictureAskOf,
+  pictureFor,
+  resendWaiverWords,
+  tabOf,
+  waiverNoteWords,
+} from './bookings'
 import { ACCOUNT_PRESSES } from './presses'
 import { ACCOUNT_BOOKINGS_COPY as COPY } from './words'
 
@@ -171,9 +186,9 @@ describe('a booking’s page (BookingDetailCard)', () => {
 
   it('a past guest who never signed: where the link went; with no email, no note', () => {
     const places: CustomerBookingDetail['places'] = [
-      { holder: false, name: 'Jim Test', email: 'jim@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: false },
-      { holder: false, name: 'Ann Test', email: null, price: '15.00', paidBy: 'paid', waiverSigned: false },
-      { holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: false },
+      { holder: false, name: 'Jim Test', email: 'jim@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: false, guestId: 'g1', resendWaiver: false },
+      { holder: false, name: 'Ann Test', email: null, price: '15.00', paidBy: 'paid', waiverSigned: false, guestId: 'g2', resendWaiver: false },
+      { holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: false, guestId: 'g3', resendWaiver: false },
     ]
     expect(rowsOf(bookingDetail({ ...PAST_BOOKING, places }), 'people')).toEqual([
       ['Jim Test', '(Waiver sent to jim@gmail.com)', '£15'],
@@ -243,8 +258,8 @@ describe('a booking’s page (BookingDetailCard)', () => {
     const view = bookingDetail({
       ...UPCOMING_BOOKING,
       places: [
-        { holder: true, name: 'Bob Test', email: null, price: null, paidBy: 'session_pass_credit', waiverSigned: true },
-        { holder: false, name: 'Jim Test', email: null, price: null, paidBy: null, waiverSigned: true },
+        { holder: true, name: 'Bob Test', email: null, price: null, paidBy: 'session_pass_credit', waiverSigned: true, guestId: 'g1', resendWaiver: false },
+        { holder: false, name: 'Jim Test', email: null, price: null, paidBy: null, waiverSigned: true, guestId: 'g2', resendWaiver: false },
       ],
       addons: [
         { name: 'One Towel Hire', sanityAddonId: null, quantity: 1, price: '0.00', credit: true, ready: false },
@@ -298,9 +313,9 @@ describe('an event booking’s page', () => {
 
   it('a public place has no Member price; a place asked to sign nothing has no note; two signed for a guest; cancelled', () => {
     const attendees: CustomerEventBookingDetail['attendees'] = [
-      { holder: true, name: 'Bob Test', email: null, price: '0.00', priceLevel: 'public', waiverSigned: null, eventWaiverSigned: null },
-      { holder: false, name: 'Jim Test', email: null, price: '25.00', priceLevel: 'pre_herd', waiverSigned: true, eventWaiverSigned: true },
-      { holder: false, name: 'Ann Test', email: null, price: '25.00', priceLevel: 'public', waiverSigned: true, eventWaiverSigned: false },
+      { holder: true, name: 'Bob Test', email: null, price: '0.00', priceLevel: 'public', waiverSigned: null, eventWaiverSigned: null, attendeeId: 'a1', resendWaiver: false },
+      { holder: false, name: 'Jim Test', email: null, price: '25.00', priceLevel: 'pre_herd', waiverSigned: true, eventWaiverSigned: true, attendeeId: 'a2', resendWaiver: false },
+      { holder: false, name: 'Ann Test', email: null, price: '25.00', priceLevel: 'public', waiverSigned: true, eventWaiverSigned: false, attendeeId: 'a3', resendWaiver: false },
     ]
     const view = eventBookingDetail({ ...FREE_EVENT, attendees }, null)
     expect(rowsOf(view, 'people')).toEqual([
@@ -318,6 +333,32 @@ describe('an event booking’s page', () => {
     expect(firstParagraph(description)).toBe('A guided Aufguss with Henry.')
     expect(firstParagraph([block('Only a bullet.', 'bullet')] as unknown as RichText)).toBeNull()
     expect(firstParagraph([] as unknown as RichText)).toBeNull()
+  })
+})
+
+describe('Resend waiver email (W92e)', () => {
+  it('a guest the Worker says can be sent it again, never the booker: Jim on the upcoming booking and the upcoming event', () => {
+    expect(bookingDetail(UPCOMING_BOOKING).waiverResends).toEqual([{ kind: 'guest', id: 'guest-2', firstName: 'Jim' }])
+    expect(eventBookingDetail(UPCOMING_EVENT, null).waiverResends).toEqual([{ kind: 'attendee', id: 'attendee-2', firstName: 'Jim' }])
+    // Signed, past, cancelled, or the booker's own place (the Worker never says so for the booker; the page checks too).
+    for (const booking of [PAST_BOOKING, CANCELLED_BOOKING, CREDIT_ONLY_BOOKING]) expect(bookingDetail(booking).waiverResends).toEqual([])
+    expect(eventBookingDetail(PAST_EVENT, null).waiverResends).toEqual([])
+    const places = UPCOMING_BOOKING.places.map((place) => ({ ...place, resendWaiver: true }))
+    expect(bookingDetail({ ...UPCOMING_BOOKING, places }).waiverResends.map((resend) => resend.id)).toEqual(['guest-2'])
+  })
+
+  it('the WaiverNote in G18’s words ("they"), until the reminders (W92p) without its first sentence; one guest, two, three', () => {
+    const jim = { kind: 'guest' as const, id: 'guest-2', firstName: 'Jim' }
+    const ann = { ...jim, id: 'guest-3', firstName: 'Ann' }
+    const sam = { ...jim, id: 'guest-4', firstName: 'Sam' }
+    expect(waiverNoteWords([jim], false)).toBe('If Jim hasn’t signed before your session, they can sign when they arrive.')
+    expect(waiverNoteWords([jim], true)).toBe('If Jim hasn’t signed before the event, they can sign when they arrive.')
+    expect(waiverNoteWords([jim, ann], false)).toBe('If Jim and Ann haven’t signed before your session, they can sign when they arrive.')
+    expect(waiverNoteWords([jim, ann, sam], true)).toBe('If Jim, Ann and Sam haven’t signed before the event, they can sign when they arrive.')
+    expect(waiverNoteWords([jim], false, true)).toBe('We’ll remind Jim before your session. If they haven’t signed by then, they can sign when they arrive.')
+    expect(waiverNoteWords([jim, ann], true, true)).toBe('We’ll remind Jim and Ann before the event. If they haven’t signed by then, they can sign when they arrive.')
+    expect([resendWaiverWords(jim, false), resendWaiverWords(jim, true), resendWaiverWords(ann, true)]).toEqual(['Resend waiver email', 'Resend waiver email to Jim', 'Resend waiver email to Ann'])
+    expect([firstNameOf('Jim Test'), firstNameOf('  Ann  Marie Smith '), firstNameOf('Cher')]).toEqual(['Jim', 'Ann', 'Cher'])
   })
 })
 
@@ -400,6 +441,9 @@ const PAGES = [
   // W92d.
   'components/components/cards/Stat.tsx',
   'components/components/cards/AttentionCard.tsx',
+  // W92e.
+  'components/components/cards/SavedCard.tsx',
+  'components/components/feedback/Toast.tsx',
 ]
   .flatMap(filesIn)
   .filter((file) => /\.tsx?$/.test(file) && !/\.(test|stories)\.tsx?$/.test(file) && !file.endsWith('sample-bookings.ts'))
@@ -442,6 +486,21 @@ describe('the pages’ own files', () => {
     ]) {
       expect(PAGES).toContain(file)
     }
+    // W92e's.
+    for (const file of [
+      'app/account/details/page.tsx',
+      'app/account/preferences/page.tsx',
+      'components/account/AccountDetails.tsx',
+      'components/account/AccountPreferences.tsx',
+      'components/account/useAccountPress.ts',
+      'components/account/sample-writes.ts',
+      'components/components/cards/SavedCard.tsx',
+      'components/components/feedback/Toast.tsx',
+      'lib/account/details.ts',
+      'lib/account/writes.ts',
+    ]) {
+      expect(PAGES).toContain(file)
+    }
   })
 
   it('ask only this site, hold no server code, make no sum and log nothing', () => {
@@ -454,13 +513,20 @@ describe('the pages’ own files', () => {
     }
   })
 
-  it('batch 1 offers no change: nothing reads what a change would use, nothing posts', () => {
+  it('batch 1 offers no change but W92e’s: nothing reads what a change would use; only W92e’s presses post, from one file, to the customer’s own routes', () => {
     for (const file of PAGES) {
       const text = code(file)
-      // `offers` and `cutoffs` (and an event's `cancelUntil`) are for the change slices (W92e, W92f, W92l, W92m). W92c: a
+      // `offers` and `cutoffs` (and an event's `cancelUntil`) are for the change slices (W92f, W92l, W92m). W92c: a
       // membership's minimum term `complete` is for its cancel (W92g).
-      expect(text, file).not.toMatch(/\.offers\b|\.cutoffs\b|\.cancelUntil\b|\.complete\b|method: 'POST'/)
+      expect(text, file).not.toMatch(/\.offers\b|\.cutoffs\b|\.cancelUntil\b|\.complete\b/)
+      // W92e: Save details, Save address, Save preferences and the resends (lib/account/writes.ts) post; nothing else.
+      if (file !== 'lib/account/writes.ts') expect(text, file).not.toMatch(/method: 'POST'|method: "POST"|\.post\(/)
     }
+    const writes = code('lib/account/writes.ts')
+    expect(writes.match(/method: '[A-Z]+'/g)).toEqual(["method: 'POST'"])
+    const addresses = writes.match(/['`]\/api\/[^'`]*['`]/g) ?? []
+    expect(addresses).toHaveLength(6)
+    for (const address of addresses) expect(address).toMatch(/^['`]\/api\/v1\/customer\//)
   })
 
   it('the one server action asks Sanity only, by an id it checks, and never throws', () => {

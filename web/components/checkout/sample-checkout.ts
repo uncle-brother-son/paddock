@@ -506,7 +506,8 @@ export const BOB: CustomerDetails = {
   phone: null,
   dateOfBirth: '1990-01-01',
   address: null,
-  savedCard: { brand: 'visa', last4: '1234' },
+  // W92e: with its expiry, as Figma's SavedCard draws it (1080:11873, "Expires 08/28").
+  savedCard: { brand: 'visa', last4: '1234', expMonth: 8, expYear: 2028 },
   storeCredit: '12.00',
 }
 

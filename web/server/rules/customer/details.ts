@@ -7,7 +7,7 @@ import type { Queryable } from '@/server/db'
 const DETAILS_SQL = `
 SELECT c.first_name, c.last_name, c.email, c.phone, c.date_of_birth::text AS date_of_birth,
        c.address_line1, c.address_line2, c.city, c.postcode,
-       c.saved_card_brand, c.saved_card_last4, c.saved_payment_method_id,
+       c.saved_card_brand, c.saved_card_last4, c.saved_payment_method_id, c.saved_card_exp_month, c.saved_card_exp_year,
        c.store_credit_balance::text AS store_credit_balance
 FROM customers c
 WHERE c.id = $1::uuid`
@@ -25,6 +25,8 @@ interface DetailsRow {
   saved_card_brand: string | null
   saved_card_last4: string | null
   saved_payment_method_id: string | null
+  saved_card_exp_month: number | null
+  saved_card_exp_year: number | null
   store_credit_balance: string
 }
 
@@ -48,7 +50,11 @@ export async function readCustomerDetails(db: Queryable, customerId: string): Pr
     phone: filled(row.phone) ? row.phone : null,
     dateOfBirth: row.date_of_birth,
     address,
-    savedCard: filled(row.saved_payment_method_id) && filled(row.saved_card_last4) ? { brand: row.saved_card_brand, last4: row.saved_card_last4 } : null,
+    // W92e: with its expiry (043), each part null until known.
+    savedCard:
+      filled(row.saved_payment_method_id) && filled(row.saved_card_last4)
+        ? { brand: row.saved_card_brand, last4: row.saved_card_last4, expMonth: row.saved_card_exp_month, expYear: row.saved_card_exp_year }
+        : null,
     storeCredit: Number(row.store_credit_balance).toFixed(2),
   }
 }

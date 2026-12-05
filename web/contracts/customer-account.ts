@@ -19,6 +19,7 @@ import { ACCOUNT_SECTIONS } from './sign-in'
 //   GET /api/v1/customer/store-credit                      W92b: the balance and its movements (L-A11)
 //   GET /api/v1/customer/memberships                       W92c: every membership, ended ones too
 //   GET /api/v1/customer/dashboard                         W92d: the Dashboard, in one read
+//   W92e: Personal info, Preferences and the resends (their own section, at the end)
 //
 // The customer is always the token's. Another customer's booking, one that doesn't exist, and one an unpaid checkout
 // holds (WQ103) are all not found, in the same words. Money is text in pounds and pence ("45.00"), summed by Postgres:
@@ -146,6 +147,14 @@ export const customerBookingPlaceSchema = z.strictObject({
   /** How the place was paid: a credit shows as "1 session credit". Null where the booking recorded none. */
   paidBy: z.enum(['paid', 'membership_credit', 'session_pass_credit']).nullable(),
   waiverSigned: z.boolean(),
+  /** W92e: the place's own id, for Resend waiver email (`POST bookings/guests/:guestId/waiver-email`). */
+  guestId: z.string(),
+  /**
+   * W92e: whether the page offers Resend waiver email on this place: a guest's (never the booker's own), still to sign,
+   * with an email, on a booking still to come (Upcoming or Payment needed). The page's first cut: the press decides
+   * again under the booking's hold, with L-A10's limits (once in 10 minutes, 5 in a day) and its own words.
+   */
+  resendWaiver: z.boolean(),
 })
 
 /**
@@ -212,6 +221,14 @@ export const customerEventPlaceSchema = z.strictObject({
   waiverSigned: z.boolean().nullable(),
   /** The event's own waiver: null when it has none; false when it isn't signed at the event's current version. */
   eventWaiverSigned: z.boolean().nullable(),
+  /** W92e: the place's own id, for Resend waiver email (`POST event-bookings/attendees/:attendeeId/waiver-email`). */
+  attendeeId: z.string(),
+  /**
+   * W92e: whether the page offers Resend waiver email on this place: a guest's (never the booker's own) with something
+   * still to sign (the disclaimer the event asks for, or its own waiver), with an email, on a confirmed booking of an
+   * event still to come. The press decides again under the event's hold, with L-A10's limits and its own words.
+   */
+  resendWaiver: z.boolean(),
 })
 
 /**
@@ -531,6 +548,14 @@ export const customerAttentionSchema = z.discriminatedUnion('kind', [
 ])
 export type CustomerAttention = z.infer<typeof customerAttentionSchema>
 
+/**
+ * The customer's preferences (backend log 28): Email news and offers (`marketing_consent`), Text messages
+ * (`sms_consent_at` set), Birthday treat (null without a date of birth: the row isn't shown, G16), Booking reminders
+ * (043; on unless turned off). The Dashboard shows them; W92e's Preferences page reads and saves them.
+ */
+export const customerPreferencesSchema = z.strictObject({ emailNews: z.boolean(), textMessages: z.boolean(), birthdayTreat: z.boolean().nullable(), bookingReminders: z.boolean() })
+export type CustomerPreferences = z.infer<typeof customerPreferencesSchema>
+
 export const customerDashboardOutputSchema = z.strictObject({
   /** "Hey Bob". */
   firstName: z.string(),
@@ -563,10 +588,104 @@ export const customerDashboardOutputSchema = z.strictObject({
     address: z.strictObject({ line1: z.string(), line2: z.string().nullable(), city: z.string(), postcode: z.string() }).nullable(),
     card: customerSavedCardSchema.nullable(),
   }),
-  /**
-   * Your preferences (backend log 28): Email news and offers, Text messages, Birthday treat (null without a date of
-   * birth: the row isn't shown, G16), Booking reminders (043; on unless turned off).
-   */
-  preferences: z.strictObject({ emailNews: z.boolean(), textMessages: z.boolean(), birthdayTreat: z.boolean().nullable(), bookingReminders: z.boolean() }),
+  /** Your preferences (`customerPreferencesSchema`). */
+  preferences: customerPreferencesSchema,
 })
 export type CustomerDashboardOutput = z.infer<typeof customerDashboardOutputSchema>
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Personal info, preferences and resends (W92e)
+//
+//   POST /api/v1/customer/details                                              save the names and the mobile
+//   POST /api/v1/customer/address                                              save or remove the delivery address
+//   GET  /api/v1/customer/preferences                                          the preferences
+//   POST /api/v1/customer/preferences                                          save them
+//   POST /api/v1/customer/bookings/guests/:guestId/waiver-email                send a guest's waiver email again
+//   POST /api/v1/customer/event-bookings/attendees/:attendeeId/waiver-email    the same, for a guest at an event
+//   POST /api/v1/customer/orders/:orderId/gift-cards/:giftCardId/email         send a digital gift card again
+//
+// Every write: the customer is the token's; a press key (Idempotency-Key) each; off unless ORDER_SWITCH names
+// `customer_details` (ACCOUNT_PATH_OFF, reason `switched_off`, in the website's words, asked before the key is claimed so
+// a press refused then leaves it unused: L-A2). Personal info and Preferences write under the customer's own row lock,
+// with one audit row naming what changed (each consent its own, `how: 'account'`), and never the email (W92j changes
+// it) or the date of birth (staff do). A resend goes only to the address already on the place or the gift card, with
+// L-A10's limits, one outbox row per press. Refusals in the website's words (`customerAccountRefusalSchema`); a field's
+// names the field (`error.field`, as the input names it). The route layer's own (a press still working or stuck, a
+// press key sent again with other values, a value the input can't take) come as the checkout's do
+// (`websiteOrderRefusalDetailsSchema`): either way `details.message` is the words to show.
+
+/** Personal info's details: the first and last name and the mobile (blank: none). The email and the date of birth are not here. */
+export const customerDetailsSaveInputSchema = z.strictObject({
+  firstName: z.string().max(100),
+  lastName: z.string().max(100),
+  phone: z.string().max(30),
+})
+export type CustomerDetailsSaveInput = z.infer<typeof customerDetailsSaveInputSchema>
+
+/**
+ * The delivery address (UK, typed: WQ95), or null to remove the one saved. `line2` blank: none. Saved as the checkout
+ * takes it: the postcode checked for a UK shape and kept in capitals.
+ */
+export const customerAddressSaveInputSchema = z.strictObject({
+  address: z.strictObject({ line1: z.string().max(200), line2: z.string().max(200), city: z.string().max(100), postcode: z.string().max(12) }).nullable(),
+})
+export type CustomerAddressSaveInput = z.infer<typeof customerAddressSaveInputSchema>
+
+/**
+ * Preferences' Save: each switch as it now is. `birthdayTreat` left out keeps it as it is (the page shows it only with
+ * a date of birth, G16); on without a date of birth is refused.
+ */
+export const customerPreferencesSaveInputSchema = z.strictObject({
+  emailNews: z.boolean(),
+  textMessages: z.boolean(),
+  birthdayTreat: z.boolean().optional(),
+  bookingReminders: z.boolean(),
+})
+export type CustomerPreferencesSaveInput = z.infer<typeof customerPreferencesSaveInputSchema>
+
+export const customerGuestWaiverEmailInputSchema = z.strictObject({ guestId: z.guid() })
+export const customerAttendeeWaiverEmailInputSchema = z.strictObject({ attendeeId: z.guid() })
+export const customerGiftCardEmailInputSchema = z.strictObject({ orderId: z.guid(), giftCardId: z.guid() })
+
+/** A resend's answer: the email is queued and sent at once (the outbox sends it on the 5-minute schedule if it can't be). */
+export const customerResendOutputSchema = z.strictObject({ status: z.literal('sent') })
+export type CustomerResendOutput = z.infer<typeof customerResendOutputSchema>
+
+/**
+ * Why a W92e press was refused, with the website's words:
+ * - `switched_off`: `customer_details` is off (`kinds` names it);
+ * - `required`, `invalid`: a field (`error.field`) is missing, or isn't one the club can use (a postcode not of a UK shape);
+ * - `no_date_of_birth`: Birthday treat turned on by a customer with no date of birth held;
+ * - `not_found`: the place or the gift card isn't one of theirs, or isn't there (the same words either way);
+ * - `own_place`: the booker's own place (they sign as they book; there is no email for it);
+ * - `nothing_to_sign`, `cancelled`, `ended`, `no_email`: the waiver email can't go (signed already, or asked nothing; the
+ *   booking or place cancelled; the session or event over; no address on the place);
+ * - `sent_recently`, `daily_limit`: L-A10's limits (a waiver email once in 10 minutes and 5 in a day; a gift card 3 in a day);
+ * - `not_emailed`, `voided`, `expired`: the gift card is a physical one, or can no longer be used.
+ */
+export const CUSTOMER_ACCOUNT_REFUSALS = [
+  'switched_off',
+  'required',
+  'invalid',
+  'no_date_of_birth',
+  'not_found',
+  'own_place',
+  'nothing_to_sign',
+  'cancelled',
+  'ended',
+  'no_email',
+  'sent_recently',
+  'daily_limit',
+  'not_emailed',
+  'voided',
+  'expired',
+] as const
+export type CustomerAccountRefusalReason = (typeof CUSTOMER_ACCOUNT_REFUSALS)[number]
+
+export const customerAccountRefusalSchema = z.strictObject({
+  reason: z.enum(CUSTOMER_ACCOUNT_REFUSALS),
+  message: z.string(),
+  /** `switched_off`: the switch kinds that are off. */
+  kinds: z.array(z.string()).optional(),
+})
+export type CustomerAccountRefusal = z.infer<typeof customerAccountRefusalSchema>

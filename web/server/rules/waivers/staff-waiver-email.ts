@@ -19,23 +19,35 @@
 // and for `sent` the outbox row and an audit row (who, the place, the press's key and the outbox row's; never the
 // address).
 // The route sends the email straight after commit; the 5-minute schedule sends it if that can't.
+//
+// W92e (the W92 account plan, 5.2; lead call L-A10): the website's Resend waiver email is this same press on the
+// customer channel (`POST /api/v1/customer/bookings/guests/:guestId/waiver-email`, `.../event-bookings/attendees/
+// :attendeeId/waiver-email`): the same email, the same rule for when it goes, the same key shape. What the channel
+// changes: the hold is limited to the customer's own bookings (or event bookings), so someone else's place locks nothing
+// and is "not found"; the place's own row is held too, so two presses at once take turns and the limits (L-A10, once in
+// 10 minutes and 5 in a London day: customer/resend-limits.ts) count the first's email; anything but `sent` is refused
+// in the website's words (customer/account-words.ts) rather than answered; the audit row's actor is the customer.
 import 'server-only'
 import type { AdminAction, WaiverEmailOutcome, WaiverEmailRouteOutput } from '@/contracts'
 import { audit } from '@/server/audit'
-import type { Db } from '@/server/db'
+import type { Db, Tx } from '@/server/db'
 import { isUuid } from '@/server/rules/admin/locks'
 import { adminRefusal, requireAdminPermission, type AdminActor } from '@/server/rules/admin/refusal'
-import { HOLD_BOOKING_OF_GUEST_SQL } from '@/server/rules/bookings/admin'
+import { HOLD_BOOKING_OF_GUEST_SQL, HOLD_OWN_BOOKING_OF_GUEST_SQL } from '@/server/rules/bookings/admin'
 import { BOOKING_ADMIN_NEW_WORDS } from '@/server/rules/bookings/admin-failure-messages'
+import { accountRefusal, ACCOUNT_WORDS, firstNameOf } from '@/server/rules/customer/account-words'
+import { RESEND_LIMITS, sentLately } from '@/server/rules/customer/resend-limits'
 import { inviteByHandKey, queueInviteByHand, type WaiverRowKind } from '@/server/rules/email/outbox'
 import { EVENT_ADMIN_WORDS } from '@/server/rules/events/admin-failure-messages'
-import { EXTRA_WAIVER_OUTSTANDING_SQL, HOLD_EVENTS_OF_ATTENDEES_SQL, STANDARD_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
+import { EXTRA_WAIVER_OUTSTANDING_SQL, HOLD_EVENTS_OF_ATTENDEES_SQL, HOLD_OWN_EVENT_OF_ATTENDEE_SQL, STANDARD_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
 import { ENDED_SQL } from '@/server/rules/events/cancel-event'
 import { LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
 import { STAFF_WAIVER_EMAIL_WORDS as WORDS } from './failure-messages'
 
 /** A place as Send waiver email reads it, under its booking's (or event's) hold. */
 export interface WaiverEmailPlace {
+  /** The place's name as booked (W92e: the customer's words name the guest). */
+  name: string
   /** The booker's own place (seat 1 of a session booking, the account holder's place at an event). */
   booker: boolean
   /** The booking is cancelled (an event: the booking isn't confirmed, or the place or the event is cancelled). */
@@ -53,7 +65,7 @@ export interface WaiverEmailPlace {
  * London's wall clock. Exported for the race test's control (staff-waiver-email-postgres.test.ts).
  */
 export const GUEST_PLACE_SQL = `
-SELECT (bg.guest_type = 'account_holder') AS booker, (b.status = 'cancelled') AS cancelled,
+SELECT bg.guest_name AS name, (bg.guest_type = 'account_holder') AS booker, (b.status = 'cancelled') AS cancelled,
        (bg.waiver_accepted IS NOT TRUE) AS owed, (s.end_time <= ${LONDON_WALL_CLOCK_NOW_SQL}) AS ended,
        NULLIF(btrim(bg.guest_email), '') AS email
   FROM booking_guests bg
@@ -67,7 +79,7 @@ SELECT (bg.guest_type = 'account_holder') AS booker, (b.status = 'cancelled') AS
  * Exported for the race test's control.
  */
 export const ATTENDEE_PLACE_SQL = `
-SELECT (ea.attendee_type = 'account_holder') AS booker,
+SELECT ea.name, (ea.attendee_type = 'account_holder') AS booker,
        (eb.status <> 'confirmed' OR ea.cancelled_at IS NOT NULL OR e.cancelled_at IS NOT NULL) AS cancelled,
        COALESCE(${STANDARD_WAIVER_OUTSTANDING_SQL} OR ${EXTRA_WAIVER_OUTSTANDING_SQL}, false) AS owed,
        ${ENDED_SQL} AS ended, NULLIF(btrim(ea.email), '') AS email
@@ -94,52 +106,103 @@ function outcomeWords(kind: WaiverRowKind, outcome: Exclude<WaiverEmailOutcome, 
   return outcome === 'ended' ? words.ended : words.noEmail
 }
 
-export interface WaiverEmailPress {
-  actor: AdminActor
-  requestId: string
-  /** The route's Idempotency-Key: one per press. */
-  pressKey: string | null
+/**
+ * Who pressed: staff (W90d5; `channel` left out), or the signed-in customer on a place of their own bookings (W92e).
+ * `pressKey`: the route's Idempotency-Key, one per press.
+ */
+export type WaiverEmailPress =
+  | { channel?: 'staff'; actor: AdminActor; requestId: string; pressKey: string | null }
+  | { channel: 'customer'; customerId: string; requestId: string; pressKey: string | null }
+
+/**
+ * W92e: the customer's own place, read under the same hold, and its row held FOR NO KEY UPDATE too, so two presses on
+ * one place take turns (the second counts the first's email: L-A10). `$2`: the customer.
+ */
+const OWN_GUEST_PLACE_SQL = `${GUEST_PLACE_SQL} AND b.customer_id = $2::uuid FOR NO KEY UPDATE OF bg`
+const OWN_ATTENDEE_PLACE_SQL = `${ATTENDEE_PLACE_SQL} AND eb.customer_id = $2::uuid FOR NO KEY UPDATE OF ea`
+
+/** W92e: why the customer's press can't send, in the website's words (staff are answered `outcomeWords` as data instead). */
+function customerRefusal(kind: WaiverRowKind, outcome: Exclude<WaiverEmailOutcome, 'sent'>, place: WaiverEmailPlace) {
+  const name = firstNameOf(place.name)
+  if (outcome === 'nothing_to_sign') {
+    if (place.cancelled) return accountRefusal('CONFLICT', 'cancelled', kind === 'guest' ? ACCOUNT_WORDS.bookingCancelled : ACCOUNT_WORDS.placeCancelled)
+    return accountRefusal('CONFLICT', 'nothing_to_sign', ACCOUNT_WORDS.nothingToSign(name))
+  }
+  if (outcome === 'ended') return accountRefusal('CONFLICT', 'ended', kind === 'guest' ? ACCOUNT_WORDS.sessionEnded : ACCOUNT_WORDS.eventEnded)
+  return accountRefusal('CONFLICT', 'no_email', ACCOUNT_WORDS.noEmail(name))
 }
 
 /**
  * Send waiver email on one place (`POST bookings/guests/:guestId/waiver-email`, `POST events/attendees/:attendeeId/waiver-email`).
- * Any active staff member. Answers what it did and, for `sent`, the outbox row's key to send now (null otherwise).
+ * Staff: any active staff member; answers what it did and, for `sent`, the outbox row's key to send now (null
+ * otherwise). The customer (W92e): their own bookings' places only; anything but `sent` is refused.
  */
 export async function sendWaiverEmailByHand(db: Db, place: { kind: WaiverRowKind; rowId: string }, press: WaiverEmailPress): Promise<{ answer: WaiverEmailRouteOutput; queued: string | null }> {
   const guest = place.kind === 'guest'
   const action: AdminAction = guest ? 'booking.guest_waiver_emailed' : 'event_attendee.waiver_emailed'
-  requireAdminPermission(press.actor, 'staff', action)
+  const customerId = press.channel === 'customer' ? press.customerId : null
+  if (press.channel !== 'customer') requireAdminPermission(press.actor, 'staff', action)
   if (!press.pressKey) throw new Error(`${action} was run without a key: its route must be idempotent.`)
   const pressKey = press.pressKey
-  const notFound = () =>
-    guest
+  const notFound = () => {
+    // The customer is told the same whether the place is someone else's or isn't there (L-A1's rule).
+    if (customerId) return accountRefusal('NOT_FOUND', 'not_found', ACCOUNT_WORDS.guestNotFound)
+    return guest
       ? adminRefusal('NOT_FOUND', action, 'guest_not_found', BOOKING_ADMIN_NEW_WORDS.guestNotFound)
       : adminRefusal('NOT_FOUND', action, 'attendee_not_found', EVENT_ADMIN_WORDS.eventCheckIn.attendee_not_found)
+  }
   if (!isUuid(place.rowId)) throw notFound()
 
   return db.transaction(async (tx) => {
-    if (guest) await tx.query(HOLD_BOOKING_OF_GUEST_SQL, [place.rowId])
-    else await tx.query(HOLD_EVENTS_OF_ATTENDEES_SQL, [[place.rowId]])
-    const [found] = await tx.query<WaiverEmailPlace>(guest ? GUEST_PLACE_SQL : ATTENDEE_PLACE_SQL, [place.rowId])
+    const found = await placeUnderHold(tx, place, customerId)
     if (!found) throw notFound()
-    if (found.booker) throw adminRefusal('CONFLICT', action, 'account_holder', WORDS.accountHolder)
+    if (found.booker) throw customerId ? accountRefusal('CONFLICT', 'own_place', ACCOUNT_WORDS.ownPlace) : adminRefusal('CONFLICT', action, 'account_holder', WORDS.accountHolder)
     const decided = waiverEmailOutcome(found)
-    if (decided.outcome !== 'sent') return { answer: { outcome: decided.outcome, message: outcomeWords(place.kind, decided.outcome, found), email: null }, queued: null }
+    if (decided.outcome !== 'sent') {
+      if (customerId) throw customerRefusal(place.kind, decided.outcome, found)
+      return { answer: { outcome: decided.outcome, message: outcomeWords(place.kind, decided.outcome, found), email: null }, queued: null }
+    }
+
+    const key = inviteByHandKey(place.rowId, pressKey)
+    if (customerId) {
+      // L-A10, under the place's own lock: every invite to this place counts, the order's and staff's too.
+      const sent = await sentLately(tx, 'guest_waiver', place.rowId, key, RESEND_LIMITS.waiverEveryMinutes)
+      const name = firstNameOf(found.name)
+      if (sent.recent > 0) throw accountRefusal('RATE_LIMITED', 'sent_recently', ACCOUNT_WORDS.sentRecently(name))
+      if (sent.today >= RESEND_LIMITS.waiverPerDay) throw accountRefusal('RATE_LIMITED', 'daily_limit', ACCOUNT_WORDS.waiverDailyLimit(name))
+    }
 
     // Written: an audit row says who sent it. Null: this press's email was queued already (its answer was lost and the
     // press was sent again under its key): it is still the one email, so nothing more is written.
     const written = await queueInviteByHand(tx, place.kind, place.rowId, pressKey, decided.email)
     if (written) {
       await audit.record(tx, {
-        actorType: 'staff',
-        actorId: press.actor.id,
+        actorType: customerId ? 'customer' : 'staff',
+        actorId: customerId ?? (press.channel !== 'customer' ? press.actor.id : null),
         action,
         entityType: guest ? 'booking_guest' : 'event_attendee',
         entityId: place.rowId,
         requestId: press.requestId,
-        details: { key: pressKey, outboxKey: written },
+        details: { key: pressKey, outboxKey: written, ...(customerId ? { channel: 'customer' } : {}) },
       })
     }
-    return { answer: { outcome: 'sent', message: WORDS.sent(decided.email), email: decided.email }, queued: inviteByHandKey(place.rowId, pressKey) }
+    return { answer: { outcome: 'sent', message: WORDS.sent(decided.email), email: decided.email }, queued: key }
   })
+}
+
+/**
+ * The place, under its booking's (or event's) hold: FOR SHARE, as the waiver flags and the guest's own Sign hold it,
+ * so a cancel at the same moment is either before (nothing sent) or after. The customer's: their own bookings only,
+ * and the place's own row held as well (W92e).
+ */
+async function placeUnderHold(tx: Tx, place: { kind: WaiverRowKind; rowId: string }, customerId: string | null): Promise<WaiverEmailPlace | undefined> {
+  const guest = place.kind === 'guest'
+  if (customerId) {
+    if (guest) await tx.query(HOLD_OWN_BOOKING_OF_GUEST_SQL, [place.rowId, customerId])
+    else await tx.query(HOLD_OWN_EVENT_OF_ATTENDEE_SQL, [[place.rowId], customerId])
+    return (await tx.query<WaiverEmailPlace>(guest ? OWN_GUEST_PLACE_SQL : OWN_ATTENDEE_PLACE_SQL, [place.rowId, customerId]))[0]
+  }
+  if (guest) await tx.query(HOLD_BOOKING_OF_GUEST_SQL, [place.rowId])
+  else await tx.query(HOLD_EVENTS_OF_ATTENDEES_SQL, [[place.rowId]])
+  return (await tx.query<WaiverEmailPlace>(guest ? GUEST_PLACE_SQL : ATTENDEE_PLACE_SQL, [place.rowId]))[0]
 }

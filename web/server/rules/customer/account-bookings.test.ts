@@ -271,10 +271,13 @@ describe('W92a: GET bookings and GET bookings/:id', () => {
 
   it("the booking page: each place (the holder's first) with its waiver and its price or credit, the add-ons, each payment by its order and card, the cut-offs and what it may offer", async () => {
     const detail = data(await bookingAs(upcoming, SAM))
+    // W92e: each place's id, and Resend waiver email for Jim alone (a guest still to sign, with an address, before the visit).
     expect(detail.places).toEqual([
-      { holder: true, name: 'Sam Test', email: null, price: '0.00', paidBy: 'membership_credit', waiverSigned: true },
-      { holder: false, name: 'Jim Test', email: 'jim@example.test', price: '15.00', paidBy: 'paid', waiverSigned: false },
+      { holder: true, name: 'Sam Test', email: null, price: '0.00', paidBy: 'membership_credit', waiverSigned: true, guestId: expect.any(String), resendWaiver: false },
+      { holder: false, name: 'Jim Test', email: 'jim@example.test', price: '15.00', paidBy: 'paid', waiverSigned: false, guestId: expect.any(String), resendWaiver: true },
     ])
+    const guestIds = await db.query<{ id: string }>("SELECT id FROM booking_guests WHERE booking_id = $1 ORDER BY (guest_type = 'account_holder') DESC, created_at", [upcoming])
+    expect(detail.places.map((place) => place.guestId)).toEqual(guestIds.map((row) => row.id))
     expect(detail.addons).toEqual([{ name: 'One Towel Hire', sanityAddonId: 'towel', quantity: 1, price: '3.00', credit: false, ready: true }])
     // The order also sold a £25 product: only this booking's £15 place and £3 towel are its payment here, with Sam's
     // place on a membership credit ("£18 + 1 session credit", WQ197).
@@ -600,11 +603,17 @@ describe('W92a: GET event-bookings and GET event-bookings/:id', () => {
 
   it("the event booking page: each place (the holder's first) with the member price and both waivers, the payment, the event's own cut-off and the cancel (whole booking, WQ196)", async () => {
     const detail = data(await eventBookingAs(aufguss, SAM))
+    // W92e: each place's id, and Resend waiver email for Jim alone (still to sign, with an address, before the event).
     expect(detail.attendees).toEqual([
-      { holder: true, name: 'Sam Test', email: null, price: '20.00', priceLevel: 'herd', waiverSigned: true, eventWaiverSigned: true },
+      { holder: true, name: 'Sam Test', email: null, price: '20.00', priceLevel: 'herd', waiverSigned: true, eventWaiverSigned: true, attendeeId: expect.any(String), resendWaiver: false },
       // Jim signed the event's waiver at an older version: not signed now.
-      { holder: false, name: 'Jim Test', email: 'jim@example.test', price: '25.00', priceLevel: 'public', waiverSigned: false, eventWaiverSigned: false },
+      { holder: false, name: 'Jim Test', email: 'jim@example.test', price: '25.00', priceLevel: 'public', waiverSigned: false, eventWaiverSigned: false, attendeeId: expect.any(String), resendWaiver: true },
     ])
+    const attendeeIds = await db.query<{ id: string }>(
+      "SELECT ea.id FROM event_attendees ea JOIN event_bookings eb ON eb.id = ea.event_booking_id WHERE eb.id = $1 ORDER BY (ea.attendee_type = 'account_holder') DESC, ea.created_at",
+      [aufguss]
+    )
+    expect(detail.attendees.map((place) => place.attendeeId)).toEqual(attendeeIds.map((row) => row.id))
     expect(detail.payments).toEqual([{ orderId: aufgussOrder, orderNumber: await numberOf(aufgussOrder), amount: '45.00', paidWith: ['card'], card: { brand: 'mastercard', last4: '4444', wallet: null } }])
     expect([detail.cancelUntil, detail.offers]).toEqual(['2026-12-26T16:00:00+00:00', { cancel: true }])
     expect(customerEventBookingDetailSchema.safeParse(detail).success).toBe(true)
@@ -646,5 +655,68 @@ describe('W92a: GET event-bookings and GET event-bookings/:id', () => {
       for (const planted of PLANTED) expect(text, planted).not.toContain(planted)
       expect(text).not.toContain(jo)
     }
+  })
+
+  // Last in this describe: it adds bookings the lists above don't expect.
+  it("W92e: Resend waiver email only for a guest still to sign (either waiver the event asks), with an address, on a booking still to come; never the holder's place or a cancelled one", async () => {
+    const asks = await event('Smoke Night', '2026-12-20T18:00:00', { has_extra_waiver: true, extra_waiver_version: 'ew-2' })
+    const ahead = await eventBooking(sam, asks, [
+      { name: 'Sam Test', price: '40.00', signed: false },
+      { name: 'Ann Guest', email: 'ann@example.test', price: '40.00', signed: true, eventSigned: 'ew-1' },
+      { name: 'Bea Done', email: 'bea@example.test', price: '40.00', signed: true, eventSigned: 'ew-2' },
+      { name: 'Kim Nomail', price: '40.00' },
+      { name: 'Flo Gone', email: 'flo@example.test', price: '40.00', cancelledAt: '2026-11-05T10:00:00Z' },
+    ])
+    const flags = async (id: string) => data(await eventBookingAs(id, SAM)).attendees.map((place) => [place.name, place.resendWaiver])
+    // Ann signed the event's own waiver at an older version: still to sign. Flo's place is cancelled: not listed.
+    expect(await flags(ahead)).toEqual([
+      ['Sam Test', false],
+      ['Ann Guest', true],
+      ['Bea Done', false],
+      ['Kim Nomail', false],
+    ])
+    const autumn = await event('Autumn Smoke', '2026-11-02T18:00:00')
+    const over = await eventBooking(sam, autumn, [{ name: 'Sam Test', price: '40.00', signed: true }, { name: 'Pat Late', email: 'pat@example.test', price: '40.00' }])
+    expect(await flags(over)).toEqual([
+      ['Sam Test', false],
+      ['Pat Late', false],
+    ])
+    // A cancelled booking, and one whose event the club called off: nothing to send.
+    expect((await flags(cancelledByCustomer)).every(([, resend]) => resend === false)).toBe(true)
+    const calledOff = await event('Called Off Too', '2026-12-21T18:00:00', { cancelled_at: '2026-11-08T10:00:00Z', cancel_reason: STAFF_REASON })
+    const offBooking = await eventBooking(sam, calledOff, [{ name: 'Sam Test', price: '40.00' }, { name: 'Dot Guest', email: 'dot@example.test', price: '40.00' }])
+    expect(await flags(offBooking)).toEqual([
+      ['Sam Test', false],
+      ['Dot Guest', false],
+    ])
+  })
+})
+
+describe('W92e: Resend waiver email on a session booking (the place read, resendWaiver)', () => {
+  it('only for a guest still to sign, with an address, on a booking still to come (Payment needed too); never the holder, a signed guest, one with no address, a past or cancelled booking', async () => {
+    at(NOW)
+    const flags = async (id: string) => data(await bookingAs(id, SAM)).places.map((place) => [place.name, place.resendWaiver])
+    const ahead = await booking(sam, '2026-12-02T10:00:00', [
+      { name: 'Sam Test', email: 'sam@example.test' },
+      { name: 'Ann Guest', email: 'ann@example.test' },
+      { name: 'Mae Signed', email: 'mae@example.test', signed: true },
+      { name: 'Kim Nomail' },
+      { name: 'Lou Blank', email: '  ' },
+    ])
+    expect(await flags(ahead)).toEqual([
+      ['Sam Test', false],
+      ['Ann Guest', true],
+      ['Mae Signed', false],
+      ['Kim Nomail', false],
+      ['Lou Blank', false],
+    ])
+    const owing = await booking(sam, '2026-12-03T10:00:00', [{ name: 'Sam Test', signed: true }, { name: 'Ida Guest', email: 'ida@example.test' }], { status: 'payment_needed', payment_due_by: '2026-11-30T12:00:00Z' })
+    expect(await flags(owing)).toEqual([
+      ['Sam Test', false],
+      ['Ida Guest', true],
+    ])
+    const over = await booking(sam, '2026-10-20T10:00:00', [{ name: 'Sam Test', signed: true }, { name: 'Pat Late', email: 'pat@example.test' }], { status: 'completed' })
+    const cancelled = await booking(sam, '2026-12-04T10:00:00', [{ name: 'Sam Test', signed: true }, { name: 'Cal Guest', email: 'cal@example.test' }], { status: 'cancelled', cancelled_at: '2026-11-09T10:00:00Z' })
+    for (const id of [over, cancelled]) expect((await flags(id)).map(([, resend]) => resend)).toEqual([false, false])
   })
 })

@@ -35,7 +35,7 @@ describe("step F's switch kind (brief W36 item 2)", () => {
   it('ORDER_SWITCH knows the kind, and only by its exact name', () => {
     expect(MEMBERSHIP_KINDS).toEqual(['membership_changes'])
     expect(ORDER_KINDS).toContain('membership_changes')
-    // Added at the end: the nine kinds before it are as they were, in their order. W41a: the payment date's own kind after it. W42: the replaced card's after that. W43: the lapse sweep's. W47r: the payment retry's. W48: step G's plan actions. W89c: the website's orders. W92d: the card-expiry fill's last.
+    // Added at the end: the nine kinds before it are as they were, in their order. W41a: the payment date's own kind after it. W42: the replaced card's after that. W43: the lapse sweep's. W47r: the payment retry's. W48: step G's plan actions. W89c: the website's orders. W92d: the card-expiry fill's. W92e: the account's own changes last.
     expect(ORDER_KINDS).toEqual([
       'no_stripe',
       'saved_card',
@@ -54,6 +54,7 @@ describe("step F's switch kind (brief W36 item 2)", () => {
       'plan_changes',
       'website_orders',
       'card_expiry_fill',
+      'customer_details',
     ])
     expect([...kindsOn('membership_changes')]).toEqual(['membership_changes'])
     expect([...kindsOn(' Membership_Changes ,')]).toEqual(['membership_changes'])
@@ -115,9 +116,11 @@ describe("step F's switch kind (brief W36 item 2)", () => {
   })
 
   it('MEMBERSHIP_PATH_OFF is an error code with a status, added after the others (the screens branch on these: add, never rename)', () => {
-    expect(ERROR_CODES.at(-1)).toBe('MEMBERSHIP_PATH_OFF')
-    expect(ERROR_CODES.slice(-4)).toEqual(['ORDER_PATH_OFF', 'BOOKING_PATH_OFF', 'REFUND_PATH_OFF', 'MEMBERSHIP_PATH_OFF'])
+    // W92e, a named difference: one code after it now (`ACCOUNT_PATH_OFF`, the customer's own account changes, 501).
+    expect(ERROR_CODES.at(-1)).toBe('ACCOUNT_PATH_OFF')
+    expect(ERROR_CODES.slice(-5)).toEqual(['ORDER_PATH_OFF', 'BOOKING_PATH_OFF', 'REFUND_PATH_OFF', 'MEMBERSHIP_PATH_OFF', 'ACCOUNT_PATH_OFF'])
     expect(ERROR_HTTP_STATUS.MEMBERSHIP_PATH_OFF).toBe(501)
+    expect(ERROR_HTTP_STATUS.ACCOUNT_PATH_OFF).toBe(501)
     expect(new Set(ERROR_CODES).size).toBe(ERROR_CODES.length)
   })
 })
@@ -224,7 +227,8 @@ describe("the payment retry's own kind (brief W47r item 1)", () => {
     // W48, a named difference: one kind after it now (`plan_changes`, step G's plan actions; catalog/plan-switch.test.ts). It was the last when it was added.
     // W89c, a named difference: a second (`website_orders`, the website's own orders).
     // W92d, a named difference: a third (`card_expiry_fill`, the card-expiry fill; customers/card-expiry-fill.ts).
-    expect(ORDER_KINDS.slice(14)).toEqual(['plan_changes', 'website_orders', 'card_expiry_fill'])
+    // W92e, a named difference: a fourth (`customer_details`, the account's own changes; customer/account-switch.ts).
+    expect(ORDER_KINDS.slice(14)).toEqual(['plan_changes', 'website_orders', 'card_expiry_fill', 'customer_details'])
     expect([...kindsOn(' Payment_Retries ,')]).toEqual(['payment_retries'])
     for (const typo of ['payment_retry', 'payments_retries', 'payment-retries', 'paymentretries', 'retries', 'retry_payment', 'payment_date_changes', 'membership_changes']) expect(kindsOn(typo).has('payment_retries'), typo).toBe(false)
   })
@@ -233,7 +237,8 @@ describe("the payment retry's own kind (brief W47r item 1)", () => {
     const everyOtherKind = ORDER_KINDS.filter((kind) => kind !== 'payment_retries').join(',')
     // Every other kind: the ones on live, the website's own cancels (off on live) and, since W48, step G's plan actions (off on live).
     // W89c: and the website's own orders (off on live). W92d: and the card-expiry fill (off until the lead turns it on).
-    expect(everyOtherKind.split(',').sort()).toEqual([...LIVE_SINCE_W43.split(','), 'customer_cancels', 'plan_changes', 'website_orders', 'card_expiry_fill'].sort())
+    // W92e: and the account's own changes (`customer_details`, off until the lead turns it on).
+    expect(everyOtherKind.split(',').sort()).toEqual([...LIVE_SINCE_W43.split(','), 'customer_cancels', 'plan_changes', 'website_orders', 'card_expiry_fill', 'customer_details'].sort())
     for (const value of [undefined, null, '', '   ', LIVE_TODAY, LIVE_SINCE_W43, everyOtherKind]) {
       expect(paymentRetriesOn(value), String(value)).toBe(false)
       expect(paymentRetryPathOff(value), String(value)).toMatchObject({

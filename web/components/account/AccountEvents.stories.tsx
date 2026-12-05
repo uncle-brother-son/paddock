@@ -1,16 +1,18 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { ReactNode } from 'react'
-import { expect, fn, waitFor, within } from 'storybook/test'
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { AccountContext, type Account } from '@/components/frame/useAccount'
 import type { CustomerEventBookingDetail, CustomerEventBookingsOutput } from '@/contracts/customer-account'
 import type { AccountRead } from '@/lib/account/api'
+import type { AccountWrites } from '@/lib/account/writes'
 import type { OrderPictures } from '@/lib/confirmation/pictures'
 
 import { AccountEventBooking } from './AccountBookingDetail'
 import { AccountEvents } from './AccountLists'
 import { AccountShell } from './AccountShell'
 import { answered, FREE_EVENT, NO_UPCOMING_EVENTS, PAST_EVENT, SAMPLE_ACCOUNT_PICTURES, SAMPLE_EVENT_BOOKINGS, SAMPLE_INTROS, UPCOMING_EVENT } from './sample-bookings'
+import { NO_WRITES, SENT, SWITCHED_OFF } from './sample-writes'
 
 // W92a: the account's Events (Figma 02 Designs - Stage 1, Light: Upcoming 1061:7347, Past 1110:13775, No upcoming
 // 1180:22339; on a phone 1176:15996, 1315:28230, 1180:22415) and an event booking's own page (Event booking, Upcoming
@@ -26,6 +28,9 @@ const TOKEN = async (): Promise<string> => 'story-login'
 const PICTURES = async (): Promise<OrderPictures> => SAMPLE_ACCOUNT_PICTURES
 /** The event's own words, as app/account/actions.ts answers. */
 const INTRO = async (sanityEventId: string): Promise<{ intro: string | null }> => ({ intro: SAMPLE_INTROS[sanityEventId] ?? null })
+
+/** W92e: an event guest's Resend waiver email press (the story says how it answers). */
+const ATTENDEE_WAIVER = fn<AccountWrites['attendeeWaiver']>(async () => SENT)
 /** WQ60: the events list, on the page that holds the Upcoming Events module. */
 const EVENTS_LIST = '/exclusive-hire#events'
 
@@ -218,7 +223,8 @@ export const NoEventsPage: Story = {
 /**
  * Event booking, Upcoming (1061:7499): Back to events; the event's picture and its own words (Sanity); Who's coming
  * (your member place, both waivers signed; Jim's still to come); Payment. Add to calendar and View Order: Cancel event
- * booking (WQ196, whole booking only), Resend waiver email and the cut-off note are later slices'.
+ * booking (WQ196, whole booking only) and the cut-off note are later slices'. W92e: the WaiverNote under Who's coming,
+ * 16 under its rows, and 4 under it (the event's frame, 1175:14421) Resend waiver email.
  */
 export const EventUpcoming: Story = {
   name: 'Event booking, Upcoming',
@@ -244,7 +250,44 @@ export const EventUpcoming: Story = {
     await expect(canvas.getByRole('button', { name: 'Add to calendar' })).toBeVisible()
     await expect(canvas.getByRole('link', { name: 'View Order' })).toHaveAttribute('href', '/account/orders/order-6')
     await expect(canvas.queryByRole('button', { name: /cancel/i })).toBeNull()
-    await expect(canvas.queryByText(/resend waiver/i)).toBeNull()
+    const section = card.querySelector('[data-detail-section="people"]') as HTMLElement
+    const waiver = section.querySelector('[data-waiver-note]') as HTMLElement
+    await expect(gap(section.querySelector('ul') as HTMLElement, waiver)).toBe(16)
+    const waiverWords = within(waiver).getByText('If Jim hasn’t signed before the event, they can sign when they arrive.')
+    await expect(gap(waiverWords, within(waiver).getByRole('button', { name: 'Resend waiver email' }))).toBe(4)
+  },
+}
+
+/**
+ * W92e: an event guest's Resend waiver email pressed while `customer_details` is off: the Worker's words for it (L-A2)
+ * in the error toast; pressed again once it is on, their place at the event is sent (its id), then "Waiver email sent
+ * to Jim" in a toast.
+ */
+export const EventResendWaiver: Story = {
+  name: 'Event booking, Resend waiver email',
+  ...shown(
+    '/account/events/event-booking-1',
+    <AccountEventBooking
+      eventBookingId={UPCOMING_EVENT.eventBookingId}
+      askPictures={PICTURES}
+      askIntro={INTRO}
+      token={TOKEN}
+      ask={async (): Promise<AccountRead<CustomerEventBookingDetail>> => ({ kind: 'answer', answer: UPCOMING_EVENT })}
+      writes={{ ...NO_WRITES, attendeeWaiver: ATTENDEE_WAIVER }}
+    />
+  ),
+  play: async ({ canvas }) => {
+    ATTENDEE_WAIVER.mockReset()
+    ATTENDEE_WAIVER.mockResolvedValueOnce(SWITCHED_OFF).mockResolvedValue(SENT)
+    const resend = await canvas.findByRole('button', { name: 'Resend waiver email' })
+    await userEvent.click(resend)
+    await expect(await canvas.findByRole('alert')).toHaveTextContent("Sorry, we can't make this change online right now. Please try again later.")
+    await userEvent.click(resend)
+    await expect(await canvas.findByRole('status')).toHaveTextContent('Waiver email sent to Jim')
+    const [first, second] = ATTENDEE_WAIVER.mock.calls as [[string, string, string], [string, string, string]]
+    await expect([first[2], second[2]]).toEqual(['attendee-2', 'attendee-2'])
+    // A refusal is an answer: the press after it is a new one, with a key of its own.
+    await expect(second[1]).not.toBe(first[1])
   },
 }
 

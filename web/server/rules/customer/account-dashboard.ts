@@ -112,7 +112,9 @@ export async function readCustomerDashboard(db: Queryable, customerId: string, o
     attention,
     nextVisit: next && facts.days_away !== null ? { ...next, daysAway: facts.days_away } : null,
     nextEvent: events.upcoming[0] ?? null,
-    info: { firstName: details.firstName, lastName: details.lastName, email: details.email, phone: details.phone, address: details.address, card },
+    // Field by field (L-A1): the details read also gives the card's expiry (W92e, for Personal info); Your info shows
+    // the brand and last four only, its expiry being the attention item's.
+    info: { firstName: details.firstName, lastName: details.lastName, email: details.email, phone: details.phone, address: details.address, card: card ? { brand: card.brand, last4: card.last4 } : null },
     preferences: { emailNews: facts.email_news, textMessages: facts.text_messages, birthdayTreat: facts.birthday_treat, bookingReminders: facts.booking_reminders },
   }
 }

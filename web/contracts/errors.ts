@@ -60,6 +60,12 @@ export const ERROR_CODES = [
    * asks `membership_changes`.
    */
   'MEMBERSHIP_PATH_OFF',
+  /**
+   * W92e (the W92 account plan's lead call L-A2): this kind of change to a customer's own account is switched off on the
+   * Worker (the ORDER_SWITCH secret's `customer_details`: Personal info, Preferences and the resend buttons), so nothing
+   * was touched. In the website's words; an emergency stop, never a fallback.
+   */
+  'ACCOUNT_PATH_OFF',
 ] as const
 
 export const apiErrorCodeSchema = z.enum(ERROR_CODES)

@@ -5,6 +5,7 @@ import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 import { AccountContext, type Account } from '@/components/frame/useAccount'
 import type { CustomerBookingDetail, CustomerBookingsOutput } from '@/contracts/customer-account'
 import type { AccountRead } from '@/lib/account/api'
+import type { AccountWrites } from '@/lib/account/writes'
 import type { OrderPictures } from '@/lib/confirmation/pictures'
 
 import { AccountBooking } from './AccountBookingDetail'
@@ -22,6 +23,7 @@ import {
   UPCOMING_BOOKING,
   WITH_PAYMENT_NEEDED,
 } from './sample-bookings'
+import { NO_WRITES, refused, SENT } from './sample-writes'
 
 // W92a: the account's Bookings (Figma 02 Designs - Stage 1, Light: Upcoming 1060:7319, Past 1122:14933, No upcoming
 // 1180:22205; on a phone 1176:15461, 1176:15601, 1180:22281) and a booking's own page (Booking detail, Upcoming
@@ -36,6 +38,9 @@ const ACCOUNT: Account = {
 
 const TOKEN = async (): Promise<string> => 'story-login'
 const PICTURES = async (): Promise<OrderPictures> => SAMPLE_ACCOUNT_PICTURES
+
+/** W92e: Resend waiver email's press (each story that presses it says how it answers). */
+const GUEST_WAIVER = fn<AccountWrites['guestWaiver']>(async () => SENT)
 
 const meta = {
   title: 'Account/Bookings',
@@ -304,7 +309,9 @@ export const Fault: Story = {
  * Booking detail, Upcoming (1060:7473): Back to Bookings, 32 on the card. The picture beside one column, 32 apart:
  * the title and its tag, the line of when, the arrival words; Who's coming (your place on a credit, Jim's waiver still
  * to come); Add-ons (ready on arrival); Payment (the card, the money and the credit beside it, WQ197, and the order).
- * Add to calendar and View Order: Move, Cancel, Add Guest, Add Add-on and Resend waiver email are later slices'.
+ * Add to calendar and View Order: Move, Cancel, Add Guest and Add Add-on are later slices'. W92e: under Who's coming,
+ * 16 under its rows, the WaiverNote (its first sentence waits for the reminders, W92p) and 8 under it Resend waiver
+ * email.
  */
 export const BookingUpcoming: Story = {
   name: 'Booking, Upcoming',
@@ -345,10 +352,87 @@ export const BookingUpcoming: Story = {
     await expect(payment.getByText('PAD-10482')).toBeVisible()
     await expect(canvas.getByRole('button', { name: 'Add to calendar' })).toBeVisible()
     await expect(canvas.getByRole('link', { name: 'View Order' })).toHaveAttribute('href', '/account/orders/order-1')
-    // Batch 1 (W92a): none of the changes Figma draws.
+    // W92e: the WaiverNote, 16 under the rows, its press 8 under its words, both Copy 12 / Link 12 Text/Muted Primary.
+    const waiver = people.querySelector('[data-waiver-note]') as HTMLElement
+    await expect(gap(jim, waiver)).toBe(16)
+    const waiverWords = within(waiver).getByText('If Jim hasn’t signed before your session, they can sign when they arrive.')
+    const resend = within(waiver).getByRole('button', { name: 'Resend waiver email' })
+    await expect(gap(waiverWords, resend)).toBe(8)
+    await expect(Math.round(box(resend).left - box(card).left)).toBe(128)
+    await expect(getComputedStyle(resend).textDecorationLine).toBe('underline')
+    await expect(getComputedStyle(resend).color).toBe(getComputedStyle(waiverWords).color)
+    // Batch 1 (W92a): none of the other changes Figma draws.
     for (const words of [/move/i, /cancel/i, /add guest/i, /add add-on/i]) await expect(canvas.queryByRole('button', { name: words })).toBeNull()
-    await expect(canvas.queryByText(/resend waiver/i)).toBeNull()
     await expect(canvas.queryByText(/you can move or cancel/i)).toBeNull()
+  },
+}
+
+/** W92e: a booking's page whose Resend waiver email answers as `waiver` says. */
+const resendable = (waiver: AccountWrites['guestWaiver'], device: 'desktop' | 'mobile' = 'desktop') =>
+  shown(
+    '/account/bookings/booking-1',
+    <AccountBooking
+      bookingId={UPCOMING_BOOKING.bookingId}
+      askPictures={PICTURES}
+      token={TOKEN}
+      ask={async (): Promise<AccountRead<CustomerBookingDetail>> => ({ kind: 'answer', answer: UPCOMING_BOOKING })}
+      writes={{ ...NO_WRITES, guestWaiver: waiver }}
+    />,
+    device
+  )
+
+/**
+ * W92e: Resend waiver email pressed: the guest's place is sent (its id, with a press key), then "Waiver email sent to
+ * Jim" in a toast (Figma's Toast, Type=success) over the account's page columns (G22; no header in a story: at the
+ * top), its words 16 in and 20 down.
+ */
+export const BookingResendWaiver: Story = {
+  name: 'Booking, Resend waiver email',
+  ...resendable(GUEST_WAIVER),
+  play: async ({ canvas, canvasElement }) => {
+    GUEST_WAIVER.mockReset()
+    GUEST_WAIVER.mockResolvedValue(SENT)
+    await userEvent.click(await canvas.findByRole('button', { name: 'Resend waiver email' }))
+    const words = await canvas.findByRole('status')
+    await expect(words).toHaveTextContent('Waiver email sent to Jim')
+    await expect(GUEST_WAIVER).toHaveBeenCalledTimes(1)
+    const [login, key, guestId] = GUEST_WAIVER.mock.calls[0] as [string, string, string]
+    await expect([login, guestId]).toEqual(['story-login', 'guest-2'])
+    await expect(key.length).toBeGreaterThanOrEqual(16)
+    const toast = canvasElement.querySelector('[data-toast="success"]') as HTMLElement
+    const page = canvasElement.querySelector('[data-account="page"]') as HTMLElement
+    await expect([Math.round(box(toast).left), Math.round(box(toast).width), Math.round(box(toast).top)]).toEqual([Math.round(box(page).left), Math.round(box(page).width), 0])
+    await expect([Math.round(box(words).left - box(toast).left), Math.round(box(words).top - box(toast).top)]).toEqual([16, 20])
+  },
+}
+
+/** W92e: on a phone, the toast is the window's whole width (Figma's phone toasts, 1180:24451, 390 wide). */
+export const BookingResendWaiverMobile: Story = {
+  name: 'Booking, Resend waiver email, on a phone',
+  ...resendable(GUEST_WAIVER, 'mobile'),
+  play: async ({ canvas, canvasElement }) => {
+    GUEST_WAIVER.mockReset()
+    GUEST_WAIVER.mockResolvedValue(SENT)
+    await userEvent.click(await canvas.findByRole('button', { name: 'Resend waiver email' }))
+    await expect(await canvas.findByRole('status')).toHaveTextContent('Waiver email sent to Jim')
+    const toast = canvasElement.querySelector('[data-toast="success"]') as HTMLElement
+    await expect([Math.round(box(toast).left), Math.round(box(toast).width)]).toEqual([0, 390])
+  },
+}
+
+/**
+ * W92e: pressed again within 10 minutes: the Worker's refusal in its own words, in the toast (Type=error, Text/Error
+ * with the ⓘ).
+ */
+export const BookingResendWaiverRefused: Story = {
+  name: 'Booking, Resend waiver email refused',
+  ...resendable(GUEST_WAIVER),
+  play: async ({ canvas, canvasElement }) => {
+    GUEST_WAIVER.mockReset()
+    GUEST_WAIVER.mockResolvedValue(refused("We sent Jim's waiver email in the last 10 minutes. Please wait a little before sending it again.", 'sent_recently'))
+    await userEvent.click(await canvas.findByRole('button', { name: 'Resend waiver email' }))
+    await expect(await canvas.findByRole('alert')).toHaveTextContent("We sent Jim's waiver email in the last 10 minutes. Please wait a little before sending it again.")
+    await expect(canvasElement.querySelector('[data-toast="error"]')).not.toBeNull()
   },
 }
 

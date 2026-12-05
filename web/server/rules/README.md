@@ -4633,8 +4633,11 @@ card (K1) or read the Dashboard.
   `card_expiry_fill` (off unless named: off, it reads nothing and asks Stripe nothing). Each run (every 5 minutes) takes
   up to 5 such customers in random order (so one Stripe can't read never holds the rest up), reads each card from Stripe
   (`paymentMethods.retrieve`, a read), and writes only the two expiry columns, and only while the card is the same one
-  and still has no expiry (a save since is kept); the customers trigger stamps `updated_at`. No audit row. One that
-  can't be read, or has no expiry, is left as it was and read again a later run. Its log line `card_expiry_fill.run`
+  and still has no expiry (a save since is kept); the customers trigger stamps `updated_at`. WQ204 (W92d follow-up, in
+  W92e): the same statement, from the same read (no other Stripe call), writes the card's last four and brand too, each
+  only where the row has none (null or blank) and Stripe gave one; a value held is never written over (live on 5 Dec, 2
+  of the 7 saved cards had neither, so the account showed no card for them). No audit row. One that can't be read, or
+  has no expiry, is left as it was (its last four and brand included) and read again a later run. Its log line `card_expiry_fill.run`
   (only from a run that read a card) counts each outcome and how many are `left`; the lead turns it off once `left` is
   0, or once `left` stops falling and each run's line counts only `failed` and `noExpiry` (while the kind is on, those
   cards are read again every run: at most 5 Stripe reads a run).
@@ -4665,3 +4668,71 @@ card (K1) or read the Dashboard.
   (the fill after reconcile, its log, a throwing fill), `orders/website-order.test.ts`, `customers/saved-card.test.ts`,
   `orders/reader.test.ts` and `orders/reader-postgres.test.ts` (the expiry on each save, none when Stripe gives none),
   `orders/kinds-off.test.ts` (the new kind), `testing/migration-043.test.ts` (Up and Down; its header and checks).
+
+## Personal info, Preferences, and the account's Resend buttons (W92e)
+
+Brief W92e (the W92 account plan, 5.2 "W92e"; lead calls L-A1, L-A2, L-A10; G5, G15, G16, G18). No migration: the only
+column new to a write is 043's `booking_reminders`. Every write here is the customer's own, behind the ORDER_SWITCH kind
+`customer_details` (L-A2: off unless named; the lead turns it on after the live check).
+
+- **The switch** (`customer/account-switch.ts`): each write route's `gate` (`customerDetailsGate`), which `defineRoute`
+  runs after the input is checked and before the Idempotency-Key is claimed. Off, the press is refused `ACCOUNT_PATH_OFF`
+  (501, a new error code, added last) with `reason: 'switched_off'`, `kinds: ['customer_details']` and "Sorry, we can't
+  make this change online right now. Please try again later.", and nothing is stored (no key row: the same press works
+  once the kind is on). The reads (details, preferences, bookings, orders) answer either way.
+- **The customer edit rule** (`customer/account-details.ts`): what was sent is checked before anything is read (the
+  contracts are strict objects, so an email, a date of birth or a store credit sent is refused `details_needed`; then
+  first and last name are required after trimming and a postcode must be a UK one, `UK_POSTCODE`, in the checkout's
+  field words); then ONE transaction: the customer's own row FOR NO KEY UPDATE (the only lock), compared with what was
+  sent: nothing different writes nothing (no audit row); else one UPDATE and the audit rows. Answers what the page shows
+  next (the details read, or the preferences).
+  - `POST /api/v1/customer/details` {firstName, lastName, phone}: a blank mobile saves none. `customer.details_changed`
+    names the columns that changed (`changed`), never their values.
+  - `POST /api/v1/customer/address` {address: {line1, line2, city, postcode} or null}: the postcode saved upper-case;
+    null takes the four columns off (`removed: true` on the same audit row). `country` is never written (WQ95: UK only).
+  - `GET` and `POST /api/v1/customer/preferences` {emailNews, textMessages, birthdayTreat?, bookingReminders}: the
+    Dashboard's four, as it reads them (G16): `marketing_consent`; `sms_consent_at` (stamped when turned on, kept while
+    on, cleared when off); `birthday_marketing_consent`, read null without a date of birth (the page shows no switch;
+    turning it on without one is refused `no_date_of_birth`, left out it is kept); `booking_reminders` (nothing sends a
+    reminder until W92p). One audit row per change: `customer.marketing_consent`, `customer.sms_consent`,
+    `customer.birthday_consent`, `customer.booking_reminders`, each with the new value, `channel: 'customer'` and
+    `how: 'account'`.
+  - Never the email (W92j's Change email), the date of birth (staff only), the saved card (W92h), store credit, money,
+    Stripe or an email.
+- **Resend waiver email** (`waivers/staff-waiver-email.ts`, staff's Send waiver email rule with a customer channel):
+  `POST /api/v1/customer/bookings/guests/:guestId/waiver-email` and `POST
+  /api/v1/customer/event-bookings/attendees/:attendeeId/waiver-email`. The place's booking (or event) held FOR SHARE
+  first, as staff's press holds it, but only on the customer's own booking (`HOLD_OWN_BOOKING_OF_GUEST_SQL`,
+  `HOLD_OWN_EVENT_OF_ATTENDEE_SQL`), then the place's row FOR NO KEY UPDATE (`OWN_GUEST_PLACE_SQL`,
+  `OWN_ATTENDEE_PLACE_SQL`): another customer's place, or one not there, is not found in the same words; the holder's
+  own place is refused `own_place`. Staff's outcomes are website refusals: `nothing_to_sign`, `cancelled`, `ended`,
+  `no_email`. L-A10, under the place's lock: one per 10 minutes and 5 a London day per place (`RESEND_LIMITS`,
+  `customer/resend-limits.ts`), counting every `guest_waiver` email of the place (the order's own invite and staff's
+  too), never the press's own key (a press sent again is not a second email). One outbox row per press
+  (`guest_waiver:<place>:<press key>`, as staff's), sent straight after commit (`sendOwedEmailsNow`; the 5-minute
+  schedule if that can't), and staff's audit row (`booking.guest_waiver_emailed`, `event_attendee.waiver_emailed`) with
+  the customer as actor and `channel: 'customer'`. The answer is `{status: 'sent'}`: the page says its own words.
+- **Resend gift card** (`customer/gift-card-email.ts`): `POST /api/v1/customer/orders/:orderId/gift-cards/:giftCardId/email`.
+  ONE transaction: the card on one of the customer's own paid orders (the line's order; another's, a wrong order or one
+  still being paid is not found in the same words), held FOR NO KEY UPDATE; refused when it isn't sent by email
+  (`not_emailed`), is voided or its line refunded (`voided`), or its last day has gone by (`expired`, London's); at most
+  3 a London day, counting every `gift_card` email of the card (the order's own included). The email is the order's own
+  (kind `gift_card`, compose.ts makes it as it is sent and sends a voided card nothing) under the press's key
+  (`gift_card:<card>:<press key>`, outbox.ts `giftCardByHandKey`), only to the address on file (the recipient's, else
+  the buyer's: QUEUE_ORDER_SQL's rule), never one the press names; audit `gift_card.emailed` (the customer, the press's
+  key, the outbox row's key, the order; never the address or the code).
+- **The flags the pages show** (`customer/account-bookings.ts`, `orders/order-view.ts`): `resendWaiver` on a place (a
+  guest's place, not signed: for an event either waiver it asks, with an email, on a booking still to come and not
+  cancelled; a session's Payment needed included), with `guestId` or `attendeeId`; `resend` on a gift card (digital, not voided,
+  its line not refunded, its last day not gone by), with `giftCardId`. A flag only shows the button: the rule above
+  decides, and refuses a press the flag would not have shown.
+- **Words** (`customer/account-words.ts`): every refusal names its reason (`CUSTOMER_ACCOUNT_REFUSALS`) and its message
+  in `details`, so the website shows the Worker's words.
+- Tests: `customer/account-details.test.ts` (the three writes: saved, audited, nothing changed, required, extra fields
+  refused, own only, a press sent again, the address taken off, each consent on and off with its audit row,
+  `sms_consent_at` kept, no date of birth, the switch off for each write with nothing stored), `customer/resends.test.ts`
+  (each resend sent once per press with its outbox row and audit row; L-A10's limits with the order's own email counted,
+  London's day in summer; every refusal in the website's words; the gift card email the same as the order's own),
+  `customer/resends-postgres.test.ts` (real Postgres: two presses at once take turns on the place's or the card's row,
+  two Preferences saves on the customer's, each with a control), `customer/account-bookings.test.ts` and
+  `customer/account-orders.test.ts` (the flags), `orders/kinds-off.test.ts` and the switch lists (the new kind).

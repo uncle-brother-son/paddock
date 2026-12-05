@@ -194,6 +194,30 @@ export async function queueInviteByHand(tx: Tx, kind: WaiverRowKind, rowId: stri
   return row?.key ?? null
 }
 
+/**
+ * W92e (the account's Resend gift card; L-A10): the key of a gift card's email sent again: the order's own key and the
+ * press's key, so each press is an email of its own and the same press sent again is not.
+ */
+export const giftCardByHandKey = (giftCardId: string, pressKey: string): string => `gift_card:${giftCardId}:${pressKey}`
+
+/** `$1` the key, `$2` the order, `$3` the gift card, `$4` the address on file (customer/gift-card-email.ts reads it). */
+const QUEUE_GIFT_CARD_BY_HAND_SQL = `
+INSERT INTO email_outbox (key, kind, order_id, subject_id, recipient, details)
+VALUES ($1::text, 'gift_card', $2::uuid, $3::uuid, $4::text, '{}'::jsonb)
+ON CONFLICT (key) DO NOTHING
+RETURNING key`
+
+/**
+ * W92e: a digital gift card's email again (kind `gift_card`, the same row and `details` as the order's own: the same
+ * email, made as it is sent, so a card voided by then is sent nothing), queued from the customer's account under the
+ * press's own key. Written in the caller's transaction. Answers the key written, or null when this press's row was
+ * written already.
+ */
+export async function queueGiftCardByHand(tx: Tx, giftCardId: string, orderId: string, pressKey: string, recipient: string): Promise<string | null> {
+  const [row] = await tx.query<{ key: string }>(QUEUE_GIFT_CARD_BY_HAND_SQL, [giftCardByHandKey(giftCardId, pressKey), orderId, giftCardId, recipient])
+  return row?.key ?? null
+}
+
 /** Which rows a drain may take: those of one order, or one key, or (the schedule) any. */
 export type OutboxFilter = { orderId: string } | { key: string } | { all: true }
 

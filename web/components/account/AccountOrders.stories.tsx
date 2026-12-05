@@ -6,12 +6,14 @@ import { AccountContext, type Account } from '@/components/frame/useAccount'
 import type { CustomerOrdersOutput } from '@/contracts/customer-account'
 import type { OrderViewOutput } from '@/contracts/order-view'
 import type { AccountRead } from '@/lib/account/api'
+import type { AccountWrites } from '@/lib/account/writes'
 import type { OrderPictures } from '@/lib/confirmation/pictures'
 
 import { AccountOrder, AccountOrders } from './AccountOrders'
 import { AccountShell } from './AccountShell'
 import { answered, SAMPLE_ACCOUNT_PICTURES } from './sample-bookings'
 import { DESK_CHARGES_ORDER, DESK_MEMBERSHIP_ORDER, DESK_ORDER, DESK_ORDERS, GONE_ORDER, PRIVATE_HIRE_ORDER, SAMPLE_ORDERS, WEBSITE_ORDER } from './sample-orders'
+import { NO_WRITES, refused, SENT } from './sample-writes'
 
 // W92b: the account's Orders (Figma 02 Designs - Stage 1, Light: Orders 1061:7629, on a phone 1090:18914) and an
 // order's own page (Order detail 1061:7769, on a phone 1110:12333), inside the account's layout, with Figma's samples
@@ -27,6 +29,9 @@ const ACCOUNT: Account = {
 const TOKEN = async (): Promise<string> => 'story-login'
 const PICTURES = async (): Promise<OrderPictures> => SAMPLE_ACCOUNT_PICTURES
 const HELP = 'hello@thepaddockwellness.co.uk'
+
+/** W92e: Resend gift card's press (the story says how it answers). */
+const GIFT_CARD = fn<AccountWrites['giftCard']>(async () => SENT)
 
 const meta = {
   title: 'Account/Orders',
@@ -244,8 +249,9 @@ const pageSpacing = (canvasElement: HTMLElement) => {
 /**
  * Order detail (1061:7769): Back to orders; "Order number: PAD-10482" and its day; the confirmation's four cards as
  * the order stands now (a session to come with Add to calendar and View booking, an event at the member's price with
- * View event, the T-shirt Preparing with where it goes, the gift card Sent); the totals, "Total paid (Visa •••• 1234)";
- * Download receipt and Get help with this order; the note on refunds. Not drawn here: Resend gift card (W92e, G5).
+ * View event, the T-shirt Preparing with where it goes, the gift card Sent, with Resend gift card 16 under where it
+ * went: W92e, G5); the totals, "Total paid (Visa •••• 1234)"; Download receipt and Get help with this order; the note on
+ * refunds.
  */
 export const WebsiteOrder: Story = {
   name: 'Order, online',
@@ -271,8 +277,13 @@ export const WebsiteOrder: Story = {
     await expect(within(event).getByText('16:00 - Sunday 27 December - 2 people')).toBeVisible()
     await expect(within(event).getByRole('link', { name: 'View event' })).toHaveAttribute('href', '/account/events/event-booking-1')
     for (const words of ['We’ll email you when it’s on its way.', 'Standard UK Delivery', '12 Market Street, Hebden Bridge, HX7 6AA']) await expect(within(tee).getByText(words)).toBeVisible()
-    await expect(within(gift).getByText('Sent to Sam at sam@gmail.com with your message')).toBeVisible()
-    await expect(canvas.queryByText(/resend gift card/i)).toBeNull()
+    const sentTo = within(gift).getByText('Sent to Sam at sam@gmail.com with your message')
+    const resend = within(gift).getByRole('button', { name: 'Resend gift card' })
+    await expect(gap(sentTo, resend)).toBe(16)
+    await expect(Math.round(box(resend).left - box(sentTo).left)).toBe(0)
+    await expect(getComputedStyle(resend).textDecorationLine).toBe('underline')
+    // Only the gift card the Worker says can be sent again.
+    await expect(canvas.getAllByRole('button', { name: /resend/i })).toHaveLength(1)
     const totals = within(canvasElement.querySelector('[data-order-totals]') as HTMLElement)
     for (const [label, value] of [
       ['Subtotal', '£168'],
@@ -295,8 +306,43 @@ export const WebsiteOrder: Story = {
     await expect(help).toHaveAttribute('href', `mailto:${HELP}?subject=Help%20with%20order%20PAD-10482`)
     await expect(Math.round(box(help).left - box(receipt).right)).toBe(8)
     await expect(canvas.getByText('Refunds to your card are handled by our team. Cancelling a booking yourself adds the amount to your store credit.')).toBeVisible()
-    // Batch 1: nothing to change here.
-    await expect(canvas.queryByRole('button', { name: /cancel|move|resend/i })).toBeNull()
+    // Batch 1: nothing else to change here.
+    await expect(canvas.queryByRole('button', { name: /cancel|move/i })).toBeNull()
+  },
+}
+
+/**
+ * W92e (G5): Resend gift card pressed: the order and the gift card are sent, then "Gift card sent to Sam" in a toast
+ * (the lead's words). A fourth in a day: the Worker's words (L-A10), in the error toast. No answer: the page's own
+ * words, and the same press again keeps its key (no second email if the first went).
+ */
+export const WebsiteOrderResendGiftCard: Story = {
+  name: 'Order, online, Resend gift card',
+  ...shown(
+    '/account/orders/order-10482',
+    <AccountOrder orderId={WEBSITE_ORDER.orderId} helpEmail={HELP} askPictures={PICTURES} token={TOKEN} ask={answered(WEBSITE_ORDER)} writes={{ ...NO_WRITES, giftCard: GIFT_CARD }} />
+  ),
+  play: async ({ canvas }) => {
+    GIFT_CARD.mockReset()
+    GIFT_CARD.mockResolvedValueOnce(SENT)
+      .mockResolvedValueOnce(refused('This gift card has been sent 3 times today. Please try again tomorrow.', 'daily_limit'))
+      .mockResolvedValueOnce({ kind: 'no_answer' })
+      .mockResolvedValue(SENT)
+    const resend = await canvas.findByRole('button', { name: 'Resend gift card' })
+    await userEvent.click(resend)
+    await expect(await canvas.findByRole('status')).toHaveTextContent('Gift card sent to Sam')
+    const [, firstKey, orderId, giftCardId] = GIFT_CARD.mock.calls[0] as [string, string, string, string]
+    await expect([orderId, giftCardId]).toEqual([WEBSITE_ORDER.orderId, 'gift-card-1'])
+    await userEvent.click(resend)
+    await expect(await canvas.findByRole('alert')).toHaveTextContent('This gift card has been sent 3 times today. Please try again tomorrow.')
+    await userEvent.click(resend)
+    await waitFor(() => expect(canvas.getByRole('alert')).toHaveTextContent('Couldn’t send the email. Please try again.'))
+    await userEvent.click(resend)
+    await expect(await canvas.findByRole('status')).toHaveTextContent('Gift card sent to Sam')
+    const keys = GIFT_CARD.mock.calls.map((call) => call[1])
+    // A new key after an answer (the first, the refusal); the same one again after no answer.
+    await expect(new Set([firstKey, keys[1], keys[2]]).size).toBe(3)
+    await expect(keys[3]).toBe(keys[2])
   },
 }
 

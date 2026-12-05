@@ -437,9 +437,10 @@ const HOLD_BOOKING_OF_ADDON_LINE_SQL = 'SELECT b.id FROM bookings b WHERE b.id =
 /**
  * W50a (W50 review L6a): the customer channel's hold. The same statement, limited to the signed-in customer's own
  * bookings (`$2`), so a customer pressing on someone else's guest locks nothing: the guard then refuses, and they
- * are told only that the guest isn't on one of their bookings.
+ * are told only that the guest isn't on one of their bookings. W92e: the customer's Resend waiver email holds it too
+ * (waivers/staff-waiver-email.ts).
  */
-const HOLD_OWN_BOOKING_OF_GUEST_SQL =
+export const HOLD_OWN_BOOKING_OF_GUEST_SQL =
   'SELECT b.id FROM bookings b WHERE b.id = (SELECT bg.booking_id FROM booking_guests bg WHERE bg.id = $1::uuid) AND b.customer_id = $2::uuid FOR SHARE OF b'
 
 /**

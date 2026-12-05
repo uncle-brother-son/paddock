@@ -229,8 +229,11 @@ SELECT e.id FROM events e
  WHERE e.id IN (SELECT eb.event_id FROM event_attendees ea JOIN event_bookings eb ON eb.id = ea.event_booking_id WHERE ea.id = ANY($1::uuid[]))
  ORDER BY e.id
    FOR SHARE OF e`
-/** The customer channel's hold (W50a's rule): limited to the signed-in customer's own event bookings (`$2`), so someone else's event is never locked. */
-const HOLD_OWN_EVENT_OF_ATTENDEE_SQL = `
+/**
+ * The customer channel's hold (W50a's rule): limited to the signed-in customer's own event bookings (`$2`), so someone
+ * else's event is never locked. W92e: the customer's Resend waiver email holds it too (waivers/staff-waiver-email.ts).
+ */
+export const HOLD_OWN_EVENT_OF_ATTENDEE_SQL = `
 SELECT e.id FROM events e
  WHERE e.id IN (SELECT eb.event_id FROM event_attendees ea JOIN event_bookings eb ON eb.id = ea.event_booking_id WHERE ea.id = ANY($1::uuid[]) AND eb.customer_id = $2::uuid)
  ORDER BY e.id

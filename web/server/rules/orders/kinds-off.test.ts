@@ -5,6 +5,7 @@ import { bookingPathOff } from '@/server/rules/bookings/booking-switch'
 import { planChangePathOff } from '@/server/rules/catalog/plan-switch'
 import { fillCardExpiries } from '@/server/rules/customers/card-expiry-fill'
 import { cardMovePathOff, membershipChangePathOff, paymentDatePathOff, paymentRetryPathOff } from '@/server/rules/memberships/membership-switch'
+import { customerDetailsPathOff } from '@/server/rules/customer/account-switch'
 import { customerCancelPathOff } from '@/server/rules/customer/cancel-switch'
 import { eventCancelPathOff, orderRefundPathOff } from '@/server/rules/refunds/refund-switch'
 import type { StripeClient } from '@/server/stripe/client'
@@ -49,6 +50,8 @@ const GATES: Readonly<Record<OrderKind, (switchValue: string) => Promise<string 
     const run = await fillCardExpiries(db, stripe, { orderSwitch: on })
     return !run.ran && asked.length === 0 ? 'paused' : null
   },
+  // W92e (L-A2): the account's Personal info, Preferences and Resend buttons.
+  customer_details: (on) => customerDetailsPathOff(on)?.code ?? null,
 }
 const EXPECTED: Readonly<Record<OrderKind, string>> = {
   no_stripe: 'ORDER_PATH_OFF',
@@ -68,6 +71,7 @@ const EXPECTED: Readonly<Record<OrderKind, string>> = {
   plan_changes: 'MEMBERSHIP_PATH_OFF',
   website_orders: 'ORDER_PATH_OFF',
   card_expiry_fill: 'paused',
+  customer_details: 'ACCOUNT_PATH_OFF',
 }
 
 describe('every switch kind off refuses or pauses (W68, H5)', () => {

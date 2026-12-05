@@ -1,0 +1,136 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { customerDetailsOutputSchema, type CustomerDetailsOutput } from '@/contracts/checkout'
+import { customerResendOutputSchema } from '@/contracts/customer-account'
+
+import { ACCOUNT_WRITE_ADDRESS, ACCOUNT_WRITES, letsKeyGo, PressKeys, readAccountWrite, type AccountWrite } from './writes'
+
+// W92e: how the account's presses go to the Worker and how their answers are read (the Worker's own answers, read the
+// same way, are tied in server/rules/customer/account-details.test.ts). A refusal in the Worker's words, a field it
+// names, no answer (the same press may go again with its key), a login it won't take; a key per press, kept after no
+// answer and let go after an answer.
+
+const DETAILS: CustomerDetailsOutput = {
+  firstName: 'Bob',
+  lastName: 'Test',
+  email: 'bob@gmail.com',
+  phone: '07700 900123',
+  dateOfBirth: '1990-01-01',
+  address: null,
+  savedCard: { brand: 'visa', last4: '1234', expMonth: 8, expYear: 2028 },
+  storeCredit: '0.00',
+}
+
+const refusal = (code: string, message: string, details: Record<string, unknown> | null, field?: string) => ({
+  ok: false,
+  error: { code, message, ...(field !== undefined ? { field } : {}), ...(details ? { details } : {}) },
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('readAccountWrite', () => {
+  it('an answer the page can read is done; one it can’t (the wrong shape) is no answer', () => {
+    expect(readAccountWrite(200, { ok: true, data: DETAILS }, customerDetailsOutputSchema)).toEqual({ kind: 'done', answer: DETAILS })
+    expect(readAccountWrite(200, { ok: true, data: { status: 'sent' } }, customerResendOutputSchema)).toEqual({ kind: 'done', answer: { status: 'sent' } })
+    expect(readAccountWrite(200, { ok: true, data: { firstName: 'Bob' } }, customerDetailsOutputSchema)).toEqual({ kind: 'no_answer' })
+  })
+
+  it('a refusal: the words in its details first (the account’s and the route layer’s give them), else the error’s; its reason and the field it names', () => {
+    const field = refusal('VALIDATION', 'Enter a first name.', { reason: 'required', message: 'Enter a first name.' }, 'firstName')
+    expect(readAccountWrite(400, field, customerDetailsOutputSchema)).toEqual({ kind: 'refused', message: 'Enter a first name.', reason: 'required', field: 'firstName' })
+    const limit = refusal('CONFLICT', 'raw', { reason: 'sent_recently', message: "We sent Jim's waiver email in the last 10 minutes." })
+    expect(readAccountWrite(409, limit, customerResendOutputSchema)).toEqual({ kind: 'refused', message: "We sent Jim's waiver email in the last 10 minutes.", reason: 'sent_recently', field: null })
+    expect(readAccountWrite(404, refusal('NOT_FOUND', 'Not found here.', null), customerResendOutputSchema)).toEqual({ kind: 'refused', message: 'Not found here.', reason: null, field: null })
+  })
+
+  it('the switch off (501 with its reason) is a refusal in its words, not a fault', () => {
+    const off = refusal('ACCOUNT_PATH_OFF', 'off', { reason: 'switched_off', message: "Sorry, we can't make this change online right now. Please try again later.", kinds: ['customer_details'] })
+    expect(readAccountWrite(501, off, customerDetailsOutputSchema)).toEqual({ kind: 'refused', message: "Sorry, we can't make this change online right now. Please try again later.", reason: 'switched_off', field: null })
+  })
+
+  it('no answer: a fault (500 and up, no reason), the press still being worked on, nothing the page can read', () => {
+    const bodies: [number, unknown][] = [
+      [500, refusal('INTERNAL', 'Something went wrong.', null)],
+      [503, null],
+      [409, refusal('CONFLICT', 'Still working.', { reason: 'still_working', message: 'Still working.' })],
+      [400, { ok: false }],
+      [400, { ok: false, error: { code: 'VALIDATION', details: { reason: 'required' } } }],
+      [502, 'Bad gateway'],
+    ]
+    for (const [status, body] of bodies) expect(readAccountWrite(status, body, customerDetailsOutputSchema), JSON.stringify(body)).toEqual({ kind: 'no_answer' })
+  })
+
+  it('a login the Worker won’t take (401, 403): signed out; a key it gave up on (key_stuck): stuck', () => {
+    expect(readAccountWrite(401, refusal('UNAUTHORIZED', 'Sign in.', null), customerDetailsOutputSchema)).toEqual({ kind: 'signed_out' })
+    expect(readAccountWrite(403, null, customerDetailsOutputSchema)).toEqual({ kind: 'signed_out' })
+    expect(readAccountWrite(409, refusal('CONFLICT', 'Stuck.', { reason: 'key_stuck', message: 'Stuck.' }), customerDetailsOutputSchema)).toEqual({ kind: 'stuck' })
+  })
+})
+
+describe('PressKeys', () => {
+  it('the same press sent again keeps its key (after no answer); other values, or an answer, make a new one; each press its own', () => {
+    let made = 0
+    const keys = new PressKeys(() => `key-${(made += 1)}`)
+    const first = keys.keyFor('details', '{"firstName":"Bob"}')
+    expect(keys.keyFor('details', '{"firstName":"Bob"}')).toBe(first)
+    const changed = keys.keyFor('details', '{"firstName":"Rob"}')
+    expect(changed).not.toBe(first)
+    expect(keys.keyFor('address', '{"firstName":"Rob"}')).not.toBe(changed)
+    keys.answered('details')
+    expect(keys.keyFor('details', '{"firstName":"Rob"}')).not.toBe(changed)
+    expect(made).toBe(4)
+  })
+
+  it('a key is let go after an answer (done, refused) or a key the Worker gave up on; kept after no answer or no login', () => {
+    const answers: AccountWrite<null>[] = [{ kind: 'done', answer: null }, { kind: 'refused', message: 'No.', reason: null, field: null }, { kind: 'stuck' }, { kind: 'no_answer' }, { kind: 'signed_out' }]
+    expect(answers.map(letsKeyGo)).toEqual([true, true, true, false, false])
+  })
+
+  it('a new key is a random one, long enough for the Worker (16 and over)', () => {
+    const keys = new PressKeys()
+    const key = keys.keyFor('details', '{}')
+    expect(key.length).toBeGreaterThanOrEqual(16)
+    keys.answered('details')
+    expect(keys.keyFor('details', '{}')).not.toBe(key)
+  })
+})
+
+describe('the presses (ACCOUNT_WRITES)', () => {
+  it('each goes to its Worker address as a POST with the login (Bearer) and the press key, and is read', async () => {
+    const fetched = vi.fn(async () => new Response(JSON.stringify({ ok: true, data: { status: 'sent' } }), { status: 200, headers: { 'content-type': 'application/json' } }))
+    vi.stubGlobal('fetch', fetched)
+    expect(await ACCOUNT_WRITES.guestWaiver('login-token', 'press-key-0000000001', 'guest/2')).toEqual({ kind: 'done', answer: { status: 'sent' } })
+    expect(await ACCOUNT_WRITES.attendeeWaiver('login-token', 'press-key-0000000002', 'attendee-2')).toEqual({ kind: 'done', answer: { status: 'sent' } })
+    expect(await ACCOUNT_WRITES.giftCard('login-token', 'press-key-0000000003', 'order-1', 'gift-card-1')).toEqual({ kind: 'done', answer: { status: 'sent' } })
+    const calls = fetched.mock.calls as unknown as [string, RequestInit][]
+    expect(calls.map(([address]) => address)).toEqual([
+      '/api/v1/customer/bookings/guests/guest%2F2/waiver-email',
+      '/api/v1/customer/event-bookings/attendees/attendee-2/waiver-email',
+      '/api/v1/customer/orders/order-1/gift-cards/gift-card-1/email',
+    ])
+    const [, init] = calls[0]!
+    expect([init.method, init.body, init.cache]).toEqual(['POST', '{}', 'no-store'])
+    expect(init.headers).toEqual({ 'content-type': 'application/json', authorization: 'Bearer login-token', 'idempotency-key': 'press-key-0000000001' })
+  })
+
+  it('Save details, Save address and Save preferences send what was typed, to their own addresses', async () => {
+    const fetched = vi.fn(async () => new Response(JSON.stringify({ ok: true, data: DETAILS }), { status: 200 }))
+    vi.stubGlobal('fetch', fetched)
+    await ACCOUNT_WRITES.details('t', 'k-0000000000000001', { firstName: 'Bob', lastName: 'Test', phone: '' })
+    await ACCOUNT_WRITES.address('t', 'k-0000000000000002', { address: null })
+    const calls = fetched.mock.calls as unknown as [string, RequestInit][]
+    expect(calls.map(([address, init]) => [address, init.body])).toEqual([
+      [ACCOUNT_WRITE_ADDRESS.details, '{"firstName":"Bob","lastName":"Test","phone":""}'],
+      [ACCOUNT_WRITE_ADDRESS.address, '{"address":null}'],
+    ])
+  })
+
+  it('no answer when the fetch fails or its body isn’t JSON', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))))
+    expect(await ACCOUNT_WRITES.details('t', 'k-0000000000000001', { firstName: 'Bob', lastName: 'Test', phone: '' })).toEqual({ kind: 'no_answer' })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<html>Bad gateway</html>', { status: 502 })))
+    expect(await ACCOUNT_WRITES.preferences('t', 'k-0000000000000001', { emailNews: true, textMessages: false, bookingReminders: true })).toEqual({ kind: 'no_answer' })
+  })
+})

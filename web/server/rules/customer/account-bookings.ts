@@ -295,6 +295,10 @@ export async function readCustomerBooking(db: Queryable, bookingId: string, cust
   const payments = (await db.query<BookingPaymentRow>(BOOKING_PAYMENTS_SQL, [bookingId, customerId])).map(bookingPaymentOf)
   const booking = bookingOf(row, facts, detail.guests, detail.addonLines)
 
+  // W92e: Resend waiver email is offered on a booking still to come (its session hasn't started), as the waiver email
+  // rule sends it (waivers/staff-waiver-email.ts): a guest's place, not signed, with an email.
+  const toCome = booking.tag === 'upcoming' || booking.tag === 'payment_needed'
+
   // The account holder's place first, then as written (the G read's seat order).
   const places = [...detail.guests]
     .sort((a, b) => Number(b.guest_type === 'account_holder') - Number(a.guest_type === 'account_holder'))
@@ -305,6 +309,8 @@ export async function readCustomerBooking(db: Queryable, bookingId: string, cust
       price: guest.unit_price,
       paidBy: paidByOf(guest.pay_by),
       waiverSigned: guest.waiver_accepted === true,
+      guestId: guest.id,
+      resendWaiver: toCome && guest.guest_type !== 'account_holder' && guest.waiver_accepted !== true && Boolean(guest.guest_email?.trim()),
     }))
 
   // L-A3, L-A19, L-A4: the first cut, by the website cancel's own test on the session's stored start. The G row's
@@ -379,7 +385,7 @@ interface EventBookingRow {
  * it has none, signed only at its current version. Never a date of birth. `$1`: the event booking; `$2`: the customer.
  */
 const EVENT_PLACES_SQL = `
-SELECT (ea.attendee_type = 'account_holder') AS holder, ea.name, ea.email, ea.unit_price::text AS unit_price, ea.price_level,
+SELECT ea.id, (ea.attendee_type = 'account_holder') AS holder, ea.name, ea.email, ea.unit_price::text AS unit_price, ea.price_level,
        CASE WHEN e.needs_disclaimer OR ea.waiver_accepted THEN ea.waiver_accepted END AS waiver_signed,
        CASE WHEN e.has_extra_waiver THEN NOT ${EXTRA_WAIVER_OUTSTANDING_SQL} END AS event_waiver_signed
   FROM event_attendees ea
@@ -389,6 +395,7 @@ SELECT (ea.attendee_type = 'account_holder') AS holder, ea.name, ea.email, ea.un
  ORDER BY (ea.attendee_type = 'account_holder') DESC, ea.created_at, ea.id`
 
 interface EventPlaceRow {
+  id: string
   holder: boolean
   name: string
   email: string | null
@@ -465,6 +472,10 @@ export async function readCustomerEventBooking(db: Queryable, eventBookingId: st
   // WQ196: whole booking only. The event's own answer (Q43), on a booking still confirmed, with no place checked in.
   const cancel =
     booking.tag === 'upcoming' && row.status === 'confirmed' && !row.checked_in && quote?.['ok'] === true && quote['before_cutoff'] === true && quote['event_cancelled'] !== true
+  // W92e: Resend waiver email on a confirmed booking of an event still to come, as the waiver email rule sends it
+  // (waivers/staff-waiver-email.ts): a guest's place with something to sign (the disclaimer the event asks for, or its
+  // own waiver at its current version) and an email.
+  const toCome = booking.tag === 'upcoming' && row.status === 'confirmed'
   return {
     ...booking,
     attendees: places.map((place) => ({
@@ -475,6 +486,8 @@ export async function readCustomerEventBooking(db: Queryable, eventBookingId: st
       priceLevel: place.price_level,
       waiverSigned: place.waiver_signed,
       eventWaiverSigned: place.event_waiver_signed,
+      attendeeId: place.id,
+      resendWaiver: toCome && !place.holder && (place.waiver_signed === false || place.event_waiver_signed === false) && Boolean(place.email?.trim()),
     })),
     payments,
     cancelUntil: row.cancel_until,

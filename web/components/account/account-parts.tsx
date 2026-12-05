@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 
 import { SecondaryButton, SMALL_SECONDARY_LINK } from '@/components/ui/buttons/Button'
 import { SiteLink } from '@/components/ui/SiteLink'
-import { BusyNote, Spinner } from '@/components/ui/Spinner'
+import { BusyNote, Spinner, SpinnerOver } from '@/components/ui/Spinner'
 import { ACCOUNT_BOOKINGS_COPY as COPY } from '@/lib/account/words'
 import type { CalendarFacts } from '@/lib/calendar/ics'
 import { saveCalendarFile } from '@/lib/confirmation/calendar'
@@ -43,6 +43,28 @@ export function AddToCalendar({ facts }: { facts: CalendarFacts }) {
     <button type="button" className={KEPT_IN} onClick={() => saveCalendarFile(facts)}>
       <KeptInLabel>{COPY.addToCalendar}</KeptInLabel>
     </button>
+  )
+}
+
+/**
+ * W92e: a press drawn as a link, in Link 12 ("Resend waiver email", "Resend gift card"): Text/Muted Primary, underlined,
+ * Text/Primary under a mouse, its press reaching 8px round it (as the checkout's LinkButton). While its press is on its
+ * way (WQ109), the loading ring over its words, which keep their place, and `busyWords` for a screen reader; a press
+ * then does nothing.
+ */
+export function PressLink({ onPress, busy, busyWords, children }: { onPress: () => void; busy: boolean; busyWords: string; children: ReactNode }) {
+  return (
+    <>
+      <button
+        type="button"
+        onClick={busy ? undefined : onPress}
+        {...(busy ? { 'aria-busy': true, 'aria-disabled': true } : {})}
+        className={`relative shrink-0 text-left text-link-12 text-text-muted-primary transition-colors duration-short ease-smooth after:absolute after:-inset-8 ${busy ? 'cursor-default' : 'hover:text-text-primary'}`}
+      >
+        {busy ? <SpinnerOver inline>{children}</SpinnerOver> : children}
+      </button>
+      <BusyNote busy={busy} words={busyWords} />
+    </>
   )
 }
 

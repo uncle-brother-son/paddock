@@ -45,7 +45,7 @@ const AUFGUSS: OrderView['events'][number] = {
 }
 
 const TEE: OrderView['products'][number] = { name: 'The Paddock T-Shirt', sanityProductId: 'tee-brown', size: 'Medium', quantity: 1, price: '45.00', fulfilled: false, refunded: false }
-const GIFT: OrderView['giftCards'][number] = { amount: '60.00', format: 'digital', sentBy: 'email', fulfilled: false, recipientName: 'Sam', recipientEmail: 'sam@gmail.com', withMessage: true, refunded: false }
+const GIFT: OrderView['giftCards'][number] = { amount: '60.00', format: 'digital', sentBy: 'email', fulfilled: false, recipientName: 'Sam', recipientEmail: 'sam@gmail.com', withMessage: true, refunded: false, giftCardId: 'gift-card-1', resend: true }
 const POSTED: OrderView['delivery'] = { method: 'standard', address: { name: 'Bob Test', line1: '12 Market Street', line2: null, city: 'Hebden Bridge', postcode: 'HX7 6AA', country: 'GB' } }
 const VISA: OrderView['card'] = { brand: 'visa', last4: '1234', wallet: null }
 
@@ -113,7 +113,7 @@ export const MEMBER_ORDER: OrderViewOutput = confirmed({
 export const MERCH_ORDER: OrderViewOutput = confirmed({
   ...ORDER,
   products: [TEE, { ...TEE, name: 'The Paddock Cap', sanityProductId: 'cap-moss', size: null, quantity: 2, price: '50.00', fulfilled: true }],
-  giftCards: [{ ...GIFT, format: 'physical', sentBy: 'collect', recipientName: null, recipientEmail: null, withMessage: false }],
+  giftCards: [{ ...GIFT, format: 'physical', sentBy: 'collect', recipientName: null, recipientEmail: null, withMessage: false, giftCardId: 'gift-card-3', resend: false }],
   delivery: { method: 'collect', address: null },
   totals: { ...NO_TOTALS, subtotal: '155.00', discount: '15.50', promoCode: 'WELCOME10', giftCards: [{ last4: '7K2M', amount: '20.00' }], totalPaid: '119.50' },
 })

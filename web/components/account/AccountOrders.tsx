@@ -4,17 +4,20 @@ import { OrderCard } from '@/components/components/cards/OrderCard'
 import { DetailRow } from '@/components/components/cards/DetailRow'
 import { PurchaseCard } from '@/components/components/cards/PurchaseCard'
 import { EmptyState } from '@/components/components/feedback/EmptyState'
+import { ToastHost, useToast } from '@/components/components/feedback/Toast'
 import { BackLink } from '@/components/ui/navigation/BackLink'
 import { ACCOUNT_ASKS, type AccountAsks } from '@/lib/account/api'
 import { orderCard, orderPage } from '@/lib/account/orders'
 import { markReceiptFromAccount } from '@/lib/account/receipt'
 import { SECTION_PAGES } from '@/lib/account/sections'
-import { ACCOUNT_ORDERS_COPY as COPY } from '@/lib/account/words'
+import { ACCOUNT_ORDERS_COPY as COPY, ACCOUNT_DETAILS_COPY as DETAILS_COPY } from '@/lib/account/words'
+import { ACCOUNT_WRITES, type AccountWrites } from '@/lib/account/writes'
 import { pictureAsk, picturedCard } from '@/lib/confirmation/order'
 import type { AskPictures } from '@/lib/confirmation/pictures'
 import { CONFIRMATION_COPY } from '@/lib/confirmation/words'
 
-import { AddToCalendar, Fault, Loading, SecondaryLink } from './account-parts'
+import { AddToCalendar, Fault, Loading, PressLink, SecondaryLink } from './account-parts'
+import { failedToast, useAccountPress } from './useAccountPress'
 import { useAccountRead, useCardPictures } from './useAccountRead'
 
 type ReadProps = {
@@ -70,9 +73,12 @@ export function AccountOrders({ token, ask = ACCOUNT_ASKS.orders }: ReadProps & 
  * - Download receipt (the order's receipt page, W90c, WQ134) and Get help with this order (L-A18: an email to the club
  *   about the order, as the confirmation's; not drawn while the club's reply address isn't set);
  * - the note on refunds, Copy 12 Text/Muted Primary.
- * Not drawn: Resend gift card (W92e, G5). The states Figma doesn't draw (being read, not found, no answer) keep the
- * BackLink, with a heading for a screen reader. An order still being paid, or whose payment failed, is shown in the
- * Worker's own words, as one that isn't the customer's.
+ * W92e (G5): Resend gift card (Link 12, drawn on the desktop frame only: built as drawn, on a phone too) on a digital
+ * gift card the Worker says can be sent again, 16px under where it went; a press sends it again to the same address
+ * (L-A10: 3 in a day), "Gift card sent to Sam" in a toast (the lead's words), or the Worker's words for a refusal.
+ * The states Figma doesn't draw (being read, not found, no answer) keep the BackLink, with a heading for a screen
+ * reader. An order still being paid, or whose payment failed, is shown in the Worker's own words, as one that isn't
+ * the customer's.
  */
 export function AccountOrder({
   orderId,
@@ -80,6 +86,7 @@ export function AccountOrder({
   askPictures,
   token,
   ask = ACCOUNT_ASKS.order,
+  writes = ACCOUNT_WRITES,
 }: ReadProps & {
   orderId: string
   /** Get help's address (lib/confirmation/help.ts): the club's reply address, or null. */
@@ -87,6 +94,8 @@ export function AccountOrder({
   /** How the cards' pictures are asked for once the order is read (app/checkout/confirmation/actions.ts). */
   askPictures: AskPictures
   ask?: AccountAsks['order']
+  /** W92e: Resend gift card's press; a story gives its own. */
+  writes?: AccountWrites
 }) {
   const { state, retry } = useAccountRead((login) => ask(login, orderId), `order:${orderId}`, token)
   const answer = state.status === 'answer' ? state.answer : null
@@ -94,6 +103,14 @@ export function AccountOrder({
   const view = answer && order ? orderPage(orderId, answer.orderNumber, order) : null
   const pictures = useCardPictures(order ? pictureAsk(order) : null, askPictures)
   const notFound = state.status === 'not_found' ? (state.message ?? COPY.orderNotFound) : answer && !order ? (answer.message ?? COPY.orderNotFound) : null
+  const { toast, show, close } = useToast()
+  const press = useAccountPress(token)
+  const resendGiftCard = async (giftCardId: string, sentTo: string) => {
+    const name = `gift-card:${giftCardId}`
+    const result = await press.send(name, name, (login, key) => writes.giftCard(login, key, orderId, giftCardId))
+    if (result === null) return
+    show(result.kind === 'done' ? { tone: 'success', words: DETAILS_COPY.giftCardSentTo(sentTo) } : failedToast(result, DETAILS_COPY.couldNotSend))
+  }
 
   return (
     <div data-account-order={view ? 'answer' : state.status} className="flex flex-col items-start gap-32">
@@ -109,6 +126,7 @@ export function AccountOrder({
             {view.cards.map((one) => {
               const { card, picture } = picturedCard(one, pictures)
               const { calendar, account } = card
+              const resend = view.giftCardResends[card.key] ?? null
               return (
                 <li key={card.key}>
                   <PurchaseCard
@@ -116,10 +134,19 @@ export function AccountOrder({
                     card={card}
                     picture={picture}
                     actions={
-                      calendar || account ? (
+                      calendar || account || resend ? (
                         <>
                           {calendar ? <AddToCalendar facts={calendar} /> : null}
                           {account ? <SecondaryLink href={account.href}>{account.label}</SecondaryLink> : null}
+                          {resend ? (
+                            <PressLink
+                              onPress={() => void resendGiftCard(resend.giftCardId, resend.sentTo)}
+                              busy={press.busy === `gift-card:${resend.giftCardId}`}
+                              busyWords={DETAILS_COPY.sendingEmail}
+                            >
+                              {DETAILS_COPY.resendGiftCard}
+                            </PressLink>
+                          ) : null}
                         </>
                       ) : null
                     }
@@ -153,6 +180,7 @@ export function AccountOrder({
           </div>
 
           <p className="text-copy-12 text-text-muted-primary">{CONFIRMATION_COPY.refundsNote}</p>
+          <ToastHost toast={toast} onClose={close} />
         </>
       ) : (
         <div className="flex flex-col items-start gap-16">

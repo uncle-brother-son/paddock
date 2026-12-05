@@ -34,6 +34,8 @@ export const ERROR_HTTP_STATUS: Record<ApiErrorCode, number> = {
   REFUND_PATH_OFF: 501,
   // W36: the same for a membership change that touches Stripe (step F).
   MEMBERSHIP_PATH_OFF: 501,
+  // W92e: the same for a change to a customer's own account (L-A2: `customer_details`).
+  ACCOUNT_PATH_OFF: 501,
 }
 
 /** Shown when something unexpected fails. The real error goes to the log only. */

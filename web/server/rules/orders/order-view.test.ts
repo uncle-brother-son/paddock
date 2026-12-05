@@ -223,7 +223,8 @@ describe("the order read: a guest's confirmation (W89a plan 6.1, 7; Figma Confir
     expect(only?.calendar).toEqual({ uid: `booking-${only?.bookingId}@thepaddockwellness.co.uk`, title: only?.name, startsAt: '2026-11-16T10:00:00+00:00', endsAt: '2026-11-16T11:00:00+00:00' })
     expect(view.products).toEqual([{ name: 'Mug', sanityProductId: 'mug', size: null, quantity: 1, price: '15.00', fulfilled: false, refunded: false }])
     // W92b: emailed, so nothing to post or hand over.
-    expect(view.giftCards).toEqual([{ amount: '60.00', format: 'digital', sentBy: 'email', fulfilled: false, recipientName: 'Sam', recipientEmail: 'sam@example.test', withMessage: true, refunded: false }])
+    // W92e: with the card's own id, and Resend gift card while it can still be used (the account's order page shows it).
+    expect(view.giftCards).toEqual([{ amount: '60.00', format: 'digital', sentBy: 'email', fulfilled: false, recipientName: 'Sam', recipientEmail: 'sam@example.test', withMessage: true, refunded: false, giftCardId: expect.any(String), resend: true }])
     // W92b: bought on the website, and the card paid the rest.
     expect([view.channel, view.paidBy, view.membershipCharges, view.standaloneAddOns, only?.paidTowards]).toEqual(['online', 'card', [], [], null])
     expect(view.delivery).toEqual({ method: 'express', address: { name: 'Ann Guestly', line1: '12 Market Street', line2: null, city: 'Hebden Bridge', postcode: 'HX7 6AA', country: 'United Kingdom' } })

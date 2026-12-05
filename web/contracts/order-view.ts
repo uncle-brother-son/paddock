@@ -157,6 +157,17 @@ export const orderViewGiftCardSchema = z.strictObject({
   recipientEmail: z.string().nullable(),
   withMessage: z.boolean(),
   refunded: z.boolean(),
+  /**
+   * W92e: the gift card's id (never its code, L12), for the account's Resend gift card (`POST orders/:orderId/gift-cards/:giftCardId/email`).
+   * Null on a line with no card (a paid order's line always has one).
+   */
+  giftCardId: z.string().nullable(),
+  /**
+   * W92e: whether it can be sent again: emailed (digital), not voided or refunded, and not expired (its last day is
+   * today or later, London). The account's order page offers Resend gift card on it (G5); the press decides again,
+   * with L-A10's limit (3 in a day) and its own words. The confirmation page and the emails don't read it.
+   */
+  resend: z.boolean(),
 })
 
 export const orderViewMembershipSchema = z.strictObject({

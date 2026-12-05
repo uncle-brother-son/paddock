@@ -197,8 +197,8 @@ export function discountProblem(problems: readonly BasketProblem[]): { reason: C
 // --- Fields
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-/** A UK postcode's shape (WQ1: "postcode format checked"); the space is optional. */
-const UK_POSTCODE = /^[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}$/i
+/** A UK postcode's shape (WQ1: "postcode format checked"); the space is optional. W92e: the account's Save address checks it too. */
+export const UK_POSTCODE = /^[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}$/i
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/
 
 /** A real calendar date, "YYYY-MM-DD". */

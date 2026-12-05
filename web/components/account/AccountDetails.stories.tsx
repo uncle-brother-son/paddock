@@ -1,0 +1,331 @@
+import type { Meta, StoryObj } from '@storybook/nextjs-vite'
+import type { ReactNode } from 'react'
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
+
+import { AccountContext, type Account } from '@/components/frame/useAccount'
+import type { CustomerDetailsOutput } from '@/contracts/checkout'
+import type { AccountRead } from '@/lib/account/api'
+import type { AccountWrites } from '@/lib/account/writes'
+import { londonToday } from '@/lib/book/book'
+
+import { AccountDetails } from './AccountDetails'
+import { AccountShell } from './AccountShell'
+import { answered } from './sample-bookings'
+import { NO_WRITES, refused, SWITCHED_OFF } from './sample-writes'
+
+// W92e: the account's Personal info (Figma 02 Designs - Stage 1, Light: 1062:7950, on a phone 1081:12729; No saved
+// cards 1180:23182) inside the account's layout, with Figma's sample: Bob Test, bob@gmail.com, 07700 900123, born
+// 01/01/1990, 12 Market Street, Hebden Bridge, HX7 6AA, Visa •••• 1234 expiring 08/28. The Worker's answers are given
+// at once; the login is a story's own. Hidden until their slices (WQ198): Replace card and Add card (W92h), Change
+// email and its note (W92j). A play waits for the fields, never the heading (it is there while the details are read).
+
+const ACCOUNT: Account = {
+  state: { status: 'signed_in', me: { firstName: 'Bob', email: 'bob@gmail.com', sections: ['dashboard', 'bookings', 'events', 'orders', 'store_credit', 'details', 'preferences'] } },
+  check: fn(async () => ({ status: 'signed_out' as const })),
+  logOut: fn(async () => {}),
+}
+
+const TOKEN = async (): Promise<string> => 'story-login'
+
+const DETAILS: CustomerDetailsOutput = {
+  firstName: 'Bob',
+  lastName: 'Test',
+  email: 'bob@gmail.com',
+  phone: '07700 900123',
+  dateOfBirth: '1990-01-01',
+  address: { line1: '12 Market Street', line2: null, city: 'Hebden Bridge', postcode: 'HX7 6AA' },
+  savedCard: { brand: 'visa', last4: '1234', expMonth: 8, expYear: 2028 },
+  storeCredit: '0.00',
+}
+
+/** London's month now, and the one before it: a card in its last month ("Expires soon"), and one gone by ("Expired"). */
+const [YEAR, MONTH] = londonToday().split('-').map(Number) as [number, number]
+const THIS_MONTH = { expMonth: MONTH, expYear: YEAR }
+const LAST_MONTH = MONTH === 1 ? { expMonth: 12, expYear: YEAR - 1 } : { expMonth: MONTH - 1, expYear: YEAR }
+const mmyy = ({ expMonth, expYear }: { expMonth: number; expYear: number }) => `${String(expMonth).padStart(2, '0')}/${String(expYear).slice(2)}`
+
+/** The presses each story gives (each says how they answer). */
+const SAVE_DETAILS = fn<AccountWrites['details']>(async () => ({ kind: 'done', answer: DETAILS }))
+const SAVE_ADDRESS = fn<AccountWrites['address']>(async () => ({ kind: 'done', answer: DETAILS }))
+
+const meta = {
+  title: 'Account/Personal info',
+  component: AccountShell,
+  parameters: { layout: 'fullscreen', padded: false, nextjs: { appDirectory: true, navigation: { pathname: '/account/details' } } },
+  args: { children: null },
+  render: (args) => (
+    <AccountContext value={ACCOUNT}>
+      <main className="flex min-h-dvh flex-col">
+        <AccountShell {...args} />
+      </main>
+    </AccountContext>
+  ),
+} satisfies Meta<typeof AccountShell>
+
+export default meta
+type Story = StoryObj<typeof meta>
+
+/** The page at its address, on a desktop or a phone (390). */
+const shown = (children: ReactNode, device: 'desktop' | 'mobile' = 'desktop') => ({
+  args: { children },
+  globals: { viewport: { value: device, isRotated: false } },
+})
+
+const page = (details: CustomerDetailsOutput, writes: AccountWrites = NO_WRITES) => <AccountDetails token={TOKEN} ask={answered(details)} writes={writes} />
+
+const box = (element: Element): DOMRect => element.getBoundingClientRect()
+const gap = (above: Element, below: Element): number => Math.round(box(below).top - box(above).bottom)
+/** Waits until the words' own font is in: a line that wraps, or a button's width, is measured in that font. */
+const fontIn = async (words: Element) => {
+  await document.fonts.ready
+  await waitFor(() => expect(document.fonts.check(getComputedStyle(words).font)).toBe(true))
+}
+const form = (canvasElement: HTMLElement, name: 'details' | 'address') => canvasElement.querySelector(`[data-account-form="${name}"]`) as HTMLElement
+const cardSection = (canvasElement: HTMLElement) => canvasElement.querySelector('[data-account-section="card"]') as HTMLElement
+
+/** The fields' words, as each shows them (its value, or its label where it is empty), and whether each is disabled. */
+const fieldsOf = (part: HTMLElement) =>
+  [...part.querySelectorAll('input')].map((input) => [input.getAttribute('placeholder'), input.value, input.disabled ? 'disabled' : 'open'])
+
+/**
+ * Personal info (1062:7950): the heading in Label 12, 16 to the fields (8 apart: the names side by side; the email and
+ * the date of birth as they are, not to be changed here; the mobile), 16 to Save details; 64 to Delivery address (the
+ * address, Apartment..., Town or city and Postcode side by side, "United Kingdom" with its ⓘ), 16 to Save address and
+ * Remove, 8 apart; 64 to Saved card: Visa •••• 1234, Expires 08/28, a third of the column wide and half as tall, 16 to
+ * its note. Hidden: Replace card, Add card and "Replace it at any time." (W92h); the email's note (W92j).
+ */
+export const PersonalInfo: Story = {
+  name: 'Personal info',
+  ...shown(page(DETAILS)),
+  play: async ({ canvas, canvasElement }) => {
+    // The fields, not the heading: it is there while the details are read too.
+    await canvas.findByRole('textbox', { name: 'First name' })
+    const heading = canvas.getByRole('heading', { level: 1, name: 'Personal info' })
+    await fontIn(heading)
+    const details = form(canvasElement, 'details')
+    const address = form(canvasElement, 'address')
+    const card = cardSection(canvasElement)
+    await expect(fieldsOf(details)).toEqual([
+      ['First name', 'Bob', 'open'],
+      ['Last name', 'Test', 'open'],
+      ['Email', 'bob@gmail.com', 'disabled'],
+      ['Mobile number', '07700 900123', 'open'],
+      ['Date of birth (DD/MM/YYYY)', '01/01/1990', 'disabled'],
+    ])
+    await expect(fieldsOf(address)).toEqual([
+      ['Address', '12 Market Street', 'open'],
+      ['Apartment, suite, etc. (optional)', '', 'open'],
+      ['Town or city', 'Hebden Bridge', 'open'],
+      ['Postcode', 'HX7 6AA', 'open'],
+      ['Country', 'United Kingdom', 'disabled'],
+    ])
+    await expect(within(details).getByText('Date of birth can’t be changed online. Contact us if it’s wrong.')).toBeVisible()
+    await expect(within(details).queryByText(/6-digit code/)).toBeNull()
+    await expect(address.querySelector('[data-field-icon="info"]')).not.toBeNull()
+
+    // The spacing as drawn: 16 under each heading, 8 between the fields, 16 to the buttons, 64 between the parts.
+    const [detailsFields, detailsButton] = [details.children[1] as HTMLElement, details.children[2] as HTMLElement]
+    await expect([gap(heading, detailsFields), gap(detailsFields, detailsButton)]).toEqual([16, 16])
+    const rows = [...detailsFields.children] as HTMLElement[]
+    await expect(rows.slice(1).map((row, index) => gap(rows[index] as HTMLElement, row))).toEqual([8, 8, 8])
+    const [save, remove] = [canvas.getByRole('button', { name: 'Save address' }), canvas.getByRole('button', { name: 'Remove' })]
+    await expect(Math.round(box(remove).left - box(save).right)).toBe(8)
+    await expect([gap(details, address), gap(address, card)]).toEqual([64, 64])
+
+    // The card: a third of the column, less its two 8px gaps, and half as tall as it is wide.
+    const saved = card.querySelector('[data-saved-card]') as HTMLElement
+    await expect(Math.round(box(saved).width)).toBe(Math.round((box(card).width - 16) / 3))
+    await expect(Math.round(box(saved).height)).toBe(Math.round(box(saved).width / 2))
+    await expect(within(saved).getByText('Visa •••• 1234')).toBeVisible()
+    await expect(within(saved).getByText('Expires 08/28')).toBeVisible()
+    await expect(saved.querySelector('[data-status-tag]')).toBeNull()
+    const note = within(card).getByText('This card pays for your orders and your membership renewals.')
+    await expect(gap(saved, note)).toBe(16)
+    for (const words of [/replace card/i, /add card/i, /change email/i]) await expect(canvas.queryByRole('button', { name: words })).toBeNull()
+    await expect(canvas.queryByText(/replace it at any time/i)).toBeNull()
+  },
+}
+
+/** On a phone (1081:12729): the names and the town and postcode still side by side; the card the column's width. */
+export const PersonalInfoMobile: Story = {
+  name: 'Personal info, on a phone',
+  ...shown(page(DETAILS), 'mobile'),
+  play: async ({ canvas, canvasElement }) => {
+    const first = await canvas.findByRole('textbox', { name: 'First name' })
+    await fontIn(canvas.getByRole('heading', { level: 1, name: 'Personal info' }))
+    const last = canvas.getByRole('textbox', { name: 'Last name' })
+    await expect(Math.round(box(first).top)).toBe(Math.round(box(last).top))
+    const card = cardSection(canvasElement)
+    const saved = card.querySelector('[data-saved-card]') as HTMLElement
+    await expect(Math.round(box(saved).width)).toBe(Math.round(box(card).width))
+    await expect(Math.round(box(saved).height)).toBe(Math.round(box(saved).width / 2))
+    await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
+  },
+}
+
+/**
+ * No saved card (1180:23182 draws Add card's tile: W92h's press, hidden until then): the note only, in the lead's
+ * draft words (not drawn).
+ */
+export const NoSavedCard: Story = {
+  name: 'Personal info, no saved card',
+  ...shown(page({ ...DETAILS, savedCard: null })),
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('textbox', { name: 'First name' })
+    const card = cardSection(canvasElement)
+    await expect(card.querySelector('[data-saved-card]')).toBeNull()
+    await expect(within(card).getByText('No saved card yet. A card you save at checkout will show here.')).toBeVisible()
+    await expect(canvas.queryByRole('button', { name: /add card/i })).toBeNull()
+  },
+}
+
+/** A card in its last month (1080:11873's third): "Expires soon", from the first of that month by London's date. */
+export const CardExpiresSoon: Story = {
+  name: 'Personal info, card expires soon',
+  ...shown(page({ ...DETAILS, savedCard: { brand: 'mastercard', last4: '9876', ...THIS_MONTH } })),
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('textbox', { name: 'First name' })
+    const saved = cardSection(canvasElement).querySelector('[data-saved-card]') as HTMLElement
+    await expect(within(saved).getByText('Mastercard •••• 9876')).toBeVisible()
+    await expect(within(saved).getByText(`Expires ${mmyy(THIS_MONTH)}`)).toBeVisible()
+    await expect(saved.querySelector('[data-status-tag]')).toHaveTextContent('Expires soon')
+  },
+}
+
+/** Not drawn: a card whose last month has gone by: "Expired". */
+export const CardExpired: Story = {
+  name: 'Personal info, card expired',
+  ...shown(page({ ...DETAILS, savedCard: { brand: 'mastercard', last4: '9876', ...LAST_MONTH } })),
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('textbox', { name: 'First name' })
+    const saved = cardSection(canvasElement).querySelector('[data-saved-card]') as HTMLElement
+    await expect(within(saved).getByText(`Expires ${mmyy(LAST_MONTH)}`)).toBeVisible()
+    await expect(saved.querySelector('[data-status-tag]')).toHaveTextContent('Expired')
+  },
+}
+
+/** Not drawn: a card saved before its expiry was kept (043), until the card-expiry fill reads it: no Expires line. */
+export const CardExpiryNotKnown: Story = {
+  name: 'Personal info, card expiry not known yet',
+  ...shown(page({ ...DETAILS, savedCard: { brand: 'visa', last4: '1234', expMonth: null, expYear: null } })),
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('textbox', { name: 'First name' })
+    const saved = cardSection(canvasElement).querySelector('[data-saved-card]') as HTMLElement
+    await expect(within(saved).getByText('Visa •••• 1234')).toBeVisible()
+    await expect(within(saved).queryByText(/expires/i)).toBeNull()
+    await expect(saved.querySelector('[data-status-tag]')).toBeNull()
+  },
+}
+
+/**
+ * Not drawn: no date of birth kept, no mobile and no address: the date of birth empty, with its own note (the lead's
+ * draft words); the address's fields empty and no Remove.
+ */
+export const NothingKept: Story = {
+  name: 'Personal info, no date of birth, mobile or address',
+  ...shown(page({ ...DETAILS, phone: null, dateOfBirth: null, address: null })),
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('textbox', { name: 'First name' })
+    await expect(fieldsOf(form(canvasElement, 'details')).slice(3)).toEqual([
+      ['Mobile number', '', 'open'],
+      ['Date of birth (DD/MM/YYYY)', '', 'disabled'],
+    ])
+    await expect(canvas.getByText('We don’t have your date of birth. Contact us to add it.')).toBeVisible()
+    await expect(fieldsOf(form(canvasElement, 'address')).slice(0, 4).map(([, value]) => value)).toEqual(['', '', '', ''])
+    await expect(canvas.getByRole('button', { name: 'Save address' })).toBeVisible()
+    await expect(canvas.queryByRole('button', { name: 'Remove' })).toBeNull()
+  },
+}
+
+/**
+ * Save details: the names and the mobile as typed are sent (never the email or the date of birth), with a press key;
+ * the fields then show the Worker's answer, and "Details saved" in a toast (Figma's Toast, Type=success).
+ */
+export const SaveDetails: Story = {
+  name: 'Personal info, Save details',
+  ...shown(page(DETAILS, { ...NO_WRITES, details: SAVE_DETAILS })),
+  play: async ({ canvas }) => {
+    SAVE_DETAILS.mockReset()
+    SAVE_DETAILS.mockImplementation(async (_login, _key, input) => ({ kind: 'done', answer: { ...DETAILS, phone: (input.phone ?? '').trim() || null } }))
+    const mobile = await canvas.findByRole('textbox', { name: 'Mobile number' })
+    await userEvent.clear(mobile)
+    await userEvent.type(mobile, '07700 900456 ')
+    await userEvent.click(canvas.getByRole('button', { name: 'Save details' }))
+    await expect(await canvas.findByRole('status')).toHaveTextContent('Details saved')
+    await expect(SAVE_DETAILS).toHaveBeenCalledTimes(1)
+    const [login, key, input] = SAVE_DETAILS.mock.calls[0] as Parameters<AccountWrites['details']>
+    await expect([login, input]).toEqual(['story-login', { firstName: 'Bob', lastName: 'Test', phone: '07700 900456 ' }])
+    await expect(key.length).toBeGreaterThanOrEqual(16)
+    // The Worker's answer, trimmed.
+    await expect(mobile).toHaveValue('07700 900456')
+  },
+}
+
+/**
+ * Save details with no first name: the Worker's words under the field it names (the checkout's: "Enter a first name."),
+ * the field marked wrong and tied to them; no toast. Typing in it again takes them away.
+ */
+export const SaveDetailsRefused: Story = {
+  name: 'Personal info, Save details refused',
+  ...shown(page(DETAILS, { ...NO_WRITES, details: SAVE_DETAILS })),
+  play: async ({ canvas, canvasElement }) => {
+    SAVE_DETAILS.mockReset()
+    SAVE_DETAILS.mockResolvedValue(refused('Enter a first name.', 'required', 'firstName'))
+    const first = await canvas.findByRole('textbox', { name: 'First name' })
+    await userEvent.clear(first)
+    await userEvent.click(canvas.getByRole('button', { name: 'Save details' }))
+    const words = await canvas.findByText('Enter a first name.')
+    await expect(first).toHaveAttribute('aria-invalid', 'true')
+    await expect(first.getAttribute('aria-describedby')).toContain(words.id)
+    await expect(canvasElement.querySelector('[data-toast]')).toBeNull()
+    await userEvent.type(first, 'Rob')
+    await expect(canvas.queryByText('Enter a first name.')).toBeNull()
+  },
+}
+
+/** While `customer_details` is off (L-A2): the page shows, and a press is refused in the Worker's words, in the error toast. */
+export const SwitchedOff: Story = {
+  name: 'Personal info, switched off',
+  ...shown(page(DETAILS, { ...NO_WRITES, address: SAVE_ADDRESS })),
+  play: async ({ canvas }) => {
+    SAVE_ADDRESS.mockReset()
+    SAVE_ADDRESS.mockResolvedValue(SWITCHED_OFF)
+    await userEvent.click(await canvas.findByRole('button', { name: 'Save address' }))
+    await expect(await canvas.findByRole('alert')).toHaveTextContent("Sorry, we can't make this change online right now. Please try again later.")
+    await expect(canvas.getByRole('textbox', { name: 'Address' })).toHaveValue('12 Market Street')
+  },
+}
+
+/** Remove: `{ address: null }` is sent; the fields empty, Remove gone, and "Address removed" in a toast (not drawn). */
+export const RemoveAddress: Story = {
+  name: 'Personal info, Remove address',
+  ...shown(page(DETAILS, { ...NO_WRITES, address: SAVE_ADDRESS })),
+  play: async ({ canvas }) => {
+    SAVE_ADDRESS.mockReset()
+    SAVE_ADDRESS.mockResolvedValue({ kind: 'done', answer: { ...DETAILS, address: null } })
+    await userEvent.click(await canvas.findByRole('button', { name: 'Remove' }))
+    await expect(await canvas.findByRole('status')).toHaveTextContent('Address removed')
+    await expect((SAVE_ADDRESS.mock.calls[0] as Parameters<AccountWrites['address']>)[2]).toEqual({ address: null })
+    await expect(canvas.getByRole('textbox', { name: 'Address' })).toHaveValue('')
+    await expect(canvas.queryByRole('button', { name: 'Remove' })).toBeNull()
+  },
+}
+
+/** Not drawn: while the details are read, and when they can't be (Try again). */
+export const Loading: Story = {
+  name: 'Personal info, being read',
+  ...shown(<AccountDetails token={TOKEN} ask={() => new Promise<AccountRead<CustomerDetailsOutput>>(() => {})} />),
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByRole('heading', { level: 1, name: 'Personal info' })).toBeVisible()
+    // The spinner, and its words for a screen reader.
+    await expect(canvas.getByText('Loading your details')).toBeInTheDocument()
+  },
+}
+
+export const Fault: Story = {
+  name: 'Personal info, no answer',
+  ...shown(<AccountDetails token={TOKEN} ask={async (): Promise<AccountRead<CustomerDetailsOutput>> => ({ kind: 'fault' })} />),
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByRole('button', { name: 'Try again' })).toBeVisible()
+  },
+}
