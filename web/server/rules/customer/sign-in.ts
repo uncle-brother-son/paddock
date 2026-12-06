@@ -8,6 +8,7 @@ import { audit } from '@/server/audit'
 import { postgresRefusal, type Db, type Queryable, type Tx } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import { CUSTOMER_FIELD_LIMITS } from '@/server/rules/customers/failure-messages'
+import { newsConsentEntries, newsConsentsOn, NO_NEWS_TICKS } from './news-consents'
 import { SIGN_IN_WORDS, type SignInReason } from './sign-in-words'
 
 /** The signed-in login: Supabase's user id and its confirmed email, lower-cased. */
@@ -142,28 +143,16 @@ export function linkSignIn(db: Db, login: Login, requestId: string): Promise<Cus
 
 const trimmed = (value: string | null | undefined): string => (typeof value === 'string' ? value.trim() : '')
 
-/** Only ever turns consent on: a customer who has it already, or a box left unticked, writes nothing. */
-const CONSENT_ON_SQL = 'UPDATE customers SET marketing_consent = true WHERE id = $1::uuid AND marketing_consent IS NOT TRUE RETURNING id'
-
 /**
  * W85 Level 3 (Wayne, 30 Nov): create found a customer instead of making one (made by staff meanwhile, or this login's
  * own): their details are kept, but a ticked "Email me with news and offers" is not lost. It sets their consent on,
  * never off, with a `customer.marketing_consent` audit row; a customer whose consent was on already writes nothing.
+ * W92e2: by the checkout's own statement and rows (news-consents.ts).
  */
 async function answerKeepingTick(tx: Tx, row: CustomerRow, change: CustomerSignInLinked['change'], marketingConsent: boolean, requestId: string): Promise<CustomerSignInLinked> {
   if (marketingConsent) {
-    const [turnedOn] = await tx.query<{ id: string }>(CONSENT_ON_SQL, [row.id])
-    if (turnedOn) {
-      await audit.record(tx, {
-        actorType: 'customer',
-        actorId: row.id,
-        action: 'customer.marketing_consent',
-        entityType: 'customer',
-        entityId: row.id,
-        requestId,
-        details: { channel: 'customer', marketingConsent: true, how: 'sign_up' },
-      })
-    }
+    const on = await newsConsentsOn(tx, row.id, { ...NO_NEWS_TICKS, emailNews: true })
+    await audit.recordAll(tx, newsConsentEntries(row.id, requestId, on, 'sign_up'))
   }
   return answer(row, change)
 }
@@ -174,7 +163,8 @@ async function answerKeepingTick(tx: Tx, row: CustomerRow, change: CustomerSignI
  * customer of this email made by staff a moment before, ends in the link and its own details are not written over,
  * whatever this call sent: W85a review (a)3, a second call with an empty body still answers linked); else the names are
  * checked (a name each, the staff form's lengths: a refusal is thrown and the transaction, which has written nothing,
- * rolls back) and the new customer is written, linked, with `customer.created` and `customer.login_linked` audit rows.
+ * rolls back) and the new customer is written, linked, with `customer.created` and `customer.login_linked` audit rows
+ * (W92e2: and a ticked box's `customer.marketing_consent`, how `sign_up`).
  * A customer made with this email at the same moment as the insert: the insert writes nothing and the transaction links
  * that customer instead. Never a duplicate. A customer found keeps their details; a ticked news and offers box turns
  * their consent on (`answerKeepingTick`).
@@ -217,6 +207,8 @@ export function createSignInCustomer(db: Db, login: Login, input: CustomerSignIn
       // As the staff create's row on the customer channel: the new customer is who did it.
       { actorType: 'customer', actorId: made.id, action: 'customer.created', entityType: 'customer', entityId: made.id, requestId, details: { channel: 'customer', marketingConsent } },
       { actorType: 'customer', actorId: made.id, action: 'customer.login_linked', entityType: 'customer', entityId: made.id, requestId, details: { authUserId: login.authUserId, how: 'sign_up' } },
+      // W92e2: a tick is the new customer's consent, with its own row, as every consent turned on has one.
+      ...newsConsentEntries(made.id, requestId, { ...NO_NEWS_TICKS, emailNews: marketingConsent }, 'sign_up'),
     ])
     return answer(made, 'created')
   })

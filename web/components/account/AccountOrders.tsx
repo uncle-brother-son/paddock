@@ -142,6 +142,7 @@ export function AccountOrder({
                             <PressLink
                               onPress={() => void resendGiftCard(resend.giftCardId, resend.sentTo)}
                               busy={press.busy === `gift-card:${resend.giftCardId}`}
+                              unavailable={press.othersBusy(`gift-card:${resend.giftCardId}`)}
                               busyWords={DETAILS_COPY.sendingEmail}
                             >
                               {DETAILS_COPY.resendGiftCard}

@@ -131,6 +131,7 @@ describe('the presses (ACCOUNT_WRITES)', () => {
     vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))))
     expect(await ACCOUNT_WRITES.details('t', 'k-0000000000000001', { firstName: 'Bob', lastName: 'Test', phone: '' })).toEqual({ kind: 'no_answer' })
     vi.stubGlobal('fetch', vi.fn(async () => new Response('<html>Bad gateway</html>', { status: 502 })))
-    expect(await ACCOUNT_WRITES.preferences('t', 'k-0000000000000001', { emailNews: true, textMessages: false, bookingReminders: true })).toEqual({ kind: 'no_answer' })
+    const seen = { emailNews: false, textMessages: false, birthdayTreat: null, bookingReminders: true }
+    expect(await ACCOUNT_WRITES.preferences('t', 'k-0000000000000001', { emailNews: true, textMessages: false, bookingReminders: true, seen })).toEqual({ kind: 'no_answer' })
   })
 })

@@ -5,6 +5,8 @@
 // doesn't give are marked "Not drawn" and listed in the W92a report for Wayne (WQ139: the lead drafts them, Wayne
 // approves on the preview). The Worker's own words (a booking that isn't found) are shown as they come.
 
+import { INFO_NOTES } from '@/lib/checkout/words'
+
 import type { AccountPresses } from './presses'
 
 export const ACCOUNT_BOOKINGS_COPY = {
@@ -283,8 +285,8 @@ export const ACCOUNT_MEMBERSHIP_COPY = {
   lastTry: 'That was our last try, so your membership is about to end.',
   /** Only once Update card is built (W92h; lib/account/presses.ts). */
   updateToKeep: 'Update your card to keep your membership.',
-  /** "1 booking needs paying by 14 November." */
-  bookingsToPay: (count: number, day: string | null): string => `${count === 1 ? '1 booking needs' : `${count} bookings need`} paying${day ? ` by ${day}` : ''}.`,
+  /** "1 booking needs paying by 10:00 - Monday 14 November." (W92e2: the moment, as the Dashboard's items give it.) */
+  bookingsToPay: (count: number, when: string | null): string => `${count === 1 ? '1 booking needs' : `${count} bookings need`} paying${when ? ` by ${when}` : ''}.`,
 
   // --- Credits.
   sessionCredits: 'Session credits',
@@ -347,6 +349,16 @@ export const ACCOUNT_MEMBERSHIP_COPY = {
   noMembership: 'No membership',
   membershipShowsHere: 'Your membership will show here when you join.',
   seeMemberships: 'See memberships',
+} as const
+
+/**
+ * W92e2 (the W92e report's 8.7): the two labels the Dashboard's Your Info and Personal info share, spelled once. Label
+ * 12 shows them in capitals by CSS, so they are kept in normal words (web/docs/build-standards.md: a screen reader reads
+ * the source).
+ */
+const SHARED_LABELS = {
+  deliveryAddress: 'Delivery address',
+  savedCard: 'Saved card',
 } as const
 
 /**
@@ -420,8 +432,8 @@ export const ACCOUNT_DASHBOARD_COPY = {
   name: 'Name',
   email: 'Email',
   phone: 'Phone',
-  deliveryAddress: 'Delivery Address',
-  savedCard: 'Saved Card',
+  deliveryAddress: SHARED_LABELS.deliveryAddress,
+  savedCard: SHARED_LABELS.savedCard,
   editInfo: 'Edit Info',
   yourPreferences: 'Your Preferences',
   emailNews: 'Email news and offers',
@@ -463,7 +475,7 @@ export const ACCOUNT_DETAILS_COPY = {
   saveDetails: 'Save details',
 
   // --- Delivery address (AddressForm; WQ95: typed, no lookup).
-  deliveryAddress: 'Delivery address',
+  deliveryAddress: SHARED_LABELS.deliveryAddress,
   addressLine1: 'Address',
   addressLine2: 'Apartment, suite, etc. (optional)',
   city: 'Town or city',
@@ -471,11 +483,13 @@ export const ACCOUNT_DETAILS_COPY = {
   /** The country field's name for a screen reader, and its words (UK only). */
   countryLabel: 'Country',
   country: 'United Kingdom',
+  /** W92e2 (WQ205): what its ⓘ says, the checkout's ("We deliver in the UK only."). */
+  countryNote: INFO_NOTES.country,
   saveAddress: 'Save address',
   remove: 'Remove',
 
   // --- Saved card (SavedCard; its presses, Replace card and Add card (only when there is none, G14), are W92h's).
-  savedCard: 'Saved card',
+  savedCard: SHARED_LABELS.savedCard,
   /** "Expires 08/28". */
   expires: (month: number, year: number): string => `Expires ${String(month).padStart(2, '0')}/${String(year % 100).padStart(2, '0')}`,
   expiresSoon: 'Expires soon',

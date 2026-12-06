@@ -153,6 +153,16 @@ async function count(sql: string, params: string[] = []): Promise<number> {
   return Number((await db.query<{ n: number }>(counted, params))[0]?.n ?? 0)
 }
 const intentCreates = (orderId: string) => stripe.calls.filter((call) => call.method === 'paymentIntents.create' && call.idempotencyKey === `${orderId}:website-intent`)
+/**
+ * W92e2: the consent rows on a customer (`customer.marketing_consent`, `customer.sms_consent`), by action, then order:
+ * compared as a set, as `at` can't order two presses a few milliseconds apart (audit.recordAll spaces its rows a
+ * millisecond apart from its own clock, so a later press's row can come first).
+ */
+const consentRowsOf = (customerId: string) =>
+  db.query<{ action: string; actor_type: string; actor_id: string; details: Record<string, unknown> }>(
+    "SELECT action, actor_type, actor_id, details FROM audit_log WHERE entity_type = 'customer' AND entity_id = $1 AND action IN ('customer.marketing_consent', 'customer.sms_consent') ORDER BY action, details->>'orderId'",
+    [customerId]
+  )
 const bookingOf = async (orderId: string): Promise<string> =>
   (await db.query<{ booking_id: string }>("SELECT booking_id FROM order_line_items WHERE order_id = $1 AND item_type = 'booking'", [orderId]))[0]?.booking_id as string
 /** Ages a held order's pending record past reconcile's 15 minutes. */
@@ -258,6 +268,13 @@ describe('a guest, always a new email (WQ140, W89a plan L5)', () => {
     )
     expect(customer).toEqual({ first_name: 'Ann', last_name: 'Guestly', email: 'ann@example.test', phone: '07700 900123', dob: '1990-01-01', marketing_consent: true, sms: true, auth_user_id: null })
     const order = await orderOf(answer.orderId)
+    // W92e2 (the W92e report's 8.1): each consent a tick turned on has its own row, as Preferences writes them: the new
+    // customer's own choice, at the checkout, with the order (T1 wrote both with the record).
+    const ann = order?.customer_id as string
+    expect((await consentRowsOf(ann)).map((row) => [row.action, row.actor_type, row.actor_id, row.details])).toEqual([
+      ['customer.marketing_consent', 'customer', ann, { channel: 'customer', how: 'checkout', marketingConsent: true, orderId: answer.orderId }],
+      ['customer.sms_consent', 'customer', ann, { channel: 'customer', how: 'checkout', smsConsent: true, orderId: answer.orderId }],
+    ])
     const record = order?.reader_payment ?? {}
     expect([order?.payment_status, order?.payment_method, order?.order_source, record['method'], record['channel'], record['customer_made']]).toEqual(['pending', null, 'online', 'website', 'customer', true])
     // L14: the account holder's waiver on their own seat, at the Health & Safety page's version, method `checkout`.
@@ -403,6 +420,10 @@ describe('signed in (W89a plan 2.1, 3.4)', () => {
       phone: '07700 900456',
       marketing_consent: true,
     })
+    // W92e2 (the W92e report's 8.1): T2 turned email news on, with its row (the customer's choice, whoever settles).
+    expect((await consentRowsOf(KIT.id)).map((row) => [row.action, row.actor_type, row.actor_id, row.details])).toEqual([
+      ['customer.marketing_consent', 'customer', KIT.id, { channel: 'customer', how: 'checkout', marketingConsent: true, orderId: answer.orderId }],
+    ])
     // Sam's date of birth is held: never written over, and the held one is the one on the seat.
     const sam = await placed({ bookings: [booking(day(11), 1, { guests: [you('Sam Test', '2000-12-12')] })], payWith: 'saved_card' }, SAM)
     // W92d: a payment on the saved card saves no card, so its expiry is left as it was (none: saved before 043).
@@ -417,6 +438,29 @@ describe('signed in (W89a plan 2.1, 3.4)', () => {
       [sam.orderId]
     )
     expect(seat?.dob).toBe('1990-01-01')
+  })
+
+  it("W92e2 (the W92e report's 8.1): a news tick turns its consent on with its own row, in T1 when nothing is left to pay, in T2 otherwise; one on already writes nothing", async () => {
+    // Her own ids (c105 and c106 are the W89d describe's, below).
+    const ivy = { auth: '33000000-0000-4000-8000-00000000c107', id: '10000000-0000-4000-8000-00000000c107' }
+    await environment.database.pg.exec(`RESET ROLE; INSERT INTO auth.users (id) VALUES ('${ivy.auth}'); SET ROLE paddock_worker;`)
+    await insert(db, 'customers', { id: ivy.id, first_name: 'Ivy', last_name: 'New', email: 'ivy@example.test', auth_user_id: ivy.auth, store_credit_balance: '20.00' })
+    const seat = (n: number) => booking(day(n), 1, { guests: [you('Ivy New', '1993-03-03')] })
+    const checkout = (orderId: string) => ({ channel: 'customer', how: 'checkout', orderId })
+
+    // Nothing left to pay (her store credit): T1 turns email news on.
+    const first = await placed({ bookings: [seat(14)], storeCredit: { amount: '20.00' }, contact: { emailNews: true } }, ivy.auth)
+    expect(first.status).toBe('paid')
+    // By card, both ticked: T2 turns text messages on; email news is on already, so it has no second row.
+    const second = await placed({ bookings: [seat(15)], contact: { emailNews: true, textNews: true } }, ivy.auth)
+    stripe.confirmCardPayment(second.payment?.paymentIntentId as string)
+    expect((await settle(second.orderId, ivy.auth)).body.data?.status).toBe('paid')
+    const [row] = await db.query('SELECT marketing_consent, sms_consent_at IS NOT NULL AS sms FROM customers WHERE id = $1', [ivy.id])
+    expect(row).toEqual({ marketing_consent: true, sms: true })
+    expect((await consentRowsOf(ivy.id)).map((one) => [one.action, one.actor_type, one.actor_id, one.details])).toEqual([
+      ['customer.marketing_consent', 'customer', ivy.id, { ...checkout(first.orderId), marketingConsent: true }],
+      ['customer.sms_consent', 'customer', ivy.id, { ...checkout(second.orderId), smsConsent: true }],
+    ])
   })
 
   it('the figures changed since the page showed them (W89a plan 3.2): refused with the new figures, nothing written', async () => {

@@ -89,7 +89,7 @@ function PersonalDetailsSection({ details, onSaved, show, press, writes, presses
         <TextInput label={COPY.mobile} type="tel" autoComplete="tel" maxLength={30} value={form.phone} onValue={(phone) => change({ phone })} error={errors.phone ?? null} />
         <TextInput label={COPY.dateOfBirth} value={dateOfBirthWords(details.dateOfBirth)} onValue={() => {}} disabled note={details.dateOfBirth ? COPY.dateOfBirthNote : COPY.noDateOfBirthNote} />
       </div>
-      <Button type="submit" loading={press.busy === 'details'} ring>
+      <Button type="submit" loading={press.busy === 'details'} disabled={press.othersBusy('details')} ring>
         {COPY.saveDetails}
       </Button>
     </form>
@@ -99,10 +99,11 @@ function PersonalDetailsSection({ details, onSaved, show, press, writes, presses
 /**
  * Figma "AddressForm" (05 Modules, 1080:11265): "Delivery address" in Label 12; 16px under it the fields, 8px apart:
  * the address, "Apartment, suite, etc. (optional)", Town or city and Postcode side by side, "United Kingdom" (Input,
- * State=disabled, with its ⓘ: UK only); 16px under them Save address (Type=primary) and Remove (Type=secondary), 8px
- * apart. Left out (W92e report): the First name and Last name Figma draws over the address (a saved address has no name
- * of its own: an order's goes to the customer's) and the address field's search icon (WQ95: typed, no lookup, as the
- * checkout's AddressFields). Not drawn: no address saved (the fields empty, no Remove).
+ * State=disabled, with its ⓘ: "We deliver in the UK only.", WQ205); 16px under them Save address (Type=primary) and
+ * Remove (Type=secondary), 8px apart. Left out (W92e report): the First name and Last name Figma draws over the
+ * address (a saved address has no name of its own: an order's goes to the customer's) and the address field's search
+ * icon (WQ95: typed, no lookup, as the checkout's AddressFields). Not drawn: no address saved (the fields empty, no
+ * Remove).
  */
 function AddressSection({ details, onSaved, show, press, writes }: SectionProps) {
   const [form, setForm] = useState<AddressForm>(() => addressFormOf(details))
@@ -162,14 +163,14 @@ function AddressSection({ details, onSaved, show, press, writes }: SectionProps)
             error={errors.postcode ?? null}
           />
         </div>
-        <TextInput label={COPY.countryLabel} value={COPY.country} onValue={() => {}} disabled icon="info" />
+        <TextInput label={COPY.countryLabel} value={COPY.country} onValue={() => {}} disabled icon="info" iconNote={COPY.countryNote} />
       </div>
       <div className="flex flex-wrap items-start gap-8">
-        <Button type="submit" loading={press.busy === 'address'} ring>
+        <Button type="submit" loading={press.busy === 'address'} disabled={press.othersBusy('address')} ring>
           {COPY.saveAddress}
         </Button>
         {details.address ? (
-          <SecondaryButton loading={press.busy === 'remove-address'} ring onClick={() => void send(true)}>
+          <SecondaryButton loading={press.busy === 'remove-address'} disabled={press.othersBusy('remove-address')} ring onClick={() => void send(true)}>
             {COPY.remove}
           </SecondaryButton>
         ) : null}
@@ -207,7 +208,9 @@ function SavedCardSection({ details, presses }: { details: CustomerDetailsOutput
  * The account's Personal info (W92e; Figma 1062:7950, on a phone 1081:12729), inside AccountShell, a column 64px
  * apart: PersonalDetailsForm, AddressForm and the saved card. Each form saves on its own (a press key each), its
  * refusals in the Worker's words under the field they name, or else in a toast; "Details saved" and the rest in a toast
- * under the header (G22). While `customer_details` is off, every press is refused in the Worker's words (L-A2).
+ * under the header (G22). One press at a time: while one is on its way, the page's other buttons are shown unavailable
+ * (W92e2: State=disabled), so none is lost unseen. While `customer_details` is off, every press is refused in the
+ * Worker's words (L-A2).
  */
 export function AccountDetails({
   token,

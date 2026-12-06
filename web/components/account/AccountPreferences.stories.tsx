@@ -26,8 +26,11 @@ const TOKEN = async (): Promise<string> => 'story-login'
 
 const PREFERENCES: CustomerPreferences = { emailNews: true, textMessages: false, birthdayTreat: true, bookingReminders: true }
 
-/** Save preferences' press (each story says how it answers). */
-const SAVE = fn<AccountWrites['preferences']>(async (_login, _key, input) => ({ kind: 'done', answer: { ...PREFERENCES, ...input } }))
+/** Save preferences' press (each story says how it answers): by default, saved as sent. */
+const SAVE = fn<AccountWrites['preferences']>(async (_login, _key, input) => ({
+  kind: 'done',
+  answer: { emailNews: input.emailNews, textMessages: input.textMessages, birthdayTreat: input.birthdayTreat ?? PREFERENCES.birthdayTreat, bookingReminders: input.bookingReminders },
+}))
 
 const meta = {
   title: 'Account/Preferences',
@@ -124,7 +127,8 @@ export const NoBirthdayTreat: Story = {
 
 /**
  * Save preferences: nothing changes until it is pressed; then the four switches as they stand are sent (booking
- * reminders too, 043), and "Preferences saved" in a toast (not drawn).
+ * reminders too, 043) with what the page showed (W92e2: `seen`), and "Preferences saved" in a toast (not drawn). The
+ * next save sends the first one's answer as what the page showed.
  */
 export const SavePreferences: Story = {
   name: 'Preferences, Save preferences',
@@ -138,12 +142,21 @@ export const SavePreferences: Story = {
     await userEvent.click(canvas.getByRole('button', { name: 'Save preferences' }))
     await expect(await canvas.findByRole('status')).toHaveTextContent('Preferences saved')
     const [login, key, input] = SAVE.mock.calls[0] as Parameters<AccountWrites['preferences']>
-    await expect([login, input]).toEqual(['story-login', { emailNews: false, textMessages: true, birthdayTreat: true, bookingReminders: false }])
+    const firstSaved = { emailNews: false, textMessages: true, birthdayTreat: true, bookingReminders: false }
+    await expect([login, input]).toEqual(['story-login', { ...firstSaved, seen: PREFERENCES }])
     await expect(key.length).toBeGreaterThanOrEqual(16)
+
+    await userEvent.click(canvas.getByRole('checkbox', { name: 'Send me a birthday treat' }))
+    await userEvent.click(canvas.getByRole('button', { name: 'Save preferences' }))
+    await waitFor(() => expect(SAVE).toHaveBeenCalledTimes(2))
+    await expect((SAVE.mock.calls[1] as Parameters<AccountWrites['preferences']>)[2]).toEqual({ ...firstSaved, birthdayTreat: false, seen: firstSaved })
   },
 }
 
-/** While `customer_details` is off (L-A2): the Worker's words in the error toast; the switches stay as the customer set them. */
+/**
+ * While `customer_details` is off (L-A2): the Worker's words in the error toast, and (W92e2) the switches back as they
+ * are saved: a refusal saved nothing.
+ */
 export const SwitchedOff: Story = {
   name: 'Preferences, switched off',
   ...shown(page(PREFERENCES, { ...NO_WRITES, preferences: SAVE })),
@@ -152,9 +165,32 @@ export const SwitchedOff: Story = {
     SAVE.mockResolvedValueOnce(SWITCHED_OFF)
     const texts = await canvas.findByRole('checkbox', { name: 'Text me news, events and offers' })
     await userEvent.click(texts)
+    await expect(texts).toBeChecked()
     await userEvent.click(canvas.getByRole('button', { name: 'Save preferences' }))
     await expect(await canvas.findByRole('alert')).toHaveTextContent("Sorry, we can't make this change online right now. Please try again later.")
+    await expect(texts).not.toBeChecked()
+  },
+}
+
+/**
+ * Not drawn (W92e2): no answer: the page's own words in the error toast, and the switches stay as the customer set them,
+ * so Save preferences sends them again under the same press key (the Worker answers what it did, never a second change).
+ */
+export const NoAnswer: Story = {
+  name: 'Preferences, no answer',
+  ...shown(page(PREFERENCES, { ...NO_WRITES, preferences: SAVE })),
+  play: async ({ canvas }) => {
+    SAVE.mockClear()
+    SAVE.mockResolvedValueOnce({ kind: 'no_answer' })
+    const texts = await canvas.findByRole('checkbox', { name: 'Text me news, events and offers' })
+    await userEvent.click(texts)
+    await userEvent.click(canvas.getByRole('button', { name: 'Save preferences' }))
+    await expect(await canvas.findByRole('alert')).toHaveTextContent('Couldn’t save your changes. Please try again.')
     await expect(texts).toBeChecked()
+    await userEvent.click(canvas.getByRole('button', { name: 'Save preferences' }))
+    await expect(await canvas.findByRole('status')).toHaveTextContent('Preferences saved')
+    const [first, again] = SAVE.mock.calls as Parameters<AccountWrites['preferences']>[]
+    await expect([again?.[1], again?.[2]]).toEqual([first?.[1], first?.[2]])
   },
 }
 

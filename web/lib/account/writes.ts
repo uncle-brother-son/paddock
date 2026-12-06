@@ -10,6 +10,7 @@ import {
   type CustomerPreferencesSaveInput,
   type CustomerResendOutput,
 } from '@/contracts/customer-account'
+import { newPressKey } from '@/lib/press-key'
 
 // W92e: the account's own changes, from the browser with the signed-in login's token (Bearer): Save details, Save
 // address (and Remove), Save preferences, Resend waiver email (a session guest's, an event guest's) and Resend gift card
@@ -121,7 +122,7 @@ export const ACCOUNT_WRITES: AccountWrites = {
 export class PressKeys {
   private readonly kept = new Map<string, { key: string; sent: string }>()
 
-  constructor(private readonly newKey: () => string = () => crypto.randomUUID()) {}
+  constructor(private readonly newKey: () => string = newPressKey) {}
 
   keyFor(press: string, sent: string): string {
     const kept = this.kept.get(press)

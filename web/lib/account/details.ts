@@ -83,10 +83,15 @@ export function savedCardView(card: CustomerDetailsOutput['savedCard'], today: s
 /** The switches as they stand on the page. `birthdayTreat` null: no date of birth held, so not shown (G16). */
 export type PreferencesForm = CustomerPreferences
 
-/** Save preferences' input: each switch as it stands; Birthday treat only when it is shown (left out, it is kept). */
-export const preferencesInputOf = (form: PreferencesForm): CustomerPreferencesSaveInput => ({
+/**
+ * Save preferences' input: each switch as it stands; Birthday treat only when it is shown (left out, it is kept); and
+ * `seen`, the switches as the page last had them from the Worker (its read, or its last save's answer). W92e2: the Worker
+ * writes only the switches changed since, so a change made elsewhere meanwhile is never undone.
+ */
+export const preferencesInputOf = (form: PreferencesForm, seen: CustomerPreferences): CustomerPreferencesSaveInput => ({
   emailNews: form.emailNews,
   textMessages: form.textMessages,
   bookingReminders: form.bookingReminders,
   ...(form.birthdayTreat !== null ? { birthdayTreat: form.birthdayTreat } : {}),
+  seen,
 })

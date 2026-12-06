@@ -4615,7 +4615,11 @@ Brief W92c2a (the W92c2 review, 5 Dec 2026; WQ203). Migration 042 is amended, st
 Brief W92d (the W92 account plan, 5.2 and section 2; lead calls L-A1, L-A14, L-A15; G16; backend log 28). Migration 043
 is not applied by the brief: the lead applies it, with Wayne's yes, before batch 1's push (after 042), and the Worker
 goes the same day. Without 043 this Worker can't finish any card order (T2's `PAID_SQL` names its columns), replace a
-card (K1) or read the Dashboard.
+card (K1) or read the Dashboard; and from W92e on it can't read a customer's details (`customer/details.ts`, GET
+`/api/v1/customer/details`: the signed-in checkout stops on that failed read, and Personal info can't load) or save
+Personal info or Preferences (`customer/account-details.ts`: every save takes the customer's row by `LOCK_SQL`, which
+names `booking_reminders`). W92e2: if the Worker goes back to before W92d and 043 stays, the lead clears every expiry
+before a W92d-or-later Worker goes again (043's footer has the step and its check) and turns `card_expiry_fill` on.
 
 - **043**: `customers.saved_card_exp_month` and `saved_card_exp_year` (both or neither; a month 1-12 and a four-digit
   year: `customers_saved_card_expiry_check`) and `customers.booking_reminders boolean NOT NULL DEFAULT true`.
@@ -4736,3 +4740,47 @@ column new to a write is 043's `booking_reminders`. Every write here is the cust
   `customer/resends-postgres.test.ts` (real Postgres: two presses at once take turns on the place's or the card's row,
   two Preferences saves on the customer's, each with a control), `customer/account-bookings.test.ts` and
   `customer/account-orders.test.ts` (the flags), `orders/kinds-off.test.ts` and the switch lists (the new kind).
+
+## Batch 1's fix-up: Preferences from an older page, a changed name, consents at checkout, the fill (W92e2)
+
+Brief W92e2 (the W92 batch 1 review's should-fixes 1-10; WQ205, WQ206; the lead's queue). No migration: 043's words
+amended (043 and 042 stay unapplied).
+
+- **Preferences from an older page** (`customer/account-details.ts`, `saveCustomerPreferences`): the Save sends `seen`,
+  the four switches as the page showed them (its read, or its last save's answer), beside each as it now is. A switch
+  is written, and audited, only where the customer changed it on the page (sent unlike `seen`) and the row doesn't
+  hold it already, so a page opened before a change made elsewhere (another tab, the checkout's news tick) never undoes
+  it. Birthday treat is refused without a date of birth only when the page turned it on.
+- **WQ206: a changed name on what is still to come** (`saveCustomerDetails`). In the same transaction, a changed first
+  or last name is written on the customer's own place (`booking_guests.guest_type = 'account_holder'`) on each booking
+  still to come (not cancelled; its session not started by London's wall clock; Payment needed included) and on their
+  own place (`event_attendees.attendee_type = 'account_holder'`, not cancelled) on each event booking still to come
+  (not cancelled; the event not called off and not started, or with no start). Past and cancelled are untouched;
+  guests' names never change. Locks in LOCK_ORDER: the bookings still to come (`HOLD_BOOKINGS_TO_COME_SQL`, FOR NO KEY
+  UPDATE in id order), the customer's row (`LOCK_SQL`), then, only for a changed name, the event bookings still to
+  come (`HOLD_EVENT_BOOKINGS_TO_COME_SQL`). Remove Guest takes the booking before the customer, so the two take turns.
+  `customer.details_changed` gains `renamed: {bookings, eventBookings}` (the places renamed) whenever the name changed.
+- **Consents the website turns on** (`customer/news-consents.ts`, the W92e report's 8.1): each has its own audit row,
+  as Preferences' do: `customer.marketing_consent` or `customer.sms_consent`, `channel: 'customer'`, with `how:
+  'checkout'` and the order's id, or `how: 'sign_up'`. A signed-in customer's ticks are turned on by one guarded
+  statement each (`WHERE` not on yet, `RETURNING id`), so a row is written exactly when the statement turned the
+  consent on (Postgres re-checks the WHERE on the newest row version), never for one already on: in T1 when nothing is
+  left to pay (`orders/website-order.ts`), else in T2 when the payment lands (`orders/finalise-order.ts`, website orders
+  only, under PAID_SQL's hold on the customer); `pending-order.ts`'s `newsTicksOf` reads the snapshot's ticks. A guest's
+  record (made only for a new email) writes its ticks in its INSERT, with a row for each. Sign-in: a new customer's
+  tick, and a tick that turns an existing customer's consent on (`customer/sign-in.ts`).
+- **The card-expiry fill** (`customers/card-expiry-fill.ts`, the W92e report's 8.4) also reads a card that has its
+  expiry but no last four (since WQ204's fill wrote both): it writes only the last four (and the brand where none),
+  never the expiry; Stripe giving no last four leaves the row as it is (`no_last_four`, counted in the run's log line as
+  `noLastFour`, and read again next run).
+- **The confirmation email** (`email/compose.ts`, the W92b report's 16.8): a private hire's card has "Private hire £105"
+  as its first row (`CARD_WORDS.privateHire`, the hire's price as a whole, WQ199), as the confirmation page has it.
+- Tests: `customer/account-details.test.ts` (Preferences from an older page, each way; the names on what is still to
+  come, and what is never renamed), `customer/account-details-postgres.test.ts` (real Postgres: a rename and Remove
+  Guest at once, each way, both answered; a control taking the locks the other way round deadlocks),
+  `customer/resends-postgres.test.ts` (two Preferences saves at once, both pages showing Email news off: one write, one
+  audit row), `orders/website-order.test.ts` and `customer/sign-in.test.ts` (the consent rows),
+  `customers/card-expiry-fill.test.ts` and `scheduled.test.ts` (no last four), `email/compose.test.ts` (the hire's row,
+  in the HTML and the plain text), the review's London-time proofs
+  (`customer/account-dashboard.test.ts` P5 and P6, `customer/resends.test.ts` P7, `customer/account-bookings.test.ts`
+  P2), `testing/migration-043.test.ts` (the rollback note's clearing step and its check).

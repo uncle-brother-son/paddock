@@ -5,7 +5,7 @@ import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 import { AccountContext, type Account } from '@/components/frame/useAccount'
 import type { CustomerDetailsOutput } from '@/contracts/checkout'
 import type { AccountRead } from '@/lib/account/api'
-import type { AccountWrites } from '@/lib/account/writes'
+import type { AccountWrite, AccountWrites } from '@/lib/account/writes'
 import { londonToday } from '@/lib/book/book'
 
 import { AccountDetails } from './AccountDetails'
@@ -121,7 +121,10 @@ export const PersonalInfo: Story = {
     ])
     await expect(within(details).getByText('Date of birth can’t be changed online. Contact us if it’s wrong.')).toBeVisible()
     await expect(within(details).queryByText(/6-digit code/)).toBeNull()
-    await expect(address.querySelector('[data-field-icon="info"]')).not.toBeNull()
+    // W92e2 (WQ205): the country's ⓘ, pressed, says the club delivers in the UK only.
+    await userEvent.click(within(address).getByRole('button', { name: 'About country' }))
+    await expect(within(address).getByText('We deliver in the UK only.')).toBeVisible()
+    await userEvent.keyboard('{Escape}')
 
     // The spacing as drawn: 16 under each heading, 8 between the fields, 16 to the buttons, 64 between the parts.
     const [detailsFields, detailsButton] = [details.children[1] as HTMLElement, details.children[2] as HTMLElement]
@@ -293,6 +296,44 @@ export const SwitchedOff: Story = {
     await userEvent.click(await canvas.findByRole('button', { name: 'Save address' }))
     await expect(await canvas.findByRole('alert')).toHaveTextContent("Sorry, we can't make this change online right now. Please try again later.")
     await expect(canvas.getByRole('textbox', { name: 'Address' })).toHaveValue('12 Market Street')
+  },
+}
+
+/**
+ * W92e2: one press at a time. While Save details is on its way (its ring), Save address and Remove are shown unavailable
+ * (State=disabled) and the address form can't be sent (Enter in a field sends nothing); once it is answered they can be
+ * pressed again.
+ */
+export const OnePressAtATime: Story = {
+  name: 'Personal info, one press at a time',
+  ...shown(page(DETAILS, { ...NO_WRITES, details: SAVE_DETAILS, address: SAVE_ADDRESS })),
+  play: async ({ canvas }) => {
+    let answer: (result: AccountWrite<CustomerDetailsOutput>) => void = () => {}
+    SAVE_DETAILS.mockReset()
+    SAVE_DETAILS.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve
+        })
+    )
+    SAVE_ADDRESS.mockReset()
+    SAVE_ADDRESS.mockResolvedValue({ kind: 'done', answer: DETAILS })
+    const postcode = await canvas.findByRole('textbox', { name: 'Postcode' })
+    const [saveDetails, saveAddress, remove] = [canvas.getByRole('button', { name: 'Save details' }), canvas.getByRole('button', { name: 'Save address' }), canvas.getByRole('button', { name: 'Remove' })]
+    await userEvent.click(saveDetails)
+    await waitFor(() => expect(saveDetails).toHaveAttribute('aria-busy', 'true'))
+    await expect(saveAddress).toBeDisabled()
+    await expect(remove).toBeDisabled()
+    await expect(saveDetails).toBeEnabled()
+    await userEvent.type(postcode, '{Enter}')
+    await expect(SAVE_ADDRESS).not.toHaveBeenCalled()
+
+    answer({ kind: 'done', answer: DETAILS })
+    await expect(await canvas.findByRole('status')).toHaveTextContent('Details saved')
+    await waitFor(() => expect(saveAddress).toBeEnabled())
+    await expect(remove).toBeEnabled()
+    await userEvent.click(saveAddress)
+    await waitFor(() => expect(SAVE_ADDRESS).toHaveBeenCalledTimes(1))
   },
 }
 

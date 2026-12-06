@@ -13,6 +13,7 @@ import { bookingSummary, chosenSession, londonToday, monthOf, sessionPicture, ty
 import { BOOK_NOW_WORDS, bookNowWay, confirmationAddress, placeBookNow, type BookNowDeps } from '@/lib/book/book-now'
 import type { CustomerOrderInput } from '@/contracts/website-order'
 import { londonDay } from '@/lib/dates'
+import { newPressKey } from '@/lib/press-key'
 import { addBookingForCheckout, addToBag, bagPicture, CHECKOUT_PAGE, replaceBooking, type BagShow, type BookedSession, type BookingLine } from '@/lib/shop/bag'
 import { askBagQuote } from '@/lib/shop/bag-quote'
 import { signedInLogin } from '@/lib/sign-in/supabase'
@@ -231,7 +232,7 @@ function BookFlow({ addOns, sessionPictures, reads, bookNow, today, editing, day
         const token = await bookNow.token()
         const way = await bookNowWay(booked, token, bookNow.ask)
         if (way.kind === 'checkout' || !token) return toCheckout(booked, show)
-        press = { key: crypto.randomUUID(), body: way.body, token, line: asked }
+        press = { key: newPressKey(), body: way.body, token, line: asked }
       }
       const answer = await bookNow.place(press.body, press.key, press.token, await turnstile.token())
       if (answer.kind === 'no_answer') {

@@ -220,10 +220,19 @@ describe('create on sign-up (POST /api/v1/customer/sign-in/create)', () => {
     expect(await consentOf('ticked@example.com')).toEqual([true])
     const [row] = await customersOf('ticked@example.com')
     expect((await auditOf(row?.id as string))[0]?.details).toEqual({ channel: 'customer', marketingConsent: true })
+    // W92e2: and the consent's own row, as every consent turned on has one.
+    expect((await auditOf(row?.id as string)).map((audit) => [audit.action, audit.details])).toEqual([
+      ['customer.created', { channel: 'customer', marketingConsent: true }],
+      ['customer.login_linked', { authUserId: ticked.id, how: 'sign_up' }],
+      ['customer.marketing_consent', { channel: 'customer', marketingConsent: true, how: 'sign_up' }],
+    ])
 
     const unticked = await newLogin('unticked@example.com')
     await create(unticked.token, { firstName: 'Un', lastName: 'Ticked', marketingConsent: false })
     expect(await consentOf('unticked@example.com')).toEqual([false])
+    // W92e2: no tick, no consent row.
+    const [untickedRow] = await customersOf('unticked@example.com')
+    expect((await auditOf(untickedRow?.id as string)).map((audit) => audit.action)).toEqual(['customer.created', 'customer.login_linked'])
     const silent = await newLogin('silent@example.com')
     await create(silent.token, { firstName: 'Sil', lastName: 'Ent' })
     expect(await consentOf('silent@example.com')).toEqual([false])

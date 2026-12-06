@@ -3,10 +3,10 @@ import type { ReactNode } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { AccountContext, type Account } from '@/components/frame/useAccount'
-import type { CustomerOrdersOutput } from '@/contracts/customer-account'
+import type { CustomerOrdersOutput, CustomerResendOutput } from '@/contracts/customer-account'
 import type { OrderViewOutput } from '@/contracts/order-view'
 import type { AccountRead } from '@/lib/account/api'
-import type { AccountWrites } from '@/lib/account/writes'
+import type { AccountWrite, AccountWrites } from '@/lib/account/writes'
 import type { OrderPictures } from '@/lib/confirmation/pictures'
 
 import { AccountOrder, AccountOrders } from './AccountOrders'
@@ -343,6 +343,57 @@ export const WebsiteOrderResendGiftCard: Story = {
     // A new key after an answer (the first, the refusal); the same one again after no answer.
     await expect(new Set([firstKey, keys[1], keys[2]]).size).toBe(3)
     await expect(keys[3]).toBe(keys[2])
+  },
+}
+
+/** W92e2: Figma's online order with a second digital gift card, to Lee (not drawn): a Resend gift card on each. */
+const TWO_GIFT_CARDS: OrderViewOutput =
+  WEBSITE_ORDER.order !== null
+    ? {
+        ...WEBSITE_ORDER,
+        order: {
+          ...WEBSITE_ORDER.order,
+          giftCards: [
+            ...WEBSITE_ORDER.order.giftCards,
+            { amount: '25.00', format: 'digital', sentBy: 'email', fulfilled: false, recipientName: 'Lee', recipientEmail: 'lee@gmail.com', withMessage: false, refunded: false, giftCardId: 'gift-card-3', resend: true },
+          ],
+        },
+      }
+    : WEBSITE_ORDER
+
+/**
+ * W92e2: one press at a time. While Sam's gift card is being sent again (its ring), Lee's Resend gift card is shown
+ * unavailable (no ring) and pressing it sends nothing; once Sam's is answered, Lee's can be pressed.
+ */
+export const WebsiteOrderResendOneAtATime: Story = {
+  name: 'Order, two gift cards, one press at a time',
+  ...shown(
+    '/account/orders/order-10482',
+    <AccountOrder orderId={WEBSITE_ORDER.orderId} helpEmail={HELP} askPictures={PICTURES} token={TOKEN} ask={answered(TWO_GIFT_CARDS)} writes={{ ...NO_WRITES, giftCard: GIFT_CARD }} />
+  ),
+  play: async ({ canvas }) => {
+    let answer: (result: AccountWrite<CustomerResendOutput>) => void = () => {}
+    GIFT_CARD.mockReset()
+    GIFT_CARD.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve
+        })
+    ).mockResolvedValue(SENT)
+    const [sam, lee] = (await canvas.findAllByRole('button', { name: 'Resend gift card' })) as [HTMLElement, HTMLElement]
+    await userEvent.click(sam)
+    await waitFor(() => expect(sam).toHaveAttribute('aria-busy', 'true'))
+    await expect(lee).toHaveAttribute('aria-disabled', 'true')
+    await expect(lee).not.toHaveAttribute('aria-busy')
+    await userEvent.click(lee)
+    await expect(GIFT_CARD).toHaveBeenCalledTimes(1)
+
+    answer(SENT)
+    await expect(await canvas.findByRole('status')).toHaveTextContent('Gift card sent to Sam')
+    await waitFor(() => expect(lee).not.toHaveAttribute('aria-disabled'))
+    await userEvent.click(lee)
+    await waitFor(() => expect(GIFT_CARD).toHaveBeenCalledTimes(2))
+    await expect((GIFT_CARD.mock.calls[1] as [string, string, string, string])[3]).toBe('gift-card-3')
   },
 }
 

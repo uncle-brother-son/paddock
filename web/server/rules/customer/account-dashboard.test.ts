@@ -437,6 +437,27 @@ describe('W92d: L-A14 card expiring, from the first day of its last month', () =
     expect(await cysCard()).toMatchObject([{ expMonth: 11, expired: true }])
   })
 
+  it("W92e2 (the batch 1 review's P5): by London's month in months that end in BST: July 2027 expired from 00:00 BST on 1 August (23:00 UTC on 31 July); March 2027 either side of the spring change", async () => {
+    const card = async () => (await cysCard()).map((item) => (item.kind === 'card_expiring' ? [item.expMonth, item.expYear, item.expired] : null))
+    await cardExpiry(7, 2027)
+    at('2027-07-31T22:59:00Z') // 23:59 BST on 31 July
+    expect(await card()).toEqual([[7, 2027, false]])
+    at('2027-07-31T23:00:00Z') // 00:00 BST on 1 August, still 31 July by UTC
+    expect(await card()).toEqual([[7, 2027, true]])
+    at('2027-07-31T23:30:00Z') // 00:30 BST
+    expect(await card()).toEqual([[7, 2027, true]])
+
+    await cardExpiry(3, 2027)
+    at('2027-02-28T23:59:00Z') // 23:59 GMT on 28 February
+    expect(await card()).toEqual([])
+    at('2027-03-01T00:00:00Z')
+    expect(await card()).toEqual([[3, 2027, false]])
+    at('2027-03-31T22:59:00Z') // 23:59 BST on 31 March (the clocks went forward on the 28th)
+    expect(await card()).toEqual([[3, 2027, false]])
+    at('2027-03-31T23:00:00Z') // 00:00 BST on 1 April
+    expect(await card()).toEqual([[3, 2027, true]])
+  })
+
   it("no item without an expiry (a card saved before 043 the fill hasn't reached), or without a card to charge (no payment method kept)", async () => {
     await cardExpiry(null, null)
     expect(await cysCard()).toEqual([])
@@ -463,5 +484,45 @@ describe(`W92d: L-A14 pass expiring soon, from ${PASS_EXPIRING_DAYS} days before
     const sixth = await dashboardOf(BOB)
     expect(expiring(sixth)).toEqual([p.fortnight, p.later])
     expect(sixth.passes.map((one) => one.passId)).toEqual([p.fortnight, p.later])
+  })
+
+  // W92e2 (the batch 1 review's P6): today and day +14 counted by London's date, in BST and on the 25-hour day.
+  const passHolder = async (tag: string) => {
+    const id = await fixtures.customer(db, { first_name: tag, last_name: 'Time', email: `w92e2-${tag.toLowerCase()}@example.com`, date_of_birth: null })
+    const passType = await fixtures.passType(db, { name: 'All-Access - 5 Session Pass', sessions_included: 5 })
+    const pass = (expiry: string) => fixtures.pass(db, { customer_id: id, pass_type_id: passType, sessions_remaining: 2, expiry_date: expiry, purchase_date: '2026-01-01' })
+    const seen = async () => {
+      const answer = await readCustomerDashboard(db, id, { startedAt: Date.now(), stripe: () => new FakeStripe() })
+      return { attention: answer.attention.flatMap((item) => (item.kind === 'pass_expiring' ? [item.passId] : [])), stats: answer.passes.map((one) => one.passId) }
+    }
+    return { pass, seen }
+  }
+
+  it('W92e2 (P6) summer: at 23:59 BST the 15th is still day +1 and the 29th day +15; at 00:00 BST (23:00 UTC, still the 14th by UTC) the 14th has gone and the 29th is day +14', async () => {
+    const { pass, seen } = await passHolder('Gus')
+    const p14 = await pass('2027-07-14')
+    const p15 = await pass('2027-07-15')
+    const p29 = await pass('2027-07-29')
+    const p30 = await pass('2027-07-30')
+    at('2027-07-14T22:59:00Z') // 23:59 BST on 14 July
+    expect(await seen()).toEqual({ attention: [p14, p15], stats: [p14, p15, p29, p30] })
+    at('2027-07-14T23:00:00Z') // 00:00 BST on 15 July
+    expect(await seen()).toEqual({ attention: [p15, p29], stats: [p15, p29, p30] })
+  })
+
+  it("W92e2 (P6) autumn 2026: London's 25 October runs from 23:00 UTC on the 24th to 00:00 UTC on the 26th", async () => {
+    const { pass, seen } = await passHolder('Hap')
+    const p25 = await pass('2026-10-25')
+    const p8 = await pass('2026-11-08')
+    const p9 = await pass('2026-11-09')
+    const attention = async () => (await seen()).attention
+    at('2026-10-24T22:59:00Z') // 23:59 BST on the 24th
+    expect(await attention()).toEqual([p25])
+    at('2026-10-24T23:00:00Z') // 00:00 BST on the 25th
+    expect(await attention()).toEqual([p25, p8])
+    at('2026-10-25T23:59:00Z') // 23:59 GMT on the 25th, its 25th hour
+    expect(await attention()).toEqual([p25, p8])
+    at('2026-10-26T00:00:00Z')
+    expect(await attention()).toEqual([p8, p9])
   })
 })

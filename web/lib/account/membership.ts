@@ -1,5 +1,5 @@
 import type { CustomerMembership, CustomerMembershipPaymentFailed, CustomerMembershipPeriod } from '@/contracts/customer-account'
-import { dayMonthLine, londonDay, shortDayMonthLine, yearDayLine } from '@/lib/dates'
+import { dayMonthLine, shortDayMonthLine, whenLine, yearDayLine } from '@/lib/dates'
 import { pounds } from '@/lib/shop/money'
 
 import type { MembershipPresses } from './presses'
@@ -76,10 +76,12 @@ function periodsOf(membership: CustomerMembership): MembershipPeriodView[] {
 }
 
 /**
- * G7, WQ194: "We couldn’t take £45 on 12 November. We’ll try again on 13 November." and "1 booking needs paying by 14
- * November." Stripe's next try, or, when it won't try again, that the membership is about to end; nothing of a try when
- * it couldn't be told. "Update your card to keep your membership." only once Update card is built. W92d: the
- * Dashboard's "Membership payment failed" says the first line (its bookings to pay are items of their own).
+ * G7, WQ194: "We couldn’t take £45 on 12 November. We’ll try again on 13 November." and "1 booking needs paying by
+ * 10:00 - Monday 14 November." Stripe's next try, or, when it won't try again, that the membership is about to end;
+ * nothing of a try when it couldn't be told. "Update your card to keep your membership." only once Update card is built.
+ * W92d: the Dashboard's "Membership payment failed" says the first line (its bookings to pay are items of their own).
+ * W92e2 (the batch 1 review's 7): the pay-by is a moment (the flag's time plus 72 hours, or the session's start if
+ * sooner), and the lapse sweep cancels at it, so it is given with its time, as the Dashboard's items give it.
  */
 export function failedPaymentLines(failed: CustomerMembershipPaymentFailed, presses: MembershipPresses): string[] {
   const amount = failed.amount ? pounds(failed.amount) : null
@@ -88,8 +90,7 @@ export function failedPaymentLines(failed: CustomerMembershipPaymentFailed, pres
   const next = failed.nextTry.kind === 'on' ? COPY.tryAgainOn(dayMonthLine(failed.nextTry.day)) : failed.nextTry.kind === 'none' ? COPY.lastTry : null
   const first = [couldnt, next, presses.updateCard ? COPY.updateToKeep : null].filter((part): part is string => part !== null).join(' ')
   if (failed.bookingsToPay <= 0) return [first]
-  const payBy = failed.payBy ? londonDay(failed.payBy) : null
-  return [first, COPY.bookingsToPay(failed.bookingsToPay, payBy ? dayMonthLine(payBy) : null)]
+  return [first, COPY.bookingsToPay(failed.bookingsToPay, failed.payBy ? whenLine(failed.payBy) : null)]
 }
 
 const failedNoteOf = (membership: CustomerMembership, presses: MembershipPresses): string[] => (membership.paymentFailed ? failedPaymentLines(membership.paymentFailed, presses) : [])

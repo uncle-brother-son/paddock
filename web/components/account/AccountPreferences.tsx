@@ -24,9 +24,13 @@ import { useAccountRead } from './useAccountRead'
  *   time. We never share your details." in Copy 12 Text/Muted Primary;
  * - Booking reminders: its title, 16px on "Email me a reminder the day before my booking" (Checkbox, Wrapped=yes);
  * - Save preferences (Button Type=primary).
- * A switch changes nothing until Save preferences is pressed; a refusal comes in a toast, in the Worker's words.
+ * A switch changes nothing until Save preferences is pressed. The save sends what the page showed with the switches
+ * (W92e2: `seen`), so only the ones changed here are written. A refusal comes in a toast, in the Worker's words, and the
+ * switches go back to what is saved (W92e2: nothing was); with no answer they stay as set, to be pressed again.
  */
 function PreferencesSection({ start, token, writes }: { start: CustomerPreferences; token: (() => Promise<string | null>) | undefined; writes: AccountWrites }) {
+  /** The switches as the Worker last gave them: the read, then each save's answer. */
+  const [saved, setSaved] = useState<CustomerPreferences>(start)
   const [form, setForm] = useState<PreferencesForm>(start)
   const { toast, show, close } = useToast()
   const press = useAccountPress(token)
@@ -34,14 +38,16 @@ function PreferencesSection({ start, token, writes }: { start: CustomerPreferenc
 
   const save = async (event: FormEvent) => {
     event.preventDefault()
-    const input = preferencesInputOf(form)
+    const input = preferencesInputOf(form, saved)
     const result = await press.send('preferences', input, (login, key) => writes.preferences(login, key, input))
     if (result === null) return
     if (result.kind === 'done') {
+      setSaved(result.answer)
       setForm(result.answer)
       show({ tone: 'success', words: COPY.preferencesSaved })
       return
     }
+    if (result.kind === 'refused') setForm(saved)
     show(failedToast(result, COPY.couldNotSave))
   }
 

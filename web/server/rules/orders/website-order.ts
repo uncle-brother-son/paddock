@@ -37,6 +37,7 @@ import { audit } from '@/server/audit'
 import type { Db, Queryable, Tx } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import { stripeIdempotencyKey } from '@/server/http/idempotency'
+import { newsConsentEntries, newsConsentsOn, NO_NEWS_TICKS } from '@/server/rules/customer/news-consents'
 import { newCustomerEmail } from '@/server/rules/customers/create'
 import { CUSTOMER_FIELD_LIMITS } from '@/server/rules/customers/failure-messages'
 import { onlineBookingRefusal } from '@/server/rules/sessions/online-booking'
@@ -71,7 +72,7 @@ import { loadBasketFactsWith, type BasketFacts } from './load-basket'
 import { lockForOrder } from './locks'
 import { deleteMadeStripeCustomers } from './made-customer-stripe'
 import { checkMembershipPrice } from './membership'
-import { giftCardRedemptions, heldBookings, type WebsiteSnapshot } from './pending-order'
+import { giftCardRedemptions, heldBookings, newsTicksOf, type WebsiteSnapshot } from './pending-order'
 import {
   addonPeriodLeft,
   allocateNewMembershipPeriod,
@@ -406,13 +407,14 @@ function saveIfNone(plan: WebsitePlan, posted: boolean): NonNullable<WebsiteSnap
   return Object.keys(details).length > 0 ? details : null
 }
 
-/** The same where-none save, in T1, for an order with nothing left to pay (T2 does it otherwise, finalise-order.ts). */
+/**
+ * The same where-none save, in T1, for an order with nothing left to pay (T2 does it otherwise, finalise-order.ts).
+ * W92e2: the news ticks are turned on after it, each with its audit row (`newsTicksOf`, customer/news-consents.ts).
+ */
 const SAVE_IF_NONE_SQL = `
 UPDATE customers c
 SET date_of_birth = COALESCE(c.date_of_birth, ($2::jsonb->>'date_of_birth')::date),
     phone = COALESCE(c.phone, $2::jsonb->>'phone'),
-    marketing_consent = CASE WHEN ($2::jsonb->>'email_news')::boolean IS TRUE THEN true ELSE c.marketing_consent END,
-    sms_consent_at = CASE WHEN c.sms_consent_at IS NULL AND ($2::jsonb->>'text_news')::boolean IS TRUE THEN now() ELSE c.sms_consent_at END,
     address_line1 = CASE WHEN $3::jsonb IS NOT NULL AND c.address_line1 IS NULL THEN $3::jsonb->>'line1' ELSE c.address_line1 END,
     address_line2 = CASE WHEN $3::jsonb IS NOT NULL AND c.address_line1 IS NULL THEN $3::jsonb->>'line2' ELSE c.address_line2 END,
     city = CASE WHEN $3::jsonb IS NOT NULL AND c.address_line1 IS NULL THEN $3::jsonb->>'city' ELSE c.city END,
@@ -629,6 +631,13 @@ async function websiteT1(tx: Tx, plan: WebsitePlan, deps: WebsiteOrderDeps, keyL
     const address = details.address ? (quote.delivery?.address ?? null) : null
     await tx.query(SAVE_IF_NONE_SQL, [customerId, details, address])
   }
+  // W92e2 (the W92e report's 8.1): the consents this T1 turned on, each with its row below: a guest's, written with
+  // their new record; a signed-in customer's ticks, here when nothing is left to pay (T2 turns them on otherwise).
+  const consentsOn = plan.guest
+    ? { emailNews: plan.guest.emailNews, textNews: plan.guest.textNews }
+    : !snapshot && details
+      ? await newsConsentsOn(tx, customerId, newsTicksOf(details))
+      : NO_NEWS_TICKS
 
   // 6. The audit rows (order.create; order.paid when nothing was left to pay), stamped as T1's are.
   const entry = { actorType: 'customer' as const, actorId: customerId, entityType: 'order', entityId: order.orderId, requestId: deps.requestId }
@@ -672,6 +681,7 @@ async function websiteT1(tx: Tx, plan: WebsitePlan, deps: WebsiteOrderDeps, keyL
     ...(snapshot
       ? []
       : [{ ...entry, action: 'order.paid', details: { method: order.paymentMethod, collected: 0, giftCard: quote.totals.giftCardApplied, storeCredit: quote.totals.storeCreditApplied } }]),
+    ...newsConsentEntries(customerId, deps.requestId, consentsOn, 'checkout', order.orderId),
   ])
   // W89f (L13): an order paid here (nothing left to pay) owes its emails now, in T1's transaction, as T2's do.
   if (!snapshot) await queueOrderEmails(tx, order.orderId)

@@ -4,29 +4,41 @@
 //   the switch first (each route's gate: `customer_details`, account-switch.ts);
 //   then what was sent is checked before anything is read or locked (a refusal leaves nothing), in the website's
 //     words (a field's are the checkout's);
-//   ONE transaction: the customer's own row locked FOR NO KEY UPDATE (the lock an UPDATE takes; LOCK_ORDER's `customer`,
-//     the only lock taken), read, and compared with what was sent. Nothing different: nothing is written. Else one
-//     UPDATE of the columns sent and the audit rows: Personal info one (`customer.details_changed`, naming the columns
-//     that changed, never their values), Preferences one for each consent or switch that changed
-//     (`customer.marketing_consent`, `customer.sms_consent`, `customer.birthday_consent`, `customer.booking_reminders`),
-//     each with `how: 'account'` (sign-in's consent rows say `sign_up`);
+//   ONE transaction: the customer's own row locked FOR NO KEY UPDATE (the lock an UPDATE takes; LOCK_ORDER's `customer`),
+//     read, and compared with what was sent. Nothing different: nothing is written. Else one UPDATE of the columns sent
+//     and the audit rows: Personal info one (`customer.details_changed`, naming the columns that changed, never their
+//     values), Preferences one for each consent or switch that changed (`customer.marketing_consent`,
+//     `customer.sms_consent`, `customer.birthday_consent`, `customer.booking_reminders`), each with `how: 'account'`
+//     (sign-in's consent rows say `sign_up`);
 //   answers what the page shows next: the details read (details.ts), or the preferences.
 //
+// W92e2: Preferences writes only the switches the customer changed on the page (sent unlike `seen`, what it showed), so
+// an older page never undoes a change made elsewhere. WQ206: Save details first holds the customer's bookings still to
+// come (LOCK_ORDER's `booking`, before the customer), and a changed name renames the customer's own place on them and
+// on their event bookings still to come (held after the customer, LOCK_ORDER's `event_booking`), in the same
+// transaction, with how many on the audit row. Past and cancelled ones keep the name they were booked under.
+//
 // Never the email (W92j's Change email) or the date of birth (staff only): the statements name only first_name,
-// last_name, phone, the four address columns and the four preferences. Nothing staff hold (store credit, the saved
-// card), no money, no Stripe, no email. The customer is always the token's (the route's `auth: 'customer'`).
+// last_name, phone, the four address columns, the four preferences and (WQ206) the name on the customer's own place.
+// Nothing staff hold (store credit, the saved card), no money, no Stripe, no email. The customer is always the token's
+// (the route's `auth: 'customer'`).
 import 'server-only'
 import type { CustomerAddressSaveInput, CustomerDetailsOutput, CustomerDetailsSaveInput, CustomerPreferences, CustomerPreferencesSaveInput } from '@/contracts'
 import { audit, type AuditEntry } from '@/server/audit'
 import type { Db, Queryable, Tx } from '@/server/db'
 import { UK_POSTCODE } from '@/server/rules/orders/checkout-quote'
+import { LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
 import { accountRefusal, ACCOUNT_WORDS, fieldRefusal } from './account-words'
 import { readCustomerDetails } from './details'
 
 /** Text as saved: the spaces round it gone; blank is none. */
 const textOrNull = (value: string | null | undefined): string | null => value?.trim() || null
 
-/** The customer's own row, held until the change commits (the only lock a change here takes). */
+/**
+ * The customer's own row, held until the change commits: the only lock Save address and Preferences take. W92e2
+ * (WQ206): Save details takes it after the customer's bookings still to come (HOLD_BOOKINGS_TO_COME_SQL), and a changed
+ * name then the event bookings still to come (HOLD_EVENT_BOOKINGS_TO_COME_SQL), each in its LOCK_ORDER place.
+ */
 const LOCK_SQL = `
 SELECT first_name, last_name, phone, address_line1, address_line2, city, postcode,
        COALESCE(marketing_consent, false) AS email_news, sms_consent_at IS NOT NULL AS text_messages,
@@ -57,6 +69,59 @@ async function held(tx: Tx, customerId: string): Promise<HeldRow> {
   return row
 }
 
+/**
+ * W92e2 (WQ206): the customer's session bookings still to come (not cancelled; the session not yet started on London's
+ * wall clock, as the account's Upcoming list has them: account-bookings.ts), held in id order, FOR NO KEY UPDATE (the
+ * lock an UPDATE of their rows takes). LOCK_ORDER's `booking`, before the customer: a booking change (Remove Guest, Add
+ * Guest, Move, a cancel) holds its booking and then its customer, so a save that took the customer's row first could
+ * wait for a booking held by a change that waits for the customer (customer/account-details-postgres.test.ts).
+ */
+const HOLD_BOOKINGS_TO_COME_SQL = `
+SELECT b.id
+  FROM bookings b
+  JOIN sessions s ON s.id = b.session_id
+ WHERE b.customer_id = $1::uuid AND b.status <> 'cancelled' AND s.start_time > ${LONDON_WALL_CLOCK_NOW_SQL}
+ ORDER BY b.id
+   FOR NO KEY UPDATE OF b`
+
+/**
+ * W92e2 (WQ206): the customer's event bookings still to come (not cancelled, their event neither cancelled nor started,
+ * as the account's Upcoming events have them), held in id order after the customer's row (LOCK_ORDER's
+ * `event_booking`), as a refund or a cancel of their places holds them.
+ */
+const HOLD_EVENT_BOOKINGS_TO_COME_SQL = `
+SELECT eb.id
+  FROM event_bookings eb
+  JOIN events e ON e.id = eb.event_id
+ WHERE eb.customer_id = $1::uuid AND eb.status <> 'cancelled' AND e.cancelled_at IS NULL
+   AND (e.starts_at IS NULL OR e.starts_at > ${LONDON_WALL_CLOCK_NOW_SQL})
+ ORDER BY eb.id
+   FOR NO KEY UPDATE OF eb`
+
+/** The customer's own place on the bookings held (`$1`), given the new name (`$2`): the places renamed. */
+const RENAME_BOOKING_PLACES_SQL = `
+UPDATE booking_guests SET guest_name = $2::text
+ WHERE booking_id = ANY($1::uuid[]) AND guest_type = 'account_holder' AND guest_name IS DISTINCT FROM $2::text
+RETURNING id`
+
+/** The same on the event bookings held: their own place, unless cancelled. */
+const RENAME_EVENT_PLACES_SQL = `
+UPDATE event_attendees SET name = $2::text
+ WHERE event_booking_id = ANY($1::uuid[]) AND attendee_type = 'account_holder' AND cancelled_at IS NULL AND name IS DISTINCT FROM $2::text
+RETURNING id`
+
+/**
+ * W92e2 (WQ206): a changed name renames the customer's own place on what is still to come, in the save's transaction:
+ * the session bookings already held, then the event bookings (held here). Past and cancelled ones keep the name they
+ * were booked under. Answers how many places were renamed on each.
+ */
+async function renamePlacesToCome(tx: Tx, customerId: string, bookingIds: readonly string[], name: string): Promise<{ bookings: number; eventBookings: number }> {
+  const eventBookingIds = (await tx.query<{ id: string }>(HOLD_EVENT_BOOKINGS_TO_COME_SQL, [customerId])).map((row) => row.id)
+  const bookings = bookingIds.length > 0 ? (await tx.query<{ id: string }>(RENAME_BOOKING_PLACES_SQL, [bookingIds, name])).length : 0
+  const eventBookings = eventBookingIds.length > 0 ? (await tx.query<{ id: string }>(RENAME_EVENT_PLACES_SQL, [eventBookingIds, name])).length : 0
+  return { bookings, eventBookings }
+}
+
 const changedEntry = (customerId: string, requestId: string, details: Record<string, unknown>): AuditEntry => ({
   actorType: 'customer',
   actorId: customerId,
@@ -69,7 +134,9 @@ const changedEntry = (customerId: string, requestId: string, details: Record<str
 
 /**
  * POST /api/v1/customer/details: Personal info's Save details. The first and last name are needed; the mobile may be
- * blank (none). Answers the details as saved.
+ * blank (none). W92e2 (WQ206): a changed name also renames the customer's own place on the bookings and event bookings
+ * still to come ("First Last", as a booking is written), in the same transaction, with how many on the audit row
+ * (`renamed`). Answers the details as saved.
  */
 export async function saveCustomerDetails(db: Db, customerId: string, input: CustomerDetailsSaveInput, requestId: string): Promise<CustomerDetailsOutput> {
   const firstName = textOrNull(input.firstName)
@@ -79,6 +146,7 @@ export async function saveCustomerDetails(db: Db, customerId: string, input: Cus
   if (!lastName) throw fieldRefusal('required', 'lastName')
 
   await db.transaction(async (tx) => {
+    const bookingIds = (await tx.query<{ id: string }>(HOLD_BOOKINGS_TO_COME_SQL, [customerId])).map((booking) => booking.id)
     const row = await held(tx, customerId)
     const changed = [
       ...(row.first_name !== firstName ? ['first_name'] : []),
@@ -87,7 +155,9 @@ export async function saveCustomerDetails(db: Db, customerId: string, input: Cus
     ]
     if (changed.length === 0) return
     await tx.query('UPDATE customers SET first_name = $2::text, last_name = $3::text, phone = $4::text WHERE id = $1::uuid', [customerId, firstName, lastName, phone])
-    await audit.record(tx, changedEntry(customerId, requestId, { changed }))
+    const named = row.first_name !== firstName || row.last_name !== lastName
+    const renamed = named ? await renamePlacesToCome(tx, customerId, bookingIds, `${firstName} ${lastName}`) : null
+    await audit.record(tx, changedEntry(customerId, requestId, { changed, ...(renamed ? { renamed } : {}) }))
   })
   return readCustomerDetails(db, customerId)
 }
@@ -148,26 +218,44 @@ export async function readCustomerPreferences(db: Queryable, customerId: string)
 }
 
 /**
- * The four switches as sent. Text messages on keeps the consent time it has (or now, turned on); off clears it. Birthday
- * treat left out (`$4` null) keeps what is held.
+ * The four switches, in PREFERENCES_UPDATE_SQL's order ($2 to $5): the input's name for each, the held row's, and its
+ * audit row (its action, and its detail's name).
+ */
+const SWITCHES = [
+  { name: 'emailNews', held: 'email_news', action: 'customer.marketing_consent', detail: 'marketingConsent' },
+  { name: 'textMessages', held: 'text_messages', action: 'customer.sms_consent', detail: 'smsConsent' },
+  { name: 'birthdayTreat', held: 'birthday_consent', action: 'customer.birthday_consent', detail: 'birthdayConsent' },
+  { name: 'bookingReminders', held: 'booking_reminders', action: 'customer.booking_reminders', detail: 'bookingReminders' },
+] as const
+
+/**
+ * The switches written, in SWITCHES' order: each one null is left as it is. Text messages on keeps the consent time it
+ * has (or now, turned on); off clears it.
  */
 const PREFERENCES_UPDATE_SQL = `
 UPDATE customers
-   SET marketing_consent = $2::boolean,
-       sms_consent_at = CASE WHEN $3::boolean THEN COALESCE(sms_consent_at, now()) END,
+   SET marketing_consent = COALESCE($2::boolean, marketing_consent),
+       sms_consent_at = CASE WHEN $3::boolean IS NULL THEN sms_consent_at WHEN $3::boolean THEN COALESCE(sms_consent_at, now()) END,
        birthday_marketing_consent = COALESCE($4::boolean, birthday_marketing_consent),
-       booking_reminders = $5::boolean
+       booking_reminders = COALESCE($5::boolean, booking_reminders)
  WHERE id = $1::uuid`
 
+/** A switch the customer changed on the page: what it sent, unlike what the page showed. Null: left (or left out). */
+const changedOnPage = (sent: boolean | undefined, seen: boolean | null): boolean | null => (sent !== undefined && sent !== seen ? sent : null)
+
 /**
- * POST /api/v1/customer/preferences: Preferences' Save. Birthday treat on is refused without a date of birth (only staff
- * add one). Each one that changed is audited on its own, so a consent's history is its own rows. Answers the
+ * POST /api/v1/customer/preferences: Preferences' Save. W92e2: only the switches the customer changed on the page are
+ * written (each sent unlike `seen`, what the page showed), so a page opened before a change made elsewhere (another tab,
+ * the checkout) never undoes it; one already as the customer set it (the same change made elsewhere) leaves nothing to
+ * do. Birthday treat turned on is refused without a date of birth (only staff add one); left as the page showed it, it
+ * is never refused. Each one written is audited on its own, so a consent's history is its own rows. Answers the
  * preferences as saved.
  */
 export async function saveCustomerPreferences(db: Db, customerId: string, input: CustomerPreferencesSaveInput, requestId: string): Promise<CustomerPreferences> {
+  const changed = SWITCHES.map((one) => ({ ...one, to: changedOnPage(input[one.name], input.seen[one.name]) }))
   await db.transaction(async (tx) => {
     const row = await held(tx, customerId)
-    if (input.birthdayTreat === true && !row.has_date_of_birth) {
+    if (changedOnPage(input.birthdayTreat, input.seen.birthdayTreat) === true && !row.has_date_of_birth) {
       throw accountRefusal('VALIDATION', 'no_date_of_birth', ACCOUNT_WORDS.noDateOfBirth, { field: 'birthdayTreat' })
     }
     const entry = (action: string, details: Record<string, boolean>): AuditEntry => ({
@@ -179,14 +267,10 @@ export async function saveCustomerPreferences(db: Db, customerId: string, input:
       requestId,
       details: { channel: 'customer', how: 'account', ...details },
     })
-    const entries: AuditEntry[] = [
-      ...(row.email_news !== input.emailNews ? [entry('customer.marketing_consent', { marketingConsent: input.emailNews })] : []),
-      ...(row.text_messages !== input.textMessages ? [entry('customer.sms_consent', { smsConsent: input.textMessages })] : []),
-      ...(input.birthdayTreat !== undefined && row.birthday_consent !== input.birthdayTreat ? [entry('customer.birthday_consent', { birthdayConsent: input.birthdayTreat })] : []),
-      ...(row.booking_reminders !== input.bookingReminders ? [entry('customer.booking_reminders', { bookingReminders: input.bookingReminders })] : []),
-    ]
+    const writes = changed.map((one) => ({ ...one, value: one.to !== null && one.to !== row[one.held] ? one.to : null }))
+    const entries: AuditEntry[] = writes.flatMap((one) => (one.value === null ? [] : [entry(one.action, { [one.detail]: one.value })]))
     if (entries.length === 0) return
-    await tx.query(PREFERENCES_UPDATE_SQL, [customerId, input.emailNews, input.textMessages, input.birthdayTreat ?? null, input.bookingReminders])
+    await tx.query(PREFERENCES_UPDATE_SQL, [customerId, ...writes.map((one) => one.value)])
     await audit.recordAll(tx, entries)
   })
   return readCustomerPreferences(db, customerId)

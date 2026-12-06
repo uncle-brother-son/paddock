@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
-import { expect, fn } from 'storybook/test'
+import { expect, fn, userEvent } from 'storybook/test'
 
 import { NO_ADDRESS } from '@/lib/checkout/form'
 
@@ -62,6 +62,9 @@ export const AddressFieldsContentYes: Story = {
   play: async ({ canvas }) => {
     await expect(canvas.getByRole('textbox', { name: 'Country' })).toBeDisabled()
     await expect(canvas.getByDisplayValue('12 Market Street')).toBeVisible()
+    // W92e2 (WQ205): the country's ⓘ, pressed, says the club delivers in the UK only.
+    await userEvent.click(canvas.getByRole('button', { name: 'About country' }))
+    await expect(canvas.getByText('We deliver in the UK only.')).toBeVisible()
   },
 }
 

@@ -105,8 +105,8 @@ const FULL_INFO = [
   ['Name', 'Bob Test'],
   ['Email', 'bob@gmail.com'],
   ['Phone', '07700 900123'],
-  ['Delivery Address', '12 Market Street, HX7 6AA'],
-  ['Saved Card', 'Visa •••• 1234'],
+  ['Delivery address', '12 Market Street, HX7 6AA'],
+  ['Saved card', 'Visa •••• 1234'],
 ]
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -470,7 +470,7 @@ export const CardExpired: Story = {
     await expect(within(card).getByRole('heading', { level: 3, name: 'Card expired' })).toBeVisible()
     await expect(within(card).getByText('Your Mastercard •••• 4444 expired at the end of October.')).toBeVisible()
     await expect(within(the(canvasElement, '[data-dashboard-section="next-visit"]')).getByText('Tomorrow')).toBeVisible()
-    await expect(rowsOf(the(canvasElement, '[data-dashboard-card="info"]'))).toContainEqual(['Saved Card', 'Mastercard •••• 4444'])
+    await expect(rowsOf(the(canvasElement, '[data-dashboard-card="info"]'))).toContainEqual(['Saved card', 'Mastercard •••• 4444'])
   },
 }
 

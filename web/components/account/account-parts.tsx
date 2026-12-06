@@ -50,16 +50,31 @@ export function AddToCalendar({ facts }: { facts: CalendarFacts }) {
  * W92e: a press drawn as a link, in Link 12 ("Resend waiver email", "Resend gift card"): Text/Muted Primary, underlined,
  * Text/Primary under a mouse, its press reaching 8px round it (as the checkout's LinkButton). While its press is on its
  * way (WQ109), the loading ring over its words, which keep their place, and `busyWords` for a screen reader; a press
- * then does nothing.
+ * then does nothing. W92e2: `unavailable` while another of the page's presses is on its way: no ring, but it can't be
+ * pressed (a screen reader hears it as unavailable) and a mouse changes nothing, until that one is done.
  */
-export function PressLink({ onPress, busy, busyWords, children }: { onPress: () => void; busy: boolean; busyWords: string; children: ReactNode }) {
+export function PressLink({
+  onPress,
+  busy,
+  unavailable = false,
+  busyWords,
+  children,
+}: {
+  onPress: () => void
+  busy: boolean
+  unavailable?: boolean
+  busyWords: string
+  children: ReactNode
+}) {
+  const still = busy || unavailable
   return (
     <>
       <button
         type="button"
-        onClick={busy ? undefined : onPress}
-        {...(busy ? { 'aria-busy': true, 'aria-disabled': true } : {})}
-        className={`relative shrink-0 text-left text-link-12 text-text-muted-primary transition-colors duration-short ease-smooth after:absolute after:-inset-8 ${busy ? 'cursor-default' : 'hover:text-text-primary'}`}
+        onClick={still ? undefined : onPress}
+        {...(busy ? { 'aria-busy': true } : {})}
+        {...(still ? { 'aria-disabled': true } : {})}
+        className={`relative shrink-0 text-left text-link-12 text-text-muted-primary transition-colors duration-short ease-smooth after:absolute after:-inset-8 ${still ? 'cursor-default' : 'hover:text-text-primary'}`}
       >
         {busy ? <SpinnerOver inline>{children}</SpinnerOver> : children}
       </button>

@@ -196,4 +196,16 @@ describe("migration 043 (brief W92d, L-A15, backend log 28): the saved card's ex
     await apply()
     expect(await held()).toEqual([{ saved_card_exp_month: null, saved_card_exp_year: null, booking_reminders: true }])
   })
+
+  it("W92e2 (the batch 1 review's 9c): the rollback note's clearing step, run as one transaction, takes every expiry away and nothing else; its check answers as it says", async () => {
+    await db.query('UPDATE customers SET saved_card_exp_month = 3, saved_card_exp_year = 2027, booking_reminders = false WHERE id = $1::uuid', [ID.customer])
+    const rest = async () => Array.from(await pg.admin.unsafe('SELECT id, email, saved_payment_method_id, saved_card_last4, saved_card_brand, booking_reminders FROM public.customers ORDER BY id'))
+    const before = await rest()
+    const check = checkUnder('its check, no row holding an expiry')
+    expect((await pg.admin.unsafe(check))[0]?.['expiries']).toBe('1')
+    await pg.admin.begin((tx) => tx.unsafe(checkUnder('the clearing step, as one transaction')))
+    expect((await pg.admin.unsafe(check))[0]?.['expiries']).toBe('0')
+    expect(await rest()).toEqual(before)
+    expect(SQL_043).toContain(`${check}\n--     -> 0`)
+  })
 })

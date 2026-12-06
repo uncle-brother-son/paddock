@@ -14,7 +14,11 @@
 //   WQ204 (W92d follow-up): the same UPDATE, from the same read (no other Stripe call), also writes the card's last four
 //     and brand, each only where the row has none (null or blank) and Stripe gave one: a value the row holds is never
 //     written over. A card saved before the last four was kept (live: 2 of 7 on 5 Dec) then shows on the account.
-//   answers what it did with each, and how many saved cards still have none, for the run's log line
+//   W92e2 (the W92e report's 8.4): a saved card with its expiry but no last four (null or blank) is picked too, and given
+//     its last four and brand the same way, its expiry kept; Stripe giving no last four for it writes nothing
+//     (`no_last_four`). None can be made today (every save writes both): this keeps a later path that writes an expiry
+//     alone from leaving a card the account can't name.
+//   answers what it did with each, and how many saved cards still lack an expiry or a last four, for the run's log line
 //
 // Nothing else is written: no other column (the customers table's own trigger stamps updated_at, as on every update of
 // a customer), no audit row (the fill records a fact Stripe holds, as the save would have from 043 on). A read that
@@ -47,42 +51,49 @@ export interface CardExpiryFillOptions {
 
 /**
  * One customer read this run: `filled` (both expiry columns written, and the last four and brand where the row had none:
- * WQ204), `no_expiry` (Stripe's card has none, or one 043's CHECK
- * wouldn't hold: nothing written), `changed` (their saved card changed, or was given its expiry, since it was read:
- * nothing written), `failed` (Stripe's read failed: nothing written).
+ * WQ204; W92e2: or, for a card that had its expiry, its last four and brand), `no_expiry` (Stripe's card has none, or
+ * one 043's CHECK wouldn't hold, for a card with none: nothing written), `no_last_four` (W92e2: a card with its expiry
+ * but no last four, and Stripe's card gives none: nothing written), `changed` (their saved card changed, or was given
+ * what it lacked, since it was read: nothing written), `failed` (Stripe's read failed: nothing written).
  */
-export type CardExpiryFillItem = { customerId: string; outcome: 'filled' | 'no_expiry' | 'changed' } | { customerId: string; outcome: 'failed'; error: string }
+export type CardExpiryFillItem = { customerId: string; outcome: 'filled' | 'no_expiry' | 'no_last_four' | 'changed' } | { customerId: string; outcome: 'failed'; error: string }
 
 export interface CardExpiryFillResult {
   /** False when `card_expiry_fill` is off: nothing was read. */
   ran: boolean
   items: CardExpiryFillItem[]
-  /** Saved cards with no expiry after the run (later runs read them); 0: the fill is done. */
+  /** Saved cards with no expiry or (W92e2) no last four after the run (later runs read them); 0: the fill is done. */
   left: number
 }
 
-/** Saved cards with no expiry, a few, in random order. */
+/** A saved card the fill is for: no expiry, or (W92e2, the W92e report's 8.4) no last four (null or blank). */
+const DUE_WHERE = "saved_payment_method_id IS NOT NULL AND (saved_card_exp_month IS NULL OR NULLIF(btrim(saved_card_last4), '') IS NULL)"
+
+/** Saved cards the fill is for, a few, in random order, and whether each has its expiry already. */
 const DUE_SQL = `
-SELECT id, saved_payment_method_id FROM customers
-WHERE saved_payment_method_id IS NOT NULL AND saved_card_exp_month IS NULL
+SELECT id, saved_payment_method_id, saved_card_exp_month IS NOT NULL AS has_expiry FROM customers
+WHERE ${DUE_WHERE}
 ORDER BY random()
 LIMIT $1::int`
 
 /**
- * The two expiry columns, only while the card is still the one read and still has none. WQ204: and its last four
- * (`$5`) and brand (`$6`), each only where the row has none (null or blank) and Stripe gave one; a value held is kept.
+ * The two expiry columns where the row has none. WQ204: and its last four (`$5`) and brand (`$6`), each only where the
+ * row has none (null or blank) and Stripe gave one; a value held is kept. Only while the card is still the one read
+ * and still lacks what this read gives (W92e2: the expiry, or a last four Stripe gave).
  */
 const FILL_SQL = `
-UPDATE customers SET saved_card_exp_month = $3::integer, saved_card_exp_year = $4::integer,
+UPDATE customers SET saved_card_exp_month = CASE WHEN saved_card_exp_month IS NULL AND saved_card_exp_year IS NULL THEN $3::integer ELSE saved_card_exp_month END,
+       saved_card_exp_year = CASE WHEN saved_card_exp_month IS NULL AND saved_card_exp_year IS NULL THEN $4::integer ELSE saved_card_exp_year END,
        saved_card_last4 = CASE WHEN NULLIF(btrim(saved_card_last4), '') IS NULL AND $5::text IS NOT NULL THEN $5::text ELSE saved_card_last4 END,
        saved_card_brand = CASE WHEN NULLIF(btrim(saved_card_brand), '') IS NULL AND $6::text IS NOT NULL THEN $6::text ELSE saved_card_brand END
-WHERE id = $1::uuid AND saved_payment_method_id = $2::text AND saved_card_exp_month IS NULL AND saved_card_exp_year IS NULL
+WHERE id = $1::uuid AND saved_payment_method_id = $2::text
+  AND ((saved_card_exp_month IS NULL AND saved_card_exp_year IS NULL) OR (NULLIF(btrim(saved_card_last4), '') IS NULL AND $5::text IS NOT NULL))
 RETURNING id`
 
 /** A value Stripe gave, less the spaces round it; null when it gave none. */
 const given = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value.trim() : null)
 
-const LEFT_SQL = 'SELECT count(*)::int AS left FROM customers WHERE saved_payment_method_id IS NOT NULL AND saved_card_exp_month IS NULL'
+const LEFT_SQL = `SELECT count(*)::int AS left FROM customers WHERE ${DUE_WHERE}`
 
 /** Whether the switch names `card_expiry_fill`. */
 export const cardExpiryFillOn = (switchValue: string | undefined | null): boolean => kindsOn(switchValue).has('card_expiry_fill')
@@ -95,7 +106,7 @@ export async function fillCardExpiries(db: Db, stripe: StripeClient, options: Ca
   const now = options.now ?? Date.now
   const started = now()
   const budgetMs = options.budgetMs ?? CARD_EXPIRY_FILL_BUDGET_MS
-  const due = await db.query<{ id: string; saved_payment_method_id: string }>(DUE_SQL, [options.limit ?? CARD_EXPIRY_FILL_LIMIT])
+  const due = await db.query<{ id: string; saved_payment_method_id: string; has_expiry: boolean }>(DUE_SQL, [options.limit ?? CARD_EXPIRY_FILL_LIMIT])
   const items: CardExpiryFillItem[] = []
   for (const customer of due) {
     if (now() - started >= budgetMs) break
@@ -103,12 +114,18 @@ export async function fillCardExpiries(db: Db, stripe: StripeClient, options: Ca
     try {
       const method = await stripe.paymentMethods.retrieve(customer.saved_payment_method_id)
       const { expMonth, expYear } = cardExpiryOf(method.card)
-      if (expMonth === null || expYear === null) {
+      const last4 = given(method.card?.last4)
+      if (!customer.has_expiry && (expMonth === null || expYear === null)) {
         items.push({ customerId: customer.id, outcome: 'no_expiry' })
         continue
       }
+      // W92e2: a card picked for its last four alone, when Stripe gives none: nothing to write.
+      if (customer.has_expiry && last4 === null) {
+        items.push({ customerId: customer.id, outcome: 'no_last_four' })
+        continue
+      }
       // WQ204: the last four and brand from this same read, for a row that has none.
-      const written = await db.query<{ id: string }>(FILL_SQL, [customer.id, customer.saved_payment_method_id, expMonth, expYear, given(method.card?.last4), given(method.card?.brand)])
+      const written = await db.query<{ id: string }>(FILL_SQL, [customer.id, customer.saved_payment_method_id, expMonth, expYear, last4, given(method.card?.brand)])
       items.push({ customerId: customer.id, outcome: written.length === 1 ? 'filled' : 'changed' })
     } catch (err) {
       items.push({ customerId: customer.id, outcome: 'failed', error: explain(err) })

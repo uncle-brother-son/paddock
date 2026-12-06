@@ -608,7 +608,9 @@ export type CustomerDashboardOutput = z.infer<typeof customerDashboardOutputSche
 // `customer_details` (ACCOUNT_PATH_OFF, reason `switched_off`, in the website's words, asked before the key is claimed so
 // a press refused then leaves it unused: L-A2). Personal info and Preferences write under the customer's own row lock,
 // with one audit row naming what changed (each consent its own, `how: 'account'`), and never the email (W92j changes
-// it) or the date of birth (staff do). A resend goes only to the address already on the place or the gift card, with
+// it) or the date of birth (staff do). W92e2 (WQ206): a changed name is also written, in the same transaction, on the
+// customer's own place on each booking and event booking still to come (past and cancelled ones keep the name they
+// had); the audit row counts them. A resend goes only to the address already on the place or the gift card, with
 // L-A10's limits, one outbox row per press. Refusals in the website's words (`customerAccountRefusalSchema`); a field's
 // names the field (`error.field`, as the input names it). The route layer's own (a press still working or stuck, a
 // press key sent again with other values, a value the input can't take) come as the checkout's do
@@ -632,14 +634,17 @@ export const customerAddressSaveInputSchema = z.strictObject({
 export type CustomerAddressSaveInput = z.infer<typeof customerAddressSaveInputSchema>
 
 /**
- * Preferences' Save: each switch as it now is. `birthdayTreat` left out keeps it as it is (the page shows it only with
- * a date of birth, G16); on without a date of birth is refused.
+ * Preferences' Save: each switch as it now is, and `seen`, the switches as the page showed them (its read, or its last
+ * save's answer). W92e2: only a switch the customer changed (sent unlike `seen`) is written and audited, so a page opened
+ * before a change made elsewhere (another tab, the checkout) never undoes it. `birthdayTreat` left out keeps it as it is
+ * (the page shows it only with a date of birth, G16); turned on without a date of birth is refused.
  */
 export const customerPreferencesSaveInputSchema = z.strictObject({
   emailNews: z.boolean(),
   textMessages: z.boolean(),
   birthdayTreat: z.boolean().optional(),
   bookingReminders: z.boolean(),
+  seen: customerPreferencesSchema,
 })
 export type CustomerPreferencesSaveInput = z.infer<typeof customerPreferencesSaveInputSchema>
 
@@ -655,7 +660,7 @@ export type CustomerResendOutput = z.infer<typeof customerResendOutputSchema>
  * Why a W92e press was refused, with the website's words:
  * - `switched_off`: `customer_details` is off (`kinds` names it);
  * - `required`, `invalid`: a field (`error.field`) is missing, or isn't one the club can use (a postcode not of a UK shape);
- * - `no_date_of_birth`: Birthday treat turned on by a customer with no date of birth held;
+ * - `no_date_of_birth`: Birthday treat turned on (by this press) by a customer with no date of birth held;
  * - `not_found`: the place or the gift card isn't one of theirs, or isn't there (the same words either way);
  * - `own_place`: the booker's own place (they sign as they book; there is no email for it);
  * - `nothing_to_sign`, `cancelled`, `ended`, `no_email`: the waiver email can't go (signed already, or asked nothing; the

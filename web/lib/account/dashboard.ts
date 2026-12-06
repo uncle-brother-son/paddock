@@ -185,7 +185,7 @@ function nextVisitCard(next: NonNullable<CustomerDashboardOutput['nextVisit']>):
   return next.tag === 'upcoming' ? { ...card, tag: COPY.daysAway(next.daysAway) } : card
 }
 
-/** Your Info: Name and Email always; Phone, Delivery Address ("12 Market Street, HX7 6AA", as drawn) and Saved Card when kept. */
+/** Your Info: Name and Email always; Phone, Delivery address ("12 Market Street, HX7 6AA", as drawn) and Saved card when kept. */
 function infoCard(info: CustomerDashboardOutput['info'], sections: readonly AccountSection[]): DashboardCardView {
   const rows: Array<DashboardRowView | null> = [
     { key: 'name', label: COPY.name, value: [info.firstName, info.lastName].filter(Boolean).join(' ') },

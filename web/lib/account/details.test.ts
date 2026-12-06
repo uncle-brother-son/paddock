@@ -95,8 +95,21 @@ describe('SavedCard', () => {
 })
 
 describe('Preferences', () => {
-  it('Save preferences sends each switch as it stands, Birthday treat only when shown (left out, the Worker keeps it)', () => {
-    expect(preferencesInputOf({ emailNews: true, textMessages: false, birthdayTreat: true, bookingReminders: false })).toEqual({ emailNews: true, textMessages: false, birthdayTreat: true, bookingReminders: false })
-    expect(preferencesInputOf({ emailNews: false, textMessages: true, birthdayTreat: null, bookingReminders: true })).toEqual({ emailNews: false, textMessages: true, bookingReminders: true })
+  it('Save preferences sends each switch as it stands, Birthday treat only when shown (left out, the Worker keeps it), and what the page showed (W92e2: `seen`)', () => {
+    const seen = { emailNews: false, textMessages: false, birthdayTreat: false, bookingReminders: true }
+    expect(preferencesInputOf({ emailNews: true, textMessages: false, birthdayTreat: true, bookingReminders: false }, seen)).toEqual({
+      emailNews: true,
+      textMessages: false,
+      birthdayTreat: true,
+      bookingReminders: false,
+      seen,
+    })
+    const noBirthday = { emailNews: false, textMessages: false, birthdayTreat: null, bookingReminders: true }
+    expect(preferencesInputOf({ emailNews: false, textMessages: true, birthdayTreat: null, bookingReminders: true }, noBirthday)).toEqual({
+      emailNews: false,
+      textMessages: true,
+      bookingReminders: true,
+      seen: noBirthday,
+    })
   })
 })

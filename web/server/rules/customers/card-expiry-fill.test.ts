@@ -33,8 +33,10 @@ const reads = (stripe: FakeStripe) => stripe.calls.map((call) => [call.method, (
 const savedBefore043 = (card: string) => fixtures.customer(db(), { saved_payment_method_id: card, saved_card_last4: '4242', saved_card_brand: 'visa' })
 
 beforeEach(async () => {
-  // Each test starts with no saved card left to fill: the ones an earlier test left are given theirs.
+  // Each test starts with no saved card left to fill: the ones an earlier test left are given theirs (W92e2: their last
+  // four too).
   await db().query('UPDATE customers SET saved_card_exp_month = 1, saved_card_exp_year = 2030 WHERE saved_payment_method_id IS NOT NULL AND saved_card_exp_month IS NULL')
+  await db().query("UPDATE customers SET saved_card_last4 = '4242' WHERE saved_payment_method_id IS NOT NULL AND NULLIF(btrim(saved_card_last4), '') IS NULL")
 })
 
 describe('the switch kind `card_expiry_fill`', () => {
@@ -92,7 +94,8 @@ describe('the fill (card_expiry_fill on)', () => {
 
   it("never reads a customer with no saved card, or one whose card already has its expiry (saved from 043 on), and never writes over it", async () => {
     const noCard = await fixtures.customer(db())
-    const saved = await fixtures.customer(db(), { saved_payment_method_id: 'pm_saved_after_043', saved_card_exp_month: 11, saved_card_exp_year: 2031 })
+    // From 043 on a save writes the last four with the expiry (W92e2: a card with no last four is read for it).
+    const saved = await fixtures.customer(db(), { saved_payment_method_id: 'pm_saved_after_043', saved_card_exp_month: 11, saved_card_exp_year: 2031, saved_card_last4: '4242', saved_card_brand: 'visa' })
     const stripe = new FakeStripe()
     stripe.addCard('pm_saved_after_043', { last4: '4242', brand: 'visa', exp_month: 1, exp_year: 2029 })
     expect(await fillCardExpiries(db(), stripe, { orderSwitch: ON })).toEqual({ ran: true, items: [], left: 0 })
@@ -195,12 +198,16 @@ describe('the fill (card_expiry_fill on)', () => {
     const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
     expect(code).not.toMatch(/process\.env/)
     expect(code.match(/stripe\.[a-zA-Z.]+/g)).toEqual(['stripe.paymentMethods.retrieve'])
-    // Its one write: the two expiry columns, guarded by the card read and by "still none"; WQ204: the last four and
-    // brand beside them, each only where the row has none.
-    expect(code.match(/UPDATE customers SET [^\n]+/g)).toEqual(['UPDATE customers SET saved_card_exp_month = $3::integer, saved_card_exp_year = $4::integer,'])
+    // Its one write: the two expiry columns where the row has none, guarded by the card read; WQ204: the last four and
+    // brand beside them, each only where the row has none; W92e2: still lacking the expiry, or a last four Stripe gave.
+    expect(code.match(/UPDATE customers SET [^\n]+/g)).toEqual([
+      'UPDATE customers SET saved_card_exp_month = CASE WHEN saved_card_exp_month IS NULL AND saved_card_exp_year IS NULL THEN $3::integer ELSE saved_card_exp_month END,',
+    ])
+    expect(code).toContain('saved_card_exp_year = CASE WHEN saved_card_exp_month IS NULL AND saved_card_exp_year IS NULL THEN $4::integer ELSE saved_card_exp_year END,')
     expect(code).toContain("saved_card_last4 = CASE WHEN NULLIF(btrim(saved_card_last4), '') IS NULL AND $5::text IS NOT NULL THEN $5::text ELSE saved_card_last4 END,")
     expect(code).toContain("saved_card_brand = CASE WHEN NULLIF(btrim(saved_card_brand), '') IS NULL AND $6::text IS NOT NULL THEN $6::text ELSE saved_card_brand END")
-    expect(code).toContain('WHERE id = $1::uuid AND saved_payment_method_id = $2::text AND saved_card_exp_month IS NULL AND saved_card_exp_year IS NULL')
+    expect(code).toContain('WHERE id = $1::uuid AND saved_payment_method_id = $2::text')
+    expect(code).toContain("AND ((saved_card_exp_month IS NULL AND saved_card_exp_year IS NULL) OR (NULLIF(btrim(saved_card_last4), '') IS NULL AND $5::text IS NOT NULL))")
     expect(code).not.toMatch(/INSERT INTO|DELETE FROM|audit/i)
   })
 })
@@ -270,5 +277,63 @@ describe('WQ204: the last four and brand from the same read (W92d follow-up)', (
     )
     expect(await shownOf(noExpiry)).toEqual({ last4: null, brand: null, month: null })
     expect(await shownOf(nothingGiven)).toEqual({ last4: null, brand: null, month: 8 })
+  })
+})
+
+describe("W92e2 (the W92e report's 8.4): a card with its expiry but no last four", () => {
+  type Shown = { last4: string | null; brand: string | null; month: number | null; year: number | null }
+  const shownOf = async (customerId: string): Promise<Shown | undefined> =>
+    (await db().query<Shown>('SELECT saved_card_last4 AS last4, saved_card_brand AS brand, saved_card_exp_month AS month, saved_card_exp_year AS year FROM customers WHERE id = $1', [customerId]))[0]
+
+  it('is picked too, and given its last four and brand from the one read (where none, null or blank), its own expiry kept even when Stripe says another; no audit row; then nothing is left', async () => {
+    const none = await fixtures.customer(db(), { saved_payment_method_id: 'pm_w92e2_none', saved_card_exp_month: 4, saved_card_exp_year: 2028 })
+    const blank = await fixtures.customer(db(), { saved_payment_method_id: 'pm_w92e2_blank', saved_card_exp_month: 5, saved_card_exp_year: 2029, saved_card_last4: ' ', saved_card_brand: 'amex' })
+    const audits = await auditRows()
+    const stripe = new FakeStripe()
+    stripe.addCard('pm_w92e2_none', { last4: '4444', brand: 'mastercard', exp_month: 12, exp_year: 2035 })
+    stripe.addCard('pm_w92e2_blank', { last4: '0005', brand: 'visa', exp_month: 12, exp_year: 2035 })
+    const run = await fillCardExpiries(db(), stripe, { orderSwitch: ON })
+    expect(new Map(run.items.map((item) => [item.customerId, item.outcome]))).toEqual(
+      new Map([
+        [none, 'filled'],
+        [blank, 'filled'],
+      ])
+    )
+    expect(run.left).toBe(0)
+    expect(await shownOf(none)).toEqual({ last4: '4444', brand: 'mastercard', month: 4, year: 2028 })
+    expect(await shownOf(blank)).toEqual({ last4: '0005', brand: 'amex', month: 5, year: 2029 })
+    expect(reads(stripe).sort()).toEqual([
+      ['paymentMethods.retrieve', 'pm_w92e2_blank'],
+      ['paymentMethods.retrieve', 'pm_w92e2_none'],
+    ])
+    expect(await auditRows()).toBe(audits)
+    expect(await fillCardExpiries(db(), stripe, { orderSwitch: ON })).toEqual({ ran: true, items: [], left: 0 })
+  })
+
+  it('Stripe giving no last four for it writes nothing (`no_last_four`, whatever expiry Stripe gives), and it is read again by a later run; a last four given meanwhile is kept (`changed`)', async () => {
+    const quiet = await fixtures.customer(db(), { saved_payment_method_id: 'pm_w92e2_quiet', saved_card_exp_month: 6, saved_card_exp_year: 2030 })
+    const raced = await fixtures.customer(db(), { saved_payment_method_id: 'pm_w92e2_raced', saved_card_exp_month: 7, saved_card_exp_year: 2031 })
+    const stripe = new FakeStripe()
+    stripe.addCard('pm_w92e2_quiet', { last4: '', brand: 'visa' })
+    stripe.addCard('pm_w92e2_raced', { last4: '1234', brand: 'visa', exp_month: 7, exp_year: 2031 })
+    // A save of the same card lands during its read, with its own last four.
+    const retrieve = stripe.paymentMethods.retrieve.bind(stripe.paymentMethods)
+    stripe.paymentMethods.retrieve = (async (id: string) => {
+      const answer = await retrieve(id)
+      if (id === 'pm_w92e2_raced') await db().query("UPDATE customers SET saved_card_last4 = '9876' WHERE id = $1", [raced])
+      return answer
+    }) as typeof stripe.paymentMethods.retrieve
+    const run = await fillCardExpiries(db(), stripe, { orderSwitch: ON })
+    expect(new Map(run.items.map((item) => [item.customerId, item.outcome]))).toEqual(
+      new Map([
+        [quiet, 'no_last_four'],
+        [raced, 'changed'],
+      ])
+    )
+    expect(await shownOf(quiet)).toEqual({ last4: null, brand: null, month: 6, year: 2030 })
+    expect(await shownOf(raced)).toEqual({ last4: '9876', brand: null, month: 7, year: 2031 })
+    expect(run.left).toBe(1)
+    const again = await fillCardExpiries(db(), stripe, { orderSwitch: ON })
+    expect(again.items).toEqual([{ customerId: quiet, outcome: 'no_last_four' }])
   })
 })

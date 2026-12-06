@@ -289,6 +289,19 @@ describe("Resend waiver email on a session guest (W92e; staff's Send waiver emai
     sent(await toGuest(jim))
   })
 
+  it("W92e2 (the batch 1 review's P7, the other direction): in summer, five sent at 23:01-23:45 in London no longer count at 00:30, though UTC's day (the 10th) hasn't changed", async () => {
+    const jim = (await sessionBooking(bob, [{ name: 'Bob Test', booker: true }, { name: 'Jim Guest' }], { day: '2027-06-20' })).guests[1] as string
+    // 22:01-22:45 UTC on 10 June is 23:01-23:45 on 10 June in London (BST).
+    for (const time of ['2027-06-10T22:01:00Z', '2027-06-10T22:12:00Z', '2027-06-10T22:23:00Z', '2027-06-10T22:34:00Z', '2027-06-10T22:45:00Z']) {
+      at(time)
+      sent(await toGuest(jim))
+    }
+    at('2027-06-10T22:59:59Z') // 23:59:59 in London: the sixth waits for tomorrow
+    expect(refusal(await toGuest(jim)).reason).toBe('daily_limit')
+    at('2027-06-10T23:30:00Z') // 00:30 on 11 June in London, still 10 June by UTC
+    sent(await toGuest(jim))
+  })
+
   it("refused in the website's words, nothing queued: another customer's guest and one not there (the same words); the booker's own place; signed; cancelled; over; no address", async () => {
     const kits = await sessionBooking(kit, [{ name: 'Kit Other', booker: true }, { name: 'Lou Guest' }])
     const notFound = { status: 404, code: 'NOT_FOUND', reason: 'not_found', words: ACCOUNT_WORDS.guestNotFound }
@@ -393,6 +406,18 @@ describe('Resend gift card (W92e, G5)', () => {
     at('2026-12-06T00:00:30Z')
     sent(await toGiftCard(orderId, giftCardId))
     expect((await outbox()).length).toBe(RESEND_LIMITS.giftCardPerDay + 1)
+  })
+
+  it("W92e2 (the batch 1 review's P7): London's day in summer: three sent at 23:10-23:30 in London no longer count at 00:05, though UTC's day hasn't changed", async () => {
+    const { orderId, giftCardId } = await giftCardOrder(bob)
+    for (const time of ['2027-06-10T22:10:00Z', '2027-06-10T22:20:00Z', '2027-06-10T22:30:00Z']) {
+      at(time)
+      sent(await toGiftCard(orderId, giftCardId))
+    }
+    at('2027-06-10T22:59:00Z') // 23:59 on 10 June in London
+    expect(refusal(await toGiftCard(orderId, giftCardId)).reason).toBe('daily_limit')
+    at('2027-06-10T23:05:00Z') // 00:05 on 11 June in London, still 10 June by UTC
+    sent(await toGiftCard(orderId, giftCardId))
   })
 
   it("refused in the website's words, nothing queued: another customer's card, a card not on that order, an unpaid order, a card to collect, voided, refunded, expired", async () => {

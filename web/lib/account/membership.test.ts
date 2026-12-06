@@ -107,7 +107,7 @@ describe('MembershipCard: Figma’s seven states, word for word', () => {
       tag: 'Payment failed',
       // None given while the renewal is unpaid: no reset day, no session credits (Figma draws the active card's).
       meta: null,
-      failedNote: ['We couldn’t take £45 on 12 November. We’ll try again on 13 November. Update your card to keep your membership.', '1 booking needs paying by 14 November.'],
+      failedNote: ['We couldn’t take £45 on 12 November. We’ll try again on 13 November. Update your card to keep your membership.', '1 booking needs paying by 18:00 - Saturday 14 November.'],
       periods: [],
       addOnCredits: { tag: '1 credit', note: 'Unlocked when you join the Herd on the 12 March 2027' },
       rows: SUMMARY,
@@ -171,23 +171,33 @@ describe('MembershipCard: Figma’s seven states, word for word', () => {
 describe('MembershipCard: what Figma doesn’t draw', () => {
   it('WQ194: Stripe won’t try again, the try couldn’t be read; the bookings to pay counted', () => {
     expect(card(LAST_TRY, ON).failedNote).toEqual(['We couldn’t take £45 on 12 November. That was our last try, so your membership is about to end. Update your card to keep your membership.'])
-    expect(card(TRY_UNKNOWN, ON).failedNote).toEqual(['We couldn’t take £45 on 12 November. Update your card to keep your membership.', '2 bookings need paying by 14 November.'])
+    expect(card(TRY_UNKNOWN, ON).failedNote).toEqual(['We couldn’t take £45 on 12 November. Update your card to keep your membership.', '2 bookings need paying by 18:00 - Saturday 14 November.'])
     // Update card not built yet (W92h): its sentence is not offered either (WQ198's rule).
-    expect(card(PAYMENT_FAILED).failedNote).toEqual(['We couldn’t take £45 on 12 November. We’ll try again on 13 November.', '1 booking needs paying by 14 November.'])
+    expect(card(PAYMENT_FAILED).failedNote).toEqual(['We couldn’t take £45 on 12 November. We’ll try again on 13 November.', '1 booking needs paying by 18:00 - Saturday 14 November.'])
     expect(card(LAST_TRY).failedNote).toEqual(['We couldn’t take £45 on 12 November. That was our last try, so your membership is about to end.'])
   })
 
   it('a failed payment with no figure, no day or no pay-by time says what it can', () => {
     const failed = PAYMENT_FAILED.paymentFailed as NonNullable<CustomerMembership['paymentFailed']>
     const noted = (change: Partial<typeof failed>) => card({ ...PAYMENT_FAILED, paymentFailed: { ...failed, ...change } }).failedNote
-    expect(noted({ amount: null })).toEqual(['We couldn’t take your payment on 12 November. We’ll try again on 13 November.', '1 booking needs paying by 14 November.'])
-    expect(noted({ dueOn: null })).toEqual(['We couldn’t take £45. We’ll try again on 13 November.', '1 booking needs paying by 14 November.'])
+    expect(noted({ amount: null })).toEqual(['We couldn’t take your payment on 12 November. We’ll try again on 13 November.', '1 booking needs paying by 18:00 - Saturday 14 November.'])
+    expect(noted({ dueOn: null })).toEqual(['We couldn’t take £45. We’ll try again on 13 November.', '1 booking needs paying by 18:00 - Saturday 14 November.'])
     expect(noted({ amount: null, dueOn: null, payBy: null })).toEqual(['We couldn’t take your payment. We’ll try again on 13 November.', '1 booking needs paying.'])
-    // Pence as the site writes them; the pay-by time's London day (23:30 on 14 November in GMT is still the 14th; 23:30Z in
-    // summer is the next London day).
+    // Pence as the site writes them; the pay-by moment in London (23:30 on 14 November in GMT is still the 14th; 23:30Z in
+    // summer is 00:30 on the next London day).
     expect(noted({ amount: '40.50' })[0]).toBe('We couldn’t take £40.50 on 12 November. We’ll try again on 13 November.')
-    expect(noted({ payBy: '2026-11-14T23:30:00+00:00' })[1]).toBe('1 booking needs paying by 14 November.')
-    expect(noted({ payBy: '2026-07-14T23:30:00+00:00' })[1]).toBe('1 booking needs paying by 15 July.')
+    expect(noted({ payBy: '2026-11-14T23:30:00+00:00' })[1]).toBe('1 booking needs paying by 23:30 - Saturday 14 November.')
+    expect(noted({ payBy: '2026-07-14T23:30:00+00:00' })[1]).toBe('1 booking needs paying by 00:30 - Wednesday 15 July.')
+  })
+
+  it("W92e2 (the batch 1 review's 7): the pay-by is the moment the booking lapses, so it carries its time, as the Dashboard's item does", () => {
+    const failed = PAYMENT_FAILED.paymentFailed as NonNullable<CustomerMembership['paymentFailed']>
+    const noted = (change: Partial<typeof failed>) => card({ ...PAYMENT_FAILED, paymentFailed: { ...failed, ...change } }).failedNote
+    // The review's case: a renewal failed at 10:00 on Friday 4 December; its credit booking for Tuesday the 8th must be
+    // paid by 10:00 on Monday the 7th (the flag's time plus 72 hours), when the lapse sweep cancels it.
+    expect(noted({ payBy: '2026-12-07T10:00:00+00:00' })[1]).toBe('1 booking needs paying by 10:00 - Monday 7 December.')
+    // A session sooner than that: its own start, the same day ("by 5 December" said nothing of the 08:00).
+    expect(noted({ payBy: '2026-12-05T08:00:00+00:00' })[1]).toBe('1 booking needs paying by 08:00 - Saturday 5 December.')
   })
 
   it('a cancel inside the minimum term: the payment still to come, then the end', () => {

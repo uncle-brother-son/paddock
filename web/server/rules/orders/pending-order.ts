@@ -3,6 +3,7 @@
 // the reader's. W13 adds the membership's part (what the subscription needs) and the compensation mark.
 import 'server-only'
 import type { PlaceOrderInput } from '@/contracts'
+import type { NewsTicks } from '@/server/rules/customer/news-consents'
 import { basketLists } from './basket-lists'
 
 /**
@@ -196,12 +197,19 @@ export type WebsiteSnapshot = Omit<PendingCommon, 'channel'> & {
   /**
    * W89a plan 2.1 and 2.2: what T2 saves to a signed-in customer's record where it holds none (never over one held):
    * the date of birth they gave, the mobile, and the delivery address (`address`: the order's own). The news ticks turn
-   * consent on, never off. Absent for a guest's new record, which T1 wrote with them.
+   * consent on, never off (W92e2: each with its audit row, customer/news-consents.ts). Absent for a guest's new record,
+   * which T1 wrote with them.
    */
   save_if_none?: { date_of_birth?: string; phone?: string; address?: true; email_news?: true; text_news?: true }
   /** T2: the card that paid, as Stripe's charge gives it (W89a plan 3.1 step 7: for the confirmation and the receipt). */
   card?: { brand: string | null; last4: string | null; wallet: string | null }
 }
+
+/** W92e2: the news ticks a website order's where-none save carries (none for any other record). */
+export const newsTicksOf = (saveIfNone: WebsiteSnapshot['save_if_none'] | undefined): NewsTicks => ({
+  emailNews: saveIfNone?.email_news === true,
+  textNews: saveIfNone?.text_news === true,
+})
 
 export type PendingSnapshot = CardSnapshot | ReaderSnapshot | WebsiteSnapshot
 

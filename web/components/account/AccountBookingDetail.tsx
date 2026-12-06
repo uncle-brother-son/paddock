@@ -48,7 +48,7 @@ function WaiverNote({ resends, event, token, writes, show }: PressProps & { rese
     <div data-waiver-note="" className={`flex flex-col items-start ${event ? 'gap-4' : 'gap-8'}`}>
       <p className="text-copy-12 text-text-muted-primary">{waiverNoteWords(resends, event)}</p>
       {resends.map((one) => (
-        <PressLink key={pressOf(one)} onPress={() => void resend(one)} busy={press.busy === pressOf(one)} busyWords={ACCOUNT_DETAILS_COPY.sendingEmail}>
+        <PressLink key={pressOf(one)} onPress={() => void resend(one)} busy={press.busy === pressOf(one)} unavailable={press.othersBusy(pressOf(one))} busyWords={ACCOUNT_DETAILS_COPY.sendingEmail}>
           {resendWaiverWords(one, many)}
         </PressLink>
       ))}

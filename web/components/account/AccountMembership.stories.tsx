@@ -252,7 +252,8 @@ export const EveryStateAsDrawn: Story = {
 
 /**
  * Payment failed (1170:11838), as the Worker answers it (WQ194): "We couldn’t take £45 on 12 November. We’ll try again
- * on 13 November." and, 4 under it, "1 booking needs paying by 14 November.", in Text/Primary (Figma's Text/Error is
+ * on 13 November." and, 4 under it, "1 booking needs paying by 18:00 - Saturday 14 November." (W92e2: the moment the
+ * booking lapses, with its time, as the Dashboard's item gives it), in Text/Primary (Figma's Text/Error is
  * 4.45:1 on the card, under AA), with the tag State=default (as W92a's "Payment needed"). No credit runs while the
  * renewal is unpaid: no reset day and no Session credits (Figma draws the active card's). "Update your card to keep your
  * membership." waits for Update card (W92h).
@@ -265,7 +266,7 @@ export const PaymentFailed: Story = {
     const [card] = cards(canvasElement) as [HTMLElement]
     const note = card.querySelector('[data-payment-failed-note]') as HTMLElement
     const lines = [...note.children] as [HTMLElement, HTMLElement]
-    await expect(lines.map((line) => line.textContent)).toEqual(['We couldn’t take £45 on 12 November. We’ll try again on 13 November.', '1 booking needs paying by 14 November.'])
+    await expect(lines.map((line) => line.textContent)).toEqual(['We couldn’t take £45 on 12 November. We’ll try again on 13 November.', '1 booking needs paying by 18:00 - Saturday 14 November.'])
     await expect(gap(lines[0], lines[1])).toBe(4)
     await expect(cardSpacing(card)).toEqual([16, 32, 32, 32, 16])
     const title = within(card).getByRole('heading', { level: 2 })
@@ -335,7 +336,7 @@ export const NotDrawn: Story = {
       ['Active', '2 of 4 left', '1 of 1 left'],
     ])
     await expect(within(all[0] as HTMLElement).getByText('We couldn’t take £45 on 12 November. That was our last try, so your membership is about to end.')).toBeVisible()
-    await expect(within(all[1] as HTMLElement).getByText('2 bookings need paying by 14 November.')).toBeVisible()
+    await expect(within(all[1] as HTMLElement).getByText('2 bookings need paying by 18:00 - Saturday 14 November.')).toBeVisible()
     await expect(rowsOf(all[3] as HTMLElement).slice(-3)).toEqual([
       ['Next payment', '£1,600 on 1 February 2027'],
       ['Herd status', 'Joined the Herd 1 February 2026'],

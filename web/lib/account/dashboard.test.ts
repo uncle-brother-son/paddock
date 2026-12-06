@@ -60,8 +60,8 @@ describe('W92d: the Dashboard', () => {
         ['Name', 'Bob Test'],
         ['Email', 'bob@gmail.com'],
         ['Phone', '07700 900123'],
-        ['Delivery Address', '12 Market Street, HX7 6AA'],
-        ['Saved Card', 'Visa •••• 1234'],
+        ['Delivery address', '12 Market Street, HX7 6AA'],
+        ['Saved card', 'Visa •••• 1234'],
       ],
       { label: 'Edit Info', href: '/account/details' },
     ])

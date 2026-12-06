@@ -133,7 +133,8 @@ describe("Resend gift card: two presses at once on one card (L-A10's 3 a day)", 
 })
 
 describe("Preferences: two saves at once turning Email news on (the customer edit rule's lock)", () => {
-  const on = { emailNews: true, textMessages: false, bookingReminders: true }
+  // Both pages showed Email news off (W92e2: `seen`), and each turns it on.
+  const on = { emailNews: true, textMessages: false, bookingReminders: true, seen: { emailNews: false, textMessages: false, birthdayTreat: null, bookingReminders: true } }
 
   it("the second waits for the first on the customer's row, then finds it on already and writes nothing: one consent, one audit row", async () => {
     const customerId = await fixtures.customer(first, { marketing_consent: false })

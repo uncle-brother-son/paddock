@@ -88,7 +88,10 @@ export const Hovered: Story = {
   },
 }
 
-/** Each of the notes' words, as the lead drafted them (W90a3: a guest's email is the fifth). */
+/**
+ * Each of the notes' words, as the lead drafted them (W90a3: a guest's email is the fifth; W92e2, WQ205: the country's
+ * the sixth).
+ */
 export const TheFourNotes: Story = {
   name: 'The notes',
   render: () => (
@@ -111,6 +114,8 @@ export const TheFourNotes: Story = {
       'Only used if we need to reach you about your booking.',
       'Everyone using the sauna and cold plunges must be 18 or over. We only ask once.',
       'The 3 digits on the back of your card (4 on the front for American Express).',
+      // W92e2 (WQ205): the country field's.
+      'We deliver in the UK only.',
     ])
   },
 }

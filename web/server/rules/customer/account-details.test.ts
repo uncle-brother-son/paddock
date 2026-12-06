@@ -6,7 +6,7 @@ import { customerAccountRefusalSchema, customerDetailsOutputSchema, customerPref
 import { readAccountWrite } from '@/lib/account/writes'
 import type { Db } from '@/server/db'
 import { ROUTE_DETAILS_WORDS } from '@/server/rules/orders/website-words'
-import { fixtures, startTestDatabase, type TestDatabase } from '@/server/rules/testing/database'
+import { fixtures, insert, startTestDatabase, type TestDatabase } from '@/server/rules/testing/database'
 import { ACCOUNT_WORDS } from './account-words'
 
 // Brief W92e (the W92 account plan, 5.2 "W92e" checks; lead calls L-A1, L-A2): the account's Personal info and
@@ -14,8 +14,9 @@ import { ACCOUNT_WORDS } from './account-words'
 // customer, never another's); every refusal in the website's words with nothing written; each consent on and off with
 // its own audit row (`how: 'account'`); the email and the date of birth never touched; one audit row naming what changed,
 // never its values; nothing written when nothing changed; a press sent again is the one press; the switch
-// (`customer_details`) off refuses each write before its key is claimed, and the reads still answer. The login's token is
-// stood in for as its auth user id. The clock is vitest's fake Date, which PGlite's now() follows.
+// (`customer_details`) off refuses each write before its key is claimed, and the reads still answer. W92e2: a Preferences
+// save writes and audits only the switches the customer changed on the page (what it sent unlike what it showed, `seen`).
+// The login's token is stood in for as its auth user id. The clock is vitest's fake Date, which PGlite's now() follows.
 
 vi.setConfig({ testTimeout: 60_000 })
 
@@ -33,6 +34,8 @@ const NOW = '2026-12-05T10:00:00Z'
 const BOB = '44000000-0000-4000-8000-0000000092e1'
 const KIT = '44000000-0000-4000-8000-0000000092e2'
 const BIRTHDAY = '1987-03-04'
+/** Bob's preferences as his page first shows them: every consent off, Booking reminders on (043's default). */
+const BOB_SEEN: CustomerPreferences = { emailNews: false, textMessages: false, birthdayTreat: false, bookingReminders: true }
 
 let database: TestDatabase
 let db: Db
@@ -139,8 +142,16 @@ describe("Personal info's Save details (W92e)", () => {
     expect(saved.savedCard).toEqual({ brand: 'visa', last4: '1234', expMonth: 8, expYear: 2028 })
     expect(await rowOf(bob)).toEqual({ ...before, first_name: 'Robert', phone: '07700 900999' })
     const audit = await auditRows()
+    // W92e2 (WQ206): a changed name renames Bob's own place on what is still to come (none here): the counts.
     expect(audit).toEqual([
-      { action: 'customer.details_changed', actor_type: 'customer', actor_id: bob, entity_type: 'customer', entity_id: bob, details: { channel: 'customer', how: 'account', changed: ['first_name', 'phone'] } },
+      {
+        action: 'customer.details_changed',
+        actor_type: 'customer',
+        actor_id: bob,
+        entity_type: 'customer',
+        entity_id: bob,
+        details: { channel: 'customer', how: 'account', changed: ['first_name', 'phone'], renamed: { bookings: 0, eventBookings: 0 } },
+      },
     ])
     expect(JSON.stringify(audit)).not.toMatch(/Robert|900999|900123|Bob/)
   })
@@ -191,6 +202,89 @@ describe("Personal info's Save details (W92e)", () => {
   })
 })
 
+describe("W92e2 (WQ206): a changed name renames Bob's own place on what is still to come", () => {
+  let contrast = ''
+  let band = ''
+  beforeAll(async () => {
+    contrast = await fixtures.serviceType(db, { name: 'Contrast Therapy' })
+    band = await fixtures.band(db)
+  })
+
+  /** Bob's session booking for himself and Jim, at London wall-clock digits ("2026-12-12T09:00:00") stored labelled UTC. */
+  async function booking(start: string, row: Record<string, unknown> = {}): Promise<string> {
+    const startTime = `${start}Z`
+    const endTime = new Date(new Date(startTime).getTime() + 3_600_000).toISOString()
+    const session = await fixtures.session(db, { service_type_id: contrast, band_id: band, start_time: startTime, end_time: endTime })
+    const id = await fixtures.booking(db, { session_id: session, customer_id: bob, party_size: 2, redemption_source: 'paid', start_time: startTime, end_time: endTime, ...row })
+    await insert(db, 'booking_guests', { booking_id: id, guest_type: 'account_holder', guest_name: 'Bob Test', unit_price: '20.00', pay_by: 'paid', created_at: '2026-11-01T09:00:00Z' })
+    await insert(db, 'booking_guests', { booking_id: id, guest_type: 'additional_guest', guest_name: 'Jim Test', unit_price: '20.00', pay_by: 'paid', created_at: '2026-11-01T09:00:01Z' })
+    return id
+  }
+  /** Bob's event booking for himself and Jim, on an event of its own (off sale) at London wall-clock digits. */
+  async function eventBooking(start: string, row: Record<string, unknown> = {}, event: Record<string, unknown> = {}): Promise<string> {
+    const end = new Date(new Date(`${start}Z`).getTime() + 2 * 3_600_000).toISOString()
+    const eventId = await fixtures.event(db, { name: `Aufguss ${start}`, starts_at: `${start}Z`, ends_at: end, refund_cutoff_at: null, active: false, ...event })
+    const id = await insert(db, 'event_bookings', { event_id: eventId, customer_id: bob, places: 2, status: 'confirmed', price_paid: '45.00', ...row })
+    for (const [i, name] of ['Bob Test', 'Jim Test'].entries()) {
+      await insert(db, 'event_attendees', { event_booking_id: id, attendee_type: i === 0 ? 'account_holder' : 'guest', name, unit_price: '22.50', price_level: 'public', created_at: `2026-11-01T09:00:0${i}Z` })
+    }
+    return id
+  }
+  const placesOf = async (bookingId: string) =>
+    (await db.query<{ guest_type: string; guest_name: string }>('SELECT guest_type, guest_name FROM booking_guests WHERE booking_id = $1::uuid ORDER BY created_at', [bookingId])).map(
+      (place) => `${place.guest_type}: ${place.guest_name}`
+    )
+  const eventPlacesOf = async (eventBookingId: string) =>
+    (await db.query<{ attendee_type: string; name: string }>('SELECT attendee_type, name FROM event_attendees WHERE event_booking_id = $1::uuid ORDER BY created_at', [eventBookingId])).map(
+      (place) => `${place.attendee_type}: ${place.name}`
+    )
+  const BOB_AND_JIM = ['account_holder: Bob Test', 'additional_guest: Jim Test']
+  const BOB_AND_JIM_AT_EVENTS = ['account_holder: Bob Test', 'guest: Jim Test']
+
+  it('renames it on the bookings and event bookings still to come (a Payment needed one too), with the counts on the audit row; past and cancelled ones keep the name they were booked under, and the guests theirs', async () => {
+    // Now is 10:00 on 5 December 2026 in London.
+    const toCome = await booking('2026-12-12T09:00:00')
+    const needsPayment = await booking('2026-12-13T09:00:00', { status: 'payment_needed', payment_due_by: '2026-12-08T09:00:00Z' })
+    const startedToday = await booking('2026-12-05T09:00:00')
+    const past = await booking('2026-11-20T09:00:00', { status: 'completed' })
+    const cancelled = await booking('2026-12-14T09:00:00', { status: 'cancelled', cancelled_at: '2026-12-01T09:00:00Z' })
+    const eventToCome = await eventBooking('2026-12-27T16:00:00')
+    const eventPast = await eventBooking('2026-11-27T16:00:00')
+    const eventCancelled = await eventBooking('2026-12-28T16:00:00', { status: 'cancelled', places: 0, cancelled_at: '2026-12-01T09:00:00Z' })
+    const eventCalledOff = await eventBooking('2026-12-29T16:00:00', {}, { cancelled_at: '2026-12-02T09:00:00Z' })
+    // Still to come for Jim, but Bob's own place there was cancelled: it keeps the name it had.
+    const eventBobOut = await eventBooking('2026-12-31T16:00:00', { places: 1 })
+    await db.query("UPDATE event_attendees SET cancelled_at = '2026-12-01T09:00:00Z' WHERE event_booking_id = $1::uuid AND attendee_type = 'account_holder'", [eventBobOut])
+
+    const saved = answered(await saveDetails(BOB, { firstName: 'Robert', lastName: 'Test', phone: '07700 900123' }))
+    expect([saved.firstName, saved.lastName]).toEqual(['Robert', 'Test'])
+    for (const id of [toCome, needsPayment]) expect(await placesOf(id)).toEqual(['account_holder: Robert Test', 'additional_guest: Jim Test'])
+    for (const id of [startedToday, past, cancelled]) expect(await placesOf(id)).toEqual(BOB_AND_JIM)
+    expect(await eventPlacesOf(eventToCome)).toEqual(['account_holder: Robert Test', 'guest: Jim Test'])
+    for (const id of [eventPast, eventCancelled, eventCalledOff, eventBobOut]) expect(await eventPlacesOf(id)).toEqual(BOB_AND_JIM_AT_EVENTS)
+    expect((await auditRows()).map((row) => row.details)).toEqual([{ channel: 'customer', how: 'account', changed: ['first_name'], renamed: { bookings: 2, eventBookings: 1 } }])
+  })
+
+  it("a mobile alone renames nothing; a last name changed renames again; another customer's save never reaches Bob's places", async () => {
+    const toCome = await booking('2026-12-15T09:00:00')
+    const eventToCome = await eventBooking('2026-12-30T16:00:00')
+    answered(await saveDetails(BOB, { firstName: 'Bob', lastName: 'Test', phone: '07700 900999' }))
+    expect([await placesOf(toCome), await eventPlacesOf(eventToCome)]).toEqual([BOB_AND_JIM, BOB_AND_JIM_AT_EVENTS])
+    answered(await saveDetails(BOB, { firstName: 'Bob', lastName: 'Tester', phone: '07700 900999' }))
+    expect([await placesOf(toCome), await eventPlacesOf(eventToCome)]).toEqual([
+      ['account_holder: Bob Tester', 'additional_guest: Jim Test'],
+      ['account_holder: Bob Tester', 'guest: Jim Test'],
+    ])
+    answered(await saveDetails(KIT, { firstName: 'Kitty', lastName: 'Other', phone: '' }))
+    expect(await placesOf(toCome)).toEqual(['account_holder: Bob Tester', 'additional_guest: Jim Test'])
+    expect((await auditRows()).map((row) => [row.entity_id, row.details['changed'], row.details['renamed'] ?? null])).toEqual([
+      [bob, ['phone'], null],
+      [bob, ['last_name'], { bookings: 1, eventBookings: 1 }],
+      [kit, ['first_name', 'phone'], { bookings: 0, eventBookings: 0 }],
+    ])
+  })
+})
+
 describe("Personal info's Save address and Remove (W92e)", () => {
   it('saves a UK address (the postcode in capitals, a blank second line none), answers it, one audit row naming the columns', async () => {
     const before = await rowOf(bob)
@@ -225,25 +319,27 @@ describe("Personal info's Save address and Remove (W92e)", () => {
 
 describe('Preferences (W92e)', () => {
   const allOff = { emailNews: false, textMessages: false, birthdayTreat: false, bookingReminders: true }
+  /** A save as the page sends it (W92e2): the switches as they stand, and `seen`, as the page showed them. */
+  const sent = (switches: Record<string, boolean>, seen: CustomerPreferences) => ({ ...switches, seen })
 
   it('the read answers as the Dashboard says; Birthday treat is null without a date of birth (G16)', async () => {
     expect(customerPreferencesSchema.safeParse(answered(await readPreferences(BOB))).success).toBe(true)
-    expect(answered(await readPreferences(BOB))).toEqual({ emailNews: false, textMessages: false, birthdayTreat: false, bookingReminders: true })
+    expect(answered(await readPreferences(BOB))).toEqual(BOB_SEEN)
     expect(answered(await readPreferences(KIT))).toEqual({ emailNews: false, textMessages: false, birthdayTreat: null, bookingReminders: true })
   })
 
   it('each consent on and then off, each with its own audit row (`how: account`); Text messages on keeps a consent time, off clears it', async () => {
-    const on = answered(await savePreferences(BOB, { emailNews: true, textMessages: true, birthdayTreat: true, bookingReminders: false }))
+    const on = answered(await savePreferences(BOB, sent({ emailNews: true, textMessages: true, birthdayTreat: true, bookingReminders: false }, BOB_SEEN)))
     expect(on).toEqual({ emailNews: true, textMessages: true, birthdayTreat: true, bookingReminders: false })
     const consented = await rowOf(bob)
     expect([consented['marketing_consent'], consented['sms_consent_at'], consented['birthday_marketing_consent'], consented['booking_reminders']]).toEqual([true, '2026-12-05T10:00:00Z', true, false])
 
-    // An hour later, Text messages saved on again (another switch changed): the consent time it has is kept.
+    // An hour later, Email news turned off and Text messages left on: its consent time is kept.
     vi.setSystemTime(new Date('2026-12-05T11:00:00Z'))
-    answered(await savePreferences(BOB, { emailNews: false, textMessages: true, birthdayTreat: true, bookingReminders: false }))
+    const emailOff = answered(await savePreferences(BOB, sent({ emailNews: false, textMessages: true, birthdayTreat: true, bookingReminders: false }, on)))
     expect((await rowOf(bob))['sms_consent_at']).toBe('2026-12-05T10:00:00Z')
 
-    const off = answered(await savePreferences(BOB, allOff))
+    const off = answered(await savePreferences(BOB, sent(allOff, emailOff)))
     expect(off).toEqual(allOff)
     const withdrawn = await rowOf(bob)
     expect([withdrawn['marketing_consent'], withdrawn['sms_consent_at'], withdrawn['birthday_marketing_consent'], withdrawn['booking_reminders']]).toEqual([false, null, false, true])
@@ -264,9 +360,9 @@ describe('Preferences (W92e)', () => {
 
   it('nothing changed: nothing written, no audit row; the email, the date of birth and the rest untouched by any save', async () => {
     const before = await rowOf(bob)
-    answered(await savePreferences(BOB, allOff))
+    answered(await savePreferences(BOB, sent(allOff, BOB_SEEN)))
     expect([await rowOf(bob), await auditRows()]).toEqual([before, []])
-    answered(await savePreferences(BOB, { ...allOff, emailNews: true }))
+    answered(await savePreferences(BOB, sent({ ...allOff, emailNews: true }, BOB_SEEN)))
     const { marketing_consent: consent, ...rest } = await rowOf(bob)
     const { marketing_consent: was, ...restBefore } = before
     expect([was, consent, rest]).toEqual([false, true, restBefore])
@@ -274,7 +370,8 @@ describe('Preferences (W92e)', () => {
 
   it('Birthday treat on without a date of birth is refused (the press writes nothing, its other switches neither); left out, it is kept', async () => {
     const before = await rowOf(kit)
-    expect(refusal(await savePreferences(KIT, { emailNews: true, textMessages: false, birthdayTreat: true, bookingReminders: true }))).toEqual({
+    const kitSeen = answered(await readPreferences(KIT))
+    expect(refusal(await savePreferences(KIT, sent({ emailNews: true, textMessages: false, birthdayTreat: true, bookingReminders: true }, kitSeen)))).toEqual({
       status: 400,
       code: 'VALIDATION',
       reason: 'no_date_of_birth',
@@ -283,10 +380,15 @@ describe('Preferences (W92e)', () => {
     })
     expect([await rowOf(kit), await auditRows()]).toEqual([before, []])
     // Kit's page shows no Birthday treat (G16), so its Save leaves it out: the other switches save.
-    expect(answered(await savePreferences(KIT, { emailNews: true, textMessages: false, bookingReminders: true }))).toEqual({ emailNews: true, textMessages: false, birthdayTreat: null, bookingReminders: true })
+    expect(answered(await savePreferences(KIT, sent({ emailNews: true, textMessages: false, bookingReminders: true }, kitSeen)))).toEqual({
+      emailNews: true,
+      textMessages: false,
+      birthdayTreat: null,
+      bookingReminders: true,
+    })
     // Bob's, left out, keeps what is held.
-    answered(await savePreferences(BOB, { ...allOff, birthdayTreat: true }))
-    answered(await savePreferences(BOB, { emailNews: false, textMessages: false, bookingReminders: true }))
+    const treat = answered(await savePreferences(BOB, sent({ ...allOff, birthdayTreat: true }, BOB_SEEN)))
+    answered(await savePreferences(BOB, sent({ emailNews: false, textMessages: false, bookingReminders: true }, treat)))
     expect((await rowOf(bob))['birthday_marketing_consent']).toBe(true)
     expect((await auditRows()).map((row) => [row.entity_id, row.action])).toEqual([
       [kit, 'customer.marketing_consent'],
@@ -294,8 +396,39 @@ describe('Preferences (W92e)', () => {
     ])
   })
 
-  it('a switch must be sent as on or off: a press without one is refused by the route', async () => {
-    expect(refusal(await savePreferences(BOB, { emailNews: true, textMessages: false }))).toMatchObject({ status: 400, reason: 'details_needed' })
+  it('W92e2: a page opened before a change made elsewhere never undoes it: only the switches the customer changed on it are written and audited', async () => {
+    // Bob's page shows Email news, Text messages and Birthday treat off, Booking reminders on.
+    const page = answered(await readPreferences(BOB))
+    expect(page).toEqual(BOB_SEEN)
+    // Elsewhere (another tab), Text messages turned on; and at the checkout, Email news (T2's statement).
+    answered(await savePreferences(BOB, sent({ ...allOff, textMessages: true }, page)))
+    await db.query('UPDATE customers SET marketing_consent = true WHERE id = $1::uuid', [bob])
+    vi.setSystemTime(new Date('2026-12-05T11:00:00Z'))
+
+    // The first page turns Booking reminders off, and Text messages on (already on): Email news goes as it showed it.
+    const saved = answered(await savePreferences(BOB, sent({ emailNews: false, textMessages: true, birthdayTreat: false, bookingReminders: false }, page)))
+    expect(saved).toEqual({ emailNews: true, textMessages: true, birthdayTreat: false, bookingReminders: false })
+    const row = await rowOf(bob)
+    expect([row['marketing_consent'], row['sms_consent_at'], row['birthday_marketing_consent'], row['booking_reminders']]).toEqual([true, '2026-12-05T10:00:00Z', false, false])
+    // One row for the other tab's change, one for this press's: Booking reminders only.
+    expect((await auditRows()).map((one) => [one.action, one.details])).toEqual([
+      ['customer.sms_consent', { channel: 'customer', how: 'account', smsConsent: true }],
+      ['customer.booking_reminders', { channel: 'customer', how: 'account', bookingReminders: false }],
+    ])
+  })
+
+  it('W92e2: a Birthday treat left as the page showed it is not refused when the date of birth has gone since (staff removed it): the switch the customer changed saves', async () => {
+    const page = answered(await savePreferences(BOB, sent({ ...allOff, birthdayTreat: true }, BOB_SEEN)))
+    await db.query('UPDATE customers SET date_of_birth = NULL WHERE id = $1::uuid', [bob])
+    const saved = answered(await savePreferences(BOB, sent({ ...page, birthdayTreat: true, emailNews: true }, page)))
+    expect(saved).toEqual({ emailNews: true, textMessages: false, birthdayTreat: null, bookingReminders: true })
+    expect((await rowOf(bob))['birthday_marketing_consent']).toBe(true)
+    expect((await auditRows()).map((one) => one.action)).toEqual(['customer.birthday_consent', 'customer.marketing_consent'])
+  })
+
+  it('a switch must be sent as on or off, and what the page showed with them: a press without one is refused by the route', async () => {
+    expect(refusal(await savePreferences(BOB, sent({ emailNews: true, textMessages: false }, BOB_SEEN)))).toMatchObject({ status: 400, reason: 'details_needed' })
+    expect(refusal(await savePreferences(BOB, { emailNews: true, textMessages: false, birthdayTreat: false, bookingReminders: true }))).toMatchObject({ status: 400, reason: 'details_needed' })
     expect(await auditRows()).toEqual([])
   })
 })
@@ -308,7 +441,7 @@ describe('the switch `customer_details` (L-A2)', () => {
     const writes: (() => Promise<Answer<unknown>>)[] = [
       () => saveDetails(BOB, { firstName: 'Rob', lastName: 'Test', phone: '' }, keys.details),
       () => saveAddress(BOB, { address: { line1: '12 Market Street', line2: '', city: 'Hebden Bridge', postcode: 'HX7 6AA' } }, keys.address),
-      () => savePreferences(BOB, { emailNews: true, textMessages: false, birthdayTreat: false, bookingReminders: true }, keys.preferences),
+      () => savePreferences(BOB, { emailNews: true, textMessages: false, birthdayTreat: false, bookingReminders: true, seen: BOB_SEEN }, keys.preferences),
     ]
     for (const press of writes) {
       const answer = await press()
@@ -342,7 +475,7 @@ describe("the website's reading of these answers (lib/account/writes.ts)", () =>
     expect(read(await saveDetails(BOB, { firstName: 'Bob', lastName: 'Test', phone: '', email: 'new@example.com' }), customerDetailsOutputSchema)).toMatchObject({ kind: 'refused', message: ROUTE_DETAILS_WORDS, reason: 'details_needed' })
     expect(read(await call(detailsRoute, 'POST', 'details', null, { firstName: 'Nobody', lastName: 'Here', phone: '' }), customerDetailsOutputSchema)).toEqual({ kind: 'signed_out' })
     vi.stubEnv('ORDER_SWITCH', '')
-    const off = await savePreferences(BOB, { emailNews: true, textMessages: false, birthdayTreat: false, bookingReminders: true })
+    const off = await savePreferences(BOB, { emailNews: true, textMessages: false, birthdayTreat: false, bookingReminders: true, seen: BOB_SEEN })
     expect(read(off, customerPreferencesSchema)).toEqual({ kind: 'refused', message: ACCOUNT_WORDS.switchedOff, reason: 'switched_off', field: null })
   })
 })

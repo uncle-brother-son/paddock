@@ -4,9 +4,14 @@
 -- and runs the "Checks after" below on live just before the push: if the apply stopped (its 5s lock time limit), don't
 -- push. The W92d Worker names the new columns in the statement that marks an order paid (T2: every order paid by card,
 -- whether a saved card, the reader or the website's checkout, every membership, and reconcile's own T2 of them), in
--- Replace card, in the account's Dashboard and in the card-expiry fill, and Postgres refuses a whole statement that
--- names a missing column, whatever rows it touches. So WITHOUT 043 THE W92d WORKER CAN'T mark any card order paid (the
--- money is taken and the order is held for a person), save or replace a card, or show a customer their Dashboard.
+-- Replace card, in the account's Dashboard and in the card-expiry fill. From W92e on it names them too in the account's
+-- details read (GET /api/v1/customer/details, which the signed-in checkout and Personal info both read) and in every
+-- Personal info and Preferences save (each takes the customer's row by a statement naming booking_reminders, and the
+-- Preferences read names it). Postgres refuses a whole statement that names a missing column, whatever rows it touches.
+-- So WITHOUT 043 THE W92d WORKER CAN'T mark any card order paid (the money is taken and the order is held for a person),
+-- save or replace a card, or show a customer their Dashboard; and from W92e on IT CAN'T READ A CUSTOMER'S DETAILS (the
+-- signed-in checkout stops on that failed read, with none of the account's details and no saved card, and Personal info
+-- can't load) OR SAVE Personal info or Preferences.
 -- The Worker live today, and the batch's own Worker up to W92c2a (d074da9), name none of them, so 043 can go on at any
 -- time before; a card saved between the apply and the push is filled later by the fill below.
 -- APPLY IT AS ONE TRANSACTION (`apply_migration`, or the SQL editor's one multi-statement run).
@@ -19,9 +24,12 @@
 --   * customers.saved_card_exp_month (1-12) and saved_card_exp_year: the saved card's expiry, as Stripe gives it.
 --     From the W92d Worker on, every save writes them with the card (the website's checkout, a reader tap, Replace
 --     card), and a save with no expiry from Stripe writes none, never the old card's. Both or neither (the CHECK). A card
---     saved before is filled by the Worker's scheduled run, which reads the card from Stripe a few customers at a time
---     and writes only these two columns, behind its own ORDER_SWITCH kind `card_expiry_fill` (off until the lead turns
---     it on). The account's Dashboard says "Card expiring" from the first day of the card's last month (L-A14).
+--     saved before is filled by the Worker's scheduled run, which reads the card from Stripe a few customers at a time,
+--     behind its own ORDER_SWITCH kind `card_expiry_fill` (off until the lead turns it on). It writes these two columns,
+--     and the card's last four and brand where the row has none (WQ204); from W92e2 it also reads a card that has its
+--     expiry but no last four, and there writes only the last four and brand, never the expiry. It writes nothing else,
+--     and nothing on a row whose card changed after it read it. The account's Dashboard says "Card expiring" from the
+--     first day of the card's last month (L-A14).
 --   * customers.booking_reminders: true for every customer and every new one (backend log 28: booking reminders on
 --     unless the customer turns them off). The Dashboard shows it; W92e lets the customer change it; W92p sends them.
 --     Example: Jo saves a Visa ending 1234 that expires 03/2027 at the reader: her row holds 3 and 2027, and from
@@ -63,9 +71,23 @@ COMMENT ON COLUMN public.customers.saved_card_exp_month IS 'The saved card''s ex
 COMMENT ON COLUMN public.customers.saved_card_exp_year IS 'The saved card''s expiry year (four digits), as Stripe gave it. Written and filled with saved_card_exp_month. Null: not known.';
 COMMENT ON COLUMN public.customers.booking_reminders IS 'Whether the customer wants booking reminder emails (backend log 28). True unless they turn them off on the account''s Preferences.';
 
+-- A Worker rollback that keeps 043 (W92e2; the batch 1 review's 9c). A Worker from before W92d changes a saved card (in
+-- Replace card and in T2) but never its expiry, so each card saved while it is live keeps the previous card's expiry,
+-- and the Dashboard's "Card expiring" would then be about the wrong card. The fill can't mend that: it reads only cards
+-- with no expiry, or no last four. So if the Worker goes back to before W92d and 043 stays, then before a W92d-or-later
+-- Worker is pushed again the lead (with Wayne's yes) runs the clearing step and its check, and turns `card_expiry_fill`
+-- on (the fill then reads every saved card's expiry from Stripe again). The step writes nothing but the two expiry
+-- columns (and the rows' updated_at, by the table's trigger).
+--   * the clearing step, as one transaction:
+--         UPDATE public.customers SET saved_card_exp_month = NULL, saved_card_exp_year = NULL WHERE saved_card_exp_month IS NOT NULL OR saved_card_exp_year IS NOT NULL;
+--   * its check, no row holding an expiry:
+--         SELECT count(*) AS expiries FROM public.customers WHERE saved_card_exp_month IS NOT NULL OR saved_card_exp_year IS NOT NULL;
+--     -> 0
+
 -- Down (only after the Worker is back on one from before W92d, d074da9 (W92c2a) or earlier: the W92d Worker names these
 -- columns in the statement that marks an order paid, in Replace card, in the account's Dashboard and in the card-expiry
--- fill, and all of them fail without them). RUN IT AS ONE TRANSACTION. What it loses: the cards' expiries (once 043 is
+-- fill, and from W92e on in the account's details read and in every Personal info and Preferences save, and all of
+-- them fail without them). RUN IT AS ONE TRANSACTION. What it loses: the cards' expiries (once 043 is
 -- back, every card saved from then on has its own, and the fill, with its kind on, reads the rest from Stripe again)
 -- and every customer's reminders choice (once 043 is back, everyone is reminded):
 --   ALTER TABLE public.customers DROP CONSTRAINT customers_saved_card_expiry_check;

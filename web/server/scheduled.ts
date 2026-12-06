@@ -128,6 +128,8 @@ export async function runScheduledReconcile(env: ScheduledEnv, scheduledTime: nu
           requestId,
           filled: count('filled'),
           noExpiry: count('no_expiry'),
+          // W92e2: a card picked for its last four alone, which Stripe's card doesn't give.
+          noLastFour: count('no_last_four'),
           changed: count('changed'),
           failed: fill.items.flatMap((item) => (item.outcome === 'failed' ? [{ id: item.customerId, error: item.error }] : [])),
           left: fill.left,

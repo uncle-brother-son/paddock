@@ -312,7 +312,7 @@ describe('the scheduled handler', () => {
     expect(await expiryOf()).toEqual({ month: 3, year: 2027 })
     expect(seen.logged.slice(1)).toEqual([
       expect.objectContaining({ event: 'reconcile.run', requestId: 'reconcile-2026-12-05T09:15:00.000Z' }),
-      { event: 'card_expiry_fill.run', requestId: 'reconcile-2026-12-05T09:15:00.000Z', filled: 1, noExpiry: 0, changed: 0, failed: [], left: 0 },
+      { event: 'card_expiry_fill.run', requestId: 'reconcile-2026-12-05T09:15:00.000Z', filled: 1, noExpiry: 0, noLastFour: 0, changed: 0, failed: [], left: 0 },
     ])
     expect(stripe.calls.map((call) => call.method)).toEqual(['paymentMethods.retrieve'])
   })
@@ -326,18 +326,20 @@ describe('the scheduled handler', () => {
       ...seen.deps,
       cardExpiryFill: async () => ({
         ran: true,
-        left: 3,
+        left: 4,
         items: [
           { customerId: 'c1', outcome: 'filled' },
           { customerId: 'c2', outcome: 'no_expiry' },
           { customerId: 'c3', outcome: 'changed' },
           { customerId: 'c4', outcome: 'failed', error: 'Error: no' },
+          // W92e2: a card picked for its last four alone, which Stripe's card doesn't give.
+          { customerId: 'c5', outcome: 'no_last_four' },
         ],
       }),
     })
     expect(seen.logged.filter((entry) => String(entry['event']).startsWith('card_expiry_fill'))).toEqual([
       { event: 'card_expiry_fill.failed', requestId: 'reconcile-1970-01-01T00:00:00.000Z', error: 'Error: fill broke' },
-      { event: 'card_expiry_fill.run', requestId: 'reconcile-1970-01-01T00:00:00.000Z', filled: 1, noExpiry: 1, changed: 1, failed: [{ id: 'c4', error: 'Error: no' }], left: 3 },
+      { event: 'card_expiry_fill.run', requestId: 'reconcile-1970-01-01T00:00:00.000Z', filled: 1, noExpiry: 1, noLastFour: 1, changed: 1, failed: [{ id: 'c4', error: 'Error: no' }], left: 4 },
     ])
   })
 

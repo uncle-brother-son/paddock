@@ -417,6 +417,54 @@ describe('W92a: the cut-offs, L-A3 and L-A19 (a 23:30 session, both clock change
   })
 })
 
+describe("W92e2 (the batch 1 review's P2): 00:30 and 23:30 sessions on the clock-change nights, through the booking page", () => {
+  // Three customers, so each has one booking a day. [who, wall-clock start, startsAt, moveOrCancel, addOns].
+  const CASES = [
+    ['ada', '2026-10-25T00:30:00', '2026-10-25T00:30:00+01:00', '2026-10-24T00:30:00+01:00', '2026-10-24T22:30:00+01:00'],
+    ['bea', '2027-03-28T00:30:00', '2027-03-28T00:30:00+00:00', '2027-03-27T00:30:00+00:00', '2027-03-27T22:30:00+00:00'],
+    ['ada', '2027-10-31T00:30:00', '2027-10-31T00:30:00+01:00', '2027-10-30T00:30:00+01:00', '2027-10-30T22:30:00+01:00'],
+    ['bea', '2026-10-26T00:30:00', '2026-10-26T00:30:00+00:00', '2026-10-25T01:30:00+01:00', '2026-10-25T22:30:00+00:00'],
+    ['ada', '2027-03-29T00:30:00', '2027-03-29T00:30:00+01:00', '2027-03-27T23:30:00+00:00', '2027-03-28T22:30:00+01:00'],
+    ['cal', '2027-10-31T23:30:00', '2027-10-31T23:30:00+00:00', '2027-10-31T00:30:00+01:00', '2027-10-31T21:30:00+00:00'],
+    // The repeated autumn hour and the missing spring hour (no club session starts then): Postgres and TypeScript both
+    // take the GMT reading, so the page and the press still agree.
+    ['bea', '2026-10-25T01:45:00', '2026-10-25T01:45:00+00:00', '2026-10-24T02:45:00+01:00', '2026-10-25T00:45:00+01:00'],
+    ['cal', '2027-03-28T01:45:00', '2027-03-28T01:45:00+00:00', '2027-03-27T01:45:00+00:00', '2027-03-27T23:45:00+00:00'],
+  ] as const
+  const TOKENS = { ada: '44000000-0000-4000-8000-00000092e201', bea: '44000000-0000-4000-8000-00000092e202', cal: '44000000-0000-4000-8000-00000092e203' } as const
+  const ids: string[] = []
+
+  beforeAll(async () => {
+    await database.pg.exec(`RESET ROLE; INSERT INTO auth.users (id) VALUES ('${TOKENS.ada}'), ('${TOKENS.bea}'), ('${TOKENS.cal}'); SET ROLE paddock_worker;`)
+    const who = {
+      ada: await fixtures.customer(db, { first_name: 'Ada', last_name: 'Time', email: 'w92e2-ada@example.com', auth_user_id: TOKENS.ada }),
+      bea: await fixtures.customer(db, { first_name: 'Bea', last_name: 'Time', email: 'w92e2-bea@example.com', auth_user_id: TOKENS.bea }),
+      cal: await fixtures.customer(db, { first_name: 'Cal', last_name: 'Time', email: 'w92e2-cal@example.com', auth_user_id: TOKENS.cal }),
+    }
+    for (const [person, wall] of CASES) ids.push(await booking(who[person], wall, [{ name: 'Time Test' }], { price_paid: '20.00' }))
+  })
+
+  it('startsAt and the cut-offs as listed; each offer open at its shown moment and closed a second later, as startsWithinRealHours says', async () => {
+    for (const [i, [person, wall, startsAt, moveOrCancel, addOns]] of CASES.entries()) {
+      const id = ids[i] as string
+      const read = async () => data(await bookingAs(id, TOKENS[person]))
+      const detail = await read()
+      expect([wall, detail.startsAt, detail.cutoffs]).toEqual([wall, startsAt, { moveOrCancel, addOns }])
+      const stored = `${wall}.000Z`
+      for (const [moment, key, hours] of [
+        [moveOrCancel, 'cancel', 24],
+        [addOns, 'addOns', 2],
+      ] as const) {
+        at(moment)
+        expect([wall, key, 'at', (await read()).offers[key], startsWithinRealHours(stored, hours, new Date(moment))]).toEqual([wall, key, 'at', true, false])
+        const after = new Date(new Date(moment).getTime() + 1000)
+        at(after.toISOString())
+        expect([wall, key, '+1s', (await read()).offers[key], startsWithinRealHours(stored, hours, after)]).toEqual([wall, key, '+1s', false, true])
+      }
+    }
+  })
+})
+
 describe('WQ197: each payment names the credits its order used for the booking', () => {
   let creditOnly = '' // Saturday 21 Nov 10:00: Sam's place on a membership credit, its order £0 (as live PAD-10055).
   let passAndMoney = '' // Sunday 22 Nov 10:00: Sam's place on a pass credit, Jim's by card; Ann added at the desk in cash.

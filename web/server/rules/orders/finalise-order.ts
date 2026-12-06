@@ -27,10 +27,11 @@ import { followSavedCard, lockCustomerForCardSteps, type CardStepsLeft } from '@
 import { cardMovesOn } from '@/server/rules/memberships/membership-switch'
 import type { ResolvedCard } from '@/server/stripe/saved-card'
 import { londonToday } from '@/server/rules/time/london-time'
+import { newsConsentEntries, newsConsentsOn, NO_NEWS_TICKS } from '@/server/rules/customer/news-consents'
 import { queueOrderEmails } from '@/server/rules/email/outbox'
 import { pence } from './collect-saved-card'
 import { LEFT_AT_T2, subscriptionLeftEntry, subscriptionMismatch, type MadeSubscription, type SubscriptionPutBackReason } from './membership'
-import type { PendingSnapshot } from './pending-order'
+import { newsTicksOf, type PendingSnapshot } from './pending-order'
 
 export type FinaliseOutcome =
   /** Marked paid by this call, or found already paid with this PaymentIntent (safe twice). */
@@ -327,11 +328,10 @@ customer AS (
       saved_card_exp_month = CASE WHEN $4::text IS NULL THEN c.saved_card_exp_month ELSE $10::integer END,
       saved_card_exp_year = CASE WHEN $4::text IS NULL THEN c.saved_card_exp_year ELSE $11::integer END,
       -- W89c (W89a plan 2.1, 2.2): a website order saves what the customer gave only where their record holds none (a
-      -- date of birth is never written over one held), and its news ticks turn consent on, never off. Nothing for staff.
+      -- date of birth is never written over one held). Nothing for staff. W92e2: its news ticks are turned on after
+      -- this statement, each with its audit row (customer/news-consents.ts).
       date_of_birth = COALESCE(c.date_of_birth, (x.details->>'date_of_birth')::date),
       phone = COALESCE(c.phone, x.details->>'phone'),
-      marketing_consent = CASE WHEN (x.details->>'email_news')::boolean IS TRUE THEN true ELSE c.marketing_consent END,
-      sms_consent_at = CASE WHEN c.sms_consent_at IS NULL AND (x.details->>'text_news')::boolean IS TRUE THEN now() ELSE c.sms_consent_at END,
       updated_at = now()
   FROM paid
   CROSS JOIN LATERAL (
@@ -553,6 +553,9 @@ export async function finaliseOrder(db: Db, orderId: string, paymentIntent: Stri
     if (card && written.cards_saved !== 1) throw new Error('The card was not saved to the customer.')
     if (written.memberships_written !== membershipWrite.length) throw new Error(`The membership was not written: ${written.memberships_written} of ${membershipWrite.length}.`)
     if (replaced && written.memberships_replaced !== 1) throw new Error('The exhausted membership was not marked cancelled.')
+    // W92e2 (the W92e report's 8.1): a website order's news ticks, turned on now, each with its audit row below. A record
+    // that carries them has its where-none save, so PAID_SQL holds the customer's row already: no new lock.
+    const consentsOn = record.method === 'website' ? await newsConsentsOn(tx, order.customer_id, newsTicksOf(record.save_if_none)) : NO_NEWS_TICKS
     // createOrder and finaliseReaderOrder allocated the new membership's first credit period at once.
     if (membershipWrite.length > 0) await tx.query('SELECT public.allocate_membership_credit_periods()')
     // W57 (brief item 3; invariant 11): a subscription made on a price a plan price change has since replaced (its
@@ -613,6 +616,8 @@ export async function finaliseOrder(db: Db, orderId: string, paymentIntent: Stri
             details: { reason: cardSaveOff ? 'card_moves_off' : 'newer_card_on_file', paymentMethodId: tapCard.paymentMethodId, last4: tapCard.last4, brand: tapCard.brand, tappedAt: tapCard.tappedAt, fromPaymentIntent: paymentIntent?.id ?? null, orderId },
           }]
         : []),
+      // W92e2: the consents the checkout's ticks turned on (the customer's own choice, whoever settles the order).
+      ...newsConsentEntries(order.customer_id, options.requestId, consentsOn, 'checkout', orderId),
     ])
     // W89f (L13): a website order's emails (its confirmation, each guest's waiver invite, a gift card, a membership's
     // welcome, the staff's new order to fulfil) are owed from here, in this transaction: an order that rolls back owes

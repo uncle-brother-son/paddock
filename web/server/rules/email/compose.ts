@@ -126,6 +126,8 @@ export const CARD_WORDS = {
   sent: 'Sent',
   active: 'Active',
   yourPlace: 'Your place',
+  /** W92e2 (W92b report 16.8; WQ199): a private hire's price, as a whole, as the confirmation page words it. */
+  privateHire: 'Private hire',
   memberPrice: ' - Member price',
   waiverAccepted: '(Waiver accepted)',
   waiverSentTo: (email: string) => `(Waiver sent to ${email})`,
@@ -279,6 +281,9 @@ export function orderConfirmationProps(
       tag: tagOf(b.status, b.upcoming),
       subline: sessionLine(b),
       rows: [
+        // W92e2 (W92b report 16.8; WQ199): a private hire is priced as a whole, so its price is a row of its own, first
+        // ("Private hire £105"), as on the confirmation page; its places below carry no figure.
+        ...(b.hirePrice !== null ? [{ name: CARD_WORDS.privateHire, value: pounds(b.hirePrice) }] : []),
         ...b.seats.map((seat): CardRow => {
           const note = waiverNote(seat.waiverSigned, seat.holder ? null : seat.email)
           const value = seat.paidBy === 'membership_credit' || seat.paidBy === 'session_pass_credit' ? CARD_WORDS.credits(1) : seat.price !== null ? pounds(seat.price) : undefined

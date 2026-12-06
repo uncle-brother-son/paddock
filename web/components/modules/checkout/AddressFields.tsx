@@ -20,9 +20,9 @@ export type AddressFieldsProps = {
 /**
  * Figma "AddressFields" (05 Modules > Checkout, 956:17656), the address typed in (WQ95: no lookup, so the Address
  * field has no search icon): First name and Last name side by side, Address, "Apartment, suite, etc. (optional)",
- * Town or city and Postcode side by side, "United Kingdom" fixed (Input, State=disabled: UK only), "Mobile number
- * (optional)" with its ⓘ, 8px apart; then "Text me with news and offers", 12px below. A saved address fills the fields
- * (W89a plan 5), and they can still be changed.
+ * Town or city and Postcode side by side, "United Kingdom" fixed (Input, State=disabled: UK only) with its ⓘ ("We
+ * deliver in the UK only.", WQ205), "Mobile number (optional)" with its ⓘ, 8px apart; then "Text me with news and
+ * offers", 12px below. A saved address fills the fields (W89a plan 5), and they can still be changed.
  */
 export function AddressFields({ address, onAddress, phone, onPhone, textNews, onTextNews, errors = {} }: AddressFieldsProps) {
   const field = (key: keyof Address) => ({ id: fieldIdOf(`delivery.address.${key}`), error: errors[key] ?? null })
@@ -39,7 +39,7 @@ export function AddressFields({ address, onAddress, phone, onPhone, textNews, on
           <TextInput className="min-w-0 flex-1" label={COPY.city} autoComplete="shipping address-level2" maxLength={100} value={address.city} onValue={(city) => onAddress({ city })} {...field('city')} />
           <TextInput className="min-w-0 flex-1" label={COPY.postcode} autoComplete="shipping postal-code" autoCapitalize="characters" maxLength={12} value={address.postcode} onValue={(postcode) => onAddress({ postcode })} {...field('postcode')} />
         </div>
-        <TextInput label={COPY.countryLabel} value={COPY.country} onValue={() => {}} disabled />
+        <TextInput label={COPY.countryLabel} value={COPY.country} onValue={() => {}} disabled icon="info" iconNote={INFO_NOTES.country} />
         <TextInput label={COPY.mobile} type="tel" autoComplete="tel" maxLength={40} icon="info" iconNote={INFO_NOTES.mobile} value={phone} onValue={onPhone} id={fieldIdOf('contact.phone')} />
       </div>
       <Checkbox checked={textNews} onChange={onTextNews}>

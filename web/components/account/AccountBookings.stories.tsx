@@ -3,9 +3,9 @@ import type { ReactNode } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { AccountContext, type Account } from '@/components/frame/useAccount'
-import type { CustomerBookingDetail, CustomerBookingsOutput } from '@/contracts/customer-account'
+import type { CustomerBookingDetail, CustomerBookingsOutput, CustomerResendOutput } from '@/contracts/customer-account'
 import type { AccountRead } from '@/lib/account/api'
-import type { AccountWrites } from '@/lib/account/writes'
+import type { AccountWrite, AccountWrites } from '@/lib/account/writes'
 import type { OrderPictures } from '@/lib/confirmation/pictures'
 
 import { AccountBooking } from './AccountBookingDetail'
@@ -433,6 +433,57 @@ export const BookingResendWaiverRefused: Story = {
     await userEvent.click(await canvas.findByRole('button', { name: 'Resend waiver email' }))
     await expect(await canvas.findByRole('alert')).toHaveTextContent("We sent Jim's waiver email in the last 10 minutes. Please wait a little before sending it again.")
     await expect(canvasElement.querySelector('[data-toast="error"]')).not.toBeNull()
+  },
+}
+
+/** W92e2: Figma's upcoming booking with a second guest still to sign, Amy (not drawn: a press each, named). */
+const TWO_TO_SIGN: CustomerBookingDetail = {
+  ...UPCOMING_BOOKING,
+  people: 3,
+  waivers: { signed: 1, of: 3 },
+  places: [...UPCOMING_BOOKING.places, { holder: false, name: 'Amy Test', email: 'amy@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: false, guestId: 'guest-9', resendWaiver: true }],
+}
+
+/**
+ * W92e2: one press at a time. While Jim's waiver email is on its way (its ring), Amy's press is shown unavailable (no
+ * ring) and pressing it sends nothing; once Jim's is answered, Amy's can be pressed.
+ */
+export const BookingResendWaiverOneAtATime: Story = {
+  name: 'Booking, two guests to sign, one press at a time',
+  ...shown(
+    '/account/bookings/booking-1',
+    <AccountBooking
+      bookingId={TWO_TO_SIGN.bookingId}
+      askPictures={PICTURES}
+      token={TOKEN}
+      ask={async (): Promise<AccountRead<CustomerBookingDetail>> => ({ kind: 'answer', answer: TWO_TO_SIGN })}
+      writes={{ ...NO_WRITES, guestWaiver: GUEST_WAIVER }}
+    />
+  ),
+  play: async ({ canvas }) => {
+    let answer: (result: AccountWrite<CustomerResendOutput>) => void = () => {}
+    GUEST_WAIVER.mockReset()
+    GUEST_WAIVER.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve
+        })
+    ).mockResolvedValue(SENT)
+    const jim = await canvas.findByRole('button', { name: 'Resend waiver email to Jim' })
+    const amy = canvas.getByRole('button', { name: 'Resend waiver email to Amy' })
+    await userEvent.click(jim)
+    await waitFor(() => expect(jim).toHaveAttribute('aria-busy', 'true'))
+    await expect(amy).toHaveAttribute('aria-disabled', 'true')
+    await expect(amy).not.toHaveAttribute('aria-busy')
+    await userEvent.click(amy)
+    await expect(GUEST_WAIVER).toHaveBeenCalledTimes(1)
+
+    answer(SENT)
+    await expect(await canvas.findByRole('status')).toHaveTextContent('Waiver email sent to Jim')
+    await waitFor(() => expect(amy).not.toHaveAttribute('aria-disabled'))
+    await userEvent.click(amy)
+    await waitFor(() => expect(GUEST_WAIVER).toHaveBeenCalledTimes(2))
+    await expect((GUEST_WAIVER.mock.calls[1] as [string, string, string])[2]).toBe('guest-9')
   },
 }
 

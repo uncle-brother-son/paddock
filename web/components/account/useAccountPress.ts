@@ -22,11 +22,15 @@ export function failedToast(result: AccountWrite<unknown>, noAnswer: string): To
  * W92e: a page's presses that change something (Save details, Save preferences, Resend waiver email...), each with its
  * press key (lib/account/writes.ts, `PressKeys`): `send(press, sent, write)` sends `sent` (what the press sends, to
  * tell the same press from a new one) under the key for `press`, with the signed-in customer's login. One press at a
- * time: `busy` names the one on its way, and `send` does nothing while one is (its answer is `null`). A login the
- * Worker won't take makes the frame ask again who is signed in (AccountShell then asks them to sign in), as a read does.
+ * time: `busy` names the one on its way, and `send` does nothing while one is (its answer is `null`), so W92e2: the
+ * page shows its other presses unavailable meanwhile (`othersBusy`: a Button disabled, a PressLink `unavailable`), and
+ * none is lost unseen. A login the Worker won't take makes the frame ask again who is signed in (AccountShell then asks
+ * them to sign in), as a read does.
  */
 export function useAccountPress(token: () => Promise<string | null> = loginToken): {
   busy: string | null
+  /** W92e2: whether another of the page's presses (not `press`) is on its way: `press` can't be sent until it is done. */
+  othersBusy: (press: string) => boolean
   send: <Answer>(press: string, sent: unknown, write: (login: string, key: string) => Promise<AccountWrite<Answer>>) => Promise<AccountWrite<Answer> | null>
 } {
   const account = useAccount()
@@ -54,5 +58,7 @@ export function useAccountPress(token: () => Promise<string | null> = loginToken
     [account, token]
   )
 
-  return { busy, send }
+  const othersBusy = useCallback((press: string) => busy !== null && busy !== press, [busy])
+
+  return { busy, othersBusy, send }
 }

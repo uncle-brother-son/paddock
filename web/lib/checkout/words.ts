@@ -279,4 +279,6 @@ export const INFO_NOTES = {
   mobile: { name: 'About mobile number', words: 'Only used if we need to reach you about your booking.' },
   dateOfBirth: { name: 'About date of birth', words: 'Everyone using the sauna and cold plunges must be 18 or over. We only ask once.' },
   securityCode: { name: 'About security code', words: 'The 3 digits on the back of your card (4 on the front for American Express).' },
+  /** W92e2 (WQ205, Wayne's words): the country field's, at the checkout and on the account's address form. */
+  country: { name: 'About country', words: 'We deliver in the UK only.' },
 } as const

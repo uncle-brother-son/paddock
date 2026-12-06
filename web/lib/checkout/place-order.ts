@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 import type { BagQuoteInput } from '@/contracts/bag'
 import { websiteOrderRefusalReasonSchema, type CustomerOrderInput, type GuestOrderInput, type WebsiteOrderRefusalReason } from '@/contracts/website-order'
+import { newPressKey } from '@/lib/press-key'
 import { removePaid, type BagItem } from '@/lib/shop/bag'
 
 import { ORDER_ADDRESS, settleAddress, TURNSTILE_HEADER } from './api'
@@ -175,7 +176,7 @@ export type PressDeps = {
 
 const DEPS: PressDeps = {
   fetch: (address, init) => fetch(address, init),
-  newKey: () => crypto.randomUUID(),
+  newKey: newPressKey,
   storage: browserStorage,
   wait: (ms) => new Promise((done) => setTimeout(done, ms)),
   now: () => Date.now(),
