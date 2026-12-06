@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { BOOK_ADDRESS, isBookAddress, linkHref } from '@/lib/sanity/links'
 
-import { animatesHistoryStep, arriveInPlace, hashId, INFO_MENU, INFO_MENU_LEAVES, INFO_PAGE, isWhollyInWindow, keepAcrossPages, keepsInfoMenu, PAGE_AT_ONCE, PAGE_AT_ONCE_TYPES, PAGE_IN, PAGE_IN_ABOVE, PAGE_KEEPS, PAGE_LEAVING, PAGE_OUT, PAGE_OUT_SURFACES, PAGE_SURFACE, PAGE_TRANSITION, PAGE_TRANSITION_TYPES, pageOf, takeArrivalInPlace } from './page-transition'
+import { ACCOUNT_MENU, ACCOUNT_MENU_LEAVES, ACCOUNT_PAGE, animatesHistoryStep, arriveInPlace, hashId, INFO_MENU, INFO_MENU_LEAVES, INFO_PAGE, isWhollyInWindow, keepAcrossPages, menuPagesBetween, PAGE_AT_ONCE, PAGE_AT_ONCE_TYPES, PAGE_IN, PAGE_IN_ABOVE, PAGE_KEEPS, PAGE_LEAVING, PAGE_OUT, PAGE_OUT_SURFACES, PAGE_SURFACE, PAGE_TRANSITION, PAGE_TRANSITION_TYPES, pageOf, settleKeptAcrossPages, takeArrivalInPlace } from './page-transition'
 import { DURATION_LONG, DURATION_SHORT } from './tokens'
 
 // Brief W73b, item 5 (WQ20), and W78a (WQ67, WQ68): the page transition is on every link from page to page inside
@@ -277,9 +277,9 @@ describe('the movement, in the stylesheet', () => {
   it('the window itself is never a picture: a navigation with no page transition (a colour swatch) swaps at once', () => {
     expect(css).toMatch(/\n:root \{\s*view-transition-name: none;\s*\}/)
     // Only the two pages, the header, the menu and the bag have a place in a view transition; and (W90c5, WQ167) the
-    // info pages' menu, between two info pages only.
+    // info pages' menu, between two info pages only; and (W92e3, WQ207) the account's menu, between two account pages.
     const named = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/view-transition-name: ([a-z-]+);/g)].map(([, name]) => name).sort()
-    expect(named).toEqual(['frame-bag', 'frame-header', 'frame-menu', 'info-menu', 'none'])
+    expect(named).toEqual(['account-menu', 'frame-bag', 'frame-header', 'frame-menu', 'info-menu', 'none'])
   })
 
   // W90c5 (WQ167): from one info page to another the info pages' menu stays where it is, and only the rest of the
@@ -287,16 +287,22 @@ describe('the movement, in the stylesheet', () => {
   // Moving between info pages stories, and the site (briefs/W90c5-logs/tools/info-transition.cjs in the staff app's repo).
   describe('WQ167: between two info pages the info menu stays where it is', () => {
     const rules = css.replace(/\/\*[\s\S]*?\*\//g, '')
+    // The menu each set of pages draws: the info pages' (components/info/InfoMenu.tsx) and (W92e3) the account's
+    // (components/modules/account/AccountNav.tsx). Checked against the components below.
+    const INFO_MENU_DRAWN = '[data-info="menu"]'
+    const ACCOUNT_NAV_DRAWN = '[data-account="nav"]'
 
     it('only a change from one info page to another keeps it: a menu link, a footer link, Back and Forward alike', () => {
-      expect(keepsInfoMenu('/info/terms-and-conditions', '/info/privacy-policy')).toBe(true)
-      expect(keepsInfoMenu('/info/privacy-policy', '/info/terms-and-conditions')).toBe(true)
-      // To or from any other page: the home page, a content page, the shop, the checkout.
-      expect([keepsInfoMenu('/info/privacy-policy', '/'), keepsInfoMenu('/', '/info/privacy-policy'), keepsInfoMenu('/info/privacy-policy', '/shop'), keepsInfoMenu('/exclusive-hire', '/info/terms-and-conditions'), keepsInfoMenu('/checkout', '/info/health-and-safety')]).toEqual([false, false, false, false, false])
+      // W92e3 (WQ207): the rule is MENU_PAGES's now (the account's pages beside the info pages'); for these, as it was.
+      const keeps = (from: string, to: string) => menuPagesBetween(from, to)?.kept ?? null
+      expect(keeps('/info/terms-and-conditions', '/info/privacy-policy')).toBe(INFO_MENU)
+      expect(keeps('/info/privacy-policy', '/info/terms-and-conditions')).toBe(INFO_MENU)
+      // To or from any other page: the home page, a content page, the shop, the checkout; (W92e3) the account.
+      expect([keeps('/info/privacy-policy', '/'), keeps('/', '/info/privacy-policy'), keeps('/info/privacy-policy', '/shop'), keeps('/exclusive-hire', '/info/terms-and-conditions'), keeps('/checkout', '/info/health-and-safety'), keeps('/info/privacy-policy', '/account'), keeps('/account/bookings', '/info/terms-and-conditions')]).toEqual([null, null, null, null, null, null, null])
       // Neither is an info page; and an address that only looks like one.
-      expect([keepsInfoMenu('/', '/shop'), keepsInfoMenu('/info', '/info/privacy-policy'), keepsInfoMenu('/info/privacy-policy', '/info/privacy-policy/more'), keepsInfoMenu('/information/a', '/info/b')]).toEqual([false, false, false, false])
+      expect([keeps('/', '/shop'), keeps('/info', '/info/privacy-policy'), keeps('/info/privacy-policy', '/info/privacy-policy/more'), keeps('/information/a', '/info/b')]).toEqual([null, null, null, null])
       // The same page is no change of page.
-      expect(keepsInfoMenu('/info/privacy-policy', '/info/privacy-policy')).toBe(false)
+      expect(keeps('/info/privacy-policy', '/info/privacy-policy')).toBe(null)
     })
 
     // It can only stay where it is seen: on the page being left, and on the page coming in.
@@ -310,9 +316,10 @@ describe('the movement, in the stylesheet', () => {
     it('<html> says so just before the page is left, from the two addresses and the menu of the page being left', () => {
       const rule = read('lib/motion/page-transition.ts')
       // W90c9 (WQ172): between two info pages something is always said: the menu kept, or (out of the window) the fade alone.
-      expect(rule).toMatch(/export function keepAcrossPages\(leaving: HTMLElement, from: string, to: string\): void \{\s*const root = document\.documentElement\s*if \(!keepsInfoMenu\(from, to\)\) root\.removeAttribute\(PAGE_KEEPS\)\s*else root\.setAttribute\(PAGE_KEEPS, menuInWindow\(leaving\.querySelector\(INFO_MENU_ELEMENT\)\) \? INFO_MENU : INFO_PAGE\)\s*\}/)
+      expect(rule).toMatch(/export function keepAcrossPages\(leaving: HTMLElement, from: string, to: string\): void \{\s*const root = document\.documentElement\s*const pages = menuPagesBetween\(from, to\)\s*if \(!pages\) root\.removeAttribute\(PAGE_KEEPS\)\s*else root\.setAttribute\(PAGE_KEEPS, menuInWindow\(leaving\.querySelector\(pages\.menu\)\) \? pages\.kept : pages\.fades\)\s*\}/)
       expect(rule).toContain('const menuInWindow = (menu: Element | null): boolean => menu !== null && isWhollyInWindow(menu.getBoundingClientRect(), document.documentElement.clientHeight)')
-      expect(rule).toContain("const INFO_MENU_ELEMENT = '[data-info=\"menu\"]'")
+      // W92e3 (WQ207): the info pages' row is what the rule held for them before: their menu and their three words.
+      expect(rule).toContain(`{ has: isInfoPagePath, menu: '[data-info="menu"]', kept: INFO_MENU, leaves: INFO_MENU_LEAVES, fades: INFO_PAGE },`)
       expect([PAGE_KEEPS, INFO_MENU, INFO_MENU_LEAVES, INFO_PAGE]).toEqual(['data-page-keeps', 'info-menu', 'info-menu-leaves', 'info-page'])
       // Said where the page is told it is leaving: before React changes the document, so before the browser pictures it.
       const stageCode = read('components/frame/PageTransition.tsx')
@@ -328,11 +335,12 @@ describe('the movement, in the stylesheet', () => {
         vi.unstubAllGlobals()
       })
 
-      const said = (from: string, to: string, menu: { top: number; bottom: number } | null, before: string | null = null): string | null => {
+      /** `drawn`: the menu the page being left draws (W92e3: the info pages' by default; the account's, AccountNav). */
+      const said = (from: string, to: string, menu: { top: number; bottom: number } | null, before: string | null = null, drawn = INFO_MENU_DRAWN): string | null => {
         const attributes = new Map<string, string>(before === null ? [] : [[PAGE_KEEPS, before]])
         const root = { clientHeight: 900, getAttribute: (name: string) => attributes.get(name) ?? null, setAttribute: (name: string, value: string) => attributes.set(name, value), removeAttribute: (name: string) => attributes.delete(name) }
         vi.stubGlobal('document', { documentElement: root })
-        const leaving = { querySelector: (selector: string) => (selector === '[data-info="menu"]' && menu ? { getBoundingClientRect: () => menu } : null) }
+        const leaving = { querySelector: (selector: string) => (selector === drawn && menu ? { getBoundingClientRect: () => menu } : null) }
         keepAcrossPages(leaving as unknown as HTMLElement, from, to)
         return root.getAttribute(PAGE_KEEPS)
       }
@@ -359,12 +367,71 @@ describe('the movement, in the stylesheet', () => {
 
       it('what the last change said never outlives the next one', () => {
         expect([said(TERMS, '/', AT_REST, INFO_PAGE), said(TERMS, PRIVACY, AT_REST, INFO_PAGE), said(TERMS, PRIVACY, GONE_UP, INFO_MENU), said(TERMS, PRIVACY, GONE_UP, INFO_MENU_LEAVES)]).toEqual([null, INFO_MENU, INFO_PAGE, INFO_PAGE])
+        // W92e3: nor what was said between two account pages, or for them after two info pages.
+        expect([said(TERMS, PRIVACY, AT_REST, ACCOUNT_MENU), said(TERMS, '/', AT_REST, ACCOUNT_PAGE), said('/account', '/account/orders', AT_REST, INFO_MENU, ACCOUNT_NAV_DRAWN), said('/account', '/', AT_REST, ACCOUNT_MENU_LEAVES, ACCOUNT_NAV_DRAWN)]).toEqual([INFO_MENU, null, ACCOUNT_MENU, null])
+      })
+
+      // W92e3 (WQ207): the account's pages, the same rule with the account's menu and words. A desktop's menu is sticky
+      // where it rests (160 to 411 of 900), so it is in the window wherever the page is scrolled; a phone's Select is
+      // under the header (73 to 115) until the page is scrolled past it.
+      const ACCOUNT_AT_REST = { top: 160, bottom: 411 }
+      const SELECT = { top: 73, bottom: 115 }
+      const SELECT_GONE_UP = { top: -527, bottom: -485 }
+      it.each([
+        ['a section in the menu (Dashboard to Bookings)', '/account', '/account/bookings', ACCOUNT_AT_REST, ACCOUNT_NAV_DRAWN, ACCOUNT_MENU],
+        ['a list to one of its items (a booking\'s page)', '/account/bookings', '/account/bookings/booking-1', ACCOUNT_AT_REST, ACCOUNT_NAV_DRAWN, ACCOUNT_MENU],
+        ['an item back to its list', '/account/orders/order-10482', '/account/orders', ACCOUNT_AT_REST, ACCOUNT_NAV_DRAWN, ACCOUNT_MENU],
+        ['Close account (Preferences\') to Preferences', '/account/close', '/account/preferences', ACCOUNT_AT_REST, ACCOUNT_NAV_DRAWN, ACCOUNT_MENU],
+        ['a phone\'s Select, under the header', '/account', '/account/orders', SELECT, ACCOUNT_NAV_DRAWN, ACCOUNT_MENU],
+        ['a phone scrolled past its Select (a link in the page)', '/account/bookings', '/account/bookings/booking-2', SELECT_GONE_UP, ACCOUNT_NAV_DRAWN, ACCOUNT_PAGE],
+        ['no menu on the page being left (signing in; a section not seen, on its way to /account)', '/account/events', '/account', null, ACCOUNT_NAV_DRAWN, ACCOUNT_PAGE],
+        ['only the info pages\' menu found: it is not the account\'s', '/account', '/account/orders', ACCOUNT_AT_REST, INFO_MENU_DRAWN, ACCOUNT_PAGE],
+        ['the account to the home page (Log out)', '/account', '/', ACCOUNT_AT_REST, ACCOUNT_NAV_DRAWN, null],
+        ['the account to an info page', '/account/details', '/info/privacy-policy', ACCOUNT_AT_REST, ACCOUNT_NAV_DRAWN, null],
+        ['an info page to the account', '/info/terms-and-conditions', '/account', AT_REST, INFO_MENU_DRAWN, null],
+        ['an address that is no section, on its way to /account', '/account/nowhere', '/account', null, ACCOUNT_NAV_DRAWN, null],
+        ['the same account page', '/account/orders', '/account/orders', ACCOUNT_AT_REST, ACCOUNT_NAV_DRAWN, null],
+      ])('account: %s', (_, from, to, menu, drawn, expected) => {
+        expect(said(from, to, menu, null, drawn)).toBe(expected)
+      })
+    })
+
+    // Run for real against a stand-in window 900px high: once the new page is in, only a menu kept is looked at again.
+    describe('once the new page is in: a menu kept stays kept only if the new page\'s is in the window', () => {
+      afterEach(() => {
+        vi.unstubAllGlobals()
+      })
+
+      const settled = (before: string | null, menu: { top: number; bottom: number } | null, drawn: string): string | null => {
+        const attributes = new Map<string, string>(before === null ? [] : [[PAGE_KEEPS, before]])
+        const root = { clientHeight: 900, getAttribute: (name: string) => attributes.get(name) ?? null, setAttribute: (name: string, value: string) => attributes.set(name, value), removeAttribute: (name: string) => attributes.delete(name) }
+        // Only the page coming in is asked (the one not leaving), and only for the menu its pages draw.
+        const arriving = `[data-page-transition]:not([${PAGE_LEAVING}]) ${drawn}`
+        vi.stubGlobal('document', { documentElement: root, querySelector: (selector: string) => (selector === arriving && menu ? { getBoundingClientRect: () => menu } : null) })
+        settleKeptAcrossPages()
+        return root.getAttribute(PAGE_KEEPS)
+      }
+      const IN = { top: 160, bottom: 411 }
+      const OUT = { top: -1786, bottom: -1744 }
+
+      it.each([
+        ['the info menu kept, the new page\'s in the window', INFO_MENU, IN, INFO_MENU_DRAWN, INFO_MENU],
+        ['the info menu kept, the new page\'s out of it (Back to a page left at its foot)', INFO_MENU, OUT, INFO_MENU_DRAWN, INFO_MENU_LEAVES],
+        ['W92e3: the account\'s menu kept, the new page\'s in the window', ACCOUNT_MENU, IN, ACCOUNT_NAV_DRAWN, ACCOUNT_MENU],
+        ['W92e3: the account\'s menu kept, the new page\'s out of it', ACCOUNT_MENU, OUT, ACCOUNT_NAV_DRAWN, ACCOUNT_MENU_LEAVES],
+        ['W92e3: the account\'s menu kept, no menu on the new page', ACCOUNT_MENU, null, ACCOUNT_NAV_DRAWN, ACCOUNT_MENU_LEAVES],
+        ['the fade alone stays as it was said (info)', INFO_PAGE, OUT, INFO_MENU_DRAWN, INFO_PAGE],
+        ['the fade alone stays as it was said (account)', ACCOUNT_PAGE, OUT, ACCOUNT_NAV_DRAWN, ACCOUNT_PAGE],
+        ['nothing said stays so', null, OUT, ACCOUNT_NAV_DRAWN, null],
+      ])('%s', (_, before, menu, drawn, expected) => {
+        expect(settled(before, menu, drawn)).toBe(expected)
       })
     })
 
     it('once the new page is in and the window is where it will be, a menu kept stays kept only if the new page\'s is in the window', () => {
       const rule = read('lib/motion/page-transition.ts')
-      expect(rule).toMatch(/export function settleKeptAcrossPages\(\): void \{\s*const root = document\.documentElement\s*if \(root\.getAttribute\(PAGE_KEEPS\) !== INFO_MENU\) return\s*if \(!menuInWindow\(document\.querySelector\(`\[data-page-transition\]:not\(\[\$\{PAGE_LEAVING\}\]\) \$\{INFO_MENU_ELEMENT\}`\)\)\) root\.setAttribute\(PAGE_KEEPS, INFO_MENU_LEAVES\)\s*\}/)
+      // W92e3 (WQ207): for whichever set of pages kept its menu (the truth table above runs it for both).
+      expect(rule).toMatch(/export function settleKeptAcrossPages\(\): void \{\s*const root = document\.documentElement\s*const pages = MENU_PAGES\.find\(\(some\) => some\.kept === root\.getAttribute\(PAGE_KEEPS\)\)\s*if \(!pages\) return\s*if \(!menuInWindow\(document\.querySelector\(`\[data-page-transition\]:not\(\[\$\{PAGE_LEAVING\}\]\) \$\{pages\.menu\}`\)\)\) root\.setAttribute\(PAGE_KEEPS, pages\.leaves\)\s*\}/)
       // After the window has been put where this page is seen (a link's top; where Back or Forward left it), in the
       // same moment, which is before the browser pictures the new page.
       const arrival = read('components/frame/PageTransition.tsx')
@@ -379,28 +446,45 @@ describe('the movement, in the stylesheet', () => {
       expect(read('components/info/InfoMenu.tsx')).toContain('<nav aria-label="Information" data-info="menu">')
       expect(read('components/info/InfoMenu.tsx')).not.toMatch(/view-transition|viewTransition/)
       expect(read('components/info/InfoPageView.tsx')).not.toMatch(/view-transition|viewTransition/)
+      // W92e3 (WQ207): the account's the same way, its own name, only while <html> says `account-menu`.
+      expect(rules).toMatch(/\[data-page-keeps="account-menu"\] \[data-account="nav"\] \{\s*view-transition-name: account-menu;\s*\}/)
+      expect(rules.match(/view-transition-name: account-menu;/g)).toHaveLength(1)
+      expect(read('components/modules/account/AccountNav.tsx')).toContain('<nav aria-label="Account" data-account="nav">')
+      expect(read('lib/motion/page-transition.ts')).toContain(`{ has: (path) => sectionOf(path) !== null, menu: '[data-account="nav"]', kept: ACCOUNT_MENU, leaves: ACCOUNT_MENU_LEAVES, fades: ACCOUNT_PAGE },`)
+      expect([ACCOUNT_MENU, ACCOUNT_MENU_LEAVES, ACCOUNT_PAGE]).toEqual(['account-menu', 'account-menu-leaves', 'account-page'])
+      for (const file of ['components/modules/account/AccountNav.tsx', 'components/account/AccountShell.tsx']) expect(read(file).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')).not.toMatch(/view-transition|viewTransition/)
     })
 
+    // W92e3 (WQ207): each rule for the info pages' menu names the account's beside it, with the same declarations, so
+    // the info pages' rules are as they were (the selector before the comma is theirs, unchanged).
+    const BOTH = (part: string) => new RegExp(`\\[data-page-keeps="info-menu"\\]::view-transition-${part}\\(info-menu\\),\\s*\\[data-page-keeps="account-menu"\\]::view-transition-${part}\\(account-menu\\) \\{`)
+
     it('its layer is above the two pages, shows the new page\'s menu live, and moves (when it has anywhere to go) with the page transition\'s own duration and curve', () => {
-      expect(rules).toMatch(/\[data-page-keeps="info-menu"\]::view-transition-group\(info-menu\) \{\s*animation-duration: var\(--duration-long\);\s*animation-timing-function: var\(--ease-smooth\);\s*z-index: 1;\s*\}/)
-      expect(rules).toMatch(/\[data-page-keeps="info-menu"\]::view-transition-old\(info-menu\) \{\s*display: none;\s*\}/)
-      expect(rules).toMatch(/\[data-page-keeps="info-menu"\]::view-transition-new\(info-menu\) \{\s*animation: none;\s*\}/)
+      expect(rules).toMatch(new RegExp(`${BOTH('group').source}\\s*animation-duration: var\\(--duration-long\\);\\s*animation-timing-function: var\\(--ease-smooth\\);\\s*z-index: 1;\\s*\\}`))
+      expect(rules).toMatch(new RegExp(`${BOTH('old').source}\\s*display: none;\\s*\\}`))
+      expect(rules).toMatch(new RegExp(`${BOTH('new').source}\\s*animation: none;\\s*\\}`))
     })
 
     it('a menu kept from the page being left, with none in the window to show in its place, goes as its page does (W90c8: fades out with it)', () => {
-      expect(rules).toMatch(/\[data-page-keeps="info-menu-leaves"\]::view-transition-old\(info-menu\) \{\s*animation: page-fade-out var\(--duration-short\) var\(--ease-smooth\) both;\s*\}/)
+      expect(rules).toMatch(/\[data-page-keeps="info-menu-leaves"\]::view-transition-old\(info-menu\),\s*\[data-page-keeps="account-menu-leaves"\]::view-transition-old\(account-menu\) \{\s*animation: page-fade-out var\(--duration-short\) var\(--ease-smooth\) both;\s*\}/)
       // Its layer is given nothing else then: no place above the page coming in. (Its other two mentions are the two
-      // pages' fades, W90c8 below.)
+      // pages' fades, W90c8 below.) The account's the same.
       expect(rules.match(/\[data-page-keeps="info-menu-leaves"\]::view-transition-[a-z]+\(info-menu\)/g)).toHaveLength(1)
       expect(rules.match(/\[data-page-keeps="info-menu-leaves"\]/g)).toHaveLength(3)
+      expect(rules.match(/\[data-page-keeps="account-menu-leaves"\]::view-transition-[a-z]+\(account-menu\)/g)).toHaveLength(1)
+      expect(rules.match(/\[data-page-keeps="account-menu-leaves"\]/g)).toHaveLength(3)
     })
 
     it('W90c9 (WQ172): with the menu out of the window on the page being left it is no layer, and fades with its page', () => {
       // `info-page` gives the menu no name and its layer nothing: its only two mentions are the two pages' fades (below).
       expect(rules.match(/\[data-page-keeps="info-page"\]/g)).toHaveLength(2)
       expect(rules).not.toMatch(/\[data-page-keeps="info-page"\][^{]*(info-menu|data-info)/)
-      // Once the new page is in, only a menu kept is looked at again: the fade alone stays as it was said.
-      expect(read('lib/motion/page-transition.ts')).toContain('if (root.getAttribute(PAGE_KEEPS) !== INFO_MENU) return')
+      // W92e3: `account-page` the same for the account's menu.
+      expect(rules.match(/\[data-page-keeps="account-page"\]/g)).toHaveLength(2)
+      expect(rules).not.toMatch(/\[data-page-keeps="account-page"\][^{]*(account-menu|data-account)/)
+      // Once the new page is in, only a menu kept is looked at again: the fade alone stays as it was said (the
+      // truth table above: `info-page` and `account-page` stay).
+      expect(read('lib/motion/page-transition.ts')).toContain('const pages = MENU_PAGES.find((some) => some.kept === root.getAttribute(PAGE_KEEPS))')
     })
   })
 
@@ -414,15 +498,16 @@ describe('the movement, in the stylesheet', () => {
 
     // W90c9 (WQ172): and `info-page`, the third: every change from one info page to another says one of the three.
     it('only while <html> says the menu stays, leaves with its page, or (WQ172) was out of the window: from one info page to another', () => {
-      const out = /\[data-page-keeps="info-menu"\]::view-transition-old\(\.page-out\),\s*\[data-page-keeps="info-menu-leaves"\]::view-transition-old\(\.page-out\),\s*\[data-page-keeps="info-page"\]::view-transition-old\(\.page-out\)/
-      const into = /\[data-page-keeps="info-menu"\]::view-transition-new\(\.page-in\),\s*\[data-page-keeps="info-menu-leaves"\]::view-transition-new\(\.page-in\),\s*\[data-page-keeps="info-page"\]::view-transition-new\(\.page-in\)/
+      // W92e3 (WQ207): and the same three for the account's pages, named after the info pages' in each rule.
+      const out = /\[data-page-keeps="info-menu"\]::view-transition-old\(\.page-out\),\s*\[data-page-keeps="info-menu-leaves"\]::view-transition-old\(\.page-out\),\s*\[data-page-keeps="info-page"\]::view-transition-old\(\.page-out\),\s*\[data-page-keeps="account-menu"\]::view-transition-old\(\.page-out\),\s*\[data-page-keeps="account-menu-leaves"\]::view-transition-old\(\.page-out\),\s*\[data-page-keeps="account-page"\]::view-transition-old\(\.page-out\)/
+      const into = /\[data-page-keeps="info-menu"\]::view-transition-new\(\.page-in\),\s*\[data-page-keeps="info-menu-leaves"\]::view-transition-new\(\.page-in\),\s*\[data-page-keeps="info-page"\]::view-transition-new\(\.page-in\),\s*\[data-page-keeps="account-menu"\]::view-transition-new\(\.page-in\),\s*\[data-page-keeps="account-menu-leaves"\]::view-transition-new\(\.page-in\),\s*\[data-page-keeps="account-page"\]::view-transition-new\(\.page-in\)/
       // Out over the short duration at once; in over the short duration once out is done: 320 ms, then 320 ms.
       expect(ruleFor(out)).toBe('animation: page-fade-out var(--duration-short) var(--ease-smooth) both;')
       expect(ruleFor(into)).toBe('animation: page-fade-in var(--duration-short) var(--ease-smooth) var(--duration-short) both;')
       // Nothing else names the two fades, and nothing else changes either page's picture for a page kept.
       expect(rules.match(/animation: page-fade-out /g)).toHaveLength(2)
       expect(rules.match(/animation: page-fade-in /g)).toHaveLength(1)
-      expect(rules.match(/\[data-page-keeps="[a-z-]+"\]::view-transition-(old|new|group)\(\.page-(out|in)\)/g)).toHaveLength(6)
+      expect(rules.match(/\[data-page-keeps="[a-z-]+"\]::view-transition-(old|new|group)\(\.page-(out|in)\)/g)).toHaveLength(12)
     })
 
     it('opacity only: no movement out or in, no clip, no mask', () => {
@@ -435,7 +520,7 @@ describe('the movement, in the stylesheet', () => {
 
     it('the two together take the long duration, which the menu\'s layer (still, or gliding) takes too; no new numbers', () => {
       expect(DURATION_SHORT * 2).toBe(DURATION_LONG)
-      expect(rules).toMatch(/\[data-page-keeps="info-menu"\]::view-transition-group\(info-menu\) \{\s*animation-duration: var\(--duration-long\);/)
+      expect(rules).toMatch(/\[data-page-keeps="info-menu"\]::view-transition-group\(info-menu\),\s*\[data-page-keeps="account-menu"\]::view-transition-group\(account-menu\) \{\s*animation-duration: var\(--duration-long\);/)
     })
 
     it('to or from any other page, the page transition is as it was; the still background of the page going is untouched', () => {

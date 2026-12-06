@@ -1184,20 +1184,21 @@ describe('round trips (about 20 ms each through Hyperdrive)', () => {
   }
 
   // The route, T1 as W09 counted it, the one Stripe call (no database), then T2: BEGIN with the time
-  // limits, the order's lock, the statement that marks it paid, its audit row, COMMIT.
+  // limits, the order's lock, the customer's lock (W92e3, the W92e2 review's S1: every T2, straight after the order's),
+  // the statement that marks it paid, its audit row, COMMIT.
   const ROUTE_START = ['SELECT id,', 'INSERT INTO']
   const T1 = ['BEGIN; SELECT', 'SELECT s.ids', 'WITH london', 'WITH clock', 'WITH clock', 'WITH clock', 'COMMIT']
-  const T2 = ['BEGIN; SELECT', 'SELECT o.customer_id,', 'WITH paid', 'WITH clock', 'COMMIT']
+  const T2 = ['BEGIN; SELECT', 'SELECT o.customer_id,', 'SELECT id', 'WITH paid', 'WITH clock', 'COMMIT']
   // W19 (W17 review S2): the undo locks the order's booking straight after the order ('SELECT id').
   const UNDO = ['BEGIN; SELECT', 'SELECT customer_id,', 'SELECT id', 'WITH l', 'SELECT s.ids', 'WITH capacity', 'WITH clock', 'COMMIT']
   // W14 (W13c review L1): the stored answer in a transaction of its own, under the 8 s statement limit.
   const ROUTE_END = ['BEGIN; SELECT', 'UPDATE api_idempotency', 'COMMIT']
 
-  it('a card booking with an add-on and products: 17, of which T2 is 5', async () => {
+  it('a card booking with an add-on and products: 18, of which T2 is 6', async () => {
     const { answer, statements, stripe } = await counted(cardBasket)
     expect(answer.body.ok).toBe(true)
     expect(statements).toEqual([...ROUTE_START, ...T1, ...T2, ...ROUTE_END])
-    expect(statements).toHaveLength(17)
+    expect(statements).toHaveLength(18)
     expect(stripe.calls).toHaveLength(1)
   })
 

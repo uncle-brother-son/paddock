@@ -1,3 +1,4 @@
+import { sectionOf } from '@/lib/account/sections'
 import { isInfoPagePath } from '@/lib/routes/info'
 import { BOOK_ADDRESS } from '@/lib/sanity/links'
 
@@ -109,6 +110,13 @@ export function leavePage(page: HTMLElement): void {
 // W90c9 (WQ172): every change from one info page to another fades, the one with the menu out of the window on the page
 // being left too. <html> then says `info-page`: the menu is no layer (it is part of its page and fades with it), and
 // the two pages fade as above. To or from any other page nothing is said, as before.
+//
+// W92e3 (WQ207): the account's pages move as the info pages do. From one account page to another (a section in its
+// menu, a list to one of its items and back, Back and Forward) the account's menu (AccountNav; on a phone the section
+// Select) stays where it is, and the rest of the page fades out, then the new one fades in; to or from any other page
+// the whole page moves, the menu with it, as before. It is the rule above, for each set of pages with a menu that stays
+// (`MENU_PAGES`): each set has its own three words for <html> and its own layer, so between two info pages <html>
+// says, and the stylesheet draws, exactly what it did.
 
 /** On <html>: what stays in place across the page change now under way, from just before the page is left until the next change of page. */
 export const PAGE_KEEPS = 'data-page-keeps'
@@ -122,11 +130,38 @@ export const INFO_MENU_LEAVES = 'info-menu-leaves'
 /** What `PAGE_KEEPS` says between two info pages when the menu is not wholly in the window on the page being left: no layer, the pages fade (WQ172). */
 export const INFO_PAGE = 'info-page'
 
-/** The menu an info page draws (components/info/InfoMenu.tsx). */
-const INFO_MENU_ELEMENT = '[data-info="menu"]'
+/** W92e3 (WQ207): the account's menu, as `PAGE_KEEPS` names it and as its layer is named; then its leaving, and the fade alone, as the info pages' three. */
+export const ACCOUNT_MENU = 'account-menu'
+export const ACCOUNT_MENU_LEAVES = 'account-menu-leaves'
+export const ACCOUNT_PAGE = 'account-page'
 
-/** WQ167: whether a change from the page at `from` to the page at `to` can keep the info pages' menu still: both are info pages. */
-export const keepsInfoMenu = (from: string, to: string): boolean => from !== to && isInfoPagePath(from) && isInfoPagePath(to)
+/** A set of pages whose menu stays where it is from one of them to another, and what `PAGE_KEEPS` says for them. */
+export type MenuPages = {
+  /** Whether the page at a path is one of them. */
+  has: (path: string) => boolean
+  /** The menu each of them draws. */
+  menu: string
+  /** The menu kept (its layer's name too); the menu leaving as its page does; the pages' fade alone. */
+  kept: string
+  leaves: string
+  fades: string
+}
+
+/**
+ * The info pages, with their menu (components/info/InfoMenu.tsx); and (W92e3, WQ207) every page of the account's
+ * sections, a detail page with its section's (lib/account/sections.ts), with the account's menu
+ * (components/modules/account/AccountNav.tsx).
+ */
+const MENU_PAGES: readonly MenuPages[] = [
+  { has: isInfoPagePath, menu: '[data-info="menu"]', kept: INFO_MENU, leaves: INFO_MENU_LEAVES, fades: INFO_PAGE },
+  { has: (path) => sectionOf(path) !== null, menu: '[data-account="nav"]', kept: ACCOUNT_MENU, leaves: ACCOUNT_MENU_LEAVES, fades: ACCOUNT_PAGE },
+]
+
+/**
+ * WQ167, WQ207: the pages a change from the page at `from` to the page at `to` stays among, so that their menu can stay
+ * still: both info pages, or both the account's. Null for any other change, and for the same page (no change of page).
+ */
+export const menuPagesBetween = (from: string, to: string): MenuPages | null => (from === to ? null : (MENU_PAGES.find((pages) => pages.has(from) && pages.has(to)) ?? null))
 
 /** Whether a box (its top and bottom down the window) is wholly in a window of that height. */
 export const isWhollyInWindow = (box: { top: number; bottom: number }, windowHeight: number): boolean => box.top >= 0 && box.bottom <= windowHeight
@@ -135,25 +170,27 @@ const menuInWindow = (menu: Element | null): boolean => menu !== null && isWholl
 
 /**
  * The page at `from` is about to give way to the page at `to`; `leaving` is the page being left, still in the
- * document. Says on <html> what stays in place between the two, or that nothing does: the info menu, when both are
- * info pages and the menu is wholly in the window; the info page's fade alone (WQ172), when both are info pages and it
- * is not. Call it where `leavePage` is called, before the browser takes its picture of the page being left.
+ * document. Says on <html> what stays in place between the two, or that nothing does: their menu, when both are info
+ * pages (or both the account's) and the menu is wholly in the window; their fade alone (WQ172), when it is not. Call it
+ * where `leavePage` is called, before the browser takes its picture of the page being left.
  */
 export function keepAcrossPages(leaving: HTMLElement, from: string, to: string): void {
   const root = document.documentElement
-  if (!keepsInfoMenu(from, to)) root.removeAttribute(PAGE_KEEPS)
-  else root.setAttribute(PAGE_KEEPS, menuInWindow(leaving.querySelector(INFO_MENU_ELEMENT)) ? INFO_MENU : INFO_PAGE)
+  const pages = menuPagesBetween(from, to)
+  if (!pages) root.removeAttribute(PAGE_KEEPS)
+  else root.setAttribute(PAGE_KEEPS, menuInWindow(leaving.querySelector(pages.menu)) ? pages.kept : pages.fades)
 }
 
 /**
- * The new page is in and the window is where it will be, and the browser has not pictured the new page yet. If the
- * info menu was kept and the new page's is not wholly in the window, it is not kept after all: the new page's menu is
- * part of its page, and the old one leaves as its page does.
+ * The new page is in and the window is where it will be, and the browser has not pictured the new page yet. If a
+ * menu was kept and the new page's is not wholly in the window, it is not kept after all: the new page's menu is part
+ * of its page, and the old one leaves as its page does.
  */
 export function settleKeptAcrossPages(): void {
   const root = document.documentElement
-  if (root.getAttribute(PAGE_KEEPS) !== INFO_MENU) return
-  if (!menuInWindow(document.querySelector(`[data-page-transition]:not([${PAGE_LEAVING}]) ${INFO_MENU_ELEMENT}`))) root.setAttribute(PAGE_KEEPS, INFO_MENU_LEAVES)
+  const pages = MENU_PAGES.find((some) => some.kept === root.getAttribute(PAGE_KEEPS))
+  if (!pages) return
+  if (!menuInWindow(document.querySelector(`[data-page-transition]:not([${PAGE_LEAVING}]) ${pages.menu}`))) root.setAttribute(PAGE_KEEPS, pages.leaves)
 }
 
 // W78a (WQ68): the browser's Back and Forward are animated as a link is. Two things stand in the way, and

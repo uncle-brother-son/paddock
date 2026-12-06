@@ -17,6 +17,8 @@
 // come (LOCK_ORDER's `booking`, before the customer), and a changed name renames the customer's own place on them and
 // on their event bookings still to come (held after the customer, LOCK_ORDER's `event_booking`), in the same
 // transaction, with how many on the audit row. Past and cancelled ones keep the name they were booked under.
+// W92e3 (the W92e2 review's S2 and S4): Save details runs its transaction once more after Postgres ends it in a deadlock,
+// and runs again (twice at most) when a booking still to come was committed while it waited for the customer's row.
 //
 // Never the email (W92j's Change email) or the date of birth (staff only): the statements name only first_name,
 // last_name, phone, the four address columns, the four preferences and (WQ206) the name on the customer's own place.
@@ -25,7 +27,7 @@
 import 'server-only'
 import type { CustomerAddressSaveInput, CustomerDetailsOutput, CustomerDetailsSaveInput, CustomerPreferences, CustomerPreferencesSaveInput } from '@/contracts'
 import { audit, type AuditEntry } from '@/server/audit'
-import type { Db, Queryable, Tx } from '@/server/db'
+import { inOpenTransaction, isDeadlock, type Db, type Queryable, type Tx } from '@/server/db'
 import { UK_POSTCODE } from '@/server/rules/orders/checkout-quote'
 import { LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
 import { accountRefusal, ACCOUNT_WORDS, fieldRefusal } from './account-words'
@@ -38,6 +40,14 @@ const textOrNull = (value: string | null | undefined): string | null => value?.t
  * The customer's own row, held until the change commits: the only lock Save address and Preferences take. W92e2
  * (WQ206): Save details takes it after the customer's bookings still to come (HOLD_BOOKINGS_TO_COME_SQL), and a changed
  * name then the event bookings still to come (HOLD_EVENT_BOOKINGS_TO_COME_SQL), each in its LOCK_ORDER place.
+ *
+ * W92e3 (the W92e2 review's S3): who else takes these rows, and how they meet a save. In the same order, so one waits for
+ * the other: a booking change (its booking, then its customer: bookings/load-booking.ts), a places cancel (the order,
+ * the customer, the event, the event booking), and T2 (orders/finalise-order.ts: the order, then this row straight
+ * after, before it touches an event booking; W92e3, the review's S1). Not in the same order: a membership refund's R1
+ * (orders/refund-lines.ts) takes the order, this row, and then the membership's credit bookings still to come (to mark
+ * them Payment needed). Against a save holding one of those bookings Postgres may end one of the two in a deadlock;
+ * each runs once more (R1 in inC1, its undo in undoOrderClaim, a save in saveCustomerDetails: the review's S2).
  */
 const LOCK_SQL = `
 SELECT first_name, last_name, phone, address_line1, address_line2, city, postcode,
@@ -76,13 +86,31 @@ async function held(tx: Tx, customerId: string): Promise<HeldRow> {
  * Guest, Move, a cancel) holds its booking and then its customer, so a save that took the customer's row first could
  * wait for a booking held by a change that waits for the customer (customer/account-details-postgres.test.ts).
  */
-const HOLD_BOOKINGS_TO_COME_SQL = `
+const BOOKINGS_TO_COME_SQL = `
 SELECT b.id
   FROM bookings b
   JOIN sessions s ON s.id = b.session_id
  WHERE b.customer_id = $1::uuid AND b.status <> 'cancelled' AND s.start_time > ${LONDON_WALL_CLOCK_NOW_SQL}
- ORDER BY b.id
+ ORDER BY b.id`
+const HOLD_BOOKINGS_TO_COME_SQL = `${BOOKINGS_TO_COME_SQL}
    FOR NO KEY UPDATE OF b`
+
+/**
+ * W92e3 (the W92e2 review's S4): whether a booking still to come is there that the save's hold didn't take: a checkout's
+ * T1 holds the customer's row first (LOCK_ORDER) and may commit one while the save waits for that row. Read again, with
+ * no lock, once the save holds the row (no T1 can write one for this customer after that). Not taken here: taking a
+ * booking after the customer's row is the order WQ206 keeps away, so the save runs again instead, and its hold takes it.
+ */
+async function bookingCameMeanwhile(tx: Tx, customerId: string, heldIds: readonly string[]): Promise<boolean> {
+  const heldNow = new Set(heldIds)
+  return (await tx.query<{ id: string }>(BOOKINGS_TO_COME_SQL, [customerId])).some((booking) => !heldNow.has(booking.id))
+}
+
+/** W92e3 (S4): the save's run ended by a booking its hold didn't take; it runs again. */
+class RunAgainForANewBooking extends Error {}
+
+/** W92e3 (S4): how many times a save runs again for a new booking. The run after the last renames what it holds. */
+const RUNS_AGAIN_FOR_NEW_BOOKINGS = 2
 
 /**
  * W92e2 (WQ206): the customer's event bookings still to come (not cancelled, their event neither cancelled nor started,
@@ -132,11 +160,36 @@ const changedEntry = (customerId: string, requestId: string, details: Record<str
   details: { channel: 'customer', how: 'account', ...details },
 })
 
+/** Save details' one run, in its transaction. `lastTry`: a booking still to come that came meanwhile no longer ends it. */
+async function saveDetailsIn(tx: Tx, customerId: string, sent: { firstName: string; lastName: string; phone: string | null }, requestId: string, lastTry: boolean): Promise<void> {
+  const bookingIds = (await tx.query<{ id: string }>(HOLD_BOOKINGS_TO_COME_SQL, [customerId])).map((booking) => booking.id)
+  const row = await held(tx, customerId)
+  const changed = [
+    ...(row.first_name !== sent.firstName ? ['first_name'] : []),
+    ...(row.last_name !== sent.lastName ? ['last_name'] : []),
+    ...(textOrNull(row.phone) !== sent.phone ? ['phone'] : []),
+  ]
+  if (changed.length === 0) return
+  const named = row.first_name !== sent.firstName || row.last_name !== sent.lastName
+  // W92e3 (S4): only a changed name renames anything, so only then is it read again.
+  if (named && !lastTry && (await bookingCameMeanwhile(tx, customerId, bookingIds))) throw new RunAgainForANewBooking()
+  await tx.query('UPDATE customers SET first_name = $2::text, last_name = $3::text, phone = $4::text WHERE id = $1::uuid', [customerId, sent.firstName, sent.lastName, sent.phone])
+  const renamed = named ? await renamePlacesToCome(tx, customerId, bookingIds, `${sent.firstName} ${sent.lastName}`) : null
+  await audit.record(tx, changedEntry(customerId, requestId, { changed, ...(renamed ? { renamed } : {}) }))
+}
+
 /**
  * POST /api/v1/customer/details: Personal info's Save details. The first and last name are needed; the mobile may be
  * blank (none). W92e2 (WQ206): a changed name also renames the customer's own place on the bookings and event bookings
  * still to come ("First Last", as a booking is written), in the same transaction, with how many on the audit row
  * (`renamed`). Answers the details as saved.
+ *
+ * W92e3: its transaction runs once more after Postgres ends it in a deadlock (the review's S2: a membership refund takes
+ * the customer's row before a credit booking the save may hold), as inC1 does: it calls nothing outside the database and
+ * a deadlock rolled all of it back, its audit row too, so the run that commits writes the one row. And it runs again,
+ * twice at most, for a booking still to come that a checkout committed while it waited for the customer's row (S4), so
+ * the customer's place on it is renamed too; the last run renames what it holds. Only when the save opened the
+ * transaction: one it joined is its caller's, and has failed.
  */
 export async function saveCustomerDetails(db: Db, customerId: string, input: CustomerDetailsSaveInput, requestId: string): Promise<CustomerDetailsOutput> {
   const firstName = textOrNull(input.firstName)
@@ -145,21 +198,27 @@ export async function saveCustomerDetails(db: Db, customerId: string, input: Cus
   if (!firstName) throw fieldRefusal('required', 'firstName')
   if (!lastName) throw fieldRefusal('required', 'lastName')
 
-  await db.transaction(async (tx) => {
-    const bookingIds = (await tx.query<{ id: string }>(HOLD_BOOKINGS_TO_COME_SQL, [customerId])).map((booking) => booking.id)
-    const row = await held(tx, customerId)
-    const changed = [
-      ...(row.first_name !== firstName ? ['first_name'] : []),
-      ...(row.last_name !== lastName ? ['last_name'] : []),
-      ...(textOrNull(row.phone) !== phone ? ['phone'] : []),
-    ]
-    if (changed.length === 0) return
-    await tx.query('UPDATE customers SET first_name = $2::text, last_name = $3::text, phone = $4::text WHERE id = $1::uuid', [customerId, firstName, lastName, phone])
-    const named = row.first_name !== firstName || row.last_name !== lastName
-    const renamed = named ? await renamePlacesToCome(tx, customerId, bookingIds, `${firstName} ${lastName}`) : null
-    await audit.record(tx, changedEntry(customerId, requestId, { changed, ...(renamed ? { renamed } : {}) }))
-  })
-  return readCustomerDetails(db, customerId)
+  const sent = { firstName, lastName, phone }
+  const opensItsOwn = !inOpenTransaction(db)
+  let runsAgain = 0
+  let afterDeadlock = false
+  for (;;) {
+    const lastTry = !opensItsOwn || runsAgain === RUNS_AGAIN_FOR_NEW_BOOKINGS
+    try {
+      await db.transaction((tx) => saveDetailsIn(tx, customerId, sent, requestId, lastTry))
+      return readCustomerDetails(db, customerId)
+    } catch (err) {
+      if (err instanceof RunAgainForANewBooking) {
+        runsAgain += 1
+        continue
+      }
+      if (opensItsOwn && !afterDeadlock && isDeadlock(err)) {
+        afterDeadlock = true
+        continue
+      }
+      throw err
+    }
+  }
 }
 
 /**

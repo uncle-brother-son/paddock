@@ -17,6 +17,8 @@
 // customer's card as it is.
 // W42b (W42a report, Noticed 1): a T2 that writes a membership takes the customer's lock first whatever the kind, so
 // T2 and the payment date change (memberships/payment-date.ts: customer, then membership) lock in the same order.
+// W92e3 (the W92e2 review's S1): every T2 takes the customer's lock straight after the order's, before PAID_SQL takes a
+// pending event booking, so T2 and WQ206's rename (the customer, then their event bookings) take turns.
 import 'server-only'
 import type Stripe from 'stripe'
 import { audit, type AuditEntry } from '@/server/audit'
@@ -516,7 +518,15 @@ export async function finaliseOrder(db: Db, orderId: string, paymentIntent: Stri
     const cardSaveOff = tapCard !== null && !movesOn
     // W42b (W42a report, Noticed 1): and whatever the kind, a T2 that writes a membership takes the customer's lock
     // before the membership's, as the payment date change does, so the two can't each hold what the other waits for.
-    if (followsCard || membershipWrite.length > 0) await lockCustomerForCardSteps(tx, order.customer_id)
+    // W92e3 (the W92e2 review's S1): every T2 takes it, here, straight after the order's (LOCK_ORDER: the order, then the
+    // customer), before anything else is locked or written. PAID_SQL's `event` part takes a pending event booking and its
+    // `customer` part may write the customer's row (an address, a card, a website record's where-none save, then the news
+    // ticks), so a T2 without it took an event booking and then the customer's row: the reverse of WQ206's rename
+    // (customer/account-details.ts: the customer, then their event bookings), a deadlock. Every time rather than only when
+    // PAID_SQL's customer part can write: one rule, which can't fall behind that part. Safe: T2 holds no booking, and
+    // nothing takes an order, or the plan T2 holds first, after a customer's row; another press for the same customer
+    // waits a moment while T2 commits.
+    await lockCustomerForCardSteps(tx, order.customer_id)
     // W92c2a (WQ203): the membership this one replaces, next (LOCK_ORDER), so PAID_SQL carries its bonus as it stands.
     if (replaced) await tx.query(REPLACED_MEMBERSHIP_LOCK_SQL, [replaced, order.customer_id])
     // W42b (W42a review S2), with `card_moves` on: a card saved to the customer since this tap is their newer
@@ -553,8 +563,8 @@ export async function finaliseOrder(db: Db, orderId: string, paymentIntent: Stri
     if (card && written.cards_saved !== 1) throw new Error('The card was not saved to the customer.')
     if (written.memberships_written !== membershipWrite.length) throw new Error(`The membership was not written: ${written.memberships_written} of ${membershipWrite.length}.`)
     if (replaced && written.memberships_replaced !== 1) throw new Error('The exhausted membership was not marked cancelled.')
-    // W92e2 (the W92e report's 8.1): a website order's news ticks, turned on now, each with its audit row below. A record
-    // that carries them has its where-none save, so PAID_SQL holds the customer's row already: no new lock.
+    // W92e2 (the W92e report's 8.1): a website order's news ticks, turned on now, each with its audit row below, under the
+    // customer's lock T2 took after the order's (W92e3).
     const consentsOn = record.method === 'website' ? await newsConsentsOn(tx, order.customer_id, newsTicksOf(record.save_if_none)) : NO_NEWS_TICKS
     // createOrder and finaliseReaderOrder allocated the new membership's first credit period at once.
     if (membershipWrite.length > 0) await tx.query('SELECT public.allocate_membership_credit_periods()')

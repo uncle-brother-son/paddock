@@ -64,7 +64,7 @@ import {
 } from './bag-quote'
 import { BAG_WORDS } from './bag-words'
 import { readBookNowRecord } from './book-now'
-import { basketLists, lineRef } from './basket-lists'
+import { basketLists, lineRef, type BasketLists } from './basket-lists'
 import { CODE_WORDS, fieldWords } from './checkout-words'
 import { buyerOwes, checkoutFields, choosePayment, codesTyped, discountCode, discountProblem, giftCardIdsToRead, sortCodes, type CodeLimiter, type SortedCode } from './checkout-quote'
 import { pence } from './collect-saved-card'
@@ -451,6 +451,34 @@ function missingTicks(plan: WebsitePlan, facts: BasketFacts & BagExtras): Array<
 /** W89d (backend log 10, 15b): a membership or a pass bought asks the buyer's name (a guest) and date of birth, 18 or over. */
 const buysMembershipOrPass = (input: BagQuoteInput): boolean => Boolean(input.membership) || Boolean(input.sessionPass)
 
+/**
+ * W92e3 (the W92e2 report's 6.1): the name on a signed-in customer's record, "First Last" as WQ206's rename writes it on
+ * their places still to come. T1 reads it under its lock on the customer's row, so a rename that committed while T1
+ * waited for that row is the name written. Null for a record with no name.
+ */
+const RECORD_NAME_SQL = `SELECT trim(trim(first_name) || ' ' || trim(last_name)) AS name FROM customers WHERE id = $1::uuid`
+
+async function recordName(tx: Tx, customerId: string): Promise<string | null> {
+  const [row] = await tx.query<{ name: string }>(RECORD_NAME_SQL, [customerId])
+  return row?.name || null
+}
+
+/**
+ * W92e3 (6.1): the customer's own places named `name`: their place on each booking they attend (its first) and their
+ * place at each event (the account holder's). A page opened before a rename sends the old name. Guests keep theirs; with
+ * no name on the record, the page's stays.
+ */
+function namedFromRecord(lists: BasketLists, name: string | null): BasketLists {
+  if (!name) return lists
+  return {
+    ...lists,
+    bookings: lists.bookings.map((booking) =>
+      booking.accountHolderAttending === false ? booking : { ...booking, guests: booking.guests.map((guest, i) => (i === 0 ? { ...guest, name } : guest)) }
+    ),
+    events: lists.events.map((event) => ({ ...event, attendees: event.attendees.map((attendee) => (attendee.isAccountHolder === true ? { ...attendee, name } : attendee)) })),
+  }
+}
+
 async function websiteT1(tx: Tx, plan: WebsitePlan, deps: WebsiteOrderDeps, keyLivemode: boolean | null, seen: T1Seen): Promise<WebsiteT1> {
   // 0. A guest's record, first (WQ140): nothing else is touched for an email on file.
   const customerId = plan.guest ? await makeGuestRecord(tx, plan.guest, deps.requestId) : (plan.who as { customerId: string }).customerId
@@ -573,8 +601,9 @@ async function websiteT1(tx: Tx, plan: WebsitePlan, deps: WebsiteOrderDeps, keyL
   }
 
   // 5. The pending record (something to pay, or W89d a membership, whose card is saved for its renewals even with
-  //    nothing to pay today), then the writes, as staff orders.
-  const lists = basketLists(finalInput)
+  //    nothing to pay today), then the writes, as staff orders. W92e3 (6.1): a signed-in customer's own places take the
+  //    name on their record, read now, under the lock on it.
+  const lists = signedIn ? namedFromRecord(basketLists(finalInput), await recordName(tx, customerId)) : basketLists(finalInput)
   const bookingIds = lists.bookings.map(() => crypto.randomUUID())
   const savedCard = plan.input.payWith === 'saved_card' ? (facts.customer?.saved_payment_method_id ?? null) : null
   const details = saveIfNone(plan, quote.postage !== null)

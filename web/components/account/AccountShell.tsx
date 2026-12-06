@@ -20,6 +20,11 @@ import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
  * - a section this customer can't see, or an address that is no section: /account (url-map, Redirects);
  * - Log out: home, and the session on this device ends.
  * Until it is known who is signed in, only the empty page is drawn.
+ *
+ * W92e3 (WQ207): the menu stays, as the info pages' does (components/info/InfoPageView.tsx). From 768px it stays in its
+ * column as the page scrolls: sticky where it rests, 160px down, so it never moves. From one account page to another
+ * (a section, a list to one of its items and back) it stays where it is, on a phone the section Select too, while the
+ * rest of the page fades out and the new one fades in (MENU_PAGES in lib/motion/page-transition.ts, and app/globals.css).
  */
 export function AccountShell({ children }: { children: ReactNode }) {
   const { state, logOut } = useAccount()
@@ -51,7 +56,7 @@ export function AccountShell({ children }: { children: ReactNode }) {
     <Grid as="section" data-account="shell" className="flex-1 content-start items-start gap-y-32 pt-80 pb-120 md:pt-160">
       {sections !== null && seen && section !== null ? (
         <>
-          <div className="col-span-full md:col-span-5">
+          <div className="col-span-full md:sticky md:top-[160px] md:col-span-5">
             <AccountNav sections={sections} active={section} onLogOut={() => void onLogOut()} />
           </div>
           <div data-account="page" data-section={section} className="col-span-full md:col-span-15 md:col-start-7">

@@ -1793,3 +1793,67 @@ describe("W89d2: the W89d review's fixes (S1, S2, S4, S5)", () => {
     expect((await db.query<{ pm: string | null }>('SELECT saved_payment_method_id AS pm FROM customers WHERE id = $1', [LEE.id]))[0]?.pm).toBe('pm_w89d2_lee')
   })
 })
+
+describe("W92e3 (the W92e2 report's 6.1): a signed-in customer's own place is named from their record, read under T1's lock", () => {
+  /** A public session of its own (20 to 22 December), so nothing else here books it. */
+  async function ownSession(date: number): Promise<string> {
+    const start = new Date(Date.UTC(2026, 11, date, 10))
+    return insert(db, 'sessions', { service_type_id: ID.serviceType, type: 'public', capacity: 10, band_id: ID.band, start_time: start.toISOString(), end_time: new Date(start.getTime() + 3_600_000).toISOString() })
+  }
+  /** Every place on the order, by kind, then name: a session's and an event's. */
+  const placesOn = (orderId: string) =>
+    db.query<{ kind: string; name: string }>(
+      `SELECT g.guest_type AS kind, g.guest_name AS name FROM booking_guests g JOIN order_line_items l ON l.booking_id = g.booking_id WHERE l.order_id = $1
+       UNION ALL
+       SELECT a.attendee_type, a.name FROM event_attendees a JOIN order_line_items l ON l.event_booking_id = a.event_booking_id WHERE l.order_id = $1
+       ORDER BY 1, 2`,
+      [orderId]
+    )
+  /** Lee's record as Personal info leaves it, for the length of `work` (his checkout page was opened before). */
+  async function leeNamed<T>(first: string, last: string, work: () => Promise<T>): Promise<T> {
+    await db.query('UPDATE customers SET first_name = $2, last_name = $3 WHERE id = $1', [LEE.id, first, last])
+    try {
+      return await work()
+    } finally {
+      await db.query("UPDATE customers SET first_name = 'Lee', last_name = 'New' WHERE id = $1", [LEE.id])
+    }
+  }
+  const leesPlaces = (session: string) => ({
+    bookings: [booking(session, 2, { guests: [you('Lee New', '1991-03-03'), guest('Guest1 Test')] })],
+    events: [{ lineId: 'e-61', event: 'full-moon', places: 2, accountHolderAttending: true, attendees: [you('Lee New', '1991-03-03'), guest('Guest2 Test')], guestsOver18Confirmed: true }],
+    agreed: { terms: true, safety: true, eventWaiver: true },
+  })
+
+  /** Pays an order of Lee's and settles it (paid, so his next order meets no Q10), answering its id. */
+  async function paidOrder(answer: WebsiteOrderOutput): Promise<string> {
+    stripe.confirmCardPayment(answer.payment?.paymentIntentId as string)
+    expect((await settle(answer.orderId, LEE.auth)).body.data?.status).toBe('paid')
+    return answer.orderId
+  }
+
+  it("renamed in another tab after this page was opened (it sends the old name): Lee's own place on the session and at the event takes his record's name; his guests keep theirs; paid as usual", async () => {
+    const orderId = await paidOrder(await leeNamed('Leonard', 'New', async () => placed(leesPlaces(await ownSession(20)), LEE.auth)))
+    expect(await placesOn(orderId)).toEqual([
+      { kind: 'account_holder', name: 'Leonard New' },
+      { kind: 'account_holder', name: 'Leonard New' },
+      { kind: 'additional_guest', name: 'Guest1 Test' },
+      { kind: 'guest', name: 'Guest2 Test' },
+    ])
+  })
+
+  it('Lee not attending: every place is a guest\'s, named as sent; a record with no name leaves his own place as the page named it', async () => {
+    const away = await paidOrder(
+      await leeNamed('Leonard', 'New', async () =>
+        placed({ bookings: [booking(await ownSession(21), 2, { accountHolderAttending: false, guests: [guest('Hal Away'), guest('Ida Away')], guestsOver18Confirmed: true })] }, LEE.auth)
+      )
+    )
+    const unnamed = await paidOrder(await leeNamed(' ', ' ', async () => placed({ bookings: [booking(await ownSession(22), 1, { guests: [you('Lee New', '1991-03-03')] })] }, LEE.auth)))
+    expect([await placesOn(away), await placesOn(unnamed)]).toEqual([
+      [
+        { kind: 'additional_guest', name: 'Hal Away' },
+        { kind: 'additional_guest', name: 'Ida Away' },
+      ],
+      [{ kind: 'account_holder', name: 'Lee New' }],
+    ])
+  })
+})

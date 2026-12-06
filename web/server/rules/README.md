@@ -4687,9 +4687,10 @@ column new to a write is 043's `booking_reminders`. Every write here is the cust
 - **The customer edit rule** (`customer/account-details.ts`): what was sent is checked before anything is read (the
   contracts are strict objects, so an email, a date of birth or a store credit sent is refused `details_needed`; then
   first and last name are required after trimming and a postcode must be a UK one, `UK_POSTCODE`, in the checkout's
-  field words); then ONE transaction: the customer's own row FOR NO KEY UPDATE (the only lock), compared with what was
-  sent: nothing different writes nothing (no audit row); else one UPDATE and the audit rows. Answers what the page shows
-  next (the details read, or the preferences).
+  field words); then ONE transaction: the customer's own row FOR NO KEY UPDATE (the only lock Save address and
+  Preferences take; Save details takes more since W92e2, below), compared with what was sent: nothing different writes
+  nothing (no audit row); else one UPDATE and the audit rows. Answers what the page shows next (the details read, or the
+  preferences).
   - `POST /api/v1/customer/details` {firstName, lastName, phone}: a blank mobile saves none. `customer.details_changed`
     names the columns that changed (`changed`), never their values.
   - `POST /api/v1/customer/address` {address: {line1, line2, city, postcode} or null}: the postcode saved upper-case;
@@ -4758,7 +4759,12 @@ amended (043 and 042 stay unapplied).
   (not cancelled; the event not called off and not started, or with no start). Past and cancelled are untouched;
   guests' names never change. Locks in LOCK_ORDER: the bookings still to come (`HOLD_BOOKINGS_TO_COME_SQL`, FOR NO KEY
   UPDATE in id order), the customer's row (`LOCK_SQL`), then, only for a changed name, the event bookings still to
-  come (`HOLD_EVENT_BOOKINGS_TO_COME_SQL`). Remove Guest takes the booking before the customer, so the two take turns.
+  come (`HOLD_EVENT_BOOKINGS_TO_COME_SQL`). Remove Guest and every booking change (the booking, then the customer) and
+  a places cancel (the order, the customer, the event, the event booking) take the same order, so each takes turns with
+  the save. Corrected in W92e3 (the W92e2 review's S3), as this said the same of everything: T2 did not (it took a
+  website order's pending event booking, then the customer's row; since W92e3 it takes that row straight after the
+  order's), and a membership refund's R1 does not (the customer, then the credit bookings still to come): against it
+  Postgres may end one of the two in a deadlock, and each runs once more (W92e3, below).
   `customer.details_changed` gains `renamed: {bookings, eventBookings}` (the places renamed) whenever the name changed.
 - **Consents the website turns on** (`customer/news-consents.ts`, the W92e report's 8.1): each has its own audit row,
   as Preferences' do: `customer.marketing_consent` or `customer.sms_consent`, `channel: 'customer'`, with `how:
@@ -4784,3 +4790,42 @@ amended (043 and 042 stay unapplied).
   in the HTML and the plain text), the review's London-time proofs
   (`customer/account-dashboard.test.ts` P5 and P6, `customer/resends.test.ts` P7, `customer/account-bookings.test.ts`
   P2), `testing/migration-043.test.ts` (the rollback note's clearing step and its check).
+
+## The lock order's fix-up, and Save details run again (W92e3)
+
+Brief W92e3, part 1 (the W92e2 review's S1-S5; the W92e2 report's 6.1). No migration; no contract change.
+
+- **T2 takes the customer's row straight after the order's** (`orders/finalise-order.ts`, S1): every T2, before
+  anything else is locked or written (LOCK_ORDER: the order, then the customer). Before, only a T2 that followed a
+  saved card or wrote a membership took it (W42a, W42b); PAID_SQL's `event` part took a website order's pending event
+  booking and then its `customer` part could write the customer's row (an address, a card, the where-none save, then
+  the news ticks): the reverse of WQ206's rename (the customer, then their event bookings), a deadlock. Every time
+  rather than only when that part can write: one rule, which can't fall behind PAID_SQL. Safe: T2 holds no booking,
+  and nothing takes an order (or the plan T2 holds first) after a customer's row. One statement more in each T2
+  (about 20 ms through Hyperdrive).
+- **Save details runs once more after a deadlock** (`customer/account-details.ts`, `saveCustomerDetails`, S2), as
+  inC1 does: a membership refund's R1 holds the customer's row and then flags the credit bookings still to come, which
+  the save may hold first. Postgres ends one of the two (40P01); a deadlock rolls all of the save back, its audit row
+  too, and it calls nothing outside the database, so it runs once more and the run that commits writes the one row. A
+  second deadlock is the press's INTERNAL. Only when the save opened the transaction: one it joined is its caller's.
+- **Save details runs again for a booking that came while it waited** (S4): once it holds the customer's row, it reads
+  the bookings still to come again, with no lock (`BOOKINGS_TO_COME_SQL`, HOLD_BOOKINGS_TO_COME_SQL without its lock
+  clause). One its hold didn't take (a checkout's T1 holds the customer's row first and may commit one meanwhile) ends
+  the run, and the next run's hold takes it, in LOCK_ORDER; locking it there, after the customer's row, would bring
+  back the order WQ206 keeps away. Twice at most (`RUNS_AGAIN_FOR_NEW_BOOKINGS`); the run after renames what it holds.
+  Only for a changed name (nothing else renames), and only when the save opened its transaction.
+- **A signed-in customer's own place takes their record's name** (`orders/website-order.ts`, 6.1): T1 reads the name
+  on the record (`RECORD_NAME_SQL`, "First Last" as WQ206 writes it) under its lock on the customer's row, and writes
+  it on the customer's own place: the first place on each booking they attend, and the account holder's place at each
+  event. A page opened before a rename sent the old name. Guests keep theirs; a guest checkout, and a record with no
+  name, keep the page's.
+- The three explanations of the lock order corrected (S3): `LOCK_SQL`'s comment in `customer/account-details.ts`, the
+  WQ206 entry above, and the W92e2 report's item 2 (a dated note under it).
+- Tests: `customer/account-details-postgres.test.ts` (real Postgres, S5: a rename and a website event order's T2 at
+  once, each way: both finish, the event booking free while T2 waits, and a control without T2's new lock ends one of
+  the two in 40P01; S2: a membership refund's flag against the save: the save runs twice, both finish, renamed once;
+  S4: a T1 that commits a booking while the save waits: the save runs again and renames it; 6.1: a T1 waiting on the
+  save writes the new name), `customer/account-details.test.ts` (a deadlock: run once more, one audit row; a second:
+  INTERNAL and nothing saved; inside a caller's transaction: never run again; S4: twice at most, never for a mobile
+  alone), `orders/website-order.test.ts` (6.1: the holder's own places from the record, the guests as sent; not
+  attending; a record with no name), `orders/reader.test.ts` and `orders/saved-card.test.ts` (T2's statements).

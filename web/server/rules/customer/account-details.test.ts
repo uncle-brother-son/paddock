@@ -4,9 +4,10 @@ import { GET as detailsReadRoute, POST as detailsRoute } from '@/app/api/v1/cust
 import { GET as preferencesReadRoute, POST as preferencesRoute } from '@/app/api/v1/customer/preferences/route'
 import { customerAccountRefusalSchema, customerDetailsOutputSchema, customerPreferencesSchema, type CustomerDetailsOutput, type CustomerPreferences } from '@/contracts'
 import { readAccountWrite } from '@/lib/account/writes'
-import type { Db } from '@/server/db'
+import { isDeadlock, type Db, type SqlParam, type Tx } from '@/server/db'
 import { ROUTE_DETAILS_WORDS } from '@/server/rules/orders/website-words'
 import { fixtures, insert, startTestDatabase, type TestDatabase } from '@/server/rules/testing/database'
+import { saveCustomerDetails } from './account-details'
 import { ACCOUNT_WORDS } from './account-words'
 
 // Brief W92e (the W92 account plan, 5.2 "W92e" checks; lead calls L-A1, L-A2): the account's Personal info and
@@ -16,6 +17,9 @@ import { ACCOUNT_WORDS } from './account-words'
 // never its values; nothing written when nothing changed; a press sent again is the one press; the switch
 // (`customer_details`) off refuses each write before its key is claimed, and the reads still answer. W92e2: a Preferences
 // save writes and audits only the switches the customer changed on the page (what it sent unlike what it showed, `seen`).
+// W92e3 (the W92e2 review's S2 and S4): Save details runs once more after Postgres ends it in a deadlock, and again
+// (twice at most) for a booking still to come that came while it waited; the races themselves are real Postgres's
+// (account-details-postgres.test.ts).
 // The login's token is stood in for as its auth user id. The clock is vitest's fake Date, which PGlite's now() follows.
 
 vi.setConfig({ testTimeout: 60_000 })
@@ -281,6 +285,119 @@ describe("W92e2 (WQ206): a changed name renames Bob's own place on what is still
       [bob, ['phone'], null],
       [bob, ['last_name'], { bookings: 1, eventBookings: 1 }],
       [kit, ['first_name', 'phone'], { bookings: 0, eventBookings: 0 }],
+    ])
+  })
+
+  // --- W92e3 (the W92e2 review's S2 and S4)
+
+  /**
+   * Postgres's deadlock (40P01), raised as Postgres raises it to end a transaction, at the first `times` audit rows written
+   * from now on: the end of a save, after its renames. A sequence counts the saves that reached their audit row (it isn't
+   * rolled back with them). Answers what `press` ended with, and that count; the trigger is taken off either way.
+   */
+  async function withDeadlocks<T>(times: number, press: () => Promise<T>): Promise<{ ended: { answer: T } | { error: unknown }; tries: number }> {
+    await database.pg.exec(`RESET ROLE;
+      CREATE SEQUENCE w92e3_audit_tries;
+      CREATE FUNCTION w92e3_deadlock() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+      BEGIN
+        IF nextval('w92e3_audit_tries') <= ${times} THEN RAISE EXCEPTION 'deadlock detected' USING ERRCODE = 'deadlock_detected'; END IF;
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER w92e3_deadlock BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION w92e3_deadlock();
+      SET ROLE paddock_worker;`)
+    const ended = await press().then(
+      (answer) => ({ answer }),
+      (error: unknown) => ({ error })
+    )
+    await database.pg.exec('RESET ROLE')
+    const tries = (await database.pg.query<{ tries: number }>('SELECT (CASE WHEN is_called THEN last_value ELSE 0 END)::int AS tries FROM w92e3_audit_tries')).rows[0]?.tries ?? 0
+    await database.pg.exec('DROP TRIGGER w92e3_deadlock ON audit_log; DROP FUNCTION w92e3_deadlock(); DROP SEQUENCE w92e3_audit_tries; SET ROLE paddock_worker;')
+    return { ended, tries }
+  }
+  const robert = { firstName: 'Robert', lastName: 'Test', phone: '07700 900123' }
+
+  it('W92e3 (S2): ended by Postgres in a deadlock (here at its audit row, after the renames), the save runs once more and saves once: the places renamed, one audit row', async () => {
+    const toCome = await booking('2026-12-16T09:00:00')
+    const eventToCome = await eventBooking('2026-12-30T18:00:00')
+    const { ended, tries } = await withDeadlocks(1, () => saveDetails(BOB, robert))
+    expect(tries).toBe(2)
+    expect(answered((ended as { answer: Answer<CustomerDetailsOutput> }).answer).firstName).toBe('Robert')
+    expect([await placesOf(toCome), await eventPlacesOf(eventToCome)]).toEqual([
+      ['account_holder: Robert Test', 'additional_guest: Jim Test'],
+      ['account_holder: Robert Test', 'guest: Jim Test'],
+    ])
+    expect((await auditRows()).map((row) => row.details)).toEqual([{ channel: 'customer', how: 'account', changed: ['first_name'], renamed: { bookings: 1, eventBookings: 1 } }])
+  })
+
+  it('W92e3 (S2): a second deadlock is not run a third time: the press has no answer to give (INTERNAL), and nothing is saved', async () => {
+    const toCome = await booking('2026-12-17T09:00:00')
+    const { ended, tries } = await withDeadlocks(2, () => saveDetails(BOB, robert))
+    expect(tries).toBe(2)
+    expect((ended as { answer: Answer<CustomerDetailsOutput> }).answer).toMatchObject({ status: 500, body: { ok: false, error: { code: 'INTERNAL' } } })
+    expect([(await rowOf(bob))['first_name'], await placesOf(toCome), (await auditRows()).length]).toEqual(['Bob', BOB_AND_JIM, 0])
+  })
+
+  it("W92e3 (S2): inside a transaction it joined (its caller's), never run again: the caller's ends with the deadlock, and nothing is saved", async () => {
+    await booking('2026-12-18T09:00:00')
+    const { ended, tries } = await withDeadlocks(1, () => db.transaction(() => saveCustomerDetails(db, bob, robert, 'w92e3-joined')))
+    expect(tries).toBe(1)
+    expect('error' in ended && isDeadlock(ended.error)).toBe(true)
+    expect([(await rowOf(bob))['first_name'], (await auditRows()).length]).toEqual(['Bob', 0])
+  })
+
+  /**
+   * W92e3 (S4): `db`, telling a save's read after its hold (of the bookings still to come) of one its hold didn't take, as
+   * when a checkout commits a booking while the save waits for Bob's row, the first `times` reads. Counts the save's runs.
+   */
+  function bookingCameMeanwhile(times: number): { db: Db; runs: () => number } {
+    let runs = 0
+    let told = 0
+    const telling = (tx: Tx): Tx =>
+      new Proxy(tx, {
+        get(inner, property, receiver) {
+          if (property !== 'query') return Reflect.get(inner, property, receiver) as unknown
+          return async (sql: string, params?: readonly SqlParam[]) => {
+            const rows = await inner.query(sql, params)
+            const readAgain = /^\s*SELECT b\.id\s+FROM bookings b\b/.test(sql) && !sql.includes('FOR NO KEY UPDATE')
+            if (!readAgain || told >= times) return rows
+            told += 1
+            return [...rows, { id: '00000000-0000-4000-8000-0000000092e3' }]
+          }
+        },
+      })
+    const counted = new Proxy(db, {
+      get(inner, property, receiver) {
+        if (property !== 'transaction') return Reflect.get(inner, property, receiver) as unknown
+        return <R>(fn: (tx: Tx) => Promise<R>) => {
+          runs += 1
+          return inner.transaction((tx) => fn(telling(tx)))
+        }
+      },
+    })
+    return { db: counted, runs: () => runs }
+  }
+
+  it("W92e3 (S4): a booking still to come that the save's hold didn't take (committed while it waited for Bob's row) makes it run again: renamed once, one audit row", async () => {
+    const toCome = await booking('2026-12-19T09:00:00')
+    const once = bookingCameMeanwhile(1)
+    expect((await saveCustomerDetails(once.db, bob, robert, 'w92e3-s4-once')).firstName).toBe('Robert')
+    expect(once.runs()).toBe(2)
+    expect(await placesOf(toCome)).toEqual(['account_holder: Robert Test', 'additional_guest: Jim Test'])
+    expect((await auditRows()).map((row) => row.details['renamed'])).toEqual([{ bookings: 1, eventBookings: 0 }])
+  })
+
+  it('W92e3 (S4): it runs again twice at most, and the third run renames what it holds; a mobile alone never reads again (nothing to rename)', async () => {
+    const toCome = await booking('2026-12-20T09:00:00')
+    const always = bookingCameMeanwhile(99)
+    expect((await saveCustomerDetails(always.db, bob, robert, 'w92e3-s4-always')).firstName).toBe('Robert')
+    expect(always.runs()).toBe(3)
+    expect(await placesOf(toCome)).toEqual(['account_holder: Robert Test', 'additional_guest: Jim Test'])
+    const mobile = bookingCameMeanwhile(99)
+    await saveCustomerDetails(mobile.db, bob, { ...robert, phone: '07700 900999' }, 'w92e3-s4-mobile')
+    expect(mobile.runs()).toBe(1)
+    expect((await auditRows()).map((row) => [row.details['changed'], row.details['renamed'] ?? null])).toEqual([
+      [['first_name'], { bookings: 1, eventBookings: 0 }],
+      [['phone'], null],
     ])
   })
 })

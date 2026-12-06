@@ -807,22 +807,34 @@ body {
  * above the two pages, shown live (the new page's menu, with the new page marked), the old page's not drawn. At rest
  * it is in the same place on both pages and does not move; where the window was scrolled, it goes from where it stuck
  * to where it rests on the new page, with the page transition's own duration and curve.
+ *
+ * W92e3 (WQ207): the account's menu (AccountNav, `data-account="nav"`; on a phone the section Select) the same way,
+ * between two account pages: <html> says `account-menu`, `account-menu-leaves` or `account-page` (MENU_PAGES in
+ * lib/motion/page-transition.ts), and each rule below names the account's beside the info pages'. From 768px it is
+ * sticky where it rests (components/account/AccountShell.tsx), so it is in the same place on both pages and stays.
  */
 [data-page-keeps="info-menu"] [data-info="menu"] {
   view-transition-name: info-menu;
 }
 
-[data-page-keeps="info-menu"]::view-transition-group(info-menu) {
+[data-page-keeps="account-menu"] [data-account="nav"] {
+  view-transition-name: account-menu;
+}
+
+[data-page-keeps="info-menu"]::view-transition-group(info-menu),
+[data-page-keeps="account-menu"]::view-transition-group(account-menu) {
   animation-duration: var(--duration-long);
   animation-timing-function: var(--ease-smooth);
   z-index: 1;
 }
 
-[data-page-keeps="info-menu"]::view-transition-old(info-menu) {
+[data-page-keeps="info-menu"]::view-transition-old(info-menu),
+[data-page-keeps="account-menu"]::view-transition-old(account-menu) {
   display: none;
 }
 
-[data-page-keeps="info-menu"]::view-transition-new(info-menu) {
+[data-page-keeps="info-menu"]::view-transition-new(info-menu),
+[data-page-keeps="account-menu"]::view-transition-new(account-menu) {
   animation: none;
 }
 
@@ -831,7 +843,8 @@ body {
  * settleKeptAcrossPages): there is no menu to show in its place, so the menu of the page being left goes as its page
  * does (W90c8: it fades out with it), and the page coming in fades in where it was.
  */
-[data-page-keeps="info-menu-leaves"]::view-transition-old(info-menu) {
+[data-page-keeps="info-menu-leaves"]::view-transition-old(info-menu),
+[data-page-keeps="account-menu-leaves"]::view-transition-old(account-menu) {
   animation: page-fade-out var(--duration-short) var(--ease-smooth) both;
 }
 
@@ -844,17 +857,23 @@ body {
  * it. Said by <html> as the menu is (both values: the menu kept, and the menu leaving with its page); and (W90c9,
  * WQ172) `info-page`, between two info pages with the menu out of the window on the page being left: the menu is no
  * layer then, and fades with its page. To or from any other page nothing is said, and the page transition above is
- * as it was.
+ * as it was. W92e3 (WQ207): between two account pages the same (the account's three words).
  */
 [data-page-keeps="info-menu"]::view-transition-old(.page-out),
 [data-page-keeps="info-menu-leaves"]::view-transition-old(.page-out),
-[data-page-keeps="info-page"]::view-transition-old(.page-out) {
+[data-page-keeps="info-page"]::view-transition-old(.page-out),
+[data-page-keeps="account-menu"]::view-transition-old(.page-out),
+[data-page-keeps="account-menu-leaves"]::view-transition-old(.page-out),
+[data-page-keeps="account-page"]::view-transition-old(.page-out) {
   animation: page-fade-out var(--duration-short) var(--ease-smooth) both;
 }
 
 [data-page-keeps="info-menu"]::view-transition-new(.page-in),
 [data-page-keeps="info-menu-leaves"]::view-transition-new(.page-in),
-[data-page-keeps="info-page"]::view-transition-new(.page-in) {
+[data-page-keeps="info-page"]::view-transition-new(.page-in),
+[data-page-keeps="account-menu"]::view-transition-new(.page-in),
+[data-page-keeps="account-menu-leaves"]::view-transition-new(.page-in),
+[data-page-keeps="account-page"]::view-transition-new(.page-in) {
   animation: page-fade-in var(--duration-short) var(--ease-smooth) var(--duration-short) both;
 }
 

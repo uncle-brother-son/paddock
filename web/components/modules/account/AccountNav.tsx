@@ -25,6 +25,10 @@ type AccountNavProps = {
  * Text/Primary and the rest in Text/Muted Primary, with Log out 32px under them in Copy 14, muted. On a phone it is
  * Figma's Select (1231:28748) showing the page's section, a choice of which goes to that section; Log out is its last
  * choice (Wayne, 30 Nov).
+ *
+ * W92e3 (WQ207): `data-account="nav"` is what the page transition knows the menu by. From one account page to another
+ * it stays where it is while the rest of the page changes, as the info pages' menu does (MENU_PAGES in
+ * lib/motion/page-transition.ts, and the `account-menu` rules in app/globals.css).
  */
 export function AccountNav({ sections, active, onLogOut }: AccountNavProps) {
   const router = useRouter()
