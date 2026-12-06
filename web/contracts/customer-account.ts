@@ -616,11 +616,26 @@ export type CustomerDashboardOutput = z.infer<typeof customerDashboardOutputSche
 // press key sent again with other values, a value the input can't take) come as the checkout's do
 // (`websiteOrderRefusalDetailsSchema`): either way `details.message` is the words to show.
 
-/** Personal info's details: the first and last name and the mobile (blank: none). The email and the date of birth are not here. */
+/** Personal info's three fields as the page has them: the first and last name and the mobile (blank: none). */
+const customerDetailsFieldsSchema = z.strictObject({
+  firstName: z.string().max(100),
+  lastName: z.string().max(100),
+  phone: z.string().max(30),
+})
+
+/**
+ * Personal info's Save details: the three fields as they now are, and `seen`, the three as the page showed them (its
+ * read, or its last save's answer). W92e4 (the W92e3 report's noticed 1): only a field the customer changed (sent unlike
+ * `seen`, each trimmed, a blank mobile none) is written and audited, so a page opened before a change made elsewhere
+ * (another tab, staff, the checkout saving a mobile where none was held) never undoes it; and the customer's own place on
+ * what is still to come is renamed (WQ206) only when the name the record holds changes. The email and the date of birth
+ * are not here.
+ */
 export const customerDetailsSaveInputSchema = z.strictObject({
   firstName: z.string().max(100),
   lastName: z.string().max(100),
   phone: z.string().max(30),
+  seen: customerDetailsFieldsSchema,
 })
 export type CustomerDetailsSaveInput = z.infer<typeof customerDetailsSaveInputSchema>
 
@@ -666,7 +681,10 @@ export type CustomerResendOutput = z.infer<typeof customerResendOutputSchema>
  * - `nothing_to_sign`, `cancelled`, `ended`, `no_email`: the waiver email can't go (signed already, or asked nothing; the
  *   booking or place cancelled; the session or event over; no address on the place);
  * - `sent_recently`, `daily_limit`: L-A10's limits (a waiver email once in 10 minutes and 5 in a day; a gift card 3 in a day);
- * - `not_emailed`, `voided`, `expired`: the gift card is a physical one, or can no longer be used.
+ * - `not_emailed`, `voided`, `expired`: the gift card is a physical one, or can no longer be used;
+ * - `try_again` (W92e4, the W92e3 report's noticed 2): Save details was ended twice by Postgres in a deadlock (another
+ *   change to the same customer at the same moment), so nothing was saved: a definite refusal, so the page's next press
+ *   has a new key.
  */
 export const CUSTOMER_ACCOUNT_REFUSALS = [
   'switched_off',
@@ -684,6 +702,7 @@ export const CUSTOMER_ACCOUNT_REFUSALS = [
   'not_emailed',
   'voided',
   'expired',
+  'try_again',
 ] as const
 export type CustomerAccountRefusalReason = (typeof CUSTOMER_ACCOUNT_REFUSALS)[number]
 

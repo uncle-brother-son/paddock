@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 
 import { SavedCard } from '@/components/components/cards/SavedCard'
 import { ToastHost, useToast, type ToastMessage } from '@/components/components/feedback/Toast'
@@ -24,7 +24,7 @@ import { DETAILS_PRESSES, type DetailsPresses } from '@/lib/account/presses'
 import { ACCOUNT_DETAILS_COPY as COPY } from '@/lib/account/words'
 import { ACCOUNT_WRITES, type AccountWrites } from '@/lib/account/writes'
 
-import { Fault, Loading } from './account-parts'
+import { Fault, HeadingKeepsFocus, Loading } from './account-parts'
 import { failedToast, useAccountPress } from './useAccountPress'
 import { useAccountRead } from './useAccountRead'
 
@@ -50,6 +50,9 @@ type SectionProps = {
  */
 function PersonalDetailsSection({ details, onSaved, show, press, writes, presses }: SectionProps & { presses: DetailsPresses }) {
   const [form, setForm] = useState<DetailsForm>(() => detailsFormOf(details))
+  // W92e4: the fields as this form last had them from the Worker (its read, or its own save's answer; never the address
+  // save's, which it doesn't show): Save details sends them as `seen`, so only what the customer changed is written.
+  const [shown, setShown] = useState<DetailsForm>(() => detailsFormOf(details))
   const [errors, setErrors] = useState<Errors<DetailsForm>>({})
   const change = (part: Partial<DetailsForm>) => {
     setForm((now) => ({ ...now, ...part }))
@@ -62,11 +65,12 @@ function PersonalDetailsSection({ details, onSaved, show, press, writes, presses
 
   const save = async (event: FormEvent) => {
     event.preventDefault()
-    const input = detailsInputOf(form)
+    const input = detailsInputOf(form, shown)
     const result = await press.send('details', input, (login, key) => writes.details(login, key, input))
     if (result === null) return
     if (result.kind === 'done') {
       onSaved(result.answer)
+      setShown(detailsFormOf(result.answer))
       setForm(detailsFormOf(result.answer))
       setErrors({})
       show({ tone: 'success', words: COPY.detailsSaved })
@@ -210,7 +214,8 @@ function SavedCardSection({ details, presses }: { details: CustomerDetailsOutput
  * refusals in the Worker's words under the field they name, or else in a toast; "Details saved" and the rest in a toast
  * under the header (G22). One press at a time: while one is on its way, the page's other buttons are shown unavailable
  * (W92e2: State=disabled), so none is lost unseen. While `customer_details` is off, every press is refused in the
- * Worker's words (L-A2).
+ * Worker's words (L-A2). W92e4: once read, the form's heading takes the focus from the one shown while it was read, if
+ * that had it (HeadingKeepsFocus).
  */
 export function AccountDetails({
   token,
@@ -229,9 +234,11 @@ export function AccountDetails({
   const details = saved ?? (state.status === 'answer' ? state.answer : null)
   const { toast, show, close } = useToast()
   const press = useAccountPress(token)
+  const page = useRef<HTMLDivElement>(null)
 
   return (
-    <div data-account-details={details ? 'answer' : state.status} className="flex flex-col items-start gap-64">
+    <div ref={page} data-account-details={details ? 'answer' : state.status} className="flex flex-col items-start gap-64">
+      <HeadingKeepsFocus page={page} />
       {details ? (
         <>
           <PersonalDetailsSection details={details} onSaved={setSaved} show={show} press={press} writes={writes} presses={presses} />

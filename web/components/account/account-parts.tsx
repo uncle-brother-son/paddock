@@ -1,6 +1,6 @@
 'use client'
 
-import type { ReactNode } from 'react'
+import { Component, type ReactNode, type RefObject } from 'react'
 
 import { SecondaryButton, SMALL_SECONDARY_LINK } from '@/components/ui/buttons/Button'
 import { SiteLink } from '@/components/ui/SiteLink'
@@ -93,6 +93,42 @@ export function Loading({ words }: { words: string }) {
       <BusyNote busy words={words} />
     </div>
   )
+}
+
+/**
+ * W92e4 (the W92e3 report's noticed 5): the focus kept on a page's heading when the page shows another heading once it is
+ * read (a booking's card, an order's PageIntro, Personal info's form) in place of the one it had while it was read. A
+ * page arrives with its heading focused (PageTransition's arrival, for a screen reader), most often while it is still
+ * being read; the heading that comes then takes the focus as the arrival gives it (by script only, never in the Tab
+ * order, no ring). Only when the heading that went had it: focus the customer has moved on is never pulled back. `page`:
+ * the page's own element, whose first heading is the one kept.
+ *
+ * A class for getSnapshotBeforeUpdate, the one moment React gives before it changes the document (as PageStage,
+ * components/frame/PageTransition.tsx): the heading going is still there, and whether it has the focus can be asked.
+ */
+export class HeadingKeepsFocus extends Component<{ page: RefObject<HTMLElement | null> }, object, boolean> {
+  private heading(): HTMLElement | null {
+    return this.props.page.current?.querySelector('h1') ?? null
+  }
+
+  override getSnapshotBeforeUpdate(): boolean {
+    const heading = this.heading()
+    return heading !== null && heading === document.activeElement
+  }
+
+  override componentDidUpdate(_props: unknown, _state: unknown, hadFocus?: boolean): void {
+    const heading = this.heading()
+    if (!hadFocus || !heading || heading === document.activeElement) return
+    if (!heading.hasAttribute('tabindex')) {
+      heading.tabIndex = -1
+      heading.style.outline = 'none'
+    }
+    heading.focus({ preventScroll: true })
+  }
+
+  override render(): null {
+    return null
+  }
 }
 
 /** Not drawn: the page couldn't be read. Its words, and Try again. */

@@ -118,18 +118,20 @@ describe('the presses (ACCOUNT_WRITES)', () => {
   it('Save details, Save address and Save preferences send what was typed, to their own addresses', async () => {
     const fetched = vi.fn(async () => new Response(JSON.stringify({ ok: true, data: DETAILS }), { status: 200 }))
     vi.stubGlobal('fetch', fetched)
-    await ACCOUNT_WRITES.details('t', 'k-0000000000000001', { firstName: 'Bob', lastName: 'Test', phone: '' })
+    // W92e4: Save details sends what the form showed beside what was typed (`seen`).
+    await ACCOUNT_WRITES.details('t', 'k-0000000000000001', { firstName: 'Bob', lastName: 'Test', phone: '', seen: { firstName: 'Bob', lastName: 'Test', phone: '07700 900123' } })
     await ACCOUNT_WRITES.address('t', 'k-0000000000000002', { address: null })
     const calls = fetched.mock.calls as unknown as [string, RequestInit][]
     expect(calls.map(([address, init]) => [address, init.body])).toEqual([
-      [ACCOUNT_WRITE_ADDRESS.details, '{"firstName":"Bob","lastName":"Test","phone":""}'],
+      [ACCOUNT_WRITE_ADDRESS.details, '{"firstName":"Bob","lastName":"Test","phone":"","seen":{"firstName":"Bob","lastName":"Test","phone":"07700 900123"}}'],
       [ACCOUNT_WRITE_ADDRESS.address, '{"address":null}'],
     ])
   })
 
   it('no answer when the fetch fails or its body isn’t JSON', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))))
-    expect(await ACCOUNT_WRITES.details('t', 'k-0000000000000001', { firstName: 'Bob', lastName: 'Test', phone: '' })).toEqual({ kind: 'no_answer' })
+    const shown = { firstName: 'Bob', lastName: 'Test', phone: '' }
+    expect(await ACCOUNT_WRITES.details('t', 'k-0000000000000001', { ...shown, seen: shown })).toEqual({ kind: 'no_answer' })
     vi.stubGlobal('fetch', vi.fn(async () => new Response('<html>Bad gateway</html>', { status: 502 })))
     const seen = { emailNews: false, textMessages: false, birthdayTreat: null, bookingReminders: true }
     expect(await ACCOUNT_WRITES.preferences('t', 'k-0000000000000001', { emailNews: true, textMessages: false, bookingReminders: true, seen })).toEqual({ kind: 'no_answer' })

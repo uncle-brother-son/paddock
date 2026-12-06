@@ -4692,7 +4692,8 @@ column new to a write is 043's `booking_reminders`. Every write here is the cust
   nothing (no audit row); else one UPDATE and the audit rows. Answers what the page shows next (the details read, or the
   preferences).
   - `POST /api/v1/customer/details` {firstName, lastName, phone}: a blank mobile saves none. `customer.details_changed`
-    names the columns that changed (`changed`), never their values.
+    names the columns that changed (`changed`), never their values. Since W92e4 it also takes `seen`, and writes only
+    the fields changed on the page (below).
   - `POST /api/v1/customer/address` {address: {line1, line2, city, postcode} or null}: the postcode saved upper-case;
     null takes the four columns off (`removed: true` on the same audit row). `country` is never written (WQ95: UK only).
   - `GET` and `POST /api/v1/customer/preferences` {emailNews, textMessages, birthdayTreat?, bookingReminders}: the
@@ -4807,7 +4808,8 @@ Brief W92e3, part 1 (the W92e2 review's S1-S5; the W92e2 report's 6.1). No migra
   inC1 does: a membership refund's R1 holds the customer's row and then flags the credit bookings still to come, which
   the save may hold first. Postgres ends one of the two (40P01); a deadlock rolls all of the save back, its audit row
   too, and it calls nothing outside the database, so it runs once more and the run that commits writes the one row. A
-  second deadlock is the press's INTERNAL. Only when the save opened the transaction: one it joined is its caller's.
+  second deadlock is the press's INTERNAL (corrected in W92e4: a refusal, CONFLICT `try_again`, below). Only when the
+  save opened the transaction: one it joined is its caller's.
 - **Save details runs again for a booking that came while it waited** (S4): once it holds the customer's row, it reads
   the bookings still to come again, with no lock (`BOOKINGS_TO_COME_SQL`, HOLD_BOOKINGS_TO_COME_SQL without its lock
   clause). One its hold didn't take (a checkout's T1 holds the customer's row first and may commit one meanwhile) ends
@@ -4826,6 +4828,38 @@ Brief W92e3, part 1 (the W92e2 review's S1-S5; the W92e2 report's 6.1). No migra
   the two in 40P01; S2: a membership refund's flag against the save: the save runs twice, both finish, renamed once;
   S4: a T1 that commits a booking while the save waits: the save runs again and renames it; 6.1: a T1 waiting on the
   save writes the new name), `customer/account-details.test.ts` (a deadlock: run once more, one audit row; a second:
-  INTERNAL and nothing saved; inside a caller's transaction: never run again; S4: twice at most, never for a mobile
-  alone), `orders/website-order.test.ts` (6.1: the holder's own places from the record, the guests as sent; not
-  attending; a record with no name), `orders/reader.test.ts` and `orders/saved-card.test.ts` (T2's statements).
+  INTERNAL and nothing saved, since W92e4 CONFLICT `try_again`; inside a caller's transaction: never run again; S4:
+  twice at most, never for a mobile alone), `orders/website-order.test.ts` (6.1: the holder's own places from the
+  record, the guests as sent; not attending; a record with no name), `orders/reader.test.ts` and
+  `orders/saved-card.test.ts` (T2's statements).
+
+## Save details from an older page, and a second deadlock refused (W92e4)
+
+Brief W92e4, the Worker's part (the W92e3 report's noticed 1, 2 and 4). No migration. One contract change
+(`customerDetailsSaveInputSchema`, and `try_again` in `CUSTOMER_ACCOUNT_REFUSALS`; the staff app's workerContracts.ts
+regenerated, types only).
+
+- **Save details from an older page** (`customer/account-details.ts`, `saveCustomerDetails`; noticed 1), as Preferences
+  since W92e2: the press sends `seen`, the three fields as the page showed them (its read, or its own last Save
+  details' answer; never Save address's, which may carry a mobile changed elsewhere that the form doesn't show).
+  Required: a press without it is refused by the route (`details_needed`), as anything the strict contract doesn't
+  know. A field is written, and named in `customer.details_changed`'s `changed`, only where the customer changed it on
+  the page (sent unlike `seen`, both trimmed, a blank mobile as none) and the row doesn't hold it already; the UPDATE
+  writes only those columns (a name by `COALESCE`, the mobile by a flag, as it may be taken off). So a page opened
+  before a change made elsewhere (another tab, staff, a checkout) never undoes it, and a press that changes nothing
+  writes nothing (no audit row). Blank names are refused as before, on what was sent.
+- **WQ206's rename only for a name written**: a mobile alone renames nothing, takes no event booking's lock and never
+  runs again for a booking that came meanwhile (S4). The places take the name the record holds after the write
+  (`RETURNING`, in RECORD_NAME_SQL's words, trimmed): a first name changed here beside a last name changed elsewhere
+  renames them "Robert Tester", never "Robert Test".
+- **A second deadlock is a refusal** (noticed 2): the second 40P01 in a row ends the press as CONFLICT (409) with
+  `reason: 'try_again'` (added last) and "That didn't save. Please try again." (`ACCOUNT_WORDS.tryAgain`), its cause in
+  the log only (`logDetail`). A refusal is a definite answer, stored against the press's key as any refusal is: the
+  website reads it as refused (`readAccountWrite`) and lets the key go (`letsKeyGo`), so the customer's next press is a
+  new save; the old key answers the same refusal again. Nothing was saved: both runs rolled back.
+- Tests: `customer/account-details.test.ts` (an older page never undoes a change made elsewhere; nothing changed on the
+  page writes nothing; `seen` required; a mobile on an older page keeps a rename made elsewhere; the record's name,
+  trimmed; a second deadlock: 409 `try_again` in the contract's shape, refused as the website reads it with its key let
+  go, the same key answering the same, a new key saving; noticed 4: S4 inside a caller's transaction, one hold, no
+  read again, renamed once, the caller's transaction commits), `customer/account-details-postgres.test.ts` (the
+  rename's press sends `seen`).

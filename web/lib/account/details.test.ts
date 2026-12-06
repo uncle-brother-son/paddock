@@ -32,10 +32,16 @@ const DETAILS: CustomerDetailsOutput = {
 }
 
 describe('PersonalDetailsForm', () => {
-  it('the names and the mobile as typed, sent as typed (the Worker trims); the email and the date of birth shown, never sent', () => {
+  it('the names and the mobile as typed, sent as typed (the Worker trims), with what the form showed (W92e4: `seen`); the email and the date of birth shown, never sent', () => {
     expect(detailsFormOf(DETAILS)).toEqual({ firstName: 'Bob', lastName: 'Test', phone: '07700 900123' })
     expect(detailsFormOf({ ...DETAILS, phone: null }).phone).toBe('')
-    expect(detailsInputOf({ firstName: ' Rob ', lastName: 'Test', phone: '' })).toEqual({ firstName: ' Rob ', lastName: 'Test', phone: '' })
+    const seen = detailsFormOf(DETAILS)
+    expect(detailsInputOf({ firstName: ' Rob ', lastName: 'Test', phone: '' }, seen)).toEqual({
+      firstName: ' Rob ',
+      lastName: 'Test',
+      phone: '',
+      seen: { firstName: 'Bob', lastName: 'Test', phone: '07700 900123' },
+    })
     expect([dateOfBirthWords('1990-01-01'), dateOfBirthWords('2001-12-31'), dateOfBirthWords(null)]).toEqual(['01/01/1990', '31/12/2001', ''])
   })
 })

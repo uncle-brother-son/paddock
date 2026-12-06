@@ -31,12 +31,17 @@ export const ACCOUNT_WORDS = {
   notEmailed: "This gift card isn't sent by email.",
   voided: "This gift card can't be used any more, so it can't be sent again.",
   expired: "This gift card has expired, so it can't be sent again.",
+  /** W92e4 (the W92e3 report's noticed 2): Save details ended twice by Postgres in a deadlock: nothing was saved. */
+  tryAgain: "That didn't save. Please try again.",
 } as const
 
-/** A refusal in the website's words: its reason and words in `details` (contracts `customerAccountRefusalSchema`), and the field it names. */
-export function accountRefusal(code: ApiErrorCode, reason: CustomerAccountRefusalReason, message: string, extras: { field?: string; kinds?: string[] } = {}): ApiError {
+/**
+ * A refusal in the website's words: its reason and words in `details` (contracts `customerAccountRefusalSchema`), and the
+ * field it names. `logDetail` (W92e4): what the Worker's log says of it, never the answer.
+ */
+export function accountRefusal(code: ApiErrorCode, reason: CustomerAccountRefusalReason, message: string, extras: { field?: string; kinds?: string[]; logDetail?: string } = {}): ApiError {
   const details: CustomerAccountRefusal = { reason, message, ...(extras.kinds ? { kinds: extras.kinds } : {}) }
-  return new ApiError(code, message, { ...(extras.field !== undefined ? { field: extras.field } : {}), details })
+  return new ApiError(code, message, { ...(extras.field !== undefined ? { field: extras.field } : {}), details, ...(extras.logDetail !== undefined ? { logDetail: extras.logDetail } : {}) })
 }
 
 /** A field the press can't go ahead without, or can't use, in the checkout's words (`field`: its path in the input). */

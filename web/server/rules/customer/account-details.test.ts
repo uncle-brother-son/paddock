@@ -3,7 +3,7 @@ import { POST as addressRoute } from '@/app/api/v1/customer/address/route'
 import { GET as detailsReadRoute, POST as detailsRoute } from '@/app/api/v1/customer/details/route'
 import { GET as preferencesReadRoute, POST as preferencesRoute } from '@/app/api/v1/customer/preferences/route'
 import { customerAccountRefusalSchema, customerDetailsOutputSchema, customerPreferencesSchema, type CustomerDetailsOutput, type CustomerPreferences } from '@/contracts'
-import { readAccountWrite } from '@/lib/account/writes'
+import { letsKeyGo, readAccountWrite } from '@/lib/account/writes'
 import { isDeadlock, type Db, type SqlParam, type Tx } from '@/server/db'
 import { ROUTE_DETAILS_WORDS } from '@/server/rules/orders/website-words'
 import { fixtures, insert, startTestDatabase, type TestDatabase } from '@/server/rules/testing/database'
@@ -19,7 +19,10 @@ import { ACCOUNT_WORDS } from './account-words'
 // save writes and audits only the switches the customer changed on the page (what it sent unlike what it showed, `seen`).
 // W92e3 (the W92e2 review's S2 and S4): Save details runs once more after Postgres ends it in a deadlock, and again
 // (twice at most) for a booking still to come that came while it waited; the races themselves are real Postgres's
-// (account-details-postgres.test.ts).
+// (account-details-postgres.test.ts). W92e4 (the W92e3 report's noticed 1, 2 and 4): Save details writes and audits only
+// the fields the customer changed on the page (`seen`, as Preferences since W92e2), and renames only when a name it
+// writes changes; a second deadlock is a definite refusal (`try_again`); inside a caller's transaction it never runs
+// again for a new booking.
 // The login's token is stood in for as its auth user id. The clock is vitest's fake Date, which PGlite's now() follows.
 
 vi.setConfig({ testTimeout: 60_000 })
@@ -40,6 +43,12 @@ const KIT = '44000000-0000-4000-8000-0000000092e2'
 const BIRTHDAY = '1987-03-04'
 /** Bob's preferences as his page first shows them: every consent off, Booking reminders on (043's default). */
 const BOB_SEEN: CustomerPreferences = { emailNews: false, textMessages: false, birthdayTreat: false, bookingReminders: true }
+/** W92e4: Bob's and Kit's Personal info as their pages first show it (what Save details sends as `seen`). */
+const BOB_PAGE = { firstName: 'Bob', lastName: 'Test', phone: '07700 900123' }
+const KIT_PAGE = { firstName: 'Kit', lastName: 'Other', phone: '07700 900456' }
+type DetailsFields = typeof BOB_PAGE
+/** Save details as the page sends it (W92e4): the three fields as they now are, and `seen`, as the page showed them. */
+const typed = (fields: DetailsFields, seen: DetailsFields = BOB_PAGE) => ({ ...fields, seen })
 
 let database: TestDatabase
 let db: Db
@@ -139,7 +148,7 @@ afterEach(() => {
 describe("Personal info's Save details (W92e)", () => {
   it('saves the names and the mobile as typed (the spaces round them gone), answers the details as saved, and writes one audit row naming what changed, never the values', async () => {
     const before = await rowOf(bob)
-    const saved = answered(await saveDetails(BOB, { firstName: '  Robert ', lastName: 'Test', phone: ' 07700 900999 ' }))
+    const saved = answered(await saveDetails(BOB, typed({ firstName: '  Robert ', lastName: 'Test', phone: ' 07700 900999 ' })))
     expect(customerDetailsOutputSchema.safeParse(saved).success).toBe(true)
     expect([saved.firstName, saved.lastName, saved.phone, saved.email, saved.dateOfBirth]).toEqual(['Robert', 'Test', '07700 900999', 'w92e-bob@example.com', BIRTHDAY])
     // The saved card with its expiry, as Personal info shows it.
@@ -161,48 +170,80 @@ describe("Personal info's Save details (W92e)", () => {
   })
 
   it('a blank mobile is none; the same details again write nothing (no audit row)', async () => {
-    answered(await saveDetails(BOB, { firstName: 'Bob', lastName: 'Test', phone: '   ' }))
+    answered(await saveDetails(BOB, typed({ firstName: 'Bob', lastName: 'Test', phone: '   ' })))
     expect((await rowOf(bob))['phone']).toBeNull()
     expect((await readDetails(BOB)).body.data?.phone).toBeNull()
     const before = await rowOf(bob)
-    answered(await saveDetails(BOB, { firstName: 'Bob ', lastName: ' Test', phone: '' }))
+    // The page now shows no mobile (the save's answer).
+    answered(await saveDetails(BOB, typed({ firstName: 'Bob ', lastName: ' Test', phone: '' }, { ...BOB_PAGE, phone: '' })))
     expect(await rowOf(bob)).toEqual(before)
     expect((await auditRows()).map((row) => row.details['changed'])).toEqual([['phone']])
   })
 
   it('refused in the checkout\'s words, naming the field, with nothing written: no first name, no last name', async () => {
     const before = await rowOf(bob)
-    expect(refusal(await saveDetails(BOB, { firstName: ' ', lastName: 'Test', phone: '' }))).toEqual({ status: 400, code: 'VALIDATION', reason: 'required', words: 'Enter a first name.', field: 'firstName' })
-    expect(refusal(await saveDetails(BOB, { firstName: 'Bob', lastName: '', phone: '' }))).toEqual({ status: 400, code: 'VALIDATION', reason: 'required', words: 'Enter a last name.', field: 'lastName' })
+    expect(refusal(await saveDetails(BOB, typed({ firstName: ' ', lastName: 'Test', phone: '' })))).toEqual({ status: 400, code: 'VALIDATION', reason: 'required', words: 'Enter a first name.', field: 'firstName' })
+    expect(refusal(await saveDetails(BOB, typed({ firstName: 'Bob', lastName: '', phone: '' })))).toEqual({ status: 400, code: 'VALIDATION', reason: 'required', words: 'Enter a last name.', field: 'lastName' })
     expect([await rowOf(bob), await auditRows()]).toEqual([before, []])
   })
 
   it('never the email or the date of birth: a press naming either (or anything else) is refused by the route, in the website\'s words, and nothing is written', async () => {
     const before = await rowOf(bob)
     for (const extra of [{ email: 'new@example.com' }, { dateOfBirth: '2000-01-01' }, { storeCredit: '99.00' }]) {
-      const answer = await saveDetails(BOB, { firstName: 'Bob', lastName: 'Test', phone: '', ...extra })
+      const answer = await saveDetails(BOB, { ...typed({ firstName: 'Bob', lastName: 'Test', phone: '' }), ...extra })
       expect(refusal(answer), JSON.stringify(extra)).toMatchObject({ status: 400, code: 'VALIDATION', reason: 'details_needed', words: ROUTE_DETAILS_WORDS })
     }
     // Too long for the column's sense (as the checkout's limits): refused the same way.
-    expect(refusal(await saveDetails(BOB, { firstName: 'B'.repeat(101), lastName: 'Test', phone: '' }))).toMatchObject({ status: 400, reason: 'details_needed' })
+    expect(refusal(await saveDetails(BOB, typed({ firstName: 'B'.repeat(101), lastName: 'Test', phone: '' })))).toMatchObject({ status: 400, reason: 'details_needed' })
     expect([await rowOf(bob), await auditRows()]).toEqual([before, []])
   })
 
   it("own only: the token's customer is the one changed (Kit's press changes Kit, never Bob); no token, no change", async () => {
     const bobBefore = await rowOf(bob)
-    answered(await saveDetails(KIT, { firstName: 'Kitty', lastName: 'Other', phone: '07700 900456' }))
+    answered(await saveDetails(KIT, typed({ firstName: 'Kitty', lastName: 'Other', phone: '07700 900456' }, KIT_PAGE)))
     expect(await rowOf(bob)).toEqual(bobBefore)
     expect((await rowOf(kit))['first_name']).toBe('Kitty')
-    expect((await call(detailsRoute, 'POST', 'details', null, { firstName: 'Nobody', lastName: 'Here', phone: '' })).status).toBe(401)
+    expect((await call(detailsRoute, 'POST', 'details', null, typed({ firstName: 'Nobody', lastName: 'Here', phone: '' }))).status).toBe(401)
     expect((await auditRows()).map((row) => row.entity_id)).toEqual([kit])
   })
 
   it('the same press sent again (its answer lost) is the one press: the same answer, one audit row', async () => {
     const key = pressKey()
-    const first = await saveDetails(BOB, { firstName: 'Rob', lastName: 'Test', phone: '07700 900123' }, key)
-    const again = await saveDetails(BOB, { firstName: 'Rob', lastName: 'Test', phone: '07700 900123' }, key)
+    const first = await saveDetails(BOB, typed({ firstName: 'Rob', lastName: 'Test', phone: '07700 900123' }), key)
+    const again = await saveDetails(BOB, typed({ firstName: 'Rob', lastName: 'Test', phone: '07700 900123' }), key)
     expect([again.replayed, again.body]).toEqual([true, first.body])
     expect(await auditRows()).toHaveLength(1)
+  })
+
+  it("W92e4 (the W92e3 report's noticed 1): a page opened before a change made elsewhere never undoes it: only the fields the customer changed on it are written and audited", async () => {
+    // Bob's page shows no mobile. Since then the checkout saved one (none was held), and his last name was changed.
+    await db.query('UPDATE customers SET phone = NULL WHERE id = $1::uuid', [bob])
+    const page = answered(await readDetails(BOB))
+    const seen = { firstName: page.firstName, lastName: page.lastName, phone: page.phone ?? '' }
+    await db.query("UPDATE customers SET last_name = 'Tester', phone = '07700 900777' WHERE id = $1::uuid", [bob])
+    const before = await rowOf(bob)
+    // On that page Bob changes his first name: the last name and the mobile go as it showed them.
+    const saved = answered(await saveDetails(BOB, typed({ ...seen, firstName: 'Robert' }, seen)))
+    expect([saved.firstName, saved.lastName, saved.phone]).toEqual(['Robert', 'Tester', '07700 900777'])
+    expect(await rowOf(bob)).toEqual({ ...before, first_name: 'Robert' })
+    expect((await auditRows()).map((row) => row.details['changed'])).toEqual([['first_name']])
+  })
+
+  it('W92e4: nothing changed on the page writes nothing, whatever the record holds now (spaces round a field are no change); a change the record already holds writes nothing either', async () => {
+    await db.query("UPDATE customers SET phone = '07700 900777' WHERE id = $1::uuid", [bob])
+    const before = await rowOf(bob)
+    answered(await saveDetails(BOB, typed({ firstName: ' Bob ', lastName: 'Test ', phone: ' 07700 900123' })))
+    // The same change made elsewhere (another tab): changed on this page too, but already held.
+    answered(await saveDetails(BOB, typed({ ...BOB_PAGE, phone: '07700 900777' })))
+    expect([await rowOf(bob), await auditRows()]).toEqual([before, []])
+  })
+
+  it('W92e4: what the page showed must be sent with the fields (`seen`, all three): a press without it is refused by the route, and nothing is written', async () => {
+    const before = await rowOf(bob)
+    for (const body of [{ firstName: 'Rob', lastName: 'Test', phone: '' }, { firstName: 'Rob', lastName: 'Test', phone: '', seen: { firstName: 'Bob', lastName: 'Test' } }]) {
+      expect(refusal(await saveDetails(BOB, body)), JSON.stringify(body)).toMatchObject({ status: 400, code: 'VALIDATION', reason: 'details_needed', words: ROUTE_DETAILS_WORDS })
+    }
+    expect([await rowOf(bob), await auditRows()]).toEqual([before, []])
   })
 })
 
@@ -260,7 +301,7 @@ describe("W92e2 (WQ206): a changed name renames Bob's own place on what is still
     const eventBobOut = await eventBooking('2026-12-31T16:00:00', { places: 1 })
     await db.query("UPDATE event_attendees SET cancelled_at = '2026-12-01T09:00:00Z' WHERE event_booking_id = $1::uuid AND attendee_type = 'account_holder'", [eventBobOut])
 
-    const saved = answered(await saveDetails(BOB, { firstName: 'Robert', lastName: 'Test', phone: '07700 900123' }))
+    const saved = answered(await saveDetails(BOB, typed({ firstName: 'Robert', lastName: 'Test', phone: '07700 900123' })))
     expect([saved.firstName, saved.lastName]).toEqual(['Robert', 'Test'])
     for (const id of [toCome, needsPayment]) expect(await placesOf(id)).toEqual(['account_holder: Robert Test', 'additional_guest: Jim Test'])
     for (const id of [startedToday, past, cancelled]) expect(await placesOf(id)).toEqual(BOB_AND_JIM)
@@ -272,20 +313,49 @@ describe("W92e2 (WQ206): a changed name renames Bob's own place on what is still
   it("a mobile alone renames nothing; a last name changed renames again; another customer's save never reaches Bob's places", async () => {
     const toCome = await booking('2026-12-15T09:00:00')
     const eventToCome = await eventBooking('2026-12-30T16:00:00')
-    answered(await saveDetails(BOB, { firstName: 'Bob', lastName: 'Test', phone: '07700 900999' }))
+    answered(await saveDetails(BOB, typed({ firstName: 'Bob', lastName: 'Test', phone: '07700 900999' })))
     expect([await placesOf(toCome), await eventPlacesOf(eventToCome)]).toEqual([BOB_AND_JIM, BOB_AND_JIM_AT_EVENTS])
-    answered(await saveDetails(BOB, { firstName: 'Bob', lastName: 'Tester', phone: '07700 900999' }))
+    // The page now shows the mobile saved (the save's answer).
+    answered(await saveDetails(BOB, typed({ firstName: 'Bob', lastName: 'Tester', phone: '07700 900999' }, { ...BOB_PAGE, phone: '07700 900999' })))
     expect([await placesOf(toCome), await eventPlacesOf(eventToCome)]).toEqual([
       ['account_holder: Bob Tester', 'additional_guest: Jim Test'],
       ['account_holder: Bob Tester', 'guest: Jim Test'],
     ])
-    answered(await saveDetails(KIT, { firstName: 'Kitty', lastName: 'Other', phone: '' }))
+    answered(await saveDetails(KIT, typed({ firstName: 'Kitty', lastName: 'Other', phone: '' }, KIT_PAGE)))
     expect(await placesOf(toCome)).toEqual(['account_holder: Bob Tester', 'additional_guest: Jim Test'])
     expect((await auditRows()).map((row) => [row.entity_id, row.details['changed'], row.details['renamed'] ?? null])).toEqual([
       [bob, ['phone'], null],
       [bob, ['last_name'], { bookings: 1, eventBookings: 1 }],
       [kit, ['first_name', 'phone'], { bookings: 0, eventBookings: 0 }],
     ])
+  })
+
+  it("W92e4 (the W92e3 report's noticed 1): a mobile changed on a page opened before a rename made elsewhere keeps the new name: nothing renamed back", async () => {
+    const toCome = await booking('2026-12-21T09:00:00')
+    const eventToCome = await eventBooking('2026-12-31T18:00:00')
+    // Another tab renames Bob; this one still shows "Bob Test", and changes his mobile.
+    answered(await saveDetails(BOB, typed({ ...BOB_PAGE, firstName: 'Robert' })))
+    answered(await saveDetails(BOB, typed({ ...BOB_PAGE, phone: '07700 900999' })))
+    expect([(await rowOf(bob))['first_name'], (await rowOf(bob))['phone']]).toEqual(['Robert', '07700 900999'])
+    expect([await placesOf(toCome), await eventPlacesOf(eventToCome)]).toEqual([
+      ['account_holder: Robert Test', 'additional_guest: Jim Test'],
+      ['account_holder: Robert Test', 'guest: Jim Test'],
+    ])
+    expect((await auditRows()).map((row) => [row.details['changed'], row.details['renamed'] ?? null])).toEqual([
+      [['first_name'], { bookings: 1, eventBookings: 1 }],
+      [['phone'], null],
+    ])
+  })
+
+  it('W92e4: a first name changed here, with the last name changed elsewhere since, renames to the name the record now holds, trimmed as T1 names the place (W92e3 6.1)', async () => {
+    const toCome = await booking('2026-12-22T09:00:00')
+    // Elsewhere Bob's last name becomes Tester (written with spaces round it); his page still shows "Bob Test".
+    await db.query("UPDATE customers SET last_name = ' Tester ' WHERE id = $1::uuid", [bob])
+    answered(await saveDetails(BOB, typed({ ...BOB_PAGE, firstName: 'Robert' })))
+    const row = await rowOf(bob)
+    expect([row['first_name'], row['last_name']]).toEqual(['Robert', ' Tester '])
+    expect(await placesOf(toCome)).toEqual(['account_holder: Robert Tester', 'additional_guest: Jim Test'])
+    expect((await auditRows()).map((one) => one.details)).toEqual([{ channel: 'customer', how: 'account', changed: ['first_name'], renamed: { bookings: 1, eventBookings: 0 } }])
   })
 
   // --- W92e3 (the W92e2 review's S2 and S4)
@@ -314,7 +384,9 @@ describe("W92e2 (WQ206): a changed name renames Bob's own place on what is still
     await database.pg.exec('DROP TRIGGER w92e3_deadlock ON audit_log; DROP FUNCTION w92e3_deadlock(); DROP SEQUENCE w92e3_audit_tries; SET ROLE paddock_worker;')
     return { ended, tries }
   }
-  const robert = { firstName: 'Robert', lastName: 'Test', phone: '07700 900123' }
+  /** Bob's page after he renamed himself Robert (the save's answer). */
+  const ROBERT_PAGE = { firstName: 'Robert', lastName: 'Test', phone: '07700 900123' }
+  const robert = typed(ROBERT_PAGE)
 
   it('W92e3 (S2): ended by Postgres in a deadlock (here at its audit row, after the renames), the save runs once more and saves once: the places renamed, one audit row', async () => {
     const toCome = await booking('2026-12-16T09:00:00')
@@ -329,12 +401,24 @@ describe("W92e2 (WQ206): a changed name renames Bob's own place on what is still
     expect((await auditRows()).map((row) => row.details)).toEqual([{ channel: 'customer', how: 'account', changed: ['first_name'], renamed: { bookings: 1, eventBookings: 1 } }])
   })
 
-  it('W92e3 (S2): a second deadlock is not run a third time: the press has no answer to give (INTERNAL), and nothing is saved', async () => {
+  it("W92e3 (S2), W92e4 (the W92e3 report's noticed 2): a second deadlock is not run a third time: the press is refused (CONFLICT, `try_again`) with nothing saved, a definite refusal, so the page's next press has a new key, and saves", async () => {
     const toCome = await booking('2026-12-17T09:00:00')
-    const { ended, tries } = await withDeadlocks(2, () => saveDetails(BOB, robert))
+    const key = pressKey()
+    const { ended, tries } = await withDeadlocks(2, () => saveDetails(BOB, robert, key))
     expect(tries).toBe(2)
-    expect((ended as { answer: Answer<CustomerDetailsOutput> }).answer).toMatchObject({ status: 500, body: { ok: false, error: { code: 'INTERNAL' } } })
+    const answer = (ended as { answer: Answer<CustomerDetailsOutput> }).answer
+    expect(refusal(answer)).toEqual({ status: 409, code: 'CONFLICT', reason: 'try_again', words: "That didn't save. Please try again." })
+    expect(customerAccountRefusalSchema.safeParse(answer.body.error?.details).success).toBe(true)
     expect([(await rowOf(bob))['first_name'], await placesOf(toCome), (await auditRows()).length]).toEqual(['Bob', BOB_AND_JIM, 0])
+    // The website reads a refusal in its words, and lets the key go: the next press is a new one.
+    const read = readAccountWrite(answer.status, answer.body, customerDetailsOutputSchema)
+    expect([read, letsKeyGo(read)]).toEqual([{ kind: 'refused', message: ACCOUNT_WORDS.tryAgain, reason: 'try_again', field: null }, true])
+    // The same key again is the same press (its refusal, replayed); a new key saves.
+    const again = await saveDetails(BOB, robert, key)
+    expect([again.replayed, again.body]).toEqual([true, answer.body])
+    expect(answered(await saveDetails(BOB, robert)).firstName).toBe('Robert')
+    expect(await placesOf(toCome)).toEqual(['account_holder: Robert Test', 'additional_guest: Jim Test'])
+    expect((await auditRows()).length).toBe(1)
   })
 
   it("W92e3 (S2): inside a transaction it joined (its caller's), never run again: the caller's ends with the deadlock, and nothing is saved", async () => {
@@ -393,12 +477,37 @@ describe("W92e2 (WQ206): a changed name renames Bob's own place on what is still
     expect(always.runs()).toBe(3)
     expect(await placesOf(toCome)).toEqual(['account_holder: Robert Test', 'additional_guest: Jim Test'])
     const mobile = bookingCameMeanwhile(99)
-    await saveCustomerDetails(mobile.db, bob, { ...robert, phone: '07700 900999' }, 'w92e3-s4-mobile')
+    await saveCustomerDetails(mobile.db, bob, typed({ ...ROBERT_PAGE, phone: '07700 900999' }, ROBERT_PAGE), 'w92e3-s4-mobile')
     expect(mobile.runs()).toBe(1)
     expect((await auditRows()).map((row) => [row.details['changed'], row.details['renamed'] ?? null])).toEqual([
       [['first_name'], { bookings: 1, eventBookings: 0 }],
       [['phone'], null],
     ])
+  })
+
+  it("W92e4 (the W92e3 report's noticed 4): inside a transaction it joined (its caller's), a booking that came meanwhile never makes it run again: it renames what it holds, once, and the caller's commits it", async () => {
+    const toCome = await booking('2026-12-23T09:00:00')
+    let holds = 0
+    let readsAgain = 0
+    const saved = await db.transaction(async (tx) => {
+      // The caller's own transaction (`db` itself, unwrapped, so the save joins it): each read after the hold is told of
+      // a booking the hold didn't take, as the Proxy in bookingCameMeanwhile does for a save that opens its own.
+      const query = tx.query.bind(tx)
+      tx.query = async <Row = Record<string, unknown>>(sql: string, params?: readonly SqlParam[]): Promise<Row[]> => {
+        const rows = await query<Row>(sql, params)
+        if (!/^\s*SELECT b\.id\s+FROM bookings b\b/.test(sql)) return rows
+        if (sql.includes('FOR NO KEY UPDATE')) {
+          holds += 1
+          return rows
+        }
+        readsAgain += 1
+        return [...rows, { id: '00000000-0000-4000-8000-0000000092e4' } as unknown as Row]
+      }
+      return saveCustomerDetails(db, bob, robert, 'w92e4-joined-s4')
+    })
+    expect([saved.firstName, holds, readsAgain]).toEqual(['Robert', 1, 0])
+    expect(await placesOf(toCome)).toEqual(['account_holder: Robert Test', 'additional_guest: Jim Test'])
+    expect((await auditRows()).map((row) => row.details['renamed'])).toEqual([{ bookings: 1, eventBookings: 0 }])
   })
 })
 
@@ -556,7 +665,7 @@ describe('the switch `customer_details` (L-A2)', () => {
     const before = await rowOf(bob)
     const keys = { details: pressKey(), address: pressKey(), preferences: pressKey() }
     const writes: (() => Promise<Answer<unknown>>)[] = [
-      () => saveDetails(BOB, { firstName: 'Rob', lastName: 'Test', phone: '' }, keys.details),
+      () => saveDetails(BOB, typed({ firstName: 'Rob', lastName: 'Test', phone: '' }), keys.details),
       () => saveAddress(BOB, { address: { line1: '12 Market Street', line2: '', city: 'Hebden Bridge', postcode: 'HX7 6AA' } }, keys.address),
       () => savePreferences(BOB, { emailNews: true, textMessages: false, birthdayTreat: false, bookingReminders: true, seen: BOB_SEEN }, keys.preferences),
     ]
@@ -578,19 +687,19 @@ describe('the switch `customer_details` (L-A2)', () => {
 
   it('unset is off', async () => {
     vi.stubEnv('ORDER_SWITCH', '')
-    expect(refusal(await saveDetails(BOB, { firstName: 'Rob', lastName: 'Test', phone: '' }))).toMatchObject({ status: 501, reason: 'switched_off' })
+    expect(refusal(await saveDetails(BOB, typed({ firstName: 'Rob', lastName: 'Test', phone: '' })))).toMatchObject({ status: 501, reason: 'switched_off' })
   })
 })
 
 describe("the website's reading of these answers (lib/account/writes.ts)", () => {
   it('reads each as its pages show it: a save, a field refusal under its field, a press the route refuses, no login, the switch off', async () => {
     const read = (answer: Answer<unknown>, schema: Parameters<typeof readAccountWrite>[2]) => readAccountWrite(answer.status, answer.body, schema)
-    expect(read(await saveDetails(BOB, { firstName: 'Rob', lastName: 'Test', phone: '07700 900123' }), customerDetailsOutputSchema)).toMatchObject({ kind: 'done', answer: { firstName: 'Rob', email: 'w92e-bob@example.com' } })
-    expect(read(await saveDetails(BOB, { firstName: '', lastName: 'Test', phone: '' }), customerDetailsOutputSchema)).toEqual({ kind: 'refused', message: 'Enter a first name.', reason: 'required', field: 'firstName' })
+    expect(read(await saveDetails(BOB, typed({ firstName: 'Rob', lastName: 'Test', phone: '07700 900123' })), customerDetailsOutputSchema)).toMatchObject({ kind: 'done', answer: { firstName: 'Rob', email: 'w92e-bob@example.com' } })
+    expect(read(await saveDetails(BOB, typed({ firstName: '', lastName: 'Test', phone: '' })), customerDetailsOutputSchema)).toEqual({ kind: 'refused', message: 'Enter a first name.', reason: 'required', field: 'firstName' })
     const postcode = await saveAddress(BOB, { address: { line1: '12 Market Street', line2: '', city: 'Hebden Bridge', postcode: '12345' } })
     expect(read(postcode, customerDetailsOutputSchema)).toEqual({ kind: 'refused', message: 'Enter a UK postcode.', reason: 'invalid', field: 'address.postcode' })
-    expect(read(await saveDetails(BOB, { firstName: 'Bob', lastName: 'Test', phone: '', email: 'new@example.com' }), customerDetailsOutputSchema)).toMatchObject({ kind: 'refused', message: ROUTE_DETAILS_WORDS, reason: 'details_needed' })
-    expect(read(await call(detailsRoute, 'POST', 'details', null, { firstName: 'Nobody', lastName: 'Here', phone: '' }), customerDetailsOutputSchema)).toEqual({ kind: 'signed_out' })
+    expect(read(await saveDetails(BOB, { ...typed({ firstName: 'Bob', lastName: 'Test', phone: '' }), email: 'new@example.com' }), customerDetailsOutputSchema)).toMatchObject({ kind: 'refused', message: ROUTE_DETAILS_WORDS, reason: 'details_needed' })
+    expect(read(await call(detailsRoute, 'POST', 'details', null, typed({ firstName: 'Nobody', lastName: 'Here', phone: '' })), customerDetailsOutputSchema)).toEqual({ kind: 'signed_out' })
     vi.stubEnv('ORDER_SWITCH', '')
     const off = await savePreferences(BOB, { emailNews: true, textMessages: false, birthdayTreat: false, bookingReminders: true, seen: BOB_SEEN })
     expect(read(off, customerPreferencesSchema)).toEqual({ kind: 'refused', message: ACCOUNT_WORDS.switchedOff, reason: 'switched_off', field: null })
@@ -601,5 +710,6 @@ describe('the words', () => {
   it('are exactly these', () => {
     expect(ACCOUNT_WORDS.switchedOff).toBe("Sorry, we can't make this change online right now. Please try again later.")
     expect(ACCOUNT_WORDS.noDateOfBirth).toBe("We need your date of birth for a birthday treat. Get in touch and we'll add it for you.")
+    expect(ACCOUNT_WORDS.tryAgain).toBe("That didn't save. Please try again.")
   })
 })

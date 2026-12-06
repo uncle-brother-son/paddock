@@ -241,8 +241,9 @@ export const NothingKept: Story = {
 }
 
 /**
- * Save details: the names and the mobile as typed are sent (never the email or the date of birth), with a press key;
- * the fields then show the Worker's answer, and "Details saved" in a toast (Figma's Toast, Type=success).
+ * Save details: the names and the mobile as typed are sent (never the email or the date of birth), with what the form
+ * showed (W92e4: `seen`) and a press key; the fields then show the Worker's answer, and "Details saved" in a toast
+ * (Figma's Toast, Type=success).
  */
 export const SaveDetails: Story = {
   name: 'Personal info, Save details',
@@ -257,10 +258,47 @@ export const SaveDetails: Story = {
     await expect(await canvas.findByRole('status')).toHaveTextContent('Details saved')
     await expect(SAVE_DETAILS).toHaveBeenCalledTimes(1)
     const [login, key, input] = SAVE_DETAILS.mock.calls[0] as Parameters<AccountWrites['details']>
-    await expect([login, input]).toEqual(['story-login', { firstName: 'Bob', lastName: 'Test', phone: '07700 900456 ' }])
+    await expect([login, input]).toEqual(['story-login', { firstName: 'Bob', lastName: 'Test', phone: '07700 900456 ', seen: { firstName: 'Bob', lastName: 'Test', phone: '07700 900123' } }])
     await expect(key.length).toBeGreaterThanOrEqual(16)
     // The Worker's answer, trimmed.
     await expect(mobile).toHaveValue('07700 900456')
+  },
+}
+
+/**
+ * W92e4 (the W92e3 report's noticed 1): what the form showed is its read, or its own last save's answer; never the
+ * address save's (which may carry a mobile changed elsewhere meanwhile, which the form doesn't show). The Worker writes
+ * only the fields changed from it, so the mobile changed elsewhere is kept.
+ */
+export const SaveDetailsSendsWhatItShowed: Story = {
+  name: 'Personal info, Save details sends what the form showed',
+  ...shown(page(DETAILS, { ...NO_WRITES, details: SAVE_DETAILS, address: SAVE_ADDRESS })),
+  play: async ({ canvas }) => {
+    SAVE_ADDRESS.mockReset()
+    SAVE_ADDRESS.mockResolvedValue({ kind: 'done', answer: { ...DETAILS, phone: '07700 900777' } })
+    SAVE_DETAILS.mockReset()
+    SAVE_DETAILS.mockImplementation(async (_login, _key, input) => ({ kind: 'done', answer: { ...DETAILS, firstName: input.firstName.trim(), phone: '07700 900777' } }))
+    const first = await canvas.findByRole('textbox', { name: 'First name' })
+    const mobile = canvas.getByRole('textbox', { name: 'Mobile number' })
+    // Save address answers with the mobile changed elsewhere; the details form still shows the one it showed.
+    await userEvent.click(canvas.getByRole('button', { name: 'Save address' }))
+    await expect(await canvas.findByRole('status')).toHaveTextContent('Address saved')
+    await expect(mobile).toHaveValue('07700 900123')
+    await userEvent.clear(first)
+    await userEvent.type(first, 'Rob')
+    await userEvent.click(canvas.getByRole('button', { name: 'Save details' }))
+    await waitFor(() => expect(SAVE_DETAILS).toHaveBeenCalledTimes(1))
+    await expect((SAVE_DETAILS.mock.calls[0] as Parameters<AccountWrites['details']>)[2]).toEqual({
+      firstName: 'Rob',
+      lastName: 'Test',
+      phone: '07700 900123',
+      seen: { firstName: 'Bob', lastName: 'Test', phone: '07700 900123' },
+    })
+    // Its answer is what the form shows now, and what the next press says it showed.
+    await waitFor(() => expect(mobile).toHaveValue('07700 900777'))
+    await userEvent.click(canvas.getByRole('button', { name: 'Save details' }))
+    await waitFor(() => expect(SAVE_DETAILS).toHaveBeenCalledTimes(2))
+    await expect((SAVE_DETAILS.mock.calls[1] as Parameters<AccountWrites['details']>)[2].seen).toEqual({ firstName: 'Rob', lastName: 'Test', phone: '07700 900777' })
   },
 }
 

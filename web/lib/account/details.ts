@@ -16,8 +16,17 @@ export type DetailsForm = { firstName: string; lastName: string; phone: string }
 
 export const detailsFormOf = (details: CustomerDetailsOutput): DetailsForm => ({ firstName: details.firstName, lastName: details.lastName, phone: details.phone ?? '' })
 
-/** Save details' input: the fields as typed (the Worker trims them, and says which it can't take). */
-export const detailsInputOf = (form: DetailsForm): CustomerDetailsSaveInput => ({ firstName: form.firstName, lastName: form.lastName, phone: form.phone })
+/**
+ * Save details' input: the fields as typed (the Worker trims them, and says which it can't take), and `seen`, the fields
+ * as the form last had them from the Worker (its read, or its last save's answer). W92e4: the Worker writes only the
+ * fields changed since, so a change made elsewhere meanwhile is never undone.
+ */
+export const detailsInputOf = (form: DetailsForm, seen: DetailsForm): CustomerDetailsSaveInput => ({
+  firstName: form.firstName,
+  lastName: form.lastName,
+  phone: form.phone,
+  seen: { firstName: seen.firstName, lastName: seen.lastName, phone: seen.phone },
+})
 
 /** "1990-01-01" as the field shows it, "01/01/1990"; empty with none held. */
 export function dateOfBirthWords(dateOfBirth: string | null): string {

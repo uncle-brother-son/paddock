@@ -1,5 +1,7 @@
 'use client'
 
+import { useRef } from 'react'
+
 import { OrderCard } from '@/components/components/cards/OrderCard'
 import { DetailRow } from '@/components/components/cards/DetailRow'
 import { PurchaseCard } from '@/components/components/cards/PurchaseCard'
@@ -16,7 +18,7 @@ import { pictureAsk, picturedCard } from '@/lib/confirmation/order'
 import type { AskPictures } from '@/lib/confirmation/pictures'
 import { CONFIRMATION_COPY } from '@/lib/confirmation/words'
 
-import { AddToCalendar, Fault, Loading, PressLink, SecondaryLink } from './account-parts'
+import { AddToCalendar, Fault, HeadingKeepsFocus, Loading, PressLink, SecondaryLink } from './account-parts'
 import { failedToast, useAccountPress } from './useAccountPress'
 import { useAccountRead, useCardPictures } from './useAccountRead'
 
@@ -78,7 +80,8 @@ export function AccountOrders({ token, ask = ACCOUNT_ASKS.orders }: ReadProps & 
  * (L-A10: 3 in a day), "Gift card sent to Sam" in a toast (the lead's words), or the Worker's words for a refusal.
  * The states Figma doesn't draw (being read, not found, no answer) keep the BackLink, with a heading for a screen
  * reader. An order still being paid, or whose payment failed, is shown in the Worker's own words, as one that isn't
- * the customer's.
+ * the customer's. W92e4: once read, the PageIntro's heading takes the focus from that one if it had it
+ * (HeadingKeepsFocus).
  */
 export function AccountOrder({
   orderId,
@@ -112,8 +115,11 @@ export function AccountOrder({
     show(result.kind === 'done' ? { tone: 'success', words: DETAILS_COPY.giftCardSentTo(sentTo) } : failedToast(result, DETAILS_COPY.couldNotSend))
   }
 
+  const page = useRef<HTMLDivElement>(null)
+
   return (
-    <div data-account-order={view ? 'answer' : state.status} className="flex flex-col items-start gap-32">
+    <div ref={page} data-account-order={view ? 'answer' : state.status} className="flex flex-col items-start gap-32">
+      <HeadingKeepsFocus page={page} />
       <BackLink href={SECTION_PAGES.orders.path}>{COPY.backToOrders}</BackLink>
       {view ? (
         <>

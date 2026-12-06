@@ -19,6 +19,9 @@
 // transaction, with how many on the audit row. Past and cancelled ones keep the name they were booked under.
 // W92e3 (the W92e2 review's S2 and S4): Save details runs its transaction once more after Postgres ends it in a deadlock,
 // and runs again (twice at most) when a booking still to come was committed while it waited for the customer's row.
+// W92e4 (the W92e3 report's noticed 1 and 2): Save details too writes and audits only the fields the customer changed on
+// the page (sent unlike `seen`), and renames only when a name it writes changes; a second deadlock is a definite refusal
+// (`try_again`), so the page's next press has a new key.
 //
 // Never the email (W92j's Change email) or the date of birth (staff only): the statements name only first_name,
 // last_name, phone, the four address columns, the four preferences and (WQ206) the name on the customer's own place.
@@ -160,21 +163,57 @@ const changedEntry = (customerId: string, requestId: string, details: Record<str
   details: { channel: 'customer', how: 'account', ...details },
 })
 
-/** Save details' one run, in its transaction. `lastTry`: a booking still to come that came meanwhile no longer ends it. */
-async function saveDetailsIn(tx: Tx, customerId: string, sent: { firstName: string; lastName: string; phone: string | null }, requestId: string, lastTry: boolean): Promise<void> {
+/** Personal info's three fields: the input's name for each (and `seen`'s), and the column it is saved in. */
+const DETAILS_FIELDS = [
+  { name: 'firstName', column: 'first_name' },
+  { name: 'lastName', column: 'last_name' },
+  { name: 'phone', column: 'phone' },
+] as const
+type DetailsColumn = (typeof DETAILS_FIELDS)[number]['column']
+
+/** W92e4: a field the customer changed on the page, and what to, as saved (the spaces round it gone; a blank mobile none). */
+interface FieldChange {
+  column: DetailsColumn
+  to: string | null
+}
+
+/** The held row's field as Save details compares it: a name as it is held, the mobile none when blank. */
+const heldField = (row: HeldRow, column: DetailsColumn): string | null => (column === 'phone' ? textOrNull(row.phone) : row[column])
+
+/**
+ * W92e4: the fields written, each left as it is unless named: $2 the first name and $3 the last name (null: left), $4
+ * whether the mobile is written and $5 what (null: none). Answers the name the record then holds, trimmed as a checkout's
+ * T1 reads it to name the customer's own place (orders/website-order.ts, RECORD_NAME_SQL): WQ206's rename writes it, so
+ * a name changed here and the other changed elsewhere make the name on the record.
+ */
+const DETAILS_UPDATE_SQL = `
+UPDATE customers
+   SET first_name = COALESCE($2::text, first_name),
+       last_name = COALESCE($3::text, last_name),
+       phone = CASE WHEN $4::boolean THEN $5::text ELSE phone END
+ WHERE id = $1::uuid
+RETURNING trim(trim(first_name) || ' ' || trim(last_name)) AS name`
+
+/**
+ * Save details' one run, in its transaction: the fields the customer changed on the page (`onPage`) that the record
+ * doesn't already hold are written. `lastTry`: a booking still to come that came meanwhile no longer ends it.
+ */
+async function saveDetailsIn(tx: Tx, customerId: string, onPage: readonly FieldChange[], requestId: string, lastTry: boolean): Promise<void> {
   const bookingIds = (await tx.query<{ id: string }>(HOLD_BOOKINGS_TO_COME_SQL, [customerId])).map((booking) => booking.id)
   const row = await held(tx, customerId)
-  const changed = [
-    ...(row.first_name !== sent.firstName ? ['first_name'] : []),
-    ...(row.last_name !== sent.lastName ? ['last_name'] : []),
-    ...(textOrNull(row.phone) !== sent.phone ? ['phone'] : []),
-  ]
-  if (changed.length === 0) return
-  const named = row.first_name !== sent.firstName || row.last_name !== sent.lastName
-  // W92e3 (S4): only a changed name renames anything, so only then is it read again.
+  // W92e4: a change the record already holds (the same change made elsewhere) leaves nothing to do.
+  const writes = onPage.filter((one) => heldField(row, one.column) !== one.to)
+  if (writes.length === 0) return
+  const changed = writes.map((one) => one.column)
+  // WQ206: only a name written renames anything (W92e4: one the customer changed, never one sent as the page showed it).
+  const named = changed.some((column) => column !== 'phone')
+  // W92e3 (S4): so only then is it read again.
   if (named && !lastTry && (await bookingCameMeanwhile(tx, customerId, bookingIds))) throw new RunAgainForANewBooking()
-  await tx.query('UPDATE customers SET first_name = $2::text, last_name = $3::text, phone = $4::text WHERE id = $1::uuid', [customerId, sent.firstName, sent.lastName, sent.phone])
-  const renamed = named ? await renamePlacesToCome(tx, customerId, bookingIds, `${sent.firstName} ${sent.lastName}`) : null
+  const write = (column: DetailsColumn) => writes.find((one) => one.column === column)
+  const phone = write('phone')
+  const [updated] = await tx.query<{ name: string }>(DETAILS_UPDATE_SQL, [customerId, write('first_name')?.to ?? null, write('last_name')?.to ?? null, phone !== undefined, phone?.to ?? null])
+  if (!updated) throw new Error(`The signed-in customer ${customerId} was not found.`)
+  const renamed = named ? await renamePlacesToCome(tx, customerId, bookingIds, updated.name) : null
   await audit.record(tx, changedEntry(customerId, requestId, { changed, ...(renamed ? { renamed } : {}) }))
 }
 
@@ -190,29 +229,40 @@ async function saveDetailsIn(tx: Tx, customerId: string, sent: { firstName: stri
  * twice at most, for a booking still to come that a checkout committed while it waited for the customer's row (S4), so
  * the customer's place on it is renamed too; the last run renames what it holds. Only when the save opened the
  * transaction: one it joined is its caller's, and has failed.
+ *
+ * W92e4 (the W92e3 report's noticed 1): only the fields the customer changed on the page (each sent unlike `seen`, what
+ * the page showed) are written and audited, so a page opened before a change made elsewhere (another tab, staff, a
+ * checkout saving a mobile where none was held) never undoes it, and a name is renamed on what is still to come only
+ * when one is written, to the name the record then holds. The first and last name sent are still needed (the page asks
+ * for both). Noticed 2: a second deadlock is refused in the customer's words (CONFLICT, `try_again`): nothing was saved,
+ * and a definite refusal lets the page's next press have a new key (the stored answer of a key is its first).
  */
 export async function saveCustomerDetails(db: Db, customerId: string, input: CustomerDetailsSaveInput, requestId: string): Promise<CustomerDetailsOutput> {
-  const firstName = textOrNull(input.firstName)
-  const lastName = textOrNull(input.lastName)
-  const phone = textOrNull(input.phone)
-  if (!firstName) throw fieldRefusal('required', 'firstName')
-  if (!lastName) throw fieldRefusal('required', 'lastName')
+  if (!textOrNull(input.firstName)) throw fieldRefusal('required', 'firstName')
+  if (!textOrNull(input.lastName)) throw fieldRefusal('required', 'lastName')
 
-  const sent = { firstName, lastName, phone }
+  const onPage: FieldChange[] = DETAILS_FIELDS.flatMap(({ name, column }) => {
+    const to = textOrNull(input[name])
+    return to !== textOrNull(input.seen[name]) ? [{ column, to }] : []
+  })
   const opensItsOwn = !inOpenTransaction(db)
   let runsAgain = 0
   let afterDeadlock = false
   for (;;) {
     const lastTry = !opensItsOwn || runsAgain === RUNS_AGAIN_FOR_NEW_BOOKINGS
     try {
-      await db.transaction((tx) => saveDetailsIn(tx, customerId, sent, requestId, lastTry))
+      await db.transaction((tx) => saveDetailsIn(tx, customerId, onPage, requestId, lastTry))
       return readCustomerDetails(db, customerId)
     } catch (err) {
       if (err instanceof RunAgainForANewBooking) {
         runsAgain += 1
         continue
       }
-      if (opensItsOwn && !afterDeadlock && isDeadlock(err)) {
+      if (opensItsOwn && isDeadlock(err)) {
+        if (afterDeadlock) {
+          const cause = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
+          throw accountRefusal('CONFLICT', 'try_again', ACCOUNT_WORDS.tryAgain, { logDetail: `Save details ended by a deadlock twice; nothing saved. ${cause}` })
+        }
         afterDeadlock = true
         continue
       }

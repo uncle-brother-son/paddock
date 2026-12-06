@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { BookingDetailCard } from '@/components/components/cards/BookingDetailCard'
 import { ToastHost, useToast, type ToastMessage } from '@/components/components/feedback/Toast'
@@ -12,7 +12,7 @@ import { ACCOUNT_DETAILS_COPY, ACCOUNT_BOOKINGS_COPY as COPY } from '@/lib/accou
 import { ACCOUNT_WRITES, type AccountWrites } from '@/lib/account/writes'
 import type { AskPictures } from '@/lib/confirmation/pictures'
 
-import { AddToCalendar, Fault, Loading, PressLink, SecondaryLink } from './account-parts'
+import { AddToCalendar, Fault, HeadingKeepsFocus, Loading, PressLink, SecondaryLink } from './account-parts'
 import { failedToast, useAccountPress } from './useAccountPress'
 import { useAccountRead, useCardPictures, type AccountReadState } from './useAccountRead'
 
@@ -62,7 +62,7 @@ function WaiverNote({ resends, event, token, writes, show }: PressProps & { rese
  * Its buttons here are Add to calendar (upcoming) and View Order; Move, Cancel, Add add-ons and Add Guest are drawn too
  * and come with their own slices (W92a scope). W92e: the WaiverNote with Resend waiver email, under Who's coming, and
  * its toast. The states Figma doesn't draw (being read, not found, no answer) keep the BackLink, with a heading for a
- * screen reader.
+ * screen reader. W92e4: once read, the card's heading takes the focus from that one if it had it (HeadingKeepsFocus).
  */
 function DetailPage({
   words,
@@ -75,8 +75,10 @@ function DetailPage({
 }: PressProps & { words: DetailWords; state: AccountReadState<unknown>['status']; retry: () => void; view: BookingDetailView | null; askPictures: AskPictures }) {
   const pictures = useCardPictures(view ? pictureAskOf([view]) : null, askPictures)
   const { toast, show, close } = useToast()
+  const page = useRef<HTMLDivElement>(null)
   return (
-    <div data-account-detail={view?.type ?? 'loading'} className="flex flex-col items-start gap-32">
+    <div ref={page} data-account-detail={view?.type ?? 'loading'} className="flex flex-col items-start gap-32">
+      <HeadingKeepsFocus page={page} />
       <BackLink href={view?.back ?? words.list}>{words.back}</BackLink>
       {view ? (
         <div className="w-full">

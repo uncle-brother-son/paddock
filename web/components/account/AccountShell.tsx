@@ -12,9 +12,10 @@ import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
 
 /**
  * The account's layout (W85; Figma "Account — Dashboard (Sparse)", 1231:27378; on a phone 1231:28363): the
- * AccountNav in the grid's first 5 columns and the page from the 7th to the 21st, 160px under the top of the page
- * (the header's height and Figma's 80) and 120px above the footer; on a phone the menu's Select, then the page 32px
- * under it. Who is signed in is the frame's (`useAccount()`, W85a's who am I):
+ * AccountNav in the grid's first 5 columns and the page from the 7th to the 21st, 153px under the top of the page
+ * (W92e4, WQ208: the header's 73px and Figma's 80; it was 160) and 120px above the footer; on a phone the menu's
+ * Select 73px under the top (the header's 57px and Figma's 16; it was 80), then the page 32px under it. Who is signed
+ * in is the frame's (`useAccount()`, W85a's who am I):
  * - signed out (or a login that hasn't finished Create your account): the sign-in popup opens over the page and, once
  *   signed in, the page asked for is shown (docs/url-map.md, Redirects); closing it without signing in goes home;
  * - a section this customer can't see, or an address that is no section: /account (url-map, Redirects);
@@ -22,9 +23,10 @@ import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
  * Until it is known who is signed in, only the empty page is drawn.
  *
  * W92e3 (WQ207): the menu stays, as the info pages' does (components/info/InfoPageView.tsx). From 768px it stays in its
- * column as the page scrolls: sticky where it rests, 160px down, so it never moves. From one account page to another
- * (a section, a list to one of its items and back) it stays where it is, on a phone the section Select too, while the
- * rest of the page fades out and the new one fades in (MENU_PAGES in lib/motion/page-transition.ts, and app/globals.css).
+ * column as the page scrolls: sticky where it rests, 153px down (W92e4), so it never moves. From one account page to
+ * another (a section, a list to one of its items and back) it stays where it is, on a phone the section Select too,
+ * while the rest of the page fades out and the new one fades in (MENU_PAGES in lib/motion/page-transition.ts, and
+ * app/globals.css).
  */
 export function AccountShell({ children }: { children: ReactNode }) {
   const { state, logOut } = useAccount()
@@ -53,10 +55,10 @@ export function AccountShell({ children }: { children: ReactNode }) {
   }
 
   return (
-    <Grid as="section" data-account="shell" className="flex-1 content-start items-start gap-y-32 pt-80 pb-120 md:pt-160">
+    <Grid as="section" data-account="shell" className="flex-1 content-start items-start gap-y-32 pt-[73px] pb-120 md:pt-[153px]">
       {sections !== null && seen && section !== null ? (
         <>
-          <div className="col-span-full md:sticky md:top-[160px] md:col-span-5">
+          <div className="col-span-full md:sticky md:top-[153px] md:col-span-5">
             <AccountNav sections={sections} active={section} onLogOut={() => void onLogOut()} />
           </div>
           <div data-account="page" data-section={section} className="col-span-full md:col-span-15 md:col-start-7">

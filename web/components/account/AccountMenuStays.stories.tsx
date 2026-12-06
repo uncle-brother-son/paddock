@@ -300,8 +300,9 @@ export const MenuStays: Story = {
     await fontsIn()
     const root = document.documentElement
     const rest = box(menuOf(canvasElement)).top
-    // Where AccountShell puts it (W85), 160px down; at rest it is part of its page: no layer of its own.
-    await expect([near(rest), getComputedStyle(menuOf(canvasElement)).viewTransitionName, kept()]).toEqual([160, 'none', null])
+    // Where AccountShell puts it (W92e4, WQ208: Figma's 153px, the header's 73 and 80); at rest it is part of its page:
+    // no layer of its own.
+    await expect([near(rest), getComputedStyle(menuOf(canvasElement)).viewTransitionName, kept()]).toEqual([153, 'none', null])
 
     // A section in the menu.
     await userEvent.click(menuLink(canvasElement, 'Bookings'))
@@ -327,6 +328,9 @@ export const MenuStays: Story = {
     await outThenIn()
     await transitionOver()
     await bookingRead(canvasElement)
+    // W92e4 (the W92e3 report's noticed 5): the page arrived with its heading focused while it was read; once read, its
+    // card's heading has the focus.
+    await waitFor(() => expect(pageOf(canvasElement).querySelector('h1')).toHaveFocus())
     await expect(menuLink(canvasElement, 'Bookings')).toHaveAttribute('aria-current', 'page')
     await expect(box(menuOf(canvasElement)).top).toBe(rest)
 
@@ -417,7 +421,8 @@ export const PhoneSelectStays: Story = {
     await canvas.findByRole('heading', { level: 1, name: 'Hey Bob' })
     await fontsIn()
     const rest = box(menuOf(canvasElement)).top
-    await expect(near(rest)).toBe(80)
+    // W92e4 (WQ208): Figma's 73px, the header's 57 and 16.
+    await expect(near(rest)).toBe(73)
     await userEvent.selectOptions(sectionSelect(canvasElement), 'bookings')
     await staysAt(rest)
     await expect(sectionSelect(canvasElement)).toHaveValue('bookings')
@@ -433,6 +438,7 @@ export const PhoneSelectStays: Story = {
     await expect([kept(), pagesMotion()]).toEqual([ACCOUNT_MENU, FADES])
     await transitionOver()
     await bookingRead(canvasElement)
+    await waitFor(() => expect(pageOf(canvasElement).querySelector('h1')).toHaveFocus())
     await expect(sectionSelect(canvasElement)).toHaveValue('bookings')
     await expect(box(menuOf(canvasElement)).top).toBe(rest)
     await expect(document.documentElement.scrollWidth).toBe(390)
