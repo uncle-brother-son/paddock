@@ -372,9 +372,9 @@ describe('the movement, in the stylesheet', () => {
       })
 
       // W92e3 (WQ207): the account's pages, the same rule with the account's menu and words. A desktop's menu is sticky
-      // where it rests (153 to 404 of 900; W92e4, WQ208), so it is in the window wherever the page is scrolled; a phone's
-      // Select is under the header (73 to 115) until the page is scrolled past it.
-      const ACCOUNT_AT_REST = { top: 153, bottom: 404 }
+      // where it rests (160 to 411 of 900; WQ209), so it is in the window wherever the page is scrolled; a phone's Select
+      // is under the header (73 to 115; WQ208) until the page is scrolled past it.
+      const ACCOUNT_AT_REST = { top: 160, bottom: 411 }
       const SELECT = { top: 73, bottom: 115 }
       const SELECT_GONE_UP = { top: -527, bottom: -485 }
       it.each([

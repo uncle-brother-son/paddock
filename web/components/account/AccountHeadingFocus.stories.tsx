@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { ReactNode } from 'react'
-import { expect, fn, waitFor, within } from 'storybook/test'
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { AccountContext, type Account } from '@/components/frame/useAccount'
 import type { CustomerDetailsOutput } from '@/contracts/checkout'
@@ -252,4 +252,56 @@ const detailsLeft = readLater(DETAILS)
 export const PersonalInfoFocusElsewhere: Story = {
   name: 'Personal info, the focus moved on before it is read: left where it is',
   ...leftAlone('/account/details', <AccountDetails token={TOKEN} ask={detailsLeft.ask} />, detailsLeft.give),
+}
+
+// --- W92e4 follow-up (the W92e4 report's noticed 2): Try again on a page that couldn't be read keeps the focus.
+
+/**
+ * A read that has no answer (the page shows its fault, with Try again) until the story mends it; from then on it is
+ * answered when the story says. Every read fails until then, however many the page makes as it is drawn.
+ */
+function faultUntilMended<Answer>(answer: Answer) {
+  let failing = true
+  const later = readLater(answer)
+  return {
+    ask: async (): Promise<AccountRead<Answer>> => (failing ? { kind: 'fault' } : later.ask()),
+    mend: () => {
+      failing = false
+    },
+    give: later.give,
+  }
+}
+
+/**
+ * The page at `path`, whose read has no answer. Try again, pressed from the keyboard, goes as the page reads again: the
+ * focus is then on the page's heading (never lost to the document's body), and once read it is on the heading the page
+ * shows (`named`).
+ */
+const retried = (path: string, page: ReactNode, read: { mend: () => void; give: () => Promise<void> }, named: string | RegExp): Story => ({
+  parameters: { nextjs: { appDirectory: true, navigation: { pathname: path } } },
+  args: { children: page },
+  play: async ({ canvas, canvasElement }) => {
+    const again = await canvas.findByRole('button', { name: 'Try again' })
+    read.mend()
+    again.focus()
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(reading(canvasElement)).toBe(true))
+    await expect(canvas.queryByRole('button', { name: 'Try again' })).toBeNull()
+    await expect(headingOf(canvasElement)).toHaveFocus()
+    await read.give()
+    await waitFor(() => expect(reading(canvasElement)).toBe(false))
+    await waitFor(() => expect(canvas.getByRole('heading', { level: 1, name: named })).toHaveFocus())
+  },
+})
+
+const ordersRetried = faultUntilMended(SAMPLE_ORDERS)
+export const OrdersTryAgain: Story = {
+  name: "Orders, Try again: the focus goes to the page's heading, and stays there once read",
+  ...retried('/account/orders', <AccountOrders token={TOKEN} ask={ordersRetried.ask} />, ordersRetried, /^Orders \(\d+\)$/),
+}
+
+const bookingRetried = faultUntilMended(UPCOMING_BOOKING)
+export const BookingTryAgain: Story = {
+  name: "A booking, Try again: the focus goes to the page's heading, then to its card's heading once read",
+  ...retried(bookingAddress(UPCOMING_BOOKING.bookingId), <AccountBooking bookingId={UPCOMING_BOOKING.bookingId} askPictures={PICTURES} token={TOKEN} ask={bookingRetried.ask} />, bookingRetried, /./),
 }

@@ -1,6 +1,6 @@
 'use client'
 
-import { Component, type ReactNode, type RefObject } from 'react'
+import { Component, useRef, type ReactNode, type RefObject } from 'react'
 
 import { SecondaryButton, SMALL_SECONDARY_LINK } from '@/components/ui/buttons/Button'
 import { SiteLink } from '@/components/ui/SiteLink'
@@ -96,6 +96,18 @@ export function Loading({ words }: { words: string }) {
 }
 
 /**
+ * A page's heading focused as the page's arrival focuses it (PageTransition): by script only, never in the Tab order,
+ * no ring.
+ */
+function focusHeading(heading: HTMLElement): void {
+  if (!heading.hasAttribute('tabindex')) {
+    heading.tabIndex = -1
+    heading.style.outline = 'none'
+  }
+  heading.focus({ preventScroll: true })
+}
+
+/**
  * W92e4 (the W92e3 report's noticed 5): the focus kept on a page's heading when the page shows another heading once it is
  * read (a booking's card, an order's PageIntro, Personal info's form) in place of the one it had while it was read. A
  * page arrives with its heading focused (PageTransition's arrival, for a screen reader), most often while it is still
@@ -119,11 +131,7 @@ export class HeadingKeepsFocus extends Component<{ page: RefObject<HTMLElement |
   override componentDidUpdate(_props: unknown, _state: unknown, hadFocus?: boolean): void {
     const heading = this.heading()
     if (!hadFocus || !heading || heading === document.activeElement) return
-    if (!heading.hasAttribute('tabindex')) {
-      heading.tabIndex = -1
-      heading.style.outline = 'none'
-    }
-    heading.focus({ preventScroll: true })
+    focusHeading(heading)
   }
 
   override render(): null {
@@ -131,14 +139,25 @@ export class HeadingKeepsFocus extends Component<{ page: RefObject<HTMLElement |
   }
 }
 
-/** Not drawn: the page couldn't be read. Its words, and Try again. */
+/**
+ * Not drawn: the page couldn't be read. Its words, and Try again. W92e4 follow-up (the W92e4 report's noticed 2): Try
+ * again goes as the page reads again, taking the button with it, so it first gives the focus to the page's heading (the
+ * first in AccountShell's page, the one the page's arrival focuses), as the arrival does; else the focus would be lost
+ * to the document's body. A page that shows another heading once read then gives that one the focus (HeadingKeepsFocus).
+ */
 export function Fault({ onRetry }: { onRetry: () => void }) {
+  const fault = useRef<HTMLDivElement>(null)
+  const retry = () => {
+    const heading = fault.current?.closest('[data-account="page"]')?.querySelector('h1')
+    if (heading) focusHeading(heading)
+    onRetry()
+  }
   return (
-    <div data-account-read="fault" className="flex flex-col items-start gap-16">
+    <div ref={fault} data-account-read="fault" className="flex flex-col items-start gap-16">
       <p role="status" className="text-copy-14 text-text-primary">
         {COPY.fault}
       </p>
-      <SecondaryButton onClick={onRetry}>{COPY.tryAgain}</SecondaryButton>
+      <SecondaryButton onClick={retry}>{COPY.tryAgain}</SecondaryButton>
     </div>
   )
 }

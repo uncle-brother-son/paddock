@@ -300,9 +300,9 @@ export const MenuStays: Story = {
     await fontsIn()
     const root = document.documentElement
     const rest = box(menuOf(canvasElement)).top
-    // Where AccountShell puts it (W92e4, WQ208: Figma's 153px, the header's 73 and 80); at rest it is part of its page:
+    // Where AccountShell puts it (WQ209: 160px down, level with the info pages' title); at rest it is part of its page:
     // no layer of its own.
-    await expect([near(rest), getComputedStyle(menuOf(canvasElement)).viewTransitionName, kept()]).toEqual([153, 'none', null])
+    await expect([near(rest), getComputedStyle(menuOf(canvasElement)).viewTransitionName, kept()]).toEqual([160, 'none', null])
 
     // A section in the menu.
     await userEvent.click(menuLink(canvasElement, 'Bookings'))
