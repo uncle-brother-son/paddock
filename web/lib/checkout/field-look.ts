@@ -68,6 +68,7 @@ export function fieldLook(box: HTMLElement): FieldLook {
     fontFamily: style.fontFamily,
     fontSize: style.fontSize,
     fontWeight: style.fontWeight,
+    fontVariantNumeric: style.fontVariantNumeric,
     color: colourOf(box, 'text-text-primary'),
     placeholderColor: colourOf(box, 'text-text-muted-primary'),
     fontSource: fontSourceFor(style.fontFamily, style.fontWeight, fontFacesOf(box.ownerDocument)),

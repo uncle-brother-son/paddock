@@ -338,10 +338,19 @@
   color: var(--color-selection-text);
 }
 
+/*
+ * Numbers on the baseline (W92x, WQ217): Figma's text styles in GT Sectra Fine (Hero Caps, H1, H2) set Numbers to
+ * lining and proportional; its GT America styles set nothing, and GT America's own digits are already its lining,
+ * proportional ones. GT Sectra Fine's own digits are old-style (3, 4, 5, 7, 9 drop below the baseline), so the setting
+ * is made once here and every element inherits it. Both WOFF2 files carry `lnum` and `pnum` (read from the files in
+ * W92x), so no `font-feature-settings` is needed. Tailwind's preflight gives form controls `font: inherit`, so fields
+ * and buttons follow too. Stripe's card fields are handed the same setting (lib/checkout/stripe.ts, `styleOf`).
+ */
 body {
   background-color: var(--color-surface-primary);
   color: var(--color-text-primary);
   font-family: var(--font-secondary);
+  font-variant-numeric: lining-nums proportional-nums;
 }
 
 /*

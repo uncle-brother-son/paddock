@@ -1,3 +1,4 @@
+import { fontOf } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, waitFor } from 'storybook/test'
 
@@ -30,7 +31,7 @@ const spacing = async (canvasElement: HTMLElement): Promise<number[]> => {
   const empty = canvasElement.querySelector('[data-empty-state]') as HTMLElement
   const parts = [...empty.children]
   await document.fonts.ready
-  await waitFor(() => expect(document.fonts.check(getComputedStyle(parts[0] as Element).font)).toBe(true))
+  await waitFor(() => expect(document.fonts.check(fontOf(parts[0] as Element))).toBe(true))
   return [
     Math.round(box(parts[0] as Element).top - box(empty).top),
     ...parts.slice(1).map((part, index) => Math.round(box(part).top - box(parts[index] as Element).bottom)),

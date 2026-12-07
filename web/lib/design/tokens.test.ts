@@ -347,4 +347,11 @@ describe('fonts: the three licensed woff2 files, swapped in over a size-matched 
   it('body text is Secondary', () => {
     expect(ruleNamed(css, 'body').declarations['font-family']).toBe('var(--font-secondary)')
   })
+
+  it('W92x (WQ217): numbers sit on the baseline, lining and proportional as Figma\'s Sectra styles set them, once on body and nowhere else', () => {
+    expect(ruleNamed(css, 'body').declarations['font-variant-numeric']).toBe('lining-nums proportional-nums')
+    const source = readFileSync(path.join(WEB, 'app/globals.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(source.match(/font-variant-numeric/g)).toHaveLength(1)
+    expect(source).not.toMatch(/font-feature-settings|font-variant:|oldstyle-nums|tabular-nums/)
+  })
 })

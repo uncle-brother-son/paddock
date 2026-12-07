@@ -1,3 +1,4 @@
+import { fontOf } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
@@ -156,7 +157,7 @@ const gap = (above: Element, below: Element): number => Math.round(box(below).to
 /** Waits until the words' own font is in: a line that wraps is measured in that font. */
 const fontIn = async (words: Element) => {
   await document.fonts.ready
-  await waitFor(() => expect(document.fonts.check(getComputedStyle(words).font)).toBe(true))
+  await waitFor(() => expect(document.fonts.check(fontOf(words))).toBe(true))
 }
 const noSideways = async () => expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
 

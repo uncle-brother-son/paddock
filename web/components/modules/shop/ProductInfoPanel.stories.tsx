@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, userEvent, waitFor, within } from 'storybook/test'
 
 import { OverlayTexture } from '@/components/ui/media/Overlay'
-import { painted } from '@/components/ui/story-kit'
+import { fontOf, painted } from '@/components/ui/story-kit'
 import { DURATION_SHORT, EASE_SMOOTH_CSS } from '@/lib/motion/tokens'
 
 import { ProductPageView } from '@/components/shop/ProductPageView'
@@ -59,7 +59,7 @@ const expectTabColours = async (panel: Panel) => {
 /** The site's fonts are in before a line of capitals is measured. */
 const fontsIn = async (shown: HTMLElement) => {
   await document.fonts.ready
-  await waitFor(() => expect([...shown.querySelectorAll('p, dt, span')].every((text) => document.fonts.check(getComputedStyle(text).font))).toBe(true))
+  await waitFor(() => expect([...shown.querySelectorAll('p, dt, span')].every((text) => document.fonts.check(fontOf(text)))).toBe(true))
 }
 
 /** A bullet as the panel draws one: the bullet icon, 9px, 4px, then its line in Copy 14. */

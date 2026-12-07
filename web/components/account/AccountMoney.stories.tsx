@@ -1,3 +1,4 @@
+import { fontOf } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { ReactNode } from 'react'
 import { expect, fn, waitFor, within } from 'storybook/test'
@@ -55,7 +56,7 @@ const box = (element: Element): DOMRect => element.getBoundingClientRect()
 const gap = (above: Element, below: Element): number => Math.round(box(below).top - box(above).bottom)
 const fontIn = async (words: Element) => {
   await document.fonts.ready
-  await waitFor(() => expect(document.fonts.check(getComputedStyle(words).font)).toBe(true))
+  await waitFor(() => expect(document.fonts.check(fontOf(words))).toBe(true))
 }
 const passCards = (canvasElement: HTMLElement): HTMLElement[] => [...canvasElement.querySelectorAll<HTMLElement>('[data-pass-card]')]
 const historyItems = (canvasElement: HTMLElement): HTMLElement[] => [...canvasElement.querySelectorAll<HTMLElement>('[data-history-item]')]

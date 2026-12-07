@@ -1,3 +1,4 @@
+import { fontOf } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { useMemo } from 'react'
 import { expect, userEvent, waitFor, within } from 'storybook/test'
@@ -65,7 +66,7 @@ const fitsAt =
     await waitFor(() => expect(Math.round(box(dialog).top)).toBe(12), { timeout: 3000 })
     await waitFor(() => expect(rowsIn(dialog)).toHaveLength(3), { timeout: 3000 })
     await document.fonts.ready
-    await waitFor(() => expect(document.fonts.check(getComputedStyle(rowsIn(dialog)[0]!.querySelector('p')!).font)).toBe(true))
+    await waitFor(() => expect(document.fonts.check(fontOf(rowsIn(dialog)[0]!.querySelector('p')!))).toBe(true))
 
     // Each state's misfits, by the state's name; only a state with something wrong is noted.
     const wrong: Record<string, string[]> = {}

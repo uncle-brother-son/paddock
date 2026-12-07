@@ -1,3 +1,4 @@
+import { fontOf } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { ComponentProps } from 'react'
 import { expect, waitFor, within } from 'storybook/test'
@@ -48,7 +49,7 @@ const parts = async (canvasElement: HTMLElement) => {
   const words = card.querySelector('[data-attention-words]') as HTMLElement
   const [title, message] = [...words.children] as [HTMLElement, HTMLElement]
   await document.fonts.ready
-  await waitFor(() => expect(document.fonts.check(getComputedStyle(title).font)).toBe(true))
+  await waitFor(() => expect(document.fonts.check(fontOf(title))).toBe(true))
   return { card, words, title, message, press: card.querySelector('a, button') as HTMLElement | null }
 }
 

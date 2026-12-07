@@ -1,3 +1,4 @@
+import { fontOf } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, waitFor, within } from 'storybook/test'
 
@@ -59,7 +60,7 @@ const spacing = async (canvasElement: HTMLElement) => {
   const card = canvasElement.querySelector('[data-order-card]') as HTMLElement
   const title = within(card).getByRole('heading', { level: 2 })
   await document.fonts.ready
-  await waitFor(() => expect(document.fonts.check(getComputedStyle(title).font)).toBe(true))
+  await waitFor(() => expect(document.fonts.check(fontOf(title))).toBe(true))
   const [placed, count, items, button] = [card.querySelector(':scope > p') as HTMLElement, card.querySelector('[data-order-count]') as HTMLElement, card.querySelector('[data-order-items]') as HTMLElement, within(card).getByRole('link')]
   const tag = card.querySelector('[data-status-tag] > span') as HTMLElement
   const total = (count.lastElementChild as HTMLElement)

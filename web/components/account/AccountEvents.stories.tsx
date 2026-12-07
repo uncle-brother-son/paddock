@@ -1,3 +1,4 @@
+import { fontOf } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { ReactNode } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
@@ -79,7 +80,7 @@ const rowOf = (card: HTMLElement, key: string) => within(card.querySelector(`[da
 /** Waits until the words' own font is in: a line that wraps is measured in that font. */
 const fontIn = async (words: Element) => {
   await document.fonts.ready
-  await waitFor(() => expect(document.fonts.check(getComputedStyle(words).font)).toBe(true))
+  await waitFor(() => expect(document.fonts.check(fontOf(words))).toBe(true))
 }
 
 /** A list card's spacing top to bottom, box to box (as Bookings' stories: Figma's totals are not compared). */

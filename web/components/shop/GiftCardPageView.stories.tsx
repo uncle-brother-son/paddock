@@ -1,3 +1,4 @@
+import { fontOf } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
@@ -34,7 +35,7 @@ const part = (canvasElement: HTMLElement, name: string) => canvasElement.querySe
  */
 const fontsIn = async (canvasElement: HTMLElement) => {
   await document.fonts.ready
-  const fonts = [...new Set([...part(canvasElement, 'details').querySelectorAll('*')].map((element) => getComputedStyle(element).font))]
+  const fonts = [...new Set([...part(canvasElement, 'details').querySelectorAll('*')].map((element) => fontOf(element)))]
   await waitFor(() => expect(fonts.filter((font) => !document.fonts.check(font))).toEqual([]), { timeout: 3000 })
 }
 const gap = (above: Element, below: Element) => Math.round(box(below).top - box(above).bottom)

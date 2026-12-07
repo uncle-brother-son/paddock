@@ -1,3 +1,4 @@
+import { fontOf } from '@/components/ui/story-kit'
 import type { ModuleButton, Paragraph } from '@/lib/modules/content'
 
 // For the stories of W80's content modules (Modules/Content): Figma's own sample words, the two frames, and each
@@ -32,5 +33,5 @@ export const near = (value: number): number => Math.round(value * 100) / 100
 /** The site's fonts are in before anything is measured: a line of capitals is a pixel shorter in a fallback font. */
 export async function fontsIn(...texts: Element[]): Promise<void> {
   await document.fonts.ready
-  await Promise.all(texts.map((text) => document.fonts.load(getComputedStyle(text).font)))
+  await Promise.all(texts.map((text) => document.fonts.load(fontOf(text))))
 }

@@ -1,3 +1,4 @@
+import { fontOf } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { CSSProperties } from 'react'
 import { expect, waitFor } from 'storybook/test'
@@ -114,7 +115,7 @@ const boxesAreFigmas: NonNullable<Story['play']> = async ({ canvasElement }) => 
     const oneLine = specimen?.querySelector('[data-lines="1"]')
     const twoLines = specimen?.querySelector('[data-lines="2"]')
     if (!oneLine || !twoLines) throw new Error(`${style.name}: no specimen on the page`)
-    await waitFor(() => expect(document.fonts.check(getComputedStyle(oneLine).font), `${style.name}: its font has arrived`).toBe(true))
+    await waitFor(() => expect(document.fonts.check(fontOf(oneLine)), `${style.name}: its font has arrived`).toBe(true))
 
     const box = oneLine.getBoundingClientRect().height
     const line = twoLines.getBoundingClientRect().height - box

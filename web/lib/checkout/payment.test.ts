@@ -1399,11 +1399,13 @@ describe('the wallet’s sheet: the Worker’s own figure, digit for digit', () 
 })
 
 describe('Stripe’s fields: the look from the tokens, and only a card’s own words from Stripe', () => {
-  const look = { fontFamily: 'fontSecondary, "fontSecondary Fallback", sans-serif', fontSize: '14px', fontWeight: '400', color: 'rgb(246, 240, 228)', placeholderColor: 'rgba(246, 240, 228, 0.65)', fontSource: null }
+  const look = { fontFamily: 'fontSecondary, "fontSecondary Fallback", sans-serif', fontSize: '14px', fontWeight: '400', fontVariantNumeric: 'lining-nums proportional-nums', color: 'rgb(246, 240, 228)', placeholderColor: 'rgba(246, 240, 228, 0.65)', fontSource: null }
 
   it('draws what is typed in Text/Primary and the prompt in Text/Muted Primary; a wrong entry keeps its colour', () => {
     const style = styleOf(look)
     expect(style.base).toMatchObject({ color: look.color, fontFamily: look.fontFamily, fontSize: '14px', fontWeight: '400', '::placeholder': { color: look.placeholderColor } })
+    // W92x (WQ217): the page's numbers setting, as Stripe's one key for it.
+    expect(style.base?.fontVariant).toBe('lining-nums proportional-nums')
     // Stripe's own red never shows: the box and the words beneath it say what is wrong.
     expect(style.invalid).toEqual({ color: look.color })
   })

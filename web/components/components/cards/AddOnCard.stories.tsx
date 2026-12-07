@@ -1,3 +1,4 @@
+import { fontOf } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { useState } from 'react'
 import { expect, userEvent, waitFor } from 'storybook/test'
@@ -33,7 +34,7 @@ const round = (...numbers: number[]) => numbers.map((number) => Math.round(numbe
 /** Waits until the words' own font is in: a height that hangs on a line of capitals is measured in that font, not a stand-in's. */
 const fontIn = async (words: Element) => {
   await document.fonts.ready
-  await waitFor(() => expect(document.fonts.check(getComputedStyle(words).font)).toBe(true))
+  await waitFor(() => expect(document.fonts.check(fontOf(words))).toBe(true))
 }
 
 /**

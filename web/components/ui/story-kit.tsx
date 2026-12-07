@@ -39,3 +39,14 @@ export function painted(beside: Element, className: string, property: 'backgroun
 
 /** A colour that paints nothing, as the browser reports it. */
 export const CLEAR = 'rgba(0, 0, 0, 0)'
+
+/**
+ * An element's font as `document.fonts.check` and `document.fonts.load` take it: its style, weight, size and family.
+ * Not `getComputedStyle(element).font`: since W92x (WQ217) every element has `font-variant-numeric: lining-nums
+ * proportional-nums` from <body>, which the `font` shorthand can't say, so the browser reports it as '' (and
+ * `document.fonts.check('')` throws "Could not resolve '' as a font").
+ */
+export function fontOf(element: Element): string {
+  const style = getComputedStyle(element)
+  return `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+}

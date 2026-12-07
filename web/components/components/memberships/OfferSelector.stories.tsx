@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { useState, type ComponentProps } from 'react'
 import { expect, fn, userEvent, waitFor } from 'storybook/test'
 
-import { InBothModes, inEachMode, painted } from '@/components/ui/story-kit'
+import { fontOf, InBothModes, inEachMode, painted } from '@/components/ui/story-kit'
 
 import { OfferSelector } from './OfferSelector'
 
@@ -14,7 +14,7 @@ const near = (value: number): number => Math.round(value * 100) / 100
 
 async function fontsIn(...texts: Element[]): Promise<void> {
   await document.fonts.ready
-  await Promise.all(texts.map((text) => document.fonts.load(getComputedStyle(text).font)))
+  await Promise.all(texts.map((text) => document.fonts.load(fontOf(text))))
 }
 
 /** One OfferSelector holding its own state, in a form of its own so the two modes' are not one group. */

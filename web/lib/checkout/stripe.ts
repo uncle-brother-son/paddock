@@ -79,9 +79,14 @@ export function outcomeOf(error: Pick<StripeError, 'type' | 'message'> | undefin
   return { cardWords: cards && error.message ? error.message : null }
 }
 
-/** The fields' style from the page's tokens. A wrong entry keeps its colour: the box and the words beneath say so. */
+/**
+ * The fields' style from the page's tokens. A wrong entry keeps its colour: the box and the words beneath say so.
+ * W92x (WQ217): the numbers' setting goes as `fontVariant`, the only one of Stripe's style keys that carries it (there is
+ * no `fontVariantNumeric` or `fontFeatureSettings`). Real Stripe.js took `lining-nums proportional-nums` there and its
+ * card number input computed exactly that, with nothing said in the console (a probe page, W92x).
+ */
 export function styleOf(look: FieldLook): StripeElementStyle {
-  const words = { color: look.color, fontFamily: look.fontFamily, fontSize: look.fontSize, fontWeight: look.fontWeight }
+  const words = { color: look.color, fontFamily: look.fontFamily, fontSize: look.fontSize, fontWeight: look.fontWeight, fontVariant: look.fontVariantNumeric }
   return {
     base: { ...words, fontSmoothing: 'antialiased', '::placeholder': { color: look.placeholderColor }, ':-webkit-autofill': { color: look.color } },
     invalid: { color: look.color },

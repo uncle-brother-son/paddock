@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { useState, type ComponentProps } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { InBothModes, inEachMode, painted } from '@/components/ui/story-kit'
+import { fontOf, InBothModes, inEachMode, painted } from '@/components/ui/story-kit'
 
 import { MembershipPlanCard } from './MembershipPlanCard'
 
@@ -14,7 +14,7 @@ const near = (value: number): number => Math.round(value * 100) / 100
 
 async function fontsIn(...texts: Element[]): Promise<void> {
   await document.fonts.ready
-  await Promise.all(texts.map((text) => document.fonts.load(getComputedStyle(text).font)))
+  await Promise.all(texts.map((text) => document.fonts.load(fontOf(text))))
 }
 
 /** The card holding which offer is chosen, in a form of its own so the two modes' radios are not one group. */

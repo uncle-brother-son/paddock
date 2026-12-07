@@ -1,3 +1,4 @@
+import { fontOf } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
@@ -40,7 +41,7 @@ const drawn = async ({ canvasElement }: Parameters<Play>[0], words: string) => {
   const toast = canvasElement.querySelector('[data-toast]') as HTMLElement
   const text = within(toast).getByText(words)
   await document.fonts.ready
-  await waitFor(() => expect(document.fonts.check(getComputedStyle(text).font)).toBe(true))
+  await waitFor(() => expect(document.fonts.check(fontOf(text))).toBe(true))
   const icon = toast.querySelector('svg') as SVGElement
   const close = toast.querySelector('[data-toast-close]') as HTMLElement
   const label = within(close).getByText('Close')

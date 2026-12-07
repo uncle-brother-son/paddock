@@ -1,3 +1,4 @@
+import { fontOf } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, waitFor, within } from 'storybook/test'
 
@@ -204,7 +205,7 @@ const summaryGaps = async (canvasElement: HTMLElement): Promise<number[]> => {
   const article = canvasElement.querySelector('[data-purchase-card]') as HTMLElement
   const [title, meta, rows] = [article.querySelector('h2'), article.querySelector('p'), article.querySelector('dl')] as [HTMLElement, HTMLElement, HTMLElement]
   await document.fonts.ready
-  await waitFor(() => expect(document.fonts.check(getComputedStyle(title).font)).toBe(true))
+  await waitFor(() => expect(document.fonts.check(fontOf(title))).toBe(true))
   const actions = rows.nextElementSibling as HTMLElement
   const lines = [...rows.children]
   const gap = (above: Element, below: Element) => Math.round(box(below).top - box(above).bottom)

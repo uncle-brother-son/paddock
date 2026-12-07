@@ -127,6 +127,9 @@ export const CardFieldsFromStripe: Story = {
     if (!box) throw new Error('The card number has no box')
     // Drawn as the page's own fields are: the same type, colour and height.
     await expect([getComputedStyle(number).fontSize, getComputedStyle(number).fontFamily]).toEqual([getComputedStyle(name).fontSize, getComputedStyle(name).fontFamily])
+    // W92x (WQ217): the numbers' setting is read from the box and handed over with the rest (the fake sets what Stripe
+    // would be given on the field itself, so this is what the look carried, not what the box passed down).
+    await expect(number.style.fontVariantNumeric).toBe('lining-nums proportional-nums')
     await expect(getComputedStyle(number).color).toBe(painted(box, 'text-text-primary', 'color'))
     await expect(Math.round(box.getBoundingClientRect().height)).toBe(Math.round(name.getBoundingClientRect().height))
     await expect(getComputedStyle(box).backgroundColor).toBe(painted(box, 'bg-surface-card'))

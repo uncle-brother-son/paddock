@@ -1,3 +1,4 @@
+import { fontOf } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, waitFor, within } from 'storybook/test'
 
@@ -42,7 +43,7 @@ const drawn = async ({ canvasElement }: Parameters<Play>[0], name: string, expir
   const card = canvasElement.querySelector('[data-saved-card]') as HTMLElement
   const words = within(card).getByText(name)
   await document.fonts.ready
-  await waitFor(() => expect(document.fonts.check(getComputedStyle(words).font)).toBe(true))
+  await waitFor(() => expect(document.fonts.check(fontOf(words))).toBe(true))
   const mark = card.firstElementChild?.firstElementChild as HTMLElement
   await expect(round(box(card).height)).toEqual(round(box(card).width / 2))
   await expect(round(box(mark).left - box(card).left, box(mark).top - box(card).top)).toEqual([16, 16])

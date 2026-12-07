@@ -1,3 +1,4 @@
+import { fontOf } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, waitFor } from 'storybook/test'
 
@@ -128,7 +129,7 @@ const atWidth = (viewport: string, wide: number, card: number, expected: string[
   play: async ({ canvasElement }) => {
     await document.fonts.ready
     const cards = cardsOf(canvasElement)
-    await waitFor(() => expect(cards.every((one) => [nameOf(one), spacesOf(one)].every((text) => document.fonts.check(getComputedStyle(text).font)))).toBe(true))
+    await waitFor(() => expect(cards.every((one) => [nameOf(one), spacesOf(one)].every((text) => document.fonts.check(fontOf(text))))).toBe(true))
     await expect(cards.map((one) => Math.round(box(one).width))).toEqual(cards.map(() => card))
     await expect(cards.flatMap(misplacedIn)).toEqual([])
     await expect(cards.map(arrangementOf)).toEqual(expected)

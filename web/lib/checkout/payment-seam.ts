@@ -28,6 +28,8 @@ export type FieldLook = {
   fontFamily: string
   fontSize: string
   fontWeight: string
+  /** The box's `font-variant-numeric` (W92x: lining and proportional, from the site's root). */
+  fontVariantNumeric: string
   color: string
   placeholderColor: string
   fontSource: { family: string; src: string; weight: string } | null

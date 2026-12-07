@@ -9,7 +9,7 @@
 // Money is written the site's one way (`pounds`, WQ123) and times its one way (`whenLine`, WQ69), by the composer.
 import { Button, Heading, Img, Link, Section, Text } from 'react-email'
 import type { CSSProperties, ReactNode } from 'react'
-import { EMAIL_COLOURS, EMAIL_WORDMARK, EmailWindow } from './sign-in-code'
+import { EMAIL_COLOURS, EMAIL_NUMBERS, EMAIL_WORDMARK, EmailWindow } from './sign-in-code'
 
 /** Figma's colours the checkout's emails add, solid. */
 export const MORE_COLOURS = {
@@ -19,7 +19,8 @@ export const MORE_COLOURS = {
   cardOnCard: '#e1ded4',
 } as const
 
-const SERIF = "'GT Sectra Fine', Georgia, 'Times New Roman', serif"
+/** As sign-in-code.tsx's: Times New Roman after GT Sectra Fine, for digits on the baseline (W92x; Georgia has none). */
+const SERIF = "'GT Sectra Fine', 'Times New Roman', serif"
 const SANS = "'GT America', 'Helvetica Neue', Helvetica, Arial, sans-serif"
 
 /** Where each text style's line puts the capitals (px from the line's top, and from the baseline to its bottom). */
@@ -33,11 +34,11 @@ export const TRIM = {
 type Style = keyof typeof TRIM
 
 export const TEXT: Record<Style, CSSProperties> = {
-  h1: { fontFamily: SERIF, fontWeight: 400, fontSize: '24px', lineHeight: '24px', letterSpacing: '0.6px', color: EMAIL_COLOURS.text, margin: 0 },
-  copy14: { fontFamily: SANS, fontWeight: 400, fontSize: '14px', lineHeight: '20px', color: EMAIL_COLOURS.text, margin: 0 },
-  copy12: { fontFamily: SANS, fontWeight: 400, fontSize: '12px', lineHeight: '17px', color: EMAIL_COLOURS.text, margin: 0 },
-  label12: { fontFamily: SANS, fontWeight: 500, fontSize: '12px', lineHeight: '12px', letterSpacing: '0.3px', textTransform: 'uppercase', color: EMAIL_COLOURS.text, margin: 0 },
-  label10: { fontFamily: SANS, fontWeight: 500, fontSize: '10px', lineHeight: '10px', letterSpacing: '0.3px', textTransform: 'uppercase', color: EMAIL_COLOURS.text, margin: 0 },
+  h1: { fontFamily: SERIF, fontVariantNumeric: EMAIL_NUMBERS, fontWeight: 400, fontSize: '24px', lineHeight: '24px', letterSpacing: '0.6px', color: EMAIL_COLOURS.text, margin: 0 },
+  copy14: { fontFamily: SANS, fontVariantNumeric: EMAIL_NUMBERS, fontWeight: 400, fontSize: '14px', lineHeight: '20px', color: EMAIL_COLOURS.text, margin: 0 },
+  copy12: { fontFamily: SANS, fontVariantNumeric: EMAIL_NUMBERS, fontWeight: 400, fontSize: '12px', lineHeight: '17px', color: EMAIL_COLOURS.text, margin: 0 },
+  label12: { fontFamily: SANS, fontVariantNumeric: EMAIL_NUMBERS, fontWeight: 500, fontSize: '12px', lineHeight: '12px', letterSpacing: '0.3px', textTransform: 'uppercase', color: EMAIL_COLOURS.text, margin: 0 },
+  label10: { fontFamily: SANS, fontVariantNumeric: EMAIL_NUMBERS, fontWeight: 500, fontSize: '10px', lineHeight: '10px', letterSpacing: '0.3px', textTransform: 'uppercase', color: EMAIL_COLOURS.text, margin: 0 },
 }
 export const MUTED: CSSProperties = { color: EMAIL_COLOURS.muted }
 

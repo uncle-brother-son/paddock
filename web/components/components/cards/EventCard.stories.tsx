@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, waitFor } from 'storybook/test'
 
 import { SAMPLE_EVENT_CARDS } from '@/components/events/sample-events'
-import { painted } from '@/components/ui/story-kit'
+import { fontOf, painted } from '@/components/ui/story-kit'
 
 import { EventCard } from './EventCard'
 
@@ -27,7 +27,7 @@ const box = (element: Element) => element.getBoundingClientRect()
 /** The card's own fonts are in before anything is measured: a line of capitals is a pixel shorter in a stand-in font. */
 const fontsIn = async (canvasElement: HTMLElement) => {
   await document.fonts.ready
-  await waitFor(() => expect([...canvasElement.querySelectorAll('[data-event="card"] span, [data-event="card"] time')].every((text) => document.fonts.check(getComputedStyle(text).font))).toBe(true))
+  await waitFor(() => expect([...canvasElement.querySelectorAll('[data-event="card"] span, [data-event="card"] time')].every((text) => document.fonts.check(fontOf(text)))).toBe(true))
 }
 
 /** The card's parts as Figma names them: the picture's frame, the name, the spaces, the date, the price, and "Members Only" when it is there. */

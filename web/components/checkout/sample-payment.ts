@@ -91,7 +91,7 @@ export function fakeStripe(script: FakeStripeScript = {}): FakeStripe {
       input.placeholder = options.placeholder
       input.autocomplete = 'off'
       input.className = 'block w-full bg-transparent outline-none placeholder:text-text-muted-primary'
-      Object.assign(input.style, { color: options.look.color, fontFamily: options.look.fontFamily, fontSize: options.look.fontSize, fontWeight: options.look.fontWeight })
+      Object.assign(input.style, { color: options.look.color, fontFamily: options.look.fontFamily, fontSize: options.look.fontSize, fontWeight: options.look.fontWeight, fontVariantNumeric: options.look.fontVariantNumeric })
       const say = (blurred: boolean) => {
         const read = READ[field](input.value)
         const part = blurred && input.value !== '' && !read.complete && read.error === null

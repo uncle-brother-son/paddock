@@ -44,6 +44,17 @@ describe('the checkout emails in mail clients (W89f item 4)', () => {
     expect(await invite()).toContain(`src="${site}${FIND_US_ARROW.path}"`)
   })
 
+  it('W92x (WQ217): every text style of every email, the sign-in email\'s too, sets its numbers on the baseline, as the site does', async () => {
+    for (const html of [await confirmation(), await invite(), await signed(), await generic(), await render(createElement(SignInCodeEmail))]) {
+      const withFont = [...html.matchAll(/style="([^"]*font-family:[^"]*)"/g)].map(([, style]) => style)
+      expect(withFont.length).toBeGreaterThan(3)
+      for (const style of withFont) expect(style).toContain('font-variant-numeric:lining-nums proportional-nums')
+      // Wayne (7 Dec): the serif fallback is Times New Roman, whose digits sit on the baseline; Georgia's never do.
+      expect(html).not.toContain('Georgia')
+      expect(html).toMatch(/font-family:&#x27;GT Sectra Fine&#x27;, &#x27;Times New Roman&#x27;, serif/)
+    }
+  })
+
   it("Figma's words in Figma's order: the order confirmation's, the waiver invite's, the signed copy's (WQ135's line)", async () => {
     // From the heading on: the inbox preview line (hidden, before it) repeats the intro.
     const inOrder = (whole: string, words: string[]) => {

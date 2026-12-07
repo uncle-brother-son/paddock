@@ -110,8 +110,22 @@ export function EmailWindow({ preview, children }: { preview: string; children: 
   )
 }
 
-const SERIF = "'GT Sectra Fine', Georgia, 'Times New Roman', serif"
+/**
+ * The serif after GT Sectra Fine is Times New Roman, not Georgia (W92x, Wayne, 7 Dec): Georgia's digits are old-style
+ * and its file has no lining ones (no `lnum`), so the sign-in code and the headings' figures dropped below the baseline
+ * for every reader without the GT fonts. Times New Roman's digits sit on the baseline.
+ */
+const SERIF = "'GT Sectra Fine', 'Times New Roman', serif"
 const SANS = "'GT America', 'Helvetica Neue', Helvetica, Arial, sans-serif"
+
+/**
+ * Numbers on the baseline (W92x, WQ217), on every text style of every email, as the site sets it once on its body:
+ * Figma's GT Sectra styles set Numbers to lining and proportional, and GT Sectra Fine's own digits are old-style. GT
+ * Sectra shows only where the reader's machine has the GT fonts installed (no email loads a web font), in a client that
+ * keeps the inline style (Apple Mail, and webmail in a browser). Times New Roman's and Helvetica's digits already sit on
+ * the baseline; Helvetica Neue's are tabular until this makes them proportional, as GT America's are.
+ */
+export const EMAIL_NUMBERS = 'lining-nums proportional-nums'
 
 /**
  * Figma's text styles, each with a line height (H1 and Label 100%, Copy 1.4 as Figma's) and where that line puts the
@@ -125,10 +139,10 @@ const TRIM = {
   label10: { top: 1.5, bottom: 1.5 },
 } as const
 
-const h1: CSSProperties = { fontFamily: SERIF, fontWeight: 400, fontSize: '24px', lineHeight: '24px', letterSpacing: '0.6px', color: EMAIL_COLOURS.text, margin: 0 }
-const copy12: CSSProperties = { fontFamily: SANS, fontWeight: 400, fontSize: '12px', lineHeight: '17px', color: EMAIL_COLOURS.text, margin: 0 }
-const label12: CSSProperties = { fontFamily: SANS, fontWeight: 500, fontSize: '12px', lineHeight: '12px', letterSpacing: '0.3px', textTransform: 'uppercase', margin: 0, textDecoration: 'none' }
-const label10: CSSProperties = { fontFamily: SANS, fontWeight: 500, fontSize: '10px', lineHeight: '10px', letterSpacing: '0.3px', textTransform: 'uppercase', color: EMAIL_COLOURS.muted, margin: 0 }
+const h1: CSSProperties = { fontFamily: SERIF, fontVariantNumeric: EMAIL_NUMBERS, fontWeight: 400, fontSize: '24px', lineHeight: '24px', letterSpacing: '0.6px', color: EMAIL_COLOURS.text, margin: 0 }
+const copy12: CSSProperties = { fontFamily: SANS, fontVariantNumeric: EMAIL_NUMBERS, fontWeight: 400, fontSize: '12px', lineHeight: '17px', color: EMAIL_COLOURS.text, margin: 0 }
+const label12: CSSProperties = { fontFamily: SANS, fontVariantNumeric: EMAIL_NUMBERS, fontWeight: 500, fontSize: '12px', lineHeight: '12px', letterSpacing: '0.3px', textTransform: 'uppercase', margin: 0, textDecoration: 'none' }
+const label10: CSSProperties = { fontFamily: SANS, fontVariantNumeric: EMAIL_NUMBERS, fontWeight: 500, fontSize: '10px', lineHeight: '10px', letterSpacing: '0.3px', textTransform: 'uppercase', color: EMAIL_COLOURS.muted, margin: 0 }
 
 /** Figma's gaps: 32 between blocks and round the content, the grid margin 16 at each side. */
 const GAP = 32

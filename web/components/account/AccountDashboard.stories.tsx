@@ -1,3 +1,4 @@
+import { fontOf } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { ReactNode } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
@@ -73,7 +74,7 @@ const across = (left: Element, right: Element): number => Math.round(box(right).
 const middle = (element: Element): number => (box(element).top + box(element).bottom) / 2
 const fontIn = async (words: Element) => {
   await document.fonts.ready
-  await waitFor(() => expect(document.fonts.check(getComputedStyle(words).font)).toBe(true))
+  await waitFor(() => expect(document.fonts.check(fontOf(words))).toBe(true))
 }
 const the = (canvasElement: HTMLElement, selector: string): HTMLElement => canvasElement.querySelector(selector) as HTMLElement
 const all = (canvasElement: HTMLElement, selector: string): HTMLElement[] => [...canvasElement.querySelectorAll<HTMLElement>(selector)]
