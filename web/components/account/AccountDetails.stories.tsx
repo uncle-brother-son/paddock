@@ -332,7 +332,7 @@ export const SwitchedOff: Story = {
     SAVE_ADDRESS.mockReset()
     SAVE_ADDRESS.mockResolvedValue(SWITCHED_OFF)
     await userEvent.click(await canvas.findByRole('button', { name: 'Save address' }))
-    await expect(await canvas.findByRole('alert')).toHaveTextContent("Sorry, we can't make this change online right now. Please try again later.")
+    await expect(await canvas.findByRole('alert')).toHaveTextContent('Sorry, we can’t make this change online right now. Please try again later.')
     await expect(canvas.getByRole('textbox', { name: 'Address' })).toHaveValue('12 Market Street')
   },
 }

@@ -33,7 +33,7 @@ import type Stripe from 'stripe'
 import { getSubscriptionLatestInvoiceId } from '@/app/api/stripe/webhook/dispatch'
 import type { CustomerMembership, CustomerMembershipNextTry, CustomerMembershipPeriod, CustomerMembershipsOutput } from '@/contracts'
 import type { Queryable } from '@/server/db'
-import { MINIMUM_TERM_MONTHS, membershipEnd } from '@/server/rules/memberships/cancel'
+import { cancelOffered, MINIMUM_TERM_MONTHS, membershipEnd } from '@/server/rules/memberships/cancel'
 import { londonDateOfSeconds } from '@/server/rules/memberships/payment-date'
 import { LONDON_NOW_SQL } from '@/server/rules/time/london-day-sql'
 import type { StripeClient } from '@/server/stripe/client'
@@ -307,6 +307,8 @@ function membershipOf(row: MembershipFacts, stripeSays: StripeSays | null): Cust
             payBy: row.pay_by,
           }
         : null,
+    // W92fg-fixes (the W92g report's noticed 1): W40's own standing checks, so a paused or status-less one offers none.
+    offers: { cancel: !ended && cancelOffered({ subscription_status: row.subscription_status, cancel_effective_date: row.last_day, next_renewal_date: row.next_renewal_date }) },
   }
 }
 

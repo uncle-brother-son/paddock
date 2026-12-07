@@ -313,6 +313,13 @@ describe('the page', () => {
     for (const membership of [...EVERY_STATE.memberships, ...NOT_DRAWN.memberships]) expect(membershipCard(membership, OFF).actions).toEqual([])
   })
 
+  it("W92fg-fixes (the W92g report's noticed 1): Cancel membership only when the read says W40 would take it: a paused membership, or one with no status (read as active), offers none", () => {
+    expect(membershipCard(ACTIVE, MEMBERSHIP_PRESSES).actions.map((action) => action.kind)).toEqual(['cancel'])
+    const paused: CustomerMembership = { ...ACTIVE, membershipId: 'membership-paused', offers: { cancel: false } }
+    expect(membershipCard(paused, MEMBERSHIP_PRESSES).actions).toEqual([])
+    expect(membershipCard(paused, MEMBERSHIP_PRESSES).state).toBe('active')
+  })
+
   it('Rejoin goes on the latest to end, only when none is running and a page holds the Membership cards', () => {
     const rejoined = (memberships: CustomerMembership[], address: string | null) => accountMembershipCards(memberships, OFF, address).map((view) => view.actions.map((action) => action.kind))
     expect(rejoined(ONE_ENDED.memberships, '/memberships-and-passes#join')).toEqual([['rejoin']])

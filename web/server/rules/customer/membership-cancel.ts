@@ -16,10 +16,11 @@ import type {
   CustomerMembershipCancelOutput,
   CustomerMembershipCancelQuote,
   CustomerMembershipKeepOutput,
+  MembershipCancelOutput,
 } from '@/contracts'
 import type { Db } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
-import { queueMembershipEmail } from '@/server/rules/email/membership-emails'
+import { queueMembershipEmail, type MembershipEmailKind } from '@/server/rules/email/membership-emails'
 import {
   cancelMembership,
   checkCancel,
@@ -31,6 +32,7 @@ import {
   undoMembershipCancel,
   type Action,
   type CancelActor,
+  type CancelOptions,
   type CancellableFacts,
   type MembershipEnd,
   type MembershipFacts,
@@ -74,6 +76,14 @@ function forCustomer(err: unknown, action: Action, quote?: CustomerMembershipCan
   const message = membershipRefusalWords(reason, action)
   return new ApiError(err.code, message, { logDetail: err.logDetail ?? `${reason}: ${err.message}`, details: { reason, message, ...(quote ? { quote } : {}) } })
 }
+
+/**
+ * W92fg-fixes (the W92fg review's S1): M1 rolled back by the database (W40's `notWritten`): nothing changed, a definite
+ * refusal (CONFLICT, `try_again`), so the page lets the press's key go, as the account's saves (account-details.ts,
+ * `nothingSaved`) and the booking cancels (bookings/cancel.ts, `notSavedFor`) answer theirs.
+ */
+const notWritten = (logDetail: string): ApiError =>
+  new ApiError('CONFLICT', CUSTOMER_MEMBERSHIP_WORDS.tryAgain, { logDetail, details: { reason: 'try_again', message: CUSTOMER_MEMBERSHIP_WORDS.tryAgain } })
 
 const billingOf = (facts: MembershipFacts): CustomerMembershipCancelQuote['billing'] => (facts.billing_frequency === 'yearly' ? 'yearly' : 'monthly')
 
@@ -128,6 +138,32 @@ export async function quoteCustomerMembershipCancel(db: Db, membershipId: string
 const confirmingOf = (left: unknown): CustomerMembershipCancelOutput['confirming'] => (left ? { message: CUSTOMER_MEMBERSHIP_WORDS.confirming } : null)
 
 /**
+ * A press's email (W92g; WQ211: staff's cancel and undo too, through their routes): `written`, W40's hook, queues it in
+ * M1's own transaction, so it commits or rolls back with the change, keyed by the press's key (one per press); a cancel's
+ * with the day it ends and the payments still to take (`figuresOf`, as the quote gives them). `toSendNow` gives its key
+ * once the press has answered, only when Stripe has done the change (or there was no subscription to change): with no
+ * clear answer it waits, and the 5-minute schedule sends it once its wait is over, if the change still stands.
+ */
+export function membershipEmailOf(
+  kind: MembershipEmailKind,
+  pressKey: string
+): { written: NonNullable<CancelOptions['written']>; toSendNow: (done: Pick<MembershipCancelOutput, 'left'>) => string[] } {
+  let keys: string[] = []
+  return {
+    written: async (tx, facts, end) => {
+      if (kind === 'membership_cancel_undone') {
+        keys = await queueMembershipEmail(tx, kind, facts.id, pressKey, null, PROCESSING_MINUTES)
+        return
+      }
+      if (!end || facts.next_renewal_date === null) throw new Error(`Membership ${facts.id}'s cancel was written with no end.`)
+      const figures = figuresOf({ ...facts, next_renewal_date: facts.next_renewal_date }, end)
+      keys = await queueMembershipEmail(tx, kind, facts.id, pressKey, { endsOn: figures.endsOn, lastDay: end.cancelEffectiveDate, payments: figures.paymentsLeft }, PROCESSING_MINUTES)
+    },
+    toSendNow: (done) => (done.left ? [] : keys),
+  }
+}
+
+/**
  * POST /api/v1/customer/memberships/:membershipId/cancel: W40's cancel on the customer channel, with the figures the
  * customer confirmed (R7), checked under M1's lock; its email queued in M1.
  */
@@ -137,36 +173,26 @@ export async function cancelCustomerMembership(
   input: CustomerMembershipCancelInput,
   press: CustomerMembershipPress
 ): Promise<CustomerMembershipDone<CustomerMembershipCancelOutput>> {
-  let emails: string[] = []
+  const email = membershipEmailOf('membership_cancel_scheduled', press.pressKey)
   try {
     const done = await cancelMembership(db, membershipId, {
       actor: customerActor(press.customer),
       requestId: press.requestId,
       startedAt: press.startedAt,
       stripe: press.stripe,
+      notWritten,
       confirmCancel: (facts, end) => {
         // R7: what the customer confirmed must be what the cancel does now; else nothing is written.
         if (!confirmedAsNow(figuresOf(facts, end), input.confirmed)) {
           throw new ApiError('CONFLICT', CUSTOMER_MEMBERSHIP_WORDS.figuresChanged, { details: { reason: 'figures_changed', message: CUSTOMER_MEMBERSHIP_WORDS.figuresChanged } })
         }
       },
-      written: async (tx, facts, end) => {
-        if (!end || facts.next_renewal_date === null) throw new Error(`Membership ${facts.id}'s cancel was written with no end.`)
-        const figures = figuresOf({ ...facts, next_renewal_date: facts.next_renewal_date }, end)
-        emails = await queueMembershipEmail(
-          tx,
-          'membership_cancel_scheduled',
-          facts.id,
-          press.pressKey,
-          { endsOn: figures.endsOn, lastDay: end.cancelEffectiveDate, payments: figures.paymentsLeft },
-          PROCESSING_MINUTES
-        )
-      },
+      written: email.written,
     })
     // A cancel's answer always has its end (W40); none would be a fault, never an empty day on the page.
     const endsOn = done.endDate
     if (!endsOn) throw new Error(`Membership ${membershipId}'s cancel answered with no end date.`)
-    return { answer: { membershipId, endsOn, confirming: confirmingOf(done.left) }, emails: done.left ? [] : emails }
+    return { answer: { membershipId, endsOn, confirming: confirmingOf(done.left) }, emails: email.toSendNow(done) }
   } catch (err) {
     // R7: the figures have changed. Nothing was written; the quote is read again, as it now stands.
     const changed = err instanceof ApiError && reasonOf(err) === 'figures_changed'
@@ -176,18 +202,17 @@ export async function cancelCustomerMembership(
 
 /** POST /api/v1/customer/memberships/:membershipId/keep: W40's undo on the customer channel; its email queued in M1. */
 export async function keepCustomerMembership(db: Db, membershipId: string, press: CustomerMembershipPress): Promise<CustomerMembershipDone<CustomerMembershipKeepOutput>> {
-  let emails: string[] = []
+  const email = membershipEmailOf('membership_cancel_undone', press.pressKey)
   try {
     const done = await undoMembershipCancel(db, membershipId, {
       actor: customerActor(press.customer),
       requestId: press.requestId,
       startedAt: press.startedAt,
       stripe: press.stripe,
-      written: async (tx, facts) => {
-        emails = await queueMembershipEmail(tx, 'membership_cancel_undone', facts.id, press.pressKey, null, PROCESSING_MINUTES)
-      },
+      notWritten,
+      written: email.written,
     })
-    return { answer: { membershipId, confirming: confirmingOf(done.left) }, emails: done.left ? [] : emails }
+    return { answer: { membershipId, confirming: confirmingOf(done.left) }, emails: email.toSendNow(done) }
   } catch (err) {
     throw forCustomer(err, 'undo_cancel')
   }

@@ -120,6 +120,55 @@
       "changed": [],
       "removed": [],
       "tied": 0
+    },
+    "email_outbox": {
+      "added": [
+        {
+          "id": "email_outbox#1",
+          "key": "membership_cancel_scheduled:10000000-0000-4000-8000-000000000010:gone#1",
+          "kind": "membership_cancel_scheduled",
+          "order_id": null,
+          "subject_id": "10000000-0000-4000-8000-000000000010",
+          "recipient": "mo@example.com",
+          "details": {
+            "membership": {
+              "endsOn": "2026-12-10",
+              "lastDay": "2026-12-09",
+              "payments": []
+            }
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#2",
+          "key": "membership_cancel_undone:10000000-0000-4000-8000-000000000010:gone#3",
+          "kind": "membership_cancel_undone",
+          "order_id": null,
+          "subject_id": "10000000-0000-4000-8000-000000000010",
+          "recipient": "mo@example.com",
+          "details": {},
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
     }
   }
 }

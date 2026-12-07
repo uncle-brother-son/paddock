@@ -167,7 +167,7 @@ export const SwitchedOff: Story = {
     await userEvent.click(texts)
     await expect(texts).toBeChecked()
     await userEvent.click(canvas.getByRole('button', { name: 'Save preferences' }))
-    await expect(await canvas.findByRole('alert')).toHaveTextContent("Sorry, we can't make this change online right now. Please try again later.")
+    await expect(await canvas.findByRole('alert')).toHaveTextContent('Sorry, we can’t make this change online right now. Please try again later.')
     await expect(texts).not.toBeChecked()
   },
 }

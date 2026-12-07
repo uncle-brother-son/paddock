@@ -160,7 +160,8 @@ function rowsOf(membership: CustomerMembership): MembershipRowView[] {
  * W92g: Cancel membership only on an active card. Figma draws it on the failed payment's card too, but W40's rule
  * cancels (and keeps) only an active membership (`not_active` otherwise: server/rules/memberships/cancel.ts), so there it
  * would always be refused: not offered (WQ198: hidden, not inert). Nor is Keep on a cancelling membership whose payment
- * has failed (the read calls it payment failed).
+ * has failed (the read calls it payment failed). W92fg-fixes (the W92g report's noticed 1): and only when the read says
+ * W40 would take it (`offers.cancel`): a paused membership, or one with no status, reads as active but offers none.
  */
 function actionsOf(membership: CustomerMembership, presses: MembershipPresses, rejoin: boolean): MembershipActionView[] {
   if (membership.status === 'ended') return rejoin ? [{ kind: 'rejoin', words: COPY.rejoin, primary: true }] : []
@@ -168,7 +169,7 @@ function actionsOf(membership: CustomerMembership, presses: MembershipPresses, r
   if (presses.updateCard) actions.push({ kind: 'update_card', words: COPY.updateCard(membership.card?.last4 ?? null), primary: membership.status === 'payment_failed' })
   if (membership.status === 'cancelling') {
     if (presses.keepMembership) actions.push({ kind: 'keep', words: COPY.keepMembership, primary: false })
-  } else if (membership.status === 'active' && presses.cancelMembership) {
+  } else if (membership.status === 'active' && membership.offers.cancel && presses.cancelMembership) {
     actions.push({ kind: 'cancel', words: COPY.cancelMembership, primary: false })
   }
   return actions

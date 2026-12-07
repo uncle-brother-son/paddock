@@ -442,9 +442,9 @@ export const BookingResendWaiverRefused: Story = {
   ...resendable(GUEST_WAIVER),
   play: async ({ canvas, canvasElement }) => {
     GUEST_WAIVER.mockReset()
-    GUEST_WAIVER.mockResolvedValue(refused("We sent Jim's waiver email in the last 10 minutes. Please wait a little before sending it again.", 'sent_recently'))
+    GUEST_WAIVER.mockResolvedValue(refused('We sent Jim’s waiver email in the last 10 minutes. Please wait a little before sending it again.', 'sent_recently'))
     await userEvent.click(await canvas.findByRole('button', { name: 'Resend waiver email' }))
-    await expect(await canvas.findByRole('alert')).toHaveTextContent("We sent Jim's waiver email in the last 10 minutes. Please wait a little before sending it again.")
+    await expect(await canvas.findByRole('alert')).toHaveTextContent('We sent Jim’s waiver email in the last 10 minutes. Please wait a little before sending it again.')
     await expect(canvasElement.querySelector('[data-toast="error"]')).not.toBeNull()
   },
 }

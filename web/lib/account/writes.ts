@@ -75,7 +75,17 @@ export const ACCOUNT_WRITE_ADDRESS = {
  */
 export type AccountWrite<Answer> =
   | { kind: 'done'; answer: Answer }
-  | { kind: 'refused'; message: string; reason: string | null; field: string | null }
+  | {
+      kind: 'refused'
+      message: string
+      reason: string | null
+      field: string | null
+      /**
+       * W92fg-fixes (the W92g report's noticed 10): the refusal's `details.quote` as it came, when it gives one (the
+       * figures as they now stand, on a refusal because they changed); the press's own reader checks it by its contract.
+       */
+      quote?: unknown
+    }
   | { kind: 'signed_out' }
   | { kind: 'no_answer' }
   | { kind: 'stuck' }
@@ -101,7 +111,8 @@ export function readAccountWrite<Answer>(status: number, body: unknown, schema: 
   if (!error || (status >= 500 && reason === null) || reason === 'still_working') return { kind: 'no_answer' }
   const message = details && isText(details.message) ? details.message : isText(error.message) ? error.message : null
   if (message === null) return { kind: 'no_answer' }
-  return { kind: 'refused', message, reason, field: isText(error.field) ? error.field : null }
+  const quote = details?.quote
+  return { kind: 'refused', message, reason, field: isText(error.field) ? error.field : null, ...(quote !== undefined && quote !== null ? { quote } : {}) }
 }
 
 /**

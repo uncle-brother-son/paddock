@@ -351,6 +351,8 @@ describe('W92c: GET memberships', () => {
       minimumTerm: { months: 2, complete: true },
       card: { brand: 'visa', last4: '1234' },
       paymentFailed: null,
+      // W92fg-fixes (the W92g report's noticed 1): running, a next renewal date, not set to end: W40 would take a cancel.
+      offers: { cancel: true },
     })
   })
 
@@ -442,7 +444,7 @@ describe('W92c: GET memberships', () => {
   it("ended: its end day (the refund's London day when no last day was kept; today when Stripe ended it before the last day kept), its first day, and nothing else", async () => {
     const list = data(await membershipsOf(SAM)).memberships
     const ended = (id: string) => list.find((one) => one.membershipId === id)
-    const nothingElse = { creditsResetOn: null, sessionCredits: [], addOnCredits: null, herd: null, nextPayment: null, minimumTerm: null, card: null, paymentFailed: null }
+    const nothingElse = { creditsResetOn: null, sessionCredits: [], addOnCredits: null, herd: null, nextPayment: null, minimumTerm: null, card: null, paymentFailed: null, offers: { cancel: false } }
     expect(ended(m.ended)).toEqual({ membershipId: m.ended, name: 'Foal - Core', level: 'core', billing: 'monthly', status: 'ended', startedOn: '2026-05-12', endsOn: '2026-09-12', ...nothingElse })
     expect(ended(m.refunded)).toMatchObject({ name: 'Trial - Core', status: 'ended', startedOn: '2026-10-02', endsOn: '2026-10-06', ...nothingElse })
     expect(ended(m.lapsed)).toMatchObject({ status: 'ended', endsOn: '2026-11-09', ...nothingElse })
@@ -545,11 +547,38 @@ describe('W92c: GET memberships', () => {
       'minimumTerm',
       'card',
       'paymentFailed',
+      'offers',
     ])
     replayStripe.current = failedRenewal().stripe
     const text = JSON.stringify(data(await membershipsOf(SAM)))
     for (const planted of PLANTED) expect(text, planted).not.toContain(planted)
     expect(text).not.toContain(jo)
+  })
+
+  it("W92fg-fixes (the W92g report's noticed 1): `offers.cancel` is W40's standing answer: running with a next renewal date; never a paused one or one with no status (both read as active), one set to end, one failing a payment, an ended one, or one with no renewal date", async () => {
+    replayStripe.current = failedRenewal().stripe
+    const offered = async (id: string) => {
+      const one = data(await membershipsOf(SAM)).memberships.find((membership) => membership.membershipId === id)
+      return [one?.status, one?.offers.cancel]
+    }
+    expect([await offered(m.active), await offered(m.unlimited), await offered(m.cancelling), await offered(m.failed), await offered(m.ended)]).toEqual([
+      ['active', true],
+      ['active', true],
+      ['cancelling', false],
+      ['payment_failed', false],
+      ['ended', false],
+    ])
+    try {
+      await db.query("UPDATE customer_memberships SET subscription_status = 'paused' WHERE id = $1", [m.active])
+      expect(await offered(m.active)).toEqual(['active', false])
+      await db.query('UPDATE customer_memberships SET subscription_status = NULL WHERE id = $1', [m.active])
+      expect(await offered(m.active)).toEqual(['active', false])
+      await db.query("UPDATE customer_memberships SET subscription_status = 'active', next_renewal_date = NULL WHERE id = $1", [m.active])
+      expect(await offered(m.active)).toEqual(['active', false])
+    } finally {
+      await db.query("UPDATE customer_memberships SET subscription_status = 'active', next_renewal_date = '2026-11-12' WHERE id = $1", [m.active])
+    }
+    expect(await offered(m.active)).toEqual(['active', true])
   })
 })
 

@@ -1,4 +1,11 @@
-import type { CustomerMembershipCancelFigures, CustomerMembershipCancelOutput, CustomerMembershipCancelQuote, CustomerMembershipKeepOutput, CustomerMembershipPaymentLeft } from '@/contracts/customer-account'
+import {
+  customerMembershipCancelQuoteSchema,
+  type CustomerMembershipCancelFigures,
+  type CustomerMembershipCancelOutput,
+  type CustomerMembershipCancelQuote,
+  type CustomerMembershipKeepOutput,
+  type CustomerMembershipPaymentLeft,
+} from '@/contracts/customer-account'
 import { dayMonthLine, yearDayLine } from '@/lib/dates'
 import { pounds } from '@/lib/shop/money'
 
@@ -107,6 +114,23 @@ export function membershipCancelCallsOf(writes: AccountWrites, membershipId: str
 
 /** The reason a cancel is refused because the day or the payments have changed since the quote (R7): the popup asks again. */
 export const MEMBERSHIP_FIGURES_CHANGED = 'figures_changed'
+
+/**
+ * W92fg-fixes (the W92g report's noticed 10): the quote a cancel refused for changed figures gives (`details.quote`, read
+ * again under the Worker's lock), as the popup shows a quote; null when it gave none or one its contract doesn't take
+ * (the popup then asks again).
+ */
+export function changedQuoteOf(result: AccountWrite<unknown>): MembershipQuoteView | null {
+  if (result.kind !== 'refused' || result.reason !== MEMBERSHIP_FIGURES_CHANGED || result.quote === undefined) return null
+  const quote = customerMembershipCancelQuoteSchema.safeParse(result.quote)
+  return quote.success ? membershipQuoteView(quote.data) : null
+}
+
+/**
+ * W92fg-fixes (the W92fg review's S1): the cancel was rolled back by the database, nothing changed. The popup keeps the
+ * figures and Cancel membership, with the Worker's words; the press's key is let go, so pressing again is a new press.
+ */
+export const MEMBERSHIP_TRY_AGAIN = 'try_again'
 
 /** The Keep press's name (one per membership: its key is never another membership's). */
 export const keepPressOf = (membershipId: string): string => `keep:${membershipId}`

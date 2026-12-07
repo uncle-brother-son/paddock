@@ -194,6 +194,11 @@ export const MEMBERSHIP_CANCEL_NEW_WORDS = {
   noRenewalDate: "This membership has no next payment date, so the day it would end can't be worked out. Nothing was changed. Tell a manager.",
   paymentDateChanging: 'A payment date change is already in progress for this membership.',
   left: "Saved here, but Stripe hasn't confirmed it yet. The automatic check keeps sending it (every 5 minutes), and it is listed on the Orders page until Stripe shows it. Don't press again.",
+  /**
+   * W92fg-fixes (the W92g report's noticed 4): the membership's order hasn't been paid yet (WQ103: the checkout wrote
+   * it active with no Stripe subscription). For the lead and Wayne to settle.
+   */
+  heldUnpaid: "This membership's order hasn't been paid yet, so there is nothing to cancel or re-activate. Nothing was changed. Find the order on the Orders page.",
 } as const
 
 // --- Payment date change (changeMembershipPaymentDate.ts, shared/membershipPaymentDate.ts, the legacy route, the dialog)

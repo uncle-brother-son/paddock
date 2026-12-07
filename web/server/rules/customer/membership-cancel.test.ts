@@ -5,6 +5,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { GET as quoteRoute } from '@/app/api/v1/customer/memberships/[membershipId]/cancel/quote/route'
 import { POST as cancelRoute } from '@/app/api/v1/customer/memberships/[membershipId]/cancel/route'
 import { POST as keepRoute } from '@/app/api/v1/customer/memberships/[membershipId]/keep/route'
+import { POST as staffCancelRoute } from '@/app/api/v1/staff/memberships/[membershipId]/cancel/route'
+import { POST as staffUndoRoute } from '@/app/api/v1/staff/memberships/[membershipId]/undo-cancel/route'
 import {
   customerMembershipCancelOutputSchema,
   customerMembershipCancelQuoteSchema,
@@ -13,18 +15,21 @@ import {
   type CustomerMembershipCancelFigures,
   type CustomerMembershipCancelQuote,
 } from '@/contracts'
-import type { Db } from '@/server/db'
+import { letsKeyGo, PressKeys, readAccountWrite } from '@/lib/account/writes'
+import { DbCommitUnknownError, DbTimeoutError, type Db, type SqlParam, type Tx } from '@/server/db'
+import { ApiError } from '@/server/http/errors'
 import { composeEmail, type ComposedEmail, type EmailConfig } from '@/server/rules/email/compose'
 import { drainOutbox, type DrainConfig, type EmailSender, type SendRequest } from '@/server/rules/email/drain'
 import type { OutboxFilter, OutboxRow } from '@/server/rules/email/outbox'
 import { CANCEL_PUT_BACK_ACTION, CANCEL_SCHEDULED_ACTION, CANCEL_UNDONE_ACTION, cancelMembership, renewalsLeft, undoMembershipCancel } from '@/server/rules/memberships/cancel'
+import { MEMBERSHIP_CANCEL_NEW_WORDS } from '@/server/rules/memberships/failure-messages'
 import { STEP_LEFT_ACTION } from '@/server/rules/memberships/left'
 import { reconcile } from '@/server/rules/orders/reconcile'
 import { insert } from '@/server/rules/testing/database'
 import { withSwitch } from '@/server/rules/testing/sweep/booking-presses'
-import { replay, startReplay, type ReplayEnvironment } from '@/server/rules/testing/sweep/run'
+import { replay, REPLAY_USER, startReplay, type ReplayEnvironment } from '@/server/rules/testing/sweep/run'
 import { workerSide } from '@/server/rules/testing/sweep/worker'
-import { ID, MO_SUBSCRIPTION, seed } from '@/server/rules/testing/replay/scenarios'
+import { ID, MO_SUBSCRIPTION, seed, whileFailing } from '@/server/rules/testing/replay/scenarios'
 import { replayStripe } from '@/server/rules/testing/replay/stripe-binding'
 import { fakeStripeErrors, type FakeStripe } from '@/server/stripe/fake'
 import { membershipRefusalWords, CUSTOMER_MEMBERSHIP_WORDS as WORDS } from './membership-words'
@@ -86,6 +91,7 @@ const pastTheWindow = () => vi.setSystemTime(Date.now() + WINDOW_MS + 60_000)
 let environment: ReplayEnvironment
 let db: Db
 beforeAll(async () => {
+  process.env.STAFF_API_KEY = STAFF_KEY
   environment = await startReplay()
   db = environment.database.db
   holder.db = db
@@ -155,6 +161,23 @@ const quote = (options: Call = {}) => call(quoteRoute, 'GET', 'cancel/quote', un
 const cancel = (confirmed: CustomerMembershipCancelFigures | undefined, options: Call = {}) =>
   call(cancelRoute, 'POST', 'cancel', confirmed ? { confirmed } : {}, { key: crypto.randomUUID(), ...options })
 const keep = (options: Call = {}) => call(keepRoute, 'POST', 'keep', {}, { key: crypto.randomUUID(), ...options })
+
+/** WQ211: staff's own cancel or undo (W40's routes), as the staff app presses them: the replay's staff member, a press key. */
+const STAFF_KEY = 'test-staff-api-key'
+async function staffPress(route: 'cancel' | 'undo-cancel', key: string = crypto.randomUUID()): Promise<Answer> {
+  vi.setSystemTime(Date.now() + 1000)
+  return withSwitch('membership_changes', async () => {
+    const response = await (route === 'cancel' ? staffCancelRoute : staffUndoRoute)(
+      new Request(`https://worker.test/api/v1/staff/memberships/${ID.membership}/${route}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${STAFF_KEY}`, 'x-staff-email': REPLAY_USER.email, 'idempotency-key': key, 'content-type': 'application/json' },
+        body: '{}',
+      }),
+      { params: Promise.resolve({ membershipId: ID.membership }) }
+    )
+    return { status: response.status, replayed: response.headers.get('Idempotency-Replayed') === 'true', body: (await response.json()) as Answer['body'] }
+  })
+}
 
 /** The quote as the website reads it (its contract), and its figures as the popup sends them back. */
 async function quoted(options: Call = {}): Promise<CustomerMembershipCancelQuote> {
@@ -498,6 +521,15 @@ describe("R1: another customer's membership, one not there, and one an unpaid ch
         expect(refusal(await quote())).toEqual(notFound)
         expect(refusal(await cancel({ endsOn: '2026-12-10', paymentsLeft: [] }))).toEqual(notFound)
         expect(await snapshot(stripe)).toEqual(before)
+        // W92fg-fixes (the W92g report's noticed 4): staff are refused it too, in a staff sentence; nothing written.
+        const heldUnpaid = { reason: 'held_unpaid', message: MEMBERSHIP_CANCEL_NEW_WORDS.heldUnpaid }
+        for (const route of ['cancel', 'undo-cancel'] as const) {
+          const staff = await staffPress(route)
+          expect([staff.status, staff.body.error?.code, staff.body.error?.message]).toEqual([409, 'CONFLICT', MEMBERSHIP_CANCEL_NEW_WORDS.heldUnpaid])
+          expect(staff.body.error?.details).toEqual({ ...heldUnpaid, action: route === 'cancel' ? 'cancel' : 'undo_cancel' })
+        }
+        expect(await snapshot(stripe)).toEqual(before)
+        expect(stripe.calls).toEqual([])
         await db.query("UPDATE orders SET payment_status = 'failed' WHERE id = $1", [checkout])
         expect(refusal(await quote())).toEqual(notFound)
         await db.query("UPDATE orders SET payment_status = 'paid' WHERE id = $1", [checkout])
@@ -593,6 +625,158 @@ describe("R8: each of W40's refusals in the website's words, on the quote (`bloc
     }
     expect(membershipRefusalWords('permission_denied', 'cancel')).toBe(WORDS.fallback)
     expect(membershipRefusalWords('toString', 'cancel')).toBe(WORDS.fallback)
+  })
+})
+
+describe('W92fg-fixes (the W92fg review S1): a press the database rolls back is a definite refusal, so the page lets its key go', () => {
+  /** The website's own reading of an answer, and its press keys, as useAccountPress keeps them. */
+  const asThePageReadsIt = (answer: Answer, schema: Parameters<typeof readAccountWrite>[2]) => {
+    const read = readAccountWrite(answer.status, answer.body, schema)
+    return { kind: read.kind, letsKeyGo: letsKeyGo(read), words: read.kind === 'refused' ? read.message : null, reason: read.kind === 'refused' ? read.reason : null }
+  }
+  const tryAgain = { kind: 'refused', letsKeyGo: true, words: WORDS.tryAgain, reason: 'try_again' }
+
+  it("Cancel membership: M1's write refused (rolled back) answers `try_again` in the website's words, nothing written or sent; the page lets the key go, and its next press (a new key) cancels", async () => {
+    await onMo(async (stripe) => {
+      const confirmed = figuresOf(await quoted())
+      const keys = new PressKeys()
+      const pressName = `cancel:membership:${ID.membership}`
+      const key = keys.keyFor(pressName, JSON.stringify(confirmed))
+      const before = await snapshot(stripe)
+      const first = await whileFailing(db, { table: 'customer_memberships', event: 'UPDATE', when: 'true' }, () => cancel(confirmed, { key }))
+      expect(refusal(first)).toEqual(blocked('try_again', WORDS.tryAgain))
+      expect(await snapshot(stripe)).toEqual(before)
+      expect(sends.asked).toEqual([])
+      const read = asThePageReadsIt(first, customerMembershipCancelOutputSchema)
+      expect(read).toEqual(tryAgain)
+      keys.answered(pressName)
+      const next = keys.keyFor(pressName, JSON.stringify(confirmed))
+      expect(next).not.toBe(key)
+      const again = await cancel(confirmed, { key: next })
+      expect([again.status, again.replayed, again.body.data]).toEqual([200, false, { membershipId: ID.membership, endsOn: '2026-12-10', confirming: null }])
+      expect(await lastDay()).toBe('2026-12-09')
+      expect((await outbox()).map((row) => row.key)).toEqual([scheduledKey(next)])
+    })
+  })
+
+  it("Keep my membership: the same: `try_again`, the cancel still standing, no email; the next press (a new key) keeps it", async () => {
+    await onMo(async (stripe) => {
+      expect((await cancelAsShown()).status).toBe(200)
+      const before = await snapshot(stripe)
+      const first = await whileFailing(db, { table: 'customer_memberships', event: 'UPDATE', when: 'NEW.cancel_effective_date IS NULL' }, () => keep())
+      expect(refusal(first)).toEqual(blocked('try_again', WORDS.tryAgain))
+      expect(asThePageReadsIt(first, customerMembershipKeepOutputSchema)).toEqual(tryAgain)
+      expect(await snapshot(stripe)).toEqual(before)
+      expect((await outbox()).filter((row) => row.kind === 'membership_cancel_undone')).toEqual([])
+      const key = crypto.randomUUID()
+      expect((await keep({ key })).body.data).toEqual({ membershipId: ID.membership, confirming: null })
+      expect(await lastDay()).toBeNull()
+      expect((await outbox()).filter((row) => row.kind === 'membership_cancel_undone').map((row) => row.key)).toEqual([undoneKey(key)])
+    })
+  })
+
+  it('a failure after M1 committed stays no answer (500, no reason; the page keeps the key): Stripe refused the cancel and putting it back failed, so the cancel still stands here', async () => {
+    await onMo(async (stripe) => {
+      stripe.failNext('subscriptions.update', no())
+      const key = crypto.randomUUID()
+      const answer = await whileFailing(db, { table: 'customer_memberships', event: 'UPDATE', when: 'NEW.cancel_effective_date IS NULL' }, () => cancelAsShown({ key }))
+      expect([answer.status, answer.body.error?.code, answer.body.error?.details?.reason]).toEqual([500, 'INTERNAL', undefined])
+      expect(asThePageReadsIt(answer, customerMembershipCancelOutputSchema)).toEqual({ kind: 'no_answer', letsKeyGo: false, words: null, reason: null })
+      // M1 committed: the last day and its email row stand (the email is ended once due if the cancel doesn't stand then).
+      expect(await lastDay()).toBe('2026-12-09')
+      expect((await outbox()).map((row) => row.key)).toEqual([scheduledKey(key)])
+      expect(await audited(CANCEL_PUT_BACK_ACTION)).toEqual([])
+    })
+  })
+
+  /**
+   * `db` for one press, M1's transaction (the one that locks the membership) answering as `how` says: ended by a
+   * deadlock once or twice (Postgres's 40P01, as client.ts reports it), or committed with its COMMIT unanswered.
+   */
+  function m1Answers(inner: Db, how: 'deadlock_once' | 'deadlock_twice' | 'commit_unknown'): Db {
+    let m1s = 0
+    const isM1 = (sql: string) => /FROM customer_memberships WHERE id = \$1::uuid FOR NO KEY UPDATE/.test(sql)
+    return new Proxy(inner, {
+      get(target, property, receiver) {
+        if (property !== 'transaction') return Reflect.get(target, property, receiver) as unknown
+        return async <R>(fn: (tx: Tx) => Promise<R>) => {
+          let thisIsM1 = false
+          const result = await target.transaction((tx) =>
+            fn(
+              new Proxy(tx, {
+                get(t, p, r) {
+                  if (p !== 'query') return Reflect.get(t, p, r) as unknown
+                  return async (sql: string, params?: readonly SqlParam[]) => {
+                    if (isM1(sql) && !thisIsM1) {
+                      thisIsM1 = true
+                      m1s += 1
+                      const deadlocks = how === 'deadlock_once' ? 1 : how === 'deadlock_twice' ? 2 : 0
+                      if (m1s <= deadlocks) throw new DbTimeoutError('The database took too long to respond.', '40P01: deadlock detected')
+                    }
+                    return t.query(sql, params)
+                  }
+                },
+              })
+            )
+          )
+          if (how === 'commit_unknown' && thisIsM1 && m1s === 1) throw new DbCommitUnknownError('The database did not confirm the change.', 'COMMIT: connection lost')
+          return result
+        }
+      },
+    })
+  }
+
+  it("M1 ended by a deadlock once runs again and cancels (inC1's pattern); twice, `try_again`, nothing written", async () => {
+    await onMo(async (stripe) => {
+      const confirmed = figuresOf(await quoted())
+      holder.db = m1Answers(db, 'deadlock_twice')
+      let twice: Answer
+      try {
+        twice = await cancel(confirmed)
+      } finally {
+        holder.db = db
+      }
+      expect(refusal(twice)).toEqual(blocked('try_again', WORDS.tryAgain))
+      expect(await lastDay()).toBeNull()
+      expect(await outbox()).toEqual([])
+      expect(stripe.subscriptionSettings(MO_SUBSCRIPTION)?.cancelAt).toBeNull()
+      holder.db = m1Answers(db, 'deadlock_once')
+      let once: Answer
+      try {
+        once = await cancel(confirmed)
+      } finally {
+        holder.db = db
+      }
+      expect([once.status, once.body.data]).toEqual([200, { membershipId: ID.membership, endsOn: '2026-12-10', confirming: null }])
+      expect(await lastDay()).toBe('2026-12-09')
+      expect(stripe.subscriptionSettings(MO_SUBSCRIPTION)?.cancelAt).toBe(ENDS)
+    })
+  })
+
+  it("M1's COMMIT unanswered (it may have saved) stays no answer: 500 with no reason, the page keeps the key; never `try_again`", async () => {
+    await onMo(async () => {
+      const confirmed = figuresOf(await quoted())
+      holder.db = m1Answers(db, 'commit_unknown')
+      let answer: Answer
+      try {
+        answer = await cancel(confirmed)
+      } finally {
+        holder.db = db
+      }
+      expect([answer.status, answer.body.error?.code, answer.body.error?.details?.reason]).toEqual([500, 'INTERNAL', undefined])
+      expect(asThePageReadsIt(answer, customerMembershipCancelOutputSchema)).toEqual({ kind: 'no_answer', letsKeyGo: false, words: null, reason: null })
+      // It committed, as such a COMMIT may have: the cancel stands here, its Stripe step left for reconcile.
+      expect(await lastDay()).toBe('2026-12-09')
+    })
+  })
+
+  it("staff's cancel and undo pass no `notWritten`: M1 rolled back is the database's own failure, as before", async () => {
+    await onMo(async (stripe) => {
+      const staff = { actor: { channel: 'staff' as const, id: ID.staff, canIssueRefunds: true }, requestId: crypto.randomUUID(), startedAt: Date.now(), stripe: () => stripe }
+      const failed = await whileFailing(db, { table: 'customer_memberships', event: 'UPDATE', when: 'true' }, () => cancelMembership(db, ID.membership, staff).then(() => null, (err: unknown) => err))
+      expect(failed).not.toBeInstanceOf(ApiError)
+      expect(await lastDay()).toBeNull()
+    })
   })
 })
 
@@ -779,7 +963,7 @@ describe('the emails (drafts: no membership email is drawn)', () => {
     )
   })
 
-  it("only the customer's own change online owes one: staff's cancel and undo write none; a customer with no address gets none, and the change still goes", async () => {
+  it("W40's rule writes none itself (only a caller's `written` hook does: the website's presses and, WQ211, staff's routes); a customer with no address gets none from either, and the change still goes", async () => {
     await onMo(async (stripe) => {
       const staff = { actor: { channel: 'staff' as const, id: ID.staff, canIssueRefunds: true }, requestId: crypto.randomUUID(), startedAt: Date.now(), stripe: () => stripe }
       await cancelMembership(db, ID.membership, staff)
@@ -789,11 +973,108 @@ describe('the emails (drafts: no membership email is drawn)', () => {
     await onMo(
       async () => {
         expect((await cancelAsShown()).status).toBe(200)
+        expect(await keep()).toMatchObject({ status: 200 })
+        expect((await staffPress('cancel')).status).toBe(200)
+        expect((await staffPress('undo-cancel')).status).toBe(200)
+        expect(await lastDay()).toBeNull()
         expect(await outbox()).toEqual([])
         expect(sends.asked).toEqual([])
       },
       async (seedDb) => void (await seedDb.query("UPDATE customers SET email = '  ' WHERE id = $1", [ID.member]))
     )
+  })
+})
+
+describe("WQ211 (W92fg-fixes): staff's cancel and undo send the member the website's two emails, through the same hook", () => {
+  it("a staff cancel: one email per press, sent once Stripe has done it, saying what the customer's own would; the same press again writes and sends nothing more; staff's undo sends the kept email", async () => {
+    await onMo(async (stripe) => {
+      const key = crypto.randomUUID()
+      const answer = await staffPress('cancel', key)
+      expect([answer.status, answer.body.data?.['endDate']]).toEqual([200, '2026-12-10'])
+      expect(await outbox()).toEqual([
+        expect.objectContaining({
+          key: scheduledKey(key),
+          kind: 'membership_cancel_scheduled',
+          recipient: 'mo@example.com',
+          details: { membership: { endsOn: '2026-12-10', lastDay: '2026-12-09', payments: [] } },
+          due: true,
+          attempts: 0,
+        }),
+      ])
+      expect((await audited(CANCEL_SCHEDULED_ACTION))[0]).toMatchObject({ actor_type: 'staff' })
+      expect(sends.asked).toEqual([{ keys: [scheduledKey(key)], due: [scheduledKey(key)] }])
+      const email = await emailOf(scheduledKey(key))
+      expect([email.to, email.subject]).toEqual(['mo@example.com', 'Your membership is set to end'])
+      expect(linesOf(email.text)).toContain('Hi Mo, your Core membership will end on 10 December 2026.')
+
+      const again = await staffPress('cancel', key)
+      expect([again.status, again.replayed]).toEqual([200, true])
+      expect([(await outbox()).length, sends.asked.length, updates(stripe).length]).toEqual([1, 1, 1])
+
+      const undoKey = crypto.randomUUID()
+      expect((await staffPress('undo-cancel', undoKey)).status).toBe(200)
+      expect((await outbox()).map((row) => [row.key, row.due])).toEqual([
+        [scheduledKey(key), true],
+        [undoneKey(undoKey), true],
+      ])
+      expect(sends.asked.at(-1)).toEqual({ keys: [undoneKey(undoKey)], due: [undoneKey(undoKey)] })
+      expect(await drainAll()).toMatchObject({ claimed: 2, sent: 1, skipped: 1 })
+      // The cancel was undone before its email went: ended, nothing sent; the kept email goes.
+      expect(sent.map((one) => [one.key, one.subject])).toEqual([[undoneKey(undoKey), 'Your membership is carrying on']])
+    })
+  })
+
+  it('inside the minimum term: the email keeps the payment still to take, as the website would have shown it', async () => {
+    await onMo(
+      async () => {
+        const key = crypto.randomUUID()
+        expect((await staffPress('cancel', key)).status).toBe(200)
+        expect((await outbox())[0]?.details).toEqual({ membership: { endsOn: '2026-12-25', lastDay: '2026-12-24', payments: [{ on: '2026-11-25', amount: '40.00' }] } })
+      },
+      set("UPDATE customer_memberships SET start_date = '2026-10-25', next_renewal_date = '2026-11-25' WHERE id = $1")
+    )
+  })
+
+  it("none for a change that didn't stand: Stripe refused staff's cancel (put back) or undo (put back): nothing sent by the route, and each row is ended once due with nothing sent", async () => {
+    await onMo(async (stripe) => {
+      stripe.failNext('subscriptions.update', no())
+      const refusedCancel = crypto.randomUUID()
+      expect((await staffPress('cancel', refusedCancel)).status).toBe(409)
+      expect(await lastDay()).toBeNull()
+      expect(sends.asked).toEqual([])
+      // Ended once due (before a later cancel to the same day: the W92fg review's F4).
+      pastTheWindow()
+      expect(await drainAll()).toMatchObject({ claimed: 1, skipped: 1, sent: 0 })
+      expect((await outbox()).find((row) => row.key === scheduledKey(refusedCancel))).toMatchObject({ sent: false, skipped_reason: 'not_cancelling' })
+
+      expect((await staffPress('cancel')).status).toBe(200)
+      stripe.failNext('subscriptions.update', no())
+      const refusedUndo = crypto.randomUUID()
+      expect((await staffPress('undo-cancel', refusedUndo)).status).toBe(409)
+      expect(await lastDay()).toBe('2026-12-09')
+      expect(sends.asked.flatMap((one) => one.keys)).not.toContain(undoneKey(refusedUndo))
+      pastTheWindow()
+      await drainAll()
+      expect((await outbox()).find((row) => row.key === undoneKey(refusedUndo))).toMatchObject({ sent: false, skipped_reason: 'not_kept' })
+      expect(sent.map((one) => one.subject)).toEqual(['Your membership is set to end'])
+    })
+  })
+
+  it("Stripe's answer not clear on staff's cancel: the email, written in M1's transaction, waits for the automatic check, as the website's does", async () => {
+    await onMo(async (stripe) => {
+      stripe.failNext('subscriptions.update', noAnswer())
+      const key = crypto.randomUUID()
+      expect((await staffPress('cancel', key)).body.data?.['left']).toBeTruthy()
+      expect(sends.asked).toEqual([])
+      const [row] = await outbox()
+      expect(row).toMatchObject({ key: scheduledKey(key), due: false })
+      // Written by M1, in the transaction that wrote staff's cancel row (made due later, the row gets a new xmin).
+      expect(row?.txn).toBe((await audited(CANCEL_SCHEDULED_ACTION))[0]?.txn)
+      pastTheWindow()
+      await reconcileNow(stripe)
+      vi.setSystemTime(Date.now() + 2 * 60_000)
+      expect(await drainAll()).toMatchObject({ claimed: 1, sent: 1 })
+    })
   })
 })
 

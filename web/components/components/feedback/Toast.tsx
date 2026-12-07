@@ -74,6 +74,10 @@ export const TOAST_OUT = 'invisible translate-x-[calc(100%_+_var(--spacing-12))]
  * popup shade drawn before it, under the popups (z-30): a popup opened over it (the bag, the menu) covers it. Its
  * words are in a region a screen reader is told of when they change (always in the page, so the first message is read
  * too).
+ *
+ * W92fg-fixes (the W92fg review's S2): the region (`data-toast-region`, aria-live polite, as before WQ210) is never
+ * hidden, so a screen reader already knows it when a toast's words arrive in it; only the toast inside it
+ * (`data-toast-host`) slides and is hidden once out. The region takes no presses (`pointer-events-none`), the toast does.
  */
 export function ToastHost({ toast, onClose }: { toast: ShownToast | null; onClose: () => void }) {
   // The toast last shown, kept while it slides away so it leaves with its words; let go once it is out.
@@ -82,15 +86,16 @@ export function ToastHost({ toast, onClose }: { toast: ShownToast | null; onClos
   const open = toast !== null
   const shown = toast ?? leaving
   return (
-    <div
-      data-toast-host={open ? 'in' : 'out'}
-      aria-live="polite"
-      onTransitionEnd={(event) => {
-        if (!open && event.target === event.currentTarget) setLeaving(null)
-      }}
-      className={`fixed inset-x-12 top-12 z-20 duration-long ease-smooth md:left-auto md:w-[405px] ${open ? TOAST_IN : TOAST_OUT}`}
-    >
-      {shown ? <TimedToast key={shown.id} toast={shown} running={open} onClose={onClose} /> : null}
+    <div data-toast-region="" aria-live="polite" className="pointer-events-none fixed inset-x-12 top-12 z-20 md:left-auto md:w-[405px]">
+      <div
+        data-toast-host={open ? 'in' : 'out'}
+        onTransitionEnd={(event) => {
+          if (!open && event.target === event.currentTarget) setLeaving(null)
+        }}
+        className={`pointer-events-auto duration-long ease-smooth ${open ? TOAST_IN : TOAST_OUT}`}
+      >
+        {shown ? <TimedToast key={shown.id} toast={shown} running={open} onClose={onClose} /> : null}
+      </div>
     </div>
   )
 }

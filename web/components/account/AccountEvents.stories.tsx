@@ -285,7 +285,7 @@ export const EventResendWaiver: Story = {
     ATTENDEE_WAIVER.mockResolvedValueOnce(SWITCHED_OFF).mockResolvedValue(SENT)
     const resend = await canvas.findByRole('button', { name: 'Resend waiver email' })
     await userEvent.click(resend)
-    await expect(await canvas.findByRole('alert')).toHaveTextContent("Sorry, we can't make this change online right now. Please try again later.")
+    await expect(await canvas.findByRole('alert')).toHaveTextContent('Sorry, we can’t make this change online right now. Please try again later.')
     await userEvent.click(resend)
     await expect(await canvas.findByRole('status')).toHaveTextContent('Waiver email sent to Jim')
     const [first, second] = ATTENDEE_WAIVER.mock.calls as [[string, string, string], [string, string, string]]

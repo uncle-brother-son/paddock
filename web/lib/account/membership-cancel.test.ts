@@ -8,6 +8,7 @@ import {
   MEMBERSHIP_CANCELLED_CONFIRMING,
   MEMBERSHIP_DATE_CHANGING,
   MEMBERSHIP_FIGURES_CHANGED,
+  MEMBERSHIP_FIGURES_CHANGED_BARE,
   MEMBERSHIP_KEEP_STILL_SENDING,
   MEMBERSHIP_KEEP_STRIPE_REFUSED,
   MEMBERSHIP_KEPT,
@@ -29,7 +30,7 @@ import { customerMembershipCancelOutputSchema, customerMembershipCancelQuoteSche
 import { CUSTOMER_MEMBERSHIP_WORDS } from '@/server/rules/customer/membership-words'
 
 import { membershipCard } from './membership'
-import { keepPressOf, MEMBERSHIP_FIGURES_CHANGED as CHANGED_REASON, membershipCancelCallsOf, membershipCancelledToast, membershipKeptToast, membershipQuoteView, type MembershipQuoteView } from './membership-cancel'
+import { changedQuoteOf, keepPressOf, MEMBERSHIP_FIGURES_CHANGED as CHANGED_REASON, membershipCancelCallsOf, membershipCancelledToast, membershipKeptToast, membershipQuoteView, type MembershipQuoteView } from './membership-cancel'
 import { MEMBERSHIP_PRESSES } from './presses'
 import type { AccountWrite, AccountWrites } from './writes'
 
@@ -201,13 +202,25 @@ describe('the popup (Cancel membership 1170:12340, 1177:20580)', () => {
       ['membershipCancel', 'login', 'key-1', 'membership-active', { endsOn: '2026-11-12', paymentsLeft: [] }],
     ])
   })
+
+  it("W92fg-fixes (the W92g report's noticed 10): a cancel refused for changed figures gives the quote as it now stands, shown as the popup shows a quote; none, one its contract won't take, or another refusal's, gives none", () => {
+    const moved = { ...MEMBERSHIP_QUOTE, endsOn: '2026-11-15' }
+    expect(customerMembershipCancelQuoteSchema.safeParse(MEMBERSHIP_FIGURES_CHANGED.quote).success).toBe(true)
+    expect(changedQuoteOf(MEMBERSHIP_FIGURES_CHANGED)).toEqual(membershipQuoteView(moved))
+    expect((changedQuoteOf(MEMBERSHIP_FIGURES_CHANGED) as Extract<MembershipQuoteView, { kind: 'cancellable' }>).confirmed).toEqual({ endsOn: '2026-11-15', paymentsLeft: [] })
+    expect(changedQuoteOf({ ...MEMBERSHIP_FIGURES_CHANGED, quote: MEMBERSHIP_RENEWS_TODAY })).toEqual({ kind: 'blocked', words: MEMBERSHIP_RENEWS_TODAY.blocked?.message })
+    expect(changedQuoteOf(MEMBERSHIP_FIGURES_CHANGED_BARE)).toBeNull()
+    expect(changedQuoteOf({ ...MEMBERSHIP_FIGURES_CHANGED, quote: { endsOn: '2026-11-15' } })).toBeNull()
+    expect(changedQuoteOf({ ...MEMBERSHIP_CANCEL_STRIPE_REFUSED, quote: moved })).toBeNull()
+    expect(changedQuoteOf({ kind: 'done', answer: moved })).toBeNull()
+  })
 })
 
 describe('the toasts (not drawn: the toasts sheet has none for a membership)', () => {
   it('cancelled: when it ends; kept; Stripe’s answer not clear: the Worker’s words after', () => {
     expect(membershipCancelledToast(MEMBERSHIP_CANCELLED)).toBe('Membership cancelled. It ends on 12 November 2026')
     expect(membershipKeptToast(MEMBERSHIP_KEPT)).toBe('Membership kept')
-    expect(membershipCancelledToast(MEMBERSHIP_CANCELLED_CONFIRMING)).toBe('Membership cancelled. It ends on 12 November 2026. We’re confirming this with our payment provider. It’ll show here shortly.')
-    expect(membershipKeptToast(MEMBERSHIP_KEPT_CONFIRMING)).toBe('Membership kept. We’re confirming this with our payment provider. It’ll show here shortly.')
+    expect(membershipCancelledToast(MEMBERSHIP_CANCELLED_CONFIRMING)).toBe('Membership cancelled. It ends on 12 November 2026. We’re confirming this with our payment provider.')
+    expect(membershipKeptToast(MEMBERSHIP_KEPT_CONFIRMING)).toBe('Membership kept. We’re confirming this with our payment provider.')
   })
 })

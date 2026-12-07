@@ -16,6 +16,7 @@ import {
   MEMBERSHIP_CANCELLED_CONFIRMING,
   MEMBERSHIP_DATE_CHANGING,
   MEMBERSHIP_FIGURES_CHANGED,
+  MEMBERSHIP_FIGURES_CHANGED_BARE,
   MEMBERSHIP_KEEP_STILL_SENDING,
   MEMBERSHIP_KEEP_STRIPE_REFUSED,
   MEMBERSHIP_KEPT,
@@ -30,6 +31,7 @@ import {
   MEMBERSHIP_QUOTE_YEARLY,
   MEMBERSHIP_RENEWS_TODAY,
   MEMBERSHIP_STILL_SENDING,
+  MEMBERSHIP_TRY_AGAIN,
   MEMBERSHIPS_OFF,
   NO_WRITES,
 } from './sample-writes'
@@ -526,7 +528,7 @@ export const CancelledConfirming: Story = {
     const popup = await opened(canvasElement)
     await userEvent.click(within(popup).getByRole('button', { name: 'Cancel membership' }))
     await expect(await canvas.findByRole('status')).toHaveTextContent(
-      'Membership cancelled. It ends on 12 November 2026. We’re confirming this with our payment provider. It’ll show here shortly.'
+      'Membership cancelled. It ends on 12 November 2026. We’re confirming this with our payment provider.'
     )
     await toastAt(canvasElement, 'success', 'desktop')
     await waitFor(() => expect(pressesOf(canvasElement)).toEqual(['Keep my membership']))
@@ -714,7 +716,8 @@ export const StripeRefusedMobile: Story = {
 
 /**
  * The day or the payments changed since they were shown (R7: staff moved its payment date to the 15th meanwhile): the
- * Worker refuses the cancel and its words say so, over the new figures, asked again. Pressed again, the cancel goes with
+ * Worker refuses the cancel and its words say so, over the new figures. W92fg-fixes (the W92g report's noticed 10): the
+ * figures are the refusal's own (`details.quote`), so the quote isn't asked again. Pressed again, the cancel goes with
  * the new day and a key of its own (the refused press's was let go), and goes through.
  */
 export const FiguresChanged: Story = {
@@ -722,7 +725,7 @@ export const FiguresChanged: Story = {
   ...page(),
   beforeEach: () => {
     freshWorker(ONE_ACTIVE)
-    QUOTE_CALL.mockResolvedValueOnce(done(MEMBERSHIP_QUOTE)).mockResolvedValue(done({ ...MEMBERSHIP_QUOTE, endsOn: '2026-11-15' }))
+    QUOTE_CALL.mockResolvedValue(done(MEMBERSHIP_QUOTE))
     CANCEL_CALL.mockResolvedValueOnce(MEMBERSHIP_FIGURES_CHANGED).mockImplementation(async () => {
       now.memberships = { memberships: [{ ...CANCELLING, membershipId: ACTIVE.membershipId, endsOn: '2026-11-15' }] }
       return done({ ...MEMBERSHIP_CANCELLED, endsOn: '2026-11-15' })
@@ -735,7 +738,7 @@ export const FiguresChanged: Story = {
     await expect(await inside.findByRole('alert')).toHaveTextContent('Your membership’s details have changed since you opened this. Please check them and confirm again.')
     await waitFor(() => expect(partOf(popup, 'question')).toHaveTextContent('Your membership will end on 15 November 2026, at the end of your current month.'))
     await expect(rowsOf(partOf(popup, 'summary'))[0]).toEqual(['Membership ends', '15 November 2026'])
-    await expect(QUOTE_CALL).toHaveBeenCalledTimes(2)
+    await expect(QUOTE_CALL).toHaveBeenCalledTimes(1)
     await expect(stepOf(popup)).toBe('quote')
 
     await userEvent.click(inside.getByRole('button', { name: 'Cancel membership' }))
@@ -749,13 +752,35 @@ export const FiguresChanged: Story = {
   },
 }
 
+/**
+ * W92fg-fixes (the W92g report's noticed 10), not drawn: the refusal gives no figures (the Worker couldn't read them
+ * again), so the popup asks for the quote again, over the words, as before.
+ */
+export const FiguresChangedAskedAgain: Story = {
+  name: 'The figures changed, none given: asked again (not drawn)',
+  ...page(),
+  beforeEach: () => {
+    freshWorker(ONE_ACTIVE)
+    QUOTE_CALL.mockResolvedValueOnce(done(MEMBERSHIP_QUOTE)).mockResolvedValue(done({ ...MEMBERSHIP_QUOTE, endsOn: '2026-11-15' }))
+    CANCEL_CALL.mockResolvedValue(MEMBERSHIP_FIGURES_CHANGED_BARE)
+  },
+  play: async ({ canvasElement }) => {
+    const popup = await opened(canvasElement)
+    await userEvent.click(within(popup).getByRole('button', { name: 'Cancel membership' }))
+    await expect(await within(popup).findByRole('alert')).toHaveTextContent(MEMBERSHIP_FIGURES_CHANGED_BARE.message)
+    await waitFor(() => expect(partOf(popup, 'question')).toHaveTextContent('Your membership will end on 15 November 2026, at the end of your current month.'))
+    await expect(QUOTE_CALL).toHaveBeenCalledTimes(2)
+    await expect(stepOf(popup)).toBe('quote')
+  },
+}
+
 /** Not drawn: the figures changed, left with the words over the new figures (the a11y check and the picture). */
 export const FiguresChangedShown: Story = {
   name: 'The figures changed, shown (not drawn)',
   ...page(),
   beforeEach: () => {
     freshWorker(ONE_ACTIVE)
-    QUOTE_CALL.mockResolvedValueOnce(done(MEMBERSHIP_QUOTE)).mockResolvedValue(done({ ...MEMBERSHIP_QUOTE, endsOn: '2026-11-15' }))
+    QUOTE_CALL.mockResolvedValue(done(MEMBERSHIP_QUOTE))
     CANCEL_CALL.mockResolvedValue(MEMBERSHIP_FIGURES_CHANGED)
   },
   play: async ({ canvasElement }) => {
@@ -794,6 +819,38 @@ export const NoAnswer: Story = {
     await expect(await canvas.findByRole('status')).toHaveTextContent('Membership cancelled. It ends on 12 November 2026')
     const [first, second] = CANCEL_CALL.mock.calls as [Parameters<AccountWrites['membershipCancel']>, Parameters<AccountWrites['membershipCancel']>]
     await expect(second[1]).toBe(first[1])
+  },
+}
+
+/**
+ * Not drawn (W92fg-fixes, the W92fg review's S1): the cancel was rolled back by the database, nothing changed. The
+ * Worker's words under the buttons, the figures and Cancel membership kept; pressed again, it goes with a new key (the
+ * refusal let the first go), and goes through.
+ */
+export const TryAgain: Story = {
+  name: 'The cancel rolled back, nothing changed (not drawn)',
+  ...page(),
+  beforeEach: () => {
+    freshWorker(ONE_ACTIVE)
+    QUOTE_CALL.mockResolvedValue(done(MEMBERSHIP_QUOTE))
+    CANCEL_CALL.mockResolvedValueOnce(MEMBERSHIP_TRY_AGAIN).mockImplementation(async () => {
+      now.memberships = SET_TO_END
+      return done(MEMBERSHIP_CANCELLED)
+    })
+  },
+  play: async ({ canvas, canvasElement }) => {
+    const popup = await opened(canvasElement)
+    const inside = within(popup)
+    const confirm = inside.getByRole('button', { name: 'Cancel membership' })
+    await userEvent.click(confirm)
+    await expect(await inside.findByRole('alert')).toHaveTextContent('Nothing has changed. Please try again.')
+    await expect(stepOf(popup)).toBe('quote')
+    await expect(buttonsOf(popup)).toEqual(['Cancel membership', 'Keep membership'])
+    await expect(partsOf(popup).map((part) => part.getAttribute('data-membership-cancel'))).toEqual([null, 'question', 'summary', 'note', 'no-answer', 'buttons'])
+    await userEvent.click(confirm)
+    await expect(await canvas.findByRole('status')).toHaveTextContent('Membership cancelled. It ends on 12 November 2026')
+    const [first, second] = CANCEL_CALL.mock.calls as [Parameters<AccountWrites['membershipCancel']>, Parameters<AccountWrites['membershipCancel']>]
+    await expect(second[1]).not.toBe(first[1])
   },
 }
 
@@ -945,7 +1002,7 @@ export const KeptConfirming: Story = {
   beforeEach: keepGoesThrough(MEMBERSHIP_KEPT_CONFIRMING),
   play: async ({ canvas, canvasElement }) => {
     await userEvent.click(await cardButton(canvasElement, 'Keep my membership'))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Membership kept. We’re confirming this with our payment provider. It’ll show here shortly.')
+    await expect(await canvas.findByRole('status')).toHaveTextContent('Membership kept. We’re confirming this with our payment provider.')
     await toastAt(canvasElement, 'success', 'desktop')
   },
 }

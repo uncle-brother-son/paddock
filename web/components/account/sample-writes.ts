@@ -14,7 +14,7 @@ export const SENT: AccountWrite<CustomerResendOutput> = { kind: 'done', answer: 
 export const refused = (message: string, reason: string, field: string | null = null): { kind: 'refused'; message: string; reason: string; field: string | null } => ({ kind: 'refused', message, reason, field })
 
 /** The words the Worker gives while `customer_details` is off (server/rules/customer/account-words.ts). */
-export const SWITCHED_OFF = refused("Sorry, we can't make this change online right now. Please try again later.", 'switched_off')
+export const SWITCHED_OFF = refused('Sorry, we can’t make this change online right now. Please try again later.', 'switched_off')
 
 const NO_ANSWER = async () => ({ kind: 'no_answer' }) as const
 
@@ -177,7 +177,7 @@ export const MEMBERSHIP_NO_RENEWAL_DATE = blockedMembershipQuote('no_renewal_dat
 
 /** What the cancel answers for MEMBERSHIP_QUOTE; and when Stripe's answer wasn't clear (the change made, being finished). */
 export const MEMBERSHIP_CANCELLED: CustomerMembershipCancelOutput = { membershipId: 'membership-active', endsOn: '2026-11-12', confirming: null }
-export const MEMBERSHIP_CONFIRMING = { message: 'We’re confirming this with our payment provider. It’ll show here shortly.' }
+export const MEMBERSHIP_CONFIRMING = { message: 'We’re confirming this with our payment provider.' }
 export const MEMBERSHIP_CANCELLED_CONFIRMING: CustomerMembershipCancelOutput = { ...MEMBERSHIP_CANCELLED, confirming: MEMBERSHIP_CONFIRMING }
 
 /** What Keep my membership answers for CANCELLING. */
@@ -185,7 +185,12 @@ export const MEMBERSHIP_KEPT: CustomerMembershipKeepOutput = { membershipId: 'me
 export const MEMBERSHIP_KEPT_CONFIRMING: CustomerMembershipKeepOutput = { ...MEMBERSHIP_KEPT, confirming: MEMBERSHIP_CONFIRMING }
 
 /** The presses' refusals, in the Worker's words. */
-export const MEMBERSHIP_FIGURES_CHANGED = refused('Your membership’s details have changed since you opened this. Please check them and confirm again.', 'figures_changed')
+/**
+ * W92fg-fixes (the W92g report's noticed 10): as the Worker gives it, with the quote as it now stands (staff moved the
+ * payment date to the 15th meanwhile); `MEMBERSHIP_FIGURES_CHANGED_BARE`, one with none (the Worker's read again failed).
+ */
+export const MEMBERSHIP_FIGURES_CHANGED_BARE = refused('Your membership’s details have changed since you opened this. Please check them and confirm again.', 'figures_changed')
+export const MEMBERSHIP_FIGURES_CHANGED = { ...MEMBERSHIP_FIGURES_CHANGED_BARE, quote: { ...MEMBERSHIP_QUOTE, endsOn: '2026-11-15' } }
 export const MEMBERSHIP_CANCEL_STRIPE_REFUSED = refused(
   'We couldn’t cancel your membership just now, so nothing has changed. Please try again, or get in touch and we’ll help.',
   'stripe_refused'
@@ -194,5 +199,7 @@ export const MEMBERSHIP_KEEP_STRIPE_REFUSED = refused('We couldn’t keep your m
 export const MEMBERSHIP_KEEP_STILL_SENDING = refused('We’re still confirming your last change with our payment provider. Please try again in 15 minutes.', 'still_sending')
 export const MEMBERSHIP_NOTHING_TO_KEEP = refused('Your membership isn’t set to end, so there’s nothing to keep.', 'not_cancelling')
 export const MEMBERSHIP_NOT_FOUND = refused('We couldn’t find that membership.', 'membership_not_found')
+/** W92fg-fixes (S1): the press rolled back by the database, nothing changed (the cancel's and the keep's alike). */
+export const MEMBERSHIP_TRY_AGAIN = refused('Nothing has changed. Please try again.', 'try_again')
 /** While `customer_memberships` (or staff's `membership_changes`) is off: the quote and both presses refuse so. */
 export const MEMBERSHIPS_OFF = refused('Sorry, we can’t make this change online right now. Please try again later.', 'switched_off')

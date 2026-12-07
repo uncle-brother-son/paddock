@@ -556,6 +556,10 @@ describe('the pages’ own files', () => {
       } else if (file === 'lib/account/membership-cancel.ts') {
         expect(text.match(/\.complete\b/g)).toEqual(['.complete'])
         expect(text, file).not.toMatch(/\.offers\b|\.cutoffs\b|\.cancelUntil\b/)
+      } else if (file === 'lib/account/membership.ts') {
+        // W92fg-fixes (the W92g report's noticed 1): the Membership card offers Cancel membership by W40's answer.
+        expect(text.match(/\.offers\.\w+/g)).toEqual(['.offers.cancel'])
+        expect(text, file).not.toMatch(/\.cutoffs\b|\.cancelUntil\b|\.complete\b/)
       } else {
         expect(text, file).not.toMatch(/\.offers\b|\.cutoffs\b|\.cancelUntil\b|\.complete\b/)
       }

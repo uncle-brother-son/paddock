@@ -1,8 +1,9 @@
 // Brief W92g (the W92 plan's 5.2 "W92g"): the emails a customer's own Cancel membership and Keep my membership owe,
 // written into the outbox (outbox.ts) in W40's M1 transaction (memberships/cancel.ts, its `written` hook), so they exist
 // exactly when the change does: `membership_cancel_scheduled` (the day it ends and the payments still to take, as the
-// customer confirmed them) and `membership_cancel_undone`. Migration 044 lets the table hold the two kinds. A staff
-// cancel or undo owes nothing: only the customer's own change online.
+// customer confirmed them) and `membership_cancel_undone`. Migration 044 lets the table hold the two kinds. W92fg-fixes
+// (WQ211): staff's cancel and undo owe the member the same two, through the same hook (customer/membership-cancel.ts,
+// `membershipEmailOf`, passed by staff's two routes); the rule itself writes none.
 //
 // Each row waits (`next_attempt_at`, the caller's minutes) until the press has had Stripe's answer: the route makes it
 // due at once when Stripe has done the change (`membershipEmailsDueNow`) and sends it; otherwise the 5-minute schedule

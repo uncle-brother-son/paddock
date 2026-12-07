@@ -31,10 +31,15 @@
 // cancel still leaves to be taken are W40's rule too (`renewalsLeft`). Two hooks are the website's: `confirmCancel`
 // (the figures the customer was shown, checked under the lock before anything is written) and `written` (its email,
 // queued in M1's own transaction).
+//
+// W92fg-fixes: the W92fg review's S1, a third hook, the website's (`notWritten`): M1 runs as bookings' C1 (inC1), once
+// more after a deadlock, and a database failure that rolled it back is a definite refusal, so the page's next press has
+// a new key; staff's M1 runs as before. WQ211: staff's two routes pass `written` too (the member's email).
 import 'server-only'
 import type { MembershipCancelOutput } from '@/contracts'
 import { audit } from '@/server/audit'
-import type { Db, Queryable, Tx } from '@/server/db'
+import { DbCommitUnknownError, DbError, inOpenTransaction, isDeadlock, postgresRefusal, type Db, type Queryable, type Tx } from '@/server/db'
+import { ApiError } from '@/server/http/errors'
 import { accountRefusal } from '@/server/rules/account/refusal'
 import { UNPAID_ORDER_SQL } from '@/server/rules/customer/sign-in'
 import { addMonthsToIsoDate, londonWallClockToUtc } from '@/server/rules/time/london-time'
@@ -73,9 +78,17 @@ export interface CancelOptions {
   confirmCancel?: (facts: CancellableFacts, end: MembershipEnd) => void
   /**
    * W92g: run in M1 after its writes, in its transaction: the website's press queues its email there, so the row commits
-   * (or rolls back) with the change.
+   * (or rolls back) with the change. W92fg-fixes (WQ211): staff's routes queue the member's email the same way.
    */
   written?: (tx: Tx, facts: MembershipFacts, end: MembershipEnd | null) => Promise<void>
+  /**
+   * W92fg-fixes (the W92fg review's S1): the website's. Given, M1 runs as bookings' C1 does (inC1, bookings/money-in.ts):
+   * once more after a deadlock, and a database failure that rolled it back (a lock or statement timeout, a write Postgres
+   * refused) is this refusal, a definite answer with nothing written, so the page's next press has a new key. A refusal
+   * of the rule's own and a COMMIT with no answer are not (the change may stand), nor is anything after M1 committed.
+   * Staff pass none: M1 runs once, as before.
+   */
+  notWritten?: (logDetail: string) => ApiError
 }
 
 export interface MembershipTerm {
@@ -211,6 +224,29 @@ interface Recorded {
   replaced: OpenStep[]
 }
 
+const explain = (err: unknown): string => (err instanceof Error ? `${err.name}: ${err.message}` : String(err))
+
+/**
+ * M1's transaction. W92fg-fixes (S1): with `notWritten` (the website's presses), inC1's pattern: run once more after a
+ * deadlock (M1 calls nothing outside the database, so a rerun is a fresh start), and a database failure that rolled it
+ * back answered with `notWritten`. Only in a transaction it opened itself: in one it joined, the failure is the caller's.
+ */
+async function inM1<T>(db: Db, options: CancelOptions, work: (tx: Tx) => Promise<T>): Promise<T> {
+  const notWritten = options.notWritten
+  if (!notWritten || inOpenTransaction(db)) return db.transaction(work)
+  try {
+    try {
+      return await db.transaction(work)
+    } catch (err) {
+      if (!isDeadlock(err)) throw err
+      return await db.transaction(work)
+    }
+  } catch (err) {
+    if (err instanceof ApiError || err instanceof DbCommitUnknownError || !(err instanceof DbError || postgresRefusal(err))) throw err
+    throw notWritten(`M1 rolled back: ${explain(err)}`)
+  }
+}
+
 const by = (options: CancelOptions): StepBy => ({ actor: { type: options.actor.channel, id: options.actor.id }, requestId: options.requestId })
 
 /** Who may, before anything is read: staff need Issue refunds, with the old words. */
@@ -230,8 +266,21 @@ export function checkFound(action: Action, facts: MembershipFacts | null, actor:
     // The old route's own words (the dialog shows its own sentence for this reason).
     throw accountRefusal('NOT_FOUND', action, 'membership_not_found', MEMBERSHIP_CANCEL_WORDS.notFound)
   }
+  // W92fg-fixes (the W92g report's noticed 4): staff are refused one too, in their own sentence (the dialog has none of
+  // its own for `held_unpaid`, so it shows this one): T1 wrote it active with no subscription, which its payment makes.
+  if (facts.held_unpaid) throw accountRefusal('CONFLICT', action, 'held_unpaid', MEMBERSHIP_CANCEL_NEW_WORDS.heldUnpaid)
   if (facts.subscription_status !== 'active') throw accountRefusal('CONFLICT', action, 'not_active', MEMBERSHIP_CANCEL_DIALOG_WORDS.not_active)
   return facts
+}
+
+/**
+ * W92fg-fixes (the W92g report's noticed 1): whether the account offers Cancel membership on it: W40's standing checks,
+ * the ones that hold until something changes the membership (`checkFound`'s active, `checkCancel`'s not set to end and
+ * a next renewal date). The passing ones (a payment date being changed, the renewal day, a step still being sent) are
+ * the quote's to say, in its words.
+ */
+export function cancelOffered(facts: Pick<MembershipFacts, 'subscription_status' | 'cancel_effective_date' | 'next_renewal_date'>): boolean {
+  return facts.subscription_status === 'active' && facts.cancel_effective_date === null && facts.next_renewal_date !== null
 }
 
 /** A membership a cancel may be worked out for: one with a next renewal date. */
@@ -379,7 +428,7 @@ async function sendToStripe(db: Db, action: Action, recorded: Recorded, options:
  */
 export async function cancelMembership(db: Db, membershipId: string, options: CancelOptions): Promise<MembershipCancelOutput> {
   checkPermission('cancel', options)
-  const recorded = await db.transaction(async (tx) => {
+  const recorded = await inM1(db, options, async (tx) => {
     const facts = await checkCancel(tx, checkFound('cancel', await lockAndRead(tx, membershipId), options.actor))
     const end = endOf(facts)
     // W92g (R7): the website's figures, checked under the lock before anything is written.
@@ -400,7 +449,7 @@ export async function cancelMembership(db: Db, membershipId: string, options: Ca
  */
 export async function undoMembershipCancel(db: Db, membershipId: string, options: CancelOptions): Promise<MembershipCancelOutput> {
   checkPermission('undo_cancel', options)
-  const recorded = await db.transaction(async (tx) => {
+  const recorded = await inM1(db, options, async (tx) => {
     const facts = await checkUndo(tx, checkFound('undo_cancel', await lockAndRead(tx, membershipId), options.actor))
     const done = await record(tx, 'undo_cancel', facts, null, options)
     await options.written?.(tx, facts, null)

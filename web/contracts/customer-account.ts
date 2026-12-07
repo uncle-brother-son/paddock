@@ -518,6 +518,13 @@ export const customerMembershipSchema = z.strictObject({
   card: customerSavedCardSchema.nullable(),
   /** A failed payment (`customerMembershipPaymentFailedSchema`); null unless its status is `payment_failed`. */
   paymentFailed: customerMembershipPaymentFailedSchema.nullable(),
+  /**
+   * W92fg-fixes (the W92g report's noticed 1): what W40's own rule lets the customer start. `cancel`: running (`active`),
+   * with a next renewal date, not set to end (W40's standing checks, `cancelOffered` in memberships/cancel.ts); a passing
+   * reason (a payment date being changed, the renewal day, a change still with Stripe) is the quote's to say. A paused
+   * membership, or one with no status, reads as active but offers no Cancel.
+   */
+  offers: z.strictObject({ cancel: z.boolean() }),
 })
 export type CustomerMembership = z.infer<typeof customerMembershipSchema>
 
@@ -840,7 +847,9 @@ export type CustomerMembershipKeepOutput = z.infer<typeof customerMembershipKeep
  * W40's own reasons (`membership_not_found`, `not_active`, `already_cancelling`, `payment_date_changing`,
  * `no_renewal_date`, `renewal_due_today`, `still_sending`, `not_cancelling`, `stripe_refused`: Stripe refused the change,
  * which is put back); `figures_changed`: the day or the payments are no longer what the customer confirmed (`quote`: as
- * they now are), nothing changed.
+ * they now are), nothing changed; `try_again` (W92fg-fixes, the W92fg review's S1): a cancel or keep the database rolled
+ * back (a lock or statement timeout, a write it refused), nothing changed, a definite refusal so the page's next press has
+ * a new key (only a COMMIT with no answer, or a failure after the change committed, stays INTERNAL).
  */
 export const CUSTOMER_MEMBERSHIP_REFUSALS = [
   'switched_off',
@@ -854,6 +863,7 @@ export const CUSTOMER_MEMBERSHIP_REFUSALS = [
   'not_cancelling',
   'figures_changed',
   'stripe_refused',
+  'try_again',
 ] as const
 export type CustomerMembershipRefusalReason = (typeof CUSTOMER_MEMBERSHIP_REFUSALS)[number]
 

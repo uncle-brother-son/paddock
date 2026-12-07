@@ -11,7 +11,7 @@ import { Overlay } from '@/components/ui/media/Overlay'
 import { BusyNote } from '@/components/ui/Spinner'
 import { usePopup } from '@/components/ui/usePopup'
 import type { CustomerMembershipCancelOutput } from '@/contracts/customer-account'
-import { MEMBERSHIP_FIGURES_CHANGED, type MembershipCancelCalls, type MembershipQuoteView } from '@/lib/account/membership-cancel'
+import { changedQuoteOf, MEMBERSHIP_FIGURES_CHANGED, MEMBERSHIP_TRY_AGAIN, type MembershipCancelCalls, type MembershipQuoteView } from '@/lib/account/membership-cancel'
 import { ACCOUNT_MEMBERSHIP_CANCEL_COPY as WORDS } from '@/lib/account/words'
 
 import { loginToken, useAccountPress } from './useAccountPress'
@@ -75,7 +75,7 @@ export function MembershipCancelPopup({ open, membershipId, calls, token = login
   const [step, setStep] = useState<Step>({ kind: 'asking' })
   /** The Worker's words when the day or the payments changed since they were shown (R7), over the new ones. */
   const [changed, setChanged] = useState<string | null>(null)
-  /** The cancel got no answer: pressing again is safe. */
+  /** The cancel got no answer, or (W92fg-fixes, S1) was rolled back with nothing changed: pressing again is safe. */
   const [pressError, setPressError] = useState<string | null>(null)
   const [asked, setAsked] = useState(0)
 
@@ -141,9 +141,14 @@ export function MembershipCancelPopup({ open, membershipId, calls, token = login
     if (result === null) return
     if (result.kind === 'done') return onCancelled(result.answer)
     if (result.kind === 'refused' && result.reason === MEMBERSHIP_FIGURES_CHANGED) {
+      // W92fg-fixes (the W92g report's noticed 10): the new figures the refusal gives, at once; asked again only when it gives none.
+      const fresh = changedQuoteOf(result)
+      if (fresh?.kind === 'blocked') return setStep({ kind: 'refused', words: fresh.words })
       setChanged(result.message)
-      return askAgain()
+      return fresh ? setStep({ kind: 'quote', quote: fresh }) : askAgain()
     }
+    // W92fg-fixes (S1): rolled back, nothing changed: the same figures, to press again (its key already let go).
+    if (result.kind === 'refused' && result.reason === MEMBERSHIP_TRY_AGAIN) return setPressError(result.message)
     if (result.kind === 'refused') return setStep({ kind: 'refused', words: result.message })
     setPressError(WORDS.noAnswer)
     // A key the Worker gave up on: whatever became of that press, the page shows the membership as it now is.

@@ -2,6 +2,10 @@
 // Preferences and Resend buttons say when a press is refused. The customer's words, never staff's: drafted here, the lead
 // and Wayne settle them on the preview (WQ139). A field's words are the checkout's (orders/checkout-words.ts), so a name
 // or a postcode is asked for the same way on both. A guest is "they" (G18: never a guessed pronoun).
+//
+// W92fg-fixes (the W92g report's noticed 2): the website's apostrophes are curly (’), as cancel-words.ts and
+// membership-words.ts have them; the website's own copies of these sentences (its samples, stories and tests) changed
+// with them, and words-apostrophes.test.ts holds all three files to it.
 import 'server-only'
 import type { ApiErrorCode, CustomerAccountRefusal, CustomerAccountRefusalReason } from '@/contracts'
 import { ApiError } from '@/server/http/errors'
@@ -12,10 +16,10 @@ export const firstNameOf = (name: string | null | undefined): string => name?.tr
 
 export const ACCOUNT_WORDS = {
   /** `customer_details` off (L-A2): every press of the slice. For Wayne to settle. */
-  switchedOff: "Sorry, we can't make this change online right now. Please try again later.",
-  noDateOfBirth: "We need your date of birth for a birthday treat. Get in touch and we'll add it for you.",
-  guestNotFound: "We couldn't find this guest on your bookings.",
-  giftCardNotFound: "We couldn't find this gift card on your order.",
+  switchedOff: 'Sorry, we can’t make this change online right now. Please try again later.',
+  noDateOfBirth: 'We need your date of birth for a birthday treat. Get in touch and we’ll add it for you.',
+  guestNotFound: 'We couldn’t find this guest on your bookings.',
+  giftCardNotFound: 'We couldn’t find this gift card on your order.',
   ownPlace: 'Your own place needs no waiver email: you agree to the waiver when you book.',
   /** Signed already, or (an event's place) asked to sign nothing. */
   nothingToSign: (name: string) => `${name} has nothing left to sign.`,
@@ -24,18 +28,18 @@ export const ACCOUNT_WORDS = {
   placeCancelled: 'This place is cancelled, so there is nothing to sign.',
   sessionEnded: 'This session has finished, so the waiver can no longer be signed online.',
   eventEnded: 'This event has finished, so the waiver can no longer be signed online.',
-  noEmail: (name: string) => `We don't have an email address for ${name}. They can sign when they arrive.`,
-  sentRecently: (name: string) => `We sent ${name}'s waiver email in the last 10 minutes. Please wait a little before sending it again.`,
-  waiverDailyLimit: (name: string) => `${name}'s waiver email has been sent 5 times today. Please try again tomorrow.`,
+  noEmail: (name: string) => `We don’t have an email address for ${name}. They can sign when they arrive.`,
+  sentRecently: (name: string) => `We sent ${name}’s waiver email in the last 10 minutes. Please wait a little before sending it again.`,
+  waiverDailyLimit: (name: string) => `${name}’s waiver email has been sent 5 times today. Please try again tomorrow.`,
   giftCardDailyLimit: 'This gift card has been sent 3 times today. Please try again tomorrow.',
-  notEmailed: "This gift card isn't sent by email.",
-  voided: "This gift card can't be used any more, so it can't be sent again.",
-  expired: "This gift card has expired, so it can't be sent again.",
+  notEmailed: 'This gift card isn’t sent by email.',
+  voided: 'This gift card can’t be used any more, so it can’t be sent again.',
+  expired: 'This gift card has expired, so it can’t be sent again.',
   /**
    * W92e4 (the W92e3 report's noticed 2): Save details ended twice by Postgres in a deadlock: nothing was saved. W92f (the
    * W92e34 review's S1): also a save of the three rolled back by any other database failure.
    */
-  tryAgain: "That didn't save. Please try again.",
+  tryAgain: 'That didn’t save. Please try again.',
 } as const
 
 /**

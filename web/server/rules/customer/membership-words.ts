@@ -27,8 +27,13 @@ export const CUSTOMER_MEMBERSHIP_WORDS = {
   /** Stripe refused the change, which is put back (W40). */
   stripeRefusedCancel: 'We couldn’t cancel your membership just now, so nothing has changed. Please try again, or get in touch and we’ll help.',
   stripeRefusedKeep: 'We couldn’t keep your membership just now, so it’s still set to end. Please try again, or get in touch and we’ll help.',
-  /** The lead's draft: Stripe's answer wasn't clear; the change is made here and the automatic check finishes it. */
-  confirming: 'We’re confirming this with our payment provider. It’ll show here shortly.',
+  /**
+   * W92fg-fixes (the W92fg review's S1; the brief's words): the database rolled the press back (a lock or statement
+   * timeout, a write it refused), so nothing changed and the next press is a new one.
+   */
+  tryAgain: 'Nothing has changed. Please try again.',
+  /** The lead's draft: Stripe's answer wasn't clear; the change is made here and the automatic check finishes it. WQ214: the first sentence only. */
+  confirming: 'We’re confirming this with our payment provider.',
   /** A reason with no words of its own (none is expected). */
   fallback: 'We couldn’t change your membership online. Please get in touch and we’ll help.',
 } as const
@@ -45,6 +50,7 @@ const REFUSAL_WORDS: Readonly<Record<Exclude<CustomerMembershipRefusalReason, 's
   not_cancelling: () => CUSTOMER_MEMBERSHIP_WORDS.notCancelling,
   figures_changed: () => CUSTOMER_MEMBERSHIP_WORDS.figuresChanged,
   stripe_refused: (action) => (action === 'cancel' ? CUSTOMER_MEMBERSHIP_WORDS.stripeRefusedCancel : CUSTOMER_MEMBERSHIP_WORDS.stripeRefusedKeep),
+  try_again: () => CUSTOMER_MEMBERSHIP_WORDS.tryAgain,
 }
 
 /** The customer's words for a W40 refusal of this press; a reason with none of its own (staff's `permission_denied`) falls back. */

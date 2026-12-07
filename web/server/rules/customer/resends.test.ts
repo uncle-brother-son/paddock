@@ -314,7 +314,7 @@ describe("Resend waiver email on a session guest (W92e; staff's Send waiver emai
     const [own, mae, kim, lou] = booking.guests as [string, string, string, string]
     expect(refusal(await toGuest(own))).toEqual({ status: 409, code: 'CONFLICT', reason: 'own_place', words: ACCOUNT_WORDS.ownPlace })
     expect(refusal(await toGuest(mae))).toEqual({ status: 409, code: 'CONFLICT', reason: 'nothing_to_sign', words: 'Mae has nothing left to sign.' })
-    expect(refusal(await toGuest(kim))).toEqual({ status: 409, code: 'CONFLICT', reason: 'no_email', words: "We don't have an email address for Kim. They can sign when they arrive." })
+    expect(refusal(await toGuest(kim))).toEqual({ status: 409, code: 'CONFLICT', reason: 'no_email', words: 'We don’t have an email address for Kim. They can sign when they arrive.' })
     expect(refusal(await toGuest(lou)).reason).toBe('no_email')
     const cancelled = await sessionBooking(bob, [{ name: 'Bob Test', booker: true }, { name: 'Cal Guest' }], { status: 'cancelled' })
     expect(refusal(await toGuest(cancelled.guests[1] as string))).toEqual({ status: 409, code: 'CONFLICT', reason: 'cancelled', words: ACCOUNT_WORDS.bookingCancelled })
@@ -468,21 +468,21 @@ describe('the switch `customer_details` (L-A2)', () => {
 describe('the words', () => {
   it('are exactly these (G18: a guest is "they"; named by their first name, as the Figma toasts name them)', () => {
     expect(ACCOUNT_WORDS).toMatchObject({
-      guestNotFound: "We couldn't find this guest on your bookings.",
-      giftCardNotFound: "We couldn't find this gift card on your order.",
+      guestNotFound: 'We couldn’t find this guest on your bookings.',
+      giftCardNotFound: 'We couldn’t find this gift card on your order.',
       ownPlace: 'Your own place needs no waiver email: you agree to the waiver when you book.',
       bookingCancelled: 'This booking is cancelled, so there is nothing to sign.',
       placeCancelled: 'This place is cancelled, so there is nothing to sign.',
       sessionEnded: 'This session has finished, so the waiver can no longer be signed online.',
       eventEnded: 'This event has finished, so the waiver can no longer be signed online.',
       giftCardDailyLimit: 'This gift card has been sent 3 times today. Please try again tomorrow.',
-      notEmailed: "This gift card isn't sent by email.",
-      voided: "This gift card can't be used any more, so it can't be sent again.",
-      expired: "This gift card has expired, so it can't be sent again.",
+      notEmailed: 'This gift card isn’t sent by email.',
+      voided: 'This gift card can’t be used any more, so it can’t be sent again.',
+      expired: 'This gift card has expired, so it can’t be sent again.',
     })
-    expect(ACCOUNT_WORDS.sentRecently('Jim')).toBe("We sent Jim's waiver email in the last 10 minutes. Please wait a little before sending it again.")
-    expect(ACCOUNT_WORDS.waiverDailyLimit('Jim')).toBe("Jim's waiver email has been sent 5 times today. Please try again tomorrow.")
-    expect(ACCOUNT_WORDS.noEmail('Jim')).toBe("We don't have an email address for Jim. They can sign when they arrive.")
+    expect(ACCOUNT_WORDS.sentRecently('Jim')).toBe('We sent Jim’s waiver email in the last 10 minutes. Please wait a little before sending it again.')
+    expect(ACCOUNT_WORDS.waiverDailyLimit('Jim')).toBe('Jim’s waiver email has been sent 5 times today. Please try again tomorrow.')
+    expect(ACCOUNT_WORDS.noEmail('Jim')).toBe('We don’t have an email address for Jim. They can sign when they arrive.')
     expect(ACCOUNT_WORDS.nothingToSign('Jim')).toBe('Jim has nothing left to sign.')
   })
 })

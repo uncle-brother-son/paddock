@@ -4991,7 +4991,8 @@ taken as they always were.
   (`memberships/left.ts`'s `openSteps`: the automatic check has it, or a person does after Stripe refused it for good),
   then makes the email only while the change stands as it was made (set to end: running, with the cancel's own last
   day; kept: running, no last day); otherwise the row ends with nothing sent (`not_cancelling`, `not_kept`). A staff
-  cancel or undo owes none; a customer with no address gets none, and the change still goes.
+  cancel or undo owes none (W92fg-fixes, WQ211: now it owes the same two, below); a customer with no address gets none,
+  and the change still goes.
 - **Migration 044, extended** (`supabase/migrations/044_email_outbox_cancel_kinds.sql`): the check gains the two kinds
   after W92f's three (eleven). Without it the W92g Worker refuses every Cancel membership and Keep my membership (the
   CHECK refuses the email, M1 rolls back: nothing changed). With `customer_memberships` off the routes refuse before
@@ -5016,3 +5017,41 @@ taken as they always were.
   `bookings/lapse-sweep.test.ts`, `catalog/plan-switch.test.ts`, `orders/kinds-off.test.ts`: the website's presses
   stop with `membership_changes` too), `memberships/cancel.test.ts` (a title), `lib/account/cancel.test.ts` (the
   apostrophes).
+
+## Batch 2's fix-up: a rolled-back cancel, staff's emails, offers, held checkouts (W92fg-fixes)
+
+The W92fg review's S1, S2 and S4, WQ211, and the W92g report's noticed 1, 2, 4 and 10. S3 (Stripe's UTC renewal moment)
+is a proposal for the lead, not built (the staff app's `briefs/W92fg-fixes-report.md`, section 1.9).
+- **S1, a rolled-back M1** (`memberships/cancel.ts` `inM1`, `CancelOptions.notWritten`): the website's cancel and keep
+  run M1 as bookings' C1 runs (`inC1`): once more after a deadlock, and a database failure that rolled M1 back (a
+  `DbError` or a Postgres refusal, never an `ApiError` or a `DbCommitUnknownError`) is a definite refusal: CONFLICT,
+  `reason: 'try_again'` (added last to `CUSTOMER_MEMBERSHIP_REFUSALS`), "Nothing has changed. Please try again." The
+  page lets the press key go. Only in a transaction M1 opened itself. Staff pass no `notWritten`: their M1 runs once,
+  as before. A failure after M1 committed (Stripe's refusal put back, and the put-back failing) stays no answer.
+- **S4 (WQ214)**: `confirming` is "We’re confirming this with our payment provider." alone.
+- **WQ211, staff's emails** (`customer/membership-cancel.ts` `membershipEmailOf`; the staff routes
+  `app/api/v1/staff/memberships/[membershipId]/cancel` and `undo-cancel`): staff's cancel and undo pass the website's
+  own `written` hook (one row per press, keyed by the staff press's Idempotency-Key, in M1's transaction), then make it
+  due and send it once Stripe has done the change, as the website's routes do. A change that doesn't stand ends its row
+  with nothing sent (`not_cancelling`, `not_kept`). **Migration 044 must be live before this Worker**: without it the
+  CHECK refuses the row and every staff cancel and undo fails.
+- **Noticed 1, `offers.cancel`** (`contracts/customer-account.ts` `customerMembershipSchema.offers`, last field;
+  `memberships/cancel.ts` `cancelOffered`; `customer/account-memberships.ts`): W40's standing checks (active, not set
+  to end, a next renewal date). The page offers Cancel membership only with it, so a paused membership, or one with no
+  status (both read as active), offers none. The passing reasons stay the quote's.
+- **Noticed 2**: `customer/account-words.ts`'s apostrophes are the site's (’), with every copy pinned to them;
+  `customer/words-apostrophes.test.ts` holds the three customer words files to it.
+- **Noticed 4** (`memberships/cancel.ts` `checkFound`): staff are refused a membership an unpaid checkout holds,
+  CONFLICT `held_unpaid`, in their own words (`MEMBERSHIP_CANCEL_NEW_WORDS.heldUnpaid`; the dialog shows them, having
+  none of its own for that reason). The customer channel is unchanged (not found).
+- **Noticed 10** (the website): a refusal carries its `details.quote` (`lib/account/writes.ts`), and the Cancel
+  membership popup shows a `figures_changed` refusal's quote at once (`changedQuoteOf`), asking again only when none
+  comes.
+- **S2** (the website): the toast's live region (`data-toast-region`, `aria-live="polite"`) is never hidden; only the
+  inner `data-toast-host` slides.
+- Tests: `customer/membership-cancel.test.ts` (S1: the cancel and keep rolled back, then pressed again; a failure after
+  M1 committed; staff unchanged. WQ211: one email per staff press, the same key again writes none, the undo's email,
+  inside the minimum term, none for a change that didn't stand, an unclear answer waits for reconcile. Noticed 4: staff
+  refused a held membership), `customer/account-memberships.test.ts` (`offers`), `customer/words-apostrophes.test.ts`,
+  the website's `lib/account` tests and stories (`TryAgain`, `FiguresChanged`, `FiguresChangedAskedAgain`, the
+  toast's region in each state).

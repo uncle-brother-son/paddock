@@ -437,7 +437,7 @@ describe("W92e2 (WQ206): a changed name renames Bob's own place on what is still
     const { ended, tries } = await withDeadlocks(2, () => saveDetails(BOB, robert, key))
     expect(tries).toBe(2)
     const answer = (ended as { answer: Answer<CustomerDetailsOutput> }).answer
-    expect(refusal(answer)).toEqual({ status: 409, code: 'CONFLICT', reason: 'try_again', words: "That didn't save. Please try again." })
+    expect(refusal(answer)).toEqual({ status: 409, code: 'CONFLICT', reason: 'try_again', words: 'That didn’t save. Please try again.' })
     expect(customerAccountRefusalSchema.safeParse(answer.body.error?.details).success).toBe(true)
     expect([(await rowOf(bob))['first_name'], await placesOf(toCome), (await auditRows()).length]).toEqual(['Bob', BOB_AND_JIM, 0])
     // The website reads a refusal in its words, and lets the key go: the next press is a new one.
@@ -719,7 +719,7 @@ describe("W92f (the W92e34 review's S1): a save the database rolled back is a de
     const read = readAccountWrite(answer.status, answer.body, schema)
     return { read, letsKeyGo: letsKeyGo(read) }
   }
-  const TRY_AGAIN = { status: 409, code: 'CONFLICT', reason: 'try_again', words: "That didn't save. Please try again." }
+  const TRY_AGAIN = { status: 409, code: 'CONFLICT', reason: 'try_again', words: 'That didn’t save. Please try again.' }
   const ROBERT = typed({ ...BOB_PAGE, firstName: 'Robert' })
   const ADDRESS = { address: { line1: '12 Market Street', line2: '', city: 'Hebden Bridge', postcode: 'HX7 6AA' } }
   const EMAIL_NEWS = { emailNews: true, textMessages: false, birthdayTreat: false, bookingReminders: true, seen: BOB_SEEN }
@@ -843,8 +843,8 @@ describe("the website's reading of these answers (lib/account/writes.ts)", () =>
 
 describe('the words', () => {
   it('are exactly these', () => {
-    expect(ACCOUNT_WORDS.switchedOff).toBe("Sorry, we can't make this change online right now. Please try again later.")
-    expect(ACCOUNT_WORDS.noDateOfBirth).toBe("We need your date of birth for a birthday treat. Get in touch and we'll add it for you.")
-    expect(ACCOUNT_WORDS.tryAgain).toBe("That didn't save. Please try again.")
+    expect(ACCOUNT_WORDS.switchedOff).toBe('Sorry, we can’t make this change online right now. Please try again later.')
+    expect(ACCOUNT_WORDS.noDateOfBirth).toBe('We need your date of birth for a birthday treat. Get in touch and we’ll add it for you.')
+    expect(ACCOUNT_WORDS.tryAgain).toBe('That didn’t save. Please try again.')
   })
 })

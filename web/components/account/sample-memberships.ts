@@ -42,6 +42,7 @@ export const ACTIVE: CustomerMembership = {
   minimumTerm: { months: 2, complete: true },
   card: { brand: 'visa', last4: '1234' },
   paymentFailed: null,
+  offers: { cancel: true },
 }
 
 /** Herd Member=yes, Status=active (1104:19508; the desktop and phone frames' card): two periods, as drawn. */
@@ -70,6 +71,7 @@ export const PAYMENT_FAILED: CustomerMembership = {
   creditsResetOn: null,
   sessionCredits: [],
   paymentFailed: { amount: '45.00', dueOn: '2026-11-12', nextTry: { kind: 'on', day: '2026-11-13' }, bookingsToPay: 1, payBy: '2026-11-14T18:00:00+00:00' },
+  offers: { cancel: false },
 }
 
 /** Herd Member=yes, Status=payment failed (1170:11937). */
@@ -98,6 +100,7 @@ export const CANCELLING: CustomerMembership = {
   creditsResetOn: null,
   herd: { member: false, on: null },
   nextPayment: null,
+  offers: { cancel: false },
 }
 
 /** Herd Member=yes, Status=cancelling (1170:11989). */
@@ -113,6 +116,7 @@ export const CANCELLING_IN_TERM: CustomerMembership = {
   sessionCredits: [{ from: '2026-10-12', until: '2026-11-12', unlimited: false, credits: 4, left: 3, used: [{ on: '2026-10-29', name: 'Contrast Therapy' }] }],
   herd: { member: false, on: null },
   minimumTerm: { months: 2, complete: false },
+  offers: { cancel: false },
 }
 
 /**
@@ -155,6 +159,7 @@ export const ENDED: CustomerMembership = {
   nextPayment: null,
   minimumTerm: null,
   card: null,
+  offers: { cancel: false },
 }
 
 /**
@@ -190,6 +195,7 @@ export const UNLIMITED: CustomerMembership = {
   minimumTerm: null,
   card: { brand: 'mastercard', last4: '4444' },
   paymentFailed: null,
+  offers: { cancel: true },
 }
 
 /** Not drawn: a plan with no add-on credits and none held (no Add-on credits section), with no credit used yet. */

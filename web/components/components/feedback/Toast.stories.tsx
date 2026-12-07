@@ -81,7 +81,7 @@ export const Failed: Story = {
  */
 export const Mobile: Story = {
   name: 'On a phone, words that wrap',
-  args: { tone: 'error', words: "We sent Jim's waiver email in the last 10 minutes. Please wait a little before sending it again." },
+  args: { tone: 'error', words: 'We sent Jim’s waiver email in the last 10 minutes. Please wait a little before sending it again.' },
   globals: { theme: 'light', viewport: { value: 'mobile', isRotated: false } },
   render: (args) => (
     <div className={`${WIDTHS.mobile} max-w-full`}>
@@ -89,7 +89,7 @@ export const Mobile: Story = {
     </div>
   ),
   play: async (context) => {
-    const { toast, text } = await drawn(context, "We sent Jim's waiver email in the last 10 minutes. Please wait a little before sending it again.")
+    const { toast, text } = await drawn(context, 'We sent Jim’s waiver email in the last 10 minutes. Please wait a little before sending it again.')
     await expect(round(box(toast).width)).toEqual([390])
     await expect(box(text).height).toBeGreaterThan(20)
     await expect(box(toast).height).toBeGreaterThan(52)
@@ -141,6 +141,26 @@ const at = async (host: HTMLElement, slide: Slide[], ms: number) => {
   return round(box(host).left, box(host).top, box(host).width)
 }
 
+/**
+ * W92fg-fixes (the W92fg review's S2): the region a screen reader listens to (aria-live polite, as before WQ210) is
+ * always exposed, toast or none, so the words that arrive in it are read: never hidden, never aria-hidden, holding the
+ * toast that slides; its own place still (only the toast moves); it takes no presses. The toast's words keep their roles
+ * (status, or alert for an error).
+ */
+const regionExposed = async (canvasElement: HTMLElement) => {
+  const region = canvasElement.querySelector('[data-toast-region]') as HTMLElement
+  const host = canvasElement.querySelector('[data-toast-host]') as HTMLElement
+  const style = getComputedStyle(region)
+  await expect([region.getAttribute('aria-live'), style.visibility, style.display, region.closest('[aria-hidden="true"]'), region.contains(host)]).toEqual([
+    'polite',
+    'visible',
+    'block',
+    null,
+    true,
+  ])
+  await expect([style.pointerEvents, region.getAnimations().length, style.translate]).toEqual(['none', 0, 'none'])
+}
+
 const played = async (slide: Slide[]) => {
   // An animation's play(), not a story's: the rule reads any `.play()` as a story's play function.
   // eslint-disable-next-line storybook/context-in-play-function
@@ -157,8 +177,12 @@ const played = async (slide: Slide[]) => {
 const slides = (place: { left: number; width: number }): Play => async ({ args, canvas, canvasElement }) => {
   const host = canvasElement.querySelector('[data-toast-host]') as HTMLElement
   await expect([host.dataset.toastHost, getComputedStyle(host).visibility, host.querySelector('[data-toast]')]).toEqual(['out', 'hidden', null])
+  await regionExposed(canvasElement)
   await userEvent.click(canvas.getByRole('button', { name: 'Show the toast' }))
   await expect(host.dataset.toastHost).toBe('in')
+  // Its words arrive in the region that was already exposed, with their role as before.
+  await regionExposed(canvasElement)
+  await expect(within(canvasElement.querySelector('[data-toast-region]') as HTMLElement).getByRole(args.tone === 'error' ? 'alert' : 'status')).toHaveTextContent(args.words)
   // The bag's motion: the long duration and the one curve.
   const style = getComputedStyle(host)
   await expect([style.transitionProperty, style.transitionDuration, style.transitionTimingFunction]).toEqual(['translate', `${DURATION_LONG}s`, EASE_SMOOTH_CSS])
@@ -184,10 +208,13 @@ const slides = (place: { left: number; width: number }): Play => async ({ args, 
   const [goingLeft] = await at(host, going, (DURATION_LONG * 1000) / 2)
   await expect(goingLeft > place.left && goingLeft < width).toBe(true)
   await expect([getComputedStyle(host).visibility, within(host).getByText(args.words)]).toEqual(['visible', expect.anything()])
+  await regionExposed(canvasElement)
   await expect((await at(host, going, DURATION_LONG * 1000 - 1))[0]).toBeGreaterThan(width - 2)
   await played(going)
   await waitFor(() => expect([getComputedStyle(host).visibility, host.querySelector('[data-toast]')]).toEqual(['hidden', null]))
   await expect(Math.round(box(host).left)).toBe(width)
+  // Out: the toast is hidden, the region is not, ready for the next message.
+  await regionExposed(canvasElement)
 }
 
 /** Desktop (Figma 1062:7950, Toast 2139:26463): 405 wide, 12 from the window's right and top, over the header's place. */

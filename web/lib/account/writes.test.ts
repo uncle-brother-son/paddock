@@ -41,14 +41,23 @@ describe('readAccountWrite', () => {
   it('a refusal: the words in its details first (the account’s and the route layer’s give them), else the error’s; its reason and the field it names', () => {
     const field = refusal('VALIDATION', 'Enter a first name.', { reason: 'required', message: 'Enter a first name.' }, 'firstName')
     expect(readAccountWrite(400, field, customerDetailsOutputSchema)).toEqual({ kind: 'refused', message: 'Enter a first name.', reason: 'required', field: 'firstName' })
-    const limit = refusal('CONFLICT', 'raw', { reason: 'sent_recently', message: "We sent Jim's waiver email in the last 10 minutes." })
-    expect(readAccountWrite(409, limit, customerResendOutputSchema)).toEqual({ kind: 'refused', message: "We sent Jim's waiver email in the last 10 minutes.", reason: 'sent_recently', field: null })
+    const limit = refusal('CONFLICT', 'raw', { reason: 'sent_recently', message: 'We sent Jim’s waiver email in the last 10 minutes.' })
+    expect(readAccountWrite(409, limit, customerResendOutputSchema)).toEqual({ kind: 'refused', message: 'We sent Jim’s waiver email in the last 10 minutes.', reason: 'sent_recently', field: null })
     expect(readAccountWrite(404, refusal('NOT_FOUND', 'Not found here.', null), customerResendOutputSchema)).toEqual({ kind: 'refused', message: 'Not found here.', reason: null, field: null })
   })
 
+  it("W92fg-fixes (the W92g report's noticed 10): a refusal's `details.quote` comes with it as it came (its press's reader checks it); none, nothing added", () => {
+    const quote = { membershipId: 'membership-active', endsOn: '2026-11-15' }
+    const changed = refusal('CONFLICT', 'Changed.', { reason: 'figures_changed', message: 'Changed.', quote })
+    expect(readAccountWrite(409, changed, customerResendOutputSchema)).toEqual({ kind: 'refused', message: 'Changed.', reason: 'figures_changed', field: null, quote })
+    const none = readAccountWrite(409, refusal('CONFLICT', 'Changed.', { reason: 'figures_changed', message: 'Changed.', quote: null }), customerResendOutputSchema)
+    expect(none).toEqual({ kind: 'refused', message: 'Changed.', reason: 'figures_changed', field: null })
+    expect('quote' in none).toBe(false)
+  })
+
   it('the switch off (501 with its reason) is a refusal in its words, not a fault', () => {
-    const off = refusal('ACCOUNT_PATH_OFF', 'off', { reason: 'switched_off', message: "Sorry, we can't make this change online right now. Please try again later.", kinds: ['customer_details'] })
-    expect(readAccountWrite(501, off, customerDetailsOutputSchema)).toEqual({ kind: 'refused', message: "Sorry, we can't make this change online right now. Please try again later.", reason: 'switched_off', field: null })
+    const off = refusal('ACCOUNT_PATH_OFF', 'off', { reason: 'switched_off', message: 'Sorry, we can’t make this change online right now. Please try again later.', kinds: ['customer_details'] })
+    expect(readAccountWrite(501, off, customerDetailsOutputSchema)).toEqual({ kind: 'refused', message: 'Sorry, we can’t make this change online right now. Please try again later.', reason: 'switched_off', field: null })
   })
 
   it('no answer: a fault (500 and up, no reason), the press still being worked on, nothing the page can read', () => {
@@ -164,6 +173,8 @@ describe('the presses (ACCOUNT_WRITES)', () => {
       message: 'The amount you would get back has changed. Please check the new amount and confirm again.',
       reason: 'refund_changed',
       field: null,
+      // W92fg-fixes (the W92g report's noticed 10): the quote comes with it (the booking popup reads it again, as before).
+      quote: BOOKING_QUOTE,
     })
     const off = refusal('REFUND_PATH_OFF', 'raw', { reason: 'customer_cancels_off', message: 'Cancelling online isn’t available at the moment. Please get in touch and we’ll help.', kinds: ['customer_cancels'] })
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(off), { status: 501 })))
@@ -206,6 +217,8 @@ describe('the presses (ACCOUNT_WRITES)', () => {
       message: 'Your membership’s details have changed since you opened this. Please check them and confirm again.',
       reason: 'figures_changed',
       field: null,
+      // W92fg-fixes (the W92g report's noticed 10): the quote as it now stands, for the popup to show at once.
+      quote: MEMBERSHIP_QUOTE_IN_TERM,
     })
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(refusal('INTERNAL', 'Something went wrong.', null)), { status: 500 })))
     expect(await ACCOUNT_WRITES.membershipCancelQuote('t', 'm')).toEqual({ kind: 'no_answer' })
