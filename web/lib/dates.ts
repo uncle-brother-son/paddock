@@ -36,6 +36,16 @@ export function whenLine(startsAt: string): string {
   return at ? `${at.time} - ${at.weekday} ${at.day} ${at.month}` : ''
 }
 
+/**
+ * W92f: a moment inside a sentence, as Figma's cancel popup and the detail cards' cut-off notes write it: "Cancel
+ * Contrast Therapy at 08:00 on Thursday 12 November", "You can cancel until 08:00 on Wednesday 11 November". Empty for
+ * something that is no moment.
+ */
+export function atLine(moment: string): string {
+  const at = inLondon(moment)
+  return at ? `${at.time} on ${at.weekday} ${at.day} ${at.month}` : ''
+}
+
 /** W87: the London day a moment falls on, as "2026-11-12" (the booking panel's days); null for something that is no moment. */
 export function londonDay(moment: string): string | null {
   const at = inLondon(moment)

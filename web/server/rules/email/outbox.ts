@@ -8,8 +8,14 @@
 //  - a guest's waiver signed by their link owes them the signed copy (waivers/guest-waiver.ts), written only when the
 //    guarded statement signed a row;
 //  - W90d5 (WQ187): staff pressing Send waiver email on a guest's place owe that guest the invite again
-//    (waivers/staff-waiver-email.ts), each press under a key of its own (`queueInviteByHand`).
-// Staff orders owe nothing here (WQ137 is the website's checkout emails), so no staff recording moves.
+//    (waivers/staff-waiver-email.ts), each press under a key of its own (`queueInviteByHand`);
+//  - W92f (the W92 plan's 5.2): a customer's own cancel online owes them `booking_cancelled` or
+//    `event_booking_cancelled` (what came back), and each guest with an email on the places it cancelled
+//    `guest_booking_cancelled`, written in the cancel's own transaction once it has done everything. Those rows are
+//    written by cancel-emails.ts, not here: this file imports events/attendance.ts, which the cancels' modules are
+//    reached from (see there). Migration 044 lets the table hold the kinds.
+// Staff orders owe nothing here (WQ137 is the website's checkout emails), so no staff recording moves. A staff cancel
+// owes nothing either: only the customer's own cancel online.
 //
 // Each row's key says which email it is (`order_confirmation:<order>`, `guest_waiver:<row>`, ...), unique, so a second
 // copy can't be written (ON CONFLICT DO NOTHING: T2 run twice, or a sign pressed twice, owes one email). The row holds
@@ -23,11 +29,24 @@
 import 'server-only'
 import type { Queryable, Tx } from '@/server/db'
 import { EXTRA_WAIVER_OUTSTANDING_SQL, STANDARD_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
+import type { CancelledFacts } from './cancel-emails'
+import { EMAIL_GIVEN } from './sql'
 
-export const EMAIL_KINDS = ['order_confirmation', 'guest_waiver', 'guest_waiver_signed', 'gift_card', 'membership_welcome', 'staff_new_order'] as const
+export const EMAIL_KINDS = [
+  'order_confirmation',
+  'guest_waiver',
+  'guest_waiver_signed',
+  'gift_card',
+  'membership_welcome',
+  'staff_new_order',
+  // W92f: migration 044 adds these three to the table's CHECK (email_outbox_kind_check).
+  'booking_cancelled',
+  'event_booking_cancelled',
+  'guest_booking_cancelled',
+] as const
 export type EmailKind = (typeof EMAIL_KINDS)[number]
 
-/** Which kind of row a waiver email is about: a session guest's place, or an event attendee's. */
+/** Which kind of row a waiver email (W92f: or a guest's cancel email) is about: a session guest's place, or an event attendee's. */
 export type WaiverRowKind = 'guest' | 'attendee'
 
 /** How many tries before a row is given up and listed for staff. */
@@ -50,18 +69,15 @@ export interface OutboxRow {
   /**
    * `row`: which kind of row a waiver email is about. `unanswered` (W90b2, the W90b review's S6): an earlier try of
    * this row may have reached Resend with no answer coming back (the send had none, or its sender stopped part way), so
-   * Resend may hold this row's key from an email it did send.
+   * Resend may hold this row's key from an email it did send. `cancel` (W92f): what a customer's cancel online gave back.
    */
-  details: { row?: WaiverRowKind; unanswered?: boolean }
+  details: { row?: WaiverRowKind; unanswered?: boolean; cancel?: CancelledFacts }
   attempts: number
   created_at: string
 }
 
 /** The note on a row's `details` that a try of it went unanswered (S6). */
 const UNANSWERED_SQL = `'{"unanswered": true}'::jsonb`
-
-/** Not blank: an address someone typed. */
-const EMAIL_GIVEN = (column: string): string => `COALESCE(btrim(${column}), '') <> ''`
 
 /**
  * Every email a website order owes once paid, one statement. `$1` the order. A guest's waiver only for a guest who gave
@@ -218,8 +234,11 @@ export async function queueGiftCardByHand(tx: Tx, giftCardId: string, orderId: s
   return row?.key ?? null
 }
 
-/** Which rows a drain may take: those of one order, or one key, or (the schedule) any. */
-export type OutboxFilter = { orderId: string } | { key: string } | { all: true }
+/**
+ * Which rows a drain may take: those of one order, or one key, or (W92f) the keys one press wrote (a cancel's email
+ * and its guests'), or (the schedule) any.
+ */
+export type OutboxFilter = { orderId: string } | { key: string } | { keys: readonly string[] } | { all: true }
 
 /**
  * Claims up to `$1` owed rows that are due and not claimed by another sender, for EMAIL_CLAIM_MINUTES, counting the try
@@ -238,7 +257,7 @@ UPDATE email_outbox x
    SELECT id FROM email_outbox
     WHERE sent_at IS NULL AND skipped_reason IS NULL AND given_up_at IS NULL
       AND next_attempt_at <= now() AND (claimed_until IS NULL OR claimed_until <= now())
-      AND ($2::uuid IS NULL OR order_id = $2::uuid) AND ($3::text IS NULL OR key = $3::text)
+      AND ($2::uuid IS NULL OR order_id = $2::uuid) AND ($3::text[] IS NULL OR key = ANY($3::text[]))
     ORDER BY next_attempt_at, created_at, key
     LIMIT $1
     FOR UPDATE SKIP LOCKED)
@@ -247,8 +266,9 @@ RETURNING x.id, x.key, x.kind, x.order_id, x.subject_id, x.recipient, x.details,
 
 export async function claimOwedEmails(db: Queryable, filter: OutboxFilter, limit: number): Promise<OutboxRow[]> {
   const orderId = 'orderId' in filter ? filter.orderId : null
-  const key = 'key' in filter ? filter.key : null
-  return db.query<OutboxRow>(CLAIM_SQL, [limit, orderId, key])
+  // One key is a list of one (W92f: the claim takes a list of keys).
+  const keys = 'key' in filter ? [filter.key] : 'keys' in filter ? [...filter.keys] : null
+  return db.query<OutboxRow>(CLAIM_SQL, [limit, orderId, keys])
 }
 
 /** Sent (Resend's id when it gave one: none when it answered that the key had sent already). Only while still claimed by this try. */
@@ -327,6 +347,9 @@ export const EMAIL_KIND_WORDS: Readonly<Record<EmailKind, string>> = {
   gift_card: 'a digital gift card',
   membership_welcome: 'the membership welcome',
   staff_new_order: 'the club’s new order to fulfil email',
+  booking_cancelled: 'the customer’s booking cancelled email',
+  event_booking_cancelled: 'the customer’s event booking cancelled email',
+  guest_booking_cancelled: 'a guest’s booking cancelled email',
 }
 
 /** The stuck list's line for an email given up: what, to whom, how many tries, Resend's last words, what to do. */

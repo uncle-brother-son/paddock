@@ -24,13 +24,15 @@ import { PurchasePicture } from './PurchaseCard'
  * (lib/account/bookings.ts). The buttons are the page's (`actions`). A section ends with its rows: what Figma draws
  * under them (the waiver note and Add Guest, Add Add-on, the cut-off note) is each change's own slice's, and goes in
  * the section's column, 16px under its rows (`under`, by the section's key), with no other change to the card. W92e:
- * the WaiverNote with Resend waiver email, under Who's coming.
+ * the WaiverNote with Resend waiver email, under Who's coming. W92f: the note under the buttons (Figma's CardFooter: the
+ * buttons, then 16px on its words in Copy 12 Text/Muted Primary), `footnote`.
  */
 export function BookingDetailCard({
   view,
   picture = null,
   actions = null,
   under = {},
+  footnote = null,
 }: {
   view: BookingDetailView
   picture?: CardPicture | null
@@ -38,6 +40,8 @@ export function BookingDetailCard({
   actions?: ReactNode
   /** What goes under a section's rows, by the section's key. */
   under?: Partial<Record<DetailSectionView['key'], ReactNode>>
+  /** W92f: the words under its buttons ("You can cancel until …"); null with none. */
+  footnote?: string | null
 }) {
   return (
     <article data-booking-detail={view.type} className="@container rounded-s bg-surface-card p-16">
@@ -65,9 +69,18 @@ export function BookingDetailCard({
               {under[section.key] ?? null}
             </section>
           ))}
-          {actions ? (
-            <div data-detail-actions="" className="flex flex-col gap-8 @min-[560px]:flex-row @min-[560px]:flex-wrap">
-              {actions}
+          {actions || footnote ? (
+            <div data-detail-footer="" className="flex flex-col gap-16">
+              {actions ? (
+                <div data-detail-actions="" className="flex flex-col gap-8 @min-[560px]:flex-row @min-[560px]:flex-wrap">
+                  {actions}
+                </div>
+              ) : null}
+              {footnote ? (
+                <p data-detail-note="" className="text-copy-12 text-text-muted-primary">
+                  {footnote}
+                </p>
+              ) : null}
             </div>
           ) : null}
         </div>

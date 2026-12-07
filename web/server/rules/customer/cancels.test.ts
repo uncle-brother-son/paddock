@@ -213,7 +213,7 @@ describe("a customer's own session booking (brief W33 items 1 and 5; Q44)", () =
     await withBooking(cardSeatAndTowel, async ({ bookingId, stripe }) => {
       const quote = await quoteBooking(bookingId)
       expect(quote.status).toBe(200)
-      expect(quote.body.data).toEqual({ bookingId, canCancel: true, storeCredit: 25, creditReturned: null, blocked: null })
+      expect(quote.body.data).toEqual({ bookingId, canCancel: true, storeCredit: 25, creditReturned: null, creditUsableAgain: false, blocked: null })
       expect(customerBookingCancelQuoteSchema.safeParse(quote.body.data).success).toBe(true)
 
       const before = { calls: stripeCalls(stripe), balance: await balance(), places: (await totalBooked()) ?? 0 }
@@ -274,7 +274,7 @@ describe("a customer's own session booking (brief W33 items 1 and 5; Q44)", () =
   it('a membership credit booking: cancelled with its credit back and no money; no claim; the row is the customer\'s', async () => {
     await withBooking(memberBooking, async ({ bookingId, stripe }) => {
       const before = { calls: stripeCalls(stripe), balance: await balance(ID.member), places: (await totalBooked()) ?? 0 }
-      expect((await quoteBooking(bookingId, { as: MO })).body.data).toEqual({ bookingId, canCancel: true, storeCredit: 0, creditReturned: 'membership_credit', blocked: null })
+      expect((await quoteBooking(bookingId, { as: MO })).body.data).toEqual({ bookingId, canCancel: true, storeCredit: 0, creditReturned: 'membership_credit', creditUsableAgain: true, blocked: null })
       const cancelled = await cancelBooking(bookingId, 0, { as: MO })
       expect(cancelled.body.data).toEqual({ cancelled: true, bookingId, storeCreditRefunded: 0, creditReturned: 'membership_credit', creditUsableAgain: true, addonCreditsReturned: 0 })
       expect(await bookingRow(bookingId)).toMatchObject({ status: 'cancelled' })
@@ -290,7 +290,7 @@ describe("a customer's own session booking (brief W33 items 1 and 5; Q44)", () =
   it('a pass booking: cancelled, its pass session back', async () => {
     await withBooking(passBooking, async ({ bookingId }) => {
       const sessions = (await passSessions()) ?? 0
-      expect((await quoteBooking(bookingId)).body.data).toEqual({ bookingId, canCancel: true, storeCredit: 0, creditReturned: 'session_pass_credit', blocked: null })
+      expect((await quoteBooking(bookingId)).body.data).toEqual({ bookingId, canCancel: true, storeCredit: 0, creditReturned: 'session_pass_credit', creditUsableAgain: true, blocked: null })
       const cancelled = await cancelBooking(bookingId, 0)
       expect(cancelled.body.data).toEqual({ cancelled: true, bookingId, storeCreditRefunded: 0, creditReturned: 'session_pass_credit', creditUsableAgain: true, addonCreditsReturned: 0 })
       expect(await passSessions()).toBe(sessions + 1)
@@ -317,7 +317,7 @@ describe("a customer's own session booking (brief W33 items 1 and 5; Q44)", () =
       expect(staff.data?.blocked).toEqual({ reason: 'paid_guests_present', message: CANCEL_CREDIT_WORDS.paidGuestsPresent })
 
       const before = { calls: stripeCalls(stripe), balance: await balance(), places: (await totalBooked()) ?? 0, sessions: (await passSessions()) ?? 0 }
-      expect((await quoteBooking(bookingId)).body.data).toEqual({ bookingId, canCancel: true, storeCredit: 20, creditReturned: 'session_pass_credit', blocked: null })
+      expect((await quoteBooking(bookingId)).body.data).toEqual({ bookingId, canCancel: true, storeCredit: 20, creditReturned: 'session_pass_credit', creditUsableAgain: true, blocked: null })
       const cancelled = await cancelBooking(bookingId, 20)
       expect(cancelled.body.data).toEqual({ cancelled: true, bookingId, storeCreditRefunded: 20, storeCreditBalance: before.balance + 20, creditReturned: 'session_pass_credit', creditUsableAgain: true, addonCreditsReturned: 0 })
       expect(await passSessions()).toBe(before.sessions + 1)
@@ -342,7 +342,7 @@ describe("a customer's own session booking (brief W33 items 1 and 5; Q44)", () =
         await old('addBookingGuest', { bookingId, addons: [{ addonId: ID.addon, quantity: 1 }], payment: { method: 'card' } })
         expect(await addonLines(bookingId)).toHaveLength(2)
         const before = { calls: stripeCalls(stripe), balance: await balance(ID.member), sessions: (await passSessions()) ?? 0, credits: (await membershipCredits()) ?? 0 }
-        expect((await quoteBooking(bookingId, { as: MO })).body.data).toEqual({ bookingId, canCancel: true, storeCredit: 5, creditReturned: 'session_pass_credit', blocked: null })
+        expect((await quoteBooking(bookingId, { as: MO })).body.data).toEqual({ bookingId, canCancel: true, storeCredit: 5, creditReturned: 'session_pass_credit', creditUsableAgain: true, blocked: null })
         const cancelled = await cancelBooking(bookingId, 5, { as: MO })
         expect(cancelled.body.data).toEqual({ cancelled: true, bookingId, storeCreditRefunded: 5, storeCreditBalance: before.balance + 5, creditReturned: 'session_pass_credit', creditUsableAgain: true, addonCreditsReturned: 1 })
         expect(await membershipCredits()).toBe(before.credits + 1)
@@ -425,7 +425,7 @@ describe("what a customer's session cancel is refused with, in their own words (
       // A second inside (the replay's clock moves a millisecond a statement, so the exact instant is the rule's own test above).
       vi.setSystemTime(SESSION_START - 24 * 3600_000 + 1000)
       const before = await bookingSnapshot(bookingId)
-      expect((await quoteBooking(bookingId)).body.data).toEqual({ bookingId, canCancel: false, storeCredit: 0, creditReturned: null, blocked: { reason: 'within_24_hours', message: WORDS.within24Hours } })
+      expect((await quoteBooking(bookingId)).body.data).toEqual({ bookingId, canCancel: false, storeCredit: 0, creditReturned: null, creditUsableAgain: false, blocked: { reason: 'within_24_hours', message: WORDS.within24Hours } })
       refusedWith(await cancelBooking(bookingId, 25), 409, 'CONFLICT', 'within_24_hours', WORDS.within24Hours)
       refusedWith(await cancelBooking(bookingId, 0), 409, 'CONFLICT', 'within_24_hours', WORDS.within24Hours)
       // Once it has started (an hour in), the same refusal: the words cover both (review L4).
@@ -470,7 +470,7 @@ describe("what a customer's session cancel is refused with, in their own words (
       }
       // 25 hours before: Q44, everything paid goes to store credit.
       vi.setSystemTime(SESSION_START - 25 * 3600_000)
-      expect((await quoteBooking(bookingId, { as: MO })).body.data).toEqual({ bookingId, canCancel: true, storeCredit: 20, creditReturned: 'membership_credit', blocked: null })
+      expect((await quoteBooking(bookingId, { as: MO })).body.data).toEqual({ bookingId, canCancel: true, storeCredit: 20, creditReturned: 'membership_credit', creditUsableAgain: true, blocked: null })
       const cancelled = await cancelBooking(bookingId, 20, { as: MO })
       expect(cancelled.body.data).toMatchObject({ cancelled: true, storeCreditRefunded: 20, storeCreditBalance: before.balance + 20, creditReturned: 'membership_credit' })
       expect(await bookingRow(bookingId)).toMatchObject({ status: 'cancelled' })
@@ -584,7 +584,7 @@ describe("what a customer's session cancel is refused with, in their own words (
 
       // 23 hours before (12 Nov 11:00): the 24-hour rule, as for any booking.
       vi.setSystemTime(PRIVATE_START - 23 * 3600_000)
-      expect((await quoteBooking(bookingId)).body.data).toEqual({ bookingId, canCancel: false, storeCredit: 0, creditReturned: null, blocked: { reason: 'within_24_hours', message: WORDS.within24Hours } })
+      expect((await quoteBooking(bookingId)).body.data).toEqual({ bookingId, canCancel: false, storeCredit: 0, creditReturned: null, creditUsableAgain: false, blocked: { reason: 'within_24_hours', message: WORDS.within24Hours } })
       refusedWith(await cancelBooking(bookingId, 105), 409, 'CONFLICT', 'within_24_hours', WORDS.within24Hours)
       refusedWith(await cancelBooking(bookingId, 0), 409, 'CONFLICT', 'within_24_hours', WORDS.within24Hours)
       expect(await bookingRow(bookingId)).toEqual(row)
@@ -595,7 +595,7 @@ describe("what a customer's session cancel is refused with, in their own words (
 
       // 25 hours before (12 Nov 09:00).
       vi.setSystemTime(PRIVATE_START - 25 * 3600_000)
-      expect((await quoteBooking(bookingId)).body.data).toEqual({ bookingId, canCancel: true, storeCredit: 105, creditReturned: null, blocked: null })
+      expect((await quoteBooking(bookingId)).body.data).toEqual({ bookingId, canCancel: true, storeCredit: 105, creditReturned: null, creditUsableAgain: false, blocked: null })
       const cancelled = await cancelBooking(bookingId, 105)
       expect(cancelled.body.data).toEqual({ cancelled: true, bookingId, storeCreditRefunded: 105, storeCreditBalance: before.balance + 105, creditReturned: null, creditUsableAgain: false, addonCreditsReturned: 0 })
       expect(await bookingRow(bookingId)).toMatchObject({ status: 'cancelled', cancelled: true, refund_owed_amount: '0.00' })
@@ -617,12 +617,12 @@ describe("what a customer's session cancel is refused with, in their own words (
       await old('addBookingGuest', { bookingId, ...bea })
       await old('addBookingGuest', { bookingId, ...bea, payment: { method: 'card' } })
       // Control: as the Worker writes it, the guest's £20 is recognised and the cancel would return the pass session.
-      expect((await quoteBooking(bookingId)).body.data).toEqual({ bookingId, canCancel: true, storeCredit: 20, creditReturned: 'session_pass_credit', blocked: null })
+      expect((await quoteBooking(bookingId)).body.data).toEqual({ bookingId, canCancel: true, storeCredit: 20, creditReturned: 'session_pass_credit', creditUsableAgain: true, blocked: null })
       // The older shape, from before seats had prices: Cancel & Refund would give £20 and no pass session.
       await db.query('UPDATE booking_guests SET pay_by = NULL, unit_price = NULL WHERE booking_id = $1', [bookingId])
       const before = await bookingSnapshot(bookingId)
       expect(before.booking).toMatchObject({ status: 'confirmed', price_paid: '20.00' })
-      expect((await quoteBooking(bookingId)).body.data).toEqual({ bookingId, canCancel: false, storeCredit: 0, creditReturned: null, blocked: { reason: 'pass_session_not_returned', message: WORDS.cannotCancelOnline } })
+      expect((await quoteBooking(bookingId)).body.data).toEqual({ bookingId, canCancel: false, storeCredit: 0, creditReturned: null, creditUsableAgain: false, blocked: { reason: 'pass_session_not_returned', message: WORDS.cannotCancelOnline } })
       refusedWith(await cancelBooking(bookingId, 20), 409, 'CONFLICT', 'pass_session_not_returned', WORDS.cannotCancelOnline)
       refusedWith(await cancelBooking(bookingId, 0), 409, 'CONFLICT', 'pass_session_not_returned', WORDS.cannotCancelOnline)
       expect(await bookingSnapshot(bookingId)).toEqual(before)
@@ -637,7 +637,7 @@ describe("what a customer's session cancel is refused with, in their own words (
       expect(await bookingRow(bookingId)).toMatchObject({ status: 'confirmed', price_paid: '20.00' })
       const before = { calls: stripeCalls(stripe), balance: await balance(ID.member), used: await creditsUsed() }
       expect(before.used).toBe(1)
-      expect((await quoteBooking(bookingId, { as: MO })).body.data).toEqual({ bookingId, canCancel: true, storeCredit: 20, creditReturned: null, blocked: null })
+      expect((await quoteBooking(bookingId, { as: MO })).body.data).toEqual({ bookingId, canCancel: true, storeCredit: 20, creditReturned: null, creditUsableAgain: false, blocked: null })
       expect((await cancelBooking(bookingId, 20, { as: MO })).body.data).toMatchObject({ cancelled: true, storeCreditRefunded: 20, storeCreditBalance: before.balance + 20 })
       expect(await creditsUsed()).toBe(0)
       expect(stripeCalls(stripe)).toBe(before.calls)
@@ -653,7 +653,7 @@ describe("what a customer's session cancel is refused with, in their own words (
       for (const wrong of [24.99, 25.01, 0, 20]) {
         const refused = await cancelBooking(bookingId, wrong)
         refusedWith(refused, 409, 'CONFLICT', 'refund_changed', WORDS.figuresChanged)
-        expect(refused.body.error?.details?.quote).toEqual({ bookingId, canCancel: true, storeCredit: 25, creditReturned: null, blocked: null })
+        expect(refused.body.error?.details?.quote).toEqual({ bookingId, canCancel: true, storeCredit: 25, creditReturned: null, creditUsableAgain: false, blocked: null })
       }
       expect(await bookingSnapshot(bookingId)).toEqual(before)
       expect((await cancelBooking(bookingId, 25.004)).body.data).toMatchObject({ cancelled: true, storeCreditRefunded: 25 })

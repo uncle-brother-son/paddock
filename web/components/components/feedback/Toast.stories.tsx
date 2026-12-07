@@ -1,11 +1,14 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { Toast } from './Toast'
+import { DURATION_LONG, EASE_SMOOTH_CSS } from '@/lib/motion/tokens'
+
+import { Toast, ToastHost, useToast, type ToastMessage } from './Toast'
 
 // W92e: Figma "Toast" (04 Components > Feedback, 1241:27194; each account slice's own words on a phone, 1180:24451) on
-// its own: the account page's column on a desktop (881 wide at 1440) and a phone's whole width (390). Where it sits on a
-// page (under the header, over the page's columns) is ToastHost's: the account's stories show it there.
+// its own: the account page's column on a desktop (881 wide at 1440) and a phone's whole width (390). W92f (WQ210):
+// where it sits on a page and how it comes and goes is ToastHost's: the "On a page" stories here, the header's in
+// Frame/Whole page, and each account page's own.
 
 const WIDTHS = { desktop: 'w-[881px]', mobile: 'w-[390px]' } as const
 
@@ -90,5 +93,133 @@ export const Mobile: Story = {
     await expect(round(box(toast).width)).toEqual([390])
     await expect(box(text).height).toBeGreaterThan(20)
     await expect(box(toast).height).toBeGreaterThan(52)
+  },
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// On a page (W92f, WQ210)
+
+/** A page with a press that puts a toast up, as an account page's presses do. */
+function PageWithAToast({ tone, words }: ToastMessage) {
+  const { toast, show, close } = useToast()
+  return (
+    <div className="p-16">
+      <button type="button" onClick={() => show({ tone, words })}>
+        Show the toast
+      </button>
+      <ToastHost toast={toast} onClose={close} />
+    </div>
+  )
+}
+
+const onAPage = (viewport: 'desktop' | 'mobile') => ({
+  parameters: { layout: 'fullscreen', padded: false },
+  globals: { theme: 'light', viewport: { value: viewport, isRotated: false } },
+  render: (args: ToastMessage) => <PageWithAToast tone={args.tone} words={args.words} />,
+})
+
+type Slide = Animation & { transitionProperty?: string }
+
+/**
+ * The host's transitions now running (its slide of `translate`, and on leaving the `visibility` that waits for it),
+ * stopped where they are, so a moment of the slide can be looked at.
+ */
+const slideOf = async (host: HTMLElement): Promise<Slide[]> => {
+  let running: Slide[] = []
+  await waitFor(() => {
+    running = host.getAnimations() as Slide[]
+    return expect(running.map((one) => one.transitionProperty)).toContain('translate')
+  })
+  for (const one of running) one.pause()
+  return running
+}
+
+/** Where the host is at a moment of its slide (ms from its start): its left, top and width. */
+const at = async (host: HTMLElement, slide: Slide[], ms: number) => {
+  for (const one of slide) one.currentTime = ms
+  await new Promise((frame) => requestAnimationFrame(frame))
+  return round(box(host).left, box(host).top, box(host).width)
+}
+
+const played = async (slide: Slide[]) => {
+  // An animation's play(), not a story's: the rule reads any `.play()` as a story's play function.
+  // eslint-disable-next-line storybook/context-in-play-function
+  for (const one of slide) one.play()
+  await Promise.all(slide.map((one) => one.finished))
+}
+
+/**
+ * The slide, both ways (WQ210): shown, the toast comes in from beyond the window's right edge to its place, 12 from the
+ * right and the top, over the long duration with the smooth curve (the bag's: BagDrawer); closed, it goes back out to
+ * the right the same way, its words with it, and only then is it hidden and let go. Seen at its start, half way and its
+ * end each way.
+ */
+const slides = (place: { left: number; width: number }): Play => async ({ args, canvas, canvasElement }) => {
+  const host = canvasElement.querySelector('[data-toast-host]') as HTMLElement
+  await expect([host.dataset.toastHost, getComputedStyle(host).visibility, host.querySelector('[data-toast]')]).toEqual(['out', 'hidden', null])
+  await userEvent.click(canvas.getByRole('button', { name: 'Show the toast' }))
+  await expect(host.dataset.toastHost).toBe('in')
+  // The bag's motion: the long duration and the one curve.
+  const style = getComputedStyle(host)
+  await expect([style.transitionProperty, style.transitionDuration, style.transitionTimingFunction]).toEqual(['translate', `${DURATION_LONG}s`, EASE_SMOOTH_CSS])
+  const coming = await slideOf(host)
+  const width = window.innerWidth
+  const [startLeft, startTop] = await at(host, coming, 0)
+  const [halfLeft, halfTop] = await at(host, coming, (DURATION_LONG * 1000) / 2)
+  // From beyond the window's right edge (its own width and 12 more), moving only sideways.
+  await expect([startLeft, startTop]).toEqual([width, 12])
+  await expect([halfLeft > place.left && halfLeft < width, halfTop]).toEqual([true, 12])
+  await expect(getComputedStyle(host).visibility).toBe('visible')
+  await played(coming)
+  await expect(round(box(host).left, box(host).top, box(host).width)).toEqual([place.left, 12, place.width])
+  await expect(Math.round(width - box(host).right)).toBe(12)
+  await expect(within(host).getByText(args.words)).toBeVisible()
+
+  // Closed: out to the right, its words still on it while it goes.
+  await userEvent.click(within(host).getByRole('button', { name: 'Close' }))
+  await expect(host.dataset.toastHost).toBe('out')
+  const going = await slideOf(host)
+  await expect(going.map((one) => one.transitionProperty).sort()).toEqual(['translate', 'visibility'])
+  await expect(await at(host, going, 0)).toEqual([place.left, 12, place.width])
+  const [goingLeft] = await at(host, going, (DURATION_LONG * 1000) / 2)
+  await expect(goingLeft > place.left && goingLeft < width).toBe(true)
+  await expect([getComputedStyle(host).visibility, within(host).getByText(args.words)]).toEqual(['visible', expect.anything()])
+  await expect((await at(host, going, DURATION_LONG * 1000 - 1))[0]).toBeGreaterThan(width - 2)
+  await played(going)
+  await waitFor(() => expect([getComputedStyle(host).visibility, host.querySelector('[data-toast]')]).toEqual(['hidden', null]))
+  await expect(Math.round(box(host).left)).toBe(width)
+}
+
+/** Desktop (Figma 1062:7950, Toast 2139:26463): 405 wide, 12 from the window's right and top, over the header's place. */
+export const OnAPage: Story = {
+  name: 'On a page: in from the right, out to the right',
+  ...onAPage('desktop'),
+  play: slides({ left: 1440 - 12 - 405, width: 405 }),
+}
+
+/** On a phone: 12 in from the top and each side (Figma's one placed phone toast, 1399:29959), sliding the same way. */
+export const OnAPageOnAPhone: Story = {
+  name: 'On a page, on a phone',
+  ...onAPage('mobile'),
+  args: { tone: 'success', words: 'Booking cancelled. £18.00 added to your store credit' },
+  play: slides({ left: 12, width: 390 - 24 }),
+}
+
+/**
+ * A second message while the first is up takes its place where it stands (not drawn): the toast stays in, with no
+ * second slide, and the message is a new one (its time starts again).
+ */
+export const OnAPageAnother: Story = {
+  name: 'On a page, a second message',
+  ...onAPage('desktop'),
+  play: async ({ canvas, canvasElement }) => {
+    const host = canvasElement.querySelector('[data-toast-host]') as HTMLElement
+    await userEvent.click(canvas.getByRole('button', { name: 'Show the toast' }))
+    for (const one of await slideOf(host)) one.finish()
+    const before = host.querySelector('[data-toast]')
+    await userEvent.click(canvas.getByRole('button', { name: 'Show the toast' }))
+    await expect([host.dataset.toastHost, host.getAnimations().length]).toEqual(['in', 0])
+    await expect(host.querySelector('[data-toast]')).not.toBe(before)
+    await expect(host.querySelectorAll('[data-toast]')).toHaveLength(1)
   },
 }

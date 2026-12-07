@@ -168,6 +168,17 @@ export const customerBookingDetailSchema = customerBookingSchema.extend({
   payments: z.array(customerBookingPaymentSchema),
   cutoffs: z.strictObject({ moveOrCancel: moment, addOns: moment }),
   offers: z.strictObject({ move: z.boolean(), cancel: z.boolean(), addOns: z.boolean() }),
+  /**
+   * W92f (the W92a report's 9, "refunds aren't shown"): on a cancelled booking, what came back with its cancel, whoever
+   * cancelled it. `storeCredit`: the store credit given for the booking at or after its cancel, as the Store credit page
+   * counts it ("Booking cancelled (…)"); null when none was. `credit`: the session credit (a membership's or a pass's)
+   * it gave back to use again; null when none was, or its period or pass had ended. `addOnCredits`: the add-on credits
+   * it gave back. Money back to a card is not here (the brief asks for store credit and credits; a card refund shows on
+   * the customer's statement). Null on a booking that isn't cancelled.
+   */
+  cameBack: z
+    .strictObject({ storeCredit: money.nullable(), credit: z.enum(['membership_credit', 'session_pass_credit']).nullable(), addOnCredits: z.number().int() })
+    .nullable(),
 })
 export type CustomerBookingDetail = z.infer<typeof customerBookingDetailSchema>
 
@@ -242,6 +253,18 @@ export const customerEventBookingDetailSchema = customerEventBookingSchema.exten
   payments: z.array(customerPaymentSchema),
   cancelUntil: moment.nullable(),
   offers: z.strictObject({ cancel: z.boolean() }),
+  /**
+   * W92f: what cancelling the whole booking would add to store credit now, the cancel's own figure (Q43's function, as
+   * the cancel quote gives it), for the page's cut-off note ("£45 will be added to your store credit"). Null unless
+   * `offers.cancel`.
+   */
+  cancelStoreCredit: money.nullable(),
+  /**
+   * W92f: on a cancelled event booking, the store credit given with its cancel (at or after it, as the Store credit page
+   * counts "Event booking cancelled (…)"); `storeCredit` null when none was. Money back to a card is not here (as on a
+   * session booking). Null on an event booking that isn't cancelled.
+   */
+  cameBack: z.strictObject({ storeCredit: money.nullable() }).nullable(),
 })
 export type CustomerEventBookingDetail = z.infer<typeof customerEventBookingDetailSchema>
 

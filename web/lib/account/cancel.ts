@@ -1,0 +1,204 @@
+import type { CustomerBookingDetail, CustomerEventBookingDetail } from '@/contracts/customer-account'
+import type { CustomerBookingCancelOutput, CustomerBookingCancelQuote, CustomerEventCancelOutput, CustomerEventCancelQuote } from '@/contracts/customer-cancels'
+import { atLine } from '@/lib/dates'
+import { pounds } from '@/lib/shop/money'
+
+import { firstNameOf, listed, someMoney } from './bookings'
+import { ACCOUNT_PRESSES, type AccountPresses } from './presses'
+import { ACCOUNT_BOOKINGS_COPY as COPY, ACCOUNT_CANCEL_COPY as WORDS } from './words'
+import type { AccountWrite, AccountWrites } from './writes'
+
+// W92f: cancelling online, as the account's booking and event booking pages offer it: the Cancel button and the note
+// under the card's buttons (Figma 1060:7473, 1061:7499), the Cancel booking popup (1135:10658; the event's, G9, in its
+// layout with the event's words, WQ196) and its toast. What a cancelled booking's page says came back is bookings.ts's
+// (`cameBack`). Words only: every figure is the Worker's (the quote's, the cancel's), written the site's one way
+// (`pounds`, WQ123). The cancel is always the whole booking, everything paid going to store credit (L-A5).
+
+/**
+ * A figure the Worker gives as a number (a cancel's quote and answer: W33's contract), written as money is ("£18",
+ * "£4.50"): its own text, as `pounds` takes the reads' ("18", "4.5"), nothing worked out.
+ */
+const poundsOf = (amount: number): string => pounds(String(amount))
+
+/** A guest the cancel emails (the Worker's rule, server/rules/email/cancel-emails.ts): a guest's place with an address. */
+export type CancelGuest = { firstName: string; email: string }
+
+/**
+ * What the page's Cancel press needs. Offered only while the Worker says the page may (`offers.cancel`: confirmed, not
+ * checked in, before its cut-off) and the press is built (WQ198, lib/account/presses.ts); the cancel's own rule
+ * decides again when it is pressed, and its quote says why not in the Worker's words.
+ */
+export type CancelView = {
+  kind: 'booking' | 'event'
+  /** The booking's (or the event booking's) id, for the cancel's routes. */
+  id: string
+  /** The card's button: "Cancel Booking", "Cancel event booking" (as Figma types them). */
+  button: string
+  /** The popup's title and its primary button. */
+  title: string
+  confirm: string
+  /** "Cancel Contrast Therapy at 08:00 on Thursday 12 November for 2 people?" */
+  question: string
+  /** The guests the cancel emails, by first name, in the order the page lists them. */
+  guests: CancelGuest[]
+}
+
+/** The places of guests (never the booker's own) with an address. */
+const guestsOf = (places: ReadonlyArray<{ holder: boolean; name: string; email: string | null }>): CancelGuest[] =>
+  places.flatMap((place) => (!place.holder && place.email && place.email.trim() !== '' ? [{ firstName: firstNameOf(place.name), email: place.email }] : []))
+
+/**
+ * Whom the popup says the booking's cancel is sent to: each guest with an address, but not where it is the booker's own
+ * (they get their own email), compared trimmed and in any case, as the Worker compares them. `booker`: the signed-in
+ * customer's address (null when the page doesn't know it: then every guest with an address).
+ */
+export function toldOf(guests: readonly CancelGuest[], booker: string | null): string[] {
+  const own = booker?.trim().toLowerCase() ?? null
+  return guests.filter((guest) => guest.email.trim().toLowerCase() !== own).map((guest) => guest.firstName)
+}
+
+/** A session booking's Cancel press, while the page may offer it. */
+export function bookingCancelOf(booking: CustomerBookingDetail, presses: AccountPresses = ACCOUNT_PRESSES): CancelView | null {
+  if (!presses.cancel || !booking.offers.cancel) return null
+  return {
+    kind: 'booking',
+    id: booking.bookingId,
+    button: WORDS.cancelBooking,
+    title: WORDS.title,
+    confirm: WORDS.confirm,
+    question: WORDS.question(booking.name, atLine(booking.startsAt) || null, COPY.peopleCount(booking.people)),
+    guests: guestsOf(booking.places),
+  }
+}
+
+/** An event booking's Cancel press (WQ196: the whole booking), while the page may offer it. */
+export function eventCancelOf(booking: CustomerEventBookingDetail, presses: AccountPresses = ACCOUNT_PRESSES): CancelView | null {
+  if (!presses.cancel || !booking.offers.cancel) return null
+  return {
+    kind: 'event',
+    id: booking.eventBookingId,
+    button: WORDS.cancelEventBooking,
+    title: WORDS.eventTitle,
+    confirm: WORDS.confirmEvent,
+    question: WORDS.question(booking.name, booking.startsAt ? atLine(booking.startsAt) || null : null, COPY.peopleCount(booking.places)),
+    guests: guestsOf(booking.attendees),
+  }
+}
+
+/** A session booking's note under its buttons, while cancel is offered: "You can cancel until 08:00 on Wednesday 11 November, 24 hours before your session." */
+export const bookingNoteOf = (booking: CustomerBookingDetail, presses: AccountPresses = ACCOUNT_PRESSES): string | null =>
+  presses.cancel && booking.offers.cancel ? WORDS.bookingNote(atLine(booking.cutoffs.moveOrCancel)) : null
+
+/** How many whole hours before the event its cut-off is; null when it is none (its start, Q43, or part of an hour). */
+function hoursBefore(startsAt: string | null, until: string): number | null {
+  if (startsAt === null) return null
+  const hours = (new Date(startsAt).getTime() - new Date(until).getTime()) / 3_600_000
+  return Number.isInteger(hours) && hours > 0 ? hours : null
+}
+
+/**
+ * An event booking's note under its buttons, while cancel is offered: "You can cancel until 16:00 on Friday 25 December,
+ * 48 hours before the event. £45 will be added to your store credit." (the store credit the cancel would give now, the
+ * Worker's `cancelStoreCredit`; none when it is nothing).
+ */
+export function eventNoteOf(booking: CustomerEventBookingDetail, presses: AccountPresses = ACCOUNT_PRESSES): string | null {
+  if (!presses.cancel || !booking.offers.cancel || booking.cancelUntil === null) return null
+  const money = booking.cancelStoreCredit !== null && someMoney(booking.cancelStoreCredit) ? pounds(booking.cancelStoreCredit) : null
+  return WORDS.eventNote(atLine(booking.cancelUntil), hoursBefore(booking.startsAt, booking.cancelUntil), money)
+}
+
+/** What the popup shows of a cancel's quote, either kind. */
+export type CancelQuoteView = {
+  /** Why it can't be cancelled now, in the Worker's words; null when it can. */
+  blocked: string | null
+  /** The store credit it would give: the quote's own figure, sent back as it came with the cancel (Q18). */
+  storeCredit: number
+  /** The session credit it gives back (a booking's): back to use, or not (its month, or its pass, has ended). */
+  credit: { source: 'membership_credit' | 'session_pass_credit'; usable: boolean } | null
+}
+
+/**
+ * Not drawn: a quote that can't be cancelled and gives no words (the Worker always gives some): the Worker's own
+ * fallback's words (server/rules/customer/cancel-words.ts), with the site's apostrophes.
+ */
+const CANNOT_CANCEL = 'We couldn’t cancel this online. Please get in touch and we’ll help.'
+
+export const bookingQuoteView = (quote: CustomerBookingCancelQuote): CancelQuoteView => ({
+  blocked: quote.canCancel ? null : (quote.blocked?.message ?? CANNOT_CANCEL),
+  storeCredit: quote.storeCredit,
+  credit: quote.creditReturned ? { source: quote.creditReturned, usable: quote.creditUsableAgain } : null,
+})
+
+export const eventQuoteView = (quote: CustomerEventCancelQuote): CancelQuoteView => ({
+  blocked: quote.canCancel ? null : (quote.blocked?.message ?? CANNOT_CANCEL),
+  storeCredit: quote.storeCredit,
+  credit: null,
+})
+
+/** A popup's summary line (DetailRow, Show status off). */
+export type CancelRow = { key: string; label: string; value: string }
+
+/** The popup's summary (Figma: "Added to your store credit £18.00", "Session credit Returned"); none when nothing comes back. */
+export function cancelRows(quote: CancelQuoteView): CancelRow[] {
+  return [
+    ...(quote.storeCredit > 0 ? [{ key: 'store-credit', label: WORDS.addedToStoreCredit, value: poundsOf(quote.storeCredit) }] : []),
+    ...(quote.credit ? [{ key: 'credit', label: WORDS.sessionCredit, value: quote.credit.usable ? WORDS.returned : WORDS.notReturned }] : []),
+  ]
+}
+
+/**
+ * The popup's note (Figma: "Store credit never expires and can be used on anything at checkout. We’ll let Jim know the
+ * booking is cancelled."): the store credit's sentence when some comes back; why a credit doesn't (not drawn); whom the
+ * cancel is sent to (`told`). None when it has nothing to say.
+ */
+export function cancelNote(quote: CancelQuoteView, told: readonly string[]): string | null {
+  const lost = quote.credit && !quote.credit.usable ? (quote.credit.source === 'membership_credit' ? WORDS.membershipCreditLost : WORDS.passCreditLost) : null
+  const parts = [...(quote.storeCredit > 0 ? [WORDS.storeCreditNote] : []), ...(lost ? [lost] : []), ...(told.length > 0 ? [WORDS.letThemKnow(listed(told))] : [])]
+  return parts.length > 0 ? parts.join(' ') : null
+}
+
+/** What the cancel gave, for its toast. */
+export type CancelDoneView = { storeCredit: number; creditBack: boolean }
+
+export const bookingDoneView = (done: CustomerBookingCancelOutput): CancelDoneView => ({ storeCredit: done.storeCreditRefunded, creditBack: done.creditReturned !== null && done.creditUsableAgain })
+
+export const eventDoneView = (done: CustomerEventCancelOutput): CancelDoneView => ({ storeCredit: done.storeCreditRefunded, creditBack: false })
+
+/** The reasons a cancel is refused because what it gives has changed since the quote (Q18): the popup asks again. */
+export const FIGURES_CHANGED: ReadonlySet<string> = new Set(['refund_changed', 'figures_changed'])
+
+/** The popup's two calls, either kind: the quote (a read, no key) and the cancel (its press key, the store credit shown). */
+export type CancelCalls = {
+  quote: (login: string) => Promise<AccountWrite<CancelQuoteView>>
+  cancel: (login: string, key: string, storeCredit: number) => Promise<AccountWrite<CancelDoneView>>
+}
+
+/** A press's answer with its Worker's answer read for the popup; anything else as it came. */
+const readAs = <Answer, View>(result: AccountWrite<Answer>, view: (answer: Answer) => View): AccountWrite<View> =>
+  result.kind === 'done' ? { kind: 'done', answer: view(result.answer) } : result
+
+/** The calls for a booking's cancel or an event booking's, by the page's presses (`writes`: a story gives its own). */
+export function cancelCallsOf(writes: AccountWrites, cancel: Pick<CancelView, 'kind' | 'id'>): CancelCalls {
+  if (cancel.kind === 'booking') {
+    return {
+      quote: async (login) => readAs(await writes.bookingCancelQuote(login, cancel.id), bookingQuoteView),
+      cancel: async (login, key, storeCredit) => readAs(await writes.bookingCancel(login, key, cancel.id, storeCredit), bookingDoneView),
+    }
+  }
+  return {
+    quote: async (login) => readAs(await writes.eventCancelQuote(login, cancel.id), eventQuoteView),
+    cancel: async (login, key, storeCredit) => readAs(await writes.eventCancel(login, key, cancel.id, storeCredit), eventDoneView),
+  }
+}
+
+/**
+ * The toast once it is cancelled. Drawn (1180:24472, for Figma's sample booking, whose session credit comes back too):
+ * "Booking cancelled. £18.00 added to your store credit", the store credit alone. Not drawn: the event's ("Event booking
+ * cancelled. £45 added to your store credit"); no store credit but the session credit back to use ("Booking cancelled.
+ * Your session credit is back"); neither ("Booking cancelled").
+ */
+export function cancelledToast(kind: CancelView['kind'], done: CancelDoneView): string {
+  const cancelled = kind === 'booking' ? WORDS.bookingCancelled : WORDS.eventBookingCancelled
+  if (done.storeCredit > 0) return `${cancelled}. ${WORDS.storeCreditAdded(poundsOf(done.storeCredit))}`
+  return done.creditBack ? `${cancelled}. ${WORDS.creditBack}` : cancelled
+}

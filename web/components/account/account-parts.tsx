@@ -39,9 +39,14 @@ export function SecondaryLink({ href, onPress, children }: { href: string; onPre
 
 /** Add to calendar: the booking's .ics file, made in the browser (the confirmation's; lib/confirmation/calendar.ts). */
 export function AddToCalendar({ facts }: { facts: CalendarFacts }) {
+  return <PagePress onPress={() => saveCalendarFile(facts)}>{COPY.addToCalendar}</PagePress>
+}
+
+/** W92f: a press among a card's buttons, drawn as they are (Cancel Booking, which opens its popup). */
+export function PagePress({ onPress, children }: { onPress: () => void; children: ReactNode }) {
   return (
-    <button type="button" className={KEPT_IN} onClick={() => saveCalendarFile(facts)}>
-      <KeptInLabel>{COPY.addToCalendar}</KeptInLabel>
+    <button type="button" className={KEPT_IN} onClick={onPress}>
+      <KeptInLabel>{children}</KeptInLabel>
     </button>
   )
 }
@@ -97,9 +102,10 @@ export function Loading({ words }: { words: string }) {
 
 /**
  * A page's heading focused as the page's arrival focuses it (PageTransition): by script only, never in the Tab order,
- * no ring.
+ * no ring. W92f: also a booking's page once its cancel has gone through (the Cancel button that opened the popup goes
+ * with it).
  */
-function focusHeading(heading: HTMLElement): void {
+export function focusHeading(heading: HTMLElement): void {
   if (!heading.hasAttribute('tabindex')) {
     heading.tabIndex = -1
     heading.style.outline = 'none'

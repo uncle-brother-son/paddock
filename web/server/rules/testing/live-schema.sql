@@ -1488,7 +1488,7 @@ ALTER TABLE public.customers ADD CONSTRAINT customers_store_credit_balance_nonne
 ALTER TABLE public.customers ADD CONSTRAINT customers_stripe_customer_id_key UNIQUE (stripe_customer_id);
 ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_attempts_check CHECK ((attempts >= 0));
 ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_key_key UNIQUE (key);
-ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_kind_check CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text])));
+ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_kind_check CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text])));
 ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_one_ending_check CHECK ((num_nonnulls(sent_at, skipped_reason, given_up_at) <= 1));
 ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_pkey PRIMARY KEY (id);
 ALTER TABLE public.event_attendees ADD CONSTRAINT event_attendees_attendee_type_check CHECK ((attendee_type = ANY (ARRAY['account_holder'::text, 'guest'::text])));

@@ -12,7 +12,8 @@
 
 export type AccountPresses = { cancel: boolean; move: boolean; payBooking: boolean }
 
-export const ACCOUNT_PRESSES: AccountPresses = { cancel: false, move: false, payBooking: false }
+/** W92f: cancel is built (bookings and event bookings, whole booking; the Worker's `customer_cancels` kind still decides). */
+export const ACCOUNT_PRESSES: AccountPresses = { cancel: true, move: false, payBooking: false }
 
 /**
  * W92c: the Membership page's presses, drawn on MembershipCard (1104:19510) and built later: Cancel membership and Keep

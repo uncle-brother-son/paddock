@@ -84,6 +84,7 @@ import {
   type StepEPlan,
 } from '@/server/rules/refunds/claims'
 import { CUSTOMER_CANCEL_WORDS } from '@/server/rules/customer/cancel-words'
+import { queueEventBookingCancelledEmails } from '@/server/rules/email/cancel-emails'
 import { lockForRefund } from '@/server/rules/refunds/locks'
 import { claimRowsActor, EVENT_BOOKING_CLAIMS, heldAnswer, sendCardPart, staffIdOf, type CardPart, type ClaimActor } from '@/server/rules/refunds/pipeline'
 import { claimWatchEntries, refundSeen, refundsForRow, type RefundSeen } from '@/server/rules/refunds/refund-watch'
@@ -365,8 +366,11 @@ export function splitByUnitPrice(total: number, unitPrices: readonly number[]): 
   return parts
 }
 
-/** `done`: R1 finished the cancel itself (no card part). `card`: its claim, whose card part the press now sends. */
-type Started = { kind: 'done'; output: CancelEventPlacesOutput } | { kind: 'card'; claim: EventBookingClaim }
+/**
+ * `done`: R1 finished the cancel itself (no card part), with (W92f) the places it cancelled, for the customer's
+ * emails. `card`: its claim, whose card part the press now sends.
+ */
+type Started = { kind: 'done'; output: CancelEventPlacesOutput; placeIds: string[] } | { kind: 'card'; claim: EventBookingClaim }
 
 /** With no order line there is no order to lock first: the event, then the event booking (LOCK_ORDER's order for the two). */
 async function lockWithoutOrder(tx: Tx, ids: BookingIds, eventBookingId: string): Promise<void> {
@@ -541,7 +545,11 @@ async function cancelR1(tx: Tx, eventBookingId: string, input: CancelEventPlaces
   if (!(value > 0) || !ids?.orderId || !ids.lineId) {
     await stampEventLine(tx, eventBookingId)
     await audit.recordAll(tx, [cancelRow(eventBookingId, { actorType: options.actor.type, actorId: options.actor.id }, options.requestId, { refund, reason, cancelled, amount: 0, cardRefunded: 0, storeCreditRefunded: 0, cashRefunded: 0, owed: 0 })])
-    return { kind: 'done', output: { places: places.length, refundedAmount: 0, cardRefundedAmount: 0, storeCreditRefundedAmount: 0, ...(await listState(tx, eventBookingId, quote.eventId)) } }
+    return {
+      kind: 'done',
+      output: { places: places.length, refundedAmount: 0, cardRefundedAmount: 0, storeCreditRefundedAmount: 0, ...(await listState(tx, eventBookingId, quote.eventId)) },
+      placeIds: places.map((place) => place.id),
+    }
   }
 
   const parts: CardPart[] = cardAmount > 0 && paymentIntentId ? [{ orderId: ids.orderId, paymentIntentId, amount: cardAmount, lines: [{ lineId: ids.lineId, amount: cardAmount }] }] : []
@@ -569,7 +577,7 @@ async function cancelR1(tx: Tx, eventBookingId: string, input: CancelEventPlaces
   if (parts.length > 0) return { kind: 'card', claim }
   const finished = await finishEventClaimInTransaction(tx, claim, { went: [], owed: 0 }, { actor: options.actor, requestId: options.requestId, how: 'press' })
   if (!finished) throw new Error(`Event refund claim ${claim.id} was finished in its own transaction.`)
-  return { kind: 'done', output: { ...cancelOutput(finished), ...(await listState(tx, eventBookingId, quote.eventId)) } }
+  return { kind: 'done', output: { ...cancelOutput(finished), ...(await listState(tx, eventBookingId, quote.eventId)) }, placeIds: places.map((place) => place.id) }
 }
 
 /** The cancel's own row: what was cancelled, the refund asked for, and where the money went. */
@@ -962,6 +970,9 @@ export async function quoteEventPlacesCancelForCustomer(db: Queryable, eventBook
  * W33 (Q44): the customer cancels places on their own event booking online (all of them with none named), with the
  * store credit they confirmed (Q18: required). One transaction (R1, which finishes its own claim): the refund is
  * always store credit, so there is no card part, no Stripe client is made and nothing can be held.
+ * W92f (the W92 plan's 5.2): the cancel's emails are written in that same transaction once R1 has done everything (the
+ * customer's once the booking itself is cancelled; each cancelled place's guest), so they exist exactly when the cancel
+ * does. Their keys come back in `emails`, for the route to send after commit.
  */
 export async function cancelEventPlacesForCustomer(
   db: Db,
@@ -969,15 +980,33 @@ export async function cancelEventPlacesForCustomer(
   input: { attendeeIds?: string[] | undefined; confirmed: { refund: number } },
   customer: { id: string },
   requestId: string
-): Promise<CancelEventPlacesOutput> {
+): Promise<CancelEventPlacesOutput & { emails: string[] }> {
   if (input.attendeeIds !== undefined && input.attendeeIds.length === 0) throw eventCancelRefusal('VALIDATION', 'invalid_params', WORDS.choosePlace)
   const unlocked = await bookingIds(db, eventBookingId)
   if (!unlocked || unlocked.customerId !== customer.id) throw notTheCustomers('cancel_places')
   const options: EventCancelOptions = { actor: { type: 'customer', id: customer.id }, requestId, canIssueRefunds: true }
   const press: CancelEventPlacesInput = { ...(input.attendeeIds ? { attendeeIds: input.attendeeIds } : {}), refund: 'credit', confirmed: input.confirmed }
-  const started = await inC1(db, (tx) => cancelR1(tx, eventBookingId, press, 'credit', options, null, unlocked), notSaved)
+  // Set by the run that commits (inC1 may run R1 twice: a deadlock's rollback takes the first run's rows with it).
+  let emails: string[] = []
+  const started = await inC1(
+    db,
+    async (tx) => {
+      const r1 = await cancelR1(tx, eventBookingId, press, 'credit', options, null, unlocked)
+      if (r1.kind === 'done') {
+        // No credit pays for an event, so store credit is all that comes back.
+        emails = await queueEventBookingCancelledEmails(tx, eventBookingId, r1.placeIds, {
+          storeCredit: r1.output.storeCreditRefundedAmount.toFixed(2),
+          credit: null,
+          addOnCredits: 0,
+          places: r1.placeIds.length,
+        })
+      }
+      return r1
+    },
+    notSaved
+  )
   if (started.kind !== 'done') throw new Error('A customer cancel was not finished in its own transaction.')
-  return started.output
+  return { ...started.output, emails }
 }
 
 // --- For reconcile and the close by hand

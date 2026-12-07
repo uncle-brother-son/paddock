@@ -9,7 +9,10 @@
 //    waiver attached; the .ics is);
 //  - gift_card: the one email with a gift card's code (L12), to its recipient or to the buyer when it is for them;
 //  - membership_welcome: the plan, billing, credits, next payment and the card that renews it;
-//  - staff_new_order: what an order needs sending or getting ready, to the club's address.
+//  - staff_new_order: what an order needs sending or getting ready, to the club's address;
+//  - W92f: booking_cancelled / event_booking_cancelled: the customer's own cancel online, the session or event and what
+//    came back (the cancel's figures, kept on the row); guest_booking_cancelled: each guest told the booking they were
+//    on is cancelled. Only while the booking (or the place) is cancelled.
 // A link's token is signed as at the row's own time, so every try makes the same email (Resend's key refuses a
 // different one for the same key: drain.ts).
 // W90b2 (the W90b review's S5; the lead's call): a link's token goes after `#`, never in the path or the query:
@@ -31,6 +34,7 @@ import { ApiError } from '@/server/http/errors'
 import { ORDER_TOKEN_DAYS, signLinkToken, signWaiverLinkWith } from '@/server/http/link-token'
 import { MINIMUM_TERM_MONTHS } from '@/server/rules/memberships/cancel'
 import { readOrderView } from '@/server/rules/orders/order-view'
+import { londonIso } from '@/server/rules/shop/events'
 import { readWaiverView } from '@/server/rules/waivers/guest-waiver'
 import { icsFile, icsFileName, type CalendarFacts } from '@/lib/calendar/ics'
 import { whenLine, yearDayLine } from '@/lib/dates'
@@ -39,6 +43,7 @@ import { OrderConfirmationEmail, ORDER_CONFIRMATION_WORDS, type CardRow, type Or
 import { CLUB_ADDRESS } from '@/lib/email/parts'
 import { GuestWaiverInviteEmail, SignedWaiverCopyEmail, WAIVER_EMAIL_WORDS } from '@/lib/email/waiver-emails'
 import { pounds } from '@/lib/shop/money'
+import type { CancelledFacts } from './cancel-emails'
 import type { OutboxRow } from './outbox'
 import { NO_PICTURES, readEmailPictures, type EmailPicture, type PictureAnswer, type PictureAsk, type PictureFetch, type SanityPlace } from './pictures'
 
@@ -113,6 +118,33 @@ export const GENERIC_WORDS = {
     delivery: 'Delivery:',
     collect: 'Collect from the club',
     physicalGiftCard: (amount: string) => `Gift card ${amount} (physical)`,
+  },
+  /**
+   * W92f: a customer's own cancel online (the lead's drafts for Wayne: no cancel email is drawn). What came back is
+   * said as the Cancel booking popup says it (Figma 1135:10658): store credit, the session credit, and the popup's
+   * note on store credit.
+   */
+  cancelled: {
+    bookingSubject: 'Your booking is cancelled',
+    bookingTitle: 'Your booking is cancelled',
+    bookingIntro: (name: string) => `Hi ${name}, your booking at the Paddock is cancelled.`,
+    eventSubject: 'Your event booking is cancelled',
+    eventTitle: 'Your event booking is cancelled',
+    eventIntro: (name: string) => `Hi ${name}, your event booking at the Paddock is cancelled.`,
+    /** To each guest with an email on the places cancelled (the plan's "Bob cancelled the booking"). */
+    guestSubject: 'Your place at The Paddock is cancelled',
+    guestTitle: 'Your place is cancelled',
+    guestIntro: (guest: string, bookedBy: string) => `Hi ${guest}, ${bookedBy} has cancelled the booking, so your place is cancelled too. You don’t need to do anything.`,
+    /** As the waiver emails head the session or the event. */
+    yourSession: 'Your session:',
+    yourEvent: 'Your event:',
+    whatComesBack: 'What you get back:',
+    storeCredit: (amount: string) => `${amount} added to your store credit`,
+    sessionCredit: 'Your session credit is back',
+    passSession: 'Your pass session is back',
+    addOnCredits: (count: number) => (count === 1 ? '1 add-on credit is back' : `${count} add-on credits are back`),
+    storeCreditNote: 'Store credit never expires and can be used on anything at checkout.',
+    button: 'Book a session',
   },
 } as const
 
@@ -647,6 +679,136 @@ async function staffNewOrder(db: Queryable, row: OutboxRow, config: EmailConfig)
   return { kind: 'email', email: { to: config.staffAddress, subject: words.subject(read.orderNumber), ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
 }
 
+// --- W92f: a customer's own cancel online
+
+/** When a session or an event is, as the waiver emails say it: "08:00 - Thursday 12 November - 60 min". */
+const momentLine = (startsAt: string | null, minutes: number | null): string =>
+  [startsAt ? whenLine(startsAt) : null, minutes ? `${minutes} min` : null].filter((part): part is string => Boolean(part)).join(' - ')
+
+/** A first name to greet with: the first word of what is held, else "there" (as the gift card greets). */
+const greeting = (name: string | null): string => name?.trim().split(/\s+/)[0] || 'there'
+
+/** What a cancel gave back, a line each, in the Cancel booking popup's order; then the popup's note on store credit. */
+function cameBackLines(facts: CancelledFacts | undefined): string[] {
+  if (!facts) return []
+  const words = GENERIC_WORDS.cancelled
+  const storeCredit = someMoney(facts.storeCredit)
+  return [
+    ...(storeCredit ? [words.storeCredit(pounds(facts.storeCredit))] : []),
+    ...(facts.credit === 'membership_credit' ? [words.sessionCredit] : facts.credit === 'session_pass_credit' ? [words.passSession] : []),
+    ...(facts.addOnCredits > 0 ? [words.addOnCredits(facts.addOnCredits)] : []),
+    ...(storeCredit ? [words.storeCreditNote] : []),
+  ]
+}
+
+/** The session booking a `booking_cancelled` row is about, as it is now. */
+const CANCELLED_BOOKING_SQL = `
+SELECT (b.status = 'cancelled') AS cancelled, c.first_name, st.name AS title, ${londonIso('s.start_time')} AS starts_at,
+       (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes, b.party_size
+  FROM bookings b
+  JOIN customers c ON c.id = b.customer_id
+  JOIN sessions s ON s.id = b.session_id
+  JOIN service_types st ON st.id = s.service_type_id
+ WHERE b.id = $1::uuid`
+
+/** The event booking an `event_booking_cancelled` row is about, as it is now. */
+const CANCELLED_EVENT_BOOKING_SQL = `
+SELECT (eb.status = 'cancelled') AS cancelled, c.first_name, e.name AS title, ${londonIso('e.starts_at')} AS starts_at,
+       NULL::int AS minutes, NULL::int AS party_size
+  FROM event_bookings eb
+  JOIN events e ON e.id = eb.event_id
+  JOIN customers c ON c.id = eb.customer_id
+ WHERE eb.id = $1::uuid`
+
+/** A guest's place a `guest_booking_cancelled` row is about (a session guest's), with who booked it. */
+const CANCELLED_GUEST_SQL = `
+SELECT bg.guest_name AS name, (b.status = 'cancelled') AS cancelled, btrim(c.first_name || ' ' || c.last_name) AS booked_by,
+       st.name AS title, ${londonIso('s.start_time')} AS starts_at, (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes
+  FROM booking_guests bg
+  JOIN bookings b ON b.id = bg.booking_id
+  JOIN customers c ON c.id = b.customer_id
+  JOIN sessions s ON s.id = b.session_id
+  JOIN service_types st ON st.id = s.service_type_id
+ WHERE bg.id = $1::uuid`
+
+/** The same for an event attendee's place: cancelled once the place itself is. */
+const CANCELLED_ATTENDEE_SQL = `
+SELECT ea.name, (ea.cancelled_at IS NOT NULL) AS cancelled, btrim(c.first_name || ' ' || c.last_name) AS booked_by,
+       e.name AS title, ${londonIso('e.starts_at')} AS starts_at, NULL::int AS minutes
+  FROM event_attendees ea
+  JOIN event_bookings eb ON eb.id = ea.event_booking_id
+  JOIN events e ON e.id = eb.event_id
+  JOIN customers c ON c.id = eb.customer_id
+ WHERE ea.id = $1::uuid`
+
+interface CancelledBookingRow {
+  cancelled: boolean
+  first_name: string | null
+  title: string
+  starts_at: string | null
+  /** A session's length; null for an event (the waiver emails give an event none either). */
+  minutes: number | null
+  /** A session's party, which a cancel leaves as it was; null for an event, whose places are the cancel's own. */
+  party_size: number | null
+}
+
+/**
+ * The customer's email after their own cancel online: the session (or event), when, how many, and what came back.
+ * Ended with nothing sent when the booking is gone or isn't cancelled (it always is once the cancel has committed).
+ */
+async function bookingCancelled(db: Queryable, row: OutboxRow, config: EmailConfig, kind: 'session' | 'event'): Promise<Composed> {
+  if (!row.subject_id || !row.recipient) return { kind: 'skip', reason: 'no_row' }
+  const facts = row.details.cancel
+  const [booking] = await db.query<CancelledBookingRow>(kind === 'session' ? CANCELLED_BOOKING_SQL : CANCELLED_EVENT_BOOKING_SQL, [row.subject_id])
+  if (!booking) return { kind: 'skip', reason: 'booking_gone' }
+  if (!booking.cancelled) return { kind: 'skip', reason: 'not_cancelled' }
+  const words = GENERIC_WORDS.cancelled
+  const name = greeting(booking.first_name)
+  const intro = kind === 'session' ? words.bookingIntro(name) : words.eventIntro(name)
+  // A session's people are its party (a cancel leaves it as it was); an event's, the places this cancel took.
+  const people = booking.party_size ?? facts?.places ?? null
+  const back = cameBackLines(facts)
+  const props: GenericEmailProps = {
+    site: config.site,
+    preview: intro,
+    title: kind === 'session' ? words.bookingTitle : words.eventTitle,
+    paragraphs: [intro],
+    sections: [
+      {
+        label: kind === 'session' ? words.yourSession : words.yourEvent,
+        lines: [booking.title, momentLine(booking.starts_at, booking.minutes), ...(people ? [CARD_WORDS.people(people)] : [])].filter((line) => line !== ''),
+      },
+      ...(back.length > 0 ? [{ label: words.whatComesBack, lines: back }] : []),
+    ],
+    button: { label: words.button, href: `${config.site}/book` },
+  }
+  const subject = kind === 'session' ? words.bookingSubject : words.eventSubject
+  return { kind: 'email', email: { to: row.recipient, subject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
+}
+
+/** A guest told that the booking they were on is cancelled ("Bob has cancelled the booking"): nothing of the money. */
+async function guestBookingCancelled(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  if (!row.subject_id || !row.recipient) return { kind: 'skip', reason: 'no_row' }
+  const event = row.details.row === 'attendee'
+  const [place] = await db.query<{ name: string | null; cancelled: boolean; booked_by: string | null; title: string; starts_at: string | null; minutes: number | null }>(
+    event ? CANCELLED_ATTENDEE_SQL : CANCELLED_GUEST_SQL,
+    [row.subject_id]
+  )
+  if (!place) return { kind: 'skip', reason: 'place_gone' }
+  if (!place.cancelled) return { kind: 'skip', reason: 'not_cancelled' }
+  const words = GENERIC_WORDS.cancelled
+  const intro = words.guestIntro(greeting(place.name), place.booked_by?.trim() ?? '')
+  const props: GenericEmailProps = {
+    site: config.site,
+    preview: intro,
+    title: words.guestTitle,
+    paragraphs: [intro],
+    sections: [{ label: event ? words.yourEvent : words.yourSession, lines: [place.title, momentLine(place.starts_at, place.minutes)].filter((line) => line !== '') }],
+    button: { label: words.button, href: `${config.site}/book` },
+  }
+  return { kind: 'email', email: { to: row.recipient, subject: words.guestSubject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
+}
+
 /** The row's email as things are now: made, nothing to send, or a fault. A database fault throws (the drain counts the try). */
 export async function composeEmail(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
   switch (row.kind) {
@@ -662,5 +824,11 @@ export async function composeEmail(db: Queryable, row: OutboxRow, config: EmailC
       return membershipWelcome(db, row, config)
     case 'staff_new_order':
       return staffNewOrder(db, row, config)
+    case 'booking_cancelled':
+      return bookingCancelled(db, row, config, 'session')
+    case 'event_booking_cancelled':
+      return bookingCancelled(db, row, config, 'event')
+    case 'guest_booking_cancelled':
+      return guestBookingCancelled(db, row, config)
   }
 }

@@ -4864,3 +4864,79 @@ regenerated, types only).
   go, the same key answering the same, a new key saving; noticed 4: S4 inside a caller's transaction, one hold, no
   read again, renamed once, the caller's transaction commits), `customer/account-details-postgres.test.ts` (the
   rename's press sends `seen`).
+
+## Cancelling online: the checked-in guard, the cancel emails, migration 044 (W92f)
+
+Brief W92f: part 0 (the W92e34 review's M1, S1 and S2) and the W92 plan's 5.2 "W92f" (L-A3, L-A4, L-A5, L-A17, R1,
+R3, G9; WQ196: an event booking is cancelled whole). One migration, **044, written and not applied** (the lead applies
+it before the Worker that writes the new kinds goes live). Contracts: `customerBookingCancelQuoteSchema` gains
+`creditUsableAgain`, `customerBookingDetailSchema` gains `cameBack`, `customerEventBookingDetailSchema` gains
+`cancelStoreCredit` and `cameBack` (the staff app's workerContracts.ts regenerated, types only). **`customer_cancels`
+stays off**: W33's two cancel routes refuse (501 `customer_cancels_off`) until the lead turns it on after Wayne's test.
+
+- **Part 0** (the W92e34 review). M1: Save details' `seen` has its own schema with no length limits (it is only
+  compared, never written); the 30/100 limits hold on a field the customer changed, each refused under its own name,
+  so an older record's longer mobile never stops a name change (`contracts/customer-account.ts`). S1: Save details,
+  Save address and Preferences answer every other database failure that rolled the save back as CONFLICT `try_again`,
+  as inC1 does (`customer/account-details.ts`, `nothingSaved` and `inSave`); only a COMMIT with no answer
+  (DbCommitUnknownError) stays INTERNAL, and a save inside a caller's transaction leaves the failure to its caller. S2:
+  the W92e3 entry's wording (above).
+- **A checked-in booking is never cancelled online** (L-A4, R3; `bookings/cancel.ts`, `customerCannotCancel`): a
+  booking with `checked_in_at` set is refused `checked_in` (CONFLICT; `CUSTOMER_CANCEL_WORDS.checkedIn`, the lead's
+  draft), after `not_cancellable` and before `refund_owed`, on the quote (`blocked`) and the press. R1 reads it under
+  the booking's lock (`LoadedBooking.checkedIn`, `bookings/load-booking.ts`), which staff's Check In takes first, so a
+  check-in and a cancel can't both go through: the one that waits finds the other's write. Staff's own cancels of a
+  checked-in booking are as they were (the guard is the customer channel's only). An event booking was already
+  refused with a place checked in (Q43's `attendee_checked_in`); its words now speak of the whole booking (WQ196,
+  `placeCheckedIn`, draft).
+- **The quote says whether a credit comes back to use** (`creditUsableAgain`; `creditUsableAgainNow`): as R1 works it
+  out when it runs: a membership credit while its credit period still covers today in London (or is unlimited), a pass
+  session while the pass is unexpired. The popup says the credit is back only then; a member who booked ahead on a
+  period that has since ended is told it isn't. Reads only.
+- **The cancel emails** (`email/cancel-emails.ts`): a customer's own cancel online writes its emails into the outbox
+  **in its own transaction**, once R1 has done everything (`cancelForCustomer`, `cancelEventPlacesForCustomer`, inside
+  inC1's work), so they exist exactly when the cancel does: a refused cancel, or one rolled back, leaves none. The
+  customer's `booking_cancelled:<booking>` or `event_booking_cancelled:<event booking>` (the event's only once the
+  booking itself is cancelled), and `guest_booking_cancelled:<place>` to each guest with an email on the places
+  cancelled, never the booker's own place nor an address that is the booker's (trimmed, any case). The row keeps what
+  came back (`details.cancel`, `CancelledFacts`: the store credit as money text, the session credit only when it can
+  be used again, add-on credits, an event's places); the rest is read when the email is made. inC1 may run R1 twice
+  (a deadlock): the keys are those of the run that commits. The route sends exactly those keys after commit
+  (`sendOwedEmailsNow(db, { keys })`, OutboxFilter `keys`: the claim takes a `text[]`, one key a list of one); the
+  5-minute schedule sends any it couldn't. The keys never go to the website. A staff cancel owes no email.
+- **What they say** (`email/compose.ts`, `GENERIC_WORDS.cancelled`, the lead's drafts: no cancel email is drawn): the
+  session or event, when, how many, and what came back in the popup's words, with its note on store credit; a guest is
+  told who cancelled and nothing of the money. Made only while the booking (or the place) is cancelled; otherwise, or
+  when it is gone, the row ends with nothing sent.
+- **Why cancel-emails.ts and email/sql.ts are files of their own**: outbox.ts imports events/attendance.ts, whose own
+  imports reach the cancels (attendance.ts → cancel-event.ts → cancel-places.ts). A cancel importing outbox.ts closed
+  that circle, and whenever attendance.ts loaded first, outbox.ts built its order SQL before attendance.ts's constants
+  existed ("column "undefined" does not exist", on every website order's emails). cancel-emails.ts imports only
+  `email/sql.ts` (`EMAIL_GIVEN`, no imports); `cancel-emails.test.ts` holds it.
+- **Migration 044** (`supabase/migrations/044_email_outbox_cancel_kinds.sql`): `email_outbox_kind_check` dropped and
+  made again with the three kinds after 040's six. No row written. Without it the W92f Worker refuses every customer
+  cancel online (the CHECK refuses the email, the whole cancel rolls back: nothing cancelled). With `customer_cancels`
+  off both routes refuse before any of that, so 044 can go on at any time before the switch. Its Down refuses while a
+  row of the three kinds is there. `EMAIL_KINDS` (outbox.ts) holds the nine; `EMAIL_KIND_WORDS` names the new three
+  for the stuck list.
+- **The booking after a cancel** (`customer/account-bookings.ts`; the W92a report's 9): a cancelled booking's
+  `cameBack`, whoever cancelled it: the store credit given for it at or after its cancel, as the Store credit page
+  counts it (`CAME_BACK_SQL`), and from the cancel's own audit row the session credit given back to use and the add-on
+  credits; a cancelled event booking's `cameBack.storeCredit` (`EVENT_CAME_BACK_SQL`). A card refund isn't read (the
+  brief asks for store credit and credits). An event booking's page has `cancelStoreCredit` while Cancel is offered:
+  the quote's own `value` (Q43's function), what the cancel would add to store credit.
+- The website (not rules): the Cancel booking popup (`components/account/CancelPopup.tsx`, Figma 1135:10658 and
+  1177:20468) for a session booking and, in the same layout with the event's words, a whole event booking (G9,
+  WQ196); `lib/account/cancel.ts` (the views, rows, notes, toasts); `ACCOUNT_PRESSES.cancel` on; the toasts slide in
+  and out at the top right with the bag's motion (WQ210, `components/components/feedback/Toast.tsx`).
+- Tests: `customer/cancel-emails.test.ts` (L-A4 on the quote and the press, staff's cancel of a checked-in booking as
+  it was; the emails written once by the cancel's own transaction and the route sending exactly those, a press again
+  and a new press writing nothing; who is told (never the booker's own place, even with an older address on it); a
+  member's credit; a refused cancel writing nothing; an event cancelled whole and a place at a time; a cancel ended by
+  a deadlock and run again: its emails from the run that commits; the booking after a cancel (store credit given before
+  the cancel, by staff's Remove add-on or an event place, isn't counted); `creditUsableAgain` against R1's own answer;
+  an email made only while cancelled; a drain by keys; the import circle), `customer/cancel-emails-postgres.test.ts` (real Postgres, R3: Check In and the cancel at
+  once, each way; the emails seen only once the cancel commits), `testing/migration-044.test.ts` (the file, the saved
+  schema, the rows, the role, the header's SQL, the Down). Older tests: `customer/cancels.test.ts` (13 pins gain
+  `creditUsableAgain`), `bookings/several-bookings-money.test.ts` (the answer is `.answer`),
+  `testing/migration-040.test.ts` (044 applied after 040 before the catalogue is compared).

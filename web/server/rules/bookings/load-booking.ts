@@ -70,6 +70,12 @@ export interface LoadedBooking {
   specialRequests: string | null
   cancelledAt: string | null
   updatedAt: string
+  /**
+   * W92f (the W92 plan's L-A4, R3): the booking has been checked in (`checked_in_at` set). Only the customer channel
+   * reads it: a customer's own change refuses a checked-in booking (bookings/cancel.ts, customerCannotCancel). Check In
+   * takes the booking's row lock first (bookings/admin.ts), so under a change's lock this is the committed answer.
+   */
+  checkedIn: boolean
   session: BookingSession
   /** Seat 1 first: the first guest row (created_at, then id), as Settle and Cancel & return credit read it. */
   seats: BookingSeat[]
@@ -153,7 +159,7 @@ SELECT b.id, b.customer_id, b.session_id, b.status, b.party_size, b.price_paid::
        b.part_refunded_amount::text AS part_refunded_amount, b.refund_owed_amount::text AS refund_owed_amount,
        b.redemption_source, b.redeemed_membership_id, b.redeemed_session_pass_id, b.credit_period_id, b.band_id,
        b.start_time, b.end_time, b.payment_due_by, b.special_requests, b.cancelled_at, b.updated_at,
-       s.service_type_id, st.booking_type, s.start_time AS session_start, s.end_time AS session_end, s.capacity,
+       (b.checked_in_at IS NOT NULL) AS checked_in, s.service_type_id, st.booking_type, s.start_time AS session_start, s.end_time AS session_end, s.capacity,
        s.total_booked, s.status AS session_status, s.band_id AS session_band_id,
        ${ORDER_BEING_PAID_SQL} AS order_being_paid, ${ORDER_BEING_PAID_NOT_ON_CARD_SQL} AS order_being_paid_not_on_card,
        ${ORDER_BEING_PAID_NOT_ON_WEBSITE_SQL} AS order_being_paid_not_on_website
@@ -182,6 +188,7 @@ type BookingRow = {
   special_requests: string | null
   cancelled_at: unknown
   updated_at: unknown
+  checked_in: boolean
   service_type_id: string
   booking_type: string
   session_start: unknown
@@ -276,6 +283,7 @@ export async function loadBooking(db: Queryable, bookingId: string, reads: 'in_t
     specialRequests: row.special_requests,
     cancelledAt: isoOrNull(row.cancelled_at),
     updatedAt: iso(row.updated_at),
+    checkedIn: row.checked_in === true,
     session: {
       id: row.session_id,
       serviceTypeId: row.service_type_id,

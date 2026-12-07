@@ -23,13 +23,14 @@ export type AccountReadState<Answer> = { status: 'loading' } | { status: 'answer
  * Reads one of the account's pages with the signed-in customer's login. AccountShell draws a page only for a signed-in
  * customer, so it is asked once that is known, and again when the sign-in changes, when `key` changes (another booking)
  * and when `retry` is called. `token`: the login's token, asked for when it is needed (Supabase renews one that has run
- * out); a story gives its own.
+ * out); a story gives its own. W92f: `refresh` reads it again with the page left as it is until the answer comes (a
+ * booking just cancelled), where `retry` shows it being read.
  */
 export function useAccountRead<Answer>(
   ask: (login: string) => Promise<AccountRead<Answer>>,
   key: string,
   token: () => Promise<string | null> = loginToken
-): { state: AccountReadState<Answer>; retry: () => void } {
+): { state: AccountReadState<Answer>; retry: () => void; refresh: () => void } {
   const account = useAccount()
   const who = account.state.status === 'signed_in' ? account.state.me.email : null
   const [state, setState] = useState<AccountReadState<Answer>>({ status: 'loading' })
@@ -61,6 +62,7 @@ export function useAccountRead<Answer>(
       setState({ status: 'loading' })
       setTurn((now) => now + 1)
     },
+    refresh: () => setTurn((now) => now + 1),
   }
 }
 

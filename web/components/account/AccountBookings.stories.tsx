@@ -106,9 +106,10 @@ const summaryGaps = (card: HTMLElement): number[] => {
 // The list
 
 /**
- * Bookings, Upcoming (1060:7319): the heading (WQ198: without Figma's "Move or cancel" line under it until those presses
- * are built); 32 on the tabs ("Upcoming (2)" chosen); 16 on the cards, 8 apart; 32 on New Booking. Each card is
- * PurchaseCard Summary=yes: People, Waivers, Add-ons, Paid; Add to calendar and View booking.
+ * Bookings, Upcoming (1060:7319): the heading, 16 on its line (W92f, WQ198: "Cancel a booking up to 24 hours before it
+ * starts.", Figma's words without "Move or" until move is built); 32 on the tabs ("Upcoming (2)" chosen); 16 on the
+ * cards, 8 apart; 32 on New Booking. Each card is PurchaseCard Summary=yes: People, Waivers, Add-ons, Paid; Add to
+ * calendar and View booking.
  */
 export const Upcoming: Story = {
   name: 'Bookings, Upcoming',
@@ -116,10 +117,11 @@ export const Upcoming: Story = {
   play: async ({ canvas, canvasElement }) => {
     const heading = await canvas.findByRole('heading', { level: 1, name: 'Bookings' })
     await fontIn(heading)
-    await expect(canvas.queryByText(/up to 24 hours before it starts/)).toBeNull()
-    await expect(canvasElement.querySelector('[data-page-intro] p')).toBeNull()
+    const intro = canvas.getByText('Cancel a booking up to 24 hours before it starts.')
+    await expect(intro).toBe(canvasElement.querySelector('[data-page-intro] p'))
+    await expect(gap(heading, intro)).toBe(16)
     const tabs = canvas.getByRole('radiogroup', { name: 'Bookings to show' })
-    await expect(gap(heading, tabs)).toBe(32)
+    await expect(gap(intro, tabs)).toBe(32)
     await expect(canvas.getByRole('radio', { name: 'Upcoming (2)' })).toBeChecked()
     await expect(canvas.getByRole('radio', { name: 'Past (2)' })).not.toBeChecked()
     const [first, second] = cards(canvasElement) as [HTMLElement, HTMLElement]
@@ -142,7 +144,7 @@ export const Upcoming: Story = {
     const more = canvas.getByRole('link', { name: 'New Booking' })
     await expect(more).toHaveAttribute('href', '/book')
     await expect(gap(second, more)).toBe(32)
-    // Batch 1: no change is offered from the list.
+    // No change is offered from the list (W92f: Cancel is on the booking's own page).
     await expect(canvas.queryByRole('button', { name: /move|cancel/i })).toBeNull()
   },
 }
@@ -309,9 +311,10 @@ export const Fault: Story = {
  * Booking detail, Upcoming (1060:7473): Back to Bookings, 32 on the card. The picture beside one column, 32 apart:
  * the title and its tag, the line of when, the arrival words; Who's coming (your place on a credit, Jim's waiver still
  * to come); Add-ons (ready on arrival); Payment (the card, the money and the credit beside it, WQ197, and the order).
- * Add to calendar and View Order: Move, Cancel, Add Guest and Add Add-on are later slices'. W92e: under Who's coming,
- * 16 under its rows, the WaiverNote (its first sentence waits for the reminders, W92p) and 8 under it Resend waiver
- * email.
+ * Add to calendar, Cancel Booking (W92f) and View Order, in Figma's order; under them, 16 down, the note of when it can be
+ * cancelled until (its move and add-on words wait for those presses). Move, Add Guest and Add Add-on are later slices'.
+ * W92e: under Who's coming, 16 under its rows, the WaiverNote (its first sentence waits for the reminders, W92p) and 8
+ * under it Resend waiver email.
  */
 export const BookingUpcoming: Story = {
   name: 'Booking, Upcoming',
@@ -361,9 +364,16 @@ export const BookingUpcoming: Story = {
     await expect(Math.round(box(resend).left - box(card).left)).toBe(128)
     await expect(getComputedStyle(resend).textDecorationLine).toBe('underline')
     await expect(getComputedStyle(resend).color).toBe(getComputedStyle(waiverWords).color)
-    // Batch 1 (W92a): none of the other changes Figma draws.
-    for (const words of [/move/i, /cancel/i, /add guest/i, /add add-on/i]) await expect(canvas.queryByRole('button', { name: words })).toBeNull()
-    await expect(canvas.queryByText(/you can move or cancel/i)).toBeNull()
+    // W92f: Cancel Booking between the two (Figma 1060:7473); the note 16 under the buttons, in Copy 12 Text/Muted Primary.
+    const actions = card.querySelector('[data-detail-actions]') as HTMLElement
+    await expect([...actions.children].map((press) => press.textContent)).toEqual(['Add to calendar', 'Cancel Booking', 'View Order'])
+    const cancelNote = canvas.getByText('You can cancel until 08:00 on Wednesday 11 November, 24 hours before your session.')
+    await expect(gap(actions, cancelNote)).toBe(16)
+    await expect([getComputedStyle(cancelNote).color, getComputedStyle(cancelNote).fontSize]).toEqual([getComputedStyle(waiverWords).color, getComputedStyle(waiverWords).fontSize])
+    await expect(Math.round(box(cancelNote).left - box(card).left)).toBe(128)
+    // None of the other changes Figma draws (W92l, W92m; WQ195).
+    for (const words of [/move/i, /add guest/i, /add add-on/i]) await expect(canvas.queryByRole('button', { name: words })).toBeNull()
+    await expect(canvas.queryByText(/you can move/i)).toBeNull()
   },
 }
 
@@ -383,8 +393,8 @@ const resendable = (waiver: AccountWrites['guestWaiver'], device: 'desktop' | 'm
 
 /**
  * W92e: Resend waiver email pressed: the guest's place is sent (its id, with a press key), then "Waiver email sent to
- * Jim" in a toast (Figma's Toast, Type=success) over the account's page columns (G22; no header in a story: at the
- * top), its words 16 in and 20 down.
+ * Jim" in a toast (Figma's Toast, Type=success), its words 16 in and 20 down. W92f (WQ210): it slides in to the
+ * window's top right, 12 in from the right and the top, 405 wide (Figma 1062:7950).
  */
 export const BookingResendWaiver: Story = {
   name: 'Booking, Resend waiver email',
@@ -400,13 +410,16 @@ export const BookingResendWaiver: Story = {
     await expect([login, guestId]).toEqual(['story-login', 'guest-2'])
     await expect(key.length).toBeGreaterThanOrEqual(16)
     const toast = canvasElement.querySelector('[data-toast="success"]') as HTMLElement
-    const page = canvasElement.querySelector('[data-account="page"]') as HTMLElement
-    await expect([Math.round(box(toast).left), Math.round(box(toast).width), Math.round(box(toast).top)]).toEqual([Math.round(box(page).left), Math.round(box(page).width), 0])
+    // Once it has slid in.
+    await waitFor(() => expect([Math.round(box(toast).left), Math.round(box(toast).width), Math.round(box(toast).top)]).toEqual([1440 - 12 - 405, 405, 12]), { timeout: 3000 })
     await expect([Math.round(box(words).left - box(toast).left), Math.round(box(words).top - box(toast).top)]).toEqual([16, 20])
   },
 }
 
-/** W92e: on a phone, the toast is the window's whole width (Figma's phone toasts, 1180:24451, 390 wide). */
+/**
+ * W92e: on a phone. W92f (WQ210): 12 in from the top and each side (Figma places no plain toast on a phone page; its
+ * one placed toast, 1399:29959, stands there).
+ */
 export const BookingResendWaiverMobile: Story = {
   name: 'Booking, Resend waiver email, on a phone',
   ...resendable(GUEST_WAIVER, 'mobile'),
@@ -416,7 +429,7 @@ export const BookingResendWaiverMobile: Story = {
     await userEvent.click(await canvas.findByRole('button', { name: 'Resend waiver email' }))
     await expect(await canvas.findByRole('status')).toHaveTextContent('Waiver email sent to Jim')
     const toast = canvasElement.querySelector('[data-toast="success"]') as HTMLElement
-    await expect([Math.round(box(toast).left), Math.round(box(toast).width)]).toEqual([0, 390])
+    await waitFor(() => expect([Math.round(box(toast).left), Math.round(box(toast).width), Math.round(box(toast).top)]).toEqual([12, 390 - 24, 12]), { timeout: 3000 })
   },
 }
 
@@ -503,10 +516,12 @@ export const BookingUpcomingMobile: Story = {
     await expect(Math.round(box(overview).left - box(picture).right)).toBe(16)
     await expect(Math.round(box(people).left - box(card).left)).toBe(16)
     await expect(Math.round(box(people).top - Math.max(box(picture).bottom, box(overview).bottom))).toBe(16)
-    const [calendar, order] = [canvas.getByRole('button', { name: 'Add to calendar' }), canvas.getByRole('link', { name: 'View Order' })]
-    await expect(gap(calendar, order)).toBe(8)
-    await expect(Math.round(box(calendar).width)).toBe(Math.round(box(card).width) - 32)
-    await expect(Math.round(box(order).width)).toBe(Math.round(box(card).width) - 32)
+    const [calendar, cancel, order] = [canvas.getByRole('button', { name: 'Add to calendar' }), canvas.getByRole('button', { name: 'Cancel Booking' }), canvas.getByRole('link', { name: 'View Order' })]
+    await expect([gap(calendar, cancel), gap(cancel, order)]).toEqual([8, 8])
+    for (const press of [calendar, cancel, order]) await expect(Math.round(box(press).width)).toBe(Math.round(box(card).width) - 32)
+    // W92f: the note 16 under the buttons, the card's width less its padding.
+    const note = canvas.getByText('You can cancel until 08:00 on Wednesday 11 November, 24 hours before your session.')
+    await expect(gap(order, note)).toBe(16)
     await expect(card.scrollWidth).toBe(card.clientWidth)
   },
 }
@@ -548,17 +563,27 @@ export const BookingPastMobile: Story = {
   ...shown('/account/bookings/booking-3', detail(PAST_BOOKING), 'mobile'),
 }
 
-/** Not drawn: a cancelled booking (L-A17): tagged Cancelled, no arrival words, paid with store credit and a card. */
+/**
+ * Not drawn: a cancelled booking (L-A17): tagged Cancelled, no arrival words, paid with store credit and a card. W92f
+ * (the W92a report's 9): what came back with its cancel last under Payment, in the Cancel booking popup's words; no
+ * Cancel, no note.
+ */
 export const BookingCancelled: Story = {
   name: 'Booking, Cancelled (not drawn)',
   ...shown('/account/bookings/booking-4', detail(CANCELLED_BOOKING)),
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement }) => {
     await canvas.findByRole('heading', { level: 1, name: 'Contrast Therapy' })
     await expect(canvas.getByText('Cancelled')).toBeVisible()
     await expect(canvas.queryByText(/^Arrive 10 minutes early/)).toBeNull()
     await expect(canvas.getByText('(Store credit and Mastercard •••• 4444)')).toBeVisible()
+    const payment = canvasElement.querySelector('[data-detail-section="payment"]') as HTMLElement
+    const back = within(payment).getAllByRole('listitem').at(-1) as HTMLElement
+    await expect(within(back).getByText('Added to your store credit')).toBeVisible()
+    await expect(within(back).getByText('£25')).toBeVisible()
     await expect(canvas.getByRole('link', { name: 'Back to Bookings' })).toHaveAttribute('href', '/account/bookings?tab=past')
     await expect(canvas.queryByRole('button', { name: 'Add to calendar' })).toBeNull()
+    await expect(canvas.queryByRole('button', { name: /cancel/i })).toBeNull()
+    await expect(canvas.queryByText(/you can cancel/i)).toBeNull()
     await expect(canvas.getByRole('link', { name: 'View Order' })).toBeVisible()
   },
 }

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { BOOKING_CANCELLED, BOOKING_QUOTE, EVENT_CANCELLED, EVENT_QUOTE } from '@/components/account/sample-writes'
 import { customerDetailsOutputSchema, type CustomerDetailsOutput } from '@/contracts/checkout'
 import { customerResendOutputSchema } from '@/contracts/customer-account'
 
@@ -126,6 +127,47 @@ describe('the presses (ACCOUNT_WRITES)', () => {
       [ACCOUNT_WRITE_ADDRESS.details, '{"firstName":"Bob","lastName":"Test","phone":"","seen":{"firstName":"Bob","lastName":"Test","phone":"07700 900123"}}'],
       [ACCOUNT_WRITE_ADDRESS.address, '{"address":null}'],
     ])
+  })
+
+  it('W92f: a cancel’s quote goes with the login and no key; the cancel with its key and the store credit shown; each to its booking’s own address', async () => {
+    const answers: unknown[] = [BOOKING_QUOTE, BOOKING_CANCELLED, EVENT_QUOTE, EVENT_CANCELLED]
+    const fetched = vi.fn(async () => new Response(JSON.stringify({ ok: true, data: answers.shift() }), { status: 200 }))
+    vi.stubGlobal('fetch', fetched)
+    expect(await ACCOUNT_WRITES.bookingCancelQuote('login-token', 'booking/1')).toEqual({ kind: 'done', answer: BOOKING_QUOTE })
+    expect(await ACCOUNT_WRITES.bookingCancel('login-token', 'press-key-0000000001', 'booking/1', 18)).toEqual({ kind: 'done', answer: BOOKING_CANCELLED })
+    expect(await ACCOUNT_WRITES.eventCancelQuote('login-token', 'event-booking-1')).toEqual({ kind: 'done', answer: EVENT_QUOTE })
+    expect(await ACCOUNT_WRITES.eventCancel('login-token', 'press-key-0000000002', 'event-booking-1', 45)).toEqual({ kind: 'done', answer: EVENT_CANCELLED })
+    const calls = fetched.mock.calls as unknown as [string, RequestInit][]
+    expect(calls.map(([address, init]) => [address, init.method, init.body, init.headers])).toEqual([
+      ['/api/v1/customer/bookings/booking%2F1/cancel/quote', 'POST', '{}', { 'content-type': 'application/json', authorization: 'Bearer login-token' }],
+      [
+        '/api/v1/customer/bookings/booking%2F1/cancel',
+        'POST',
+        '{"confirmed":{"storeCredit":18}}',
+        { 'content-type': 'application/json', authorization: 'Bearer login-token', 'idempotency-key': 'press-key-0000000001' },
+      ],
+      ['/api/v1/customer/event-bookings/event-booking-1/cancel/quote', 'POST', '{}', { 'content-type': 'application/json', authorization: 'Bearer login-token' }],
+      [
+        '/api/v1/customer/event-bookings/event-booking-1/cancel',
+        'POST',
+        '{"confirmed":{"storeCredit":45}}',
+        { 'content-type': 'application/json', authorization: 'Bearer login-token', 'idempotency-key': 'press-key-0000000002' },
+      ],
+    ])
+  })
+
+  it('W92f: a cancel’s refusals as the Worker gives them (409 with its quote; the switch off, 501): in its words, with its reason', async () => {
+    const changed = refusal('CONFLICT', 'raw', { reason: 'refund_changed', message: 'The amount you would get back has changed. Please check the new amount and confirm again.', quote: BOOKING_QUOTE })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(changed), { status: 409 })))
+    expect(await ACCOUNT_WRITES.bookingCancel('t', 'k-0000000000000001', 'b', 20)).toEqual({
+      kind: 'refused',
+      message: 'The amount you would get back has changed. Please check the new amount and confirm again.',
+      reason: 'refund_changed',
+      field: null,
+    })
+    const off = refusal('REFUND_PATH_OFF', 'raw', { reason: 'customer_cancels_off', message: "Cancelling online isn't available at the moment. Please get in touch and we'll help.", kinds: ['customer_cancels'] })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(off), { status: 501 })))
+    expect(await ACCOUNT_WRITES.eventCancelQuote('t', 'e')).toEqual({ kind: 'refused', message: "Cancelling online isn't available at the moment. Please get in touch and we'll help.", reason: 'customer_cancels_off', field: null })
   })
 
   it('no answer when the fetch fails or its body isn’t JSON', async () => {

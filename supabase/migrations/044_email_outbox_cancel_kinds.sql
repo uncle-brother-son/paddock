@@ -1,0 +1,64 @@
+-- 044: the email outbox's three kinds for a customer's own cancel online (brief W92f; the W92 account plan 5.2 "W92f";
+-- 7 Dec 2026).
+-- NOT APPLIED by W92f. The lead applies it, with Wayne's yes, BEFORE ORDER_SWITCH names `customer_cancels` with the
+-- W92f Worker (or a later one) live; simplest, before the W92f Worker is pushed (batch 2). From W92f on the Worker writes
+-- a row of one of these kinds in the same transaction as every customer's own cancel online (bookings/cancel.ts,
+-- cancelForCustomer; events/cancel-places.ts, cancelEventPlacesForCustomer), and the table's CHECK refuses a kind it
+-- doesn't name, so WITHOUT 044 THE W92f WORKER REFUSES EVERY CUSTOMER CANCEL ONLINE (nothing is cancelled; the customer
+-- is told it couldn't be saved). Nothing else writes them: a staff cancel owes no email. With `customer_cancels` off, as
+-- W92f leaves it, both cancel routes refuse before any of that, and the Worker live today writes none of the three, so
+-- 044 can go on at any time before the switch.
+-- APPLY IT AS ONE TRANSACTION (`apply_migration`, or the SQL editor's one multi-statement run).
+--
+-- Before:
+--   * email_outbox_kind_check allows six kinds: order_confirmation, guest_waiver, guest_waiver_signed, gift_card,
+--     membership_welcome, staff_new_order.
+-- After:
+--   * it allows three more: `booking_cancelled` (key `booking_cancelled:<booking id>`: the customer's email after their
+--     own cancel of a session booking, saying what came back), `event_booking_cancelled` (`event_booking_cancelled:<event
+--     booking id>`: the same for an event booking, once the booking itself is cancelled) and `guest_booking_cancelled`
+--     (`guest_booking_cancelled:<booking guest or event attendee id>`: each guest with an email on the places cancelled,
+--     never the booker's own place). A booking is cancelled once, so each is written once. Every existing row stays as it
+--     is. Example: Bob cancels his Contrast Therapy booking for himself and Jim (who gave jim@example.com) online: two
+--     rows, `booking_cancelled:<the booking>` to Bob and `guest_booking_cancelled:<Jim's booking_guests id>` to Jim, each
+--     sent once, after the cancel commits (and by the 5-minute schedule if that send fails).
+--
+-- What changes, exactly: one check, dropped and made again with the three kinds added after the six. No row is written.
+--
+-- Locks: email_outbox for a moment (the new check reads its rows once). Every website order marked paid and every guest
+-- waiver signed writes a row here, so each waits for it. lock_timeout is 5s: if a long transaction holds the table, it
+-- stops rather than queueing them behind it; run it again.
+--
+-- Check first (read-only). Expect as shown; if not, stop and tell the builder.
+--   * the check allows the six kinds, and no row holds any other:
+--         SELECT pg_get_constraintdef(oid) AS kinds, (SELECT count(*) FROM public.email_outbox WHERE kind NOT IN ('order_confirmation', 'guest_waiver', 'guest_waiver_signed', 'gift_card', 'membership_welcome', 'staff_new_order')) AS others FROM pg_constraint WHERE conname = 'email_outbox_kind_check';
+--     -> CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text]))), 0
+--
+-- Checks after applying (each answers as shown):
+--   * the check allows the nine kinds:
+--         SELECT pg_get_constraintdef(oid) AS kinds FROM pg_constraint WHERE conname = 'email_outbox_kind_check';
+--     -> CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text])))
+--   * standing, once `customer_cancels` is on: cancel emails still owed, and those given up (each should be 0 most of
+--     the time; a given-up one is on the staff Orders page's stuck list):
+--         SELECT count(*) FILTER (WHERE sent_at IS NULL AND skipped_reason IS NULL AND given_up_at IS NULL) AS owed, count(*) FILTER (WHERE given_up_at IS NOT NULL) AS given_up FROM public.email_outbox WHERE kind IN ('booking_cancelled', 'event_booking_cancelled', 'guest_booking_cancelled');
+--     -> 0, 0
+
+SET LOCAL lock_timeout = '5s';
+
+ALTER TABLE public.email_outbox DROP CONSTRAINT email_outbox_kind_check;
+ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_kind_check CHECK (kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text]));
+
+-- A Worker rollback that keeps 044: a Worker from before W92f writes none of the three kinds, and can't make one into
+-- its email. A cancel email still owed when it goes live is tried by its schedule, fails each time and is given up
+-- after the usual tries, then listed on the staff Orders page's stuck list with the address it was for (that Worker has
+-- no words for the kind). Nothing else changes.
+--
+-- Down (only after the Worker is back on one from before W92f, which writes none of the three kinds). RUN IT AS ONE
+-- TRANSACTION: it locks the table against writes, then stops with nothing changed while any row of the three kinds is
+-- there (the old check would refuse it: an owed one must be sent or given up first, and the rows of ones that ended are
+-- the only record those emails went, so whether to delete them is Wayne's call), and only then puts the six-kind check
+-- back:
+--   LOCK TABLE public.email_outbox IN SHARE ROW EXCLUSIVE MODE;
+--   DO $$ BEGIN IF EXISTS (SELECT 1 FROM public.email_outbox WHERE kind IN ('booking_cancelled', 'event_booking_cancelled', 'guest_booking_cancelled')) THEN RAISE EXCEPTION 'A cancel email is in the outbox: the old check would refuse it'; END IF; END $$;
+--   ALTER TABLE public.email_outbox DROP CONSTRAINT email_outbox_kind_check;
+--   ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_kind_check CHECK (kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text]));

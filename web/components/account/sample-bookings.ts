@@ -39,6 +39,7 @@ export const UPCOMING_BOOKING: CustomerBookingDetail = {
   payments: [{ orderId: 'order-1', orderNumber: 'PAD-10482', amount: '18.00', paidWith: ['card'], card: VISA, sessionCredits: 1, addOnCredits: 0 }],
   cutoffs: { moveOrCancel: '2026-11-11T08:00:00+00:00', addOns: '2026-11-12T06:00:00+00:00' },
   offers: { move: true, cancel: true, addOns: true },
+  cameBack: null,
 }
 
 /** Upcoming: Figma's second card (six people, every waiver signed, two towels, £231.00), on a day of its own. */
@@ -91,7 +92,10 @@ export const CREDIT_ONLY_BOOKING: CustomerBookingDetail = {
   payments: [{ orderId: 'order-9', orderNumber: 'PAD-10491', amount: '0.00', paidWith: [], card: null, sessionCredits: 1, addOnCredits: 0 }],
 }
 
-/** Not drawn: a cancelled booking (under Past, L-A17), paid with store credit and a card. */
+/**
+ * Not drawn: a cancelled booking (under Past, L-A17), paid with store credit and a card, cancelled online (W92f: all
+ * £25.00 went back as store credit).
+ */
 export const CANCELLED_BOOKING: CustomerBookingDetail = {
   ...UPCOMING_BOOKING,
   bookingId: 'booking-4',
@@ -109,7 +113,28 @@ export const CANCELLED_BOOKING: CustomerBookingDetail = {
     { orderId: 'order-4', orderNumber: 'PAD-10501', amount: '25.00', paidWith: ['store_credit', 'card'], card: { brand: 'mastercard', last4: '4444', wallet: null }, sessionCredits: 0, addOnCredits: 0 },
   ],
   offers: { move: false, cancel: false, addOns: false },
+  cameBack: { storeCredit: '25.00', credit: null, addOnCredits: 0 },
 }
+
+/**
+ * W92f: UPCOMING_BOOKING as the Worker reads it once cancelled online (not drawn): Cancelled, under Past, with what came
+ * back (Jim's £15 and the towel's £3 as store credit; Bob's membership credit, back to use). Its places stay (a cancel
+ * keeps them), with no waiver email to send; what it cost stays (a cancel keeps `price_paid`).
+ */
+export const JUST_CANCELLED_BOOKING: CustomerBookingDetail = {
+  ...UPCOMING_BOOKING,
+  tag: 'cancelled',
+  calendar: null,
+  places: UPCOMING_BOOKING.places.map((place) => ({ ...place, resendWaiver: false })),
+  offers: { move: false, cancel: false, addOns: false },
+  cameBack: { storeCredit: '18.00', credit: 'membership_credit', addOnCredits: 0 },
+}
+
+/**
+ * W92f: UPCOMING_BOOKING read again once less than 24 hours are left (the popup's quote said so): Cancel is no longer
+ * offered; add-ons still are, up to 2 hours before.
+ */
+export const INSIDE_24_HOURS_BOOKING: CustomerBookingDetail = { ...UPCOMING_BOOKING, offers: { move: false, cancel: false, addOns: true } }
 
 /** Not drawn (G8): a booking waiting for a payment (its membership's renewal failed), with its pay-by time. */
 export const PAYMENT_NEEDED_BOOKING: CustomerBookingDetail = {
@@ -164,6 +189,9 @@ export const UPCOMING_EVENT: CustomerEventBookingDetail = {
   payments: [{ orderId: 'order-6', orderNumber: 'PAD-10483', amount: '45.00', paidWith: ['card'], card: VISA }],
   cancelUntil: '2026-12-25T16:00:00+00:00',
   offers: { cancel: true },
+  // W92f: all £45.00 would go back as store credit.
+  cancelStoreCredit: '45.00',
+  cameBack: null,
 }
 
 /** Figma's second event card: one place, £0.00 (W92a report: shown as "£0"). An event that asks no waiver. */
@@ -181,6 +209,7 @@ export const FREE_EVENT: CustomerEventBookingDetail = {
   attendees: [{ holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '0.00', priceLevel: 'public', waiverSigned: null, eventWaiverSigned: null, attendeeId: 'attendee-3', resendWaiver: false }],
   payments: [{ orderId: 'order-7', orderNumber: 'PAD-10484', amount: '0.00', paidWith: [], card: null }],
   cancelUntil: '2027-01-09T09:00:00+00:00',
+  cancelStoreCredit: '0.00',
 }
 
 /**
@@ -207,7 +236,25 @@ export const PAST_EVENT: CustomerEventBookingDetail = {
   payments: [{ orderId: 'order-8', orderNumber: 'PAD-10315', amount: '40.00', paidWith: ['card'], card: VISA }],
   cancelUntil: null,
   offers: { cancel: false },
+  cancelStoreCredit: null,
 }
+
+/**
+ * W92f: UPCOMING_EVENT as the Worker reads it once cancelled online (not drawn): both places still listed (cancelled
+ * with the booking), its £45 back as store credit, its cut-off as it was, nothing more offered.
+ */
+export const JUST_CANCELLED_EVENT: CustomerEventBookingDetail = {
+  ...UPCOMING_EVENT,
+  tag: 'cancelled',
+  calendar: null,
+  attendees: UPCOMING_EVENT.attendees.map((place) => ({ ...place, resendWaiver: false })),
+  offers: { cancel: false },
+  cancelStoreCredit: null,
+  cameBack: { storeCredit: '45.00' },
+}
+
+/** W92f: UPCOMING_EVENT read again once its cut-off has passed (the popup's quote said so): Cancel is no longer offered. */
+export const AFTER_CUTOFF_EVENT: CustomerEventBookingDetail = { ...UPCOMING_EVENT, offers: { cancel: false }, cancelStoreCredit: null }
 
 /** As `listed`, for an event booking. */
 function listedEvent({ eventBookingId, name, sanityEventId, startsAt, endsAt, places, waivers, paid, tag, calendar }: CustomerEventBookingDetail): CustomerEventBooking {

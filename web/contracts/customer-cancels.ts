@@ -32,6 +32,11 @@ export const customerBookingCancelQuoteSchema = z.object({
   storeCredit: z.number(),
   /** A credit or pass booking: the credit the cancel returns. Null on a paid or payment-needed booking. */
   creditReturned: z.enum(['membership_credit', 'session_pass_credit']).nullable(),
+  /**
+   * W92f: whether that credit could be used again now, as the cancel works it out (its membership's credit period still
+   * covers today, or its pass hasn't expired): the website's popup says it comes back only then. False with none.
+   */
+  creditUsableAgain: z.boolean(),
   blocked: customerCancelBlockedSchema.nullable(),
 })
 export type CustomerBookingCancelQuote = z.infer<typeof customerBookingCancelQuoteSchema>

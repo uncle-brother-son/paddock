@@ -10,6 +10,16 @@ import {
   type CustomerPreferencesSaveInput,
   type CustomerResendOutput,
 } from '@/contracts/customer-account'
+import {
+  customerBookingCancelOutputSchema,
+  customerBookingCancelQuoteSchema,
+  customerEventCancelOutputSchema,
+  customerEventCancelQuoteSchema,
+  type CustomerBookingCancelOutput,
+  type CustomerBookingCancelQuote,
+  type CustomerEventCancelOutput,
+  type CustomerEventCancelQuote,
+} from '@/contracts/customer-cancels'
 import { newPressKey } from '@/lib/press-key'
 
 // W92e: the account's own changes, from the browser with the signed-in login's token (Bearer): Save details, Save
@@ -19,6 +29,10 @@ import { newPressKey } from '@/lib/press-key'
 // Each press carries a key of its own (Idempotency-Key, made here: `PressKeys`). Sent again after no answer, the same
 // press keeps its key, so the Worker answers what it did (never a second email, never a second change); after an
 // answer, or with other values, a new key: a new press.
+//
+// W92f: cancelling online (W33's four routes, contracts/customer-cancels.ts). A cancel's quote is a read sent as a POST
+// with no key (what the cancel would give now, or why it can't be made); the cancel itself is a press with its key and
+// the amount the customer was shown (`confirmed.storeCredit`, Q18), always the whole booking (an event's too, WQ196).
 
 export const ACCOUNT_WRITE_ADDRESS = {
   details: '/api/v1/customer/details',
@@ -27,6 +41,10 @@ export const ACCOUNT_WRITE_ADDRESS = {
   guestWaiver: (guestId: string): string => `/api/v1/customer/bookings/guests/${encodeURIComponent(guestId)}/waiver-email`,
   attendeeWaiver: (attendeeId: string): string => `/api/v1/customer/event-bookings/attendees/${encodeURIComponent(attendeeId)}/waiver-email`,
   giftCard: (orderId: string, giftCardId: string): string => `/api/v1/customer/orders/${encodeURIComponent(orderId)}/gift-cards/${encodeURIComponent(giftCardId)}/email`,
+  bookingCancelQuote: (bookingId: string): string => `/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/cancel/quote`,
+  bookingCancel: (bookingId: string): string => `/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/cancel`,
+  eventCancelQuote: (eventBookingId: string): string => `/api/v1/customer/event-bookings/${encodeURIComponent(eventBookingId)}/cancel/quote`,
+  eventCancel: (eventBookingId: string): string => `/api/v1/customer/event-bookings/${encodeURIComponent(eventBookingId)}/cancel`,
 } as const
 
 /**
@@ -71,13 +89,16 @@ export function readAccountWrite<Answer>(status: number, body: unknown, schema: 
   return { kind: 'refused', message, reason, field: isText(error.field) ? error.field : null }
 }
 
-/** One press, sent: the login's token and the press's key with it. */
-async function press<Answer>(address: string, body: unknown, login: string, key: string, schema: z.ZodType<Answer>): Promise<AccountWrite<Answer>> {
+/**
+ * One press, sent: the login's token and the press's key with it. W92f: a read sent as a POST (a cancel's quote) has
+ * no key (`null`): the Worker's route takes none.
+ */
+async function press<Answer>(address: string, body: unknown, login: string, key: string | null, schema: z.ZodType<Answer>): Promise<AccountWrite<Answer>> {
   try {
     const response = await fetch(address, {
       method: 'POST',
       cache: 'no-store',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${login}`, 'idempotency-key': key },
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${login}`, ...(key === null ? {} : { 'idempotency-key': key }) },
       body: JSON.stringify(body),
     })
     let answer: unknown = null
@@ -100,6 +121,13 @@ export type AccountWrites = {
   guestWaiver: (login: string, key: string, guestId: string) => Promise<AccountWrite<CustomerResendOutput>>
   attendeeWaiver: (login: string, key: string, attendeeId: string) => Promise<AccountWrite<CustomerResendOutput>>
   giftCard: (login: string, key: string, orderId: string, giftCardId: string) => Promise<AccountWrite<CustomerResendOutput>>
+  /** W92f: what cancelling the booking would give now, or why it can't be cancelled (`blocked`). A read: no key. */
+  bookingCancelQuote: (login: string, bookingId: string) => Promise<AccountWrite<CustomerBookingCancelQuote>>
+  /** W92f: the cancel, with the store credit the quote gave (sent back as it came). */
+  bookingCancel: (login: string, key: string, bookingId: string, storeCredit: number) => Promise<AccountWrite<CustomerBookingCancelOutput>>
+  /** W92f: the same for an event booking, every place it has left (WQ196: whole booking only). */
+  eventCancelQuote: (login: string, eventBookingId: string) => Promise<AccountWrite<CustomerEventCancelQuote>>
+  eventCancel: (login: string, key: string, eventBookingId: string, storeCredit: number) => Promise<AccountWrite<CustomerEventCancelOutput>>
 }
 
 export const ACCOUNT_WRITES: AccountWrites = {
@@ -109,6 +137,10 @@ export const ACCOUNT_WRITES: AccountWrites = {
   guestWaiver: (login, key, guestId) => press(ACCOUNT_WRITE_ADDRESS.guestWaiver(guestId), {}, login, key, customerResendOutputSchema),
   attendeeWaiver: (login, key, attendeeId) => press(ACCOUNT_WRITE_ADDRESS.attendeeWaiver(attendeeId), {}, login, key, customerResendOutputSchema),
   giftCard: (login, key, orderId, giftCardId) => press(ACCOUNT_WRITE_ADDRESS.giftCard(orderId, giftCardId), {}, login, key, customerResendOutputSchema),
+  bookingCancelQuote: (login, bookingId) => press(ACCOUNT_WRITE_ADDRESS.bookingCancelQuote(bookingId), {}, login, null, customerBookingCancelQuoteSchema),
+  bookingCancel: (login, key, bookingId, storeCredit) => press(ACCOUNT_WRITE_ADDRESS.bookingCancel(bookingId), { confirmed: { storeCredit } }, login, key, customerBookingCancelOutputSchema),
+  eventCancelQuote: (login, eventBookingId) => press(ACCOUNT_WRITE_ADDRESS.eventCancelQuote(eventBookingId), {}, login, null, customerEventCancelQuoteSchema),
+  eventCancel: (login, key, eventBookingId, storeCredit) => press(ACCOUNT_WRITE_ADDRESS.eventCancel(eventBookingId), { confirmed: { storeCredit } }, login, key, customerEventCancelOutputSchema),
 }
 
 /**

@@ -1,4 +1,5 @@
 import { customerEventCancelOutputSchema, customerEventCancelRouteInputSchema } from '@/contracts'
+import { sendOwedEmailsNow } from '@/server/email/resend'
 import { defineRoute } from '@/server/http/define-route'
 import { customerCancelPathOff } from '@/server/rules/customer/cancel-switch'
 import { cancelCustomerEventPlaces } from '@/server/rules/customer/cancels'
@@ -10,6 +11,9 @@ import { cancelCustomerEventPlaces } from '@/server/rules/customer/cancels'
  * (card, cash, gift card), so no Stripe call is made and nothing can be held. One transaction. The amount the customer
  * confirmed is required (`confirmed.storeCredit`, Q18). Idempotent. Off unless ORDER_SWITCH names `customer_cancels`,
  * and `event_cancels` when money goes back (as staff need for the same money).
+ * W92f: the website cancels the whole booking only (WQ196). The cancel's emails (the customer's
+ * `event_booking_cancelled` once the booking is cancelled, each cancelled place's guest's) are written in its
+ * transaction and sent after commit; the 5-minute schedule sends any this can't.
  */
 export const POST = defineRoute(
   { auth: 'customer', input: customerEventCancelRouteInputSchema, output: customerEventCancelOutputSchema, idempotent: true },
@@ -17,6 +21,8 @@ export const POST = defineRoute(
     const off = customerCancelPathOff(process.env.ORDER_SWITCH, (input.confirmed?.storeCredit ?? 0) > 0 ? 'event_cancels' : undefined)
     if (off) throw off
     const { eventBookingId, ...body } = input
-    return cancelCustomerEventPlaces(db, eventBookingId, body, customer, requestId)
+    const { answer, emails } = await cancelCustomerEventPlaces(db, eventBookingId, body, customer, requestId)
+    if (emails.length > 0) await sendOwedEmailsNow(db, { keys: emails })
+    return answer
   }
 )

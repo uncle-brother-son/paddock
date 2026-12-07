@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Db } from '@/server/db'
 import { FakeStripe } from '@/server/stripe/fake'
 import { insert, startTestDatabase } from './database'
+import { SQL_044 } from './migration-044'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 import { ID, seed } from './replay/scenarios'
 
@@ -152,6 +153,8 @@ describe('migration 040 (brief W89f item 1): the email outbox', () => {
     expect(table(before)).toBeUndefined()
     expect(without(before)).toEqual(without(saved))
     await apply()
+    // W92f: the saved schema carries 044 too, which widens 040's check: put back after 040, as the lead applies them.
+    await pg.admin.begin((tx) => tx.unsafe(SQL_044))
     expect(await catalog()).toEqual(saved)
   })
 

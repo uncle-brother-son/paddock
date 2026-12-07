@@ -41,19 +41,8 @@ export function Toast({ tone, words, onClose, className }: ToastMessage & { onCl
   )
 }
 
-/**
- * A toast being shown: its message, which showing it is (a new message, or the same one again, starts its time again)
- * and how far down the window it sits (under the header).
- */
-export type ShownToast = ToastMessage & { id: number; top: number }
-
-/**
- * The header's own height (components/frame/Header.tsx), measured as a toast is shown: the toast sits under it (G22),
- * whether the header is in or has slid away; 0 where there is none (a story).
- */
-function headerHeight(): number {
-  return document.querySelector<HTMLElement>('.frame-fixed-header')?.offsetHeight ?? 0
-}
+/** A toast being shown: its message, and which showing it is (a new message, or the same one again, starts its time again). */
+export type ShownToast = ToastMessage & { id: number }
 
 /** The page's toast: `show` puts a message up (in place of any before it); `close` takes it down. */
 export function useToast(): { toast: ShownToast | null; show: (message: ToastMessage) => void; close: () => void } {
@@ -61,47 +50,65 @@ export function useToast(): { toast: ShownToast | null; show: (message: ToastMes
   const next = useRef(0)
   const show = useCallback((message: ToastMessage) => {
     next.current += 1
-    setToast({ ...message, id: next.current, top: headerHeight() })
+    setToast({ ...message, id: next.current })
   }, [])
   const close = useCallback(() => setToast(null), [])
   return { toast, show, close }
 }
 
 /**
- * Where an account page's toast is shown (G22: drawn on a phone only, the Toast sits under the header on desktop too):
- * fixed under the header, over the page; on a phone the window's whole width, as Figma's phone draws it (1180:24451,
- * 390 wide), and from 768px over the account page's own columns (AccountShell's 7th to 21st). Not drawn: the place on
- * a desktop, and how it comes and goes (it is there, then gone). Its words are in a region a screen reader is told of
- * when they change (always in the page, so the first message is read too).
+ * The bag's own motion (components/modules/bag/BagDrawer.tsx, W88 and WQ126): it comes in from the right over the long
+ * duration with the smooth curve, shown at once and moving; it leaves the same way, hidden only once it is out (its
+ * own width and the 12 it stands in, past the window's right edge). With reduced motion on, the stylesheet's own rule
+ * (app/globals.css) makes both at once, as it does the bag's.
+ */
+export const TOAST_IN = 'visible translate-x-0 transition-[translate]'
+export const TOAST_OUT = 'invisible translate-x-[calc(100%_+_var(--spacing-12))] transition-[translate,visibility]'
+
+/**
+ * Where a page's toast is shown (WQ210, 7 Dec, replacing G22's place under the header): fixed at the window's top right,
+ * 12 in from its top and right, over the header, 405 wide from 768px (Figma 1062:7950, its Toast 2139:26463); on a
+ * phone 12 in from the top and each side (Figma places no plain toast on a phone page; its one placed toast, the
+ * Added to bag toast of 1399:29959, stands there). It slides in from the right and leaves to the right with the bag's
+ * motion (TOAST_IN, TOAST_OUT), keeping its words while it leaves. It sits over the header (z-10) and over a page's own
+ * popup shade drawn before it, under the popups (z-30): a popup opened over it (the bag, the menu) covers it. Its
+ * words are in a region a screen reader is told of when they change (always in the page, so the first message is read
+ * too).
  */
 export function ToastHost({ toast, onClose }: { toast: ShownToast | null; onClose: () => void }) {
+  // The toast last shown, kept while it slides away so it leaves with its words; let go once it is out.
+  const [leaving, setLeaving] = useState<ShownToast | null>(toast)
+  if (toast !== null && toast !== leaving) setLeaving(toast)
+  const open = toast !== null
+  const shown = toast ?? leaving
   return (
-    <div data-toast-host="" aria-live="polite" className="pointer-events-none fixed inset-x-0 z-20" style={{ top: toast?.top ?? 0 }}>
-      {toast ? <TimedToast key={toast.id} toast={toast} onClose={onClose} /> : null}
+    <div
+      data-toast-host={open ? 'in' : 'out'}
+      aria-live="polite"
+      onTransitionEnd={(event) => {
+        if (!open && event.target === event.currentTarget) setLeaving(null)
+      }}
+      className={`fixed inset-x-12 top-12 z-20 duration-long ease-smooth md:left-auto md:w-[405px] ${open ? TOAST_IN : TOAST_OUT}`}
+    >
+      {shown ? <TimedToast key={shown.id} toast={shown} running={open} onClose={onClose} /> : null}
     </div>
   )
 }
 
-/** One showing: it goes after TOAST_MS, the time starting again once a mouse or focus leaves it. */
-function TimedToast({ toast, onClose }: { toast: ShownToast; onClose: () => void }) {
+/**
+ * One showing: it goes after TOAST_MS, the time starting again once a mouse or focus leaves it; none once it is
+ * leaving (`running` false).
+ */
+function TimedToast({ toast, running, onClose }: { toast: ShownToast; running: boolean; onClose: () => void }) {
   const [held, setHeld] = useState(false)
   useEffect(() => {
-    if (held) return
+    if (held || !running) return
     const timer = window.setTimeout(onClose, TOAST_MS)
     return () => window.clearTimeout(timer)
-  }, [held, onClose])
+  }, [held, running, onClose])
   return (
-    // The page grid from 768px only: on a phone the toast is the window's width, with no margin.
-    <div className="md:page-grid">
-      <div
-        className="pointer-events-auto md:col-span-15 md:col-start-7"
-        onMouseEnter={() => setHeld(true)}
-        onMouseLeave={() => setHeld(false)}
-        onFocus={() => setHeld(true)}
-        onBlur={() => setHeld(false)}
-      >
-        <Toast tone={toast.tone} words={toast.words} onClose={onClose} />
-      </div>
+    <div onMouseEnter={() => setHeld(true)} onMouseLeave={() => setHeld(false)} onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}>
+      <Toast tone={toast.tone} words={toast.words} onClose={onClose} />
     </div>
   )
 }

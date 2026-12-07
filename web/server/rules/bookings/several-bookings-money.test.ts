@@ -244,7 +244,7 @@ describe('three bookings on one order paid by card, store credit and a gift card
       const done = await withSwitch(`${BOOKING_KINDS_ON},customer_cancels`, () =>
         cancelCustomerBooking(db, a, { confirmed: { storeCredit: 20 } }, { customerId: ID.customer, authUserId: crypto.randomUUID(), email: 'sam@example.com' }, crypto.randomUUID())
       )
-      expect(done).toMatchObject({ cancelled: true, bookingId: a, storeCreditRefunded: 20 })
+      expect(done.answer).toMatchObject({ cancelled: true, bookingId: a, storeCreditRefunded: 20 })
       expect(await back(stripe, intent)).toEqual({ card: 0, storeCredit: 20, cash: 0 })
       expect(await parts(b)).toEqual(before)
       expect(await one('SELECT array_agg(status ORDER BY id) AS v FROM bookings WHERE id = ANY($1::uuid[])', [[b, c]])).toEqual(['confirmed', 'confirmed'])

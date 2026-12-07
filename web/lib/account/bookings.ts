@@ -9,7 +9,7 @@ import { pounds } from '@/lib/shop/money'
 
 import { GUEST_WAIVER_REMINDERS } from './presses'
 import { SECTION_PAGES } from './sections'
-import { ACCOUNT_DETAILS_COPY, ACCOUNT_BOOKINGS_COPY as COPY } from './words'
+import { ACCOUNT_CANCEL_COPY, ACCOUNT_DETAILS_COPY, ACCOUNT_BOOKINGS_COPY as COPY } from './words'
 
 // W92a: what the account's Bookings and Events pages draw, made from the Worker's customer reads (contracts/customer-
 // account.ts) and nothing else. Words only: every figure is the Worker's (Postgres's sums), written the site's one way
@@ -19,8 +19,10 @@ import { ACCOUNT_DETAILS_COPY, ACCOUNT_BOOKINGS_COPY as COPY } from './words'
 // Every date is WQ69's ("08:00 - Thursday 12 November"): the frames that write a year (Booking Past, Event Past, and the
 // components' own words) are older than WQ69 (W92a report). The change buttons Figma draws on a detail page (Move,
 // Cancel, Add add-ons, Add Guest) and the words that go with them (the cut-off note) are their own slices' (W92f, W92l,
-// W92m; Add Guest WQ195): none is made here. The lists' intros offer a change only once its press is built (WQ198,
-// lib/account/presses.ts). W92e: Resend waiver email and its WaiverNote are (`waiverResends`, `waiverNoteWords`).
+// W92m; Add Guest WQ195): W92f's Cancel and its note are lib/account/cancel.ts's. The lists' intros offer a change only
+// once its press is built (WQ198, lib/account/presses.ts). W92e: Resend waiver email and its WaiverNote are
+// (`waiverResends`, `waiverNoteWords`). W92f: a cancelled booking's Payment section ends with what came back
+// (`cameBackRows`).
 
 /** How an order paid, in money: an event booking's payment, and a session booking's less its credits. */
 type CustomerPayment = CustomerEventBookingDetail['payments'][number]
@@ -40,7 +42,7 @@ export const eventBookingAddress = (eventBookingId: string): string => `${SECTIO
 export const orderAddress = (orderId: string): string => `${SECTION_PAGES.orders.path}/${encodeURIComponent(orderId)}`
 
 /** Whether a figure is more than nothing, asked of its digits: the site does no sums on money. */
-const someMoney = (money: string): boolean => /[1-9]/.test(money)
+export const someMoney = (money: string): boolean => /[1-9]/.test(money)
 
 const joined = (parts: Array<string | null>): string => parts.filter((part): part is string => Boolean(part)).join(' - ')
 
@@ -180,8 +182,8 @@ export function waiverNoteWords(resends: WaiverResendView[], event: boolean, rem
 /** The press under the WaiverNote: "Resend waiver email" (drawn); with more than one guest to sign, one each, named (not drawn). */
 export const resendWaiverWords = (resend: WaiverResendView, many: boolean): string => (many ? ACCOUNT_DETAILS_COPY.resendWaiverTo(resend.firstName) : ACCOUNT_DETAILS_COPY.resendWaiver)
 
-/** "store credit", "store credit and gift card", "store credit, gift card and Visa •••• 4444". */
-function listed(parts: string[]): string {
+/** "store credit", "store credit and gift card", "store credit, gift card and Visa •••• 4444"; W92f: "Jim and Ann". */
+export function listed(parts: readonly string[]): string {
   if (parts.length <= 1) return parts[0] ?? ''
   return `${parts.slice(0, -1).join(', ')}${COPY.and}${parts[parts.length - 1]}`
 }
@@ -225,6 +227,23 @@ function paymentRows<Payment extends CustomerPayment>(payments: Payment[], paidO
 }
 
 /**
+ * W92f (the W92a report's 9, "refunds aren't shown"; not drawn): a cancelled booking's Payment section ends with what
+ * came back with its cancel, in the Cancel booking popup's words: "Added to your store credit £25", "Session credit
+ * Returned", and the add-on credits given back. Money back to a card isn't among them (the Worker's `cameBack` doesn't
+ * give it: the brief's "store credit and credits").
+ */
+function cameBackRows(cameBack: { storeCredit: string | null; credit?: string | null; addOnCredits?: number } | null): DetailRowView[] {
+  if (!cameBack) return []
+  return [
+    ...(cameBack.storeCredit !== null && someMoney(cameBack.storeCredit)
+      ? [{ key: 'came-back-store-credit', label: ACCOUNT_CANCEL_COPY.addedToStoreCredit, status: null, value: pounds(cameBack.storeCredit) }]
+      : []),
+    ...(cameBack.credit ? [{ key: 'came-back-credit', label: ACCOUNT_CANCEL_COPY.sessionCredit, status: null, value: ACCOUNT_CANCEL_COPY.returned }] : []),
+    ...((cameBack.addOnCredits ?? 0) > 0 ? [{ key: 'came-back-add-on-credits', label: ACCOUNT_CANCEL_COPY.addOnCredits, status: null, value: ACCOUNT_CANCEL_COPY.returned }] : []),
+  ]
+}
+
+/**
  * A place's waiver note, as the frames draw them (lib/confirmation/order.ts, `accountWaiverNote`; W92b's order page
  * writes them the same): the account holder's signed "(Waiver accepted)", a guest's "(Waiver signed)"; unsigned before
  * the visit "(Waiting on waiver)"; unsigned after it, where the guest's link went (Event Past) or nothing.
@@ -264,7 +283,7 @@ export function bookingDetail(booking: CustomerBookingDetail): BookingDetailView
       { key: 'people', title: COPY.whosComing, rows: people },
       // Not drawn: a booking with no add-ons has no Add-ons section (its Add Add-on button is W92l's).
       ...(addons.length > 0 ? [{ key: 'addons' as const, title: COPY.addOnsTitle, rows: addons }] : []),
-      { key: 'payment', title: COPY.payment, rows: paymentRows(booking.payments, orderPaidWords, paidWords(booking.paid), booking.payBy) },
+      { key: 'payment', title: COPY.payment, rows: [...paymentRows(booking.payments, orderPaidWords, paidWords(booking.paid), booking.payBy), ...cameBackRows(booking.cameBack)] },
     ],
     pictureOf: booking.sanityServiceTypeId ? { kind: 'session', id: booking.sanityServiceTypeId } : null,
     calendar: booking.calendar,
@@ -301,7 +320,7 @@ export function eventBookingDetail(booking: CustomerEventBookingDetail, intro: s
     sections: [
       { key: 'people', title: COPY.whosComing, rows: people },
       // Money only: no credit pays for an event (WQ197).
-      { key: 'payment', title: COPY.payment, rows: paymentRows(booking.payments, (payment) => pounds(payment.amount), pounds(booking.paid), null) },
+      { key: 'payment', title: COPY.payment, rows: [...paymentRows(booking.payments, (payment) => pounds(payment.amount), pounds(booking.paid), null), ...cameBackRows(booking.cameBack)] },
     ],
     pictureOf: booking.sanityEventId ? { kind: 'event', id: booking.sanityEventId } : null,
     calendar: booking.calendar,

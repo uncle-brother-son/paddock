@@ -29,12 +29,18 @@
 // 24-hour test (startsWithinRealHours, as bookings/cancel.ts); each change's own rule decides again under the booking's
 // lock when it is pressed, with its own words. An event booking's cancel is offered by the event's own rule (Q43:
 // event_cancellation_quote, the function the cancel itself asks), whole booking only (WQ196).
+//
+// W92f (the W92a report's 9): a cancelled booking's page says what came back with its cancel (`cameBack`: store credit
+// as the Store credit page counts it, a session credit given back, add-on credits; never a card refund: the brief asks
+// for store credit and credits), and an event booking's page what its cancel would add to store credit now
+// (`cancelStoreCredit`, the cancel's own figure).
 import 'server-only'
 import type { CustomerBooking, CustomerBookingDetail, CustomerBookingsOutput, CustomerEventBooking, CustomerEventBookingDetail, CustomerEventBookingsOutput } from '@/contracts'
 import type { Queryable } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import { isUuid } from '@/server/rules/admin/locks'
 import { addonLinesOfBookings, getBookingDetail, getBookingRow, guestsOfBookings, listBookings, type BookingReader } from '@/server/rules/bookings/admin'
+import { BOOKING_CANCELLED, BOOKING_CANCELLED_CREDIT } from '@/server/rules/bookings/refunds'
 import { EXTRA_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
 import { calendarFacts, ORDER_PAID_BY_CARD_SQL } from '@/server/rules/orders/order-view'
 import { londonIso } from '@/server/rules/shop/events'
@@ -206,6 +212,41 @@ const bookingPaymentOf = (row: BookingPaymentRow): CustomerBookingDetail['paymen
   addOnCredits: row.addon_credits,
 })
 
+/**
+ * W92f (the W92a report's 9): what came back with a cancelled booking's cancel. The store credit as the Store credit
+ * page counts it (account-money.ts: a refund for the booking given at or after its cancel); the session credit and the
+ * add-on credits from the cancel's own row (bookings/refunds.ts, cancelActionRow: `creditUsableAgain` on Cancel & return
+ * credit, `creditsReturned`), its latest. A card refund isn't read. `$1`: the booking; `$2`: the customer.
+ */
+const CAME_BACK_SQL = `
+SELECT (SELECT sum(s.amount) FROM store_credit_transactions s
+         WHERE s.booking_id = b.id AND s.reason = 'refund' AND s.created_at >= b.cancelled_at)::numeric(10,2)::text AS store_credit,
+       CASE WHEN c.action = '${BOOKING_CANCELLED_CREDIT}' AND c.details->>'creditUsableAgain' = 'true'
+             AND b.redemption_source IN ('membership_credit', 'session_pass_credit') THEN b.redemption_source END AS credit,
+       COALESCE((c.details->>'creditsReturned')::int, 0) AS add_on_credits
+  FROM bookings b
+  LEFT JOIN LATERAL (
+    SELECT a.action, a.details FROM audit_log a
+     WHERE a.entity_type = 'booking' AND a.entity_id = b.id::text AND a.action IN ('${BOOKING_CANCELLED}', '${BOOKING_CANCELLED_CREDIT}')
+     ORDER BY a.at DESC, a.id DESC LIMIT 1
+  ) c ON true
+ WHERE b.id = $1::uuid AND b.customer_id = $2::uuid AND b.status = 'cancelled'`
+
+interface CameBackRow {
+  store_credit: string | null
+  credit: string | null
+  add_on_credits: number
+}
+
+const CREDITS = ['membership_credit', 'session_pass_credit'] as const
+
+/** What came back as the contract has it: a credit the contract doesn't name is none. */
+const cameBackOf = (row: CameBackRow): NonNullable<CustomerBookingDetail['cameBack']> => ({
+  storeCredit: row.store_credit,
+  credit: CREDITS.find((credit) => credit === row.credit) ?? null,
+  addOnCredits: row.add_on_credits,
+})
+
 type GuestRow = Awaited<ReturnType<typeof guestsOfBookings>>[number]
 type AddonLineRow = Awaited<ReturnType<typeof addonLinesOfBookings>>[number]
 type BookingRow = Awaited<ReturnType<typeof listBookings>>[number]
@@ -317,12 +358,15 @@ export async function readCustomerBooking(db: Queryable, bookingId: string, cust
   // start_time is its stored London digits, as startsWithinRealHours reads them.
   const open = row.status === 'confirmed' && row.checked_in_at === null
   const before = (hours: number): boolean => open && !startsWithinRealHours(row.start_time, hours)
+  // W92f: what came back, on a cancelled booking only.
+  const cameBack = booking.tag === 'cancelled' ? (await db.query<CameBackRow>(CAME_BACK_SQL, [bookingId, customerId]))[0] : undefined
   return {
     ...booking,
     places,
     payments,
     cutoffs: { moveOrCancel: facts.move_or_cancel_until, addOns: facts.add_ons_until },
     offers: { move: before(MOVE_OR_CANCEL_HOURS) && booking.type === 'public', cancel: before(MOVE_OR_CANCEL_HOURS), addOns: before(ADD_ONS_HOURS) },
+    cameBack: cameBack ? cameBackOf(cameBack) : null,
   }
 }
 
@@ -418,8 +462,24 @@ SELECT o.id, 'PAD-' || o.order_number AS order_number,
    AND EXISTS (SELECT 1 FROM order_line_items l WHERE l.order_id = o.id AND l.event_booking_id = $1::uuid AND l.item_type = 'event')
  ORDER BY o.created_at, o.id`
 
-/** The event's own cancel rule (Q43), the function the cancel itself asks: whole booking (WQ196). `$1`: the event booking. */
-const EVENT_CANCEL_QUOTE_SQL = 'SELECT public.event_cancellation_quote($1::uuid, NULL) AS quote'
+/**
+ * The event's own cancel rule (Q43), the function the cancel itself asks: whole booking (WQ196). W92f: with its figure
+ * in pounds and pence, what the customer's cancel would add to store credit (customer/cancels.ts gives the quote's
+ * `value`, all of it to store credit). `$1`: the event booking.
+ */
+const EVENT_CANCEL_QUOTE_SQL = `SELECT q.quote, ((q.quote->>'value')::numeric)::numeric(10,2)::text AS value
+  FROM (SELECT public.event_cancellation_quote($1::uuid, NULL) AS quote) q`
+
+/**
+ * W92f: the store credit given with a cancelled event booking's cancel, as the Store credit page counts it
+ * (account-money.ts: a refund naming the event booking, given at or after its cancel). `$1`: the event booking;
+ * `$2`: the customer.
+ */
+const EVENT_CAME_BACK_SQL = `
+SELECT (SELECT sum(s.amount) FROM store_credit_transactions s
+         WHERE s.event_booking_id = eb.id AND s.reason = 'refund' AND s.created_at >= eb.cancelled_at)::numeric(10,2)::text AS store_credit
+  FROM event_bookings eb
+ WHERE eb.id = $1::uuid AND eb.customer_id = $2::uuid`
 
 /** L-A17: cancelled (by the customer, staff, or the club's whole-event cancel), then past once the event has started. */
 function eventTagOf(row: EventBookingRow): CustomerEventBooking['tag'] {
@@ -467,11 +527,14 @@ export async function readCustomerEventBooking(db: Queryable, eventBookingId: st
   if (!row) throw missing()
   const places = await db.query<EventPlaceRow>(EVENT_PLACES_SQL, [eventBookingId, customerId])
   const payments = (await db.query<PaymentRow>(EVENT_PAYMENTS_SQL, [eventBookingId, customerId])).map(paymentOf)
-  const quote = (await db.query<{ quote: Record<string, unknown> | null }>(EVENT_CANCEL_QUOTE_SQL, [eventBookingId]))[0]?.quote ?? null
+  const asked = (await db.query<{ quote: Record<string, unknown> | null; value: string | null }>(EVENT_CANCEL_QUOTE_SQL, [eventBookingId]))[0]
+  const quote = asked?.quote ?? null
   const booking = eventBookingOf(row)
   // WQ196: whole booking only. The event's own answer (Q43), on a booking still confirmed, with no place checked in.
   const cancel =
     booking.tag === 'upcoming' && row.status === 'confirmed' && !row.checked_in && quote?.['ok'] === true && quote['before_cutoff'] === true && quote['event_cancelled'] !== true
+  // W92f: what came back, on a cancelled event booking only.
+  const cameBack = booking.tag === 'cancelled' ? (await db.query<{ store_credit: string | null }>(EVENT_CAME_BACK_SQL, [eventBookingId, customerId]))[0] : undefined
   // W92e: Resend waiver email on a confirmed booking of an event still to come, as the waiver email rule sends it
   // (waivers/staff-waiver-email.ts): a guest's place with something to sign (the disclaimer the event asks for, or its
   // own waiver at its current version) and an email.
@@ -492,5 +555,7 @@ export async function readCustomerEventBooking(db: Queryable, eventBookingId: st
     payments,
     cancelUntil: row.cancel_until,
     offers: { cancel },
+    cancelStoreCredit: cancel ? (asked?.value ?? null) : null,
+    cameBack: cameBack ? { storeCredit: cameBack.store_credit } : null,
   }
 }

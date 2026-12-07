@@ -1,4 +1,5 @@
 import { customerBookingCancelOutputSchema, customerBookingCancelRouteInputSchema } from '@/contracts'
+import { sendOwedEmailsNow } from '@/server/email/resend'
 import { defineRoute } from '@/server/http/define-route'
 import { customerCancelPathOff } from '@/server/rules/customer/cancel-switch'
 import { cancelCustomerBooking } from '@/server/rules/customer/cancels'
@@ -11,6 +12,8 @@ import { cancelCustomerBooking } from '@/server/rules/customer/cancels'
  * amount the customer confirmed is required (`confirmed.storeCredit`, Q18). Idempotent: the same key gets the same
  * answer and never cancels twice. Off unless ORDER_SWITCH names `customer_cancels`, and `booking_changes` when money
  * goes back (as staff need for the same money).
+ * W92f: never a booking that has been checked in (L-A4). The cancel's emails (the customer's `booking_cancelled`, each
+ * guest's) are written in its transaction and sent after commit; the 5-minute schedule sends any this can't.
  */
 export const POST = defineRoute(
   { auth: 'customer', input: customerBookingCancelRouteInputSchema, output: customerBookingCancelOutputSchema, idempotent: true },
@@ -18,6 +21,8 @@ export const POST = defineRoute(
     const off = customerCancelPathOff(process.env.ORDER_SWITCH, (input.confirmed?.storeCredit ?? 0) > 0 ? 'booking_changes' : undefined)
     if (off) throw off
     const { bookingId, ...body } = input
-    return cancelCustomerBooking(db, bookingId, body, customer, requestId)
+    const { answer, emails } = await cancelCustomerBooking(db, bookingId, body, customer, requestId)
+    if (emails.length > 0) await sendOwedEmailsNow(db, { keys: emails })
+    return answer
   }
 )

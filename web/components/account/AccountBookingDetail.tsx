@@ -7,12 +7,14 @@ import { ToastHost, useToast, type ToastMessage } from '@/components/components/
 import { BackLink } from '@/components/ui/navigation/BackLink'
 import { ACCOUNT_ASKS, type AccountAsks } from '@/lib/account/api'
 import { bookingDetail, eventBookingDetail, pictureAskOf, pictureFor, resendWaiverWords, waiverNoteWords, type BookingDetailView, type WaiverResendView } from '@/lib/account/bookings'
+import { bookingCancelOf, bookingNoteOf, cancelCallsOf, cancelledToast, eventCancelOf, eventNoteOf, type CancelDoneView, type CancelView } from '@/lib/account/cancel'
 import { SECTION_PAGES } from '@/lib/account/sections'
 import { ACCOUNT_DETAILS_COPY, ACCOUNT_BOOKINGS_COPY as COPY } from '@/lib/account/words'
 import { ACCOUNT_WRITES, type AccountWrites } from '@/lib/account/writes'
 import type { AskPictures } from '@/lib/confirmation/pictures'
 
-import { AddToCalendar, Fault, HeadingKeepsFocus, Loading, PressLink, SecondaryLink } from './account-parts'
+import { AddToCalendar, Fault, focusHeading, HeadingKeepsFocus, Loading, PagePress, PressLink, SecondaryLink } from './account-parts'
+import { CancelPopup } from './CancelPopup'
 import { failedToast, useAccountPress } from './useAccountPress'
 import { useAccountRead, useCardPictures, type AccountReadState } from './useAccountRead'
 
@@ -56,26 +58,82 @@ function WaiverNote({ resends, event, token, writes, show }: PressProps & { rese
   )
 }
 
+/** W92f: the page's Cancel press while it is offered (lib/account/cancel.ts), and the note under the card's buttons. */
+type CancelProps = {
+  cancel: CancelView | null
+  footnote: string | null
+  /** Reads the booking again with the page left as it is meanwhile: after a cancel, or when the popup finds it changed. */
+  refresh: () => void
+}
+
 /**
  * Figma "Booking detail" and "Event booking" (Upcoming 1060:7473 / 1061:7499, Past 1122:14962 / 1315:28218; on a phone
  * 1176:15739, 1176:15873 / 1176:16239, 1315:28460), inside AccountShell: the BackLink, 32px on the BookingDetailCard.
- * Its buttons here are Add to calendar (upcoming) and View Order; Move, Cancel, Add add-ons and Add Guest are drawn too
- * and come with their own slices (W92a scope). W92e: the WaiverNote with Resend waiver email, under Who's coming, and
- * its toast. The states Figma doesn't draw (being read, not found, no answer) keep the BackLink, with a heading for a
- * screen reader. W92e4: once read, the card's heading takes the focus from that one if it had it (HeadingKeepsFocus).
+ * Its buttons here are Add to calendar (upcoming), Cancel (W92f) and View Order, in Figma's order; Move, Add add-ons and
+ * Add Guest are drawn too and come with their own slices (W92a scope). W92e: the WaiverNote with Resend waiver email,
+ * under Who's coming, and its toast. The states Figma doesn't draw (being read, not found, no answer) keep the BackLink,
+ * with a heading for a screen reader. W92e4: once read, the card's heading takes the focus from that one if it had it
+ * (HeadingKeepsFocus).
+ *
+ * W92f: Cancel opens the Cancel booking popup (CancelPopup). Once the cancel has gone through the popup closes, the
+ * toast says what came back, the booking is read again (the page as it was until the answer comes: then Cancelled, with
+ * what came back under Payment) and the card's heading takes the focus (the Cancel button that had it goes). The toast
+ * host is outside the card, so it stays while the booking is read again.
  */
 function DetailPage({
   words,
   state,
   retry,
+  refresh,
   view,
+  cancel,
+  footnote,
   askPictures,
   token,
   writes,
-}: PressProps & { words: DetailWords; state: AccountReadState<unknown>['status']; retry: () => void; view: BookingDetailView | null; askPictures: AskPictures }) {
+}: PressProps &
+  CancelProps & { words: DetailWords; state: AccountReadState<unknown>['status']; retry: () => void; view: BookingDetailView | null; askPictures: AskPictures }) {
   const pictures = useCardPictures(view ? pictureAskOf([view]) : null, askPictures)
   const { toast, show, close } = useToast()
   const page = useRef<HTMLDivElement>(null)
+
+  // W92f: the cancel the popup is for, kept while it slides away (the page's own goes once the booking is cancelled).
+  // The popup is drawn, shut, while the page offers Cancel, so it rises when pressed.
+  const [cancelling, setCancelling] = useState<CancelView | null>(null)
+  const [cancelOpen, setCancelOpen] = useState(false)
+  const popupFor = cancelling ?? cancel
+  // Once cancelled, the card's heading takes the focus: after the popup has given it back to the Cancel button (the
+  // popup's own closing, an effect of the popup's: React runs those before the page's), which goes once read again. The
+  // same when the popup closes after the page has stopped offering Cancel (a refusal read the booking again): the button
+  // it would give the focus back to has gone.
+  const [headingTurn, setHeadingTurn] = useState(0)
+  useEffect(() => {
+    if (headingTurn === 0) return
+    const heading = page.current?.querySelector('h1')
+    if (heading) focusHeading(heading)
+  }, [headingTurn])
+  // And when the Cancel button goes as the booking is read again (no longer offered: the popup found it changed) with
+  // the focus on it, the focus goes to the card's heading rather than being lost.
+  const offered = cancel !== null
+  const wasOffered = useRef(offered)
+  useEffect(() => {
+    const went = wasOffered.current && !offered
+    wasOffered.current = offered
+    if (!went || (document.activeElement !== null && document.activeElement !== document.body)) return
+    const heading = page.current?.querySelector('h1')
+    if (heading) focusHeading(heading)
+  }, [offered])
+  const onCancelled = (done: CancelDoneView) => {
+    setCancelOpen(false)
+    setHeadingTurn((turn) => turn + 1)
+    if (cancelling) show({ tone: 'success', words: cancelledToast(cancelling.kind, done) })
+    refresh()
+  }
+  const onCloseCancel = () => {
+    setCancelOpen(false)
+    if (!offered) setHeadingTurn((turn) => turn + 1)
+  }
+
   return (
     <div ref={page} data-account-detail={view?.type ?? 'loading'} className="flex flex-col items-start gap-32">
       <HeadingKeepsFocus page={page} />
@@ -89,15 +147,25 @@ function DetailPage({
               people: view.waiverResends.length > 0 ? <WaiverNote resends={view.waiverResends} event={view.type === 'event'} token={token} writes={writes} show={show} /> : null,
             }}
             actions={
-              view.calendar || view.order ? (
+              view.calendar || cancel || view.order ? (
                 <>
                   {view.calendar ? <AddToCalendar facts={view.calendar} /> : null}
+                  {cancel ? (
+                    <PagePress
+                      onPress={() => {
+                        setCancelling(cancel)
+                        setCancelOpen(true)
+                      }}
+                    >
+                      {cancel.button}
+                    </PagePress>
+                  ) : null}
                   {view.order ? <SecondaryLink href={view.order}>{COPY.viewOrder}</SecondaryLink> : null}
                 </>
               ) : null
             }
+            footnote={footnote}
           />
-          <ToastHost toast={toast} onClose={close} />
         </div>
       ) : (
         <div className="flex flex-col items-start gap-16">
@@ -111,6 +179,20 @@ function DetailPage({
           {state === 'fault' ? <Fault onRetry={retry} /> : null}
         </div>
       )}
+      <ToastHost toast={toast} onClose={close} />
+      {popupFor ? (
+        <CancelPopup
+          // A popup of its own for each booking: its press keys are that booking's.
+          key={`${popupFor.kind}:${popupFor.id}`}
+          open={cancelOpen}
+          view={popupFor}
+          calls={cancelCallsOf(writes, popupFor)}
+          token={token}
+          onClose={onCloseCancel}
+          onCancelled={onCancelled}
+          onStale={refresh}
+        />
+      ) : null}
     </div>
   )
 }
@@ -126,7 +208,7 @@ type DetailProps = {
 
 /** One session booking in the account (W92a), by its id from the address. */
 export function AccountBooking({ bookingId, askPictures, token, ask = ACCOUNT_ASKS.booking, writes = ACCOUNT_WRITES }: DetailProps & { bookingId: string; ask?: AccountAsks['booking'] }) {
-  const { state, retry } = useAccountRead((login) => ask(login, bookingId), `booking:${bookingId}`, token)
+  const { state, retry, refresh } = useAccountRead((login) => ask(login, bookingId), `booking:${bookingId}`, token)
   const view = state.status === 'answer' ? bookingDetail(state.answer) : null
   return (
     <DetailPage
@@ -139,7 +221,10 @@ export function AccountBooking({ bookingId, askPictures, token, ask = ACCOUNT_AS
       }}
       state={state.status}
       retry={retry}
+      refresh={refresh}
       view={view}
+      cancel={state.status === 'answer' ? bookingCancelOf(state.answer) : null}
+      footnote={state.status === 'answer' ? bookingNoteOf(state.answer) : null}
       askPictures={askPictures}
       token={token}
       writes={writes}
@@ -156,7 +241,7 @@ export function AccountEventBooking({
   ask = ACCOUNT_ASKS.eventBooking,
   writes = ACCOUNT_WRITES,
 }: DetailProps & { eventBookingId: string; askIntro: AskEventIntro; ask?: AccountAsks['eventBooking'] }) {
-  const { state, retry } = useAccountRead((login) => ask(login, eventBookingId), `event-booking:${eventBookingId}`, token)
+  const { state, retry, refresh } = useAccountRead((login) => ask(login, eventBookingId), `event-booking:${eventBookingId}`, token)
   const sanityEventId = state.status === 'answer' ? state.answer.sanityEventId : null
   const intro = useEventIntro(sanityEventId, askIntro)
   const view = state.status === 'answer' ? eventBookingDetail(state.answer, intro) : null
@@ -171,7 +256,10 @@ export function AccountEventBooking({
       }}
       state={state.status}
       retry={retry}
+      refresh={refresh}
       view={view}
+      cancel={state.status === 'answer' ? eventCancelOf(state.answer) : null}
+      footnote={state.status === 'answer' ? eventNoteOf(state.answer) : null}
       askPictures={askPictures}
       token={token}
       writes={writes}

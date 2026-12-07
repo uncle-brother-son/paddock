@@ -4,9 +4,13 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  AFTER_CUTOFF_EVENT,
   CANCELLED_BOOKING,
   CREDIT_ONLY_BOOKING,
   FREE_EVENT,
+  INSIDE_24_HOURS_BOOKING,
+  JUST_CANCELLED_BOOKING,
+  JUST_CANCELLED_EVENT,
   NO_UPCOMING_BOOKINGS,
   NO_UPCOMING_EVENTS,
   PAST_BOOKING,
@@ -141,16 +145,19 @@ describe('a list’s card (PurchaseCard, Summary=yes)', () => {
     expect([tabOf('past'), tabOf('upcoming'), tabOf(undefined), tabOf(['past']), tabOf('PAST')]).toEqual(['past', 'upcoming', 'upcoming', 'upcoming', 'upcoming'])
   })
 
-  it('WQ198: the intros offer only the presses built: none yet; cancel with W92f; move with W92m, after it', () => {
+  it('WQ198: the intros offer only the presses built: cancel with W92f (built); move with W92m, after it', () => {
     // W92d: and the Dashboard's Pay now (a Payment needed booking) with W92n.
-    expect(ACCOUNT_PRESSES).toEqual({ cancel: false, move: false, payBooking: false })
-    expect([COPY.bookingsIntro(ACCOUNT_PRESSES), COPY.eventsIntro(ACCOUNT_PRESSES)]).toEqual([null, 'Your event bookings.'])
-    const cancel = { cancel: true, move: false, payBooking: false }
-    expect([COPY.bookingsIntro(cancel), COPY.eventsIntro(cancel)]).toEqual(['Cancel a booking up to 24 hours before it starts.', 'Your event bookings. Cancel before each event’s cut-off for store credit.'])
+    expect(ACCOUNT_PRESSES).toEqual({ cancel: true, move: false, payBooking: false })
+    expect([COPY.bookingsIntro(ACCOUNT_PRESSES), COPY.eventsIntro(ACCOUNT_PRESSES)]).toEqual([
+      'Cancel a booking up to 24 hours before it starts.',
+      'Your event bookings. Cancel before each event’s cut-off for store credit.',
+    ])
+    const none = { cancel: false, move: false, payBooking: false }
+    expect([COPY.bookingsIntro(none), COPY.eventsIntro(none)]).toEqual([null, 'Your event bookings.'])
     expect(COPY.bookingsIntro({ cancel: true, move: true, payBooking: false })).toBe('Move or cancel a booking up to 24 hours before it starts.')
     expect(COPY.bookingsIntro({ cancel: false, move: true, payBooking: false })).toBeNull()
     // Paying for a booking offers nothing in the lists' intros.
-    expect([COPY.bookingsIntro({ ...ACCOUNT_PRESSES, payBooking: true }), COPY.eventsIntro({ ...ACCOUNT_PRESSES, payBooking: true })]).toEqual([null, 'Your event bookings.'])
+    expect([COPY.bookingsIntro({ ...none, payBooking: true }), COPY.eventsIntro({ ...none, payBooking: true })]).toEqual([null, 'Your event bookings.'])
   })
 })
 
@@ -197,14 +204,31 @@ describe('a booking’s page (BookingDetailCard)', () => {
     ])
   })
 
-  it('Cancelled (not drawn): no arrival words; under Past; how it was paid', () => {
+  it('Cancelled (not drawn): no arrival words; under Past; how it was paid; W92f: what came back, last', () => {
     const view = bookingDetail(CANCELLED_BOOKING)
     expect([view.tag, view.body, view.back]).toEqual(['Cancelled', null, '/account/bookings?tab=past'])
     expect(rowsOf(view, 'payment')).toEqual([
       ['Paid', '(Store credit and Mastercard •••• 4444)', '£25'],
       ['Order', null, 'PAD-10501'],
+      ['Added to your store credit', null, '£25'],
     ])
     expect(view.sections.map((section) => section.key)).toEqual(['people', 'payment'])
+  })
+
+  it('W92f: what came back with a cancel, in the popup’s words: store credit, a session credit, add-on credits; none of nothing', () => {
+    const cameBack = (back: CustomerBookingDetail['cameBack']) => rowsOf(bookingDetail({ ...CANCELLED_BOOKING, cameBack: back }), 'payment')?.slice(2)
+    expect(cameBack({ storeCredit: '18.50', credit: 'membership_credit', addOnCredits: 2 })).toEqual([
+      ['Added to your store credit', null, '£18.50'],
+      ['Session credit', null, 'Returned'],
+      ['Add-on credits', null, 'Returned'],
+    ])
+    expect(cameBack({ storeCredit: null, credit: 'session_pass_credit', addOnCredits: 0 })).toEqual([['Session credit', null, 'Returned']])
+    // A credit that came back but can't be used (the Worker's null), no store credit, £0: nothing to say.
+    expect(cameBack({ storeCredit: '0.00', credit: null, addOnCredits: 0 })).toEqual([])
+    expect(cameBack(null)).toEqual([])
+    // An event booking: its store credit.
+    const event = eventBookingDetail({ ...PAST_EVENT, tag: 'cancelled', cameBack: { storeCredit: '45.00' } }, null)
+    expect(event.sections.find((section) => section.key === 'payment')?.rows.at(-1)).toMatchObject({ label: 'Added to your store credit', value: '£45' })
   })
 
   it('Payment needed (G8): Pay by first under Payment, back to Upcoming', () => {
@@ -389,6 +413,9 @@ describe('the four reads', () => {
       expect(customerBookingDetailSchema.safeParse(booking).success, booking.bookingId).toBe(true)
     }
     for (const booking of [UPCOMING_EVENT, FREE_EVENT, PAST_EVENT]) expect(customerEventBookingDetailSchema.safeParse(booking).success, booking.eventBookingId).toBe(true)
+    // W92f: the reads after a cancel, and after its quote's refusal (the cancel stories).
+    for (const booking of [JUST_CANCELLED_BOOKING, INSIDE_24_HOURS_BOOKING]) expect(customerBookingDetailSchema.safeParse(booking).success, booking.tag).toBe(true)
+    for (const booking of [JUST_CANCELLED_EVENT, AFTER_CUTOFF_EVENT]) expect(customerEventBookingDetailSchema.safeParse(booking).success, booking.tag).toBe(true)
   })
 
   it('each answer is read through its own contract; one it doesn’t know is a fault', async () => {
@@ -501,6 +528,8 @@ describe('the pages’ own files', () => {
     ]) {
       expect(PAGES).toContain(file)
     }
+    // W92f's.
+    for (const file of ['components/account/CancelPopup.tsx', 'lib/account/cancel.ts']) expect(PAGES).toContain(file)
   })
 
   it('ask only this site, hold no server code, make no sum and log nothing', () => {
@@ -513,19 +542,25 @@ describe('the pages’ own files', () => {
     }
   })
 
-  it('batch 1 offers no change but W92e’s: nothing reads what a change would use; only W92e’s presses post, from one file, to the customer’s own routes', () => {
+  it('the pages offer no change but W92e’s and W92f’s: only the cancel reads what a change would use; only the presses post, from one file, to the customer’s own routes', () => {
     for (const file of PAGES) {
       const text = code(file)
-      // `offers` and `cutoffs` (and an event's `cancelUntil`) are for the change slices (W92f, W92l, W92m). W92c: a
-      // membership's minimum term `complete` is for its cancel (W92g).
-      expect(text, file).not.toMatch(/\.offers\b|\.cutoffs\b|\.cancelUntil\b|\.complete\b/)
-      // W92e: Save details, Save address, Save preferences and the resends (lib/account/writes.ts) post; nothing else.
+      // `offers` and `cutoffs` (and an event's `cancelUntil`) are for the change slices (W92l, W92m). W92c: a
+      // membership's minimum term `complete` is for its cancel (W92g). W92f: the cancel's own file reads the cancel's.
+      if (file === 'lib/account/cancel.ts') {
+        expect(text.match(/\.offers\.\w+|\.cutoffs\.\w+|\.cancelUntil\b/g)?.sort()).toEqual(['.cancelUntil', '.cancelUntil', '.cancelUntil', '.cutoffs.moveOrCancel', '.offers.cancel', '.offers.cancel', '.offers.cancel', '.offers.cancel'])
+        expect(text, file).not.toMatch(/\.complete\b/)
+      } else {
+        expect(text, file).not.toMatch(/\.offers\b|\.cutoffs\b|\.cancelUntil\b|\.complete\b/)
+      }
+      // W92e: Save details, Save address, Save preferences and the resends; W92f: the cancels and their quotes
+      // (lib/account/writes.ts) post; nothing else.
       if (file !== 'lib/account/writes.ts') expect(text, file).not.toMatch(/method: 'POST'|method: "POST"|\.post\(/)
     }
     const writes = code('lib/account/writes.ts')
     expect(writes.match(/method: '[A-Z]+'/g)).toEqual(["method: 'POST'"])
     const addresses = writes.match(/['`]\/api\/[^'`]*['`]/g) ?? []
-    expect(addresses).toHaveLength(6)
+    expect(addresses).toHaveLength(10)
     for (const address of addresses) expect(address).toMatch(/^['`]\/api\/v1\/customer\//)
   })
 

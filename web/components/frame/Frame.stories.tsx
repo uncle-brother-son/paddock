@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, userEvent, waitFor, within } from 'storybook/test'
 
+import { ToastHost, useToast } from '@/components/components/feedback/Toast'
 import { OverlayTexture } from '@/components/ui/media/Overlay'
 import { addToBag, BAG_STORAGE_KEY, bagStore } from '@/lib/shop/bag'
 
@@ -48,6 +49,50 @@ export const GlobalOnAPhone: Story = {
     await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
   },
 }
+
+/** W92f (WQ210): a page with a press that puts a toast up, as the account's pages do. */
+function PageWithAToast() {
+  const { toast, show, close } = useToast()
+  return (
+    <section className="flex min-h-dvh items-center justify-center">
+      <button type="button" onClick={() => show({ tone: 'success', words: 'Preferences saved' })}>
+        Show the toast
+      </button>
+      <ToastHost toast={toast} onClose={close} />
+    </section>
+  )
+}
+
+/**
+ * W92f (WQ210, Figma 1062:7950): the toast once it has slid in is over the header, 12 in from the window's top and
+ * right; as drawn, it covers the header's links while it is up, and nothing of the header is drawn over it.
+ */
+const toastOverTheHeader = (viewport: 'desktop' | 'mobile'): Story => ({
+  args: { children: <PageWithAToast /> },
+  globals: { viewport: { value: viewport, isRotated: false } },
+  play: async ({ canvas, canvasElement }) => {
+    await userEvent.click(canvas.getByRole('button', { name: 'Show the toast' }))
+    const toast = canvasElement.querySelector('[data-toast="success"]') as HTMLElement
+    const header = canvas.getByRole('banner')
+    await waitFor(() => expect(Math.round(window.innerWidth - toast.getBoundingClientRect().right)).toBe(12), { timeout: 3000 })
+    const [place, bar] = [toast.getBoundingClientRect(), header.getBoundingClientRect()]
+    await expect([Math.round(place.top), place.top < bar.bottom]).toEqual([12, true])
+    // Each corner of the toast, and its middle, is the toast's own: the header is under it.
+    for (const [x, y] of [
+      [place.left + 2, place.top + 2],
+      [place.right - 2, place.top + 2],
+      [place.left + 2, place.bottom - 2],
+      [place.right - 2, place.bottom - 2],
+      [(place.left + place.right) / 2, (place.top + place.bottom) / 2],
+    ] as const) {
+      await expect(toast.contains(document.elementFromPoint(x, y)), `${x}, ${y}`).toBe(true)
+    }
+  },
+})
+
+export const ToastOverTheHeader: Story = { name: 'A toast over the header', ...toastOverTheHeader('desktop') }
+
+export const ToastOverTheHeaderOnAPhone: Story = { name: 'A toast over the header, on a phone', ...toastOverTheHeader('mobile') }
 
 /** The checkout's frame: its own header and footer (a prop until the checkout route exists). */
 export const Checkout: Story = {

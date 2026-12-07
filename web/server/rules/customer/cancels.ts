@@ -7,6 +7,8 @@
 // A quote answers what a cancel would give and, in `blocked`, why it can't be made now; it is refused only for a
 // booking that isn't the customer's (as not found) or a place that isn't on it. A cancel is refused with the same
 // reasons and words, and with the quote as it now stands when the amount confirmed is missing or has changed (Q18).
+// W92f: a cancel also answers the keys of the emails it queued (`CustomerCancelDone`), which its route sends after
+// commit; and a booking that has been checked in is refused (L-A4, `checked_in`).
 import 'server-only'
 import type {
   CustomerBookingCancelInput,
@@ -25,6 +27,15 @@ import { cancelEventPlacesForCustomer, quoteEventPlacesCancelForCustomer } from 
 import { CUSTOMER_BOOKING_REFUSAL_WORDS, CUSTOMER_CANCEL_WORDS, CUSTOMER_EVENT_REFUSAL_WORDS } from './cancel-words'
 
 const round2 = (n: number): number => Math.round(n * 100) / 100
+
+/**
+ * W92f: a cancel's answer for the customer, and the keys of the emails it queued in its own transaction (the
+ * customer's, each guest's), which the route sends once it has committed. The keys never go to the website.
+ */
+export interface CustomerCancelDone<Answer> {
+  answer: Answer
+  emails: string[]
+}
 
 type Words = Readonly<Record<string, string>>
 
@@ -59,20 +70,26 @@ function confirmedStoreCredit(input: { confirmed?: { storeCredit?: number | unde
 /** POST /api/v1/customer/bookings/:bookingId/cancel/quote. */
 export async function quoteCustomerBookingCancel(db: Db, bookingId: string, customer: CustomerContext): Promise<CustomerBookingCancelQuote> {
   try {
-    const { quote, returnsCredit } = await quoteCancelForCustomer(db, bookingId, customer.customerId)
+    const { quote, returnsCredit, creditUsableAgain } = await quoteCancelForCustomer(db, bookingId, customer.customerId)
     const blocked = quote.blocked ? inWords(quote.blocked.reason, CUSTOMER_BOOKING_REFUSAL_WORDS) : null
-    return { bookingId, canCancel: blocked === null, storeCredit: blocked ? 0 : round2(quote.refund + quote.addonsRefund), creditReturned: returnsCredit, blocked }
+    return { bookingId, canCancel: blocked === null, storeCredit: blocked ? 0 : round2(quote.refund + quote.addonsRefund), creditReturned: returnsCredit, creditUsableAgain, blocked }
   } catch (err) {
     throw forCustomer(err, CUSTOMER_BOOKING_REFUSAL_WORDS)
   }
 }
 
 /** POST /api/v1/customer/bookings/:bookingId/cancel: the whole booking, everything paid to store credit, the credit back. */
-export async function cancelCustomerBooking(db: Db, bookingId: string, input: CustomerBookingCancelInput, customer: CustomerContext, requestId: string): Promise<CustomerBookingCancelOutput> {
+export async function cancelCustomerBooking(
+  db: Db,
+  bookingId: string,
+  input: CustomerBookingCancelInput,
+  customer: CustomerContext,
+  requestId: string
+): Promise<CustomerCancelDone<CustomerBookingCancelOutput>> {
   const total = confirmedStoreCredit(input)
   try {
     const done = await cancelForCustomer(db, bookingId, { id: customer.customerId, total }, requestId)
-    return {
+    const answer: CustomerBookingCancelOutput = {
       cancelled: true,
       bookingId,
       storeCreditRefunded: done.storeCreditRefunded,
@@ -81,6 +98,7 @@ export async function cancelCustomerBooking(db: Db, bookingId: string, input: Cu
       creditUsableAgain: done.creditUsableAgain,
       addonCreditsReturned: done.addonCreditsReturned,
     }
+    return { answer, emails: done.emails }
   } catch (err) {
     // Q18: the amount has changed. Nothing was cancelled; the quote is read again, as it now stands.
     const changed = err instanceof ApiError && reasonOf(err) === 'refund_changed'
@@ -116,11 +134,17 @@ export async function quoteCustomerEventCancel(db: Db, eventBookingId: string, a
 }
 
 /** POST /api/v1/customer/event-bookings/:eventBookingId/cancel: chosen places, or the whole booking, to store credit. */
-export async function cancelCustomerEventPlaces(db: Db, eventBookingId: string, input: CustomerEventCancelInput, customer: CustomerContext, requestId: string): Promise<CustomerEventCancelOutput> {
+export async function cancelCustomerEventPlaces(
+  db: Db,
+  eventBookingId: string,
+  input: CustomerEventCancelInput,
+  customer: CustomerContext,
+  requestId: string
+): Promise<CustomerCancelDone<CustomerEventCancelOutput>> {
   const refund = confirmedStoreCredit(input)
   try {
     const done = await cancelEventPlacesForCustomer(db, eventBookingId, { attendeeIds: input.attendeeIds, confirmed: { refund } }, { id: customer.customerId }, requestId)
-    return {
+    const answer: CustomerEventCancelOutput = {
       cancelled: true,
       eventBookingId,
       places: done.places,
@@ -129,6 +153,7 @@ export async function cancelCustomerEventPlaces(db: Db, eventBookingId: string, 
       bookingCancelled: done.booking?.status === 'cancelled',
       placesLeft: done.booking?.places ?? 0,
     }
+    return { answer, emails: done.emails }
   } catch (err) {
     const changed = err instanceof ApiError && reasonOf(err) === 'figures_changed'
     throw forCustomer(err, CUSTOMER_EVENT_REFUSAL_WORDS, changed ? await quoteCustomerEventCancel(db, eventBookingId, input.attendeeIds, customer).catch(() => undefined) : undefined)

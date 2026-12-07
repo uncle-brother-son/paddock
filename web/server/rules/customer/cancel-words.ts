@@ -19,6 +19,8 @@ export const CUSTOMER_CANCEL_WORDS = {
    * guests': cancelling it online would lose the pass session).
    */
   cannotCancelOnline: "We can't cancel this booking online. Please get in touch and we'll help.",
+  /** W92f (L-A4): the booking has been checked in at the Paddock (the lead's draft; no refusal is drawn). */
+  checkedIn: "This booking has already been checked in, so it can't be cancelled online. Please get in touch if you need help.",
   /** A payment for the booking is being taken or checked (a card payment at the club, or one still going through). */
   paymentOpen: "A payment for this booking is still going through, so it can't be cancelled just now. Please try again in a few minutes, or get in touch.",
   /** A refund on the booking is still being checked. */
@@ -38,8 +40,11 @@ export const CUSTOMER_CANCEL_WORDS = {
   placeNotFound: "One of those places isn't on this booking.",
   placeAlreadyCancelled: 'One of those places has already been cancelled.',
   nothingToCancel: 'There are no places left to cancel on this booking.',
-  /** A place whose guest has arrived and been checked in. */
-  placeCheckedIn: "One of those places has already been checked in at the event, so it can't be cancelled.",
+  /**
+   * A place whose guest has arrived and been checked in. W92f: worded for the whole booking, the only cancel the
+   * website offers (WQ196); still true of chosen places (the lead's draft).
+   */
+  placeCheckedIn: "Someone on this booking has already been checked in at the event, so it can't be cancelled online. Please get in touch if you need help.",
   choosePlace: 'Choose at least one place to cancel.',
   /** The club cancelled the event: its own cancel gives the money back. */
   eventCancelled: "This event has been cancelled by the club, so you don't need to cancel your booking. Please get in touch if you have a question about your refund.",
@@ -62,6 +67,7 @@ export const CUSTOMER_BOOKING_REFUSAL_WORDS: Readonly<Record<string, string>> = 
   booking_not_found: CUSTOMER_CANCEL_WORDS.bookingNotFound,
   already_cancelled: CUSTOMER_CANCEL_WORDS.alreadyCancelled,
   not_cancellable: CUSTOMER_CANCEL_WORDS.notCancellable,
+  checked_in: CUSTOMER_CANCEL_WORDS.checkedIn,
   within_24_hours: CUSTOMER_CANCEL_WORDS.within24Hours,
   pass_session_not_returned: CUSTOMER_CANCEL_WORDS.cannotCancelOnline,
   // The reasons a payment still open on the booking answers with (bookings/money-in.ts, paymentOpenRefusal). W89c: and

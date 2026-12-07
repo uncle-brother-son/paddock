@@ -13,9 +13,9 @@ export const ACCOUNT_BOOKINGS_COPY = {
   // --- The two lists.
   bookingsTitle: 'Bookings',
   /**
-   * WQ198: the line under Bookings offers only the presses that are built (lib/account/presses.ts): none yet, so no
-   * line. Once cancel is (W92f), "Cancel a booking up to 24 hours before it starts." (not drawn: Figma's line without
-   * "Move or"); once move is too (W92m), Figma's own.
+   * WQ198: the line under Bookings offers only the presses that are built (lib/account/presses.ts). With cancel (W92f),
+   * "Cancel a booking up to 24 hours before it starts." (not drawn: Figma's line without "Move or"); once move is too
+   * (W92m), Figma's own.
    */
   bookingsIntro: (built: AccountPresses): string | null =>
     built.cancel ? (built.move ? 'Move or cancel a booking up to 24 hours before it starts.' : 'Cancel a booking up to 24 hours before it starts.') : null,
@@ -126,6 +126,84 @@ export const ACCOUNT_BOOKINGS_COPY = {
   /** Only when the Worker gave no words of its own (an address that is no booking's): its own sentence otherwise. */
   bookingNotFound: 'We couldn’t find that booking.',
   eventBookingNotFound: 'We couldn’t find that event booking.',
+} as const
+
+/**
+ * W92f: cancelling online, as Figma types it (02 Designs - Stage 1: Cancel booking 1135:10658, on a phone 1177:20436,
+ * over its page 1135:10963; the detail cards' buttons and notes, 1060:7473 and 1061:7499; the toasts on a phone,
+ * 1180:24451). The event's popup isn't drawn (G9; WQ196: the session popup's layout with the event's words). Words
+ * Figma doesn't give are marked "Not drawn" and listed in the W92f report (WQ139: the lead drafts them, Wayne approves
+ * on the preview). A refusal is the Worker's own words (server/rules/customer/cancel-words.ts), shown as they come.
+ * Money is written as WQ123 has it everywhere ("£18", where Figma types "£18.00").
+ */
+export const ACCOUNT_CANCEL_COPY = {
+  // --- The detail cards' buttons (Button Type=secondary, Big=No), as typed.
+  cancelBooking: 'Cancel Booking',
+  cancelEventBooking: 'Cancel event booking',
+  /**
+   * The note under a booking's buttons (CardFooter). Drawn: "You can move or cancel until 08:00 on Wednesday 11 November,
+   * 24 hours before your session. You can add add-ons until 06:00 on Thursday 12 November." Its move and add-on words
+   * wait for those presses (W92m, W92l; WQ198), so until then, not drawn: the cancel's sentence alone.
+   */
+  bookingNote: (until: string): string => `You can cancel until ${until}, 24 hours before your session.`,
+  /**
+   * The note under an event booking's buttons. Drawn: "You can cancel until 16:00 on Friday 25 December, 48 hours before
+   * the event. £45.00 will be added to your store credit." Not drawn: a cut-off that is no whole number of hours before
+   * the event (its start, when it has none: Q43) says when alone; nothing to give back, no second sentence.
+   */
+  eventNote: (until: string, hours: number | null, storeCredit: string | null): string =>
+    [
+      hours === null ? `You can cancel until ${until}.` : `You can cancel until ${until}, ${hours === 1 ? '1 hour' : `${hours} hours`} before the event.`,
+      ...(storeCredit ? [`${storeCredit} will be added to your store credit.`] : []),
+    ].join(' '),
+
+  // --- The popup (Cancel booking 1135:10658).
+  title: 'Cancel booking',
+  /** ModalHeader's Close (Label 12 shows it in capitals). */
+  close: 'Close',
+  /** Not drawn (G9): the event popup's title, its button's words. */
+  eventTitle: 'Cancel event booking',
+  /** "Cancel Contrast Therapy at 08:00 on Thursday 12 November for 2 people?"; an event's the same way (not drawn). */
+  question: (name: string, at: string | null, people: string): string => (at ? `Cancel ${name} at ${at} for ${people}?` : `Cancel ${name} for ${people}?`),
+  addedToStoreCredit: 'Added to your store credit',
+  sessionCredit: 'Session credit',
+  returned: 'Returned',
+  /** Not drawn: a cancelled booking's add-on credits given back (its Payment section; the popup names none). */
+  addOnCredits: 'Add-on credits',
+  /** Not drawn: the session credit the booking used can't be used again (W92f's quote says so). */
+  notReturned: 'Not returned',
+  storeCreditNote: 'Store credit never expires and can be used on anything at checkout.',
+  /** "We’ll let Jim know the booking is cancelled."; two or more (not drawn) named as a list is ("Jim and Ann"). */
+  letThemKnow: (names: string): string => `We’ll let ${names} know the booking is cancelled.`,
+  /** Not drawn: why the session credit isn't returned. */
+  membershipCreditLost: 'The month your session credit came from has ended, so it can’t be used again.',
+  /** Not drawn. */
+  passCreditLost: 'The pass your session came from has expired, so the session can’t be used again.',
+  confirm: 'Cancel booking',
+  /** Not drawn (G9): the event popup's. */
+  confirmEvent: 'Cancel event booking',
+  keep: 'Keep booking',
+
+  // --- The popup's states Figma doesn't draw (all Not drawn).
+  /** For a screen reader while the quote is read (the loading ring shows it). */
+  checking: 'Checking what you’d get back',
+  /** For a screen reader while the cancel is on its way (the button's loading ring shows it). */
+  cancelling: 'Cancelling your booking',
+  /** The quote couldn't be read. */
+  noQuote: 'We couldn’t check this booking just now. Please try again.',
+  tryAgain: 'Try again',
+  /** The cancel got no answer (sent again, it keeps its key: the Worker answers what it did, never a second cancel). */
+  noAnswer: 'We couldn’t confirm the cancel just now. Please try again.',
+
+  // --- Toasts (Toast 1241:27194, on the phone sheet 1180:24451: 1180:24472, "Booking cancelled. £18.00 added to your
+  // store credit").
+  bookingCancelled: 'Booking cancelled',
+  /** Not drawn. */
+  eventBookingCancelled: 'Event booking cancelled',
+  /** "… £18 added to your store credit". */
+  storeCreditAdded: (money: string): string => `${money} added to your store credit`,
+  /** Not drawn: no store credit came back, but the session credit is back to use. */
+  creditBack: 'Your session credit is back',
 } as const
 
 /**

@@ -110,9 +110,8 @@ export const Upcoming: Story = {
   play: async ({ canvas, canvasElement }) => {
     const heading = await canvas.findByRole('heading', { level: 1, name: 'Events' })
     await fontIn(heading)
-    // WQ198: Figma's words without their cancel sentence until cancel is built (W92f).
-    await expect(gap(heading, canvas.getByText('Your event bookings.'))).toBe(16)
-    await expect(canvas.queryByText(/cut-off for store credit/)).toBeNull()
+    // WQ198: Figma's words with their cancel sentence, now cancel is built (W92f).
+    await expect(gap(heading, canvas.getByText('Your event bookings. Cancel before each event’s cut-off for store credit.'))).toBe(16)
     await expect(canvas.getByRole('radio', { name: 'Upcoming (2)' })).toBeChecked()
     await expect(canvas.getByRole('radio', { name: 'Past (1)' })).not.toBeChecked()
     const [first, second] = cards(canvasElement) as [HTMLElement, HTMLElement]
@@ -132,6 +131,7 @@ export const Upcoming: Story = {
     const more = canvas.getByRole('link', { name: 'Browse New events' })
     await expect(more).toHaveAttribute('href', EVENTS_LIST)
     await expect(gap(second, more)).toBe(32)
+    // W92f: Cancel is on the event booking's own page, not the list.
     await expect(canvas.queryByRole('button', { name: /cancel/i })).toBeNull()
   },
 }
@@ -222,9 +222,10 @@ export const NoEventsPage: Story = {
 
 /**
  * Event booking, Upcoming (1061:7499): Back to events; the event's picture and its own words (Sanity); Who's coming
- * (your member place, both waivers signed; Jim's still to come); Payment. Add to calendar and View Order: Cancel event
- * booking (WQ196, whole booking only) and the cut-off note are later slices'. W92e: the WaiverNote under Who's coming,
- * 16 under its rows, and 4 under it (the event's frame, 1175:14421) Resend waiver email.
+ * (your member place, both waivers signed; Jim's still to come); Payment. Add to calendar, Cancel event booking (W92f;
+ * WQ196, the whole booking) and View Order, with the cut-off note 16 under them (Figma's words, the money as WQ123 has
+ * it). W92e: the WaiverNote under Who's coming, 16 under its rows, and 4 under it (the event's frame, 1175:14421) Resend
+ * waiver email.
  */
 export const EventUpcoming: Story = {
   name: 'Event booking, Upcoming',
@@ -249,7 +250,10 @@ export const EventUpcoming: Story = {
     await expect(payment.getByText('PAD-10483')).toBeVisible()
     await expect(canvas.getByRole('button', { name: 'Add to calendar' })).toBeVisible()
     await expect(canvas.getByRole('link', { name: 'View Order' })).toHaveAttribute('href', '/account/orders/order-6')
-    await expect(canvas.queryByRole('button', { name: /cancel/i })).toBeNull()
+    const actions = card.querySelector('[data-detail-actions]') as HTMLElement
+    await expect([...actions.children].map((press) => press.textContent)).toEqual(['Add to calendar', 'Cancel event booking', 'View Order'])
+    const note = canvas.getByText('You can cancel until 16:00 on Friday 25 December, 48 hours before the event. £45 will be added to your store credit.')
+    await expect(gap(actions, note)).toBe(16)
     const section = card.querySelector('[data-detail-section="people"]') as HTMLElement
     const waiver = section.querySelector('[data-waiver-note]') as HTMLElement
     await expect(gap(section.querySelector('ul') as HTMLElement, waiver)).toBe(16)
@@ -333,7 +337,11 @@ export const EventPastMobile: Story = {
   ...shown('/account/events/event-booking-3', detail(PAST_EVENT), 'mobile'),
 }
 
-/** Not drawn: an event that cost nothing and asks no waiver. No note on the place, "£0", and its order with no way paid. */
+/**
+ * Not drawn: an event that cost nothing and asks no waiver. No note on the place, "£0", and its order with no way paid.
+ * W92f: Cancel event booking, and a note with its cut-off alone (the event's start: no hours before it; nothing to add
+ * to store credit).
+ */
 export const EventFree: Story = {
   name: 'Event booking, free and no waiver (not drawn)',
   ...shown('/account/events/event-booking-2', detail(FREE_EVENT)),
@@ -343,5 +351,7 @@ export const EventFree: Story = {
     await expect(people.getByText('Your place')).toBeVisible()
     await expect(people.queryByText(/waiver/i)).toBeNull()
     await expect(people.getByText('£0')).toBeVisible()
+    await expect(canvas.getByRole('button', { name: 'Cancel event booking' })).toBeVisible()
+    await expect(canvasElement.querySelector('[data-detail-note]')).toHaveTextContent(/^You can cancel until 09:00 on Saturday 9 January\.$/)
   },
 }

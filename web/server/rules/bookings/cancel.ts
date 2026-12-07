@@ -88,6 +88,7 @@ import { audit, type AuditEntry } from '@/server/audit'
 import type { Db, Queryable, Tx } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import { CUSTOMER_CANCEL_WORDS } from '@/server/rules/customer/cancel-words'
+import { queueBookingCancelledEmails } from '@/server/rules/email/cancel-emails'
 import { PAYMENT_RETRY_HOLDS_LAPSE_MINUTES, RECENT_OPEN_RETRY_SQL } from '@/server/rules/memberships/retry-record'
 import { staffIdOf, type ClaimActor, type SystemActor } from '@/server/rules/refunds/pipeline'
 import { ADDON_CREDITS_BACK_WHILE_ACTIVE_SQL } from '@/server/rules/credits/addon-credits'
@@ -295,6 +296,7 @@ const notTheCustomers = (kind: CancelKind): ApiError => cancelRefusal(kind)('NOT
  * have no price or pay-by). Cancel & Refund would give the money to store credit and lose the pass session, so the
  * customer is asked to get in touch. A membership credit booking in the same state is left: its credit comes back
  * by itself (it is counted from bookings that aren't cancelled).
+ * W92f (the W92 plan's L-A4 and R3): and one that has been checked in (`checked_in`), on the customer channel only.
  */
 function customerCannotCancel(kind: CancelKind, booking: LoadedBooking, customerId: string): ApiError | null {
   const refuse = cancelRefusal(kind)
@@ -302,6 +304,9 @@ function customerCannotCancel(kind: CancelKind, booking: LoadedBooking, customer
   if (booking.status === 'cancelled') return refuse('CONFLICT', 'already_cancelled', CUSTOMER_CANCEL_WORDS.alreadyCancelled)
   if (booking.status === 'pending') return refuse('CONFLICT', 'booking_pending', CUSTOMER_CANCEL_WORDS.paymentOpen)
   if (!CUSTOMER_CANCELLABLE.has(booking.status)) return refuse('CONFLICT', 'not_cancellable', CUSTOMER_CANCEL_WORDS.notCancellable)
+  // W92f (L-A4, R3): a booking that has been checked in is never cancelled online, whenever its session is. Read in R1
+  // under the booking's lock, which Check In takes first, so a check-in and a cancel can't both go through.
+  if (booking.checkedIn) return refuse('CONFLICT', 'checked_in', CUSTOMER_CANCEL_WORDS.checkedIn)
   if (booking.refundOwed > 0) return refuse('CONFLICT', 'refund_owed', CUSTOMER_CANCEL_WORDS.refundOwed)
   if (booking.redemptionSource === 'session_pass_credit' && customerKindOf(booking) === 'cancel') return refuse('CONFLICT', 'pass_session_not_returned', CUSTOMER_CANCEL_WORDS.cannotCancelOnline)
   return null
@@ -923,10 +928,41 @@ export interface CustomerCancelQuote {
   quote: CancelQuote
   /** The credit a credit or pass booking returns, when the cancel is Cancel & return credit on one. */
   returnsCredit: 'membership_credit' | 'session_pass_credit' | null
+  /** W92f: that credit could be used again now (`creditUsableAgainNow`); false with none. */
+  creditUsableAgain: boolean
 }
 
 const creditReturnedBy = (kind: CancelKind, booking: LoadedBooking): CustomerCancelQuote['returnsCredit'] =>
   kind === 'cancel_credit' && (booking.redemptionSource === 'membership_credit' || booking.redemptionSource === 'session_pass_credit') ? booking.redemptionSource : null
+
+/**
+ * W92f: whether the credit a customer's cancel gives back could be used again now, as the cancel itself works it out
+ * when it runs (`creditUsableAgain` in cancelR1: a membership's credit period still covering today in London, or
+ * unlimited; a pass not yet expired). The website's popup says the credit comes back only then: a member who booked
+ * ahead on a period that has since ended gets nothing back for it. Reads only. cancel-emails.test.ts holds the two
+ * answers together.
+ */
+async function creditUsableAgainNow(db: Db, booking: LoadedBooking, returnsCredit: CustomerCancelQuote['returnsCredit']): Promise<boolean> {
+  if (returnsCredit === 'membership_credit') {
+    const period = (
+      await db.query<{ usable: boolean }>(
+        `SELECT (mcc.is_unlimited IS TRUE OR mcc.period_end >= (now() AT TIME ZONE 'Europe/London')::date) AS usable
+         FROM membership_current_credits mcc WHERE mcc.period_id = $1::uuid`,
+        [booking.creditPeriodId]
+      )
+    )[0]
+    return period?.usable === true
+  }
+  if (returnsCredit === 'session_pass_credit' && booking.redeemedSessionPassId) {
+    const pass = (
+      await db.query<{ usable: boolean }>(`SELECT expiry_date >= (now() AT TIME ZONE 'Europe/London')::date AS usable FROM customer_session_passes WHERE id = $1::uuid`, [
+        booking.redeemedSessionPassId,
+      ])
+    )[0]
+    return pass?.usable === true
+  }
+  return false
+}
 
 /**
  * W33: the quote for the customer's own cancel. Reads only. Someone else's booking is not found; every other refusal
@@ -939,7 +975,8 @@ export async function quoteCancelForCustomer(db: Db, bookingId: string, customer
   const rows = await readAddonLines(db, bookingId, await allAddonLineIds(db, bookingId), false)
   const at = await startCheckOf(db, bookingId, false, true)
   const blocked = customerCannotCancel(kind, booking, customerId) ?? (await refusalFor(kind, db, booking, at)) ?? customerTooLate(kind, booking, rows, at)
-  return { kind, quote: await quoteFor(db, kind, booking, rows, at, blocked), returnsCredit: creditReturnedBy(kind, booking) }
+  const returnsCredit = creditReturnedBy(kind, booking)
+  return { kind, quote: await quoteFor(db, kind, booking, rows, at, blocked), returnsCredit, creditUsableAgain: await creditUsableAgainNow(db, booking, returnsCredit) }
 }
 
 /** What the customer's cancel did. */
@@ -953,12 +990,31 @@ export interface CustomerCancelled {
   creditUsableAgain: boolean
   /** Add-on credits given back to the membership. */
   addonCreditsReturned: number
+  /** W92f: the keys of the emails the cancel queued (the customer's, each guest's), for the route to send after commit. */
+  emails: string[]
+}
+
+/** What the customer's cancel gave, from R1's answer: everything paid went to store credit (two rows, seats and add-ons). */
+function customerCancelledBy(kind: CancelKind, booking: LoadedBooking, output: RefundBookingOutput, result: R1Result): Omit<CustomerCancelled, 'emails'> {
+  const balances = [output.storeCreditBalance, output.addons?.storeCreditBalance].filter((balance): balance is number => balance !== undefined)
+  return {
+    kind,
+    storeCreditRefunded: round2(output.storeCreditRefundedAmount + (output.addons?.storeCreditRefundedAmount ?? 0)),
+    // The seat money and the add-ons' are two store credit rows, each answering the balance after it: both add to
+    // it, so the balance after the cancel is the higher of the two.
+    ...(balances.length > 0 ? { storeCreditBalance: Math.max(...balances) } : {}),
+    returnsCredit: creditReturnedBy(kind, booking),
+    creditUsableAgain: result.creditUsableAgain,
+    addonCreditsReturned: result.addons.reduce((total, line) => total + line.creditsReturned, 0),
+  }
 }
 
 /**
  * W33 (Q44): the customer cancels their own booking online, whole, with the total they confirmed. One transaction
  * (R1, which finishes its own claim): the method is store credit, so there is no card part, no Stripe client is made
  * and nothing can be held. Every refusal is an ApiError with the staff reason; cancels.ts gives it the customer's words.
+ * W92f (the W92 plan's 5.2): the cancel's emails are written in that same transaction once R1 has done everything, so
+ * they exist exactly when the cancel does: a refused cancel, or one rolled back, leaves none.
  */
 export async function cancelForCustomer(db: Db, bookingId: string, customer: { id: string; total: number }, requestId: string): Promise<CustomerCancelled> {
   // Whose it is, which cancel, and its add-on lines, from a read with no lock; R1 checks all three again under the lock.
@@ -977,20 +1033,27 @@ export async function cancelForCustomer(db: Db, bookingId: string, customer: { i
   }
   // No staff permission is involved: by rule the money can only go to the customer's own store credit.
   const options: R1Options = { actor: { type: 'customer', id: customer.id }, requestId, canIssueRefunds: true }
-  const started = await inC1(db, (tx) => cancelR1(tx, input, options, null, result), notSavedFor(kind))
+  // Set by the run that commits (inC1 may run R1 twice: a deadlock's rollback takes the first run's rows with it).
+  let emails: string[] = []
+  const started = await inC1(
+    db,
+    async (tx) => {
+      const r1 = await cancelR1(tx, input, options, null, result)
+      if (r1.kind === 'done') {
+        const did = customerCancelledBy(kind, booking, r1.output, result)
+        emails = await queueBookingCancelledEmails(tx, bookingId, {
+          storeCredit: did.storeCreditRefunded.toFixed(2),
+          // The credit is said to be back only when it can be used again (its period, or the pass, still covers today).
+          credit: did.creditUsableAgain ? did.returnsCredit : null,
+          addOnCredits: did.addonCreditsReturned,
+        })
+      }
+      return r1
+    },
+    notSavedFor(kind)
+  )
   if (started.kind !== 'done') throw new Error('A customer cancel was not finished in its own transaction.')
-  const { output } = started
-  const balances = [output.storeCreditBalance, output.addons?.storeCreditBalance].filter((balance): balance is number => balance !== undefined)
-  return {
-    kind,
-    storeCreditRefunded: round2(output.storeCreditRefundedAmount + (output.addons?.storeCreditRefundedAmount ?? 0)),
-    // The seat money and the add-ons' are two store credit rows, each answering the balance after it: both add to
-    // it, so the balance after the cancel is the higher of the two.
-    ...(balances.length > 0 ? { storeCreditBalance: Math.max(...balances) } : {}),
-    returnsCredit: creditReturnedBy(kind, booking),
-    creditUsableAgain: result.creditUsableAgain,
-    addonCreditsReturned: result.addons.reduce((total, line) => total + line.creditsReturned, 0),
-  }
+  return { ...customerCancelledBy(kind, booking, started.output, result), emails }
 }
 
 // --- W43: the lapse sweep's cancel (Q48)

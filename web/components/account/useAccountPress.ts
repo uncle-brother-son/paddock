@@ -7,7 +7,8 @@ import { useAccount } from '@/components/frame/useAccount'
 import { letsKeyGo, PressKeys, type AccountWrite } from '@/lib/account/writes'
 import { signedInLogin } from '@/lib/sign-in/supabase'
 
-const loginToken = async (): Promise<string | null> => (await signedInLogin())?.token ?? null
+/** The signed-in login's token (Supabase renews one that has run out); W92f: the cancel popup's quote asks with it too. */
+export const loginToken = async (): Promise<string | null> => (await signedInLogin())?.token ?? null
 
 /**
  * What a press that didn't go through shows (Toast, Type=error): the Worker's words for a refusal (the switch off, a
