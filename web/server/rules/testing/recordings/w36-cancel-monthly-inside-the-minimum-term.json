@@ -21,10 +21,17 @@
       "idempotencyKey": null
     },
     {
+      "method": "subscriptions.retrieve",
+      "params": {
+        "id": "sub_mo"
+      },
+      "idempotencyKey": null
+    },
+    {
       "method": "subscriptions.update",
       "params": {
         "id": "sub_mo",
-        "cancel_at": 1799539200,
+        "cancel_at": 1799571600,
         "proration_behavior": "none"
       },
       "idempotencyKey": "gone#3:cancel-at"
@@ -76,7 +83,7 @@
             "stepId": "gone#3",
             "channel": "staff",
             "endDate": "2027-01-10",
-            "cancelAt": 1799539200,
+            "cancelAt": 1799571600,
             "subscriptionId": "sub_mo",
             "cancelEffectiveDate": {
               "after": "2027-01-09",
@@ -96,7 +103,7 @@
           "details": {
             "kind": "cancel_at",
             "want": {
-              "cancelAt": 1799539200
+              "cancelAt": 1799571600
             },
             "state": "done",
             "detail": "sent",
@@ -116,7 +123,7 @@
           "details": {
             "kind": "cancel_at",
             "want": {
-              "cancelAt": 1799539200
+              "cancelAt": 1799571600
             },
             "state": "left",
             "stepId": "gone#3",

@@ -35,7 +35,7 @@ import {
   PAYMENT_DATE_NOT_SENT_STUCK_WORDS,
   PAYMENT_DATE_WORDS,
 } from './failure-messages'
-import { checkSubscription, londonMidnightSeconds, ORDER_PROCESSING_SQL, PAYMENT_DATE_ACTION, PAYMENT_DATE_CLOSE_REASONS, PAYMENT_DATE_REFUND_WATCH_STEP, paymentStillGoingReason } from './payment-date'
+import { checkSubscription, londonNoonSeconds, ORDER_PROCESSING_SQL, PAYMENT_DATE_ACTION, PAYMENT_DATE_CLOSE_REASONS, PAYMENT_DATE_REFUND_WATCH_STEP, paymentStillGoingReason } from './payment-date'
 
 // Brief W41 items 2 to 6 and 9 (F-plan 4.4, 4.10; bugs FB1 to FB4; Q10; Q18; R7): a membership's payment date change
 // through the Worker's routes, on the replay's live schema with the fake Stripe. What must hold: the record is
@@ -66,8 +66,8 @@ const MEMBER_STRIPE_CUSTOMER = 'cus_member'
 const MONTHLY_PRICE = 'price_seed_monthly'
 const NEW_DATE = '2026-12-27'
 const AMOUNT = 21.94
-/** 27 December 2026, 00:00 in London (GMT). */
-const TRIAL_END = Date.UTC(2026, 11, 27) / 1000
+/** 27 December 2026, 12:00 in London (GMT). W92fg-s3: noon; until then the old route's midnight, 00:00. */
+const TRIAL_END = Date.UTC(2026, 11, 27, 12) / 1000
 const WINDOW_MS = 15 * 60_000
 const pastTheWindow = () => vi.setSystemTime(Date.now() + WINDOW_MS + 60_000)
 
@@ -524,9 +524,9 @@ describe('a change that goes through (S1, S2, S3, P2)', () => {
         metadata: { purpose: 'membership_payment_date_change', stripe_subscription_id: MO_SUBSCRIPTION, membership_id: ID.membership, new_renewal_date: NEW_DATE, change_id: change?.id },
       })
       expect(paramsOf(moves(stripe)[0])).toEqual({ id: MO_SUBSCRIPTION, trial_end: TRIAL_END, proration_behavior: 'none' })
-      expect(londonMidnightSeconds(NEW_DATE)).toBe(TRIAL_END)
-      // In summer London midnight is 23:00 UTC the day before.
-      expect(londonMidnightSeconds('2026-06-15')).toBe(Date.UTC(2026, 5, 14, 23) / 1000)
+      expect(londonNoonSeconds(NEW_DATE)).toBe(TRIAL_END)
+      // W92fg-s3: in summer London noon is 11:00 UTC, the same day (London midnight was 23:00 UTC the day before).
+      expect(londonNoonSeconds('2026-06-15')).toBe(Date.UTC(2026, 5, 15, 11) / 1000)
       expect(stripe.subscriptionSettings(MO_SUBSCRIPTION)).toMatchObject({ trialEnd: TRIAL_END, periodEnd: TRIAL_END, cancelAt: null })
 
       // The audit rows: started (with everything a later step needs), then done; by the staff member; on the membership.
@@ -1049,6 +1049,28 @@ describe('S3: the date move', () => {
       expect((await reconcileNow(stripe, requestId)).items.filter((item) => item.kind === 'date_change')).toEqual([{ kind: 'date_change', id: change?.id, outcome: 'finalised', detail: paid?.id }])
       expect(moves(stripe).at(-1)?.idempotencyKey).toBe(`${change?.id}:move:${requestId}`)
       expect(stripe.subscriptionSettings(MO_SUBSCRIPTION)?.trialEnd).toBe(TRIAL_END)
+      expect(await changes()).toMatchObject([{ status: 'done' }])
+      expect(await renewal()).toBe(NEW_DATE)
+      expect(charges(stripe)).toHaveLength(1)
+      expect(refunds(stripe)).toEqual([])
+    })
+  })
+
+  // W92fg-s3: a change moves the date to London noon now; one recorded before that (held over the release) keeps the
+  // London midnight its record names, sent again and checked against that, never against noon.
+  it('W92fg-s3: a change whose record names London midnight (made before noon): reconcile sends that midnight again and finishes on it', async () => {
+    const midnight = Date.UTC(2026, 11, 27) / 1000
+    await onASeed(async (stripe) => {
+      stripe.failNext('subscriptions.update', noAnswer())
+      expect(refusalOf(await press())[2]).toBe('move_unconfirmed')
+      const [change] = await changes()
+      await environment.database.pg.exec(
+        `RESET ROLE; UPDATE audit_log SET details = jsonb_set(details, '{trialEnd}', '${midnight}'::jsonb) WHERE action = '${PAYMENT_DATE_ACTION}' AND details->>'changeId' = '${String(change?.id)}' AND details->>'state' = 'started'; SET ROLE paddock_worker;`
+      )
+      pastTheWindow()
+      expect(await dateItems(stripe)).toEqual([expect.objectContaining({ kind: 'date_change', id: change?.id, outcome: 'finalised' })])
+      expect(paramsOf(moves(stripe).at(-1))).toEqual({ id: MO_SUBSCRIPTION, trial_end: midnight, proration_behavior: 'none' })
+      expect(stripe.subscriptionSettings(MO_SUBSCRIPTION)?.trialEnd).toBe(midnight)
       expect(await changes()).toMatchObject([{ status: 'done' }])
       expect(await renewal()).toBe(NEW_DATE)
       expect(charges(stripe)).toHaveLength(1)

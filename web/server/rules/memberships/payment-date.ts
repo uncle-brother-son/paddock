@@ -19,7 +19,8 @@
 //         refused -> the row failed; nothing was charged
 //   S2  charge the saved card once, key `<changeId>:charge`, `metadata.change_id`
 //         declined -> the row failed; unclear -> HELD (reconcile lists the customer's payments; never charged again, FB1)
-//   S3  move the billing date (`trial_end`, no proration), key `<changeId>:move`
+//   S3  move the billing date (`trial_end`, no proration), key `<changeId>:move`; W92fg-s3: to noon in London on the new
+//       date (the old route's midnight put a summer change's renewals on the day before in winter)
 //         refused -> a `refunding` mark, then the charge refunded once, key `<changeId>:refund`, watched (W32; FB3);
 //                    the row failed
 //         unclear -> held (reconcile reads the subscription: as asked -> P2; else S1's checks again and, passed, S3
@@ -86,8 +87,15 @@ export const paymentDateRefundKey = (changeId: string, attempt?: string): string
   return attempt ? `${key}:${attempt}` : key
 }
 
-/** The old route's request to the penny: London midnight at the start of a date, in seconds (BST or GMT as that day has it). */
-export const londonMidnightSeconds = (isoDate: string): number => Math.floor(londonWallClockToUtc(`${isoDate}T00:00:00.000Z`).getTime() / 1000)
+/**
+ * W92fg-s3: London noon on a date, in seconds (BST or GMT as that day has it): the moment a change moves the payment
+ * date to (`trial_end`). Stripe makes it the subscription's billing anchor and renews at its UTC time all year, and
+ * noon is eleven hours or more from either London midnight, so every renewal stays on the chosen London date, summer
+ * and winter (the test clock's DN). Until W92fg-s3 this was London midnight (`londonMidnightSeconds`, the old route's
+ * request to the penny): 23:00 UTC in summer, so a summer change's renewals fell on the day before in London in winter
+ * (the clock's D2), and a cancel's end sat in the 23:00 to 00:00 band.
+ */
+export const londonNoonSeconds = (isoDate: string): number => Math.floor(londonWallClockToUtc(`${isoDate}T12:00:00.000Z`).getTime() / 1000)
 /** The London date of a moment in seconds, YYYY-MM-DD. */
 export const londonDateOfSeconds = (seconds: number): string => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(seconds * 1000))
 
@@ -397,7 +405,8 @@ async function recordChange(db: Db, membershipId: string, input: ChangePaymentDa
       newRenewalDate,
       extraDays: quote.extraDays,
       amount: quote.amount,
-      trialEnd: londonMidnightSeconds(newRenewalDate),
+      // W92fg-s3: noon in London, not the old route's midnight (`londonNoonSeconds`). A change already recorded keeps its own.
+      trialEnd: londonNoonSeconds(newRenewalDate),
       description: PAYMENT_DATE_WORDS.chargeDescription(quote.extraDays),
     }
     const started: PaymentDateStarted = { changeId: inserted.id, state: 'started', ...details }

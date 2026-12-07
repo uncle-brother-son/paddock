@@ -35,6 +35,16 @@
 // W92fg-fixes: the W92fg review's S1, a third hook, the website's (`notWritten`): M1 runs as bookings' C1 (inC1), once
 // more after a deadlock, and a database failure that rolled it back is a definite refusal, so the page's next press has
 // a new key; staff's M1 runs as before. WQ211: staff's two routes pass `written` too (the member's email).
+//
+// W92fg-s3 (the W92fg review's S3; briefs/W92fg-s3-report.md): a cancel with a subscription ends at one of Stripe's own
+// renewal moments, never London midnight (renewal-moments.ts: the Stripe test clock showed W40's midnight prorated the
+// last renewal, £44.12 taken of £45 quoted). Before M1, once M1's checks pass on the row as it stands, the subscription
+// is read (`stripeSeenFor`: no clear answer refuses `stripe_unread`, with nothing written). M1 checks the row against
+// what Stripe showed (the same subscription; the row's next renewal the London date of Stripe's period end, else
+// `stripe_dates_differ`) and ends it at the first renewal on or after the day before W40's end day (yearly: the period's
+// end). The payments a cancel leaves are Stripe's renewals before then (`CancelEnd.paymentDays`), for the quote, R7 and
+// the email alike. Staff's cancel and the website's run the same sum. With no subscription (or one Stripe has ended),
+// W40's London sum, as before.
 import 'server-only'
 import type { MembershipCancelOutput } from '@/contracts'
 import { audit } from '@/server/audit'
@@ -47,6 +57,8 @@ import type { StripeClient } from '@/server/stripe/client'
 import { stripeTiming } from '@/server/stripe/deadline'
 import { MEMBERSHIP_CANCEL_DIALOG_WORDS, MEMBERSHIP_CANCEL_NEW_WORDS, MEMBERSHIP_CANCEL_WORDS } from './failure-messages'
 import { leaveStepReplacing, newestOf, recordStepDone, stepEndEntry, stepStillBeingSent, trySendStep, type LeftStep, type OpenStep, type StepBy } from './left'
+import { formatIsoDate } from './payment-date-status'
+import { dayBefore, endAtRenewal, londonDateOf, readStripeTerm, type StripeTerm } from './renewal-moments'
 
 export const CANCEL_SCHEDULED_ACTION = 'membership.cancel_scheduled'
 export const CANCEL_UNDONE_ACTION = 'membership.cancel_undone'
@@ -75,12 +87,12 @@ export interface CancelOptions {
    * written, with the facts and the end the cancel would set. The website's cancel checks there that the figures the
    * customer was shown still stand, and throws its refusal when not, so nothing is written.
    */
-  confirmCancel?: (facts: CancellableFacts, end: MembershipEnd) => void
+  confirmCancel?: (facts: CancellableFacts, end: CancelEnd) => void
   /**
    * W92g: run in M1 after its writes, in its transaction: the website's press queues its email there, so the row commits
    * (or rolls back) with the change. W92fg-fixes (WQ211): staff's routes queue the member's email the same way.
    */
-  written?: (tx: Tx, facts: MembershipFacts, end: MembershipEnd | null) => Promise<void>
+  written?: (tx: Tx, facts: MembershipFacts, end: CancelEnd | null) => Promise<void>
   /**
    * W92fg-fixes (the W92fg review's S1): the website's. Given, M1 runs as bookings' C1 does (inC1, bookings/money-in.ts):
    * once more after a deadlock, and a database failure that rolled it back (a lock or statement timeout, a write Postgres
@@ -104,14 +116,22 @@ export interface MembershipEnd {
   endDate: string
   /** customer_memberships.cancel_effective_date: the last day of access, the day before. */
   cancelEffectiveDate: string
-  /** Stripe's `cancel_at`: London midnight at the start of the end date, in seconds. */
+  /**
+   * Stripe's `cancel_at`: London midnight at the start of the end date, in seconds. W92fg-s3: only where there is no
+   * subscription to send it to (or Stripe has ended it); a cancel's `CancelEnd` has Stripe's renewal moment.
+   */
   cancelAt: number
 }
 
-const dayBefore = (isoDate: string): string => {
-  const [y, m, d] = isoDate.split('-').map(Number)
-  return new Date(Date.UTC(y!, m! - 1, d! - 1)).toISOString().slice(0, 10)
+/**
+ * W92fg-s3: the end a cancel sets: with a subscription Stripe could read, at a Stripe renewal moment (renewal-moments.ts),
+ * and the renewals Stripe still takes before it, as London dates (`paymentDays`); else W40's London sum and W40's own
+ * renewals (`renewalsLeft`).
+ */
+export interface CancelEnd extends MembershipEnd {
+  paymentDays: string[]
 }
+
 /** London midnight at the start of a date, in seconds: BST or GMT as that day has it. */
 const londonMidnight = (isoDate: string): number => Math.floor(londonWallClockToUtc(`${isoDate}T00:00:00.000Z`).getTime() / 1000)
 
@@ -146,7 +166,8 @@ function renewalRun(term: MembershipTerm): { from: string; months: number } {
  * W92g (G20, R7): the renewals a cancel still leaves to be taken, soonest first: each from the next renewal on, before
  * the end date (the end date's own renewal is never taken: Stripe's `cancel_at` is London midnight at its start). None
  * when it ends at the next renewal (yearly; monthly once the minimum term is complete). The website's quote and its
- * press both count them so (customer/membership-cancel.ts).
+ * press both count them so (customer/membership-cancel.ts). W92fg-s3: on London dates, so only where there is no
+ * subscription (or Stripe has ended it): with one, the payments are Stripe's own renewals (`endOf`, renewal-moments.ts).
  */
 export function renewalsLeft(term: MembershipTerm, end: Pick<MembershipEnd, 'endDate'>): string[] {
   const run = renewalRun(term)
@@ -215,7 +236,7 @@ export type Action = 'cancel' | 'undo_cancel'
 interface Recorded {
   membership: MembershipCancelOutput['membership']
   /** The cancel's end. */
-  end: MembershipEnd | null
+  end: CancelEnd | null
   /** cancel_effective_date before and after M1. */
   before: string | null
   after: string | null
@@ -320,15 +341,62 @@ export async function checkUndo(q: Queryable, facts: MembershipFacts): Promise<M
   return facts
 }
 
-/** The end a cancel of these facts would set (W40's `membershipEnd`). */
-export const endOf = (facts: CancellableFacts): MembershipEnd =>
-  membershipEnd({ startDate: facts.start_date, nextRenewalDate: facts.next_renewal_date, billingFrequency: facts.billing_frequency })
+/**
+ * W92fg-s3: what the read before M1 found for the membership's subscription: its renewals (`term`), or null when Stripe
+ * shows it ended (nothing renews: W40's London sum, as before, and W40's step finds it moot).
+ */
+export interface StripeSeen {
+  subscriptionId: string
+  term: StripeTerm | null
+}
+
+/**
+ * W92fg-s3: the membership's subscription as Stripe has it, read once before M1 (never under M1's lock), or null with
+ * no subscription. No clear answer: refused (`stripe_unread`), so nothing is written. Stripe can't find it: refused for
+ * good, as W40's step refuses it (`stripe_refused`, the step's own sentence), now before anything is written. The
+ * website's quote reads it the same way.
+ */
+export async function stripeSeenFor(facts: MembershipFacts, stripe: () => StripeClient, startedAt: number): Promise<StripeSeen | null> {
+  const subscriptionId = facts.stripe_subscription_id || null
+  if (!subscriptionId) return null
+  const read = await readStripeTerm(stripe(), subscriptionId, stripeTiming(startedAt))
+  if (read.kind === 'unread') {
+    const message = MEMBERSHIP_CANCEL_NEW_WORDS.stripeUnread
+    throw new ApiError('CONFLICT', message, { logDetail: `stripe_unread: ${read.message}`, details: { reason: 'stripe_unread', message, action: 'cancel' } })
+  }
+  if (read.kind === 'missing') throw accountRefusal('CONFLICT', 'cancel', 'stripe_refused', read.message)
+  return { subscriptionId, term: read.kind === 'read' ? read.term : null }
+}
+
+/**
+ * The end a cancel of these facts would set, and the payments it leaves. W92fg-s3: with a subscription, run in M1 with
+ * what Stripe showed before it (`seen`), checked against the row first: the same subscription, and the row's next
+ * renewal the London date of Stripe's current period end (a renewal, or a payment date change, landing between the read
+ * and M1 makes them differ; so would a row Stripe disagrees with). Then the end on Stripe's clock (renewal-moments.ts),
+ * from W40's end day. Anything else refuses `stripe_dates_differ`, with nothing written. With no subscription, or one
+ * Stripe has ended, W40's London sum (`membershipEnd`, `renewalsLeft`), as before.
+ */
+export function endOf(facts: CancellableFacts, seen: StripeSeen | null): CancelEnd {
+  const term: MembershipTerm = { startDate: facts.start_date, nextRenewalDate: facts.next_renewal_date, billingFrequency: facts.billing_frequency }
+  const w40 = membershipEnd(term)
+  if ((seen?.subscriptionId ?? null) !== (facts.stripe_subscription_id || null)) {
+    throw accountRefusal('CONFLICT', 'cancel', 'stripe_dates_differ', MEMBERSHIP_CANCEL_NEW_WORDS.stripeDatesUnclear)
+  }
+  if (!seen?.term) return { ...w40, paymentDays: renewalsLeft(term, w40) }
+  const stripeDay = londonDateOf(seen.term.periodEnd)
+  if (stripeDay !== facts.next_renewal_date) {
+    throw accountRefusal('CONFLICT', 'cancel', 'stripe_dates_differ', MEMBERSHIP_CANCEL_NEW_WORDS.stripeDatesDiffer(formatIsoDate(facts.next_renewal_date), formatIsoDate(stripeDay)))
+  }
+  const end = endAtRenewal(seen.term, w40.endDate, facts.billing_frequency === 'yearly')
+  if (!end) throw accountRefusal('CONFLICT', 'cancel', 'stripe_dates_differ', MEMBERSHIP_CANCEL_NEW_WORDS.stripeDatesUnclear)
+  return end
+}
 
 /**
  * M1's writes: the date, the audit row with the cancel_at it will send, and the Stripe step when there is a
  * subscription. `cancelAt` is null for an undo.
  */
-async function record(tx: Tx, action: Action, facts: MembershipFacts, end: MembershipEnd | null, options: CancelOptions): Promise<Recorded> {
+async function record(tx: Tx, action: Action, facts: MembershipFacts, end: CancelEnd | null, options: CancelOptions): Promise<Recorded> {
   const after = end?.cancelEffectiveDate ?? null
   const cancelAt = end?.cancelAt ?? null
   const [membership] = await tx.query<MembershipCancelOutput['membership']>(
@@ -428,9 +496,17 @@ async function sendToStripe(db: Db, action: Action, recorded: Recorded, options:
  */
 export async function cancelMembership(db: Db, membershipId: string, options: CancelOptions): Promise<MembershipCancelOutput> {
   checkPermission('cancel', options)
+  // W92fg-s3: Stripe's renewals, read before M1, for a membership M1's checks would let cancel. They run first, under
+  // M1's lock in a transaction of their own (inM1's, for its answer to a database failure), so a press refused there
+  // asks Stripe nothing and is refused in turn as W40's M1 refused it (W36 review S1: a press made while another's
+  // transaction holds the row waits for it and is decided on what it wrote). Nothing is written, and the lock goes
+  // before Stripe is asked. M1 runs the checks again under its lock, then checks the row against what Stripe showed
+  // (`endOf`).
+  const before = await inM1(db, options, async (tx) => checkCancel(tx, checkFound('cancel', await lockAndRead(tx, membershipId), options.actor)))
+  const seen = await stripeSeenFor(before, options.stripe, options.startedAt)
   const recorded = await inM1(db, options, async (tx) => {
     const facts = await checkCancel(tx, checkFound('cancel', await lockAndRead(tx, membershipId), options.actor))
-    const end = endOf(facts)
+    const end = endOf(facts, seen)
     // W92g (R7): the website's figures, checked under the lock before anything is written.
     options.confirmCancel?.(facts, end)
     const done = await record(tx, 'cancel', facts, end, options)

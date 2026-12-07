@@ -8,7 +8,15 @@
       "noAnswer": true
     }
   ],
-  "stripeCalls": [],
+  "stripeCalls": [
+    {
+      "method": "subscriptions.retrieve",
+      "params": {
+        "id": "sub_mo"
+      },
+      "idempotencyKey": null
+    }
+  ],
   "tables": {
     "api_idempotency": {
       "added": [

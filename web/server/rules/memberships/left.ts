@@ -119,6 +119,7 @@ import { readStripeFailure } from '@/server/stripe/outcome'
 import { PLAN_PRICE_MOVE_WORDS } from '@/server/rules/catalog/failure-messages'
 import { PROCESSING_MINUTES } from '@/server/rules/orders/pending-order'
 import { LEFT_STEP_WORDS, PRICE_MOVE_INTERVAL_WORDS } from './failure-messages'
+import { dayBefore, londonDateOf } from './renewal-moments'
 
 export const STEP_LEFT_ACTION = 'membership.step_left'
 export const STEP_LEFT_ENTITY = 'membership'
@@ -400,6 +401,8 @@ export function stepWords(step: Pick<OpenStep, 'kind' | 'subscriptionId' | 'refu
 /**
  * W40: what an open step is, for the stuck list: a cancel date to set, with the membership's last day of access it
  * sets (the London date of `cancelAt`, less a day: the cancel's own sum backwards); a cancel date to clear; or a card.
+ * W92fg-s3: the webhook's sum (membership_sync_cancel_at_period_end), as the 20-minute check's: a cancel now ends at
+ * Stripe's renewal moment, later in the day than London's midnight (W40's "a second before it" gave the end day).
  */
 export function stepWhat(step: Pick<OpenStep, 'kind' | 'want'>): { what: 'cancel_date' | 'clear_cancel_date' | 'card' | 'plan_price'; lastDay?: string } {
   if (step.kind === 'payment_method') return { what: 'card' }
@@ -407,9 +410,7 @@ export function stepWhat(step: Pick<OpenStep, 'kind' | 'want'>): { what: 'cancel
   if (step.kind === 'price') return { what: 'plan_price' }
   const cancelAt = step.want.cancelAt
   if (typeof cancelAt !== 'number') return { what: 'clear_cancel_date' }
-  // London's date a day before the end: the day before midnight is the same London date as a second before it.
-  const lastDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(new Date((cancelAt - 1) * 1000))
-  return { what: 'cancel_date', lastDay }
+  return { what: 'cancel_date', lastDay: dayBefore(londonDateOf(cancelAt)) }
 }
 
 // --- Writing

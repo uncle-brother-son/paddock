@@ -13,7 +13,9 @@
 //   ordinary ending is never read at all);
 // - Stripe shows the subscription live: one `listed` row, once for a membership and subscription, under the
 //   membership's lock and only while it is still due. The stuck list shows it under membership changes with the
-//   customer's name and the last day. Not listed while Stripe's own end for it is already due (Stripe is ending it);
+//   customer's name and the last day. Not listed while Stripe's own end for it is already due (Stripe is ending it),
+//   nor (W92fg-s3) while that end is still to come on the day after the last day (a cancel ends at Stripe's renewal
+//   moment, later that day);
 // - Stripe shows it ended: one `ended` row. It takes the line off the list, if there was one, and the membership is
 //   not read again. Nothing else is written: the membership's row is left alone (Stripe's own notice ends it);
 // - no clear read, or Stripe can't find the subscription: nothing is written, and a later run reads again.
@@ -28,6 +30,7 @@ import type { StripeClient } from '@/server/stripe/client'
 import { NoTimeLeft, sendOptions, type StripeTiming } from '@/server/stripe/deadline'
 import { readStripeFailure } from '@/server/stripe/outcome'
 import { CHECK_AFTER_MINUTES, stripeEnds } from './left'
+import { dayBefore, londonDateOf } from './renewal-moments'
 
 export const STILL_LIVE_ACTION = 'membership.still_live_in_stripe'
 /** The most memberships one run reads Stripe for; the rest wait for the next runs, the ones read longest ago first. */
@@ -161,6 +164,12 @@ export async function checkStillLive(db: Db, stripe: StripeClient, due: StillLiv
     // Stripe ends a subscription a little after its end falls due, and its notice then ends the membership here.
     const ends = stripeEnds(subscription)
     if (typeof ends === 'number' && ends * 1000 <= now()) return { kind: 'wait', detail: `Stripe shows subscription ${due.subscriptionId} ${subscription.status} with its end already due: it is ending it` }
+    // W92fg-s3: a cancel ends at Stripe's own renewal moment (renewal-moments.ts), at the anchor's time on the day after
+    // the last day: up to that day's end in London for an anchor between 23:00 and 00:00 UTC. An end still to come
+    // that gives the membership's own last day (the webhook's sum: its London date, less a day) is that cancel landing.
+    if (typeof ends === 'number' && dayBefore(londonDateOf(ends)) === due.lastDay) {
+      return { kind: 'wait', detail: `Stripe shows subscription ${due.subscriptionId} ${subscription.status}, ending later on the day after its last day here (${due.lastDay}): its own end` }
+    }
   }
   return db.transaction(async (tx) => {
     await tx.query(LOCK_SQL, [due.membershipId])

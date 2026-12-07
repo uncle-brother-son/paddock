@@ -66,6 +66,11 @@ async function member(stripe: FakeStripe): Promise<{ membership: string; subscri
   await first.query("UPDATE customer_memberships SET start_date = (now() AT TIME ZONE 'Europe/London')::date - 200, next_renewal_date = (now() AT TIME ZONE 'Europe/London')::date + 20 WHERE id = $1", [membership])
   stripe.addPrice('price_route', 4000, 'month')
   stripe.addSubscription(subscription, 'cus_route', 'price_route')
+  // W92fg-s3: Stripe renews on the row's day (a cancel checks they agree before M1), at 12:00 UTC: that day in London
+  // in winter and summer alike.
+  const [row] = await first.query<{ next: string }>('SELECT next_renewal_date::text AS next FROM customer_memberships WHERE id = $1', [membership])
+  const renews = Date.parse(`${String(row?.next)}T12:00:00Z`) / 1000
+  stripe.setSubscription(subscription, { anchor: renews, periodEnd: renews })
   return { membership, subscription }
 }
 

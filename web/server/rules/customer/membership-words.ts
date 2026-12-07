@@ -36,6 +36,10 @@ export const CUSTOMER_MEMBERSHIP_WORDS = {
   confirming: 'We’re confirming this with our payment provider.',
   /** A reason with no words of its own (none is expected). */
   fallback: 'We couldn’t change your membership online. Please get in touch and we’ll help.',
+  /** W92fg-s3, the quote's: Stripe couldn't be read for the membership's renewal dates just now. */
+  stripeUnread: 'We couldn’t check your membership just now. Please try again in a few minutes.',
+  /** W92fg-s3, the quote's: the membership's next payment date and Stripe's differ (a renewal landing, say). */
+  stripeDatesDiffer: 'We can’t cancel your membership online just now. Please try again later, or get in touch and we’ll help.',
 } as const
 
 /** The customer's words for each refusal of a press (`cancel`, or `undo_cancel`: Keep my membership), by W40's reason. */
@@ -53,8 +57,18 @@ const REFUSAL_WORDS: Readonly<Record<Exclude<CustomerMembershipRefusalReason, 's
   try_again: () => CUSTOMER_MEMBERSHIP_WORDS.tryAgain,
 }
 
+/**
+ * W92fg-s3: the quote's own reasons (its `blocked`, never a press's refusal: the press answers the first `try_again` and
+ * the second `figures_changed`), so the press's list in the contract is unchanged.
+ */
+const QUOTE_ONLY_WORDS: Readonly<Record<string, string>> = {
+  stripe_unread: CUSTOMER_MEMBERSHIP_WORDS.stripeUnread,
+  stripe_dates_differ: CUSTOMER_MEMBERSHIP_WORDS.stripeDatesDiffer,
+}
+
 /** The customer's words for a W40 refusal of this press; a reason with none of its own (staff's `permission_denied`) falls back. */
 export function membershipRefusalWords(reason: string, action: 'cancel' | 'undo_cancel'): string {
   const words = Object.hasOwn(REFUSAL_WORDS, reason) ? REFUSAL_WORDS[reason as keyof typeof REFUSAL_WORDS] : null
-  return words ? words(action) : CUSTOMER_MEMBERSHIP_WORDS.fallback
+  if (words) return words(action)
+  return Object.hasOwn(QUOTE_ONLY_WORDS, reason) ? (QUOTE_ONLY_WORDS[reason] ?? CUSTOMER_MEMBERSHIP_WORDS.fallback) : CUSTOMER_MEMBERSHIP_WORDS.fallback
 }

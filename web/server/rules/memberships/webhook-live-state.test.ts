@@ -61,6 +61,12 @@ const MONTHLY_PRICE = 'price_seed_monthly'
 const ENDS = Date.UTC(2026, 11, 10) / 1000
 /** 10 January 2027, 00:00 in London: the end of the period Mo's 10 December payment starts. */
 const NEXT_END = Date.UTC(2027, 0, 10) / 1000
+/**
+ * W92fg-s3: 10 December 2026, 09:00 UTC: where a cancel pressed today ends Mo's subscription in Stripe, at its renewal
+ * moment (the fake made it at the replay's 09:00). The events keep W40's London midnight (`ENDS`): the handler reads
+ * Stripe, never the event's own values, and one test here shows exactly that.
+ */
+const STRIPE_ENDS = Date.UTC(2026, 11, 10, 9) / 1000
 const SAM_MEMBERSHIP = '10000000-0000-4000-8000-0000000000f5'
 const SAM_SUBSCRIPTION = 'sub_sam_w45a'
 const CREDIT_SESSION = '10000000-0000-4000-8000-0000000000f6'
@@ -224,11 +230,11 @@ describe('customer.subscription.updated: the membership ends when Stripe says, w
       expect(await press('cancel')).toBe(200)
       expect(await press('undo-cancel')).toBe(200)
       expect(await press('cancel')).toBe(200)
-      expect(await both(stripe)).toEqual({ row: '2026-12-09', stripe: ENDS })
+      expect(await both(stripe)).toEqual({ row: '2026-12-09', stripe: STRIPE_ENDS })
       for (const which of order) {
         const result = await handle(stripe, which === 'undo' ? undoEvent() : cancelEvent())
         expect(result).toEqual({ outcome: 'processed', detail: { found: true, action: 'unchanged', cancel_effective_date: '2026-12-09' } })
-        expect(await both(stripe)).toEqual({ row: '2026-12-09', stripe: ENDS })
+        expect(await both(stripe)).toEqual({ row: '2026-12-09', stripe: STRIPE_ENDS })
       }
     })
   })
@@ -663,7 +669,7 @@ describe('a change that lands between a handler\'s read and its write: the handl
   it("customer.subscription.updated: the Cancel's event is read (ends 10 December), then the Undo lands and is written before the event's own write: the stale date is written, the second read shows no end, and it is cleared: the membership has no end, as Stripe", async () => {
     await onASeed(async (stripe) => {
       expect(await press('cancel')).toBe(200)
-      expect(await both(stripe)).toEqual({ row: '2026-12-09', stripe: ENDS })
+      expect(await both(stripe)).toEqual({ row: '2026-12-09', stripe: STRIPE_ENDS })
       let readsWhileLanding = 0
       const rpc = withAChangeBeforeTheWrite(async () => {
         // The Undo, and its own event handled in full, while the Cancel's handler is between its read and its write.
@@ -676,7 +682,7 @@ describe('a change that lands between a handler\'s read and its write: the handl
       const before = reads(stripe)
       const result = await dispatchStripeEvent(cancelEvent(), rpc, stripe)
       // Written twice: the date it read, then (Stripe showing no end after that write) no date.
-      expect(rpc.calls.map((call) => call.params['p_cancel_at'])).toEqual([new Date(ENDS * 1000).toISOString(), null])
+      expect(rpc.calls.map((call) => call.params['p_cancel_at'])).toEqual([new Date(STRIPE_ENDS * 1000).toISOString(), null])
       expect(result).toEqual({ outcome: 'processed', detail: { found: true, action: 'cancel_cleared', cancel_effective_date: null, written_again: 1, last_write: 'membership_sync_cancel_at_period_end' } })
       // The handler's own reads: before its write, after it, and after its second write.
       expect(reads(stripe) - before - readsWhileLanding).toBe(3)

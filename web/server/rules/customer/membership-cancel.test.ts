@@ -47,6 +47,9 @@ import { membershipRefusalWords, CUSTOMER_MEMBERSHIP_WORDS as WORDS } from './me
 //  - the switch: `customer_memberships` and `membership_changes`, before the key is claimed.
 // The replay's clock is 10 Nov 2026 09:00 (London: UTC). Mo's Core membership (£40 a month) started 10 January 2026 and
 // renews on the 10th; cancelled today it ends 10 December, with no more payments (its minimum term is complete).
+// W92fg-s3: it ends at her subscription's renewal moment, 09:00 UTC (the fake made it at the replay's 09:00), not London
+// midnight; the quote and the press read the subscription first, so a row with other dates has a subscription to match
+// (`dated`).
 
 vi.setConfig({ testTimeout: 120_000 })
 
@@ -83,8 +86,12 @@ const MEMBER_STRIPE_CUSTOMER = 'cus_member'
 const MONTHLY_PRICE = 'price_seed_monthly'
 /** ORDER_SWITCH with the website's membership presses on: their own kind and staff's. */
 const KINDS_ON = 'membership_changes,customer_memberships'
-/** 10 December 2026, 00:00 in London: Stripe's `cancel_at` for a membership ending that day. */
-const ENDS = 1796860800
+/**
+ * 10 December 2026, 09:00 UTC: Mo's subscription's renewal moment, and so (W92fg-s3) Stripe's `cancel_at` for her
+ * membership ending that day. W40 sent that day's London midnight, 1796860800.
+ */
+const ENDS = 1796893200
+const seconds = (iso: string): number => Date.parse(iso) / 1000
 const WINDOW_MS = 15 * 60_000
 const pastTheWindow = () => vi.setSystemTime(Date.now() + WINDOW_MS + 60_000)
 
@@ -108,6 +115,20 @@ beforeEach(() => {
 
 type Prepare = (seedDb: Db, stripe: FakeStripe) => Promise<void> | void
 const set = (sql: string): Prepare => async (seedDb) => void (await seedDb.query(sql, [ID.membership]))
+/**
+ * W92fg-s3: Mo's dates, and her subscription as Stripe would have it with them (a cancel reads it and ends at its renewal
+ * moment): bought at 09:00 UTC on `start` (the replay's hour) and renewing on its day; `moved`, a payment date change
+ * (W41) moved the renewals to `next`, so Stripe's anchor is W41's `trial_end`, London midnight (00:00 UTC in November),
+ * and it reads trialing until then; `yearly`, on the yearly price.
+ */
+const dated =
+  (start: string, next: string, how: { moved?: true; yearly?: true } = {}): Prepare =>
+  async (seedDb, stripe) => {
+    await seedDb.query('UPDATE customer_memberships SET start_date = $1::date, next_renewal_date = $2::date, billing_frequency = $3 WHERE id = $4', [start, next, how.yearly ? 'yearly' : 'monthly', ID.membership])
+    if (how.yearly) stripe.addSubscription(MO_SUBSCRIPTION, MEMBER_STRIPE_CUSTOMER, 'price_seed_yearly')
+    const periodEnd = seconds(`${next}T${how.moved ? '00' : '09'}:00:00Z`)
+    stripe.setSubscription(MO_SUBSCRIPTION, { anchor: how.moved ? periodEnd : seconds(`${start}T09:00:00Z`), periodEnd, ...(how.moved ? { status: 'trialing' as const } : {}) })
+  }
 
 /** The replay's seed, Sam and Mo signed in, Mo's membership as live ones are (a subscription; next payment 10 December), then `prepare`. */
 async function onMo(work: (stripe: FakeStripe) => Promise<void>, prepare?: Prepare): Promise<void> {
@@ -274,7 +295,7 @@ describe("renewalsLeft (G20): the payments a cancel still leaves, on Stripe's an
   })
 })
 
-describe('the quote (R7, G20): what a cancel would do now, worked out by W40; nothing written, Stripe not asked', () => {
+describe('the quote (R7, G20): what a cancel would do now, worked out by W40 on Stripe\'s renewals (W92fg-s3); nothing written, Stripe read once and sent nothing', () => {
   it("Mo, after her minimum term: ends 10 December (W40's end date, the first day not covered), no more payments", async () => {
     await onMo(async (stripe) => {
       expect(await quoted()).toEqual({
@@ -286,7 +307,7 @@ describe('the quote (R7, G20): what a cancel would do now, worked out by W40; no
         minimumTerm: { months: 2, complete: true },
         blocked: null,
       })
-      expect(stripe.calls).toEqual([])
+      expect(stripe.calls.map((one) => [one.method, one.params])).toEqual([['subscriptions.retrieve', { id: MO_SUBSCRIPTION }]])
       expect(await changeRows()).toEqual([])
     })
   })
@@ -296,18 +317,18 @@ describe('the quote (R7, G20): what a cancel would do now, worked out by W40; no
       async () => {
         expect(await quoted()).toMatchObject({ canCancel: true, endsOn: '2026-12-25', paymentsLeft: [{ on: '2026-11-25', amount: '40.00' }], minimumTerm: { months: 2, complete: false } })
       },
-      set("UPDATE customer_memberships SET start_date = '2026-10-25', next_renewal_date = '2026-11-25' WHERE id = $1")
+      dated('2026-10-25', '2026-11-25')
     )
   })
 
-  it("after a payment date change moved the renewals to the 15th: two more payments; the plan's price as it is now (as the Membership page's next payment)", async () => {
+  it("after a payment date change moved the renewals to the 15th: two more payments; the plan's price as it is now (as the Membership page's next payment). W92fg-s3: it ends at the first of Stripe's renewals on or after the minimum term's end, 15 January (W40 ended it mid-period, 25 December, and Stripe would have prorated the 15 December payment)", async () => {
     await onMo(
       async (seedStripe) => {
-        expect(await quoted()).toMatchObject({ endsOn: '2026-12-25', paymentsLeft: [{ on: '2026-11-15', amount: '45.00' }, { on: '2026-12-15', amount: '45.00' }] })
-        expect(seedStripe.calls).toEqual([])
+        expect(await quoted()).toMatchObject({ endsOn: '2027-01-15', paymentsLeft: [{ on: '2026-11-15', amount: '45.00' }, { on: '2026-12-15', amount: '45.00' }] })
+        expect(seedStripe.calls.map((one) => one.method)).toEqual(['subscriptions.retrieve'])
       },
-      async (seedDb) => {
-        await seedDb.query("UPDATE customer_memberships SET start_date = '2026-10-25', next_renewal_date = '2026-11-15' WHERE id = $1", [ID.membership])
+      async (seedDb, seedStripe) => {
+        await dated('2026-10-25', '2026-11-15', { moved: true })(seedDb, seedStripe)
         await seedDb.query("UPDATE membership_plans SET price_monthly = '45.00' WHERE id = $1", [ID.plan])
       }
     )
@@ -318,13 +339,13 @@ describe('the quote (R7, G20): what a cancel would do now, worked out by W40; no
       async () => {
         expect(await quoted()).toEqual({ membershipId: ID.membership, canCancel: true, billing: 'yearly', endsOn: '2027-11-01', paymentsLeft: [], minimumTerm: null, blocked: null })
       },
-      set("UPDATE customer_memberships SET billing_frequency = 'yearly', start_date = '2026-11-01', next_renewal_date = '2027-11-01' WHERE id = $1")
+      dated('2026-11-01', '2027-11-01', { yearly: true })
     )
   })
 })
 
 describe("the press (R1, R7): W40's cancel on the customer channel, with the figures the customer was shown", () => {
-  it("Mo cancels: the last day written, the audit row Mo's own, Stripe's cancel_at set to 10 December's London midnight with no proration; her email written in M1's transaction, made due and sent once Stripe has done it; the same press again changes nothing more", async () => {
+  it("Mo cancels: the last day written, the audit row Mo's own, Stripe's cancel_at set to 10 December's renewal moment (W92fg-s3; W40 sent London midnight) with no proration; her email written in M1's transaction, made due and sent once Stripe has done it; the same press again changes nothing more", async () => {
     await onMo(async (stripe) => {
       const key = crypto.randomUUID()
       const shown = figuresOf(await quoted())
@@ -394,10 +415,11 @@ describe("the press (R1, R7): W40's cancel on the customer channel, with the fig
       async (stripe) => {
         const key = crypto.randomUUID()
         expect((await cancelAsShown({ key })).body.data).toEqual({ membershipId: ID.membership, endsOn: '2026-12-25', confirming: null })
-        expect(updates(stripe)[0]?.params).toEqual({ id: MO_SUBSCRIPTION, cancel_at: Date.UTC(2026, 11, 25) / 1000, proration_behavior: 'none' })
+        // W92fg-s3: at the 25 December renewal moment (W40: that day's London midnight, and the 25 November renewal prorated).
+        expect(updates(stripe)[0]?.params).toEqual({ id: MO_SUBSCRIPTION, cancel_at: seconds('2026-12-25T09:00:00Z'), proration_behavior: 'none' })
         expect((await outbox())[0]?.details).toEqual({ membership: { endsOn: '2026-12-25', lastDay: '2026-12-24', payments: [{ on: '2026-11-25', amount: '40.00' }] } })
       },
-      set("UPDATE customer_memberships SET start_date = '2026-10-25', next_renewal_date = '2026-11-25' WHERE id = $1")
+      dated('2026-10-25', '2026-11-25')
     )
   })
 
@@ -452,14 +474,16 @@ describe('R7: the press sends the figures it was shown; a change is refused with
         const quoteNow = customerMembershipCancelQuoteSchema.parse(answer.body.error?.details?.quote)
         expect((await cancel(figuresOf(quoteNow))).body.data).toMatchObject({ endsOn: '2026-12-25' })
       },
-      set("UPDATE customer_memberships SET start_date = '2026-10-25', next_renewal_date = '2026-11-25' WHERE id = $1")
+      dated('2026-10-25', '2026-11-25')
     )
   })
 
   it("the end moved since the quote (Stripe's renewal moved the next payment on, the webhook's own function): refused with the new end", async () => {
     await onMo(async (stripe) => {
       const shown = await quoted()
-      await db.query('SELECT membership_mark_paid($1, $2::timestamptz)', [MO_SUBSCRIPTION, '2027-01-10T00:00:00.000Z'])
+      // W92fg-s3: Stripe's period moves on with the renewal, as the webhook's own function moves the row.
+      stripe.setSubscription(MO_SUBSCRIPTION, { periodEnd: seconds('2027-01-10T09:00:00Z') })
+      await db.query('SELECT membership_mark_paid($1, $2::timestamptz)', [MO_SUBSCRIPTION, '2027-01-10T09:00:00.000Z'])
       const before = await snapshot(stripe)
       const answer = await cancel(figuresOf(shown))
       expect(refusal(answer)).toEqual(blocked('figures_changed', WORDS.figuresChanged))
@@ -485,7 +509,7 @@ describe('R7: the press sends the figures it was shown; a change is refused with
         expect(await snapshot(stripe)).toEqual(before)
         expect((await cancel(shown)).status).toBe(200)
       },
-      set("UPDATE customer_memberships SET start_date = '2026-10-25', next_renewal_date = '2026-11-25' WHERE id = $1")
+      dated('2026-10-25', '2026-11-25')
     )
   })
 })
@@ -690,16 +714,20 @@ describe('W92fg-fixes (the W92fg review S1): a press the database rolls back is 
   })
 
   /**
-   * `db` for one press, M1's transaction (the one that locks the membership) answering as `how` says: ended by a
-   * deadlock once or twice (Postgres's 40P01, as client.ts reports it), or committed with its COMMIT unanswered.
+   * `db` for one press, M1's transaction (the one that locks the membership and writes) answering as `how` says: ended
+   * by a deadlock once or twice (Postgres's 40P01, as client.ts reports it), or committed with its COMMIT unanswered.
+   * W92fg-s3: the press's first transaction to lock the membership is its read before Stripe, which writes nothing; M1
+   * is every one after it.
    */
   function m1Answers(inner: Db, how: 'deadlock_once' | 'deadlock_twice' | 'commit_unknown'): Db {
+    let locking = 0
     let m1s = 0
-    const isM1 = (sql: string) => /FROM customer_memberships WHERE id = \$1::uuid FOR NO KEY UPDATE/.test(sql)
+    const locks = (sql: string) => /FROM customer_memberships WHERE id = \$1::uuid FOR NO KEY UPDATE/.test(sql)
     return new Proxy(inner, {
       get(target, property, receiver) {
         if (property !== 'transaction') return Reflect.get(target, property, receiver) as unknown
         return async <R>(fn: (tx: Tx) => Promise<R>) => {
+          let thisLocks = false
           let thisIsM1 = false
           const result = await target.transaction((tx) =>
             fn(
@@ -707,11 +735,15 @@ describe('W92fg-fixes (the W92fg review S1): a press the database rolls back is 
                 get(t, p, r) {
                   if (p !== 'query') return Reflect.get(t, p, r) as unknown
                   return async (sql: string, params?: readonly SqlParam[]) => {
-                    if (isM1(sql) && !thisIsM1) {
-                      thisIsM1 = true
-                      m1s += 1
-                      const deadlocks = how === 'deadlock_once' ? 1 : how === 'deadlock_twice' ? 2 : 0
-                      if (m1s <= deadlocks) throw new DbTimeoutError('The database took too long to respond.', '40P01: deadlock detected')
+                    if (locks(sql) && !thisLocks) {
+                      thisLocks = true
+                      locking += 1
+                      if (locking > 1) {
+                        thisIsM1 = true
+                        m1s += 1
+                        const deadlocks = how === 'deadlock_once' ? 1 : how === 'deadlock_twice' ? 2 : 0
+                        if (m1s <= deadlocks) throw new DbTimeoutError('The database took too long to respond.', '40P01: deadlock detected')
+                      }
                     }
                     return t.query(sql, params)
                   }
@@ -949,17 +981,18 @@ describe('the emails (drafts: no membership email is drawn)', () => {
       async () => {
         await scheduled('membership-ending-one-payment', [...intro('25 December 2026'), 'You have 1 more payment of £40 to make, on 25 November 2026.', ...after('25 December')])
       },
-      set("UPDATE customer_memberships SET start_date = '2026-10-25', next_renewal_date = '2026-11-25' WHERE id = $1")
+      dated('2026-10-25', '2026-11-25')
     )
+    // W92fg-s3: moved to the 15th, it ends at Stripe's 15 January renewal (W40: 25 December, mid-period).
     await onMo(
       async () => {
         await scheduled('membership-ending-two-payments', [
-          ...intro('25 December 2026'),
+          ...intro('15 January 2027'),
           'You have 2 more payments of £40 to make, on 15 November 2026 and 15 December 2026.',
-          ...after('25 December'),
+          ...after('15 January'),
         ])
       },
-      set("UPDATE customer_memberships SET start_date = '2026-10-25', next_renewal_date = '2026-11-15' WHERE id = $1")
+      dated('2026-10-25', '2026-11-15', { moved: true })
     )
   })
 
@@ -1031,7 +1064,7 @@ describe("WQ211 (W92fg-fixes): staff's cancel and undo send the member the websi
         expect((await staffPress('cancel', key)).status).toBe(200)
         expect((await outbox())[0]?.details).toEqual({ membership: { endsOn: '2026-12-25', lastDay: '2026-12-24', payments: [{ on: '2026-11-25', amount: '40.00' }] } })
       },
-      set("UPDATE customer_memberships SET start_date = '2026-10-25', next_renewal_date = '2026-11-25' WHERE id = $1")
+      dated('2026-10-25', '2026-11-25')
     )
   })
 

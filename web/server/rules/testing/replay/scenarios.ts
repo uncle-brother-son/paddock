@@ -5273,6 +5273,8 @@ function w36Scenarios(): Scenario[] {
   const yearly: Prepare = async (db, stripe) => {
     await db.query("UPDATE customer_memberships SET billing_frequency = 'yearly', stripe_subscription_id = $1, next_renewal_date = '2027-01-10' WHERE id = $2", [MO_SUBSCRIPTION, ID.membership])
     stripe.addSubscription(MO_SUBSCRIPTION, MEMBER_STRIPE_CUSTOMER, YEARLY_PRICE)
+    // W92fg-s3: Stripe's year is the row's, bought on 10 January at the replay's 09:00 (a cancel checks they agree).
+    stripe.setSubscription(MO_SUBSCRIPTION, { anchor: Date.UTC(2026, 0, 10, 9) / 1000, periodEnd: Date.UTC(2027, 0, 10, 9) / 1000 })
   }
 
   const cancels: Scenario[] = [
@@ -5374,6 +5376,8 @@ function w36Scenarios(): Scenario[] {
     }, async (db, stripe) => {
       await db.query("UPDATE customer_memberships SET start_date = '2026-12-31', stripe_subscription_id = $1, next_renewal_date = '2027-01-31' WHERE id = $2", [MO_SUBSCRIPTION, ID.membership])
       stripe.addSubscription(MO_SUBSCRIPTION, MEMBER_STRIPE_CUSTOMER, MONTHLY_PRICE)
+      // W92fg-s3: Stripe's months are the row's, bought on 31 December at the replay's 09:00 (a cancel checks they agree).
+      stripe.setSubscription(MO_SUBSCRIPTION, { anchor: Date.UTC(2026, 11, 31, 9) / 1000, periodEnd: Date.UTC(2027, 0, 31, 9) / 1000 })
     }),
     f('fb6-monthly-started-31-july-ends-1-october', async ({ call }) => {
       await cancelMo(call)

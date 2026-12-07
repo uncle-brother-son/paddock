@@ -73,8 +73,11 @@ async function outcome<T>(work: Promise<T>): Promise<Outcome<T>> {
   }
 }
 
-/** `db`, with its first transaction held open after its work is done (every write made, nothing committed) until `finish`. */
-function heldOpen(db: Db): { db: Db; pid: Promise<number>; finish(): void } {
+/**
+ * `db`, with its first transaction held open after its work is done (every write made, nothing committed) until
+ * `finish`. W92fg-s3: or its `which`th: a cancel's M1 is its second (its first is the read before Stripe).
+ */
+function heldOpen(db: Db, which = 1): { db: Db; pid: Promise<number>; finish(): void } {
   const release = deferred()
   let announce: (pid: number) => void = () => {}
   const pid = new Promise<number>((resolve) => {
@@ -86,7 +89,7 @@ function heldOpen(db: Db): { db: Db; pid: Promise<number>; finish(): void } {
       if (property !== 'transaction') return Reflect.get(target, property, receiver) as unknown
       return async <T>(work: (tx: Tx) => Promise<T>): Promise<T> => {
         count += 1
-        if (count > 1) return target.transaction(work)
+        if (count !== which) return target.transaction(work)
         return target.transaction(async (tx) => {
           const result = await work(tx)
           announce(Number((await tx.query<{ pid: number }>('SELECT pg_backend_pid() AS pid'))[0]?.pid))
@@ -128,12 +131,12 @@ function heldAtStripe(stripe: FakeStripe): { stripe: FakeStripe; release(): void
 }
 
 /**
- * Runs `held` with its first transaction kept open, starts `waiter`, checks Postgres reports it waiting on a row of
- * `table`, lets the first commit, waits for the waiter's answer, then calls `afterWaiter` (which lets the first's
- * Stripe call go) and waits for the first.
+ * Runs `held` with its first transaction kept open (W92fg-s3: its `m1`th), starts `waiter`, checks Postgres reports it
+ * waiting on a row of `table`, lets the first commit, waits for the waiter's answer, then calls `afterWaiter` (which
+ * lets the first's Stripe call go) and waits for the first.
  */
-async function race<A, B>(held: (db: Db) => Promise<A>, waiter: (db: Db) => Promise<B>, table: string, afterWaiter: () => void = () => {}): Promise<{ held: Outcome<A>; waiter: Outcome<B> }> {
-  const holding = heldOpen(first)
+async function race<A, B>(held: (db: Db) => Promise<A>, waiter: (db: Db) => Promise<B>, table: string, afterWaiter: () => void = () => {}, m1 = 1): Promise<{ held: Outcome<A>; waiter: Outcome<B> }> {
+  const holding = heldOpen(first, m1)
   const heldWork = outcome(held(holding.db))
   const holder = await Promise.race([holding.pid, heldWork.then(() => Promise.reject(new Error('The first ended before it could be held.')))])
   let settled = false
@@ -207,7 +210,10 @@ describe('a payment date press against a cancel, and a cancel against a press: n
         (db) => cancelMembership(db, m.membership, cancelOptions(stripe)),
         (db) => press(db, stripe, m),
         // The press holds the customer's row by then and waits on the membership's, which the cancel holds.
-        'customer_memberships'
+        'customer_memberships',
+        undefined,
+        // W92fg-s3: the cancel's M1 is its second transaction (its first is the read before Stripe).
+        2
       )
       expect(result.held).toMatchObject({ answered: { stripeUpdated: true } })
       expect(result.waiter).toEqual({ refused: 'refused', message: PAYMENT_DATE_REFUSALS.cancelScheduled })

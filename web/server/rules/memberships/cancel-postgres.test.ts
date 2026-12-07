@@ -17,6 +17,9 @@ import { checkAfterClosing, checksDue, settleLeftStep } from './left'
 // until the second press has answered. Without that the order after M1 commits was left to timing: Postgres doesn't
 // queue a new lock request behind a woken waiter, so the first press's own `done` (the fake answers at once) could
 // take the membership's row before the second press did, and the second then found no step still being sent.
+// W92fg-s3: a cancel reads the subscription before M1, after W40's checks made under M1's lock in a transaction of
+// their own (a refused press never reads Stripe). So a cancel's M1 is its second transaction and its Stripe step's
+// read its second read; a cancel that waits for another press's transaction waits in the first.
 
 let pg: RealPostgres
 let first: Db
@@ -45,6 +48,11 @@ async function member(stripe: FakeStripe, fields: Record<string, unknown> = {}):
   await first.query("UPDATE customer_memberships SET start_date = (now() AT TIME ZONE 'Europe/London')::date - 200, next_renewal_date = (now() AT TIME ZONE 'Europe/London')::date + 20 WHERE id = $1", [membership])
   stripe.addPrice('price_race', 4000, 'month')
   stripe.addSubscription(subscription, 'cus_race', 'price_race')
+  // W92fg-s3: Stripe renews on the row's day (a cancel checks they agree before M1), at 12:00 UTC: that day in London
+  // in winter and summer alike.
+  const [row] = await first.query<{ next: string }>('SELECT next_renewal_date::text AS next FROM customer_memberships WHERE id = $1', [membership])
+  const renews = Date.parse(`${String(row?.next)}T12:00:00Z`) / 1000
+  stripe.setSubscription(subscription, { anchor: renews, periodEnd: renews })
   return { membership, subscription }
 }
 
@@ -61,8 +69,11 @@ async function outcome<T>(work: Promise<T>): Promise<Outcome<T>> {
   }
 }
 
-/** `db`, with its first transaction held open after its work is done (every write made, nothing committed) until `finish`. */
-function heldOpen(db: Db): { db: Db; pid: Promise<number>; finish(): void } {
+/**
+ * `db`, with its first transaction held open after its work is done (every write made, nothing committed) until
+ * `finish`. W92fg-s3: or its `which`th: a cancel's M1 is its second (its first is the read before Stripe).
+ */
+function heldOpen(db: Db, which = 1): { db: Db; pid: Promise<number>; finish(): void } {
   const release = deferred()
   let announce: (pid: number) => void = () => {}
   const pid = new Promise<number>((resolve) => {
@@ -74,7 +85,7 @@ function heldOpen(db: Db): { db: Db; pid: Promise<number>; finish(): void } {
       if (property !== 'transaction') return Reflect.get(target, property, receiver) as unknown
       return async <T>(work: (tx: Tx) => Promise<T>): Promise<T> => {
         count += 1
-        if (count > 1) return target.transaction(work)
+        if (count !== which) return target.transaction(work)
         return target.transaction(async (tx) => {
           const result = await work(tx)
           announce(Number((await tx.query<{ pid: number }>('SELECT pg_backend_pid() AS pid'))[0]?.pid))
@@ -97,9 +108,12 @@ async function blockedBy(holder: number): Promise<number> {
   throw new Error('Nothing waited on the holder.')
 }
 
-/** Runs `held` and keeps its M1 open, starts `waiter`, checks Postgres reports it waiting on the membership's row, then lets both finish. */
-async function race<A, B>(held: (db: Db) => Promise<A>, waiter: (db: Db) => Promise<B>): Promise<{ held: Outcome<A>; waiter: Outcome<B> }> {
-  const holding = heldOpen(first)
+/**
+ * Runs `held` and keeps its M1 open, starts `waiter`, checks Postgres reports it waiting on the membership's row, then
+ * lets both finish. `m1`: which of `held`'s transactions is its M1 (W92fg-s3: a cancel's is its second).
+ */
+async function race<A, B>(held: (db: Db) => Promise<A>, waiter: (db: Db) => Promise<B>, m1 = 1): Promise<{ held: Outcome<A>; waiter: Outcome<B> }> {
+  const holding = heldOpen(first, m1)
   const heldWork = outcome(held(holding.db))
   const holder = await Promise.race([holding.pid, heldWork.then(() => Promise.reject(new Error('The first ended before it could be held.')))])
   let settled = false
@@ -116,18 +130,17 @@ async function race<A, B>(held: (db: Db) => Promise<A>, waiter: (db: Db) => Prom
 /**
  * W40d (S3): the fake as the first press reaches it, its first `subscriptions.retrieve` held until `release`. The
  * press's step stays open and inside its window meanwhile, as it is in production while Stripe is being asked.
+ * W92fg-s3: a cancel's Stripe step reads second (`skip` 1: its first read is before M1).
  */
-function heldAtStripe(stripe: FakeStripe): { stripe: FakeStripe; release(): void } {
+function heldAtStripe(stripe: FakeStripe, skip = 0): { stripe: FakeStripe; release(): void } {
   const gate = deferred()
-  let held = false
+  let reads = 0
   const real = stripe.subscriptions as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>
   const subscriptions = {
     ...real,
     retrieve: async (...args: unknown[]) => {
-      if (!held) {
-        held = true
-        await gate.promise
-      }
+      reads += 1
+      if (reads === skip + 1) await gate.promise
       return (real['retrieve'] as (...a: unknown[]) => Promise<unknown>)(...args)
     },
   }
@@ -144,7 +157,8 @@ describe('two presses on one membership at the same instant (W36 review S1)', ()
     const { membership, subscription } = await member(stripe)
     const result = await race(
       (db) => cancelMembership(db, membership, options(stripe)),
-      (db) => cancelMembership(db, membership, options(stripe))
+      (db) => cancelMembership(db, membership, options(stripe)),
+      2
     )
     expect(result.held).toMatchObject({ answered: { stripeUpdated: true } })
     expect(result.waiter).toEqual({ refused: 'already_cancelling', message: MEMBERSHIP_CANCEL_DIALOG_WORDS.already_cancelling })
@@ -158,17 +172,19 @@ describe('two presses on one membership at the same instant (W36 review S1)', ()
     const stripe = new FakeStripe({ idTag: crypto.randomUUID().slice(0, 8) })
     const { membership, subscription } = await member(stripe)
     // W40d (S3): the cancel is still at Stripe until the undo has answered.
-    const atStripe = heldAtStripe(stripe)
-    let sentBeforeTheUndoAnswered: number | undefined
+    const atStripe = heldAtStripe(stripe, 1)
+    let sentBeforeTheUndoAnswered: string[] | undefined
     const result = await race(
       (db) => cancelMembership(db, membership, options(atStripe.stripe)),
       (db) =>
         undoMembershipCancel(db, membership, options(stripe)).finally(() => {
-          sentBeforeTheUndoAnswered = stripe.calls.length
+          sentBeforeTheUndoAnswered = stripe.calls.map((call) => call.method)
           atStripe.release()
-        })
+        }),
+      2
     )
-    expect(sentBeforeTheUndoAnswered).toBe(0)
+    // W92fg-s3: only the cancel's read before M1; its step's read and send are still held.
+    expect(sentBeforeTheUndoAnswered).toEqual(['subscriptions.retrieve'])
     expect(result.held).toMatchObject({ answered: { stripeUpdated: true } })
     expect(result.waiter).toEqual({ refused: 'still_sending', message: MEMBERSHIP_CANCEL_NEW_WORDS.stillSending })
     expect(await lastDay(membership)).not.toBeNull()
@@ -197,6 +213,7 @@ describe('two presses on one membership at the same instant (W36 review S1)', ()
     const atStripe = heldAtStripe(stripe)
     const sentBefore = stripe.calls.length
     let sentBeforeTheCancelAnswered: number | undefined
+    // W92fg-s3: the cancel waits in its checks before Stripe (under M1's lock), and is refused there: it asks Stripe nothing.
     const result = await race(
       (db) => undoMembershipCancel(db, membership, options(atStripe.stripe)),
       (db) =>

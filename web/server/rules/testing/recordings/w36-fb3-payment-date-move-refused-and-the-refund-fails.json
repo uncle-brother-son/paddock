@@ -39,7 +39,7 @@
       "method": "subscriptions.update",
       "params": {
         "id": "sub_mo",
-        "trial_end": 1798329600,
+        "trial_end": 1798372800,
         "proration_behavior": "none"
       },
       "idempotencyKey": "membership_payment_date_changes#1:move"
@@ -123,7 +123,7 @@
             "changeId": "membership_payment_date_changes#1",
             "livemode": false,
             "override": null,
-            "trialEnd": 1798329600,
+            "trialEnd": 1798372800,
             "extraDays": 17,
             "customerId": "10000000-0000-4000-8000-00000000000f",
             "description": "Payment date change: 17 extra days",

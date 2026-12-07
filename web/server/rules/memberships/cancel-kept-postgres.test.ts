@@ -14,6 +14,8 @@ import { openSteps } from './left'
 // while it writes the last day and leaves its step. Each race holds the first side's transaction open, after its
 // writes, until Postgres reports the second as waiting on the membership's row, so neither can pass by timing.
 // Whichever is first, the cancel's last day is the one left on the row. (The harness is cancel-postgres.test.ts's.)
+// W92fg-s3: a cancel reads the subscription before M1, after W40's checks made under M1's lock in a transaction of
+// their own: its M1 is its second transaction, and a cancel that waits for the notice's write waits in its first.
 
 let pg: RealPostgres
 let first: Db
@@ -43,6 +45,11 @@ async function member(stripe: FakeStripe, fields: { cancel_effective_date?: stri
   if (fields.cancel_effective_date) await first.query('UPDATE customer_memberships SET cancel_effective_date = $1::date WHERE id = $2', [fields.cancel_effective_date, membership])
   stripe.addPrice('price_kept', 4000, 'month')
   stripe.addSubscription(subscription, 'cus_kept', 'price_kept')
+  // W92fg-s3: Stripe renews on the row's day (a cancel checks they agree before M1), at 12:00 UTC: that day in London
+  // in winter and summer alike.
+  const [row] = await first.query<{ next: string }>('SELECT next_renewal_date::text AS next FROM customer_memberships WHERE id = $1', [membership])
+  const renews = Date.parse(`${String(row?.next)}T12:00:00Z`) / 1000
+  stripe.setSubscription(subscription, { anchor: renews, periodEnd: renews })
   return { membership, subscription }
 }
 
@@ -53,8 +60,11 @@ const day = async (days: number) => (await third.query<{ d: string }>("SELECT ((
 const lastDay = async (membership: string) => (await third.query<{ ends: string | null }>('SELECT cancel_effective_date::text AS ends FROM customer_memberships WHERE id = $1', [membership]))[0]?.ends ?? null
 const openCancelSteps = async (membership: string) => (await openSteps(third)).filter((step) => step.membershipId === membership && step.kind === 'cancel_at')
 
-/** `db`, with its first transaction held open after its work is done (every write made, nothing committed) until `finish`. */
-function heldOpen(db: Db): { db: Db; pid: Promise<number>; finish(): void } {
+/**
+ * `db`, with its first transaction held open after its work is done (every write made, nothing committed) until
+ * `finish`. W92fg-s3: or its `which`th: a cancel's M1 is its second (its first is the read before Stripe).
+ */
+function heldOpen(db: Db, which = 1): { db: Db; pid: Promise<number>; finish(): void } {
   const release = deferred()
   let announce: (pid: number) => void = () => {}
   const pid = new Promise<number>((resolve) => {
@@ -66,7 +76,7 @@ function heldOpen(db: Db): { db: Db; pid: Promise<number>; finish(): void } {
       if (property !== 'transaction') return Reflect.get(target, property, receiver) as unknown
       return async <T>(work: (tx: Tx) => Promise<T>): Promise<T> => {
         count += 1
-        if (count > 1) return target.transaction(work)
+        if (count !== which) return target.transaction(work)
         return target.transaction(async (tx) => {
           const result = await work(tx)
           announce(Number((await tx.query<{ pid: number }>('SELECT pg_backend_pid() AS pid'))[0]?.pid))
@@ -89,9 +99,12 @@ async function blockedBy(holder: number): Promise<number> {
   throw new Error('Nothing waited on the holder.')
 }
 
-/** Runs `held` and keeps its first transaction open, starts `waiter`, checks Postgres reports it waiting on the membership's row, then lets both finish. */
-async function race<A, B>(held: (db: Db) => Promise<A>, waiter: (db: Db) => Promise<B>): Promise<{ held: A; waiter: B }> {
-  const holding = heldOpen(first)
+/**
+ * Runs `held` and keeps its first transaction open (W92fg-s3: its `m1`th), starts `waiter`, checks Postgres reports it
+ * waiting on the membership's row, then lets both finish.
+ */
+async function race<A, B>(held: (db: Db) => Promise<A>, waiter: (db: Db) => Promise<B>, m1 = 1): Promise<{ held: A; waiter: B }> {
+  const holding = heldOpen(first, m1)
   const heldWork = held(holding.db)
   const holder = await Promise.race([holding.pid, heldWork.then(() => Promise.reject(new Error('The first ended before it could be held.')))])
   let settled = false
@@ -113,7 +126,8 @@ describe("Stripe's update notice (no end) and Cancel pressed here, at the same i
     stripe.failNext('subscriptions.update', { kind: 'error', error: fakeStripeErrors.server() })
     const result = await race(
       (db) => cancelMembership(db, membership, options(stripe)),
-      (db) => syncCancelDateUnlessWanted(db, noEnd(subscription))
+      (db) => syncCancelDateUnlessWanted(db, noEnd(subscription)),
+      2
     )
     const cancelled = result.held.membership.cancel_effective_date
     expect(cancelled).toBe(await day(19))

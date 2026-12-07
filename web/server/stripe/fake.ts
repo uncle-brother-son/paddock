@@ -254,11 +254,24 @@ const subscriptionItemId = (subscriptionId: string) => `si_${subscriptionId}`
 const list = <T>(data: T[]) => ({ object: 'list' as const, data, has_more: false, url: '/fake' })
 const newestFirst = <T>(rows: T[]) => [...rows].reverse()
 
-function addPeriod(start: number, interval: string): number {
-  const end = new Date(start * 1000)
-  if (interval === 'year') end.setUTCFullYear(end.getUTCFullYear() + 1)
-  else end.setUTCMonth(end.getUTCMonth() + 1)
-  return Math.floor(end.getTime() / 1000)
+/**
+ * The end of a subscription's period `n` intervals on from its billing anchor, as Stripe counts them (W92fg-s3, the
+ * test clock's case F): whole calendar months or years from the anchor, at its time of day, the day held to the
+ * month's last (31 January, 28 February, 31 March). Until W92fg-s3 the fake added a month to the period's start
+ * (31 January, 3 March, 3 April). Written apart from the Worker's own sum (renewal-moments.ts), which it tests.
+ */
+function periodEndFromAnchor(anchor: number, interval: string, n: number): number {
+  const at = new Date(anchor * 1000)
+  const month = at.getUTCMonth() + (interval === 'year' ? 12 : 1) * n
+  const lastDay = new Date(Date.UTC(at.getUTCFullYear(), month + 1, 0)).getUTCDate()
+  return Date.UTC(at.getUTCFullYear(), month, Math.min(at.getUTCDate(), lastDay), at.getUTCHours(), at.getUTCMinutes(), at.getUTCSeconds()) / 1000
+}
+
+/** W92fg-s3: the first period end on the anchor's grid after `end`: the renewal Stripe makes next. */
+function nextPeriodEnd(anchor: number, interval: string, end: number): number {
+  let n = 1
+  while (periodEndFromAnchor(anchor, interval, n) <= end) n += 1
+  return periodEndFromAnchor(anchor, interval, n)
 }
 
 export class FakeStripe implements StripeClient {
@@ -407,7 +420,7 @@ export class FakeStripe implements StripeClient {
       status: 'active',
       customer,
       metadata: {},
-      items: { data: [{ price: { id: priceId }, current_period_start: start, current_period_end: addPeriod(start, interval) }] },
+      items: { data: [{ price: { id: priceId }, current_period_start: start, current_period_end: periodEndFromAnchor(start, interval, 1) }] },
       latest_invoice: invoice.id,
       invoice,
       livemode: this.keyLivemode === true,
@@ -435,11 +448,12 @@ export class FakeStripe implements StripeClient {
 
   /**
    * W36: a subscription as Stripe might already hold it, set up for a test with no call recorded: its status, a
-   * scheduled end, or its current period's end (all times in seconds).
+   * scheduled end, or its current period's end (all times in seconds). W92fg-s3: its billing anchor too (`anchor`), the
+   * moment Stripe's renewals run from (a membership bought at another time of day, or moved by W41's `trial_end`).
    */
   setSubscription(
     id: string,
-    fields: { status?: Stripe.Subscription.Status; cancelAt?: number | null; periodEnd?: number; latestInvoice?: string; endedAt?: number | null; canceledAt?: number | null }
+    fields: { status?: Stripe.Subscription.Status; cancelAt?: number | null; periodEnd?: number; anchor?: number; latestInvoice?: string; endedAt?: number | null; canceledAt?: number | null }
   ): void {
     const sub = this.subs.get(id)
     if (!sub) throw new Error(`The fake has no subscription ${id}.`)
@@ -459,6 +473,7 @@ export class FakeStripe implements StripeClient {
     if (fields.canceledAt !== undefined) sub.canceled_at = fields.canceledAt
     if (fields.cancelAt !== undefined) sub.cancel_at = fields.cancelAt
     if (fields.periodEnd !== undefined) for (const item of sub.items.data) item.current_period_end = fields.periodEnd
+    if (fields.anchor !== undefined) sub.billing_cycle_anchor = fields.anchor
     // W46b: its newest invoice, by id (a later invoice than the one it was made with: a renewal's, a date change's).
     if (fields.latestInvoice !== undefined) sub.latest_invoice = fields.latestInvoice
   }
@@ -484,7 +499,7 @@ export class FakeStripe implements StripeClient {
     for (const item of sub.items.data) {
       const start = item.current_period_end
       item.current_period_start = start
-      item.current_period_end = periodEnd ?? addPeriod(start, interval)
+      item.current_period_end = periodEnd ?? nextPeriodEnd(sub.billing_cycle_anchor, interval, start)
     }
     sub.status = 'active'
     sub.trial_end = null
@@ -1272,7 +1287,7 @@ export class FakeStripe implements StripeClient {
           status: 'active',
           customer,
           metadata: (params.metadata ?? {}) as Record<string, string>,
-          items: { data: [{ price: { id: String(priceId) }, current_period_start: start, current_period_end: addPeriod(start, interval) }] },
+          items: { data: [{ price: { id: String(priceId) }, current_period_start: start, current_period_end: periodEndFromAnchor(start, interval, 1) }] },
           latest_invoice: invoice.id,
           invoice,
           livemode: this.keyLivemode === true,

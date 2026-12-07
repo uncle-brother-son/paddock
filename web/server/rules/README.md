@@ -5021,7 +5021,8 @@ taken as they always were.
 ## Batch 2's fix-up: a rolled-back cancel, staff's emails, offers, held checkouts (W92fg-fixes)
 
 The W92fg review's S1, S2 and S4, WQ211, and the W92g report's noticed 1, 2, 4 and 10. S3 (Stripe's UTC renewal moment)
-is a proposal for the lead, not built (the staff app's `briefs/W92fg-fixes-report.md`, section 1.9).
+is a proposal for the lead, not built (the staff app's `briefs/W92fg-fixes-report.md`, section 1.9). Built at W92fg-s3
+(the next section).
 - **S1, a rolled-back M1** (`memberships/cancel.ts` `inM1`, `CancelOptions.notWritten`): the website's cancel and keep
   run M1 as bookings' C1 runs (`inC1`): once more after a deadlock, and a database failure that rolled M1 back (a
   `DbError` or a Postgres refusal, never an `ApiError` or a `DbCommitUnknownError`) is a definite refusal: CONFLICT,
@@ -5055,3 +5056,48 @@ is a proposal for the lead, not built (the staff app's `briefs/W92fg-fixes-repor
   refused a held membership), `customer/account-memberships.test.ts` (`offers`), `customer/words-apostrophes.test.ts`,
   the website's `lib/account` tests and stories (`TryAgain`, `FiguresChanged`, `FiguresChangedAskedAgain`, the
   toast's region in each state).
+
+## A cancel ends at Stripe's own renewal moment; W41 moves the date to London noon (W92fg-s3)
+
+The W92fg review's S3, proved first on a Stripe test clock (test mode; the staff app's `briefs/W92fg-s3-report.md`,
+section 1). Stripe shortens a renewal into the period that holds `cancel_at` and prorates it, whatever
+`proration_behavior` says: W40's `cancel_at` (London midnight of the end day) took £44.12 of a quoted £45.00 from an
+ordinary monthly membership cancelled inside its minimum term, and £30.00 of £45.00 from one a summer payment date
+change had moved. A `cancel_at` exactly at a renewal moment takes the last renewal in full and nothing after.
+- **The end** (`memberships/renewal-moments.ts`, `endAtRenewal`): with a subscription Stripe shows live, a cancel ends
+  at one of Stripe's renewal moments. Monthly: the first renewal from the current period's end whose London date is on
+  or after the day before W40's end day (Q33's `membershipEnd`, unchanged); yearly: the current period's end. Renewals
+  step from `billing_cycle_anchor` by whole UTC months at the anchor's UTC time, the day held to a shorter month's last
+  (`monthlyRenewalAt`; the clock's case F). The payments a cancel leaves are Stripe's renewals before the end, as London
+  dates (`CancelEnd.paymentDays`: the quote, R7's check and the email). The last day is the London date of `cancel_at`,
+  less a day: the webhook's own sum (`membership_sync_cancel_at_period_end`). No subscription, or one Stripe has ended:
+  W40's London sum, as before.
+- **The read before M1** (`memberships/cancel.ts` `cancelMembership`, `stripeSeenFor`): M1's checks run first, under M1's
+  lock in a transaction of their own that writes nothing (a press refused there asks Stripe nothing, and presses are
+  decided in turn, as W40's M1 decided them); then one `subscriptions.retrieve` under the request's Stripe deadline; then
+  M1, which checks again and holds the row to what Stripe showed (`endOf`): the same subscription, and the row's next
+  renewal the London date of Stripe's period end, else CONFLICT `stripe_dates_differ` (both dates in staff's words), or,
+  when the period end isn't on the anchor's grid, `stripe_dates_differ` with `stripeDatesUnclear`. Stripe unread:
+  CONFLICT `stripe_unread`, nothing written; Stripe can't find it: `stripe_refused` before anything is written (W40's
+  step's sentence). Staff's cancel and the website's run the same sum. The undo is unchanged.
+- **The website** (`customer/membership-cancel.ts`): the quote reads Stripe the same way (its route passes Stripe; still a
+  read, nothing sent); unread or the dates differing make it `blocked` (`stripe_unread`, `stripe_dates_differ`, the
+  website's words in `membership-words.ts`, quote-only reasons, so the press's refusal list is unchanged). The press
+  answers `stripe_unread` as `try_again` (nothing written, so the page lets its key go) and `stripe_dates_differ` as
+  `figures_changed` with the quote as it now stands.
+- **The stuck list's last day for a cancel step** (`left.ts` `stepWhat`) is the webhook's sum too; it was a day late for
+  any `cancel_at` after London midnight. **The still-live check** (`still-live.ts`) doesn't list a membership whose
+  Stripe end is still to come on the day after its last day (the renewal moment, later that day).
+- **W41** (`payment-date.ts` `londonNoonSeconds`): a payment date change moves the date to noon in London on the chosen
+  day (`trial_end`), not London midnight (23:00 UTC in summer, so a summer change renewed on the day before in winter:
+  the clock's D2; noon stays on the chosen day all year: DN). A change already recorded keeps its own moment (every
+  later step reads the `started` row's `trialEnd`). Memberships already moved keep Stripe's anchors.
+- **The fake** (`stripe/fake.ts`): renewals step from the anchor by whole months (or years), as Stripe's (they added a
+  month to the period's start: 31 January, 3 March); `setSubscription` takes `anchor`.
+- Tests: `memberships/cancel-stripe-moments.test.ts` (the clock's cases turned round on both channels: A, C1, C2, D1,
+  E, F; M1's match check; a renewal between the read and M1; Stripe unread; a subscription Stripe can't find; a period
+  end off the anchor's grid; the stuck list's last day),
+  `cancel-wins.test.ts` (the still-live check), `payment-date.test.ts` (noon; a change recorded at midnight keeps it),
+  `fake.test.ts` (the month grid); W40's, the website's, the webhook's and the real-Postgres race files moved to Stripe's
+  renewal moment and the extra read (a cancel's M1 is its second transaction). Sweep: 13 W36 cancel scenarios (the read,
+  `cancel_at` at 09:00) and 21 payment date scenarios (`trial_end` at noon) re-recorded.

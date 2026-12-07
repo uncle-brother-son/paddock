@@ -60,9 +60,15 @@ const KEY = 'test-staff-api-key'
 const MO_STRIPE = 'cus_member'
 const MONTHLY_PRICE = 'price_seed_monthly'
 const CARD = 'pm_member'
-/** 10 January and 10 February 2027, 00:00 UTC (London in winter): the ends of December's and January's periods. */
-const JAN_10 = Date.UTC(2027, 0, 10) / 1000
-const FEB_10 = Date.UTC(2027, 1, 10) / 1000
+/**
+ * 10 January and 10 February 2027, 09:00 UTC: the ends of December's and January's periods. W92fg-s3: the fake's
+ * renewal moment (it made Mo's subscription at the replay's 09:00, and Stripe renews at its anchor's time of day), where
+ * a cancel now ends; until W92fg-s3 these were London's midnight, W40's end (`JAN_10_MIDNIGHT`).
+ */
+const JAN_10 = Date.UTC(2027, 0, 10, 9) / 1000
+const FEB_10 = Date.UTC(2027, 1, 10, 9) / 1000
+/** 10 January 2027, 00:00 in London (UTC in winter): when Mo's last day (9 January) ends, and W40's end for his cancel. */
+const JAN_10_MIDNIGHT = Date.UTC(2027, 0, 10) / 1000
 const LAST_DAY = '2027-01-09'
 const WINDOW_MS = 15 * 60_000
 const ENDED_HERE_LINE = '£40.00 was taken by Stripe after this membership had ended here. Refund it in Stripe (tell a manager) and check the subscription is cancelled in Stripe, then press Mark refunded.'
@@ -724,7 +730,7 @@ describe('item 3: a membership past its last day whose Stripe subscription is st
   it("Stripe is ending it itself (its own end has fallen due and it still reads active for a moment): not listed; read again next run, and left alone once Stripe shows it ended. An end Stripe has that is still to come is listed", async () => {
     await onASeed(async (stripe) => {
       await pastLastDay('2027-01-10T00:21:00.000Z')
-      stripe.setSubscription(MO_SUBSCRIPTION, { cancelAt: JAN_10 })
+      stripe.setSubscription(MO_SUBSCRIPTION, { cancelAt: JAN_10_MIDNIGHT })
       const from = stripe.calls.length
       expect((await reconcileNow(stripe)).items).toEqual([])
       expect(await stillLiveRows()).toEqual([])
@@ -741,6 +747,36 @@ describe('item 3: a membership past its last day whose Stripe subscription is st
       stripe.setSubscription(MO_SUBSCRIPTION, { cancelAt: FEB_10 })
       await reconcileNow(stripe)
       expect((await stillLiveRows()).map((row) => row.details)).toEqual([expect.objectContaining({ state: 'listed', stripeEnds: FEB_10 })])
+      expect(await stillLiveLines()).toHaveLength(1)
+    })
+  })
+
+  it("W92fg-s3: a cancel ends at Stripe's renewal moment, later on the day after the last day (up to a whole day for an anchor in the 23:00-00:00 band). Stripe's own end still to come that gives the row's last day is waited for, not listed, and recorded once Stripe has ended it; an end that gives another day is listed, as before", async () => {
+    await onASeed(async (stripe) => {
+      // Last day 9 January; read at 00:21 on the 10th. Stripe ends it at its renewal moment, 14:00 on the 10th.
+      await pastLastDay('2027-01-10T00:21:00.000Z')
+      stripe.setSubscription(MO_SUBSCRIPTION, { cancelAt: JAN_10_MIDNIGHT + 14 * 3600 })
+      const from = stripe.calls.length
+      expect((await reconcileNow(stripe)).items).toEqual([])
+      expect(await stillLiveRows()).toEqual([])
+      expect(await stillLiveLines()).toEqual([])
+      expect(readsOf(stripe, MO_SUBSCRIPTION, from)).toBe(1)
+      // An anchor in the band, in winter: 23:30 UTC on the 10th is still the 10th in London.
+      stripe.setSubscription(MO_SUBSCRIPTION, { cancelAt: JAN_10_MIDNIGHT + 23.5 * 3600 })
+      expect((await reconcileNow(stripe)).items).toEqual([])
+      expect(await stillLiveRows()).toEqual([])
+      expect(await stillLiveLines()).toEqual([])
+      stripe.setSubscription(MO_SUBSCRIPTION, { status: 'canceled' })
+      expect((await reconcileNow(stripe)).items).toEqual([])
+      expect((await stillLiveRows()).map((row) => row.details['state'])).toEqual(['ended'])
+      expect(await stillLiveLines()).toEqual([])
+    })
+    await onASeed(async (stripe) => {
+      // 00:30 on the 11th gives a last day of the 10th, not the row's 9th: listed, as before.
+      await pastLastDay('2027-01-10T00:21:00.000Z')
+      stripe.setSubscription(MO_SUBSCRIPTION, { cancelAt: JAN_10_MIDNIGHT + 24.5 * 3600 })
+      await reconcileNow(stripe)
+      expect((await stillLiveRows()).map((row) => row.details)).toEqual([expect.objectContaining({ state: 'listed', stripeEnds: JAN_10_MIDNIGHT + 24.5 * 3600 })])
       expect(await stillLiveLines()).toHaveLength(1)
     })
   })

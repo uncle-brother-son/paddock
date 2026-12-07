@@ -27,6 +27,9 @@ import { CUSTOMER_MEMBERSHIP_COLUMNS, MEMBERSHIP_LIST_COLUMNS } from './list'
 // Stripe step; Stripe is asked only for the membership's own subscription, with no proration; a refusal by Stripe
 // puts the database back; no clear answer leaves the step for reconcile, which reads before it sends; two changes to
 // one membership take turns; and nothing here ever charges or refunds.
+// W92fg-s3: a cancel with a subscription reads it once before M1 and ends at its renewal moment (renewal-moments.ts),
+// so the calls a cancel makes are [retrieve, retrieve, update], its `cancel_at` is 09:00 UTC (the fake made Mo's
+// subscription at the replay's 09:00), and a row given other dates has a subscription to match (`dated`).
 
 vi.setConfig({ testTimeout: 120_000 })
 
@@ -45,8 +48,14 @@ const NO_REFUNDS = 'front.desk@example.com'
 const INACTIVE = 'gone@example.com'
 const MEMBER_STRIPE_CUSTOMER = 'cus_member'
 const MONTHLY_PRICE = 'price_seed_monthly'
-/** 10 December 2026, 00:00 in London: when Mo's membership (started 10 January, renewing on the 10th) ends if cancelled today. */
-const ENDS = 1796860800
+/**
+ * 10 December 2026, 09:00 UTC: when Mo's membership (started 10 January, renewing on the 10th) ends if cancelled today.
+ * W92fg-s3: her subscription's renewal moment; W40 sent that day's London midnight (`LONDON_MIDNIGHT`), as W40's own sum
+ * still gives it (`membershipEnd`) and a membership with no subscription still records it.
+ */
+const ENDS = 1796893200
+const LONDON_MIDNIGHT = 1796860800
+const seconds = (iso: string): number => Date.parse(iso) / 1000
 const WINDOW_MS = 15 * 60_000
 const pastTheWindow = () => vi.setSystemTime(Date.now() + WINDOW_MS + 60_000)
 
@@ -130,24 +139,36 @@ const reconcileNow = (stripe: FakeStripe, requestId: string = crypto.randomUUID(
 const no = () => ({ kind: 'error' as const, error: fakeStripeErrors.invalid('subscription_update_refused', 'This subscription cannot be updated right now.') })
 const noAnswer = () => ({ kind: 'error' as const, error: fakeStripeErrors.server() })
 const set = (sql: string): Prepare => async (seedDb) => void (await seedDb.query(sql, [ID.membership]))
+/**
+ * W92fg-s3: Mo's dates, and her subscription as Stripe would have it with them (a cancel reads it before M1 and ends at
+ * its renewal moment): bought at 09:00 UTC on `start` (the replay's hour) and renewing on its day; or, with `anchor`, a
+ * payment date change (W41) moved the renewals to `next`, so Stripe's anchor and period end are W41's `trial_end` there.
+ */
+const dated =
+  (start: string, next: string, how: { anchor?: string; yearly?: true } = {}): Prepare =>
+  async (seedDb, stripe) => {
+    await seedDb.query('UPDATE customer_memberships SET start_date = $1::date, next_renewal_date = $2::date, billing_frequency = $3 WHERE id = $4', [start, next, how.yearly ? 'yearly' : 'monthly', ID.membership])
+    if (how.yearly) stripe.addSubscription(MO_SUBSCRIPTION, MEMBER_STRIPE_CUSTOMER, 'price_seed_yearly')
+    const anchor = seconds(how.anchor ?? `${start}T09:00:00Z`)
+    stripe.setSubscription(MO_SUBSCRIPTION, { anchor, periodEnd: how.anchor ? anchor : seconds(`${next}T09:00:00Z`) })
+  }
 /** What Stripe's webhook does for a customer.subscription.updated event (app/api/stripe/webhook/dispatch.ts): the database's own function. */
 const webhook = (cancelAt: number | null) =>
   db.query('SELECT membership_sync_cancel_at_period_end($1, false, $2::timestamptz, $3::timestamptz)', [MO_SUBSCRIPTION, cancelAt === null ? null : new Date(cancelAt * 1000).toISOString(), new Date(ENDS * 1000).toISOString()])
 
 /**
  * The fake as the route reaches it, with `gap` run once just before its first `subscriptions.retrieve`: what happens
- * between a press's M1 and its Stripe step (another press, a webhook).
+ * between a press's M1 and its Stripe step (another press, a webhook). W92fg-s3: a cancel reads the subscription once
+ * before M1 too, so for a cancel the gap is before its second read (`skip` 1), the Stripe step's.
  */
-function withGapBeforeStripe(stripe: FakeStripe, gap: () => Promise<unknown>): StripeClient {
-  let fired = false
+function withGapBeforeStripe(stripe: FakeStripe, gap: () => Promise<unknown>, skip = 0): StripeClient {
+  let reads = 0
   const real = stripe.subscriptions as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>
   const subscriptions = {
     ...real,
     retrieve: async (...args: unknown[]) => {
-      if (!fired) {
-        fired = true
-        await gap()
-      }
+      reads += 1
+      if (reads === skip + 1) await gap()
       return (real['retrieve'] as (...a: unknown[]) => Promise<unknown>)(...args)
     },
   }
@@ -158,8 +179,8 @@ describe('the end date (Q33, FB6): monthly, the later of start + 2 months, clamp
   const monthly = (startDate: string, nextRenewalDate: string) => membershipEnd({ startDate, nextRenewalDate, billingFrequency: 'monthly' })
   const midnight = (isoDate: string, utcHour: number) => Date.UTC(Number(isoDate.slice(0, 4)), Number(isoDate.slice(5, 7)) - 1, Number(isoDate.slice(8, 10)), utcHour) / 1000
 
-  it('after the minimum term the end is the next renewal; inside it, start + 2 months; the last day of access is the day before; Stripe is sent London midnight', () => {
-    expect(monthly('2026-01-10', '2026-12-10')).toEqual({ endDate: '2026-12-10', cancelEffectiveDate: '2026-12-09', cancelAt: ENDS })
+  it("after the minimum term the end is the next renewal; inside it, start + 2 months; the last day of access is the day before; W40's sum gives London midnight (W92fg-s3: what a membership with no subscription records; one with a subscription ends at Stripe's renewal moment, cancel-stripe-moments.test.ts)", () => {
+    expect(monthly('2026-01-10', '2026-12-10')).toEqual({ endDate: '2026-12-10', cancelEffectiveDate: '2026-12-09', cancelAt: LONDON_MIDNIGHT })
     expect(monthly('2026-10-25', '2026-11-25')).toEqual({ endDate: '2026-12-25', cancelEffectiveDate: '2026-12-24', cancelAt: midnight('2026-12-25', 0) })
     // The second payment has been taken: the minimum term's end is the next renewal itself.
     expect(monthly('2026-10-10', '2026-12-10').endDate).toBe('2026-12-10')
@@ -192,7 +213,7 @@ describe('the end date (Q33, FB6): monthly, the later of start + 2 months, clamp
 })
 
 describe('cancel and undo: the database first, then Stripe (F-plan 4.3)', () => {
-  it('cancels a monthly membership after its minimum term: one transaction writes the last day, the audit row with the cancel_at it will send and the Stripe step; then Stripe is read and sent the date with no proration (L1); the step is done', async () => {
+  it('cancels a monthly membership after its minimum term: Stripe is read first (W92fg-s3: its renewal moment); one transaction writes the last day, the audit row with the cancel_at it will send and the Stripe step; then Stripe is read again and sent the date with no proration (L1); the step is done', async () => {
     await onASeed(async (stripe) => {
       const answer = await press('cancel')
       expect(answer.status).toBe(200)
@@ -201,6 +222,7 @@ describe('cancel and undo: the database first, then Stripe (F-plan 4.3)', () => 
       const [[stepId]] = (await stepStates()) as [[string, string]]
       expect(await statesOf(stepId)).toEqual(['done', 'left'])
       expect(stripe.calls).toEqual([
+        { method: 'subscriptions.retrieve', params: { id: MO_SUBSCRIPTION }, idempotencyKey: null },
         { method: 'subscriptions.retrieve', params: { id: MO_SUBSCRIPTION }, idempotencyKey: null },
         { method: 'subscriptions.update', params: { id: MO_SUBSCRIPTION, cancel_at: ENDS, proration_behavior: 'none' }, idempotencyKey: `${stepId}:cancel-at` },
       ])
@@ -227,29 +249,31 @@ describe('cancel and undo: the database first, then Stripe (F-plan 4.3)', () => 
       async (stripe) => {
         const answer = await press('cancel')
         expect(answer.data).toMatchObject({ membership: { cancel_effective_date: '2026-12-24' }, endDate: '2026-12-25', stripeUpdated: true })
-        expect(updates(stripe)[0]?.params).toMatchObject({ cancel_at: Date.UTC(2026, 11, 25) / 1000, proration_behavior: 'none' })
+        // W92fg-s3: the 25 December renewal moment (W40: that day's London midnight, and the 25 November renewal prorated).
+        expect(updates(stripe)[0]?.params).toMatchObject({ cancel_at: seconds('2026-12-25T09:00:00Z'), proration_behavior: 'none' })
       },
-      set("UPDATE customer_memberships SET start_date = '2026-10-25', next_renewal_date = '2026-11-25' WHERE id = $1")
+      dated('2026-10-25', '2026-11-25')
     )
     await onASeed(
       async (stripe) => {
         const answer = await press('cancel')
         expect(answer.data).toMatchObject({ membership: { cancel_effective_date: '2027-10-31', billing_frequency: 'yearly' }, endDate: '2027-11-01', stripeUpdated: true })
-        expect(updates(stripe)[0]?.params).toMatchObject({ cancel_at: Date.UTC(2027, 10, 1) / 1000 })
+        // W92fg-s3: the current period's end (W40: London midnight, 9 hours before the paid year ends).
+        expect(updates(stripe)[0]?.params).toMatchObject({ cancel_at: seconds('2027-11-01T09:00:00Z') })
       },
-      set("UPDATE customer_memberships SET billing_frequency = 'yearly', start_date = '2026-11-01', next_renewal_date = '2027-11-01' WHERE id = $1")
+      dated('2026-11-01', '2027-11-01', { yearly: true })
     )
   })
 
-  it('FB6 through the route: started 31 December, cancelled in January, the last day is 27 February and Stripe is sent 28 February (the old code: 3 March, and a part-month charge of about £3.87 on a £40 plan)', async () => {
+  it("FB6 through the route: started 31 December, cancelled in January, the last day is 27 February and Stripe is sent 28 February (the old code: 3 March, and a part-month charge of about £3.87 on a £40 plan). W92fg-s3: at Stripe's own 28 February renewal, its anchor's day clamped (the clock's case F)", async () => {
     await onASeed(
       async (stripe) => {
         vi.setSystemTime(new Date('2027-01-15T10:00:00.000Z'))
         const answer = await press('cancel')
         expect(answer.data).toMatchObject({ membership: { cancel_effective_date: '2027-02-27' }, endDate: '2027-02-28' })
-        expect(updates(stripe)[0]?.params).toEqual({ id: MO_SUBSCRIPTION, cancel_at: Date.UTC(2027, 1, 28) / 1000, proration_behavior: 'none' })
+        expect(updates(stripe)[0]?.params).toEqual({ id: MO_SUBSCRIPTION, cancel_at: seconds('2027-02-28T09:00:00Z'), proration_behavior: 'none' })
       },
-      set("UPDATE customer_memberships SET start_date = '2026-12-31', next_renewal_date = '2027-01-31' WHERE id = $1")
+      dated('2026-12-31', '2027-01-31')
     )
   })
 
@@ -280,7 +304,8 @@ describe('cancel and undo: the database first, then Stripe (F-plan 4.3)', () => 
     await onASeed(
       async (stripe) => {
         expect((await press('cancel')).data).toEqual({ membership: { id: ID.membership, cancel_effective_date: '2026-12-09', billing_frequency: 'monthly' }, endDate: '2026-12-10', stripeUpdated: false })
-        expect((await audited(CANCEL_SCHEDULED_ACTION))[0]?.details).toMatchObject({ subscriptionId: null, stepId: null, cancelAt: ENDS })
+        // W92fg-s3: no subscription, so no renewal moment: W40's London sum, as before.
+        expect((await audited(CANCEL_SCHEDULED_ACTION))[0]?.details).toMatchObject({ subscriptionId: null, stepId: null, cancelAt: LONDON_MIDNIGHT })
         expect((await press('undo-cancel')).data).toEqual({ membership: { id: ID.membership, cancel_effective_date: null, billing_frequency: 'monthly' } })
         expect(stripe.calls).toEqual([])
         expect(await stepStates()).toEqual([])
@@ -299,7 +324,8 @@ describe('cancel and undo: the database first, then Stripe (F-plan 4.3)', () => 
       expect((await press('cancel')).data).toMatchObject({ stripeUpdated: true })
       expect((await press('undo-cancel')).status).toBe(200)
       const made = stripe.calls.slice(before)
-      expect(made.map((call) => call.method)).toEqual(['subscriptions.retrieve', 'subscriptions.update', 'subscriptions.retrieve', 'subscriptions.update'])
+      // W92fg-s3: the cancel's read before M1, then its step's read and send; the undo's read and send.
+      expect(made.map((call) => call.method)).toEqual(['subscriptions.retrieve', 'subscriptions.retrieve', 'subscriptions.update', 'subscriptions.retrieve', 'subscriptions.update'])
       expect(made.every((call) => paramsOf(call)['id'] === MO_SUBSCRIPTION)).toBe(true)
     })
   })
@@ -440,7 +466,8 @@ describe('every refusal, with its words, and nothing changed', () => {
         expect(stripe.calls).toHaveLength(calls)
         expect(await lastDay()).toBeNull()
       },
-      set("UPDATE customer_memberships SET next_renewal_date = '2027-07-15' WHERE id = $1")
+      // W92fg-s3: Stripe's 15 July renewal is London midnight (a payment date change moved it there: 23:00 UTC in summer).
+      dated('2026-01-10', '2027-07-15', { anchor: '2027-07-14T23:00:00Z' })
     )
     // Undo on the renewal day: a cancel scheduled for later (inside the minimum term) can still be undone.
     await onASeed(
@@ -451,38 +478,44 @@ describe('every refusal, with its words, and nothing changed', () => {
         expect(await lastDay()).toBeNull()
         expect(stripe.subscriptionSettings(MO_SUBSCRIPTION)?.cancelAt).toBeNull()
       },
-      set("UPDATE customer_memberships SET start_date = '2026-10-25', next_renewal_date = '2026-11-25' WHERE id = $1")
+      dated('2026-10-25', '2026-11-25')
     )
   })
 
   it("W40a: the day after, once Stripe's payment has moved the date on (the webhook's own function), the cancel is taken and ends at the new next renewal", async () => {
+    /** W92fg-s3: Stripe renews into its next period, and the webhook moves the row on from its end (its own function). */
+    const renewed = async (stripe: FakeStripe) => {
+      stripe.setSubscription(MO_SUBSCRIPTION, { periodEnd: seconds('2027-01-10T09:00:00Z') })
+      await db.query('SELECT membership_mark_paid($1, $2::timestamptz)', [MO_SUBSCRIPTION, '2027-01-10T09:00:00.000Z'])
+    }
     await onASeed(async (stripe) => {
       vi.setSystemTime(new Date('2026-12-10T10:00:00.000Z'))
       expect(refusalOf(await press('cancel'))[2]).toBe('renewal_due_today')
       // invoice.paid at 14:00: the webhook calls membership_mark_paid with the new period's end, 10 January.
       vi.setSystemTime(new Date('2026-12-10T14:00:00.000Z'))
-      await db.query('SELECT membership_mark_paid($1, $2::timestamptz)', [MO_SUBSCRIPTION, '2027-01-10T00:00:00.000Z'])
+      await renewed(stripe)
       vi.setSystemTime(new Date('2026-12-11T10:00:00.000Z'))
       const answer = await press('cancel')
       expect(answer.data).toEqual({ membership: { id: ID.membership, cancel_effective_date: '2027-01-09', billing_frequency: 'monthly' }, endDate: '2027-01-10', stripeUpdated: true })
-      expect(updates(stripe).map((call) => call.params)).toEqual([{ id: MO_SUBSCRIPTION, cancel_at: Date.UTC(2027, 0, 10) / 1000, proration_behavior: 'none' }])
+      expect(updates(stripe).map((call) => call.params)).toEqual([{ id: MO_SUBSCRIPTION, cancel_at: seconds('2027-01-10T09:00:00Z'), proration_behavior: 'none' }])
       // The same afternoon as the payment it is taken too.
     })
-    await onASeed(async () => {
+    await onASeed(async (stripe) => {
       vi.setSystemTime(new Date('2026-12-10T14:00:00.000Z'))
-      await db.query('SELECT membership_mark_paid($1, $2::timestamptz)', [MO_SUBSCRIPTION, '2027-01-10T00:00:00.000Z'])
+      await renewed(stripe)
       expect((await press('cancel')).data).toMatchObject({ endDate: '2027-01-10', stripeUpdated: true })
     })
   })
 
-  it('W40a: at 23:50 the night before the renewal the cancel is taken: the membership ends at midnight, ten minutes on, with the cancel_at still to come', async () => {
+  it("W40a: at 23:50 the night before the renewal the cancel is taken: the last day ends at midnight, ten minutes on. W92fg-s3: Stripe's cancel_at is the renewal moment, 09:00 the next morning, still to come, so it never renews", async () => {
     await onASeed(async (stripe) => {
       vi.setSystemTime(new Date('2026-12-09T23:50:00.000Z'))
       const answer = await press('cancel')
       expect(answer.data).toEqual({ membership: { id: ID.membership, cancel_effective_date: '2026-12-09', billing_frequency: 'monthly' }, endDate: '2026-12-10', stripeUpdated: true })
       expect(updates(stripe).map((call) => call.params)).toEqual([{ id: MO_SUBSCRIPTION, cancel_at: ENDS, proration_behavior: 'none' }])
       expect(ENDS * 1000 - Date.now()).toBeGreaterThan(0)
-      expect(ENDS * 1000 - Date.now()).toBeLessThanOrEqual(10 * 60_000)
+      expect(ENDS * 1000 - Date.now()).toBeLessThanOrEqual(9 * 3_600_000 + 10 * 60_000)
+      expect(stripe.subscriptionSettings(MO_SUBSCRIPTION)?.periodEnd).toBe(ENDS)
     })
   })
 
@@ -659,19 +692,23 @@ describe('no clear answer: the step is left, and reconcile reads first and sends
 
   it('a press that dies after M1 (the Stripe step never starts) leaves the same: the change is saved with its step, the press gets no answer, and reconcile finishes it', async () => {
     await onASeed(async (stripe) => {
+      let made = 0
       const dying: CancelOptions = {
         actor: { channel: 'staff', id: ID.staff, canIssueRefunds: true },
         requestId: 'req-dies',
         startedAt: Date.now(),
+        // W92fg-s3: the first Stripe is the read before M1; the press dies at the second, its Stripe step, after M1.
         stripe: () => {
-          throw new Error('the Worker stopped here')
+          made += 1
+          if (made > 1) throw new Error('the Worker stopped here')
+          return stripe as unknown as StripeClient
         },
       }
       await expect(cancelMembership(db, ID.membership, dying)).rejects.toThrow('the Worker stopped here')
       expect(await lastDay()).toBe('2026-12-09')
       expect(await audited(CANCEL_SCHEDULED_ACTION)).toHaveLength(1)
       expect((await listed()).map((line) => [line.what, line.state])).toEqual([['cancel_date', 'left']])
-      expect(stripe.calls).toEqual([])
+      expect(stripe.calls.map((call) => call.method)).toEqual(['subscriptions.retrieve'])
       // Staff pressing again inside the window are told it is still being sent, not charged or changed twice.
       expect(refusalOf(await press('cancel'))[2]).toBe('already_cancelling')
       expect(refusalOf(await press('undo-cancel'))[2]).toBe('still_sending')
@@ -723,13 +760,17 @@ describe('two changes to one membership take turns (W36 review S1)', () => {
   it("two presses racing, the second between the first's M1 and its Stripe step: the second is refused and sends nothing, the first finishes, and Stripe and the membership agree. In the other order (the second after the first has finished) both go, one after the other", async () => {
     await onASeed(async (stripe) => {
       let second: Answer | undefined
-      // Another tab presses Undo once the first press's M1 has committed, before its read of Stripe.
-      replayStripe.current = withGapBeforeStripe(stripe, async () => {
-        const mine = replayStripe.current
-        replayStripe.current = stripe
-        second = await press('undo-cancel')
-        replayStripe.current = mine
-      })
+      // Another tab presses Undo once the first press's M1 has committed, before its read of Stripe (its step's).
+      replayStripe.current = withGapBeforeStripe(
+        stripe,
+        async () => {
+          const mine = replayStripe.current
+          replayStripe.current = stripe
+          second = await press('undo-cancel')
+          replayStripe.current = mine
+        },
+        1
+      )
       const first = await press('cancel')
       replayStripe.current = stripe
       expect(first.data).toMatchObject({ stripeUpdated: true })
@@ -885,8 +926,10 @@ describe('W40a: a stale send is never the last word with nothing listed (W40 rev
       pastTheWindow()
       let c = ''
       const pressCWithNoAnswer = async () => {
-        stripe.failNext('subscriptions.retrieve', noAnswer())
+        // W92fg-s3: no answer to the read of C's Stripe step, the press's second (its first is before M1).
+        replayStripe.current = withGapBeforeStripe(stripe, async () => stripe.failNext('subscriptions.retrieve', noAnswer()), 1)
         c = (((await press('cancel')).data?.['left'] ?? {}) as { stepId: string }).stepId
+        replayStripe.current = stripe
       }
       const run = await reconcileNow(racing(stripe, pressCWithNoAnswer, false), 'run-1')
       expect(c).not.toBe('')
@@ -1009,10 +1052,15 @@ describe('W40a: a stale send is never the last word with nothing listed (W40 rev
       let pending: Promise<Answer> | undefined
       return {
         async start() {
-          replayStripe.current = withGapBeforeStripe(stripe, async () => {
-            reachedStripe()
-            await held
-          })
+          // W92fg-s3: a cancel's first read is before M1; it waits at its Stripe step's.
+          replayStripe.current = withGapBeforeStripe(
+            stripe,
+            async () => {
+              reachedStripe()
+              await held
+            },
+            route === 'cancel' ? 1 : 0
+          )
           pending = press(route)
           await atStripe
           replayStripe.current = stripe
@@ -1892,12 +1940,17 @@ describe('the webhook stays (F-plan 4.3)', () => {
   it("an unrelated subscription event between M1 and the Stripe step: the webhook clears the date for a moment (Stripe doesn't show the cancel yet), the Stripe step goes, and its own event puts the date back", async () => {
     await onASeed(async (stripe) => {
       const seen: Array<string | null> = []
-      replayStripe.current = withGapBeforeStripe(stripe, async () => {
-        seen.push(await lastDay())
-        // Any other change to the subscription (its card, say): Stripe's event still shows no cancel date.
-        await webhook(null)
-        seen.push(await lastDay())
-      })
+      // W92fg-s3: before the Stripe step's read, the cancel's second (its first is before M1).
+      replayStripe.current = withGapBeforeStripe(
+        stripe,
+        async () => {
+          seen.push(await lastDay())
+          // Any other change to the subscription (its card, say): Stripe's event still shows no cancel date.
+          await webhook(null)
+          seen.push(await lastDay())
+        },
+        1
+      )
       const answer = await press('cancel')
       replayStripe.current = stripe
       expect(seen).toEqual(['2026-12-09', null])
@@ -1915,7 +1968,7 @@ describe('the webhook stays (F-plan 4.3)', () => {
   it('the same event before a step Stripe then refuses: the put-back finds the date already as Stripe has it and leaves it alone', async () => {
     await onASeed(async (stripe) => {
       stripe.failNext('subscriptions.update', no())
-      replayStripe.current = withGapBeforeStripe(stripe, () => webhook(null))
+      replayStripe.current = withGapBeforeStripe(stripe, () => webhook(null), 1)
       const answer = await press('cancel')
       replayStripe.current = stripe
       expect(refusalOf(answer)[2]).toBe('stripe_refused')

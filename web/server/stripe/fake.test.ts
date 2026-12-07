@@ -306,13 +306,16 @@ describe('readStripeFailure', () => {
     })
 
     it.each([
-      ['month', (start: Date) => start.setUTCMonth(start.getUTCMonth() + 1)],
-      ['year', (start: Date) => start.setUTCFullYear(start.getUTCFullYear() + 1)],
-    ] as const)('startRenewal, a %sly price: the hour before the charge: active, the period moved on one period from the old end, and a new draft its newest invoice', async (interval, on) => {
+      // W92fg-s3: Stripe's grid from the anchor (the test clock's case F): 31 January, 28 February, then 31 March. Until
+      // W92fg-s3 the fake added a month to the period's start: 28 March here, and 3 March after a 31 January start.
+      ['month', Date.UTC(2027, 0, 31, 13, 5) / 1000, Date.UTC(2027, 1, 28, 13, 5) / 1000, Date.UTC(2027, 2, 31, 13, 5) / 1000],
+      // A year from 29 February: 28 February each year that has no 29th.
+      ['year', Date.UTC(2028, 1, 29, 13, 5) / 1000, Date.UTC(2029, 1, 28, 13, 5) / 1000, Date.UTC(2030, 1, 28, 13, 5) / 1000],
+    ] as const)("startRenewal, a %sly price: the hour before the charge: active, the period moved on one period on the anchor's grid (W92fg-s3: whole months or years from the anchor, the day held to the month's last), and a new draft its newest invoice", async (interval, anchor, oldEnd, newEnd) => {
       stripe.addPrice('price_seeded', 4000, interval)
       stripe.addSubscription('sub_seeded', 'cus_1', 'price_seeded')
+      stripe.setSubscription('sub_seeded', { anchor, periodEnd: oldEnd })
       const first = stripe.latestInvoice('sub_seeded')
-      const oldEnd = stripe.subscriptionSettings('sub_seeded')?.periodEnd ?? 0
       // Left trialing by a payment date change: the renewal ends the no-charge days.
       stripe.setSubscription('sub_seeded', { status: 'trialing' })
       const draft = stripe.startRenewal('sub_seeded')
@@ -322,7 +325,7 @@ describe('readStripeFailure', () => {
       expect(read.status).toBe('active')
       expect(read.latest_invoice).toBe(draft)
       expect(read.items.data[0]?.current_period_start).toBe(oldEnd)
-      expect(read.items.data[0]?.current_period_end).toBe(on(new Date(oldEnd * 1000)) / 1000)
+      expect(read.items.data[0]?.current_period_end).toBe(newEnd)
       expect(stripe.subscriptionSettings('sub_seeded')).toMatchObject({ status: 'active', trialEnd: null })
       // The charge failing or going through is the test's to set; the invoice stays the newest.
       stripe.setSubscription('sub_seeded', { status: 'past_due' })

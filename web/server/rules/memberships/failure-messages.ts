@@ -199,6 +199,19 @@ export const MEMBERSHIP_CANCEL_NEW_WORDS = {
    * it active with no Stripe subscription). For the lead and Wayne to settle.
    */
   heldUnpaid: "This membership's order hasn't been paid yet, so there is nothing to cancel or re-activate. Nothing was changed. Find the order on the Orders page.",
+  /**
+   * W92fg-s3: a cancel reads the subscription in Stripe first, to end it at one of Stripe's own renewal moments
+   * (renewal-moments.ts). Stripe gave no clear answer, so nothing was changed.
+   */
+  stripeUnread: "Stripe couldn't be reached to check this membership's renewal dates, so nothing was changed. Try again in a few minutes.",
+  /**
+   * W92fg-s3: the membership's next payment date isn't the one Stripe has (a renewal or a payment date change landed in
+   * between, say). Dates worded "10 Dec 2026" (formatIsoDate), by the caller.
+   */
+  stripeDatesDiffer: (here: string, stripe: string): string =>
+    `This membership's next payment date here is ${here}, but in Stripe it is ${stripe}, so nothing was changed. Try again in a few minutes. If they still differ, tell a manager.`,
+  /** W92fg-s3: Stripe's renewal dates don't follow their usual run, or the subscription changed while the cancel was pressed. */
+  stripeDatesUnclear: "This membership's renewal dates in Stripe don't follow their usual pattern, so the day it would end can't be worked out. Nothing was changed. Tell a manager.",
 } as const
 
 // --- Payment date change (changeMembershipPaymentDate.ts, shared/membershipPaymentDate.ts, the legacy route, the dialog)
