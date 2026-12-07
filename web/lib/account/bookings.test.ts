@@ -432,10 +432,10 @@ describe('the four reads', () => {
     expect(await ACCOUNT_ASKS.bookings('login-1')).toEqual({ kind: 'signed_out' })
     vi.stubGlobal('fetch', reply(403, { ok: false, error: { code: 'FORBIDDEN', message: 'x' } }))
     expect(await ACCOUNT_ASKS.bookings('login-1')).toEqual({ kind: 'signed_out' })
-    vi.stubGlobal('fetch', reply(404, { ok: false, error: { code: 'NOT_FOUND', message: 'x', details: { message: "We couldn't find that booking." } } }))
-    expect(await ACCOUNT_ASKS.booking('login-1', 'b')).toEqual({ kind: 'not_found', message: "We couldn't find that booking." })
-    vi.stubGlobal('fetch', reply(404, { ok: false, error: { code: 'NOT_FOUND', message: "We couldn't find that event booking." } }))
-    expect(await ACCOUNT_ASKS.eventBooking('login-1', 'e')).toEqual({ kind: 'not_found', message: "We couldn't find that event booking." })
+    vi.stubGlobal('fetch', reply(404, { ok: false, error: { code: 'NOT_FOUND', message: 'x', details: { message: 'We couldn’t find that booking.' } } }))
+    expect(await ACCOUNT_ASKS.booking('login-1', 'b')).toEqual({ kind: 'not_found', message: 'We couldn’t find that booking.' })
+    vi.stubGlobal('fetch', reply(404, { ok: false, error: { code: 'NOT_FOUND', message: 'We couldn’t find that event booking.' } }))
+    expect(await ACCOUNT_ASKS.eventBooking('login-1', 'e')).toEqual({ kind: 'not_found', message: 'We couldn’t find that event booking.' })
     vi.stubGlobal('fetch', reply(400, { ok: false, error: { code: 'BAD_REQUEST', message: 'x' } }))
     expect(await ACCOUNT_ASKS.booking('login-1', 'not-an-id')).toEqual({ kind: 'not_found', message: null })
     vi.stubGlobal('fetch', reply(500, { ok: false, error: { code: 'INTERNAL', message: 'x' } }))
@@ -530,6 +530,8 @@ describe('the pages’ own files', () => {
     }
     // W92f's.
     for (const file of ['components/account/CancelPopup.tsx', 'lib/account/cancel.ts']) expect(PAGES).toContain(file)
+    // W92g's.
+    for (const file of ['components/account/MembershipCancelPopup.tsx', 'lib/account/membership-cancel.ts']) expect(PAGES).toContain(file)
   })
 
   it('ask only this site, hold no server code, make no sum and log nothing', () => {
@@ -542,25 +544,30 @@ describe('the pages’ own files', () => {
     }
   })
 
-  it('the pages offer no change but W92e’s and W92f’s: only the cancel reads what a change would use; only the presses post, from one file, to the customer’s own routes', () => {
+  it('the pages offer no change but W92e’s, W92f’s and W92g’s: only the cancels read what a change would use; only the presses post, from one file, to the customer’s own routes', () => {
     for (const file of PAGES) {
       const text = code(file)
       // `offers` and `cutoffs` (and an event's `cancelUntil`) are for the change slices (W92l, W92m). W92c: a
       // membership's minimum term `complete` is for its cancel (W92g). W92f: the cancel's own file reads the cancel's.
+      // W92g: the membership cancel's own file reads its quote's `complete` (the note's first sentence), nothing else.
       if (file === 'lib/account/cancel.ts') {
         expect(text.match(/\.offers\.\w+|\.cutoffs\.\w+|\.cancelUntil\b/g)?.sort()).toEqual(['.cancelUntil', '.cancelUntil', '.cancelUntil', '.cutoffs.moveOrCancel', '.offers.cancel', '.offers.cancel', '.offers.cancel', '.offers.cancel'])
         expect(text, file).not.toMatch(/\.complete\b/)
+      } else if (file === 'lib/account/membership-cancel.ts') {
+        expect(text.match(/\.complete\b/g)).toEqual(['.complete'])
+        expect(text, file).not.toMatch(/\.offers\b|\.cutoffs\b|\.cancelUntil\b/)
       } else {
         expect(text, file).not.toMatch(/\.offers\b|\.cutoffs\b|\.cancelUntil\b|\.complete\b/)
       }
-      // W92e: Save details, Save address, Save preferences and the resends; W92f: the cancels and their quotes
-      // (lib/account/writes.ts) post; nothing else.
+      // W92e: Save details, Save address, Save preferences and the resends; W92f: the cancels and their quotes; W92g:
+      // the membership's cancel and keep (lib/account/writes.ts) post; nothing else. W92g's quote is a GET, asked as
+      // the reads are (no method named).
       if (file !== 'lib/account/writes.ts') expect(text, file).not.toMatch(/method: 'POST'|method: "POST"|\.post\(/)
     }
     const writes = code('lib/account/writes.ts')
     expect(writes.match(/method: '[A-Z]+'/g)).toEqual(["method: 'POST'"])
     const addresses = writes.match(/['`]\/api\/[^'`]*['`]/g) ?? []
-    expect(addresses).toHaveLength(10)
+    expect(addresses).toHaveLength(13)
     for (const address of addresses) expect(address).toMatch(/^['`]\/api\/v1\/customer\//)
   })
 

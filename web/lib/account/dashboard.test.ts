@@ -10,13 +10,20 @@ import { attentionCard, DASHBOARD_PRESSES, dashboardView, type DashboardPresses,
 // for word (Dashboard (Full) 1080:7833, (Sparse) 1231:27378; Stat 1138:11298; AttentionCard 1236:4120; WQ123: "£30" for
 // Figma's "£30.00"); the words Figma doesn't draw are the lead's drafts (lib/account/words.ts).
 
+/** The presses built today (lib/account/presses.ts): W92f's cancel; W92g's Cancel membership and Keep my membership. */
 const OFF = DASHBOARD_PRESSES
-/** Every press as drawn (none is built: lib/account/presses.ts). */
+/** Every press as drawn. */
 const ON: DashboardPresses = { account: { cancel: true, move: true, payBooking: true }, membership: { updateCard: true, cancelMembership: true, keepMembership: true, payNow: true } }
 
 const statsOf = (view: DashboardView) => view.stats.map((stat) => [stat.kind, stat.title, stat.value, stat.notes, stat.link ? [stat.link.label, stat.link.href] : null])
+/** An item's button: a link's address; W92g's Keep my membership, the membership it keeps. */
 const attentionOf = (view: DashboardView) =>
-  view.attention.map((card) => [card.kind, card.title, card.message, card.action ? [card.action.kind, card.action.label, card.action.kind === 'link' ? card.action.href : null] : null])
+  view.attention.map((card) => [
+    card.kind,
+    card.title,
+    card.message,
+    card.action ? [card.action.kind, card.action.label, card.action.kind === 'link' ? card.action.href : card.action.kind === 'keep' ? card.action.membershipId : null] : null,
+  ])
 const rowsOf = (card: DashboardView['info']) => card.rows.map((row) => [row.label, row.value])
 
 afterEach(() => {
@@ -105,7 +112,8 @@ describe('W92d: the Dashboard', () => {
       ['payment_needed', 'Payment needed', 'Your Contrast Therapy booking at 10:00 - Sunday 15 November needs paying by 12:00 - Thursday 12 November.', null],
       ['card_expiring', 'Card expiring', 'Your Visa •••• 1234 expires at the end of November.', null],
       ['pass_expiring', 'Session Pass expiring soon', 'Your Session Pass expires on 12 January 2027', ['link', 'Book a Session', '/book']],
-      ['membership_cancelling', 'Membership ending', 'Your Core - 4 Sessions membership ends on 12 December 2026.', null],
+      // W92g: Keep my membership is built, for the membership the item names.
+      ['membership_cancelling', 'Membership ending', 'Your Core - 4 Sessions membership ends on 12 December 2026.', ['keep', 'Keep my membership', 'membership-cancelling-in-term']],
     ])
     // As drawn once built: Update card (W92h, with the failed payment's "Update your card …"), Pay now (W92n), Replace
     // card (W92h), Keep my membership (W92g).
@@ -114,14 +122,15 @@ describe('W92d: the Dashboard', () => {
       ['payment_needed', 'Payment needed', 'Your Contrast Therapy booking at 10:00 - Sunday 15 November needs paying by 12:00 - Thursday 12 November.', ['press', 'Pay now', null]],
       ['card_expiring', 'Card expiring', 'Your Visa •••• 1234 expires at the end of November.', ['press', 'Replace card', null]],
       ['pass_expiring', 'Session Pass expiring soon', 'Your Session Pass expires on 12 January 2027', ['link', 'Book a Session', '/book']],
-      ['membership_cancelling', 'Membership ending', 'Your Core - 4 Sessions membership ends on 12 December 2026.', ['press', 'Keep my membership', null]],
+      ['membership_cancelling', 'Membership ending', 'Your Core - 4 Sessions membership ends on 12 December 2026.', ['keep', 'Keep my membership', 'membership-cancelling-in-term']],
     ])
     // Each button waits for its own press only.
+    const NONE: DashboardPresses = { account: { cancel: false, move: false, payBooking: false }, membership: { updateCard: false, cancelMembership: false, keepMembership: false, payNow: false } }
     const only = (account: Partial<DashboardPresses['account']>, membership: Partial<DashboardPresses['membership']>): DashboardPresses => ({
-      account: { ...OFF.account, ...account },
-      membership: { ...OFF.membership, ...membership },
+      account: { ...NONE.account, ...account },
+      membership: { ...NONE.membership, ...membership },
     })
-    const pressed = (presses: DashboardPresses) => dashboardView(EVERY_ATTENTION, presses).attention.map((card) => (card.action?.kind === 'press' ? card.action.label : null))
+    const pressed = (presses: DashboardPresses) => dashboardView(EVERY_ATTENTION, presses).attention.map((card) => (card.action && card.action.kind !== 'link' ? card.action.label : null))
     expect(pressed(only({ payBooking: true }, {}))).toEqual([null, 'Pay now', null, null, null])
     expect(pressed(only({}, { updateCard: true }))).toEqual(['Update card (••••1234)', null, 'Replace card', null, null])
     expect(pressed(only({}, { keepMembership: true }))).toEqual([null, null, null, null, 'Keep my membership'])

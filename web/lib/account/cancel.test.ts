@@ -132,9 +132,9 @@ describe('the popup (Cancel booking 1135:10658)', () => {
 
   it('the brief’s refusals, in the Worker’s words: inside 24 hours, a payment open, checked in, the cut-off passed', () => {
     expect([BOOKING_INSIDE_24_HOURS, BOOKING_PAYMENT_OPEN, BOOKING_CHECKED_IN].map((quote) => bookingQuoteView(quote).blocked)).toEqual([
-      "Bookings can be cancelled online up to 24 hours before they start. This one starts in less than 24 hours, or has already started, so it can't be cancelled online.",
-      "A payment for this booking is still going through, so it can't be cancelled just now. Please try again in a few minutes, or get in touch.",
-      "This booking has already been checked in, so it can't be cancelled online. Please get in touch if you need help.",
+      'Bookings can be cancelled online up to 24 hours before they start. This one starts in less than 24 hours, or has already started, so it can’t be cancelled online.',
+      'A payment for this booking is still going through, so it can’t be cancelled just now. Please try again in a few minutes, or get in touch.',
+      'This booking has already been checked in, so it can’t be cancelled online. Please get in touch if you need help.',
     ])
     expect(eventQuoteView(EVENT_AFTER_CUTOFF).blocked).toBe('The date for cancelling this event online has passed. Please get in touch if you need help.')
     // One that can't be cancelled and gives no words: the Worker's fallback.

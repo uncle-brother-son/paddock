@@ -430,6 +430,82 @@ export const ACCOUNT_MEMBERSHIP_COPY = {
 } as const
 
 /**
+ * W92g: cancelling and keeping a membership online, as Figma types them (02 Designs - Stage 1: Cancel membership over its
+ * page 1170:12340, on a phone 1177:20580, drawn for a membership with no more payments; MembershipCard's cancelling
+ * state 1170:11890 with Keep my membership). Words Figma doesn't give are marked "Not drawn" and listed in the W92g
+ * report (WQ139: the lead drafts them, Wayne approves on the preview); G20, payments still to make inside the minimum
+ * term, is the lead's draft. A refusal is the Worker's own words (server/rules/customer/membership-words.ts), shown as
+ * they come. Money as WQ123 has it ("£40", where Figma types "£45.00").
+ */
+export const ACCOUNT_MEMBERSHIP_CANCEL_COPY = {
+  // --- The popup (Cancel membership 1170:12340, 1177:20580).
+  title: 'Cancel membership',
+  /** ModalHeader's Close (Label 12 shows it in capitals). */
+  close: 'Close',
+  /** "Your membership will end on 12 November 2026, at the end of your current month." */
+  endsThisMonth: (day: string): string => `Your membership will end on ${day}, at the end of your current month.`,
+  /** Not drawn: a yearly membership. */
+  endsThisYear: (day: string): string => `Your membership will end on ${day}, at the end of your current year.`,
+  /**
+   * G20, the lead's draft: "Your membership will end on 25 December 2026. You have 1 more payment of £40 to make, on 25
+   * November 2026."
+   */
+  endsAfterPayments: (day: string, count: number, amount: string, days: string): string =>
+    `Your membership will end on ${day}. You have ${count} more payment${count === 1 ? '' : 's'} of ${amount} to make, on ${days}.`,
+  /** Not drawn: payments of different amounts (the Worker gives one price for them all today). */
+  endsAfterPaymentsEach: (day: string, count: number, payments: string): string => `Your membership will end on ${day}. You have ${count} more payments to make: ${payments}.`,
+  /** One of them: "£40 on 25 November 2026". */
+  paymentOn: (amount: string, day: string): string => `${amount} on ${day}`,
+  membershipEnds: 'Membership ends',
+  paymentsLeft: 'Payments left',
+  none: 'None',
+  /** Not drawn: "1 payment of £40", "2 payments of £40". */
+  paymentsOf: (count: number, amount: string): string => `${count} payment${count === 1 ? '' : 's'} of ${amount}`,
+  /** Not drawn: payments of different amounts. */
+  payments: (count: number): string => (count === 1 ? '1 payment' : `${count} payments`),
+  credits: 'Credits',
+  usableUntilEnd: 'Usable until the end date',
+  /** "Your 2-month minimum term is complete, so there are no more payments." */
+  termComplete: (months: number): string => `Your ${months}-month minimum term is complete, so there are no more payments.`,
+  /** Not drawn (G20): inside the minimum term. */
+  termNotComplete: (months: number, count: number): string => `You’re still within your ${months}-month minimum term, so ${count === 1 ? 'this payment is' : 'these payments are'} still due.`,
+  /** Not drawn: a yearly membership (no minimum term) ends at its renewal. */
+  noMorePayments: 'There are no more payments.',
+  /**
+   * As Figma types it but for one word, "from" in place of its "after": "Bookings from 12 November will need paying for
+   * or cancelling." The day it ends is the first day it no longer covers, so a booking that day needs paying for too.
+   */
+  bookingsFrom: (day: string): string => `Bookings from ${day} will need paying for or cancelling.`,
+  changeYourMind: 'You can change your mind any time before then.',
+  confirm: 'Cancel membership',
+  keep: 'Keep membership',
+
+  // --- The popup's states Figma doesn't draw (all Not drawn).
+  /** For a screen reader while the quote is read (the loading ring shows it). */
+  checking: 'Checking when your membership would end',
+  /** For a screen reader while the cancel is on its way (the button's loading ring shows it). */
+  cancelling: 'Cancelling your membership',
+  /** The quote couldn't be read. */
+  noQuote: 'We couldn’t check your membership just now. Please try again.',
+  tryAgain: 'Try again',
+  /** The cancel got no answer (sent again, it keeps its key: the Worker answers what it did, never a second cancel). */
+  noAnswer: 'We couldn’t confirm the cancel just now. Please try again.',
+
+  // --- Keep my membership, on the cancelling card and the Dashboard's Membership ending (Not drawn: no popup for it).
+  /** For a screen reader while Keep is on its way (the button's loading ring shows it). */
+  keeping: 'Keeping your membership',
+  /** Keep got no answer (sent again, it keeps its key). */
+  keepNoAnswer: 'We couldn’t confirm keeping your membership just now. Please try again.',
+
+  // --- Toasts (all Not drawn: the toasts sheet, 1180:24451, has none for a membership).
+  /** "Membership cancelled. It ends on 12 November 2026", with no full stop, as the drawn toasts. */
+  cancelled: (day: string): string => `Membership cancelled. It ends on ${day}`,
+  kept: 'Membership kept',
+  /** Stripe's answer wasn't clear: the Worker's words after the toast's own ("Membership kept. We’re confirming this…"). */
+  withConfirming: (toast: string, confirming: string): string => `${toast}. ${confirming}`,
+} as const
+
+/**
  * W92e2 (the W92e report's 8.7): the two labels the Dashboard's Your Info and Personal info share, spelled once. Label
  * 12 shows them in capitals by CSS, so they are kept in normal words (web/docs/build-standards.md: a screen reader reads
  * the source).

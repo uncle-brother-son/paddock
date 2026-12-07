@@ -139,7 +139,7 @@ F-plan 4.3. The staff app's `setMembershipCancellation` and `getSubscriptions` a
 - `memberships/cancel.ts`, `POST memberships/:id/cancel` and `POST memberships/:id/undo-cancel`. The database first,
   Stripe second (the old routes did it the other way round):
   - **M1**, one transaction under the membership's lock: who may (staff with Issue refunds, read from the signed-in
-    staff member; or, on the customer channel, the membership's own customer: only the staff routes exist); found and
+    staff member; or, on the customer channel, the membership's own customer: the website's, W92g); found and
     active; cancel: no cancel scheduled, no payment date change in progress, a next renewal date that is after today
     in London (W40a, Wayne 16 Nov: on the renewal day, or while it is overdue, the cancel is refused
     `renewal_due_today` until the payment has moved the date on; the end would be a day already here); undo: a cancel
@@ -4918,7 +4918,7 @@ stays off**: W33's two cancel routes refuse (501 `customer_cancels_off`) until t
   cancel online (the CHECK refuses the email, the whole cancel rolls back: nothing cancelled). With `customer_cancels`
   off both routes refuse before any of that, so 044 can go on at any time before the switch. Its Down refuses while a
   row of the three kinds is there. `EMAIL_KINDS` (outbox.ts) holds the nine; `EMAIL_KIND_WORDS` names the new three
-  for the stuck list.
+  for the stuck list. (W92g extends 044, still unapplied, with two more kinds: below.)
 - **The booking after a cancel** (`customer/account-bookings.ts`; the W92a report's 9): a cancelled booking's
   `cameBack`, whoever cancelled it: the store credit given for it at or after its cancel, as the Store credit page
   counts it (`CAME_BACK_SQL`), and from the cancel's own audit row the session credit given back to use and the add-on
@@ -4940,3 +4940,79 @@ stays off**: W33's two cancel routes refuse (501 `customer_cancels_off`) until t
   schema, the rows, the role, the header's SQL, the Down). Older tests: `customer/cancels.test.ts` (13 pins gain
   `creditUsableAgain`), `bookings/several-bookings-money.test.ts` (the answer is `.answer`),
   `testing/migration-040.test.ts` (044 applied after 040 before the catalogue is compared).
+
+## The account's Cancel membership and Keep my membership (W92g)
+
+Brief W92g: the W92 plan's 5.2 "W92g" (R1, R7, R8, G20, L-A2). **Migration 044 extended, still not applied** (two more
+kinds, below). Contracts: `contracts/customer-account.ts`'s last section (the quote, the cancel's input and answer, the
+keep's answer, the refusal and its reasons; the staff app's workerContracts.ts regenerated, types only).
+**`customer_memberships` stays off**: the three routes refuse (ACCOUNT_PATH_OFF `switched_off`) until the lead turns it
+on after Wayne's test. No money moves: a cancel sets the day the subscription ends, and the payments before it are
+taken as they always were.
+
+- **Three routes** (`app/api/v1/customer/memberships/[membershipId]/`): `GET cancel/quote`, `POST cancel` (idempotent;
+  body `confirmed`, the figures the customer was shown) and `POST keep` (idempotent). The customer is the token's,
+  never the body's (R1: a body naming anyone is refused by the contract). Each has `customerMembershipsGate`
+  (`customer/account-switch.ts`): on only while ORDER_SWITCH names both `customer_memberships` and staff's
+  `membership_changes` (the same Stripe changes, so stopping staff's stops the website's too); off, ACCOUNT_PATH_OFF
+  with the kinds off in `kinds`, before the press key is claimed and before anything is read.
+- **W40's rule on the customer channel** (`memberships/cancel.ts`): M1's checks are now `checkFound` (takes the
+  actor), `checkCancel` and `checkUndo`, in M1's order, shared by the press (under the lock) and the website's quote
+  (`readMembershipFacts`, without it), so the two refuse alike. M1's facts gain `price` (the plan's for the
+  membership's billing, as the Membership page reads it) and `held_unpaid` (WQ103: for a customer, a membership an
+  unpaid checkout holds is not found, as another customer's is; staff's cancel is as it was). `renewalsLeft` (G20): the
+  renewals a cancel still leaves, each before the end date, on Stripe's anchor (`renewalRun`: the start date's run, or
+  the next renewal's own after a payment date change moved it off). Two hooks, the website's only: `confirmCancel`
+  (R7, under the lock after the checks, before anything is written) and `written` (its email, in M1's transaction).
+  Staff's routes pass neither.
+- **The quote** (`customer/membership-cancel.ts`, `quoteCustomerMembershipCancel`): `endsOn` (W40's end date, the
+  first day no longer covered), `paymentsLeft` (each renewal still to take, at the plan's price for the billing),
+  `billing`, `minimumTerm` (monthly: two months, `complete` once a cancel ends at the next renewal; yearly none), or in
+  `blocked` W40's reason and the website's words. Not theirs, not there, or held by an unpaid checkout: refused
+  NOT_FOUND, in the same words for all three. A read: nothing written, Stripe not asked.
+- **R7, the press sends what it showed** (`confirmedAsNow`): the cancel goes only when `confirmed` is what it does now
+  under the lock (the same end day, the same payments on the same days at the same amounts, in order). Otherwise
+  CONFLICT `figures_changed` with the quote as it now stands in `details.quote`, and nothing is written. The website
+  never sums: it shows the quote's figures and sends them back.
+- **R8, the customer's words** (`customer/membership-words.ts`, drafts, the site's apostrophes): each W40 reason
+  (`not_active`, `already_cancelling`, `payment_date_changing`, `no_renewal_date`, `renewal_due_today`,
+  `still_sending`, `not_cancelling`, `stripe_refused` per press) and `figures_changed`; any other (staff's
+  `permission_denied`) the fallback. W40's own words, Stripe's included, go only to the log (`logDetail`). Stripe's
+  unclear answer: the change stands here, the automatic check finishes it, and the answer has `confirming` (the
+  lead's draft).
+- **The emails** (`email/membership-emails.ts`; `compose.ts`, `GENERIC_WORDS.membershipCancel`, drafts: no membership
+  email is drawn): `membership_cancel_scheduled` (the end day, the payments still to take in G20's sentence, credits
+  until then, bookings from the end day, keep any time before) and `membership_cancel_undone` (it carries on; the next
+  payment). Key `<kind>:<membership>:<press key>`: one per press, as a membership can be cancelled and kept more than
+  once, and the same press sent again writes none. Written by the `written` hook in M1's transaction, waiting
+  PROCESSING_MINUTES (15). The route makes them due and sends them at once when Stripe has done the change (or there
+  was no subscription); after an unclear answer they wait. `compose.ts` answers a new `wait` (the drain lets the row
+  go uncounted, as `busy`: never given up for it) while a `cancel_at` step for the membership is open
+  (`memberships/left.ts`'s `openSteps`: the automatic check has it, or a person does after Stripe refused it for good),
+  then makes the email only while the change stands as it was made (set to end: running, with the cancel's own last
+  day; kept: running, no last day); otherwise the row ends with nothing sent (`not_cancelling`, `not_kept`). A staff
+  cancel or undo owes none; a customer with no address gets none, and the change still goes.
+- **Migration 044, extended** (`supabase/migrations/044_email_outbox_cancel_kinds.sql`): the check gains the two kinds
+  after W92f's three (eleven). Without it the W92g Worker refuses every Cancel membership and Keep my membership (the
+  CHECK refuses the email, M1 rolls back: nothing changed). With `customer_memberships` off the routes refuse before
+  any of that. Its Down refuses while a row of any of the five is there. The saved schema carries it.
+- **The switch kind** `customer_memberships` (`orders/order-switch.ts`, ORDER_KINDS' nineteenth, last). Reconcile
+  never asks it: a change left with no clear answer is still finished once it is off.
+- **W92f's noticed 1**: `customer/cancel-words.ts`'s apostrophes are the site's (’), as the popup shows them.
+- The website (not rules): the Cancel membership popup (`components/account/MembershipCancelPopup.tsx`, Figma
+  1170:12340 and 1177:20580: the quote asked when it opens, the end day and the payments, the press sending the figures
+  shown; a refusal, a changed quote and no answer each in place); Keep my membership on a card set to end
+  (`AccountMembership.tsx`) and on the Dashboard's attention item (`AccountDashboard.tsx`); the toasts;
+  `lib/account/membership-cancel.ts` (the views, the G20 line, the calls, the toasts); `MEMBERSHIP_PRESSES`'
+  `cancelMembership` and `keepMembership` on.
+- Tests: `customer/membership-cancel.test.ts` (32: `renewalsLeft` on the anchor, a short month and after a date change;
+  the quote in and after the minimum term, after a date change, yearly; the press and Keep end to end with Stripe's
+  `cancel_at` and the emails; R1 (another customer's, one not there, an unpaid checkout's, a body naming someone); R7
+  (no figures, a changed price, a moved end, every other difference); R8 (each refusal on the quote and both presses;
+  Stripe's refusal put back; the words); an unclear answer (`confirming`, the email held while the step is open and
+  never given up, sent once reconcile finishes, ended when Stripe refused); the emails' words; staff owe none; the
+  switch; no import circle). Older tests: `testing/migration-044.test.ts` (eleven kinds, the header's standing count
+  waits for a due row, the Down with W92g's kinds), the kind lists (`memberships/membership-switch.test.ts`,
+  `bookings/lapse-sweep.test.ts`, `catalog/plan-switch.test.ts`, `orders/kinds-off.test.ts`: the website's presses
+  stop with `membership_changes` too), `memberships/cancel.test.ts` (a title), `lib/account/cancel.test.ts` (the
+  apostrophes).

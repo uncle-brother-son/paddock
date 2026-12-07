@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { BOOKING_CANCELLED, BOOKING_QUOTE, EVENT_CANCELLED, EVENT_QUOTE } from '@/components/account/sample-writes'
+import { BOOKING_CANCELLED, BOOKING_QUOTE, EVENT_CANCELLED, EVENT_QUOTE, MEMBERSHIP_CANCELLED, MEMBERSHIP_KEPT, MEMBERSHIP_QUOTE_IN_TERM } from '@/components/account/sample-writes'
 import { customerDetailsOutputSchema, type CustomerDetailsOutput } from '@/contracts/checkout'
 import { customerResendOutputSchema } from '@/contracts/customer-account'
 
@@ -165,9 +165,52 @@ describe('the presses (ACCOUNT_WRITES)', () => {
       reason: 'refund_changed',
       field: null,
     })
-    const off = refusal('REFUND_PATH_OFF', 'raw', { reason: 'customer_cancels_off', message: "Cancelling online isn't available at the moment. Please get in touch and we'll help.", kinds: ['customer_cancels'] })
+    const off = refusal('REFUND_PATH_OFF', 'raw', { reason: 'customer_cancels_off', message: 'Cancelling online isn’t available at the moment. Please get in touch and we’ll help.', kinds: ['customer_cancels'] })
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(off), { status: 501 })))
-    expect(await ACCOUNT_WRITES.eventCancelQuote('t', 'e')).toEqual({ kind: 'refused', message: "Cancelling online isn't available at the moment. Please get in touch and we'll help.", reason: 'customer_cancels_off', field: null })
+    expect(await ACCOUNT_WRITES.eventCancelQuote('t', 'e')).toEqual({ kind: 'refused', message: 'Cancelling online isn’t available at the moment. Please get in touch and we’ll help.', reason: 'customer_cancels_off', field: null })
+  })
+
+  it('W92g: a membership cancel’s quote is a GET with the login and no key; the cancel posts its key and the figures shown; Keep its key alone; each to its membership’s own address', async () => {
+    const answers: unknown[] = [MEMBERSHIP_QUOTE_IN_TERM, MEMBERSHIP_CANCELLED, MEMBERSHIP_KEPT]
+    const fetched = vi.fn(async () => new Response(JSON.stringify({ ok: true, data: answers.shift() }), { status: 200 }))
+    vi.stubGlobal('fetch', fetched)
+    const confirmed = { endsOn: '2026-12-12', paymentsLeft: [{ on: '2026-11-12', amount: '45.00' }] }
+    expect(await ACCOUNT_WRITES.membershipCancelQuote('login-token', 'membership/1')).toEqual({ kind: 'done', answer: MEMBERSHIP_QUOTE_IN_TERM })
+    expect(await ACCOUNT_WRITES.membershipCancel('login-token', 'press-key-0000000001', 'membership/1', confirmed)).toEqual({ kind: 'done', answer: MEMBERSHIP_CANCELLED })
+    expect(await ACCOUNT_WRITES.membershipKeep('login-token', 'press-key-0000000002', 'membership/1')).toEqual({ kind: 'done', answer: MEMBERSHIP_KEPT })
+    const calls = fetched.mock.calls as unknown as [string, RequestInit][]
+    expect(calls.map(([address, init]) => [address, init.method, init.body, init.headers, init.cache])).toEqual([
+      ['/api/v1/customer/memberships/membership%2F1/cancel/quote', undefined, undefined, { authorization: 'Bearer login-token' }, 'no-store'],
+      [
+        '/api/v1/customer/memberships/membership%2F1/cancel',
+        'POST',
+        '{"confirmed":{"endsOn":"2026-12-12","paymentsLeft":[{"on":"2026-11-12","amount":"45.00"}]}}',
+        { 'content-type': 'application/json', authorization: 'Bearer login-token', 'idempotency-key': 'press-key-0000000001' },
+        'no-store',
+      ],
+      ['/api/v1/customer/memberships/membership%2F1/keep', 'POST', '{}', { 'content-type': 'application/json', authorization: 'Bearer login-token', 'idempotency-key': 'press-key-0000000002' }, 'no-store'],
+    ])
+  })
+
+  it('W92g: the refusals as the Worker gives them: the switch off (501) and not found (404) on the quote; the figures changed (409, with the quote) on the cancel; a fault is no answer', async () => {
+    const off = refusal('ACCOUNT_PATH_OFF', 'raw', { reason: 'switched_off', message: 'Sorry, we can’t make this change online right now. Please try again later.', kinds: ['customer_memberships'] })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(off), { status: 501 })))
+    expect(await ACCOUNT_WRITES.membershipCancelQuote('t', 'm')).toEqual({ kind: 'refused', message: 'Sorry, we can’t make this change online right now. Please try again later.', reason: 'switched_off', field: null })
+    const missing = refusal('NOT_FOUND', 'We couldn’t find that membership.', { reason: 'membership_not_found', message: 'We couldn’t find that membership.' })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(missing), { status: 404 })))
+    expect(await ACCOUNT_WRITES.membershipKeep('t', 'k-0000000000000001', 'm')).toEqual({ kind: 'refused', message: 'We couldn’t find that membership.', reason: 'membership_not_found', field: null })
+    const changed = refusal('CONFLICT', 'raw', { reason: 'figures_changed', message: 'Your membership’s details have changed since you opened this. Please check them and confirm again.', quote: MEMBERSHIP_QUOTE_IN_TERM })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(changed), { status: 409 })))
+    expect(await ACCOUNT_WRITES.membershipCancel('t', 'k-0000000000000002', 'm', { endsOn: '2026-12-12', paymentsLeft: [] })).toEqual({
+      kind: 'refused',
+      message: 'Your membership’s details have changed since you opened this. Please check them and confirm again.',
+      reason: 'figures_changed',
+      field: null,
+    })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(refusal('INTERNAL', 'Something went wrong.', null)), { status: 500 })))
+    expect(await ACCOUNT_WRITES.membershipCancelQuote('t', 'm')).toEqual({ kind: 'no_answer' })
+    vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))))
+    expect(await ACCOUNT_WRITES.membershipCancelQuote('t', 'm')).toEqual({ kind: 'no_answer' })
   })
 
   it('no answer when the fetch fails or its body isn’t JSON', async () => {

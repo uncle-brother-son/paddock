@@ -10,18 +10,21 @@ import { seed } from './replay/scenarios'
 
 // Brief W92f (the W92 account plan 5.2 "W92f"): migration 044 lets the email outbox hold the three kinds a customer's
 // own cancel online owes (`booking_cancelled`, `event_booking_cancelled`, `guest_booking_cancelled`), widening
-// email_outbox_kind_check. Written but NOT applied to live; the lead applies it before `customer_cancels` is turned on
-// (simplest, before the W92f Worker is pushed). The saved schema (live-catalog.json, live-schema.sql) carries it
-// already, as it carried 038 to 043. This file holds the two to each other on real Postgres (the saved schema with
-// 044's Down run differs only in the check, which is 040's again; 044 applied again is the saved schema) and holds
-// what 044 is: no row written, the Worker's nine kinds and no other, the header's own checks, and a Down that refuses
-// while any row of the three is there. What the Worker writes with them is held where each rule is
-// (server/rules/customer/cancel-emails.test.ts).
+// email_outbox_kind_check. Brief W92g (5.2 "W92g") extends it, still unapplied, with the two a customer's own Cancel
+// membership and Keep my membership owe (`membership_cancel_scheduled`, `membership_cancel_undone`). Written but NOT
+// applied to live; the lead applies it before `customer_cancels` or `customer_memberships` is turned on (simplest,
+// before batch 2's Worker is pushed). The saved schema (live-catalog.json, live-schema.sql) carries it already, as it
+// carried 038 to 043. This file holds the two to each other on real Postgres (the saved schema with 044's Down run
+// differs only in the check, which is 040's again; 044 applied again is the saved schema) and holds what 044 is: no row
+// written, the Worker's eleven kinds and no other, the header's own checks, and a Down that refuses while any row of the
+// five is there. What the Worker writes with them is held where each rule is (server/rules/customer/cancel-emails.test.ts,
+// server/rules/customer/membership-cancel.test.ts).
 
 const CATALOG_QUERY = readFileSync(path.join(__dirname, 'live-catalog-query.sql'), 'utf8')
 const CHECK = 'email_outbox_kind_check'
 const OLD_KINDS = ['order_confirmation', 'guest_waiver', 'guest_waiver_signed', 'gift_card', 'membership_welcome', 'staff_new_order'] as const
-const NEW_KINDS = ['booking_cancelled', 'event_booking_cancelled', 'guest_booking_cancelled'] as const
+/** W92f's three, then W92g's two. */
+const NEW_KINDS = ['booking_cancelled', 'event_booking_cancelled', 'guest_booking_cancelled', 'membership_cancel_scheduled', 'membership_cancel_undone'] as const
 const definitionOf = (kinds: readonly string[]): string => `CHECK ((kind = ANY (ARRAY[${kinds.map((kind) => `'${kind}'::text`).join(', ')}])))`
 /** The check as Postgres gives it back (pg_get_constraintdef): 040's, and 044's. */
 const OLD_DEFINITION = definitionOf(OLD_KINDS)
@@ -43,7 +46,7 @@ interface Catalog {
   [key: string]: unknown
 }
 
-describe("migration 044 (brief W92f): the email outbox holds a customer's cancel emails", () => {
+describe("migration 044 (briefs W92f and W92g): the email outbox holds a customer's cancel and membership emails", () => {
   let pg: RealPostgres
   let db: Db
   const catalog = async (): Promise<Catalog> => {
@@ -82,8 +85,8 @@ describe("migration 044 (brief W92f): the email outbox holds a customer's cancel
     if (!carries(await catalog())) await apply()
   })
 
-  it('the file says it is not applied by W92f and must be applied as one transaction, and is: a lock time limit, the check dropped and made again with the three kinds after the six, nothing else; its Down only after the Worker is back on one from before W92f, as one transaction, refusing while a row of the three is there', () => {
-    expect(SQL_044).toContain("-- NOT APPLIED by W92f. The lead applies it, with Wayne's yes, BEFORE ORDER_SWITCH names `customer_cancels`")
+  it('the file says it is not applied by W92f or W92g and must be applied as one transaction, and is: a lock time limit, the check dropped and made again with the five kinds after the six, nothing else; its Down only after the Worker is back on one from before W92f, as one transaction, refusing while a row of the five is there', () => {
+    expect(SQL_044).toContain("-- NOT APPLIED by W92f or W92g. The lead applies it, with Wayne's yes, BEFORE ORDER_SWITCH names `customer_cancels` or")
     expect(SQL_044).toContain('-- APPLY IT AS ONE TRANSACTION')
     expect(statements()).toEqual([
       "SET LOCAL lock_timeout = '5s';",
@@ -91,7 +94,7 @@ describe("migration 044 (brief W92f): the email outbox holds a customer's cancel
       `ALTER TABLE public.email_outbox ADD CONSTRAINT ${CHECK} CHECK (kind = ANY (ARRAY[${[...OLD_KINDS, ...NEW_KINDS].map((kind) => `'${kind}'::text`).join(', ')}]));`,
     ])
     expect(SQL_044).not.toMatch(/^\s*(GRANT|REVOKE|INSERT|UPDATE|DELETE)\b/m)
-    expect(SQL_044).toContain('-- Down (only after the Worker is back on one from before W92f, which writes none of the three kinds). RUN IT AS ONE')
+    expect(SQL_044).toContain('-- Down (only after the Worker is back on one from before W92f, which writes none of the five kinds). RUN IT AS ONE')
     expect(DOWN_044_STATEMENTS).toEqual([
       'LOCK TABLE public.email_outbox IN SHARE ROW EXCLUSIVE MODE;',
       `DO $$ BEGIN IF EXISTS (SELECT 1 FROM public.email_outbox WHERE kind IN (${NEW_KINDS.map((kind) => `'${kind}'`).join(', ')})) THEN RAISE EXCEPTION 'A cancel email is in the outbox: the old check would refuse it'; END IF; END $$;`,
@@ -121,40 +124,54 @@ describe("migration 044 (brief W92f): the email outbox holds a customer's cancel
     expect(await rows()).toEqual(before)
   })
 
-  it("the Worker's own role writes a row of each of the nine kinds and of no other kind; without 044 the three new kinds are refused", async () => {
+  it("the Worker's own role writes a row of each of the eleven kinds and of no other kind; without 044 the five new kinds are refused", async () => {
     for (const kind of [...OLD_KINDS, ...NEW_KINDS]) await write(kind)
     expect((await db.query<{ n: number }>('SELECT count(*)::int AS n FROM email_outbox'))[0]?.n).toBe(OLD_KINDS.length + NEW_KINDS.length)
     await expect(write('newsletter')).rejects.toThrow(new RegExp(CHECK))
     await expect(write('booking_moved')).rejects.toThrow(new RegExp(CHECK))
+    await expect(write('membership_cancelled')).rejects.toThrow(new RegExp(CHECK))
     await pg.admin.unsafe(`DELETE FROM public.email_outbox WHERE kind IN (${NEW_KINDS.map((kind) => `'${kind}'`).join(', ')})`)
     await runDown()
     for (const kind of NEW_KINDS) await expect(write(kind)).rejects.toThrow(new RegExp(CHECK))
     await write('guest_waiver')
   })
 
-  it("the header's own SQL runs: the check first answers 040's six kinds and no other row before it is applied; after it, the nine; the standing count of cancel emails owed and given up", async () => {
+  it("the header's own SQL runs: the check first answers 040's six kinds and no other row before it is applied; after it, the eleven; the standing count of the five kinds' emails owed and due, and given up (a membership email still waiting for Stripe's answer is not counted until it is due)", async () => {
     await runDown()
     expect(await first(checkUnder('the check allows the six kinds, and no row holds any other'))).toEqual([OLD_DEFINITION, '0'])
     expect(SQL_044).toContain(`--     -> ${OLD_DEFINITION}, 0`)
     await apply()
-    expect(await first(checkUnder('the check allows the nine kinds'))).toEqual([NEW_DEFINITION])
+    expect(await first(checkUnder('the check allows the eleven kinds'))).toEqual([NEW_DEFINITION])
     expect(SQL_044).toContain(`--     -> ${NEW_DEFINITION}`)
-    const standing = checkUnder('standing, once `customer_cancels` is on')
+    const standing = checkUnder('standing, once `customer_cancels` or `customer_memberships` is on')
     expect((await first(standing)).map(String)).toEqual(['0', '0'])
     await write('booking_cancelled', 'booking_cancelled:owed')
     await write('guest_booking_cancelled', 'guest_booking_cancelled:given-up')
     await write('order_confirmation', 'order_confirmation:not-counted')
     await db.query("UPDATE email_outbox SET given_up_at = now() WHERE key = 'guest_booking_cancelled:given-up'")
     expect((await first(standing)).map(String)).toEqual(['1', '1'])
+    // W92g: a membership email waits for Stripe's answer (membership-emails.ts): not owed until it is due.
+    await write('membership_cancel_scheduled', 'membership_cancel_scheduled:waiting')
+    await db.query("UPDATE email_outbox SET next_attempt_at = now() + interval '15 minutes' WHERE key = 'membership_cancel_scheduled:waiting'")
+    expect((await first(standing)).map(String)).toEqual(['1', '1'])
+    await db.query("UPDATE email_outbox SET next_attempt_at = now() WHERE key = 'membership_cancel_scheduled:waiting'")
+    await write('membership_cancel_undone', 'membership_cancel_undone:given-up')
+    await db.query("UPDATE email_outbox SET given_up_at = now() WHERE key = 'membership_cancel_undone:given-up'")
+    expect((await first(standing)).map(String)).toEqual(['2', '2'])
   })
 
-  it('the Down, run as one transaction, refuses with nothing changed while a row of the three kinds is there, owed or ended; with none it puts back the six-kind check and nothing else', async () => {
+  it('the Down, run as one transaction, refuses with nothing changed while a row of the five kinds is there, owed or ended; with none it puts back the six-kind check and nothing else', async () => {
     await write('event_booking_cancelled', 'event_booking_cancelled:sent')
     await db.query("UPDATE email_outbox SET sent_at = now() WHERE key = 'event_booking_cancelled:sent'")
     const withIt = await catalog()
     await expect(runDown()).rejects.toThrow(/A cancel email is in the outbox/)
     expect(await catalog()).toEqual(withIt)
     await pg.admin.unsafe("DELETE FROM public.email_outbox WHERE key = 'event_booking_cancelled:sent'")
+    // W92g's two as well: one still owed.
+    await write('membership_cancel_undone', 'membership_cancel_undone:owed')
+    await expect(runDown()).rejects.toThrow(/A cancel email is in the outbox/)
+    expect(await catalog()).toEqual(withIt)
+    await pg.admin.unsafe("DELETE FROM public.email_outbox WHERE key = 'membership_cancel_undone:owed'")
     await write('gift_card', 'gift_card:kept')
     await runDown()
     expect(await catalog()).toEqual(withCheck(withIt, OLD_DEFINITION))

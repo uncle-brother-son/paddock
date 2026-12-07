@@ -5,7 +5,7 @@ import { bookingPathOff } from '@/server/rules/bookings/booking-switch'
 import { planChangePathOff } from '@/server/rules/catalog/plan-switch'
 import { fillCardExpiries } from '@/server/rules/customers/card-expiry-fill'
 import { cardMovePathOff, membershipChangePathOff, paymentDatePathOff, paymentRetryPathOff } from '@/server/rules/memberships/membership-switch'
-import { customerDetailsPathOff } from '@/server/rules/customer/account-switch'
+import { customerDetailsPathOff, customerMembershipsPathOff } from '@/server/rules/customer/account-switch'
 import { customerCancelPathOff } from '@/server/rules/customer/cancel-switch'
 import { eventCancelPathOff, orderRefundPathOff } from '@/server/rules/refunds/refund-switch'
 import type { StripeClient } from '@/server/stripe/client'
@@ -52,6 +52,8 @@ const GATES: Readonly<Record<OrderKind, (switchValue: string) => Promise<string 
   },
   // W92e (L-A2): the account's Personal info, Preferences and Resend buttons.
   customer_details: (on) => customerDetailsPathOff(on)?.code ?? null,
+  // W92g (L-A2): the account's Cancel membership (its quote too) and Keep my membership.
+  customer_memberships: (on) => customerMembershipsPathOff(on)?.code ?? null,
 }
 const EXPECTED: Readonly<Record<OrderKind, string>> = {
   no_stripe: 'ORDER_PATH_OFF',
@@ -72,6 +74,7 @@ const EXPECTED: Readonly<Record<OrderKind, string>> = {
   website_orders: 'ORDER_PATH_OFF',
   card_expiry_fill: 'paused',
   customer_details: 'ACCOUNT_PATH_OFF',
+  customer_memberships: 'ACCOUNT_PATH_OFF',
 }
 
 describe('every switch kind off refuses or pauses (W68, H5)', () => {
@@ -81,8 +84,10 @@ describe('every switch kind off refuses or pauses (W68, H5)', () => {
     // On, it goes ahead; and no other kind's gate is moved by this one.
     expect(await GATES[kind](ORDER_KINDS.join(','))).toBeNull()
     for (const other of ORDER_KINDS.filter((one) => one !== kind)) {
-      // A reader flow needs the booking and reader kinds too (W17), so it stops with any of the three.
-      const needsIt = other === 'reader_flows' && (kind === 'booking_changes' || kind === 'reader')
+      // A reader flow needs the booking and reader kinds too (W17), so it stops with any of the three. W92g: the
+      // website's membership presses need staff's membership_changes too (the same Stripe changes), so they stop with it.
+      const needsIt =
+        (other === 'reader_flows' && (kind === 'booking_changes' || kind === 'reader')) || (other === 'customer_memberships' && kind === 'membership_changes')
       expect(await GATES[other](others), `${other} with ${kind} off`).toBe(needsIt ? EXPECTED[other] : null)
     }
   })

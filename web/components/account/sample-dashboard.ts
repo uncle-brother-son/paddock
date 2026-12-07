@@ -2,7 +2,7 @@ import type { CustomerBooking, CustomerDashboardOutput, CustomerEventBooking, Cu
 import type { AccountSection } from '@/contracts/sign-in'
 
 import { SAMPLE_BOOKINGS, SAMPLE_EVENT_BOOKINGS, WITH_PAYMENT_NEEDED } from './sample-bookings'
-import { ACTIVE, CANCELLING_IN_TERM, PAYMENT_FAILED, UNLIMITED } from './sample-memberships'
+import { ACTIVE, CANCELLING, CANCELLING_IN_TERM, PAYMENT_FAILED, UNLIMITED } from './sample-memberships'
 
 // W92d: the Worker's Dashboard read (GET /api/v1/customer/dashboard) as the account's Dashboard stories answer it, with
 // Figma's own samples (Dashboard (Full) 1080:7833 and (Sparse) 1231:27378): £30.00 of store credit, Core - 4 Sessions
@@ -125,6 +125,19 @@ export const EVERY_ATTENTION: CustomerDashboardOutput = {
   ],
   nextVisit: { ...PAY_FOR_BOOKING, daysAway: 3 },
 }
+
+/**
+ * W92g, not drawn: Dashboard (Full) with its membership set to end (Figma's cancelling card, 12 November 2026): its stat
+ * says so, and Membership ending, last, has Keep my membership.
+ */
+export const MEMBERSHIP_ENDING: CustomerDashboardOutput = {
+  ...FULL_DASHBOARD,
+  memberships: [CANCELLING],
+  attention: [...FULL_DASHBOARD.attention, { kind: 'membership_cancelling', membershipId: CANCELLING.membershipId, name: CANCELLING.name, billing: 'monthly', endsOn: '2026-11-12' }],
+}
+
+/** The same once kept: the membership running again (renewing on 12 November 2026), Membership ending gone. */
+export const MEMBERSHIP_KEPT_AGAIN: CustomerDashboardOutput = { ...FULL_DASHBOARD, memberships: [{ ...ACTIVE, membershipId: CANCELLING.membershipId }] }
 
 /** Not drawn: the saved card's last month has gone by (it stays the card saved until it is replaced); a visit tomorrow. */
 export const CARD_EXPIRED: CustomerDashboardOutput = {

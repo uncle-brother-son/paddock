@@ -28,8 +28,11 @@ export type DashboardLink = { label: string; href: string }
  */
 export type StatView = { key: string; kind: 'store_credit' | 'membership' | 'pass'; title: string; value: string; notes: string[]; link: DashboardLink | null }
 
-/** An AttentionCard's button: a link (Book a Session), or a press, shown only once its slice has built it (WQ198). */
-export type AttentionActionView = { kind: 'link'; label: string; href: string } | { kind: 'press'; label: string }
+/**
+ * An AttentionCard's button: a link (Book a Session), or a press, shown only once its slice has built it (WQ198). W92g:
+ * Keep my membership (`keep`, for its membership) is built; the others (`press`) do nothing yet (W92h, W92n).
+ */
+export type AttentionActionView = { kind: 'link'; label: string; href: string } | { kind: 'keep'; label: string; membershipId: string } | { kind: 'press'; label: string }
 
 /** Figma's AttentionCard (1236:4120): its title (Label 12), its message (Copy 12) and one button. */
 export type AttentionCardView = { key: string; kind: CustomerAttention['kind']; title: string; message: string; action: AttentionActionView | null }
@@ -168,7 +171,8 @@ export function attentionCard(item: CustomerAttention, presses: DashboardPresses
         kind: item.kind,
         title: COPY.membershipEnding,
         message: COPY.membershipEnds(item.name, yearDayLine(item.endsOn)),
-        action: press(presses.membership.keepMembership, MEMBERSHIP.keepMembership),
+        // W92g: Keep my membership, sent at once (as on the Membership page's cancelling card).
+        action: presses.membership.keepMembership ? { kind: 'keep', label: MEMBERSHIP.keepMembership, membershipId: item.membershipId } : null,
       }
   }
 }

@@ -23,11 +23,20 @@
 // Nothing here moves money, so nothing is held. The Stripe webhook (customer.subscription.updated) still copies the
 // subscription's date onto the membership; cancel.test.ts holds the order of an unrelated event between M1 and the
 // Stripe step.
+//
+// W92g (the W92 plan's 5.2 "W92g"; R1, R7, R8): the website's Cancel membership and Keep my membership run this rule on
+// the customer channel (customer/membership-cancel.ts). For a customer, a membership an unpaid checkout holds (WQ103:
+// T1 writes it active, with no subscription yet) is not found, as another customer's is. M1's checks are shared with
+// the website's quote (`checkCancel`, read without the lock), so the quote and the press refuse alike; the renewals a
+// cancel still leaves to be taken are W40's rule too (`renewalsLeft`). Two hooks are the website's: `confirmCancel`
+// (the figures the customer was shown, checked under the lock before anything is written) and `written` (its email,
+// queued in M1's own transaction).
 import 'server-only'
 import type { MembershipCancelOutput } from '@/contracts'
 import { audit } from '@/server/audit'
-import type { Db, Tx } from '@/server/db'
+import type { Db, Queryable, Tx } from '@/server/db'
 import { accountRefusal } from '@/server/rules/account/refusal'
+import { UNPAID_ORDER_SQL } from '@/server/rules/customer/sign-in'
 import { addMonthsToIsoDate, londonWallClockToUtc } from '@/server/rules/time/london-time'
 import type { StripeClient } from '@/server/stripe/client'
 import { stripeTiming } from '@/server/stripe/deadline'
@@ -44,8 +53,8 @@ export const MINIMUM_TERM_MONTHS = 2
 
 /**
  * Who is acting, by channel (brief W40 item 4). Staff need Issue refunds, read from the signed-in staff member by
- * the route (FB20). A customer may only change their own membership, and needs no permission. Only the staff routes
- * exist; the website's routes come with the website (lead call L12).
+ * the route (FB20). A customer may only change their own membership, and needs no permission. W92g: the website's
+ * routes are the customer's (lead call L12: they came with the website).
  */
 export type CancelActor = { channel: 'staff'; id: string; canIssueRefunds: boolean } | { channel: 'customer'; id: string }
 
@@ -56,6 +65,17 @@ export interface CancelOptions {
   startedAt: number
   /** Made only when there is a subscription to change. */
   stripe: () => StripeClient
+  /**
+   * W92g (R7): a cancel's, run in M1 under the membership's lock once M1's checks have passed and before anything is
+   * written, with the facts and the end the cancel would set. The website's cancel checks there that the figures the
+   * customer was shown still stand, and throws its refusal when not, so nothing is written.
+   */
+  confirmCancel?: (facts: CancellableFacts, end: MembershipEnd) => void
+  /**
+   * W92g: run in M1 after its writes, in its transaction: the website's press queues its email there, so the row commits
+   * (or rolls back) with the change.
+   */
+  written?: (tx: Tx, facts: MembershipFacts, end: MembershipEnd | null) => Promise<void>
 }
 
 export interface MembershipTerm {
@@ -95,7 +115,38 @@ export function membershipEnd(term: MembershipTerm): MembershipEnd {
   return { endDate, cancelEffectiveDate: dayBefore(endDate), cancelAt: londonMidnight(endDate) }
 }
 
-interface MembershipFacts {
+/**
+ * Where the renewals run from: Stripe renews on its anchor's day each month (a shorter month's last day), so they are
+ * the start date's run (start + 1 month, + 2, ...) when the next renewal is on it; after a payment date change (W41)
+ * moved it off that run, the next renewal's own.
+ */
+function renewalRun(term: MembershipTerm): { from: string; months: number } {
+  for (let months = 1; ; months += 1) {
+    const day = addMonthsToIsoDate(term.startDate, months)
+    // YYYY-MM-DD compares in date order.
+    if (day === term.nextRenewalDate) return { from: term.startDate, months }
+    if (day > term.nextRenewalDate) return { from: term.nextRenewalDate, months: 0 }
+  }
+}
+
+/**
+ * W92g (G20, R7): the renewals a cancel still leaves to be taken, soonest first: each from the next renewal on, before
+ * the end date (the end date's own renewal is never taken: Stripe's `cancel_at` is London midnight at its start). None
+ * when it ends at the next renewal (yearly; monthly once the minimum term is complete). The website's quote and its
+ * press both count them so (customer/membership-cancel.ts).
+ */
+export function renewalsLeft(term: MembershipTerm, end: Pick<MembershipEnd, 'endDate'>): string[] {
+  const run = renewalRun(term)
+  const days: string[] = []
+  for (let months = run.months; ; months += 1) {
+    const day = addMonthsToIsoDate(run.from, months)
+    if (day >= end.endDate) return days
+    days.push(day)
+  }
+}
+
+/** M1's facts about a membership. W92g: exported for the website's quote and its hooks. */
+export interface MembershipFacts {
   id: string
   customer_id: string
   start_date: string
@@ -106,13 +157,18 @@ interface MembershipFacts {
   cancel_effective_date: string | null
   today: string
   payment_date_changing: boolean
+  /** W92g: the plan's price for the membership's billing (money text), as the account's Membership page reads it; null when the plan has none. */
+  price: string | null
+  /** W92g (WQ103): an unpaid checkout holds it (its own line on an order still being paid, or whose payment failed). */
+  held_unpaid: boolean
 }
 
 /**
  * Read in its own statement, after the lock: a statement that waited for a lock still sees the rows as they were
  * when it started (server/rules/README.md, "Locks before reads"). "A payment date change in progress" (W41, brief
  * item 4): a pending record of any age. It holds the membership until the press or reconcile settles it
- * (payment-date.ts); the old rule let one go after 15 minutes.
+ * (payment-date.ts); the old rule let one go after 15 minutes. W92g: the plan's price for its billing (the account's
+ * Membership page's, customer/account-memberships.ts) and WQ103's unpaid checkout (customer/sign-in.ts), for the website.
  */
 const FACTS_SQL = `
 SELECT cm.id, cm.customer_id, cm.start_date::text AS start_date, cm.next_renewal_date::text AS next_renewal_date,
@@ -120,7 +176,11 @@ SELECT cm.id, cm.customer_id, cm.start_date::text AS start_date, cm.next_renewal
        cm.cancel_effective_date::text AS cancel_effective_date,
        (now() AT TIME ZONE 'Europe/London')::date::text AS today,
        EXISTS (SELECT 1 FROM membership_payment_date_changes p
-               WHERE p.membership_id = cm.id AND p.status = 'pending') AS payment_date_changing
+               WHERE p.membership_id = cm.id AND p.status = 'pending') AS payment_date_changing,
+       (SELECT (CASE WHEN cm.billing_frequency = 'yearly' THEN mp.price_yearly ELSE mp.price_monthly END)::numeric(10,2)::text
+          FROM membership_plans mp WHERE mp.id = cm.plan_id) AS price,
+       EXISTS (SELECT 1 FROM order_line_items l JOIN orders uo ON uo.id = l.order_id
+               WHERE l.id = cm.order_line_item_id AND ${UNPAID_ORDER_SQL}) AS held_unpaid
 FROM customer_memberships cm
 WHERE cm.id = $1::uuid`
 
@@ -130,7 +190,13 @@ async function lockAndRead(tx: Tx, membershipId: string): Promise<MembershipFact
   return (await tx.query<MembershipFacts>(FACTS_SQL, [membershipId]))[0] ?? null
 }
 
-type Action = 'cancel' | 'undo_cancel'
+/** W92g: M1's facts read without the lock, for the website's quote (what a cancel would do now; it writes nothing). */
+export async function readMembershipFacts(db: Queryable, membershipId: string): Promise<MembershipFacts | null> {
+  return (await db.query<MembershipFacts>(FACTS_SQL, [membershipId]))[0] ?? null
+}
+
+/** The two presses, as their refusals name them (`action`). */
+export type Action = 'cancel' | 'undo_cancel'
 
 /** What M1 did, for the Stripe step and for putting it back. */
 interface Recorded {
@@ -154,15 +220,60 @@ function checkPermission(action: Action, options: CancelOptions): void {
   }
 }
 
-/** M1's checks every press shares. A customer asking about someone else's membership is told it isn't found. */
-function checkFound(action: Action, facts: MembershipFacts | null, options: CancelOptions): MembershipFacts {
-  if (!facts || (options.actor.channel === 'customer' && facts.customer_id !== options.actor.id)) {
+/**
+ * M1's checks every press shares. A customer asking about someone else's membership is told it isn't found; W92g
+ * (WQ103), and one an unpaid checkout holds (the account lists it nowhere, and its subscription is made when it is paid).
+ * Exported for the website's quote.
+ */
+export function checkFound(action: Action, facts: MembershipFacts | null, actor: CancelActor): MembershipFacts {
+  if (!facts || (actor.channel === 'customer' && (facts.customer_id !== actor.id || facts.held_unpaid))) {
     // The old route's own words (the dialog shows its own sentence for this reason).
     throw accountRefusal('NOT_FOUND', action, 'membership_not_found', MEMBERSHIP_CANCEL_WORDS.notFound)
   }
   if (facts.subscription_status !== 'active') throw accountRefusal('CONFLICT', action, 'not_active', MEMBERSHIP_CANCEL_DIALOG_WORDS.not_active)
   return facts
 }
+
+/** A membership a cancel may be worked out for: one with a next renewal date. */
+export type CancellableFacts = MembershipFacts & { next_renewal_date: string }
+
+/**
+ * M1's cancel checks after `checkFound`, in M1's order, each refusing with W40's reason and words. W92g (R7): the
+ * website's quote runs them too, without the lock, so the quote and the press refuse alike.
+ */
+export async function checkCancel(q: Queryable, facts: MembershipFacts): Promise<CancellableFacts> {
+  if (facts.cancel_effective_date !== null) throw accountRefusal('CONFLICT', 'cancel', 'already_cancelling', MEMBERSHIP_CANCEL_DIALOG_WORDS.already_cancelling)
+  if (facts.payment_date_changing) throw accountRefusal('CONFLICT', 'cancel', 'payment_date_changing', MEMBERSHIP_CANCEL_NEW_WORDS.paymentDateChanging)
+  // FB22: the old date sum threw on a missing date ("Cannot read properties of null"). Live has none.
+  const nextRenewalDate = facts.next_renewal_date
+  if (!nextRenewalDate) throw accountRefusal('CONFLICT', 'cancel', 'no_renewal_date', MEMBERSHIP_CANCEL_NEW_WORDS.noRenewalDate)
+  // W40a (Wayne, 16 Nov; W40 review L1): the renewal is due today (or overdue) and its payment hasn't moved the
+  // date on yet. The end would be today, a cancel_at already past and a last day of yesterday. YYYY-MM-DD compares
+  // in date order; `today` is London's.
+  if (nextRenewalDate <= facts.today) throw accountRefusal('CONFLICT', 'cancel', 'renewal_due_today', MEMBERSHIP_CANCEL_NEW_WORDS.renewalDueToday)
+  if (facts.stripe_subscription_id && (await stepStillBeingSent(q, facts.stripe_subscription_id, 'cancel_at'))) {
+    throw accountRefusal('CONFLICT', 'cancel', 'still_sending', MEMBERSHIP_CANCEL_NEW_WORDS.stillSending)
+  }
+  return { ...facts, next_renewal_date: nextRenewalDate }
+}
+
+/** M1's undo checks after `checkFound`, in M1's order (W92g: shared, as `checkCancel`). */
+export async function checkUndo(q: Queryable, facts: MembershipFacts): Promise<MembershipFacts> {
+  if (facts.cancel_effective_date === null || facts.cancel_effective_date < facts.today) {
+    throw accountRefusal('CONFLICT', 'undo_cancel', 'not_cancelling', MEMBERSHIP_CANCEL_DIALOG_WORDS.not_cancelling)
+  }
+  // W41 (brief item 4): a pending payment date change holds the membership against an undo too. One can only meet a
+  // scheduled cancel that arrived after its P1 (the webhook copying a cancel made in Stripe, or a legacy cancel).
+  if (facts.payment_date_changing) throw accountRefusal('CONFLICT', 'undo_cancel', 'payment_date_changing', MEMBERSHIP_CANCEL_NEW_WORDS.paymentDateChanging)
+  if (facts.stripe_subscription_id && (await stepStillBeingSent(q, facts.stripe_subscription_id, 'cancel_at'))) {
+    throw accountRefusal('CONFLICT', 'undo_cancel', 'still_sending', MEMBERSHIP_CANCEL_NEW_WORDS.stillSending)
+  }
+  return facts
+}
+
+/** The end a cancel of these facts would set (W40's `membershipEnd`). */
+export const endOf = (facts: CancellableFacts): MembershipEnd =>
+  membershipEnd({ startDate: facts.start_date, nextRenewalDate: facts.next_renewal_date, billingFrequency: facts.billing_frequency })
 
 /**
  * M1's writes: the date, the audit row with the cancel_at it will send, and the Stripe step when there is a
@@ -269,20 +380,13 @@ async function sendToStripe(db: Db, action: Action, recorded: Recorded, options:
 export async function cancelMembership(db: Db, membershipId: string, options: CancelOptions): Promise<MembershipCancelOutput> {
   checkPermission('cancel', options)
   const recorded = await db.transaction(async (tx) => {
-    const facts = checkFound('cancel', await lockAndRead(tx, membershipId), options)
-    if (facts.cancel_effective_date !== null) throw accountRefusal('CONFLICT', 'cancel', 'already_cancelling', MEMBERSHIP_CANCEL_DIALOG_WORDS.already_cancelling)
-    if (facts.payment_date_changing) throw accountRefusal('CONFLICT', 'cancel', 'payment_date_changing', MEMBERSHIP_CANCEL_NEW_WORDS.paymentDateChanging)
-    // FB22: the old date sum threw on a missing date ("Cannot read properties of null"). Live has none.
-    if (!facts.next_renewal_date) throw accountRefusal('CONFLICT', 'cancel', 'no_renewal_date', MEMBERSHIP_CANCEL_NEW_WORDS.noRenewalDate)
-    // W40a (Wayne, 16 Nov; W40 review L1): the renewal is due today (or overdue) and its payment hasn't moved the
-    // date on yet. The end would be today, a cancel_at already past and a last day of yesterday. YYYY-MM-DD compares
-    // in date order; `today` is London's.
-    if (facts.next_renewal_date <= facts.today) throw accountRefusal('CONFLICT', 'cancel', 'renewal_due_today', MEMBERSHIP_CANCEL_NEW_WORDS.renewalDueToday)
-    if (facts.stripe_subscription_id && (await stepStillBeingSent(tx, facts.stripe_subscription_id, 'cancel_at'))) {
-      throw accountRefusal('CONFLICT', 'cancel', 'still_sending', MEMBERSHIP_CANCEL_NEW_WORDS.stillSending)
-    }
-    const end = membershipEnd({ startDate: facts.start_date, nextRenewalDate: facts.next_renewal_date, billingFrequency: facts.billing_frequency })
-    return record(tx, 'cancel', facts, end, options)
+    const facts = await checkCancel(tx, checkFound('cancel', await lockAndRead(tx, membershipId), options.actor))
+    const end = endOf(facts)
+    // W92g (R7): the website's figures, checked under the lock before anything is written.
+    options.confirmCancel?.(facts, end)
+    const done = await record(tx, 'cancel', facts, end, options)
+    await options.written?.(tx, facts, end)
+    return done
   })
   if (!recorded.end) throw new Error(`Membership ${membershipId}'s cancellation was recorded with no end date.`)
   const sent = await sendToStripe(db, 'cancel', recorded, options)
@@ -297,17 +401,10 @@ export async function cancelMembership(db: Db, membershipId: string, options: Ca
 export async function undoMembershipCancel(db: Db, membershipId: string, options: CancelOptions): Promise<MembershipCancelOutput> {
   checkPermission('undo_cancel', options)
   const recorded = await db.transaction(async (tx) => {
-    const facts = checkFound('undo_cancel', await lockAndRead(tx, membershipId), options)
-    if (facts.cancel_effective_date === null || facts.cancel_effective_date < facts.today) {
-      throw accountRefusal('CONFLICT', 'undo_cancel', 'not_cancelling', MEMBERSHIP_CANCEL_DIALOG_WORDS.not_cancelling)
-    }
-    // W41 (brief item 4): a pending payment date change holds the membership against an undo too. One can only meet a
-    // scheduled cancel that arrived after its P1 (the webhook copying a cancel made in Stripe, or a legacy cancel).
-    if (facts.payment_date_changing) throw accountRefusal('CONFLICT', 'undo_cancel', 'payment_date_changing', MEMBERSHIP_CANCEL_NEW_WORDS.paymentDateChanging)
-    if (facts.stripe_subscription_id && (await stepStillBeingSent(tx, facts.stripe_subscription_id, 'cancel_at'))) {
-      throw accountRefusal('CONFLICT', 'undo_cancel', 'still_sending', MEMBERSHIP_CANCEL_NEW_WORDS.stillSending)
-    }
-    return record(tx, 'undo_cancel', facts, null, options)
+    const facts = await checkUndo(tx, checkFound('undo_cancel', await lockAndRead(tx, membershipId), options.actor))
+    const done = await record(tx, 'undo_cancel', facts, null, options)
+    await options.written?.(tx, facts, null)
+    return done
   })
   const sent = await sendToStripe(db, 'undo_cancel', recorded, options)
   // The old undo answered the row alone; `left` is new.

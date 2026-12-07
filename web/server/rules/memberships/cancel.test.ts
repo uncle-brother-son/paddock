@@ -1932,7 +1932,7 @@ describe('the webhook stays (F-plan 4.3)', () => {
   })
 })
 
-describe('the channel (brief W40 item 4): the rule takes it; only the staff routes exist', () => {
+describe("the channel (brief W40 item 4): the rule takes it (W92g: the website's routes are the customer's, customer/membership-cancel.test.ts)", () => {
   const options = (actor: CancelOptions['actor'], stripe: FakeStripe): CancelOptions => ({ actor, requestId: crypto.randomUUID(), startedAt: Date.now(), stripe: () => stripe })
 
   it("a customer may cancel and undo their own membership with no Issue refunds; someone else's is not found; the audit rows say who and by which channel", async () => {

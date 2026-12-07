@@ -1,10 +1,11 @@
-import type { CustomerResendOutput } from '@/contracts/customer-account'
+import type { CustomerMembershipCancelOutput, CustomerMembershipCancelQuote, CustomerMembershipKeepOutput, CustomerResendOutput } from '@/contracts/customer-account'
 import type { CustomerBookingCancelOutput, CustomerBookingCancelQuote, CustomerEventCancelOutput, CustomerEventCancelQuote } from '@/contracts/customer-cancels'
 import type { AccountWrite, AccountWrites } from '@/lib/account/writes'
 
 // W92e: the account's presses as a story gives them (lib/account/writes.ts, `AccountWrites`): each answers at once.
 // W92f: and the cancel's, for the samples' bookings (sample-bookings.ts), in the Worker's words
-// (server/rules/customer/cancel-words.ts).
+// (server/rules/customer/cancel-words.ts). W92g: and the membership's cancel and keep, for the samples' memberships
+// (sample-memberships.ts), in the Worker's words (server/rules/customer/membership-words.ts).
 
 /** A resend that went: the Worker's answer. */
 export const SENT: AccountWrite<CustomerResendOutput> = { kind: 'done', answer: { status: 'sent' } }
@@ -29,6 +30,9 @@ export const NO_WRITES: AccountWrites = {
   bookingCancel: NO_ANSWER,
   eventCancelQuote: NO_ANSWER,
   eventCancel: NO_ANSWER,
+  membershipCancelQuote: NO_ANSWER,
+  membershipCancel: NO_ANSWER,
+  membershipKeep: NO_ANSWER,
 }
 
 /**
@@ -92,10 +96,10 @@ const blockedQuote = (reason: string, message: string): CustomerBookingCancelQuo
 /** The refusals the brief names, in the Worker's words. */
 export const BOOKING_INSIDE_24_HOURS = blockedQuote(
   'within_24_hours',
-  "Bookings can be cancelled online up to 24 hours before they start. This one starts in less than 24 hours, or has already started, so it can't be cancelled online."
+  'Bookings can be cancelled online up to 24 hours before they start. This one starts in less than 24 hours, or has already started, so it can’t be cancelled online.'
 )
-export const BOOKING_PAYMENT_OPEN = blockedQuote('card_payment_open', "A payment for this booking is still going through, so it can't be cancelled just now. Please try again in a few minutes, or get in touch.")
-export const BOOKING_CHECKED_IN = blockedQuote('checked_in', "This booking has already been checked in, so it can't be cancelled online. Please get in touch if you need help.")
+export const BOOKING_PAYMENT_OPEN = blockedQuote('card_payment_open', 'A payment for this booking is still going through, so it can’t be cancelled just now. Please try again in a few minutes, or get in touch.')
+export const BOOKING_CHECKED_IN = blockedQuote('checked_in', 'This booking has already been checked in, so it can’t be cancelled online. Please get in touch if you need help.')
 export const EVENT_AFTER_CUTOFF: CustomerEventCancelQuote = {
   ...EVENT_QUOTE,
   canCancel: false,
@@ -107,4 +111,88 @@ export const EVENT_AFTER_CUTOFF: CustomerEventCancelQuote = {
 export const FIGURES_CHANGED_REFUSAL = refused('The amount you would get back has changed. Please check the new amount and confirm again.', 'refund_changed')
 
 /** While `customer_cancels` is off (the quote's route refuses as the cancel's does). */
-export const CANCELS_OFF = refused("Cancelling online isn't available at the moment. Please get in touch and we'll help.", 'customer_cancels_off')
+export const CANCELS_OFF = refused('Cancelling online isn’t available at the moment. Please get in touch and we’ll help.', 'customer_cancels_off')
+
+// --- W92g: Cancel membership and Keep my membership.
+
+/**
+ * The cancel's quote for ACTIVE (Core, started 12 September, renewing on the 12th), as Figma's popup has it (1170:12340):
+ * it ends on 12 November 2026, its minimum term complete, no more payments.
+ */
+export const MEMBERSHIP_QUOTE: CustomerMembershipCancelQuote = {
+  membershipId: 'membership-active',
+  canCancel: true,
+  billing: 'monthly',
+  endsOn: '2026-11-12',
+  paymentsLeft: [],
+  minimumTerm: { months: 2, complete: true },
+  blocked: null,
+}
+
+/** G20 (not drawn): ACTIVE_IN_TERM, started 12 October: it ends on 12 December, with one more payment, 12 November. */
+export const MEMBERSHIP_QUOTE_IN_TERM: CustomerMembershipCancelQuote = {
+  membershipId: 'membership-in-term',
+  canCancel: true,
+  billing: 'monthly',
+  endsOn: '2026-12-12',
+  paymentsLeft: [{ on: '2026-11-12', amount: '45.00' }],
+  minimumTerm: { months: 2, complete: false },
+  blocked: null,
+}
+
+/**
+ * G20 (not drawn): ACTIVE_MOVED, started 25 October with its payments moved to the 15th (a payment date change): it ends
+ * on 25 December, with two more payments, 15 November and 15 December.
+ */
+export const MEMBERSHIP_QUOTE_TWO_PAYMENTS: CustomerMembershipCancelQuote = {
+  ...MEMBERSHIP_QUOTE_IN_TERM,
+  membershipId: 'membership-moved',
+  endsOn: '2026-12-25',
+  paymentsLeft: [
+    { on: '2026-11-15', amount: '45.00' },
+    { on: '2026-12-15', amount: '45.00' },
+  ],
+}
+
+/** Not drawn: UNLIMITED, yearly: it ends at its renewal, 1 February 2027, with no payments and no minimum term. */
+export const MEMBERSHIP_QUOTE_YEARLY: CustomerMembershipCancelQuote = {
+  membershipId: 'membership-unlimited',
+  canCancel: true,
+  billing: 'yearly',
+  endsOn: '2027-02-01',
+  paymentsLeft: [],
+  minimumTerm: null,
+  blocked: null,
+}
+
+/** A quote that can't be cancelled, with W40's reason in the Worker's words (as its quote gives them, `blocked`). */
+const blockedMembershipQuote = (reason: string, message: string): CustomerMembershipCancelQuote => ({ ...MEMBERSHIP_QUOTE, canCancel: false, endsOn: null, paymentsLeft: [], blocked: { reason, message } })
+
+export const MEMBERSHIP_RENEWS_TODAY = blockedMembershipQuote('renewal_due_today', 'Your membership renews today. Please try again once today’s payment has gone through.')
+export const MEMBERSHIP_DATE_CHANGING = blockedMembershipQuote('payment_date_changing', 'Your payment date is being changed just now. Please try again in a few minutes.')
+export const MEMBERSHIP_STILL_SENDING = blockedMembershipQuote('still_sending', 'We’re still confirming your last change with our payment provider. Please try again in 15 minutes.')
+export const MEMBERSHIP_ALREADY_ENDING = blockedMembershipQuote('already_cancelling', 'Your membership is already set to end.')
+export const MEMBERSHIP_NOT_ACTIVE = blockedMembershipQuote('not_active', 'We can’t change your membership online right now. Please get in touch and we’ll help.')
+export const MEMBERSHIP_NO_RENEWAL_DATE = blockedMembershipQuote('no_renewal_date', 'We can’t cancel your membership online. Please get in touch and we’ll help.')
+
+/** What the cancel answers for MEMBERSHIP_QUOTE; and when Stripe's answer wasn't clear (the change made, being finished). */
+export const MEMBERSHIP_CANCELLED: CustomerMembershipCancelOutput = { membershipId: 'membership-active', endsOn: '2026-11-12', confirming: null }
+export const MEMBERSHIP_CONFIRMING = { message: 'We’re confirming this with our payment provider. It’ll show here shortly.' }
+export const MEMBERSHIP_CANCELLED_CONFIRMING: CustomerMembershipCancelOutput = { ...MEMBERSHIP_CANCELLED, confirming: MEMBERSHIP_CONFIRMING }
+
+/** What Keep my membership answers for CANCELLING. */
+export const MEMBERSHIP_KEPT: CustomerMembershipKeepOutput = { membershipId: 'membership-cancelling', confirming: null }
+export const MEMBERSHIP_KEPT_CONFIRMING: CustomerMembershipKeepOutput = { ...MEMBERSHIP_KEPT, confirming: MEMBERSHIP_CONFIRMING }
+
+/** The presses' refusals, in the Worker's words. */
+export const MEMBERSHIP_FIGURES_CHANGED = refused('Your membership’s details have changed since you opened this. Please check them and confirm again.', 'figures_changed')
+export const MEMBERSHIP_CANCEL_STRIPE_REFUSED = refused(
+  'We couldn’t cancel your membership just now, so nothing has changed. Please try again, or get in touch and we’ll help.',
+  'stripe_refused'
+)
+export const MEMBERSHIP_KEEP_STRIPE_REFUSED = refused('We couldn’t keep your membership just now, so it’s still set to end. Please try again, or get in touch and we’ll help.', 'stripe_refused')
+export const MEMBERSHIP_KEEP_STILL_SENDING = refused('We’re still confirming your last change with our payment provider. Please try again in 15 minutes.', 'still_sending')
+export const MEMBERSHIP_NOTHING_TO_KEEP = refused('Your membership isn’t set to end, so there’s nothing to keep.', 'not_cancelling')
+export const MEMBERSHIP_NOT_FOUND = refused('We couldn’t find that membership.', 'membership_not_found')
+/** While `customer_memberships` (or staff's `membership_changes`) is off: the quote and both presses refuse so. */
+export const MEMBERSHIPS_OFF = refused('Sorry, we can’t make this change online right now. Please try again later.', 'switched_off')

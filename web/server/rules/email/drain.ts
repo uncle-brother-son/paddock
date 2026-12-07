@@ -9,6 +9,8 @@
 //  - Resend saying the key was used on a different request already (`sent_before`): sent, but only when an earlier try
 //    of this row went unanswered (below); otherwise a failed try;
 //  - nothing to send (the composer's `skip`): ended, never listed;
+//  - not yet (the composer's `wait`, W92g: a membership's change still with Stripe): let go, not counted, and made
+//    again by a later run (counted with `busy`);
 //  - Resend busy with the same key: let go and tried again a minute later, not counted;
 //  - anything else (no answer included): a failed try, tried again later, and given up after EMAIL_MAX_ATTEMPTS (or at
 //    once for an email Resend refuses for good, as an address that isn't one), when staff see it on the stuck list.
@@ -95,6 +97,12 @@ export async function drainOutbox(db: Db, sender: EmailSender, config: DrainConf
         const { givenUp } = await markEmailFailed(db, row, composed.error, { retry: composed.retry })
         result.failed += 1
         if (givenUp) result.givenUp += 1
+        continue
+      }
+      if (composed.kind === 'wait') {
+        // W92g: not a try. Let go uncounted, so a row that waits long is never given up for it.
+        await releaseEmail(db, row.id, composed.why)
+        result.busy += 1
         continue
       }
       let sent: SendResult

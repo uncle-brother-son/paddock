@@ -115,6 +115,33 @@ export const CANCELLING_IN_TERM: CustomerMembership = {
   minimumTerm: { months: 2, complete: false },
 }
 
+/**
+ * W92g, not drawn: active inside its minimum term (started 12 October), so a cancel ends it on 12 December with one more
+ * payment, 12 November (sample-writes.ts, MEMBERSHIP_QUOTE_IN_TERM).
+ */
+export const ACTIVE_IN_TERM: CustomerMembership = {
+  ...ACTIVE,
+  membershipId: 'membership-in-term',
+  startedOn: '2026-10-12',
+  sessionCredits: CANCELLING_IN_TERM.sessionCredits,
+  herd: { member: false, on: '2027-04-12' },
+  minimumTerm: { months: 2, complete: false },
+}
+
+/**
+ * W92g, not drawn: started 25 October, its payments moved to the 15th (a payment date change), so a cancel ends it on 25
+ * December with two more payments, 15 November and 15 December (MEMBERSHIP_QUOTE_TWO_PAYMENTS).
+ */
+export const ACTIVE_MOVED: CustomerMembership = {
+  ...ACTIVE_IN_TERM,
+  membershipId: 'membership-moved',
+  startedOn: '2026-10-25',
+  creditsResetOn: '2026-11-15',
+  sessionCredits: [{ from: '2026-10-25', until: '2026-11-15', unlimited: false, credits: 4, left: 3, used: [{ on: '2026-10-29', name: 'Contrast Therapy' }] }],
+  herd: { member: false, on: '2027-04-25' },
+  nextPayment: { amount: '45.00', on: '2026-11-15' },
+}
+
 /** Herd Member=no, Status=ended (1185:4087; the Ended frames' card). */
 export const ENDED: CustomerMembership = {
   ...ACTIVE,
@@ -223,3 +250,9 @@ export const NOT_DRAWN: CustomerMembershipsOutput = {
 export const BONUS_CREDITS: CustomerMembershipsOutput = {
   memberships: [HERD_BONUS, HERD_BONUS_OWN_SPENT, HERD_BONUS_ALONE, BONUS_BEFORE_HERD],
 }
+
+/** W92g: the pages its Cancel membership and Keep my membership stories open on. */
+export const ONE_CANCELLING: CustomerMembershipsOutput = { memberships: [CANCELLING] }
+export const ONE_IN_TERM: CustomerMembershipsOutput = { memberships: [ACTIVE_IN_TERM] }
+export const ONE_MOVED: CustomerMembershipsOutput = { memberships: [ACTIVE_MOVED] }
+export const ONE_YEARLY: CustomerMembershipsOutput = { memberships: [UNLIMITED] }

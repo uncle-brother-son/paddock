@@ -14,8 +14,12 @@
 //    `guest_booking_cancelled`, written in the cancel's own transaction once it has done everything. Those rows are
 //    written by cancel-emails.ts, not here: this file imports events/attendance.ts, which the cancels' modules are
 //    reached from (see there). Migration 044 lets the table hold the kinds.
+//  - W92g: a customer's own Cancel membership owes them `membership_cancel_scheduled` (the day it ends, the payments
+//    still to take), and their Keep my membership `membership_cancel_undone`, written in W40's M1 transaction by
+//    membership-emails.ts (not here, for the same reason), each waiting until Stripe has answered the press. Migration
+//    044 lets the table hold these two as well.
 // Staff orders owe nothing here (WQ137 is the website's checkout emails), so no staff recording moves. A staff cancel
-// owes nothing either: only the customer's own cancel online.
+// owes nothing either: only the customer's own cancel online (W92g: and their own membership's cancel or keep).
 //
 // Each row's key says which email it is (`order_confirmation:<order>`, `guest_waiver:<row>`, ...), unique, so a second
 // copy can't be written (ON CONFLICT DO NOTHING: T2 run twice, or a sign pressed twice, owes one email). The row holds
@@ -30,6 +34,7 @@ import 'server-only'
 import type { Queryable, Tx } from '@/server/db'
 import { EXTRA_WAIVER_OUTSTANDING_SQL, STANDARD_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
 import type { CancelledFacts } from './cancel-emails'
+import type { MembershipCancelFacts } from './membership-emails'
 import { EMAIL_GIVEN } from './sql'
 
 export const EMAIL_KINDS = [
@@ -43,6 +48,9 @@ export const EMAIL_KINDS = [
   'booking_cancelled',
   'event_booking_cancelled',
   'guest_booking_cancelled',
+  // W92g: and these two.
+  'membership_cancel_scheduled',
+  'membership_cancel_undone',
 ] as const
 export type EmailKind = (typeof EMAIL_KINDS)[number]
 
@@ -70,8 +78,9 @@ export interface OutboxRow {
    * `row`: which kind of row a waiver email is about. `unanswered` (W90b2, the W90b review's S6): an earlier try of
    * this row may have reached Resend with no answer coming back (the send had none, or its sender stopped part way), so
    * Resend may hold this row's key from an email it did send. `cancel` (W92f): what a customer's cancel online gave back.
+   * `membership` (W92g): what a customer's own Cancel membership set.
    */
-  details: { row?: WaiverRowKind; unanswered?: boolean; cancel?: CancelledFacts }
+  details: { row?: WaiverRowKind; unanswered?: boolean; cancel?: CancelledFacts; membership?: MembershipCancelFacts }
   attempts: number
   created_at: string
 }
@@ -350,6 +359,8 @@ export const EMAIL_KIND_WORDS: Readonly<Record<EmailKind, string>> = {
   booking_cancelled: 'the customer’s booking cancelled email',
   event_booking_cancelled: 'the customer’s event booking cancelled email',
   guest_booking_cancelled: 'a guest’s booking cancelled email',
+  membership_cancel_scheduled: 'the customer’s membership ending email',
+  membership_cancel_undone: 'the customer’s membership kept email',
 }
 
 /** The stuck list's line for an email given up: what, to whom, how many tries, Resend's last words, what to do. */

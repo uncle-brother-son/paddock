@@ -13,6 +13,9 @@
 //  - W92f: booking_cancelled / event_booking_cancelled: the customer's own cancel online, the session or event and what
 //    came back (the cancel's figures, kept on the row); guest_booking_cancelled: each guest told the booking they were
 //    on is cancelled. Only while the booking (or the place) is cancelled.
+//  - W92g: membership_cancel_scheduled: the customer's own Cancel membership, the day it ends and the payments still
+//    to take (the cancel's figures, kept on the row), only while the cancel stands as it was made;
+//    membership_cancel_undone: their Keep my membership, with the next payment, only while it is no longer set to end.
 // A link's token is signed as at the row's own time, so every try makes the same email (Resend's key refuses a
 // different one for the same key: drain.ts).
 // W90b2 (the W90b review's S5; the lead's call): a link's token goes after `#`, never in the path or the query:
@@ -33,11 +36,12 @@ import type { Queryable } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import { ORDER_TOKEN_DAYS, signLinkToken, signWaiverLinkWith } from '@/server/http/link-token'
 import { MINIMUM_TERM_MONTHS } from '@/server/rules/memberships/cancel'
+import { openSteps } from '@/server/rules/memberships/left'
 import { readOrderView } from '@/server/rules/orders/order-view'
 import { londonIso } from '@/server/rules/shop/events'
 import { readWaiverView } from '@/server/rules/waivers/guest-waiver'
 import { icsFile, icsFileName, type CalendarFacts } from '@/lib/calendar/ics'
-import { whenLine, yearDayLine } from '@/lib/dates'
+import { dayMonthLine, whenLine, yearDayLine } from '@/lib/dates'
 import { GenericEmail, type GenericEmailProps } from '@/lib/email/generic-email'
 import { OrderConfirmationEmail, ORDER_CONFIRMATION_WORDS, type CardRow, type OrderConfirmationProps, type PurchaseCard } from '@/lib/email/order-confirmation'
 import { CLUB_ADDRESS } from '@/lib/email/parts'
@@ -79,7 +83,15 @@ export interface ComposedEmail {
 }
 
 /** The row's email, nothing to send (and why, kept on the row), or a fault to try again (`retry`) or to give up on. */
-export type Composed = { kind: 'email'; email: ComposedEmail } | { kind: 'skip'; reason: string } | { kind: 'fault'; error: string; retry: boolean }
+/**
+ * `wait` (W92g): not yet, and not a failed try: what the email says isn't settled (a membership's change still with
+ * Stripe). The drain lets the row go uncounted, and a later run makes it again.
+ */
+export type Composed =
+  | { kind: 'email'; email: ComposedEmail }
+  | { kind: 'skip'; reason: string }
+  | { kind: 'fault'; error: string; retry: boolean }
+  | { kind: 'wait'; why: string }
 
 /** The lead's drafts for the generic-format emails (WQ139: Wayne approves them on the preview). */
 export const GENERIC_WORDS = {
@@ -145,6 +157,29 @@ export const GENERIC_WORDS = {
     addOnCredits: (count: number) => (count === 1 ? '1 add-on credit is back' : `${count} add-on credits are back`),
     storeCreditNote: 'Store credit never expires and can be used on anything at checkout.',
     button: 'Book a session',
+  },
+  /**
+   * W92g: a customer's own Cancel membership and Keep my membership (drafts for Wayne: no membership email is drawn). The
+   * day it ends and the payments left are said as the Cancel membership popup says them (Figma 1170:12354; the lead's
+   * G20 sentence for the payments), the day being the first day it no longer covers, as the popup's.
+   */
+  membershipCancel: {
+    endingSubject: 'Your membership is set to end',
+    endingTitle: 'Your membership is set to end',
+    endingIntro: (name: string, plan: string, endsOn: string) => `Hi ${name}, your ${plan} membership will end on ${endsOn}.`,
+    whatHappensNow: 'What happens now:',
+    noMorePayments: 'There are no more payments to make.',
+    /** The lead's G20 draft. */
+    paymentsLeft: (count: number, amount: string, days: string) => `You have ${count} more payment${count === 1 ? '' : 's'} of ${amount} to make, on ${days}.`,
+    creditsUntil: 'You can use your credits until then.',
+    bookingsFrom: (day: string) => `Bookings from ${day} will need paying for or cancelling.`,
+    changeYourMind: 'Changed your mind? You can keep your membership any time before then, from your account.',
+    keptSubject: 'Your membership is carrying on',
+    keptTitle: 'Your membership is carrying on',
+    keptIntro: (name: string, plan: string) => `Hi ${name}, your ${plan} membership is no longer set to end. It carries on as before.`,
+    nextPayment: 'Your next payment:',
+    paymentOn: (amount: string, day: string) => `${amount} on ${day}`,
+    button: 'View your membership',
   },
 } as const
 
@@ -809,6 +844,104 @@ async function guestBookingCancelled(db: Queryable, row: OutboxRow, config: Emai
   return { kind: 'email', email: { to: row.recipient, subject: words.guestSubject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
 }
 
+// --- W92g: a customer's own Cancel membership and Keep my membership
+
+/** The membership a W92g row is about, as it is now: its plan, the customer's name, where it stands, its next payment. */
+const MEMBERSHIP_NOW_SQL = `
+SELECT mp.name, c.first_name, m.subscription_status, m.cancel_effective_date::text AS cancel_effective_date,
+       m.next_renewal_date::text AS next_renewal_date,
+       (CASE WHEN m.billing_frequency = 'yearly' THEN mp.price_yearly ELSE mp.price_monthly END)::numeric(10,2)::text AS price
+  FROM customer_memberships m
+  JOIN membership_plans mp ON mp.id = m.plan_id
+  JOIN customers c ON c.id = m.customer_id
+ WHERE m.id = $1::uuid`
+
+interface MembershipNowRow {
+  name: string
+  first_name: string | null
+  subscription_status: string | null
+  cancel_effective_date: string | null
+  next_renewal_date: string | null
+  price: string | null
+}
+
+/** "10 December 2026", "20 November 2026 and 20 December 2026". */
+const daysLine = (days: readonly string[]): string => {
+  const lines = days.map(yearDayLine)
+  return lines.length > 1 ? `${lines.slice(0, -1).join(', ')} and ${lines.at(-1) ?? ''}` : (lines[0] ?? '')
+}
+
+/**
+ * W92g: a cancel date for this membership is still with Stripe: a step W40 left (memberships/left.ts) that hasn't closed,
+ * whether its press may still be sending it, the automatic check has it, or Stripe refused it and it waits for a person.
+ * Until it closes, the membership's row may yet be put back, or Stripe may never show it: the email waits.
+ */
+const STILL_WITH_STRIPE: Composed = { kind: 'wait', why: 'The membership’s change is still with Stripe: the email waits until Stripe has answered.' }
+const cancelDateWithStripe = async (db: Queryable, membershipId: string): Promise<boolean> =>
+  (await openSteps(db)).some((step) => step.membershipId === membershipId && step.kind === 'cancel_at')
+
+/**
+ * W92g: the customer's own Cancel membership: the day it ends, the payments still to take (the cancel's figures, kept on
+ * the row) and what that means. Not while a cancel date is still with Stripe; then ended with nothing sent unless the
+ * cancel stands as it was made (its last day as the cancel wrote it, the membership still running): a cancel Stripe
+ * refused is put back, and one kept since is undone.
+ */
+async function membershipCancelScheduled(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  const facts = row.details.membership
+  if (!row.subject_id || !row.recipient || !facts) return { kind: 'skip', reason: 'no_row' }
+  const [m] = await db.query<MembershipNowRow>(MEMBERSHIP_NOW_SQL, [row.subject_id])
+  if (!m) return { kind: 'skip', reason: 'membership_gone' }
+  if (await cancelDateWithStripe(db, row.subject_id)) return STILL_WITH_STRIPE
+  if (m.subscription_status !== 'active' || m.cancel_effective_date !== facts.lastDay) return { kind: 'skip', reason: 'not_cancelling' }
+  const words = GENERIC_WORDS.membershipCancel
+  const endsOn = yearDayLine(facts.endsOn)
+  const intro = words.endingIntro(greeting(m.first_name), m.name, endsOn)
+  const first = facts.payments[0]
+  const props: GenericEmailProps = {
+    site: config.site,
+    preview: intro,
+    title: words.endingTitle,
+    paragraphs: [intro],
+    sections: [
+      {
+        label: words.whatHappensNow,
+        lines: [
+          first ? words.paymentsLeft(facts.payments.length, pounds(first.amount), daysLine(facts.payments.map((payment) => payment.on))) : words.noMorePayments,
+          words.creditsUntil,
+          words.bookingsFrom(dayMonthLine(facts.endsOn)),
+          words.changeYourMind,
+        ],
+      },
+    ],
+    button: { label: words.button, href: `${config.site}/account/membership` },
+  }
+  return { kind: 'email', email: { to: row.recipient, subject: words.endingSubject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
+}
+
+/**
+ * W92g: the customer's own Keep my membership: it carries on, with its next payment as the Membership page gives it.
+ * Not while a cancel date is still with Stripe; then ended with nothing sent unless it is still running and no longer
+ * set to end (a keep Stripe refused is put back; cancelled again since: that cancel's own email says so).
+ */
+async function membershipCancelUndone(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  if (!row.subject_id || !row.recipient) return { kind: 'skip', reason: 'no_row' }
+  const [m] = await db.query<MembershipNowRow>(MEMBERSHIP_NOW_SQL, [row.subject_id])
+  if (!m) return { kind: 'skip', reason: 'membership_gone' }
+  if (await cancelDateWithStripe(db, row.subject_id)) return STILL_WITH_STRIPE
+  if (m.subscription_status !== 'active' || m.cancel_effective_date !== null) return { kind: 'skip', reason: 'not_kept' }
+  const words = GENERIC_WORDS.membershipCancel
+  const intro = words.keptIntro(greeting(m.first_name), m.name)
+  const props: GenericEmailProps = {
+    site: config.site,
+    preview: intro,
+    title: words.keptTitle,
+    paragraphs: [intro],
+    sections: m.next_renewal_date && m.price ? [{ label: words.nextPayment, lines: [words.paymentOn(pounds(m.price), yearDayLine(m.next_renewal_date))] }] : [],
+    button: { label: words.button, href: `${config.site}/account/membership` },
+  }
+  return { kind: 'email', email: { to: row.recipient, subject: words.keptSubject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
+}
+
 /** The row's email as things are now: made, nothing to send, or a fault. A database fault throws (the drain counts the try). */
 export async function composeEmail(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
   switch (row.kind) {
@@ -830,5 +963,9 @@ export async function composeEmail(db: Queryable, row: OutboxRow, config: EmailC
       return bookingCancelled(db, row, config, 'event')
     case 'guest_booking_cancelled':
       return guestBookingCancelled(db, row, config)
+    case 'membership_cancel_scheduled':
+      return membershipCancelScheduled(db, row, config)
+    case 'membership_cancel_undone':
+      return membershipCancelUndone(db, row, config)
   }
 }

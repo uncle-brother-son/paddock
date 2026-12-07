@@ -2,10 +2,17 @@ import type { z } from 'zod'
 
 import { customerDetailsOutputSchema, type CustomerDetailsOutput } from '@/contracts/checkout'
 import {
+  customerMembershipCancelOutputSchema,
+  customerMembershipCancelQuoteSchema,
+  customerMembershipKeepOutputSchema,
   customerPreferencesSchema,
   customerResendOutputSchema,
   type CustomerAddressSaveInput,
   type CustomerDetailsSaveInput,
+  type CustomerMembershipCancelFigures,
+  type CustomerMembershipCancelOutput,
+  type CustomerMembershipCancelQuote,
+  type CustomerMembershipKeepOutput,
   type CustomerPreferences,
   type CustomerPreferencesSaveInput,
   type CustomerResendOutput,
@@ -33,6 +40,11 @@ import { newPressKey } from '@/lib/press-key'
 // W92f: cancelling online (W33's four routes, contracts/customer-cancels.ts). A cancel's quote is a read sent as a POST
 // with no key (what the cancel would give now, or why it can't be made); the cancel itself is a press with its key and
 // the amount the customer was shown (`confirmed.storeCredit`, Q18), always the whole booking (an event's too, WQ196).
+//
+// W92g: Cancel membership and Keep my membership (contracts/customer-account.ts, "Cancel membership and Keep my
+// membership"). The cancel's quote is a GET, as the account's reads ask (no key), read as a press's answer is, so a
+// refusal comes with its words (switched off, not found); the cancel sends back the day and the payments the quote gave
+// (`confirmed`, R7); Keep sends nothing but its key.
 
 export const ACCOUNT_WRITE_ADDRESS = {
   details: '/api/v1/customer/details',
@@ -45,6 +57,9 @@ export const ACCOUNT_WRITE_ADDRESS = {
   bookingCancel: (bookingId: string): string => `/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/cancel`,
   eventCancelQuote: (eventBookingId: string): string => `/api/v1/customer/event-bookings/${encodeURIComponent(eventBookingId)}/cancel/quote`,
   eventCancel: (eventBookingId: string): string => `/api/v1/customer/event-bookings/${encodeURIComponent(eventBookingId)}/cancel`,
+  membershipCancelQuote: (membershipId: string): string => `/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/cancel/quote`,
+  membershipCancel: (membershipId: string): string => `/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/cancel`,
+  membershipKeep: (membershipId: string): string => `/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/keep`,
 } as const
 
 /**
@@ -113,6 +128,25 @@ async function press<Answer>(address: string, body: unknown, login: string, key:
   }
 }
 
+/**
+ * W92g: a read a press needs (a membership cancel's quote), asked as the account's reads are (lib/account/api.ts: the
+ * login's token, never cached) and read as a press's answer is: what it would do, or why not in the Worker's words.
+ */
+async function askFor<Answer>(address: string, login: string, schema: z.ZodType<Answer>): Promise<AccountWrite<Answer>> {
+  try {
+    const response = await fetch(address, { cache: 'no-store', headers: { authorization: `Bearer ${login}` } })
+    let answer: unknown = null
+    try {
+      answer = await response.json()
+    } catch {
+      answer = null
+    }
+    return readAccountWrite(response.status, answer, schema)
+  } catch {
+    return { kind: 'no_answer' }
+  }
+}
+
 /** The presses, as the pages take them (a story gives its own). */
 export type AccountWrites = {
   details: (login: string, key: string, input: CustomerDetailsSaveInput) => Promise<AccountWrite<CustomerDetailsOutput>>
@@ -128,6 +162,12 @@ export type AccountWrites = {
   /** W92f: the same for an event booking, every place it has left (WQ196: whole booking only). */
   eventCancelQuote: (login: string, eventBookingId: string) => Promise<AccountWrite<CustomerEventCancelQuote>>
   eventCancel: (login: string, key: string, eventBookingId: string, storeCredit: number) => Promise<AccountWrite<CustomerEventCancelOutput>>
+  /** W92g: when cancelling the membership would end it and the payments still to make, or why not (`blocked`). A read: no key. */
+  membershipCancelQuote: (login: string, membershipId: string) => Promise<AccountWrite<CustomerMembershipCancelQuote>>
+  /** W92g: the cancel, with the day and the payments the quote gave (sent back as they came, R7). */
+  membershipCancel: (login: string, key: string, membershipId: string, confirmed: CustomerMembershipCancelFigures) => Promise<AccountWrite<CustomerMembershipCancelOutput>>
+  /** W92g: Keep my membership (a cancel still to come undone). */
+  membershipKeep: (login: string, key: string, membershipId: string) => Promise<AccountWrite<CustomerMembershipKeepOutput>>
 }
 
 export const ACCOUNT_WRITES: AccountWrites = {
@@ -141,6 +181,9 @@ export const ACCOUNT_WRITES: AccountWrites = {
   bookingCancel: (login, key, bookingId, storeCredit) => press(ACCOUNT_WRITE_ADDRESS.bookingCancel(bookingId), { confirmed: { storeCredit } }, login, key, customerBookingCancelOutputSchema),
   eventCancelQuote: (login, eventBookingId) => press(ACCOUNT_WRITE_ADDRESS.eventCancelQuote(eventBookingId), {}, login, null, customerEventCancelQuoteSchema),
   eventCancel: (login, key, eventBookingId, storeCredit) => press(ACCOUNT_WRITE_ADDRESS.eventCancel(eventBookingId), { confirmed: { storeCredit } }, login, key, customerEventCancelOutputSchema),
+  membershipCancelQuote: (login, membershipId) => askFor(ACCOUNT_WRITE_ADDRESS.membershipCancelQuote(membershipId), login, customerMembershipCancelQuoteSchema),
+  membershipCancel: (login, key, membershipId, confirmed) => press(ACCOUNT_WRITE_ADDRESS.membershipCancel(membershipId), { confirmed }, login, key, customerMembershipCancelOutputSchema),
+  membershipKeep: (login, key, membershipId) => press(ACCOUNT_WRITE_ADDRESS.membershipKeep(membershipId), {}, login, key, customerMembershipKeepOutputSchema),
 }
 
 /**

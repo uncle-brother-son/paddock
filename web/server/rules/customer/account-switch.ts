@@ -4,10 +4,16 @@
 // customer's words from its gate, before its press key is claimed (route.ts, W89c2: nothing stored, the key unused, so
 // the same press works once the kind is on) and before anything is read. The reads (GET details, GET preferences, the
 // bookings and orders) never ask: the pages still show. As the other switches: an emergency stop, never a fallback.
+//
+// W92g (L-A2): the customer's own membership changes are off unless ORDER_SWITCH names `customer_memberships` and
+// `membership_changes` (staff's kind for the same Stripe changes, W40): Cancel membership (its quote too) and Keep my
+// membership. Off, each answers ACCOUNT_PATH_OFF from its gate in the same way, naming the kinds that are off; the
+// Membership page and the Dashboard still read.
 import 'server-only'
 import type { ApiError } from '@/server/http/errors'
 import { kindsOn } from '@/server/rules/orders/order-switch'
 import { accountRefusal, ACCOUNT_WORDS } from './account-words'
+import { CUSTOMER_MEMBERSHIP_WORDS } from './membership-words'
 
 /** ACCOUNT_PATH_OFF when `customer_details` is off, else null. */
 export function customerDetailsPathOff(switchValue: string | undefined | null): ApiError | null {
@@ -18,5 +24,22 @@ export function customerDetailsPathOff(switchValue: string | undefined | null): 
 /** The routes' gate: throws the refusal when the kind is off. ORDER_SWITCH is read as the request runs (the other switches' way). */
 export async function customerDetailsGate(): Promise<void> {
   const off = customerDetailsPathOff(process.env.ORDER_SWITCH)
+  if (off) throw off
+}
+
+/** W92g: the kinds the website's membership presses need: their own, and staff's for the same Stripe changes. */
+export const CUSTOMER_MEMBERSHIP_KINDS = ['customer_memberships', 'membership_changes'] as const
+
+/** ACCOUNT_PATH_OFF when either is off (`kinds`: the ones off, in that order), else null. */
+export function customerMembershipsPathOff(switchValue: string | undefined | null): ApiError | null {
+  const on = kindsOn(switchValue)
+  const off = CUSTOMER_MEMBERSHIP_KINDS.filter((kind) => !on.has(kind))
+  if (off.length === 0) return null
+  return accountRefusal('ACCOUNT_PATH_OFF', 'switched_off', CUSTOMER_MEMBERSHIP_WORDS.switchedOff, { kinds: off })
+}
+
+/** W92g: the membership routes' gate (the quote's too), as `customerDetailsGate`. */
+export async function customerMembershipsGate(): Promise<void> {
+  const off = customerMembershipsPathOff(process.env.ORDER_SWITCH)
   if (off) throw off
 }

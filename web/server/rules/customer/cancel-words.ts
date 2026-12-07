@@ -4,62 +4,65 @@
 //
 // The rules refuse with the staff reasons (bookings/cancel.ts, events/cancel-places.ts); cancels.ts turns each reason
 // into the words here. A reason with no words of its own gets `fallback`, so no staff sentence ever reaches a customer.
+//
+// W92g (W92f noticed 1): the website's apostrophes are curly (’), as the rest of the website's words; the website's own
+// copies of these sentences (its samples and tests) changed with them.
 
 export const CUSTOMER_CANCEL_WORDS = {
   // --- A session booking
   /** Not theirs, or not there: the same answer, so it never says someone else's booking exists. */
-  bookingNotFound: "We couldn't find that booking.",
+  bookingNotFound: 'We couldn’t find that booking.',
   alreadyCancelled: 'This booking has already been cancelled.',
   /** Completed or marked as a no-show. */
-  notCancellable: "This booking has already taken place, so it can't be cancelled.",
+  notCancellable: 'This booking has already taken place, so it can’t be cancelled.',
   /** Inside 24 hours of the session's start, or after it (W33a: a session that has started is told so too). */
-  within24Hours: "Bookings can be cancelled online up to 24 hours before they start. This one starts in less than 24 hours, or has already started, so it can't be cancelled online.",
+  within24Hours: 'Bookings can be cancelled online up to 24 hours before they start. This one starts in less than 24 hours, or has already started, so it can’t be cancelled online.',
   /**
    * W33a (review S2): a booking the club has to cancel itself (a pass booking with money on it that isn't its paid
    * guests': cancelling it online would lose the pass session).
    */
-  cannotCancelOnline: "We can't cancel this booking online. Please get in touch and we'll help.",
+  cannotCancelOnline: 'We can’t cancel this booking online. Please get in touch and we’ll help.',
   /** W92f (L-A4): the booking has been checked in at the Paddock (the lead's draft; no refusal is drawn). */
-  checkedIn: "This booking has already been checked in, so it can't be cancelled online. Please get in touch if you need help.",
+  checkedIn: 'This booking has already been checked in, so it can’t be cancelled online. Please get in touch if you need help.',
   /** A payment for the booking is being taken or checked (a card payment at the club, or one still going through). */
-  paymentOpen: "A payment for this booking is still going through, so it can't be cancelled just now. Please try again in a few minutes, or get in touch.",
+  paymentOpen: 'A payment for this booking is still going through, so it can’t be cancelled just now. Please try again in a few minutes, or get in touch.',
   /** A refund on the booking is still being checked. */
-  refundOpen: "A refund on this booking is still being sorted out, so it can't be cancelled just now. Please try again later, or get in touch.",
+  refundOpen: 'A refund on this booking is still being sorted out, so it can’t be cancelled just now. Please try again later, or get in touch.',
   /** An earlier card refund on the booking didn't go through, and the club still has to settle it (Q39). */
-  refundOwed: "A refund on this booking still needs sorting out by us, so it can't be cancelled online. Please get in touch and we'll help.",
+  refundOwed: 'A refund on this booking still needs sorting out by us, so it can’t be cancelled online. Please get in touch and we’ll help.',
   /** The booking changed between the quote and the cancel (an add-on or a guest added). */
   bookingChanged: 'This booking has changed since you opened it. Please look at it again before cancelling.',
   /** The amount shown is no longer what would come back (Q18). */
   figuresChanged: 'The amount you would get back has changed. Please check the new amount and confirm again.',
   amountNotConfirmed: 'Please confirm the amount you will get back before cancelling.',
-  notSaved: "Something went wrong and your booking wasn't cancelled. Nothing has changed. Please try again.",
+  notSaved: 'Something went wrong and your booking wasn’t cancelled. Nothing has changed. Please try again.',
 
   // --- An event booking
-  eventBookingNotFound: "We couldn't find that event booking.",
+  eventBookingNotFound: 'We couldn’t find that event booking.',
   eventBookingCancelled: 'This event booking has already been cancelled.',
-  placeNotFound: "One of those places isn't on this booking.",
+  placeNotFound: 'One of those places isn’t on this booking.',
   placeAlreadyCancelled: 'One of those places has already been cancelled.',
   nothingToCancel: 'There are no places left to cancel on this booking.',
   /**
    * A place whose guest has arrived and been checked in. W92f: worded for the whole booking, the only cancel the
    * website offers (WQ196); still true of chosen places (the lead's draft).
    */
-  placeCheckedIn: "Someone on this booking has already been checked in at the event, so it can't be cancelled online. Please get in touch if you need help.",
+  placeCheckedIn: 'Someone on this booking has already been checked in at the event, so it can’t be cancelled online. Please get in touch if you need help.',
   choosePlace: 'Choose at least one place to cancel.',
   /** The club cancelled the event: its own cancel gives the money back. */
-  eventCancelled: "This event has been cancelled by the club, so you don't need to cancel your booking. Please get in touch if you have a question about your refund.",
+  eventCancelled: 'This event has been cancelled by the club, so you don’t need to cancel your booking. Please get in touch if you have a question about your refund.',
   /** Q43: after the event's refund cut-off (its start, when it has none). */
   afterCutoff: 'The date for cancelling this event online has passed. Please get in touch if you need help.',
-  eventPaymentOpen: "A payment for this event booking is still going through, so it can't be cancelled just now. Please try again in a few minutes, or get in touch.",
-  eventRefundOpen: "A refund on this order is still being sorted out, so this booking can't be cancelled just now. Please try again later, or get in touch.",
+  eventPaymentOpen: 'A payment for this event booking is still going through, so it can’t be cancelled just now. Please try again in a few minutes, or get in touch.',
+  eventRefundOpen: 'A refund on this order is still being sorted out, so this booking can’t be cancelled just now. Please try again later, or get in touch.',
   eventChanged: 'This event booking has changed since you opened it. Please look at it again before cancelling.',
   eventNotSaved: "Something went wrong and nothing was cancelled. Nothing has changed. Please try again.",
 
   // --- Both
   /** The website's cancels are switched off (ORDER_SWITCH's `customer_cancels`, or the kind the cancel's money needs). */
-  switchedOff: "Cancelling online isn't available at the moment. Please get in touch and we'll help.",
+  switchedOff: 'Cancelling online isn’t available at the moment. Please get in touch and we’ll help.',
   /** Any refusal with no words of its own. */
-  fallback: "We couldn't cancel this online. Please get in touch and we'll help.",
+  fallback: 'We couldn’t cancel this online. Please get in touch and we’ll help.',
 } as const
 
 /** A session booking's refusal reasons (bookings/cancel.ts) and the customer's words for each. */

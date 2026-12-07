@@ -11,12 +11,14 @@ import { AccountMembership } from './AccountMembership'
 import { AccountShell } from './AccountShell'
 import { answered } from './sample-bookings'
 import { BONUS_CREDITS, EVERY_STATE, NO_MEMBERSHIPS, NOT_DRAWN, ONE_ENDED, ONE_HERD, PAYMENT_FAILED, TWO_ENDED, TWO_RUNNING } from './sample-memberships'
+import { NO_WRITES } from './sample-writes'
 
 // W92c: the account's Membership (Figma 02 Designs - Stage 1, Light: 1062:7645, on a phone 1090:16369; Ended
 // 1185:24289, on a phone 1185:24428) and MembershipCard's seven states (04 Components 1104:19510), inside the account's
 // layout, with Figma's samples (components/account/sample-memberships.ts) and what Figma doesn't draw. Money as the site
-// writes it (WQ123): "£45" for Figma's "£45.00". The presses aren't built yet (W92g, W92h): the "as drawn" stories turn
-// them on to show where they go, and press nothing.
+// writes it (WQ123): "£45" for Figma's "£45.00". W92g built Cancel membership and Keep my membership (their presses:
+// AccountMembershipCancel.stories.tsx); Update card isn't built yet (W92h): the "as drawn" stories turn it on to show
+// where it goes, and press nothing.
 
 const ACCOUNT: Account = {
   state: { status: 'signed_in', me: { firstName: 'Bob', email: 'bob@gmail.com', sections: ['dashboard', 'bookings', 'events', 'orders', 'membership', 'passes', 'store_credit', 'details', 'preferences'] } },
@@ -27,7 +29,7 @@ const ACCOUNT: Account = {
 const TOKEN = async (): Promise<string> => 'story-login'
 /** Where Rejoin goes: the Membership cards on the page that holds them (lib/memberships/pages.ts). */
 const REJOIN = '/memberships-and-passes#memberships'
-/** Every press as drawn (none is built: lib/account/presses.ts). */
+/** Every press as drawn (W92g's Cancel membership and Keep my membership are built; the others not: lib/account/presses.ts). */
 const AS_DRAWN: MembershipPresses = { updateCard: true, cancelMembership: true, keepMembership: true, payNow: true }
 
 const meta = {
@@ -52,8 +54,9 @@ const shown = (children: ReactNode, device: 'desktop' | 'mobile' | 'w320' = 'des
   globals: { viewport: { value: device, isRotated: false } },
 })
 
+// W92g: nothing here presses Cancel membership or Keep my membership; their presses answer nothing (NO_WRITES).
 const page = (answer: CustomerMembershipsOutput, presses?: MembershipPresses, rejoinAddress: string | null = REJOIN) => (
-  <AccountMembership token={TOKEN} rejoinAddress={rejoinAddress} ask={answered(answer)} {...(presses ? { presses } : {})} />
+  <AccountMembership token={TOKEN} rejoinAddress={rejoinAddress} ask={answered(answer)} writes={NO_WRITES} {...(presses ? { presses } : {})} />
 )
 
 const box = (element: Element): DOMRect => element.getBoundingClientRect()
@@ -95,7 +98,7 @@ const drawn = async (canvasElement: HTMLElement) => {
  * Membership (1062:7645): "Your membership", 16 on the Herd member's card (Herd Member=yes, Status=active): its title
  * and "Active", 16 on "Credits reset on 12 November 2026"; 32 on Session credits (two periods, each titled with its days:
  * the Herd card's layout); 32 on Add-on credits, "1 of 1 left", 16 on "Available to spend in your next booking"; 32 on
- * the summary. Update card and Cancel membership aren't built yet (W92g, W92h): not shown.
+ * the summary; 32 on Cancel membership (W92g; Type=secondary). Update card isn't built yet (W92h): not shown.
  */
 export const Membership: Story = {
   ...shown(page(ONE_HERD)),
@@ -104,7 +107,7 @@ export const Membership: Story = {
     await drawn(canvasElement)
     const [card] = cards(canvasElement) as [HTMLElement]
     await expect(gap(heading, card)).toBe(16)
-    await expect(cardSpacing(card)).toEqual([16, 32, 32, 32, 16])
+    await expect(cardSpacing(card)).toEqual([16, 32, 32, 32, 32, 16])
     const [header, credits, addOns, summary] = [...card.children] as [HTMLElement, HTMLElement, HTMLElement, HTMLElement]
     await expect(inside(header)).toEqual([16])
     await expect(inside(credits)).toEqual([16, 16, 16, 16])
@@ -129,7 +132,8 @@ export const Membership: Story = {
     // The title's tag 16 from the card's right edge, as every tag.
     const tag = card.querySelector('[data-status-tag] > span') as HTMLElement
     await expect(Math.round(box(card).right - box(tag).right)).toBe(16)
-    await expect(within(card).queryAllByRole('button')).toEqual([])
+    await expect(within(card).getAllByRole('button').map((button) => button.textContent)).toEqual(['Cancel membership'])
+    await expect(Math.round(box(within(card).getByRole('button', { name: 'Cancel membership' })).height)).toBe(33)
     await expect(within(card).queryAllByRole('link')).toEqual([])
     // Membership is the menu's choice.
     await expect(canvas.getByRole('link', { name: 'Membership' })).toHaveAttribute('aria-current', 'page')
@@ -144,7 +148,7 @@ export const MembershipMobile: Story = {
     await drawn(canvasElement)
     const [card] = cards(canvasElement) as [HTMLElement]
     await expect(Math.round(box(card).width)).toBe(358)
-    await expect(cardSpacing(card)).toEqual([16, 32, 32, 32, 16])
+    await expect(cardSpacing(card)).toEqual([16, 32, 32, 32, 32, 16])
     for (const row of card.querySelectorAll('[data-detail-row]')) {
       const [label, value] = [...row.querySelectorAll('span')].filter((part) => part.children.length === 0) as [HTMLElement, HTMLElement]
       await expect(Math.round(box(value).top)).toBe(Math.round(box(label).top))
@@ -155,11 +159,11 @@ export const MembershipMobile: Story = {
 }
 
 /**
- * The card's presses as drawn (not built: W92g, W92h): Update card (••••1234) and Cancel membership, secondary, 8 apart,
- * 32 under the summary.
+ * The card's presses as drawn (Update card not built: W92h): Update card (••••1234) and Cancel membership, secondary, 8
+ * apart, 32 under the summary.
  */
 export const MembershipAsDrawn: Story = {
-  name: 'Membership, the presses as drawn (not built)',
+  name: 'Membership, the presses as drawn (Update card not built)',
   ...shown(page(ONE_HERD, AS_DRAWN)),
   play: async ({ canvasElement }) => {
     await drawn(canvasElement)
@@ -176,7 +180,7 @@ export const MembershipAsDrawn: Story = {
 
 /** On a phone: the presses don't fit side by side; Cancel membership goes under Update card, 8 apart (1090:16369). */
 export const MembershipAsDrawnMobile: Story = {
-  name: 'Membership, the presses as drawn, on a phone (not built)',
+  name: 'Membership, the presses as drawn, on a phone (Update card not built)',
   ...shown(page(ONE_HERD, AS_DRAWN), 'mobile'),
   play: async ({ canvasElement }) => {
     await drawn(canvasElement)
@@ -211,6 +215,17 @@ export const EveryState: Story = {
     ])
     // A running membership is there: no Rejoin.
     await expect(canvas.queryByRole('link', { name: 'Rejoin' })).toBeNull()
+    // W92g's presses as built: Cancel membership on an active card, Keep my membership on a cancelling one, neither while
+    // a payment has failed (W40 refuses both: not_active).
+    await expect(all.map((card) => [...card.querySelectorAll('[data-membership-actions] button')].map((button) => button.textContent))).toEqual([
+      ['Cancel membership'],
+      ['Cancel membership'],
+      [],
+      [],
+      ['Keep my membership'],
+      ['Keep my membership'],
+      [],
+    ])
   },
 }
 
@@ -225,11 +240,13 @@ export const EveryStateMobile: Story = {
 }
 
 /**
- * Every state with its presses as drawn (not built): Update card beside Cancel membership; on a failed payment Update
- * card is Type=primary; while cancelling, Keep my membership. An ended card has Rejoin only when nothing is running.
+ * Every state with its presses as drawn (Update card not built): Update card beside Cancel membership; on a failed
+ * payment Update card is Type=primary; while cancelling, Keep my membership. An ended card has Rejoin only when nothing
+ * is running. W92g: Figma draws Cancel membership on the failed payment's card too, but W40 refuses a cancel while a
+ * payment has failed (not_active): not offered (WQ198: hidden, not inert).
  */
 export const EveryStateAsDrawn: Story = {
-  name: 'Every state, the presses as drawn (not built)',
+  name: 'Every state, the presses as drawn (Update card not built)',
   ...shown(page(EVERY_STATE, AS_DRAWN)),
   play: async ({ canvasElement }) => {
     await drawn(canvasElement)
@@ -237,8 +254,8 @@ export const EveryStateAsDrawn: Story = {
     await expect(presses).toEqual([
       ['Update card (••••1234)', 'Cancel membership'],
       ['Update card (••••1234)', 'Cancel membership'],
-      ['Update card (••••1234)', 'Cancel membership'],
-      ['Update card (••••1234)', 'Cancel membership'],
+      ['Update card (••••1234)'],
+      ['Update card (••••1234)'],
       ['Update card (••••1234)', 'Keep my membership'],
       ['Update card (••••1234)', 'Keep my membership'],
       [],
@@ -246,7 +263,7 @@ export const EveryStateAsDrawn: Story = {
     const [active, , failed] = cards(canvasElement) as [HTMLElement, HTMLElement, HTMLElement]
     const look = (card: HTMLElement, name: string) => getComputedStyle(within(card).getByRole('button', { name })).backgroundColor
     await expect(look(failed, 'Update card (••••1234)')).not.toBe(look(active, 'Update card (••••1234)'))
-    await expect(look(failed, 'Cancel membership')).toBe(look(active, 'Cancel membership'))
+    await expect(look(active, 'Cancel membership')).toBe(getComputedStyle(within(cards(canvasElement)[4] as HTMLElement).getByRole('button', { name: 'Keep my membership' })).backgroundColor)
   },
 }
 

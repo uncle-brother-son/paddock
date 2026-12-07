@@ -8,7 +8,8 @@
 // W92d: the Dashboard's AttentionCards follow the same rule (each card shows its words; its button only once its press
 // is built): a Payment needed booking's Pay now waits for `payBooking` (W92n, paying a booking online); Replace card (a
 // card expiring) and a failed payment's Update card wait for MEMBERSHIP_PRESSES.updateCard (W92h); Keep my membership
-// (a membership cancelling) for `keepMembership` (W92g). A pass expiring has Book a Session, a link that is there now.
+// (a membership cancelling) for `keepMembership` (W92g: built). A pass expiring has Book a Session, a link that is there
+// now.
 
 export type AccountPresses = { cancel: boolean; move: boolean; payBooking: boolean }
 
@@ -21,12 +22,16 @@ export const ACCOUNT_PRESSES: AccountPresses = { cancel: true, move: false, payB
  * no button for it), nor are the words that send the customer to it: a failed payment's "Update your card to keep your
  * membership." waits for `updateCard`.
  *
+ * W92g: Cancel membership (its popup, lib/account/membership-cancel.ts) and Keep my membership (on the cancelling card
+ * and the Dashboard's Membership ending) are built; the Worker's `customer_memberships` kind, with staff's
+ * `membership_changes`, still decides (switched off, the Worker says so in its words).
+ *
  * `payNow` is W92i's (pay a failed renewal now): not drawn (G7), and nothing reads it yet. Q-A3 decides whether it is
  * Update card's words on a failed payment ("Save card and pay £45", the plan's recommendation) or a press of its own.
  */
 export type MembershipPresses = { updateCard: boolean; cancelMembership: boolean; keepMembership: boolean; payNow: boolean }
 
-export const MEMBERSHIP_PRESSES: MembershipPresses = { updateCard: false, cancelMembership: false, keepMembership: false, payNow: false }
+export const MEMBERSHIP_PRESSES: MembershipPresses = { updateCard: false, cancelMembership: true, keepMembership: true, payNow: false }
 
 /**
  * W92e: the words on Personal info that offer presses built later, hidden with them (WQ198): "Replace it at any time."

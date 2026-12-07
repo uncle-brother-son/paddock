@@ -1,32 +1,55 @@
 'use client'
 
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 
 import { AttentionCard } from '@/components/components/cards/AttentionCard'
 import { DetailRow } from '@/components/components/cards/DetailRow'
 import { PurchaseCard } from '@/components/components/cards/PurchaseCard'
 import { Stat } from '@/components/components/cards/Stat'
 import { EmptyState } from '@/components/components/feedback/EmptyState'
+import { ToastHost, useToast } from '@/components/components/feedback/Toast'
 import { useAccount } from '@/components/frame/useAccount'
 import { SecondaryButton } from '@/components/ui/buttons/Button'
+import { BusyNote } from '@/components/ui/Spinner'
 import { ACCOUNT_ASKS, type AccountAsks } from '@/lib/account/api'
 import { pictureAskOf, pictureFor } from '@/lib/account/bookings'
 import { DASHBOARD_PRESSES, dashboardView, type AttentionActionView, type DashboardCardView, type DashboardPresses } from '@/lib/account/dashboard'
-import { ACCOUNT_BOOKINGS_COPY as BOOKINGS, ACCOUNT_DASHBOARD_COPY as COPY } from '@/lib/account/words'
+import { keepPressOf, membershipKeptToast } from '@/lib/account/membership-cancel'
+import { ACCOUNT_BOOKINGS_COPY as BOOKINGS, ACCOUNT_MEMBERSHIP_CANCEL_COPY as CANCEL_WORDS, ACCOUNT_DASHBOARD_COPY as COPY } from '@/lib/account/words'
+import { ACCOUNT_WRITES, type AccountWrites } from '@/lib/account/writes'
 import type { PurchaseCardView } from '@/lib/confirmation/order'
 import type { AskPictures, OrderPictures } from '@/lib/confirmation/pictures'
 import { BOOK_ADDRESS } from '@/lib/sanity/links'
 
-import { AddToCalendar, Fault, Loading, SecondaryLink } from './account-parts'
+import { AddToCalendar, Fault, focusHeading, Loading, SecondaryLink } from './account-parts'
+import { failedToast, useAccountPress } from './useAccountPress'
 import { useAccountRead, useCardPictures } from './useAccountRead'
 
 // W92d: the account's Dashboard (Figma 02 Designs - Stage 1: Dashboard (Full) 1080:7833, on a phone 1231:25956;
 // Dashboard (Sparse) 1231:27378, 1231:28363). What each part says is lib/account/dashboard.ts's, from the Worker's one
-// read; this only lays it out as drawn.
+// read; this only lays it out as drawn. W92g: Membership ending's Keep my membership is sent from here, with its toast.
 
-/** An AttentionCard's button: Book a Session (a link), or a press, shown once built, which does nothing yet. */
-function AttentionAction({ action }: { action: AttentionActionView }) {
-  return action.kind === 'link' ? <SecondaryLink href={action.href}>{action.label}</SecondaryLink> : <SecondaryButton>{action.label}</SecondaryButton>
+/** W92g: Keep my membership, as the page gives it: sent at once; `busy`, the press on its way (W92e2: the others wait). */
+type KeepPress = { onKeep: (membershipId: string) => void; busy: string | null }
+
+/**
+ * An AttentionCard's button: Book a Session (a link); Keep my membership (W92g), its button showing the loading ring
+ * while it is on its way; or a press, shown once built, which does nothing yet.
+ */
+function AttentionAction({ action, keep }: { action: AttentionActionView; keep: KeepPress }) {
+  if (action.kind === 'link') return <SecondaryLink href={action.href}>{action.label}</SecondaryLink>
+  if (action.kind === 'keep') {
+    const busy = keep.busy === keepPressOf(action.membershipId)
+    return (
+      <>
+        <SecondaryButton onClick={() => keep.onKeep(action.membershipId)} loading={busy} ring disabled={keep.busy !== null && !busy}>
+          {action.label}
+        </SecondaryButton>
+        <BusyNote busy={busy} words={CANCEL_WORDS.keeping} />
+      </>
+    )
+  }
+  return <SecondaryButton>{action.label}</SecondaryButton>
 }
 
 /** Your next visit and Your next event: the lists' own card (PurchaseCard Summary=yes), with Add to calendar and its View button. */
@@ -98,6 +121,8 @@ type DashboardProps = {
   /** Which presses are built (lib/account/presses.ts); a story turns them on to show the buttons as drawn. */
   presses?: DashboardPresses
   ask?: AccountAsks['dashboard']
+  /** W92g: Keep my membership's press; a story gives its own. */
+  writes?: AccountWrites
 }
 
 /**
@@ -107,66 +132,107 @@ type DashboardProps = {
  * visit (or, with nothing booked, an EmptyState with Book a session: backend log 28); Your next event; Your Info and
  * Your Preferences (side by side, halves 8px apart, from 720; one under the other under it). A section with nothing to
  * show is left out. Not drawn: the read's states.
+ *
+ * W92g: Membership ending's Keep my membership is sent at once: "Membership kept" in the toast and the Dashboard read
+ * again (the item goes); a refusal is the Worker's words in the toast (read again: it isn't as shown), no answer the
+ * page's own (pressed again, it keeps its key). When the item goes with the focus on its button, the greeting takes the
+ * focus, by script only, rather than the page losing it.
  */
-export function AccountDashboard({ askPictures, token, presses = DASHBOARD_PRESSES, ask = ACCOUNT_ASKS.dashboard }: DashboardProps) {
+export function AccountDashboard({ askPictures, token, presses = DASHBOARD_PRESSES, ask = ACCOUNT_ASKS.dashboard, writes = ACCOUNT_WRITES }: DashboardProps) {
   const { state: account } = useAccount()
-  const { state, retry } = useAccountRead(ask, 'dashboard', token)
+  const { state, retry, refresh } = useAccountRead(ask, 'dashboard', token)
   const view = state.status === 'answer' ? dashboardView(state.answer, presses) : null
   const pictures = useCardPictures(view ? pictureAskOf([view.nextVisit, view.nextEvent].filter(isCard)) : null, askPictures)
+  const { toast, show, close } = useToast()
+  const keepPress = useAccountPress(token)
+  const page = useRef<HTMLDivElement>(null)
+
+  // The items needing attention, once read (null while being read).
+  const items = view ? view.attention.map((item) => item.key).join(' ') : null
+  const before = useRef(items)
+  useEffect(() => {
+    const was = before.current
+    before.current = items
+    // Only a change between two answers (an item gone after a press), not the first answer arriving.
+    if (was === null || items === null || was === items) return
+    if (document.activeElement !== null && document.activeElement !== document.body) return
+    const heading = page.current?.querySelector('h1')
+    if (heading) focusHeading(heading)
+  }, [items])
+
+  const keep: KeepPress = {
+    busy: keepPress.busy,
+    onKeep: (membershipId) =>
+      void (async () => {
+        const result = await keepPress.send(keepPressOf(membershipId), membershipId, (login, key) => writes.membershipKeep(login, key, membershipId))
+        if (result === null) return
+        if (result.kind === 'done') {
+          show({ tone: 'success', words: membershipKeptToast(result.answer) })
+          return refresh()
+        }
+        show(failedToast(result, CANCEL_WORDS.keepNoAnswer))
+        if (result.kind === 'refused' || result.kind === 'stuck') refresh()
+      })(),
+  }
+
   if (account.status !== 'signed_in') return null
   return (
-    <div data-account="dashboard" className="@container flex flex-col gap-24">
-      <h1 className="text-h1 text-text-primary">{COPY.greeting(account.me.firstName)}</h1>
+    <>
+      <div ref={page} data-account="dashboard" className="@container flex flex-col gap-24">
+        <h1 className="text-h1 text-text-primary">{COPY.greeting(account.me.firstName)}</h1>
 
-      {state.status === 'loading' ? <Loading words={COPY.loading} /> : null}
-      {state.status === 'fault' || state.status === 'not_found' ? <Fault onRetry={retry} /> : null}
+        {state.status === 'loading' ? <Loading words={COPY.loading} /> : null}
+        {state.status === 'fault' || state.status === 'not_found' ? <Fault onRetry={retry} /> : null}
 
-      {view ? (
-        <>
-          {view.stats.length > 0 ? (
-            <ul data-stat-list="" className="grid grid-cols-1 gap-8 @min-[720px]:grid-cols-3">
-              {view.stats.map((stat) => (
-                <li key={stat.key} data-stat-kind={stat.kind} className="min-w-0">
-                  <Stat title={stat.title} value={stat.value} notes={stat.notes} action={stat.link ? <SecondaryLink href={stat.link.href}>{stat.link.label}</SecondaryLink> : null} />
-                </li>
-              ))}
-            </ul>
-          ) : null}
-
-          {view.attention.length > 0 ? (
-            <DashboardSection name="attention" title={COPY.needsAttention}>
-              <ul data-attention-list="" className="flex flex-col gap-8">
-                {view.attention.map((item) => (
-                  <li key={item.key}>
-                    <AttentionCard kind={item.kind} title={item.title} message={item.message} action={item.action ? <AttentionAction action={item.action} /> : null} />
+        {view ? (
+          <>
+            {view.stats.length > 0 ? (
+              <ul data-stat-list="" className="grid grid-cols-1 gap-8 @min-[720px]:grid-cols-3">
+                {view.stats.map((stat) => (
+                  <li key={stat.key} data-stat-kind={stat.kind} className="min-w-0">
+                    <Stat title={stat.title} value={stat.value} notes={stat.notes} action={stat.link ? <SecondaryLink href={stat.link.href}>{stat.link.label}</SecondaryLink> : null} />
                   </li>
                 ))}
               </ul>
+            ) : null}
+
+            {view.attention.length > 0 ? (
+              <DashboardSection name="attention" title={COPY.needsAttention}>
+                <ul data-attention-list="" className="flex flex-col gap-8">
+                  {view.attention.map((item) => (
+                    <li key={item.key}>
+                      <AttentionCard kind={item.kind} title={item.title} message={item.message} action={item.action ? <AttentionAction action={item.action} keep={keep} /> : null} />
+                    </li>
+                  ))}
+                </ul>
+              </DashboardSection>
+            ) : null}
+
+            <DashboardSection name="next-visit" title={COPY.nextVisit}>
+              {view.nextVisit ? (
+                <VisitCard card={view.nextVisit} pictures={pictures} />
+              ) : (
+                // The booking panel, wherever the customer is (W77); the Bookings page's own words for nothing upcoming.
+                <EmptyState title={BOOKINGS.noUpcomingBookings} body={BOOKINGS.bookingsShowHere} action={<SecondaryLink href={BOOK_ADDRESS}>{BOOKINGS.bookASession}</SecondaryLink>} />
+              )}
             </DashboardSection>
-          ) : null}
 
-          <DashboardSection name="next-visit" title={COPY.nextVisit}>
-            {view.nextVisit ? (
-              <VisitCard card={view.nextVisit} pictures={pictures} />
-            ) : (
-              // The booking panel, wherever the customer is (W77); the Bookings page's own words for nothing upcoming.
-              <EmptyState title={BOOKINGS.noUpcomingBookings} body={BOOKINGS.bookingsShowHere} action={<SecondaryLink href={BOOK_ADDRESS}>{BOOKINGS.bookASession}</SecondaryLink>} />
-            )}
-          </DashboardSection>
+            {view.nextEvent ? (
+              <DashboardSection name="next-event" title={COPY.nextEvent}>
+                <VisitCard card={view.nextEvent} pictures={pictures} />
+              </DashboardSection>
+            ) : null}
 
-          {view.nextEvent ? (
-            <DashboardSection name="next-event" title={COPY.nextEvent}>
-              <VisitCard card={view.nextEvent} pictures={pictures} />
-            </DashboardSection>
-          ) : null}
-
-          <div data-info-and-preferences="" className="flex flex-col gap-8 @min-[720px]:flex-row">
-            <SummaryCard card={view.info} name="info" />
-            <SummaryCard card={view.preferences} name="preferences" />
-          </div>
-        </>
-      ) : null}
-    </div>
+            <div data-info-and-preferences="" className="flex flex-col gap-8 @min-[720px]:flex-row">
+              <SummaryCard card={view.info} name="info" />
+              <SummaryCard card={view.preferences} name="preferences" />
+            </div>
+          </>
+        ) : null}
+      </div>
+      {/* Outside the page's column (fixed at the window's top right, WQ210), so the column holds only the page's parts. */}
+      <ToastHost toast={toast} onClose={close} />
+    </>
   )
 }
 

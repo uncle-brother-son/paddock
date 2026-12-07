@@ -1,24 +1,26 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { ReactNode } from 'react'
-import { expect, fn, waitFor, within } from 'storybook/test'
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { AccountContext, type Account } from '@/components/frame/useAccount'
-import type { CustomerDashboardOutput } from '@/contracts/customer-account'
+import type { CustomerDashboardOutput, CustomerMembershipKeepOutput } from '@/contracts/customer-account'
 import type { AccountSection } from '@/contracts/sign-in'
-import type { AccountRead } from '@/lib/account/api'
+import type { AccountAsks, AccountRead } from '@/lib/account/api'
 import type { DashboardPresses } from '@/lib/account/dashboard'
+import type { AccountWrite, AccountWrites } from '@/lib/account/writes'
 import type { OrderPictures } from '@/lib/confirmation/pictures'
 
 import { AccountDashboard } from './AccountDashboard'
 import { AccountShell } from './AccountShell'
 import { answered, SAMPLE_ACCOUNT_PICTURES } from './sample-bookings'
-import { CARD_EXPIRED, EVERY_ATTENTION, FULL_DASHBOARD, NEW_DASHBOARD, SPARSE_DASHBOARD } from './sample-dashboard'
+import { CARD_EXPIRED, EVERY_ATTENTION, FULL_DASHBOARD, MEMBERSHIP_ENDING, MEMBERSHIP_KEPT_AGAIN, NEW_DASHBOARD, SPARSE_DASHBOARD } from './sample-dashboard'
+import { MEMBERSHIP_KEEP_STRIPE_REFUSED, MEMBERSHIP_KEPT, NO_WRITES } from './sample-writes'
 
 // W92d: the account's Dashboard (Figma 02 Designs - Stage 1, Light: Dashboard (Full) 1080:7833, on a phone 1231:25956;
 // Dashboard (Sparse) 1231:27378, on a phone 1231:28363) inside the account's layout, with Figma's samples
 // (components/account/sample-dashboard.ts) and what Figma doesn't draw. Money as the site writes it (WQ123): "£30" for
-// Figma's "£30.00". The presses aren't built yet (W92g, W92h, W92n): the "as drawn" stories turn them on to show where
-// they go, and press nothing.
+// Figma's "£30.00". W92g built Keep my membership (Membership ending's button; its stories are at the end); the other
+// presses aren't built yet (W92h, W92n): the "as drawn" stories turn them on to show where they go, and press nothing.
 
 const signedIn = (sections: AccountSection[]): Account => ({
   state: { status: 'signed_in', me: { firstName: 'Bob', email: 'bob@gmail.com', sections } },
@@ -28,7 +30,7 @@ const signedIn = (sections: AccountSection[]): Account => ({
 
 const TOKEN = async (): Promise<string> => 'story-login'
 const PICTURES = async (): Promise<OrderPictures> => SAMPLE_ACCOUNT_PICTURES
-/** Every press as drawn (none is built: lib/account/presses.ts). */
+/** Every press as drawn (W92g's Keep my membership is built; the others not: lib/account/presses.ts). */
 const AS_DRAWN: DashboardPresses = { account: { cancel: true, move: true, payBooking: true }, membership: { updateCard: true, cancelMembership: true, keepMembership: true, payNow: true } }
 
 /** The account's layout with the customer's menu (the answer's sections, as W85a's who am I gives them). */
@@ -55,10 +57,11 @@ type Story = StoryObj<typeof meta>
 
 type Device = 'desktop' | 'mobile' | 'w320' | 'tablet' | 'w1024'
 
+// W92g: these press nothing; Keep my membership answers nothing here (NO_WRITES). Its own stories are at the end.
 const shown = (answer: CustomerDashboardOutput, device: Device = 'desktop', presses?: DashboardPresses) => ({
   render: () => (
     <Page sections={answer.sections}>
-      <AccountDashboard askPictures={PICTURES} token={TOKEN} ask={answered(answer)} {...(presses ? { presses } : {})} />
+      <AccountDashboard askPictures={PICTURES} token={TOKEN} ask={answered(answer)} writes={NO_WRITES} {...(presses ? { presses } : {})} />
     </Page>
   ),
   globals: { viewport: { value: device, isRotated: false } },
@@ -342,8 +345,8 @@ const EVERY_KIND = ['payment_failed', 'payment_needed', 'card_expiring', 'pass_e
 /**
  * Not drawn: every item that can need attention, in L-A14's order: a failed renewal (the Membership card's first line),
  * a Payment needed booking (also the next visit, tagged so), the card in its last month, a pass, a membership ending.
- * Their presses aren't built (W92h, W92n, W92g): words alone, but Book a Session. The memberships' stats: unlimited with
- * its bonus add-on credits and their reset day (W92c2a), "Payment failed", "Ends on …".
+ * Their presses aren't built (W92h, W92n): words alone, but Book a Session and (W92g) Keep my membership. The
+ * memberships' stats: unlimited with its bonus add-on credits and their reset day (W92c2a), "Payment failed", "Ends on …".
  */
 export const EveryAttention: Story = {
   name: 'Every attention item (not drawn)',
@@ -359,7 +362,8 @@ export const EveryAttention: Story = {
       ['Session Pass expiring soon', 'Your Session Pass expires on 12 January 2027'],
       ['Membership ending', 'Your Core - 4 Sessions membership ends on 12 December 2026.'],
     ])
-    await expect(cards.map((card) => within(card).queryAllByRole('button').length + within(card).queryAllByRole('link').length)).toEqual([0, 0, 0, 1, 0])
+    await expect(cards.map((card) => within(card).queryAllByRole('button').length + within(card).queryAllByRole('link').length)).toEqual([0, 0, 0, 1, 1])
+    await expect(within(cards[4] as HTMLElement).getByRole('button', { name: 'Keep my membership' })).toBeVisible()
     const stats = all(canvasElement, '[data-stat]')
     await expect(stats.map(statWords)).toEqual([
       FULL_STATS[0],
@@ -380,7 +384,7 @@ export const EveryAttention: Story = {
   },
 }
 
-/** On a phone: the cards 358 wide, words alone but Book a Session under its words; the stats one under another. */
+/** On a phone: the cards 358 wide, words alone but Book a Session and Keep my membership under theirs; the stats one under another. */
 export const EveryAttentionMobile: Story = {
   name: 'Every attention item, on a phone (not drawn)',
   ...shown(EVERY_ATTENTION, 'mobile'),
@@ -396,9 +400,9 @@ export const EveryAttentionMobile: Story = {
   },
 }
 
-/** As drawn once built: Update card (••••1234), Pay now, Replace card, Keep my membership, each at the card's right. */
+/** As drawn once built: Update card (••••1234), Pay now, Replace card, Keep my membership (W92g: built), each at the card's right. */
 export const EveryAttentionAsDrawn: Story = {
-  name: 'Every attention item, the presses as drawn (not built)',
+  name: 'Every attention item, the presses as drawn (not all built)',
   ...shown(EVERY_ATTENTION, 'desktop', AS_DRAWN),
   play: async ({ canvasElement }) => {
     await drawn(canvasElement)
@@ -414,7 +418,7 @@ export const EveryAttentionAsDrawn: Story = {
 
 /** On a phone: each button under its words. */
 export const EveryAttentionAsDrawnMobile: Story = {
-  name: 'Every attention item, the presses as drawn, on a phone (not built)',
+  name: 'Every attention item, the presses as drawn, on a phone (not all built)',
   ...shown(EVERY_ATTENTION, 'mobile', AS_DRAWN),
   play: async ({ canvasElement }) => {
     await drawn(canvasElement)
@@ -500,5 +504,108 @@ export const Fault: Story = {
   play: async ({ canvas }) => {
     await expect(await canvas.findByText('We couldn’t load this just now. Please try again.')).toBeVisible()
     await expect(canvas.getByRole('button', { name: 'Try again' })).toBeVisible()
+  },
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// W92g: Keep my membership, from Membership ending (not drawn: the toasts)
+
+/** The story's Worker for Keep: the Dashboard as its read answers now, which a Keep that goes through moves on. */
+const dashboardNow: { answer: CustomerDashboardOutput } = { answer: MEMBERSHIP_ENDING }
+const DASHBOARD_READ = fn<AccountAsks['dashboard']>()
+const KEEP_CALL = fn<AccountWrites['membershipKeep']>()
+
+/** Before each Keep story: the Dashboard with its membership set to end; Keep answers as the story says. */
+function keepWorker(keep: () => Promise<AccountWrite<CustomerMembershipKeepOutput>>) {
+  dashboardNow.answer = MEMBERSHIP_ENDING
+  DASHBOARD_READ.mockReset()
+  DASHBOARD_READ.mockImplementation(async () => ({ kind: 'answer', answer: dashboardNow.answer }))
+  KEEP_CALL.mockReset()
+  KEEP_CALL.mockImplementation(keep)
+}
+
+/** A Keep that goes through: the Worker then reads the membership as running again. */
+const keepGoesThrough = () =>
+  keepWorker(async () => {
+    dashboardNow.answer = MEMBERSHIP_KEPT_AGAIN
+    return { kind: 'done', answer: MEMBERSHIP_KEPT }
+  })
+
+const keepShown = (device: Device = 'desktop') => ({
+  render: () => (
+    <Page sections={MEMBERSHIP_ENDING.sections}>
+      <AccountDashboard askPictures={PICTURES} token={TOKEN} ask={DASHBOARD_READ} writes={{ ...NO_WRITES, membershipKeep: KEEP_CALL }} />
+    </Page>
+  ),
+  globals: { viewport: { value: device, isRotated: false } },
+})
+
+const endingOf = (canvasElement: HTMLElement): HTMLElement | null => canvasElement.querySelector('[data-attention-card="membership_cancelling"]')
+
+/**
+ * Membership ending's Keep my membership (AttentionCard 1236:4120's button, at its right) pressed: sent at once with its
+ * press key, for the membership the item names. Gone through: "Membership kept" in the toast (in from the window's top
+ * right, WQ210), the Dashboard read again: the item gone, the membership's stat renewing; the greeting takes the focus
+ * (the button that had it has gone).
+ */
+export const KeepMembership: Story = {
+  name: 'Membership ending, kept (not drawn)',
+  ...keepShown(),
+  beforeEach: keepGoesThrough,
+  play: async ({ canvas, canvasElement }) => {
+    await drawn(canvasElement)
+    const card = endingOf(canvasElement) as HTMLElement
+    await expect(within(card).getByText('Your Core - 4 Sessions membership ends on 12 November 2026.')).toBeVisible()
+    const keep = within(card).getByRole('button', { name: 'Keep my membership' })
+    await expect(Math.round(box(card).right - box(keep).right)).toBe(16)
+    await expect(statWords(all(canvasElement, '[data-stat]')[1] as HTMLElement)).toEqual(['Core - 4 Sessions - Monthly', '2 of 4 left', 'Ends on 12 November 2026', 'Manage Membership'])
+
+    await userEvent.click(keep)
+    await expect(await canvas.findByRole('status')).toHaveTextContent('Membership kept')
+    const [login, key, membershipId] = KEEP_CALL.mock.calls[0] as Parameters<AccountWrites['membershipKeep']>
+    await expect([login, membershipId]).toEqual(['story-login', 'membership-cancelling'])
+    await expect(key.length).toBeGreaterThanOrEqual(16)
+    const toast = the(canvasElement, '[data-toast="success"]')
+    await waitFor(() => expect([Math.round(box(toast).left), Math.round(box(toast).width), Math.round(box(toast).top)]).toEqual([1440 - 12 - 405, 405, 12]), { timeout: 3000 })
+    await waitFor(() => expect(endingOf(canvasElement)).toBeNull())
+    await expect(DASHBOARD_READ).toHaveBeenCalledTimes(2)
+    await expect(statWords(all(canvasElement, '[data-stat]')[1] as HTMLElement)).toEqual(FULL_STATS[1])
+    await waitFor(() => expect(document.activeElement).toBe(canvas.getByRole('heading', { level: 1, name: 'Hey Bob' })))
+    // The page's parts as before: the toast's host is outside them.
+    await expect(partsOf(canvasElement)).toHaveLength(6)
+  },
+}
+
+/** On a phone: Keep my membership under its words, 16 in; the toast 12 in from each side. */
+export const KeepMembershipMobile: Story = {
+  name: 'Membership ending, kept, on a phone (not drawn)',
+  ...keepShown('mobile'),
+  beforeEach: keepGoesThrough,
+  play: async ({ canvas, canvasElement }) => {
+    await drawn(canvasElement)
+    const card = endingOf(canvasElement) as HTMLElement
+    const keep = within(card).getByRole('button', { name: 'Keep my membership' })
+    await expect(gap(the(card, '[data-attention-words]'), keep)).toBe(16)
+    await expect(Math.round(box(keep).left - box(card).left)).toBe(16)
+    await userEvent.click(keep)
+    await expect(await canvas.findByRole('status')).toHaveTextContent('Membership kept')
+    const toast = the(canvasElement, '[data-toast="success"]')
+    await waitFor(() => expect([Math.round(box(toast).left), Math.round(box(toast).width), Math.round(box(toast).top)]).toEqual([12, 390 - 24, 12]), { timeout: 3000 })
+    await waitFor(() => expect(endingOf(canvasElement)).toBeNull())
+    await noSidewaysScroll()
+  },
+}
+
+/** Refused (Stripe said no; it stays set to end): the Worker's words in the toast; read again, the item stays. */
+export const KeepMembershipRefused: Story = {
+  name: 'Membership ending, Keep refused (not drawn)',
+  ...keepShown(),
+  beforeEach: () => keepWorker(async () => MEMBERSHIP_KEEP_STRIPE_REFUSED),
+  play: async ({ canvas, canvasElement }) => {
+    await drawn(canvasElement)
+    await userEvent.click(within(endingOf(canvasElement) as HTMLElement).getByRole('button', { name: 'Keep my membership' }))
+    await expect(await canvas.findByRole('alert')).toHaveTextContent('We couldn’t keep your membership just now, so it’s still set to end. Please try again, or get in touch and we’ll help.')
+    await waitFor(() => expect(DASHBOARD_READ).toHaveBeenCalledTimes(2))
+    await expect(within(endingOf(canvasElement) as HTMLElement).getByRole('button', { name: 'Keep my membership' })).toBeVisible()
   },
 }

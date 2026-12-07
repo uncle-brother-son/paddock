@@ -36,7 +36,8 @@ import { MEMBERSHIP_PRESSES, type MembershipPresses } from './presses'
 // W92c: what the account's Membership page draws from the Worker's read, and how it asks. Figma's words are checked word
 // for word (MembershipCard 1104:19510 and its seven states; WQ123: "£45" for Figma's "£45.00"; WQ194: one try day).
 
-const OFF = MEMBERSHIP_PRESSES
+/** Every press off (W92c's day: none built). W92g builds Cancel membership and Keep my membership (MEMBERSHIP_PRESSES). */
+const OFF: MembershipPresses = { updateCard: false, cancelMembership: false, keepMembership: false, payNow: false }
 const ON: MembershipPresses = { updateCard: true, cancelMembership: true, keepMembership: true, payNow: true }
 
 /** A card as words, in the order the page draws them. */
@@ -111,10 +112,9 @@ describe('MembershipCard: Figma’s seven states, word for word', () => {
       periods: [],
       addOnCredits: { tag: '1 credit', note: 'Unlocked when you join the Herd on the 12 March 2027' },
       rows: SUMMARY,
-      actions: [
-        ['Update card (••••1234)', 'primary'],
-        ['Cancel membership', 'secondary'],
-      ],
+      // W92g: Figma draws Cancel membership here too, but W40's rule refuses a cancel while a payment has failed
+      // (`not_active`), so it isn't offered (WQ198: hidden, not inert).
+      actions: [['Update card (••••1234)', 'primary']],
     })
   })
 
@@ -122,10 +122,8 @@ describe('MembershipCard: Figma’s seven states, word for word', () => {
     const words = card(HERD_PAYMENT_FAILED, ON)
     expect(words.tag).toBe('Payment failed')
     expect(words.addOnCredits).toEqual({ tag: '1 of 1 left', note: null })
-    expect(words.actions).toEqual([
-      ['Update card (••••1234)', 'primary'],
-      ['Cancel membership', 'secondary'],
-    ])
+    // W92g: no Cancel membership while a payment has failed (W40: `not_active`).
+    expect(words.actions).toEqual([['Update card (••••1234)', 'primary']])
   })
 
   it('Herd Member=no, Status=cancelling (1170:11890): "Ends 12 November", Membership ends first, Keep my membership', () => {
@@ -305,10 +303,14 @@ describe('the page', () => {
     expect([membershipHeading(0), membershipHeading(1), membershipHeading(2)]).toEqual(['Your membership', 'Your membership', 'Your memberships'])
   })
 
-  it('no press is offered until it is built: today only Rejoin (W92g, W92h; pay now W92i)', () => {
-    expect(MEMBERSHIP_PRESSES).toEqual({ updateCard: false, cancelMembership: false, keepMembership: false, payNow: false })
-    for (const membership of EVERY_STATE.memberships) expect(membershipCard(membership, OFF).actions).toEqual([])
-    for (const membership of NOT_DRAWN.memberships) expect(membershipCard(membership, OFF).actions).toEqual([])
+  it('no press is offered until it is built: W92g’s Cancel membership (on an active card) and Keep my membership (on a cancelling one); Update card waits (W92h), pay now (W92i)', () => {
+    expect(MEMBERSHIP_PRESSES).toEqual({ updateCard: false, cancelMembership: true, keepMembership: true, payNow: false })
+    const kinds = (memberships: CustomerMembership[], presses: MembershipPresses) => memberships.map((membership) => membershipCard(membership, presses).actions.map((action) => action.kind))
+    // ACTIVE, HERD_ACTIVE, PAYMENT_FAILED, HERD_PAYMENT_FAILED, CANCELLING, HERD_CANCELLING, ENDED.
+    expect(kinds(EVERY_STATE.memberships, MEMBERSHIP_PRESSES)).toEqual([['cancel'], ['cancel'], [], [], ['keep'], ['keep'], []])
+    // LAST_TRY, TRY_UNKNOWN (failed payments), CANCELLING_IN_TERM, UNLIMITED, NO_ADD_ONS, HERD_BY_HAND, KEPT_OUT, HERD_ONE_PERIOD.
+    expect(kinds(NOT_DRAWN.memberships, MEMBERSHIP_PRESSES)).toEqual([[], [], ['keep'], ['cancel'], ['cancel'], ['cancel'], ['cancel'], ['cancel']])
+    for (const membership of [...EVERY_STATE.memberships, ...NOT_DRAWN.memberships]) expect(membershipCard(membership, OFF).actions).toEqual([])
   })
 
   it('Rejoin goes on the latest to end, only when none is running and a page holds the Membership cards', () => {

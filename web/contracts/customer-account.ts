@@ -19,7 +19,8 @@ import { ACCOUNT_SECTIONS } from './sign-in'
 //   GET /api/v1/customer/store-credit                      W92b: the balance and its movements (L-A11)
 //   GET /api/v1/customer/memberships                       W92c: every membership, ended ones too
 //   GET /api/v1/customer/dashboard                         W92d: the Dashboard, in one read
-//   W92e: Personal info, Preferences and the resends (their own section, at the end)
+//   W92e: Personal info, Preferences and the resends (their own section, near the end)
+//   W92g: Cancel membership and Keep my membership (their own section, at the end)
 //
 // The customer is always the token's. Another customer's booking, one that doesn't exist, and one an unpaid checkout
 // holds (WQ103) are all not found, in the same words. Money is text in pounds and pence ("45.00"), summed by Postgres:
@@ -759,3 +760,107 @@ export const customerAccountRefusalSchema = z.strictObject({
   kinds: z.array(z.string()).optional(),
 })
 export type CustomerAccountRefusal = z.infer<typeof customerAccountRefusalSchema>
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Cancel membership and Keep my membership (W92g)
+//
+//   GET  /api/v1/customer/memberships/:membershipId/cancel/quote   what cancelling would mean now (the day it would end,
+//                                                                  the payments still to take before then), or why it
+//                                                                  can't be cancelled now (`blocked`)
+//   POST /api/v1/customer/memberships/:membershipId/cancel         cancel it from that day, with the figures the customer
+//                                                                  was shown (`confirmed`)
+//   POST /api/v1/customer/memberships/:membershipId/keep           undo a cancel still to come (Keep my membership)
+//
+// W40's own rule on the customer channel (server/rules/memberships/cancel.ts), as staff's cancel and undo: the quote runs
+// the cancel's own checks in the cancel's order, and the cancel sends back the figures the quote gave (R7): if they are no
+// longer what it would do, nothing is changed and it is refused (`figures_changed`) with the quote as it now stands. The
+// customer is the token's; a membership that isn't theirs, or that an unpaid checkout holds (WQ103), isn't found, in the
+// same words. W40's refusals in the website's words (`customerMembershipRefusalSchema`, R8). A press key on each press
+// (Idempotency-Key). Off unless ORDER_SWITCH names `customer_memberships` and `membership_changes` (ACCOUNT_PATH_OFF,
+// reason `switched_off`, `kinds` the ones off), asked before a press key is claimed; the quote asks too. Stripe's answer
+// not clear: the change is made here and the automatic check finishes it in Stripe (`confirming`, in the website's words).
+
+export const customerMembershipInputSchema = z.strictObject({ membershipId: z.guid() })
+
+/** A payment still to be taken before the membership ends: its London day, at the plan's price for the billing. */
+export const customerMembershipPaymentLeftSchema = z.strictObject({ on: z.string(), amount: money })
+export type CustomerMembershipPaymentLeft = z.infer<typeof customerMembershipPaymentLeftSchema>
+
+/** What the customer was shown and confirms (R7): the quote's day and payments, sent back as they came. */
+export const customerMembershipCancelFiguresSchema = z.strictObject({ endsOn: z.string(), paymentsLeft: z.array(customerMembershipPaymentLeftSchema) })
+export type CustomerMembershipCancelFigures = z.infer<typeof customerMembershipCancelFiguresSchema>
+
+/** Why it can't be cancelled now, in the website's words (W40's reason). */
+export const customerMembershipCancelBlockedSchema = z.strictObject({ reason: z.string(), message: z.string() })
+export type CustomerMembershipCancelBlocked = z.infer<typeof customerMembershipCancelBlockedSchema>
+
+export const customerMembershipCancelQuoteSchema = z.strictObject({
+  membershipId: z.string(),
+  /** False when `blocked` says why not. */
+  canCancel: z.boolean(),
+  /** A membership with none recorded is monthly, as the cancel rule takes it (W40). */
+  billing: z.enum(['monthly', 'yearly']),
+  /** The day it would end: the first day it no longer covers (W40's end date, the day after its last). Null when blocked. */
+  endsOn: z.string().nullable(),
+  /**
+   * The payments still to be taken before it ends, soonest first: each renewal from the next up to that day. None when it
+   * ends at its next renewal (a yearly membership; a monthly one past its minimum term), and none when blocked.
+   */
+  paymentsLeft: z.array(customerMembershipPaymentLeftSchema),
+  /** Monthly: the minimum term (2 months) and whether it is complete, as the Membership page reads it. Null for yearly. */
+  minimumTerm: z.strictObject({ months: z.number().int(), complete: z.boolean() }).nullable(),
+  blocked: customerMembershipCancelBlockedSchema.nullable(),
+})
+export type CustomerMembershipCancelQuote = z.infer<typeof customerMembershipCancelQuoteSchema>
+
+/** `confirmed`: required by the rule (a cancel without it is refused as `figures_changed`, with the quote). */
+export const customerMembershipCancelInputSchema = z.strictObject({ confirmed: customerMembershipCancelFiguresSchema.optional() })
+export type CustomerMembershipCancelInput = z.infer<typeof customerMembershipCancelInputSchema>
+export const customerMembershipCancelRouteInputSchema = customerMembershipCancelInputSchema.extend({ membershipId: z.guid() })
+
+/** Stripe gave no clear answer: the change is made here and is being finished in Stripe. The website's words to show. */
+export const customerMembershipConfirmingSchema = z.strictObject({ message: z.string() })
+
+export const customerMembershipCancelOutputSchema = z.strictObject({
+  membershipId: z.string(),
+  /** The day it ends: the first day it no longer covers. */
+  endsOn: z.string(),
+  confirming: customerMembershipConfirmingSchema.nullable(),
+})
+export type CustomerMembershipCancelOutput = z.infer<typeof customerMembershipCancelOutputSchema>
+
+export const customerMembershipKeepOutputSchema = z.strictObject({
+  membershipId: z.string(),
+  confirming: customerMembershipConfirmingSchema.nullable(),
+})
+export type CustomerMembershipKeepOutput = z.infer<typeof customerMembershipKeepOutputSchema>
+
+/**
+ * Why a W92g press (or the quote) was refused, with the website's words: `switched_off` (`kinds` the switch kinds off);
+ * W40's own reasons (`membership_not_found`, `not_active`, `already_cancelling`, `payment_date_changing`,
+ * `no_renewal_date`, `renewal_due_today`, `still_sending`, `not_cancelling`, `stripe_refused`: Stripe refused the change,
+ * which is put back); `figures_changed`: the day or the payments are no longer what the customer confirmed (`quote`: as
+ * they now are), nothing changed.
+ */
+export const CUSTOMER_MEMBERSHIP_REFUSALS = [
+  'switched_off',
+  'membership_not_found',
+  'not_active',
+  'already_cancelling',
+  'payment_date_changing',
+  'no_renewal_date',
+  'renewal_due_today',
+  'still_sending',
+  'not_cancelling',
+  'figures_changed',
+  'stripe_refused',
+] as const
+export type CustomerMembershipRefusalReason = (typeof CUSTOMER_MEMBERSHIP_REFUSALS)[number]
+
+export const customerMembershipRefusalSchema = z.strictObject({
+  reason: z.enum(CUSTOMER_MEMBERSHIP_REFUSALS),
+  message: z.string(),
+  kinds: z.array(z.string()).optional(),
+  quote: customerMembershipCancelQuoteSchema.optional(),
+})
+export type CustomerMembershipRefusal = z.infer<typeof customerMembershipRefusalSchema>

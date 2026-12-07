@@ -1,23 +1,33 @@
 'use client'
 
-import { Fragment } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 
 import { DetailRow } from '@/components/components/cards/DetailRow'
 import { EmptyState } from '@/components/components/feedback/EmptyState'
+import { ToastHost, useToast } from '@/components/components/feedback/Toast'
 import { Button, ButtonLabel, SecondaryButton, SMALL_PRIMARY_BUTTON } from '@/components/ui/buttons/Button'
 import { SiteLink } from '@/components/ui/SiteLink'
+import { BusyNote } from '@/components/ui/Spinner'
 import { StatusTag } from '@/components/ui/tags/StatusTag'
+import type { CustomerMembershipCancelOutput } from '@/contracts/customer-account'
 import { ACCOUNT_ASKS, type AccountAsks } from '@/lib/account/api'
 import { accountMembershipCards, membershipHeading, type MembershipActionView, type MembershipCardView, type MembershipPeriodView, type MembershipRowView } from '@/lib/account/membership'
+import { keepPressOf, membershipCancelCallsOf, membershipCancelledToast, membershipKeptToast } from '@/lib/account/membership-cancel'
 import { MEMBERSHIP_PRESSES, type MembershipPresses } from '@/lib/account/presses'
-import { ACCOUNT_MEMBERSHIP_COPY as COPY } from '@/lib/account/words'
+import { ACCOUNT_MEMBERSHIP_CANCEL_COPY as CANCEL_WORDS, ACCOUNT_MEMBERSHIP_COPY as COPY } from '@/lib/account/words'
+import { ACCOUNT_WRITES, type AccountWrites } from '@/lib/account/writes'
 
-import { Fault, Loading, SecondaryLink } from './account-parts'
+import { Fault, focusHeading, Loading, SecondaryLink } from './account-parts'
+import { MembershipCancelPopup } from './MembershipCancelPopup'
+import { failedToast, useAccountPress } from './useAccountPress'
 import { useAccountRead } from './useAccountRead'
 
 // W92c: the account's Membership page (Figma 02 Designs - Stage 1: Membership 1062:7645, on a phone 1090:16369; Ended
 // 1185:24289, 1185:24428) and its MembershipCard (04 Components 1104:19510, seven states). What each card says is
 // lib/account/membership.ts's, from the Worker's read; this only lays it out as drawn.
+//
+// W92g: Cancel membership opens the Cancel membership popup (MembershipCancelPopup); Keep my membership is sent at once
+// (lib/account/membership-cancel.ts). Each says what it did in a toast, and the page reads the memberships again.
 
 /**
  * Figma's CardHeader inside a card's section: its title in Label 12 Text/Primary, as wide as it can be, and its
@@ -89,16 +99,42 @@ function AddOnNotes({ note, resets }: { note: string | null; resets: string | nu
 }
 
 /**
- * A press, as drawn (Button Type=primary or secondary, Big=No). Rejoin goes to the Membership cards. The others are
- * shown only once their press is built (lib/account/presses.ts: W92g, W92h), which gives each what it does.
+ * W92g: what a card's presses do, given by the page: Cancel membership opens its popup; Keep my membership is sent at
+ * once. `busy`: the press on its way (`keep:<membership>`), whose button shows the loading ring; while one is, the
+ * card's other presses can't be pressed (W92e2).
  */
-function Action({ action, rejoinAddress }: { action: MembershipActionView; rejoinAddress: string | null }) {
+export type MembershipCardPresses = { onCancel: (membershipId: string) => void; onKeep: (membershipId: string) => void; busy: string | null }
+
+/**
+ * A press, as drawn (Button Type=primary or secondary, Big=No). Rejoin goes to the Membership cards. The others are
+ * shown only once their press is built (lib/account/presses.ts: W92g, W92h), which gives each what it does: W92g's
+ * Cancel membership and Keep my membership (`presses`); Update card does nothing yet (W92h).
+ */
+function Action({ action, membershipId, rejoinAddress, presses }: { action: MembershipActionView; membershipId: string; rejoinAddress: string | null; presses: MembershipCardPresses | null }) {
   if (action.kind === 'rejoin') {
     return rejoinAddress ? (
       <SiteLink href={rejoinAddress} className={SMALL_PRIMARY_BUTTON}>
         <ButtonLabel>{action.words}</ButtonLabel>
       </SiteLink>
     ) : null
+  }
+  if (presses && action.kind === 'cancel') {
+    return (
+      <SecondaryButton onClick={() => presses.onCancel(membershipId)} disabled={presses.busy !== null}>
+        {action.words}
+      </SecondaryButton>
+    )
+  }
+  if (presses && action.kind === 'keep') {
+    const busy = presses.busy === keepPressOf(membershipId)
+    return (
+      <>
+        <SecondaryButton onClick={() => presses.onKeep(membershipId)} loading={busy} ring disabled={presses.busy !== null && !busy}>
+          {action.words}
+        </SecondaryButton>
+        <BusyNote busy={busy} words={CANCEL_WORDS.keeping} />
+      </>
+    )
   }
   return action.primary ? <Button>{action.words}</Button> : <SecondaryButton>{action.words}</SecondaryButton>
 }
@@ -112,10 +148,24 @@ function Action({ action, rejoinAddress }: { action: MembershipActionView; rejoi
  *
  * Not drawn as Figma colours it: the failed payment's note is in Text/Primary, not Text/Error (4.45:1 on the card, under
  * AA's 4.5:1), and its tag is State=default, not warning (4.13:1), as W92a's "Payment needed".
+ *
+ * W92g: a press that goes as the membership is read again with the focus on it (Cancel membership once it is set to end,
+ * the popup having given the focus back to it; Keep my membership once kept) gives the focus to the card's title, by
+ * script only, rather than the page losing it.
  */
-export function MembershipCard({ card, rejoinAddress }: { card: MembershipCardView; rejoinAddress: string | null }) {
+export function MembershipCard({ card, rejoinAddress, presses = null }: { card: MembershipCardView; rejoinAddress: string | null; presses?: MembershipCardPresses | null }) {
+  const article = useRef<HTMLElement>(null)
+  const actions = card.actions.map((action) => action.kind).join(' ')
+  const before = useRef(actions)
+  useEffect(() => {
+    const changed = before.current !== actions
+    before.current = actions
+    if (!changed || (document.activeElement !== null && document.activeElement !== document.body)) return
+    const heading = article.current?.querySelector('h2')
+    if (heading) focusHeading(heading)
+  }, [actions])
   return (
-    <article data-membership-card={card.state} className="flex flex-col gap-32 rounded-s bg-surface-card p-16">
+    <article ref={article} data-membership-card={card.state} data-membership-key={card.key} className="flex flex-col gap-32 rounded-s bg-surface-card p-16">
       <div data-card-header="" className="flex flex-col gap-16">
         <TitleWithTag title={card.title} tag={card.tag} level="h2" />
         {card.meta ? <p className="text-copy-12 text-text-muted-primary">{card.meta}</p> : null}
@@ -145,7 +195,7 @@ export function MembershipCard({ card, rejoinAddress }: { card: MembershipCardVi
       {card.actions.length > 0 ? (
         <div data-membership-actions="" className="flex flex-wrap gap-8">
           {card.actions.map((action) => (
-            <Action key={action.kind} action={action} rejoinAddress={rejoinAddress} />
+            <Action key={action.kind} action={action} membershipId={card.key} rejoinAddress={rejoinAddress} presses={presses} />
           ))}
         </div>
       ) : null}
@@ -165,17 +215,75 @@ type ReadProps = {
  * Membership cards (`rejoinAddress`: the page that holds them; not drawn while no page does). The presses not built yet
  * stay hidden (`presses`, lib/account/presses.ts; a story turns them on to show them as drawn). Not drawn: no
  * membership (an EmptyState), and the read's states.
+ *
+ * W92g: Cancel membership opens the Cancel membership popup for its membership; once the cancel has gone through the
+ * popup closes, the toast says when it ends ("Membership cancelled. It ends on 12 November 2026") and the memberships are
+ * read again (the page as it was until the answer comes: then the cancelling card, with Keep my membership). Keep my
+ * membership is sent at once, its button showing the loading ring: "Membership kept", and read again; a refusal is the
+ * Worker's words in the toast (the page reads it again: it isn't as shown), no answer the page's own (pressed again, it
+ * keeps its key). Stripe's answer not clear, the Worker's words follow the toast's. The toast host is outside the cards,
+ * so it stays while they are read again. Each membership offering Cancel has its popup drawn, shut, so it rises when
+ * pressed; the one pressed is kept while it slides away.
  */
 export function AccountMembership({
   token,
   rejoinAddress,
   presses = MEMBERSHIP_PRESSES,
   ask = ACCOUNT_ASKS.memberships,
-}: ReadProps & { rejoinAddress: string | null; presses?: MembershipPresses; ask?: AccountAsks['memberships'] }) {
-  const { state, retry } = useAccountRead(ask, 'memberships', token)
+  writes = ACCOUNT_WRITES,
+}: ReadProps & { rejoinAddress: string | null; presses?: MembershipPresses; ask?: AccountAsks['memberships']; writes?: AccountWrites }) {
+  const { state, retry, refresh } = useAccountRead(ask, 'memberships', token)
   const cards = state.status === 'answer' ? accountMembershipCards(state.answer.memberships, presses, rejoinAddress) : null
+  const { toast, show, close } = useToast()
+  const keepPress = useAccountPress(token)
+  const [cancelling, setCancelling] = useState<string | null>(null)
+  const [cancelOpen, setCancelOpen] = useState(false)
+  const page = useRef<HTMLDivElement>(null)
+
+  const offering = (cards ?? []).filter((card) => card.actions.some((action) => action.kind === 'cancel')).map((card) => card.key)
+  const popups = cancelling !== null && !offering.includes(cancelling) ? [...offering, cancelling] : offering
+
+  // When the popup closes after its card has stopped offering Cancel membership (a refusal read it again: already set to
+  // end...), the button it would give the focus back to has gone: the card's title takes it (the page's heading if the
+  // card has gone too). After the popup's own closing, an effect of the popup's: React runs those before the page's.
+  const [titleTurn, setTitleTurn] = useState<{ membershipId: string; turn: number } | null>(null)
+  useEffect(() => {
+    if (!titleTurn) return
+    const title = page.current?.querySelector(`[data-membership-key="${CSS.escape(titleTurn.membershipId)}"] h2`) ?? page.current?.querySelector('h1')
+    if (title instanceof HTMLElement) focusHeading(title)
+  }, [titleTurn])
+  const onCloseCancel = (membershipId: string) => {
+    setCancelOpen(false)
+    if (!offering.includes(membershipId)) setTitleTurn((now) => ({ membershipId, turn: (now?.turn ?? 0) + 1 }))
+  }
+
+  const onCancelled = (done: CustomerMembershipCancelOutput) => {
+    setCancelOpen(false)
+    show({ tone: 'success', words: membershipCancelledToast(done) })
+    refresh()
+  }
+  const keep = async (membershipId: string) => {
+    const result = await keepPress.send(keepPressOf(membershipId), membershipId, (login, key) => writes.membershipKeep(login, key, membershipId))
+    if (result === null) return
+    if (result.kind === 'done') {
+      show({ tone: 'success', words: membershipKeptToast(result.answer) })
+      return refresh()
+    }
+    show(failedToast(result, CANCEL_WORDS.keepNoAnswer))
+    // A refusal, or a press the Worker gave up on: the page shows the membership as it now is.
+    if (result.kind === 'refused' || result.kind === 'stuck') refresh()
+  }
+  const cardPresses: MembershipCardPresses = {
+    onCancel: (membershipId) => {
+      setCancelling(membershipId)
+      setCancelOpen(true)
+    },
+    onKeep: (membershipId) => void keep(membershipId),
+    busy: keepPress.busy,
+  }
+
   return (
-    <div data-account-list="membership" className="flex flex-col items-start gap-16">
+    <div ref={page} data-account-list="membership" className="flex flex-col items-start gap-16">
       <h1 className="text-label-12 text-text-primary">{membershipHeading(cards?.length ?? 1)}</h1>
 
       {state.status === 'loading' ? <Loading words={COPY.loading} /> : null}
@@ -185,7 +293,7 @@ export function AccountMembership({
         <ul data-membership-list="" className="flex w-full flex-col gap-8">
           {cards.map((card) => (
             <li key={card.key}>
-              <MembershipCard card={card} rejoinAddress={rejoinAddress} />
+              <MembershipCard card={card} rejoinAddress={rejoinAddress} presses={cardPresses} />
             </li>
           ))}
         </ul>
@@ -193,6 +301,20 @@ export function AccountMembership({
       {cards && cards.length === 0 ? (
         <EmptyState title={COPY.noMembership} body={COPY.membershipShowsHere} action={rejoinAddress ? <SecondaryLink href={rejoinAddress}>{COPY.seeMemberships}</SecondaryLink> : null} />
       ) : null}
+      <ToastHost toast={toast} onClose={close} />
+      {popups.map((membershipId) => (
+        <MembershipCancelPopup
+          // A popup of its own for each membership: its press keys are that membership's.
+          key={membershipId}
+          open={cancelOpen && cancelling === membershipId}
+          membershipId={membershipId}
+          calls={membershipCancelCallsOf(writes, membershipId)}
+          token={token}
+          onClose={() => onCloseCancel(membershipId)}
+          onCancelled={onCancelled}
+          onStale={refresh}
+        />
+      ))}
     </div>
   )
 }

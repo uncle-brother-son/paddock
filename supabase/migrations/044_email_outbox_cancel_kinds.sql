@@ -1,29 +1,40 @@
--- 044: the email outbox's three kinds for a customer's own cancel online (brief W92f; the W92 account plan 5.2 "W92f";
--- 7 Dec 2026).
--- NOT APPLIED by W92f. The lead applies it, with Wayne's yes, BEFORE ORDER_SWITCH names `customer_cancels` with the
--- W92f Worker (or a later one) live; simplest, before the W92f Worker is pushed (batch 2). From W92f on the Worker writes
--- a row of one of these kinds in the same transaction as every customer's own cancel online (bookings/cancel.ts,
--- cancelForCustomer; events/cancel-places.ts, cancelEventPlacesForCustomer), and the table's CHECK refuses a kind it
--- doesn't name, so WITHOUT 044 THE W92f WORKER REFUSES EVERY CUSTOMER CANCEL ONLINE (nothing is cancelled; the customer
--- is told it couldn't be saved). Nothing else writes them: a staff cancel owes no email. With `customer_cancels` off, as
--- W92f leaves it, both cancel routes refuse before any of that, and the Worker live today writes none of the three, so
--- 044 can go on at any time before the switch.
+-- 044: the email outbox's five kinds for a customer's own changes online: their cancel of a booking or an event booking
+-- (brief W92f: three kinds) and of their membership, or keeping it (brief W92g: two kinds); the W92 account plan 5.2
+-- "W92f" and "W92g"; 7 Dec 2026.
+-- NOT APPLIED by W92f or W92g. The lead applies it, with Wayne's yes, BEFORE ORDER_SWITCH names `customer_cancels` or
+-- `customer_memberships` with the W92f/W92g Worker (or a later one) live; simplest, before batch 2's Worker is pushed.
+-- From W92f on the Worker writes a row of one of the first three kinds in the same transaction as every customer's own
+-- cancel online (bookings/cancel.ts, cancelForCustomer; events/cancel-places.ts, cancelEventPlacesForCustomer), and from
+-- W92g on one of the last two in the same transaction as every customer's own Cancel membership or Keep my membership
+-- (memberships/cancel.ts, M1, on the customer channel). The table's CHECK refuses a kind it doesn't name, so WITHOUT 044
+-- THE W92f WORKER REFUSES EVERY CUSTOMER CANCEL ONLINE AND THE W92g WORKER EVERY CUSTOMER MEMBERSHIP CANCEL OR KEEP
+-- (nothing is changed; the customer is told it couldn't be done). Nothing else writes them: a staff cancel, or staff's
+-- membership cancel or undo, owes no email. With `customer_cancels` and `customer_memberships` off, as W92f and W92g
+-- leave them, every one of those routes refuses before any of that, and the Worker live today writes none of the five,
+-- so 044 can go on at any time before the switches.
 -- APPLY IT AS ONE TRANSACTION (`apply_migration`, or the SQL editor's one multi-statement run).
 --
 -- Before:
 --   * email_outbox_kind_check allows six kinds: order_confirmation, guest_waiver, guest_waiver_signed, gift_card,
 --     membership_welcome, staff_new_order.
 -- After:
---   * it allows three more: `booking_cancelled` (key `booking_cancelled:<booking id>`: the customer's email after their
---     own cancel of a session booking, saying what came back), `event_booking_cancelled` (`event_booking_cancelled:<event
---     booking id>`: the same for an event booking, once the booking itself is cancelled) and `guest_booking_cancelled`
---     (`guest_booking_cancelled:<booking guest or event attendee id>`: each guest with an email on the places cancelled,
---     never the booker's own place). A booking is cancelled once, so each is written once. Every existing row stays as it
---     is. Example: Bob cancels his Contrast Therapy booking for himself and Jim (who gave jim@example.com) online: two
---     rows, `booking_cancelled:<the booking>` to Bob and `guest_booking_cancelled:<Jim's booking_guests id>` to Jim, each
---     sent once, after the cancel commits (and by the 5-minute schedule if that send fails).
+--   * it allows five more. W92f's three: `booking_cancelled` (key `booking_cancelled:<booking id>`: the customer's email
+--     after their own cancel of a session booking, saying what came back), `event_booking_cancelled`
+--     (`event_booking_cancelled:<event booking id>`: the same for an event booking, once the booking itself is cancelled)
+--     and `guest_booking_cancelled` (`guest_booking_cancelled:<booking guest or event attendee id>`: each guest with an
+--     email on the places cancelled, never the booker's own place); a booking is cancelled once, so each is written once.
+--     W92g's two: `membership_cancel_scheduled` (`membership_cancel_scheduled:<membership id>:<press key>`: the customer's
+--     email after their own Cancel membership, with the day it ends and the payments still to take) and
+--     `membership_cancel_undone` (`membership_cancel_undone:<membership id>:<press key>`: after their Keep my
+--     membership); one per press (a membership can be cancelled and kept more than once), each written waiting until
+--     Stripe has answered the press. Every existing row stays as it is. Examples: Bob cancels his Contrast Therapy
+--     booking for himself and Jim (who gave jim@example.com) online: two rows, `booking_cancelled:<the booking>` to Bob
+--     and `guest_booking_cancelled:<Jim's booking_guests id>` to Jim, each sent once, after the cancel commits (and by
+--     the 5-minute schedule if that send fails). Mo cancels her membership online: one row,
+--     `membership_cancel_scheduled:<her membership>:<the press's key>` to Mo, sent once Stripe has set the subscription
+--     to end (or by the schedule, once its wait is over, if Stripe's answer wasn't clear and the cancel still stands).
 --
--- What changes, exactly: one check, dropped and made again with the three kinds added after the six. No row is written.
+-- What changes, exactly: one check, dropped and made again with the five kinds added after the six. No row is written.
 --
 -- Locks: email_outbox for a moment (the new check reads its rows once). Every website order marked paid and every guest
 -- waiver signed writes a row here, so each waits for it. lock_timeout is 5s: if a long transaction holds the table, it
@@ -35,30 +46,32 @@
 --     -> CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text]))), 0
 --
 -- Checks after applying (each answers as shown):
---   * the check allows the nine kinds:
+--   * the check allows the eleven kinds:
 --         SELECT pg_get_constraintdef(oid) AS kinds FROM pg_constraint WHERE conname = 'email_outbox_kind_check';
---     -> CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text])))
---   * standing, once `customer_cancels` is on: cancel emails still owed, and those given up (each should be 0 most of
---     the time; a given-up one is on the staff Orders page's stuck list):
---         SELECT count(*) FILTER (WHERE sent_at IS NULL AND skipped_reason IS NULL AND given_up_at IS NULL) AS owed, count(*) FILTER (WHERE given_up_at IS NOT NULL) AS given_up FROM public.email_outbox WHERE kind IN ('booking_cancelled', 'event_booking_cancelled', 'guest_booking_cancelled');
+--     -> CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text])))
+--   * standing, once `customer_cancels` or `customer_memberships` is on: the five kinds' emails owed and due (a W92g
+--     row waits up to 15 minutes for Stripe's answer before it is due, so it is counted only once it is), and those
+--     given up (each should be 0 most of the time; a given-up one is on the staff Orders page's stuck list):
+--         SELECT count(*) FILTER (WHERE sent_at IS NULL AND skipped_reason IS NULL AND given_up_at IS NULL AND next_attempt_at <= now()) AS owed, count(*) FILTER (WHERE given_up_at IS NOT NULL) AS given_up FROM public.email_outbox WHERE kind IN ('booking_cancelled', 'event_booking_cancelled', 'guest_booking_cancelled', 'membership_cancel_scheduled', 'membership_cancel_undone');
 --     -> 0, 0
 
 SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE public.email_outbox DROP CONSTRAINT email_outbox_kind_check;
-ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_kind_check CHECK (kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text]));
+ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_kind_check CHECK (kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text]));
 
--- A Worker rollback that keeps 044: a Worker from before W92f writes none of the three kinds, and can't make one into
--- its email. A cancel email still owed when it goes live is tried by its schedule, fails each time and is given up
--- after the usual tries, then listed on the staff Orders page's stuck list with the address it was for (that Worker has
--- no words for the kind). Nothing else changes.
+-- A Worker rollback that keeps 044: a Worker from before W92f writes none of the five kinds (one from W92f, before
+-- W92g, none of the last two), and can't make one into its email. An email of a kind it doesn't know still owed when
+-- it goes live is tried by its schedule, fails each time and is given up after the usual tries, then listed on the
+-- staff Orders page's stuck list with the address it was for (that Worker has no words for the kind). Nothing else
+-- changes.
 --
--- Down (only after the Worker is back on one from before W92f, which writes none of the three kinds). RUN IT AS ONE
--- TRANSACTION: it locks the table against writes, then stops with nothing changed while any row of the three kinds is
+-- Down (only after the Worker is back on one from before W92f, which writes none of the five kinds). RUN IT AS ONE
+-- TRANSACTION: it locks the table against writes, then stops with nothing changed while any row of the five kinds is
 -- there (the old check would refuse it: an owed one must be sent or given up first, and the rows of ones that ended are
 -- the only record those emails went, so whether to delete them is Wayne's call), and only then puts the six-kind check
 -- back:
 --   LOCK TABLE public.email_outbox IN SHARE ROW EXCLUSIVE MODE;
---   DO $$ BEGIN IF EXISTS (SELECT 1 FROM public.email_outbox WHERE kind IN ('booking_cancelled', 'event_booking_cancelled', 'guest_booking_cancelled')) THEN RAISE EXCEPTION 'A cancel email is in the outbox: the old check would refuse it'; END IF; END $$;
+--   DO $$ BEGIN IF EXISTS (SELECT 1 FROM public.email_outbox WHERE kind IN ('booking_cancelled', 'event_booking_cancelled', 'guest_booking_cancelled', 'membership_cancel_scheduled', 'membership_cancel_undone')) THEN RAISE EXCEPTION 'A cancel email is in the outbox: the old check would refuse it'; END IF; END $$;
 --   ALTER TABLE public.email_outbox DROP CONSTRAINT email_outbox_kind_check;
 --   ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_kind_check CHECK (kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text]));

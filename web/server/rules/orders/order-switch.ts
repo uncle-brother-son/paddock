@@ -79,6 +79,16 @@ import { ApiError } from '@/server/http/errors'
  * its press key is claimed. Off until the lead adds it after batch 1's live check; off, the pages still show and read,
  * and a press is refused (ACCOUNT_PATH_OFF) in the customer's words with nothing written. W92j's Change email joins it.
  * It turns nothing else on, and no other kind turns it on. No money: nothing to finish or undo once it is off.
+ *
+ * W92g (the W92 account plan's lead call L-A2): `customer_memberships` is the customer's own membership changes on the
+ * website: Cancel membership (its quote and its press) and Keep my membership from W92g, and W92h's and W92i's card and
+ * payment presses when they come. Each route under /api/v1/customer/memberships/:membershipId/ asks it in its gate
+ * (server/rules/customer/account-switch.ts), before its press key is claimed, together with `membership_changes` (the
+ * kind staff's cancel and undo of the same Stripe subscription need), so stopping staff's stops the website's too. Off
+ * until the lead adds it after batch 2's live check; off, the Membership page and the Dashboard still show and read, and
+ * a press (or the cancel's quote) is refused (ACCOUNT_PATH_OFF) in the customer's words with nothing written. It turns
+ * nothing else on, and no other kind turns it on. Reconcile never asks: a change left with no clear answer from Stripe is
+ * still finished once the kind is off.
  */
 export const ORDER_KINDS = [
   'no_stripe',
@@ -99,6 +109,7 @@ export const ORDER_KINDS = [
   'website_orders',
   'card_expiry_fill',
   'customer_details',
+  'customer_memberships',
 ] as const
 export type OrderKind = (typeof ORDER_KINDS)[number]
 
@@ -112,7 +123,7 @@ export type OrderKind = (typeof ORDER_KINDS)[number]
  */
 export function orderKind(
   input: Pick<PlaceOrderInput, 'membershipPlanId' | 'payment'>
-): Exclude<OrderKind, 'reader_flows' | 'booking_changes' | 'order_refunds' | 'event_cancels' | 'customer_cancels' | 'membership_changes' | 'payment_date_changes' | 'card_moves' | 'lapse_sweep' | 'payment_retries' | 'plan_changes' | 'website_orders' | 'card_expiry_fill' | 'customer_details'> {
+): Exclude<OrderKind, 'reader_flows' | 'booking_changes' | 'order_refunds' | 'event_cancels' | 'customer_cancels' | 'membership_changes' | 'payment_date_changes' | 'card_moves' | 'lapse_sweep' | 'payment_retries' | 'plan_changes' | 'website_orders' | 'card_expiry_fill' | 'customer_details' | 'customer_memberships'> {
   if (input.membershipPlanId) return 'membership'
   const method = input.payment?.method
   if (method === 'reader') return 'reader'
