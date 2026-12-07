@@ -4,7 +4,7 @@ import { GET as detailsReadRoute, POST as detailsRoute } from '@/app/api/v1/cust
 import { GET as preferencesReadRoute, POST as preferencesRoute } from '@/app/api/v1/customer/preferences/route'
 import { customerAccountRefusalSchema, customerDetailsOutputSchema, customerPreferencesSchema, type CustomerDetailsOutput, type CustomerPreferences } from '@/contracts'
 import { letsKeyGo, readAccountWrite } from '@/lib/account/writes'
-import { isDeadlock, type Db, type SqlParam, type Tx } from '@/server/db'
+import { DbCommitUnknownError, isDeadlock, type Db, type SqlParam, type Tx } from '@/server/db'
 import { ROUTE_DETAILS_WORDS } from '@/server/rules/orders/website-words'
 import { fixtures, insert, startTestDatabase, type TestDatabase } from '@/server/rules/testing/database'
 import { saveCustomerDetails } from './account-details'
@@ -22,7 +22,9 @@ import { ACCOUNT_WORDS } from './account-words'
 // (account-details-postgres.test.ts). W92e4 (the W92e3 report's noticed 1, 2 and 4): Save details writes and audits only
 // the fields the customer changed on the page (`seen`, as Preferences since W92e2), and renames only when a name it
 // writes changes; a second deadlock is a definite refusal (`try_again`); inside a caller's transaction it never runs
-// again for a new booking.
+// again for a new booking. W92f (the W92e34 review's M1 and S1): an older record's longer mobile or name never stops a
+// save (the limits hold only on what is written); any other database failure that rolled a save back is `try_again` too,
+// and a COMMIT with no answer stays as it was.
 // The login's token is stood in for as its auth user id. The clock is vitest's fake Date, which PGlite's now() follows.
 
 vi.setConfig({ testTimeout: 60_000 })
@@ -244,6 +246,34 @@ describe("Personal info's Save details (W92e)", () => {
       expect(refusal(await saveDetails(BOB, body)), JSON.stringify(body)).toMatchObject({ status: 400, code: 'VALIDATION', reason: 'details_needed', words: ROUTE_DETAILS_WORDS })
     }
     expect([await rowOf(bob), await auditRows()]).toEqual([before, []])
+  })
+
+  it("W92f (the W92e34 review's M1): an older record's mobile over 30 characters never stops a save. A name changed beside it saves, the mobile kept; the page's `seen` carrying it, the mobile shortened saves; a mobile changed to one over 30 is still refused", async () => {
+    // Held before W39's limits: 32 characters. Bob's page shows it as it is.
+    const long = '07700 900123 (home 01422 845000)'
+    expect(long).toHaveLength(32)
+    await db.query('UPDATE customers SET phone = $2::text WHERE id = $1::uuid', [bob, long])
+    const page = answered(await readDetails(BOB))
+    const seen = { firstName: page.firstName, lastName: page.lastName, phone: page.phone ?? '' }
+    expect(seen).toEqual({ ...BOB_PAGE, phone: long })
+
+    const renamed = answered(await saveDetails(BOB, typed({ ...seen, firstName: 'Robert' }, seen)))
+    expect([renamed.firstName, renamed.phone]).toEqual(['Robert', long])
+    const robert = { ...seen, firstName: 'Robert' }
+    const shortened = answered(await saveDetails(BOB, typed({ ...robert, phone: '07700 900123' }, robert)))
+    expect([shortened.firstName, shortened.phone]).toEqual(['Robert', '07700 900123'])
+
+    // The limits still hold on what is written: a mobile changed to 31 characters, and a name changed to 101, are refused
+    // under their own field, as always (the route's words), and nothing is written.
+    const now = { ...robert, phone: '07700 900123' }
+    expect(refusal(await saveDetails(BOB, typed({ ...now, phone: '0'.repeat(31) }, now)))).toEqual({ status: 400, code: 'VALIDATION', reason: 'details_needed', words: ROUTE_DETAILS_WORDS, field: 'phone' })
+    expect(refusal(await saveDetails(BOB, typed({ ...now, lastName: 'T'.repeat(101) }, now)))).toEqual({ status: 400, code: 'VALIDATION', reason: 'details_needed', words: ROUTE_DETAILS_WORDS, field: 'lastName' })
+    // An older record's name over 100 never stops the rest either: kept, with the mobile changed beside it.
+    await db.query('UPDATE customers SET last_name = $2::text WHERE id = $1::uuid', [bob, 'T'.repeat(120)])
+    const longName = { ...now, lastName: 'T'.repeat(120) }
+    const mobile = answered(await saveDetails(BOB, typed({ ...longName, phone: '07700 900999' }, longName)))
+    expect([mobile.lastName, mobile.phone]).toEqual(['T'.repeat(120), '07700 900999'])
+    expect((await auditRows()).map((row) => row.details['changed'])).toEqual([['first_name'], ['phone'], ['phone']])
   })
 })
 
@@ -656,6 +686,111 @@ describe('Preferences (W92e)', () => {
     expect(refusal(await savePreferences(BOB, sent({ emailNews: true, textMessages: false }, BOB_SEEN)))).toMatchObject({ status: 400, reason: 'details_needed' })
     expect(refusal(await savePreferences(BOB, { emailNews: true, textMessages: false, birthdayTreat: false, bookingReminders: true }))).toMatchObject({ status: 400, reason: 'details_needed' })
     expect(await auditRows()).toEqual([])
+  })
+})
+
+describe("W92f (the W92e34 review's S1): a save the database rolled back is a definite refusal (`try_again`), so the page's next press has a new key", () => {
+  /**
+   * Postgres refusing the save's audit row with `code` (its SQLSTATE), as it raises a lock timeout, a statement timeout or
+   * a refused write: the whole save rolled back. Answers what `press` ended with, and how many audit rows were tried (a
+   * sequence counts them, and isn't rolled back with them); the trigger is taken off either way.
+   */
+  async function refusedBy<T>(code: string, words: string, press: () => Promise<T>): Promise<{ answer: T; tries: number }> {
+    await database.pg.exec(`RESET ROLE;
+      CREATE SEQUENCE w92f_audit_tries;
+      CREATE FUNCTION w92f_refuse() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+      BEGIN
+        PERFORM nextval('w92f_audit_tries');
+        RAISE EXCEPTION '${words}' USING ERRCODE = '${code}';
+      END $$;
+      CREATE TRIGGER w92f_refuse BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION w92f_refuse();
+      SET ROLE paddock_worker;`)
+    try {
+      const answer = await press()
+      await database.pg.exec('RESET ROLE')
+      const tries = (await database.pg.query<{ tries: number }>('SELECT (CASE WHEN is_called THEN last_value ELSE 0 END)::int AS tries FROM w92f_audit_tries')).rows[0]?.tries ?? 0
+      return { answer, tries }
+    } finally {
+      await database.pg.exec('RESET ROLE; DROP TRIGGER w92f_refuse ON audit_log; DROP FUNCTION w92f_refuse(); DROP SEQUENCE w92f_audit_tries; SET ROLE paddock_worker;')
+    }
+  }
+  /** As the page reads an answer, and whether it lets the press key go. */
+  const pageReads = (answer: Answer<unknown>, schema: Parameters<typeof readAccountWrite>[2]) => {
+    const read = readAccountWrite(answer.status, answer.body, schema)
+    return { read, letsKeyGo: letsKeyGo(read) }
+  }
+  const TRY_AGAIN = { status: 409, code: 'CONFLICT', reason: 'try_again', words: "That didn't save. Please try again." }
+  const ROBERT = typed({ ...BOB_PAGE, firstName: 'Robert' })
+  const ADDRESS = { address: { line1: '12 Market Street', line2: '', city: 'Hebden Bridge', postcode: 'HX7 6AA' } }
+  const EMAIL_NEWS = { emailNews: true, textMessages: false, birthdayTreat: false, bookingReminders: true, seen: BOB_SEEN }
+
+  it('Save details ended by a lock timeout (55P03, as when another change holds a booking still to come past the 5-second limit; on real Postgres in account-details-postgres.test.ts): refused in the words, not run again, nothing saved; the same key is the same press, and a new key saves', async () => {
+    const before = await rowOf(bob)
+    const key = pressKey()
+    const { answer, tries } = await refusedBy('55P03', 'canceling statement due to lock timeout', () => saveDetails(BOB, ROBERT, key))
+    expect([refusal(answer), tries]).toEqual([TRY_AGAIN, 1])
+    expect(customerAccountRefusalSchema.safeParse(answer.body.error?.details).success).toBe(true)
+    expect([await rowOf(bob), await auditRows()]).toEqual([before, []])
+    expect(pageReads(answer, customerDetailsOutputSchema)).toEqual({ read: { kind: 'refused', message: ACCOUNT_WORDS.tryAgain, reason: 'try_again', field: null }, letsKeyGo: true })
+    const again = await saveDetails(BOB, ROBERT, key)
+    expect([again.replayed, again.body]).toEqual([true, answer.body])
+    expect(answered(await saveDetails(BOB, ROBERT)).firstName).toBe('Robert')
+    expect((await auditRows()).map((row) => row.action)).toEqual(['customer.details_changed'])
+  })
+
+  it('Save address ended by a statement timeout (57014), and Preferences by a write Postgres refused (23514): each refused in the words, nothing saved, the key let go; a new key saves', async () => {
+    const before = await rowOf(bob)
+    const address = await refusedBy('57014', 'canceling statement due to statement timeout', () => saveAddress(BOB, ADDRESS))
+    const preferences = await refusedBy('23514', 'new row violates check constraint', () => savePreferences(BOB, EMAIL_NEWS))
+    expect([refusal(address.answer), refusal(preferences.answer)]).toEqual([TRY_AGAIN, TRY_AGAIN])
+    expect([await rowOf(bob), await auditRows()]).toEqual([before, []])
+    expect([pageReads(address.answer, customerDetailsOutputSchema).letsKeyGo, pageReads(preferences.answer, customerPreferencesSchema).letsKeyGo]).toEqual([true, true])
+    expect(answered(await saveAddress(BOB, ADDRESS)).address?.postcode).toBe('HX7 6AA')
+    expect(answered(await savePreferences(BOB, EMAIL_NEWS)).emailNews).toBe(true)
+  })
+
+  /**
+   * `db`, a save's COMMIT unanswered: the transaction that held the customer's row (account-details.ts's LOCK_SQL)
+   * commits, and the press is then told DbCommitUnknownError, as client.ts says when a COMMIT never comes back.
+   */
+  function commitUnanswered(inner: Db): Db {
+    const watching = (tx: Tx, sawTheSave: () => void): Tx =>
+      new Proxy(tx, {
+        get(target, property, receiver) {
+          if (property !== 'query') return Reflect.get(target, property, receiver) as unknown
+          return (sql: string, params?: readonly SqlParam[]) => {
+            if (/FROM customers WHERE id = \$1::uuid\s+FOR NO KEY UPDATE/.test(sql)) sawTheSave()
+            return target.query(sql, params)
+          }
+        },
+      })
+    return new Proxy(inner, {
+      get(target, property, receiver) {
+        if (property !== 'transaction') return Reflect.get(target, property, receiver) as unknown
+        return async <R>(fn: (tx: Tx) => Promise<R>) => {
+          let save = false
+          const result = await target.transaction((tx) => fn(watching(tx, () => (save = true))))
+          if (save) throw new DbCommitUnknownError('The database did not confirm the change. Check whether it was saved before trying again.', 'COMMIT: connection lost')
+          return result
+        }
+      },
+    })
+  }
+
+  it('a COMMIT with no answer (it may have saved) stays as it was for each of the three: no answer (INTERNAL), the key kept', async () => {
+    holder.db = commitUnanswered(db)
+    try {
+      const answers = [
+        pageReads(await saveDetails(BOB, ROBERT), customerDetailsOutputSchema),
+        pageReads(await saveAddress(BOB, ADDRESS), customerDetailsOutputSchema),
+        pageReads(await savePreferences(BOB, EMAIL_NEWS), customerPreferencesSchema),
+      ]
+      expect(answers).toEqual([0, 1, 2].map(() => ({ read: { kind: 'no_answer' }, letsKeyGo: false })))
+    } finally {
+      holder.db = db
+    }
+    // Each committed, as such a COMMIT may have.
+    expect((await auditRows()).map((row) => row.action)).toEqual(['customer.details_changed', 'customer.details_changed', 'customer.marketing_consent'])
   })
 })
 

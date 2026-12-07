@@ -27,6 +27,9 @@ import { saveCustomerDetails } from './account-details'
 // refund's order of locks (the customer, then a credit booking) can still deadlock with Save details, which then runs
 // once more (S2); a checkout that commits a new booking while the rename waits makes the rename run again (S4); and a
 // checkout that waits on the rename names the customer's own place as their record now reads (6.1).
+//
+// Brief W92f (the W92e34 review's S1): a booking held past the save's lock timeout ends it with Postgres's 55P03, a
+// definite refusal (`try_again`), never run again.
 
 vi.setConfig({ testTimeout: 60_000 })
 
@@ -419,5 +422,29 @@ describe("Save details and a checkout for the same customer at the same moment (
     expect(await placesOf(await bookingOfOrder(order.orderId))).toEqual(['Samuel Test'])
     // The rename found no booking to rename: T1 named the place.
     expect(await renamedOf(customerId)).toEqual([{ bookings: 0, eventBookings: 0 }])
+  })
+})
+
+describe("Save details waiting on a booking held past the lock timeout (W92f: the W92e34 review's S1)", () => {
+  it("Remove Guest holds Sam's booking still to come past the 5-second lock timeout: Save details, waiting for it, is ended by Postgres (55P03) and refused `try_again`, not run again and nothing saved; once let go, a new press renames", async () => {
+    const stripe = new FakeStripe({ idTag: crypto.randomUUID().slice(0, 8) })
+    const { customerId, bookingId, guestId } = await bookingWithAGuest(stripe)
+    const held = holdingAfter(second, (sql) => sql.startsWith('DELETE FROM booking_guests'))
+    const removed = outcomeOf(removeBea(held.db, guestId, stripe))
+    const holder = await held.holding
+    const saving = counting(first)
+    const renamed = outcomeOf(renameSam(saving.db, customerId))
+    const waiter = await sessionBlockedBy(pg, holder)
+    // The rename's first lock is the booking (LOCK_ORDER), held by Remove Guest; it is held past the rename's lock timeout
+    // (server/db/client.ts, LOCK_TIMEOUT_MS).
+    expect(await waitingOn(pg, waiter)).toEqual(['bookings'])
+    expect(await renamed).toEqual({ refused: 'try_again' })
+    expect(saving.runs()).toBe(1)
+    held.release()
+    expect(await removed).toMatchObject({ answered: { removed: true, storeCreditRefundedAmount: 20 } })
+    expect([await placesOf(bookingId), await renamedOf(customerId)]).toEqual([['Alex Guest', 'Sam Test'], []])
+    expect(await outcomeOf(renameSam(first, customerId))).toMatchObject({ answered: { firstName: 'Samuel' } })
+    expect(await placesOf(bookingId)).toEqual(['Alex Guest', 'Samuel Test'])
+    expect(await renamedOf(customerId)).toEqual([{ bookings: 1, eventBookings: 0 }])
   })
 })

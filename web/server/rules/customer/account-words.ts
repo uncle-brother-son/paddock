@@ -31,7 +31,10 @@ export const ACCOUNT_WORDS = {
   notEmailed: "This gift card isn't sent by email.",
   voided: "This gift card can't be used any more, so it can't be sent again.",
   expired: "This gift card has expired, so it can't be sent again.",
-  /** W92e4 (the W92e3 report's noticed 2): Save details ended twice by Postgres in a deadlock: nothing was saved. */
+  /**
+   * W92e4 (the W92e3 report's noticed 2): Save details ended twice by Postgres in a deadlock: nothing was saved. W92f (the
+   * W92e34 review's S1): also a save of the three rolled back by any other database failure.
+   */
   tryAgain: "That didn't save. Please try again.",
 } as const
 

@@ -4802,8 +4802,9 @@ Brief W92e3, part 1 (the W92e2 review's S1-S5; the W92e2 report's 6.1). No migra
   booking and then its `customer` part could write the customer's row (an address, a card, the where-none save, then
   the news ticks): the reverse of WQ206's rename (the customer, then their event bookings), a deadlock. Every time
   rather than only when that part can write: one rule, which can't fall behind PAID_SQL. Safe: T2 holds no booking,
-  and nothing takes an order (or the plan T2 holds first) after a customer's row. One statement more in each T2
-  (about 20 ms through Hyperdrive).
+  and nothing takes a pending order (or the plan T2 holds first) after a customer's row (the Add Guest undo updates the
+  booking's paid order after it; the desk refuses while an order for the booking is being paid). Reworded in W92f (the
+  W92e34 review's S2). One statement more in each T2 (about 20 ms through Hyperdrive).
 - **Save details runs once more after a deadlock** (`customer/account-details.ts`, `saveCustomerDetails`, S2), as
   inC1 does: a membership refund's R1 holds the customer's row and then flags the credit bookings still to come, which
   the save may hold first. Postgres ends one of the two (40P01); a deadlock rolls all of the save back, its audit row

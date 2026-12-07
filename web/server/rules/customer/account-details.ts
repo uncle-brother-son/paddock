@@ -22,6 +22,9 @@
 // W92e4 (the W92e3 report's noticed 1 and 2): Save details too writes and audits only the fields the customer changed on
 // the page (sent unlike `seen`), and renames only when a name it writes changes; a second deadlock is a definite refusal
 // (`try_again`), so the page's next press has a new key.
+// W92f (the W92e34 review's S1): each of the three writes answers any other database failure that rolled it back (a lock
+// or statement timeout, a write Postgres refused) as `try_again` too, as inC1 does; only a COMMIT with no answer stays
+// INTERNAL. M1: the 30/100 limits hold only on the fields Save details writes (contracts customer-account.ts).
 //
 // Never the email (W92j's Change email) or the date of birth (staff only): the statements name only first_name,
 // last_name, phone, the four address columns, the four preferences and (WQ206) the name on the customer's own place.
@@ -30,7 +33,8 @@
 import 'server-only'
 import type { CustomerAddressSaveInput, CustomerDetailsOutput, CustomerDetailsSaveInput, CustomerPreferences, CustomerPreferencesSaveInput } from '@/contracts'
 import { audit, type AuditEntry } from '@/server/audit'
-import { inOpenTransaction, isDeadlock, type Db, type Queryable, type Tx } from '@/server/db'
+import { DbCommitUnknownError, DbError, inOpenTransaction, isDeadlock, postgresRefusal, type Db, type Queryable, type Tx } from '@/server/db'
+import { ApiError } from '@/server/http/errors'
 import { UK_POSTCODE } from '@/server/rules/orders/checkout-quote'
 import { LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
 import { accountRefusal, ACCOUNT_WORDS, fieldRefusal } from './account-words'
@@ -38,6 +42,33 @@ import { readCustomerDetails } from './details'
 
 /** Text as saved: the spaces round it gone; blank is none. */
 const textOrNull = (value: string | null | undefined): string | null => value?.trim() || null
+
+const explain = (err: unknown): string => (err instanceof Error ? `${err.name}: ${err.message}` : String(err))
+
+/**
+ * W92f (the W92e34 review's S1): a database failure that rolled a whole save back (a lock or statement timeout, a write
+ * Postgres refused, the database not reached), answered as inC1 answers C1's (bookings/money-in.ts): a definite refusal
+ * in the customer's words (CONFLICT, `try_again`), nothing saved, so the page's next press has a new key. Before, it was
+ * a 500 with no reason, which the page reads as no answer and keeps the key for, and the key's stored answer gave the
+ * same 500 back to every press of the same form. Only a COMMIT with no answer may have saved it: that one stays as it is
+ * (INTERNAL, the key kept), as does a refusal of the rule's own (ApiError) and anything not the database's. Null for those.
+ * Only for a save that opened its own transaction: in one it joined, the failure is its caller's.
+ */
+function nothingSaved(what: string, err: unknown): ApiError | null {
+  if (err instanceof ApiError || err instanceof DbCommitUnknownError) return null
+  if (!(err instanceof DbError) && !postgresRefusal(err)) return null
+  return accountRefusal('CONFLICT', 'try_again', ACCOUNT_WORDS.tryAgain, { logDetail: `${what}; nothing saved. ${explain(err)}` })
+}
+
+/** A save's own transaction (W92f, S1): a failure that rolled it all back answered as `nothingSaved` says. */
+async function inSave<T>(db: Db, what: string, work: (tx: Tx) => Promise<T>): Promise<T> {
+  const opensItsOwn = !inOpenTransaction(db)
+  try {
+    return await db.transaction(work)
+  } catch (err) {
+    throw (opensItsOwn ? nothingSaved(`${what} rolled back`, err) : null) ?? err
+  }
+}
 
 /**
  * The customer's own row, held until the change commits: the only lock Save address and Preferences take. W92e2
@@ -235,7 +266,8 @@ async function saveDetailsIn(tx: Tx, customerId: string, onPage: readonly FieldC
  * checkout saving a mobile where none was held) never undoes it, and a name is renamed on what is still to come only
  * when one is written, to the name the record then holds. The first and last name sent are still needed (the page asks
  * for both). Noticed 2: a second deadlock is refused in the customer's words (CONFLICT, `try_again`): nothing was saved,
- * and a definite refusal lets the page's next press have a new key (the stored answer of a key is its first).
+ * and a definite refusal lets the page's next press have a new key (the stored answer of a key is its first). W92f (the
+ * W92e34 review's S1): so is any other database failure that rolled it back, the first time (nothingSaved).
  */
 export async function saveCustomerDetails(db: Db, customerId: string, input: CustomerDetailsSaveInput, requestId: string): Promise<CustomerDetailsOutput> {
   if (!textOrNull(input.firstName)) throw fieldRefusal('required', 'firstName')
@@ -258,22 +290,21 @@ export async function saveCustomerDetails(db: Db, customerId: string, input: Cus
         runsAgain += 1
         continue
       }
-      if (opensItsOwn && isDeadlock(err)) {
-        if (afterDeadlock) {
-          const cause = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
-          throw accountRefusal('CONFLICT', 'try_again', ACCOUNT_WORDS.tryAgain, { logDetail: `Save details ended by a deadlock twice; nothing saved. ${cause}` })
-        }
+      if (!opensItsOwn) throw err
+      if (isDeadlock(err) && !afterDeadlock) {
         afterDeadlock = true
         continue
       }
-      throw err
+      // W92e4: a second deadlock; W92f (S1): any other failure that rolled it all back. Both are `try_again`.
+      throw nothingSaved(isDeadlock(err) ? 'Save details ended by a deadlock twice' : 'Save details rolled back', err) ?? err
     }
   }
 }
 
 /**
  * POST /api/v1/customer/address: Personal info's Save address (a first line, a town and a UK postcode needed; the
- * second line may be blank) or Remove (the four columns cleared). Answers the details as saved.
+ * second line may be blank) or Remove (the four columns cleared). Answers the details as saved. W92f (S1): a database
+ * failure that rolled it back is `try_again` (inSave).
  */
 export async function saveCustomerAddress(db: Db, customerId: string, input: CustomerAddressSaveInput, requestId: string): Promise<CustomerDetailsOutput> {
   const sent = input.address
@@ -287,7 +318,7 @@ export async function saveCustomerAddress(db: Db, customerId: string, input: Cus
     if (!UK_POSTCODE.test(next.postcode)) throw fieldRefusal('invalid', 'address.postcode')
   }
 
-  await db.transaction(async (tx) => {
+  await inSave(db, 'Save address', async (tx) => {
     const row = await held(tx, customerId)
     const columns = [
       ['address_line1', row.address_line1, next.line1],
@@ -358,11 +389,11 @@ const changedOnPage = (sent: boolean | undefined, seen: boolean | null): boolean
  * the checkout) never undoes it; one already as the customer set it (the same change made elsewhere) leaves nothing to
  * do. Birthday treat turned on is refused without a date of birth (only staff add one); left as the page showed it, it
  * is never refused. Each one written is audited on its own, so a consent's history is its own rows. Answers the
- * preferences as saved.
+ * preferences as saved. W92f (S1): a database failure that rolled it back is `try_again` (inSave).
  */
 export async function saveCustomerPreferences(db: Db, customerId: string, input: CustomerPreferencesSaveInput, requestId: string): Promise<CustomerPreferences> {
   const changed = SWITCHES.map((one) => ({ ...one, to: changedOnPage(input[one.name], input.seen[one.name]) }))
-  await db.transaction(async (tx) => {
+  await inSave(db, 'Preferences', async (tx) => {
     const row = await held(tx, customerId)
     if (changedOnPage(input.birthdayTreat, input.seen.birthdayTreat) === true && !row.has_date_of_birth) {
       throw accountRefusal('VALIDATION', 'no_date_of_birth', ACCOUNT_WORDS.noDateOfBirth, { field: 'birthdayTreat' })

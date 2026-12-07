@@ -616,12 +616,29 @@ export type CustomerDashboardOutput = z.infer<typeof customerDashboardOutputSche
 // press key sent again with other values, a value the input can't take) come as the checkout's do
 // (`websiteOrderRefusalDetailsSchema`): either way `details.message` is the words to show.
 
-/** Personal info's three fields as the page has them: the first and last name and the mobile (blank: none). */
-const customerDetailsFieldsSchema = z.strictObject({
-  firstName: z.string().max(100),
-  lastName: z.string().max(100),
-  phone: z.string().max(30),
+/**
+ * Personal info's three fields as the page showed them (`seen`): the first and last name and the mobile (blank: none).
+ * W92f (the W92e34 review's M1): no length limits. `seen` is only compared with what is sent, never written, and it
+ * carries what the record holds, which needn't fit the limits on what is written (a longer mobile saved before W39's
+ * limits): with them, every save of that customer's page was refused, even one shortening it.
+ */
+const customerDetailsSeenSchema = z.strictObject({
+  firstName: z.string(),
+  lastName: z.string(),
+  phone: z.string(),
 })
+
+/**
+ * W92f (M1): a field Save details writes keeps the checkout's limits (W39: 100 for a name, 30 for the mobile). One sent as
+ * the page showed it is not written, so it isn't held to them: an older record's longer mobile never stops a name change.
+ * "As the page showed it" is the rule's own test (customer/account-details.ts): the spaces round each gone, a blank none.
+ */
+const writtenWithin =
+  (max: number) =>
+  (sent: string, seen: string): boolean =>
+    sent.length <= max || (sent.trim() || null) === (seen.trim() || null)
+const nameWithin = writtenWithin(100)
+const mobileWithin = writtenWithin(30)
 
 /**
  * Personal info's Save details: the three fields as they now are, and `seen`, the three as the page showed them (its
@@ -629,14 +646,19 @@ const customerDetailsFieldsSchema = z.strictObject({
  * `seen`, each trimmed, a blank mobile none) is written and audited, so a page opened before a change made elsewhere
  * (another tab, staff, the checkout saving a mobile where none was held) never undoes it; and the customer's own place on
  * what is still to come is renamed (WQ206) only when the name the record holds changes. The email and the date of birth
- * are not here.
+ * are not here. W92f (M1): the limits apply to the fields changed (each refused under its own name, as a field too long
+ * always was), never to one sent as the page showed it.
  */
-export const customerDetailsSaveInputSchema = z.strictObject({
-  firstName: z.string().max(100),
-  lastName: z.string().max(100),
-  phone: z.string().max(30),
-  seen: customerDetailsFieldsSchema,
-})
+export const customerDetailsSaveInputSchema = z
+  .strictObject({
+    firstName: z.string(),
+    lastName: z.string(),
+    phone: z.string(),
+    seen: customerDetailsSeenSchema,
+  })
+  .refine((input) => nameWithin(input.firstName, input.seen.firstName), { message: 'At most 100 characters.', path: ['firstName'] })
+  .refine((input) => nameWithin(input.lastName, input.seen.lastName), { message: 'At most 100 characters.', path: ['lastName'] })
+  .refine((input) => mobileWithin(input.phone, input.seen.phone), { message: 'At most 30 characters.', path: ['phone'] })
 export type CustomerDetailsSaveInput = z.infer<typeof customerDetailsSaveInputSchema>
 
 /**
@@ -684,7 +706,8 @@ export type CustomerResendOutput = z.infer<typeof customerResendOutputSchema>
  * - `not_emailed`, `voided`, `expired`: the gift card is a physical one, or can no longer be used;
  * - `try_again` (W92e4, the W92e3 report's noticed 2): Save details was ended twice by Postgres in a deadlock (another
  *   change to the same customer at the same moment), so nothing was saved: a definite refusal, so the page's next press
- *   has a new key.
+ *   has a new key. W92f (the W92e34 review's S1): also Save details, Save address or Preferences rolled back by any other
+ *   database failure (a lock or statement timeout, a write Postgres refused); only a COMMIT with no answer stays INTERNAL.
  */
 export const CUSTOMER_ACCOUNT_REFUSALS = [
   'switched_off',
