@@ -47,12 +47,16 @@ function wordsOf(view: MembershipQuoteView) {
 
 describe('the presses (WQ198: built, so shown)', () => {
   it('Cancel membership on an active card; Keep my membership on a cancelling one; neither on a failed payment (W40 refuses both: not_active)', () => {
-    const actions = (membership: Parameters<typeof membershipCard>[0]) => membershipCard(membership, MEMBERSHIP_PRESSES).actions.map((action) => [action.kind, action.words, action.primary])
+    // W92h's Update card is on every card still running (lib/account/card.test.ts); these are the cancel's and the keep's.
+    const actions = (membership: Parameters<typeof membershipCard>[0]) =>
+      membershipCard(membership, MEMBERSHIP_PRESSES)
+        .actions.filter((action) => action.kind !== 'update_card')
+        .map((action) => [action.kind, action.words, action.primary])
     expect(actions(ACTIVE)).toEqual([['cancel', 'Cancel membership', false]])
     expect(actions(CANCELLING)).toEqual([['keep', 'Keep my membership', false]])
     expect(actions(PAYMENT_FAILED)).toEqual([])
     expect(actions({ ...CANCELLING, status: 'payment_failed' })).toEqual([])
-    expect(MEMBERSHIP_PRESSES).toEqual({ updateCard: false, cancelMembership: true, keepMembership: true, payNow: false })
+    expect(MEMBERSHIP_PRESSES).toEqual({ updateCard: true, cancelMembership: true, keepMembership: true, payNow: false })
   })
 
   it('a Keep press is its membership’s own (its key is never another membership’s)', () => {

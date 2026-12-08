@@ -5132,3 +5132,91 @@ email) isn't built: the staff app's `briefs/W92fg2-report.md`, section 5, gives 
   `customer/membership-cancel.test.ts` (F-2: the read's COMMIT unanswered on both channels, then pressed again), the
   website's `lib/account` tests and stories (the closed notes and their link, cancelled bookings' labels, changed
   figures on both popups).
+
+## The account's Update card and Add card (W92h)
+
+Brief W92h: the W92 plan's 5.2 "W92h" (L-A2, R1, R4; FB17; the plan's surprise 2; Wayne's Q45). **No migration** (043
+has the expiry columns). Contracts: `contracts/customer-account.ts`'s last section (the setup's answer, the save's
+input and answer, the refusal and its reasons; the staff app's workerContracts.ts regenerated, types only).
+**`customer_cards` is off** until the lead adds it to ORDER_SWITCH after Wayne's test: both routes refuse
+(ACCOUNT_PATH_OFF `switched_off`). **No payment is taken** by either press (Q45): paying a failed renewal is W92i's.
+
+- **Two routes** (`app/api/v1/customer/card/`), both idempotent, the customer the token's (R1: `card/setup`'s body is
+  empty and the save's holds only the card-save's id; a body naming anyone is refused by the contract). Each has
+  `customerCardsGate` (`customer/account-switch.ts`): on only while ORDER_SWITCH names both `customer_cards` and the
+  desk's `card_moves` (the same rule and the same card steps, so stopping the desk's stops the website's too); off,
+  ACCOUNT_PATH_OFF with the kinds off in `kinds`, before the press key is claimed and before Stripe is asked anything.
+- **`POST card/setup`** (`customer/card.ts`, `setUpCustomerCard`): a card-save (Stripe's SetupIntent) for the popup's
+  card fields or wallet button. The customer's own Stripe customer from their row, found or made as the checkout makes
+  it when they have none (`stripe/customer.ts`, `ensureStripeCustomer`); then one SetupIntent: `payment_method_types:
+  ['card']` set explicitly, as the checkout's (Apple Pay and Google Pay are cards; nothing else shows), `usage:
+  'off_session'`, metadata `supabase_customer_id` and `flow: 'account_card'` (never `website`: the webhook acts on
+  that, for orders, and reconcile reads only the card-saves an order names, so both leave this one alone), under the
+  Stripe key `<customer>:card-setup.<press key>` (a press sent twice makes one). No clear answer: sent once more under
+  the same key. Answers `{ clientSecret }` and nothing else. The stored answer keeps the secret for 15 minutes
+  (`http/idempotency.ts`, `pruneClientSecrets`, which now names this endpoint). It saves no card and moves no money.
+- **`POST card`** (`saveOwnCard`), body `setupIntentId` (shaped `seti_...`, checked before Stripe is asked):
+  1. the customer's Stripe customer from their row (none: not found, with nothing read from Stripe and none made);
+  2. the card-save read from Stripe once, with its card (`expand: ['payment_method']`);
+  3. refused unless it is that Stripe customer's (FB17, checked first, so another customer's reads exactly as one
+     that isn't there: NOT_FOUND `card_not_found`, the same words, R1), Stripe confirmed it (`succeeded`; else
+     `not_confirmed`), and its card can be charged later (`orders/website-settle.ts`, `resolveOnlineCard`, W89d: kept
+     for off-session use, and attached to the customer; else `not_reusable`);
+  4. W42's rule, `replaceCustomerCard` (`customers/saved-card.ts`), with the card as read and the customer as the
+     actor (`{ type: 'customer', id }`, the token's): K1 (FB17 again under the customer's lock; the card, its brand,
+     last four and expiry on their row; `customer.card_saved`; one card step per live membership), then each
+     subscription moved under its step's key and the invoice default set. The newest card wins.
+  Answers `card` (brand, last four, expiry: what GET details then reads, so Personal info shows it at once; no Stripe
+  id) and `confirming`: null when every live membership is moved, else the website's sentence. A membership Stripe
+  refused or didn't answer for leaves the card saved and its step left: listed on the Orders page, sent again by
+  reconcile past the press's window, checked 20 minutes after it closes (W40's machinery, as for the desk).
+- **The plan's surprise 2** (`stripe/saved-card.ts` reads only what a reader's tap leaves, so a card entered online
+  was refused): `ReplaceCardOptions` gains `card` (a card already read by the caller; none: the reader's reading, as
+  it was) and `notSaved` (the website's press: K1 run once more after a deadlock, and a database failure that rolled
+  it back answered as a definite refusal, as W40's `notWritten`; none: the failure as it comes). The desk's route
+  gives neither, so the desk is as it was: a reader's tap is saved there, and a card entered online is still refused
+  there in the old words. The check that a card can be charged later, K1, the steps and the sends are the same code.
+- **The refusals** (`customer/card-words.ts`, drafts, the site's apostrophes; contract `customerCardRefusalSchema`):
+  `switched_off`, `card_not_found`, `not_confirmed`, `not_reusable`, `try_again`. Every one is definite with its
+  reason and words in `details`, so the page lets its press key go: Stripe not reached or not readable, and a save the
+  database rolled back, are `try_again` (CONFLICT), never a fault with no reason (the route stores a press's answer
+  under its key, so a stored fault would be given back to every press of the same popup). W42's own refusals are put
+  in the customer's words (`inTheCustomersWords`: K1's `other_customer` is not found, a card it won't keep is
+  `not_reusable`, anything else `try_again`); the desk's sentences, Stripe's words and every Stripe id go to the log
+  only (`logDetail`). Only a COMMIT with no answer stays INTERNAL (the card may be saved; the page keeps its key).
+- **The switch kind** `customer_cards` (`orders/order-switch.ts`, ORDER_KINDS' twentieth, last). Reconcile never asks
+  it: a membership's move left with no clear answer is still finished once it is off.
+- The website (not rules): the card popup (`components/account/CardPopup.tsx`, Figma 1399:38281 and 1177:20641 Update
+  card, 1399:38309 and 1180:24257 Add card: one component for both, with the checkout's own `PaymentMethods` and
+  `WalletButton`, so the card's fields and the wallets are the checkout's; WQ175: a wallet whose own button says it
+  isn't here is not offered). Save card is three steps under one press: `card/setup`, Stripe's confirm
+  (`lib/checkout/stripe.ts`: a card-save's outcome now carries its id, `setupIntentIdOf`), then `card`. A refusal shows
+  in the Worker's words in the popup; a save with no answer, or refused `try_again` or `switched_off`, keeps the
+  confirmed card-save, and the next press sends only the save again (`lib/account/card.ts`, `keepsCardSave`: the card is
+  never given to Stripe twice for one press). Apple Pay is asked for a recurring payment for a member
+  (`cardRecurringOf`: the membership whose next payment comes soonest), and no wallet is offered until the page knows
+  which. The presses: Replace card on the saved card, and Add card's tile only when there is none (G14;
+  `AccountDetails.tsx`, `components/components/cards/SavedCard.tsx`, `AddCardTile.tsx`); Update card on the Membership
+  card (`AccountMembership.tsx`) and the Dashboard's Card expiring and failed payment items (`AccountDashboard.tsx`).
+  Saved: the popup closes, the page shows the answer's card at once, and a toast says "Card replaced" or "Card added"
+  (with `confirming`'s sentence after it). `DETAILS_PRESSES.replaceCard` and `MEMBERSHIP_PRESSES.updateCard` on
+  (`lib/account/presses.ts`); `lib/checkout/card-fields.ts` is the card fields' one check, the checkout's and the
+  popup's. W92i's "Save card and pay" adds a mode to `cardPopupWords` and a step after `sendSave`'s `done`.
+- Tests: `customer/card.test.ts` (28: the setup's request, key and answer; a Stripe customer made once for a customer
+  with none; a key per press; Stripe's refusal, no clear answer and a lost answer; the secret pruned; Update card end
+  to end with the audit row, the step, the Stripe calls and the expiry; Add card; two memberships and an ended one; a
+  failed renewal's membership moved with no payment; a wallet's card; the same press again and a newer card winning;
+  a membership not moved (`confirming`, then reconcile); R1 / FB17 (another customer's card-save, one not there, a
+  body naming a customer, K1's own check, no Stripe customer, signed out); not confirmed, not attached, not kept for
+  later, a reader's tap; Stripe unreadable; the desk as it was, both ways; a rolled-back save; the switch; the words).
+  Older tests: the kind lists (`memberships/membership-switch.test.ts`, `bookings/lapse-sweep.test.ts`,
+  `catalog/plan-switch.test.ts`, `orders/kinds-off.test.ts`: the website's card presses stop with `card_moves` too),
+  `customer/words-apostrophes.test.ts` (the card words read too). The website's: `lib/account/card.test.ts` (15: the
+  words by mode, the first press's key for ten minutes, which refusals keep the card-save, the recurring request, the
+  toasts), `lib/checkout/card-save.test.ts` (9: the card-save's id from Stripe's answer, its error, or the client
+  secret; a payment's outcome as it was), `lib/checkout/card-fields.test.ts` (5), `lib/account/writes.test.ts` (the two
+  calls), and the stories `components/account/AccountCard.stories.tsx` (39: Add and Update on a desktop, a phone and at
+  320; saved; each refusal; no answer at either press; a wallet hidden, chosen, gone, declined and refused; a member's
+  recurring request; nothing closes it while saving; each entry point), `components/components/cards`
+  (`AddCardTile`, `SavedCard`'s Replace card) and `AccountDetails.stories.tsx` (the tile, the note, no popup's Stripe
+  asked for until it is opened).

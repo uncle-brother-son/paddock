@@ -80,6 +80,24 @@ export function outcomeOf(error: Pick<StripeError, 'type' | 'message'> | undefin
 }
 
 /**
+ * W92h: a card-save's id ("seti_..."), for the page to give the Worker (the account's Update card and Add card). The id
+ * in Stripe's answer when it names one (its SetupIntent, or the one on its error); else the id the client secret starts
+ * with ("seti_..._secret_..."), so the Worker can still be asked how the card-save ended when Stripe.js gave no answer
+ * that names it (a dropped connection). The Worker takes none of it on trust: it reads the card-save from Stripe by
+ * this id, and refuses one that isn't the customer's.
+ */
+export function setupIntentIdOf(clientSecret: string, answered?: { id?: string } | null): string | undefined {
+  if (answered?.id) return answered.id
+  return /^(seti_[A-Za-z0-9_]+?)_secret_/.exec(clientSecret)?.[1]
+}
+
+/** W92h: a card-save's outcome with its id (`setupIntentIdOf`); a payment's as it is. */
+function withSetupId(payment: PaymentToConfirm, outcome: StripeOutcome, answered?: { id?: string } | null): StripeOutcome {
+  const id = payment.kind === 'setup' ? setupIntentIdOf(payment.clientSecret, answered) : undefined
+  return id ? { ...outcome, setupIntentId: id } : outcome
+}
+
+/**
  * The fields' style from the page's tokens. A wrong entry keeps its colour: the box and the words beneath say so.
  * W92x (WQ217): the numbers' setting goes as `fontVariant`, the only one of Stripe's style keys that carries it (there is
  * no `fontVariantNumeric` or `fontFeatureSettings`). Real Stripe.js took `lining-nums proportional-nums` there and its
@@ -258,15 +276,19 @@ export function stripeSeam(load: () => Promise<Stripe | null> = stripeJs, view: 
   }
 
   const confirmCard = async (payment: PaymentToConfirm, billing: CardBilling): Promise<StripeOutcome> => {
+    // W92h: whether Stripe was given the card to confirm (a card-save's outcome then carries its id, answered or not).
+    let asked = false
     try {
       const stripe = await load()
       const number = group?.fields.get('cardNumber') as StripeCardNumberElement | undefined
       if (!stripe || !number) return { cardWords: null }
       const data = { payment_method: { card: number, billing_details: { name: billing.name, address: { postal_code: billing.postcode, country: 'GB' } } } }
-      const result = payment.kind === 'payment' ? await stripe.confirmCardPayment(payment.clientSecret, data) : await stripe.confirmCardSetup(payment.clientSecret, data)
-      return outcomeOf(result.error)
+      asked = true
+      if (payment.kind === 'payment') return outcomeOf((await stripe.confirmCardPayment(payment.clientSecret, data)).error)
+      const result = await stripe.confirmCardSetup(payment.clientSecret, data)
+      return withSetupId(payment, outcomeOf(result.error), result.setupIntent ?? result.error?.setup_intent)
     } catch {
-      return { cardWords: null }
+      return asked ? withSetupId(payment, { cardWords: null }) : { cardWords: null }
     }
   }
 
@@ -398,8 +420,9 @@ export function stripeSeam(load: () => Promise<Stripe | null> = stripeJs, view: 
       })
       element.on('cancel', () => options.onCancel())
       element.on('confirm', (event) => {
-        // A redirect never happens for a card; were one ever asked for, the checkout settles its own attempt on arrival.
-        const confirmParams = { return_url: `${window.location.origin}${CHECKOUT_ADDRESS}` }
+        // A redirect never happens for a card; were one ever asked for, the checkout settles its own attempt on arrival
+        // (W92h: the account's card popup gives its own page, `returnTo`).
+        const confirmParams = { return_url: `${window.location.origin}${options.returnTo ?? CHECKOUT_ADDRESS}` }
         options.onConfirm({
           submit: async () => {
             try {
@@ -411,13 +434,12 @@ export function stripeSeam(load: () => Promise<Stripe | null> = stripeJs, view: 
           },
           confirm: async (payment) => {
             try {
-              const result =
-                payment.kind === 'payment'
-                  ? await stripe.confirmPayment({ elements: group, clientSecret: payment.clientSecret, confirmParams, redirect: 'if_required' })
-                  : await stripe.confirmSetup({ elements: group, clientSecret: payment.clientSecret, confirmParams, redirect: 'if_required' })
-              return outcomeOf(result.error)
+              if (payment.kind === 'payment') return outcomeOf((await stripe.confirmPayment({ elements: group, clientSecret: payment.clientSecret, confirmParams, redirect: 'if_required' })).error)
+              const result = await stripe.confirmSetup({ elements: group, clientSecret: payment.clientSecret, confirmParams, redirect: 'if_required' })
+              return withSetupId(payment, outcomeOf(result.error), result.setupIntent ?? result.error?.setup_intent)
             } catch {
-              return { cardWords: null }
+              // W92h: Stripe was asked: a card-save's outcome still carries its id, for the Worker to say how it ended.
+              return withSetupId(payment, { cardWords: null })
             }
           },
           failed: () => event.paymentFailed({ reason: 'fail' }),

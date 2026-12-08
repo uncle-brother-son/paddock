@@ -3,6 +3,7 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { ReactNode } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
+import { fakeStripe } from '@/components/checkout/sample-payment'
 import { AccountContext, type Account } from '@/components/frame/useAccount'
 import type { CustomerDetailsOutput } from '@/contracts/checkout'
 import type { AccountRead } from '@/lib/account/api'
@@ -17,8 +18,9 @@ import { NO_WRITES, refused, SWITCHED_OFF } from './sample-writes'
 // W92e: the account's Personal info (Figma 02 Designs - Stage 1, Light: 1062:7950, on a phone 1081:12729; No saved
 // cards 1180:23182) inside the account's layout, with Figma's sample: Bob Test, bob@gmail.com, 07700 900123, born
 // 01/01/1990, 12 Market Street, Hebden Bridge, HX7 6AA, Visa •••• 1234 expiring 08/28. The Worker's answers are given
-// at once; the login is a story's own. Hidden until their slices (WQ198): Replace card and Add card (W92h), Change
-// email and its note (W92j). A play waits for the fields, never the heading (it is there while the details are read).
+// at once; the login is a story's own. W92h: Replace card and Add card are shown, and open the card popup (its stories:
+// AccountCard.stories.tsx); nothing presses them here. Hidden until its slice (WQ198): Change email and its note
+// (W92j). A play waits for the fields, never the heading (it is there while the details are read).
 
 const ACCOUNT: Account = {
   state: { status: 'signed_in', me: { firstName: 'Bob', email: 'bob@gmail.com', sections: ['dashboard', 'bookings', 'events', 'orders', 'store_credit', 'details', 'preferences'] } },
@@ -72,7 +74,10 @@ const shown = (children: ReactNode, device: 'desktop' | 'mobile' = 'desktop') =>
   globals: { viewport: { value: device, isRotated: false } },
 })
 
-const page = (details: CustomerDetailsOutput, writes: AccountWrites = NO_WRITES) => <AccountDetails token={TOKEN} ask={answered(details)} writes={writes} />
+/** W92h: the card popup's Stripe (never asked for here: the popup stays shut). */
+const NO_STRIPE = fakeStripe()
+
+const page = (details: CustomerDetailsOutput, writes: AccountWrites = NO_WRITES) => <AccountDetails token={TOKEN} ask={answered(details)} writes={writes} cardSeam={NO_STRIPE} />
 
 const box = (element: Element): DOMRect => element.getBoundingClientRect()
 const gap = (above: Element, below: Element): number => Math.round(box(below).top - box(above).bottom)
@@ -92,8 +97,8 @@ const fieldsOf = (part: HTMLElement) =>
  * Personal info (1062:7950): the heading in Label 12, 16 to the fields (8 apart: the names side by side; the email and
  * the date of birth as they are, not to be changed here; the mobile), 16 to Save details; 64 to Delivery address (the
  * address, Apartment..., Town or city and Postcode side by side, "United Kingdom" with its ⓘ), 16 to Save address and
- * Remove, 8 apart; 64 to Saved card: Visa •••• 1234, Expires 08/28, a third of the column wide and half as tall, 16 to
- * its note. Hidden: Replace card, Add card and "Replace it at any time." (W92h); the email's note (W92j).
+ * Remove, 8 apart; 64 to Saved card: Visa •••• 1234, Expires 08/28 and Replace card (W92h), a third of the column wide
+ * and half as tall, 16 to its note, which ends "Replace it at any time." (W92h). Hidden: the email's note (W92j).
  */
 export const PersonalInfo: Story = {
   name: 'Personal info',
@@ -143,10 +148,17 @@ export const PersonalInfo: Story = {
     await expect(within(saved).getByText('Visa •••• 1234')).toBeVisible()
     await expect(within(saved).getByText('Expires 08/28')).toBeVisible()
     await expect(saved.querySelector('[data-status-tag]')).toBeNull()
-    const note = within(card).getByText('This card pays for your orders and your membership renewals.')
+    // W92h: Replace card, the card's last part, 16 in and 16 up from its foot; the note says the card can be replaced.
+    const replace = within(saved).getByRole('button', { name: 'Replace card' })
+    await expect([Math.round(box(replace).left - box(saved).left), Math.round(box(saved).bottom - box(replace).bottom)]).toEqual([16, 16])
+    const note = within(card).getByText('This card pays for your orders and your membership renewals. Replace it at any time.')
     await expect(gap(saved, note)).toBe(16)
-    for (const words of [/replace card/i, /add card/i, /change email/i]) await expect(canvas.queryByRole('button', { name: words })).toBeNull()
-    await expect(canvas.queryByText(/replace it at any time/i)).toBeNull()
+    for (const words of [/add card/i, /change email/i]) await expect(canvas.queryByRole('button', { name: words })).toBeNull()
+    // The card popup is drawn shut, with nothing in it yet, and nothing of Stripe's asked for.
+    const popup = canvasElement.querySelector('[data-card-popup="popup"]') as HTMLElement
+    await expect(getComputedStyle(popup).visibility).toBe('hidden')
+    await expect(popup.querySelector('[data-card-popup="methods"]')).toBeNull()
+    await expect(NO_STRIPE.made).toEqual({ apple_pay: 0, google_pay: 0 })
   },
 }
 
@@ -168,8 +180,8 @@ export const PersonalInfoMobile: Story = {
 }
 
 /**
- * No saved card (1180:23182 draws Add card's tile: W92h's press, hidden until then): the note only, in the lead's
- * draft words (not drawn).
+ * No saved card (1180:23182): W92h's Add card tile where the card would be (a third of the column, half as tall, "Add
+ * card" in its middle), 16 under the heading, and 16 under it the note as drawn. G14: no Replace card.
  */
 export const NoSavedCard: Story = {
   name: 'Personal info, no saved card',
@@ -178,8 +190,31 @@ export const NoSavedCard: Story = {
     await canvas.findByRole('textbox', { name: 'First name' })
     const card = cardSection(canvasElement)
     await expect(card.querySelector('[data-saved-card]')).toBeNull()
-    await expect(within(card).getByText('No saved card yet. A card you save at checkout will show here.')).toBeVisible()
-    await expect(canvas.queryByRole('button', { name: /add card/i })).toBeNull()
+    const tile = card.querySelector('[data-add-card-tile]') as HTMLElement
+    const add = within(tile).getByRole('button', { name: 'Add card' })
+    await fontIn(add)
+    await expect(Math.round(box(tile).width)).toBe(Math.round((box(card).width - 16) / 3))
+    await expect(Math.round(box(tile).height)).toBe(Math.round(box(tile).width / 2))
+    await expect(Math.abs((box(tile).left + box(tile).right) / 2 - (box(add).left + box(add).right) / 2)).toBeLessThan(1)
+    await expect(Math.abs((box(tile).top + box(tile).bottom) / 2 - (box(add).top + box(add).bottom) / 2)).toBeLessThan(1)
+    const note = within(card).getByText('No saved card yet. A card you save at checkout will show here.')
+    await expect([gap(within(card).getByRole('heading', { level: 2, name: 'Saved card' }), tile), gap(tile, note)]).toEqual([16, 16])
+    await expect(canvas.queryByRole('button', { name: /replace card/i })).toBeNull()
+  },
+}
+
+/** On a phone (1180:23367): the tile the column's width, half as tall. */
+export const NoSavedCardMobile: Story = {
+  name: 'Personal info, no saved card, on a phone',
+  ...shown(page({ ...DETAILS, savedCard: null }), 'mobile'),
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('textbox', { name: 'First name' })
+    const card = cardSection(canvasElement)
+    const tile = card.querySelector('[data-add-card-tile]') as HTMLElement
+    await fontIn(within(tile).getByRole('button', { name: 'Add card' }))
+    await expect(Math.round(box(tile).width)).toBe(Math.round(box(card).width))
+    await expect(Math.round(box(tile).height)).toBe(Math.round(box(tile).width / 2))
+    await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
   },
 }
 

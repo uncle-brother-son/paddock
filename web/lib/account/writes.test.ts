@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { BOOKING_CANCELLED, BOOKING_QUOTE, EVENT_CANCELLED, EVENT_QUOTE, MEMBERSHIP_CANCELLED, MEMBERSHIP_KEPT, MEMBERSHIP_QUOTE_IN_TERM } from '@/components/account/sample-writes'
+import { BOOKING_CANCELLED, BOOKING_QUOTE, CARD_SAVED, CARD_SAVED_CONFIRMING, CARD_SETUP, EVENT_CANCELLED, EVENT_QUOTE, MEMBERSHIP_CANCELLED, MEMBERSHIP_KEPT, MEMBERSHIP_QUOTE_IN_TERM } from '@/components/account/sample-writes'
 import { customerDetailsOutputSchema, type CustomerDetailsOutput } from '@/contracts/checkout'
-import { customerResendOutputSchema } from '@/contracts/customer-account'
+import { customerCardSaveInputSchema, customerCardSetupInputSchema, customerResendOutputSchema } from '@/contracts/customer-account'
 
 import { ACCOUNT_WRITE_ADDRESS, ACCOUNT_WRITES, letsKeyGo, PressKeys, readAccountWrite, type AccountWrite } from './writes'
 
@@ -224,6 +224,54 @@ describe('the presses (ACCOUNT_WRITES)', () => {
     expect(await ACCOUNT_WRITES.membershipCancelQuote('t', 'm')).toEqual({ kind: 'no_answer' })
     vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))))
     expect(await ACCOUNT_WRITES.membershipCancelQuote('t', 'm')).toEqual({ kind: 'no_answer' })
+  })
+
+  it('W92h: the card-save is asked for with its key and nothing in its body; the save sends the card-save’s id under its own key; neither names a customer', async () => {
+    const answers: unknown[] = [CARD_SETUP, CARD_SAVED, CARD_SAVED_CONFIRMING]
+    const fetched = vi.fn(async () => new Response(JSON.stringify({ ok: true, data: answers.shift() }), { status: 200 }))
+    vi.stubGlobal('fetch', fetched)
+    expect(await ACCOUNT_WRITES.cardSetup('login-token', 'press-key-0000000001')).toEqual({ kind: 'done', answer: CARD_SETUP })
+    expect(await ACCOUNT_WRITES.cardSave('login-token', 'press-key-0000000002', 'seti_story1')).toEqual({ kind: 'done', answer: CARD_SAVED })
+    expect(await ACCOUNT_WRITES.cardSave('login-token', 'press-key-0000000003', 'seti_story2')).toEqual({ kind: 'done', answer: CARD_SAVED_CONFIRMING })
+    const calls = fetched.mock.calls as unknown as [string, RequestInit][]
+    expect(calls.map(([address, init]) => [address, init.method, init.body, init.headers, init.cache])).toEqual([
+      ['/api/v1/customer/card/setup', 'POST', '{}', { 'content-type': 'application/json', authorization: 'Bearer login-token', 'idempotency-key': 'press-key-0000000001' }, 'no-store'],
+      ['/api/v1/customer/card', 'POST', '{"setupIntentId":"seti_story1"}', { 'content-type': 'application/json', authorization: 'Bearer login-token', 'idempotency-key': 'press-key-0000000002' }, 'no-store'],
+      ['/api/v1/customer/card', 'POST', '{"setupIntentId":"seti_story2"}', { 'content-type': 'application/json', authorization: 'Bearer login-token', 'idempotency-key': 'press-key-0000000003' }, 'no-store'],
+    ])
+    expect([ACCOUNT_WRITE_ADDRESS.cardSetup, ACCOUNT_WRITE_ADDRESS.cardSave]).toEqual(['/api/v1/customer/card/setup', '/api/v1/customer/card'])
+    // What each sends is all its contract takes (a strict object: a body naming a customer would be refused).
+    expect(customerCardSetupInputSchema.safeParse(JSON.parse(String(calls[0]?.[1].body))).success).toBe(true)
+    expect(customerCardSaveInputSchema.safeParse(JSON.parse(String(calls[1]?.[1].body))).success).toBe(true)
+    expect(customerCardSaveInputSchema.safeParse({ setupIntentId: 'seti_story1', customerId: 'someone-else' }).success).toBe(false)
+  })
+
+  it('W92h: the card’s refusals as the Worker gives them: the switch off (501) on either press; not found (404), not confirmed, not reusable and try again (409) on the save; an answer it can’t read, or a fault, is no answer', async () => {
+    const off = refusal('ACCOUNT_PATH_OFF', 'raw', { reason: 'switched_off', message: 'Sorry, we can’t make this change online right now. Please try again later.', kinds: ['customer_cards'] })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(off), { status: 501 })))
+    const switchedOff = { kind: 'refused', message: 'Sorry, we can’t make this change online right now. Please try again later.', reason: 'switched_off', field: null }
+    expect(await ACCOUNT_WRITES.cardSetup('t', 'k-0000000000000001')).toEqual(switchedOff)
+    expect(await ACCOUNT_WRITES.cardSave('t', 'k-0000000000000002', 'seti_1')).toEqual(switchedOff)
+    const refusals: [number, string, string, string][] = [
+      [404, 'NOT_FOUND', 'card_not_found', 'We couldn’t find that card. Nothing has changed. Please try again.'],
+      [409, 'CONFLICT', 'not_confirmed', 'We couldn’t confirm this card with your bank, so it hasn’t been saved. Please try again, or use a different card.'],
+      [409, 'CONFLICT', 'not_reusable', 'This card can’t be used for future payments, so it hasn’t been saved. Please use a different card.'],
+      [409, 'CONFLICT', 'try_again', 'We couldn’t save your card just now. Nothing has changed. Please try again.'],
+    ]
+    for (const [status, code, reason, message] of refusals) {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(refusal(code, 'raw', { reason, message })), { status })))
+      expect(await ACCOUNT_WRITES.cardSave('t', 'k-0000000000000003', 'seti_1'), reason).toEqual({ kind: 'refused', message, reason, field: null })
+    }
+    // A card-save with no client secret, a saved card with no last four: nothing the page can read.
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true, data: { id: 'seti_1' } }), { status: 200 })))
+    expect(await ACCOUNT_WRITES.cardSetup('t', 'k-0000000000000004')).toEqual({ kind: 'no_answer' })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true, data: { card: { brand: 'visa' }, confirming: null } }), { status: 200 })))
+    expect(await ACCOUNT_WRITES.cardSave('t', 'k-0000000000000005', 'seti_1')).toEqual({ kind: 'no_answer' })
+    // The save committed with no answer (INTERNAL), or the connection dropped: no answer, the key kept.
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(refusal('INTERNAL', 'Something went wrong.', null)), { status: 500 })))
+    expect(await ACCOUNT_WRITES.cardSave('t', 'k-0000000000000006', 'seti_1')).toEqual({ kind: 'no_answer' })
+    vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))))
+    expect(await ACCOUNT_WRITES.cardSetup('t', 'k-0000000000000007')).toEqual({ kind: 'no_answer' })
   })
 
   it('no answer when the fetch fails or its body isn’t JSON', async () => {

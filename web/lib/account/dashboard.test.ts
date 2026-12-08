@@ -10,13 +10,16 @@ import { attentionCard, DASHBOARD_PRESSES, dashboardView, type DashboardPresses,
 // for word (Dashboard (Full) 1080:7833, (Sparse) 1231:27378; Stat 1138:11298; AttentionCard 1236:4120; WQ123: "£30" for
 // Figma's "£30.00"); the words Figma doesn't draw are the lead's drafts (lib/account/words.ts).
 
-/** The presses built today (lib/account/presses.ts): W92f's cancel; W92g's Cancel membership and Keep my membership. */
+/**
+ * The presses built today (lib/account/presses.ts): W92f's cancel; W92g's Cancel membership and Keep my membership;
+ * W92h's Update card (and Replace card). Pay now (W92n) is not.
+ */
 const OFF = DASHBOARD_PRESSES
 /** Every press as drawn. */
 const ON: DashboardPresses = { account: { cancel: true, move: true, payBooking: true }, membership: { updateCard: true, cancelMembership: true, keepMembership: true, payNow: true } }
 
 const statsOf = (view: DashboardView) => view.stats.map((stat) => [stat.kind, stat.title, stat.value, stat.notes, stat.link ? [stat.link.label, stat.link.href] : null])
-/** An item's button: a link's address; W92g's Keep my membership, the membership it keeps. */
+/** An item's button: a link's address; W92g's Keep my membership, the membership it keeps; W92h's `card` opens the card popup. */
 const attentionOf = (view: DashboardView) =>
   view.attention.map((card) => [
     card.kind,
@@ -38,9 +41,9 @@ describe('W92d: the Dashboard', () => {
       ['membership', 'Core - 4 Sessions - Monthly', '2 of 4 left', ['Renews on 12 November 2026'], ['Manage Membership', '/account/membership']],
       ['pass', 'All-Access - 5 Session Pass', '3 of 5 left', ['Expires 12 January 2027'], ['Manage passes', '/account/passes']],
     ])
-    // Replace card waits for Update card (W92h): the card's words, no button. Book a Session goes to the booking panel.
+    // W92h: Replace card is built (it opens the Update card popup). Book a Session goes to the booking panel.
     expect(attentionOf(view)).toEqual([
-      ['card_expiring', 'Card expiring', 'Your Visa •••• 1234 expires at the end of March.', null],
+      ['card_expiring', 'Card expiring', 'Your Visa •••• 1234 expires at the end of March.', ['card', 'Replace card', null]],
       ['pass_expiring', 'Session Pass expiring soon', 'Your Session Pass expires on 12 January 2027', ['link', 'Book a Session', '/book']],
     ])
     expect([view.nextVisit?.title, view.nextVisit?.tag, view.nextVisit?.meta]).toEqual(['Contrast Therapy', 'In 2 days', '08:00 - Thursday 12 November - 60 min - Public - Off-Peak'])
@@ -107,20 +110,22 @@ describe('W92d: the Dashboard', () => {
 
   it('not drawn: every item that needs attention, in the Worker’s order, each button hidden until its press is built (WQ198)', () => {
     expect(attentionOf(dashboardView(EVERY_ATTENTION))).toEqual([
-      // The Membership card's first line (WQ194); the booking it flagged is the next item.
-      ['payment_failed', 'Membership payment failed', 'We couldn’t take £45 on 12 November. We’ll try again on 13 November.', null],
+      // The Membership card's first line (WQ194); the booking it flagged is the next item. W92h: Update card is built
+      // (it opens the Update card popup), and with it the line's "Update your card to keep your membership.".
+      ['payment_failed', 'Membership payment failed', 'We couldn’t take £45 on 12 November. We’ll try again on 13 November. Update your card to keep your membership.', ['card', 'Update card (••••1234)', null]],
+      // Pay now waits for W92n: the booking's words, no button.
       ['payment_needed', 'Payment needed', 'Your Contrast Therapy booking at 10:00 - Sunday 15 November needs paying by 12:00 - Thursday 12 November.', null],
-      ['card_expiring', 'Card expiring', 'Your Visa •••• 1234 expires at the end of November.', null],
+      // W92h: Replace card is built (the same popup).
+      ['card_expiring', 'Card expiring', 'Your Visa •••• 1234 expires at the end of November.', ['card', 'Replace card', null]],
       ['pass_expiring', 'Session Pass expiring soon', 'Your Session Pass expires on 12 January 2027', ['link', 'Book a Session', '/book']],
       // W92g: Keep my membership is built, for the membership the item names.
       ['membership_cancelling', 'Membership ending', 'Your Core - 4 Sessions membership ends on 12 December 2026.', ['keep', 'Keep my membership', 'membership-cancelling-in-term']],
     ])
-    // As drawn once built: Update card (W92h, with the failed payment's "Update your card …"), Pay now (W92n), Replace
-    // card (W92h), Keep my membership (W92g).
+    // As drawn once every press is built: Pay now too (W92n), a press that does nothing yet.
     expect(attentionOf(dashboardView(EVERY_ATTENTION, ON))).toEqual([
-      ['payment_failed', 'Membership payment failed', 'We couldn’t take £45 on 12 November. We’ll try again on 13 November. Update your card to keep your membership.', ['press', 'Update card (••••1234)', null]],
+      ['payment_failed', 'Membership payment failed', 'We couldn’t take £45 on 12 November. We’ll try again on 13 November. Update your card to keep your membership.', ['card', 'Update card (••••1234)', null]],
       ['payment_needed', 'Payment needed', 'Your Contrast Therapy booking at 10:00 - Sunday 15 November needs paying by 12:00 - Thursday 12 November.', ['press', 'Pay now', null]],
-      ['card_expiring', 'Card expiring', 'Your Visa •••• 1234 expires at the end of November.', ['press', 'Replace card', null]],
+      ['card_expiring', 'Card expiring', 'Your Visa •••• 1234 expires at the end of November.', ['card', 'Replace card', null]],
       ['pass_expiring', 'Session Pass expiring soon', 'Your Session Pass expires on 12 January 2027', ['link', 'Book a Session', '/book']],
       ['membership_cancelling', 'Membership ending', 'Your Core - 4 Sessions membership ends on 12 December 2026.', ['keep', 'Keep my membership', 'membership-cancelling-in-term']],
     ])
@@ -135,10 +140,18 @@ describe('W92d: the Dashboard', () => {
     expect(pressed(only({}, { updateCard: true }))).toEqual(['Update card (••••1234)', null, 'Replace card', null, null])
     expect(pressed(only({}, { keepMembership: true }))).toEqual([null, null, null, null, 'Keep my membership'])
     expect(pressed(only({ cancel: true, move: true }, { cancelMembership: true, payNow: true }))).toEqual([null, null, null, null, null])
+    // With no press built at all (WQ198), the failed payment's line doesn't send the customer to a card press either.
+    expect(attentionOf(dashboardView(EVERY_ATTENTION, NONE)).map(([, , message, action]) => [message, action])).toEqual([
+      ['We couldn’t take £45 on 12 November. We’ll try again on 13 November.', null],
+      ['Your Contrast Therapy booking at 10:00 - Sunday 15 November needs paying by 12:00 - Thursday 12 November.', null],
+      ['Your Visa •••• 1234 expires at the end of November.', null],
+      ['Your Session Pass expires on 12 January 2027', ['link', 'Book a Session', '/book']],
+      ['Your Core - 4 Sessions membership ends on 12 December 2026.', null],
+    ])
   })
 
   it('not drawn: an expired card, a card with no brand, a month Stripe never gives, a Payment needed booking with no pay-by', () => {
-    expect(attentionOf(dashboardView(CARD_EXPIRED))).toEqual([['card_expiring', 'Card expired', 'Your Mastercard •••• 4444 expired at the end of October.', null]])
+    expect(attentionOf(dashboardView(CARD_EXPIRED))).toEqual([['card_expiring', 'Card expired', 'Your Mastercard •••• 4444 expired at the end of October.', ['card', 'Replace card', null]]])
     const card = (expMonth: number, brand: string | null) => attentionCard({ kind: 'card_expiring', brand, last4: '4242', expMonth, expYear: 2027, expired: false }, OFF).message
     expect([card(1, null), card(12, 'amex'), card(13, 'visa')]).toEqual(['Your Card •••• 4242 expires at the end of January.', 'Your Amex •••• 4242 expires at the end of December.', 'Your Visa •••• 4242 expires soon.'])
     expect(attentionCard({ kind: 'payment_needed', bookingId: 'b', name: 'Private Sauna', startsAt: '2026-07-04T18:30:00+01:00', payBy: null }, OFF).message).toBe(

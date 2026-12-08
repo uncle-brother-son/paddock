@@ -25,6 +25,7 @@ import type { BagQuoteInput } from '@/contracts/bag'
 import { LinkButton } from '@/components/modules/checkout/parts'
 import { askDetails as askDetailsRoute, askEmailOnFile, type AskDetails, type AskEmail } from '@/lib/checkout/api'
 import { KEPT_STORAGE_KEYS } from '@/lib/checkout/attempt'
+import { cardFieldProblems, EMPTY_CARD } from '@/lib/checkout/card-fields'
 import { fieldIdOf, problemAt, problemsOf, type NamedField, type OwnChecks, type Problem } from '@/lib/checkout/check'
 import { typedDate } from '@/lib/checkout/dates'
 import { checkoutInput, NO_FIELDS, partyFor, type CheckoutFields, type Held, type PartyFields, type PayWith, type PersonFields } from '@/lib/checkout/form'
@@ -73,10 +74,6 @@ const NOT_DRAWN = {
 export type CheckoutAuth = { sendCode: (email: string, returnTo: string) => Promise<SendResult>; verifyCode: (email: string, code: string) => Promise<VerifyResult> }
 
 const SUPABASE_AUTH: CheckoutAuth = { sendCode: sendCodeRoute, verifyCode: verifyCodeRoute }
-
-/** A card field before anything is typed in it (and whenever its box is drawn afresh). */
-const EMPTY_FIELD: CardFieldChange = { empty: true, complete: false, error: null }
-const EMPTY_CARD: Record<CardFieldName, CardFieldChange> = { cardNumber: EMPTY_FIELD, cardExpiry: EMPTY_FIELD, cardCvc: EMPTY_FIELD }
 
 /** No line kept (a stored attempt's answer names no field of this page). */
 const NONE_KEPT: Kept = { bookings: [], events: [], products: [], giftCards: [] }
@@ -631,15 +628,8 @@ export function Checkout({
     setCardState((now) => ({ ...now, [field]: change }))
     setCardWords(null)
   }, [])
-  const cardProblems: { path: string; message: string }[] = !typingCard
-    ? []
-    : stripeReady === false
-      ? [{ path: 'card.cardNumber', message: PAY.cardUnavailable }]
-      : [
-          ...(['cardNumber', 'cardExpiry', 'cardCvc'] as const).flatMap((field) => (cardState[field].complete ? [] : [{ path: `card.${field}`, message: cardState[field].error ?? PAY[field] }])),
-          ...(fields.cardName.trim() === '' ? [{ path: 'card.name', message: PAY.cardName }] : []),
-          ...(fields.cardPostcode.trim() === '' ? [{ path: 'card.postcode', message: PAY.cardPostcode }] : []),
-        ]
+  // W92h: the rule is lib/checkout/card-fields.ts's, which the account's Save card asks too.
+  const cardProblems = typingCard ? cardFieldProblems({ ready: stripeReady, state: cardState, name: fields.cardName, postcode: fields.cardPostcode }) : []
 
   // --- What stops Pay.
   const own: OwnChecks = {

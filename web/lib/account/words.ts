@@ -659,14 +659,15 @@ export const ACCOUNT_DETAILS_COPY = {
   saveAddress: 'Save address',
   remove: 'Remove',
 
-  // --- Saved card (SavedCard; its presses, Replace card and Add card (only when there is none, G14), are W92h's).
+  // --- Saved card (SavedCard; its presses, Replace card and Add card (only when there is none, G14), are W92h's:
+  // ACCOUNT_CARD_COPY below).
   savedCard: SHARED_LABELS.savedCard,
   /** "Expires 08/28". */
   expires: (month: number, year: number): string => `Expires ${String(month).padStart(2, '0')}/${String(year % 100).padStart(2, '0')}`,
   expiresSoon: 'Expires soon',
   /** Not drawn: the card's last month has gone by (it stays the card saved until it is replaced; the Dashboard's word). */
   expired: 'Expired',
-  /** Drawn as one line with `replaceAnyTime`, which waits for Replace card (W92h, WQ198). */
+  /** Drawn as one line with `replaceAnyTime`, which shows with Replace card (W92h; WQ198 hid both until then). */
   cardNote: 'This card pays for your orders and your membership renewals.',
   replaceAnyTime: 'Replace it at any time.',
   noCard: 'No saved card yet. A card you save at checkout will show here.',
@@ -720,4 +721,61 @@ export const ACCOUNT_DETAILS_COPY = {
   // --- The states Figma doesn't draw (all Not drawn).
   loadingDetails: 'Loading your details',
   loadingPreferences: 'Loading your preferences',
+} as const
+
+/**
+ * W92h: Update card and Add card, as Figma types them (02 Designs - Stage 1: Update card 1399:38281, on a phone
+ * 1177:20641; Add card 1399:38309, on a phone 1180:24257; SavedCard's Replace card 1080:11873; the AddCardTile
+ * 1180:23380; the "Card replaced" toast, 1180:24451). The popup's card fields and wallet choices keep the checkout's own
+ * words (lib/checkout/words.ts: "All payments are secure and encrypted.", "Card number"...). Words Figma doesn't give
+ * are marked "Not drawn" and listed in the W92h report (WQ139: the lead drafts them, Wayne approves on the preview). A
+ * refusal is the Worker's own words (server/rules/customer/card-words.ts), shown as they come.
+ */
+export const ACCOUNT_CARD_COPY = {
+  // --- The popup (Update card 1399:38281, 1177:20641; Add card 1399:38309, 1180:24257).
+  updateTitle: 'Update card',
+  addTitle: 'Add card',
+  /** ModalHeader's Close (Label 12 shows it in capitals). */
+  close: 'Close',
+  /** Under Update card's title; Add card has no line (as drawn). */
+  updateLine: 'Your new card will be used for your orders and all your membership renewals.',
+  save: 'Save card',
+  cancel: 'Cancel',
+
+  // --- The popup's states Figma doesn't draw (all Not drawn).
+  /**
+   * A wallet chosen: its own button takes Save card's place (as the checkout's Pay Now, WQ128), and this line says so,
+   * where the checkout's says "Pay with Apple Pay using the button below". `wallet`: "Apple Pay" or "Google Pay".
+   */
+  walletLine: (wallet: string): string => `Save your card with ${wallet} using the button below`,
+  /** For a screen reader while the card is being saved (the button's loading ring shows it). */
+  saving: 'Saving your card',
+  /** Stripe's card fields can't be loaded (as the checkout's `cardUnavailable`, which speaks of payments): under Card number. */
+  cardUnavailable: 'We can’t save a card just now. Please try again in a moment.',
+  /** The first press (asking for a card-save) got no answer: nothing was given to Stripe. */
+  setupNoAnswer: 'We couldn’t start saving your card just now. Nothing has changed. Please try again.',
+  /** Stripe's form took nothing from the page (its field wasn't there to read): nothing was given to Stripe. */
+  notConfirmed: 'We couldn’t check your card just now. Nothing has changed. Please try again.',
+  /**
+   * Stripe confirmed the card and the save got no answer: it may have gone through, so this never says nothing changed.
+   * Pressed again, the same save is sent with its key (never the card to Stripe a second time).
+   */
+  saveNoAnswer: 'We couldn’t confirm that your card was saved. Please try again.',
+  /** The wallet's sheet closed without Stripe taking what it gave (as the checkout's `walletFailed`). */
+  walletFailed: 'We couldn’t save the card from your wallet. Nothing has changed. Please try again or use a card.',
+  /** The wallet chosen has no button of its own after all (as the checkout's `walletGone`): the choice goes back to a card. */
+  walletGone: (wallet: string): string => `${wallet} isn’t available just now. Please use a card instead.`,
+
+  // --- Personal info's presses (SavedCard 1080:11873; No saved cards 1180:23182, 1180:23367).
+  replaceCard: 'Replace card',
+  /** The AddCardTile's: only when no card is saved (G14). */
+  addCard: 'Add card',
+
+  // --- Toasts.
+  /** Drawn (1180:24451). The brief's draft was "Card updated": Figma's word is kept (the W92h report asks). */
+  replaced: 'Card replaced',
+  /** Not drawn: the brief's draft. */
+  added: 'Card added',
+  /** A membership's renewals not moved to the card yet: the Worker's words after the toast's own ("Card replaced. We’re confirming this…"). */
+  withConfirming: (toast: string, confirming: string): string => `${toast}. ${confirming}`,
 } as const

@@ -495,6 +495,8 @@ const PAGES = [
   // W92e.
   'components/components/cards/SavedCard.tsx',
   'components/components/feedback/Toast.tsx',
+  // W92h.
+  'components/components/cards/AddCardTile.tsx',
 ]
   .flatMap(filesIn)
   .filter((file) => /\.tsx?$/.test(file) && !/\.(test|stories)\.tsx?$/.test(file) && !file.endsWith('sample-bookings.ts'))
@@ -556,6 +558,8 @@ describe('the pages’ own files', () => {
     for (const file of ['components/account/CancelPopup.tsx', 'lib/account/cancel.ts']) expect(PAGES).toContain(file)
     // W92g's.
     for (const file of ['components/account/MembershipCancelPopup.tsx', 'lib/account/membership-cancel.ts']) expect(PAGES).toContain(file)
+    // W92h's.
+    for (const file of ['components/account/CardPopup.tsx', 'components/components/cards/AddCardTile.tsx', 'lib/account/card.ts']) expect(PAGES).toContain(file)
   })
 
   it('ask only this site, hold no server code, make no sum and log nothing', () => {
@@ -568,7 +572,7 @@ describe('the pages’ own files', () => {
     }
   })
 
-  it('the pages offer no change but W92e’s, W92f’s and W92g’s: only the cancels read what a change would use; only the presses post, from one file, to the customer’s own routes', () => {
+  it('the pages offer no change but W92e’s, W92f’s, W92g’s and W92h’s: only the cancels read what a change would use; only the presses post, from one file, to the customer’s own routes', () => {
     for (const file of PAGES) {
       const text = code(file)
       // `offers` and `cutoffs` (and an event's `cancelUntil`) are for the change slices (W92l, W92m). W92c: a
@@ -588,14 +592,16 @@ describe('the pages’ own files', () => {
         expect(text, file).not.toMatch(/\.offers\b|\.cutoffs\b|\.cancelUntil\b|\.complete\b/)
       }
       // W92e: Save details, Save address, Save preferences and the resends; W92f: the cancels and their quotes; W92g:
-      // the membership's cancel and keep (lib/account/writes.ts) post; nothing else. W92g's quote is a GET, asked as
-      // the reads are (no method named).
+      // the membership's cancel and keep; W92h: the card-save and the card's save (lib/account/writes.ts) post;
+      // nothing else. W92g's quote is a GET, asked as the reads are (no method named).
       if (file !== 'lib/account/writes.ts') expect(text, file).not.toMatch(/method: 'POST'|method: "POST"|\.post\(/)
     }
     const writes = code('lib/account/writes.ts')
     expect(writes.match(/method: '[A-Z]+'/g)).toEqual(["method: 'POST'"])
     const addresses = writes.match(/['`]\/api\/[^'`]*['`]/g) ?? []
-    expect(addresses).toHaveLength(13)
+    // W92h: the 13 before it, and the card's two.
+    expect(addresses).toHaveLength(15)
+    expect(addresses.slice(-2)).toEqual(["'/api/v1/customer/card/setup'", "'/api/v1/customer/card'"])
     for (const address of addresses) expect(address).toMatch(/^['`]\/api\/v1\/customer\//)
   })
 

@@ -9,10 +9,15 @@
 // `membership_changes` (staff's kind for the same Stripe changes, W40): Cancel membership (its quote too) and Keep my
 // membership. Off, each answers ACCOUNT_PATH_OFF from its gate in the same way, naming the kinds that are off; the
 // Membership page and the Dashboard still read.
+//
+// W92h (L-A2): the customer's own card presses are off unless ORDER_SWITCH names `customer_cards` and `card_moves` (the
+// desk's kind for the same rule, W42): Update card and Add card (the card-save's setup, and the save). Off, each answers
+// ACCOUNT_PATH_OFF from its gate in the same way, naming the kinds that are off, with nothing asked of Stripe.
 import 'server-only'
 import type { ApiError } from '@/server/http/errors'
 import { kindsOn } from '@/server/rules/orders/order-switch'
 import { accountRefusal, ACCOUNT_WORDS } from './account-words'
+import { cardRefusal, CUSTOMER_CARD_WORDS } from './card-words'
 import { CUSTOMER_MEMBERSHIP_WORDS } from './membership-words'
 
 /** ACCOUNT_PATH_OFF when `customer_details` is off, else null. */
@@ -41,5 +46,22 @@ export function customerMembershipsPathOff(switchValue: string | undefined | nul
 /** W92g: the membership routes' gate (the quote's too), as `customerDetailsGate`. */
 export async function customerMembershipsGate(): Promise<void> {
   const off = customerMembershipsPathOff(process.env.ORDER_SWITCH)
+  if (off) throw off
+}
+
+/** W92h: the kinds the website's card presses need: their own, and the desk's for the same rule and card steps. */
+export const CUSTOMER_CARD_KINDS = ['customer_cards', 'card_moves'] as const
+
+/** ACCOUNT_PATH_OFF when either is off (`kinds`: the ones off, in that order), else null. */
+export function customerCardsPathOff(switchValue: string | undefined | null): ApiError | null {
+  const on = kindsOn(switchValue)
+  const off = CUSTOMER_CARD_KINDS.filter((kind) => !on.has(kind))
+  if (off.length === 0) return null
+  return cardRefusal('ACCOUNT_PATH_OFF', 'switched_off', CUSTOMER_CARD_WORDS.switchedOff, { kinds: off })
+}
+
+/** W92h: the two card routes' gate, as `customerDetailsGate`. */
+export async function customerCardsGate(): Promise<void> {
+  const off = customerCardsPathOff(process.env.ORDER_SWITCH)
   if (off) throw off
 }

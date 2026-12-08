@@ -58,8 +58,13 @@ export type CardBilling = { name: string; postcode: string }
  * What Stripe.js answered. The page settles whatever this says. `cardWords`: Stripe's own words for a card it refused
  * or couldn't read ("Your card was declined."), shown under the card fields; null when it went through, when the
  * customer gave up, or when there are no words of the card's own.
+ *
+ * W92h: `setupIntentId`, a card-save's id ("seti_...") whenever Stripe was asked to confirm one, whatever it answered:
+ * the id in Stripe's answer, else the one the client secret starts with (lib/checkout/stripe.ts, `setupIntentIdOf`). The
+ * account's Update card and Add card give it to the Worker, which reads Stripe itself to learn how the card-save ended.
+ * Left out for a payment, and when nothing was given to Stripe at all.
  */
-export type StripeOutcome = { cardWords: string | null }
+export type StripeOutcome = { cardWords: string | null; setupIntentId?: string }
 
 export type WalletKind = 'apple_pay' | 'google_pay'
 
@@ -119,6 +124,11 @@ export type WalletOptions = {
    * that pays; and a wallet being paid with whose button says false gives way to a card.
    */
   onShown: (shown: boolean) => void
+  /**
+   * W92h: the page's own address (a path), where Stripe would send the customer back were a redirect ever asked for
+   * (never, for a card). Left out, the checkout's.
+   */
+  returnTo?: string
 }
 
 /** The wallet button once mounted. `setAmount`: the sheet's figure follows the quote. */

@@ -1,13 +1,17 @@
 'use client'
 
-import { useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 
+import { AddCardTile } from '@/components/components/cards/AddCardTile'
 import { SavedCard } from '@/components/components/cards/SavedCard'
 import { ToastHost, useToast, type ToastMessage } from '@/components/components/feedback/Toast'
+import { useAccount } from '@/components/frame/useAccount'
 import { Button, SecondaryButton } from '@/components/ui/buttons/Button'
 import { TextInput } from '@/components/ui/form-controls/Field'
 import type { CustomerDetailsOutput } from '@/contracts/checkout'
+import type { CustomerCardSaveOutput } from '@/contracts/customer-account'
 import { ACCOUNT_ASKS, type AccountAsks } from '@/lib/account/api'
+import { cardRecurringOf, cardSavedToast, type CardPopupMode } from '@/lib/account/card'
 import {
   addressFormOf,
   addressInputOf,
@@ -21,11 +25,13 @@ import {
   type DetailsForm,
 } from '@/lib/account/details'
 import { DETAILS_PRESSES, type DetailsPresses } from '@/lib/account/presses'
-import { ACCOUNT_DETAILS_COPY as COPY } from '@/lib/account/words'
+import { ACCOUNT_CARD_COPY as CARD, ACCOUNT_DETAILS_COPY as COPY } from '@/lib/account/words'
 import { ACCOUNT_WRITES, type AccountWrites } from '@/lib/account/writes'
+import type { PaymentSeam, RecurringRequest } from '@/lib/checkout/payment-seam'
 
-import { Fault, HeadingKeepsFocus, Loading } from './account-parts'
-import { failedToast, useAccountPress } from './useAccountPress'
+import { Fault, focusHeading, HeadingKeepsFocus, Loading, PressLink } from './account-parts'
+import { CardPopup } from './CardPopup'
+import { failedToast, loginToken, useAccountPress } from './useAccountPress'
 import { useAccountRead } from './useAccountRead'
 
 type Errors<Form> = Partial<Record<keyof Form, string>>
@@ -187,25 +193,60 @@ function AddressSection({ details, onSaved, show, press, writes }: SectionProps)
  * Figma's SavedCardsSection (Personal info 1062:7950; No saved cards 1180:23182): "Saved card" in Label 12; 16px under
  * it the card (SavedCard) in a list of three columns 8px apart from a width of 560px (one under it, as the phone draws
  * it); 16px under that its note in Copy 12 Text/Muted Primary. G14: one card a customer, so Add card only when there is
- * none (1180:23182's tile); both presses are W92h's (DETAILS_PRESSES), with the note's "Replace it at any time.".
+ * none (1180:23182's tile, AddCardTile, where the card would be, its note still under it as drawn).
+ *
+ * W92h: both presses are built (DETAILS_PRESSES.replaceCard), with the note's "Replace it at any time.": Replace card
+ * (on the SavedCard) and Add card (in the tile) open the page's card popup (`onCard`). W92e2: neither can be pressed
+ * while another of the page's presses is on its way (`unavailable`).
  */
-function SavedCardSection({ details, presses }: { details: CustomerDetailsOutput; presses: DetailsPresses }) {
+function SavedCardSection({ details, presses, onCard, unavailable }: { details: CustomerDetailsOutput; presses: DetailsPresses; onCard: () => void; unavailable: boolean }) {
   const card = savedCardView(details.savedCard)
+  // A press that only opens the popup is never on its way itself.
+  const press = (words: string) => (
+    <PressLink onPress={onCard} busy={false} unavailable={unavailable} busyWords="">
+      {words}
+    </PressLink>
+  )
   return (
     <section data-account-section="card" aria-labelledby="account-card" className="@container flex w-full flex-col items-start gap-16">
       <h2 id="account-card" className="text-label-12 text-text-primary">
         {COPY.savedCard}
       </h2>
-      {card ? (
+      {card || presses.replaceCard ? (
         <ul className="grid w-full grid-cols-1 gap-8 @min-[560px]:grid-cols-3">
-          <li>
-            <SavedCard card={card} />
-          </li>
+          <li>{card ? <SavedCard card={card} actions={presses.replaceCard ? press(CARD.replaceCard) : null} /> : <AddCardTile>{press(CARD.addCard)}</AddCardTile>}</li>
         </ul>
       ) : null}
       <p className="text-copy-12 text-text-muted-primary">{card ? (presses.replaceCard ? `${COPY.cardNote} ${COPY.replaceAnyTime}` : COPY.cardNote) : COPY.noCard}</p>
     </section>
   )
+}
+
+/**
+ * W92h: what Apple Pay is told of a member's renewals (lib/account/card.ts, `cardRecurringOf`), for the card popup.
+ * Personal info doesn't hold the memberships, so they are read when the popup is first opened (`wanted`), and again at
+ * a later opening if that read gave no answer. A customer whose menu has no Membership has none (null, nothing is
+ * read). Undefined until it is known: the popup offers no wallet until then (a typed card needs nothing of it).
+ */
+function useCardRecurring(wanted: boolean, member: boolean, ask: AccountAsks['memberships'], token: () => Promise<string | null>): RecurringRequest | null | undefined {
+  const [read, setRead] = useState<RecurringRequest | null | undefined>(undefined)
+  const known = read !== undefined
+  useEffect(() => {
+    if (!wanted || !member || known) return
+    let stopped = false
+    void (async () => {
+      const login = await token().catch(() => null)
+      const answer = login ? await ask(login) : null
+      if (stopped || answer?.kind !== 'answer') return
+      setRead(cardRecurringOf(answer.answer.memberships, window.location.origin))
+    })()
+    return () => {
+      stopped = true
+    }
+    // The read and the token are the page's own for its whole life (a story's are made once).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wanted, member, known])
+  return member ? read : null
 }
 
 /**
@@ -216,25 +257,77 @@ function SavedCardSection({ details, presses }: { details: CustomerDetailsOutput
  * (W92e2: State=disabled), so none is lost unseen. While `customer_details` is off, every press is refused in the
  * Worker's words (L-A2). W92e4: once read, the form's heading takes the focus from the one shown while it was read, if
  * that had it (HeadingKeepsFocus).
+ *
+ * W92h: Replace card (a card saved) and Add card (none, G14) open the card popup (CardPopup: Update card, Add card).
+ * Once the card is saved the popup closes, the new card shows at once (its brand, last four and expiry, from the
+ * Worker's answer) and the toast says so ("Card replaced", "Card added"; with the Worker's words after it while a
+ * membership's renewals are still being moved to the card). A save with no answer may have gone through: the saved card
+ * is read again behind the popup. While `customer_cards` is off, Save card is refused in the Worker's words. Once a card
+ * is added its tile (and Add card) is gone, so the Saved card heading takes the focus as the popup closes.
  */
 export function AccountDetails({
   token,
   ask = ACCOUNT_ASKS.details,
+  askMemberships = ACCOUNT_ASKS.memberships,
   writes = ACCOUNT_WRITES,
   presses = DETAILS_PRESSES,
+  cardSeam,
 }: {
   /** The login's token (Supabase's); a story gives its own. */
   token?: () => Promise<string | null>
   ask?: AccountAsks['details']
+  /** W92h: the memberships, for what Apple Pay is told of a member's renewals when the card popup opens. */
+  askMemberships?: AccountAsks['memberships']
   writes?: AccountWrites
   presses?: DetailsPresses
+  /** W92h: Stripe for the card popup (the checkout's, lib/checkout/stripe.ts); a story gives a fake. */
+  cardSeam?: PaymentSeam
 }) {
+  const account = useAccount()
   const { state, retry } = useAccountRead(ask, 'details', token)
   const [saved, setSaved] = useState<CustomerDetailsOutput | null>(null)
   const details = saved ?? (state.status === 'answer' ? state.answer : null)
   const { toast, show, close } = useToast()
   const press = useAccountPress(token)
   const page = useRef<HTMLDivElement>(null)
+
+  // --- W92h: the card popup.
+  const [cardOpen, setCardOpen] = useState(false)
+  const member = account.state.status === 'signed_in' && account.state.me.sections.includes('membership')
+  const recurring = useCardRecurring(cardOpen, member, askMemberships, token ?? loginToken)
+  const cardMode: CardPopupMode = details?.savedCard ? 'update' : 'add'
+  // `mode`: the popup the customer opened (a save with no answer, read again behind the popup, may already show the card
+  // they added: the toast still says "Card added").
+  const onCardSaved = (answer: CustomerCardSaveOutput, mode: CardPopupMode) => {
+    setCardOpen(false)
+    if (details) setSaved({ ...details, savedCard: answer.card })
+    show({ tone: 'success', words: cardSavedToast(mode, answer) })
+  }
+  // When the popup closes it gives the focus back to the press that opened it (an effect of the popup's, run before the
+  // page's). Add card goes with its tile once a card is saved (and when the card read again behind the popup shows
+  // one): with no press to go back to, the Saved card heading takes the focus (by script only), rather than the page
+  // losing it as the popup slides away.
+  const wasCardOpen = useRef(false)
+  useEffect(() => {
+    const was = wasCardOpen.current
+    wasCardOpen.current = cardOpen
+    if (!was || cardOpen) return
+    const active = document.activeElement
+    if (active instanceof HTMLElement && active !== document.body && !active.closest('[data-card-popup]')) return
+    const heading = page.current?.querySelector('#account-card')
+    if (heading instanceof HTMLElement) focusHeading(heading)
+  }, [cardOpen])
+  /** The saved card as the Worker has it now, and nothing else of the read (the forms keep what is typed in them). */
+  const readCardAgain = async () => {
+    const login = await (token ?? loginToken)().catch(() => null)
+    const read = login ? await ask(login) : null
+    if (read?.kind !== 'answer') return
+    const { savedCard } = read.answer
+    setSaved((now) => {
+      const shown = now ?? details
+      return shown ? { ...shown, savedCard } : now
+    })
+  }
 
   return (
     <div ref={page} data-account-details={details ? 'answer' : state.status} className="flex flex-col items-start gap-64">
@@ -243,7 +336,7 @@ export function AccountDetails({
         <>
           <PersonalDetailsSection details={details} onSaved={setSaved} show={show} press={press} writes={writes} presses={presses} />
           <AddressSection details={details} onSaved={setSaved} show={show} press={press} writes={writes} />
-          <SavedCardSection details={details} presses={presses} />
+          <SavedCardSection details={details} presses={presses} onCard={() => setCardOpen(true)} unavailable={press.busy !== null} />
         </>
       ) : (
         <div className="flex flex-col items-start gap-16">
@@ -252,6 +345,20 @@ export function AccountDetails({
         </div>
       )}
       <ToastHost toast={toast} onClose={close} />
+      {/* Drawn, shut, while its presses are offered, so it rises when one is pressed (nothing of Stripe's until then). */}
+      {details && presses.replaceCard ? (
+        <CardPopup
+          open={cardOpen}
+          mode={cardMode}
+          recurring={recurring}
+          calls={writes}
+          seam={cardSeam}
+          token={token}
+          onClose={() => setCardOpen(false)}
+          onSaved={onCardSaved}
+          onStale={() => void readCardAgain()}
+        />
+      ) : null}
     </div>
   )
 }

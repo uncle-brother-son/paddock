@@ -53,10 +53,17 @@
 // (orders/membership.ts), which makes a new subscription with its card. W42a: with `card_moves` on, the order's T2
 // then leaves a card step for it against the customer's saved card, so it is held to that card like any other.
 // Nothing else in the Worker sends `default_payment_method` to a subscription (saved-card.test.ts holds the list).
+//
+// W92h (the W92 plan's surprise 2; R4): the website's Update card and Add card run this same rule with the customer as
+// the actor (server/rules/customer/card.ts). Two things are its own, both given in the options, and the desk's press
+// gives neither, so the desk is as it was: the card is one entered online, which the reader's reading below refuses
+// (it saves only the card Stripe generates from a tap), so the website reads it itself (`resolveOnlineCard`) and gives
+// it (`card`); and a K1 the database rolled back is answered as a definite refusal (`notSaved`), so the page's next
+// press has a new key (as W40's `notWritten`). K1, FB17's check under its lock, the card steps and the sends are the same.
 import 'server-only'
 import type { SavedCardRouteOutput, SaveCustomerCardInput, SaveCustomerCardOutput } from '@/contracts'
 import { audit } from '@/server/audit'
-import type { Db, Tx } from '@/server/db'
+import { DbCommitUnknownError, DbError, inOpenTransaction, isDeadlock, postgresRefusal, type Db, type Tx } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import { accountRefusal } from '@/server/rules/account/refusal'
 import type { StepBy } from '@/server/rules/memberships/left'
@@ -77,6 +84,18 @@ export interface ReplaceCardOptions {
   requestId: string
   /** The press's deadline, from the request's start: every Stripe call ends by it, and one with too little time left isn't made. */
   timing?: StripeTiming
+  /**
+   * W92h: the card, already read, when it wasn't tapped on the reader: the website's, entered online and read by
+   * `resolveOnlineCard` (customer/card.ts). None (the desk): the reader's reading of the tap (`resolveSavedCard`), which
+   * refuses a card entered online. Either way a card that can't be charged later is refused here, and K1 checks whose it is.
+   */
+  card?: ResolvedCard
+  /**
+   * W92h (as W40's `notWritten`, memberships/cancel.ts): the website's press. K1 is run once more after a deadlock (it
+   * calls nothing outside the database, so a rerun is a fresh start), and a database failure that rolled it back is
+   * answered with this: a definite refusal, nothing saved. None (the desk): the failure as it comes.
+   */
+  notSaved?: (logDetail: string) => ApiError
 }
 
 /** What K1 wrote: the customer's row, and the card step left for each live subscription. */
@@ -128,6 +147,30 @@ async function saveAndLeave(tx: Tx, customerId: string, card: ResolvedCard, sour
   return { row, left: { customerId: row.id, stripeCustomerId: before.stripe_customer_id, paymentMethodId: card.paymentMethodId, steps } }
 }
 
+const explain = (err: unknown): string => (err instanceof Error ? `${err.name}: ${err.message}` : String(err))
+
+/**
+ * K1's transaction. W92h: with `notSaved` (the website's press), W40's inM1 pattern: run once more after a deadlock,
+ * and a database failure that rolled it back answered with `notSaved`. A refusal of the rule's own, a COMMIT with no
+ * answer (the card may be saved) and anything not the database's pass as they came. Only in a transaction it opened
+ * itself: in one it joined, the failure is the caller's.
+ */
+async function inK1<T>(db: Db, options: ReplaceCardOptions, work: (tx: Tx) => Promise<T>): Promise<T> {
+  const notSaved = options.notSaved
+  if (!notSaved || inOpenTransaction(db)) return db.transaction(work)
+  try {
+    try {
+      return await db.transaction(work)
+    } catch (err) {
+      if (!isDeadlock(err)) throw err
+      return await db.transaction(work)
+    }
+  } catch (err) {
+    if (err instanceof ApiError || err instanceof DbCommitUnknownError || !(err instanceof DbError || postgresRefusal(err))) throw err
+    throw notSaved(`K1 rolled back: ${explain(err)}`)
+  }
+}
+
 /**
  * saveCustomerCardOnFile. The checks of what was sent, the reading of the tap and the refusal of a card that can't be
  * charged later are the old function's, word for word (`saveCustomerCard`, W11's port, until W68).
@@ -140,17 +183,22 @@ export async function replaceCustomerCard(db: Db, stripe: StripeClient, input: S
   const source: CardSource = paymentIntentId ? { paymentIntentId } : { setupIntentId: setupIntentId as string }
 
   let card: ResolvedCard
-  try {
-    card = await resolveSavedCard(stripe, source, () => sendOptions(options.timing))
-  } catch (err) {
-    if (!(err instanceof SavedCardError)) throw err
-    throw new ApiError(err.message.startsWith('No payment method') ? 'VALIDATION' : 'INTERNAL', err.message)
+  if (options.card) {
+    // W92h: read by the caller (the website's card, entered online).
+    card = options.card
+  } else {
+    try {
+      card = await resolveSavedCard(stripe, source, () => sendOptions(options.timing))
+    } catch (err) {
+      if (!(err instanceof SavedCardError)) throw err
+      throw new ApiError(err.message.startsWith('No payment method') ? 'VALIDATION' : 'INTERNAL', err.message)
+    }
   }
   if (!card.reusable) throw new ApiError('VALIDATION', notReusableMessage(source, card.paymentMethodId))
   if (!UUID.test(customerId)) throw new ApiError('NOT_FOUND', 'Customer not found')
 
   const by: StepBy = { actor: options.actor, requestId: options.requestId }
-  const saved = await db.transaction((tx) => saveAndLeave(tx, customerId, card, source, by))
+  const saved = await inK1(db, options, (tx) => saveAndLeave(tx, customerId, card, source, by))
 
   const sent = await sendCardSteps(db, stripe, saved.left, { ...by, timing: options.timing })
   return { ...saved.row, membershipsMoved: sent.moved, membershipsToMove: sent.toMove }

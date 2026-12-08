@@ -1,11 +1,13 @@
-import type { CustomerMembershipCancelOutput, CustomerMembershipCancelQuote, CustomerMembershipKeepOutput, CustomerResendOutput } from '@/contracts/customer-account'
+import type { CustomerCardSaveOutput, CustomerCardSetupOutput, CustomerMembershipCancelOutput, CustomerMembershipCancelQuote, CustomerMembershipKeepOutput, CustomerResendOutput } from '@/contracts/customer-account'
 import type { CustomerBookingCancelOutput, CustomerBookingCancelQuote, CustomerEventCancelOutput, CustomerEventCancelQuote } from '@/contracts/customer-cancels'
 import type { AccountWrite, AccountWrites } from '@/lib/account/writes'
+import type { StripeOutcome } from '@/lib/checkout/payment-seam'
 
 // W92e: the account's presses as a story gives them (lib/account/writes.ts, `AccountWrites`): each answers at once.
 // W92f: and the cancel's, for the samples' bookings (sample-bookings.ts), in the Worker's words
 // (server/rules/customer/cancel-words.ts). W92g: and the membership's cancel and keep, for the samples' memberships
-// (sample-memberships.ts), in the Worker's words (server/rules/customer/membership-words.ts).
+// (sample-memberships.ts), in the Worker's words (server/rules/customer/membership-words.ts). W92h: and Update card's
+// and Add card's two presses, in the Worker's words (server/rules/customer/card-words.ts).
 
 /** A resend that went: the Worker's answer. */
 export const SENT: AccountWrite<CustomerResendOutput> = { kind: 'done', answer: { status: 'sent' } }
@@ -33,6 +35,8 @@ export const NO_WRITES: AccountWrites = {
   membershipCancelQuote: NO_ANSWER,
   membershipCancel: NO_ANSWER,
   membershipKeep: NO_ANSWER,
+  cardSetup: NO_ANSWER,
+  cardSave: NO_ANSWER,
 }
 
 /**
@@ -217,3 +221,31 @@ export const MEMBERSHIP_NOT_FOUND = refused('We couldn’t find that membership.
 export const MEMBERSHIP_TRY_AGAIN = refused('Nothing has changed. Please try again.', 'try_again')
 /** While `customer_memberships` (or staff's `membership_changes`) is off: the quote and both presses refuse so. */
 export const MEMBERSHIPS_OFF = refused('Sorry, we can’t make this change online right now. Please try again later.', 'switched_off')
+
+// --- W92h: Update card and Add card.
+
+/** What the first press answers: a card-save's client secret, in Stripe's shape (the card-save's id, then its secret). */
+export const CARD_SETUP: CustomerCardSetupOutput = { clientSecret: 'seti_story1_secret_story' }
+
+/**
+ * What Stripe's form answers once it has confirmed the card with that secret (components/checkout/sample-payment.ts, a
+ * story's `card` or `wallet`): no words of the bank's, and the card-save's id, which the page gives the Worker.
+ */
+export const CARD_CONFIRMED: StripeOutcome = { cardWords: null, setupIntentId: 'seti_story1' }
+
+/** The bank refused the card, in Stripe's own words: nothing is sent to the Worker. */
+export const CARD_DECLINED: StripeOutcome = { cardWords: 'Your card was declined.', setupIntentId: 'seti_story1' }
+
+/** What the save answers: the card now saved (Personal info shows it at once), every live membership moved to it. */
+export const CARD_SAVED: CustomerCardSaveOutput = { card: { brand: 'mastercard', last4: '4444', expMonth: 4, expYear: 2030 }, confirming: null }
+
+/** The same when a membership's renewals couldn't be moved to it yet (the automatic check sends it again). */
+export const CARD_SAVED_CONFIRMING: CustomerCardSaveOutput = { ...CARD_SAVED, confirming: MEMBERSHIP_CONFIRMING }
+
+/** The save's refusals, in the Worker's words; nothing is saved by any of them. */
+export const CARD_NOT_FOUND = refused('We couldn’t find that card. Nothing has changed. Please try again.', 'card_not_found')
+export const CARD_NOT_CONFIRMED = refused('We couldn’t confirm this card with your bank, so it hasn’t been saved. Please try again, or use a different card.', 'not_confirmed')
+export const CARD_NOT_REUSABLE = refused('This card can’t be used for future payments, so it hasn’t been saved. Please use a different card.', 'not_reusable')
+export const CARD_TRY_AGAIN = refused('We couldn’t save your card just now. Nothing has changed. Please try again.', 'try_again')
+/** While `customer_cards` (or staff's `card_moves`) is off: both presses refuse so. */
+export const CARDS_OFF = refused('Sorry, we can’t make this change online right now. Please try again later.', 'switched_off')

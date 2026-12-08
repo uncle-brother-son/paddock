@@ -169,7 +169,8 @@ export async function pruneClientSecrets(db: Queryable): Promise<number> {
              OR endpoint LIKE 'POST /api/v1/staff/bookings/%/settle'
              OR endpoint LIKE 'POST /api/v1/staff/bookings/%/guests'
              -- W89c: the website's order keeps its PaymentIntent's secret too (data, payment, clientSecret).
-             OR endpoint IN ('POST /api/v1/customer/orders', 'POST /api/v1/shop/orders'))
+             -- W92h: the account's card-save keeps its SetupIntent's (data, clientSecret).
+             OR endpoint IN ('POST /api/v1/customer/orders', 'POST /api/v1/shop/orders', 'POST /api/v1/customer/card/setup'))
         AND created_at < now() - make_interval(mins => $1)
         AND (response #> '{data,pendingReaderPayment,clientSecret}' IS NOT NULL OR response #> '{data,clientSecret}' IS NOT NULL
              OR response #> '{data,payment,clientSecret}' IS NOT NULL)

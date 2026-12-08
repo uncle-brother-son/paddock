@@ -30,9 +30,14 @@ export type StatView = { key: string; kind: 'store_credit' | 'membership' | 'pas
 
 /**
  * An AttentionCard's button: a link (Book a Session), or a press, shown only once its slice has built it (WQ198). W92g:
- * Keep my membership (`keep`, for its membership) is built; the others (`press`) do nothing yet (W92h, W92n).
+ * Keep my membership (`keep`, for its membership) is built. W92h: a failed payment's Update card and a card expiring's
+ * Replace card (`card`) open the Update card popup. Pay now (`press`) does nothing yet (W92n).
  */
-export type AttentionActionView = { kind: 'link'; label: string; href: string } | { kind: 'keep'; label: string; membershipId: string } | { kind: 'press'; label: string }
+export type AttentionActionView =
+  | { kind: 'link'; label: string; href: string }
+  | { kind: 'keep'; label: string; membershipId: string }
+  | { kind: 'card'; label: string }
+  | { kind: 'press'; label: string }
 
 /** Figma's AttentionCard (1236:4120): its title (Label 12), its message (Copy 12) and one button. */
 export type AttentionCardView = { key: string; kind: CustomerAttention['kind']; title: string; message: string; action: AttentionActionView | null }
@@ -128,6 +133,8 @@ const cardName = (card: { brand: string | null; last4: string }): string => card
 
 export function attentionCard(item: CustomerAttention, presses: DashboardPresses): AttentionCardView {
   const press = (built: boolean, label: string): AttentionActionView | null => (built ? { kind: 'press', label } : null)
+  /** W92h: a press that opens the Update card popup. */
+  const cardPress = (built: boolean, label: string): AttentionActionView | null => (built ? { kind: 'card', label } : null)
   switch (item.kind) {
     case 'payment_failed':
       return {
@@ -136,7 +143,7 @@ export function attentionCard(item: CustomerAttention, presses: DashboardPresses
         title: COPY.membershipPaymentFailed,
         // The Membership card's first line (what wasn't taken, Stripe's next try); its bookings to pay are items of their own.
         message: failedPaymentLines(item.paymentFailed, presses.membership)[0] ?? '',
-        action: press(presses.membership.updateCard, MEMBERSHIP.updateCard(item.card?.last4 ?? null)),
+        action: cardPress(presses.membership.updateCard, MEMBERSHIP.updateCard(item.card?.last4 ?? null)),
       }
     case 'payment_needed':
       return {
@@ -153,7 +160,7 @@ export function attentionCard(item: CustomerAttention, presses: DashboardPresses
         kind: item.kind,
         title: item.expired ? COPY.cardExpired : COPY.cardExpiring,
         message: item.expired ? COPY.cardExpiredAt(cardName(item), month) : COPY.cardExpires(cardName(item), month),
-        action: press(presses.membership.updateCard, COPY.replaceCard),
+        action: cardPress(presses.membership.updateCard, COPY.replaceCard),
       }
     }
     case 'pass_expiring':

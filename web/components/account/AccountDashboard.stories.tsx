@@ -3,6 +3,7 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { ReactNode } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
+import { fakeStripe } from '@/components/checkout/sample-payment'
 import { AccountContext, type Account } from '@/components/frame/useAccount'
 import type { CustomerDashboardOutput, CustomerMembershipKeepOutput } from '@/contracts/customer-account'
 import type { AccountSection } from '@/contracts/sign-in'
@@ -20,8 +21,9 @@ import { MEMBERSHIP_KEEP_STRIPE_REFUSED, MEMBERSHIP_KEPT, NO_WRITES } from './sa
 // W92d: the account's Dashboard (Figma 02 Designs - Stage 1, Light: Dashboard (Full) 1080:7833, on a phone 1231:25956;
 // Dashboard (Sparse) 1231:27378, on a phone 1231:28363) inside the account's layout, with Figma's samples
 // (components/account/sample-dashboard.ts) and what Figma doesn't draw. Money as the site writes it (WQ123): "£30" for
-// Figma's "£30.00". W92g built Keep my membership (Membership ending's button; its stories are at the end); the other
-// presses aren't built yet (W92h, W92n): the "as drawn" stories turn them on to show where they go, and press nothing.
+// Figma's "£30.00". W92g built Keep my membership (Membership ending's button; its stories are at the end); W92h built
+// Replace card and Update card (they open the Update card popup: AccountCard.stories.tsx). Pay now isn't built yet
+// (W92n): the "as drawn" stories turn it on to show where it goes, and press nothing.
 
 const signedIn = (sections: AccountSection[]): Account => ({
   state: { status: 'signed_in', me: { firstName: 'Bob', email: 'bob@gmail.com', sections } },
@@ -31,8 +33,10 @@ const signedIn = (sections: AccountSection[]): Account => ({
 
 const TOKEN = async (): Promise<string> => 'story-login'
 const PICTURES = async (): Promise<OrderPictures> => SAMPLE_ACCOUNT_PICTURES
-/** Every press as drawn (W92g's Keep my membership is built; the others not: lib/account/presses.ts). */
+/** Every press as drawn (W92g's Keep my membership and W92h's card presses are built; Pay now not: lib/account/presses.ts). */
 const AS_DRAWN: DashboardPresses = { account: { cancel: true, move: true, payBooking: true }, membership: { updateCard: true, cancelMembership: true, keepMembership: true, payNow: true } }
+/** W92h: the card popup's Stripe (never asked for here: the popup stays shut). */
+const NO_STRIPE = fakeStripe()
 
 /** The account's layout with the customer's menu (the answer's sections, as W85a's who am I gives them). */
 function Page({ sections, children }: { sections: AccountSection[]; children: ReactNode }) {
@@ -62,7 +66,7 @@ type Device = 'desktop' | 'mobile' | 'w320' | 'tablet' | 'w1024'
 const shown = (answer: CustomerDashboardOutput, device: Device = 'desktop', presses?: DashboardPresses) => ({
   render: () => (
     <Page sections={answer.sections}>
-      <AccountDashboard askPictures={PICTURES} token={TOKEN} ask={answered(answer)} writes={NO_WRITES} {...(presses ? { presses } : {})} />
+      <AccountDashboard askPictures={PICTURES} token={TOKEN} ask={answered(answer)} writes={NO_WRITES} cardSeam={NO_STRIPE} {...(presses ? { presses } : {})} />
     </Page>
   ),
   globals: { viewport: { value: device, isRotated: false } },
@@ -118,9 +122,9 @@ const FULL_INFO = [
 
 /**
  * Dashboard (Full), 1080:7833: "Hey Bob", then 24 apart: the StatList (three Stats in a row of thirds, 8 apart), Needs
- * your attention (L-A14: the card before the pass, where Figma draws the pass first; Replace card is not built yet, W92h:
- * its words alone), Your next visit ("In 2 days"), Your next event, and Your Info beside Your Preferences (halves, 8
- * apart, one height, their Edit buttons level).
+ * your attention (L-A14: the card before the pass, where Figma draws the pass first; W92h: Card expiring has Replace
+ * card), Your next visit ("In 2 days"), Your next event, and Your Info beside Your Preferences (halves, 8 apart, one
+ * height, their Edit buttons level).
  */
 export const Full: Story = {
   name: 'Dashboard (Full)',
@@ -163,7 +167,12 @@ export const Full: Story = {
     const [card, pass] = cards as [HTMLElement, HTMLElement]
     await expect(within(card).getByRole('heading', { level: 3, name: 'Card expiring' })).toBeVisible()
     await expect(within(card).getByText('Your Visa •••• 1234 expires at the end of March.')).toBeVisible()
-    await expect([within(card).queryAllByRole('button'), within(card).queryAllByRole('link')]).toEqual([[], []])
+    await expect([within(card).queryAllByRole('button').map((button) => button.textContent), within(card).queryAllByRole('link')]).toEqual([['Replace card'], []])
+    // W92h: the card popup is drawn shut, with nothing in it yet, and nothing of Stripe's asked for.
+    const popup = the(canvasElement, '[data-card-popup="popup"]')
+    await expect(getComputedStyle(popup).visibility).toBe('hidden')
+    await expect(popup.querySelector('[data-card-popup="methods"]')).toBeNull()
+    await expect(NO_STRIPE.made).toEqual({ apple_pay: 0, google_pay: 0 })
     // Book a Session at the right, 16 from the edge, centred on the words (Device=desktop).
     const book = within(pass).getByRole('link', { name: 'Book a Session' })
     await expect(book).toHaveAttribute('href', '/book')
@@ -243,10 +252,10 @@ export const FullMobile: Story = {
   },
 }
 
-/** The presses as drawn (not built: W92h): Replace card at the right of Card expiring, as Book a Session. */
+/** The presses as drawn (W92h: built): Replace card at the right of Card expiring, as Book a Session. */
 export const FullAsDrawn: Story = {
-  name: 'Dashboard (Full), the presses as drawn (not built)',
-  ...shown(FULL_DASHBOARD, 'desktop', AS_DRAWN),
+  name: 'Dashboard (Full), the presses as drawn',
+  ...shown(FULL_DASHBOARD),
   play: async ({ canvasElement }) => {
     await drawn(canvasElement)
     const card = the(canvasElement, '[data-attention-card="card_expiring"]')
@@ -346,8 +355,9 @@ const EVERY_KIND = ['payment_failed', 'payment_needed', 'card_expiring', 'pass_e
 /**
  * Not drawn: every item that can need attention, in L-A14's order: a failed renewal (the Membership card's first line),
  * a Payment needed booking (also the next visit, tagged so), the card in its last month, a pass, a membership ending.
- * Their presses aren't built (W92h, W92n): words alone, but Book a Session and (W92g) Keep my membership. The
- * memberships' stats: unlimited with its bonus add-on credits and their reset day (W92c2a), "Payment failed", "Ends on …".
+ * Pay now isn't built (W92n): the Payment needed item's words alone; the others have their press (W92h: Update card and
+ * Replace card; Book a Session; W92g: Keep my membership). The memberships' stats: unlimited with its bonus add-on
+ * credits and their reset day (W92c2a), "Payment failed", "Ends on …".
  */
 export const EveryAttention: Story = {
   name: 'Every attention item (not drawn)',
@@ -357,13 +367,13 @@ export const EveryAttention: Story = {
     const cards = all(canvasElement, '[data-attention-card]')
     await expect(cards.map((card) => card.dataset.attentionCard)).toEqual(EVERY_KIND)
     await expect(cards.map((card) => [...card.querySelectorAll('h3, p')].map((part) => part.textContent))).toEqual([
-      ['Membership payment failed', 'We couldn’t take £45 on 12 November. We’ll try again on 13 November.'],
+      ['Membership payment failed', 'We couldn’t take £45 on 12 November. We’ll try again on 13 November. Update your card to keep your membership.'],
       ['Payment needed', 'Your Contrast Therapy booking at 10:00 - Sunday 15 November needs paying by 12:00 - Thursday 12 November.'],
       ['Card expiring', 'Your Visa •••• 1234 expires at the end of November.'],
       ['Session Pass expiring soon', 'Your Session Pass expires on 12 January 2027'],
       ['Membership ending', 'Your Core - 4 Sessions membership ends on 12 December 2026.'],
     ])
-    await expect(cards.map((card) => within(card).queryAllByRole('button').length + within(card).queryAllByRole('link').length)).toEqual([0, 0, 0, 1, 1])
+    await expect(cards.map((card) => [...card.querySelectorAll('button, a')].map((press) => press.textContent))).toEqual([['Update card (••••1234)'], [], ['Replace card'], ['Book a Session'], ['Keep my membership']])
     await expect(within(cards[4] as HTMLElement).getByRole('button', { name: 'Keep my membership' })).toBeVisible()
     const stats = all(canvasElement, '[data-stat]')
     await expect(stats.map(statWords)).toEqual([
@@ -385,7 +395,7 @@ export const EveryAttention: Story = {
   },
 }
 
-/** On a phone: the cards 358 wide, words alone but Book a Session and Keep my membership under theirs; the stats one under another. */
+/** On a phone: the cards 358 wide, each press under its words (Payment needed has none yet); the stats one under another. */
 export const EveryAttentionMobile: Story = {
   name: 'Every attention item, on a phone (not drawn)',
   ...shown(EVERY_ATTENTION, 'mobile'),
@@ -401,7 +411,7 @@ export const EveryAttentionMobile: Story = {
   },
 }
 
-/** As drawn once built: Update card (••••1234), Pay now, Replace card, Keep my membership (W92g: built), each at the card's right. */
+/** As drawn once built: Update card (••••1234) and Replace card (W92h: built), Pay now (not built), Keep my membership (W92g: built), each at the card's right. */
 export const EveryAttentionAsDrawn: Story = {
   name: 'Every attention item, the presses as drawn (not all built)',
   ...shown(EVERY_ATTENTION, 'desktop', AS_DRAWN),
@@ -535,7 +545,7 @@ const keepGoesThrough = () =>
 const keepShown = (device: Device = 'desktop') => ({
   render: () => (
     <Page sections={MEMBERSHIP_ENDING.sections}>
-      <AccountDashboard askPictures={PICTURES} token={TOKEN} ask={DASHBOARD_READ} writes={{ ...NO_WRITES, membershipKeep: KEEP_CALL }} />
+      <AccountDashboard askPictures={PICTURES} token={TOKEN} ask={DASHBOARD_READ} writes={{ ...NO_WRITES, membershipKeep: KEEP_CALL }} cardSeam={NO_STRIPE} />
     </Page>
   ),
   globals: { viewport: { value: device, isRotated: false } },

@@ -7,9 +7,9 @@
 //
 // W92d: the Dashboard's AttentionCards follow the same rule (each card shows its words; its button only once its press
 // is built): a Payment needed booking's Pay now waits for `payBooking` (W92n, paying a booking online); Replace card (a
-// card expiring) and a failed payment's Update card wait for MEMBERSHIP_PRESSES.updateCard (W92h); Keep my membership
-// (a membership cancelling) for `keepMembership` (W92g: built). A pass expiring has Book a Session, a link that is there
-// now.
+// card expiring) and a failed payment's Update card go by MEMBERSHIP_PRESSES.updateCard (W92h: built); Keep my
+// membership (a membership cancelling) by `keepMembership` (W92g: built). A pass expiring has Book a Session, a link
+// that is there now.
 
 export type AccountPresses = { cancel: boolean; move: boolean; payBooking: boolean }
 
@@ -26,23 +26,30 @@ export const ACCOUNT_PRESSES: AccountPresses = { cancel: true, move: false, payB
  * and the Dashboard's Membership ending) are built; the Worker's `customer_memberships` kind, with staff's
  * `membership_changes`, still decides (switched off, the Worker says so in its words).
  *
- * `payNow` is W92i's (pay a failed renewal now): not drawn (G7), and nothing reads it yet. Q-A3 decides whether it is
- * Update card's words on a failed payment ("Save card and pay £45", the plan's recommendation) or a press of its own.
+ * W92h: Update card is built (the card popup, components/account/CardPopup.tsx: on the Membership card, and on the
+ * Dashboard's failed payment and card expiring items), with a failed payment's "Update your card to keep your
+ * membership."; the Worker's `customer_cards` kind, with staff's `card_moves`, still decides (switched off, the Worker
+ * says so in its words when Save card is pressed).
+ *
+ * `payNow` is W92i's (pay a failed renewal now): not drawn (G7), and nothing reads it yet. Q-A3, WQ224: it is Update
+ * card's popup on a failed payment, its button reading "Save card and pay £45.00".
  */
 export type MembershipPresses = { updateCard: boolean; cancelMembership: boolean; keepMembership: boolean; payNow: boolean }
 
-export const MEMBERSHIP_PRESSES: MembershipPresses = { updateCard: false, cancelMembership: true, keepMembership: true, payNow: false }
+export const MEMBERSHIP_PRESSES: MembershipPresses = { updateCard: true, cancelMembership: true, keepMembership: true, payNow: false }
 
 /**
- * W92e: the words on Personal info that offer presses built later, hidden with them (WQ198): "Replace it at any time."
- * after the card's note, until Replace card (W92h; with Add card, only when there is no card, G14, neither built yet);
- * the email's note ("If you change your email, we’ll send a 6-digit code…"), until Change email (W92j), the email
- * showing as a field that can't be changed until then. Save details and Save address are built (W92e). Preferences'
- * Your data (Download my data, Close my account: W92o) is not built at all (WQ198: hidden, not inert).
+ * W92e: the words on Personal info that offer presses built later, hidden with them (WQ198): the email's note ("If you
+ * change your email, we’ll send a 6-digit code…"), until Change email (W92j), the email showing as a field that can't
+ * be changed until then. Save details and Save address are built (W92e). Preferences' Your data (Download my data,
+ * Close my account: W92o) is not built at all (WQ198: hidden, not inert).
+ *
+ * W92h: Replace card is built, and with it Add card (only when there is no card, G14) and "Replace it at any time."
+ * after the card's note (`replaceCard` is all three); the Worker's `customer_cards` kind still decides, as above.
  */
 export type DetailsPresses = { replaceCard: boolean; changeEmail: boolean }
 
-export const DETAILS_PRESSES: DetailsPresses = { replaceCard: false, changeEmail: false }
+export const DETAILS_PRESSES: DetailsPresses = { replaceCard: true, changeEmail: false }
 
 /**
  * W92e: whether the guests' waiver reminders are sent (W92p, L-A13). Until they are, the WaiverNote over Resend waiver

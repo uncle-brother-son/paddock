@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { AttentionCard } from '@/components/components/cards/AttentionCard'
 import { DetailRow } from '@/components/components/cards/DetailRow'
@@ -11,32 +11,38 @@ import { ToastHost, useToast } from '@/components/components/feedback/Toast'
 import { useAccount } from '@/components/frame/useAccount'
 import { SecondaryButton } from '@/components/ui/buttons/Button'
 import { BusyNote } from '@/components/ui/Spinner'
+import type { CustomerCardSaveOutput } from '@/contracts/customer-account'
 import { ACCOUNT_ASKS, type AccountAsks } from '@/lib/account/api'
 import { pictureAskOf, pictureFor } from '@/lib/account/bookings'
+import { cardRecurringOf, cardSavedToast } from '@/lib/account/card'
 import { DASHBOARD_PRESSES, dashboardView, type AttentionActionView, type DashboardCardView, type DashboardPresses } from '@/lib/account/dashboard'
 import { keepPressOf, membershipKeptToast } from '@/lib/account/membership-cancel'
 import { ACCOUNT_BOOKINGS_COPY as BOOKINGS, ACCOUNT_MEMBERSHIP_CANCEL_COPY as CANCEL_WORDS, ACCOUNT_DASHBOARD_COPY as COPY } from '@/lib/account/words'
 import { ACCOUNT_WRITES, type AccountWrites } from '@/lib/account/writes'
+import type { PaymentSeam } from '@/lib/checkout/payment-seam'
 import type { PurchaseCardView } from '@/lib/confirmation/order'
 import type { AskPictures, OrderPictures } from '@/lib/confirmation/pictures'
 import { BOOK_ADDRESS } from '@/lib/sanity/links'
 
 import { AddToCalendar, Fault, focusHeading, Loading, SecondaryLink } from './account-parts'
+import { CardPopup } from './CardPopup'
 import { failedToast, useAccountPress } from './useAccountPress'
 import { useAccountRead, useCardPictures } from './useAccountRead'
 
 // W92d: the account's Dashboard (Figma 02 Designs - Stage 1: Dashboard (Full) 1080:7833, on a phone 1231:25956;
 // Dashboard (Sparse) 1231:27378, 1231:28363). What each part says is lib/account/dashboard.ts's, from the Worker's one
 // read; this only lays it out as drawn. W92g: Membership ending's Keep my membership is sent from here, with its toast.
+// W92h: a failed payment's Update card and a card expiring's Replace card open the Update card popup (CardPopup).
 
 /** W92g: Keep my membership, as the page gives it: sent at once; `busy`, the press on its way (W92e2: the others wait). */
 type KeepPress = { onKeep: (membershipId: string) => void; busy: string | null }
 
 /**
  * An AttentionCard's button: Book a Session (a link); Keep my membership (W92g), its button showing the loading ring
- * while it is on its way; or a press, shown once built, which does nothing yet.
+ * while it is on its way; Update card and Replace card (W92h), which open the page's card popup (`onCard`); or a press,
+ * shown once built, which does nothing yet.
  */
-function AttentionAction({ action, keep }: { action: AttentionActionView; keep: KeepPress }) {
+function AttentionAction({ action, keep, onCard }: { action: AttentionActionView; keep: KeepPress; onCard: () => void }) {
   if (action.kind === 'link') return <SecondaryLink href={action.href}>{action.label}</SecondaryLink>
   if (action.kind === 'keep') {
     const busy = keep.busy === keepPressOf(action.membershipId)
@@ -47,6 +53,13 @@ function AttentionAction({ action, keep }: { action: AttentionActionView; keep: 
         </SecondaryButton>
         <BusyNote busy={busy} words={CANCEL_WORDS.keeping} />
       </>
+    )
+  }
+  if (action.kind === 'card') {
+    return (
+      <SecondaryButton onClick={onCard} disabled={keep.busy !== null}>
+        {action.label}
+      </SecondaryButton>
     )
   }
   return <SecondaryButton>{action.label}</SecondaryButton>
@@ -123,6 +136,8 @@ type DashboardProps = {
   ask?: AccountAsks['dashboard']
   /** W92g: Keep my membership's press; a story gives its own. */
   writes?: AccountWrites
+  /** W92h: Stripe for the card popup (the checkout's, lib/checkout/stripe.ts); a story gives a fake. */
+  cardSeam?: PaymentSeam
 }
 
 /**
@@ -137,14 +152,20 @@ type DashboardProps = {
  * again (the item goes); a refusal is the Worker's words in the toast (read again: it isn't as shown), no answer the
  * page's own (pressed again, it keeps its key). When the item goes with the focus on its button, the greeting takes the
  * focus, by script only, rather than the page losing it.
+ *
+ * W92h: a failed payment's Update card and a card expiring's Replace card open the Update card popup (CardPopup; one for
+ * the page, drawn shut while an item offers it). Once the card is saved the popup closes, the toast says so ("Card
+ * replaced") and the Dashboard is read again (a card that was expiring is no longer listed; a failed payment still is:
+ * no payment is taken here). Apple Pay is told of the renewal that comes soonest (lib/account/card.ts).
  */
-export function AccountDashboard({ askPictures, token, presses = DASHBOARD_PRESSES, ask = ACCOUNT_ASKS.dashboard, writes = ACCOUNT_WRITES }: DashboardProps) {
+export function AccountDashboard({ askPictures, token, presses = DASHBOARD_PRESSES, ask = ACCOUNT_ASKS.dashboard, writes = ACCOUNT_WRITES, cardSeam }: DashboardProps) {
   const { state: account } = useAccount()
   const { state, retry, refresh } = useAccountRead(ask, 'dashboard', token)
   const view = state.status === 'answer' ? dashboardView(state.answer, presses) : null
   const pictures = useCardPictures(view ? pictureAskOf([view.nextVisit, view.nextEvent].filter(isCard)) : null, askPictures)
   const { toast, show, close } = useToast()
   const keepPress = useAccountPress(token)
+  const [cardOpen, setCardOpen] = useState(false)
   const page = useRef<HTMLDivElement>(null)
 
   // The items needing attention, once read (null while being read).
@@ -175,6 +196,20 @@ export function AccountDashboard({ askPictures, token, presses = DASHBOARD_PRESS
       })(),
   }
 
+  // W92h: the card popup, while an item offers Update card or Replace card (drawn shut, so it rises when pressed); and
+  // from its first opening on, so it slides away whole when the save takes the item that offered it off the page.
+  const offersCard = (view?.attention ?? []).some((item) => item.action?.kind === 'card')
+  const [cardUsed, setCardUsed] = useState(false)
+  const openCard = () => {
+    setCardUsed(true)
+    setCardOpen(true)
+  }
+  const onCardSaved = (saved: CustomerCardSaveOutput) => {
+    setCardOpen(false)
+    show({ tone: 'success', words: cardSavedToast('update', saved) })
+    refresh()
+  }
+
   if (account.status !== 'signed_in') return null
   return (
     <>
@@ -201,7 +236,7 @@ export function AccountDashboard({ askPictures, token, presses = DASHBOARD_PRESS
                 <ul data-attention-list="" className="flex flex-col gap-8">
                   {view.attention.map((item) => (
                     <li key={item.key}>
-                      <AttentionCard kind={item.kind} title={item.title} message={item.message} action={item.action ? <AttentionAction action={item.action} keep={keep} /> : null} />
+                      <AttentionCard kind={item.kind} title={item.title} message={item.message} action={item.action ? <AttentionAction action={item.action} keep={keep} onCard={openCard} /> : null} />
                     </li>
                   ))}
                 </ul>
@@ -232,6 +267,19 @@ export function AccountDashboard({ askPictures, token, presses = DASHBOARD_PRESS
       </div>
       {/* Outside the page's column (fixed at the window's top right, WQ210), so the column holds only the page's parts. */}
       <ToastHost toast={toast} onClose={close} />
+      {state.status === 'answer' && (offersCard || cardUsed) ? (
+        <CardPopup
+          open={cardOpen}
+          mode="update"
+          recurring={cardRecurringOf(state.answer.memberships, window.location.origin)}
+          calls={writes}
+          seam={cardSeam}
+          token={token}
+          onClose={() => setCardOpen(false)}
+          onSaved={onCardSaved}
+          onStale={refresh}
+        />
+      ) : null}
     </>
   )
 }

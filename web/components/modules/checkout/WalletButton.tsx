@@ -31,6 +31,8 @@ export type WalletButtonProps = {
   /** The order is being placed or paid: the button can't be pressed again. */
   busy: boolean
   busyWords: string
+  /** W92h: the page's own address for Stripe (lib/checkout/payment-seam.ts, `returnTo`); left out, the checkout's. */
+  returnTo?: string
 }
 
 /**
@@ -80,6 +82,7 @@ export function WalletButton(props: WalletButtonProps) {
       onConfirm: (sheet) => latest.current.onConfirm(sheet),
       onCancel: () => latest.current.onCancel(),
       onShown: (shown) => latest.current.onShown(shown),
+      ...(latest.current.returnTo ? { returnTo: latest.current.returnTo } : {}),
     })
     mounted.current = made
     return () => {

@@ -58,6 +58,11 @@ export type PaymentMethodsProps = {
    * offered: a wallet the device hasn't is not drawn at all.
    */
   wallets: readonly WalletKind[]
+  /**
+   * W92h: the line a chosen wallet shows, where the wallet's own button doesn't pay (the account's Update card and Add
+   * card only save the card). Left out, the checkout's ("Pay with Apple Pay using the button below").
+   */
+  walletLine?: (wallet: string) => string
 }
 
 /** "12 December": the agreement's renewal day, the London date the Worker gives ("2026-12-12"), with no year (as drawn). */
@@ -206,7 +211,7 @@ export function PaymentMethods(props: PaymentMethodsProps) {
           </Checkbox>,
         ]
       : []),
-    ...(wallet ? [<p key="wallet" className="text-copy-12 text-text-primary">{COPY.walletLine(wallet)}</p>] : []),
+    ...(wallet ? [<p key="wallet" className="text-copy-12 text-text-primary">{(props.walletLine ?? COPY.walletLine)(wallet)}</p>] : []),
   ]
   // A choice of ways to pay is a radio group; with one way there are no radios, so it is not called one. Either way a
   // CheckoutNotice link can still go to it.

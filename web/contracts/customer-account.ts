@@ -20,7 +20,8 @@ import { ACCOUNT_SECTIONS } from './sign-in'
 //   GET /api/v1/customer/memberships                       W92c: every membership, ended ones too
 //   GET /api/v1/customer/dashboard                         W92d: the Dashboard, in one read
 //   W92e: Personal info, Preferences and the resends (their own section, near the end)
-//   W92g: Cancel membership and Keep my membership (their own section, at the end)
+//   W92g: Cancel membership and Keep my membership (their own section, near the end)
+//   W92h: Update card and Add card (their own section, at the end)
 //
 // The customer is always the token's. Another customer's booking, one that doesn't exist, and one an unpaid checkout
 // holds (WQ103) are all not found, in the same words. Money is text in pounds and pence ("45.00"), summed by Postgres:
@@ -891,3 +892,64 @@ export const customerMembershipRefusalSchema = z.strictObject({
   quote: customerMembershipCancelQuoteSchema.optional(),
 })
 export type CustomerMembershipRefusal = z.infer<typeof customerMembershipRefusalSchema>
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Update card and Add card (W92h)
+//
+//   POST /api/v1/customer/card/setup   a card-save (Stripe's SetupIntent) for the popup's card fields or wallet button:
+//                                      its client secret, which Stripe's own form confirms the card with
+//   POST /api/v1/customer/card         the card that card-save left, saved as the customer's card, and each of their
+//                                      live memberships' renewals moved to it
+//
+// The customer is the token's: nothing in either body names one, and a body that does is refused. The card-save is made
+// for the customer's own Stripe customer (made if they have none, as the checkout makes it), cards only (Apple Pay and
+// Google Pay are cards), for use when they aren't there (a renewal). The save reads it from Stripe and refuses it unless
+// it is theirs (another customer's, and one that isn't there, are not found in the same words), Stripe confirmed it, and
+// its card can be charged later; then the desk's own rule (W42, server/rules/customers/saved-card.ts): the newest card
+// wins, each live membership is moved by a card step (sent again by the automatic check when Stripe's answer isn't
+// clear: `confirming`), and no payment is taken (Q45). A press key on each (Idempotency-Key). Off unless ORDER_SWITCH
+// names `customer_cards` and `card_moves` (ACCOUNT_PATH_OFF, reason `switched_off`, `kinds` the ones off), asked before a
+// press key is claimed. Refusals in the website's words (`customerCardRefusalSchema`); the route layer's own come as the
+// checkout's do (`websiteOrderRefusalDetailsSchema`).
+
+/** POST card/setup: nothing is sent. */
+export const customerCardSetupInputSchema = z.strictObject({})
+
+/** The card-save's client secret, for Stripe's form on the page, and nothing else (no Stripe id). */
+export const customerCardSetupOutputSchema = z.strictObject({ clientSecret: z.string() })
+export type CustomerCardSetupOutput = z.infer<typeof customerCardSetupOutputSchema>
+
+/** POST card: the card-save the page confirmed with Stripe, by the id Stripe's form answered ("seti_..."). */
+export const customerCardSaveInputSchema = z.strictObject({ setupIntentId: z.string().regex(/^seti_[A-Za-z0-9_]{1,250}$/) })
+export type CustomerCardSaveInput = z.infer<typeof customerCardSaveInputSchema>
+
+export const customerCardSaveOutputSchema = z.strictObject({
+  /** The card now saved, as GET details gives it (Personal info shows it at once): its expiry null when Stripe gave none. */
+  card: z.strictObject({ brand: z.string().nullable(), last4: z.string(), expMonth: z.number().int().nullable(), expYear: z.number().int().nullable() }),
+  /**
+   * The card is saved, and a membership's renewals couldn't be moved to it yet (Stripe refused, or its answer wasn't
+   * clear): the automatic check sends it again. The website's words to show. Null: every live membership is moved.
+   */
+  confirming: customerMembershipConfirmingSchema.nullable(),
+})
+export type CustomerCardSaveOutput = z.infer<typeof customerCardSaveOutputSchema>
+
+/**
+ * Why a W92h press was refused, with the website's words; nothing is saved by any of them:
+ * - `switched_off`: `customer_cards` or `card_moves` is off (`kinds` the ones off);
+ * - `card_not_found`: the card-save isn't this customer's, or isn't there (the same words either way);
+ * - `not_confirmed`: Stripe hasn't confirmed the card (the bank said no, or the form never finished);
+ * - `not_reusable`: the card can't be charged later (Stripe didn't keep it for that, or didn't attach it to the customer);
+ * - `try_again`: Stripe couldn't be asked or read, or the database rolled the save back: a definite refusal, so the
+ *   page's next press has a new key (only a COMMIT with no answer stays INTERNAL).
+ */
+export const CUSTOMER_CARD_REFUSALS = ['switched_off', 'card_not_found', 'not_confirmed', 'not_reusable', 'try_again'] as const
+export type CustomerCardRefusalReason = (typeof CUSTOMER_CARD_REFUSALS)[number]
+
+export const customerCardRefusalSchema = z.strictObject({
+  reason: z.enum(CUSTOMER_CARD_REFUSALS),
+  message: z.string(),
+  /** `switched_off`: the switch kinds that are off. */
+  kinds: z.array(z.string()).optional(),
+})
+export type CustomerCardRefusal = z.infer<typeof customerCardRefusalSchema>

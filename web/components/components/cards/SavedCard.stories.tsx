@@ -1,15 +1,17 @@
 import { fontOf } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
-import { expect, waitFor, within } from 'storybook/test'
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
+import { PressLink } from '@/components/account/account-parts'
 import type { SavedCardView } from '@/lib/account/details'
 
 import { SavedCard } from './SavedCard'
 
 // W92e: Figma "SavedCard" (04 Components, 1080:11873) as Personal info draws it: a third of the account's column on a
 // desktop (288 wide at 1440) and a phone's column (358), in Light. Its three drawn cards: Visa •••• 1234 expiring 08/28,
-// Mastercard •••• 9876 expiring 03/27, and the same with "Expires soon". Replace card is W92h's: none here. Not drawn:
-// "Expired", and a card whose expiry isn't known yet.
+// Mastercard •••• 9876 expiring 03/27, and the same with "Expires soon". W92h: Replace card, as each is drawn with it
+// (the last two stories; the others show the card with no press). Not drawn: "Expired", and a card whose expiry isn't
+// known yet.
 
 const WIDTHS = { desktop: 'w-[288px]', mobile: 'w-[358px]' } as const
 
@@ -113,6 +115,68 @@ export const Mobile: Story = {
   ),
   play: async (context) => {
     const card = await drawn(context, 'Visa •••• 1234', 'Expires 08/28')
+    await expect(round(box(card).width)).toEqual([358])
+  },
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// W92h: Replace card (as drawn: Link 12, Text/Muted Primary, underlined, the card's last part)
+
+const REPLACE = fn()
+/** The press as Personal info gives it (components/account/account-parts.tsx): it only opens the Update card popup. */
+const REPLACE_CARD = (
+  <PressLink onPress={REPLACE} busy={false} busyWords="">
+    Replace card
+  </PressLink>
+)
+
+/**
+ * The card with its press, once its font is in: the mark 16 in from the top and left, the two lines 8 apart, Replace
+ * card's words 16 up from the foot and 16 in; the three parts spread evenly from top to bottom (Figma's space-between).
+ */
+const drawnWithPress = async ({ canvasElement }: Parameters<Play>[0]) => {
+  const card = canvasElement.querySelector('[data-saved-card]') as HTMLElement
+  const [name, expires] = [within(card).getByText('Visa •••• 1234'), within(card).getByText('Expires 08/28')]
+  const press = within(card).getByRole('button', { name: 'Replace card' })
+  await document.fonts.ready
+  await waitFor(() => expect(document.fonts.check(fontOf(press))).toBe(true))
+  const mark = card.firstElementChild?.firstElementChild as HTMLElement
+  await expect(round(box(card).height)).toEqual(round(box(card).width / 2))
+  await expect(round(box(mark).left - box(card).left, box(mark).top - box(card).top)).toEqual([16, 16])
+  await expect(round(box(expires).top - box(name).bottom)).toEqual([8])
+  await expect(round(box(press).left - box(card).left, box(card).bottom - box(press).bottom)).toEqual([16, 16])
+  await expect(Math.abs(box(name).top - box(mark).bottom - (box(press).top - box(expires).bottom))).toBeLessThan(1)
+  // Link 12 in Text/Muted Primary, underlined: not the lines' Text/Primary.
+  await expect(getComputedStyle(press).textDecorationLine).toBe('underline')
+  await expect(getComputedStyle(press).color).not.toBe(getComputedStyle(name).color)
+  await expect(getComputedStyle(press).fontSize).toBe(getComputedStyle(name).fontSize)
+  return { card, press }
+}
+
+/** The first drawn, whole: Visa •••• 1234, Expires 08/28, Replace card. Pressed, it tells the page (which opens the popup). */
+export const ReplaceCard: Story = {
+  name: 'With Replace card (W92h)',
+  args: { actions: REPLACE_CARD },
+  play: async (context) => {
+    REPLACE.mockClear()
+    const { press } = await drawnWithPress(context)
+    await userEvent.click(press)
+    await expect(REPLACE).toHaveBeenCalledTimes(1)
+  },
+}
+
+/** On a phone: the column's width (358), the press still 16 up from the foot. */
+export const ReplaceCardMobile: Story = {
+  name: 'With Replace card, on a phone (W92h)',
+  args: { actions: REPLACE_CARD },
+  globals: { theme: 'light', viewport: { value: 'mobile', isRotated: false } },
+  render: (args) => (
+    <div className={`${WIDTHS.mobile} max-w-full`}>
+      <SavedCard {...args} />
+    </div>
+  ),
+  play: async (context) => {
+    const { card } = await drawnWithPress(context)
     await expect(round(box(card).width)).toEqual([358])
   },
 }

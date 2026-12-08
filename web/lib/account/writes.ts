@@ -2,12 +2,16 @@ import type { z } from 'zod'
 
 import { customerDetailsOutputSchema, type CustomerDetailsOutput } from '@/contracts/checkout'
 import {
+  customerCardSaveOutputSchema,
+  customerCardSetupOutputSchema,
   customerMembershipCancelOutputSchema,
   customerMembershipCancelQuoteSchema,
   customerMembershipKeepOutputSchema,
   customerPreferencesSchema,
   customerResendOutputSchema,
   type CustomerAddressSaveInput,
+  type CustomerCardSaveOutput,
+  type CustomerCardSetupOutput,
   type CustomerDetailsSaveInput,
   type CustomerMembershipCancelFigures,
   type CustomerMembershipCancelOutput,
@@ -45,6 +49,11 @@ import { newPressKey } from '@/lib/press-key'
 // membership"). The cancel's quote is a GET, as the account's reads ask (no key), read as a press's answer is, so a
 // refusal comes with its words (switched off, not found); the cancel sends back the day and the payments the quote gave
 // (`confirmed`, R7); Keep sends nothing but its key.
+//
+// W92h: Update card and Add card (contracts/customer-account.ts, "Update card and Add card"): two presses, each with its
+// key. The first asks for a card-save and gets its client secret, which Stripe's own fields (or a wallet's sheet) confirm
+// the card with; the second sends the card-save's id, and the Worker reads it from Stripe before it saves the card. No
+// card detail is ever sent from here.
 
 export const ACCOUNT_WRITE_ADDRESS = {
   details: '/api/v1/customer/details',
@@ -60,6 +69,8 @@ export const ACCOUNT_WRITE_ADDRESS = {
   membershipCancelQuote: (membershipId: string): string => `/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/cancel/quote`,
   membershipCancel: (membershipId: string): string => `/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/cancel`,
   membershipKeep: (membershipId: string): string => `/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/keep`,
+  cardSetup: '/api/v1/customer/card/setup',
+  cardSave: '/api/v1/customer/card',
 } as const
 
 /**
@@ -179,6 +190,10 @@ export type AccountWrites = {
   membershipCancel: (login: string, key: string, membershipId: string, confirmed: CustomerMembershipCancelFigures) => Promise<AccountWrite<CustomerMembershipCancelOutput>>
   /** W92g: Keep my membership (a cancel still to come undone). */
   membershipKeep: (login: string, key: string, membershipId: string) => Promise<AccountWrite<CustomerMembershipKeepOutput>>
+  /** W92h: a card-save for the popup's card fields or wallet button: its client secret, for Stripe's own form. */
+  cardSetup: (login: string, key: string) => Promise<AccountWrite<CustomerCardSetupOutput>>
+  /** W92h: the card that card-save left, saved as the customer's card (its id as Stripe's form answered it). */
+  cardSave: (login: string, key: string, setupIntentId: string) => Promise<AccountWrite<CustomerCardSaveOutput>>
 }
 
 export const ACCOUNT_WRITES: AccountWrites = {
@@ -195,6 +210,8 @@ export const ACCOUNT_WRITES: AccountWrites = {
   membershipCancelQuote: (login, membershipId) => askFor(ACCOUNT_WRITE_ADDRESS.membershipCancelQuote(membershipId), login, customerMembershipCancelQuoteSchema),
   membershipCancel: (login, key, membershipId, confirmed) => press(ACCOUNT_WRITE_ADDRESS.membershipCancel(membershipId), { confirmed }, login, key, customerMembershipCancelOutputSchema),
   membershipKeep: (login, key, membershipId) => press(ACCOUNT_WRITE_ADDRESS.membershipKeep(membershipId), {}, login, key, customerMembershipKeepOutputSchema),
+  cardSetup: (login, key) => press(ACCOUNT_WRITE_ADDRESS.cardSetup, {}, login, key, customerCardSetupOutputSchema),
+  cardSave: (login, key, setupIntentId) => press(ACCOUNT_WRITE_ADDRESS.cardSave, { setupIntentId }, login, key, customerCardSaveOutputSchema),
 }
 
 /**

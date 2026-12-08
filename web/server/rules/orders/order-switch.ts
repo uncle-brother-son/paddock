@@ -81,14 +81,24 @@ import { ApiError } from '@/server/http/errors'
  * It turns nothing else on, and no other kind turns it on. No money: nothing to finish or undo once it is off.
  *
  * W92g (the W92 account plan's lead call L-A2): `customer_memberships` is the customer's own membership changes on the
- * website: Cancel membership (its quote and its press) and Keep my membership from W92g, and W92h's and W92i's card and
- * payment presses when they come. Each route under /api/v1/customer/memberships/:membershipId/ asks it in its gate
- * (server/rules/customer/account-switch.ts), before its press key is claimed, together with `membership_changes` (the
- * kind staff's cancel and undo of the same Stripe subscription need), so stopping staff's stops the website's too. Off
+ * website: Cancel membership (its quote and its press) and Keep my membership from W92g (W92h: the card presses have
+ * their own kind, `customer_cards`, below). Each route under /api/v1/customer/memberships/:membershipId/ asks it in its
+ * gate (server/rules/customer/account-switch.ts), before its press key is claimed, together with `membership_changes`
+ * (the kind staff's cancel and undo of the same Stripe subscription need), so stopping staff's stops the website's too. Off
  * until the lead adds it after batch 2's live check; off, the Membership page and the Dashboard still show and read, and
  * a press (or the cancel's quote) is refused (ACCOUNT_PATH_OFF) in the customer's words with nothing written. It turns
  * nothing else on, and no other kind turns it on. Reconcile never asks: a change left with no clear answer from Stripe is
  * still finished once the kind is off.
+ *
+ * W92h (the W92 account plan's lead call L-A2): `customer_cards` is the customer's own card presses on the website:
+ * Update card and Add card (POST /api/v1/customer/card/setup, the card-save Stripe's form confirms, and POST
+ * /api/v1/customer/card, the card it left saved by W42's rule). Each asks it in its gate
+ * (server/rules/customer/account-switch.ts), before its press key is claimed, together with `card_moves` (the kind the
+ * desk's save of a card needs: the same rule and the same card steps), so stopping the desk's stops the website's too.
+ * Off until the lead adds it after batch 3's live check; off, Personal info, the Membership page and the Dashboard still
+ * show and read, and a press is refused (ACCOUNT_PATH_OFF) in the customer's words with nothing asked of Stripe and
+ * nothing written. It turns nothing else on, and no other kind turns it on. Reconcile never asks: a membership's move
+ * to the new card left with no clear answer from Stripe is still finished once the kind is off.
  */
 export const ORDER_KINDS = [
   'no_stripe',
@@ -110,6 +120,7 @@ export const ORDER_KINDS = [
   'card_expiry_fill',
   'customer_details',
   'customer_memberships',
+  'customer_cards',
 ] as const
 export type OrderKind = (typeof ORDER_KINDS)[number]
 
@@ -123,7 +134,7 @@ export type OrderKind = (typeof ORDER_KINDS)[number]
  */
 export function orderKind(
   input: Pick<PlaceOrderInput, 'membershipPlanId' | 'payment'>
-): Exclude<OrderKind, 'reader_flows' | 'booking_changes' | 'order_refunds' | 'event_cancels' | 'customer_cancels' | 'membership_changes' | 'payment_date_changes' | 'card_moves' | 'lapse_sweep' | 'payment_retries' | 'plan_changes' | 'website_orders' | 'card_expiry_fill' | 'customer_details' | 'customer_memberships'> {
+): Exclude<OrderKind, 'reader_flows' | 'booking_changes' | 'order_refunds' | 'event_cancels' | 'customer_cancels' | 'membership_changes' | 'payment_date_changes' | 'card_moves' | 'lapse_sweep' | 'payment_retries' | 'plan_changes' | 'website_orders' | 'card_expiry_fill' | 'customer_details' | 'customer_memberships' | 'customer_cards'> {
   if (input.membershipPlanId) return 'membership'
   const method = input.payment?.method
   if (method === 'reader') return 'reader'

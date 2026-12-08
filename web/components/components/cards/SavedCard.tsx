@@ -9,7 +9,7 @@ import type { SavedCardView } from '@/lib/account/details'
  * saved card, on Surface/Card with 4px corners and 16px all round, twice as wide as it is tall (Figma's 200:100), its
  * three parts spread from top to bottom: the card's mark (PaymentMark, 38 by 24) with its StatusTag at the right
  * ("Expires soon"); "Visa •••• 1234" and 8px under it "Expires 08/28", Copy 12 Text/Primary; and its presses (Replace
- * card, Link 12 Text/Muted Primary: W92h's, so none yet).
+ * card, Link 12 Text/Muted Primary: W92h, which opens the Update card popup).
  *
  * Figma's tag is State=warning (Text/Error), which on the card's Surface/Card in Light is 4.13:1 at Label 10, under
  * WCAG AA's 4.5:1 (the a11y check refuses it; as W92a's "Payment needed" and W92c's membership tags): State=default

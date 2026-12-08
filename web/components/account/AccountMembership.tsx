@@ -9,15 +9,18 @@ import { Button, ButtonLabel, SecondaryButton, SMALL_PRIMARY_BUTTON } from '@/co
 import { SiteLink } from '@/components/ui/SiteLink'
 import { BusyNote } from '@/components/ui/Spinner'
 import { StatusTag } from '@/components/ui/tags/StatusTag'
-import type { CustomerMembershipCancelOutput } from '@/contracts/customer-account'
+import type { CustomerCardSaveOutput, CustomerMembershipCancelOutput } from '@/contracts/customer-account'
 import { ACCOUNT_ASKS, type AccountAsks } from '@/lib/account/api'
+import { cardRecurringOf, cardSavedToast } from '@/lib/account/card'
 import { accountMembershipCards, membershipHeading, type MembershipActionView, type MembershipCardView, type MembershipPeriodView, type MembershipRowView } from '@/lib/account/membership'
 import { keepPressOf, membershipCancelCallsOf, membershipCancelledToast, membershipKeptToast } from '@/lib/account/membership-cancel'
 import { MEMBERSHIP_PRESSES, type MembershipPresses } from '@/lib/account/presses'
 import { ACCOUNT_MEMBERSHIP_CANCEL_COPY as CANCEL_WORDS, ACCOUNT_MEMBERSHIP_COPY as COPY } from '@/lib/account/words'
 import { ACCOUNT_WRITES, type AccountWrites } from '@/lib/account/writes'
+import type { PaymentSeam } from '@/lib/checkout/payment-seam'
 
 import { Fault, focusHeading, Loading, SecondaryLink } from './account-parts'
+import { CardPopup } from './CardPopup'
 import { MembershipCancelPopup } from './MembershipCancelPopup'
 import { failedToast, useAccountPress } from './useAccountPress'
 import { useAccountRead } from './useAccountRead'
@@ -28,6 +31,9 @@ import { useAccountRead } from './useAccountRead'
 //
 // W92g: Cancel membership opens the Cancel membership popup (MembershipCancelPopup); Keep my membership is sent at once
 // (lib/account/membership-cancel.ts). Each says what it did in a toast, and the page reads the memberships again.
+//
+// W92h: Update card opens the Update card popup (CardPopup): the customer has one card, which every live membership
+// renews on, so the page has one popup whichever card's button was pressed.
 
 /**
  * Figma's CardHeader inside a card's section: its title in Label 12 Text/Primary, as wide as it can be, and its
@@ -101,14 +107,15 @@ function AddOnNotes({ note, resets }: { note: string | null; resets: string | nu
 /**
  * W92g: what a card's presses do, given by the page: Cancel membership opens its popup; Keep my membership is sent at
  * once. `busy`: the press on its way (`keep:<membership>`), whose button shows the loading ring; while one is, the
- * card's other presses can't be pressed (W92e2).
+ * card's other presses can't be pressed (W92e2). W92h: Update card opens the page's card popup.
  */
-export type MembershipCardPresses = { onCancel: (membershipId: string) => void; onKeep: (membershipId: string) => void; busy: string | null }
+export type MembershipCardPresses = { onCancel: (membershipId: string) => void; onKeep: (membershipId: string) => void; onUpdateCard: () => void; busy: string | null }
 
 /**
  * A press, as drawn (Button Type=primary or secondary, Big=No). Rejoin goes to the Membership cards. The others are
- * shown only once their press is built (lib/account/presses.ts: W92g, W92h), which gives each what it does: W92g's
- * Cancel membership and Keep my membership (`presses`); Update card does nothing yet (W92h).
+ * shown only once their press is built (lib/account/presses.ts: W92g, W92h), which gives each what it does (`presses`):
+ * W92g's Cancel membership and Keep my membership, W92h's Update card (primary on a failed payment, as drawn). A card
+ * drawn with no presses given (a story's) shows its buttons as drawn, doing nothing.
  */
 function Action({ action, membershipId, rejoinAddress, presses }: { action: MembershipActionView; membershipId: string; rejoinAddress: string | null; presses: MembershipCardPresses | null }) {
   if (action.kind === 'rejoin') {
@@ -136,7 +143,15 @@ function Action({ action, membershipId, rejoinAddress, presses }: { action: Memb
       </>
     )
   }
-  return action.primary ? <Button>{action.words}</Button> : <SecondaryButton>{action.words}</SecondaryButton>
+  const Drawn = action.primary ? Button : SecondaryButton
+  if (presses && action.kind === 'update_card') {
+    return (
+      <Drawn onClick={presses.onUpdateCard} disabled={presses.busy !== null}>
+        {action.words}
+      </Drawn>
+    )
+  }
+  return <Drawn>{action.words}</Drawn>
 }
 
 /**
@@ -224,6 +239,12 @@ type ReadProps = {
  * keeps its key). Stripe's answer not clear, the Worker's words follow the toast's. The toast host is outside the cards,
  * so it stays while they are read again. Each membership offering Cancel has its popup drawn, shut, so it rises when
  * pressed; the one pressed is kept while it slides away.
+ *
+ * W92h: Update card opens the Update card popup (CardPopup; one for the page, drawn shut while a card offers the
+ * press). Once the card is saved the popup closes, the toast says so ("Card replaced"; with the Worker's words after it
+ * while a membership's renewals are still being moved to the card) and the memberships are read again, each card's
+ * button then naming the new card. Apple Pay is told of the renewal that comes soonest (lib/account/card.ts). No
+ * payment is taken: a failed renewal is still owed (paying it then and there is W92i's).
  */
 export function AccountMembership({
   token,
@@ -231,13 +252,22 @@ export function AccountMembership({
   presses = MEMBERSHIP_PRESSES,
   ask = ACCOUNT_ASKS.memberships,
   writes = ACCOUNT_WRITES,
-}: ReadProps & { rejoinAddress: string | null; presses?: MembershipPresses; ask?: AccountAsks['memberships']; writes?: AccountWrites }) {
+  cardSeam,
+}: ReadProps & {
+  rejoinAddress: string | null
+  presses?: MembershipPresses
+  ask?: AccountAsks['memberships']
+  writes?: AccountWrites
+  /** W92h: Stripe for the card popup (the checkout's, lib/checkout/stripe.ts); a story gives a fake. */
+  cardSeam?: PaymentSeam
+}) {
   const { state, retry, refresh } = useAccountRead(ask, 'memberships', token)
   const cards = state.status === 'answer' ? accountMembershipCards(state.answer.memberships, presses, rejoinAddress) : null
   const { toast, show, close } = useToast()
   const keepPress = useAccountPress(token)
   const [cancelling, setCancelling] = useState<string | null>(null)
   const [cancelOpen, setCancelOpen] = useState(false)
+  const [cardOpen, setCardOpen] = useState(false)
   const page = useRef<HTMLDivElement>(null)
 
   const offering = (cards ?? []).filter((card) => card.actions.some((action) => action.kind === 'cancel')).map((card) => card.key)
@@ -273,12 +303,25 @@ export function AccountMembership({
     // A refusal, or a press the Worker gave up on: the page shows the membership as it now is.
     if (result.kind === 'refused' || result.kind === 'stuck') refresh()
   }
+  // W92h: the card popup, while a card offers Update card (drawn shut, so it rises when pressed); and from its first
+  // opening on, so it slides away whole if the memberships read again no longer offer the press.
+  const offersCard = (cards ?? []).some((card) => card.actions.some((action) => action.kind === 'update_card'))
+  const [cardUsed, setCardUsed] = useState(false)
+  const onCardSaved = (saved: CustomerCardSaveOutput) => {
+    setCardOpen(false)
+    show({ tone: 'success', words: cardSavedToast('update', saved) })
+    refresh()
+  }
   const cardPresses: MembershipCardPresses = {
     onCancel: (membershipId) => {
       setCancelling(membershipId)
       setCancelOpen(true)
     },
     onKeep: (membershipId) => void keep(membershipId),
+    onUpdateCard: () => {
+      setCardUsed(true)
+      setCardOpen(true)
+    },
     busy: keepPress.busy,
   }
 
@@ -315,6 +358,19 @@ export function AccountMembership({
           onStale={refresh}
         />
       ))}
+      {state.status === 'answer' && (offersCard || cardUsed) ? (
+        <CardPopup
+          open={cardOpen}
+          mode="update"
+          recurring={cardRecurringOf(state.answer.memberships, window.location.origin)}
+          calls={writes}
+          seam={cardSeam}
+          token={token}
+          onClose={() => setCardOpen(false)}
+          onSaved={onCardSaved}
+          onStale={refresh}
+        />
+      ) : null}
     </div>
   )
 }

@@ -3,10 +3,10 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { ReactNode } from 'react'
 import { expect, fn, waitFor, within } from 'storybook/test'
 
+import { fakeStripe } from '@/components/checkout/sample-payment'
 import { AccountContext, type Account } from '@/components/frame/useAccount'
 import type { CustomerMembershipsOutput } from '@/contracts/customer-account'
 import type { AccountRead } from '@/lib/account/api'
-import type { MembershipPresses } from '@/lib/account/presses'
 
 import { AccountMembership } from './AccountMembership'
 import { AccountShell } from './AccountShell'
@@ -18,8 +18,8 @@ import { NO_WRITES } from './sample-writes'
 // 1185:24289, on a phone 1185:24428) and MembershipCard's seven states (04 Components 1104:19510), inside the account's
 // layout, with Figma's samples (components/account/sample-memberships.ts) and what Figma doesn't draw. Money as the site
 // writes it (WQ123): "£45" for Figma's "£45.00". W92g built Cancel membership and Keep my membership (their presses:
-// AccountMembershipCancel.stories.tsx); Update card isn't built yet (W92h): the "as drawn" stories turn it on to show
-// where it goes, and press nothing.
+// AccountMembershipCancel.stories.tsx); W92h built Update card (its popup: AccountCard.stories.tsx). Nothing is pressed
+// here.
 
 const ACCOUNT: Account = {
   state: { status: 'signed_in', me: { firstName: 'Bob', email: 'bob@gmail.com', sections: ['dashboard', 'bookings', 'events', 'orders', 'membership', 'passes', 'store_credit', 'details', 'preferences'] } },
@@ -30,8 +30,8 @@ const ACCOUNT: Account = {
 const TOKEN = async (): Promise<string> => 'story-login'
 /** Where Rejoin goes: the Membership cards on the page that holds them (lib/memberships/pages.ts). */
 const REJOIN = '/memberships-and-passes#memberships'
-/** Every press as drawn (W92g's Cancel membership and Keep my membership are built; the others not: lib/account/presses.ts). */
-const AS_DRAWN: MembershipPresses = { updateCard: true, cancelMembership: true, keepMembership: true, payNow: true }
+/** W92h: Stripe is never asked for here (the card popup is drawn shut, and asks for nothing until it is opened). */
+const NO_STRIPE = fakeStripe()
 
 const meta = {
   title: 'Account/Membership',
@@ -55,9 +55,10 @@ const shown = (children: ReactNode, device: 'desktop' | 'mobile' | 'w320' = 'des
   globals: { viewport: { value: device, isRotated: false } },
 })
 
-// W92g: nothing here presses Cancel membership or Keep my membership; their presses answer nothing (NO_WRITES).
-const page = (answer: CustomerMembershipsOutput, presses?: MembershipPresses, rejoinAddress: string | null = REJOIN) => (
-  <AccountMembership token={TOKEN} rejoinAddress={rejoinAddress} ask={answered(answer)} writes={NO_WRITES} {...(presses ? { presses } : {})} />
+// W92g, W92h: nothing here presses Cancel membership, Keep my membership or Update card; their presses answer nothing
+// (NO_WRITES), and the card popup's Stripe is a fake.
+const page = (answer: CustomerMembershipsOutput, rejoinAddress: string | null = REJOIN) => (
+  <AccountMembership token={TOKEN} rejoinAddress={rejoinAddress} ask={answered(answer)} writes={NO_WRITES} cardSeam={NO_STRIPE} />
 )
 
 const box = (element: Element): DOMRect => element.getBoundingClientRect()
@@ -99,7 +100,7 @@ const drawn = async (canvasElement: HTMLElement) => {
  * Membership (1062:7645): "Your membership", 16 on the Herd member's card (Herd Member=yes, Status=active): its title
  * and "Active", 16 on "Credits reset on 12 November 2026"; 32 on Session credits (two periods, each titled with its days:
  * the Herd card's layout); 32 on Add-on credits, "1 of 1 left", 16 on "Available to spend in your next booking"; 32 on
- * the summary; 32 on Cancel membership (W92g; Type=secondary). Update card isn't built yet (W92h): not shown.
+ * the summary; 32 on Update card (••••1234) (W92h) and Cancel membership (W92g), both Type=secondary.
  */
 export const Membership: Story = {
   ...shown(page(ONE_HERD)),
@@ -133,8 +134,13 @@ export const Membership: Story = {
     // The title's tag 16 from the card's right edge, as every tag.
     const tag = card.querySelector('[data-status-tag] > span') as HTMLElement
     await expect(Math.round(box(card).right - box(tag).right)).toBe(16)
-    await expect(within(card).getAllByRole('button').map((button) => button.textContent)).toEqual(['Cancel membership'])
+    await expect(within(card).getAllByRole('button').map((button) => button.textContent)).toEqual(['Update card (••••1234)', 'Cancel membership'])
     await expect(Math.round(box(within(card).getByRole('button', { name: 'Cancel membership' })).height)).toBe(33)
+    // W92h: the card popup is drawn shut, with nothing in it yet, and nothing of Stripe's asked for.
+    const popup = canvasElement.querySelector('[data-card-popup="popup"]') as HTMLElement
+    await expect(getComputedStyle(popup).visibility).toBe('hidden')
+    await expect(popup.querySelector('[data-card-popup="methods"]')).toBeNull()
+    await expect(NO_STRIPE.made).toEqual({ apple_pay: 0, google_pay: 0 })
     await expect(within(card).queryAllByRole('link')).toEqual([])
     // Membership is the menu's choice.
     await expect(canvas.getByRole('link', { name: 'Membership' })).toHaveAttribute('aria-current', 'page')
@@ -160,12 +166,12 @@ export const MembershipMobile: Story = {
 }
 
 /**
- * The card's presses as drawn (Update card not built: W92h): Update card (••••1234) and Cancel membership, secondary, 8
+ * The card's presses as drawn (W92h: Update card built): Update card (••••1234) and Cancel membership, secondary, 8
  * apart, 32 under the summary.
  */
 export const MembershipAsDrawn: Story = {
-  name: 'Membership, the presses as drawn (Update card not built)',
-  ...shown(page(ONE_HERD, AS_DRAWN)),
+  name: 'Membership, the presses as drawn',
+  ...shown(page(ONE_HERD)),
   play: async ({ canvasElement }) => {
     await drawn(canvasElement)
     const [card] = cards(canvasElement) as [HTMLElement]
@@ -181,8 +187,8 @@ export const MembershipAsDrawn: Story = {
 
 /** On a phone: the presses don't fit side by side; Cancel membership goes under Update card, 8 apart (1090:16369). */
 export const MembershipAsDrawnMobile: Story = {
-  name: 'Membership, the presses as drawn, on a phone (Update card not built)',
-  ...shown(page(ONE_HERD, AS_DRAWN), 'mobile'),
+  name: 'Membership, the presses as drawn, on a phone',
+  ...shown(page(ONE_HERD), 'mobile'),
   play: async ({ canvasElement }) => {
     await drawn(canvasElement)
     const [card] = cards(canvasElement) as [HTMLElement]
@@ -216,15 +222,15 @@ export const EveryState: Story = {
     ])
     // A running membership is there: no Rejoin.
     await expect(canvas.queryByRole('link', { name: 'Rejoin' })).toBeNull()
-    // W92g's presses as built: Cancel membership on an active card, Keep my membership on a cancelling one, neither while
-    // a payment has failed (W40 refuses both: not_active).
+    // The presses as built: W92h's Update card on every running card; W92g's Cancel membership on an active card and Keep
+    // my membership on a cancelling one, neither while a payment has failed (W40 refuses both: not_active).
     await expect(all.map((card) => [...card.querySelectorAll('[data-membership-actions] button')].map((button) => button.textContent))).toEqual([
-      ['Cancel membership'],
-      ['Cancel membership'],
-      [],
-      [],
-      ['Keep my membership'],
-      ['Keep my membership'],
+      ['Update card (••••1234)', 'Cancel membership'],
+      ['Update card (••••1234)', 'Cancel membership'],
+      ['Update card (••••1234)'],
+      ['Update card (••••1234)'],
+      ['Update card (••••1234)', 'Keep my membership'],
+      ['Update card (••••1234)', 'Keep my membership'],
       [],
     ])
   },
@@ -241,14 +247,14 @@ export const EveryStateMobile: Story = {
 }
 
 /**
- * Every state with its presses as drawn (Update card not built): Update card beside Cancel membership; on a failed
- * payment Update card is Type=primary; while cancelling, Keep my membership. An ended card has Rejoin only when nothing
- * is running. W92g: Figma draws Cancel membership on the failed payment's card too, but W40 refuses a cancel while a
- * payment has failed (not_active): not offered (WQ198: hidden, not inert).
+ * Every state with its presses as drawn: Update card beside Cancel membership; on a failed payment Update card is
+ * Type=primary; while cancelling, Keep my membership. An ended card has Rejoin only when nothing is running. W92g: Figma
+ * draws Cancel membership on the failed payment's card too, but W40 refuses a cancel while a payment has failed
+ * (not_active): not offered (WQ198: hidden, not inert).
  */
 export const EveryStateAsDrawn: Story = {
-  name: 'Every state, the presses as drawn (Update card not built)',
-  ...shown(page(EVERY_STATE, AS_DRAWN)),
+  name: 'Every state, the presses as drawn',
+  ...shown(page(EVERY_STATE)),
   play: async ({ canvasElement }) => {
     await drawn(canvasElement)
     const presses = cards(canvasElement).map((card) => [...card.querySelectorAll('[data-membership-actions] button')].map((button) => button.textContent))
@@ -273,8 +279,8 @@ export const EveryStateAsDrawn: Story = {
  * on 13 November." and, 4 under it, "1 booking needs paying by 18:00 - Saturday 14 November." (W92e2: the moment the
  * booking lapses, with its time, as the Dashboard's item gives it), in Text/Primary (Figma's Text/Error is
  * 4.45:1 on the card, under AA), with the tag State=default (as W92a's "Payment needed"). No credit runs while the
- * renewal is unpaid: no reset day and no Session credits (Figma draws the active card's). "Update your card to keep your
- * membership." waits for Update card (W92h).
+ * renewal is unpaid: no reset day and no Session credits (Figma draws the active card's). W92h: the first line ends
+ * "Update your card to keep your membership.", and Update card (••••1234), Type=primary, is 32 under the summary.
  */
 export const PaymentFailed: Story = {
   name: 'Payment failed',
@@ -284,9 +290,13 @@ export const PaymentFailed: Story = {
     const [card] = cards(canvasElement) as [HTMLElement]
     const note = card.querySelector('[data-payment-failed-note]') as HTMLElement
     const lines = [...note.children] as [HTMLElement, HTMLElement]
-    await expect(lines.map((line) => line.textContent)).toEqual(['We couldn’t take £45 on 12 November. We’ll try again on 13 November.', '1 booking needs paying by 18:00 - Saturday 14 November.'])
+    await expect(lines.map((line) => line.textContent)).toEqual([
+      'We couldn’t take £45 on 12 November. We’ll try again on 13 November. Update your card to keep your membership.',
+      '1 booking needs paying by 18:00 - Saturday 14 November.',
+    ])
     await expect(gap(lines[0], lines[1])).toBe(4)
-    await expect(cardSpacing(card)).toEqual([16, 32, 32, 32, 16])
+    await expect(cardSpacing(card)).toEqual([16, 32, 32, 32, 32, 16])
+    await expect(within(card).getAllByRole('button').map((button) => button.textContent)).toEqual(['Update card (••••1234)'])
     const title = within(card).getByRole('heading', { level: 2 })
     for (const line of lines) await expect(getComputedStyle(line).color).toBe(getComputedStyle(title).color)
     await expect(card.querySelector('[data-status-tag]')).toHaveAttribute('data-status-tag', 'default')
@@ -353,7 +363,7 @@ export const NotDrawn: Story = {
       ['Active', '2 of 4 left', '1 credit'],
       ['Active', '2 of 4 left', '1 of 1 left'],
     ])
-    await expect(within(all[0] as HTMLElement).getByText('We couldn’t take £45 on 12 November. That was our last try, so your membership is about to end.')).toBeVisible()
+    await expect(within(all[0] as HTMLElement).getByText('We couldn’t take £45 on 12 November. That was our last try, so your membership is about to end. Update your card to keep your membership.')).toBeVisible()
     await expect(within(all[1] as HTMLElement).getByText('2 bookings need paying by 18:00 - Saturday 14 November.')).toBeVisible()
     await expect(rowsOf(all[3] as HTMLElement).slice(-3)).toEqual([
       ['Next payment', '£1,600 on 1 February 2027'],
@@ -434,7 +444,7 @@ export const TwoEnded: Story = {
 /** Not drawn: no page holds the Membership cards (Sanity): no Rejoin, rather than a link to nowhere. */
 export const EndedNoPage: Story = {
   name: 'Ended, nowhere to rejoin (not drawn)',
-  ...shown(page(ONE_ENDED, undefined, null)),
+  ...shown(page(ONE_ENDED, null)),
   play: async ({ canvas, canvasElement }) => {
     await drawn(canvasElement)
     await expect(canvas.queryByRole('link', { name: 'Rejoin' })).toBeNull()
@@ -445,7 +455,7 @@ export const EndedNoPage: Story = {
 /** Not drawn: at 320. Nothing scrolls sideways. */
 export const Narrow: Story = {
   name: 'Every state, at 320 (not drawn)',
-  ...shown(page(EVERY_STATE, AS_DRAWN), 'w320'),
+  ...shown(page(EVERY_STATE), 'w320'),
   play: async ({ canvasElement }) => {
     await drawn(canvasElement)
     await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
