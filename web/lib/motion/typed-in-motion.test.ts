@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { EASE_SMOOTH_CSS, EASE_SMOOTH_REVERSE_CSS } from './tokens'
+import { EASE_SMOOTH_CSS } from './tokens'
 
 // Brief W71, item 5 (WQ21, WQ23): every animation and transition uses the one smooth curve and one of the two
 // durations, from the tokens (lib/motion/tokens.ts for Motion; --ease-smooth, --duration-short and --duration-long
@@ -12,9 +12,9 @@ import { EASE_SMOOTH_CSS, EASE_SMOOTH_REVERSE_CSS } from './tokens'
 // WQ88 (Wayne, 27 Nov): the one curve is a bezier, cubic-bezier(0.22, 1, 0.36, 1). It is let through in one place,
 // the stylesheet's own token line, with those four numbers and no others; tokens.test.ts holds lib/motion/tokens.ts
 // to the same four.
-// W92y (WQ220, Wayne, 8 Dec): the booking panel closes on that curve played backwards. It is let through the same way,
-// as the stylesheet's --ease-smooth-reverse line with its own four numbers, cubic-bezier(0.64, 0, 0.78, 0), and as the
-// `ease-smooth-reverse` utility; tokens.test.ts holds it to the exact reverse of --ease-smooth.
+// WQ223 (Wayne, 8 Dec): every panel closes on the curve it opens on, so the reverse curve W92y (WQ220) let through for
+// the booking panel's closing (--ease-smooth-reverse, the `ease-smooth-reverse` utility) is refused again, as any
+// other curve.
 
 const WEB = path.resolve(__dirname, '../..')
 const FOLDERS = ['app', 'components', 'features']
@@ -28,7 +28,6 @@ const SOURCE_FILE = /\.(ts|tsx|js|jsx|mjs|css|mdx)$/
 const TOKEN_LINES: Readonly<Record<string, readonly RegExp[]>> = {
   'app/globals.css': [
     /^--ease-smooth: cubic-bezier\(0\.22, 1, 0\.36, 1\);$/,
-    /^--ease-smooth-reverse: cubic-bezier\(0\.64, 0, 0\.78, 0\);$/,
     /^--duration-(short|long): \d+ms;$/,
     /^--intro-(wait|pause): \d+ms;$/,
     // WQ109: the loading ring's steady turn (components/ui/Spinner.tsx).
@@ -48,8 +47,8 @@ const CHECKS: readonly Check[] = [
   { name: 'a typed-in curve (cubic-bezier)', pattern: /cubic-bezier\s*\(/ },
   // linear(0, 0.5 20%, 1), steps(4): a curve written out. Not `linear-gradient(` nor `bg-linear-to-b`.
   { name: 'a typed-in curve (linear or steps)', pattern: new RegExp(`${BEFORE}(linear|steps)\\(`) },
-  // ease-in, ease-out, ease-in-out, ease-linear, ease-[...]: everything but ease-smooth and (W92y) ease-smooth-reverse.
-  { name: 'an ease keyword', pattern: new RegExp(`${BEFORE}ease-(?!smooth(-reverse)?${AFTER})[A-Za-z[(]`) },
+  // ease-in, ease-out, ease-in-out, ease-linear, ease-[...]: everything but ease-smooth.
+  { name: 'an ease keyword', pattern: new RegExp(`${BEFORE}ease-(?!smooth${AFTER})[A-Za-z[(]`) },
   { name: "one of Motion's named curves", pattern: /\b(easeIn|easeOut|easeInOut|circIn|circOut|circInOut|backIn|backOut|backInOut|anticipate)\b/ },
   { name: 'an ease written out for Motion', pattern: /\bease\s*:\s*[["'`]/ },
   { name: 'a spring', pattern: /\btype\s*:\s*["'`](spring|inertia)["'`]/ },
@@ -108,11 +107,10 @@ describe('no animation has a curve or a duration of its own (W71, WQ21 and WQ23)
 
   it('the stylesheet does hold the token lines, and they are the only lines let through', () => {
     const css = readFileSync(path.join(WEB, 'app/globals.css'), 'utf8')
-    // Read as any other file, the stylesheet's own token lines are findings: the four tokens, the reverse curve (W92y),
-    // the loading ring's three (WQ109), and the two reduced-motion lines.
+    // Read as any other file, the stylesheet's own token lines are findings: the four tokens, the loading ring's three
+    // (WQ109), and the two reduced-motion lines.
     expect([...new Set(typedInMotion('components/Somewhere.css', css).map((finding) => finding.text))]).toEqual([
       `--ease-smooth: ${EASE_SMOOTH_CSS};`,
-      `--ease-smooth-reverse: ${EASE_SMOOTH_REVERSE_CSS};`,
       '--duration-short: 320ms;',
       '--duration-long: 640ms;',
       '--intro-wait: 400ms;',
@@ -140,14 +138,8 @@ describe('no animation has a curve or a duration of its own (W71, WQ21 and WQ23)
     expect(found('app/globals.css', '  --ease-smooth: linear(0, 0.8 20%, 1);')).toEqual(['a typed-in curve (linear or steps)', 'an ease keyword'])
     expect(found('app/globals.css', '  --ease-snappy: linear(0, 0.8 20%, 1);')).toEqual(['a typed-in curve (linear or steps)', 'an ease keyword'])
     expect(found('app/globals.css', '  transition: opacity 320ms;')).toEqual(['a duration in milliseconds'])
-    // W92y (WQ220): the reverse curve is let through with its own four numbers under its own name only: not other
-    // numbers under its name, not its numbers under another name or in another file.
-    expect(EASE_SMOOTH_REVERSE_CSS).toBe('cubic-bezier(0.64, 0, 0.78, 0)')
-    expect(found('app/globals.css', '  --ease-smooth-reverse: cubic-bezier(0.64, 0, 0.78, 0);')).toEqual([])
-    expect(found('app/globals.css', '  --ease-smooth-reverse: cubic-bezier(0.55, 0, 1, 0.45);')).toEqual(['a typed-in curve (cubic-bezier)'])
-    expect(found('app/globals.css', '  --ease-smooth-reverse: cubic-bezier(0.22, 1, 0.36, 1);')).toEqual(['a typed-in curve (cubic-bezier)'])
-    expect(found('app/globals.css', '  --ease-backwards: cubic-bezier(0.64, 0, 0.78, 0);')).toEqual(['a typed-in curve (cubic-bezier)'])
-    expect(found('components/ui/Menu.css', '  --ease-smooth-reverse: cubic-bezier(0.64, 0, 0.78, 0);')).toEqual(['a typed-in curve (cubic-bezier)'])
+    // WQ223: the reverse curve W92y let through is a typed-in curve again, in the stylesheet's own token block too.
+    expect(found('app/globals.css', '  --ease-smooth-reverse: cubic-bezier(0.64, 0, 0.78, 0);')).toEqual(['a typed-in curve (cubic-bezier)'])
   })
 
   it.each([
@@ -160,7 +152,7 @@ describe('no animation has a curve or a duration of its own (W71, WQ21 and WQ23)
     ['a Tailwind duration', 'components/ui/buttons/Button.tsx', '<a className="transition-opacity duration-300">', ['a duration utility']],
     ['a Tailwind duration in brackets', 'components/ui/buttons/Button.tsx', '<a className="transition duration-[250ms]">', ['a duration in milliseconds', 'a duration utility']],
     ['a Tailwind curve', 'components/ui/buttons/Button.tsx', '<a className="transition ease-in-out">', ['an ease keyword']],
-    ['a Tailwind curve named like the reverse one', 'components/ui/buttons/Button.tsx', '<a className="transition ease-smooth-reversed">', ['an ease keyword']],
+    ['the reverse curve W92y had, by its utility (WQ223)', 'components/modules/booking/BookingPanel.tsx', '<div className={open ? "duration-long ease-smooth" : "duration-long ease-smooth-reverse"} />', ['an ease keyword']],
     ['a Tailwind curve after the smooth one', 'components/ui/buttons/Button.tsx', '<a className="transition ease-smooth-out">', ['an ease keyword']],
     ['a Tailwind linear curve', 'components/ui/buttons/Button.tsx', '<a className="transition ease-linear">', ['an ease keyword']],
     ['a Tailwind curve in brackets', 'components/ui/buttons/Button.tsx', '<a className="ease-[cubic-bezier(0.4,0,0.2,1)]">', ['a typed-in curve (cubic-bezier)', 'an ease keyword']],
@@ -185,8 +177,6 @@ describe('no animation has a curve or a duration of its own (W71, WQ21 and WQ23)
     ['the curve by its CSS name from the tokens', 'components/ui/Menu.tsx', 'style={{ transitionTimingFunction: EASE_SMOOTH_CSS }}'],
     ['a duration passed on', 'components/ui/Menu.tsx', 'function Panel({ duration }: { duration: number }) { return <motion.div transition={{ duration }} /> }'],
     ['Tailwind on the tokens', 'components/ui/buttons/Button.tsx', '<a className="transition-opacity duration-short ease-smooth md:duration-long">'],
-    ['the reverse curve by its utility (W92y)', 'components/modules/booking/BookingPanel.tsx', '<div className={open ? "duration-long ease-smooth" : "duration-long ease-smooth-reverse"} />'],
-    ['the reverse curve by its CSS name', 'app/shop/shop.css', '  transition: translate var(--duration-long) var(--ease-smooth-reverse);'],
     ['CSS on the tokens', 'app/shop/shop.css', '  transition: opacity var(--duration-short) var(--ease-smooth);'],
     ['a CSS duration from a token', 'app/shop/shop.css', '  transition-duration: var(--duration-long);'],
     ['the tokens as utilities', 'app/globals.css', '  --tw-duration: var(--duration-short);'],

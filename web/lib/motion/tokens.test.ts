@@ -5,20 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { parseStylesheet, readGlobalsCss, ruleNamed } from '@/lib/design/read-stylesheet'
 import tokens from '@/lib/design/figma-tokens.json'
 
-import {
-  DURATION_LONG,
-  DURATION_SHORT,
-  DURATION_SPIN,
-  DURATION_SPIN_REDUCED,
-  EASE_SMOOTH,
-  EASE_SMOOTH_BEZIER,
-  EASE_SMOOTH_CSS,
-  EASE_SMOOTH_REVERSE_BEZIER,
-  EASE_SMOOTH_REVERSE_CSS,
-  EASE_STEADY_CSS,
-  INTRO_PAUSE,
-  INTRO_WAIT,
-} from './tokens'
+import { DURATION_LONG, DURATION_SHORT, DURATION_SPIN, DURATION_SPIN_REDUCED, EASE_SMOOTH, EASE_SMOOTH_BEZIER, EASE_SMOOTH_CSS, EASE_STEADY_CSS, INTRO_PAUSE, INTRO_WAIT } from './tokens'
 
 // Brief W71, item 5 (WQ20-WQ23), W74c (WQ53) and WQ88 (Wayne, 27 Nov): the curve, the two durations and the intro's
 // pause are written twice, as constants for Motion (tokens.ts, seconds) and as CSS variables (app/globals.css,
@@ -88,24 +75,6 @@ describe('motion tokens: Motion and the stylesheet hold the same curve and durat
     expect(samples.every((value, index) => value <= 1 && (index === 0 || value >= samples[index - 1]!))).toBe(true)
   })
 
-  // W92y (WQ220, Wayne, 8 Dec): the booking panel closes on its opening's curve played backwards.
-  it("the reverse curve: the stylesheet and tokens.ts agree, and it is the smooth curve's exact reverse", () => {
-    expect(theme['--ease-smooth-reverse']).toBe(EASE_SMOOTH_REVERSE_CSS)
-    const [x1, y1, x2, y2] = bezierOf(theme['--ease-smooth'] ?? '')
-    const reverse = bezierOf(theme['--ease-smooth-reverse'] ?? '')
-    expect(reverse.map((number) => Math.round(number * 1e9) / 1e9)).toEqual([1 - x2!, 1 - y2!, 1 - x1!, 1 - y1!].map((number) => Math.round(number * 1e9) / 1e9))
-    expect([...EASE_SMOOTH_REVERSE_BEZIER]).toEqual([0.64, 0, 0.78, 0])
-    // Played backwards, the curve's movement at a moment is what is left of the smooth curve's at the same moment from
-    // the end: it starts slowly and speeds away.
-    const at = (t: number, first: number, second: number) => 3 * (1 - t) ** 2 * t * first + 3 * (1 - t) * t ** 2 * second + t ** 3
-    const [rx1, ry1, rx2, ry2] = EASE_SMOOTH_REVERSE_BEZIER
-    for (let step = 0; step <= 100; step += 1) {
-      const t = step / 100
-      expect(at(1 - t, rx1, rx2), `time at ${t}`).toBeCloseTo(1 - at(t, x1!, x2!), 9)
-      expect(at(1 - t, ry1, ry2), `movement at ${t}`).toBeCloseTo(1 - at(t, y1!, y2!), 9)
-    }
-  })
-
   it('a CSS transition with no duration or curve of its own takes the short duration and the smooth curve', () => {
     expect(theme['--default-transition-duration']).toBe('var(--duration-short)')
     expect(theme['--default-transition-timing-function']).toBe('var(--ease-smooth)')
@@ -143,9 +112,9 @@ describe("WQ88: the spring is gone, and the bezier's numbers are written in two 
     const written = /cubic-bezier\(\s*0?\.22|\[\s*0?\.22\s*,\s*1\s*,\s*0?\.36\s*,\s*1\s*\]/
     const holders = files.filter((file) => !file.endsWith('.test.ts') && file !== 'lib/design/figma-tokens.json' && written.test(read(file)))
     expect(holders.sort()).toEqual(['app/globals.css', 'lib/motion/tokens.ts'])
-    // The smooth curve and (W92y, WQ220) its reverse, each once.
-    expect(read('app/globals.css').match(/cubic-bezier\(/g)).toHaveLength(2)
-    expect(read('app/globals.css').match(/^ {2}--ease-smooth(-reverse)?: cubic-bezier\(/gm)).toHaveLength(2)
+    // One curve again (WQ223, Wayne, 8 Dec: every panel closes on the curve it opens on; W92y's reverse curve is gone).
+    expect(read('app/globals.css').match(/cubic-bezier\(/g)).toHaveLength(1)
+    for (const file of files.filter((one) => !one.endsWith('.test.ts'))) expect(read(file), file).not.toMatch(/ease-smooth-reverse|EASE_SMOOTH_REVERSE/)
   })
 
   it('no curve of straight pieces is left, and nothing reads the spring or its build', () => {

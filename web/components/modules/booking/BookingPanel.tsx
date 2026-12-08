@@ -335,12 +335,11 @@ type BookingPanelProps = BookOutcomes & {
 }
 
 /**
- * W92y (WQ220, Wayne, 8 Dec: it replaces WQ126's times for this panel): it opens and closes the same way, over the long
- * duration (640 ms) both ways at every width, its shade (the Overlay, `reverse`) with it. Opening is the smooth curve,
- * off fast and settling softly; closing is that curve played backwards (`ease-smooth-reverse`), starting slowly and
- * speeding away, so the panel and its shade leave together. W88 (WQ126) had Figma's prototype times: from 768px in
- * over the short duration and away over the long one, both on the smooth curve, so the closing dropped away at once
- * and the shade outlasted it.
+ * W92y (WQ220, Wayne, 8 Dec: it replaces WQ126's times for this panel) and WQ223 (Wayne, 8 Dec: it replaces WQ220's
+ * curve): it opens and closes over the long duration (640 ms) both ways at every width, on the smooth curve both ways,
+ * its shade (the Overlay) with it: the same time and the same curve in and out, as every panel. W88 (WQ126)
+ * had Figma's prototype times (from 768px in over the short duration and away over the long one); W92y closed it on
+ * the smooth curve played backwards, which was the lead's misreading of "the same".
  */
 const OPENING = 'duration-long'
 const CLOSING = 'duration-long'
@@ -354,9 +353,9 @@ const CLOSING = 'duration-long'
  * shows Day=in bag (WQ116), and the bag's "Edit add-ons" and "Choose another time" open it for that bag line.
  *
  * It slides straight up from below the window, with no fade of its own, while the shade fades in behind it, and
- * closing is the same played backwards (Figma 04 Animations, 833:13360 to 1569:60325; on a phone 1576:62740 to
- * 1576:62766): the same time, and the smooth curve in reverse (W92y, WQ220: `OPENING`, `CLOSING`). With reduced motion
- * on it is just there or not.
+ * closing is the same the other way (Figma 04 Animations, 833:13360 to 1569:60325; on a phone 1576:62740 to
+ * 1576:62766): the same time and the same smooth curve (W92y, WQ220 and WQ223: `OPENING`, `CLOSING`). With reduced
+ * motion on it is just there or not.
  *
  * A popup by the build standards (components/ui/usePopup.ts): focus moves in, to Close; the page behind is inert
  * and does not scroll; Esc, Close and the shade close it; focus goes back to what opened it. What opens and closes
@@ -401,7 +400,7 @@ export function BookingPanel({
 
   return (
     <>
-      <Overlay open={open || shadeHeld} onClick={onClose} opening={OPENING} closing={CLOSING} reverse still={shadeAtOnce} />
+      <Overlay open={open || shadeHeld} onClick={onClose} opening={OPENING} closing={CLOSING} still={shadeAtOnce} />
       <div
         ref={panel}
         role="dialog"
@@ -415,7 +414,7 @@ export function BookingPanel({
         onTransitionEnd={(event) => {
           if (!open && event.target === event.currentTarget && event.propertyName === 'translate') onGone?.()
         }}
-        className={`fixed inset-12 z-30 flex flex-col overflow-clip rounded-s bg-surface-primary pt-64 md:pt-80 ${open ? `visible translate-y-0 transition-[translate] ${OPENING} ease-smooth` : `invisible translate-y-[calc(100%_+_var(--spacing-12))] transition-[translate,visibility] ${CLOSING} ease-smooth-reverse`}`}
+        className={`fixed inset-12 z-30 flex flex-col overflow-clip rounded-s bg-surface-primary pt-64 ease-smooth md:pt-80 ${open ? `visible translate-y-0 transition-[translate] ${OPENING}` : `invisible translate-y-[calc(100%_+_var(--spacing-12))] transition-[translate,visibility] ${CLOSING}`}`}
       >
         {visit > 0 ? (
           <BookFlow

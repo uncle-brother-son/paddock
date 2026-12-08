@@ -17,9 +17,11 @@ settling, never past its target. An animation of the short duration plays the sa
 numbers are written in two places only, the stylesheet's token and `lib/motion/tokens.ts`, and shown under the plot
 below.
 
-- **Short**: hovers, and the info panels; the booking panel's opening from 768px (as Figma's prototype has it).
+- **Short**: hovers, and the info panels.
 - **Long**: page transitions, each of the intro's three transitions, and (W88, WQ126: prototyped at Figma's Slow
-  spring, 667 ms) the menu and its hover, the booking panel, the bag and sign-in.
+  spring, 667 ms) the menu and its hover, the bag and sign-in; the booking panel both ways at every width (WQ220).
+
+A panel closes in the time and on the curve it opens with (WQ223).
 
 The intro also has two holds: 400 ms on the full panel (`--intro-wait`, `INTRO_WAIT`; Figma's prototype, W88) and
 480 ms before the mask (`--intro-pause`, `INTRO_PAUSE`): waits between its transitions, not a third duration.

@@ -38,11 +38,6 @@ type OverlayProps = {
   opening?: string
   closing?: string
   /**
-   * W92y (WQ220): it fades out on the smooth curve played backwards (`ease-smooth-reverse`), in step with a popup whose
-   * closing is its opening in reverse (the booking panel). Left out, the smooth curve both ways.
-   */
-  reverse?: boolean
-  /**
    * W88 (WQ124): shown or hidden at once, with no fade: one popup handing the page to the next (the booking panel to
    * the bag), so the shade stays where it is while the popups change.
    */
@@ -55,8 +50,8 @@ type OverlayProps = {
  * Shade (WQ48; it was Light Shade) over the page blurred (Figma's 24 background blur is CSS's 12px) and textured. It
  * fades in and out with the smooth curve in the time its popup takes, so the two move as one (W88, WQ126: the long
  * duration for the menu, the booking panel, the bag and sign-in, as Figma's prototype has them; the short one for the
- * info panels; W92y, WQ220: the booking panel's shade the long one both ways, fading out on the curve's reverse); with
- * reduced motion on it is just there or not.
+ * info panels; W92y, WQ220: the booking panel's shade the long one both ways; WQ223: the same smooth curve in and out
+ * for every popup's shade, the booking panel's included); with reduced motion on it is just there or not.
  *
  * Two layers, because the texture has two ways of being drawn (the `overlay-shade` and `overlay-grain` utilities
  * in app/globals.css). Chromium displaces the blurred page with OverlayTexture, as Figma does, and has no grain
@@ -66,11 +61,11 @@ type OverlayProps = {
  *
  * Popups sit above it (z-30); it sits above the header (z-20).
  */
-export function Overlay({ open, onClick, opening = 'duration-short', closing = opening, reverse = false, still = false }: OverlayProps) {
+export function Overlay({ open, onClick, opening = 'duration-short', closing = opening, still = false }: OverlayProps) {
   // Shown at once on opening; hidden only when the fade out has finished. Still: no fade either way.
   const shown = open ? 'visible opacity-100' : 'invisible opacity-0'
-  const moves = open ? `transition-opacity ${opening} ease-smooth` : `transition-[opacity,visibility] ${closing} ${reverse ? 'ease-smooth-reverse' : 'ease-smooth'}`
-  const state = still ? `${shown} transition-none` : `${shown} ${moves}`
+  const moves = open ? `transition-opacity ${opening}` : `transition-[opacity,visibility] ${closing}`
+  const state = still ? `${shown} transition-none` : `${shown} ${moves} ease-smooth`
   return (
     <>
       <div aria-hidden="true" data-overlay="shade" data-frame-popup="" onClick={onClick} className={`overlay-shade fixed inset-0 z-20 ${state}`} />
