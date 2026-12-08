@@ -174,7 +174,12 @@ export function PaymentMethods(props: PaymentMethodsProps) {
   const cardFields = (
     <div data-checkout-card-fields="" className="flex flex-col gap-8">
       <StripeFieldBox field="cardNumber" prompt={COPY.cardNumber} card={card} />
-      <div className="flex items-start gap-8">
+      {/* W92i (the W92h report's noticed 6): in the account's card popup (a container named card-popup), once it is too
+          narrow for "Security code" beside its ⓘ (the prompt is 87px wide; side by side its room is 88px with the
+          popup's ways 316px wide, a 380px window, and 86px in a 375px window), Expiry stands above Security code, each
+          the whole width. As drawn at 390px (side by side). Anywhere else (the checkout) there is no such container,
+          and nothing changes. */}
+      <div className="flex items-start gap-8 @max-[316px]/card-popup:flex-col @max-[316px]/card-popup:items-stretch">
         <StripeFieldBox field="cardExpiry" prompt={COPY.expiry} card={card} className="flex-1" />
         <StripeFieldBox field="cardCvc" prompt={COPY.securityCode} info card={card} className="flex-1" />
       </div>

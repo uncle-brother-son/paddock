@@ -5184,6 +5184,8 @@ input and answer, the refusal and its reasons; the staff app's workerContracts.t
   in the customer's words (`inTheCustomersWords`: K1's `other_customer` is not found, a card it won't keep is
   `not_reusable`, anything else `try_again`); the desk's sentences, Stripe's words and every Stripe id go to the log
   only (`logDetail`). Only a COMMIT with no answer stays INTERNAL (the card may be saved; the page keeps its key).
+  W92i: that answer is no longer kept against the key (`internalNotStored`, below), so the same press again runs and
+  saves the same card.
 - **The switch kind** `customer_cards` (`orders/order-switch.ts`, ORDER_KINDS' twentieth, last). Reconcile never asks
   it: a membership's move left with no clear answer is still finished once it is off.
 - The website (not rules): the card popup (`components/account/CardPopup.tsx`, Figma 1399:38281 and 1177:20641 Update
@@ -5201,7 +5203,8 @@ input and answer, the refusal and its reasons; the staff app's workerContracts.t
   Saved: the popup closes, the page shows the answer's card at once, and a toast says "Card replaced" or "Card added"
   (with `confirming`'s sentence after it). `DETAILS_PRESSES.replaceCard` and `MEMBERSHIP_PRESSES.updateCard` on
   (`lib/account/presses.ts`); `lib/checkout/card-fields.ts` is the card fields' one check, the checkout's and the
-  popup's. W92i's "Save card and pay" adds a mode to `cardPopupWords` and a step after `sendSave`'s `done`.
+  popup's. W92i's "Save card and pay" (below) is a step after `sendSave`'s `done`, with its words in
+  `lib/account/card-pay.ts`.
 - Tests: `customer/card.test.ts` (28: the setup's request, key and answer; a Stripe customer made once for a customer
   with none; a key per press; Stripe's refusal, no clear answer and a lost answer; the secret pruned; Update card end
   to end with the audit row, the step, the Stripe calls and the expiry; Add card; two memberships and an ended one; a
@@ -5220,3 +5223,138 @@ input and answer, the refusal and its reasons; the staff app's workerContracts.t
   recurring request; nothing closes it while saving; each entry point), `components/components/cards`
   (`AddCardTile`, `SavedCard`'s Replace card) and `AccountDetails.stories.tsx` (the tile, the note, no popup's Stripe
   asked for until it is opened).
+
+## The account's "Save card and pay": a member pays their own failed renewal (W92i)
+
+Brief W92i: the W92 plan's 5.2 "W92i" (Q-A3, R1, R4, R7; WQ224; the plan's surprise 5). **No migration.** Contracts:
+`contracts/customer-account.ts`'s last section (the quote, the figures, the press's input and answer, the refusal and
+its reasons; the staff app's workerContracts.ts regenerated, types only). **`customer_payments` is off** until the lead
+adds it to ORDER_SWITCH after Wayne's test: both routes refuse (ACCOUNT_PATH_OFF `switched_off`).
+
+- **The rule is W47r's** ("Try the payment again now", `memberships/retry-payment.ts`), with a second caller. Its press
+  is `pressRetry`, which answers what the press came to (`paid`, `ended`, `held`) before it is put into anyone's
+  words; `retryPayment` (the desk's) is that with the desk's words and codes, as before. The actor is
+  `RetryPaymentActor` (staff, needs Issue refunds) or `RetryPaymentCustomer` (`{ type: 'customer', id }`, the token's
+  customer: no permission asked; the membership must be theirs, `mayPress`, checked from the row before Stripe is read
+  and again in P1 before the locks). The `started` row carries `channel` (`staff` or `customer`) and its rows'
+  `actor_type` is the presser's. Everything else is one code path: S1's two reads, P1 under the customer's lock and
+  the membership's (the subscription's card is the saved card and no card step is open, R4; no date change, step or
+  retry open; the figures still the quote's), the ONE `invoices.pay` naming the saved card as it is under the lock,
+  keyed `<retryId>:pay`, never sent twice; the paid write is the webhook's `recordInvoicePaid`; no clear answer is
+  held for reconcile, which reads and never sends.
+- **Two routes** (`app/api/v1/customer/memberships/[membershipId]/retry-payment/`), the customer the token's (R1: the
+  quote takes only the membership's id; the press's body holds only `confirmed`, and a body naming a customer, an
+  invoice or a card by Stripe's id is refused by the contract). Each has `customerPaymentsGate`
+  (`customer/account-switch.ts`): on only while ORDER_SWITCH names both `customer_payments` and the desk's
+  `payment_retries` (the same rule and the same send, so stopping the desk's stops the website's too); off,
+  ACCOUNT_PATH_OFF with the kinds off in `kinds`, before the press key is claimed and before Stripe is asked anything.
+- **`GET .../retry-payment/quote`** (`customer/payment-retry.ts`, `quoteOwnPaymentRetry`): theirs (another customer's,
+  one that isn't there and one an unpaid checkout holds, WQ103, are NOT_FOUND `membership_not_found` in the same
+  words, with nothing read from Stripe), then W47r's quote (read only). Answers `amount` (Stripe's `amount_remaining`
+  on the subscription's newest invoice, as money text; the site never sums), `card` (the saved card's brand and last
+  four), `canPay`, `bookingsToPay`, and `blocked` (why the saved card can't be charged as things stand, in the
+  website's words). No Stripe id (L-A1). The amount is given whenever a card save would let it be paid: no card saved
+  yet (`retryPaymentQuote`'s `amountWithoutCard`: Stripe is read for the invoice though the row has no card; the desk's
+  quote doesn't set it and is refused from the row as before), or the saved card not yet the subscription's or a card
+  step open (`card_not_ready`): "Save card and pay £45.00". `canPay` only when nothing is in the way: "Pay £45.00".
+- **`POST .../retry-payment`** (`payOwnFailedRenewal`), idempotent, body `confirmed: { amount, card: { brand, last4 } }`
+  (R7, Q18: what the page showed, sent back as it came):
+  1. theirs (as the quote);
+  2. the quote now. Blocked: refused in its words. The amount as text and the card's brand and last four must be what
+     it shows: else CONFLICT `figures_changed` with `details.quote` (the quote as it now stands), nothing taken;
+  3. `pressRetry` with the customer as the actor and the invoice, amount and card THAT quote named, so P1 holds them
+     against the row under its locks (a change between 2 and P1: `figures_changed` with a quote read again, or
+     `card_not_ready`). The page never names what to charge: it can only agree or disagree with the Worker's figures.
+
+  Paid: 200 with `amount`, `card`, `bookingsConfirmed`, `confirming: null` (the flagged bookings confirmed and the
+  membership active, by the webhook's own write). One of Stripe's own tries had already paid it: nothing sent,
+  `amount: "0.00"`, `alreadyPaid`, the membership brought up to date (no figures needed). No clear end: 200 with
+  `confirming` (the website's sentence; `amount` null while nobody can say whether it was taken, the amount when the
+  money went through and the membership isn't up to date yet, or had ended: `paid_after_end`, held for a person with
+  Mark refunded as the desk's).
+- **The refusals** (`customer/payment-words.ts`, drafts, the site's apostrophes; contract
+  `customerPaymentRefusalSchema`, reasons `CUSTOMER_PAYMENT_REFUSALS`): W47r's reasons mapped by `paymentRefusalWords`
+  (`nothing_to_pay`, `membership_ended`, `no_saved_card`, `card_not_ready`, `still_confirming`, `busy`,
+  `figures_changed`, `try_again`; one with no entry is `get_in_touch`), and the send's own: `declined` (402
+  PAYMENT_FAILED: the bank's words, which `runRetry` now hands on as `bankSaid`, then "Nothing has been taken."),
+  `bank_confirmation` (402 PAYMENT_NEEDS_AUTHENTICATION: "Your bank wants to confirm this payment. Please call us.",
+  for Stripe's `authentication_required` and for a payment Stripe leaves waiting on the customer; that one is held,
+  so no second payment can start until it ends, and the quote and every press say the same again, read from the open
+  record by `openRetryWaitingOn`), `not_taken` (Stripe refused the request for a reason that isn't the bank's: its
+  words go to the log). Every one is definite with its reason and words in `details`, so the page lets its press key
+  go. The desk's sentences, Stripe's request errors and every Stripe id go to the log only (`logDetail`).
+- **A database failure.** Before the record: rolled back, CONFLICT `try_again`. After the record nothing throws (W47r:
+  anything unexpected is held). P1's COMMIT with no answer stays INTERNAL.
+- **An INTERNAL answer is not kept against the press key (W92h "Noticed" 4)**: `http/route.ts`, `internalNotStored`,
+  set on this press and on `POST /api/v1/customer/card` and on no other route (pinned). The route layer stored every
+  answer under the press's key, so a COMMIT with no answer was given back to every press of that key for ever. With
+  the option, an INTERNAL answer has the key's row deleted instead (`http/idempotency.ts`, `releaseIdempotencyKey`:
+  only while it is still in progress), so the same press again passes the gate, claims the key afresh and runs, and
+  finds the truth by the handler's own records, never by the key: the card save's K1 saves the same card again (no
+  money); this press finds its record open (`still_confirming`, nothing sent; reconcile ends it not taken past the
+  window) or none (it pays, once). Every other answer, a refusal included, is stored as before; if the row can't be
+  deleted it stays in progress (CONFLICT, never a second run). Only for a handler safe to run again after stopping
+  anywhere; a route that says it without `idempotent` is thrown when it is defined.
+- **No email**: a paid retry sends none today (the desk's press, the webhook's `invoice.paid` and reconcile queue
+  nothing; `EMAIL_KINDS` has no kind for it), so the customer's press sends none either. No new kind, no migration.
+- **Staff's list.** A held website payment is listed with the desk's own lines, saying whose it was
+  (`memberships/failure-messages.ts`, `PAYMENT_RETRY_STUCK_WORDS_WEBSITE`: "A membership payment the customer made on
+  the website ...", chosen by the record's `channel` in `orders/stuck-list.ts`; the desk's lines are word for word as
+  they were).
+- **The switch kind** `customer_payments` (`orders/order-switch.ts`, ORDER_KINDS' twenty-first, last). Reconcile never
+  asks it: a payment left with no clear answer is still finished once it is off.
+- **The website** (`components/account/CardPopup.tsx`; WQ224). Figma draws no pay state in Update card (1399:38281, on
+  a phone 1177:20641) or Add card (1399:38309, 1180:24257), so it is drafted from the nearest drawn pay popup (Add
+  add-ons' pay step, AddOnsPayModal 1399:34508) in this popup's own layout; every word is a draft
+  (`lib/account/words.ts`, `ACCOUNT_CARD_PAY_COPY`).
+  - What opens it: the pressed card or item says what the popup is opened as (`lib/account/card.ts`, `cardTurnOf`):
+    Add card when the read names no card (the W92h report's noticed 5: "Card added"), and `pay: { membershipId }` only
+    for a membership whose payment failed, while `MEMBERSHIP_PRESSES.payNow` is on (`lib/account/presses.ts`). The
+    failing Membership card's Update card (`lib/account/membership.ts`, `AccountMembership.tsx`) and the Dashboard's
+    failed-payment item (`lib/account/dashboard.ts`, `AccountDashboard.tsx`); its "Update your card to keep your
+    membership." line stays (noticed 2).
+  - What it offers is the quote's to say (`lib/account/card-pay.ts`, `payOfferOf`), asked once as the popup opens
+    (`lib/account/writes.ts`, `paymentRetryQuote`: a read, no key), the button showing the loading ring meanwhile. An
+    amount: "Save card and pay £45" (`pounds` of the quote's own text: nothing is summed, WQ123's whole pounds), with
+    a line above the button saying what the press takes and from which card. `canPay`: the saved card as a way to pay
+    beside the others (the checkout's "Saved Card (•••• 1234)"); chosen, the button reads "Pay £45". A new card is
+    the one chosen as the popup opens. No amount: W92h's popup, saving a card only, with the Worker's words for why.
+    The quote refused (the switch off, the membership not found): the same, with not a word. No answer: the same, and
+    "We couldn’t check your payment just now, so this will only save your card."
+  - One press: the card saved by W92h's three steps, then, at the one place a card is saved (`sendSave`), the payment
+    as its own press (`CARD_PRESS.pay`, its own key; `paymentRetry`) with the figures the popup showed when the press
+    began (`payFiguresOf`: the quote's amount as it came, the card's brand and last four; R7). The card just saved is
+    from then on the saved card the popup pays with, so it is never given to Stripe a second time, and its fields are
+    made again, empty. "Pay £45" sends only the payment.
+  - Paid: the page closes the popup, says "Payment made. Your membership is active again." (`cardPaidToast`;
+    `confirming`'s sentence in its place; "Your payment had already gone through. ..." for `alreadyPaid`) and reads
+    again. Not taken: the Worker's words in the popup, after "Your card is saved, but we couldn’t take your payment."
+    when this press saved the card; the page behind reads again, and the popup then offers what the Worker now would
+    (the refusal's own `quote` for `figures_changed`, `quoteOfRefusal`; else the quote asked again). No answer: the
+    press keeps its key and what it sent, and the popup never says that nothing was taken.
+  - A wallet still only saves the card (Stripe's sheet for a card-save shows no amount), so the line over the wallet's
+    own button names the amount, and the payment follows the save as for a typed card.
+  - A login the Worker won't take, at the quote, the card-save, the save or the payment, closes the popup (noticed 9;
+    the frame asks them to sign in).
+  - With them: the Add card tile's corners are 4px (WQ225; `components/components/cards/AddCardTile.tsx`); the
+    no-card note reads "No saved card yet. Add one here, or save one at checkout." (WQ226); `PressLink`'s `busy` and
+    `busyWords` are optional (noticed 10; `components/account/account-parts.tsx`); the stories' fake Stripe with
+    `ready: false` offers no wallets (noticed 11; `components/checkout/sample-payment.ts`); and in the popup Expiry
+    stands above Security code wherever "Security code" (87px) doesn't fit beside its ⓘ: the popup's ways under 316px
+    wide, a window under 380px (noticed 6; `components/modules/checkout/PaymentMethods.tsx`, a container query by the
+    popup's own name, so the checkout is as it was, and the popup as drawn at 390px).
+- Tests: `customer/payment-retry.test.ts` (the quote and the press: W47r's refusals in the customer's words, another
+  customer's membership and one not there, paid with the flagged bookings confirmed, a decline that changes nothing,
+  3-D Secure held and said again, a card step open, the figures changed with the new figures, the switch off either
+  kind, a body naming a customer or an invoice, paid with a newer invoice started (`confirming`), a read failing before
+  the press (`try_again`), the desk's press and quote as they were), `http/idempotency.test.ts`
+  and `customer/card.test.ts` (an INTERNAL answer not kept, and which routes say so), the kind lists and
+  `customer/words-apostrophes.test.ts` (the payment words read too). The website's: `lib/account/card-pay.test.ts`
+  (21: the offer by quote, the words, the figures sent back, the refusal's quote, the notices, the toasts),
+  `lib/account/writes.test.ts` (the two calls), `lib/account/bookings.test.ts` (seventeen addresses; the payment's
+  figures come only from the quote), `lib/account/card.test.ts`, `membership.test.ts` and `dashboard.test.ts` (what
+  each press opens the popup as), and the stories `components/account/AccountCard.stories.tsx` (Save card and pay
+  and Pay with the saved card on a desktop, a phone and at 320; paid; declined; 3-D Secure; the card saved and the
+  payment refused; no payment sent when the card isn't saved: the bank's refusal, the Worker's, a save with no answer;
+  Add card from the Membership page and the Dashboard, and then paid; a wallet; the figures changed; no answer and
+  the same press again; nothing to pay; the quote unread or still being asked; signed out at each call; at 375).

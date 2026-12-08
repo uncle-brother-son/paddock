@@ -13,7 +13,10 @@ export type WalletsHere = { applePay: boolean; googlePay: boolean }
 export type FakeStripeScript = {
   /** Stripe can't be used at all (no key, the script blocked). */
   ready?: boolean
-  /** The wallets whose own button is there, and says so (both, unless said); the other's says it is not. */
+  /**
+   * The wallets whose own button is there, and says so (both, unless said); the other's says it is not. W92i (the W92h
+   * report's noticed 11): with Stripe not there at all (`ready: false`), neither, unless said.
+   */
   wallets?: WalletsHere
   /**
    * W90d3: wallets whose button draws nothing and never says anything at all: what Stripe.js does when it refuses what
@@ -67,7 +70,7 @@ const INCOMPLETE: Record<CardFieldName, string> = {
 /** Stripe, faked: plain fields in the page's boxes (drawn with the look the page read from its tokens) and a plain wallet button. */
 export function fakeStripe(script: FakeStripeScript = {}): FakeStripe {
   const asked: string[] = []
-  const here = script.wallets ?? { applePay: true, googlePay: true }
+  const here = script.wallets ?? { applePay: script.ready !== false, googlePay: script.ready !== false }
   const silent = script.silent ?? []
   const made: Record<WalletKind, number> = { apple_pay: 0, google_pay: 0 }
   /** Each wallet's buttons now in the page, for `lose`, `back` and `onShow`. */

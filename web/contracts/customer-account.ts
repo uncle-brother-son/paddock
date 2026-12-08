@@ -21,7 +21,8 @@ import { ACCOUNT_SECTIONS } from './sign-in'
 //   GET /api/v1/customer/dashboard                         W92d: the Dashboard, in one read
 //   W92e: Personal info, Preferences and the resends (their own section, near the end)
 //   W92g: Cancel membership and Keep my membership (their own section, near the end)
-//   W92h: Update card and Add card (their own section, at the end)
+//   W92h: Update card and Add card (their own section, near the end)
+//   W92i: Pay a failed renewal now (its own section, at the end)
 //
 // The customer is always the token's. Another customer's booking, one that doesn't exist, and one an unpaid checkout
 // holds (WQ103) are all not found, in the same words. Money is text in pounds and pence ("45.00"), summed by Postgres:
@@ -953,3 +954,129 @@ export const customerCardRefusalSchema = z.strictObject({
   kinds: z.array(z.string()).optional(),
 })
 export type CustomerCardRefusal = z.infer<typeof customerCardRefusalSchema>
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Pay a failed renewal now (W92i; WQ224: "Save card and pay £45.00", and "Pay £45.00" with the saved card)
+//
+//   GET  /api/v1/customer/memberships/:membershipId/retry-payment/quote   what paying the failed renewal would take now
+//                                                                         (the amount Stripe still shows to pay, the
+//                                                                         saved card), or why it can't be paid now
+//   POST /api/v1/customer/memberships/:membershipId/retry-payment         pay it, on the saved card, with the figures the
+//                                                                         customer was shown (`confirmed`)
+//
+// W47r's own rule ("Try the payment again now", server/rules/memberships/retry-payment.ts) with the customer as the
+// caller: the membership must be the token's customer's own (another customer's, one that isn't there, and one an unpaid
+// checkout holds are not found, in the same words); nothing in either request names a customer, and a body that does is
+// refused. No Stripe id reaches the page (L-A1): the customer confirms the amount and the card as the page shows them,
+// and the Worker checks both against Stripe and the saved card as they are now (R7, Q18): changed, nothing is taken and
+// the press is refused (`figures_changed`) with the quote as it now stands. W47r's guards stand (R4): the card charged is
+// the customer's saved card, only while it is the subscription's card and no card step is open; one send per press, from
+// the press's own record. A press key on the press (Idempotency-Key). Off unless ORDER_SWITCH names `customer_payments`
+// and `payment_retries` (ACCOUNT_PATH_OFF, reason `switched_off`, `kinds` the ones off), asked before a press key is
+// claimed; the quote asks too. Refusals in the website's words (`customerPaymentRefusalSchema`).
+
+/** Pounds and pence as the quote gave them, sent back as they came ("45.00"). */
+const moneyShown = z.string().regex(/^\d{1,7}\.\d{2}$/)
+
+/**
+ * Why a W92i press (or its quote) was refused, with the website's words; nothing was taken by any of them:
+ * - `switched_off`: `customer_payments` or `payment_retries` is off (`kinds` the ones off);
+ * - `membership_not_found`: not theirs, not there, or held by an unpaid checkout (the same words for all three);
+ * - `nothing_to_pay`: the membership isn't behind on a payment (it may just have gone through);
+ * - `membership_ended`: its last day has passed, or Stripe shows it cancelled or at its cancel date;
+ * - `no_saved_card`: no card is saved yet (the popup's "Save card and pay" saves one first);
+ * - `card_not_ready`: the saved card isn't the subscription's card yet, or a card step is still open (R4);
+ * - `still_confirming`: an earlier payment of this renewal has no clear end yet;
+ * - `busy`: another change to the membership is being made (a payment date change, a cancel or undo step);
+ * - `figures_changed`: the amount or the card is no longer what the customer confirmed (`quote`: as they now are);
+ * - `declined`: the bank said no, in its own words;
+ * - `bank_confirmation`: the bank wants the customer to confirm the payment (3D Secure), which can't be done here;
+ *   said again, by the quote and by a press, for as long as that payment is left waiting on them (nothing taken);
+ * - `not_taken`: Stripe refused the payment for a reason that isn't the bank's;
+ * - `get_in_touch`: something the website can't put right (no subscription, an invoice that isn't open);
+ * - `try_again`: Stripe couldn't be read or reached in time, or the database rolled the press back: a definite refusal,
+ *   so the page's next press has a new key (only a COMMIT with no answer stays INTERNAL, and that answer isn't stored).
+ */
+export const CUSTOMER_PAYMENT_REFUSALS = [
+  'switched_off',
+  'membership_not_found',
+  'nothing_to_pay',
+  'membership_ended',
+  'no_saved_card',
+  'card_not_ready',
+  'still_confirming',
+  'busy',
+  'figures_changed',
+  'declined',
+  'bank_confirmation',
+  'not_taken',
+  'get_in_touch',
+  'try_again',
+] as const
+export type CustomerPaymentRefusalReason = (typeof CUSTOMER_PAYMENT_REFUSALS)[number]
+
+/** Why the saved card can't be charged for it now, in the website's words (one of the reasons above). */
+export const customerPaymentRetryBlockedSchema = z.strictObject({ reason: z.enum(CUSTOMER_PAYMENT_REFUSALS), message: z.string() })
+export type CustomerPaymentRetryBlocked = z.infer<typeof customerPaymentRetryBlockedSchema>
+
+export const customerPaymentRetryQuoteSchema = z.strictObject({
+  membershipId: z.string(),
+  /**
+   * Pounds still to pay on the failed renewal, as Stripe has it now ("45.00"): what "Save card and pay" and "Pay" name
+   * and take. Null when there is nothing the website can take (`blocked` says why): then no pay press is offered.
+   */
+  amount: money.nullable(),
+  /** The customer's saved card, the only card a press charges. Null: none saved yet. */
+  card: customerSavedCardSchema.nullable(),
+  /**
+   * True: a press now would take `amount` on `card` (no new card needed). False with an `amount`: it can be paid once
+   * a card is saved ("Save card and pay"); `blocked` says what stands in the way of the saved card as it is.
+   */
+  canPay: z.boolean(),
+  /** How many of the membership's bookings are waiting for this payment. */
+  bookingsToPay: z.number().int(),
+  blocked: customerPaymentRetryBlockedSchema.nullable(),
+})
+export type CustomerPaymentRetryQuote = z.infer<typeof customerPaymentRetryQuoteSchema>
+
+/** What the customer was shown and confirms (R7): the amount as the quote gave it, and the card to be charged. */
+export const customerPaymentRetryFiguresSchema = z.strictObject({ amount: moneyShown, card: customerSavedCardSchema })
+export type CustomerPaymentRetryFigures = z.infer<typeof customerPaymentRetryFiguresSchema>
+
+/** `confirmed`: required by the rule (a press without it is refused as `figures_changed`, with the quote). */
+export const customerPaymentRetryInputSchema = z.strictObject({ confirmed: customerPaymentRetryFiguresSchema.optional() })
+export type CustomerPaymentRetryInput = z.infer<typeof customerPaymentRetryInputSchema>
+export const customerPaymentRetryRouteInputSchema = customerPaymentRetryInputSchema.extend({ membershipId: z.guid() })
+
+export const customerPaymentRetryOutputSchema = z.strictObject({
+  membershipId: z.string(),
+  /**
+   * Pounds this press took on the card ("45.00"). "0.00": one of Stripe's own tries had already paid the renewal, so
+   * this press took nothing (`alreadyPaid`). Null while nobody can say yet whether it was taken (`confirming`, with no
+   * clear answer yet); with `confirming` and an amount, the money went through and the membership isn't up to date yet.
+   */
+  amount: money.nullable(),
+  alreadyPaid: z.boolean(),
+  /** The card the payment was sent to (the saved card). */
+  card: customerSavedCardSchema.nullable(),
+  /** The membership's bookings that were waiting for this payment and are confirmed again. */
+  bookingsConfirmed: z.number().int(),
+  /**
+   * Null: the renewal is paid and the membership is active again. Else the payment has no clear end yet (the bank or
+   * Stripe is still working on it), or it went through and the membership isn't up to date yet: the automatic check
+   * finishes it, and nothing is left to press. The website's words to show.
+   */
+  confirming: customerMembershipConfirmingSchema.nullable(),
+})
+export type CustomerPaymentRetryOutput = z.infer<typeof customerPaymentRetryOutputSchema>
+
+/** The `details` of a refused press or quote: its reason (CUSTOMER_PAYMENT_REFUSALS) and the website's words. */
+export const customerPaymentRefusalSchema = z.strictObject({
+  reason: z.enum(CUSTOMER_PAYMENT_REFUSALS),
+  message: z.string(),
+  /** `switched_off`: the switch kinds that are off. */
+  kinds: z.array(z.string()).optional(),
+  /** `figures_changed`: the quote as it now stands. */
+  quote: customerPaymentRetryQuoteSchema.optional(),
+})
+export type CustomerPaymentRefusal = z.infer<typeof customerPaymentRefusalSchema>

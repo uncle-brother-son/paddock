@@ -23,7 +23,7 @@ interface IdempotencyRow {
 }
 
 /** A fake database that answers the staff lookup and keeps api_idempotency in memory. */
-export function fakeDb(options: { staff?: unknown[]; failIdempotencyUpdate?: boolean } = {}) {
+export function fakeDb(options: { staff?: unknown[]; failIdempotencyUpdate?: boolean; failIdempotencyDelete?: boolean } = {}) {
   const idempotency = new Map<string, IdempotencyRow>()
   const scopeKey = (params: readonly SqlParam[]) => params.slice(0, 4).join('|')
 
@@ -55,6 +55,15 @@ export function fakeDb(options: { staff?: unknown[]; failIdempotencyUpdate?: boo
         row.http_status = params[1] as number
       }
       return []
+    }
+    // W92i: a key let go (releaseIdempotencyKey): its row removed, only while it is still in progress.
+    if (sql.startsWith('DELETE FROM api_idempotency')) {
+      if (options.failIdempotencyDelete) throw new Error('database went away')
+      const id = scopeKey(params)
+      const row = idempotency.get(id)
+      if (!row || row.status !== 'in_progress') return []
+      idempotency.delete(id)
+      return [{ key: row.key }]
     }
     return []
   })

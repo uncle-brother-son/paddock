@@ -1,4 +1,13 @@
-import type { CustomerCardSaveOutput, CustomerCardSetupOutput, CustomerMembershipCancelOutput, CustomerMembershipCancelQuote, CustomerMembershipKeepOutput, CustomerResendOutput } from '@/contracts/customer-account'
+import type {
+  CustomerCardSaveOutput,
+  CustomerCardSetupOutput,
+  CustomerMembershipCancelOutput,
+  CustomerMembershipCancelQuote,
+  CustomerMembershipKeepOutput,
+  CustomerPaymentRetryOutput,
+  CustomerPaymentRetryQuote,
+  CustomerResendOutput,
+} from '@/contracts/customer-account'
 import type { CustomerBookingCancelOutput, CustomerBookingCancelQuote, CustomerEventCancelOutput, CustomerEventCancelQuote } from '@/contracts/customer-cancels'
 import type { AccountWrite, AccountWrites } from '@/lib/account/writes'
 import type { StripeOutcome } from '@/lib/checkout/payment-seam'
@@ -7,7 +16,8 @@ import type { StripeOutcome } from '@/lib/checkout/payment-seam'
 // W92f: and the cancel's, for the samples' bookings (sample-bookings.ts), in the Worker's words
 // (server/rules/customer/cancel-words.ts). W92g: and the membership's cancel and keep, for the samples' memberships
 // (sample-memberships.ts), in the Worker's words (server/rules/customer/membership-words.ts). W92h: and Update card's
-// and Add card's two presses, in the Worker's words (server/rules/customer/card-words.ts).
+// and Add card's two presses, in the Worker's words (server/rules/customer/card-words.ts). W92i: and paying a failed
+// renewal, its quote and its press, in the Worker's words (server/rules/customer/payment-words.ts).
 
 /** A resend that went: the Worker's answer. */
 export const SENT: AccountWrite<CustomerResendOutput> = { kind: 'done', answer: { status: 'sent' } }
@@ -37,6 +47,8 @@ export const NO_WRITES: AccountWrites = {
   membershipKeep: NO_ANSWER,
   cardSetup: NO_ANSWER,
   cardSave: NO_ANSWER,
+  paymentRetryQuote: NO_ANSWER,
+  paymentRetry: NO_ANSWER,
 }
 
 /**
@@ -249,3 +261,79 @@ export const CARD_NOT_REUSABLE = refused('This card can’t be used for future p
 export const CARD_TRY_AGAIN = refused('We couldn’t save your card just now. Nothing has changed. Please try again.', 'try_again')
 /** While `customer_cards` (or staff's `card_moves`) is off: both presses refuse so. */
 export const CARDS_OFF = refused('Sorry, we can’t make this change online right now. Please try again later.', 'switched_off')
+
+// --- W92i: pay a failed renewal now ("Save card and pay", "Pay").
+
+/**
+ * The quote for PAYMENT_FAILED (Core, £45 due 12 November, one booking waiting): £45 still to pay, and the saved Visa
+ * can be charged for it as things stand.
+ */
+export const PAY_QUOTE: CustomerPaymentRetryQuote = {
+  membershipId: 'membership-failed',
+  amount: '45.00',
+  card: { brand: 'visa', last4: '1234' },
+  canPay: true,
+  bookingsToPay: 1,
+  blocked: null,
+}
+
+/** The same once a card saved from the popup (CARD_SAVED) is the customer's card and the membership's. */
+export const PAY_QUOTE_NEW_CARD: CustomerPaymentRetryQuote = { ...PAY_QUOTE, card: { brand: 'mastercard', last4: '4444' } }
+
+/** An amount with pence (a part-month renewal): "£44.12". */
+export const PAY_QUOTE_PENCE: CustomerPaymentRetryQuote = { ...PAY_QUOTE, amount: '44.12' }
+
+/** A quote that can't be paid with the saved card as it is, in the Worker's words (`blocked`); `payable`: a card save would let it be. */
+const blockedPay = (reason: NonNullable<CustomerPaymentRetryQuote['blocked']>['reason'], message: string, payable = false): CustomerPaymentRetryQuote => ({
+  ...PAY_QUOTE,
+  amount: payable ? PAY_QUOTE.amount : null,
+  canPay: false,
+  blocked: { reason, message },
+})
+
+/** No card is saved: the amount is still given, for "Save card and pay". */
+export const PAY_QUOTE_NO_CARD: CustomerPaymentRetryQuote = { ...blockedPay('no_saved_card', 'You don’t have a saved card yet. Add a card to make this payment.', true), card: null }
+/** The saved card isn't the membership's card yet (R4): the amount is still given, for a card saved now. */
+export const PAY_QUOTE_CARD_NOT_READY = blockedPay('card_not_ready', 'We’re still setting up your card with our payment provider. Please try again in a few minutes.', true)
+/** Nothing the website can take now: no amount, so no pay press. */
+export const PAY_QUOTE_STILL_CONFIRMING = blockedPay('still_confirming', 'We’re still confirming your last payment with our payment provider. You don’t need to pay again.')
+export const PAY_QUOTE_BANK_CONFIRMATION = blockedPay('bank_confirmation', 'Your bank wants to confirm this payment. Please call us.')
+export const PAY_QUOTE_BUSY = blockedPay('busy', 'We’re making another change to your membership just now. Please try again in a few minutes.')
+export const PAY_QUOTE_NOTHING_TO_PAY = blockedPay('nothing_to_pay', 'There’s nothing to pay on this membership right now. Your last payment may already have gone through.')
+export const PAY_QUOTE_ENDED = blockedPay('membership_ended', 'This membership has ended, so we can’t take this payment. Please get in touch and we’ll help.')
+export const PAY_QUOTE_GET_IN_TOUCH = blockedPay('get_in_touch', 'We can’t take this payment online. Please get in touch and we’ll help.')
+
+/** What the press answers: £45 taken on the saved Visa, the booking that was waiting confirmed, the membership active again. */
+export const PAID: CustomerPaymentRetryOutput = { membershipId: 'membership-failed', amount: '45.00', alreadyPaid: false, card: { brand: 'visa', last4: '1234' }, bookingsConfirmed: 1, confirming: null }
+/** The same on the card the popup just saved. */
+export const PAID_NEW_CARD: CustomerPaymentRetryOutput = { ...PAID, card: { brand: 'mastercard', last4: '4444' } }
+/** One of Stripe's own tries had paid it by then: this press took nothing. */
+export const PAID_ALREADY: CustomerPaymentRetryOutput = { ...PAID, amount: '0.00', alreadyPaid: true }
+/** Taken, and the membership isn't up to date yet. */
+export const PAID_UPDATING: CustomerPaymentRetryOutput = { ...PAID, bookingsConfirmed: 0, confirming: { message: 'Your payment has gone through. We’re bringing your membership up to date.' } }
+/** No clear end yet: nobody can say whether it was taken (no amount). */
+export const PAY_CONFIRMING: CustomerPaymentRetryOutput = { ...PAID, amount: null, bookingsConfirmed: 0, confirming: { message: 'We’re confirming this payment with our payment provider. You don’t need to pay again.' } }
+/** Taken after the membership had ended: a person refunds it. */
+export const PAID_AFTER_END: CustomerPaymentRetryOutput = { ...PAID, bookingsConfirmed: 0, confirming: { message: 'Your payment went through, but your membership had already ended. We’ll be in touch to refund it.' } }
+
+/** The press's refusals, in the Worker's words; nothing is taken by any of them. */
+export const PAY_DECLINED = refused('Your card was declined. Nothing has been taken.', 'declined')
+export const PAY_BANK_CONFIRMATION = refused('Your bank wants to confirm this payment. Please call us.', 'bank_confirmation')
+export const PAY_NOT_TAKEN = refused('We couldn’t take this payment, and nothing has been taken. Please try again, or get in touch and we’ll help.', 'not_taken')
+export const PAY_TRY_AGAIN = refused('We couldn’t take the payment just now. Nothing has been taken. Please try again.', 'try_again')
+export const PAY_CARD_NOT_READY = refused('We’re still setting up your card with our payment provider. Please try again in a few minutes.', 'card_not_ready')
+export const PAY_STILL_CONFIRMING = refused('We’re still confirming your last payment with our payment provider. You don’t need to pay again.', 'still_confirming')
+export const PAY_BUSY = refused('We’re making another change to your membership just now. Please try again in a few minutes.', 'busy')
+export const PAY_NOTHING_TO_PAY = refused('There’s nothing to pay on this membership right now. Your last payment may already have gone through.', 'nothing_to_pay')
+export const PAY_ENDED = refused('This membership has ended, so we can’t take this payment. Please get in touch and we’ll help.', 'membership_ended')
+export const PAY_NO_SAVED_CARD = refused('You don’t have a saved card yet. Add a card to make this payment.', 'no_saved_card')
+export const PAY_GET_IN_TOUCH = refused('We can’t take this payment online. Please get in touch and we’ll help.', 'get_in_touch')
+export const PAY_NOT_FOUND = refused('We couldn’t find that membership.', 'membership_not_found')
+/** R7: the amount or the card is no longer what was confirmed, with none of the quote (the Worker's read again failed)... */
+export const PAY_FIGURES_CHANGED_BARE = refused('This payment has changed since you opened this. Please check it and try again.', 'figures_changed')
+/** ...and as the Worker gives it, with the quote as it now stands: £44.12 now, on the same card. */
+export const PAY_FIGURES_CHANGED = { ...PAY_FIGURES_CHANGED_BARE, quote: PAY_QUOTE_PENCE }
+/** The same after the popup saved CARD_SAVED: £44.12 now, on that card. */
+export const PAY_FIGURES_CHANGED_NEW_CARD = { ...PAY_FIGURES_CHANGED_BARE, quote: { ...PAY_QUOTE_PENCE, card: { brand: 'mastercard', last4: '4444' } } }
+/** While `customer_payments` (or staff's `payment_retries`) is off: the quote and the press refuse so. */
+export const PAYMENTS_OFF = refused('Sorry, we can’t take this payment online right now. Please try again later, or get in touch and we’ll help.', 'switched_off')

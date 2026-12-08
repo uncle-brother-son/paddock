@@ -19,7 +19,7 @@ import { CUSTOMER_CARD_WORDS } from '@/server/rules/customer/card-words'
 
 import { CARD_PRESS, CARD_SHEET, cardPopupWords, cardRecurringOf, cardSavedToast, FIRST_SETUP_TRY, keepsCardSave, SETUP_KEY_LIFE_MS, setupAnswered, setupTryAt } from './card'
 import { DETAILS_PRESSES, MEMBERSHIP_PRESSES } from './presses'
-import { ACCOUNT_CARD_COPY } from './words'
+import { ACCOUNT_CARD_COPY, ACCOUNT_DETAILS_COPY } from './words'
 import { PressKeys, type AccountWrite } from './writes'
 
 // W92h: what the account says and does about saving a card online, from the Worker's two answers
@@ -69,6 +69,10 @@ describe('the popup’s words', () => {
     expect(W.saveNoAnswer).not.toMatch(/nothing has changed/i)
   })
 
+  it('WQ226: with no card saved, Personal info’s note says a card can be added there (Figma’s "A card you save at checkout will show here." was drawn before the Add card tile)', () => {
+    expect(ACCOUNT_DETAILS_COPY.noCard).toBe('No saved card yet. Add one here, or save one at checkout.')
+  })
+
   it('the presses are built, so shown (WQ198): Replace card and Add card on Personal info, Update card on the Membership card and the Dashboard', () => {
     expect(DETAILS_PRESSES).toEqual({ replaceCard: true, changeEmail: false })
     expect(MEMBERSHIP_PRESSES.updateCard).toBe(true)
@@ -77,7 +81,10 @@ describe('the popup’s words', () => {
 
 describe('the popup’s two presses', () => {
   it('each has its own name (so its own key), and a wallet’s sheet is only for saving the card: nothing to pay', () => {
-    expect(CARD_PRESS).toEqual({ setup: 'card-setup', save: 'card-save' })
+    // W92i: and the failed renewal's payment, a third press with its own name (lib/account/card-pay.test.ts).
+    expect(CARD_PRESS).toEqual({ setup: 'card-setup', save: 'card-save', pay: 'card-pay' })
+    expect(new Set(Object.values(CARD_PRESS)).size).toBe(3)
+    // W92i: the sheet still only saves the card, with a renewal to pay too: Stripe's sheet for a card-save shows no amount.
     expect(CARD_SHEET).toEqual({ mode: 'setup', amount: 0, toPay: '0.00' })
   })
 

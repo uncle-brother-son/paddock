@@ -5,6 +5,7 @@ import { useCallback, useEffect, useId, useRef, useState, type RefObject } from 
 
 import { Icon } from '@/components/brand/Icon'
 import { FRAME_BUTTON, FrameButtonLabel } from '@/components/frame/FrameButton'
+import { useAccount } from '@/components/frame/useAccount'
 import { useGridColumns } from '@/components/layout/useGridColumns'
 import { PaymentMethods } from '@/components/modules/checkout/PaymentMethods'
 import { WalletButton } from '@/components/modules/checkout/WalletButton'
@@ -12,9 +13,10 @@ import { BigButton, BigSecondaryButton } from '@/components/ui/buttons/Button'
 import { Overlay } from '@/components/ui/media/Overlay'
 import { BusyNote } from '@/components/ui/Spinner'
 import { usePopup } from '@/components/ui/usePopup'
-import type { CustomerCardSaveOutput } from '@/contracts/customer-account'
-import { CARD_PRESS, CARD_SHEET, cardPopupWords, FIRST_SETUP_TRY, keepsCardSave, setupAnswered, setupTryAt, type CardCalls, type CardPopupMode } from '@/lib/account/card'
-import { ACCOUNT_CARD_COPY as WORDS } from '@/lib/account/words'
+import type { CustomerCardSaveOutput, CustomerPaymentRetryOutput } from '@/contracts/customer-account'
+import { CARD_PRESS, CARD_SHEET, cardPopupWords, FIRST_SETUP_TRY, keepsCardSave, setupAnswered, setupTryAt, type CardCalls, type CardPopupMode, type CardPopupTurn } from '@/lib/account/card'
+import { cardPayWords, NOTHING_TO_PAY, payFiguresOf, payNotice, payOfferOf, quoteOfRefusal, savedCardOf, type PayCard, type PayOffer } from '@/lib/account/card-pay'
+import { ACCOUNT_CARD_PAY_COPY as PAY_WORDS, ACCOUNT_CARD_COPY as WORDS } from '@/lib/account/words'
 import { letsKeyGo } from '@/lib/account/writes'
 import { cardFieldProblems, EMPTY_CARD } from '@/lib/checkout/card-fields'
 import { fieldIdOf } from '@/lib/checkout/check'
@@ -36,7 +38,7 @@ type CardPopupProps = {
    * needs nothing of it).
    */
   recurring: RecurringRequest | null | undefined
-  /** The popup's two presses (lib/account/writes.ts); a story gives its own. */
+  /** The popup's presses (lib/account/writes.ts): the card's two and, W92i, the failed renewal's quote and payment; a story gives its own. */
   calls: CardCalls
   /** Stripe, as the checkout loads it (lib/checkout/stripe.ts); a story gives a fake. */
   seam?: PaymentSeam | undefined
@@ -49,9 +51,31 @@ type CardPopupProps = {
    * the card Add card added before the popup hears of it).
    */
   onSaved: (saved: CustomerCardSaveOutput, mode: CardPopupMode) => void
-  /** The save got no answer, so it may have gone through: the page reads the card again. */
+  /**
+   * The page behind may not be as it shows: a save or a payment with no answer may have gone through, a payment refused
+   * after its card was saved left a new card, a failed renewal the popup was opened for can't be paid after all. The
+   * page reads again.
+   */
   onStale: () => void
-}
+} & (
+  | {
+      /** No failed renewal to pay: the popup only saves a card (W92h's own). */
+      pay?: null
+      onPaid?: never
+    }
+  | {
+      /**
+       * W92i (WQ224): the membership whose failed renewal the popup offers to pay (lib/account/card.ts, `cardTurnOf`),
+       * with the card it saves or with the saved card; null, it only saves a card.
+       */
+      pay: CardPopupTurn['pay']
+      /**
+       * The failed renewal's payment was answered (paid, or taken and still being confirmed), with what came back: the
+       * page closes the popup, says so (lib/account/card-pay.ts, `cardPaidToast`) and reads again.
+       */
+      onPaid: (paid: CustomerPaymentRetryOutput) => void
+    }
+)
 
 /**
  * W92h: Figma's "Update card" and "Add card" popups (02 Designs - Stage 1: Update card 1399:38281, on a phone
@@ -61,7 +85,7 @@ type CardPopupProps = {
  * card's fields: one component, not a copy); Save card (Button primary, Big) and Cancel (secondary, Big), the whole
  * width, 8px apart (the frames' ButtonGroup). The frames' hidden, unlabelled checkbox is left out (G15).
  *
- * No payment is taken (Q45). Save card is three steps, one after the other, and nothing closes the popup meanwhile:
+ * Saving a card takes no payment (Q45). Save card is three steps, one after the other, and nothing closes the popup meanwhile:
  *  1. the Worker is asked for a card-save (its press key kept after no answer) and answers its client secret;
  *  2. Stripe confirms the card with it: the typed card from Stripe's own fields, or the card a wallet's sheet gave (the
  *     page never holds a card number). A card the bank refuses is said in the bank's words, and nothing is sent;
@@ -87,28 +111,47 @@ type CardPopupProps = {
  * had it goes; the page behind is inert; Esc, Close, Cancel and the shade close it, but not while the card is being
  * saved (its answer must be seen).
  *
- * For W92i (WQ224, "Save card and pay £45.00" on a failed renewal): every word that says what the popup does comes
- * from its mode (lib/account/card.ts, `cardPopupWords`: the title, the line, the button, the line over a wallet's own
- * button, the toast), a wallet's sheet is one value (`CARD_SHEET`), and the card being saved is one place (`sendSave`'s
- * `done`). So a mode with its own words and sheet, and a payment step after that place, add to this without changing
- * what is here.
+ * A login the Worker won't take (the W92h report's noticed 9): the popup closes, and the frame asks them to sign in.
+ *
+ * W92i (WQ224): opened for a membership whose renewal failed (`pay`), the popup also offers to pay it. Figma draws none
+ * of this; it is drafted from the nearest drawn pay popup (Add add-ons' pay step, AddOnsPayModal 1399:34508: the saved
+ * card as a way to pay, a note in Copy 12 Text/Muted Primary above "Pay £15.00"), in this popup's own layout:
+ *  - opening asks the Worker what there is to pay now and from which card (its quote: a read), the button showing the
+ *    loading ring meanwhile, and no wallet's button in its place until it is known what a press will do;
+ *  - with something to pay, the button reads "Save card and pay £45" (the amount is the quote's own text, written by
+ *    `pounds`; nothing is summed here), with a line above it saying what the press takes and from which card. A press
+ *    saves the card as above and then, at the one place a card is saved, sends the payment: its own press, with its own
+ *    key and the amount and card shown (R7), which the Worker takes only if both still stand;
+ *  - when the saved card can be charged as things stand (the quote's `canPay`), it is offered beside the others, as
+ *    the checkout's saved card is ("Saved Card (•••• 1234)"): chosen, the button reads "Pay £45" and a press sends only
+ *    the payment. A new card is the one chosen as the popup opens (it is the Update card popup);
+ *  - a wallet's sheet still only saves the card (Stripe's sheet for a card-save shows no amount), so the line over the
+ *    wallet's own button names the amount;
+ *  - paid: the page closes the popup, says so and reads again (`onPaid`). Not taken: the Worker's words, after "Your
+ *    card is saved, but we couldn’t take your payment." when this press saved the card; that card is then the saved
+ *    card on offer, so it is never given to Stripe a second time. No answer: the press keeps its key, and the popup
+ *    never says that nothing was taken. After a refusal the popup asks again what there is to pay (or takes the figures
+ *    the refusal gives), so it offers what the Worker now would;
+ *  - nothing to pay from here (the quote gives no amount, is refused, or can't be read): the popup is W92h's own, only
+ *    saving a card, with the Worker's words for why when it gave some.
  */
-export function CardPopup({ open, mode, recurring, calls, seam = STRIPE_SEAM, token = loginToken, onClose, onSaved, onStale }: CardPopupProps) {
+export function CardPopup({ open, mode, pay = null, recurring, calls, seam = STRIPE_SEAM, token = loginToken, onClose, onSaved, onPaid, onStale }: CardPopupProps) {
   const titleId = useId()
   const popup = useRef<HTMLDivElement>(null)
   const closeButton = useRef<HTMLButtonElement>(null)
-  /** The card is being saved. */
+  /** The card is being saved, or the payment taken. */
   const [working, setWorking] = useState(false)
   /**
    * The opening the popup now holds (null: never opened, or slid shut since): which one (so each is made afresh), and
-   * the popup it was opened as (a card saved from Add card makes the page's popup Update card as this one slides away).
+   * the popup it was opened as (a card saved from Add card makes the page's popup Update card as this one slides away;
+   * W92i: a renewal paid is no longer one to pay), so what it is for never changes under an opening.
    */
-  const [turn, setTurn] = useState<{ count: number; mode: CardPopupMode } | null>(open ? { count: 1, mode } : null)
+  const [turn, setTurn] = useState<({ count: number } & CardPopupTurn) | null>(open ? { count: 1, mode, pay } : null)
   // Opened again, it starts afresh (state adjusted as the popup is drawn: React's way for a change of what it is given).
   const [wasOpen, setWasOpen] = useState(open)
   if (open !== wasOpen) {
     setWasOpen(open)
-    if (open) setTurn((last) => ({ count: (last?.count ?? 0) + 1, mode }))
+    if (open) setTurn((last) => ({ count: (last?.count ?? 0) + 1, mode, pay }))
   }
 
   const close = () => {
@@ -160,6 +203,8 @@ export function CardPopup({ open, mode, recurring, calls, seam = STRIPE_SEAM, to
                 key={turn.count}
                 open={open}
                 mode={turn.mode}
+                // Only with somewhere to say it was paid (the props give the two together).
+                pay={onPaid ? turn.pay : null}
                 recurring={recurring}
                 calls={calls}
                 seam={seam}
@@ -169,7 +214,9 @@ export function CardPopup({ open, mode, recurring, calls, seam = STRIPE_SEAM, to
                 popup={popup}
                 closeButton={closeButton}
                 onClose={close}
+                onGone={onClose}
                 onSaved={onSaved}
+                onPaid={onPaid}
                 onStale={onStale}
               />
             ) : null}
@@ -181,6 +228,11 @@ export function CardPopup({ open, mode, recurring, calls, seam = STRIPE_SEAM, to
 }
 
 type CardPopupBodyProps = Pick<CardPopupProps, 'open' | 'mode' | 'recurring' | 'calls' | 'onClose' | 'onSaved' | 'onStale'> & {
+  /** W92i: the membership whose failed renewal this opening offers to pay; null, it only saves a card. */
+  pay: CardPopupTurn['pay']
+  onPaid: ((paid: CustomerPaymentRetryOutput) => void) | undefined
+  /** Closes the popup whatever it is doing: for a login the Worker won't take (`onClose` doesn't while a press is on its way). */
+  onGone: () => void
   seam: PaymentSeam
   token: () => Promise<string | null>
   working: boolean
@@ -189,14 +241,33 @@ type CardPopupBodyProps = Pick<CardPopupProps, 'open' | 'mode' | 'recurring' | '
   closeButton: RefObject<HTMLButtonElement | null>
 }
 
+/** W92i: what a press pays once its card is saved, or with the saved card: the membership, and the amount as the popup showed it when the press began (R7). */
+type Paying = { membershipId: string; amount: string }
+
 /** One opening of the popup: everything under its header. Made afresh each time the popup opens. */
-function CardPopupBody({ open, mode, recurring, calls, seam, token, working, onWorking, popup, closeButton, onClose, onSaved, onStale }: CardPopupBodyProps) {
+function CardPopupBody({ open, mode, pay, recurring, calls, seam, token, working, onWorking, popup, closeButton, onClose, onGone, onSaved, onPaid, onStale }: CardPopupBodyProps) {
   const words = cardPopupWords(mode)
+  const account = useAccount()
   const press = useAccountPress(token)
   const device = useGridColumns() >= 24 ? 'desktop' : 'mobile'
   const here = usePathname()
-  /** One save at a time: the press, Stripe's confirm and the save are one piece of work. */
+  /** One press at a time: the Worker's card-save, Stripe's confirm, the save and (W92i) the payment are one piece of work. */
   const running = useRef(false)
+
+  // --- W92i: the failed renewal. What the popup offers of it is the Worker's to say (its quote, asked as the popup
+  // opens): nothing here works out whether, what or from which card.
+  const [offer, setOffer] = useState<PayOffer>(pay ? { kind: 'asking' } : NOTHING_TO_PAY)
+  const payable = offer.kind === 'pay' ? offer : null
+  /** The quote, asked with the login's token (a read: no key). */
+  const askQuote = async (membershipId: string) => {
+    const login = await token().catch(() => null)
+    return login ? calls.paymentRetryQuote(login, membershipId) : ({ kind: 'signed_out' } as const)
+  }
+  /** A login the Worker won't take: the frame asks again who is signed in (as a read does), and the popup closes. */
+  const signedOut = () => {
+    void account.check()
+    onGone()
+  }
 
   // --- How the card is given. Stripe is asked for with the popup: whether it can be used at all, and each wallet's own
   // button, which says for itself whether it is here (WQ175, W90d3).
@@ -214,8 +285,13 @@ function CardPopupBody({ open, mode, recurring, calls, seam, token, working, onW
   // No wallet until the page knows what Apple Pay must be told of the member's renewals.
   const wallets = recurring === undefined ? [] : walletsOffered(walletsSaid)
   const [chosen, setChosen] = useState<PayWith>('card')
-  // A wallet is the way the card is given only while its own button says it is here: otherwise a typed card.
-  const payWith = wayToPay(chosen, 'card', { wallets, cardAsked: true, sheet: CARD_SHEET })
+  // W92i: the saved card is a way to pay only while the Worker's quote says it can be charged. A wallet is the way the
+  // card is given only while its own button says it is here. Otherwise a typed card.
+  const payWith = wayToPay(chosen === 'saved_card' && !payable?.savedCard ? 'card' : chosen, 'card', { wallets, cardAsked: true, sheet: CARD_SHEET })
+  /** W92i: the saved card, when it is how this press pays ("Pay £45": no card is given to Stripe). */
+  const savedCard: PayCard | null = payWith === 'saved_card' ? (payable?.savedCard ?? null) : null
+  /** W92i: the popup's words while there is something to pay: the button, the line above it, the line over a wallet's own button. */
+  const payWords = payable ? cardPayWords(payable.amount, savedCard) : null
   const walletKind: WalletKind | null = payWith === 'apple_pay' || payWith === 'google_pay' ? payWith : null
   const payWithRef = useRef(payWith)
   useEffect(() => {
@@ -238,8 +314,33 @@ function CardPopupBody({ open, mode, recurring, calls, seam, token, working, onW
   const [cardWords, setCardWords] = useState<string | null>(null)
   /** Save card has been pressed: a field left empty says so from then on (as the checkout's fields do once Pay is). */
   const [checked, setChecked] = useState(false)
-  /** What the last press came to, when it wasn't a saved card: the Worker's words for a refusal, or the popup's own. */
+  /** W92i: which card the fields are for: a card saved on the way to a payment is done with, and its fields are made again, empty. */
+  const [fieldsTurn, setFieldsTurn] = useState(0)
+  /**
+   * What the last press came to, when it wasn't a saved card (or, W92i, a payment made): the Worker's words for a
+   * refusal, or the popup's own. W92i: and, until the first press, why the failed renewal can't be paid here.
+   */
   const [notice, setNotice] = useState<string | null>(null)
+
+  // W92i: the quote, asked once as this opening is made.
+  useEffect(() => {
+    if (!pay) return
+    let gone = false
+    void askQuote(pay.membershipId).then((read) => {
+      if (gone) return
+      const next = payOfferOf(read)
+      if (next.kind === 'signed_out') return signedOut()
+      setOffer(next.offer)
+      // Why it can't be paid here, or only with a new card: said where a press's refusal is, until the next press.
+      if (next.note !== null) setNotice(next.note)
+      if (next.stale) onStale()
+    })
+    return () => {
+      gone = true
+    }
+    // Each opening is made afresh, and the calls and the token are the page's for the popup's life (a story's are made once).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   /**
    * A card-save Stripe has confirmed whose save is still to be answered (lib/account/card.ts, `keepsCardSave`): the
    * next press sends only the save again. Any change to the card, or to how it is given, lets it go.
@@ -257,7 +358,8 @@ function CardPopupBody({ open, mode, recurring, calls, seam, token, working, onW
   // it stays in the popup. Only when one of those has changed: never as the popup opens, when the focus is still on
   // the press that opened it (the popup's own rules note that press, to give the focus back on closing, and then move
   // the focus to Close: usePopup, whose effect runs after this one).
-  const walletInPlace = confirmed === null ? walletKind : null
+  // W92i: no wallet's button stands in until the quote has been read (its line must say what its press will do).
+  const walletInPlace = confirmed === null && offer.kind !== 'asking' ? walletKind : null
   const settled = useRef({ working, walletInPlace })
   useEffect(() => {
     const before = settled.current
@@ -288,27 +390,86 @@ function CardPopupBody({ open, mode, recurring, calls, seam, token, working, onW
     if (result === null) return null
     if (letsKeyGo(result)) setupTry.current = setupAnswered(mine)
     if (result.kind === 'done') return result.answer.clientSecret
-    setNotice(result.kind === 'refused' ? result.message : WORDS.setupNoAnswer)
+    // The W92h report's noticed 9: a login the Worker won't take closes the popup (the frame asks them to sign in).
+    if (result.kind === 'signed_out') onGone()
+    else setNotice(result.kind === 'refused' ? result.message : WORDS.setupNoAnswer)
     return null
   }
 
-  /** Step 3: the Worker saves the card that card-save left. The one place a card is saved. */
-  const sendSave = async (setupIntentId: string) => {
+  /** W92i: the quote asked for after a payment refused: only the newest ask's answer is gone by, and none once another press has begun. */
+  const asks = useRef(0)
+  /** W92i: what the popup offers after a payment refused, from the quote as it now stands. */
+  const offerFrom = (read: Awaited<ReturnType<typeof askQuote>>) => {
+    if (read.kind === 'signed_out') return signedOut()
+    if (read.kind !== 'done' && read.kind !== 'refused') return
+    const next = payOfferOf(read)
+    if (next.kind === 'read') setOffer(next.offer)
+  }
+
+  /**
+   * W92i: the payment, its own press. It sends back the amount this press began with and the card it is taken from, as
+   * the popup showed them (R7: the Worker takes it only if both still stand). `savedNow`: this press saved that card
+   * first. Paid: the page's to say. Not taken: said here, and the page behind reads again (it shows a card that may
+   * have changed, or a payment that may have gone through).
+   */
+  const sendPay = async (paying: Paying, card: PayCard, savedNow: boolean) => {
+    const figures = payFiguresOf(paying.amount, card)
+    const result = await press.send(CARD_PRESS.pay, figures, (login, key) => calls.paymentRetry(login, key, paying.membershipId, figures))
+    if (result === null) return
+    if (result.kind === 'done') return onPaid?.(result.answer)
+    if (result.kind === 'signed_out') return onGone()
+    setNotice(payNotice(result, savedNow))
+    onStale()
+    // No answer: the press keeps its key and what it sent, so the same press again is answered with what the Worker did.
+    if (result.kind !== 'refused') return
+    // Refused: what the popup offers next is what the Worker now would. The figures the refusal gives, at once; else
+    // asked for, with the press over (if that gets no answer, what was offered stands: the Worker holds a press to it).
+    const fresh = quoteOfRefusal(result)
+    if (fresh) return offerFrom({ kind: 'done', answer: fresh })
+    const mine = (asks.current += 1)
+    void askQuote(paying.membershipId).then((read) => {
+      // A press begun since has its own answer to go by.
+      if (asks.current === mine) offerFrom(read)
+    })
+  }
+
+  /**
+   * Step 3: the Worker saves the card that card-save left. The one place a card is saved. W92i: with a failed renewal
+   * to pay (`paying`), the payment follows it here, from the card just saved.
+   */
+  const sendSave = async (setupIntentId: string, paying: Paying | null) => {
     const result = await press.send(CARD_PRESS.save, setupIntentId, (login, key) => calls.cardSave(login, key, setupIntentId))
     if (result === null) return
-    if (result.kind === 'done') return onSaved(result.answer, mode)
-    setConfirmed(keepsCardSave(result) ? setupIntentId : null)
-    setNotice(result.kind === 'refused' ? result.message : WORDS.saveNoAnswer)
-    // No answer: it may have gone through, so the page behind shows the card as it now is.
-    if (result.kind !== 'refused') onStale()
+    if (result.kind === 'signed_out') return onGone()
+    if (result.kind !== 'done') {
+      setConfirmed(keepsCardSave(result) ? setupIntentId : null)
+      setNotice(result.kind === 'refused' ? result.message : WORDS.saveNoAnswer)
+      // No answer: it may have gone through, so the page behind shows the card as it now is.
+      if (result.kind !== 'refused') onStale()
+      return
+    }
+    if (!paying) return onSaved(result.answer, mode)
+    // The card is saved, whatever becomes of the payment: from here it is the saved card, the way this popup pays, so
+    // it is never given to Stripe again. Its fields go with what was typed in them (Stripe's are made again, empty,
+    // whatever the popup shows next: New Card, chosen again, is another card).
+    const card = savedCardOf(result.answer)
+    setConfirmed(null)
+    setChecked(false)
+    setName('')
+    setPostcode('')
+    setCardState(EMPTY_CARD)
+    setFieldsTurn((turn) => turn + 1)
+    setChosen('saved_card')
+    setOffer({ kind: 'pay', amount: paying.amount, savedCard: card })
+    await sendPay(paying, card, true)
   }
 
   /** After step 2: the bank's own words for a card it refused (nothing is sent); else on to the save. */
-  const afterStripe = async (outcome: StripeOutcome, typed: boolean) => {
+  const afterStripe = async (outcome: StripeOutcome, typed: boolean, paying: Paying | null) => {
     if (outcome.cardWords !== null) return typed ? setCardWords(outcome.cardWords) : setNotice(outcome.cardWords)
     // Stripe was never given the card (its field wasn't there to read).
     if (!outcome.setupIntentId) return setNotice(WORDS.notConfirmed)
-    await sendSave(outcome.setupIntentId)
+    await sendSave(outcome.setupIntentId, paying)
   }
 
   /** What the last press showed is let go as the next one starts. */
@@ -316,13 +477,20 @@ function CardPopupBody({ open, mode, recurring, calls, seam, token, working, onW
     setNotice(null)
     setWalletGone(null)
     setCardWords(null)
+    asks.current += 1
   }
 
+  /** W92i: what a press beginning now pays: the amount as the popup shows it. Null: it only saves a card. */
+  const payingNow: Paying | null = pay && payable ? { membershipId: pay.membershipId, amount: payable.amount } : null
+
   const save = () => {
-    if (running.current) return
+    // W92i: nothing is sent until the quote says what a press will do (the button shows the loading ring meanwhile).
+    if (running.current || offer.kind === 'asking') return
     start()
-    // A card-save already confirmed: only its save is sent again.
-    if (confirmed !== null) return void run(() => sendSave(confirmed))
+    // W92i: the saved card pays ("Pay £45"): no card is given to Stripe, and only the payment is sent.
+    if (payingNow && savedCard) return void run(() => sendPay(payingNow, savedCard, false))
+    // A card-save already confirmed: only its save is sent again (and, W92i, the payment after it).
+    if (confirmed !== null) return void run(() => sendSave(confirmed, payingNow))
     // With a wallet chosen, the wallet's own button is the only way to give the card.
     if (walletKind !== null) return
     setChecked(true)
@@ -331,15 +499,18 @@ function CardPopupBody({ open, mode, recurring, calls, seam, token, working, onW
     void run(async () => {
       const clientSecret = await askSetup()
       if (clientSecret === null) return
-      await afterStripe(await seam.confirmCard({ kind: 'setup', clientSecret }, { name: name.trim(), postcode: postcode.trim() }), true)
+      await afterStripe(await seam.confirmCard({ kind: 'setup', clientSecret }, { name: name.trim(), postcode: postcode.trim() }), true, payingNow)
     })
   }
 
   // --- The wallet's own button. Its press is answered at once (Stripe allows a second); the Worker is asked for the
   // card-save once the customer has agreed in the sheet.
+  /** W92i: what the wallet's press pays, as its line showed when the button was pressed (the sheet is agreed to later). */
+  const walletPaying = useRef<Paying | null>(null)
   const onWalletPress = (): boolean => {
-    if (running.current || recurring === undefined) return false
+    if (running.current || recurring === undefined || offer.kind === 'asking') return false
     start()
+    walletPaying.current = payingNow
     return true
   }
   const onWalletConfirm = async (sheet: WalletSheet) => {
@@ -352,7 +523,7 @@ function CardPopupBody({ open, mode, recurring, calls, seam, token, working, onW
         const clientSecret = await askSetup()
         if (clientSecret === null) return
         reached = true
-        await afterStripe(await sheet.confirm({ kind: 'setup', clientSecret }), false)
+        await afterStripe(await sheet.confirm({ kind: 'setup', clientSecret }), false, walletPaying.current)
       } finally {
         // Nothing was given to Stripe to confirm: the sheet closes as not saved.
         if (!reached) sheet.failed()
@@ -369,11 +540,15 @@ function CardPopupBody({ open, mode, recurring, calls, seam, token, working, onW
           {words.line}
         </p>
       ) : null}
-      {/* While the card is being saved nothing in it can be changed (the card Stripe was given is the card saved). */}
-      <div data-card-popup="methods" inert={working}>
+      {/* While the card is being saved nothing in it can be changed (the card Stripe was given is the card saved).
+          The W92h report's noticed 6: the box is a container by name, which the card's Expiry and Security code go by
+          to stand one above the other where the popup is too narrow for their prompts (PaymentMethods). */}
+      <div data-card-popup="methods" inert={working} className="@container/card-popup">
         <PaymentMethods
+          key={fieldsTurn}
           device={device}
-          savedCard={null}
+          // W92i: the saved card, offered only while the Worker's quote says it can be charged for the failed renewal.
+          savedCard={payable?.savedCard ?? null}
           payWith={payWith}
           onPayWith={(next) => {
             setChosen(next)
@@ -411,15 +586,22 @@ function CardPopupBody({ open, mode, recurring, calls, seam, token, working, onW
             },
           }}
           wallets={wallets}
-          walletLine={words.walletLine}
+          walletLine={payWords?.walletLine ?? words.walletLine}
         />
       </div>
+      {/* W92i: what the button's press takes, and from which card (not drawn: the Add add-ons pay step's note, Copy 12
+          Text/Muted Primary). With a wallet's own button in place, the line over it says so instead. */}
+      {payWords && !walletInPlace ? (
+        <p data-card-popup="confirm" className="text-copy-12 text-text-muted-primary">
+          {payWords.confirm}
+        </p>
+      ) : null}
       {shownNotice ? (
         <p role="alert" data-card-popup="notice" className="text-copy-12 text-text-error">
           {shownNotice}
         </p>
       ) : null}
-      <div data-card-popup="buttons" className="flex flex-col gap-8">
+      <div data-card-popup="buttons" {...(pay ? { 'data-offer': offer.kind } : {})} className="flex flex-col gap-8">
         {/* Save card's place: with a wallet chosen, Stripe's own Apple Pay or Google Pay button (as the checkout's Pay
             Now, WQ128). Both wallets' buttons are made with the popup, each unseen until it is the way the card is given. */}
         <div data-card-popup="save-place" className="flex flex-col">
@@ -437,16 +619,17 @@ function CardPopupBody({ open, mode, recurring, calls, seam, token, working, onW
               onCancel={() => {}}
               onShown={(shown) => onWalletShown(wallet, shown)}
               busy={working}
-              busyWords={WORDS.saving}
+              busyWords={payWords?.busy ?? WORDS.saving}
               {...(here ? { returnTo: here } : {})}
             />
           ))}
           {walletInPlace ? null : (
             <>
-              <BigButton onClick={save} loading={working} ring>
-                {words.save}
+              {/* W92i: "Save card and pay £45", or "Pay £45" with the saved card; the loading ring while the quote is read. */}
+              <BigButton onClick={save} loading={working || offer.kind === 'asking'} ring>
+                {payWords?.button ?? words.save}
               </BigButton>
-              <BusyNote busy={working} words={WORDS.saving} />
+              <BusyNote busy={working || offer.kind === 'asking'} words={offer.kind === 'asking' ? PAY_WORDS.checking : (payWords?.busy ?? WORDS.saving)} />
             </>
           )}
         </div>

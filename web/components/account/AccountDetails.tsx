@@ -203,7 +203,7 @@ function SavedCardSection({ details, presses, onCard, unavailable }: { details: 
   const card = savedCardView(details.savedCard)
   // A press that only opens the popup is never on its way itself.
   const press = (words: string) => (
-    <PressLink onPress={onCard} busy={false} unavailable={unavailable} busyWords="">
+    <PressLink onPress={onCard} unavailable={unavailable}>
       {words}
     </PressLink>
   )

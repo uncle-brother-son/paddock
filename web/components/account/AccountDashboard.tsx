@@ -11,10 +11,11 @@ import { ToastHost, useToast } from '@/components/components/feedback/Toast'
 import { useAccount } from '@/components/frame/useAccount'
 import { SecondaryButton } from '@/components/ui/buttons/Button'
 import { BusyNote } from '@/components/ui/Spinner'
-import type { CustomerCardSaveOutput } from '@/contracts/customer-account'
+import type { CustomerCardSaveOutput, CustomerPaymentRetryOutput } from '@/contracts/customer-account'
 import { ACCOUNT_ASKS, type AccountAsks } from '@/lib/account/api'
 import { pictureAskOf, pictureFor } from '@/lib/account/bookings'
-import { cardRecurringOf, cardSavedToast } from '@/lib/account/card'
+import { cardRecurringOf, cardSavedToast, UPDATE_CARD_ONLY, type CardPopupMode, type CardPopupTurn } from '@/lib/account/card'
+import { cardPaidToast } from '@/lib/account/card-pay'
 import { DASHBOARD_PRESSES, dashboardView, type AttentionActionView, type DashboardCardView, type DashboardPresses } from '@/lib/account/dashboard'
 import { keepPressOf, membershipKeptToast } from '@/lib/account/membership-cancel'
 import { ACCOUNT_BOOKINGS_COPY as BOOKINGS, ACCOUNT_MEMBERSHIP_CANCEL_COPY as CANCEL_WORDS, ACCOUNT_DASHBOARD_COPY as COPY } from '@/lib/account/words'
@@ -33,16 +34,17 @@ import { useAccountRead, useCardPictures } from './useAccountRead'
 // Dashboard (Sparse) 1231:27378, 1231:28363). What each part says is lib/account/dashboard.ts's, from the Worker's one
 // read; this only lays it out as drawn. W92g: Membership ending's Keep my membership is sent from here, with its toast.
 // W92h: a failed payment's Update card and a card expiring's Replace card open the Update card popup (CardPopup).
+// W92i: each as its own press says to open it (lib/account/card.ts): a failed payment's also offers to pay the renewal.
 
 /** W92g: Keep my membership, as the page gives it: sent at once; `busy`, the press on its way (W92e2: the others wait). */
 type KeepPress = { onKeep: (membershipId: string) => void; busy: string | null }
 
 /**
  * An AttentionCard's button: Book a Session (a link); Keep my membership (W92g), its button showing the loading ring
- * while it is on its way; Update card and Replace card (W92h), which open the page's card popup (`onCard`); or a press,
- * shown once built, which does nothing yet.
+ * while it is on its way; Update card and Replace card (W92h), which open the page's card popup (`onCard`; W92i: as the
+ * press itself says to open it); or a press, shown once built, which does nothing yet.
  */
-function AttentionAction({ action, keep, onCard }: { action: AttentionActionView; keep: KeepPress; onCard: () => void }) {
+function AttentionAction({ action, keep, onCard }: { action: AttentionActionView; keep: KeepPress; onCard: (opens: CardPopupTurn) => void }) {
   if (action.kind === 'link') return <SecondaryLink href={action.href}>{action.label}</SecondaryLink>
   if (action.kind === 'keep') {
     const busy = keep.busy === keepPressOf(action.membershipId)
@@ -57,7 +59,7 @@ function AttentionAction({ action, keep, onCard }: { action: AttentionActionView
   }
   if (action.kind === 'card') {
     return (
-      <SecondaryButton onClick={onCard} disabled={keep.busy !== null}>
+      <SecondaryButton onClick={() => onCard(action.opens)} disabled={keep.busy !== null}>
         {action.label}
       </SecondaryButton>
     )
@@ -155,8 +157,12 @@ type DashboardProps = {
  *
  * W92h: a failed payment's Update card and a card expiring's Replace card open the Update card popup (CardPopup; one for
  * the page, drawn shut while an item offers it). Once the card is saved the popup closes, the toast says so ("Card
- * replaced") and the Dashboard is read again (a card that was expiring is no longer listed; a failed payment still is:
- * no payment is taken here). Apple Pay is told of the renewal that comes soonest (lib/account/card.ts).
+ * replaced") and the Dashboard is read again (a card that was expiring is no longer listed). Apple Pay is told of the
+ * renewal that comes soonest (lib/account/card.ts).
+ *
+ * W92i (WQ224): a failed payment's popup also offers to pay the renewal ("Save card and pay £45", or "Pay £45" with the
+ * saved card; CardPopup). Paid, the popup closes, the toast says "Payment made. Your membership is active again." and
+ * the Dashboard is read again (the item goes). With no card named, the popup opens as Add card ("Card added").
  */
 export function AccountDashboard({ askPictures, token, presses = DASHBOARD_PRESSES, ask = ACCOUNT_ASKS.dashboard, writes = ACCOUNT_WRITES, cardSeam }: DashboardProps) {
   const { state: account } = useAccount()
@@ -200,13 +206,23 @@ export function AccountDashboard({ askPictures, token, presses = DASHBOARD_PRESS
   // from its first opening on, so it slides away whole when the save takes the item that offered it off the page.
   const offersCard = (view?.attention ?? []).some((item) => item.action?.kind === 'card')
   const [cardUsed, setCardUsed] = useState(false)
-  const openCard = () => {
+  /** W92i: what the card popup was last opened as (the pressed item's own: Add card or Update card, and its failed renewal to pay). */
+  const [cardTurn, setCardTurn] = useState<CardPopupTurn>(UPDATE_CARD_ONLY)
+  const openCard = (opens: CardPopupTurn) => {
     setCardUsed(true)
+    setCardTurn(opens)
     setCardOpen(true)
   }
-  const onCardSaved = (saved: CustomerCardSaveOutput) => {
+  // `mode`: the popup it was opened as ("Card added" from Add card, the W92h report's noticed 5).
+  const onCardSaved = (saved: CustomerCardSaveOutput, mode: CardPopupMode) => {
     setCardOpen(false)
-    show({ tone: 'success', words: cardSavedToast('update', saved) })
+    show({ tone: 'success', words: cardSavedToast(mode, saved) })
+    refresh()
+  }
+  // W92i: the failed renewal was paid from the popup: it closes, the toast says so, and the Dashboard is read again (the item goes).
+  const onCardPaid = (paid: CustomerPaymentRetryOutput) => {
+    setCardOpen(false)
+    show({ tone: 'success', words: cardPaidToast(paid) })
     refresh()
   }
 
@@ -270,13 +286,15 @@ export function AccountDashboard({ askPictures, token, presses = DASHBOARD_PRESS
       {state.status === 'answer' && (offersCard || cardUsed) ? (
         <CardPopup
           open={cardOpen}
-          mode="update"
+          mode={cardTurn.mode}
+          pay={cardTurn.pay}
           recurring={cardRecurringOf(state.answer.memberships, window.location.origin)}
           calls={writes}
           seam={cardSeam}
           token={token}
           onClose={() => setCardOpen(false)}
           onSaved={onCardSaved}
+          onPaid={onCardPaid}
           onStale={refresh}
         />
       ) : null}

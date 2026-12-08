@@ -7,6 +7,8 @@ import {
   customerMembershipCancelOutputSchema,
   customerMembershipCancelQuoteSchema,
   customerMembershipKeepOutputSchema,
+  customerPaymentRetryOutputSchema,
+  customerPaymentRetryQuoteSchema,
   customerPreferencesSchema,
   customerResendOutputSchema,
   type CustomerAddressSaveInput,
@@ -17,6 +19,9 @@ import {
   type CustomerMembershipCancelOutput,
   type CustomerMembershipCancelQuote,
   type CustomerMembershipKeepOutput,
+  type CustomerPaymentRetryFigures,
+  type CustomerPaymentRetryOutput,
+  type CustomerPaymentRetryQuote,
   type CustomerPreferences,
   type CustomerPreferencesSaveInput,
   type CustomerResendOutput,
@@ -54,6 +59,11 @@ import { newPressKey } from '@/lib/press-key'
 // key. The first asks for a card-save and gets its client secret, which Stripe's own fields (or a wallet's sheet) confirm
 // the card with; the second sends the card-save's id, and the Worker reads it from Stripe before it saves the card. No
 // card detail is ever sent from here.
+//
+// W92i: pay a failed renewal now (contracts/customer-account.ts, "Pay a failed renewal now"). Its quote is a GET, as the
+// membership cancel's (no key): what there is to pay and the saved card, or why it can't be paid here. The press sends
+// back the amount and the card the customer was shown (`confirmed`, R7, Q18) with its key, and the Worker takes the
+// payment only if both still stand. Nothing here names a customer or a Stripe id, and no amount is made on the page.
 
 export const ACCOUNT_WRITE_ADDRESS = {
   details: '/api/v1/customer/details',
@@ -71,6 +81,8 @@ export const ACCOUNT_WRITE_ADDRESS = {
   membershipKeep: (membershipId: string): string => `/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/keep`,
   cardSetup: '/api/v1/customer/card/setup',
   cardSave: '/api/v1/customer/card',
+  paymentRetryQuote: (membershipId: string): string => `/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/retry-payment/quote`,
+  paymentRetry: (membershipId: string): string => `/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/retry-payment`,
 } as const
 
 /**
@@ -194,6 +206,10 @@ export type AccountWrites = {
   cardSetup: (login: string, key: string) => Promise<AccountWrite<CustomerCardSetupOutput>>
   /** W92h: the card that card-save left, saved as the customer's card (its id as Stripe's form answered it). */
   cardSave: (login: string, key: string, setupIntentId: string) => Promise<AccountWrite<CustomerCardSaveOutput>>
+  /** W92i: what paying the membership's failed renewal would take now and from which card, or why it can't be paid here (`blocked`). A read: no key. */
+  paymentRetryQuote: (login: string, membershipId: string) => Promise<AccountWrite<CustomerPaymentRetryQuote>>
+  /** W92i: the payment, on the saved card, with the amount and the card the customer was shown (sent back as they came, R7). */
+  paymentRetry: (login: string, key: string, membershipId: string, confirmed: CustomerPaymentRetryFigures) => Promise<AccountWrite<CustomerPaymentRetryOutput>>
 }
 
 export const ACCOUNT_WRITES: AccountWrites = {
@@ -212,6 +228,8 @@ export const ACCOUNT_WRITES: AccountWrites = {
   membershipKeep: (login, key, membershipId) => press(ACCOUNT_WRITE_ADDRESS.membershipKeep(membershipId), {}, login, key, customerMembershipKeepOutputSchema),
   cardSetup: (login, key) => press(ACCOUNT_WRITE_ADDRESS.cardSetup, {}, login, key, customerCardSetupOutputSchema),
   cardSave: (login, key, setupIntentId) => press(ACCOUNT_WRITE_ADDRESS.cardSave, { setupIntentId }, login, key, customerCardSaveOutputSchema),
+  paymentRetryQuote: (login, membershipId) => askFor(ACCOUNT_WRITE_ADDRESS.paymentRetryQuote(membershipId), login, customerPaymentRetryQuoteSchema),
+  paymentRetry: (login, key, membershipId, confirmed) => press(ACCOUNT_WRITE_ADDRESS.paymentRetry(membershipId), { confirmed }, login, key, customerPaymentRetryOutputSchema),
 }
 
 /**

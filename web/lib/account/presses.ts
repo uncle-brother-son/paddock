@@ -31,12 +31,15 @@ export const ACCOUNT_PRESSES: AccountPresses = { cancel: true, move: false, payB
  * membership."; the Worker's `customer_cards` kind, with staff's `card_moves`, still decides (switched off, the Worker
  * says so in its words when Save card is pressed).
  *
- * `payNow` is W92i's (pay a failed renewal now): not drawn (G7), and nothing reads it yet. Q-A3, WQ224: it is Update
- * card's popup on a failed payment, its button reading "Save card and pay £45.00".
+ * W92i: `payNow` is built (pay a failed renewal now; Q-A3, WQ224; not drawn, G7). It has no button of its own: on a
+ * failed payment, Update card's popup (the Membership card's, the Dashboard's failed payment's) also offers to pay the
+ * renewal, its button reading "Save card and pay £45", or "Pay £45" with the saved card (lib/account/card.ts,
+ * `cardTurnOf`; lib/account/card-pay.ts). The Worker's `customer_payments` kind, with staff's `payment_retries`, still
+ * decides: switched off, the popup only saves a card, as before.
  */
 export type MembershipPresses = { updateCard: boolean; cancelMembership: boolean; keepMembership: boolean; payNow: boolean }
 
-export const MEMBERSHIP_PRESSES: MembershipPresses = { updateCard: true, cancelMembership: true, keepMembership: true, payNow: false }
+export const MEMBERSHIP_PRESSES: MembershipPresses = { updateCard: true, cancelMembership: true, keepMembership: true, payNow: true }
 
 /**
  * W92e: the words on Personal info that offer presses built later, hidden with them (WQ198): the email's note ("If you

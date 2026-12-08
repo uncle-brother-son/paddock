@@ -5,7 +5,7 @@ import { bookingPathOff } from '@/server/rules/bookings/booking-switch'
 import { planChangePathOff } from '@/server/rules/catalog/plan-switch'
 import { fillCardExpiries } from '@/server/rules/customers/card-expiry-fill'
 import { cardMovePathOff, membershipChangePathOff, paymentDatePathOff, paymentRetryPathOff } from '@/server/rules/memberships/membership-switch'
-import { customerCardsPathOff, customerDetailsPathOff, customerMembershipsPathOff } from '@/server/rules/customer/account-switch'
+import { customerCardsPathOff, customerDetailsPathOff, customerMembershipsPathOff, customerPaymentsPathOff } from '@/server/rules/customer/account-switch'
 import { customerCancelPathOff } from '@/server/rules/customer/cancel-switch'
 import { eventCancelPathOff, orderRefundPathOff } from '@/server/rules/refunds/refund-switch'
 import type { StripeClient } from '@/server/stripe/client'
@@ -56,6 +56,8 @@ const GATES: Readonly<Record<OrderKind, (switchValue: string) => Promise<string 
   customer_memberships: (on) => customerMembershipsPathOff(on)?.code ?? null,
   // W92h (L-A2): the account's Update card and Add card (the card-save's setup, and the save).
   customer_cards: (on) => customerCardsPathOff(on)?.code ?? null,
+  // W92i (L-A2): the account's payment of a failed renewal ("Save card and pay", "Pay"), and its quote.
+  customer_payments: (on) => customerPaymentsPathOff(on)?.code ?? null,
 }
 const EXPECTED: Readonly<Record<OrderKind, string>> = {
   no_stripe: 'ORDER_PATH_OFF',
@@ -78,6 +80,7 @@ const EXPECTED: Readonly<Record<OrderKind, string>> = {
   customer_details: 'ACCOUNT_PATH_OFF',
   customer_memberships: 'ACCOUNT_PATH_OFF',
   customer_cards: 'ACCOUNT_PATH_OFF',
+  customer_payments: 'ACCOUNT_PATH_OFF',
 }
 
 describe('every switch kind off refuses or pauses (W68, H5)', () => {
@@ -90,10 +93,12 @@ describe('every switch kind off refuses or pauses (W68, H5)', () => {
       // A reader flow needs the booking and reader kinds too (W17), so it stops with any of the three. W92g: the
       // website's membership presses need staff's membership_changes too (the same Stripe changes), so they stop with it.
       // W92h: the website's card presses need the desk's card_moves too (the same rule and card steps), so they stop with it.
+      // W92i: the website's payment of a failed renewal needs the desk's payment_retries too (the same rule and record).
       const needsIt =
         (other === 'reader_flows' && (kind === 'booking_changes' || kind === 'reader')) ||
         (other === 'customer_memberships' && kind === 'membership_changes') ||
-        (other === 'customer_cards' && kind === 'card_moves')
+        (other === 'customer_cards' && kind === 'card_moves') ||
+        (other === 'customer_payments' && kind === 'payment_retries')
       expect(await GATES[other](others), `${other} with ${kind} off`).toBe(needsIt ? EXPECTED[other] : null)
     }
   })

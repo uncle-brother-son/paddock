@@ -9,9 +9,10 @@ import { Button, ButtonLabel, SecondaryButton, SMALL_PRIMARY_BUTTON } from '@/co
 import { SiteLink } from '@/components/ui/SiteLink'
 import { BusyNote } from '@/components/ui/Spinner'
 import { StatusTag } from '@/components/ui/tags/StatusTag'
-import type { CustomerCardSaveOutput, CustomerMembershipCancelOutput } from '@/contracts/customer-account'
+import type { CustomerCardSaveOutput, CustomerMembershipCancelOutput, CustomerPaymentRetryOutput } from '@/contracts/customer-account'
 import { ACCOUNT_ASKS, type AccountAsks } from '@/lib/account/api'
-import { cardRecurringOf, cardSavedToast } from '@/lib/account/card'
+import { cardRecurringOf, cardSavedToast, UPDATE_CARD_ONLY, type CardPopupMode, type CardPopupTurn } from '@/lib/account/card'
+import { cardPaidToast } from '@/lib/account/card-pay'
 import { accountMembershipCards, membershipHeading, type MembershipActionView, type MembershipCardView, type MembershipPeriodView, type MembershipRowView } from '@/lib/account/membership'
 import { keepPressOf, membershipCancelCallsOf, membershipCancelledToast, membershipKeptToast } from '@/lib/account/membership-cancel'
 import { MEMBERSHIP_PRESSES, type MembershipPresses } from '@/lib/account/presses'
@@ -34,6 +35,9 @@ import { useAccountRead } from './useAccountRead'
 //
 // W92h: Update card opens the Update card popup (CardPopup): the customer has one card, which every live membership
 // renews on, so the page has one popup whichever card's button was pressed.
+//
+// W92i: each card's Update card says which popup it opens (lib/account/card.ts, `cardTurnOf`): Add card when the read
+// names no card for the membership, and, on a failed payment, the popup that also offers to pay the renewal (WQ224).
 
 /**
  * Figma's CardHeader inside a card's section: its title in Label 12 Text/Primary, as wide as it can be, and its
@@ -107,9 +111,10 @@ function AddOnNotes({ note, resets }: { note: string | null; resets: string | nu
 /**
  * W92g: what a card's presses do, given by the page: Cancel membership opens its popup; Keep my membership is sent at
  * once. `busy`: the press on its way (`keep:<membership>`), whose button shows the loading ring; while one is, the
- * card's other presses can't be pressed (W92e2). W92h: Update card opens the page's card popup.
+ * card's other presses can't be pressed (W92e2). W92h: Update card opens the page's card popup; W92i: as the card's
+ * own press says to open it (`opens`: Add card or Update card, and its failed renewal to pay).
  */
-export type MembershipCardPresses = { onCancel: (membershipId: string) => void; onKeep: (membershipId: string) => void; onUpdateCard: () => void; busy: string | null }
+export type MembershipCardPresses = { onCancel: (membershipId: string) => void; onKeep: (membershipId: string) => void; onUpdateCard: (opens: CardPopupTurn) => void; busy: string | null }
 
 /**
  * A press, as drawn (Button Type=primary or secondary, Big=No). Rejoin goes to the Membership cards. The others are
@@ -146,7 +151,7 @@ function Action({ action, membershipId, rejoinAddress, presses }: { action: Memb
   const Drawn = action.primary ? Button : SecondaryButton
   if (presses && action.kind === 'update_card') {
     return (
-      <Drawn onClick={presses.onUpdateCard} disabled={presses.busy !== null}>
+      <Drawn onClick={() => presses.onUpdateCard(action.opens)} disabled={presses.busy !== null}>
         {action.words}
       </Drawn>
     )
@@ -243,8 +248,12 @@ type ReadProps = {
  * W92h: Update card opens the Update card popup (CardPopup; one for the page, drawn shut while a card offers the
  * press). Once the card is saved the popup closes, the toast says so ("Card replaced"; with the Worker's words after it
  * while a membership's renewals are still being moved to the card) and the memberships are read again, each card's
- * button then naming the new card. Apple Pay is told of the renewal that comes soonest (lib/account/card.ts). No
- * payment is taken: a failed renewal is still owed (paying it then and there is W92i's).
+ * button then naming the new card. Apple Pay is told of the renewal that comes soonest (lib/account/card.ts).
+ *
+ * W92i (WQ224): on a card whose payment failed, the popup Update card opens also offers to pay the renewal ("Save card
+ * and pay £45", or "Pay £45" with the saved card; CardPopup). Paid, the popup closes, the toast says "Payment made. Your
+ * membership is active again." (the Worker's words in its place while the payment is still being confirmed) and the
+ * memberships are read again. A card with no card named opens the popup as Add card ("Card added").
  */
 export function AccountMembership({
   token,
@@ -268,6 +277,8 @@ export function AccountMembership({
   const [cancelling, setCancelling] = useState<string | null>(null)
   const [cancelOpen, setCancelOpen] = useState(false)
   const [cardOpen, setCardOpen] = useState(false)
+  /** W92i: what the card popup was last opened as (the pressed card's own: Add card or Update card, and its failed renewal to pay). */
+  const [cardTurn, setCardTurn] = useState<CardPopupTurn>(UPDATE_CARD_ONLY)
   const page = useRef<HTMLDivElement>(null)
 
   const offering = (cards ?? []).filter((card) => card.actions.some((action) => action.kind === 'cancel')).map((card) => card.key)
@@ -307,9 +318,16 @@ export function AccountMembership({
   // opening on, so it slides away whole if the memberships read again no longer offer the press.
   const offersCard = (cards ?? []).some((card) => card.actions.some((action) => action.kind === 'update_card'))
   const [cardUsed, setCardUsed] = useState(false)
-  const onCardSaved = (saved: CustomerCardSaveOutput) => {
+  // `mode`: the popup it was opened as ("Card added" from Add card, the W92h report's noticed 5).
+  const onCardSaved = (saved: CustomerCardSaveOutput, mode: CardPopupMode) => {
     setCardOpen(false)
-    show({ tone: 'success', words: cardSavedToast('update', saved) })
+    show({ tone: 'success', words: cardSavedToast(mode, saved) })
+    refresh()
+  }
+  // W92i: the failed renewal was paid from the popup: it closes, the toast says so, and the memberships are read again.
+  const onCardPaid = (paid: CustomerPaymentRetryOutput) => {
+    setCardOpen(false)
+    show({ tone: 'success', words: cardPaidToast(paid) })
     refresh()
   }
   const cardPresses: MembershipCardPresses = {
@@ -318,8 +336,9 @@ export function AccountMembership({
       setCancelOpen(true)
     },
     onKeep: (membershipId) => void keep(membershipId),
-    onUpdateCard: () => {
+    onUpdateCard: (opens) => {
       setCardUsed(true)
+      setCardTurn(opens)
       setCardOpen(true)
     },
     busy: keepPress.busy,
@@ -361,13 +380,15 @@ export function AccountMembership({
       {state.status === 'answer' && (offersCard || cardUsed) ? (
         <CardPopup
           open={cardOpen}
-          mode="update"
+          mode={cardTurn.mode}
+          pay={cardTurn.pay}
           recurring={cardRecurringOf(state.answer.memberships, window.location.origin)}
           calls={writes}
           seam={cardSeam}
           token={token}
           onClose={() => setCardOpen(false)}
           onSaved={onCardSaved}
+          onPaid={onCardPaid}
           onStale={refresh}
         />
       ) : null}

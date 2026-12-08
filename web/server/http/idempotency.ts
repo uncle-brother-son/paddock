@@ -12,6 +12,11 @@ import { ApiError } from './errors'
  *
  * A row can stay 'in_progress' if the Worker dies part way. Its key then answers CONFLICT until
  * the row is purged, on purpose: nothing can tell how far the handler got.
+ *
+ * W92i (W92h "Noticed" 4), the one exception to "never re-runs it": a route that says `internalNotStored`
+ * has its key's row removed, not completed, when the handler's answer is INTERNAL (a fault nobody can read
+ * the outcome from, such as a COMMIT with no answer). The same press again then runs the handler again,
+ * which finds the truth by its own records (releaseIdempotencyKey; route.ts).
  */
 
 /**
@@ -138,6 +143,22 @@ export async function completeIdempotencyKey(db: Queryable, scope: IdempotencySc
      WHERE actor_type = $3 AND actor_id = $4 AND endpoint = $5 AND key = $6`,
     [response.body as { [key: string]: unknown }, response.status, scope.actorType, scope.actorId, scope.endpoint, scope.key]
   )
+}
+
+/**
+ * W92i (W92h "Noticed" 4): lets a claimed key go, by removing its row while it is still this press's own (in progress,
+ * no answer stored). For a route that says an INTERNAL answer isn't to be kept (defineRoute's `internalNotStored`): the
+ * same press again then finds no row, passes the route's gate again, claims the key afresh and runs the handler, which
+ * finds what the first run left by the handler's own records. Whether a row was removed.
+ */
+export async function releaseIdempotencyKey(db: Queryable, scope: IdempotencyScope): Promise<boolean> {
+  const rows = await db.query<{ key: string }>(
+    `DELETE FROM api_idempotency
+     WHERE actor_type = $1 AND actor_id = $2 AND endpoint = $3 AND key = $4 AND status = 'in_progress'
+     RETURNING key`,
+    [scope.actorType, scope.actorId, scope.endpoint, scope.key]
+  )
+  return rows.length > 0
 }
 
 /**

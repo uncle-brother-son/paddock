@@ -14,11 +14,7 @@ import { SavedCard } from './SavedCard'
 const WIDTHS = { desktop: 'w-[288px]', mobile: 'w-[358px]' } as const
 
 const ADD = fn()
-const ADD_CARD = (
-  <PressLink onPress={ADD} busy={false} busyWords="">
-    Add card
-  </PressLink>
-)
+const ADD_CARD = <PressLink onPress={ADD}>Add card</PressLink>
 
 const meta = {
   title: 'Components/Cards/AddCardTile',
@@ -52,8 +48,9 @@ const drawn = async ({ canvasElement }: Parameters<Play>[0]) => {
   await expect(Math.abs(tileMiddle[1] - pressMiddle[1])).toBeLessThan(1)
   await expect(getComputedStyle(press).textDecorationLine).toBe('underline')
   await expect(getComputedStyle(press).fontSize).toBe('12px')
-  // As drawn: square corners (SavedCard's are 4px: the W92h report asks which is meant).
-  await expect(getComputedStyle(tile).borderTopLeftRadius).toBe('0px')
+  // WQ225: 4px corners, all four, as the saved card's.
+  const corners = getComputedStyle(tile)
+  await expect([corners.borderTopLeftRadius, corners.borderTopRightRadius, corners.borderBottomRightRadius, corners.borderBottomLeftRadius]).toEqual(['4px', '4px', '4px', '4px'])
   return { tile, press }
 }
 
@@ -105,5 +102,7 @@ export const BesideSavedCard: Story = {
     const card = context.canvasElement.querySelector('[data-saved-card]') as HTMLElement
     await expect(round(box(tile).width, box(tile).height)).toEqual(round(box(card).width, box(card).height))
     await expect(getComputedStyle(tile).backgroundColor).toBe(getComputedStyle(card).backgroundColor)
+    // WQ225: and the card's corners.
+    await expect(getComputedStyle(tile).borderTopLeftRadius).toBe(getComputedStyle(card).borderTopLeftRadius)
   },
 }

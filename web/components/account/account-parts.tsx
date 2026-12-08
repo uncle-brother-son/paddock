@@ -56,19 +56,21 @@ export function PagePress({ onPress, children }: { onPress: () => void; children
  * Text/Primary under a mouse, its press reaching 8px round it (as the checkout's LinkButton). While its press is on its
  * way (WQ109), the loading ring over its words, which keep their place, and `busyWords` for a screen reader; a press
  * then does nothing. W92e2: `unavailable` while another of the page's presses is on its way: no ring, but it can't be
- * pressed (a screen reader hears it as unavailable) and a mouse changes nothing, until that one is done.
+ * pressed (a screen reader hears it as unavailable) and a mouse changes nothing, until that one is done. W92i (the
+ * W92h report's noticed 10): a press that is never on its way (it opens a popup: Replace card, Add card) gives neither
+ * `busy` nor `busyWords`.
  */
 export function PressLink({
   onPress,
-  busy,
+  busy = false,
   unavailable = false,
-  busyWords,
+  busyWords = '',
   children,
 }: {
   onPress: () => void
-  busy: boolean
+  busy?: boolean
   unavailable?: boolean
-  busyWords: string
+  busyWords?: string
   children: ReactNode
 }) {
   const still = busy || unavailable

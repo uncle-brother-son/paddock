@@ -150,6 +150,24 @@ describe('W92d: the Dashboard', () => {
     ])
   })
 
+  it('W92i: what each card button opens. The failed payment’s: the popup that also pays the renewal, for the membership the item names (Add card when it names no card); Replace card: W92h’s popup, which only saves a card', () => {
+    const opens = (output: CustomerDashboardOutput, presses: DashboardPresses = DASHBOARD_PRESSES) =>
+      dashboardView(output, presses).attention.flatMap((card) => (card.action?.kind === 'card' ? [[card.kind, card.action.opens]] : []))
+    expect(DASHBOARD_PRESSES.membership.payNow).toBe(true)
+    expect(opens(EVERY_ATTENTION)).toEqual([
+      ['payment_failed', { mode: 'update', pay: { membershipId: 'membership-failed' } }],
+      ['card_expiring', { mode: 'update', pay: null }],
+    ])
+    expect(opens(FULL_DASHBOARD)).toEqual([['card_expiring', { mode: 'update', pay: null }]])
+    expect(opens(CARD_EXPIRED)).toEqual([['card_expiring', { mode: 'update', pay: null }]])
+    // The W92h report's noticed 5: with no card named, Add card (and "Card added").
+    const noCard: CustomerDashboardOutput = { ...EVERY_ATTENTION, attention: EVERY_ATTENTION.attention.map((item) => (item.kind === 'payment_failed' ? { ...item, card: null } : item)) }
+    expect(opens(noCard)[0]).toEqual(['payment_failed', { mode: 'add', pay: { membershipId: 'membership-failed' } }])
+    // Paying not built: the failed payment's button opens W92h's popup (a card saved, nothing paid).
+    const notBuilt: DashboardPresses = { ...DASHBOARD_PRESSES, membership: { ...DASHBOARD_PRESSES.membership, payNow: false } }
+    expect(opens(EVERY_ATTENTION, notBuilt)[0]).toEqual(['payment_failed', { mode: 'update', pay: null }])
+  })
+
   it('not drawn: an expired card, a card with no brand, a month Stripe never gives, a Payment needed booking with no pay-by', () => {
     expect(attentionOf(dashboardView(CARD_EXPIRED))).toEqual([['card_expiring', 'Card expired', 'Your Mastercard •••• 4444 expired at the end of October.', ['card', 'Replace card', null]]])
     const card = (expMonth: number, brand: string | null) => attentionCard({ kind: 'card_expiring', brand, last4: '4242', expMonth, expYear: 2027, expired: false }, OFF).message

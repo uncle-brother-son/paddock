@@ -2,6 +2,7 @@ import type { CustomerMembership, CustomerMembershipPaymentFailed, CustomerMembe
 import { dayMonthLine, shortDayMonthLine, whenLine, yearDayLine } from '@/lib/dates'
 import { pounds } from '@/lib/shop/money'
 
+import { cardTurnOf, type CardPopupTurn } from './card'
 import type { MembershipPresses } from './presses'
 import { ACCOUNT_MEMBERSHIP_COPY as COPY } from './words'
 
@@ -25,8 +26,12 @@ export type MembershipPeriodView = { key: string; title: string | null; tag: str
 /**
  * A press the card offers. Drawn: Update card (primary on a failed payment), Cancel membership, Keep my membership,
  * Rejoin (primary, on an ended card). Each but Rejoin waits for its slice (lib/account/presses.ts).
+ *
+ * W92i: Update card says which popup it opens (`opens`, lib/account/card.ts `cardTurnOf`): Add card when the read names
+ * no card for the membership (the W92h report's noticed 5), and, on a failed payment, the one that also offers to pay the
+ * renewal (WQ224).
  */
-export type MembershipActionView = { kind: 'update_card' | 'cancel' | 'keep' | 'rejoin'; words: string; primary: boolean }
+export type MembershipActionView = { kind: 'cancel' | 'keep' | 'rejoin'; words: string; primary: boolean } | { kind: 'update_card'; words: string; primary: boolean; opens: CardPopupTurn }
 
 /**
  * A MembershipCard: its title and StatusTag; under them, the day the credits reset; a failed payment's note (G7); the
@@ -82,6 +87,8 @@ function periodsOf(membership: CustomerMembership): MembershipPeriodView[] {
  * W92d: the Dashboard's "Membership payment failed" says the first line (its bookings to pay are items of their own).
  * W92e2 (the batch 1 review's 7): the pay-by is a moment (the flag's time plus 72 hours, or the session's start if
  * sooner), and the lapse sweep cancels at it, so it is given with its time, as the Dashboard's items give it.
+ * W92i (the W92h report's noticed 2): "Update your card to keep your membership." stays as it is: the popup Update card
+ * opens now takes the payment too ("Save card and pay £45"), so updating the card there does keep the membership.
  */
 export function failedPaymentLines(failed: CustomerMembershipPaymentFailed, presses: MembershipPresses): string[] {
   const amount = failed.amount ? pounds(failed.amount) : null
@@ -166,7 +173,9 @@ function rowsOf(membership: CustomerMembership): MembershipRowView[] {
 function actionsOf(membership: CustomerMembership, presses: MembershipPresses, rejoin: boolean): MembershipActionView[] {
   if (membership.status === 'ended') return rejoin ? [{ kind: 'rejoin', words: COPY.rejoin, primary: true }] : []
   const actions: MembershipActionView[] = []
-  if (presses.updateCard) actions.push({ kind: 'update_card', words: COPY.updateCard(membership.card?.last4 ?? null), primary: membership.status === 'payment_failed' })
+  if (presses.updateCard) {
+    actions.push({ kind: 'update_card', words: COPY.updateCard(membership.card?.last4 ?? null), primary: membership.status === 'payment_failed', opens: cardTurnOf(membership, presses) })
+  }
   if (membership.status === 'cancelling') {
     if (presses.keepMembership) actions.push({ kind: 'keep', words: COPY.keepMembership, primary: false })
   } else if (membership.status === 'active' && membership.offers.cancel && presses.cancelMembership) {

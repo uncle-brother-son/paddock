@@ -11,6 +11,7 @@ import {
   hashRequest,
   idempotencyKeySeen,
   readIdempotencyKey,
+  releaseIdempotencyKey,
   type IdempotencyScope,
   type StoredResponse,
 } from './idempotency'
@@ -51,6 +52,17 @@ export type RouteConfig<A extends AuthMode, I extends z.ZodType, O extends z.Zod
    * sent again with a key already seen goes straight to its stored answer (or CONFLICT), as before.
    */
   gate?: (request: Request) => Promise<void>
+  /**
+   * W92i (W92h "Noticed" 4): on an idempotent route, an INTERNAL answer isn't stored against the press's key. INTERNAL
+   * is a fault nobody can read the outcome from (a COMMIT with no answer: the change may or may not be saved); stored,
+   * the same press sent again would be given that fault back for ever. With this, the key's row is removed instead, so
+   * the same press again claims the key afresh (after the gate, as a key never seen) and the handler runs again and
+   * finds the truth. Only for a handler that is safe to run again after stopping anywhere, by its own records and
+   * never by the key: the card save (the same card saved again; no money) and the customer's payment of a failed
+   * renewal (W47r's record: one send per record, and no second record while one is open). Every other answer, a
+   * refusal included, is stored as before.
+   */
+  internalNotStored?: boolean
 } & (A extends 'staff' ? { permission?: Permission } : { permission?: never }) &
   (A extends 'staff_sign_in' ? { idempotent?: never; method: 'GET' } : object) &
   (A extends 'customer_sign_in' ? { idempotent?: never } : object)
@@ -64,6 +76,13 @@ function requireSignInRouteIsARead(config: { auth: AuthMode; idempotent?: unknow
   if (config.auth !== 'staff_sign_in') return
   if (config.method !== 'GET' || config.idempotent) {
     throw new Error("A 'staff_sign_in' route answers an inactive or unknown sign-in, so it can only be a read: its config must say method: 'GET' and can never be idempotent.")
+  }
+}
+
+/** W92i: `internalNotStored` is about the answer kept against a press's key, so it means nothing without one. Checked when the route is defined. */
+function requireAKeyToLetGo(config: { idempotent?: unknown; internalNotStored?: unknown }): void {
+  if (config.internalNotStored && !config.idempotent) {
+    throw new Error("A route can only say internalNotStored when it is idempotent: it is about the answer kept against the press's key.")
   }
 }
 
@@ -170,6 +189,7 @@ export function createRouteFactory(deps: RouteDeps) {
     handler: (context: RouteContext<A, I>) => Promise<z.output<O>>
   ): RouteHandler {
     requireSignInRouteIsARead(config)
+    requireAKeyToLetGo(config)
     return async function route(request, nextContext) {
       const startedAt = deps.now()
       const requestId = resolveRequestId(request.headers)
@@ -258,16 +278,22 @@ export function createRouteFactory(deps: RouteDeps) {
             result = { ...stored, errorCode: null, replayed: true }
           } else {
             result = await run(context)
+            // W92i (W92h "Noticed" 4): an INTERNAL answer of a route that says so isn't kept: its key is let go.
+            const letGo = config.internalNotStored === true && result.errorCode === 'INTERNAL'
             try {
               // W14 (W13c review L1): in a transaction, so the statement_timeout (8 s) bounds it, lock wait
               // included, rather than only the client's 10 s query limit. The convention counts it at 8.1 s.
-              const response = { status: result.status, body: result.body }
-              await openDb.transaction((tx) => completeIdempotencyKey(tx, scope, response))
+              if (letGo) {
+                await openDb.transaction((tx) => releaseIdempotencyKey(tx, scope))
+              } else {
+                const response = { status: result.status, body: result.body }
+                await openDb.transaction((tx) => completeIdempotencyKey(tx, scope, response))
+              }
             } catch (err) {
               // The work is done, so report it. The key stays 'in_progress': a retry gets CONFLICT
               // rather than running the handler again.
               const detail = err instanceof Error ? err.message : String(err)
-              const stored = redactForLog(`Could not store the idempotent response: ${detail}`)
+              const stored = redactForLog(`${letGo ? "Could not let the press's key go" : 'Could not store the idempotent response'}: ${detail}`)
               result.errorDetail = result.errorDetail ? `${result.errorDetail} | ${stored}` : stored
             }
           }

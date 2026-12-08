@@ -670,7 +670,8 @@ export const ACCOUNT_DETAILS_COPY = {
   /** Drawn as one line with `replaceAnyTime`, which shows with Replace card (W92h; WQ198 hid both until then). */
   cardNote: 'This card pays for your orders and your membership renewals.',
   replaceAnyTime: 'Replace it at any time.',
-  noCard: 'No saved card yet. A card you save at checkout will show here.',
+  /** WQ226 (Wayne, 8 Dec): Add card is here now (W92h). Figma still types "A card you save at checkout will show here." (1180:23198, 1180:23382). */
+  noCard: 'No saved card yet. Add one here, or save one at checkout.',
 
   // --- Preferences.
   marketingPreferences: 'Marketing Preferences',
@@ -778,4 +779,48 @@ export const ACCOUNT_CARD_COPY = {
   added: 'Card added',
   /** A membership's renewals not moved to the card yet: the Worker's words after the toast's own ("Card replaced. We’re confirming this…"). */
   withConfirming: (toast: string, confirming: string): string => `${toast}. ${confirming}`,
+} as const
+
+/**
+ * W92i (WQ224): paying a failed renewal from the Update card popup (or Add card, with no card saved). Figma draws none
+ * of it: Update card (1399:38281, 1177:20641) and Add card (1399:38309, 1180:24257) have no pay state, and no frame on
+ * Stage 1 types "Save card and pay" or a "Pay" for a renewal. Drafted in the style of the one pay popup that is drawn
+ * (AddOnsPayModal 1399:34508: the saved card first among the ways to pay, a note in Copy 12 Text/Muted Primary over a
+ * whole-width "Pay £15.00"). Every word here is Not drawn (WQ139: drafts for Wayne), and every amount is the Worker's
+ * quote, written by `pounds` (WQ123: "£45"; with pence, "£44.12"). A refusal is the Worker's own words
+ * (server/rules/customer/payment-words.ts), shown as they come.
+ */
+export const ACCOUNT_CARD_PAY_COPY = {
+  /** WQ224: the popup's button with a new card (typed, or a wallet's). `amount`: "£45". */
+  saveAndPay: (amount: string): string => `Save card and pay ${amount}`,
+  /** The button with the saved card chosen (no new card needed). */
+  pay: (amount: string): string => `Pay ${amount}`,
+  /** The confirm line by the button: what the press takes, and from which card. With a new card... */
+  confirmNewCard: (amount: string): string => `We’ll save your card, then take ${amount} from it now.`,
+  /** ...and with the saved card (`card`: "Visa •••• 1234"). */
+  confirmSavedCard: (amount: string, card: string): string => `We’ll take ${amount} from your ${card} now.`,
+  /** The card in that line when it has no last four to name (the Worker always gives them). */
+  savedCard: 'saved card',
+  /** A wallet chosen: the line over the wallet's own button, which stands in the button's place. `wallet`: "Apple Pay". */
+  walletLine: (amount: string, wallet: string): string => `Save your card and pay ${amount} with ${wallet} using the button below`,
+  /** For a screen reader while the popup asks what there is to pay (the button shows the loading ring). */
+  checking: 'Checking your payment',
+  /** For a screen reader while the saved card is charged... */
+  paying: 'Taking your payment',
+  /** ...and while a new card is saved and then charged. */
+  savingAndPaying: 'Saving your card and taking your payment',
+  /** What there is to pay couldn't be read: the popup saves a card as it always did, and says it takes no payment. */
+  notChecked: 'We couldn’t check your payment just now, so this will only save your card.',
+  /** The card was saved and the payment refused: that the card is saved, then why not, in the Worker's words. */
+  savedNotPaid: (why: string): string => `Your card is saved, but we couldn’t take your payment. ${why}`,
+  /** The payment got no answer: it may have gone through, so this never says nothing was taken. Pressed again, the same press is sent with its key. */
+  payNoAnswer: 'We couldn’t confirm that your payment was taken. Please try again.',
+  /** The same, when this press saved the card first. */
+  savedPayNoAnswer: 'Your card is saved. We couldn’t confirm that your payment was taken. Please try again.',
+
+  // --- Toasts.
+  /** The brief's draft. */
+  paid: 'Payment made. Your membership is active again.',
+  /** One of Stripe's own tries had paid the renewal by the time of the press: nothing more was taken. */
+  alreadyPaid: 'Your payment had already gone through. Your membership is active again.',
 } as const

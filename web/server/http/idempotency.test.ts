@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { ApiError } from './errors'
 import { hashRequest, KEY_STUCK_MESSAGE, KEY_STUCK_MINUTES, stableStringify, stripeIdempotencyKey } from './idempotency'
 import { fakeDb, staffRequest, testRouteFactory } from './test-helpers'
+import { DbCommitUnknownError } from '@/server/db'
 import { ROUTE_DETAILS_WORDS, WEBSITE_WORDS } from '@/server/rules/orders/website-words'
 
 const KEY = '11111111-2222-4333-8444-555555555555'
@@ -328,6 +329,136 @@ describe("W89c2: the website's routes (public, customer) word the route layer's 
     expect(order).toEqual([])
     expect((await route(sitePost({ amount: 10 }, null))).status).toBe(200)
     expect(order).toEqual(['gate', 'handler'])
+  })
+})
+
+// Brief W92i (W92h "Noticed" 4): an INTERNAL answer (a COMMIT with no answer: nobody can tell whether the change was
+// saved) kept against a press's key was given back to the same press for ever. A route that says `internalNotStored`
+// has the key let go instead, so the same press again runs, and finds the truth by the handler's own records.
+describe('W92i: a route that says `internalNotStored` keeps no INTERNAL answer against the press key', () => {
+  const commitUnanswered = () => new DbCommitUnknownError('The database did not confirm the change.', 'COMMIT: connection lost')
+
+  /** A route whose handler fails with `fault()` until `mend()` is called, then answers how many times it has run. */
+  function faultyRoute(db: ReturnType<typeof fakeDb>['db'], config: { internalNotStored?: boolean }, fault: () => Error) {
+    let broken = true
+    const gate = vi.fn(async () => {})
+    const handler = vi.fn(async () => {
+      if (broken) throw fault()
+      return { runs: handler.mock.calls.length }
+    })
+    const { defineRoute, logs } = testRouteFactory(db)
+    const route = defineRoute({ auth: 'staff', input, output, idempotent: true, gate, ...config }, handler)
+    return { route, handler, gate, logs, mend: () => void (broken = false) }
+  }
+
+  it.each([
+    ['a COMMIT with no answer', commitUnanswered],
+    ['a throw nobody expected', () => new Error('something nobody expected')],
+  ])('%s: 500, no row left for the key; the same press again passes the gate again, runs the handler again, and that answer is stored and replayed', async (_name, fault) => {
+    const fake = fakeDb()
+    const { route, handler, gate, mend } = faultyRoute(fake.db, { internalNotStored: true }, fault)
+
+    const first = await route(post({ amount: 10 }))
+    expect(first.status).toBe(500)
+    expect(await first.json()).toMatchObject({ ok: false, error: { code: 'INTERNAL' } })
+    // The key was claimed for the run, and let go at its end: nothing is kept against it.
+    expect(fake.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT INTO api_idempotency'))).toHaveLength(1)
+    expect(fake.query.mock.calls.find(([sql]) => sql.startsWith('DELETE FROM api_idempotency'))?.[1]).toEqual(['staff', 'staff-1', 'POST /api/v1/staff/charge', KEY])
+    expect(fake.query.mock.calls.find(([sql]) => sql.startsWith('DELETE FROM api_idempotency'))?.[0]).toContain("status = 'in_progress'")
+    expect(fake.idempotency.size).toBe(0)
+
+    // The same press again (the same key and body): not the fault given back, and not "already being processed".
+    mend()
+    const again = await route(post({ amount: 10 }))
+    expect(again.status).toBe(200)
+    expect(again.headers.get('idempotency-replayed')).toBeNull()
+    expect(await again.json()).toMatchObject({ ok: true, data: { runs: 2 } })
+    expect([gate.mock.calls.length, handler.mock.calls.length]).toEqual([2, 2])
+    expect([...fake.idempotency.values()][0]).toMatchObject({ status: 'done', http_status: 200 })
+
+    // Stored now: a third send is that answer, with neither the gate nor the handler run.
+    const third = await route(post({ amount: 10 }))
+    expect(third.headers.get('idempotency-replayed')).toBe('true')
+    expect(await third.json()).toMatchObject({ ok: true, data: { runs: 2 } })
+    expect([gate.mock.calls.length, handler.mock.calls.length]).toEqual([2, 2])
+  })
+
+  it('the fault again on the second run is let go again: the key is never left holding a 500', async () => {
+    const fake = fakeDb()
+    const { route, handler } = faultyRoute(fake.db, { internalNotStored: true }, commitUnanswered)
+    for (let run = 1; run <= 3; run += 1) {
+      expect((await route(post({ amount: 10 }))).status).toBe(500)
+      expect(handler).toHaveBeenCalledTimes(run)
+      expect(fake.idempotency.size).toBe(0)
+    }
+  })
+
+  it('every other answer is kept as before: a refusal is stored and given back, and the handler does not run again', async () => {
+    const fake = fakeDb()
+    const { route, handler } = faultyRoute(fake.db, { internalNotStored: true }, () => new ApiError('PAYMENT_FAILED', 'Your card was declined.', { details: { reason: 'declined', message: 'Your card was declined.' } }))
+    const first = await route(post({ amount: 10 }))
+    const firstBody = await first.json()
+    const again = await route(post({ amount: 10 }))
+    expect([first.status, again.status]).toEqual([402, 402])
+    expect(await again.json()).toEqual(firstBody)
+    expect(again.headers.get('idempotency-replayed')).toBe('true')
+    expect(handler).toHaveBeenCalledTimes(1)
+    expect(fake.query.mock.calls.filter(([sql]) => sql.startsWith('DELETE FROM api_idempotency'))).toEqual([])
+    expect([...fake.idempotency.values()][0]).toMatchObject({ status: 'done', http_status: 402 })
+  })
+
+  it('a route that does not say it keeps an INTERNAL answer, as every route did: the same press again gets the 500 back and never runs again', async () => {
+    const fake = fakeDb()
+    const { route, handler, gate, mend } = faultyRoute(fake.db, {}, commitUnanswered)
+    const first = await route(post({ amount: 10 }))
+    const firstBody = await first.json()
+    mend()
+    const again = await route(post({ amount: 10 }))
+    expect([first.status, again.status]).toEqual([500, 500])
+    expect(await again.json()).toEqual(firstBody)
+    expect(again.headers.get('idempotency-replayed')).toBe('true')
+    expect([gate.mock.calls.length, handler.mock.calls.length]).toEqual([1, 1])
+    expect(fake.query.mock.calls.filter(([sql]) => sql.startsWith('DELETE FROM api_idempotency'))).toEqual([])
+    expect([...fake.idempotency.values()][0]).toMatchObject({ status: 'done', http_status: 500 })
+  })
+
+  it("when the key can't be let go (the database fails again), it stays in progress: the same press again is CONFLICT, never a second run; the log says which failed", async () => {
+    const fake = fakeDb({ failIdempotencyDelete: true })
+    const { route, handler, logs, mend } = faultyRoute(fake.db, { internalNotStored: true }, commitUnanswered)
+    expect((await route(post({ amount: 10 }))).status).toBe(500)
+    expect(logs[0]?.errorDetail).toContain("Could not let the press's key go")
+    expect(logs[0]?.errorDetail).toContain('COMMIT: connection lost')
+    expect([...fake.idempotency.values()][0]).toMatchObject({ status: 'in_progress' })
+    mend()
+    const again = await route(post({ amount: 10 }))
+    expect(again.status).toBe(409)
+    expect(await again.json()).toMatchObject({ error: { code: 'CONFLICT', message: 'This request is already being processed' } })
+    expect(handler).toHaveBeenCalledTimes(1)
+  })
+
+  it('only a route with a press key can say it: one that is not idempotent is thrown when it is defined, before any request', () => {
+    const { defineRoute } = testRouteFactory(fakeDb().db)
+    const handler = async () => ({ runs: 1 })
+    const define = defineRoute as unknown as (config: Record<string, unknown>, handler: unknown) => unknown
+    expect(() => define({ auth: 'customer', input, output, internalNotStored: true }, handler)).toThrow('A route can only say internalNotStored when it is idempotent')
+    expect(() => define({ auth: 'customer', input, output, idempotent: true, internalNotStored: true }, handler)).not.toThrow()
+    expect(() => define({ auth: 'customer', input, output }, handler)).not.toThrow()
+  })
+
+  it('the two routes that say it are the card save and the payment of a failed renewal, and no other', async () => {
+    // Read from the route files themselves: a third route saying it must be shown safe to run again, and named here.
+    const { readdirSync, readFileSync, statSync } = await import('node:fs')
+    const { join } = await import('node:path')
+    const says: string[] = []
+    const walk = (folder: string): void => {
+      for (const name of readdirSync(folder)) {
+        const path = join(folder, name)
+        if (statSync(path).isDirectory()) walk(path)
+        else if (name === 'route.ts' && /internalNotStored: true/.test(readFileSync(path, 'utf8'))) says.push(path.slice(path.indexOf('app/api')))
+      }
+    }
+    walk(join(process.cwd(), 'app', 'api'))
+    expect(says.sort()).toEqual(['app/api/v1/customer/card/route.ts', 'app/api/v1/customer/memberships/[membershipId]/retry-payment/route.ts'])
   })
 })
 

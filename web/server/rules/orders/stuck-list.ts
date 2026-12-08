@@ -22,7 +22,7 @@ import { LATE_REFUND_STEP, WATCH_DAYS, WATCHES_LISTED_SQL, type WatchDetails } f
 import { notLeftAgain, openSteps, stepWhat, stepWords, type StepKind } from '@/server/rules/memberships/left'
 import { stillLiveListed } from '@/server/rules/memberships/still-live'
 import { frequencyMismatchesListed } from '@/server/rules/memberships/frequency-check'
-import { LEFT_STEP_WORDS, paymentDateStuckWords, PAYMENT_RETRY_STUCK_WORDS, PAYMENT_RETRY_WORDS, WEBHOOK_NOTICE_WORDS } from '@/server/rules/memberships/failure-messages'
+import { LEFT_STEP_WORDS, paymentDateStuckWords, PAYMENT_RETRY_STUCK_WORDS, PAYMENT_RETRY_STUCK_WORDS_WEBSITE, PAYMENT_RETRY_WORDS, WEBHOOK_NOTICE_WORDS } from '@/server/rules/memberships/failure-messages'
 import { WATCHED_PAYMENT_WORDS, WATCHED_PAYMENTS_LISTED_SQL, type ListedWatchedPayment } from './payment-watch'
 import { PAYMENT_DATE_CHANGES_LISTED_SQL, PAYMENT_DATE_CLOSE_REASONS, PAYMENT_DATE_REFUND_WATCH_STEP, paymentDateListedReason, type ListedPaymentDateChange } from '@/server/rules/memberships/payment-date'
 import { INVOICES_PAID_AFTER_END_LISTED_SQL, type ListedInvoicePaidAfterEnd } from '@/server/rules/memberships/paid-after-end'
@@ -1171,7 +1171,8 @@ export async function stuckList(db: Db, { olderThanMinutes = RECONCILE_WINDOW_MI
           createdAt,
           ageMinutes: ageMinutes(createdAt),
           reason,
-          words: PAYMENT_RETRY_STUCK_WORDS[reason] ?? PAYMENT_RETRY_STUCK_WORDS['unclear'] ?? '',
+          // W92i: a payment the customer made on the website says so, not that the desk tried it again.
+          words: (row.channel === 'customer' ? PAYMENT_RETRY_STUCK_WORDS_WEBSITE : PAYMENT_RETRY_STUCK_WORDS)[reason] ?? PAYMENT_RETRY_STUCK_WORDS['unclear'] ?? '',
         }
       }),
       ...invoicesPaidAfterEnd.map((row): StuckPaymentRetry => {

@@ -124,11 +124,7 @@ export const Mobile: Story = {
 
 const REPLACE = fn()
 /** The press as Personal info gives it (components/account/account-parts.tsx): it only opens the Update card popup. */
-const REPLACE_CARD = (
-  <PressLink onPress={REPLACE} busy={false} busyWords="">
-    Replace card
-  </PressLink>
-)
+const REPLACE_CARD = <PressLink onPress={REPLACE}>Replace card</PressLink>
 
 /**
  * The card with its press, once its font is in: the mark 16 in from the top and left, the two lines 8 apart, Replace

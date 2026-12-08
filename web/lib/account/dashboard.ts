@@ -6,6 +6,7 @@ import { BOOK_ADDRESS } from '@/lib/sanity/links'
 import { pounds } from '@/lib/shop/money'
 
 import { bookingCard, eventBookingCard } from './bookings'
+import { cardTurnOf, UPDATE_CARD_ONLY, type CardPopupTurn } from './card'
 import { failedPaymentLines, membershipAddOnCredits, membershipTag, membershipTitle, periodTag } from './membership'
 import { ACCOUNT_PRESSES, MEMBERSHIP_PRESSES, type AccountPresses, type MembershipPresses } from './presses'
 import { SECTION_PAGES } from './sections'
@@ -31,12 +32,15 @@ export type StatView = { key: string; kind: 'store_credit' | 'membership' | 'pas
 /**
  * An AttentionCard's button: a link (Book a Session), or a press, shown only once its slice has built it (WQ198). W92g:
  * Keep my membership (`keep`, for its membership) is built. W92h: a failed payment's Update card and a card expiring's
- * Replace card (`card`) open the Update card popup. Pay now (`press`) does nothing yet (W92n).
+ * Replace card (`card`) open the Update card popup. Pay now (`press`) does nothing yet (W92n). W92i: a `card` press says
+ * which popup it opens (`opens`, lib/account/card.ts): a failed payment's, the one that also offers to pay the renewal
+ * (WQ224), as Add card when the read names no card for the membership (the W92h report's noticed 5); a card expiring's,
+ * Update card alone.
  */
 export type AttentionActionView =
   | { kind: 'link'; label: string; href: string }
   | { kind: 'keep'; label: string; membershipId: string }
-  | { kind: 'card'; label: string }
+  | { kind: 'card'; label: string; opens: CardPopupTurn }
   | { kind: 'press'; label: string }
 
 /** Figma's AttentionCard (1236:4120): its title (Label 12), its message (Copy 12) and one button. */
@@ -133,8 +137,8 @@ const cardName = (card: { brand: string | null; last4: string }): string => card
 
 export function attentionCard(item: CustomerAttention, presses: DashboardPresses): AttentionCardView {
   const press = (built: boolean, label: string): AttentionActionView | null => (built ? { kind: 'press', label } : null)
-  /** W92h: a press that opens the Update card popup. */
-  const cardPress = (built: boolean, label: string): AttentionActionView | null => (built ? { kind: 'card', label } : null)
+  /** W92h: a press that opens the card popup; W92i: as `opens` says. */
+  const cardPress = (built: boolean, label: string, opens: CardPopupTurn): AttentionActionView | null => (built ? { kind: 'card', label, opens } : null)
   switch (item.kind) {
     case 'payment_failed':
       return {
@@ -143,7 +147,7 @@ export function attentionCard(item: CustomerAttention, presses: DashboardPresses
         title: COPY.membershipPaymentFailed,
         // The Membership card's first line (what wasn't taken, Stripe's next try); its bookings to pay are items of their own.
         message: failedPaymentLines(item.paymentFailed, presses.membership)[0] ?? '',
-        action: cardPress(presses.membership.updateCard, MEMBERSHIP.updateCard(item.card?.last4 ?? null)),
+        action: cardPress(presses.membership.updateCard, MEMBERSHIP.updateCard(item.card?.last4 ?? null), cardTurnOf(item, presses.membership)),
       }
     case 'payment_needed':
       return {
@@ -160,7 +164,7 @@ export function attentionCard(item: CustomerAttention, presses: DashboardPresses
         kind: item.kind,
         title: item.expired ? COPY.cardExpired : COPY.cardExpiring,
         message: item.expired ? COPY.cardExpiredAt(cardName(item), month) : COPY.cardExpires(cardName(item), month),
-        action: cardPress(presses.membership.updateCard, COPY.replaceCard),
+        action: cardPress(presses.membership.updateCard, COPY.replaceCard, UPDATE_CARD_ONLY),
       }
     }
     case 'pass_expiring':

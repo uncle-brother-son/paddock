@@ -69,6 +69,13 @@
 //   record once held for a person stays held whatever a later read shows: only Mark refunded ends it. And a renewal
 //   Stripe takes for a row ended here is listed by the paid write itself (paid-after-end.ts), with no retry at all.
 //
+// W92i (WQ224; the W92 plan's surprise 5): a second caller, the customer on the website ("Save card and pay", "Pay"),
+//   through customer/payment-retry.ts. The rule is this one, unchanged: `pressRetry` is the press for either caller
+//   (`retryPayment` puts its outcome into the desk's answer and refusals, as before). A customer needs no permission
+//   and may only press for their own membership (from the row, and again under P1's locks); their record says
+//   `channel: 'customer'` and its rows name them as the actor. The website's quote reads the amount before a card is
+//   saved (`amountWithoutCard`); the desk's still refuses from the row alone.
+//
 // No new table (lead call L6, as left.ts): the record is its `membership.payment_retried` audit rows, each naming the
 // retry (`retryId`). `started` opens it; `held` is a note on an open one; `paid`, `declined`, `not_taken`, `not_sent`
 // and `refunded` close it. A row is written under the membership's lock, and a closing row only while none is there.
@@ -238,7 +245,7 @@ function unread(err: unknown): Live {
  * due" is not enough: Stripe can leave a cancelled subscription's invoices open, and paying one charges a member
  * whose membership has ended. Two reads; nothing is sent. `nowMs`: the press's clock.
  */
-async function readLive(stripe: StripeClient, row: Ready, timing: StripeTiming | undefined, nowMs: number): Promise<Live> {
+async function readLive(stripe: StripeClient, row: Pick<Ready, 'stripe_subscription_id' | 'stripe_customer_id'>, timing: StripeTiming | undefined, nowMs: number): Promise<Live> {
   const refused = (reason: string, message: string): Live => ({ kind: 'refused', refusal: no('CONFLICT', reason, message) })
   let subscription: Stripe.Subscription
   try {
@@ -285,12 +292,22 @@ export interface RetryPaymentReadOptions {
   now?: () => number
 }
 
+export interface RetryPaymentQuoteOptions extends RetryPaymentReadOptions {
+  /**
+   * W92i (WQ224): the website's popup names the amount before a card is saved ("Save card and pay £45.00"). With
+   * this, a row whose only refusal is that no card is saved still has Stripe read for its invoice, and the refusal
+   * carries the invoice and the amount, as a card or turn refusal does. Unset (the desk's window): refused from the row
+   * alone, with Stripe not read, as before.
+   */
+  amountWithoutCard?: boolean
+}
+
 /**
  * What the window shows. Read only: the row, then Stripe's subscription and invoice, then the card and the turns from
  * the database (without the locks: the press asks again under them). Any active staff member; the press needs Issue
  * refunds. No such membership is NOT_FOUND.
  */
-export async function retryPaymentQuote(db: Queryable, membershipId: string, options: RetryPaymentReadOptions): Promise<RetryPaymentQuoteOutput> {
+export async function retryPaymentQuote(db: Queryable, membershipId: string, options: RetryPaymentQuoteOptions): Promise<RetryPaymentQuoteOutput> {
   const row = await readFacts(db, membershipId)
   if (!row) throw refusalError('payment_retry_quote', no('NOT_FOUND', 'membership_not_found', PAYMENT_RETRY_REFUSALS.notFound))
   const waiting = Number(row.bookings_waiting)
@@ -315,14 +332,18 @@ export async function retryPaymentQuote(db: Queryable, membershipId: string, opt
     ifPaid: PAYMENT_RETRY_WORDS.ifPaid(waiting),
   })
   const early = rowRefusal(row)
-  if (early) return refused(early)
-  const ready = row as Ready
+  // W92i: no card saved is the row's last refusal, and Stripe's read needs none: the subscription and its Stripe customer.
+  const noCardOnly = early?.reason === 'no_saved_card' && options.amountWithoutCard === true && row.stripe_subscription_id !== null && row.stripe_customer_id !== null
+  if (early && !noCardOnly) return refused(early)
+  // What Stripe's read needs of the row is there on both paths; the saved card only when `early` is null.
+  const readable = row as Facts & Pick<Ready, 'stripe_subscription_id' | 'stripe_customer_id'>
   const now = options.now ?? Date.now
-  const live = await readLive(options.stripe(), ready, stripeTiming(options.startedAt, now), now())
+  const live = await readLive(options.stripe(), readable, stripeTiming(options.startedAt, now), now())
   if (live.kind === 'refused') return refused(live.refusal)
   if (live.kind === 'already_paid') return { ...base, refusal: null, reason: null, alreadyPaid: true, invoiceId: live.invoiceId, amount: 0, ifPaid: PAYMENT_RETRY_WORDS.ifAlreadyPaid(waiting) }
   const amount = live.amountPence / 100
-  const turn = await cardAndTurnRefusal(db, ready, live.defaultPaymentMethod)
+  if (early) return refused(early, live.invoiceId, amount)
+  const turn = await cardAndTurnRefusal(db, row as Ready, live.defaultPaymentMethod)
   if (turn) return refused(turn, live.invoiceId, amount)
   return { ...base, refusal: null, reason: null, alreadyPaid: false, invoiceId: live.invoiceId, amount, ifPaid: PAYMENT_RETRY_WORDS.ifPaid(waiting) }
 }
@@ -335,13 +356,23 @@ export interface RetryPaymentActor {
   canIssueRefunds: boolean
 }
 
+/**
+ * W92i: the signed-in customer paying their own membership's failed renewal on the website (`id`: the customer, from
+ * the token). No permission is asked of them; the membership must be theirs, checked from the row and again under P1's
+ * locks (another customer's is not found, as one that isn't there).
+ */
+export interface RetryPaymentCustomer {
+  type: 'customer'
+  id: string
+}
+
 export interface RetryPaymentOptions extends RetryPaymentReadOptions {
-  actor: RetryPaymentActor
+  actor: RetryPaymentActor | RetryPaymentCustomer
   requestId: string
 }
 
 export interface RetryBy {
-  actor: { type: 'staff' | 'system'; id: string | null }
+  actor: { type: 'staff' | 'customer' | 'system'; id: string | null }
   requestId: string
 }
 
@@ -349,7 +380,8 @@ export interface RetryBy {
 export interface PaymentRetryStarted {
   retryId: string
   state: 'started'
-  channel: 'staff'
+  /** Who pressed: the desk, or (W92i) the customer on the website. */
+  channel: 'staff' | 'customer'
   customerId: string
   subscriptionId: string
   stripeCustomerId: string
@@ -382,6 +414,9 @@ const entry = (retry: Pick<PaymentRetry, 'id' | 'membershipId'>, by: RetryBy, st
   details: { retryId: retry.id, state, ...details },
 })
 
+/** W92i: whether this actor may press for a membership of `customerId`: a customer only for their own; the desk for any. */
+const mayPress = (actor: RetryBy['actor'], customerId: string): boolean => actor.type !== 'customer' || actor.id === customerId
+
 const MEMBERSHIP_CUSTOMER_SQL = 'SELECT customer_id FROM customer_memberships WHERE id = $1::uuid'
 const LOCK_CUSTOMER_SQL = 'SELECT id FROM customers WHERE id = $1::uuid FOR NO KEY UPDATE'
 const LOCK_MEMBERSHIP_SQL = 'SELECT id FROM customer_memberships WHERE id = $1::uuid FOR NO KEY UPDATE'
@@ -394,7 +429,8 @@ async function recordRetry(db: Db, seen: Ready, live: Live & { kind: 'payable' }
   const refuse = (refusal: Refusal): ApiError => refusalError('payment_retry', refusal)
   return db.transaction(async (tx) => {
     const owner = (await tx.query<{ customer_id: string }>(MEMBERSHIP_CUSTOMER_SQL, [seen.id]))[0]
-    if (!owner) throw refuse(no('NOT_FOUND', 'membership_not_found', PAYMENT_RETRY_REFUSALS.notFound))
+    // W92i: a customer's press is only ever for their own membership (the customer is the token's).
+    if (!owner || !mayPress(by.actor, owner.customer_id)) throw refuse(no('NOT_FOUND', 'membership_not_found', PAYMENT_RETRY_REFUSALS.notFound))
     await tx.query(LOCK_CUSTOMER_SQL, [owner.customer_id])
     await tx.query(LOCK_MEMBERSHIP_SQL, [seen.id])
     // Read in its own statement, after the locks (server/rules/README.md, "Locks before reads").
@@ -424,7 +460,7 @@ async function recordRetry(db: Db, seen: Ready, live: Live & { kind: 'payable' }
       throw refuse({ code: 'TOTAL_CHANGED', reason: 'amount_changed', message: PAYMENT_RETRY_REFUSALS.amountChanged(shown.amount, amount), amountNow: amount })
     }
     const details = {
-      channel: 'staff' as const,
+      channel: by.actor.type === 'customer' ? ('customer' as const) : ('staff' as const),
       customerId: locked.customer_id,
       subscriptionId: locked.stripe_subscription_id,
       stripeCustomerId: locked.stripe_customer_id,
@@ -646,8 +682,11 @@ async function paidAnswer(
 
 type Outcome =
   | { kind: 'paid'; alreadyPaid: boolean; result: DispatchResult }
-  /** The record ended with nothing taken. `reason` and `message` are what the press answers. */
-  | { kind: 'ended'; code: ApiErrorCode; reason: string; message: string }
+  /**
+   * The record ended with nothing taken. `reason` and `message` are what the press answers. W92i: `bankSaid`, the
+   * bank's own words when the card's bank said no (a card error), for the website to say them without the desk's.
+   */
+  | { kind: 'ended'; code: ApiErrorCode; reason: string; message: string; bankSaid?: string }
   /** Still open: reconcile settles it, by reading. */
   | { kind: 'held'; reason: string; message: string; detail: string; cancelledHere?: boolean }
 
@@ -713,8 +752,21 @@ async function runRetry(db: Db, stripe: StripeClient, retry: PaymentRetry, by: R
     code: needsAuthentication ? 'PAYMENT_NEEDS_AUTHENTICATION' : 'PAYMENT_FAILED',
     reason: 'payment_failed',
     message: needsAuthentication ? PAYMENT_RETRY_WORDS.authenticationRequired : byTheBank ? PAYMENT_RETRY_WORDS.declined(stripeSaid) : PAYMENT_RETRY_WORDS.notTaken(stripeSaid),
+    ...(byTheBank ? { bankSaid: stripeSaid } : {}),
   }
 }
+
+/**
+ * W92i: what a press came to once it got past its refusals, before it is put into the words of whoever pressed (the
+ * desk's, in `retryPayment` below; the website's, in customer/payment-retry.ts).
+ * - `paid`: the invoice is paid (by this press's one send, or already by something else): the desk's answer.
+ * - `ended`: the record ended with nothing taken (declined, not sent). `bankSaid`: the bank's own words for a decline.
+ * - `held`: no clear end; the record stays open for reconcile. `retryId`: the record.
+ */
+export type RetryPressed =
+  | { kind: 'paid'; answer: RetryPaymentOutput }
+  | { kind: 'ended'; code: ApiErrorCode; reason: string; message: string; bankSaid: string | null }
+  | { kind: 'held'; reason: string; message: string; retryId: string }
 
 /**
  * "Try the payment again now". Answers a payment that went through (or one Stripe showed had already gone through);
@@ -722,11 +774,24 @@ async function runRetry(db: Db, stripe: StripeClient, retry: PaymentRetry, by: R
  * never press again for it (a new press is refused while it is held).
  */
 export async function retryPayment(db: Db, membershipId: string, input: RetryPaymentInput, options: RetryPaymentOptions): Promise<RetryPaymentOutput> {
+  const pressed = await pressRetry(db, membershipId, input, options)
+  if (pressed.kind === 'paid') return pressed.answer
+  if (pressed.kind === 'ended') throw refusalError('payment_retry', no(pressed.code, pressed.reason, pressed.message))
+  const details: RetryPaymentRefusalDetails = { reason: pressed.reason, message: pressed.message, action: 'payment_retry', held: { retryId: pressed.retryId } }
+  throw new ApiError('PAYMENT_UNCONFIRMED', pressed.message, { details })
+}
+
+/**
+ * The press itself, for either caller (W92i: the rule is one, whoever pressed). Throws a refusal made before the
+ * record (nothing written, nothing sent), in the desk's words with its `reason`; answers what the press came to
+ * after it. The desk needs Issue refunds; a customer needs the membership to be their own.
+ */
+export async function pressRetry(db: Db, membershipId: string, input: RetryPaymentInput, options: RetryPaymentOptions): Promise<RetryPressed> {
   const refuse = (refusal: Refusal): ApiError => refusalError('payment_retry', refusal)
-  if (!options.actor.canIssueRefunds) throw refuse(no('FORBIDDEN', 'permission_denied', PAYMENT_RETRY_REFUSALS.permissionDenied))
-  const by: RetryBy = { actor: { type: 'staff', id: options.actor.id }, requestId: options.requestId }
+  if (options.actor.type === 'staff' && !options.actor.canIssueRefunds) throw refuse(no('FORBIDDEN', 'permission_denied', PAYMENT_RETRY_REFUSALS.permissionDenied))
+  const by: RetryBy = { actor: { type: options.actor.type, id: options.actor.id }, requestId: options.requestId }
   const row = await readFacts(db, membershipId)
-  if (!row) throw refuse(no('NOT_FOUND', 'membership_not_found', PAYMENT_RETRY_REFUSALS.notFound))
+  if (!row || !mayPress(by.actor, row.customer_id)) throw refuse(no('NOT_FOUND', 'membership_not_found', PAYMENT_RETRY_REFUSALS.notFound))
   const early = rowRefusal(row)
   if (early) throw refuse(early)
   const seen = row as Ready
@@ -751,7 +816,7 @@ export async function retryPayment(db: Db, membershipId: string, input: RetryPay
         audit.record(tx, entry({ id: crypto.randomUUID(), membershipId: seen.id }, by, 'paid', { how: 'press', sent: false, alreadyPaid: true, invoiceId: live.invoiceId, subscriptionId: seen.stripe_subscription_id, amount: 0, membership: { outcome: result.outcome, ...(result.detail ?? {}) } }))
       )
       .catch(() => undefined)
-    return paidAnswer(db, seen.id, { retryId: null, invoiceId: live.invoiceId, amount: 0, alreadyPaid: true, ...card }, result)
+    return { kind: 'paid', answer: await paidAnswer(db, seen.id, { retryId: null, invoiceId: live.invoiceId, amount: 0, alreadyPaid: true, ...card }, result) }
   }
 
   const retry = await recordRetry(db, seen, live, input, by, stripe.keyLivemode)
@@ -763,12 +828,13 @@ export async function retryPayment(db: Db, membershipId: string, input: RetryPay
     outcome = held('unexpected', PAYMENT_RETRY_WORDS.held, explain(err))
   }
   const s = retry.started
-  if (outcome.kind === 'paid') return paidAnswer(db, retry.membershipId, { retryId: retry.id, invoiceId: s.invoiceId, amount: s.amount, alreadyPaid: outcome.alreadyPaid, cardBrand: s.cardBrand, cardLast4: s.cardLast4 }, outcome.result)
-  if (outcome.kind === 'ended') throw refuse(no(outcome.code, outcome.reason, outcome.message))
+  if (outcome.kind === 'paid') {
+    return { kind: 'paid', answer: await paidAnswer(db, retry.membershipId, { retryId: retry.id, invoiceId: s.invoiceId, amount: s.amount, alreadyPaid: outcome.alreadyPaid, cardBrand: s.cardBrand, cardLast4: s.cardLast4 }, outcome.result) }
+  }
+  if (outcome.kind === 'ended') return { kind: 'ended', code: outcome.code, reason: outcome.reason, message: outcome.message, bankSaid: outcome.bankSaid ?? null }
   // Held: the note is best effort (a run settles the record from Stripe whether or not it was written).
   await writeRow(db, retry, by, 'held', { reason: outcome.reason, detail: outcome.detail, ...(outcome.cancelledHere ? { cancelledHere: true } : {}) }).catch(() => false)
-  const details: RetryPaymentRefusalDetails = { reason: outcome.reason, message: outcome.message, action: 'payment_retry', held: { retryId: retry.id } }
-  throw new ApiError('PAYMENT_UNCONFIRMED', outcome.message, { details })
+  return { kind: 'held', reason: outcome.reason, message: outcome.message, retryId: retry.id }
 }
 
 // --- Reconcile and the stuck list
@@ -840,6 +906,7 @@ export async function readPaymentRetry(db: Queryable, retryId: string, windowMin
 export const PAYMENT_RETRIES_LISTED_SQL = `
 SELECT s.details->>'retryId' AS id, s.entity_id AS membership_id, s.details->>'invoiceId' AS invoice_id,
        (s.details->>'amount')::numeric::text AS amount, s.details->>'cardBrand' AS card_brand, s.details->>'cardLast4' AS card_last4, s.at AS created_at,
+       s.details->>'channel' AS channel,
        c.id AS customer_id, c.first_name, c.last_name,
        (SELECT r.details FROM audit_log r
         WHERE r.entity_type = '${PAYMENT_RETRY_RECONCILE_ENTITY}' AND r.entity_id = s.details->>'retryId' AND r.action = 'order.reconcile'
@@ -870,6 +937,8 @@ export interface ListedPaymentRetry {
   card_brand: string | null
   card_last4: string | null
   created_at: Date | string
+  /** W92i: who pressed, from the `started` row: `staff` (the desk), or `customer` (the website). The line's words say which. */
+  channel?: string | null
   customer_id: string
   first_name: string
   last_name: string
@@ -898,6 +967,40 @@ export function paymentRetryListedReason(row: Pick<ListedPaymentRetry, 'last' | 
 
 /** The reasons a press holds a retry with when it knows what the payment is waiting on (each has its own stuck words). */
 const PRESS_KNEW: ReadonlySet<string> = new Set(['paid_not_recorded', 'payment_processing', 'payment_needs_action'])
+
+/**
+ * W92i: the membership's open retry (`$1`, the membership as text), newest first, with what the stuck list's reason is
+ * read from (`paymentRetryListedReason`): reconcile's last row for it, its press's newest `held` reason, and whether it
+ * is held as paid after the end. Not TAKEN_UP_SQL: one whose press is still running counts (it reads as `waiting`).
+ */
+const OPEN_RETRY_WAITING_ON_SQL = `
+SELECT (SELECT r.details FROM audit_log r
+        WHERE r.entity_type = '${PAYMENT_RETRY_RECONCILE_ENTITY}' AND r.entity_id = s.details->>'retryId' AND r.action = 'order.reconcile'
+        ORDER BY r.at DESC LIMIT 1) AS last,
+       (SELECT h.details->>'reason' FROM audit_log h
+        WHERE h.action = '${PAYMENT_RETRY_ACTION}' AND h.entity_type = '${PAYMENT_RETRY_ENTITY}' AND h.entity_id = s.entity_id
+          AND h.details->>'retryId' = s.details->>'retryId' AND h.details->>'state' = 'held'
+        ORDER BY h.at DESC, h.id DESC LIMIT 1) AS held_reason,
+       ${heldRowSql(` AND h.details->>'reason' = '${PAID_AFTER_END}'`)} AS paid_after_end
+FROM audit_log s
+WHERE s.action = '${PAYMENT_RETRY_ACTION}' AND s.entity_type = '${PAYMENT_RETRY_ENTITY}' AND s.entity_id = $1::text AND s.details->>'state' = 'started'
+  AND NOT EXISTS (
+    SELECT 1 FROM audit_log e
+    WHERE e.action = '${PAYMENT_RETRY_ACTION}' AND e.entity_type = '${PAYMENT_RETRY_ENTITY}' AND e.entity_id = s.entity_id
+      AND e.details->>'retryId' = s.details->>'retryId' AND e.details->>'state' IN (${CLOSING_SQL})
+  )
+ORDER BY s.at DESC, s.details->>'retryId'
+LIMIT 1`
+
+/**
+ * W92i: what the membership's open retry is waiting on, by the stuck list's own reading (`payment_needs_action`: the
+ * bank wants the customer to confirm it, and nothing has been taken; `waiting` when nobody has said yet). Null: none is
+ * open. Read only. The website words a `retry_held` refusal by it, so a customer told to call isn't then told to wait.
+ */
+export async function openRetryWaitingOn(db: Queryable, membershipId: string): Promise<string | null> {
+  const row = (await db.query<Pick<ListedPaymentRetry, 'last' | 'paid_after_end' | 'held_reason'>>(OPEN_RETRY_WAITING_ON_SQL, [membershipId]))[0]
+  return row ? paymentRetryListedReason(row) : null
+}
 
 export type RetrySettled =
   /** The invoice is paid: the paid write was made and the record ended. */

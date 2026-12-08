@@ -560,6 +560,8 @@ describe('the pages’ own files', () => {
     for (const file of ['components/account/MembershipCancelPopup.tsx', 'lib/account/membership-cancel.ts']) expect(PAGES).toContain(file)
     // W92h's.
     for (const file of ['components/account/CardPopup.tsx', 'components/components/cards/AddCardTile.tsx', 'lib/account/card.ts']) expect(PAGES).toContain(file)
+    // W92i's.
+    expect(PAGES).toContain('lib/account/card-pay.ts')
   })
 
   it('ask only this site, hold no server code, make no sum and log nothing', () => {
@@ -572,7 +574,7 @@ describe('the pages’ own files', () => {
     }
   })
 
-  it('the pages offer no change but W92e’s, W92f’s, W92g’s and W92h’s: only the cancels read what a change would use; only the presses post, from one file, to the customer’s own routes', () => {
+  it('the pages offer no change but W92e’s, W92f’s, W92g’s, W92h’s and W92i’s: only the cancels read what a change would use; only the presses post, from one file, to the customer’s own routes', () => {
     for (const file of PAGES) {
       const text = code(file)
       // `offers` and `cutoffs` (and an event's `cancelUntil`) are for the change slices (W92l, W92m). W92c: a
@@ -592,17 +594,37 @@ describe('the pages’ own files', () => {
         expect(text, file).not.toMatch(/\.offers\b|\.cutoffs\b|\.cancelUntil\b|\.complete\b/)
       }
       // W92e: Save details, Save address, Save preferences and the resends; W92f: the cancels and their quotes; W92g:
-      // the membership's cancel and keep; W92h: the card-save and the card's save (lib/account/writes.ts) post;
-      // nothing else. W92g's quote is a GET, asked as the reads are (no method named).
+      // the membership's cancel and keep; W92h: the card-save and the card's save; W92i: the failed renewal's payment
+      // (lib/account/writes.ts) post; nothing else. W92g's quote and W92i's are GETs, asked as the reads are (no
+      // method named).
       if (file !== 'lib/account/writes.ts') expect(text, file).not.toMatch(/method: 'POST'|method: "POST"|\.post\(/)
     }
     const writes = code('lib/account/writes.ts')
     expect(writes.match(/method: '[A-Z]+'/g)).toEqual(["method: 'POST'"])
     const addresses = writes.match(/['`]\/api\/[^'`]*['`]/g) ?? []
-    // W92h: the 13 before it, and the card's two.
-    expect(addresses).toHaveLength(15)
-    expect(addresses.slice(-2)).toEqual(["'/api/v1/customer/card/setup'", "'/api/v1/customer/card'"])
+    // W92h: the 13 before it, and the card's two. W92i: and the failed renewal's two (its quote, its payment), each its membership's own.
+    expect(addresses).toHaveLength(17)
+    expect(addresses.slice(-4)).toEqual([
+      "'/api/v1/customer/card/setup'",
+      "'/api/v1/customer/card'",
+      '`/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/retry-payment/quote`',
+      '`/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/retry-payment`',
+    ])
     for (const address of addresses) expect(address).toMatch(/^['`]\/api\/v1\/customer\//)
+  })
+
+  it('W92i: no page file says what a payment is for but the Worker’s quote: the amount a payment press sends is one the quote gave, and the card its brand and last four', () => {
+    // The press's figures are made in one place, from an amount and a card handed to it; nothing else builds them.
+    const makers = PAGES.filter((file) => /\bpaymentRetry\(/.test(code(file)))
+    expect(makers.sort()).toEqual(['components/account/CardPopup.tsx', 'lib/account/writes.ts'])
+    const popup = code('components/account/CardPopup.tsx')
+    expect(popup.match(/calls\.paymentRetry\([^)]*\)/g)).toEqual(['calls.paymentRetry(login, key, paying.membershipId, figures)'])
+    expect(popup.match(/const figures = [^\n]+/g)).toEqual(['const figures = payFiguresOf(paying.amount, card)'])
+    // What a press pays is the amount the offer holds (the quote's own text, handed on as it came): every amount set in
+    // the two files is one of those three, and none is made (the types' `amount: string` aside).
+    const given = (text: string) => (text.match(/\bamount: [\w.]+/g) ?? []).filter((one) => one !== 'amount: string')
+    expect(given(popup)).toEqual(['amount: paying.amount', 'amount: payable.amount'])
+    expect(given(code('lib/account/card-pay.ts'))).toEqual(['amount: quote.amount'])
   })
 
   it('the one server action asks Sanity only, by an id it checks, and never throws', () => {

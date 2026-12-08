@@ -3,6 +3,7 @@ import { londonToday } from '@/lib/book/book'
 import type { RecurringRequest } from '@/lib/checkout/payment-seam'
 import { MEMBERSHIP_ADDRESS, penceOf, type WalletFor } from '@/lib/checkout/wallet'
 
+import type { MembershipPresses } from './presses'
 import { ACCOUNT_CARD_COPY as WORDS } from './words'
 import type { AccountWrite, AccountWrites } from './writes'
 
@@ -10,15 +11,18 @@ import type { AccountWrite, AccountWrites } from './writes'
 // 1399:38309, 1180:24257), the popup's own rules: which popup it is, what its two presses are and when the second is
 // sent again as it was, what Apple Pay is told of a member's renewals, and what the page says once the card is saved.
 // The card's fields and the wallets are the checkout's (components/modules/checkout/PaymentMethods.tsx); the rule the
-// card is saved by is the Worker's (server/rules/customer/card.ts). No payment is taken by any of it (Q45).
+// card is saved by is the Worker's (server/rules/customer/card.ts). Saving a card takes no payment (Q45). W92i: opened
+// from a membership whose renewal failed, the popup also offers to pay it, a press of its own after the save
+// (lib/account/card-pay.ts).
 
 /** Add card (no card is saved: G14) or Update card (one is). */
 export type CardPopupMode = 'add' | 'update'
 
 /**
  * The popup's words for its mode: its title, the line under it (Update card's only), its button, the line a chosen
- * wallet shows above the wallet's own button, and its toast. Every word that says what the popup does is here, so a
- * mode that does more (W92i, WQ224: "Save card and pay £45.00" on a failed renewal) gives its own.
+ * wallet shows above the wallet's own button, and its toast. Every word that says what the popup does is here. W92i
+ * (WQ224): while it offers to pay a failed renewal, its button and the wallet's line are the payment's
+ * (lib/account/card-pay.ts, `cardPayWords`: "Save card and pay £45"); the title, the line and the toast stay the mode's.
  */
 export type CardPopupWords = { title: string; line: string | null; save: string; walletLine: (wallet: string) => string; saved: string }
 
@@ -27,11 +31,32 @@ export function cardPopupWords(mode: CardPopupMode): CardPopupWords {
   return mode === 'add' ? { title: WORDS.addTitle, line: null, ...shared, saved: WORDS.added } : { title: WORDS.updateTitle, line: WORDS.updateLine, ...shared, saved: WORDS.replaced }
 }
 
-/** The popup's two presses (lib/account/writes.ts): a story gives its own. */
-export type CardCalls = Pick<AccountWrites, 'cardSetup' | 'cardSave'>
+/**
+ * What the popup is opened as: Add card or Update card, and (W92i) the membership whose failed renewal it then offers to
+ * pay (lib/account/card-pay.ts); `pay` null, it only saves a card.
+ */
+export type CardPopupTurn = { mode: CardPopupMode; pay: { membershipId: string } | null }
 
-/** The presses' names, for their keys (lib/account/writes.ts, `PressKeys`): each its own. */
-export const CARD_PRESS = { setup: 'card-setup', save: 'card-save' } as const
+/** Update card with nothing to pay: a card expiring's Replace card, and the popup before it is first opened. */
+export const UPDATE_CARD_ONLY: CardPopupTurn = { mode: 'update', pay: null }
+
+/**
+ * The popup a membership's Update card opens (the Membership card, the Dashboard's failed payment). Add card when the
+ * read names no card for it (the W92h report's noticed 5: there is none to update); and for its failed renewal when one
+ * is owed and paying it is built (`payNow`, W92i).
+ */
+export function cardTurnOf(membership: { membershipId: string; card: object | null; paymentFailed: object | null }, presses: Pick<MembershipPresses, 'payNow'>): CardPopupTurn {
+  return { mode: membership.card ? 'update' : 'add', pay: membership.paymentFailed && presses.payNow ? { membershipId: membership.membershipId } : null }
+}
+
+/**
+ * The popup's presses (lib/account/writes.ts): its two for the card and, W92i, the failed renewal's quote and its
+ * payment. A story gives its own.
+ */
+export type CardCalls = Pick<AccountWrites, 'cardSetup' | 'cardSave' | 'paymentRetryQuote' | 'paymentRetry'>
+
+/** The presses' names, for their keys (lib/account/writes.ts, `PressKeys`): each its own. W92i: `pay`, the payment's. */
+export const CARD_PRESS = { setup: 'card-setup', save: 'card-save', pay: 'card-pay' } as const
 
 /** What a wallet's sheet is for here: only saving the card (nothing is paid). */
 export const CARD_SHEET: WalletFor = { mode: 'setup', amount: 0, toPay: '0.00' }

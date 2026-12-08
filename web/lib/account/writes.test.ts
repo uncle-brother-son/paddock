@@ -1,8 +1,29 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { BOOKING_CANCELLED, BOOKING_QUOTE, CARD_SAVED, CARD_SAVED_CONFIRMING, CARD_SETUP, EVENT_CANCELLED, EVENT_QUOTE, MEMBERSHIP_CANCELLED, MEMBERSHIP_KEPT, MEMBERSHIP_QUOTE_IN_TERM } from '@/components/account/sample-writes'
+import {
+  BOOKING_CANCELLED,
+  BOOKING_QUOTE,
+  CARD_SAVED,
+  CARD_SAVED_CONFIRMING,
+  CARD_SETUP,
+  EVENT_CANCELLED,
+  EVENT_QUOTE,
+  MEMBERSHIP_CANCELLED,
+  MEMBERSHIP_KEPT,
+  MEMBERSHIP_QUOTE_IN_TERM,
+  PAID,
+  PAID_NEW_CARD,
+  PAY_BANK_CONFIRMATION,
+  PAY_DECLINED,
+  PAY_FIGURES_CHANGED,
+  PAY_NOT_FOUND,
+  PAY_QUOTE,
+  PAY_QUOTE_PENCE,
+  PAY_TRY_AGAIN,
+  PAYMENTS_OFF,
+} from '@/components/account/sample-writes'
 import { customerDetailsOutputSchema, type CustomerDetailsOutput } from '@/contracts/checkout'
-import { customerCardSaveInputSchema, customerCardSetupInputSchema, customerResendOutputSchema } from '@/contracts/customer-account'
+import { customerCardSaveInputSchema, customerCardSetupInputSchema, customerPaymentRetryInputSchema, customerResendOutputSchema } from '@/contracts/customer-account'
 
 import { ACCOUNT_WRITE_ADDRESS, ACCOUNT_WRITES, letsKeyGo, PressKeys, readAccountWrite, type AccountWrite } from './writes'
 
@@ -272,6 +293,70 @@ describe('the presses (ACCOUNT_WRITES)', () => {
     expect(await ACCOUNT_WRITES.cardSave('t', 'k-0000000000000006', 'seti_1')).toEqual({ kind: 'no_answer' })
     vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))))
     expect(await ACCOUNT_WRITES.cardSetup('t', 'k-0000000000000007')).toEqual({ kind: 'no_answer' })
+  })
+
+  it('W92i: the failed renewal’s quote is a GET with the login and no key; the payment posts its key and the figures shown, as they came; each to its membership’s own address; neither names a customer', async () => {
+    const answers: unknown[] = [PAY_QUOTE, PAID, PAID_NEW_CARD]
+    const fetched = vi.fn(async () => new Response(JSON.stringify({ ok: true, data: answers.shift() }), { status: 200 }))
+    vi.stubGlobal('fetch', fetched)
+    expect(await ACCOUNT_WRITES.paymentRetryQuote('login-token', 'membership/1')).toEqual({ kind: 'done', answer: PAY_QUOTE })
+    expect(await ACCOUNT_WRITES.paymentRetry('login-token', 'press-key-0000000001', 'membership/1', { amount: '45.00', card: { brand: 'visa', last4: '1234' } })).toEqual({ kind: 'done', answer: PAID })
+    expect(await ACCOUNT_WRITES.paymentRetry('login-token', 'press-key-0000000002', 'membership/1', { amount: '44.12', card: { brand: null, last4: '4444' } })).toEqual({ kind: 'done', answer: PAID_NEW_CARD })
+    const calls = fetched.mock.calls as unknown as [string, RequestInit][]
+    expect(calls.map(([address, init]) => [address, init.method, init.body, init.headers, init.cache])).toEqual([
+      ['/api/v1/customer/memberships/membership%2F1/retry-payment/quote', undefined, undefined, { authorization: 'Bearer login-token' }, 'no-store'],
+      [
+        '/api/v1/customer/memberships/membership%2F1/retry-payment',
+        'POST',
+        '{"confirmed":{"amount":"45.00","card":{"brand":"visa","last4":"1234"}}}',
+        { 'content-type': 'application/json', authorization: 'Bearer login-token', 'idempotency-key': 'press-key-0000000001' },
+        'no-store',
+      ],
+      [
+        '/api/v1/customer/memberships/membership%2F1/retry-payment',
+        'POST',
+        '{"confirmed":{"amount":"44.12","card":{"brand":null,"last4":"4444"}}}',
+        { 'content-type': 'application/json', authorization: 'Bearer login-token', 'idempotency-key': 'press-key-0000000002' },
+        'no-store',
+      ],
+    ])
+    expect([ACCOUNT_WRITE_ADDRESS.paymentRetryQuote('m'), ACCOUNT_WRITE_ADDRESS.paymentRetry('m')]).toEqual(['/api/v1/customer/memberships/m/retry-payment/quote', '/api/v1/customer/memberships/m/retry-payment'])
+    // What the press sends is all its contract takes (a strict object: a body naming a customer, or a card's Stripe id, would be refused).
+    for (const sent of [calls[1], calls[2]]) expect(customerPaymentRetryInputSchema.safeParse(JSON.parse(String(sent?.[1].body))).success).toBe(true)
+    expect(customerPaymentRetryInputSchema.safeParse({ confirmed: { amount: '45.00', card: { brand: 'visa', last4: '1234' } }, customerId: 'someone-else' }).success).toBe(false)
+    expect(customerPaymentRetryInputSchema.safeParse({ confirmed: { amount: '45.00', card: { brand: 'visa', last4: '1234', paymentMethodId: 'pm_1' } } }).success).toBe(false)
+  })
+
+  it('W92i: the payment’s refusals as the Worker gives them: the switch off (501) and not found (404) on the quote and the press; the figures changed (409, with the quote); the bank’s no and its wanting to confirm (402); a fault, or an answer it can’t read, is no answer', async () => {
+    const off = refusal('ACCOUNT_PATH_OFF', 'raw', { reason: 'switched_off', message: 'Sorry, we can’t take this payment online right now. Please try again later, or get in touch and we’ll help.', kinds: ['customer_payments'] })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(off), { status: 501 })))
+    expect(await ACCOUNT_WRITES.paymentRetryQuote('t', 'm')).toEqual(PAYMENTS_OFF)
+    expect(await ACCOUNT_WRITES.paymentRetry('t', 'k-0000000000000001', 'm', { amount: '45.00', card: { brand: 'visa', last4: '1234' } })).toEqual(PAYMENTS_OFF)
+    const missing = refusal('NOT_FOUND', 'We couldn’t find that membership.', { reason: 'membership_not_found', message: 'We couldn’t find that membership.' })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(missing), { status: 404 })))
+    expect(await ACCOUNT_WRITES.paymentRetryQuote('t', 'm')).toEqual(PAY_NOT_FOUND)
+    const changed = refusal('CONFLICT', 'raw', { reason: 'figures_changed', message: 'This payment has changed since you opened this. Please check it and try again.', quote: PAY_QUOTE_PENCE })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(changed), { status: 409 })))
+    expect(await ACCOUNT_WRITES.paymentRetry('t', 'k-0000000000000002', 'm', { amount: '45.00', card: { brand: 'visa', last4: '1234' } })).toEqual(PAY_FIGURES_CHANGED)
+    const byStatus: [number, string, { kind: 'refused'; message: string; reason: string; field: string | null }][] = [
+      [402, 'PAYMENT_FAILED', PAY_DECLINED],
+      [402, 'PAYMENT_NEEDS_AUTHENTICATION', PAY_BANK_CONFIRMATION],
+      [409, 'CONFLICT', PAY_TRY_AGAIN],
+    ]
+    for (const [status, code, sample] of byStatus) {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(refusal(code, 'raw', { reason: sample.reason, message: sample.message })), { status })))
+      expect(await ACCOUNT_WRITES.paymentRetry('t', 'k-0000000000000003', 'm', { amount: '45.00', card: { brand: 'visa', last4: '1234' } }), sample.reason).toEqual(sample)
+    }
+    // A quote with a Stripe id in it, a payment with no membership named: nothing the page can read.
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true, data: { ...PAY_QUOTE, invoiceId: 'in_1' } }), { status: 200 })))
+    expect(await ACCOUNT_WRITES.paymentRetryQuote('t', 'm')).toEqual({ kind: 'no_answer' })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true, data: { amount: '45.00' } }), { status: 200 })))
+    expect(await ACCOUNT_WRITES.paymentRetry('t', 'k-0000000000000004', 'm', { amount: '45.00', card: { brand: 'visa', last4: '1234' } })).toEqual({ kind: 'no_answer' })
+    // The press committed with no answer (INTERNAL), or the connection dropped: no answer, the key kept.
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(refusal('INTERNAL', 'Something went wrong.', null)), { status: 500 })))
+    expect(await ACCOUNT_WRITES.paymentRetry('t', 'k-0000000000000005', 'm', { amount: '45.00', card: { brand: 'visa', last4: '1234' } })).toEqual({ kind: 'no_answer' })
+    vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))))
+    expect(await ACCOUNT_WRITES.paymentRetryQuote('t', 'm')).toEqual({ kind: 'no_answer' })
   })
 
   it('no answer when the fetch fails or its body isn’t JSON', async () => {

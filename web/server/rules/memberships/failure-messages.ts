@@ -628,17 +628,26 @@ export const PAYMENT_RETRY_OWED_WORDS = {
  * W47r-a: the one exception is `paid_after_end`, whose line is PAYMENT_RETRY_WORDS.paidAfterEnd (it names the amount
  * and the card) and which carries Mark refunded. `payment_needs_action` says the way out when Stripe has ended the
  * subscription (the W47r review's L1).
+ * W92i: the lines are made for whoever made the payment (`made`): the desk's are as they were, word for word.
  */
-export const PAYMENT_RETRY_STUCK_WORDS: Readonly<Record<string, string>> = {
-  waiting: `A membership payment tried again from the desk didn't get a clear answer: the card may or may not have been charged. The automatic check, every 5 minutes, reads the invoice in Stripe and records the payment or ends this as not taken; it never charges. ${DONT_TAKE_AGAIN}`,
-  unclear: `A membership payment tried again from the desk didn't get a clear answer, and Stripe couldn't be read about it at the last check. The automatic check tries again every 5 minutes; it never charges. ${DONT_TAKE_AGAIN}`,
-  payment_processing: `A membership payment tried again from the desk is still being processed by the customer's bank. Wait for the bank: the automatic check looks every 5 minutes and, once Stripe says whether it went through, records the payment or ends this as not taken. It can't be closed by hand, and the payment can't be tried again until then. ${DONT_TAKE_AGAIN}`,
-  payment_needs_action: `A membership payment tried again from the desk is waiting for a step Stripe needs (usually the customer's approval with their bank), which can't be done from here. Nothing has been taken yet. Tell a manager: the invoice's page in Stripe has a payment link to send the customer, and Stripe's own retries carry on. Once Stripe shows the payment as gone through or failed, the automatic check records it or ends this as not taken within 5 minutes. If Stripe has ended the subscription, the payment stays waiting: a manager voids the invoice in Stripe, and the automatic check then ends this as not taken. It can't be closed by hand, and the payment can't be tried again until then. ${DONT_TAKE_AGAIN}`,
-  paid_not_recorded: "A membership payment tried again from the desk went through in Stripe, but the membership couldn't be brought up to date here yet. The automatic check tries again every 5 minutes. Don't take the payment again.",
-  close_failed: "A membership payment tried again from the desk has ended in Stripe, but that couldn't be recorded here yet. The automatic check tries again every 5 minutes. Don't take the payment again.",
-  other_mode: `A membership payment tried again from the desk can't be found in Stripe with the payment account the system is using now (it may be in the other Stripe mode, live or test), so the automatic check can't finish it. Tell a manager. ${DONT_TAKE_AGAIN}`,
-  invoice_missing: `Stripe can no longer find the invoice of a membership payment tried again from the desk, so the automatic check can't finish it. Tell a manager. ${DONT_TAKE_AGAIN}`,
-}
+const retryStuckWords = (made: string): Readonly<Record<string, string>> => ({
+  waiting: `A membership payment ${made} didn't get a clear answer: the card may or may not have been charged. The automatic check, every 5 minutes, reads the invoice in Stripe and records the payment or ends this as not taken; it never charges. ${DONT_TAKE_AGAIN}`,
+  unclear: `A membership payment ${made} didn't get a clear answer, and Stripe couldn't be read about it at the last check. The automatic check tries again every 5 minutes; it never charges. ${DONT_TAKE_AGAIN}`,
+  payment_processing: `A membership payment ${made} is still being processed by the customer's bank. Wait for the bank: the automatic check looks every 5 minutes and, once Stripe says whether it went through, records the payment or ends this as not taken. It can't be closed by hand, and the payment can't be tried again until then. ${DONT_TAKE_AGAIN}`,
+  payment_needs_action: `A membership payment ${made} is waiting for a step Stripe needs (usually the customer's approval with their bank), which can't be done from here. Nothing has been taken yet. Tell a manager: the invoice's page in Stripe has a payment link to send the customer, and Stripe's own retries carry on. Once Stripe shows the payment as gone through or failed, the automatic check records it or ends this as not taken within 5 minutes. If Stripe has ended the subscription, the payment stays waiting: a manager voids the invoice in Stripe, and the automatic check then ends this as not taken. It can't be closed by hand, and the payment can't be tried again until then. ${DONT_TAKE_AGAIN}`,
+  paid_not_recorded: `A membership payment ${made} went through in Stripe, but the membership couldn't be brought up to date here yet. The automatic check tries again every 5 minutes. Don't take the payment again.`,
+  close_failed: `A membership payment ${made} has ended in Stripe, but that couldn't be recorded here yet. The automatic check tries again every 5 minutes. Don't take the payment again.`,
+  other_mode: `A membership payment ${made} can't be found in Stripe with the payment account the system is using now (it may be in the other Stripe mode, live or test), so the automatic check can't finish it. Tell a manager. ${DONT_TAKE_AGAIN}`,
+  invoice_missing: `Stripe can no longer find the invoice of a membership payment ${made}, so the automatic check can't finish it. Tell a manager. ${DONT_TAKE_AGAIN}`,
+})
+
+/** A payment tried again from the desk ("Try the payment again now", W47r). */
+export const PAYMENT_RETRY_STUCK_WORDS: Readonly<Record<string, string>> = retryStuckWords('tried again from the desk')
+/**
+ * W92i: a payment the customer made themselves on the website ("Save card and pay", "Pay"; its record's `channel` is
+ * `customer`). The same lines, so staff aren't told a colleague pressed for it. Drafts for Wayne.
+ */
+export const PAYMENT_RETRY_STUCK_WORDS_WEBSITE: Readonly<Record<string, string>> = retryStuckWords('the customer made on the website')
 
 // --- Credits and Herd (adjustMembershipCredits.ts, setMembershipHerd.ts, MembershipCreditDialog, the Customers page)
 

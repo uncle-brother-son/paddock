@@ -53,9 +53,12 @@ import { PAYMENT_RETRY_ACTION, PAYMENT_RETRY_ENTITY } from './retry-record'
 export const INVOICE_PAID_AFTER_END_ACTION = 'membership.invoice_paid_after_end'
 export const INVOICE_PAID_AFTER_END_ENTITY = 'membership_invoice'
 
-/** Who a row is written for: Stripe's notice (the system), or the staff member whose press found it. */
+/**
+ * Who a row is written for: Stripe's notice (the system), or whoever's press found it: the staff member, or (W92i) the
+ * customer who pressed to pay their own failed renewal on the website.
+ */
 export interface PaidAfterEndBy {
-  actor: { type: 'staff' | 'system'; id: string | null }
+  actor: { type: 'staff' | 'customer' | 'system'; id: string | null }
   requestId: string
 }
 

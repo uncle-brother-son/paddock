@@ -181,7 +181,9 @@ export const PersonalInfoMobile: Story = {
 
 /**
  * No saved card (1180:23182): W92h's Add card tile where the card would be (a third of the column, half as tall, "Add
- * card" in its middle), 16 under the heading, and 16 under it the note as drawn. G14: no Replace card.
+ * card" in its middle; WQ225: its corners 4, as the saved card's), 16 under the heading, and 16 under it the note
+ * (WQ226's words: a card can be added here now, so the drawn "A card you save at checkout will show here." went). G14:
+ * no Replace card.
  */
 export const NoSavedCard: Story = {
   name: 'Personal info, no saved card',
@@ -197,7 +199,8 @@ export const NoSavedCard: Story = {
     await expect(Math.round(box(tile).height)).toBe(Math.round(box(tile).width / 2))
     await expect(Math.abs((box(tile).left + box(tile).right) / 2 - (box(add).left + box(add).right) / 2)).toBeLessThan(1)
     await expect(Math.abs((box(tile).top + box(tile).bottom) / 2 - (box(add).top + box(add).bottom) / 2)).toBeLessThan(1)
-    const note = within(card).getByText('No saved card yet. A card you save at checkout will show here.')
+    const note = within(card).getByText('No saved card yet. Add one here, or save one at checkout.')
+    await expect(getComputedStyle(tile).borderTopLeftRadius).toBe('4px')
     await expect([gap(within(card).getByRole('heading', { level: 2, name: 'Saved card' }), tile), gap(tile, note)]).toEqual([16, 16])
     await expect(canvas.queryByRole('button', { name: /replace card/i })).toBeNull()
   },

@@ -20,7 +20,8 @@ describe("step G's switch kind (brief W48 item 2)", () => {
     // W89c, a named difference: one kind after it now (`website_orders`, the website's own orders). W92d: and the
     // card-expiry fill's (`card_expiry_fill`). W92e: and the account's own changes (`customer_details`). W92g: and the
     // account's own membership changes (`customer_memberships`). W92h: and the account's own card presses (`customer_cards`).
-    expect(ORDER_KINDS.slice(15)).toEqual(['website_orders', 'card_expiry_fill', 'customer_details', 'customer_memberships', 'customer_cards'])
+    // W92i: and the account's own payment of a failed renewal (`customer_payments`).
+    expect(ORDER_KINDS.slice(15)).toEqual(['website_orders', 'card_expiry_fill', 'customer_details', 'customer_memberships', 'customer_cards', 'customer_payments'])
     expect(ORDER_KINDS.slice(0, 14)).toEqual(['no_stripe', 'saved_card', 'reader', 'membership', 'reader_flows', 'booking_changes', 'order_refunds', 'event_cancels', 'customer_cancels', 'membership_changes', 'payment_date_changes', 'card_moves', 'lapse_sweep', 'payment_retries'])
     expect([...kindsOn(' Plan_Changes ,')]).toEqual(['plan_changes'])
     for (const typo of ['plan_change', 'plans_changes', 'plan-changes', 'planchanges', 'plans', 'changes', 'membership_changes', 'membership', 'price_changes']) expect(kindsOn(typo).has('plan_changes'), typo).toBe(false)
@@ -32,7 +33,8 @@ describe("step G's switch kind (brief W48 item 2)", () => {
     // the lead turns it on. W92e: and `customer_details` (the account's own changes), off until the lead turns it on.
     // W92g: and `customer_memberships` (the account's own membership changes), off until the lead turns it on.
     // W92h: and `customer_cards` (the account's own card presses), off until the lead turns it on.
-    expect(everyOtherKind.split(',').sort()).toEqual([...LIVE_TODAY.split(','), 'customer_cancels', 'payment_retries', 'website_orders', 'card_expiry_fill', 'customer_details', 'customer_memberships', 'customer_cards'].sort())
+    // W92i: and `customer_payments` (the account's own payment of a failed renewal), off until the lead turns it on.
+    expect(everyOtherKind.split(',').sort()).toEqual([...LIVE_TODAY.split(','), 'customer_cancels', 'payment_retries', 'website_orders', 'card_expiry_fill', 'customer_details', 'customer_memberships', 'customer_cards', 'customer_payments'].sort())
     for (const value of [undefined, null, '', '   ', LIVE_TODAY, everyOtherKind]) {
       expect(planChangesOn(value), String(value)).toBe(false)
       expect(planChangePathOff(value), String(value)).toMatchObject({

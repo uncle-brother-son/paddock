@@ -13,12 +13,18 @@
 // W92h (L-A2): the customer's own card presses are off unless ORDER_SWITCH names `customer_cards` and `card_moves` (the
 // desk's kind for the same rule, W42): Update card and Add card (the card-save's setup, and the save). Off, each answers
 // ACCOUNT_PATH_OFF from its gate in the same way, naming the kinds that are off, with nothing asked of Stripe.
+//
+// W92i (L-A2): the customer's own payment of a failed renewal is off unless ORDER_SWITCH names `customer_payments` and
+// `payment_retries` (the desk's kind for the same rule, W47r): the press, and its quote. Off, each answers
+// ACCOUNT_PATH_OFF from its gate in the same way, naming the kinds that are off, with nothing read from Stripe and
+// nothing taken. The card presses don't ask it: a card can still be saved while paying is switched off.
 import 'server-only'
 import type { ApiError } from '@/server/http/errors'
 import { kindsOn } from '@/server/rules/orders/order-switch'
 import { accountRefusal, ACCOUNT_WORDS } from './account-words'
 import { cardRefusal, CUSTOMER_CARD_WORDS } from './card-words'
 import { CUSTOMER_MEMBERSHIP_WORDS } from './membership-words'
+import { CUSTOMER_PAYMENT_WORDS, paymentRefusal } from './payment-words'
 
 /** ACCOUNT_PATH_OFF when `customer_details` is off, else null. */
 export function customerDetailsPathOff(switchValue: string | undefined | null): ApiError | null {
@@ -63,5 +69,22 @@ export function customerCardsPathOff(switchValue: string | undefined | null): Ap
 /** W92h: the two card routes' gate, as `customerDetailsGate`. */
 export async function customerCardsGate(): Promise<void> {
   const off = customerCardsPathOff(process.env.ORDER_SWITCH)
+  if (off) throw off
+}
+
+/** W92i: the kinds the website's payment of a failed renewal needs: its own, and the desk's for the same rule and record. */
+export const CUSTOMER_PAYMENT_KINDS = ['customer_payments', 'payment_retries'] as const
+
+/** ACCOUNT_PATH_OFF when either is off (`kinds`: the ones off, in that order), else null. */
+export function customerPaymentsPathOff(switchValue: string | undefined | null): ApiError | null {
+  const on = kindsOn(switchValue)
+  const off = CUSTOMER_PAYMENT_KINDS.filter((kind) => !on.has(kind))
+  if (off.length === 0) return null
+  return paymentRefusal('ACCOUNT_PATH_OFF', 'switched_off', CUSTOMER_PAYMENT_WORDS.switchedOff, { kinds: off })
+}
+
+/** W92i: the payment press's gate (its quote's too), as `customerDetailsGate`. */
+export async function customerPaymentsGate(): Promise<void> {
+  const off = customerPaymentsPathOff(process.env.ORDER_SWITCH)
   if (off) throw off
 }

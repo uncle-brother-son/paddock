@@ -4,7 +4,7 @@ import { POST as setupRoute } from '@/app/api/v1/customer/card/setup/route'
 import { POST as deskSaveRoute } from '@/app/api/v1/staff/customers/[customerId]/saved-card/route'
 import { customerCardRefusalSchema, customerCardSaveOutputSchema, customerCardSetupOutputSchema } from '@/contracts'
 import { letsKeyGo, readAccountWrite } from '@/lib/account/writes'
-import type { Db } from '@/server/db'
+import { DbCommitUnknownError, type Db, type SqlParam, type Tx } from '@/server/db'
 import { CLIENT_SECRET_WINDOW_MINUTES, pruneClientSecrets } from '@/server/http/idempotency'
 import { CARD_SAVED_ACTION, INVOICE_DEFAULT_ACTION } from '@/server/rules/customers/saved-card'
 import { STEP_LEFT_ACTION, stepKey } from '@/server/rules/memberships/left'
@@ -717,6 +717,142 @@ describe('a save the database rolled back is a definite refusal: nothing saved, 
       expect(await untouched(stripe)).toEqual(before)
       expect((await save(id)).body.data).toMatchObject({ confirming: null })
       expect((await cardOf())?.card).toBe(cardIn(stripe, id))
+    })
+  })
+})
+
+// Brief W92i (W92h "Noticed" 4). The save's one INTERNAL answer is K1's COMMIT with no answer: nobody can tell whether
+// the card was saved. Kept against the press's key (as every answer was), the same press again got that 500 back for
+// ever. It isn't kept now (the route's `internalNotStored`): the same press again runs, and K1 saves the same card
+// (again, or for the first time) and its steps move the membership. No payment is part of a save, so nothing can be
+// taken twice.
+describe("W92i: the save's COMMIT with no answer is not kept against the press key: the same press again runs and finds the truth", () => {
+  /**
+   * `db` for one press, with K1 (the one transaction that writes the customer's saved card) answering its COMMIT with
+   * nothing: `saved`, it committed all the same; `lost`, it didn't. Every other transaction, the route's own for the
+   * press key included, goes through as it is.
+   */
+  function k1CommitUnanswered(inner: Db, how: 'saved' | 'lost'): Db {
+    let done = false
+    const notCommitted = new Error('rolled back by the test')
+    const savesTheCard = (sql: string) => /UPDATE customers\s+SET saved_payment_method_id/.test(sql)
+    const unanswered = () => new DbCommitUnknownError('The database did not confirm the change.', 'COMMIT: connection lost')
+    return new Proxy(inner, {
+      get(target, property, receiver) {
+        if (property !== 'transaction') return Reflect.get(target, property, receiver) as unknown
+        return async <R>(fn: (tx: Tx) => Promise<R>) => {
+          let thisIsK1 = false
+          let result: R
+          try {
+            result = await target.transaction(async (tx) => {
+              const answer = await fn(
+                new Proxy(tx, {
+                  get(t, p, r) {
+                    if (p !== 'query') return Reflect.get(t, p, r) as unknown
+                    return async (sql: string, params?: readonly SqlParam[]) => {
+                      if (!done && savesTheCard(sql)) thisIsK1 = true
+                      return t.query(sql, params)
+                    }
+                  },
+                })
+              )
+              if (thisIsK1 && how === 'lost') throw notCommitted
+              return answer
+            })
+          } catch (err) {
+            if (err !== notCommitted) throw err
+            done = true
+            throw unanswered()
+          }
+          if (thisIsK1) {
+            done = true
+            throw unanswered()
+          }
+          return result
+        }
+      },
+    })
+  }
+  const saveWith = async (proxy: Db, setupIntentId: string, options: Call): Promise<Answer> => {
+    holder.db = proxy
+    try {
+      return await save(setupIntentId, options)
+    } finally {
+      holder.db = db
+    }
+  }
+  const asThePageReadsIt = (answer: Answer) => {
+    const read = readAccountWrite(answer.status, answer.body, customerCardSaveOutputSchema)
+    return { kind: read.kind, letsKeyGo: letsKeyGo(read) }
+  }
+
+  it('it had not saved: 500 with no reason (the page keeps its key), nothing saved, no answer kept; the same press again saves the card and moves the membership, and that answer is kept', async () => {
+    await onMo(async (stripe) => {
+      const id = await confirmed(stripe, { brand: 'mastercard', last4: '5556' })
+      const card = cardIn(stripe, id)
+      const before = await untouched(stripe)
+      const key = crypto.randomUUID()
+      const first = await saveWith(k1CommitUnanswered(db, 'lost'), id, { key })
+      expect([first.status, first.body.error?.code, first.body.error?.details]).toEqual([500, 'INTERNAL', undefined])
+      expect(asThePageReadsIt(first)).toEqual({ kind: 'no_answer', letsKeyGo: false })
+      expect(await untouched(stripe)).toEqual(before)
+      // Not kept: no row for the key (before W92i its 500 was stored, and given back to every press of that key).
+      expect(await keysClaimed()).not.toContain(key)
+
+      // The same press again: it runs (not replayed), and saves.
+      const again = await save(id, { key })
+      expect([again.status, again.replayed]).toEqual([200, false])
+      expect(again.body.data).toMatchObject({ card: { brand: 'mastercard', last4: '5556' }, confirming: null })
+      expect((await cardOf())?.card).toBe(card)
+      expect(subscriptionCard(stripe)).toBe(card)
+      expect(await audited(CARD_SAVED_ACTION)).toHaveLength(1)
+      expect(updates(stripe)).toHaveLength(1)
+      // Kept now: a third send of the key is that answer, and nothing more is sent.
+      const third = await save(id, { key })
+      expect([third.replayed, third.body.data]).toEqual([true, again.body.data])
+      expect(updates(stripe)).toHaveLength(1)
+      expect(methods(stripe, MONEY)).toEqual([])
+    })
+  })
+
+  it("it had saved (the card is on the customer's row, her membership not moved yet): 500, no answer kept; the same press again saves the same card and moves the membership; no payment by any of it, and nothing is left for a person", async () => {
+    await onMo(async (stripe) => {
+      const id = await confirmed(stripe, { brand: 'mastercard', last4: '5556' })
+      const card = cardIn(stripe, id)
+      const key = crypto.randomUUID()
+      const first = await saveWith(k1CommitUnanswered(db, 'saved'), id, { key })
+      expect([first.status, first.body.error?.code, first.body.error?.details]).toEqual([500, 'INTERNAL', undefined])
+      expect(asThePageReadsIt(first)).toEqual({ kind: 'no_answer', letsKeyGo: false })
+      // It committed, as such a COMMIT may have: the card is saved and its step left, with nothing sent to Stripe yet.
+      expect((await cardOf())?.card).toBe(card)
+      expect(await cardStepIds()).toHaveLength(1)
+      expect(updates(stripe)).toEqual([])
+      expect(subscriptionCard(stripe)).not.toBe(card)
+      expect(await keysClaimed()).not.toContain(key)
+
+      // The same press again: it runs. The same card saved again (a second record of it), and the membership moved.
+      const again = await save(id, { key })
+      expect([again.status, again.replayed]).toEqual([200, false])
+      // Stripe shows the membership on the card, so the page is told it is done (`confirming` null).
+      expect(again.body.data).toMatchObject({ card: { brand: 'mastercard', last4: '5556' }, confirming: null })
+      expect((await cardOf())?.card).toBe(card)
+      expect(subscriptionCard(stripe)).toBe(card)
+      expect((await audited(CARD_SAVED_ACTION)).map((row) => row.details['paymentMethodId'])).toEqual([card, card])
+      expect(updates(stripe).map((one) => paramsOf(one))).toEqual([{ id: MO_SUBSCRIPTION, default_payment_method: card }])
+      // The first run's step was still inside its window when the second run replaced it, so W42a's S2 keeps the wish
+      // listed (a send of the first's might still land; none was ever made here) until the automatic check, past the
+      // window, reads Stripe and closes it. Nothing is left for a person, and the membership stays on the card.
+      expect(await listed()).toHaveLength(1)
+      pastTheWindow()
+      await reconcileNow(stripe)
+      expect(await listed()).toEqual([])
+      expect(subscriptionCard(stripe)).toBe(card)
+      expect(updates(stripe)).toHaveLength(1)
+      // Kept: a third send of the key is the second's answer.
+      const third = await save(id, { key })
+      expect([third.replayed, third.body.data]).toEqual([true, again.body.data])
+      // A card save takes no payment, whichever way it ran.
+      expect(methods(stripe, MONEY)).toEqual([])
     })
   })
 })

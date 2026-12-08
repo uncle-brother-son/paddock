@@ -14,9 +14,14 @@ import { createStripeClient, ORDER_STRIPE_LIMITS } from '@/server/stripe/client'
  * the card saved and its step for the automatic check (`confirming`). Idempotent. Off unless ORDER_SWITCH names
  * `customer_cards` and `card_moves` (the gate, before the key). The Stripe client is made with ORDER_STRIPE_LIMITS
  * (10 seconds a call, no retries by the SDK), as every client that sends a step must be (memberships/left.ts).
+ *
+ * W92i (W92h "Noticed" 4): `internalNotStored`. The save's one INTERNAL answer is its COMMIT with no answer (the card
+ * may be saved); kept against the press key, the same press again got that fault back for ever. Now it isn't kept: the
+ * same press again runs the save again, which reads the same card-save from Stripe and saves the same card (W42's rule:
+ * the newest card wins, and this is that card; no payment is ever taken by it), and answers the card as saved.
  */
 export const POST = defineRoute(
-  { auth: 'customer', input: customerCardSaveInputSchema, output: customerCardSaveOutputSchema, idempotent: true, gate: customerCardsGate },
+  { auth: 'customer', input: customerCardSaveInputSchema, output: customerCardSaveOutputSchema, idempotent: true, internalNotStored: true, gate: customerCardsGate },
   async ({ db, input, customer, requestId, startedAt, idempotencyKey }) =>
     saveOwnCard(db, input, { customer, requestId, startedAt, pressKey: idempotencyKey ?? requestId, stripe: createStripeClient(undefined, ORDER_STRIPE_LIMITS) })
 )

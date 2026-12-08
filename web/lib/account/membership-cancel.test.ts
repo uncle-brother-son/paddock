@@ -56,7 +56,7 @@ describe('the presses (WQ198: built, so shown)', () => {
     expect(actions(CANCELLING)).toEqual([['keep', 'Keep my membership', false]])
     expect(actions(PAYMENT_FAILED)).toEqual([])
     expect(actions({ ...CANCELLING, status: 'payment_failed' })).toEqual([])
-    expect(MEMBERSHIP_PRESSES).toEqual({ updateCard: true, cancelMembership: true, keepMembership: true, payNow: false })
+    expect(MEMBERSHIP_PRESSES).toEqual({ updateCard: true, cancelMembership: true, keepMembership: true, payNow: true })
   })
 
   it('a Keep press is its membership’s own (its key is never another membership’s)', () => {
