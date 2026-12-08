@@ -138,11 +138,17 @@
    * no other curve is written anywhere: lib/motion/typed-in-motion.test.ts lets the --ease-smooth line through with
    * these four numbers only.
    *
+   * --ease-smooth-reverse (W92y, WQ220, Wayne, 8 Dec) is the same curve played backwards, for a panel whose closing is
+   * its opening in reverse (the booking panel and its shade): each control point taken from 1 and the two swapped, so
+   * it starts slowly and speeds away where the smooth curve sets off fast and settles. The only other curve, let
+   * through by name with these four numbers; lib/motion/tokens.ts works out the same from EASE_SMOOTH_BEZIER.
+   *
    * --intro-wait and --intro-pause are the intro's two holds, waits between two animations, never an animation's
    * duration: the first on the full panel (W88, WQ126: Figma's prototype, Intro 1 waits 0.4 s; it was WQ53's 480), the
    * second on the logo and the location before the mask (WQ53, as the prototype's Intro 3: 0.48 s).
    */
   --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-smooth-reverse: cubic-bezier(0.64, 0, 0.78, 0);
   --duration-short: 320ms;
   --duration-long: 640ms;
   --intro-wait: 400ms;

@@ -50,3 +50,27 @@ export function fontOf(element: Element): string {
   const style = getComputedStyle(element)
   return `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
 }
+
+/**
+ * W92y (WQ218): the room either side of a link in running text, against a plain space of those words. `before`: from
+ * the last letter before the link to the link's own box; `after`: from the link's box to the first letter after it;
+ * `space`: the width of the space before the link. A link reading as running text has each the width of the space.
+ */
+export function roomBesideLink(link: Element): { space: number; before: number; after: number } {
+  const [previous, next] = [link.previousSibling, link.nextSibling]
+  if (!(previous instanceof Text) || !(next instanceof Text)) throw new Error('the link has no words either side of it')
+  const rectOf = (text: Text, start: number) => {
+    const range = document.createRange()
+    range.setStart(text, start)
+    range.setEnd(text, start + 1)
+    return range.getBoundingClientRect()
+  }
+  const lastLetter = previous.data.trimEnd().length - 1
+  const firstLetter = next.data.length - next.data.trimStart().length
+  const linkBox = link.getBoundingClientRect()
+  return {
+    space: rectOf(previous, lastLetter + 1).width,
+    before: linkBox.left - rectOf(previous, lastLetter).right,
+    after: rectOf(next, firstLetter).left - linkBox.right,
+  }
+}

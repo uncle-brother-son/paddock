@@ -15,6 +15,16 @@ export const EASE_SMOOTH_BEZIER = [0.22, 1, 0.36, 1] as const
 export const EASE_SMOOTH_CSS = `cubic-bezier(${EASE_SMOOTH_BEZIER.join(', ')})`
 
 /**
+ * W92y (WQ220, Wayne, 8 Dec): the smooth curve played backwards, for a closing that is its opening in reverse (the
+ * booking panel and its shade): each control point taken from 1, the two swapped. It starts slowly and speeds away.
+ * Worked out here, never typed: `cubic-bezier(0.64, 0, 0.78, 0)`, the stylesheet's `--ease-smooth-reverse`.
+ */
+export const EASE_SMOOTH_REVERSE_BEZIER = [1 - EASE_SMOOTH_BEZIER[2], 1 - EASE_SMOOTH_BEZIER[3], 1 - EASE_SMOOTH_BEZIER[0], 1 - EASE_SMOOTH_BEZIER[1]] as const
+
+/** The reverse curve as CSS writes it: the value of `--ease-smooth-reverse`, and what a browser reports for it. */
+export const EASE_SMOOTH_REVERSE_CSS = `cubic-bezier(${EASE_SMOOTH_REVERSE_BEZIER.join(', ')})`
+
+/**
  * One coordinate of the bezier at `t` along it (0 to 1), from its two control values: the curve runs from 0 to 1,
  * so it is `a t^3 + b t^2 + c t`. `slope`: how fast that coordinate is changing there.
  */
@@ -55,13 +65,13 @@ export function EASE_SMOOTH(progress: number): number {
   return MOVEMENT.at(t)
 }
 
-/** Hovers, and the info panels with their shade; the booking panel's opening from 768px (W88, WQ126: as Figma's prototype). Seconds. */
+/** Hovers, and the info panels with their shade. Seconds. */
 export const DURATION_SHORT = 0.32
 
 /**
  * Page transitions, each of the intro's three transitions, and (W88, WQ126: Figma's prototype runs each on its Slow
- * spring for 667 ms, and this is the nearer) the menu, its hover, the booking panel, the bag and sign-in, each with
- * its shade. Seconds.
+ * spring for 667 ms, and this is the nearer) the menu, its hover, the bag and sign-in, each with its shade; the
+ * booking panel and its shade both ways at every width (W92y, WQ220). Seconds.
  */
 export const DURATION_LONG = 0.64
 

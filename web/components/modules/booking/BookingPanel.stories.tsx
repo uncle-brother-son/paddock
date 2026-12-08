@@ -9,7 +9,7 @@ import { painted } from '@/components/ui/story-kit'
 import type { BagQuoteOutput } from '@/contracts/bag'
 import { DAY_IN_BAG } from '@/lib/book/book'
 import type { BookNowDeps } from '@/lib/book/book-now'
-import { DURATION_LONG, DURATION_SHORT } from '@/lib/motion/tokens'
+import { DURATION_LONG, EASE_SMOOTH_CSS, EASE_SMOOTH_REVERSE_CSS } from '@/lib/motion/tokens'
 import { bagStore } from '@/lib/shop/bag'
 
 import { BookingPanel, type BookEdit } from './BookingPanel'
@@ -495,36 +495,90 @@ export const AddedToTheBag: Story = {
   },
 }
 
-/** The panel's and its shade's transition times, as a browser reports them. */
-const timesOf = (canvasElement: HTMLElement) => {
-  const dialog = canvasElement.querySelector('[role="dialog"]') as HTMLElement
-  const shade = canvasElement.querySelector('[data-overlay="shade"]') as HTMLElement
-  return [getComputedStyle(dialog).transitionDuration, getComputedStyle(shade).transitionDuration]
-}
+/** The panel's, its shade's and the shade's grain's transition times and curves, as a browser reports them. */
+const motionOf = (canvasElement: HTMLElement) =>
+  ['[role="dialog"]', '[data-overlay="shade"]', '[data-overlay="grain"]'].map((selector) => {
+    const style = getComputedStyle(canvasElement.querySelector(selector) as HTMLElement)
+    return [style.transitionDuration, style.transitionTimingFunction]
+  })
+
+/** W92y (WQ220): opening, the long duration on the smooth curve, for the panel and its shade alike. */
+const OPENING_MOTION = [`${DURATION_LONG}s`, EASE_SMOOTH_CSS]
+
+/** W92y (WQ220): closing, the same duration on the smooth curve played backwards. */
+const CLOSING_MOTION = [`${DURATION_LONG}s`, EASE_SMOOTH_REVERSE_CSS]
 
 /**
- * W88 (WQ126), Figma's prototype (04 Animations): from 768px it slides in over the short duration (Homepage to Book:
- * 320 ms, the site's curve) and away over the long one (Book to Homepage: its Slow spring, 667 ms; 640 the nearer),
- * the shade with it each way.
+ * W92y (WQ220, Wayne, 8 Dec; it replaces WQ126's times for this panel): it opens and closes the same way, over the long
+ * duration both ways, closing on the smooth curve played backwards, the shade with it each way.
  */
 export const Timing: Story = {
   play: async (context) => {
     const { panel } = await opened(context)
-    await expect(timesOf(context.canvasElement)).toEqual([`${DURATION_SHORT}s`, `${DURATION_SHORT}s`])
+    await expect(motionOf(context.canvasElement)).toEqual([OPENING_MOTION, OPENING_MOTION, OPENING_MOTION])
     await userEvent.click(panel.getByRole('button', { name: 'Close' }))
-    await expect(timesOf(context.canvasElement)).toEqual([`${DURATION_LONG}s`, `${DURATION_LONG}s`])
+    await expect(motionOf(context.canvasElement)).toEqual([CLOSING_MOTION, CLOSING_MOTION, CLOSING_MOTION])
   },
 }
 
-/** W88 (WQ126): on a phone the long duration both ways (the prototype's 667 ms Slow spring each way). */
+/** W92y (WQ220): the same on a phone. */
 export const TimingOnAPhone: Story = {
   name: 'Timing, on a phone',
   globals: { viewport: { value: 'mobile', isRotated: false } },
   play: async (context) => {
     const { panel } = await opened(context, 0)
-    await expect(timesOf(context.canvasElement)).toEqual([`${DURATION_LONG}s`, `${DURATION_LONG}s`])
+    await expect(motionOf(context.canvasElement)).toEqual([OPENING_MOTION, OPENING_MOTION, OPENING_MOTION])
     await userEvent.click(panel.getByRole('button', { name: 'Close' }))
-    await expect(timesOf(context.canvasElement)).toEqual([`${DURATION_LONG}s`, `${DURATION_LONG}s`])
+    await expect(motionOf(context.canvasElement)).toEqual([CLOSING_MOTION, CLOSING_MOTION, CLOSING_MOTION])
+  },
+}
+
+/** The running transition of `property` on `element`, held still at the middle of its time. */
+const heldHalfWay = async (element: HTMLElement, property: string) => {
+  const transition = await waitFor(() => {
+    const found = element.getAnimations().find((one) => one instanceof CSSTransition && one.transitionProperty === property)
+    if (!found) throw new Error(`no ${property} transition yet`)
+    return found
+  })
+  transition.pause()
+  transition.currentTime = (DURATION_LONG * 1000) / 2
+  return transition
+}
+
+/**
+ * W92y (WQ220): closing is opening played backwards. Held at the middle of its time, the closing panel has gone only a
+ * little way (the curve backwards, starting slowly and speeding away) and its shade is still nearly all there, so the
+ * two leave together; the opening panel, held at the same moment, has come most of the way (the smooth curve, off fast
+ * and settling) and its shade is most of the way in: each the mirror of the other.
+ */
+export const ClosingIsOpeningBackwards: Story = {
+  name: 'Closing is opening played backwards',
+  play: async (context) => {
+    const { dialog, panel } = await opened(context)
+    const shade = context.canvasElement.querySelector('[data-overlay="shade"]') as HTMLElement
+    // How far the panel is up in its place (0 just below the window, 1 there), and how far the shade is in.
+    const panelIn = () => 1 - (box(dialog).top - 12) / (window.innerHeight - 12)
+    const shadeIn = () => Number(getComputedStyle(shade).opacity)
+    await userEvent.click(panel.getByRole('button', { name: 'Close' }))
+    const closingSlide = await heldHalfWay(dialog, 'translate')
+    const closingFade = await heldHalfWay(shade, 'opacity')
+    const closing = [panelIn(), shadeIn()]
+    await expect(closing[0]).toBeGreaterThan(0.8)
+    await expect(closing[1]).toBeGreaterThan(0.8)
+    closingSlide.finish()
+    closingFade.finish()
+    await waitFor(() => expect(getComputedStyle(dialog).visibility).toBe('hidden'))
+    await expect(Math.round(box(dialog).top)).toBe(window.innerHeight)
+    // Opened again from the page's Book, held at the same moment.
+    await userEvent.click(within(context.canvasElement).getByRole('button', { name: 'Book' }))
+    const openingSlide = await heldHalfWay(dialog, 'translate')
+    const openingFade = await heldHalfWay(shade, 'opacity')
+    // The same place and the same shade at the middle either way: one is the other played backwards.
+    await expect(panelIn()).toBeCloseTo(closing[0]!, 2)
+    await expect(shadeIn()).toBeCloseTo(closing[1]!, 2)
+    openingSlide.finish()
+    openingFade.finish()
+    await waitFor(() => expect(Math.round(box(dialog).top)).toBe(12))
   },
 }
 

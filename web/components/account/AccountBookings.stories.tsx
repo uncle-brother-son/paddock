@@ -1,4 +1,4 @@
-import { fontOf } from '@/components/ui/story-kit'
+import { fontOf, roomBesideLink } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { ReactNode } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
@@ -550,6 +550,10 @@ export const BookingInside24Hours: Story = {
     await expect(contact).toHaveAttribute('href', '/contact')
     await expect([getComputedStyle(contact).fontSize, getComputedStyle(contact).color]).toEqual([getComputedStyle(note).fontSize, getComputedStyle(note).color])
     await expect(getComputedStyle(contact).textDecorationLine).toBe('underline')
+    // W92y (WQ218): running text, a single space either side of the link ("Please contact us if"), no more.
+    const room = roomBesideLink(contact)
+    await expect(room.space).toBeGreaterThan(2)
+    await expect([room.before, room.after]).toEqual([expect.closeTo(room.space, 0), expect.closeTo(room.space, 0)])
     await expect(canvas.getByText('(Waiting on waiver)')).toBeVisible()
   },
 }
