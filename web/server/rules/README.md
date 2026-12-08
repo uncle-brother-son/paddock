@@ -5101,3 +5101,34 @@ change had moved. A `cancel_at` exactly at a renewal moment takes the last renew
   `fake.test.ts` (the month grid); W40's, the website's, the webhook's and the real-Postgres race files moved to Stripe's
   renewal moment and the extra read (a cancel's M1 is its second transaction). Sweep: 13 W36 cancel scenarios (the read,
   `cancel_at` at 09:00) and 21 payment date scenarios (`trial_end` at noon) re-recorded.
+
+## Why Cancel isn't offered, cancelled bookings' labels, the read before M1 (W92fg2)
+
+WQ218, WQ219, the W92fg-s3 review's F-2, and the W92fg-fixes report's noticed 10. F-3 (staff's M1 and an unpriced plan's
+email) isn't built: the staff app's `briefs/W92fg2-report.md`, section 5, gives the fix.
+- **WQ218** (`contracts/customer-account.ts` `cancelClosed`, the last field of `customerBookingDetailSchema` and of
+  `customerEventBookingDetailSchema`; `customer/account-bookings.ts`): a booking's read says when the only reason Cancel
+  isn't offered is that its cut-off has passed, in the website cancel's own reasons: `within_24_hours` on a session (a
+  confirmed booking still to come, not checked in, inside its 24 hours by the offer's own test), `after_cutoff` on an
+  event (a confirmed booking still to come, no place checked in, the event not called off, the quote's `before_cutoff`
+  false). Anything else is null: Payment needed, pending, checked in, cancelled, past, an event with no cut-off of its
+  own (Q43: its start). The page (`lib/account/cancel.ts` `bookingNoteOf`, `eventNoteOf`) shows the sentence where "You
+  can cancel until…" goes, "contact us" a link to `/contact` (`lib/account/words.ts` `bookingClosedNote`,
+  `eventClosedNote`); no clock of its own.
+- **WQ219** (the website, `lib/account/bookings.ts`): once a booking is cancelled, each place says who it is and what it
+  cost, nothing of its waivers (sessions and events). Resend and "can sign when they arrive" already can't show there:
+  the read offers no resend on a cancelled booking.
+- **F-2, the read before M1** (`memberships/cancel.ts` `readBeforeM1`): a cancel's read before Stripe writes nothing, so
+  a database failure there, a COMMIT with no answer included, is a definite refusal on both channels: the website's
+  `notWritten` (CONFLICT `try_again`; the page lets its key go), staff's CONFLICT `try_again` in "Nothing was changed.
+  Please try again." (`MEMBERSHIP_CANCEL_NEW_WORDS.nothingChanged`; the staff app reads a reason with words as a
+  refusal, so its next press has a new key). Only in a transaction the read opened itself. M1 keeps `inM1` as it was: a
+  COMMIT with no answer there stays no answer.
+- **Noticed 10** (the website, `lib/account/cancel.ts` `changedQuoteOf`, `components/account/CancelPopup.tsx`): the
+  booking and event cancel popups show a `refund_changed` or `figures_changed` refusal's quote at once (one that can no
+  longer be cancelled: its refusal), asking again only when none comes or it doesn't read.
+- Tests: `customer/account-bookings.test.ts` (`cancelClosed` either side of each cut-off, private hire, checked in,
+  Payment needed, pending, cancelled, past, an event with no cut-off, a called-off event),
+  `customer/membership-cancel.test.ts` (F-2: the read's COMMIT unanswered on both channels, then pressed again), the
+  website's `lib/account` tests and stories (the closed notes and their link, cancelled bookings' labels, changed
+  figures on both popups).

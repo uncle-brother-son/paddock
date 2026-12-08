@@ -12,10 +12,22 @@ import type { OrderPictures } from '@/lib/confirmation/pictures'
 
 import { AccountBooking, AccountEventBooking } from './AccountBookingDetail'
 import { AccountShell } from './AccountShell'
-import { AFTER_CUTOFF_EVENT, INSIDE_24_HOURS_BOOKING, JUST_CANCELLED_BOOKING, JUST_CANCELLED_EVENT, SAMPLE_ACCOUNT_PICTURES, SAMPLE_INTROS, UPCOMING_BOOKING, UPCOMING_EVENT } from './sample-bookings'
+import {
+  AFTER_CUTOFF_EVENT,
+  CHECKED_IN_BOOKING,
+  INSIDE_24_HOURS_BOOKING,
+  JUST_CANCELLED_BOOKING,
+  JUST_CANCELLED_EVENT,
+  SAMPLE_ACCOUNT_PICTURES,
+  SAMPLE_INTROS,
+  UPCOMING_BOOKING,
+  UPCOMING_EVENT,
+} from './sample-bookings'
 import {
   BOOKING_CANCELLED,
   BOOKING_CHECKED_IN,
+  BOOKING_FIGURES_CHANGED,
+  BOOKING_FIGURES_CHANGED_BLOCKED,
   BOOKING_INSIDE_24_HOURS,
   BOOKING_PAYMENT_OPEN,
   BOOKING_QUOTE,
@@ -23,6 +35,7 @@ import {
   CANCELS_OFF,
   EVENT_AFTER_CUTOFF,
   EVENT_CANCELLED,
+  EVENT_FIGURES_CHANGED,
   EVENT_QUOTE,
   FIGURES_CHANGED_REFUSAL,
   NO_WRITES,
@@ -170,6 +183,12 @@ const noSideways = async () => expect(document.documentElement.scrollWidth).toBe
 const BOOKING_QUESTION = 'Cancel Contrast Therapy at 08:00 on Thursday 12 November for 2 people?'
 const EVENT_QUESTION = 'Cancel Aufguss Session with Henry at 16:00 on Sunday 27 December for 2 people?'
 const BOOKING_NOTE = 'Store credit never expires and can be used on anything at checkout. We’ll let Jim know the booking is cancelled.'
+/** W92fg2 (WQ218): the card's note once only the cut-off stops Cancel. */
+const BOOKING_CLOSED_NOTE = 'It’s less than 24 hours until your session, so it can no longer be cancelled online. Please contact us if you need help.'
+const EVENT_CLOSED_NOTE = 'The cut-off for cancelling has passed, so this booking can no longer be cancelled online. Please contact us if you need help.'
+
+/** W92fg2 (WQ219): a cancelled booking's places, each its name and price, nothing of waivers. */
+const placesOf = (canvasElement: HTMLElement): HTMLElement => canvasElement.querySelector('[data-detail-section="people"]') as HTMLElement
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The booking's popup
@@ -382,6 +401,12 @@ export const BookingCancelled: Story = {
     ])
     await expect(actionsOf(canvasElement)).toEqual(['View Order'])
     await expect(canvasElement.querySelector('[data-detail-note]')).toBeNull()
+    // W92fg2 (WQ219): Jim was "Waiting on waiver"; cancelled, each place says who and what it cost alone.
+    await expect(rowsOf(placesOf(canvasElement))).toEqual([
+      ['Your place', '1 session credit'],
+      ['Jim Test', '£15'],
+    ])
+    await expect(within(placesOf(canvasElement)).queryByText(/waiver|sign/i)).toBeNull()
     await expect(canvas.getByRole('link', { name: 'Back to Bookings' })).toHaveAttribute('href', '/account/bookings?tab=past')
     await expect(document.activeElement).toBe(heading)
     await waitFor(() => expect(getComputedStyle(popup).visibility).toBe('hidden'), { timeout: 3000 })
@@ -414,8 +439,9 @@ export const BookingCancelledMobile: Story = {
 
 /**
  * Inside 24 hours by the time it was pressed: the quote's refusal, in the Worker's words, with Keep booking alone. The
- * page, read again, offers Cancel no more (its note goes too); Keep booking closes the popup and, the button that opened
- * it gone, the card's heading takes the focus.
+ * page, read again, offers Cancel no more; its note (W92fg2, WQ218) now says it can no longer be cancelled online, with
+ * "contact us" to the Contact page. Keep booking closes the popup and, the button that opened it gone, the card's
+ * heading takes the focus.
  */
 export const BookingInside24Hours: Story = {
   name: 'Booking, refused: inside 24 hours',
@@ -433,7 +459,9 @@ export const BookingInside24Hours: Story = {
     await expect(document.activeElement).toBe(inside.getByRole('button', { name: 'Close' }))
     // Read again behind the popup.
     await waitFor(() => expect(actionsOf(canvasElement)).toEqual(['Add to calendar', 'View Order']))
-    await expect(canvasElement.querySelector('[data-detail-note]')).toBeNull()
+    const note = canvasElement.querySelector('[data-detail-note]') as HTMLElement
+    await expect(note).toHaveTextContent(BOOKING_CLOSED_NOTE)
+    await expect(within(note).getByRole('link', { name: 'contact us' })).toHaveAttribute('href', '/contact')
     await userEvent.click(inside.getByRole('button', { name: 'Keep booking' }))
     await waitFor(() => expect(document.activeElement).toBe(canvas.getByRole('heading', { level: 1, name: 'Contrast Therapy' })))
     await expect(BOOKING_CANCEL_CALL).not.toHaveBeenCalled()
@@ -467,17 +495,20 @@ export const BookingPaymentOpen: Story = {
   },
 }
 
-/** Checked in already (the W92f guard): the Worker's words; read again, the page offers Cancel no more. Left open. */
+/**
+ * Checked in already (the W92f guard): the Worker's words; read again, the page offers Cancel no more. W92fg2: and says
+ * nothing under its buttons (WQ218's note is for the cut-off alone; the Worker gives no reason here). Left open.
+ */
 export const BookingCheckedIn: Story = {
   name: 'Booking, refused: checked in',
   ...bookingPage(),
-  // Checked in means the session is on the day: inside 24 hours too.
-  beforeEach: bookingQuoteRefuses(BOOKING_CHECKED_IN, INSIDE_24_HOURS_BOOKING),
+  beforeEach: bookingQuoteRefuses(BOOKING_CHECKED_IN, CHECKED_IN_BOOKING),
   play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement, 'Cancel Booking')
     await expect(within(popup).getByRole('status')).toHaveTextContent(BOOKING_CHECKED_IN.blocked?.message ?? '')
     await expect(buttonsOf(popup)).toEqual(['Keep booking'])
     await waitFor(() => expect(actionsOf(canvasElement)).toEqual(['Add to calendar', 'View Order']))
+    await expect(canvasElement.querySelector('[data-detail-note]')).toBeNull()
   },
 }
 
@@ -518,16 +549,17 @@ export const BookingSwitchedOffShown: Story = {
 
 /**
  * The figures changed since they were shown (Q18: staff took the towel off meanwhile): the Worker refuses the cancel and
- * its words say so, over the new figures, asked again. Pressed again, the cancel goes with the new figure and a key of
- * its own (the refused press's was let go), and goes through.
+ * its words say so, over the new figures. W92fg2 (the W92fg report's noticed 10): the figures its refusal gives, at once
+ * (not asked again). Pressed again, the cancel goes with the new figure and a key of its own (the refused press's was
+ * let go), and goes through.
  */
 export const BookingFiguresChanged: Story = {
   name: 'Booking, the figures changed',
   ...bookingPage(),
   beforeEach: () => {
     freshWorker()
-    BOOKING_QUOTE_CALL.mockResolvedValueOnce(done(BOOKING_QUOTE)).mockResolvedValue(done({ ...BOOKING_QUOTE, storeCredit: 15 }))
-    BOOKING_CANCEL_CALL.mockResolvedValueOnce(FIGURES_CHANGED_REFUSAL).mockImplementation(async () => {
+    BOOKING_QUOTE_CALL.mockResolvedValue(done(BOOKING_QUOTE))
+    BOOKING_CANCEL_CALL.mockResolvedValueOnce(BOOKING_FIGURES_CHANGED).mockImplementation(async () => {
       // Read again as the Worker would: the towel staff took off before the cancel isn't listed (only lines the cancel took).
       now.booking = { ...JUST_CANCELLED_BOOKING, addons: [], cameBack: { storeCredit: '15.00', credit: 'membership_credit', addOnCredits: 0 } }
       return done({ ...BOOKING_CANCELLED, storeCreditRefunded: 15, storeCreditBalance: 40 })
@@ -536,13 +568,18 @@ export const BookingFiguresChanged: Story = {
   play: async ({ canvas, canvasElement }) => {
     const popup = await opened(canvasElement, 'Cancel Booking')
     const inside = within(popup)
-    await userEvent.click(inside.getByRole('button', { name: 'Cancel booking' }))
-    await expect(await inside.findByRole('alert')).toHaveTextContent(FIGURES_CHANGED_REFUSAL.message)
-    await waitFor(() => expect(rowsOf(popup.querySelector('[data-cancel="summary"]') as HTMLElement)[0]).toEqual(['Added to your store credit', '£15']))
-    await expect(BOOKING_QUOTE_CALL).toHaveBeenCalledTimes(2)
+    const confirm = inside.getByRole('button', { name: 'Cancel booking' })
+    await userEvent.click(confirm)
+    await expect(await inside.findByRole('alert')).toHaveTextContent(BOOKING_FIGURES_CHANGED.message)
+    await expect(rowsOf(popup.querySelector('[data-cancel="summary"]') as HTMLElement)).toEqual([
+      ['Added to your store credit', '£15'],
+      ['Session credit', 'Returned'],
+    ])
+    await expect(BOOKING_QUOTE_CALL).toHaveBeenCalledTimes(1)
     await expect(stepOf(popup)).toBe('quote')
+    await expect(document.activeElement).toBe(confirm)
 
-    await userEvent.click(inside.getByRole('button', { name: 'Cancel booking' }))
+    await userEvent.click(confirm)
     await expect(await canvas.findByRole('status')).toHaveTextContent('Booking cancelled. £15 added to your store credit')
     const [first, second] = BOOKING_CANCEL_CALL.mock.calls as [[string, string, string, number], [string, string, string, number]]
     await expect([first[3], second[3]]).toEqual([18, 15])
@@ -556,6 +593,29 @@ export const BookingFiguresChangedShown: Story = {
   ...bookingPage(),
   beforeEach: () => {
     freshWorker()
+    BOOKING_QUOTE_CALL.mockResolvedValue(done(BOOKING_QUOTE))
+    BOOKING_CANCEL_CALL.mockResolvedValue(BOOKING_FIGURES_CHANGED)
+  },
+  play: async ({ canvasElement }) => {
+    const popup = await opened(canvasElement, 'Cancel Booking')
+    const inside = within(popup)
+    await userEvent.click(inside.getByRole('button', { name: 'Cancel booking' }))
+    await expect(await inside.findByRole('alert')).toHaveTextContent(BOOKING_FIGURES_CHANGED.message)
+    await expect(rowsOf(popup.querySelector('[data-cancel="summary"]') as HTMLElement)[0]).toEqual(['Added to your store credit', '£15'])
+    await expect(stepOf(popup)).toBe('quote')
+    await expect(buttonsOf(popup)).toEqual(['Cancel booking', 'Keep booking'])
+  },
+}
+
+/**
+ * W92fg2: the figures changed and the refusal gives none (the Worker's read again failed): its words, over the figures
+ * asked again, as before noticed 10.
+ */
+export const BookingFiguresChangedAskedAgain: Story = {
+  name: 'Booking, the figures changed, asked again (not drawn)',
+  ...bookingPage(),
+  beforeEach: () => {
+    freshWorker()
     BOOKING_QUOTE_CALL.mockResolvedValueOnce(done(BOOKING_QUOTE)).mockResolvedValue(done({ ...BOOKING_QUOTE, storeCredit: 15 }))
     BOOKING_CANCEL_CALL.mockResolvedValue(FIGURES_CHANGED_REFUSAL)
   },
@@ -565,8 +625,37 @@ export const BookingFiguresChangedShown: Story = {
     await userEvent.click(inside.getByRole('button', { name: 'Cancel booking' }))
     await expect(await inside.findByRole('alert')).toHaveTextContent(FIGURES_CHANGED_REFUSAL.message)
     await waitFor(() => expect(rowsOf(popup.querySelector('[data-cancel="summary"]') as HTMLElement)[0]).toEqual(['Added to your store credit', '£15']))
+    await expect(BOOKING_QUOTE_CALL).toHaveBeenCalledTimes(2)
     await expect(stepOf(popup)).toBe('quote')
-    await expect(buttonsOf(popup)).toEqual(['Cancel booking', 'Keep booking'])
+  },
+}
+
+/**
+ * W92fg2: the figures changed because the booking can no longer be cancelled (its quote, as the refusal gives it, now
+ * blocked: less than 24 hours by then). Its words in the question's place, with Keep booking alone, as a quote's
+ * refusal; the page, read again, says it can no longer be cancelled online (WQ218). Left open.
+ */
+export const BookingFiguresChangedBlocked: Story = {
+  name: 'Booking, the figures changed: can no longer be cancelled (not drawn)',
+  ...bookingPage(),
+  beforeEach: () => {
+    freshWorker()
+    BOOKING_QUOTE_CALL.mockResolvedValue(done(BOOKING_QUOTE))
+    BOOKING_CANCEL_CALL.mockImplementation(async () => {
+      now.booking = INSIDE_24_HOURS_BOOKING
+      return BOOKING_FIGURES_CHANGED_BLOCKED
+    })
+  },
+  play: async ({ canvasElement }) => {
+    const popup = await opened(canvasElement, 'Cancel Booking')
+    const inside = within(popup)
+    await userEvent.click(inside.getByRole('button', { name: 'Cancel booking' }))
+    await waitFor(() => expect(stepOf(popup)).toBe('refused'))
+    await expect(inside.getByRole('status')).toHaveTextContent(BOOKING_INSIDE_24_HOURS.blocked?.message ?? '')
+    await expect(popup.querySelector('[data-cancel="summary"]')).toBeNull()
+    await expect(buttonsOf(popup)).toEqual(['Keep booking'])
+    await expect(BOOKING_QUOTE_CALL).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(canvasElement.querySelector('[data-detail-note]')).toHaveTextContent(BOOKING_CLOSED_NOTE))
   },
 }
 
@@ -726,11 +815,20 @@ export const EventCancelled: Story = {
     await expect(rowsOf(payment).at(-1)).toEqual(['Added to your store credit', '£45'])
     await expect(actionsOf(canvasElement)).toEqual(['View Order'])
     await expect(canvasElement.querySelector('[data-detail-note]')).toBeNull()
+    // W92fg2 (WQ219): the places once cancelled, without their waivers ("Both waivers accepted", "Waiting on waiver").
+    await expect(rowsOf(placesOf(canvasElement))).toEqual([
+      ['Your place - Member price', '£20'],
+      ['Jim Test', '£25'],
+    ])
+    await expect(within(placesOf(canvasElement)).queryByText(/waiver|sign/i)).toBeNull()
     await expect(document.activeElement).toBe(canvas.getByRole('heading', { level: 1, name: 'Aufguss Session with Henry' }))
   },
 }
 
-/** The event's cut-off passed by the time it was pressed: the Worker's words; read again, Cancel is gone. Left open. */
+/**
+ * The event's cut-off passed by the time it was pressed: the Worker's words; read again, Cancel is gone, and its note
+ * (W92fg2, WQ218) says the booking can no longer be cancelled online, "contact us" to the Contact page. Left open.
+ */
 export const EventAfterCutoff: Story = {
   name: 'Event booking, refused: the cut-off passed',
   ...eventPage(),
@@ -746,6 +844,61 @@ export const EventAfterCutoff: Story = {
     await expect(within(popup).getByRole('status')).toHaveTextContent(EVENT_AFTER_CUTOFF.blocked?.message ?? '')
     await expect(buttonsOf(popup)).toEqual(['Keep booking'])
     await waitFor(() => expect(actionsOf(canvasElement)).toEqual(['Add to calendar', 'View Order']))
-    await expect(canvasElement.querySelector('[data-detail-note]')).toBeNull()
+    const note = canvasElement.querySelector('[data-detail-note]') as HTMLElement
+    await expect(note).toHaveTextContent(EVENT_CLOSED_NOTE)
+    await expect(within(note).getByRole('link', { name: 'contact us' })).toHaveAttribute('href', '/contact')
+  },
+}
+
+/**
+ * W92fg2 (the W92fg report's noticed 10, not drawn): an event booking's figures changed since they were shown (Jim's
+ * place now worth £20): the Worker's words over the figures its refusal gives (£40), at once. Pressed again, the cancel
+ * goes with £40 and a key of its own, and goes through.
+ */
+export const EventFiguresChanged: Story = {
+  name: 'Event booking, the figures changed (not drawn)',
+  ...eventPage(),
+  beforeEach: () => {
+    freshWorker()
+    EVENT_QUOTE_CALL.mockResolvedValue(done(EVENT_QUOTE))
+    EVENT_CANCEL_CALL.mockResolvedValueOnce(EVENT_FIGURES_CHANGED).mockImplementation(async () => {
+      now.event = { ...JUST_CANCELLED_EVENT, cameBack: { storeCredit: '40.00' } }
+      return done({ ...EVENT_CANCELLED, storeCreditRefunded: 40, storeCreditBalance: 65 })
+    })
+  },
+  play: async ({ canvas, canvasElement }) => {
+    const popup = await opened(canvasElement, 'Cancel event booking')
+    const inside = within(popup)
+    const confirm = inside.getByRole('button', { name: 'Cancel event booking' })
+    await userEvent.click(confirm)
+    await expect(await inside.findByRole('alert')).toHaveTextContent(EVENT_FIGURES_CHANGED.message)
+    await expect(rowsOf(popup.querySelector('[data-cancel="summary"]') as HTMLElement)).toEqual([['Added to your store credit', '£40']])
+    await expect(EVENT_QUOTE_CALL).toHaveBeenCalledTimes(1)
+    await expect(stepOf(popup)).toBe('quote')
+
+    await userEvent.click(confirm)
+    await expect(await canvas.findByRole('status')).toHaveTextContent('Event booking cancelled. £40 added to your store credit')
+    const [first, second] = EVENT_CANCEL_CALL.mock.calls as [[string, string, string, number], [string, string, string, number]]
+    await expect([first[3], second[3]]).toEqual([45, 40])
+    await expect(second[1]).not.toBe(first[1])
+  },
+}
+
+/** Not drawn: the event's figures changed, left with the words over the new figures (the a11y check and the picture). */
+export const EventFiguresChangedShown: Story = {
+  name: 'Event booking, the figures changed, shown (not drawn)',
+  ...eventPage(),
+  beforeEach: () => {
+    freshWorker()
+    EVENT_QUOTE_CALL.mockResolvedValue(done(EVENT_QUOTE))
+    EVENT_CANCEL_CALL.mockResolvedValue(EVENT_FIGURES_CHANGED)
+  },
+  play: async ({ canvasElement }) => {
+    const popup = await opened(canvasElement, 'Cancel event booking')
+    const inside = within(popup)
+    await userEvent.click(inside.getByRole('button', { name: 'Cancel event booking' }))
+    await expect(await inside.findByRole('alert')).toHaveTextContent(EVENT_FIGURES_CHANGED.message)
+    await expect(rowsOf(popup.querySelector('[data-cancel="summary"]') as HTMLElement)).toEqual([['Added to your store credit', '£40']])
+    await expect(buttonsOf(popup)).toEqual(['Cancel event booking', 'Keep booking'])
   },
 }

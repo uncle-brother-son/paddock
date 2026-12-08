@@ -717,9 +717,9 @@ describe('W92fg-fixes (the W92fg review S1): a press the database rolls back is 
    * `db` for one press, M1's transaction (the one that locks the membership and writes) answering as `how` says: ended
    * by a deadlock once or twice (Postgres's 40P01, as client.ts reports it), or committed with its COMMIT unanswered.
    * W92fg-s3: the press's first transaction to lock the membership is its read before Stripe, which writes nothing; M1
-   * is every one after it.
+   * is every one after it. W92fg2 (F-2): `read_commit_unknown`, that read's COMMIT unanswered instead.
    */
-  function m1Answers(inner: Db, how: 'deadlock_once' | 'deadlock_twice' | 'commit_unknown'): Db {
+  function m1Answers(inner: Db, how: 'deadlock_once' | 'deadlock_twice' | 'commit_unknown' | 'read_commit_unknown'): Db {
     let locking = 0
     let m1s = 0
     const locks = (sql: string) => /FROM customer_memberships WHERE id = \$1::uuid FOR NO KEY UPDATE/.test(sql)
@@ -729,6 +729,7 @@ describe('W92fg-fixes (the W92fg review S1): a press the database rolls back is 
         return async <R>(fn: (tx: Tx) => Promise<R>) => {
           let thisLocks = false
           let thisIsM1 = false
+          let thisIsRead = false
           const result = await target.transaction((tx) =>
             fn(
               new Proxy(tx, {
@@ -738,6 +739,7 @@ describe('W92fg-fixes (the W92fg review S1): a press the database rolls back is 
                     if (locks(sql) && !thisLocks) {
                       thisLocks = true
                       locking += 1
+                      thisIsRead = locking === 1
                       if (locking > 1) {
                         thisIsM1 = true
                         m1s += 1
@@ -752,11 +754,57 @@ describe('W92fg-fixes (the W92fg review S1): a press the database rolls back is 
             )
           )
           if (how === 'commit_unknown' && thisIsM1 && m1s === 1) throw new DbCommitUnknownError('The database did not confirm the change.', 'COMMIT: connection lost')
+          if (how === 'read_commit_unknown' && thisIsRead) throw new DbCommitUnknownError('The database did not confirm the change.', 'COMMIT: connection lost')
           return result
         }
       },
     })
   }
+
+  it("W92fg2 (F-2): the read before Stripe with its COMMIT unanswered (it writes nothing) is a definite refusal: `try_again`, Stripe not asked, nothing written or sent; the page lets the key go, and its next press (a new key) cancels", async () => {
+    await onMo(async (stripe) => {
+      const confirmed = figuresOf(await quoted())
+      const asked = stripe.calls.length
+      const before = await snapshot(stripe)
+      holder.db = m1Answers(db, 'read_commit_unknown')
+      let answer: Answer
+      try {
+        answer = await cancel(confirmed)
+      } finally {
+        holder.db = db
+      }
+      expect(refusal(answer)).toEqual(blocked('try_again', WORDS.tryAgain))
+      expect(asThePageReadsIt(answer, customerMembershipCancelOutputSchema)).toEqual(tryAgain)
+      expect(stripe.calls.slice(asked)).toEqual([])
+      expect(await snapshot(stripe)).toEqual(before)
+      expect(sends.asked).toEqual([])
+      const again = await cancel(confirmed)
+      expect([again.status, again.replayed, again.body.data]).toEqual([200, false, { membershipId: ID.membership, endsOn: '2026-12-10', confirming: null }])
+      expect(await lastDay()).toBe('2026-12-09')
+    })
+  })
+
+  it("W92fg2 (F-2): staff's cancel the same: the read before Stripe with its COMMIT unanswered is a definite 409 `try_again` in staff's words (the staff app reads it as a refusal, so its next press has a new key), Stripe not asked, nothing written", async () => {
+    await onMo(async (stripe) => {
+      const asked = stripe.calls.length
+      const before = await snapshot(stripe)
+      holder.db = m1Answers(db, 'read_commit_unknown')
+      let answer: Answer
+      try {
+        answer = await staffPress('cancel')
+      } finally {
+        holder.db = db
+      }
+      const words = MEMBERSHIP_CANCEL_NEW_WORDS.nothingChanged
+      expect([answer.status, answer.body.error?.code, answer.body.error?.message, answer.body.error?.details]).toEqual([409, 'CONFLICT', words, { reason: 'try_again', message: words, action: 'cancel' }])
+      expect(words).toBe('Nothing was changed. Please try again.')
+      expect(stripe.calls.slice(asked)).toEqual([])
+      expect(await snapshot(stripe)).toEqual(before)
+      const again = await staffPress('cancel')
+      expect([again.status, again.replayed]).toEqual([200, false])
+      expect(await lastDay()).toBe('2026-12-09')
+    })
+  })
 
   it("M1 ended by a deadlock once runs again and cancels (inC1's pattern); twice, `try_again`, nothing written", async () => {
     await onMo(async (stripe) => {

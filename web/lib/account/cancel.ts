@@ -1,5 +1,12 @@
 import type { CustomerBookingDetail, CustomerEventBookingDetail } from '@/contracts/customer-account'
-import type { CustomerBookingCancelOutput, CustomerBookingCancelQuote, CustomerEventCancelOutput, CustomerEventCancelQuote } from '@/contracts/customer-cancels'
+import {
+  customerBookingCancelQuoteSchema,
+  customerEventCancelQuoteSchema,
+  type CustomerBookingCancelOutput,
+  type CustomerBookingCancelQuote,
+  type CustomerEventCancelOutput,
+  type CustomerEventCancelQuote,
+} from '@/contracts/customer-cancels'
 import { atLine } from '@/lib/dates'
 import { pounds } from '@/lib/shop/money'
 
@@ -85,9 +92,32 @@ export function eventCancelOf(booking: CustomerEventBookingDetail, presses: Acco
   }
 }
 
-/** A session booking's note under its buttons, while cancel is offered: "You can cancel until 08:00 on Wednesday 11 November, 24 hours before your session." */
-export const bookingNoteOf = (booking: CustomerBookingDetail, presses: AccountPresses = ACCOUNT_PRESSES): string | null =>
-  presses.cancel && booking.offers.cancel ? WORDS.bookingNote(atLine(booking.cutoffs.moveOrCancel)) : null
+/**
+ * The note under a booking's buttons, in parts: words, and words that are a link (`href`), drawn as a link in running
+ * text is (W92fg2, WQ218: "contact us" to the Contact page). Its words are the parts' words, in order.
+ */
+export type NoteView = ReadonlyArray<{ words: string; href: string | null }>
+
+const plainNote = (words: string): NoteView => [{ words, href: null }]
+
+/** WQ218's note once cancelling online has closed: its sentence, "contact us" a link to the Contact page. */
+const closedNote = (note: { before: string; link: string; after: string }): NoteView => [
+  { words: note.before, href: null },
+  { words: note.link, href: WORDS.contactAddress },
+  { words: note.after, href: null },
+]
+
+/**
+ * A session booking's note under its buttons, while cancel is offered: "You can cancel until 08:00 on Wednesday 11
+ * November, 24 hours before your session." W92fg2 (WQ218, not drawn): once only its 24 hours stop it (the Worker's
+ * `cancelClosed`), "It’s less than 24 hours until your session, so it can no longer be cancelled online. Please contact
+ * us if you need help." Nothing otherwise, nor while the press isn't built.
+ */
+export function bookingNoteOf(booking: CustomerBookingDetail, presses: AccountPresses = ACCOUNT_PRESSES): NoteView | null {
+  if (!presses.cancel) return null
+  if (booking.offers.cancel) return plainNote(WORDS.bookingNote(atLine(booking.cutoffs.moveOrCancel)))
+  return booking.cancelClosed === 'within_24_hours' ? closedNote(WORDS.bookingClosedNote) : null
+}
 
 /** How many whole hours before the event its cut-off is; null when it is none (its start, Q43, or part of an hour). */
 function hoursBefore(startsAt: string | null, until: string): number | null {
@@ -99,12 +129,16 @@ function hoursBefore(startsAt: string | null, until: string): number | null {
 /**
  * An event booking's note under its buttons, while cancel is offered: "You can cancel until 16:00 on Friday 25 December,
  * 48 hours before the event. £45 will be added to your store credit." (the store credit the cancel would give now, the
- * Worker's `cancelStoreCredit`; none when it is nothing).
+ * Worker's `cancelStoreCredit`; none when it is nothing). W92fg2 (WQ218, not drawn): once only its cut-off stops it,
+ * "The cut-off for cancelling has passed, so this booking can no longer be cancelled online. Please contact us if you
+ * need help."
  */
-export function eventNoteOf(booking: CustomerEventBookingDetail, presses: AccountPresses = ACCOUNT_PRESSES): string | null {
-  if (!presses.cancel || !booking.offers.cancel || booking.cancelUntil === null) return null
+export function eventNoteOf(booking: CustomerEventBookingDetail, presses: AccountPresses = ACCOUNT_PRESSES): NoteView | null {
+  if (!presses.cancel) return null
+  if (!booking.offers.cancel) return booking.cancelClosed === 'after_cutoff' ? closedNote(WORDS.eventClosedNote) : null
+  if (booking.cancelUntil === null) return null
   const money = booking.cancelStoreCredit !== null && someMoney(booking.cancelStoreCredit) ? pounds(booking.cancelStoreCredit) : null
-  return WORDS.eventNote(atLine(booking.cancelUntil), hoursBefore(booking.startsAt, booking.cancelUntil), money)
+  return plainNote(WORDS.eventNote(atLine(booking.cancelUntil), hoursBefore(booking.startsAt, booking.cancelUntil), money))
 }
 
 /** What the popup shows of a cancel's quote, either kind. */
@@ -164,8 +198,26 @@ export const bookingDoneView = (done: CustomerBookingCancelOutput): CancelDoneVi
 
 export const eventDoneView = (done: CustomerEventCancelOutput): CancelDoneView => ({ storeCredit: done.storeCreditRefunded, creditBack: false })
 
-/** The reasons a cancel is refused because what it gives has changed since the quote (Q18): the popup asks again. */
+/**
+ * The reasons a cancel is refused because what it gives has changed since the quote (Q18): a booking's `refund_changed`,
+ * an event booking's `figures_changed`. The popup shows the new figures (`changedQuoteOf`), or asks again.
+ */
 export const FIGURES_CHANGED: ReadonlySet<string> = new Set(['refund_changed', 'figures_changed'])
+
+/**
+ * W92fg2 (the W92fg report's noticed 10, as the membership's `changedQuoteOf`): the quote a cancel refused for changed
+ * figures gives (the Worker's `details.quote`, read again as it now stands), as the popup shows a quote, read by the
+ * booking's kind; null when it gave none, or one that kind's contract doesn't take (the popup then asks again).
+ */
+export function changedQuoteOf(kind: CancelView['kind'], result: AccountWrite<unknown>): CancelQuoteView | null {
+  if (result.kind !== 'refused' || result.reason === null || !FIGURES_CHANGED.has(result.reason) || result.quote === undefined) return null
+  if (kind === 'booking') {
+    const quote = customerBookingCancelQuoteSchema.safeParse(result.quote)
+    return quote.success ? bookingQuoteView(quote.data) : null
+  }
+  const quote = customerEventCancelQuoteSchema.safeParse(result.quote)
+  return quote.success ? eventQuoteView(quote.data) : null
+}
 
 /** The popup's two calls, either kind: the quote (a read, no key) and the cancel (its press key, the store credit shown). */
 export type CancelCalls = {

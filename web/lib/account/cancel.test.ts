@@ -1,19 +1,40 @@
 import { describe, expect, it } from 'vitest'
 
-import { FREE_EVENT, PAST_BOOKING, PAST_EVENT, UPCOMING_BOOKING, UPCOMING_EVENT } from '@/components/account/sample-bookings'
+import {
+  AFTER_CUTOFF_EVENT,
+  CHECKED_IN_BOOKING,
+  FREE_EVENT,
+  INSIDE_24_HOURS_BOOKING,
+  JUST_CANCELLED_BOOKING,
+  JUST_CANCELLED_EVENT,
+  PAST_BOOKING,
+  PAST_EVENT,
+  UPCOMING_BOOKING,
+  UPCOMING_EVENT,
+} from '@/components/account/sample-bookings'
 import {
   BOOKING_CANCELLED,
   BOOKING_CHECKED_IN,
+  BOOKING_FIGURES_CHANGED,
+  BOOKING_FIGURES_CHANGED_BLOCKED,
   BOOKING_INSIDE_24_HOURS,
   BOOKING_PAYMENT_OPEN,
   BOOKING_QUOTE,
   BOOKING_QUOTE_CREDIT_LOST,
   EVENT_AFTER_CUTOFF,
   EVENT_CANCELLED,
+  EVENT_FIGURES_CHANGED,
   EVENT_QUOTE,
+  FIGURES_CHANGED_REFUSAL,
   NO_WRITES,
 } from '@/components/account/sample-writes'
-import { customerBookingCancelOutputSchema, customerBookingCancelQuoteSchema, customerEventCancelOutputSchema, customerEventCancelQuoteSchema } from '@/contracts/customer-cancels'
+import {
+  customerBookingCancelOutputSchema,
+  customerBookingCancelQuoteSchema,
+  customerCancelRefusalDetailsSchema,
+  customerEventCancelOutputSchema,
+  customerEventCancelQuoteSchema,
+} from '@/contracts/customer-cancels'
 
 import {
   bookingCancelOf,
@@ -24,12 +45,14 @@ import {
   cancelledToast,
   cancelNote,
   cancelRows,
+  changedQuoteOf,
   eventCancelOf,
   eventDoneView,
   eventNoteOf,
   eventQuoteView,
   FIGURES_CHANGED,
   toldOf,
+  type NoteView,
 } from './cancel'
 import type { AccountPresses } from './presses'
 import type { AccountWrite, AccountWrites } from './writes'
@@ -40,6 +63,9 @@ import type { AccountWrite, AccountWrites } from './writes'
 // word for word, money as WQ123 writes it ("£18" where Figma types "£18.00").
 
 const OFF: AccountPresses = { cancel: false, move: false, payBooking: false }
+
+/** A note's words as they read, its links' words among them. */
+const said = (note: NoteView | null): string | null => (note === null ? null : note.map((part) => part.words).join(''))
 
 describe('the Cancel press and its note (the detail cards, 1060:7473 and 1061:7499)', () => {
   it('a session booking: Figma’s button; the popup’s title, question and button; the guests the cancel tells', () => {
@@ -52,7 +78,7 @@ describe('the Cancel press and its note (the detail cards, 1060:7473 and 1061:74
       question: 'Cancel Contrast Therapy at 08:00 on Thursday 12 November for 2 people?',
       guests: [{ firstName: 'Jim', email: 'jim@gmail.com' }],
     })
-    expect(bookingNoteOf(UPCOMING_BOOKING)).toBe('You can cancel until 08:00 on Wednesday 11 November, 24 hours before your session.')
+    expect(bookingNoteOf(UPCOMING_BOOKING)).toEqual([{ words: 'You can cancel until 08:00 on Wednesday 11 November, 24 hours before your session.', href: null }])
   })
 
   it('an event booking (G9: the session popup’s layout, the event’s words; WQ196 the whole booking)', () => {
@@ -66,22 +92,44 @@ describe('the Cancel press and its note (the detail cards, 1060:7473 and 1061:74
       guests: [{ firstName: 'Jim', email: 'jim@gmail.com' }],
     })
     // Figma's note, word for word but for the money (WQ123).
-    expect(eventNoteOf(UPCOMING_EVENT)).toBe('You can cancel until 16:00 on Friday 25 December, 48 hours before the event. £45 will be added to your store credit.')
+    expect(eventNoteOf(UPCOMING_EVENT)).toEqual([{ words: 'You can cancel until 16:00 on Friday 25 December, 48 hours before the event. £45 will be added to your store credit.', href: null }])
     // An event with no date: no "at".
     expect(eventCancelOf({ ...FREE_EVENT, startsAt: null, endsAt: null })?.question).toBe('Cancel Open Morning for 1 person?')
   })
 
   it('an event’s note: no cut-off of its own (its start, Q43) or part of an hour says when alone; nothing to give back, no second sentence', () => {
-    expect(eventNoteOf(FREE_EVENT)).toBe('You can cancel until 09:00 on Saturday 9 January.')
-    expect(eventNoteOf({ ...UPCOMING_EVENT, cancelUntil: '2026-12-27T15:00:00+00:00' })).toBe('You can cancel until 15:00 on Sunday 27 December, 1 hour before the event. £45 will be added to your store credit.')
-    expect(eventNoteOf({ ...UPCOMING_EVENT, cancelUntil: '2026-12-27T14:30:00+00:00', cancelStoreCredit: '4.50' })).toBe('You can cancel until 14:30 on Sunday 27 December. £4.50 will be added to your store credit.')
-    expect(eventNoteOf({ ...UPCOMING_EVENT, cancelStoreCredit: '0.00' })).toBe('You can cancel until 16:00 on Friday 25 December, 48 hours before the event.')
+    expect(said(eventNoteOf(FREE_EVENT))).toBe('You can cancel until 09:00 on Saturday 9 January.')
+    expect(said(eventNoteOf({ ...UPCOMING_EVENT, cancelUntil: '2026-12-27T15:00:00+00:00' }))).toBe('You can cancel until 15:00 on Sunday 27 December, 1 hour before the event. £45 will be added to your store credit.')
+    expect(said(eventNoteOf({ ...UPCOMING_EVENT, cancelUntil: '2026-12-27T14:30:00+00:00', cancelStoreCredit: '4.50' }))).toBe('You can cancel until 14:30 on Sunday 27 December. £4.50 will be added to your store credit.')
+    expect(said(eventNoteOf({ ...UPCOMING_EVENT, cancelStoreCredit: '0.00' }))).toBe('You can cancel until 16:00 on Friday 25 December, 48 hours before the event.')
   })
 
   it('offered only while the Worker says the page may and the press is built (WQ198)', () => {
     expect([bookingCancelOf(PAST_BOOKING), bookingNoteOf(PAST_BOOKING), eventCancelOf(PAST_EVENT), eventNoteOf(PAST_EVENT)]).toEqual([null, null, null, null])
     expect([bookingCancelOf(UPCOMING_BOOKING, OFF), bookingNoteOf(UPCOMING_BOOKING, OFF), eventCancelOf(UPCOMING_EVENT, OFF), eventNoteOf(UPCOMING_EVENT, OFF)]).toEqual([null, null, null, null])
     expect(bookingCancelOf({ ...UPCOMING_BOOKING, offers: { ...UPCOMING_BOOKING.offers, cancel: false } })).toBeNull()
+  })
+
+  it('W92fg2 (WQ218, not drawn): once the cut-off alone stops it, the note says it can no longer be cancelled online, “contact us” a link to the Contact page', () => {
+    expect(bookingNoteOf(INSIDE_24_HOURS_BOOKING)).toEqual([
+      { words: 'It’s less than 24 hours until your session, so it can no longer be cancelled online. Please ', href: null },
+      { words: 'contact us', href: '/contact' },
+      { words: ' if you need help.', href: null },
+    ])
+    expect(eventNoteOf(AFTER_CUTOFF_EVENT)).toEqual([
+      { words: 'The cut-off for cancelling has passed, so this booking can no longer be cancelled online. Please ', href: null },
+      { words: 'contact us', href: '/contact' },
+      { words: ' if you need help.', href: null },
+    ])
+    expect(said(bookingNoteOf(INSIDE_24_HOURS_BOOKING))).toBe('It’s less than 24 hours until your session, so it can no longer be cancelled online. Please contact us if you need help.')
+    expect(said(eventNoteOf(AFTER_CUTOFF_EVENT))).toBe('The cut-off for cancelling has passed, so this booking can no longer be cancelled online. Please contact us if you need help.')
+    // Still no Cancel button: the note is all.
+    expect([bookingCancelOf(INSIDE_24_HOURS_BOOKING), eventCancelOf(AFTER_CUTOFF_EVENT)]).toEqual([null, null])
+    // The Worker gives no reason for anything else (checked in, cancelled, past, Payment needed …), so nothing is said.
+    for (const booking of [CHECKED_IN_BOOKING, JUST_CANCELLED_BOOKING, PAST_BOOKING]) expect(bookingNoteOf(booking)).toBeNull()
+    for (const booking of [JUST_CANCELLED_EVENT, PAST_EVENT]) expect(eventNoteOf(booking)).toBeNull()
+    // Nor while the press isn't built (WQ198: no word of a cancel the page can't make).
+    expect([bookingNoteOf(INSIDE_24_HOURS_BOOKING, OFF), eventNoteOf(AFTER_CUTOFF_EVENT, OFF)]).toEqual([null, null])
   })
 
   it('the guests told: each guest’s place with an address, never the booker’s own place, nor a guest at the booker’s address', () => {
@@ -143,6 +191,22 @@ describe('the popup (Cancel booking 1135:10658)', () => {
     expect([...FIGURES_CHANGED].sort()).toEqual(['figures_changed', 'refund_changed'])
   })
 
+  it('W92fg2 (noticed 10): a refusal for changed figures gives the quote as it now stands, read by the booking’s kind; none, or one that kind’s contract doesn’t take, asks again', () => {
+    expect(changedQuoteOf('booking', BOOKING_FIGURES_CHANGED)).toEqual(bookingQuoteView({ ...BOOKING_QUOTE, storeCredit: 15 }))
+    expect(changedQuoteOf('event', EVENT_FIGURES_CHANGED)).toEqual(eventQuoteView({ ...EVENT_QUOTE, storeCredit: 40 }))
+    expect(cancelRows(changedQuoteOf('event', EVENT_FIGURES_CHANGED) as NonNullable<ReturnType<typeof changedQuoteOf>>).map(({ value }) => value)).toEqual(['£40'])
+    // New figures that can't be cancelled now: why, in the Worker's words, as a quote's.
+    expect(changedQuoteOf('booking', BOOKING_FIGURES_CHANGED_BLOCKED)?.blocked).toBe(BOOKING_INSIDE_24_HOURS.blocked?.message)
+    // None (the Worker's read again failed), the other kind's, or one no contract takes: asked again.
+    expect(changedQuoteOf('booking', FIGURES_CHANGED_REFUSAL)).toBeNull()
+    expect([changedQuoteOf('booking', EVENT_FIGURES_CHANGED), changedQuoteOf('event', BOOKING_FIGURES_CHANGED)]).toEqual([null, null])
+    expect(changedQuoteOf('booking', { ...BOOKING_FIGURES_CHANGED, quote: { storeCredit: 15 } })).toBeNull()
+    // Another refusal with a quote, or an answer: not a change of figures.
+    expect(changedQuoteOf('booking', { ...BOOKING_FIGURES_CHANGED, reason: 'within_24_hours' })).toBeNull()
+    expect(changedQuoteOf('booking', { ...BOOKING_FIGURES_CHANGED, reason: null })).toBeNull()
+    expect(changedQuoteOf('booking', { kind: 'done', answer: BOOKING_QUOTE })).toBeNull()
+  })
+
   it('the calls: each kind’s quote and cancel, the Worker’s answer read for the popup, anything else as it came', async () => {
     const asked: unknown[][] = []
     const done = <Answer>(answer: Answer): AccountWrite<Answer> => ({ kind: 'done', answer })
@@ -186,6 +250,10 @@ describe('the popup (Cancel booking 1135:10658)', () => {
     for (const quote of [EVENT_QUOTE, EVENT_AFTER_CUTOFF]) expect(customerEventCancelQuoteSchema.safeParse(quote).success).toBe(true)
     expect(customerBookingCancelOutputSchema.safeParse(BOOKING_CANCELLED).success).toBe(true)
     expect(customerEventCancelOutputSchema.safeParse(EVENT_CANCELLED).success).toBe(true)
+    // W92fg2: the refusals with their quotes, as the Worker's refusal details are.
+    for (const refusal of [FIGURES_CHANGED_REFUSAL, BOOKING_FIGURES_CHANGED, BOOKING_FIGURES_CHANGED_BLOCKED, EVENT_FIGURES_CHANGED]) {
+      expect(customerCancelRefusalDetailsSchema.safeParse({ reason: refusal.reason, message: refusal.message, ...('quote' in refusal ? { quote: refusal.quote } : {}) }).success, refusal.reason).toBe(true)
+    }
   })
 })
 

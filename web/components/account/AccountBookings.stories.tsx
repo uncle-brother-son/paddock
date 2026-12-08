@@ -16,6 +16,7 @@ import {
   answered,
   CANCELLED_BOOKING,
   CREDIT_ONLY_BOOKING,
+  INSIDE_24_HOURS_BOOKING,
   NO_UPCOMING_BOOKINGS,
   PAST_BOOKING,
   PAYMENT_NEEDED_BOOKING,
@@ -527,6 +528,47 @@ export const BookingUpcomingMobile: Story = {
   },
 }
 
+/**
+ * W92fg2 (WQ218, not drawn): less than 24 hours to go, and nothing else stopping a cancel. Cancel Booking is no longer
+ * there; in its note's place (16 under the buttons, Copy 12 Text/Muted Primary, as "You can cancel until …") the words
+ * say it can no longer be cancelled online, "contact us" a link to the Contact page (Link 12, the words' colour,
+ * underlined). Its guest still has a waiver to sign: that part stays.
+ */
+export const BookingInside24Hours: Story = {
+  name: 'Booking, less than 24 hours to go (not drawn)',
+  ...shown('/account/bookings/booking-1', detail(INSIDE_24_HOURS_BOOKING)),
+  play: async ({ canvas, canvasElement }) => {
+    await fontIn(await canvas.findByRole('heading', { level: 1, name: 'Contrast Therapy' }))
+    const card = canvasElement.querySelector('[data-booking-detail="booking"]') as HTMLElement
+    const actions = card.querySelector('[data-detail-actions]') as HTMLElement
+    await expect([...actions.children].map((press) => press.textContent)).toEqual(['Add to calendar', 'View Order'])
+    const note = card.querySelector('[data-detail-note]') as HTMLElement
+    await expect(note).toHaveTextContent(/^It’s less than 24 hours until your session, so it can no longer be cancelled online\. Please contact us if you need help\.$/)
+    await expect(gap(actions, note)).toBe(16)
+    await expect(Math.round(box(note).left - box(card).left)).toBe(128)
+    const contact = within(note).getByRole('link', { name: 'contact us' })
+    await expect(contact).toHaveAttribute('href', '/contact')
+    await expect([getComputedStyle(contact).fontSize, getComputedStyle(contact).color]).toEqual([getComputedStyle(note).fontSize, getComputedStyle(note).color])
+    await expect(getComputedStyle(contact).textDecorationLine).toBe('underline')
+    await expect(canvas.getByText('(Waiting on waiver)')).toBeVisible()
+  },
+}
+
+/** The same on a phone: the note wraps inside the card, 16 under View Order; nothing scrolls sideways. */
+export const BookingInside24HoursMobile: Story = {
+  name: 'Booking, less than 24 hours to go, on a phone (not drawn)',
+  ...shown('/account/bookings/booking-1', detail(INSIDE_24_HOURS_BOOKING), 'mobile'),
+  play: async ({ canvas, canvasElement }) => {
+    await fontIn(await canvas.findByRole('heading', { level: 1, name: 'Contrast Therapy' }))
+    const card = canvasElement.querySelector('[data-booking-detail="booking"]') as HTMLElement
+    const note = card.querySelector('[data-detail-note]') as HTMLElement
+    await expect(gap(canvas.getByRole('link', { name: 'View Order' }), note)).toBe(16)
+    await expect(Math.round(box(card).right - box(note).right)).toBeGreaterThanOrEqual(16)
+    await expect(card.scrollWidth).toBe(card.clientWidth)
+    await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
+  },
+}
+
 /** Not drawn: a booking's page at 320. Nothing scrolls sideways; the buttons the card's whole width. */
 export const BookingUpcomingNarrow: Story = {
   name: 'Booking, Upcoming, at 320 (not drawn)',
@@ -567,7 +609,7 @@ export const BookingPastMobile: Story = {
 /**
  * Not drawn: a cancelled booking (L-A17): tagged Cancelled, no arrival words, paid with store credit and a card. W92f
  * (the W92a report's 9): what came back with its cancel last under Payment, in the Cancel booking popup's words; no
- * Cancel, no note.
+ * Cancel, no note. W92fg2 (WQ219): its place says who and what it cost, nothing of its waiver.
  */
 export const BookingCancelled: Story = {
   name: 'Booking, Cancelled (not drawn)',
@@ -576,6 +618,9 @@ export const BookingCancelled: Story = {
     await canvas.findByRole('heading', { level: 1, name: 'Contrast Therapy' })
     await expect(canvas.getByText('Cancelled')).toBeVisible()
     await expect(canvas.queryByText(/^Arrive 10 minutes early/)).toBeNull()
+    const people = within(canvasElement.querySelector('[data-detail-section="people"]') as HTMLElement)
+    await expect(people.getAllByRole('listitem').map((place) => place.textContent)).toEqual(['Your place£25'])
+    await expect(people.queryByText(/waiver|sign/i)).toBeNull()
     await expect(canvas.getByText('(Store credit and Mastercard •••• 4444)')).toBeVisible()
     const payment = canvasElement.querySelector('[data-detail-section="payment"]') as HTMLElement
     const back = within(payment).getAllByRole('listitem').at(-1) as HTMLElement

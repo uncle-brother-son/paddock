@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   AFTER_CUTOFF_EVENT,
   CANCELLED_BOOKING,
+  CHECKED_IN_BOOKING,
   CREDIT_ONLY_BOOKING,
   FREE_EVENT,
   INSIDE_24_HOURS_BOOKING,
@@ -215,6 +216,18 @@ describe('a booking’s page (BookingDetailCard)', () => {
     expect(view.sections.map((section) => section.key)).toEqual(['people', 'payment'])
   })
 
+  it('W92fg2 (WQ219): once cancelled, each place says who it is and what it cost, nothing of its waiver; nothing to resend', () => {
+    // UPCOMING_BOOKING once cancelled: Bob signed, Jim never did (Past would say where his link went).
+    const view = bookingDetail(JUST_CANCELLED_BOOKING)
+    expect(rowsOf(view, 'people')).toEqual([
+      ['Your place', null, '1 session credit'],
+      ['Jim Test', null, '£15'],
+    ])
+    expect(view.waiverResends).toEqual([])
+    // The same places on a booking that went ahead: their waivers, as Past draws them.
+    expect(rowsOf(bookingDetail({ ...JUST_CANCELLED_BOOKING, tag: 'past' }), 'people')?.map(([, status]) => status)).toEqual(['(Waiver accepted)', '(Waiver sent to jim@gmail.com)'])
+  })
+
   it('W92f: what came back with a cancel, in the popup’s words: store credit, a session credit, add-on credits; none of nothing', () => {
     const cameBack = (back: CustomerBookingDetail['cameBack']) => rowsOf(bookingDetail({ ...CANCELLED_BOOKING, cameBack: back }), 'payment')?.slice(2)
     expect(cameBack({ storeCredit: '18.50', credit: 'membership_credit', addOnCredits: 2 })).toEqual([
@@ -351,6 +364,17 @@ describe('an event booking’s page', () => {
     expect([cancelled.tag, cancelled.back]).toEqual(['Cancelled', '/account/events?tab=past'])
   })
 
+  it('W92fg2 (WQ219): once cancelled (by the customer, or the club calling the event off), each place says who it is and what it cost, nothing of its waivers; nothing to resend', () => {
+    const view = eventBookingDetail(JUST_CANCELLED_EVENT, null)
+    expect(rowsOf(view, 'people')).toEqual([
+      ['Your place - Member price', null, '£20'],
+      ['Jim Test', null, '£25'],
+    ])
+    expect(view.waiverResends).toEqual([])
+    // The same places at an event that went ahead: their waivers, as Past draws them.
+    expect(rowsOf(eventBookingDetail({ ...JUST_CANCELLED_EVENT, tag: 'past' }, null), 'people')?.map(([, status]) => status)).toEqual(['(Both waivers accepted)', '(Waiver sent to jim@gmail.com)'])
+  })
+
   it('the event’s own words: its first paragraph that is not a bullet, in one line', () => {
     const block = (text: string, listItem: 'bullet' | null = null) => ({ _type: 'block', _key: text, style: 'normal', listItem, markDefs: [], children: [{ _type: 'span', _key: `${text}-s`, text, marks: [] }] })
     const description = [block('Bring a towel.', 'bullet'), block('A guided  Aufguss\nwith Henry.'), block('More.')] as unknown as RichText
@@ -413,8 +437,8 @@ describe('the four reads', () => {
       expect(customerBookingDetailSchema.safeParse(booking).success, booking.bookingId).toBe(true)
     }
     for (const booking of [UPCOMING_EVENT, FREE_EVENT, PAST_EVENT]) expect(customerEventBookingDetailSchema.safeParse(booking).success, booking.eventBookingId).toBe(true)
-    // W92f: the reads after a cancel, and after its quote's refusal (the cancel stories).
-    for (const booking of [JUST_CANCELLED_BOOKING, INSIDE_24_HOURS_BOOKING]) expect(customerBookingDetailSchema.safeParse(booking).success, booking.tag).toBe(true)
+    // W92f: the reads after a cancel, and after its quote's refusal (the cancel stories); W92fg2: checked in.
+    for (const booking of [JUST_CANCELLED_BOOKING, INSIDE_24_HOURS_BOOKING, CHECKED_IN_BOOKING]) expect(customerBookingDetailSchema.safeParse(booking).success, booking.tag).toBe(true)
     for (const booking of [JUST_CANCELLED_EVENT, AFTER_CUTOFF_EVENT]) expect(customerEventBookingDetailSchema.safeParse(booking).success, booking.tag).toBe(true)
   })
 

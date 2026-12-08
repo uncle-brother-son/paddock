@@ -260,7 +260,8 @@ export function bookingDetail(booking: CustomerBookingDetail): BookingDetailView
     return {
       key: `place-${index}`,
       label: place.holder ? COPY.yourPlace : place.name,
-      status: waiverNote(place, place.waiverSigned, ahead, false),
+      // W92fg2 (WQ219, not drawn): a cancelled booking's places say nothing of waivers, only who and what it cost.
+      status: booking.tag === 'cancelled' ? null : waiverNote(place, place.waiverSigned, ahead, false),
       value: credit ? COPY.sessionCredits(1) : place.price !== null ? pounds(place.price) : null,
     }
   })
@@ -305,7 +306,9 @@ export function eventBookingDetail(booking: CustomerEventBookingDetail, intro: s
       key: `attendee-${index}`,
       label: attendee.holder ? `${COPY.yourPlace}${attendee.priceLevel === 'public' ? '' : COPY.memberPrice}` : attendee.name,
       // W90d4 (WQ178): a place asked for no waiver has no note; one asked is signed only when all it is asked are.
-      status: waivers === 'nothing' ? null : waiverNote(attendee, waivers === 'signed', ahead, attendee.waiverSigned !== null && attendee.eventWaiverSigned !== null),
+      // W92fg2 (WQ219, not drawn): a cancelled booking's places (the club calling the event off too) have none.
+      status:
+        booking.tag === 'cancelled' || waivers === 'nothing' ? null : waiverNote(attendee, waivers === 'signed', ahead, attendee.waiverSigned !== null && attendee.eventWaiverSigned !== null),
       value: pounds(attendee.price),
     }
   })

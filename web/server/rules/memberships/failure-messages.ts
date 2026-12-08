@@ -212,6 +212,11 @@ export const MEMBERSHIP_CANCEL_NEW_WORDS = {
     `This membership's next payment date here is ${here}, but in Stripe it is ${stripe}, so nothing was changed. Try again in a few minutes. If they still differ, tell a manager.`,
   /** W92fg-s3: Stripe's renewal dates don't follow their usual run, or the subscription changed while the cancel was pressed. */
   stripeDatesUnclear: "This membership's renewal dates in Stripe don't follow their usual pattern, so the day it would end can't be worked out. Nothing was changed. Tell a manager.",
+  /**
+   * W92fg2 (F-2): the cancel's read before Stripe failed in the database (its COMMIT unanswered too). It writes nothing,
+   * so nothing was changed, and the press can be made again (`try_again`; the website's own words for it are S1's).
+   */
+  nothingChanged: 'Nothing was changed. Please try again.',
 } as const
 
 // --- Payment date change (changeMembershipPaymentDate.ts, shared/membershipPaymentDate.ts, the legacy route, the dialog)

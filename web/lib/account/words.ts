@@ -156,6 +156,23 @@ export const ACCOUNT_CANCEL_COPY = {
       hours === null ? `You can cancel until ${until}.` : `You can cancel until ${until}, ${hours === 1 ? '1 hour' : `${hours} hours`} before the event.`,
       ...(storeCredit ? [`${storeCredit} will be added to your store credit.`] : []),
     ].join(' '),
+  /**
+   * W92fg2 (WQ218), not drawn: the note in the same place once cancelling online has closed and nothing else stops it
+   * (the Worker's `cancelClosed`): less than 24 hours to go, or the event's cut-off passed. `link` ("contact us") goes
+   * to the Contact page (`contactAddress`), the words around it as written.
+   */
+  bookingClosedNote: {
+    before: 'It’s less than 24 hours until your session, so it can no longer be cancelled online. Please ',
+    link: 'contact us',
+    after: ' if you need help.',
+  },
+  eventClosedNote: {
+    before: 'The cut-off for cancelling has passed, so this booking can no longer be cancelled online. Please ',
+    link: 'contact us',
+    after: ' if you need help.',
+  },
+  /** Where "contact us" goes: the site's Contact page (Sanity's page "contact"). */
+  contactAddress: '/contact',
 
   // --- The popup (Cancel booking 1135:10658).
   title: 'Cancel booking',

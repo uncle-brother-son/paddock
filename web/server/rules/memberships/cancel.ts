@@ -45,6 +45,10 @@
 // end). The payments a cancel leaves are Stripe's renewals before then (`CancelEnd.paymentDays`), for the quote, R7 and
 // the email alike. Staff's cancel and the website's run the same sum. With no subscription (or one Stripe has ended),
 // W40's London sum, as before.
+//
+// W92fg2 (F-2, the W92fg-s3 review): the read before Stripe writes nothing, so a database failure there, its COMMIT
+// unanswered included, is a definite refusal on both channels (`readBeforeM1`): the website's `notWritten`, staff's
+// CONFLICT `try_again`. M1 answers its own as before (`inM1`).
 import 'server-only'
 import type { MembershipCancelOutput } from '@/contracts'
 import { audit } from '@/server/audit'
@@ -98,7 +102,8 @@ export interface CancelOptions {
    * once more after a deadlock, and a database failure that rolled it back (a lock or statement timeout, a write Postgres
    * refused) is this refusal, a definite answer with nothing written, so the page's next press has a new key. A refusal
    * of the rule's own and a COMMIT with no answer are not (the change may stand), nor is anything after M1 committed.
-   * Staff pass none: M1 runs once, as before.
+   * Staff pass none: M1 runs once, as before. W92fg2 (F-2): a cancel's read before Stripe writes nothing, so its every
+   * database failure, a COMMIT with no answer too, is this refusal (staff's: a CONFLICT `try_again`).
    */
   notWritten?: (logDetail: string) => ApiError
 }
@@ -265,6 +270,25 @@ async function inM1<T>(db: Db, options: CancelOptions, work: (tx: Tx) => Promise
   } catch (err) {
     if (err instanceof ApiError || err instanceof DbCommitUnknownError || !(err instanceof DbError || postgresRefusal(err))) throw err
     throw notWritten(`M1 rolled back: ${explain(err)}`)
+  }
+}
+
+/**
+ * W92fg2 (F-2, the W92fg-s3 review): the cancel's read before Stripe, in inM1's transaction (the website's once more
+ * after a deadlock, as M1). It writes nothing, so a database failure there, its COMMIT unanswered included, leaves
+ * nothing changed: a definite refusal on both channels, so the next press has a new key. The website's is its
+ * `notWritten` (`try_again`); staff's a CONFLICT `try_again` in their words. A refusal of the rule's own passes as it
+ * came, and so does anything in a transaction the read joined (the failure is the caller's).
+ */
+async function readBeforeM1<T>(db: Db, options: CancelOptions, read: (tx: Tx) => Promise<T>): Promise<T> {
+  try {
+    return await inM1(db, options, read)
+  } catch (err) {
+    if (err instanceof ApiError || inOpenTransaction(db) || !(err instanceof DbError || postgresRefusal(err))) throw err
+    const logDetail = `The read before M1 failed, nothing written: ${explain(err)}`
+    if (options.notWritten) throw options.notWritten(logDetail)
+    const message = MEMBERSHIP_CANCEL_NEW_WORDS.nothingChanged
+    throw new ApiError('CONFLICT', message, { logDetail, details: { reason: 'try_again', message, action: 'cancel' } })
   }
 }
 
@@ -501,8 +525,8 @@ export async function cancelMembership(db: Db, membershipId: string, options: Ca
   // asks Stripe nothing and is refused in turn as W40's M1 refused it (W36 review S1: a press made while another's
   // transaction holds the row waits for it and is decided on what it wrote). Nothing is written, and the lock goes
   // before Stripe is asked. M1 runs the checks again under its lock, then checks the row against what Stripe showed
-  // (`endOf`).
-  const before = await inM1(db, options, async (tx) => checkCancel(tx, checkFound('cancel', await lockAndRead(tx, membershipId), options.actor)))
+  // (`endOf`). W92fg2 (F-2): the read answers its own database failures (`readBeforeM1`).
+  const before = await readBeforeM1(db, options, async (tx) => checkCancel(tx, checkFound('cancel', await lockAndRead(tx, membershipId), options.actor)))
   const seen = await stripeSeenFor(before, options.stripe, options.startedAt)
   const recorded = await inM1(db, options, async (tx) => {
     const facts = await checkCancel(tx, checkFound('cancel', await lockAndRead(tx, membershipId), options.actor))

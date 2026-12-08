@@ -107,8 +107,22 @@ export const EVENT_AFTER_CUTOFF: CustomerEventCancelQuote = {
   blocked: { reason: 'after_cutoff', message: 'The date for cancelling this event online has passed. Please get in touch if you need help.' },
 }
 
-/** The cancel refused because the amount changed since the quote (Q18). */
+/** The cancel refused because the amount changed since the quote (Q18), giving no quote (the Worker's read again failed). */
 export const FIGURES_CHANGED_REFUSAL = refused('The amount you would get back has changed. Please check the new amount and confirm again.', 'refund_changed')
+
+/**
+ * W92fg2 (the W92fg report's noticed 10): the same as the Worker gives it, with the quote as it now stands
+ * (`details.quote`): staff took the towel off meanwhile, so £15 now. `BOOKING_FIGURES_CHANGED_BLOCKED`: one whose quote
+ * now says it can't be cancelled (less than 24 hours by then).
+ */
+export const BOOKING_FIGURES_CHANGED = { ...FIGURES_CHANGED_REFUSAL, quote: { ...BOOKING_QUOTE, storeCredit: 15 } }
+export const BOOKING_FIGURES_CHANGED_BLOCKED = { ...FIGURES_CHANGED_REFUSAL, quote: BOOKING_INSIDE_24_HOURS }
+
+/** W92fg2: an event booking's (its own reason, the same words), Jim's place now worth £20, so £40. */
+export const EVENT_FIGURES_CHANGED = {
+  ...refused('The amount you would get back has changed. Please check the new amount and confirm again.', 'figures_changed'),
+  quote: { ...EVENT_QUOTE, storeCredit: 40 },
+}
 
 /** While `customer_cancels` is off (the quote's route refuses as the cancel's does). */
 export const CANCELS_OFF = refused('Cancelling online isn’t available at the moment. Please get in touch and we’ll help.', 'customer_cancels_off')

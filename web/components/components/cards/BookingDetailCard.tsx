@@ -25,7 +25,8 @@ import { PurchasePicture } from './PurchaseCard'
  * under them (the waiver note and Add Guest, Add Add-on, the cut-off note) is each change's own slice's, and goes in
  * the section's column, 16px under its rows (`under`, by the section's key), with no other change to the card. W92e:
  * the WaiverNote with Resend waiver email, under Who's coming. W92f: the note under the buttons (Figma's CardFooter: the
- * buttons, then 16px on its words in Copy 12 Text/Muted Primary), `footnote`.
+ * buttons, then 16px on its words in Copy 12 Text/Muted Primary), `footnote`; W92fg2 (WQ218): words with a link in them
+ * too (the page's: "contact us").
  */
 export function BookingDetailCard({
   view,
@@ -40,8 +41,8 @@ export function BookingDetailCard({
   actions?: ReactNode
   /** What goes under a section's rows, by the section's key. */
   under?: Partial<Record<DetailSectionView['key'], ReactNode>>
-  /** W92f: the words under its buttons ("You can cancel until …"); null with none. */
-  footnote?: string | null
+  /** W92f: the words under its buttons ("You can cancel until …"); null with none. W92fg2: a link may be among them. */
+  footnote?: ReactNode
 }) {
   return (
     <article data-booking-detail={view.type} className="@container rounded-s bg-surface-card p-16">

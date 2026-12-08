@@ -40,6 +40,7 @@ export const UPCOMING_BOOKING: CustomerBookingDetail = {
   cutoffs: { moveOrCancel: '2026-11-11T08:00:00+00:00', addOns: '2026-11-12T06:00:00+00:00' },
   offers: { move: true, cancel: true, addOns: true },
   cameBack: null,
+  cancelClosed: null,
 }
 
 /** Upcoming: Figma's second card (six people, every waiver signed, two towels, £231.00), on a day of its own. */
@@ -132,9 +133,15 @@ export const JUST_CANCELLED_BOOKING: CustomerBookingDetail = {
 
 /**
  * W92f: UPCOMING_BOOKING read again once less than 24 hours are left (the popup's quote said so): Cancel is no longer
- * offered; add-ons still are, up to 2 hours before.
+ * offered; add-ons still are, up to 2 hours before. W92fg2 (WQ218): the Worker says why (its 24 hours alone).
  */
-export const INSIDE_24_HOURS_BOOKING: CustomerBookingDetail = { ...UPCOMING_BOOKING, offers: { move: false, cancel: false, addOns: true } }
+export const INSIDE_24_HOURS_BOOKING: CustomerBookingDetail = { ...UPCOMING_BOOKING, offers: { move: false, cancel: false, addOns: true }, cancelClosed: 'within_24_hours' }
+
+/**
+ * W92fg2: UPCOMING_BOOKING checked in on the day (not drawn): nothing more is offered, and the Worker gives no reason
+ * (WQ218's note is for the cut-off alone).
+ */
+export const CHECKED_IN_BOOKING: CustomerBookingDetail = { ...UPCOMING_BOOKING, offers: { move: false, cancel: false, addOns: false }, cancelClosed: null }
 
 /** Not drawn (G8): a booking waiting for a payment (its membership's renewal failed), with its pay-by time. */
 export const PAYMENT_NEEDED_BOOKING: CustomerBookingDetail = {
@@ -192,6 +199,7 @@ export const UPCOMING_EVENT: CustomerEventBookingDetail = {
   // W92f: all £45.00 would go back as store credit.
   cancelStoreCredit: '45.00',
   cameBack: null,
+  cancelClosed: null,
 }
 
 /** Figma's second event card: one place, £0.00 (W92a report: shown as "£0"). An event that asks no waiver. */
@@ -253,8 +261,11 @@ export const JUST_CANCELLED_EVENT: CustomerEventBookingDetail = {
   cameBack: { storeCredit: '45.00' },
 }
 
-/** W92f: UPCOMING_EVENT read again once its cut-off has passed (the popup's quote said so): Cancel is no longer offered. */
-export const AFTER_CUTOFF_EVENT: CustomerEventBookingDetail = { ...UPCOMING_EVENT, offers: { cancel: false }, cancelStoreCredit: null }
+/**
+ * W92f: UPCOMING_EVENT read again once its cut-off has passed (the popup's quote said so): Cancel is no longer offered.
+ * W92fg2 (WQ218): the Worker says why (its cut-off alone).
+ */
+export const AFTER_CUTOFF_EVENT: CustomerEventBookingDetail = { ...UPCOMING_EVENT, offers: { cancel: false }, cancelStoreCredit: null, cancelClosed: 'after_cutoff' }
 
 /** As `listed`, for an event booking. */
 function listedEvent({ eventBookingId, name, sanityEventId, startsAt, endsAt, places, waivers, paid, tag, calendar }: CustomerEventBookingDetail): CustomerEventBooking {

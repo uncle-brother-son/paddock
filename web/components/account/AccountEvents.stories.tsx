@@ -12,7 +12,18 @@ import type { OrderPictures } from '@/lib/confirmation/pictures'
 import { AccountEventBooking } from './AccountBookingDetail'
 import { AccountEvents } from './AccountLists'
 import { AccountShell } from './AccountShell'
-import { answered, FREE_EVENT, NO_UPCOMING_EVENTS, PAST_EVENT, SAMPLE_ACCOUNT_PICTURES, SAMPLE_EVENT_BOOKINGS, SAMPLE_INTROS, UPCOMING_EVENT } from './sample-bookings'
+import {
+  AFTER_CUTOFF_EVENT,
+  answered,
+  FREE_EVENT,
+  JUST_CANCELLED_EVENT,
+  NO_UPCOMING_EVENTS,
+  PAST_EVENT,
+  SAMPLE_ACCOUNT_PICTURES,
+  SAMPLE_EVENT_BOOKINGS,
+  SAMPLE_INTROS,
+  UPCOMING_EVENT,
+} from './sample-bookings'
 import { NO_WRITES, SENT, SWITCHED_OFF } from './sample-writes'
 
 // W92a: the account's Events (Figma 02 Designs - Stage 1, Light: Upcoming 1061:7347, Past 1110:13775, No upcoming
@@ -336,6 +347,53 @@ export const EventPast: Story = {
 export const EventPastMobile: Story = {
   name: 'Event booking, Past, on a phone',
   ...shown('/account/events/event-booking-3', detail(PAST_EVENT), 'mobile'),
+}
+
+/**
+ * W92fg2 (WQ218, not drawn): the event's cut-off has passed, nothing else stopping a cancel. Cancel event booking is no
+ * longer there; in its note's place (16 under the buttons, as "You can cancel until …") the words say the booking can no
+ * longer be cancelled online, "contact us" a link to the Contact page. Jim's waiver is still to come: that part stays.
+ */
+export const EventAfterCutoff: Story = {
+  name: 'Event booking, after its cut-off (not drawn)',
+  ...shown('/account/events/event-booking-1', detail(AFTER_CUTOFF_EVENT)),
+  play: async ({ canvas, canvasElement }) => {
+    await fontIn(await canvas.findByRole('heading', { level: 1, name: 'Aufguss Session with Henry' }))
+    const card = canvasElement.querySelector('[data-booking-detail="event"]') as HTMLElement
+    const actions = card.querySelector('[data-detail-actions]') as HTMLElement
+    await expect([...actions.children].map((press) => press.textContent)).toEqual(['Add to calendar', 'View Order'])
+    const note = card.querySelector('[data-detail-note]') as HTMLElement
+    await expect(note).toHaveTextContent(/^The cut-off for cancelling has passed, so this booking can no longer be cancelled online\. Please contact us if you need help\.$/)
+    await expect(gap(actions, note)).toBe(16)
+    const contact = within(note).getByRole('link', { name: 'contact us' })
+    await expect(contact).toHaveAttribute('href', '/contact')
+    await expect([getComputedStyle(contact).fontSize, getComputedStyle(contact).color]).toEqual([getComputedStyle(note).fontSize, getComputedStyle(note).color])
+    await expect(canvas.getByText('(Waiting on waiver)')).toBeVisible()
+  },
+}
+
+/**
+ * Not drawn: an event booking once cancelled. Tagged Cancelled, under Past; what came back last under Payment. W92fg2
+ * (WQ219): each place says who and what it cost, nothing of its waivers (it said "Both waivers accepted" and "Waiting on
+ * waiver"); no Resend waiver email, no WaiverNote, no note under the buttons.
+ */
+export const EventCancelled: Story = {
+  name: 'Event booking, Cancelled (not drawn)',
+  ...shown('/account/events/event-booking-1', detail(JUST_CANCELLED_EVENT)),
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Aufguss Session with Henry' })
+    await expect(canvas.getByText('Cancelled')).toBeVisible()
+    await expect(canvas.getByRole('link', { name: 'Back to events' })).toHaveAttribute('href', '/account/events?tab=past')
+    const section = canvasElement.querySelector('[data-detail-section="people"]') as HTMLElement
+    const people = within(section)
+    await expect(people.getAllByRole('listitem').map((place) => place.textContent)).toEqual(['Your place - Member price£20', 'Jim Test£25'])
+    await expect(people.queryByText(/waiver|sign/i)).toBeNull()
+    await expect(section.querySelector('[data-waiver-note]')).toBeNull()
+    await expect(canvas.queryByRole('button', { name: /resend/i })).toBeNull()
+    const payment = within(canvasElement.querySelector('[data-detail-section="payment"]') as HTMLElement)
+    await expect(payment.getByText('Added to your store credit')).toBeVisible()
+    await expect(canvasElement.querySelector('[data-detail-note]')).toBeNull()
+  },
 }
 
 /**

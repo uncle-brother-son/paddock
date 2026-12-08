@@ -34,6 +34,10 @@
 // as the Store credit page counts it, a session credit given back, add-on credits; never a card refund: the brief asks
 // for store credit and credits), and an event booking's page what its cancel would add to store credit now
 // (`cancelStoreCredit`, the cancel's own figure).
+//
+// W92fg2 (WQ218): when the only reason Cancel isn't offered is that the cut-off has passed, the read says so
+// (`cancelClosed`, in the website cancel's own reason: `within_24_hours`, `after_cutoff`), by the same first cut as the
+// offer: the page says why, with no clock of its own.
 import 'server-only'
 import type { CustomerBooking, CustomerBookingDetail, CustomerBookingsOutput, CustomerEventBooking, CustomerEventBookingDetail, CustomerEventBookingsOutput } from '@/contracts'
 import type { Queryable } from '@/server/db'
@@ -360,6 +364,9 @@ export async function readCustomerBooking(db: Queryable, bookingId: string, cust
   const before = (hours: number): boolean => open && !startsWithinRealHours(row.start_time, hours)
   // W92f: what came back, on a cancelled booking only.
   const cameBack = booking.tag === 'cancelled' ? (await db.query<CameBackRow>(CAME_BACK_SQL, [bookingId, customerId]))[0] : undefined
+  // W92fg2 (WQ218): Cancel isn't offered only because its 24 hours have begun: a confirmed booking still to come, not
+  // checked in, by the same test as the offer (the website cancel's own reason for it). Anything else says nothing.
+  const cancelClosed = booking.tag === 'upcoming' && open && !before(MOVE_OR_CANCEL_HOURS) ? 'within_24_hours' : null
   return {
     ...booking,
     places,
@@ -367,6 +374,7 @@ export async function readCustomerBooking(db: Queryable, bookingId: string, cust
     cutoffs: { moveOrCancel: facts.move_or_cancel_until, addOns: facts.add_ons_until },
     offers: { move: before(MOVE_OR_CANCEL_HOURS) && booking.type === 'public', cancel: before(MOVE_OR_CANCEL_HOURS), addOns: before(ADD_ONS_HOURS) },
     cameBack: cameBack ? cameBackOf(cameBack) : null,
+    cancelClosed,
   }
 }
 
@@ -531,8 +539,10 @@ export async function readCustomerEventBooking(db: Queryable, eventBookingId: st
   const quote = asked?.quote ?? null
   const booking = eventBookingOf(row)
   // WQ196: whole booking only. The event's own answer (Q43), on a booking still confirmed, with no place checked in.
-  const cancel =
-    booking.tag === 'upcoming' && row.status === 'confirmed' && !row.checked_in && quote?.['ok'] === true && quote['before_cutoff'] === true && quote['event_cancelled'] !== true
+  const open = booking.tag === 'upcoming' && row.status === 'confirmed' && !row.checked_in && quote?.['ok'] === true && quote['event_cancelled'] !== true
+  const cancel = open && quote?.['before_cutoff'] === true
+  // W92fg2 (WQ218): Cancel isn't offered only because the event's cut-off has passed (the website cancel's own reason).
+  const cancelClosed = open && quote?.['before_cutoff'] === false ? 'after_cutoff' : null
   // W92f: what came back, on a cancelled event booking only.
   const cameBack = booking.tag === 'cancelled' ? (await db.query<{ store_credit: string | null }>(EVENT_CAME_BACK_SQL, [eventBookingId, customerId]))[0] : undefined
   // W92e: Resend waiver email on a confirmed booking of an event still to come, as the waiver email rule sends it
@@ -557,5 +567,6 @@ export async function readCustomerEventBooking(db: Queryable, eventBookingId: st
     offers: { cancel },
     cancelStoreCredit: cancel ? (asked?.value ?? null) : null,
     cameBack: cameBack ? { storeCredit: cameBack.store_credit } : null,
+    cancelClosed,
   }
 }

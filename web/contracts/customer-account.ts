@@ -180,6 +180,14 @@ export const customerBookingDetailSchema = customerBookingSchema.extend({
   cameBack: z
     .strictObject({ storeCredit: money.nullable(), credit: z.enum(['membership_credit', 'session_pass_credit']).nullable(), addOnCredits: z.number().int() })
     .nullable(),
+  /**
+   * W92fg2 (WQ218): why Cancel isn't offered, when the only reason is that its cut-off has passed, in the website
+   * cancel's own reason (`within_24_hours`: a confirmed booking still to come, not checked in, less than 24 real hours
+   * before its start), by the same first cut as `offers.cancel`. The page then says it can no longer be cancelled
+   * online, with a way to get in touch. Null while Cancel is offered, and for any other reason (cancelled, past,
+   * Payment needed, checked in, not confirmed).
+   */
+  cancelClosed: z.enum(['within_24_hours']).nullable(),
 })
 export type CustomerBookingDetail = z.infer<typeof customerBookingDetailSchema>
 
@@ -266,6 +274,14 @@ export const customerEventBookingDetailSchema = customerEventBookingSchema.exten
    * session booking). Null on an event booking that isn't cancelled.
    */
   cameBack: z.strictObject({ storeCredit: money.nullable() }).nullable(),
+  /**
+   * W92fg2 (WQ218): why Cancel isn't offered, when the only reason is that the event's cut-off has passed, in the
+   * website cancel's own reason (`after_cutoff`: a confirmed booking of an event still to come and not called off, no
+   * place checked in, Q43's function saying its cut-off is behind it). The page then says it can no longer be cancelled
+   * online, with a way to get in touch. Null while Cancel is offered, and for any other reason (cancelled, past, a place
+   * checked in, anything the function refuses).
+   */
+  cancelClosed: z.enum(['after_cutoff']).nullable(),
 })
 export type CustomerEventBookingDetail = z.infer<typeof customerEventBookingDetailSchema>
 
@@ -849,7 +865,8 @@ export type CustomerMembershipKeepOutput = z.infer<typeof customerMembershipKeep
  * which is put back); `figures_changed`: the day or the payments are no longer what the customer confirmed (`quote`: as
  * they now are), nothing changed; `try_again` (W92fg-fixes, the W92fg review's S1): a cancel or keep the database rolled
  * back (a lock or statement timeout, a write it refused), nothing changed, a definite refusal so the page's next press has
- * a new key (only a COMMIT with no answer, or a failure after the change committed, stays INTERNAL).
+ * a new key (only a COMMIT with no answer, or a failure after the change committed, stays INTERNAL). W92fg2 (F-2): a
+ * cancel's read before Stripe writes nothing, so any database failure there is `try_again`, its COMMIT unanswered too.
  */
 export const CUSTOMER_MEMBERSHIP_REFUSALS = [
   'switched_off',

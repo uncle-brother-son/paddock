@@ -1,13 +1,14 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 
 import { BookingDetailCard } from '@/components/components/cards/BookingDetailCard'
 import { ToastHost, useToast, type ToastMessage } from '@/components/components/feedback/Toast'
 import { BackLink } from '@/components/ui/navigation/BackLink'
+import { TextLink } from '@/components/ui/TextLink'
 import { ACCOUNT_ASKS, type AccountAsks } from '@/lib/account/api'
 import { bookingDetail, eventBookingDetail, pictureAskOf, pictureFor, resendWaiverWords, waiverNoteWords, type BookingDetailView, type WaiverResendView } from '@/lib/account/bookings'
-import { bookingCancelOf, bookingNoteOf, cancelCallsOf, cancelledToast, eventCancelOf, eventNoteOf, type CancelDoneView, type CancelView } from '@/lib/account/cancel'
+import { bookingCancelOf, bookingNoteOf, cancelCallsOf, cancelledToast, eventCancelOf, eventNoteOf, type CancelDoneView, type CancelView, type NoteView } from '@/lib/account/cancel'
 import { SECTION_PAGES } from '@/lib/account/sections'
 import { ACCOUNT_DETAILS_COPY, ACCOUNT_BOOKINGS_COPY as COPY } from '@/lib/account/words'
 import { ACCOUNT_WRITES, type AccountWrites } from '@/lib/account/writes'
@@ -58,10 +59,27 @@ function WaiverNote({ resends, event, token, writes, show }: PressProps & { rese
   )
 }
 
+/**
+ * W92fg2 (WQ218): the note's words, the note's own text as before, a part with an address a link in running text (Link
+ * 12 in the note's Copy 12: "contact us"), with room either side for its keyboard ring as RichText's links have (WQ189:
+ * 2px before, none at the start; after, 4px before a full stop or comma, 2px otherwise).
+ */
+function NoteWords({ note }: { note: NoteView }) {
+  return note.map((part, index) =>
+    part.href ? (
+      <TextLink key={`${index}:${part.words}`} href={part.href} size={12} room={{ before: index > 0 ? 2 : 0, after: /^[.,]/.test(note[index + 1]?.words ?? '') ? 4 : 2 }}>
+        {part.words}
+      </TextLink>
+    ) : (
+      <Fragment key={`${index}:${part.words}`}>{part.words}</Fragment>
+    )
+  )
+}
+
 /** W92f: the page's Cancel press while it is offered (lib/account/cancel.ts), and the note under the card's buttons. */
 type CancelProps = {
   cancel: CancelView | null
-  footnote: string | null
+  footnote: NoteView | null
   /** Reads the booking again with the page left as it is meanwhile: after a cancel, or when the popup finds it changed. */
   refresh: () => void
 }
@@ -78,7 +96,8 @@ type CancelProps = {
  * W92f: Cancel opens the Cancel booking popup (CancelPopup). Once the cancel has gone through the popup closes, the
  * toast says what came back, the booking is read again (the page as it was until the answer comes: then Cancelled, with
  * what came back under Payment) and the card's heading takes the focus (the Cancel button that had it goes). The toast
- * host is outside the card, so it stays while the booking is read again.
+ * host is outside the card, so it stays while the booking is read again. W92fg2 (WQ218): once only its cut-off stops
+ * Cancel, the note in the same place says it can no longer be cancelled online, "contact us" a link to the Contact page.
  */
 function DetailPage({
   words,
@@ -164,7 +183,7 @@ function DetailPage({
                 </>
               ) : null
             }
-            footnote={footnote}
+            footnote={footnote ? <NoteWords note={footnote} /> : null}
           />
         </div>
       ) : (

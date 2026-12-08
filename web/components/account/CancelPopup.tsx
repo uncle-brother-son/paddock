@@ -10,7 +10,7 @@ import { BigButton, BigSecondaryButton } from '@/components/ui/buttons/Button'
 import { Overlay } from '@/components/ui/media/Overlay'
 import { BusyNote } from '@/components/ui/Spinner'
 import { usePopup } from '@/components/ui/usePopup'
-import { cancelNote, cancelRows, FIGURES_CHANGED, toldOf, type CancelCalls, type CancelDoneView, type CancelQuoteView, type CancelView } from '@/lib/account/cancel'
+import { cancelNote, cancelRows, changedQuoteOf, FIGURES_CHANGED, toldOf, type CancelCalls, type CancelDoneView, type CancelQuoteView, type CancelView } from '@/lib/account/cancel'
 import { ACCOUNT_CANCEL_COPY as WORDS } from '@/lib/account/words'
 
 import { loginToken, useAccountPress } from './useAccountPress'
@@ -49,7 +49,8 @@ type CancelPopupProps = {
  *
  * Opening asks the Worker what the cancel would give now (its quote: a read), Cancel booking showing the loading ring
  * meanwhile. Cancel booking sends the cancel with its press key and the store credit shown (Q18): if that has changed,
- * the Worker refuses, its words say so over the new figures, to confirm again. Any other refusal is shown in the
+ * the Worker refuses, its words say so over the new figures (W92fg2: the ones its refusal gives, else asked again), to
+ * confirm again. Any other refusal is shown in the
  * Worker's words, with Keep booking alone, and the page reads the booking again. No answer keeps the press's key, so
  * pressing again gets what the Worker did (never a second cancel).
  *
@@ -137,8 +138,12 @@ export function CancelPopup({ open, view, calls, token = loginToken, onClose, on
     if (result === null) return
     if (result.kind === 'done') return onCancelled(result.answer)
     if (result.kind === 'refused' && result.reason !== null && FIGURES_CHANGED.has(result.reason)) {
+      // W92fg2 (the W92fg report's noticed 10, as the membership's popup): the new figures the refusal gives, at once;
+      // asked again only when it gives none. New figures that can't be cancelled say why, as a quote's would.
+      const fresh = changedQuoteOf(view.kind, result)
+      if (fresh !== null && fresh.blocked !== null) return setStep({ kind: 'refused', words: fresh.blocked })
       setChanged(result.message)
-      return askAgain()
+      return fresh ? setStep({ kind: 'quote', quote: fresh }) : askAgain()
     }
     if (result.kind === 'refused') return setStep({ kind: 'refused', words: result.message })
     setPressError(WORDS.noAnswer)

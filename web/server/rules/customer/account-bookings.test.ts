@@ -768,3 +768,73 @@ describe('W92e: Resend waiver email on a session booking (the place read, resend
     for (const id of [over, cancelled]) expect((await flags(id)).map(([, resend]) => resend)).toEqual([false, false])
   })
 })
+
+describe('W92fg2 (WQ218): cancelClosed, when the cut-off alone stops Cancel (the page then says so, with a way to get in touch)', () => {
+  // A customer of their own, so Sam's lists above never see these, each booking on a day of its own.
+  const WYN = '44000000-0000-4000-8000-00000092f201'
+  let wyn = ''
+
+  beforeAll(async () => {
+    await database.pg.exec(`RESET ROLE; INSERT INTO auth.users (id) VALUES ('${WYN}'); SET ROLE paddock_worker;`)
+    wyn = await fixtures.customer(db, { first_name: 'Wyn', last_name: 'Late', email: 'w92fg2-wyn@example.com', auth_user_id: WYN })
+  })
+
+  /** A session booking's page read at `moment`: its tag, whether Cancel is offered, and why not. */
+  const bookingAt = async (id: string, moment: string) => {
+    at(moment)
+    const detail = data(await bookingAs(id, WYN))
+    expect(customerBookingDetailSchema.safeParse(detail).success).toBe(true)
+    return [detail.tag, detail.offers.cancel, detail.cancelClosed]
+  }
+  /** The same for an event booking's page. */
+  const eventAt = async (id: string, moment: string) => {
+    at(moment)
+    const detail = data(await eventBookingAs(id, WYN))
+    expect(customerEventBookingDetailSchema.safeParse(detail).success).toBe(true)
+    return [detail.tag, detail.offers.cancel, detail.cancelClosed]
+  }
+
+  it("a session: none while Cancel is offered, `within_24_hours` from the second after its cut-off until it starts (a private booking too); none checked in, at Payment needed, not confirmed, cancelled or past", async () => {
+    const soon = await booking(wyn, '2026-11-24T10:00:00', [{ name: 'Wyn Late' }], { price_paid: '20.00' })
+    expect(await bookingAt(soon, '2026-11-23T10:00:00Z')).toEqual(['upcoming', true, null])
+    expect(await bookingAt(soon, '2026-11-23T10:00:01Z')).toEqual(['upcoming', false, 'within_24_hours'])
+    expect(await bookingAt(soon, '2026-11-24T09:59:59Z')).toEqual(['upcoming', false, 'within_24_hours'])
+    expect(await bookingAt(soon, '2026-11-24T10:00:00Z')).toEqual(['past', false, null])
+    const hire = await booking(wyn, '2026-11-30T10:00:00', [{ name: 'Wyn Late' }], { price_paid: '60.00' }, 60, privateHire)
+    expect(await bookingAt(hire, '2026-11-29T22:00:00Z')).toEqual(['upcoming', false, 'within_24_hours'])
+    const checkedIn = await booking(wyn, '2026-11-26T10:00:00', [{ name: 'Wyn Late', signed: true }], { price_paid: '20.00', checked_in_at: '2026-11-26T09:40:00Z' })
+    expect(await bookingAt(checkedIn, '2026-11-26T09:45:00Z')).toEqual(['upcoming', false, null])
+    const owing = await booking(wyn, '2026-11-27T10:00:00', [{ name: 'Wyn Late' }], { status: 'payment_needed', payment_due_by: '2026-11-27T08:00:00Z' })
+    expect(await bookingAt(owing, '2026-11-26T22:00:00Z')).toEqual(['payment_needed', false, null])
+    const pending = await booking(wyn, '2026-11-28T10:00:00', [{ name: 'Wyn Late' }], { status: 'pending', price_paid: '20.00' })
+    expect(await bookingAt(pending, '2026-11-27T22:00:00Z')).toEqual(['upcoming', false, null])
+    const cancelled = await booking(wyn, '2026-11-29T10:00:00', [{ name: 'Wyn Late' }], { status: 'cancelled', price_paid: '20.00', cancelled_at: '2026-11-20T10:00:00Z' })
+    expect(await bookingAt(cancelled, '2026-11-28T22:00:00Z')).toEqual(['cancelled', false, null])
+  })
+
+  it("an event: none while Cancel is offered, `after_cutoff` from its cut-off until it starts (none past); with no cut-off (Q43: its start), never; none with a place checked in, on a booking not confirmed or cancelled, or an event called off", async () => {
+    const event = (name: string, starts: string, row: Record<string, unknown> = {}) =>
+      fixtures.event(db, { name, starts_at: `${starts}Z`, ends_at: new Date(new Date(`${starts}Z`).getTime() + 7_200_000).toISOString(), refund_cutoff_at: null, active: false, ...row })
+    const eventBooking = async (eventId: string, row: Record<string, unknown> = {}, checkedInAt: string | null = null): Promise<string> => {
+      const id = await insert(db, 'event_bookings', { event_id: eventId, customer_id: wyn, places: 1, status: 'confirmed', price_paid: '30.00', ...row })
+      await insert(db, 'event_attendees', { event_booking_id: id, attendee_type: 'account_holder', name: 'Wyn Late', date_of_birth: EVENT_BIRTHDAY, unit_price: '30.00', price_level: 'public', checked_in_at: checkedInAt })
+      return id
+    }
+    const smoke = await eventBooking(await event('Smoke Ritual', '2026-12-20T18:00:00', { refund_cutoff_at: '2026-12-18T18:00:00Z' }))
+    expect(await eventAt(smoke, '2026-12-18T17:59:59Z')).toEqual(['upcoming', true, null])
+    expect(await eventAt(smoke, '2026-12-18T18:00:00Z')).toEqual(['upcoming', false, 'after_cutoff'])
+    expect(await eventAt(smoke, '2026-12-20T17:59:59Z')).toEqual(['upcoming', false, 'after_cutoff'])
+    expect(await eventAt(smoke, '2026-12-20T18:00:00Z')).toEqual(['past', false, null])
+    const open = await eventBooking(await event('Open Evening', '2026-12-22T10:00:00'))
+    expect(await eventAt(open, '2026-12-22T09:59:59Z')).toEqual(['upcoming', true, null])
+    expect(await eventAt(open, '2026-12-22T10:00:00Z')).toEqual(['past', false, null])
+    const doors = await eventBooking(await event('Doors Early', '2026-12-21T18:00:00', { refund_cutoff_at: '2026-12-19T18:00:00Z' }), {}, '2026-12-21T17:50:00Z')
+    expect(await eventAt(doors, '2026-12-21T17:55:00Z')).toEqual(['upcoming', false, null])
+    const held = await eventBooking(await event('Held Night', '2026-12-23T18:00:00', { refund_cutoff_at: '2026-12-21T18:00:00Z' }), { status: 'pending' })
+    expect(await eventAt(held, '2026-12-22T12:00:00Z')).toEqual(['upcoming', false, null])
+    const gone = await eventBooking(await event('Gone Night', '2026-12-24T18:00:00', { refund_cutoff_at: '2026-12-22T18:00:00Z' }), { status: 'cancelled', cancelled_at: '2026-12-01T10:00:00Z' })
+    expect(await eventAt(gone, '2026-12-23T12:00:00Z')).toEqual(['cancelled', false, null])
+    const calledOff = await eventBooking(await event('Off Night', '2026-12-26T18:00:00', { refund_cutoff_at: '2026-12-24T18:00:00Z', cancelled_at: '2026-12-01T10:00:00Z', cancel_reason: STAFF_REASON }))
+    expect(await eventAt(calledOff, '2026-12-25T12:00:00Z')).toEqual(['cancelled', false, null])
+  })
+})
