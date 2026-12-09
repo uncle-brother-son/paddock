@@ -5485,7 +5485,7 @@ Brief W93d. **No migration. No contract change** (the bag's reason `amount_not_a
 the staff app's workerContracts.ts is as it was). No new kind.
 
 - **WQ237: the live domain is `thepaddockwellnessclub.co.uk`**, bare (`www.` redirects to it), in place of WQ2's
-  `thepaddockwellness.co.uk`, which nothing spells now. One constant decides the rest: `LIVE_HOST` in `lib/site.ts`.
+  (the same name without `club`), which nothing spells now. One constant decides the rest: `LIVE_HOST` in `lib/site.ts`.
   From it: `SITE_URL` (`app/layout.tsx`'s `metadataBase`; and the emails' default site, `server/email/resend.ts`
   `siteOrigin`, when `EMAIL_SITE_URL` is unset or isn't an https origin), `isLiveHost` (`lib/seo/robots.ts`; the
   design grid's overlay) and `LIVE_HOST_RULE` (`next.config.ts`'s no-index rule). Two places spell the domain
