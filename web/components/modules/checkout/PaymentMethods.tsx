@@ -35,7 +35,12 @@ export type PaymentMethodsProps = {
   device: 'desktop' | 'mobile'
   /** The saved card (signed in, W89b's details / the quote's `savedCard`), or none. */
   savedCard: { brand: string | null; last4: string | null } | null
-  payWith: PayWith
+  /**
+   * The way chosen. W92i3 (WQ229): null, none yet (the account's Update card popup while it asks what there is to
+   * pay): the ways are offered with none chosen, and nothing a way asks for (the card's fields, a wallet's line) is
+   * drawn. The checkout always gives one.
+   */
+  payWith: PayWith | null
   onPayWith: (payWith: PayWith) => void
   /** The card's own two fields (Name on card, Postcode: the page's, W89a plan L8); the card's number, expiry and code are Stripe's. */
   cardName: string

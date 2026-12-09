@@ -5427,3 +5427,53 @@ W92i left them, both still off.
   `components/account/AccountCard.stories.tsx` (saved, not ready yet, then "Pay £45"; the popup over a page that can't
   be read, on both pages; the saved card chosen first and New Card second; a choice made while the quote is read
   kept) and `AccountMembership.stories.tsx` (no card saved: "Add card").
+
+## The card popup's polish: `card_not_usable`, no way chosen while the quote is read, the no-card words (W92i3)
+
+Brief W92i3: WQ229, WQ230, and the W92i2 report's noticed 6, 9 and 12. **No migration.** Contracts: `card_not_usable`
+added, last, to `CUSTOMER_PAYMENT_REFUSALS` (`contracts/customer-account.ts`; the staff app's workerContracts.ts
+regenerated, types only). No new kind: `customer_cards` and `customer_payments` are as they were, both still off.
+
+- **`card_not_usable`: R4 with no card save in hand, in its own words** (`customer/payment-retry.ts`, `quoteNow`;
+  `customer/payment-words.ts`, `cardNotUsable`, `CARD_NOT_USABLE`). W47r's guard says one thing (`card_not_moved`:
+  the saved card isn't the subscription's card) for two cases, and W92i2 told them apart only by the amount: a save of
+  the customer's in hand (waiting helps) and none (the subscription has another card, or none of its own, and nobody
+  is moving it: waiting changes nothing). Both were given `card_not_ready`'s "We’re still setting up your card with
+  our payment provider. Please try again in a few minutes.", which is untrue of the second. `quoteNow` now puts
+  `card_not_usable` in `card_not_ready`'s place when the rule said `card_not_moved` and `cardSaveInHand` says none is:
+  "Your saved card can’t be used for this payment. Add a card to pay." (The rule's other card reason, `card_step_open`,
+  is a save in hand by itself: `card_not_ready` and no amount, with no second read of the steps, which W92i2 made and
+  which could, between the two reads, name the amount for a card whose step had just closed.) The quote names the
+  amount with it (`aCardSaveFixes`: `no_saved_card` or
+  `card_not_usable`), as W92i2's S1 did; `card_not_ready` now always means a save is in hand, and never comes with an
+  amount. The press goes by the same decision (`payOwnFailedRenewal` step 2 throws what `quoteNow` blocked: 409
+  CONFLICT, nothing sent, no record), so the quote and the press never differ. Unchanged: a card that changes under
+  the press's own locks (P1, P2: `card_not_moved` or `card_step_open` thrown by the rule) is still `card_not_ready`
+  (`paymentRefusalWords`): a change in that moment is a save in progress. What it guards is unchanged: the old card is
+  never charged.
+- **The website** (not rules):
+  - `card_not_usable` (`lib/account/card-pay.ts`, `A_CARD_SAVE_ANSWERS`): answered by the popup itself, as
+    `no_saved_card` is: "Save card and pay £45", and the Worker's words aren't shown over that button. A press refused
+    so shows them.
+  - WQ229 (`lib/account/card-pay.ts`, `wayChosen`; `components/account/CardPopup.tsx`;
+    `components/modules/checkout/PaymentMethods.tsx`, `payWith` may be null): on a failed renewal, while the opening
+    quote is read a quiet "Checking your payment…" stands where the confirm line will, and on Update card (a card is
+    saved, which the quote may say can pay) no way to pay is chosen for the customer: the ways to give a card are
+    offered with none chosen and no card's fields. The popup takes its shape once, from the answer: the saved card
+    chosen (WQ227), or New Card with its fields. Add card (no card saved, so none for the quote to choose) opens on a
+    card's fields as before, and doesn't change shape at all. A way the customer picks meanwhile is chosen at once and
+    kept (WQ227's rule). The W92i2 report's noticed 9: any press among the ways to pay
+    counts as the customer's doing (a pointer-down on their box), so a tap that gives nothing the focus and changes no
+    choice still keeps the saved card from being chosen for them.
+  - WQ230 (`lib/account/membership.ts`, `failedPaymentLines`; `lib/account/dashboard.ts`, `attentionCard`;
+    `lib/account/words.ts`, `addToKeep`): with no card saved the failed payment's note ends "Add a card to keep your
+    membership." (on the Membership card and the Dashboard) and the Dashboard's button reads "Add card", as the
+    Membership card's does (WQ228). All three follow the popup the press opens (`cardTurnOf`'s mode).
+- Tests: `customer/payment-retry.test.ts` (no card of its own in Stripe: `card_not_usable` on the quote and the press,
+  the words; S1's test: `card_not_usable` with the amount while nothing is in hand, `card_not_ready` with none while
+  the customer's own card step is open; the words and the reasons). The website's: `lib/account/card-pay.test.ts`
+  (`wayChosen`; `card_not_usable` answered by the popup; the samples), `lib/account/membership.test.ts` and
+  `lib/account/dashboard.test.ts` (WQ230), and the stories `components/account/AccountCard.stories.tsx` (while the
+  payment is checked: no way chosen, then the saved card, or New Card; a wallet or a card picked meanwhile kept; a press
+  among the ways; on a phone; from the Dashboard with no card: "Add card"), `AccountMembership.stories.tsx` and
+  `AccountDashboard.stories.tsx` (no card saved).

@@ -23,8 +23,18 @@ export const CUSTOMER_PAYMENT_WORDS = {
   membershipEnded: 'This membership has ended, so we can’t take this payment. Please get in touch and we’ll help.',
   /** No card is saved: the popup's own "Save card and pay" saves one first. */
   noSavedCard: 'You don’t have a saved card yet. Add a card to make this payment.',
-  /** R4: the saved card isn't the subscription's card yet, or a card step is still open. The old card is never charged. */
+  /**
+   * R4: a card save of the customer's is still in hand (a card step is open: the saved card isn't the subscription's
+   * card yet, or its move has no clear answer). The old card is never charged. W92i3: said only while such a save is in
+   * hand, when waiting does help (payment-retry.ts, `quoteNow`); with none, `cardNotUsable`.
+   */
   cardNotReady: 'We’re still setting up your card with our payment provider. Please try again in a few minutes.',
+  /**
+   * W92i3 (the W92i2 report's noticed 6): R4 with no card save in hand: the saved card isn't the subscription's card
+   * (the subscription has another, or none of its own) and nobody is moving it, so waiting changes nothing; a card saved
+   * now is what pays it. The popup offers "Save card and pay" there and doesn't show these words; a press refused so does.
+   */
+  cardNotUsable: 'Your saved card can’t be used for this payment. Add a card to pay.',
   /** An earlier payment of this renewal is held with no clear end (W47r's `retry_held`). */
   stillConfirming: 'We’re still confirming your last payment with our payment provider. You don’t need to pay again.',
   /** Another change to the membership is in hand: a payment date change, or a cancel or undo step being sent. */
@@ -50,6 +60,12 @@ export const CUSTOMER_PAYMENT_WORDS = {
   /** The payment went through after the membership had ended (W47r-a's hold): a person refunds it. */
   paidAfterEnd: 'Your payment went through, but your membership had already ended. We’ll be in touch to refund it.',
 } as const
+
+/**
+ * W92i3: `card_not_ready` with no card save in hand, in its own reason and words. No reason of W47r's gives it by
+ * itself: payment-retry.ts (`quoteNow`) reads whether a save is in hand and puts this in `card_not_ready`'s place.
+ */
+export const CARD_NOT_USABLE: { reason: CustomerPaymentRefusalReason; message: string } = { reason: 'card_not_usable', message: CUSTOMER_PAYMENT_WORDS.cardNotUsable }
 
 /** The customer's reason and words for each of W47r's own reasons (a press's refusal, or the quote's `refusal`). */
 const BY_RULE_REASON: Readonly<Record<string, { reason: CustomerPaymentRefusalReason; message: string }>> = {

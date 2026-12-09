@@ -411,6 +411,40 @@ export const EveryAttentionMobile: Story = {
   },
 }
 
+/** WQ230 (W92i3), not drawn: the failed renewal with no card saved. */
+const FAILED_NO_CARD: CustomerDashboardOutput = { ...EVERY_ATTENTION, attention: EVERY_ATTENTION.attention.map((item) => (item.kind === 'payment_failed' ? { ...item, card: null } : item)) }
+const FAILED_NO_CARD_WORDS = 'We couldn’t take £45 on 12 November. We’ll try again on 13 November. Add a card to keep your membership.'
+
+/**
+ * WQ230 (W92i3), not drawn: a failed renewal with no card saved. There is none to update: the item's line ends "Add a
+ * card to keep your membership." and its button reads "Add card" (the Membership card's rule, WQ228; it opens Add
+ * card: AccountCard.stories.tsx). The other items are as they were.
+ */
+export const FailedNoCard: Story = {
+  name: 'A failed renewal with no card saved: Add card (WQ230, not drawn)',
+  ...shown(FAILED_NO_CARD),
+  play: async ({ canvasElement }) => {
+    await drawn(canvasElement)
+    const cards = all(canvasElement, '[data-attention-card]')
+    await expect([...(cards[0] as HTMLElement).querySelectorAll('h3, p')].map((part) => part.textContent)).toEqual(['Membership payment failed', FAILED_NO_CARD_WORDS])
+    await expect(cards.map((card) => [...card.querySelectorAll('button, a')].map((press) => press.textContent))).toEqual([['Add card'], [], ['Replace card'], ['Book a Session'], ['Keep my membership']])
+    await expect(within(cards[0] as HTMLElement).getByRole('button', { name: 'Add card' })).toBeVisible()
+  },
+}
+
+/** On a phone: the same words, the button under them; nothing scrolls sideways. */
+export const FailedNoCardMobile: Story = {
+  name: 'A failed renewal with no card saved, on a phone (WQ230, not drawn)',
+  ...shown(FAILED_NO_CARD, 'mobile'),
+  play: async ({ canvasElement }) => {
+    await drawn(canvasElement)
+    const failed = the(canvasElement, '[data-attention-card="payment_failed"]')
+    await expect(within(failed).getByText(FAILED_NO_CARD_WORDS)).toBeVisible()
+    await expect(gap(the(failed, '[data-attention-words]'), within(failed).getByRole('button', { name: 'Add card' }))).toBe(16)
+    await noSidewaysScroll()
+  },
+}
+
 /** As drawn once built: Update card (••••1234) and Replace card (W92h: built), Pay now (not built), Keep my membership (W92g: built), each at the card's right. */
 export const EveryAttentionAsDrawn: Story = {
   name: 'Every attention item, the presses as drawn (not all built)',

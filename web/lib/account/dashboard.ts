@@ -140,15 +140,19 @@ export function attentionCard(item: CustomerAttention, presses: DashboardPresses
   /** W92h: a press that opens the card popup; W92i: as `opens` says. */
   const cardPress = (built: boolean, label: string, opens: CardPopupTurn): AttentionActionView | null => (built ? { kind: 'card', label, opens } : null)
   switch (item.kind) {
-    case 'payment_failed':
+    case 'payment_failed': {
+      const opens = cardTurnOf(item, presses.membership)
       return {
         key: `payment-failed-${item.membershipId}`,
         kind: item.kind,
         title: COPY.membershipPaymentFailed,
         // The Membership card's first line (what wasn't taken, Stripe's next try); its bookings to pay are items of their own.
-        message: failedPaymentLines(item.paymentFailed, presses.membership)[0] ?? '',
-        action: cardPress(presses.membership.updateCard, MEMBERSHIP.updateCard(item.card?.last4 ?? null), cardTurnOf(item, presses.membership)),
+        message: failedPaymentLines(item.paymentFailed, presses.membership, opens.mode)[0] ?? '',
+        // WQ230 (W92i3), the Membership card's rule (WQ228): the button reads what its press opens: "Add card" when no
+        // card is saved, "Update card (••••1234)" when one is.
+        action: cardPress(presses.membership.updateCard, opens.mode === 'add' ? MEMBERSHIP.addCard : MEMBERSHIP.updateCard(item.card?.last4 ?? null), opens),
       }
+    }
     case 'payment_needed':
       return {
         key: `payment-needed-${item.bookingId}`,

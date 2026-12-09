@@ -990,9 +990,11 @@ const moneyShown = z.string().regex(/^\d{1,7}\.\d{2}$/)
  * - `nothing_to_pay`: the membership isn't behind on a payment (it may just have gone through);
  * - `membership_ended`: its last day has passed, or Stripe shows it cancelled or at its cancel date;
  * - `no_saved_card`: no card is saved yet (the popup's "Save card and pay" saves one first);
- * - `card_not_ready`: the saved card isn't the subscription's card yet, or a card step is still open (R4). W92i2: the
- *   quote still names the `amount` with it only while no card step of the customer's is open (a card saved now would
- *   pay it); with one open a save is in hand, so no amount: the page waits, and asks for no second card;
+ * - `card_not_ready`: the saved card can't be charged yet (R4) and a card save of the customer's is in hand (a card
+ *   step is open): the page waits, and asks for no second card. The quote names no `amount` with it (W92i2). A press
+ *   whose card changed under its locks is refused so too;
+ * - `card_not_usable` (W92i3): the saved card can't be charged (R4: it isn't the subscription's card) and no card save
+ *   is in hand, so waiting changes nothing. The quote still names the `amount` with it: a card saved now would pay it;
  * - `still_confirming`: an earlier payment of this renewal has no clear end yet;
  * - `busy`: another change to the membership is being made (a payment date change, a cancel or undo step);
  * - `figures_changed`: the amount or the card is no longer what the customer confirmed (`quote`: as they now are);
@@ -1022,6 +1024,7 @@ export const CUSTOMER_PAYMENT_REFUSALS = [
   'get_in_touch',
   'try_again',
   'too_many_tries',
+  'card_not_usable',
 ] as const
 export type CustomerPaymentRefusalReason = (typeof CUSTOMER_PAYMENT_REFUSALS)[number]
 
@@ -1040,9 +1043,9 @@ export const customerPaymentRetryQuoteSchema = z.strictObject({
   card: customerSavedCardSchema.nullable(),
   /**
    * True: a press now would take `amount` on `card` (no new card needed). False with an `amount`: it can be paid once
-   * a card is saved ("Save card and pay"); `blocked` says what stands in the way of the saved card as it is. W92i2:
-   * false with no `amount` and `blocked` `card_not_ready`: `card` was saved and is still being set up (a card step of
-   * the customer's is open), so no second save is offered.
+   * a card is saved ("Save card and pay"); `blocked` says what stands in the way of the saved card as it is
+   * (`no_saved_card`, or, W92i3, `card_not_usable`). W92i2: false with no `amount` and `blocked` `card_not_ready`:
+   * `card` was saved and is still being set up (a card step of the customer's is open), so no second save is offered.
    */
   canPay: z.boolean(),
   /** How many of the membership's bookings are waiting for this payment. */

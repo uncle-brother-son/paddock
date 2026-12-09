@@ -11,6 +11,7 @@ import {
   PAY_BANK_CONFIRMATION,
   PAY_BUSY,
   PAY_CARD_NOT_READY,
+  PAY_CARD_NOT_USABLE,
   PAY_CONFIRMING,
   PAY_DECLINED,
   PAY_ENDED,
@@ -64,6 +65,7 @@ import {
   payOfferOf,
   quoteOfRefusal,
   savedCardOf,
+  wayChosen,
   type PayOffer,
 } from './card-pay'
 import { MEMBERSHIP_PRESSES } from './presses'
@@ -110,11 +112,31 @@ describe('what the popup offers, from the quote', () => {
     expect(payOfferOf(quoted(PAY_QUOTE_NO_CARD))).toEqual({ kind: 'read', offer: { kind: 'pay', amount: '45.00', savedCard: null }, note: null, stale: false })
   })
 
-  it('WQ227 (W92i2): the opening quote chooses the saved card ("Pay £45" as the popup opens, New Card second) only when it can pay as things stand, and only for a customer who has done nothing with the ways to pay meanwhile', () => {
-    const offerOf = (quote: CustomerPaymentRetryQuote): PayOffer => {
-      const read = payOfferOf(quoted(quote))
-      return read.kind === 'read' ? read.offer : NOTHING_TO_PAY
+  const offerOf = (quote: CustomerPaymentRetryQuote): PayOffer => {
+    const read = payOfferOf(quoted(quote))
+    return read.kind === 'read' ? read.offer : NOTHING_TO_PAY
+  }
+
+  it('WQ229 (W92i3): while Update card’s opening quote is read no way is chosen for the customer (so New Card’s fields aren’t opened, and the popup doesn’t change shape under them); Add card, with no saved card to choose, opens on a card as before; a way they pick themselves is chosen at once; once it is read, theirs, the saved card the popup chose (WQ227), or else a card', () => {
+    const asking: PayOffer = { kind: 'asking' }
+    const [UPDATE, ADD] = [true, false]
+    expect(wayChosen(asking, null, UPDATE)).toBeNull()
+    // No card saved (Add card): there is none for the quote to choose, so a card from the start, and no change of shape.
+    expect(wayChosen(asking, null, ADD)).toBe('card')
+    // Their own pick while the quote is read stands, then and after.
+    const picks = ['card', 'apple_pay', 'google_pay'] as const
+    for (const cardSaved of [UPDATE, ADD]) {
+      expect(picks.map((picked) => wayChosen(asking, picked, cardSaved))).toEqual([...picks])
+      for (const offer of [offerOf(PAY_QUOTE), offerOf(PAY_QUOTE_NO_CARD), NOTHING_TO_PAY]) expect(picks.map((picked) => wayChosen(offer, picked, cardSaved))).toEqual([...picks])
+      // Read, and nothing picked: a card (New Card), whatever the quote says; the saved card only by the popup's own choice (WQ227).
+      expect([offerOf(PAY_QUOTE), offerOf(PAY_QUOTE_NO_CARD), offerOf(PAY_QUOTE_CARD_NOT_MOVED), offerOf(PAY_QUOTE_CARD_NOT_READY), NOTHING_TO_PAY].map((offer) => wayChosen(offer, null, cardSaved))).toEqual(['card', 'card', 'card', 'card', 'card'])
+      expect(wayChosen(offerOf(PAY_QUOTE), 'saved_card', cardSaved)).toBe('saved_card')
+      // A popup opened with no failed renewal (W92h's own) is never asking: a card from the start, as before.
+      expect(wayChosen(NOTHING_TO_PAY, null, cardSaved)).toBe('card')
     }
+  })
+
+  it('WQ227 (W92i2): the opening quote chooses the saved card ("Pay £45" as the popup opens, New Card second) only when it can pay as things stand, and only for a customer who has done nothing with the ways to pay meanwhile', () => {
     // The saved card can pay, and nothing touched: chosen.
     expect([opensOnSavedCard(offerOf(PAY_QUOTE), true), opensOnSavedCard(offerOf(PAY_QUOTE_PENCE), true)]).toEqual([true, true])
     // A way already picked, a card begun or the focus among the ways to pay: never changed under the customer.
@@ -129,6 +151,11 @@ describe('what the popup offers, from the quote', () => {
 
   it('the saved card not the membership’s card, with no save in hand (R4): never offered to pay with; a card saved now can, and nothing is said (W92i2: "try again in a few minutes" is never shown over a button that saves a card)', () => {
     expect(payOfferOf(quoted(PAY_QUOTE_CARD_NOT_MOVED))).toEqual({ kind: 'read', offer: { kind: 'pay', amount: '45.00', savedCard: null }, note: null, stale: false })
+    // W92i3 (the W92i2 report's noticed 6): the Worker's own reason for it, `card_not_usable`, whose words say what
+    // helps (a card saved now). The popup answers it itself ("Save card and pay"), so they aren't shown over the button.
+    expect(PAY_QUOTE_CARD_NOT_MOVED.blocked).toEqual({ reason: 'card_not_usable', message: 'Your saved card can’t be used for this payment. Add a card to pay.' })
+    // `card_not_ready` with an amount (the Worker no longer gives it: W92i3) is still answered the same way.
+    expect(payOfferOf(quoted({ ...PAY_QUOTE_CARD_NOT_READY, amount: '45.00' }))).toMatchObject({ offer: { kind: 'pay', savedCard: null }, note: null })
     // The saved card is only ever offered on the Worker's `canPay`, whatever card the quote names.
     expect(PAY_QUOTE_CARD_NOT_MOVED.card).toEqual(VISA)
     expect(payOfferOf(quoted({ ...PAY_QUOTE, canPay: false }))).toMatchObject({ offer: { savedCard: null } })
@@ -348,6 +375,7 @@ describe('the samples the stories answer with', () => {
       PAY_GET_IN_TOUCH,
       PAY_TRY_AGAIN,
       PAY_TOO_MANY_TRIES,
+      PAY_CARD_NOT_USABLE,
     ]
     expect(refusals.map((one) => [one.reason, one.message])).toEqual([
       ['switched_off', W.switchedOff],
@@ -366,6 +394,8 @@ describe('the samples the stories answer with', () => {
       ['try_again', W.tryAgain],
       // W92i2 (the batch 3 review's S2): the route's own, from its gate.
       ['too_many_tries', W.tooManyTries],
+      // W92i3 (the W92i2 report's noticed 6): the saved card can't be charged and no save of it is in hand.
+      ['card_not_usable', W.cardNotUsable],
     ])
     expect(refusals.map((one) => one.reason)).toEqual([...CUSTOMER_PAYMENT_REFUSALS])
     for (const one of refusals) expect(customerPaymentRefusalSchema.safeParse({ reason: one.reason, message: one.message }).success, one.reason).toBe(true)
@@ -392,7 +422,7 @@ describe('the samples the stories answer with', () => {
     for (const quote of quotes) expect(customerPaymentRetryQuoteSchema.safeParse(quote).success, quote.blocked?.reason ?? 'payable').toBe(true)
     expect(quotes.flatMap((quote) => (quote.blocked ? [[quote.blocked.reason, quote.blocked.message]] : []))).toEqual([
       ['no_saved_card', W.noSavedCard],
-      ['card_not_ready', W.cardNotReady],
+      ['card_not_usable', W.cardNotUsable],
       ['card_not_ready', W.cardNotReady],
       ['card_not_ready', W.cardNotReady],
       ['still_confirming', W.stillConfirming],

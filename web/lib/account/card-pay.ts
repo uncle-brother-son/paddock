@@ -1,4 +1,5 @@
 import { customerPaymentRetryQuoteSchema, type CustomerCardSaveOutput, type CustomerPaymentRetryFigures, type CustomerPaymentRetryOutput, type CustomerPaymentRetryQuote } from '@/contracts/customer-account'
+import type { PayWith } from '@/lib/checkout/form'
 import { penceOf } from '@/lib/checkout/wallet'
 import { cardWords } from '@/lib/confirmation/order'
 import { pounds } from '@/lib/shop/money'
@@ -36,15 +37,19 @@ export const NOTHING_TO_PAY: Extract<PayOffer, { kind: 'none' }> = { kind: 'none
  */
 export type PayQuoteRead = { kind: 'read'; offer: Exclude<PayOffer, { kind: 'asking' }>; note: string | null; stale: boolean } | { kind: 'signed_out' }
 
-/** The saved card can't be charged yet (R4): it isn't the membership's card, or a save of it is still in hand. */
+/** The saved card can't be charged yet (R4), and a save of it is still in hand: waiting helps. */
 const CARD_NOT_READY = 'card_not_ready'
+/** W92i3: the saved card can't be charged (R4: it isn't the membership's card) and no save of it is in hand: only a card saved now pays. */
+const CARD_NOT_USABLE = 'card_not_usable'
 /**
  * The reasons the popup itself answers when the quote still names an amount: a card saved now pays it, and "Save card
- * and pay" says so. No card is saved yet; or (W92i2, the batch 3 review's S1) the saved card can't be charged and no
- * save is in hand, where the Worker's "try again in a few minutes" over a button that saves a card would say two things
- * at once. (With a save in hand the Worker names no amount, and its words are shown: below.)
+ * and pay" says so, so the Worker's words for them aren't shown over that button. No card is saved yet; or the saved
+ * card can't be charged and no save is in hand (W92i3: the Worker's `card_not_usable`. Before it this was
+ * `card_not_ready` with an amount, whose "try again in a few minutes" over a button that saves a card would say two
+ * things at once, W92i2's S1; the Worker no longer gives that, and it is still answered the same way). With a save in
+ * hand the Worker names no amount, and its words are shown: below.
  */
-const A_CARD_SAVE_ANSWERS: ReadonlySet<string> = new Set(['no_saved_card', CARD_NOT_READY])
+const A_CARD_SAVE_ANSWERS: ReadonlySet<string> = new Set(['no_saved_card', CARD_NOT_USABLE, CARD_NOT_READY])
 /** The switch is off: the popup is W92h's own, with nothing said of a payment. */
 const SWITCHED_OFF = 'switched_off'
 
@@ -79,6 +84,19 @@ export function payOfferOf(read: AccountWrite<CustomerPaymentRetryQuote>): PayQu
  * press never chooses for them.
  */
 export const opensOnSavedCard = (offer: PayOffer, untouched: boolean): boolean => untouched && offer.kind === 'pay' && offer.savedCard !== null
+
+/**
+ * WQ229 (W92i3): the way to pay the popup shows as chosen. `chosen`: the way the customer picked, or the one the popup
+ * chose for them as its opening quote arrived (the saved card, WQ227); null, neither yet. `cardSaved`: the page that
+ * opened the popup knows of a saved card (Update card; Add card is opened when there is none). While the opening quote
+ * is read, with neither and a card saved: none (null), so New Card's fields aren't opened and then taken away again
+ * when the quote says the saved card can pay: the popup shows the ways to pay with none chosen, and takes its shape
+ * once, from the answer. With no card saved there is no saved card for the quote to choose, so a card (New Card's
+ * fields) from the start, as Add card always opened: holding them back would only make that popup change shape, which
+ * it never did. A way the customer picks meanwhile is chosen at once (theirs wins). Once the quote is read: theirs, the
+ * popup's, or else a card. A popup opened with no failed renewal is never asking: a card.
+ */
+export const wayChosen = (offer: PayOffer, chosen: PayWith | null, cardSaved: boolean): PayWith | null => chosen ?? (offer.kind === 'asking' && cardSaved ? null : 'card')
 
 /**
  * W92i2 (the batch 3 review's S1): whether the quote read after a payment refused says only that `card`, the card

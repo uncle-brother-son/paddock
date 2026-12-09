@@ -2,7 +2,7 @@ import type { CustomerMembership, CustomerMembershipPaymentFailed, CustomerMembe
 import { dayMonthLine, shortDayMonthLine, whenLine, yearDayLine } from '@/lib/dates'
 import { pounds } from '@/lib/shop/money'
 
-import { cardTurnOf, type CardPopupTurn } from './card'
+import { cardTurnOf, type CardPopupMode, type CardPopupTurn } from './card'
 import type { MembershipPresses } from './presses'
 import { ACCOUNT_MEMBERSHIP_COPY as COPY } from './words'
 
@@ -90,18 +90,23 @@ function periodsOf(membership: CustomerMembership): MembershipPeriodView[] {
  * sooner), and the lapse sweep cancels at it, so it is given with its time, as the Dashboard's items give it.
  * W92i (the W92h report's noticed 2): "Update your card to keep your membership." stays as it is: the popup Update card
  * opens now takes the payment too ("Save card and pay £45"), so updating the card there does keep the membership.
+ * WQ230 (W92i3): with no card saved it ends "Add a card to keep your membership." instead. `popup`: the popup the card
+ * press beside the note opens (lib/account/card.ts, `cardTurnOf`'s mode), so the note, the button's words (WQ228) and
+ * the popup's title never differ.
  */
-export function failedPaymentLines(failed: CustomerMembershipPaymentFailed, presses: MembershipPresses): string[] {
+export function failedPaymentLines(failed: CustomerMembershipPaymentFailed, presses: MembershipPresses, popup: CardPopupMode): string[] {
   const amount = failed.amount ? pounds(failed.amount) : null
   const day = failed.dueOn ? dayMonthLine(failed.dueOn) : null
   const couldnt = amount && day ? COPY.couldntTake(amount, day) : amount ? COPY.couldntTakeAmount(amount) : day ? COPY.couldntTakeOn(day) : COPY.couldntTakePayment
   const next = failed.nextTry.kind === 'on' ? COPY.tryAgainOn(dayMonthLine(failed.nextTry.day)) : failed.nextTry.kind === 'none' ? COPY.lastTry : null
-  const first = [couldnt, next, presses.updateCard ? COPY.updateToKeep : null].filter((part): part is string => part !== null).join(' ')
+  const toKeep = popup === 'add' ? COPY.addToKeep : COPY.updateToKeep
+  const first = [couldnt, next, presses.updateCard ? toKeep : null].filter((part): part is string => part !== null).join(' ')
   if (failed.bookingsToPay <= 0) return [first]
   return [first, COPY.bookingsToPay(failed.bookingsToPay, failed.payBy ? whenLine(failed.payBy) : null)]
 }
 
-const failedNoteOf = (membership: CustomerMembership, presses: MembershipPresses): string[] => (membership.paymentFailed ? failedPaymentLines(membership.paymentFailed, presses) : [])
+const failedNoteOf = (membership: CustomerMembership, presses: MembershipPresses): string[] =>
+  membership.paymentFailed ? failedPaymentLines(membership.paymentFailed, presses, cardTurnOf(membership, presses).mode) : []
 
 /**
  * Add-on credits: a Herd member's "1 of 1 left" (what the plan gives; "3 credits" when it gives none or they hold more)

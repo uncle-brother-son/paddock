@@ -311,6 +311,24 @@ describe('MembershipCard: what Figma doesn’t draw', () => {
     }
   })
 
+  it('WQ230 (W92i3): with no card saved the failed payment’s note ends "Add a card to keep your membership.", as its button reads "Add card"; with a card saved, "Update your card to keep your membership."', () => {
+    expect(card({ ...PAYMENT_FAILED, card: null }, ON).failedNote).toEqual(['We couldn’t take £45 on 12 November. We’ll try again on 13 November. Add a card to keep your membership.', '1 booking needs paying by 18:00 - Saturday 14 November.'])
+    expect(card({ ...LAST_TRY, card: null }, ON).failedNote).toEqual(['We couldn’t take £45 on 12 November. That was our last try, so your membership is about to end. Add a card to keep your membership.'])
+    expect(card({ ...TRY_UNKNOWN, card: null }, ON).failedNote[0]).toBe('We couldn’t take £45 on 12 November. Add a card to keep your membership.')
+    // A card saved, whatever is known of its brand: there is one to update.
+    expect(card({ ...PAYMENT_FAILED, card: { brand: null, last4: '4242' } }, ON).failedNote[0]).toBe('We couldn’t take £45 on 12 November. We’ll try again on 13 November. Update your card to keep your membership.')
+    // The card press not built (WQ198): neither sentence, card or no card.
+    expect(card({ ...PAYMENT_FAILED, card: null }).failedNote[0]).toBe('We couldn’t take £45 on 12 November. We’ll try again on 13 November.')
+    // The note's last sentence and the button's words never differ: "Add a card…" exactly when the button reads "Add card".
+    const failing = [PAYMENT_FAILED, LAST_TRY, TRY_UNKNOWN]
+    for (const membership of [...failing, ...failing.map((one) => ({ ...one, card: null }))]) {
+      const view = membershipCard(membership, MEMBERSHIP_PRESSES)
+      const button = view.actions.find((action) => action.kind === 'update_card')?.words
+      expect([membership.membershipId, view.failedNote[0]?.endsWith(' Add a card to keep your membership.')]).toEqual([membership.membershipId, button === 'Add card'])
+      expect([membership.membershipId, view.failedNote[0]?.endsWith(' Update your card to keep your membership.')]).toEqual([membership.membershipId, button !== 'Add card'])
+    }
+  })
+
   it('a period’s days as the Herd card writes them: "12 Oct", "1 Sep"', () => {
     expect(['2026-10-12', '2026-09-01', '2027-01-31', 'not a day'].map(shortDayMonthLine)).toEqual(['12 Oct', '1 Sep', '31 Jan', ''])
   })

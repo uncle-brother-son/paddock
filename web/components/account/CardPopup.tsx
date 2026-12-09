@@ -15,7 +15,7 @@ import { BusyNote } from '@/components/ui/Spinner'
 import { usePopup } from '@/components/ui/usePopup'
 import type { CustomerCardSaveOutput, CustomerPaymentRetryOutput } from '@/contracts/customer-account'
 import { CARD_PRESS, CARD_SHEET, cardPopupWords, FIRST_SETUP_TRY, keepsCardSave, setupAnswered, setupTryAt, type CardCalls, type CardPopupMode, type CardPopupTurn } from '@/lib/account/card'
-import { cardPayWords, cardStillSettingUp, NOTHING_TO_PAY, opensOnSavedCard, payFiguresOf, payNotice, payOfferOf, quoteOfRefusal, savedCardOf, type PayCard, type PayOffer } from '@/lib/account/card-pay'
+import { cardPayWords, cardStillSettingUp, NOTHING_TO_PAY, opensOnSavedCard, payFiguresOf, payNotice, payOfferOf, quoteOfRefusal, savedCardOf, wayChosen, type PayCard, type PayOffer } from '@/lib/account/card-pay'
 import { ACCOUNT_CARD_PAY_COPY as PAY_WORDS, ACCOUNT_CARD_COPY as WORDS } from '@/lib/account/words'
 import { letsKeyGo } from '@/lib/account/writes'
 import { cardFieldProblems, EMPTY_CARD } from '@/lib/checkout/card-fields'
@@ -117,7 +117,14 @@ type CardPopupProps = {
  * of this; it is drafted from the nearest drawn pay popup (Add add-ons' pay step, AddOnsPayModal 1399:34508: the saved
  * card as a way to pay, a note in Copy 12 Text/Muted Primary above "Pay £15.00"), in this popup's own layout:
  *  - opening asks the Worker what there is to pay now and from which card (its quote: a read), the button showing the
- *    loading ring meanwhile, and no wallet's button in its place until it is known what a press will do;
+ *    loading ring meanwhile, and no wallet's button in its place until it is known what a press will do. WQ229 (W92i3):
+ *    a quiet "Checking your payment…" stands meanwhile where the confirm line will, and on Update card (a card is
+ *    saved, which the quote may say can pay) no way to pay is chosen for the customer until the quote is read, so the
+ *    card's fields aren't opened only to be taken away (the popup then took its shape twice): the ways to give a card
+ *    are offered with none chosen. The popup takes its shape once, from the answer: the saved card chosen (WQ227,
+ *    below), or New Card with its fields. A way the customer picks meanwhile is chosen at once and kept (a card picked
+ *    opens its fields then). Add card (no card saved: none for the quote to choose) opens on a card's fields, as it
+ *    always did, and doesn't change shape at all;
  *  - with something to pay, the button reads "Save card and pay £45" (the amount is the quote's own text, written by
  *    `pounds`; nothing is summed here), with a line above it saying what the press takes and from which card. A press
  *    saves the card as above and then, at the one place a card is saved, sends the payment: its own press, with its own
@@ -126,8 +133,8 @@ type CardPopupProps = {
  *    the checkout's saved card is ("Saved Card (•••• 1234)"): chosen, the button reads "Pay £45" and a press sends only
  *    the payment. WQ227 (W92i2): it is the one chosen as the popup opens, New Card second, beside it to choose
  *    instead. The quote is read after the popup has opened, so the choice is made for the customer only if they have
- *    done nothing with the ways to pay meanwhile (picked one, begun a card, or gone into them): what they are doing is
- *    never changed under them, and the saved card is then on offer, not chosen;
+ *    done nothing with the ways to pay meanwhile (picked one, begun a card, pressed among them, or gone into them):
+ *    what they are doing is never changed under them, and the saved card is then on offer, not chosen;
  *  - a wallet's sheet still only saves the card (Stripe's sheet for a card-save shows no amount), so the line over the
  *    wallet's own button names the amount;
  *  - paid: the page closes the popup, says so and reads again (`onPaid`). Not taken: the Worker's words, after "Your
@@ -292,14 +299,25 @@ function CardPopupBody({ open, mode, pay, recurring, calls, seam, token, working
   const [walletsSaid, setWalletsSaid] = useState<WalletsSaid>({})
   // No wallet until the page knows what Apple Pay must be told of the member's renewals.
   const wallets = recurring === undefined ? [] : walletsOffered(walletsSaid)
-  const [chosen, setChosen] = useState<PayWith>('card')
-  /** WQ227: the customer has picked a way to pay, or begun a card, in this opening: their choice is never changed for them. */
+  /** The way the customer picked, or the popup chose for them as its opening quote arrived (WQ227); null, neither yet. */
+  const [chosen, setChosen] = useState<PayWith | null>(null)
+  /**
+   * WQ227: the customer has picked a way to pay, begun a card, or pressed among the ways, in this opening: their choice
+   * is never changed for them. W92i3 (the W92i2 report's noticed 9): any press in the box counts, whatever it lands on:
+   * Safari gives a tapped choice no focus, and a tap on the way already chosen changes nothing, so neither would
+   * otherwise be seen. (A card can be begun with no way picked only on Add card, which opens on its fields: WQ229.)
+   */
   const picked = useRef(false)
   /** The box the ways to pay are in (WQ227: a customer whose focus is in it is choosing, or in the card's fields). */
   const methods = useRef<HTMLDivElement>(null)
+  /**
+   * WQ229: none (null) only while Update card's opening quote is read and the customer has picked none: no card's
+   * fields yet. (Add card is opened when no card is saved: there is no saved card to choose, so it opens on a card.)
+   */
+  const way = wayChosen(offer, chosen, mode === 'update')
   // W92i: the saved card is a way to pay only while the Worker's quote says it can be charged. A wallet is the way the
   // card is given only while its own button says it is here. Otherwise a typed card.
-  const payWith = wayToPay(chosen === 'saved_card' && !payable?.savedCard ? 'card' : chosen, 'card', { wallets, cardAsked: true, sheet: CARD_SHEET })
+  const payWith = way === null ? null : wayToPay(way === 'saved_card' && !payable?.savedCard ? 'card' : way, 'card', { wallets, cardAsked: true, sheet: CARD_SHEET })
   /** W92i: the saved card, when it is how this press pays ("Pay £45": no card is given to Stripe). */
   const savedCard: PayCard | null = payWith === 'saved_card' ? (payable?.savedCard ?? null) : null
   /** W92i: the popup's words while there is something to pay: the button, the line above it, the line over a wallet's own button. */
@@ -344,7 +362,8 @@ function CardPopupBody({ open, mode, pay, recurring, calls, seam, token, working
       if (next.kind === 'signed_out') return signedOut()
       setOffer(next.offer)
       // WQ227: a saved card that can pay is the way chosen as the popup opens ("Pay £45"), New Card second. Only for a
-      // customer who has done nothing with the ways to pay while the quote was read (lib/account/card-pay.ts).
+      // customer who has done nothing with the ways to pay while the quote was read (lib/account/card-pay.ts). WQ229:
+      // otherwise the way they picked stands, and with none picked it is a card from here on (`wayChosen`).
       const untouched = !picked.current && !methods.current?.contains(document.activeElement)
       if (opensOnSavedCard(next.offer, untouched)) setChosen('saved_card')
       // Why it can't be paid here, or only with a new card: said where a press's refusal is, until the next press.
@@ -567,7 +586,16 @@ function CardPopupBody({ open, mode, pay, recurring, calls, seam, token, working
       {/* While the card is being saved nothing in it can be changed (the card Stripe was given is the card saved).
           The W92h report's noticed 6: the box is a container by name, which the card's Expiry and Security code go by
           to stand one above the other where the popup is too narrow for their prompts (PaymentMethods). */}
-      <div ref={methods} data-card-popup="methods" inert={working} className="@container/card-popup">
+      <div
+        ref={methods}
+        data-card-popup="methods"
+        inert={working}
+        className="@container/card-popup"
+        // W92i3 (the W92i2 report's noticed 9): a press anywhere among the ways to pay is the customer's doing.
+        onPointerDown={() => {
+          picked.current = true
+        }}
+      >
         <PaymentMethods
           key={fieldsTurn}
           device={device}
@@ -621,6 +649,13 @@ function CardPopupBody({ open, mode, pay, recurring, calls, seam, token, working
       {payWords && !walletInPlace ? (
         <p data-card-popup="confirm" className="text-copy-12 text-text-muted-primary">
           {payWords.confirm}
+        </p>
+      ) : null}
+      {/* WQ229: while the quote is read, a quiet line in that line's place and style, so the popup says why no way is
+          chosen yet. For the eye only: a screen reader is told by the button (`aria-busy`) and its BusyNote, below. */}
+      {offer.kind === 'asking' ? (
+        <p aria-hidden="true" data-card-popup="checking" className="text-copy-12 text-text-muted-primary">
+          {PAY_WORDS.checkingLine}
         </p>
       ) : null}
       {shownNotice ? (

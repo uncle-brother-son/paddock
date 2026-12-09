@@ -168,6 +168,23 @@ describe('W92d: the Dashboard', () => {
     expect(opens(EVERY_ATTENTION, notBuilt)[0]).toEqual(['payment_failed', { mode: 'update', pay: null }])
   })
 
+  it('WQ230 (W92i3): with no card saved the failed payment’s button reads "Add card" (it opens Add card) and its line ends "Add a card to keep your membership."; with a card saved, both are Update card’s', () => {
+    const noCard: CustomerDashboardOutput = { ...EVERY_ATTENTION, attention: EVERY_ATTENTION.attention.map((item) => (item.kind === 'payment_failed' ? { ...item, card: null } : item)) }
+    const failed = (output: CustomerDashboardOutput, presses: DashboardPresses = DASHBOARD_PRESSES) => attentionOf(dashboardView(output, presses))[0]
+    expect(failed(noCard)).toEqual(['payment_failed', 'Membership payment failed', 'We couldn’t take £45 on 12 November. We’ll try again on 13 November. Add a card to keep your membership.', ['card', 'Add card', null]])
+    expect(failed(noCard, ON)).toEqual(failed(noCard))
+    expect(failed(EVERY_ATTENTION)).toEqual(['payment_failed', 'Membership payment failed', 'We couldn’t take £45 on 12 November. We’ll try again on 13 November. Update your card to keep your membership.', ['card', 'Update card (••••1234)', null]])
+    // The button's words, the line's last sentence and the popup the press opens never differ.
+    for (const output of [noCard, EVERY_ATTENTION]) {
+      const card = dashboardView(output).attention[0]
+      const adds = card?.action?.kind === 'card' && card.action.opens.mode === 'add'
+      expect([card?.action?.kind === 'card' && card.action.label === 'Add card', card?.message.endsWith(' Add a card to keep your membership.')]).toEqual([adds, adds])
+    }
+    // With the card press not built, neither is said (WQ198), card or no card.
+    const NONE: DashboardPresses = { ...DASHBOARD_PRESSES, membership: { ...DASHBOARD_PRESSES.membership, updateCard: false } }
+    expect(failed(noCard, NONE)).toEqual(['payment_failed', 'Membership payment failed', 'We couldn’t take £45 on 12 November. We’ll try again on 13 November.', null])
+  })
+
   it('not drawn: an expired card, a card with no brand, a month Stripe never gives, a Payment needed booking with no pay-by', () => {
     expect(attentionOf(dashboardView(CARD_EXPIRED))).toEqual([['card_expiring', 'Card expired', 'Your Mastercard •••• 4444 expired at the end of October.', ['card', 'Replace card', null]]])
     const card = (expMonth: number, brand: string | null) => attentionCard({ kind: 'card_expiring', brand, last4: '4242', expMonth, expYear: 2027, expired: false }, OFF).message

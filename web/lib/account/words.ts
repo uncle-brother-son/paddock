@@ -380,6 +380,8 @@ export const ACCOUNT_MEMBERSHIP_COPY = {
   lastTry: 'That was our last try, so your membership is about to end.',
   /** Only once Update card is built (W92h; lib/account/presses.ts). */
   updateToKeep: 'Update your card to keep your membership.',
+  /** WQ230 (W92i3): in its place when no card is saved (there is none to update; the button beside it reads "Add card"). Not drawn. */
+  addToKeep: 'Add a card to keep your membership.',
   /** "1 booking needs paying by 10:00 - Monday 14 November." (W92e2: the moment, as the Dashboard's items give it.) */
   bookingsToPay: (count: number, when: string | null): string => `${count === 1 ? '1 booking needs' : `${count} bookings need`} paying${when ? ` by ${when}` : ''}.`,
 
@@ -433,12 +435,12 @@ export const ACCOUNT_MEMBERSHIP_COPY = {
   memberFrom: 'Member from',
 
   // --- Buttons (drawn; each hidden until its press is built: lib/account/presses.ts).
-  /** "Update card (••••1234)"; "Update card" alone with no last four digits to name (the Dashboard's failed payment when no card is saved). */
+  /** "Update card (••••1234)"; "Update card" alone with no last four digits to name (neither page gives it since WQ230: with no card saved both read "Add card"). */
   updateCard: (last4: string | null): string => (last4 ? `Update card (••••${last4})` : 'Update card'),
   /**
    * WQ228 (W92i2): the MembershipCard's same button when no card is saved (there is none to update): it opens Add card
    * (lib/account/card.ts, `cardTurnOf`), and says so. Not drawn on the MembershipCard: the popup's own title, as Figma
-   * types it (Add card 1399:38309).
+   * types it (Add card 1399:38309). WQ230 (W92i3): the Dashboard's failed-payment button too.
    */
   addCard: 'Add card',
   cancelMembership: 'Cancel membership',
@@ -811,6 +813,12 @@ export const ACCOUNT_CARD_PAY_COPY = {
   walletLine: (amount: string, wallet: string): string => `Save your card and pay ${amount} with ${wallet} using the button below`,
   /** For a screen reader while the popup asks what there is to pay (the button shows the loading ring). */
   checking: 'Checking your payment',
+  /**
+   * WQ229 (W92i3): the same for the eye, meanwhile: a quiet line where the confirm line then stands (Copy 12
+   * Text/Muted Primary), so a popup with no way chosen yet says why, and nothing below it moves when the confirm line
+   * takes its place. As the checkout's "Checking code…".
+   */
+  checkingLine: 'Checking your payment…',
   /** For a screen reader while the saved card is charged... */
   paying: 'Taking your payment',
   /** ...and while a new card is saved and then charged. */

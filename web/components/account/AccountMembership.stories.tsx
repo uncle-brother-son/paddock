@@ -459,7 +459,8 @@ const pressesOf = (card: HTMLElement): (string | null)[] => [...card.querySelect
 /**
  * WQ228 (W92i2), not drawn: no card saved. The card's first button reads "Add card" (there is none to update; it opens
  * Add card: AccountCard.stories.tsx): Type=secondary beside Cancel membership on an active card, Type=primary on a
- * failed payment's, where Update card (••••1234) is when a card is saved.
+ * failed payment's, where Update card (••••1234) is when a card is saved. WQ230 (W92i3): the failed payment's note ends
+ * "Add a card to keep your membership." there (there is no card to update).
  */
 export const NoCardSaved: Story = {
   name: 'No card saved: Add card (not drawn)',
@@ -468,6 +469,11 @@ export const NoCardSaved: Story = {
     await drawn(canvasElement)
     const [active, failed] = cards(canvasElement) as [HTMLElement, HTMLElement]
     await expect([pressesOf(active), pressesOf(failed)]).toEqual([['Add card', 'Cancel membership'], ['Add card']])
+    await expect([...(failed.querySelector('[data-payment-failed-note]') as HTMLElement).children].map((line) => line.textContent)).toEqual([
+      'We couldn’t take £45 on 12 November. We’ll try again on 13 November. Add a card to keep your membership.',
+      '1 booking needs paying by 18:00 - Saturday 14 November.',
+    ])
+    await expect(active.querySelector('[data-payment-failed-note]')).toBeNull()
     const look = (card: HTMLElement, name: string) => getComputedStyle(within(card).getByRole('button', { name })).backgroundColor
     await expect(look(active, 'Add card')).toBe(look(active, 'Cancel membership'))
     await expect(look(failed, 'Add card')).not.toBe(look(active, 'Add card'))
@@ -482,6 +488,7 @@ export const NoCardSavedMobile: Story = {
   play: async ({ canvasElement }) => {
     await drawn(canvasElement)
     await expect(cards(canvasElement).map(pressesOf)).toEqual([['Add card', 'Cancel membership'], ['Add card']])
+    await expect(within(cards(canvasElement)[1] as HTMLElement).getByText(/Add a card to keep your membership\.$/)).toBeVisible()
     await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
   },
 }

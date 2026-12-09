@@ -433,7 +433,7 @@ const promptWidth = (input: HTMLInputElement): number => {
 /** Stripe's three fields (the fake's) whose prompt doesn't fit in its box, each with the prompt's width and the room it has. */
 const cutOffPrompts = (popup: HTMLElement): string[] =>
   [...popup.querySelectorAll<HTMLInputElement>('[data-fake-stripe]')].filter((input) => promptWidth(input) > input.clientWidth).map((input) => `${input.placeholder}: ${Math.ceil(promptWidth(input))} in ${input.clientWidth}`)
-const cardSection =(canvasElement: HTMLElement): HTMLElement => canvasElement.querySelector('[data-account-section="card"]') as HTMLElement
+const cardSection = (canvasElement: HTMLElement): HTMLElement => canvasElement.querySelector('[data-account-section="card"]') as HTMLElement
 /** The saved card's lines on Personal info ("Visa •••• 1234", "Expires 08/28"); null with none. */
 const savedCardOf = (canvasElement: HTMLElement): (string | null)[] | null => {
   const card = cardSection(canvasElement).querySelector('[data-saved-card]')
@@ -1643,6 +1643,27 @@ async function openedToPay(canvasElement: HTMLElement, name = 'Update card (•�
   await quoteRead(popup, offer)
   return popup
 }
+/**
+ * WQ229 (W92i3): the popup a failing card's button opens while its quote is still being read (the story holds the
+ * answer: `hold: 'quote'`). No card's fields are there to wait for (`opened`): no way to pay is chosen yet. `wallets`:
+ * the device has them, so there is a choice of ways to wait for.
+ */
+async function openedAsking(canvasElement: HTMLElement, name = 'Update card (••••1234)', wallets = true): Promise<HTMLElement> {
+  const press = await within(canvasElement).findByRole('button', { name })
+  await fontIn(press)
+  await userEvent.click(press)
+  const popup = popupOf(canvasElement)
+  await fontIn(within(popup).getByRole('heading', { level: 2 }))
+  if (wallets) await within(popup).findByRole('radio', { name: 'Google Pay' })
+  else await stripeHasSaid()
+  await expect(offerOf(popup)).toBe('asking')
+  return popup
+}
+/** WQ229: the quiet line that stands where the confirm line will, while the quote is read; null once it has been. */
+const checkingOf = (popup: HTMLElement): string | null => partOf(popup, 'checking')?.textContent ?? null
+const CHECKING_LINE = 'Checking your payment…'
+/** The popup's height, to the pixel. */
+const heightOf = (popup: HTMLElement): number => Math.round(box(modalOf(popup)).height)
 /** The saved card chosen as the way to pay. */
 async function chooseSaved(popup: HTMLElement, name = SAVED_VISA) {
   await userEvent.click(within(popup).getByRole('radio', { name }))
@@ -2450,9 +2471,9 @@ export const PaidFromDashboardMobile: Story = {
 }
 
 /**
- * The W92h report's noticed 5 on the Dashboard: the failed payment's item names no card, so its button reads "Update
- * card" and opens the popup as Add card, with the payment offered. Left open, for the a11y check. (WQ228 names the
- * Membership card's button; the Dashboard's is left as it was: the W92i2 report asks.)
+ * The W92h report's noticed 5 on the Dashboard: the failed payment's item names no card. WQ230 (W92i3): its button
+ * reads "Add card" (the Membership card's rule, WQ228; it read "Update card"), its line ends "Add a card to keep your
+ * membership.", and it opens the popup as Add card, with the payment offered. Left open, for the a11y check.
  */
 export const AddFromDashboard: Story = {
   name: 'From the Dashboard’s failed payment with no card named: Add card (not drawn)',
@@ -2463,7 +2484,11 @@ export const AddFromDashboard: Story = {
   }),
   play: async ({ canvas, canvasElement }) => {
     await canvas.findByRole('heading', { level: 1, name: 'Hey Bob' })
-    const popup = await openedToPay(canvasElement, 'Update card')
+    const item = (await canvas.findByRole('heading', { level: 3, name: 'Membership payment failed' })).closest('[data-attention-card]') as HTMLElement
+    await expect(within(item).getByText('We couldn’t take £45 on 12 November. We’ll try again on 13 November. Add a card to keep your membership.')).toBeVisible()
+    await expect([...item.querySelectorAll('button')].map((button) => button.textContent)).toEqual(['Add card'])
+    await expect(canvas.queryByRole('button', { name: /Update card/ })).toBeNull()
+    const popup = await openedToPay(canvasElement, 'Add card')
     await expect(within(canvasElement).getByRole('dialog', { name: 'Add card' })).toBe(popup)
     await expect(partOf(popup, 'line')).toBeNull()
     await expect([waysOf(popup), confirmOf(popup)]).toEqual([['card', 'apple_pay', 'google_pay'], CONFIRM_NEW])
@@ -2472,33 +2497,124 @@ export const AddFromDashboard: Story = {
 }
 
 /**
- * While the Worker is asked what there is to pay: the button shows its ring ("Checking your payment" for a screen
- * reader), no saved card is offered yet, and no press sends anything, a typed card's or a wallet's (its own button
- * doesn't stand in until its line can say what its press takes). Then the answer: the wallet's button in place, its
- * line naming the amount. WQ227: the saved card is offered then, but not chosen over the way the customer picked
- * while the quote was read (a card begun, then Apple Pay): their choice is never changed under them.
+ * WQ229 (W92i3): while the Worker is asked what there is to pay, no way to pay is chosen for the customer: the ways to
+ * give a card are offered with none chosen and no card's fields (they were opened, then taken away when the quote said
+ * the saved card can pay: the popup changed shape under the customer), a quiet "Checking your payment…" stands where
+ * the confirm line will (for the eye; a screen reader has the button's own words), and the button shows its ring. No
+ * saved card is offered yet, and no press sends anything. Then the answer, nothing touched: the saved card chosen
+ * (WQ227), "Pay £45", the focus still on Close. The popup takes its shape once: the saved card's row is added, and the
+ * quiet line becomes the confirm line.
  */
 export const QuoteAsking: Story = {
-  name: 'While the payment is being checked (not drawn)',
+  name: 'While the payment is being checked: no way chosen, then the saved card (WQ229)',
   ...on('membership'),
   beforeEach: fresh({ ...FAILING, hold: 'quote' }),
   play: async ({ canvasElement }) => {
-    const popup = await opened(canvasElement, 'Update card (••••1234)')
-    await within(popup).findByRole('radio', { name: 'Google Pay' })
-    await expect(offerOf(popup)).toBe('asking')
+    const popup = await openedAsking(canvasElement)
+    await risen(popup, 'middle')
     const button = saveButton(popup)
     await expect(button).toHaveAttribute('aria-busy', 'true')
     await expect(busyWords(popup)).toEqual(['Checking your payment'])
-    await expect([waysOf(popup), confirmOf(popup), noticeOf(popup)]).toEqual([['card', 'apple_pay', 'google_pay'], null, null])
+    await expect([waysOf(popup), chosenWay(popup), fieldsOf(popup)]).toEqual([['card', 'apple_pay', 'google_pay'], null, []])
+    await expect([confirmOf(popup), noticeOf(popup), checkingOf(popup)]).toEqual([null, null, CHECKING_LINE])
+    await partsApart(popup, ['line', 'methods', 'checking', 'buttons'])
+    // The quiet line: the note's size and colour (Copy 12, Text/Muted Primary), and not read out twice.
+    const [checking, secure] = [partOf(popup, 'checking') as HTMLElement, within(popup).getByText(SECURE)]
+    await expect([getComputedStyle(checking).fontSize, getComputedStyle(checking).color]).toEqual([getComputedStyle(secure).fontSize, getComputedStyle(secure).color])
+    await expect(checking).toHaveAttribute('aria-hidden', 'true')
+    // Nothing a way asks for is drawn: under the note, only the row of ways.
+    const methods = partOf(popup, 'methods') as HTMLElement
+    await expect([...(methods.querySelector('[data-checkout-methods]') as HTMLElement).children].map((part) => part.tagName)).toEqual(['P', 'DIV'])
     // The popup can still be left: only a press on its way holds it open.
     await expect(within(popup).getByRole('button', { name: 'Cancel' })).toBeEnabled()
+    const close = within(popup).getByRole('button', { name: 'Close' })
+    await expect(document.activeElement).toBe(close)
+    const asking = heightOf(popup)
 
-    await typeCard(popup)
-    await userEvent.click(button)
+    held.answer()
+    await quoteRead(popup, 'pay')
+    await settled(popup, PAY)
+    await expect([waysOf(popup), chosenWay(popup), fieldsOf(popup)]).toEqual([['saved_card', 'card', 'apple_pay', 'google_pay'], 'saved_card', []])
+    await expect([confirmOf(popup), checkingOf(popup), busyWords(popup).filter(Boolean)]).toEqual([CONFIRM_VISA, null, []])
+    await partsApart(popup, ['line', 'methods', 'confirm', 'buttons'])
+    await expect(document.activeElement).toBe(close)
+    // One change of shape, and only by the saved card's own row (52 and the 16 above it): the card's fields were never there.
+    await expect([asking, heightOf(popup)]).toEqual([355, 423])
+    await expect([...sentCounts(), world.stripe.asked]).toEqual([0, 0, 0, []])
+  },
+}
+
+/**
+ * WQ229, with no card saved (Add card): there is no saved card for the quote to choose, so the popup opens on a card's
+ * fields, as it always did, with the quiet line where the confirm line will stand. When the quote arrives it doesn't
+ * change shape at all: the quiet line becomes the confirm line, and Save card "Save card and pay £45". (Holding the
+ * fields back here, as Update card does, would make this popup grow by its fields; before W92i3 it grew by the confirm
+ * line alone.)
+ */
+export const QuoteAskingNoSavedCard: Story = {
+  name: 'While the payment is being checked, no card saved: a card’s fields from the start, nothing moves (WQ229)',
+  ...on('membership'),
+  beforeEach: fresh({ ...FAILING_NO_CARD, hold: 'quote' }),
+  play: async ({ canvasElement }) => {
+    const popup = await openedAsking(canvasElement, 'Add card')
+    await expect(within(canvasElement).getByRole('dialog', { name: 'Add card' })).toBe(popup)
+    await risen(popup, 'middle')
+    await expect([waysOf(popup), chosenWay(popup), fieldsOf(popup), checkingOf(popup)]).toEqual([['card', 'apple_pay', 'google_pay'], 'card', FIELDS, CHECKING_LINE])
+    await partsApart(popup, ['methods', 'checking', 'buttons'])
+    await expect(saveButton(popup)).toHaveAttribute('aria-busy', 'true')
+    const [asking, top] = [heightOf(popup), Math.round(box(modalOf(popup)).top)]
+
+    held.answer()
+    await quoteRead(popup, 'pay')
+    await settled(popup, SAVE_AND_PAY)
+    await expect([waysOf(popup), chosenWay(popup), fieldsOf(popup)]).toEqual([['card', 'apple_pay', 'google_pay'], 'card', FIELDS])
+    await expect([confirmOf(popup), checkingOf(popup)]).toEqual([CONFIRM_NEW, null])
+    await partsApart(popup, ['methods', 'confirm', 'buttons'])
+    // Nothing moved: the same height, in the same place.
+    await expect([heightOf(popup), Math.round(box(modalOf(popup)).top)]).toEqual([asking, top])
+    await expect(sentCounts()).toEqual([0, 0, 0])
+  },
+}
+
+/**
+ * WQ229 on a device with neither wallet: there is no choice of ways to draw (WQ175), so while the quote is read the
+ * popup holds the note and the quiet line only; then the saved card chosen, New Card under it.
+ */
+export const QuoteAskingNoWallets: Story = {
+  name: 'While the payment is being checked, neither wallet: nothing to choose yet (WQ229)',
+  ...on('membership'),
+  beforeEach: fresh({ ...FAILING, stripe: { wallets: { applePay: false, googlePay: false } }, hold: 'quote' }),
+  play: async ({ canvasElement }) => {
+    const popup = await openedAsking(canvasElement, 'Update card (••••1234)', false)
+    await expect([waysOf(popup), fieldsOf(popup), checkingOf(popup)]).toEqual([[], [], CHECKING_LINE])
+    await expect(within(popup).getByText(SECURE)).toBeVisible()
+    await partsApart(popup, ['line', 'methods', 'checking', 'buttons'])
+
+    held.answer()
+    await quoteRead(popup, 'pay')
+    await settled(popup, PAY)
+    await expect([waysOf(popup), chosenWay(popup), fieldsOf(popup), confirmOf(popup)]).toEqual([['saved_card', 'card'], 'saved_card', [], CONFIRM_VISA])
+  },
+}
+
+/**
+ * A wallet picked while the quote is read is chosen at once (the customer's own choice: WQ229 only holds back the
+ * popup's). Its own button doesn't stand in until its line can say what its press takes, and no press sends anything.
+ * Then the answer: the wallet's button in place, its line naming the amount. WQ227: the saved card is offered then, but
+ * not chosen over the way the customer picked: their choice is never changed under them.
+ */
+export const QuoteAskingWalletPicked: Story = {
+  name: 'A wallet picked while the payment is checked: chosen at once, its button once the amount is known (not drawn)',
+  ...on('membership'),
+  beforeEach: fresh({ ...FAILING, hold: 'quote' }),
+  play: async ({ canvasElement }) => {
+    const popup = await openedAsking(canvasElement)
     await userEvent.click(within(popup).getByRole('radio', { name: 'Apple Pay' }))
     await stripeHasSaid()
+    await expect([chosenWay(popup), fieldsOf(popup)]).toEqual(['apple_pay', []])
     await expect(popup.querySelector('[data-card-popup="save-place"] [data-wallet-chosen]')).toBeNull()
     await expect(saveButton(popup)).toHaveAttribute('aria-busy', 'true')
+    await userEvent.click(saveButton(popup))
     await expect([...sentCounts(), world.stripe.asked]).toEqual([0, 0, 0, []])
 
     held.answer()
@@ -2506,34 +2622,38 @@ export const QuoteAsking: Story = {
     await expect(await walletButton(popup, 'apple_pay')).toBeVisible()
     await expect(within(popup).getByText('Save your card and pay £45 with Apple Pay using the button below')).toBeVisible()
     await expect(busyWords(popup).filter(Boolean)).toEqual([])
-    await expect([waysOf(popup), chosenWay(popup)]).toEqual([['saved_card', 'card', 'apple_pay', 'google_pay'], 'apple_pay'])
+    await expect([waysOf(popup), chosenWay(popup), checkingOf(popup)]).toEqual([['saved_card', 'card', 'apple_pay', 'google_pay'], 'apple_pay', null])
   },
 }
 
 /**
- * WQ227: a customer who has gone into the card's fields while the quote is read (the focus in Name on card, nothing
- * typed yet) keeps New Card: the saved card comes on offer above it, not chosen, and the field they are in stays under
- * their hands with the focus. "Save card and pay £45". (With nothing touched, the saved card is chosen: the stories above.)
+ * A card picked while the quote is read: its fields open at once (the customer's own doing), and they go into them.
+ * WQ227: when the quote arrives they keep New Card: the saved card comes on offer above it, not chosen, and the field
+ * they are in stays under their hands with the focus and what they typed. "Save card and pay £45".
  */
-export const QuoteAskingInTheFields: Story = {
-  name: 'In the card’s fields while the payment is checked: New Card kept (not drawn)',
+export const QuoteAskingCardPicked: Story = {
+  name: 'A card picked while the payment is checked: its fields open then, and New Card is kept (not drawn)',
   ...on('membership'),
   beforeEach: fresh({ ...FAILING, hold: 'quote' }),
   play: async ({ canvasElement }) => {
-    const popup = await opened(canvasElement, 'Update card (••••1234)')
-    await within(popup).findByRole('radio', { name: 'Google Pay' })
-    await expect(offerOf(popup)).toBe('asking')
+    const popup = await openedAsking(canvasElement)
+    await userEvent.click(within(popup).getByRole('radio', { name: 'Card' }))
+    await expect([chosenWay(popup), fieldsOf(popup), checkingOf(popup)]).toEqual(['card', FIELDS, CHECKING_LINE])
     const name = within(popup).getByRole('textbox', { name: 'Name on card' })
-    await userEvent.click(name)
+    await userEvent.type(name, 'Bob Test')
     await expect(document.activeElement).toBe(name)
+    const before = heightOf(popup)
 
     held.answer()
     await quoteRead(popup, 'pay')
     await settled(popup, SAVE_AND_PAY)
     await expect([waysOf(popup), chosenWay(popup)]).toEqual([['saved_card', 'card', 'apple_pay', 'google_pay'], 'card'])
     await expect(within(popup).getByRole('radio', { name: SAVED_VISA })).not.toBeChecked()
-    await expect([fieldsOf(popup), confirmOf(popup)]).toEqual([FIELDS, CONFIRM_NEW])
-    await expect(document.activeElement).toBe(name)
+    await expect(within(popup).getByRole('radio', { name: 'New Card' })).toBeChecked()
+    await expect([fieldsOf(popup), confirmOf(popup), checkingOf(popup)]).toEqual([FIELDS, CONFIRM_NEW, null])
+    await expect([document.activeElement, (name as HTMLInputElement).value]).toEqual([name, 'Bob Test'])
+    // Only the saved card's row is added above what they are doing.
+    await expect(heightOf(popup) - before).toBe(68)
     await expect(sentCounts()).toEqual([0, 0, 0])
   },
 }
@@ -2545,11 +2665,9 @@ export const QuoteAskingInTheFields: Story = {
  * was typed is still there, and nothing was sent.
  */
 const keptThoughFocusLeft =
-  (does: (popup: HTMLElement) => Promise<void>, kept: 'card' | 'apple_pay'): NonNullable<Story['play']> =>
+  (does: (popup: HTMLElement) => Promise<void>, kept: 'card' | 'apple_pay', opens = 'Update card (••••1234)'): NonNullable<Story['play']> =>
   async ({ canvasElement }) => {
-    const popup = await opened(canvasElement, 'Update card (••••1234)')
-    await within(popup).findByRole('radio', { name: 'Google Pay' })
-    await expect(offerOf(popup)).toBe('asking')
+    const popup = await openedAsking(canvasElement, opens)
     await does(popup)
     const close = within(popup).getByRole('button', { name: 'Close' })
     close.focus()
@@ -2576,63 +2694,157 @@ export const QuoteAskingWayPicked: Story = {
   }, 'apple_pay'),
 }
 
-/** WQ227: a card number begun in Stripe's field while the quote is read, the focus elsewhere since: New Card kept, with what was typed. */
+/**
+ * WQ227: a card picked and begun while the quote is read (its number, the name, the postcode), the focus elsewhere
+ * since: New Card kept, with what was typed. (WQ229: on Update card the card's fields are only there once the customer
+ * has picked a card. A field typed in with nothing picked, W92i2's three stories, can only be on Add card now: below.)
+ */
 export const QuoteAskingCardBegun: Story = {
-  name: 'A card number begun while the payment is checked, the focus elsewhere since: New Card kept (not drawn)',
+  name: 'A card picked and begun while the payment is checked, the focus elsewhere since: New Card kept (not drawn)',
   ...on('membership'),
   beforeEach: fresh({ ...FAILING, hold: 'quote' }),
   play: async (context) => {
     await keptThoughFocusLeft(async (popup) => {
-      await userEvent.type(within(popup).getByRole('textbox', { name: 'Card number' }), '4242')
-    }, 'card')(context)
-    const popup = popupOf(context.canvasElement)
-    await expect([fieldsOf(popup), typedIn(popup)]).toEqual([FIELDS, ['4242', '', '']])
-  },
-}
-
-/** WQ227: a name typed while the quote is read, the focus elsewhere since: New Card kept, with the name. */
-export const QuoteAskingNameTyped: Story = {
-  name: 'A name typed while the payment is checked, the focus elsewhere since: New Card kept (not drawn)',
-  ...on('membership'),
-  beforeEach: fresh({ ...FAILING, hold: 'quote' }),
-  play: async (context) => {
-    await keptThoughFocusLeft(async (popup) => {
+      await userEvent.click(within(popup).getByRole('radio', { name: 'Card' }))
+      await userEvent.type(await within(popup).findByRole('textbox', { name: 'Card number' }), '4242')
       await userEvent.type(within(popup).getByRole('textbox', { name: 'Name on card' }), 'Bob Test')
-    }, 'card')(context)
-    const popup = popupOf(context.canvasElement)
-    await expect([fieldsOf(popup), typedIn(popup)]).toEqual([FIELDS, ['', 'Bob Test', '']])
-  },
-}
-
-/** WQ227: a postcode typed while the quote is read, the focus elsewhere since: New Card kept, with the postcode. */
-export const QuoteAskingPostcodeTyped: Story = {
-  name: 'A postcode typed while the payment is checked, the focus elsewhere since: New Card kept (not drawn)',
-  ...on('membership'),
-  beforeEach: fresh({ ...FAILING, hold: 'quote' }),
-  play: async (context) => {
-    await keptThoughFocusLeft(async (popup) => {
       await userEvent.type(within(popup).getByRole('textbox', { name: 'Postcode' }), 'HX7 6AA')
     }, 'card')(context)
     const popup = popupOf(context.canvasElement)
-    await expect([fieldsOf(popup), typedIn(popup)]).toEqual([FIELDS, ['', '', 'HX7 6AA']])
+    await expect([fieldsOf(popup), typedIn(popup)]).toEqual([FIELDS, ['4242', 'Bob Test', 'HX7 6AA']])
   },
 }
 
 /**
- * Left open while the Worker is still being asked (for the a11y check, and the W92i2 report's picture of what a
- * customer sees until the quote arrives): New Card with its fields, as W92h's popup opens, and the button's ring. The
- * saved card is chosen (WQ227) only once the quote says it can pay: the stories above.
+ * The page behind the popup said no card is saved (so it opened as Add card, on a card's fields: WQ229), and the quote
+ * then names a saved card that can pay (one saved since the page was read).
+ */
+const FAILING_CARD_NOT_SHOWN: Script = { memberships: { memberships: [{ ...PAYMENT_FAILED, card: null }] } }
+/**
+ * WQ227 on Add card, whose fields are there from the start: `field` typed in while the quote is read, with no way
+ * picked and the focus elsewhere since. The quote names a saved card that can pay: it comes on offer, not chosen, and
+ * the card being typed is kept with what was typed. Typed by the keyboard alone (the focus put in the field, no press
+ * on it): a press among the ways to pay counts by itself (the W92i2 report's noticed 9), and this is each field's own.
+ */
+const typedOnAddCard = (field: 'Card number' | 'Name on card' | 'Postcode', typed: string, holds: string[]): Pick<Story, 'beforeEach' | 'play'> => ({
+  beforeEach: fresh({ ...FAILING_CARD_NOT_SHOWN, hold: 'quote' }),
+  play: async (context) => {
+    await keptThoughFocusLeft(
+      async (popup) => {
+        await expect([chosenWay(popup), fieldsOf(popup)]).toEqual(['card', FIELDS])
+        const input = within(popup).getByRole('textbox', { name: field })
+        input.focus()
+        await userEvent.type(input, typed, { skipClick: true })
+      },
+      'card',
+      'Add card',
+    )(context)
+    const popup = popupOf(context.canvasElement)
+    await expect([fieldsOf(popup), typedIn(popup)]).toEqual([FIELDS, holds])
+  },
+})
+
+/** A card number begun in Stripe's field on Add card while the quote is read: New Card kept, with what was typed. */
+export const QuoteAskingAddCardNumberBegun: Story = {
+  name: 'Add card: a card number begun while the payment is checked, the focus elsewhere since: New Card kept (not drawn)',
+  ...on('membership'),
+  ...typedOnAddCard('Card number', '4242', ['4242', '', '']),
+}
+
+/** A name typed on Add card while the quote is read: New Card kept, with the name. */
+export const QuoteAskingAddCardNameTyped: Story = {
+  name: 'Add card: a name typed while the payment is checked, the focus elsewhere since: New Card kept (not drawn)',
+  ...on('membership'),
+  ...typedOnAddCard('Name on card', 'Bob Test', ['', 'Bob Test', '']),
+}
+
+/** A postcode typed on Add card while the quote is read: New Card kept, with the postcode. */
+export const QuoteAskingAddCardPostcodeTyped: Story = {
+  name: 'Add card: a postcode typed while the payment is checked, the focus elsewhere since: New Card kept (not drawn)',
+  ...on('membership'),
+  ...typedOnAddCard('Postcode', 'HX7 6AA', ['', '', 'HX7 6AA']),
+}
+
+/**
+ * W92i3 (the W92i2 report's noticed 9): a press among the ways to pay that picks none (here on the note; on Safari, a
+ * tap that gives nothing the focus), the focus elsewhere since, counts as the customer's doing: the saved card comes on
+ * offer, not chosen, and the popup is on New Card with its fields.
+ */
+export const QuoteAskingBoxPressed: Story = {
+  name: 'A press among the ways to pay while the payment is checked, none picked: the saved card not chosen for them (noticed 9)',
+  ...on('membership'),
+  beforeEach: fresh({ ...FAILING, hold: 'quote' }),
+  play: async (context) => {
+    await keptThoughFocusLeft(async (popup) => {
+      await userEvent.click(within(popup).getByText(SECURE))
+      await expect([chosenWay(popup), fieldsOf(popup)]).toEqual([null, []])
+    }, 'card')(context)
+    const popup = popupOf(context.canvasElement)
+    await expect([fieldsOf(popup), confirmOf(popup)]).toEqual([FIELDS, CONFIRM_NEW])
+  },
+}
+
+/**
+ * WQ227, by the keyboard: the focus on one of the ways (none chosen yet: Tab goes to the first) as the quote arrives.
+ * The saved card comes on offer, not chosen; the popup is on New Card, and the focus stays where it was.
+ */
+export const QuoteAskingFocusInWays: Story = {
+  name: 'The focus among the ways to pay as the payment is checked: the saved card not chosen for them (not drawn)',
+  ...on('membership'),
+  beforeEach: fresh({ ...FAILING, hold: 'quote' }),
+  play: async ({ canvasElement }) => {
+    const popup = await openedAsking(canvasElement)
+    const card = within(popup).getByRole('radio', { name: 'Card' })
+    card.focus()
+    await expect([document.activeElement, chosenWay(popup)]).toEqual([card, null])
+
+    held.answer()
+    await quoteRead(popup, 'pay')
+    await settled(popup, SAVE_AND_PAY)
+    await expect([waysOf(popup), chosenWay(popup), fieldsOf(popup)]).toEqual([['saved_card', 'card', 'apple_pay', 'google_pay'], 'card', FIELDS])
+    await expect(document.activeElement).toBe(within(popup).getByRole('radio', { name: 'New Card' }))
+    await expect(sentCounts()).toEqual([0, 0, 0])
+  },
+}
+
+/**
+ * Left open while the Worker is still being asked (for the a11y check, and the W92i3 report's picture of what a
+ * customer sees until the quote arrives): the ways to give a card, none chosen (WQ229), the quiet line and the button's
+ * ring. The saved card is chosen (WQ227), or New Card, only once the quote is read: the stories above.
  */
 export const QuoteStillAsking: Story = {
   name: 'While the payment is being checked, left open (not drawn)',
   ...on('membership'),
   beforeEach: fresh({ ...FAILING, hold: 'quote' }),
   play: async ({ canvasElement }) => {
-    const popup = await opened(canvasElement, 'Update card (••••1234)')
-    await within(popup).findByRole('radio', { name: 'Google Pay' })
-    await expect([offerOf(popup), waysOf(popup), chosenWay(popup)]).toEqual(['asking', ['card', 'apple_pay', 'google_pay'], 'card'])
-    await expect([fieldsOf(popup), busyWords(popup)]).toEqual([FIELDS, ['Checking your payment']])
+    const popup = await openedAsking(canvasElement)
+    await expect([waysOf(popup), chosenWay(popup)]).toEqual([['card', 'apple_pay', 'google_pay'], null])
+    await expect([fieldsOf(popup), checkingOf(popup), busyWords(popup)]).toEqual([[], CHECKING_LINE, ['Checking your payment']])
     await expect(sentCounts()).toEqual([0, 0, 0])
+  },
+}
+
+/**
+ * On a phone, left open (for the a11y check): the stack of ways with none opened, the quiet line and the buttons the
+ * popup's width. Nothing scrolls sideways.
+ */
+export const QuoteStillAskingMobile: Story = {
+  name: 'While the payment is being checked, on a phone, left open (not drawn)',
+  ...on('membership', 'mobile'),
+  beforeEach: fresh({ ...FAILING, hold: 'quote' }),
+  play: async ({ canvasElement }) => {
+    const popup = await openedAsking(canvasElement)
+    const modal = modalOf(popup)
+    await risen(popup, 80)
+    await partsApart(popup, ['line', 'methods', 'checking', 'buttons'])
+    const methods = partOf(popup, 'methods') as HTMLElement
+    await expect(methods.querySelector('[data-checkout-methods]')).toHaveAttribute('data-checkout-methods', 'mobile')
+    await expect([waysOf(popup), chosenWay(popup), methods.querySelector('[data-selected-option]'), fieldsOf(popup)]).toEqual([['card', 'apple_pay', 'google_pay'], null, null, []])
+    const checking = partOf(popup, 'checking') as HTMLElement
+    await expect(checking).toHaveTextContent(CHECKING_LINE)
+    await expect(round(box(checking).left - box(modal).left, box(checking).width)).toEqual([16, 326])
+    await expect(sentCounts()).toEqual([0, 0, 0])
+    await noSideways()
   },
 }
 
@@ -3013,7 +3225,7 @@ export const SignedOutOnOpening: Story = {
   ...on('membership'),
   beforeEach: fresh({ ...FAILING, quote: [{ kind: 'signed_out' }], hold: 'quote' }),
   play: async ({ canvasElement }) => {
-    const popup = await opened(canvasElement, 'Update card (••••1234)')
+    const popup = await openedAsking(canvasElement)
     await risen(popup, 'middle')
     await expect(CHECK).not.toHaveBeenCalled()
     held.answer()

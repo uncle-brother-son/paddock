@@ -887,12 +887,15 @@ describe("W47r's guards stand for the customer: refused before anything is sent,
     })
   })
 
-  it("a subscription with no card of its own in Stripe (it would fall back to the Stripe customer's): refused the same way", async () => {
+  it("a subscription with no card of its own in Stripe (it would fall back to the Stripe customer's): refused. W92i3 (the W92i2 report's noticed 6): no save is in hand, so waiting changes nothing, and neither the quote nor the press says \"try again in a few minutes\": `card_not_usable`, with its own words", async () => {
     await onMo(async (stripe) => {
       await renewalHasFailed(stripe)
       await stripe.subscriptions.update(MO_SUBSCRIPTION, { default_payment_method: '' })
-      expect(await quoted()).toMatchObject({ amount: '40.00', card: VISA, canPay: false, blocked: { reason: 'card_not_ready', message: WORDS.cardNotReady } })
-      await refused(stripe, await pay(shown()), 'card_not_ready', WORDS.cardNotReady)
+      expect(await quoted()).toEqual({ membershipId: ID.membership, amount: '40.00', card: VISA, canPay: false, bookingsToPay: 2, blocked: { reason: 'card_not_usable', message: WORDS.cardNotUsable } })
+      await refused(stripe, await pay(shown()), 'card_not_usable', WORDS.cardNotUsable)
+      // The words say what does help (a card saved now), and nothing of waiting.
+      expect(WORDS.cardNotUsable).toBe('Your saved card can’t be used for this payment. Add a card to pay.')
+      expect(WORDS.cardNotUsable).not.toMatch(/try again|few minutes|setting up/i)
     })
   })
 
@@ -905,24 +908,29 @@ describe("W47r's guards stand for the customer: refused before anything is sent,
           await tx.query('SELECT id FROM customer_memberships WHERE id = $1 FOR NO KEY UPDATE', [ID.membership])
           return leaveStep(tx, step, by)
         })
-      const notReady = (amount: string | null) => ({ membershipId: ID.membership, amount, card: VISA, canPay: false, bookingsToPay: 2, blocked: { reason: 'card_not_ready', message: WORDS.cardNotReady } })
+      const quoteWith = (amount: string | null, blocked: { reason: string; message: string }) => ({ membershipId: ID.membership, amount, card: VISA, canPay: false, bookingsToPay: 2, blocked })
+      // W92i3 (the W92i2 report's noticed 6): with no save in hand the reason is `card_not_usable` (a card saved now pays
+      // it; waiting changes nothing); with one in hand, `card_not_ready` ("try again in a few minutes"), as before.
+      const notUsable = quoteWith('40.00', { reason: 'card_not_usable', message: WORDS.cardNotUsable })
+      const notReady = quoteWith(null, { reason: 'card_not_ready', message: WORDS.cardNotReady })
       // The subscription has no card of its own and no save is in hand: only a card saved now puts that right.
       await stripe.subscriptions.update(MO_SUBSCRIPTION, { default_payment_method: '' })
-      expect(await quoted()).toEqual(notReady('40.00'))
+      expect(await quoted()).toEqual(notUsable)
       // Neither a step of another kind on his membership, nor a card step of a membership that isn't his, is a save of his in hand.
       await leave({ membershipId: ID.membership, subscriptionId: MO_SUBSCRIPTION, kind: 'cancel_at', want: { cancelAt: JAN_10 } })
       await leave({ membershipId: '10000000-0000-4000-8000-0000000092f2', subscriptionId: 'sub_not_his', kind: 'payment_method', want: { paymentMethod: 'pm_not_his' } })
-      expect(await quoted()).toEqual(notReady('40.00'))
+      expect(await quoted()).toEqual(notUsable)
+      await refused(stripe, await pay(shown()), 'card_not_usable', WORDS.cardNotUsable)
       // His own card step, open: a save is in hand, so no amount is named and the popup offers no second save.
       const asked = stripe.calls.length
       await leave({ membershipId: ID.membership, subscriptionId: MO_SUBSCRIPTION, kind: 'payment_method', want: { paymentMethod: OLD_CARD } })
-      expect(await quoted()).toEqual(notReady(null))
+      expect(await quoted()).toEqual(notReady)
       // Read only, and from the database: Stripe is asked what it was before, and nothing is sent or written.
       expect(methodsSince(stripe, asked)).toEqual(['subscriptions.retrieve', 'invoices.retrieve'])
       await refused(stripe, await pay(shown()), 'card_not_ready', WORDS.cardNotReady)
       // The steps closed: named again.
       await db.query("DELETE FROM audit_log WHERE action = 'membership.step_left'")
-      expect(await quoted()).toEqual(notReady('40.00'))
+      expect(await quoted()).toEqual(notUsable)
     })
   })
 
@@ -1387,6 +1395,7 @@ describe('the words (drafts for Wayne), and the reasons', () => {
       membershipEnded: 'This membership has ended, so we can’t take this payment. Please get in touch and we’ll help.',
       noSavedCard: 'You don’t have a saved card yet. Add a card to make this payment.',
       cardNotReady: 'We’re still setting up your card with our payment provider. Please try again in a few minutes.',
+      cardNotUsable: 'Your saved card can’t be used for this payment. Add a card to pay.',
       stillConfirming: 'We’re still confirming your last payment with our payment provider. You don’t need to pay again.',
       busy: 'We’re making another change to your membership just now. Please try again in a few minutes.',
       figuresChanged: 'This payment has changed since you opened this. Please check it and try again.',
@@ -1442,7 +1451,8 @@ describe('the words (drafts for Wayne), and the reasons', () => {
     // Every reason the website can be given is one the contract names.
     const reasons = new Set<string>(CUSTOMER_PAYMENT_REFUSALS)
     for (const reason of new Set(Object.values(expected))) expect(reasons.has(reason), reason).toBe(true)
-    // W92i2 (S2): and the route's own, from its gate (no reason of W47r's gives it).
-    expect(CUSTOMER_PAYMENT_REFUSALS).toEqual(['switched_off', 'membership_not_found', 'nothing_to_pay', 'membership_ended', 'no_saved_card', 'card_not_ready', 'still_confirming', 'busy', 'figures_changed', 'declined', 'bank_confirmation', 'not_taken', 'get_in_touch', 'try_again', 'too_many_tries'])
+    // W92i2 (S2): and the route's own, from its gate (no reason of W47r's gives it). W92i3: and `card_not_usable`, which
+    // no reason of W47r's gives by itself either: it is `card_not_ready`'s two reasons with no card save in hand (payment-retry.ts).
+    expect(CUSTOMER_PAYMENT_REFUSALS).toEqual(['switched_off', 'membership_not_found', 'nothing_to_pay', 'membership_ended', 'no_saved_card', 'card_not_ready', 'still_confirming', 'busy', 'figures_changed', 'declined', 'bank_confirmation', 'not_taken', 'get_in_touch', 'try_again', 'too_many_tries', 'card_not_usable'])
   })
 })

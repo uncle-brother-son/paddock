@@ -302,8 +302,11 @@ export const PAY_QUOTE_NO_CARD: CustomerPaymentRetryQuote = { ...blockedPay('no_
 export const PAY_QUOTE_CARD_NOT_READY = blockedPay('card_not_ready', 'We’re still setting up your card with our payment provider. Please try again in a few minutes.')
 /** The same once the popup has saved CARD_SAVED and its move of the membership is still to be confirmed: that card is the one named. */
 export const PAY_QUOTE_NEW_CARD_NOT_READY: CustomerPaymentRetryQuote = { ...PAY_QUOTE_CARD_NOT_READY, card: { brand: 'mastercard', last4: '4444' } }
-/** The saved card isn't the membership's card and no save is in hand: the amount is still given, for a card saved now. */
-export const PAY_QUOTE_CARD_NOT_MOVED = blockedPay('card_not_ready', 'We’re still setting up your card with our payment provider. Please try again in a few minutes.', true)
+/**
+ * The saved card isn't the membership's card and no save is in hand: the amount is still given, for a card saved now.
+ * W92i3 (the W92i2 report's noticed 6): its own reason and words (waiting changes nothing, so not "try again in a few minutes").
+ */
+export const PAY_QUOTE_CARD_NOT_MOVED = blockedPay('card_not_usable', 'Your saved card can’t be used for this payment. Add a card to pay.', true)
 /** Nothing the website can take now: no amount, so no pay press. */
 export const PAY_QUOTE_STILL_CONFIRMING = blockedPay('still_confirming', 'We’re still confirming your last payment with our payment provider. You don’t need to pay again.')
 export const PAY_QUOTE_BANK_CONFIRMATION = blockedPay('bank_confirmation', 'Your bank wants to confirm this payment. Please call us.')
@@ -333,6 +336,8 @@ export const PAY_TRY_AGAIN = refused('We couldn’t take the payment just now. N
 /** W92i2 (the batch 3 review's S2): too many payment presses from the caller's address in a minute (the press only, never the quote). */
 export const PAY_TOO_MANY_TRIES = refused('Too many tries. Please wait a minute and try again.', 'too_many_tries')
 export const PAY_CARD_NOT_READY = refused('We’re still setting up your card with our payment provider. Please try again in a few minutes.', 'card_not_ready')
+/** W92i3: the saved card can't be charged (it isn't the membership's card) and no save of it is in hand: a press's refusal. */
+export const PAY_CARD_NOT_USABLE = refused('Your saved card can’t be used for this payment. Add a card to pay.', 'card_not_usable')
 export const PAY_STILL_CONFIRMING = refused('We’re still confirming your last payment with our payment provider. You don’t need to pay again.', 'still_confirming')
 export const PAY_BUSY = refused('We’re making another change to your membership just now. Please try again in a few minutes.', 'busy')
 export const PAY_NOTHING_TO_PAY = refused('There’s nothing to pay on this membership right now. Your last payment may already have gone through.', 'nothing_to_pay')
