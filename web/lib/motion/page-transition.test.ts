@@ -127,19 +127,19 @@ describe('what is animated, and when', () => {
   // another page is intercepted with the Navigation API, its popstate given to Next a task later, and the browser
   // asked to restore the scroll once the new page is in. Watched in a browser: briefs/W78a-logs/tools/back-forward.cjs.
   describe('WQ68: which steps through history the site animates itself', () => {
-    const step = (over: Partial<Parameters<typeof animatesHistoryStep>[0]> = {}) => ({ navigationType: 'traverse', canIntercept: true, hasUAVisualTransition: false, destination: { url: 'https://thepaddockwellness.co.uk/shop' }, ...over })
+    const step = (over: Partial<Parameters<typeof animatesHistoryStep>[0]> = {}) => ({ navigationType: 'traverse', canIntercept: true, hasUAVisualTransition: false, destination: { url: 'https://thepaddockwellnessclub.co.uk/shop' }, ...over })
 
     it('Back or Forward to another page of this document', () => {
       expect(animatesHistoryStep(step(), '/', false)).toBe(true)
-      expect(animatesHistoryStep(step({ destination: { url: 'https://thepaddockwellness.co.uk/shop/t-shirt?x=1#top' } }), '/shop', false)).toBe(true)
+      expect(animatesHistoryStep(step({ destination: { url: 'https://thepaddockwellnessclub.co.uk/shop/t-shirt?x=1#top' } }), '/shop', false)).toBe(true)
     })
 
     it('never a link, a step that stays on the page, one the browser can\'t hand over, one it animated itself, or with reduced motion', () => {
       expect(animatesHistoryStep(step({ navigationType: 'push' }), '/', false)).toBe(false)
       expect(animatesHistoryStep(step({ navigationType: 'replace' }), '/', false)).toBe(false)
       // The same page: a list's category or sort, and the booking panel's own step (W77: /book is the home page's).
-      expect(animatesHistoryStep(step({ destination: { url: 'https://thepaddockwellness.co.uk/shop?category=tops' } }), '/shop', false)).toBe(false)
-      expect(animatesHistoryStep(step({ destination: { url: 'https://thepaddockwellness.co.uk/book' } }), '/', false)).toBe(false)
+      expect(animatesHistoryStep(step({ destination: { url: 'https://thepaddockwellnessclub.co.uk/shop?category=tops' } }), '/shop', false)).toBe(false)
+      expect(animatesHistoryStep(step({ destination: { url: 'https://thepaddockwellnessclub.co.uk/book' } }), '/', false)).toBe(false)
       // Another document (the entry is from before a reload, or another site): the browser loads it.
       expect(animatesHistoryStep(step({ canIntercept: false }), '/', false)).toBe(false)
       // A phone's swipe that the browser drew itself is not followed by a second animation.

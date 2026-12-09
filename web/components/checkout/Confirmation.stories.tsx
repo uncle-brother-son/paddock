@@ -52,7 +52,7 @@ const askedNow = (): Asked => {
   return asked
 }
 
-function Page({ answers, who = { status: 'signed_out' }, link = 'guest-token-1', orders, bag = [], helpEmail = 'hello@thepaddockwellness.co.uk', pictures = SAMPLE_PICTURES }: Frame) {
+function Page({ answers, who = { status: 'signed_out' }, link = 'guest-token-1', orders, bag = [], helpEmail = 'hello@thepaddockwellnessclub.co.uk', pictures = SAMPLE_PICTURES }: Frame) {
   const [made] = useState(() => {
     bagStore.setState({ items: bag })
     asked = { orders: [], pictures: [], payment: orders ? orders() : null, signIns: [] }
@@ -143,7 +143,7 @@ export const Guest: Story = {
     // The totals: the Worker's own figures, the postage by its method's name, and the card that paid.
     await expect(totalsOf(canvasElement)).toEqual(['Subtotal', '£188', 'Standard UK Delivery', '£5', 'Total paid (Visa •••• 1234)', '£193'])
     await expect(canvas.getByRole('link', { name: 'Download receipt' })).toHaveAttribute('href', `/checkout/confirmation/${SAMPLE_ORDER_ID}/receipt`)
-    await expect(canvas.getByRole('link', { name: 'Get help with this order' })).toHaveAttribute('href', 'mailto:hello@thepaddockwellness.co.uk?subject=Help%20with%20order%20PAD-10482')
+    await expect(canvas.getByRole('link', { name: 'Get help with this order' })).toHaveAttribute('href', 'mailto:hello@thepaddockwellnessclub.co.uk?subject=Help%20with%20order%20PAD-10482')
     await expect(canvas.getByText('Refunds to your card are handled by our team. Cancelling a booking yourself adds the amount to your store credit.')).toBeVisible()
     // Before you arrive (the guests' point with a guest who was emailed) and Find us, which opens the club on a map.
     await expect(canvas.getByRole('heading', { level: 2, name: 'Before you arrive:' })).toBeVisible()

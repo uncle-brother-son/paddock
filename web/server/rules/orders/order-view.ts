@@ -306,7 +306,7 @@ type CalendarFacts = OrderView['bookings'][number]['calendar']
  * updates the same entry), its name, and its times. Exported for the waiver read, which gives the same.
  */
 export const calendarFacts = (kind: 'booking' | 'event', id: string, title: string, startsAt: string, endsAt: string | null): CalendarFacts => ({
-  uid: `${kind}-${id}@thepaddockwellness.co.uk`,
+  uid: `${kind}-${id}@thepaddockwellnessclub.co.uk`,
   title,
   startsAt,
   endsAt,

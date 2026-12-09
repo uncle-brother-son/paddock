@@ -3569,6 +3569,7 @@ bag is a body; the public one is in `server/api-allowlist.test.ts` as the one pu
   membership is left out before pricing, flagged "You already have a membership. To change it, contact us."
 - **The gift card's amount**: a preset of the type on sale when one has the amount (whatever Other allows), else an
   Other amount by WQ63's rule (`checkOtherAmount`, its words); a type off sale is refused. Physical is `shipping`.
+  Since W93d (WQ231) only a digital card takes an Other amount: see the last section.
 - **Postage**: Standard unless Express is sent; `freeOver` is Postage settings' threshold (null at 0). No address is
   sent, so the rule's "address required" is not shown (the checkout's).
 - **The answer** (`bagQuoteOutputSchema`, money as text): per booking its start (ISO with the UK offset), minutes,
@@ -5477,3 +5478,50 @@ regenerated, types only). No new kind: `customer_cards` and `customer_payments` 
   payment is checked: no way chosen, then the saved card, or New Card; a wallet or a card picked meanwhile kept; a press
   among the ways; on a phone; from the Dashboard with no card: "Add card"), `AccountMembership.stories.tsx` and
   `AccountDashboard.stories.tsx` (no card saved).
+
+## The live domain (WQ237); a physical gift card's amount (W93d)
+
+Brief W93d. **No migration. No contract change** (the bag's reason `amount_not_allowed` is the one already there, so
+the staff app's workerContracts.ts is as it was). No new kind.
+
+- **WQ237: the live domain is `thepaddockwellnessclub.co.uk`**, bare (`www.` redirects to it), in place of WQ2's
+  `thepaddockwellness.co.uk`, which nothing spells now. One constant decides the rest: `LIVE_HOST` in `lib/site.ts`.
+  From it: `SITE_URL` (`app/layout.tsx`'s `metadataBase`; and the emails' default site, `server/email/resend.ts`
+  `siteOrigin`, when `EMAIL_SITE_URL` is unset or isn't an https origin), `isLiveHost` (`lib/seo/robots.ts`; the
+  design grid's overlay) and `LIVE_HOST_RULE` (`next.config.ts`'s no-index rule). Two places spell the domain
+  themselves: `public/_headers` (Cloudflare reads that file, not the code; `lib/seo/noindex.test.ts` holds it to
+  `LIVE_HOST`) and the calendar uid (`orders/order-view.ts`, `calendarFacts`:
+  `<kind>-<id>@thepaddockwellnessclub.co.uk`, a literal on purpose: a calendar tells one entry from another by its
+  uid, so it must not move if a host setting ever does). `lib/routes/outside.ts`'s `OWN_HOSTS` had the club's
+  spelling already and is as it was.
+- **What each host answers** (the built Worker run in workerd, and `lib/seo/noindex.test.ts`): on
+  `paddock.paddock-55d.workers.dev`, on `www.thepaddockwellnessclub.co.uk` and on any other host, every page, route
+  and static file carries `X-Robots-Tag: noindex, nofollow`, and robots.txt is `User-Agent: *` / `Disallow: /`. On
+  `thepaddockwellnessclub.co.uk` alone there is no `X-Robots-Tag`, and robots.txt lets the public site be crawled
+  (not `/account`, `/checkout`, `/auth`, `/waiver`; AI search crawlers by name, AI training crawlers blocked: WQ14).
+  Until the domain is put on the Worker (go-live; its DNS points elsewhere today, and `wrangler.jsonc` has no route)
+  no request for the live host reaches the Worker, so everything it answers is no-index.
+- **A physical gift card takes only its type's amounts on sale** (WQ231; `orders/bag-quote.ts`, `mapBag`). The gift
+  card page offers a physical card no Other amount (W93a: `otherFor`, `lib/shop/gift-card.ts`), but the bag quote and
+  the order took one from any request that sent it. Now a gift card line whose `format` is `physical` and whose
+  amount isn't a preset of its type on sale is refused before WQ63's rule is asked, with the bag's reason
+  `amount_not_allowed` and words of its own (`BAG_WORDS.amount_not_allowed.physical_gift_card`, draft): "This amount
+  isn't available for a physical gift card. Choose one of the amounts on the gift card page." Never the Other rule's
+  words (whole pounds, the limits): a physical card has no Other field to put right. `mapBag` is where the bag quote
+  (both routes, bag and checkout modes) and the website's order (both routes) build the basket, so the quote leaves
+  the line out with its words (`leftOut`, `problem`) and the order is refused whole, naming the line
+  (`line_unavailable`, 409, `line: { kind: 'gift_card', index }`), with nothing written and Stripe not asked, as an
+  Other amount outside the limits already was. That includes a physical card at an amount taken off sale after it
+  went into the bag (before W93d that became an Other amount). A digital card is unchanged.
+- **The desk is unchanged**: `price-basket.ts` (`resolveGiftCard`, the one rule the staff quote, `place-order.ts`
+  and the website share) still takes a custom amount for a card to collect or to post, as New Order offers it
+  (Custom amount with Digital, Pickup or Shipping). W93d's rule is the website's alone, so it is in `mapBag`, where
+  WQ63's Other rule for the website is.
+- Tests: `orders/bag-quote.test.ts` (W93d: another amount refused on its line and left out, a digital card of the
+  same amount kept; never the Other rule's words; an amount taken off sale; Other switched off; signed in and at the
+  checkout, to collect and posted), `orders/website-order.test.ts` (W93d: the order refused naming the line, nothing
+  written, Stripe not asked, signed in and a guest, and beside a line that can be sold; an amount on sale still sold,
+  with a digital card at another amount), `email/outbox.test.ts` (its posted physical card is £30, so £30 is an
+  amount on sale there). The domain: `lib/seo/noindex.test.ts`, `lib/design/grid-overlay.test.ts`,
+  `email/outbox.test.ts` (the settings), `orders/order-view.test.ts` and `customer/account-bookings.test.ts` (the
+  calendar uid).

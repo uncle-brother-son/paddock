@@ -79,7 +79,7 @@ describe('the grid overlay never exists on the live domain (W71a, item 3)', () =
   it('the gate\'s check is the live-host check: the live domain has no overlay, every test copy has', () => {
     expect(gate).toMatch(/\(\) => !isLiveHost\(host \?\? window\.location\.host\),/)
     expect(gate).toMatch(/if \(!testCopy\) return null\s+return \(\s+<Suspense fallback=\{null\}>\s+<GridOverlayColumns \/>\s+<\/Suspense>\s+\)/)
-    for (const host of [LIVE_HOST, `${LIVE_HOST}:443`, 'THEPADDOCKWELLNESS.CO.UK']) expect(isLiveHost(host), host).toBe(true)
+    for (const host of [LIVE_HOST, `${LIVE_HOST}:443`, 'THEPADDOCKWELLNESSCLUB.CO.UK']) expect(isLiveHost(host), host).toBe(true)
     for (const host of ['paddock.paddock-55d.workers.dev', 'abc123-paddock.paddock-55d.workers.dev', `www.${LIVE_HOST}`, 'localhost:3000', '127.0.0.1:8787']) {
       expect(isLiveHost(host), host).toBe(false)
     }

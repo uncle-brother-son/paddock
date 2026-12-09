@@ -273,7 +273,8 @@ export function mapBag(input: BagQuoteInput, ids: BagIds, customer: BagCustomer,
     lineId: line.lineId,
   }))
 
-  // A gift card's amount: a preset's on sale, else an Other amount by WQ63's rule (whole pounds within the limits).
+  // A gift card's amount: a preset's on sale, else (a digital card only: W93d, WQ231) an Other amount by WQ63's rule
+  // (whole pounds within the limits).
   const giftCardProblems = new Map<number, BagProblem>()
   const giftCards: BasketGiftCard[] = []
   const giftCardAt: Array<number | null> = []
@@ -297,9 +298,16 @@ export function mapBag(input: BagQuoteInput, ids: BagIds, customer: BagCustomer,
     else {
       const preset = Number.isFinite(Number(line.amount)) ? type.presets.find((row) => pence(row.amount) === pence(line.amount)) : undefined
       if (preset) card = { ...common, giftCardPresetId: preset.id }
-      else {
+      else if (line.format === 'physical') {
+        // W93d (WQ231): a physical card is only ever one of its type's amounts on sale. The gift card page offers it
+        // no Other amount, so one that arrives with another (a bag filled before the rule, an amount since taken off
+        // sale, a request the page didn't make) is refused before WQ63's rule is asked, and never in that rule's
+        // words: there is no Other field for the customer to put right. Website only: the desk's rule
+        // (price-basket.ts) is as it was.
+        return refuse({ reason: 'amount_not_allowed', message: BAG_WORDS.amount_not_allowed.physical_gift_card })
+      } else {
         const limits = otherAmountLimits(type.custom_amount_enabled, type.custom_amount_min, type.custom_amount_max)
-        if (!limits) return refuse({ reason: 'amount_not_allowed', message: BAG_WORDS.amount_not_allowed })
+        if (!limits) return refuse({ reason: 'amount_not_allowed', message: BAG_WORDS.amount_not_allowed.gift_card })
         const other = checkOtherAmount(line.amount, limits)
         if (!other.ok) return refuse({ reason: 'amount_not_allowed', message: other.message })
         card = { ...common, giftCardTypeId: type.id, amount: Number(other.amount) }

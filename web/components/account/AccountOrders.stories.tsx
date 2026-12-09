@@ -29,7 +29,7 @@ const ACCOUNT: Account = {
 
 const TOKEN = async (): Promise<string> => 'story-login'
 const PICTURES = async (): Promise<OrderPictures> => SAMPLE_ACCOUNT_PICTURES
-const HELP = 'hello@thepaddockwellness.co.uk'
+const HELP = 'hello@thepaddockwellnessclub.co.uk'
 
 /** W92e: Resend gift card's press (the story says how it answers). */
 const GIFT_CARD = fn<AccountWrites['giftCard']>(async () => SENT)

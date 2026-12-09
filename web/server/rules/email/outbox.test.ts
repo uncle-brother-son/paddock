@@ -1042,6 +1042,9 @@ describe("W90d3 (W90d2 noticed 1): every email's plain-text version", () => {
     await db.query('UPDATE customers SET auth_user_id = $1::uuid WHERE id = $2::uuid', [MO, ID.member])
     const pass = await placed({ bookings: [booking(day(13), [you('Ivy Passer')])], sessionPass: { sessionPass: 'five-pass' }, buyer: { firstName: 'Ivy', lastName: 'Passer', dateOfBirth: '1990-01-01' }, contact: { email: emailFor('ivy') } }, null)
     await paid(pass)
+    // W93d (WQ231): a physical gift card is sold only at one of its type's amounts on sale; £30 is one here (the
+    // seed's only one is £60).
+    await insert(db, 'gift_card_presets', { gift_card_type_id: ID.giftCardType, amount: '30.00' })
     posted = await placed(
       {
         products: [{ lineId: 'c', product: 'candle', size: null, quantity: 1 }],
@@ -1197,7 +1200,7 @@ describe('W89f: Resend from the Worker (server/email/resend.ts)', () => {
 
   it("the settings: none without a key; the test sender until EMAIL_FROM is set; the live site unless EMAIL_SITE_URL is an https origin; a short secret isn't one", () => {
     expect(emailSettings({})).toBeNull()
-    expect(emailSettings({ RESEND_API_KEY: 're_x' })?.config).toEqual({ from: RESEND_TEST_SENDER, site: 'https://thepaddockwellness.co.uk', linkSecret: null, clubAddress: null, staffAddress: null, sanity: null })
+    expect(emailSettings({ RESEND_API_KEY: 're_x' })?.config).toEqual({ from: RESEND_TEST_SENDER, site: 'https://thepaddockwellnessclub.co.uk', linkSecret: null, clubAddress: null, staffAddress: null, sanity: null })
     expect(emailSettings({ RESEND_API_KEY: 're_x', EMAIL_FROM: 'The Paddock <hello@mail.example>', EMAIL_SITE_URL: 'https://preview.example/some/path', EMAIL_REPLY_TO: ' hello@paddock.test ', STAFF_ORDERS_EMAIL: 'orders@paddock.test', LINK_SIGNING_SECRET: 'short' })?.config).toEqual({
       from: 'The Paddock <hello@mail.example>',
       site: 'https://preview.example',
@@ -1206,7 +1209,7 @@ describe('W89f: Resend from the Worker (server/email/resend.ts)', () => {
       staffAddress: 'orders@paddock.test',
       sanity: null,
     })
-    expect(emailSettings({ RESEND_API_KEY: 're_x', EMAIL_SITE_URL: 'http://insecure.example' })?.config.site).toBe('https://thepaddockwellness.co.uk')
+    expect(emailSettings({ RESEND_API_KEY: 're_x', EMAIL_SITE_URL: 'http://insecure.example' })?.config.site).toBe('https://thepaddockwellnessclub.co.uk')
     // W89f2: the pictures' Sanity, from the site's own two settings; both or none.
     expect(emailSettings({ RESEND_API_KEY: 're_x', NEXT_PUBLIC_SANITY_PROJECT_ID: ' qx4gqx7t ', NEXT_PUBLIC_SANITY_DATASET: 'production' })?.config.sanity).toEqual(SANITY_PLACE)
     expect(emailSettings({ RESEND_API_KEY: 're_x', NEXT_PUBLIC_SANITY_PROJECT_ID: 'qx4gqx7t' })?.config.sanity).toBeNull()

@@ -1,6 +1,6 @@
 # Paddock website: build standards (accessibility, SEO, metadata, sharing, analytics, performance)
 
-Written 23 Nov 2026 for Claude Code and reviewers. Every page, component and module follows this. Draft for Wayne's review: anything he changes is recorded in `briefs/W03-decisions.md` and updated here. Routes come from the URL map (`claude/paddock-url-map.md`). The site lives at `https://thepaddockwellness.co.uk` (no www).
+Written 23 Nov 2026 for Claude Code and reviewers. Every page, component and module follows this. Draft for Wayne's review: anything he changes is recorded in `briefs/W03-decisions.md` and updated here. Routes come from the URL map (`claude/paddock-url-map.md`). The site lives at `https://thepaddockwellnessclub.co.uk` (no www).
 
 **Hard rule (Wayne, 23 Nov): the Figma designs are the source of truth for how everything looks. Nothing in this document changes a design. Where an accessibility or SEO need would change how something looks, it goes to Wayne as a question first, and is built only once he has answered.** Everything below is either invisible (code, markup, behaviour) or already in the designs. Open design questions are listed in section 11 until Wayne answers them.
 
@@ -91,7 +91,7 @@ Written 23 Nov 2026 for Claude Code and reviewers. Every page, component and mod
 - Titles under 60 characters where possible; descriptions 120-155 characters.
 
 **Canonical URLs**
-- Every public page has an absolute canonical URL on `https://thepaddockwellness.co.uk`, lowercase, no trailing slash, no query string (Shop filters, sort and page numbers point to the clean `/shop` URL).
+- Every public page has an absolute canonical URL on `https://thepaddockwellnessclub.co.uk`, lowercase, no trailing slash, no query string (Shop filters, sort and page numbers point to the clean `/shop` URL).
 - `/book?...` (the booking panel over a page) is canonical to the page underneath.
 
 **Kept out of search (`noindex`)**

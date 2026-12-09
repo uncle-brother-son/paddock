@@ -32,7 +32,12 @@ export const BAG_WORDS = {
     session_pass: "This session pass isn't on sale.",
     gift_card: "This gift card isn't on sale.",
   },
-  amount_not_allowed: "This amount isn't available.",
+  amount_not_allowed: {
+    /** Not one of the type's amounts on sale, and the type takes no Other amount. */
+    gift_card: "This amount isn't available.",
+    /** W93d (WQ231; draft words): a physical card at an amount that isn't one of its type's amounts on sale. */
+    physical_gift_card: "This amount isn't available for a physical gift card. Choose one of the amounts on the gift card page.",
+  },
   /** WQ120 (Wayne, 29 Nov). */
   already_a_member: 'You already have a membership. To change it, contact us.',
   empty_bag: 'Your bag is empty.',

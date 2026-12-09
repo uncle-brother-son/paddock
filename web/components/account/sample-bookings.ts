@@ -9,7 +9,7 @@ import type { OrderPictures } from '@/lib/confirmation/pictures'
 // Session with Henry at 16:00 on Sunday 27 December. Where Figma repeats one booking (the second card, the Past tab),
 // the samples are other bookings, so each card shows something of its own.
 
-const calendar = (uid: string, title: string, startsAt: string, endsAt: string) => ({ uid: `${uid}@thepaddockwellness.co.uk`, title, startsAt, endsAt })
+const calendar = (uid: string, title: string, startsAt: string, endsAt: string) => ({ uid: `${uid}@thepaddockwellnessclub.co.uk`, title, startsAt, endsAt })
 
 const VISA = { brand: 'visa', last4: '1234', wallet: null }
 

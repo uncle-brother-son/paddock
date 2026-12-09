@@ -436,12 +436,65 @@ describe('the bag\'s details', () => {
       quote({ giftCards: [card('25', 0), card('60', 1), { ...card('60.00', 2), giftCard: 'no-such-card' }, card('60.00', 3)] })
     )
     expect(answer.giftCards.map((g) => [g.amount, g.leftOut, g.problem])).toEqual([
-      ['25.00', true, { reason: 'amount_not_allowed', message: BAG_WORDS.amount_not_allowed }],
+      ['25.00', true, { reason: 'amount_not_allowed', message: BAG_WORDS.amount_not_allowed.gift_card }],
       ['60.00', false, null],
       ['60.00', true, { reason: 'not_on_sale', message: BAG_WORDS.not_on_sale.gift_card }],
       ['60.00', false, null],
     ])
     expect(answer.totals.total).toBe('120.00')
+  })
+
+  describe("W93d (WQ231): a physical gift card takes only its type's amounts on sale (the seed's: £60; Other from £10 to £200)", () => {
+    const card = (format: 'digital' | 'physical', amount: string, k: number) => ({ lineId: `g${k}`, giftCard: 'gift-card', format, amount, recipient: null })
+    const physicalOnly = { reason: 'amount_not_allowed', message: "This amount isn't available for a physical gift card. Choose one of the amounts on the gift card page." }
+    const shown = (answer: BagQuoteOutput) => answer.giftCards.map((g) => [g.format, g.amount, g.leftOut, g.problem])
+
+    it('another amount is refused on its line and left out, in its own words; a digital card still takes it', async () => {
+      expect(BAG_WORDS.amount_not_allowed.physical_gift_card).toBe(physicalOnly.message)
+      const answer = await quote({ giftCards: [card('physical', '60', 0), card('physical', '25', 1), card('digital', '25', 2), card('physical', '5.50', 3), card('physical', '300', 4)] })
+      expect(shown(answer)).toEqual([
+        ['physical', '60.00', false, null],
+        ['physical', '25.00', true, physicalOnly],
+        ['digital', '25.00', false, null],
+        // Never the Other amount's own words (whole pounds, the limits): a physical card has no Other field to put right.
+        ['physical', '5.50', true, physicalOnly],
+        ['physical', '300.00', true, physicalOnly],
+      ])
+      // The two kept, £60 and £25; the physical one is posted, free over £50.
+      expect(answer.totals).toEqual({ creditsUsed: { sessions: 0 }, subtotal: '85.00', postage: { method: 'standard', amount: '0.00', freeOver: '50.00' }, promoDiscount: '0.00', total: '85.00' })
+    })
+
+    it('an amount taken off sale since it went into the bag: the physical card is refused, the digital one is an Other amount as before', async () => {
+      const answer = await during(`UPDATE gift_card_presets SET active = false WHERE id = '${ID.giftCardPreset}'`, () => quote({ giftCards: [card('physical', '60.00', 0), card('digital', '60.00', 1)] }))
+      expect(shown(answer)).toEqual([
+        ['physical', '60.00', true, physicalOnly],
+        ['digital', '60.00', false, null],
+      ])
+      expect(answer.totals).toMatchObject({ subtotal: '60.00', postage: null, total: '60.00' })
+    })
+
+    it('with Other amounts switched off: an amount on sale is still sold as a physical card, another is refused in the physical card\'s words, a digital one in the bag\'s', async () => {
+      const answer = await during(`UPDATE gift_card_types SET custom_amount_enabled = false WHERE id = '${ID.giftCardType}'`, () =>
+        quote({ giftCards: [card('physical', '60.00', 0), card('physical', '25', 1), card('digital', '25', 2)] })
+      )
+      expect(shown(answer)).toEqual([
+        ['physical', '60.00', false, null],
+        ['physical', '25.00', true, physicalOnly],
+        ['digital', '25.00', true, { reason: 'amount_not_allowed', message: BAG_WORDS.amount_not_allowed.gift_card }],
+      ])
+    })
+
+    it('the same for a signed-in customer and at the checkout, to collect or to be posted', async () => {
+      const address = { firstName: 'Sam', lastName: 'Test', line1: '1 Mill Lane', city: 'Hebden Bridge', postcode: 'HX7 8AA' }
+      for (const delivery of [{ method: 'collect' }, { method: 'deliver', address }]) {
+        const answer = await quote({ mode: 'checkout', giftCards: [card('physical', '25', 0), card('physical', '60.00', 1)], delivery }, SAM)
+        expect(shown(answer), delivery.method).toEqual([
+          ['physical', '25.00', true, physicalOnly],
+          ['physical', '60.00', false, null],
+        ])
+        expect([answer.totals.total, answer.checkout?.toPay], delivery.method).toEqual(['60.00', '60.00'])
+      }
+    })
   })
 
   it('postage: Standard unless Express is chosen, free from the threshold; a physical card counts', async () => {

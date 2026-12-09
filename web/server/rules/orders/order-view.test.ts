@@ -220,7 +220,7 @@ describe("the order read: a guest's confirmation (W89a plan 6.1, 7; Figma Confir
       { holder: false, name: 'Jim Test', email: 'jim@example.test', price: '20.00', paidBy: 'paid', waiverSigned: false },
     ])
     expect(only?.addons.map((addon) => [addon.sanityAddonId, addon.quantity, addon.credit, addon.removed])).toEqual([['towel', 1, false, false]])
-    expect(only?.calendar).toEqual({ uid: `booking-${only?.bookingId}@thepaddockwellness.co.uk`, title: only?.name, startsAt: '2026-11-16T10:00:00+00:00', endsAt: '2026-11-16T11:00:00+00:00' })
+    expect(only?.calendar).toEqual({ uid: `booking-${only?.bookingId}@thepaddockwellnessclub.co.uk`, title: only?.name, startsAt: '2026-11-16T10:00:00+00:00', endsAt: '2026-11-16T11:00:00+00:00' })
     expect(view.products).toEqual([{ name: 'Mug', sanityProductId: 'mug', size: null, quantity: 1, price: '15.00', fulfilled: false, refunded: false }])
     // W92b: emailed, so nothing to post or hand over.
     // W92e: with the card's own id, and Resend gift card while it can still be used (the account's order page shows it).
@@ -386,7 +386,7 @@ describe("a guest's waiver page and Sign (W89a plan 6.3, L11; WQ135)", () => {
     // W90d3 (WQ179): nobody has an account with Jim's email (waivers/guest-waiver-account.test.ts holds the rule).
     expect([page.state, page.guest, page.bookedBy]).toEqual(['sign', { firstName: 'Jim', name: 'Jim Waiver', email: 'jim@example.test', hasAccount: false }, 'Bob Test'])
     expect(page.booking).toMatchObject({ kind: 'session', type: 'public', minutes: 60, startsAt: '2026-11-23T10:00:00+00:00', endsAt: '2026-11-23T11:00:00+00:00' })
-    expect(page.booking?.calendar?.uid).toMatch(/^booking-[0-9a-f-]{36}@thepaddockwellness\.co\.uk$/)
+    expect(page.booking?.calendar?.uid).toMatch(/^booking-[0-9a-f-]{36}@thepaddockwellnessclub\.co\.uk$/)
     expect(page.waivers).toEqual({ healthAndSafety: { slug: 'health-and-safety', signed: null }, event: null })
 
     const signed = (await signWaiver(link)).body.data as WaiverViewOutput

@@ -41,7 +41,7 @@ const SESSION = {
   endsAt: '2026-11-12T09:00:00+00:00',
   minutes: 60,
   type: 'public' as const,
-  calendar: { uid: 'booking-7c1f@thepaddockwellness.co.uk', title: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', endsAt: '2026-11-12T09:00:00+00:00' },
+  calendar: { uid: 'booking-7c1f@thepaddockwellnessclub.co.uk', title: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', endsAt: '2026-11-12T09:00:00+00:00' },
 }
 
 /** Jim, as Figma's frames have him: a guest with no account of his own (the Signed frame draws "Save your details"). */
@@ -88,7 +88,7 @@ export const EVENT_SIGN_VIEW: WaiverViewOutput = {
     endsAt: null,
     minutes: null,
     type: null,
-    calendar: { uid: 'event-52aa@thepaddockwellness.co.uk', title: 'Aufguss Session with Henry', startsAt: '2026-12-27T16:00:00+00:00', endsAt: null },
+    calendar: { uid: 'event-52aa@thepaddockwellnessclub.co.uk', title: 'Aufguss Session with Henry', startsAt: '2026-12-27T16:00:00+00:00', endsAt: null },
   },
   waivers: { healthAndSafety: { slug: 'health-and-safety', signed: null }, event: { sanityEventId: 'event-aufguss', version: '3f9a1c0b7d2e', signed: null } },
 }

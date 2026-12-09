@@ -3,7 +3,7 @@ import { icsFile, icsFileName, icsMoment, icsText } from './ics'
 
 // Brief W89f (W89a plan 6.2): Add to calendar's file, from the Worker's calendar facts.
 
-const facts = { uid: 'booking-7f1c@thepaddockwellness.co.uk', title: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', endsAt: '2026-11-12T09:00:00+00:00' }
+const facts = { uid: 'booking-7f1c@thepaddockwellnessclub.co.uk', title: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', endsAt: '2026-11-12T09:00:00+00:00' }
 const place = { location: 'The Paddock, Old Town, Hebden Bridge, HX7 8SW', stampedAt: '2026-11-10T09:00:00.000Z' }
 
 describe('the .ics file (plan 6.2)', () => {
@@ -16,7 +16,7 @@ describe('the .ics file (plan 6.2)', () => {
       'CALSCALE:GREGORIAN',
       'METHOD:PUBLISH',
       'BEGIN:VEVENT',
-      'UID:booking-7f1c@thepaddockwellness.co.uk',
+      'UID:booking-7f1c@thepaddockwellnessclub.co.uk',
       'DTSTAMP:20261110T090000Z',
       'DTSTART:20261112T080000Z',
       'DTEND:20261112T090000Z',

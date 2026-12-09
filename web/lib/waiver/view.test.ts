@@ -23,7 +23,7 @@ const SESSION: WaiverViewOutput = {
     endsAt: '2026-11-12T09:00:00+00:00',
     minutes: 60,
     type: 'public',
-    calendar: { uid: 'booking-1@thepaddockwellness.co.uk', title: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', endsAt: '2026-11-12T09:00:00+00:00' },
+    calendar: { uid: 'booking-1@thepaddockwellnessclub.co.uk', title: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', endsAt: '2026-11-12T09:00:00+00:00' },
   },
   waivers: { healthAndSafety: { slug: 'health-and-safety', signed: null }, event: null },
 }

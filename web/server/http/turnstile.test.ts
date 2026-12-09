@@ -75,10 +75,10 @@ describe('Turnstile on Pay and the email check (W89c)', () => {
     expect(await passes({ success: true, action: 'pay', hostname: 'example.com' }, 'pay')).toBe(false)
     expect(await passes({ success: true, action: 'pay' }, 'pay')).toBe(false)
     // The live domain once it is listed; a host is compared without its case.
-    expect(await passes({ success: true, action: 'pay', hostname: 'thepaddockwellness.co.uk' }, 'pay')).toBe(false)
-    vi.stubEnv('TURNSTILE_HOSTNAMES', ' thepaddockwellness.co.uk , www.thepaddockwellness.co.uk')
-    expect(await passes({ success: true, action: 'pay', hostname: 'thepaddockwellness.co.uk' }, 'pay')).toBe(true)
-    expect(await passes({ success: true, action: 'pay', hostname: 'WWW.thepaddockwellness.co.uk' }, 'pay')).toBe(true)
+    expect(await passes({ success: true, action: 'pay', hostname: 'thepaddockwellnessclub.co.uk' }, 'pay')).toBe(false)
+    vi.stubEnv('TURNSTILE_HOSTNAMES', ' thepaddockwellnessclub.co.uk , www.thepaddockwellnessclub.co.uk')
+    expect(await passes({ success: true, action: 'pay', hostname: 'thepaddockwellnessclub.co.uk' }, 'pay')).toBe(true)
+    expect(await passes({ success: true, action: 'pay', hostname: 'WWW.thepaddockwellnessclub.co.uk' }, 'pay')).toBe(true)
   })
 
   it('W89c2 (S7): the hosts: the preview always, localhost only off production, and the listed ones', () => {

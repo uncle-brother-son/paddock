@@ -1386,13 +1386,13 @@ describe('the wallet’s sheet: the Worker’s own figure, digit for digit', () 
 
   it('Apple Pay’s recurring request is the membership’s own terms (W89d), managed at /account/membership', () => {
     const terms = { today: '45.00', recurring: '45.00', billing: 'monthly' as const, renewsFrom: '2026-12-12', minimumMonths: 2 }
-    const recurring = recurringFor(terms, 'Core - 4 Sessions Membership', 'https://thepaddockwellness.co.uk')
-    expect(recurring).toEqual({ description: 'Core - 4 Sessions Membership', amount: 4500, every: 'month', from: '2026-12-12', manageAt: 'https://thepaddockwellness.co.uk/account/membership' })
+    const recurring = recurringFor(terms, 'Core - 4 Sessions Membership', 'https://thepaddockwellnessclub.co.uk')
+    expect(recurring).toEqual({ description: 'Core - 4 Sessions Membership', amount: 4500, every: 'month', from: '2026-12-12', manageAt: 'https://thepaddockwellnessclub.co.uk/account/membership' })
     expect(recurringFor({ ...terms, billing: 'yearly', recurring: '490.00' }, 'Core', 'https://x.test')).toMatchObject({ amount: 49000, every: 'year' })
     expect(recurringFor(null, 'Core', 'https://x.test')).toBeNull()
     expect(recurringFor(terms, null, 'https://x.test')).toBeNull()
     const asked = applePayOf(recurring as NonNullable<typeof recurring>).recurringPaymentRequest
-    expect(asked).toMatchObject({ paymentDescription: 'Core - 4 Sessions Membership', managementURL: 'https://thepaddockwellness.co.uk/account/membership' })
+    expect(asked).toMatchObject({ paymentDescription: 'Core - 4 Sessions Membership', managementURL: 'https://thepaddockwellnessclub.co.uk/account/membership' })
     expect(asked.regularBilling).toMatchObject({ label: 'Core - 4 Sessions Membership', amount: 4500, recurringPaymentIntervalUnit: 'month', recurringPaymentIntervalCount: 1 })
     expect(asked.regularBilling.recurringPaymentStartDate.toISOString()).toBe('2026-12-12T12:00:00.000Z')
   })

@@ -3,8 +3,8 @@
 /** Placeholder until the Site settings document (W72) supplies it. */
 export const SITE_NAME = 'The Paddock Wellness Club'
 
-/** The live domain: the bare domain, no www (WQ2). Every other host is a test copy. */
-export const LIVE_HOST = 'thepaddockwellness.co.uk'
+/** The live domain: the bare domain, no www (WQ237, which replaced WQ2's). Every other host is a test copy. */
+export const LIVE_HOST = 'thepaddockwellnessclub.co.uk'
 
 export const SITE_URL = `https://${LIVE_HOST}`
 

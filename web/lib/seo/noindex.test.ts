@@ -29,14 +29,14 @@ const TEST_HOSTS = [
   'paddock.paddock-55d.workers.dev',
   'abc123-paddock.paddock-55d.workers.dev',
   'localhost:3000',
-  'www.thepaddockwellness.co.uk',
-  'preview.thepaddockwellness.co.uk',
-  'thepaddockwellness.co.uk.example.com',
-  'thepaddockwellnessxco.uk',
-  'notthepaddockwellness.co.uk',
-  'thepaddockwellness.com',
+  'www.thepaddockwellnessclub.co.uk',
+  'preview.thepaddockwellnessclub.co.uk',
+  'thepaddockwellnessclub.co.uk.example.com',
+  'thepaddockwellnessclubxco.uk',
+  'notthepaddockwellnessclub.co.uk',
+  'thepaddockwellnessclub.com',
 ]
-const LIVE_HOSTS = [LIVE_HOST, `${LIVE_HOST}:443`, 'THEPADDOCKWELLNESS.CO.UK']
+const LIVE_HOSTS = [LIVE_HOST, `${LIVE_HOST}:443`, 'THEPADDOCKWELLNESSCLUB.CO.UK']
 const PATHS = ['/', '/shop', '/shop/herd-hoodie-moss', '/account/bookings/12', '/robots.txt', '/api/v1/staff/whoami', '/api/stripe/webhook', '/a/b/c/d']
 
 /** The headers next.config.ts adds to a request, worked out with Next's own path and host matching. */
@@ -67,7 +67,7 @@ describe('every response the Worker gives on a host that isn\'t the live domain 
 
   it('one rule, on every path, for every host but the live one', async () => {
     expect(await nextConfig.headers!()).toEqual([
-      { source: '/:path*', missing: [{ type: 'host', value: 'thepaddockwellness\\.co\\.uk' }], headers: [{ key: 'X-Robots-Tag', value: NOINDEX }] },
+      { source: '/:path*', missing: [{ type: 'host', value: 'thepaddockwellnessclub\\.co\\.uk' }], headers: [{ key: 'X-Robots-Tag', value: NOINDEX }] },
     ])
   })
 

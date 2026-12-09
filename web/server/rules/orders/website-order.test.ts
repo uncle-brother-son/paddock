@@ -1857,3 +1857,60 @@ describe("W92e3 (the W92e2 report's 6.1): a signed-in customer's own place is na
     ])
   })
 })
+
+describe("W93d (WQ231): a physical gift card takes only its type's amounts on sale (the seed's: £60; Other from £10 to £200)", () => {
+  // Gia: signed in, nothing held, no order of hers waiting on a payment (so no Q10 here).
+  const GIA = { auth: '33000000-0000-4000-8000-00000000c108', id: '10000000-0000-4000-8000-00000000c108' }
+  const PHYSICAL_ONLY = "This amount isn't available for a physical gift card. Choose one of the amounts on the gift card page."
+  const card = (format: 'digital' | 'physical', amount: string, lineId: string) => ({ lineId, giftCard: 'gift-card', format, amount, recipient: null })
+  const address = { firstName: 'Pat', lastName: 'Posted', line1: '1 Mill Lane', city: 'Hebden Bridge', postcode: 'HX7 8AA' }
+  /** What an order writes, and how often Stripe has been asked: the same before and after a refusal. */
+  const written = async () => [
+    await count('SELECT id FROM orders'),
+    await count('SELECT id FROM order_line_items'),
+    await count('SELECT id FROM gift_cards'),
+    await count('SELECT id FROM customers'),
+    stripe.calls.length,
+  ]
+  const refusal = (answer: Answer<WebsiteOrderOutput>) => [answer.status, answer.body.error?.code, answer.body.error?.details?.reason, answer.body.error?.details?.line, answer.body.error?.message]
+
+  beforeAll(async () => {
+    await environment.database.pg.exec(`RESET ROLE; INSERT INTO auth.users (id) VALUES ('${GIA.auth}'); SET ROLE paddock_worker;`)
+    await insert(db, 'customers', { id: GIA.id, first_name: 'Gia', last_name: 'Card', email: 'gia@example.test', auth_user_id: GIA.auth })
+    await db.query("UPDATE gift_card_types SET sanity_gift_card_type_id = 'gift-card' WHERE id = $1", [ID.giftCardType])
+  })
+
+  it("another amount: the order is refused on that line, in the bag's words, with nothing written and Stripe not asked (signed in, to collect; a guest, posted; beside a line that can be sold)", async () => {
+    expect(BAG_WORDS.amount_not_allowed.physical_gift_card).toBe(PHYSICAL_ONLY)
+    const before = await written()
+    // The figures as a page opened before the rule showed them (£25, and £50 with the digital card): never reached.
+    const collected = await pay({ giftCards: [card('physical', '25', 'g-p')], delivery: { method: 'collect' } }, GIA.auth, { confirmed: { amountDue: '25.00', toPay: '25.00' } })
+    expect(refusal(collected)).toEqual([409, 'CONFLICT', 'line_unavailable', { kind: 'gift_card', index: 0 }, PHYSICAL_ONLY])
+    const posted = await pay(
+      { giftCards: [card('physical', '25', 'g-p')], delivery: { method: 'deliver', address }, buyer: { firstName: 'Pat', lastName: 'Posted' }, contact: { email: 'pat.posted@example.test' } },
+      null,
+      { confirmed: { amountDue: '25.00', toPay: '25.00' } }
+    )
+    expect(refusal(posted)).toEqual([409, 'CONFLICT', 'line_unavailable', { kind: 'gift_card', index: 0 }, PHYSICAL_ONLY])
+    // Beside a digital card of the same amount (which can be sold): the whole order is refused, naming the physical one.
+    const beside = await pay({ giftCards: [card('digital', '25', 'g-d'), card('physical', '25', 'g-p')], delivery: { method: 'collect' } }, GIA.auth, { confirmed: { amountDue: '50.00', toPay: '50.00' } })
+    expect(refusal(beside)).toEqual([409, 'CONFLICT', 'line_unavailable', { kind: 'gift_card', index: 1 }, PHYSICAL_ONLY])
+    expect(await written()).toEqual(before)
+    expect(await count("SELECT 1 FROM customers WHERE email = 'pat.posted@example.test'")).toBe(0)
+  })
+
+  it('an amount on sale is still sold as a physical card, and a digital card still takes another amount (WQ63): one order, paid, a card to collect and one by email', async () => {
+    const answer = await placed({ giftCards: [card('physical', '60.00', 'g-p'), card('digital', '25', 'g-d')], delivery: { method: 'collect' } }, GIA.auth)
+    expect([answer.status, answer.payment?.amount]).toEqual(['pending_payment', '85.00'])
+    stripe.confirmCardPayment(answer.payment?.paymentIntentId as string)
+    expect((await settle(answer.orderId, GIA.auth)).body.data?.status).toBe('paid')
+    const cards = await db.query(
+      'SELECT g.fulfillment_method, g.original_value::text AS value FROM gift_cards g JOIN order_line_items l ON l.gift_card_id = g.id WHERE l.order_id = $1 ORDER BY g.original_value',
+      [answer.orderId]
+    )
+    expect(cards).toEqual([
+      { fulfillment_method: 'digital', value: '25.00' },
+      { fulfillment_method: 'pickup', value: '60.00' },
+    ])
+  })
+})

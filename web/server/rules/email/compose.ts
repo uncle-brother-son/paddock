@@ -58,7 +58,7 @@ export interface EmailConfig {
   /** W89f2, tests only: Sanity's answer for the pictures, in place of the real read; and its time limit. */
   pictureFetch?: PictureFetch
   pictureTimeoutMs?: number
-  /** The site's origin, no trailing slash ("https://thepaddockwellness.co.uk"; a test copy's own on the preview). */
+  /** The site's origin, no trailing slash ("https://thepaddockwellnessclub.co.uk"; a test copy's own on the preview). */
   site: string
   /** LINK_SIGNING_SECRET: the order's and the waivers' links. Unset, no email with a link can be made (tried again). */
   linkSecret: string | null
