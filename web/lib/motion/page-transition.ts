@@ -83,6 +83,15 @@ export function leavePage(page: HTMLElement): void {
     // A section inside another is drawn over it: the first layer of a CSS background is the one on top.
     layers.unshift(`linear-gradient(${style.backgroundColor}, ${style.backgroundColor}) ${px(at.left - box.left)} ${px(at.top - box.top)} / ${px(at.width)} ${px(at.height)} no-repeat`)
   }
+  // W93b (WQ236): a HeroMedia held under the module sliding up over it (`hero-stage` in app/globals.css) is pictured
+  // as it is seen. What covers it is about to lose its background, so the covered part of each held layer is cut
+  // away first: without this the hero would show through the words over it for the length of the transition. The
+  // section's bottom edge is the top of what covers it; the held layer's is the hero's own.
+  for (const stage of page.querySelectorAll<HTMLElement>('[data-hero-stage]')) {
+    const slot = stage.closest('[data-module="hero"]')
+    const covered = slot ? stage.getBoundingClientRect().bottom - slot.getBoundingClientRect().bottom : 0
+    if (covered > 0) stage.style.clipPath = `inset(0 0 ${px(covered)} 0)`
+  }
   document.documentElement.style.setProperty(PAGE_OUT_SURFACES, layers.length > 0 ? layers.join(', ') : 'none')
   page.setAttribute(PAGE_LEAVING, '')
 }

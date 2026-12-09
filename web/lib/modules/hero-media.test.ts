@@ -188,3 +188,64 @@ describe('W73b Level 3: where the button is, in the stylesheet', () => {
     expect(rule).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*transition-duration: var\(--duration-short\) !important;\s*\}/)
   })
 })
+
+// W93b (WQ236, Wayne, 9 Dec): the page's next module slides up over a HeroMedia. What it looks like is in the
+// stories (Modules/Content/HeroMedia under the next module); here, the lines it stands on.
+describe('W93b (WQ236): a HeroMedia holds while the next module slides over it', () => {
+  const css = readFileSync(path.resolve(__dirname, '../../app/globals.css'), 'utf8')
+  const hero = readFileSync(path.resolve(__dirname, '../../components/modules/content/HeroMedia.tsx'), 'utf8')
+  const utility = (name: string) => new RegExp(`@utility ${name} \\{[\\s\\S]*?\\n\\}\\n`).exec(css)?.[0] ?? ''
+  const follows = String.raw`\[data-module="hero"\]:has\(~ \[data-module\]\) & \{`
+
+  it("it is the browser's sticky positioning: held at the window's top, or with its bottom edge at the window's bottom when it is the taller", () => {
+    const stage = utility('hero-stage')
+    expect(stage).toContain('position: sticky;')
+    // The plain 0 first, for a browser without container units; then the one that knows the hero's height.
+    expect(stage).toMatch(/top: 0;\s*top: min\(0px, calc\(100dvh - 100cqh\)\);/)
+    expect(stage).toContain('overflow: clip;')
+    expect(utility('hero-slot')).toMatch(/\{\s*container-type: size;\s*\}/)
+    // Nothing of it animates, and nothing dims or moves the hero while it is covered.
+    for (const rule of [stage, utility('hero-track'), utility('hero-slot')]) expect(rule).not.toMatch(/transition|animation|opacity|filter|transform|translate|scale/)
+  })
+
+  it('it has room to hold in only when a module follows it: a hero with none after it just scrolls', () => {
+    expect(utility('hero-track')).toMatch(new RegExp(String.raw`height: 100%;\s*pointer-events: none;\s*${follows}\s*height: 200%;`))
+    expect(utility('hero-stage')).toMatch(new RegExp(String.raw`height: 100%;\s*overflow: clip;\s*${follows}\s*height: 50%;`))
+  })
+
+  it('every module after a hero is drawn over it and painted, in the base layer so its own class still wins; so is the footer', () => {
+    const base = css.slice(css.indexOf('@layer base {'), css.indexOf('@custom-variant has-keyboard-focus'))
+    expect(base).toMatch(/\[data-module="hero"\] ~ \[data-module\] \{\s*position: relative;\s*background-color: var\(--color-surface-primary\);\s*\}/)
+    expect(base).toMatch(/main:has\(> \[data-module="hero"\]\) ~ footer \{\s*position: relative;\s*\}/)
+    // A page being left is pictured without its backgrounds: that one comes out with the rest.
+    expect(css).toMatch(/\[data-page-leaving\] \[data-module="hero"\] ~ \[data-module\] \{\s*background-color: transparent;\s*\}/)
+  })
+
+  it('the section is the place in the page; the picture, each video and the button are held, and the video\'s buttons are not', () => {
+    // The section no longer cuts what is in it: a held layer stands outside it while it holds.
+    expect(hero).toContain('className="hero-slot relative isolate aspect-9/16 w-full bg-object-product-bg md:aspect-16/9"')
+    expect(hero).toMatch(/<Held held=\{held\}>\s*<HeroMediaImage /)
+    expect(hero).toMatch(/<Held held=\{held\}>\s*<video\s/)
+    expect(hero).toMatch(/<Held held takesPointer=\{false\} className="z-10">/)
+    expect(hero).toContain('<HeroMediaFill picture={picture} video={video} priority={priority} reducedMotion={reducedMotion} held />')
+    // The buttons come after the held video, on the player's own box.
+    expect(hero).toMatch(/<\/Held>\s*<div data-hero-controls="" className="absolute right-16 bottom-16 z-20 flex items-center gap-8">/)
+    // Anywhere else media is drawn nothing is held.
+    expect(hero).toContain('held = false,')
+    expect(hero).toContain('if (!held) return <>{children}</>')
+  })
+
+  it("the video is on screen while the hero's place in the page is: wholly covered, it pauses", () => {
+    expect(hero).toContain('<div ref={place} data-hero-video={screens}')
+    expect(hero).toMatch(/const box = place\.current\s/)
+    expect(hero).toMatch(/observer\.observe\(box\)/)
+    expect(hero).not.toMatch(/observer\.observe\(element\)/)
+  })
+
+  it('a page being left: the part of a held hero under what covers it is cut away before the picture is taken', () => {
+    const transition = readFileSync(path.resolve(__dirname, '../motion/page-transition.ts'), 'utf8')
+    expect(transition).toMatch(
+      /for \(const stage of page\.querySelectorAll<HTMLElement>\('\[data-hero-stage\]'\)\) \{\s*const slot = stage\.closest\('\[data-module="hero"\]'\)\s*const covered = slot \? stage\.getBoundingClientRect\(\)\.bottom - slot\.getBoundingClientRect\(\)\.bottom : 0\s*if \(covered > 0\) stage\.style\.clipPath = `inset\(0 0 \$\{px\(covered\)\} 0\)`\s*\}\s*document\.documentElement\.style\.setProperty\(PAGE_OUT_SURFACES/,
+    )
+  })
+})

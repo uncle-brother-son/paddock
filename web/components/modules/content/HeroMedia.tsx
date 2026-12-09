@@ -1,5 +1,6 @@
 'use client'
 
+import { useLenis } from 'lenis/react'
 import { useEffect, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode } from 'react'
 
 import { ButtonLabel } from '@/components/ui/buttons/Button'
@@ -11,6 +12,27 @@ import { usePrefersReducedMotion } from '@/lib/motion/reduced-motion'
 import type { ScreenVideo } from '@/lib/sanity/media'
 
 const clamp = (value: number, least: number, most: number): number => Math.min(Math.max(value, least), most)
+
+/**
+ * W93b (WQ236): what of a HeroMedia module holds still while the page's next module slides up over it: its picture,
+ * its video and its button, each in a layer of its own that the stylesheet holds (`hero-track` and `hero-stage` in
+ * app/globals.css, where the whole of it is described). Anywhere else media is drawn (a gallery, a content module's
+ * picture) nothing is held, and nothing is wrapped. `takesPointer`: the layer is under the pointer as the picture
+ * is; the button's layer is not (only the button itself is).
+ */
+function Held({ held, takesPointer = true, className, children }: { held: boolean; takesPointer?: boolean; className?: string; children: ReactNode }) {
+  if (!held) return <>{children}</>
+  return (
+    <div data-hero-track="" className={`hero-track ${className ?? ''}`}>
+      <div data-hero-stage="" className={`hero-stage ${takesPointer ? 'pointer-events-auto' : ''}`}>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+/** WQ236: the room kept between the module sliding over a hero and what stands on the hero: the video's buttons ride 16px above it. */
+const CLEAR_OF_COVER = 16
 
 /**
  * The hero's picture, across the whole hero: the tall cut on a phone, the wide one from 768px. The browser picks
@@ -65,8 +87,29 @@ const ON_SCREENS: Record<Screens, string> = { both: '', mobile: 'md:hidden', des
  * Both show what a press will do, as Figma draws them for a video that is playing with its sound off: the speaker
  * and Pause. Each is Figma's "IconButton", Style=image (components/ui/buttons/IconButton.tsx): on Text/Muted Primary, and on
  * Text/Primary under a mouse.
+ *
+ * W93b (WQ236), in a HeroMedia module (`held`): the video is held with the picture while the next module slides
+ * over it, and its buttons are not. They stand on the player's own box, which is where the hero is in the page and
+ * scrolls with the page, so they stay 16px above the module coming up and go up with it. "On screen" is that box
+ * too: once it has left the window the hero is wholly covered, though the video itself is still held in the window,
+ * and the video pauses; it plays again when any of it shows.
  */
-function HeroMediaVideoPlayer({ url, video, screens, reducedMotion, onStarted }: { url: string; video: ScreenVideo; screens: Screens; reducedMotion: boolean; onStarted: () => void }) {
+function HeroMediaVideoPlayer({
+  url,
+  video,
+  screens,
+  reducedMotion,
+  held,
+  onStarted,
+}: {
+  url: string
+  video: ScreenVideo
+  screens: Screens
+  reducedMotion: boolean
+  held: boolean
+  onStarted: () => void
+}) {
+  const place = useRef<HTMLDivElement>(null)
   const player = useRef<HTMLVideoElement>(null)
   const [playing, setPlaying] = useState(false)
   const [started, setStarted] = useState(false)
@@ -82,7 +125,8 @@ function HeroMediaVideoPlayer({ url, video, screens, reducedMotion, onStarted }:
 
   useEffect(() => {
     const element = player.current
-    if (!element) return
+    const box = place.current
+    if (!element || !box) return
     if (wanted === 'pause') {
       element.pause()
       return
@@ -93,7 +137,8 @@ function HeroMediaVideoPlayer({ url, video, screens, reducedMotion, onStarted }:
       if (onScreen) element.play().catch(() => undefined)
       else element.pause()
     })
-    observer.observe(element)
+    // The player's box, not the video: a held video stays in the window under the module that covers it (WQ236).
+    observer.observe(box)
     return () => observer.disconnect()
   }, [wanted])
 
@@ -109,26 +154,28 @@ function HeroMediaVideoPlayer({ url, video, screens, reducedMotion, onStarted }:
   }
 
   return (
-    <div data-hero-video={screens} className={`absolute inset-0 ${ON_SCREENS[screens]}`}>
-      <video
-        ref={player}
-        src={url}
-        muted={muted}
-        loop
-        playsInline
-        preload="none"
-        {...(video.captionsUrl ? { crossOrigin: 'anonymous' as const } : {})}
-        {...(started ? { 'aria-label': video.description } : { 'aria-hidden': true })}
-        onPlaying={() => {
-          setPlaying(true)
-          setStarted(true)
-          onStarted()
-        }}
-        onPause={() => setPlaying(false)}
-        className={`absolute inset-0 size-full object-cover ${started ? '' : 'invisible'}`}
-      >
-        {video.captionsUrl ? <track kind="captions" src={video.captionsUrl} srcLang="en" label="English" default /> : null}
-      </video>
+    <div ref={place} data-hero-video={screens} className={`absolute inset-0 ${ON_SCREENS[screens]}`}>
+      <Held held={held}>
+        <video
+          ref={player}
+          src={url}
+          muted={muted}
+          loop
+          playsInline
+          preload="none"
+          {...(video.captionsUrl ? { crossOrigin: 'anonymous' as const } : {})}
+          {...(started ? { 'aria-label': video.description } : { 'aria-hidden': true })}
+          onPlaying={() => {
+            setPlaying(true)
+            setStarted(true)
+            onStarted()
+          }}
+          onPause={() => setPlaying(false)}
+          className={`absolute inset-0 size-full object-cover ${started ? '' : 'invisible'}`}
+        >
+          {video.captionsUrl ? <track kind="captions" src={video.captionsUrl} srcLang="en" label="English" default /> : null}
+        </video>
+      </Held>
       <div data-hero-controls="" className="absolute right-16 bottom-16 z-20 flex items-center gap-8">
         {video.hasSound ? (
           <IconButton look="image" label={muted ? 'Unmute video' : 'Mute video'} icon={muted ? 'audio-on' : 'audio-off'} onClick={() => setMuted((now) => !now)} />
@@ -147,6 +194,8 @@ function HeroMediaVideoPlayer({ url, video, screens, reducedMotion, onStarted }:
  * W74: a product's gallery draws its pictures and videos with this too (components/shop/ProductGallery.tsx), in a
  * box of its own shape. `desktopSizes`: how wide the picture is drawn from 768px, where it is not the whole window.
  * `mobileSizes`: the same below 768px (a GalleryCarousel's upright picture is narrower than the window there).
+ * `held` (W93b, WQ236): in a HeroMedia module only, the picture and the video hold still while the page's next module
+ * slides over them, and the video's buttons ride above it.
  */
 export function HeroMediaFill({
   picture,
@@ -155,6 +204,7 @@ export function HeroMediaFill({
   reducedMotion,
   desktopSizes,
   mobileSizes,
+  held = false,
 }: {
   picture: HeroMediaPicture
   video: ScreenVideo | null
@@ -162,14 +212,17 @@ export function HeroMediaFill({
   reducedMotion: boolean
   desktopSizes?: string
   mobileSizes?: string
+  held?: boolean
 }) {
   // Once the video shows, it is the video that is described to a screen reader, not the picture beneath it.
   const [started, setStarted] = useState(false)
   const player = (url: string, screens: Screens) =>
-    video ? <HeroMediaVideoPlayer url={url} video={video} screens={screens} reducedMotion={reducedMotion} onStarted={() => setStarted(true)} /> : null
+    video ? <HeroMediaVideoPlayer url={url} video={video} screens={screens} reducedMotion={reducedMotion} held={held} onStarted={() => setStarted(true)} /> : null
   return (
     <>
-      <HeroMediaImage picture={picture} alt={started ? '' : picture.alt} priority={priority} {...(desktopSizes ? { desktopSizes } : {})} {...(mobileSizes ? { mobileSizes } : {})} />
+      <Held held={held}>
+        <HeroMediaImage picture={picture} alt={started ? '' : picture.alt} priority={priority} {...(desktopSizes ? { desktopSizes } : {})} {...(mobileSizes ? { mobileSizes } : {})} />
+      </Held>
       {video?.phoneUrl ? (
         <>
           {player(video.phoneUrl, 'mobile')}
@@ -231,12 +284,41 @@ type HeroMediaProps = HeroMediaContent & {
  * - A touch screen: always there, at its resting place.
  * - Reduced motion: it follows nothing. It fades in at its resting place while the pointer is over the hero or it
  *   has focus.
+ *
+ * W93b (WQ236, Wayne, 9 Dec): the page's next module slides up over the hero. The hero scrolls as any section does
+ * until its bottom edge reaches the window's bottom (a hero shorter than the window: until its top reaches the
+ * window's top), then holds still while what follows it on the page comes up over it; nothing of it changes while it
+ * is covered. A hero with no module after it just scrolls. It is the stylesheet's doing (`hero-slot`, `hero-track`
+ * and `hero-stage` in app/globals.css, where it is described): the section is the hero's place in the page and
+ * scrolls with it, and the picture, the video and the button are each in a layer the stylesheet holds (`Held`).
+ * - The video's buttons are not held: they stand on the section, so they ride 16px above the module coming up.
+ * - The button is held, at its resting place or where the pointer left it, and is covered with the picture. The
+ *   pointer over the module that covers the hero is the pointer leaving it. Reached by the keyboard while it is
+ *   covered, the page goes back to where the hero shows (`uncover`): a browser would leave it where it is, out of
+ *   sight, because it is in the window all the while.
  */
 export function HeroMedia({ picture, video, button, theme, sectionId, priority = false, reducedMotion: reducedMotionSet, touch = false, children }: HeroMediaProps) {
   const visitorReducedMotion = usePrefersReducedMotion()
   const reducedMotion = reducedMotionSet ?? visitorReducedMotion
+  const lenis = useLenis()
   const mover = useRef<HTMLSpanElement>(null)
   const keyboardFocus = useRef(false)
+
+  /**
+   * WQ236: the keyboard has reached the button while the module sliding over the hero covers it (or is within 16px
+   * of it). The page goes back, at once, as far as shows the whole hero again: the section's bottom edge is the top
+   * of the module over it, and the held layer's bottom edge is the hero's own.
+   */
+  const uncover = (link: HTMLElement) => {
+    const stage = link.closest('[data-hero-stage]')
+    const slot = link.closest('[data-module="hero"]')
+    if (!stage || !slot) return
+    const cover = slot.getBoundingClientRect().bottom
+    if (cover >= link.getBoundingClientRect().bottom + CLEAR_OF_COVER) return
+    const top = window.scrollY - (stage.getBoundingClientRect().bottom - cover)
+    if (lenis) lenis.scrollTo(top, { immediate: true, force: true })
+    else window.scrollTo(0, top)
+  }
 
   /**
    * Shows the button at a place (`''` is its resting place), there at once: only its fade has a transition (WQ80).
@@ -260,7 +342,8 @@ export function HeroMedia({ picture, video, button, theme, sectionId, priority =
     if (event.pointerType !== 'mouse') return showAt('')
     if (event.target instanceof Element && event.target.closest('[data-hero-controls]')) return hide()
     if (reducedMotion) return showAt('')
-    const hero = event.currentTarget.getBoundingClientRect()
+    // The hero as it is seen: the layer the button is held in, which is the section's own box until the hero holds (WQ236).
+    const hero = (holder.closest('[data-hero-stage]') ?? event.currentTarget).getBoundingClientRect()
     // The button's resting place is the middle of its holder, which never moves; its own box is on its way somewhere.
     const place = holder.getBoundingClientRect()
     const size = moved.getBoundingClientRect()
@@ -292,29 +375,34 @@ export function HeroMedia({ picture, video, button, theme, sectionId, priority =
       onPointerLeave={button ? pointerGone : undefined}
       // `isolate`: the hero is a layer of its own, so its button (z-10 inside it) is always under the header, never over
       // it (Level 3, 27 Nov).
-      className="relative isolate aspect-9/16 w-full overflow-clip bg-object-product-bg md:aspect-16/9"
+      // `hero-slot` (WQ236): the section is the hero's place in the page; what holds still is inside it, and is what is
+      // cut to the hero's edges now (each `hero-stage`), since a held layer stands outside the section while it holds.
+      className="hero-slot relative isolate aspect-9/16 w-full bg-object-product-bg md:aspect-16/9"
     >
       {children}
-      <HeroMediaFill picture={picture} video={video} priority={priority} reducedMotion={reducedMotion} />
+      <HeroMediaFill picture={picture} video={video} priority={priority} reducedMotion={reducedMotion} held />
       {button ? (
-        <div className="pointer-events-none absolute inset-x-0 bottom-120 z-10 flex justify-center">
-          <span ref={mover} data-hero-button="" {...(touch ? { 'data-shown': '' } : {})} className="hero-button pointer-events-auto flex">
-            <HeroMediaButtonLink
-              button={button}
-              onFocus={(event) => {
-                // The keyboard finds the button at its resting place, wherever the pointer is.
-                if (!event.currentTarget.matches(':focus-visible')) return
-                keyboardFocus.current = true
-                showAt('')
-              }}
-              onBlur={() => {
-                if (!keyboardFocus.current) return
-                keyboardFocus.current = false
-                if (!touch) hide()
-              }}
-            />
-          </span>
-        </div>
+        <Held held takesPointer={false} className="z-10">
+          <div className="pointer-events-none absolute inset-x-0 bottom-120 flex justify-center">
+            <span ref={mover} data-hero-button="" {...(touch ? { 'data-shown': '' } : {})} className="hero-button pointer-events-auto flex">
+              <HeroMediaButtonLink
+                button={button}
+                onFocus={(event) => {
+                  // The keyboard finds the button at its resting place, wherever the pointer is.
+                  if (!event.currentTarget.matches(':focus-visible')) return
+                  keyboardFocus.current = true
+                  showAt('')
+                  uncover(event.currentTarget)
+                }}
+                onBlur={() => {
+                  if (!keyboardFocus.current) return
+                  keyboardFocus.current = false
+                  if (!touch) hide()
+                }}
+              />
+            </span>
+          </div>
+        </Held>
       ) : null}
     </section>
   )

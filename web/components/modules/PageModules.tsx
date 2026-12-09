@@ -105,6 +105,11 @@ const pageThemeOf = (one: Shown) => (one.kind === 'hero' ? null : themeOf('conte
  *
  * WQ87: when a module has a theme, `PageTheme` watches the page, and the whole page fades to the theme of the
  * section at the middle of the window.
+ *
+ * W93b (WQ236): the module after a HeroMedia slides up over it. Nothing is said here: the modules are drawn one
+ * after the other with nothing round them, so each is a sibling of the hero before it, and the stylesheet goes by
+ * that (app/globals.css: a hero with a module after it has room to hold in, and every module after a hero is drawn
+ * over it and painted). Never wrap a module, or the modules, in an element of their own.
  */
 export function PageModules({ modules, heading }: { modules: PageModule[]; heading: string }) {
   const shown = modules.flatMap(shownOf)

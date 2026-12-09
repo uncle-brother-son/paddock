@@ -383,6 +383,27 @@ body {
   cursor: pointer;
 }
 
+/*
+ * What follows a HeroMedia on a page slides up over it (W93b; WQ236: the `hero-stage` utility below), so it has to
+ * be drawn over the hero and has to cover it. Every module after a hero is therefore placed (drawn after the hero's
+ * held layers, which come before it in the page) and painted: a module with a theme in its own Surface/Primary, as
+ * it already was, and one with none in the page's, which is the colour that was behind it anyway. Without this a
+ * module with no theme has no background at all, and the hero would show through its words.
+ * In the base layer, so a module's own class still wins (a second hero keeps its own background).
+ * It names every module, so none has to remember: PageHeader, GalleryCarousel, AccordionList, TextMediaSticky,
+ * TextBlock, SectionSpacer, Memberships, SessionPasses and UpcomingEvents all stand in ModuleSection, which paints
+ * nothing for a module with no theme.
+ */
+[data-module="hero"] ~ [data-module] {
+  position: relative;
+  background-color: var(--color-surface-primary);
+}
+
+/* And the footer, which has its own background already: it comes up over a hero that few modules follow. */
+main:has(> [data-module="hero"]) ~ footer {
+  position: relative;
+}
+
 }
 
 /*
@@ -669,6 +690,72 @@ body {
   @media (prefers-reduced-motion: reduce) {
     transition-duration: var(--duration-short) !important;
   }
+}
+
+/*
+ * A HeroMedia holds still while the page's next module slides up over it (W93b; WQ236, Wayne, 9 Dec), wherever it
+ * is on the page and at every width. It is the browser's own sticky positioning: nothing listens to the scroll, and
+ * nothing animates (so reduced motion changes nothing).
+ *
+ *   - `hero-slot`: the hero's section (components/modules/content/HeroMedia.tsx). It is the hero's place in the page,
+ *     as tall as the hero, and scrolls as any section does; its bottom edge is the top of the module after it. It is
+ *     a size container, so what is inside can read the hero's height (`100cqh`).
+ *   - `hero-track`: the room a held layer has to hold in. With a module after the hero it is twice the hero's
+ *     height, reaching down behind what follows; with none it is the hero's own height, so there is nowhere to hold
+ *     and the hero just scrolls.
+ *   - `hero-stage`: a held layer (the picture, the video, the button: one each, all held alike), as large as the
+ *     hero. It scrolls with the page until the hero's bottom edge reaches the window's bottom; a hero shorter than
+ *     the window, until its top edge reaches the window's top (`top`: 0, or the window's height less the hero's when
+ *     that is less). There it stays while the track passes: one hero's height of scrolling, which is exactly until
+ *     the module after it has come up to the hero's top edge and covers it all. After that it leaves with the page,
+ *     under what covers it. It cuts what is in it to the hero's edges, as the section did before.
+ *
+ * What is not held stands on the section and so rides up with the module that follows: the video's buttons, 16px
+ * above it and 16px from the right, as they are 16px from the hero's bottom right before it arrives.
+ *
+ * The modules after a hero are drawn over it and painted (the base layer above: `[data-module="hero"] ~
+ * [data-module]`). So is the footer: where the modules after a hero are shorter than the hero, the footer is next
+ * up over what is left of it. The track is ink that overflows the section (a container is laid out by itself), so
+ * it adds nothing to the page's height.
+ *
+ * A browser without container units (before 2023) keeps `top: 0`: a hero taller than its window then holds at its
+ * top, and what follows covers it from there.
+ */
+@utility hero-slot {
+  container-type: size;
+}
+
+@utility hero-track {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 100%;
+  pointer-events: none;
+
+  [data-module="hero"]:has(~ [data-module]) & {
+    height: 200%;
+  }
+}
+
+@utility hero-stage {
+  position: sticky;
+  top: 0;
+  top: min(0px, calc(100dvh - 100cqh));
+  height: 100%;
+  overflow: clip;
+
+  [data-module="hero"]:has(~ [data-module]) & {
+    height: 50%;
+  }
+}
+
+/*
+ * A page being left (W74d, below) is pictured without its backgrounds, which are drawn still behind the picture. So
+ * the background a module with no theme has after a hero comes out too: the page's own surface is behind it. The
+ * part of a held hero under such a module is cut away at the same moment (leavePage in lib/motion/page-transition.ts).
+ */
+[data-page-leaving] [data-module="hero"] ~ [data-module] {
+  background-color: transparent;
 }
 
 /*
