@@ -46,11 +46,13 @@ import {
   PAID_ALREADY,
   PAID_UPDATING,
   PAY_BANK_CONFIRMATION,
+  PAY_CARD_NOT_READY,
   PAY_DECLINED,
   PAY_FIGURES_CHANGED_BARE,
   PAY_NO_SAVED_CARD,
   PAY_QUOTE,
   PAY_QUOTE_BANK_CONFIRMATION,
+  PAY_QUOTE_CARD_NOT_MOVED,
   PAY_QUOTE_CARD_NOT_READY,
   PAY_QUOTE_NO_CARD,
   PAY_QUOTE_NOTHING_TO_PAY,
@@ -72,7 +74,8 @@ import {
 // W92h report asks).
 //
 // W92i (WQ224): opened for a membership whose renewal failed (the failing Membership card, the Dashboard's failed
-// payment), the popup also offers to pay it: "Save card and pay £45" with a new card, "Pay £45" with the saved one.
+// payment), the popup also offers to pay it: "Save card and pay £45" with a new card, "Pay £45" with the saved one
+// (WQ227, W92i2: the saved card, when it can pay, is the one chosen as the popup opens; New Card is second).
 // Figma draws none of it (the stories below "Paying a failed renewal" are all drafts). The story's Worker holds the
 // failed renewal (what is owed, and the saved card it would be taken from) and answers its quote and its payment as
 // things stand, as the real one does: a payment for other figures than it would quote is refused with the new ones, and
@@ -135,8 +138,14 @@ type Script = {
    */
   save?: readonly (AccountWrite<CustomerCardSaveOutput> | 'lost')[]
   /**
+   * W92i2 (the batch 3 review's S1): a card saved leaves its move of the membership still to be confirmed by Stripe (a
+   * card step open): the Worker takes no payment from it, and names no amount, until the story says the move is done
+   * (`cardStepDone`).
+   */
+  stepOpen?: boolean
+  /**
    * W92i: the failed renewal as the Worker holds it when the story starts: £45 owed, to be taken from Visa •••• 1234,
-   * unless said (`card: null`: no card is saved).
+   * unless said (`card: null`: no card is saved; W92i2, `settingUp`: a save of that card is still in hand).
    */
   renewal?: Partial<Renewal>
   /** W92i: what the quote answers first, in order; after them (and unless said) the Worker answers as things stand (`quoteNow`). */
@@ -150,8 +159,12 @@ type Script = {
   hold?: 'save' | 'memberships' | 'quote' | 'pay'
 }
 
-/** W92i: a failed renewal as the story's Worker holds it: what is owed (null once paid) and the saved card it would be taken from (null: none saved). */
-type Renewal = { owed: string | null; card: PayCard | null }
+/**
+ * W92i: a failed renewal as the story's Worker holds it: what is owed (null once paid) and the saved card it would be
+ * taken from (null: none saved). W92i2 (S1), `settingUp`: that card's move of the membership is still to be confirmed
+ * by Stripe (a card step open), so it can't be charged yet.
+ */
+type Renewal = { owed: string | null; card: PayCard | null; settingUp: boolean }
 
 /** The story's Worker and Stripe as they stand: made afresh before each story (`fresh`). */
 const world: {
@@ -162,7 +175,7 @@ const world: {
   memberships: CustomerMembershipsOutput
   dashboard: CustomerDashboardOutput
   renewal: Renewal
-} = { stripe: fakeStripe(), walletOptions: {}, details: DETAILS, memberships: ONE_ACTIVE, dashboard: FULL_DASHBOARD, renewal: { owed: null, card: null } }
+} = { stripe: fakeStripe(), walletOptions: {}, details: DETAILS, memberships: ONE_ACTIVE, dashboard: FULL_DASHBOARD, renewal: { owed: null, card: null, settingUp: false } }
 
 /** Stripe as the pages are given it: the story's own fake, whichever story is on. */
 const SEAM: PaymentSeam = {
@@ -188,11 +201,21 @@ const WRITES: AccountWrites = { ...NO_WRITES, cardSetup: SETUP_CALL, cardSave: S
 /** An answer the story gives when it is ready (to see the page while it is on its way). */
 const held: { answer: () => void } = { answer: () => {} }
 
-/** W92i: the Worker's quote for the failed renewal as things stand: nothing once it is paid; with no card saved, one only a card saved now can pay. */
+/**
+ * W92i: the Worker's quote for the failed renewal as things stand: nothing once it is paid; with no card saved, one only
+ * a card saved now can pay. W92i2 (S1): with a save in hand (the saved card still being set up), that card named as
+ * not ready and no amount (no second save is offered).
+ */
 function quoteNow(): CustomerPaymentRetryQuote {
-  const { owed, card } = world.renewal
+  const { owed, card, settingUp } = world.renewal
   if (owed === null) return PAY_QUOTE_NOTHING_TO_PAY
-  return card ? { ...PAY_QUOTE, amount: owed, card } : { ...PAY_QUOTE_NO_CARD, amount: owed }
+  if (card === null) return { ...PAY_QUOTE_NO_CARD, amount: owed }
+  return settingUp ? { ...PAY_QUOTE_CARD_NOT_READY, card } : { ...PAY_QUOTE, amount: owed, card }
+}
+
+/** W92i2 (S1): Stripe's move of the membership to the saved card is done: the card can be charged from now on. */
+function cardStepDone() {
+  world.renewal = { ...world.renewal, settingUp: false }
 }
 
 /** W92i: the renewal is paid: the Worker's reads show the membership active again, and no failed payment to see to. */
@@ -207,22 +230,28 @@ function renewalNowPaid() {
 /**
  * W92i: the Worker's answer to a payment as things stand (R7): taken only when the figures sent back are the ones it
  * would quote now (the amount owed, from the saved card); for any others, refused with the figures as they now are.
+ * W92i2 (S1): while the saved card is still being set up (R4), refused before the figures are looked at, as the
+ * Worker's own is.
  */
 function payNow(confirmed: CustomerPaymentRetryFigures): AccountWrite<CustomerPaymentRetryOutput> {
-  const { owed, card } = world.renewal
+  const { owed, card, settingUp } = world.renewal
   if (owed === null) return done(PAID_ALREADY)
   if (card === null) return PAY_NO_SAVED_CARD
+  if (settingUp) return PAY_CARD_NOT_READY
   if (confirmed.amount !== owed || confirmed.card.brand !== card.brand || confirmed.card.last4 !== card.last4) return { ...PAY_FIGURES_CHANGED_BARE, quote: quoteNow() }
   renewalNowPaid()
   return done({ ...PAID, amount: owed, card })
 }
 
-/** The card is saved: the Worker's reads show it from now on (no payment is taken, so a failed payment stays failed). */
-function cardNowSaved(card: CustomerCardSaveOutput['card']) {
+/**
+ * The card is saved: the Worker's reads show it from now on (no payment is taken, so a failed payment stays failed).
+ * W92i2 (S1), `stepOpen`: its move of the membership is still to be confirmed by Stripe.
+ */
+function cardNowSaved(card: CustomerCardSaveOutput['card'], stepOpen = false) {
   const saved = { brand: card.brand, last4: card.last4 }
   const withCard = (membership: CustomerMembership): CustomerMembership => (membership.status === 'ended' ? membership : { ...membership, card: saved })
-  // W92i: and it is the card a failed renewal would now be taken from.
-  world.renewal = { ...world.renewal, card: saved }
+  // W92i: and it is the card a failed renewal would now be taken from (W92i2: once it is set up).
+  world.renewal = { ...world.renewal, card: saved, settingUp: stepOpen }
   world.details = { ...world.details, savedCard: card }
   world.memberships = { memberships: world.memberships.memberships.map(withCard) }
   world.dashboard = {
@@ -243,7 +272,7 @@ const fresh =
     world.details = script.details ?? DETAILS
     world.memberships = script.memberships ?? ONE_ACTIVE
     world.dashboard = script.dashboard ?? FULL_DASHBOARD
-    world.renewal = { owed: '45.00', card: { brand: 'visa', last4: '1234' }, ...script.renewal }
+    world.renewal = { owed: '45.00', card: { brand: 'visa', last4: '1234' }, settingUp: false, ...script.renewal }
     const gate = new Promise<void>((resolve) => {
       held.answer = resolve
     })
@@ -272,10 +301,10 @@ const fresh =
       const step = saves[Math.min(saveTurn++, saves.length - 1)] ?? NO_ANSWER
       if (script.hold === 'save') await gate
       if (step === 'lost') {
-        cardNowSaved(CARD_SAVED.card)
+        cardNowSaved(CARD_SAVED.card, script.stepOpen)
         return NO_ANSWER
       }
-      if (step.kind === 'done') cardNowSaved(step.answer.card)
+      if (step.kind === 'done') cardNowSaved(step.answer.card, script.stepOpen)
       return step
     })
 
@@ -1581,6 +1610,7 @@ const CONFIRM_MASTERCARD = 'We’ll take £45 from your Mastercard •••• 
 const PAID_TOAST = 'Payment made. Your membership is active again.'
 const DECLINED_WORDS = 'Your card was declined. Nothing has been taken.'
 const BANK_WORDS = 'Your bank wants to confirm this payment. Please call us.'
+const NOT_READY_WORDS = 'We’re still setting up your card with our payment provider. Please try again in a few minutes.'
 const VISA: PayCard = { brand: 'visa', last4: '1234' }
 const MASTERCARD: PayCard = { brand: 'mastercard', last4: '4444' }
 
@@ -1599,9 +1629,16 @@ const partsApart = async (popup: HTMLElement, parts: string[]) => {
   const all = partsOf(popup)
   await expect(all.slice(1).map((part, index) => gap(all[index] as HTMLElement, part))).toEqual(parts.map(() => 32))
 }
-/** The popup a failing card's button opens, once its quote has been read. */
+/**
+ * The popup a failing card's button opens, once its quote has been read. Not by its card's fields (`opened`): WQ227,
+ * with a saved card that can pay they go as the quote is read.
+ */
 async function openedToPay(canvasElement: HTMLElement, name = 'Update card (••••1234)', offer: 'pay' | 'none' = 'pay'): Promise<HTMLElement> {
-  const popup = await opened(canvasElement, name)
+  const press = await within(canvasElement).findByRole('button', { name })
+  await fontIn(press)
+  await userEvent.click(press)
+  const popup = popupOf(canvasElement)
+  await fontIn(within(popup).getByRole('heading', { level: 2 }))
   await within(popup).findByRole('radio', { name: 'Google Pay' })
   await quoteRead(popup, offer)
   return popup
@@ -1611,17 +1648,35 @@ async function chooseSaved(popup: HTMLElement, name = SAVED_VISA) {
   await userEvent.click(within(popup).getByRole('radio', { name }))
   await expect(chosenWay(popup)).toBe('saved_card')
 }
+/** New Card chosen as the way to pay: the card's fields are there to type in. */
+async function chooseNew(popup: HTMLElement) {
+  await userEvent.click(within(popup).getByRole('radio', { name: 'New Card' }))
+  await expect(chosenWay(popup)).toBe('card')
+  await within(popup).findByRole('textbox', { name: 'Card number' })
+}
 /** The main button, once its press is over. */
 const settled = (popup: HTMLElement, name: string) => waitFor(() => expect(mainButton(popup, name)).not.toHaveAttribute('aria-busy'))
+/**
+ * Once the popup has had the answer to its quote asked for the `times`th time, and has drawn what it makes of it. An
+ * answer that should change nothing leaves nothing on the page to wait for: the story's Worker answers at once, and
+ * the popup is given a moment to draw.
+ */
+const quoteAnswered = async (times: number) => {
+  await waitFor(() => expect(QUOTE_CALL.mock.results).toHaveLength(times))
+  await QUOTE_CALL.mock.results[times - 1]?.value
+  await new Promise((soon) => setTimeout(soon, 150))
+}
 
 /**
  * Update card pressed on the failing Membership card. The popup asks the Worker what there is to pay (a read: the login
- * and the membership, no key), then offers it: the saved card on its own row above the ways to give a card (the
- * checkout's saved card), New Card chosen with the card's fields, a line saying what the press takes, and "Save card
- * and pay £45" where Save card was. Opening it sends nothing that changes anything. Left open, for the a11y check.
+ * and the membership, no key), then offers it. WQ227: the saved card can pay, so it is the way chosen as the popup
+ * opens: on its own row above the ways to give a card (the checkout's saved card), no card's fields, a line saying what
+ * the press takes and from which card, and "Pay £45" where Save card was. New Card is second, in the row beneath, to
+ * choose instead. The choice is made without taking the focus (it is on Close, where the popup's opening put it).
+ * Opening it sends nothing that changes anything. Left open, for the a11y check.
  */
 export const PayOffered: Story = {
-  name: 'A failed renewal: Save card and pay £45 (not drawn)',
+  name: 'A failed renewal: the saved card chosen first, Pay £45 (not drawn)',
   ...on('membership'),
   beforeEach: fresh(FAILING),
   play: async ({ canvasElement }) => {
@@ -1632,28 +1687,30 @@ export const PayOffered: Story = {
     await partsApart(popup, ['line', 'methods', 'confirm', 'buttons'])
     await expect(partOf(popup, 'line')).toHaveTextContent(UPDATE_LINE)
 
-    // The ways: the saved card on its own row, then New Card (chosen), Apple Pay and Google Pay sharing the row beneath.
-    await expect([waysOf(popup), chosenWay(popup)]).toEqual([['saved_card', 'card', 'apple_pay', 'google_pay'], 'card'])
+    // The ways: the saved card on its own row, chosen; then New Card, Apple Pay and Google Pay sharing the row beneath.
+    await expect([waysOf(popup), chosenWay(popup)]).toEqual([['saved_card', 'card', 'apple_pay', 'google_pay'], 'saved_card'])
     const methods = partOf(popup, 'methods') as HTMLElement
     const row = methods.querySelector('[data-checkout-methods-row]') as HTMLElement
     const savedRow = row.previousElementSibling as HTMLElement
-    await expect(within(savedRow).getByRole('radio', { name: SAVED_VISA })).not.toBeChecked()
-    await expect(within(row).getByRole('radio', { name: 'New Card' })).toBeChecked()
+    await expect(within(savedRow).getByRole('radio', { name: SAVED_VISA })).toBeChecked()
+    await expect(within(row).getByRole('radio', { name: 'New Card' })).not.toBeChecked()
     await expect([gap(within(methods).getByText(SECURE), savedRow), gap(savedRow, row), ...round(box(savedRow).width, box(row).width)]).toEqual([16, 16, 544, 544])
     await expect([...row.children].map((option) => Math.round(box(option).width))).toEqual([180, 180, 180])
-    await expect(fieldsOf(popup)).toEqual(FIELDS)
+    // No card to give: the card's fields aren't there.
+    await expect(fieldsOf(popup)).toEqual([])
 
     // What the press takes, and from which card: one line in Copy 12, as the note above it.
     const confirm = partOf(popup, 'confirm') as HTMLElement
-    await expect(confirm).toHaveTextContent(CONFIRM_NEW)
+    await expect(confirm).toHaveTextContent(CONFIRM_VISA)
     await expect([getComputedStyle(confirm).fontSize, getComputedStyle(confirm).color]).toEqual([getComputedStyle(within(methods).getByText(SECURE)).fontSize, getComputedStyle(within(methods).getByText(SECURE)).color])
-    const [save, cancel] = [mainButton(popup, SAVE_AND_PAY), within(popup).getByRole('button', { name: 'Cancel' })]
-    await fontIn(save)
-    await expect(round(box(save).width, box(cancel).width, box(save).height)).toEqual([544, 544, 40])
-    await expect(gap(save, cancel)).toBe(8)
-    await expect(save).not.toHaveAttribute('aria-busy')
-    await expect(within(popup).queryByRole('button', { name: 'Save card' })).toBeNull()
+    const [pay, cancel] = [mainButton(popup, PAY), within(popup).getByRole('button', { name: 'Cancel' })]
+    await fontIn(pay)
+    await expect(round(box(pay).width, box(cancel).width, box(pay).height)).toEqual([544, 544, 40])
+    await expect(gap(pay, cancel)).toBe(8)
+    await expect(pay).not.toHaveAttribute('aria-busy')
+    await expect([within(popup).queryByRole('button', { name: 'Save card' }), within(popup).queryByRole('button', { name: SAVE_AND_PAY })]).toEqual([null, null])
     await expect(noticeOf(popup)).toBeNull()
+    await expect(document.activeElement).toBe(within(popup).getByRole('button', { name: 'Close' }))
 
     await expect(sentCounts()).toEqual([0, 0, 0])
     await expect(world.stripe.asked).toEqual([])
@@ -1662,9 +1719,12 @@ export const PayOffered: Story = {
   },
 }
 
-/** On a phone: the checkout's phone layout, the saved card first in the stack, New Card opened to hold the card's fields. Left open, for the a11y check. */
+/**
+ * On a phone: the checkout's phone layout, the saved card first in the stack and chosen (nothing for it to hold: no
+ * card's fields), the line and "Pay £45" the popup's width. Left open, for the a11y check.
+ */
 export const PayOfferedMobile: Story = {
-  name: 'A failed renewal: Save card and pay £45, on a phone (not drawn)',
+  name: 'A failed renewal: the saved card chosen first, on a phone (not drawn)',
   ...on('membership', 'mobile'),
   beforeEach: fresh(FAILING),
   play: async ({ canvasElement }) => {
@@ -1675,6 +1735,97 @@ export const PayOfferedMobile: Story = {
     await partsApart(popup, ['line', 'methods', 'confirm', 'buttons'])
     const methods = partOf(popup, 'methods') as HTMLElement
     await expect(methods.querySelector('[data-checkout-methods]')).toHaveAttribute('data-checkout-methods', 'mobile')
+    await expect([waysOf(popup), chosenWay(popup)]).toEqual([['saved_card', 'card', 'apple_pay', 'google_pay'], 'saved_card'])
+    await expect(within(methods).getByRole('radio', { name: SAVED_VISA })).toBeChecked()
+    await expect([methods.querySelector('[data-selected-option]'), fieldsOf(popup)]).toEqual([null, []])
+    const confirm = partOf(popup, 'confirm') as HTMLElement
+    await expect(confirm).toHaveTextContent(CONFIRM_VISA)
+    await expect(round(box(confirm).left - box(modal).left, box(confirm).width)).toEqual([16, 326])
+    const [pay, cancel] = [mainButton(popup, PAY), within(popup).getByRole('button', { name: 'Cancel' })]
+    await fontIn(pay)
+    await expect(round(box(pay).width, box(cancel).width, box(pay).height)).toEqual([326, 326, 40])
+    await expect(gap(pay, cancel)).toBe(8)
+    await expect(sentCounts()).toEqual([0, 0, 0])
+    await noSideways()
+  },
+}
+
+/**
+ * At 320 wide: "Pay £45" and the saved card's words whole. Then New Card chosen: "Save card and pay £45" on one line in
+ * its button, Expiry above Security code (the W92h report's noticed 6). Nothing scrolls sideways.
+ */
+export const PayOfferedNarrow: Story = {
+  name: 'A failed renewal, at 320 wide (not drawn)',
+  ...on('membership', 'w320'),
+  beforeEach: fresh(FAILING),
+  play: async ({ canvasElement }) => {
+    const popup = await openedToPay(canvasElement)
+    await risen(popup, 80)
+    await expect(round(box(modalOf(popup)).left, box(modalOf(popup)).width)).toEqual([16, 288])
+    const pay = mainButton(popup, PAY)
+    await fontIn(pay)
+    await expect(round(box(pay).width, box(pay).height)).toEqual([256, 40])
+    const saved = within(popup).getByText(SAVED_VISA)
+    await expect(saved).toBeVisible()
+    await expect(saved.scrollWidth).toBeLessThanOrEqual(saved.clientWidth)
+    await noSideways()
+
+    await chooseNew(popup)
+    const save = mainButton(popup, SAVE_AND_PAY)
+    await fontIn(save)
+    await expect(round(box(save).width, box(save).height)).toEqual([256, 40])
+    await expect(save.scrollWidth).toBeLessThanOrEqual(save.clientWidth)
+    await expect(expiryAndCode(popup).stacked).toBe(true)
+    await expect(cutOffPrompts(popup)).toEqual([])
+    await noSideways()
+  },
+}
+
+/**
+ * WQ227: New Card is second, to choose instead of the saved card. Chosen: the card's fields come, the line says the
+ * card is saved first, and the button reads "Save card and pay £45". Choosing sends nothing. Left open, for the a11y
+ * check.
+ */
+export const NewCardChosen: Story = {
+  name: 'A failed renewal: New Card chosen instead, Save card and pay £45 (not drawn)',
+  ...on('membership'),
+  beforeEach: fresh(FAILING),
+  play: async ({ canvasElement }) => {
+    const popup = await openedToPay(canvasElement)
+    await chooseNew(popup)
+    await partsApart(popup, ['line', 'methods', 'confirm', 'buttons'])
+    await expect([waysOf(popup), chosenWay(popup)]).toEqual([['saved_card', 'card', 'apple_pay', 'google_pay'], 'card'])
+    const methods = partOf(popup, 'methods') as HTMLElement
+    const row = methods.querySelector('[data-checkout-methods-row]') as HTMLElement
+    const savedRow = row.previousElementSibling as HTMLElement
+    await expect(within(savedRow).getByRole('radio', { name: SAVED_VISA })).not.toBeChecked()
+    await expect(within(row).getByRole('radio', { name: 'New Card' })).toBeChecked()
+    await expect([gap(within(methods).getByText(SECURE), savedRow), gap(savedRow, row), ...round(box(savedRow).width, box(row).width)]).toEqual([16, 16, 544, 544])
+    await expect(fieldsOf(popup)).toEqual(FIELDS)
+    await expect(confirmOf(popup)).toBe(CONFIRM_NEW)
+    const [save, cancel] = [mainButton(popup, SAVE_AND_PAY), within(popup).getByRole('button', { name: 'Cancel' })]
+    await fontIn(save)
+    await expect(round(box(save).width, box(cancel).width, box(save).height)).toEqual([544, 544, 40])
+    await expect(gap(save, cancel)).toBe(8)
+    await expect(save).not.toHaveAttribute('aria-busy')
+    await expect([within(popup).queryByRole('button', { name: 'Save card' }), within(popup).queryByRole('button', { name: PAY })]).toEqual([null, null])
+    await expect(noticeOf(popup)).toBeNull()
+    await expect(sentCounts()).toEqual([0, 0, 0])
+    await expect(world.stripe.asked).toEqual([])
+  },
+}
+
+/** On a phone: New Card chosen: opened in the stack to hold the card's fields, the saved card above it. Left open, for the a11y check. */
+export const NewCardChosenMobile: Story = {
+  name: 'A failed renewal: New Card chosen instead, on a phone (not drawn)',
+  ...on('membership', 'mobile'),
+  beforeEach: fresh(FAILING),
+  play: async ({ canvasElement }) => {
+    const popup = await openedToPay(canvasElement)
+    await chooseNew(popup)
+    const modal = modalOf(popup)
+    await partsApart(popup, ['line', 'methods', 'confirm', 'buttons'])
+    const methods = partOf(popup, 'methods') as HTMLElement
     await expect([waysOf(popup), chosenWay(popup)]).toEqual([['saved_card', 'card', 'apple_pay', 'google_pay'], 'card'])
     const open = methods.querySelector('[data-selected-option]') as HTMLElement
     await expect(within(open).getByRole('radio', { name: 'New Card' })).toBeChecked()
@@ -1692,35 +1843,10 @@ export const PayOfferedMobile: Story = {
 }
 
 /**
- * At 320 wide: "Save card and pay £45" on one line in its button, the saved card's words whole, Expiry above Security
- * code (the W92h report's noticed 6). Nothing scrolls sideways.
- */
-export const PayOfferedNarrow: Story = {
-  name: 'A failed renewal, at 320 wide (not drawn)',
-  ...on('membership', 'w320'),
-  beforeEach: fresh(FAILING),
-  play: async ({ canvasElement }) => {
-    const popup = await openedToPay(canvasElement)
-    await risen(popup, 80)
-    await expect(round(box(modalOf(popup)).left, box(modalOf(popup)).width)).toEqual([16, 288])
-    const save = mainButton(popup, SAVE_AND_PAY)
-    await fontIn(save)
-    await expect(round(box(save).width, box(save).height)).toEqual([256, 40])
-    await expect(save.scrollWidth).toBeLessThanOrEqual(save.clientWidth)
-    const saved = within(popup).getByText(SAVED_VISA)
-    await expect(saved).toBeVisible()
-    await expect(saved.scrollWidth).toBeLessThanOrEqual(saved.clientWidth)
-    await expect(expiryAndCode(popup).stacked).toBe(true)
-    await expect(cutOffPrompts(popup)).toEqual([])
-    await noSideways()
-  },
-}
-
-/**
- * A card typed and "Save card and pay £45" pressed. One press, three sends, each under its own key: the card-save and
- * the card's save (W92h's steps), then the payment, for this membership, with the amount the popup showed and the card
- * just saved. The card goes to Stripe once, to be saved; the payment is the Worker's to take. Then the popup slides
- * away, the toast says the payment was made, and the page reads again: active, with the new card.
+ * New Card chosen, a card typed and "Save card and pay £45" pressed. One press, three sends, each under its own key:
+ * the card-save and the card's save (W92h's steps), then the payment, for this membership, with the amount the popup
+ * showed and the card just saved. The card goes to Stripe once, to be saved; the payment is the Worker's to take. Then
+ * the popup slides away, the toast says the payment was made, and the page reads again: active, with the new card.
  */
 export const SavedAndPaid: Story = {
   name: 'Save card and pay: the card saved, then the payment taken (not drawn)',
@@ -1729,6 +1855,7 @@ export const SavedAndPaid: Story = {
   play: async ({ canvas, canvasElement }) => {
     const popup = await openedToPay(canvasElement)
     await expect(statusOf(canvasElement)).toBe('payment_failed')
+    await chooseNew(popup)
     await typeCard(popup)
     await userEvent.click(mainButton(popup, SAVE_AND_PAY))
 
@@ -1758,6 +1885,7 @@ export const SavedAndPaidMobile: Story = {
   beforeEach: fresh(FAILING),
   play: async ({ canvas, canvasElement }) => {
     const popup = await openedToPay(canvasElement)
+    await chooseNew(popup)
     await typeCard(popup)
     await userEvent.click(mainButton(popup, SAVE_AND_PAY))
     await expect(await canvas.findByRole('status')).toHaveTextContent(PAID_TOAST)
@@ -1770,9 +1898,10 @@ export const SavedAndPaidMobile: Story = {
 }
 
 /**
- * The saved card chosen (offered because the Worker's quote says it can be charged as things stand): no card to give,
- * so the card's fields go; the button reads "Pay £45" and the line names the card. One press sends only the payment,
- * with the amount shown and that card; nothing is asked of Stripe by the page. Paid: the toast, and the page active.
+ * The saved card, chosen as the popup opens (WQ227; offered because the Worker's quote says it can be charged as
+ * things stand): no card to give, so there are no card's fields; the button reads "Pay £45" and the line names the
+ * card. One press sends only the payment, with the amount shown and that card; nothing is asked of Stripe by the page.
+ * Paid: the toast, and the page active.
  */
 export const PaidWithSavedCard: Story = {
   name: 'Pay with the saved card: Pay £45 (not drawn)',
@@ -1780,7 +1909,7 @@ export const PaidWithSavedCard: Story = {
   beforeEach: fresh(FAILING),
   play: async ({ canvas, canvasElement }) => {
     const popup = await openedToPay(canvasElement)
-    await chooseSaved(popup)
+    await expect(chosenWay(popup)).toBe('saved_card')
     await expect(fieldsOf(popup)).toEqual([])
     await expect(confirmOf(popup)).toBe(CONFIRM_VISA)
     await partsApart(popup, ['line', 'methods', 'confirm', 'buttons'])
@@ -1802,13 +1931,19 @@ export const PaidWithSavedCard: Story = {
   },
 }
 
-/** On a phone, left open with the saved card chosen (for the a11y check): its option chosen in the stack, no fields, the line and "Pay £45" the popup's width. */
+/**
+ * On a phone: New Card chosen and a card begun, then the saved card chosen again: the card's fields go, the line names
+ * the saved card and the button reads "Pay £45" (the popup's width). Nothing was sent. Left open, for the a11y check.
+ */
 export const PayWithSavedCardMobile: Story = {
-  name: 'Pay with the saved card, on a phone (not drawn)',
+  name: 'New Card, then the saved card again, on a phone (not drawn)',
   ...on('membership', 'mobile'),
   beforeEach: fresh(FAILING),
   play: async ({ canvasElement }) => {
     const popup = await openedToPay(canvasElement)
+    await chooseNew(popup)
+    await userEvent.type(within(popup).getByRole('textbox', { name: 'Name on card' }), 'Bob Test')
+    await expect(mainButton(popup, SAVE_AND_PAY)).toBeVisible()
     await chooseSaved(popup)
     await expect(fieldsOf(popup)).toEqual([])
     await partsApart(popup, ['line', 'methods', 'confirm', 'buttons'])
@@ -1827,7 +1962,6 @@ export const PaidWithSavedCardMobile: Story = {
   beforeEach: fresh(FAILING),
   play: async ({ canvas, canvasElement }) => {
     const popup = await openedToPay(canvasElement)
-    await chooseSaved(popup)
     await userEvent.click(mainButton(popup, PAY))
     await expect(await canvas.findByRole('status')).toHaveTextContent(PAID_TOAST)
     await toastAt(canvasElement, 'success', 'mobile')
@@ -1849,7 +1983,6 @@ export const PayDeclined: Story = {
   beforeEach: fresh({ ...FAILING, pay: [PAY_DECLINED] }),
   play: async ({ canvas, canvasElement }) => {
     const popup = await openedToPay(canvasElement)
-    await chooseSaved(popup)
     await userEvent.click(mainButton(popup, PAY))
     await waitFor(() => expect(noticeOf(popup)).toBe(DECLINED_WORDS))
     await expect(within(popup).getByRole('alert')).toHaveTextContent(DECLINED_WORDS)
@@ -1873,7 +2006,6 @@ export const PayDeclinedMobile: Story = {
   beforeEach: fresh({ ...FAILING, pay: [PAY_DECLINED] }),
   play: async ({ canvas, canvasElement }) => {
     const popup = await openedToPay(canvasElement)
-    await chooseSaved(popup)
     await userEvent.click(mainButton(popup, PAY))
     await waitFor(() => expect(noticeOf(popup)).toBe(DECLINED_WORDS))
     const [notice, modal] = [partOf(popup, 'notice') as HTMLElement, modalOf(popup)]
@@ -1902,7 +2034,6 @@ export const PayBankConfirmation: Story = {
   beforeEach: fresh({ ...FAILING, pay: [PAY_BANK_CONFIRMATION], quote: [done(PAY_QUOTE), done(PAY_QUOTE_BANK_CONFIRMATION)] }),
   play: async ({ canvas, canvasElement }) => {
     const popup = await openedToPay(canvasElement)
-    await chooseSaved(popup)
     await userEvent.click(mainButton(popup, PAY))
     await waitFor(() => expect(noticeOf(popup)).toBe(BANK_WORDS))
     await quoteRead(popup, 'none')
@@ -1929,6 +2060,7 @@ export const PayBankConfirmationMobile: Story = {
   beforeEach: fresh({ ...FAILING, pay: [PAY_BANK_CONFIRMATION], quote: [done(PAY_QUOTE), done(PAY_QUOTE_BANK_CONFIRMATION)] }),
   play: async ({ canvas, canvasElement }) => {
     const popup = await openedToPay(canvasElement)
+    await chooseNew(popup)
     await typeCard(popup)
     await userEvent.click(mainButton(popup, SAVE_AND_PAY))
     const words = `Your card is saved, but we couldn’t take your payment. ${BANK_WORDS}`
@@ -1959,6 +2091,7 @@ export const SavedNotPaid: Story = {
   beforeEach: fresh({ ...FAILING, pay: [PAY_DECLINED] }),
   play: async ({ canvas, canvasElement }) => {
     const popup = await openedToPay(canvasElement)
+    await chooseNew(popup)
     await typeCard(popup)
     await userEvent.click(mainButton(popup, SAVE_AND_PAY))
     await waitFor(() => expect(noticeOf(popup)).toBe(`Your card is saved, but we couldn’t take your payment. ${DECLINED_WORDS}`))
@@ -1995,6 +2128,7 @@ export const SavedNotPaidMobile: Story = {
   beforeEach: fresh({ ...FAILING, pay: [PAY_DECLINED] }),
   play: async ({ canvasElement }) => {
     const popup = await openedToPay(canvasElement)
+    await chooseNew(popup)
     await typeCard(popup)
     await userEvent.click(mainButton(popup, SAVE_AND_PAY))
     await waitFor(() => expect(noticeOf(popup)).toBe(`Your card is saved, but we couldn’t take your payment. ${DECLINED_WORDS}`))
@@ -2003,6 +2137,83 @@ export const SavedNotPaidMobile: Story = {
     const [notice, modal] = [partOf(popup, 'notice') as HTMLElement, modalOf(popup)]
     await expect(round(box(notice).left - box(modal).left, box(notice).width)).toEqual([16, 326])
     await expect([chosenWay(popup), confirmOf(popup), fieldsOf(popup)]).toEqual(['saved_card', CONFIRM_MASTERCARD, []])
+    await noSideways()
+  },
+}
+
+/**
+ * W92i2 (the batch 3 review's S1): the card saved, and its move of the membership still to be confirmed by Stripe (the
+ * save says it is being confirmed), so the Worker refuses the payment before anything is sent: the card is still being
+ * set up. The popup says the card is saved and to try again in a few minutes, and keeps that card on offer, chosen:
+ * "Pay £45", no card's fields. It never asks for the card again, though the Worker's quote, asked again, names no
+ * amount while the save is in hand (read alone, that quote would put the popup back to saving a card). Pressed again
+ * too soon: the Worker's words alone, the card still on offer. Once the move is done, "Pay £45" is taken. One card-save
+ * for the whole of it: the card was given to Stripe once, and each "Pay £45" is a press of its own.
+ */
+export const SavedNotReady: Story = {
+  name: 'Card saved, not ready to charge yet: kept on offer, then Pay £45 once it is (not drawn)',
+  ...on('membership'),
+  beforeEach: fresh({ ...FAILING, save: [done(CARD_SAVED_CONFIRMING)], stepOpen: true }),
+  play: async ({ canvas, canvasElement }) => {
+    const popup = await openedToPay(canvasElement)
+    await chooseNew(popup)
+    await typeCard(popup)
+    await userEvent.click(mainButton(popup, SAVE_AND_PAY))
+    await waitFor(() => expect(noticeOf(popup)).toBe(`Your card is saved, but we couldn’t take your payment. ${NOT_READY_WORDS}`))
+    // Asked again, the Worker names the new card, not ready, and no amount: a save is in hand.
+    await quoteAnswered(2)
+    await settled(popup, PAY)
+    await expect([waysOf(popup), chosenWay(popup), offerOf(popup)]).toEqual([['saved_card', 'card', 'apple_pay', 'google_pay'], 'saved_card', 'pay'])
+    await expect(within(popup).getByRole('radio', { name: SAVED_MASTERCARD })).toBeChecked()
+    await expect([fieldsOf(popup), confirmOf(popup)]).toEqual([[], CONFIRM_MASTERCARD])
+    await expect([within(popup).queryByRole('button', { name: SAVE_AND_PAY }), within(popup).queryByRole('button', { name: 'Save card' })]).toEqual([null, null])
+    await partsApart(popup, ['line', 'methods', 'confirm', 'notice', 'buttons'])
+    await expect(getComputedStyle(popup).visibility).toBe('visible')
+    await expect(canvas.queryByRole('status')).toBeNull()
+    await waitFor(() => expect(membershipPresses(canvasElement)).toEqual(['Update card (••••4444)']))
+    await expect(statusOf(canvasElement)).toBe('payment_failed')
+    await expect(sentCounts()).toEqual([1, 1, 1])
+
+    // Too soon: refused again before anything is sent, in the Worker's words alone; the card stays on offer.
+    await userEvent.click(mainButton(popup, PAY))
+    await waitFor(() => expect(noticeOf(popup)).toBe(NOT_READY_WORDS))
+    await quoteAnswered(3)
+    await settled(popup, PAY)
+    await expect([chosenWay(popup), offerOf(popup), fieldsOf(popup), confirmOf(popup)]).toEqual(['saved_card', 'pay', [], CONFIRM_MASTERCARD])
+    await expect(within(popup).queryByRole('button', { name: 'Save card' })).toBeNull()
+
+    // Stripe has moved the membership to the card.
+    cardStepDone()
+    await userEvent.click(mainButton(popup, PAY))
+    await expect(await canvas.findByRole('status')).toHaveTextContent(PAID_TOAST)
+    await expect(sentCounts()).toEqual([1, 1, 3])
+    await expect(world.stripe.asked).toEqual(['card setup Bob Test HX7 6AA'])
+    const sent = ['story-login', 'membership-failed', { amount: '45.00', card: MASTERCARD }]
+    await expect(paymentsSent()).toEqual([sent, sent, sent])
+    await expect(new Set(paymentKeys()).size).toBe(3)
+    await waitFor(() => expect(statusOf(canvasElement)).toBe('active'))
+    await slidAway(popup)
+  },
+}
+
+/** On a phone, left open (for the a11y check): the words wrap in the popup's width, the card just saved chosen in the stack, no card's fields. */
+export const SavedNotReadyMobile: Story = {
+  name: 'Card saved, not ready to charge yet, on a phone (not drawn)',
+  ...on('membership', 'mobile'),
+  beforeEach: fresh({ ...FAILING, save: [done(CARD_SAVED_CONFIRMING)], stepOpen: true }),
+  play: async ({ canvasElement }) => {
+    const popup = await openedToPay(canvasElement)
+    await chooseNew(popup)
+    await typeCard(popup)
+    await userEvent.click(mainButton(popup, SAVE_AND_PAY))
+    await waitFor(() => expect(noticeOf(popup)).toBe(`Your card is saved, but we couldn’t take your payment. ${NOT_READY_WORDS}`))
+    await quoteAnswered(2)
+    await settled(popup, PAY)
+    await partsApart(popup, ['line', 'methods', 'confirm', 'notice', 'buttons'])
+    const [notice, modal] = [partOf(popup, 'notice') as HTMLElement, modalOf(popup)]
+    await expect(round(box(notice).left - box(modal).left, box(notice).width)).toEqual([16, 326])
+    await expect([chosenWay(popup), offerOf(popup), confirmOf(popup), fieldsOf(popup)]).toEqual(['saved_card', 'pay', CONFIRM_MASTERCARD, []])
+    await expect(Math.round(box(mainButton(popup, PAY)).width)).toBe(326)
     await noSideways()
   },
 }
@@ -2018,6 +2229,7 @@ export const CardRefusedNoPayment: Story = {
   beforeEach: fresh({ ...FAILING, stripe: { card: CARD_DECLINED } }),
   play: async ({ canvas, canvasElement }) => {
     const popup = await openedToPay(canvasElement)
+    await chooseNew(popup)
     await typeCard(popup)
     await userEvent.click(mainButton(popup, SAVE_AND_PAY))
     await waitFor(() => expect(popup.querySelector('[data-card-words]')).toHaveTextContent('Your card was declined.'))
@@ -2042,6 +2254,7 @@ export const SaveRefusedNoPayment: Story = {
   beforeEach: fresh({ ...FAILING, save: [CARD_NOT_REUSABLE] }),
   play: async ({ canvas, canvasElement }) => {
     const popup = await openedToPay(canvasElement)
+    await chooseNew(popup)
     await typeCard(popup)
     await userEvent.click(mainButton(popup, SAVE_AND_PAY))
     await waitFor(() => expect(noticeOf(popup)).toBe('This card can’t be used for future payments, so it hasn’t been saved. Please use a different card.'))
@@ -2066,6 +2279,7 @@ export const SaveNoAnswerThenPaid: Story = {
   beforeEach: fresh({ ...FAILING, save: ['lost', done(CARD_SAVED)] }),
   play: async ({ canvas, canvasElement }) => {
     const popup = await openedToPay(canvasElement)
+    await chooseNew(popup)
     await typeCard(popup)
     await userEvent.click(mainButton(popup, SAVE_AND_PAY))
     await waitFor(() => expect(noticeOf(popup)).toBe('We couldn’t confirm that your card was saved. Please try again.'))
@@ -2087,17 +2301,18 @@ export const SaveNoAnswerThenPaid: Story = {
 }
 
 /**
- * The W92h report's noticed 5: a membership whose read names no card. Its button reads "Update card" (no card to name)
- * and opens the popup as Add card (no line under the title). Saved: "Card added", and the button names the new card.
+ * The W92h report's noticed 5: a membership whose read names no card. WQ228 (W92i2): its button reads "Add card" (there
+ * is none to update), as the popup it opens does (Add card, no line under the title). Saved: "Card added", and the
+ * button is Update card, naming the new card.
  */
 export const AddFromMembership: Story = {
   name: 'From the Membership card with no card named: Add card, Card added',
   ...on('membership'),
   beforeEach: fresh({ memberships: { memberships: [{ ...ACTIVE, card: null }] } }),
   play: async ({ canvas, canvasElement }) => {
-    await expect(await canvas.findByRole('button', { name: 'Update card' })).toBeVisible()
-    await expect(membershipPresses(canvasElement)).toEqual(['Update card', 'Cancel membership'])
-    const popup = await opened(canvasElement, 'Update card')
+    await expect(await canvas.findByRole('button', { name: 'Add card' })).toBeVisible()
+    await expect(membershipPresses(canvasElement)).toEqual(['Add card', 'Cancel membership'])
+    const popup = await opened(canvasElement, 'Add card')
     await within(popup).findByRole('radio', { name: 'Google Pay' })
     await expect(within(canvasElement).getByRole('dialog', { name: 'Add card' })).toBe(popup)
     await expect(within(popup).getByRole('heading', { level: 2 })).toHaveTextContent('Add card')
@@ -2123,7 +2338,7 @@ export const AddFromMembershipMobile: Story = {
   ...on('membership', 'mobile'),
   beforeEach: fresh({ memberships: { memberships: [{ ...ACTIVE, card: null }] } }),
   play: async ({ canvas, canvasElement }) => {
-    const popup = await opened(canvasElement, 'Update card')
+    const popup = await opened(canvasElement, 'Add card')
     await within(popup).findByRole('radio', { name: 'Google Pay' })
     await expect(within(canvasElement).getByRole('dialog', { name: 'Add card' })).toBe(popup)
     await drawnOnPhone(popup, ['methods', 'buttons'])
@@ -2137,18 +2352,19 @@ export const AddFromMembershipMobile: Story = {
 }
 
 /**
- * A failed renewal and no card saved: Add card, with "Save card and pay £45" and nothing else to choose but how the
- * card is given (no saved card to offer, and nothing said of that: the popup is how one is added). Saved and paid: the
- * payment's toast (not "Card added"), and the card active with the new card.
+ * A failed renewal and no card saved: the button reads "Add card" (WQ228) and opens Add card, with "Save card and pay
+ * £45" and nothing else to choose but how the card is given (no saved card to offer, and nothing said of that: the
+ * popup is how one is added). Saved and paid: the payment's toast (not "Card added"), and the card active with the new
+ * card.
  */
 export const AddAndPay: Story = {
   name: 'A failed renewal with no card saved: Add card, Save card and pay (not drawn)',
   ...on('membership'),
   beforeEach: fresh(FAILING_NO_CARD),
   play: async ({ canvas, canvasElement }) => {
-    await expect(await canvas.findByRole('button', { name: 'Update card' })).toBeVisible()
-    await expect(membershipPresses(canvasElement)).toEqual(['Update card'])
-    const popup = await openedToPay(canvasElement, 'Update card')
+    await expect(await canvas.findByRole('button', { name: 'Add card' })).toBeVisible()
+    await expect(membershipPresses(canvasElement)).toEqual(['Add card'])
+    const popup = await openedToPay(canvasElement, 'Add card')
     await expect(within(canvasElement).getByRole('dialog', { name: 'Add card' })).toBe(popup)
     await partsApart(popup, ['methods', 'confirm', 'buttons'])
     await expect([waysOf(popup), chosenWay(popup), noticeOf(popup), confirmOf(popup)]).toEqual([['card', 'apple_pay', 'google_pay'], 'card', null, CONFIRM_NEW])
@@ -2170,7 +2386,7 @@ export const AddAndPayMobile: Story = {
   ...on('membership', 'mobile'),
   beforeEach: fresh(FAILING_NO_CARD),
   play: async ({ canvasElement }) => {
-    const popup = await openedToPay(canvasElement, 'Update card')
+    const popup = await openedToPay(canvasElement, 'Add card')
     await expect(within(canvasElement).getByRole('dialog', { name: 'Add card' })).toBe(popup)
     await partsApart(popup, ['methods', 'confirm', 'buttons'])
     await expect([waysOf(popup), confirmOf(popup)]).toEqual([['card', 'apple_pay', 'google_pay'], CONFIRM_NEW])
@@ -2195,7 +2411,7 @@ export const PaidFromDashboard: Story = {
     const popup = await openedToPay(canvasElement)
     await expect(QUOTE_CALL.mock.calls).toEqual([['story-login', 'membership-failed']])
     await expect(within(canvasElement).getByRole('dialog', { name: 'Update card' })).toBe(popup)
-    await chooseSaved(popup)
+    await expect(chosenWay(popup)).toBe('saved_card')
     await userEvent.click(mainButton(popup, PAY))
 
     await expect(await canvas.findByRole('status')).toHaveTextContent(PAID_TOAST)
@@ -2221,6 +2437,7 @@ export const PaidFromDashboardMobile: Story = {
     await expect(before).toContain('Membership payment failed')
     await expect(before).toContain('Card expiring')
     const popup = await openedToPay(canvasElement)
+    await chooseNew(popup)
     await typeCard(popup)
     await userEvent.click(mainButton(popup, SAVE_AND_PAY))
     await expect(await canvas.findByRole('status')).toHaveTextContent(PAID_TOAST)
@@ -2234,7 +2451,8 @@ export const PaidFromDashboardMobile: Story = {
 
 /**
  * The W92h report's noticed 5 on the Dashboard: the failed payment's item names no card, so its button reads "Update
- * card" and opens the popup as Add card, with the payment offered. Left open, for the a11y check.
+ * card" and opens the popup as Add card, with the payment offered. Left open, for the a11y check. (WQ228 names the
+ * Membership card's button; the Dashboard's is left as it was: the W92i2 report asks.)
  */
 export const AddFromDashboard: Story = {
   name: 'From the Dashboard’s failed payment with no card named: Add card (not drawn)',
@@ -2257,7 +2475,8 @@ export const AddFromDashboard: Story = {
  * While the Worker is asked what there is to pay: the button shows its ring ("Checking your payment" for a screen
  * reader), no saved card is offered yet, and no press sends anything, a typed card's or a wallet's (its own button
  * doesn't stand in until its line can say what its press takes). Then the answer: the wallet's button in place, its
- * line naming the amount.
+ * line naming the amount. WQ227: the saved card is offered then, but not chosen over the way the customer picked
+ * while the quote was read (a card begun, then Apple Pay): their choice is never changed under them.
  */
 export const QuoteAsking: Story = {
   name: 'While the payment is being checked (not drawn)',
@@ -2287,6 +2506,133 @@ export const QuoteAsking: Story = {
     await expect(await walletButton(popup, 'apple_pay')).toBeVisible()
     await expect(within(popup).getByText('Save your card and pay £45 with Apple Pay using the button below')).toBeVisible()
     await expect(busyWords(popup).filter(Boolean)).toEqual([])
+    await expect([waysOf(popup), chosenWay(popup)]).toEqual([['saved_card', 'card', 'apple_pay', 'google_pay'], 'apple_pay'])
+  },
+}
+
+/**
+ * WQ227: a customer who has gone into the card's fields while the quote is read (the focus in Name on card, nothing
+ * typed yet) keeps New Card: the saved card comes on offer above it, not chosen, and the field they are in stays under
+ * their hands with the focus. "Save card and pay £45". (With nothing touched, the saved card is chosen: the stories above.)
+ */
+export const QuoteAskingInTheFields: Story = {
+  name: 'In the card’s fields while the payment is checked: New Card kept (not drawn)',
+  ...on('membership'),
+  beforeEach: fresh({ ...FAILING, hold: 'quote' }),
+  play: async ({ canvasElement }) => {
+    const popup = await opened(canvasElement, 'Update card (••••1234)')
+    await within(popup).findByRole('radio', { name: 'Google Pay' })
+    await expect(offerOf(popup)).toBe('asking')
+    const name = within(popup).getByRole('textbox', { name: 'Name on card' })
+    await userEvent.click(name)
+    await expect(document.activeElement).toBe(name)
+
+    held.answer()
+    await quoteRead(popup, 'pay')
+    await settled(popup, SAVE_AND_PAY)
+    await expect([waysOf(popup), chosenWay(popup)]).toEqual([['saved_card', 'card', 'apple_pay', 'google_pay'], 'card'])
+    await expect(within(popup).getByRole('radio', { name: SAVED_VISA })).not.toBeChecked()
+    await expect([fieldsOf(popup), confirmOf(popup)]).toEqual([FIELDS, CONFIRM_NEW])
+    await expect(document.activeElement).toBe(name)
+    await expect(sentCounts()).toEqual([0, 0, 0])
+  },
+}
+
+/**
+ * WQ227: what a customer did with the ways to pay while the quote was read stands when it arrives, though the focus
+ * has left them since (Safari gives a tapped choice no focus; a field tapped away from has none): `does`, then the
+ * focus put on Close, then the quote. The saved card comes on offer, not chosen: `kept` is still the way chosen, what
+ * was typed is still there, and nothing was sent.
+ */
+const keptThoughFocusLeft =
+  (does: (popup: HTMLElement) => Promise<void>, kept: 'card' | 'apple_pay'): NonNullable<Story['play']> =>
+  async ({ canvasElement }) => {
+    const popup = await opened(canvasElement, 'Update card (••••1234)')
+    await within(popup).findByRole('radio', { name: 'Google Pay' })
+    await expect(offerOf(popup)).toBe('asking')
+    await does(popup)
+    const close = within(popup).getByRole('button', { name: 'Close' })
+    close.focus()
+    await expect(document.activeElement).toBe(close)
+
+    held.answer()
+    await quoteRead(popup, 'pay')
+    await stripeHasSaid()
+    await expect([waysOf(popup), chosenWay(popup)]).toEqual([['saved_card', 'card', 'apple_pay', 'google_pay'], kept])
+    await expect(within(popup).getByRole('radio', { name: SAVED_VISA })).not.toBeChecked()
+    await expect(sentCounts()).toEqual([0, 0, 0])
+  }
+/** What the card's own two fields hold (Name on card, Postcode), and Stripe's card number (the fake's). */
+const typedIn = (popup: HTMLElement): string[] => ['Card number', 'Name on card', 'Postcode'].map((name) => (within(popup).getByRole('textbox', { name }) as HTMLInputElement).value)
+
+/** WQ227: a way picked while the quote is read (Apple Pay), the focus elsewhere since: Apple Pay is still the way chosen. */
+export const QuoteAskingWayPicked: Story = {
+  name: 'A way picked while the payment is checked, the focus elsewhere since: kept (not drawn)',
+  ...on('membership'),
+  beforeEach: fresh({ ...FAILING, hold: 'quote' }),
+  play: keptThoughFocusLeft(async (popup) => {
+    await userEvent.click(within(popup).getByRole('radio', { name: 'Apple Pay' }))
+    await expect(chosenWay(popup)).toBe('apple_pay')
+  }, 'apple_pay'),
+}
+
+/** WQ227: a card number begun in Stripe's field while the quote is read, the focus elsewhere since: New Card kept, with what was typed. */
+export const QuoteAskingCardBegun: Story = {
+  name: 'A card number begun while the payment is checked, the focus elsewhere since: New Card kept (not drawn)',
+  ...on('membership'),
+  beforeEach: fresh({ ...FAILING, hold: 'quote' }),
+  play: async (context) => {
+    await keptThoughFocusLeft(async (popup) => {
+      await userEvent.type(within(popup).getByRole('textbox', { name: 'Card number' }), '4242')
+    }, 'card')(context)
+    const popup = popupOf(context.canvasElement)
+    await expect([fieldsOf(popup), typedIn(popup)]).toEqual([FIELDS, ['4242', '', '']])
+  },
+}
+
+/** WQ227: a name typed while the quote is read, the focus elsewhere since: New Card kept, with the name. */
+export const QuoteAskingNameTyped: Story = {
+  name: 'A name typed while the payment is checked, the focus elsewhere since: New Card kept (not drawn)',
+  ...on('membership'),
+  beforeEach: fresh({ ...FAILING, hold: 'quote' }),
+  play: async (context) => {
+    await keptThoughFocusLeft(async (popup) => {
+      await userEvent.type(within(popup).getByRole('textbox', { name: 'Name on card' }), 'Bob Test')
+    }, 'card')(context)
+    const popup = popupOf(context.canvasElement)
+    await expect([fieldsOf(popup), typedIn(popup)]).toEqual([FIELDS, ['', 'Bob Test', '']])
+  },
+}
+
+/** WQ227: a postcode typed while the quote is read, the focus elsewhere since: New Card kept, with the postcode. */
+export const QuoteAskingPostcodeTyped: Story = {
+  name: 'A postcode typed while the payment is checked, the focus elsewhere since: New Card kept (not drawn)',
+  ...on('membership'),
+  beforeEach: fresh({ ...FAILING, hold: 'quote' }),
+  play: async (context) => {
+    await keptThoughFocusLeft(async (popup) => {
+      await userEvent.type(within(popup).getByRole('textbox', { name: 'Postcode' }), 'HX7 6AA')
+    }, 'card')(context)
+    const popup = popupOf(context.canvasElement)
+    await expect([fieldsOf(popup), typedIn(popup)]).toEqual([FIELDS, ['', '', 'HX7 6AA']])
+  },
+}
+
+/**
+ * Left open while the Worker is still being asked (for the a11y check, and the W92i2 report's picture of what a
+ * customer sees until the quote arrives): New Card with its fields, as W92h's popup opens, and the button's ring. The
+ * saved card is chosen (WQ227) only once the quote says it can pay: the stories above.
+ */
+export const QuoteStillAsking: Story = {
+  name: 'While the payment is being checked, left open (not drawn)',
+  ...on('membership'),
+  beforeEach: fresh({ ...FAILING, hold: 'quote' }),
+  play: async ({ canvasElement }) => {
+    const popup = await opened(canvasElement, 'Update card (••••1234)')
+    await within(popup).findByRole('radio', { name: 'Google Pay' })
+    await expect([offerOf(popup), waysOf(popup), chosenWay(popup)]).toEqual(['asking', ['card', 'apple_pay', 'google_pay'], 'card'])
+    await expect([fieldsOf(popup), busyWords(popup)]).toEqual([FIELDS, ['Checking your payment']])
+    await expect(sentCounts()).toEqual([0, 0, 0])
   },
 }
 
@@ -2329,7 +2675,6 @@ export const PayingNow: Story = {
   beforeEach: fresh({ ...FAILING, hold: 'pay' }),
   play: async ({ canvas, canvasElement }) => {
     const popup = await openedToPay(canvasElement)
-    await chooseSaved(popup)
     const pay = mainButton(popup, PAY)
     await userEvent.click(pay)
     await waitFor(() => expect(PAY_CALL).toHaveBeenCalledTimes(1))
@@ -2395,20 +2740,42 @@ export const NothingToPayHereMobile: Story = {
 }
 
 /**
- * The saved card isn't the membership's card yet (R4: the old card is never charged), so it is never offered to pay
- * with: the Worker's words say why, and a card saved now can pay ("Save card and pay £45" alone). Left open, for the
- * a11y check.
+ * W92i2 (the batch 3 review's S1): opened while the saved card is still being set up (a save of it is in hand: R4, it
+ * can't be charged yet). The Worker names no amount, so the popup never reads "Save card and pay £45" over "try again
+ * in a few minutes" (it did before W92i2): the Worker's words show, no payment is offered and no saved card, and the
+ * popup is W92h's own (Update card, "Save card"). The page behind reads again. Left open, for the a11y check.
  */
 export const CardNotReady: Story = {
-  name: 'The saved card not ready to charge: only a card saved now can pay (not drawn)',
+  name: 'The saved card still being set up: the Worker’s words, and no payment offered (not drawn)',
   ...on('membership'),
-  beforeEach: fresh({ ...FAILING, quote: [done(PAY_QUOTE_CARD_NOT_READY)] }),
+  beforeEach: fresh({ ...FAILING, renewal: { settingUp: true } }),
+  play: async ({ canvasElement }) => {
+    const popup = await openedToPay(canvasElement, 'Update card (••••1234)', 'none')
+    await expect(noticeOf(popup)).toBe(NOT_READY_WORDS)
+    await expect(within(popup).getByRole('alert')).toHaveTextContent(NOT_READY_WORDS)
+    await expect([waysOf(popup), chosenWay(popup), confirmOf(popup)]).toEqual([['card', 'apple_pay', 'google_pay'], 'card', null])
+    await expect(saveButton(popup)).not.toHaveAttribute('aria-busy')
+    await expect(within(popup).queryByRole('button', { name: SAVE_AND_PAY })).toBeNull()
+    await partsApart(popup, ['line', 'methods', 'notice', 'buttons'])
+    await waitFor(() => expect(MEMBERSHIPS_READ).toHaveBeenCalledTimes(2))
+    await expect(sentCounts()).toEqual([0, 0, 0])
+  },
+}
+
+/**
+ * The saved card isn't the membership's card and no save is in hand (R4: the old card is never charged), so it is
+ * never offered to pay with, and only a card saved now can pay: "Save card and pay £45" alone. W92i2: nothing is said
+ * over it (waiting a few minutes would change nothing). Left open, for the a11y check.
+ */
+export const CardNotMoved: Story = {
+  name: 'The saved card can’t be charged, no save in hand: only a card saved now can pay (not drawn)',
+  ...on('membership'),
+  beforeEach: fresh({ ...FAILING, quote: [done(PAY_QUOTE_CARD_NOT_MOVED)] }),
   play: async ({ canvasElement }) => {
     const popup = await openedToPay(canvasElement)
-    await expect(noticeOf(popup)).toBe('We’re still setting up your card with our payment provider. Please try again in a few minutes.')
-    await expect([waysOf(popup), chosenWay(popup), confirmOf(popup)]).toEqual([['card', 'apple_pay', 'google_pay'], 'card', CONFIRM_NEW])
+    await expect([waysOf(popup), chosenWay(popup), confirmOf(popup), noticeOf(popup)]).toEqual([['card', 'apple_pay', 'google_pay'], 'card', CONFIRM_NEW, null])
     await expect(mainButton(popup, SAVE_AND_PAY)).not.toHaveAttribute('aria-busy')
-    await partsApart(popup, ['line', 'methods', 'confirm', 'notice', 'buttons'])
+    await partsApart(popup, ['line', 'methods', 'confirm', 'buttons'])
     // The quote is what the page shows: nothing to read again.
     await expect(MEMBERSHIPS_READ).toHaveBeenCalledTimes(1)
   },
@@ -2443,7 +2810,6 @@ export const FiguresChanged: Story = {
   beforeEach: fresh(FAILING),
   play: async ({ canvas, canvasElement }) => {
     const popup = await openedToPay(canvasElement)
-    await chooseSaved(popup)
     world.renewal = { ...world.renewal, owed: '44.12' }
     await userEvent.click(mainButton(popup, PAY))
     await waitFor(() => expect(noticeOf(popup)).toBe('This payment has changed since you opened this. Please check it and try again.'))
@@ -2476,7 +2842,6 @@ export const PayNoAnswer: Story = {
   beforeEach: fresh({ ...FAILING, pay: ['lost'] }),
   play: async ({ canvas, canvasElement }) => {
     const popup = await openedToPay(canvasElement)
-    await chooseSaved(popup)
     await userEvent.click(mainButton(popup, PAY))
     await waitFor(() => expect(noticeOf(popup)).toBe('We couldn’t confirm that your payment was taken. Please try again.'))
     await expect(getComputedStyle(popup).visibility).toBe('visible')
@@ -2495,6 +2860,129 @@ export const PayNoAnswer: Story = {
   },
 }
 
+// W92i2 (the batch 3 review's S3): the page behind the popup can't be read again (a poor connection: the payment got no
+// answer, and nor does the page's read after it).
+
+const PAY_NO_ANSWER_WORDS = 'We couldn’t confirm that your payment was taken. Please try again.'
+const FAULT_WORDS = 'We couldn’t load this just now. Please try again.'
+/** A page's read with no answer the page can read. */
+const READ_FAILS = async () => ({ kind: 'fault' }) as const
+/** The page's own words when it couldn't be read, with its Try again; null while the page is drawn. */
+const pageFault = (canvasElement: HTMLElement): HTMLElement | null => canvasElement.querySelector('[data-account-read="fault"]')
+/** The toast (the page's "couldn't load" words are a status too, so the toast is found by its own mark). */
+const toastOf = (canvasElement: HTMLElement): HTMLElement | null => canvasElement.querySelector('[data-toast="success"]')
+
+/**
+ * "Pay £45" pressed with the saved card: the payment gets no answer, and the page's read again behind the popup fails
+ * (the story says which read with `readFails`, for the one ask). Given once the page says it couldn't be read.
+ */
+async function payUnansweredAndReadFails(canvasElement: HTMLElement, readFails: () => void): Promise<HTMLElement> {
+  const popup = await openedToPay(canvasElement)
+  readFails()
+  await userEvent.click(mainButton(popup, PAY))
+  await waitFor(() => expect(pageFault(canvasElement)).not.toBeNull())
+  return popup
+}
+
+/**
+ * The popup is still the page's, open over the page that couldn't be read: its words for the payment, the focus inside
+ * it, what it offered standing (no answer is no news of what the Worker would offer), the page behind out of reach. The
+ * wallets are still offered: what Apple Pay is told of the renewals is kept from the page's last answer.
+ */
+async function staysOverFault(canvasElement: HTMLElement, popup: HTMLElement) {
+  await expect(popupOf(canvasElement)).toBe(popup)
+  await expect(getComputedStyle(popup).visibility).toBe('visible')
+  await expect(noticeOf(popup)).toBe(PAY_NO_ANSWER_WORDS)
+  await expect(within(popup).getByRole('alert')).toHaveTextContent(PAY_NO_ANSWER_WORDS)
+  await settled(popup, PAY)
+  await expect(popup.contains(document.activeElement)).toBe(true)
+  const fault = pageFault(canvasElement) as HTMLElement
+  await expect(fault).toHaveTextContent(FAULT_WORDS)
+  await expect(fault.closest('[inert]')).not.toBeNull()
+  await expect([chosenWay(popup), offerOf(popup), confirmOf(popup)]).toEqual(['saved_card', 'pay', CONFIRM_VISA])
+  await expect(waysOf(popup)).toEqual(['saved_card', 'card', 'apple_pay', 'google_pay'])
+  await expect(sentCounts()).toEqual([0, 0, 1])
+}
+
+/**
+ * W92i2 (the batch 3 review's S3). The payment gets no answer (it had gone through), and the page's read again behind
+ * the popup fails too. The popup stays, with its words and the focus inside it; behind it the page says it couldn't be
+ * read. (Before W92i2 the popup went with the page's cards: the customer was left with "couldn't load" and no word of
+ * the payment, and the press's key was lost.) Pressed again it is the same press, so the Worker answers what it did:
+ * the toast, and the page, read again, shows the membership active. The button that opened the popup went with the
+ * cards while the page couldn't be read, so the popup has nothing to give the focus back to: the page's heading takes it.
+ */
+export const PayNoAnswerReadFails: Story = {
+  name: 'The payment gets no answer and the page can’t be read again: the popup stays (not drawn)',
+  ...on('membership'),
+  beforeEach: fresh({ ...FAILING, pay: ['lost'] }),
+  play: async ({ canvas, canvasElement }) => {
+    const popup = await payUnansweredAndReadFails(canvasElement, () => MEMBERSHIPS_READ.mockImplementationOnce(READ_FAILS))
+    await expect(MEMBERSHIPS_READ).toHaveBeenCalledTimes(2)
+    await expect(canvasElement.querySelector('[data-membership-list]')).toBeNull()
+    await staysOverFault(canvasElement, popup)
+
+    await userEvent.click(mainButton(popup, PAY))
+    await waitFor(() => expect(toastOf(canvasElement)).toHaveTextContent(PAID_TOAST))
+    const keys = paymentKeys()
+    await expect([keys.length, keys[0] === keys[1]]).toEqual([2, true])
+    await expect(paymentsSent()[1]).toEqual(paymentsSent()[0])
+    await waitFor(() => expect(statusOf(canvasElement)).toBe('active'))
+    await expect(MEMBERSHIPS_READ).toHaveBeenCalledTimes(3)
+    await expect(pageFault(canvasElement)).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(canvas.getByRole('heading', { level: 1, name: 'Your membership' })))
+    await slidAway(popup)
+    await expect(canvasElement.querySelector('[data-membership-list]')?.closest('[inert]')).toBeNull()
+  },
+}
+
+/** On a phone, left open over the page that couldn't be read (for the a11y check): the popup's words wrap in its width. */
+export const PayNoAnswerReadFailsMobile: Story = {
+  name: 'The payment gets no answer and the page can’t be read again, on a phone (not drawn)',
+  ...on('membership', 'mobile'),
+  beforeEach: fresh({ ...FAILING, pay: ['lost'] }),
+  play: async ({ canvasElement }) => {
+    const popup = await payUnansweredAndReadFails(canvasElement, () => MEMBERSHIPS_READ.mockImplementationOnce(READ_FAILS))
+    await staysOverFault(canvasElement, popup)
+    await partsApart(popup, ['line', 'methods', 'confirm', 'notice', 'buttons'])
+    const [notice, modal] = [partOf(popup, 'notice') as HTMLElement, modalOf(popup)]
+    await expect(round(box(notice).left - box(modal).left, box(notice).width)).toEqual([16, 326])
+    await noSideways()
+  },
+}
+
+/**
+ * The same from the Dashboard's failed payment: the popup stays over the Dashboard that couldn't be read. Left with
+ * Cancel: the item that opened it went with the page, so the greeting takes the focus (rather than the page losing
+ * it), and the page's own Try again can be pressed. Read again, the Dashboard lists no failed payment: it had been
+ * taken. The popup is still the page's, drawn shut, and nothing more was sent.
+ */
+export const PayNoAnswerReadFailsDashboard: Story = {
+  name: 'From the Dashboard: the payment gets no answer and the Dashboard can’t be read again: the popup stays (not drawn)',
+  ...on('dashboard'),
+  beforeEach: fresh({ dashboard: EVERY_ATTENTION, pay: ['lost'] }),
+  play: async ({ canvas, canvasElement }) => {
+    const greeting = await canvas.findByRole('heading', { level: 1, name: 'Hey Bob' })
+    const before = await attentionRead(canvasElement)
+    await expect(before).toContain('Membership payment failed')
+    const popup = await payUnansweredAndReadFails(canvasElement, () => DASHBOARD_READ.mockImplementationOnce(READ_FAILS))
+    await expect(DASHBOARD_READ).toHaveBeenCalledTimes(2)
+    await expect(attentionTitles(canvasElement)).toEqual([])
+    await staysOverFault(canvasElement, popup)
+
+    await userEvent.click(within(popup).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(document.activeElement).toBe(greeting))
+    await slidAway(popup)
+    await expect(popup.isConnected).toBe(true)
+    const fault = pageFault(canvasElement) as HTMLElement
+    await expect(fault.closest('[inert]')).toBeNull()
+    await userEvent.click(within(fault).getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(attentionTitles(canvasElement)).toEqual(before.filter((title) => title !== 'Membership payment failed')))
+    await expect(DASHBOARD_READ).toHaveBeenCalledTimes(3)
+    await expect(sentCounts()).toEqual([0, 0, 1])
+  },
+}
+
 /**
  * The payment went through and the membership isn't up to date yet: the toast is the Worker's words alone (it isn't
  * active again yet), and the page, read again, still says Payment failed.
@@ -2505,7 +2993,6 @@ export const PaidUpdating: Story = {
   beforeEach: fresh({ ...FAILING, pay: [done(PAID_UPDATING)] }),
   play: async ({ canvas, canvasElement }) => {
     const popup = await openedToPay(canvasElement)
-    await chooseSaved(popup)
     await userEvent.click(mainButton(popup, PAY))
     const toast = await canvas.findByRole('status')
     await expect(toast).toHaveTextContent('Your payment has gone through. We’re bringing your membership up to date.')
@@ -2561,6 +3048,7 @@ export const SignedOutOnTheSave: Story = {
   beforeEach: fresh({ ...FAILING, save: [{ kind: 'signed_out' }] }),
   play: async ({ canvas, canvasElement }) => {
     const popup = await openedToPay(canvasElement)
+    await chooseNew(popup)
     await typeCard(popup)
     await userEvent.click(mainButton(popup, SAVE_AND_PAY))
     await slidAway(popup)
@@ -2578,7 +3066,6 @@ export const SignedOutOnPay: Story = {
   beforeEach: fresh({ ...FAILING, pay: [{ kind: 'signed_out' }] }),
   play: async ({ canvas, canvasElement }) => {
     const popup = await openedToPay(canvasElement)
-    await chooseSaved(popup)
     await userEvent.click(mainButton(popup, PAY))
     await slidAway(popup)
     await expect(CHECK).toHaveBeenCalledTimes(1)

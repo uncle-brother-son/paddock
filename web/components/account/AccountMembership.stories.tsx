@@ -11,7 +11,7 @@ import type { AccountRead } from '@/lib/account/api'
 import { AccountMembership } from './AccountMembership'
 import { AccountShell } from './AccountShell'
 import { answered } from './sample-bookings'
-import { BONUS_CREDITS, EVERY_STATE, NO_MEMBERSHIPS, NOT_DRAWN, ONE_ENDED, ONE_HERD, PAYMENT_FAILED, TWO_ENDED, TWO_RUNNING } from './sample-memberships'
+import { ACTIVE, BONUS_CREDITS, EVERY_STATE, NO_MEMBERSHIPS, NOT_DRAWN, ONE_ENDED, ONE_HERD, PAYMENT_FAILED, TWO_ENDED, TWO_RUNNING } from './sample-memberships'
 import { NO_WRITES } from './sample-writes'
 
 // W92c: the account's Membership (Figma 02 Designs - Stage 1, Light: 1062:7645, on a phone 1090:16369; Ended
@@ -449,6 +449,40 @@ export const EndedNoPage: Story = {
     await drawn(canvasElement)
     await expect(canvas.queryByRole('link', { name: 'Rejoin' })).toBeNull()
     await expect(cardSpacing(cards(canvasElement)[0] as HTMLElement)).toEqual([16, 32, 16])
+  },
+}
+
+/** WQ228 (W92i2), not drawn: an active membership and one whose payment failed, with no card saved. */
+const NO_CARD_SAVED: CustomerMembershipsOutput = { memberships: [{ ...ACTIVE, card: null }, { ...PAYMENT_FAILED, card: null }] }
+const pressesOf = (card: HTMLElement): (string | null)[] => [...card.querySelectorAll('[data-membership-actions] button')].map((button) => button.textContent)
+
+/**
+ * WQ228 (W92i2), not drawn: no card saved. The card's first button reads "Add card" (there is none to update; it opens
+ * Add card: AccountCard.stories.tsx): Type=secondary beside Cancel membership on an active card, Type=primary on a
+ * failed payment's, where Update card (••••1234) is when a card is saved.
+ */
+export const NoCardSaved: Story = {
+  name: 'No card saved: Add card (not drawn)',
+  ...shown(page(NO_CARD_SAVED)),
+  play: async ({ canvasElement }) => {
+    await drawn(canvasElement)
+    const [active, failed] = cards(canvasElement) as [HTMLElement, HTMLElement]
+    await expect([pressesOf(active), pressesOf(failed)]).toEqual([['Add card', 'Cancel membership'], ['Add card']])
+    const look = (card: HTMLElement, name: string) => getComputedStyle(within(card).getByRole('button', { name })).backgroundColor
+    await expect(look(active, 'Add card')).toBe(look(active, 'Cancel membership'))
+    await expect(look(failed, 'Add card')).not.toBe(look(active, 'Add card'))
+    await expect(Math.round(box(within(active).getByRole('button', { name: 'Add card' })).height)).toBe(33)
+  },
+}
+
+/** On a phone: the same words, and nothing scrolls sideways. */
+export const NoCardSavedMobile: Story = {
+  name: 'No card saved, on a phone (not drawn)',
+  ...shown(page(NO_CARD_SAVED), 'mobile'),
+  play: async ({ canvasElement }) => {
+    await drawn(canvasElement)
+    await expect(cards(canvasElement).map(pressesOf)).toEqual([['Add card', 'Cancel membership'], ['Add card']])
+    await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
   },
 }
 

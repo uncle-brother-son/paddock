@@ -13,7 +13,7 @@ vi.mock('@opennextjs/cloudflare', () => ({
   },
 }))
 
-const { CHECKOUT_LIMITER_BINDING, CODE_LIMITER_BINDING, callerOf, checkoutAllowed, codeLimiterFor } = await import('./rate-limit')
+const { CHECKOUT_COUNTS, CHECKOUT_LIMITER_BINDING, CODE_LIMITER_BINDING, callerOf, checkoutAllowed, codeLimiterFor } = await import('./rate-limit')
 
 const WRANGLER = path.resolve(__dirname, '../../wrangler.jsonc')
 
@@ -79,5 +79,18 @@ describe('the checkout limit (CHECKOUT_LIMITER)', () => {
     success = false
     expect(await checkoutAllowed(request, 'email')).toBe(false)
     expect(keys).toEqual(['orders:203.0.113.9', 'email:203.0.113.9'])
+  })
+
+  // Brief W92i2 (the batch 3 review's S2): the account's card presses and its payment of a failed renewal.
+  it("W92i2 (S2): what it counts is this list, each under its own name, so each has its own 10 a minute: a card-save asked for, a card saved and a failed renewal paid never use up each other's presses, nor the checkout's", async () => {
+    expect(CHECKOUT_COUNTS).toEqual(['orders', 'email', 'card_setup', 'card_save', 'payment_retry'])
+    const keys: string[] = []
+    // The save's count is past its limit, and no other.
+    context.env = { CHECKOUT_LIMITER: { limit: async ({ key }: { key: string }) => (keys.push(key), { success: !key.startsWith('card_save:') }) } }
+    const request = new Request('https://worker.test/api/v1/customer/card', { method: 'POST', headers: { 'cf-connecting-ip': '203.0.113.9' } })
+    const allowed: boolean[] = []
+    for (const what of CHECKOUT_COUNTS) allowed.push(await checkoutAllowed(request, what))
+    expect(keys).toEqual(['orders:203.0.113.9', 'email:203.0.113.9', 'card_setup:203.0.113.9', 'card_save:203.0.113.9', 'payment_retry:203.0.113.9'])
+    expect(allowed).toEqual([true, true, true, false, true])
   })
 })

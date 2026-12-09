@@ -11,6 +11,9 @@
 //                                  Stripe's `amount_remaining`; it is given whenever a card save would let it be paid
 //                                  (no card saved yet, or the saved card not yet the subscription's), for "Save card and
 //                                  pay"; `canPay` only when the saved card can be charged as things stand, for "Pay".
+//                                  W92i2 (the batch 3 review's S1): not while a card step of the customer's is open. A
+//                                  save is then in hand, a second one would only wait behind it, and the page must not
+//                                  ask for a card again: no amount, with `card_not_ready`'s words.
 //   POST .../retry-payment         `payOwnFailedRenewal`:
 //                                    1. theirs (else not found, nothing read from Stripe)
 //                                    2. W47r's quote now. Blocked: refused, in the website's words. What the customer
@@ -44,6 +47,7 @@ import type { CustomerContext, CustomerPaymentRefusalReason, CustomerPaymentRetr
 import { DbCommitUnknownError, DbError, postgresRefusal, type Db } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import { readMembershipFacts } from '@/server/rules/memberships/cancel'
+import { openSteps } from '@/server/rules/memberships/left'
 import { openRetryWaitingOn, PAID_AFTER_END, pressRetry, retryPaymentQuote, type RetryPressed } from '@/server/rules/memberships/retry-payment'
 import type { StripeClient } from '@/server/stripe/client'
 import { CUSTOMER_PAYMENT_WORDS as WORDS, paymentRefusal, paymentRefusalWords } from './payment-words'
@@ -113,12 +117,30 @@ function blockedOf(quote: RetryPaymentQuoteOutput, waitingOn: string | null): Bl
   return paymentRefusalWords(quote.reason ?? 'refused')
 }
 
-/** The reasons a card save puts right: with one of them the amount is still given, for "Save card and pay". */
-const A_CARD_SAVE_FIXES: ReadonlySet<CustomerPaymentRefusalReason> = new Set<CustomerPaymentRefusalReason>(['no_saved_card', 'card_not_ready'])
+/**
+ * Whether a card save would put `blocked` right: then the amount is still given, for "Save card and pay". No card
+ * saved yet: always. The saved card not ready to charge (`card_not_ready`: it isn't the subscription's card yet, or a
+ * card step is open): only while no save is in hand already (W92i2, the batch 3 review's S1).
+ */
+const aCardSaveFixes = (blocked: Blocked, saveInHand: boolean): boolean => blocked.reason === 'no_saved_card' || (blocked.reason === 'card_not_ready' && !saveInHand)
 
-/** The rule's quote as the website reads it: the amount as text, the card by brand and last four, no Stripe id. */
-function quoteForCustomer(membershipId: string, quote: RetryPaymentQuoteOutput, blocked: Blocked | null): CustomerPaymentRetryQuote {
-  const payable = quote.amount !== null && quote.amount > 0 && !quote.alreadyPaid && (blocked === null || A_CARD_SAVE_FIXES.has(blocked.reason))
+/**
+ * W92i2 (the batch 3 review's S1): whether a card save of this customer's is in hand: a card step of any of their
+ * memberships is open, read as the rule's own card guard reads them (memberships/retry-payment.ts,
+ * `cardAndTurnRefusal`: still being sent, held past its window, or refused by Stripe and left for a person). Until it
+ * closes the saved card can't be charged (R4), and a second save wouldn't help: its step would be held for the automatic
+ * check's read of Stripe (W42a's `stale_send` mark), so the payment would only wait longer.
+ */
+async function cardSaveInHand(db: Db, customerId: string): Promise<boolean> {
+  return (await openSteps(db)).some((step) => step.kind === 'payment_method' && step.customerId === customerId)
+}
+
+/**
+ * The rule's quote as the website reads it: the amount as text, the card by brand and last four, no Stripe id.
+ * `saveInHand`: a card step of the customer's is open (only asked when the saved card is what stands in the way).
+ */
+function quoteForCustomer(membershipId: string, quote: RetryPaymentQuoteOutput, blocked: Blocked | null, saveInHand: boolean): CustomerPaymentRetryQuote {
+  const payable = quote.amount !== null && quote.amount > 0 && !quote.alreadyPaid && (blocked === null || aCardSaveFixes(blocked, saveInHand))
   return {
     membershipId,
     amount: payable && quote.amount !== null ? moneyOf(quote.amount) : null,
@@ -139,13 +161,16 @@ interface Now {
 /**
  * The rule's quote for this membership, for the website (`amountWithoutCard`: the amount read before a card is saved).
  * Read only. When the rule says a payment of this renewal is still open, what that one is waiting on is read too (if
- * that read fails, the plain "still confirming" words stand).
+ * that read fails, the plain "still confirming" words stand). W92i2: when the saved card is what stands in the way,
+ * whether a save of the customer's is already in hand is read too (the open card steps; a failure of that read is the
+ * quote's, as the rule's own reads are: no amount is ever named on a guess).
  */
 async function quoteNow(db: Db, membershipId: string, reading: CustomerPaymentReading): Promise<Now> {
   const rule = await retryPaymentQuote(db, membershipId, { stripe: reading.stripe, startedAt: reading.startedAt, amountWithoutCard: true, ...(reading.now ? { now: reading.now } : {}) })
   const waitingOn = rule.reason === 'retry_held' ? await openRetryWaitingOn(db, membershipId).catch(() => null) : null
   const blocked = blockedOf(rule, waitingOn)
-  return { rule, blocked, shown: quoteForCustomer(membershipId, rule, blocked) }
+  const saveInHand = blocked?.reason === 'card_not_ready' ? await cardSaveInHand(db, rule.customerId) : false
+  return { rule, blocked, shown: quoteForCustomer(membershipId, rule, blocked, saveInHand) }
 }
 
 /** A refusal of the rule's own before anything was written, as the customer is told it; its sentence (the desk's) goes to the log. */

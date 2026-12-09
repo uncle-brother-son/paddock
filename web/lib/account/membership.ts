@@ -29,7 +29,8 @@ export type MembershipPeriodView = { key: string; title: string | null; tag: str
  *
  * W92i: Update card says which popup it opens (`opens`, lib/account/card.ts `cardTurnOf`): Add card when the read names
  * no card for the membership (the W92h report's noticed 5), and, on a failed payment, the one that also offers to pay the
- * renewal (WQ224).
+ * renewal (WQ224). WQ228 (W92i2): its words say the same: "Add card" when it opens Add card, "Update card (••••1234)"
+ * otherwise (its `kind` stays `update_card`: it is the same press).
  */
 export type MembershipActionView = { kind: 'cancel' | 'keep' | 'rejoin'; words: string; primary: boolean } | { kind: 'update_card'; words: string; primary: boolean; opens: CardPopupTurn }
 
@@ -174,7 +175,10 @@ function actionsOf(membership: CustomerMembership, presses: MembershipPresses, r
   if (membership.status === 'ended') return rejoin ? [{ kind: 'rejoin', words: COPY.rejoin, primary: true }] : []
   const actions: MembershipActionView[] = []
   if (presses.updateCard) {
-    actions.push({ kind: 'update_card', words: COPY.updateCard(membership.card?.last4 ?? null), primary: membership.status === 'payment_failed', opens: cardTurnOf(membership, presses) })
+    const opens = cardTurnOf(membership, presses)
+    // WQ228: the button reads what its press opens: "Add card" when no card is saved, "Update card (••••1234)" when one is.
+    const words = opens.mode === 'add' ? COPY.addCard : COPY.updateCard(membership.card?.last4 ?? null)
+    actions.push({ kind: 'update_card', words, primary: membership.status === 'payment_failed', opens })
   }
   if (membership.status === 'cancelling') {
     if (presses.keepMembership) actions.push({ kind: 'keep', words: COPY.keepMembership, primary: false })

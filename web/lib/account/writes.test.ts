@@ -6,6 +6,7 @@ import {
   CARD_SAVED,
   CARD_SAVED_CONFIRMING,
   CARD_SETUP,
+  CARD_TOO_MANY_TRIES,
   EVENT_CANCELLED,
   EVENT_QUOTE,
   MEMBERSHIP_CANCELLED,
@@ -19,6 +20,7 @@ import {
   PAY_NOT_FOUND,
   PAY_QUOTE,
   PAY_QUOTE_PENCE,
+  PAY_TOO_MANY_TRIES,
   PAY_TRY_AGAIN,
   PAYMENTS_OFF,
 } from '@/components/account/sample-writes'
@@ -278,11 +280,14 @@ describe('the presses (ACCOUNT_WRITES)', () => {
       [409, 'CONFLICT', 'not_confirmed', 'We couldn’t confirm this card with your bank, so it hasn’t been saved. Please try again, or use a different card.'],
       [409, 'CONFLICT', 'not_reusable', 'This card can’t be used for future payments, so it hasn’t been saved. Please use a different card.'],
       [409, 'CONFLICT', 'try_again', 'We couldn’t save your card just now. Nothing has changed. Please try again.'],
+      // W92i2 (the batch 3 review's S2): too many tries (429) is a definite refusal, in the Worker's words, on either press.
+      [429, 'RATE_LIMITED', 'too_many_tries', 'Too many tries. Please wait a minute and try again.'],
     ]
     for (const [status, code, reason, message] of refusals) {
       vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(refusal(code, 'raw', { reason, message })), { status })))
       expect(await ACCOUNT_WRITES.cardSave('t', 'k-0000000000000003', 'seti_1'), reason).toEqual({ kind: 'refused', message, reason, field: null })
     }
+    expect(await ACCOUNT_WRITES.cardSetup('t', 'k-0000000000000008')).toEqual(CARD_TOO_MANY_TRIES)
     // A card-save with no client secret, a saved card with no last four: nothing the page can read.
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true, data: { id: 'seti_1' } }), { status: 200 })))
     expect(await ACCOUNT_WRITES.cardSetup('t', 'k-0000000000000004')).toEqual({ kind: 'no_answer' })
@@ -342,6 +347,8 @@ describe('the presses (ACCOUNT_WRITES)', () => {
       [402, 'PAYMENT_FAILED', PAY_DECLINED],
       [402, 'PAYMENT_NEEDS_AUTHENTICATION', PAY_BANK_CONFIRMATION],
       [409, 'CONFLICT', PAY_TRY_AGAIN],
+      // W92i2 (the batch 3 review's S2): too many tries (429) is a definite refusal, in the Worker's words.
+      [429, 'RATE_LIMITED', PAY_TOO_MANY_TRIES],
     ]
     for (const [status, code, sample] of byStatus) {
       vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(refusal(code, 'raw', { reason: sample.reason, message: sample.message })), { status })))

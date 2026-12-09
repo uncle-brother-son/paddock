@@ -1,7 +1,9 @@
 import { customerCardSaveInputSchema, customerCardSaveOutputSchema } from '@/contracts'
 import { defineRoute } from '@/server/http/define-route'
+import { checkoutAllowed } from '@/server/http/rate-limit'
 import { customerCardsGate } from '@/server/rules/customer/account-switch'
 import { saveOwnCard } from '@/server/rules/customer/card'
+import { cardRefusal, CUSTOMER_CARD_WORDS } from '@/server/rules/customer/card-words'
 import { createStripeClient, ORDER_STRIPE_LIMITS } from '@/server/stripe/client'
 
 /**
@@ -19,9 +21,24 @@ import { createStripeClient, ORDER_STRIPE_LIMITS } from '@/server/stripe/client'
  * may be saved); kept against the press key, the same press again got that fault back for ever. Now it isn't kept: the
  * same press again runs the save again, which reads the same card-save from Stripe and saves the same card (W42's rule:
  * the newest card wins, and this is that card; no payment is ever taken by it), and answers the card as saved.
+ *
+ * W92i2 (the batch 3 review's S2): counted in the checkout's limiter under its own name (`card_save`: 10 a minute an
+ * address, server/http/rate-limit.ts), in the gate after the switch: past it, RATE_LIMITED (`too_many_tries`) with
+ * nothing read from Stripe, nothing saved and the key unused. Its own count, not the card-save's or the payment's, so a
+ * card Stripe has just confirmed is never left unsaved because of the presses before it.
  */
 export const POST = defineRoute(
-  { auth: 'customer', input: customerCardSaveInputSchema, output: customerCardSaveOutputSchema, idempotent: true, internalNotStored: true, gate: customerCardsGate },
+  {
+    auth: 'customer',
+    input: customerCardSaveInputSchema,
+    output: customerCardSaveOutputSchema,
+    idempotent: true,
+    internalNotStored: true,
+    gate: async (request) => {
+      await customerCardsGate()
+      if (!(await checkoutAllowed(request, 'card_save'))) throw cardRefusal('RATE_LIMITED', 'too_many_tries', CUSTOMER_CARD_WORDS.tooManyTries)
+    },
+  },
   async ({ db, input, customer, requestId, startedAt, idempotencyKey }) =>
     saveOwnCard(db, input, { customer, requestId, startedAt, pressKey: idempotencyKey ?? requestId, stripe: createStripeClient(undefined, ORDER_STRIPE_LIMITS) })
 )

@@ -30,10 +30,22 @@ export const CODE_LIMITER_BINDING = 'CODE_LIMITER'
 export const CHECKOUT_LIMITER_BINDING = 'CHECKOUT_LIMITER'
 
 /**
+ * What the checkout's limiter counts, each under its own name, so each has its own 10 a minute an address. W92i2 (the
+ * batch 3 review's S2): the signed-in account's card presses and its payment of a failed renewal, which had no limit
+ * (a card-save could be asked for, and a card confirmed against it, without end): `card_setup` (POST customer/card/setup),
+ * `card_save` (POST customer/card) and `payment_retry` (POST customer/memberships/:id/retry-payment). Each its own
+ * count because one "Save card and pay" sends one of each: counted together, the fourth try in a minute would be
+ * refused part-way, its card confirmed and not saved. Ten of each a minute is more than a person typing a card can
+ * press; a press sent again with its key (after no answer) is answered from its stored answer and never counted.
+ */
+export const CHECKOUT_COUNTS = ['orders', 'email', 'card_setup', 'card_save', 'payment_retry'] as const
+export type CheckoutCount = (typeof CHECKOUT_COUNTS)[number]
+
+/**
  * Whether this caller may press again now: false past the limit. True outside the Worker (`next dev`, tests: no
  * Cloudflare context) and when the binding is missing, as the code limiter, so a press is never refused for that.
  */
-export async function checkoutAllowed(request: Request, what: 'orders' | 'email'): Promise<boolean> {
+export async function checkoutAllowed(request: Request, what: CheckoutCount): Promise<boolean> {
   let binding: RateLimitBinding | undefined
   try {
     binding = getCloudflareContext().env.CHECKOUT_LIMITER

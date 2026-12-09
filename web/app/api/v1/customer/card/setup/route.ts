@@ -1,7 +1,9 @@
 import { customerCardSetupInputSchema, customerCardSetupOutputSchema } from '@/contracts'
 import { defineRoute } from '@/server/http/define-route'
+import { checkoutAllowed } from '@/server/http/rate-limit'
 import { customerCardsGate } from '@/server/rules/customer/account-switch'
 import { setUpCustomerCard } from '@/server/rules/customer/card'
+import { cardRefusal, CUSTOMER_CARD_WORDS } from '@/server/rules/customer/card-words'
 import { createStripeClient, ORDER_STRIPE_LIMITS } from '@/server/stripe/client'
 
 /**
@@ -13,9 +15,22 @@ import { createStripeClient, ORDER_STRIPE_LIMITS } from '@/server/stripe/client'
  * body is empty, and one that names anything is refused. Idempotent: the stored answer keeps the secret for 15 minutes
  * (pruneClientSecrets). Off unless ORDER_SWITCH names `customer_cards` and `card_moves` (the gate, before the key). Its
  * Stripe calls end by the 30 s deadline from the request's start, on a client with ORDER_STRIPE_LIMITS.
+ *
+ * W92i2 (the batch 3 review's S2): each card-save asked for is a card that can be confirmed with the bank, so the press
+ * is counted in the checkout's limiter under its own name (`card_setup`: 10 a minute an address, server/http/rate-limit.ts),
+ * in the gate after the switch: past it, RATE_LIMITED (`too_many_tries`) with nothing asked of Stripe and the key unused.
  */
 export const POST = defineRoute(
-  { auth: 'customer', input: customerCardSetupInputSchema, output: customerCardSetupOutputSchema, idempotent: true, gate: customerCardsGate },
+  {
+    auth: 'customer',
+    input: customerCardSetupInputSchema,
+    output: customerCardSetupOutputSchema,
+    idempotent: true,
+    gate: async (request) => {
+      await customerCardsGate()
+      if (!(await checkoutAllowed(request, 'card_setup'))) throw cardRefusal('RATE_LIMITED', 'too_many_tries', CUSTOMER_CARD_WORDS.tooManyTries)
+    },
+  },
   async ({ db, customer, requestId, startedAt, idempotencyKey }) =>
     setUpCustomerCard(db, { customer, requestId, startedAt, pressKey: idempotencyKey ?? requestId, stripe: createStripeClient(undefined, ORDER_STRIPE_LIMITS) })
 )

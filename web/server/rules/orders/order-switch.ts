@@ -82,13 +82,14 @@ import { ApiError } from '@/server/http/errors'
  *
  * W92g (the W92 account plan's lead call L-A2): `customer_memberships` is the customer's own membership changes on the
  * website: Cancel membership (its quote and its press) and Keep my membership from W92g (W92h: the card presses have
- * their own kind, `customer_cards`, below). Each route under /api/v1/customer/memberships/:membershipId/ asks it in its
- * gate (server/rules/customer/account-switch.ts), before its press key is claimed, together with `membership_changes`
- * (the kind staff's cancel and undo of the same Stripe subscription need), so stopping staff's stops the website's too. Off
- * until the lead adds it after batch 2's live check; off, the Membership page and the Dashboard still show and read, and
- * a press (or the cancel's quote) is refused (ACCOUNT_PATH_OFF) in the customer's words with nothing written. It turns
- * nothing else on, and no other kind turns it on. Reconcile never asks: a change left with no clear answer from Stripe is
- * still finished once the kind is off.
+ * their own kind, `customer_cards`, below). Each of W92g's routes under /api/v1/customer/memberships/:membershipId/
+ * (cancel/quote, cancel and keep; not W92i's two retry-payment routes there, which ask `customer_payments`, below)
+ * asks it in its gate (server/rules/customer/account-switch.ts), before its press key is claimed, together with
+ * `membership_changes` (the kind staff's cancel and undo of the same Stripe subscription need), so stopping staff's
+ * stops the website's too. Off until the lead adds it after batch 2's live check; off, the Membership page and the
+ * Dashboard still show and read, and a press (or the cancel's quote) is refused (ACCOUNT_PATH_OFF) in the customer's
+ * words with nothing written. It turns nothing else on, and no other kind turns it on. Reconcile never asks: a change
+ * left with no clear answer from Stripe is still finished once the kind is off.
  *
  * W92h (the W92 account plan's lead call L-A2): `customer_cards` is the customer's own card presses on the website:
  * Update card and Add card (POST /api/v1/customer/card/setup, the card-save Stripe's form confirms, and POST

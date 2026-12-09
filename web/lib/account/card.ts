@@ -87,13 +87,14 @@ export const setupAnswered = (last: SetupTry): SetupTry => ({ attempt: last.atte
  * Whether the card-save Stripe confirmed is kept for the next press, which then sends only the save again (never the
  * card to Stripe a second time): after no answer (the save may have gone through: sent again with its key, the Worker
  * answers what it did), and after a refusal that says nothing against the card-save itself (the Worker couldn't read
- * Stripe or the save was rolled back, `try_again`; the switch is off). Any other refusal (not this customer's, not
+ * Stripe or the save was rolled back, `try_again`; the switch is off; W92i2, the batch 3 review's S2: too many saves
+ * from this address in a minute, refused before the card-save is read). Any other refusal (not this customer's, not
  * confirmed, a card that can't be charged later, one the route layer gives) ends it: the next press starts a new one.
  */
 export function keepsCardSave(result: AccountWrite<unknown>): boolean {
   if (result.kind === 'done') return false
   if (result.kind !== 'refused') return true
-  return result.reason === 'try_again' || result.reason === 'switched_off'
+  return result.reason === 'try_again' || result.reason === 'switched_off' || result.reason === 'too_many_tries'
 }
 
 /**

@@ -9,6 +9,12 @@ import { ApiError } from '@/server/http/errors'
 export const CUSTOMER_PAYMENT_WORDS = {
   /** `customer_payments` or `payment_retries` off (L-A2). */
   switchedOff: 'Sorry, we can’t take this payment online right now. Please try again later, or get in touch and we’ll help.',
+  /**
+   * W92i2 (the batch 3 review's S2): past the limit on payment presses from one address (the route's gate, before
+   * anything is read). The card presses' sentence (card-words.ts). It says nothing of what was or wasn't taken: this
+   * press took nothing, and the words stand whatever an earlier press did.
+   */
+  tooManyTries: 'Too many tries. Please wait a minute and try again.',
   /** Not theirs, not there, or held by an unpaid checkout (WQ103): W92g's words, the same for all three. */
   notFound: 'We couldn’t find that membership.',
   /** The membership isn't behind on a payment: it was never overdue, or the payment has gone through since the page was read. */

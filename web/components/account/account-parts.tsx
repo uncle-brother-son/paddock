@@ -116,6 +116,18 @@ export function focusHeading(heading: HTMLElement): void {
 }
 
 /**
+ * W92i2 (the batch 3 review's S3): whether the press that opened a popup has gone from the page (`press`: what had the
+ * focus as it was pressed). A popup the page keeps open while the page behind it is read again (the card popup) can
+ * close with that press gone: the read failed, so nothing of the page is drawn, or what it drew again is not the button
+ * that was pressed. The popup's own rules give the focus back to what opened it (usePopup), which then does nothing, so
+ * the page gives the focus to a heading of its own rather than losing it. Never for the page itself (a browser that
+ * doesn't focus a pressed button leaves the focus there): it is always there to go back to.
+ */
+export function pressHasGone(press: Element | null): boolean {
+  return press instanceof HTMLElement && !press.isConnected
+}
+
+/**
  * W92e4 (the W92e3 report's noticed 5): the focus kept on a page's heading when the page shows another heading once it is
  * read (a booking's card, an order's PageIntro, Personal info's form) in place of the one it had while it was read. A
  * page arrives with its heading focused (PageTransition's arrival, for a screen reader), most often while it is still

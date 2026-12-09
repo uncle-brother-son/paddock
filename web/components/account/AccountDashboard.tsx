@@ -11,7 +11,7 @@ import { ToastHost, useToast } from '@/components/components/feedback/Toast'
 import { useAccount } from '@/components/frame/useAccount'
 import { SecondaryButton } from '@/components/ui/buttons/Button'
 import { BusyNote } from '@/components/ui/Spinner'
-import type { CustomerCardSaveOutput, CustomerPaymentRetryOutput } from '@/contracts/customer-account'
+import type { CustomerCardSaveOutput, CustomerMembership, CustomerPaymentRetryOutput } from '@/contracts/customer-account'
 import { ACCOUNT_ASKS, type AccountAsks } from '@/lib/account/api'
 import { pictureAskOf, pictureFor } from '@/lib/account/bookings'
 import { cardRecurringOf, cardSavedToast, UPDATE_CARD_ONLY, type CardPopupMode, type CardPopupTurn } from '@/lib/account/card'
@@ -25,7 +25,7 @@ import type { PurchaseCardView } from '@/lib/confirmation/order'
 import type { AskPictures, OrderPictures } from '@/lib/confirmation/pictures'
 import { BOOK_ADDRESS } from '@/lib/sanity/links'
 
-import { AddToCalendar, Fault, focusHeading, Loading, SecondaryLink } from './account-parts'
+import { AddToCalendar, Fault, focusHeading, Loading, pressHasGone, SecondaryLink } from './account-parts'
 import { CardPopup } from './CardPopup'
 import { failedToast, useAccountPress } from './useAccountPress'
 import { useAccountRead, useCardPictures } from './useAccountRead'
@@ -163,6 +163,11 @@ type DashboardProps = {
  * W92i (WQ224): a failed payment's popup also offers to pay the renewal ("Save card and pay £45", or "Pay £45" with the
  * saved card; CardPopup). Paid, the popup closes, the toast says "Payment made. Your membership is active again." and
  * the Dashboard is read again (the item goes). With no card named, the popup opens as Add card ("Card added").
+ *
+ * W92i2 (the batch 3 review's S3): the card popup stays the page's whatever becomes of the Dashboard's read behind it.
+ * A payment with no answer has the Dashboard read again; when that fails too, the page says it couldn't be read, under
+ * the popup, which keeps its words, the focus and its press's key (pressed again, the Worker answers what it did).
+ * Closed with the button that opened it gone, the greeting takes the focus, rather than the page losing it.
  */
 export function AccountDashboard({ askPictures, token, presses = DASHBOARD_PRESSES, ask = ACCOUNT_ASKS.dashboard, writes = ACCOUNT_WRITES, cardSeam }: DashboardProps) {
   const { state: account } = useAccount()
@@ -206,22 +211,47 @@ export function AccountDashboard({ askPictures, token, presses = DASHBOARD_PRESS
   // from its first opening on, so it slides away whole when the save takes the item that offered it off the page.
   const offersCard = (view?.attention ?? []).some((item) => item.action?.kind === 'card')
   const [cardUsed, setCardUsed] = useState(false)
+  // W92i2 (the batch 3 review's S3): and whatever the read's state from then on. A payment with no answer has the
+  // Dashboard read again behind the open popup; when that read fails too, the page's parts go and the popup stays,
+  // with its words, the focus and its press's key. What Apple Pay is told of the renewals is then the last answer's
+  // (kept as the page is drawn: React's way for something that follows what it is given).
+  const [answered, setAnswered] = useState<CustomerMembership[] | null>(null)
+  if (state.status === 'answer' && state.answer.memberships !== answered) setAnswered(state.answer.memberships)
   /** W92i: what the card popup was last opened as (the pressed item's own: Add card or Update card, and its failed renewal to pay). */
   const [cardTurn, setCardTurn] = useState<CardPopupTurn>(UPDATE_CARD_ONLY)
+  /** W92i2: the press that opened the card popup (what had the focus as it was pressed). */
+  const cardOpener = useRef<Element | null>(null)
   const openCard = (opens: CardPopupTurn) => {
+    cardOpener.current = document.activeElement
     setCardUsed(true)
     setCardTurn(opens)
     setCardOpen(true)
   }
+  // W92i2: the card popup closes. When the button that opened it has gone (the Dashboard couldn't be read again behind
+  // it, or read again no longer lists its item), the greeting takes the focus, by script only, rather than the page
+  // losing it. After the popup's own closing, which gives the focus back to what opened it (React runs the popup's
+  // effects before the page's).
+  const [greetingTurn, setGreetingTurn] = useState(0)
+  useEffect(() => {
+    if (greetingTurn === 0) return
+    const heading = page.current?.querySelector('h1')
+    if (heading) focusHeading(heading)
+  }, [greetingTurn])
+  const closeCard = () => {
+    setCardOpen(false)
+    const press = cardOpener.current
+    cardOpener.current = null
+    if (pressHasGone(press)) setGreetingTurn((now) => now + 1)
+  }
   // `mode`: the popup it was opened as ("Card added" from Add card, the W92h report's noticed 5).
   const onCardSaved = (saved: CustomerCardSaveOutput, mode: CardPopupMode) => {
-    setCardOpen(false)
+    closeCard()
     show({ tone: 'success', words: cardSavedToast(mode, saved) })
     refresh()
   }
   // W92i: the failed renewal was paid from the popup: it closes, the toast says so, and the Dashboard is read again (the item goes).
   const onCardPaid = (paid: CustomerPaymentRetryOutput) => {
-    setCardOpen(false)
+    closeCard()
     show({ tone: 'success', words: cardPaidToast(paid) })
     refresh()
   }
@@ -283,16 +313,16 @@ export function AccountDashboard({ askPictures, token, presses = DASHBOARD_PRESS
       </div>
       {/* Outside the page's column (fixed at the window's top right, WQ210), so the column holds only the page's parts. */}
       <ToastHost toast={toast} onClose={close} />
-      {state.status === 'answer' && (offersCard || cardUsed) ? (
+      {answered && (offersCard || cardUsed) ? (
         <CardPopup
           open={cardOpen}
           mode={cardTurn.mode}
           pay={cardTurn.pay}
-          recurring={cardRecurringOf(state.answer.memberships, window.location.origin)}
+          recurring={cardRecurringOf(answered, window.location.origin)}
           calls={writes}
           seam={cardSeam}
           token={token}
-          onClose={() => setCardOpen(false)}
+          onClose={closeCard}
           onSaved={onCardSaved}
           onPaid={onCardPaid}
           onStale={refresh}

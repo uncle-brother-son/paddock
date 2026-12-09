@@ -8,6 +8,12 @@ import { ApiError } from '@/server/http/errors'
 export const CUSTOMER_CARD_WORDS = {
   /** `customer_cards` or `card_moves` off (L-A2): W92e's sentence. */
   switchedOff: 'Sorry, we can’t make this change online right now. Please try again later.',
+  /**
+   * W92i2 (the batch 3 review's S2): past the limit on card presses from one address (the routes' gates, before
+   * anything is read). The checkout's sentence for its own limit, with the account's "Please". It says nothing of what
+   * was or wasn't saved: this press did nothing, and the words stand whatever an earlier press did.
+   */
+  tooManyTries: 'Too many tries. Please wait a minute and try again.',
   /** The card-save isn't this customer's, or isn't there: the same words for both (R1, FB17). */
   notFound: 'We couldn’t find that card. Nothing has changed. Please try again.',
   /**

@@ -10,6 +10,7 @@ import {
   CARD_SAVED,
   CARD_SAVED_CONFIRMING,
   CARD_SETUP,
+  CARD_TOO_MANY_TRIES,
   CARD_TRY_AGAIN,
   CARDS_OFF,
 } from '@/components/account/sample-writes'
@@ -130,9 +131,11 @@ describe('the popup’s two presses', () => {
     const kept = (result: AccountWrite<unknown>) => keepsCardSave(result)
     // The save may have gone through (no answer), wasn't sent (no login), or its key was given up on: the same card-save again.
     expect([{ kind: 'no_answer' } as const, { kind: 'signed_out' } as const, { kind: 'stuck' } as const].map(kept)).toEqual([true, true, true])
-    // The Worker's refusals, each reason its contract names.
-    const byReason = Object.fromEntries([CARDS_OFF, CARD_NOT_FOUND, CARD_NOT_CONFIRMED, CARD_NOT_REUSABLE, CARD_TRY_AGAIN].map((refusal) => [refusal.reason, kept(refusal)]))
-    expect(byReason).toEqual({ switched_off: true, card_not_found: false, not_confirmed: false, not_reusable: false, try_again: true })
+    // The Worker's refusals, each reason its contract names. W92i2 (the batch 3 review's S2): too many tries is the
+    // route's own, given before the card-save is read, so it says nothing against it: kept, and the press a minute
+    // later sends only the save again (the card is never given to Stripe a second time).
+    const byReason = Object.fromEntries([CARDS_OFF, CARD_NOT_FOUND, CARD_NOT_CONFIRMED, CARD_NOT_REUSABLE, CARD_TRY_AGAIN, CARD_TOO_MANY_TRIES].map((refusal) => [refusal.reason, kept(refusal)]))
+    expect(byReason).toEqual({ switched_off: true, card_not_found: false, not_confirmed: false, not_reusable: false, try_again: true, too_many_tries: true })
     expect(Object.keys(byReason).sort()).toEqual([...CUSTOMER_CARD_REFUSALS].sort())
     // The route layer's own (a body it won't take, a reason the page doesn't know, none at all): a new card-save.
     expect([{ kind: 'refused', message: 'No.', reason: 'invalid', field: 'setupIntentId' } as const, { kind: 'refused', message: 'No.', reason: null, field: null } as const].map(kept)).toEqual([false, false])
@@ -196,14 +199,17 @@ describe('the toasts', () => {
 describe('the samples the stories answer with', () => {
   it('carry the Worker’s own words (server/rules/customer/card-words.ts) and are answers it could give', () => {
     const W = CUSTOMER_CARD_WORDS
-    const refusals = [CARDS_OFF, CARD_NOT_FOUND, CARD_NOT_CONFIRMED, CARD_NOT_REUSABLE, CARD_TRY_AGAIN]
+    const refusals = [CARDS_OFF, CARD_NOT_FOUND, CARD_NOT_CONFIRMED, CARD_NOT_REUSABLE, CARD_TRY_AGAIN, CARD_TOO_MANY_TRIES]
     expect(refusals.map((one) => [one.reason, one.message])).toEqual([
       ['switched_off', W.switchedOff],
       ['card_not_found', W.notFound],
       ['not_confirmed', W.notConfirmed],
       ['not_reusable', W.notReusable],
       ['try_again', W.tryAgain],
+      ['too_many_tries', W.tooManyTries],
     ])
+    // One for every reason the contract names.
+    expect(refusals.map((one) => one.reason)).toEqual([...CUSTOMER_CARD_REFUSALS])
     for (const one of refusals) expect(customerCardRefusalSchema.safeParse({ reason: one.reason, message: one.message }).success, one.reason).toBe(true)
     expect(CARD_SAVED_CONFIRMING.confirming?.message).toBe(W.confirming)
     expect(customerCardSetupOutputSchema.safeParse(CARD_SETUP).success).toBe(true)

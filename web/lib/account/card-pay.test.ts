@@ -25,15 +25,18 @@ import {
   PAY_QUOTE,
   PAY_QUOTE_BANK_CONFIRMATION,
   PAY_QUOTE_BUSY,
+  PAY_QUOTE_CARD_NOT_MOVED,
   PAY_QUOTE_CARD_NOT_READY,
   PAY_QUOTE_ENDED,
   PAY_QUOTE_GET_IN_TOUCH,
   PAY_QUOTE_NEW_CARD,
+  PAY_QUOTE_NEW_CARD_NOT_READY,
   PAY_QUOTE_NO_CARD,
   PAY_QUOTE_NOTHING_TO_PAY,
   PAY_QUOTE_PENCE,
   PAY_QUOTE_STILL_CONFIRMING,
   PAY_STILL_CONFIRMING,
+  PAY_TOO_MANY_TRIES,
   PAY_TRY_AGAIN,
   PAYMENTS_OFF,
 } from '@/components/account/sample-writes'
@@ -49,7 +52,20 @@ import {
 import { CUSTOMER_PAYMENT_WORDS } from '@/server/rules/customer/payment-words'
 
 import { CARD_PRESS, cardTurnOf, UPDATE_CARD_ONLY } from './card'
-import { cardPaidToast, cardPayWords, NOTHING_TO_PAY, PAY_FIGURES_CHANGED as FIGURES_CHANGED, payFiguresOf, payNotice, payOfferOf, quoteOfRefusal, savedCardOf } from './card-pay'
+import {
+  cardPaidToast,
+  cardPayWords,
+  cardStillSettingUp,
+  NOTHING_TO_PAY,
+  opensOnSavedCard,
+  PAY_FIGURES_CHANGED as FIGURES_CHANGED,
+  payFiguresOf,
+  payNotice,
+  payOfferOf,
+  quoteOfRefusal,
+  savedCardOf,
+  type PayOffer,
+} from './card-pay'
 import { MEMBERSHIP_PRESSES } from './presses'
 import { ACCOUNT_CARD_PAY_COPY } from './words'
 import { PressKeys, type AccountWrite } from './writes'
@@ -94,18 +110,42 @@ describe('what the popup offers, from the quote', () => {
     expect(payOfferOf(quoted(PAY_QUOTE_NO_CARD))).toEqual({ kind: 'read', offer: { kind: 'pay', amount: '45.00', savedCard: null }, note: null, stale: false })
   })
 
-  it('the saved card not yet the membership’s card (R4): never offered to pay with; a card saved now can, and the Worker’s words say why the saved one can’t', () => {
-    expect(payOfferOf(quoted(PAY_QUOTE_CARD_NOT_READY))).toEqual({
-      kind: 'read',
-      offer: { kind: 'pay', amount: '45.00', savedCard: null },
-      note: 'We’re still setting up your card with our payment provider. Please try again in a few minutes.',
-      stale: false,
-    })
+  it('WQ227 (W92i2): the opening quote chooses the saved card ("Pay £45" as the popup opens, New Card second) only when it can pay as things stand, and only for a customer who has done nothing with the ways to pay meanwhile', () => {
+    const offerOf = (quote: CustomerPaymentRetryQuote): PayOffer => {
+      const read = payOfferOf(quoted(quote))
+      return read.kind === 'read' ? read.offer : NOTHING_TO_PAY
+    }
+    // The saved card can pay, and nothing touched: chosen.
+    expect([opensOnSavedCard(offerOf(PAY_QUOTE), true), opensOnSavedCard(offerOf(PAY_QUOTE_PENCE), true)]).toEqual([true, true])
+    // A way already picked, a card begun or the focus among the ways to pay: never changed under the customer.
+    expect(opensOnSavedCard(offerOf(PAY_QUOTE), false)).toBe(false)
+    // Only a card saved now can pay (none saved; the saved one not the membership's): New Card, as before.
+    expect([PAY_QUOTE_NO_CARD, PAY_QUOTE_CARD_NOT_MOVED, { ...PAY_QUOTE, canPay: false }].map((quote) => opensOnSavedCard(offerOf(quote), true))).toEqual([false, false, false])
+    // Nothing to pay from here (the card still being set up, nothing owed, a quote refused or unread), or still asking: New Card.
+    const nothing = [PAY_QUOTE_CARD_NOT_READY, PAY_QUOTE_NOTHING_TO_PAY, PAY_QUOTE_STILL_CONFIRMING, PAY_QUOTE_ENDED]
+    expect(nothing.map((quote) => opensOnSavedCard(offerOf(quote), true))).toEqual([false, false, false, false])
+    expect([opensOnSavedCard(NOTHING_TO_PAY, true), opensOnSavedCard({ kind: 'asking' }, true)]).toEqual([false, false])
+  })
+
+  it('the saved card not the membership’s card, with no save in hand (R4): never offered to pay with; a card saved now can, and nothing is said (W92i2: "try again in a few minutes" is never shown over a button that saves a card)', () => {
+    expect(payOfferOf(quoted(PAY_QUOTE_CARD_NOT_MOVED))).toEqual({ kind: 'read', offer: { kind: 'pay', amount: '45.00', savedCard: null }, note: null, stale: false })
     // The saved card is only ever offered on the Worker's `canPay`, whatever card the quote names.
-    expect(PAY_QUOTE_CARD_NOT_READY.card).toEqual(VISA)
+    expect(PAY_QUOTE_CARD_NOT_MOVED.card).toEqual(VISA)
     expect(payOfferOf(quoted({ ...PAY_QUOTE, canPay: false }))).toMatchObject({ offer: { savedCard: null } })
     // `canPay` with no card to name (the Worker never says so): nothing to confirm a payment on, so a new card only.
     expect(payOfferOf(quoted({ ...PAY_QUOTE, card: null }))).toMatchObject({ offer: { kind: 'pay', savedCard: null } })
+    // Any other reason given with an amount (the Worker gives none): its words still show.
+    expect(payOfferOf(quoted({ ...PAY_QUOTE, canPay: false, blocked: { reason: 'busy', message: 'Busy just now.' } }))).toMatchObject({ offer: { kind: 'pay', savedCard: null }, note: 'Busy just now.' })
+  })
+
+  it('W92i2 (the batch 3 review’s S1): the saved card still being set up (a save in hand): no amount, so nothing to pay from here, in the Worker’s words; "Save card and pay" is never offered under them', () => {
+    expect(payOfferOf(quoted(PAY_QUOTE_CARD_NOT_READY))).toEqual({
+      kind: 'read',
+      offer: NOTHING_TO_PAY,
+      note: 'We’re still setting up your card with our payment provider. Please try again in a few minutes.',
+      stale: true,
+    })
+    expect(payOfferOf(quoted(PAY_QUOTE_NEW_CARD_NOT_READY))).toMatchObject({ offer: NOTHING_TO_PAY })
   })
 
   it('no amount: nothing to pay from here, in the Worker’s words for why, and the page behind reads again', () => {
@@ -225,6 +265,41 @@ describe('a press that didn’t take the payment', () => {
   })
 })
 
+describe('W92i2 (the batch 3 review’s S1): after a payment refused, a card still being set up stays on offer', () => {
+  const inHand = quoted(PAY_QUOTE_NEW_CARD_NOT_READY)
+
+  it('the quote asked again names that card as not ready, with no amount (a save is in hand): the popup keeps what it offered ("Pay £45" with it) and never asks for the card again', () => {
+    expect(PAY_QUOTE_NEW_CARD_NOT_READY).toMatchObject({ amount: null, canPay: false, card: MASTERCARD, blocked: { reason: 'card_not_ready' } })
+    expect(cardStillSettingUp(inHand, MASTERCARD)).toBe(true)
+    // The card a save answered, as the popup holds it.
+    expect(cardStillSettingUp(inHand, savedCardOf(CARD_SAVED))).toBe(true)
+    expect(cardStillSettingUp(quoted(PAY_QUOTE_CARD_NOT_READY), VISA)).toBe(true)
+    // Read from that quote alone there is nothing to pay: the popup would go back to asking for a card.
+    expect(payOfferOf(inHand)).toMatchObject({ offer: NOTHING_TO_PAY })
+  })
+
+  it('another card than the one on offer (replaced meanwhile), or none named: not kept (the popup offers what the quote says)', () => {
+    expect(cardStillSettingUp(inHand, VISA)).toBe(false)
+    expect(cardStillSettingUp(inHand, { brand: 'visa', last4: '4444' })).toBe(false)
+    expect(cardStillSettingUp(inHand, { brand: 'mastercard', last4: '4445' })).toBe(false)
+    expect(cardStillSettingUp(inHand, { brand: null, last4: '4444' })).toBe(false)
+    expect(cardStillSettingUp(quoted({ ...PAY_QUOTE_NEW_CARD_NOT_READY, card: null }), MASTERCARD)).toBe(false)
+  })
+
+  it('an amount given (a card saved now would pay it), any other reason, nothing in the way, or a quote refused or not answered: not kept', () => {
+    expect(cardStillSettingUp(quoted({ ...PAY_QUOTE_CARD_NOT_MOVED, card: MASTERCARD }), MASTERCARD)).toBe(false)
+    for (const quote of [PAY_QUOTE_STILL_CONFIRMING, PAY_QUOTE_BANK_CONFIRMATION, PAY_QUOTE_BUSY, PAY_QUOTE_NOTHING_TO_PAY, PAY_QUOTE_ENDED, PAY_QUOTE_GET_IN_TOUCH]) {
+      expect(cardStillSettingUp(quoted(quote), VISA), quote.blocked?.reason).toBe(false)
+    }
+    expect(cardStillSettingUp(quoted(PAY_QUOTE), VISA)).toBe(false)
+    expect(cardStillSettingUp(quoted(PAY_QUOTE_NO_CARD), VISA)).toBe(false)
+    expect(cardStillSettingUp(quoted({ ...PAY_QUOTE, amount: null, canPay: false }), VISA)).toBe(false)
+    for (const read of [PAYMENTS_OFF, PAY_NOT_FOUND, PAY_CARD_NOT_READY, { kind: 'no_answer' } as const, { kind: 'stuck' } as const, { kind: 'signed_out' } as const]) {
+      expect(cardStillSettingUp(read, VISA), read.kind).toBe(false)
+    }
+  })
+})
+
 describe('the toasts', () => {
   it('paid: the brief’s draft; a renewal Stripe’s own try had paid by then says so; with `confirming`, the Worker’s words alone (it isn’t active again yet)', () => {
     expect(cardPaidToast(PAID)).toBe('Payment made. Your membership is active again.')
@@ -272,6 +347,7 @@ describe('the samples the stories answer with', () => {
       PAY_NOT_TAKEN,
       PAY_GET_IN_TOUCH,
       PAY_TRY_AGAIN,
+      PAY_TOO_MANY_TRIES,
     ]
     expect(refusals.map((one) => [one.reason, one.message])).toEqual([
       ['switched_off', W.switchedOff],
@@ -288,6 +364,8 @@ describe('the samples the stories answer with', () => {
       ['not_taken', W.notTaken],
       ['get_in_touch', W.getInTouch],
       ['try_again', W.tryAgain],
+      // W92i2 (the batch 3 review's S2): the route's own, from its gate.
+      ['too_many_tries', W.tooManyTries],
     ])
     expect(refusals.map((one) => one.reason)).toEqual([...CUSTOMER_PAYMENT_REFUSALS])
     for (const one of refusals) expect(customerPaymentRefusalSchema.safeParse({ reason: one.reason, message: one.message }).success, one.reason).toBe(true)
@@ -301,7 +379,9 @@ describe('the samples the stories answer with', () => {
       PAY_QUOTE_NEW_CARD,
       PAY_QUOTE_PENCE,
       PAY_QUOTE_NO_CARD,
+      PAY_QUOTE_CARD_NOT_MOVED,
       PAY_QUOTE_CARD_NOT_READY,
+      PAY_QUOTE_NEW_CARD_NOT_READY,
       PAY_QUOTE_STILL_CONFIRMING,
       PAY_QUOTE_BANK_CONFIRMATION,
       PAY_QUOTE_BUSY,
@@ -313,6 +393,8 @@ describe('the samples the stories answer with', () => {
     expect(quotes.flatMap((quote) => (quote.blocked ? [[quote.blocked.reason, quote.blocked.message]] : []))).toEqual([
       ['no_saved_card', W.noSavedCard],
       ['card_not_ready', W.cardNotReady],
+      ['card_not_ready', W.cardNotReady],
+      ['card_not_ready', W.cardNotReady],
       ['still_confirming', W.stillConfirming],
       ['bank_confirmation', W.bankConfirmation],
       ['busy', W.busy],
@@ -320,13 +402,16 @@ describe('the samples the stories answer with', () => {
       ['membership_ended', W.membershipEnded],
       ['get_in_touch', W.getInTouch],
     ])
-    // The Worker gives an amount only with nothing in the way, or with something a card save puts right; `canPay` only with nothing in the way.
+    // The Worker gives an amount only with nothing in the way, or with something a card save puts right (W92i2: so not
+    // while a save is in hand: the saved card still being set up); `canPay` only with nothing in the way.
     expect(quotes.map((quote) => [quote.amount !== null, quote.canPay])).toEqual([
       [true, true],
       [true, true],
       [true, true],
       [true, false],
       [true, false],
+      [false, false],
+      [false, false],
       [false, false],
       [false, false],
       [false, false],

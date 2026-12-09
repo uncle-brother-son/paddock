@@ -9,7 +9,7 @@ import { Button, ButtonLabel, SecondaryButton, SMALL_PRIMARY_BUTTON } from '@/co
 import { SiteLink } from '@/components/ui/SiteLink'
 import { BusyNote } from '@/components/ui/Spinner'
 import { StatusTag } from '@/components/ui/tags/StatusTag'
-import type { CustomerCardSaveOutput, CustomerMembershipCancelOutput, CustomerPaymentRetryOutput } from '@/contracts/customer-account'
+import type { CustomerCardSaveOutput, CustomerMembership, CustomerMembershipCancelOutput, CustomerPaymentRetryOutput } from '@/contracts/customer-account'
 import { ACCOUNT_ASKS, type AccountAsks } from '@/lib/account/api'
 import { cardRecurringOf, cardSavedToast, UPDATE_CARD_ONLY, type CardPopupMode, type CardPopupTurn } from '@/lib/account/card'
 import { cardPaidToast } from '@/lib/account/card-pay'
@@ -20,7 +20,7 @@ import { ACCOUNT_MEMBERSHIP_CANCEL_COPY as CANCEL_WORDS, ACCOUNT_MEMBERSHIP_COPY
 import { ACCOUNT_WRITES, type AccountWrites } from '@/lib/account/writes'
 import type { PaymentSeam } from '@/lib/checkout/payment-seam'
 
-import { Fault, focusHeading, Loading, SecondaryLink } from './account-parts'
+import { Fault, focusHeading, Loading, pressHasGone, SecondaryLink } from './account-parts'
 import { CardPopup } from './CardPopup'
 import { MembershipCancelPopup } from './MembershipCancelPopup'
 import { failedToast, useAccountPress } from './useAccountPress'
@@ -38,6 +38,9 @@ import { useAccountRead } from './useAccountRead'
 //
 // W92i: each card's Update card says which popup it opens (lib/account/card.ts, `cardTurnOf`): Add card when the read
 // names no card for the membership, and, on a failed payment, the popup that also offers to pay the renewal (WQ224).
+//
+// W92i2 (the batch 3 review's S3): once used, the card popup is the page's whatever becomes of the page's read, as the
+// cancel popup is: a read again that fails behind it takes the cards away, never the popup.
 
 /**
  * Figma's CardHeader inside a card's section: its title in Label 12 Text/Primary, as wide as it can be, and its
@@ -112,9 +115,15 @@ function AddOnNotes({ note, resets }: { note: string | null; resets: string | nu
  * W92g: what a card's presses do, given by the page: Cancel membership opens its popup; Keep my membership is sent at
  * once. `busy`: the press on its way (`keep:<membership>`), whose button shows the loading ring; while one is, the
  * card's other presses can't be pressed (W92e2). W92h: Update card opens the page's card popup; W92i: as the card's
- * own press says to open it (`opens`: Add card or Update card, and its failed renewal to pay).
+ * own press says to open it (`opens`: Add card or Update card, and its failed renewal to pay). W92i2: and it says
+ * which membership's card was pressed (where the focus goes if that button has gone when the popup closes).
  */
-export type MembershipCardPresses = { onCancel: (membershipId: string) => void; onKeep: (membershipId: string) => void; onUpdateCard: (opens: CardPopupTurn) => void; busy: string | null }
+export type MembershipCardPresses = {
+  onCancel: (membershipId: string) => void
+  onKeep: (membershipId: string) => void
+  onUpdateCard: (opens: CardPopupTurn, membershipId: string) => void
+  busy: string | null
+}
 
 /**
  * A press, as drawn (Button Type=primary or secondary, Big=No). Rejoin goes to the Membership cards. The others are
@@ -151,7 +160,7 @@ function Action({ action, membershipId, rejoinAddress, presses }: { action: Memb
   const Drawn = action.primary ? Button : SecondaryButton
   if (presses && action.kind === 'update_card') {
     return (
-      <Drawn onClick={() => presses.onUpdateCard(action.opens)} disabled={presses.busy !== null}>
+      <Drawn onClick={() => presses.onUpdateCard(action.opens, membershipId)} disabled={presses.busy !== null}>
         {action.words}
       </Drawn>
     )
@@ -254,6 +263,12 @@ type ReadProps = {
  * and pay £45", or "Pay £45" with the saved card; CardPopup). Paid, the popup closes, the toast says "Payment made. Your
  * membership is active again." (the Worker's words in its place while the payment is still being confirmed) and the
  * memberships are read again. A card with no card named opens the popup as Add card ("Card added").
+ *
+ * W92i2 (the batch 3 review's S3): the card popup stays the page's whatever becomes of the page's read behind it. A
+ * payment with no answer has the memberships read again; when that fails too, the page says it couldn't be read, under
+ * the popup, which keeps its words, the focus and its press's key (pressed again, the Worker answers what it did).
+ * Closed with the button that opened it gone, the card's title takes the focus (the page's heading while no card is
+ * drawn), rather than the page losing it.
  */
 export function AccountMembership({
   token,
@@ -318,15 +333,32 @@ export function AccountMembership({
   // opening on, so it slides away whole if the memberships read again no longer offer the press.
   const offersCard = (cards ?? []).some((card) => card.actions.some((action) => action.kind === 'update_card'))
   const [cardUsed, setCardUsed] = useState(false)
+  // W92i2 (the batch 3 review's S3): and whatever the read's state from then on, as the cancel popup is. A payment
+  // with no answer has the page read again behind the open popup; when that read fails too, the cards go and the popup
+  // stays, with its words, the focus and its press's key. What Apple Pay is told of the renewals is then the last
+  // answer's (kept as the page is drawn: React's way for something that follows what it is given).
+  const [answered, setAnswered] = useState<CustomerMembership[] | null>(null)
+  if (state.status === 'answer' && state.answer.memberships !== answered) setAnswered(state.answer.memberships)
+  /** W92i2: the press that opened the card popup (what had the focus as it was pressed), and its membership. */
+  const cardOpener = useRef<{ press: Element | null; membershipId: string } | null>(null)
+  // The card popup closes. When the button that opened it has gone (the page couldn't be read again behind it, or drew
+  // its cards again), the card's title takes the focus, the page's heading if the card has gone too, as after the
+  // cancel popup (`titleTurn`).
+  const closeCard = () => {
+    setCardOpen(false)
+    const opener = cardOpener.current
+    cardOpener.current = null
+    if (opener && pressHasGone(opener.press)) setTitleTurn((now) => ({ membershipId: opener.membershipId, turn: (now?.turn ?? 0) + 1 }))
+  }
   // `mode`: the popup it was opened as ("Card added" from Add card, the W92h report's noticed 5).
   const onCardSaved = (saved: CustomerCardSaveOutput, mode: CardPopupMode) => {
-    setCardOpen(false)
+    closeCard()
     show({ tone: 'success', words: cardSavedToast(mode, saved) })
     refresh()
   }
   // W92i: the failed renewal was paid from the popup: it closes, the toast says so, and the memberships are read again.
   const onCardPaid = (paid: CustomerPaymentRetryOutput) => {
-    setCardOpen(false)
+    closeCard()
     show({ tone: 'success', words: cardPaidToast(paid) })
     refresh()
   }
@@ -336,7 +368,8 @@ export function AccountMembership({
       setCancelOpen(true)
     },
     onKeep: (membershipId) => void keep(membershipId),
-    onUpdateCard: (opens) => {
+    onUpdateCard: (opens, membershipId) => {
+      cardOpener.current = { press: document.activeElement, membershipId }
       setCardUsed(true)
       setCardTurn(opens)
       setCardOpen(true)
@@ -345,53 +378,58 @@ export function AccountMembership({
   }
 
   return (
-    <div ref={page} data-account-list="membership" className="flex flex-col items-start gap-16">
-      <h1 className="text-label-12 text-text-primary">{membershipHeading(cards?.length ?? 1)}</h1>
+    <>
+      <div ref={page} data-account-list="membership" className="flex flex-col items-start gap-16">
+        <h1 className="text-label-12 text-text-primary">{membershipHeading(cards?.length ?? 1)}</h1>
 
-      {state.status === 'loading' ? <Loading words={COPY.loading} /> : null}
-      {state.status === 'fault' || state.status === 'not_found' ? <Fault onRetry={retry} /> : null}
+        {state.status === 'loading' ? <Loading words={COPY.loading} /> : null}
+        {state.status === 'fault' || state.status === 'not_found' ? <Fault onRetry={retry} /> : null}
 
-      {cards && cards.length > 0 ? (
-        <ul data-membership-list="" className="flex w-full flex-col gap-8">
-          {cards.map((card) => (
-            <li key={card.key}>
-              <MembershipCard card={card} rejoinAddress={rejoinAddress} presses={cardPresses} />
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {cards && cards.length === 0 ? (
-        <EmptyState title={COPY.noMembership} body={COPY.membershipShowsHere} action={rejoinAddress ? <SecondaryLink href={rejoinAddress}>{COPY.seeMemberships}</SecondaryLink> : null} />
-      ) : null}
-      <ToastHost toast={toast} onClose={close} />
-      {popups.map((membershipId) => (
-        <MembershipCancelPopup
-          // A popup of its own for each membership: its press keys are that membership's.
-          key={membershipId}
-          open={cancelOpen && cancelling === membershipId}
-          membershipId={membershipId}
-          calls={membershipCancelCallsOf(writes, membershipId)}
-          token={token}
-          onClose={() => onCloseCancel(membershipId)}
-          onCancelled={onCancelled}
-          onStale={refresh}
-        />
-      ))}
-      {state.status === 'answer' && (offersCard || cardUsed) ? (
+        {cards && cards.length > 0 ? (
+          <ul data-membership-list="" className="flex w-full flex-col gap-8">
+            {cards.map((card) => (
+              <li key={card.key}>
+                <MembershipCard card={card} rejoinAddress={rejoinAddress} presses={cardPresses} />
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {cards && cards.length === 0 ? (
+          <EmptyState title={COPY.noMembership} body={COPY.membershipShowsHere} action={rejoinAddress ? <SecondaryLink href={rejoinAddress}>{COPY.seeMemberships}</SecondaryLink> : null} />
+        ) : null}
+        <ToastHost toast={toast} onClose={close} />
+        {popups.map((membershipId) => (
+          <MembershipCancelPopup
+            // A popup of its own for each membership: its press keys are that membership's.
+            key={membershipId}
+            open={cancelOpen && cancelling === membershipId}
+            membershipId={membershipId}
+            calls={membershipCancelCallsOf(writes, membershipId)}
+            token={token}
+            onClose={() => onCloseCancel(membershipId)}
+            onCancelled={onCancelled}
+            onStale={refresh}
+          />
+        ))}
+      </div>
+      {/* W92i2 (the batch 3 review's S3): outside the page's column, as the Dashboard's. An open popup makes what is
+          beside it inert as it opens (usePopup); beside the column, that is the whole column, so what the page draws
+          in it later (its "couldn't load" words and Try again, when a read behind the popup fails) is out of reach too. */}
+      {answered && (offersCard || cardUsed) ? (
         <CardPopup
           open={cardOpen}
           mode={cardTurn.mode}
           pay={cardTurn.pay}
-          recurring={cardRecurringOf(state.answer.memberships, window.location.origin)}
+          recurring={cardRecurringOf(answered, window.location.origin)}
           calls={writes}
           seam={cardSeam}
           token={token}
-          onClose={() => setCardOpen(false)}
+          onClose={closeCard}
           onSaved={onCardSaved}
           onPaid={onCardPaid}
           onStale={refresh}
         />
       ) : null}
-    </div>
+    </>
   )
 }

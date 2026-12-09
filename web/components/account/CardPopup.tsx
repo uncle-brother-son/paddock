@@ -15,7 +15,7 @@ import { BusyNote } from '@/components/ui/Spinner'
 import { usePopup } from '@/components/ui/usePopup'
 import type { CustomerCardSaveOutput, CustomerPaymentRetryOutput } from '@/contracts/customer-account'
 import { CARD_PRESS, CARD_SHEET, cardPopupWords, FIRST_SETUP_TRY, keepsCardSave, setupAnswered, setupTryAt, type CardCalls, type CardPopupMode, type CardPopupTurn } from '@/lib/account/card'
-import { cardPayWords, NOTHING_TO_PAY, payFiguresOf, payNotice, payOfferOf, quoteOfRefusal, savedCardOf, type PayCard, type PayOffer } from '@/lib/account/card-pay'
+import { cardPayWords, cardStillSettingUp, NOTHING_TO_PAY, opensOnSavedCard, payFiguresOf, payNotice, payOfferOf, quoteOfRefusal, savedCardOf, type PayCard, type PayOffer } from '@/lib/account/card-pay'
 import { ACCOUNT_CARD_PAY_COPY as PAY_WORDS, ACCOUNT_CARD_COPY as WORDS } from '@/lib/account/words'
 import { letsKeyGo } from '@/lib/account/writes'
 import { cardFieldProblems, EMPTY_CARD } from '@/lib/checkout/card-fields'
@@ -124,7 +124,10 @@ type CardPopupProps = {
  *    key and the amount and card shown (R7), which the Worker takes only if both still stand;
  *  - when the saved card can be charged as things stand (the quote's `canPay`), it is offered beside the others, as
  *    the checkout's saved card is ("Saved Card (•••• 1234)"): chosen, the button reads "Pay £45" and a press sends only
- *    the payment. A new card is the one chosen as the popup opens (it is the Update card popup);
+ *    the payment. WQ227 (W92i2): it is the one chosen as the popup opens, New Card second, beside it to choose
+ *    instead. The quote is read after the popup has opened, so the choice is made for the customer only if they have
+ *    done nothing with the ways to pay meanwhile (picked one, begun a card, or gone into them): what they are doing is
+ *    never changed under them, and the saved card is then on offer, not chosen;
  *  - a wallet's sheet still only saves the card (Stripe's sheet for a card-save shows no amount), so the line over the
  *    wallet's own button names the amount;
  *  - paid: the page closes the popup, says so and reads again (`onPaid`). Not taken: the Worker's words, after "Your
@@ -132,6 +135,11 @@ type CardPopupProps = {
  *    card on offer, so it is never given to Stripe a second time. No answer: the press keeps its key, and the popup
  *    never says that nothing was taken. After a refusal the popup asks again what there is to pay (or takes the figures
  *    the refusal gives), so it offers what the Worker now would;
+ *  - W92i2 (the batch 3 review's S1): a card saved here whose move of the membership Stripe hasn't confirmed yet can't
+ *    be charged (R4), so its payment is refused before anything is sent, and the Worker's quote then names no amount (a
+ *    save is in hand: it offers no second one). That card stays on offer all the same, chosen, with "Pay £45" and the
+ *    Worker's "try again in a few minutes" words: the popup never asks again for a card it has just saved
+ *    (lib/account/card-pay.ts, `cardStillSettingUp`);
  *  - nothing to pay from here (the quote gives no amount, is refused, or can't be read): the popup is W92h's own, only
  *    saving a card, with the Worker's words for why when it gave some.
  */
@@ -285,6 +293,10 @@ function CardPopupBody({ open, mode, pay, recurring, calls, seam, token, working
   // No wallet until the page knows what Apple Pay must be told of the member's renewals.
   const wallets = recurring === undefined ? [] : walletsOffered(walletsSaid)
   const [chosen, setChosen] = useState<PayWith>('card')
+  /** WQ227: the customer has picked a way to pay, or begun a card, in this opening: their choice is never changed for them. */
+  const picked = useRef(false)
+  /** The box the ways to pay are in (WQ227: a customer whose focus is in it is choosing, or in the card's fields). */
+  const methods = useRef<HTMLDivElement>(null)
   // W92i: the saved card is a way to pay only while the Worker's quote says it can be charged. A wallet is the way the
   // card is given only while its own button says it is here. Otherwise a typed card.
   const payWith = wayToPay(chosen === 'saved_card' && !payable?.savedCard ? 'card' : chosen, 'card', { wallets, cardAsked: true, sheet: CARD_SHEET })
@@ -331,6 +343,10 @@ function CardPopupBody({ open, mode, pay, recurring, calls, seam, token, working
       const next = payOfferOf(read)
       if (next.kind === 'signed_out') return signedOut()
       setOffer(next.offer)
+      // WQ227: a saved card that can pay is the way chosen as the popup opens ("Pay £45"), New Card second. Only for a
+      // customer who has done nothing with the ways to pay while the quote was read (lib/account/card-pay.ts).
+      const untouched = !picked.current && !methods.current?.contains(document.activeElement)
+      if (opensOnSavedCard(next.offer, untouched)) setChosen('saved_card')
       // Why it can't be paid here, or only with a new card: said where a press's refusal is, until the next press.
       if (next.note !== null) setNotice(next.note)
       if (next.stale) onStale()
@@ -347,6 +363,8 @@ function CardPopupBody({ open, mode, pay, recurring, calls, seam, token, working
    */
   const [confirmed, setConfirmed] = useState<string | null>(null)
   const onCardChange = useCallback((field: CardFieldName, change: CardFieldChange) => {
+    // WQ227: something typed in one of Stripe's fields (a field drawn afresh says it is empty: that is no one's doing).
+    if (!change.empty) picked.current = true
     setCardState((now) => ({ ...now, [field]: change }))
     setCardWords(null)
     setConfirmed(null)
@@ -398,10 +416,16 @@ function CardPopupBody({ open, mode, pay, recurring, calls, seam, token, working
 
   /** W92i: the quote asked for after a payment refused: only the newest ask's answer is gone by, and none once another press has begun. */
   const asks = useRef(0)
-  /** W92i: what the popup offers after a payment refused, from the quote as it now stands. */
-  const offerFrom = (read: Awaited<ReturnType<typeof askQuote>>) => {
+  /**
+   * W92i: what the popup offers after a payment refused, from the quote as it now stands. W92i2 (the batch 3 review's
+   * S1): but when that quote says only that the card the payment was to be taken from (`paidWith`) is still being set
+   * up, what was offered stands: that card, chosen, with "Pay £45" to press again in a few minutes (the refusal's
+   * words say so). The popup never goes back to asking for a card it has just saved.
+   */
+  const offerFrom = (read: Awaited<ReturnType<typeof askQuote>>, paidWith: PayCard) => {
     if (read.kind === 'signed_out') return signedOut()
     if (read.kind !== 'done' && read.kind !== 'refused') return
+    if (cardStillSettingUp(read, paidWith)) return
     const next = payOfferOf(read)
     if (next.kind === 'read') setOffer(next.offer)
   }
@@ -425,11 +449,11 @@ function CardPopupBody({ open, mode, pay, recurring, calls, seam, token, working
     // Refused: what the popup offers next is what the Worker now would. The figures the refusal gives, at once; else
     // asked for, with the press over (if that gets no answer, what was offered stands: the Worker holds a press to it).
     const fresh = quoteOfRefusal(result)
-    if (fresh) return offerFrom({ kind: 'done', answer: fresh })
+    if (fresh) return offerFrom({ kind: 'done', answer: fresh }, card)
     const mine = (asks.current += 1)
     void askQuote(paying.membershipId).then((read) => {
       // A press begun since has its own answer to go by.
-      if (asks.current === mine) offerFrom(read)
+      if (asks.current === mine) offerFrom(read, card)
     })
   }
 
@@ -543,7 +567,7 @@ function CardPopupBody({ open, mode, pay, recurring, calls, seam, token, working
       {/* While the card is being saved nothing in it can be changed (the card Stripe was given is the card saved).
           The W92h report's noticed 6: the box is a container by name, which the card's Expiry and Security code go by
           to stand one above the other where the popup is too narrow for their prompts (PaymentMethods). */}
-      <div data-card-popup="methods" inert={working} className="@container/card-popup">
+      <div ref={methods} data-card-popup="methods" inert={working} className="@container/card-popup">
         <PaymentMethods
           key={fieldsTurn}
           device={device}
@@ -551,17 +575,20 @@ function CardPopupBody({ open, mode, pay, recurring, calls, seam, token, working
           savedCard={payable?.savedCard ?? null}
           payWith={payWith}
           onPayWith={(next) => {
+            picked.current = true
             setChosen(next)
             setWalletGone(null)
             setConfirmed(null)
           }}
           cardName={name}
           onCardName={(next) => {
+            picked.current = true
             setName(next)
             setConfirmed(null)
           }}
           cardPostcode={postcode}
           onCardPostcode={(next) => {
+            picked.current = true
             setPostcode(next)
             setConfirmed(null)
           }}

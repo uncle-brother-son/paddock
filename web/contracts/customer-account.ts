@@ -910,8 +910,9 @@ export type CustomerMembershipRefusal = z.infer<typeof customerMembershipRefusal
 // wins, each live membership is moved by a card step (sent again by the automatic check when Stripe's answer isn't
 // clear: `confirming`), and no payment is taken (Q45). A press key on each (Idempotency-Key). Off unless ORDER_SWITCH
 // names `customer_cards` and `card_moves` (ACCOUNT_PATH_OFF, reason `switched_off`, `kinds` the ones off), asked before a
-// press key is claimed. Refusals in the website's words (`customerCardRefusalSchema`); the route layer's own come as the
-// checkout's do (`websiteOrderRefusalDetailsSchema`).
+// press key is claimed. W92i2: then each press is counted against the caller's address (10 a minute, each press its own
+// count); past it, RATE_LIMITED, reason `too_many_tries`, also before the key. Refusals in the website's words
+// (`customerCardRefusalSchema`); the route layer's own come as the checkout's do (`websiteOrderRefusalDetailsSchema`).
 
 /** POST card/setup: nothing is sent. */
 export const customerCardSetupInputSchema = z.strictObject({})
@@ -942,9 +943,11 @@ export type CustomerCardSaveOutput = z.infer<typeof customerCardSaveOutputSchema
  * - `not_confirmed`: Stripe hasn't confirmed the card (the bank said no, or the form never finished);
  * - `not_reusable`: the card can't be charged later (Stripe didn't keep it for that, or didn't attach it to the customer);
  * - `try_again`: Stripe couldn't be asked or read, or the database rolled the save back: a definite refusal, so the
- *   page's next press has a new key (only a COMMIT with no answer stays INTERNAL).
+ *   page's next press has a new key (only a COMMIT with no answer stays INTERNAL);
+ * - `too_many_tries` (W92i2): too many of this press from the caller's address in a minute. Nothing was read, so it
+ *   says nothing against a card-save Stripe confirmed: the page sends that save again, in a minute.
  */
-export const CUSTOMER_CARD_REFUSALS = ['switched_off', 'card_not_found', 'not_confirmed', 'not_reusable', 'try_again'] as const
+export const CUSTOMER_CARD_REFUSALS = ['switched_off', 'card_not_found', 'not_confirmed', 'not_reusable', 'try_again', 'too_many_tries'] as const
 export type CustomerCardRefusalReason = (typeof CUSTOMER_CARD_REFUSALS)[number]
 
 export const customerCardRefusalSchema = z.strictObject({
@@ -973,7 +976,9 @@ export type CustomerCardRefusal = z.infer<typeof customerCardRefusalSchema>
 // the customer's saved card, only while it is the subscription's card and no card step is open; one send per press, from
 // the press's own record. A press key on the press (Idempotency-Key). Off unless ORDER_SWITCH names `customer_payments`
 // and `payment_retries` (ACCOUNT_PATH_OFF, reason `switched_off`, `kinds` the ones off), asked before a press key is
-// claimed; the quote asks too. Refusals in the website's words (`customerPaymentRefusalSchema`).
+// claimed; the quote asks too. W92i2: then the press is counted against the caller's address (10 a minute, its own
+// count); past it, RATE_LIMITED, reason `too_many_tries`, also before the key. The quote, a read, is not counted.
+// Refusals in the website's words (`customerPaymentRefusalSchema`).
 
 /** Pounds and pence as the quote gave them, sent back as they came ("45.00"). */
 const moneyShown = z.string().regex(/^\d{1,7}\.\d{2}$/)
@@ -985,7 +990,9 @@ const moneyShown = z.string().regex(/^\d{1,7}\.\d{2}$/)
  * - `nothing_to_pay`: the membership isn't behind on a payment (it may just have gone through);
  * - `membership_ended`: its last day has passed, or Stripe shows it cancelled or at its cancel date;
  * - `no_saved_card`: no card is saved yet (the popup's "Save card and pay" saves one first);
- * - `card_not_ready`: the saved card isn't the subscription's card yet, or a card step is still open (R4);
+ * - `card_not_ready`: the saved card isn't the subscription's card yet, or a card step is still open (R4). W92i2: the
+ *   quote still names the `amount` with it only while no card step of the customer's is open (a card saved now would
+ *   pay it); with one open a save is in hand, so no amount: the page waits, and asks for no second card;
  * - `still_confirming`: an earlier payment of this renewal has no clear end yet;
  * - `busy`: another change to the membership is being made (a payment date change, a cancel or undo step);
  * - `figures_changed`: the amount or the card is no longer what the customer confirmed (`quote`: as they now are);
@@ -995,7 +1002,9 @@ const moneyShown = z.string().regex(/^\d{1,7}\.\d{2}$/)
  * - `not_taken`: Stripe refused the payment for a reason that isn't the bank's;
  * - `get_in_touch`: something the website can't put right (no subscription, an invoice that isn't open);
  * - `try_again`: Stripe couldn't be read or reached in time, or the database rolled the press back: a definite refusal,
- *   so the page's next press has a new key (only a COMMIT with no answer stays INTERNAL, and that answer isn't stored).
+ *   so the page's next press has a new key (only a COMMIT with no answer stays INTERNAL, and that answer isn't stored);
+ * - `too_many_tries` (W92i2): too many payment presses from the caller's address in a minute (the press only; a quote
+ *   never gives it). Nothing was read or sent by this press.
  */
 export const CUSTOMER_PAYMENT_REFUSALS = [
   'switched_off',
@@ -1012,6 +1021,7 @@ export const CUSTOMER_PAYMENT_REFUSALS = [
   'not_taken',
   'get_in_touch',
   'try_again',
+  'too_many_tries',
 ] as const
 export type CustomerPaymentRefusalReason = (typeof CUSTOMER_PAYMENT_REFUSALS)[number]
 
@@ -1030,7 +1040,9 @@ export const customerPaymentRetryQuoteSchema = z.strictObject({
   card: customerSavedCardSchema.nullable(),
   /**
    * True: a press now would take `amount` on `card` (no new card needed). False with an `amount`: it can be paid once
-   * a card is saved ("Save card and pay"); `blocked` says what stands in the way of the saved card as it is.
+   * a card is saved ("Save card and pay"); `blocked` says what stands in the way of the saved card as it is. W92i2:
+   * false with no `amount` and `blocked` `card_not_ready`: `card` was saved and is still being set up (a card step of
+   * the customer's is open), so no second save is offered.
    */
   canPay: z.boolean(),
   /** How many of the membership's bookings are waiting for this payment. */

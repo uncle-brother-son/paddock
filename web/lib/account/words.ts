@@ -433,8 +433,14 @@ export const ACCOUNT_MEMBERSHIP_COPY = {
   memberFrom: 'Member from',
 
   // --- Buttons (drawn; each hidden until its press is built: lib/account/presses.ts).
-  /** "Update card (••••1234)". */
+  /** "Update card (••••1234)"; "Update card" alone with no last four digits to name (the Dashboard's failed payment when no card is saved). */
   updateCard: (last4: string | null): string => (last4 ? `Update card (••••${last4})` : 'Update card'),
+  /**
+   * WQ228 (W92i2): the MembershipCard's same button when no card is saved (there is none to update): it opens Add card
+   * (lib/account/card.ts, `cardTurnOf`), and says so. Not drawn on the MembershipCard: the popup's own title, as Figma
+   * types it (Add card 1399:38309).
+   */
+  addCard: 'Add card',
   cancelMembership: 'Cancel membership',
   keepMembership: 'Keep my membership',
   rejoin: 'Rejoin',

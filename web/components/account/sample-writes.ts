@@ -259,6 +259,8 @@ export const CARD_NOT_FOUND = refused('We couldn’t find that card. Nothing has
 export const CARD_NOT_CONFIRMED = refused('We couldn’t confirm this card with your bank, so it hasn’t been saved. Please try again, or use a different card.', 'not_confirmed')
 export const CARD_NOT_REUSABLE = refused('This card can’t be used for future payments, so it hasn’t been saved. Please use a different card.', 'not_reusable')
 export const CARD_TRY_AGAIN = refused('We couldn’t save your card just now. Nothing has changed. Please try again.', 'try_again')
+/** W92i2 (the batch 3 review's S2): too many of one card press from the caller's address in a minute: either press refuses so. */
+export const CARD_TOO_MANY_TRIES = refused('Too many tries. Please wait a minute and try again.', 'too_many_tries')
 /** While `customer_cards` (or staff's `card_moves`) is off: both presses refuse so. */
 export const CARDS_OFF = refused('Sorry, we can’t make this change online right now. Please try again later.', 'switched_off')
 
@@ -293,8 +295,15 @@ const blockedPay = (reason: NonNullable<CustomerPaymentRetryQuote['blocked']>['r
 
 /** No card is saved: the amount is still given, for "Save card and pay". */
 export const PAY_QUOTE_NO_CARD: CustomerPaymentRetryQuote = { ...blockedPay('no_saved_card', 'You don’t have a saved card yet. Add a card to make this payment.', true), card: null }
-/** The saved card isn't the membership's card yet (R4): the amount is still given, for a card saved now. */
-export const PAY_QUOTE_CARD_NOT_READY = blockedPay('card_not_ready', 'We’re still setting up your card with our payment provider. Please try again in a few minutes.', true)
+/**
+ * The saved card isn't ready to charge (R4) and a save of the customer's is in hand (a card step is open): no amount,
+ * so no second save is offered (W92i2, the batch 3 review's S1).
+ */
+export const PAY_QUOTE_CARD_NOT_READY = blockedPay('card_not_ready', 'We’re still setting up your card with our payment provider. Please try again in a few minutes.')
+/** The same once the popup has saved CARD_SAVED and its move of the membership is still to be confirmed: that card is the one named. */
+export const PAY_QUOTE_NEW_CARD_NOT_READY: CustomerPaymentRetryQuote = { ...PAY_QUOTE_CARD_NOT_READY, card: { brand: 'mastercard', last4: '4444' } }
+/** The saved card isn't the membership's card and no save is in hand: the amount is still given, for a card saved now. */
+export const PAY_QUOTE_CARD_NOT_MOVED = blockedPay('card_not_ready', 'We’re still setting up your card with our payment provider. Please try again in a few minutes.', true)
 /** Nothing the website can take now: no amount, so no pay press. */
 export const PAY_QUOTE_STILL_CONFIRMING = blockedPay('still_confirming', 'We’re still confirming your last payment with our payment provider. You don’t need to pay again.')
 export const PAY_QUOTE_BANK_CONFIRMATION = blockedPay('bank_confirmation', 'Your bank wants to confirm this payment. Please call us.')
@@ -321,6 +330,8 @@ export const PAY_DECLINED = refused('Your card was declined. Nothing has been ta
 export const PAY_BANK_CONFIRMATION = refused('Your bank wants to confirm this payment. Please call us.', 'bank_confirmation')
 export const PAY_NOT_TAKEN = refused('We couldn’t take this payment, and nothing has been taken. Please try again, or get in touch and we’ll help.', 'not_taken')
 export const PAY_TRY_AGAIN = refused('We couldn’t take the payment just now. Nothing has been taken. Please try again.', 'try_again')
+/** W92i2 (the batch 3 review's S2): too many payment presses from the caller's address in a minute (the press only, never the quote). */
+export const PAY_TOO_MANY_TRIES = refused('Too many tries. Please wait a minute and try again.', 'too_many_tries')
 export const PAY_CARD_NOT_READY = refused('We’re still setting up your card with our payment provider. Please try again in a few minutes.', 'card_not_ready')
 export const PAY_STILL_CONFIRMING = refused('We’re still confirming your last payment with our payment provider. You don’t need to pay again.', 'still_confirming')
 export const PAY_BUSY = refused('We’re making another change to your membership just now. Please try again in a few minutes.', 'busy')

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { POST as saveRoute } from '@/app/api/v1/customer/card/route'
 import { POST as setupRoute } from '@/app/api/v1/customer/card/setup/route'
 import { POST as deskSaveRoute } from '@/app/api/v1/staff/customers/[customerId]/saved-card/route'
@@ -31,7 +31,9 @@ import { readCustomerDetails } from './details'
 //    its expiry saved, one card step per live membership, each subscription moved, and no payment taken (Q45);
 //  - the desk as it was: a reader's tap is still saved there, and an online card is still refused there;
 //  - every refusal in the website's words, a definite one (the page lets its press key go);
-//  - the switch: `customer_cards` and staff's `card_moves`, before the key is claimed.
+//  - the switch: `customer_cards` and staff's `card_moves`, before the key is claimed;
+//  - W92i2 (the batch 3 review's S2): each press counted in the checkout's limiter under its own name, after the switch
+//    and before the key is claimed.
 // The replay's clock is 10 Nov 2026 09:00. Mo (the member) has one live membership on `sub_mo` and the card `pm_member`;
 // Sam has the card `pm_seed` and no membership.
 
@@ -42,6 +44,21 @@ vi.mock('@/server/db/connection', () => ({
   openRequestDb: () => holder.db as Db,
   closeRequestDb: () => {},
 }))
+// W92i2 (S2): the checkout's limiter as the routes ask it (server/http/rate-limit.ts; its own test holds the binding and
+// the keys). `counted`: each count asked for and the request it was asked with, in order. `full`: the counts past their
+// limit, so a press counted there is refused. None is, unless a test says so.
+const limiter = vi.hoisted(() => ({ counted: [] as [what: string, path: string][], full: new Set<string>() }))
+vi.mock('@/server/http/rate-limit', () => ({
+  codeLimiterFor: () => null,
+  checkoutAllowed: async (request: Request, what: string) => {
+    limiter.counted.push([what, new URL(request.url).pathname])
+    return !limiter.full.has(what)
+  },
+}))
+beforeEach(() => {
+  limiter.counted.length = 0
+  limiter.full.clear()
+})
 vi.mock('@/server/stripe/client', async (importOriginal) => {
   const { stripeClientMock } = await import('@/server/rules/testing/replay/stripe-binding')
   return stripeClientMock(await importOriginal<typeof import('@/server/stripe/client')>())
@@ -886,10 +903,92 @@ describe("the switch (L-A2): `customer_cards` and staff's `card_moves`", () => {
   })
 })
 
+// Brief W92i2 (the batch 3 review's S2). Signed in, a card-save could be asked for without end and a card confirmed
+// against each with Stripe's own form (a bank check each time: card testing). Each press is now counted against the
+// caller's address in the checkout's limiter (10 a minute, each press its own count), from its gate: after the switch,
+// and before the press's key is claimed, so a press refused there stores nothing and its key stays unused.
+describe("W92i2 (the batch 3 review's S2): the card presses are counted in the checkout's limiter, each under its own name, from the gate", () => {
+  const TOO_MANY = { status: 429, code: 'RATE_LIMITED', reason: 'too_many_tries', words: WORDS.tooManyTries }
+
+  it("past the limit, each press is refused as too many tries in the website's words before any key is claimed: nothing asked of Stripe, nothing made, nothing saved; under the limit again, the same presses go", async () => {
+    await onMo(async (stripe) => {
+      const id = await confirmed(stripe)
+      const before = await untouched(stripe)
+      const sent = stripe.calls.length
+      const claimed = await keysClaimed()
+      const setupKey = crypto.randomUUID()
+      const saveKey = crypto.randomUUID()
+      limiter.full.add('card_setup').add('card_save')
+      expect(refusal(await setup({ key: setupKey }))).toEqual(TOO_MANY)
+      expect(refusal(await save(id, { key: saveKey }))).toEqual(TOO_MANY)
+      // Nothing of Stripe's was read or made (no card-save, no Stripe customer), and nothing is saved or stored.
+      expect(stripe.calls).toHaveLength(sent)
+      expect(await untouched(stripe)).toEqual(before)
+      expect(await keysClaimed()).toEqual(claimed)
+      // Under the limit again: the keys were never used, so the same presses run, and the card Stripe confirmed is saved.
+      limiter.full.clear()
+      const made = await setup({ key: setupKey })
+      expect([made.status, made.replayed]).toEqual([200, false])
+      const saved = await save(id, { key: saveKey })
+      expect([saved.status, saved.replayed]).toEqual([200, false])
+      expect(saved.body.data).toMatchObject({ confirming: null })
+      expect((await cardOf())?.card).toBe(cardIn(stripe, id))
+    })
+  })
+
+  it('each press has its own count: the save past its limit, a card-save can still be asked for and its card confirmed; the setup past its limit, a card already confirmed is still saved', async () => {
+    await onMo(async (stripe) => {
+      limiter.full.add('card_save')
+      const id = await confirmed(stripe)
+      expect(refusal(await save(id))).toEqual(TOO_MANY)
+      expect(await cardOf()).toEqual(MOS_OLD_CARD)
+      limiter.full.clear()
+      limiter.full.add('card_setup')
+      expect(refusal(await setup())).toEqual(TOO_MANY)
+      expect((await save(id)).body.data).toMatchObject({ confirming: null })
+      expect((await cardOf())?.card).toBe(cardIn(stripe, id))
+    })
+  })
+
+  it("what is counted: each new press once, with its own request; never the same press sent again (its key seen: its stored answer, even past the limit), a press the switch refuses, one with no login, or a body the route won't take", async () => {
+    await onMo(async (stripe) => {
+      const setupKey = crypto.randomUUID()
+      const saveKey = crypto.randomUUID()
+      const id = cardSaveOf(stripe, await setup({ key: setupKey }))
+      stripe.confirmCardSetup(id)
+      expect((await save(id, { key: saveKey })).status).toBe(200)
+      const counted = [
+        ['card_setup', '/api/v1/customer/card/setup'],
+        ['card_save', '/api/v1/customer/card'],
+      ]
+      expect(limiter.counted).toEqual(counted)
+
+      // The same presses again, past the limit: answered what they were, counted no more and never refused for it.
+      limiter.full.add('card_setup').add('card_save')
+      const again = [await setup({ key: setupKey }), await save(id, { key: saveKey })]
+      expect(again.map((answer) => [answer.status, answer.replayed])).toEqual([
+        [200, true],
+        [200, true],
+      ])
+      limiter.full.clear()
+
+      // Refused before the limiter is asked: the switch off (either kind), no login, a body the route won't take.
+      expect((await setup({ switchOn: 'card_moves' })).status).toBe(501)
+      expect((await save(id, { switchOn: 'customer_cards' })).status).toBe(501)
+      expect((await setup({ as: null })).status).toBe(401)
+      expect((await save(id, { as: null })).status).toBe(401)
+      expect((await call(setupRoute, 'card/setup', { customerId: ID.customer })).status).toBe(400)
+      expect((await call(saveRoute, 'card', { setupIntentId: 'pi_123' })).status).toBe(400)
+      expect(limiter.counted).toEqual(counted)
+    })
+  })
+})
+
 describe('the words (drafts for Wayne)', () => {
   it('are these', () => {
     expect(WORDS).toEqual({
       switchedOff: 'Sorry, we can’t make this change online right now. Please try again later.',
+      tooManyTries: 'Too many tries. Please wait a minute and try again.',
       notFound: 'We couldn’t find that card. Nothing has changed. Please try again.',
       notConfirmed: 'We couldn’t confirm this card with your bank, so it hasn’t been saved. Please try again, or use a different card.',
       notReusable: 'This card can’t be used for future payments, so it hasn’t been saved. Please use a different card.',

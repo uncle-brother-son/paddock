@@ -3661,7 +3661,8 @@ built). Behind the switch kind `website_orders`, which stays off: every staff ro
   settles `POST /api/v1/{customer,shop}/orders/:orderId/settle`, and the checkout's email check `POST
   /api/v1/shop/checkout/email`. In order, before anything is read: the switch (`website-switch.ts`: ORDER_PATH_OFF in the
   customer's words), the press limit (`checkoutAllowed`, the `CHECKOUT_LIMITER` binding, 10 a minute per address, its
-  own counter for orders and for email checks), Turnstile on Pay and on the email check (`server/http/turnstile.ts`: the
+  own counter for orders and for email checks; W92i2: and for the account's card presses and its payment of a failed
+  renewal, the last section), Turnstile on Pay and on the email check (`server/http/turnstile.ts`: the
   `Turnstile-Token` header, outside the request's hash; `TURNSTILE_SECRET_KEY` unset or Cloudflare unreachable refuses).
   Every refusal is data in the customer's words (`website-words.ts`, `websiteRefusal`: a reason, the message, and the
   line, fields, ticks, codes or new figures it is about); no staff sentence reaches the website (`forTheWebsite`).
@@ -5257,6 +5258,8 @@ adds it to ORDER_SWITCH after Wayne's test: both routes refuse (ACCOUNT_PATH_OFF
   yet (`retryPaymentQuote`'s `amountWithoutCard`: Stripe is read for the invoice though the row has no card; the desk's
   quote doesn't set it and is refused from the row as before), or the saved card not yet the subscription's or a card
   step open (`card_not_ready`): "Save card and pay £45.00". `canPay` only when nothing is in the way: "Pay £45.00".
+  W92i2 (the batch 3 review's S1): with a card step of the customer's own open (a save in hand) no amount is named,
+  so no second save is offered: the last section.
 - **`POST .../retry-payment`** (`payOwnFailedRenewal`), idempotent, body `confirmed: { amount, card: { brand, last4 } }`
   (R7, Q18: what the page showed, sent back as it came):
   1. theirs (as the quote);
@@ -5318,7 +5321,8 @@ adds it to ORDER_SWITCH after Wayne's test: both routes refuse (ACCOUNT_PATH_OFF
     amount: "Save card and pay £45" (`pounds` of the quote's own text: nothing is summed, WQ123's whole pounds), with
     a line above the button saying what the press takes and from which card. `canPay`: the saved card as a way to pay
     beside the others (the checkout's "Saved Card (•••• 1234)"); chosen, the button reads "Pay £45". A new card is
-    the one chosen as the popup opens. No amount: W92h's popup, saving a card only, with the Worker's words for why.
+    the one chosen as the popup opens (W92i2, WQ227: the saved card is, when the quote says it can pay: the last
+    section). No amount: W92h's popup, saving a card only, with the Worker's words for why.
     The quote refused (the switch off, the membership not found): the same, with not a word. No answer: the same, and
     "We couldn’t check your payment just now, so this will only save your card."
   - One press: the card saved by W92h's three steps, then, at the one place a card is saved (`sendSave`), the payment
@@ -5358,3 +5362,68 @@ adds it to ORDER_SWITCH after Wayne's test: both routes refuse (ACCOUNT_PATH_OFF
   payment refused; no payment sent when the card isn't saved: the bank's refusal, the Worker's, a save with no answer;
   Add card from the Membership page and the Dashboard, and then paid; a wallet; the figures changed; no answer and
   the same press again; nothing to pay; the quote unread or still being asked; signed out at each call; at 375).
+
+## Batch 3's fix-up: a save in hand, the press limit on the card presses, the popup over a page not read (W92i2)
+
+Brief W92i2: the batch 3 review's S1 to S3 and N1, WQ227, WQ228. **No migration.** Contracts: `too_many_tries` added,
+last, to `CUSTOMER_CARD_REFUSALS` and `CUSTOMER_PAYMENT_REFUSALS` (`contracts/customer-account.ts`; the staff app's
+workerContracts.ts regenerated, types only). No new kind: `customer_cards` and `customer_payments` are as W92h and
+W92i left them, both still off.
+
+- **S1: with a save in hand the quote names no amount** (`customer/payment-retry.ts`). W92i's quote named the amount
+  for `card_not_ready` always, so after "Save card and pay" had saved the card and its move of the membership was
+  still open (a card step with no clear answer from Stripe), the popup asked for a card again. `quoteNow` now reads,
+  only when `card_not_ready` is what stands in the way, whether a card step of the customer's own is open
+  (`cardSaveInHand`: `openSteps`, `kind === 'payment_method'`, their `customerId`: the read and the test of W47r's own
+  guard, `memberships/retry-payment.ts`, `cardAndTurnRefusal`). One open: `amount: null`, `canPay: false`, the saved
+  card named, `blocked: card_not_ready` (a second save would change nothing; reconcile finishes the first). None open
+  (the subscription has another card, or none, and nobody is moving it): the amount, for "Save card and pay", as
+  before. `no_saved_card` keeps the amount, as before. A step Stripe refused for good still counts as open (a person
+  is already asked to look). The read failing is the quote's failure: no amount is ever named on a guess. The press is
+  unchanged: it refuses `card_not_ready` before the figures are looked at, and sends nothing (R4).
+- **S2: the card presses and the payment are counted** (`server/http/rate-limit.ts`). `CHECKOUT_COUNTS` gains
+  `card_setup`, `card_save` and `payment_retry`, and `checkoutAllowed(request, what)` takes one of the list: the
+  checkout's own limiter (`CHECKOUT_LIMITER`, 10 a minute an address), each press under its own count, because one
+  "Save card and pay" sends one of each (counted together, a try could be refused part-way, its card confirmed and not
+  saved). Each of the three routes' gates is the switch, then the count, both before the press's key is claimed
+  (`app/api/v1/customer/card/setup/route.ts`, `card/route.ts`, `memberships/[membershipId]/retry-payment/route.ts`).
+  Past the limit: 429 RATE_LIMITED, reason `too_many_tries`, "Too many tries. Please wait a minute and try again."
+  (`customer/card-words.ts`, `customer/payment-words.ts`), with nothing read from Stripe, nothing written and no answer
+  stored (the key is unused, so the same press goes through once under the limit). Never counted: the same press sent
+  again (its stored answer: the route layer runs a gate only for a key it hasn't seen), a press the switch refuses, one
+  with no login, a body the route won't take, and the quote (a read: its gate is the switch alone). It counts by
+  address, as the checkout's does, not by customer.
+- **N1**: `orders/order-switch.ts`'s W92g paragraph now says which routes under
+  `/api/v1/customer/memberships/:membershipId/` ask `customer_memberships` (W92g's three; W92i's two retry-payment
+  routes there ask `customer_payments`).
+- **The website** (not rules):
+  - S1 (`lib/account/card-pay.ts`, `cardStillSettingUp`; `components/account/CardPopup.tsx`, `offerFrom`): a quote read
+    after a refused payment that says only that the card that payment was to be taken from is still being set up (no
+    amount, `card_not_ready`, the same brand and last four) leaves what the popup offered alone: that card, chosen,
+    "Pay £45", no card's fields, under the Worker's "try again in a few minutes" words; for this press's own save and
+    for every later "Pay £45" of the same opening. With an amount and `card_not_ready` (no save in hand) nothing is
+    said over "Save card and pay £45" (`payOfferOf`). `keepsCardSave` (`lib/account/card.ts`) keeps the confirmed
+    card-save after `too_many_tries` (S2), so the card is never given to Stripe a second time.
+  - S3 (`AccountMembership.tsx`, `AccountDashboard.tsx`): the card popup is drawn while a card offers the press or once
+    it has been used, whatever the page's read has come to (as W92g's cancel popup is), and what Apple Pay is told of
+    the renewals comes from the page's last answer. So a Pay with no answer whose page then can't be read again keeps
+    its popup, its words and its press key. The popup is drawn outside the page's column on both pages, so what the page
+    draws later (its "couldn't load" words and Try again) is out of reach behind it (`components/ui/usePopup.ts` makes
+    what is beside a popup inert as it opens). On closing, when the button that opened it has gone from the page, the
+    focus goes to a heading by script (`account-parts.tsx`, `pressHasGone`).
+  - WQ227 (`lib/account/card-pay.ts`, `opensOnSavedCard`; `CardPopup.tsx`): on a failed renewal the saved card, when
+    the opening quote says it can pay, is the way chosen as the popup opens ("Pay £45"), New Card second. Only for a
+    customer who has done nothing with the ways to pay while the quote was read: a way picked, a card begun or the
+    focus among them is never changed under them.
+  - WQ228 (`lib/account/membership.ts`, `actionsOf`; `lib/account/words.ts`): the Membership card's card button reads
+    "Add card" when no card is saved, as the popup it opens (`cardTurnOf`'s mode).
+- Tests: `customer/payment-retry.test.ts` (S1: the review's rule test, a save's send unclear and then no amount; R4
+  before and after reconcile; the amount only while no card step of the customer's own is open. S2: the payment
+  counted, the three counts apart, what is never counted), `customer/card.test.ts` (S2: both card presses counted, each
+  its own count, what is never counted; the words and the reasons), `server/http/rate-limit.test.ts` (the counts and
+  their keys). The website's: `lib/account/card-pay.test.ts` (`cardStillSettingUp`, nothing said over "Save card and
+  pay", `opensOnSavedCard`), `lib/account/card.test.ts` and `lib/account/writes.test.ts` (a 429 with a reason is a
+  definite refusal, and keeps the card-save), `lib/account/membership.test.ts` (WQ228), and the stories
+  `components/account/AccountCard.stories.tsx` (saved, not ready yet, then "Pay £45"; the popup over a page that can't
+  be read, on both pages; the saved card chosen first and New Card second; a choice made while the quote is read
+  kept) and `AccountMembership.stories.tsx` (no card saved: "Add card").

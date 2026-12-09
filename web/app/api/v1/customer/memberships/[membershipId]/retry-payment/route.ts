@@ -1,7 +1,9 @@
 import { customerPaymentRetryOutputSchema, customerPaymentRetryRouteInputSchema } from '@/contracts'
 import { defineRoute } from '@/server/http/define-route'
+import { checkoutAllowed } from '@/server/http/rate-limit'
 import { customerPaymentsGate } from '@/server/rules/customer/account-switch'
 import { payOwnFailedRenewal } from '@/server/rules/customer/payment-retry'
+import { CUSTOMER_PAYMENT_WORDS, paymentRefusal } from '@/server/rules/customer/payment-words'
 import { createStripeClient, ORDER_STRIPE_LIMITS } from '@/server/stripe/client'
 
 /**
@@ -22,9 +24,24 @@ import { createStripeClient, ORDER_STRIPE_LIMITS } from '@/server/stripe/client'
  * none; W47r's one send per record, and no second record while one is open, is what makes that safe. Off unless
  * ORDER_SWITCH names `customer_payments` and `payment_retries` (the gate, before the key). The client is the order's (10
  * seconds a call, no retries by the SDK), so nothing is sent a second time behind the rule's back.
+ *
+ * W92i2 (the batch 3 review's S2): a press on a card the bank declines is a bank check each time, so the press is
+ * counted in the checkout's limiter under its own name (`payment_retry`: 10 a minute an address, server/http/rate-limit.ts),
+ * in the gate after the switch: past it, RATE_LIMITED (`too_many_tries`) with nothing read from Stripe, no record,
+ * nothing sent and the key unused. The quote (a read) is not counted: its route keeps the switch alone as its gate.
  */
 export const POST = defineRoute(
-  { auth: 'customer', input: customerPaymentRetryRouteInputSchema, output: customerPaymentRetryOutputSchema, idempotent: true, internalNotStored: true, gate: customerPaymentsGate },
+  {
+    auth: 'customer',
+    input: customerPaymentRetryRouteInputSchema,
+    output: customerPaymentRetryOutputSchema,
+    idempotent: true,
+    internalNotStored: true,
+    gate: async (request) => {
+      await customerPaymentsGate()
+      if (!(await checkoutAllowed(request, 'payment_retry'))) throw paymentRefusal('RATE_LIMITED', 'too_many_tries', CUSTOMER_PAYMENT_WORDS.tooManyTries)
+    },
+  },
   async ({ db, input, customer, requestId, startedAt }) => {
     const { membershipId, ...press } = input
     return payOwnFailedRenewal(db, membershipId, press, { customer, requestId, startedAt, stripe: () => createStripeClient(undefined, ORDER_STRIPE_LIMITS) })

@@ -36,18 +36,25 @@ export const NOTHING_TO_PAY: Extract<PayOffer, { kind: 'none' }> = { kind: 'none
  */
 export type PayQuoteRead = { kind: 'read'; offer: Exclude<PayOffer, { kind: 'asking' }>; note: string | null; stale: boolean } | { kind: 'signed_out' }
 
-/** The reason the popup itself answers: no card is saved yet, and "Save card and pay" saves one. */
-const NO_SAVED_CARD = 'no_saved_card'
+/** The saved card can't be charged yet (R4): it isn't the membership's card, or a save of it is still in hand. */
+const CARD_NOT_READY = 'card_not_ready'
+/**
+ * The reasons the popup itself answers when the quote still names an amount: a card saved now pays it, and "Save card
+ * and pay" says so. No card is saved yet; or (W92i2, the batch 3 review's S1) the saved card can't be charged and no
+ * save is in hand, where the Worker's "try again in a few minutes" over a button that saves a card would say two things
+ * at once. (With a save in hand the Worker names no amount, and its words are shown: below.)
+ */
+const A_CARD_SAVE_ANSWERS: ReadonlySet<string> = new Set(['no_saved_card', CARD_NOT_READY])
 /** The switch is off: the popup is W92h's own, with nothing said of a payment. */
 const SWITCHED_OFF = 'switched_off'
 
 /**
  * The offer a quote makes. An amount the saved card can pay as things stand: both ways to pay. An amount a card saved
- * now would pay (no card yet, or the saved one not yet the membership's): "Save card and pay" alone, with the Worker's
- * words for what stands in the way of the saved card (none for no card: the popup is how one is added). No amount:
- * nothing to pay from here, with the Worker's words for why, and the page behind reads again (it showed a payment to
- * make). A quote refused (the switch off, the membership not found), or with no answer: the popup only saves a card;
- * with the switch off nothing is said (as before W92i), with no answer the popup says it takes no payment.
+ * now would pay (no card yet, or the saved one not the membership's with no save in hand): "Save card and pay" alone,
+ * and nothing said (the popup is how a card is added). No amount: nothing to pay from here, with the Worker's words for
+ * why (W92i2: so too while the saved card is still being set up), and the page behind reads again (it showed a payment
+ * to make). A quote refused (the switch off, the membership not found), or with no answer: the popup only saves a
+ * card; with the switch off nothing is said (as before W92i), with no answer the popup says it takes no payment.
  */
 export function payOfferOf(read: AccountWrite<CustomerPaymentRetryQuote>): PayQuoteRead {
   if (read.kind === 'signed_out') return { kind: 'signed_out' }
@@ -60,7 +67,31 @@ export function payOfferOf(read: AccountWrite<CustomerPaymentRetryQuote>): PayQu
   const pence = penceOf(quote.amount)
   if (pence === null || pence <= 0) return { kind: 'read', offer: NOTHING_TO_PAY, note: WORDS.notChecked, stale: false }
   const savedCard = quote.canPay && quote.card ? quote.card : null
-  return { kind: 'read', offer: { kind: 'pay', amount: quote.amount, savedCard }, note: blocked && blocked.reason !== NO_SAVED_CARD ? blocked.message : null, stale: false }
+  return { kind: 'read', offer: { kind: 'pay', amount: quote.amount, savedCard }, note: blocked && !A_CARD_SAVE_ANSWERS.has(blocked.reason) ? blocked.message : null, stale: false }
+}
+
+/**
+ * WQ227 (W92i2): whether the popup's opening quote chooses the saved card for the customer ("Pay £45" as the popup
+ * opens, New Card second, beside it to choose instead). Only when that card can pay as things stand (the offer's
+ * `savedCard`, the Worker's `canPay`), and only when the customer has done nothing with the ways to pay while the quote
+ * was read (`untouched`: no way picked, no card begun, the focus not among them): a choice they made is never changed
+ * under them, and the saved card is then on offer, not chosen. Asked of the opening quote alone: a quote read after a
+ * press never chooses for them.
+ */
+export const opensOnSavedCard = (offer: PayOffer, untouched: boolean): boolean => untouched && offer.kind === 'pay' && offer.savedCard !== null
+
+/**
+ * W92i2 (the batch 3 review's S1): whether the quote read after a payment refused says only that `card`, the card
+ * that payment was to be taken from, is still being set up: it is the saved card the quote names, it isn't ready to
+ * charge, and no amount is given (a save of it is in hand, so the Worker offers no second one). The popup then keeps
+ * what it offered ("Pay £45" with that card, to press again in a few minutes) and never asks for the card again; read
+ * as any other quote it would be nothing to pay, and the popup would go back to asking for a card. Any other card
+ * named (it was replaced meanwhile), an amount given, another reason, or a quote refused or not answered: not this.
+ */
+export function cardStillSettingUp(read: AccountWrite<CustomerPaymentRetryQuote>, card: PayCard): boolean {
+  if (read.kind !== 'done') return false
+  const quote = read.answer
+  return quote.amount === null && quote.blocked?.reason === CARD_NOT_READY && quote.card !== null && quote.card.brand === card.brand && quote.card.last4 === card.last4
 }
 
 /** The popup's words while it offers a payment: its button, the confirm line by it, the line over a wallet's own button, and what a screen reader hears while the press is on its way. */

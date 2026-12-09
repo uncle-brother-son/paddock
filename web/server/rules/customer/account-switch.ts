@@ -66,7 +66,7 @@ export function customerCardsPathOff(switchValue: string | undefined | null): Ap
   return cardRefusal('ACCOUNT_PATH_OFF', 'switched_off', CUSTOMER_CARD_WORDS.switchedOff, { kinds: off })
 }
 
-/** W92h: the two card routes' gate, as `customerDetailsGate`. */
+/** W92h: the two card routes' switch check, as `customerDetailsGate`. W92i2: each route's gate asks it first, then counts its press (the route files). */
 export async function customerCardsGate(): Promise<void> {
   const off = customerCardsPathOff(process.env.ORDER_SWITCH)
   if (off) throw off
@@ -83,7 +83,7 @@ export function customerPaymentsPathOff(switchValue: string | undefined | null):
   return paymentRefusal('ACCOUNT_PATH_OFF', 'switched_off', CUSTOMER_PAYMENT_WORDS.switchedOff, { kinds: off })
 }
 
-/** W92i: the payment press's gate (its quote's too), as `customerDetailsGate`. */
+/** W92i: the switch check of the payment press and of its quote, as `customerDetailsGate`: the quote's whole gate. W92i2: the press's gate asks it first, then counts the press (its route file). */
 export async function customerPaymentsGate(): Promise<void> {
   const off = customerPaymentsPathOff(process.env.ORDER_SWITCH)
   if (off) throw off

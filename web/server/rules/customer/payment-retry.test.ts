@@ -1,5 +1,5 @@
 import Stripe from 'stripe'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { dispatchStripeEvent } from '@/app/api/stripe/webhook/dispatch'
 import { POST as cardSaveRoute } from '@/app/api/v1/customer/card/route'
 import { POST as cardSetupRoute } from '@/app/api/v1/customer/card/setup/route'
@@ -41,6 +41,8 @@ import { CUSTOMER_PAYMENT_WORDS as WORDS, paymentRefusalWords } from './payment-
 //    nothing taken. No clear answer: held for the automatic check, and said plainly.
 //  - Every refusal in the website's words, a definite one (the page lets its press key go); no Stripe id in any answer.
 //  - The switch: `customer_payments` and the desk's `payment_retries`, before the key is claimed.
+//  - W92i2 (the batch 3 review's S2): the press counted in the checkout's limiter under its own name, after the switch
+//    and before the key is claimed; the quote, a read, is not counted.
 //  - W92h "Noticed" 4: the record's COMMIT with no answer is not kept against the press key.
 //
 // Mo pays £40 a month on the 10th. On 10 December 2026 his renewal fails at 14:00 (his card, visa 4444, is declined):
@@ -63,6 +65,20 @@ vi.mock('@/server/auth/customer', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/server/auth/customer')>()),
   defaultTokenVerifier: () => async (token: string) => ({ authUserId: token }),
 }))
+// W92i2 (S2): the checkout's limiter as the routes ask it (as card.test.ts): `counted`, each count asked for and the
+// request it was asked with; `full`, the counts past their limit. None is, unless a test says so.
+const limiter = vi.hoisted(() => ({ counted: [] as [what: string, path: string][], full: new Set<string>() }))
+vi.mock('@/server/http/rate-limit', () => ({
+  codeLimiterFor: () => null,
+  checkoutAllowed: async (request: Request, what: string) => {
+    limiter.counted.push([what, new URL(request.url).pathname])
+    return !limiter.full.has(what)
+  },
+}))
+beforeEach(() => {
+  limiter.counted.length = 0
+  limiter.full.clear()
+})
 
 /** Sam (ID.customer) and Mo (ID.member) signed in. */
 const SAM = '33000000-0000-4000-8000-00000000f321'
@@ -830,8 +846,9 @@ describe("W47r's guards stand for the customer: refused before anything is sent,
       expect(saved.body.data).toMatchObject({ card: MASTERCARD })
       expect(saved.body.data?.['confirming']).not.toBeNull()
       expect(subscriptionCard(stripe)).toBe(cardIn(stripe, id))
-      // The popup: the amount is still named (a card save puts this right), and the saved card can't be charged yet.
-      expect(await quoted()).toEqual({ membershipId: ID.membership, amount: '40.00', card: MASTERCARD, canPay: false, bookingsToPay: 2, blocked: { reason: 'card_not_ready', message: WORDS.cardNotReady } })
+      // W92i2 (the batch 3 review's S1): the save is in hand (its card step is open), so the popup is given no amount
+      // to save a card and pay with: a second save would only make the payment wait longer.
+      expect(await quoted()).toEqual({ membershipId: ID.membership, amount: null, card: MASTERCARD, canPay: false, bookingsToPay: 2, blocked: { reason: 'card_not_ready', message: WORDS.cardNotReady } })
       await refused(stripe, await pay(shown('40.00', MASTERCARD)), 'card_not_ready', WORDS.cardNotReady)
       // Held past its window, with no run yet: still refused.
       pastTheWindow()
@@ -852,14 +869,19 @@ describe("W47r's guards stand for the customer: refused before anything is sent,
       expect((await saveCard(id)).body.data).toMatchObject({ card: MASTERCARD })
       expect(subscriptionCard(stripe)).toBe(OLD_CARD)
       expect((await savedCard())?.card).toBe(cardIn(stripe, id))
-      expect(await quoted()).toMatchObject({ amount: '40.00', card: MASTERCARD, canPay: false, blocked: { reason: 'card_not_ready' } })
+      // W92i2 (the batch 3 review's S1): the save's step is open, so the quote offers no second save (no amount).
+      const inHand = { membershipId: ID.membership, amount: null, card: MASTERCARD, canPay: false, bookingsToPay: 2, blocked: { reason: 'card_not_ready', message: WORDS.cardNotReady } }
+      expect(await quoted()).toEqual(inHand)
       // Whichever card the page names: nothing is sent.
       await refused(stripe, await pay(shown('40.00', MASTERCARD)), 'card_not_ready', WORDS.cardNotReady)
       await refused(stripe, await pay(shown('40.00', VISA)), 'card_not_ready', WORDS.cardNotReady)
       // Past the window the automatic check moves the subscription; then the payment goes to the saved card, and only it.
       pastTheWindow()
+      expect(await quoted()).toEqual(inHand)
       await reconcileNow(stripe)
       expect(subscriptionCard(stripe)).toBe(cardIn(stripe, id))
+      // The step is done: the saved card can pay ("Pay"), with nothing in the way.
+      expect(await quoted()).toEqual({ membershipId: ID.membership, amount: '40.00', card: MASTERCARD, canPay: true, bookingsToPay: 2, blocked: null })
       expect((await pay(shown('40.00', MASTERCARD))).status).toBe(200)
       expect(paidOn(stripe)).toEqual([cardIn(stripe, id)])
     })
@@ -871,6 +893,36 @@ describe("W47r's guards stand for the customer: refused before anything is sent,
       await stripe.subscriptions.update(MO_SUBSCRIPTION, { default_payment_method: '' })
       expect(await quoted()).toMatchObject({ amount: '40.00', card: VISA, canPay: false, blocked: { reason: 'card_not_ready', message: WORDS.cardNotReady } })
       await refused(stripe, await pay(shown()), 'card_not_ready', WORDS.cardNotReady)
+    })
+  })
+
+  it("W92i2 (the batch 3 review's S1): the amount is named for \"Save card and pay\" only while no card step of the customer's own is open: with nothing in hand, a step of another kind, or a card step of a membership that isn't theirs, it is named; their own card step takes it away until that step closes", async () => {
+    await onMo(async (stripe) => {
+      await renewalHasFailed(stripe)
+      const by = { actor: { type: 'staff' as const, id: ID.staff }, requestId: crypto.randomUUID() }
+      const leave = (step: Parameters<typeof leaveStep>[1]) =>
+        db.transaction(async (tx) => {
+          await tx.query('SELECT id FROM customer_memberships WHERE id = $1 FOR NO KEY UPDATE', [ID.membership])
+          return leaveStep(tx, step, by)
+        })
+      const notReady = (amount: string | null) => ({ membershipId: ID.membership, amount, card: VISA, canPay: false, bookingsToPay: 2, blocked: { reason: 'card_not_ready', message: WORDS.cardNotReady } })
+      // The subscription has no card of its own and no save is in hand: only a card saved now puts that right.
+      await stripe.subscriptions.update(MO_SUBSCRIPTION, { default_payment_method: '' })
+      expect(await quoted()).toEqual(notReady('40.00'))
+      // Neither a step of another kind on his membership, nor a card step of a membership that isn't his, is a save of his in hand.
+      await leave({ membershipId: ID.membership, subscriptionId: MO_SUBSCRIPTION, kind: 'cancel_at', want: { cancelAt: JAN_10 } })
+      await leave({ membershipId: '10000000-0000-4000-8000-0000000092f2', subscriptionId: 'sub_not_his', kind: 'payment_method', want: { paymentMethod: 'pm_not_his' } })
+      expect(await quoted()).toEqual(notReady('40.00'))
+      // His own card step, open: a save is in hand, so no amount is named and the popup offers no second save.
+      const asked = stripe.calls.length
+      await leave({ membershipId: ID.membership, subscriptionId: MO_SUBSCRIPTION, kind: 'payment_method', want: { paymentMethod: OLD_CARD } })
+      expect(await quoted()).toEqual(notReady(null))
+      // Read only, and from the database: Stripe is asked what it was before, and nothing is sent or written.
+      expect(methodsSince(stripe, asked)).toEqual(['subscriptions.retrieve', 'invoices.retrieve'])
+      await refused(stripe, await pay(shown()), 'card_not_ready', WORDS.cardNotReady)
+      // The steps closed: named again.
+      await db.query("DELETE FROM audit_log WHERE action = 'membership.step_left'")
+      expect(await quoted()).toEqual(notReady('40.00'))
     })
   })
 
@@ -1074,6 +1126,84 @@ describe("the switch (L-A2): `customer_payments` and the desk's `payment_retries
   })
 })
 
+// Brief W92i2 (the batch 3 review's S2). Signed in, Pay could be pressed without end on a card the bank declines (a bank
+// check each time). The press is now counted against the caller's address in the checkout's limiter (10 a minute, its
+// own count), from its gate: after the switch, and before the press's key is claimed, so a press refused there stores
+// nothing and its key stays unused.
+describe("W92i2 (the batch 3 review's S2): the payment is counted in the checkout's limiter under its own name, from the gate", () => {
+  const TOO_MANY = { status: 429, code: 'RATE_LIMITED', reason: 'too_many_tries', words: WORDS.tooManyTries }
+  const COUNTED = ['payment_retry', `/api/v1/customer/memberships/${ID.membership}/retry-payment`]
+
+  it("past the limit the press is refused as too many tries in the website's words before any key is claimed: nothing read from Stripe, nothing sent, no record, nothing taken; the quote is a read and is never counted; under the limit again, the same press pays, once", async () => {
+    await onMo(async (stripe) => {
+      const failed = await renewalHasFailed(stripe)
+      const before = await untouched(stripe, failed)
+      const asked = stripe.calls.length
+      const claimed = await keysClaimed()
+      const key = crypto.randomUUID()
+      limiter.full.add('payment_retry')
+      const refused = await pay(shown(), { key })
+      expect(refusal(refused)).toEqual(TOO_MANY)
+      // It gives no figures: nothing was read to give them.
+      expect(refused.body.error?.details?.quote).toBeUndefined()
+      expect(stripe.calls).toHaveLength(asked)
+      expect(await untouched(stripe, failed)).toEqual(before)
+      expect(await keysClaimed()).toEqual(claimed)
+      expect(limiter.counted).toEqual([COUNTED])
+
+      // The quote is a read: with the press past its limit it still says what there is to pay, and counts nothing.
+      expect(await quoted()).toMatchObject({ amount: '40.00', card: VISA, canPay: true })
+      expect(limiter.counted).toEqual([COUNTED])
+
+      // Under the limit again: the key was never used, so the same press runs, and pays once.
+      limiter.full.clear()
+      const paid = await pay(shown(), { key })
+      expect([paid.status, paid.replayed], JSON.stringify(paid.body)).toEqual([200, false])
+      expect(paid.body.data).toMatchObject({ amount: '40.00', confirming: null })
+      expect(pays(stripe)).toHaveLength(1)
+      expect(stripe.netPence).toBe(4000)
+      expect(limiter.counted).toEqual([COUNTED, COUNTED])
+
+      // The same press again, past the limit: its stored answer, counted no more, and nothing sent a second time.
+      limiter.full.add('payment_retry')
+      const again = await pay(shown(), { key })
+      expect([again.status, again.replayed, again.body.data]).toEqual([200, true, paid.body.data])
+      expect(limiter.counted).toEqual([COUNTED, COUNTED])
+      expect(pays(stripe)).toHaveLength(1)
+    })
+  })
+
+  it('"Save card and pay" sends a card-save, a save and a payment, each counted apart: the payment past its limit, the card is still saved; the card presses past theirs, the payment still goes, on the card just saved', async () => {
+    await onMo(async (stripe) => {
+      await renewalHasFailed(stripe)
+      limiter.full.add('payment_retry')
+      const id = await cardEntered(stripe)
+      expect((await saveCard(id)).body.data).toMatchObject({ card: MASTERCARD, confirming: null })
+      expect(refusal(await pay(shown('40.00', MASTERCARD)))).toEqual(TOO_MANY)
+      expect([pays(stripe), stripe.netPence]).toEqual([[], 0])
+
+      limiter.full.clear()
+      limiter.full.add('card_setup').add('card_save')
+      const paid = await pay(shown('40.00', MASTERCARD))
+      expect(paid.body.data, JSON.stringify(paid.body)).toMatchObject({ amount: '40.00', card: MASTERCARD, confirming: null })
+      expect(paidOn(stripe)).toEqual([cardIn(stripe, id)])
+      expect(limiter.counted.map(([what]) => what)).toEqual(['card_setup', 'card_save', 'payment_retry', 'payment_retry'])
+    })
+  })
+
+  it("never counted: a press the switch refuses, one with no login, or a body the route won't take", async () => {
+    await onMo(async (stripe) => {
+      await renewalHasFailed(stripe)
+      expect((await pay(shown(), { switchOn: 'payment_retries,customer_cards,card_moves' })).status).toBe(501)
+      expect((await pay(shown(), { switchOn: 'customer_payments' })).status).toBe(501)
+      expect((await pay(shown(), { as: null })).status).toBe(401)
+      expect((await pay({ ...shown(), customerId: ID.customer })).status).toBe(400)
+      expect(limiter.counted).toEqual([])
+      expect(pays(stripe)).toEqual([])
+    })
+  })
+})
+
 describe('the database fails: a press it rolled back is a definite refusal; a COMMIT with no answer is not kept against the press key (W92h "Noticed" 4)', () => {
   /**
    * `db` for one press, with the transaction that writes the record (P1: the only one that locks the customer's row)
@@ -1251,6 +1381,7 @@ describe('the words (drafts for Wayne), and the reasons', () => {
   it('are these', () => {
     expect({ ...WORDS, declined: WORDS.declined('Your card was declined') }).toEqual({
       switchedOff: 'Sorry, we can’t take this payment online right now. Please try again later, or get in touch and we’ll help.',
+      tooManyTries: 'Too many tries. Please wait a minute and try again.',
       notFound: 'We couldn’t find that membership.',
       nothingToPay: 'There’s nothing to pay on this membership right now. Your last payment may already have gone through.',
       membershipEnded: 'This membership has ended, so we can’t take this payment. Please get in touch and we’ll help.',
@@ -1311,6 +1442,7 @@ describe('the words (drafts for Wayne), and the reasons', () => {
     // Every reason the website can be given is one the contract names.
     const reasons = new Set<string>(CUSTOMER_PAYMENT_REFUSALS)
     for (const reason of new Set(Object.values(expected))) expect(reasons.has(reason), reason).toBe(true)
-    expect(CUSTOMER_PAYMENT_REFUSALS).toEqual(['switched_off', 'membership_not_found', 'nothing_to_pay', 'membership_ended', 'no_saved_card', 'card_not_ready', 'still_confirming', 'busy', 'figures_changed', 'declined', 'bank_confirmation', 'not_taken', 'get_in_touch', 'try_again'])
+    // W92i2 (S2): and the route's own, from its gate (no reason of W47r's gives it).
+    expect(CUSTOMER_PAYMENT_REFUSALS).toEqual(['switched_off', 'membership_not_found', 'nothing_to_pay', 'membership_ended', 'no_saved_card', 'card_not_ready', 'still_confirming', 'busy', 'figures_changed', 'declined', 'bank_confirmation', 'not_taken', 'get_in_touch', 'try_again', 'too_many_tries'])
   })
 })

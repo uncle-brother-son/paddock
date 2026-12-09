@@ -291,9 +291,24 @@ describe('MembershipCard: what Figma doesn’t draw', () => {
     expect(card(KEPT_OUT).addOnCredits).toEqual({ tag: '1 credit', note: 'Unlocked when you join the Herd' })
   })
 
-  it('one period has no title, its tag beside "Session credits"; no saved card is Update card alone', () => {
+  it('one period has no title, its tag beside "Session credits"', () => {
     expect(card(HERD_ONE_PERIOD).periods).toEqual([[null, '2 of 4 left', USED]])
-    expect(card({ ...ACTIVE, card: null }, ON).actions[0]).toEqual(['Update card', 'secondary'])
+  })
+
+  it('WQ228 (W92i2): with no card saved the button reads "Add card", as the popup it opens; with a card saved, "Update card" and its last four digits', () => {
+    expect(card({ ...ACTIVE, card: null }, ON).actions[0]).toEqual(['Add card', 'secondary'])
+    // On a failed payment it is still the one button to stand out.
+    expect(card({ ...PAYMENT_FAILED, card: null }, ON).actions[0]).toEqual(['Add card', 'primary'])
+    expect(card({ ...CANCELLING, card: null }, ON).actions).toEqual([['Add card', 'secondary'], ['Keep my membership', 'secondary']])
+    // A card is saved (whatever is known of its brand): there is one to update.
+    expect(card({ ...ACTIVE, card: { brand: null, last4: '4242' } }, ON).actions[0]).toEqual(['Update card (••••4242)', 'secondary'])
+    // The words never differ from the popup the press opens: "Add card" exactly when it opens Add card.
+    const NO_CARD = [ACTIVE, PAYMENT_FAILED, CANCELLING].map((membership) => ({ ...membership, card: null }))
+    for (const membership of [...EVERY_STATE.memberships, ...NOT_DRAWN.memberships, ...NO_CARD]) {
+      for (const action of membershipCard(membership, MEMBERSHIP_PRESSES).actions) {
+        if (action.kind === 'update_card') expect([membership.membershipId, action.words === 'Add card']).toEqual([membership.membershipId, action.opens.mode === 'add'])
+      }
+    }
   })
 
   it('a period’s days as the Herd card writes them: "12 Oct", "1 Sep"', () => {
