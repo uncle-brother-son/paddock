@@ -8,13 +8,18 @@ import { ACCOUNT_ADDRESS } from '@/lib/account/sections'
 import { isSectionAddress } from '@/lib/modules/section'
 import { arriveInPlace, PAGE_AT_ONCE_TYPES, PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
 import { isBuiltAddress } from '@/lib/routes/not-built'
+import { isOutsideAddress, leavesTheSite, NEW_TAB_WORDS } from '@/lib/routes/outside'
 import { isBookAddress } from '@/lib/sanity/links'
 
 import { SectionLink } from './SectionLink'
 
 type SiteLinkProps = Omit<ComponentPropsWithoutRef<'a'>, 'href' | 'target' | 'rel'> & {
   href: string
-  /** Opens in a new tab. Left out, every link opens in the same one, an outside address too. */
+  /**
+   * Opens in a new tab. WQ232 (W93a): a link to another site always does (lib/routes/outside.ts), so this is only for
+   * a page of this site that should. Left out, a page of the site, an email address and a phone number open in the
+   * same tab.
+   */
   newTab?: boolean
   /**
    * W74c (WQ52): false for a link that changes the page where it stands (a product's colour swatch): it goes to the
@@ -25,9 +30,6 @@ type SiteLinkProps = Omit<ComponentPropsWithoutRef<'a'>, 'href' | 'target' | 're
    */
   transition?: boolean
 }
-
-/** An address off the site: another site, an email address, a phone number. */
-export const isOutsideAddress = (href: string): boolean => /^(https?:|mailto:|tel:|\/\/)/i.test(href)
 
 /** A plain press of the main button, with no key held: anything else (a new tab, a new window) is left to the browser. */
 export const isPlainClick = (event: MouseEvent): boolean => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
@@ -53,21 +55,31 @@ const pathOf = (href: string): string => href.split(/[?#]/)[0] ?? href
  *
  * Next fetches each link it can see ahead of a press. A page that is not built yet (lib/routes/not-built.ts: /account,
  * /checkout) is never fetched ahead, on sight or on hover; a press still follows the link.
+ *
+ * W93a (WQ232): a link to another site (http, https, `//`) opens in a new tab wherever it comes from (the footer's
+ * socials, Sanity's links and rich text, the menu), with `noopener noreferrer`; an email address or a phone number
+ * doesn't. A link that opens in a new tab says so to a screen reader: "(opens in a new tab)" after its words, unseen,
+ * so it is part of the link's name. (The words are in the link's content: a link named by `aria-label` instead would
+ * have to say it there. None that opens in a new tab is.)
  */
 export function SiteLink({ href, newTab = false, transition = true, onClick, children, ...rest }: SiteLinkProps) {
   const panels = useFramePanels()
-  const tab = newTab ? { target: '_blank', rel: 'noopener noreferrer' } : {}
+  const opensTab = newTab || isOutsideAddress(href)
+  const tab = opensTab ? { target: '_blank', rel: 'noopener noreferrer' } : {}
+  const heard = opensTab ? <span className="sr-only"> {NEW_TAB_WORDS}</span> : null
   if (isSectionAddress(href)) {
     return (
       <SectionLink href={href} onClick={onClick} {...tab} {...rest}>
         {children}
+        {heard}
       </SectionLink>
     )
   }
-  if (isOutsideAddress(href)) {
+  if (leavesTheSite(href)) {
     return (
       <a href={href} onClick={onClick} {...tab} {...rest}>
         {children}
+        {heard}
       </a>
     )
   }
@@ -83,6 +95,7 @@ export function SiteLink({ href, newTab = false, transition = true, onClick, chi
   return (
     <Link href={href} prefetch={isBuiltAddress(href) ? 'auto' : false} scroll={transition} transitionTypes={transition ? PAGE_TRANSITION_TYPES : PAGE_AT_ONCE_TYPES} onClick={click} {...tab} {...rest}>
       {children}
+      {heard}
     </Link>
   )
 }

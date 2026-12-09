@@ -243,8 +243,9 @@ export const SignDesktop: Story = {
     await expect(booking.getByText('Contrast Therapy')).toBeVisible()
     await expect(booking.getByText('08:00 - Thursday 12 November')).toBeVisible()
     await expect(booking.getByText('60 min - Public - Booked by Bob Test')).toBeVisible()
-    // The club's address opens the map in a new tab, telling it nothing (no opener, no referrer; the address alone).
-    const map = booking.getByRole('link', { name: 'The Paddock, Old Town, Hebden Bridge, HX7 8SW' })
+    // The club's address opens the map in a new tab, telling it nothing (no opener, no referrer; the address alone),
+    // and says so in its name (W93a, WQ232: hidden words, heard by a screen reader).
+    const map = booking.getByRole('link', { name: 'The Paddock, Old Town, Hebden Bridge, HX7 8SW (opens in a new tab)' })
     await expect([map.getAttribute('target'), map.getAttribute('rel')]).toEqual(['_blank', 'noopener noreferrer'])
     await expect(map.getAttribute('href')).toBe('https://www.google.com/maps/search/?api=1&query=The%20Paddock%2C%20Old%20Town%2C%20Hebden%20Bridge%2C%20HX7%208SW')
     // Add to calendar hands over this booking's file.

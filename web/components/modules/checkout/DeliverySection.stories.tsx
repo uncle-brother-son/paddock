@@ -32,7 +32,8 @@ export const Collect: Story = {
   name: 'State=Collect',
   play: async ({ canvas }) => {
     await expect(canvas.getByText('You can pick up your order any time from:')).toBeVisible()
-    await expect(canvas.getByRole('link', { name: 'The Paddock, Old Town, Hebden Bridge, HX7 8SW' })).toBeVisible()
+    // W93a (WQ232): a link that opens a new tab says so in its name (hidden words, heard by a screen reader).
+    await expect(canvas.getByRole('link', { name: 'The Paddock, Old Town, Hebden Bridge, HX7 8SW (opens in a new tab)' })).toBeVisible()
     // WQ155 (Wayne, 1 Dec): Deliver on the left, Collect on the right, whichever is chosen.
     const left = (name: string): number => (canvas.getByRole('radio', { name }).closest('label') as HTMLElement).getBoundingClientRect().left
     await expect(left('Deliver')).toBeLessThan(left('Collect'))

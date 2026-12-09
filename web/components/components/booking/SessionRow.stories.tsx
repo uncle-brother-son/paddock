@@ -36,7 +36,8 @@ const near = (height: number, figma: number, lines: number) => height <= figma +
 /**
  * Figma "SessionRow", State=Non Member, Device=desktop (784:5620): Surface/Card, 16px inside, 65px tall: the time
  * over its length (a 100px column), the service over its band, the price over the spots left (a 160px column), then
- * the stepper and Book, 8px apart, each 33px tall. The stepper's minus is dimmed at 1.
+ * the stepper and Book, 8px apart, each 33px tall. The stepper's minus is dimmed at 1. W93a (WQ235): the price's
+ * column has 24px inside its left edge, so its words start 136 from the stepper, not Figma's 160.
  */
 export const NonMember: Story = {
   play: async ({ canvas, canvasElement }) => {
@@ -49,7 +50,10 @@ export const NonMember: Story = {
     await expect(round(box(length).top - box(time).bottom, box(service).left - box(time).left, box(spots).left - box(price).left)).toEqual([8, 100, 0])
     const stepper = canvas.getByRole('group', { name: 'Number of people, 08:00' })
     const book = canvas.getByRole('button', { name: 'Book 08:00' })
-    await expect(round(box(book).left - box(stepper).right, box(stepper).height, box(book).height, box(row).right - box(book).right, box(stepper).left - box(price).left)).toEqual([8, 33, 33, 16, 160])
+    await expect(round(box(book).left - box(stepper).right, box(stepper).height, box(book).height, box(row).right - box(book).right, box(stepper).left - box(price).left)).toEqual([8, 33, 33, 16, 136])
+    // The column itself is still Figma's 160, with the 24px inside its left edge (WQ235).
+    const priceColumn = price.parentElement as HTMLElement
+    await expect([Math.round(box(priceColumn).width), getComputedStyle(priceColumn).paddingLeft, Math.round(box(stepper).left - box(priceColumn).right)]).toEqual([160, '24px', 0])
     // From 1 to the most the session allows (3 spots left): minus is dimmed and does nothing at 1, plus at 3.
     const [fewer, more] = [canvas.getByRole('button', { name: 'One fewer' }), canvas.getByRole('button', { name: 'One more' })]
     await expect(fewer).toHaveAttribute('aria-disabled', 'true')
@@ -166,11 +170,66 @@ export const ByItsOwnWidth: Story = {
     const [, , service, , price] = [...line.querySelectorAll<HTMLElement>('p')] as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement]
     const book = within(line).getByRole('button', { name: 'Book 08:00' })
     const stepper = within(line).getByRole('group', { name: 'Number of people, 08:00' })
-    // The service's column is what is left: 137px, and "Contrast Therapy" is on one line in it, clear of the price.
-    await expect(round(box(price).left - box(service).left, box(stepper).left - box(price).left, box(line).right - box(book).right)).toEqual([137, 160, 16])
+    // The service's column is what is left: 137px, and "Contrast Therapy" is on one line in it, clear of the price,
+    // whose words start 24px inside their own column (WQ235): 161 from the service's, 136 from the stepper.
+    await expect(round(box(price).left - box(service).left, box(stepper).left - box(price).left, box(line).right - box(book).right)).toEqual([161, 136, 16])
     await expect(Math.round(box(service).height)).toBe(9)
     await expect(near(box(stacked).height, 165, 4)).toBe(true)
     const wide = within(stacked).getByRole('button', { name: 'Book 08:00' })
     await expect(Math.round(box(wide).width)).toBe(639 - 32)
+  },
+}
+
+/** Where words are drawn: the box round their letters, however wide the element that holds them. */
+const inkOf = (words: Element): DOMRect => {
+  const range = document.createRange()
+  range.selectNodeContents(words)
+  return range.getBoundingClientRect()
+}
+
+/** How many lines the words take. */
+const linesOf = (words: Element): number => {
+  const range = document.createRange()
+  range.selectNodeContents(words)
+  return new Set([...range.getClientRects()].map((line) => Math.round(line.top))).size
+}
+
+/** Private sessions as the club's are named and priced: £170 for 1 to 6 people. */
+const privateNamed = (time: string, service: string) =>
+  samplePrivate(SAMPLE_TODAY, time, 60, { service, prices: [{ from: 1, to: 6, price: '170.00' }, ...[7, 8, 9, 10].map((people) => ({ from: people, to: people, price: `${170 + (people - 6) * 15}.00` }))] })
+
+/**
+ * W93a (WQ235): where it touched. At the narrowest a row is one line (640px: a window of about 1245) the service's
+ * column is 137px, and a name that fills it ended against the price ("PRIVATE" against "£170", seen live). The
+ * price's column now keeps 24px clear inside its left edge: whatever the name (one that fills its column, one that
+ * wraps in it), its letters end 24px or more short of the price's. Public rows share the column.
+ */
+export const NameClearOfPrice: Story = {
+  name: 'A long name, 24px clear of the price (WQ235)',
+  render: () => (
+    <div className="flex flex-col gap-16">
+      <InRoom width={640} session={privateNamed('08:00', 'Contrast Private')} />
+      <InRoom width={640} session={privateNamed('09:15', 'Sauna & Ice Private')} />
+      <InRoom width={640} session={privateNamed('10:30', 'Contrast Therapy Private')} />
+      <InRoom width={640} session={samplePublic(SAMPLE_TODAY, '11:45', { service: 'Contrast Therapy Evening' })} />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    await document.fonts.ready
+    const rows = [...canvasElement.querySelectorAll<HTMLElement>('[data-book="session"]')]
+    await expect(rows).toHaveLength(4)
+    const read = rows.map((row) => {
+      const [, , service, , price] = [...row.querySelectorAll<HTMLElement>('p')] as [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement]
+      const [name, cost] = [inkOf(service), inkOf(price)]
+      // A name is one line, or wraps onto a second inside its column.
+      return { name: service.textContent, price: price.textContent, column: Math.round(box(service.parentElement as HTMLElement).width), wraps: linesOf(service) > 1, room: cost.left - name.right, inColumn: name.right <= box(service.parentElement as HTMLElement).right + 0.5 }
+    })
+    await expect(read.map((row) => [row.name, row.price, row.column, row.wraps, row.inColumn])).toEqual([
+      ['Contrast Private', '£170', 137, false, true],
+      ['Sauna & Ice Private', '£170', 137, false, true],
+      ['Contrast Therapy Private', '£170', 137, true, true],
+      ['Contrast Therapy Evening', '£15', 137, true, true],
+    ])
+    for (const row of read) await expect(row.room).toBeGreaterThanOrEqual(24)
   },
 }

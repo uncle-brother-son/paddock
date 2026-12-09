@@ -27,10 +27,16 @@ const FIRST = 'min-w-0 flex-1 text-label-12 text-text-primary @min-[640px]:flex-
 // On one line the second words may wrap inside their column, so words longer than Figma's never run over the next column.
 const SECOND = 'text-copy-12 whitespace-nowrap text-text-muted-primary @min-[640px]:whitespace-normal'
 
-/** Figma's column widths on one line: the time's is 100 (no step of the spacing scale), the price's 160. */
+/**
+ * Figma's column widths on one line: the time's is 100 (no step of the spacing scale), the price's 160.
+ * W93a (WQ235): the price's column has 24px inside its left edge (its 160 unchanged), so a name that fills the
+ * service's column to its end never touches the price beside it (seen live on a private row, "PRIVATE" against
+ * "£170"). Public and private rows and the loading row share the column, so all three have it. The price's words
+ * therefore start 24px further right than Figma's row draws them: 136 from the stepper, not 160.
+ */
 const TIME = '@min-[640px]:w-[100px] @min-[640px]:shrink-0'
 const SERVICE = '@min-[640px]:min-w-0 @min-[640px]:flex-1'
-const PRICE = '@min-[640px]:w-160 @min-[640px]:shrink-0'
+const PRICE = '@min-[640px]:w-160 @min-[640px]:shrink-0 @min-[640px]:pl-24'
 
 function Details({ children }: { children: ReactNode }) {
   // On one line the three pairs are the row's own columns.

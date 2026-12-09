@@ -143,6 +143,17 @@ export const SESSIONS_NOT_READ = 'We couldn’t load the sessions. Please try ag
 /** W87: Figma "Day=in bag" (1174:13281; WQ116): a day that has a session in the bag already. */
 export const DAY_IN_BAG = 'You have an active booking for this day. We only allow one booking per person per day. Select another day or view your bag to review this booking.'
 
+// --- The account bar under the calendar (Figma "AccountBar", 1150:11972).
+
+/** State=Signed out. */
+export const ACCOUNT_BAR_LOG_IN = 'Member? Log in to use your credits.'
+
+/**
+ * W93a (WQ233): State=Signed in, as drawn ("Logged in as Wayne"): the customer's first name, as the account's
+ * greeting has it. Not drawn: a customer with no first name held is named by their email.
+ */
+export const loggedInAs = (me: { firstName: string; email: string }): string => `Logged in as ${me.firstName.trim() || me.email}`
+
 // --- The session chosen, and "Your booking" (Figma "BookingSummary", 1178:20011, the non-member scenarios).
 
 /** The session a visitor pressed Book on, with how many people and W77a's price for them. */

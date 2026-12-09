@@ -10,7 +10,7 @@ type TextLinkProps = {
    * keeps its paragraph's type and is underlined, with the same colours.
    */
   size?: 14 | 12 | 'text'
-  /** Opens in a new tab. Left out, the link opens in the same one, an outside address too. */
+  /** Opens in a new tab. WQ232 (W93a): a link to another site always does (SiteLink); this is for a page of the site that should. */
   newTab?: boolean
   /**
    * W91b (WQ189's treatment, as Confirm's presses have it): a link inside Sanity's running text. The keyboard's ring

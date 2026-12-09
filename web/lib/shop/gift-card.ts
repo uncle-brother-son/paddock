@@ -108,6 +108,24 @@ export function firstChoice(view: Pick<GiftCardView, 'amounts' | 'other'>): Amou
   return view.other ? { kind: 'other', typed: '' } : null
 }
 
+/**
+ * WQ231 (W93a): the Other amounts a format takes. Only a Digital card takes one: a Physical card is sold at the
+ * presets alone, so it has no Other chip whatever its type allows.
+ */
+export const otherFor = (view: Pick<GiftCardView, 'other'>, format: GiftCardFormat): OtherAmountLimits | null => (format === 'digital' ? view.other : null)
+
+/**
+ * WQ231 (W93a): what is chosen as the format shows it. The customer's pick, unless the format can't take it (Other,
+ * on a Physical card) or nothing is picked: then what that format opens on (the lowest preset; a Physical card of a
+ * type with no presets has nothing to choose). The pick itself is kept, so Other and what was typed are there again
+ * on Digital.
+ */
+export function choiceFor(picked: AmountChoice, view: Pick<GiftCardView, 'amounts' | 'other'>, format: GiftCardFormat): AmountChoice {
+  const other = otherFor(view, format)
+  if (picked === null || (picked.kind === 'other' && other === null)) return firstChoice({ amounts: view.amounts, other })
+  return picked
+}
+
 /** The amount field's prompt, as drawn, and what it says when Add to bag is pressed with nothing typed. */
 export const OTHER_PROMPT = 'Enter an amount'
 

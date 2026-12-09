@@ -14,6 +14,7 @@ import { readAvailability } from '@/lib/shop/availability'
 import { addToBag, productDetail, thisPage, type BagPicture } from '@/lib/shop/bag'
 import {
   amountOf,
+  choiceFor,
   firstChoice,
   FORMAT_LABELS,
   GIFT_CARD_FORMATS,
@@ -21,6 +22,7 @@ import {
   missingLabel,
   NO_RECIPIENT,
   OTHER_PROMPT,
+  otherFor,
   priceShown,
   recipientWrong,
   type GiftCardFormat,
@@ -280,6 +282,9 @@ function EventBox({ event, readLive = readEventAvailability }: EventCallToAction
  *   amount, and what was typed for a recipient.
  * - Other's amount is checked as it is typed (W76a's one rule: whole pounds, within the type's limits), its words
  *   under the field in the Input's error state.
+ * - WQ231 (W93a): Other is for a Digital card only. A Physical card has no Other chip; switched to Physical with
+ *   Other chosen, the lowest preset is the one chosen (and what the price line and Add to bag take), and Other with
+ *   what was typed is there again on Digital unless a preset was picked meanwhile (lib/shop/gift-card.ts, `choiceFor`).
  * - Add to bag sends the type, how it is sent, the amount and, for a digital gift, the recipient and message to the
  *   one `addToBag()` seam. With something missing (no amount, an Other it can't take, a gift with no name or no
  *   email) it adds nothing: each field concerned says what it needs, and the first of them takes focus. While
@@ -287,7 +292,10 @@ function EventBox({ event, readLive = readEventAvailability }: EventCallToAction
  *   button's name stays "Add to bag".
  */
 function GiftCardBox({ giftCard, format, onFormat }: GiftCardCallToAction) {
-  const [choice, setChoice] = useState(() => firstChoice(giftCard))
+  // The customer's own pick, kept across the switch; what is chosen is that as the format shows it (WQ231).
+  const [picked, setChoice] = useState(() => firstChoice(giftCard))
+  const other = otherFor(giftCard, format)
+  const choice = choiceFor(picked, giftCard, format)
   const [sending, setSending] = useState(false)
   const [recipient, setRecipient] = useState<Recipient>(NO_RECIPIENT)
   // Add to bag was pressed with something missing: from then on each field says what it needs until it has it.
@@ -296,7 +304,7 @@ function GiftCardBox({ giftCard, format, onFormat }: GiftCardCallToAction) {
   const nameField = useRef<HTMLInputElement>(null)
   const emailField = useRef<HTMLInputElement>(null)
 
-  const amount = amountOf(choice, giftCard.other)
+  const amount = amountOf(choice, other)
   // Only a digital card goes to someone else by email: a physical one is posted or collected by the buyer.
   const gift = format === DIGITAL && sending
   const recipientIs = gift ? recipientWrong(recipient) : NOTHING_WRONG
@@ -342,7 +350,7 @@ function GiftCardBox({ giftCard, format, onFormat }: GiftCardCallToAction) {
 
       <Toggle label="How it is sent" name="format" value={format} options={FORMAT_OPTIONS} onChange={onFormat} className="self-start" />
 
-      {nothingToBuy ? null : <AmountField amounts={giftCard.amounts} other={giftCard.other !== null} choice={choice} onChoice={setChoice} wrong={amountWrong} fieldRef={amountField} />}
+      {nothingToBuy ? null : <AmountField amounts={giftCard.amounts} other={other !== null} choice={choice} onChoice={setChoice} wrong={amountWrong} fieldRef={amountField} />}
 
       {format === DIGITAL ? (
         <SendToRecipientToggle

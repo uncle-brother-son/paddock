@@ -64,8 +64,10 @@ type BookSessionsProps = {
  * list's place, the card the no-sessions one is (Surface/Card, 8px round, 16px at its left) with Figma's words and
  * "View your bag" (Button Type=secondary) at its right; on a phone the button is under the words, the card's width.
  *
+ * W93a (WQ233): signed in, the bar under the calendar is "Logged in as" with Log out (AccountBar).
+ *
  * Not built yet (WQ64; each waits for sign-in or the account):
- * - Member=yes: the bar under the calendar becomes "Logged in as" with Log out, and a row carries the member's line;
+ * - Member=yes: a row carries the member's line;
  * - Day=booked (1180:20312): the in-bag card with "View booking";
  * - Step=move (1174:13345): a "Moving your booking" card above the list, and each row's button reads "Move here".
  */

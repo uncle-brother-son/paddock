@@ -3,6 +3,7 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { OverlayTexture } from '@/components/ui/media/Overlay'
+import { bagStore } from '@/lib/shop/bag'
 import { formatLines } from '@/lib/shop/gift-card'
 import { fulfilmentLines } from '@/lib/shop/product'
 
@@ -42,6 +43,9 @@ const gap = (above: Element, below: Element) => Math.round(box(below).top - box(
 /** The chip drawn for a radio button: the label round it. */
 const chipOf = (radio: HTMLElement) => radio.parentElement as HTMLElement
 const fieldError = (field: HTMLElement) => field.closest('[data-field]')?.querySelector('[data-field-error]') as HTMLElement | null
+/** The amounts' chips, by what each is called. */
+const amountChips = (canvas: ReturnType<typeof within>) => within(canvas.getByRole('radiogroup', { name: 'Amount' })).getAllByRole('radio').map((chip) => chip.getAttribute('aria-label'))
+const emptyBag = () => bagStore.setState({ items: [], added: null })
 
 /**
  * Figma "Gift card digital" (1684:41964). The gallery fills the window's left half to the end of the grid's 12th
@@ -129,6 +133,8 @@ export const Physical: Story = {
     await expect(canvas.getByRole('radio', { name: 'Physical' })).toBeChecked()
     await expect(part(canvasElement, 'price').textContent).toBe('£15')
     await expect(canvas.getByRole('radio', { name: '£15' })).toBeChecked()
+    // WQ231 (W93a): a Physical card is sold at the presets alone: no Other chip, though the type allows Other.
+    await expect(amountChips(canvas)).toEqual(['£15', '£30', '£60', '£90', '£150'])
     await expect(canvas.queryByRole('checkbox')).toBeNull()
     await expect(part(canvasElement, 'recipient')).toBeNull()
     // The button follows the amounts directly, 32px under.
@@ -376,6 +382,71 @@ export const MessageCounterNearZero: Story = {
     await userEvent.type(message, 'cde')
     await expect((message as HTMLTextAreaElement).value).toHaveLength(150)
     await expect(canvas.getByText('0 characters left')).toBeVisible()
+  },
+}
+
+/**
+ * WQ231 (W93a): Other is for a Digital card only. With Other chosen and £200 typed, Physical has no Other chip and no
+ * amount field: the lowest preset is the one chosen, on the price line, and it is what Add to bag takes. Back on
+ * Digital, Other and what was typed are there again; a preset picked on Physical is kept instead. None of this is
+ * drawn (Figma's Physical frame draws no Other chosen).
+ */
+export const OtherThenPhysical: Story = {
+  name: 'Other chosen, then Physical: no Other on a physical card',
+  globals: { viewport: { value: 'desktop', isRotated: false } },
+  beforeEach: () => {
+    emptyBag()
+    return emptyBag
+  },
+  play: async ({ canvas, canvasElement }) => {
+    await expect(amountChips(canvas)).toEqual(['£15', '£30', '£60', '£90', '£150', 'Other'])
+    await userEvent.click(canvas.getByRole('radio', { name: 'Other' }))
+    await userEvent.type(canvas.getByRole('textbox', { name: 'Enter an amount' }), '200')
+    await expect(part(canvasElement, 'price').textContent).toBe('£200')
+
+    await userEvent.click(canvas.getByRole('radio', { name: 'Physical' }))
+    await expect(amountChips(canvas)).toEqual(['£15', '£30', '£60', '£90', '£150'])
+    await expect(canvas.queryByRole('textbox')).toBeNull()
+    await expect(canvas.getByRole('radio', { name: '£15' })).toBeChecked()
+    await expect(part(canvasElement, 'price').textContent).toBe('£15')
+    // The button has nothing missing to say, and takes the preset shown: never what was typed for Other.
+    const button = canvas.getByRole('button', { name: 'Add to bag' })
+    await expect(button.querySelector('[data-label]')).toBeNull()
+    await userEvent.click(button)
+    await expect(bagStore.getState().items).toMatchObject([{ kind: 'gift_card', format: 'physical', amount: '15.00' }])
+
+    await userEvent.click(canvas.getByRole('radio', { name: 'Digital' }))
+    await expect(canvas.getByRole('radio', { name: 'Other' })).toBeChecked()
+    await expect(canvas.getByRole('textbox', { name: 'Enter an amount' })).toHaveValue('£200')
+    await expect(part(canvasElement, 'price').textContent).toBe('£200')
+
+    // A preset picked on Physical is the customer's pick from then on.
+    await userEvent.click(canvas.getByRole('radio', { name: 'Physical' }))
+    await userEvent.click(canvas.getByRole('radio', { name: '£60' }))
+    await userEvent.click(canvas.getByRole('radio', { name: 'Digital' }))
+    await expect(canvas.getByRole('radio', { name: '£60' })).toBeChecked()
+    await expect(canvas.queryByRole('textbox')).toBeNull()
+    await expect(part(canvasElement, 'price').textContent).toBe('£60')
+  },
+}
+
+/**
+ * WQ231 (W93a): a type with no presets is sold by Other alone, so as a Physical card it has nothing to choose: no
+ * amounts, and the button reads Unavailable. As a Digital card it opens on Other, its field ready.
+ */
+export const NoPresets: Story = {
+  name: 'A type with no presets: Other on Digital, nothing to buy on Physical',
+  globals: { viewport: { value: 'desktop', isRotated: false } },
+  args: { view: { ...SAMPLE_GIFT_CARD, amounts: [] } },
+  play: async ({ canvas, canvasElement }) => {
+    await expect(amountChips(canvas)).toEqual(['Other'])
+    await expect(canvas.getByRole('textbox', { name: 'Enter an amount' })).toHaveValue('')
+    await userEvent.click(canvas.getByRole('radio', { name: 'Physical' }))
+    await expect(part(canvasElement, 'amount')).toBeNull()
+    await expect(canvas.getByRole('button', { name: 'Unavailable' })).toBeDisabled()
+    await userEvent.click(canvas.getByRole('radio', { name: 'Digital' }))
+    await expect(canvas.getByRole('radio', { name: 'Other' })).toBeChecked()
+    await expect(canvas.getByRole('button', { name: 'Add to bag' })).toBeEnabled()
   },
 }
 

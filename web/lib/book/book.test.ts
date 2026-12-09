@@ -6,6 +6,7 @@ import answers from '@/lib/sanity/sample-answers.json'
 
 import { bookingDaysAddress, bookingDaysFrom, bookingQuoteAddress, bookingQuoteFrom, sessionsAddress, sessionsFrom, type BookingQuote, type DaySessions, type PrivateSession, type PublicSession } from './api'
 import {
+  ACCOUNT_BAR_LOG_IN,
   addDays,
   addMonths,
   bookingSummary,
@@ -13,6 +14,7 @@ import {
   dayName,
   groupFor,
   groupLine,
+  loggedInAs,
   londonToday,
   monthOf,
   monthTitle,
@@ -431,6 +433,27 @@ describe('where the panel gets things from, and where it sends them', () => {
     expect(accountBar).toContain("import { signIn } from '@/lib/frame/sign-in'")
     expect(accountBar).toContain('<SecondaryButton onClick={() => signIn()}>Log in</SecondaryButton>')
     expect(source('components/modules/booking/BookSessions.tsx')).toContain('<AccountBar />')
+  })
+
+  it('W93a (WQ233): the account bar reads who is signed in from the frame, as the panel does, and Log out is the frame’s own', () => {
+    const accountBar = source('components/components/booking/AccountBar.tsx')
+    expect(accountBar).toContain("import { useAccount } from '@/components/frame/useAccount'")
+    expect(accountBar).toContain('const { state, logOut } = useAccount()')
+    expect(accountBar).toContain("const me = state.status === 'signed_in' ? state.me : null")
+    // One button in both states (the same place in the bar), so the keyboard's focus stays on it as it changes.
+    expect(accountBar).toContain('{me ? <SecondaryButton onClick={() => void logOut()}>Log out</SecondaryButton> : <SecondaryButton onClick={() => signIn()}>Log in</SecondaryButton>}')
+    // No session is ended anywhere but the frame's Log out.
+    expect(accountBar).not.toMatch(/signOutHere|supabase/i)
+    // The panel reads the same state for Book now.
+    expect(source('components/modules/booking/BookingPanel.tsx')).toContain("const signedIn = useAccount().state.status === 'signed_in'")
+  })
+
+  it('W93a (WQ233): the bar’s words, as drawn: the first name; with none held, the email', () => {
+    expect(ACCOUNT_BAR_LOG_IN).toBe('Member? Log in to use your credits.')
+    expect(loggedInAs({ firstName: 'Wayne', email: 'wayne@example.com' })).toBe('Logged in as Wayne')
+    expect(loggedInAs({ firstName: ' Wayne ', email: 'wayne@example.com' })).toBe('Logged in as Wayne')
+    expect(loggedInAs({ firstName: '', email: 'someone@example.com' })).toBe('Logged in as someone@example.com')
+    expect(loggedInAs({ firstName: '  ', email: 'someone@example.com' })).toBe('Logged in as someone@example.com')
   })
 
   it('opening adds a history step for the same address, closing goes back from it, and at /book closing changes the address to / (WQ64)', () => {

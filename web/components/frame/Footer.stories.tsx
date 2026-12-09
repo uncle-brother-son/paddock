@@ -29,8 +29,13 @@ export const Global: Story = {
     await expect(groups).toHaveLength(4)
     // Figma: the groups start at 32, 370, 724 and 1078px of 1440 (the page grid's columns 1, 7, 13 and 19).
     await expect(groups.map(left)).toEqual([32, 370, 724, 1078])
-    await expect(within(groups[0]!).getAllByRole('link').map((link) => link.textContent)).toEqual(['TikTok', 'Instagram', 'Facebook'])
-    await expect(canvas.getByRole('link', { name: 'Instagram' }).getAttribute('target')).toBeNull()
+    // W93a (WQ232): a link to another site opens a new tab (no opener, no referrer) and says so in its name, in
+    // words only a screen reader gets: what is seen is the editor's own label. A page of the site's stays in this tab.
+    await expect(within(groups[0]!).getAllByRole('link').map((link) => link.textContent)).toEqual(['TikTok (opens in a new tab)', 'Instagram (opens in a new tab)', 'Facebook (opens in a new tab)'])
+    const instagram = canvas.getByRole('link', { name: 'Instagram (opens in a new tab)' })
+    await expect([instagram.getAttribute('target'), instagram.getAttribute('rel'), instagram.firstChild?.textContent]).toEqual(['_blank', 'noopener noreferrer', 'Instagram'])
+    const own = within(groups[1]!).getAllByRole('link')[0]!
+    await expect([own.getAttribute('href')?.startsWith('/'), own.getAttribute('target'), own.querySelector('.sr-only')]).toEqual([true, null, null])
     // The newsletter card: eight columns, centred (488px in, 464px wide).
     const newsletter = canvas.getByRole('region', { name: 'Newsletter' })
     await expect([left(newsletter), Math.round(newsletter.getBoundingClientRect().width)]).toEqual([488, 464])
@@ -96,7 +101,7 @@ export const GlobalInDark: Story = {
     const footer = canvasElement.querySelector('footer') as HTMLElement
     await expect(footer.dataset.theme).toBe('dark')
     // Its links are the mode's own Text/Primary (the colour a Dark section gives its words), and it stands on the mode's surface.
-    await expect(getComputedStyle(canvas.getByRole('link', { name: 'Instagram' })).color).toBe(getComputedStyle(footer).color)
+    await expect(getComputedStyle(canvas.getByRole('link', { name: 'Instagram (opens in a new tab)' })).color).toBe(getComputedStyle(footer).color)
     await expect(getComputedStyle(footer).backgroundColor).not.toBe(getComputedStyle(footer).color)
     await expect(canvas.getByRole('region', { name: 'Newsletter' })).toBeVisible()
   },

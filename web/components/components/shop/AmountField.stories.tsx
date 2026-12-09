@@ -3,19 +3,25 @@ import { useState } from 'react'
 import { expect, userEvent, within } from 'storybook/test'
 
 import { SAMPLE_GIFT_CARD } from '@/components/shop/sample-shop'
-import { amountOf, type AmountChoice } from '@/lib/shop/gift-card'
+import { amountOf, choiceFor, otherFor, type AmountChoice, type GiftCardFormat } from '@/lib/shop/gift-card'
 
 import { AmountField } from './AmountField'
 
 const LIMITS = SAMPLE_GIFT_CARD.other
 
-/** The piece with its choice kept, as the Gift Card page keeps it: what is wrong is W76a's rule on what is typed. */
-function Kept({ start, other = true }: { start: AmountChoice; other?: boolean }) {
-  const [choice, setChoice] = useState<AmountChoice>(start)
+/**
+ * The piece with its choice kept, as the Gift Card page keeps it: what is wrong is W76a's rule on what is typed.
+ * WQ231 (W93a): `format` is how the card is sent, which decides whether Other is offered, as on the page (`otherFor`,
+ * `choiceFor`); `other` false is a type with Other switched off.
+ */
+function Kept({ start, other = true, format = 'digital' }: { start: AmountChoice; other?: boolean; format?: GiftCardFormat }) {
+  const [picked, setChoice] = useState<AmountChoice>(start)
+  const view = { amounts: SAMPLE_GIFT_CARD.amounts, other: other ? LIMITS : null }
+  const [limits, choice] = [otherFor(view, format), choiceFor(picked, view, format)]
   return (
     // The details' width on a desktop: 7 columns of the grid.
     <div className="max-w-[405px]">
-      <AmountField amounts={SAMPLE_GIFT_CARD.amounts} other={other} choice={choice} onChoice={setChoice} wrong={amountOf(choice, LIMITS).wrong} />
+      <AmountField amounts={view.amounts} other={limits !== null} choice={choice} onChoice={setChoice} wrong={amountOf(choice, limits).wrong} />
     </div>
   )
 }
@@ -125,6 +131,45 @@ export const OtherWrong: Story = {
     await userEvent.clear(field)
     await userEvent.type(field, '20')
     await expect(canvasElement.querySelector('[data-field-error]')).toBeNull()
+  },
+}
+
+const chipsOf = (canvas: ReturnType<typeof within>) => within(canvas.getByRole('radiogroup', { name: 'Amount' })).getAllByRole('radio').map((chip) => [chip.getAttribute('aria-label'), (chip as HTMLInputElement).checked])
+
+/** WQ231 (W93a): a Digital card of a type that allows Other: the presets and Other. */
+export const DigitalCard: Story = {
+  name: 'A digital card: Other offered',
+  args: { format: 'digital' },
+  play: async ({ canvas }) => {
+    await expect(chipsOf(canvas)).toEqual([['£15', true], ['£30', false], ['£60', false], ['£90', false], ['£150', false], ['Other', false]])
+    await userEvent.click(canvas.getByRole('radio', { name: 'Other' }))
+    await expect(canvas.getByRole('textbox', { name: 'Enter an amount' })).toBeVisible()
+  },
+}
+
+/**
+ * WQ231 (W93a): a Physical card of the same type: the presets alone, in the same rows of three (the sixth place left
+ * empty), the lowest chosen, and no amount field.
+ */
+export const PhysicalCard: Story = {
+  name: 'A physical card: no Other',
+  args: { format: 'physical' },
+  play: async ({ canvas }) => {
+    await expect(chipsOf(canvas)).toEqual([['£15', true], ['£30', false], ['£60', false], ['£90', false], ['£150', false]])
+    const boxes = canvas.getAllByRole('radio').map((chip) => box(chipOf(chip)))
+    await expect(boxes.map((one) => Math.round(one.width))).toEqual([132, 132, 132, 132, 132])
+    await expect([Math.round(boxes[3]!.top - boxes[0]!.bottom), Math.round(boxes[3]!.left - boxes[0]!.left)]).toEqual([4, 0])
+    await expect(canvas.queryByRole('textbox')).toBeNull()
+  },
+}
+
+/** WQ231 (W93a): Other picked (on Digital), shown as a Physical card: the lowest preset chosen, no field, no Other. */
+export const PhysicalCardOtherPicked: Story = {
+  name: 'A physical card, Other picked before: the lowest preset chosen',
+  args: { format: 'physical', start: { kind: 'other', typed: '200' } },
+  play: async ({ canvas }) => {
+    await expect(chipsOf(canvas)).toEqual([['£15', true], ['£30', false], ['£60', false], ['£90', false], ['£150', false]])
+    await expect(canvas.queryByRole('textbox')).toBeNull()
   },
 }
 

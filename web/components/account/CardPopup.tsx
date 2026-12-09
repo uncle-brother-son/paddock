@@ -157,9 +157,9 @@ export function CardPopup({ open, mode, pay = null, recurring, calls, seam = STR
   /** The card is being saved, or the payment taken. */
   const [working, setWorking] = useState(false)
   /**
-   * The opening the popup now holds (null: never opened, or slid shut since): which one (so each is made afresh), and
-   * the popup it was opened as (a card saved from Add card makes the page's popup Update card as this one slides away;
-   * W92i: a renewal paid is no longer one to pay), so what it is for never changes under an opening.
+   * The popup's latest opening (null: never opened): which one (so each is made afresh), and the popup it was opened
+   * as (a card saved from Add card makes the page's popup Update card as this one slides away; W92i: a renewal paid is
+   * no longer one to pay), so what it is for never changes under an opening.
    */
   const [turn, setTurn] = useState<({ count: number } & CardPopupTurn) | null>(open ? { count: 1, mode, pay } : null)
   // Opened again, it starts afresh (state adjusted as the popup is drawn: React's way for a change of what it is given).
@@ -168,6 +168,15 @@ export function CardPopup({ open, mode, pay = null, recurring, calls, seam = STR
     setWasOpen(open)
     if (open) setTurn((last) => ({ count: (last?.count ?? 0) + 1, mode, pay }))
   }
+  /**
+   * The last opening that has slid shut: what it held is gone. W93a item 0: kept apart from `turn`, which is set only
+   * as the popup is drawn. The end of a slide used to empty `turn` itself, and a slide also ends while the popup is
+   * shut and empty (shut, it waits the window's height down, so a window resized or a phone's toolbar hiding moves
+   * it): that left a change of nothing waiting on `turn`, and React, drawing the next press ahead of it, then dropped
+   * the opening that drawing had just set, so the popup opened with only its title and Close, every time.
+   */
+  const [slidShut, setSlidShut] = useState(0)
+  const held = turn && turn.count > slidShut ? turn : null
 
   const close = () => {
     if (!working) onClose()
@@ -197,13 +206,13 @@ export function CardPopup({ open, mode, pay = null, recurring, calls, seam = STR
           className={`mx-16 mt-80 mb-16 duration-long ease-smooth md:m-auto md:w-[576px] ${open ? 'visible translate-y-0 transition-[translate]' : 'invisible translate-y-[100dvh] transition-[translate,visibility]'}`}
           // Slid shut, what it held goes (Stripe's fields with whatever was typed in them, the wallets' buttons).
           onTransitionEnd={(event) => {
-            if (!open && event.target === event.currentTarget) setTurn(null)
+            if (!open && turn && event.target === event.currentTarget) setSlidShut(turn.count)
           }}
         >
-          <div data-theme="dark" data-card-popup="modal" data-mode={turn?.mode ?? mode} className="flex flex-col gap-32 rounded-s bg-surface-primary p-16">
+          <div data-theme="dark" data-card-popup="modal" data-mode={held?.mode ?? mode} className="flex flex-col gap-32 rounded-s bg-surface-primary p-16">
             <div className="flex items-center justify-between gap-16">
               <h2 id={titleId} className="text-label-12 text-text-primary">
-                {cardPopupWords(turn?.mode ?? mode).title}
+                {cardPopupWords(held?.mode ?? mode).title}
               </h2>
               {/* Figma's CloseButton, as the toast's: 12px tall, the MenuButton centred in it (its padding reaching above and below). */}
               <div className="flex h-12 shrink-0 items-center">
@@ -213,13 +222,13 @@ export function CardPopup({ open, mode, pay = null, recurring, calls, seam = STR
                 </button>
               </div>
             </div>
-            {turn ? (
+            {held ? (
               <CardPopupBody
-                key={turn.count}
+                key={held.count}
                 open={open}
-                mode={turn.mode}
+                mode={held.mode}
                 // Only with somewhere to say it was paid (the props give the two together).
-                pay={onPaid ? turn.pay : null}
+                pay={onPaid ? held.pay : null}
                 recurring={recurring}
                 calls={calls}
                 seam={seam}

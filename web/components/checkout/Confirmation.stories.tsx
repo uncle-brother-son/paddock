@@ -152,7 +152,8 @@ export const Guest: Story = {
       'Bring swimwear and a water bottle. Towels and robes can be hired.',
       'Your guests need to sign their waiver before they arrive. We’ve emailed each of them a link.',
     ])
-    const map = canvas.getByRole('link', { name: 'The Paddock, Old Town, Hebden Bridge, HX7 8SW' })
+    // W93a (WQ232): a link that opens a new tab says so in its name (hidden words, heard by a screen reader).
+    const map = canvas.getByRole('link', { name: 'The Paddock, Old Town, Hebden Bridge, HX7 8SW (opens in a new tab)' })
     await expect([map.getAttribute('target'), map.getAttribute('rel')]).toEqual(['_blank', 'noopener noreferrer'])
     await expect(map.getAttribute('href')).toBe('https://www.google.com/maps/search/?api=1&query=The%20Paddock%2C%20Old%20Town%2C%20Hebden%20Bridge%2C%20HX7%208SW')
     // Save your details: the card, whose button opens sign-in with the guest's email (WQ132).

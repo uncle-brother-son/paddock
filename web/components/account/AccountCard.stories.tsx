@@ -1424,6 +1424,59 @@ export const Closing: Story = {
   },
 }
 
+/**
+ * The shut popup's own slide runs and ends, as it does whenever the window's height changes: shut, it waits the
+ * window's height down (100dvh), so a window resized, or a phone's toolbar hiding as the page is scrolled, moves it.
+ * Moved here by hand and let go, so the browser runs the real slide each way and says when each has ended.
+ */
+async function movedWhileShut(popup: HTMLElement) {
+  for (const place of ['0 50dvh', '']) {
+    const ended = new Promise((done) => popup.addEventListener('transitionend', done, { once: true }))
+    popup.style.translate = place
+    await ended
+  }
+  // React hears of the end after the popup's own listener: by the next frame both have.
+  await new Promise((frame) => requestAnimationFrame(frame))
+}
+
+/**
+ * W93a item 0 (found live, 9 Dec): the popup opened with only its title and Close, every time, once the window's
+ * height had changed while it was shut. Here the shut popup moves and settles, then the press: the popup holds its
+ * line, the ways to give a card with the card's fields, and Save card. Closed, moved again and opened again, it still
+ * does. Left open, for the a11y check.
+ */
+async function wholeAfterAMove(canvasElement: HTMLElement, name: string) {
+  await within(canvasElement).findByRole('button', { name })
+  await movedWhileShut(popupOf(canvasElement))
+  for (let opening = 1; opening <= 2; opening += 1) {
+    const popup = await opened(canvasElement, name)
+    await within(popup).findByRole('radio', { name: 'Google Pay' })
+    await expect(partNames(popup)).toEqual([null, 'line', 'methods', 'buttons'])
+    await expect(fieldsOf(popup)).toEqual(FIELDS)
+    await expect(saveButton(popup)).toBeVisible()
+    await expect(world.stripe.made).toEqual({ apple_pay: opening, google_pay: opening })
+    if (opening === 2) break
+    await userEvent.click(within(popup).getByRole('button', { name: 'Close' }))
+    await slidAway(popup)
+    await movedWhileShut(popup)
+  }
+}
+
+export const WholeAfterAMove: Story = {
+  name: 'Opened after the window’s height changed: the popup whole, and again once closed',
+  ...on('details'),
+  beforeEach: fresh(),
+  play: async ({ canvasElement }) => wholeAfterAMove(canvasElement, 'Replace card'),
+}
+
+/** The same on a phone, where the toolbar hiding as the page is scrolled changes the window's height. */
+export const WholeAfterAMoveMobile: Story = {
+  name: 'Opened after the window’s height changed, on a phone',
+  ...on('details', 'mobile'),
+  beforeEach: fresh(),
+  play: async ({ canvasElement }) => wholeAfterAMove(canvasElement, 'Replace card'),
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // From the Membership card and the Dashboard
 
@@ -1589,6 +1642,22 @@ export const FromDashboardFailed: Story = {
     await expect(PAY_CALL).not.toHaveBeenCalled()
     await slidAway(popup)
   },
+}
+
+/** W93a item 0: the same popup from the Membership card, after the window's height changed. */
+export const WholeAfterAMoveMembership: Story = {
+  name: 'Opened after the window’s height changed, from the Membership card',
+  ...on('membership'),
+  beforeEach: fresh(),
+  play: async ({ canvasElement }) => wholeAfterAMove(canvasElement, 'Update card (••••1234)'),
+}
+
+/** W93a item 0: and from the Dashboard's Card expiring. */
+export const WholeAfterAMoveDashboard: Story = {
+  name: 'Opened after the window’s height changed, from the Dashboard',
+  ...on('dashboard'),
+  beforeEach: fresh(),
+  play: async ({ canvasElement }) => wholeAfterAMove(canvasElement, 'Replace card'),
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

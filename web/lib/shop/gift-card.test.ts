@@ -9,6 +9,7 @@ import { fulfilmentLines } from './product'
 import {
   amountOf,
   charactersLeft,
+  choiceFor,
   filledTerms,
   firstChoice,
   formatLines,
@@ -16,6 +17,7 @@ import {
   giftCardAddress,
   giftCardFormat,
   missingLabel,
+  otherFor,
   priceShown,
   recipientWrong,
   SHIPPING_TAB,
@@ -76,6 +78,31 @@ describe('the amount (item 2)', () => {
     expect(firstChoice({ amounts: AMOUNTS, other: LIMITS })).toEqual({ kind: 'preset', amount: '15.00' })
     expect(firstChoice({ amounts: [], other: LIMITS })).toEqual({ kind: 'other', typed: '' })
     expect(firstChoice({ amounts: [], other: null })).toBeNull()
+  })
+  it('WQ231: only a Digital card takes an Other amount, whatever its type allows', () => {
+    expect(otherFor({ other: LIMITS }, 'digital')).toEqual(LIMITS)
+    expect(otherFor({ other: LIMITS }, 'physical')).toBeNull()
+    expect(otherFor({ other: null }, 'digital')).toBeNull()
+    expect(otherFor({ other: null }, 'physical')).toBeNull()
+  })
+  it('WQ231: Other picked, a Physical card shows the lowest preset chosen; the pick is there again on Digital', () => {
+    const view = { amounts: AMOUNTS, other: LIMITS }
+    const picked = { kind: 'other', typed: '75' } as const
+    expect(choiceFor(picked, view, 'digital')).toBe(picked)
+    expect(choiceFor(picked, view, 'physical')).toEqual({ kind: 'preset', amount: '15.00' })
+    // What Add to bag takes on a Physical card is that preset, never what was typed for Other.
+    expect(amountOf(choiceFor(picked, view, 'physical'), otherFor(view, 'physical'))).toEqual({ amount: '15.00', wrong: null, empty: false })
+    // A preset is the same on both.
+    const preset = { kind: 'preset', amount: '30.00' } as const
+    expect([choiceFor(preset, view, 'digital'), choiceFor(preset, view, 'physical')]).toEqual([preset, preset])
+  })
+  it('WQ231: a type with no presets has nothing to choose as a Physical card, and opens on Other as a Digital one', () => {
+    const view = { amounts: [], other: LIMITS }
+    expect(choiceFor(firstChoice(view), view, 'physical')).toBeNull()
+    expect(choiceFor(firstChoice(view), view, 'digital')).toEqual({ kind: 'other', typed: '' })
+    // Opened as Physical (nothing picked), then switched: Digital opens on what it would have.
+    expect(choiceFor(null, view, 'digital')).toEqual({ kind: 'other', typed: '' })
+    expect(choiceFor(null, { amounts: AMOUNTS, other: LIMITS }, 'physical')).toEqual({ kind: 'preset', amount: '15.00' })
   })
   it("a preset is its own amount, W76a's text untouched", () => {
     expect(amountOf({ kind: 'preset', amount: '30.00' }, LIMITS)).toEqual({ amount: '30.00', wrong: null, empty: false })

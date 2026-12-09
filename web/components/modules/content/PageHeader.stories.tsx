@@ -47,8 +47,9 @@ const drawnAsFigma = async (canvasElement: HTMLElement) => {
 }
 
 /**
- * Device=desktop, Type=split (1460:12634): 240px above and below; the title at the grid's left, 8px in (24), and
- * the intro in its right half (from 724, 692 wide), the buttons 80px under the intro.
+ * Device=desktop, Type=split (1460:12634): 240px above; the title at the grid's left, 8px in (24), and the intro in
+ * its right half (from 724, 692 wide), the buttons 80px under the intro. W93a (WQ234): below, 24% of the window's
+ * height, where Figma draws 240px: 216px in this 1440 by 900 window.
  */
 export const DesktopSplit: Story = {
   name: 'Device=desktop, Type=split',
@@ -58,7 +59,9 @@ export const DesktopSplit: Story = {
     await expect(getComputedStyle(text).fontSize).toBe('24px')
     await expect([near(box(title).left), near(box(title).top - box(section).top)]).toEqual([24, 240])
     await expect([near(box(text).left), near(box(text).width), near(box(text).top - box(section).top)]).toEqual([724, 692, 240])
-    await expect([near(box(buttons).left), near(box(buttons).top - box(text).bottom), near(box(section).bottom - box(buttons).bottom)]).toEqual([724, 80, 240])
+    await expect([window.innerWidth, window.innerHeight]).toEqual([1440, 900])
+    await expect([near(box(buttons).left), near(box(buttons).top - box(text).bottom), near(box(section).bottom - box(buttons).bottom)]).toEqual([724, 80, 216])
+    await expect([getComputedStyle(section).paddingTop, getComputedStyle(section).paddingBottom]).toEqual(['240px', '216px'])
   },
 }
 
@@ -85,7 +88,8 @@ export const MobileSplitDark: Story = { ...inDark(MobileSplit), name: 'Device=mo
 
 /**
  * Device=desktop, Type=stacked (1648:14887): one column from the grid's second column (75), 732 wide: the title,
- * 40px under it the intro, 40px under that the buttons; 240px above and below.
+ * 40px under it the intro, 40px under that the buttons; 240px above, and below 24% of the window's height (WQ234:
+ * 216px in this window).
  */
 export const DesktopStacked: Story = {
   name: 'Device=desktop, Type=stacked',
@@ -95,7 +99,24 @@ export const DesktopStacked: Story = {
     const { section, title, text, buttons } = await drawnAsFigma(canvasElement)
     await expect([near(box(title).left), near(box(title).top - box(section).top)]).toEqual([75, 240])
     await expect([near(box(text).left), near(box(text).width), near(box(text).top - box(title).bottom)]).toEqual([75, 732, 40])
-    await expect([near(box(buttons).left), near(box(buttons).top - box(text).bottom), near(box(section).bottom - box(buttons).bottom)]).toEqual([75, 40, 240])
+    await expect([near(box(buttons).left), near(box(buttons).top - box(text).bottom), near(box(section).bottom - box(buttons).bottom)]).toEqual([75, 40, 216])
+  },
+}
+
+/**
+ * W93a (WQ234): the room below follows the window's height from 768px: in a 1024 by 768 window it is 24% of 768
+ * (184.32px), the room above still 240px. Below 768px (the phone stories) it is 160px whatever the height.
+ */
+export const BelowFollowsTheWindow: Story = {
+  name: 'The room below is 24% of the window’s height (1024 by 768)',
+  globals: { viewport: { value: 'w1024', isRotated: false } },
+  play: async ({ canvasElement }) => {
+    const { section, title, buttons } = parts(canvasElement)
+    await fontsIn(title)
+    await expect([window.innerWidth, window.innerHeight]).toEqual([1024, 768])
+    await expect(near(box(title).top - box(section).top)).toBe(240)
+    // 24% of 768 is 184.32; a browser lays out in 64ths of a pixel (184.3125).
+    await expect(Math.abs(box(section).bottom - box(buttons).bottom - 768 * 0.24)).toBeLessThan(0.02)
   },
 }
 

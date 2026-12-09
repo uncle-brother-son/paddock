@@ -13,7 +13,7 @@ const OTHER = 'Other'
 type AmountFieldProps = {
   /** The presets on sale, lowest first. */
   amounts: GiftCardAmount[]
-  /** Whether Other is offered (W76a: the type allows it and has limits). */
+  /** Whether Other is offered (W76a: the type allows it and has limits; WQ231: and the card is Digital, `otherFor`). */
   other: boolean
   choice: AmountChoice
   onChoice: (choice: AmountChoice) => void

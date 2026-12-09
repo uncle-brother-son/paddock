@@ -48,32 +48,53 @@ export const Link12: Story = {
 }
 
 /**
- * In running text a link takes its paragraph's size. An outside address opens in the same tab unless the link says
- * otherwise; W90c4: an email address (mailto:) and a phone number (tel:), as an editor can now publish them, are plain
- * links in the same tab too.
+ * In running text a link takes its paragraph's size. W93a (WQ232): a link to another site (http, https, or `//`)
+ * opens in a new tab by itself, with `noopener noreferrer`, and says so to a screen reader: "(opens in a new tab)"
+ * after its words, in its name, unseen (it takes no room in the line). A page of the site opens in the same tab, and
+ * so do an email address (mailto:) and a phone number (tel:) (W90c4: as an editor can publish them); a page of the
+ * site opens in a new tab only when its link says so (`newTab`), and then says so too.
  */
 export const InAParagraph: Story = {
   name: 'In a paragraph',
   render: () => (
     <p className="max-w-320 text-copy-14">
       Sessions can be moved up to 24 hours before they start: see our <TextLink href="/info/terms">terms</TextLink>, or find us on{' '}
-      <TextLink href="https://www.instagram.com/">Instagram</TextLink>. The waiver opens in a{' '}
-      <TextLink href="https://example.com/waiver" newTab>
+      <TextLink href="https://www.instagram.com/">Instagram</TextLink> and <TextLink href="//example.com/map">the map</TextLink>. The waiver opens in a{' '}
+      <TextLink href="/waiver" newTab>
         new tab
       </TextLink>
       . <TextLink href="mailto:hello@example.com">Email us</TextLink> or <TextLink href="tel:+441422000000">call us</TextLink>.
     </p>
   ),
   play: async ({ canvas }) => {
-    await expect(canvas.getByRole('link', { name: 'Instagram' }).getAttribute('target')).toBeNull()
+    const facts = (link: HTMLElement) => [link.getAttribute('href'), link.getAttribute('target'), link.getAttribute('rel')]
+    // Another site: a new tab, and the link's name says so.
     for (const [name, href] of [
+      ['Instagram (opens in a new tab)', 'https://www.instagram.com/'],
+      ['the map (opens in a new tab)', '//example.com/map'],
+    ] as const) {
+      await expect(facts(canvas.getByRole('link', { name }))).toEqual([href, '_blank', 'noopener noreferrer'])
+    }
+    // The words are in the link, heard and not seen: a pixel, cut off, out of the line's flow.
+    const instagram = canvas.getByRole('link', { name: 'Instagram (opens in a new tab)' })
+    const heard = instagram.querySelector('span') as HTMLElement
+    await expect(heard.textContent).toBe(' (opens in a new tab)')
+    await expect([getComputedStyle(heard).position, Math.round(heard.getBoundingClientRect().width), Math.round(heard.getBoundingClientRect().height)]).toEqual(['absolute', 1, 1])
+    // The link is as wide as its seen words alone.
+    const seen = document.createRange()
+    seen.selectNodeContents(instagram.firstChild as Node)
+    await expect(Math.abs(instagram.getBoundingClientRect().width - seen.getBoundingClientRect().width)).toBeLessThan(0.5)
+    // A page of the site, an email address and a phone number: the same tab, and nothing added to the name.
+    for (const [name, href] of [
+      ['terms', '/info/terms'],
       ['Email us', 'mailto:hello@example.com'],
       ['call us', 'tel:+441422000000'],
     ] as const) {
       const link = canvas.getByRole('link', { name })
-      await expect([link.getAttribute('href'), link.getAttribute('target'), link.getAttribute('rel')]).toEqual([href, null, null])
+      await expect(facts(link)).toEqual([href, null, null])
+      await expect(link.querySelector('span')).toBeNull()
     }
-    const newTab = canvas.getByRole('link', { name: 'new tab' })
-    await expect([newTab.getAttribute('target'), newTab.getAttribute('rel')]).toEqual(['_blank', 'noopener noreferrer'])
+    // A page of the site whose link asks for a new tab.
+    await expect(facts(canvas.getByRole('link', { name: 'new tab (opens in a new tab)' }))).toEqual(['/waiver', '_blank', 'noopener noreferrer'])
   },
 }

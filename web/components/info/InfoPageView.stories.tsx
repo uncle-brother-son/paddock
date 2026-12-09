@@ -349,6 +349,8 @@ function ringClearanceInText(link: HTMLElement): [number, number] {
   const letters: Array<{ own: boolean; rect: DOMRect }> = []
   const walker = document.createTreeWalker(link.closest('p') as HTMLElement, NodeFilter.SHOW_TEXT)
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    // The words only a screen reader gets ("(opens in a new tab)", WQ232) are not drawn: no letter of theirs counts.
+    if (node.parentElement?.closest('.sr-only')) continue
     const text = node.textContent ?? ''
     for (let at = 0; at < text.length; at++) {
       if (/\s/.test(text[at]!)) continue
@@ -384,7 +386,20 @@ const playLinkRings: Story['play'] = async ({ canvas, canvasElement }) => {
   const open = cards[0]!
   await openCard(open)
   const links = [...open.querySelectorAll<HTMLElement>('p a')]
-  await expect(links.map((link) => link.textContent)).toEqual(['info@thepaddockwellnessclub.co.uk', 'www.thepaddockwellnessclub.co.uk', 'Privacy Policy', 'Lost & Found', '@thepaddock', 'Call ', 'us'])
+  // What is seen of a link: its words without the ones only a screen reader gets.
+  const seen = (link: HTMLElement): string => [...link.childNodes].filter((node) => !(node instanceof HTMLElement && node.classList.contains('sr-only'))).map((node) => node.textContent).join('')
+  await expect(links.map(seen)).toEqual(['info@thepaddockwellnessclub.co.uk', 'www.thepaddockwellnessclub.co.uk', 'Privacy Policy', 'Lost & Found', '@thepaddock', 'Call ', 'us'])
+  // W93a (WQ232): the two that go to another address (https) open a new tab and say so, in words that are not
+  // drawn; the email, the site's own pages and the phone number stay in this tab.
+  await expect(links.map((link) => [link.getAttribute('target'), link.querySelector('.sr-only')?.textContent ?? null])).toEqual([
+    [null, null],
+    ['_blank', ' (opens in a new tab)'],
+    [null, null],
+    [null, null],
+    ['_blank', ' (opens in a new tab)'],
+    [null, null],
+    [null, null],
+  ])
   // [before, after] for each: the colons, the full stop, the start of a paragraph then the comma, the bullet's colon,
   // and the split link (nothing between its two spans).
   const room = [
@@ -405,8 +420,8 @@ const playLinkRings: Story['play'] = async ({ canvas, canvasElement }) => {
     const style = getComputedStyle(link)
     await expect([style.outlineStyle, style.outlineWidth, style.outlineOffset]).toEqual(['solid', '2px', '1px'])
     await waitFor(() => expect(style.outlineColor).toBe(style.color))
-    await expect([style.marginLeft, style.marginRight], link.textContent ?? '').toEqual(room[index])
-    measured[link.textContent ?? ''] = ringClearanceInText(link)
+    await expect([style.marginLeft, style.marginRight], seen(link)).toEqual(room[index])
+    measured[seen(link)] = ringClearanceInText(link)
   }
   // The split link's two spans meet each other, not other words: measured as one link elsewhere, so left out here.
   const words = JSON.stringify(measured)

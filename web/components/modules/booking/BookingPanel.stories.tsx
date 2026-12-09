@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { checkoutAnswer } from '@/components/checkout/sample-checkout'
+import { AccountContext, type Account, type AccountState } from '@/components/frame/useAccount'
 import { Button } from '@/components/ui/buttons/Button'
 import { OverlayTexture } from '@/components/ui/media/Overlay'
 import { painted } from '@/components/ui/story-kit'
@@ -187,6 +188,43 @@ export const Public: Story = {
     await userEvent.click(within(context.canvasElement).getByRole('button', { name: 'Book' }))
     await waitFor(() => expect(Math.round(box(dialog).top)).toBe(12), { timeout: 3000 })
     await waitFor(() => expect(rowsIn(dialog)).toHaveLength(5))
+  },
+}
+
+/** The panel inside a stand-in for the frame's account: Wayne signed in, and Log out signing out. */
+function OpenedSignedIn() {
+  const [state, setState] = useState<AccountState>({ status: 'signed_in', me: { firstName: 'Wayne', email: 'wayne@example.com', sections: ['dashboard', 'bookings', 'details'] } })
+  const account = useMemo<Account>(() => ({ state, check: async () => state, logOut: async () => setState({ status: 'signed_out' }) }), [state])
+  return (
+    <AccountContext value={account}>
+      <Opened />
+    </AccountContext>
+  )
+}
+
+/**
+ * W93a (WQ233): signed in, the bar under the calendar is Figma's State=Signed in (AccountBar, 1150:11972): "Logged in
+ * as Wayne" with Log out, in the signed-out bar's place and size. Log out pressed with the panel open, the bar is the
+ * signed-out one at once, and the panel stays as it was: open, on the same day, with its sessions.
+ */
+export const SignedInBar: Story = {
+  name: 'Signed in: the account bar, and Log out with the panel open',
+  render: () => <OpenedSignedIn />,
+  play: async (context) => {
+    const { dialog, panel } = await opened(context)
+    const [calendar, account] = [part(dialog, 'calendar'), part(dialog, 'account')]
+    await expect(round(box(account).top - box(calendar).bottom, box(account).width - box(calendar).width, box(account).height)).toEqual([12, 0, 49])
+    await expect([account.dataset.state, account.querySelector('p')?.textContent]).toEqual(['signed-in', 'Logged in as Wayne'])
+    const logOut = within(account).getByRole('button', { name: 'Log out' })
+    await userEvent.click(logOut)
+    await waitFor(() => expect(account.dataset.state).toBe('signed-out'))
+    await expect(within(account).getByText('Member? Log in to use your credits.')).toBeVisible()
+    await expect(within(account).getByRole('button', { name: 'Log in' })).toBe(logOut)
+    await expect(round(box(account).top - box(calendar).bottom, box(account).height)).toEqual([12, 49])
+    // The panel is as it was.
+    await expect(Math.round(box(dialog).top)).toBe(12)
+    await expect(panel.getByRole('button', { name: 'Thursday 12 November 2026' })).toHaveAttribute('aria-pressed', 'true')
+    await expect(rowsIn(dialog)).toHaveLength(5)
   },
 }
 

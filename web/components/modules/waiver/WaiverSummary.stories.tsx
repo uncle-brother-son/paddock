@@ -79,7 +79,8 @@ export const Open: Story = {
     await expect(Math.round(box(title).left - box(picture).right)).toBe(16)
     await expect(within(details).getByText('08:00 - Thursday 12 November')).toBeVisible()
     await expect(within(details).getByText('60 min - Public - Booked by Bob Test')).toBeVisible()
-    await expect(within(details).getByRole('link', { name: 'The Paddock, Old Town, Hebden Bridge, HX7 8SW' })).toBeVisible()
+    // W93a (WQ232): a link that opens a new tab says so in its name (hidden words, heard by a screen reader).
+    await expect(within(details).getByRole('link', { name: 'The Paddock, Old Town, Hebden Bridge, HX7 8SW (opens in a new tab)' })).toBeVisible()
     await userEvent.click(within(details).getByRole('button', { name: 'Add to calendar' }))
     await expect(args.onAddToCalendar).toHaveBeenCalledTimes(1)
     await expect(document.documentElement.scrollWidth).toBe(390)
