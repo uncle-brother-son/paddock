@@ -1159,3 +1159,42 @@ export const customerEmailRefusalSchema = z.strictObject({
   kinds: z.array(z.string()).optional(),
 })
 export type CustomerEmailRefusal = z.infer<typeof customerEmailRefusalSchema>
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A stuck email change, for staff (W92j2; WQ246, the W92j review's S1)
+//
+//   GET /api/v1/staff/customers/stuck-emails   every customer whose record and sign-in have different addresses and
+//                                               can't be put right by the sign-in (staff only; Overview's "Needs
+//                                               attention: sign-ins")
+//
+// Two ways in, the same gap (server/rules/customer/email-stuck.ts): a sign-in's address another customer's record
+// holds, so the record couldn't take it (`email_change`: Change email's press, or a sign-in's mend); and a sign-in
+// turned away because the record with its address is linked to another sign-in (`sign_in`, W85a). A line goes once
+// the record and the sign-in agree again: the record takes the address, its email changes again, a sign-in finds the
+// two the same, or (`sign_in`) the record moves off the address or is linked to another sign-in.
+
+export const STUCK_EMAIL_KINDS = ['email_change', 'sign_in'] as const
+export type StuckEmailKind = (typeof STUCK_EMAIL_KINDS)[number]
+
+export const stuckEmailSchema = z.strictObject({
+  customerId: z.string(),
+  firstName: z.string(),
+  lastName: z.string(),
+  /** The address the customer's record holds. */
+  recordEmail: z.string(),
+  /**
+   * The address the sign-in has, as last seen: the one the record couldn't take (`email_change`), or the one the
+   * turned-away sign-in had (`sign_in`: the record's own).
+   */
+  loginEmail: z.string(),
+  kind: z.enum(STUCK_EMAIL_KINDS),
+  /** When it was last refused (ISO). */
+  since: z.string(),
+  /** `email_change`: the other customer whose record holds the address now; null when none does (or `sign_in`). */
+  heldBy: z.strictObject({ customerId: z.string(), name: z.string() }).nullable(),
+})
+export type StuckEmail = z.infer<typeof stuckEmailSchema>
+
+/** Longest waiting first. */
+export const stuckEmailsOutputSchema = z.strictObject({ customers: z.array(stuckEmailSchema) })
+export type StuckEmailsOutput = z.infer<typeof stuckEmailsOutputSchema>

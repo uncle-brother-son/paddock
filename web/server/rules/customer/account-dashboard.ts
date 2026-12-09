@@ -76,7 +76,8 @@ interface FactsRow {
  */
 export async function readCustomerDashboard(db: Queryable, customerId: string, options: MembershipsReadOptions): Promise<CustomerDashboardOutput> {
   const me = await readMe(db, customerId)
-  const details = await readCustomerDetails(db, customerId)
+  // W92j2: no sign-in address: the Dashboard doesn't say whether an email change is stuck (Personal info does).
+  const details = await readCustomerDetails(db, customerId, null)
   const bookings = await listCustomerBookings(db, customerId)
   const events = await listCustomerEventBookings(db, customerId)
   const { memberships } = await listCustomerMemberships(db, customerId, options)

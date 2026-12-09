@@ -167,7 +167,8 @@ describe('link on sign-in (POST /api/v1/customer/sign-in/link)', () => {
     expect((await customersOf('taken@example.com')).map((row) => row.auth_user_id)).toEqual([first.id])
     expect((await auditOf(id)).map((row) => [row.action, row.actor_type, row.actor_id, row.details])).toEqual([
       ['customer.login_linked', 'customer', id, { authUserId: first.id, how: 'sign_in' }],
-      ['customer.sign_in_refused', 'customer', null, { reason: 'email_linked_elsewhere', refusedAuthUserId: second.id, linkedAuthUserId: first.id }],
+      // W92j2: with the address the turned-away login has (for staff's Needs attention: sign-ins).
+      ['customer.sign_in_refused', 'customer', null, { reason: 'email_linked_elsewhere', refusedAuthUserId: second.id, linkedAuthUserId: first.id, email: 'taken@example.com' }],
     ])
     // The turned-away login has no customer; the first still has theirs.
     expect((await me(second.token)).body.error?.code).toBe('CUSTOMER_NOT_LINKED')

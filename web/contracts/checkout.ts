@@ -24,5 +24,12 @@ export const customerDetailsOutputSchema = z.object({
   savedCard: z.object({ brand: z.string().nullable(), last4: z.string(), expMonth: z.number().int().nullable(), expYear: z.number().int().nullable() }).nullable(),
   /** The store credit balance, money as text ("12.00"). */
   storeCredit: z.string(),
+  /**
+   * W92j2 (WQ246, the W92j review's S1): the customer's email change is stuck: their sign-in has an address that another
+   * customer's record holds, so their own record can't take it (Personal info says so, and to contact the club). False
+   * once the record and the sign-in agree again, or once no other record holds the address (the next sign-in finishes
+   * the change).
+   */
+  emailChangeStuck: z.boolean(),
 })
 export type CustomerDetailsOutput = z.infer<typeof customerDetailsOutputSchema>

@@ -53,6 +53,7 @@ const DETAILS: CustomerDetailsOutput = {
   address: { line1: '12 Market Street', line2: null, city: 'Hebden Bridge', postcode: 'HX7 6AA' },
   savedCard: { brand: 'visa', last4: '1234', expMonth: 8, expYear: 2028 },
   storeCredit: '0.00',
+  emailChangeStuck: false,
 }
 const PREFERENCES: CustomerPreferences = { emailNews: true, textMessages: false, birthdayTreat: true, bookingReminders: true }
 

@@ -11,5 +11,5 @@ import { customerDetailsGate } from '@/server/rules/customer/account-switch'
  */
 export const POST = defineRoute(
   { auth: 'customer', input: customerAddressSaveInputSchema, output: customerDetailsOutputSchema, idempotent: true, gate: customerDetailsGate },
-  async ({ db, input, customer, requestId }) => saveCustomerAddress(db, customer.customerId, input, requestId)
+  async ({ db, input, customer, requestId }) => saveCustomerAddress(db, customer.customerId, input, requestId, customer.loginEmail)
 )

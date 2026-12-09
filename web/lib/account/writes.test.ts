@@ -43,6 +43,7 @@ const DETAILS: CustomerDetailsOutput = {
   address: null,
   savedCard: { brand: 'visa', last4: '1234', expMonth: 8, expYear: 2028 },
   storeCredit: '0.00',
+  emailChangeStuck: false,
 }
 
 const refusal = (code: string, message: string, details: Record<string, unknown> | null, field?: string) => ({

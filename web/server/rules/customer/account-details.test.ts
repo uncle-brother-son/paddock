@@ -453,7 +453,7 @@ describe("W92e2 (WQ206): a changed name renames Bob's own place on what is still
 
   it("W92e3 (S2): inside a transaction it joined (its caller's), never run again: the caller's ends with the deadlock, and nothing is saved", async () => {
     await booking('2026-12-18T09:00:00')
-    const { ended, tries } = await withDeadlocks(1, () => db.transaction(() => saveCustomerDetails(db, bob, robert, 'w92e3-joined')))
+    const { ended, tries } = await withDeadlocks(1, () => db.transaction(() => saveCustomerDetails(db, bob, robert, 'w92e3-joined', null)))
     expect(tries).toBe(1)
     expect('error' in ended && isDeadlock(ended.error)).toBe(true)
     expect([(await rowOf(bob))['first_name'], (await auditRows()).length]).toEqual(['Bob', 0])
@@ -494,7 +494,7 @@ describe("W92e2 (WQ206): a changed name renames Bob's own place on what is still
   it("W92e3 (S4): a booking still to come that the save's hold didn't take (committed while it waited for Bob's row) makes it run again: renamed once, one audit row", async () => {
     const toCome = await booking('2026-12-19T09:00:00')
     const once = bookingCameMeanwhile(1)
-    expect((await saveCustomerDetails(once.db, bob, robert, 'w92e3-s4-once')).firstName).toBe('Robert')
+    expect((await saveCustomerDetails(once.db, bob, robert, 'w92e3-s4-once', null)).firstName).toBe('Robert')
     expect(once.runs()).toBe(2)
     expect(await placesOf(toCome)).toEqual(['account_holder: Robert Test', 'additional_guest: Jim Test'])
     expect((await auditRows()).map((row) => row.details['renamed'])).toEqual([{ bookings: 1, eventBookings: 0 }])
@@ -503,11 +503,11 @@ describe("W92e2 (WQ206): a changed name renames Bob's own place on what is still
   it('W92e3 (S4): it runs again twice at most, and the third run renames what it holds; a mobile alone never reads again (nothing to rename)', async () => {
     const toCome = await booking('2026-12-20T09:00:00')
     const always = bookingCameMeanwhile(99)
-    expect((await saveCustomerDetails(always.db, bob, robert, 'w92e3-s4-always')).firstName).toBe('Robert')
+    expect((await saveCustomerDetails(always.db, bob, robert, 'w92e3-s4-always', null)).firstName).toBe('Robert')
     expect(always.runs()).toBe(3)
     expect(await placesOf(toCome)).toEqual(['account_holder: Robert Test', 'additional_guest: Jim Test'])
     const mobile = bookingCameMeanwhile(99)
-    await saveCustomerDetails(mobile.db, bob, typed({ ...ROBERT_PAGE, phone: '07700 900999' }, ROBERT_PAGE), 'w92e3-s4-mobile')
+    await saveCustomerDetails(mobile.db, bob, typed({ ...ROBERT_PAGE, phone: '07700 900999' }, ROBERT_PAGE), 'w92e3-s4-mobile', null)
     expect(mobile.runs()).toBe(1)
     expect((await auditRows()).map((row) => [row.details['changed'], row.details['renamed'] ?? null])).toEqual([
       [['first_name'], { bookings: 1, eventBookings: 0 }],
@@ -533,7 +533,7 @@ describe("W92e2 (WQ206): a changed name renames Bob's own place on what is still
         readsAgain += 1
         return [...rows, { id: '00000000-0000-4000-8000-0000000092e4' } as unknown as Row]
       }
-      return saveCustomerDetails(db, bob, robert, 'w92e4-joined-s4')
+      return saveCustomerDetails(db, bob, robert, 'w92e4-joined-s4', null)
     })
     expect([saved.firstName, holds, readsAgain]).toEqual(['Robert', 1, 0])
     expect(await placesOf(toCome)).toEqual(['account_holder: Robert Test', 'additional_guest: Jim Test'])

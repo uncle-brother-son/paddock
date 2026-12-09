@@ -3,7 +3,8 @@ import type { CustomerAddressSaveInput, CustomerDetailsSaveInput, CustomerPrefer
 import { londonToday } from '@/lib/book/book'
 import { cardWords } from '@/lib/confirmation/order'
 
-import { ACCOUNT_DETAILS_COPY as COPY } from './words'
+import type { NoteView } from './cancel'
+import { ACCOUNT_DETAILS_COPY as COPY, ACCOUNT_EMAIL_COPY as EMAIL } from './words'
 
 // W92e: what Personal info and Preferences show and send, from the Worker's reads (the details read the checkout uses,
 // contracts/checkout.ts; the preferences read). Every word comes from lib/account/words.ts; nothing here asks anything.
@@ -27,6 +28,21 @@ export const detailsInputOf = (form: DetailsForm, seen: DetailsForm): CustomerDe
   phone: form.phone,
   seen: { firstName: seen.firstName, lastName: seen.lastName, phone: seen.phone },
 })
+
+/**
+ * W92j2 (WQ246, the W92j review's S1): the note under the email while the email change is stuck (the details read's
+ * `emailChangeStuck`: the sign-in has an address another customer's record holds, which only the club can put right),
+ * "We couldn’t finish changing your email. Please contact us.", "contact us" a link to the Contact page; null while it
+ * isn't (the record and the sign-in agree again).
+ */
+export function emailStuckNote(details: Pick<CustomerDetailsOutput, 'emailChangeStuck'>): NoteView | null {
+  if (!details.emailChangeStuck) return null
+  return [
+    { words: EMAIL.stuck.before, href: null },
+    { words: EMAIL.stuck.link, href: EMAIL.contactAddress },
+    { words: EMAIL.stuck.after, href: null },
+  ]
+}
 
 /** "1990-01-01" as the field shows it, "01/01/1990"; empty with none held. */
 export function dateOfBirthWords(dateOfBirth: string | null): string {

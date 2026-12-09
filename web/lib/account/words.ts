@@ -768,6 +768,14 @@ export const ACCOUNT_EMAIL_COPY = {
   press: 'Change email',
   /** The brief's toast (Toast, Type=success). */
   updated: 'Email updated',
+  /**
+   * W92j2 (WQ246, draft; Not drawn): under the email on Personal info while the email change is stuck (the details read's
+   * `emailChangeStuck`: the sign-in has an address another customer's record holds, which only the club can put right).
+   * `link` ("contact us") goes to the Contact page (`contactAddress`), the words around it as written.
+   */
+  stuck: { before: 'We couldn’t finish changing your email. Please ', link: 'contact us', after: '.' },
+  /** Where "contact us" goes: the Contact page, as the cancel notes' (ACCOUNT_CANCEL_COPY). */
+  contactAddress: ACCOUNT_CANCEL_COPY.contactAddress,
 
   // --- The states Figma doesn't draw for this popup (all Not drawn).
   /** In Resend code's place for 6 seconds after a new code is sent (the sign-in popup's, Step=code resent). */

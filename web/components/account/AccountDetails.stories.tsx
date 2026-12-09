@@ -20,8 +20,9 @@ import { NO_WRITES, refused, SWITCHED_OFF } from './sample-writes'
 // 01/01/1990, 12 Market Street, Hebden Bridge, HX7 6AA, Visa •••• 1234 expiring 08/28. The Worker's answers are given
 // at once; the login is a story's own. W92h: Replace card and Add card are shown, and open the card popup (its stories:
 // AccountCard.stories.tsx); nothing presses them here. W92j: the email, with its note, is the press that opens Change
-// email (its stories: AccountEmail.stories.tsx); nothing presses it here. A play waits for the fields, never the heading
-// (it is there while the details are read).
+// email (its stories: AccountEmail.stories.tsx); nothing presses it here. W92j2: the note on an email change that
+// couldn't finish (EmailChangeStuck...). A play waits for the fields, never the heading (it is there while the details
+// are read).
 
 const ACCOUNT: Account = {
   state: { status: 'signed_in', me: { firstName: 'Bob', email: 'bob@gmail.com', sections: ['dashboard', 'bookings', 'events', 'orders', 'store_credit', 'details', 'preferences'] } },
@@ -40,6 +41,7 @@ const DETAILS: CustomerDetailsOutput = {
   address: { line1: '12 Market Street', line2: null, city: 'Hebden Bridge', postcode: 'HX7 6AA' },
   savedCard: { brand: 'visa', last4: '1234', expMonth: 8, expYear: 2028 },
   storeCredit: '0.00',
+  emailChangeStuck: false,
 }
 
 /** London's month now, and the one before it: a card in its last month ("Expires soon"), and one gone by ("Expired"). */
@@ -134,6 +136,8 @@ export const PersonalInfo: Story = {
     const emailNote = within(details).getByText('If you change your email, we’ll send a 6-digit code to the new address to confirm it.')
     await expect([email.getAttribute('aria-haspopup'), email.getAttribute('aria-describedby')]).toEqual(['dialog', emailNote.id])
     await expect(gap(email, emailNote)).toBe(8)
+    // W92j2: nothing stuck, so no note about it.
+    await expect(details.querySelector('[data-email-stuck]')).toBeNull()
     // Drawn as the Input beside it (the mobile's): its size, its fill, its corners, its words' look and their place (16
     // in, at the middle of its height).
     const mobile = canvas.getByRole('textbox', { name: 'Mobile number' })
@@ -193,6 +197,95 @@ export const PersonalInfo: Story = {
     await expect(getComputedStyle(emailPopup).visibility).toBe('hidden')
     await expect(canvas.queryByRole('textbox', { name: 'New email address' })).toBeNull()
     await expect(canvas.queryByRole('dialog')).toBeNull()
+  },
+}
+
+const STUCK_WORDS = 'We couldn’t finish changing your email. Please contact us.'
+const stuckNote = (part: HTMLElement): HTMLElement | null => part.querySelector<HTMLElement>('[data-email-stuck]')
+
+/** Copy 12 in Text/Muted Primary, 16 in, as the email's own note. */
+const noteLook = (words: HTMLElement) => {
+  const { color, fontFamily, fontSize, fontWeight, lineHeight, paddingLeft, paddingRight } = getComputedStyle(words)
+  return [color, fontFamily, fontSize, fontWeight, lineHeight, paddingLeft, paddingRight]
+}
+
+/**
+ * W92j2 (WQ246, the W92j review's S1; not drawn): an email change that couldn't finish (the details read's
+ * `emailChangeStuck`: the sign-in has an address another customer's record holds, which only the club can put right).
+ * Under the email's note, 8 under it and drawn as it is (Copy 12, Text/Muted Primary, 16 in): the lead's draft words, "We
+ * couldn’t finish changing your email. Please contact us.", "contact us" a link to the Contact page in running text
+ * (Link 12: underlined, in the note's colour). A screen reader hears it with the email, after its note. The email is
+ * still the press that opens Change email (a change to an address no one holds finishes it), and the fields keep their
+ * places, 8 apart.
+ */
+export const EmailChangeStuck: Story = {
+  name: 'Personal info, email change stuck',
+  ...shown(page({ ...DETAILS, emailChangeStuck: true })),
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('textbox', { name: 'First name' })
+    const details = form(canvasElement, 'details')
+    const email = within(details).getByRole('button', { name: 'Change email: bob@gmail.com' })
+    const emailNote = within(details).getByText('If you change your email, we’ll send a 6-digit code to the new address to confirm it.')
+    const stuck = stuckNote(details) as HTMLElement
+    await expect(stuck).toHaveTextContent(STUCK_WORDS)
+    await fontIn(stuck)
+    await expect(stuck).toBeVisible()
+    const link = within(stuck).getByRole('link', { name: 'contact us' })
+    await expect(link).toHaveAttribute('href', '/contact')
+    await expect([getComputedStyle(link).textDecorationLine, getComputedStyle(link).color]).toEqual(['underline', getComputedStyle(stuck).color])
+    await expect(gap(emailNote, stuck)).toBe(8)
+    await expect(noteLook(stuck)).toEqual(noteLook(emailNote))
+    await expect(email.getAttribute('aria-describedby')).toBe(`${emailNote.id} ${stuck.id}`)
+    await expect(email).not.toHaveAttribute('aria-disabled')
+    const rows = [...(details.children[1] as HTMLElement).children] as HTMLElement[]
+    await expect(rows.slice(1).map((row, index) => gap(rows[index] as HTMLElement, row))).toEqual([8, 8, 8])
+    // By the keyboard: the email, then the note's link, then the mobile.
+    email.focus()
+    await userEvent.tab()
+    await expect(document.activeElement).toBe(link)
+    await userEvent.tab()
+    await expect(document.activeElement).toBe(canvas.getByRole('textbox', { name: 'Mobile number' }))
+  },
+}
+
+/** On a phone: the note wraps in the column, the link still in it, nothing sideways. */
+export const EmailChangeStuckMobile: Story = {
+  name: 'Personal info, email change stuck, on a phone',
+  ...shown(page({ ...DETAILS, emailChangeStuck: true }), 'mobile'),
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('textbox', { name: 'First name' })
+    const details = form(canvasElement, 'details')
+    const stuck = stuckNote(details) as HTMLElement
+    await expect(stuck).toHaveTextContent(STUCK_WORDS)
+    await fontIn(stuck)
+    const link = within(stuck).getByRole('link', { name: 'contact us' })
+    await expect(link).toBeVisible()
+    await expect(box(link).right).toBeLessThanOrEqual(box(details).right)
+    await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
+  },
+}
+
+/**
+ * With Change email's press off (DETAILS_PRESSES.changeEmail): the email a field that can't be changed, with no note
+ * but this one under it, 8 under the field, tied to it for a screen reader.
+ */
+export const EmailChangeStuckPressOff: Story = {
+  name: 'Personal info, email change stuck, Change email off',
+  ...shown(<AccountDetails token={TOKEN} ask={answered({ ...DETAILS, emailChangeStuck: true })} writes={NO_WRITES} cardSeam={NO_STRIPE} presses={{ replaceCard: true, changeEmail: false }} />),
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('textbox', { name: 'First name' })
+    const details = form(canvasElement, 'details')
+    const field = within(details).getByRole('textbox', { name: 'Email' }) as HTMLInputElement
+    await expect([field.value, field.disabled]).toEqual(['bob@gmail.com', true])
+    await expect(within(details).queryByRole('button', { name: /change email/i })).toBeNull()
+    const stuck = stuckNote(details) as HTMLElement
+    await expect(stuck).toHaveTextContent(STUCK_WORDS)
+    await fontIn(stuck)
+    await expect(within(stuck).getByRole('link', { name: 'contact us' })).toHaveAttribute('href', '/contact')
+    await expect(gap(field, stuck)).toBe(8)
+    await expect(field.getAttribute('aria-describedby')).toBe(stuck.id)
+    const rows = [...(details.children[1] as HTMLElement).children] as HTMLElement[]
+    await expect(rows.slice(1).map((row, index) => gap(rows[index] as HTMLElement, row))).toEqual([8, 8, 8])
   },
 }
 

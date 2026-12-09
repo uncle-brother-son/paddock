@@ -126,8 +126,14 @@ describe('the words', () => {
     expect(COPY.updated).toBe('Email updated')
   })
 
+  it('W92j2 (WQ246): a stuck email change is told in the draft words, "contact us" going to the Contact page', () => {
+    expect(`${COPY.stuck.before}${COPY.stuck.link}${COPY.stuck.after}`).toBe('We couldn’t finish changing your email. Please contact us.')
+    expect(COPY.stuck.link).toBe('contact us')
+    expect(COPY.contactAddress).toBe('/contact')
+  })
+
   it('every sentence is plain and curly-quoted, and names nothing of ours', () => {
-    const words = Object.values(COPY).map((one) => (typeof one === 'function' ? one('bob.new@gmail.com') : one))
+    const words = Object.values(COPY).map((one) => (typeof one === 'function' ? one('bob.new@gmail.com') : typeof one === 'object' ? `${one.before}${one.link}${one.after}` : one))
     for (const one of words) expect(one, one).not.toMatch(/'|Stripe|Supabase|Worker|token|customer/i)
   })
 })

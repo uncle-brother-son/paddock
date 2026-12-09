@@ -5664,3 +5664,63 @@ The website's: `lib/account/email-change.test.ts` (what each answer leads to, th
 `lib/sign-in/who.test.ts` (the mend asked once, and only for a login that has moved on), `lib/sign-in/email-code.test.ts`
 (Supabase's answers read, its two calls pinned), `lib/email/email-change-code.test.ts` (Supabase's template) and the
 stories (`components/account/AccountEmail.stories.tsx`).
+
+## A stuck email change, told (W92j2, WQ246; the W92j review's S1)
+
+Brief W92j2. No migration, no new kind, no new switch. A customer's record and their sign-in can be left at different
+addresses that the sign-in can't put right, two ways (one gap):
+
+- **`email_change`**: the sign-in has an address another customer's record holds, so the record couldn't take it
+  (`customer.email_change_refused`: the sync's step 4 above, or a sign-in's mend).
+- **`sign_in`** (W85a's): a sign-in was turned away because the record with its address is linked to another sign-in
+  (`customer.sign_in_refused`, which now also keeps `email`, the turned-away login's address). Supabase lets one login
+  hold an address, so the record's own login has moved off it and the record didn't follow.
+
+**The customer** (`customer/details.ts`, `readCustomerDetails`). The details read answers **`emailChangeStuck`**: true
+while the address the customer's own token carries is not the record's (in any case) and another customer's record
+holds it. The address is the token's `email` claim (`server/auth/customer.ts`: `VerifiedToken.email`, then
+`CustomerContext.loginEmail`, trimmed and small letters; null for a token with none, which is never stuck). It is worked
+out from the live records each time, so it is true exactly until the record and the sign-in agree again, or the other
+record lets the address go (then the next sign-in's mend finishes the change). Save details and Save address answer it
+too (their answer is the read, given the route's `loginEmail`); the Dashboard's use of the read gives none (it doesn't
+show it). A customer only ever learns this of their own record, as a yes or no: never whose record holds the address.
+Personal info shows "We couldn’t finish changing your email. Please contact us." under the email, "contact us" a link to
+`/contact` (`lib/account/words.ts`, `ACCOUNT_EMAIL_COPY.stuck`, draft; `components/account/AccountDetails.tsx`,
+`EmailStuckNote`), and the page shows it at once when a closed Change email reads the details again.
+
+**Staff** (`customer/email-stuck.ts`, `listStuckEmails`; **GET `/api/v1/staff/customers/stuck-emails`**, any active
+staff member; the staff app's thin `getStuckEmails` and Overview's "Needs attention: sign-ins", hidden while empty). A
+line for each customer's latest refusal of each kind that is newer than the customer's latest `customer.email_changed`
+or `customer.email_change_cleared`, while its cause still holds:
+
+- `email_change`: the record doesn't hold the refused address (`to`); `heldBy` is the customer whose record holds it now
+  (null once none does: the next sign-in finishes it);
+- `sign_in`: the record still holds the turned-away address (`email`; a row written before W92j2 has none, and is read
+  as the record's address now) and is still linked to the same sign-in (`linkedAuthUserId`).
+
+Each answers `customerId`, the names, `recordEmail`, `loginEmail` (the address the sign-in has, as last seen), `kind`,
+`since` (the refusal's time) and `heldBy`, longest waiting first. The Worker can't read Supabase's logins, so a line
+clears by what it can see: the record's email changing (the customer's change, a mend, staff), the record coming to hold
+the refused address, the record moving off a turned-away address or being linked to another sign-in, or a sign-in
+finding its record holding its own address while a line is open (`clearStuckEmail`, from `withEmailMended` once the
+mend has run: one `customer.email_change_cleared` row, `details: { channel, how: 'sign_in', email }`, written under the
+customer's row lock, never failing the sign-in). So a sign-in a person puts BACK to the record's address clears at that
+customer's next sign-in, not before. The refusal row's once-only rule (`REFUSED_ALREADY_SQL`) now counts only since the
+record's email last changed or a line was last cleared, so a change stuck again on the same address shows again.
+
+**Staff words** (`frontend/utils/stuckEmails.ts` in the staff app, drafts): the heading "Needs attention: sign-ins"; the
+badge "Email change stuck" or "Sign-in turned away"; under the name "Signs in as <login>, but the record still has
+<record>: another customer's record (<name>) has <login>." (once none does: "<login> is free now, so the change finishes
+the next time they sign in."), or "A sign-in as <address> was turned away: this customer's record has that email but is
+linked to another sign-in."; the list not read: "The booking system didn't answer, so customers whose email or sign-in
+needs attention can't be listed right now. Look again in a minute."
+
+The lead's standing check "changes refused because another customer holds the address" (above) is now this list.
+
+Tests: `customer/email-stuck.test.ts` (the customer's read from their own token only, never another's state; the save
+answers; the staff route staff-only; each way a line clears; a refusal again after a change; a turned-away sign-in's
+line; the staff app's `getStuckEmails` through the route and unanswered, and its words), `server/auth/customer.test.ts`
+(the token's email), `customer/sign-in.test.ts` (the turned-away row's `email`), `lib/account/details.test.ts` and
+`lib/account/email-change.test.ts` (the note and its words), and the stories (`AccountDetails.stories.tsx`: Personal
+info, email change stuck, on a phone and with Change email off; `AccountEmail.stories.tsx`: the address taken after the
+code then closed, a stuck change then one that finishes).

@@ -15,6 +15,7 @@ import { postgresRefusal, type Db, type Queryable, type Tx } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import { CUSTOMER_FIELD_LIMITS } from '@/server/rules/customers/failure-messages'
 import { mendEmailAtSignIn } from './email-change'
+import { clearStuckEmail, SIGN_IN_REFUSED_ACTION } from './email-stuck'
 import { newsConsentEntries, newsConsentsOn, NO_NEWS_TICKS } from './news-consents'
 import { SIGN_IN_WORDS, type SignInReason } from './sign-in-words'
 
@@ -79,11 +80,14 @@ const linkedRecord = (row: CustomerRow, linked: CustomerSignInLinked): LinkedRec
 /**
  * W92j (L-A16): the answer once the sign-in's transaction has committed, with the record mended when it holds another
  * address than the login (and the route says to): the answer then gives the address the record now holds. A record a
- * mend left as it was (another customer holds the address, or the mend failed) is answered as it is.
+ * mend left as it was (another customer holds the address, or the mend failed) is answered as it is. W92j2 (WQ246): a
+ * record holding the login's address (as it was: the mend had nothing to do) clears a line staff are shown for it
+ * (email-stuck.ts, `clearStuckEmail`: a person put the sign-in back); it never fails the sign-in.
  */
 async function withEmailMended(db: Db, { linked, row }: LinkedRecord, login: Login, requestId: string, options: SignInOptions): Promise<CustomerSignInLinked> {
   if (!options.mendEmail) return linked
   const email = await mendEmailAtSignIn(db, { id: row.id, email: row.email }, login, requestId)
+  if (email === row.email && email.trim().toLowerCase() === login.email) await clearStuckEmail(db, row.id, login, requestId)
   return email === row.email ? linked : { ...linked, customer: { ...linked.customer, email } }
 }
 
@@ -116,17 +120,18 @@ async function match(tx: Tx, login: Login, requestId: string, how: 'sign_in' | '
 /**
  * The email's customer has another login. Logged for staff: a `customer.sign_in_refused` audit row on that customer,
  * naming the login that was turned away (written in the same transaction, which then commits: nothing else was
- * written), and the request log's detail. The site shows the words.
+ * written), and the request log's detail. The site shows the words. W92j2 (WQ246): with the address that login has, so
+ * staff are shown the customer until the record moves off it or is linked to another sign-in (email-stuck.ts).
  */
 async function logElsewhere(tx: Tx, row: CustomerRow, login: Login, requestId: string): Promise<ApiError> {
   await audit.record(tx, {
     actorType: 'customer',
     actorId: null,
-    action: 'customer.sign_in_refused',
+    action: SIGN_IN_REFUSED_ACTION,
     entityType: 'customer',
     entityId: row.id,
     requestId,
-    details: { reason: 'email_linked_elsewhere', refusedAuthUserId: login.authUserId, linkedAuthUserId: row.auth_user_id },
+    details: { reason: 'email_linked_elsewhere', refusedAuthUserId: login.authUserId, linkedAuthUserId: row.auth_user_id, email: login.email },
   })
   return refusal('CONFLICT', 'email_linked_elsewhere', SIGN_IN_WORDS.emailLinkedElsewhere, {
     logDetail: `Customer ${row.id} is linked to login ${row.auth_user_id ?? ''}; login ${login.authUserId} with the same email was refused.`,

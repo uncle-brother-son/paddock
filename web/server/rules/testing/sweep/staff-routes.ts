@@ -27,6 +27,8 @@ const STAFF_ROUTES: Record<string, () => Promise<unknown>> = {
   '/api/v1/staff/gift-cards': () => import('@/app/api/v1/staff/gift-cards/route'),
   // W39: the staff app's thin createCustomer and getCustomers.
   '/api/v1/staff/customers': () => import('@/app/api/v1/staff/customers/route'),
+  // W92j2: the staff app's thin getStuckEmails (Overview's "Needs attention: sign-ins").
+  '/api/v1/staff/customers/stuck-emails': () => import('@/app/api/v1/staff/customers/stuck-emails/route'),
   // W40: the staff app's thin getSubscriptions.
   '/api/v1/staff/memberships': () => import('@/app/api/v1/staff/memberships/route'),
   // W49: the staff app's thin getCurrentStaff, getStaff and createStaff.

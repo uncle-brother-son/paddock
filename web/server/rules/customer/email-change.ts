@@ -16,8 +16,9 @@
 //   the row must still be the login's own; an address the record already holds in any case is no change (an imported
 //     customer's capitals stay as they are), and nothing is written;
 //   another customer holds the address (in any case): refused, nothing changed, with one `customer.email_change_refused`
-//     row for staff (one for a customer and an address, however often it is tried): the sign-in then has an address its
-//     record can't take, which only a person can put right;
+//     row for staff (one for a customer and an address, however often it is tried; W92j2: again after the record's
+//     email has changed since): the sign-in then has an address its record can't take, which only a person can put
+//     right. W92j2 (WQ246): staff see it under Needs attention and the customer on Personal info (email-stuck.ts);
 //   else the record's email is written; the notice to the OLD address is queued (email/account-emails.ts: migration 045
 //     lets the outbox hold its kind, and without 045 the change is still made); and `customer.email_changed` records the
 //     old and the new address, the change's id, the record's Stripe customer and whether the old address is to be told.
@@ -40,8 +41,17 @@ import { stripeTiming } from '@/server/stripe/deadline'
 import { EMAIL_CHANGED_ACTION, sendOwedStripeEmails } from './email-stripe'
 import { CUSTOMER_EMAIL_WORDS, emailRefusal } from './email-words'
 
-/** Another customer holds the address a sign-in has: nothing changed. One row for a customer and an address. */
+/**
+ * Another customer holds the address a sign-in has: nothing changed. One row for a customer and an address each time
+ * the record is left behind (W92j2: since its email last changed, or a sign-in last found the two the same).
+ */
 export const EMAIL_CHANGE_REFUSED_ACTION = 'customer.email_change_refused'
+
+/**
+ * W92j2 (WQ246): a sign-in found its record holding its address again while staff were shown the customer as stuck
+ * (email-stuck.ts): written once, it clears that line (a person put the sign-in back to the record's address).
+ */
+export const EMAIL_CHANGE_CLEARED_ACTION = 'customer.email_change_cleared'
 
 /** The signed-in login: Supabase's user id and the address it now holds (server/auth/customer.ts, `authenticateSignIn`). */
 export interface EmailLogin {
@@ -75,10 +85,17 @@ const HELD_BY_ANOTHER_SQL = 'SELECT id FROM customers WHERE lower(email) = lower
 
 const WRITE_SQL = 'UPDATE customers SET email = $2::text WHERE id = $1::uuid RETURNING id'
 
-/** Whether this customer was already refused this address: its row is written once. */
+/**
+ * Whether this customer was already refused this address: its row is written once. W92j2: once since the record's
+ * email last changed, or a sign-in last found the two the same (a later refusal of the same address is a new stuck
+ * change, so staff see it again: email-stuck.ts).
+ */
 const REFUSED_ALREADY_SQL = `
-SELECT 1 AS refused FROM audit_log
- WHERE action = '${EMAIL_CHANGE_REFUSED_ACTION}' AND entity_type = 'customer' AND entity_id = $1::text AND details->>'to' = $2::text
+SELECT 1 AS refused FROM audit_log r
+ WHERE r.action = '${EMAIL_CHANGE_REFUSED_ACTION}' AND r.entity_type = 'customer' AND r.entity_id = $1::text AND r.details->>'to' = $2::text
+   AND NOT EXISTS (SELECT 1 FROM audit_log s
+                    WHERE s.action IN ('${EMAIL_CHANGED_ACTION}', '${EMAIL_CHANGE_CLEARED_ACTION}') AND s.entity_type = 'customer'
+                      AND s.entity_id = $1::text AND s.at > r.at)
  LIMIT 1`
 
 export type EmailChange =

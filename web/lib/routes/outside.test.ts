@@ -60,6 +60,10 @@ describe('a page of this site typed in full (W93c)', () => {
     ['http://thepaddockwellnessclub.co.uk/book', '/book'],
     ['//www.thepaddockwellnessclub.co.uk/account', '/account'],
     ['https://thepaddockwellnessclub.co.uk:443/shop', '/shop'],
+    // W92j2 (the W92j review's S3): a path's leading slashes (a backslash is read as one) are one `/`, so the page is a
+    // path of this site and never an address naming another host (`//shop`, `//evil.example/path`).
+    ['https://thepaddockwellnessclub.co.uk//shop', '/shop'],
+    ['https://thepaddockwellnessclub.co.uk/\\evil.example/path', '/evil.example/path'],
   ] as const)('%s is %s', (href, page) => {
     expect(ownPage(href)).toBe(page)
     expect(insideAddress(href)).toBe(page)
@@ -127,6 +131,13 @@ describe('SiteLink (WQ232)', () => {
     // Next's <Link> (with /book's and /account's panels, and the fetch ahead) all read the one made from it.
     expect(link.match(/\bgiven\b/g)).toHaveLength(2)
     expect(link.indexOf('const href = insideAddress(given)')).toBeLessThan(link.indexOf('const opensTab = newTab || isOutsideAddress(href)'))
+  })
+
+  it('W92j2 (S3): an own-host address with more than one slash before its path stays on the site, as SiteLink reads it', () => {
+    for (const href of ['https://thepaddockwellnessclub.co.uk//shop', 'https://thepaddockwellnessclub.co.uk/\\evil.example/path', 'https://www.thepaddockwellnessclub.co.uk///shop?x=1#top']) {
+      expect(isOutsideAddress(insideAddress(href)), href).toBe(false)
+      expect(leavesTheSite(insideAddress(href)), href).toBe(false)
+    }
   })
 
   it('no other file opens a tab by hand', () => {

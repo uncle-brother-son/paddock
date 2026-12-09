@@ -1,11 +1,10 @@
 'use client'
 
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { BookingDetailCard } from '@/components/components/cards/BookingDetailCard'
 import { ToastHost, useToast, type ToastMessage } from '@/components/components/feedback/Toast'
 import { BackLink } from '@/components/ui/navigation/BackLink'
-import { TextLink, type TextLinkRoom } from '@/components/ui/TextLink'
 import { ACCOUNT_ASKS, type AccountAsks } from '@/lib/account/api'
 import { bookingDetail, eventBookingDetail, pictureAskOf, pictureFor, resendWaiverWords, waiverNoteWords, type BookingDetailView, type WaiverResendView } from '@/lib/account/bookings'
 import { bookingCancelOf, bookingNoteOf, cancelCallsOf, cancelledToast, eventCancelOf, eventNoteOf, type CancelDoneView, type CancelView, type NoteView } from '@/lib/account/cancel'
@@ -14,7 +13,7 @@ import { ACCOUNT_DETAILS_COPY, ACCOUNT_BOOKINGS_COPY as COPY } from '@/lib/accou
 import { ACCOUNT_WRITES, type AccountWrites } from '@/lib/account/writes'
 import type { AskPictures } from '@/lib/confirmation/pictures'
 
-import { AddToCalendar, Fault, focusHeading, HeadingKeepsFocus, Loading, PagePress, PressLink, SecondaryLink } from './account-parts'
+import { AddToCalendar, Fault, focusHeading, HeadingKeepsFocus, Loading, NoteWords, PagePress, PressLink, SecondaryLink } from './account-parts'
 import { CancelPopup } from './CancelPopup'
 import { failedToast, useAccountPress } from './useAccountPress'
 import { useAccountRead, useCardPictures, type AccountReadState } from './useAccountRead'
@@ -57,32 +56,6 @@ function WaiverNote({ resends, event, token, writes, show }: PressProps & { rese
       ))}
     </div>
   )
-}
-
-/**
- * W92fg2 (WQ218): the note's words, the note's own text as before, a part with an address a link in running text (Link
- * 12 in the note's Copy 12: "contact us"), with its keyboard ring 1px out as RichText's links have (WQ189). W92y
- * (WQ218): the link reads as running text, single spaces either side ("Please contact us if"): room is added only where
- * a letter touches it (2px before; after, 4px before a full stop or comma, 2px otherwise), never beside a space, which
- * already keeps the ring off the letters.
- */
-function NoteWords({ note }: { note: NoteView }) {
-  return note.map((part, index) =>
-    part.href ? (
-      <TextLink key={`${index}:${part.words}`} href={part.href} size={12} room={noteLinkRoom(note[index - 1]?.words, note[index + 1]?.words)}>
-        {part.words}
-      </TextLink>
-    ) : (
-      <Fragment key={`${index}:${part.words}`}>{part.words}</Fragment>
-    )
-  )
-}
-
-/** The room beside a note's link, from the words before and after it (none at the start or end, or beside a space). */
-function noteLinkRoom(before = '', after = ''): TextLinkRoom {
-  const letterBefore = /\S$/.test(before)
-  const letterAfter = /^\S/.test(after)
-  return { before: letterBefore ? 2 : 0, after: !letterAfter ? 0 : /^[.,]/.test(after) ? 4 : 2 }
 }
 
 /** W92f: the page's Cancel press while it is offered (lib/account/cancel.ts), and the note under the card's buttons. */

@@ -92,7 +92,7 @@ const options = (stripe: FakeStripe): RemoveGuestOptions => ({ actor: { type: 's
 const removeBea = (db: Db, guestId: string, stripe: FakeStripe) => removeGuest(db, guestId, { confirmedRefundAmount: 20, refundMethod: 'credit' }, options(stripe))
 /** Sam, on Personal info, changes his first name (his page shows `phone` as his mobile: none unless given; W92e4: `seen`). */
 const renameSam = (db: Db, customerId: string, phone = '') =>
-  saveCustomerDetails(db, customerId, { firstName: 'Samuel', lastName: 'Test', phone, seen: { firstName: 'Sam', lastName: 'Test', phone } }, crypto.randomUUID())
+  saveCustomerDetails(db, customerId, { firstName: 'Samuel', lastName: 'Test', phone, seen: { firstName: 'Sam', lastName: 'Test', phone } }, crypto.randomUUID(), null)
 const placesOf = async (bookingId: string) => (await first.query<{ guest_name: string }>('SELECT guest_name FROM booking_guests WHERE booking_id = $1::uuid', [bookingId])).map((row) => row.guest_name).sort()
 const renamedOf = async (customerId: string) =>
   (await first.query<{ renamed: unknown }>("SELECT details->'renamed' AS renamed FROM audit_log WHERE action = 'customer.details_changed' AND entity_id = $1", [customerId])).map((row) => row.renamed)

@@ -26,6 +26,8 @@ import { EMAIL_INVALID, EMAIL_OFF, EMAIL_SAME, EMAIL_TAKEN, EMAIL_TAKEN_AFTER_CO
 
 const BOB = 'bob@gmail.com'
 const NEW = 'bob.new@gmail.com'
+/** W92j2: an address another customer's record holds. */
+const TAKEN = 'bob.taken@gmail.com'
 
 const SECTIONS: AccountSection[] = ['dashboard', 'bookings', 'events', 'orders', 'store_credit', 'details', 'preferences']
 
@@ -39,6 +41,7 @@ const DETAILS: CustomerDetailsOutput = {
   address: { line1: '12 Market Street', line2: null, city: 'Hebden Bridge', postcode: 'HX7 6AA' },
   savedCard: { brand: 'visa', last4: '1234', expMonth: 8, expYear: 2028 },
   storeCredit: '0.00',
+  emailChangeStuck: false,
 }
 
 function done<Answer>(answer: Answer): AccountWrite<Answer> {
@@ -64,6 +67,11 @@ type Script = {
   sync?: readonly (AccountWrite<CustomerEmailSyncOutput> | 'changed' | 'lost')[]
   /** Whether the Worker mends a record left behind its sign-in when the frame asks who is signed in (L-A16): it does, unless said. */
   mends?: boolean
+  /**
+   * W92j2 (WQ246): an address another customer's record holds. While the sign-in has it and the record doesn't, the
+   * details read says the email change is stuck (`emailChangeStuck`), as the Worker's does.
+   */
+  taken?: string
   /** The check, the code's sending, the code's check or the sync waits until the story lets it go (`held.answer`). */
   hold?: 'check' | 'send' | 'confirm' | 'sync'
 }
@@ -106,7 +114,10 @@ const fresh =
       return { status: 'signed_in', me: { firstName: 'Bob', email: world.record, sections: SECTIONS } }
     })
     DETAILS_READ.mockReset()
-    DETAILS_READ.mockImplementation(async () => ({ kind: 'answer', answer: { ...DETAILS, email: world.record } }))
+    DETAILS_READ.mockImplementation(async () => ({
+      kind: 'answer',
+      answer: { ...DETAILS, email: world.record, emailChangeStuck: world.login !== world.record && world.login === script.taken },
+    }))
 
     let checkTurn = 0
     CHECK_CALL.mockReset()
@@ -211,6 +222,9 @@ const codeBoxes = (popup: HTMLElement): HTMLInputElement[] => within(popup).getA
 /** The email on Personal info: the press that opens the popup, named by what it does and the address it shows. */
 const emailPress = (canvasElement: HTMLElement, email = BOB): Promise<HTMLElement> => within(canvasElement).findByRole('button', { name: `Change email: ${email}` })
 const pageForm = (canvasElement: HTMLElement): HTMLElement => canvasElement.querySelector('[data-account-form="details"]') as HTMLElement
+/** W92j2: the note under the email on a stuck email change (its look: AccountDetails.stories.tsx, EmailChangeStuck). */
+const stuckNote = (canvasElement: HTMLElement): HTMLElement | null => pageForm(canvasElement).querySelector<HTMLElement>('[data-email-stuck]')
+const STUCK_WORDS = 'We couldn’t finish changing your email. Please contact us.'
 
 /** The email pressed; gives the popup once its field is there. */
 async function opened(canvasElement: HTMLElement): Promise<HTMLElement> {
@@ -1006,7 +1020,7 @@ export const AlreadyConfirmedUpdateLost: Story = {
 export const TakenAfterCode: Story = {
   name: 'After the code: the address taken meanwhile',
   ...on(),
-  beforeEach: fresh({ sync: [EMAIL_TAKEN_AFTER_CODE], mends: false }),
+  beforeEach: fresh({ sync: [EMAIL_TAKEN_AFTER_CODE], mends: false, taken: NEW }),
   play: async ({ canvasElement }) => {
     const popup = await codeSent(canvasElement)
     await typeCode(popup)
@@ -1018,7 +1032,7 @@ export const TakenAfterCode: Story = {
 export const TakenAfterCodeMobile: Story = {
   name: 'After the code: the address taken meanwhile, on a phone',
   ...on('mobile'),
-  beforeEach: fresh({ sync: [EMAIL_TAKEN_AFTER_CODE], mends: false }),
+  beforeEach: fresh({ sync: [EMAIL_TAKEN_AFTER_CODE], mends: false, taken: NEW }),
   play: async ({ canvasElement }) => {
     const popup = await codeSent(canvasElement)
     await typeCode(popup)
@@ -1027,12 +1041,18 @@ export const TakenAfterCodeMobile: Story = {
   },
 }
 
-/** Closed from there: the frame asks who is signed in, the record is as it was, so the email is unchanged and nothing says it was updated. */
+/**
+ * Closed from there: the frame asks who is signed in, the record is as it was, so the email is unchanged and nothing says
+ * it was updated. W92j2 (WQ246): the email read again says the change is stuck, so its note shows under the email at
+ * once ("We couldn’t finish changing your email. Please contact us.").
+ */
 export const TakenAfterCodeClosed: Story = {
   name: 'After the code: the address taken meanwhile, then closed',
   ...on(),
-  beforeEach: fresh({ sync: [EMAIL_TAKEN_AFTER_CODE], mends: false }),
+  beforeEach: fresh({ sync: [EMAIL_TAKEN_AFTER_CODE], mends: false, taken: NEW }),
   play: async ({ canvasElement }) => {
+    await emailPress(canvasElement, BOB)
+    await expect(stuckNote(canvasElement)).toBeNull()
     const popup = await codeSent(canvasElement)
     await typeCode(popup)
     await unfinished(canvasElement, popup, EMAIL_TAKEN_AFTER_CODE.message, false)
@@ -1043,6 +1063,27 @@ export const TakenAfterCodeClosed: Story = {
     await waitFor(() => expect(document.activeElement).toBe(press))
     await expect(within(canvasElement).queryByRole('status')).toBeNull()
     await expect(canvasElement.querySelector('[data-toast]')).toBeNull()
+    await waitFor(() => expect(stuckNote(canvasElement)).toHaveTextContent(STUCK_WORDS))
+    await expect(press.getAttribute('aria-describedby')).toContain((stuckNote(canvasElement) as HTMLElement).id)
+  },
+}
+
+/**
+ * W92j2 (WQ246): a stuck change (the sign-in at an address another customer's record holds; the note under the email
+ * from the first read), then a change to an address no one holds: the record follows the sign-in again, so once
+ * "Email updated" shows the note has gone.
+ */
+export const StuckThenChanged: Story = {
+  name: 'A stuck email change, then a change that finishes',
+  ...on(),
+  beforeEach: fresh({ login: TAKEN, taken: TAKEN, mends: false }),
+  play: async ({ canvasElement }) => {
+    await emailPress(canvasElement, BOB)
+    await expect(stuckNote(canvasElement)).toHaveTextContent(STUCK_WORDS)
+    const popup = await codeSent(canvasElement)
+    await typeCode(popup)
+    await changed(canvasElement, popup)
+    await expect(stuckNote(canvasElement)).toBeNull()
   },
 }
 

@@ -67,8 +67,18 @@ describe('authenticateCustomer', () => {
 
     const customer = await authenticateCustomer(bearer(token), db, verifier())
 
-    expect(customer).toEqual({ customerId: 'customer-1', authUserId: AUTH_USER, email: 'sam@example.com' })
+    expect(customer).toEqual({ customerId: 'customer-1', authUserId: AUTH_USER, email: 'sam@example.com', loginEmail: null })
     expect(db.query.mock.calls[0]?.[1]).toEqual([AUTH_USER])
+  })
+
+  it("W92j2 (WQ246): the token's own email is the sign-in's address (loginEmail), trimmed and lower-cased; the record's stays `email`", async () => {
+    const token = await signToken(signingKey.privateKey, { ...validClaims(), email: ' Sam.New@Example.com ' })
+    const customer = await authenticateCustomer(bearer(token), fakeDb(), verifier())
+    expect(customer).toEqual({ customerId: 'customer-1', authUserId: AUTH_USER, email: 'sam@example.com', loginEmail: 'sam.new@example.com' })
+    for (const email of ['', '   ', 42, null]) {
+      const other = await signToken(signingKey.privateKey, { ...validClaims(), email })
+      expect((await authenticateCustomer(bearer(other), fakeDb(), verifier())).loginEmail, String(email)).toBeNull()
+    }
   })
 
   it('rejects an expired token', async () => {
@@ -247,7 +257,8 @@ describe('authenticateSignIn (W85a)', () => {
       urls.push(String(input))
       return Response.json({ keys: [{ ...publicJwk, kid: KID, alg: 'ES256', use: 'sig' }] })
     }) as typeof fetch
-    expect(await createTokenVerifier(SUPABASE_URL, 'anon-key', fakeFetch)(token)).toEqual({ authUserId: AUTH_USER })
+    // W92j2: with the token's own email (the claims', lower-cased), never Supabase's user read.
+    expect(await createTokenVerifier(SUPABASE_URL, 'anon-key', fakeFetch)(token)).toEqual({ authUserId: AUTH_USER, email: 'sam@example.com' })
     expect(urls.filter((url) => url.endsWith('/auth/v1/user'))).toEqual([])
   })
 

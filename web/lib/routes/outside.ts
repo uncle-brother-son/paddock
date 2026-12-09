@@ -14,10 +14,17 @@ const NAMES_A_HOST = /^(https?:|\/\/)/i
 const TYPED_IN_FULL = /^(https?:)?\/\//i
 
 /**
+ * W92j2 (the W92j review's S3): the slashes at the start of a path, and backslashes, which a browser reads as slashes.
+ * More than one there would make the page's path an address naming a host (`//shop` is the host `shop`).
+ */
+const LEADING_SLASHES = /^[/\\]+/
+
+/**
  * W93c: the page of this site that an address typed in full names (`https://www.thepaddockwellnessclub.co.uk/shop?x=1#top`
  * is `/shop?x=1#top`; the domain alone is `/`), or null for any other address. The host is read as a browser reads it
  * (`URL`), so a look-alike is another site: the club's name before an `@`, or as the start of a longer host, or on a
- * port of its own.
+ * port of its own. W92j2 (S3): the path's leading slashes are one `/` (`https://thepaddockwellnessclub.co.uk//shop` is
+ * `/shop`), so the page always stays on this site.
  */
 export function ownPage(href: string): string | null {
   if (!TYPED_IN_FULL.test(href)) return null
@@ -29,7 +36,7 @@ export function ownPage(href: string): string | null {
     return null
   }
   if (!OWN_HOSTS.includes(address.host)) return null
-  return `${address.pathname}${address.search}${address.hash}`
+  return `${address.pathname.replace(LEADING_SLASHES, '/')}${address.search}${address.hash}`
 }
 
 /**

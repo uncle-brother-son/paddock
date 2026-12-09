@@ -852,6 +852,8 @@ describe('GET /api/v1/customer/details (W89a plan 2.4)', () => {
       // W92e: the card's expiry, null until known (this card was saved with none).
       savedCard: { brand: 'visa', last4: '4242', expMonth: null, expYear: null },
       storeCredit: '30.00',
+      // W92j2 (WQ246): nothing stuck (no sign-in address held by another customer's record).
+      emailChangeStuck: false,
     })
     const saved = await during(`UPDATE customers SET address_line1 = '12 Market Street', city = 'Hebden Bridge', postcode = 'HX7 6AA' WHERE id = '${ID.customer}'`, () => details(SAM))
     expect(saved.body.data?.address).toEqual({ line1: '12 Market Street', line2: null, city: 'Hebden Bridge', postcode: 'HX7 6AA' })

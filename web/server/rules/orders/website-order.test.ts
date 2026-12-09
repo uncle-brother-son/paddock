@@ -628,7 +628,7 @@ describe('a held website order (Q10, WQ118, the stuck list, reconcile: W89a plan
   })
 
   it("the customer's own cancel (W33) can't go ahead while it is held: a payment is still going through, in its words", async () => {
-    const quote = await quoteCustomerBookingCancel(db, await bookingOf(held.orderId), { customerId: LEE.id, authUserId: LEE.auth, email: 'lee@example.test' })
+    const quote = await quoteCustomerBookingCancel(db, await bookingOf(held.orderId), { customerId: LEE.id, authUserId: LEE.auth, email: 'lee@example.test', loginEmail: null })
     expect(quote).toMatchObject({ canCancel: false, storeCredit: 0, blocked: { message: CUSTOMER_CANCEL_WORDS.paymentOpen } })
   })
 

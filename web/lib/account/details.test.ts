@@ -8,6 +8,7 @@ import {
   dateOfBirthWords,
   detailsFormOf,
   detailsInputOf,
+  emailStuckNote,
   formFieldOf,
   NO_ADDRESS,
   preferencesInputOf,
@@ -29,9 +30,19 @@ const DETAILS: CustomerDetailsOutput = {
   address: { line1: '12 Market Street', line2: null, city: 'Hebden Bridge', postcode: 'HX7 6AA' },
   savedCard: { brand: 'visa', last4: '1234', expMonth: 8, expYear: 2028 },
   storeCredit: '0.00',
+  emailChangeStuck: false,
 }
 
 describe('PersonalDetailsForm', () => {
+  it('W92j2 (WQ246): a stuck email change has its note under the email, "contact us" a link to the Contact page; none while it isn’t', () => {
+    expect(emailStuckNote(DETAILS)).toBeNull()
+    expect(emailStuckNote({ ...DETAILS, emailChangeStuck: true })).toEqual([
+      { words: 'We couldn’t finish changing your email. Please ', href: null },
+      { words: 'contact us', href: '/contact' },
+      { words: '.', href: null },
+    ])
+  })
+
   it('the names and the mobile as typed, sent as typed (the Worker trims), with what the form showed (W92e4: `seen`); the email and the date of birth shown, never sent', () => {
     expect(detailsFormOf(DETAILS)).toEqual({ firstName: 'Bob', lastName: 'Test', phone: '07700 900123' })
     expect(detailsFormOf({ ...DETAILS, phone: null }).phone).toBe('')

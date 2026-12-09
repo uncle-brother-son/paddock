@@ -267,9 +267,11 @@ async function saveDetailsIn(tx: Tx, customerId: string, onPage: readonly FieldC
  * when one is written, to the name the record then holds. The first and last name sent are still needed (the page asks
  * for both). Noticed 2: a second deadlock is refused in the customer's words (CONFLICT, `try_again`): nothing was saved,
  * and a definite refusal lets the page's next press have a new key (the stored answer of a key is its first). W92f (the
- * W92e34 review's S1): so is any other database failure that rolled it back, the first time (nothingSaved).
+ * W92e34 review's S1): so is any other database failure that rolled it back, the first time (nothingSaved). W92j2
+ * (WQ246): `loginEmail`, the address the customer's sign-in has (the route's, from the token), for the answer's
+ * `emailChangeStuck` (details.ts), so Personal info still says so after a save.
  */
-export async function saveCustomerDetails(db: Db, customerId: string, input: CustomerDetailsSaveInput, requestId: string): Promise<CustomerDetailsOutput> {
+export async function saveCustomerDetails(db: Db, customerId: string, input: CustomerDetailsSaveInput, requestId: string, loginEmail: string | null): Promise<CustomerDetailsOutput> {
   if (!textOrNull(input.firstName)) throw fieldRefusal('required', 'firstName')
   if (!textOrNull(input.lastName)) throw fieldRefusal('required', 'lastName')
 
@@ -284,7 +286,7 @@ export async function saveCustomerDetails(db: Db, customerId: string, input: Cus
     const lastTry = !opensItsOwn || runsAgain === RUNS_AGAIN_FOR_NEW_BOOKINGS
     try {
       await db.transaction((tx) => saveDetailsIn(tx, customerId, onPage, requestId, lastTry))
-      return readCustomerDetails(db, customerId)
+      return readCustomerDetails(db, customerId, loginEmail)
     } catch (err) {
       if (err instanceof RunAgainForANewBooking) {
         runsAgain += 1
@@ -304,9 +306,9 @@ export async function saveCustomerDetails(db: Db, customerId: string, input: Cus
 /**
  * POST /api/v1/customer/address: Personal info's Save address (a first line, a town and a UK postcode needed; the
  * second line may be blank) or Remove (the four columns cleared). Answers the details as saved. W92f (S1): a database
- * failure that rolled it back is `try_again` (inSave).
+ * failure that rolled it back is `try_again` (inSave). W92j2: `loginEmail`, the sign-in's address, as for Save details.
  */
-export async function saveCustomerAddress(db: Db, customerId: string, input: CustomerAddressSaveInput, requestId: string): Promise<CustomerDetailsOutput> {
+export async function saveCustomerAddress(db: Db, customerId: string, input: CustomerAddressSaveInput, requestId: string, loginEmail: string | null): Promise<CustomerDetailsOutput> {
   const sent = input.address
   const next = sent
     ? { line1: textOrNull(sent.line1), line2: textOrNull(sent.line2), city: textOrNull(sent.city), postcode: textOrNull(sent.postcode)?.toUpperCase() ?? null }
@@ -337,7 +339,7 @@ export async function saveCustomerAddress(db: Db, customerId: string, input: Cus
     ])
     await audit.record(tx, changedEntry(customerId, requestId, { changed, ...(sent ? {} : { removed: true }) }))
   })
-  return readCustomerDetails(db, customerId)
+  return readCustomerDetails(db, customerId, loginEmail)
 }
 
 /**

@@ -11,6 +11,7 @@ import { TextInput } from '@/components/ui/form-controls/Field'
 import type { CustomerDetailsOutput } from '@/contracts/checkout'
 import type { CustomerCardSaveOutput } from '@/contracts/customer-account'
 import { ACCOUNT_ASKS, type AccountAsks } from '@/lib/account/api'
+import type { NoteView } from '@/lib/account/cancel'
 import { cardRecurringOf, cardSavedToast, type CardPopupMode } from '@/lib/account/card'
 import {
   addressFormOf,
@@ -18,6 +19,7 @@ import {
   dateOfBirthWords,
   detailsFormOf,
   detailsInputOf,
+  emailStuckNote,
   formFieldOf,
   NO_ADDRESS,
   savedCardView,
@@ -31,7 +33,7 @@ import { ACCOUNT_WRITES, type AccountWrites } from '@/lib/account/writes'
 import type { PaymentSeam, RecurringRequest } from '@/lib/checkout/payment-seam'
 import { sameAddress } from '@/lib/sign-in/address'
 
-import { Fault, focusHeading, HeadingKeepsFocus, Loading, PressLink } from './account-parts'
+import { Fault, focusHeading, HeadingKeepsFocus, Loading, NoteWords, PressLink } from './account-parts'
 import { CardPopup } from './CardPopup'
 import { EmailChangePopup } from './EmailChangePopup'
 import { failedToast, loginToken, useAccountPress } from './useAccountPress'
@@ -58,14 +60,15 @@ type SectionProps = {
  * it shows the site's ring (docs/build-standards.md: only a field shows its designed focus state instead). While
  * another of the page's presses is on its way it can't be pressed (W92e2).
  */
-function EmailPress({ email, onPress, unavailable }: { email: string; onPress: () => void; unavailable: boolean }) {
+function EmailPress({ email, onPress, unavailable, stuck }: { email: string; onPress: () => void; unavailable: boolean; stuck: NoteView | null }) {
   const noteId = useId()
+  const stuckId = useId()
   return (
     <div data-field="" data-account-press="email" className="flex flex-col pb-4">
       <button
         type="button"
         aria-haspopup="dialog"
-        aria-describedby={noteId}
+        aria-describedby={stuck ? `${noteId} ${stuckId}` : noteId}
         onClick={unavailable ? undefined : onPress}
         {...(unavailable ? { 'aria-disabled': true } : {})}
         // The Input's own box and words (components/ui/form-controls/Field.tsx): Copy 14 untrimmed, its height from the
@@ -78,6 +81,34 @@ function EmailPress({ email, onPress, unavailable }: { email: string; onPress: (
       <p id={noteId} className="mt-8 px-16 text-copy-12 text-text-muted-primary">
         {COPY.emailNote}
       </p>
+      {stuck ? <EmailStuckNote id={stuckId} note={stuck} /> : null}
+    </div>
+  )
+}
+
+/**
+ * W92j2 (WQ246, the W92j review's S1): under the email while the email change is stuck (lib/account/details.ts,
+ * `emailStuckNote`): "We couldn’t finish changing your email. Please contact us.", "contact us" a link to the Contact
+ * page. Not drawn: drawn as the email's own note (Copy 12 Text/Muted Primary, 8px under what is above it, 16px in), its
+ * link as the booking page's notes have theirs (NoteWords: Link 12 in running text), after the email's note, where a
+ * field's message goes (Field.tsx); read with the email by a screen reader. Gone once the record and the sign-in agree
+ * again (the next read, or a change of email that finishes).
+ */
+function EmailStuckNote({ id, note }: { id: string; note: NoteView }) {
+  return (
+    <p id={id} data-email-stuck="" className="mt-8 px-16 text-copy-12 text-text-muted-primary">
+      <NoteWords note={note} />
+    </p>
+  )
+}
+
+/** The email as a field that can't be changed (DETAILS_PRESSES.changeEmail off), with no note but the stuck one (W92j2). */
+function EmailField({ email, stuck }: { email: string; stuck: NoteView | null }) {
+  const stuckId = useId()
+  return (
+    <div className={`flex flex-col ${stuck ? 'pb-4' : ''}`}>
+      <TextInput label={COPY.email} type="email" value={email} onValue={() => {}} disabled {...(stuck ? { 'aria-describedby': stuckId } : {})} />
+      {stuck ? <EmailStuckNote id={stuckId} note={stuck} /> : null}
     </div>
   )
 }
@@ -88,8 +119,9 @@ function EmailPress({ email, onPress, unavailable }: { email: string; onPress: (
  * email, Mobile number, the date of birth; 16px under them Save details (Button Type=primary). The date of birth can't
  * be changed here, as drawn (Input, State=disabled, with "Date of birth can’t be changed online…" under it). W92j: the
  * email, with its note about the 6-digit code, is the press that opens Change email (EmailPress, `onEmail`); with
- * DETAILS_PRESSES.changeEmail off it is a field that can't be changed, with no note. Not drawn: no date of birth held
- * (an empty field, its own note).
+ * DETAILS_PRESSES.changeEmail off it is a field that can't be changed, with no note (EmailField). W92j2: either way,
+ * the note on a stuck email change under it (EmailStuckNote). Not drawn: no date of birth held (an empty field, its own
+ * note).
  */
 function PersonalDetailsSection({ details, onSaved, show, press, writes, presses, onEmail }: SectionProps & { presses: DetailsPresses; onEmail: () => void }) {
   const [form, setForm] = useState<DetailsForm>(() => detailsFormOf(details))
@@ -133,9 +165,9 @@ function PersonalDetailsSection({ details, onSaved, show, press, writes, presses
           <TextInput className="min-w-0 flex-1" label={COPY.lastName} autoComplete="family-name" maxLength={100} value={form.lastName} onValue={(lastName) => change({ lastName })} error={errors.lastName ?? null} />
         </div>
         {presses.changeEmail ? (
-          <EmailPress email={details.email} onPress={onEmail} unavailable={press.busy !== null} />
+          <EmailPress email={details.email} onPress={onEmail} unavailable={press.busy !== null} stuck={emailStuckNote(details)} />
         ) : (
-          <TextInput label={COPY.email} type="email" value={details.email} onValue={() => {}} disabled />
+          <EmailField email={details.email} stuck={emailStuckNote(details)} />
         )}
         <TextInput label={COPY.mobile} type="tel" autoComplete="tel" maxLength={30} value={form.phone} onValue={(phone) => change({ phone })} error={errors.phone ?? null} />
         <TextInput label={COPY.dateOfBirth} value={dateOfBirthWords(details.dateOfBirth)} onValue={() => {}} disabled note={details.dateOfBirth ? COPY.dateOfBirthNote : COPY.noDateOfBirthNote} />
@@ -309,6 +341,10 @@ function useCardRecurring(wanted: boolean, member: boolean, ask: AccountAsks['me
  * W92j: the email opens Change email (EmailChangePopup: the new address, then the 6-digit code sent to it). Once the
  * record holds the new address the popup closes, the email shows it at once and the toast says "Email updated". While
  * `customer_email` is off, Send code is refused in the Worker's words, before any code is sent.
+ *
+ * W92j2 (WQ246): while the email change is stuck (the details read's `emailChangeStuck`: the sign-in has an address
+ * another customer's record holds), "We couldn’t finish changing your email. Please contact us." under the email
+ * (EmailStuckNote), until the record and the sign-in agree again.
  */
 export function AccountDetails({
   token,
@@ -379,15 +415,19 @@ export function AccountDetails({
 
   // --- W92j: Change email.
   const [emailOpen, setEmailOpen] = useState(false)
-  /** The email as the record now holds it, shown at once, and nothing else changed (the forms keep what is typed in them). */
-  const showEmail = (email: string) =>
+  /**
+   * The email as the record now holds it, shown at once, and nothing else changed (the forms keep what is typed in them).
+   * W92j2: with whether the change is stuck now (the note under the email).
+   */
+  const showEmail = (email: string, emailChangeStuck: boolean) =>
     setSaved((now) => {
       const shown = now ?? details
-      return shown ? { ...shown, email } : now
+      return shown ? { ...shown, email, emailChangeStuck } : now
     })
   const onEmailChanged = (email: string) => {
     setEmailOpen(false)
-    showEmail(email)
+    // The record holds the sign-in's address: nothing is stuck.
+    showEmail(email, false)
     show({ tone: 'success', words: EMAIL.updated })
     // The frame's own record of who is signed in (its email) follows.
     void account.check()
@@ -395,7 +435,9 @@ export function AccountDetails({
   /**
    * The popup was closed once the sign-in had the new address, with the record not known to have followed (its update
    * refused, or not answered). The frame asks who is signed in again: a sign-in that has moved on from its record is
-   * mended there (L-A16, lib/sign-in/who.ts). Then the email is read again, and said to be updated if it now is.
+   * mended there (L-A16, lib/sign-in/who.ts). Then the email is read again, and said to be updated if it now is. W92j2
+   * (WQ246): a record still held back from the sign-in's address (another customer's record holds it) shows its note
+   * under the email at once.
    */
   const onEmailUnfinished = async () => {
     setEmailOpen(false)
@@ -403,8 +445,9 @@ export function AccountDetails({
     await account.check()
     const login = await (token ?? loginToken)().catch(() => null)
     const read = login ? await ask(login) : null
-    if (read?.kind !== 'answer' || sameAddress(read.answer.email, before)) return
-    showEmail(read.answer.email)
+    if (read?.kind !== 'answer') return
+    showEmail(read.answer.email, read.answer.emailChangeStuck)
+    if (sameAddress(read.answer.email, before)) return
     show({ tone: 'success', words: EMAIL.updated })
   }
 

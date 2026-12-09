@@ -8,9 +8,10 @@ import { readCustomerDetails } from '@/server/rules/customer/details'
  * Brief W89b (W89a plan 2.4): the signed-in customer's own details, for the checkout's fields (and later the account's
  * Personal info): names, email, phone, the date of birth the account holds, the saved address and card, the store
  * credit balance. The customer is the token's. A read. W92e: Personal info reads it too (the saved card with its expiry).
+ * W92j2 (WQ246): and whether their email change is stuck, from the address their sign-in has (the token's own).
  */
 export const GET = defineRoute({ auth: 'customer', input: customerDetailsInputSchema, output: customerDetailsOutputSchema }, async ({ db, customer }) =>
-  readCustomerDetails(db, customer.customerId)
+  readCustomerDetails(db, customer.customerId, customer.loginEmail)
 )
 
 /**
@@ -22,5 +23,5 @@ export const GET = defineRoute({ auth: 'customer', input: customerDetailsInputSc
  */
 export const POST = defineRoute(
   { auth: 'customer', input: customerDetailsSaveInputSchema, output: customerDetailsOutputSchema, idempotent: true, gate: customerDetailsGate },
-  async ({ db, input, customer, requestId }) => saveCustomerDetails(db, customer.customerId, input, requestId)
+  async ({ db, input, customer, requestId }) => saveCustomerDetails(db, customer.customerId, input, requestId, customer.loginEmail)
 )

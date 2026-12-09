@@ -509,6 +509,7 @@ export const BOB: CustomerDetails = {
   // W92e: with its expiry, as Figma's SavedCard draws it (1080:11873, "Expires 08/28").
   savedCard: { brand: 'visa', last4: '1234', expMonth: 8, expYear: 2028 },
   storeCredit: '12.00',
+  emailChangeStuck: false,
 }
 
 /** The offer's choices as W81's cards would give them (a Core and an All-Access membership, a pass). */

@@ -18,6 +18,12 @@ import { bearerToken } from './bearer'
 
 export interface VerifiedToken {
   authUserId: string
+  /**
+   * W92j2 (WQ246): the token's own `email` claim (the address Supabase held for the login when it issued the token),
+   * trimmed, in small letters; null when it has none. Only Personal info's stuck email change reads it (it is never who
+   * the customer is: that is the login's id). Left out by a verifier that doesn't read it.
+   */
+  email?: string | null
 }
 
 export type TokenVerifier = (token: string) => Promise<VerifiedToken>
@@ -71,7 +77,8 @@ export function createTokenVerifier(
 ): TokenVerifier {
   return async (token) => {
     const claims = await checkedClaims(supabaseClient(supabaseUrl, supabaseAnonKey, fetchImpl), token)
-    return { authUserId: claims.sub }
+    const email = typeof claims.email === 'string' ? claims.email.trim().toLowerCase() : ''
+    return { authUserId: claims.sub, email: email || null }
   }
 }
 
@@ -150,7 +157,7 @@ export async function authenticateCustomer(headers: Headers, db: Queryable, veri
   const token = bearerToken(headers)
   if (!token) throw new ApiError('UNAUTHORISED', NOT_SIGNED_IN)
 
-  const { authUserId } = await verify(token)
+  const { authUserId, email: loginEmail = null } = await verify(token)
 
   // LIMIT 2: customers.auth_user_id is unique (customers_auth_user_id_key, where it is set), so a second row can't
   // exist; the check below stays as a guard: two customers on one login must never silently resolve to whichever
@@ -165,5 +172,5 @@ export async function authenticateCustomer(headers: Headers, db: Queryable, veri
   if (rows.length > 1) {
     throw new Error(`More than one customer is linked to auth user ${authUserId}`)
   }
-  return { customerId: customer.id, authUserId: customer.auth_user_id, email: customer.email }
+  return { customerId: customer.id, authUserId: customer.auth_user_id, email: customer.email, loginEmail }
 }

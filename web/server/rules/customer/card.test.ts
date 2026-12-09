@@ -385,7 +385,7 @@ describe("POST card: the card saved by W42's rule, the customer as the actor; ev
       // No Stripe id of any kind reaches the page (L-A1).
       expect(JSON.stringify(answer.body.data)).not.toMatch(/pm_|cus_|seti_|sub_/)
       expect(await cardOf()).toEqual({ card, last4: '5556', brand: 'mastercard', month: 8, year: 2029, stripe: MO_STRIPE })
-      expect((await readCustomerDetails(db, ID.member)).savedCard).toEqual(answer.body.data?.['card'])
+      expect((await readCustomerDetails(db, ID.member, null)).savedCard).toEqual(answer.body.data?.['card'])
 
       const [saved, ...others] = await audited(CARD_SAVED_ACTION)
       expect(others).toEqual([])

@@ -242,7 +242,7 @@ describe('three bookings on one order paid by card, store credit and a gift card
       const [a, b, c] = bookingIds as [string, string, string]
       const before = await parts(b)
       const done = await withSwitch(`${BOOKING_KINDS_ON},customer_cancels`, () =>
-        cancelCustomerBooking(db, a, { confirmed: { storeCredit: 20 } }, { customerId: ID.customer, authUserId: crypto.randomUUID(), email: 'sam@example.com' }, crypto.randomUUID())
+        cancelCustomerBooking(db, a, { confirmed: { storeCredit: 20 } }, { customerId: ID.customer, authUserId: crypto.randomUUID(), email: 'sam@example.com', loginEmail: null }, crypto.randomUUID())
       )
       expect(done.answer).toMatchObject({ cancelled: true, bookingId: a, storeCreditRefunded: 20 })
       expect(await back(stripe, intent)).toEqual({ card: 0, storeCredit: 20, cash: 0 })
