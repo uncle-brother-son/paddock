@@ -1095,3 +1095,67 @@ export const customerPaymentRefusalSchema = z.strictObject({
   quote: customerPaymentRetryQuoteSchema.optional(),
 })
 export type CustomerPaymentRefusal = z.infer<typeof customerPaymentRefusalSchema>
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Change email (W92j; Q-A6, WQ238; the W92 plan's R10 and L-A16)
+//
+//   POST /api/v1/customer/email/check   whether the signed-in customer may change their email to the address they typed:
+//                                       it is an address, it isn't theirs already, and no other customer holds it (in
+//                                       any case). Asked before Supabase is asked to send the code. Writes nothing.
+//   POST /api/v1/customer/email/sync    the customer's record given the address their sign-in now has, once Supabase has
+//                                       confirmed the change (the 6-digit code it sent to the new address, typed in)
+//
+// The customer is the token's, and so is the address: sync reads the sign-in's own email from Supabase with the
+// customer's token; nothing in its body names an address or a customer, and a body that does is refused. Under the
+// customer's lock it refuses when another customer holds the address (in any case), then writes the record's email with
+// an audit row of the old and the new address, owes the OLD address a notice email (kind `email_changed_notice`,
+// migration 045), and, after that commits, gives the customer's Stripe customer the new address under a key (left for
+// the automatic check when Stripe's answer isn't clear). A record that already holds the sign-in's address is left as
+// it is (`changed` false), so the press is safe to send again. A sign-in also mends a record left behind its login
+// (server/rules/customer/sign-in.ts, L-A16). A press key on sync (Idempotency-Key). Off unless ORDER_SWITCH names
+// `customer_email` (ACCOUNT_PATH_OFF, reason `switched_off`), asked before a press key is claimed; then each press is
+// counted against the caller's address (10 a minute, each its own count); past it, RATE_LIMITED, reason
+// `too_many_tries`, also before the key. Refusals in the website's words (`customerEmailRefusalSchema`). The code
+// itself (sending it, a wrong or expired one, asking again too soon) is Supabase's, answered to the page by Supabase.
+
+/** POST email/check: the address the customer typed, as typed. */
+export const customerEmailCheckInputSchema = z.strictObject({ email: z.string().max(320) })
+export type CustomerEmailCheckInput = z.infer<typeof customerEmailCheckInputSchema>
+
+/** The address as the record would hold it (the spaces round it gone, in small letters): what the page asks Supabase to send the code to. */
+export const customerEmailCheckOutputSchema = z.strictObject({ email: z.string() })
+export type CustomerEmailCheckOutput = z.infer<typeof customerEmailCheckOutputSchema>
+
+/** POST email/sync: nothing is sent. */
+export const customerEmailSyncInputSchema = z.strictObject({})
+
+export const customerEmailSyncOutputSchema = z.strictObject({
+  /** The email the customer's record holds now: their sign-in's. */
+  email: z.string(),
+  /** True: this press (or the sign-in a moment before it) changed the record. False: it held this address already. */
+  changed: z.boolean(),
+})
+export type CustomerEmailSyncOutput = z.infer<typeof customerEmailSyncOutputSchema>
+
+/**
+ * Why a W92j press was refused, with the website's words; nothing is written by any of them:
+ * - `switched_off`: `customer_email` is off (`kinds`: the kind);
+ * - `email_invalid` (check): what was typed can't be an email address;
+ * - `same_email` (check): it is the customer's own address already;
+ * - `email_taken`: another customer holds the address, in any case (never whose). From the check, before any code is
+ *   sent; from sync, when one took it between the code and the press (the sign-in then has the new address and the
+ *   record the old one: the words ask the customer to get in touch);
+ * - `try_again`: the database rolled the press back: a definite refusal, so the page's next press has a new key (only a
+ *   COMMIT with no answer stays INTERNAL, and that answer isn't stored);
+ * - `too_many_tries`: too many of this press from the caller's address in a minute. Nothing was read or written.
+ */
+export const CUSTOMER_EMAIL_REFUSALS = ['switched_off', 'email_invalid', 'same_email', 'email_taken', 'try_again', 'too_many_tries'] as const
+export type CustomerEmailRefusalReason = (typeof CUSTOMER_EMAIL_REFUSALS)[number]
+
+export const customerEmailRefusalSchema = z.strictObject({
+  reason: z.enum(CUSTOMER_EMAIL_REFUSALS),
+  message: z.string(),
+  /** `switched_off`: the switch kinds that are off. */
+  kinds: z.array(z.string()).optional(),
+})
+export type CustomerEmailRefusal = z.infer<typeof customerEmailRefusalSchema>

@@ -112,6 +112,19 @@ import { ApiError } from '@/server/http/errors'
  * refused (ACCOUNT_PATH_OFF) in the customer's words with nothing read from Stripe, nothing written and nothing taken.
  * It turns nothing else on, and no other kind turns it on. Reconcile never asks: a payment left with no clear answer
  * from Stripe is still settled once the kind is off.
+ *
+ * W92j (Q-A6 / WQ238; the W92 account plan's lead call L-A2): `customer_email` is the customer's own Change email on the
+ * website, a kind of its own (W92e's note above said it would join `customer_details`; the W92j brief gave it its own,
+ * so it can be stopped without stopping Personal info): the check before a code is sent (POST
+ * /api/v1/customer/email/check), the record given the sign-in's new address (POST /api/v1/customer/email/sync), and the
+ * mend of a record left behind its login at sign-in (L-A16; server/rules/customer/sign-in.ts). The two routes ask it in
+ * their gates (server/rules/customer/account-switch.ts), before a press key is claimed; the sign-in routes ask it before
+ * they mend. Off until the lead adds it after the batch's live check; off, Personal info still shows and reads, the two
+ * presses are refused (ACCOUNT_PATH_OFF) in the customer's words with nothing written, and a sign-in leaves a record as
+ * it is (as before W92j). It can't stop Supabase changing a login's own email (that is Supabase's, with its own code to
+ * the new address): off, such a login's record keeps its old address until the kind is on again and they next sign in.
+ * It turns nothing else on, and no other kind turns it on. Reconcile never asks: a Stripe customer's email left with no
+ * clear answer from Stripe is still given once the kind is off.
  */
 export const ORDER_KINDS = [
   'no_stripe',
@@ -135,6 +148,7 @@ export const ORDER_KINDS = [
   'customer_memberships',
   'customer_cards',
   'customer_payments',
+  'customer_email',
 ] as const
 export type OrderKind = (typeof ORDER_KINDS)[number]
 
@@ -148,7 +162,7 @@ export type OrderKind = (typeof ORDER_KINDS)[number]
  */
 export function orderKind(
   input: Pick<PlaceOrderInput, 'membershipPlanId' | 'payment'>
-): Exclude<OrderKind, 'reader_flows' | 'booking_changes' | 'order_refunds' | 'event_cancels' | 'customer_cancels' | 'membership_changes' | 'payment_date_changes' | 'card_moves' | 'lapse_sweep' | 'payment_retries' | 'plan_changes' | 'website_orders' | 'card_expiry_fill' | 'customer_details' | 'customer_memberships' | 'customer_cards' | 'customer_payments'> {
+): Exclude<OrderKind, 'reader_flows' | 'booking_changes' | 'order_refunds' | 'event_cancels' | 'customer_cancels' | 'membership_changes' | 'payment_date_changes' | 'card_moves' | 'lapse_sweep' | 'payment_retries' | 'plan_changes' | 'website_orders' | 'card_expiry_fill' | 'customer_details' | 'customer_memberships' | 'customer_cards' | 'customer_payments' | 'customer_email'> {
   if (input.membershipPlanId) return 'membership'
   const method = input.payment?.method
   if (method === 'reader') return 'reader'

@@ -18,6 +18,10 @@
 //    still to take), and their Keep my membership `membership_cancel_undone`, written in W40's M1 transaction by
 //    membership-emails.ts (not here, for the same reason), each waiting until Stripe has answered the press. Migration
 //    044 lets the table hold these two as well.
+//  - W92j (Q-A6 / WQ238): a change of a customer's email (their own Change email, or a sign-in that mends a record left
+//    behind its login) owes the OLD address `email_changed_notice`, written in the change's own transaction by
+//    account-emails.ts (not here, as the two above). The row keeps the old address itself (the record no longer has it)
+//    and the new one in `details.emailChange`. Migration 045 lets the table hold the kind.
 // Staff orders owe nothing here (WQ137 is the website's checkout emails), so no staff recording moves. A staff cancel
 // owes nothing either: only the customer's own cancel online (W92g: and their own membership's cancel or keep).
 //
@@ -33,6 +37,7 @@
 import 'server-only'
 import type { Queryable, Tx } from '@/server/db'
 import { EXTRA_WAIVER_OUTSTANDING_SQL, STANDARD_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
+import type { EmailChangeFacts } from './account-emails'
 import type { CancelledFacts } from './cancel-emails'
 import type { MembershipCancelFacts } from './membership-emails'
 import { EMAIL_GIVEN } from './sql'
@@ -51,6 +56,8 @@ export const EMAIL_KINDS = [
   // W92g: and these two.
   'membership_cancel_scheduled',
   'membership_cancel_undone',
+  // W92j: migration 045 adds this one.
+  'email_changed_notice',
 ] as const
 export type EmailKind = (typeof EMAIL_KINDS)[number]
 
@@ -78,9 +85,10 @@ export interface OutboxRow {
    * `row`: which kind of row a waiver email is about. `unanswered` (W90b2, the W90b review's S6): an earlier try of
    * this row may have reached Resend with no answer coming back (the send had none, or its sender stopped part way), so
    * Resend may hold this row's key from an email it did send. `cancel` (W92f): what a customer's cancel online gave back.
-   * `membership` (W92g): what a customer's own Cancel membership set.
+   * `membership` (W92g): what a customer's own Cancel membership set. `emailChange` (W92j): the address the customer's
+   * email was changed to.
    */
-  details: { row?: WaiverRowKind; unanswered?: boolean; cancel?: CancelledFacts; membership?: MembershipCancelFacts }
+  details: { row?: WaiverRowKind; unanswered?: boolean; cancel?: CancelledFacts; membership?: MembershipCancelFacts; emailChange?: EmailChangeFacts }
   attempts: number
   created_at: string
 }
@@ -361,6 +369,7 @@ export const EMAIL_KIND_WORDS: Readonly<Record<EmailKind, string>> = {
   guest_booking_cancelled: 'a guest’s booking cancelled email',
   membership_cancel_scheduled: 'the customer’s membership ending email',
   membership_cancel_undone: 'the customer’s membership kept email',
+  email_changed_notice: 'the notice that a customer’s email was changed',
 }
 
 /** The stuck list's line for an email given up: what, to whom, how many tries, Resend's last words, what to do. */

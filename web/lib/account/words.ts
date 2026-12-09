@@ -644,7 +644,7 @@ export const ACCOUNT_DETAILS_COPY = {
   lastName: 'Last name',
   /** Not drawn: the email field's name for a screen reader (the field shows the address itself). */
   email: 'Email',
-  /** Drawn under the email; shown once Change email is built (W92j: until then the email can't be changed here). */
+  /** Drawn under the email; shown with Change email (W92j: the email itself is the press that opens its popup, ACCOUNT_EMAIL_COPY below). */
   emailNote: 'If you change your email, we’ll send a 6-digit code to the new address to confirm it.',
   mobile: 'Mobile number',
   dateOfBirth: 'Date of birth (DD/MM/YYYY)',
@@ -730,6 +730,71 @@ export const ACCOUNT_DETAILS_COPY = {
   // --- The states Figma doesn't draw (all Not drawn).
   loadingDetails: 'Loading your details',
   loadingPreferences: 'Loading your preferences',
+} as const
+
+/**
+ * W92j: Change email (Q-A6 / WQ238), as Figma types it (02 Designs - Stage 1: the new email popup, drawn on a phone
+ * only, 1180:23962 (G2: the desktop one is built from it); the code popup 1399:38299, on a phone 1180:24087). Figma
+ * types the intro's apostrophe straight ("We'll"); here it is the site's curly one, as the email's note on the form
+ * has it. Words Figma doesn't give are marked "Not drawn" and listed in the W92j report (WQ139: drafts for Wayne). A
+ * refusal of the Worker's is its own words (server/rules/customer/email-words.ts), shown as they come; Supabase's
+ * refusals (the code, its own wait between codes) are worded here.
+ */
+export const ACCOUNT_EMAIL_COPY = {
+  // --- The new email popup (1180:23962).
+  title: 'Change email',
+  /** ModalHeader's Close (Label 12 shows it in capitals). */
+  close: 'Close',
+  intro: 'Enter your new email address. We’ll send a 6-digit code to it to confirm the change.',
+  newEmail: 'New email address',
+  sendCode: 'Send code',
+  cancel: 'Cancel',
+
+  // --- The code popup (1399:38299, 1180:24087).
+  codeTitle: 'Check your email',
+  /** Not drawn: the six boxes' name for a screen reader. */
+  code: 'Code from your email',
+  /** "Sent to bob.new@gmail.com". */
+  sentTo: (email: string): string => `Sent to ${email}`,
+  change: 'Change',
+  resend: 'Resend code',
+  codeNote: 'Your email changes once the code is confirmed. Until then, keep using your current email to sign in.',
+
+  // --- Personal info.
+  /**
+   * Not drawn: how the popup is opened. The email on the form is the press (drawn as the form's Input, State=full, with
+   * its note); this is what a screen reader hears before the address ("Change email: bob@gmail.com").
+   */
+  press: 'Change email',
+  /** The brief's toast (Toast, Type=success). */
+  updated: 'Email updated',
+
+  // --- The states Figma doesn't draw for this popup (all Not drawn).
+  /** In Resend code's place for 6 seconds after a new code is sent (the sign-in popup's, Step=code resent). */
+  resent: 'Code sent',
+  /** The sign-in popup's words for a wrong code (drawn there, 1174:12655), with the site's apostrophe. */
+  wrongCode: 'That code isn’t right or has expired. Check the latest email, or resend a new code.',
+  /** Supabase's own wait between codes (the sign-in popup's words). */
+  tooSoon: 'Please wait a minute before asking for another code.',
+  /** Another sign-in holds the address (Supabase's refusal; no customer has it, or the Worker's check would have said so, in these words). */
+  taken: 'That email address is already in use. Please use a different one.',
+  /** An address Supabase won't take (the Worker's check takes it): the checkout's words, as the Worker's. */
+  invalid: 'Enter a valid email address.',
+  /** The check or the code's sending got no answer: nothing has changed. */
+  sendFault: 'We couldn’t send your code just now. Nothing has changed. Please try again.',
+  /** The code's check got no answer. */
+  checkFault: 'We couldn’t check your code just now. Please try again.',
+  /**
+   * The code was confirmed and the record's update got no answer: it may have gone through, so this never says nothing
+   * changed. Try again sends the same press with its key.
+   */
+  syncNoAnswer: 'We couldn’t confirm that your email was updated. Please try again.',
+  tryAgain: 'Try again',
+  /** For a screen reader while each is on its way (the loading ring shows it, WQ109). */
+  sendingCode: 'Sending your code',
+  checkingCode: 'Checking your code',
+  sendingNewCode: 'Sending a new code',
+  updating: 'Updating your email',
 } as const
 
 /**

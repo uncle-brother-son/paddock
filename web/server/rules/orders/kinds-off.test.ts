@@ -5,7 +5,7 @@ import { bookingPathOff } from '@/server/rules/bookings/booking-switch'
 import { planChangePathOff } from '@/server/rules/catalog/plan-switch'
 import { fillCardExpiries } from '@/server/rules/customers/card-expiry-fill'
 import { cardMovePathOff, membershipChangePathOff, paymentDatePathOff, paymentRetryPathOff } from '@/server/rules/memberships/membership-switch'
-import { customerCardsPathOff, customerDetailsPathOff, customerMembershipsPathOff, customerPaymentsPathOff } from '@/server/rules/customer/account-switch'
+import { customerCardsPathOff, customerDetailsPathOff, customerEmailPathOff, customerMembershipsPathOff, customerPaymentsPathOff } from '@/server/rules/customer/account-switch'
 import { customerCancelPathOff } from '@/server/rules/customer/cancel-switch'
 import { eventCancelPathOff, orderRefundPathOff } from '@/server/rules/refunds/refund-switch'
 import type { StripeClient } from '@/server/stripe/client'
@@ -58,6 +58,8 @@ const GATES: Readonly<Record<OrderKind, (switchValue: string) => Promise<string 
   customer_cards: (on) => customerCardsPathOff(on)?.code ?? null,
   // W92i (L-A2): the account's payment of a failed renewal ("Save card and pay", "Pay"), and its quote.
   customer_payments: (on) => customerPaymentsPathOff(on)?.code ?? null,
+  // W92j (L-A2): the account's Change email (its check, its sync, and the mend at sign-in).
+  customer_email: (on) => customerEmailPathOff(on)?.code ?? null,
 }
 const EXPECTED: Readonly<Record<OrderKind, string>> = {
   no_stripe: 'ORDER_PATH_OFF',
@@ -81,6 +83,7 @@ const EXPECTED: Readonly<Record<OrderKind, string>> = {
   customer_memberships: 'ACCOUNT_PATH_OFF',
   customer_cards: 'ACCOUNT_PATH_OFF',
   customer_payments: 'ACCOUNT_PATH_OFF',
+  customer_email: 'ACCOUNT_PATH_OFF',
 }
 
 describe('every switch kind off refuses or pauses (W68, H5)', () => {

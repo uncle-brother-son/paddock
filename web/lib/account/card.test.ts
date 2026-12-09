@@ -74,8 +74,8 @@ describe('the popup’s words', () => {
     expect(ACCOUNT_DETAILS_COPY.noCard).toBe('No saved card yet. Add one here, or save one at checkout.')
   })
 
-  it('the presses are built, so shown (WQ198): Replace card and Add card on Personal info, Update card on the Membership card and the Dashboard', () => {
-    expect(DETAILS_PRESSES).toEqual({ replaceCard: true, changeEmail: false })
+  it('the presses are built, so shown (WQ198): Replace card and Add card on Personal info, Update card on the Membership card and the Dashboard; W92j: and Change email on Personal info', () => {
+    expect(DETAILS_PRESSES).toEqual({ replaceCard: true, changeEmail: true })
     expect(MEMBERSHIP_PRESSES.updateCard).toBe(true)
   })
 })

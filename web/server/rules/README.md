@@ -5525,3 +5525,142 @@ the staff app's workerContracts.ts is as it was). No new kind.
   amount on sale there). The domain: `lib/seo/noindex.test.ts`, `lib/design/grid-overlay.test.ts`,
   `email/outbox.test.ts` (the settings), `orders/order-view.test.ts` and `customer/account-bookings.test.ts` (the
   calendar uid).
+
+## The account's Change email (W92j, migration 045)
+
+Brief W92j (Q-A6 / WQ238; the W92 account plan's R10 and L-A16). **Migration 045, written and NOT applied** (the lead
+applies it before the push). **A new kind, `customer_email`**, off. Contracts: `contracts/customer-account.ts`, "Change
+email" (two inputs, two outputs, `CUSTOMER_EMAIL_REFUSALS`), exported last, so the staff app's `workerContracts.ts`
+grows at its end.
+
+**Who changes what.** Supabase changes the SIGN-IN's address, by its own email change: the page asks
+`updateUser({ email })`, Supabase sends one 6-digit code to the NEW address, the page confirms it with
+`verifyOtp({ email: <new>, token, type: 'email_change' })` and is given a new session whose token carries the new
+address. The Worker never changes a login and holds no Supabase secret key. What the Worker does is make the customer's
+record, their Stripe customer and the old address follow:
+
+- **`POST /api/v1/customer/email/check`** (`customer/email-change.ts`, `checkCustomerEmail`), before a code is sent.
+  What was typed can be an address (`newCustomerEmail`: the staff form's and the checkout's rule), isn't the one the
+  account has in any case (`same_email`), and no OTHER customer holds it in any case, with or without a login
+  (`lower(email) = lower($1)`, as the unique rule `customers_email_lower_key`; CONFLICT `email_taken`). Answers the
+  address as the record would hold it (trimmed, small letters). **It never says whose an address is**: no id, name or
+  login is in the answer or the log. A read: no lock, no write, no press key. Counted (`email_check`).
+- **`POST /api/v1/customer/email/sync`** (`syncCustomerEmail`), once the code is confirmed. The body is empty (the
+  input is a strict empty object: a body naming an address or a customer is refused 400). The customer is the token's;
+  the ADDRESS is the token's login's, read from Supabase by the route with the customer's own token
+  (`authenticateSignIn`: `getClaims`, then `getUser(token)`; the email confirmed, an email-code login, and the token's
+  own email still the login's, so a token from before the change is refused). Then the change (below), and after it
+  commits whatever a change of this customer's email still owes: the notices not yet sent (the route sends them now,
+  `sendOwedEmailsNow`) and the Stripe customer's email. Answers `{ email, changed }`; `changed: false` means the record
+  held the address already (a sign-in's mend got there first, or the press was sent again with a new key), and the
+  page treats it as done. Idempotent (a press key), `internalNotStored`. Counted (`email_sync`).
+- **Sign-in (L-A16)**: `linkSignIn` and `createSignInCustomer` (`customer/sign-in.ts`) mend a linked record that holds
+  another address than its login, when the route passes `mendEmail` (the switch). After the sign-in's own transaction
+  has committed, in a transaction of its own (`mendEmailAtSignIn`), which **never fails a sign-in**: anything that
+  goes wrong leaves the record as it was, and the next sign-in tries again. The sign-in's answer gives the address the
+  record then holds; `change` stays `none` (no contract change). It sends nothing itself: the notice goes with the
+  5-minute schedule, the Stripe update with reconcile's run (or the popup's own press, if the mend got there first).
+
+**The change** (`changeEmailIn`), one transaction:
+
+1. The customer's own row locked **`FOR UPDATE`** and read. That is the lock its UPDATE takes (`email` is in a unique
+   rule), taken at once so the transaction never asks for a stronger lock on a row it holds. It takes no other lock,
+   so LOCK_ORDER is unchanged (it is the `customer` step, alone).
+2. The row must still be linked to the login whose address is being written (`not_linked`: nothing written).
+3. An address the record already holds in any case is no change (`same`): an imported customer's capitals stay, and
+   nothing is written. A difference of case only is never a change.
+4. Another customer holds the address: nothing changed; one `customer.email_change_refused` row (`reason:
+   'email_taken'`, `from`, `to`, `heldBy`; one for a customer and an address, however often it is tried). The sync
+   answers CONFLICT `email_taken` in words that ask them to get in touch (their sign-in now has an address their
+   record can't take: only a person can put that right); the sign-in answers the record as it is.
+5. Else `customers.email` is written; the notice to the OLD address is queued; `customer.email_changed` records
+   `from`, `to`, `changeId` (a new uuid), `stripeCustomerId` (the record's, or null), `notice` (`queued`,
+   `no_old_address`, `kind_not_live`), `how` (`account` or `sign_in`).
+
+A unique rule that refuses the write (another customer took the address at that moment) ends the transaction; it runs
+once more and then finds that customer (step 4). So does a deadlock. Any other database failure that rolled it back
+is CONFLICT `try_again` (as the account's other saves, W92f S1); only a COMMIT with no answer stays INTERNAL, and the
+route doesn't keep that against the key.
+
+**The notice** (`email/account-emails.ts`; kind `email_changed_notice`; key `email_changed_notice:<customer>:<change>`).
+Written in the change's transaction, due at once, with the OLD address as the row's `recipient` (the record no longer
+holds it) and the new one in `details.emailChange.to`. `compose.ts` makes it from the row: to `row.recipient` only,
+never the record's address; the first name is the record's when it is sent. No button, no link into the account, and
+no help line of its own (its last paragraph asks for the reply, once). A blank old address owes none. **Migration 045** adds the kind to `email_outbox_kind_check`. Until it is applied the
+INSERT writes nothing (its own `WHERE` asks `pg_constraint` whether the check names the kind), so the change is still
+made and its audit row says `notice: 'kind_not_live'`: a refused row would have ended the whole change.
+
+**Stripe** (`customer/email-stripe.ts`, by the pattern of `orders/made-customer-stripe.ts`). The change's audit row is
+the record written first. What is owed: a `customer.email_changed` row less than 30 days old, with no
+`customer.stripe_email_updated` row for its `changeId`, **whose `to` is still the record's email**, for a record that
+names a Stripe customer. So Stripe is only ever given the address the record holds now, and a change the record has
+moved on from is never sent. `sendOwedStripeEmails` sends `customers.update(<the record's Stripe customer>, { email })`
+outside any transaction and then writes the settled row: `outcome: 'updated'`, or `'refused'` with Stripe's words for
+a definite refusal (no such customer, an address Stripe won't take), which is never sent again. No clear answer (a
+500, a timeout, no time left, Stripe not reached, a refused key): left, with no row, for the next run. It never throws.
+- The press that made the change sends it once, under the change's key (`<customer>:email.<change>`).
+- Every later send (reconcile's scheduled run, at most `MAX_STRIPE_EMAILS_PER_RUN` = 5, oldest first, after the made
+  Stripe customers' deletes; or a later press of the same customer) is a request of its own: the change's key and the
+  sender's request id, as a membership step's (`memberships/left.ts`, `stepKey`). Stripe keeps a 500 against a key and
+  answers every repeat of that key with it, so the first key alone could never settle; and giving Stripe the same
+  address twice changes nothing.
+- A run asked for by staff (Resolve now) sends none, as it deletes no Stripe customer: housekeeping is the scheduled
+  run's. Reconcile never asks ORDER_SWITCH: a change already made is finished with `customer_email` off.
+
+**The switch.** `customer_email` (`orders/order-switch.ts`, the 22nd kind, last; `customer/account-switch.ts`:
+`customerEmailPathOff`, `customerEmailGate`, `customerEmailOn`). Off: both routes answer ACCOUNT_PATH_OFF (501,
+`switched_off`, `kinds: ['customer_email']`) from their gates, before the limiter is asked and before a press key is
+claimed; a sign-in mends nothing. It can't stop Supabase changing a login's own address: off, such a login's record
+keeps its old address until the kind is on and they next sign in. **The gates' order**: the switch, the limiter
+(`server/http/rate-limit.ts`: `email_check` and `email_sync`, each its own 10 a minute an address), and on the sync
+the login's read from Supabase (so a token Supabase no longer takes for its login is turned away with the key unused,
+and the same press sent with the new token still runs).
+
+**Words** (`customer/email-words.ts`, drafts for Wayne; curly apostrophes, held by `words-apostrophes.test.ts`):
+`taken` "That email address is already in use. Please use a different one."; `takenAfterCode` "We couldn’t finish
+changing your email, because that address is already used by another account. Please get in touch and we’ll help.";
+`same` "That’s the email address you already use."; `invalid` (the checkout's "Enter a valid email address.");
+`tooManyTries`; `switchedOff` and `tryAgain` (W92e's). A wrong or expired code and a code asked for again too soon are
+Supabase's refusals, worded on the page (`lib/account/words.ts`).
+
+**Codes.** `switched_off` ACCOUNT_PATH_OFF 501; `email_invalid` and `same_email` VALIDATION 400 (field `email`);
+`email_taken` CONFLICT 409 (field `email` from the check); `too_many_tries` RATE_LIMITED 429; `try_again` CONFLICT 409.
+
+**The website** (Personal info: `components/account/EmailChangePopup.tsx`, what each answer leads to in
+`lib/account/email-change.ts`, the presses in `lib/account/writes.ts`, Supabase's two calls in
+`lib/sign-in/supabase.ts`). The email on Personal info opens the popup; Send code asks the check, then Supabase for the
+code; six digits are confirmed with Supabase; then the sync is pressed with the new session's token (a press key, an
+empty body). Confirming the code also makes the frame ask who is signed in (`lib/sign-in/who.ts`, `whoIsSignedIn`): when
+who am I answers a record whose address is not the login's, it asks `sign-in/link` once more (the mend above) and then
+who am I again. So the popup's sync and a mend of the same change can reach the Worker together, in either order (the
+real-Postgres test), and the sync may answer `changed: false`. The mend is asked at most once a look; a record that
+can't follow (the kind off, the address another customer's) leaves them signed in as they were. With `customer_email`
+off the popup still opens: Send code is refused in the Worker's words before Supabase is asked for a code.
+
+**Supabase's own email** (the code, to the new address) is its "Change email address" template:
+`lib/email/email-change-code.tsx`, the sign-in email less its button, rendered once by its test with
+`CHANGE_EMAIL_TEMPLATE_OUT=<folder>` and pasted into Supabase, as the sign-in email is. It shows the code only: no link
+that confirms the change (the site's link page signs in only, and the record must follow through the sync) and neither
+address (it may be read by a stranger when the address was mistyped). **Supabase's settings the build leans on:**
+"Secure email change" OFF (ON, Supabase sends a code to each address and wants both, so the popup's one code can't
+finish the change); its own "Email address changed" notification OFF (the Worker's notice is the one sent).
+
+**Standing checks for the lead** (read-only):
+- logins whose address differs from their record's (a change not yet mended, or one refused as taken; 0 on 9 Dec):
+  `SELECT count(*) FROM public.customers c JOIN auth.users u ON u.id = c.auth_user_id WHERE lower(btrim(u.email)) <> lower(btrim(c.email));`
+- changes refused because another customer holds the address (each needs a person):
+  `SELECT entity_id, details FROM public.audit_log WHERE action = 'customer.email_change_refused' ORDER BY at DESC;`
+- Stripe updates refused for good, and changes whose old address was never told: 045's header gives the second; the
+  first is `SELECT entity_id, details FROM public.audit_log WHERE action = 'customer.stripe_email_updated' AND details->>'outcome' = 'refused';`
+
+Tests: `customer/email-change.test.ts` (both routes and the sign-in routes on the live schema with the fake Stripe:
+taken in any case, the body never read, one press one change, the notice once to the old address, each way Stripe can
+answer, the 30 days, without 045, the switch, the limiter, a stale token, a failed mend),
+`customer/email-change-postgres.test.ts` (real Postgres: two customers to one address, a staff create at that moment
+either way round, the press and a mend of the same change at once, the row lock), `testing/migration-045.test.ts`,
+and the older ones the kind and the counts touch (`orders/kinds-off.test.ts`, `http/rate-limit.test.ts`,
+`customer/sign-in.test.ts`, `testing/migration-040.test.ts`, `testing/migration-044.test.ts`, the three switch tests).
+The website's: `lib/account/email-change.test.ts` (what each answer leads to, the two presses as sent),
+`lib/sign-in/who.test.ts` (the mend asked once, and only for a login that has moved on), `lib/sign-in/email-code.test.ts`
+(Supabase's answers read, its two calls pinned), `lib/email/email-change-code.test.ts` (Supabase's template) and the
+stories (`components/account/AccountEmail.stories.tsx`).

@@ -24,7 +24,7 @@ export interface GenericEmailProps {
   /** Sections, each a label over its lines. */
   sections?: Array<{ label: string; lines: string[] }>
   button?: { label: string; href: string }
-  /** The help line ("reply to this email"); a staff email has none. */
+  /** The help line ("reply to this email"); a staff email has none, nor W92j's notice of a changed email (its own last paragraph asks for the reply). */
   help?: boolean
 }
 

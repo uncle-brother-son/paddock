@@ -2,12 +2,19 @@
 // emailed code or link) is matched to its customer by its confirmed email the first time it signs in, or makes one;
 // and "who am I" says which account sections the site shows. The login (its id and its email) comes from the verified
 // token (server/auth/customer.ts, `authenticateSignIn`), never from the request. No money moves here and no Stripe.
+//
+// W92j (L-A16): a login found by its id whose record holds another address than the login now has (its email was
+// changed in Supabase and the record never followed: a Change email that got no further) has its record mended once the
+// sign-in's own transaction has committed (email-change.ts, `mendEmailAtSignIn`: the change the account's Change email
+// makes, in a transaction of its own, which never fails the sign-in). Only when the route says so (`mendEmail`: the
+// `customer_email` switch is on); otherwise, as before W92j, the record keeps the address it has.
 import 'server-only'
 import type { AccountSection, CustomerMeOutput, CustomerSignInCreateInput, CustomerSignInLinked, CustomerSignInLinkOutput } from '@/contracts'
 import { audit } from '@/server/audit'
 import { postgresRefusal, type Db, type Queryable, type Tx } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import { CUSTOMER_FIELD_LIMITS } from '@/server/rules/customers/failure-messages'
+import { mendEmailAtSignIn } from './email-change'
 import { newsConsentEntries, newsConsentsOn, NO_NEWS_TICKS } from './news-consents'
 import { SIGN_IN_WORDS, type SignInReason } from './sign-in-words'
 
@@ -54,6 +61,31 @@ const answer = (row: CustomerRow, change: CustomerSignInLinked['change']): Custo
   customer: { firstName: row.first_name, email: row.email },
   change,
 })
+
+/** What the sign-in routes ask of a sign-in, beyond the login itself. */
+export interface SignInOptions {
+  /** W92j (L-A16): mend a record left behind its login's address. The route gives the `customer_email` switch. */
+  mendEmail?: boolean
+}
+
+/** A linked answer and the record it is about, as the sign-in's transaction left it. */
+interface LinkedRecord {
+  linked: CustomerSignInLinked
+  row: CustomerRow
+}
+
+const linkedRecord = (row: CustomerRow, linked: CustomerSignInLinked): LinkedRecord => ({ linked, row })
+
+/**
+ * W92j (L-A16): the answer once the sign-in's transaction has committed, with the record mended when it holds another
+ * address than the login (and the route says to): the answer then gives the address the record now holds. A record a
+ * mend left as it was (another customer holds the address, or the mend failed) is answered as it is.
+ */
+async function withEmailMended(db: Db, { linked, row }: LinkedRecord, login: Login, requestId: string, options: SignInOptions): Promise<CustomerSignInLinked> {
+  if (!options.mendEmail) return linked
+  const email = await mendEmailAtSignIn(db, { id: row.id, email: row.email }, login, requestId)
+  return email === row.email ? linked : { ...linked, customer: { ...linked.customer, email } }
+}
 
 /**
  * The login's customer, inside the caller's transaction: by its login, else by its email. A customer with the email and
@@ -130,15 +162,17 @@ async function inTransaction<T>(db: Db, work: (tx: Tx) => Promise<T | ApiError>)
  * email in any case and no login, now linked (`linked`), so their credits, passes and store credit are there at once
  * (members imported, customers staff served, past guest checkouts); none (`needs_details`: the site shows Create your
  * account). A customer with the email and another login: refused, CONFLICT `email_linked_elsewhere`, logged for staff.
- * Safe twice: a second call answers `none`.
+ * Safe twice: a second call answers `none`. W92j (L-A16): a linked record left behind its login's address is then
+ * mended (`withEmailMended`), when `options.mendEmail` says to.
  */
-export function linkSignIn(db: Db, login: Login, requestId: string): Promise<CustomerSignInLinkOutput> {
-  return inTransaction<CustomerSignInLinkOutput>(db, async (tx) => {
+export async function linkSignIn(db: Db, login: Login, requestId: string, options: SignInOptions = {}): Promise<CustomerSignInLinkOutput> {
+  const result = await inTransaction<LinkedRecord | { status: 'needs_details' }>(db, async (tx) => {
     const found = await match(tx, login, requestId, 'sign_in')
-    if (found.kind === 'linked') return answer(found.row, found.change)
+    if (found.kind === 'linked') return linkedRecord(found.row, answer(found.row, found.change))
     if (found.kind === 'elsewhere') return logElsewhere(tx, found.row, login, requestId)
     return { status: 'needs_details' }
   })
+  return 'row' in result ? withEmailMended(db, result, login, requestId, options) : result
 }
 
 const trimmed = (value: string | null | undefined): string => (typeof value === 'string' ? value.trim() : '')
@@ -167,18 +201,18 @@ async function answerKeepingTick(tx: Tx, row: CustomerRow, change: CustomerSignI
  * (W92e2: and a ticked box's `customer.marketing_consent`, how `sign_up`).
  * A customer made with this email at the same moment as the insert: the insert writes nothing and the transaction links
  * that customer instead. Never a duplicate. A customer found keeps their details; a ticked news and offers box turns
- * their consent on (`answerKeepingTick`).
+ * their consent on (`answerKeepingTick`). W92j (L-A16): a customer found is mended as link's is (`withEmailMended`).
  */
-export function createSignInCustomer(db: Db, login: Login, input: CustomerSignInCreateInput, requestId: string): Promise<CustomerSignInLinked> {
+export async function createSignInCustomer(db: Db, login: Login, input: CustomerSignInCreateInput, requestId: string, options: SignInOptions = {}): Promise<CustomerSignInLinked> {
   const firstName = trimmed(input.firstName)
   const lastName = trimmed(input.lastName)
   const phone = trimmed(input.phone) || null
   // Only a tick is consent: left out, or anything but true, is none.
   const marketingConsent = input.marketingConsent === true
 
-  return inTransaction<CustomerSignInLinked>(db, async (tx) => {
+  const result = await inTransaction<LinkedRecord>(db, async (tx) => {
     const found = await match(tx, login, requestId, 'sign_up')
-    if (found.kind === 'linked') return answerKeepingTick(tx, found.row, found.change, marketingConsent, requestId)
+    if (found.kind === 'linked') return linkedRecord(found.row, await answerKeepingTick(tx, found.row, found.change, marketingConsent, requestId))
     if (found.kind === 'elsewhere') return logElsewhere(tx, found.row, login, requestId)
 
     // Nothing has been written yet ('none' writes nothing), so a throw here leaves the database as it was.
@@ -199,7 +233,7 @@ export function createSignInCustomer(db: Db, login: Login, input: CustomerSignIn
     if (!made) {
       // Made (or this login linked) by another call while this insert waited: that customer, as link would find it.
       const raced = await match(tx, login, requestId, 'sign_up')
-      if (raced.kind === 'linked') return answerKeepingTick(tx, raced.row, raced.change, marketingConsent, requestId)
+      if (raced.kind === 'linked') return linkedRecord(raced.row, await answerKeepingTick(tx, raced.row, raced.change, marketingConsent, requestId))
       if (raced.kind === 'elsewhere') return logElsewhere(tx, raced.row, login, requestId)
       throw new Error('The new customer was neither written nor found.')
     }
@@ -210,8 +244,9 @@ export function createSignInCustomer(db: Db, login: Login, input: CustomerSignIn
       // W92e2: a tick is the new customer's consent, with its own row, as every consent turned on has one.
       ...newsConsentEntries(made.id, requestId, { ...NO_NEWS_TICKS, emailNews: marketingConsent }, 'sign_up'),
     ])
-    return answer(made, 'created')
+    return linkedRecord(made, answer(made, 'created'))
   })
+  return withEmailMended(db, result, login, requestId, options)
 }
 
 /**

@@ -16,6 +16,8 @@
 //  - W92g: membership_cancel_scheduled: the customer's own Cancel membership, the day it ends and the payments still
 //    to take (the cancel's figures, kept on the row), only while the cancel stands as it was made;
 //    membership_cancel_undone: their Keep my membership, with the next payment, only while it is no longer set to end.
+//  - W92j: email_changed_notice: a customer's email was changed; to the address the record held before (kept on the
+//    row), naming the new one, with no link.
 // A link's token is signed as at the row's own time, so every try makes the same email (Resend's key refuses a
 // different one for the same key: drain.ts).
 // W90b2 (the W90b review's S5; the lead's call): a link's token goes after `#`, never in the path or the query:
@@ -180,6 +182,20 @@ export const GENERIC_WORDS = {
     nextPayment: 'Your next payment:',
     paymentOn: (amount: string, day: string) => `${amount} on ${day}`,
     button: 'View your membership',
+  },
+  /**
+   * W92j (Q-A6 / WQ238): the notice to the OLD address when a customer's email is changed (drafts for Wayne: no such
+   * email is drawn; WQ238's own draft is "Your email was changed to <new>. If this wasn't you, contact us."). No button
+   * and no link into the account: whoever reads the old address's inbox is told, and asked to reply, nothing more. It
+   * has no help line of its own ("If you have any questions, you can contact us by replying to this email."): its last
+   * paragraph is that line, said once.
+   */
+  emailChanged: {
+    subject: 'Your email address was changed',
+    title: 'Your email address was changed',
+    intro: (name: string, to: string) => `Hi ${name}, the email address for your account at The Paddock Wellness Club was changed to ${to}.`,
+    fromNowOn: 'From now on, we’ll send your booking and order emails there, and it’s the address to sign in with.',
+    notYou: 'If this wasn’t you, reply to this email straight away and we’ll help.',
   },
 } as const
 
@@ -942,6 +958,25 @@ async function membershipCancelUndone(db: Queryable, row: OutboxRow, config: Ema
   return { kind: 'email', email: { to: row.recipient, subject: words.keptSubject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
 }
 
+// --- W92j: a customer's email changed
+
+/**
+ * W92j (Q-A6 / WQ238): the notice a change of email owes the address the record held BEFORE it. `row.recipient` is that
+ * old address, kept on the row (account-emails.ts): the record's own address is the new one by now, so it is never read
+ * here, and the email can only go to the old one. The new address is the change's own (`details.emailChange.to`); the
+ * first name is the record's as it is when the email is sent, as every email's is.
+ */
+async function emailChangedNotice(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  const changedTo = row.details.emailChange?.to?.trim()
+  if (!row.subject_id || !row.recipient || !changedTo) return { kind: 'skip', reason: 'no_row' }
+  const [customer] = await db.query<{ first_name: string | null }>('SELECT first_name FROM customers WHERE id = $1::uuid', [row.subject_id])
+  if (!customer) return { kind: 'skip', reason: 'no_row' }
+  const words = GENERIC_WORDS.emailChanged
+  const intro = words.intro(greeting(customer.first_name), changedTo)
+  const props: GenericEmailProps = { site: config.site, preview: intro, title: words.title, paragraphs: [intro, words.fromNowOn, words.notYou], help: false }
+  return { kind: 'email', email: { to: row.recipient, subject: words.subject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
+}
+
 /** The row's email as things are now: made, nothing to send, or a fault. A database fault throws (the drain counts the try). */
 export async function composeEmail(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
   switch (row.kind) {
@@ -967,5 +1002,7 @@ export async function composeEmail(db: Queryable, row: OutboxRow, config: EmailC
       return membershipCancelScheduled(db, row, config)
     case 'membership_cancel_undone':
       return membershipCancelUndone(db, row, config)
+    case 'email_changed_notice':
+      return emailChangedNotice(db, row, config)
   }
 }

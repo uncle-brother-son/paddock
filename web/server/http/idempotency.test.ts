@@ -445,8 +445,11 @@ describe('W92i: a route that says `internalNotStored` keeps no INTERNAL answer a
     expect(() => define({ auth: 'customer', input, output }, handler)).not.toThrow()
   })
 
-  it('the two routes that say it are the card save and the payment of a failed renewal, and no other', async () => {
-    // Read from the route files themselves: a third route saying it must be shown safe to run again, and named here.
+  it('the three routes that say it are the card save, the payment of a failed renewal and Change email’s sync, and no other', async () => {
+    // Read from the route files themselves: another route saying it must be shown safe to run again, and named here.
+    // W92j: Change email's sync is: run again after stopping anywhere, it finds the record already holding the
+    // sign-in's address and writes nothing more (one change, one notice: customer/email-change.test.ts), then finishes
+    // what the change still owes (the notice's send, the Stripe customer's email). No money moves in it.
     const { readdirSync, readFileSync, statSync } = await import('node:fs')
     const { join } = await import('node:path')
     const says: string[] = []
@@ -458,7 +461,7 @@ describe('W92i: a route that says `internalNotStored` keeps no INTERNAL answer a
       }
     }
     walk(join(process.cwd(), 'app', 'api'))
-    expect(says.sort()).toEqual(['app/api/v1/customer/card/route.ts', 'app/api/v1/customer/memberships/[membershipId]/retry-payment/route.ts'])
+    expect(says.sort()).toEqual(['app/api/v1/customer/card/route.ts', 'app/api/v1/customer/email/sync/route.ts', 'app/api/v1/customer/memberships/[membershipId]/retry-payment/route.ts'])
   })
 })
 

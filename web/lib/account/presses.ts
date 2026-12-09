@@ -49,10 +49,15 @@ export const MEMBERSHIP_PRESSES: MembershipPresses = { updateCard: true, cancelM
  *
  * W92h: Replace card is built, and with it Add card (only when there is no card, G14) and "Replace it at any time."
  * after the card's note (`replaceCard` is all three); the Worker's `customer_cards` kind still decides, as above.
+ *
+ * W92j: Change email is built (Q-A6 / WQ238): the email, with its note, is the press that opens the popup
+ * (components/account/EmailChangePopup.tsx: the new address, then the 6-digit code Supabase sends to it). The Worker's
+ * `customer_email` kind still decides: switched off, the popup's Send code is refused in the Worker's words before any
+ * code is sent.
  */
 export type DetailsPresses = { replaceCard: boolean; changeEmail: boolean }
 
-export const DETAILS_PRESSES: DetailsPresses = { replaceCard: true, changeEmail: false }
+export const DETAILS_PRESSES: DetailsPresses = { replaceCard: true, changeEmail: true }
 
 /**
  * W92e: whether the guests' waiver reminders are sent (W92p, L-A13). Until they are, the WaiverNote over Resend waiver

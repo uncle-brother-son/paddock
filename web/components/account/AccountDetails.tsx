@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 
 import { AddCardTile } from '@/components/components/cards/AddCardTile'
 import { SavedCard } from '@/components/components/cards/SavedCard'
@@ -24,13 +24,16 @@ import {
   type AddressForm,
   type DetailsForm,
 } from '@/lib/account/details'
+import type { EmailChangeSeam } from '@/lib/account/email-change'
 import { DETAILS_PRESSES, type DetailsPresses } from '@/lib/account/presses'
-import { ACCOUNT_CARD_COPY as CARD, ACCOUNT_DETAILS_COPY as COPY } from '@/lib/account/words'
+import { ACCOUNT_CARD_COPY as CARD, ACCOUNT_DETAILS_COPY as COPY, ACCOUNT_EMAIL_COPY as EMAIL } from '@/lib/account/words'
 import { ACCOUNT_WRITES, type AccountWrites } from '@/lib/account/writes'
 import type { PaymentSeam, RecurringRequest } from '@/lib/checkout/payment-seam'
+import { sameAddress } from '@/lib/sign-in/address'
 
 import { Fault, focusHeading, HeadingKeepsFocus, Loading, PressLink } from './account-parts'
 import { CardPopup } from './CardPopup'
+import { EmailChangePopup } from './EmailChangePopup'
 import { failedToast, loginToken, useAccountPress } from './useAccountPress'
 import { useAccountRead } from './useAccountRead'
 
@@ -46,15 +49,49 @@ type SectionProps = {
 }
 
 /**
+ * W92j: the email on Personal info, as drawn (PersonalDetailsForm 1080:11245: an Input, State=full, its words in
+ * Text/Primary, with "If you change your email, we’ll send a 6-digit code to the new address to confirm it." under it),
+ * and the press that opens Change email. Not drawn: how the popup is opened (no button is drawn, and typing in the
+ * field could change nothing: the address is the sign-in's, changed only by the code). So the field itself is the
+ * press: a button drawn as the Input, Surface/Card Selected under a mouse (a secondary button's hover), named "Change
+ * email: <the address>" for a screen reader, with the note read after it. It is a button, so with the keyboard's focus
+ * it shows the site's ring (docs/build-standards.md: only a field shows its designed focus state instead). While
+ * another of the page's presses is on its way it can't be pressed (W92e2).
+ */
+function EmailPress({ email, onPress, unavailable }: { email: string; onPress: () => void; unavailable: boolean }) {
+  const noteId = useId()
+  return (
+    <div data-field="" data-account-press="email" className="flex flex-col pb-4">
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        aria-describedby={noteId}
+        onClick={unavailable ? undefined : onPress}
+        {...(unavailable ? { 'aria-disabled': true } : {})}
+        // The Input's own box and words (components/ui/form-controls/Field.tsx): Copy 14 untrimmed, its height from the
+        // capitals. No `outline-none`: the keyboard's ring is the site's own (app/globals.css).
+        className={`relative block h-[calc(1cap_+_var(--spacing-32))] w-full overflow-hidden rounded-s bg-surface-card pr-6 pl-16 text-left text-copy-14 whitespace-nowrap [text-box-trim:none] text-text-primary transition-colors duration-short ease-smooth ${unavailable ? 'cursor-default' : 'hover:bg-surface-card-selected'}`}
+      >
+        <span className="sr-only">{EMAIL.press}: </span>
+        {email}
+      </button>
+      <p id={noteId} className="mt-8 px-16 text-copy-12 text-text-muted-primary">
+        {COPY.emailNote}
+      </p>
+    </div>
+  )
+}
+
+/**
  * Figma "PersonalDetailsForm" (05 Modules, 1080:11245; on Personal info 1062:7950, on a phone 1081:12729): the page's
  * heading "Personal info" in Label 12; 16px under it the fields, 8px apart: First name and Last name side by side, the
- * email, Mobile number, the date of birth; 16px under them Save details (Button Type=primary). The email and the date of
- * birth can't be changed here: the date of birth as drawn (Input, State=disabled, with "Date of birth can’t be changed
- * online…" under it); the email the same until Change email is built (W92j, DETAILS_PRESSES.changeEmail; drawn as a
- * field with its note about the 6-digit code, which waits with it). Not drawn: no date of birth held (an empty field,
- * its own note).
+ * email, Mobile number, the date of birth; 16px under them Save details (Button Type=primary). The date of birth can't
+ * be changed here, as drawn (Input, State=disabled, with "Date of birth can’t be changed online…" under it). W92j: the
+ * email, with its note about the 6-digit code, is the press that opens Change email (EmailPress, `onEmail`); with
+ * DETAILS_PRESSES.changeEmail off it is a field that can't be changed, with no note. Not drawn: no date of birth held
+ * (an empty field, its own note).
  */
-function PersonalDetailsSection({ details, onSaved, show, press, writes, presses }: SectionProps & { presses: DetailsPresses }) {
+function PersonalDetailsSection({ details, onSaved, show, press, writes, presses, onEmail }: SectionProps & { presses: DetailsPresses; onEmail: () => void }) {
   const [form, setForm] = useState<DetailsForm>(() => detailsFormOf(details))
   // W92e4: the fields as this form last had them from the Worker (its read, or its own save's answer; never the address
   // save's, which it doesn't show): Save details sends them as `seen`, so only what the customer changed is written.
@@ -95,7 +132,11 @@ function PersonalDetailsSection({ details, onSaved, show, press, writes, presses
           <TextInput className="min-w-0 flex-1" label={COPY.firstName} autoComplete="given-name" maxLength={100} value={form.firstName} onValue={(firstName) => change({ firstName })} error={errors.firstName ?? null} />
           <TextInput className="min-w-0 flex-1" label={COPY.lastName} autoComplete="family-name" maxLength={100} value={form.lastName} onValue={(lastName) => change({ lastName })} error={errors.lastName ?? null} />
         </div>
-        <TextInput label={COPY.email} type="email" value={details.email} onValue={() => {}} disabled={!presses.changeEmail} note={presses.changeEmail ? COPY.emailNote : null} />
+        {presses.changeEmail ? (
+          <EmailPress email={details.email} onPress={onEmail} unavailable={press.busy !== null} />
+        ) : (
+          <TextInput label={COPY.email} type="email" value={details.email} onValue={() => {}} disabled />
+        )}
         <TextInput label={COPY.mobile} type="tel" autoComplete="tel" maxLength={30} value={form.phone} onValue={(phone) => change({ phone })} error={errors.phone ?? null} />
         <TextInput label={COPY.dateOfBirth} value={dateOfBirthWords(details.dateOfBirth)} onValue={() => {}} disabled note={details.dateOfBirth ? COPY.dateOfBirthNote : COPY.noDateOfBirthNote} />
       </div>
@@ -264,6 +305,10 @@ function useCardRecurring(wanted: boolean, member: boolean, ask: AccountAsks['me
  * membership's renewals are still being moved to the card). A save with no answer may have gone through: the saved card
  * is read again behind the popup. While `customer_cards` is off, Save card is refused in the Worker's words. Once a card
  * is added its tile (and Add card) is gone, so the Saved card heading takes the focus as the popup closes.
+ *
+ * W92j: the email opens Change email (EmailChangePopup: the new address, then the 6-digit code sent to it). Once the
+ * record holds the new address the popup closes, the email shows it at once and the toast says "Email updated". While
+ * `customer_email` is off, Send code is refused in the Worker's words, before any code is sent.
  */
 export function AccountDetails({
   token,
@@ -272,6 +317,7 @@ export function AccountDetails({
   writes = ACCOUNT_WRITES,
   presses = DETAILS_PRESSES,
   cardSeam,
+  emailSeam,
 }: {
   /** The login's token (Supabase's); a story gives its own. */
   token?: () => Promise<string | null>
@@ -282,6 +328,8 @@ export function AccountDetails({
   presses?: DetailsPresses
   /** W92h: Stripe for the card popup (the checkout's, lib/checkout/stripe.ts); a story gives a fake. */
   cardSeam?: PaymentSeam
+  /** W92j: Supabase's two calls for Change email (lib/sign-in/supabase.ts); a story gives a fake. */
+  emailSeam?: EmailChangeSeam
 }) {
   const account = useAccount()
   const { state, retry } = useAccountRead(ask, 'details', token)
@@ -329,12 +377,43 @@ export function AccountDetails({
     })
   }
 
+  // --- W92j: Change email.
+  const [emailOpen, setEmailOpen] = useState(false)
+  /** The email as the record now holds it, shown at once, and nothing else changed (the forms keep what is typed in them). */
+  const showEmail = (email: string) =>
+    setSaved((now) => {
+      const shown = now ?? details
+      return shown ? { ...shown, email } : now
+    })
+  const onEmailChanged = (email: string) => {
+    setEmailOpen(false)
+    showEmail(email)
+    show({ tone: 'success', words: EMAIL.updated })
+    // The frame's own record of who is signed in (its email) follows.
+    void account.check()
+  }
+  /**
+   * The popup was closed once the sign-in had the new address, with the record not known to have followed (its update
+   * refused, or not answered). The frame asks who is signed in again: a sign-in that has moved on from its record is
+   * mended there (L-A16, lib/sign-in/who.ts). Then the email is read again, and said to be updated if it now is.
+   */
+  const onEmailUnfinished = async () => {
+    setEmailOpen(false)
+    const before = details?.email ?? null
+    await account.check()
+    const login = await (token ?? loginToken)().catch(() => null)
+    const read = login ? await ask(login) : null
+    if (read?.kind !== 'answer' || sameAddress(read.answer.email, before)) return
+    showEmail(read.answer.email)
+    show({ tone: 'success', words: EMAIL.updated })
+  }
+
   return (
     <div ref={page} data-account-details={details ? 'answer' : state.status} className="flex flex-col items-start gap-64">
       <HeadingKeepsFocus page={page} />
       {details ? (
         <>
-          <PersonalDetailsSection details={details} onSaved={setSaved} show={show} press={press} writes={writes} presses={presses} />
+          <PersonalDetailsSection details={details} onSaved={setSaved} show={show} press={press} writes={writes} presses={presses} onEmail={() => setEmailOpen(true)} />
           <AddressSection details={details} onSaved={setSaved} show={show} press={press} writes={writes} />
           <SavedCardSection details={details} presses={presses} onCard={() => setCardOpen(true)} unavailable={press.busy !== null} />
         </>
@@ -357,6 +436,18 @@ export function AccountDetails({
           onClose={() => setCardOpen(false)}
           onSaved={onCardSaved}
           onStale={() => void readCardAgain()}
+        />
+      ) : null}
+      {/* W92j: drawn, shut, while its press is offered, so it rises when the email is pressed. */}
+      {details && presses.changeEmail ? (
+        <EmailChangePopup
+          open={emailOpen}
+          calls={writes}
+          seam={emailSeam}
+          token={token}
+          onClose={() => setEmailOpen(false)}
+          onChanged={onEmailChanged}
+          onUnfinished={() => void onEmailUnfinished()}
         />
       ) : null}
     </div>

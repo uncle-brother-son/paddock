@@ -562,6 +562,8 @@ describe('the pages’ own files', () => {
     for (const file of ['components/account/CardPopup.tsx', 'components/components/cards/AddCardTile.tsx', 'lib/account/card.ts']) expect(PAGES).toContain(file)
     // W92i's.
     expect(PAGES).toContain('lib/account/card-pay.ts')
+    // W92j's.
+    for (const file of ['components/account/EmailChangePopup.tsx', 'lib/account/email-change.ts']) expect(PAGES).toContain(file)
   })
 
   it('ask only this site, hold no server code, make no sum and log nothing', () => {
@@ -574,7 +576,7 @@ describe('the pages’ own files', () => {
     }
   })
 
-  it('the pages offer no change but W92e’s, W92f’s, W92g’s, W92h’s and W92i’s: only the cancels read what a change would use; only the presses post, from one file, to the customer’s own routes', () => {
+  it('the pages offer no change but W92e’s, W92f’s, W92g’s, W92h’s, W92i’s and W92j’s: only the cancels read what a change would use; only the presses post, from one file, to the customer’s own routes', () => {
     for (const file of PAGES) {
       const text = code(file)
       // `offers` and `cutoffs` (and an event's `cancelUntil`) are for the change slices (W92l, W92m). W92c: a
@@ -594,21 +596,24 @@ describe('the pages’ own files', () => {
         expect(text, file).not.toMatch(/\.offers\b|\.cutoffs\b|\.cancelUntil\b|\.complete\b/)
       }
       // W92e: Save details, Save address, Save preferences and the resends; W92f: the cancels and their quotes; W92g:
-      // the membership's cancel and keep; W92h: the card-save and the card's save; W92i: the failed renewal's payment
-      // (lib/account/writes.ts) post; nothing else. W92g's quote and W92i's are GETs, asked as the reads are (no
-      // method named).
+      // the membership's cancel and keep; W92h: the card-save and the card's save; W92i: the failed renewal's payment;
+      // W92j: the email's check and its sync (lib/account/writes.ts) post; nothing else. W92g's quote and W92i's are
+      // GETs, asked as the reads are (no method named).
       if (file !== 'lib/account/writes.ts') expect(text, file).not.toMatch(/method: 'POST'|method: "POST"|\.post\(/)
     }
     const writes = code('lib/account/writes.ts')
     expect(writes.match(/method: '[A-Z]+'/g)).toEqual(["method: 'POST'"])
     const addresses = writes.match(/['`]\/api\/[^'`]*['`]/g) ?? []
-    // W92h: the 13 before it, and the card's two. W92i: and the failed renewal's two (its quote, its payment), each its membership's own.
-    expect(addresses).toHaveLength(17)
-    expect(addresses.slice(-4)).toEqual([
+    // W92h: the 13 before it, and the card's two. W92i: and the failed renewal's two (its quote, its payment), each its
+    // membership's own. W92j: and Change email's two (the check before a code is sent, the record's update after it).
+    expect(addresses).toHaveLength(19)
+    expect(addresses.slice(-6)).toEqual([
       "'/api/v1/customer/card/setup'",
       "'/api/v1/customer/card'",
       '`/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/retry-payment/quote`',
       '`/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/retry-payment`',
+      "'/api/v1/customer/email/check'",
+      "'/api/v1/customer/email/sync'",
     ])
     for (const address of addresses) expect(address).toMatch(/^['`]\/api\/v1\/customer\//)
   })

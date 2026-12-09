@@ -13,6 +13,7 @@ import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
 import { askCreate, askLink, askMe, type Linked, type Outcome } from '@/lib/sign-in/account'
 import { FINISH_SIGN_IN } from '@/lib/sign-in/next'
 import { noteKeepSignedIn, sendCode, signedInLogin, signOutHere, verifyCode, watchSignIn } from '@/lib/sign-in/supabase'
+import { whoIsSignedIn, type WhoCalls } from '@/lib/sign-in/who'
 import { SIGN_IN_COPY as COPY } from '@/lib/sign-in/words'
 
 import { AccountContext, type Account, type AccountState } from './useAccount'
@@ -35,29 +36,11 @@ function createRefusal(field: string | null, message: string): { errors: CreateE
 }
 
 /**
- * Who is signed in on this device, asked of the Worker (W85a's who am I) with the login's token. A login the Worker
- * finds no customer for is linked (W85a's link: safe to ask again), so a member imported, a customer staff served or
- * a past guest has their account the first time they sign in. A login the Worker refuses (its email linked to
- * another sign-in) is signed out here, and its words given back.
+ * Who is signed in on this device is lib/sign-in/who.ts's to work out (W85; W92j: a sign-in that has moved on from its
+ * record's address asks the Worker's link once more, where the Worker mends it), with the frame's own calls: this
+ * browser's login, W85a's who am I and link, and log out here.
  */
-async function whoIsSignedIn(): Promise<{ state: AccountState; refusal: string | null }> {
-  const login = await signedInLogin()
-  if (!login) return { state: { status: 'signed_out' }, refusal: null }
-  const me = await askMe(login.token)
-  if (me.kind === 'ok') return { state: { status: 'signed_in', me: me.answer }, refusal: null }
-  if (me.kind === 'signed_out') return { state: { status: 'signed_out' }, refusal: null }
-  if (me.kind !== 'not_linked') return { state: { status: 'unknown' }, refusal: null }
-  const linked = await askLink(login.token)
-  if (linked.kind === 'refused') {
-    await signOutHere()
-    return { state: { status: 'signed_out' }, refusal: linked.refusal.message }
-  }
-  if (linked.kind === 'signed_out') return { state: { status: 'signed_out' }, refusal: null }
-  if (linked.kind !== 'ok') return { state: { status: 'unknown' }, refusal: null }
-  if (linked.answer.status === 'needs_details') return { state: { status: 'needs_details', email: login.email }, refusal: null }
-  const again = await askMe(login.token)
-  return { state: again.kind === 'ok' ? { status: 'signed_in', me: again.answer } : { status: 'unknown' }, refusal: null }
-}
+const WHO_CALLS: WhoCalls = { login: signedInLogin, me: askMe, link: askLink, signOut: signOutHere }
 
 /** Where the popup starts: Create your account for a login with no customer yet, else the email. */
 type Opening = { request: SignInRequest; step: SignInStep; email: string; emailError: string | null }
@@ -76,7 +59,7 @@ export function SignInHost({ legalPages = NO_LEGAL_PAGES, children }: { legalPag
   }, [state])
 
   const check = useCallback(async (): Promise<AccountState> => {
-    const { state: now, refusal } = await whoIsSignedIn()
+    const { state: now, refusal } = await whoIsSignedIn(WHO_CALLS)
     setState(now)
     // Back from the email's link (/auth/confirm): what is left to do is shown at once.
     if (sessionStorage.getItem(FINISH_SIGN_IN) !== null) {

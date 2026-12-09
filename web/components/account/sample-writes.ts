@@ -1,6 +1,8 @@
 import type {
   CustomerCardSaveOutput,
   CustomerCardSetupOutput,
+  CustomerEmailCheckOutput,
+  CustomerEmailSyncOutput,
   CustomerMembershipCancelOutput,
   CustomerMembershipCancelQuote,
   CustomerMembershipKeepOutput,
@@ -17,7 +19,8 @@ import type { StripeOutcome } from '@/lib/checkout/payment-seam'
 // (server/rules/customer/cancel-words.ts). W92g: and the membership's cancel and keep, for the samples' memberships
 // (sample-memberships.ts), in the Worker's words (server/rules/customer/membership-words.ts). W92h: and Update card's
 // and Add card's two presses, in the Worker's words (server/rules/customer/card-words.ts). W92i: and paying a failed
-// renewal, its quote and its press, in the Worker's words (server/rules/customer/payment-words.ts).
+// renewal, its quote and its press, in the Worker's words (server/rules/customer/payment-words.ts). W92j: and Change
+// email's check and sync, in the Worker's words (server/rules/customer/email-words.ts).
 
 /** A resend that went: the Worker's answer. */
 export const SENT: AccountWrite<CustomerResendOutput> = { kind: 'done', answer: { status: 'sent' } }
@@ -49,6 +52,8 @@ export const NO_WRITES: AccountWrites = {
   cardSave: NO_ANSWER,
   paymentRetryQuote: NO_ANSWER,
   paymentRetry: NO_ANSWER,
+  emailCheck: NO_ANSWER,
+  emailSync: NO_ANSWER,
 }
 
 /**
@@ -353,3 +358,23 @@ export const PAY_FIGURES_CHANGED = { ...PAY_FIGURES_CHANGED_BARE, quote: PAY_QUO
 export const PAY_FIGURES_CHANGED_NEW_CARD = { ...PAY_FIGURES_CHANGED_BARE, quote: { ...PAY_QUOTE_PENCE, card: { brand: 'mastercard', last4: '4444' } } }
 /** While `customer_payments` (or staff's `payment_retries`) is off: the quote and the press refuse so. */
 export const PAYMENTS_OFF = refused('Sorry, we can’t take this payment online right now. Please try again later, or get in touch and we’ll help.', 'switched_off')
+
+// --- W92j: Change email (Bob, bob@gmail.com, to bob.new@gmail.com, as Figma's code popup has it, 1399:38299).
+
+/** What the check answers: the address as the record would hold it. */
+export const EMAIL_CHECKED: CustomerEmailCheckOutput = { email: 'bob.new@gmail.com' }
+/** What the sync answers once the code is confirmed: the record now holds the sign-in's address. */
+export const EMAIL_SYNCED: CustomerEmailSyncOutput = { email: 'bob.new@gmail.com', changed: true }
+/** The same when the record held it already (a sign-in's mend got there first, or the press sent again). */
+export const EMAIL_SYNCED_ALREADY: CustomerEmailSyncOutput = { email: 'bob.new@gmail.com', changed: false }
+
+/** The refusals, in the Worker's words (server/rules/customer/email-words.ts); nothing is written by any of them. */
+export const EMAIL_TAKEN = refused('That email address is already in use. Please use a different one.', 'email_taken', 'email')
+export const EMAIL_SAME = refused('That’s the email address you already use.', 'same_email', 'email')
+export const EMAIL_INVALID = refused('Enter a valid email address.', 'email_invalid', 'email')
+/** From the sync: another customer took the address between the code and the press. */
+export const EMAIL_TAKEN_AFTER_CODE = refused('We couldn’t finish changing your email, because that address is already used by another account. Please get in touch and we’ll help.', 'email_taken')
+export const EMAIL_TRY_AGAIN = refused('That didn’t save. Please try again.', 'try_again')
+export const EMAIL_TOO_MANY_TRIES = refused('Too many tries. Please wait a minute and try again.', 'too_many_tries')
+/** While `customer_email` is off: the check and the sync refuse so. */
+export const EMAIL_OFF = refused('Sorry, we can’t make this change online right now. Please try again later.', 'switched_off')

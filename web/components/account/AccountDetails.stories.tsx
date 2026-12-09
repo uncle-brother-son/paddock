@@ -19,8 +19,9 @@ import { NO_WRITES, refused, SWITCHED_OFF } from './sample-writes'
 // cards 1180:23182) inside the account's layout, with Figma's sample: Bob Test, bob@gmail.com, 07700 900123, born
 // 01/01/1990, 12 Market Street, Hebden Bridge, HX7 6AA, Visa •••• 1234 expiring 08/28. The Worker's answers are given
 // at once; the login is a story's own. W92h: Replace card and Add card are shown, and open the card popup (its stories:
-// AccountCard.stories.tsx); nothing presses them here. Hidden until its slice (WQ198): Change email and its note
-// (W92j). A play waits for the fields, never the heading (it is there while the details are read).
+// AccountCard.stories.tsx); nothing presses them here. W92j: the email, with its note, is the press that opens Change
+// email (its stories: AccountEmail.stories.tsx); nothing presses it here. A play waits for the fields, never the heading
+// (it is there while the details are read).
 
 const ACCOUNT: Account = {
   state: { status: 'signed_in', me: { firstName: 'Bob', email: 'bob@gmail.com', sections: ['dashboard', 'bookings', 'events', 'orders', 'store_credit', 'details', 'preferences'] } },
@@ -94,11 +95,12 @@ const fieldsOf = (part: HTMLElement) =>
   [...part.querySelectorAll('input')].map((input) => [input.getAttribute('placeholder'), input.value, input.disabled ? 'disabled' : 'open'])
 
 /**
- * Personal info (1062:7950): the heading in Label 12, 16 to the fields (8 apart: the names side by side; the email and
- * the date of birth as they are, not to be changed here; the mobile), 16 to Save details; 64 to Delivery address (the
- * address, Apartment..., Town or city and Postcode side by side, "United Kingdom" with its ⓘ), 16 to Save address and
- * Remove, 8 apart; 64 to Saved card: Visa •••• 1234, Expires 08/28 and Replace card (W92h), a third of the column wide
- * and half as tall, 16 to its note, which ends "Replace it at any time." (W92h). Hidden: the email's note (W92j).
+ * Personal info (1062:7950): the heading in Label 12, 16 to the fields (8 apart: the names side by side; the email with
+ * its note about the 6-digit code, W92j: the press that opens Change email, drawn as the Input; the mobile; the date of
+ * birth as it is, not to be changed here), 16 to Save details; 64 to Delivery address (the address, Apartment..., Town
+ * or city and Postcode side by side, "United Kingdom" with its ⓘ), 16 to Save address and Remove, 8 apart; 64 to Saved
+ * card: Visa •••• 1234, Expires 08/28 and Replace card (W92h), a third of the column wide and half as tall, 16 to its
+ * note, which ends "Replace it at any time." (W92h).
  */
 export const PersonalInfo: Story = {
   name: 'Personal info',
@@ -111,10 +113,10 @@ export const PersonalInfo: Story = {
     const details = form(canvasElement, 'details')
     const address = form(canvasElement, 'address')
     const card = cardSection(canvasElement)
+    // W92j: the email is no field (it is the press below), so the form has four.
     await expect(fieldsOf(details)).toEqual([
       ['First name', 'Bob', 'open'],
       ['Last name', 'Test', 'open'],
-      ['Email', 'bob@gmail.com', 'disabled'],
       ['Mobile number', '07700 900123', 'open'],
       ['Date of birth (DD/MM/YYYY)', '01/01/1990', 'disabled'],
     ])
@@ -126,7 +128,34 @@ export const PersonalInfo: Story = {
       ['Country', 'United Kingdom', 'disabled'],
     ])
     await expect(within(details).getByText('Date of birth can’t be changed online. Contact us if it’s wrong.')).toBeVisible()
-    await expect(within(details).queryByText(/6-digit code/)).toBeNull()
+    // W92j: the email is the press that opens Change email: a button named by what it does and the address it shows,
+    // which says it opens a dialog, with the note about the 6-digit code 8 under it and read after it.
+    const email = within(details).getByRole('button', { name: 'Change email: bob@gmail.com' })
+    const emailNote = within(details).getByText('If you change your email, we’ll send a 6-digit code to the new address to confirm it.')
+    await expect([email.getAttribute('aria-haspopup'), email.getAttribute('aria-describedby')]).toEqual(['dialog', emailNote.id])
+    await expect(gap(email, emailNote)).toBe(8)
+    // Drawn as the Input beside it (the mobile's): its size, its fill, its corners, its words' look and their place (16
+    // in, at the middle of its height).
+    const mobile = canvas.getByRole('textbox', { name: 'Mobile number' })
+    const lookOf = (control: HTMLElement) => {
+      const { backgroundColor, color, fontFamily, fontSize, fontWeight, paddingLeft, borderTopLeftRadius } = getComputedStyle(control)
+      return [Math.round(box(control).width), Math.round(box(control).height), backgroundColor, color, fontFamily, fontSize, fontWeight, paddingLeft, borderTopLeftRadius]
+    }
+    await expect(lookOf(email)).toEqual(lookOf(mobile))
+    const shownEmail = document.createRange()
+    shownEmail.selectNodeContents(email.lastChild as Node)
+    const [words, press] = [shownEmail.getBoundingClientRect(), box(email)]
+    await expect(shownEmail.toString()).toBe('bob@gmail.com')
+    await expect(Math.round(words.left - press.left)).toBe(16)
+    await expect(Math.abs((words.top + words.bottom) / 2 - (press.top + press.bottom) / 2)).toBeLessThan(1)
+    // By the keyboard it comes after Last name, and it shows the site's ring (2px, 2px out, in Text/Primary): it is a
+    // button, so it has no focus state of a field's.
+    canvas.getByRole('textbox', { name: 'Last name' }).focus()
+    await userEvent.tab()
+    await expect(document.activeElement).toBe(email)
+    const ring = getComputedStyle(email)
+    await expect([ring.outlineStyle, ring.outlineWidth, ring.outlineOffset]).toEqual(['solid', '2px', '2px'])
+    await waitFor(() => expect(ring.outlineColor).toBe(ring.color))
     // W92e2 (WQ205): the country's ⓘ, pressed, says the club delivers in the UK only.
     await userEvent.click(within(address).getByRole('button', { name: 'About country' }))
     await expect(within(address).getByText('We deliver in the UK only.')).toBeVisible()
@@ -153,12 +182,17 @@ export const PersonalInfo: Story = {
     await expect([Math.round(box(replace).left - box(saved).left), Math.round(box(saved).bottom - box(replace).bottom)]).toEqual([16, 16])
     const note = within(card).getByText('This card pays for your orders and your membership renewals. Replace it at any time.')
     await expect(gap(saved, note)).toBe(16)
-    for (const words of [/add card/i, /change email/i]) await expect(canvas.queryByRole('button', { name: words })).toBeNull()
+    await expect(canvas.queryByRole('button', { name: /add card/i })).toBeNull()
     // The card popup is drawn shut, with nothing in it yet, and nothing of Stripe's asked for.
     const popup = canvasElement.querySelector('[data-card-popup="popup"]') as HTMLElement
     await expect(getComputedStyle(popup).visibility).toBe('hidden')
     await expect(popup.querySelector('[data-card-popup="methods"]')).toBeNull()
     await expect(NO_STRIPE.made).toEqual({ apple_pay: 0, google_pay: 0 })
+    // W92j: the email popup is drawn shut too (its field out of reach of the keyboard and of a screen reader).
+    const emailPopup = canvasElement.querySelector('[data-email-change="popup"]') as HTMLElement
+    await expect(getComputedStyle(emailPopup).visibility).toBe('hidden')
+    await expect(canvas.queryByRole('textbox', { name: 'New email address' })).toBeNull()
+    await expect(canvas.queryByRole('dialog')).toBeNull()
   },
 }
 
@@ -268,7 +302,7 @@ export const NothingKept: Story = {
   ...shown(page({ ...DETAILS, phone: null, dateOfBirth: null, address: null })),
   play: async ({ canvas, canvasElement }) => {
     await canvas.findByRole('textbox', { name: 'First name' })
-    await expect(fieldsOf(form(canvasElement, 'details')).slice(3)).toEqual([
+    await expect(fieldsOf(form(canvasElement, 'details')).slice(2)).toEqual([
       ['Mobile number', '', 'open'],
       ['Date of birth (DD/MM/YYYY)', '', 'disabled'],
     ])
@@ -379,12 +413,13 @@ export const SwitchedOff: Story = {
 /**
  * W92e2: one press at a time. While Save details is on its way (its ring), Save address and Remove are shown unavailable
  * (State=disabled) and the address form can't be sent (Enter in a field sends nothing); once it is answered they can be
- * pressed again.
+ * pressed again. W92j: the email is unavailable with them (said to a screen reader, still reached by the keyboard), and
+ * pressed then it opens nothing.
  */
 export const OnePressAtATime: Story = {
   name: 'Personal info, one press at a time',
   ...shown(page(DETAILS, { ...NO_WRITES, details: SAVE_DETAILS, address: SAVE_ADDRESS })),
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement }) => {
     let answer: (result: AccountWrite<CustomerDetailsOutput>) => void = () => {}
     SAVE_DETAILS.mockReset()
     SAVE_DETAILS.mockImplementation(
@@ -404,11 +439,17 @@ export const OnePressAtATime: Story = {
     await expect(saveDetails).toBeEnabled()
     await userEvent.type(postcode, '{Enter}')
     await expect(SAVE_ADDRESS).not.toHaveBeenCalled()
+    const email = canvas.getByRole('button', { name: 'Change email: bob@gmail.com' })
+    const emailPopup = canvasElement.querySelector('[data-email-change="popup"]') as HTMLElement
+    await expect(email).toHaveAttribute('aria-disabled', 'true')
+    await userEvent.click(email)
+    await expect([canvas.queryByRole('dialog'), getComputedStyle(emailPopup).visibility]).toEqual([null, 'hidden'])
 
     answer({ kind: 'done', answer: DETAILS })
     await expect(await canvas.findByRole('status')).toHaveTextContent('Details saved')
     await waitFor(() => expect(saveAddress).toBeEnabled())
     await expect(remove).toBeEnabled()
+    await expect(email).not.toHaveAttribute('aria-disabled')
     await userEvent.click(saveAddress)
     await waitFor(() => expect(SAVE_ADDRESS).toHaveBeenCalledTimes(1))
   },

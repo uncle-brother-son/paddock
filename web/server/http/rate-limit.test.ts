@@ -83,14 +83,23 @@ describe('the checkout limit (CHECKOUT_LIMITER)', () => {
 
   // Brief W92i2 (the batch 3 review's S2): the account's card presses and its payment of a failed renewal.
   it("W92i2 (S2): what it counts is this list, each under its own name, so each has its own 10 a minute: a card-save asked for, a card saved and a failed renewal paid never use up each other's presses, nor the checkout's", async () => {
-    expect(CHECKOUT_COUNTS).toEqual(['orders', 'email', 'card_setup', 'card_save', 'payment_retry'])
+    // W92j: Change email's check and its sync, each its own count, after the five there were.
+    expect(CHECKOUT_COUNTS).toEqual(['orders', 'email', 'card_setup', 'card_save', 'payment_retry', 'email_check', 'email_sync'])
     const keys: string[] = []
     // The save's count is past its limit, and no other.
     context.env = { CHECKOUT_LIMITER: { limit: async ({ key }: { key: string }) => (keys.push(key), { success: !key.startsWith('card_save:') }) } }
     const request = new Request('https://worker.test/api/v1/customer/card', { method: 'POST', headers: { 'cf-connecting-ip': '203.0.113.9' } })
     const allowed: boolean[] = []
     for (const what of CHECKOUT_COUNTS) allowed.push(await checkoutAllowed(request, what))
-    expect(keys).toEqual(['orders:203.0.113.9', 'email:203.0.113.9', 'card_setup:203.0.113.9', 'card_save:203.0.113.9', 'payment_retry:203.0.113.9'])
-    expect(allowed).toEqual([true, true, true, false, true])
+    expect(keys).toEqual(['orders:203.0.113.9', 'email:203.0.113.9', 'card_setup:203.0.113.9', 'card_save:203.0.113.9', 'payment_retry:203.0.113.9', 'email_check:203.0.113.9', 'email_sync:203.0.113.9'])
+    expect(allowed).toEqual([true, true, true, false, true, true, true])
+  })
+
+  // Brief W92j: the checkout's own email check (`email:`) and the account's (`email_check:`) are counted apart, so a
+  // customer changing their email never uses up the checkout's ten, and the sync (`email_sync:`) has its own.
+  it("W92j: Change email's check and sync each have their own count: one past its limit refuses neither the other nor the checkout's email check", async () => {
+    const request = new Request('https://worker.test/api/v1/customer/email/check', { method: 'POST', headers: { 'cf-connecting-ip': '203.0.113.9' } })
+    context.env = { CHECKOUT_LIMITER: { limit: async ({ key }: { key: string }) => ({ success: !key.startsWith('email_check:') }) } }
+    expect([await checkoutAllowed(request, 'email_check'), await checkoutAllowed(request, 'email_sync'), await checkoutAllowed(request, 'email')]).toEqual([false, true, true])
   })
 })

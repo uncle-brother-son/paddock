@@ -83,6 +83,7 @@ import type { CancelReaderOrderOutput, FinaliseReaderOrderOutput } from '@/contr
 import { readStripeFailure } from '@/server/stripe/outcome'
 import { CHANGED_ELSEWHERE, CHANGED_ELSEWHERE_DAYS, CHANGED_ELSEWHERE_WHERE, FINAL_FINDINGS, type ChangedElsewhereFinding } from './changed-elsewhere'
 import { OLD_MEMBERSHIP_CANCELLED_NOTE } from './failure-messages'
+import { MAX_STRIPE_EMAILS_PER_RUN, sendOwedStripeEmails } from '@/server/rules/customer/email-stripe'
 import { sendCardSteps } from '@/server/rules/customers/card-steps'
 import { finaliseOrder, MEMBERSHIP_DEFINITE, membershipPrecheck, type FinaliseOptions, type FinaliseOutcome } from './finalise-order'
 import { pence } from './collect-saved-card'
@@ -2329,6 +2330,13 @@ export async function reconcile(db: Db, stripeClient: StripeClient, options: Rec
   // else: housekeeping, never an item, and it never throws (one not done is owed again next run). Not after a refused key.
   if (options.actor.type === 'system' && !result.stripeRefused && now() - started < options.budgetMs) {
     await deleteMadeStripeCustomers(db, watched.client, { actor: options.actor, requestId: options.requestId, limit: MAX_STRIPE_CUSTOMER_DELETES_PER_RUN, ...(timing ? { timing } : {}) })
+    // W92j (Q-A6): the Stripe customers still owed a changed email (the press's send got no clear answer, the Worker
+    // died after the change, or a sign-in mended the record: customer/email-stripe.ts). The same housekeeping: the
+    // scheduled run only, at most MAX_STRIPE_EMAILS_PER_RUN, never an item, never a throw. Not asked of ORDER_SWITCH:
+    // a change already made is finished whether or not `customer_email` is still on.
+    if (now() - started < options.budgetMs) {
+      await sendOwedStripeEmails(db, watched.client, { actor: options.actor, requestId: options.requestId, limit: MAX_STRIPE_EMAILS_PER_RUN, ...(timing ? { timing } : {}) })
+    }
   }
   // W67 (L-new): the memberships this run read, so each is read once a day. Only a note for the order: a run that can't
   // write it reads them again next run (nothing is listed twice: the listing looks for its own row).

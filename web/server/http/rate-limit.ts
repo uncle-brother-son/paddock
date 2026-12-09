@@ -37,8 +37,13 @@ export const CHECKOUT_LIMITER_BINDING = 'CHECKOUT_LIMITER'
  * count because one "Save card and pay" sends one of each: counted together, the fourth try in a minute would be
  * refused part-way, its card confirmed and not saved. Ten of each a minute is more than a person typing a card can
  * press; a press sent again with its key (after no answer) is answered from its stored answer and never counted.
+ *
+ * W92j (Q-A6): the signed-in account's Change email: `email_check` (POST customer/email/check: whether another customer
+ * holds an address, which must not be asked without end) and `email_sync` (POST customer/email/sync, which asks Supabase
+ * for the sign-in's email each time). Each its own count: one change sends one or two checks and one sync, and neither
+ * may use up the checkout's own email check (`email`).
  */
-export const CHECKOUT_COUNTS = ['orders', 'email', 'card_setup', 'card_save', 'payment_retry'] as const
+export const CHECKOUT_COUNTS = ['orders', 'email', 'card_setup', 'card_save', 'payment_retry', 'email_check', 'email_sync'] as const
 export type CheckoutCount = (typeof CHECKOUT_COUNTS)[number]
 
 /**

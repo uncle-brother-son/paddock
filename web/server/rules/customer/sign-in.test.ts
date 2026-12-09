@@ -7,6 +7,7 @@ import { listCustomers } from '@/server/rules/customers/read'
 import type { Db } from '@/server/db'
 import { insert, startTestDatabase, type TestDatabase } from '@/server/rules/testing/database'
 import { ID, seed } from '@/server/rules/testing/replay/scenarios'
+import { withSwitch } from '@/server/rules/testing/sweep/booking-presses'
 import { FakeStripe } from '@/server/stripe/fake'
 import { SIGN_IN_REASONS, SIGN_IN_WORDS } from './sign-in-words'
 
@@ -140,7 +141,7 @@ describe('link on sign-in (POST /api/v1/customer/sign-in/link)', () => {
     expect((await auditOf(id)).map((row) => row.action)).toEqual(['customer.login_linked'])
   })
 
-  it("a linked login whose email has changed since (in Supabase) is still found by its login: link and create answer linked, and no customer is made for the new email", async () => {
+  it("a linked login whose email has changed since (in Supabase) is still found by its login: link and create answer linked, and no customer is made for the new email. With `customer_email` off (as every call in this file but the last here) its record keeps the old address; W92j (L-A16): with it on, the record takes the login's address (the rest is email-change.test.ts's)", async () => {
     const id = await staffMade('changed.before@example.com')
     const login = await newLogin('changed.before@example.com')
     expect((await link(login.token)).body.data).toMatchObject({ change: 'linked' })
@@ -149,6 +150,11 @@ describe('link on sign-in (POST /api/v1/customer/sign-in/link)', () => {
     expect((await create(changed, { firstName: 'New', lastName: 'Email' })).body.data).toMatchObject({ change: 'none', customer: { firstName: 'Staff' } })
     expect(await customersOf('changed.after@example.com')).toEqual([])
     expect((await customersOf('changed.before@example.com')).map((row) => [row.id, row.auth_user_id])).toEqual([[id, login.id]])
+    // W92j: the kind on. Still the one customer, found by its login, now holding the login's address.
+    expect((await withSwitch('customer_email', () => link(changed))).body.data).toEqual({ status: 'linked', customer: { firstName: 'Staff', email: 'changed.after@example.com' }, change: 'none' })
+    expect((await customersOf('changed.after@example.com')).map((row) => [row.id, row.auth_user_id])).toEqual([[id, login.id]])
+    expect(await customersOf('changed.before@example.com')).toEqual([])
+    expect((await auditOf(id)).map((row) => row.action)).toEqual(['customer.login_linked', 'customer.email_changed'])
   })
 
   it("the customer is already linked to a different login: refused in the site's words, nothing changes, and it is logged for staff", async () => {

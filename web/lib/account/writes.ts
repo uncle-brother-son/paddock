@@ -4,6 +4,8 @@ import { customerDetailsOutputSchema, type CustomerDetailsOutput } from '@/contr
 import {
   customerCardSaveOutputSchema,
   customerCardSetupOutputSchema,
+  customerEmailCheckOutputSchema,
+  customerEmailSyncOutputSchema,
   customerMembershipCancelOutputSchema,
   customerMembershipCancelQuoteSchema,
   customerMembershipKeepOutputSchema,
@@ -15,6 +17,8 @@ import {
   type CustomerCardSaveOutput,
   type CustomerCardSetupOutput,
   type CustomerDetailsSaveInput,
+  type CustomerEmailCheckOutput,
+  type CustomerEmailSyncOutput,
   type CustomerMembershipCancelFigures,
   type CustomerMembershipCancelOutput,
   type CustomerMembershipCancelQuote,
@@ -64,6 +68,11 @@ import { newPressKey } from '@/lib/press-key'
 // membership cancel's (no key): what there is to pay and the saved card, or why it can't be paid here. The press sends
 // back the amount and the card the customer was shown (`confirmed`, R7, Q18) with its key, and the Worker takes the
 // payment only if both still stand. Nothing here names a customer or a Stripe id, and no amount is made on the page.
+//
+// W92j: Change email (contracts/customer-account.ts, "Change email"). The check is a read sent as a POST with no key
+// (the address typed, asked before Supabase sends its code: whether it can be the account's). The sync is a press with
+// its key and NOTHING in its body: once the code is confirmed the Worker reads the new address from the login the
+// token belongs to, so the page can't name an address to be written, or a customer.
 
 export const ACCOUNT_WRITE_ADDRESS = {
   details: '/api/v1/customer/details',
@@ -83,6 +92,8 @@ export const ACCOUNT_WRITE_ADDRESS = {
   cardSave: '/api/v1/customer/card',
   paymentRetryQuote: (membershipId: string): string => `/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/retry-payment/quote`,
   paymentRetry: (membershipId: string): string => `/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/retry-payment`,
+  emailCheck: '/api/v1/customer/email/check',
+  emailSync: '/api/v1/customer/email/sync',
 } as const
 
 /**
@@ -210,6 +221,10 @@ export type AccountWrites = {
   paymentRetryQuote: (login: string, membershipId: string) => Promise<AccountWrite<CustomerPaymentRetryQuote>>
   /** W92i: the payment, on the saved card, with the amount and the card the customer was shown (sent back as they came, R7). */
   paymentRetry: (login: string, key: string, membershipId: string, confirmed: CustomerPaymentRetryFigures) => Promise<AccountWrite<CustomerPaymentRetryOutput>>
+  /** W92j: whether the address typed can be the account's (one, not theirs already, no other customer's), as the record would hold it. A read: no key. */
+  emailCheck: (login: string, email: string) => Promise<AccountWrite<CustomerEmailCheckOutput>>
+  /** W92j: the record takes the address the sign-in now has (the Worker reads it from the login: nothing is sent but the key). */
+  emailSync: (login: string, key: string) => Promise<AccountWrite<CustomerEmailSyncOutput>>
 }
 
 export const ACCOUNT_WRITES: AccountWrites = {
@@ -230,6 +245,8 @@ export const ACCOUNT_WRITES: AccountWrites = {
   cardSave: (login, key, setupIntentId) => press(ACCOUNT_WRITE_ADDRESS.cardSave, { setupIntentId }, login, key, customerCardSaveOutputSchema),
   paymentRetryQuote: (login, membershipId) => askFor(ACCOUNT_WRITE_ADDRESS.paymentRetryQuote(membershipId), login, customerPaymentRetryQuoteSchema),
   paymentRetry: (login, key, membershipId, confirmed) => press(ACCOUNT_WRITE_ADDRESS.paymentRetry(membershipId), { confirmed }, login, key, customerPaymentRetryOutputSchema),
+  emailCheck: (login, email) => press(ACCOUNT_WRITE_ADDRESS.emailCheck, { email }, login, null, customerEmailCheckOutputSchema),
+  emailSync: (login, key) => press(ACCOUNT_WRITE_ADDRESS.emailSync, {}, login, key, customerEmailSyncOutputSchema),
 }
 
 /**

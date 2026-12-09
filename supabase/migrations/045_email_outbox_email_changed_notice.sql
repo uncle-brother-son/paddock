@@ -1,0 +1,67 @@
+-- 045: the email outbox's kind for the notice a changed email owes the OLD address (brief W92j; Q-A6 / WQ238; the W92
+-- account plan 5.2 "W92j"); 9 Dec 2026.
+-- NOT APPLIED by W92j. The lead applies it, with Wayne's yes, BEFORE the W92j Worker is pushed (and so before
+-- ORDER_SWITCH names `customer_email`).
+-- From W92j on the Worker writes a row of this kind in the same transaction as every change of a customer's email: their
+-- own Change email on the website (customer/email-change.ts, POST /api/v1/customer/email/sync) and a sign-in that finds
+-- its record behind its login (L-A16), to the address the record held BEFORE the change. The table's CHECK refuses a kind
+-- it doesn't name, and a refused row would end the whole change, so the W92j Worker's statement writes the row only when
+-- the check names the kind. So WITHOUT 045 A CHANGE OF EMAIL IS STILL MADE AND AUDITED, AND THE OLD ADDRESS IS NEVER TOLD
+-- (the change's audit row says `notice: 'kind_not_live'`): that is why 045 goes on before the push. With `customer_email`
+-- off, as W92j leaves it, nothing writes the kind, and the Worker live today writes none, so 045 can go on at any time
+-- before that.
+-- APPLY IT AS ONE TRANSACTION (`apply_migration`, or the SQL editor's one multi-statement run).
+--
+-- Before:
+--   * email_outbox_kind_check allows eleven kinds: 040's six (order_confirmation, guest_waiver, guest_waiver_signed,
+--     gift_card, membership_welcome, staff_new_order) and 044's five (booking_cancelled, event_booking_cancelled,
+--     guest_booking_cancelled, membership_cancel_scheduled, membership_cancel_undone).
+-- After:
+--   * it allows one more, `email_changed_notice` (key `email_changed_notice:<customer id>:<change id>`: one for each
+--     change, since an email can be changed more than once; `subject_id` the customer; `recipient` the OLD address, kept
+--     on the row because the record no longer holds it; `details.emailChange.to` the new address). Every existing row
+--     stays as it is. Example: Bob changes bob@gmail.com to bob.new@gmail.com on Personal info: one row,
+--     `email_changed_notice:<Bob's id>:<the change's id>` to bob@gmail.com, sent once, straight after the change commits
+--     (and by the 5-minute schedule if that send fails), saying the account's email was changed to bob.new@gmail.com and
+--     to reply if it wasn't him.
+--
+-- What changes, exactly: one check, dropped and made again with the one kind added after the eleven. No row is written.
+--
+-- Locks: email_outbox for a moment (the new check reads its rows once). Every website order marked paid, every guest
+-- waiver signed and every customer cancel online writes a row here, so each waits for it. lock_timeout is 5s: if a long
+-- transaction holds the table, it stops rather than queueing them behind it; run it again.
+--
+-- Check first (read-only). Expect as shown; if not, stop and tell the builder.
+--   * the check allows the eleven kinds, and no row holds any other:
+--         SELECT pg_get_constraintdef(oid) AS kinds, (SELECT count(*) FROM public.email_outbox WHERE kind NOT IN ('order_confirmation', 'guest_waiver', 'guest_waiver_signed', 'gift_card', 'membership_welcome', 'staff_new_order', 'booking_cancelled', 'event_booking_cancelled', 'guest_booking_cancelled', 'membership_cancel_scheduled', 'membership_cancel_undone')) AS others FROM pg_constraint WHERE conname = 'email_outbox_kind_check';
+--     -> CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text]))), 0
+--
+-- Checks after applying (each answers as shown):
+--   * the check allows the twelve kinds:
+--         SELECT pg_get_constraintdef(oid) AS kinds FROM pg_constraint WHERE conname = 'email_outbox_kind_check';
+--     -> CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text])))
+--   * standing, once `customer_email` is on: the notices owed and due, and those given up (each should be 0 most of the
+--     time; a given-up one is on the staff Orders page's stuck list), and the changes made while the check didn't name
+--     the kind, whose old address was never told (none expected: 045 goes on first):
+--         SELECT count(*) FILTER (WHERE sent_at IS NULL AND skipped_reason IS NULL AND given_up_at IS NULL AND next_attempt_at <= now()) AS owed, count(*) FILTER (WHERE given_up_at IS NOT NULL) AS given_up, (SELECT count(*) FROM public.audit_log WHERE action = 'customer.email_changed' AND details->>'notice' = 'kind_not_live') AS never_told FROM public.email_outbox WHERE kind = 'email_changed_notice';
+--     -> 0, 0, 0
+
+SET LOCAL lock_timeout = '5s';
+
+ALTER TABLE public.email_outbox DROP CONSTRAINT email_outbox_kind_check;
+ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_kind_check CHECK (kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text]));
+
+-- A Worker rollback that keeps 045: a Worker from before W92j writes no row of the kind, and can't make one into its
+-- email. A notice still owed when it goes live is tried by its schedule, fails each time and is given up after the
+-- usual tries, then listed on the staff Orders page's stuck list with the address it was for (that Worker has no words
+-- for the kind). Nothing else changes.
+--
+-- Down (only after the Worker is back on one from before W92j, which writes no row of the kind). RUN IT AS ONE
+-- TRANSACTION: it locks the table against writes, then stops with nothing changed while any row of the kind is there
+-- (the old check would refuse it: an owed one must be sent or given up first, and the rows of ones that ended are the
+-- only record those notices went, so whether to delete them is Wayne's call), and only then puts the eleven-kind check
+-- back:
+--   LOCK TABLE public.email_outbox IN SHARE ROW EXCLUSIVE MODE;
+--   DO $$ BEGIN IF EXISTS (SELECT 1 FROM public.email_outbox WHERE kind = 'email_changed_notice') THEN RAISE EXCEPTION 'An email-changed notice is in the outbox: the old check would refuse it'; END IF; END $$;
+--   ALTER TABLE public.email_outbox DROP CONSTRAINT email_outbox_kind_check;
+--   ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_kind_check CHECK (kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text]));

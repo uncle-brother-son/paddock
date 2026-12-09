@@ -18,11 +18,17 @@
 // `payment_retries` (the desk's kind for the same rule, W47r): the press, and its quote. Off, each answers
 // ACCOUNT_PATH_OFF from its gate in the same way, naming the kinds that are off, with nothing read from Stripe and
 // nothing taken. The card presses don't ask it: a card can still be saved while paying is switched off.
+//
+// W92j (L-A2; Q-A6): the customer's own Change email is off unless ORDER_SWITCH names `customer_email`: the check before
+// a code is sent, the record given the sign-in's new address, and the mend of a record left behind its login at sign-in
+// (L-A16). Off, the two routes answer ACCOUNT_PATH_OFF from their gates in the same way, with nothing read or written,
+// and a sign-in leaves the record as it is (`customerEmailOn`, asked by the sign-in routes).
 import 'server-only'
 import type { ApiError } from '@/server/http/errors'
 import { kindsOn } from '@/server/rules/orders/order-switch'
 import { accountRefusal, ACCOUNT_WORDS } from './account-words'
 import { cardRefusal, CUSTOMER_CARD_WORDS } from './card-words'
+import { CUSTOMER_EMAIL_WORDS, emailRefusal } from './email-words'
 import { CUSTOMER_MEMBERSHIP_WORDS } from './membership-words'
 import { CUSTOMER_PAYMENT_WORDS, paymentRefusal } from './payment-words'
 
@@ -88,3 +94,18 @@ export async function customerPaymentsGate(): Promise<void> {
   const off = customerPaymentsPathOff(process.env.ORDER_SWITCH)
   if (off) throw off
 }
+
+/** W92j: ACCOUNT_PATH_OFF when `customer_email` is off, else null. */
+export function customerEmailPathOff(switchValue: string | undefined | null): ApiError | null {
+  if (kindsOn(switchValue).has('customer_email')) return null
+  return emailRefusal('ACCOUNT_PATH_OFF', 'switched_off', CUSTOMER_EMAIL_WORDS.switchedOff, { kinds: ['customer_email'] })
+}
+
+/** W92j: the switch check of Change email's two routes, as `customerDetailsGate`: each route's gate asks it first, then counts its press (the route files). */
+export async function customerEmailGate(): Promise<void> {
+  const off = customerEmailPathOff(process.env.ORDER_SWITCH)
+  if (off) throw off
+}
+
+/** W92j (L-A16): whether a sign-in may mend a record left behind its login. ORDER_SWITCH is read as the request runs. */
+export const customerEmailOn = (): boolean => customerEmailPathOff(process.env.ORDER_SWITCH) === null
