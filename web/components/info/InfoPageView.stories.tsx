@@ -389,11 +389,13 @@ const playLinkRings: Story['play'] = async ({ canvas, canvasElement }) => {
   // What is seen of a link: its words without the ones only a screen reader gets.
   const seen = (link: HTMLElement): string => [...link.childNodes].filter((node) => !(node instanceof HTMLElement && node.classList.contains('sr-only'))).map((node) => node.textContent).join('')
   await expect(links.map(seen)).toEqual(['info@thepaddockwellnessclub.co.uk', 'www.thepaddockwellnessclub.co.uk', 'Privacy Policy', 'Lost & Found', '@thepaddock', 'Call ', 'us'])
-  // W93a (WQ232): the two that go to another address (https) open a new tab and say so, in words that are not
-  // drawn; the email, the site's own pages and the phone number stay in this tab.
+  // W93a (WQ232): the one that goes to another site (https) opens a new tab and says so, in words that are not
+  // drawn; the email, the site's own pages and the phone number stay in this tab. W93c: so does the site's own
+  // domain typed in full ("Website:"): it is the home page, as a link inside the site.
+  await expect(links[1]?.getAttribute('href')).toBe('/')
   await expect(links.map((link) => [link.getAttribute('target'), link.querySelector('.sr-only')?.textContent ?? null])).toEqual([
     [null, null],
-    ['_blank', ' (opens in a new tab)'],
+    [null, null],
     [null, null],
     [null, null],
     ['_blank', ' (opens in a new tab)'],

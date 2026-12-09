@@ -291,6 +291,8 @@ function BookFlow({ addOns, sessionPictures, reads, bookNow, today, editing, day
           asking={asking}
           inBag={day !== null && daysInBag.has(day)}
           {...(onViewBag ? { onViewBag } : {})}
+          // W93c: the account bar's Log out, over an account page, goes home by the panel's own way out.
+          {...(onLeave ? { onLeave } : {})}
         />
       )}
       {/* W90a2: Turnstile's `pay` check for Book now's order (unseen unless Cloudflare asks; empty, it takes no room).

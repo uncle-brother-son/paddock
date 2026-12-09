@@ -8,7 +8,7 @@ import { ACCOUNT_ADDRESS } from '@/lib/account/sections'
 import { isSectionAddress } from '@/lib/modules/section'
 import { arriveInPlace, PAGE_AT_ONCE_TYPES, PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
 import { isBuiltAddress } from '@/lib/routes/not-built'
-import { isOutsideAddress, leavesTheSite, NEW_TAB_WORDS } from '@/lib/routes/outside'
+import { insideAddress, isOutsideAddress, leavesTheSite, NEW_TAB_WORDS } from '@/lib/routes/outside'
 import { isBookAddress } from '@/lib/sanity/links'
 
 import { SectionLink } from './SectionLink'
@@ -61,8 +61,14 @@ const pathOf = (href: string): string => href.split(/[?#]/)[0] ?? href
  * doesn't. A link that opens in a new tab says so to a screen reader: "(opens in a new tab)" after its words, unseen,
  * so it is part of the link's name. (The words are in the link's content: a link named by `aria-label` instead would
  * have to say it there. None that opens in a new tab is.)
+ *
+ * W93c: a page of this site typed in full (`https://www.thepaddockwellnessclub.co.uk/shop`: the club's domain with or
+ * without `www.`, or the Worker's own host) is that page (`/shop`), followed as any link inside the site: the same
+ * tab, nothing added for a screen reader, Next's <Link>, and /book and /account ask for their panel as ever.
  */
-export function SiteLink({ href, newTab = false, transition = true, onClick, children, ...rest }: SiteLinkProps) {
+export function SiteLink({ href: given, newTab = false, transition = true, onClick, children, ...rest }: SiteLinkProps) {
+  // W93c: the address as the site follows it; everything below reads this one.
+  const href = insideAddress(given)
   const panels = useFramePanels()
   const opensTab = newTab || isOutsideAddress(href)
   const tab = opensTab ? { target: '_blank', rel: 'noopener noreferrer' } : {}

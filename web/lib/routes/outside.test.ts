@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { isOutsideAddress, leavesTheSite, NEW_TAB_WORDS } from './outside'
+import { insideAddress, isOutsideAddress, leavesTheSite, NEW_TAB_WORDS, OWN_HOSTS, ownPage } from './outside'
 
 // W93a (WQ232): every link to another site opens in a new tab, wherever it comes from; an email address or a phone
 // number doesn't. SiteLink is the one place a link is drawn, so the rule is asked there.
@@ -36,6 +36,70 @@ describe('an address on another site (WQ232)', () => {
   })
 })
 
+// W93c (W93a noticed 2): an editor can type a link to one of the site's own pages in full. It is that page: the same
+// tab, nothing added for a screen reader, Next's <Link>.
+describe('a page of this site typed in full (W93c)', () => {
+  it('the site’s hosts: the club’s domain with and without www., and the Worker’s own', () => {
+    expect(OWN_HOSTS).toEqual(['thepaddockwellnessclub.co.uk', 'www.thepaddockwellnessclub.co.uk', 'paddock.paddock-55d.workers.dev'])
+  })
+
+  it.each([
+    ['https://thepaddockwellnessclub.co.uk/shop', '/shop'],
+    ['https://www.thepaddockwellnessclub.co.uk/shop', '/shop'],
+    ['https://paddock.paddock-55d.workers.dev/shop', '/shop'],
+    // What it asks and the place it names are kept.
+    ['https://www.thepaddockwellnessclub.co.uk/shop/t-shirt?colour=black#sizes', '/shop/t-shirt?colour=black#sizes'],
+    ['https://thepaddockwellnessclub.co.uk/info/terms#refunds', '/info/terms#refunds'],
+    // The domain alone is the home page.
+    ['https://thepaddockwellnessclub.co.uk', '/'],
+    ['https://www.thepaddockwellnessclub.co.uk/', '/'],
+    ['https://thepaddockwellnessclub.co.uk?from=email', '/?from=email'],
+    ['https://thepaddockwellnessclub.co.uk/#memberships', '/#memberships'],
+    // However it is typed: capitals, http, no scheme, the scheme's own port.
+    ['HTTPS://WWW.ThePaddockWellnessClub.co.uk/Shop', '/Shop'],
+    ['http://thepaddockwellnessclub.co.uk/book', '/book'],
+    ['//www.thepaddockwellnessclub.co.uk/account', '/account'],
+    ['https://thepaddockwellnessclub.co.uk:443/shop', '/shop'],
+  ] as const)('%s is %s', (href, page) => {
+    expect(ownPage(href)).toBe(page)
+    expect(insideAddress(href)).toBe(page)
+    expect([isOutsideAddress(href), leavesTheSite(href)]).toEqual([false, false])
+  })
+
+  it.each([
+    // Another site.
+    'https://www.instagram.com/thepaddock',
+    '//maps.example.com/place',
+    // A look-alike is another site: the club's name as the start of a longer host, before an @, in the path, on
+    // another host of the domain or of workers.dev, on a port of its own, with a dot after it.
+    'https://thepaddockwellnessclub.co.uk.example.com/shop',
+    'https://thepaddockwellnessclub.co.uk@example.com/shop',
+    'https://example.com/thepaddockwellnessclub.co.uk/shop',
+    'https://example.com/?to=https://thepaddockwellnessclub.co.uk/shop',
+    'https://notthepaddockwellnessclub.co.uk/shop',
+    'https://shop.thepaddockwellnessclub.co.uk/',
+    'https://abc123-paddock.paddock-55d.workers.dev/shop',
+    'https://paddock-55d.workers.dev/shop',
+    'https://thepaddockwellnessclub.co.uk:8443/shop',
+    'https://thepaddockwellnessclub.co.uk./shop',
+    // Not an address a browser can read as one with a host: left as it was given.
+    'https://',
+    'https:thepaddockwellnessclub.co.uk/shop',
+  ])('%s is another site, as it was', (href) => {
+    expect(ownPage(href)).toBeNull()
+    expect(insideAddress(href)).toBe(href)
+    expect([isOutsideAddress(href), leavesTheSite(href)]).toEqual([true, true])
+  })
+
+  it('an address with no host, an email address and a phone number are as given', () => {
+    for (const href of ['/shop', '/book?type=private', '#memberships', '', '/go?to=https://thepaddockwellnessclub.co.uk/shop', 'mailto:info@thepaddockwellnessclub.co.uk', 'tel:+441422000000']) {
+      expect(ownPage(href), href).toBeNull()
+      expect(insideAddress(href), href).toBe(href)
+      expect(isOutsideAddress(href), href).toBe(false)
+    }
+  })
+})
+
 describe('SiteLink (WQ232)', () => {
   const link = read('components/ui/SiteLink.tsx')
 
@@ -55,6 +119,14 @@ describe('SiteLink (WQ232)', () => {
 
   it('an email address or a phone number is a plain <a> and Next’s <Link> is for the site’s own pages', () => {
     expect(link).toMatch(/if \(leavesTheSite\(href\)\) \{\s+return \(\s+<a href=\{href\} onClick=\{onClick\} \{\.\.\.tab\} \{\.\.\.rest\}>/)
+  })
+
+  it('W93c: reads the address it was given as the site follows it, before anything else is asked of it', () => {
+    expect(link).toMatch(/export function SiteLink\(\{ href: given, [^)]*\}: SiteLinkProps\) \{\n\s+\/\/[^\n]*\n\s+const href = insideAddress\(given\)\n/)
+    // The address as given is read nowhere else: the new tab, the hidden words, the section, the plain <a> and
+    // Next's <Link> (with /book's and /account's panels, and the fetch ahead) all read the one made from it.
+    expect(link.match(/\bgiven\b/g)).toHaveLength(2)
+    expect(link.indexOf('const href = insideAddress(given)')).toBeLessThan(link.indexOf('const opensTab = newTab || isOutsideAddress(href)'))
   })
 
   it('no other file opens a tab by hand', () => {

@@ -1,17 +1,20 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { getRouter } from '@storybook/nextjs-vite/navigation.mock'
-import { useMemo } from 'react'
-import { expect, userEvent, waitFor, within } from 'storybook/test'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
+import { AccountShell } from '@/components/account/AccountShell'
 import { checkoutAnswer } from '@/components/checkout/sample-checkout'
 import { SAMPLE_ADD_ONS, SAMPLE_SERVICE_TYPE, SAMPLE_SESSION_PICTURES, SAMPLE_TODAY, sampleReads } from '@/components/modules/booking/sample-book'
 import { Button } from '@/components/ui/buttons/Button'
 import { OverlayTexture } from '@/components/ui/media/Overlay'
 import type { BagQuoteOutput } from '@/contracts/bag'
 import type { BookNowDeps } from '@/lib/book/book-now'
+import { listenForSignIn } from '@/lib/frame/sign-in'
 import { bagStore } from '@/lib/shop/bag'
 
 import { BOOK_STEP, FramePanelsHost } from './FramePanelsHost'
+import { AccountContext, useAccount, type Account, type AccountState } from './useAccount'
 import { useFramePanels } from './useFramePanels'
 
 // W90d2 (the W90d test run, test 7): the frame's own part in the booking panel, which no story ran before: the history
@@ -41,13 +44,21 @@ function Framed({ bookNow, pictures = false }: { bookNow: BookNowDeps; pictures?
   )
 }
 
+/** W93c: the sign-in seam was asked (with what), and the frame's Log out was called. */
+const ASKED_TO_SIGN_IN = fn()
+const LOGGED_OUT = fn()
+
 const meta = {
   title: 'Frame/Booking panel in the frame',
   component: Framed,
   parameters: { padded: false, layout: 'fullscreen', nextjs: { appDirectory: true } },
   globals: { viewport: { value: 'desktop', isRotated: false } },
-  // A story that fills the bag empties it after (the frame's own stories count it).
-  beforeEach: () => () => bagStore.setState({ items: [], added: null }),
+  beforeEach: () => {
+    ASKED_TO_SIGN_IN.mockClear()
+    LOGGED_OUT.mockClear()
+    // A story that fills the bag empties it after (the frame's own stories count it).
+    return () => bagStore.setState({ items: [], added: null })
+  },
 } satisfies Meta<typeof Framed>
 
 export default meta
@@ -204,6 +215,226 @@ export const CloseAndBackTakeTheStepAway: Story = {
       await waitFor(() => expect(shown(panel)).toBe('hidden'), { timeout: 3000 })
       await expect((window.history.state as Record<string, unknown> | null)?.[BOOK_STEP]).toBeUndefined()
       await expect([getRouter().replace.mock.calls.length, getRouter().push.mock.calls.length, next.arrived]).toEqual([0, 0, []])
+    } finally {
+      next.stop()
+    }
+  },
+}
+
+// W93c (W93a noticed 1): Log out in the booking panel (its AccountBar), pressed over an account page. The page was
+// left signed out and still drawn, so it asked for a sign-in and the popup opened over the account page. Now the bar's
+// Log out goes home first there, as the account's own Log out does.
+
+const BOB: AccountState = { status: 'signed_in', me: { firstName: 'Bob', email: 'bob@example.com', sections: ['dashboard', 'details'] } }
+const NO_BOOK_NOW: BookNowDeps = { token: async () => null, ask: async () => null, place: async () => ({ kind: 'refused' }) }
+
+/**
+ * The frame with a stand-in for who is signed in (Bob at first; Log out signs out, as the frame's does once the
+ * session has ended) and for the sign-in popup: it listens on the one sign-in seam and notes what it was asked.
+ */
+function SignedInFrame({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<AccountState>(BOB)
+  useEffect(() => listenForSignIn((request) => ASKED_TO_SIGN_IN(request)), [])
+  const account = useMemo<Account>(
+    () => ({
+      state,
+      check: async () => state,
+      logOut: async () => {
+        LOGGED_OUT()
+        setState({ status: 'signed_out' })
+      },
+    }),
+    [state],
+  )
+  const reads = useMemo(() => sampleReads({}), [])
+  return (
+    <AccountContext value={account}>
+      <OverlayTexture />
+      <FramePanelsHost bookAddOns={SAMPLE_ADD_ONS} book={{ reads, bookNow: NO_BOOK_NOW, today: SAMPLE_TODAY }}>
+        {children}
+      </FramePanelsHost>
+    </AccountContext>
+  )
+}
+
+/**
+ * An account page (the account's own layout, AccountShell, at /account) with a button that opens the panel, and one
+ * that ends the session as the bar's Log out did before W93c: with nothing said to the page first.
+ */
+function AccountPage() {
+  const panels = useFramePanels()
+  const { logOut } = useAccount()
+  return (
+    <main className="flex min-h-dvh flex-col">
+      <AccountShell>
+        <div className="flex flex-col items-start gap-16">
+          <h1 className="text-h1">Hey Bob</h1>
+          <Button onClick={() => panels.open('book')}>Open the booking panel</Button>
+          <Button onClick={() => void logOut()}>End the session where it stands</Button>
+        </div>
+      </AccountShell>
+    </main>
+  )
+}
+
+const AT_ACCOUNT = { nextjs: { appDirectory: true, navigation: { pathname: '/account' } } }
+const accountPageOf = (canvasElement: HTMLElement) => canvasElement.querySelector('[data-account="page"]')
+/**
+ * The window's own address is the story page's, and in the test browser that is `/`: the frame would take the home
+ * page for the page the panel is already over, and only shut the panel. So the window is given the account's address
+ * for the story, as it has on the site (no navigation: the step in the history keeps its place); gives back the way to
+ * put its own address back.
+ */
+const atAccountAddress = (): (() => void) => {
+  const own = `${window.location.pathname}${window.location.search}${window.location.hash}`
+  window.history.replaceState(window.history.state, '', '/account')
+  return () => window.history.replaceState(window.history.state, '', own)
+}
+/** Long enough for the page to have drawn itself signed out and asked for whatever it was going to ask. */
+const settled = () => new Promise((done) => window.setTimeout(done, 150))
+
+/** Opens the panel over the page as a visitor does, and gives its account bar once it says who is signed in. */
+const openWithBar = async (canvasElement: HTMLElement) => {
+  const panel = panelOf(canvasElement)
+  await userEvent.click(within(canvasElement).getByRole('button', { name: 'Open the booking panel' }))
+  await waitFor(() => expect(shown(panel)).toBe('visible'))
+  await expect(window.history.state).toMatchObject({ [BOOK_STEP]: true })
+  const bar = await waitFor(() => {
+    const found = panel.querySelector<HTMLElement>('[data-book="account"][data-state="signed-in"]')
+    if (!found) throw new Error('The signed-in account bar is not in the panel yet')
+    return found
+  })
+  await expect(bar.querySelector('p')?.textContent).toBe('Logged in as Bob')
+  return { panel, bar }
+}
+
+/**
+ * W93c: Log out in the panel over an account page. The home page is asked for first, once, by the panel's own way out
+ * to another page (the panel shuts, its history step loses its mark and the home page takes its place, as Book now's
+ * way on does); then the session ends. The account page, still drawn until the home page arrives and now with no one
+ * signed in, asks for no sign-in.
+ */
+export const LogOutOverAnAccountPage: Story = {
+  name: 'W93c: Log out over an account page goes home first, and no sign-in is asked for',
+  args: { bookNow: NO_BOOK_NOW },
+  parameters: AT_ACCOUNT,
+  render: () => (
+    <SignedInFrame>
+      <AccountPage />
+    </SignedInFrame>
+  ),
+  play: async ({ canvasElement }) => {
+    const next = nextRouter()
+    const back = atAccountAddress()
+    try {
+      await expect(accountPageOf(canvasElement)).not.toBeNull()
+      const { panel, bar } = await openWithBar(canvasElement)
+      await userEvent.click(within(bar).getByRole('button', { name: 'Log out' }))
+      await waitFor(() => expect(next.arrived).toEqual(['/']), { timeout: 3000 })
+      // Asked for once, with the page transition, in the panel's own step's place; and before the session ended.
+      await expect(getRouter().replace).toHaveBeenCalledWith('/', { transitionTypes: ['page'] })
+      await expect([getRouter().replace.mock.calls.length, getRouter().push.mock.calls.length, LOGGED_OUT.mock.calls.length]).toEqual([1, 0, 1])
+      await expect(getRouter().replace.mock.invocationCallOrder[0]).toBeLessThan(LOGGED_OUT.mock.invocationCallOrder[0] ?? 0)
+      // The panel has shut and its mark is off the step.
+      await waitFor(() => expect(shown(panel)).toBe('hidden'), { timeout: 3000 })
+      await expect((window.history.state as Record<string, unknown> | null)?.[BOOK_STEP]).toBeUndefined()
+      // The account page is still drawn (the stand-in router goes nowhere), with no one signed in: it asks for nothing.
+      await waitFor(() => expect(accountPageOf(canvasElement)).toBeNull())
+      await settled()
+      await expect(ASKED_TO_SIGN_IN).not.toHaveBeenCalled()
+    } finally {
+      back()
+      next.stop()
+    }
+  },
+}
+
+/**
+ * W93c, the other side: the same page when the session ends with nothing said to it first (as the bar's Log out did
+ * before): it asks for a sign-in, to come back to the page, and that is the popup that opened over the account page.
+ * It is also what an account page must still do for a visitor who arrives signed out.
+ */
+export const AccountPageSignedOutAsksForSignIn: Story = {
+  name: 'W93c: an account page left signed out where it stands asks for a sign-in',
+  args: { bookNow: NO_BOOK_NOW },
+  parameters: AT_ACCOUNT,
+  render: () => (
+    <SignedInFrame>
+      <AccountPage />
+    </SignedInFrame>
+  ),
+  play: async ({ canvasElement }) => {
+    const next = nextRouter()
+    try {
+      await expect(accountPageOf(canvasElement)).not.toBeNull()
+      await userEvent.click(within(canvasElement).getByRole('button', { name: 'End the session where it stands' }))
+      await waitFor(() => expect(ASKED_TO_SIGN_IN).toHaveBeenCalled())
+      await expect(ASKED_TO_SIGN_IN.mock.calls.at(-1)?.[0]).toMatchObject({ next: '/account' })
+      await expect([getRouter().replace.mock.calls.length, getRouter().push.mock.calls.length]).toEqual([0, 0])
+    } finally {
+      next.stop()
+    }
+  },
+}
+
+/**
+ * The account's own Log out (AccountNav's), as before W93c, now saying the page is leaving in the same place the bar
+ * does: the home page is asked for once (a step of its own: no panel is open), the session ends, and no sign-in is
+ * asked for.
+ */
+export const AccountsOwnLogOut: Story = {
+  name: 'W93c: the account’s own Log out, as before',
+  args: { bookNow: NO_BOOK_NOW },
+  parameters: AT_ACCOUNT,
+  render: () => (
+    <SignedInFrame>
+      <AccountPage />
+    </SignedInFrame>
+  ),
+  play: async ({ canvasElement }) => {
+    const next = nextRouter()
+    try {
+      const nav = canvasElement.querySelector('[data-account="nav"]') as HTMLElement
+      await userEvent.click(within(nav).getByRole('button', { name: 'Log out' }))
+      await waitFor(() => expect(next.arrived).toEqual(['/']), { timeout: 3000 })
+      await expect(getRouter().push).toHaveBeenCalledWith('/', { transitionTypes: ['page'] })
+      await expect([getRouter().replace.mock.calls.length, getRouter().push.mock.calls.length, LOGGED_OUT.mock.calls.length]).toEqual([0, 1, 1])
+      await waitFor(() => expect(accountPageOf(canvasElement)).toBeNull())
+      await settled()
+      await expect(ASKED_TO_SIGN_IN).not.toHaveBeenCalled()
+    } finally {
+      next.stop()
+    }
+  },
+}
+
+/**
+ * W93a (WQ233), unchanged by W93c: on any other page Log out in the panel ends the session and nothing else: the bar
+ * is the signed-out one at once, the panel stays open on its step, and no page is asked for.
+ */
+export const LogOutOnAnyOtherPage: Story = {
+  name: 'W93c: Log out on any other page leaves the panel as it is',
+  args: { bookNow: NO_BOOK_NOW },
+  render: () => (
+    <SignedInFrame>
+      <Page />
+    </SignedInFrame>
+  ),
+  play: async ({ canvasElement }) => {
+    const next = nextRouter()
+    try {
+      const { panel, bar } = await openWithBar(canvasElement)
+      const logOut = within(bar).getByRole('button', { name: 'Log out' })
+      await userEvent.click(logOut)
+      await waitFor(() => expect(bar.dataset.state).toBe('signed-out'))
+      await expect([within(bar).getByRole('button', { name: 'Log in' }), LOGGED_OUT.mock.calls.length]).toEqual([logOut, 1])
+      await settled()
+      await expect([shown(panel), getRouter().replace.mock.calls.length, getRouter().push.mock.calls.length, next.arrived]).toEqual(['visible', 0, 0, []])
+      await expect(window.history.state).toMatchObject({ [BOOK_STEP]: true })
+      await expect(ASKED_TO_SIGN_IN).not.toHaveBeenCalled()
+      // Close takes the panel's step away, so the next story starts from the page.
+      await userEvent.click(within(panel).getByRole('button', { name: 'Close' }))
+      await waitFor(() => expect(shown(panel)).toBe('hidden'), { timeout: 3000 })
     } finally {
       next.stop()
     }

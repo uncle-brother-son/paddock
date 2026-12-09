@@ -42,6 +42,8 @@ type BookSessionsProps = {
   inBag?: boolean
   /** Day=in bag's "View your bag". */
   onViewBag?: () => void
+  /** W93c: the panel's way out to another page (the frame's), for the account bar's Log out over an account page. */
+  onLeave?: (address: string) => void
 }
 
 /**
@@ -64,7 +66,8 @@ type BookSessionsProps = {
  * list's place, the card the no-sessions one is (Surface/Card, 8px round, 16px at its left) with Figma's words and
  * "View your bag" (Button Type=secondary) at its right; on a phone the button is under the words, the card's width.
  *
- * W93a (WQ233): signed in, the bar under the calendar is "Logged in as" with Log out (AccountBar).
+ * W93a (WQ233): signed in, the bar under the calendar is "Logged in as" with Log out (AccountBar). W93c: over an
+ * account page that Log out goes home first, by the panel's way out to another page (`onLeave`).
  *
  * Not built yet (WQ64; each waits for sign-in or the account):
  * - Member=yes: a row carries the member's line;
@@ -94,7 +97,7 @@ export function BookSessions(props: BookSessionsProps) {
           onMonth={props.onMonth}
           onChoose={props.onDay}
         />
-        <AccountBar />
+        <AccountBar {...(props.onLeave ? { onLeave: props.onLeave } : {})} />
       </div>
 
       <div aria-hidden="true" className={FREE_TWO} />

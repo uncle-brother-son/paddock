@@ -2,11 +2,48 @@
 // link the site draws (the footer's socials, Sanity's links and rich text, the menu) follows the one rule.
 
 /**
+ * W93c: the hosts that are this site, as an editor might type a link to one of its pages in full: the club's domain,
+ * with or without `www.`, and the Worker's own host.
+ */
+export const OWN_HOSTS: readonly string[] = ['thepaddockwellnessclub.co.uk', 'www.thepaddockwellnessclub.co.uk', 'paddock.paddock-55d.workers.dev']
+
+/** An address with a host of its own: http or https, or one that starts `//` (the same scheme, another host). */
+const NAMES_A_HOST = /^(https?:|\/\/)/i
+
+/** The same, spelled as a browser needs it to read the host: the two slashes are there. */
+const TYPED_IN_FULL = /^(https?:)?\/\//i
+
+/**
+ * W93c: the page of this site that an address typed in full names (`https://www.thepaddockwellnessclub.co.uk/shop?x=1#top`
+ * is `/shop?x=1#top`; the domain alone is `/`), or null for any other address. The host is read as a browser reads it
+ * (`URL`), so a look-alike is another site: the club's name before an `@`, or as the start of a longer host, or on a
+ * port of its own.
+ */
+export function ownPage(href: string): string | null {
+  if (!TYPED_IN_FULL.test(href)) return null
+  let address: URL
+  try {
+    address = new URL(href.startsWith('//') ? `https:${href}` : href)
+  } catch {
+    // Not an address a browser can read (`https://`, a host with a space in it): left as it was given.
+    return null
+  }
+  if (!OWN_HOSTS.includes(address.host)) return null
+  return `${address.pathname}${address.search}${address.hash}`
+}
+
+/**
+ * W93c: an address as the site follows it: a page of this site typed in full is its path, so it is a page of the
+ * site like any other (the same tab, nothing added for a screen reader, Next's <Link>). Any other address is as given.
+ */
+export const insideAddress = (href: string): string => ownPage(href) ?? href
+
+/**
  * An address on another site: http or https, or one that starts `//` (the same scheme, another host). WQ232: it opens
  * in a new tab wherever it comes from. An email address (mailto:) or a phone number (tel:) is not one: it opens the
- * visitor's mail or phone, not a page.
+ * visitor's mail or phone, not a page. W93c: nor is a page of this site typed in full (`ownPage`).
  */
-export const isOutsideAddress = (href: string): boolean => /^(https?:|\/\/)/i.test(href)
+export const isOutsideAddress = (href: string): boolean => NAMES_A_HOST.test(href) && ownPage(href) === null
 
 /**
  * An address that is not a page of this site, so never Next's <Link>: another site, an email address, a phone

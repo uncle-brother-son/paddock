@@ -52,7 +52,8 @@ export const Link12: Story = {
  * opens in a new tab by itself, with `noopener noreferrer`, and says so to a screen reader: "(opens in a new tab)"
  * after its words, in its name, unseen (it takes no room in the line). A page of the site opens in the same tab, and
  * so do an email address (mailto:) and a phone number (tel:) (W90c4: as an editor can publish them); a page of the
- * site opens in a new tab only when its link says so (`newTab`), and then says so too.
+ * site opens in a new tab only when its link says so (`newTab`), and then says so too. W93c: a page of this site typed
+ * in full (the club's domain) is that page: its link is to the path, in the same tab, with nothing added to its name.
  */
 export const InAParagraph: Story = {
   name: 'In a paragraph',
@@ -63,7 +64,8 @@ export const InAParagraph: Story = {
       <TextLink href="/waiver" newTab>
         new tab
       </TextLink>
-      . <TextLink href="mailto:hello@example.com">Email us</TextLink> or <TextLink href="tel:+441422000000">call us</TextLink>.
+      . <TextLink href="mailto:hello@example.com">Email us</TextLink> or <TextLink href="tel:+441422000000">call us</TextLink>. Or give a{' '}
+      <TextLink href="https://www.thepaddockwellnessclub.co.uk/shop/gift-card?from=terms#amount">gift card</TextLink>.
     </p>
   ),
   play: async ({ canvas }) => {
@@ -89,6 +91,8 @@ export const InAParagraph: Story = {
       ['terms', '/info/terms'],
       ['Email us', 'mailto:hello@example.com'],
       ['call us', 'tel:+441422000000'],
+      // W93c: typed in full with the club's own domain, it is the page itself.
+      ['gift card', '/shop/gift-card?from=terms#amount'],
     ] as const) {
       const link = canvas.getByRole('link', { name })
       await expect(facts(link)).toEqual([href, null, null])

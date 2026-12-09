@@ -1,11 +1,12 @@
 'use client'
 
 import { usePathname, useRouter } from 'next/navigation'
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 
 import { useAccount } from '@/components/frame/useAccount'
 import { Grid } from '@/components/layout/Grid'
 import { AccountNav } from '@/components/modules/account/AccountNav'
+import { accountPageDrawn, accountPageLeaving, leaveAccountPage } from '@/lib/account/leaving'
 import { ACCOUNT_ADDRESS, SECTION_PAGES, sectionOf } from '@/lib/account/sections'
 import { signIn } from '@/lib/frame/sign-in'
 import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
@@ -20,7 +21,8 @@ import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
  * - signed out (or a login that hasn't finished Create your account): the sign-in popup opens over the page and, once
  *   signed in, the page asked for is shown (docs/url-map.md, Redirects); closing it without signing in goes home;
  * - a section this customer can't see, or an address that is no section: /account (url-map, Redirects);
- * - Log out: home, and the session on this device ends.
+ * - Log out: home, and the session on this device ends. W93c: the booking panel's Log out (AccountBar), pressed over
+ *   an account page, is the same: home first, so no sign-in is asked for over the page being left.
  * Until it is known who is signed in, only the empty page is drawn.
  *
  * W92e3 (WQ207): the menu stays, as the info pages' does (components/info/InfoPageView.tsx). From 768px it stays in its
@@ -33,15 +35,17 @@ export function AccountShell({ children }: { children: ReactNode }) {
   const { state, logOut } = useAccount()
   const pathname = usePathname()
   const router = useRouter()
-  // Logging out goes home first: the account's page must not ask for a sign-in on its way out.
-  const leaving = useRef(false)
+  // Logging out goes home first: the account's page must not ask for a sign-in on its way out. W93c: the page's
+  // "leaving" is kept where the booking panel's Log out (AccountBar) can say it too (lib/account/leaving.ts): this
+  // page says it is drawn, before the effect below first asks.
+  useEffect(() => accountPageDrawn(), [])
 
   const section = sectionOf(pathname)
   const sections = state.status === 'signed_in' ? state.me.sections : null
   const seen = section !== null && sections !== null && sections.includes(section)
 
   useEffect(() => {
-    if (leaving.current) return
+    if (accountPageLeaving()) return
     if (state.status === 'signed_out' || state.status === 'needs_details') {
       signIn({ next: pathname, onGiveUp: () => router.replace('/', { transitionTypes: PAGE_TRANSITION_TYPES }) })
     } else if (sections !== null && !seen && pathname !== ACCOUNT_ADDRESS) {
@@ -50,7 +54,7 @@ export function AccountShell({ children }: { children: ReactNode }) {
   }, [state.status, sections, seen, pathname, router])
 
   const onLogOut = async () => {
-    leaving.current = true
+    leaveAccountPage()
     router.push('/', { transitionTypes: PAGE_TRANSITION_TYPES })
     await logOut()
   }

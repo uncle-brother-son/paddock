@@ -432,7 +432,8 @@ describe('where the panel gets things from, and where it sends them', () => {
     const accountBar = source('components/components/booking/AccountBar.tsx')
     expect(accountBar).toContain("import { signIn } from '@/lib/frame/sign-in'")
     expect(accountBar).toContain('<SecondaryButton onClick={() => signIn()}>Log in</SecondaryButton>')
-    expect(source('components/modules/booking/BookSessions.tsx')).toContain('<AccountBar />')
+    // W93c: the bar is handed the panel's way out to another page, and nothing else.
+    expect(source('components/modules/booking/BookSessions.tsx')).toContain('<AccountBar {...(props.onLeave ? { onLeave: props.onLeave } : {})} />')
   })
 
   it('W93a (WQ233): the account bar reads who is signed in from the frame, as the panel does, and Log out is the frame’s own', () => {
@@ -441,11 +442,36 @@ describe('where the panel gets things from, and where it sends them', () => {
     expect(accountBar).toContain('const { state, logOut } = useAccount()')
     expect(accountBar).toContain("const me = state.status === 'signed_in' ? state.me : null")
     // One button in both states (the same place in the bar), so the keyboard's focus stays on it as it changes.
-    expect(accountBar).toContain('{me ? <SecondaryButton onClick={() => void logOut()}>Log out</SecondaryButton> : <SecondaryButton onClick={() => signIn()}>Log in</SecondaryButton>}')
+    expect(accountBar).toContain('{me ? <SecondaryButton onClick={onLogOut}>Log out</SecondaryButton> : <SecondaryButton onClick={() => signIn()}>Log in</SecondaryButton>}')
     // No session is ended anywhere but the frame's Log out.
     expect(accountBar).not.toMatch(/signOutHere|supabase/i)
+    expect(accountBar.match(/logOut\(\)/g)).toHaveLength(1)
     // The panel reads the same state for Book now.
     expect(source('components/modules/booking/BookingPanel.tsx')).toContain("const signedIn = useAccount().state.status === 'signed_in'")
+  })
+
+  // W93c (W93a noticed 1): Log out in the panel, over an account page, left the page signed out and still drawn, so it
+  // asked for a sign-in: the popup opened over the account page. The account's own Log out never did: it says the page
+  // is leaving first. Both now say it in the one place (lib/account/leaving.ts; its own test holds the rule), and what
+  // the page then does is held by the frame's story (FramePanelsHost.stories.tsx, "Log out over an account page").
+  it('W93c: over an account page the bar’s Log out goes home first, by the panel’s way out, as the account’s own Log out does', () => {
+    const accountBar = source('components/components/booking/AccountBar.tsx')
+    // The page is asked only when there is a way to leave it; home is asked for before the session ends.
+    expect(accountBar).toMatch(/const onLogOut = \(\) => \{\n\s+\/\/[^\n]*\n\s+if \(onLeave && leaveAccountPage\(\)\) onLeave\('\/'\)\n\s+void logOut\(\)\n\s+\}/)
+    // The bar asks Next's router for nothing itself: the way home is the frame's (Book now's), which shuts the panel.
+    expect(accountBar).not.toMatch(/useRouter|next\/navigation|history\./)
+    const panel = source('components/modules/booking/BookingPanel.tsx')
+    expect(panel).toMatch(/<BookSessions\n[\s\S]*?\{\.\.\.\(onLeave \? \{ onLeave \} : \{\}\)\}\n\s+\/>/)
+    expect(source('components/frame/FramePanelsHost.tsx')).toMatch(/onLeave=\{\(address\) => \{\n\s+setBagOpen\(false\)\n\s+leaveBookFor\(address\)\n\s+\}\}/)
+
+    // The account's page: it says it is drawn, asks whether it is leaving before it asks for a sign-in, and its own
+    // Log out says it is leaving before it asks for the home page. It keeps no "leaving" of its own.
+    const shell = source('components/account/AccountShell.tsx')
+    expect(shell).toContain('useEffect(() => accountPageDrawn(), [])')
+    expect(shell).toMatch(/useEffect\(\(\) => \{\n\s+if \(accountPageLeaving\(\)\) return\n\s+if \(state\.status === 'signed_out' \|\| state\.status === 'needs_details'\) \{\n\s+signIn\(/)
+    expect(shell).toMatch(/const onLogOut = async \(\) => \{\n\s+leaveAccountPage\(\)\n\s+router\.push\('\/', \{ transitionTypes: PAGE_TRANSITION_TYPES \}\)\n\s+await logOut\(\)\n\s+\}/)
+    expect(shell.indexOf('useEffect(() => accountPageDrawn(), [])')).toBeLessThan(shell.indexOf('if (accountPageLeaving()) return'))
+    expect(shell).not.toMatch(/useRef|leaving\.current/)
   })
 
   it('W93a (WQ233): the bar’s words, as drawn: the first name; with none held, the email', () => {
