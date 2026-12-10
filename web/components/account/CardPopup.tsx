@@ -592,14 +592,11 @@ function CardPopupBody({ open, mode, pay, recurring, calls, seam, token, working
           {words.line}
         </p>
       ) : null}
-      {/* While the card is being saved nothing in it can be changed (the card Stripe was given is the card saved).
-          The W92h report's noticed 6: the box is a container by name, which the card's Expiry and Security code go by
-          to stand one above the other where the popup is too narrow for their prompts (PaymentMethods). */}
+      {/* While the card is being saved nothing in it can be changed (the card Stripe was given is the card saved). */}
       <div
         ref={methods}
         data-card-popup="methods"
         inert={working}
-        className="@container/card-popup"
         // W92i3 (the W92i2 report's noticed 9): a press anywhere among the ways to pay is the customer's doing.
         onPointerDown={() => {
           picked.current = true

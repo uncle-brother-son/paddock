@@ -8,6 +8,7 @@ import { ToastHost, useToast, type ToastMessage } from '@/components/components/
 import { useAccount } from '@/components/frame/useAccount'
 import { Button, SecondaryButton } from '@/components/ui/buttons/Button'
 import { TextInput } from '@/components/ui/form-controls/Field'
+import { TYPED_TEXT } from '@/components/ui/form-controls/typed-text'
 import type { CustomerDetailsOutput } from '@/contracts/checkout'
 import type { CustomerCardSaveOutput } from '@/contracts/customer-account'
 import { ACCOUNT_ASKS, type AccountAsks } from '@/lib/account/api'
@@ -71,9 +72,10 @@ function EmailPress({ email, onPress, unavailable, stuck }: { email: string; onP
         aria-describedby={stuck ? `${noteId} ${stuckId}` : noteId}
         onClick={unavailable ? undefined : onPress}
         {...(unavailable ? { 'aria-disabled': true } : {})}
-        // The Input's own box and words (components/ui/form-controls/Field.tsx): Copy 14 untrimmed, its height from the
-        // capitals. No `outline-none`: the keyboard's ring is the site's own (app/globals.css).
-        className={`relative block h-[calc(1cap_+_var(--spacing-32))] w-full overflow-hidden rounded-s bg-surface-card pr-6 pl-16 text-left text-copy-14 whitespace-nowrap [text-box-trim:none] text-text-primary transition-colors duration-short ease-smooth ${unavailable ? 'cursor-default' : 'hover:bg-surface-card-selected'}`}
+        // The Input's own box and words (components/ui/form-controls/Field.tsx): Copy 14 untrimmed (16px under 768px, as
+        // the fields beside it: WQ252), its height from the capitals. No `outline-none`: the keyboard's ring is the
+        // site's own (app/globals.css).
+        className={`relative block h-[calc(1cap_+_var(--spacing-32))] w-full overflow-hidden rounded-s bg-surface-card pr-6 pl-16 text-left ${TYPED_TEXT} whitespace-nowrap text-text-primary transition-colors duration-short ease-smooth ${unavailable ? 'cursor-default' : 'hover:bg-surface-card-selected'}`}
       >
         <span className="sr-only">{EMAIL.press}: </span>
         {email}

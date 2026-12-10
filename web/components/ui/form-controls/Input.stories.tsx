@@ -120,6 +120,27 @@ export const FullError: Story = {
   },
 }
 
+/**
+ * WQ252 (Wayne, 10 Dec; not drawn): under 768px wide what is typed and the prompt are 16px, so a phone doesn't zoom the
+ * page in as the field takes focus. Nothing else changes: 16px to its left, and above and below its capitals.
+ */
+export const OnAPhone: Story = {
+  name: 'Under 768px: 16px, so a phone doesn’t zoom in (WQ252, not drawn)',
+  globals: { viewport: { value: 'mobile', isRotated: false } },
+  args: { typed: 'Input' },
+  play: async ({ canvasElement }) => {
+    const found = fields(canvasElement)
+    await expect(found).toHaveLength(2)
+    for (const field of found) {
+      await expect([getComputedStyle(field).fontSize, getComputedStyle(field, '::placeholder').fontSize]).toEqual(['16px', '16px'])
+      await expect([getComputedStyle(field).paddingLeft, getComputedStyle(field).borderRadius, getComputedStyle(field).getPropertyValue('text-box-trim')]).toEqual(['16px', '4px', 'none'])
+      // 16, the capitals of 16px type (about 11.5), 16: Figma's 42 for 14px type, and 1.5 more.
+      await expect(field.getBoundingClientRect().height).toBeGreaterThan(43)
+      await expect(field.getBoundingClientRect().height).toBeLessThan(44)
+    }
+  },
+}
+
 /** Disabled: Surface/Card Disabled with its words in Text/Muted Primary. */
 export const Disabled: Story = {
   name: 'State=disabled, Error=no',

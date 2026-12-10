@@ -303,6 +303,13 @@ export const PersonalInfoMobile: Story = {
     await expect(Math.round(box(saved).width)).toBe(Math.round(box(card).width))
     await expect(Math.round(box(saved).height)).toBe(Math.round(box(saved).width / 2))
     await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
+    // WQ252: every field's words are 16px under 768px, so a phone doesn't zoom in; the email, a press drawn as a field,
+    // follows them (its words are no different from the fields' beside it).
+    const typed = [...canvasElement.querySelectorAll<HTMLInputElement>('[data-account-form] input')]
+    await expect(typed).toHaveLength(9)
+    await expect([...new Set(typed.map((field) => getComputedStyle(field).fontSize))]).toEqual(['16px'])
+    const email = canvas.getByRole('button', { name: 'Change email: bob@gmail.com' })
+    await expect([getComputedStyle(email).fontSize, Math.round(box(email).height)]).toEqual(['16px', Math.round(box(first).height)])
   },
 }
 

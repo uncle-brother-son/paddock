@@ -55,6 +55,7 @@ import { CUSTOMER_PAYMENT_WORDS } from '@/server/rules/customer/payment-words'
 import { CARD_PRESS, cardTurnOf, UPDATE_CARD_ONLY } from './card'
 import {
   cardPaidToast,
+  cardPaidTone,
   cardPayWords,
   cardStillSettingUp,
   NOTHING_TO_PAY,
@@ -336,6 +337,11 @@ describe('the toasts', () => {
     expect(cardPaidToast(PAY_CONFIRMING)).toBe('We’re confirming this payment with our payment provider. You don’t need to pay again.')
     expect(cardPaidToast(PAID_AFTER_END)).toBe('Your payment went through, but your membership had already ended. We’ll be in touch to refund it.')
     expect(cardPaidToast({ ...PAID_ALREADY, confirming: PAID_UPDATING.confirming })).toBe('Your payment has gone through. We’re bringing your membership up to date.')
+  })
+
+  it('WQ251: the tick only once the membership is active again; gold with the ⓘ for anything still to come (`confirming`)', () => {
+    for (const paid of [PAID, PAID_NEW_CARD, PAID_ALREADY]) expect(cardPaidTone(paid)).toBe('success')
+    for (const waiting of [PAY_CONFIRMING, PAID_UPDATING, PAID_AFTER_END, { ...PAID_ALREADY, confirming: PAID_UPDATING.confirming }]) expect(cardPaidTone(waiting)).toBe('info')
   })
 })
 

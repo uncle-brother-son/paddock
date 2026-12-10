@@ -168,3 +168,10 @@ export function cardPaidToast(paid: CustomerPaymentRetryOutput): string {
   if (paid.confirming) return paid.confirming.message
   return paid.alreadyPaid ? WORDS.alreadyPaid : WORDS.paid
 }
+
+/**
+ * WQ251 (as WQ249's, the booking popups'): that toast's style. The tick only once the membership is active again; with
+ * `confirming` (still being confirmed, or taken with the membership still to follow) it is neither good news nor a
+ * payment that didn't go through: gold with the ⓘ (Toast's `info`).
+ */
+export const cardPaidTone = (paid: CustomerPaymentRetryOutput): 'success' | 'info' => (paid.confirming ? 'info' : 'success')

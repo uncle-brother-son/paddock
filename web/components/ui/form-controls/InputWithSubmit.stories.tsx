@@ -135,6 +135,26 @@ export const Wrong: Story = {
   },
 }
 
+/**
+ * WQ252 (Wayne, 10 Dec; not drawn): under 768px wide what is typed and the prompt are 16px, so a phone doesn't zoom the
+ * page in as the field takes focus. The row stays 44px, and nothing of the words lies outside the field (WQ192).
+ */
+export const OnAPhone: Story = {
+  name: 'Under 768px: 16px, so a phone doesn’t zoom in (WQ252, not drawn)',
+  globals: { viewport: { value: 'mobile', isRotated: false } },
+  args: { typed: 'ygjp' },
+  play: async ({ canvasElement }) => {
+    const found = fields(canvasElement)
+    await expect(found).toHaveLength(2)
+    for (const field of found) {
+      await expect([getComputedStyle(field).fontSize, getComputedStyle(field, '::placeholder').fontSize]).toEqual(['16px', '16px'])
+      await expect(boxOf(field).getBoundingClientRect().height).toBe(44)
+      await expect(getComputedStyle(field).getPropertyValue('text-box-trim')).toBe('none')
+      await expect(field.scrollHeight).toBeLessThanOrEqual(field.clientHeight)
+    }
+  },
+}
+
 /** WQ192: the field with an Input (Field.tsx) under it, to compare the two. */
 function BesideInput({ onSend }: { onSend: (value: string) => void }) {
   const [input, setInput] = useState('')

@@ -1,5 +1,5 @@
 import { ATTEMPT_STORAGE_KEY, type AttemptStorage } from '@/lib/checkout/attempt'
-import type { CardFieldName, PaymentSeam, StripeOutcome, WalletKind } from '@/lib/checkout/payment-seam'
+import type { CardFieldName, FieldLook, PaymentSeam, StripeOutcome, WalletKind } from '@/lib/checkout/payment-seam'
 import type { PressDeps, PressLock } from '@/lib/checkout/place-order'
 
 // W90b: Stripe and the Worker's order routes as the stories and the page's tests fake them. Nothing here reaches
@@ -87,14 +87,15 @@ export function fakeStripe(script: FakeStripeScript = {}): FakeStripe {
     onShow: (wallet) => [...mounted[wallet]].some((button) => button.chosen()),
     ready: async () => script.ready ?? true,
     mountCardField: (field, container, options) => {
-      if (script.ready === false) return { focus: () => {}, unmount: () => {} }
+      if (script.ready === false) return { focus: () => {}, unmount: () => {}, restyle: () => {} }
       const input = container.ownerDocument.createElement('input')
       input.setAttribute('aria-label', options.placeholder)
       input.setAttribute('data-fake-stripe', field)
       input.placeholder = options.placeholder
       input.autocomplete = 'off'
       input.className = 'block w-full bg-transparent outline-none placeholder:text-text-muted-primary'
-      Object.assign(input.style, { color: options.look.color, fontFamily: options.look.fontFamily, fontSize: options.look.fontSize, fontWeight: options.look.fontWeight, fontVariantNumeric: options.look.fontVariantNumeric })
+      const dress = (look: FieldLook) => Object.assign(input.style, { color: look.color, fontFamily: look.fontFamily, fontSize: look.fontSize, fontWeight: look.fontWeight, fontVariantNumeric: look.fontVariantNumeric })
+      dress(options.look)
       const say = (blurred: boolean) => {
         const read = READ[field](input.value)
         const part = blurred && input.value !== '' && !read.complete && read.error === null
@@ -108,7 +109,7 @@ export function fakeStripe(script: FakeStripeScript = {}): FakeStripe {
       })
       container.appendChild(input)
       options.onReady()
-      return { focus: () => input.focus(), unmount: () => input.remove() }
+      return { focus: () => input.focus(), unmount: () => input.remove(), restyle: dress }
     },
     confirmCard: async (payment, billing) => {
       asked.push(`card ${payment.kind} ${billing.name} ${billing.postcode}`)

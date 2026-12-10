@@ -8,6 +8,7 @@ import { AccountContext, type Account, type AccountState } from '@/components/fr
 import { InfoParts } from '@/components/info/InfoParts'
 import { HEALTH_AND_SAFETY, TERMS } from '@/components/info/sample-info'
 import { OverlayTexture } from '@/components/ui/media/Overlay'
+import { zoomedInto } from '@/components/ui/story-kit'
 import type { BagQuoteInput, BagQuoteOutput } from '@/contracts/bag'
 import type { CustomerDetails } from '@/lib/checkout/api'
 import { ATTEMPT_STORAGE_KEY, PRESS_STORAGE_KEY } from '@/lib/checkout/attempt'
@@ -318,8 +319,12 @@ export const NewAllSectionsPhone: Story = {
   name: 'New (all sections), phone',
   args: NewAllSections.args,
   globals: PHONE,
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement }) => {
     const bar = await canvas.findByRole('button', { name: /Order Summary/ })
+    // WQ252: nothing typed into or chosen from on the page is under 16px (Stripe's card fields too), so a phone never zooms in.
+    await canvas.findByRole('textbox', { name: 'Card number' })
+    await expect(canvasElement.querySelectorAll('input:not([type="radio"], [type="checkbox"])').length).toBeGreaterThan(9)
+    await expect(zoomedInto(canvasElement)).toEqual([])
     await expect(bar).toHaveAttribute('aria-expanded', 'false')
     await expect(bar).toHaveTextContent('£193')
     await userEvent.click(bar)

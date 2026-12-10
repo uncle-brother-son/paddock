@@ -25,6 +25,7 @@ Written 23 Nov 2026 for Claude Code and reviewers. Every page, component and mod
 
 **Forms (as designed: the placeholder text inside the field is its prompt)**
 - Each field also gets an accessible name in the code (a visually hidden `label` with the same words as the placeholder), so screen readers and voice control can find it after the placeholder disappears. Nothing changes on screen.
+- What is typed, and its prompt, are 16px under 768px wide and Copy 14 from there (WQ252, 10 Dec): a phone (iOS Safari) zooms the page in on a field with smaller words, and leaves it zoomed. Every field has it from `TYPED_TEXT` (`components/ui/form-controls/typed-text.ts`), Stripe's card fields are handed the size their box has, and `lib/design/typed-text.test.ts` fails on a raw field without it.
 - `autocomplete` on name, email, phone, address and postcode fields.
 - Errors, as designed: the error fill and the error message under the field. In the code the message is linked with `aria-describedby` and the field gets `aria-invalid`. The checkout notice (CheckoutNotice) lists each error with a link to its field; focus moves to the notice on a failed submit.
 - Required fields: the designs don't mark them, and nothing is added. The code marks them `required` (read out by screen readers, not shown).

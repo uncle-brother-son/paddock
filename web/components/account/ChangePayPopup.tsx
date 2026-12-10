@@ -422,10 +422,8 @@ export function ChangePayStep<Answer extends ChangePayAnswer, Agreed = null>({
               <DetailRow key={row.key} label={row.label} status={null} value={row.value} />
             ))}
           </ul>
-          {/* While a press is on its way, or has had no answer, nothing in it can be changed. A container by the card
-              popup's name, which the card's Expiry and Security code go by to stand one above the other where the popup is
-              too narrow for them. */}
-          <div data-change-pay="methods" inert={working || unanswered} className="@container/card-popup flex flex-col gap-16">
+          {/* While a press is on its way, or has had no answer, nothing in it can be changed. */}
+          <div data-change-pay="methods" inert={working || unanswered} className="flex flex-col gap-16">
             {pay.storeCredit && due ? (
               <AlternatePaymentMethods
                 credits={NO_CREDITS}

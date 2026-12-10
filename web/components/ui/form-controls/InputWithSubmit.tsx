@@ -5,6 +5,8 @@ import { useId, type ComponentPropsWithoutRef, type MouseEvent } from 'react'
 import { Icon } from '@/components/brand/Icon'
 import { BusyNote, Spinner } from '@/components/ui/Spinner'
 
+import { TYPED_TEXT } from './typed-text'
+
 type InputWithSubmitProps = Omit<ComponentPropsWithoutRef<'input'>, 'value' | 'onChange' | 'className' | 'placeholder' | 'id'> & {
   /** The prompt inside the field while it is empty, and its name for a screen reader. */
   label: string
@@ -56,7 +58,7 @@ export function InputWithSubmit({ label, value, onValue, submitLabel, error = nu
             the words down 4px. The field is as tall as Input's (16px above and below its capitals), reaching over
             the row's 6px above and below so the row stays 44px, and is set in the row's middle: Chrome places the
             line by the field's own height, so the words and the prompt sit as Input's do (at any other height they
-            sat about 0.8px higher). */}
+            sat about 0.8px higher). WQ252: 16px under 768px, as Input's; the row is still 44px. */}
         <input
           id={fieldId}
           type={type}
@@ -65,7 +67,7 @@ export function InputWithSubmit({ label, value, onValue, submitLabel, error = nu
           onChange={(event) => onValue(event.target.value)}
           aria-invalid={error !== null}
           {...(error ? { 'aria-describedby': messageId } : {})}
-          className="-my-6 h-[calc(1cap_+_var(--spacing-32))] min-w-0 flex-1 bg-transparent text-copy-14 [text-box-trim:none] text-text-primary outline-none placeholder:text-text-muted-primary"
+          className={`-my-6 h-[calc(1cap_+_var(--spacing-32))] min-w-0 flex-1 bg-transparent ${TYPED_TEXT} text-text-primary outline-none placeholder:text-text-muted-primary`}
           {...rest}
         />
         <button

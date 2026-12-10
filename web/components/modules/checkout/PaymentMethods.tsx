@@ -8,6 +8,7 @@ import { Checkbox } from '@/components/ui/form-controls/Checkbox'
 import { TextInput } from '@/components/ui/form-controls/Field'
 import { PaymentMethodOption } from '@/components/ui/form-controls/PaymentMethodOption'
 import { Radio } from '@/components/ui/form-controls/Radio'
+import { TYPED_TEXT } from '@/components/ui/form-controls/typed-text'
 import type { BagCheckoutAnswer } from '@/contracts/bag'
 import { fieldIdOf } from '@/lib/checkout/check'
 import type { PayWith } from '@/lib/checkout/form'
@@ -101,7 +102,7 @@ function StripeFieldBox({ field, prompt, info = false, card, className }: { fiel
   const error = card?.errors[field] ?? null
   const fill = error ? 'bg-surface-card-error' : focused ? 'bg-surface-card-selected' : 'bg-surface-card'
   return (
-    <div data-field="" className={`flex min-w-0 flex-col ${error ? 'pb-4' : ''} ${className ?? ''}`}>
+    <div data-field="" className={`flex flex-col ${error ? 'pb-4' : ''} ${className ?? 'min-w-0'}`}>
       <div
         data-stripe-field={field}
         id={id}
@@ -111,7 +112,7 @@ function StripeFieldBox({ field, prompt, info = false, card, className }: { fiel
           if (event.target === event.currentTarget) mounted.current?.focus()
         }}
         {...(error ? { 'aria-describedby': `${id}-error` } : {})}
-        className={`flex h-[calc(1cap_+_var(--spacing-32))] min-w-0 shrink-0 items-center rounded-s pr-6 pl-16 text-copy-14 outline-none transition-colors duration-short ease-smooth [text-box-trim:none] ${fill}`}
+        className={`flex h-[calc(1cap_+_var(--spacing-32))] min-w-0 shrink-0 items-center rounded-s pr-6 pl-16 ${TYPED_TEXT} outline-none transition-colors duration-short ease-smooth ${fill}`}
       >
         <div className="min-w-0 flex-1">
           {card ? (
@@ -179,14 +180,15 @@ export function PaymentMethods(props: PaymentMethodsProps) {
   const cardFields = (
     <div data-checkout-card-fields="" className="flex flex-col gap-8">
       <StripeFieldBox field="cardNumber" prompt={COPY.cardNumber} card={card} />
-      {/* W92i (the W92h report's noticed 6): in the account's card popup (a container named card-popup), once it is too
-          narrow for "Security code" beside its ⓘ (the prompt is 87px wide; side by side its room is 88px with the
-          popup's ways 316px wide, a 380px window, and 86px in a 375px window), Expiry stands above Security code, each
-          the whole width. As drawn at 390px (side by side). Anywhere else (the checkout) there is no such container,
-          and nothing changes. */}
-      <div className="flex items-start gap-8 @max-[316px]/card-popup:flex-col @max-[316px]/card-popup:items-stretch">
-        <StripeFieldBox field="cardExpiry" prompt={COPY.expiry} card={card} className="flex-1" />
-        <StripeFieldBox field="cardCvc" prompt={COPY.securityCode} info card={card} className="flex-1" />
+      {/* Expiry and Security code share the row equally, as drawn, each never narrower than its own prompt needs
+          (WQ252: at a phone's 16px, "Security code" is 100px wide beside its ⓘ, "Expiry (MM/YY)" 114; 54 and 22px of
+          each box are not the words'). So where half the row is too little for Security code (the account's card popup
+          on a 390px phone, 147 of the 154 it needs) Expiry gives it the difference; and where the two no longer fit
+          (that popup under 386px, the checkout under 354px) Expiry stands above it, each the whole width (W92i: the
+          W92h report's noticed 6, which a container query did for the popup alone). */}
+      <div data-checkout-card-row="" className="flex flex-wrap items-start gap-8">
+        <StripeFieldBox field="cardExpiry" prompt={COPY.expiry} card={card} className="min-w-[8.5rem] flex-1" />
+        <StripeFieldBox field="cardCvc" prompt={COPY.securityCode} info card={card} className="min-w-[9.625rem] flex-1" />
       </div>
       <TextInput label={COPY.nameOnCard} autoComplete="cc-name" maxLength={100} value={props.cardName} onValue={props.onCardName} id={fieldIdOf('card.name')} error={card?.errors.name ?? null} />
       {/* The last field and, under it, the bank's own words for a card it refused (W89a plan 3.1 step 7). They share a

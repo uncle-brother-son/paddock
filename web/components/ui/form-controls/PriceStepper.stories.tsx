@@ -101,6 +101,30 @@ export const Default: Story = {
   },
 }
 
+/**
+ * WQ252 (Wayne, 10 Dec; not drawn): under 768px wide the amount is 16px, so a phone doesn't zoom the page in as it takes
+ * focus, and "£" with it. The stepper stays 25px tall; the amount is still as wide as what it holds.
+ */
+export const OnAPhone: Story = {
+  name: 'Under 768px: 16px, so a phone doesn’t zoom in (WQ252, not drawn)',
+  globals: { viewport: { value: 'mobile', isRotated: false } },
+  args: { value: 12, max: 20 },
+  play: async ({ canvasElement }) => {
+    await document.fonts.ready
+    const found = steppers(canvasElement)
+    await expect(found).toHaveLength(2)
+    for (const stepper of found) {
+      const { amount } = partsOf(stepper)
+      const pound = stepper.children[0]!.children[0] as HTMLElement
+      const copy = amount.previousElementSibling as HTMLElement
+      await expect([amount, pound, copy].map((part) => getComputedStyle(part).fontSize)).toEqual(['16px', '16px', '16px'])
+      await expect(Math.round(pound.getBoundingClientRect().bottom)).toBe(Math.round(amount.getBoundingClientRect().bottom))
+      await expect([stepper.getBoundingClientRect().height, amount.getBoundingClientRect().width]).toEqual([25, copy.getBoundingClientRect().width])
+      await expect(amount.getBoundingClientRect().height).toBeLessThanOrEqual(25)
+    }
+  },
+}
+
 /** The halves: £1 up and down, said aloud each time, and the upper one does nothing at the highest. */
 export const Stepping: Story = {
   play: async ({ canvasElement, args }) => {

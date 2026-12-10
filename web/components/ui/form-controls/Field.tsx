@@ -5,6 +5,8 @@ import { useId, type ComponentPropsWithoutRef, type Ref } from 'react'
 import { Icon } from '@/components/brand/Icon'
 import { InfoNote } from '@/components/ui/InfoNote'
 
+import { TYPED_TEXT } from './typed-text'
+
 // Figma "Input" (03 UI, 948:9227) and "TextField" (1389:39131): a field on Surface/Card with 4px corners, 16px to
 // its left, its words in Copy 14. Its states, as drawn: empty (the prompt in Text/Muted Primary), focus
 // (Surface/Card Selected), full (the words in Text/Primary) and error (Surface/Card Error, with the message beneath
@@ -15,8 +17,11 @@ import { InfoNote } from '@/components/ui/InfoNote'
 // label, the message is tied to the field (`aria-describedby`, `aria-invalid`) and read out when it appears, and a
 // field shows its designed focus state in place of the focus ring.
 
-/** What both fields share. Their words are Copy 14 untrimmed: a field draws its own line, so its height is set from the capitals below. */
-const FIELD = 'block w-full rounded-s pl-16 text-copy-14 [text-box-trim:none] text-text-primary outline-none transition-colors duration-short ease-smooth placeholder:text-text-muted-primary'
+/**
+ * What both fields share. Their words are Copy 14 untrimmed (16px under 768px: WQ252, typed-text.ts): a field draws its
+ * own line, so its height is set from the capitals below.
+ */
+const FIELD = `block w-full rounded-s pl-16 ${TYPED_TEXT} text-text-primary outline-none transition-colors duration-short ease-smooth placeholder:text-text-muted-primary`
 
 const fill = (wrong: boolean): string => (wrong ? 'bg-surface-card-error' : 'bg-surface-card focus:bg-surface-card-selected')
 

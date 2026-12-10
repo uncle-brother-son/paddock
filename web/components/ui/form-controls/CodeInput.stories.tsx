@@ -81,6 +81,30 @@ export const Default: Story = {
   },
 }
 
+/**
+ * WQ252 (Wayne, 10 Dec; not drawn): under 768px wide the digits are 16px, so a phone doesn't zoom the page in as a field
+ * takes focus. At the phone frame's 358 the six fields still share the width, 8px apart.
+ */
+export const OnAPhone: Story = {
+  name: 'Under 768px: 16px, so a phone doesn’t zoom in (WQ252, not drawn)',
+  globals: { viewport: { value: 'mobile', isRotated: false } },
+  args: { value: '123456' },
+  render: (args) => (
+    <InBothModes width="w-[358px]">
+      <Held {...args} />
+    </InBothModes>
+  ),
+  play: async ({ canvasElement }) => {
+    const found = groups(canvasElement)
+    await expect(found).toHaveLength(2)
+    for (const group of found) {
+      const fields = fieldsOf(group)
+      await expect(fields.map((field) => getComputedStyle(field).fontSize)).toEqual(Array(6).fill('16px'))
+      await expect(fields.map((field) => Math.round(field.getBoundingClientRect().width))).toEqual(Array(6).fill(53))
+    }
+  },
+}
+
 /** The code was refused: every field on Surface/Card Error, its digits in Text/Primary. */
 export const Refused: Story = {
   name: 'State=error',

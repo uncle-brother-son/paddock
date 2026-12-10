@@ -12,7 +12,7 @@ import { StatusTag } from '@/components/ui/tags/StatusTag'
 import type { CustomerCardSaveOutput, CustomerMembership, CustomerMembershipCancelOutput, CustomerPaymentRetryOutput } from '@/contracts/customer-account'
 import { ACCOUNT_ASKS, type AccountAsks } from '@/lib/account/api'
 import { cardRecurringOf, cardSavedToast, UPDATE_CARD_ONLY, type CardPopupMode, type CardPopupTurn } from '@/lib/account/card'
-import { cardPaidToast } from '@/lib/account/card-pay'
+import { cardPaidToast, cardPaidTone } from '@/lib/account/card-pay'
 import { accountMembershipCards, membershipHeading, type MembershipActionView, type MembershipCardView, type MembershipPeriodView, type MembershipRowView } from '@/lib/account/membership'
 import { keepPressOf, membershipCancelCallsOf, membershipCancelledToast, membershipKeptToast } from '@/lib/account/membership-cancel'
 import { MEMBERSHIP_PRESSES, type MembershipPresses } from '@/lib/account/presses'
@@ -261,8 +261,9 @@ type ReadProps = {
  *
  * W92i (WQ224): on a card whose payment failed, the popup Update card opens also offers to pay the renewal ("Save card
  * and pay £45", or "Pay £45" with the saved card; CardPopup). Paid, the popup closes, the toast says "Payment made. Your
- * membership is active again." (the Worker's words in its place while the payment is still being confirmed) and the
- * memberships are read again. A card with no card named opens the popup as Add card ("Card added").
+ * membership is active again." (the Worker's words in its place while the payment is still being confirmed, in gold
+ * rather than with the tick: WQ251) and the memberships are read again. A card with no card named opens the popup as Add
+ * card ("Card added").
  *
  * W92i2 (the batch 3 review's S3): the card popup stays the page's whatever becomes of the page's read behind it. A
  * payment with no answer has the memberships read again; when that fails too, the page says it couldn't be read, under
@@ -359,7 +360,7 @@ export function AccountMembership({
   // W92i: the failed renewal was paid from the popup: it closes, the toast says so, and the memberships are read again.
   const onCardPaid = (paid: CustomerPaymentRetryOutput) => {
     closeCard()
-    show({ tone: 'success', words: cardPaidToast(paid) })
+    show({ tone: cardPaidTone(paid), words: cardPaidToast(paid) })
     refresh()
   }
   const cardPresses: MembershipCardPresses = {

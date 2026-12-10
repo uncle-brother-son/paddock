@@ -47,6 +47,7 @@ import {
   PAID_UPDATING,
   PAY_BANK_CONFIRMATION,
   PAY_CARD_NOT_READY,
+  PAY_CONFIRMING,
   PAY_DECLINED,
   PAY_FIGURES_CHANGED_BARE,
   PAY_NO_SAVED_CARD,
@@ -489,7 +490,7 @@ const slidAway = async (popup: HTMLElement) =>
   )
 
 /** The toast, in from the window's top right (WQ210): 405 wide, 12 from the top and right; on a phone 12 from each side. */
-const toastAt = async (canvasElement: HTMLElement, tone: 'success' | 'error', device: 'desktop' | 'mobile') => {
+const toastAt = async (canvasElement: HTMLElement, tone: 'success' | 'info' | 'error', device: 'desktop' | 'mobile') => {
   const toast = canvasElement.querySelector(`[data-toast="${tone}"]`) as HTMLElement
   const at = device === 'desktop' ? [1440 - 12 - 405, 405, 12] : [12, 390 - 24, 12]
   await waitFor(() => expect(round(box(toast).left, box(toast).width, box(toast).top)).toEqual(at), { timeout: 3000 })
@@ -640,10 +641,14 @@ export const UpdateCardMobile: Story = {
     await expect(partOf(popup, 'line')).toHaveTextContent(UPDATE_LINE)
     await keptUnseen(popup, 'apple_pay')
     await keptUnseen(popup, 'google_pay')
-    // As drawn at 390: Expiry and Security code side by side, each prompt whole.
+    // As drawn at 390: Expiry and Security code side by side, each prompt whole. WQ252: at a phone's 16px "Security
+    // code" needs 154 beside its ⓘ, so Expiry gives it 7 of the 147 each is drawn (it needs 136 itself).
     await fontIn(within(popup).getByRole('textbox', { name: 'Name on card' }))
-    await expect(expiryAndCode(popup)).toEqual({ stacked: false, widths: [147, 147] })
+    await expect(expiryAndCode(popup)).toEqual({ stacked: false, widths: [140, 154] })
     await expect(cutOffPrompts(popup)).toEqual([])
+    // WQ252: every field in it is 16px, Stripe's and the page's own, so a phone doesn't zoom in.
+    const typed = [...popup.querySelectorAll<HTMLInputElement>('[data-checkout-card-fields] input')]
+    await expect(typed.map((field) => getComputedStyle(field).fontSize)).toEqual(Array(5).fill('16px'))
   },
 }
 
@@ -708,9 +713,9 @@ export const Narrow: Story = {
 }
 
 /**
- * Not drawn (W92i, the W92h report's noticed 6): at 375 wide, a little under the Mobile frame's 390, "Security code"
- * (87 wide) no longer fits beside its ⓘ (86 of room side by side), so Expiry stands above Security code here too. The
- * fields stand side by side, as drawn, from a 380 window up (the phone story above, at 390).
+ * Not drawn (W92i, the W92h report's noticed 6): at 375 wide, a little under the Mobile frame's 390, the two prompts no
+ * longer fit side by side (WQ252: at 16px they need 298 of the row, which is 287 here), so Expiry stands above Security
+ * code here too. They stand side by side, as drawn, from a 386 window up (the phone story above, at 390).
  */
 export const At375: Story = {
   name: 'At 375 wide (not drawn)',
@@ -3267,7 +3272,8 @@ export const PayNoAnswerReadFailsDashboard: Story = {
 
 /**
  * The payment went through and the membership isn't up to date yet: the toast is the Worker's words alone (it isn't
- * active again yet), and the page, read again, still says Payment failed.
+ * active again yet), in gold with the ⓘ rather than with the tick (WQ251, as WQ249's), and the page, read again, still
+ * says Payment failed.
  */
 export const PaidUpdating: Story = {
   name: 'Paid, the membership still being brought up to date: the Worker’s words (not drawn)',
@@ -3279,9 +3285,34 @@ export const PaidUpdating: Story = {
     const toast = await canvas.findByRole('status')
     await expect(toast).toHaveTextContent('Your payment has gone through. We’re bringing your membership up to date.')
     await expect(toast).not.toHaveTextContent('active again')
+    await toastAt(canvasElement, 'info', 'desktop')
+    await expect(toastOf(canvasElement)).toBeNull()
     await waitFor(() => expect(MEMBERSHIPS_READ).toHaveBeenCalledTimes(2))
     await expect(statusOf(canvasElement)).toBe('payment_failed')
     await slidAway(popup)
+  },
+}
+
+/**
+ * WQ251: the payment is still being confirmed (Stripe's answer wasn't clear), from the Dashboard's failed payment, on a
+ * phone: the toast is the Worker's words, in gold with the ⓘ rather than with the tick, and the item stays (it isn't
+ * paid as far as anyone knows yet).
+ */
+export const PayConfirmingDashboardMobile: Story = {
+  name: 'From the Dashboard’s failed payment: still being confirmed, in gold, on a phone (WQ251, not drawn)',
+  ...on('dashboard', 'mobile'),
+  beforeEach: fresh({ dashboard: EVERY_ATTENTION, pay: [done(PAY_CONFIRMING)] }),
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Hey Bob' })
+    const popup = await openedToPay(canvasElement)
+    await userEvent.click(mainButton(popup, PAY))
+    await waitFor(() => expect(canvasElement.querySelector('[data-toast="info"]')).toHaveTextContent('We’re confirming this payment with our payment provider. You don’t need to pay again.'))
+    await toastAt(canvasElement, 'info', 'mobile')
+    await expect(toastOf(canvasElement)).toBeNull()
+    await waitFor(() => expect(DASHBOARD_READ).toHaveBeenCalledTimes(2))
+    await expect(attentionTitles(canvasElement)).toContain('Membership payment failed')
+    await slidAway(popup)
+    await noSideways()
   },
 }
 

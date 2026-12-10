@@ -300,6 +300,9 @@ const WAIT = 'Please wait a minute before asking for another code.'
 const NOT_SENT = 'We couldn’t send your code just now. Nothing has changed. Please try again.'
 const NOT_CONFIRMED = 'We couldn’t confirm that your email was updated. Please try again.'
 
+/** A field's height: 16, its capitals and 16. Figma's 42 in Copy 14; 43 on a phone, where what is typed is 16px (WQ252). */
+const FIELD_HIGH: Record<Device, number> = { desktop: 42, mobile: 43 }
+
 /**
  * The new email popup as drawn (1180:23962), its parts 32 apart: the intro in Copy 14, the Input "New email address"
  * (empty, 42 high), then Send code and Cancel, the popup's width less 32, 8 apart, 16 from its foot.
@@ -312,7 +315,7 @@ async function drawnNewEmail(popup: HTMLElement, device: Device) {
   await expect(intro).toHaveTextContent(INTRO)
   await expect([gap(header, intro), gap(intro, field), gap(field, buttons)]).toEqual([32, 32, 32])
   const input = newEmailField(popup)
-  await expect([input.value, input.type, Math.round(box(input).height), Math.round(box(input).width)]).toEqual(['', 'email', 42, inner])
+  await expect([input.value, input.type, Math.round(box(input).height), Math.round(box(input).width)]).toEqual(['', 'email', FIELD_HIGH[device], inner])
   const [send, cancel] = [within(popup).getByRole('button', { name: 'Send code' }), within(popup).getByRole('button', { name: 'Cancel' })]
   await expect(round(box(send).width, box(cancel).width, box(send).left - box(modal).left)).toEqual([inner, inner, 16])
   await expect([gap(send, cancel), ...round(box(send).height, box(cancel).height)]).toEqual([8, 40, 40])
@@ -347,7 +350,7 @@ async function drawnCode(popup: HTMLElement, device: Device) {
   await expect(boxes).toHaveLength(6)
   await expect(round(box(boxes[0] as HTMLElement).left - box(modal).left, box(modal).right - box(boxes[5] as HTMLElement).right)).toEqual([16, 16])
   await expect(boxes.slice(1).map((one, index) => Math.round(box(one).left - box(boxes[index] as HTMLElement).right))).toEqual([8, 8, 8, 8, 8])
-  await expect(new Set(boxes.map((one) => Math.round(box(one).height)))).toEqual(new Set([42]))
+  await expect(new Set(boxes.map((one) => Math.round(box(one).height)))).toEqual(new Set([FIELD_HIGH[device]]))
   await expect(boxes.map((one) => one.value).join('')).toBe('')
   await sentRow(popup, [`Sent to ${NEW}`, 'Change', 'Resend code'])
   await expect(note).toHaveTextContent(CODE_NOTE)

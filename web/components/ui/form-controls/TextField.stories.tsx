@@ -79,6 +79,26 @@ export const EmptyError: Story = {
 }
 
 /**
+ * WQ252 (Wayne, 10 Dec; not drawn): under 768px wide what is typed and the prompt are 16px, so a phone doesn't zoom the
+ * page in as the field takes focus. The unseen copy that makes the field as tall as its words is 16px too, so three
+ * lines typed are three lines tall and nothing scrolls inside it.
+ */
+export const OnAPhone: Story = {
+  name: 'Under 768px: 16px, so a phone doesn’t zoom in (WQ252, not drawn)',
+  globals: { viewport: { value: 'mobile', isRotated: false } },
+  args: { typed: 'One\nTwo\nThree' },
+  play: async ({ canvasElement }) => {
+    const found = fields(canvasElement)
+    await expect(found).toHaveLength(2)
+    for (const field of found) {
+      const copy = field.closest('[data-field]')!.querySelector<HTMLElement>('[data-field-copy]')!
+      await expect([getComputedStyle(field).fontSize, getComputedStyle(field, '::placeholder').fontSize, getComputedStyle(copy).fontSize]).toEqual(['16px', '16px', '16px'])
+      await expect(field.scrollHeight).toBeLessThanOrEqual(field.clientHeight)
+    }
+  },
+}
+
+/**
  * With the cursor in it: Surface/Card Selected. Only one field of a page can have the cursor, so here it is put in
  * the Light one and then in the Dark one, where it stays: press Tab or click to move it.
  */

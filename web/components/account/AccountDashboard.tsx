@@ -16,7 +16,7 @@ import { ACCOUNT_ASKS, type AccountAsks } from '@/lib/account/api'
 import type { PayBookingView } from '@/lib/account/booking-changes'
 import { pictureAskOf, pictureFor } from '@/lib/account/bookings'
 import { cardRecurringOf, cardSavedToast, UPDATE_CARD_ONLY, type CardPopupMode, type CardPopupTurn } from '@/lib/account/card'
-import { cardPaidToast } from '@/lib/account/card-pay'
+import { cardPaidToast, cardPaidTone } from '@/lib/account/card-pay'
 import type { ChangePayClock } from '@/lib/account/change-pay'
 import { DASHBOARD_PRESSES, dashboardView, type AttentionActionView, type DashboardCardView, type DashboardPresses } from '@/lib/account/dashboard'
 import { keepPressOf, membershipKeptToast } from '@/lib/account/membership-cancel'
@@ -164,8 +164,9 @@ type DashboardProps = {
  * renewal that comes soonest (lib/account/card.ts).
  *
  * W92i (WQ224): a failed payment's popup also offers to pay the renewal ("Save card and pay £45", or "Pay £45" with the
- * saved card; CardPopup). Paid, the popup closes, the toast says "Payment made. Your membership is active again." and
- * the Dashboard is read again (the item goes). With no card named, the popup opens as Add card ("Card added").
+ * saved card; CardPopup). Paid, the popup closes, the toast says "Payment made. Your membership is active again." (the
+ * Worker's words in its place while the payment is still being confirmed, in gold: WQ251) and the Dashboard is read again
+ * (the item goes). With no card named, the popup opens as Add card ("Card added").
  *
  * W92i2 (the batch 3 review's S3): the card popup stays the page's whatever becomes of the Dashboard's read behind it.
  * A payment with no answer has the Dashboard read again; when that fails too, the page says it couldn't be read, under
@@ -264,7 +265,7 @@ export function AccountDashboard({ askPictures, token, presses = DASHBOARD_PRESS
   // W92i: the failed renewal was paid from the popup: it closes, the toast says so, and the Dashboard is read again (the item goes).
   const onCardPaid = (paid: CustomerPaymentRetryOutput) => {
     closeCard()
-    show({ tone: 'success', words: cardPaidToast(paid) })
+    show({ tone: cardPaidTone(paid), words: cardPaidToast(paid) })
     refresh()
   }
 

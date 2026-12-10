@@ -149,6 +149,26 @@ export const CardFieldsFromStripeLight: Story = {
 }
 
 /**
+ * WQ252 (Wayne, 10 Dec; not drawn): under 768px wide Stripe's fields are handed 16px, as the page's own fields have, so a
+ * phone doesn't zoom the page in as one takes focus. (The fake sets what Stripe would be given on the field itself: this
+ * is the size the look carried.)
+ */
+export const CardFieldsFromStripePhone: Story = {
+  name: 'Type=card, Stripe’s fields at 16px on a phone (WQ252, not drawn)',
+  args: { methods: methods({ device: 'mobile', saveOptional: false, card: { seam: STRIPE, onChange: fn(), errors: {} } }) },
+  globals: { theme: 'dark', viewport: { value: 'mobile', isRotated: false } },
+  play: async ({ canvas }) => {
+    const number = await canvas.findByRole('textbox', { name: 'Card number' })
+    const stripes = [number, canvas.getByRole('textbox', { name: 'Expiry (MM/YY)' }), canvas.getByRole('textbox', { name: 'Security code' })]
+    await expect(stripes.map((field) => field.style.fontSize)).toEqual(['16px', '16px', '16px'])
+    for (const name of ['Name on card', 'Postcode']) await expect(getComputedStyle(canvas.getByRole('textbox', { name })).fontSize).toBe('16px')
+    // Still the page's own fields' height.
+    const stripeBox = number.closest<HTMLElement>('[data-stripe-field]') as HTMLElement
+    await expect(Math.round(stripeBox.getBoundingClientRect().height)).toBe(Math.round(canvas.getByRole('textbox', { name: 'Name on card' }).getBoundingClientRect().height))
+  },
+}
+
+/**
  * What is wrong with the card: each field's words beneath it (Figma's Input, State=error: Surface/Card Error and the
  * words in Text/Error), and the bank's own words for a card it refused beneath the card's fields.
  */
@@ -251,6 +271,36 @@ export const NeitherWalletNoSavedCardPhone: Story = {
   args: { methods: methods({ saveOptional: true, device: 'mobile', wallets: [], card: { seam: STRIPE, onChange: fn(), errors: {} } }) },
   globals: PHONE,
   play: NeitherWalletNoSavedCard.play!,
+}
+
+/**
+ * WQ252: the window crossing 768px with the card's fields already in the page (a phone turned on its side), which with
+ * nothing to choose keeps the very same fields. Stripe's are told their size again where they stand (its frames are out
+ * of the stylesheet's reach), so they stay the page's own fields' size, and what was typed stays. The story makes the
+ * window it is drawn in wide, then puts it back.
+ */
+export const CrossingTheWidth: Story = {
+  name: 'The window crossing 768px: Stripe’s fields follow (WQ252, not drawn)',
+  args: NeitherWalletNoSavedCardPhone.args!,
+  globals: PHONE,
+  play: async ({ canvas }) => {
+    const frame = window.frameElement as HTMLElement | null
+    if (!frame) throw new Error('The story has no frame to widen')
+    const number = await canvas.findByRole('textbox', { name: 'Card number' })
+    const name = canvas.getByRole('textbox', { name: 'Name on card' })
+    const sizes = () => [number.style.fontSize, getComputedStyle(name).fontSize]
+    await expect(sizes()).toEqual(['16px', '16px'])
+    await userEvent.type(number, '4242')
+    const narrow = frame.style.width
+    frame.style.width = '1024px'
+    try {
+      await waitFor(() => expect(sizes()).toEqual(['14px', '14px']))
+      await expect([number.isConnected, (number as HTMLInputElement).value]).toEqual([true, '4242'])
+    } finally {
+      frame.style.width = narrow
+    }
+    await waitFor(() => expect(sizes()).toEqual(['16px', '16px']))
+  },
 }
 
 /** Neither wallet, a saved card: two choices. From 768px the saved card on its own row (as drawn) and New Card alone in the row beneath, its whole width, 16px below. */

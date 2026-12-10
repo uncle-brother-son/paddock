@@ -52,6 +52,16 @@ export function fontOf(element: Element): string {
 }
 
 /**
+ * WQ252: the fields of a page a phone would zoom in on as they take focus: those typed into, or chosen from, with words
+ * under 16px. None, on a phone: `expect(zoomedInto(canvasElement)).toEqual([])`.
+ */
+export const zoomedInto = (page: HTMLElement): string[] =>
+  [...page.querySelectorAll<HTMLElement>('input:not([type="radio"], [type="checkbox"]), textarea, select')].flatMap((field) => {
+    const size = getComputedStyle(field).fontSize
+    return Number.parseFloat(size) < 16 ? [`${field.getAttribute('aria-label') ?? field.getAttribute('placeholder') ?? field.id}: ${size}`] : []
+  })
+
+/**
  * W92y (WQ218): the room either side of a link in running text, against a plain space of those words. `before`: from
  * the last letter before the link to the link's own box; `after`: from the link's box to the first letter after it;
  * `space`: the width of the space before the link. A link reading as running text has each the width of the space.

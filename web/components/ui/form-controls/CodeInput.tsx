@@ -2,6 +2,8 @@
 
 import { useRef, type ClipboardEvent, type KeyboardEvent } from 'react'
 
+import { TYPED_TEXT } from './typed-text'
+
 /** How many digits a code has: Figma draws six fields. */
 export const CODE_LENGTH = 6
 
@@ -104,8 +106,9 @@ export function CodeInput({ label, value, onValue, invalid = false, describedBy,
           onChange={(event) => typed(index, event.target.value)}
           onKeyDown={(event) => onKey(index, event)}
           onPaste={(event) => onPaste(index, event)}
-          // Its words are Copy 14 untrimmed, and its height is set from the capitals, as an Input's (Field.tsx).
-          className={`block h-[calc(1cap_+_var(--spacing-32))] w-full min-w-0 flex-1 rounded-s pr-6 pl-8 text-center text-copy-14 [text-box-trim:none] text-text-primary outline-none transition-colors duration-short ease-smooth ${invalid ? 'bg-surface-card-error' : 'bg-surface-card focus:bg-surface-card-selected'}`}
+          // Its words are Copy 14 untrimmed (16px under 768px: WQ252), and its height is set from the capitals, as an
+          // Input's (Field.tsx).
+          className={`block h-[calc(1cap_+_var(--spacing-32))] w-full min-w-0 flex-1 rounded-s pr-6 pl-8 text-center ${TYPED_TEXT} text-text-primary outline-none transition-colors duration-short ease-smooth ${invalid ? 'bg-surface-card-error' : 'bg-surface-card focus:bg-surface-card-selected'}`}
         />
       ))}
     </div>

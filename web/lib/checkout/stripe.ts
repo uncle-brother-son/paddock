@@ -234,9 +234,11 @@ export function stripeSeam(load: () => Promise<Stripe | null> = stripeJs, view: 
   const mountCardField = (field: CardFieldName, container: HTMLElement, options: CardFieldOptions): MountedField => {
     let gone = false
     let element: CardElement | null = null
+    /** The newest look the box was read to have (WQ252: `restyle` may come before Stripe.js has loaded). */
+    let look = options.look
     void load().then((stripe) => {
       if (!stripe || gone) return
-      const source = options.look.fontSource
+      const source = look.fontSource
       group ??= {
         elements: stripe.elements({ locale: 'en-GB', fonts: source ? [{ family: source.family, src: `url(${source.src})`, weight: source.weight }] : [] }),
         fields: new Map(),
@@ -244,7 +246,7 @@ export function stripeSeam(load: () => Promise<Stripe | null> = stripeJs, view: 
       const mine = group
       // The box was drawn again (another screen size): the field it had goes, and a new one takes its place.
       takeAway(mine.fields.get(field))
-      const shared = { style: styleOf(options.look), placeholder: options.placeholder }
+      const shared = { style: styleOf(look), placeholder: options.placeholder }
       const made: CardElement =
         field === 'cardNumber'
           ? mine.elements.create('cardNumber', { ...shared, showIcon: false, disableLink: true })
@@ -263,6 +265,11 @@ export function stripeSeam(load: () => Promise<Stripe | null> = stripeJs, view: 
     })
     return {
       focus: () => element?.focus(),
+      // Stripe.js merges what it is told into the field as it stands (its own way to follow the screen's size).
+      restyle: (next) => {
+        look = next
+        element?.update({ style: styleOf(next) })
+      },
       unmount: () => {
         gone = true
         if (!element || !group) return

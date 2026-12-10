@@ -89,8 +89,9 @@ export function PriceStepper({ value, min, max, onChange, label, className, show
       data-price-stepper=""
       className={`inline-flex h-[25px] shrink-0 items-stretch rounded-s bg-surface-card transition-colors duration-short ease-smooth has-[input:focus]:bg-surface-card-selected ${className ?? ''}`}
     >
-      {/* Both lines of type keep their full height here (no trim), so "£" and the typed digits share a baseline. */}
-      <label className="flex cursor-text items-center px-8 text-label-12 whitespace-nowrap text-text-primary [text-box:normal]">
+      {/* Both lines of type keep their full height here (no trim), so "£" and the typed digits share a baseline. WQ252:
+          16px under 768px (the size TYPED_TEXT gives every other field), so a phone doesn't zoom the page in. */}
+      <label className="flex cursor-text items-center px-8 text-label-12 whitespace-nowrap text-text-primary [text-box:normal] max-md:text-16">
         <span aria-hidden="true">£</span>
         {/* The field is as wide as what it holds: an unseen copy of it sets the width. */}
         <span className="inline-grid">

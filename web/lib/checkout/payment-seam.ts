@@ -45,8 +45,12 @@ export type CardFieldOptions = {
   onFocus: (focused: boolean) => void
 }
 
-/** A field once mounted. `unmount` takes it away (the box is gone, or another way to pay is chosen). */
-export type MountedField = { focus: () => void; unmount: () => void }
+/**
+ * A field once mounted. `unmount` takes it away (the box is gone, or another way to pay is chosen). `restyle` (WQ252)
+ * gives a field already in the page its box's look again: the words are 16px under 768px wide and 14 from there, and
+ * the window can cross that width while a card is being typed. What is typed stays.
+ */
+export type MountedField = { focus: () => void; unmount: () => void; restyle: (look: FieldLook) => void }
 
 /** What the Worker's order answer gives to confirm: a PaymentIntent, or (W89d) a SetupIntent that only saves the card. */
 export type PaymentToConfirm = { kind: 'payment' | 'setup'; clientSecret: string }

@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState, type RefObject } from 'react'
 
+import { useGridColumns } from '@/components/layout/useGridColumns'
+import { TYPED_TEXT } from '@/components/ui/form-controls/typed-text'
 import { fieldLook } from '@/lib/checkout/field-look'
 import type { CardFieldChange, CardFieldName, MountedField, PaymentSeam } from '@/lib/checkout/payment-seam'
 
@@ -19,8 +21,8 @@ type StripeCardFieldProps = {
 /**
  * W90b (W89a plan L8): one of Stripe's split card fields, mounted in its box (PaymentMethods' StripeFieldBox, Figma's
  * Input). Stripe draws it in a frame of its own, so its look is read from the tokens here (lib/checkout/field-look.ts)
- * and handed over: Copy 14 in Text/Primary, the prompt in Text/Muted Primary, the site's font. What is typed goes to
- * Stripe and nowhere else: the page hears only whether the field is empty, whole or wrong.
+ * and handed over: Copy 14 in Text/Primary (16px under 768px, WQ252), the prompt in Text/Muted Primary, the site's
+ * font. What is typed goes to Stripe and nowhere else: the page hears only whether the field is empty, whole or wrong.
  */
 export function StripeCardField({ seam, field, prompt, onChange, onFocus, handleRef }: StripeCardFieldProps) {
   const holder = useRef<HTMLDivElement>(null)
@@ -50,9 +52,20 @@ export function StripeCardField({ seam, field, prompt, onChange, onFocus, handle
     }
   }, [seam, field, prompt, handleRef])
 
+  // WQ252: the words are 16px under 768px wide and 14 from there (TYPED_TEXT), which Stripe's frame can't follow by
+  // itself. So when the window crosses that width with the field still in the page, it is told its box's look again.
+  const columns = useGridColumns()
+  const mountedAt = useRef(columns)
+  useEffect(() => {
+    const box = holder.current
+    if (!box || mountedAt.current === columns) return
+    mountedAt.current = columns
+    handleRef.current?.restyle(fieldLook(box))
+  }, [columns, handleRef])
+
   return (
     <div className="relative">
-      <div ref={holder} data-stripe-mount={field} className="text-copy-14 text-text-primary [text-box-trim:none]" />
+      <div ref={holder} data-stripe-mount={field} className={`${TYPED_TEXT} text-text-primary`} />
       {drawn ? null : (
         <span aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center text-text-muted-primary">
           {prompt}
