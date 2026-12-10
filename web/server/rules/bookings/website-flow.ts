@@ -17,7 +17,7 @@
 import 'server-only'
 import type Stripe from 'stripe'
 import type { FinishBookingPaymentOutput } from '@/contracts'
-import type { Db } from '@/server/db'
+import type { Db, Queryable } from '@/server/db'
 import type { ApiError } from '@/server/http/errors'
 import type { StripeClient } from '@/server/stripe/client'
 import { sendOptions, type StripeTiming } from '@/server/stripe/deadline'
@@ -61,6 +61,19 @@ export interface WebsiteFlowPayment {
 /** What a customer's press on the three rules can answer beside what staff's does. */
 export interface WebsiteAnswer {
   websitePayment?: WebsiteFlowPayment
+  /**
+   * W92lmn: nothing was left for a card, so the change is made: the keys of the emails it owes, written with it
+   * (email/change-emails.ts). The route sends them once it has committed; they never go to the website.
+   */
+  emails?: string[]
+}
+
+/**
+ * W92lmn: the order a finished browser payment wrote, whoever finished it: the change's emails hang on it (written by
+ * finaliseFlowInTransaction), so the page's finish sends them by it even when Stripe's notice had finished it first.
+ */
+export async function orderOfPayment(db: Queryable, paymentIntentId: string): Promise<string | null> {
+  return (await db.query<{ id: string }>('SELECT id FROM orders WHERE stripe_payment_intent_id = $1::text LIMIT 1', [paymentIntentId]))[0]?.id ?? null
 }
 
 /**

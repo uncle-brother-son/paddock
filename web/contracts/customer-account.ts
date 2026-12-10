@@ -74,7 +74,16 @@ export const customerBookingPaymentSchema = customerPaymentSchema.extend({
   sessionCredits: z.number().int(),
   /** Add-ons paid with the membership's add-on credits, counted by quantity. */
   addOnCredits: z.number().int(),
+  /** W92lmn ("Order PAD-10519 - Add-ons"): the order paid for add-ons on the booking and none of its places. */
+  addOnsOnly: z.boolean(),
 })
+
+/**
+ * W92lmn ("Total paid £33", shown when more than one order paid for the booking): what its listed orders come to
+ * together, in money and credits, as each says its own (the site sums nothing). Not `paid`, what the booking is worth
+ * now: a cheaper move gives money back, and its orders still took what they took.
+ */
+export const customerPaidInAllSchema = z.strictObject({ amount: money, sessionCredits: z.number().int(), addOnCredits: z.number().int() })
 
 /** "1 of 2 signed": each place's waiver, as it stands. */
 export const customerWaiversSchema = z.strictObject({ signed: z.number().int(), of: z.number().int() })
@@ -165,12 +174,22 @@ export const customerBookingPlaceSchema = z.strictObject({
  * adding add-ons, close: 24 and 2 real hours before the session's start, across a clock change too. `offers`: what the
  * page may offer now (confirmed, not checked in, before its cut-off; a move public sessions only). The page's first cut:
  * each change's own rule decides again under the booking's lock when it is pressed (L-A3), with its own words.
+ * W92lmn: nothing is offered while a payment is open on the booking (`paymentOpen`); `addGuest` (WQ195) closes when the
+ * add-ons do, and isn't offered once the booking has as many people as one can (6 in a public session, 10 in a private).
  */
 export const customerBookingDetailSchema = customerBookingSchema.extend({
   places: z.array(customerBookingPlaceSchema),
   payments: z.array(customerBookingPaymentSchema),
+  paidInAll: customerPaidInAllSchema,
   cutoffs: z.strictObject({ moveOrCancel: moment, addOns: moment }),
-  offers: z.strictObject({ move: z.boolean(), cancel: z.boolean(), addOns: z.boolean() }),
+  offers: z.strictObject({ move: z.boolean(), cancel: z.boolean(), addOns: z.boolean(), addGuest: z.boolean() }),
+  /**
+   * W92lmn (the W92k review's item 4): a payment for the booking is still being confirmed, the customer's own in their
+   * browser or one being taken at the Paddock (the staff booking page's own test). Until it settles, within 15 minutes,
+   * what it is paying for shows on the booking as if it were made, so the page says a payment is being confirmed and
+   * offers no change.
+   */
+  paymentOpen: z.boolean(),
   /**
    * W92f (the W92a report's 9, "refunds aren't shown"): on a cancelled booking, what came back with its cancel, whoever
    * cancelled it. `storeCredit`: the store credit given for the booking at or after its cancel, as the Store credit page
@@ -187,7 +206,7 @@ export const customerBookingDetailSchema = customerBookingSchema.extend({
    * cancel's own reason (`within_24_hours`: a confirmed booking still to come, not checked in, less than 24 real hours
    * before its start), by the same first cut as `offers.cancel`. The page then says it can no longer be cancelled
    * online, with a way to get in touch. Null while Cancel is offered, and for any other reason (cancelled, past,
-   * Payment needed, checked in, not confirmed).
+   * Payment needed, checked in, not confirmed, W92lmn: a payment still being confirmed).
    */
   cancelClosed: z.enum(['within_24_hours']).nullable(),
 })

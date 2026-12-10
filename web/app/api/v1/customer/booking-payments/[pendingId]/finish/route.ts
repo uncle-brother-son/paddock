@@ -1,6 +1,7 @@
 import { finishBookingPaymentInputSchema, finishBookingPaymentOutputSchema } from '@/contracts'
+import { sendOwedEmailsNow } from '@/server/email/resend'
 import { defineRoute } from '@/server/http/define-route'
-import { finishAnswer, finishWebsiteFlow } from '@/server/rules/bookings/website-flow'
+import { finishAnswer, finishWebsiteFlow, orderOfPayment } from '@/server/rules/bookings/website-flow'
 import { createStripeClient, ORDER_STRIPE_LIMITS } from '@/server/stripe/client'
 import { stripeTiming } from '@/server/stripe/deadline'
 
@@ -13,6 +14,9 @@ import { stripeTiming } from '@/server/stripe/deadline'
  * wasn't made on the website, is not found; a customer id in the body is refused (the input is strict).
  *
  * It never asks ORDER_SWITCH: the switch stops new payments being started, never one already in hand being finished.
+ *
+ * W92lmn (the W92k review's item 3): paid, the emails the change owes were written with it (email/change-emails.ts),
+ * whoever finished it, so they are sent now, by the order the payment wrote; the 5-minute schedule sends any left.
  */
 export const POST = defineRoute({ auth: 'customer', input: finishBookingPaymentInputSchema, output: finishBookingPaymentOutputSchema }, async ({ db, input, customer, requestId, startedAt }) => {
   const outcome = await finishWebsiteFlow(db, createStripeClient(undefined, ORDER_STRIPE_LIMITS), input.pendingId, {
@@ -22,5 +26,9 @@ export const POST = defineRoute({ auth: 'customer', input: finishBookingPaymentI
     timing: stripeTiming(startedAt),
     ownedBy: customer.customerId,
   })
+  if (outcome.status === 'paid' && outcome.paymentIntentId) {
+    const orderId = await orderOfPayment(db, outcome.paymentIntentId)
+    if (orderId) await sendOwedEmailsNow(db, { orderId })
+  }
   return finishAnswer(input.pendingId, outcome)
 })

@@ -211,6 +211,8 @@ export const CARD_WORDS = {
   yourPlace: 'Your place',
   /** W92e2 (W92b report 16.8; WQ199): a private hire's price, as a whole, as the confirmation page words it. */
   privateHire: 'Private hire',
+  /** W92lmn: what an order paid towards a booking another order made (a guest added, a move, a payment), as the page words it. */
+  paidTowards: 'Paid towards this booking',
   memberPrice: ' - Member price',
   waiverAccepted: '(Waiver accepted)',
   waiverSentTo: (email: string) => `(Waiver sent to ${email})`,
@@ -372,6 +374,8 @@ export function orderConfirmationProps(
           const value = seat.paidBy === 'membership_credit' || seat.paidBy === 'session_pass_credit' ? CARD_WORDS.credits(1) : seat.price !== null ? pounds(seat.price) : undefined
           return { name: seat.holder ? CARD_WORDS.yourPlace : seat.name, ...(note ? { note } : {}), ...(value ? { value } : {}) }
         }),
+        // W92lmn: a later order's money for the booking (a guest added online), as on the confirmation page (lib/confirmation/order.ts).
+        ...(b.paidTowards !== null ? [{ name: CARD_WORDS.paidTowards, value: pounds(b.paidTowards) }] : []),
         ...b.addons
           .filter((addon) => !addon.removed)
           .map((addon): CardRow => ({

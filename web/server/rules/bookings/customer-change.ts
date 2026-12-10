@@ -6,11 +6,12 @@
 // - how it is paid: their store credit, a gift card, and the rest in the browser (`website`). Cash, the desk's charge of a
 //   saved card (made with nobody there to agree to it) and the reader are refused;
 // - what they confirmed: a press that says no amount due confirmed £0, so nothing they weren't shown is taken;
-// - the rows: the customer as the actor, `channel: 'customer'`, no staff member named.
+// - the rows: the customer as the actor, `channel: 'customer'`, no staff member named;
+// - W92lmn: when they may (L-A3's cut-offs, L-A4's checked-in booking, and the booking's own state), asked by the change's
+//   quote and again by its press under the booking's lock (`customerMayChange`).
 //
 // The customer is the one the caller's options name: a route takes them from the sign-in's token, never from a body.
-// What belongs to the slices, not here: the cut-offs (L-A3), a booking already checked in (L-A4), the customer's words for
-// the desk's refusals, and their emails.
+// Their words for every refusal are customer/change-words.ts's, and their emails email/change-emails.ts's.
 import 'server-only'
 import type { ApiErrorCode } from '@/contracts'
 import type { Queryable } from '@/server/db'
@@ -18,7 +19,10 @@ import type { ApiError } from '@/server/http/errors'
 import { websiteFlowsPathOff } from '@/server/rules/customer/account-switch'
 import { FAILURE_MESSAGES as ORDER_WORDS } from '@/server/rules/orders/failure-messages'
 import type { ClaimActor } from '@/server/rules/refunds/pipeline'
+import { startsWithinRealHours } from '@/server/rules/time/london-time'
 import type { WebsiteFlowSnapshot } from './flow'
+import { paymentOpen, sessionStartWallClock, type LoadedBooking } from './load-booking'
+import { paymentOpenRefusal } from './money-in'
 
 /** What a rule's options carry for a customer's press, beside the actor. A staff press needs none of it. */
 export interface CustomerPressOptions {
@@ -56,6 +60,38 @@ export async function checkCustomersPress(
   const theirs = await db.query('SELECT 1 FROM bookings WHERE id = $1::uuid AND customer_id = $2::uuid', [bookingId, options.actor.id])
   if (theirs.length === 0) throw refuse('NOT_FOUND', 'booking_not_found', undefined)
   if (method !== undefined && method !== 'website') throw refuse('VALIDATION', 'invalid_payment_method', ORDER_WORDS['invalid_payment_method'], { field: 'payment.method' })
+}
+
+/** W92lmn: the changes a customer makes to a booking they have, each with its own cut-off. */
+export type CustomerChange = 'add_ons' | 'add_guest'
+
+/**
+ * L-A3: how many real hours before the session starts each change closes online. Exactly that long before is still in time.
+ * The account's booking page offers each by the same figures (customer/account-bookings.ts).
+ */
+export const CHANGE_CLOSES_HOURS: Readonly<Record<CustomerChange, number>> = { add_ons: 2, add_guest: 2 }
+
+/**
+ * W92lmn (L-A3, L-A4; the W92k review's item 7): whether the booking's own customer may make this change now, beside the
+ * desk's own checks, which run straight after (a refund still being checked, the prices, the places). Asked by the
+ * change's quote, and by its press under the booking's lock, which Check In and the desk's presses take too, so neither
+ * can go through beside it. One reason is given, the first that holds:
+ *  1. cancelled;
+ *  2. a payment open on it. Before the rest: while one is, the booking may read as anything (a change held, and put back
+ *     if it isn't paid), and "try again in 15 minutes" is the only useful answer;
+ *  3. checked in (L-A4), whenever its session is;
+ *  4. not a confirmed booking: one still to be paid for, or one that has finished;
+ *  5. past the cut-off, its session having started included.
+ */
+export async function customerMayChange(db: Queryable, booking: LoadedBooking, change: CustomerChange, refuse: Refuse): Promise<void> {
+  if (booking.status === 'cancelled') throw refuse('CONFLICT', 'booking_cancelled', undefined)
+  if (paymentOpen(booking)) throw paymentOpenRefusal(booking, refuse)
+  if (booking.checkedIn) throw refuse('CONFLICT', 'checked_in', undefined)
+  if (booking.status === 'payment_needed') throw refuse('CONFLICT', 'payment_needed', undefined)
+  if (booking.status === 'pending') throw refuse('CONFLICT', 'booking_pending', undefined)
+  if (booking.status !== 'confirmed') throw refuse('CONFLICT', 'taken_place', undefined)
+  const start = await sessionStartWallClock(db, booking.id)
+  if (start === null || startsWithinRealHours(start, CHANGE_CLOSES_HOURS[change])) throw refuse('CONFLICT', 'too_late', undefined)
 }
 
 /** What the press confirmed: a customer's that says no amount due confirmed £0, so any other amount is refused as changed. */

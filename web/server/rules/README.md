@@ -5728,9 +5728,8 @@ code then closed, a stuck change then one that finishes).
 ## Paying for a booking change in the browser, dark (W92k)
 
 Brief W92k (the W92 account plan's W92k row; L-A2, L-A5, L-A6, L-A7, R6, R7). **No migration. A new kind,
-`website_flows`**, off. No route starts one yet: W92l (add-ons, and adding a guest), W92m (Move) and W92n (a Payment
-needed booking) bring the quote and the press; this slice is what they share. Contracts: `contracts/booking-payments.ts`,
-exported last.
+`website_flows`**, off. The changes that start one are the next section's (W92lmn); this is what they share. Contracts:
+`contracts/booking-payments.ts`.
 
 **A third method of the flow, `website`,** beside the saved card's and the reader's (W19, W12). The three rules are the
 desk's own (`settleBooking`, `moveBooking`, `addGuestToBooking`), given `actor: { type: 'customer', id }`: never a copy.
@@ -5802,22 +5801,85 @@ to ask again) and is given the token's customer (`ownedBy`): anyone else's payme
 paying for this booking change on the website."; a close by hand undoes it and watches the payment; the reader's two
 routes refuse it.
 
-**Words** (`customer/booking-payment-words.ts`, drafts for Wayne). **Not translated here:** the three rules' own refusals
-(a full session, a changed amount, an open payment) are still the desk's words; W92l to W92n's routes put them in the
-customer's (`forCustomer`, as W33's cancels).
+**Words** (`customer/booking-payment-words.ts`, drafts for Wayne): the payment's own. The three rules' refusals (a full
+session, a changed amount, an open payment) are the desk's words; the next section puts them in the customer's.
 
-**For W92l to W92n.** Use the three shapes in `contracts/booking-payments.ts` (the ask, the quote, the press): every
-confirmed figure is required there. Refuse a checked-in booking and apply the cut-offs (L-A3, L-A4) in the routes. A card
-part of 1p to 29p can't be taken by Stripe: quote with `choosePayment`. A gift card comes as a code: turn it into the
-card's id in the route. Add each press's endpoint to `pruneClientSecrets` (`server/http/idempotency.ts`), or its stored
-answer keeps the payment's secret for 7 days. The page's step (`components/account/ChangePayPopup.tsx`) asks for the
-finish after every attempt, so only a change whose tab was closed waits for the 5-minute check. The emails are theirs.
+**The page's step** (`components/account/ChangePayPopup.tsx`) asks for the finish after every attempt, so only a change
+whose tab was closed waits for the 5-minute check.
 
 Tests: `bookings/website-flow.test.ts` (each of the three changes: the start, paid, declined, 3D Secure left, abandoned,
 unclear at each step, told twice, the webhook through its signed route, the switch, whose it is, the figures, store credit
 and gift cards (held, given back and spent once; one card, two changes), the membership changed meanwhile, the saved card,
 money back, the desk beside it), `bookings/website-flow-postgres.test.ts` (real Postgres: the page, the notice and the
 check at once in every order, the bank's yes at each moment of the undo, one refund from two checks, a renewal paid or
-failed as the undo runs, two tabs, the desk's press at once), the sweep's `w92k-` and `w92l-` scenarios
+failed as the undo runs, two tabs, the desk's press at once), the sweep's `w92k-` scenarios
 (`testing/sweep/website-flow-presses.ts`), and the switch lists (`orders/kinds-off.test.ts`, `bookings/lapse-sweep.test.ts`,
 `catalog/plan-switch.test.ts`, `memberships/membership-switch.test.ts`).
+
+## A customer changes their own booking online, dark (W92lmn)
+
+Brief W92lmn (the W92 account plan's W92l to W92n; L-A3, L-A4, L-A5, L-A19; WQ195, WQ240, WQ241, WQ245). Contracts:
+`contracts/booking-changes.ts`, exported last. **No kind of its own:** `website_flows` and `booking_changes`, asked by each
+route and again by the rule.
+
+| POST `/api/v1/customer/bookings/:bookingId/…` | The change | Closes online |
+|---|---|---|
+| `addons/quote`, `addons` | add-ons (W92l) | 2 hours before the session starts |
+| `guests/quote`, `guests` | one guest (WQ195) | 2 hours before |
+
+### What every change shares
+
+- **The rule is the desk's own,** given the customer as its actor (W92k), never a copy. `customer/booking-changes.ts` only
+  turns what the website sends into what the rule takes, and the rule's answer into the website's.
+- **A quote is a read that is refused exactly as its press would be,** so the page never offers to pay for a change that
+  can't be made. It claims nothing and takes no press key.
+- **When they may** (`bookings/customer-change.ts`, `customerMayChange`; L-A3, L-A4): asked by the quote, and again by the
+  press under the booking's lock. One reason is given, the first that holds: cancelled; a payment open on it (before the
+  rest: while one is, the booking can read as anything); checked in; still to be paid for; finished; past the cut-off. The
+  hours are `CHANGE_CLOSES_HOURS`, real hours (`time/london-time.ts`); exactly that long before is still in time. The
+  account's booking page offers each by the same figures.
+- **How it is paid** (`customer/change-pay.ts`): store credit, one gift card, then the card, by the checkout's own function
+  (`choosePayment`, so a card is never asked for 1p to 29p). The press sends back every figure it was shown: one that can't
+  be read, or that no longer stands, is refused and nothing is taken (Q18, R7). A gift card is its code; its id never
+  leaves the Worker.
+- **Limits.** A wrong gift card code counts in the checkout's own limiter (`codeLimiterFor`), in a quote and in a press
+  alike. Each press is counted under its own name in `CHECKOUT_COUNTS`, ten a minute; past it, nothing is read and the
+  press's key isn't used. The finish has no limit (a payment in hand is always finished).
+- **Words** (`customer/change-words.ts`, drafts for Wayne). Every refusal of the rule goes through `forCustomer`; one with
+  no words of its own gets a plain sentence, never the desk's. The payment's own refusals (W92k) are left as they are.
+- **Emails** (`email/change-emails.ts`) are written in the transaction that makes the change: the press's own when nothing
+  was left for a card, else the finish (`orders/reader-flow.ts`, `finaliseFlowInTransaction`), whoever runs it: the page,
+  Stripe's notice or the 5-minute check. The route then sends them; any it can't, the 5-minute schedule does. An undone
+  change owes none, and neither does a desk one.
+- **While its payment is waiting** the booking read (`customer/account-bookings.ts`) says `paymentOpen`, by the staff
+  page's own test, and offers nothing.
+- **What its order says.** The order holds the card's money only, as a desk payment's does, so a refund counts each part
+  once. What store credit and a gift card paid is on the change's record, and the order page, the confirmation email and
+  the booking's payments read it from there (`orders/order-view.ts`, `CHANGE_STORE_CREDIT_SQL`, `CHANGE_GIFT_CARD_SQL`; a
+  website change's only). An order that paid for add-ons alone says so (`addOnsOnly`), and `paidInAll` is what the
+  booking's orders come to together.
+- **Secrets.** Each press is on `pruneClientSecrets`' list (`server/http/idempotency.ts`), or its stored answer would keep
+  the payment's secret for 7 days.
+
+### Add-ons, and a guest (W92l, WQ195)
+
+Over `addGuestToBooking` (W20). An add-on is named by its Sanity id, 1 to 20 of each. Its price is the customer's own: a
+member's, a sale's. **Which are on add-on credits is the Worker's choice,** the checkout's own (`chooseAddonCredits`: Herd
+only, a whole line or none of it, the period's own credits before the bonus, only for a booking they attend). The press says
+how many credits it was shown, and any other number now is refused (`credits_changed`).
+
+A guest is their name, their email and the 18 or over tick, each refused by its own field in the checkout's words. Their
+price is a place in a public session, or what a private hire of one more costs more: £0 while its price covers the group. A
+full session, and a booking with as many people as one can have (6, or 10 private), are refused when quoted.
+
+The emails: the change's own order's confirmation (`order_confirmation`, none when nothing was paid), and the new guest's
+waiver link (`guest_waiver`, one a place ever). Only theirs: `queueOrderEmails` would invite the booking's other unsigned
+guests again.
+
+Tests: `customer/booking-changes-add.test.ts` (through the routes, in customer-changes.ts's harness: each price and credit
+case, each way to pay, the finish, each refusal in its words, the cut-off to the second, the limits, whose booking it is, the
+emails, what its order says, and the money given back by a later cancel), `bookings/website-flow.test.ts` (the emails
+whoever finishes it), `customer/account-bookings.test.ts` (the offers, `paymentOpen`, the payments), and the sweep's `w92l-`
+scenarios through the real routes (`testing/sweep/customer-change-presses.ts`). The sweep's price-paid check
+(`testing/replay/invariants.ts`) counts store credit and a gift card beside a card against the change's add-ons after the
+card, as refunds do (`bookings/money-left.ts`).

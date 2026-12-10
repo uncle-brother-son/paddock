@@ -14,7 +14,7 @@ import { finaliseFlowInTransaction, readFlow, undoFlowInTransaction } from '@/se
 import { reconcile } from '@/server/rules/orders/reconcile'
 import { STUCK_WORDS, stuckList } from '@/server/rules/orders/stuck-list'
 import { bea, ID, lapsedSeat, memberCredit, publicOnCard, seed, whileFailing } from '@/server/rules/testing/replay/scenarios'
-import { postFlowStep } from '@/server/rules/testing/sweep/flow-presses'
+import { finishOnTheReader, postFlowStep, type Pending } from '@/server/rules/testing/sweep/flow-presses'
 import { replay, startReplay, type ReplayEnvironment, type Scenario, type ScenarioContext } from '@/server/rules/testing/sweep/run'
 import { workerSide } from '@/server/rules/testing/sweep/worker'
 import { fakeStripeErrors, type FakeStripe } from '@/server/stripe/fake'
@@ -995,6 +995,49 @@ describe('finishing the payment (W92k): what Stripe says at each moment', () => 
       }
       expect(await stateOf(db)).toEqual(held)
       expect((await readFlow(db, payment.pendingId))?.status).toBe('pending')
+    })
+  })
+})
+
+describe("the emails a paid change owes (W92lmn, the W92k review's item 3): written with it, whoever finishes it, so a page that never comes back costs nobody theirs", () => {
+  const outbox = (db: Db) => db.query<{ key: string; recipient: string; order_id: string }>('SELECT key, recipient, order_id FROM email_outbox ORDER BY key')
+  const finishedBy: Record<string, (context: ScenarioContext, payment: Started) => Promise<unknown>> = {
+    'the page': (_context, payment) => finish(payment.pendingId, SAM),
+    'Stripe’s notice': (context, payment) => notify(context, payment.paymentIntentId),
+    'the 5-minute check': (context) => (minutesOn(20), runReconcile(context)),
+  }
+
+  it.each(Object.keys(finishedBy))('a guest and a towel, finished by %s: the confirmation and the guest’s waiver link, once each', async (who) => {
+    await run(`w92l-owed-${who}`, async (context) => {
+      const { db, stripe } = context
+      const payment = await started(context, ADD_GUEST)
+      // Nothing is owed while it waits: it may never be paid.
+      expect(await outbox(db)).toEqual([])
+      stripe.confirmCardPayment(payment.paymentIntentId)
+      await finishedBy[who]?.(context, payment)
+      const [order] = await ordersFor(db, payment.paymentIntentId)
+      const [guest] = await db.query<{ id: string }>('SELECT id FROM booking_guests WHERE booking_id = $1 AND guest_name = $2', [payment.bookingId, bea.guestName])
+      const owed = [
+        { key: `guest_waiver:${guest?.id}`, recipient: bea.guestEmail, order_id: order?.['id'] },
+        { key: `order_confirmation:${order?.['id']}`, recipient: 'sam@example.com', order_id: order?.['id'] },
+      ]
+      expect(await outbox(db)).toEqual(owed)
+      for (const again of Object.values(finishedBy)) await again(context, payment)
+      expect(await outbox(db)).toEqual(owed)
+    })
+  })
+
+  it('one given up owes nothing; nor does the desk’s own payment, on the reader or the saved card', async () => {
+    await run('w92l-owed-nothing', async (context) => {
+      const { call, db, stripe } = context
+      const payment = await started(context, ADD_GUEST)
+      stripe.declineCardPayment(payment.paymentIntentId)
+      await finish(payment.pendingId, SAM)
+      const atTheDesk = { bookingId: payment.bookingId, ...bea }
+      await finishOnTheReader(context, (await call('addBookingGuest', { ...atTheDesk, payment: { method: 'reader' } })) as Pending, true)
+      await call('addBookingGuest', { ...atTheDesk, guestName: 'Cy Guest', guestEmail: 'cy@example.com', payment: { method: 'card' } })
+      expect((await db.query<{ n: number }>('SELECT count(*)::int AS n FROM booking_guests WHERE booking_id = $1', [payment.bookingId]))[0]?.n).toBe(4)
+      expect(await outbox(db)).toEqual([])
     })
   })
 })

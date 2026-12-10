@@ -10,7 +10,8 @@ import type { Scenario, ScenarioContext } from './run'
  * W92k: a customer pays in the browser for a change to a booking they already have (Settle, Move, Add Guest), a scenario
  * for each way it ends. Every press is made as the website will make it:
  *
- * - the change itself by its rule, the customer as the actor, as W92l to W92n's routes will call it (they don't exist yet);
+ * - the change itself by its rule, the customer as the actor, as its route calls it (each change through its own route:
+ *   customer-change-presses.ts, W92lmn);
  * - the finish through its own route, signed in as the customer;
  * - Stripe's notice through the webhook's own route, signed;
  * - the 5-minute check by reconcile, as the schedule runs it.
@@ -22,8 +23,8 @@ import type { Scenario, ScenarioContext } from './run'
  * loads none of them. The file that sweeps these mocks the sign-in (sweep-website-flows.test.ts: the token is the login's id).
  */
 
-type Who = 'sam' | 'mo'
-const LOGIN: Readonly<Record<Who, string>> = { sam: '33000000-0000-4000-8000-00000000e301', mo: '33000000-0000-4000-8000-00000000e302' }
+export type Who = 'sam' | 'mo'
+export const LOGIN: Readonly<Record<Who, string>> = { sam: '33000000-0000-4000-8000-00000000e301', mo: '33000000-0000-4000-8000-00000000e302' }
 /** Asked when a press or a scenario runs, never while this file loads: worker.ts loads it, and the seed's ids load worker.ts. */
 const recordOf = (who: Who): string => (who === 'sam' ? ID.customer : ID.member)
 const WEBHOOK_SECRET = 'whsec_w92k_sweep'
@@ -31,7 +32,7 @@ const WEBHOOK_SECRET = 'whsec_w92k_sweep'
 /** The answer a page gets to a refused press: its code, its words and its details, as the route would send them. */
 const refusal = (err: ApiError) => ({ refused: { code: err.code, message: err.message, details: err.details } })
 
-/** The customer's press on their booking, as W92l to W92n's routes will make it. */
+/** The customer's press on their booking, as its route makes it. */
 async function pressTheChange(db: Db, stripe: FakeStripe, action: string, params: Record<string, unknown>): Promise<unknown> {
   const { as, bookingId, payWith, switchedOff, ...input } = params as { as: Who; bookingId: string; payWith?: 'card' | 'saved_card'; switchedOff?: boolean } & Record<string, unknown>
   const options = {
@@ -103,10 +104,10 @@ function held(answer: unknown): Held {
   if (!payment) throw new Error(`The press answered no payment: ${JSON.stringify(answer)}`)
   return payment
 }
-const minutesLater = (minutes: number) => vi.setSystemTime(Date.now() + minutes * 60_000)
+export const minutesLater = (minutes: number) => vi.setSystemTime(Date.now() + minutes * 60_000)
 
 /** The seed, with Sam's and Mo's website logins. `auth.users` is Supabase's own: the replay's truncate leaves it. */
-const signedIn =
+export const signedIn =
   (more?: (db: Db) => Promise<unknown>): Scenario['seed'] =>
   async (db, stripe) => {
     await seed(db, stripe)

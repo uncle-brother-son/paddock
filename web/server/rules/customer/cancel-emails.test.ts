@@ -541,7 +541,7 @@ describe("W92f (the W92a report's 9): the booking after a cancel says what came 
       expect((await bookingPage(bookingId)).cameBack).toBeNull()
       expect((await cancelBooking(bookingId, 45)).body.data).toMatchObject({ cancelled: true, storeCreditRefunded: 45 })
       const page = await bookingPage(bookingId)
-      expect([page.tag, page.offers, page.cameBack]).toEqual(['cancelled', { move: false, cancel: false, addOns: false }, { storeCredit: '45.00', credit: null, addOnCredits: 0 }])
+      expect([page.tag, page.offers, page.cameBack]).toEqual(['cancelled', { move: false, cancel: false, addOns: false, addGuest: false }, { storeCredit: '45.00', credit: null, addOnCredits: 0 }])
     })
   })
 

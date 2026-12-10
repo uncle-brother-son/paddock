@@ -36,9 +36,11 @@ export const UPCOMING_BOOKING: CustomerBookingDetail = {
     { holder: false, name: 'Jim Test', email: 'jim@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: false, guestId: 'guest-2', resendWaiver: true },
   ],
   // WQ197: Bob's place on the order's credit beside its money ("£18 + 1 session credit").
-  payments: [{ orderId: 'order-1', orderNumber: 'PAD-10482', amount: '18.00', paidWith: ['card'], card: VISA, sessionCredits: 1, addOnCredits: 0 }],
+  payments: [{ orderId: 'order-1', orderNumber: 'PAD-10482', amount: '18.00', paidWith: ['card'], card: VISA, sessionCredits: 1, addOnCredits: 0, addOnsOnly: false }],
+  paidInAll: { amount: '18.00', sessionCredits: 1, addOnCredits: 0 },
   cutoffs: { moveOrCancel: '2026-11-11T08:00:00+00:00', addOns: '2026-11-12T06:00:00+00:00' },
-  offers: { move: true, cancel: true, addOns: true },
+  offers: { move: true, cancel: true, addOns: true, addGuest: true },
+  paymentOpen: false,
   cameBack: null,
   cancelClosed: null,
 }
@@ -72,8 +74,8 @@ export const PAST_BOOKING: CustomerBookingDetail = {
     { holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '15.00', paidBy: 'membership_credit', waiverSigned: true, guestId: 'guest-3', resendWaiver: false },
     { holder: false, name: 'Jim Test', email: 'jim@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: true, guestId: 'guest-4', resendWaiver: false },
   ],
-  payments: [{ orderId: 'order-3', orderNumber: 'PAD-10315', amount: '18.00', paidWith: ['card'], card: VISA, sessionCredits: 1, addOnCredits: 0 }],
-  offers: { move: false, cancel: false, addOns: false },
+  payments: [{ orderId: 'order-3', orderNumber: 'PAD-10315', amount: '18.00', paidWith: ['card'], card: VISA, sessionCredits: 1, addOnCredits: 0, addOnsOnly: false }],
+  offers: { move: false, cancel: false, addOns: false, addGuest: false },
 }
 
 /**
@@ -90,7 +92,8 @@ export const CREDIT_ONLY_BOOKING: CustomerBookingDetail = {
   addons: [],
   paid: { money: '0.00', credits: 1 },
   places: [{ holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '0.00', paidBy: 'session_pass_credit', waiverSigned: true, guestId: 'guest-6', resendWaiver: false }],
-  payments: [{ orderId: 'order-9', orderNumber: 'PAD-10491', amount: '0.00', paidWith: [], card: null, sessionCredits: 1, addOnCredits: 0 }],
+  payments: [{ orderId: 'order-9', orderNumber: 'PAD-10491', amount: '0.00', paidWith: [], card: null, sessionCredits: 1, addOnCredits: 0, addOnsOnly: false }],
+  paidInAll: { amount: '0.00', sessionCredits: 1, addOnCredits: 0 },
 }
 
 /**
@@ -111,9 +114,10 @@ export const CANCELLED_BOOKING: CustomerBookingDetail = {
   calendar: null,
   places: [{ holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '25.00', paidBy: 'paid', waiverSigned: true, guestId: 'guest-7', resendWaiver: false }],
   payments: [
-    { orderId: 'order-4', orderNumber: 'PAD-10501', amount: '25.00', paidWith: ['store_credit', 'card'], card: { brand: 'mastercard', last4: '4444', wallet: null }, sessionCredits: 0, addOnCredits: 0 },
+    { orderId: 'order-4', orderNumber: 'PAD-10501', amount: '25.00', paidWith: ['store_credit', 'card'], card: { brand: 'mastercard', last4: '4444', wallet: null }, sessionCredits: 0, addOnCredits: 0, addOnsOnly: false },
   ],
-  offers: { move: false, cancel: false, addOns: false },
+  paidInAll: { amount: '25.00', sessionCredits: 0, addOnCredits: 0 },
+  offers: { move: false, cancel: false, addOns: false, addGuest: false },
   cameBack: { storeCredit: '25.00', credit: null, addOnCredits: 0 },
 }
 
@@ -127,7 +131,7 @@ export const JUST_CANCELLED_BOOKING: CustomerBookingDetail = {
   tag: 'cancelled',
   calendar: null,
   places: UPCOMING_BOOKING.places.map((place) => ({ ...place, resendWaiver: false })),
-  offers: { move: false, cancel: false, addOns: false },
+  offers: { move: false, cancel: false, addOns: false, addGuest: false },
   cameBack: { storeCredit: '18.00', credit: 'membership_credit', addOnCredits: 0 },
 }
 
@@ -135,13 +139,13 @@ export const JUST_CANCELLED_BOOKING: CustomerBookingDetail = {
  * W92f: UPCOMING_BOOKING read again once less than 24 hours are left (the popup's quote said so): Cancel is no longer
  * offered; add-ons still are, up to 2 hours before. W92fg2 (WQ218): the Worker says why (its 24 hours alone).
  */
-export const INSIDE_24_HOURS_BOOKING: CustomerBookingDetail = { ...UPCOMING_BOOKING, offers: { move: false, cancel: false, addOns: true }, cancelClosed: 'within_24_hours' }
+export const INSIDE_24_HOURS_BOOKING: CustomerBookingDetail = { ...UPCOMING_BOOKING, offers: { move: false, cancel: false, addOns: true, addGuest: true }, cancelClosed: 'within_24_hours' }
 
 /**
  * W92fg2: UPCOMING_BOOKING checked in on the day (not drawn): nothing more is offered, and the Worker gives no reason
  * (WQ218's note is for the cut-off alone).
  */
-export const CHECKED_IN_BOOKING: CustomerBookingDetail = { ...UPCOMING_BOOKING, offers: { move: false, cancel: false, addOns: false }, cancelClosed: null }
+export const CHECKED_IN_BOOKING: CustomerBookingDetail = { ...UPCOMING_BOOKING, offers: { move: false, cancel: false, addOns: false, addGuest: false }, cancelClosed: null }
 
 /** Not drawn (G8): a booking waiting for a payment (its membership's renewal failed), with its pay-by time. */
 export const PAYMENT_NEEDED_BOOKING: CustomerBookingDetail = {
@@ -157,8 +161,9 @@ export const PAYMENT_NEEDED_BOOKING: CustomerBookingDetail = {
   payBy: '2026-11-12T12:00:00+00:00',
   calendar: calendar('booking-booking-5', 'Contrast Therapy', '2026-11-15T10:00:00+00:00', '2026-11-15T11:00:00+00:00'),
   places: [{ holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '15.00', paidBy: 'membership_credit', waiverSigned: true, guestId: 'guest-8', resendWaiver: false }],
-  payments: [{ orderId: 'order-5', orderNumber: 'PAD-10490', amount: '0.00', paidWith: [], card: null, sessionCredits: 1, addOnCredits: 0 }],
-  offers: { move: false, cancel: false, addOns: false },
+  payments: [{ orderId: 'order-5', orderNumber: 'PAD-10490', amount: '0.00', paidWith: [], card: null, sessionCredits: 1, addOnCredits: 0, addOnsOnly: false }],
+  paidInAll: { amount: '0.00', sessionCredits: 1, addOnCredits: 0 },
+  offers: { move: false, cancel: false, addOns: false, addGuest: false },
 }
 
 /** A list's card is the booking less what only its page shows, field by field as the list read's contract has them. */

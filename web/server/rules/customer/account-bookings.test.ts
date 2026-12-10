@@ -282,10 +282,11 @@ describe('W92a: GET bookings and GET bookings/:id', () => {
     // The order also sold a £25 product: only this booking's £15 place and £3 towel are its payment here, with Sam's
     // place on a membership credit ("£18 + 1 session credit", WQ197).
     expect(detail.payments).toEqual([
-      { orderId: firstOrder, orderNumber: await numberOf(firstOrder), amount: '18.00', paidWith: ['card'], card: { brand: 'visa', last4: '1234', wallet: null }, sessionCredits: 1, addOnCredits: 0 },
+      { orderId: firstOrder, orderNumber: await numberOf(firstOrder), amount: '18.00', paidWith: ['card'], card: { brand: 'visa', last4: '1234', wallet: null }, sessionCredits: 1, addOnCredits: 0, addOnsOnly: false },
     ])
+    expect(detail.paidInAll).toEqual({ amount: '18.00', sessionCredits: 1, addOnCredits: 0 })
     expect(detail.cutoffs).toEqual({ moveOrCancel: '2026-11-11T08:00:00+00:00', addOns: '2026-11-12T06:00:00+00:00' })
-    expect(detail.offers).toEqual({ move: true, cancel: true, addOns: true })
+    expect(detail.offers).toEqual({ move: true, cancel: true, addOns: true, addGuest: true })
     expect(customerBookingDetailSchema.safeParse(detail).success).toBe(true)
   })
 
@@ -300,8 +301,9 @@ describe('W92a: GET bookings and GET bookings/:id', () => {
         card: { brand: 'mastercard', last4: '4444', wallet: 'apple_pay' },
         sessionCredits: 0,
         addOnCredits: 0,
+        addOnsOnly: false,
       },
-      { orderId: laterDesk, orderNumber: await numberOf(laterDesk), amount: '20.00', paidWith: ['cash'], card: null, sessionCredits: 0, addOnCredits: 0 },
+      { orderId: laterDesk, orderNumber: await numberOf(laterDesk), amount: '20.00', paidWith: ['cash'], card: null, sessionCredits: 0, addOnCredits: 0, addOnsOnly: false },
     ])
     await db.query("UPDATE orders SET payment_status = 'refunded' WHERE id = $1", [laterDesk])
     try {
@@ -337,14 +339,55 @@ describe('W92a: GET bookings and GET bookings/:id', () => {
 
   it('L-A17: a cancelled booking opens tagged Cancelled, with what it held and nothing to offer', async () => {
     const detail = data(await bookingAs(cancelledAhead, SAM))
-    expect([detail.tag, detail.addons.length, detail.paid, detail.calendar, detail.offers]).toEqual(['cancelled', 1, { money: '23.00', credits: 0 }, null, { move: false, cancel: false, addOns: false }])
+    expect([detail.tag, detail.addons.length, detail.paid, detail.calendar, detail.offers]).toEqual(['cancelled', 1, { money: '23.00', credits: 0 }, null, { move: false, cancel: false, addOns: false, addGuest: false }])
   })
 
   it('offers (the first cut): none once checked in or at Payment needed; a private booking is never moved online (L-A19)', async () => {
-    expect(data(await bookingAs(checkedIn, SAM)).offers).toEqual({ move: false, cancel: false, addOns: false })
-    expect(data(await bookingAs(paymentNeeded, SAM)).offers).toEqual({ move: false, cancel: false, addOns: false })
+    expect(data(await bookingAs(checkedIn, SAM)).offers).toEqual({ move: false, cancel: false, addOns: false, addGuest: false })
+    expect(data(await bookingAs(paymentNeeded, SAM)).offers).toEqual({ move: false, cancel: false, addOns: false, addGuest: false })
     const hire = data(await bookingAs(privately, SAM))
-    expect([hire.type, hire.offers]).toEqual(['private', { move: false, cancel: true, addOns: true }])
+    expect([hire.type, hire.offers]).toEqual(['private', { move: false, cancel: true, addOns: true, addGuest: true }])
+  })
+
+  it('W92lmn (WQ195): Add Guest goes once the booking has as many people as one can: 6 in a public session, 10 in a private', async () => {
+    for (const [id, most] of [
+      [upcoming, 6],
+      [privately, 10],
+    ] as const) {
+      const [was] = await db.query<{ party_size: number }>('SELECT party_size FROM bookings WHERE id = $1', [id])
+      try {
+        await db.query('UPDATE bookings SET party_size = $2 WHERE id = $1', [id, most - 1])
+        expect([most - 1, data(await bookingAs(id, SAM)).offers.addGuest]).toEqual([most - 1, true])
+        await db.query('UPDATE bookings SET party_size = $2 WHERE id = $1', [id, most])
+        // The add-ons are still offered: they need no place.
+        expect([most, data(await bookingAs(id, SAM)).offers]).toMatchObject([most, { addOns: true, addGuest: false }])
+      } finally {
+        await db.query('UPDATE bookings SET party_size = $2 WHERE id = $1', [id, was?.party_size ?? 1])
+      }
+    }
+  })
+
+  it('W92lmn (the W92k review’s item 4): while a payment is open on a booking the read says so and offers nothing, whoever is taking it; settled, it offers what it did', async () => {
+    const offered = data(await bookingAs(later, SAM))
+    expect([offered.paymentOpen, offered.offers]).toEqual([false, { move: true, cancel: true, addOns: true, addGuest: true }])
+    for (const method of ['website', 'reader', 'card']) {
+      const id = await insert(db, 'pending_reader_payments', { flow: 'add_guest', record_id: later, expected_amount: '5.00', snapshot: JSON.stringify({ worker: true, customer_id: sam, description: 'x', method }) })
+      const waiting = data(await bookingAs(later, SAM))
+      expect([method, waiting.paymentOpen, waiting.offers, waiting.cancelClosed]).toEqual([method, true, { move: false, cancel: false, addOns: false, addGuest: false }, null])
+      for (const status of ['finalised', 'cancelled']) {
+        await db.query('UPDATE pending_reader_payments SET status = $2 WHERE id = $1', [id, status])
+        expect([method, status, data(await bookingAs(later, SAM)).paymentOpen]).toEqual([method, status, false])
+      }
+    }
+    // Less than 24 hours to go, the note about Cancel waits for the payment too: what they can do is not known yet.
+    at('2026-11-12T07:59:00Z')
+    const closed = data(await bookingAs(upcoming, SAM)).cancelClosed
+    await insert(db, 'pending_reader_payments', { flow: 'settle', record_id: upcoming, expected_amount: '5.00', snapshot: JSON.stringify({ worker: true, customer_id: sam, description: 'x', method: 'website' }) })
+    try {
+      expect([closed, data(await bookingAs(upcoming, SAM)).cancelClosed]).toEqual(['within_24_hours', null])
+    } finally {
+      await db.query("UPDATE pending_reader_payments SET status = 'cancelled' WHERE record_id = $1", [upcoming])
+    }
   })
 
   it('L-A1, R12: no staff field in either answer: no notes, cancel reasons, Stripe ids, staff names or emails, dates of birth, money owed, or the account email', async () => {
@@ -379,15 +422,15 @@ describe('W92a: the cut-offs, L-A3 and L-A19 (a 23:30 session, both clock change
     at('2026-10-24T07:30:00Z') // 08:30 BST Saturday: a wall-clock count would already have closed at 08:00.
     const detail = data(await bookingAs(autumn, SAM))
     expect(detail.cutoffs).toEqual({ moveOrCancel: '2026-10-24T09:00:00+01:00', addOns: '2026-10-25T06:00:00+00:00' })
-    expect(detail.offers).toEqual({ move: true, cancel: true, addOns: true })
+    expect(detail.offers).toEqual({ move: true, cancel: true, addOns: true, addGuest: true })
     at('2026-10-24T08:00:00Z') // exactly 24 real hours before: still open, as the website cancel's own test says
-    expect(data(await bookingAs(autumn, SAM)).offers).toEqual({ move: true, cancel: true, addOns: true })
+    expect(data(await bookingAs(autumn, SAM)).offers).toEqual({ move: true, cancel: true, addOns: true, addGuest: true })
     at('2026-10-24T08:00:01Z')
-    expect(data(await bookingAs(autumn, SAM)).offers).toEqual({ move: false, cancel: false, addOns: true })
+    expect(data(await bookingAs(autumn, SAM)).offers).toEqual({ move: false, cancel: false, addOns: true, addGuest: true })
     at('2026-10-25T06:00:00Z')
-    expect(data(await bookingAs(autumn, SAM)).offers.addOns).toBe(true)
+    expect(data(await bookingAs(autumn, SAM)).offers).toMatchObject({ addOns: true, addGuest: true })
     at('2026-10-25T06:00:01Z')
-    expect(data(await bookingAs(autumn, SAM)).offers.addOns).toBe(false)
+    expect(data(await bookingAs(autumn, SAM)).offers).toMatchObject({ addOns: false, addGuest: false })
   })
 
   it('the spring change: 08:00 on Sunday 28 March 2027 (BST) closes at 07:00 GMT on the Saturday, and add-ons at 06:00 BST', async () => {
@@ -396,7 +439,7 @@ describe('W92a: the cut-offs, L-A3 and L-A19 (a 23:30 session, both clock change
     expect(detail.cutoffs).toEqual({ moveOrCancel: '2027-03-27T07:00:00+00:00', addOns: '2027-03-28T06:00:00+01:00' })
     expect(detail.offers.cancel).toBe(true)
     at('2027-03-27T07:30:00Z') // 07:30 GMT Saturday: a wall-clock count (08:00) would still be open.
-    expect(data(await bookingAs(spring, SAM)).offers).toEqual({ move: false, cancel: false, addOns: true })
+    expect(data(await bookingAs(spring, SAM)).offers).toEqual({ move: false, cancel: false, addOns: true, addGuest: true })
     at('2027-03-28T05:00:00Z')
     expect(data(await bookingAs(spring, SAM)).offers.addOns).toBe(true)
     at('2027-03-28T05:00:01Z')
@@ -513,7 +556,7 @@ describe('WQ197: each payment names the credits its order used for the booking',
 
   it('a booking paid only with a credit: its order took no money and used 1 session credit (as live PAD-10055)', async () => {
     const detail = data(await bookingAs(creditOnly, SAM))
-    expect(detail.payments).toEqual([{ orderId: creditOrder, orderNumber: await numberOf(creditOrder), amount: '0.00', paidWith: [], card: null, sessionCredits: 1, addOnCredits: 0 }])
+    expect(detail.payments).toEqual([{ orderId: creditOrder, orderNumber: await numberOf(creditOrder), amount: '0.00', paidWith: [], card: null, sessionCredits: 1, addOnCredits: 0, addOnsOnly: false }])
     expect(customerBookingDetailSchema.safeParse(detail).success).toBe(true)
   })
 
@@ -533,6 +576,29 @@ describe('WQ197: each payment names the credits its order used for the booking',
     ])
     // The card counts what the booking holds: the two towels on the first order and the one on no order.
     expect(detail.paid).toEqual({ money: '26.00', credits: 3 })
+  })
+
+  it('W92lmn (Figma 1399:34519): an order for add-ons alone is said to be, one that paid for a place never; and what the orders come to together, for “Total paid”', async () => {
+    const towels = data(await bookingAs(addOnCredits, SAM))
+    // The first order paid for Sam's place and its towels; the desk's, for a towel alone.
+    expect(towels.payments.map((paid) => [paid.orderId, paid.addOnsOnly])).toEqual([
+      [towelsOrder, false],
+      [deskTowelOrder, true],
+    ])
+    expect(towels.paidInAll).toEqual({ amount: '26.00', sessionCredits: 0, addOnCredits: 3 })
+    // Ann's order, made later at the desk, paid for a place: it isn't an add-ons order.
+    const people = data(await bookingAs(passAndMoney, SAM))
+    expect([people.payments.map((paid) => paid.addOnsOnly), people.paidInAll]).toEqual([[false, false], { amount: '40.00', sessionCredits: 1, addOnCredits: 0 }])
+  })
+
+  it('W92lmn: what was paid in all is what its orders took, never what the booking is worth now (a cheaper move gave £5 back)', async () => {
+    await db.query("UPDATE bookings SET price_paid = '35.00' WHERE id = $1", [passAndMoney])
+    try {
+      const moved = data(await bookingAs(passAndMoney, SAM))
+      expect([moved.paid.money, moved.paidInAll.amount, moved.payments.map((paid) => paid.amount)]).toEqual(['35.00', '40.00', ['20.00', '20.00']])
+    } finally {
+      await db.query("UPDATE bookings SET price_paid = '40.00' WHERE id = $1", [passAndMoney])
+    }
   })
 
   it("the contracts: a session booking's payment with a field they don't name is refused; an event booking's payment has no credits", async () => {

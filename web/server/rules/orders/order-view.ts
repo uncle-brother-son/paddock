@@ -26,6 +26,9 @@
 //
 // WQ199 (a W92b follow-up): a private hire's booking says its price as a whole (`hirePrice`, its booking lines on the
 // order that made it), as its places carry none.
+//
+// W92lmn: the order of a change its customer paid for online says what their store credit and gift card paid too
+// (CHANGE_STORE_CREDIT_SQL), though the order itself holds the card's money alone.
 import 'server-only'
 import type { OrderView, OrderViewOutput } from '@/contracts'
 import type { Queryable } from '@/server/db'
@@ -60,6 +63,18 @@ export const ORDER_GIFT_CARDS_TAKEN_SQL = 'COALESCE((SELECT sum(r.amount_used) F
 export const ORDER_TOTAL_PAID_SQL = 'GREATEST(o.order_total - COALESCE(o.discount_amount, 0) - sums.store_credit - sums.gift_cards, 0)::numeric(10,2)'
 
 /**
+ * W92lmn: what a booking change its customer paid for online (bookings/website-flow.ts) took beside the card, read from
+ * the change's own record by its payment. Its order (`o`) holds the card's money alone, as a desk payment's does, and its
+ * store credit and gift card are recorded against the booking (reader-flow.ts, finaliseFlowInTransaction), so the refund
+ * figures count each once. £0.00 on every other order: one that needed no card holds all of its own money. The order
+ * page, its email and the booking's payments (customer/account-bookings.ts) add these, so each says all that was paid.
+ */
+const changePaidSql = (part: string): string =>
+  `COALESCE((SELECT ${part} FROM pending_reader_payments f WHERE f.payment_intent_id = o.stripe_payment_intent_id AND f.snapshot->>'method' = 'website' LIMIT 1), 0)::numeric(10,2)`
+export const CHANGE_STORE_CREDIT_SQL = changePaidSql("(f.snapshot->>'store_credit_amount')::numeric")
+export const CHANGE_GIFT_CARD_SQL = changePaidSql("(f.snapshot->'gift_card'->>'amount')::numeric")
+
+/**
  * W92b: whether the order `orderId` made the booking `bookingId` (SQL expressions): it has the booking's first booking
  * line, as the account's booking payments count a booking's credits (WQ197). A later order with a booking line for it
  * paid towards it (at the Paddock: Add Guest, a payment taken by card, a move to a dearer session).
@@ -89,15 +104,17 @@ sums AS (
     COALESCE((SELECT sum(l.line_total) FROM order_line_items l WHERE l.order_id = o.id AND l.item_type = 'postage'), 0)::numeric(10,2) AS postage,
     (SELECT count(*) FROM order_line_items l WHERE l.order_id = o.id AND l.item_type = 'postage') > 0 AS has_postage,
     ${ORDER_STORE_CREDIT_TAKEN_SQL} AS store_credit,
-    ${ORDER_GIFT_CARDS_TAKEN_SQL} AS gift_cards
+    ${ORDER_GIFT_CARDS_TAKEN_SQL} AS gift_cards,
+    ${CHANGE_STORE_CREDIT_SQL} AS change_store_credit,
+    ${CHANGE_GIFT_CARD_SQL} AS change_gift_card
   FROM o
 )
 SELECT o.id, 'PAD-' || o.order_number AS order_number, o.payment_status, ${utcIso('o.created_at')} AS placed_at,
        o.promo_code, COALESCE(o.discount_amount, 0)::numeric(10,2)::text AS discount, o.shipping_address, o.reader_payment->'card' AS card,
        c.first_name, c.email, c.saved_card_brand, c.saved_card_last4,
-       (o.order_total - sums.postage)::numeric(10,2)::text AS subtotal,
+       (o.order_total - sums.postage + sums.change_store_credit + sums.change_gift_card)::numeric(10,2)::text AS subtotal,
        CASE WHEN sums.has_postage THEN sums.postage::text END AS postage,
-       sums.store_credit::text AS store_credit,
+       (sums.store_credit + sums.change_store_credit)::numeric(10,2)::text AS store_credit,
        ${ORDER_TOTAL_PAID_SQL}::text AS total_paid,
        (SELECT a.details->'postage'->>'method' FROM audit_log a
          WHERE a.action = 'order.create' AND a.entity_type = 'order' AND a.entity_id = o.id::text
@@ -132,12 +149,23 @@ interface OrderRow {
   paid_by: 'card' | 'cash' | null
 }
 
-/** The gift cards that paid, by the last four of their codes (L12), in the order they were used. */
+/**
+ * The gift cards that paid, by the last four of their codes (L12), in the order they were used. W92lmn: or the one a
+ * booking change took beside the card, from the change's record (CHANGE_GIFT_CARD_SQL).
+ */
 const GIFT_CARDS_USED_SQL = `
-SELECT right(gc.code, 4) AS last4, r.amount_used::text AS amount
-  FROM gift_card_redemptions r JOIN gift_cards gc ON gc.id = r.gift_card_id
- WHERE r.order_id = $1::uuid
- ORDER BY r.redeemed_at, r.id`
+SELECT used.last4, used.amount FROM (
+  SELECT right(gc.code, 4) AS last4, r.amount_used::text AS amount, r.redeemed_at AS at, r.id
+    FROM gift_card_redemptions r JOIN gift_cards gc ON gc.id = r.gift_card_id
+   WHERE r.order_id = $1::uuid
+  UNION ALL
+  SELECT right(gc.code, 4), ${CHANGE_GIFT_CARD_SQL}::text, f.created_at, f.id
+    FROM orders o
+    JOIN pending_reader_payments f ON f.payment_intent_id = o.stripe_payment_intent_id AND f.snapshot->>'method' = 'website'
+    JOIN gift_cards gc ON gc.id = (f.snapshot->'gift_card'->>'gift_card_id')::uuid
+   WHERE o.id = $1::uuid
+) used
+ ORDER BY used.at, used.id`
 
 /**
  * The order's products and gift cards bought, in basket order. W92b: a physical gift card is fulfilled once staff mark
@@ -208,14 +236,17 @@ SELECT a.name, a.sanity_addon_id, l.quantity, l.line_total::text AS price, (l.re
  * order made it, so its places are shown. W92b: the order that made a booking is the one with its first booking line
  * (as the account's booking payments say, WQ197); a later order with a booking line for it (at the Paddock: Add Guest,
  * a payment taken by card, a move to a dearer session) paid `paid_towards` it, and shows no places (they, and their
- * credits, are the making order's).
+ * credits, are the making order's). W92lmn: a change paid for online adds one thing at a time, so what its store credit
+ * and gift card paid is the booking line's too when it has one (a guest, a move, a booking paid for); add-ons alone have
+ * none, and say their own whole prices.
  */
 const BOOKINGS_SQL = `
 SELECT b.id, st.name, st.sanity_service_type_id, st.booking_type, ${londonIso('s.start_time')} AS starts_at, ${londonIso('s.end_time')} AS ends_at,
        (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes, sb.name AS band, b.party_size, b.status,
        (b.status <> 'cancelled' AND s.start_time > ${LONDON_WALL_CLOCK_NOW_SQL}) AS upcoming,
        ${orderMadeBookingSql('$1::uuid', 'b.id')} AS own,
-       (SELECT sum(l.line_total)::numeric(10,2)::text FROM order_line_items l
+       (SELECT (sum(l.line_total) + max(${CHANGE_STORE_CREDIT_SQL}) + max(${CHANGE_GIFT_CARD_SQL}))::numeric(10,2)::text
+          FROM order_line_items l JOIN orders o ON o.id = l.order_id
          WHERE l.order_id = $1::uuid AND l.booking_id = b.id AND l.item_type = 'booking') AS booking_lines_total
   FROM bookings b
   JOIN sessions s ON s.id = b.session_id

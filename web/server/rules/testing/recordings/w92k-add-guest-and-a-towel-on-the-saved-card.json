@@ -343,6 +343,51 @@
       "removed": [],
       "tied": 0
     },
+    "email_outbox": {
+      "added": [
+        {
+          "id": "email_outbox#1",
+          "key": "guest_waiver:booking_guests#3",
+          "kind": "guest_waiver",
+          "order_id": "orders#2",
+          "subject_id": "booking_guests#3",
+          "recipient": "bea@example.com",
+          "details": {
+            "row": "guest"
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#2",
+          "key": "order_confirmation:orders#2",
+          "kind": "order_confirmation",
+          "order_id": "orders#2",
+          "subject_id": "orders#2",
+          "recipient": "sam@example.com",
+          "details": {},
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 2
+    },
     "order_line_items": {
       "added": [
         {

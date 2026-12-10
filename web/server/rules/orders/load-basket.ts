@@ -1,6 +1,7 @@
 import 'server-only'
 import type { BasketQuoteInput, EventQuotePlace } from '@/contracts'
 import type { Queryable, SqlParam } from '@/server/db'
+import { ownAddonMembershipSql } from '@/server/rules/credits/addon-credits'
 import type { PromoCodeRow } from '@/server/rules/promo/promo-codes'
 import { basketLists } from './basket-lists'
 import { MAX_GUESTS_PER_PRIVATE_BOOKING } from './guest-validation'
@@ -384,16 +385,7 @@ SELECT
    LIMIT 1) AS own_membership,
 
   -- W92c2a (the W92c2 review's should-fix 4): the live Herd membership with the most add-on credits to spend.
-  (SELECT jsonb_build_object('id', cm.id, 'is_herd', cm.is_herd,
-            'addon_credits_remaining', cm.addon_credits_remaining, 'bonus_addon_credits', cm.bonus_addon_credits,
-            'addons_included', mp.addons_included)
-   FROM customer_memberships cm
-   JOIN membership_plans mp ON mp.id = cm.plan_id
-   WHERE $3::boolean AND cm.customer_id = $1::uuid AND cm.subscription_status = 'active'
-     AND (cm.cancel_effective_date IS NULL OR cm.cancel_effective_date >= (SELECT today FROM london))
-     AND cm.is_herd
-   ORDER BY cm.addon_credits_remaining + cm.bonus_addon_credits DESC, cm.created_at DESC, cm.id
-   LIMIT 1) AS own_addon_membership,
+  ${ownAddonMembershipSql({ customer: '$1::uuid', today: '(SELECT today FROM london)', when: '$3::boolean' })} AS own_addon_membership,
 
   (SELECT jsonb_agg(jsonb_build_object(
             'id', csp.id, 'sessions_remaining', csp.sessions_remaining, 'expiry_date', csp.expiry_date::text,

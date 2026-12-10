@@ -38,15 +38,21 @@
 // W92fg2 (WQ218): when the only reason Cancel isn't offered is that the cut-off has passed, the read says so
 // (`cancelClosed`, in the website cancel's own reason: `within_24_hours`, `after_cutoff`), by the same first cut as the
 // offer: the page says why, with no clock of its own.
+//
+// W92lmn (the W92k review's item 4): while a payment is open on a booking (the staff page's own test, the G read's
+// `readerPaymentOpenMessage`) the read says so (`paymentOpen`) and offers nothing, as every change is refused until it
+// settles. Add Guest (WQ195) is offered beside the add-ons, and both close by the changes' own hours (customer-change.ts).
 import 'server-only'
 import type { CustomerBooking, CustomerBookingDetail, CustomerBookingsOutput, CustomerEventBooking, CustomerEventBookingDetail, CustomerEventBookingsOutput } from '@/contracts'
 import type { Queryable } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import { isUuid } from '@/server/rules/admin/locks'
 import { addonLinesOfBookings, getBookingDetail, getBookingRow, guestsOfBookings, listBookings, type BookingReader } from '@/server/rules/bookings/admin'
+import { CHANGE_CLOSES_HOURS } from '@/server/rules/bookings/customer-change'
 import { BOOKING_CANCELLED, BOOKING_CANCELLED_CREDIT } from '@/server/rules/bookings/refunds'
 import { EXTRA_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
-import { calendarFacts, ORDER_PAID_BY_CARD_SQL } from '@/server/rules/orders/order-view'
+import { MAX_GUESTS_PER_PRIVATE_BOOKING, MAX_GUESTS_PER_PUBLIC_BOOKING } from '@/server/rules/orders/guest-validation'
+import { calendarFacts, CHANGE_GIFT_CARD_SQL, CHANGE_STORE_CREDIT_SQL, ORDER_PAID_BY_CARD_SQL } from '@/server/rules/orders/order-view'
 import { londonIso } from '@/server/rules/shop/events'
 import { LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
 import { startsWithinRealHours } from '@/server/rules/time/london-time'
@@ -69,7 +75,7 @@ export const londonIsoOfMoment = (moment: string): string =>
 
 /** The hours before a session's real start that moving or cancelling online, and adding add-ons, close (L-A3). */
 export const MOVE_OR_CANCEL_HOURS = 24
-export const ADD_ONS_HOURS = 2
+export const ADD_ONS_HOURS = CHANGE_CLOSES_HOURS.add_ons
 
 const notFound = (words: string): ApiError => new ApiError('NOT_FOUND', words, { details: { reason: 'booking_not_found' } })
 
@@ -133,10 +139,12 @@ interface BookingFacts {
  * How an order (`o`) was paid, as booleans in the club's payment order, and its card as the website's payment recorded
  * it. A card is any card payment (the website's, the saved card at the desk, the card reader: W91a's test, as
  * orders/order-detail.ts); cash is an order recorded as cash. W92b: the card test is the order read's own
- * (orders/order-view.ts), so the account's order page and a booking's payments say a card the same way.
+ * (orders/order-view.ts), so the account's order page and a booking's payments say a card the same way. W92lmn: and what
+ * a change paid for online took beside its card.
  */
-const PAID_WITH_COLUMNS_SQL = `EXISTS (SELECT 1 FROM store_credit_transactions sct WHERE sct.order_id = o.id AND sct.reason = 'redemption' AND sct.amount < 0) AS store_credit,
-       EXISTS (SELECT 1 FROM gift_card_redemptions gcr WHERE gcr.order_id = o.id AND gcr.amount_used > 0) AS gift_card,
+const PAID_WITH_COLUMNS_SQL = `(EXISTS (SELECT 1 FROM store_credit_transactions sct WHERE sct.order_id = o.id AND sct.reason = 'redemption' AND sct.amount < 0)
+        OR ${CHANGE_STORE_CREDIT_SQL} > 0) AS store_credit,
+       (EXISTS (SELECT 1 FROM gift_card_redemptions gcr WHERE gcr.order_id = o.id AND gcr.amount_used > 0) OR ${CHANGE_GIFT_CARD_SQL} > 0) AS gift_card,
        ${ORDER_PAID_BY_CARD_SQL} AS card,
        (o.payment_method = 'cash') AS cash,
        o.reader_payment->'card' AS card_facts`
@@ -150,21 +158,25 @@ const PAID_WITH_COLUMNS_SQL = `EXISTS (SELECT 1 FROM store_credit_transactions s
  * the booking's places paid with a session credit are on the order that made the booking, its first booking line (a
  * credit is taken when the booking is made; Add Guest never takes one); an add-on's credits are on its own order, every
  * line of it, taken off since or not, as `amount` keeps a paid add-on's money.
+ *
+ * W92lmn: a change paid for online also says what its store credit and gift card paid, which its order doesn't hold
+ * (order-view.ts, CHANGE_STORE_CREDIT_SQL): the booking's payments then come to what it cost, as its Paid figure does.
  */
 const BOOKING_PAYMENTS_SQL = `
 SELECT o.id, 'PAD-' || o.order_number AS order_number,
-       LEAST(GREATEST(o.order_total - COALESCE(o.discount_amount, 0), 0),
+       (LEAST(GREATEST(o.order_total - COALESCE(o.discount_amount, 0), 0),
              COALESCE((SELECT sum(l.line_total - l.discount_amount) FROM order_line_items l
                         WHERE l.order_id = o.id AND l.booking_id = $1::uuid AND l.item_type = 'booking'), 0)
              + COALESCE((SELECT sum(aol.price_at_purchase * aol.quantity) FROM addon_order_lines aol
                           WHERE aol.order_id = o.id AND aol.booking_id = $1::uuid AND aol.redemption_source IS DISTINCT FROM 'membership_credit'), 0)
-       )::numeric(10,2)::text AS amount,
+       ) + ${CHANGE_STORE_CREDIT_SQL} + ${CHANGE_GIFT_CARD_SQL})::numeric(10,2)::text AS amount,
        (CASE WHEN o.id = (SELECT x.order_id FROM order_line_items x WHERE x.booking_id = $1::uuid AND x.item_type = 'booking'
                            ORDER BY x.created_at, x.id LIMIT 1)
              THEN (SELECT count(*) FROM booking_guests g WHERE g.booking_id = $1::uuid AND g.pay_by IN ('membership_credit', 'session_pass_credit'))
              ELSE 0 END)::int AS session_credits,
        COALESCE((SELECT sum(aol.quantity) FROM addon_order_lines aol
                   WHERE aol.order_id = o.id AND aol.booking_id = $1::uuid AND aol.redemption_source = 'membership_credit'), 0)::int AS addon_credits,
+       NOT EXISTS (SELECT 1 FROM order_line_items l WHERE l.order_id = o.id AND l.booking_id = $1::uuid AND l.item_type = 'booking') AS addons_only,
        ${PAID_WITH_COLUMNS_SQL}
   FROM orders o
  WHERE o.customer_id = $2::uuid AND o.payment_status IN ('paid', 'partially_refunded', 'refunded')
@@ -187,6 +199,7 @@ interface PaymentRow {
 interface BookingPaymentRow extends PaymentRow {
   session_credits: number
   addon_credits: number
+  addons_only: boolean
 }
 
 const textOrNull = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value : null)
@@ -214,6 +227,14 @@ const bookingPaymentOf = (row: BookingPaymentRow): CustomerBookingDetail['paymen
   ...paymentOf(row),
   sessionCredits: row.session_credits,
   addOnCredits: row.addon_credits,
+  addOnsOnly: row.addons_only,
+})
+
+/** W92lmn: what a booking's payments come to together, in whole pence, so “Total paid” is always the rows above it. */
+const paidInAllOf = (payments: CustomerBookingDetail['payments']): CustomerBookingDetail['paidInAll'] => ({
+  amount: (payments.reduce((sum, paid) => sum + Math.round(Number(paid.amount) * 100), 0) / 100).toFixed(2),
+  sessionCredits: payments.reduce((sum, paid) => sum + paid.sessionCredits, 0),
+  addOnCredits: payments.reduce((sum, paid) => sum + paid.addOnCredits, 0),
 })
 
 /**
@@ -360,8 +381,11 @@ export async function readCustomerBooking(db: Queryable, bookingId: string, cust
 
   // L-A3, L-A19, L-A4: the first cut, by the website cancel's own test on the session's stored start. The G row's
   // start_time is its stored London digits, as startsWithinRealHours reads them.
-  const open = row.status === 'confirmed' && row.checked_in_at === null
+  // W92lmn: and no payment open on it, the customer's own or one at the Paddock: until it settles every change is refused.
+  const paymentOpen = detail.readerPaymentOpenMessage !== null
+  const open = row.status === 'confirmed' && row.checked_in_at === null && !paymentOpen
   const before = (hours: number): boolean => open && !startsWithinRealHours(row.start_time, hours)
+  const mostPeople = booking.type === 'private' ? MAX_GUESTS_PER_PRIVATE_BOOKING : MAX_GUESTS_PER_PUBLIC_BOOKING
   // W92f: what came back, on a cancelled booking only.
   const cameBack = booking.tag === 'cancelled' ? (await db.query<CameBackRow>(CAME_BACK_SQL, [bookingId, customerId]))[0] : undefined
   // W92fg2 (WQ218): Cancel isn't offered only because its 24 hours have begun: a confirmed booking still to come, not
@@ -371,8 +395,15 @@ export async function readCustomerBooking(db: Queryable, bookingId: string, cust
     ...booking,
     places,
     payments,
+    paidInAll: paidInAllOf(payments),
     cutoffs: { moveOrCancel: facts.move_or_cancel_until, addOns: facts.add_ons_until },
-    offers: { move: before(MOVE_OR_CANCEL_HOURS) && booking.type === 'public', cancel: before(MOVE_OR_CANCEL_HOURS), addOns: before(ADD_ONS_HOURS) },
+    offers: {
+      move: before(MOVE_OR_CANCEL_HOURS) && booking.type === 'public',
+      cancel: before(MOVE_OR_CANCEL_HOURS),
+      addOns: before(ADD_ONS_HOURS),
+      addGuest: before(CHANGE_CLOSES_HOURS.add_guest) && booking.people < mostPeople,
+    },
+    paymentOpen,
     cameBack: cameBack ? cameBackOf(cameBack) : null,
     cancelClosed,
   }

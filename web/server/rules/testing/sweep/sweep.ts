@@ -6,6 +6,7 @@ import { exceptionKey, watchedForInvariants, WORKER_EXCEPTIONS, type InvariantEx
 import { scenarios } from '../replay/scenarios'
 import { w48Scenarios } from '../replay/w48-scenarios'
 import { answeredStampProblems, type AnsweredPlanExtra, type AnsweredStamp } from './admin-presses'
+import { W92L_SCENARIOS } from './customer-change-presses'
 import { sweepDb } from './db-holder'
 import { W12_FLOW_SCENARIOS } from './flow-presses'
 import { gBreaches, readGState, STAFF_WRITES, staffHoldersProblems } from './g-invariants'
@@ -17,8 +18,8 @@ import { workerSide, type WorkerSideOptions } from './worker'
 
 /*
  * W64 (H-plan 3.1, 3.3 step 3; lead call L-H2): the all-Worker sweep. Every scenario (scenarios.ts with W27's and W36's,
- * W12's reader flows, W48's step G scenarios, W92k's changes paid for in the browser) runs on the Worker alone (worker.ts), from the same
- * seed, as each screen presses it. On each: the W05 invariants (replay/invariants.ts), G-plan 4.9 item 5's
+ * W12's reader flows, W48's step G scenarios, W92k's changes paid for in the browser, and W92lmn's through the website's
+ * own routes) runs on the Worker alone (worker.ts), from the same seed, as each screen presses it. On each: the W05 invariants (replay/invariants.ts), G-plan 4.9 item 5's
  * (g-invariants.ts), the stamps set aside checked for their form, and then a comparison with its own recording in
  * `testing/recordings/`, made from the Worker once the bridge check held it to the old functions' recordings (W64 report). A
  * deliberate change re-records with `UPDATE_RECORDINGS=1` and the diff is read before it is kept.
@@ -28,7 +29,7 @@ import { workerSide, type WorkerSideOptions } from './worker'
  */
 
 /** Every scenario the sweep runs, in the order they were first recorded. */
-export const SWEEP_SCENARIOS: readonly Scenario[] = [...scenarios, ...W12_FLOW_SCENARIOS, ...w48Scenarios(), ...W92K_SCENARIOS]
+export const SWEEP_SCENARIOS: readonly Scenario[] = [...scenarios, ...W12_FLOW_SCENARIOS, ...w48Scenarios(), ...W92K_SCENARIOS, ...W92L_SCENARIOS]
 
 /** W64a item 1: the rule test file holding the next step on money owed, made on the Worker (each test named after its scenario). */
 const OWED_NEXT = 'bookings/money-owed-next-steps.test.ts, the test named after this scenario'

@@ -24,6 +24,7 @@ import {
   type AnsweredStamp,
 } from './admin-presses'
 import { bookingOf, bookingPresses, pressSwitch, settleHeldRefund, throughStaffApp, withSwitch } from './booking-presses'
+import { changeOnTheWebsite, CUSTOMER_CHANGE_ACTIONS } from './customer-change-presses'
 import { createAsTheDialogPresses as createCustomerAsTheDialogPresses, READS_ALREADY_SWITCHED, W39_ACTIONS } from './customer-presses'
 import { EVENT_CANCEL_KINDS_ON, EVENT_PLACE_ACTIONS, eventPlacesAsTheDialogPresses, settleHeldEventRefund } from './event-places-presses'
 import { giftCardsAsTheScreensPress, W38_ACTIONS } from './gift-card-presses'
@@ -204,6 +205,8 @@ export function workerSide(options: WorkerSideOptions = {}): (db: Db, stripe: Fa
       if (STEP_G_ACTIONS_MOVED.has(action)) return stepG(action, params)
       // W92k: a customer's change to their own booking, paid for in the browser, and the three ways it is finished.
       if (WEBSITE_FLOW_ACTIONS.has(action)) return pressOnTheWebsite(db, stripe, action, params)
+      // W92lmn: the same changes through the website's own routes, quoted and then pressed.
+      if (CUSTOMER_CHANGE_ACTIONS.has(action)) return changeOnTheWebsite(action, params)
       // Any other staff app function (the Orders page's reconcileOrders, getStuckReaderPayments, closeStuckOrder,
       // getMoneyOwed...): the staff app's own file, loaded as Retool runs it. Every one is a thin call to the Worker.
       const own = path.join(staffAppDir(), 'backend/paddock', `${action}.ts`)

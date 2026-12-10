@@ -64,6 +64,7 @@ const payment = (fields: Partial<CustomerBookingDetail['payments'][number]> = {}
   card: { brand: 'visa', last4: '1234', wallet: null },
   sessionCredits: 0,
   addOnCredits: 0,
+  addOnsOnly: false,
   ...fields,
 })
 

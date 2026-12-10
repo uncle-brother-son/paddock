@@ -152,10 +152,18 @@ export function watchedForInvariants(scenario: Scenario, sweep: InvariantSweep, 
         `SELECT b.id, b.status, b.price_paid, b.refund_owed_amount,
                 -- Store credit and gift card that paid for this booking outside any order line:
                 -- redemptions less reversals with no order, and gift card redemptions with no order.
+                -- W92lmn: less what they paid of its add-ons (money-left.ts, addons_off_order): a card or reader Add
+                -- Guest's order holds its card money only, which covers its add-ons first, so what they cost above it
+                -- came from these. Never held to £0: an add-on nobody paid for breaks the check on price_paid below.
                 (SELECT -COALESCE(SUM(sct.amount), 0) FROM store_credit_transactions sct
                  WHERE sct.booking_id = b.id AND sct.order_id IS NULL AND sct.reason IN ('redemption', 'redemption_reversal'))
                 + (SELECT COALESCE(SUM(gcr.amount_used), 0) FROM gift_card_redemptions gcr
-                   WHERE gcr.booking_id = b.id AND gcr.order_id IS NULL) AS parts,
+                   WHERE gcr.booking_id = b.id AND gcr.order_id IS NULL)
+                - (SELECT COALESCE(SUM(GREATEST(bought.paid - o.order_total, 0)), 0)
+                   FROM (SELECT aol.order_id, SUM(aol.price_at_purchase * aol.quantity) AS paid FROM addon_order_lines aol
+                         WHERE aol.booking_id = b.id AND aol.redemption_source IS DISTINCT FROM 'membership_credit'
+                         GROUP BY aol.order_id) bought
+                   JOIN orders o ON o.id = bought.order_id) AS parts,
                 (SELECT COALESCE(SUM(oli.line_total - COALESCE(oli.discount_amount, 0) - inside.addons), 0)
                  FROM order_line_items oli
                  JOIN orders o ON o.id = oli.order_id

@@ -42,8 +42,12 @@ export const CHECKOUT_LIMITER_BINDING = 'CHECKOUT_LIMITER'
  * holds an address, which must not be asked without end) and `email_sync` (POST customer/email/sync, which asks Supabase
  * for the sign-in's email each time). Each its own count: one change sends one or two checks and one sync, and neither
  * may use up the checkout's own email check (`email`).
+ *
+ * W92lmn (the W92k review's item 2): the signed-in account's own changes to a booking, each press a payment Stripe is
+ * asked for: `booking_add_ons` (POST customer/bookings/:id/addons) and `booking_guest` (POST customer/bookings/:id/guests).
+ * Their quotes aren't counted (reads), but a gift card code that isn't one is, in a quote or a press (CODE_LIMITER).
  */
-export const CHECKOUT_COUNTS = ['orders', 'email', 'card_setup', 'card_save', 'payment_retry', 'email_check', 'email_sync'] as const
+export const CHECKOUT_COUNTS = ['orders', 'email', 'card_setup', 'card_save', 'payment_retry', 'email_check', 'email_sync', 'booking_add_ons', 'booking_guest'] as const
 export type CheckoutCount = (typeof CHECKOUT_COUNTS)[number]
 
 /**

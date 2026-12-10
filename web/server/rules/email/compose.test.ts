@@ -2,6 +2,7 @@ import { createElement } from 'react'
 import { render } from 'react-email'
 import { describe, expect, it } from 'vitest'
 import type { OrderView } from '@/contracts'
+import { CONFIRMATION_COPY } from '@/lib/confirmation/words'
 import { OrderConfirmationEmail } from '@/lib/email/order-confirmation'
 import { CARD_WORDS, orderConfirmationProps, plainTextOf } from './compose'
 
@@ -82,6 +83,12 @@ describe("W92e2 (W92b report 16.8): the confirmation email's private hire", () =
     const [card] = cardsOf({ ...ORDER, bookings: [PUBLIC] })
     expect(card?.rows.map((row) => row.name)).toEqual(['Your place', 'Jim Test'])
     expect(card?.rows.map((row) => row.value)).toEqual(['£15', '£15'])
+  })
+
+  it('W92lmn: an order that only paid towards a booking (a guest added, a dearer move) says so, in the confirmation page’s words', () => {
+    const [card] = cardsOf({ ...ORDER, bookings: [{ ...PUBLIC, seats: [], paidTowards: '20.00' }] })
+    expect(card?.rows).toEqual([{ name: 'Paid towards this booking', value: '£20' }])
+    expect(CARD_WORDS.paidTowards).toBe(CONFIRMATION_COPY.paidTowards)
   })
 
   it('the email itself says it: the row is in its HTML and on a line of its own in its plain text', async () => {

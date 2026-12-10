@@ -149,10 +149,17 @@ const ALL_CREDITS = { membership: true, sessionPass: true, addOns: true } as con
  * W92c2a (the W92c2 review's should-fix 4): "their own Herd membership" is their live Herd membership with the most add-on
  * credits to spend (`own_addon_membership`), not the one whose session credits the bookings use: a customer holding a
  * newer membership that isn't Herd still spends the older Herd one's.
+ *
+ * W92lmn: also the choice for add-ons a customer adds to a booking they have (customer/booking-changes.ts).
  */
 type ChosenAddonLine = Omit<BasketAddonLine, 'redemptionSource'> & { redemptionSource?: 'paid' | 'membership_credit' | undefined }
 
-function chooseAddonCredits(bookings: readonly BasketBooking[], own: BasketFacts['own_addon_membership'], allowed: boolean, newPlan: { credits: number } | null): ChosenAddonLine[][] {
+export function chooseAddonCredits(
+  bookings: ReadonlyArray<Pick<BasketBooking, 'addons' | 'accountHolderAttending'>>,
+  own: BasketFacts['own_addon_membership'],
+  allowed: boolean,
+  newPlan: { credits: number } | null
+): ChosenAddonLine[][] {
   let left = own && own.is_herd && allowed ? spendable(own) : 0
   let newLeft = newPlan && allowed ? newPlan.credits : 0
   return bookings.map((booking) =>

@@ -127,3 +127,9 @@ export function websiteFlowsPathOff(switchValue: string | undefined | null): Api
   if (off.length === 0) return null
   return bookingPaymentRefusal('ACCOUNT_PATH_OFF', 'switched_off', BOOKING_PAYMENT_WORDS.switchedOff, { kinds: off })
 }
+
+/** W92lmn: the switch check of a booking change's quote and of its press, as `customerDetailsGate`: the quote's whole gate. Each press's gate asks it first, then counts the press (customer/booking-changes.ts, `changePressGate`). */
+export async function websiteFlowsGate(): Promise<void> {
+  const off = websiteFlowsPathOff(process.env.ORDER_SWITCH)
+  if (off) throw off
+}

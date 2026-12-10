@@ -17,7 +17,9 @@
 //
 // W92k: a flow its own customer pays for in the browser (`method: 'website'`, server/rules/bookings/website-flow.ts) is
 // recorded and undone by the same two transactions: its order is an online one, paid by card, and its rows say the
-// customer's channel. The reader's two routes refuse it, as they do a saved-card one.
+// customer's channel. The reader's two routes refuse it, as they do a saved-card one. W92lmn (the W92k review's item 3):
+// and the emails the change owes are written with its order here, so they are owed whoever finished it: the page, Stripe's
+// notice or the 5-minute check.
 import 'server-only'
 import type Stripe from 'stripe'
 import { audit } from '@/server/audit'
@@ -26,6 +28,7 @@ import type { StripeClient } from '@/server/stripe/client'
 import { sendOptions, stripeTiming, type StripeTiming } from '@/server/stripe/deadline'
 import { NOT_A_READER_FLOW_MESSAGE, WEBSITE_FLOW_NOT_THE_READERS_MESSAGE } from '@/server/rules/bookings/failure-messages'
 import { ADDON_CREDITS_BACK_SQL } from '@/server/rules/credits/addon-credits'
+import { queueAddedEmails } from '@/server/rules/email/change-emails'
 import { pence } from './collect-saved-card'
 import { lockForOrder } from './locks'
 import { isMissing, settleIntent, stripeMessage, type ReaderRouteOptions } from './reader-order'
@@ -467,6 +470,7 @@ export async function finaliseFlowInTransaction(
         ...customersChannel(snapshot),
       },
     }])
+    if (isWorkerWebsiteFlow(snapshot) && row.flow === 'add_guest') await queueAddedEmails(tx, { orderId, guestId: snapshot.guest_row_id ?? null })
     return { finalised: true, alreadyFinalised: false, orderId }
   })
 }

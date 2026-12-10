@@ -25,6 +25,8 @@
 //
 // W92k: the booking's own customer can add them too, on the website: the same C1, at the catalogue's prices only, with
 // the card's part paid in their browser (`method: 'website'`, website-flow.ts). What differs is in customer-change.ts.
+// W92lmn: until 2 hours before, and never on a booking that has been checked in (its `customerMayChange`), quoted by
+// `quoteAddGuestForCustomer`; and the emails it owes are written in C1, or in C2 when a card pays (email/change-emails.ts).
 import 'server-only'
 import type { AddBookingGuestInput, AddBookingGuestOutput, AddedGuest, AddGuestPriceImpact, ApiErrorCode, BookingAddonLine } from '@/contracts'
 import { audit } from '@/server/audit'
@@ -33,6 +35,7 @@ import { ApiError } from '@/server/http/errors'
 import type { StripeClient } from '@/server/stripe/client'
 import { stripeTiming } from '@/server/stripe/deadline'
 import { ADDON_COUNT_SQL, bonusPerLine, CLAIM_ADDON_CREDITS_SQL } from '@/server/rules/credits/addon-credits'
+import { queueAddedEmails } from '@/server/rules/email/change-emails'
 import { amountChangedRefusal, cashDifferenceRefusal, exceedsAmount } from '@/server/rules/orders/amounts'
 import { COLLECT_DEADLINE_MS } from '@/server/rules/orders/collect-saved-card'
 import { addonPriceFor, addonPriceGap } from '@/server/rules/orders/catalog-price'
@@ -41,7 +44,7 @@ import { GUESTS_OVER_18_NOT_CONFIRMED_MESSAGE, MAX_GUESTS_PER_PRIVATE_BOOKING, M
 import { FLOW_INTENT_UNCONFIRMED_MESSAGE, readFlow, undoFlowInTransaction } from '@/server/rules/orders/reader-flow'
 import { staffIdOf, type ClaimActor } from '@/server/rules/refunds/pipeline'
 import { bookingPathOff } from './booking-switch'
-import { changeChannel, checkCustomersPress, confirmedBy, isCustomer, theirBooking, websiteFlowMarks, type CustomerPressOptions } from './customer-change'
+import { changeChannel, checkCustomersPress, confirmedBy, customerMayChange, isCustomer, theirBooking, websiteFlowMarks, type CustomerPressOptions } from './customer-change'
 import {
   ADD_GUEST_NOT_SAVED_MESSAGE,
   ADD_GUEST_NOT_UNDONE_MESSAGE,
@@ -135,7 +138,7 @@ interface FlowStarted {
   addonLineIds: string[]
 }
 
-type Started = { kind: 'answer'; output: AddBookingGuestOutput } | ({ kind: 'card' | 'reader' | 'website' } & FlowStarted)
+type Started = { kind: 'answer'; output: AddBookingGuestOutput & WebsiteAnswer } | ({ kind: 'card' | 'reader' | 'website' } & FlowStarted)
 
 /**
  * The add-ons, priced and checked as the old function did, in its order (each line: the quantity, the add-on, on
@@ -357,6 +360,34 @@ export async function quoteAddGuest(db: Queryable, bookingId: string, input: Add
   }
 }
 
+/** W92lmn: what a customer's own quote says: what is due, and each add-on as it would be charged, in the order sent. */
+export interface CustomerAddQuote {
+  amountDue: number
+  addons: Array<{ quantity: number; unitPrice: number; onCredits: boolean }>
+}
+
+/**
+ * W92lmn: the figures for the booking's own customer, on the website, or the refusal their press would get, thrown: a
+ * booking that isn't theirs as one that doesn't exist, then what only a customer is refused for (`customerMayChange`),
+ * then the desk's own checks and prices. The guest limit is a refusal here, and so is a session with no place left, which
+ * the press only learns by taking one. Reads only.
+ */
+export async function quoteAddGuestForCustomer(db: Queryable, bookingId: string, customerId: string, input: AddBookingGuestInput): Promise<CustomerAddQuote> {
+  const addingGuest = typeof input.guestName === 'string' && input.guestName.trim() !== ''
+  const refuse = addGuestRefusal(addingGuest)
+  const booking = await loadBooking(db, bookingId, 'together')
+  if (!booking || booking.customerId !== customerId) throw refuse('NOT_FOUND', 'booking_not_found', undefined)
+  await customerMayChange(db, booking, addingGuest ? 'add_guest' : 'add_ons', refuse)
+  const priced = await priceTheChange(db, booking, input, false, refuse)
+  if (priced.kind === 'limit') throw refuse('CONFLICT', 'guest_limit_reached', undefined)
+  const { session } = booking
+  if (addingGuest && priced.isPublic && (session.status !== 'open' || session.capacity - session.totalBooked < 1)) throw refuse('CONFLICT', 'insufficient_capacity', undefined)
+  return {
+    amountDue: priced.amountDue,
+    addons: priced.addons.map((line) => ({ quantity: line.quantity, unitPrice: line.unitPrice, onCredits: line.redemptionSource === 'membership_credit' })),
+  }
+}
+
 /**
  * C1, inside its transaction. Every refusal throws, so nothing it did is kept. A quote, the guest limit and a change
  * with no card money answer from here; a card or reader one commits its flow record and goes on outside.
@@ -374,8 +405,14 @@ async function c1(tx: Tx, bookingId: string, input: AddBookingGuestInput, option
   // W92k: a customer's press on someone else's booking hears exactly what one that doesn't exist says.
   if (!loaded || !theirBooking(options.actor, loaded.booking.customerId)) throw refuse('NOT_FOUND', 'booking_not_found', undefined)
   const { booking } = loaded
-  const priced = await priceTheChange(tx, booking, input, options.canManagePricing && !isCustomer(options.actor), refuse)
-  if (priced.kind === 'limit') return { kind: 'answer', output: { added: false, limitReached: true, guest: null } }
+  const theirs = isCustomer(options.actor)
+  // W92lmn (L-A3, L-A4): and only when a customer may, asked again here under the booking's lock.
+  if (theirs) await customerMayChange(tx, booking, addingGuest ? 'add_guest' : 'add_ons', refuse)
+  const priced = await priceTheChange(tx, booking, input, options.canManagePricing && !theirs, refuse)
+  if (priced.kind === 'limit') {
+    if (theirs) throw refuse('CONFLICT', 'guest_limit_reached', undefined)
+    return { kind: 'answer', output: { added: false, limitReached: true, guest: null } }
+  }
   const { addons, isPublic, guestAmount, addonsAmount, amountDue, priceImpact } = priced
   // The quote: money is due and no payment was sent. Nothing is added.
   if (amountDue > 0 && payment === undefined) return { kind: 'answer', output: { added: false, priceImpact } }
@@ -615,7 +652,9 @@ async function c1(tx: Tx, bookingId: string, input: AddBookingGuestInput, option
   })
 
   if (cardMoney && pendingId) return { kind: cardMoney, pendingId, remainder, addingGuest, guest, addonLineIds }
-  return { kind: 'answer', output: { added: true, limitReached: false, guest, addonLineIds } }
+  const output = { added: true, limitReached: false, guest, addonLineIds }
+  // W92lmn: made here and now, so a customer's own owes its emails here (a card's, in C2 once it has paid).
+  return { kind: 'answer', output: theirs ? { ...output, emails: await queueAddedEmails(tx, { orderId, guestId: guest?.id ?? null }) } : output }
 }
 
 /** The saved card: charged once, then C2 or the undo; anything unclear held (flow.ts, settleCardFlow). */

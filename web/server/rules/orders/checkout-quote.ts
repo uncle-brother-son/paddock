@@ -196,7 +196,8 @@ export function discountProblem(problems: readonly BasketProblem[]): { reason: C
 
 // --- Fields
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+/** An email address's shape. W92lmn: a guest added to a booking is asked for theirs by it too. */
+export const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 /** A UK postcode's shape (WQ1: "postcode format checked"); the space is optional. W92e: the account's Save address checks it too. */
 export const UK_POSTCODE = /^[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}$/i
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/

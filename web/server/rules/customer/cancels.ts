@@ -41,15 +41,16 @@ type Words = Readonly<Record<string, string>>
 
 const reasonOf = (err: ApiError): string => (err.details as { reason?: string } | undefined)?.reason ?? 'refused'
 
-const inWords = (reason: string, words: Words): CustomerCancelBlocked => ({ reason, message: words[reason] ?? CUSTOMER_CANCEL_WORDS.fallback })
+const inWords = (reason: string, words: Words, fallback: string = CUSTOMER_CANCEL_WORDS.fallback): CustomerCancelBlocked => ({ reason, message: words[reason] ?? fallback })
 
 /**
  * A rule's refusal as the customer is told it: the same code and reason, the customer's words, and nothing else of the
- * staff details. The staff words go to the log, so a refusal that fell back to "get in touch" can be traced.
+ * staff details. The staff words go to the log, so a refusal that fell back to "get in touch" can be traced. W92lmn:
+ * `fallback`, what a reason with no words of its own says, when it isn't a cancel (customer/booking-changes.ts).
  */
-export function forCustomer(err: unknown, words: Words, quote?: CustomerBookingCancelQuote | CustomerEventCancelQuote): unknown {
+export function forCustomer(err: unknown, words: Words, quote?: CustomerBookingCancelQuote | CustomerEventCancelQuote, fallback?: string): unknown {
   if (!(err instanceof ApiError)) return err
-  const told = inWords(reasonOf(err), words)
+  const told = inWords(reasonOf(err), words, fallback)
   return new ApiError(err.code, told.message, {
     ...(err.field ? { field: err.field } : {}),
     logDetail: err.logDetail ?? `${told.reason}: ${err.message}`,

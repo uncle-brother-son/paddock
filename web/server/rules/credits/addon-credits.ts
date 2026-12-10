@@ -13,6 +13,24 @@ export const spendable = (counts: { addon_credits_remaining: number; bonus_addon
   counts.addon_credits_remaining + (counts.bonus_addon_credits ?? 0)
 
 /**
+ * W92c2a (should-fix 4; shared since W92lmn): the membership whose add-on credits the Worker spends when nobody names
+ * one, read as JSON: the customer's live Herd membership with the most to spend, the newest of two alike. The checkout's
+ * basket (orders/load-basket.ts) and a customer's add-ons for a booking they have (customer/booking-changes.ts) ask the
+ * same. `customer` and `today`: the statement's own SQL for the customer's id and London's date; `when`: the caller's own
+ * condition, before the rest.
+ */
+export const ownAddonMembershipSql = ({ customer, today, when }: { customer: string; today: string; when?: string }): string => `(SELECT jsonb_build_object('id', cm.id, 'is_herd', cm.is_herd,
+            'addon_credits_remaining', cm.addon_credits_remaining, 'bonus_addon_credits', cm.bonus_addon_credits,
+            'addons_included', mp.addons_included)
+   FROM customer_memberships cm
+   JOIN membership_plans mp ON mp.id = cm.plan_id
+   WHERE ${when ? `${when} AND ` : ''}cm.customer_id = ${customer} AND cm.subscription_status = 'active'
+     AND (cm.cancel_effective_date IS NULL OR cm.cancel_effective_date >= ${today})
+     AND cm.is_herd
+   ORDER BY cm.addon_credits_remaining + cm.bonus_addon_credits DESC, cm.created_at DESC, cm.id
+   LIMIT 1)`
+
+/**
  * W92c2: each line's credits from bonus, for lines drawn on one membership in the order given, the period's own first
  * (`periodLeft` of them): a line takes what is left of the period's own, and the rest from bonus.
  */

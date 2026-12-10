@@ -48,3 +48,5 @@ export * from './customer-account'
 // W92k: a customer's browser payment for a booking change (the payment to confirm, and its finish), last, for the same
 // reason.
 export * from './booking-payments'
+// W92lmn: the customer's own booking changes (add-ons, a guest), last, for the same reason.
+export * from './booking-changes'
