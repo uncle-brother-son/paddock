@@ -63,13 +63,14 @@ export async function checkCustomersPress(
 }
 
 /** W92lmn: the changes a customer makes to a booking they have, each with its own cut-off. */
-export type CustomerChange = 'add_ons' | 'add_guest'
+export type CustomerChange = 'add_ons' | 'add_guest' | 'move'
 
 /**
  * L-A3: how many real hours before the session starts each change closes online. Exactly that long before is still in time.
- * The account's booking page offers each by the same figures (customer/account-bookings.ts).
+ * L-A19: the session is the one the booking is on now, so a booking moved to a later day can be moved again until 24 hours
+ * before that one. The account's booking page offers each by the same figures (customer/account-bookings.ts).
  */
-export const CHANGE_CLOSES_HOURS: Readonly<Record<CustomerChange, number>> = { add_ons: 2, add_guest: 2 }
+export const CHANGE_CLOSES_HOURS: Readonly<Record<CustomerChange, number>> = { add_ons: 2, add_guest: 2, move: 24 }
 
 /**
  * W92lmn (L-A3, L-A4; the W92k review's item 7): whether the booking's own customer may make this change now, beside the

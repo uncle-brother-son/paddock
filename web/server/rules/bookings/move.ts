@@ -37,20 +37,29 @@
 // W92k: the booking's own customer can move it too, on the website: the same C1, with a dearer move's card part paid in
 // their browser (`method: 'website'`, website-flow.ts). Money back online is store credit only (the W92 plan's L-A5), so
 // a cheaper move never reaches a card. What else differs is in customer-change.ts.
+//
+// W92lmn (the W92 plan's W92m; L-A3, L-A4, L-A19): and only when and where a customer may (`customerMayMove`): until 24
+// hours before the session it is on now, a public booking to a public session the website is selling, everyone on it. What
+// becomes of the credit their place was booked with is part of what they are shown (`quoteMoveForCustomer`), and the press
+// is refused if it would now become anything else. Their move owes them and their guests an email
+// (email/change-emails.ts), written where the move is made: here when nothing is left for a card, else in C2.
 import 'server-only'
-import type { ApiErrorCode, MoveBookingInput, MoveBookingOutput, MovePriceImpact, MoveQuote } from '@/contracts'
+import type { ApiErrorCode, BookingMoveCredit, MoveBookingInput, MoveBookingOutput, MovePriceImpact, MoveQuote } from '@/contracts'
 import { audit } from '@/server/audit'
 import { postgresRefusal, type Db, type Queryable, type Tx } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import type { StripeClient } from '@/server/stripe/client'
 import { stripeTiming } from '@/server/stripe/deadline'
+import { queueMovedEmails } from '@/server/rules/email/change-emails'
 import { amountChangedRefusal, cashDifferenceRefusal, exceedsAmount, differsByMoreThanHalfAPenny as differs } from '@/server/rules/orders/amounts'
 import { COLLECT_DEADLINE_MS } from '@/server/rules/orders/collect-saved-card'
 import { FAILURE_MESSAGES as ORDER_WORDS, NO_SAVED_CARD_MESSAGE } from '@/server/rules/orders/failure-messages'
 import { FLOW_INTENT_UNCONFIRMED_MESSAGE, readFlow, undoFlowInTransaction } from '@/server/rules/orders/reader-flow'
 import { findDuplicateDayBooking } from '@/server/rules/pricing/band-pricing'
 import { staffIdOf, type ClaimActor } from '@/server/rules/refunds/pipeline'
-import { changeChannel, checkCustomersPress, isCustomer, theirBooking, websiteFlowMarks, type CustomerPressOptions } from './customer-change'
+import { onlineBookingRefusal, onlineSessionStateSql, SPOTS_LEFT_SQL, type OnlineSessionState } from '@/server/rules/sessions/online-booking'
+import { creditUsableAgain } from './credit-usable'
+import { changeChannel, checkCustomersPress, customerMayChange, isCustomer, theirBooking, websiteFlowMarks, type CustomerPressOptions } from './customer-change'
 import {
   AMOUNT_CHANGED_MESSAGE,
   amountChangedToMessage,
@@ -94,6 +103,12 @@ export interface MoveOptions extends Omit<RefundOptions, 'actor'>, CustomerPress
    * asked of a customer, whose money back is always store credit.
    */
   canIssueRefunds: boolean
+  /**
+   * W92lmn (Q18): what the website told the customer would become of the credit their place was booked with
+   * (`quoteMoveForCustomer`), null for a place booked with none. The route's own option, as `payWith` is; left out, it
+   * isn't asked.
+   */
+  creditShown?: BookingMoveCredit | null | undefined
 }
 
 type MoveExtras = { priceImpact?: MovePriceImpact; pendingId?: string; field?: string; logDetail?: string }
@@ -454,6 +469,55 @@ async function priceTheMove(db: Queryable, booking: LoadedBooking | null, newSes
   }
 }
 
+/** The session chosen, as the website's own rule has it, and its spaces. `$1`: the session. */
+const ONLINE_SESSION_SQL = `SELECT st.booking_type, ${onlineSessionStateSql('s', 'st')} AS state, ${SPOTS_LEFT_SQL}::int AS spots_left
+  FROM sessions s JOIN service_types st ON st.id = s.service_type_id WHERE s.id = $1::uuid`
+
+/**
+ * W92lmn (L-A3, L-A4, L-A19; the W92k review's item 7): when and where the booking's own customer may move it, beside the
+ * checks every move has (`priceTheMove`, straight after): whether they may change it now (customer-change.ts, a payment
+ * open on it said first), a public booking only, and a public session they could book online now with room for everyone on
+ * it (sessions/online-booking.ts: on sale, not within 30 minutes, not full, its time not taken). The desk moves a booking
+ * to any open session of its type up to its start. Asked by the quote, and again in C1 under both sessions' locks.
+ */
+async function customerMayMove(db: Queryable, booking: LoadedBooking, newSessionId: string): Promise<void> {
+  await customerMayChange(db, booking, 'move', moveRefusal)
+  if (booking.session.bookingType !== 'public') throw refusalOf('CONFLICT', 'private_booking')
+  if (booking.sessionId === newSessionId) throw refusalOf('CONFLICT', 'same_session')
+  const to = (await db.query<{ booking_type: string; state: OnlineSessionState; spots_left: number }>(ONLINE_SESSION_SQL, [newSessionId]))[0]
+  if (!to) throw refusalOf('NOT_FOUND', 'session_not_found')
+  if (to.booking_type !== 'public') throw refusalOf('CONFLICT', 'booking_type_mismatch', MOVE_WORDS.typeMismatch)
+  const people = booking.seats.length > 0 ? booking.seats.length : booking.partySize
+  const refused = onlineBookingRefusal({ type: 'public', state: to.state, spotsLeft: to.spots_left, prices: [] }, people)
+  if (refused) throw refusalOf('CONFLICT', `online_${refused}`)
+}
+
+/**
+ * W92lmn: a booking whose places have no price kept (made before each place's was) has nothing to work a difference from,
+ * so the desk moves it for nothing, with someone looking. A customer would have a Peak session at a Core price: theirs is
+ * refused, quoted or pressed.
+ */
+function refuseUnpriced({ priceImpact }: Priced): void {
+  if (priceImpact.legacyPricing) throw refusalOf('CONFLICT', 'places_unpriced')
+}
+
+/**
+ * W92lmn (Wayne's Q34, Q54): what this move does with the session credit a place on the booking was booked with, as the
+ * website says it; null when none was. Worked out before anything is written.
+ */
+async function movedCreditOf(db: Queryable, { booking, priceImpact }: Priced): Promise<BookingMoveCredit | null> {
+  const at = booking.seats.findIndex((seat) => seat.payBy === 'membership_credit' || seat.payBy === 'session_pass_credit')
+  const seat = booking.seats[at]
+  if (!seat) return null
+  const kind = seat.payBy === 'session_pass_credit' ? 'pass' : 'session'
+  const moved = priceImpact.seatDeltas[at]
+  if (!moved?.creditReleased) return { kind, outcome: moved?.creditFrom === undefined ? 'kept' : 'current_membership' }
+  const usable = await creditUsableAgain(db, kind === 'pass' ? { passId: booking.redeemedSessionPassId } : { periodId: booking.creditPeriodId })
+  return { kind, outcome: usable ? 'given_back' : 'lost' }
+}
+
+const sameCredit = (a: BookingMoveCredit | null, b: BookingMoveCredit | null): boolean => a?.kind === b?.kind && a?.outcome === b?.outcome
+
 /** What a press would be refused with now, before any money: a payment still being taken, a refund still being checked. */
 async function blockedNow(db: Queryable, booking: LoadedBooking): Promise<ApiError | null> {
   if (paymentOpen(booking)) return paymentOpenRefusal(booking, moveRefusal)
@@ -489,6 +553,27 @@ export async function quoteMove(db: Queryable, bookingId: string, newSessionId: 
   }
 }
 
+/** W92lmn: what a customer's own quote says: the difference (below zero: to their store credit), and what becomes of their credit. */
+export interface CustomerMoveQuote {
+  amountDue: number
+  credit: BookingMoveCredit | null
+}
+
+/**
+ * W92lmn: the move as the booking's own customer is shown it, on the website, or the refusal their press would get, thrown:
+ * a booking that isn't theirs as one that doesn't exist, then when and where they may move it, then the checks and the
+ * price every move has, then a refund still being checked. Reads only.
+ */
+export async function quoteMoveForCustomer(db: Queryable, bookingId: string, customerId: string, newSessionId: string): Promise<CustomerMoveQuote> {
+  const booking = await loadBooking(db, bookingId, 'together')
+  if (!booking || booking.customerId !== customerId) throw refusalOf('NOT_FOUND', 'booking_not_found')
+  await customerMayMove(db, booking, newSessionId)
+  const priced = await priceTheMove(db, booking, newSessionId)
+  refuseUnpriced(priced)
+  if (await refundClaimOpen(db, booking.id)) throw moveRefusal('CONFLICT', 'refund_open', REFUND_OPEN_MESSAGE)
+  return { amountDue: priced.priceImpact.amountDue, credit: await movedCreditOf(db, priced) }
+}
+
 // --- C1 / R1
 
 /** A flow C1 committed: its record, what the card or reader (W92k: or the browser) takes, and the booking's new price paid. */
@@ -499,7 +584,7 @@ interface FlowStarted {
 }
 
 type Started =
-  | { kind: 'done'; output: MoveBookingOutput }
+  | { kind: 'done'; output: MoveBookingOutput & WebsiteAnswer }
   | ({ kind: 'card' | 'reader' | 'website' } & FlowStarted)
   | { kind: 'claim'; claim: Claim; pricePaid: number | null }
 
@@ -575,18 +660,38 @@ async function moveC1(tx: Tx, input: C1Input, options: MoveOptions, keyLivemode:
   // W92k: a customer's press on someone else's booking hears exactly what one that doesn't exist says.
   if (loaded && !theirBooking(options.actor, loaded.booking.customerId)) throw refusalOf('NOT_FOUND', 'booking_not_found')
   const customers = isCustomer(options.actor)
+  if (loaded) {
+    // W92lmn (the W92k review's item 7): a payment still open on the booking is said before anything else. While the change
+    // it pays for is held the booking reads as changed already, so a second Move used to hear "pick a different session".
+    if (customers) await customerMayMove(tx, loaded.booking, newSessionId)
+    else if (paymentOpen(loaded.booking)) throw paymentOpenRefusal(loaded.booking, moveRefusal)
+  }
   const priced = await priceTheMove(tx, loaded?.booking ?? null, newSessionId, loaded?.locks.creditPeriodIds ?? [])
   const { booking, newSession, partySize, priceImpact } = priced
   if (booking.redeemedSessionPassId !== passId) throw new Error(`Booking ${bookingId}'s pass changed while it was being locked.`)
+  if (customers) refuseUnpriced(priced)
   const amountDue = priceImpact.amountDue
   const withFigures = { priceImpact }
 
-  // The old function's checks before anything moved, in its order, with two new ones first: a payment still being
-  // taken (W18a's words) and a refund still being checked (W21's).
-  if (paymentOpen(booking)) throw paymentOpenRefusal(booking, moveRefusal)
-  if (await refundClaimOpen(tx, bookingId)) throw moveRefusal('CONFLICT', 'refund_open', REFUND_OPEN_MESSAGE)
+  // The old function's checks before anything moved, in its order, with one new one first: a refund still being checked
+  // (W21's words). A payment still being taken was asked above, before the price.
+  if (await refundClaimOpen(tx, booking.id)) throw moveRefusal('CONFLICT', 'refund_open', REFUND_OPEN_MESSAGE)
   const dearer = amountDue > MOVES
   const refund = amountDue < -MOVES ? round2(-amountDue) : 0
+  // Q18: the signed amount due as it was shown (a missing figure counts as £0).
+  const sentAmountDue = typeof input.figures?.amountDue === 'number' && Number.isFinite(input.figures.amountDue) ? input.figures.amountDue : 0
+  const refuseAChangedAmount = (): void => {
+    if (!differs(sentAmountDue, amountDue)) return
+    if (refund > 0) throw moveRefusal('CONFLICT', 'refund_changed', REFUND_WORDS.figuresChanged, withFigures)
+    throw moveRefusal('CONFLICT', 'amount_changed', amountChangedToMessage(amountDue), withFigures)
+  }
+  // W92lmn: a customer hears that what they were shown has changed (what becomes of their credit, then the price) before
+  // anything about how they pay for it: a move that cost nothing a minute ago had nothing to choose.
+  const credit = customers ? await movedCreditOf(tx, priced) : null
+  if (customers) {
+    if (options.creditShown !== undefined && !sameCredit(options.creditShown, credit)) throw moveRefusal('CONFLICT', 'credit_changed', undefined)
+    refuseAChangedAmount()
+  }
   const giftCardAmount = dearer ? partAmount(payment?.giftCard?.amount, 'gift_card_amount_invalid', moveRefusal, withFigures) : 0
   const storeCreditAmount = dearer ? partAmount(payment?.storeCredit?.amount, 'store_credit_amount_invalid', moveRefusal, withFigures) : 0
   const method = payment?.method
@@ -629,17 +734,13 @@ async function moveC1(tx: Tx, input: C1Input, options: MoveOptions, keyLivemode:
   if (remainder > 0 && method !== 'card' && method !== 'reader' && method !== 'cash' && !inTheBrowser) {
     throw moveRefusal('VALIDATION', 'invalid_payment_method', ORDER_WORDS['invalid_payment_method'], { ...withFigures, field: 'payment.method' })
   }
-  // Q18: the figures staff saw. The card's or reader's remainder first (Q11's words), then the signed amount due (a
-  // missing figure counts as £0): money in gets Q11's words, money back the refunds' (D-plan 4.7).
+  // Q18: the figures staff saw. The card's or reader's remainder first (Q11's words), then the signed amount due: money in
+  // gets Q11's words, money back the refunds' (D-plan 4.7).
   if (dearer && remainder > 0 && (method === 'card' || method === 'reader' || inTheBrowser)) {
     const changed = amountChangedRefusal(method, { toCollect: input.figures?.toCollect }, { amountDue, toCollect: remainder })
     if (changed) throw moveRefusal('CONFLICT', changed.reason, changed.message, withFigures)
   }
-  const sentAmountDue = typeof input.figures?.amountDue === 'number' && Number.isFinite(input.figures.amountDue) ? input.figures.amountDue : 0
-  if (differs(sentAmountDue, amountDue)) {
-    if (refund > 0) throw moveRefusal('CONFLICT', 'refund_changed', REFUND_WORDS.figuresChanged, withFigures)
-    throw moveRefusal('CONFLICT', 'amount_changed', amountChangedToMessage(amountDue), withFigures)
-  }
+  refuseAChangedAmount()
 
   const cardMoney = remainder > 0 && (method === 'card' || method === 'reader' || inTheBrowser) ? method : null
   // W92k (L-A7): their saved card, offered on-session: named on the payment they confirm, never charged from here.
@@ -771,6 +872,15 @@ async function moveC1(tx: Tx, input: C1Input, options: MoveOptions, keyLivemode:
   }
 
   const answer = (pricePaid: number | null): MoveBookingOutput => ({ moved: true, booking: { id: bookingId, price_paid: pricePaid } })
+  /**
+   * W92lmn: a customer's own move, made here and now, owes its emails here (one a card pays for, in C2 once it has). The
+   * credit is named only when it is theirs to use again.
+   */
+  const owes = async (moveId: string, paid: number, storeCredit: number): Promise<Pick<WebsiteAnswer, 'emails'>> => {
+    if (!customers) return {}
+    const usable = credit?.outcome === 'given_back' ? (credit.kind === 'pass' ? 'session_pass_credit' : 'membership_credit') : null
+    return { emails: await queueMovedEmails(tx, { bookingId, moveId, orderId: null, fromSessionId: booking.sessionId, paid, storeCredit, credit: usable }) }
+  }
   if (refund > 0 && refundMethod) {
     // A cheaper move: the refund planned (card parts against the booking's orders newest first, the rest to store
     // credit) and claimed, with what R1 changed so the undo after a refused first part puts it all back. Its own row
@@ -809,7 +919,7 @@ async function moveC1(tx: Tx, input: C1Input, options: MoveOptions, keyLivemode:
     if (plan.card.length > 0) return { kind: 'claim', claim, pricePaid: priced.newPricePaid }
     const output = await finishClaimInTransaction(tx, claim, { went: [], owed: 0 }, { actor: options.actor, requestId: options.requestId, how: 'press' })
     if (!output) throw new Error(`Refund claim ${claim.id} was finished in its own transaction.`)
-    return { kind: 'done', output: { ...answer(output.pricePaid ?? priced.newPricePaid), ...(output.warning ? { warning: output.warning } : {}) } }
+    return { kind: 'done', output: { ...answer(output.pricePaid ?? priced.newPricePaid), ...(output.warning ? { warning: output.warning } : {}), ...(await owes(claim.id, 0, refund)) } }
   }
 
   await audit.record(tx, {
@@ -840,7 +950,7 @@ async function moveC1(tx: Tx, input: C1Input, options: MoveOptions, keyLivemode:
     }),
   })
   if (cardMoney && pendingId) return { kind: cardMoney, pendingId, remainder, pricePaid: priced.newPricePaid }
-  return { kind: 'done', output: answer(priced.newPricePaid) }
+  return { kind: 'done', output: { ...answer(priced.newPricePaid), ...(await owes(crypto.randomUUID(), dearer ? amountDue : 0, 0)) } }
 }
 
 /** The trigger's words for a second booking on the day (enforce_one_booking_per_customer_day). */

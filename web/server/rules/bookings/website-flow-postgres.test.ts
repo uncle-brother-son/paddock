@@ -35,6 +35,8 @@ beforeAll(async () => {
   third = pg.connect()
   serviceType = await fixtures.serviceType(first)
   staffId = await insert(first, 'staff', { role: 'staff', first_name: 'Jo', last_name: 'Staff', email: 'w92k-race@example.com' })
+  // W92lmn: a customer moves only to a session the website can sell: up to the date sessions are made up to.
+  await first.query("INSERT INTO sessions_made_up_to (made_up_to) VALUES ('2035-12-31')")
 })
 afterAll(() => pg.stop())
 

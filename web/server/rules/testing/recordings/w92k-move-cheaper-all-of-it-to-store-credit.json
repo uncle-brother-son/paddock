@@ -53,7 +53,10 @@
       "booking": {
         "id": "bookings#1",
         "price_paid": 20
-      }
+      },
+      "emails": [
+        "booking_moved:bookings#1:audit_log#3"
+      ]
     }
   ],
   "stripeCalls": [
@@ -331,6 +334,39 @@
           ]
         }
       ],
+      "removed": [],
+      "tied": 0
+    },
+    "email_outbox": {
+      "added": [
+        {
+          "id": "email_outbox#1",
+          "key": "booking_moved:bookings#1:audit_log#3",
+          "kind": "booking_moved",
+          "order_id": "orders#1",
+          "subject_id": "bookings#1",
+          "recipient": "sam@example.com",
+          "details": {
+            "move": {
+              "to": "10000000-0000-4000-8000-000000000004",
+              "from": "10000000-0000-4000-8000-00000000000e",
+              "paid": "0.00",
+              "credit": null,
+              "storeCredit": "5.50"
+            }
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
       "removed": [],
       "tied": 0
     },

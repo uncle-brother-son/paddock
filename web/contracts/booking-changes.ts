@@ -6,6 +6,7 @@ import { bookingChangePayAskSchema, bookingChangePayInputSchema, bookingChangePa
 // POST /api/v1/customer/bookings/:bookingId/:
 //   addons/quote   addons     add-ons, until 2 hours before the session starts
 //   guests/quote   guests     one guest, until 2 hours before
+//   move/quote     move       to another public session, until 24 hours before the session it is on now
 // A quote is a read: what the change would cost them and how it can be paid (booking-payments.ts), or the refusal its
 // press would get, in their words. A press (with an Idempotency-Key) makes the change at the figures it sends back, as
 // they were shown (R7, Q18), and answers the payment for the browser to confirm when something is left for a card.
@@ -18,6 +19,12 @@ const moneyText = z.string().max(12)
 
 /** A document's id, as Sanity writes one (the bag's own pattern, contracts/bag.ts): the website holds no database ids. */
 const sanityId = z.string().regex(/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/, "That isn't a Sanity document's id.")
+
+/**
+ * A booking's or a session's own id, in small letters as the database writes one: a booking's records (a refund still
+ * being checked, what its payments took) are found by its id as text, so one sent in capitals would find none of them.
+ */
+const databaseId = z.guid().toLowerCase()
 
 /**
  * What every change's press answers. `payment` null: nothing was left for a card, and the change is made. Otherwise the
@@ -45,7 +52,7 @@ const addOnChoices = z.array(bookingAddOnChoiceSchema).min(1).max(20)
 
 export const bookingAddOnsQuoteInputSchema = z.strictObject({ addOns: addOnChoices, pay: bookingChangePayAskSchema })
 export type BookingAddOnsQuoteInput = z.infer<typeof bookingAddOnsQuoteInputSchema>
-export const bookingAddOnsQuoteRouteInputSchema = bookingAddOnsQuoteInputSchema.extend({ bookingId: z.guid() })
+export const bookingAddOnsQuoteRouteInputSchema = bookingAddOnsQuoteInputSchema.extend({ bookingId: databaseId })
 
 /** The add-ons as they would be added, in the order chosen. */
 export const bookingAddOnsQuoteSchema = z.strictObject({
@@ -74,14 +81,14 @@ export const bookingAddOnsInputSchema = z.strictObject({
   pay: bookingChangePayInputSchema,
 })
 export type BookingAddOnsInput = z.infer<typeof bookingAddOnsInputSchema>
-export const bookingAddOnsRouteInputSchema = bookingAddOnsInputSchema.extend({ bookingId: z.guid() })
+export const bookingAddOnsRouteInputSchema = bookingAddOnsInputSchema.extend({ bookingId: databaseId })
 
 // ---------------------------------------------------------------------------------------------------------------------
 // A guest (WQ195)
 
 export const bookingGuestQuoteInputSchema = z.strictObject({ pay: bookingChangePayAskSchema })
 export type BookingGuestQuoteInput = z.infer<typeof bookingGuestQuoteInputSchema>
-export const bookingGuestQuoteRouteInputSchema = bookingGuestQuoteInputSchema.extend({ bookingId: z.guid() })
+export const bookingGuestQuoteRouteInputSchema = bookingGuestQuoteInputSchema.extend({ bookingId: databaseId })
 
 /** One more person on the booking. `price`: a place in a public session, or what a private hire of that many costs more. */
 export const bookingGuestQuoteSchema = z.strictObject({ bookingId: z.string(), price: moneyText, pay: bookingChangePayQuoteSchema })
@@ -95,4 +102,58 @@ export const bookingGuestInputSchema = z.strictObject({
   pay: bookingChangePayInputSchema,
 })
 export type BookingGuestInput = z.infer<typeof bookingGuestInputSchema>
-export const bookingGuestRouteInputSchema = bookingGuestInputSchema.extend({ bookingId: z.guid() })
+export const bookingGuestRouteInputSchema = bookingGuestInputSchema.extend({ bookingId: databaseId })
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A move (W92m; L-A19, WQ240)
+
+/**
+ * What a move does with the session credit their own place was booked with (Wayne's Q34, Q54). `kind`: a membership's
+ * credit, or a session of a pass. `outcome`:
+ * - `kept`: it covers the new session too;
+ * - `current_membership`: its own membership has ended, and a credit of their current one covers it instead;
+ * - `given_back`: it doesn't cover the new session, so the place is paid for, and they have the credit to use again;
+ * - `lost`: the same, but its month or its pass has ended, so it can't be used again.
+ */
+export const bookingMoveCreditSchema = z.strictObject({
+  kind: z.enum(['session', 'pass']),
+  outcome: z.enum(['kept', 'current_membership', 'given_back', 'lost']),
+})
+export type BookingMoveCredit = z.infer<typeof bookingMoveCreditSchema>
+
+/** The session to move to: one of those the booking panel lists (`shop/booking-sessions`). */
+export const bookingMoveQuoteInputSchema = z.strictObject({ session: databaseId, pay: bookingChangePayAskSchema })
+export type BookingMoveQuoteInput = z.infer<typeof bookingMoveQuoteInputSchema>
+export const bookingMoveQuoteRouteInputSchema = bookingMoveQuoteInputSchema.extend({ bookingId: databaseId })
+
+/** The booking moved to another session, everyone on it: what it costs them, or gives back. */
+export const bookingMoveQuoteSchema = z.strictObject({
+  bookingId: z.string(),
+  to: z.strictObject({
+    session: z.string(),
+    /** The real moment it starts, ISO with London's offset then. */
+    startsAt: z.string(),
+    minutes: z.number().int(),
+    /** "Contrast Therapy". */
+    name: z.string(),
+    /** "Off-Peak", "Core", "Peak". */
+    band: z.string().nullable(),
+  }),
+  /** What a cheaper session puts on their store credit (L-A5: never on a card); "0.00" when nothing. */
+  storeCreditBack: moneyText,
+  /** Their session credit, when their own place was booked with one; null when it wasn't. */
+  credit: bookingMoveCreditSchema.nullable(),
+  /** What a dearer one costs; nothing due when it costs the same or less. */
+  pay: bookingChangePayQuoteSchema,
+})
+export type BookingMoveQuote = z.infer<typeof bookingMoveQuoteSchema>
+
+/** `storeCreditBack` and `credit` as the quote gave them: the move is made only while they still stand. */
+export const bookingMoveInputSchema = z.strictObject({
+  session: databaseId,
+  storeCreditBack: moneyText,
+  credit: bookingMoveCreditSchema.nullable(),
+  pay: bookingChangePayInputSchema,
+})
+export type BookingMoveInput = z.infer<typeof bookingMoveInputSchema>
+export const bookingMoveRouteInputSchema = bookingMoveInputSchema.extend({ bookingId: databaseId })

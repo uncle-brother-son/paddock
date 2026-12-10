@@ -42,6 +42,9 @@
 // W92lmn (the W92k review's item 4): while a payment is open on a booking (the staff page's own test, the G read's
 // `readerPaymentOpenMessage`) the read says so (`paymentOpen`) and offers nothing, as every change is refused until it
 // settles. Add Guest (WQ195) is offered beside the add-ons, and both close by the changes' own hours (customer-change.ts).
+// A booking's payments also list a move, or a Payment needed booking's payment, that wrote no order (nothing on a card),
+// and the read says what cheaper moves have put on store credit (`storeCreditBack`), so its figures still add up once the
+// booking has been changed.
 import 'server-only'
 import type { CustomerBooking, CustomerBookingDetail, CustomerBookingsOutput, CustomerEventBooking, CustomerEventBookingDetail, CustomerEventBookingsOutput } from '@/contracts'
 import type { Queryable } from '@/server/db'
@@ -49,7 +52,7 @@ import { ApiError } from '@/server/http/errors'
 import { isUuid } from '@/server/rules/admin/locks'
 import { addonLinesOfBookings, getBookingDetail, getBookingRow, guestsOfBookings, listBookings, type BookingReader } from '@/server/rules/bookings/admin'
 import { CHANGE_CLOSES_HOURS } from '@/server/rules/bookings/customer-change'
-import { BOOKING_CANCELLED, BOOKING_CANCELLED_CREDIT } from '@/server/rules/bookings/refunds'
+import { BOOKING_CANCELLED, BOOKING_CANCELLED_CREDIT, BOOKING_MOVED } from '@/server/rules/bookings/refunds'
 import { EXTRA_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
 import { MAX_GUESTS_PER_PRIVATE_BOOKING, MAX_GUESTS_PER_PUBLIC_BOOKING } from '@/server/rules/orders/guest-validation'
 import { calendarFacts, CHANGE_GIFT_CARD_SQL, CHANGE_STORE_CREDIT_SQL, ORDER_PAID_BY_CARD_SQL } from '@/server/rules/orders/order-view'
@@ -73,8 +76,8 @@ const SESSION_REAL_START_SQL = "((s.start_time AT TIME ZONE 'UTC') AT TIME ZONE 
 export const londonIsoOfMoment = (moment: string): string =>
   `to_char((${moment}) AT TIME ZONE 'Europe/London', 'YYYY-MM-DD"T"HH24:MI:SS') || '+' || to_char(((${moment}) AT TIME ZONE 'Europe/London') - ((${moment}) AT TIME ZONE 'UTC'), 'HH24:MI')`
 
-/** The hours before a session's real start that moving or cancelling online, and adding add-ons, close (L-A3). */
-export const MOVE_OR_CANCEL_HOURS = 24
+/** The hours before a session's real start that moving or cancelling online, and adding add-ons, close (L-A3): the changes' own (a cancel's are the same 24, bookings/cancel.ts). */
+export const MOVE_OR_CANCEL_HOURS = CHANGE_CLOSES_HOURS.move
 export const ADD_ONS_HOURS = CHANGE_CLOSES_HOURS.add_ons
 
 const notFound = (words: string): ApiError => new ApiError('NOT_FOUND', words, { details: { reason: 'booking_not_found' } })
@@ -150,9 +153,11 @@ const PAID_WITH_COLUMNS_SQL = `(EXISTS (SELECT 1 FROM store_credit_transactions 
        o.reader_payment->'card' AS card_facts`
 
 /**
- * The orders that paid for a session booking (its booking lines, or its add-ons), oldest first, each with what it paid
- * for this booking (never more than the order took), the credits it used for it, and how. Only orders paid (refunded
- * since or not): never one still being paid or whose payment failed (WQ103). `$1`: the booking; `$2`: the customer.
+ * What paid for a session booking, oldest first: its orders, and the changes that were paid for with no order.
+ *
+ * The orders (its booking lines, or its add-ons), each with what it paid for this booking (never more than the order
+ * took), the credits it used for it, and how. Only orders paid (refunded since or not): never one still being paid or
+ * whose payment failed (WQ103). `$1`: the booking; `$2`: the customer.
  *
  * WQ197, counted as the staff order panel counts them (orders/order-detail.ts: PLACE_CREDITS_SQL, ADDON_CREDITS_SQL):
  * the booking's places paid with a session credit are on the order that made the booking, its first booking line (a
@@ -161,9 +166,15 @@ const PAID_WITH_COLUMNS_SQL = `(EXISTS (SELECT 1 FROM store_credit_transactions 
  *
  * W92lmn: a change paid for online also says what its store credit and gift card paid, which its order doesn't hold
  * (order-view.ts, CHANGE_STORE_CREDIT_SQL): the booking's payments then come to what it cost, as its Paid figure does.
+ *
+ * W92lmn (Wayne's Q36): a move, or a Payment needed booking's payment, with nothing on a card writes no order, online or at
+ * the desk. Its own row says what it took (bookings/refunds.ts, MoveRow; settle.ts): store credit, a gift card, cash. One
+ * with a card's part names its payment's record (`pendingId`): that one's order is above once it has paid, and it was
+ * put back if it hasn't.
  */
 const BOOKING_PAYMENTS_SQL = `
-SELECT o.id, 'PAD-' || o.order_number AS order_number,
+SELECT paid.* FROM (
+SELECT o.id, 'PAD-' || o.order_number AS order_number, NULL::text AS change, o.created_at AS paid_at,
        (LEAST(GREATEST(o.order_total - COALESCE(o.discount_amount, 0), 0),
              COALESCE((SELECT sum(l.line_total - l.discount_amount) FROM order_line_items l
                         WHERE l.order_id = o.id AND l.booking_id = $1::uuid AND l.item_type = 'booking'), 0)
@@ -182,11 +193,26 @@ SELECT o.id, 'PAD-' || o.order_number AS order_number,
  WHERE o.customer_id = $2::uuid AND o.payment_status IN ('paid', 'partially_refunded', 'refunded')
    AND (EXISTS (SELECT 1 FROM order_line_items l WHERE l.order_id = o.id AND l.booking_id = $1::uuid AND l.item_type = 'booking')
         OR EXISTS (SELECT 1 FROM addon_order_lines aol WHERE aol.order_id = o.id AND aol.booking_id = $1::uuid))
- ORDER BY o.created_at, o.id`
+UNION ALL
+SELECT NULL, NULL, CASE a.action WHEN '${BOOKING_MOVED}' THEN 'move' ELSE 'payment' END, a.at,
+       (took.store_credit + took.gift_card + took.cash)::numeric(10,2)::text, 0, 0, false,
+       took.store_credit > 0, took.gift_card > 0, false, took.cash > 0, NULL
+  FROM bookings b
+  JOIN audit_log a ON a.entity_type = 'booking' AND a.entity_id = b.id::text AND a.action IN ('${BOOKING_MOVED}', 'booking.settle')
+ CROSS JOIN LATERAL (
+    SELECT COALESCE((a.details->>'storeCredit')::numeric, 0) AS store_credit, COALESCE((a.details->>'giftCard')::numeric, 0) AS gift_card,
+           CASE WHEN a.details->>'method' = 'cash' THEN COALESCE((a.details->>'toCollect')::numeric, 0) ELSE 0 END AS cash
+  ) took
+ WHERE b.id = $1::uuid AND b.customer_id = $2::uuid AND a.details->>'pendingId' IS NULL AND took.store_credit + took.gift_card + took.cash > 0
+) paid ORDER BY paid.paid_at, paid.id`
 
-interface PaymentRow {
-  id: string
-  order_number: string
+/** W92lmn: what the booking's cheaper moves have put on store credit, in all; null for none. `$1`: the booking. */
+const STORE_CREDIT_BACK_SQL = `
+SELECT sum((a.details->>'storeCreditRefunded')::numeric)::numeric(10,2)::text AS back FROM audit_log a
+ WHERE a.entity_type = 'booking' AND a.entity_id = $1::uuid::text AND a.action = '${BOOKING_MOVED}' AND (a.details->>'storeCreditRefunded')::numeric > 0`
+
+/** How a payment was made, and what it came to. */
+interface PaidRow {
   amount: string
   store_credit: boolean
   gift_card: boolean
@@ -195,8 +221,16 @@ interface PaymentRow {
   card_facts: { brand?: unknown; last4?: unknown; wallet?: unknown } | null
 }
 
-/** A session booking's payment row: also the credits the order used for the booking (WQ197). */
-interface BookingPaymentRow extends PaymentRow {
+interface PaymentRow extends PaidRow {
+  id: string
+  order_number: string
+}
+
+/** A session booking's payment row: also the credits the order used for the booking (WQ197); W92lmn: or the change that wrote no order. */
+interface BookingPaymentRow extends PaidRow {
+  id: string | null
+  order_number: string | null
+  change: CustomerBookingDetail['payments'][number]['change']
   session_credits: number
   addon_credits: number
   addons_only: boolean
@@ -204,27 +238,28 @@ interface BookingPaymentRow extends PaymentRow {
 
 const textOrNull = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value : null)
 
-/** A payment row as the customer contract has it: how it was paid in the club's order, and the card as recorded. */
-function paymentOf(row: PaymentRow): CustomerEventBookingDetail['payments'][number] {
-  const paidWith: CustomerEventBookingDetail['payments'][number]['paidWith'] = []
+type Paid = CustomerEventBookingDetail['payments'][number]
+
+/** A payment as the customer contract has it: how it was paid in the club's order, and the card as recorded. */
+function howPaid(row: PaidRow): Pick<Paid, 'amount' | 'paidWith' | 'card'> {
+  const paidWith: Paid['paidWith'] = []
   if (row.store_credit) paidWith.push('store_credit')
   if (row.gift_card) paidWith.push('gift_card')
   if (row.card) paidWith.push('card')
   else if (row.cash) paidWith.push('cash')
   const facts = row.card_facts
   const card = row.card && facts ? { brand: textOrNull(facts.brand), last4: textOrNull(facts.last4), wallet: textOrNull(facts.wallet) } : null
-  return {
-    orderId: row.id,
-    orderNumber: row.order_number,
-    amount: row.amount,
-    paidWith,
-    card: card && (card.brand || card.last4 || card.wallet) ? card : null,
-  }
+  return { amount: row.amount, paidWith, card: card && (card.brand || card.last4 || card.wallet) ? card : null }
 }
 
-/** A session booking's payment: the order's money and how, with the credits it used for the booking (WQ197). */
+const paymentOf = (row: PaymentRow): Paid => ({ orderId: row.id, orderNumber: row.order_number, ...howPaid(row) })
+
+/** A session booking's payment: its money and how, with the credits its order used for the booking (WQ197). */
 const bookingPaymentOf = (row: BookingPaymentRow): CustomerBookingDetail['payments'][number] => ({
-  ...paymentOf(row),
+  orderId: row.id,
+  orderNumber: row.order_number,
+  change: row.change,
+  ...howPaid(row),
   sessionCredits: row.session_credits,
   addOnCredits: row.addon_credits,
   addOnsOnly: row.addons_only,
@@ -359,6 +394,7 @@ export async function readCustomerBooking(db: Queryable, bookingId: string, cust
   if (!row || !facts) throw missing()
   const detail = await getBookingDetail(db, bookingId, reader)
   const payments = (await db.query<BookingPaymentRow>(BOOKING_PAYMENTS_SQL, [bookingId, customerId])).map(bookingPaymentOf)
+  const storeCreditBack = (await db.query<{ back: string | null }>(STORE_CREDIT_BACK_SQL, [bookingId]))[0]?.back ?? null
   const booking = bookingOf(row, facts, detail.guests, detail.addonLines)
 
   // W92e: Resend waiver email is offered on a booking still to come (its session hasn't started), as the waiver email
@@ -396,6 +432,7 @@ export async function readCustomerBooking(db: Queryable, bookingId: string, cust
     places,
     payments,
     paidInAll: paidInAllOf(payments),
+    storeCreditBack,
     cutoffs: { moveOrCancel: facts.move_or_cancel_until, addOns: facts.add_ons_until },
     offers: {
       move: before(MOVE_OR_CANCEL_HOURS) && booking.type === 'public',

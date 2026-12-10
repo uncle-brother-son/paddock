@@ -956,6 +956,10 @@ describe('refusals before any money moves', () => {
       expect(open.body.data?.pendingReaderPayment).toBeDefined()
       expect((await quote(bookingId, ID.laterPublicSession)).blocked).toEqual({ reason: 'reader_payment_open', message: READER_PAYMENT_OPEN_MESSAGE })
       expect((await move(bookingId, ID.laterPublicSession, { figures: { amountDue: -11 }, refundMethod: 'card' })).body.error?.details).toMatchObject({ reason: 'reader_payment_open' })
+      // W92lmn (the W92k review's item 7): the same move pressed again from a dialog quoted before the first press, though
+      // the booking reads as on that session already. That used to hear "pick a different session".
+      const again = await move(bookingId, ID.peakSession, { payment: { method: 'reader' }, figures: { amountDue: 11, toCollect: 11 } })
+      expect(again.body.error?.details).toMatchObject({ reason: 'reader_payment_open', message: READER_PAYMENT_OPEN_MESSAGE })
     })
   })
 

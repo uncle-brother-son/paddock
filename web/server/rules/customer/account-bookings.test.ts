@@ -282,9 +282,10 @@ describe('W92a: GET bookings and GET bookings/:id', () => {
     // The order also sold a £25 product: only this booking's £15 place and £3 towel are its payment here, with Sam's
     // place on a membership credit ("£18 + 1 session credit", WQ197).
     expect(detail.payments).toEqual([
-      { orderId: firstOrder, orderNumber: await numberOf(firstOrder), amount: '18.00', paidWith: ['card'], card: { brand: 'visa', last4: '1234', wallet: null }, sessionCredits: 1, addOnCredits: 0, addOnsOnly: false },
+      { orderId: firstOrder, orderNumber: await numberOf(firstOrder), change: null, amount: '18.00', paidWith: ['card'], card: { brand: 'visa', last4: '1234', wallet: null }, sessionCredits: 1, addOnCredits: 0, addOnsOnly: false },
     ])
     expect(detail.paidInAll).toEqual({ amount: '18.00', sessionCredits: 1, addOnCredits: 0 })
+    expect(detail.storeCreditBack).toBeNull()
     expect(detail.cutoffs).toEqual({ moveOrCancel: '2026-11-11T08:00:00+00:00', addOns: '2026-11-12T06:00:00+00:00' })
     expect(detail.offers).toEqual({ move: true, cancel: true, addOns: true, addGuest: true })
     expect(customerBookingDetailSchema.safeParse(detail).success).toBe(true)
@@ -296,6 +297,7 @@ describe('W92a: GET bookings and GET bookings/:id', () => {
       {
         orderId: laterOnline,
         orderNumber: await numberOf(laterOnline),
+        change: null,
         amount: '20.00',
         paidWith: ['store_credit', 'card'],
         card: { brand: 'mastercard', last4: '4444', wallet: 'apple_pay' },
@@ -303,7 +305,7 @@ describe('W92a: GET bookings and GET bookings/:id', () => {
         addOnCredits: 0,
         addOnsOnly: false,
       },
-      { orderId: laterDesk, orderNumber: await numberOf(laterDesk), amount: '20.00', paidWith: ['cash'], card: null, sessionCredits: 0, addOnCredits: 0, addOnsOnly: false },
+      { orderId: laterDesk, orderNumber: await numberOf(laterDesk), change: null, amount: '20.00', paidWith: ['cash'], card: null, sessionCredits: 0, addOnCredits: 0, addOnsOnly: false },
     ])
     await db.query("UPDATE orders SET payment_status = 'refunded' WHERE id = $1", [laterDesk])
     try {
@@ -556,7 +558,7 @@ describe('WQ197: each payment names the credits its order used for the booking',
 
   it('a booking paid only with a credit: its order took no money and used 1 session credit (as live PAD-10055)', async () => {
     const detail = data(await bookingAs(creditOnly, SAM))
-    expect(detail.payments).toEqual([{ orderId: creditOrder, orderNumber: await numberOf(creditOrder), amount: '0.00', paidWith: [], card: null, sessionCredits: 1, addOnCredits: 0, addOnsOnly: false }])
+    expect(detail.payments).toEqual([{ orderId: creditOrder, orderNumber: await numberOf(creditOrder), change: null, amount: '0.00', paidWith: [], card: null, sessionCredits: 1, addOnCredits: 0, addOnsOnly: false }])
     expect(customerBookingDetailSchema.safeParse(detail).success).toBe(true)
   })
 

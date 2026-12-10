@@ -1,7 +1,7 @@
-import type { BookingAddOnsQuote, BookingChangePayAsk, BookingChangePayQuote, BookingChangePayment, BookingGuestQuote } from '@/contracts'
+import type { BookingAddOnsQuote, BookingChangePayAsk, BookingChangePayQuote, BookingChangePayment, BookingGuestQuote, BookingMoveQuote } from '@/contracts'
 import { changePaySentOf } from '@/lib/account/change-pay'
 import type { Db } from '@/server/db'
-import { ID, memberCredit, mo, paidSeat, publicOnCard, sam, tieredPrivatePrices } from '../replay/scenarios'
+import { ID, laterPublicSession, memberCredit, mo, paidSeat, publicOnCard, publicPeakOnCard, sam, seedCorePass, tieredPrivatePrices } from '../replay/scenarios'
 import { holdSwitch, pressSwitch } from './booking-presses'
 import type { Scenario, ScenarioContext } from './run'
 import { LOGIN, minutesLater, signedIn, type Who } from './website-flow-presses'
@@ -25,6 +25,10 @@ const ROUTES = {
   guests: {
     quote: () => import('@/app/api/v1/customer/bookings/[bookingId]/guests/quote/route'),
     press: () => import('@/app/api/v1/customer/bookings/[bookingId]/guests/route'),
+  },
+  move: {
+    quote: () => import('@/app/api/v1/customer/bookings/[bookingId]/move/quote/route'),
+    press: () => import('@/app/api/v1/customer/bookings/[bookingId]/move/route'),
   },
 } as const
 type Change = keyof typeof ROUTES
@@ -73,6 +77,11 @@ async function addsAddOns({ call }: ScenarioContext, as: Who, bookingId: string,
 async function addsAGuest({ call }: ScenarioContext, as: Who, bookingId: string, { pay = ON_A_CARD, way = 'card' }: Paying = {}): Promise<unknown> {
   const quote = (await call('quoteOnline', { as, change: 'guests', bookingId, body: { pay } })) as BookingGuestQuote
   return call('pressOnline', { as, change: 'guests', bookingId, body: { name: 'Bea Guest', email: 'bea@example.com', over18: true, pay: sent(quote, way) } })
+}
+/** With what the quote showed besides the price: the store credit back, and what becomes of their session credit. */
+async function movesTo({ call }: ScenarioContext, as: Who, bookingId: string, session: string, { pay = ON_A_CARD, way = 'card' }: Paying = {}): Promise<unknown> {
+  const quote = (await call('quoteOnline', { as, change: 'move', bookingId, body: { session, pay } })) as BookingMoveQuote
+  return call('pressOnline', { as, change: 'move', bookingId, body: { session, storeCreditBack: quote.storeCreditBack, credit: quote.credit, pay: sent(quote, way) } })
 }
 const sent = (quote: { pay: BookingChangePayQuote }, way: 'card' | 'saved_card') => changePaySentOf(quote.pay, way)
 
@@ -182,6 +191,95 @@ export const W92L_SCENARIOS: readonly Scenario[] = [
       paymentFor(await addsAGuest(context, 'sam', await samsTwoSeats(context)))
       minutesLater(20)
       await call('fiveMinuteCheck', {})
+    },
+  },
+]
+
+const samsTwoPeakSeats = (context: ScenarioContext) => bookedBy(context, { customerId: ID.customer, ...publicPeakOnCard })
+const samsPassSeat = (context: ScenarioContext) =>
+  bookedBy(context, { customerId: ID.customer, booking: { ...paidSeat([sam]), redemptionSource: 'session_pass_credit', sessionPassId: ID.ownedCorePass }, payment: {} })
+
+/** The sessions: Core on 12 Nov (£20 a seat), Peak on 14 Nov (£25.50), and a later Core one on 20 Nov. */
+export const W92M_SCENARIOS: readonly Scenario[] = [
+  {
+    // Two £20 seats to the Peak session: £5 of store credit and £6 on a card typed in, paid; the page asks twice. Everyone
+    // with an email is owed the new time, once.
+    name: 'w92m-move-dearer-store-credit-and-a-card',
+    seed: onTheWebsite(),
+    async run(context) {
+      const { call, stripe } = context
+      const payment = paymentFor(await movesTo(context, 'sam', await samsTwoSeats(context), ID.peakSession, { pay: { storeCredit: '5.00', giftCard: null } }))
+      stripe.confirmCardPayment(payment.paymentIntentId)
+      await call('finishBookingPayment', { as: 'sam', pendingId: payment.pendingId })
+      await call('finishBookingPayment', { as: 'sam', pendingId: payment.pendingId })
+    },
+  },
+  {
+    // A credit that can't cover a Peak session goes back to the member, and the place is paid for at their own price, on
+    // the saved card. The page never comes back: Stripe's notice makes the move, and the page then finds it made.
+    name: 'w92m-move-the-credit-given-back-the-notice-then-the-page',
+    seed: onTheWebsite(),
+    async run(context) {
+      const { call, stripe } = context
+      const payment = paymentFor(await movesTo(context, 'mo', await mosCreditSeat(context), ID.peakSession, { way: 'saved_card' }))
+      stripe.confirmCardPayment(payment.paymentIntentId)
+      await call('stripeNotice', { paymentIntentId: payment.paymentIntentId, eventId: 'evt_w92m_credit' })
+      await call('finishBookingPayment', { as: 'mo', pendingId: payment.pendingId })
+    },
+  },
+  {
+    // A pass that covers Core and not Peak. Declined: its session still used, on the old session. Pressed again and paid:
+    // given back, once.
+    name: 'w92m-move-the-pass-given-back-declined-then-paid',
+    seed: onTheWebsite((db) => seedCorePass(db)),
+    async run(context) {
+      const { call, stripe } = context
+      const bookingId = await samsPassSeat(context)
+      const first = paymentFor(await movesTo(context, 'sam', bookingId, ID.peakSession))
+      stripe.declineCardPayment(first.paymentIntentId)
+      await call('finishBookingPayment', { as: 'sam', pendingId: first.pendingId })
+      const second = paymentFor(await movesTo(context, 'sam', bookingId, ID.peakSession))
+      stripe.confirmCardPayment(second.paymentIntentId)
+      await call('finishBookingPayment', { as: 'sam', pendingId: second.pendingId })
+    },
+  },
+  {
+    // £5 of store credit, £3 left on a gift card and £3 on a card, and the tab closed with the new places held: the
+    // 5-minute check cancels the payment and puts the money and the booking back. No email.
+    name: 'w92m-move-abandoned-the-check-undoes-it',
+    seed: onTheWebsite((db) => db.query('UPDATE gift_cards SET remaining_balance = 3 WHERE id = $1', [ID.giftCard])),
+    async run(context) {
+      const { call } = context
+      paymentFor(await movesTo(context, 'sam', await samsTwoSeats(context), ID.peakSession, { pay: { storeCredit: '5.00', giftCard: 'seedcard' } }))
+      minutesLater(20)
+      await call('fiveMinuteCheck', {})
+    },
+  },
+  {
+    // Nothing left for a card: £5 of store credit and £6 on a gift card, moved in the press with no order (Wayne's Q36).
+    // The club then cancels: the £40 the card paid goes back to it, and the rest to store credit.
+    name: 'w92m-move-on-store-credit-and-a-gift-card-then-the-club-cancels',
+    seed: onTheWebsite(),
+    async run(context) {
+      const bookingId = await samsTwoSeats(context)
+      await movesTo(context, 'sam', bookingId, ID.peakSession, { pay: { storeCredit: '5.00', giftCard: 'seedcard' } })
+      await context.call('refundBooking', { bookingId, refundMethod: 'card' })
+    },
+  },
+  {
+    // Two Peak seats to a Core session: £11 to their store credit, never to the card that paid (L-A5).
+    name: 'w92m-move-cheaper-to-store-credit',
+    seed: onTheWebsite((db) => laterPublicSession(db)),
+    async run(context) {
+      await movesTo(context, 'sam', await samsTwoPeakSeats(context), ID.laterPublicSession)
+    },
+  },
+  {
+    // The credit covers the later Core session too: nothing to pay, and it goes with the booking.
+    name: 'w92m-move-the-credit-kept',
+    seed: onTheWebsite((db) => laterPublicSession(db)),
+    async run(context) {
+      await movesTo(context, 'mo', await mosCreditSeat(context), ID.laterPublicSession)
     },
   },
 ]

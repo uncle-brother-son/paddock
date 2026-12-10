@@ -5826,6 +5826,7 @@ route and again by the rule.
 |---|---|---|
 | `addons/quote`, `addons` | add-ons (W92l) | 2 hours before the session starts |
 | `guests/quote`, `guests` | one guest (WQ195) | 2 hours before |
+| `move/quote`, `move` | to another public session (W92m) | 24 hours before the session it is on now |
 
 ### What every change shares
 
@@ -5847,17 +5848,23 @@ route and again by the rule.
   press's key isn't used. The finish has no limit (a payment in hand is always finished).
 - **Words** (`customer/change-words.ts`, drafts for Wayne). Every refusal of the rule goes through `forCustomer`; one with
   no words of its own gets a plain sentence, never the desk's. The payment's own refusals (W92k) are left as they are.
+- **Ids.** A booking's and a session's id are put in small letters by the contract (`databaseId`): a booking's records (a
+  refund still being checked, what its payments took) are found by its id as text, so one sent in capitals would find none.
 - **Emails** (`email/change-emails.ts`) are written in the transaction that makes the change: the press's own when nothing
   was left for a card, else the finish (`orders/reader-flow.ts`, `finaliseFlowInTransaction`), whoever runs it: the page,
   Stripe's notice or the 5-minute check. The route then sends them; any it can't, the 5-minute schedule does. An undone
-  change owes none, and neither does a desk one.
+  change owes none, and neither does a desk one. The kinds migration 046 adds are written only once the table's check names
+  them: a refused row would end the change it is written in, one already paid for included.
 - **While its payment is waiting** the booking read (`customer/account-bookings.ts`) says `paymentOpen`, by the staff
   page's own test, and offers nothing.
 - **What its order says.** The order holds the card's money only, as a desk payment's does, so a refund counts each part
   once. What store credit and a gift card paid is on the change's record, and the order page, the confirmation email and
   the booking's payments read it from there (`orders/order-view.ts`, `CHANGE_STORE_CREDIT_SQL`, `CHANGE_GIFT_CARD_SQL`; a
   website change's only). An order that paid for add-ons alone says so (`addOnsOnly`), and `paidInAll` is what the
-  booking's orders come to together.
+  booking's payments come to together.
+- **A payment with no order** (Wayne's Q36: a move, or a Payment needed booking, paid for with nothing on a card) is listed
+  on the booking's page from its own audit row (`booking.move`, `booking.settle`), online or at the desk, with `change` for
+  what it was and no order to open. `storeCreditBack` is what cheaper moves have given back, so the page still adds up.
 - **Secrets.** Each press is on `pruneClientSecrets`' list (`server/http/idempotency.ts`), or its stored answer would keep
   the payment's secret for 7 days.
 
@@ -5883,3 +5890,36 @@ whoever finishes it), `customer/account-bookings.test.ts` (the offers, `paymentO
 scenarios through the real routes (`testing/sweep/customer-change-presses.ts`). The sweep's price-paid check
 (`testing/replay/invariants.ts`) counts store credit and a gift card beside a card against the change's add-ons after the
 card, as refunds do (`bookings/money-left.ts`).
+
+### A move (W92m, WQ240)
+
+Over `moveBooking` (W24), everyone on the booking and their add-ons with it.
+
+- **Where to** (`bookings/move.ts`, `customerMayMove`): any public session the website would sell them now with room for them
+  all, by its own rule (`sessions/online-booking.ts`: on sale, more than 30 minutes away, its time not taken by another
+  service's booking). Never to or from a private one. The desk moves a booking to any open session of its type, up to its
+  start. Asked by the quote, and again under both sessions' locks.
+- **Never online:** a booking a discount code paid part of (the desk's own rule), and one whose places have no price kept
+  (`places_unpriced`): the desk moves that one for nothing, with someone looking.
+- **The price** is the desk's: each place's difference, a member's at their own price. Dearer is paid for as above. Cheaper
+  goes to store credit, never a card (L-A5), in the press's own transaction. An order is written only for a card's money.
+- **Their session credit** (Q34, Q54): the quote says what becomes of it, `kept`, `current_membership`, `given_back` or
+  `lost`, and the press sends that back beside the store credit it was shown. Either one changed: refused, before anything
+  about how it is paid (`credit_changed`, `refund_changed`). It is `given_back` only when they can use it again: its month
+  covers today and its membership is still on, or its pass hasn't expired (`bookings/credit-usable.ts`).
+- **A payment open on the booking is said first,** at the desk too (the W92k review's item 7): while one is, the booking reads
+  as moved already, so a second press used to hear "pick a different session".
+- **The emails:** `booking_moved` to the customer (the new time, the old one, what they paid or get back) and
+  `guest_booking_moved` to each guest with an email of their own (the two times, nothing of the money). One of each for a
+  move, whatever runs it; ended with nothing sent if the booking has since been cancelled or moved again.
+
+Tests: `customer/booking-changes-move.test.ts` (through the routes), `customer/booking-changes-move-postgres.test.ts` (a desk
+move and a desk cancel against an online move, each first, then free-running; two tabs), the sweep's `w92m-` scenarios, and
+W92k's own moves, whose seeds now have the timetable made.
+
+### Migration 046 (written, not applied)
+
+`supabase/migrations/046_email_outbox_booking_change_kinds.sql`: `email_outbox_kind_check` gains `booking_moved`,
+`guest_booking_moved` and `booking_confirmed` (WQ247) after 045's twelve. **Applied before this Worker is pushed:** without it
+a booking is still moved or paid for online, and nobody is emailed about it. Its Down refuses while any row of the three is
+there. Tests: `testing/migration-046.test.ts`; 040's, 044's and 045's take it out first, or put it back after.

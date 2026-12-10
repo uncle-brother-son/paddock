@@ -2,7 +2,7 @@ import type { BookingChangePayInput, BookingChangePayQuote, BookingChangePayment
 import { changePaySentOf } from '@/lib/account/change-pay'
 import type { Db } from '@/server/db'
 import type { FakeStripe } from '@/server/stripe/fake'
-import { ID, seed } from './replay/scenarios'
+import { ID, laterPublicSession, seed, timetableMade } from './replay/scenarios'
 import { withSwitch } from './sweep/booking-presses'
 
 /*
@@ -34,6 +34,13 @@ export async function seedWithLogins(db: Db, stripe: FakeStripe): Promise<void> 
   await db.query('UPDATE customers SET auth_user_id = $1::uuid WHERE id = $2::uuid', [MO, ID.member])
   await db.query('UPDATE addons SET sanity_addon_id = $1::text WHERE id = $2::uuid', [TOWEL, ID.addon])
   await db.query('UPDATE addons SET sanity_addon_id = $1::text WHERE id = $2::uuid', [ROBE, ID.robe])
+}
+
+/** The seed to move bookings in: a later public session at the same price (20 Nov), and the timetable made. */
+export async function seedToMove(db: Db, stripe: FakeStripe): Promise<void> {
+  await seedWithLogins(db, stripe)
+  await laterPublicSession(db)
+  await timetableMade(db)
 }
 
 export interface Answer<Data = Record<string, unknown>> {

@@ -54,7 +54,7 @@ export const GUEST_QUOTE: BookingGuestQuote = { bookingId: BOOKING_ID, price: '1
 /** One more person on a private hire whose price doesn't change for them: nothing to pay. */
 export const GUEST_QUOTE_NOTHING: BookingGuestQuote = { ...GUEST_QUOTE, price: '0.00', pay: ADD_ONS_QUOTE_NOTHING.pay }
 
-const BOBS_ORDER = { orderId: 'order-1', orderNumber: 'PAD-10482', amount: '18.00', paidWith: ['card' as const], card: { brand: 'visa', last4: '1234', wallet: null }, sessionCredits: 1, addOnCredits: 0, addOnsOnly: false }
+const BOBS_ORDER = { orderId: 'order-1', orderNumber: 'PAD-10482', change: null, amount: '18.00', paidWith: ['card' as const], card: { brand: 'visa', last4: '1234', wallet: null }, sessionCredits: 1, addOnCredits: 0, addOnsOnly: false }
 
 /**
  * UPCOMING_BOOKING read again after ADD_ONS_QUOTE was paid for (Figma's booking after, 1399:34519): the add-ons as rows
@@ -68,7 +68,7 @@ export const AFTER_ADD_ONS: CustomerBookingDetail = {
     { name: 'Smoothie High Brown Knoll', sanityAddonId: 'smoothie-knoll', quantity: 2, price: '12.00', credit: false, ready: true },
   ],
   paid: { money: '33.00', credits: 1 },
-  payments: [BOBS_ORDER, { orderId: 'order-10', orderNumber: 'PAD-10519', amount: '15.00', paidWith: ['card'], card: null, sessionCredits: 0, addOnCredits: 0, addOnsOnly: true }],
+  payments: [BOBS_ORDER, { orderId: 'order-10', orderNumber: 'PAD-10519', change: null, amount: '15.00', paidWith: ['card'], card: null, sessionCredits: 0, addOnCredits: 0, addOnsOnly: true }],
   paidInAll: { amount: '33.00', sessionCredits: 1, addOnCredits: 0 },
 }
 
@@ -79,7 +79,7 @@ export const AFTER_GUEST: CustomerBookingDetail = {
   waivers: { signed: 1, of: 3 },
   paid: { money: '33.00', credits: 1 },
   places: [...UPCOMING_BOOKING.places, { holder: false, name: 'Ann Test', email: 'ann@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: false, guestId: 'guest-20', resendWaiver: true }],
-  payments: [BOBS_ORDER, { orderId: 'order-11', orderNumber: 'PAD-10520', amount: '15.00', paidWith: ['card'], card: null, sessionCredits: 0, addOnCredits: 0, addOnsOnly: false }],
+  payments: [BOBS_ORDER, { orderId: 'order-11', orderNumber: 'PAD-10520', change: null, amount: '15.00', paidWith: ['card'], card: null, sessionCredits: 0, addOnCredits: 0, addOnsOnly: false }],
   paidInAll: { amount: '33.00', sessionCredits: 1, addOnCredits: 0 },
 }
 

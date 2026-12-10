@@ -60,6 +60,7 @@ import { ACCOUNT_BOOKINGS_COPY as COPY } from './words'
 const payment = (fields: Partial<CustomerBookingDetail['payments'][number]> = {}): CustomerBookingDetail['payments'][number] => ({
   orderId: 'order-1',
   orderNumber: 'PAD-10482',
+  change: null,
   amount: '18.00',
   paidWith: ['card'],
   card: { brand: 'visa', last4: '1234', wallet: null },
@@ -330,6 +331,27 @@ describe('a booking’s page (BookingDetailCard)', () => {
       ['Added to your store credit', null, '£33'],
       ['Session credit', null, 'Returned'],
     ])
+  })
+
+  it('W92lmn (not drawn): a change paid for with nothing on a card wrote no order: its row says what it was for, and how; what a cheaper session gave back is a row of its own', () => {
+    const noOrder = { orderId: null, orderNumber: null, card: null, sessionCredits: 0 }
+    const moved = payment({ ...noOrder, change: 'move', amount: '5.50', paidWith: ['store_credit', 'gift_card'] })
+    const view = bookingDetail({ ...UPCOMING_BOOKING, payments: [payment({ sessionCredits: 1 }), moved], paidInAll: { amount: '23.50', sessionCredits: 1, addOnCredits: 0 }, storeCreditBack: '3.00' })
+    expect(rowsOf(view, 'payment')).toEqual([
+      ['Order PAD-10482', '(Visa •••• 1234)', '£18 + 1 session credit'],
+      ['Booking moved', '(Store credit and gift card)', '£5.50'],
+      ['Total paid', null, '£23.50 + 1 session credit'],
+      ['Added to your store credit', '(Booking moved)', '£3'],
+    ])
+    expect(view.order).toBe('/account/orders/order-1')
+    // A booking made at the Paddock with no order, then paid for in cash: its one payment, with no order to name or open.
+    const settled = bookingDetail({ ...UPCOMING_BOOKING, payments: [payment({ ...noOrder, change: 'payment', amount: '20.00', paidWith: ['cash'] })] })
+    expect([rowsOf(settled, 'payment'), settled.order]).toEqual([[['Paid', '(Cash)', '£20']], null])
+    // Beside another, it says what it was for; and View Order is the first that wrote an order.
+    const two = bookingDetail({ ...UPCOMING_BOOKING, payments: [payment({ ...noOrder, change: 'payment', paidWith: ['cash'] }), payment({ orderId: 'order-7' })] })
+    expect([rowsOf(two, 'payment')?.[0], two.order]).toEqual([['Booking paid for', '(Cash)', '£18'], '/account/orders/order-7'])
+    // Nothing given back: no row.
+    for (const storeCreditBack of [null, '0.00']) expect(rowsOf(bookingDetail({ ...UPCOMING_BOOKING, storeCreditBack }), 'payment')).toHaveLength(2)
   })
 
   it('W92l: no add-ons yet: the section is there, with no rows, only while the page offers some (its Add Add-on button goes in it)', () => {

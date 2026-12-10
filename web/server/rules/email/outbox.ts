@@ -22,8 +22,13 @@
 //    behind its login) owes the OLD address `email_changed_notice`, written in the change's own transaction by
 //    account-emails.ts (not here, as the two above). The row keeps the old address itself (the record no longer has it)
 //    and the new one in `details.emailChange`. Migration 045 lets the table hold the kind.
+//  - W92lmn (WQ247): a booking its own customer moves online owes them `booking_moved` and each guest with an email
+//    `guest_booking_moved`; a Payment needed booking they pay for online owes them `booking_confirmed`. Written by
+//    change-emails.ts (not here, for the same reason) in the transaction that makes the change: the press's own, or the
+//    payment's finish. Migration 046 lets the table hold the three.
 // Staff orders owe nothing here (WQ137 is the website's checkout emails), so no staff recording moves. A staff cancel
-// owes nothing either: only the customer's own cancel online (W92g: and their own membership's cancel or keep).
+// owes nothing either: only the customer's own cancel online (W92g: and their own membership's cancel or keep; W92lmn:
+// and their own changes to a booking).
 //
 // Each row's key says which email it is (`order_confirmation:<order>`, `guest_waiver:<row>`, ...), unique, so a second
 // copy can't be written (ON CONFLICT DO NOTHING: T2 run twice, or a sign pressed twice, owes one email). The row holds
@@ -39,6 +44,7 @@ import type { Queryable, Tx } from '@/server/db'
 import { EXTRA_WAIVER_OUTSTANDING_SQL, STANDARD_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
 import type { EmailChangeFacts } from './account-emails'
 import type { CancelledFacts } from './cancel-emails'
+import type { ConfirmedFacts, MovedFacts } from './change-emails'
 import type { MembershipCancelFacts } from './membership-emails'
 import { EMAIL_GIVEN } from './sql'
 
@@ -58,6 +64,10 @@ export const EMAIL_KINDS = [
   'membership_cancel_undone',
   // W92j: migration 045 adds this one.
   'email_changed_notice',
+  // W92lmn: migration 046 adds these three.
+  'booking_moved',
+  'guest_booking_moved',
+  'booking_confirmed',
 ] as const
 export type EmailKind = (typeof EMAIL_KINDS)[number]
 
@@ -86,9 +96,18 @@ export interface OutboxRow {
    * this row may have reached Resend with no answer coming back (the send had none, or its sender stopped part way), so
    * Resend may hold this row's key from an email it did send. `cancel` (W92f): what a customer's cancel online gave back.
    * `membership` (W92g): what a customer's own Cancel membership set. `emailChange` (W92j): the address the customer's
-   * email was changed to.
+   * email was changed to. `move` (W92lmn): where a customer's own move took the booking, and what it cost or gave back.
+   * `confirmed` (W92lmn): what they paid for a Payment needed booking.
    */
-  details: { row?: WaiverRowKind; unanswered?: boolean; cancel?: CancelledFacts; membership?: MembershipCancelFacts; emailChange?: EmailChangeFacts }
+  details: {
+    row?: WaiverRowKind
+    unanswered?: boolean
+    cancel?: CancelledFacts
+    membership?: MembershipCancelFacts
+    emailChange?: EmailChangeFacts
+    move?: MovedFacts
+    confirmed?: ConfirmedFacts
+  }
   attempts: number
   created_at: string
 }
@@ -370,6 +389,9 @@ export const EMAIL_KIND_WORDS: Readonly<Record<EmailKind, string>> = {
   membership_cancel_scheduled: 'the customer’s membership ending email',
   membership_cancel_undone: 'the customer’s membership kept email',
   email_changed_notice: 'the notice that a customer’s email was changed',
+  booking_moved: 'the customer’s booking moved email',
+  guest_booking_moved: 'a guest’s booking moved email',
+  booking_confirmed: 'the customer’s booking confirmed email',
 }
 
 /** The stuck list's line for an email given up: what, to whom, how many tries, Resend's last words, what to do. */

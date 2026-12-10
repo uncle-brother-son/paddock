@@ -26,9 +26,10 @@ import { audit } from '@/server/audit'
 import { inOpenTransaction, isDeadlock, postgresRefusal, type Db, type Tx } from '@/server/db'
 import type { StripeClient } from '@/server/stripe/client'
 import { sendOptions, stripeTiming, type StripeTiming } from '@/server/stripe/deadline'
+import { creditUsableAgain } from '@/server/rules/bookings/credit-usable'
 import { NOT_A_READER_FLOW_MESSAGE, WEBSITE_FLOW_NOT_THE_READERS_MESSAGE } from '@/server/rules/bookings/failure-messages'
 import { ADDON_CREDITS_BACK_SQL } from '@/server/rules/credits/addon-credits'
-import { queueAddedEmails } from '@/server/rules/email/change-emails'
+import { queueAddedEmails, queueMovedEmails, type MovedByCustomer } from '@/server/rules/email/change-emails'
 import { pence } from './collect-saved-card'
 import { lockForOrder } from './locks'
 import { isMissing, settleIntent, stripeMessage, type ReaderRouteOptions } from './reader-order'
@@ -470,9 +471,26 @@ export async function finaliseFlowInTransaction(
         ...customersChannel(snapshot),
       },
     }])
-    if (isWorkerWebsiteFlow(snapshot) && row.flow === 'add_guest') await queueAddedEmails(tx, { orderId, guestId: snapshot.guest_row_id ?? null })
+    if (isWorkerWebsiteFlow(snapshot)) await queueChangeEmails(tx, row, orderId)
     return { finalised: true, alreadyFinalised: false, orderId }
   })
+}
+
+/**
+ * W92lmn: the emails a customer's own change owes, its payment having landed, in the transaction that records it
+ * (email/change-emails.ts). A move names what it gave back, held until now, only while it is theirs to use again.
+ */
+async function queueChangeEmails(tx: Tx, row: FlowRow, orderId: string | null): Promise<void> {
+  const { snapshot } = row
+  if (row.flow === 'add_guest') await queueAddedEmails(tx, { orderId, guestId: snapshot.guest_row_id ?? null })
+  if (row.flow === 'move' && snapshot.old_session_id) {
+    const periodId = snapshot.release_credit_on_finalise ? (snapshot.old_credit_period_id ?? null) : null
+    const passId = snapshot.release_session_pass_on_finalise ? (snapshot.old_redeemed_session_pass_id ?? null) : null
+    let credit: MovedByCustomer['credit'] = null
+    if (await creditUsableAgain(tx, { periodId })) credit = 'membership_credit'
+    else if (await creditUsableAgain(tx, { passId })) credit = 'session_pass_credit'
+    await queueMovedEmails(tx, { bookingId: row.record_id, moveId: row.id, orderId, fromSessionId: snapshot.old_session_id, paid: snapshot.price_paid_change ?? 0, storeCredit: 0, credit })
+  }
 }
 
 export type FlowUndoOutcome =

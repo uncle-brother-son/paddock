@@ -502,6 +502,12 @@ export async function laterPublicSession(db: Db): Promise<void> {
   })
 }
 
+/**
+ * As the nightly job leaves the timetable: made up to this date. Until it has run once nothing can be booked online, so a
+ * customer can move to nothing (sessions/online-booking.ts). The desk's presses don't ask it.
+ */
+export const timetableMade = (db: Db) => db.query("INSERT INTO sessions_made_up_to (made_up_to) VALUES ('2027-03-15')")
+
 export const noPromoOnCard = { booking: privateSeats, payment: { method: 'card' } }
 export const peakPrivateOnCard = { booking: { ...privateSeats, sessionId: ID.peakPrivateSession }, payment: { method: 'card' } }
 export const publicOnCard = { booking: paidSeat([sam, alex]), payment: { method: 'card' } }

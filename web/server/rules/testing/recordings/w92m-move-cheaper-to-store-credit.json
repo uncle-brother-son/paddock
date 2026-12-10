@@ -1,0 +1,529 @@
+{
+  "scenario": "w92m-move-cheaper-to-store-credit",
+  "results": [
+    {
+      "success": true,
+      "orderId": "orders#1",
+      "bookingId": "bookings#1",
+      "cardCharged": true,
+      "cardAmount": 51,
+      "paymentMethodUsed": "card"
+    },
+    {
+      "bookingId": "bookings#1",
+      "to": {
+        "session": "10000000-0000-4000-8000-000000000042",
+        "startsAt": "<time>",
+        "minutes": 60,
+        "name": "Sauna",
+        "band": "Core"
+      },
+      "storeCreditBack": "11.00",
+      "credit": null,
+      "pay": {
+        "amountDue": "0.00",
+        "storeCredit": {
+          "available": "30.00",
+          "used": "0.00",
+          "most": "0.00"
+        },
+        "giftCard": null,
+        "toPay": "0.00",
+        "cardNeeded": false,
+        "savedCard": {
+          "brand": "visa",
+          "last4": "4242"
+        }
+      }
+    },
+    {
+      "bookingId": "bookings#1",
+      "payment": null
+    }
+  ],
+  "stripeCalls": [
+    {
+      "method": "paymentIntents.create",
+      "params": {
+        "amount": 5100,
+        "currency": "gbp",
+        "customer": "cus_seed",
+        "payment_method": "pm_seed",
+        "off_session": true,
+        "confirm": true,
+        "description": "Staff-created order for booking",
+        "metadata": {
+          "order_id": "orders#1"
+        }
+      },
+      "idempotencyKey": "orders#1:charge"
+    }
+  ],
+  "tables": {
+    "api_idempotency": {
+      "added": [
+        {
+          "key": "gone#1",
+          "actor_type": "staff",
+          "actor_id": "10000000-0000-4000-8000-000000000001",
+          "endpoint": "POST /api/v1/staff/orders",
+          "request_hash": "<sha-256>",
+          "status": "done",
+          "response": {
+            "ok": true,
+            "data": {
+              "status": "paid",
+              "orderId": "orders#1",
+              "payment": {
+                "method": "card",
+                "collected": 51,
+                "cardCharged": true,
+                "giftCardApplied": 0,
+                "storeCreditApplied": 0
+              },
+              "bookingId": "bookings#1",
+              "giftCards": [],
+              "bookingIds": [
+                "bookings#1"
+              ],
+              "giftCardId": null,
+              "giftCardCode": null,
+              "sessionPassId": null,
+              "eventBookingId": null,
+              "eventBookingIds": []
+            },
+            "requestId": "gone#2"
+          },
+          "http_status": 200,
+          "created_at": "<set>"
+        },
+        {
+          "key": "gone#3",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-000000000005",
+          "endpoint": "POST /api/v1/customer/bookings/bookings#1/move",
+          "request_hash": "<sha-256>",
+          "status": "done",
+          "response": {
+            "ok": true,
+            "data": {
+              "payment": null,
+              "bookingId": "bookings#1"
+            },
+            "requestId": "gone#4"
+          },
+          "http_status": 200,
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    },
+    "audit_log": {
+      "added": [
+        {
+          "id": "audit_log#1",
+          "at": "<set>",
+          "actor_type": "staff",
+          "actor_id": "10000000-0000-4000-8000-000000000001",
+          "action": "order.create",
+          "entity_type": "order",
+          "entity_id": "orders#1",
+          "request_id": "gone#2",
+          "details": {
+            "promo": null,
+            "method": "card",
+            "postage": null,
+            "giftCard": null,
+            "amountDue": 51,
+            "bookingId": "bookings#1",
+            "confirmed": {
+              "toCollect": 51
+            },
+            "overrides": [],
+            "toCollect": 51,
+            "awaitsCard": true,
+            "giftCardId": null,
+            "orderTotal": 51,
+            "storeCredit": 0,
+            "addressSaved": false,
+            "sessionPassId": null,
+            "eventBookingId": null
+          }
+        },
+        {
+          "id": "audit_log#2",
+          "at": "<set>",
+          "actor_type": "staff",
+          "actor_id": "10000000-0000-4000-8000-000000000001",
+          "action": "order.paid",
+          "entity_type": "order",
+          "entity_id": "orders#1",
+          "request_id": "gone#2",
+          "details": {
+            "method": "card",
+            "collected": 51,
+            "addressSaved": false,
+            "paymentIntentId": "pi_fake_0002",
+            "eventBookingConfirmed": false
+          }
+        },
+        {
+          "id": "audit_log#3",
+          "at": "<set>",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-000000000005",
+          "action": "booking.refund_claimed",
+          "entity_type": "booking",
+          "entity_id": "bookings#1",
+          "request_id": "gone#4",
+          "details": {
+            "kind": "move",
+            "move": {
+              "seats": [
+                {
+                  "id": "booking_guests#1",
+                  "payBy": "paid",
+                  "unitPrice": "25.50"
+                },
+                {
+                  "id": "booking_guests#2",
+                  "payBy": "paid",
+                  "unitPrice": "25.50"
+                }
+              ],
+              "oldBandId": "10000000-0000-4000-8000-00000000000c",
+              "oldEndTime": "<time>",
+              "newSessionId": "10000000-0000-4000-8000-000000000042",
+              "oldSessionId": "10000000-0000-4000-8000-00000000000e",
+              "oldStartTime": "<time>",
+              "passReturned": null,
+              "placesClaimed": 2,
+              "creditReleased": false,
+              "placesReleased": 2,
+              "oldCreditPeriodId": null,
+              "oldRedemptionSource": "paid",
+              "oldRedeemedMembershipId": null,
+              "oldRedeemedSessionPassId": null
+            },
+            "plan": {
+              "card": [],
+              "cash": 0,
+              "ownOrderId": "orders#1",
+              "storeCredit": 11
+            },
+            "amount": 11,
+            "method": "credit",
+            "reason": null,
+            "worker": true,
+            "channel": "customer",
+            "livemode": null,
+            "pricePaidBefore": 51
+          }
+        },
+        {
+          "id": "audit_log#4",
+          "at": "<set>",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-000000000005",
+          "action": "booking.move",
+          "entity_type": "booking",
+          "entity_id": "bookings#1",
+          "request_id": "gone#4",
+          "details": {
+            "owed": 0,
+            "method": null,
+            "channel": "customer",
+            "giftCard": 0,
+            "amountDue": -11,
+            "pendingId": null,
+            "toCollect": 0,
+            "storeCredit": 0,
+            "cardRefunded": 0,
+            "newSessionId": "10000000-0000-4000-8000-000000000042",
+            "oldSessionId": "10000000-0000-4000-8000-00000000000e",
+            "passReleased": null,
+            "refundMethod": "credit",
+            "legacyPricing": false,
+            "creditReleased": false,
+            "storeCreditRefunded": 11
+          }
+        },
+        {
+          "id": "audit_log#5",
+          "at": "<set>",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-000000000005",
+          "action": "booking.refund_finished",
+          "entity_type": "booking",
+          "entity_id": "bookings#1",
+          "request_id": "gone#4",
+          "details": {
+            "owed": 0,
+            "claimId": "audit_log#3",
+            "outcome": "given",
+            "cardRefunded": 0,
+            "storeCreditRefunded": 11
+          }
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    },
+    "booking_guests": {
+      "added": [
+        {
+          "id": "booking_guests#1",
+          "booking_id": "bookings#1",
+          "guest_type": "account_holder",
+          "guest_name": "Sam Test",
+          "guest_email": "sam@example.com",
+          "waiver_accepted": false,
+          "waiver_version": null,
+          "waiver_accepted_at": null,
+          "waiver_method": null,
+          "reminder_sent_at": null,
+          "created_at": "<set>",
+          "date_of_birth": "1990-01-01",
+          "unit_price": "20.00",
+          "pay_by": "paid"
+        },
+        {
+          "id": "booking_guests#2",
+          "booking_id": "bookings#1",
+          "guest_type": "additional_guest",
+          "guest_name": "Alex Guest",
+          "guest_email": "alex@example.com",
+          "waiver_accepted": false,
+          "waiver_version": null,
+          "waiver_accepted_at": null,
+          "waiver_method": null,
+          "reminder_sent_at": null,
+          "created_at": "<set>",
+          "date_of_birth": null,
+          "unit_price": "20.00",
+          "pay_by": "paid"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    },
+    "bookings": {
+      "added": [
+        {
+          "id": "bookings#1",
+          "session_id": "10000000-0000-4000-8000-000000000042",
+          "customer_id": "10000000-0000-4000-8000-000000000005",
+          "party_size": 2,
+          "status": "confirmed",
+          "price_paid": "40.00",
+          "stripe_payment_id": null,
+          "redemption_source": "paid",
+          "created_at": "<set>",
+          "cancelled_at": null,
+          "checked_in_at": null,
+          "updated_at": "<set>",
+          "start_time": "<set>",
+          "end_time": "<set>",
+          "redeemed_membership_id": null,
+          "redeemed_session_pass_id": null,
+          "band_id": "10000000-0000-4000-8000-000000000003",
+          "credit_period_id": null,
+          "payment_due_by": null,
+          "cancel_reason": null,
+          "special_requests": null,
+          "guests_over_18_confirmed_at": "<set>",
+          "part_refunded_amount": "0.00",
+          "refund_owed_amount": "0.00"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    },
+    "customers": {
+      "added": [],
+      "changed": [
+        {
+          "id": "10000000-0000-4000-8000-000000000005",
+          "store_credit_balance": [
+            "30.00",
+            "41.00"
+          ]
+        }
+      ],
+      "removed": [],
+      "tied": 0
+    },
+    "email_outbox": {
+      "added": [
+        {
+          "id": "email_outbox#1",
+          "key": "booking_moved:bookings#1:audit_log#3",
+          "kind": "booking_moved",
+          "order_id": "orders#1",
+          "subject_id": "bookings#1",
+          "recipient": "sam@example.com",
+          "details": {
+            "move": {
+              "to": "10000000-0000-4000-8000-000000000042",
+              "from": "10000000-0000-4000-8000-00000000000e",
+              "paid": "0.00",
+              "credit": null,
+              "storeCredit": "11.00"
+            }
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#2",
+          "key": "guest_booking_moved:booking_guests#2:audit_log#3",
+          "kind": "guest_booking_moved",
+          "order_id": "orders#1",
+          "subject_id": "booking_guests#2",
+          "recipient": "alex@example.com",
+          "details": {
+            "row": "guest",
+            "move": {
+              "to": "10000000-0000-4000-8000-000000000042",
+              "from": "10000000-0000-4000-8000-00000000000e"
+            }
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 2
+    },
+    "order_line_items": {
+      "added": [
+        {
+          "id": "order_line_items#1",
+          "order_id": "orders#1",
+          "booking_id": "bookings#1",
+          "product_variant_id": null,
+          "membership_plan_id": null,
+          "session_pass_type_id": null,
+          "gift_card_id": null,
+          "item_type": "booking",
+          "quantity": 1,
+          "unit_price": "51.00",
+          "line_total": "51.00",
+          "created_at": "<set>",
+          "addon_id": null,
+          "refunded_at": null,
+          "refund_method": null,
+          "restocked": null,
+          "fulfillment_status": null,
+          "card_refunded_amount": "0.00",
+          "system_unit_price": null,
+          "price_override_reason": null,
+          "discount_amount": "0.00",
+          "event_booking_id": null
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    },
+    "orders": {
+      "added": [
+        {
+          "id": "orders#1",
+          "customer_id": "10000000-0000-4000-8000-000000000005",
+          "order_total": "51.00",
+          "payment_status": "partially_refunded",
+          "stripe_payment_intent_id": "pi_fake_0002",
+          "promo_code": null,
+          "discount_amount": "0.00",
+          "shipping_address": null,
+          "shipping_status": null,
+          "tracking_number": null,
+          "order_source": "staff_created",
+          "created_at": "<set>",
+          "updated_at": "<set>",
+          "payment_method": "card",
+          "reader_payment": {
+            "flow": "checkout",
+            "method": "card",
+            "channel": "staff",
+            "livemode": false,
+            "save_card": false,
+            "created_at": "<time>",
+            "request_id": "gone#2",
+            "held_booking": {
+              "party_size": 2,
+              "session_id": "10000000-0000-4000-8000-00000000000e"
+            },
+            "expected_amount": 51,
+            "payment_method_id": "pm_seed",
+            "charge_description": "Staff-created order for booking",
+            "stripe_customer_id": "cus_seed",
+            "charge_payment_intent_id": "pi_fake_0002",
+            "save_address_to_customer": false
+          },
+          "refund_owed_amount": "0.00",
+          "order_number": "10001"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    },
+    "sessions": {
+      "added": [],
+      "changed": [
+        {
+          "id": "10000000-0000-4000-8000-000000000042",
+          "total_booked": [
+            0,
+            2
+          ]
+        }
+      ],
+      "removed": [],
+      "tied": 0
+    },
+    "store_credit_transactions": {
+      "added": [
+        {
+          "id": "store_credit_transactions#1",
+          "customer_id": "10000000-0000-4000-8000-000000000005",
+          "amount": "11.00",
+          "balance_after": "41.00",
+          "reason": "refund",
+          "order_id": "orders#1",
+          "booking_id": "bookings#1",
+          "gift_card_id": null,
+          "staff_id": null,
+          "note": "Refund of the price difference after a booking move. [ref gone#5]",
+          "created_at": "<set>",
+          "event_booking_id": null
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    }
+  }
+}

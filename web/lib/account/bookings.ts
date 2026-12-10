@@ -192,7 +192,7 @@ export function listed(parts: readonly string[]): string {
 }
 
 /** "(Visa •••• 1234)" as Figma draws it; "(Store credit and Visa •••• 4444)", "(Cash)" (not drawn); none when nothing was paid. */
-export function paidWithWords(payment: CustomerPayment): string | null {
+export function paidWithWords(payment: Pick<CustomerPayment, 'paidWith' | 'card'>): string | null {
   const parts = payment.paidWith.map((way) => (way === 'card' ? (cardWords(payment.card) ?? COPY.paidWith.card) : COPY.paidWith[way]))
   const words = listed(parts)
   return words ? `(${words.charAt(0).toUpperCase()}${words.slice(1)})` : null
@@ -216,15 +216,21 @@ export function orderPaidWords(payment: Pick<BookingPayment, 'amount' | 'session
  * The Payment section: the order that paid for the booking, "Paid (Visa •••• 1234) £18 + 1 session credit" then "Order
  * PAD-10482" (an event booking's several the same way, oldest first: not drawn; a session booking's are `ordersRows`);
  * `paidOf` words each order's part. A booking no order paid for (one made at the Paddock and settled there) has one Paid
- * row, `none` (its list card's words). A Payment needed booking's pay-by comes first (G8, not drawn).
+ * row, `none` (its list card's words). A Payment needed booking's pay-by comes first (G8, not drawn). W92lmn: a payment
+ * that wrote no order has its Paid row alone.
  */
-function paymentRows<Payment extends CustomerPayment>(payments: Payment[], paidOf: (payment: Payment) => string, none: string, payBy: string | null): DetailRowView[] {
+function paymentRows<Payment extends Pick<CustomerPayment, 'paidWith' | 'card'> & { orderNumber: string | null }>(
+  payments: Payment[],
+  paidOf: (payment: Payment) => string,
+  none: string,
+  payBy: string | null
+): DetailRowView[] {
   const rows: DetailRowView[] =
     payments.length === 0
       ? [{ key: 'paid', label: COPY.paidRow, status: null, value: none }]
       : payments.flatMap((payment, index) => [
           { key: `paid-${index}`, label: COPY.paidRow, status: paidWithWords(payment), value: paidOf(payment) },
-          { key: `order-${index}`, label: COPY.orderRow, status: null, value: payment.orderNumber },
+          ...(payment.orderNumber === null ? [] : [{ key: `order-${index}`, label: COPY.orderRow, status: null, value: payment.orderNumber }]),
         ])
   return [...payByRow(payBy), ...rows]
 }
@@ -234,7 +240,8 @@ function paymentRows<Payment extends CustomerPayment>(payments: Payment[], paidO
  * for each, oldest first, "Order PAD-10482 (Visa •••• 1234) £18 + 1 session credit" and "Order PAD-10519 - Add-ons £15"
  * (one that paid for add-ons alone), then "Total paid": what those orders come to together, the Worker's own sum
  * (`paidInAll`). "(Card)" alone, which is all that is known of a card typed on the website, says nothing there and is left
- * out, as Figma has it.
+ * out, as Figma has it. W92lmn (not drawn): a change paid for with nothing on a card wrote no order, so its row says what
+ * it was for instead, "Booking moved (Store credit) £5.50".
  */
 function ordersRows(booking: CustomerBookingDetail): DetailRowView[] {
   const howPaid = (payment: BookingPayment): string | null => {
@@ -245,7 +252,7 @@ function ordersRows(booking: CustomerBookingDetail): DetailRowView[] {
     ...payByRow(booking.payBy),
     ...booking.payments.map((payment, index) => ({
       key: `order-${index}`,
-      label: COPY.orderOf(payment.orderNumber, payment.addOnsOnly),
+      label: payment.orderNumber === null ? COPY.paidWithoutOrder[payment.change ?? 'payment'] : COPY.orderOf(payment.orderNumber, payment.addOnsOnly),
       status: howPaid(payment),
       value: orderPaidWords(payment),
     })),
@@ -268,6 +275,15 @@ function cameBackRows(cameBack: { storeCredit: string | null; credit?: string | 
     ...(cameBack.credit ? [{ key: 'came-back-credit', label: ACCOUNT_CANCEL_COPY.sessionCredit, status: null, value: ACCOUNT_CANCEL_COPY.returned }] : []),
     ...((cameBack.addOnCredits ?? 0) > 0 ? [{ key: 'came-back-add-on-credits', label: ACCOUNT_CANCEL_COPY.addOnCredits, status: null, value: ACCOUNT_CANCEL_COPY.returned }] : []),
   ]
+}
+
+/**
+ * W92lmn (not drawn): what moving the booking to a cheaper session put on their store credit, in the cancel's words, with
+ * where it came from: a booking cancelled after a move has a row for each.
+ */
+function movedBackRow(back: string | null): DetailRowView[] {
+  if (back === null || !someMoney(back)) return []
+  return [{ key: 'moved-back', label: ACCOUNT_CANCEL_COPY.addedToStoreCredit, status: COPY.fromAMove, value: pounds(back) }]
 }
 
 /**
@@ -302,7 +318,8 @@ export function bookingDetail(booking: CustomerBookingDetail, offersAddOns = fal
     status: ahead && addon.ready ? COPY.readyOnArrival : null,
     value: addon.credit ? COPY.addOnCredits(addon.quantity) : pounds(addon.price),
   }))
-  const first = booking.payments[0]
+  // The order that made the booking: the first payment that wrote one.
+  const first = booking.payments.find((payment) => payment.orderId !== null)?.orderId
   const paid = booking.payments.length > 1 ? ordersRows(booking) : paymentRows(booking.payments, orderPaidWords, paidWords(booking.paid), booking.payBy)
   return {
     type: 'booking',
@@ -315,11 +332,11 @@ export function bookingDetail(booking: CustomerBookingDetail, offersAddOns = fal
       { key: 'people', title: COPY.whosComing, rows: people },
       // Not drawn: a booking with no add-ons has no Add-ons section, but for its Add Add-on button (W92l).
       ...(addons.length > 0 || offersAddOns ? [{ key: 'addons' as const, title: COPY.addOnsTitle, rows: addons }] : []),
-      { key: 'payment', title: COPY.payment, rows: [...paid, ...cameBackRows(booking.cameBack)] },
+      { key: 'payment', title: COPY.payment, rows: [...paid, ...movedBackRow(booking.storeCreditBack), ...cameBackRows(booking.cameBack)] },
     ],
     pictureOf: booking.sanityServiceTypeId ? { kind: 'session', id: booking.sanityServiceTypeId } : null,
     calendar: booking.calendar,
-    order: first ? orderAddress(first.orderId) : null,
+    order: first ? orderAddress(first) : null,
     back: backTo(SECTION_PAGES.bookings.path, ahead),
     waiverResends: booking.places.filter((place) => place.resendWaiver && !place.holder).map((place) => ({ kind: 'guest', id: place.guestId, firstName: firstNameOf(place.name) })),
   }

@@ -1,12 +1,14 @@
-// Brief W92lmn (the W92 account plan's W92l; WQ195, WQ240; L-A3 to L-A5, R7): the signed-in customer's own changes to a
-// booking they have, as the website's routes call them: add-ons, and a guest. The rules are the desk's own on the
-// customer channel (bookings/add-guest.ts, with bookings/customer-change.ts's checks): whose booking, when it can be
-// changed, the prices, the claims, the payment's record. This file only turns what the website sends into what a rule
-// takes, shapes the answers, and puts every refusal into the customer's words (change-words.ts):
+// Brief W92lmn (the W92 account plan's W92l and W92m; WQ195, WQ240; L-A3 to L-A5, L-A19, R7): the signed-in customer's own
+// changes to a booking they have, as the website's routes call them: add-ons, a guest, and a move. The rules are the
+// desk's own on the customer channel (bookings/add-guest.ts and move.ts, with bookings/customer-change.ts's checks): whose
+// booking, when it can be changed, the prices, the claims, the payment's record. This file only turns what the website
+// sends into what a rule takes, shapes the answers, and puts every refusal into the customer's words (change-words.ts):
 //  - an add-on is named by its Sanity id (the website holds no database ids);
 //  - which of their add-on credits are used is the Worker's choice, the checkout's own (orders/price-basket.ts,
 //    `chooseAddonCredits`): nobody sends a membership. A press sends how many it was shown, and any other number now is
 //    refused, so a credit is never spent, or a price never charged, that they didn't see;
+//  - a move sends back what it was shown to give: the store credit for a cheaper session, and what becomes of the session
+//    credit their place was booked with;
 //  - how it is paid (change-pay.ts), the figures always with it, so a change that now costs something else is refused.
 //
 // A quote is refused exactly as its press would be, so the page never offers to pay for a change that can't be made.
@@ -21,6 +23,9 @@ import type {
   BookingGuestInput,
   BookingGuestQuote,
   BookingGuestQuoteInput,
+  BookingMoveInput,
+  BookingMoveQuote,
+  BookingMoveQuoteInput,
   CheckoutFieldReason,
   CustomerContext,
 } from '@/contracts'
@@ -29,17 +34,19 @@ import type { Db, Queryable } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import { checkoutAllowed, type CheckoutCount } from '@/server/http/rate-limit'
 import { addGuestToBooking, quoteAddGuestForCustomer, type AddGuestOptions } from '@/server/rules/bookings/add-guest'
+import { moveBooking, quoteMoveForCustomer } from '@/server/rules/bookings/move'
 import type { WebsiteAnswer } from '@/server/rules/bookings/website-flow'
 import { ownAddonMembershipSql } from '@/server/rules/credits/addon-credits'
 import { EMAIL, type CodeLimiter } from '@/server/rules/orders/checkout-quote'
 import { fieldWords } from '@/server/rules/orders/checkout-words'
 import type { BasketOwnAddonMembershipFacts } from '@/server/rules/orders/load-basket'
 import { chooseAddonCredits } from '@/server/rules/orders/price-basket'
+import { londonIso } from '@/server/rules/shop/events'
 import type { StripeClient } from '@/server/stripe/client'
 import { websiteFlowsGate } from './account-switch'
 import { forCustomer } from './cancels'
-import { changePaySent, changeRefusal, quoteChangePay, type ChangePaySent } from './change-pay'
-import { ADD_ONS_REFUSAL_WORDS, CUSTOMER_CHANGE_WORDS, GUEST_REFUSAL_WORDS } from './change-words'
+import { amountOf, changePaySent, changeRefusal, quoteChangePay, type ChangePaySent } from './change-pay'
+import { ADD_ONS_REFUSAL_WORDS, CUSTOMER_CHANGE_WORDS, GUEST_REFUSAL_WORDS, MOVE_REFUSAL_WORDS } from './change-words'
 
 /** What a press's route hands over beside its input. The customer is the token's. */
 export interface ChangePress {
@@ -104,10 +111,10 @@ function doneOf(bookingId: string, done: WebsiteAnswer): CustomerChangeDone {
   }
 }
 
-const ruleOptions = (press: ChangePress, pay: ChangePaySent): AddGuestOptions => ({
+/** What every rule is told of a customer's press: who they are, and how their card's part is paid. */
+const ruleOptions = (press: ChangePress, pay: ChangePaySent): Omit<AddGuestOptions, 'canManagePricing'> => ({
   actor: { type: 'customer', id: press.customer.customerId },
   requestId: press.requestId,
-  canManagePricing: false,
   switchValue: press.switchValue,
   startedAt: press.startedAt,
   stripe: press.stripe,
@@ -201,7 +208,7 @@ export async function addCustomerAddOns(db: Db, bookingId: string, input: Bookin
       await quoteAddGuestForCustomer(db, bookingId, press.customer.customerId, { addons: chosen.lines })
       throw changeRefusal('CONFLICT', 'credits_changed', CUSTOMER_CHANGE_WORDS.addOnCreditsChanged)
     }
-    return doneOf(bookingId, await addGuestToBooking(db, bookingId, { addons: chosen.lines, payment: pay.payment, figures: pay.figures }, ruleOptions(press, pay)))
+    return doneOf(bookingId, await addGuestToBooking(db, bookingId, { addons: chosen.lines, payment: pay.payment, figures: pay.figures }, { ...ruleOptions(press, pay), canManagePricing: false }))
   })
 }
 
@@ -242,7 +249,53 @@ export async function addCustomerGuest(db: Db, bookingId: string, input: Booking
         db,
         bookingId,
         { guestName: guest.name, guestEmail: guest.email, guestsOver18Confirmed: true, payment: pay.payment, figures: pay.figures },
-        ruleOptions(press, pay)
+        { ...ruleOptions(press, pay), canManagePricing: false }
+      )
+    )
+  )
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A move (W92m)
+
+/** The session chosen, as the booking panel names it. `$1`: the session. */
+const MOVE_TO_SQL = `SELECT st.name, sb.name AS band, ${londonIso('s.start_time')} AS starts_at, (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes
+  FROM sessions s JOIN service_types st ON st.id = s.service_type_id LEFT JOIN session_bands sb ON sb.id = s.band_id WHERE s.id = $1::uuid`
+
+/** POST /api/v1/customer/bookings/:bookingId/move/quote. */
+export async function quoteCustomerMove(db: Db, bookingId: string, input: BookingMoveQuoteInput, customer: CustomerContext, limiter: CodeLimiter | null): Promise<BookingMoveQuote> {
+  return told(MOVE_REFUSAL_WORDS, async () => {
+    const { amountDue, credit } = await quoteMoveForCustomer(db, bookingId, customer.customerId, input.session)
+    const [to] = await db.query<{ name: string; band: string | null; starts_at: string; minutes: number }>(MOVE_TO_SQL, [input.session])
+    if (!to) throw new Error(`The session ${input.session} of a move's quote is gone.`)
+    return {
+      bookingId,
+      to: { session: input.session, startsAt: to.starts_at, minutes: to.minutes, name: to.name, band: to.band },
+      storeCreditBack: Math.max(0, -amountDue).toFixed(2),
+      credit,
+      pay: await quoteChangePay(db, customer.customerId, Math.max(0, amountDue), input.pay, limiter),
+    }
+  })
+}
+
+/**
+ * POST /api/v1/customer/bookings/:bookingId/move. What it was shown to give back goes to the rule as an amount due below
+ * zero, as the desk's dialog sends one: the same figure, checked the same way.
+ */
+export async function moveCustomerBooking(db: Db, bookingId: string, input: BookingMoveInput, press: ChangePress): Promise<CustomerChangeDone> {
+  const back = amountOf(input.storeCreditBack)
+  const due = amountOf(input.pay.confirmed.amountDue)
+  // A move is paid for or gives something back, never both, so a press that says both was never shown.
+  if (back === null || (back > 0 && due !== 0)) throw changeRefusal('CONFLICT', 'amount_changed', CUSTOMER_CHANGE_WORDS.amountChanged)
+  const pay = await changePaySent(db, input.pay, press.limiter)
+  return told(MOVE_REFUSAL_WORDS, async () =>
+    doneOf(
+      bookingId,
+      await moveBooking(
+        db,
+        bookingId,
+        { newSessionId: input.session, confirmed: true, payment: pay.payment, figures: { amountDue: pay.figures.amountDue - back, toCollect: pay.figures.toCollect } },
+        { ...ruleOptions(press, pay), canIssueRefunds: false, creditShown: input.credit }
       )
     )
   )

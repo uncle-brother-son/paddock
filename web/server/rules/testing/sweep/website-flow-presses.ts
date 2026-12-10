@@ -3,7 +3,7 @@ import { vi } from 'vitest'
 import type { Db } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import type { FakeStripe } from '@/server/stripe/fake'
-import { bea, ID, lapsedSeat, memberCredit, mo, paidSeat, publicOnCard, sam, seed, seedCorePass } from '../replay/scenarios'
+import { bea, ID, lapsedSeat, memberCredit, mo, paidSeat, publicOnCard, sam, seed, seedCorePass, timetableMade } from '../replay/scenarios'
 import type { Scenario, ScenarioContext } from './run'
 
 /*
@@ -106,7 +106,10 @@ function held(answer: unknown): Held {
 }
 export const minutesLater = (minutes: number) => vi.setSystemTime(Date.now() + minutes * 60_000)
 
-/** The seed, with Sam's and Mo's website logins. `auth.users` is Supabase's own: the replay's truncate leaves it. */
+/**
+ * The seed, with Sam's and Mo's website logins and the timetable made, so a customer has sessions to move to (W92lmn).
+ * `auth.users` is Supabase's own: the replay's truncate leaves it.
+ */
 export const signedIn =
   (more?: (db: Db) => Promise<unknown>): Scenario['seed'] =>
   async (db, stripe) => {
@@ -115,6 +118,7 @@ export const signedIn =
     for (const login of Object.values(LOGIN)) await db.query('INSERT INTO auth.users (id) VALUES ($1::uuid) ON CONFLICT DO NOTHING', [login])
     await db.query('SET ROLE paddock_worker')
     for (const who of ['sam', 'mo'] as const) await db.query('UPDATE customers SET auth_user_id = $1::uuid WHERE id = $2::uuid', [LOGIN[who], recordOf(who)])
+    await timetableMade(db)
     await more?.(db)
   }
 const moWithTenPounds = signedIn((db) => db.query('UPDATE customers SET store_credit_balance = 10 WHERE id = $1', [ID.member]))

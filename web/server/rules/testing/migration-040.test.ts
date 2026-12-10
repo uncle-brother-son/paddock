@@ -6,6 +6,7 @@ import { FakeStripe } from '@/server/stripe/fake'
 import { insert, startTestDatabase } from './database'
 import { SQL_044 } from './migration-044'
 import { SQL_045 } from './migration-045'
+import { SQL_046 } from './migration-046'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 import { ID, seed } from './replay/scenarios'
 
@@ -158,6 +159,8 @@ describe('migration 040 (brief W89f item 1): the email outbox', () => {
     await pg.admin.begin((tx) => tx.unsafe(SQL_044))
     // W92j: and 045, which adds the twelfth kind to 044's check: put back after 044.
     await pg.admin.begin((tx) => tx.unsafe(SQL_045))
+    // W92lmn: and 046, which adds three more: put back after 045.
+    await pg.admin.begin((tx) => tx.unsafe(SQL_046))
     expect(await catalog()).toEqual(saved)
   })
 

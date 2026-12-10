@@ -332,6 +332,63 @@
       "removed": [],
       "tied": 0
     },
+    "email_outbox": {
+      "added": [
+        {
+          "id": "email_outbox#1",
+          "key": "booking_moved:bookings#1:pending_reader_payments#1",
+          "kind": "booking_moved",
+          "order_id": "orders#2",
+          "subject_id": "bookings#1",
+          "recipient": "sam@example.com",
+          "details": {
+            "move": {
+              "to": "10000000-0000-4000-8000-00000000000e",
+              "from": "10000000-0000-4000-8000-000000000004",
+              "paid": "11.00",
+              "credit": null,
+              "storeCredit": "0.00"
+            }
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#2",
+          "key": "guest_booking_moved:booking_guests#2:pending_reader_payments#1",
+          "kind": "guest_booking_moved",
+          "order_id": "orders#2",
+          "subject_id": "booking_guests#2",
+          "recipient": "alex@example.com",
+          "details": {
+            "row": "guest",
+            "move": {
+              "to": "10000000-0000-4000-8000-00000000000e",
+              "from": "10000000-0000-4000-8000-000000000004"
+            }
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 2
+    },
     "order_line_items": {
       "added": [
         {

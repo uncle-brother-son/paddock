@@ -1,10 +1,10 @@
 // Brief W92lmn (the W92 account plan's W92l to W92n; L-A3, L-A4; the W92k review's item 7): what a customer is told when
-// their own change to a booking they have can't be made: add-ons, a guest. Plain words, no staff terms, and where they
-// can't put it right themselves, to get in touch. Drafts for Wayne (none of these is drawn), with the website's curly
-// apostrophes.
+// their own change to a booking they have can't be made: add-ons, a guest, a move. Plain words, no staff terms, and where
+// they can't put it right themselves, to get in touch. Drafts for Wayne (none of these is drawn), with the website's
+// curly apostrophes.
 //
-// The rules refuse with the desk's reasons (bookings/add-guest.ts) and the customer's own (bookings/customer-change.ts);
-// booking-changes.ts turns each into the words here. A reason with no words of its own gets `fallback`, so no staff
+// The rules refuse with the desk's reasons (bookings/add-guest.ts, move.ts) and the customer's own (bookings/customer-
+// change.ts); booking-changes.ts turns each into the words here. A reason with no words of its own gets `fallback`, so no staff
 // sentence ever reaches a customer. The payment's own refusals are in the customer's words already
 // (booking-payment-words.ts) and are left as they are.
 import 'server-only'
@@ -50,6 +50,23 @@ export const CUSTOMER_CHANGE_WORDS = {
   sessionFull: 'Sorry, this session is now full, so a guest can’t be added.',
   guestLimit: 'This booking already has as many people as one booking can have.',
   guestNotSaved: 'Something went wrong and your guest wasn’t added. You haven’t been charged. Please try again.',
+
+  // --- A move
+  moveCancelled: 'This booking has been cancelled, so it can’t be moved.',
+  moveTooLate: 'Bookings can be moved online up to 24 hours before a session starts. This one starts in less than 24 hours, or has already started, so please get in touch.',
+  movePrivate: 'Private sessions can’t be moved online. Please get in touch and we’ll help.',
+  moveSameSession: 'That’s the session your booking is on now. Please choose a different one.',
+  /** Blocked, off sale, taken by a booking on another session, or never there. */
+  moveSessionGone: 'That session isn’t available any more. Please choose another.',
+  /** WQ66: a session closes online 30 minutes before it starts. */
+  moveSessionClosed: 'That session starts in less than 30 minutes, or has already started. Please choose another.',
+  moveSessionFull: 'That session doesn’t have enough spaces left for everyone on your booking. Please choose another.',
+  moveOnePerDay: 'You already have a session on that day, and you can only have one a day. Please choose another day.',
+  movePublicOnly: 'You can only move to another public session. Please choose another.',
+  movePromo: 'This booking was made with a discount code, so it can’t be moved online. Please get in touch and we’ll help.',
+  /** What becomes of the credit their place was booked with is no longer what they were shown. */
+  moveCreditChanged: 'Your session credit has changed since you opened this. Please check and try again.',
+  moveNotSaved: 'Something went wrong and your booking wasn’t moved. You haven’t been charged. Please try again.',
 } as const
 
 type Words = Readonly<Record<string, string>>
@@ -107,4 +124,32 @@ export const GUEST_REFUSAL_WORDS: Words = {
   insufficient_capacity: CUSTOMER_CHANGE_WORDS.sessionFull,
   guest_limit_reached: CUSTOMER_CHANGE_WORDS.guestLimit,
   add_guest_not_saved: CUSTOMER_CHANGE_WORDS.guestNotSaved,
+}
+
+/** A move: the same. */
+export const MOVE_REFUSAL_WORDS: Words = {
+  ...SHARED,
+  booking_cancelled: CUSTOMER_CHANGE_WORDS.moveCancelled,
+  too_late: CUSTOMER_CHANGE_WORDS.moveTooLate,
+  private_booking: CUSTOMER_CHANGE_WORDS.movePrivate,
+  same_session: CUSTOMER_CHANGE_WORDS.moveSameSession,
+  // The session chosen, as the website's own rule has it (sessions/online-booking.ts), then as the desk's says the same.
+  session_not_found: CUSTOMER_CHANGE_WORDS.moveSessionGone,
+  online_unavailable: CUSTOMER_CHANGE_WORDS.moveSessionGone,
+  session_blocked: CUSTOMER_CHANGE_WORDS.moveSessionGone,
+  band_unpriced: CUSTOMER_CHANGE_WORDS.moveSessionGone,
+  time_conflict: CUSTOMER_CHANGE_WORDS.moveSessionGone,
+  online_closed: CUSTOMER_CHANGE_WORDS.moveSessionClosed,
+  session_already_started: CUSTOMER_CHANGE_WORDS.moveSessionClosed,
+  online_full: CUSTOMER_CHANGE_WORDS.moveSessionFull,
+  online_too_many: CUSTOMER_CHANGE_WORDS.moveSessionFull,
+  insufficient_capacity: CUSTOMER_CHANGE_WORDS.moveSessionFull,
+  booking_type_mismatch: CUSTOMER_CHANGE_WORDS.movePublicOnly,
+  duplicate_day_booking: CUSTOMER_CHANGE_WORDS.moveOnePerDay,
+  promo_discounted_booking: CUSTOMER_CHANGE_WORDS.movePromo,
+  places_unpriced: CUSTOMER_CHANGE_WORDS.fallback,
+  credit_changed: CUSTOMER_CHANGE_WORDS.moveCreditChanged,
+  // A cheaper move gives back something else now: the desk's own reason for it.
+  refund_changed: CUSTOMER_CHANGE_WORDS.amountChanged,
+  move_not_saved: CUSTOMER_CHANGE_WORDS.moveNotSaved,
 }

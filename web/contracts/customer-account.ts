@@ -70,6 +70,14 @@ export const customerPaymentSchema = z.strictObject({
  * credit pays for an event (a member pays the event's member price, `priceLevel`).
  */
 export const customerBookingPaymentSchema = customerPaymentSchema.extend({
+  /**
+   * W92lmn: both null on a payment that wrote no order (Wayne's Q36): a move to a dearer session, or a Payment needed
+   * booking, paid for with store credit, a gift card or cash and nothing on a card. `change` then says which it was for;
+   * null on an order.
+   */
+  orderId: z.string().nullable(),
+  orderNumber: z.string().nullable(),
+  change: z.enum(['move', 'payment']).nullable(),
   /** Places paid with a session credit (a membership's or a session pass's). */
   sessionCredits: z.number().int(),
   /** Add-ons paid with the membership's add-on credits, counted by quantity. */
@@ -79,9 +87,9 @@ export const customerBookingPaymentSchema = customerPaymentSchema.extend({
 })
 
 /**
- * W92lmn ("Total paid £33", shown when more than one order paid for the booking): what its listed orders come to
- * together, in money and credits, as each says its own (the site sums nothing). Not `paid`, what the booking is worth
- * now: a cheaper move gives money back, and its orders still took what they took.
+ * W92lmn ("Total paid £33", shown when there was more than one payment for the booking): what its listed payments come
+ * to together, in money and credits, as each says its own (the site sums nothing). Not `paid`, what the booking is worth
+ * now: a cheaper move gives money back (`storeCreditBack`), and its payments still took what they took.
  */
 export const customerPaidInAllSchema = z.strictObject({ amount: money, sessionCredits: z.number().int(), addOnCredits: z.number().int() })
 
@@ -181,6 +189,12 @@ export const customerBookingDetailSchema = customerBookingSchema.extend({
   places: z.array(customerBookingPlaceSchema),
   payments: z.array(customerBookingPaymentSchema),
   paidInAll: customerPaidInAllSchema,
+  /**
+   * W92lmn: what moving the booking to a cheaper session has put on their store credit, in all, moved online or at the
+   * Paddock; null when nothing has. (A move at the Paddock can give the difference back to the card instead: that isn't
+   * here, as in `cameBack`.)
+   */
+  storeCreditBack: money.nullable(),
   cutoffs: z.strictObject({ moveOrCancel: moment, addOns: moment }),
   offers: z.strictObject({ move: z.boolean(), cancel: z.boolean(), addOns: z.boolean(), addGuest: z.boolean() }),
   /**

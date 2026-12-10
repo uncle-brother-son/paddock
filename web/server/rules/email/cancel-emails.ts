@@ -10,7 +10,7 @@
 // existed ("column "undefined" does not exist"). This file imports nothing that can reach back.
 import 'server-only'
 import type { Tx } from '@/server/db'
-import { EMAIL_GIVEN } from './sql'
+import { EMAIL_GIVEN, NOT_THE_BOOKERS } from './sql'
 
 /**
  * What a customer's cancel online gave back, kept on its email's row in `details.cancel`. These are the cancel's own
@@ -27,12 +27,6 @@ export interface CancelledFacts {
   /** An event booking's: the places this cancel took. Left out on a session booking, whose party a cancel leaves as it was. */
   places?: number
 }
-
-/**
- * A guest's own address is told of a cancel unless it is the booker's (who has their own email): compared trimmed and
- * in any case, as sign-in compares addresses. `guest` and `booker` are column expressions.
- */
-const NOT_THE_BOOKERS = (guest: string, booker: string): string => `lower(btrim(${guest})) IS DISTINCT FROM lower(${booker})`
 
 /**
  * The emails a session booking cancelled online owes. `$1` the booking, `$2` what came back (`details.cancel`). The

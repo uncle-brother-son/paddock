@@ -91,7 +91,7 @@ export interface ChangePaySent {
 }
 
 /** Money as the quote writes it: pounds and pence, never below zero. Null: it can't be read. */
-const amountOf = (sent: string): number | null => (/^\d{1,6}(\.\d{1,2})?$/.test(sent.trim()) ? Number(sent.trim()) : null)
+export const amountOf = (sent: string): number | null => (/^\d{1,6}(\.\d{1,2})?$/.test(sent.trim()) ? Number(sent.trim()) : null)
 
 /**
  * What a press sent of how it is paid, checked and turned into the rule's own terms, or a refusal in the customer's

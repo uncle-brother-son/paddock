@@ -643,7 +643,7 @@ export const WithStoreCredit: Story = {
 const AFTER_CREDIT: CustomerBookingDetail = {
   ...UPCOMING_BOOKING,
   addons: [...UPCOMING_BOOKING.addons, { name: 'One Towel Hire', sanityAddonId: 'towel-one', quantity: 1, price: '0.00', credit: true, ready: true }],
-  payments: [...UPCOMING_BOOKING.payments, { orderId: 'order-10', orderNumber: 'PAD-10519', amount: '0.00', paidWith: [], card: null, sessionCredits: 0, addOnCredits: 1, addOnsOnly: true }],
+  payments: [...UPCOMING_BOOKING.payments, { orderId: 'order-10', orderNumber: 'PAD-10519', change: null, amount: '0.00', paidWith: [], card: null, sessionCredits: 0, addOnCredits: 1, addOnsOnly: true }],
   paidInAll: { amount: '18.00', sessionCredits: 1, addOnCredits: 1 },
 }
 

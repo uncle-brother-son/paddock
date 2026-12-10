@@ -1,0 +1,74 @@
+-- 046: the email outbox's kinds for a booking its own customer changes online: "your booking has moved", to them and to
+-- each guest with an email, and "your booking is confirmed", for a Payment needed booking they paid for (brief W92lmn;
+-- WQ247; the W92 account plan's W92m and W92n); 10 Dec 2026.
+-- NOT APPLIED by W92lmn. The lead applies it, with Wayne's yes, BEFORE the W92lmn Worker is pushed (and so before
+-- ORDER_SWITCH names `website_flows`).
+-- From W92lmn on the Worker writes a row of one of these kinds in the same transaction as the change it tells of: a
+-- booking its customer moves on the website (bookings/move.ts; or, when a card pays the difference, the payment's finish,
+-- orders/reader-flow.ts) and a Payment needed booking they pay for there (bookings/settle.ts; or the same finish). The
+-- table's CHECK refuses a kind it doesn't name, and a refused row would end the whole change, one already paid for
+-- included, so the W92lmn Worker's statements write a row only when the check names its kind. So WITHOUT 046 A BOOKING IS
+-- STILL MOVED OR PAID FOR, AND NOBODY IS EMAILED ABOUT IT: that is why 046 goes on before the push. With `website_flows`
+-- off, as W92lmn leaves it, nothing writes the kinds, and the Worker live today writes none, so 046 can go on at any time
+-- before that.
+-- APPLY IT AS ONE TRANSACTION (`apply_migration`, or the SQL editor's one multi-statement run).
+--
+-- Before:
+--   * email_outbox_kind_check allows twelve kinds: 040's six (order_confirmation, guest_waiver, guest_waiver_signed,
+--     gift_card, membership_welcome, staff_new_order), 044's five (booking_cancelled, event_booking_cancelled,
+--     guest_booking_cancelled, membership_cancel_scheduled, membership_cancel_undone) and 045's one
+--     (email_changed_notice).
+-- After:
+--   * it allows three more, and every existing row stays as it is:
+--     - `booking_moved` (key `booking_moved:<booking>:<the move's own id>`: one for each move, since a booking can be
+--       moved more than once; `subject_id` the booking; `recipient` the customer);
+--     - `guest_booking_moved` (key `guest_booking_moved:<the guest's place>:<the move's own id>`; `subject_id` the place;
+--       `recipient` the address their waiver went to);
+--     - `booking_confirmed` (key `booking_confirmed:<booking>`: one for a booking, which is paid for once; `subject_id`
+--       the booking; `recipient` the customer).
+--     Example: Bob moves his booking for himself and Cat from 08:00 on Thursday 12 November to 10:30 on Saturday 14
+--     November, and pays the £5 difference: two rows, `booking_moved:<the booking>:<the move>` to bob@example.com and
+--     `guest_booking_moved:<Cat's place>:<the move>` to cat@example.com, each sent once, straight after the payment has
+--     landed and the move is made (and by the 5-minute schedule if that send fails). A move that isn't paid for, and is
+--     put back, writes neither.
+--
+-- What changes, exactly: one check, dropped and made again with the three kinds added after the twelve. No row is written.
+--
+-- Locks: email_outbox for a moment (the new check reads its rows once). Every website order marked paid, every guest
+-- waiver signed, every customer cancel online and every change of a customer's email writes a row here, so each waits for
+-- it. lock_timeout is 5s: if a long transaction holds the table, it stops rather than queueing them behind it; run it
+-- again.
+--
+-- Check first (read-only). Expect as shown; if not, stop and tell the builder.
+--   * the check allows the twelve kinds, and no row holds any other:
+--         SELECT pg_get_constraintdef(oid) AS kinds, (SELECT count(*) FROM public.email_outbox WHERE kind NOT IN ('order_confirmation', 'guest_waiver', 'guest_waiver_signed', 'gift_card', 'membership_welcome', 'staff_new_order', 'booking_cancelled', 'event_booking_cancelled', 'guest_booking_cancelled', 'membership_cancel_scheduled', 'membership_cancel_undone', 'email_changed_notice')) AS others FROM pg_constraint WHERE conname = 'email_outbox_kind_check';
+--     -> CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text]))), 0
+--
+-- Checks after applying (each answers as shown):
+--   * the check allows the fifteen kinds:
+--         SELECT pg_get_constraintdef(oid) AS kinds FROM pg_constraint WHERE conname = 'email_outbox_kind_check';
+--     -> CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text, 'booking_moved'::text, 'guest_booking_moved'::text, 'booking_confirmed'::text])))
+--   * standing, once `website_flows` is on: the three kinds' emails owed and due, and those given up (each should be 0
+--     most of the time; a given-up one is on the staff Orders page's stuck list):
+--         SELECT count(*) FILTER (WHERE sent_at IS NULL AND skipped_reason IS NULL AND given_up_at IS NULL AND next_attempt_at <= now()) AS owed, count(*) FILTER (WHERE given_up_at IS NOT NULL) AS given_up FROM public.email_outbox WHERE kind IN ('booking_moved', 'guest_booking_moved', 'booking_confirmed');
+--     -> 0, 0
+
+SET LOCAL lock_timeout = '5s';
+
+ALTER TABLE public.email_outbox DROP CONSTRAINT email_outbox_kind_check;
+ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_kind_check CHECK (kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text, 'booking_moved'::text, 'guest_booking_moved'::text, 'booking_confirmed'::text]));
+
+-- A Worker rollback that keeps 046: a Worker from before W92lmn writes no row of these kinds, and can't make one into its
+-- email. One still owed when it goes live is tried by its schedule, fails each time and is given up after the usual
+-- tries, then listed on the staff Orders page's stuck list with the address it was for (that Worker has no words for the
+-- kind). Nothing else changes.
+--
+-- Down (only after the Worker is back on one from before W92lmn, which writes none of the three kinds). RUN IT AS ONE
+-- TRANSACTION: it locks the table against writes, then stops with nothing changed while any row of the three is there
+-- (the old check would refuse it: an owed one must be sent or given up first, and the rows of ones that ended are the
+-- only record those emails went, so whether to delete them is Wayne's call), and only then puts the twelve-kind check
+-- back:
+--   LOCK TABLE public.email_outbox IN SHARE ROW EXCLUSIVE MODE;
+--   DO $$ BEGIN IF EXISTS (SELECT 1 FROM public.email_outbox WHERE kind IN ('booking_moved', 'guest_booking_moved', 'booking_confirmed')) THEN RAISE EXCEPTION 'A booking change email is in the outbox: the old check would refuse it'; END IF; END $$;
+--   ALTER TABLE public.email_outbox DROP CONSTRAINT email_outbox_kind_check;
+--   ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_kind_check CHECK (kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text]));

@@ -13,7 +13,7 @@ import { closeStuckItem } from '@/server/rules/orders/close-stuck'
 import { finaliseFlowInTransaction, readFlow, undoFlowInTransaction } from '@/server/rules/orders/reader-flow'
 import { reconcile } from '@/server/rules/orders/reconcile'
 import { STUCK_WORDS, stuckList } from '@/server/rules/orders/stuck-list'
-import { bea, ID, lapsedSeat, memberCredit, publicOnCard, seed, whileFailing } from '@/server/rules/testing/replay/scenarios'
+import { bea, ID, lapsedSeat, memberCredit, publicOnCard, seed, timetableMade, whileFailing } from '@/server/rules/testing/replay/scenarios'
 import { finishOnTheReader, postFlowStep, type Pending } from '@/server/rules/testing/sweep/flow-presses'
 import { replay, startReplay, type ReplayEnvironment, type Scenario, type ScenarioContext } from '@/server/rules/testing/sweep/run'
 import { workerSide } from '@/server/rules/testing/sweep/worker'
@@ -69,6 +69,8 @@ const signedInSeed: Scenario['seed'] = async (db, stripe) => {
   await seed(db, stripe)
   await db.query('UPDATE customers SET auth_user_id = $1::uuid WHERE id = $2::uuid', [SAM, ID.customer])
   await db.query('UPDATE customers SET auth_user_id = $1::uuid WHERE id = $2::uuid', [MO, ID.member])
+  // W92lmn: a customer moves only to a session the website can sell, and it sells none until the timetable has been made.
+  await timetableMade(db)
 }
 
 /** Runs `steps` after the seed, with the desk's own presses (a booking made first, say) through the Worker. */

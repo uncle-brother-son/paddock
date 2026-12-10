@@ -18,6 +18,9 @@
 //    membership_cancel_undone: their Keep my membership, with the next payment, only while it is no longer set to end.
 //  - W92j: email_changed_notice: a customer's email was changed; to the address the record held before (kept on the
 //    row), naming the new one, with no link.
+//  - W92lmn: booking_moved: the customer's own move: the new time, the old one, and what it cost or gave back (the move's
+//    figures, kept on the row); guest_booking_moved: each guest told the new time, nothing of the money. Only while the
+//    booking is still where that move took it. booking_confirmed (WQ247): a Payment needed booking its customer paid for.
 // A link's token is signed as at the row's own time, so every try makes the same email (Resend's key refuses a
 // different one for the same key: drain.ts).
 // W90b2 (the W90b review's S5; the lead's call): a link's token goes after `#`, never in the path or the query:
@@ -50,6 +53,7 @@ import { CLUB_ADDRESS } from '@/lib/email/parts'
 import { GuestWaiverInviteEmail, SignedWaiverCopyEmail, WAIVER_EMAIL_WORDS } from '@/lib/email/waiver-emails'
 import { pounds } from '@/lib/shop/money'
 import type { CancelledFacts } from './cancel-emails'
+import type { MovedFacts } from './change-emails'
 import type { OutboxRow } from './outbox'
 import { NO_PICTURES, readEmailPictures, type EmailPicture, type PictureAnswer, type PictureAsk, type PictureFetch, type SanityPlace } from './pictures'
 
@@ -196,6 +200,29 @@ export const GENERIC_WORDS = {
     intro: (name: string, to: string) => `Hi ${name}, the email address for your account at The Paddock Wellness Club was changed to ${to}.`,
     fromNowOn: 'From now on, we’ll send your booking and order emails there, and it’s the address to sign in with.',
     notYou: 'If this wasn’t you, reply to this email straight away and we’ll help.',
+  },
+  /**
+   * W92lmn (W92m): a customer's own move online, and each guest's copy of it (drafts for Wayne: neither is drawn). What was
+   * given back is said as the cancel's email says it (`cancelled`). A guest is told the new time and nothing of the money,
+   * and has no button: the booking isn't theirs to open.
+   */
+  bookingMoved: {
+    subject: 'Your booking has moved',
+    title: 'Your booking has moved',
+    intro: (name: string) => `Hi ${name}, your booking at the Paddock has moved to a new time.`,
+    guestSubject: 'Your session at The Paddock has moved',
+    guestTitle: 'Your session has moved',
+    guestIntro: (guest: string, bookedBy: string) => `Hi ${guest}, ${bookedBy} has moved the booking, so your session is at a new time.`,
+    newTime: 'Your new time:',
+    oldTime: 'It was:',
+    whatYouPaid: 'What you paid:',
+    button: 'View your booking',
+  },
+  /** W92lmn (WQ247, whose words the subject is): a Payment needed booking its customer paid for online. Draft for Wayne. */
+  bookingConfirmed: {
+    subject: 'Your booking is confirmed',
+    title: 'Your booking is confirmed',
+    intro: (name: string) => `Hi ${name}, your payment has gone through and your booking at the Paddock is confirmed.`,
   },
 } as const
 
@@ -981,6 +1008,132 @@ async function emailChangedNotice(db: Queryable, row: OutboxRow, config: EmailCo
   return { kind: 'email', email: { to: row.recipient, subject: words.subject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
 }
 
+// --- W92lmn: a customer's own move, and a Payment needed booking they paid for
+
+/** A changed booking's session, and the one a move took it from (`$2`; nothing of it on a payment's email). */
+const CHANGED_SESSION_FIELDS = `b.status, b.session_id, st.name AS title, ${londonIso('s.start_time')} AS starts_at,
+       (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes, was_st.name AS was_title, ${londonIso('was.start_time')} AS was_at,
+       (EXTRACT(EPOCH FROM was.end_time - was.start_time) / 60)::int AS was_minutes`
+const CHANGED_SESSION_JOINS = `JOIN customers c ON c.id = b.customer_id
+  JOIN sessions s ON s.id = b.session_id
+  JOIN service_types st ON st.id = s.service_type_id
+  LEFT JOIN sessions was ON was.id = $2::uuid
+  LEFT JOIN service_types was_st ON was_st.id = was.service_type_id`
+
+/** The booking a `booking_moved` or `booking_confirmed` row is about, as it is now, for its customer. */
+const CHANGED_BOOKING_SQL = `
+SELECT c.first_name AS name, NULL::text AS booked_by, b.party_size, ${CHANGED_SESSION_FIELDS}
+  FROM bookings b
+  ${CHANGED_SESSION_JOINS}
+ WHERE b.id = $1::uuid`
+
+/** A guest's place a `guest_booking_moved` row is about, with who booked it. */
+const MOVED_GUEST_SQL = `
+SELECT bg.guest_name AS name, btrim(c.first_name || ' ' || c.last_name) AS booked_by, NULL::int AS party_size, ${CHANGED_SESSION_FIELDS}
+  FROM booking_guests bg
+  JOIN bookings b ON b.id = bg.booking_id
+  ${CHANGED_SESSION_JOINS}
+ WHERE bg.id = $1::uuid`
+
+interface ChangedBookingRow {
+  name: string | null
+  /** Who moved it, on a guest's copy only. */
+  booked_by: string | null
+  /** How many are coming, on the customer's own only. */
+  party_size: number | null
+  status: string
+  session_id: string
+  title: string
+  starts_at: string | null
+  minutes: number | null
+  was_title: string | null
+  was_at: string | null
+  was_minutes: number | null
+}
+
+/** The booking's session as it is now: what it is, when, and (the customer's own) how many. */
+const changedSessionLines = (booking: ChangedBookingRow): string[] =>
+  [booking.title, momentLine(booking.starts_at, booking.minutes), ...(booking.party_size ? [CARD_WORDS.people(booking.party_size)] : [])].filter((line) => line !== '')
+
+/** Where the booking has moved to, and where it was: what it was as well, when the move changed that too. */
+function movedSections(booking: ChangedBookingRow): NonNullable<GenericEmailProps['sections']> {
+  const words = GENERIC_WORDS.bookingMoved
+  const was = booking.was_at ? [...(booking.was_title && booking.was_title !== booking.title ? [booking.was_title] : []), momentLine(booking.was_at, booking.was_minutes)] : []
+  return [{ label: words.newTime, lines: changedSessionLines(booking) }, ...(was.length > 0 ? [{ label: words.oldTime, lines: was }] : [])]
+}
+
+/** Why a move's email is ended with nothing sent: the booking cancelled since, or moved again (that move's own email says where). */
+const movedSince = (booking: ChangedBookingRow, move: MovedFacts): string | null =>
+  booking.status === 'cancelled' ? 'booking_cancelled' : booking.session_id !== move.to ? 'moved_again' : null
+
+/** W92lmn: the customer's email after their own move online: the new time, the old one, what they paid or were given back. */
+async function bookingMoved(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  const move = row.details.move
+  if (!row.subject_id || !row.recipient || !move) return { kind: 'skip', reason: 'no_row' }
+  const [booking] = await db.query<ChangedBookingRow>(CHANGED_BOOKING_SQL, [row.subject_id, move.from])
+  if (!booking) return { kind: 'skip', reason: 'booking_gone' }
+  const since = movedSince(booking, move)
+  if (since) return { kind: 'skip', reason: since }
+  const words = GENERIC_WORDS.bookingMoved
+  const intro = words.intro(greeting(booking.name))
+  const paid = move.paid ?? '0.00'
+  const back = cameBackLines({ storeCredit: move.storeCredit ?? '0.00', credit: move.credit ?? null, addOnCredits: 0 })
+  const props: GenericEmailProps = {
+    site: config.site,
+    preview: intro,
+    title: words.title,
+    paragraphs: [intro],
+    sections: [
+      ...movedSections(booking),
+      ...(someMoney(paid) ? [{ label: words.whatYouPaid, lines: [pounds(paid)] }] : []),
+      ...(back.length > 0 ? [{ label: GENERIC_WORDS.cancelled.whatComesBack, lines: back }] : []),
+    ],
+    button: { label: words.button, href: `${config.site}/account/bookings/${row.subject_id}` },
+  }
+  return { kind: 'email', email: { to: row.recipient, subject: words.subject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
+}
+
+/** W92lmn: a guest told the booking they are on has moved ("Sam has moved the booking"): nothing of the money. */
+async function guestBookingMoved(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  const move = row.details.move
+  if (!row.subject_id || !row.recipient || !move) return { kind: 'skip', reason: 'no_row' }
+  const [place] = await db.query<ChangedBookingRow>(MOVED_GUEST_SQL, [row.subject_id, move.from])
+  if (!place) return { kind: 'skip', reason: 'place_gone' }
+  const since = movedSince(place, move)
+  if (since) return { kind: 'skip', reason: since }
+  const words = GENERIC_WORDS.bookingMoved
+  const intro = words.guestIntro(greeting(place.name), place.booked_by?.trim() ?? '')
+  const props: GenericEmailProps = { site: config.site, preview: intro, title: words.guestTitle, paragraphs: [intro], sections: movedSections(place) }
+  return { kind: 'email', email: { to: row.recipient, subject: words.guestSubject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
+}
+
+/**
+ * W92lmn (WQ247): a Payment needed booking its customer paid for online, however they paid. Ended with nothing sent once
+ * the booking is cancelled (or is waiting to be paid for again, which a booking paid for can't be).
+ */
+async function bookingConfirmed(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  const facts = row.details.confirmed
+  if (!row.subject_id || !row.recipient || !facts) return { kind: 'skip', reason: 'no_row' }
+  const [booking] = await db.query<ChangedBookingRow>(CHANGED_BOOKING_SQL, [row.subject_id, null])
+  if (!booking) return { kind: 'skip', reason: 'booking_gone' }
+  if (booking.status === 'cancelled') return { kind: 'skip', reason: 'booking_cancelled' }
+  if (booking.status === 'payment_needed') return { kind: 'skip', reason: 'not_confirmed' }
+  const words = GENERIC_WORDS.bookingConfirmed
+  const intro = words.intro(greeting(booking.name))
+  const props: GenericEmailProps = {
+    site: config.site,
+    preview: intro,
+    title: words.title,
+    paragraphs: [intro],
+    sections: [
+      { label: GENERIC_WORDS.cancelled.yourSession, lines: changedSessionLines(booking) },
+      ...(someMoney(facts.paid) ? [{ label: GENERIC_WORDS.bookingMoved.whatYouPaid, lines: [pounds(facts.paid)] }] : []),
+    ],
+    button: { label: GENERIC_WORDS.bookingMoved.button, href: `${config.site}/account/bookings/${row.subject_id}` },
+  }
+  return { kind: 'email', email: { to: row.recipient, subject: words.subject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
+}
+
 /** The row's email as things are now: made, nothing to send, or a fault. A database fault throws (the drain counts the try). */
 export async function composeEmail(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
   switch (row.kind) {
@@ -1008,5 +1161,11 @@ export async function composeEmail(db: Queryable, row: OutboxRow, config: EmailC
       return membershipCancelUndone(db, row, config)
     case 'email_changed_notice':
       return emailChangedNotice(db, row, config)
+    case 'booking_moved':
+      return bookingMoved(db, row, config)
+    case 'guest_booking_moved':
+      return guestBookingMoved(db, row, config)
+    case 'booking_confirmed':
+      return bookingConfirmed(db, row, config)
   }
 }

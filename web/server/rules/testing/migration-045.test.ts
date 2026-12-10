@@ -5,12 +5,13 @@ import type { Db } from '@/server/db'
 import { EMAIL_KINDS } from '@/server/rules/email/outbox'
 import { FakeStripe } from '@/server/stripe/fake'
 import { DOWN_045, DOWN_045_STATEMENTS, SQL_045 } from './migration-045'
+import { DOWN_046 } from './migration-046'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 import { seed } from './replay/scenarios'
 
 // Brief W92j (the W92 account plan 5.2 "W92j"; Q-A6 / WQ238): migration 045 lets the email outbox hold the notice a
 // changed email owes the old address (`email_changed_notice`), widening email_outbox_kind_check from 044's eleven kinds
-// to twelve. Written but NOT applied to live; the lead applies it before the W92j Worker is pushed. The saved schema
+// to twelve. Written but not applied by W92j; the lead applied it before the W92j Worker was pushed. The saved schema
 // (live-catalog.json, live-schema.sql) carries it already, as it carried 038 to 044. This file holds the two to each
 // other on real Postgres (the saved schema with 045's Down run differs only in the check, which is 044's again; 045
 // applied again is the saved schema) and holds what 045 is: no row written, the Worker's twelve kinds and no other, the
@@ -78,6 +79,9 @@ describe('migration 045 (brief W92j): the email outbox holds the notice a change
     pg = await startRealPostgres()
     db = pg.connect()
     await seed(db, new FakeStripe())
+    // W92lmn: the saved schema carries 046 too, which adds three kinds to 045's check (migration-046.test.ts holds that).
+    // Taken out first, by its own Down, so this file holds 045 as it was applied: the twelve kinds.
+    await pg.admin.begin((tx) => tx.unsafe(DOWN_046))
   }, 120_000)
   afterAll(() => pg.stop())
 
@@ -107,7 +111,8 @@ describe('migration 045 (brief W92j): the email outbox holds the notice a change
   })
 
   it("the saved schema carries 045, and its kinds are the Worker's own (outbox.ts EMAIL_KINDS, in its order); with its Down run the catalogue differs only in the check, which is 044's; applied again it is the saved schema, to the last character", async () => {
-    expect([...EMAIL_KINDS]).toEqual([...OLD_KINDS, NEW_KIND])
+    // W92lmn: the Worker's list has 046's after these; the first twelve are 045's.
+    expect(EMAIL_KINDS.slice(0, 12)).toEqual([...OLD_KINDS, NEW_KIND])
     const saved = await catalog()
     expect(checkOf(saved)).toEqual({ table: 'email_outbox', name: CHECK, type: 'c', definition: NEW_DEFINITION })
     await runDown()

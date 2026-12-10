@@ -110,6 +110,13 @@ export const ACCOUNT_BOOKINGS_COPY = {
    */
   orderOf: (orderNumber: string, addOnsOnly: boolean): string => (addOnsOnly ? `Order ${orderNumber} - Add-ons` : `Order ${orderNumber}`),
   totalPaid: 'Total paid',
+  /**
+   * Not drawn (W92lmn): a payment that wrote no order (a move, or a Payment needed booking, paid for with nothing on a card)
+   * says what it was for in the order's place: "Booking moved (Store credit) £5.50".
+   */
+  paidWithoutOrder: { move: 'Booking moved', payment: 'Booking paid for' },
+  /** Not drawn (W92lmn): beside what a cheaper session gave back: "Added to your store credit (Booking moved) £5.50". */
+  fromAMove: '(Booking moved)',
   viewOrder: 'View Order',
   /**
    * Not drawn: how an order paid, when it wasn't one card the website recorded ("(Store credit and Visa •••• 4444)",
