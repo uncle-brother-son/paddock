@@ -1,6 +1,19 @@
 import type { z } from 'zod'
 
 import {
+  accountCloseCodeOutputSchema,
+  accountCloseOutputSchema,
+  accountCloseQuoteSchema,
+  accountExportSchema,
+  accountExportStateSchema,
+  type AccountCloseCodeOutput,
+  type AccountCloseInput,
+  type AccountCloseOutput,
+  type AccountCloseQuote,
+  type AccountExport,
+  type AccountExportState,
+} from '@/contracts/account-close'
+import {
   bookingAddOnsQuoteSchema,
   bookingChangeOutputSchema,
   bookingGuestQuoteSchema,
@@ -63,6 +76,8 @@ import {
 } from '@/contracts/customer-cancels'
 import { newPressKey } from '@/lib/press-key'
 
+import type { AccountRead } from './api'
+
 // W92e: the account's own changes, from the browser with the signed-in login's token (Bearer): Save details, Save
 // address (and Remove), Save preferences, Resend waiver email (a session guest's, an event guest's) and Resend gift card
 // (contracts/customer-account.ts, "Personal info, preferences and resends"). The customer is always the token's.
@@ -104,6 +119,12 @@ import { newPressKey } from '@/lib/press-key'
 // booking, a quote and a press each. A quote is a read sent as a POST with no key: what the change costs this customer and
 // how it can be paid, or why it can't be made, in the Worker's words. A press goes with its key and the figures the quote
 // gave, as they came (R7, Q18).
+//
+// W92o: Close my account and Download my data (contracts/account-close.ts). What closing would do, or what is in the way,
+// is a GET (no key). The code is a press with its key and nothing in its body: it goes to the account's own address, never
+// one the page names. The close sends the code typed and what the page showed, as it came (Q18). Once an account has
+// closed, its login is no customer's: a close sent again after no answer is refused as that (`notLinked`), not answered
+// again. Whether a copy of their data is on its way is a GET; asking for one is a press with nothing in its body.
 
 export const ACCOUNT_WRITE_ADDRESS = {
   details: '/api/v1/customer/details',
@@ -134,6 +155,9 @@ export const ACCOUNT_WRITE_ADDRESS = {
   bookingMove: (bookingId: string): string => `/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/move`,
   bookingSettleQuote: (bookingId: string): string => `/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/settle/quote`,
   bookingSettle: (bookingId: string): string => `/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/settle`,
+  close: '/api/v1/customer/close',
+  closeCode: '/api/v1/customer/close/code',
+  dataExport: '/api/v1/customer/export',
 } as const
 
 /**
@@ -141,7 +165,8 @@ export const ACCOUNT_WRITE_ADDRESS = {
  * - `done`: the Worker's answer (what the page shows next);
  * - `refused`: a definite refusal, nothing written, in the Worker's words, with the field it names when it names one
  *   (`firstName`, `address.postcode`, `birthdayTreat`) and its reason (`switched_off`, `sent_recently`, ...);
- * - `signed_out`: a login the Worker won't take;
+ * - `signed_out`: a login the Worker won't take (W92o: `notLinked`, one that is good but no customer's: a close's own
+ *   press sent again reads it as the account closed);
  * - `no_answer`: no answer the page can read, or the press still being worked on: the same press may be sent again,
  *   with its key;
  * - `stuck`: a press with this key started long ago and never finished (the route layer's `key_stuck`): its key is
@@ -160,7 +185,7 @@ export type AccountWrite<Answer> =
        */
       quote?: unknown
     }
-  | { kind: 'signed_out' }
+  | { kind: 'signed_out'; notLinked?: true }
   | { kind: 'no_answer' }
   | { kind: 'stuck' }
 
@@ -177,8 +202,9 @@ export function readAccountWrite<Answer>(status: number, body: unknown, schema: 
     const answer = schema.safeParse(body.data)
     return answer.success ? { kind: 'done', answer: answer.data } : { kind: 'no_answer' }
   }
-  if (status === 401 || status === 403) return { kind: 'signed_out' }
   const error = isFields(body) && isFields(body.error) ? body.error : null
+  if (status === 403 && error?.code === 'CUSTOMER_NOT_LINKED') return { kind: 'signed_out', notLinked: true }
+  if (status === 401 || status === 403) return { kind: 'signed_out' }
   const details = error && isFields(error.details) ? error.details : null
   const reason = details && isText(details.reason) ? details.reason : null
   if (reason === 'key_stuck') return { kind: 'stuck' }
@@ -283,6 +309,16 @@ export type AccountWrites = {
   bookingSettleQuote: (login: string, bookingId: string, input: BookingSettleQuoteInput) => Promise<AccountWrite<BookingSettleQuote>>
   /** W92n: the booking paid for, with the figures the quote gave (sent back as they came, R7). */
   bookingSettle: (login: string, key: string, bookingId: string, input: BookingSettleInput) => Promise<AccountWrite<BookingChangeOutput>>
+  /** W92o: what is in the way of closing the account, or what closing it would do. A read: no key. */
+  closeQuote: (login: string) => Promise<AccountWrite<AccountCloseQuote>>
+  /** W92o: a 6-digit code to the account's email address (nothing is sent but the key). */
+  closeCode: (login: string, key: string) => Promise<AccountWrite<AccountCloseCodeOutput>>
+  /** W92o: the account closed, with the code and what the page showed (sent back as it came, Q18). */
+  close: (login: string, key: string, input: AccountCloseInput) => Promise<AccountWrite<AccountCloseOutput>>
+  /** W92o: where the last copy of their data asked for has got to, and when another can be. A read: no key. */
+  exportState: (login: string) => Promise<AccountWrite<AccountExport>>
+  /** W92o: a copy of their data, emailed to the account's address (nothing is sent but the key). */
+  exportData: (login: string, key: string) => Promise<AccountWrite<AccountExportState>>
 }
 
 export const ACCOUNT_WRITES: AccountWrites = {
@@ -314,6 +350,11 @@ export const ACCOUNT_WRITES: AccountWrites = {
   bookingMove: (login, key, bookingId, input) => press(ACCOUNT_WRITE_ADDRESS.bookingMove(bookingId), input, login, key, bookingChangeOutputSchema),
   bookingSettleQuote: (login, bookingId, input) => press(ACCOUNT_WRITE_ADDRESS.bookingSettleQuote(bookingId), input, login, null, bookingSettleQuoteSchema),
   bookingSettle: (login, key, bookingId, input) => press(ACCOUNT_WRITE_ADDRESS.bookingSettle(bookingId), input, login, key, bookingChangeOutputSchema),
+  closeQuote: (login) => askFor(ACCOUNT_WRITE_ADDRESS.close, login, accountCloseQuoteSchema),
+  closeCode: (login, key) => press(ACCOUNT_WRITE_ADDRESS.closeCode, {}, login, key, accountCloseCodeOutputSchema),
+  close: (login, key, input) => press(ACCOUNT_WRITE_ADDRESS.close, input, login, key, accountCloseOutputSchema),
+  exportState: (login) => askFor(ACCOUNT_WRITE_ADDRESS.dataExport, login, accountExportSchema),
+  exportData: (login, key) => press(ACCOUNT_WRITE_ADDRESS.dataExport, {}, login, key, accountExportStateSchema),
 }
 
 /**
@@ -345,6 +386,16 @@ export class PressKeys {
 /** A call's answer read for its page (`view`); anything else as it came. */
 export const readAs = <Answer, View>(result: AccountWrite<Answer>, view: (answer: Answer) => View): AccountWrite<View> =>
   result.kind === 'done' ? { kind: 'done', answer: view(result.answer) } : result
+
+/**
+ * W92o: a read that can be refused in the Worker's words (`closeQuote`, `exportState`: asked as a press is), as the pages
+ * take their reads (components/account/useAccountRead.ts): a refusal is its words, where an id that isn't there is.
+ */
+export function asRead<Answer>(result: AccountWrite<Answer>): AccountRead<Answer> {
+  if (result.kind === 'done') return { kind: 'answer', answer: result.answer }
+  if (result.kind === 'refused') return { kind: 'not_found', message: result.message }
+  return result.kind === 'signed_out' ? { kind: 'signed_out' } : { kind: 'fault' }
+}
 
 /** Whether a press's key is let go after this (an answer, or a key the Worker gave up on), or kept for the same press again. */
 export const letsKeyGo = (result: AccountWrite<unknown>): boolean => result.kind === 'done' || result.kind === 'refused' || result.kind === 'stuck'

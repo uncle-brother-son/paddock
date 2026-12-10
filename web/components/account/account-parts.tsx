@@ -87,19 +87,22 @@ export function PagePress({ onPress, children }: { onPress: () => void; children
  * then does nothing. W92e2: `unavailable` while another of the page's presses is on its way: no ring, but it can't be
  * pressed (a screen reader hears it as unavailable) and a mouse changes nothing, until that one is done. W92i (the
  * W92h report's noticed 10): a press that is never on its way (it opens a popup: Replace card, Add card) gives neither
- * `busy` nor `busyWords`.
+ * `busy` nor `busyWords`. W92o: `plain`, in Copy 12 with no line under it, as Close your account draws its Resend code
+ * (1086:13970).
  */
 export function PressLink({
   onPress,
   busy = false,
   unavailable = false,
   busyWords = '',
+  plain = false,
   children,
 }: {
   onPress: () => void
   busy?: boolean
   unavailable?: boolean
   busyWords?: string
+  plain?: boolean
   children: ReactNode
 }) {
   const still = busy || unavailable
@@ -110,7 +113,7 @@ export function PressLink({
         onClick={still ? undefined : onPress}
         {...(busy ? { 'aria-busy': true } : {})}
         {...(still ? { 'aria-disabled': true } : {})}
-        className={`relative shrink-0 text-left text-link-12 text-text-muted-primary transition-colors duration-short ease-smooth after:absolute after:-inset-8 ${still ? 'cursor-default' : 'hover:text-text-primary'}`}
+        className={`relative shrink-0 text-left ${plain ? 'text-copy-12' : 'text-link-12'} text-text-muted-primary transition-colors duration-short ease-smooth after:absolute after:-inset-8 ${still ? 'cursor-default' : 'hover:text-text-primary'}`}
       >
         {busy ? <SpinnerOver inline>{children}</SpinnerOver> : children}
       </button>

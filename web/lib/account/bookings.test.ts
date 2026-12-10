@@ -650,6 +650,18 @@ describe('the pages’ own files', () => {
     ]) {
       expect(PAGES).toContain(file)
     }
+    // W92o's.
+    for (const file of [
+      'app/account/close/page.tsx',
+      'components/account/AccountClose.tsx',
+      'components/account/AccountClosed.tsx',
+      'components/account/sample-close.ts',
+      'components/account/useAccountClosed.ts',
+      'components/account/usePageTop.ts',
+      'lib/account/close.ts',
+    ]) {
+      expect(PAGES).toContain(file)
+    }
   })
 
   it('ask only this site, hold no server code, make no sum and log nothing', () => {
@@ -662,7 +674,7 @@ describe('the pages’ own files', () => {
     }
   })
 
-  it('the pages offer no change but W92e’s to W92n’s: only the cancels and the booking’s own changes read what a change would use; only the presses post, from one file, to the customer’s own routes', () => {
+  it('the pages offer no change but W92e’s to W92o’s: only the cancels and the booking’s own changes read what a change would use; only the presses post, from one file, to the customer’s own routes', () => {
     for (const file of PAGES) {
       const text = code(file)
       // `offers` and `cutoffs` (and an event's `cancelUntil`) are for the change slices (W92l, W92m). W92c: a
@@ -699,9 +711,11 @@ describe('the pages’ own files', () => {
     // W92h: the 13 before it, and the card's two. W92i: and the failed renewal's two (its quote, its payment), each its
     // membership's own. W92j: and Change email's two (the check before a code is sent, the record's update after it).
     // W92k: and how a booking change's payment ended, its record's own. W92lmn: and the booking's own changes, a quote
-    // and a press each (add-ons, a guest, a move, paying for a Payment needed one).
-    expect(addresses).toHaveLength(28)
-    expect(addresses.slice(-15)).toEqual([
+    // and a press each (add-ons, a guest, a move, paying for a Payment needed one). W92o: and closing the account (its
+    // quote a GET at the close's own address, its code, the close) and the copy of their data (its state, a GET, and the
+    // press at one address): none of them is sent an address to email, or a customer.
+    expect(addresses).toHaveLength(31)
+    expect(addresses.slice(-18)).toEqual([
       "'/api/v1/customer/card/setup'",
       "'/api/v1/customer/card'",
       '`/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/retry-payment/quote`',
@@ -717,6 +731,9 @@ describe('the pages’ own files', () => {
       '`/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/move`',
       '`/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/settle/quote`',
       '`/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/settle`',
+      "'/api/v1/customer/close'",
+      "'/api/v1/customer/close/code'",
+      "'/api/v1/customer/export'",
     ])
     for (const address of addresses) expect(address).toMatch(/^['`]\/api\/v1\/customer\//)
   })
@@ -744,6 +761,23 @@ describe('the pages’ own files', () => {
     expect(code('lib/account/booking-changes.ts').match(/credits: [\w.]+/g)).toEqual(['credits: quote.credits', 'credits: agreed.credits'])
     // And what a move's press sends of store credit and their session credit (W92m).
     expect(code('lib/account/booking-changes.ts').match(/storeCreditBack: [\w.]+/g)).toEqual(['storeCreditBack: quote.storeCreditBack'])
+  })
+
+  it('W92o: what a close sends is made in one place, from the Worker’s quote alone (Q18), and only Close my account closes; the last page is the shell’s, shown before the sign-out', () => {
+    expect(code('lib/account/close.ts').match(/confirmed: \{[\s\S]*?\n {4}\}/g)).toEqual([
+      [
+        'confirmed: {',
+        '      memberships: memberships.map(({ membershipId, endsOn, paymentsLeft }) => ({ membershipId, endsOn, paymentsLeft })),',
+        '      passes: passes.map(({ passId, sessionsLeft }) => ({ passId, sessionsLeft })),',
+        '    }',
+      ].join('\n'),
+    ])
+    const page = code('components/account/AccountClose.tsx')
+    expect(page.match(/confirmed: [\w.]+/g)).toEqual(['confirmed: view.confirmed'])
+    expect(PAGES.filter((file) => /\bwrites\.close\(/.test(code(file)))).toEqual(['components/account/AccountClose.tsx'])
+    expect(page).toMatch(/showClosed\(last\)[\s\S]*await account\.logOut\(\)/)
+    expect(PAGES.filter((file) => /\buseShowClosed\(/.test(code(file)))).toEqual(['components/account/AccountClose.tsx'])
+    expect(PAGES.filter((file) => /<AccountClosed /.test(code(file)))).toEqual(['components/account/AccountShell.tsx'])
   })
 
   it('W92i: no page file says what a payment is for but the Worker’s quote: the amount a payment press sends is one the quote gave, and the card its brand and last four', () => {

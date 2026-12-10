@@ -17,6 +17,9 @@ export const SECTION_PAGES: Record<AccountSection, { path: string; label: string
   preferences: { path: '/account/preferences', label: 'Preferences' },
 }
 
+/** W92o: Close my account's own page, reached from Preferences (its section in the menu: `sectionOf`). */
+export const CLOSE_ADDRESS = '/account/close'
+
 /** The words for Log out (AccountNav; and the last choice of the phone's menu: Wayne, 30 Nov). */
 export const LOG_OUT = 'Log out'
 

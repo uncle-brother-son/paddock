@@ -6118,5 +6118,6 @@ out first, each way a membership ends), `customer/close.test.ts` (the close, eac
 W40 refusal, the code, the figures, the presses again), `customer/close-postgres.test.ts` (on real Postgres: the sign-in removed and
 not, a desk booking and a website order at the same moment, two tabs, guesses together), `customer/closed-accounts.test.ts` (what it
 waits for, what it takes away, what it keeps, that nothing deletes a customer), `customer/data-export.test.ts` (what is in it, and
-what must not be), `testing/migration-047.test.ts`, and the sweep's `w92o-` scenarios
+what must not be), `customer/close-page.test.ts` (the website's own calls and figures, `lib/account/writes.ts` and
+`lib/account/close.ts`, answered by these routes), `testing/migration-047.test.ts`, and the sweep's `w92o-` scenarios
 (`testing/sweep/closing-presses.ts`).

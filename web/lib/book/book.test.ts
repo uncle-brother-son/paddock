@@ -476,12 +476,13 @@ describe('where the panel gets things from, and where it sends them', () => {
     expect(source('components/frame/FramePanelsHost.tsx')).toMatch(/onLeave=\{\(address\) => \{\n\s+setBagOpen\(false\)\n\s+leaveBookFor\(address\)\n\s+\}\}/)
 
     // The account's page: it says it is drawn, asks whether it is leaving before it asks for a sign-in, and its own
-    // Log out says it is leaving before it asks for the home page. It keeps no "leaving" of its own.
+    // Log out says it is leaving before it asks for the home page. It keeps no "leaving" of its own. W92o: an account
+    // just closed from here asks for nothing either (its sign-in has gone, and its last page is being read).
     const shell = source('components/account/AccountShell.tsx')
     expect(shell).toContain('useEffect(() => accountPageDrawn(), [])')
-    expect(shell).toMatch(/useEffect\(\(\) => \{\n\s+if \(accountPageLeaving\(\)\) return\n\s+if \(state\.status === 'signed_out' \|\| state\.status === 'needs_details'\) \{\n\s+signIn\(/)
+    expect(shell).toMatch(/useEffect\(\(\) => \{\n\s+if \(hasClosed \|\| accountPageLeaving\(\)\) return\n\s+if \(state\.status === 'signed_out' \|\| state\.status === 'needs_details'\) \{\n\s+signIn\(/)
     expect(shell).toMatch(/const onLogOut = async \(\) => \{\n\s+leaveAccountPage\(\)\n\s+router\.push\('\/', \{ transitionTypes: PAGE_TRANSITION_TYPES \}\)\n\s+await logOut\(\)\n\s+\}/)
-    expect(shell.indexOf('useEffect(() => accountPageDrawn(), [])')).toBeLessThan(shell.indexOf('if (accountPageLeaving()) return'))
+    expect(shell.indexOf('useEffect(() => accountPageDrawn(), [])')).toBeLessThan(shell.indexOf('if (hasClosed || accountPageLeaving()) return'))
     expect(shell).not.toMatch(/useRef|leaving\.current/)
   })
 

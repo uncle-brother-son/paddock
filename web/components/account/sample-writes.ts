@@ -20,7 +20,8 @@ import type { StripeOutcome } from '@/lib/checkout/payment-seam'
 // (sample-memberships.ts), in the Worker's words (server/rules/customer/membership-words.ts). W92h: and Update card's
 // and Add card's two presses, in the Worker's words (server/rules/customer/card-words.ts). W92i: and paying a failed
 // renewal, its quote and its press, in the Worker's words (server/rules/customer/payment-words.ts). W92j: and Change
-// email's check and sync, in the Worker's words (server/rules/customer/email-words.ts).
+// email's check and sync, in the Worker's words (server/rules/customer/email-words.ts). W92o: Close my account's and
+// Download my data's are in sample-close.ts.
 
 /** A resend that went: the Worker's answer. */
 export const SENT: AccountWrite<CustomerResendOutput> = { kind: 'done', answer: { status: 'sent' } }
@@ -63,6 +64,11 @@ export const NO_WRITES: AccountWrites = {
   bookingMove: NO_ANSWER,
   bookingSettleQuote: NO_ANSWER,
   bookingSettle: NO_ANSWER,
+  closeQuote: NO_ANSWER,
+  closeCode: NO_ANSWER,
+  close: NO_ANSWER,
+  exportState: NO_ANSWER,
+  exportData: NO_ANSWER,
 }
 
 /**

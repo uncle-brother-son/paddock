@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ADD_ONS_QUOTE, CHANGE_HELD, CHANGE_MADE, GUEST_QUOTE, MOVE_ONE_PER_DAY, MOVE_QUOTE, SESSION_FULL, SETTLE_QUOTE, SETTLE_TOO_LATE } from '@/components/account/sample-booking-changes'
 import { CHANGE_CONFIRMING, CHANGE_NOT_PAID, CHANGE_PAID } from '@/components/account/sample-change-pay'
+import { CLOSE_FIGURES_CHANGED, CLOSE_NOW_BLOCKED, CLOSE_OFF, CLOSE_QUOTE, CLOSED, CODE_SENT, CODE_WRONG, CODES_ALL_SENT, COPY_ASKED, COPY_SENT, COPY_TOO_SOON } from '@/components/account/sample-close'
 import {
   BOOKING_CANCELLED,
   BOOKING_QUOTE,
@@ -26,10 +27,11 @@ import {
   PAY_TRY_AGAIN,
   PAYMENTS_OFF,
 } from '@/components/account/sample-writes'
+import { accountCloseCodeInputSchema, accountCloseInputSchema, accountCloseOutputSchema, accountExportInputSchema } from '@/contracts/account-close'
 import { customerDetailsOutputSchema, type CustomerDetailsOutput } from '@/contracts/checkout'
 import { customerCardSaveInputSchema, customerCardSetupInputSchema, customerPaymentRetryInputSchema, customerResendOutputSchema } from '@/contracts/customer-account'
 
-import { ACCOUNT_WRITE_ADDRESS, ACCOUNT_WRITES, letsKeyGo, PressKeys, readAccountWrite, type AccountWrite } from './writes'
+import { ACCOUNT_WRITE_ADDRESS, ACCOUNT_WRITES, asRead, letsKeyGo, PressKeys, readAccountWrite, type AccountWrite } from './writes'
 
 // W92e: how the account's presses go to the Worker and how their answers are read (the Worker's own answers, read the
 // same way, are tied in server/rules/customer/account-details.test.ts). A refusal in the Worker's words, a field it
@@ -102,6 +104,23 @@ describe('readAccountWrite', () => {
     expect(readAccountWrite(401, refusal('UNAUTHORIZED', 'Sign in.', null), customerDetailsOutputSchema)).toEqual({ kind: 'signed_out' })
     expect(readAccountWrite(403, null, customerDetailsOutputSchema)).toEqual({ kind: 'signed_out' })
     expect(readAccountWrite(409, refusal('CONFLICT', 'Stuck.', { reason: 'key_stuck', message: 'Stuck.' }), customerDetailsOutputSchema)).toEqual({ kind: 'stuck' })
+  })
+
+  it('W92o: a login that is no customer’s any more (403, CUSTOMER_NOT_LINKED) says so, and only that: how the Close page knows its press with no answer closed the account', () => {
+    expect(readAccountWrite(403, refusal('CUSTOMER_NOT_LINKED', 'raw', null), accountCloseOutputSchema)).toEqual({ kind: 'signed_out', notLinked: true })
+    // A login that has run out (401), or is refused for anything else, says nothing of the account.
+    expect(readAccountWrite(401, refusal('CUSTOMER_NOT_LINKED', 'raw', null), accountCloseOutputSchema)).toEqual({ kind: 'signed_out' })
+    expect(readAccountWrite(401, refusal('UNAUTHORISED', 'raw', null), accountCloseOutputSchema)).toEqual({ kind: 'signed_out' })
+    expect(readAccountWrite(403, refusal('FORBIDDEN', 'raw', null), accountCloseOutputSchema)).toEqual({ kind: 'signed_out' })
+  })
+})
+
+describe('asRead', () => {
+  it('W92o: a read asked as a press is: its answer; a refusal’s words (the switch off); a login the Worker won’t take; anything else a fault', () => {
+    expect(asRead({ kind: 'done', answer: CLOSE_QUOTE })).toEqual({ kind: 'answer', answer: CLOSE_QUOTE })
+    expect(asRead(CLOSE_OFF)).toEqual({ kind: 'not_found', message: CLOSE_OFF.message })
+    expect(asRead({ kind: 'signed_out', notLinked: true })).toEqual({ kind: 'signed_out' })
+    expect([asRead({ kind: 'no_answer' }), asRead({ kind: 'stuck' })]).toEqual([{ kind: 'fault' }, { kind: 'fault' }])
   })
 })
 
@@ -487,6 +506,69 @@ describe('the presses (ACCOUNT_WRITES)', () => {
     // An answer that isn't the route's own (here a quote where the press's answer belongs) can't be read.
     answers(200, { ok: true, data: ADD_ONS_QUOTE })
     expect(await ACCOUNT_WRITES.bookingAddOns('t', 'k-0000000000000004', 'b', { addOns: [{ addOn: 'towel-one', quantity: 1 }], credits: 0, pay })).toEqual({ kind: 'no_answer' })
+  })
+
+  it('W92o: Close my account: what closing would do is a GET with the login and no key; the code and the close are presses with theirs, the close with the code typed and what the page showed; nothing names a customer', async () => {
+    const answers: unknown[] = [CLOSE_QUOTE, { expiresAt: '2099-01-01T09:10:00+00:00', againAt: '2099-01-01T09:01:00+00:00' }, { closed: true }]
+    const fetched = vi.fn(async () => new Response(JSON.stringify({ ok: true, data: answers.shift() }), { status: 200 }))
+    vi.stubGlobal('fetch', fetched)
+    const confirmed = {
+      memberships: [{ membershipId: 'membership-core', endsOn: '2026-12-12', paymentsLeft: [{ on: '2026-11-12', amount: '45.00' }] }],
+      passes: [{ passId: 'pass-all-access', sessionsLeft: 3 }],
+    }
+    expect(await ACCOUNT_WRITES.closeQuote('login-token')).toEqual({ kind: 'done', answer: CLOSE_QUOTE })
+    expect(await ACCOUNT_WRITES.closeCode('login-token', 'press-key-0000000001')).toEqual(CODE_SENT)
+    expect(await ACCOUNT_WRITES.close('login-token', 'press-key-0000000002', { code: '123456', confirmed })).toEqual(CLOSED)
+    const calls = fetched.mock.calls as unknown as [string, RequestInit][]
+    const login = { 'content-type': 'application/json', authorization: 'Bearer login-token' }
+    expect(calls.map(([address, init]) => [address, init.method, init.body === undefined ? undefined : JSON.parse(String(init.body)), init.headers, init.cache])).toEqual([
+      ['/api/v1/customer/close', undefined, undefined, { authorization: 'Bearer login-token' }, 'no-store'],
+      ['/api/v1/customer/close/code', 'POST', {}, { ...login, 'idempotency-key': 'press-key-0000000001' }, 'no-store'],
+      ['/api/v1/customer/close', 'POST', { code: '123456', confirmed }, { ...login, 'idempotency-key': 'press-key-0000000002' }, 'no-store'],
+    ])
+    // The Worker's own contracts take them as they go (strict: anything more would be refused).
+    expect(accountCloseCodeInputSchema.safeParse(JSON.parse(String(calls[1]?.[1].body))).success).toBe(true)
+    expect(accountCloseInputSchema.safeParse(JSON.parse(String(calls[2]?.[1].body))).success).toBe(true)
+  })
+
+  it('W92o: their refusals as the Worker gives them: something to sort out, or figures changed, with the quote as it now stands; the code’s own by its field; too soon (429); the switch off (501); a fault, or an answer it can’t read, is no answer', async () => {
+    const answer = (status: number, body: unknown) => vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status })))
+    const input = { code: '123456', confirmed: { memberships: [], passes: [] } }
+    answer(409, refusal('CONFLICT', 'raw', { reason: CLOSE_NOW_BLOCKED.reason, message: CLOSE_NOW_BLOCKED.message, quote: CLOSE_NOW_BLOCKED.quote }))
+    expect(await ACCOUNT_WRITES.closeCode('t', 'k-0000000000000001')).toEqual(CLOSE_NOW_BLOCKED)
+    expect(await ACCOUNT_WRITES.close('t', 'k-0000000000000002', input)).toEqual(CLOSE_NOW_BLOCKED)
+    answer(409, refusal('CONFLICT', 'raw', { reason: CLOSE_FIGURES_CHANGED.reason, message: CLOSE_FIGURES_CHANGED.message, quote: CLOSE_FIGURES_CHANGED.quote }))
+    expect(await ACCOUNT_WRITES.close('t', 'k-0000000000000003', input)).toEqual(CLOSE_FIGURES_CHANGED)
+    answer(400, refusal('VALIDATION', 'raw', { reason: CODE_WRONG.reason, message: CODE_WRONG.message }, 'code'))
+    expect(await ACCOUNT_WRITES.close('t', 'k-0000000000000004', input)).toEqual(CODE_WRONG)
+    answer(429, refusal('RATE_LIMITED', 'raw', { reason: CODES_ALL_SENT.reason, message: CODES_ALL_SENT.message, againAt: '2026-11-10T10:00:00+00:00' }))
+    expect(await ACCOUNT_WRITES.closeCode('t', 'k-0000000000000005')).toEqual(CODES_ALL_SENT)
+    answer(501, refusal('ACCOUNT_PATH_OFF', 'raw', { reason: 'switched_off', message: CLOSE_OFF.message, kinds: ['customer_close'] }))
+    expect(await ACCOUNT_WRITES.closeQuote('t')).toEqual(CLOSE_OFF)
+    answer(500, refusal('INTERNAL', 'Something went wrong.', null))
+    expect(await ACCOUNT_WRITES.close('t', 'k-0000000000000006', input)).toEqual({ kind: 'no_answer' })
+    // Anything but "closed" isn't read as a close.
+    answer(200, { ok: true, data: { closed: false } })
+    expect(await ACCOUNT_WRITES.close('t', 'k-0000000000000007', input)).toEqual({ kind: 'no_answer' })
+    answer(403, refusal('CUSTOMER_NOT_LINKED', 'raw', null))
+    expect(await ACCOUNT_WRITES.close('t', 'k-0000000000000007', input)).toEqual({ kind: 'signed_out', notLinked: true })
+  })
+
+  it('W92o: Download my data: whether a copy is on its way is a GET with the login and no key; asking for one is a press with its key and nothing in its body (it goes to the account’s own address, never one the page names)', async () => {
+    const answers: unknown[] = [COPY_SENT, COPY_ASKED]
+    const fetched = vi.fn(async () => new Response(JSON.stringify({ ok: true, data: answers.shift() }), { status: 200 }))
+    vi.stubGlobal('fetch', fetched)
+    expect(await ACCOUNT_WRITES.exportState('login-token')).toEqual({ kind: 'done', answer: COPY_SENT })
+    expect(await ACCOUNT_WRITES.exportData('login-token', 'press-key-0000000001')).toEqual({ kind: 'done', answer: COPY_ASKED })
+    const calls = fetched.mock.calls as unknown as [string, RequestInit][]
+    expect(calls.map(([address, init]) => [address, init.method, init.body, init.headers, init.cache])).toEqual([
+      ['/api/v1/customer/export', undefined, undefined, { authorization: 'Bearer login-token' }, 'no-store'],
+      ['/api/v1/customer/export', 'POST', '{}', { 'content-type': 'application/json', authorization: 'Bearer login-token', 'idempotency-key': 'press-key-0000000001' }, 'no-store'],
+    ])
+    expect(accountExportInputSchema.safeParse(JSON.parse(String(calls[1]?.[1].body))).success).toBe(true)
+    const soon = refusal('RATE_LIMITED', 'raw', { reason: COPY_TOO_SOON.reason, message: COPY_TOO_SOON.message, againAt: '2026-11-10T10:00:00+00:00' })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(soon), { status: 429 })))
+    expect(await ACCOUNT_WRITES.exportData('t', 'k-0000000000000002')).toEqual(COPY_TOO_SOON)
   })
 
   it('no answer when the fetch fails or its body isn’t JSON', async () => {

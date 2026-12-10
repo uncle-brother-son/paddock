@@ -48,7 +48,8 @@ export const MEMBERSHIP_PRESSES: MembershipPresses = { updateCard: true, cancelM
  * W92e: the words on Personal info that offer presses built later, hidden with them (WQ198): the email's note ("If you
  * change your email, we’ll send a 6-digit code…"), until Change email (W92j), the email showing as a field that can't
  * be changed until then. Save details and Save address are built (W92e). Preferences' Your data (Download my data,
- * Close my account: W92o) is not built at all (WQ198: hidden, not inert).
+ * Close my account) is W92o's, built: the Worker's `customer_close` kind, with staff's `membership_changes` for the close,
+ * still decides (switched off, the Worker says so in its words when either is pressed or opened).
  *
  * W92h: Replace card is built, and with it Add card (only when there is no card, G14) and "Replace it at any time."
  * after the card's note (`replaceCard` is all three); the Worker's `customer_cards` kind still decides, as above.

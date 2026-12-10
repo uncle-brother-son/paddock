@@ -1,15 +1,20 @@
 'use client'
 
 import { usePathname, useRouter } from 'next/navigation'
-import { useEffect, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 
 import { useAccount } from '@/components/frame/useAccount'
 import { Grid } from '@/components/layout/Grid'
 import { AccountNav } from '@/components/modules/account/AccountNav'
+import type { ClosedView } from '@/lib/account/close'
 import { accountPageDrawn, accountPageLeaving, leaveAccountPage } from '@/lib/account/leaving'
 import { ACCOUNT_ADDRESS, SECTION_PAGES, sectionOf } from '@/lib/account/sections'
 import { signIn } from '@/lib/frame/sign-in'
 import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
+import type { Me } from '@/lib/sign-in/account'
+
+import { AccountClosed } from './AccountClosed'
+import { AccountClosedContext } from './useAccountClosed'
 
 /**
  * The account's layout (W85; Figma "Account — Dashboard (Sparse)", 1231:27378; on a phone 1231:28363): the
@@ -30,6 +35,10 @@ import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
  * another (a section, a list to one of its items and back) it stays where it is, on a phone the section Select too,
  * while the rest of the page fades out and the new one fades in (MENU_PAGES in lib/motion/page-transition.ts, and
  * app/globals.css).
+ *
+ * W92o: an account just closed (Close my account, AccountClose.tsx) is shown its last page (AccountClosed), with no menu,
+ * in place of the page that was pressed, and no sign-in is asked for. It stays until the customer goes to another page,
+ * or someone signs in here again.
  */
 export function AccountShell({ children }: { children: ReactNode }) {
   const { state, logOut } = useAccount()
@@ -44,14 +53,22 @@ export function AccountShell({ children }: { children: ReactNode }) {
   const sections = state.status === 'signed_in' ? state.me.sections : null
   const seen = section !== null && sections !== null && sections.includes(section)
 
+  const me = state.status === 'signed_in' ? state.me : null
+  const [closed, setClosed] = useState<{ at: string; me: Me | null; view: ClosedView } | null>(null)
+  const showClosed = useCallback((view: ClosedView) => setClosed({ at: pathname, me, view }), [pathname, me])
+  const lastPage = closed !== null && closed.at === pathname && (me === null || me === closed.me) ? closed.view : null
+  // Not this page's any more: forgotten (state adjusted as the page is drawn: React's way for a change of what it is given).
+  if (closed !== null && lastPage === null) setClosed(null)
+  const hasClosed = lastPage !== null
+
   useEffect(() => {
-    if (accountPageLeaving()) return
+    if (hasClosed || accountPageLeaving()) return
     if (state.status === 'signed_out' || state.status === 'needs_details') {
       signIn({ next: pathname, onGiveUp: () => router.replace('/', { transitionTypes: PAGE_TRANSITION_TYPES }) })
     } else if (sections !== null && !seen && pathname !== ACCOUNT_ADDRESS) {
       router.replace(ACCOUNT_ADDRESS, { transitionTypes: PAGE_TRANSITION_TYPES })
     }
-  }, [state.status, sections, seen, pathname, router])
+  }, [hasClosed, state.status, sections, seen, pathname, router])
 
   const onLogOut = async () => {
     leaveAccountPage()
@@ -60,20 +77,24 @@ export function AccountShell({ children }: { children: ReactNode }) {
   }
 
   return (
-    <Grid as="section" data-account="shell" className="flex-1 content-start items-start gap-y-32 pt-[73px] pb-120 md:pt-160">
-      {sections !== null && seen && section !== null ? (
-        <>
-          <div className="col-span-full md:sticky md:top-160 md:col-span-5">
-            <AccountNav sections={sections} active={section} onLogOut={() => void onLogOut()} />
-          </div>
-          <div data-account="page" data-section={section} className="col-span-full md:col-span-15 md:col-start-7">
-            {children}
-          </div>
-        </>
-      ) : (
-        // The page's name for a screen reader while it waits (signing in, or being sent to /account).
-        <h1 className="sr-only">{section ? SECTION_PAGES[section].label : SECTION_PAGES.dashboard.label}</h1>
-      )}
-    </Grid>
+    <AccountClosedContext value={showClosed}>
+      <Grid as="section" data-account="shell" className="flex-1 content-start items-start gap-y-32 pt-[73px] pb-120 md:pt-160">
+        {lastPage !== null ? (
+          <AccountClosed view={lastPage} />
+        ) : sections !== null && seen && section !== null ? (
+          <>
+            <div className="col-span-full md:sticky md:top-160 md:col-span-5">
+              <AccountNav sections={sections} active={section} onLogOut={() => void onLogOut()} />
+            </div>
+            <div data-account="page" data-section={section} className="col-span-full md:col-span-15 md:col-start-7">
+              {children}
+            </div>
+          </>
+        ) : (
+          // The page's name for a screen reader while it waits (signing in, or being sent to /account).
+          <h1 className="sr-only">{section ? SECTION_PAGES[section].label : SECTION_PAGES.dashboard.label}</h1>
+        )}
+      </Grid>
+    </AccountClosedContext>
   )
 }

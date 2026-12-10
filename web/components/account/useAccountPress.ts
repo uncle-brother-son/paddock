@@ -26,9 +26,13 @@ export function failedToast(result: AccountWrite<unknown>, noAnswer: string): To
  * time: `busy` names the one on its way, and `send` does nothing while one is (its answer is `null`), so W92e2: the
  * page shows its other presses unavailable meanwhile (`othersBusy`: a Button disabled, a PressLink `unavailable`), and
  * none is lost unseen. A login the Worker won't take makes the frame ask again who is signed in (AccountShell then asks
- * them to sign in), as a read does.
+ * them to sign in), as a read does. W92o: not on Close my account (`asksWho: false`), whose own press can leave the login
+ * no customer's: that page says what it means first, and asks the frame itself.
  */
-export function useAccountPress(token: () => Promise<string | null> = loginToken): {
+export function useAccountPress(
+  token: () => Promise<string | null> = loginToken,
+  { asksWho = true }: { asksWho?: boolean } = {}
+): {
   busy: string | null
   /** W92e2: whether another of the page's presses (not `press`) is on its way: `press` can't be sent until it is done. */
   othersBusy: (press: string) => boolean
@@ -49,14 +53,14 @@ export function useAccountPress(token: () => Promise<string | null> = loginToken
         const login = await token().catch(() => null)
         const result: AccountWrite<Answer> = login ? await write(login, keys.current.keyFor(press, JSON.stringify(sent))) : { kind: 'signed_out' }
         if (letsKeyGo(result)) keys.current.answered(press)
-        if (result.kind === 'signed_out') void account.check()
+        if (result.kind === 'signed_out' && asksWho) void account.check()
         return result
       } finally {
         working.current = false
         setBusy(null)
       }
     },
-    [account, token]
+    [account, asksWho, token]
   )
 
   const othersBusy = useCallback((press: string) => busy !== null && busy !== press, [busy])
