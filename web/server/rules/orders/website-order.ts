@@ -454,12 +454,14 @@ const buysMembershipOrPass = (input: BagQuoteInput): boolean => Boolean(input.me
 /**
  * W92e3 (the W92e2 report's 6.1): the name on a signed-in customer's record, "First Last" as WQ206's rename writes it on
  * their places still to come. T1 reads it under its lock on the customer's row, so a rename that committed while T1
- * waited for that row is the name written. Null for a record with no name.
+ * waited for that row is the name written. Null for a record with no name. W92o: an account closed while T1 waited (in
+ * another tab) takes no order: its owner is signed out by then, and could neither pay for one nor see it.
  */
-const RECORD_NAME_SQL = `SELECT trim(trim(first_name) || ' ' || trim(last_name)) AS name FROM customers WHERE id = $1::uuid`
+const RECORD_NAME_SQL = `SELECT trim(trim(first_name) || ' ' || trim(last_name)) AS name, closed_at IS NOT NULL AS closed FROM customers WHERE id = $1::uuid`
 
 async function recordName(tx: Tx, customerId: string): Promise<string | null> {
-  const [row] = await tx.query<{ name: string }>(RECORD_NAME_SQL, [customerId])
+  const [row] = await tx.query<{ name: string; closed: boolean }>(RECORD_NAME_SQL, [customerId])
+  if (row?.closed) throw websiteRefusal('cannot_buy', { logDetail: 'account_closed' })
   return row?.name || null
 }
 

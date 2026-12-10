@@ -10,6 +10,7 @@ import { createPostgresDriver } from '@/server/db/postgres-driver'
 import { emailSettings, resendSender, type EmailEnv } from '@/server/email/resend'
 import { pruneClientSecrets } from '@/server/http/idempotency'
 import { lapseSweep } from '@/server/rules/bookings/lapse-sweep'
+import { finishClosedAccounts } from '@/server/rules/customer/closed-accounts'
 import { fillCardExpiries } from '@/server/rules/customers/card-expiry-fill'
 import { drainOutbox, type EmailSender } from '@/server/rules/email/drain'
 import { reconcile, SCHEDULED_LIMITS, type ReconcileResult } from '@/server/rules/orders/reconcile'
@@ -52,6 +53,8 @@ export interface ScheduledDeps {
   emailSender?: (apiKey: string) => EmailSender
   /** W92d (043, L-A15): the card-expiry fill, run after reconcile (none: not run from here). */
   cardExpiryFill?: typeof fillCardExpiries
+  /** W92o (047): what closed accounts still need, run after the fill (none: not run from here). */
+  closedAccounts?: typeof finishClosedAccounts
 }
 
 /** W89f: how many owed emails one run sends at most, and for how long (the rest are the next run's). */
@@ -68,6 +71,7 @@ export const SCHEDULED_DEPS: ScheduledDeps = {
   lapseSweep,
   emailSender: (apiKey) => resendSender({ apiKey }),
   cardExpiryFill: fillCardExpiries,
+  closedAccounts: finishClosedAccounts,
 }
 
 /**
@@ -81,6 +85,11 @@ export const SCHEDULED_DEPS: ScheduledDeps = {
  * W92d (043, L-A15): after reconcile, the card-expiry fill (the expiries of cards saved before 043, read from Stripe a
  * few customers at a time), when the switch names `card_expiry_fill`, with reconcile's Stripe client. It logs a line
  * when it read anything, and a fault in it is logged and never stops the run.
+ *
+ * W92o (047): then the closed accounts: a login that couldn't be removed when its account was closed, and the name of each
+ * account whose last membership payment has been taken (customer/closed-accounts.ts). No switch: an account closed while
+ * `customer_close` was on is finished after it is off. It logs a line when it did anything or something failed (an account
+ * that only waits is no line), and a fault in it is logged and never stops the run.
  */
 export async function runScheduledReconcile(env: ScheduledEnv, scheduledTime: number, deps: ScheduledDeps = SCHEDULED_DEPS): Promise<ReconcileResult | null> {
   const requestId = `reconcile-${new Date(scheduledTime).toISOString()}`
@@ -137,6 +146,12 @@ export async function runScheduledReconcile(env: ScheduledEnv, scheduledTime: nu
       }
     } catch (err) {
       deps.log({ event: 'card_expiry_fill.failed', requestId, error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) })
+    }
+    try {
+      const closed = deps.closedAccounts ? await deps.closedAccounts(db, stripe, { requestId }) : null
+      if (closed && closed.logins.length + closed.anonymised.length + closed.failed.length > 0) deps.log({ event: 'closed_accounts.run', requestId, ...closed })
+    } catch (err) {
+      deps.log({ event: 'closed_accounts.failed', requestId, error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) })
     }
     return result
   } catch (err) {

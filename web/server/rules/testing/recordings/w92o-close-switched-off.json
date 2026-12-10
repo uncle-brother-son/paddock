@@ -1,0 +1,59 @@
+{
+  "scenario": "w92o-close-switched-off",
+  "results": [
+    {
+      "refused": {
+        "code": "ACCOUNT_PATH_OFF",
+        "message": "Sorry, we can’t make this change online right now. Please try again later.",
+        "details": {
+          "reason": "switched_off",
+          "message": "Sorry, we can’t make this change online right now. Please try again later.",
+          "kinds": [
+            "customer_close"
+          ]
+        }
+      }
+    },
+    {
+      "refused": {
+        "code": "ACCOUNT_PATH_OFF",
+        "message": "Sorry, we can’t make this change online right now. Please try again later.",
+        "details": {
+          "reason": "switched_off",
+          "message": "Sorry, we can’t make this change online right now. Please try again later.",
+          "kinds": [
+            "customer_close"
+          ]
+        }
+      }
+    },
+    {
+      "refused": {
+        "code": "ACCOUNT_PATH_OFF",
+        "message": "Sorry, we can’t make this change online right now. Please try again later.",
+        "details": {
+          "reason": "switched_off",
+          "message": "Sorry, we can’t make this change online right now. Please try again later.",
+          "kinds": [
+            "customer_close"
+          ]
+        }
+      }
+    },
+    {
+      "refused": {
+        "code": "ACCOUNT_PATH_OFF",
+        "message": "Sorry, we can’t make this change online right now. Please try again later.",
+        "details": {
+          "reason": "switched_off",
+          "message": "Sorry, we can’t make this change online right now. Please try again later.",
+          "kinds": [
+            "customer_close"
+          ]
+        }
+      }
+    }
+  ],
+  "stripeCalls": [],
+  "tables": {}
+}

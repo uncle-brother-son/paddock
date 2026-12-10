@@ -96,6 +96,11 @@
 --     schedule tries each again every 5 minutes, so one here means Supabase's side refuses it: read the Worker's log):
 --         SELECT count(*) AS logins_left FROM public.customers WHERE closed_auth_user_id IS NOT NULL AND closed_at < now() - interval '1 hour';
 --     -> 0
+--   * standing, once `customer_close` is on: closed accounts that still hold a name 90 days after the close (the last
+--     membership payment of any plan is taken well before then, so something is in the way that needs a person: a payment
+--     that failed, money owed to them, a booking made at the desk since):
+--         SELECT count(*) AS names_left FROM public.customers WHERE closed_at < now() - interval '90 days' AND anonymised_at IS NULL;
+--     -> 0
 --   * standing, once `customer_close` is on: the three kinds' emails owed and due, and those given up (each should be 0
 --     most of the time; a given-up one is on the staff Orders page's stuck list):
 --         SELECT count(*) FILTER (WHERE sent_at IS NULL AND skipped_reason IS NULL AND given_up_at IS NULL AND next_attempt_at <= now()) AS owed, count(*) FILTER (WHERE given_up_at IS NOT NULL) AS given_up FROM public.email_outbox WHERE kind IN ('account_close_code', 'account_closed', 'data_export');

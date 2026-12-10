@@ -42,6 +42,15 @@ async function keyOf(secret: string): Promise<CryptoKey> {
   return crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify'])
 }
 
+/**
+ * W92o (L-A12): the 32 bytes the secret signs `text` with, for a thing that is not a link: the six digits a customer
+ * closes their account with, and the stored hash of them (customer/close-code.ts). Each use starts its text with a name
+ * of its own, and a link's text starts with its scope, so nothing signed for one is ever good for another.
+ */
+export async function signedBytes(secret: string, text: string): Promise<Uint8Array<ArrayBuffer>> {
+  return new Uint8Array(await crypto.subtle.sign('HMAC', await keyOf(secret), encoder.encode(text)))
+}
+
 const signedText = (scope: string, id: string, endsAt: number): string => `${scope}:${id}:${endsAt}`
 
 /** A token for `scope` and `id`, ending `days` from `now` (ms). */

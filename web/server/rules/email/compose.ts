@@ -21,6 +21,10 @@
 //  - W92lmn: booking_moved: the customer's own move: the new time, the old one, and what it cost or gave back (the move's
 //    figures, kept on the row); guest_booking_moved: each guest told the new time, nothing of the money. Only while the
 //    booking is still where that move took it. booking_confirmed (WQ247): a Payment needed booking its customer paid for.
+//  - W92o: account_close_code: the six digits a customer closes their account with, only while they still work;
+//    account_closed: what closing it did to their memberships and passes, to the address the account had (both kept on the
+//    row); data_export (WQ244): the copy of their data, two files made now from the database (customer/data-export.ts).
+//    Nothing goes to the address a closed record is left with (`TO_NOBODY`).
 // A link's token is signed as at the row's own time, so every try makes the same email (Resend's key refuses a
 // different one for the same key: drain.ts).
 // W90b2 (the W90b review's S5; the lead's call): a link's token goes after `#`, never in the path or the query:
@@ -40,13 +44,16 @@ import type { OrderView, WaiverViewOutput } from '@/contracts'
 import type { Queryable } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import { ORDER_TOKEN_DAYS, signLinkToken, signWaiverLinkWith } from '@/server/http/link-token'
+import { CODE_MINUTES, CODE_TRIES } from '@/server/rules/customer/close-code'
+import { dataFileOf, dataHeldOn } from '@/server/rules/customer/data-export'
 import { MINIMUM_TERM_MONTHS } from '@/server/rules/memberships/cancel'
 import { openSteps } from '@/server/rules/memberships/left'
 import { readOrderView } from '@/server/rules/orders/order-view'
 import { londonIso } from '@/server/rules/shop/events'
 import { readWaiverView } from '@/server/rules/waivers/guest-waiver'
 import { icsFile, icsFileName, type CalendarFacts } from '@/lib/calendar/ics'
-import { dayMonthLine, whenLine, yearDayLine } from '@/lib/dates'
+import { dayMonthLine, londonDay, whenLine, yearDayLine } from '@/lib/dates'
+import { DataFile } from '@/lib/email/data-file'
 import { GenericEmail, type GenericEmailProps } from '@/lib/email/generic-email'
 import { OrderConfirmationEmail, ORDER_CONFIRMATION_WORDS, type CardRow, type OrderConfirmationProps, type PurchaseCard } from '@/lib/email/order-confirmation'
 import { CLUB_ADDRESS } from '@/lib/email/parts'
@@ -54,6 +61,7 @@ import { GuestWaiverInviteEmail, SignedWaiverCopyEmail, WAIVER_EMAIL_WORDS } fro
 import { pounds } from '@/lib/shop/money'
 import type { CancelledFacts } from './cancel-emails'
 import type { MovedFacts } from './change-emails'
+import { closeCodeOf } from './close-emails'
 import type { OutboxRow } from './outbox'
 import { NO_PICTURES, readEmailPictures, type EmailPicture, type PictureAnswer, type PictureAsk, type PictureFetch, type SanityPlace } from './pictures'
 
@@ -223,6 +231,48 @@ export const GENERIC_WORDS = {
     subject: 'Your booking is confirmed',
     title: 'Your booking is confirmed',
     intro: (name: string) => `Hi ${name}, your payment has gone through and your booking at the Paddock is confirmed.`,
+  },
+  /**
+   * W92o (L-A12): the code a customer closes their account with. Drafts for Wayne, as the two after it (none is drawn). The
+   * digits are in the email's own box, as the sign-in email's, and never in its subject: a locked phone shows that.
+   */
+  closeCode: {
+    subject: 'Your code to close your account',
+    title: 'Your code to close your account',
+    intro: (name: string, minutes: number) => `Hi ${name}, enter this code on our website to close your account at The Paddock Wellness Club. It works for ${minutes} minutes.`,
+    notYou: 'If this wasn’t you:',
+    staysOpen: 'Don’t share this code with anyone. Your account stays open unless it’s used.',
+  },
+  /** W92o: the account is closed. A membership's end and its last payments are said as its own cancel's email says them (`membershipCancel`). */
+  accountClosed: {
+    subject: 'Your account is closed',
+    title: 'Your account is closed',
+    intro: (name: string) => `Hi ${name}, your account at The Paddock Wellness Club is closed. You can no longer sign in to it.`,
+    yourMembership: 'Your membership:',
+    yourMemberships: 'Your memberships:',
+    endsOn: (plan: string, day: string) => `Your ${plan} membership ends on ${day}.`,
+    yourPass: 'Your pass:',
+    yourPasses: 'Your passes:',
+    sessionsLost: (count: number, pass: string) => `The ${count === 1 ? '1 session' : `${count} sessions`} left on your ${pass} pass can no longer be used.`,
+    whatWeKeep: 'What we keep:',
+    /** The Close account page's sentence (Figma 1067:8100). */
+    records: 'We keep records of past orders, payments and signed waivers because the law requires it, but they won’t be linked to your name.',
+    keptUntil: (day: string) => `We keep your name, email and saved card only until your last membership payment on ${day}.`,
+    removedNow: 'We’re removing your name, email and saved card now.',
+    comingBack: 'Changed your mind?',
+    welcomeBack: 'You’re always welcome back. You can create a new account any time.',
+    notYou: 'If this wasn’t you, reply to this email straight away and we’ll help.',
+  },
+  /** W92o (WQ244): the copy of their data. The attached file says what it leaves out. */
+  dataExport: {
+    subject: 'The copy of your data you asked for',
+    title: 'Your data',
+    intro: (name: string, day: string) => `Hi ${name}, here is a copy of the details, bookings and orders we hold for you, as of ${day}.`,
+    attached: 'What’s attached:',
+    toRead: (file: string) => `${file}: to read. It opens in any web browser.`,
+    forAComputer: (file: string) => `${file}: the same, for a computer to read.`,
+    notYou: 'If you didn’t ask for this:',
+    tellUs: 'Reply to this email straight away and we’ll help.',
   },
 } as const
 
@@ -918,6 +968,13 @@ const daysLine = (days: readonly string[]): string => {
   return lines.length > 1 ? `${lines.slice(0, -1).join(', ')} and ${lines.at(-1) ?? ''}` : (lines[0] ?? '')
 }
 
+/** The payments still to take before a membership ends: how many, how much and when; or that there are none. */
+const paymentsLeftLine = (payments: ReadonlyArray<{ on: string; amount: string }>): string => {
+  const words = GENERIC_WORDS.membershipCancel
+  const [first] = payments
+  return first ? words.paymentsLeft(payments.length, pounds(first.amount), daysLine(payments.map((payment) => payment.on))) : words.noMorePayments
+}
+
 /**
  * W92g: a cancel date for this membership is still with Stripe: a step W40 left (memberships/left.ts) that hasn't closed,
  * whether its press may still be sending it, the automatic check has it, or Stripe refused it and it waits for a person.
@@ -943,7 +1000,6 @@ async function membershipCancelScheduled(db: Queryable, row: OutboxRow, config: 
   const words = GENERIC_WORDS.membershipCancel
   const endsOn = yearDayLine(facts.endsOn)
   const intro = words.endingIntro(greeting(m.first_name), m.name, endsOn)
-  const first = facts.payments[0]
   const props: GenericEmailProps = {
     site: config.site,
     preview: intro,
@@ -953,7 +1009,7 @@ async function membershipCancelScheduled(db: Queryable, row: OutboxRow, config: 
       {
         label: words.whatHappensNow,
         lines: [
-          first ? words.paymentsLeft(facts.payments.length, pounds(first.amount), daysLine(facts.payments.map((payment) => payment.on))) : words.noMorePayments,
+          paymentsLeftLine(facts.payments),
           words.creditsUntil,
           words.bookingsFrom(dayMonthLine(facts.endsOn)),
           words.changeYourMind,
@@ -1134,8 +1190,128 @@ async function bookingConfirmed(db: Queryable, row: OutboxRow, config: EmailConf
   return { kind: 'email', email: { to: row.recipient, subject: words.subject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
 }
 
-/** The row's email as things are now: made, nothing to send, or a fault. A database fault throws (the drain counts the try). */
+// --- W92o: closing an account, and the copy of a customer's data
+
+/** A code's row, with what its email must still be true of: `works`, it can be used; `newest`, no later code has replaced it. `$2`: the row's address. */
+const CLOSE_CODE_SQL = `
+SELECT c.first_name, c.closed_at IS NOT NULL AS closed, lower(btrim(c.email)) = lower(btrim($2::text)) AS theirs,
+       (k.used_at IS NULL AND k.tries < $3::int AND k.expires_at > now()) AS works,
+       NOT EXISTS (SELECT 1 FROM account_close_codes n WHERE n.customer_id = k.customer_id AND (n.created_at, n.id) > (k.created_at, k.id)) AS newest
+  FROM account_close_codes k
+  JOIN customers c ON c.id = k.customer_id
+ WHERE k.id = $1::uuid`
+
+/** W92o (L-A12): the code's digits, made again from its id (close-emails.ts). Ended with nothing sent once it no longer works. */
+async function accountCloseCode(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  if (!row.subject_id || !row.recipient) return { kind: 'skip', reason: 'no_row' }
+  const [code] = await db.query<{ first_name: string | null; closed: boolean; theirs: boolean; works: boolean; newest: boolean }>(CLOSE_CODE_SQL, [row.subject_id, row.recipient, CODE_TRIES])
+  if (!code) return { kind: 'skip', reason: 'no_row' }
+  if (code.closed) return { kind: 'skip', reason: 'account_closed' }
+  if (!code.theirs) return { kind: 'skip', reason: 'address_changed' }
+  if (!code.newest) return { kind: 'skip', reason: 'code_replaced' }
+  if (!code.works) return { kind: 'skip', reason: 'code_ended' }
+  if (!config.linkSecret) return { kind: 'fault', error: 'LINK_SIGNING_SECRET is not set: the code can’t be made.', retry: true }
+  const words = GENERIC_WORDS.closeCode
+  const intro = words.intro(greeting(code.first_name), CODE_MINUTES)
+  const props: GenericEmailProps = {
+    site: config.site,
+    preview: intro,
+    title: words.title,
+    paragraphs: [intro],
+    code: await closeCodeOf(config.linkSecret, row.subject_id),
+    sections: [{ label: words.notYou, lines: [words.staysOpen] }],
+  }
+  return { kind: 'email', email: { to: row.recipient, subject: words.subject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
+}
+
+/**
+ * W92o: the account is closed. The address and what the close did are the row's own (the record has neither now); the first
+ * name is still the record's: an email owed is one of the things its name waits for (customer/closed-accounts.ts).
+ */
+async function accountClosed(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  const facts = row.details.closed
+  if (!row.subject_id || !row.recipient || !facts) return { kind: 'skip', reason: 'no_row' }
+  const [customer] = await db.query<{ first_name: string | null; closed: boolean }>('SELECT first_name, closed_at IS NOT NULL AS closed FROM customers WHERE id = $1::uuid', [row.subject_id])
+  if (!customer) return { kind: 'skip', reason: 'no_row' }
+  if (!customer.closed) return { kind: 'skip', reason: 'not_closed' }
+  const words = GENERIC_WORDS.accountClosed
+  const intro = words.intro(greeting(customer.first_name))
+  const { memberships, passes, detailsKeptUntil } = facts
+  const props: GenericEmailProps = {
+    site: config.site,
+    preview: intro,
+    title: words.title,
+    paragraphs: [intro],
+    sections: [
+      ...(memberships.length > 0
+        ? [
+            {
+              label: memberships.length === 1 ? words.yourMembership : words.yourMemberships,
+              lines: memberships.flatMap((m) => [words.endsOn(m.name, yearDayLine(m.endsOn)), paymentsLeftLine(m.paymentsLeft)]),
+            },
+          ]
+        : []),
+      ...(passes.length > 0 ? [{ label: passes.length === 1 ? words.yourPass : words.yourPasses, lines: passes.map((pass) => words.sessionsLost(pass.sessionsLeft, pass.name)) }] : []),
+      { label: words.whatWeKeep, lines: [words.records, detailsKeptUntil ? words.keptUntil(yearDayLine(detailsKeptUntil)) : words.removedNow] },
+      { label: words.comingBack, lines: [words.welcomeBack, words.notYou] },
+    ],
+    help: false,
+  }
+  return { kind: 'email', email: { to: row.recipient, subject: words.subject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
+}
+
+/** The names of the two files of a customer's data. */
+export const DATA_FILES = { toRead: 'your-paddock-data.html', forAComputer: 'your-paddock-data.json' } as const
+
+/**
+ * W92o (WQ244): the copy of their data, made now and kept nowhere: the file to read and the JSON, of the same data, dated
+ * the day they asked. Only to the address that is theirs still, and only while the account is open.
+ */
+async function dataExport(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  if (!row.subject_id || !row.recipient) return { kind: 'skip', reason: 'no_row' }
+  const [customer] = await db.query<{ first_name: string | null; closed: boolean; theirs: boolean }>(
+    'SELECT first_name, closed_at IS NOT NULL AS closed, lower(btrim(email)) = lower(btrim($2::text)) AS theirs FROM customers WHERE id = $1::uuid',
+    [row.subject_id, row.recipient]
+  )
+  if (!customer) return { kind: 'skip', reason: 'no_row' }
+  if (customer.closed) return { kind: 'skip', reason: 'account_closed' }
+  if (!customer.theirs) return { kind: 'skip', reason: 'address_changed' }
+  const held = await dataHeldOn(db, row.subject_id, row.created_at)
+  const page = await render(createElement(DataFile, dataFileOf(held)))
+  const words = GENERIC_WORDS.dataExport
+  const intro = words.intro(greeting(customer.first_name), yearDayLine(londonDay(held.askedAt) ?? ''))
+  const props: GenericEmailProps = {
+    site: config.site,
+    preview: intro,
+    title: words.title,
+    paragraphs: [intro],
+    sections: [
+      { label: words.attached, lines: [words.toRead(DATA_FILES.toRead), words.forAComputer(DATA_FILES.forAComputer)] },
+      { label: words.notYou, lines: [words.tellUs] },
+    ],
+    help: false,
+  }
+  const attachments: Attachment[] = [
+    // A web page, not an email: `render`'s own doctype is the one emails need.
+    { filename: DATA_FILES.toRead, content: `<!DOCTYPE html>${page.slice(page.indexOf('<html'), page.lastIndexOf('</html>'))}</html>`, contentType: 'text/html; charset=utf-8' },
+    { filename: DATA_FILES.forAComputer, content: JSON.stringify(held, null, 2), contentType: 'application/json; charset=utf-8' },
+  ]
+  return { kind: 'email', email: { to: row.recipient, subject: words.subject, ...(await rendered(createElement(GenericEmail, props))), attachments } }
+}
+
+/** The ending of the address a closed account's record is left with (customer/close.ts): nothing is ever sent there. */
+const TO_NOBODY = '@closed.invalid'
+
+/**
+ * The row's email as things are now: made, nothing to send, or a fault. A database fault throws (the drain counts the try).
+ * W92o: nothing goes to a closed account's made-up address (staff cancelling a membership left on one, say, owes one).
+ */
 export async function composeEmail(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  const made = await madeEmail(db, row, config)
+  return made.kind === 'email' && made.email.to.trim().toLowerCase().endsWith(TO_NOBODY) ? { kind: 'skip', reason: 'account_closed' } : made
+}
+
+async function madeEmail(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
   switch (row.kind) {
     case 'order_confirmation':
       return orderConfirmation(db, row, config)
@@ -1167,5 +1343,11 @@ export async function composeEmail(db: Queryable, row: OutboxRow, config: EmailC
       return guestBookingMoved(db, row, config)
     case 'booking_confirmed':
       return bookingConfirmed(db, row, config)
+    case 'account_close_code':
+      return accountCloseCode(db, row, config)
+    case 'account_closed':
+      return accountClosed(db, row, config)
+    case 'data_export':
+      return dataExport(db, row, config)
   }
 }

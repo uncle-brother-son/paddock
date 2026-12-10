@@ -425,7 +425,18 @@ export const LATER_COLUMNS: Readonly<Record<string, Readonly<Record<string, stri
   // 039 (brief W89b item 5): when a customer agreed to texts; nobody has until the checkout asks (W89c).
   // 043 (brief W92d, L-A15, backend log 28): the saved card's expiry, none until a card is saved with one (the fake
   // Stripe gives a card none unless a test asks: stripe/fake.ts, `cardExpiry`), and booking reminders, on for everyone.
-  customers: { sms_consent_at: null, saved_card_exp_month: null, saved_card_exp_year: null, booking_reminders: true },
+  // 047 (brief W92o, L-A8): when they closed their account, the address and sign-in it had, and when its name was taken
+  // away: none while it is open, as every account was in every scenario recorded before.
+  customers: {
+    sms_consent_at: null,
+    saved_card_exp_month: null,
+    saved_card_exp_year: null,
+    booking_reminders: true,
+    closed_at: null,
+    closed_email: null,
+    closed_auth_user_id: null,
+    anonymised_at: null,
+  },
   // 041 (brief W90d4 item 1, WQ178): whether the event asks for the Sauna & Cold Plunge Disclaimer; every event does
   // until staff turn its switch off in Sanity, which no recorded scenario does.
   events: { needs_disclaimer: true },

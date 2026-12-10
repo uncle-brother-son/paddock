@@ -1,0 +1,456 @@
+{
+  "scenario": "w92o-close-then-a-new-account-with-the-same-email",
+  "results": [
+    {
+      "email": "mo@example.com",
+      "canClose": true,
+      "blockers": [],
+      "memberships": [
+        {
+          "membershipId": "10000000-0000-4000-8000-000000000010",
+          "name": "Core",
+          "cancels": true,
+          "inMinimumTerm": false,
+          "endsOn": "2026-12-10",
+          "paymentsLeft": []
+        }
+      ],
+      "passes": [],
+      "detailsKeptUntil": null
+    },
+    {
+      "expiresAt": "<time>",
+      "againAt": "<time>"
+    },
+    {
+      "closed": true
+    },
+    {
+      "status": "linked",
+      "customer": {
+        "firstName": "Mo",
+        "email": "mo@example.com"
+      },
+      "change": "created"
+    },
+    {
+      "claimed": 2,
+      "sent": 1,
+      "skipped": 1,
+      "failed": 0,
+      "givenUp": 0,
+      "busy": 0,
+      "emails": [
+        {
+          "to": "mo@example.com",
+          "subject": "Your account is closed",
+          "attachments": []
+        }
+      ]
+    },
+    {
+      "logins": [],
+      "anonymised": [
+        "10000000-0000-4000-8000-00000000000f"
+      ],
+      "waiting": [],
+      "failed": []
+    }
+  ],
+  "stripeCalls": [
+    {
+      "method": "subscriptions.retrieve",
+      "params": {
+        "id": "sub_mo"
+      },
+      "idempotencyKey": null
+    },
+    {
+      "method": "subscriptions.retrieve",
+      "params": {
+        "id": "sub_mo"
+      },
+      "idempotencyKey": null
+    },
+    {
+      "method": "subscriptions.retrieve",
+      "params": {
+        "id": "sub_mo"
+      },
+      "idempotencyKey": null
+    },
+    {
+      "method": "subscriptions.update",
+      "params": {
+        "id": "sub_mo",
+        "cancel_at": 1796893200,
+        "proration_behavior": "none"
+      },
+      "idempotencyKey": "gone#4:cancel-at"
+    },
+    {
+      "method": "paymentMethods.list",
+      "params": {
+        "customer": "cus_member",
+        "limit": 100
+      },
+      "idempotencyKey": null
+    },
+    {
+      "method": "customers.update",
+      "params": {
+        "id": "cus_member",
+        "name": "",
+        "email": "",
+        "phone": "",
+        "address": "",
+        "shipping": ""
+      },
+      "idempotencyKey": null
+    }
+  ],
+  "tables": {
+    "account_close_codes": {
+      "added": [
+        {
+          "id": "account_close_codes#1",
+          "customer_id": "10000000-0000-4000-8000-00000000000f",
+          "code_hash": "<sha-256>",
+          "expires_at": "<set>",
+          "tries": 0,
+          "used_at": "<set>",
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    },
+    "api_idempotency": {
+      "added": [
+        {
+          "key": "gone#1",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "endpoint": "POST /api/v1/customer/close/code",
+          "request_hash": "<sha-256>",
+          "status": "done",
+          "response": {},
+          "http_status": 200,
+          "created_at": "<set>"
+        },
+        {
+          "key": "gone#2",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "endpoint": "POST /api/v1/customer/close",
+          "request_hash": "<sha-256>",
+          "status": "done",
+          "response": {},
+          "http_status": 200,
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    },
+    "audit_log": {
+      "added": [
+        {
+          "id": "audit_log#1",
+          "at": "<set>",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "action": "customer.account_closed",
+          "entity_type": "customer",
+          "entity_id": "10000000-0000-4000-8000-00000000000f",
+          "request_id": "gone#3",
+          "details": {
+            "how": "account",
+            "passes": [],
+            "channel": "customer",
+            "memberships": [
+              {
+                "endsOn": "2026-12-10",
+                "cancelled": true,
+                "membershipId": "10000000-0000-4000-8000-000000000010",
+                "paymentsLeft": 0
+              }
+            ],
+            "detailsKeptUntil": null
+          }
+        },
+        {
+          "id": "audit_log#2",
+          "at": "<set>",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "action": "membership.cancel_scheduled",
+          "entity_type": "membership",
+          "entity_id": "10000000-0000-4000-8000-000000000010",
+          "request_id": "gone#3",
+          "details": {
+            "stepId": "gone#4",
+            "channel": "customer",
+            "endDate": "2026-12-10",
+            "cancelAt": 1796893200,
+            "subscriptionId": "sub_mo",
+            "cancelEffectiveDate": {
+              "after": "2026-12-09",
+              "before": null
+            }
+          }
+        },
+        {
+          "id": "audit_log#3",
+          "at": "<set>",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "action": "membership.step_left",
+          "entity_type": "membership",
+          "entity_id": "10000000-0000-4000-8000-000000000010",
+          "request_id": "gone#3",
+          "details": {
+            "kind": "cancel_at",
+            "want": {
+              "cancelAt": 1796893200
+            },
+            "state": "done",
+            "detail": "sent",
+            "stepId": "gone#4",
+            "subscriptionId": "sub_mo"
+          }
+        },
+        {
+          "id": "audit_log#4",
+          "at": "<set>",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "action": "membership.step_left",
+          "entity_type": "membership",
+          "entity_id": "10000000-0000-4000-8000-000000000010",
+          "request_id": "gone#3",
+          "details": {
+            "kind": "cancel_at",
+            "want": {
+              "cancelAt": 1796893200
+            },
+            "state": "left",
+            "stepId": "gone#4",
+            "subscriptionId": "sub_mo"
+          }
+        },
+        {
+          "id": "audit_log#5",
+          "at": "<set>",
+          "actor_type": "customer",
+          "actor_id": "customers#1",
+          "action": "customer.created",
+          "entity_type": "customer",
+          "entity_id": "customers#1",
+          "request_id": "gone#5",
+          "details": {
+            "channel": "customer",
+            "marketingConsent": false
+          }
+        },
+        {
+          "id": "audit_log#6",
+          "at": "<set>",
+          "actor_type": "customer",
+          "actor_id": "customers#1",
+          "action": "customer.login_linked",
+          "entity_type": "customer",
+          "entity_id": "customers#1",
+          "request_id": "gone#5",
+          "details": {
+            "how": "sign_up",
+            "authUserId": "gone#6"
+          }
+        },
+        {
+          "id": "audit_log#7",
+          "at": "<set>",
+          "actor_type": "system",
+          "actor_id": null,
+          "action": "customer.account_anonymised",
+          "entity_type": "customer",
+          "entity_id": "10000000-0000-4000-8000-00000000000f",
+          "request_id": "gone#7",
+          "details": {
+            "how": "account_closed",
+            "stripe": {
+              "cards": 0,
+              "refused": []
+            }
+          }
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 4
+    },
+    "customer_memberships": {
+      "added": [],
+      "changed": [
+        {
+          "id": "10000000-0000-4000-8000-000000000010",
+          "cancel_effective_date": [
+            null,
+            "2026-12-09"
+          ]
+        }
+      ],
+      "removed": [],
+      "tied": 0
+    },
+    "customers": {
+      "added": [
+        {
+          "id": "customers#1",
+          "auth_user_id": "gone#6",
+          "first_name": "Mo",
+          "last_name": "Again",
+          "email": "mo@example.com",
+          "phone": null,
+          "stripe_customer_id": null,
+          "saved_payment_method_id": null,
+          "created_at": "<set>",
+          "marketing_consent": false,
+          "birthday_marketing_consent": false,
+          "address_line1": null,
+          "address_line2": null,
+          "city": null,
+          "postcode": null,
+          "country": "GB",
+          "waiver_accepted": false,
+          "waiver_version": null,
+          "waiver_accepted_at": null,
+          "date_of_birth": null,
+          "updated_at": "<set>",
+          "saved_card_last4": null,
+          "saved_card_brand": null,
+          "store_credit_balance": "0.00",
+          "sms_consent_at": null,
+          "saved_card_exp_month": null,
+          "saved_card_exp_year": null,
+          "booking_reminders": true,
+          "closed_at": null,
+          "closed_email": null,
+          "closed_auth_user_id": null,
+          "anonymised_at": null
+        }
+      ],
+      "changed": [
+        {
+          "id": "10000000-0000-4000-8000-00000000000f",
+          "auth_user_id": [
+            "33000000-0000-4000-8000-00000000f402",
+            null
+          ],
+          "first_name": [
+            "Mo",
+            "Closed"
+          ],
+          "last_name": [
+            "Member",
+            "account"
+          ],
+          "email": [
+            "mo@example.com",
+            "closed-10000000-0000-4000-8000-00000000000f@closed.invalid"
+          ],
+          "saved_payment_method_id": [
+            "pm_member",
+            null
+          ],
+          "date_of_birth": [
+            "1985-05-05",
+            null
+          ],
+          "saved_card_last4": [
+            "4444",
+            null
+          ],
+          "saved_card_brand": [
+            "visa",
+            null
+          ],
+          "booking_reminders": [
+            true,
+            false
+          ],
+          "closed_at": [
+            null,
+            "<set>"
+          ],
+          "anonymised_at": [
+            null,
+            "<set>"
+          ]
+        }
+      ],
+      "removed": [],
+      "tied": 0
+    },
+    "email_outbox": {
+      "added": [
+        {
+          "id": "email_outbox#1",
+          "key": "account_close_code:account_close_codes#1",
+          "kind": "account_close_code",
+          "order_id": null,
+          "subject_id": "account_close_codes#1",
+          "recipient": null,
+          "details": {},
+          "attempts": 1,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": "account_closed",
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#2",
+          "key": "account_closed:10000000-0000-4000-8000-00000000000f",
+          "kind": "account_closed",
+          "order_id": null,
+          "subject_id": "10000000-0000-4000-8000-00000000000f",
+          "recipient": null,
+          "details": {
+            "closed": {
+              "passes": [],
+              "memberships": [
+                {
+                  "name": "Core",
+                  "endsOn": "2026-12-10",
+                  "cancels": true,
+                  "membershipId": "10000000-0000-4000-8000-000000000010",
+                  "paymentsLeft": [],
+                  "inMinimumTerm": false
+                }
+              ],
+              "detailsKeptUntil": null
+            }
+          },
+          "attempts": 1,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": "<set>",
+          "provider_id": "resend_w92o_1",
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    }
+  }
+}

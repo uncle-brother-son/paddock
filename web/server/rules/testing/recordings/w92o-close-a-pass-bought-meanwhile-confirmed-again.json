@@ -1,0 +1,649 @@
+{
+  "scenario": "w92o-close-a-pass-bought-meanwhile-confirmed-again",
+  "results": [
+    {
+      "email": "mo@example.com",
+      "canClose": true,
+      "blockers": [],
+      "memberships": [
+        {
+          "membershipId": "10000000-0000-4000-8000-000000000010",
+          "name": "Core",
+          "cancels": true,
+          "inMinimumTerm": false,
+          "endsOn": "2026-12-10",
+          "paymentsLeft": []
+        }
+      ],
+      "passes": [],
+      "detailsKeptUntil": null
+    },
+    {
+      "expiresAt": "<time>",
+      "againAt": "<time>"
+    },
+    {
+      "success": true,
+      "orderId": "orders#1",
+      "sessionPassId": "customer_session_passes#1",
+      "cardCharged": true,
+      "cardAmount": 50,
+      "paymentMethodUsed": "card"
+    },
+    {
+      "refused": {
+        "code": "CONFLICT",
+        "message": "Your membership or passes have changed since you opened this. Please check them and confirm again.",
+        "details": {
+          "reason": "figures_changed",
+          "message": "Your membership or passes have changed since you opened this. Please check them and confirm again.",
+          "quote": {
+            "email": "mo@example.com",
+            "canClose": true,
+            "blockers": [],
+            "memberships": [
+              {
+                "membershipId": "10000000-0000-4000-8000-000000000010",
+                "name": "Core",
+                "cancels": true,
+                "inMinimumTerm": false,
+                "endsOn": "2026-12-10",
+                "paymentsLeft": []
+              }
+            ],
+            "passes": [
+              {
+                "passId": "customer_session_passes#1",
+                "name": "Five Sessions",
+                "sessionsLeft": 5
+              }
+            ],
+            "detailsKeptUntil": null
+          }
+        }
+      }
+    },
+    {
+      "email": "mo@example.com",
+      "canClose": true,
+      "blockers": [],
+      "memberships": [
+        {
+          "membershipId": "10000000-0000-4000-8000-000000000010",
+          "name": "Core",
+          "cancels": true,
+          "inMinimumTerm": false,
+          "endsOn": "2026-12-10",
+          "paymentsLeft": []
+        }
+      ],
+      "passes": [
+        {
+          "passId": "customer_session_passes#1",
+          "name": "Five Sessions",
+          "sessionsLeft": 5
+        }
+      ],
+      "detailsKeptUntil": null
+    },
+    {
+      "closed": true
+    }
+  ],
+  "stripeCalls": [
+    {
+      "method": "subscriptions.retrieve",
+      "params": {
+        "id": "sub_mo"
+      },
+      "idempotencyKey": null
+    },
+    {
+      "method": "paymentIntents.create",
+      "params": {
+        "amount": 5000,
+        "currency": "gbp",
+        "customer": "cus_member",
+        "payment_method": "pm_member",
+        "off_session": true,
+        "confirm": true,
+        "description": "Staff-created order for session pass",
+        "metadata": {
+          "order_id": "orders#1"
+        }
+      },
+      "idempotencyKey": "orders#1:charge"
+    },
+    {
+      "method": "subscriptions.retrieve",
+      "params": {
+        "id": "sub_mo"
+      },
+      "idempotencyKey": null
+    },
+    {
+      "method": "subscriptions.retrieve",
+      "params": {
+        "id": "sub_mo"
+      },
+      "idempotencyKey": null
+    },
+    {
+      "method": "subscriptions.retrieve",
+      "params": {
+        "id": "sub_mo"
+      },
+      "idempotencyKey": null
+    },
+    {
+      "method": "subscriptions.retrieve",
+      "params": {
+        "id": "sub_mo"
+      },
+      "idempotencyKey": null
+    },
+    {
+      "method": "subscriptions.update",
+      "params": {
+        "id": "sub_mo",
+        "cancel_at": 1796893200,
+        "proration_behavior": "none"
+      },
+      "idempotencyKey": "gone#9:cancel-at"
+    }
+  ],
+  "tables": {
+    "account_close_codes": {
+      "added": [
+        {
+          "id": "account_close_codes#1",
+          "customer_id": "10000000-0000-4000-8000-00000000000f",
+          "code_hash": "<sha-256>",
+          "expires_at": "<set>",
+          "tries": 0,
+          "used_at": "<set>",
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    },
+    "api_idempotency": {
+      "added": [
+        {
+          "key": "gone#1",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "endpoint": "POST /api/v1/customer/close/code",
+          "request_hash": "<sha-256>",
+          "status": "done",
+          "response": {
+            "ok": true,
+            "data": {
+              "againAt": "<time>",
+              "expiresAt": "<time>"
+            },
+            "requestId": "gone#2"
+          },
+          "http_status": 200,
+          "created_at": "<set>"
+        },
+        {
+          "key": "gone#3",
+          "actor_type": "staff",
+          "actor_id": "10000000-0000-4000-8000-000000000001",
+          "endpoint": "POST /api/v1/staff/orders",
+          "request_hash": "<sha-256>",
+          "status": "done",
+          "response": {
+            "ok": true,
+            "data": {
+              "status": "paid",
+              "orderId": "orders#1",
+              "payment": {
+                "method": "card",
+                "collected": 50,
+                "cardCharged": true,
+                "giftCardApplied": 0,
+                "storeCreditApplied": 0
+              },
+              "bookingId": null,
+              "giftCards": [],
+              "bookingIds": [],
+              "giftCardId": null,
+              "giftCardCode": null,
+              "sessionPassId": "customer_session_passes#1",
+              "eventBookingId": null,
+              "eventBookingIds": []
+            },
+            "requestId": "gone#4"
+          },
+          "http_status": 200,
+          "created_at": "<set>"
+        },
+        {
+          "key": "gone#5",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "endpoint": "POST /api/v1/customer/close",
+          "request_hash": "<sha-256>",
+          "status": "done",
+          "response": {
+            "ok": false,
+            "error": {
+              "code": "CONFLICT",
+              "details": {
+                "quote": {
+                  "email": "mo@example.com",
+                  "passes": [
+                    {
+                      "name": "Five Sessions",
+                      "passId": "customer_session_passes#1",
+                      "sessionsLeft": 5
+                    }
+                  ],
+                  "blockers": [],
+                  "canClose": true,
+                  "memberships": [
+                    {
+                      "name": "Core",
+                      "endsOn": "2026-12-10",
+                      "cancels": true,
+                      "membershipId": "10000000-0000-4000-8000-000000000010",
+                      "paymentsLeft": [],
+                      "inMinimumTerm": false
+                    }
+                  ],
+                  "detailsKeptUntil": null
+                },
+                "reason": "figures_changed",
+                "message": "Your membership or passes have changed since you opened this. Please check them and confirm again."
+              },
+              "message": "Your membership or passes have changed since you opened this. Please check them and confirm again."
+            },
+            "requestId": "gone#6"
+          },
+          "http_status": 409,
+          "created_at": "<set>"
+        },
+        {
+          "key": "gone#7",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "endpoint": "POST /api/v1/customer/close",
+          "request_hash": "<sha-256>",
+          "status": "done",
+          "response": {
+            "ok": true,
+            "data": {
+              "closed": true
+            },
+            "requestId": "gone#8"
+          },
+          "http_status": 200,
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    },
+    "audit_log": {
+      "added": [
+        {
+          "id": "audit_log#1",
+          "at": "<set>",
+          "actor_type": "staff",
+          "actor_id": "10000000-0000-4000-8000-000000000001",
+          "action": "order.create",
+          "entity_type": "order",
+          "entity_id": "orders#1",
+          "request_id": "gone#4",
+          "details": {
+            "promo": null,
+            "method": "card",
+            "postage": null,
+            "giftCard": null,
+            "amountDue": 50,
+            "bookingId": null,
+            "confirmed": {
+              "toCollect": 50
+            },
+            "overrides": [],
+            "toCollect": 50,
+            "awaitsCard": true,
+            "giftCardId": null,
+            "orderTotal": 50,
+            "storeCredit": 0,
+            "addressSaved": false,
+            "sessionPassId": "customer_session_passes#1",
+            "eventBookingId": null
+          }
+        },
+        {
+          "id": "audit_log#2",
+          "at": "<set>",
+          "actor_type": "staff",
+          "actor_id": "10000000-0000-4000-8000-000000000001",
+          "action": "order.paid",
+          "entity_type": "order",
+          "entity_id": "orders#1",
+          "request_id": "gone#4",
+          "details": {
+            "method": "card",
+            "collected": 50,
+            "addressSaved": false,
+            "paymentIntentId": "pi_fake_0003",
+            "eventBookingConfirmed": false
+          }
+        },
+        {
+          "id": "audit_log#3",
+          "at": "<set>",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "action": "customer.account_closed",
+          "entity_type": "customer",
+          "entity_id": "10000000-0000-4000-8000-00000000000f",
+          "request_id": "gone#8",
+          "details": {
+            "how": "account",
+            "passes": [
+              {
+                "passId": "customer_session_passes#1",
+                "sessionsLeft": 5
+              }
+            ],
+            "channel": "customer",
+            "memberships": [
+              {
+                "endsOn": "2026-12-10",
+                "cancelled": true,
+                "membershipId": "10000000-0000-4000-8000-000000000010",
+                "paymentsLeft": 0
+              }
+            ],
+            "detailsKeptUntil": null
+          }
+        },
+        {
+          "id": "audit_log#4",
+          "at": "<set>",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "action": "membership.cancel_scheduled",
+          "entity_type": "membership",
+          "entity_id": "10000000-0000-4000-8000-000000000010",
+          "request_id": "gone#8",
+          "details": {
+            "stepId": "gone#9",
+            "channel": "customer",
+            "endDate": "2026-12-10",
+            "cancelAt": 1796893200,
+            "subscriptionId": "sub_mo",
+            "cancelEffectiveDate": {
+              "after": "2026-12-09",
+              "before": null
+            }
+          }
+        },
+        {
+          "id": "audit_log#5",
+          "at": "<set>",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "action": "membership.step_left",
+          "entity_type": "membership",
+          "entity_id": "10000000-0000-4000-8000-000000000010",
+          "request_id": "gone#8",
+          "details": {
+            "kind": "cancel_at",
+            "want": {
+              "cancelAt": 1796893200
+            },
+            "state": "done",
+            "detail": "sent",
+            "stepId": "gone#9",
+            "subscriptionId": "sub_mo"
+          }
+        },
+        {
+          "id": "audit_log#6",
+          "at": "<set>",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "action": "membership.step_left",
+          "entity_type": "membership",
+          "entity_id": "10000000-0000-4000-8000-000000000010",
+          "request_id": "gone#8",
+          "details": {
+            "kind": "cancel_at",
+            "want": {
+              "cancelAt": 1796893200
+            },
+            "state": "left",
+            "stepId": "gone#9",
+            "subscriptionId": "sub_mo"
+          }
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 4
+    },
+    "customer_memberships": {
+      "added": [],
+      "changed": [
+        {
+          "id": "10000000-0000-4000-8000-000000000010",
+          "cancel_effective_date": [
+            null,
+            "2026-12-09"
+          ]
+        }
+      ],
+      "removed": [],
+      "tied": 0
+    },
+    "customer_session_passes": {
+      "added": [
+        {
+          "id": "customer_session_passes#1",
+          "customer_id": "10000000-0000-4000-8000-00000000000f",
+          "pass_type_id": "10000000-0000-4000-8000-000000000016",
+          "purchase_date": "2026-11-10",
+          "sessions_remaining": 5,
+          "expiry_date": "2027-11-10",
+          "created_at": "<set>",
+          "updated_at": "<set>",
+          "order_line_item_id": "order_line_items#1"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    },
+    "customers": {
+      "added": [],
+      "changed": [
+        {
+          "id": "10000000-0000-4000-8000-00000000000f",
+          "auth_user_id": [
+            "33000000-0000-4000-8000-00000000f402",
+            null
+          ],
+          "email": [
+            "mo@example.com",
+            "closed-10000000-0000-4000-8000-00000000000f@closed.invalid"
+          ],
+          "saved_payment_method_id": [
+            "pm_member",
+            null
+          ],
+          "date_of_birth": [
+            "1985-05-05",
+            null
+          ],
+          "saved_card_last4": [
+            "4444",
+            null
+          ],
+          "saved_card_brand": [
+            "visa",
+            null
+          ],
+          "booking_reminders": [
+            true,
+            false
+          ],
+          "closed_at": [
+            null,
+            "<set>"
+          ],
+          "closed_email": [
+            null,
+            "mo@example.com"
+          ]
+        }
+      ],
+      "removed": [],
+      "tied": 0
+    },
+    "email_outbox": {
+      "added": [
+        {
+          "id": "email_outbox#1",
+          "key": "account_close_code:account_close_codes#1",
+          "kind": "account_close_code",
+          "order_id": null,
+          "subject_id": "account_close_codes#1",
+          "recipient": "mo@example.com",
+          "details": {},
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#2",
+          "key": "account_closed:10000000-0000-4000-8000-00000000000f",
+          "kind": "account_closed",
+          "order_id": null,
+          "subject_id": "10000000-0000-4000-8000-00000000000f",
+          "recipient": "mo@example.com",
+          "details": {
+            "closed": {
+              "passes": [
+                {
+                  "name": "Five Sessions",
+                  "passId": "customer_session_passes#1",
+                  "sessionsLeft": 5
+                }
+              ],
+              "memberships": [
+                {
+                  "name": "Core",
+                  "endsOn": "2026-12-10",
+                  "cancels": true,
+                  "membershipId": "10000000-0000-4000-8000-000000000010",
+                  "paymentsLeft": [],
+                  "inMinimumTerm": false
+                }
+              ],
+              "detailsKeptUntil": null
+            }
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    },
+    "order_line_items": {
+      "added": [
+        {
+          "id": "order_line_items#1",
+          "order_id": "orders#1",
+          "booking_id": null,
+          "product_variant_id": null,
+          "membership_plan_id": null,
+          "session_pass_type_id": "10000000-0000-4000-8000-000000000016",
+          "gift_card_id": null,
+          "item_type": "session_pass",
+          "quantity": 1,
+          "unit_price": "50.00",
+          "line_total": "50.00",
+          "created_at": "<set>",
+          "addon_id": null,
+          "refunded_at": null,
+          "refund_method": null,
+          "restocked": null,
+          "fulfillment_status": null,
+          "card_refunded_amount": "0.00",
+          "system_unit_price": null,
+          "price_override_reason": null,
+          "discount_amount": "0.00",
+          "event_booking_id": null
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    },
+    "orders": {
+      "added": [
+        {
+          "id": "orders#1",
+          "customer_id": "10000000-0000-4000-8000-00000000000f",
+          "order_total": "50.00",
+          "payment_status": "paid",
+          "stripe_payment_intent_id": "pi_fake_0003",
+          "promo_code": null,
+          "discount_amount": "0.00",
+          "shipping_address": null,
+          "shipping_status": null,
+          "tracking_number": null,
+          "order_source": "staff_created",
+          "created_at": "<set>",
+          "updated_at": "<set>",
+          "payment_method": "card",
+          "reader_payment": {
+            "flow": "checkout",
+            "method": "card",
+            "channel": "staff",
+            "livemode": false,
+            "save_card": false,
+            "created_at": "<time>",
+            "request_id": "gone#4",
+            "expected_amount": 50,
+            "payment_method_id": "pm_member",
+            "charge_description": "Staff-created order for session pass",
+            "stripe_customer_id": "cus_member",
+            "charge_payment_intent_id": "pi_fake_0003",
+            "save_address_to_customer": false
+          },
+          "refund_owed_amount": "0.00",
+          "order_number": "10001"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    }
+  }
+}

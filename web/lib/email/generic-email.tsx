@@ -17,7 +17,7 @@ export interface GenericEmailProps {
   preview: string
   title: string
   paragraphs: string[]
-  /** A gift card's code, in its own box: only the gift card's own email has one (L12). */
+  /** A code, in its own box: a gift card's, only in the gift card's own email (L12), or (W92o) the one a customer closes their account with. */
   code?: string
   /** W89f2: cards as the order confirmation draws them (never one with a gift card's code). */
   cards?: PurchaseCard[]

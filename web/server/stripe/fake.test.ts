@@ -402,6 +402,45 @@ describe('W11: the reader and card saving', () => {
   })
 })
 
+describe("W92o: a customer's cards, listed and taken off", () => {
+  const list = async (customer: string, limit?: number, after?: string) => {
+    const page = await stripe.paymentMethods.list({ customer, ...(limit === undefined ? {} : { limit }), ...(after === undefined ? {} : { starting_after: after }) })
+    return [page.data.map((method) => method.id), page.has_more]
+  }
+
+  it("lists a customer's own, newest first and a page at a time: one saved before, a reader's, and one from the website", async () => {
+    stripe.addCustomer('cus_2')
+    stripe.addCard('pm_before', { last4: '4242', brand: 'visa' }, 'cus_1')
+    stripe.addCard('pm_theirs', { last4: '1111', brand: 'visa' }, 'cus_2')
+    stripe.addCard('pm_nobodys', { last4: '2222', brand: 'visa' })
+    const tapped = await stripe.setupIntents.create({ customer: 'cus_1', payment_method_types: ['card_present'], usage: 'off_session' })
+    stripe.completeReaderSetup(tapped.id, { generatedCard: 'pm_tapped' })
+    const online = await stripe.setupIntents.create({ customer: 'cus_1', payment_method_types: ['card'], usage: 'off_session' })
+    stripe.confirmCardSetup(online.id, { paymentMethod: 'pm_online' })
+    expect(await list('cus_1')).toEqual([['pm_online', 'pm_tapped', 'pm_before'], false])
+    expect(await list('cus_1', 2)).toEqual([['pm_online', 'pm_tapped'], true])
+    expect(await list('cus_1', 2, 'pm_tapped')).toEqual([['pm_before'], false])
+    await expect(list('cus_1', 2, 'pm_theirs')).rejects.toThrow('not modelled')
+    expect(await list('cus_2')).toEqual([['pm_theirs'], false])
+    await expect(stripe.paymentMethods.list({ customer: 'cus_none' })).rejects.toMatchObject({ code: 'resource_missing' })
+    await expect(stripe.paymentMethods.list({ customer: 'cus_1', type: 'card' })).rejects.toThrow('not modelled')
+  })
+
+  it('one taken off is nobody’s, still there to be read (a payment made with it names it), and can’t be taken off twice', async () => {
+    stripe.addCard('pm_before', { last4: '4242', brand: 'visa' }, 'cus_1')
+    expect(await stripe.paymentMethods.detach('pm_before')).toMatchObject({ id: 'pm_before', customer: null })
+    expect(await list('cus_1')).toEqual([[], false])
+    expect(await stripe.paymentMethods.retrieve('pm_before')).toMatchObject({ id: 'pm_before', card: { last4: '4242' } })
+    await expect(stripe.paymentMethods.detach('pm_before')).rejects.toMatchObject({ code: 'payment_method_unexpected_state' })
+    await expect(stripe.paymentMethods.detach('pm_none')).rejects.toMatchObject({ code: 'resource_missing' })
+  })
+
+  it('the two calls are what the SDK offers', () => {
+    const sdk = new Stripe('sk_test_shape_only', { httpClient: Stripe.createFetchHttpClient() })
+    expect([typeof sdk.paymentMethods.list, typeof sdk.paymentMethods.detach]).toEqual(['function', 'function'])
+  })
+})
+
 // W11a (review L1): the mode of the key in use, and an intent made in the other mode answered as missing.
 describe("W11a: the key's mode", () => {
   it('is read from the key: live or test, secret or restricted; null when the key does not say', () => {

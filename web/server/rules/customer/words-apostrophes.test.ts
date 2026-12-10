@@ -3,11 +3,13 @@
 // W92h: and the fourth, the card presses' (card-words.ts).
 // W92i: and the fifth, the payment of a failed renewal's (payment-words.ts).
 // W92j: and the sixth, Change email's (email-words.ts).
+// W92o: and the seventh, Close my account's and the copy of their data's (close-words.ts).
 import { describe, expect, it } from 'vitest'
 import { CUSTOMER_MEMBERSHIP_REFUSALS } from '@/contracts/customer-account'
 import { ACCOUNT_WORDS } from './account-words'
 import { CUSTOMER_BOOKING_REFUSAL_WORDS, CUSTOMER_CANCEL_WORDS, CUSTOMER_EVENT_REFUSAL_WORDS } from './cancel-words'
 import { CUSTOMER_CARD_WORDS } from './card-words'
+import { ACCOUNT_CLOSE_WORDS, DATA_FILE_WORDS } from './close-words'
 import { CUSTOMER_EMAIL_WORDS } from './email-words'
 import { CUSTOMER_MEMBERSHIP_WORDS, membershipRefusalWords } from './membership-words'
 import { CUSTOMER_PAYMENT_WORDS } from './payment-words'
@@ -33,6 +35,8 @@ describe("W92fg-fixes (the W92g report's noticed 2): the customer's words have c
     ...sentencesOf('CUSTOMER_CARD_WORDS', CUSTOMER_CARD_WORDS),
     ...sentencesOf('CUSTOMER_PAYMENT_WORDS', CUSTOMER_PAYMENT_WORDS),
     ...sentencesOf('CUSTOMER_EMAIL_WORDS', CUSTOMER_EMAIL_WORDS),
+    ...sentencesOf('ACCOUNT_CLOSE_WORDS', ACCOUNT_CLOSE_WORDS),
+    ...sentencesOf('DATA_FILE_WORDS', DATA_FILE_WORDS),
     ...CUSTOMER_MEMBERSHIP_REFUSALS.flatMap((reason): Array<[string, string]> => [
       [`membershipRefusalWords(${reason}, cancel)`, membershipRefusalWords(reason, 'cancel')],
       [`membershipRefusalWords(${reason}, undo_cancel)`, membershipRefusalWords(reason, 'undo_cancel')],

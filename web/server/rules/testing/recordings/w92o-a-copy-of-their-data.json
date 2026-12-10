@@ -1,0 +1,184 @@
+{
+  "scenario": "w92o-a-copy-of-their-data",
+  "results": [
+    {
+      "latest": {
+        "askedAt": "<time>",
+        "sent": false
+      },
+      "againAt": "<time>"
+    },
+    {
+      "claimed": 1,
+      "sent": 1,
+      "skipped": 0,
+      "failed": 0,
+      "givenUp": 0,
+      "busy": 0,
+      "emails": [
+        {
+          "to": "mo@example.com",
+          "subject": "The copy of your data you asked for",
+          "attachments": [
+            "your-paddock-data.html",
+            "your-paddock-data.json"
+          ]
+        }
+      ]
+    },
+    {
+      "refused": {
+        "code": "RATE_LIMITED",
+        "message": "You can ask for one copy an hour. Please try again a little later.",
+        "details": {
+          "reason": "too_soon",
+          "message": "You can ask for one copy an hour. Please try again a little later.",
+          "againAt": "<time>"
+        }
+      }
+    },
+    {
+      "latest": {
+        "askedAt": "<time>",
+        "sent": false
+      },
+      "againAt": "<time>"
+    },
+    {
+      "claimed": 1,
+      "sent": 1,
+      "skipped": 0,
+      "failed": 0,
+      "givenUp": 0,
+      "busy": 0,
+      "emails": [
+        {
+          "to": "mo@example.com",
+          "subject": "The copy of your data you asked for",
+          "attachments": [
+            "your-paddock-data.html",
+            "your-paddock-data.json"
+          ]
+        }
+      ]
+    }
+  ],
+  "stripeCalls": [],
+  "tables": {
+    "api_idempotency": {
+      "added": [
+        {
+          "key": "gone#1",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "endpoint": "POST /api/v1/customer/export",
+          "request_hash": "<sha-256>",
+          "status": "done",
+          "response": {
+            "ok": true,
+            "data": {
+              "latest": {
+                "sent": false,
+                "askedAt": "<time>"
+              },
+              "againAt": "<time>"
+            },
+            "requestId": "gone#2"
+          },
+          "http_status": 200,
+          "created_at": "<set>"
+        },
+        {
+          "key": "gone#3",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "endpoint": "POST /api/v1/customer/export",
+          "request_hash": "<sha-256>",
+          "status": "done",
+          "response": {
+            "ok": false,
+            "error": {
+              "code": "RATE_LIMITED",
+              "details": {
+                "reason": "too_soon",
+                "againAt": "<time>",
+                "message": "You can ask for one copy an hour. Please try again a little later."
+              },
+              "message": "You can ask for one copy an hour. Please try again a little later."
+            },
+            "requestId": "gone#4"
+          },
+          "http_status": 429,
+          "created_at": "<set>"
+        },
+        {
+          "key": "gone#5",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "endpoint": "POST /api/v1/customer/export",
+          "request_hash": "<sha-256>",
+          "status": "done",
+          "response": {
+            "ok": true,
+            "data": {
+              "latest": {
+                "sent": false,
+                "askedAt": "<time>"
+              },
+              "againAt": "<time>"
+            },
+            "requestId": "gone#6"
+          },
+          "http_status": 200,
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    },
+    "email_outbox": {
+      "added": [
+        {
+          "id": "email_outbox#1",
+          "key": "data_export:10000000-0000-4000-8000-00000000000f:gone#1",
+          "kind": "data_export",
+          "order_id": null,
+          "subject_id": "10000000-0000-4000-8000-00000000000f",
+          "recipient": "mo@example.com",
+          "details": {},
+          "attempts": 1,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": "<set>",
+          "provider_id": "resend_w92o_1",
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#2",
+          "key": "data_export:10000000-0000-4000-8000-00000000000f:gone#5",
+          "kind": "data_export",
+          "order_id": null,
+          "subject_id": "10000000-0000-4000-8000-00000000000f",
+          "recipient": "mo@example.com",
+          "details": {},
+          "attempts": 1,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": "<set>",
+          "provider_id": "resend_w92o_1",
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    }
+  }
+}

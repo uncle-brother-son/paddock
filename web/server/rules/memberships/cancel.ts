@@ -292,7 +292,10 @@ async function readBeforeM1<T>(db: Db, options: CancelOptions, read: (tx: Tx) =>
   }
 }
 
-const by = (options: CancelOptions): StepBy => ({ actor: { type: options.actor.channel, id: options.actor.id }, requestId: options.requestId })
+/** Whose press it is, and which: all M1's writes need of the options. */
+type PressedBy = Pick<CancelOptions, 'actor' | 'requestId'>
+
+const by = (options: PressedBy): StepBy => ({ actor: { type: options.actor.channel, id: options.actor.id }, requestId: options.requestId })
 
 /** Who may, before anything is read: staff need Issue refunds, with the old words. */
 function checkPermission(action: Action, options: CancelOptions): void {
@@ -420,7 +423,7 @@ export function endOf(facts: CancellableFacts, seen: StripeSeen | null): CancelE
  * M1's writes: the date, the audit row with the cancel_at it will send, and the Stripe step when there is a
  * subscription. `cancelAt` is null for an undo.
  */
-async function record(tx: Tx, action: Action, facts: MembershipFacts, end: CancelEnd | null, options: CancelOptions): Promise<Recorded> {
+async function record(tx: Tx, action: Action, facts: MembershipFacts, end: CancelEnd | null, options: PressedBy): Promise<Recorded> {
   const after = end?.cancelEffectiveDate ?? null
   const cancelAt = end?.cancelAt ?? null
   const [membership] = await tx.query<MembershipCancelOutput['membership']>(
@@ -449,6 +452,16 @@ async function record(tx: Tx, action: Action, facts: MembershipFacts, end: Cance
     },
   })
   return { membership, end, before: facts.cancel_effective_date, after, step: left?.step ?? null, replaced: left?.replaced ?? [] }
+}
+
+/**
+ * W92o (Close my account): a cancel written in the close's own transaction, which holds the customer's lock and each of
+ * their memberships' and has run M1's checks on these facts (`checkFound`, `checkCancel`, `endOf`): M1's writes, as they
+ * are. Answers the Stripe step it left (none with no subscription), for the close to send once it has committed. The
+ * close never puts it back (customer/close.ts says why), so this is not a cancel a press may use on its own.
+ */
+export async function recordCancelInClose(tx: Tx, facts: CancellableFacts, end: CancelEnd, options: PressedBy): Promise<LeftStep | null> {
+  return (await record(tx, 'cancel', facts, end, options)).step
 }
 
 /**

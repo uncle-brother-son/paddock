@@ -36,6 +36,20 @@ import { ORDER_WAS_PAID_SQL } from './sign-in'
 const POSTED_SQL = "(COALESCE(btrim(o.shipping_address->>'line1'), '') <> '')"
 
 /**
+ * The things of the order `o` to post or collect, one row each: its products and its physical gift cards, but none
+ * refunded. `done`: posted or handed over; `posted`: it goes by post; `line_id`: its order line. W92o: here from the
+ * list's own statement, so an order still to finish means the same to the list and to closing the account.
+ */
+const GOODS_SQL = `SELECT COALESCE(l.fulfillment_status = 'fulfilled', false) AS done, ${POSTED_SQL} AS posted, l.id AS line_id
+              FROM order_line_items l
+             WHERE l.order_id = o.id AND l.item_type = 'product' AND l.refunded_at IS NULL
+            UNION ALL
+            SELECT ${GIFT_CARD_FULFILLED_SQL}, gc.fulfillment_method = 'shipping', l.id
+              FROM order_line_items l
+              JOIN gift_cards gc ON gc.id = l.gift_card_id
+             WHERE l.order_id = o.id AND l.item_type = 'gift_card' AND l.refunded_at IS NULL AND gc.fulfillment_method IN ('shipping', 'pickup')`
+
+/**
  * The customer's paid orders (WQ103), newest first, with what the status needs: how many things to post or collect
  * are still waiting, and of those done, how many were posted and how many collected.
  */
@@ -49,17 +63,52 @@ SELECT o.id, 'PAD-' || o.order_number AS order_number, to_char(o.created_at AT T
     SELECT count(*) FILTER (WHERE NOT g.done)::int AS waiting,
            count(*) FILTER (WHERE g.done AND g.posted)::int AS posted,
            count(*) FILTER (WHERE g.done AND NOT g.posted)::int AS collected
-      FROM (SELECT COALESCE(l.fulfillment_status = 'fulfilled', false) AS done, ${POSTED_SQL} AS posted
-              FROM order_line_items l
-             WHERE l.order_id = o.id AND l.item_type = 'product' AND l.refunded_at IS NULL
-            UNION ALL
-            SELECT ${GIFT_CARD_FULFILLED_SQL}, gc.fulfillment_method = 'shipping'
-              FROM order_line_items l
-              JOIN gift_cards gc ON gc.id = l.gift_card_id
-             WHERE l.order_id = o.id AND l.item_type = 'gift_card' AND l.refunded_at IS NULL AND gc.fulfillment_method IN ('shipping', 'pickup')) g
+      FROM (${GOODS_SQL}) g
   ) goods
  WHERE o.customer_id = $1::uuid AND ${ORDER_WAS_PAID_SQL}
  ORDER BY o.created_at DESC, o.order_number DESC`
+
+/**
+ * W92o: the customer's paid orders with something still to post or hand over, newest first: each with only those things
+ * (as the list names them), and whether any of them goes by post. A part refund doesn't hide one, as the list's tag does.
+ */
+const ORDERS_TO_FINISH_SQL = `
+SELECT o.id::text AS id, 'PAD-' || o.order_number AS order_number, bool_or(g.posted) AS to_post,
+       json_agg(json_build_object('kind', l.item_type, 'name', CASE WHEN l.item_type = 'product' THEN COALESCE(p.name, '') ELSE '' END,
+                                  'count', CASE WHEN l.item_type = 'product' THEN l.quantity ELSE 1 END,
+                                  'amount', CASE WHEN l.item_type = 'gift_card' THEN COALESCE(gc.original_value, l.line_total)::text END)
+                ORDER BY (l.item_type = 'gift_card'), l.created_at, l.id) AS items
+  FROM orders o
+  CROSS JOIN LATERAL (${GOODS_SQL}) g
+  JOIN order_line_items l ON l.id = g.line_id
+  LEFT JOIN product_variants pv ON pv.id = l.product_variant_id
+  LEFT JOIN products p ON p.id = pv.product_id
+  LEFT JOIN gift_cards gc ON gc.id = l.gift_card_id
+ WHERE o.customer_id = $1::uuid AND ${ORDER_WAS_PAID_SQL} AND NOT g.done
+ GROUP BY o.id, o.order_number, o.created_at
+ ORDER BY o.created_at DESC, o.order_number DESC`
+
+/** W92o: an order still to finish, as closing the account lists it (contracts/account-close.ts, `orders`). */
+export interface OrderToFinish {
+  orderId: string
+  orderNumber: string
+  items: CustomerOrder['items']
+  toPost: boolean
+}
+
+/** W92o: every order of the customer's with something still to post or hand over. */
+export async function listOrdersToFinish(db: Queryable, customerId: string): Promise<OrderToFinish[]> {
+  const rows = await db.query<{ id: string; order_number: string; to_post: boolean; items: Array<{ kind: 'product' | 'gift_card'; name: string; count: number; amount: string | null }> }>(
+    ORDERS_TO_FINISH_SQL,
+    [customerId]
+  )
+  return rows.map((row) => ({
+    orderId: row.id,
+    orderNumber: row.order_number,
+    items: row.items.map((item) => ({ kind: item.kind, name: item.name, count: item.count, amount: item.amount, billing: null })),
+    toPost: row.to_post,
+  }))
+}
 
 interface OrderRow {
   id: string

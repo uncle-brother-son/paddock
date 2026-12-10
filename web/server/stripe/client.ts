@@ -33,9 +33,14 @@ export interface StripeClient {
     retrieve(id: string, params?: Stripe.SetupIntentRetrieveParams, options?: Stripe.RequestOptions): Promise<Stripe.SetupIntent>
     cancel(id: string, params?: Stripe.SetupIntentCancelParams, options?: Stripe.RequestOptions): Promise<Stripe.SetupIntent>
   }
-  /** W11: a generated card's last four and brand, when the tap carries none (resolve-saved-card). */
+  /**
+   * W11: a generated card's last four and brand, when the tap carries none (resolve-saved-card). W92o: every card a closed
+   * account's customer still has at Stripe, listed and taken off (customer/closed-accounts.ts).
+   */
   paymentMethods: {
     retrieve(id: string, params?: Stripe.PaymentMethodRetrieveParams, options?: Stripe.RequestOptions): Promise<Stripe.PaymentMethod>
+    list(params: Stripe.PaymentMethodListParams, options?: Stripe.RequestOptions): Promise<Stripe.ApiList<Stripe.PaymentMethod>>
+    detach(id: string, params?: Stripe.PaymentMethodDetachParams, options?: Stripe.RequestOptions): Promise<Stripe.PaymentMethod>
   }
   /** W11: the reader's connection token (getTerminalConnectionToken). */
   terminal: {

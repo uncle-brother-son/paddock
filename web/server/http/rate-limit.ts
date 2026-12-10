@@ -47,8 +47,13 @@ export const CHECKOUT_LIMITER_BINDING = 'CHECKOUT_LIMITER'
  * asked for: `booking_add_ons` (POST customer/bookings/:id/addons), `booking_guest` (POST customer/bookings/:id/guests),
  * `booking_move` (POST customer/bookings/:id/move) and `booking_settle` (POST customer/bookings/:id/settle).
  * Their quotes aren't counted (reads), but a gift card code that isn't one is, in a quote or a press (CODE_LIMITER).
+ *
+ * W92o (Q-A7, L-A12, WQ244): the signed-in account's `close_code` (POST customer/close/code: an email each press),
+ * `close_account` (POST customer/close: a guess at that code each press) and `data_export` (POST customer/export). Each has
+ * a closer limit of its own in the database as well (one code a minute and five an hour, five wrong tries a code, one copy
+ * an hour), for one customer whatever address they ask from.
  */
-export const CHECKOUT_COUNTS = ['orders', 'email', 'card_setup', 'card_save', 'payment_retry', 'email_check', 'email_sync', 'booking_add_ons', 'booking_guest', 'booking_move', 'booking_settle'] as const
+export const CHECKOUT_COUNTS = ['orders', 'email', 'card_setup', 'card_save', 'payment_retry', 'email_check', 'email_sync', 'booking_add_ons', 'booking_guest', 'booking_move', 'booking_settle', 'close_code', 'close_account', 'data_export'] as const
 export type CheckoutCount = (typeof CHECKOUT_COUNTS)[number]
 
 /**

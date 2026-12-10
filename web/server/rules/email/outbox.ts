@@ -26,6 +26,10 @@
 //    `guest_booking_moved`; a Payment needed booking they pay for online owes them `booking_confirmed`. Written by
 //    change-emails.ts (not here, for the same reason) in the transaction that makes the change: the press's own, or the
 //    payment's finish. Migration 046 lets the table hold the three.
+//  - W92o (L-A9, L-A12, WQ244): a customer closing their account is owed the code they ask for (`account_close_code`) and,
+//    once it is closed, `account_closed` (to the address the account had, which the record no longer has, with what the
+//    close did to their memberships and passes in `details.closed`); one who asks for a copy of their data is owed
+//    `data_export`. Written by close-emails.ts. Migration 047 lets the table hold the three.
 // Staff orders owe nothing here (WQ137 is the website's checkout emails), so no staff recording moves. A staff cancel
 // owes nothing either: only the customer's own cancel online (W92g: and their own membership's cancel or keep; W92lmn:
 // and their own changes to a booking).
@@ -45,6 +49,7 @@ import { EXTRA_WAIVER_OUTSTANDING_SQL, STANDARD_WAIVER_OUTSTANDING_SQL } from '@
 import type { EmailChangeFacts } from './account-emails'
 import type { CancelledFacts } from './cancel-emails'
 import type { ConfirmedFacts, MovedFacts } from './change-emails'
+import type { AccountClosedFacts } from './close-emails'
 import type { MembershipCancelFacts } from './membership-emails'
 import { EMAIL_GIVEN } from './sql'
 
@@ -68,6 +73,10 @@ export const EMAIL_KINDS = [
   'booking_moved',
   'guest_booking_moved',
   'booking_confirmed',
+  // W92o: migration 047 adds these three.
+  'account_close_code',
+  'account_closed',
+  'data_export',
 ] as const
 export type EmailKind = (typeof EMAIL_KINDS)[number]
 
@@ -97,7 +106,8 @@ export interface OutboxRow {
    * Resend may hold this row's key from an email it did send. `cancel` (W92f): what a customer's cancel online gave back.
    * `membership` (W92g): what a customer's own Cancel membership set. `emailChange` (W92j): the address the customer's
    * email was changed to. `move` (W92lmn): where a customer's own move took the booking, and what it cost or gave back.
-   * `confirmed` (W92lmn): what they paid for a Payment needed booking.
+   * `confirmed` (W92lmn): what they paid for a Payment needed booking. `closed` (W92o): what closing their account did to
+   * their memberships and passes.
    */
   details: {
     row?: WaiverRowKind
@@ -107,6 +117,7 @@ export interface OutboxRow {
     emailChange?: EmailChangeFacts
     move?: MovedFacts
     confirmed?: ConfirmedFacts
+    closed?: AccountClosedFacts
   }
   attempts: number
   created_at: string
@@ -392,6 +403,9 @@ export const EMAIL_KIND_WORDS: Readonly<Record<EmailKind, string>> = {
   booking_moved: 'the customer’s booking moved email',
   guest_booking_moved: 'a guest’s booking moved email',
   booking_confirmed: 'the customer’s booking confirmed email',
+  account_close_code: 'the code a customer closes their account with',
+  account_closed: 'the customer’s account closed email',
+  data_export: 'the copy of their data a customer asked for',
 }
 
 /** The stuck list's line for an email given up: what, to whom, how many tries, Resend's last words, what to do. */

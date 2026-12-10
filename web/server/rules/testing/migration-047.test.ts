@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Db, Tx } from '@/server/db'
+import { EMAIL_KINDS } from '@/server/rules/email/outbox'
 import { FakeStripe } from '@/server/stripe/fake'
 import { insert, startTestDatabase } from './database'
 import { DOWN_047, DOWN_047_STATEMENTS, LIVE_ROLES_SQL, SQL_047 } from './migration-047'
@@ -239,7 +240,8 @@ describe('migration 047 (brief W92o): an account its customer closes', () => {
     ])
   })
 
-  it("the saved schema carries 047 (its four columns last on customers); with its Down run the catalogue is 046's, to the last character; applied again it is the saved schema", async () => {
+  it("the saved schema carries 047 (its four columns last on customers), and its kinds are the Worker's own (outbox.ts EMAIL_KINDS, in its order); with its Down run the catalogue is 046's, to the last character; applied again it is the saved schema", async () => {
+    expect(EMAIL_KINDS).toEqual([...OLD_KINDS, ...NEW_KINDS])
     const fresh = await startRealPostgres()
     try {
       const raw = (await fresh.admin.unsafe(CATALOG_QUERY))[0]?.['catalog'] as Catalog | string
@@ -461,7 +463,7 @@ describe('migration 047 (brief W92o): an account its customer closes', () => {
     await write('booking_confirmed')
   })
 
-  it("the header's own SQL answers as it says: before it is applied, after it, and the two standing counts", async () => {
+  it("the header's own SQL answers as it says: before it is applied, after it, and the three standing counts", async () => {
     await runDown()
     for (const mark of ["nothing of 047's is there yet", 'the check allows the fifteen kinds, and no row holds any other', 'whoever applies this may remove a login']) {
       expect(await text(checkUnder(mark)), mark).toBe(answerUnder(mark))
@@ -479,15 +481,22 @@ describe('migration 047 (brief W92o): an account its customer closes', () => {
     ]
     for (const mark of after) expect(await text(checkUnder(mark)), mark).toBe(answerUnder(mark))
 
-    const closed = 'standing, once `customer_close` is on: closed accounts'
+    const closed = 'standing, once `customer_close` is on: closed accounts whose login'
+    const names = 'standing, once `customer_close` is on: closed accounts that still hold a name'
     const emails = "standing, once `customer_close` is on: the three kinds' emails"
     expect(await text(checkUnder(closed))).toBe(answerUnder(closed))
+    expect(await text(checkUnder(names))).toBe(answerUnder(names))
     expect(await text(checkUnder(emails))).toBe(answerUnder(emails))
     const login = await newLogin()
     const id = await customer(login)
     await close(id)
     await db.query("UPDATE customers SET closed_at = now() - interval '2 hours' WHERE id = $1::uuid", [id])
     expect(await text(checkUnder(closed))).toBe('1')
+    expect(await text(checkUnder(names)), 'closed today').toBe('0')
+    await db.query("UPDATE customers SET closed_at = now() - interval '91 days' WHERE id = $1::uuid", [id])
+    expect(await text(checkUnder(names))).toBe('1')
+    await db.query('UPDATE customers SET closed_email = NULL, anonymised_at = now() WHERE id = $1::uuid', [id])
+    expect(await text(checkUnder(names)), 'its name taken away').toBe('0')
     for (const kind of NEW_KINDS) await db.query("INSERT INTO email_outbox (key, kind, given_up_at) VALUES ($1, $2, NULL), ($3, $2, now())", [`${kind}:owed`, kind, `${kind}:given-up`])
     expect(await text(checkUnder(emails))).toBe('3, 3')
   })

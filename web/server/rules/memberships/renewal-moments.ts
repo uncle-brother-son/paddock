@@ -42,6 +42,12 @@ export const dayBefore = (isoDate: string): string => {
   return new Date(Date.UTC(y!, m! - 1, d! - 1)).toISOString().slice(0, 10)
 }
 
+/** "YYYY-MM-DD", the day after: the first day a membership no longer covers, from its last (`cancel_effective_date`). */
+export const dayAfter = (isoDate: string): string => {
+  const [y, m, d] = isoDate.split('-').map(Number)
+  return new Date(Date.UTC(y!, m! - 1, d! + 1)).toISOString().slice(0, 10)
+}
+
 /** The London date of a moment in seconds, "YYYY-MM-DD". */
 export const londonDateOf = (seconds: number): string => londonToday(new Date(seconds * 1000))
 

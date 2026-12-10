@@ -84,8 +84,23 @@ describe('the checkout limit (CHECKOUT_LIMITER)', () => {
   // Brief W92i2 (the batch 3 review's S2): the account's card presses and its payment of a failed renewal.
   it("W92i2 (S2): what it counts is this list, each under its own name, so each has its own 10 a minute: a card-save asked for, a card saved and a failed renewal paid never use up each other's presses, nor the checkout's", async () => {
     // W92j: Change email's check and its sync, each its own count, after the five there were. W92lmn: then each change a
-    // customer makes to a booking of theirs.
-    expect(CHECKOUT_COUNTS).toEqual(['orders', 'email', 'card_setup', 'card_save', 'payment_retry', 'email_check', 'email_sync', 'booking_add_ons', 'booking_guest', 'booking_move', 'booking_settle'])
+    // customer makes to a booking of theirs. W92o: then closing an account, its code, and the copy of their data.
+    expect(CHECKOUT_COUNTS).toEqual([
+      'orders',
+      'email',
+      'card_setup',
+      'card_save',
+      'payment_retry',
+      'email_check',
+      'email_sync',
+      'booking_add_ons',
+      'booking_guest',
+      'booking_move',
+      'booking_settle',
+      'close_code',
+      'close_account',
+      'data_export',
+    ])
     const keys: string[] = []
     // The save's count is past its limit, and no other.
     context.env = { CHECKOUT_LIMITER: { limit: async ({ key }: { key: string }) => (keys.push(key), { success: !key.startsWith('card_save:') }) } }
@@ -104,8 +119,11 @@ describe('the checkout limit (CHECKOUT_LIMITER)', () => {
       'booking_guest:203.0.113.9',
       'booking_move:203.0.113.9',
       'booking_settle:203.0.113.9',
+      'close_code:203.0.113.9',
+      'close_account:203.0.113.9',
+      'data_export:203.0.113.9',
     ])
-    expect(allowed).toEqual([true, true, true, false, true, true, true, true, true, true, true])
+    expect(allowed).toEqual([true, true, true, false, true, true, true, true, true, true, true, true, true, true])
   })
 
   // Brief W92j: the checkout's own email check (`email:`) and the account's (`email_check:`) are counted apart, so a

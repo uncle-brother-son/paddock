@@ -1,0 +1,617 @@
+{
+  "scenario": "w92o-close-five-wrong-codes-then-a-new-one",
+  "results": [
+    {
+      "email": "mo@example.com",
+      "canClose": true,
+      "blockers": [],
+      "memberships": [
+        {
+          "membershipId": "10000000-0000-4000-8000-000000000010",
+          "name": "Core",
+          "cancels": true,
+          "inMinimumTerm": false,
+          "endsOn": "2026-12-10",
+          "paymentsLeft": []
+        }
+      ],
+      "passes": [],
+      "detailsKeptUntil": null
+    },
+    {
+      "expiresAt": "<time>",
+      "againAt": "<time>"
+    },
+    {
+      "refused": {
+        "code": "VALIDATION",
+        "message": "That code isn’t right or has expired. Check the latest email, or resend a new code.",
+        "field": "code",
+        "details": {
+          "reason": "code_wrong",
+          "message": "That code isn’t right or has expired. Check the latest email, or resend a new code."
+        }
+      }
+    },
+    {
+      "refused": {
+        "code": "VALIDATION",
+        "message": "That code isn’t right or has expired. Check the latest email, or resend a new code.",
+        "field": "code",
+        "details": {
+          "reason": "code_wrong",
+          "message": "That code isn’t right or has expired. Check the latest email, or resend a new code."
+        }
+      }
+    },
+    {
+      "refused": {
+        "code": "VALIDATION",
+        "message": "That code isn’t right or has expired. Check the latest email, or resend a new code.",
+        "field": "code",
+        "details": {
+          "reason": "code_wrong",
+          "message": "That code isn’t right or has expired. Check the latest email, or resend a new code."
+        }
+      }
+    },
+    {
+      "refused": {
+        "code": "VALIDATION",
+        "message": "That code isn’t right or has expired. Check the latest email, or resend a new code.",
+        "field": "code",
+        "details": {
+          "reason": "code_wrong",
+          "message": "That code isn’t right or has expired. Check the latest email, or resend a new code."
+        }
+      }
+    },
+    {
+      "refused": {
+        "code": "CONFLICT",
+        "message": "That code can’t be used any more. Please resend a new code.",
+        "field": "code",
+        "details": {
+          "reason": "code_expired",
+          "message": "That code can’t be used any more. Please resend a new code."
+        }
+      }
+    },
+    {
+      "refused": {
+        "code": "CONFLICT",
+        "message": "That code can’t be used any more. Please resend a new code.",
+        "field": "code",
+        "details": {
+          "reason": "code_expired",
+          "message": "That code can’t be used any more. Please resend a new code."
+        }
+      }
+    },
+    {
+      "refused": {
+        "code": "RATE_LIMITED",
+        "message": "Please wait a minute before asking for another code.",
+        "details": {
+          "reason": "too_soon",
+          "message": "Please wait a minute before asking for another code.",
+          "againAt": "<time>"
+        }
+      }
+    },
+    {
+      "expiresAt": "<time>",
+      "againAt": "<time>"
+    },
+    {
+      "closed": true
+    }
+  ],
+  "stripeCalls": [
+    {
+      "method": "subscriptions.retrieve",
+      "params": {
+        "id": "sub_mo"
+      },
+      "idempotencyKey": null
+    },
+    {
+      "method": "subscriptions.retrieve",
+      "params": {
+        "id": "sub_mo"
+      },
+      "idempotencyKey": null
+    },
+    {
+      "method": "subscriptions.retrieve",
+      "params": {
+        "id": "sub_mo"
+      },
+      "idempotencyKey": null
+    },
+    {
+      "method": "subscriptions.update",
+      "params": {
+        "id": "sub_mo",
+        "cancel_at": 1796893200,
+        "proration_behavior": "none"
+      },
+      "idempotencyKey": "gone#21:cancel-at"
+    }
+  ],
+  "tables": {
+    "account_close_codes": {
+      "added": [
+        {
+          "id": "account_close_codes#1",
+          "customer_id": "10000000-0000-4000-8000-00000000000f",
+          "code_hash": "<sha-256>",
+          "expires_at": "<set>",
+          "tries": 5,
+          "used_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "account_close_codes#2",
+          "customer_id": "10000000-0000-4000-8000-00000000000f",
+          "code_hash": "<sha-256>",
+          "expires_at": "<set>",
+          "tries": 0,
+          "used_at": "<set>",
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    },
+    "api_idempotency": {
+      "added": [
+        {
+          "key": "gone#1",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "endpoint": "POST /api/v1/customer/close/code",
+          "request_hash": "<sha-256>",
+          "status": "done",
+          "response": {
+            "ok": true,
+            "data": {
+              "againAt": "<time>",
+              "expiresAt": "<time>"
+            },
+            "requestId": "gone#2"
+          },
+          "http_status": 200,
+          "created_at": "<set>"
+        },
+        {
+          "key": "gone#3",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "endpoint": "POST /api/v1/customer/close",
+          "request_hash": "<sha-256>",
+          "status": "done",
+          "response": {
+            "ok": false,
+            "error": {
+              "code": "VALIDATION",
+              "field": "code",
+              "details": {
+                "reason": "code_wrong",
+                "message": "That code isn’t right or has expired. Check the latest email, or resend a new code."
+              },
+              "message": "That code isn’t right or has expired. Check the latest email, or resend a new code."
+            },
+            "requestId": "gone#4"
+          },
+          "http_status": 400,
+          "created_at": "<set>"
+        },
+        {
+          "key": "gone#5",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "endpoint": "POST /api/v1/customer/close",
+          "request_hash": "<sha-256>",
+          "status": "done",
+          "response": {
+            "ok": false,
+            "error": {
+              "code": "VALIDATION",
+              "field": "code",
+              "details": {
+                "reason": "code_wrong",
+                "message": "That code isn’t right or has expired. Check the latest email, or resend a new code."
+              },
+              "message": "That code isn’t right or has expired. Check the latest email, or resend a new code."
+            },
+            "requestId": "gone#6"
+          },
+          "http_status": 400,
+          "created_at": "<set>"
+        },
+        {
+          "key": "gone#7",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "endpoint": "POST /api/v1/customer/close",
+          "request_hash": "<sha-256>",
+          "status": "done",
+          "response": {
+            "ok": false,
+            "error": {
+              "code": "VALIDATION",
+              "field": "code",
+              "details": {
+                "reason": "code_wrong",
+                "message": "That code isn’t right or has expired. Check the latest email, or resend a new code."
+              },
+              "message": "That code isn’t right or has expired. Check the latest email, or resend a new code."
+            },
+            "requestId": "gone#8"
+          },
+          "http_status": 400,
+          "created_at": "<set>"
+        },
+        {
+          "key": "gone#9",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "endpoint": "POST /api/v1/customer/close",
+          "request_hash": "<sha-256>",
+          "status": "done",
+          "response": {
+            "ok": false,
+            "error": {
+              "code": "VALIDATION",
+              "field": "code",
+              "details": {
+                "reason": "code_wrong",
+                "message": "That code isn’t right or has expired. Check the latest email, or resend a new code."
+              },
+              "message": "That code isn’t right or has expired. Check the latest email, or resend a new code."
+            },
+            "requestId": "gone#10"
+          },
+          "http_status": 400,
+          "created_at": "<set>"
+        },
+        {
+          "key": "gone#11",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "endpoint": "POST /api/v1/customer/close",
+          "request_hash": "<sha-256>",
+          "status": "done",
+          "response": {
+            "ok": false,
+            "error": {
+              "code": "CONFLICT",
+              "field": "code",
+              "details": {
+                "reason": "code_expired",
+                "message": "That code can’t be used any more. Please resend a new code."
+              },
+              "message": "That code can’t be used any more. Please resend a new code."
+            },
+            "requestId": "gone#12"
+          },
+          "http_status": 409,
+          "created_at": "<set>"
+        },
+        {
+          "key": "gone#13",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "endpoint": "POST /api/v1/customer/close",
+          "request_hash": "<sha-256>",
+          "status": "done",
+          "response": {
+            "ok": false,
+            "error": {
+              "code": "CONFLICT",
+              "field": "code",
+              "details": {
+                "reason": "code_expired",
+                "message": "That code can’t be used any more. Please resend a new code."
+              },
+              "message": "That code can’t be used any more. Please resend a new code."
+            },
+            "requestId": "gone#14"
+          },
+          "http_status": 409,
+          "created_at": "<set>"
+        },
+        {
+          "key": "gone#15",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "endpoint": "POST /api/v1/customer/close/code",
+          "request_hash": "<sha-256>",
+          "status": "done",
+          "response": {
+            "ok": false,
+            "error": {
+              "code": "RATE_LIMITED",
+              "details": {
+                "reason": "too_soon",
+                "againAt": "<time>",
+                "message": "Please wait a minute before asking for another code."
+              },
+              "message": "Please wait a minute before asking for another code."
+            },
+            "requestId": "gone#16"
+          },
+          "http_status": 429,
+          "created_at": "<set>"
+        },
+        {
+          "key": "gone#17",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "endpoint": "POST /api/v1/customer/close/code",
+          "request_hash": "<sha-256>",
+          "status": "done",
+          "response": {
+            "ok": true,
+            "data": {
+              "againAt": "<time>",
+              "expiresAt": "<time>"
+            },
+            "requestId": "gone#18"
+          },
+          "http_status": 200,
+          "created_at": "<set>"
+        },
+        {
+          "key": "gone#19",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "endpoint": "POST /api/v1/customer/close",
+          "request_hash": "<sha-256>",
+          "status": "done",
+          "response": {
+            "ok": true,
+            "data": {
+              "closed": true
+            },
+            "requestId": "gone#20"
+          },
+          "http_status": 200,
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    },
+    "audit_log": {
+      "added": [
+        {
+          "id": "audit_log#1",
+          "at": "<set>",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "action": "customer.account_closed",
+          "entity_type": "customer",
+          "entity_id": "10000000-0000-4000-8000-00000000000f",
+          "request_id": "gone#20",
+          "details": {
+            "how": "account",
+            "passes": [],
+            "channel": "customer",
+            "memberships": [
+              {
+                "endsOn": "2026-12-10",
+                "cancelled": true,
+                "membershipId": "10000000-0000-4000-8000-000000000010",
+                "paymentsLeft": 0
+              }
+            ],
+            "detailsKeptUntil": null
+          }
+        },
+        {
+          "id": "audit_log#2",
+          "at": "<set>",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "action": "membership.cancel_scheduled",
+          "entity_type": "membership",
+          "entity_id": "10000000-0000-4000-8000-000000000010",
+          "request_id": "gone#20",
+          "details": {
+            "stepId": "gone#21",
+            "channel": "customer",
+            "endDate": "2026-12-10",
+            "cancelAt": 1796893200,
+            "subscriptionId": "sub_mo",
+            "cancelEffectiveDate": {
+              "after": "2026-12-09",
+              "before": null
+            }
+          }
+        },
+        {
+          "id": "audit_log#3",
+          "at": "<set>",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "action": "membership.step_left",
+          "entity_type": "membership",
+          "entity_id": "10000000-0000-4000-8000-000000000010",
+          "request_id": "gone#20",
+          "details": {
+            "kind": "cancel_at",
+            "want": {
+              "cancelAt": 1796893200
+            },
+            "state": "done",
+            "detail": "sent",
+            "stepId": "gone#21",
+            "subscriptionId": "sub_mo"
+          }
+        },
+        {
+          "id": "audit_log#4",
+          "at": "<set>",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "action": "membership.step_left",
+          "entity_type": "membership",
+          "entity_id": "10000000-0000-4000-8000-000000000010",
+          "request_id": "gone#20",
+          "details": {
+            "kind": "cancel_at",
+            "want": {
+              "cancelAt": 1796893200
+            },
+            "state": "left",
+            "stepId": "gone#21",
+            "subscriptionId": "sub_mo"
+          }
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 4
+    },
+    "customer_memberships": {
+      "added": [],
+      "changed": [
+        {
+          "id": "10000000-0000-4000-8000-000000000010",
+          "cancel_effective_date": [
+            null,
+            "2026-12-09"
+          ]
+        }
+      ],
+      "removed": [],
+      "tied": 0
+    },
+    "customers": {
+      "added": [],
+      "changed": [
+        {
+          "id": "10000000-0000-4000-8000-00000000000f",
+          "auth_user_id": [
+            "33000000-0000-4000-8000-00000000f402",
+            null
+          ],
+          "email": [
+            "mo@example.com",
+            "closed-10000000-0000-4000-8000-00000000000f@closed.invalid"
+          ],
+          "saved_payment_method_id": [
+            "pm_member",
+            null
+          ],
+          "date_of_birth": [
+            "1985-05-05",
+            null
+          ],
+          "saved_card_last4": [
+            "4444",
+            null
+          ],
+          "saved_card_brand": [
+            "visa",
+            null
+          ],
+          "booking_reminders": [
+            true,
+            false
+          ],
+          "closed_at": [
+            null,
+            "<set>"
+          ],
+          "closed_email": [
+            null,
+            "mo@example.com"
+          ]
+        }
+      ],
+      "removed": [],
+      "tied": 0
+    },
+    "email_outbox": {
+      "added": [
+        {
+          "id": "email_outbox#1",
+          "key": "account_close_code:account_close_codes#1",
+          "kind": "account_close_code",
+          "order_id": null,
+          "subject_id": "account_close_codes#1",
+          "recipient": "mo@example.com",
+          "details": {},
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#2",
+          "key": "account_close_code:account_close_codes#2",
+          "kind": "account_close_code",
+          "order_id": null,
+          "subject_id": "account_close_codes#2",
+          "recipient": "mo@example.com",
+          "details": {},
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#3",
+          "key": "account_closed:10000000-0000-4000-8000-00000000000f",
+          "kind": "account_closed",
+          "order_id": null,
+          "subject_id": "10000000-0000-4000-8000-00000000000f",
+          "recipient": "mo@example.com",
+          "details": {
+            "closed": {
+              "passes": [],
+              "memberships": [
+                {
+                  "name": "Core",
+                  "endsOn": "2026-12-10",
+                  "cancels": true,
+                  "membershipId": "10000000-0000-4000-8000-000000000010",
+                  "paymentsLeft": [],
+                  "inMinimumTerm": false
+                }
+              ],
+              "detailsKeptUntil": null
+            }
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    }
+  }
+}

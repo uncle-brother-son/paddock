@@ -29,12 +29,18 @@
 // others, and by the rule itself for every customer's press before anything is read (bookings/customer-change.ts), so a
 // route that forgot its gate still takes nothing. Off, ACCOUNT_PATH_OFF in the customer's words, naming the kinds that are
 // off. The finish of a payment already started never asks.
+//
+// W92o (L-A2; Q-A7, WQ244): closing an account (what it would do, the code, the close) is off unless ORDER_SWITCH names
+// `customer_close` and `membership_changes` (staff's kind for the same Stripe changes: closing ends the memberships), and
+// Download my data (its state, and the press) unless it names `customer_close`. Off, each answers ACCOUNT_PATH_OFF from
+// its gate in the same way, naming the kinds that are off. The schedule finishes accounts already closed without asking.
 import 'server-only'
 import type { ApiError } from '@/server/http/errors'
 import { kindsOn } from '@/server/rules/orders/order-switch'
 import { accountRefusal, ACCOUNT_WORDS } from './account-words'
 import { BOOKING_PAYMENT_WORDS, bookingPaymentRefusal } from './booking-payment-words'
 import { cardRefusal, CUSTOMER_CARD_WORDS } from './card-words'
+import { ACCOUNT_CLOSE_WORDS, closeRefusal } from './close-words'
 import { CUSTOMER_EMAIL_WORDS, emailRefusal } from './email-words'
 import { CUSTOMER_MEMBERSHIP_WORDS } from './membership-words'
 import { CUSTOMER_PAYMENT_WORDS, paymentRefusal } from './payment-words'
@@ -131,5 +137,30 @@ export function websiteFlowsPathOff(switchValue: string | undefined | null): Api
 /** W92lmn: the switch check of a booking change's quote and of its press, as `customerDetailsGate`: the quote's whole gate. Each press's gate asks it first, then counts the press (customer/booking-changes.ts, `changePressGate`). */
 export async function websiteFlowsGate(): Promise<void> {
   const off = websiteFlowsPathOff(process.env.ORDER_SWITCH)
+  if (off) throw off
+}
+
+/** W92o: the kinds closing an account needs: its own, and staff's for the membership changes it makes in Stripe. */
+export const ACCOUNT_CLOSE_KINDS = ['customer_close', 'membership_changes'] as const
+/** W92o: the kind a copy of their data needs: it changes nothing. */
+export const ACCOUNT_EXPORT_KINDS = ['customer_close'] as const
+
+/** ACCOUNT_PATH_OFF when any of `needed` is off (`kinds`: the ones off, in that order), else null. */
+export function accountClosePathOff(switchValue: string | undefined | null, needed: typeof ACCOUNT_CLOSE_KINDS | typeof ACCOUNT_EXPORT_KINDS = ACCOUNT_CLOSE_KINDS): ApiError | null {
+  const on = kindsOn(switchValue)
+  const off = needed.filter((kind) => !on.has(kind))
+  if (off.length === 0) return null
+  return closeRefusal('ACCOUNT_PATH_OFF', 'switched_off', ACCOUNT_CLOSE_WORDS.switchedOff, { kinds: off })
+}
+
+/** W92o: the switch check of what closing would do, the code and the close, as `customerDetailsGate`. Each press's gate asks it first, then counts the press (the route files). */
+export async function accountCloseGate(): Promise<void> {
+  const off = accountClosePathOff(process.env.ORDER_SWITCH)
+  if (off) throw off
+}
+
+/** W92o: the same for Download my data. */
+export async function accountExportGate(): Promise<void> {
+  const off = accountClosePathOff(process.env.ORDER_SWITCH, ACCOUNT_EXPORT_KINDS)
   if (off) throw off
 }

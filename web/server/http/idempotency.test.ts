@@ -445,11 +445,14 @@ describe('W92i: a route that says `internalNotStored` keeps no INTERNAL answer a
     expect(() => define({ auth: 'customer', input, output }, handler)).not.toThrow()
   })
 
-  it('the three routes that say it are the card save, the payment of a failed renewal and Change email’s sync, and no other', async () => {
+  it('the routes that say it are the card save, the payment of a failed renewal, Change email’s sync, and closing an account, its code and the copy of their data, and no other', async () => {
     // Read from the route files themselves: another route saying it must be shown safe to run again, and named here.
     // W92j: Change email's sync is: run again after stopping anywhere, it finds the record already holding the
     // sign-in's address and writes nothing more (one change, one notice: customer/email-change.test.ts), then finishes
     // what the change still owes (the notice's send, the Stripe customer's email). No money moves in it.
+    // W92o: so are its three, and no money moves in them. Once a close has committed, the sign-in is nobody's: a repeat is
+    // refused before it reaches the rule (customer/close.test.ts). A code or a copy that was written is found by its repeat,
+    // which is told to wait, and no second email is owed (customer/close-code.ts, customer/data-export.ts).
     const { readdirSync, readFileSync, statSync } = await import('node:fs')
     const { join } = await import('node:path')
     const says: string[] = []
@@ -461,7 +464,14 @@ describe('W92i: a route that says `internalNotStored` keeps no INTERNAL answer a
       }
     }
     walk(join(process.cwd(), 'app', 'api'))
-    expect(says.sort()).toEqual(['app/api/v1/customer/card/route.ts', 'app/api/v1/customer/email/sync/route.ts', 'app/api/v1/customer/memberships/[membershipId]/retry-payment/route.ts'])
+    expect(says.sort()).toEqual([
+      'app/api/v1/customer/card/route.ts',
+      'app/api/v1/customer/close/code/route.ts',
+      'app/api/v1/customer/close/route.ts',
+      'app/api/v1/customer/email/sync/route.ts',
+      'app/api/v1/customer/export/route.ts',
+      'app/api/v1/customer/memberships/[membershipId]/retry-payment/route.ts',
+    ])
   })
 })
 

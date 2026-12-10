@@ -67,13 +67,17 @@ async function pressTheFinish({ as, pendingId }: { as: Who; pendingId: string })
   return body.ok ? body.data : { refused: body.error }
 }
 
-/** Stripe's `payment_intent.succeeded` for a payment, posted to the webhook signed with its secret. */
-async function postTheNotice(stripe: FakeStripe, { paymentIntentId, eventId }: { paymentIntentId: string; eventId: string }): Promise<unknown> {
+/** Stripe's `payment_intent.succeeded` for a payment. */
+const postTheNotice = async (stripe: FakeStripe, { paymentIntentId, eventId }: { paymentIntentId: string; eventId: string }): Promise<unknown> =>
+  postToTheWebhook({ id: eventId, object: 'event', type: 'payment_intent.succeeded', livemode: false, data: { object: await stripe.paymentIntents.retrieve(paymentIntentId) } })
+
+/** An event of Stripe's, posted to the webhook signed with its secret. */
+export async function postToTheWebhook(event: object): Promise<unknown> {
   const { POST } = await import('@/app/api/stripe/webhook/route')
   const { NextRequest } = await import('next/server')
   vi.stubEnv('STRIPE_SECRET_KEY', 'sk_test_w92k_sweep')
   vi.stubEnv('STRIPE_WEBHOOK_SECRET', WEBHOOK_SECRET)
-  const payload = JSON.stringify({ id: eventId, object: 'event', type: 'payment_intent.succeeded', livemode: false, data: { object: await stripe.paymentIntents.retrieve(paymentIntentId) } })
+  const payload = JSON.stringify(event)
   const signature = new Stripe('sk_test_w92k_sweep').webhooks.generateTestHeaderString({ payload, secret: WEBHOOK_SECRET })
   const response = await POST(new NextRequest('https://worker.test/api/stripe/webhook', { method: 'POST', body: payload, headers: { 'stripe-signature': signature } }))
   return { status: response.status, body: await response.json() }

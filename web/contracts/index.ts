@@ -50,3 +50,5 @@ export * from './customer-account'
 export * from './booking-payments'
 // W92lmn: the customer's own booking changes (add-ons, a guest), last, for the same reason.
 export * from './booking-changes'
+// W92o: the customer's Close my account and Download my data, last, for the same reason.
+export * from './account-close'

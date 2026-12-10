@@ -5,6 +5,7 @@ import type { Db } from '@/server/db'
 import { FakeStripe } from '@/server/stripe/fake'
 import { fixtures, insert, startTestDatabase, type TestDatabase } from '@/server/rules/testing/database'
 import { lapseSweep, type LapseSweepOptions } from '@/server/rules/bookings/lapse-sweep'
+import { finishClosedAccounts, type ClosedAccountsResult } from '@/server/rules/customer/closed-accounts'
 import { fillCardExpiries, type CardExpiryFillOptions } from '@/server/rules/customers/card-expiry-fill'
 import { reconcile, type ReconcileOptions } from '@/server/rules/orders/reconcile'
 import type { StripeClient } from '@/server/stripe/client'
@@ -349,6 +350,65 @@ describe('the scheduled handler', () => {
     expect(code).toMatch(/deps\.cardExpiryFill\(db, stripe, \{ orderSwitch: env\.ORDER_SWITCH \?\? null \}\)/)
     expect(code.match(/deps\.stripe\(/g)).toHaveLength(1)
     expect(SCHEDULED_DEPS.cardExpiryFill).toBe(fillCardExpiries)
+  })
+
+  // --- W92o (migration 047): what closed accounts still need, after the fill.
+
+  it("W92o: the closed accounts' step runs last, with reconcile's Stripe client and the run's id; with none of them it asks Stripe nothing and logs nothing", async () => {
+    const stripe = new FakeStripe()
+    const seen = depsFor(stripe)
+    const order: string[] = []
+    const asked: unknown[] = []
+    const deps: ScheduledDeps = {
+      ...seen.deps,
+      reconcile: (db, client, options) => (order.push('reconcile'), reconcile(db, client, options)),
+      cardExpiryFill: (db, client, options) => (order.push('fill'), fillCardExpiries(db, client, options)),
+      closedAccounts: (db, client, options) => (order.push('closed'), asked.push(options, client === stripe), finishClosedAccounts(db, client, options)),
+    }
+    await runScheduledReconcile(env, Date.parse('2026-12-11T09:00:00Z'), deps)
+    expect(order).toEqual(['reconcile', 'fill', 'closed'])
+    expect(asked).toEqual([{ requestId: 'reconcile-2026-12-11T09:00:00.000Z' }, true])
+    expect(seen.logged.map((entry) => entry['event'])).toEqual(['reconcile.run'])
+    expect(stripe.calls).toEqual([])
+  })
+
+  it('W92o: a closed account is finished whatever the switch says now (none of it is on here): its sign-in, its card at Stripe and its name, with one log line and no address in it', async () => {
+    const stripe = new FakeStripe()
+    const seen = depsFor(stripe)
+    stripe.addCustomer('cus_w92o_scheduled', { name: 'Cleo Closed', email: 'cleo@example.com' })
+    stripe.addCard('pm_w92o_scheduled', { last4: '4242', brand: 'visa' }, 'cus_w92o_scheduled')
+    const login = '33000000-0000-4000-8000-00000000f4a1'
+    // `auth.users` is Supabase's: written as its owner.
+    await database.pg.exec(`RESET ROLE; INSERT INTO auth.users (id) VALUES ('${login}'); SET ROLE paddock_worker;`)
+    const customerId = await fixtures.customer(database.db, { first_name: 'Cleo', last_name: 'Closed', email: 'closed-cleo@closed.invalid', stripe_customer_id: 'cus_w92o_scheduled', closed_at: '2026-12-11T09:01:00Z', closed_email: 'cleo@example.com', closed_auth_user_id: login })
+    await runScheduledReconcile(env, Date.parse('2026-12-11T09:05:00Z'), { ...seen.deps, closedAccounts: finishClosedAccounts })
+    expect(await database.db.query('SELECT first_name, last_name, closed_email, closed_auth_user_id, anonymised_at IS NOT NULL AS done FROM customers WHERE id = $1', [customerId])).toEqual([
+      { first_name: 'Closed', last_name: 'account', closed_email: null, closed_auth_user_id: null, done: true },
+    ])
+    await database.pg.exec('RESET ROLE')
+    expect((await database.pg.query('SELECT id FROM auth.users WHERE id = $1', [login])).rows).toEqual([])
+    await database.pg.exec('SET ROLE paddock_worker')
+    expect([stripe.cardsOf('cus_w92o_scheduled'), stripe.customerState('cus_w92o_scheduled')]).toEqual([[], expect.objectContaining({ name: '', email: '' })])
+    expect(seen.logged.slice(1)).toEqual([{ event: 'closed_accounts.run', requestId: 'reconcile-2026-12-11T09:05:00.000Z', logins: [customerId], anonymised: [customerId], waiting: [], failed: [] }])
+    expect(JSON.stringify(seen.logged)).not.toContain('cleo@example.com')
+  })
+
+  it('W92o: a step that throws is logged and never stops the run; one account that failed is a line, one that only waits is not', async () => {
+    const seen = depsFor(new FakeStripe())
+    const broken = await runScheduledReconcile(env, 0, { ...seen.deps, closedAccounts: async () => Promise.reject(new Error('the step broke')) })
+    expect(broken).toMatchObject({ checked: 0, left: 0 })
+    expect(seen.closed()).toBe(1)
+    const waits: ClosedAccountsResult = { logins: [], anonymised: [], waiting: [{ customerId: 'c1', why: 'payment_to_come' }], failed: [] }
+    await runScheduledReconcile(env, 0, { ...seen.deps, closedAccounts: async () => waits })
+    await runScheduledReconcile(env, 0, { ...seen.deps, closedAccounts: async () => ({ ...waits, failed: [{ customerId: 'c2', what: 'login', error: 'Error: no' }] }) })
+    expect(seen.logged.filter((entry) => String(entry['event']).startsWith('closed_accounts'))).toEqual([
+      { event: 'closed_accounts.failed', requestId: 'reconcile-1970-01-01T00:00:00.000Z', error: 'Error: the step broke' },
+      { event: 'closed_accounts.run', requestId: 'reconcile-1970-01-01T00:00:00.000Z', logins: [], anonymised: [], waiting: [{ customerId: 'c1', why: 'payment_to_come' }], failed: [{ customerId: 'c2', what: 'login', error: 'Error: no' }] },
+    ])
+  })
+
+  it("W92o: the Worker's own deps include it", () => {
+    expect(SCHEDULED_DEPS.closedAccounts).toBe(finishClosedAccounts)
   })
 })
 

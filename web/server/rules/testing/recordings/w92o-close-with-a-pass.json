@@ -1,0 +1,273 @@
+{
+  "scenario": "w92o-close-with-a-pass",
+  "results": [
+    {
+      "email": "sam@example.com",
+      "canClose": true,
+      "blockers": [],
+      "memberships": [],
+      "passes": [
+        {
+          "passId": "10000000-0000-4000-8000-000000000017",
+          "name": "Five Sessions",
+          "sessionsLeft": 3
+        }
+      ],
+      "detailsKeptUntil": null
+    },
+    {
+      "expiresAt": "<time>",
+      "againAt": "<time>"
+    },
+    {
+      "closed": true
+    },
+    {
+      "claimed": 2,
+      "sent": 1,
+      "skipped": 1,
+      "failed": 0,
+      "givenUp": 0,
+      "busy": 0,
+      "emails": [
+        {
+          "to": "sam@example.com",
+          "subject": "Your account is closed",
+          "attachments": []
+        }
+      ]
+    },
+    {
+      "logins": [],
+      "anonymised": [
+        "10000000-0000-4000-8000-000000000005"
+      ],
+      "waiting": [],
+      "failed": []
+    }
+  ],
+  "stripeCalls": [
+    {
+      "method": "paymentMethods.list",
+      "params": {
+        "customer": "cus_seed",
+        "limit": 100
+      },
+      "idempotencyKey": null
+    },
+    {
+      "method": "customers.update",
+      "params": {
+        "id": "cus_seed",
+        "name": "",
+        "email": "",
+        "phone": "",
+        "address": "",
+        "shipping": ""
+      },
+      "idempotencyKey": null
+    }
+  ],
+  "tables": {
+    "account_close_codes": {
+      "added": [
+        {
+          "id": "account_close_codes#1",
+          "customer_id": "10000000-0000-4000-8000-000000000005",
+          "code_hash": "<sha-256>",
+          "expires_at": "<set>",
+          "tries": 0,
+          "used_at": "<set>",
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    },
+    "api_idempotency": {
+      "added": [
+        {
+          "key": "gone#1",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-000000000005",
+          "endpoint": "POST /api/v1/customer/close/code",
+          "request_hash": "<sha-256>",
+          "status": "done",
+          "response": {},
+          "http_status": 200,
+          "created_at": "<set>"
+        },
+        {
+          "key": "gone#2",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-000000000005",
+          "endpoint": "POST /api/v1/customer/close",
+          "request_hash": "<sha-256>",
+          "status": "done",
+          "response": {},
+          "http_status": 200,
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    },
+    "audit_log": {
+      "added": [
+        {
+          "id": "audit_log#1",
+          "at": "<set>",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-000000000005",
+          "action": "customer.account_closed",
+          "entity_type": "customer",
+          "entity_id": "10000000-0000-4000-8000-000000000005",
+          "request_id": "gone#3",
+          "details": {
+            "how": "account",
+            "passes": [
+              {
+                "passId": "10000000-0000-4000-8000-000000000017",
+                "sessionsLeft": 3
+              }
+            ],
+            "channel": "customer",
+            "memberships": [],
+            "detailsKeptUntil": null
+          }
+        },
+        {
+          "id": "audit_log#2",
+          "at": "<set>",
+          "actor_type": "system",
+          "actor_id": null,
+          "action": "customer.account_anonymised",
+          "entity_type": "customer",
+          "entity_id": "10000000-0000-4000-8000-000000000005",
+          "request_id": "gone#4",
+          "details": {
+            "how": "account_closed",
+            "stripe": {
+              "cards": 0,
+              "refused": []
+            }
+          }
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    },
+    "customers": {
+      "added": [],
+      "changed": [
+        {
+          "id": "10000000-0000-4000-8000-000000000005",
+          "auth_user_id": [
+            "33000000-0000-4000-8000-00000000f401",
+            null
+          ],
+          "first_name": [
+            "Sam",
+            "Closed"
+          ],
+          "last_name": [
+            "Test",
+            "account"
+          ],
+          "email": [
+            "sam@example.com",
+            "closed-10000000-0000-4000-8000-000000000005@closed.invalid"
+          ],
+          "saved_payment_method_id": [
+            "pm_seed",
+            null
+          ],
+          "date_of_birth": [
+            "1990-01-01",
+            null
+          ],
+          "saved_card_last4": [
+            "4242",
+            null
+          ],
+          "saved_card_brand": [
+            "visa",
+            null
+          ],
+          "booking_reminders": [
+            true,
+            false
+          ],
+          "closed_at": [
+            null,
+            "<set>"
+          ],
+          "anonymised_at": [
+            null,
+            "<set>"
+          ]
+        }
+      ],
+      "removed": [],
+      "tied": 0
+    },
+    "email_outbox": {
+      "added": [
+        {
+          "id": "email_outbox#1",
+          "key": "account_close_code:account_close_codes#1",
+          "kind": "account_close_code",
+          "order_id": null,
+          "subject_id": "account_close_codes#1",
+          "recipient": null,
+          "details": {},
+          "attempts": 1,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": "account_closed",
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#2",
+          "key": "account_closed:10000000-0000-4000-8000-000000000005",
+          "kind": "account_closed",
+          "order_id": null,
+          "subject_id": "10000000-0000-4000-8000-000000000005",
+          "recipient": null,
+          "details": {
+            "closed": {
+              "passes": [
+                {
+                  "name": "Five Sessions",
+                  "passId": "10000000-0000-4000-8000-000000000017",
+                  "sessionsLeft": 3
+                }
+              ],
+              "memberships": [],
+              "detailsKeptUntil": null
+            }
+          },
+          "attempts": 1,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": "<set>",
+          "provider_id": "resend_w92o_1",
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    }
+  }
+}

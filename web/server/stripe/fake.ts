@@ -312,6 +312,8 @@ export class FakeStripe implements StripeClient {
   }
   /** The reusable cards Stripe generated for a tap, as payment methods: what paymentMethods.retrieve finds. */
   private readonly cardsById = new Map<string, { last4: string; brand: string } & FakeCardExpiry>()
+  /** W92o: whose each of `cardsById` is, for those attached to a customer (what paymentMethods.list gives; `websiteCards` name their own). */
+  private readonly cardCustomers = new Map<string, string>()
   /** W89c: a website payment's charge (the customer's card in the browser, or a wallet's): the card it took, by charge id. */
   private readonly chargeCards = new Map<string, { brand: string; last4: string; wallet: string | null } & FakeCardExpiry>()
   /**
@@ -760,6 +762,7 @@ export class FakeStripe implements StripeClient {
     if (options.generatedCard) {
       this.generatedCards.set(id, options.generatedCard)
       this.cardsById.set(options.generatedCard, { last4: '4242', brand: 'visa', ...this.expiry() })
+      if (intent.customer) this.cardCustomers.set(options.generatedCard, intent.customer)
     }
   }
 
@@ -768,10 +771,32 @@ export class FakeStripe implements StripeClient {
 
   /**
    * W92d: a card Stripe holds as a payment method, as a customer's saved card from before 043 is (what the card-expiry
-   * fill reads: customers/card-expiry-fill.ts). Its expiry as given (none: leave both out).
+   * fill reads: customers/card-expiry-fill.ts). Its expiry as given (none: leave both out). W92o: `customer`, the Stripe
+   * customer it is attached to.
    */
-  addCard(id: string, card: { last4: string; brand: string } & FakeCardExpiry): void {
+  addCard(id: string, card: { last4: string; brand: string } & FakeCardExpiry, customer?: string): void {
     this.cardsById.set(id, { ...card })
+    if (customer) this.cardCustomers.set(id, customer)
+  }
+
+  /** W92o: the cards attached to a customer, in the order they came. */
+  cardsOf(customer: string): string[] {
+    return [...[...this.cardCustomers].filter(([, whose]) => whose === customer), ...[...this.websiteCards].filter(([, card]) => card.customer === customer)].map(([id]) => id)
+  }
+
+  /** W92o: a customer as Stripe holds it now, for tests; null: none. */
+  customerState(id: string): Record<string, unknown> | null {
+    const customer = this.customersById.get(id)
+    return customer ? { ...customer } : null
+  }
+
+  private paymentMethod(id: string): Record<string, unknown> {
+    const card = this.cardsById.get(id)
+    if (card) return { id, object: 'payment_method', type: 'card', card: { ...card } }
+    // W89d: a website card, with whose it is.
+    const website = this.websitePaymentMethod(this.websiteCards.has(id) ? id : null)
+    if (website && typeof website === 'object') return website
+    throw fakeStripeErrors.missing(`payment_method: '${id}'`)
   }
 
   /**
@@ -889,6 +914,7 @@ export class FakeStripe implements StripeClient {
     if (options.generatedCard) {
       this.generatedCards.set(id, options.generatedCard)
       this.cardsById.set(options.generatedCard, { last4: '1881', brand: 'mastercard', ...this.expiry() })
+      if (setupIntent.customer) this.cardCustomers.set(options.generatedCard, setupIntent.customer)
     }
   }
 
@@ -1140,14 +1166,30 @@ export class FakeStripe implements StripeClient {
   }
 
   readonly paymentMethods: StripeClient['paymentMethods'] = {
-    retrieve: (id) =>
-      this.run('paymentMethods.retrieve', { id }, undefined, () => {
-        const card = this.cardsById.get(id)
-        if (card) return { id, object: 'payment_method', type: 'card', card: { ...card } }
-        // W89d: a website card, with whose it is.
-        const website = this.websitePaymentMethod(this.websiteCards.has(id) ? id : null)
-        if (website && typeof website === 'object') return website
-        throw fakeStripeErrors.missing(`payment_method: '${id}'`)
+    retrieve: (id) => this.run('paymentMethods.retrieve', { id }, undefined, () => this.paymentMethod(id)) as unknown as Promise<Stripe.PaymentMethod>,
+
+    // W92o: as Stripe, newest first, a customer Stripe doesn't have refused; the next page starts after the last card of
+    // the one before. No `type`: every kind (the fake holds cards).
+    list: (params) =>
+      this.run('paymentMethods.list', params, undefined, () => {
+        const { customer, limit = 10, starting_after: after, ...rest } = params
+        const all = customer === undefined ? [] : this.cardsOf(customer).reverse()
+        if (customer === undefined || Object.keys(rest).length > 0 || (after !== undefined && !all.includes(after))) throw new Error(`The fake has not modelled this list: ${JSON.stringify(params)}`)
+        this.customer(customer)
+        const left = after === undefined ? all : all.slice(all.indexOf(after) + 1)
+        return { object: 'list', data: left.slice(0, limit).map((id) => this.paymentMethod(id)), has_more: left.length > limit, url: '/v1/payment_methods' }
+      }) as unknown as Promise<Stripe.ApiList<Stripe.PaymentMethod>>,
+
+    // W92o: as Stripe, one no customer has can't be taken off again.
+    detach: (id) =>
+      this.run('paymentMethods.detach', { id }, undefined, () => {
+        const card = this.paymentMethod(id)
+        const website = this.websiteCards.get(id)
+        if (!this.cardCustomers.delete(id) && !website?.customer) {
+          throw fakeStripeErrors.invalid('payment_method_unexpected_state', 'The payment method you provided is not attached to a customer so detachment is impossible.')
+        }
+        if (website) website.customer = null
+        return { ...card, customer: null }
       }) as unknown as Promise<Stripe.PaymentMethod>,
   }
 

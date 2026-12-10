@@ -11,10 +11,19 @@ const added = (...rows: Row[]): TableChange => ({ added: rows, changed: [], remo
 const changed = (...rows: Row[]): TableChange => ({ added: [], changed: rows, removed: [], tied: 0 })
 
 describe("migration 038's column at the value it starts at (LATER_COLUMNS)", () => {
-  it("names one column of one table, at £0; W89b (039): and a customer's text consent, at none; W90d4 (041): and an event's disclaimer switch, on; W92c2 (042): and the add-on credits' period and bonus, at none; W92d (043): and the saved card's expiry, at none, and booking reminders, on", () => {
+  it("names one column of one table, at £0; W89b (039): and a customer's text consent, at none; W90d4 (041): and an event's disclaimer switch, on; W92c2 (042): and the add-on credits' period and bonus, at none; W92d (043): and the saved card's expiry, at none, and booking reminders, on; W92o (047): and an account's close, at none", () => {
     expect(LATER_COLUMNS).toEqual({
       event_bookings: { refund_owed_amount: '0.00' },
-      customers: { sms_consent_at: null, saved_card_exp_month: null, saved_card_exp_year: null, booking_reminders: true },
+      customers: {
+        sms_consent_at: null,
+        saved_card_exp_month: null,
+        saved_card_exp_year: null,
+        booking_reminders: true,
+        closed_at: null,
+        closed_email: null,
+        closed_auth_user_id: null,
+        anonymised_at: null,
+      },
       events: { needs_disclaimer: true },
       customer_memberships: { addon_credits_period_id: null },
       addon_order_lines: { addon_credits_period_id: null, bonus_credits_used: 0 },
@@ -67,6 +76,21 @@ describe("migration 038's column at the value it starts at (LATER_COLUMNS)", () 
     ).toEqual([
       { path: '.tables.customers.changed[0].saved_card_exp_month', expected: undefined, actual: [null, 12] },
       { path: '.tables.customers.changed[0].saved_card_exp_year', expected: undefined, actual: [null, 2030] },
+    ])
+  })
+
+  it('W92o (047): a customer the recording holds without the close, whose account is open: no difference; one closed, or with an address kept aside, a difference', () => {
+    const before = recording({ customers: added({ id: 'customers#1', email: 'a@example.test' }) })
+    const open = { id: 'customers#1', email: 'a@example.test', closed_at: null, closed_email: null, closed_auth_user_id: null, anonymised_at: null }
+    expect(compareRecordings(before, recording({ customers: added(open) }))).toEqual([])
+    expect(compareRecordings(before, recording({ customers: added({ ...open, closed_at: '<set>', closed_email: 'a@example.test' }) }))).toEqual([
+      { path: '.tables.customers.added[0].closed_at', expected: undefined, actual: '<set>' },
+      { path: '.tables.customers.added[0].closed_email', expected: undefined, actual: 'a@example.test' },
+    ])
+    // A seed customer whose account a press closed (a changed row's column is [before, after]).
+    const known = recording({ customers: changed({ id: 'seed:customer', phone: ['07700 900123', null] }) })
+    expect(compareRecordings(known, recording({ customers: changed({ id: 'seed:customer', phone: ['07700 900123', null], closed_at: [null, '<set>'] }) }))).toEqual([
+      { path: '.tables.customers.changed[0].closed_at', expected: undefined, actual: [null, '<set>'] },
     ])
   })
 
