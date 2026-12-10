@@ -245,6 +245,19 @@ describe("a customer's own session booking (brief W33 items 1 and 5; Q44)", () =
     })
   })
 
+  it("W92lmn2: its id typed in capitals is the same booking: the cancel's rows are written under its own id, where they are looked for", async () => {
+    await withBooking(onCard, async ({ bookingId }) => {
+      const capitals = bookingId.toUpperCase()
+      const quote = await quoteBooking(capitals)
+      const cancelled = await cancelBooking(capitals, 20)
+      expect(cancelled.status).toBe(200)
+      expect((await cancelRows('booking', bookingId)).map((row) => row.action)).toEqual(['booking.cancel', 'booking.refund_claimed', 'booking.refund_finished'])
+      expect(await audit('booking', capitals)).toEqual([])
+      expect(quote.body.data).toMatchObject({ bookingId, canCancel: true, storeCredit: 20 })
+      expect(cancelled.body.data).toMatchObject({ cancelled: true, bookingId, storeCreditRefunded: 20 })
+    })
+  })
+
   it('money paid in cash goes to store credit too', async () => {
     await withBooking(inCash, async ({ bookingId, stripe }) => {
       const before = { calls: stripeCalls(stripe), balance: await balance() }
@@ -798,6 +811,19 @@ describe("a customer's own event booking (brief W33 items 1 and 5; Q44)", () => 
       expect(await placesBooked()).toBe(before.booked - 2)
       expect(stripeCalls(stripe)).toBe(before.calls)
       expect((await quoteEvent(eventBookingId)).body.data).toMatchObject({ canCancel: false, places: 0, storeCredit: 0, blocked: { reason: 'booking_not_confirmed', message: WORDS.eventBookingCancelled } })
+    })
+  })
+
+  it("W92lmn2: its id typed in capitals is the same booking: the cancel's rows are written under its own id, where they are looked for", async () => {
+    await onAnEventOrder(eventOnCard, async ({ eventBookingId }) => {
+      const capitals = eventBookingId.toUpperCase()
+      const quote = await quoteEvent(capitals)
+      const cancelled = await cancelEvent(capitals, undefined, 80)
+      expect(cancelled.status).toBe(200)
+      expect((await cancelRows('event_booking', eventBookingId)).map((row) => row.action)).toEqual(['event_booking.cancel_places', 'event_booking.refund_claimed', 'event_booking.refund_finished'])
+      expect(await audit('event_booking', capitals)).toEqual([])
+      expect(quote.body.data).toMatchObject({ eventBookingId, canCancel: true, storeCredit: 80 })
+      expect(cancelled.body.data).toMatchObject({ cancelled: true, eventBookingId, storeCreditRefunded: 80 })
     })
   })
 

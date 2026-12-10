@@ -5,7 +5,7 @@ import { ownAddonMembershipSql } from '@/server/rules/credits/addon-credits'
 import type { PromoCodeRow } from '@/server/rules/promo/promo-codes'
 import { basketLists } from './basket-lists'
 import { MAX_GUESTS_PER_PRIVATE_BOOKING } from './guest-validation'
-import { PROCESSING_MINUTES, WORKER_PENDING_METHODS_SQL } from './pending-order'
+import { buyingUnpaidSql, PROCESSING_MINUTES, WORKER_PENDING_METHODS_SQL } from './pending-order'
 
 /**
  * Everything a basket's price depends on, read in ONE statement. A database round trip through
@@ -34,6 +34,11 @@ export interface BasketCustomerFacts {
    * website order (`website`) however old too.
    */
   has_order_processing: boolean
+  /**
+   * W92lmn2: one of those holds a membership or session pass it is buying, so what is read here of their memberships,
+   * credits and passes may not be paid for (pending-order.ts, `buyingUnpaidSql`): both T1s refuse any order meanwhile.
+   */
+  buying_unpaid: boolean
 }
 
 export interface BasketSeatFacts {
@@ -298,7 +303,8 @@ SELECT
             'has_order_processing', EXISTS (
               SELECT 1 FROM orders o
               WHERE o.customer_id = c.id AND o.payment_status = 'pending'
-                AND (o.reader_payment->>'method' IN ${WORKER_PENDING_METHODS_SQL} OR o.created_at > now() - interval '${PROCESSING_MINUTES} minutes')))
+                AND (o.reader_payment->>'method' IN ${WORKER_PENDING_METHODS_SQL} OR o.created_at > now() - interval '${PROCESSING_MINUTES} minutes')),
+            'buying_unpaid', ${buyingUnpaidSql('c.id')})
    FROM customers c WHERE c.id = $1::uuid) AS customer,
 
   (SELECT jsonb_agg(jsonb_build_object(

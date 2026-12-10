@@ -5,8 +5,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Icon } from '@/components/brand/Icon'
 import { FRAME_BUTTON, FrameButtonLabel } from '@/components/frame/FrameButton'
 
-/** Figma's Type: good news, or a press that didn't go through. */
-export type ToastTone = 'success' | 'error'
+/**
+ * Figma's Type: good news, or a press that didn't go through. `info` is neither (W92lmn2, WQ249; not drawn): a payment
+ * still being confirmed, with Type=error's ⓘ and gold.
+ */
+export type ToastTone = 'success' | 'info' | 'error'
 
 export type ToastMessage = { tone: ToastTone; words: string }
 
@@ -18,15 +21,16 @@ const CLOSE = 'Close'
 /**
  * Figma "Toast" (04 Components > Feedback, 1241:27194; each account slice's own words on a phone, 1180:24451): a short
  * message after an account press ("Details saved", "Waiver email sent to Sam"). Dark (Surface/Primary in the dark mode),
- * 4px corners, 16px each side and 20px above and below: the tick (Type=success) or the ⓘ (Type=error) and the words in
- * Copy 12, 8px apart, in Text/Primary or Text/Error, the words wrapping; at the right Close (Figma's MenuButton, its
- * press 8px round it), level with the first line. It goes by itself (ToastHost) or with Close.
+ * 4px corners, 16px each side and 20px above and below: the tick (Type=success) or the ⓘ (Type=error, and `info`) and the
+ * words in Copy 12, 8px apart, in Text/Primary or Text/Error, the words wrapping; at the right Close (Figma's MenuButton,
+ * its press 8px round it), level with the first line. It goes by itself (ToastHost) or with Close. Only an error is said
+ * to a screen reader at once (alert).
  */
 export function Toast({ tone, words, onClose, className }: ToastMessage & { onClose: () => void; className?: string }) {
   return (
     <div data-theme="dark" data-toast={tone} className={`flex items-start justify-between rounded-s bg-surface-primary px-16 py-20 ${className ?? ''}`}>
-      <p role={tone === 'error' ? 'alert' : 'status'} className={`flex min-w-0 flex-1 items-start gap-8 ${tone === 'error' ? 'text-text-error' : 'text-text-primary'}`}>
-        <Icon name={tone === 'error' ? 'info' : 'tick'} />
+      <p role={tone === 'error' ? 'alert' : 'status'} className={`flex min-w-0 flex-1 items-start gap-8 ${tone === 'success' ? 'text-text-primary' : 'text-text-error'}`}>
+        <Icon name={tone === 'success' ? 'tick' : 'info'} />
         {/* Its own text style, so its lines are trimmed to the capitals: the first line's top is the icon's. */}
         <span className="min-w-0 flex-1 text-copy-12">{words}</span>
       </p>

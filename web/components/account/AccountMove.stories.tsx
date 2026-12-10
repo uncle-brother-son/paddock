@@ -46,11 +46,13 @@ const PAGE = '/account/bookings/booking-1'
 
 /**
  * The days these stories go to are the booking panel's samples, but for Friday the 13th, whose 10:30 is full and whose
- * 11:30 has one space left, and Saturday the 14th, which is Peak. The booking is on Thursday the 12th at 08:00.
+ * 11:30 has one space left, Saturday the 14th, which is Peak, and Tuesday the 17th, which has private sessions alone. The
+ * booking is on Thursday the 12th at 08:00.
  */
 const sessionsOn = (date: string): DaySessions => {
   const day = sampleDaySessions(date)
   if (date === '2026-11-14') return { ...day, public: day.public.map((one) => ({ ...one, band: 'Peak', price: '20.00' })) }
+  if (date === '2026-11-17') return { ...day, public: [] }
   if (date !== '2026-11-13') return day
   return {
     ...day,
@@ -131,7 +133,8 @@ const sessionAt = (panel: HTMLElement, time: string): HTMLElement => sessionsIn(
 /** What stands in a row's button's place, and each row's, by its time. */
 const placeOf = (row: HTMLElement): HTMLElement => row.lastElementChild?.lastElementChild as HTMLElement
 const placesIn = (panel: HTMLElement): (string | null | undefined)[][] => sessionsIn(panel).map((row) => [row.querySelector('time')?.textContent, placeOf(row).textContent])
-const dayOf = (panel: HTMLElement): string | null => within(partOf(panel, 'sessions') as HTMLElement).getByRole('heading', { level: 2 }).textContent
+const headingOf = (panel: HTMLElement): HTMLElement => within(partOf(panel, 'sessions') as HTMLElement).getByRole('heading', { level: 2 })
+const dayOf = (panel: HTMLElement): string | null => headingOf(panel).textContent
 const dayRead = async (panel: HTMLElement) => waitFor(() => expect(panel.querySelector('[data-session-state="loading"]')).toBeNull())
 
 /** Presses the page's Move Booking once the booking is read, and gives the panel once it has risen and its day is read. */
@@ -205,10 +208,11 @@ const PEAK_ROWS = [
 /**
  * Figma's panel (1174:15819, 1174:13345): 12 inside the window's every edge over the shade, Close at its top right. It
  * opens on the booking's own day, in the booking panel's two columns: the calendar with the account bar 12 under it, and
- * the day with its toggle, the line of what a public session is, the card that says what is moving 32 under it, and the
+ * the day, the line of what a public session is 12 under it, the card that says what is moving 32 under that, and the
  * sessions 32 under that, each a line 65 tall, 12 apart: "Current" on the booking's own, which is nothing to press, and
- * Move here on the others, every button's right edge at the row's 16. The Worker is asked nothing of the booking yet.
- * Left open, for the a11y check.
+ * Move here on the others, every button's right edge at the row's 16. Figma draws the booking panel's Public / Private
+ * toggle at the day's right; it isn't here (W92lmn2, WQ248), as a booking only moves to a public session. The Worker is
+ * asked nothing of the booking yet. Left open, for the a11y check.
  */
 export const Panel: Story = {
   name: 'Choosing a new time',
@@ -225,9 +229,10 @@ export const Panel: Story = {
     await expect(dayOf(panel)).toBe('Thursday 12 November')
     await expect(panel.querySelector('[data-day="2026-11-12"]')?.closest('[role="gridcell"]')).toHaveAttribute('aria-selected', 'true')
     await expect(within(panel).getByText('Logged in as Bob')).toBeVisible()
-    await expect(within(panel).getByRole('radio', { name: 'Public' })).toBeChecked()
+    await expect(within(panel).queryAllByRole('radio')).toEqual([])
     const [note, moving, list] = [partOf(panel, 'note'), partOf(panel, 'moving'), partOf(panel, 'session-list')] as [HTMLElement, HTMLElement, HTMLElement]
     await expect(note).toHaveTextContent('Public sessions are shared. Up to 6 guests per session.')
+    await expect(gap(headingOf(panel), note)).toBe(12)
     const [title, words] = [...moving.children] as [HTMLElement, HTMLElement]
     await expect(title).toHaveTextContent(/^Moving your booking$/)
     await expect(words).toHaveTextContent(/^Contrast Therapy - 08:00 - Thursday 12 November - 2 people\. Choose a new public session\. Your guests and add-ons move with it\.$/)
@@ -257,8 +262,8 @@ export const Panel: Story = {
 
 /**
  * On a phone (1177:20136): one column, 32 between its parts, that scrolls as a whole: the calendar with the account bar,
- * the day and its toggle, the line, the card, then each session with its words a line each and its button the row's whole
- * width. Left open.
+ * the day (without the toggle Figma draws under it: WQ248), the line, the card, then each session with its words a line each
+ * and its button the row's whole width. Left open.
  */
 export const PanelMobile: Story = {
   name: 'Choosing a new time, on a phone',
@@ -274,7 +279,8 @@ export const PanelMobile: Story = {
       HTMLElement,
       HTMLElement,
     ]
-    await expect([gap(sidebar, sessions), gap(note, moving), gap(moving, list)]).toEqual([32, 32, 32])
+    await expect([gap(sidebar, sessions), gap(headingOf(panel), note), gap(note, moving), gap(moving, list)]).toEqual([32, 32, 32, 32])
+    await expect(within(panel).queryAllByRole('radio')).toEqual([])
     for (const row of sessionsIn(panel)) await expect(Math.round(box(placeOf(row)).width)).toBe(Math.round(box(row).width) - 32)
     const choice = panel.querySelector('[data-move="choice"]') as HTMLElement
     await expect(choice.scrollWidth).toBe(choice.clientWidth)
@@ -353,28 +359,17 @@ export const NoSessions: Story = {
   },
 }
 
-/**
- * The toggle stays as drawn. Its Private side says a booking only moves to another public session, with none of the day's
- * private ones; Public has the day's sessions again. Left open on Private.
- */
-export const PrivateSide: Story = {
-  name: 'The toggle’s Private side (not drawn)',
+/** W92lmn2 (WQ248): a day with private sessions alone has none to move to, and says so as a day with no sessions does. Left open. */
+export const PrivateOnly: Story = {
+  name: 'A day with private sessions only (not drawn)',
   ...on('desktop'),
   beforeEach: changeWorld(),
   play: async ({ canvasElement }) => {
     const panel = await opened(canvasElement)
-    const [publicSide, privateSide] = [within(panel).getByRole('radio', { name: 'Public' }), within(panel).getByRole('radio', { name: 'Private' })]
-    const only = () => expect(partOf(panel, 'no-sessions')).toHaveTextContent(/^You can only move to another public session\.$/)
-    // The booking panel, once opened, stays drawn under this one: the two toggles are one to a browser if they share a name.
-    await expect([publicSide, privateSide].map((side) => (side as HTMLInputElement).name)).toEqual(['move-view', 'move-view'])
-    await userEvent.click(privateSide)
-    await only()
-    await expect([sessionsIn(panel), partOf(panel, 'note'), within(panel).queryByRole('radiogroup', { name: 'Length of session' })]).toEqual([[], null, null])
+    await chooseDay(panel, '2026-11-17', 'Tuesday 17 November')
+    await expect(partOf(panel, 'no-sessions')).toHaveTextContent('There are no sessions on this day. Choose another day.')
+    await expect([sessionsIn(panel), within(panel).queryAllByRole('radio')]).toEqual([[], []])
     await expect(partOf(panel, 'moving')).toBeVisible()
-    await userEvent.click(publicSide)
-    await expect(placesIn(panel)).toHaveLength(5)
-    await userEvent.click(privateSide)
-    await only()
   },
 }
 
@@ -704,8 +699,8 @@ export const OnStoreCredit: Story = {
 }
 
 /**
- * Their payment is still being confirmed after 30 seconds: the pay popup closes, the Worker's words are in the toast, and
- * the booking read again offers no change until it is done.
+ * Their payment is still being confirmed after 30 seconds: the pay popup closes, the Worker's words are in the gold toast
+ * (WQ249), and the booking read again offers no change until it is done.
  */
 export const StillConfirming: Story = {
   name: 'Its payment is still being confirmed (not drawn)',
@@ -718,6 +713,7 @@ export const StillConfirming: Story = {
     const pay = await paying(canvasElement)
     await userEvent.click(within(pay).getByRole('button', { name: 'Pay £5' }))
     await expect(await canvas.findByRole('status')).toHaveTextContent(CHANGE_CONFIRMING.message ?? '')
+    await expect(canvasElement.querySelector('[data-toast="info"]')).toHaveTextContent(CHANGE_CONFIRMING.message ?? '')
     await waitFor(() => expect(noteOf(canvasElement)).toContain('A payment for this booking is still being confirmed.'))
     await gone(pay)
     await expect(canvas.queryByRole('button', { name: 'Move Booking' })).toBeNull()

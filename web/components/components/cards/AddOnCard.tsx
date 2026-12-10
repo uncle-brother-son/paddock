@@ -14,7 +14,7 @@ type AddOnCardProps = {
   /** How many are chosen: none shows "Add", any shows the stepper. */
   quantity: number
   onQuantity: (quantity: number) => void
-  /** W92l: the most of it that can be chosen, when it isn't the booking panel's (a booking's own changes take fewer). */
+  /** W92l: the most of it that can be chosen: the booking panel's unless said (a booking's own changes have theirs). */
   most?: number
 }
 

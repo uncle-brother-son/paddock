@@ -1,6 +1,25 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type Stripe from 'stripe'
-import type { BagQuoteOutput, WebsiteOrderOutput, WebsiteOrderRefusalDetails, WebsiteSettleOutput } from '@/contracts'
+import type {
+  BagQuoteOutput,
+  BookingAddOnsQuote,
+  BookingChangeOutput,
+  BookingGuestQuote,
+  BookingMoveQuote,
+  BookingSettleQuote,
+  PlaceOrderInput,
+  WebsiteOrderOutput,
+  WebsiteOrderRefusalDetails,
+  WebsiteSettleOutput,
+} from '@/contracts'
+import { POST as addOnsRoute } from '@/app/api/v1/customer/bookings/[bookingId]/addons/route'
+import { POST as addOnsQuoteRoute } from '@/app/api/v1/customer/bookings/[bookingId]/addons/quote/route'
+import { POST as guestPressRoute } from '@/app/api/v1/customer/bookings/[bookingId]/guests/route'
+import { POST as guestQuoteRoute } from '@/app/api/v1/customer/bookings/[bookingId]/guests/quote/route'
+import { POST as moveRoute } from '@/app/api/v1/customer/bookings/[bookingId]/move/route'
+import { POST as moveQuoteRoute } from '@/app/api/v1/customer/bookings/[bookingId]/move/quote/route'
+import { POST as settleChangeRoute } from '@/app/api/v1/customer/bookings/[bookingId]/settle/route'
+import { POST as settleChangeQuoteRoute } from '@/app/api/v1/customer/bookings/[bookingId]/settle/quote/route'
 import { POST as customerOrderRoute } from '@/app/api/v1/customer/orders/route'
 import { POST as customerSettleRoute } from '@/app/api/v1/customer/orders/[orderId]/settle/route'
 import { POST as customerQuoteRoute } from '@/app/api/v1/customer/bag-quote/route'
@@ -10,21 +29,28 @@ import { POST as guestSettleRoute } from '@/app/api/v1/shop/orders/[orderId]/set
 import { POST as publicQuoteRoute } from '@/app/api/v1/shop/bag-quote/route'
 import { dispatchStripeEvent, type RpcClient } from '@/app/api/stripe/webhook/dispatch'
 import type { Db } from '@/server/db'
+import { ApiError } from '@/server/http/errors'
 import { redactForLog } from '@/server/http/log'
 import { signLinkToken } from '@/server/http/link-token'
+import { addGuestToBooking } from '@/server/rules/bookings/add-guest'
 import { getBookingDetail } from '@/server/rules/bookings/admin'
 import { setStatus } from '@/server/rules/bookings/edits'
 import { WEBSITE_PAYMENT_OPEN_MESSAGE } from '@/server/rules/bookings/failure-messages'
+import { moveBooking } from '@/server/rules/bookings/move'
 import { CUSTOMER_CANCEL_WORDS } from '@/server/rules/customer/cancel-words'
 import { quoteCustomerBookingCancel } from '@/server/rules/customer/cancels'
+import { finishPayment, ON_A_CARD, payingAs, paymentOf, post as postChange, refusalOf, type Answer as ChangeAnswer } from '@/server/rules/testing/customer-changes'
 import { insert } from '@/server/rules/testing/database'
 import { ID, seed, whileFailing } from '@/server/rules/testing/replay/scenarios'
+import { BOOKING_KINDS_ON } from '@/server/rules/testing/sweep/booking-presses'
 import { startReplay, type ReplayEnvironment } from '@/server/rules/testing/sweep/run'
 import { FakeStripe, fakeStripeErrors } from '@/server/stripe/fake'
 import { deleteMadeStripeCustomers } from './made-customer-stripe'
 import { BAG_WORDS } from './bag-words'
 import { closeStuckItem } from './close-stuck'
+import { ORDER_STILL_PROCESSING_MESSAGE } from './failure-messages'
 import { WEBSITE_COUPON_NAME } from './membership'
+import { placeOrder } from './place-order'
 import { reconcile } from './reconcile'
 import { STUCK_WORDS, stuckList, WEBSITE_STUCK_NOTE } from './stuck-list'
 import { undoOrder } from './undo-order'
@@ -1912,5 +1938,293 @@ describe("W93d (WQ231): a physical gift card takes only its type's amounts on sa
       { fulfillment_method: 'digital', value: '25.00' },
       { fulfillment_method: 'pickup', value: '60.00' },
     ])
+  })
+})
+
+// W92lmn2 (the W92lmn review's S1 and O1): T1 writes a bought pass, and a bought membership the order draws on, before it
+// is paid for, so everything that reads only `active` counted it: free add-ons, member prices, store credit back, a second
+// order covered by it. Then the declined order couldn't be undone, as something else named it. Each test has a customer of
+// its own, so one that fails leaves nothing held for the next.
+describe('W92lmn2: an order still being paid for holds the membership or pass it is buying', () => {
+  const HERD = '10000000-0000-4000-8000-0000000089b0'
+  const PEAK = ['10000000-0000-4000-8000-000000008a01', '10000000-0000-4000-8000-000000008a02'] as const
+  const STILL_PAYING = ['CONFLICT', 'order_still_processing', WEBSITE_WORDS.order_still_processing]
+  const STILL_PROCESSING = ['CONFLICT', 'order_still_processing', ORDER_STILL_PROCESSING_MESSAGE]
+  const agreed = { terms: true, safety: true }
+  const TWO_TOWELS = [{ addOn: 'towel', quantity: 2 }]
+  const person = (n: number, first: string) => ({ auth: `33000000-0000-4000-8000-00000000c20${n}`, id: `10000000-0000-4000-8000-00000000c20${n}`, first, name: `${first} New` })
+  type Person = ReturnType<typeof person>
+  const ANN = person(1, 'Ann')
+  const BEN = person(2, 'Ben')
+  const CAT = person(3, 'Cat')
+  const DAN = person(4, 'Dan')
+  const EVE = person(5, 'Eve')
+  const FAY = person(6, 'Fay')
+  const GUS = person(7, 'Gus')
+  const HAL = person(8, 'Hal')
+  const IVY = person(9, 'Ivy')
+  const JOY = person(0, 'Joy')
+
+  beforeAll(async () => {
+    const people = [ANN, BEN, CAT, DAN, EVE, FAY, GUS, HAL, IVY, JOY]
+    await environment.database.pg.exec(`RESET ROLE; INSERT INTO auth.users (id) VALUES ${people.map((one) => `('${one.auth}')`).join(', ')}; SET ROLE paddock_worker;`)
+    for (const one of people) {
+      await insert(db, 'customers', { id: one.id, first_name: one.first, last_name: 'New', email: `${one.first.toLowerCase()}.new@example.test`, auth_user_id: one.auth })
+    }
+    await insert(db, 'membership_plans', {
+      id: HERD,
+      name: 'Core Herd',
+      level: 'core',
+      sessions_included: 4,
+      addons_included: 2,
+      price_monthly: '45.00',
+      price_yearly: '450.00',
+      stripe_product_id: 'prod_herd2',
+      stripe_price_id: 'price_herd2_monthly',
+      stripe_price_id_yearly: 'price_herd2_yearly',
+      sanity_plan_id: 'herd-plan-2',
+    })
+    stripe.addPrice('price_herd2_monthly', 4500, 'month')
+    stripe.addPrice('price_herd2_yearly', 45000, 'year')
+    // Peak: £25.50, and £21.68 (15% less) for a Core member's own place.
+    for (const [id, date] of [
+      [PEAK[0], '2026-12-20'],
+      [PEAK[1], '2026-12-21'],
+    ] as const) {
+      await insert(db, 'sessions', { id, service_type_id: ID.serviceType, type: 'public', capacity: 10, band_id: ID.peakBand, start_time: `${date} 18:00:00+00`, end_time: `${date} 19:00:00+00` })
+    }
+  })
+
+  // --- The customer's own presses, through their routes
+
+  /** The person's own place at a session. */
+  const at = (who: Person, session: string, extra: Record<string, unknown> = {}) => booking(session, 1, { guests: [you(who.name)], ...extra })
+  const quoteAdds = (who: Person, bookingId: string) =>
+    postChange<BookingAddOnsQuote>(addOnsQuoteRoute, `/api/v1/customer/bookings/${bookingId}/addons/quote`, { bookingId }, { addOns: TWO_TOWELS, pay: ON_A_CARD }, { as: who.auth })
+  const sendAdds = (who: Person, bookingId: string, quoted: BookingAddOnsQuote) =>
+    postChange<BookingChangeOutput>(addOnsRoute, `/api/v1/customer/bookings/${bookingId}/addons`, { bookingId }, { addOns: TWO_TOWELS, credits: quoted.credits, pay: payingAs(quoted) }, { as: who.auth, key: crypto.randomUUID() })
+  const quoteMove = (who: Person, bookingId: string) =>
+    postChange<BookingMoveQuote>(moveQuoteRoute, `/api/v1/customer/bookings/${bookingId}/move/quote`, { bookingId }, { session: PEAK[1], pay: ON_A_CARD }, { as: who.auth })
+  const sendMove = (who: Person, bookingId: string, quoted: BookingMoveQuote) =>
+    postChange<BookingChangeOutput>(
+      moveRoute,
+      `/api/v1/customer/bookings/${bookingId}/move`,
+      { bookingId },
+      { session: PEAK[1], storeCreditBack: quoted.storeCreditBack, credit: quoted.credit, pay: payingAs(quoted) },
+      { as: who.auth, key: crypto.randomUUID() }
+    )
+  const quoteGuest = (who: Person, bookingId: string) =>
+    postChange<BookingGuestQuote>(guestQuoteRoute, `/api/v1/customer/bookings/${bookingId}/guests/quote`, { bookingId }, { pay: ON_A_CARD }, { as: who.auth })
+  const sendGuest = (who: Person, bookingId: string, quoted: BookingGuestQuote) =>
+    postChange<BookingChangeOutput>(
+      guestPressRoute,
+      `/api/v1/customer/bookings/${bookingId}/guests`,
+      { bookingId },
+      { name: 'Gil Guest', email: 'gil@example.test', over18: true, pay: payingAs(quoted) },
+      { as: who.auth, key: crypto.randomUUID() }
+    )
+  const told = (answer: ChangeAnswer<unknown>) => {
+    const said = refusalOf(answer)
+    return [said.code, said.reason, said.message]
+  }
+  const figuresOf = (answer: ChangeAnswer<BookingAddOnsQuote>) => [answer.body.data?.credits, answer.body.data?.pay.toPay]
+
+  /** An order placed and paid for by card; its booking. */
+  async function paid(body: Record<string, unknown>, as: string): Promise<string> {
+    const order = await placed({ agreed, ...body }, as)
+    stripe.confirmCardPayment(order.payment?.paymentIntentId as string)
+    expect((await settle(order.orderId, as)).body.data?.status).toBe('paid')
+    return bookingOf(order.orderId)
+  }
+  /** The card declined, and the page asking how it ended: the order is put back whole, what it was buying with it. */
+  async function declined(order: WebsiteOrderOutput, who: Pick<Person, 'auth' | 'id'>): Promise<void> {
+    const unpaid = (table: 'customer_memberships' | 'customer_session_passes') =>
+      count(`SELECT 1 FROM ${table} t JOIN order_line_items l ON l.id = t.order_line_item_id WHERE t.customer_id = $1 AND l.order_id = $2`, [who.id, order.orderId])
+    stripe.declineCardPayment(order.payment?.paymentIntentId as string)
+    expect((await settle(order.orderId, who.auth)).body.data?.status).toBe('not_paid')
+    expect(await orderOf(order.orderId)).toBeUndefined()
+    expect([await unpaid('customer_memberships'), await unpaid('customer_session_passes')]).toEqual([0, 0])
+  }
+  /** A yearly Herd membership (£450) with a session on it, left at the card: written `active`, with 4 session credits and 2 add-on credits. */
+  const heldMembership = (who: Person, session: string) =>
+    placed({ bookings: [at(who, session)], membership: { membershipPlan: 'herd-plan-2', billing: 'yearly' }, buyer: { dateOfBirth: '1990-01-01' }, agreed: { ...agreed, membership: true } }, who.auth)
+  const membershipOf = async (who: Person): Promise<string> => (await db.query<{ id: string }>('SELECT id FROM customer_memberships WHERE customer_id = $1', [who.id]))[0]?.id as string
+
+  // --- The desk's presses, as its rules are called
+
+  const desk = () => ({ actor: { type: 'staff' as const, id: ID.staff }, requestId: crypto.randomUUID() })
+  const deskAdds = () => ({ ...desk(), canManagePricing: true, switchValue: BOOKING_KINDS_ON })
+  const deskMoves = () => ({ ...desk(), canIssueRefunds: true })
+  /** What a press at the desk was refused with (its code, its reason and the words staff see), or `done`. */
+  async function toldAtTheDesk(press: () => Promise<unknown>): Promise<unknown> {
+    try {
+      await press()
+      return 'done'
+    } catch (err) {
+      if (err instanceof ApiError) return [err.code, (err.details as { reason?: string } | undefined)?.reason, err.message]
+      throw err
+    }
+  }
+  /** A New Order for one at a session: on the membership's credit, or paid in cash. */
+  const deskOrder = (who: Person, sessionId: string, pay: { membershipId: string } | { cash: number }): PlaceOrderInput => ({
+    customerId: who.id,
+    booking: {
+      sessionId,
+      guests: [{ name: who.name, email: `${who.first.toLowerCase()}.new@example.test`, dateOfBirth: '1990-01-01' }],
+      ...('cash' in pay ? { redemptionSource: 'paid' as const } : { redemptionSource: 'membership_credit' as const, membershipId: pay.membershipId }),
+    },
+    ...('cash' in pay ? { payment: { method: 'cash' as const }, confirmed: { toCollect: pay.cash } } : { payment: {} }),
+  })
+
+  it('S1: their changes are refused, at the price and at the press, with nothing written; declined, the order is undone and the prices are as they were', async () => {
+    const own = await paid({ bookings: [at(ANN, day(1))] }, ANN.auth)
+    const peak = await paid({ bookings: [at(ANN, PEAK[0])] }, ANN.auth)
+    const another = await paid({ bookings: [at(JOY, day(1))] }, JOY.auth)
+    const adds = await quoteAdds(ANN, own)
+    const move = await quoteMove(ANN, peak)
+    const bring = await quoteGuest(ANN, own)
+    expect([figuresOf(adds), move.body.data?.storeCreditBack, bring.body.data?.pay.toPay]).toEqual([[0, '10.00'], '0.00', '20.00'])
+
+    const order = await heldMembership(ANN, day(2))
+    expect(told(await quoteAdds(ANN, own))).toEqual(STILL_PAYING)
+    expect(told(await quoteMove(ANN, peak))).toEqual(STILL_PAYING)
+    expect(told(await quoteGuest(ANN, own))).toEqual(STILL_PAYING)
+    // Pages opened before the checkout was started, with the figures they showed.
+    expect(told(await sendAdds(ANN, own, adds.body.data as BookingAddOnsQuote))).toEqual(STILL_PAYING)
+    expect(told(await sendMove(ANN, peak, move.body.data as BookingMoveQuote))).toEqual(STILL_PAYING)
+    expect(told(await sendGuest(ANN, own, bring.body.data as BookingGuestQuote))).toEqual(STILL_PAYING)
+    // Nobody else's change waits for her order. Hers do however old it is: it is only over once it is paid for or undone.
+    expect(figuresOf(await quoteAdds(JOY, another))).toEqual([0, '10.00'])
+    await db.query("UPDATE orders SET created_at = created_at - interval '3 hours' WHERE id = $1", [order.orderId])
+    expect(told(await quoteAdds(ANN, own))).toEqual(STILL_PAYING)
+    expect(await count('SELECT 1 FROM addon_order_lines WHERE booking_id = $1', [own])).toBe(0)
+    expect(await count('SELECT 1 FROM pending_reader_payments WHERE record_id = $1 OR record_id = $2', [own, peak])).toBe(0)
+
+    await declined(order, ANN)
+    expect([figuresOf(await quoteAdds(ANN, own)), (await quoteMove(ANN, peak)).body.data?.storeCreditBack]).toEqual([[0, '10.00'], '0.00'])
+  })
+
+  it('S1: a Payment needed booking of theirs can still be paid for meanwhile, at the price kept on their place; declined, the order is still undone', async () => {
+    const own = await paid({ bookings: [at(IVY, day(11))] }, IVY.auth)
+    // As the lapse sweep leaves one: on the credit of a membership that has ended, waiting to be paid for.
+    await db.query("UPDATE bookings SET status = 'payment_needed', redemption_source = 'membership_credit', price_paid = 0, payment_due_by = now() + interval '2 days' WHERE id = $1", [own])
+    const order = await heldMembership(IVY, day(12))
+    const quoted = await postChange<BookingSettleQuote>(settleChangeQuoteRoute, `/api/v1/customer/bookings/${own}/settle/quote`, { bookingId: own }, { pay: ON_A_CARD }, { as: IVY.auth })
+    expect([quoted.body.data?.price, quoted.body.data?.pay.toPay]).toEqual(['20.00', '20.00'])
+    const payment = paymentOf(
+      await postChange<BookingChangeOutput>(settleChangeRoute, `/api/v1/customer/bookings/${own}/settle`, { bookingId: own }, { pay: payingAs(quoted.body.data as BookingSettleQuote) }, { as: IVY.auth, key: crypto.randomUUID() })
+    )
+    stripe.confirmCardPayment(payment.paymentIntentId)
+    expect((await finishPayment(payment.pendingId, IVY.auth)).body.data?.status).toBe('paid')
+    expect(await db.query('SELECT status, redemption_source, price_paid::text AS price FROM bookings WHERE id = $1', [own])).toEqual([{ status: 'confirmed', redemption_source: 'paid', price: '20.00' }])
+    await declined(order, IVY)
+  })
+
+  it('O1: a second order its credits would cover (£0.00) is refused at Pay, with nothing written; declined, the first is undone', async () => {
+    const order = await heldMembership(BEN, day(3))
+    const second = { bookings: [at(BEN, day(4), { addOns: TWO_TOWELS }), at(BEN, day(5))] }
+    expect((await quote(second, BEN.auth)).checkout?.toPay).toBe('0.00')
+    const answer = await pay(second, BEN.auth)
+    expect([answer.status, answer.body.error?.details?.reason, answer.body.error?.message]).toEqual([409, 'order_still_processing', WEBSITE_WORDS.order_still_processing])
+    expect(await count('SELECT 1 FROM orders WHERE customer_id = $1', [BEN.id])).toBe(1)
+    await declined(order, BEN)
+  })
+
+  it('O1: the same on an unpaid pass; and their changes are refused while it is unpaid; paid for, it covers that second order', async () => {
+    const own = await paid({ bookings: [at(CAT, day(9))] }, CAT.auth)
+    const withAPass = { bookings: [at(CAT, day(6))], sessionPass: { sessionPass: 'five-pass' }, buyer: { dateOfBirth: '1990-01-01' }, agreed }
+    const order = await placed(withAPass, CAT.auth)
+    const second = { bookings: [at(CAT, day(7)), at(CAT, day(8))] }
+    expect((await quote(second, CAT.auth)).checkout?.toPay).toBe('0.00')
+    const answer = await pay(second, CAT.auth)
+    expect([answer.status, answer.body.error?.details?.reason]).toEqual([409, 'order_still_processing'])
+    expect(await count("SELECT 1 FROM orders WHERE customer_id = $1 AND payment_status = 'pending'", [CAT.id])).toBe(1)
+    expect(told(await quoteAdds(CAT, own))).toEqual(STILL_PAYING)
+    await declined(order, CAT)
+    expect(figuresOf(await quoteAdds(CAT, own))).toEqual([0, '10.00'])
+
+    await paid(withAPass, CAT.auth)
+    expect((await pay(second, CAT.auth)).body.data?.status).toBe('paid')
+    expect(await db.query('SELECT sessions_remaining AS left FROM customer_session_passes WHERE customer_id = $1', [CAT.id])).toEqual([{ left: 2 }])
+    expect(figuresOf(await quoteAdds(CAT, own))).toEqual([0, '10.00'])
+  })
+
+  it('an unpaid order that buys neither stops no change, and no order on credits already paid for', async () => {
+    const own = await paid({ bookings: [at(DAN, day(9))] }, DAN.auth)
+    const ordinary = await placed({ bookings: [at(DAN, day(10))], agreed }, DAN.auth)
+    expect(figuresOf(await quoteAdds(DAN, own))).toEqual([0, '10.00'])
+    expect(await toldAtTheDesk(() => placeOrder(db, deskOrder(DAN, PEAK[0], { cash: 25.5 }), desk()))).toBe('done')
+    await declined(ordinary, DAN)
+    // Mo's membership was paid for long ago: a guest to pay for is held, and a session on Mo's credits is still placed.
+    const withGuest = await placed({ bookings: [booking(day(11), 2, { guests: [you('Mo Member'), guest('Guest Test')] })], agreed }, MO)
+    expect(withGuest.status).toBe('pending_payment')
+    const covered = await placed({ bookings: [booking(day(12), 1, { guests: [you('Mo Member')] })], agreed }, MO)
+    expect(covered.status).toBe('paid')
+    await declined(withGuest, { auth: MO, id: ID.member })
+  })
+
+  it('paid for, the membership is theirs: the same change uses its credits, and so does the desk', async () => {
+    const own = await paid({ bookings: [at(EVE, day(13))] }, EVE.auth)
+    const order = await heldMembership(EVE, day(14))
+    stripe.confirmCardPayment(order.payment?.paymentIntentId as string)
+    expect((await settle(order.orderId, EVE.auth)).body.data?.status).toBe('paid')
+    const adds = await quoteAdds(EVE, own)
+    expect(figuresOf(adds)).toEqual([2, '0.00'])
+    expect((await sendAdds(EVE, own, adds.body.data as BookingAddOnsQuote)).body.data).toEqual({ bookingId: own, payment: null })
+    const theirs = await membershipOf(EVE)
+    expect(await toldAtTheDesk(() => placeOrder(db, deskOrder(EVE, day(15), { membershipId: theirs }), desk()))).toBe('done')
+  })
+
+  it('the desk, New Order: refused meanwhile in the words staff know, on its credit or in cash at its price; declined, the order is undone and the price is the ordinary one', async () => {
+    const order = await heldMembership(FAY, day(16))
+    const held = await membershipOf(FAY)
+    const refused = ['VALIDATION', 'order_still_processing', ORDER_STILL_PROCESSING_MESSAGE]
+    expect(await toldAtTheDesk(() => placeOrder(db, deskOrder(FAY, day(17), { membershipId: held }), desk()))).toEqual(refused)
+    expect(await toldAtTheDesk(() => placeOrder(db, deskOrder(FAY, PEAK[0], { cash: 21.68 }), desk()))).toEqual(refused)
+    expect(await count('SELECT 1 FROM orders WHERE customer_id = $1', [FAY.id])).toBe(1)
+    await declined(order, FAY)
+    expect(await toldAtTheDesk(() => placeOrder(db, deskOrder(FAY, PEAK[0], { cash: 25.5 }), desk()))).toBe('done')
+  })
+
+  it("the desk, a booking they have: no add-ons on its credits or at its price, and no move, meanwhile; a guest on their own, whose price never looks at it, is still added", async () => {
+    const own = await paid({ bookings: [at(GUS, day(18))] }, GUS.auth)
+    const peak = await paid({ bookings: [at(GUS, PEAK[0])] }, GUS.auth)
+    const robe = { addons: [{ addonId: ID.robe, quantity: 1, redemptionSource: 'paid' as const }] }
+    const robeQuote = async () => (await addGuestToBooking(db, own, robe, deskAdds())).priceImpact?.amountDue
+    expect(await robeQuote()).toBe(10)
+
+    const order = await heldMembership(GUS, day(19))
+    const onItsCredits = { addons: [{ addonId: ID.addon, quantity: 2, redemptionSource: 'membership_credit' as const, membershipId: await membershipOf(GUS) }] }
+    const atItsPrice = { ...robe, payment: { method: 'cash' as const }, figures: { amountDue: 8, toCollect: 8 } }
+    for (const input of [robe, onItsCredits, atItsPrice]) expect(await toldAtTheDesk(() => addGuestToBooking(db, own, input, deskAdds()))).toEqual(STILL_PROCESSING)
+    expect(await count('SELECT 1 FROM addon_order_lines WHERE booking_id = $1', [own])).toBe(0)
+    const theirGuest = { guestName: 'Gil Guest', guestsOver18Confirmed: true, payment: { method: 'cash' as const }, figures: { amountDue: 20, toCollect: 20 } }
+    expect((await addGuestToBooking(db, own, theirGuest, deskAdds())).added).toBe(true)
+
+    // The dialog's price says why it can't be pressed; a press from a dialog opened before is refused the same.
+    expect((await moveBooking(db, peak, { newSessionId: PEAK[1] }, deskMoves())).quote?.blocked).toEqual({ reason: 'order_still_processing', message: ORDER_STILL_PROCESSING_MESSAGE })
+    for (const figures of [{ amountDue: 0 }, { amountDue: -3.82 }]) {
+      expect(await toldAtTheDesk(() => moveBooking(db, peak, { newSessionId: PEAK[1], confirmed: true, figures, refundMethod: 'credit' }, deskMoves()))).toEqual(STILL_PROCESSING)
+    }
+
+    await declined(order, GUS)
+    expect(await robeQuote()).toBe(10)
+    expect((await moveBooking(db, peak, { newSessionId: PEAK[1] }, deskMoves())).quote).toMatchObject({ blocked: null, priceImpact: { amountDue: 0 } })
+    expect(await toldAtTheDesk(() => moveBooking(db, peak, { newSessionId: PEAK[1], confirmed: true, figures: { amountDue: 0 } }, deskMoves()))).toBe('done')
+  })
+
+  it("the same while the desk's own reader takes the payment: their order and their change wait for it", async () => {
+    const own = await paid({ bookings: [at(HAL, day(20))] }, HAL.auth)
+    const selling: PlaceOrderInput = {
+      customerId: HAL.id,
+      membershipPlanId: HERD,
+      membershipBillingFrequency: 'yearly',
+      booking: { sessionId: day(21), guests: [{ name: HAL.name, email: 'hal.new@example.test', dateOfBirth: '1990-01-01' }], redemptionSource: 'buy_new_membership' },
+      payment: { method: 'reader', readerSaveCard: true },
+      confirmed: { toCollect: 450 },
+    }
+    expect((await placeOrder(db, selling, { ...desk(), stripe: () => stripe })).status).toBe('pending_reader')
+    expect((await pay({ bookings: [at(HAL, day(22))] }, HAL.auth)).body.error?.details?.reason).toBe('order_still_processing')
+    expect(told(await quoteAdds(HAL, own))).toEqual(STILL_PAYING)
   })
 })

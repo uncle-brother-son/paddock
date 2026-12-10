@@ -641,9 +641,10 @@ export const moveBookingRouteInputSchema = moveBookingInputSchema.extend(booking
 
 /**
  * W24: the Move dialog's figures (its first call): the old `priceImpact`, and, new, what a press would be refused with
- * now (`blocked`: a payment still being taken, or a refund still being checked; the dialog shows the words and holds
- * Confirm), and for a cheaper move where the refund can go (Q37: the card whenever card money is left; `refundParts`:
- * what the card(s) that paid can take, the rest to store credit). A read: never gated by the switch.
+ * now (`blocked`: a payment still being taken, a refund still being checked, or (W92lmn2) an order of the customer's
+ * still being paid for that holds a membership or pass it is buying; the dialog shows the words and holds Confirm), and
+ * for a cheaper move where the refund can go (Q37: the card whenever card money is left; `refundParts`: what the card(s)
+ * that paid can take, the rest to store credit). A read: never gated by the switch.
  */
 export const moveQuoteSchema = z.object({
   priceImpact: movePriceImpactSchema,

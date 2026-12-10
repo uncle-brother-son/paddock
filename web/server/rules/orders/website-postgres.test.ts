@@ -4,6 +4,8 @@ import type { CustomerOrderInput, GuestOrderInput, PlaceOrderInput, WebsiteOrder
 import { POST as guestOrderRoute } from '@/app/api/v1/shop/orders/route'
 import type { Db } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
+import { addGuestToBooking } from '@/server/rules/bookings/add-guest'
+import { moveBooking } from '@/server/rules/bookings/move'
 import { adjustMembershipCredits } from '@/server/rules/memberships/credits'
 import { fixtures, insert } from '@/server/rules/testing/database'
 import { deferred, makeRace, Refused, type Race } from '@/server/rules/testing/race'
@@ -585,5 +587,157 @@ describe('W89d: a membership the page, the notice and reconcile reach at once', 
     expect(result.first).toHaveProperty('won')
     expect(result.second).toMatchObject({ refused: { reason: 'order_still_processing' } })
     expect(await ordersFor(customer)).toBe(1)
+  })
+})
+
+// W92lmn2 (the W92lmn review's S1 and O1): the membership a checkout is buying is in the database, unpaid, from its T1 on.
+// Whatever would draw on it waits for the customer's row, which T1 takes first, then finds it unpaid and is refused. So
+// nothing else ever names it, and the checkout's undo can always take it away.
+describe('W92lmn2: a membership being bought, and what would draw on it, at once', () => {
+  let towel: string
+  beforeAll(async () => {
+    await fixtures.plan(first, {
+      name: 'Race Herd',
+      level: 'core',
+      sessions_included: 4,
+      addons_included: 2,
+      price_monthly: '45.00',
+      price_yearly: '450.00',
+      stripe_price_id: 'price_w92lmn2_race',
+      stripe_price_id_yearly: 'price_w92lmn2_race_yearly',
+      sanity_plan_id: 'race-herd',
+    })
+    stripe.addPrice('price_w92lmn2_race_yearly', 45000, 'year')
+    towel = (await first.query<{ id: string }>("SELECT id FROM addons WHERE sku = 'TOWEL'"))[0]?.id as string
+  })
+
+  interface Booked {
+    customer: string
+    bookingId: string
+  }
+  type Press = (db: Db) => Promise<unknown>
+
+  /** A customer with a paid £20 booking and £20 of store credit, and no membership. */
+  async function booked(): Promise<Booked> {
+    const customer = await fixtures.customer(first, { store_credit_balance: '20' })
+    const placed = await website(first, customerOrder([await session()], twenty), { kind: 'customer', customerId: customer })
+    stripe.confirmCardPayment(placed.payment?.paymentIntentId as string)
+    await settleWebsiteOrder(first, stripe, placed.orderId, { actor: system, requestId: 'w92lmn2-race-paid', caller: 'page' })
+    const [row] = await first.query<{ booking_id: string }>("SELECT booking_id FROM order_line_items WHERE order_id = $1 AND item_type = 'booking'", [placed.orderId])
+    return { customer, bookingId: row?.booking_id as string }
+  }
+  /** The checkout: a yearly Herd membership (£450) with a session on it, written with 4 session credits and 2 add-on credits. */
+  const checkout = async ({ customer }: Booked): Promise<(db: Db) => Promise<WebsiteOrderOutput>> => {
+    const sessionId = await session()
+    const order = {
+      ...customerOrder([sessionId], { amountDue: '450.00', toPay: '450.00' }),
+      membership: { membershipPlan: 'race-herd', billing: 'yearly' },
+      buyer: { dateOfBirth: '1990-01-01' },
+      agreed: { terms: true, safety: true, membership: true },
+    } as CustomerOrderInput
+    return (db) => website(db, order, { kind: 'customer', customerId: customer })
+  }
+  /** A press on the booking, its refusal turned into the race's Refused. */
+  async function change(press: Promise<unknown>): Promise<unknown> {
+    try {
+      return await press
+    } catch (err) {
+      const reason = websiteReason(err)
+      if (reason) throw new Refused(reason)
+      throw err
+    }
+  }
+  /** Two £5 towels on the booking, paid with store credit: what a page showed before the membership was bought. */
+  const adds = ({ customer, bookingId }: Booked, by: 'customer' | 'staff'): Press => (db) =>
+    change(
+      addGuestToBooking(
+        db,
+        bookingId,
+        { addons: [{ addonId: towel, quantity: 2, redemptionSource: 'paid' }], payment: { storeCredit: { amount: 10 } }, figures: { amountDue: 10, toCollect: 0 } },
+        {
+          actor: by === 'customer' ? { type: 'customer', id: customer } : { type: 'staff', id: staffId },
+          requestId: crypto.randomUUID(),
+          canManagePricing: false,
+          switchValue: 'website_flows,booking_changes',
+          stripe: () => stripe,
+        }
+      )
+    )
+  const secondOrder = async ({ customer }: Booked): Promise<Press> => {
+    const days = [await session(), await session()]
+    return (db) => website(db, customerOrder(days, nothing), { kind: 'customer', customerId: customer })
+  }
+  const PRESSES: Array<[string, (mine: Booked) => Promise<Press>]> = [
+    ['a second order, its two sessions on its credits (£0.00)', secondOrder],
+    ['add-ons, by the customer', async (mine) => adds(mine, 'customer')],
+    ['add-ons, at the desk', async (mine) => adds(mine, 'staff')],
+    [
+      'a move, at the desk',
+      async ({ bookingId }) => {
+        const newSessionId = await session()
+        return (db) =>
+          change(moveBooking(db, bookingId, { newSessionId, confirmed: true, figures: { amountDue: 0 } }, { actor: { type: 'staff', id: staffId }, requestId: crypto.randomUUID(), canIssueRefunds: true }))
+      },
+    ],
+    [
+      'a New Order in cash, at the desk',
+      async ({ customer }) => {
+        const order = staffOrder(customer, [await session()])
+        return (db) => staff(db, order)
+      },
+    ],
+  ]
+
+  const membershipsOf = (customer: string) => count('SELECT count(*)::int AS n FROM customer_memberships WHERE customer_id = $1', [customer])
+  /** The checkout's card declined: its order goes, and the membership with it. */
+  async function undoneWhole({ customer }: Booked, orderId: string): Promise<void> {
+    expect(await membershipsOf(customer)).toBe(1)
+    expect(await undoOrder(first, orderId, { actor: system, requestId: 'w92lmn2-race-undo', why: 'A test: the card was declined.' })).toMatchObject({ undone: true })
+    expect(await membershipsOf(customer)).toBe(0)
+  }
+
+  it.each(PRESSES)('the checkout first, then %s: it waits for the customer, then is refused, and the checkout is undone whole', async (_name, prepare) => {
+    const mine = await booked()
+    const buy = await checkout(mine)
+    const press = await prepare(mine)
+    const result = await race<unknown>((_tx, who) => (who === 'first' ? buy(first) : press(second)), 'commit', 'customers')
+    expect(result.second).toMatchObject({ refused: { reason: 'order_still_processing' } })
+    expect([await ordersFor(mine.customer), await count('SELECT count(*)::int AS n FROM addon_order_lines WHERE booking_id = $1', [mine.bookingId])]).toEqual([2, 0])
+    await undoneWhole(mine, (result.first as { won: WebsiteOrderOutput }).won.orderId)
+  })
+
+  it('add-ons first, then the checkout: the add-ons are theirs at the ordinary price, and the checkout waits, goes ahead and can still be undone', async () => {
+    const mine = await booked()
+    const buy = await checkout(mine)
+    const press = adds(mine, 'customer')
+    const result = await race<unknown>((_tx, who) => (who === 'first' ? press(first) : buy(second)), 'commit', 'customers')
+    expect(result.first).toMatchObject({ won: { added: true } })
+    expect(await first.query('SELECT quantity, price_at_purchase::text AS price, redeemed_membership_id FROM addon_order_lines WHERE booking_id = $1', [mine.bookingId])).toEqual([{ quantity: 2, price: '5.00', redeemed_membership_id: null }])
+    await undoneWhole(mine, (result.second as { won: WebsiteOrderOutput }).won.orderId)
+  })
+
+  it('free-running, 20 rounds: the checkout, the second order and the add-ons at once: never a free order, never an add-on on its credits, and the checkout always undone whole', async () => {
+    const told: string[] = []
+    const said = async (press: Promise<unknown>): Promise<string> =>
+      press.then(
+        () => 'made',
+        (err: unknown) => {
+          if (err instanceof Refused) return err.reason
+          throw err
+        }
+      )
+    for (let round = 0; round < 20; round += 1) {
+      const mine = await booked()
+      const buy = await checkout(mine)
+      const order = await secondOrder(mine)
+      const [placed, free, added] = await Promise.all([buy(first), said(order(second)), said(adds(mine, 'customer')(third))])
+      // Before the checkout's T1 there is no membership, so two sessions aren't £0.00: the total has changed.
+      expect(['order_still_processing', 'total_changed'], `round ${round}: the second order ${free}`).toContain(free)
+      expect(['order_still_processing', 'made'], `round ${round}: the add-ons ${added}`).toContain(added)
+      expect(await count('SELECT count(*)::int AS n FROM addon_order_lines WHERE booking_id = $1 AND redeemed_membership_id IS NOT NULL', [mine.bookingId])).toBe(0)
+      await undoneWhole(mine, placed.orderId)
+      told.push(`${free}/${added}`)
+    }
+    process.stdout.write(`\nW92lmn2 the checkout, a second order and add-ons at once, free-running: ${JSON.stringify(told)}\n`)
   })
 })

@@ -1052,8 +1052,6 @@ export const ACCOUNT_BOOKING_CHANGE_COPY = {
     const withIt = [...(guests ? ['guests'] : []), ...(addOns ? ['add-ons'] : [])]
     return `${booking}. Choose a new public session.${withIt.length > 0 ? ` Your ${withIt.join(' and ')} move with it.` : ''}`
   },
-  /** Not drawn: in the list's place on the toggle's Private side: only public sessions can be moved to (L-A19). */
-  movePublicOnly: 'You can only move to another public session.',
 
   // --- Move: the popup (1135:10620).
   moveTitle: 'Move booking',
@@ -1107,7 +1105,9 @@ export const ACCOUNT_BOOKING_CHANGE_COPY = {
   payClosedNote: { before: 'The time to pay for this booking online has passed. Please ', link: 'contact us', after: ' if you need help.' },
   payTitle: 'Pay for booking',
   payNote: 'Your booking is confirmed once it’s paid for.',
-  /** The popup's button when nothing is left for a card. */
+  /** The popup's button when nothing is left for a card... */
   payConfirm: 'Pay for booking',
+  /** ...and what a screen reader is told while it is on its way (W92lmn2: nothing about the booking is changing). */
+  payConfirming: 'Confirming your booking',
   bookingPaid: 'Booking confirmed',
 } as const

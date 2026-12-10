@@ -3,13 +3,14 @@ import { POST as addOnsRoute } from '@/app/api/v1/customer/bookings/[bookingId]/
 import { POST as addOnsQuoteRoute } from '@/app/api/v1/customer/bookings/[bookingId]/addons/quote/route'
 import { POST as guestRoute } from '@/app/api/v1/customer/bookings/[bookingId]/guests/route'
 import { POST as guestQuoteRoute } from '@/app/api/v1/customer/bookings/[bookingId]/guests/quote/route'
+import { POST as waiverEmailRoute } from '@/app/api/v1/customer/bookings/guests/[guestId]/waiver-email/route'
 import type { BookingAddOnsQuote, BookingChangeOutput, BookingChangePayAsk, BookingGuestQuote } from '@/contracts'
 import type { Db } from '@/server/db'
 import type { OutboxFilter } from '@/server/rules/email/outbox'
 import { quoteCancel } from '@/server/rules/bookings/cancel'
 import { CODE_WORDS, FIELD_WORDS } from '@/server/rules/orders/checkout-words'
 import { readOrderView } from '@/server/rules/orders/order-view'
-import { dataOf, finishPayment, LOGINS_SQL, MO, ON_A_CARD, payingAs, paymentOf, post, readBooking, refusalOf, ROBE, SAM, seedWithLogins, TOWEL, type Answer, type Press } from '@/server/rules/testing/customer-changes'
+import { CHANGES_ON, dataOf, finishPayment, LOGINS_SQL, MO, ON_A_CARD, payingAs, paymentOf, post, readBooking, refusalOf, ROBE, SAM, seedWithLogins, TOWEL, type Answer, type Press } from '@/server/rules/testing/customer-changes'
 import { ID, memberCredit, mo, paidSeat, sam, tieredPrivatePrices } from '@/server/rules/testing/replay/scenarios'
 import { replay, startReplay, type ReplayEnvironment, type ScenarioContext } from '@/server/rules/testing/sweep/run'
 import { workerSide } from '@/server/rules/testing/sweep/worker'
@@ -801,6 +802,52 @@ describe('the booking’s page while a payment is waiting (the W92k review’s i
       const page = await readBooking(bookingId)
       expect(page).toMatchObject({ paymentOpen: false, offers: everythingOffered, people: 2 })
       expect(page.payments.map((payment) => payment.amount)).toEqual(['20.00', '20.00'])
+    })
+  })
+
+  // W92lmn2 (the W92lmn review's S2): a guest shows on the booking from the press, before their place is paid for. Their
+  // waiver email invites them to a session they may never be on (a refused card takes the place away again), and a place
+  // put back and added again had no limit on it: so none is sent until the payment is done.
+  const beasPlace = async (bookingId: string) => {
+    const place = (await readBooking(bookingId)).places.find((one) => !one.holder)
+    if (!place) throw new Error('Bea has no place on the booking.')
+    return place
+  }
+  const resend = (guestId: string) =>
+    post<{ status: string }>(waiverEmailRoute, `/api/v1/customer/bookings/guests/${guestId}/waiver-email`, { guestId }, {}, { key: crypto.randomUUID(), kinds: `${CHANGES_ON},customer_details` })
+
+  it('W92lmn2: Resend waiver email isn’t offered for a guest until their place is paid for', async () => {
+    await run('page-waiting-waiver', async (context) => {
+      const bookingId = await samsSeat(context)
+      const payment = paymentOf(await addGuest(bookingId))
+      expect(await beasPlace(bookingId)).toMatchObject({ name: 'Bea Guest', email: 'bea@example.com', waiverSigned: false, resendWaiver: false })
+      context.stripe.confirmCardPayment(payment.paymentIntentId)
+      await finishPayment(payment.pendingId)
+      expect(await beasPlace(bookingId)).toMatchObject({ name: 'Bea Guest', waiverSigned: false, resendWaiver: true })
+      // Any other change's payment holds it back too, for a guest paid for long ago: nothing on the page can be pressed.
+      const addOns = paymentOf(await addAddOns(bookingId, [towels(1)]))
+      expect((await beasPlace(bookingId)).resendWaiver).toBe(false)
+      context.stripe.declineCardPayment(addOns.paymentIntentId)
+      await finishPayment(addOns.pendingId)
+      expect((await beasPlace(bookingId)).resendWaiver).toBe(true)
+    })
+  })
+
+  it('W92lmn2: and pressed from a page left open it is refused, with nothing queued or sent; once the guest is paid for, it goes', async () => {
+    await run('press-waiting-waiver', async (context) => {
+      const bookingId = await samsSeat(context)
+      const payment = paymentOf(await addGuest(bookingId))
+      const { guestId } = await beasPlace(bookingId)
+      const asked = sends.asked.length
+      await refusedWith(context.stripe, () => resend(guestId), conflict('payment_open', 'A payment for this booking is still being confirmed. Please check again in 15 minutes.'))
+      expect(sends.asked).toHaveLength(asked)
+      expect(await db.query("SELECT id FROM audit_log WHERE action = 'booking.guest_waiver_emailed'")).toEqual([])
+      context.stripe.confirmCardPayment(payment.paymentIntentId)
+      await finishPayment(payment.pendingId)
+      // Paid for, she is sent the booking's own invite at once (the finish queues it), so the next may go ten minutes on.
+      vi.setSystemTime(Date.now() + 10 * 60_000)
+      expect(dataOf(await resend(guestId))).toEqual({ status: 'sent' })
+      expect((await outbox()).filter((row) => row.kind === 'guest_waiver').map((row) => row.recipient)).toEqual(['bea@example.com', 'bea@example.com'])
     })
   })
 })

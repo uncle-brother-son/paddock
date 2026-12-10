@@ -51,6 +51,8 @@ export type ChangeToPayFor = {
   note: string | null
   /** What the button says, and does, when nothing is left for a card ("Add add-ons"). */
   confirm: string
+  /** What a screen reader is told while that is on its way; left out, "Confirming your change". */
+  confirming?: string
 }
 
 type ChangePayCommon<Answer extends ChangePayAnswer, Agreed> = {
@@ -397,7 +399,7 @@ export function ChangePayStep<Answer extends ChangePayAnswer, Agreed = null>({
   }
 
   const busy = working || asking
-  const busyWords = working ? (cardAsked ? WORDS.paying : WORDS.confirming) : WORDS.checking
+  const busyWords = working ? (cardAsked ? WORDS.paying : (change.confirming ?? WORDS.confirming)) : WORDS.checking
   const shownNotice = notice ?? (walletGone ? PAYMENT_WORDS.walletGone(walletGone === 'apple_pay' ? CHECKOUT_COPY.applePay : CHECKOUT_COPY.googlePay) : null)
 
   return (

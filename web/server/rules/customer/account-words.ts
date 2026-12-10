@@ -10,6 +10,7 @@ import 'server-only'
 import type { ApiErrorCode, CustomerAccountRefusal, CustomerAccountRefusalReason } from '@/contracts'
 import { ApiError } from '@/server/http/errors'
 import { fieldWords } from '@/server/rules/orders/checkout-words'
+import { CUSTOMER_CHANGE_WORDS } from './change-words'
 
 /** A guest's first name, as the Figma toasts name them ("Waiver email sent to Sam"); the whole name when it has one word. */
 export const firstNameOf = (name: string | null | undefined): string => name?.trim().split(/\s+/)[0] || 'your guest'
@@ -26,6 +27,8 @@ export const ACCOUNT_WORDS = {
   bookingCancelled: 'This booking is cancelled, so there is nothing to sign.',
   /** An event's place: cancelled on its own, with its booking, or with the event. */
   placeCancelled: 'This place is cancelled, so there is nothing to sign.',
+  /** W92lmn2: a payment is open on the guest's booking (the words paying for a booking is refused in then). */
+  paymentOpen: CUSTOMER_CHANGE_WORDS.settlePaymentOpen,
   sessionEnded: 'This session has finished, so the waiver can no longer be signed online.',
   eventEnded: 'This event has finished, so the waiver can no longer be signed online.',
   noEmail: (name: string) => `We don’t have an email address for ${name}. They can sign when they arrive.`,

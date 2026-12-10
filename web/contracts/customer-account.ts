@@ -171,8 +171,9 @@ export const customerBookingPlaceSchema = z.strictObject({
   guestId: z.string(),
   /**
    * W92e: whether the page offers Resend waiver email on this place: a guest's (never the booker's own), still to sign,
-   * with an email, on a booking still to come (Upcoming or Payment needed). The page's first cut: the press decides
-   * again under the booking's hold, with L-A10's limits (once in 10 minutes, 5 in a day) and its own words.
+   * with an email, on a booking still to come (Upcoming or Payment needed), W92lmn2: with no payment open on it
+   * (`paymentOpen`: the place may not be paid for yet). The page's first cut: the press decides again under the booking's
+   * hold, with L-A10's limits (once in 10 minutes, 5 in a day) and its own words.
    */
   resendWaiver: z.boolean(),
 })
@@ -787,6 +788,7 @@ export type CustomerResendOutput = z.infer<typeof customerResendOutputSchema>
  * - `own_place`: the booker's own place (they sign as they book; there is no email for it);
  * - `nothing_to_sign`, `cancelled`, `ended`, `no_email`: the waiver email can't go (signed already, or asked nothing; the
  *   booking or place cancelled; the session or event over; no address on the place);
+ * - `payment_open` (W92lmn2): nor while a payment is still being confirmed for the guest's booking;
  * - `sent_recently`, `daily_limit`: L-A10's limits (a waiver email once in 10 minutes and 5 in a day; a gift card 3 in a day);
  * - `not_emailed`, `voided`, `expired`: the gift card is a physical one, or can no longer be used;
  * - `try_again` (W92e4, the W92e3 report's noticed 2): Save details was ended twice by Postgres in a deadlock (another
@@ -805,6 +807,7 @@ export const CUSTOMER_ACCOUNT_REFUSALS = [
   'cancelled',
   'ended',
   'no_email',
+  'payment_open',
   'sent_recently',
   'daily_limit',
   'not_emailed',

@@ -426,8 +426,8 @@ export const BookingNothingOnSale: Story = {
 
 /**
  * Not drawn (the W92k review's item 4): a payment for the booking is still being confirmed. Nothing can be changed until it
- * is done: no Move Booking, Cancel Booking, Add Guest or Add Add-on, and the note says why, alone. The waiver email can
- * still be sent.
+ * is done: no Move Booking, Cancel Booking, Add Guest or Add Add-on, and the note says why, alone. W92lmn2: nor is the
+ * waiver email offered: a guest being paid for may not stay on the booking.
  */
 export const BookingPaymentOpen: Story = {
   name: 'Booking, a payment being confirmed (not drawn)',
@@ -435,7 +435,7 @@ export const BookingPaymentOpen: Story = {
   play: async ({ canvas, canvasElement }) => {
     await canvas.findByRole('heading', { level: 1, name: 'Contrast Therapy' })
     const card = canvasElement.querySelector('[data-booking-detail]') as HTMLElement
-    await expect(within(card).getAllByRole('button').map((press) => press.textContent)).toEqual(['Resend waiver email', 'Add to calendar'])
+    await expect(within(card).getAllByRole('button').map((press) => press.textContent)).toEqual(['Add to calendar'])
     await expect(card.querySelector('[data-detail-note]')).toHaveTextContent(/^A payment for this booking is still being confirmed\. You can change your booking once it’s done, usually within 15 minutes\.$/)
   },
 }

@@ -539,7 +539,9 @@ async function websiteT1(tx: Tx, plan: WebsitePlan, deps: WebsiteOrderDeps, keyL
   // 4. The refusals, each as data, nothing written (T1 rolls back). Q10 first, as staff orders (W89a plan L18). W89d: a
   //    membership counts as something to pay whatever is left for the card (its card is saved for the renewals, and
   //    settle starts its subscription), as a staff saved-card membership does (W13), so two at once can't both be held.
-  if ((pence(toPay) > 0 || membershipSent) && facts.customer?.has_order_processing) throw websiteRefusal('order_still_processing')
+  //    W92lmn2 (the W92lmn review's O1): and any order at all, free or not, while the other holds a membership or pass it
+  //    is buying: this one was priced with it, so it would be covered by what nobody has paid for, and keep it.
+  if (facts.customer?.buying_unpaid || ((pence(toPay) > 0 || membershipSent) && facts.customer?.has_order_processing)) throw websiteRefusal('order_still_processing')
   // W89d (WQ120): read again under the customer's lock (the ids read before T1 asked it too): online, a customer with a
   // live membership can't buy another. A guest's record is new, with none. W89d2 (S1): live is `active` or `past_due`
   // (BAG_EXTRA_SQL), never the basket's own `has_active_membership`, which counts `active` for member prices.

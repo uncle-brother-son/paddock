@@ -135,6 +135,16 @@ async function sessionBooking(customer: string, guests: Guest[], options: { day?
   return { bookingId, guests: ids, orderId }
 }
 
+/** A change's payment still open on the booking (W92k's, or the desk's): its id. */
+const openFlow = (bookingId: string, method: 'website' | 'reader') =>
+  insert(db, 'pending_reader_payments', { flow: 'add_guest', record_id: bookingId, expected_amount: '5.00', snapshot: JSON.stringify({ worker: true, customer_id: bob, description: 'x', method, request_id: 'w92lmn2' }) })
+/** The booking's own website order, still being paid for: its id. */
+async function unpaidOrder(bookingId: string): Promise<string> {
+  const orderId = await insert(db, 'orders', { customer_id: bob, order_total: '20.00', payment_status: 'pending', payment_method: 'card', order_source: 'online', reader_payment: JSON.stringify({ worker: true, method: 'website' }) })
+  await insert(db, 'order_line_items', { order_id: orderId, item_type: 'booking', quantity: 1, unit_price: '20.00', line_total: '20.00', booking_id: bookingId })
+  return orderId
+}
+
 type Attendee = { name: string; email?: string | null; booker?: boolean; signed?: boolean; cancelled?: boolean }
 
 /** An event of its own (in 2099 unless `past`) asking for the disclaimer unless told not to, and `customer`'s booking on it. */
@@ -321,6 +331,27 @@ describe("Resend waiver email on a session guest (W92e; staff's Send waiver emai
     const over = await sessionBooking(bob, [{ name: 'Bob Test', booker: true }, { name: 'Pat Late' }], { day: '2026-12-01' })
     expect(refusal(await toGuest(over.guests[1] as string))).toEqual({ status: 409, code: 'CONFLICT', reason: 'ended', words: ACCOUNT_WORDS.sessionEnded })
     await nothingDone()
+  })
+
+  // W92lmn2 (the W92lmn review's S2): the booking page's own test (bookings/admin.ts), asked again by the press.
+  it.each<[string, (bookingId: string) => Promise<string>, string]>([
+    ['a change the customer is paying for on the website', (bookingId) => openFlow(bookingId, 'website'), "UPDATE pending_reader_payments SET status = 'finalised' WHERE id = $1"],
+    ['a payment at the Paddock', (bookingId) => openFlow(bookingId, 'reader'), "UPDATE pending_reader_payments SET status = 'cancelled' WHERE id = $1"],
+    ['its own order still being paid for', unpaidOrder, "UPDATE orders SET payment_status = 'paid' WHERE id = $1"],
+  ])('W92lmn2: refused while %s is open on the booking, for that booking alone, with nothing queued; sent once it is settled', async (_name, open, settled) => {
+    const booking = await sessionBooking(bob, [{ name: 'Bob Test', booker: true }, { name: 'Jim Guest' }, { name: 'Mae Signed', signed: true }])
+    const [own, jim, mae] = booking.guests as [string, string, string]
+    const payment = await open(booking.bookingId)
+    expect(refusal(await toGuest(jim))).toEqual({ status: 409, code: 'CONFLICT', reason: 'payment_open', words: 'A payment for this booking is still being confirmed. Please check again in 15 minutes.' })
+    // What could never be sent still says why, payment or no payment.
+    expect([refusal(await toGuest(own)).reason, refusal(await toGuest(mae)).reason]).toEqual(['own_place', 'nothing_to_sign'])
+    await nothingDone()
+    const another = await sessionBooking(bob, [{ name: 'Bob Test', booker: true }, { name: 'Ann Guest' }])
+    sent(await toGuest(another.guests[1] as string))
+    await db.query(settled, [payment])
+    sent(await toGuest(jim))
+    // (Both at the frozen clock's one moment, so in either order.)
+    expect((await outbox()).map((row) => row.recipient).sort()).toEqual(['ann@example.com', 'jim@example.com'])
   })
 })
 

@@ -83,7 +83,9 @@ A card order with something to charge runs W03-plan 2.1's pipeline:
    `pending`, and the delivery address not yet saved to the customer. Its claims are made and held.
    It commits **before** any Stripe call. The Stripe client is made before T1, so a missing key fails
    with nothing written. W03-decisions Q10: a card order while the customer has another order pending
-   and under 15 minutes old is refused first, with the decided words (`order_still_processing`).
+   and under 15 minutes old is refused first, with the decided words (`order_still_processing`); and
+   (W92lmn2, the last section) any order, however it is paid, while that other one holds a membership or
+   pass it is buying.
 2. **Collect** (`collect-saved-card.ts`) charges the saved card once: key `<orderId>:charge`,
    `metadata.order_id`, the description createOrder sent, all fixed by the pending record so a retry is
    the same request. A definite refusal (card error, invalid request) means nothing was taken; anything
@@ -3777,7 +3779,8 @@ staff routes' answers and statements are as they were.
   (theirs already). Its Stripe price is checked before the intent is made (refused: the undo; the plan's words, or
   "couldn't start the payment" when Stripe didn't answer). The membership agreement is a tick (`agreed.membership`;
   missing: `terms_needed` with `ticks: ['membership']`). Q10 counts a membership whatever is left for the card, so two
-  tabs can't hold two (as a staff saved-card membership, W13). WQ120: a signed-in customer with an active membership
+  tabs can't hold two (as a staff saved-card membership, W13); and while one is held, or a pass, no other order of theirs
+  is placed, free or not (W92lmn2, the last section). WQ120: a signed-in customer with an active membership
   is refused (`line_unavailable` on the membership's line, the bag's words) before T1, and again under T1's lock.
 - **Nothing to pay today** (L10: store credit or gift cards cover the first payment and the rest): a SetupIntent
   (`<orderId>:website-setup`, `usage: off_session`, the saved card on it when chosen) saves the card with no charge; the
@@ -4714,7 +4717,8 @@ column new to a write is 043's `booking_reminders`. Every write here is the cust
   `HOLD_OWN_EVENT_OF_ATTENDEE_SQL`), then the place's row FOR NO KEY UPDATE (`OWN_GUEST_PLACE_SQL`,
   `OWN_ATTENDEE_PLACE_SQL`): another customer's place, or one not there, is not found in the same words; the holder's
   own place is refused `own_place`. Staff's outcomes are website refusals: `nothing_to_sign`, `cancelled`, `ended`,
-  `no_email`. L-A10, under the place's lock: one per 10 minutes and 5 a London day per place (`RESEND_LIMITS`,
+  `no_email`; then `payment_open`, a session guest's while a payment is open on the booking (W92lmn2, the last section).
+  L-A10, under the place's lock: one per 10 minutes and 5 a London day per place (`RESEND_LIMITS`,
   `customer/resend-limits.ts`), counting every `guest_waiver` email of the place (the order's own invite and staff's
   too), never the press's own key (a press sent again is not a second email). One outbox row per press
   (`guest_waiver:<place>:<press key>`, as staff's), sent straight after commit (`sendOwedEmailsNow`; the 5-minute
@@ -4731,7 +4735,8 @@ column new to a write is 043's `booking_reminders`. Every write here is the cust
   key, the outbox row's key, the order; never the address or the code).
 - **The flags the pages show** (`customer/account-bookings.ts`, `orders/order-view.ts`): `resendWaiver` on a place (a
   guest's place, not signed: for an event either waiver it asks, with an email, on a booking still to come and not
-  cancelled; a session's Payment needed included), with `guestId` or `attendeeId`; `resend` on a gift card (digital, not voided,
+  cancelled; a session's Payment needed included, and none with a payment open on it: W92lmn2), with `guestId` or
+  `attendeeId`; `resend` on a gift card (digital, not voided,
   its line not refunded, its last day not gone by), with `giftCardId`. A flag only shows the button: the rule above
   decides, and refuses a press the flag would not have shown.
 - **Words** (`customer/account-words.ts`): every refusal names its reason (`CUSTOMER_ACCOUNT_REFUSALS`) and its message
@@ -5837,9 +5842,10 @@ route and again by the rule.
   can't be made. It claims nothing and takes no press key.
 - **When they may** (`bookings/customer-change.ts`, `customerMayChange`; L-A3, L-A4): asked by the quote, and again by the
   press under the booking's lock. One reason is given, the first that holds: cancelled; a payment open on it (before the
-  rest: while one is, the booking can read as anything); checked in; still to be paid for; finished; past the cut-off. The
+  rest: while one is, the booking can read as anything); checked in; still to be paid for; finished; past the cut-off;
+  another order of theirs still being paid for that holds a membership or pass it is buying (W92lmn2, the last section). The
   hours are `CHANGE_CLOSES_HOURS`, real hours (`time/london-time.ts`); exactly that long before is still in time. The
-  account's booking page offers each by the same figures.
+  account's booking page offers each by the same figures; the last reason is said once it is pressed.
 - **How it is paid** (`customer/change-pay.ts`): store credit, one gift card, then the card, by the checkout's own function
   (`choosePayment`, so a card is never asked for 1p to 29p). The press sends back every figure it was shown: one that can't
   be read, or that no longer stands, is refused and nothing is taken (Q18, R7). A gift card is its code; its id never
@@ -5849,15 +5855,16 @@ route and again by the rule.
   press's key isn't used. The finish has no limit (a payment in hand is always finished).
 - **Words** (`customer/change-words.ts`, drafts for Wayne). Every refusal of the rule goes through `forCustomer`; one with
   no words of its own gets a plain sentence, never the desk's. The payment's own refusals (W92k) are left as they are.
-- **Ids.** A booking's and a session's id are put in small letters by the contract (`databaseId`): a booking's records (a
-  refund still being checked, what its payments took) are found by its id as text, so one sent in capitals would find none.
+- **Ids.** A booking's and a session's id are put in small letters by the contract (`databaseId`; W92lmn2: a cancel's too,
+  `contracts/customer-cancels.ts`): a booking's records (a refund still being checked, what its payments took) are found by
+  its id as text, so one sent in capitals would find none.
 - **Emails** (`email/change-emails.ts`) are written in the transaction that makes the change: the press's own when nothing
   was left for a card, else the finish (`orders/reader-flow.ts`, `finaliseFlowInTransaction`), whoever runs it: the page,
   Stripe's notice or the 5-minute check. The route then sends them; any it can't, the 5-minute schedule does. An undone
   change owes none, and neither does a desk one. The kinds migration 046 adds are written only once the table's check names
   them: a refused row would end the change it is written in, one already paid for included.
 - **While its payment is waiting** the booking read (`customer/account-bookings.ts`) says `paymentOpen`, by the staff
-  page's own test, and offers nothing.
+  page's own test, and offers nothing (W92lmn2: nor any guest's waiver email).
 - **The session it is on** is in that read too (`sessionId`): the page marks it "Current" when a new time is chosen.
 - **A booking that never moves online isn't offered a move** there: a private one, and one a discount code took money off
   (`promoOnBooking`, the move's own check).
@@ -5955,3 +5962,53 @@ sweep's `w92n-` scenarios.
 `guest_booking_moved` and `booking_confirmed` (WQ247) after 045's twelve. **Applied before this Worker is pushed:** without it
 a booking is still moved or paid for online, and nobody is emailed about it. Its Down refuses while any row of the three is
 there. Tests: `testing/migration-046.test.ts`; 040's, 044's and 045's take it out first, or put it back after.
+
+## The W92lmn review's fixes: what an unpaid order holds, the waiver email, three small things (W92lmn2)
+
+Brief W92lmn2 (the W92lmn review's S1, O1 and S2, and three of W92lmn's "Noticed"). No migration and no new kind.
+
+**What an order still being paid for holds (S1, O1).** T1 writes a pass always, and a membership when something in the order
+draws on it (`active`; Herd, with its add-on credits, when yearly), all before anything is paid. Until T2 they read as paid
+for: member prices, session credits, add-on credits, for nothing. And once any other row names one, its order's undo can't
+remove it: the order is stuck, and the customer keeps what they never paid for. `buyingUnpaidSql`
+(`orders/pending-order.ts`) says when an order of the customer's holds one, and while it does nothing of theirs that would
+read it is priced or written:
+
+| Whose press | Refused meanwhile | In whose words |
+|---|---|---|
+| The customer's | a change to a booking (add-ons, a guest, a move), when it is quoted and when it is pressed: the last of `customerMayChange`'s reasons | the checkout's (`order_still_processing`, `orders/website-words.ts`) |
+| The customer's | any website order, free or not | the same |
+| Staff's | any New Order for them, however it is paid | Q10's (`ORDER_STILL_PROCESSING_MESSAGE`) |
+| Staff's | add-ons on a booking of theirs, and a Move of one (its dialog says so before the press, `blocked`) | the same |
+
+- **Whoever took that order, and however old it is:** it ends with its payment (T2) or its undo, whichever of the page,
+  Stripe's notice, the 5-minute check or a close by hand brings it.
+- **Not refused:** paying for a Payment needed booking (`customerMayPay`: the price kept on the place); a guest with no
+  add-ons, at the desk (a guest's price is never a member's); anything at all for an unpaid order that buys neither, beyond
+  Q10.
+- **Asked after the customer's lock,** which T1 takes first and a change takes with its booking's, so of an order and a
+  change pressed at once the second sees what the first wrote. In New Order and the website's order it is one of the
+  basket's facts (`orders/load-basket.ts`, `buying_unpaid`).
+
+**Resend waiver email waits for the payment (S2).** A guest being added is on the booking before their place is paid for, and
+a refused card takes the place away again, with every count of its emails. So while a payment is open on the booking
+(`PAYMENT_OPEN_ON_BOOKING_SQL`, the staff page's own test) the account's booking read offers the email for none of its
+guests, and the customer's press is refused `payment_open`: after the reasons that don't depend on it (their own place,
+nothing to sign, finished, no email), before L-A10's limits. Staff's Send waiver email is as it was.
+
+**Small things.**
+
+- A cancel's booking id is put in small letters by its contract, a session's and an event's. One sent in capitals was
+  cancelled, but its records were written under the capitals, where nothing looks for them.
+- In Stripe a customer's own payment for a Payment needed booking is "Payment for booking (<id>)"; the desk's Settle is
+  still "Payment to settle lapsed-membership booking (<id>)" (`bookings/settle.ts`, `settleDescription`).
+- The booking panel's stepper stops at 20 of an add-on (`lib/book/book.ts`, `MOST_OF_AN_ADD_ON`): the most the Worker prices
+  on one booking (`contracts/bag.ts`), and the most the bag keeps.
+
+Tests: `orders/website-order.test.ts` ("W92lmn2": each change quoted and pressed, paying meanwhile, a second order on an
+unpaid membership and on an unpaid pass, what isn't refused, the desk's New Order, add-ons, guest and Move, an order the
+desk's own reader is taking), `orders/website-postgres.test.ts` ("W92lmn2", on real Postgres: each press held until the
+checkout commits, the add-ons first, then 20 rounds free-running), `customer/booking-changes-add.test.ts` and
+`customer/resends.test.ts` (the waiver email, beside each kind of open payment), `waivers/staff-waiver-email.test.ts` (staff's
+still goes), `customer/cancels.test.ts` (capitals), `bookings/website-flow.test.ts` and `bookings/settle.test.ts` (the words in
+Stripe), `lib/book/book.test.ts` (20, beside the contract and the bag).

@@ -211,6 +211,12 @@ describe("Send waiver email on a session guest's place (W90d5, WQ187)", () => {
     expect(holder.sentNow).toHaveLength(2)
   })
 
+  it("W92lmn2: a payment open on the booking stops the customer's own press (customer/resends.test.ts), never staff's: the desk is with the guest", async () => {
+    const booking = await sessionBooking([{ name: 'Sam Test', booker: true }, { name: 'Jim Guest' }])
+    await insert(db, 'pending_reader_payments', { flow: 'add_guest', record_id: booking.bookingId, expected_amount: '5.00', snapshot: JSON.stringify({ worker: true, customer_id: sam, description: 'x', method: 'reader', request_id: 'w92lmn2' }) })
+    expect((await toGuest(booking.guests[1] as string, 'press-one-0123456789')).data?.outcome).toBe('sent')
+  })
+
   it('nothing to sign: a signed waiver, and a cancelled booking (nothing queued, no audit row)', async () => {
     const signed = await sessionBooking([{ name: 'Sam Test', booker: true }, { name: 'Mae Signed', signed: true }])
     expect((await toGuest(signed.guests[1] as string)).data).toEqual({ outcome: 'nothing_to_sign', message: WORDS.guest.nothingToSign, email: null })

@@ -58,8 +58,8 @@ export type ChangeScript = {
   /** How the payment ended, in order (the last again): paid, unless said. */
   finish?: readonly FinishBookingPaymentOutput[]
   stripe?: FakeStripeScript
-  /** The quote of this turn (1 the first), or how the payment ended, waits until the story lets it go (`story.letGo`). */
-  hold?: number | 'finish'
+  /** The quote of this turn (1 the first), the press, or how the payment ended, waits until the story lets it go (`story.letGo`). */
+  hold?: number | 'press' | 'finish'
 }
 
 type World = {
@@ -179,8 +179,9 @@ async function quoted<Quote>(asked: World['quotes'][number], now: () => Quote): 
   return said.kind === 'refused' ? refusedWith(said) : said
 }
 
-function pressed(key: string, bookingId: string, sent: { pay: BookingChangePayInput }, quote: BookingChangePayQuote, changed: Refused | null = null): AccountWrite<BookingChangeOutput> {
+async function pressed(key: string, bookingId: string, sent: { pay: BookingChangePayInput }, quote: BookingChangePayQuote, changed: Refused | null = null): Promise<AccountWrite<BookingChangeOutput>> {
   story.presses.push({ key, bookingId, sent })
+  if (script.hold === 'press') await gate
   const before = story.made.get(key)
   if (before) return done(before)
   const said = script.press?.[story.presses.length - 1]

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { BookingDetailCard } from '@/components/components/cards/BookingDetailCard'
-import { ToastHost, useToast, type ToastMessage } from '@/components/components/feedback/Toast'
+import { ToastHost, useToast, type ToastMessage, type ToastTone } from '@/components/components/feedback/Toast'
 import { BackLink } from '@/components/ui/navigation/BackLink'
 import { ACCOUNT_ASKS, type AccountAsks } from '@/lib/account/api'
 import { addGuestOf, addOnsOf, movedToast, moveOf, payBookingOf, type AddGuestView, type AddOnsView, type MoveView, type PayBookingView } from '@/lib/account/booking-changes'
@@ -133,8 +133,9 @@ function usePagePopup<View>(offered: View | null): { open: boolean; view: View |
  * each 16px under its section's rows, as drawn; Move Booking, before Cancel (W92m: MoveChange). Once a change has gone
  * through its popup closes, the toast says so ("Add-ons added to your booking", "Booking moved to Saturday 14 November,
  * 10:30") and the booking is read again: the new add-ons and their order are in it (Figma's 1399:34519), or its new time.
- * A payment still being confirmed closes the popup too, in its own words; the booking read again then offers no change until
- * it is done, and the note says why (the W92k review's item 4).
+ * A payment still being confirmed closes the popup too, in its own words, in gold rather than with the tick (WQ249); the
+ * booking read again then offers no change until it is done, nor the waiver email (W92lmn2), and the note says why (the
+ * W92k review's item 4).
  *
  * W92n (WQ241; not drawn, G8): a Payment needed booking has Pay now, first of the card's buttons (PayBookingPopup), and
  * the note says by when. Paid for, "Booking confirmed" in the toast, and it is read again as any other booking.
@@ -203,10 +204,10 @@ function DetailPage({
     if (cancelling.view) show({ tone: 'success', words: cancelledToast(cancelling.view.kind, done) })
     refresh()
   }
-  /** A change made, or its payment still being confirmed: its popup closes, the toast says which, and the booking is read again. */
-  const onChanged = (popup: { hide: () => void }, stillOffered: boolean, words: string) => {
+  /** A change made, or its payment still being confirmed (`info`: WQ249): its popup closes, the toast says which, and the booking is read again. */
+  const onChanged = (popup: { hide: () => void }, stillOffered: boolean, words: string, tone: ToastTone = 'success') => {
     closeFrom(popup, stillOffered)
-    show({ tone: 'success', words })
+    show({ tone, words })
     refresh()
   }
 
@@ -281,7 +282,7 @@ function DetailPage({
           clock={clock}
           onClose={() => closeFrom(addingOns, addOns !== null)}
           onPaid={() => onChanged(addingOns, addOns !== null, CHANGES.addOnsAdded)}
-          onWaiting={(waiting) => onChanged(addingOns, addOns !== null, waiting)}
+          onWaiting={(waiting) => onChanged(addingOns, addOns !== null, waiting, 'info')}
           onStale={refresh}
         />
       ) : null}
@@ -296,7 +297,7 @@ function DetailPage({
           clock={clock}
           onClose={() => closeFrom(addingGuest, addGuest !== null)}
           onPaid={() => onChanged(addingGuest, addGuest !== null, CHANGES.guestAdded)}
-          onWaiting={(waiting) => onChanged(addingGuest, addGuest !== null, waiting)}
+          onWaiting={(waiting) => onChanged(addingGuest, addGuest !== null, waiting, 'info')}
           onStale={refresh}
         />
       ) : null}
@@ -314,7 +315,7 @@ function DetailPage({
           clock={clock}
           onClose={() => closeFrom(moving, move !== null)}
           onMoved={(startsAt) => onChanged(moving, move !== null, movedToast(startsAt))}
-          onWaiting={(waiting) => onChanged(moving, move !== null, waiting)}
+          onWaiting={(waiting) => onChanged(moving, move !== null, waiting, 'info')}
           onStale={refresh}
         />
       ) : null}
@@ -329,7 +330,7 @@ function DetailPage({
           clock={clock}
           onClose={() => closeFrom(paying, pay !== null)}
           onPaid={() => onChanged(paying, pay !== null, CHANGES.bookingPaid)}
-          onWaiting={(waiting) => onChanged(paying, pay !== null, waiting)}
+          onWaiting={(waiting) => onChanged(paying, pay !== null, waiting, 'info')}
           onStale={refresh}
         />
       ) : null}

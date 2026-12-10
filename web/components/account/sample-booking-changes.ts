@@ -137,10 +137,18 @@ export const AFTER_MOVE_CHEAPER: CustomerBookingDetail = { ...AFTER_MOVE_SAME, p
 const NOTHING_OFFERED: CustomerBookingDetail['offers'] = { pay: false, move: false, cancel: false, addOns: false, addGuest: false }
 
 /**
- * A booking while a payment for it is still being confirmed (the W92k review's item 4; not drawn): nothing is offered. A
- * Payment needed one is held as confirmed meanwhile, so it reads as Upcoming, with no pay-by.
+ * A booking while a payment for it is still being confirmed (the W92k review's item 4; not drawn): nothing is offered, nor
+ * any guest's waiver email (W92lmn2). A Payment needed one is held as confirmed meanwhile, so it reads as Upcoming, with
+ * no pay-by.
  */
-export const whilePaymentOpen = (booking: CustomerBookingDetail): CustomerBookingDetail => ({ ...booking, tag: 'upcoming', payBy: null, offers: NOTHING_OFFERED, paymentOpen: true })
+export const whilePaymentOpen = (booking: CustomerBookingDetail): CustomerBookingDetail => ({
+  ...booking,
+  tag: 'upcoming',
+  payBy: null,
+  offers: NOTHING_OFFERED,
+  paymentOpen: true,
+  places: booking.places.map((place) => ({ ...place, resendWaiver: false })),
+})
 export const PAYMENT_OPEN_BOOKING: CustomerBookingDetail = whilePaymentOpen(UPCOMING_BOOKING)
 
 // --- Paying for a Payment needed booking (W92n; G8: not drawn).

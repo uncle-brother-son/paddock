@@ -31,7 +31,7 @@ import {
   DECLINED_NOT_UNDONE_MESSAGE,
 } from './failure-messages'
 import { CARD_FLOW_SEND_LIMIT_MINUTES, chargeCardFlow, flowChargeKey, flowReaderIntentKey, settleCardFlow, type CardFlowSnapshot } from './flow'
-import { settleBooking, SETTLE_STORE_CREDIT_NOTE, settleDescription } from './settle'
+import { settleBooking, SETTLE_STORE_CREDIT_NOTE } from './settle'
 
 // Brief W19: Settle on the Worker (D-plan 1.4, 4.2, 4.7, 4.10), on the replay's live schema (its triggers and the
 // store credit function included), through the route as the staff app calls it, and C1, the card and reader flows,
@@ -449,7 +449,9 @@ describe('the saved card (pending first, keyed from the record, C2 or the undo)'
       expect(typeof flow.snapshot.request_id).toBe('string')
       const [charge] = creates(stripe)
       expect(charge?.idempotencyKey).toBe(flowChargeKey(flow.id))
-      expect(charge?.params).toMatchObject({ amount: 1500, customer: 'cus_member', payment_method: 'pm_member', off_session: true, confirm: true, description: settleDescription(bookingId), metadata: { flow: 'settle', record_id: bookingId, pending_id: flow.id } })
+      // W92lmn2: the desk's words in Stripe, as they always were (a customer's own payment has its own: website-flow.test.ts).
+      const description = `Payment to settle lapsed-membership booking (${bookingId})`
+      expect(charge?.params).toMatchObject({ amount: 1500, customer: 'cus_member', payment_method: 'pm_member', off_session: true, confirm: true, description, metadata: { flow: 'settle', record_id: bookingId, pending_id: flow.id } })
       expect(flow.payment_intent_id).toBe((await ordersFor(bookingId))[0]?.stripe_payment_intent_id)
       expect(await ordersFor(bookingId)).toEqual([expect.objectContaining({ order_total: '15.00', payment_method: 'card' })])
       expect((await audits(bookingId))[0]?.details).toMatchObject({ amount: 20, storeCredit: 5, method: 'card', toCollect: 15, pendingId: flow.id })

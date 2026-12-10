@@ -13,5 +13,7 @@ import { ChangePayPopup } from './ChangePayPopup'
  * step, so Back closes it, as Close does, and leaves the booking waiting for its payment.
  */
 export function PayBookingPopup({ view, writes, ...popup }: BookingChangeProps & { view: PayBookingView }) {
-  return <ChangePayPopup {...popup} title={WORDS.payTitle} change={{ note: WORDS.payNote, confirm: WORDS.payConfirm }} calls={settleCallsOf(writes, view)} />
+  return (
+    <ChangePayPopup {...popup} title={WORDS.payTitle} change={{ note: WORDS.payNote, confirm: WORDS.payConfirm, confirming: WORDS.payConfirming }} calls={settleCallsOf(writes, view)} />
+  )
 }

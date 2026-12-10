@@ -684,9 +684,10 @@ export const OnACredit: Story = {
 }
 
 /**
- * The payment is still being confirmed after 30 seconds: the popup closes and the Worker's words are in the toast. Read
- * again, the booking offers nothing (the W92k review's item 4): no Move, Cancel, Add Guest or Add Add-on, and the note
- * says why. The button that opened it has gone, so the card's heading has the focus. Left as it is.
+ * The payment is still being confirmed after 30 seconds: the popup closes and the Worker's words are in the toast, in gold
+ * with the ⓘ rather than the tick (W92lmn2, WQ249). Read again, the booking offers nothing (the W92k review's item 4): no
+ * Move, Cancel, Add Guest or Add Add-on, nor the waiver email (W92lmn2), and the note says why. The button that opened it
+ * has gone, so the card's heading has the focus. Left as it is.
  */
 export const StillConfirming: Story = {
   name: 'Its payment is still being confirmed (not drawn)',
@@ -698,10 +699,11 @@ export const StillConfirming: Story = {
     const popup = await paying(canvasElement, panel)
     await userEvent.click(within(popup).getByRole('button', { name: 'Pay £15' }))
     await expect(await canvas.findByRole('status')).toHaveTextContent(CHANGE_CONFIRMING.message ?? '')
+    await expect(canvasElement.querySelector('[data-toast="info"]')).toHaveTextContent(CHANGE_CONFIRMING.message ?? '')
     await waitFor(() => expect(noteOf(canvasElement)).toBe('A payment for this booking is still being confirmed. You can change your booking once it’s done, usually within 15 minutes.'))
     await gone(popup)
     const card = canvasElement.querySelector('[data-booking-detail]') as HTMLElement
-    await expect(within(card).getAllByRole('button').map((press) => press.textContent)).toEqual(['Resend waiver email', 'Add to calendar'])
+    await expect(within(card).getAllByRole('button').map((press) => press.textContent)).toEqual(['Add to calendar'])
     await expect(document.activeElement).toBe(canvas.getByRole('heading', { level: 1, name: 'Contrast Therapy' }))
     await expect(story.presses).toHaveLength(1)
   },

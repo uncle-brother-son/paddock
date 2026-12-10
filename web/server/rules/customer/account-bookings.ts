@@ -403,8 +403,12 @@ export async function readCustomerBooking(db: Queryable, bookingId: string, cust
   const storeCreditBack = (await db.query<{ back: string | null }>(STORE_CREDIT_BACK_SQL, [bookingId]))[0]?.back ?? null
   const booking = bookingOf(row, facts, detail.guests, detail.addonLines)
 
+  // W92lmn: a payment open on the booking, the customer's own or one at the Paddock: until it settles every change is refused.
+  const paymentOpen = detail.readerPaymentOpenMessage !== null
+
   // W92e: Resend waiver email is offered on a booking still to come (its session hasn't started), as the waiver email
-  // rule sends it (waivers/staff-waiver-email.ts): a guest's place, not signed, with an email.
+  // rule sends it (waivers/staff-waiver-email.ts): a guest's place, not signed, with an email. W92lmn2 (the W92lmn review's
+  // S2): and with no payment open, as a guest being added is on the booking before their place is paid for.
   const toCome = booking.tag === 'upcoming' || booking.tag === 'payment_needed'
 
   // The account holder's place first, then as written (the G read's seat order).
@@ -418,13 +422,11 @@ export async function readCustomerBooking(db: Queryable, bookingId: string, cust
       paidBy: paidByOf(guest.pay_by),
       waiverSigned: guest.waiver_accepted === true,
       guestId: guest.id,
-      resendWaiver: toCome && guest.guest_type !== 'account_holder' && guest.waiver_accepted !== true && Boolean(guest.guest_email?.trim()),
+      resendWaiver: toCome && !paymentOpen && guest.guest_type !== 'account_holder' && guest.waiver_accepted !== true && Boolean(guest.guest_email?.trim()),
     }))
 
   // L-A3, L-A19, L-A4: the first cut, by the website cancel's own test on the session's stored start. The G row's
   // start_time is its stored London digits, as startsWithinRealHours reads them.
-  // W92lmn: and no payment open on it, the customer's own or one at the Paddock: until it settles every change is refused.
-  const paymentOpen = detail.readerPaymentOpenMessage !== null
   const changeable = row.checked_in_at === null && !paymentOpen
   const open = row.status === 'confirmed' && changeable
   const before = (hours: number): boolean => open && !startsWithinRealHours(row.start_time, hours)

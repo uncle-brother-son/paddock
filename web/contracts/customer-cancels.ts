@@ -7,7 +7,11 @@ import { z } from 'zod'
 // In a file of its own, exported last from index.ts, so the types printed for the staff app (workerContracts.ts) only
 // gain these: declared earlier, its literal unions change the order the older types' unions are printed in.
 
-const id = z.guid()
+/**
+ * A booking's own id, in small letters as the database writes one (W92lmn2; booking-changes.ts does the same): the
+ * cancel's rows are written under it and looked for by it as text, so one sent in capitals would hide them.
+ */
+const id = z.guid().toLowerCase()
 
 /** Why a cancel is refused, in the customer's words (server/rules/customer/cancel-words.ts). */
 export const customerCancelBlockedSchema = z.object({ reason: z.string(), message: z.string() })

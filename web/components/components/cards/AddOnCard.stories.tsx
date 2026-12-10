@@ -90,6 +90,20 @@ export const Added: Story = {
   },
 }
 
+/** W92lmn2: the most of one add-on, 20, is all the Worker prices: there the plus does nothing and says it is unavailable. */
+export const TheMost: Story = {
+  args: { start: 19 },
+  play: async ({ canvas }) => {
+    const more = canvas.getByRole('button', { name: 'One more' })
+    await expect(more).toHaveAttribute('aria-disabled', 'false')
+    await userEvent.click(more)
+    await expect(canvas.getByRole('status')).toHaveTextContent('20')
+    await expect(more).toHaveAttribute('aria-disabled', 'true')
+    await userEvent.click(more)
+    await expect(canvas.getByRole('status')).toHaveTextContent('20')
+  },
+}
+
 /** An add-on with no picture in Sanity: its picture's place stays, empty, and the words sit where they would. */
 export const NoPicture: Story = {
   args: { addOn: SAMPLE_ADD_ONS[5]! },

@@ -27,13 +27,16 @@
 // and is "not found"; the place's own row is held too, so two presses at once take turns and the limits (L-A10, once in
 // 10 minutes and 5 in a London day: customer/resend-limits.ts) count the first's email; anything but `sent` is refused
 // in the website's words (customer/account-words.ts) rather than answered; the audit row's actor is the customer.
+//
+// W92lmn2 (the W92lmn review's S2): the customer's press on a session guest is refused too while a payment is open on the
+// booking (the account's booking page offers none then: customer/account-bookings.ts). Staff's isn't.
 import 'server-only'
 import type { AdminAction, WaiverEmailOutcome, WaiverEmailRouteOutput } from '@/contracts'
 import { audit } from '@/server/audit'
 import type { Db, Tx } from '@/server/db'
 import { isUuid } from '@/server/rules/admin/locks'
 import { adminRefusal, requireAdminPermission, type AdminActor } from '@/server/rules/admin/refusal'
-import { HOLD_BOOKING_OF_GUEST_SQL, HOLD_OWN_BOOKING_OF_GUEST_SQL } from '@/server/rules/bookings/admin'
+import { HOLD_BOOKING_OF_GUEST_SQL, HOLD_OWN_BOOKING_OF_GUEST_SQL, PAYMENT_OPEN_ON_BOOKING_SQL } from '@/server/rules/bookings/admin'
 import { BOOKING_ADMIN_NEW_WORDS } from '@/server/rules/bookings/admin-failure-messages'
 import { accountRefusal, ACCOUNT_WORDS, firstNameOf } from '@/server/rules/customer/account-words'
 import { RESEND_LIMITS, sentLately } from '@/server/rules/customer/resend-limits'
@@ -58,6 +61,11 @@ export interface WaiverEmailPlace {
   ended: boolean
   /** The place's own email, less the spaces round it; null when there is none. */
   email: string | null
+  /**
+   * W92lmn2: a payment is open on the guest's booking, so the place may not be paid for yet (the account's booking page's
+   * own test). Never an event's: until it is paid for, its booking isn't confirmed, which `cancelled` covers.
+   */
+  paymentOpen: boolean
 }
 
 /**
@@ -67,7 +75,7 @@ export interface WaiverEmailPlace {
 export const GUEST_PLACE_SQL = `
 SELECT bg.guest_name AS name, (bg.guest_type = 'account_holder') AS booker, (b.status = 'cancelled') AS cancelled,
        (bg.waiver_accepted IS NOT TRUE) AS owed, (s.end_time <= ${LONDON_WALL_CLOCK_NOW_SQL}) AS ended,
-       NULLIF(btrim(bg.guest_email), '') AS email
+       NULLIF(btrim(bg.guest_email), '') AS email, ${PAYMENT_OPEN_ON_BOOKING_SQL} AS "paymentOpen"
   FROM booking_guests bg
   JOIN bookings b ON b.id = bg.booking_id
   JOIN sessions s ON s.id = b.session_id
@@ -82,7 +90,7 @@ export const ATTENDEE_PLACE_SQL = `
 SELECT ea.name, (ea.attendee_type = 'account_holder') AS booker,
        (eb.status <> 'confirmed' OR ea.cancelled_at IS NOT NULL OR e.cancelled_at IS NOT NULL) AS cancelled,
        COALESCE(${STANDARD_WAIVER_OUTSTANDING_SQL} OR ${EXTRA_WAIVER_OUTSTANDING_SQL}, false) AS owed,
-       ${ENDED_SQL} AS ended, NULLIF(btrim(ea.email), '') AS email
+       ${ENDED_SQL} AS ended, NULLIF(btrim(ea.email), '') AS email, false AS "paymentOpen"
   FROM event_attendees ea
   JOIN event_bookings eb ON eb.id = ea.event_booking_id
   JOIN events e ON e.id = eb.event_id
@@ -165,6 +173,9 @@ export async function sendWaiverEmailByHand(db: Db, place: { kind: WaiverRowKind
 
     const key = inviteByHandKey(place.rowId, pressKey)
     if (customerId) {
+      // W92lmn2 (the W92lmn review's S2): a guest being added shows on the booking before they are paid for, and a refused
+      // card takes their place away again, with every count of its emails. So none goes while a payment is open on it.
+      if (found.paymentOpen) throw accountRefusal('CONFLICT', 'payment_open', ACCOUNT_WORDS.paymentOpen)
       // L-A10, under the place's own lock: every invite to this place counts, the order's and staff's too.
       const sent = await sentLately(tx, 'guest_waiver', place.rowId, key, RESEND_LIMITS.waiverEveryMinutes)
       const name = firstNameOf(found.name)

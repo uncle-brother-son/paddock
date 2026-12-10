@@ -222,9 +222,10 @@ const OPEN_FLOW_OF_BOOKING_SQL = `p.record_id = b.id AND p.flow IN ${BOOKING_FLO
 /**
  * For a booking aliased `b`: whether a payment is still being taken on it, by card reader or saved card: an open flow
  * of the booking, or an order still being paid for it (load-booking.ts's `paymentOpen`, as one condition). The
- * detail's open-payment words and Check In's guard (W50a) both ask exactly this.
+ * detail's open-payment words and Check In's guard (W50a) both ask exactly this, and so does the customer's Resend
+ * waiver email (W92lmn2, waivers/staff-waiver-email.ts).
  */
-const PAYMENT_OPEN_ON_BOOKING_SQL = `(EXISTS (SELECT 1 FROM pending_reader_payments p WHERE ${OPEN_FLOW_OF_BOOKING_SQL}) OR ${ORDER_BEING_PAID_SQL})`
+export const PAYMENT_OPEN_ON_BOOKING_SQL = `(EXISTS (SELECT 1 FROM pending_reader_payments p WHERE ${OPEN_FLOW_OF_BOOKING_SQL}) OR ${ORDER_BEING_PAID_SQL})`
 
 /**
  * W86c2 (W86c1a "needs a decision" 2): for a booking aliased `b`, nothing being paid on it is anything but the saved

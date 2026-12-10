@@ -39,8 +39,15 @@ import { queueAddedEmails } from '@/server/rules/email/change-emails'
 import { amountChangedRefusal, cashDifferenceRefusal, exceedsAmount } from '@/server/rules/orders/amounts'
 import { COLLECT_DEADLINE_MS } from '@/server/rules/orders/collect-saved-card'
 import { addonPriceFor, addonPriceGap } from '@/server/rules/orders/catalog-price'
-import { ADDON_MEMBER_PRICE_ONLY_MESSAGE, ADDON_PRICE_NOT_SET_MESSAGE, FAILURE_MESSAGES as ORDER_WORDS, NO_SAVED_CARD_MESSAGE } from '@/server/rules/orders/failure-messages'
+import {
+  ADDON_MEMBER_PRICE_ONLY_MESSAGE,
+  ADDON_PRICE_NOT_SET_MESSAGE,
+  FAILURE_MESSAGES as ORDER_WORDS,
+  NO_SAVED_CARD_MESSAGE,
+  ORDER_STILL_PROCESSING_MESSAGE,
+} from '@/server/rules/orders/failure-messages'
 import { GUESTS_OVER_18_NOT_CONFIRMED_MESSAGE, MAX_GUESTS_PER_PRIVATE_BOOKING, MAX_GUESTS_PER_PUBLIC_BOOKING } from '@/server/rules/orders/guest-validation'
+import { buyingUnpaid } from '@/server/rules/orders/pending-order'
 import { FLOW_INTENT_UNCONFIRMED_MESSAGE, readFlow, undoFlowInTransaction } from '@/server/rules/orders/reader-flow'
 import { staffIdOf, type ClaimActor } from '@/server/rules/refunds/pipeline'
 import { bookingPathOff } from './booking-switch'
@@ -144,7 +151,10 @@ type Started = { kind: 'answer'; output: AddBookingGuestOutput & WebsiteAnswer }
  * The add-ons, priced and checked as the old function did, in its order (each line: the quantity, the add-on, on
  * sale, a sent price with Manage pricing, a credit's membership), then every credit's membership the customer's and
  * active. As New Order (catalog-price.ts): the sale price, else the base, and for a customer with an active membership
- * the lower of that and the member price (WQ46, W74b).
+ * the lower of that and the member price (WQ46, W74b). W92lmn2 (the W92lmn review's O1, at the desk): refused, as New Order
+ * refuses, while an order of theirs still being paid for holds the membership that price and those credits would come
+ * from. Their own press on the website has been refused by then (`customerMayChange`). A guest with no add-ons isn't: a
+ * guest's price is never a member's.
  */
 async function priceAddons(
   tx: Queryable,
@@ -154,6 +164,7 @@ async function priceAddons(
   refuse: ReturnType<typeof addGuestRefusal>
 ): Promise<PricedAddon[]> {
   if (inputs.length === 0) return []
+  if (await buyingUnpaid(tx, customerId)) throw refuse('CONFLICT', 'order_still_processing', ORDER_STILL_PROCESSING_MESSAGE)
   const catalog = new Map(
     (
       await tx.query<{ id: string; sku: string | null; active: boolean | null; member_price: string | null; sale_price: string | null; base_price: string | null }>(

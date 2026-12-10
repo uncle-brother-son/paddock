@@ -97,6 +97,8 @@ interface Change {
   toPay: number
   /** The change's own audit row. */
   action: string
+  /** What the payment is called in Stripe. */
+  inStripe(bookingId: string): string
   /** The booking, before anyone changes it. */
   prepare(context: ScenarioContext): Promise<string>
   /** The customer's press, paying in the browser. */
@@ -114,6 +116,8 @@ const SETTLE: Change = {
   savedCard: 'pm_member',
   toPay: 15,
   action: 'booking.settle',
+  // W92lmn2: their own words, never the desk's "Payment to settle lapsed-membership booking".
+  inStripe: (bookingId) => `Payment for booking (${bookingId})`,
   async prepare({ call, db }) {
     await db.query('UPDATE customers SET store_credit_balance = 10 WHERE id = $1', [ID.member])
     return lapsedSeat(call, db)
@@ -133,6 +137,7 @@ const MOVE: Change = {
   savedCard: 'pm_seed',
   toPay: 11,
   action: 'booking.move',
+  inStripe: (bookingId) => `Booking moved to a differently priced session (${bookingId})`,
   prepare: samsTwoSeats,
   async press({ db, stripe }, bookingId, extras) {
     const input = { newSessionId: ID.peakSession, confirmed: true, payment: { method: 'website' }, figures: { amountDue: 11, toCollect: 11 } }
@@ -149,6 +154,7 @@ const ADD_GUEST: Change = {
   savedCard: 'pm_seed',
   toPay: 25,
   action: 'booking.guest_add',
+  inStripe: (bookingId) => `Guest and add-ons added to booking ${bookingId}`,
   prepare: samsTwoSeats,
   async press({ db, stripe }, bookingId, extras) {
     const input = { ...bea, addons: [{ addonId: ID.addon, quantity: 1 }], payment: { method: 'website' }, figures: { amountDue: 25, toCollect: 25 } }
@@ -259,6 +265,7 @@ describe.each(CHANGES)('$flow, paid for in the browser (W92k)', (change) => {
       expect(Number(row?.expected_amount)).toBe(change.toPay)
       expect(row?.snapshot).toMatchObject({ method: 'website', channel: 'customer', request_id: 'w92k-press', livemode: false, customer_id: change.customer, stripe_customer_id: change.stripeCustomer })
       expect(row?.snapshot.payment_method_id).toBeUndefined()
+      expect(row?.snapshot.description).toBe(change.inStripe(payment.bookingId))
       // Card, Apple Pay and Google Pay (each a card to Stripe), and nothing else a Dashboard setting could add. Never
       // charged here, never kept for later (L-A7), and no receipt from Stripe.
       expect(intentsMade(stripe)).toEqual([
@@ -270,7 +277,7 @@ describe.each(CHANGES)('$flow, paid for in the browser (W92k)', (change) => {
             currency: 'gbp',
             customer: change.stripeCustomer,
             payment_method_types: ['card'],
-            description: row?.snapshot.description,
+            description: change.inStripe(payment.bookingId),
             metadata: { supabase_customer_id: change.customer, flow: change.flow, record_id: payment.bookingId, pending_id: payment.pendingId, method: 'website' },
           },
         },

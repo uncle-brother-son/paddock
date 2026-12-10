@@ -8,6 +8,7 @@
 // sentence ever reaches a customer. The payment's own refusals are in the customer's words already
 // (booking-payment-words.ts) and are left as they are.
 import 'server-only'
+import { WEBSITE_WORDS } from '@/server/rules/orders/website-words'
 import { CUSTOMER_CANCEL_WORDS } from './cancel-words'
 
 export const CUSTOMER_CHANGE_WORDS = {
@@ -109,6 +110,9 @@ const SHARED: Words = {
   payment_method_required: CUSTOMER_CHANGE_WORDS.choosePayment,
   invalid_payment_method: CUSTOMER_CHANGE_WORDS.choosePayment,
   too_many_tries: CUSTOMER_CHANGE_WORDS.tooManyTries,
+  // W92lmn2 (the W92lmn review's S1): an order of theirs still being paid for holds a membership or pass it is buying. The
+  // checkout's own words, which a second order hears then too.
+  order_still_processing: WEBSITE_WORDS.order_still_processing,
 }
 
 /** Adding add-ons: each reason it is refused for, and the customer's words for it. */

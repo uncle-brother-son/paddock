@@ -25,8 +25,6 @@ type StepProps = {
   /** The day chosen; null until the first day with a session to book is known (WQ65). */
   day: string | null
   onDay: (day: string) => void
-  view: BookView
-  onView: (view: BookView) => void
   sessions: DayRead
   /** The most people a booking of each kind may hold (W77a), once a day has been read; null before. */
   mostPeople: DaySessions['mostPeople'] | null
@@ -34,9 +32,11 @@ type StepProps = {
   onLeave?: (address: string) => void
 }
 
-/** Booking a session: how many people each row's stepper is on, its Book, and a private session's length. */
+/** Booking a session: public or private, how many people each row's stepper is on, its Book, and a private session's length. */
 type BookingProps = {
   moving?: undefined
+  view: BookView
+  onView: (view: BookView) => void
   /** The private length chosen, in minutes; null takes the day's shortest. */
   minutes: number | null
   onMinutes: (minutes: number) => void
@@ -59,8 +59,6 @@ type MovingProps = {
     title: string
     /** Which booking, and what moves with it. */
     words: string
-    /** In the list's place on the toggle's Private side: a booking only moves to a public session (L-A19). */
-    publicOnly: string
     /** The session it is on now, by its id. */
     current: string
     /** How many people it is for. */
@@ -96,25 +94,24 @@ type BookSessionsProps = StepProps & (BookingProps | MovingProps)
  *
  * W92m: Step=move (1174:13345; on a phone 1177:20136), for the account's Move panel (components/account/MovePanel.tsx):
  * a "Moving your booking" card (Surface/Card, 16px inside, its words 4px under its title) between the line and the list,
- * 32px from each, and each row has Move here, or "Current" on the session the booking is on (MoveSessionRow). The toggle
- * stays, as drawn; its Private side (not drawn) has the no-sessions card in the list's place, with the caller's words.
- * The card stands over the no-sessions card too, so it is always there to say what is being moved.
+ * 32px from each, and each row has Move here, or "Current" on the session the booking is on (MoveSessionRow). The card
+ * stands over the no-sessions card too, so it is always there to say what is being moved. W92lmn2 (WQ248): Figma draws the
+ * Public / Private toggle here too; it isn't shown, as a booking only moves to a public session (L-A19).
  *
  * Not built yet (WQ64; each waits for sign-in or the account):
  * - Member=yes: a row carries the member's line;
  * - Day=booked (1180:20312): the in-bag card with "View booking".
  */
 export function BookSessions(props: BookSessionsProps) {
-  const { day, view, sessions, mostPeople, moving } = props
+  const { day, sessions, mostPeople, moving } = props
   const booking = props.moving ? null : props
+  const view = booking?.view ?? 'public'
   const inBag = booking?.inBag === true
   const read = typeof sessions === 'object' ? sessions : null
   const lengths = read?.private.filter((length) => length.sessions.length > 0) ?? []
   const length = lengths.find((one) => one.minutes === booking?.minutes) ?? lengths[0] ?? null
   const shown: readonly (PublicSession | PrivateSession)[] = read ? (view === 'public' ? read.public : (length?.sessions ?? [])) : []
-  // Moving, the Private side has nothing to choose from, whatever the day holds.
-  const publicOnly = moving && view === 'private' ? moving.publicOnly : null
-  const none = inBag || publicOnly !== null || (sessions !== 'loading' && shown.length === 0)
+  const none = inBag || (sessions !== 'loading' && shown.length === 0)
   const most = mostPeople ? mostPeople[view] : null
   const [firstLength, ...moreLengths] = lengths.map((one) => ({ value: String(one.minutes), label: lengthLabel(one.minutes) }))
   const movingCard = moving ? (
@@ -142,7 +139,7 @@ export function BookSessions(props: BookSessionsProps) {
 
       <div aria-hidden="true" className={FREE_TWO} />
       <section data-book="sessions" aria-label="Sessions" className={`col-span-6 flex min-h-0 flex-col ${THIRTEEN_COLUMNS} ${none ? 'gap-32' : 'gap-32 md:gap-12'}`}>
-        <SessionsHeader day={day} view={view} onView={props.onView} {...(moving ? { name: 'move-view' } : {})} />
+        <SessionsHeader day={day} kind={booking && { view: booking.view, onView: booking.onView }} />
 
         {/* From 768px this is what scrolls; it reaches 8px past its column each side so a focus ring at its edge is whole. */}
         <div data-lenis-prevent="" aria-busy={sessions === 'loading'} className="flex flex-col gap-32 md:-mx-8 md:min-h-0 md:flex-1 md:overflow-y-auto md:px-8">
@@ -159,7 +156,7 @@ export function BookSessions(props: BookSessionsProps) {
             <>
               {movingCard}
               <p data-book="no-sessions" role="status" className="rounded-s bg-surface-card py-16 pr-8 pl-16 text-copy-12 text-text-primary md:py-8">
-                {publicOnly ?? (sessions === 'failed' ? SESSIONS_NOT_READ : NO_SESSIONS)}
+                {sessions === 'failed' ? SESSIONS_NOT_READ : NO_SESSIONS}
               </p>
             </>
           ) : (

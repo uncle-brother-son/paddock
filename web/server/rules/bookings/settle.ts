@@ -61,7 +61,9 @@ export interface SettleOptions extends CustomerPressOptions {
 
 /** The old function's note on the store credit it took (shared/storeCredit's row). */
 export const SETTLE_STORE_CREDIT_NOTE = 'Store credit redeemed to settle a lapsed-membership booking.'
-export const settleDescription = (bookingId: string): string => `Payment to settle lapsed-membership booking (${bookingId})`
+/** What Stripe calls the payment: at the desk the old function's words; a customer's own (W92lmn2), what it is to them. */
+const settleDescription = (bookingId: string, customers: boolean): string =>
+  customers ? `Payment for booking (${bookingId})` : `Payment to settle lapsed-membership booking (${bookingId})`
 
 /** Pennies are the smallest amount, so anything above half a penny is a real difference (shared/cashConfirmation). */
 const NOTHING_LEFT = 0.001
@@ -219,7 +221,7 @@ async function c1(tx: Tx, bookingId: string, input: SettleBookingInput, options:
   if (!updated) throw new Error(`Booking ${bookingId} was locked as payment needed but not updated.`)
   await tx.query("UPDATE booking_guests SET pay_by = 'paid' WHERE booking_id = $1::uuid AND guest_type = 'account_holder' AND pay_by IS DISTINCT FROM 'paid'", [bookingId])
 
-  const description = settleDescription(bookingId)
+  const description = settleDescription(bookingId, customers)
   let pendingId: string | null = null
   if (cardMoney) {
     const old = {

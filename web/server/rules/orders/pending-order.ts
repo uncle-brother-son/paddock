@@ -3,6 +3,7 @@
 // the reader's. W13 adds the membership's part (what the subscription needs) and the compensation mark.
 import 'server-only'
 import type { PlaceOrderInput } from '@/contracts'
+import type { Queryable } from '@/server/db'
 import type { NewsTicks } from '@/server/rules/customer/news-consents'
 import { basketLists } from './basket-lists'
 
@@ -226,6 +227,33 @@ export const PROCESSING_MINUTES = 15
  * list, changed-elsewhere, the payment date change) names them through this, so a new method is added in one place.
  */
 export const WORKER_PENDING_METHODS_SQL = "('card', 'reader', 'website')"
+
+/**
+ * W92lmn2 (the W92lmn review's S1 and O1): whether an order of the customer's still being paid for holds a membership or
+ * session pass it is buying, as SQL text; `customer` is the customer's id in the query around it. T1 writes a pass always,
+ * and a membership (`active`, Herd with its add-on credits when yearly) when something in the order draws on it, so until
+ * T2 they read as paid for: member prices, session and add-on credits, all for nothing. And once anything else names one,
+ * the undo of its order can't remove it: the order is stuck, and the customer keeps what they never paid for.
+ *
+ * So while this is true nothing of theirs that would read them is priced or written: their own booking changes
+ * (bookings/customer-change.ts) and any website order (website-order.ts), and at the desk a New Order (place-order.ts),
+ * add-ons (bookings/add-guest.ts) and a Move (bookings/move.ts). Whoever took the order, and however old it is: it ends
+ * with its payment (T2) or its undo. Every one of them asks it after the customer's lock, which T1 takes first, so of an
+ * order and a change pressed at once the second sees the first.
+ */
+export const buyingUnpaidSql = (customer: string): string => `(EXISTS (
+    SELECT 1 FROM customer_memberships bm JOIN order_line_items bl ON bl.id = bm.order_line_item_id JOIN orders bo ON bo.id = bl.order_id
+    WHERE bm.customer_id = ${customer} AND bo.payment_status = 'pending')
+  OR EXISTS (
+    SELECT 1 FROM customer_session_passes bp JOIN order_line_items bl ON bl.id = bp.order_line_item_id JOIN orders bo ON bo.id = bl.order_id
+    WHERE bp.customer_id = ${customer} AND bo.payment_status = 'pending'))`
+const BUYING_UNPAID_SQL = `SELECT ${buyingUnpaidSql('$1::uuid')} AS unpaid`
+
+/** The same, asked on its own. */
+export async function buyingUnpaid(db: Queryable, customerId: string): Promise<boolean> {
+  const [row] = await db.query<{ unpaid: boolean }>(BUYING_UNPAID_SQL, [customerId])
+  return row?.unpaid === true
+}
 
 /**
  * T1's bookings, for the pending record (W12): each one's session and party size, as written (status `confirmed`).

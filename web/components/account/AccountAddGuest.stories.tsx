@@ -343,7 +343,10 @@ export const NoPriceWords: Story = {
 // ---------------------------------------------------------------------------------------------------------------------
 // Paying, and the booking after
 
-/** The pay step, the guest named on the line their place is paid by; the focus on Close. Back comes back to the fields as typed. */
+/**
+ * The pay step, the guest named on the line their place is paid by; the focus on Close. Back comes back to the fields as
+ * typed, and the price is asked again: the session may have filled, or its price changed, while the pay step was open.
+ */
 export const PayAndBack: Story = {
   name: 'Continue to payment, and Back',
   ...on('desktop'),
@@ -359,8 +362,10 @@ export const PayAndBack: Story = {
     ])
     await expect(popup.querySelector('[data-change-pay="note"]')).toHaveTextContent('Your guest’s place is paid as a separate order and shows on your booking. Guests can’t be removed online.')
     await expect(document.activeElement).toBe(button(popup, 'Close'))
+    const asked = story.quotes.length
     await userEvent.click(button(popup, 'Back'))
     await waitFor(() => expect(partOf(popup, 'form')).not.toBeNull())
+    await waitFor(() => expect(story.quotes).toHaveLength(asked + 1))
     await expect([field(popup, 'First name').value, field(popup, 'Last name').value, field(popup, 'Email').value]).toEqual(['Ann', 'Test', 'ann@gmail.com'])
     await expect(tickOf(popup)).toBeChecked()
     await expect(document.activeElement).toBe(button(popup, 'Close'))
@@ -459,7 +464,7 @@ export const NoAnswerThenBack: Story = {
   },
 }
 
-/** Still being confirmed after 30 seconds: the popup closes, the toast says so, and the booking read again offers no change. */
+/** Still being confirmed after 30 seconds: the popup closes, the gold toast says so (WQ249), and the booking read again offers no change. */
 export const StillConfirming: Story = {
   name: 'Its payment is still being confirmed',
   ...on('mobile'),
@@ -470,6 +475,7 @@ export const StillConfirming: Story = {
     await paying(popup)
     await userEvent.click(button(popup, 'Pay £15'))
     await expect(await canvas.findByRole('status')).toHaveTextContent(CHANGE_CONFIRMING.message ?? '')
+    await expect(canvasElement.querySelector('[data-toast="info"]')).toHaveTextContent(CHANGE_CONFIRMING.message ?? '')
     await waitFor(() => expect(within(canvasElement).queryByRole('button', { name: 'Add Guest' })).toBeNull())
     await gone(popup)
     await noSideways()

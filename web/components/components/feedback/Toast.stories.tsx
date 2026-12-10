@@ -1,3 +1,4 @@
+import { icons } from '@/components/brand/art/icons'
 import { fontOf } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
@@ -53,12 +54,19 @@ const drawn = async ({ canvasElement }: Parameters<Play>[0], words: string) => {
   return { toast, text, close }
 }
 
+/** Which of the two icons a toast has, by its drawing. */
+const iconOf = (toast: HTMLElement) => (['tick', 'info'] as const).find((name) => icons[name].body.includes(`d="${toast.querySelector('svg path')?.getAttribute('d')}"`))
+
+/** Text/Error in the dark mode: Mustard, #bd9b5d. */
+const GOLD = 'rgb(189, 155, 93)'
+
 /** Type=success ("Details saved", 1180:24451): the tick, the words in Text/Primary; 52 tall, as drawn. */
 export const Success: Story = {
   play: async (context) => {
     const { toast, text, close } = await drawn(context, 'Details saved')
     await expect(within(toast).getByRole('status')).toHaveTextContent('Details saved')
     await expect(round(box(toast).height)).toEqual([52])
+    await expect(iconOf(toast)).toBe('tick')
     await expect(getComputedStyle(text).color).toBe(getComputedStyle(close).color)
     await userEvent.click(close)
     await expect(context.args.onClose).toHaveBeenCalledTimes(1)
@@ -72,7 +80,24 @@ export const Failed: Story = {
   play: async (context) => {
     const { toast, text, close } = await drawn(context, 'Couldn’t save your changes. Please try again.')
     await expect(within(toast).getByRole('alert')).toHaveTextContent('Couldn’t save your changes. Please try again.')
+    await expect(iconOf(toast)).toBe('info')
     await expect(getComputedStyle(text).color).not.toBe(getComputedStyle(close).color)
+  },
+}
+
+const WAITING = 'Your payment is still being confirmed. We’ll update your booking as soon as it’s done. You won’t be charged twice.'
+
+/**
+ * W92lmn2 (WQ249): not good news yet, and nothing gone wrong: a payment still being confirmed. It has Type=error's ⓘ and
+ * gold (Figma draws no third Type), and a screen reader is told it in turn (status), not at once as an error is.
+ */
+export const Info: Story = {
+  name: 'Info (not drawn)',
+  args: { tone: 'info', words: WAITING },
+  play: async (context) => {
+    const { toast, text } = await drawn(context, WAITING)
+    await expect(within(toast).getByRole('status')).toHaveTextContent(WAITING)
+    await expect([iconOf(toast), getComputedStyle(text).color]).toEqual(['info', GOLD])
   },
 }
 

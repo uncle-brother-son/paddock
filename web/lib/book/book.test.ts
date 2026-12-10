@@ -2,7 +2,9 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { bagBookingSchema } from '@/contracts'
 import answers from '@/lib/sanity/sample-answers.json'
+import { isBagItem } from '@/lib/shop/bag'
 
 import { bookingDaysAddress, bookingDaysFrom, bookingQuoteAddress, bookingQuoteFrom, sessionsAddress, sessionsFrom, type BookingQuote, type DaySessions, type PrivateSession, type PublicSession } from './api'
 import {
@@ -19,6 +21,7 @@ import {
   monthOf,
   monthTitle,
   monthWeeks,
+  MOST_OF_AN_ADD_ON,
   privateBand,
   rowPrice,
   sessionPicture,
@@ -312,6 +315,14 @@ describe('the add-ons the panel is given', () => {
     expect(picture.srcSet.split(', ').map((one) => one.split(' ')[1])).toEqual(['120w', '240w', '360w', '480w', '720w'])
     // An add-on Sanity has and the Worker does not sell is not offered.
     expect(addOns.some((addOn) => addOn.id === 'addon-tea')).toBe(false)
+  })
+
+  it('W92lmn2: the stepper stops at the most of one add-on that the Worker prices and the bag keeps; one more is refused by both', () => {
+    const booking = (quantity: number) => ({ lineId: 'line-1', session: PUBLIC.id, people: 1, addOns: [{ addOn: 'addon-towel', quantity }] })
+    const priced = (quantity: number) => bagBookingSchema.safeParse(booking(quantity)).success
+    const kept = (quantity: number) => isBagItem({ ...booking(quantity), kind: 'booking', show: { name: 'Contrast Therapy', detail: null, picture: null } })
+    expect([priced(MOST_OF_AN_ADD_ON), kept(MOST_OF_AN_ADD_ON)]).toEqual([true, true])
+    expect([priced(MOST_OF_AN_ADD_ON + 1), kept(MOST_OF_AN_ADD_ON + 1)]).toEqual([false, false])
   })
 
   it('the frame stands without them: add-ons that can\'t be read are none, pictures that can\'t be read are left out', async () => {

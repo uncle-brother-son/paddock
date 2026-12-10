@@ -7,7 +7,7 @@ import { DetailRow } from '@/components/components/cards/DetailRow'
 import { PurchaseCard } from '@/components/components/cards/PurchaseCard'
 import { Stat } from '@/components/components/cards/Stat'
 import { EmptyState } from '@/components/components/feedback/EmptyState'
-import { ToastHost, useToast } from '@/components/components/feedback/Toast'
+import { ToastHost, useToast, type ToastTone } from '@/components/components/feedback/Toast'
 import { useAccount } from '@/components/frame/useAccount'
 import { SecondaryButton } from '@/components/ui/buttons/Button'
 import { BusyNote } from '@/components/ui/Spinner'
@@ -174,7 +174,8 @@ type DashboardProps = {
  *
  * W92n (WQ241; not drawn, G8): a Payment needed booking's Pay now opens its pay popup here, as Update card opens its own
  * (PayBookingPopup, as the booking's page has it). Paid for, the popup closes, the toast says "Booking confirmed" and the
- * Dashboard is read again (the item goes); the same while its payment is still being confirmed, in the pay step's words.
+ * Dashboard is read again (the item goes); the same while its payment is still being confirmed, in the pay step's words
+ * and in gold rather than with the tick (WQ249).
  * The popup stays through a read behind it, and the focus goes to the greeting, by the card popup's own rules.
  */
 export function AccountDashboard({ askPictures, token, presses = DASHBOARD_PRESSES, ask = ACCOUNT_ASKS.dashboard, writes = ACCOUNT_WRITES, cardSeam, clock }: DashboardProps) {
@@ -282,10 +283,10 @@ export function AccountDashboard({ askPictures, token, presses = DASHBOARD_PRESS
     setPayOpen(false)
     popupClosed()
   }
-  /** The booking is paid for, or its payment is still being confirmed: the popup closes, the toast says which, and the Dashboard is read again (the item goes). */
-  const onBookingPaid = (words: string) => {
+  /** The booking is paid for, or its payment is still being confirmed (`info`: WQ249): the popup closes, the toast says which, and the Dashboard is read again (the item goes). */
+  const onBookingPaid = (words: string, tone: ToastTone = 'success') => {
     closePay()
-    show({ tone: 'success', words })
+    show({ tone, words })
     refresh()
   }
 
@@ -372,7 +373,7 @@ export function AccountDashboard({ askPictures, token, presses = DASHBOARD_PRESS
           clock={clock}
           onClose={closePay}
           onPaid={() => onBookingPaid(ACCOUNT_BOOKING_CHANGE_COPY.bookingPaid)}
-          onWaiting={onBookingPaid}
+          onWaiting={(waiting) => onBookingPaid(waiting, 'info')}
           onStale={refresh}
         />
       ))}

@@ -102,8 +102,8 @@ type Script = {
   pay?: readonly (AccountWrite<ChangePayAnswer> | 'lost')[]
   /** How the payment ended, in order (the last again): paid, unless said. */
   finish?: readonly AccountWrite<FinishBookingPaymentOutput>[]
-  /** The quote (the first only, or the second only), or how the payment ended, waits until the story lets it go (`held.answer`). */
-  hold?: 'quote' | 'second_quote' | 'finish'
+  /** The quote (the first only, or the second only), the press, or how the payment ended, waits until the story lets it go (`held.answer`). */
+  hold?: 'quote' | 'second_quote' | 'press' | 'finish'
   /** The login: none, for a customer who is no longer signed in. */
   login?: string | null
 }
@@ -197,6 +197,7 @@ const fresh =
     const pays = [...(script.pay ?? [])]
     PAY_CALL.mockReset()
     PAY_CALL.mockImplementation(async (_login, key, sent) => {
+      if (script.hold === 'press') await gate
       const before = world.made.get(key)
       if (before) return done(before)
       const said = pays.shift()
@@ -608,7 +609,8 @@ export const PaidWithNewCard: Story = {
     await userEvent.click(button(popup, 'Pay £15'))
     await paidAndGone(canvasElement, popup, 'Paid 15.00')
     await expect(presses().sent).toEqual([{ storeCredit: null, giftCard: null, payWith: 'card', confirmed: { amountDue: '15.00', toPay: '15.00' } }])
-    await expect(JSON.stringify(PAY_CALL.mock.calls)).not.toContain('4242')
+    // The number as typed, and as digits alone. Not four digits by themselves: the press's random key can hold those.
+    for (const number of ['4242 4242', '42424242']) await expect(JSON.stringify(PAY_CALL.mock.calls)).not.toContain(number)
     await expect(world.stripe.asked).toEqual(['card payment Bob Test HX7 6AA'])
   },
 }
@@ -992,11 +994,14 @@ export const GiftCardRefused: Story = {
   },
 }
 
-/** Store credit covers all of it: no card is asked for, "Nothing left to pay" in the ways' place, and the button makes the change. Stripe is never asked. */
+/**
+ * Store credit covers all of it: no card is asked for, "Nothing left to pay" in the ways' place, and the button makes the
+ * change. Stripe is never asked, and while it is on its way a screen reader is told the change is being confirmed.
+ */
 export const NothingLeft: Story = {
   name: 'Store credit covers it: no card (not drawn)',
   ...on('desktop'),
-  beforeEach: fresh({ figures: plentyFigures }),
+  beforeEach: fresh({ figures: plentyFigures, hold: 'press' }),
   play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement)
     await userEvent.click(within(popup).getByRole('checkbox', { name: 'Store Credit' }))
@@ -1009,6 +1014,8 @@ export const NothingLeft: Story = {
     const add = button(popup, 'Add add-ons')
     await waitFor(() => expect(add).not.toHaveAttribute('aria-busy'))
     await userEvent.click(add)
+    await waitFor(() => expect(busyWordsOf(popup)).toEqual(['Confirming your change']))
+    held.answer()
     await paidAndGone(canvasElement, popup, 'Made, with no card')
     await expect(presses().sent).toEqual([{ storeCredit: '15.00', giftCard: null, payWith: null, confirmed: { amountDue: '15.00', toPay: '0.00' } }])
     await expect(world.stripe.asked).toEqual([])

@@ -32,7 +32,9 @@
 //   later one sends the rest to store credit; no clear answer holds it (the booking stays moved), and reconcile records
 //   what went and leaves what never went owed (Refund the rest), never sending it again.
 // A payment still being taken on the booking, or a refund still being checked, refuses the press (the quote shows the
-// words instead). Issue refunds for a move that gives money back, checked before anything changes.
+// words instead). Issue refunds for a move that gives money back, checked before anything changes. W92lmn2 (the W92lmn
+// review's O1, at the desk): so does an order of the customer's still being paid for that holds a membership or pass it is
+// buying (pending-order.ts), in New Order's words: the prices and the current membership's credit read here would be its.
 //
 // W92k: the booking's own customer can move it too, on the website: the same C1, with a dearer move's card part paid in
 // their browser (`method: 'website'`, website-flow.ts). Money back online is store credit only (the W92 plan's L-A5), so
@@ -53,7 +55,8 @@ import { stripeTiming } from '@/server/stripe/deadline'
 import { queueMovedEmails } from '@/server/rules/email/change-emails'
 import { amountChangedRefusal, cashDifferenceRefusal, exceedsAmount, differsByMoreThanHalfAPenny as differs } from '@/server/rules/orders/amounts'
 import { COLLECT_DEADLINE_MS } from '@/server/rules/orders/collect-saved-card'
-import { FAILURE_MESSAGES as ORDER_WORDS, NO_SAVED_CARD_MESSAGE } from '@/server/rules/orders/failure-messages'
+import { FAILURE_MESSAGES as ORDER_WORDS, NO_SAVED_CARD_MESSAGE, ORDER_STILL_PROCESSING_MESSAGE } from '@/server/rules/orders/failure-messages'
+import { buyingUnpaid } from '@/server/rules/orders/pending-order'
 import { FLOW_INTENT_UNCONFIRMED_MESSAGE, readFlow, undoFlowInTransaction } from '@/server/rules/orders/reader-flow'
 import { findDuplicateDayBooking } from '@/server/rules/pricing/band-pricing'
 import { staffIdOf, type ClaimActor } from '@/server/rules/refunds/pipeline'
@@ -523,10 +526,14 @@ async function movedCreditOf(db: Queryable, { booking, priceImpact }: Priced): P
 
 const sameCredit = (a: BookingMoveCredit | null, b: BookingMoveCredit | null): boolean => a?.kind === b?.kind && a?.outcome === b?.outcome
 
-/** What a press would be refused with now, before any money: a payment still being taken, a refund still being checked. */
+/**
+ * What a press would be refused with now, before any money: a payment still being taken, a refund still being checked, or
+ * (W92lmn2) an order of theirs still being paid for that holds a membership or pass it is buying.
+ */
 async function blockedNow(db: Queryable, booking: LoadedBooking): Promise<ApiError | null> {
   if (paymentOpen(booking)) return paymentOpenRefusal(booking, moveRefusal)
   if (await refundClaimOpen(db, booking.id)) return moveRefusal('CONFLICT', 'refund_open', REFUND_OPEN_MESSAGE)
+  if (await buyingUnpaid(db, booking.customerId)) return moveRefusal('CONFLICT', 'order_still_processing', ORDER_STILL_PROCESSING_MESSAGE)
   return null
 }
 
@@ -681,6 +688,8 @@ async function moveC1(tx: Tx, input: C1Input, options: MoveOptions, keyLivemode:
   // The old function's checks before anything moved, in its order, with one new one first: a refund still being checked
   // (W21's words). A payment still being taken was asked above, before the price.
   if (await refundClaimOpen(tx, booking.id)) throw moveRefusal('CONFLICT', 'refund_open', REFUND_OPEN_MESSAGE)
+  // W92lmn2: at the desk, as `blockedNow` told the dialog. A customer's own press was refused above (`customerMayChange`).
+  if (!customers && (await buyingUnpaid(tx, booking.customerId))) throw moveRefusal('CONFLICT', 'order_still_processing', ORDER_STILL_PROCESSING_MESSAGE)
   const dearer = amountDue > MOVES
   const refund = amountDue < -MOVES ? round2(-amountDue) : 0
   // Q18: the signed amount due as it was shown (a missing figure counts as £0).

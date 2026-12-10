@@ -1238,9 +1238,11 @@ async function prepare(tx: Tx, input: PlaceOrderInput, options: PlaceOrderOption
   // however old it is (load-basket.ts). W11: the reader likewise ("W10 review calls": Q10 covers
   // reader orders as it covers card orders), and a held Worker reader order counts however old too.
   // W13: a membership on the card counts as something to charge (its subscription's first invoice).
+  // W92lmn2 (the W92lmn review's O1): any order is refused, however it is paid, while the other holds a
+  // membership or pass it is buying: this one was priced with it (its credits, member prices), unpaid.
   const awaitsCard = (method === 'card' && quote.totals.toCollect.card > 0) || (hasMembership && method !== 'reader' && method !== 'cash')
   const awaitsReader = method === 'reader' && quote.totals.toCollect.reader > 0
-  if ((awaitsCard || awaitsReader) && facts.customer?.has_order_processing) {
+  if (facts.customer?.buying_unpaid || ((awaitsCard || awaitsReader) && facts.customer?.has_order_processing)) {
     throw orderRefusal({ stage: 'payment', reason: 'order_still_processing', message: ORDER_STILL_PROCESSING_MESSAGE })
   }
   refuseIfNeeded(input, quote)

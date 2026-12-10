@@ -202,8 +202,8 @@ export type BookAddOn = {
   picture: (SizedImage & { alt: string }) | null
 }
 
-/** The most of one add-on the stepper goes to. W77a gives no limit; this is the widest number its 20px holds. */
-export const MOST_OF_AN_ADD_ON = 99
+/** The most of one add-on the stepper goes to: what the Worker prices on one booking (contracts/bag.ts; W92lmn2). */
+export const MOST_OF_AN_ADD_ON = 20
 
 export type SummaryLine = { key: string; label: string; value: string }
 

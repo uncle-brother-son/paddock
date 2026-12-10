@@ -18,6 +18,7 @@ import type { Queryable } from '@/server/db'
 import type { ApiError } from '@/server/http/errors'
 import { websiteFlowsPathOff } from '@/server/rules/customer/account-switch'
 import { FAILURE_MESSAGES as ORDER_WORDS } from '@/server/rules/orders/failure-messages'
+import { buyingUnpaid } from '@/server/rules/orders/pending-order'
 import type { ClaimActor } from '@/server/rules/refunds/pipeline'
 import { LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
 import { startsWithinRealHours } from '@/server/rules/time/london-time'
@@ -92,13 +93,17 @@ function refuseOutright(booking: LoadedBooking, refuse: Refuse): void {
  *     if it isn't paid), and "try again in 15 minutes" is the only useful answer;
  *  3. checked in (L-A4), whenever its session is;
  *  4. not a confirmed booking: one still to be paid for, or one that has finished;
- *  5. past the cut-off, its session having started included.
+ *  5. past the cut-off, its session having started included;
+ *  6. W92lmn2 (the W92lmn review's S1): another order of theirs still being paid for holds a membership or pass it is
+ *     buying, which would price this change before anyone has paid for it. `customerMayPay` doesn't ask: what it charges is
+ *     the price kept on the place.
  */
 export async function customerMayChange(db: Queryable, booking: LoadedBooking, change: CustomerChange, refuse: Refuse): Promise<void> {
   refuseOutright(booking, refuse)
   if (booking.status === 'payment_needed') throw refuse('CONFLICT', 'payment_needed', undefined)
   const start = await sessionStartWallClock(db, booking.id)
   if (start === null || startsWithinRealHours(start, CHANGE_CLOSES_HOURS[change])) throw refuse('CONFLICT', 'too_late', undefined)
+  if (await buyingUnpaid(db, booking.customerId)) throw refuse('CONFLICT', 'order_still_processing', undefined)
 }
 
 /**

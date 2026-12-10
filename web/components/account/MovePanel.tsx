@@ -13,7 +13,7 @@ import { usePopup } from '@/components/ui/usePopup'
 import type { MoveTo, MoveView } from '@/lib/account/booking-changes'
 import { ACCOUNT_BOOKING_CHANGE_COPY as WORDS } from '@/lib/account/words'
 import { BOOK_READS, type BookReads } from '@/lib/book/api'
-import { londonToday, monthOf, type BookView } from '@/lib/book/book'
+import { londonToday, monthOf } from '@/lib/book/book'
 import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
 
 type ChoiceProps = {
@@ -35,7 +35,6 @@ function MoveChoice({ view, openOn, reads, today, onMove, onClose }: ChoiceProps
   const router = useRouter()
   const [day, setDay] = useState(openOn)
   const [month, setMonth] = useState(monthOf(openOn))
-  const [side, setSide] = useState<BookView>('public')
   const { sessions, mostPeople } = useDaySessions(reads, day)
 
   // How far the calendar goes: the month of the last day sessions are made for, and never short of the day it opens on.
@@ -62,11 +61,9 @@ function MoveChoice({ view, openOn, reads, today, onMove, onClose }: ChoiceProps
         onMonth={setMonth}
         day={day}
         onDay={setDay}
-        view={side}
-        onView={setSide}
         sessions={sessions}
         mostPeople={mostPeople}
-        moving={{ title: WORDS.movingTitle, words: view.notice, publicOnly: WORDS.movePublicOnly, current: view.sessionId, people: view.people, onMove }}
+        moving={{ title: WORDS.movingTitle, words: view.notice, current: view.sessionId, people: view.people, onMove }}
         // The account bar's Log out goes home first, over an account page, as the account's own does.
         onLeave={(address) => {
           onClose()
@@ -82,6 +79,7 @@ function MoveChoice({ view, openOn, reads, today, onMove, onClose }: ChoiceProps
  * "BookingPanel" Step=move; on a phone 1177:20136): the booking panel's sessions step, with a card that says which booking
  * is moving and what moves with it, "Current" on the session it is on, and Move here on every other, which opens the popup
  * (MoveConfirmPopup, through MoveChange.tsx). It opens on the booking's own day, whose "Current" row says where it is now.
+ * Public sessions only, without the Public / Private toggle Figma draws (WQ248).
  *
  * It opens and closes as the add-ons panel does (AddOnsPanel: 12px inside every edge of the window, up from below over the
  * long duration with its shade, a layer of its own inside the page), and by the same popup rules (usePopup): focus moves to
