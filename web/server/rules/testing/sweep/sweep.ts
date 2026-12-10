@@ -12,11 +12,12 @@ import { gBreaches, readGState, STAFF_WRITES, staffHoldersProblems } from './g-i
 import { NAMED_BREACHES } from './named-breaches'
 import { asPressedNow, NEW_SIDE_CONFIRMS, REFUSED_PRESSES_AS_ANSWERS, REFUSED_READS_AS_ANSWERS, REPEATED_PRESS_SCENARIOS } from './press-forms'
 import { readRecording, replay, startReplay, writeRecording, type ReplayEnvironment, type ReplayOptions, type Scenario } from './run'
+import { W92K_SCENARIOS } from './website-flow-presses'
 import { workerSide, type WorkerSideOptions } from './worker'
 
 /*
  * W64 (H-plan 3.1, 3.3 step 3; lead call L-H2): the all-Worker sweep. Every scenario (scenarios.ts with W27's and W36's,
- * W12's reader flows, W48's step G scenarios) runs on the Worker alone (worker.ts), from the same
+ * W12's reader flows, W48's step G scenarios, W92k's changes paid for in the browser) runs on the Worker alone (worker.ts), from the same
  * seed, as each screen presses it. On each: the W05 invariants (replay/invariants.ts), G-plan 4.9 item 5's
  * (g-invariants.ts), the stamps set aside checked for their form, and then a comparison with its own recording in
  * `testing/recordings/`, made from the Worker once the bridge check held it to the old functions' recordings (W64 report). A
@@ -27,7 +28,7 @@ import { workerSide, type WorkerSideOptions } from './worker'
  */
 
 /** Every scenario the sweep runs, in the order they were first recorded. */
-export const SWEEP_SCENARIOS: readonly Scenario[] = [...scenarios, ...W12_FLOW_SCENARIOS, ...w48Scenarios()]
+export const SWEEP_SCENARIOS: readonly Scenario[] = [...scenarios, ...W12_FLOW_SCENARIOS, ...w48Scenarios(), ...W92K_SCENARIOS]
 
 /** W64a item 1: the rule test file holding the next step on money owed, made on the Worker (each test named after its scenario). */
 const OWED_NEXT = 'bookings/money-owed-next-steps.test.ts, the test named after this scenario'
@@ -82,6 +83,7 @@ export const DROPPED: Readonly<Record<string, string>> = {
 export const SWEEP_FILES: Readonly<Record<string, (name: string) => boolean>> = {
   orders: (name) => /^w(06|07|07a|08|09|09a|10|11|13)-/.test(name),
   flows: (name) => /^w12-/.test(name),
+  'website-flows': (name) => /^w92k-/.test(name),
   'booking-gaps': (name) => /^(w17|w22a|w23a|w24)-/.test(name),
   refunds: (name) => /^w27-/.test(name),
   accounts: (name) => /^w36-/.test(name),

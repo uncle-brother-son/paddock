@@ -564,6 +564,8 @@ describe('the pages’ own files', () => {
     expect(PAGES).toContain('lib/account/card-pay.ts')
     // W92j's.
     for (const file of ['components/account/EmailChangePopup.tsx', 'lib/account/email-change.ts']) expect(PAGES).toContain(file)
+    // W92k's.
+    for (const file of ['components/account/ChangePayPopup.tsx', 'lib/account/change-pay.ts']) expect(PAGES).toContain(file)
   })
 
   it('ask only this site, hold no server code, make no sum and log nothing', () => {
@@ -576,7 +578,7 @@ describe('the pages’ own files', () => {
     }
   })
 
-  it('the pages offer no change but W92e’s, W92f’s, W92g’s, W92h’s, W92i’s and W92j’s: only the cancels read what a change would use; only the presses post, from one file, to the customer’s own routes', () => {
+  it('the pages offer no change but W92e’s, W92f’s, W92g’s, W92h’s, W92i’s, W92j’s and W92k’s: only the cancels read what a change would use; only the presses post, from one file, to the customer’s own routes', () => {
     for (const file of PAGES) {
       const text = code(file)
       // `offers` and `cutoffs` (and an event's `cancelUntil`) are for the change slices (W92l, W92m). W92c: a
@@ -597,8 +599,8 @@ describe('the pages’ own files', () => {
       }
       // W92e: Save details, Save address, Save preferences and the resends; W92f: the cancels and their quotes; W92g:
       // the membership's cancel and keep; W92h: the card-save and the card's save; W92i: the failed renewal's payment;
-      // W92j: the email's check and its sync (lib/account/writes.ts) post; nothing else. W92g's quote and W92i's are
-      // GETs, asked as the reads are (no method named).
+      // W92j: the email's check and its sync; W92k: how a change's payment ended (lib/account/writes.ts) post; nothing
+      // else. W92g's quote and W92i's are GETs, asked as the reads are (no method named).
       if (file !== 'lib/account/writes.ts') expect(text, file).not.toMatch(/method: 'POST'|method: "POST"|\.post\(/)
     }
     const writes = code('lib/account/writes.ts')
@@ -606,16 +608,29 @@ describe('the pages’ own files', () => {
     const addresses = writes.match(/['`]\/api\/[^'`]*['`]/g) ?? []
     // W92h: the 13 before it, and the card's two. W92i: and the failed renewal's two (its quote, its payment), each its
     // membership's own. W92j: and Change email's two (the check before a code is sent, the record's update after it).
-    expect(addresses).toHaveLength(19)
-    expect(addresses.slice(-6)).toEqual([
+    // W92k: and how a booking change's payment ended, its record's own.
+    expect(addresses).toHaveLength(20)
+    expect(addresses.slice(-7)).toEqual([
       "'/api/v1/customer/card/setup'",
       "'/api/v1/customer/card'",
       '`/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/retry-payment/quote`',
       '`/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/retry-payment`',
       "'/api/v1/customer/email/check'",
       "'/api/v1/customer/email/sync'",
+      '`/api/v1/customer/booking-payments/${encodeURIComponent(pendingId)}/finish`',
     ])
     for (const address of addresses) expect(address).toMatch(/^['`]\/api\/v1\/customer\//)
+  })
+
+  it('W92k: what a change’s press sends is made in one place, from the Worker’s quote alone; no page opens the step yet', () => {
+    // The figures a press sends are read off the quote as they came (`changePaySentOf`), by the step alone.
+    expect(PAGES.filter((file) => /\bchangePaySentOf\(/.test(code(file))).sort()).toEqual(['components/account/ChangePayPopup.tsx', 'lib/account/change-pay.ts'])
+    const step = code('components/account/ChangePayPopup.tsx')
+    expect(step.match(/changePaySentOf\([^)]*\)/g)).toEqual(['changePaySentOf(pay, payWith)', 'changePaySentOf(pay, payWith)'])
+    expect(step.match(/const pay = [^\n]+/g)).toEqual(['const pay = shown?.pay ?? null'])
+    expect(code('lib/account/change-pay.ts').match(/confirmed: \{[^}]*\}/g)).toEqual(['confirmed: { amountDue: pay.amountDue, toPay: pay.toPay }'])
+    // Dark until W92l: the step is opened by its own stories only.
+    expect(PAGES.filter((file) => /\bChangePay(Popup|Step)\b/.test(code(file)))).toEqual(['components/account/ChangePayPopup.tsx'])
   })
 
   it('W92i: no page file says what a payment is for but the Worker’s quote: the amount a payment press sends is one the quote gave, and the card its brand and last four', () => {

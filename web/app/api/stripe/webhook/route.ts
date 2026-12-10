@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
 import Stripe from 'stripe'
 import { closeRequestDb, openRequestDb } from '@/server/db/connection'
+import { finishWebsiteFlow } from '@/server/rules/bookings/website-flow'
 import { syncCancelDateUnlessWanted } from '@/server/rules/memberships/cancel-kept'
 import { listPaidAfterEnd } from '@/server/rules/memberships/paid-after-end'
 import { settleWebsiteOrder } from '@/server/rules/orders/website-settle'
 import { createStripeClient, ORDER_STRIPE_LIMITS, READ_STRIPE_LIMITS } from '@/server/stripe/client'
 import { webhookStore } from './database'
-import type { ListPaidAfterEnd, SettleWebsitePayment, SyncCancelDate } from './dispatch'
+import type { FinishWebsiteChange, ListPaidAfterEnd, SettleWebsitePayment, SyncCancelDate } from './dispatch'
 import { processWebhookEvent } from './idempotency'
 
 function getStripe() {
@@ -72,7 +73,11 @@ export async function POST(request: NextRequest) {
     // refund), as the system, under the order's own time limits.
     const settleWebsite: SettleWebsitePayment = (orderId, paymentIntentId) =>
       settleWebsiteOrder(db, createStripeClient(process.env.STRIPE_SECRET_KEY, ORDER_STRIPE_LIMITS), orderId, { actor: { type: 'system', id: null }, requestId: event.id, caller: 'webhook', paymentIntentId })
-    const result = await processWebhookEvent(event, webhookStore(db), createStripeClient(process.env.STRIPE_SECRET_KEY, READ_STRIPE_LIMITS), list, syncCancelDate, settleWebsite)
+    // W92k: and one for a change to a booking (Move, add-ons, Settle) finishes that change, by the flow's one finish
+    // (bookings/website-flow.ts), under the same limits.
+    const finishWebsiteChange: FinishWebsiteChange = (pendingId, paymentIntentId) =>
+      finishWebsiteFlow(db, createStripeClient(process.env.STRIPE_SECRET_KEY, ORDER_STRIPE_LIMITS), pendingId, { actor: { type: 'system', id: null }, requestId: event.id, caller: 'webhook', paymentIntentId })
+    const result = await processWebhookEvent(event, webhookStore(db), createStripeClient(process.env.STRIPE_SECRET_KEY, READ_STRIPE_LIMITS), list, syncCancelDate, settleWebsite, finishWebsiteChange)
     return NextResponse.json(result.body, { status: result.status })
   } finally {
     await closeRequestDb(db)

@@ -79,6 +79,14 @@ const COMPENSATED_CHARGES: Record<string, InvariantException> = {
 }
 
 /**
+ * W92k (the W92 account plan's R6): a booking change whose browser payment went through after the change had been undone
+ * (closed by hand with the payment still with the bank). Reconcile refunds that payment in full by itself, so the money
+ * came in and went back with no change left to hold it: on no order, and its refund on no row.
+ */
+const PAID_AFTER_THE_UNDO = 'W92k R6: a browser payment that went through after its booking change was undone, refunded in full by reconcile, so that money is on no order and no row'
+const LATE = 'w92k-settle-closed-by-hand-then-paid-refunded'
+
+/**
  * W64a item 4 (W64 review S3): the Worker's lists, which the all-Worker sweep uses. Each entry must still be needed:
  * sweep/sweep.ts holds what each sweep file uses to exactly its scenarios' entries here, so a stale one fails (it could
  * hide a new breach) and a needed one missing fails as a breach. Not here, because the Worker needs none of them: Q3 on
@@ -86,9 +94,9 @@ const COMPENSATED_CHARGES: Record<string, InvariantException> = {
  * and `unsure-part-refund-card-arrived` (W47 item 8: It already arrived records the card money on the line).
  */
 export const WORKER_EXCEPTIONS: InvariantExceptions = {
-  stripeRefundsNotOnRows: COMPENSATED_REFUNDS,
+  stripeRefundsNotOnRows: { ...COMPENSATED_REFUNDS, [LATE]: { breaches: ['Stripe refunded £15.00 of pi_fake_0001, the rows say £0'], why: PAID_AFTER_THE_UNDO } },
   cancelledWithoutAllTheMoney: PRICE_PAID_CLEARED,
-  chargesNotOnOneOrder: { ...FIRST_INVOICES, ...COMPENSATED_CHARGES, ...AMOUNT_MISMATCH },
+  chargesNotOnOneOrder: { ...FIRST_INVOICES, ...COMPENSATED_CHARGES, ...AMOUNT_MISMATCH, [LATE]: { breaches: ['pi_fake_0001 is on 0 orders'], why: PAID_AFTER_THE_UNDO } },
 }
 
 export interface InvariantSweep {

@@ -11,7 +11,7 @@ import 'server-only'
 import type { Db } from '@/server/db'
 import { CHANGED_ELSEWHERE, CHANGED_ELSEWHERE_DAYS, CHANGED_ELSEWHERE_WHERE, changedElsewhereWords, FINAL_FINDINGS, type ChangedElsewhereFinding } from './changed-elsewhere'
 import { CHANGED_SINCE_MESSAGE } from './failure-messages'
-import { isWorkerCardFlow, isWorkerFlow, type FlowSnapshot } from './reader-flow'
+import { isWorkerCardFlow, isWorkerFlow, isWorkerWebsiteFlow, type FlowSnapshot } from './reader-flow'
 import type { StuckCloseTarget, StuckPlanOutput } from '@/contracts'
 import { planStuckLines } from '@/server/rules/catalog/plan-stripe'
 import { sanityDeletesListed } from '@/server/rules/catalog/sanity-sync'
@@ -178,6 +178,8 @@ export const MEMBERSHIP_STUCK_NOTE = "This order has a membership: its subscript
  * on the website, so there is nothing to finish or cancel here (the automatic check, or Close order, settles it).
  */
 export const WEBSITE_STUCK_NOTE = 'A customer is paying for this order on the website.'
+/** W92k: the same before the words of a change to a booking (Move, add-ons, Settle) a customer is paying for there. */
+export const WEBSITE_FLOW_STUCK_NOTE = 'A customer is paying for this booking change on the website.'
 
 export const REFUND_PENDING_WORDS = (amount: number, paymentIntentId: string): string =>
   `A payment of £${amount.toFixed(2)} (${paymentIntentId}) went through after its order or change had been cancelled. It is being refunded automatically: waiting for Stripe to confirm the refund. Nothing to do. Don't refund it by hand.`
@@ -901,8 +903,10 @@ export async function stuckList(db: Db, { olderThanMinutes = RECONCILE_WINDOW_MI
     flows: flows.map((row) => {
       // W19: a saved-card flow is the Worker's too (W17 "For W19" 1), with words of its own while it waits.
       const card = isWorkerCardFlow(row.snapshot)
-      const madeByWorker = card || isWorkerFlow(row.snapshot)
+      const website = isWorkerWebsiteFlow(row.snapshot)
+      const madeByWorker = card || website || isWorkerFlow(row.snapshot)
       const reason = reasonFor(madeByWorker, row.last)
+      const said = card && reason === 'waiting' ? CARD_FLOW_WAITING_WORDS : wordsFor(reason)
       const createdAt = iso(row.created_at)
       const age = ageMinutes(createdAt)
       // W21: only once reconcile has left it for a person (W19 review later 1).
@@ -916,7 +920,8 @@ export async function stuckList(db: Db, { olderThanMinutes = RECONCILE_WINDOW_MI
         createdAt,
         ageMinutes: ageMinutes(createdAt),
         reason,
-        words: card && reason === 'waiting' ? CARD_FLOW_WAITING_WORDS : wordsFor(reason),
+        // W92k: a customer's own payment says whose it is first, as a website order does (W89c).
+        words: website ? `${WEBSITE_FLOW_STUCK_NOTE} ${said}` : said,
         ...(closable ? { close: { kind: 'held_flow' as const, orderId: row.id } } : {}),
       }
     }),

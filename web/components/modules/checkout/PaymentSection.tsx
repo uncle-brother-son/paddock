@@ -29,14 +29,17 @@ export function PaymentSection({ credits, toPay, cardNeeded, methods }: PaymentS
       <SectionTitle id="checkout-payment">{COPY.payment}</SectionTitle>
       {anyCredit ? <AlternatePaymentMethods {...credits} /> : null}
       {credits.storeCredit !== null && credits.storeCreditOn ? <p className="text-copy-12 text-text-primary">{COPY.remainingToPay(pounds(toPay))}</p> : null}
-      {cardNeeded ? (
-        <PaymentMethods {...methods} />
-      ) : (
-        <div data-checkout-nothing-to-pay="" className="flex flex-col gap-8 rounded-s bg-surface-card p-16">
-          <p className="text-label-12 text-text-primary">{COPY.nothingLeftTitle}</p>
-          <p className="text-copy-12 text-text-muted-primary">{COPY.nothingLeft}</p>
-        </div>
-      )}
+      {cardNeeded ? <PaymentMethods {...methods} /> : <NothingLeftToPay words={COPY.nothingLeft} />}
     </section>
+  )
+}
+
+/** Figma's PaymentMethods Type=nothing: "Nothing left to pay" on Surface/Card, with its words. W92k: the account's "pay for a change" step draws it too, with its own. */
+export function NothingLeftToPay({ words }: { words: string }) {
+  return (
+    <div data-checkout-nothing-to-pay="" className="flex flex-col gap-8 rounded-s bg-surface-card p-16">
+      <p className="text-label-12 text-text-primary">{COPY.nothingLeftTitle}</p>
+      <p className="text-copy-12 text-text-muted-primary">{words}</p>
+    </div>
   )
 }

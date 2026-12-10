@@ -98,7 +98,7 @@ import {
   type LockedOrder,
   type OrderParts,
 } from './undo-order'
-import { FLOW_PAYMENT_WATCHED, FLOW_UNDO_BLOCKED_MESSAGE, FlowUndoBlocked, isWorkerCardFlow, isWorkerFlow, readFlow, undoFlowInTransaction } from './reader-flow'
+import { FLOW_PAYMENT_WATCHED, FLOW_UNDO_BLOCKED_MESSAGE, FlowUndoBlocked, isWorkerCardFlow, isWorkerFlow, isWorkerWebsiteFlow, readFlow, undoFlowInTransaction } from './reader-flow'
 import { isMissing } from './reader-order'
 import { finishClaimInTransaction, readClaim, type CardPart } from '@/server/rules/bookings/refunds'
 import type { ClaimPartFinding } from './reconcile'
@@ -702,7 +702,8 @@ async function closeHeldFlow(db: Db, pendingId: string, why: string, options: Cl
     const entity = 'reader_payment'
     if (!row) return (await closedBefore(tx, 'held_flow', pendingId, undefined, entity)) ? alreadyClosed('held_flow', pendingId) : refused('held_flow', pendingId, 'flow_gone')
     if (row.status !== 'pending') return (await closedBefore(tx, 'held_flow', pendingId, undefined, entity)) ? alreadyClosed('held_flow', pendingId) : refused('held_flow', pendingId, 'flow_settled')
-    if (!isWorkerFlow(row.snapshot) && !isWorkerCardFlow(row.snapshot)) return refused('held_flow', pendingId, 'flow_not_started_here')
+    // W92k: and a customer's change being paid for on the website, closed as a card's is (its payment watched, below).
+    if (!isWorkerFlow(row.snapshot) && !isWorkerCardFlow(row.snapshot) && !isWorkerWebsiteFlow(row.snapshot)) return refused('held_flow', pendingId, 'flow_not_started_here')
     const last = await lastReconcile(tx, pendingId, entity)
     const ageMinutes = (Date.now() - new Date(row.created_at).getTime()) / 60000
     if (last?.outcome !== 'left' || !flowClosable(last.reason, ageMinutes)) return refused('held_flow', pendingId, 'flow_not_left_for_a_person')

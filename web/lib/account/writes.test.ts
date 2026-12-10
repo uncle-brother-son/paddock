@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { CHANGE_CONFIRMING, CHANGE_NOT_PAID, CHANGE_PAID } from '@/components/account/sample-change-pay'
 import {
   BOOKING_CANCELLED,
   BOOKING_QUOTE,
@@ -365,6 +366,31 @@ describe('the presses (ACCOUNT_WRITES)', () => {
     expect(await ACCOUNT_WRITES.paymentRetry('t', 'k-0000000000000005', 'm', { amount: '45.00', card: { brand: 'visa', last4: '1234' } })).toEqual({ kind: 'no_answer' })
     vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))))
     expect(await ACCOUNT_WRITES.paymentRetryQuote('t', 'm')).toEqual({ kind: 'no_answer' })
+  })
+
+  it('W92k: a change’s payment is asked about with the login and nothing else: no key (it is safe twice), no amount and no customer, at its own address', async () => {
+    const answers: unknown[] = [CHANGE_PAID, CHANGE_CONFIRMING, CHANGE_NOT_PAID]
+    const fetched = vi.fn(async () => new Response(JSON.stringify({ ok: true, data: answers.shift() }), { status: 200 }))
+    vi.stubGlobal('fetch', fetched)
+    expect(await ACCOUNT_WRITES.bookingPaymentFinish('login-token', 'pending/1')).toEqual({ kind: 'done', answer: CHANGE_PAID })
+    expect(await ACCOUNT_WRITES.bookingPaymentFinish('login-token', 'pending/1')).toEqual({ kind: 'done', answer: CHANGE_CONFIRMING })
+    expect(await ACCOUNT_WRITES.bookingPaymentFinish('login-token', 'pending/1')).toEqual({ kind: 'done', answer: CHANGE_NOT_PAID })
+    const calls = fetched.mock.calls as unknown as [string, RequestInit][]
+    for (const [address, init] of calls) {
+      expect([address, init.method, init.body, init.headers, init.cache]).toEqual(['/api/v1/customer/booking-payments/pending%2F1/finish', 'POST', '{}', { 'content-type': 'application/json', authorization: 'Bearer login-token' }, 'no-store'])
+    }
+  })
+
+  it('W92k: its refusals as the Worker gives them: someone else’s payment is one that isn’t there (404); a fault, a login it won’t take, or an answer it can’t read says nothing of the payment', async () => {
+    const missing = refusal('NOT_FOUND', 'raw', { reason: 'payment_not_found', message: 'We couldn’t find that payment.' })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(missing), { status: 404 })))
+    expect(await ACCOUNT_WRITES.bookingPaymentFinish('t', 'p')).toEqual({ kind: 'refused', message: 'We couldn’t find that payment.', reason: 'payment_not_found', field: null })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(refusal('UNAUTHENTICATED', 'raw', null)), { status: 401 })))
+    expect(await ACCOUNT_WRITES.bookingPaymentFinish('t', 'p')).toEqual({ kind: 'signed_out' })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(refusal('INTERNAL', 'Something went wrong.', null)), { status: 500 })))
+    expect(await ACCOUNT_WRITES.bookingPaymentFinish('t', 'p')).toEqual({ kind: 'no_answer' })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true, data: { pendingId: 'p', status: 'succeeded' } }), { status: 200 })))
+    expect(await ACCOUNT_WRITES.bookingPaymentFinish('t', 'p')).toEqual({ kind: 'no_answer' })
   })
 
   it('no answer when the fetch fails or its body isn’t JSON', async () => {

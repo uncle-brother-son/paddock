@@ -14,6 +14,9 @@
 //   undoes the flow (one transaction); no clear answer holds it (Q35), and reconcile finishes or undoes it.
 // One transaction replaces the old money-first steps and their best-effort put-backs, so nothing is taken without the
 // change and no change stands without its money (W02 findings 2 and 7; W05 review 3's R1a, R2c and R4-style faults).
+//
+// W92k: the booking's own customer can settle it too, on the website: the same C1, then the card's part paid in their
+// browser (`method: 'website'`, website-flow.ts). What differs for a customer is in customer-change.ts.
 import 'server-only'
 import type { ApiErrorCode, SettleBookingInput, SettleBookingOutput } from '@/contracts'
 import { audit } from '@/server/audit'
@@ -25,6 +28,8 @@ import { amountChangedRefusal, cashDifferenceRefusal, exceedsAmount } from '@/se
 import { COLLECT_DEADLINE_MS } from '@/server/rules/orders/collect-saved-card'
 import { FAILURE_MESSAGES as ORDER_WORDS, NO_SAVED_CARD_MESSAGE } from '@/server/rules/orders/failure-messages'
 import { FLOW_INTENT_UNCONFIRMED_MESSAGE, readFlow, undoFlowInTransaction } from '@/server/rules/orders/reader-flow'
+import { staffIdOf, type ClaimActor } from '@/server/rules/refunds/pipeline'
+import { changeChannel, checkCustomersPress, confirmedBy, isCustomer, theirBooking, websiteFlowMarks, type CustomerPressOptions } from './customer-change'
 import {
   AMOUNT_CHANGED_MESSAGE,
   DECLINED_NOT_UNDONE_MESSAGE,
@@ -34,13 +39,15 @@ import {
   settleReaderNotStartedNotUndoneMessage,
   staffSees,
 } from './failure-messages'
-import { createFlowReaderIntent, recordFlowIntent, settleCardFlow, writeFlowRecord, type CardFlowSnapshot, type ReaderFlowSnapshot } from './flow'
+import { createFlowReaderIntent, recordFlowIntent, settleCardFlow, writeFlowRecord, type NewFlowRecord } from './flow'
 import { lockAndLoadBooking, paymentOpen } from './load-booking'
 import { claimGiftCard, claimStoreCredit, inC1, partAmount, paymentOpenRefusal } from './money-in'
 import { refundClaimOpen } from './refunds'
+import { startOnTheWebsite, type WebsiteAnswer } from './website-flow'
 
-export interface SettleOptions {
-  actor: { type: 'staff'; id: string }
+export interface SettleOptions extends CustomerPressOptions {
+  /** Staff at the desk, or (W92k) the booking's own customer, from their sign-in's token. */
+  actor: ClaimActor
   requestId: string
   /** The request's start: the press's Stripe calls end by a deadline from it (as an order's). */
   startedAt?: number
@@ -77,14 +84,14 @@ export function settleRefusal(code: ApiErrorCode, reason: string, message: strin
 const round2 = (n: number): number => Math.round(n * 100) / 100
 const explain = (err: unknown): string => (err instanceof Error ? `${err.name}: ${err.message}` : String(err))
 
-/** A flow C1 committed: its record, seat 1's price and what the card or reader takes. */
+/** A flow C1 committed: its record, seat 1's price and what the card or reader (W92k: or the customer's browser) takes. */
 interface FlowStarted {
   pendingId: string
   amount: number
   remainder: number
 }
 
-type Started = { kind: 'settled'; output: SettleBookingOutput } | ({ kind: 'card' | 'reader' } & FlowStarted)
+type Started = { kind: 'settled'; output: SettleBookingOutput } | ({ kind: 'card' | 'reader' | 'website' } & FlowStarted)
 
 /**
  * C1, inside its transaction. The checks run in the old function's order: the booking, its status, seat 1's price, a
@@ -95,7 +102,8 @@ async function c1(tx: Tx, bookingId: string, input: SettleBookingInput, options:
   const payment = input.payment
   const giftCardId = payment?.giftCard?.giftCardId ?? null
   const loaded = await lockAndLoadBooking(tx, { bookingId, ownSession: false, giftCardId })
-  if (!loaded) throw settleRefusal('NOT_FOUND', 'booking_not_found', undefined)
+  // W92k: a customer's press on someone else's booking hears exactly what one that doesn't exist says.
+  if (!loaded || !theirBooking(options.actor, loaded.booking.customerId)) throw settleRefusal('NOT_FOUND', 'booking_not_found', undefined)
   const { booking } = loaded
   if (booking.status !== 'payment_needed') throw settleRefusal('CONFLICT', 'booking_not_payment_needed', undefined)
   const seat1 = booking.seats[0]
@@ -111,10 +119,12 @@ async function c1(tx: Tx, bookingId: string, input: SettleBookingInput, options:
   const giftCardAmount = partAmount(payment?.giftCard?.amount, 'gift_card_amount_invalid', settleRefusal)
   const storeCreditAmount = partAmount(payment?.storeCredit?.amount, 'store_credit_amount_invalid', settleRefusal)
   const method = payment?.method
+  // W92k: in the customer's own browser. Staff never: for them it is refused below, as any method the desk doesn't have.
+  const inTheBrowser = method === 'website' && isCustomer(options.actor)
   const remainder = Math.max(0, round2(amount - giftCardAmount - storeCreditAmount))
 
   // Q18 (D-plan 4.7): the old cash tick's figure still counts when the dialog sends no `figures.toCollect`.
-  const confirmed = { ...input.figures, toCollect: input.figures?.toCollect ?? payment?.confirmedCashAmount }
+  const confirmed = { ...confirmedBy(options.actor, input.figures), toCollect: input.figures?.toCollect ?? payment?.confirmedCashAmount }
   const cash = cashDifferenceRefusal(method, remainder, confirmed.toCollect)
   if (cash) throw settleRefusal('CONFLICT', cash.reason, cash.message, { amountDue: amount })
   if (exceedsAmount(giftCardAmount, amount)) throw settleRefusal('CONFLICT', 'gift_card_amount_exceeds_total', undefined, { amountDue: amount })
@@ -123,13 +133,15 @@ async function c1(tx: Tx, bookingId: string, input: SettleBookingInput, options:
   // The screen sends the reader only with something left to take, so the amount has changed.
   if (method === 'reader' && remainder <= 0.005) throw settleRefusal('CONFLICT', 'payment_method_required', AMOUNT_CHANGED_MESSAGE, { amountDue: amount })
   // The old function took any other method as cash with nothing recorded; New Order's words instead.
-  if (remainder > NOTHING_LEFT && method !== 'card' && method !== 'reader' && method !== 'cash') {
+  if (remainder > NOTHING_LEFT && method !== 'card' && method !== 'reader' && method !== 'cash' && !inTheBrowser) {
     throw settleRefusal('VALIDATION', 'invalid_payment_method', ORDER_WORDS['invalid_payment_method'], { amountDue: amount, field: 'payment.method' })
   }
   const changed = amountChangedRefusal(method, confirmed, { amountDue: amount, toCollect: remainder })
   if (changed) throw settleRefusal('CONFLICT', changed.reason, changed.message, { amountDue: amount })
 
-  const cardMoney = remainder > NOTHING_LEFT && (method === 'card' || method === 'reader') ? method : null
+  const cardMoney = remainder > NOTHING_LEFT && (method === 'card' || method === 'reader' || inTheBrowser) ? method : null
+  // W92k (L-A7): their saved card, offered on-session: named on the payment they confirm, never charged from here.
+  const offersSavedCard = cardMoney === 'website' && options.payWith === 'saved_card'
   let savedCard: { stripe_customer_id: string | null; saved_payment_method_id: string | null } | undefined
   let stripeCustomerId: string | null = null
   if (cardMoney) {
@@ -141,7 +153,7 @@ async function c1(tx: Tx, bookingId: string, input: SettleBookingInput, options:
     )[0]
     stripeCustomerId = savedCard?.stripe_customer_id ?? null
     // The legacy charge route's words for a card with nothing saved: nothing is claimed or charged.
-    if (cardMoney === 'card' && (!savedCard?.stripe_customer_id || !savedCard.saved_payment_method_id)) {
+    if ((cardMoney === 'card' || offersSavedCard) && (!savedCard?.stripe_customer_id || !savedCard.saved_payment_method_id)) {
       throw settleRefusal('CONFLICT', 'no_saved_card', NO_SAVED_CARD_MESSAGE)
     }
   }
@@ -156,7 +168,7 @@ async function c1(tx: Tx, bookingId: string, input: SettleBookingInput, options:
 
   // The money parts, in the payment order: store credit, then the gift card.
   if (storeCreditAmount > 0) {
-    await claimStoreCredit(tx, { customerId: booking.customerId, amount: storeCreditAmount, bookingId, staffId: options.actor.id, note: SETTLE_STORE_CREDIT_NOTE }, settleRefusal)
+    await claimStoreCredit(tx, { customerId: booking.customerId, amount: storeCreditAmount, bookingId, staffId: staffIdOf(options.actor), note: SETTLE_STORE_CREDIT_NOTE }, settleRefusal)
   }
   const stampedRedeemedAt = giftCardAmount > 0 && giftCardId ? await claimGiftCard(tx, giftCardId, giftCardAmount, settleRefusal) : false
 
@@ -201,7 +213,7 @@ async function c1(tx: Tx, bookingId: string, input: SettleBookingInput, options:
       ...(giftCardAmount > 0 && giftCardId ? { gift_card: { gift_card_id: giftCardId, amount: giftCardAmount, stamped_redeemed_at: stampedRedeemedAt } } : {}),
     }
     const marks = { channel: 'staff' as const, request_id: options.requestId, livemode: keyLivemode === true }
-    const snapshot: CardFlowSnapshot | ReaderFlowSnapshot =
+    const snapshot: NewFlowRecord['snapshot'] =
       cardMoney === 'card'
         ? {
             ...old,
@@ -210,7 +222,9 @@ async function c1(tx: Tx, bookingId: string, input: SettleBookingInput, options:
             stripe_customer_id: savedCard?.stripe_customer_id as string,
             payment_method_id: savedCard?.saved_payment_method_id as string,
           }
-        : { ...old, ...marks, method: 'reader', stripe_customer_id: stripeCustomerId }
+        : cardMoney === 'website'
+          ? { ...old, ...websiteFlowMarks(options.requestId, keyLivemode === true, { stripeCustomerId, savedCard: offersSavedCard ? (savedCard?.saved_payment_method_id ?? null) : null }) }
+          : { ...old, ...marks, method: 'reader', stripe_customer_id: stripeCustomerId }
     // The record last, before anything is asked of Stripe (bug 14's rule): its id is every key of the flow.
     pendingId = await writeFlowRecord(tx, { flow: 'settle', recordId: bookingId, expectedAmount: remainder, snapshot })
   } else if (giftCardAmount > 0 && giftCardId) {
@@ -235,6 +249,7 @@ async function c1(tx: Tx, bookingId: string, input: SettleBookingInput, options:
       method: remainder > NOTHING_LEFT ? (method ?? null) : null,
       toCollect: remainder,
       pendingId,
+      ...changeChannel(options.actor),
     },
   })
 
@@ -323,18 +338,28 @@ async function startOnTheReader(db: Db, stripe: StripeClient, bookingId: string,
   }
 }
 
-/** settleLapsedBooking: C1, then the card or the reader when card money is due. */
-export async function settleBooking(db: Db, bookingId: string, input: SettleBookingInput, options: SettleOptions): Promise<SettleBookingOutput> {
+/**
+ * settleLapsedBooking: C1, then the card or the reader when card money is due. W92k: a customer's press on the website
+ * answers the payment for their browser to confirm instead (`websitePayment`), or the booking settled with nothing left
+ * to take.
+ */
+export async function settleBooking(db: Db, bookingId: string, input: SettleBookingInput, options: SettleOptions): Promise<SettleBookingOutput & WebsiteAnswer> {
   const startedAt = options.startedAt ?? (options.now ?? Date.now)()
   const method = input.payment?.method
-  // Made before C1, so a card or reader payment is never left held with no way to reach Stripe.
-  const stripe = method === 'card' || method === 'reader' ? options.stripe?.() : undefined
-  if ((method === 'card' || method === 'reader') && !stripe) throw new Error(`A ${method} settle needs a Stripe client.`)
+  await checkCustomersPress(db, bookingId, method, options, settleRefusal)
+  // Made before C1, so a card or reader payment (W92k: or the browser's) is never left held with no way to reach Stripe.
+  const needsStripe = method === 'card' || method === 'reader' || (method === 'website' && isCustomer(options.actor))
+  const stripe = needsStripe ? options.stripe?.() : undefined
+  if (needsStripe && !stripe) throw new Error(`A ${method} settle needs a Stripe client.`)
   const started = await inC1(db, (tx) => c1(tx, bookingId, input, options, stripe?.keyLivemode ?? null), (logDetail) =>
     settleRefusal('INTERNAL', 'settle_not_saved', SETTLE_NOT_SAVED_MESSAGE, { logDetail })
   )
   if (started.kind === 'settled') return started.output
   if (!stripe) throw new Error('A card or reader settle needs a Stripe client.')
   if (started.kind === 'card') return chargeAndFinish(db, stripe, bookingId, started, options, startedAt)
+  if (started.kind === 'website') {
+    const timing = stripeTiming(startedAt, options.now ?? Date.now)
+    return { settled: false, websitePayment: await startOnTheWebsite(db, stripe, started.pendingId, { actor: options.actor, requestId: options.requestId, timing }) }
+  }
   return startOnTheReader(db, stripe, bookingId, started, options, startedAt)
 }

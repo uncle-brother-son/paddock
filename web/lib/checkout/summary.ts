@@ -17,9 +17,9 @@ export type SummaryItemView = { lineId: string; title: string; lines: string[]; 
 export type SummaryRow = { key: string; label: string; value: string }
 export type SummaryTotals = { rows: SummaryRow[]; total: string }
 
-const isNothing = (money: string): boolean => /^0+(\.0+)?$/.test(money.trim())
+export const isNothing = (money: string): boolean => /^0+(\.0+)?$/.test(money.trim())
 /** Money taken off, with the minus sign (U+2212), as drawn: "−£4.50". */
-const minus = (money: string): string => `−${pounds(money)}`
+export const minus = (money: string): string => `−${pounds(money)}`
 const credits = (count: number): string => (count === 1 ? '1 credit' : `${count} credits`)
 
 const BILLING = { monthly: 'Monthly', yearly: 'Yearly' } as const

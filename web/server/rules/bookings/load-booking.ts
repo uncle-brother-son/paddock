@@ -40,13 +40,14 @@ export interface BookingSession {
 
 /**
  * A pending pending_reader_payments row on the booking (a Move, Settle or Add Guest flow not yet finished or undone).
- * `method` is the Worker's (`card` or `reader`, with a request id); null for a flow the old screens started. Any of
- * them holds the booking: the old code's NO_READER_PAYMENT_OPEN counts every pending row, and so does the Worker.
+ * `method` is the Worker's (`card`, `reader` or, W92k, `website`, with a request id); null for a flow the old screens
+ * started. Any of them holds the booking: the old code's NO_READER_PAYMENT_OPEN counts every pending row, and so does
+ * the Worker.
  */
 export interface OpenFlow {
   id: string
   flow: string
-  method: 'card' | 'reader' | null
+  method: 'card' | 'reader' | 'website' | null
   createdAt: string
 }
 
@@ -202,9 +203,9 @@ type BookingRow = {
   order_being_paid_not_on_website: boolean
 }
 
-/** A flow the Worker started names its method and request id (as reader-flow.ts's isWorkerFlow, card included). */
+/** A flow the Worker started names its method and request id (as reader-flow.ts's isWorkerFlow, card and website included). */
 const workerMethod = (method: string | null, requestId: string | null): OpenFlow['method'] =>
-  requestId !== null && (method === 'card' || method === 'reader') ? method : null
+  requestId !== null && (method === 'card' || method === 'reader' || method === 'website') ? method : null
 
 type SeatRow = {
   id: string
@@ -342,11 +343,12 @@ export const cardPaymentOnly = (booking: Pick<LoadedBooking, 'openFlows' | 'orde
   (booking.openFlows.length > 0 || booking.orderBeingPaid) && booking.openFlows.every((flow) => flow.method === 'card') && (!booking.orderBeingPaid || booking.orderBeingPaidOnCard)
 
 /**
- * W89c (W89a plan 3.7, WQ118): the payment held on the booking is a customer's on the website, and nothing else is: no
- * flow open, and every order still being paid for it is a website order. The desk refuses in the website's words.
+ * W89c (W89a plan 3.7, WQ118): the payment held on the booking is a customer's on the website, and nothing else is:
+ * every order still being paid for it is a website order, and (W92k) every flow open on it is a change the customer is
+ * paying for there. The desk refuses in the website's words. A card's or the reader's beside them keeps its own words.
  */
 export const websitePaymentOnly = (booking: Pick<LoadedBooking, 'openFlows' | 'orderBeingPaid'> & Partial<Pick<LoadedBooking, 'orderBeingPaidOnWebsite'>>): boolean =>
-  booking.openFlows.length === 0 && booking.orderBeingPaid && booking.orderBeingPaidOnWebsite === true
+  (booking.openFlows.length > 0 || booking.orderBeingPaid) && booking.openFlows.every((flow) => flow.method === 'website') && (!booking.orderBeingPaid || booking.orderBeingPaidOnWebsite === true)
 
 /**
  * Inside a change's transaction: locks the booking and `targets` in LOCK_ORDER, then reads it. Null when the booking

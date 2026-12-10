@@ -21,6 +21,10 @@ export type DiscountGiftCardFieldProps = {
   /** State=applied: each code in use, in the order typed. */
   applied: readonly AppliedCode[]
   onRemove: (code: string) => void
+  /** W92k: the field's own label, where only gift cards are taken (paying for a booking change). Left out, the checkout's. */
+  label?: string
+  /** W92k: one code at a time (a booking change takes one gift card): with one in use the field isn't drawn, and its chip's × brings it back. */
+  single?: boolean
 }
 
 /**
@@ -31,7 +35,7 @@ export type DiscountGiftCardFieldProps = {
  * chip (Attribute) whose × takes it off, and for each gift card "Gift card ••••PKDS: £20 used - £30 left on this card".
  * A gift card's code is never shown whole: its chip is its last four (L12).
  */
-export function DiscountGiftCardField({ value, onValue, onApply, applying, error, applied, onRemove }: DiscountGiftCardFieldProps) {
+export function DiscountGiftCardField({ value, onValue, onApply, applying, error, applied, onRemove, label = COPY.codeField, single = false }: DiscountGiftCardFieldProps) {
   const apply = (event: FormEvent) => {
     event.preventDefault()
     if (!applying && value.trim() !== '') onApply()
@@ -39,21 +43,23 @@ export function DiscountGiftCardField({ value, onValue, onApply, applying, error
   const lines = applied.flatMap((code) => (code.line ? [{ key: code.code, line: code.line }] : []))
   return (
     <div data-checkout-codes="" className="flex flex-col gap-8">
-      <form onSubmit={apply} noValidate>
-        <InputWithSubmit
-          label={COPY.codeField}
-          submitLabel={COPY.codeApply}
-          value={value}
-          onValue={onValue}
-          error={applying ? null : error}
-          sending={applying}
-          sendingWords={COPY.checkingDiscount}
-          autoComplete="off"
-          autoCapitalize="characters"
-          spellCheck={false}
-          maxLength={40}
-        />
-      </form>
+      {single && applied.length > 0 ? null : (
+        <form onSubmit={apply} noValidate>
+          <InputWithSubmit
+            label={label}
+            submitLabel={COPY.codeApply}
+            value={value}
+            onValue={onValue}
+            error={applying ? null : error}
+            sending={applying}
+            sendingWords={COPY.checkingDiscount}
+            autoComplete="off"
+            autoCapitalize="characters"
+            spellCheck={false}
+            maxLength={40}
+          />
+        </form>
+      )}
       {applying ? <p className="text-copy-12 text-text-muted-primary">{COPY.checkingDiscount}</p> : null}
       {applied.length > 0 ? (
         <div className="flex flex-wrap items-start gap-4">

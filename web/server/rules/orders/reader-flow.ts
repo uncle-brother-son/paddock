@@ -14,13 +14,17 @@
 // as an order's does). W25: every flow is the Worker's now (step D moved Move, Settle and Add Guest, and the
 // old functions that started and finished flows are gone), so a row without the Worker's mark is refused as
 // not a reader flow, with words that send staff to a manager.
+//
+// W92k: a flow its own customer pays for in the browser (`method: 'website'`, server/rules/bookings/website-flow.ts) is
+// recorded and undone by the same two transactions: its order is an online one, paid by card, and its rows say the
+// customer's channel. The reader's two routes refuse it, as they do a saved-card one.
 import 'server-only'
 import type Stripe from 'stripe'
 import { audit } from '@/server/audit'
 import { inOpenTransaction, isDeadlock, postgresRefusal, type Db, type Tx } from '@/server/db'
 import type { StripeClient } from '@/server/stripe/client'
 import { sendOptions, stripeTiming, type StripeTiming } from '@/server/stripe/deadline'
-import { NOT_A_READER_FLOW_MESSAGE } from '@/server/rules/bookings/failure-messages'
+import { NOT_A_READER_FLOW_MESSAGE, WEBSITE_FLOW_NOT_THE_READERS_MESSAGE } from '@/server/rules/bookings/failure-messages'
 import { ADDON_CREDITS_BACK_SQL } from '@/server/rules/credits/addon-credits'
 import { pence } from './collect-saved-card'
 import { lockForOrder } from './locks'
@@ -79,9 +83,10 @@ export interface FlowSnapshot {
   /** W25 (W20 review 5): this Add Guest's tick was the booking's first, so its undo clears guests_over_18_confirmed_at. */
   over_18_confirmed_here?: boolean
   // A flow the Worker started (W12; written by step D). W17: `card` for a saved-card flow (server/rules/bookings/flow.ts),
-  // which also names the saved card it charges.
-  method?: 'reader' | 'card'
-  channel?: 'staff'
+  // which also names the saved card it charges. W92k: `website` for one its own customer pays for in the browser, the
+  // only kind on the `customer` channel.
+  method?: 'reader' | 'card' | 'website'
+  channel?: 'staff' | 'customer'
   request_id?: string
   stripe_customer_id?: string | null
   livemode?: boolean
@@ -111,6 +116,13 @@ export const isWorkerFlow = (snapshot: FlowSnapshot | null | undefined): boolean
 /** W17: a saved-card flow the Worker started (server/rules/bookings/flow.ts). */
 export const isWorkerCardFlow = (snapshot: FlowSnapshot | null | undefined): boolean =>
   snapshot?.method === 'card' && typeof snapshot.request_id === 'string'
+
+/** W92k: a flow its own customer is paying for in the browser (server/rules/bookings/website-flow.ts). */
+export const isWorkerWebsiteFlow = (snapshot: FlowSnapshot | null | undefined): boolean =>
+  snapshot?.method === 'website' && typeof snapshot.request_id === 'string'
+
+/** W92k: what a website flow's audit rows add, so each says it was a customer's. The desk's rows are as they were. */
+const customersChannel = (snapshot: FlowSnapshot | null | undefined): { channel?: 'customer' } => (isWorkerWebsiteFlow(snapshot) ? { channel: 'customer' } : {})
 
 const READ_FLOW_SQL =
   'SELECT id, flow, record_id, payment_intent_id, expected_amount::text AS expected_amount, snapshot, status, created_at FROM pending_reader_payments WHERE id = $1::uuid'
@@ -326,7 +338,7 @@ export async function finaliseFlowInTransaction(
       await audit.recordAll(tx, [{
         ...entry,
         action: FLOW_CHARGE_WITHOUT_RECORD,
-        details: { paymentIntentId: paymentIntent.id, amount: paymentIntent.amount_received, flow: row?.flow ?? null, recordId: row?.record_id ?? null },
+        details: { paymentIntentId: paymentIntent.id, amount: paymentIntent.amount_received, flow: row?.flow ?? null, recordId: row?.record_id ?? null, ...customersChannel(row?.snapshot) },
       }])
       return { finalised: false, reason: 'charged_without_record' }
     }
@@ -359,13 +371,20 @@ export async function finaliseFlowInTransaction(
     if (!orderId) {
       const amount = Number.parseFloat(row.expected_amount)
       // recordReaderChargeOrder: one paid order, and its booking line unless only add-ons were paid for. W17: a
-      // saved-card flow's order says 'card', as the old saved-card charge's order did.
+      // saved-card flow's order says 'card', as the old saved-card charge's order did. W92k: a customer's own says
+      // 'card' too, and that it came from the website, as a website order's does.
       orderId = (
         await tx.query<{ id: string }>(
           `INSERT INTO orders (customer_id, order_total, payment_status, order_source, payment_method, stripe_payment_intent_id, created_at)
-           VALUES ($1::uuid, $2::numeric, 'paid', 'staff_created', $3::text, $4::text, clock_timestamp())
+           VALUES ($1::uuid, $2::numeric, 'paid', $5::text, $3::text, $4::text, clock_timestamp())
            RETURNING id`,
-          [snapshot.customer_id, amount, snapshot.method === 'card' ? 'card' : 'reader', paymentIntent.id]
+          [
+            snapshot.customer_id,
+            amount,
+            snapshot.method === 'card' || snapshot.method === 'website' ? 'card' : 'reader',
+            paymentIntent.id,
+            snapshot.method === 'website' ? 'online' : 'staff_created',
+          ]
         )
       )[0]?.id as string
       const withBookingLine = row.flow !== 'add_guest' || Boolean(snapshot.guest_row_id)
@@ -433,7 +452,15 @@ export async function finaliseFlowInTransaction(
     await audit.recordAll(tx, [{
       ...entry,
       action: 'reader_payment.finalise',
-      details: { flow: row.flow, recordId: row.record_id, paymentIntentId: paymentIntent.id, collected: Number.parseFloat(row.expected_amount), orderId, alreadyRecorded: recorded.length > 0 },
+      details: {
+        flow: row.flow,
+        recordId: row.record_id,
+        paymentIntentId: paymentIntent.id,
+        collected: Number.parseFloat(row.expected_amount),
+        orderId,
+        alreadyRecorded: recorded.length > 0,
+        ...customersChannel(snapshot),
+      },
     }])
     return { finalised: true, alreadyFinalised: false, orderId }
   })
@@ -587,9 +614,14 @@ function undoFlow(db: Db, pendingId: string, options: Pick<ReaderRouteOptions, '
     // reversePendingMoneyParts: the store credit and gift card parts claimed while the payment was pending.
     if (snapshot.store_credit_amount && snapshot.store_credit_amount > 0) {
       // W58 (W26 audit row 6, A2): the row names the staff member whose press or close undid it (none for the automatic
-      // check), and a saved-card flow's words say "card payment", not "reader payment".
+      // check; W92k: nor for the customer's own), and a saved-card flow's words say "card payment", not "reader payment".
       const staffId = options.actor.type === 'staff' ? options.actor.id : null
-      const what = snapshot.method === 'card' ? 'the saved-card payment was declined or cancelled' : 'the reader payment was cancelled'
+      const what =
+        snapshot.method === 'card'
+          ? 'the saved-card payment was declined or cancelled'
+          : snapshot.method === 'website'
+            ? "the customer's payment on the website wasn't completed"
+            : 'the reader payment was cancelled'
       const given = (
         await tx.query<{ result: { ok?: boolean } | null }>(
           'SELECT public.store_credit_apply($1::uuid, $2::numeric, $3::text, NULL::uuid, $4::uuid, $5::uuid, $6::text, NULL::uuid) AS result',
@@ -621,7 +653,11 @@ function undoFlow(db: Db, pendingId: string, options: Pick<ReaderRouteOptions, '
 
     const marked = await tx.query("UPDATE pending_reader_payments SET status = 'cancelled', updated_at = now() WHERE id = $1::uuid AND status = 'pending' RETURNING id", [pendingId])
     if (marked.length !== 1) throw new Error('The reader payment was not marked cancelled.')
-    await audit.recordAll(tx, [{ ...actorEntry(options, pendingId), action: 'reader_payment.cancel', details: { why: options.why, flow: row.flow, recordId: row.record_id, snapshot, problems } }])
+    await audit.recordAll(tx, [{
+      ...actorEntry(options, pendingId),
+      action: 'reader_payment.cancel',
+      details: { why: options.why, flow: row.flow, recordId: row.record_id, snapshot, problems, ...customersChannel(snapshot) },
+    }])
     return { undone: true, problems }
   })
 }
@@ -630,21 +666,22 @@ function undoFlow(db: Db, pendingId: string, options: Pick<ReaderRouteOptions, '
 
 type FoundFlow =
   | { kind: 'gone' }
-  /** Not a reader flow of the Worker's: a saved-card flow (`card`), or a row with no mark of the Worker's at all. */
-  | { kind: 'not_reader'; row: FlowRow; card: boolean }
+  /** Not a reader flow of the Worker's: a saved-card flow, a customer's on the website (W92k), or a row with no mark of the Worker's at all. */
+  | { kind: 'not_reader'; row: FlowRow }
   | { kind: 'no_intent'; row: FlowRow }
   | { kind: 'flow'; row: FlowRow & { payment_intent_id: string } }
 
 async function findFlow(db: Db, pendingId: string): Promise<FoundFlow> {
   const row = await readFlow(db, pendingId)
   if (!row) return { kind: 'gone' }
-  if (!isWorkerFlow(row.snapshot)) return { kind: 'not_reader', row, card: isWorkerCardFlow(row.snapshot) }
+  if (!isWorkerFlow(row.snapshot)) return { kind: 'not_reader', row }
   if (typeof row.payment_intent_id !== 'string') return { kind: 'no_intent', row }
   return { kind: 'flow', row: row as FlowRow & { payment_intent_id: string } }
 }
 
 const basics = (row: FlowRow) => ({ pendingId: row.id, flow: row.flow, recordId: row.record_id })
-const notReaderFlowMessage = (card: boolean): string => (card ? NOT_A_READER_FLOW_MESSAGE : FLOW_NOT_STARTED_HERE_MESSAGE)
+const notReaderFlowMessage = ({ snapshot }: FlowRow): string =>
+  isWorkerCardFlow(snapshot) ? NOT_A_READER_FLOW_MESSAGE : isWorkerWebsiteFlow(snapshot) ? WEBSITE_FLOW_NOT_THE_READERS_MESSAGE : FLOW_NOT_STARTED_HERE_MESSAGE
 
 async function finaliseFound(
   db: Db,
@@ -656,7 +693,7 @@ async function finaliseFound(
   known?: Stripe.PaymentIntent
 ): Promise<FinaliseFlowOutput> {
   if (found.kind === 'gone') return { finalised: false, pendingId, reason: 'not_found', message: FLOW_GONE_MESSAGE }
-  if (found.kind === 'not_reader') return { finalised: false, ...basics(found.row), reason: 'not_a_reader_flow', message: notReaderFlowMessage(found.card) }
+  if (found.kind === 'not_reader') return { finalised: false, ...basics(found.row), reason: 'not_a_reader_flow', message: notReaderFlowMessage(found.row) }
   const { row } = found
   if (row.status === 'finalised') {
     return { finalised: true, ...basics(row), ...(row.payment_intent_id ? { paymentIntentId: row.payment_intent_id } : {}), alreadyFinalised: true, message: FLOW_ALREADY_FINALISED_MESSAGE }
@@ -721,7 +758,7 @@ export async function cancelReaderFlow(db: Db, stripe: StripeClient, pendingId: 
   const timing = flowTiming(options)
   const found = await findFlow(db, pendingId)
   if (found.kind === 'gone') return { cancelled: true, pendingId, alreadyDone: true, message: FLOW_GONE_CANCEL_MESSAGE }
-  if (found.kind === 'not_reader') return { cancelled: false, ...basics(found.row), reason: 'not_a_reader_flow', message: notReaderFlowMessage(found.card) }
+  if (found.kind === 'not_reader') return { cancelled: false, ...basics(found.row), reason: 'not_a_reader_flow', message: notReaderFlowMessage(found.row) }
   const { row } = found
   if (row.status === 'cancelled') return { cancelled: true, ...basics(row), alreadyDone: true, message: FLOW_CANCEL_ALREADY_DONE_MESSAGE }
   if (row.status === 'finalised') return { cancelled: false, ...basics(row), reason: 'already_finalised', message: FLOW_CANCEL_FINALISED_MESSAGE }

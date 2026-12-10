@@ -363,6 +363,9 @@ export const WEBSITE_PAYMENT_OPEN_MESSAGE =
   "This booking is being paid on the website, and the payment is still being checked. Don't change the booking or take payment: use Resolve now on the Orders page after 15 minutes."
 /** The reader routes (finalise, cancel) given a saved-card flow's pending id: nothing was touched. */
 export const NOT_A_READER_FLOW_MESSAGE = "This is a saved-card payment, not a card reader payment, so it can't be finished or cancelled on the reader."
+/** W92k: the same two routes given a payment a customer is making on the website for a change to their booking. */
+export const WEBSITE_FLOW_NOT_THE_READERS_MESSAGE =
+  "This is a payment a customer is making on the website, not a card reader payment, so it can't be finished or cancelled on the reader. Nothing was changed: check the Orders page in a few minutes."
 
 /**
  * Wayne's Q37 (12 Nov, as recommended): the booking detail's payment line says what was paid, as New Order's result
@@ -401,6 +404,8 @@ export function leftLineWords(parts: { card: number; giftCardOrStoreCredit: numb
 /** The old function's refusal of a method it doesn't know (refundBooking.ts), and Part refund's with Q26's cash. */
 export const REFUND_METHOD_WORDS = 'refundMethod must be "card" or "credit"'
 export const PART_REFUND_METHOD_WORDS = 'refundMethod must be "card", "credit" or "cash"'
+/** W92k (L-A5): a customer's own move asked for anything but store credit. No page sends it: read in the Worker's log only. */
+export const CUSTOMER_REFUND_METHOD_WORDS = 'refundMethod can only be "credit" here: a customer gets their money back as store credit'
 /** shared/bookingRefund.ts's words for a card refund Stripe refused before anything went. */
 export const cardRefundFailedMessage = (detail: string): string => `The card refund failed, so nothing was refunded: ${detail}`
 /**

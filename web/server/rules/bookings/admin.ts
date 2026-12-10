@@ -255,11 +255,14 @@ export const paymentOpenWords = (open: boolean, cardOnly: boolean, websiteOnly =
 
 /**
  * W89c (W89a plan 3.7, WQ118): for a booking aliased `b`, what is being paid on it is a customer's on the website, and
- * nothing else: no flow open, and every order still being paid for it a website order (load-booking.ts,
- * websitePaymentOnly). Read beside PAYMENT_OPEN_ON_BOOKING_SQL: with a payment open, true means the website's words.
+ * nothing else: no order still being paid for it but a website one, and (W92k) no open flow but a change the customer is
+ * paying for there (method `website` with its request id), as load-booking.ts's websitePaymentOnly. Read beside
+ * PAYMENT_OPEN_ON_BOOKING_SQL: with a payment open, true means the website's words.
  */
-const WEBSITE_ONLY_ON_BOOKING_SQL = `(NOT EXISTS (SELECT 1 FROM pending_reader_payments p WHERE ${OPEN_FLOW_OF_BOOKING_SQL})
-       AND ${ORDER_BEING_PAID_SQL} AND NOT ${ORDER_BEING_PAID_NOT_ON_WEBSITE_SQL})`
+const WEBSITE_ONLY_ON_BOOKING_SQL = `(NOT EXISTS (
+         SELECT 1 FROM pending_reader_payments p
+          WHERE ${OPEN_FLOW_OF_BOOKING_SQL} AND (p.snapshot->>'method' = 'website' AND (p.snapshot->>'request_id') IS NOT NULL) IS NOT TRUE
+       ) AND NOT ${ORDER_BEING_PAID_NOT_ON_WEBSITE_SQL})`
 
 /**
  * getBookingDetail (`GET bookings/:bookingId/detail`): the booking's guests, its add-on lines, its special requests,

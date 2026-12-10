@@ -1,5 +1,6 @@
 import type { z } from 'zod'
 
+import { finishBookingPaymentOutputSchema, type FinishBookingPaymentOutput } from '@/contracts/booking-payments'
 import { customerDetailsOutputSchema, type CustomerDetailsOutput } from '@/contracts/checkout'
 import {
   customerCardSaveOutputSchema,
@@ -73,6 +74,11 @@ import { newPressKey } from '@/lib/press-key'
 // (the address typed, asked before Supabase sends its code: whether it can be the account's). The sync is a press with
 // its key and NOTHING in its body: once the code is confirmed the Worker reads the new address from the login the
 // token belongs to, so the page can't name an address to be written, or a customer.
+//
+// W92k: how a change to a booking paid in the browser ended (contracts/booking-payments.ts): the one call a move,
+// add-ons and a booking waiting for its payment share (their own quotes and presses are W92l to W92n's). Sent as a POST
+// with no key and nothing in its body: the Worker reads the payment from Stripe itself, finishes or undoes the change to
+// match, and answers the same when it is asked again.
 
 export const ACCOUNT_WRITE_ADDRESS = {
   details: '/api/v1/customer/details',
@@ -94,6 +100,7 @@ export const ACCOUNT_WRITE_ADDRESS = {
   paymentRetry: (membershipId: string): string => `/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/retry-payment`,
   emailCheck: '/api/v1/customer/email/check',
   emailSync: '/api/v1/customer/email/sync',
+  bookingPaymentFinish: (pendingId: string): string => `/api/v1/customer/booking-payments/${encodeURIComponent(pendingId)}/finish`,
 } as const
 
 /**
@@ -225,6 +232,8 @@ export type AccountWrites = {
   emailCheck: (login: string, email: string) => Promise<AccountWrite<CustomerEmailCheckOutput>>
   /** W92j: the record takes the address the sign-in now has (the Worker reads it from the login: nothing is sent but the key). */
   emailSync: (login: string, key: string) => Promise<AccountWrite<CustomerEmailSyncOutput>>
+  /** W92k: how the payment for a change to a booking ended, read from Stripe by the Worker. Safe to ask twice: no key. */
+  bookingPaymentFinish: (login: string, pendingId: string) => Promise<AccountWrite<FinishBookingPaymentOutput>>
 }
 
 export const ACCOUNT_WRITES: AccountWrites = {
@@ -247,6 +256,7 @@ export const ACCOUNT_WRITES: AccountWrites = {
   paymentRetry: (login, key, membershipId, confirmed) => press(ACCOUNT_WRITE_ADDRESS.paymentRetry(membershipId), { confirmed }, login, key, customerPaymentRetryOutputSchema),
   emailCheck: (login, email) => press(ACCOUNT_WRITE_ADDRESS.emailCheck, { email }, login, null, customerEmailCheckOutputSchema),
   emailSync: (login, key) => press(ACCOUNT_WRITE_ADDRESS.emailSync, {}, login, key, customerEmailSyncOutputSchema),
+  bookingPaymentFinish: (login, pendingId) => press(ACCOUNT_WRITE_ADDRESS.bookingPaymentFinish(pendingId), {}, login, null, finishBookingPaymentOutputSchema),
 }
 
 /**

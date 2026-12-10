@@ -469,13 +469,27 @@ export type SettleWebsitePayment = (orderId: string, paymentIntentId: string) =>
 /** W89c: the flow a website PaymentIntent names in its metadata (website-order.ts, websiteIntentRequest). */
 export const WEBSITE_FLOW = 'website'
 
+/**
+ * W92k: finishes a change to a booking (a Move, Settle or Add Guest flow) whose browser payment Stripe says succeeded:
+ * the flow's one finish (server/rules/bookings/website-flow.ts), which reads the payment live and acts on a success only,
+ * and records one for a change already undone for the automatic refund. Given by the route, as SettleWebsitePayment is.
+ */
+export type FinishWebsiteChange = (pendingId: string, paymentIntentId: string) => Promise<{ status: string; reason?: string }>
+
+/** W92k: the method that payment names in its metadata, beside its flow (bookings/flow.ts, websiteFlowIntentRequest). */
+export const WEBSITE_METHOD = 'website'
+
+/** The reasons a website payment's finish is a fault (the database, or Stripe not answering the read), not an answer. */
+const NOT_FINISHED_YET = ['finalise_failed', 'unclear', 'undo_failed']
+
 export async function dispatchStripeEvent(
   event: Stripe.Event,
   functions: RpcClient,
   stripe: SubscriptionReader,
   list?: ListPaidAfterEnd,
   syncCancelDate?: SyncCancelDate,
-  settleWebsite?: SettleWebsitePayment
+  settleWebsite?: SettleWebsitePayment,
+  finishWebsiteChange?: FinishWebsiteChange
 ): Promise<DispatchResult> {
   // W46b (S1): the event's own mode, as Stripe signed it. Anything but `false` is treated as live.
   const livemode = event.livemode
@@ -485,13 +499,25 @@ export async function dispatchStripeEvent(
       // the reader's `checkout`, a subscription's invoices none), and only its order: settle reads the payment again
       // from Stripe and finishes the order (T2), or answers why not. Everything else Stripe sends this for is ignored.
       const paymentIntent = event.data.object as Stripe.PaymentIntent
+      // W92k: a change to a booking paid for on the website. Its flow is the change's own (`settle`, `move`, `add_guest`),
+      // which the reader's payments name too, so its method says whose it is.
+      const pendingId = paymentIntent.metadata?.['pending_id']
+      if (paymentIntent.metadata?.['method'] === WEBSITE_METHOD && pendingId) {
+        if (!finishWebsiteChange) return { outcome: 'ignored', detail: { reason: 'no_finish' } }
+        const finished = await finishWebsiteChange(pendingId, paymentIntent.id)
+        if (finished.status === 'pending' && NOT_FINISHED_YET.includes(finished.reason ?? '')) {
+          throw new Error(`The website change ${pendingId} couldn't be finished yet (${finished.reason}): Stripe sends the notice again.`)
+        }
+        const detail = { pending_id: pendingId, flow: paymentIntent.metadata['flow'] ?? null, status: finished.status, ...(finished.reason ? { reason: finished.reason } : {}) }
+        return { outcome: finished.status === 'not_website' ? 'ignored' : 'processed', detail }
+      }
       const orderId = paymentIntent.metadata?.['order_id']
       if (paymentIntent.metadata?.['flow'] !== WEBSITE_FLOW || !orderId) return { outcome: 'ignored', detail: { reason: 'not_a_website_payment' } }
       if (!settleWebsite) return { outcome: 'ignored', detail: { reason: 'no_settle' } }
       const settled = await settleWebsite(orderId, paymentIntent.id)
       // A fault (the database, or Stripe not answering the read): the notice is an error, so Stripe sends it again
       // (reconcile finishes it at 15 minutes either way). Never refunded for it.
-      if (settled.status === 'pending' && (settled.reason === 'finalise_failed' || settled.reason === 'unclear' || settled.reason === 'undo_failed')) {
+      if (settled.status === 'pending' && NOT_FINISHED_YET.includes(settled.reason ?? '')) {
         throw new Error(`The website order ${orderId} couldn't be finished yet (${settled.reason}): Stripe sends the notice again.`)
       }
       return { outcome: settled.status === 'not_website' ? 'ignored' : 'processed', detail: { order_id: orderId, status: settled.status, ...(settled.reason ? { reason: settled.reason } : {}) } }

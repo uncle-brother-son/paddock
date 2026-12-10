@@ -9,6 +9,9 @@
 // while the record is under an hour old (W17 review S1, well inside Stripe's 24-hour key life); reconcile never sends
 // one: it lists the customer's payments and matches `metadata.pending_id` (reconcile.ts, reconcileCardFlow). W19 also
 // starts reader flows pending-first here (W12-7): the record, then the intent under `<pendingId>:reader-intent`.
+// W92k: the third way, `website`: a customer pays for a change to their own booking in the browser. Its record and its
+// intent are made here as a reader flow's are (`<pendingId>:website-intent`); starting it and finishing it are in
+// website-flow.ts.
 import 'server-only'
 import Stripe from 'stripe'
 import type { Db, Tx } from '@/server/db'
@@ -44,11 +47,14 @@ import { CARD_FLOW_CHARGED_WITHOUT_RECORD_MESSAGE, CARD_FLOW_PAID_NOT_FINISHED_M
 /** The Stripe steps of a flow, each keyed `<pendingId>:<step>` (W12-7). */
 export const FLOW_CHARGE_STEP = 'charge'
 export const FLOW_READER_INTENT_STEP = 'reader-intent'
+export const FLOW_WEBSITE_INTENT_STEP = 'website-intent'
 
 /** The key for a flow's one saved-card charge: the same on every send, from any press or reconcile. */
 export const flowChargeKey = (pendingId: string): string => stripeIdempotencyKey(pendingId, FLOW_CHARGE_STEP)
 /** The key for a reader flow's intent (W19 writes reader flows pending-first too). */
 export const flowReaderIntentKey = (pendingId: string): string => stripeIdempotencyKey(pendingId, FLOW_READER_INTENT_STEP)
+/** W92k: the key for the payment a customer confirms in the browser. */
+export const flowWebsiteIntentKey = (pendingId: string): string => stripeIdempotencyKey(pendingId, FLOW_WEBSITE_INTENT_STEP)
 
 /**
  * What every Stripe call of a flow says it is for: the old metadata (`flow`, `record_id`, which finalise checks) and
@@ -80,13 +86,20 @@ export type CardFlowSnapshot = FlowSnapshot & {
  */
 export type ReaderFlowSnapshot = FlowSnapshot & { method: 'reader'; channel: 'staff'; request_id: string; livemode: boolean; stripe_customer_id: string | null }
 
+/**
+ * W92k: a website flow's record: the old flow snapshot plus the Worker's marks, as a reader flow's, for a change its own
+ * customer pays for in the browser. `payment_method_id` is their saved card, only when they chose it: the payment is
+ * made naming it and they confirm it on-session (3D Secure as the bank asks, L-A7). It is never charged from here.
+ */
+export type WebsiteFlowSnapshot = FlowSnapshot & { method: 'website'; channel: 'customer'; request_id: string; livemode: boolean; stripe_customer_id: string | null }
+
 export interface NewFlowRecord {
   flow: ReaderFlow
   /** The booking (Move, Settle and Add Guest all record the booking). */
   recordId: string
   /** The card's part, in pounds: what Stripe takes and C2 checks, to the penny. */
   expectedAmount: number
-  snapshot: CardFlowSnapshot | ReaderFlowSnapshot
+  snapshot: CardFlowSnapshot | ReaderFlowSnapshot | WebsiteFlowSnapshot
 }
 
 /**
@@ -307,8 +320,28 @@ export function readerFlowIntentRequest(row: Pick<FlowRow, 'id' | 'flow' | 'reco
   }
 }
 
+/**
+ * W92k: the browser payment's request, built only from the record and the Stripe customer, as the reader's is, so the
+ * retry under the same key is the same request. Cards only, named explicitly (Apple Pay and Google Pay are cards to
+ * Stripe: Klarna, Link and the rest never show, as on a website order), the customer's saved card when they chose it, and
+ * `method: 'website'` beside the flow's own metadata, which is what the webhook acts on. The customer confirms it in the
+ * browser, so there is no `confirm` and no `off_session`; a new card used here isn't kept (L-A7: no
+ * `setup_future_usage`); no `receipt_email` (Stripe's receipts stay off).
+ */
+export function websiteFlowIntentRequest(row: Pick<FlowRow, 'id' | 'flow' | 'record_id' | 'expected_amount' | 'snapshot'>, stripeCustomerId: string): Stripe.PaymentIntentCreateParams {
+  return {
+    amount: pence(Number.parseFloat(row.expected_amount)),
+    currency: 'gbp',
+    customer: stripeCustomerId,
+    payment_method_types: ['card'],
+    ...(row.snapshot.payment_method_id ? { payment_method: row.snapshot.payment_method_id } : {}),
+    metadata: { supabase_customer_id: row.snapshot.customer_id, ...flowMetadata(row), method: 'website' },
+    description: row.snapshot.description,
+  }
+}
+
 export type FlowIntentAnswer =
-  /** Stripe made the intent: the screen collects it on the reader. Nothing has been taken. */
+  /** Stripe made the intent: the screen collects it on the reader (W92k: or the customer confirms it). Nothing has been taken. */
   | { outcome: 'created'; paymentIntent: Stripe.PaymentIntent; stripeCustomerId: string }
   /** Stripe said no, or nothing was sent: no intent exists, so nothing can be taken and the flow is undone. */
   | { outcome: 'definite'; message: string; detail: string }
@@ -321,7 +354,23 @@ export type FlowIntentAnswer =
  * means nothing was asked for. Then the intent under `<pendingId>:reader-intent`, sent once more with the same key and
  * request on no clear answer. Every call keeps to the press's deadline. Outside any transaction.
  */
-export async function createFlowReaderIntent(db: Db, stripe: StripeClient, row: FlowRow, timing?: StripeTiming): Promise<FlowIntentAnswer> {
+export function createFlowReaderIntent(db: Db, stripe: StripeClient, row: FlowRow, timing?: StripeTiming): Promise<FlowIntentAnswer> {
+  return createFlowIntent(db, stripe, row, { key: flowReaderIntentKey(row.id), request: (stripeCustomerId) => readerFlowIntentRequest(row, stripeCustomerId) }, timing)
+}
+
+/** W92k: the website flow's payment, made the same way under `<pendingId>:website-intent` (websiteFlowIntentRequest). */
+export function createFlowWebsiteIntent(db: Db, stripe: StripeClient, row: FlowRow, timing?: StripeTiming): Promise<FlowIntentAnswer> {
+  return createFlowIntent(db, stripe, row, { key: flowWebsiteIntentKey(row.id), request: (stripeCustomerId) => websiteFlowIntentRequest(row, stripeCustomerId) }, timing)
+}
+
+/** The two above: what differs is the key and the request, each built from the record alone. */
+async function createFlowIntent(
+  db: Db,
+  stripe: StripeClient,
+  row: FlowRow,
+  ask: { key: string; request: (stripeCustomerId: string) => Stripe.PaymentIntentCreateParams },
+  timing: StripeTiming | undefined
+): Promise<FlowIntentAnswer> {
   let stripeCustomerId: string
   try {
     stripeCustomerId = await ensureStripeCustomer(db, stripe, { id: row.snapshot.customer_id, stripeCustomerId: row.snapshot.stripe_customer_id ?? null }, timing)
@@ -330,8 +379,8 @@ export async function createFlowReaderIntent(db: Db, stripe: StripeClient, row: 
       err instanceof NoTimeLeft ? READER_INTENT_NOT_SENT_MESSAGE : err instanceof Stripe.errors.StripeError ? `Failed to create Stripe customer: ${err.message}` : READER_INTENT_FALLBACK_MESSAGE
     return { outcome: 'definite', message, detail: `Finding the Stripe customer: ${explain(err)}` }
   }
-  const request = readerFlowIntentRequest(row, stripeCustomerId)
-  const key = flowReaderIntentKey(row.id)
+  const request = ask.request(stripeCustomerId)
+  const key = ask.key
   let last = ''
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     let sendWith: Stripe.RequestOptions
@@ -357,20 +406,26 @@ export async function createFlowReaderIntent(db: Db, stripe: StripeClient, row: 
 /**
  * Writes the reader intent onto its flow's record with the Stripe customer it was made for and its mode (W11a), so the
  * flow routes can check the payment against them (W12 F2) and reconcile can trust a "not found". Only while the record
- * is still a pending reader flow with no other intent. In its own transaction, so its lock and statement limits apply.
- * False when nothing was written.
+ * is still a pending flow of that method (the reader's; W92k: or the website's) with no other intent. In its own
+ * transaction, so its lock and statement limits apply. False when nothing was written.
  */
-export async function recordFlowIntent(db: Db, pendingId: string, paymentIntent: Pick<Stripe.PaymentIntent, 'id' | 'livemode'>, stripeCustomerId: string): Promise<boolean> {
+export async function recordFlowIntent(
+  db: Db,
+  pendingId: string,
+  paymentIntent: Pick<Stripe.PaymentIntent, 'id' | 'livemode'>,
+  stripeCustomerId: string,
+  method: 'reader' | 'website' = 'reader'
+): Promise<boolean> {
   const written = await db.transaction((tx) =>
     tx.query<{ id: string }>(
       `UPDATE pending_reader_payments
        SET payment_intent_id = $2::text,
            snapshot = snapshot || jsonb_build_object('stripe_customer_id', $3::text, 'livemode', $4::boolean),
            updated_at = now()
-       WHERE id = $1::uuid AND status = 'pending' AND snapshot->>'method' = 'reader'
+       WHERE id = $1::uuid AND status = 'pending' AND snapshot->>'method' = $5::text
          AND COALESCE(payment_intent_id, $2::text) = $2::text
        RETURNING id`,
-      [pendingId, paymentIntent.id, stripeCustomerId, paymentIntent.livemode]
+      [pendingId, paymentIntent.id, stripeCustomerId, paymentIntent.livemode, method]
     )
   )
   return written.length === 1

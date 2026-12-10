@@ -33,6 +33,10 @@
 //   what went and leaves what never went owed (Refund the rest), never sending it again.
 // A payment still being taken on the booking, or a refund still being checked, refuses the press (the quote shows the
 // words instead). Issue refunds for a move that gives money back, checked before anything changes.
+//
+// W92k: the booking's own customer can move it too, on the website: the same C1, with a dearer move's card part paid in
+// their browser (`method: 'website'`, website-flow.ts). Money back online is store credit only (the W92 plan's L-A5), so
+// a cheaper move never reaches a card. What else differs is in customer-change.ts.
 import 'server-only'
 import type { ApiErrorCode, MoveBookingInput, MoveBookingOutput, MovePriceImpact, MoveQuote } from '@/contracts'
 import { audit } from '@/server/audit'
@@ -45,9 +49,12 @@ import { COLLECT_DEADLINE_MS } from '@/server/rules/orders/collect-saved-card'
 import { FAILURE_MESSAGES as ORDER_WORDS, NO_SAVED_CARD_MESSAGE } from '@/server/rules/orders/failure-messages'
 import { FLOW_INTENT_UNCONFIRMED_MESSAGE, readFlow, undoFlowInTransaction } from '@/server/rules/orders/reader-flow'
 import { findDuplicateDayBooking } from '@/server/rules/pricing/band-pricing'
+import { staffIdOf, type ClaimActor } from '@/server/rules/refunds/pipeline'
+import { changeChannel, checkCustomersPress, isCustomer, theirBooking, websiteFlowMarks, type CustomerPressOptions } from './customer-change'
 import {
   AMOUNT_CHANGED_MESSAGE,
   amountChangedToMessage,
+  CUSTOMER_REFUND_METHOD_WORDS,
   MOVE_NOT_SAVED_MESSAGE,
   MOVE_NOT_UNDONE_MESSAGE,
   MOVE_PAYMENT_AND_REFUND_MESSAGE,
@@ -61,7 +68,7 @@ import {
   REFUND_WORDS,
   staffSees,
 } from './failure-messages'
-import { createFlowReaderIntent, recordFlowIntent, settleCardFlow, writeFlowRecord, type CardFlowSnapshot, type ReaderFlowSnapshot } from './flow'
+import { createFlowReaderIntent, recordFlowIntent, settleCardFlow, writeFlowRecord, type NewFlowRecord } from './flow'
 import { loadBooking, lockAndLoadBooking, paymentOpen, type LoadedBooking } from './load-booking'
 import { claimGiftCard, claimStoreCredit, inC1, partAmount, paymentOpenRefusal } from './money-in'
 import {
@@ -77,9 +84,15 @@ import {
   type MoveClaim,
   type RefundOptions,
 } from './refunds'
+import { startOnTheWebsite, type WebsiteAnswer } from './website-flow'
 
-export interface MoveOptions extends RefundOptions {
-  /** The signed-in staff member's Issue refunds switch: a move that gives money back needs it (as before). */
+export interface MoveOptions extends Omit<RefundOptions, 'actor'>, CustomerPressOptions {
+  /** Staff at the desk, or (W92k) the booking's own customer, from their sign-in's token. */
+  actor: ClaimActor
+  /**
+   * The signed-in staff member's Issue refunds switch: a move that gives money back needs it (as before). W92k: not
+   * asked of a customer, whose money back is always store credit.
+   */
   canIssueRefunds: boolean
 }
 
@@ -451,15 +464,19 @@ async function blockedNow(db: Queryable, booking: LoadedBooking): Promise<ApiErr
 /**
  * The quote (the dialog's first call): reads only, never refused for a payment still being taken or a refund still
  * being checked (`blocked` says so). For a cheaper move, where the refund can go (Q37): the card(s) that paid, as far
- * as their money is left, the rest to store credit.
+ * as their money is left, the rest to store credit. W92k: `actor`, when the booking's own customer asks: anyone else's
+ * booking is refused as one that doesn't exist, and their money back is store credit, all of it (L-A5).
  */
-export async function quoteMove(db: Queryable, bookingId: string, newSessionId: string): Promise<MoveQuote> {
-  const priced = await priceTheMove(db, await loadBooking(db, bookingId), newSessionId)
+export async function quoteMove(db: Queryable, bookingId: string, newSessionId: string, actor?: ClaimActor): Promise<MoveQuote> {
+  const booking = await loadBooking(db, bookingId)
+  const customers = actor !== undefined && isCustomer(actor)
+  if (booking && actor && !theirBooking(actor, booking.customerId)) throw refusalOf('NOT_FOUND', 'booking_not_found')
+  const priced = await priceTheMove(db, booking, newSessionId)
   const blocked = await blockedNow(db, priced.booking)
   const refund = priced.priceImpact.amountDue < -MOVES ? round2(-priced.priceImpact.amountDue) : 0
   let refundParts: MoveQuote['refundParts'] = null
   if (refund > 0) {
-    const plan = await planRefund(db, bookingId, refund, 'card')
+    const plan = await planRefund(db, bookingId, refund, customers ? 'credit' : 'card')
     const card = round2(plan.card.reduce((total, part) => total + part.amount, 0))
     refundParts = { card, storeCredit: round2(refund - card) }
   }
@@ -467,14 +484,14 @@ export async function quoteMove(db: Queryable, bookingId: string, newSessionId: 
   return {
     priceImpact: priced.priceImpact,
     blocked: blocked ? { reason: details?.reason ?? 'refused', message: details?.message ?? blocked.message } : null,
-    cardRefundAvailable: priced.booking.figures.parts.card > 0,
+    cardRefundAvailable: !customers && priced.booking.figures.parts.card > 0,
     refundParts,
   }
 }
 
 // --- C1 / R1
 
-/** A flow C1 committed: its record, what the card or reader takes, and the booking's new price paid. */
+/** A flow C1 committed: its record, what the card or reader (W92k: or the browser) takes, and the booking's new price paid. */
 interface FlowStarted {
   pendingId: string
   remainder: number
@@ -483,7 +500,7 @@ interface FlowStarted {
 
 type Started =
   | { kind: 'done'; output: MoveBookingOutput }
-  | ({ kind: 'card' | 'reader' } & FlowStarted)
+  | ({ kind: 'card' | 'reader' | 'website' } & FlowStarted)
   | { kind: 'claim'; claim: Claim; pricePaid: number | null }
 
 /** The new session's places: a private session takes its whole capacity (only when empty), a public one the party. */
@@ -555,6 +572,9 @@ async function moveC1(tx: Tx, input: C1Input, options: MoveOptions, keyLivemode:
     sessionPassId: passId,
     giftCardId,
   })
+  // W92k: a customer's press on someone else's booking hears exactly what one that doesn't exist says.
+  if (loaded && !theirBooking(options.actor, loaded.booking.customerId)) throw refusalOf('NOT_FOUND', 'booking_not_found')
+  const customers = isCustomer(options.actor)
   const priced = await priceTheMove(tx, loaded?.booking ?? null, newSessionId, loaded?.locks.creditPeriodIds ?? [])
   const { booking, newSession, partySize, priceImpact } = priced
   if (booking.redeemedSessionPassId !== passId) throw new Error(`Booking ${bookingId}'s pass changed while it was being locked.`)
@@ -570,6 +590,8 @@ async function moveC1(tx: Tx, input: C1Input, options: MoveOptions, keyLivemode:
   const giftCardAmount = dearer ? partAmount(payment?.giftCard?.amount, 'gift_card_amount_invalid', moveRefusal, withFigures) : 0
   const storeCreditAmount = dearer ? partAmount(payment?.storeCredit?.amount, 'store_credit_amount_invalid', moveRefusal, withFigures) : 0
   const method = payment?.method
+  // W92k: in the customer's own browser. Staff never: for them it is refused below, as any method the desk doesn't have.
+  const inTheBrowser = method === 'website' && customers
   // W25 (W24 review L7): a press is a payment or a refund, never both. The dialog sends a payment method only for a
   // dearer move and a refund method only for a cheaper one; the two together used to be read as a cash-in press.
   if (method && input.refundMethod) {
@@ -590,23 +612,26 @@ async function moveC1(tx: Tx, input: C1Input, options: MoveOptions, keyLivemode:
   let refundMethod: 'card' | 'credit' | null = null
   if (refund > 0) {
     if (method === 'reader') throw moveRefusal('CONFLICT', 'payment_method_required', MOVE_WORDS.readerCannotRefund, withFigures)
-    if (!input.refundMethod) throw moveRefusal('CONFLICT', 'refund_method_required', undefined, withFigures)
-    if (input.refundMethod !== 'card' && input.refundMethod !== 'credit') {
+    // W92k (L-A5): a customer's money back is store credit, so there is nothing for them to choose and no permission to
+    // ask. A card they sent was refused before C1 (moveBooking).
+    const refundTo = customers ? 'credit' : input.refundMethod
+    if (!refundTo) throw moveRefusal('CONFLICT', 'refund_method_required', undefined, withFigures)
+    if (refundTo !== 'card' && refundTo !== 'credit') {
       throw moveRefusal('VALIDATION', 'refund_method_invalid', REFUND_METHOD_WORDS, { ...withFigures, field: 'refundMethod' })
     }
     // A move that refunds the difference is a refund like any other: Issue refunds, before anything changes.
-    if (!options.canIssueRefunds) throw moveRefusal('FORBIDDEN', 'no_refund_permission', undefined)
-    refundMethod = input.refundMethod
+    if (!customers && !options.canIssueRefunds) throw moveRefusal('FORBIDDEN', 'no_refund_permission', undefined)
+    refundMethod = refundTo
   }
   // The difference has gone to nothing: the reader would start a £0 payment.
   if (method === 'reader' && !dearer && refund === 0) throw moveRefusal('CONFLICT', 'payment_method_required', AMOUNT_CHANGED_MESSAGE, withFigures)
   // The old function took any other method as cash with nothing recorded; New Order's words instead.
-  if (remainder > 0 && method !== 'card' && method !== 'reader' && method !== 'cash') {
+  if (remainder > 0 && method !== 'card' && method !== 'reader' && method !== 'cash' && !inTheBrowser) {
     throw moveRefusal('VALIDATION', 'invalid_payment_method', ORDER_WORDS['invalid_payment_method'], { ...withFigures, field: 'payment.method' })
   }
   // Q18: the figures staff saw. The card's or reader's remainder first (Q11's words), then the signed amount due (a
   // missing figure counts as £0): money in gets Q11's words, money back the refunds' (D-plan 4.7).
-  if (dearer && remainder > 0 && (method === 'card' || method === 'reader')) {
+  if (dearer && remainder > 0 && (method === 'card' || method === 'reader' || inTheBrowser)) {
     const changed = amountChangedRefusal(method, { toCollect: input.figures?.toCollect }, { amountDue, toCollect: remainder })
     if (changed) throw moveRefusal('CONFLICT', changed.reason, changed.message, withFigures)
   }
@@ -616,7 +641,9 @@ async function moveC1(tx: Tx, input: C1Input, options: MoveOptions, keyLivemode:
     throw moveRefusal('CONFLICT', 'amount_changed', amountChangedToMessage(amountDue), withFigures)
   }
 
-  const cardMoney = remainder > 0 && (method === 'card' || method === 'reader') ? method : null
+  const cardMoney = remainder > 0 && (method === 'card' || method === 'reader' || inTheBrowser) ? method : null
+  // W92k (L-A7): their saved card, offered on-session: named on the payment they confirm, never charged from here.
+  const offersSavedCard = cardMoney === 'website' && options.payWith === 'saved_card'
   let savedCard: { stripe_customer_id: string | null; saved_payment_method_id: string | null } | undefined
   if (cardMoney) {
     savedCard = (
@@ -626,7 +653,7 @@ async function moveC1(tx: Tx, input: C1Input, options: MoveOptions, keyLivemode:
       )
     )[0]
     // The legacy charge route's words for a card with nothing saved: nothing is claimed or charged.
-    if (cardMoney === 'card' && (!savedCard?.stripe_customer_id || !savedCard.saved_payment_method_id)) {
+    if ((cardMoney === 'card' || offersSavedCard) && (!savedCard?.stripe_customer_id || !savedCard.saved_payment_method_id)) {
       throw moveRefusal('CONFLICT', 'no_saved_card', NO_SAVED_CARD_MESSAGE)
     }
   }
@@ -645,7 +672,7 @@ async function moveC1(tx: Tx, input: C1Input, options: MoveOptions, keyLivemode:
 
   // The money parts of a dearer move, in the payment order: store credit, then the gift card.
   if (storeCreditAmount > 0) {
-    await claimStoreCredit(tx, { customerId: booking.customerId, amount: storeCreditAmount, bookingId, staffId: options.actor.id, note: MOVE_STORE_CREDIT_NOTE }, moveRefusal, withFigures)
+    await claimStoreCredit(tx, { customerId: booking.customerId, amount: storeCreditAmount, bookingId, staffId: staffIdOf(options.actor), note: MOVE_STORE_CREDIT_NOTE }, moveRefusal, withFigures)
   }
   const stampedRedeemedAt = giftCardAmount > 0 && giftCardId ? await claimGiftCard(tx, giftCardId, giftCardAmount, moveRefusal, withFigures) : false
 
@@ -725,10 +752,13 @@ async function moveC1(tx: Tx, input: C1Input, options: MoveOptions, keyLivemode:
       ...(giftCardAmount > 0 && giftCardId ? { gift_card: { gift_card_id: giftCardId, amount: giftCardAmount, stamped_redeemed_at: stampedRedeemedAt } } : {}),
     }
     const marks = { channel: 'staff' as const, request_id: options.requestId, livemode: keyLivemode === true }
-    const snapshot: CardFlowSnapshot | ReaderFlowSnapshot =
+    const stripeCustomerId = savedCard?.stripe_customer_id ?? null
+    const snapshot: NewFlowRecord['snapshot'] =
       cardMoney === 'card'
         ? { ...old, ...marks, method: 'card', stripe_customer_id: savedCard?.stripe_customer_id as string, payment_method_id: savedCard?.saved_payment_method_id as string }
-        : { ...old, ...marks, method: 'reader', stripe_customer_id: savedCard?.stripe_customer_id ?? null }
+        : cardMoney === 'website'
+          ? { ...old, ...websiteFlowMarks(options.requestId, keyLivemode === true, { stripeCustomerId, savedCard: offersSavedCard ? (savedCard?.saved_payment_method_id ?? null) : null }) }
+          : { ...old, ...marks, method: 'reader', stripe_customer_id: stripeCustomerId }
     // The record last, before anything is asked of Stripe (bug 14's rule): its id is every key of the flow.
     pendingId = await writeFlowRecord(tx, { flow: 'move', recordId: bookingId, expectedAmount: remainder, snapshot })
   } else if (giftCardAmount > 0 && giftCardId) {
@@ -772,6 +802,7 @@ async function moveC1(tx: Tx, input: C1Input, options: MoveOptions, keyLivemode:
       plan,
       livemode: plan.card.length > 0 ? keyLivemode : null,
       move,
+      ...changeChannel(options.actor),
     }
     const claim = await writeClaim(tx, bookingId, details, options)
     if (plan.card.length > 0) return { kind: 'claim', claim, pricePaid: priced.newPricePaid }
@@ -804,6 +835,7 @@ async function moveC1(tx: Tx, input: C1Input, options: MoveOptions, keyLivemode:
       passReleased: passReturned ?? (cardMoney ? priced.passToRelease : null),
       legacyPricing: priceImpact.legacyPricing,
       ...creditMovedTo,
+      ...changeChannel(options.actor),
     }),
   })
   if (cardMoney && pendingId) return { kind: cardMoney, pendingId, remainder, pricePaid: priced.newPricePaid }
@@ -888,14 +920,21 @@ async function startOnTheReader(db: Db, stripe: StripeClient, bookingId: string,
 
 /**
  * moveBooking's press. Without `confirmed`, the quote and nothing moved (the old first call). Otherwise C1 (or R1),
- * then the saved card or the reader for card money, or the card refunds for a cheaper move to the card.
+ * then the saved card or the reader for card money, or the card refunds for a cheaper move to the card. W92k: a
+ * customer's dearer move on the website answers the payment for their browser to confirm instead (`websitePayment`).
  */
-export async function moveBooking(db: Db, bookingId: string, input: MoveBookingInput, options: MoveOptions): Promise<MoveBookingOutput> {
-  if (input.confirmed !== true) return { moved: false, quote: await quoteMove(db, bookingId, input.newSessionId) }
-  const startedAt = options.startedAt ?? (options.now ?? Date.now)()
+export async function moveBooking(db: Db, bookingId: string, input: MoveBookingInput, options: MoveOptions): Promise<MoveBookingOutput & WebsiteAnswer> {
+  const { actor } = options
   const method = input.payment?.method
-  // Made before C1, so a payment or a card refund is never left held with no way to reach Stripe.
-  const needsStripe = method === 'card' || method === 'reader' || input.refundMethod === 'card'
+  await checkCustomersPress(db, bookingId, method, options, moveRefusal)
+  // L-A5: online, money back is store credit. Anything else a customer's press names is refused before C1.
+  if (isCustomer(actor) && input.refundMethod !== undefined && input.refundMethod !== 'credit') {
+    throw moveRefusal('VALIDATION', 'refund_method_invalid', CUSTOMER_REFUND_METHOD_WORDS, { field: 'refundMethod' })
+  }
+  if (input.confirmed !== true) return { moved: false, quote: await quoteMove(db, bookingId, input.newSessionId, actor) }
+  const startedAt = options.startedAt ?? (options.now ?? Date.now)()
+  // Made before C1, so a payment (W92k: the browser's too) or a card refund is never left held with no way to reach Stripe.
+  const needsStripe = method === 'card' || method === 'reader' || (method === 'website' && isCustomer(actor)) || input.refundMethod === 'card'
   const stripe = needsStripe ? options.stripe?.() : undefined
   if (needsStripe && !stripe) throw new Error('A move on the card or reader, or refunding to the card, needs a Stripe client.')
   const c1Input: C1Input = { bookingId, newSessionId: input.newSessionId, figures: input.figures, payment: input.payment, refundMethod: input.refundMethod }
@@ -904,10 +943,16 @@ export async function moveBooking(db: Db, bookingId: string, input: MoveBookingI
   if (!stripe) throw new Error('A card or reader move, or a card refund, needs a Stripe client.')
   if (started.kind === 'card') return chargeAndFinish(db, stripe, bookingId, started, options, startedAt)
   if (started.kind === 'reader') return startOnTheReader(db, stripe, bookingId, started, options, startedAt)
+  if (started.kind === 'website') {
+    const websitePayment = await startOnTheWebsite(db, stripe, started.pendingId, { actor, requestId: options.requestId, timing: stripeTiming(startedAt, options.now ?? Date.now) })
+    return { moved: true, booking: { id: bookingId, price_paid: started.pricePaid }, websitePayment }
+  }
   if (started.kind !== 'claim') throw new Error(`A move started as ${started.kind}.`)
+  // W92k (L-A5): a claim still to send has a card part, which a customer's never has (C1 finished it as store credit).
+  if (actor.type !== 'staff') throw new Error(`Refund claim ${started.claim.id} has a card part on a customer's move.`)
   // A cheaper move to the card: each card part once, then R2. The first refused undoes the move exactly.
   const firstRefused = (detail: string): ApiError => moveRefusal('PAYMENT_FAILED', 'refund_failed', moveRefundFailedMessage(detail))
-  const output = await sendAndFinish(db, stripe, started.claim, options, stripeTiming(startedAt, options.now ?? Date.now), firstRefused)
+  const output = await sendAndFinish(db, stripe, started.claim, { ...options, actor }, stripeTiming(startedAt, options.now ?? Date.now), firstRefused)
   return {
     moved: true,
     booking: { id: bookingId, price_paid: output.pricePaid ?? started.pricePaid },

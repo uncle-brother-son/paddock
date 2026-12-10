@@ -5724,3 +5724,84 @@ line; the staff app's `getStuckEmails` through the route and unanswered, and its
 `lib/account/email-change.test.ts` (the note and its words), and the stories (`AccountDetails.stories.tsx`: Personal
 info, email change stuck, on a phone and with Change email off; `AccountEmail.stories.tsx`: the address taken after the
 code then closed, a stuck change then one that finishes).
+
+## Paying for a booking change in the browser, dark (W92k)
+
+Brief W92k (the W92 account plan's W92k row; L-A2, L-A5, L-A6, L-A7, R6, R7). **No migration. A new kind,
+`website_flows`**, off. No route starts one yet: W92l (add-ons, and adding a guest), W92m (Move) and W92n (a Payment
+needed booking) bring the quote and the press; this slice is what they share. Contracts: `contracts/booking-payments.ts`,
+exported last.
+
+**A third method of the flow, `website`,** beside the saved card's and the reader's (W19, W12). The three rules are the
+desk's own (`settleBooking`, `moveBooking`, `addGuestToBooking`), given `actor: { type: 'customer', id }`: never a copy.
+What differs for a customer's press is in one file, `bookings/customer-change.ts`:
+
+- **The switch** is asked first, of every customer's press, however it is paid (`websiteFlowsPathOff`:
+  `website_flows`, and `booking_changes`, which the change itself stands on; ACCOUNT_PATH_OFF, `switched_off`, the kinds
+  off in `kinds`). A press that brings no `switchValue` is refused as off.
+- **Whose booking.** Before C1 and again under the booking's lock; anyone else's is NOT_FOUND `booking_not_found`,
+  exactly as one that doesn't exist. The customer is the one the options name (a route takes them from the token).
+- **How it is paid.** Store credit, a gift card and `website`. Cash, `card` (the desk's charge with nobody there) and
+  `reader` are VALIDATION `invalid_payment_method`. `payWith: 'saved_card'` (an option, never the input) makes the payment
+  name their saved card, for them to confirm on-session (L-A7); the default is a card or wallet entered there.
+- **What they confirmed.** A customer's press that sends no `figures.amountDue` confirmed £0, so any other amount is
+  refused as changed (R7) and nothing they weren't shown is taken. A price they send, `canManagePricing` and
+  `canIssueRefunds` are ignored: the catalogue's prices, always.
+- **Money back** (L-A5). A cheaper move gives store credit; `refundMethod: 'card'` is refused before C1
+  (`refund_method_invalid`), the quote offers no card, and the plan has no card part. Nothing a customer presses here
+  sends a card refund: the one that exists is reconcile's, for a payment that came after an undo.
+- **The rows** name the customer (`actor_type 'customer'`, `channel: 'customer'`) and no staff member.
+
+**Starting it** (`bookings/website-flow.ts`, `startOnTheWebsite`). C1 is today's, one transaction with no Stripe: every
+claim, then the flow's record last (`method: 'website'`, `channel: 'customer'`, the Stripe customer, the saved card when
+they chose it). Then one PaymentIntent under `<pendingId>:website-intent` (`websiteFlowIntentRequest`, built from the
+record alone): `payment_method_types: ['card']` (Apple Pay and Google Pay are cards to Stripe; Klarna, Link and the rest
+never show), `metadata` the flow's own and `method: 'website'`, no `confirm`, no `off_session`, no `setup_future_usage` (a
+new card isn't kept), no `receipt_email`. It is written onto the record, and the press answers `websitePayment`
+(`pendingId`, `paymentIntentId`, `clientSecret`, `amount`, `savedCard`). Stripe refused it: undone there and then,
+`payment_not_started`. No clear answer: held, never undone by the press (`payment_unconfirmed`); the page never had the
+secret, so it can't be paid, and reconcile cancels it. With nothing left for a card, the change goes through with the
+press and Stripe isn't asked.
+
+**Finishing it, once** (`finishWebsiteFlow`), asked by three:
+
+| Who asks | Paid | Still with the bank | Anything else |
+|---|---|---|---|
+| The page, `POST customer/booking-payments/:pendingId/finish` | C2 | left, `pending` | the payment cancelled, then the undo |
+| Stripe's notice (`payment_intent.succeeded`, `metadata.method: 'website'` with a `pending_id`) | C2 | left | left: the notice only ever finishes |
+| Reconcile, past 15 minutes | C2 | left (`payment_processing`), watched by a close by hand | cancelled, then undone |
+
+It reads the payment live from Stripe, never from what it was told, then runs W12's C2 or undo. Each locks the flow's
+row and looks again, so the route and the webhook can never both finish one; a success that lands while the page is
+cancelling is finished. C2's order is `order_source 'online'`, `payment_method 'card'`. A fault of ours or no answer
+from Stripe is `pending` to the page and an error to Stripe, which sends the notice again.
+**Paid after an undo (R6):** C2 finds the flow undone and records `reader_payment.charge_without_record` (once, however
+often it is told), and reconcile's late refund gives it back in full under `<pendingId>:refund-reader`, as it does a
+reader's.
+
+**The finish route** is signed-in, asks no switch (a payment in hand is always finished), takes no press key (it is safe
+to ask again) and is given the token's customer (`ownedBy`): anyone else's payment is NOT_FOUND `payment_not_found`.
+
+**On staff's side.** While it is being paid the booking's other presses are refused, as for any payment in progress
+(`paymentOpen`, `bookings/load-booking.ts`); the stuck list shows it at 15 minutes, its words starting "A customer is
+paying for this booking change on the website."; a close by hand undoes it and watches the payment; the reader's two
+routes refuse it.
+
+**Words** (`customer/booking-payment-words.ts`, drafts for Wayne). **Not translated here:** the three rules' own refusals
+(a full session, a changed amount, an open payment) are still the desk's words; W92l to W92n's routes put them in the
+customer's (`forCustomer`, as W33's cancels).
+
+**For W92l to W92n.** Use the three shapes in `contracts/booking-payments.ts` (the ask, the quote, the press): every
+confirmed figure is required there. Refuse a checked-in booking and apply the cut-offs (L-A3, L-A4) in the routes. A card
+part of 1p to 29p can't be taken by Stripe: quote with `choosePayment`. A gift card comes as a code: turn it into the
+card's id in the route. Add each press's endpoint to `pruneClientSecrets` (`server/http/idempotency.ts`), or its stored
+answer keeps the payment's secret for 7 days. The page's step (`components/account/ChangePayPopup.tsx`) asks for the
+finish after every attempt, so only a change whose tab was closed waits for the 5-minute check. The emails are theirs.
+
+Tests: `bookings/website-flow.test.ts` (each of the three changes: the start, paid, declined, 3D Secure left, abandoned,
+unclear at each step, told twice, the webhook through its signed route, the switch, whose it is, the figures, store credit
+and gift cards, the saved card, money back, the desk beside it), `bookings/website-flow-postgres.test.ts` (real Postgres:
+the page, the notice and the check at once in every order, the bank's yes at each moment of the undo, one refund from two
+checks, two tabs, the desk's press at once), the sweep's `w92k-` scenarios
+(`testing/sweep/website-flow-presses.ts`), and the switch lists (`orders/kinds-off.test.ts`, `bookings/lapse-sweep.test.ts`,
+`catalog/plan-switch.test.ts`, `memberships/membership-switch.test.ts`).

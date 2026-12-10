@@ -17,6 +17,10 @@
 // W19 (W17 review S1): saved-card flows (Settle first). Never charged here: the customer's payments are listed and
 // matched by `metadata.pending_id` (reconcileCardFlow), then C2 or the undo, or left held.
 //
+// W92k: and a change a customer is paying for on the website (Move, Settle, Add Guest), by that flow's one finish
+// (bookings/website-flow.ts), as a website order by its one settle: paid, C2; still with the bank, left; anything else
+// cancelled and then undone, so a customer who closed the tab holds nothing. Never charged here either.
+//
 // W12a (W12 review S1): it also reads Stripe for Worker orders the old screens moved out of `pending`
 // while their payment was unconfirmed (changed-elsewhere.ts), and records what it finds. It never acts on
 // them: no cancel, refund, finalise or undo.
@@ -110,6 +114,7 @@ import {
   FLOW_PAYMENT_WATCHED,
   FlowUndoBlocked,
   isWorkerCardFlow,
+  isWorkerWebsiteFlow,
   readFlow,
   undoFlowInTransaction,
   type FlowRow,
@@ -118,6 +123,7 @@ import { cancelReaderOrder, finaliseReaderOrderFound, otherModeMessage, settleIn
 import { undoOrder } from './undo-order'
 import { deleteMadeStripeCustomers, MAX_STRIPE_CUSTOMER_DELETES_PER_RUN } from './made-customer-stripe'
 import { CLAIMS_DUE_SQL, claimRefusal, findCardPart, finishClaim, readClaim, type CardPart, type Claim } from '@/server/rules/bookings/refunds'
+import { finishWebsiteFlow, type WebsiteFlowOutcome } from '@/server/rules/bookings/website-flow'
 import { finishEventClaim } from '@/server/rules/events/cancel-places'
 import { EVENT_BOOKING_CLAIMS_DUE_SQL, ORDER_CLAIMS_DUE_SQL, readEventBookingClaim, readOrderClaim, stepEClaimRefusal, type EventBookingClaim, type OrderClaim } from '@/server/rules/refunds/claims'
 import { finishOrderClaim } from './refund-lines'
@@ -985,6 +991,28 @@ async function reconcileCardFlow(run: Run, row: FlowRow): Promise<ReconcileItem>
   }
 }
 
+/**
+ * W92k: how a change a customer is paying for on the website ended, as reconcile's item: paid (finished now, or found
+ * finished), undone, or left with its reason. A payment still with the bank keeps its id on the row, as a saved card's
+ * does (W25), so a close by hand can have it watched.
+ */
+function websiteFlowItem(id: string, outcome: WebsiteFlowOutcome): ReconcileItem {
+  switch (outcome.status) {
+    case 'paid':
+      return outcome.reason === 'already_paid' ? { kind: 'flow', id, outcome: 'settled_elsewhere', detail: 'finalised' } : { kind: 'flow', id, outcome: 'finalised', detail: outcome.paymentIntentId ?? '' }
+    case 'not_paid':
+      if (outcome.reason === 'undone') return { kind: 'flow', id, outcome: 'undone', detail: 'the website payment was not completed', ...(outcome.detail ? { warning: outcome.detail } : {}) }
+      // C2 recorded the payment for the automatic refund (the refunds step, this run or the next).
+      if (outcome.reason === 'charged_without_record') return left('flow', id, 'charged_without_record', outcome.detail)
+      return { kind: 'flow', id, outcome: 'settled_elsewhere', detail: 'cancelled' }
+    case 'pending':
+      if (outcome.reason === 'processing') return left('flow', id, 'payment_processing', outcome.detail, { payments: outcome.payments })
+      return left('flow', id, outcome.reason, outcome.detail)
+    case 'not_website':
+      return left('flow', id, 'unexpected_state')
+  }
+}
+
 async function reconcileFlow(run: Run, row: FlowRow): Promise<ReconcileItem> {
   // W19: a saved-card flow is listed and matched, never charged, whatever its row holds (reconcileCardFlow).
   if (isWorkerCardFlow(row.snapshot)) return reconcileCardFlow(run, row)
@@ -994,6 +1022,9 @@ async function reconcileFlow(run: Run, row: FlowRow): Promise<ReconcileItem> {
     requestId: run.options.requestId,
     ...(run.timing ? { timing: run.timing } : {}),
   }
+  // W92k: a website change with its payment on its row, by the one finish the page and Stripe's notice ask, before the
+  // reader's cancel below (its row names a payment too). With none written down, the listing further down settles it.
+  if (isWorkerWebsiteFlow(row.snapshot) && typeof row.payment_intent_id === 'string') return websiteFlowItem(row.id, await finishWebsiteFlow(run.db, run.stripe, row.id, { ...routeOptions, caller: 'reconcile' }))
   if (typeof row.payment_intent_id === 'string') {
     const answer = await cancelReaderFlow(run.db, run.stripe, row.id, routeOptions)
     if (answer.cancelled) return answer.alreadyDone ? { kind: 'flow', id: row.id, outcome: 'settled_elsewhere', detail: 'cancelled' } : { kind: 'flow', id: row.id, outcome: 'undone', ...(answer.warning ? { warning: answer.warning } : {}) }
@@ -1023,7 +1054,8 @@ async function reconcileFlow(run: Run, row: FlowRow): Promise<ReconcileItem> {
       if (outcome.finalised) return outcome.alreadyFinalised ? { kind: 'flow', id: row.id, outcome: 'settled_elsewhere', detail: 'finalised' } : { kind: 'flow', id: row.id, outcome: 'finalised', detail: settled.paymentIntent.id }
       return left('flow', row.id, outcome.reason, settled.paymentIntent.id)
     }
-    const undone = await undoFlowInTransaction(run.db, row.id, { ...run.options, why: 'Stripe has no reader payment for this change (its intent was never written down)' })
+    const whose = isWorkerWebsiteFlow(row.snapshot) ? 'website' : 'reader'
+    const undone = await undoFlowInTransaction(run.db, row.id, { ...run.options, why: `Stripe has no ${whose} payment for this change (its intent was never written down)` })
     if (undone.undone) return { kind: 'flow', id: row.id, outcome: 'undone', ...(undone.problems.length > 0 ? { warning: undone.problems.join('; ') } : {}) }
     return { kind: 'flow', id: row.id, outcome: 'settled_elsewhere', detail: undone.reason }
   } catch (err) {
@@ -1986,10 +2018,10 @@ WHERE ${CHANGED_ELSEWHERE_WHERE}
   )
 ORDER BY since, o.id`
 
-/** W19: the Worker's flows, reader and saved card (a record with its `method` and `request_id`). */
+/** W19: the Worker's flows, reader and saved card, and (W92k) the website's (a record with its `method` and `request_id`). */
 const FLOWS_DUE_SQL = `
 SELECT id FROM pending_reader_payments
-WHERE status = 'pending' AND snapshot->>'method' IN ('reader', 'card') AND (snapshot->>'request_id') IS NOT NULL
+WHERE status = 'pending' AND snapshot->>'method' IN ('reader', 'card', 'website') AND (snapshot->>'request_id') IS NOT NULL
   AND created_at < now() - make_interval(mins => $1::int)
 ORDER BY created_at, id`
 

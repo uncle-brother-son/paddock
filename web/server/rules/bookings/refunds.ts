@@ -305,6 +305,8 @@ export interface MoveRow {
   legacyPricing: boolean
   /** W58 (Q54): only when the credit seat moved to the current membership's credit. */
   creditMovedTo?: CreditMovedTo
+  /** W92k: only when the booking's own customer moved it, on the website. */
+  channel?: 'customer'
 }
 
 export const moveRowDetails = (row: MoveRow): Record<string, unknown> => ({ ...row })
@@ -980,6 +982,8 @@ function actionRow(details: ClaimDetails, parts: { cardRefunded: number; storeCr
           passReleased: move?.passReturned ?? null,
           legacyPricing: false,
           ...(move?.creditMovedTo ? { creditMovedTo: move.creditMovedTo } : {}),
+          // W92k: a cheaper move the customer made online says so (only then, so every other row is as W24 wrote it).
+          ...(details.channel === 'customer' ? { channel: 'customer' as const } : {}),
         }),
       }
     }

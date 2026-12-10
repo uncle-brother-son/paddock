@@ -167,7 +167,8 @@ sentence deliberately in the test that pins it, with the decision that changed i
 
 ## Adding a scenario
 
-1. Write it in the family it belongs to (`scenarios.ts`, `w48-scenarios.ts` or `flow-presses.ts`), named with the
+1. Write it in the family it belongs to (`scenarios.ts`, `w48-scenarios.ts`, `flow-presses.ts`, or W92k's
+   `website-flow-presses.ts`, a customer paying in the browser, whose sweep file mocks the sign-in), named with the
    family's prefix, from `seed` and the fixed `ID`s, so it lands in one sweep file (`SWEEP_FILES`). Use `call` for a
    press that must answer and `attempt` for one that may throw. Give any new row the scenario seeds a fixed id, or its
    recording won't repeat.

@@ -50,10 +50,11 @@ describe('the sweep covers every scenario once (W64)', () => {
   it("W64a item 4: every W05 exception the Worker's lists give is a swept scenario's, so its sweep file's exact check sees it", () => {
     const swept = names.filter((name) => !(name in DROPPED))
     const listed = [WORKER_EXCEPTIONS.stripeRefundsNotOnRows, WORKER_EXCEPTIONS.cancelledWithoutAllTheMoney, WORKER_EXCEPTIONS.chargesNotOnOneOrder].flatMap((list) => Object.keys(list))
-    expect(listed).toHaveLength(4 + 4 + 16)
+    // W92k, a named difference: one more on the first list and the last, the browser payment that came after its undo (R6).
+    expect(listed).toHaveLength(5 + 4 + 17)
     for (const name of listed) expect(swept, name).toContain(name)
     // W70a (L5): by what breaks the check, so a scenario with two payments on no order is two.
-    expect(exceptionsListedFor(swept)).toHaveLength(25)
+    expect(exceptionsListedFor(swept)).toHaveLength(27)
   })
 
   it('W70a (the W70 audit\'s L5): every exception names exactly what it lets through, the PaymentIntent with it, and why', () => {

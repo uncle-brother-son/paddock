@@ -911,3 +911,52 @@ export const ACCOUNT_CARD_PAY_COPY = {
   /** One of Stripe's own tries had paid the renewal by the time of the press: nothing more was taken. */
   alreadyPaid: 'Your payment had already gone through. Your membership is active again.',
 } as const
+
+/**
+ * W92k (WQ240, WQ241, WQ245): paying for a change to a booking the customer already has: the one step a move, add-ons
+ * and a booking still waiting for its payment share (components/account/ChangePayPopup.tsx). Figma draws it for add-ons
+ * alone (AddOnsPayModal 1399:34508, over its page 1399:34496): "Close", "To pay", "Pay £15.00" (WQ123: "£15") and
+ * "Back" are its own words. The rest are Not drawn (WQ139: drafts for Wayne), and the ways to pay, the store credit row
+ * and the gift card's chip are the checkout's, with its words (CHECKOUT_COPY). What is being paid for is the change's
+ * own to say (W92l to W92n): the popup's title, its lines, its note, and its button once nothing is left to pay. A
+ * refusal, and how a payment ended, are the Worker's words, shown as they come (booking-payment-words.ts).
+ */
+export const ACCOUNT_CHANGE_PAY_COPY = {
+  close: 'Close',
+  toPay: 'To pay',
+  pay: (amount: string): string => `Pay ${amount}`,
+  back: 'Back',
+
+  // --- The states Figma doesn't draw (all Not drawn).
+  /** The button's name for a screen reader until the amount is known (the eye sees the loading ring in its place). */
+  payOnly: 'Pay',
+  /** What store credit and a gift card take off, above "To pay": as the checkout's summary has them. */
+  storeCredit: 'Store credit',
+  giftCard: (last4: string): string => `Gift card: ••••${last4}`,
+  /** The gift card's field: the checkout's is "Discount code or gift card", and a booking change takes no discount code. */
+  giftCardField: 'Gift card code',
+  /** Nothing is left for a card, under the checkout's "Nothing left to pay". `button`: what the button then says ("Add add-ons"). */
+  nothingLeft: (button: string): string => `No card is needed. Press ${button} to confirm.`,
+  /** For a screen reader while the Worker is asked what there is to pay (the button shows the loading ring)... */
+  checking: 'Checking what there is to pay',
+  /** ...and for the eye, the first time (there is nothing else to show yet): as WQ229's "Checking your payment…". */
+  checkingLine: 'Checking what there is to pay…',
+  /** What there is to pay couldn't be read, with a button to ask again. */
+  noQuote: 'We couldn’t check what there is to pay just now. Please try again.',
+  tryAgain: 'Try again',
+  /** For a screen reader while the payment is taken... */
+  paying: 'Taking your payment',
+  /** ...and while a change with nothing left for a card is made. */
+  confirming: 'Confirming your change',
+  /**
+   * The bank refused the card: its own line stands under the card's fields, and this above Pay (WQ174). The change was
+   * held while the card was tried and has been undone.
+   */
+  cardRefused: 'Nothing has been charged, and your booking hasn’t changed. Please try again or use another card.',
+  /** The press got no answer: the change may have gone through, so this never says it hasn't. Pressed again, the same press is sent with its key. */
+  noAnswer: 'We couldn’t confirm that this went through. Please try again.',
+  /** The payment is still being confirmed after 30 seconds, when the Worker gave no words of its own (as its own: `pending`). */
+  stillConfirming: 'Your payment is still being confirmed. We’ll update your booking as soon as it’s done. You won’t be charged twice.',
+  /** It wasn't paid, when the Worker gave no words of its own (as its own: `notPaid`). */
+  notPaid: 'Your bank didn’t confirm the payment, so nothing has been charged and your booking hasn’t changed. Please try again or use another card.',
+} as const

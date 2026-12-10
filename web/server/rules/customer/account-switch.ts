@@ -23,10 +23,17 @@
 // a code is sent, the record given the sign-in's new address, and the mend of a record left behind its login at sign-in
 // (L-A16). Off, the two routes answer ACCOUNT_PATH_OFF from their gates in the same way, with nothing read or written,
 // and a sign-in leaves the record as it is (`customerEmailOn`, asked by the sign-in routes).
+//
+// W92k (L-A2): a customer's own change to a booking is off unless ORDER_SWITCH names `website_flows` and
+// `booking_changes` (the desk's kind for the same changes). Asked twice by W92l to W92n: in each route's gate, as the
+// others, and by the rule itself for every customer's press before anything is read (bookings/customer-change.ts), so a
+// route that forgot its gate still takes nothing. Off, ACCOUNT_PATH_OFF in the customer's words, naming the kinds that are
+// off. The finish of a payment already started never asks.
 import 'server-only'
 import type { ApiError } from '@/server/http/errors'
 import { kindsOn } from '@/server/rules/orders/order-switch'
 import { accountRefusal, ACCOUNT_WORDS } from './account-words'
+import { BOOKING_PAYMENT_WORDS, bookingPaymentRefusal } from './booking-payment-words'
 import { cardRefusal, CUSTOMER_CARD_WORDS } from './card-words'
 import { CUSTOMER_EMAIL_WORDS, emailRefusal } from './email-words'
 import { CUSTOMER_MEMBERSHIP_WORDS } from './membership-words'
@@ -109,3 +116,14 @@ export async function customerEmailGate(): Promise<void> {
 
 /** W92j (L-A16): whether a sign-in may mend a record left behind its login. ORDER_SWITCH is read as the request runs. */
 export const customerEmailOn = (): boolean => customerEmailPathOff(process.env.ORDER_SWITCH) === null
+
+/** W92k: the kinds a customer's own booking change needs: the browser payment's, and the desk's for the same changes. */
+export const WEBSITE_FLOW_KINDS = ['website_flows', 'booking_changes'] as const
+
+/** ACCOUNT_PATH_OFF when either is off (`kinds`: the ones off, in that order), else null. No switch value counts as off. */
+export function websiteFlowsPathOff(switchValue: string | undefined | null): ApiError | null {
+  const on = kindsOn(switchValue)
+  const off = WEBSITE_FLOW_KINDS.filter((kind) => !on.has(kind))
+  if (off.length === 0) return null
+  return bookingPaymentRefusal('ACCOUNT_PATH_OFF', 'switched_off', BOOKING_PAYMENT_WORDS.switchedOff, { kinds: off })
+}

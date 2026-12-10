@@ -22,6 +22,9 @@
 //   one transaction; no clear answer holds it (Q35), and reconcile finishes or undoes it.
 // The party size is part of the locked booking, so two guests added at once queue, and the second is priced at the new
 // headcount (the old statement's party-size guard).
+//
+// W92k: the booking's own customer can add them too, on the website: the same C1, at the catalogue's prices only, with
+// the card's part paid in their browser (`method: 'website'`, website-flow.ts). What differs is in customer-change.ts.
 import 'server-only'
 import type { AddBookingGuestInput, AddBookingGuestOutput, AddedGuest, AddGuestPriceImpact, ApiErrorCode, BookingAddonLine } from '@/contracts'
 import { audit } from '@/server/audit'
@@ -36,7 +39,9 @@ import { addonPriceFor, addonPriceGap } from '@/server/rules/orders/catalog-pric
 import { ADDON_MEMBER_PRICE_ONLY_MESSAGE, ADDON_PRICE_NOT_SET_MESSAGE, FAILURE_MESSAGES as ORDER_WORDS, NO_SAVED_CARD_MESSAGE } from '@/server/rules/orders/failure-messages'
 import { GUESTS_OVER_18_NOT_CONFIRMED_MESSAGE, MAX_GUESTS_PER_PRIVATE_BOOKING, MAX_GUESTS_PER_PUBLIC_BOOKING } from '@/server/rules/orders/guest-validation'
 import { FLOW_INTENT_UNCONFIRMED_MESSAGE, readFlow, undoFlowInTransaction } from '@/server/rules/orders/reader-flow'
+import { staffIdOf, type ClaimActor } from '@/server/rules/refunds/pipeline'
 import { bookingPathOff } from './booking-switch'
+import { changeChannel, checkCustomersPress, confirmedBy, isCustomer, theirBooking, websiteFlowMarks, type CustomerPressOptions } from './customer-change'
 import {
   ADD_GUEST_NOT_SAVED_MESSAGE,
   ADD_GUEST_NOT_UNDONE_MESSAGE,
@@ -48,18 +53,26 @@ import {
   REFUND_OPEN_MESSAGE,
   staffSees,
 } from './failure-messages'
-import { createFlowReaderIntent, recordFlowIntent, settleCardFlow, writeFlowRecord, type CardFlowSnapshot, type ReaderFlowSnapshot } from './flow'
+import { createFlowReaderIntent, recordFlowIntent, settleCardFlow, writeFlowRecord, type NewFlowRecord } from './flow'
 import { loadBooking, lockAndLoadBooking, paymentOpen, type LoadedBooking } from './load-booking'
 import { claimGiftCard, claimStoreCredit, inC1, partAmount, paymentOpenRefusal } from './money-in'
 import { refundClaimOpen } from './refunds'
+import { startOnTheWebsite, type WebsiteAnswer } from './website-flow'
 import { recordedPaymentMethod } from '@/server/rules/orders/place-order'
 
-export interface AddGuestOptions {
-  actor: { type: 'staff'; id: string }
+export interface AddGuestOptions extends CustomerPressOptions {
+  /** Staff at the desk, or (W92k) the booking's own customer, from their sign-in's token. */
+  actor: ClaimActor
   requestId: string
-  /** The signed-in staff member's Manage pricing switch: a sent add-on price counts only with it (as New Order). */
+  /**
+   * The signed-in staff member's Manage pricing switch: a sent add-on price counts only with it (as New Order). W92k:
+   * never for a customer, whatever is passed here: their prices are the catalogue's.
+   */
   canManagePricing: boolean
-  /** ORDER_SWITCH as the route read it. A call that adds with no payment (nothing due) is gated after the quote. */
+  /**
+   * ORDER_SWITCH as the route read it. A call that adds with no payment (nothing due) is gated after the quote; W92k: a
+   * customer's press asks it for the website's kinds first (customer-change.ts).
+   */
   switchValue: string | undefined
   /** The request's start: the press's Stripe calls end by a deadline from it (as an order's). */
   startedAt?: number
@@ -113,7 +126,7 @@ interface PricedAddon {
   membershipId: string | null
 }
 
-/** A flow C1 committed: its record, and the answer the press gives once the card or reader has been dealt with. */
+/** A flow C1 committed: its record, and the answer the press gives once the card, the reader or (W92k) the browser has been dealt with. */
 interface FlowStarted {
   pendingId: string
   remainder: number
@@ -122,7 +135,7 @@ interface FlowStarted {
   addonLineIds: string[]
 }
 
-type Started = { kind: 'answer'; output: AddBookingGuestOutput } | ({ kind: 'card' | 'reader' } & FlowStarted)
+type Started = { kind: 'answer'; output: AddBookingGuestOutput } | ({ kind: 'card' | 'reader' | 'website' } & FlowStarted)
 
 /**
  * The add-ons, priced and checked as the old function did, in its order (each line: the quantity, the add-on, on
@@ -358,9 +371,10 @@ async function c1(tx: Tx, bookingId: string, input: AddBookingGuestInput, option
   const creditMembershipIds = addonInputs.flatMap((line) => (line.redemptionSource === 'membership_credit' && line.membershipId ? [line.membershipId] : []))
 
   const loaded = await lockAndLoadBooking(tx, { bookingId, ownSession: true, membershipIds: creditMembershipIds, giftCardId })
-  if (!loaded) throw refuse('NOT_FOUND', 'booking_not_found', undefined)
+  // W92k: a customer's press on someone else's booking hears exactly what one that doesn't exist says.
+  if (!loaded || !theirBooking(options.actor, loaded.booking.customerId)) throw refuse('NOT_FOUND', 'booking_not_found', undefined)
   const { booking } = loaded
-  const priced = await priceTheChange(tx, booking, input, options.canManagePricing, refuse)
+  const priced = await priceTheChange(tx, booking, input, options.canManagePricing && !isCustomer(options.actor), refuse)
   if (priced.kind === 'limit') return { kind: 'answer', output: { added: false, limitReached: true, guest: null } }
   const { addons, isPublic, guestAmount, addonsAmount, amountDue, priceImpact } = priced
   // The quote: money is due and no payment was sent. Nothing is added.
@@ -378,9 +392,11 @@ async function c1(tx: Tx, bookingId: string, input: AddBookingGuestInput, option
   const giftCardAmount = partAmount(payment?.giftCard?.amount, 'gift_card_amount_invalid', refuse, withFigures)
   const storeCreditAmount = partAmount(payment?.storeCredit?.amount, 'store_credit_amount_invalid', refuse, withFigures)
   const method = payment?.method
+  // W92k: in the customer's own browser. Staff never: for them it is refused below, as any method the desk doesn't have.
+  const inTheBrowser = method === 'website' && isCustomer(options.actor)
   const remainder = Math.max(0, round2(amountDue - giftCardAmount - storeCreditAmount))
   if (payment) {
-    const confirmed = { ...input.figures, toCollect: input.figures?.toCollect ?? payment.confirmedCashAmount }
+    const confirmed = { ...confirmedBy(options.actor, input.figures), toCollect: input.figures?.toCollect ?? payment.confirmedCashAmount }
     const cash = cashDifferenceRefusal(method, remainder, confirmed.toCollect)
     if (cash) throw refuse('CONFLICT', cash.reason, cash.message, withFigures)
     if (exceedsAmount(giftCardAmount, amountDue)) throw refuse('CONFLICT', 'gift_card_amount_exceeds_total', undefined, withFigures)
@@ -388,14 +404,16 @@ async function c1(tx: Tx, bookingId: string, input: AddBookingGuestInput, option
     if (remainder > NOTHING_LEFT && !method) throw refuse('CONFLICT', 'payment_method_required', undefined, withFigures)
     // The screen sends the reader only with something left to take, so the amount has changed.
     if (method === 'reader' && remainder <= NOTHING_LEFT) throw refuse('CONFLICT', 'payment_method_required', AMOUNT_CHANGED_MESSAGE, withFigures)
-    if (remainder > NOTHING_LEFT && method !== 'card' && method !== 'reader' && method !== 'cash') {
+    if (remainder > NOTHING_LEFT && method !== 'card' && method !== 'reader' && method !== 'cash' && !inTheBrowser) {
       throw refuse('VALIDATION', 'invalid_payment_method', ORDER_WORDS['invalid_payment_method'], { ...withFigures, field: 'payment.method' })
     }
     const changed = amountChangedRefusal(method, confirmed, { amountDue, toCollect: remainder })
     if (changed) throw refuse('CONFLICT', changed.reason, changed.message, withFigures)
   }
 
-  const cardMoney = remainder > NOTHING_LEFT && (method === 'card' || method === 'reader') ? method : null
+  const cardMoney = remainder > NOTHING_LEFT && (method === 'card' || method === 'reader' || inTheBrowser) ? method : null
+  // W92k (L-A7): their saved card, offered on-session: named on the payment they confirm, never charged from here.
+  const offersSavedCard = cardMoney === 'website' && options.payWith === 'saved_card'
   let savedCard: { stripe_customer_id: string | null; saved_payment_method_id: string | null } | undefined
   if (cardMoney) {
     savedCard = (
@@ -405,7 +423,7 @@ async function c1(tx: Tx, bookingId: string, input: AddBookingGuestInput, option
       )
     )[0]
     // The legacy charge route's words for a card with nothing saved: nothing is claimed or charged.
-    if (cardMoney === 'card' && (!savedCard?.stripe_customer_id || !savedCard.saved_payment_method_id)) {
+    if ((cardMoney === 'card' || offersSavedCard) && (!savedCard?.stripe_customer_id || !savedCard.saved_payment_method_id)) {
       throw refuse('CONFLICT', 'no_saved_card', NO_SAVED_CARD_MESSAGE)
     }
   }
@@ -448,7 +466,7 @@ async function c1(tx: Tx, bookingId: string, input: AddBookingGuestInput, option
     storeCreditAmount > 0
       ? await claimStoreCredit(
           tx,
-          { customerId: booking.customerId, amount: storeCreditAmount, bookingId, staffId: options.actor.id, note: `Store credit redeemed: ${description.toLowerCase()}.` },
+          { customerId: booking.customerId, amount: storeCreditAmount, bookingId, staffId: staffIdOf(options.actor), note: `Store credit redeemed: ${description.toLowerCase()}.` },
           refuse
         )
       : null
@@ -489,15 +507,16 @@ async function c1(tx: Tx, bookingId: string, input: AddBookingGuestInput, option
       )
     )[0]?.here === true
 
-  // No card money: the change's own order, when anything was due, carries every part (Q36 as today).
+  // No card money: the change's own order, when anything was due, carries every part (Q36 as today). W92k: a customer's
+  // own came from the website.
   const ownOrder = !cardMoney && amountDue > 0
   const orderId = ownOrder
     ? ((
         await tx.query<{ id: string }>(
           `INSERT INTO orders (customer_id, order_total, payment_status, order_source, payment_method, created_at)
-           VALUES ($1::uuid, $2::numeric, 'paid', 'staff_created', $3::text, clock_timestamp())
+           VALUES ($1::uuid, $2::numeric, 'paid', $4::text, $3::text, clock_timestamp())
            RETURNING id`,
-          [booking.customerId, amountDue, ownOrderMethod(giftCardPart, remainder, method, storeCreditAmount)]
+          [booking.customerId, amountDue, ownOrderMethod(giftCardPart, remainder, method, storeCreditAmount), isCustomer(options.actor) ? 'online' : 'staff_created']
         )
       )[0]?.id ?? null)
     : null
@@ -545,7 +564,8 @@ async function c1(tx: Tx, bookingId: string, input: AddBookingGuestInput, option
       ...(over18ConfirmedHere ? { over_18_confirmed_here: true } : {}),
     }
     const marks = { channel: 'staff' as const, request_id: options.requestId, livemode: keyLivemode === true }
-    const snapshot: CardFlowSnapshot | ReaderFlowSnapshot =
+    const stripeCustomerId = savedCard?.stripe_customer_id ?? null
+    const snapshot: NewFlowRecord['snapshot'] =
       cardMoney === 'card'
         ? {
             ...old,
@@ -554,7 +574,9 @@ async function c1(tx: Tx, bookingId: string, input: AddBookingGuestInput, option
             stripe_customer_id: savedCard?.stripe_customer_id as string,
             payment_method_id: savedCard?.saved_payment_method_id as string,
           }
-        : { ...old, ...marks, method: 'reader', stripe_customer_id: savedCard?.stripe_customer_id ?? null }
+        : cardMoney === 'website'
+          ? { ...old, ...websiteFlowMarks(options.requestId, keyLivemode === true, { stripeCustomerId, savedCard: offersSavedCard ? (savedCard?.saved_payment_method_id ?? null) : null }) }
+          : { ...old, ...marks, method: 'reader', stripe_customer_id: stripeCustomerId }
     // The record last, before anything is asked of Stripe (bug 14's rule): its id is every key of the flow.
     pendingId = await writeFlowRecord(tx, { flow: 'add_guest', recordId: bookingId, expectedAmount: remainder, snapshot })
   } else {
@@ -588,6 +610,7 @@ async function c1(tx: Tx, bookingId: string, input: AddBookingGuestInput, option
       toCollect: remainder,
       orderId,
       pendingId,
+      ...changeChannel(options.actor),
     },
   })
 
@@ -661,9 +684,10 @@ async function startOnTheReader(db: Db, stripe: StripeClient, bookingId: string,
 
 /**
  * addBookingGuest: the name and age checks first (as the old function, before anything is read), then C1, then the
- * card or the reader when card money is due.
+ * card or the reader when card money is due. W92k: a customer's press on the website answers the payment for their
+ * browser to confirm instead (`websitePayment`).
  */
-export async function addGuestToBooking(db: Db, bookingId: string, input: AddBookingGuestInput, options: AddGuestOptions): Promise<AddBookingGuestOutput> {
+export async function addGuestToBooking(db: Db, bookingId: string, input: AddBookingGuestInput, options: AddGuestOptions): Promise<AddBookingGuestOutput & WebsiteAnswer> {
   const startedAt = options.startedAt ?? (options.now ?? Date.now)()
   const addingGuest = typeof input.guestName === 'string' && input.guestName.trim() !== ''
   const refuse = addGuestRefusal(addingGuest)
@@ -674,9 +698,11 @@ export async function addGuestToBooking(db: Db, bookingId: string, input: AddBoo
     throw refuse('VALIDATION', 'guests_over_18_not_confirmed', GUESTS_OVER_18_NOT_CONFIRMED_MESSAGE, { guestIndex: 0 })
   }
   const method = input.payment?.method
-  // Made before C1, so a card or reader payment is never left held with no way to reach Stripe.
-  const stripe = method === 'card' || method === 'reader' ? options.stripe?.() : undefined
-  if ((method === 'card' || method === 'reader') && !stripe) throw new Error(`A ${method} add needs a Stripe client.`)
+  await checkCustomersPress(db, bookingId, method, options, refuse)
+  // Made before C1, so a card or reader payment (W92k: or the browser's) is never left held with no way to reach Stripe.
+  const needsStripe = method === 'card' || method === 'reader' || (method === 'website' && isCustomer(options.actor))
+  const stripe = needsStripe ? options.stripe?.() : undefined
+  if (needsStripe && !stripe) throw new Error(`A ${method} add needs a Stripe client.`)
   const started = await inC1(
     db,
     (tx) => c1(tx, bookingId, input, options, stripe?.keyLivemode ?? null),
@@ -685,5 +711,10 @@ export async function addGuestToBooking(db: Db, bookingId: string, input: AddBoo
   if (started.kind === 'answer') return started.output
   if (!stripe) throw new Error('A card or reader add needs a Stripe client.')
   if (started.kind === 'card') return chargeAndFinish(db, stripe, started, options, startedAt)
+  if (started.kind === 'website') {
+    const timing = stripeTiming(startedAt, options.now ?? Date.now)
+    const websitePayment = await startOnTheWebsite(db, stripe, started.pendingId, { actor: options.actor, requestId: options.requestId, timing })
+    return { added: true, guest: started.guest, addonLineIds: started.addonLineIds, websitePayment }
+  }
   return startOnTheReader(db, stripe, bookingId, started, options, startedAt)
 }

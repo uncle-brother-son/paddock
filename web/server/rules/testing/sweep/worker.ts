@@ -35,6 +35,7 @@ import { PAYMENT_DATE_KINDS_ON, paymentDatesAsTheDialogPresses, W41_ACTIONS } fr
 import { REPLAY_USER, type ReplaySide } from './run'
 import { bindStaffRoutes } from './staff-routes'
 import { staffAppDir } from '../staff-app-dir'
+import { pressOnTheWebsite, WEBSITE_FLOW_ACTIONS } from './website-flow-presses'
 import { cancelEventAsTheDialogPresses, WHOLE_EVENT_ACTIONS } from './whole-event-presses'
 
 /*
@@ -201,6 +202,8 @@ export function workerSide(options: WorkerSideOptions = {}): (db: Db, stripe: Fa
       if (W40_ACTIONS.has(action)) return withSwitch(MEMBERSHIP_KINDS_ON, () => memberships(db, action, params))
       if (W41_ACTIONS.has(action)) return withSwitch(PAYMENT_DATE_KINDS_ON, () => paymentDates(db, action, params))
       if (STEP_G_ACTIONS_MOVED.has(action)) return stepG(action, params)
+      // W92k: a customer's change to their own booking, paid for in the browser, and the three ways it is finished.
+      if (WEBSITE_FLOW_ACTIONS.has(action)) return pressOnTheWebsite(db, stripe, action, params)
       // Any other staff app function (the Orders page's reconcileOrders, getStuckReaderPayments, closeStuckOrder,
       // getMoneyOwed...): the staff app's own file, loaded as Retool runs it. Every one is a thin call to the Worker.
       const own = path.join(staffAppDir(), 'backend/paddock', `${action}.ts`)

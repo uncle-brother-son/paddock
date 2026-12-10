@@ -52,7 +52,8 @@ export interface StoreCreditClaim {
   /** The amount taken, as a positive number of pounds. */
   amount: number
   bookingId: string
-  staffId: string
+  /** The staff member who pressed. W92k: null when the customer spent it themselves, on the website. */
+  staffId: string | null
   note: string
 }
 

@@ -5,7 +5,7 @@ import { bookingPathOff } from '@/server/rules/bookings/booking-switch'
 import { planChangePathOff } from '@/server/rules/catalog/plan-switch'
 import { fillCardExpiries } from '@/server/rules/customers/card-expiry-fill'
 import { cardMovePathOff, membershipChangePathOff, paymentDatePathOff, paymentRetryPathOff } from '@/server/rules/memberships/membership-switch'
-import { customerCardsPathOff, customerDetailsPathOff, customerEmailPathOff, customerMembershipsPathOff, customerPaymentsPathOff } from '@/server/rules/customer/account-switch'
+import { customerCardsPathOff, customerDetailsPathOff, customerEmailPathOff, customerMembershipsPathOff, customerPaymentsPathOff, websiteFlowsPathOff } from '@/server/rules/customer/account-switch'
 import { customerCancelPathOff } from '@/server/rules/customer/cancel-switch'
 import { eventCancelPathOff, orderRefundPathOff } from '@/server/rules/refunds/refund-switch'
 import type { StripeClient } from '@/server/stripe/client'
@@ -60,6 +60,8 @@ const GATES: Readonly<Record<OrderKind, (switchValue: string) => Promise<string 
   customer_payments: (on) => customerPaymentsPathOff(on)?.code ?? null,
   // W92j (L-A2): the account's Change email (its check, its sync, and the mend at sign-in).
   customer_email: (on) => customerEmailPathOff(on)?.code ?? null,
+  // W92k (L-A2): a change to a booking the customer pays for in their browser (Move, add-ons, Settle).
+  website_flows: (on) => websiteFlowsPathOff(on)?.code ?? null,
 }
 const EXPECTED: Readonly<Record<OrderKind, string>> = {
   no_stripe: 'ORDER_PATH_OFF',
@@ -84,6 +86,7 @@ const EXPECTED: Readonly<Record<OrderKind, string>> = {
   customer_cards: 'ACCOUNT_PATH_OFF',
   customer_payments: 'ACCOUNT_PATH_OFF',
   customer_email: 'ACCOUNT_PATH_OFF',
+  website_flows: 'ACCOUNT_PATH_OFF',
 }
 
 describe('every switch kind off refuses or pauses (W68, H5)', () => {
@@ -97,7 +100,9 @@ describe('every switch kind off refuses or pauses (W68, H5)', () => {
       // website's membership presses need staff's membership_changes too (the same Stripe changes), so they stop with it.
       // W92h: the website's card presses need the desk's card_moves too (the same rule and card steps), so they stop with it.
       // W92i: the website's payment of a failed renewal needs the desk's payment_retries too (the same rule and record).
+      // W92k: a booking change paid for in the browser needs the desk's booking_changes too (the same three rules).
       const needsIt =
+        (other === 'website_flows' && kind === 'booking_changes') ||
         (other === 'reader_flows' && (kind === 'booking_changes' || kind === 'reader')) ||
         (other === 'customer_memberships' && kind === 'membership_changes') ||
         (other === 'customer_cards' && kind === 'card_moves') ||

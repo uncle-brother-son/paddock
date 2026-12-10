@@ -906,8 +906,10 @@ describe('the switch kind `lapse_sweep` (brief W43 item 1)', () => {
     // W92h, a named difference: a seventh (`customer_cards`, the account's Update card and Add card).
     // W92i, a named difference: an eighth (`customer_payments`, the account's payment of a failed renewal).
     // W92j, a named difference: a ninth (`customer_email`, the account's Change email).
-    expect(ORDER_KINDS).toHaveLength(22)
-    expect(ORDER_KINDS.slice(13)).toEqual(['payment_retries', 'plan_changes', 'website_orders', 'card_expiry_fill', 'customer_details', 'customer_memberships', 'customer_cards', 'customer_payments', 'customer_email'])
+    // W92k, a named difference: a tenth (`website_flows`, a booking change paid for in the customer's browser).
+    expect(ORDER_KINDS).toHaveLength(23)
+    expect(ORDER_KINDS.slice(13)).toEqual(['payment_retries', 'plan_changes', 'website_orders', 'card_expiry_fill', 'customer_details', 'customer_memberships', 'customer_cards', 'customer_payments', 'customer_email', 'website_flows'])
+    expect(lapseSweepOn('website_flows')).toBe(false)
     expect(lapseSweepOn('customer_email')).toBe(false)
     expect(lapseSweepOn('customer_payments')).toBe(false)
     expect(lapseSweepOn('customer_cards')).toBe(false)

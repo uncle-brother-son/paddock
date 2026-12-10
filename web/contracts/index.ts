@@ -45,3 +45,6 @@ export * from './order-detail'
 // W92a: the customer account's own reads (bookings, event bookings), last, for the same reason. The later W92 slices
 // add theirs to this one file, so this line is the account's only change here.
 export * from './customer-account'
+// W92k: a customer's browser payment for a booking change (the payment to confirm, and its finish), last, for the same
+// reason.
+export * from './booking-payments'
