@@ -17,6 +17,7 @@ import { reconcile } from '@/server/rules/orders/reconcile'
 import { insert, startTestDatabase, type TestDatabase } from '@/server/rules/testing/database'
 import { DOWN_045, SQL_045 } from '@/server/rules/testing/migration-045'
 import { SQL_046 } from '@/server/rules/testing/migration-046'
+import { KINDS_047 } from '@/server/rules/testing/migration-047'
 import { ID, seed } from '@/server/rules/testing/replay/scenarios'
 import { replayStripe } from '@/server/rules/testing/replay/stripe-binding'
 import { withSwitch } from '@/server/rules/testing/sweep/booking-presses'
@@ -493,8 +494,8 @@ describe("the record given the sign-in's address (POST /api/v1/customer/email/sy
       expect([await emailOf(bob.id), await noticesOf(bob.id), sends.asked]).toEqual(['bob.no045.new@example.com', [], []])
       expect(stripeUpdates(bob.stripeCustomer).map((one) => one.email)).toEqual(['bob.no045.new@example.com'])
     } finally {
-      // W92lmn: and 046 after it, which adds three kinds to 045's check, as the saved schema has it.
-      await database.pg.exec(`RESET ROLE; BEGIN; ${SQL_045} ${SQL_046} COMMIT; SET ROLE paddock_worker;`)
+      // W92lmn: and 046 after it, which adds three kinds to 045's check, as the saved schema has it; W92o: and 047's three.
+      await database.pg.exec(`RESET ROLE; BEGIN; ${SQL_045} ${SQL_046} ${KINDS_047} COMMIT; SET ROLE paddock_worker;`)
     }
     // With 045 back, the next change owes its notice again.
     expect((await sync(bob.as('bob.no045.newer@example.com'))).body.data).toMatchObject({ changed: true })

@@ -11,6 +11,7 @@ import { CODE_WORDS } from '@/server/rules/orders/checkout-words'
 import { dataOf, finishPayment, LOGINS_SQL, MO, ON_A_CARD, payingAs, paymentOf, post, readBooking, refusalOf, SAM, seedToMove, TOWEL, type Answer, type Press } from '@/server/rules/testing/customer-changes'
 import { insert } from '@/server/rules/testing/database'
 import { DOWN_046, SQL_046 } from '@/server/rules/testing/migration-046'
+import { KINDS_047 } from '@/server/rules/testing/migration-047'
 import { ID, lastDayIs, memberCredit, mo, paidSeat, PROMO, sam, samsOtherBookingOn, seedCorePass } from '@/server/rules/testing/replay/scenarios'
 import { replay, startReplay, type ReplayEnvironment, type ScenarioContext } from '@/server/rules/testing/sweep/run'
 import { workerSide } from '@/server/rules/testing/sweep/worker'
@@ -943,7 +944,7 @@ describe('the emails (the W92k review’s item 3; migration 046)', () => {
         expect(dataOf(await moves(bookingId, ID.session)).payment).toBeNull()
         expect([(await bookingOf(bookingId))?.session, await outbox(), sends.asked.flat()]).toEqual([ID.session, [], []])
       } finally {
-        await pg.exec(`RESET ROLE; ${SQL_046} SET ROLE paddock_worker;`)
+        await pg.exec(`RESET ROLE; ${SQL_046} ${KINDS_047} SET ROLE paddock_worker;`)
       }
     })
   })

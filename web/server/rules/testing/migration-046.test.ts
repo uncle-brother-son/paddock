@@ -5,6 +5,7 @@ import type { Db } from '@/server/db'
 import { EMAIL_KINDS } from '@/server/rules/email/outbox'
 import { FakeStripe } from '@/server/stripe/fake'
 import { DOWN_046, DOWN_046_STATEMENTS, SQL_046 } from './migration-046'
+import { DOWN_047 } from './migration-047'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 import { seed } from './replay/scenarios'
 
@@ -80,6 +81,9 @@ describe('migration 046 (brief W92lmn): the email outbox holds the emails of a b
     pg = await startRealPostgres()
     db = pg.connect()
     await seed(db, new FakeStripe())
+    // W92o: the saved schema carries 047 too, which adds three kinds to 046's check, and more besides
+    // (migration-047.test.ts holds that). Taken out first, so this file holds 046 as it was applied: the fifteen kinds.
+    await pg.admin.begin((tx) => tx.unsafe(DOWN_047))
   }, 120_000)
   afterAll(() => pg.stop())
 
@@ -108,7 +112,8 @@ describe('migration 046 (brief W92lmn): the email outbox holds the emails of a b
   })
 
   it("the saved schema carries 046, and its kinds are the Worker's own (outbox.ts EMAIL_KINDS, in its order); with its Down run the catalogue differs only in the check, which is 045's; applied again it is the saved schema, to the last character", async () => {
-    expect([...EMAIL_KINDS]).toEqual([...OLD_KINDS, ...NEW_KINDS])
+    // W92o: the Worker's list has 047's three after these; the first fifteen are 046's.
+    expect(EMAIL_KINDS.slice(0, 15)).toEqual([...OLD_KINDS, ...NEW_KINDS])
     const saved = await catalog()
     expect(checkOf(saved)).toEqual({ table: 'email_outbox', name: CHECK, type: 'c', definition: NEW_DEFINITION })
     await runDown()

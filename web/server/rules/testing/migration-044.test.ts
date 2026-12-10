@@ -7,6 +7,7 @@ import { FakeStripe } from '@/server/stripe/fake'
 import { DOWN_044, DOWN_044_STATEMENTS, SQL_044 } from './migration-044'
 import { DOWN_045 } from './migration-045'
 import { DOWN_046 } from './migration-046'
+import { DOWN_047 } from './migration-047'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 import { seed } from './replay/scenarios'
 
@@ -73,7 +74,8 @@ describe("migration 044 (briefs W92f and W92g): the email outbox holds a custome
     await seed(db, new FakeStripe())
     // W92j: the saved schema carries 045 too, which adds a twelfth kind to 044's check (migration-045.test.ts holds
     // that). Taken out first, by its own Down, so this file holds 044 as it was applied: the eleven kinds. W92lmn: and
-    // 046's three before it, the same way (migration-046.test.ts).
+    // 046's three before it, the same way (migration-046.test.ts). W92o: and 047's three before those.
+    await pg.admin.begin((tx) => tx.unsafe(DOWN_047))
     await pg.admin.begin((tx) => tx.unsafe(DOWN_046))
     await pg.admin.begin((tx) => tx.unsafe(DOWN_045))
     // How the saved schema was given 044 (as W92d did for 043): with W92F_CATALOG_OUT set, the file is applied to this
@@ -111,7 +113,8 @@ describe("migration 044 (briefs W92f and W92g): the email outbox holds a custome
   })
 
   it("the saved schema carries 044, and its kinds are the Worker's own (outbox.ts EMAIL_KINDS, in its order); with its Down run the catalogue differs only in the check, which is 040's; applied again it is the saved schema, to the last character", async () => {
-    // The Worker's list has the later migrations' after these (045's one, 046's three); the first eleven are 044's.
+    // The Worker's list has the later migrations' after these (045's one, 046's three, 047's three); the first eleven
+    // are 044's.
     expect(EMAIL_KINDS.slice(0, 11)).toEqual([...OLD_KINDS, ...NEW_KINDS])
     const saved = await catalog()
     expect(checkOf(saved)).toEqual({ table: 'email_outbox', name: CHECK, type: 'c', definition: NEW_DEFINITION })

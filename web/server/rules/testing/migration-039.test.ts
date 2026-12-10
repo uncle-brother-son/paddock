@@ -5,6 +5,7 @@ import type { Db } from '@/server/db'
 import { FakeStripe } from '@/server/stripe/fake'
 import { insert } from './database'
 import { DOWN_043, SQL_043 } from './migration-043'
+import { DOWN_047 } from './migration-047'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 import { ID, seed } from './replay/scenarios'
 
@@ -93,6 +94,8 @@ describe('migration 039 (brief W89b item 5): the checkout waiver method, text co
     pg = await startRealPostgres()
     db = pg.connect()
     await seed(db, new FakeStripe())
+    // W92o: 047's four customers columns come after 043's, so 047 is out for this file (migration-047.test.ts holds it).
+    await pg.admin.begin((tx) => tx.unsafe(DOWN_047))
     // How the saved schema was given 039 (as W86c2 did for 038): with W89B_CATALOG_OUT set, the file is applied to this
     // throwaway Postgres 17.6 if the saved schema doesn't have it, and the catalogue is written to that path for
     // `npm run schema:test -- --from <path>`. Never run against live.

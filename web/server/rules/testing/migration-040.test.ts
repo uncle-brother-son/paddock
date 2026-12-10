@@ -7,6 +7,7 @@ import { insert, startTestDatabase } from './database'
 import { SQL_044 } from './migration-044'
 import { SQL_045 } from './migration-045'
 import { SQL_046 } from './migration-046'
+import { DOWN_047 } from './migration-047'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 import { ID, seed } from './replay/scenarios'
 
@@ -79,6 +80,8 @@ describe('migration 040 (brief W89f item 1): the email outbox', () => {
     pg = await startRealPostgres()
     db = pg.connect()
     await seed(db, new FakeStripe())
+    // W92o: 047 adds three more kinds to the check (and more besides): out for this file (migration-047.test.ts).
+    await pg.admin.begin((tx) => tx.unsafe(DOWN_047))
     // How the saved schema was given 040 (as W89b did for 039): with W89F_CATALOG_OUT set, the file is applied to this
     // throwaway Postgres 17.6 if the saved schema doesn't have it, and the catalogue is written to that path for
     // `npm run schema:test -- --from <path>`. Never run against live.

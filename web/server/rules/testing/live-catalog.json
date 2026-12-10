@@ -32,6 +32,67 @@
  ],
  "tables": [
   {
+   "name": "account_close_codes",
+   "columns": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "notNull": true,
+     "default": "gen_random_uuid()",
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "customer_id",
+     "type": "uuid",
+     "notNull": true,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "code_hash",
+     "type": "text",
+     "notNull": true,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "expires_at",
+     "type": "timestamp with time zone",
+     "notNull": true,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "tries",
+     "type": "integer",
+     "notNull": true,
+     "default": "0",
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "used_at",
+     "type": "timestamp with time zone",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "created_at",
+     "type": "timestamp with time zone",
+     "notNull": true,
+     "default": "now()",
+     "generated": "",
+     "identity": ""
+    }
+   ]
+  },
+  {
    "name": "addon_order_lines",
    "columns": [
     {
@@ -1345,6 +1406,38 @@
      "type": "boolean",
      "notNull": true,
      "default": "true",
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "closed_at",
+     "type": "timestamp with time zone",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "closed_email",
+     "type": "text",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "closed_auth_user_id",
+     "type": "uuid",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "anonymised_at",
+     "type": "timestamp with time zone",
+     "notNull": false,
+     "default": null,
      "generated": "",
      "identity": ""
     }
@@ -4648,6 +4741,30 @@
  ],
  "constraints": [
   {
+   "table": "account_close_codes",
+   "name": "account_close_codes_customer_id_fkey",
+   "type": "f",
+   "definition": "FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE"
+  },
+  {
+   "table": "account_close_codes",
+   "name": "account_close_codes_expires_after_start_check",
+   "type": "c",
+   "definition": "CHECK ((expires_at > created_at))"
+  },
+  {
+   "table": "account_close_codes",
+   "name": "account_close_codes_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (id)"
+  },
+  {
+   "table": "account_close_codes",
+   "name": "account_close_codes_tries_check",
+   "type": "c",
+   "definition": "CHECK (((tries >= 0) AND (tries <= 5)))"
+  },
+  {
    "table": "addon_order_lines",
    "name": "addon_order_lines_addon_id_fkey",
    "type": "f",
@@ -5039,6 +5156,18 @@
   },
   {
    "table": "customers",
+   "name": "customers_closed_auth_user_id_fkey",
+   "type": "f",
+   "definition": "FOREIGN KEY (closed_auth_user_id) REFERENCES auth.users(id) ON DELETE SET NULL"
+  },
+  {
+   "table": "customers",
+   "name": "customers_closed_check",
+   "type": "c",
+   "definition": "CHECK ((((closed_at IS NOT NULL) OR ((closed_email IS NULL) AND (closed_auth_user_id IS NULL) AND (anonymised_at IS NULL))) AND ((closed_at IS NULL) OR (auth_user_id IS NULL)) AND ((anonymised_at IS NULL) OR (closed_email IS NULL))))"
+  },
+  {
+   "table": "customers",
    "name": "customers_email_key",
    "type": "u",
    "definition": "UNIQUE (email)"
@@ -5083,7 +5212,7 @@
    "table": "email_outbox",
    "name": "email_outbox_kind_check",
    "type": "c",
-   "definition": "CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text, 'booking_moved'::text, 'guest_booking_moved'::text, 'booking_confirmed'::text])))"
+   "definition": "CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text, 'booking_moved'::text, 'guest_booking_moved'::text, 'booking_confirmed'::text, 'account_close_code'::text, 'account_closed'::text, 'data_export'::text])))"
   },
   {
    "table": "email_outbox",
@@ -6258,6 +6387,10 @@
  ],
  "indexes": [
   {
+   "name": "account_close_codes_customer_id_idx",
+   "definition": "CREATE INDEX account_close_codes_customer_id_idx ON public.account_close_codes USING btree (customer_id, created_at)"
+  },
+  {
    "name": "api_idempotency_created_at_idx",
    "definition": "CREATE INDEX api_idempotency_created_at_idx ON public.api_idempotency USING btree (created_at)"
   },
@@ -6280,6 +6413,10 @@
   {
    "name": "customers_auth_user_id_key",
    "definition": "CREATE UNIQUE INDEX customers_auth_user_id_key ON public.customers USING btree (auth_user_id) WHERE (auth_user_id IS NOT NULL)"
+  },
+  {
+   "name": "customers_closed_auth_user_id_idx",
+   "definition": "CREATE INDEX customers_closed_auth_user_id_idx ON public.customers USING btree (closed_auth_user_id) WHERE (closed_auth_user_id IS NOT NULL)"
   },
   {
    "name": "customers_email_lower_key",
@@ -6635,6 +6772,11 @@
    "name": "release_event_places",
    "identity": "p_event_id uuid, p_places integer",
    "definition": "CREATE OR REPLACE FUNCTION public.release_event_places(p_event_id uuid, p_places integer)\n RETURNS void\n LANGUAGE sql\nAS $function$\n  UPDATE public.events SET places_booked = GREATEST(places_booked - p_places, 0), updated_at = now()\n  WHERE id = p_event_id;\n$function$\n"
+  },
+  {
+   "name": "remove_closed_customer_login",
+   "identity": "p_login uuid",
+   "definition": "CREATE OR REPLACE FUNCTION public.remove_closed_customer_login(p_login uuid)\n RETURNS text\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\nBEGIN\n  -- The login's own row first, held until this ends: a sign-in linking it to a customer takes a key lock on it, so the\n  -- two take turns. One that linked it first is seen below; one that comes after finds no login to link.\n  PERFORM 1 FROM auth.users AS login WHERE login.id = p_login FOR UPDATE;\n  IF NOT FOUND THEN\n    RETURN 'gone';\n  END IF;\n  IF EXISTS (SELECT 1 FROM public.customers AS c WHERE c.auth_user_id = p_login) THEN\n    RETURN 'in_use';\n  END IF;\n  IF NOT EXISTS (SELECT 1 FROM public.customers AS c WHERE c.closed_auth_user_id = p_login AND c.closed_at IS NOT NULL) THEN\n    RETURN 'not_closed';\n  END IF;\n  DELETE FROM auth.users AS login WHERE login.id = p_login;\n  RETURN 'removed';\nEND $function$\n"
   },
   {
    "name": "rls_auto_enable",

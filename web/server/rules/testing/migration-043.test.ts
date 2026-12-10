@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Db } from '@/server/db'
 import { FakeStripe } from '@/server/stripe/fake'
 import { DOWN_043, DOWN_043_STATEMENTS, SQL_043 } from './migration-043'
+import { DOWN_047 } from './migration-047'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 import { ID, seed } from './replay/scenarios'
 
@@ -79,6 +80,9 @@ describe("migration 043 (brief W92d, L-A15, backend log 28): the saved card's ex
     pg = await startRealPostgres()
     db = pg.connect()
     await seed(db, new FakeStripe())
+    // W92o: the saved schema carries 047 too, whose four customers columns come after 043's three (migration-047.test.ts
+    // holds it). Taken out first, by its own Down, so this file holds 043 as it was applied: its columns last.
+    await pg.admin.begin((tx) => tx.unsafe(DOWN_047))
     // How the saved schema was given 043 (as W92c2 did for 042): with W92D_CATALOG_OUT set, the file is applied to this
     // throwaway Postgres if the saved schema doesn't have it, and the catalogue is written to that path for
     // `npm run schema:test -- --from <path>`. Never run against live.

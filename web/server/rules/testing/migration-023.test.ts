@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { DOWN_043, SQL_043 } from './migration-043'
+import { DOWN_047 } from './migration-047'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 
 // Brief W27 item 4 (E-plan 4.2, 4.5, 4.6; lead call L1): migration 023 is written but NOT applied to live; the lead
@@ -69,6 +70,8 @@ describe('migration 023 (brief W27 item 4): money owed on an order, cash refunds
 
   beforeAll(async () => {
     pg = await startRealPostgres()
+    // W92o: 047's four customers columns come after 043's, so 047 is out for this file (migration-047.test.ts holds it).
+    await pg.admin.begin((tx) => tx.unsafe(DOWN_047))
   }, 120_000)
   afterAll(() => pg.stop())
 

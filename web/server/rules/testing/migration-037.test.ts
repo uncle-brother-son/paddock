@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Db } from '@/server/db'
 import { FakeStripe } from '@/server/stripe/fake'
 import { insert } from './database'
+import { DOWN_047 } from './migration-047'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 import { ID, seed } from './replay/scenarios'
 
@@ -80,6 +81,9 @@ describe('migration 037 (WQ99): deleting a website login never deletes its custo
     pg = await startRealPostgres()
     db = pg.connect()
     await seed(db, new FakeStripe())
+    // W92o: the saved schema carries 047 too, whose customers.closed_auth_user_id has a key to auth.users of its own
+    // (migration-047.test.ts holds it). Taken out first, so this file holds 037 as it was applied: one such key.
+    await pg.admin.begin((tx) => tx.unsafe(DOWN_047))
   }, 120_000)
   afterAll(() => pg.stop())
 
