@@ -41,7 +41,7 @@ import {
 } from './failure-messages'
 import { createFlowReaderIntent, recordFlowIntent, settleCardFlow, writeFlowRecord, type NewFlowRecord } from './flow'
 import { lockAndLoadBooking, paymentOpen } from './load-booking'
-import { claimGiftCard, claimStoreCredit, inC1, partAmount, paymentOpenRefusal } from './money-in'
+import { claimGiftCard, claimStoreCredit, inC1, membershipAtThePress, partAmount, paymentOpenRefusal } from './money-in'
 import { refundClaimOpen } from './refunds'
 import { startOnTheWebsite, type WebsiteAnswer } from './website-flow'
 
@@ -205,6 +205,7 @@ async function c1(tx: Tx, bookingId: string, input: SettleBookingInput, options:
       old_payment_due_by: before?.payment_due_by ?? null,
       old_redemption_source: booking.redemptionSource ?? 'paid',
       old_redeemed_membership_id: booking.redeemedMembershipId,
+      ...(await membershipAtThePress(tx, booking)),
       old_credit_period_id: booking.creditPeriodId,
       old_seat1_pay_by: seat1.payBy,
       ...(holdCredit ? { release_credit_on_finalise: true } : {}),

@@ -52,6 +52,11 @@ export interface FlowSnapshot {
   old_credit_period_id?: string | null
   old_redemption_source?: string
   old_redeemed_membership_id?: string | null
+  /**
+   * W92lmn (W92k review item 1): what the membership whose session credit is on the booking was at the press (Settle and
+   * Move, only for a credit booking), so the undo can tell whether it changed while the payment was open.
+   */
+  old_membership_status?: string
   old_redeemed_session_pass_id?: string | null
   release_session_pass_on_finalise?: boolean
   /**
@@ -493,6 +498,39 @@ export async function undoFlowInTransaction(db: Db, pendingId: string, options: 
   }
 }
 
+/** The membership whose session credit a Settle's or a Move's undo puts back, when the press wrote down what it was. */
+const creditGoesBackTo = ({ flow, snapshot }: FlowRow): string | null =>
+  (flow === 'settle' || flow === 'move') && snapshot.old_membership_status !== undefined ? (snapshot.old_redeemed_membership_id ?? null) : null
+
+/**
+ * W92lmn (W92k review item 1): a renewal paid or failed, or a membership ended, while the change was held looked for the
+ * membership's bookings and couldn't see this one (a held Settle or Move takes the membership off it). Its credit is
+ * back on it now, so it is made what that would have made it:
+ * - active again: confirmed with no pay-by, unless the session is after the membership's last day;
+ * - past due, or ended: Payment needed if the membership no longer covers it, by the database's own functions. One
+ *   refunded in full has no last day, and covers nothing from today (orders/refund-lines.ts, cancelMembershipInR1).
+ * The membership is locked (lockForOrder), so a renewal landing now has finished, or waits for this and then finds the
+ * booking back. Unchanged since the press: the old values stand.
+ */
+async function membershipChangedMeanwhile(tx: Tx, row: FlowRow, membershipId: string): Promise<void> {
+  const [now] = await tx.query<{ status: string; subscription: string | null; last_day: string | null }>(
+    'SELECT subscription_status AS status, stripe_subscription_id AS subscription, cancel_effective_date::text AS last_day FROM customer_memberships WHERE id = $1::uuid',
+    [membershipId]
+  )
+  if (!now || now.status === row.snapshot.old_membership_status) return
+  if (now.status === 'active') {
+    await tx.query(
+      `UPDATE bookings SET status = 'confirmed', payment_due_by = NULL, updated_at = now()
+       WHERE id = $1::uuid AND status = 'payment_needed' AND ($2::date IS NULL OR (start_time AT TIME ZONE 'UTC')::date <= $2::date)`,
+      [row.record_id, now.last_day]
+    )
+  } else if (now.status === 'past_due' && now.subscription) {
+    await tx.query('SELECT public.membership_mark_payment_failed($1::text)', [now.subscription])
+  } else if (now.status === 'cancelled') {
+    await tx.query("SELECT public.flag_uncovered_credit_bookings($1::uuid, COALESCE($2::date, (now() AT TIME ZONE 'Europe/London')::date - 1))", [membershipId, now.last_day])
+  }
+}
+
 function undoFlow(db: Db, pendingId: string, options: Pick<ReaderRouteOptions, 'actor' | 'requestId'> & { why: string }): Promise<FlowUndoOutcome> {
   return inTransaction(db, async (tx) => {
     const row = await readFlow(tx, pendingId, true)
@@ -504,6 +542,7 @@ function undoFlow(db: Db, pendingId: string, options: Pick<ReaderRouteOptions, '
     // W17 (LOCK_ORDER's 'booking', D-plan 4.5): the flow's row, then its booking, then the rest.
     await lockFlowBooking(tx, row)
 
+    const creditMembershipId = creditGoesBackTo(row)
     const placesSession =
       row.flow === 'move' ? (snapshot.new_session_id ?? null) : row.flow === 'add_guest' && snapshot.claimed_extra_capacity ? (snapshot.session_id ?? null) : null
     await lockForOrder(tx, {
@@ -513,7 +552,8 @@ function undoFlow(db: Db, pendingId: string, options: Pick<ReaderRouteOptions, '
       creditMembershipIds: [],
       customersOwnCredits: false,
       sessionPassIds: [],
-      addonMembershipIds: row.flow === 'add_guest' ? (snapshot.addon_credits ?? []).map((credit) => credit.membership_id) : [],
+      // An Add Guest's for the add-on credits it gives back; a Settle's or a Move's for the membership looked at below.
+      addonMembershipIds: row.flow === 'add_guest' ? (snapshot.addon_credits ?? []).map((credit) => credit.membership_id) : creditMembershipId ? [creditMembershipId] : [],
       productVariantIds: [],
       eventIds: [],
       giftCardIds: snapshot.gift_card?.gift_card_id ? [snapshot.gift_card.gift_card_id] : [],
@@ -577,6 +617,7 @@ function undoFlow(db: Db, pendingId: string, options: Pick<ReaderRouteOptions, '
         await tx.query("UPDATE booking_guests SET pay_by = $1::text WHERE booking_id = $2::uuid AND guest_type = 'account_holder'", [snapshot.old_seat1_pay_by ?? null, row.record_id])
       }
     }
+    if (creditMembershipId) await membershipChangedMeanwhile(tx, row, creditMembershipId)
 
     if (row.flow === 'add_guest') {
       const increment = snapshot.price_increment ?? 0

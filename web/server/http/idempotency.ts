@@ -186,9 +186,11 @@ export async function pruneClientSecrets(db: Queryable): Promise<number> {
     `UPDATE api_idempotency
         SET response = response #- '{data,pendingReaderPayment,clientSecret}' #- '{data,clientSecret}' #- '{data,payment,clientSecret}'
       WHERE (endpoint IN ('POST /api/v1/staff/orders', 'POST /api/v1/staff/terminal/setup-intents')
-             -- W19: Settle on the reader keeps its intent's secret in its stored answer too; W20: so does Add Guest.
+             -- W19: Settle on the reader keeps its intent's secret in its stored answer too; W20: so does Add Guest;
+             -- W92lmn: so does Move.
              OR endpoint LIKE 'POST /api/v1/staff/bookings/%/settle'
              OR endpoint LIKE 'POST /api/v1/staff/bookings/%/guests'
+             OR endpoint LIKE 'POST /api/v1/staff/bookings/%/move'
              -- W89c: the website's order keeps its PaymentIntent's secret too (data, payment, clientSecret).
              -- W92h: the account's card-save keeps its SetupIntent's (data, clientSecret).
              OR endpoint IN ('POST /api/v1/customer/orders', 'POST /api/v1/shop/orders', 'POST /api/v1/customer/card/setup'))

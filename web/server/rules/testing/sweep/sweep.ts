@@ -83,7 +83,7 @@ export const DROPPED: Readonly<Record<string, string>> = {
 export const SWEEP_FILES: Readonly<Record<string, (name: string) => boolean>> = {
   orders: (name) => /^w(06|07|07a|08|09|09a|10|11|13)-/.test(name),
   flows: (name) => /^w12-/.test(name),
-  'website-flows': (name) => /^w92k-/.test(name),
+  'website-flows': (name) => /^w92[klmn]-/.test(name),
   'booking-gaps': (name) => /^(w17|w22a|w23a|w24)-/.test(name),
   refunds: (name) => /^w27-/.test(name),
   accounts: (name) => /^w36-/.test(name),

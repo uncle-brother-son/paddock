@@ -70,7 +70,7 @@ import {
 } from './failure-messages'
 import { createFlowReaderIntent, recordFlowIntent, settleCardFlow, writeFlowRecord, type NewFlowRecord } from './flow'
 import { loadBooking, lockAndLoadBooking, paymentOpen, type LoadedBooking } from './load-booking'
-import { claimGiftCard, claimStoreCredit, inC1, partAmount, paymentOpenRefusal } from './money-in'
+import { claimGiftCard, claimStoreCredit, inC1, membershipAtThePress, partAmount, paymentOpenRefusal } from './money-in'
 import {
   BOOKING_MOVED,
   finishClaimInTransaction,
@@ -741,6 +741,7 @@ async function moveC1(tx: Tx, input: C1Input, options: MoveOptions, keyLivemode:
       old_credit_period_id: booking.creditPeriodId,
       old_redemption_source: booking.redemptionSource ?? 'paid',
       old_redeemed_membership_id: booking.redeemedMembershipId,
+      ...(await membershipAtThePress(tx, booking)),
       old_redeemed_session_pass_id: booking.redeemedSessionPassId,
       ...(priced.passToRelease ? { release_session_pass_on_finalise: true } : {}),
       ...(holdCredit ? { release_credit_on_finalise: true } : {}),

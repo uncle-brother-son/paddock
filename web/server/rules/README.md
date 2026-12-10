@@ -5775,9 +5775,24 @@ It reads the payment live from Stripe, never from what it was told, then runs W1
 row and looks again, so the route and the webhook can never both finish one; a success that lands while the page is
 cancelling is finished. C2's order is `order_source 'online'`, `payment_method 'card'`. A fault of ours or no answer
 from Stripe is `pending` to the page and an error to Stripe, which sends the notice again.
-**Paid after an undo (R6):** C2 finds the flow undone and records `reader_payment.charge_without_record` (once, however
-often it is told), and reconcile's late refund gives it back in full under `<pendingId>:refund-reader`, as it does a
-reader's.
+**Paid after an undo (R6):** C2 finds the flow undone and records `reader_payment.charge_without_record`, and reconcile's
+late refund gives it back in full under `<pendingId>:refund-reader`, as it does a reader's: refunded once, however often
+it is told (two asks at the same moment can each write the row; the refund has one key).
+
+**The undo looks at the membership again** (W92lmn; the W92k review's item 1; the desk's reader and saved card too). While
+a Settle or a Move of a credit booking is held, the booking carries no membership, so a renewal paid or failed, a
+membership ended, or one refunded in full can't see it. The press writes the membership's status on the flow's record
+(`old_membership_status`, only for a membership credit booking). The undo locks the membership in its place in
+LOCK_ORDER, puts the old values back, then compares:
+
+| The membership now | The booking |
+|---|---|
+| As it was at the press (or no status on the record: one from before this) | exactly the old values |
+| Active again | confirmed, no pay-by, unless its session is after the membership's last day |
+| Past due, or ended | Payment needed if no longer covered, by the database's own functions (`membership_mark_payment_failed`, `flag_uncovered_credit_bookings`; one refunded in full has no last day and covers nothing from today) |
+
+Never decided by "is it active now": a booking can be Payment needed on an active membership, and that is what the press
+found. A renewal landing as the undo runs waits for the membership, then finds the booking back and changes it itself.
 
 **The finish route** is signed-in, asks no switch (a payment in hand is always finished), takes no press key (it is safe
 to ask again) and is given the token's customer (`ownedBy`): anyone else's payment is NOT_FOUND `payment_not_found`.
@@ -5800,8 +5815,9 @@ finish after every attempt, so only a change whose tab was closed waits for the 
 
 Tests: `bookings/website-flow.test.ts` (each of the three changes: the start, paid, declined, 3D Secure left, abandoned,
 unclear at each step, told twice, the webhook through its signed route, the switch, whose it is, the figures, store credit
-and gift cards, the saved card, money back, the desk beside it), `bookings/website-flow-postgres.test.ts` (real Postgres:
-the page, the notice and the check at once in every order, the bank's yes at each moment of the undo, one refund from two
-checks, two tabs, the desk's press at once), the sweep's `w92k-` scenarios
+and gift cards (held, given back and spent once; one card, two changes), the membership changed meanwhile, the saved card,
+money back, the desk beside it), `bookings/website-flow-postgres.test.ts` (real Postgres: the page, the notice and the
+check at once in every order, the bank's yes at each moment of the undo, one refund from two checks, a renewal paid or
+failed as the undo runs, two tabs, the desk's press at once), the sweep's `w92k-` and `w92l-` scenarios
 (`testing/sweep/website-flow-presses.ts`), and the switch lists (`orders/kinds-off.test.ts`, `bookings/lapse-sweep.test.ts`,
 `catalog/plan-switch.test.ts`, `memberships/membership-switch.test.ts`).

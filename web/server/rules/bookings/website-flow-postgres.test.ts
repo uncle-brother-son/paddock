@@ -8,6 +8,7 @@ import { fixtures, insert } from '@/server/rules/testing/database'
 import { deferred, waitingOn } from '@/server/rules/testing/race'
 import { startRealPostgres, type RealPostgres } from '@/server/rules/testing/real-postgres'
 import { FakeStripe } from '@/server/stripe/fake'
+import { moveBooking } from './move'
 import { settleBooking } from './settle'
 import { finishWebsiteFlow, type WebsiteFlowOutcome, type WebsiteFlowPayment } from './website-flow'
 
@@ -289,6 +290,155 @@ describe('paid after an undo (R6): given back in full, once', () => {
       expect(stripe.refundsSent.filter((refund) => refund.payment_intent === flow.paymentIntentId)).toHaveLength(1)
       expect([stripe.refundedByIntent.get(flow.paymentIntentId), stripe.netPence]).toEqual([1500, 0])
       await undoneOnce(flow)
+    }
+  })
+})
+
+describe('a membership changing at the moment a change is given up (the W92k review\'s item 1): the booking ends as the membership leaves it, whichever is first', () => {
+  /** £20, which a Core member's credit covers; £25.50, which it doesn't. */
+  let core: string
+  let peak: string
+  let plan: string
+  beforeAll(async () => {
+    core = await fixtures.band(first, { price: '20.00' })
+    peak = await fixtures.band(first, { price: '25.50' })
+    plan = await fixtures.plan(first, { level: 'core', sessions_included: 4 })
+    await insert(first, 'membership_band_terms', { membership_level: 'core', band_id: core, credit_eligible: true })
+  })
+
+  interface Member {
+    customerId: string
+    membershipId: string
+    periodId: string
+    subscription: string
+  }
+  /** A Core member whose next renewal is due today. */
+  async function member(stripe: FakeStripe, status: 'active' | 'past_due'): Promise<Member> {
+    const tag = crypto.randomUUID().slice(0, 8)
+    stripe.addCustomer(`cus_${tag}`)
+    const customerId = await fixtures.customer(first, { stripe_customer_id: `cus_${tag}`, saved_payment_method_id: 'pm_saved', store_credit_balance: '10' })
+    const subscription = `sub_w92lmn_${tag}`
+    const membershipId = await fixtures.membership(first, { customer_id: customerId, plan_id: plan, billing_frequency: 'monthly', subscription_status: status, stripe_subscription_id: subscription })
+    // Started a month ago, with that month's period: the renewal's own period starts on the anniversary, so they never overlap.
+    await first.query(
+      `UPDATE customer_memberships SET start_date = ((now() AT TIME ZONE 'Europe/London')::date - interval '1 month')::date, next_renewal_date = (now() AT TIME ZONE 'Europe/London')::date WHERE id = $1`,
+      [membershipId]
+    )
+    const [period] = await first.query<{ id: string }>(
+      `INSERT INTO membership_credit_periods (membership_id, period_start, period_end, credits_allocated)
+       SELECT id, start_date, (start_date + interval '1 month')::date - 1, 4 FROM customer_memberships WHERE id = $1 RETURNING id`,
+      [membershipId]
+    )
+    return { customerId, membershipId, periodId: period?.id as string, subscription }
+  }
+  type Change = Member & WebsiteFlowPayment & { bookingId: string }
+
+  /** The member's credit seat on a Core session. */
+  async function creditSeat(who: Member, status: 'confirmed' | 'payment_needed'): Promise<string> {
+    const slot = nextSlot()
+    const sessionId = await fixtures.session(first, { service_type_id: serviceType, band_id: core, capacity: 10, total_booked: 1, ...slot })
+    const bookingId = await fixtures.booking(first, {
+      session_id: sessionId,
+      customer_id: who.customerId,
+      price_paid: '0',
+      status,
+      band_id: core,
+      redemption_source: 'membership_credit',
+      redeemed_membership_id: who.membershipId,
+      credit_period_id: who.periodId,
+      ...slot,
+    })
+    await first.query("UPDATE bookings SET payment_due_by = CASE WHEN status = 'payment_needed' THEN now() + interval '1 day' END WHERE id = $1", [bookingId])
+    await insert(first, 'booking_guests', { booking_id: bookingId, guest_type: 'account_holder', guest_name: 'Mo Member', unit_price: '20', pay_by: 'membership_credit' })
+    return bookingId
+  }
+
+  /** A Payment needed seat (its renewal failed), being paid for in the browser, and declined. */
+  async function settleDeclined(stripe: FakeStripe): Promise<Change> {
+    const who = await member(stripe, 'past_due')
+    const bookingId = await creditSeat(who, 'payment_needed')
+    const payment = (await press(first, stripe, { bookingId, customerId: who.customerId })).websitePayment as WebsiteFlowPayment
+    stripe.declineCardPayment(payment.paymentIntentId)
+    return { ...who, bookingId, ...payment }
+  }
+  /** A covered credit seat being moved to a Peak session, which the credit can't cover, and declined. */
+  async function moveDeclined(stripe: FakeStripe): Promise<Change> {
+    const who = await member(stripe, 'active')
+    const bookingId = await creditSeat(who, 'confirmed')
+    const newSessionId = await fixtures.session(first, { service_type_id: serviceType, band_id: peak, capacity: 10, ...nextSlot() })
+    const answer = await moveBooking(
+      first,
+      bookingId,
+      { newSessionId, confirmed: true, payment: { method: 'website' }, figures: { amountDue: 25.5, toCollect: 25.5 } },
+      { actor: { type: 'customer', id: who.customerId }, requestId: 'w92lmn-race-move', switchValue: ON, stripe: () => stripe, canIssueRefunds: false }
+    )
+    const payment = answer.websitePayment as WebsiteFlowPayment
+    stripe.declineCardPayment(payment.paymentIntentId)
+    return { ...who, bookingId, ...payment }
+  }
+
+  // Each in one transaction, the membership locked first, as it is really written: Stripe's two notices by the database's
+  // own functions (FOR UPDATE), a refund in full by the rule's statements (orders/refund-lines.ts, cancelMembershipInR1),
+  // under lockForOrder's FOR NO KEY UPDATE: a lighter lock, which only the undo's own lock on the membership waits for.
+  type Write = (tx: Tx, who: Member) => Promise<Record<string, unknown> | undefined>
+  const renewalPaid: Write = async (tx, { subscription }) =>
+    (await tx.query<{ data: Record<string, unknown> }>("SELECT public.membership_mark_paid($1, now() + interval '30 days') AS data", [subscription]))[0]?.data
+  const renewalFailed: Write = async (tx, { subscription }) => (await tx.query<{ data: Record<string, unknown> }>('SELECT public.membership_mark_payment_failed($1) AS data', [subscription]))[0]?.data
+  const refundedInFull: Write = async (tx, { membershipId }) => {
+    await tx.query('SELECT id FROM customer_memberships WHERE id = $1 FOR NO KEY UPDATE', [membershipId])
+    await tx.query("UPDATE customer_memberships SET subscription_status = 'cancelled', addon_credits_remaining = 0, cancel_effective_date = NULL, updated_at = now() WHERE id = $1", [membershipId])
+    return (await tx.query<{ bookings_flagged: number }>("SELECT public.flag_uncovered_credit_bookings($1::uuid, ((now() AT TIME ZONE 'Europe/London')::date - 1)) AS bookings_flagged", [membershipId]))[0]
+  }
+
+  const bookingNow = async ({ bookingId }: Change) =>
+    (
+      await first.query<{ status: string; source: string; on_membership: boolean; pay_by: boolean }>(
+        'SELECT status, redemption_source AS source, redeemed_membership_id IS NOT NULL AS on_membership, payment_due_by IS NOT NULL AS pay_by FROM bookings WHERE id = $1',
+        [bookingId]
+      )
+    )[0]
+  const undo = (db: Db, { pendingId }: Change) => undoFlowInTransaction(db, pendingId, { actor: SYSTEM, requestId: 'w92lmn-race-undo', why: 'race' })
+
+  const COVERED = { status: 'confirmed', source: 'membership_credit', on_membership: true, pay_by: false }
+  const TO_PAY = { status: 'payment_needed', source: 'membership_credit', on_membership: true, pay_by: true }
+  const CASES = [
+    // A Payment needed booking, its failed renewal paid; a covered seat being moved, its renewal failing, or its membership refunded.
+    { name: 'settle, renewal paid', started: settleDeclined, change: renewalPaid, count: 'bookings_restored', ends: COVERED },
+    { name: 'move, renewal failed', started: moveDeclined, change: renewalFailed, count: 'bookings_flagged', ends: TO_PAY },
+    { name: 'move, refunded', started: moveDeclined, change: refundedInFull, count: 'bookings_flagged', ends: TO_PAY },
+  ] as const
+
+  it.each(CASES)('$name: that still being written, the undo waits on the membership, then puts the booking back as it left it', async ({ started, change, count, ends }) => {
+    const stripe = newStripe()
+    const flow = await started(stripe)
+    const writing = await holding(first, (tx) => change(tx, flow))
+    expect(writing.result).toMatchObject({ [count]: 0 })
+    const byPage = page(second, stripe, flow)
+    expect(await waitingOn(pg, await blockedBy(writing.pid))).toEqual(['customer_memberships'])
+    await writing.finish()
+    expect(await byPage).toMatchObject({ status: 'not_paid', reason: 'undone' })
+    expect(await bookingNow(flow)).toEqual(ends)
+  })
+
+  it.each(CASES)('$name: the undo still open, that waits on the membership, then finds the booking back and changes it itself', async ({ started, change, count, ends }) => {
+    const stripe = newStripe()
+    const flow = await started(stripe)
+    const undoing = await holding(first, () => undo(first, flow))
+    expect(undoing.result).toEqual({ undone: true, problems: [] })
+    const writing = second.transaction((tx) => change(tx, flow))
+    expect(await waitingOn(pg, await blockedBy(undoing.pid))).toEqual(['customer_memberships'])
+    await undoing.finish()
+    expect(await writing).toMatchObject({ [count]: 1 })
+    expect(await bookingNow(flow)).toEqual(ends)
+  })
+
+  it.each(CASES)('$name: both at once, free-running: the same end every time (20 rounds)', async ({ started, change, ends }) => {
+    for (let round = 0; round < 20; round += 1) {
+      const stripe = newStripe()
+      const flow = await started(stripe)
+      const [byPage] = await Promise.all([page(second, stripe, flow), third.transaction((tx) => change(tx, flow))])
+      expect(byPage).toMatchObject({ status: 'not_paid', reason: 'undone' })
+      expect(await bookingNow(flow)).toEqual(ends)
     }
   })
 })

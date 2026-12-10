@@ -13,7 +13,7 @@ import { closeStuckItem } from '@/server/rules/orders/close-stuck'
 import { finaliseFlowInTransaction, readFlow, undoFlowInTransaction } from '@/server/rules/orders/reader-flow'
 import { reconcile } from '@/server/rules/orders/reconcile'
 import { STUCK_WORDS, stuckList } from '@/server/rules/orders/stuck-list'
-import { bea, ID, lapsedSeat, publicOnCard, seed, whileFailing } from '@/server/rules/testing/replay/scenarios'
+import { bea, ID, lapsedSeat, memberCredit, publicOnCard, seed, whileFailing } from '@/server/rules/testing/replay/scenarios'
 import { postFlowStep } from '@/server/rules/testing/sweep/flow-presses'
 import { replay, startReplay, type ReplayEnvironment, type Scenario, type ScenarioContext } from '@/server/rules/testing/sweep/run'
 import { workerSide } from '@/server/rules/testing/sweep/worker'
@@ -21,6 +21,7 @@ import { fakeStripeErrors, type FakeStripe } from '@/server/stripe/fake'
 import { addGuestToBooking } from './add-guest'
 import { getBookingDetail } from './admin'
 import { READER_PAYMENT_OPEN_MESSAGE, WEBSITE_PAYMENT_OPEN_MESSAGE } from './failure-messages'
+import { lapseSweep } from './lapse-sweep'
 import { moveBooking, quoteMove } from './move'
 import { settleBooking } from './settle'
 import { finishWebsiteFlow, type WebsiteFlowPayment } from './website-flow'
@@ -994,6 +995,260 @@ describe('finishing the payment (W92k): what Stripe says at each moment', () => 
       }
       expect(await stateOf(db)).toEqual(held)
       expect((await readFlow(db, payment.pendingId))?.status).toBe('pending')
+    })
+  })
+})
+
+describe("part paid with a gift card and store credit (the W92k review's item 6): held at the press, all of it back when given up, spent once when paid", () => {
+  const DUE: Readonly<Record<Change['flow'], number>> = { settle: 20, move: 11, add_guest: 25 }
+  /** The change with £8 of the seed's gift card and £2 of store credit, and the rest in the browser. */
+  const pressWithParts = async (change: Change, { db, stripe }: ScenarioContext, bookingId: string): Promise<WebsiteFlowPayment> => {
+    const due = DUE[change.flow]
+    const money = { payment: { method: 'website', giftCard: { giftCardId: ID.giftCard, amount: 8 }, storeCredit: { amount: 2 } }, figures: { amountDue: due, toCollect: due - 10 } }
+    const options = asCustomer(change.customer, stripe)
+    const answer =
+      change.flow === 'settle'
+        ? await settleBooking(db, bookingId, money, options)
+        : change.flow === 'move'
+          ? await moveBooking(db, bookingId, { newSessionId: ID.peakSession, confirmed: true, ...money }, { ...options, canIssueRefunds: false })
+          : await addGuestToBooking(db, bookingId, { ...bea, addons: [{ addonId: ID.addon, quantity: 1 }], ...money }, { ...options, canManagePricing: false })
+    if (!answer.websitePayment) throw new Error(`The ${change.flow} press answered no payment.`)
+    return answer.websitePayment
+  }
+  const cardBalance = async (db: Db) => (await db.query<{ balance: string }>('SELECT remaining_balance::text AS balance FROM gift_cards WHERE id = $1', [ID.giftCard]))[0]?.balance
+  const creditBalance = async (db: Db, customer: string) => (await db.query<{ balance: string }>('SELECT store_credit_balance::text AS balance FROM customers WHERE id = $1', [customer]))[0]?.balance
+
+  // £40 on the card, and £8: all of it, which stamps `redeemed_at` at the press and clears it at the undo.
+  it.each(CHANGES.flatMap((change) => ['40', '8'].map((balance) => ({ change, flow: change.flow, balance }))))('$flow with £$balance on the gift card', async ({ change, balance }) => {
+    await run(`w92lmn-gift-card-${change.flow}-${balance}`, async (context) => {
+      const { db, stripe } = context
+      const bookingId = await change.prepare(context)
+      await db.query('UPDATE gift_cards SET remaining_balance = $2 WHERE id = $1', [ID.giftCard, balance])
+      const before = await stateOf(db)
+      const credit = Number(await creditBalance(db, change.customer))
+      const held = { card: (Number(balance) - 8).toFixed(2), credit: (credit - 2).toFixed(2) }
+
+      const first = await pressWithParts(change, context, bookingId)
+      expect(first.amount).toBe(DUE[change.flow] - 10)
+      expect(await cardBalance(db)).toBe(held.card)
+      expect(await creditBalance(db, change.customer)).toBe(held.credit)
+      stripe.declineCardPayment(first.paymentIntentId)
+      expect((await finish(first.pendingId, change.auth)).body.data?.status).toBe('not_paid')
+      expect(await stateOf(db)).toEqual(before)
+
+      const second = await pressWithParts(change, context, bookingId)
+      stripe.confirmCardPayment(second.paymentIntentId)
+      for (let asked = 0; asked < 2; asked += 1) expect((await finish(second.pendingId, change.auth)).body.data?.status).toBe('paid')
+      expect(await cardBalance(db)).toBe(held.card)
+      expect(await creditBalance(db, change.customer)).toBe(held.credit)
+      // In the card's own history once, against the booking; the order holds only what the card paid.
+      expect(await db.query('SELECT amount_used::text AS used, booking_id, order_id FROM gift_card_redemptions WHERE gift_card_id = $1', [ID.giftCard])).toEqual([{ used: '8.00', booking_id: bookingId, order_id: null }])
+      expect(await ordersFor(db, second.paymentIntentId)).toMatchObject([{ total: (DUE[change.flow] - 10).toFixed(2), order_source: 'online' }])
+      expect(stripe.refundsSent).toEqual([])
+    })
+  })
+
+  it('one gift card, two changes open at once: the second is refused what the first holds; once the first is given up, the card pays again', async () => {
+    await run('w92lmn-gift-card-shared', async (context) => {
+      const { db, stripe } = context
+      const sams = await MOVE.prepare(context)
+      const mos = await SETTLE.prepare(context)
+      await db.query('UPDATE gift_cards SET remaining_balance = 10 WHERE id = $1', [ID.giftCard])
+      const first = await pressWithParts(MOVE, context, sams)
+      expect(await refusalOf(pressWithParts(SETTLE, context, mos))).toMatchObject({ code: 'CONFLICT', reason: 'gift_card_insufficient_or_invalid' })
+      expect(await cardBalance(db)).toBe('2.00')
+      stripe.declineCardPayment(first.paymentIntentId)
+      expect((await finish(first.pendingId, SAM)).body.data?.status).toBe('not_paid')
+      expect(await cardBalance(db)).toBe('10.00')
+      expect((await pressWithParts(SETTLE, context, mos)).amount).toBe(10)
+      expect(await cardBalance(db)).toBe('2.00')
+    })
+  })
+})
+
+describe("the membership changed while the change waited, and the change was then given up (the W92k review's item 1): the booking goes back as the membership leaves it now", () => {
+  const SUBSCRIPTION = 'sub_w92lmn_mo'
+  const bookingRow = async (db: Db, bookingId: string) =>
+    (
+      await db.query<{ status: string; redemption_source: string; on_membership: boolean; due: string | null }>(
+        'SELECT status, redemption_source, redeemed_membership_id IS NOT NULL AS on_membership, payment_due_by::text AS due FROM bookings WHERE id = $1',
+        [bookingId]
+      )
+    )[0]
+  /** Mo's lapsed seat, on a membership whose renewal failed. */
+  const lapsed = async (context: ScenarioContext) => {
+    const bookingId = await SETTLE.prepare(context)
+    await context.db.query("UPDATE customer_memberships SET stripe_subscription_id = $2, subscription_status = 'past_due' WHERE id = $1", [ID.membership, SUBSCRIPTION])
+    return bookingId
+  }
+  /** Mo's confirmed seat on the membership's credit, the membership paid up to `renewal`. */
+  const onCredit = async ({ call, db }: ScenarioContext, renewal: string) => {
+    const { bookingId } = (await call('createOrder', { customerId: ID.member, booking: { sessionId: ID.session, guests: [{ name: 'Mo Member', email: 'mo@example.com', dateOfBirth: '1985-05-05' }], ...memberCredit }, payment: {} })) as { bookingId: string }
+    await db.query('UPDATE customer_memberships SET stripe_subscription_id = $2, next_renewal_date = $3 WHERE id = $1', [ID.membership, SUBSCRIPTION, renewal])
+    return bookingId
+  }
+  /** The credit seat into Peak, which the Core credit can't cover: the whole price, in the browser. */
+  const moving = async ({ db, stripe }: ScenarioContext, bookingId: string): Promise<WebsiteFlowPayment> => {
+    const options = { ...asCustomer(ID.member, stripe), canIssueRefunds: false }
+    const due = (await moveBooking(db, bookingId, { newSessionId: ID.peakSession }, options)).quote?.priceImpact.amountDue ?? 0
+    const { websitePayment } = await moveBooking(db, bookingId, { newSessionId: ID.peakSession, confirmed: true, payment: { method: 'website' }, figures: { amountDue: due, toCollect: due } }, options)
+    if (!websitePayment) throw new Error('The move press answered no payment.')
+    return websitePayment
+  }
+  const settling = async (context: ScenarioContext, bookingId: string): Promise<WebsiteFlowPayment> => (await SETTLE.press(context, bookingId)) as WebsiteFlowPayment
+  const givenUp = async ({ stripe }: ScenarioContext, payment: WebsiteFlowPayment) => {
+    stripe.declineCardPayment(payment.paymentIntentId)
+    expect((await finish(payment.pendingId, MO)).body.data?.status).toBe('not_paid')
+  }
+  // What Stripe's notices run (app/api/stripe/webhook/database.ts), each the database's own function.
+  const renewalPaid = async (db: Db) =>
+    (await db.query<{ data: Record<string, unknown> }>("SELECT public.membership_mark_paid($1, '2026-12-10 00:00:00+00'::timestamptz) AS data", [SUBSCRIPTION]))[0]?.data
+  const renewalFailed = async (db: Db) => (await db.query<{ data: Record<string, unknown> }>('SELECT public.membership_mark_payment_failed($1) AS data', [SUBSCRIPTION]))[0]?.data
+
+  it('a Payment needed booking, the failed renewal paid meanwhile: covered again, with no pay-by, and the sweep never cancels it', async () => {
+    await run('w92lmn-settle-renewal-paid-meanwhile', async (context) => {
+      const { db } = context
+      const bookingId = await lapsed(context)
+      const payment = await settling(context, bookingId)
+      // The renewal finds no booking of this one's to put back: it is held as confirmed and paid.
+      expect(await renewalPaid(db)).toMatchObject({ action: 'reactivated', bookings_restored: 0 })
+      await givenUp(context, payment)
+      expect(await bookingRow(db, bookingId)).toEqual({ status: 'confirmed', redemption_source: 'membership_credit', on_membership: true, due: null })
+      minutesOn(25 * 60)
+      expect(await lapseSweep(db, { requestId: 'w92lmn-lapse', orderSwitch: 'lapse_sweep' })).toMatchObject({ ran: true, lapsed: 0 })
+      expect((await bookingRow(db, bookingId))?.status).toBe('confirmed')
+    })
+  })
+
+  it("the same at the desk, on the card reader, undone by the 5-minute check", async () => {
+    await run('w92lmn-settle-renewal-paid-meanwhile-reader', async (context) => {
+      const { db, stripe } = context
+      const bookingId = await lapsed(context)
+      const answer = await settleBooking(
+        db,
+        bookingId,
+        { payment: { method: 'reader' }, figures: { amountDue: 20, toCollect: 20 } },
+        { actor: { type: 'staff', id: ID.staff }, requestId: 'w92lmn-desk', switchValue: 'booking_changes,reader_flows', stripe: () => stripe }
+      )
+      const pendingId = answer.pendingReaderPayment?.pendingId as string
+      await renewalPaid(db)
+      minutesOn(20)
+      expect(await flowItem(context, pendingId, 'booking_changes,reader_flows')).toMatchObject({ outcome: 'undone' })
+      expect(await bookingRow(db, bookingId)).toMatchObject({ status: 'confirmed', due: null })
+    })
+  })
+
+  it("paid meanwhile, but the membership's last day is before the session: still Payment needed, with its own pay-by", async () => {
+    await run('w92lmn-settle-renewal-paid-last-day-before', async (context) => {
+      const { db } = context
+      const bookingId = await lapsed(context)
+      const before = await bookingRow(db, bookingId)
+      const payment = await settling(context, bookingId)
+      await db.query("UPDATE customer_memberships SET cancel_effective_date = '2026-11-11' WHERE id = $1", [ID.membership])
+      expect(await renewalPaid(db)).toMatchObject({ action: 'reactivated' })
+      await givenUp(context, payment)
+      // The session is on 12 November, a day after it.
+      expect(await bookingRow(db, bookingId)).toEqual(before)
+      expect(before).toMatchObject({ status: 'payment_needed', due: expect.any(String) as string })
+    })
+  })
+
+  it('paid meanwhile, the session on the last day itself: covered', async () => {
+    await run('w92lmn-settle-renewal-paid-last-day-itself', async (context) => {
+      const { db } = context
+      const bookingId = await lapsed(context)
+      const payment = await settling(context, bookingId)
+      await db.query("UPDATE customer_memberships SET cancel_effective_date = '2026-11-12' WHERE id = $1", [ID.membership])
+      await renewalPaid(db)
+      await givenUp(context, payment)
+      expect(await bookingRow(db, bookingId)).toMatchObject({ status: 'confirmed', due: null })
+    })
+  })
+
+  it('nothing changed meanwhile: Payment needed with its own pay-by, on a membership past due, or one marked active that had lapsed the booking before the press', async () => {
+    for (const status of ['past_due', 'active'] as const) {
+      await run(`w92lmn-settle-unchanged-${status}`, async (context) => {
+        const { db } = context
+        const bookingId = await lapsed(context)
+        await db.query('UPDATE customer_memberships SET subscription_status = $2 WHERE id = $1', [ID.membership, status])
+        const before = await bookingRow(db, bookingId)
+        await givenUp(context, await settling(context, bookingId))
+        expect(await bookingRow(db, bookingId)).toEqual(before)
+        expect(before).toMatchObject({ status: 'payment_needed' })
+      })
+    }
+  })
+
+  it("a credit seat's move, the renewal failing meanwhile: Payment needed, with a pay-by, on its old session", async () => {
+    await run('w92lmn-move-renewal-failed-meanwhile', async (context) => {
+      const { db } = context
+      const bookingId = await onCredit(context, '2026-11-10')
+      const payment = await moving(context, bookingId)
+      expect(await renewalFailed(db)).toMatchObject({ action: 'past_due', bookings_flagged: 0 })
+      await givenUp(context, payment)
+      const after = await bookingRow(db, bookingId)
+      expect(after).toMatchObject({ status: 'payment_needed', redemption_source: 'membership_credit', on_membership: true, due: expect.any(String) as string })
+    })
+  })
+
+  it("a credit seat's move, the membership ended by Stripe meanwhile: Payment needed, with a pay-by", async () => {
+    await run('w92lmn-move-membership-ended-meanwhile', async (context) => {
+      const { db } = context
+      const bookingId = await onCredit(context, '2026-12-10')
+      const payment = await moving(context, bookingId)
+      const [ended] = await db.query<{ data: Record<string, unknown> }>('SELECT public.membership_mark_cancelled_by_stripe($1) AS data', [SUBSCRIPTION])
+      expect(ended?.data).toMatchObject({ action: 'cancelled', bookings_flagged: 0 })
+      await givenUp(context, payment)
+      expect(await bookingRow(db, bookingId)).toMatchObject({ status: 'payment_needed', redemption_source: 'membership_credit', on_membership: true, due: expect.any(String) as string })
+    })
+  })
+
+  it("a credit seat's move, the membership refunded in full meanwhile (cancelled, with no last day): Payment needed, as that refund left the member's other bookings", async () => {
+    await run('w92lmn-move-membership-refunded-meanwhile', async (context) => {
+      const { db } = context
+      const bookingId = await onCredit(context, '2026-12-10')
+      const payment = await moving(context, bookingId)
+      // What a refund in full writes (orders/refund-lines.ts, cancelMembershipInR1): it can't see the booking while it is held.
+      await db.query("UPDATE customer_memberships SET subscription_status = 'cancelled', addon_credits_remaining = 0, cancel_effective_date = NULL WHERE id = $1", [ID.membership])
+      const [flagged] = await db.query<{ n: number }>("SELECT public.flag_uncovered_credit_bookings($1::uuid, ((now() AT TIME ZONE 'Europe/London')::date - 1)) AS n", [ID.membership])
+      expect(flagged?.n).toBe(0)
+      await givenUp(context, payment)
+      expect(await bookingRow(db, bookingId)).toMatchObject({ status: 'payment_needed', redemption_source: 'membership_credit', on_membership: true, due: expect.any(String) as string })
+    })
+  })
+
+  it("a credit seat's move, the membership as it was throughout: exactly as before the press", async () => {
+    await run('w92lmn-move-unchanged', async (context) => {
+      const { db } = context
+      const bookingId = await onCredit(context, '2026-12-10')
+      const before = await stateOf(db)
+      await givenUp(context, await moving(context, bookingId))
+      expect(await stateOf(db)).toEqual(before)
+    })
+  })
+
+  it('a change the press wrote no membership status for (one open when this went live) is undone as it always was', async () => {
+    await run('w92lmn-settle-old-record', async (context) => {
+      const { db } = context
+      const bookingId = await lapsed(context)
+      const before = await bookingRow(db, bookingId)
+      const payment = await settling(context, bookingId)
+      await db.query("UPDATE pending_reader_payments SET snapshot = snapshot - 'old_membership_status' WHERE id = $1", [payment.pendingId])
+      await renewalPaid(db)
+      await givenUp(context, payment)
+      expect(await bookingRow(db, bookingId)).toEqual(before)
+    })
+  })
+
+  it('paid after all, the renewal paid meanwhile too: the booking stays paid for, on no credit', async () => {
+    await run('w92lmn-settle-renewal-paid-and-paid', async (context) => {
+      const { db, stripe } = context
+      const bookingId = await lapsed(context)
+      const payment = await settling(context, bookingId)
+      await renewalPaid(db)
+      stripe.confirmCardPayment(payment.paymentIntentId)
+      expect((await finish(payment.pendingId, MO)).body.data?.status).toBe('paid')
+      expect(await bookingRow(db, bookingId)).toEqual({ status: 'confirmed', redemption_source: 'paid', on_membership: false, due: null })
     })
   })
 })

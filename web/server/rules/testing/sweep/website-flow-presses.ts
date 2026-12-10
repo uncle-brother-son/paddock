@@ -322,4 +322,27 @@ export const W92K_SCENARIOS: readonly Scenario[] = [
       await call('websiteMove', { as: 'sam', bookingId, newSessionId: ID.peakSession, confirmed: true, payment: { method: 'website', storeCredit: { amount: 11 } }, figures: { amountDue: 11, toCollect: 0 } })
     },
   },
+  {
+    // W92k review item 6: a gift card's last £8 and £2 of store credit, £10 in the browser. Declined: all of it back, and
+    // the card in use again. Pressed again and paid: spent once, in the card's own history against the booking.
+    name: 'w92l-settle-part-on-a-gift-card-declined-then-paid',
+    seed: signedIn(async (db) => {
+      await db.query('UPDATE customers SET store_credit_balance = 10 WHERE id = $1', [ID.member])
+      await db.query('UPDATE gift_cards SET remaining_balance = 8 WHERE id = $1', [ID.giftCard])
+    }),
+    async run({ call, db, stripe }) {
+      const press = {
+        as: 'mo',
+        bookingId: await lapsedSeat(call, db),
+        payment: { method: 'website', giftCard: { giftCardId: ID.giftCard, amount: 8 }, storeCredit: { amount: 2 } },
+        figures: { amountDue: 20, toCollect: 10 },
+      }
+      const first = held(await call('websiteSettle', press))
+      stripe.declineCardPayment(first.paymentIntentId)
+      await call('finishBookingPayment', { as: 'mo', pendingId: first.pendingId })
+      const second = held(await call('websiteSettle', press))
+      stripe.confirmCardPayment(second.paymentIntentId)
+      await call('finishBookingPayment', { as: 'mo', pendingId: second.pendingId })
+    },
+  },
 ]

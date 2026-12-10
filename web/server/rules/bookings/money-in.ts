@@ -131,3 +131,14 @@ export async function inC1<T>(db: Db, work: (tx: Tx) => Promise<T>, notSaved: (l
     throw notSaved(`C1 rolled back: ${explain(err)}`, err)
   }
 }
+
+/**
+ * W92lmn (W92k review item 1): what a Settle's or a Move's record keeps of the membership whose session credit is on
+ * the booking, so the undo can tell whether it changed while the payment was open. Read under the booking's lock: a
+ * renewal that would change this booking waits for it, so what is read is what the press found.
+ */
+export async function membershipAtThePress(tx: Tx, booking: Pick<LoadedBooking, 'redemptionSource' | 'redeemedMembershipId'>): Promise<{ old_membership_status?: string }> {
+  if (booking.redemptionSource !== 'membership_credit' || !booking.redeemedMembershipId) return {}
+  const [membership] = await tx.query<{ status: string }>('SELECT subscription_status AS status FROM customer_memberships WHERE id = $1::uuid', [booking.redeemedMembershipId])
+  return membership ? { old_membership_status: membership.status } : {}
+}

@@ -209,8 +209,9 @@ WHERE action = '${FLOW_CHARGE_WITHOUT_RECORD}' AND entity_type = 'reader_payment
 /**
  * R6: a flow already undone. Its payment was cancelled before that, so it is not paid. But a payment that went through all
  * the same (undone by hand while the bank was still deciding, say) goes to C2, which finds the flow undone and records it
- * (`reader_payment.charge_without_record`): reconcile's late refund gives it back in full, once. Recorded once here: told
- * again, the answer is the same and nothing more is written. Only a payment that names this flow is taken as its own.
+ * (`reader_payment.charge_without_record`): reconcile's late refund gives it back in full, refunded once. Told again, the
+ * answer is the same and nothing more is written; two asks at the same moment can each write the row, and the refund's one
+ * key still sends it once. Only a payment that names this flow is taken as its own.
  */
 async function afterTheUndo(db: Db, stripe: StripeClient, row: FlowRow, paymentIntentId: string | null, options: WebsiteFlowOptions): Promise<WebsiteFlowOutcome> {
   if (!paymentIntentId) return { status: 'not_paid', reason: 'already_undone' }

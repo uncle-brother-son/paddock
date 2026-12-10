@@ -383,6 +383,7 @@
             "stripe_customer_id": "cus_member",
             "store_credit_amount": 5,
             "old_credit_period_id": "10000000-0000-4000-8000-000000000021",
+            "old_membership_status": "active",
             "old_redemption_source": "membership_credit",
             "old_redeemed_membership_id": "10000000-0000-4000-8000-000000000010",
             "release_credit_on_finalise": true
