@@ -46,6 +46,15 @@ export function atLine(moment: string): string {
   return at ? `${at.time} on ${at.weekday} ${at.day} ${at.month}` : ''
 }
 
+/**
+ * W92m: a booking's new time as Figma's toast types it (1180:24451): "Booking moved to Thursday 12 November, 08:00". Empty
+ * for something that is no moment.
+ */
+export function dayTimeLine(moment: string): string {
+  const at = inLondon(moment)
+  return at ? `${at.weekday} ${at.day} ${at.month}, ${at.time}` : ''
+}
+
 /** W87: the London day a moment falls on, as "2026-11-12" (the booking panel's days); null for something that is no moment. */
 export function londonDay(moment: string): string | null {
   const at = inLondon(moment)

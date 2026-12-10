@@ -79,7 +79,7 @@ describe('the Cancel press and its note (the detail cards, 1060:7473 and 1061:74
       question: 'Cancel Contrast Therapy at 08:00 on Thursday 12 November for 2 people?',
       guests: [{ firstName: 'Jim', email: 'jim@gmail.com' }],
     })
-    expect(bookingNoteOf(UPCOMING_BOOKING)).toEqual([{ words: 'You can cancel until 08:00 on Wednesday 11 November, 24 hours before your session.', href: null }])
+    expect(bookingNoteOf(UPCOMING_BOOKING)).toEqual([{ words: 'You can move or cancel until 08:00 on Wednesday 11 November, 24 hours before your session.', href: null }])
   })
 
   it('an event booking (G9: the session popup’s layout, the event’s words; WQ196 the whole booking)', () => {
@@ -133,10 +133,16 @@ describe('the Cancel press and its note (the detail cards, 1060:7473 and 1061:74
     expect([bookingNoteOf(INSIDE_24_HOURS_BOOKING, OFF), eventNoteOf(AFTER_CUTOFF_EVENT, OFF)]).toEqual([null, null])
   })
 
+  it('W92m (1060:7473): "move or cancel" while the page offers both; the cancel alone where a move isn’t (a private session), or isn’t built', () => {
+    const cancelOnly = 'You can cancel until 08:00 on Wednesday 11 November, 24 hours before your session.'
+    expect(said(bookingNoteOf({ ...UPCOMING_BOOKING, type: 'private', offers: { ...UPCOMING_BOOKING.offers, move: false } }))).toBe(cancelOnly)
+    expect(said(bookingNoteOf(UPCOMING_BOOKING, { ...ACCOUNT_PRESSES, move: false }))).toBe(cancelOnly)
+  })
+
   it('W92l (1060:7473): while the page offers add-ons, the note says until when, after the cancel’s sentence, or after WQ218’s once cancelling has closed', () => {
     const until = '06:00 on Thursday 12 November'
     expect(said(bookingNoteOf(UPCOMING_BOOKING, ACCOUNT_PRESSES, until))).toBe(
-      'You can cancel until 08:00 on Wednesday 11 November, 24 hours before your session. You can add add-ons until 06:00 on Thursday 12 November.'
+      'You can move or cancel until 08:00 on Wednesday 11 November, 24 hours before your session. You can add add-ons until 06:00 on Thursday 12 November.'
     )
     const closed = bookingNoteOf(INSIDE_24_HOURS_BOOKING, ACCOUNT_PRESSES, until)
     expect(said(closed)).toBe('It’s less than 24 hours until your session, so it can no longer be cancelled online. Please contact us if you need help. You can add add-ons until 06:00 on Thursday 12 November.')

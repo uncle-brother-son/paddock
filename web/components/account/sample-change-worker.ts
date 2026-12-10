@@ -1,5 +1,5 @@
 import { fakeStripe, type FakeStripe, type FakeStripeScript } from '@/components/checkout/sample-payment'
-import type { BookingAddOnChoice, BookingAddOnsQuote, BookingChangeOutput, BookingGuestQuote } from '@/contracts/booking-changes'
+import type { BookingAddOnChoice, BookingAddOnsQuote, BookingChangeOutput, BookingGuestQuote, BookingMoveInput, BookingMoveQuote } from '@/contracts/booking-changes'
 import type { BookingChangePayAsk, BookingChangePayInput, BookingChangePayQuote, FinishBookingPaymentOutput } from '@/contracts/booking-payments'
 import type { CustomerBookingDetail } from '@/contracts/customer-account'
 import type { AccountAsks } from '@/lib/account/api'
@@ -8,12 +8,24 @@ import type { AccountWrite, AccountWrites } from '@/lib/account/writes'
 import type { PaymentSeam } from '@/lib/checkout/payment-seam'
 
 import { UPCOMING_BOOKING } from './sample-bookings'
-import { ADD_ONS_QUOTE, ADD_ONS_QUOTE_CREDIT, ADD_ONS_QUOTE_NOTHING, AFTER_ADD_ONS, CHANGE_AMOUNT_CHANGED, GUEST_QUOTE, PAYMENT_OPEN_BOOKING } from './sample-booking-changes'
+import {
+  ADD_ONS_QUOTE,
+  ADD_ONS_QUOTE_CREDIT,
+  ADD_ONS_QUOTE_NOTHING,
+  AFTER_ADD_ONS,
+  CHANGE_AMOUNT_CHANGED,
+  GUEST_QUOTE,
+  MOVE_CREDIT_CHANGED,
+  MOVE_QUOTE,
+  MOVE_QUOTE_SAME,
+  MOVE_REFUND_CHANGED,
+  PAYMENT_OPEN_BOOKING,
+} from './sample-booking-changes'
 import { CHANGE_PAID, CHANGE_PAY_QUOTES, CHANGE_PAYMENT } from './sample-change-pay'
 import { NO_WRITES } from './sample-writes'
 
-// W92lmn: the Worker and Stripe as the stories of a booking's own changes fake them (Add add-ons, Add Guest), with a note
-// of what they were asked. Nothing here reaches either. It answers as the real one does: a quote for what is asked; a
+// W92lmn: the Worker and Stripe as the stories of a booking's own changes fake them (Add add-ons, Add Guest, Move), with a
+// note of what they were asked. Nothing here reaches either. It answers as the real one does: a quote for what is asked; a
 // press only for the figures it would quote now (R7); the same press again with what it did the first time, and never a
 // second change; the booking's read as the change leaves it. The page under test is the real one.
 
@@ -33,8 +45,10 @@ export type ChangeScript = {
   member?: boolean
   /** What one more person on the booking costs, and how it can be paid. */
   guest?: BookingGuestQuote
+  /** W92m: what moving to a session comes to, by its id, each time it is asked (the last again): Figma's dearer one and one at the same price, unless said. */
+  moves?: Readonly<Record<string, readonly BookingMoveQuote[]>>
   /** What the quotes answer first, in order (`'now'`: as things stand). */
-  quote?: readonly (Refused | typeof NO_ANSWER | 'now')[]
+  quote?: readonly (Refused | typeof NO_ANSWER | { kind: 'signed_out' } | 'now')[]
   /** What the presses answer first, in order. `'lost'`: the change was made and the answer never came. */
   press?: readonly (Refused | 'lost')[]
   /** How the payment ended, in order (the last again): paid, unless said. */
@@ -46,8 +60,8 @@ export type ChangeScript = {
 
 type World = {
   booking: CustomerBookingDetail
-  /** Each quote asked, in order: the add-ons chosen (none for a guest), and how they would be paid. */
-  quotes: { login: string; bookingId: string; addOns: BookingAddOnChoice[] | null; pay: BookingChangePayAsk }[]
+  /** Each quote asked, in order: the add-ons chosen (none for a guest or a move), the session moved to, and how it would be paid. */
+  quotes: { login: string; bookingId: string; addOns: BookingAddOnChoice[] | null; session?: string; pay: BookingChangePayAsk }[]
   /** Each press sent, in order, under its key, whole as it was sent. */
   presses: { key: string; bookingId: string; sent: unknown }[]
   /** The changes made, by their press key. */
@@ -89,11 +103,15 @@ const fifteenPounds = (ask: BookingChangePayAsk): BookingChangePayQuote => {
   return ask.storeCredit === null ? CHANGE_PAY_QUOTES.addOns : CHANGE_PAY_QUOTES.storeCredit
 }
 
-/** The same choice paid for another way: only £15 has store credit and gift card figures of its own. */
-const paidBy = (pay: BookingChangePayQuote, ask: BookingChangePayAsk): BookingChangePayQuote => (pay.amountDue === '15.00' ? fifteenPounds(ask) : pay)
-
 /** An amount a card alone pays, with £12 of store credit offered. */
 const ofAmount = (amountDue: string): BookingChangePayQuote => ({ ...CHANGE_PAY_QUOTES.addOns, amountDue, storeCredit: { available: '12.00', used: '0.00', most: amountDue }, toPay: amountDue })
+
+/** Figma's £5 move with store credit ticked, which pays all of it. */
+const FIVE_ON_STORE_CREDIT: BookingChangePayQuote = { ...ofAmount('5.00'), storeCredit: { available: '12.00', used: '5.00', most: '5.00' }, toPay: '0.00', cardNeeded: false }
+
+/** The same choice paid for another way: £15 has store credit and gift card figures of its own, and £5 its store credit's. */
+const paidBy = (pay: BookingChangePayQuote, ask: BookingChangePayAsk): BookingChangePayQuote =>
+  pay.amountDue === '15.00' ? fifteenPounds(ask) : pay.amountDue === '5.00' && ask.storeCredit !== null ? FIVE_ON_STORE_CREDIT : pay
 
 const [TOWEL, SMOOTHIES] = ADD_ONS_QUOTE.addOns as [BookingAddOnsQuote['addOns'][number], BookingAddOnsQuote['addOns'][number]]
 const ONE_SMOOTHIE = { ...SMOOTHIES, quantity: 1, price: '6.00' }
@@ -121,6 +139,24 @@ const addOnsQuote = (chosen: readonly BookingAddOnChoice[]): BookingAddOnsQuote 
 }
 const guestQuote = (): BookingGuestQuote => script.guest ?? GUEST_QUOTE
 
+const MOVES: NonNullable<ChangeScript['moves']> = { [MOVE_QUOTE.to.session]: [MOVE_QUOTE], [MOVE_QUOTE_SAME.to.session]: [MOVE_QUOTE_SAME] }
+
+/** What moving to a session comes to, as last asked. */
+const moveQuote = (session: string): BookingMoveQuote => {
+  const answers = script.moves?.[session] ?? MOVES[session] ?? []
+  const turn = story.quotes.filter((asked) => asked.session === session).length
+  const quote = answers[Math.min(turn, answers.length) - 1]
+  if (!quote) throw new Error(`The stories have no move to "${session}".`)
+  return quote
+}
+
+/** What a move's press sends of its quote beside how it is paid, held to what it would be told now (the Worker's own order). */
+const moveChanged = (sent: BookingMoveInput): Refused | null => {
+  const now = moveQuote(sent.session)
+  if (JSON.stringify(sent.credit) !== JSON.stringify(now.credit)) return MOVE_CREDIT_CHANGED
+  return sent.storeCreditBack === now.storeCreditBack ? null : MOVE_REFUND_CHANGED
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The Worker's answers
 
@@ -139,12 +175,13 @@ async function quoted<Quote>(asked: World['quotes'][number], now: () => Quote): 
   return said.kind === 'refused' ? refusedWith(said) : said
 }
 
-function pressed(key: string, bookingId: string, sent: { pay: BookingChangePayInput }, quote: BookingChangePayQuote): AccountWrite<BookingChangeOutput> {
+function pressed(key: string, bookingId: string, sent: { pay: BookingChangePayInput }, quote: BookingChangePayQuote, changed: Refused | null = null): AccountWrite<BookingChangeOutput> {
   story.presses.push({ key, bookingId, sent })
   const before = story.made.get(key)
   if (before) return done(before)
   const said = script.press?.[story.presses.length - 1]
   if (said !== undefined && said !== 'lost') return refusedWith(said)
+  if (changed) return changed
   const now = paidBy(quote, { storeCredit: sent.pay.storeCredit, giftCard: sent.pay.giftCard?.code ?? null })
   if (sent.pay.confirmed.amountDue !== now.amountDue || sent.pay.confirmed.toPay !== now.toPay) return CHANGE_AMOUNT_CHANGED
   const answer: BookingChangeOutput = { bookingId, payment: now.cardNeeded ? { ...CHANGE_PAYMENT, amount: now.toPay, savedCard: sent.pay.payWith === 'saved_card' } : null }
@@ -164,6 +201,11 @@ export const CHANGE_WRITES: AccountWrites = {
   bookingAddOns: async (_login, key, bookingId, input) => pressed(key, bookingId, input, addOnsQuote(input.addOns).pay),
   bookingGuestQuote: (login, bookingId, input) => quoted({ login, bookingId, addOns: null, pay: input.pay }, () => ({ ...guestQuote(), pay: paidBy(guestQuote().pay, input.pay) })),
   bookingGuest: async (_login, key, bookingId, input) => pressed(key, bookingId, input, guestQuote().pay),
+  bookingMoveQuote: (login, bookingId, input) => quoted({ login, bookingId, addOns: null, session: input.session, pay: input.pay }, () => {
+    const quote = moveQuote(input.session)
+    return { ...quote, pay: paidBy(quote.pay, input.pay) }
+  }),
+  bookingMove: async (_login, key, bookingId, input) => pressed(key, bookingId, input, moveQuote(input.session).pay, moveChanged(input)),
   bookingPaymentFinish: async (_login, pendingId) => {
     story.finishes.push(pendingId)
     if (script.hold === 'finish') await gate

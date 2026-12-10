@@ -20,6 +20,8 @@ export type ChangePopupParts = {
 
 type ChangePopupProps = {
   open: boolean
+  /** W92m: the width the move's popup is drawn at (1135:10620), the Cancel popup's: 462, where the pay popup is 576. */
+  narrow?: boolean
   /** ModalHeader's title ("Add add-ons"). */
   title: string
   onClose: () => void
@@ -38,7 +40,7 @@ type ChangePopupProps = {
  * it has slid shut. By the build standards (usePopup): focus moves to Close, and back to whatever opened it; the page
  * behind is inert; Esc, Close and the shade close it, but not while a press is on its way (its answer must be seen).
  */
-export function ChangePopup({ open, title, onClose, children }: ChangePopupProps) {
+export function ChangePopup({ open, narrow = false, title, onClose, children }: ChangePopupProps) {
   const titleId = useId()
   const popup = useRef<HTMLDivElement>(null)
   const closeButton = useRef<HTMLButtonElement>(null)
@@ -78,7 +80,7 @@ export function ChangePopup({ open, title, onClose, children }: ChangePopupProps
           aria-labelledby={titleId}
           data-change-pay="popup"
           // Shut, it waits below the window; shown at once on opening, so focus can move in, and hidden once it has slid away.
-          className={`mx-16 mt-80 mb-16 duration-long ease-smooth md:m-auto md:w-[576px] ${open ? 'visible translate-y-0 transition-[translate]' : 'invisible translate-y-[100dvh] transition-[translate,visibility]'}`}
+          className={`mx-16 mt-80 mb-16 duration-long ease-smooth md:m-auto ${narrow ? 'md:w-[462px]' : 'md:w-[576px]'} ${open ? 'visible translate-y-0 transition-[translate]' : 'invisible translate-y-[100dvh] transition-[translate,visibility]'}`}
           // Slid shut, what it held goes (Stripe's fields with whatever was typed in them, the wallets' buttons).
           onTransitionEnd={(event) => {
             if (!open && event.target === event.currentTarget) setSlidShut(turn)

@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { dayLine, inLondon, MONTHS, WEEKDAYS, whenLine } from './dates'
+import { dayLine, dayTimeLine, inLondon, MONTHS, WEEKDAYS, whenLine } from './dates'
 
 // Brief W78a, item 3 (WQ69): bookings and events everywhere read "08:00 - Thursday 12 November": 24-hour time, a
 // space, a hyphen, a space, the day of the week, the day, the month; no year, no "th"; in UK time. One formatter,
@@ -45,6 +45,15 @@ describe('WQ69: when a booking or an event is', () => {
 
   it('something that is no moment writes nothing', () => {
     expect([whenLine('soon'), whenLine(''), inLondon('2026-13-45T99:00:00Z')]).toEqual(['', '', null])
+  })
+})
+
+describe('W92m: the moved toast’s own way to say when, as Figma types it (1180:24451)', () => {
+  it('reads "Thursday 12 November, 08:00", in UK time; nothing for something that is no moment', () => {
+    expect(dayTimeLine('2026-11-12T08:00:00+00:00')).toBe('Thursday 12 November, 08:00')
+    // Summer time, and the Worker's own form of it.
+    expect([dayTimeLine('2026-07-04T09:15:00+01:00'), dayTimeLine('2026-07-04T08:15:00Z')]).toEqual(['Saturday 4 July, 09:15', 'Saturday 4 July, 09:15'])
+    expect(dayTimeLine('soon')).toBe('')
   })
 })
 

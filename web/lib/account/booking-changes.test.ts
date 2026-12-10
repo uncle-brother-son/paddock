@@ -8,6 +8,9 @@ import {
   ADD_ONS_TOO_LATE,
   AFTER_ADD_ONS,
   AFTER_GUEST,
+  AFTER_MOVE,
+  AFTER_MOVE_CHEAPER,
+  AFTER_MOVE_SAME,
   CHANGE_AMOUNT_CHANGED,
   CHANGE_HELD,
   CHANGE_MADE,
@@ -15,27 +18,72 @@ import {
   CHANGES_OFF,
   GUEST_QUOTE,
   GUEST_QUOTE_NOTHING,
+  MOVE_CREDIT_CHANGED,
+  MOVE_ONE_PER_DAY,
+  MOVE_QUOTE,
+  MOVE_QUOTE_CHEAPER,
+  MOVE_QUOTE_CREDIT_BACK,
+  MOVE_QUOTE_SAME,
+  MOVE_REFUND_CHANGED,
+  MOVE_SESSION_FULL,
+  MOVE_TOO_LATE,
   PAYMENT_OPEN_BOOKING,
   SESSION_FULL,
 } from '@/components/account/sample-booking-changes'
 import { CHECKED_IN_BOOKING, INSIDE_24_HOURS_BOOKING, JUST_CANCELLED_BOOKING, PAST_BOOKING, PAYMENT_NEEDED_BOOKING, UPCOMING_BOOKING } from '@/components/account/sample-bookings'
 import { CHANGE_PAID } from '@/components/account/sample-change-pay'
 import { NO_WRITES } from '@/components/account/sample-writes'
-import { SAMPLE_ADD_ONS } from '@/components/modules/booking/sample-book'
-import { bookingAddOnsInputSchema, bookingAddOnsQuoteInputSchema, bookingAddOnsQuoteSchema, bookingChangeOutputSchema, bookingGuestInputSchema, bookingGuestQuoteInputSchema, bookingGuestQuoteSchema } from '@/contracts/booking-changes'
+import { SAMPLE_ADD_ONS, samplePublic } from '@/components/modules/booking/sample-book'
+import {
+  bookingAddOnsInputSchema,
+  bookingAddOnsQuoteInputSchema,
+  bookingAddOnsQuoteSchema,
+  bookingChangeOutputSchema,
+  bookingGuestInputSchema,
+  bookingGuestQuoteInputSchema,
+  bookingGuestQuoteSchema,
+  bookingMoveInputSchema,
+  bookingMoveQuoteInputSchema,
+  bookingMoveQuoteSchema,
+  type BookingMoveCredit,
+  type BookingMoveQuote,
+} from '@/contracts/booking-changes'
 import { customerBookingDetailSchema } from '@/contracts/customer-account'
 import { BOOKING_PAYMENT_WORDS } from '@/server/rules/customer/booking-payment-words'
-import { ADD_ONS_REFUSAL_WORDS, GUEST_REFUSAL_WORDS } from '@/server/rules/customer/change-words'
+import { ADD_ONS_REFUSAL_WORDS, GUEST_REFUSAL_WORDS, MOVE_REFUSAL_WORDS } from '@/server/rules/customer/change-words'
 import { FIELD_WORDS } from '@/server/rules/orders/checkout-words'
 
-import { addGuestOf, addOnLines, addOnsCallsOf, addOnsOf, chosenAddOns, guestCallsOf, guestPriceLine, guestProblems, guestSent, guestSessionLine, MOST_OF_ONE_ADD_ON, NO_GUEST, type GuestFields } from './booking-changes'
+import {
+  addGuestOf,
+  addOnLines,
+  addOnsCallsOf,
+  addOnsOf,
+  chosenAddOns,
+  guestCallsOf,
+  guestPriceLine,
+  guestProblems,
+  guestSent,
+  guestSessionLine,
+  MOST_OF_ONE_ADD_ON,
+  MOVE_FIGURES_CHANGED,
+  moveButtonWords,
+  moveCallsOf,
+  movedToast,
+  moveFrom,
+  moveNote,
+  moveOf,
+  moveRows,
+  NO_GUEST,
+  type GuestFields,
+} from './booking-changes'
 import { changePaySentOf } from './change-pay'
 import type { AccountPresses } from './presses'
 import type { AccountWrites } from './writes'
 
 // W92lmn: what the booking page's own changes say and send, from the Worker's reads, quotes and presses: Add add-ons
-// (W92l: the panel 1399:34495, the pay popup 1399:34508) and Add Guest (WQ195, WQ245: not drawn). Money as WQ123 writes
-// it ("£3" where Figma types "£3.00"), and every figure the Worker's.
+// (W92l: the panel 1399:34495, the pay popup 1399:34508), Add Guest (WQ195, WQ245: not drawn) and the move (W92m: the
+// panel 1174:15819, the popup 1135:10620). Money as WQ123 writes it ("£3" where Figma types "£3.00"), and every figure
+// the Worker's.
 
 const OFF: AccountPresses = { cancel: true, move: false, payBooking: false, addOns: false, addGuest: false }
 const ASK = { storeCredit: null, giftCard: null }
@@ -44,13 +92,15 @@ describe('the samples', () => {
   it('each is what the contracts have, so the stories show nothing a Worker couldn’t answer', () => {
     for (const quote of [ADD_ONS_QUOTE, ADD_ONS_QUOTE_CREDIT, ADD_ONS_QUOTE_NOTHING]) expect(bookingAddOnsQuoteSchema.safeParse(quote).success).toBe(true)
     for (const quote of [GUEST_QUOTE, GUEST_QUOTE_NOTHING]) expect(bookingGuestQuoteSchema.safeParse(quote).success).toBe(true)
+    for (const quote of [MOVE_QUOTE, MOVE_QUOTE_SAME, MOVE_QUOTE_CHEAPER, MOVE_QUOTE_CREDIT_BACK]) expect(bookingMoveQuoteSchema.safeParse(quote).success).toBe(true)
     for (const answer of [CHANGE_MADE, CHANGE_HELD]) expect(bookingChangeOutputSchema.safeParse(answer).success).toBe(true)
-    for (const booking of [AFTER_ADD_ONS, AFTER_GUEST, PAYMENT_OPEN_BOOKING]) expect(customerBookingDetailSchema.safeParse(booking).success).toBe(true)
+    for (const booking of [AFTER_ADD_ONS, AFTER_GUEST, AFTER_MOVE, AFTER_MOVE_SAME, AFTER_MOVE_CHEAPER, PAYMENT_OPEN_BOOKING]) expect(customerBookingDetailSchema.safeParse(booking).success).toBe(true)
   })
 
   it('the refusals are in the Worker’s own words, each under the reason it gives them for', () => {
     for (const one of [ADD_ONS_TOO_LATE, ADD_ON_UNAVAILABLE, CHANGE_AMOUNT_CHANGED, CHANGE_PAYMENT_OPEN]) expect(one.message).toBe(ADD_ONS_REFUSAL_WORDS[one.reason])
     for (const one of [SESSION_FULL, CHANGE_AMOUNT_CHANGED]) expect(one.message).toBe(GUEST_REFUSAL_WORDS[one.reason])
+    for (const one of [MOVE_ONE_PER_DAY, MOVE_SESSION_FULL, MOVE_TOO_LATE, MOVE_REFUND_CHANGED, MOVE_CREDIT_CHANGED, CHANGE_AMOUNT_CHANGED]) expect(one.message).toBe(MOVE_REFUSAL_WORDS[one.reason])
     expect(CHANGES_OFF.message).toBe(BOOKING_PAYMENT_WORDS.switchedOff)
   })
 })
@@ -149,6 +199,197 @@ describe('Add add-ons: paying (1399:34508)', () => {
     }
     expect(await addOnsCallsOf({ ...NO_WRITES, bookingPaymentFinish }, view, chosen).finish('login', 'pending-1')).toEqual({ kind: 'done', answer: CHANGE_PAID })
     expect(bookingPaymentFinish.mock.calls).toEqual([['login', 'pending-1']])
+  })
+})
+
+describe('Move: choosing a new time (1174:15819)', () => {
+  it('names the booking as Figma’s card does, with what moves with it; knows the session it is on and opens on its day', () => {
+    expect(moveOf(UPCOMING_BOOKING)).toEqual({
+      bookingId: 'booking-1',
+      session: { service: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', when: '08:00 - Thursday 12 November', detail: '60 min - Public - Off-Peak' },
+      band: 'Off-Peak',
+      sessionId: 'public-2026-11-12-08:00',
+      day: '2026-11-12',
+      people: 2,
+      notice: 'Contrast Therapy - 08:00 - Thursday 12 November - 2 people. Choose a new public session. Your guests and add-ons move with it.',
+      guests: [{ firstName: 'Jim', email: 'jim@gmail.com' }],
+    })
+    // The day is London's, whatever the moment's own is.
+    expect(moveOf({ ...UPCOMING_BOOKING, startsAt: '2026-07-04T23:15:00Z' })?.day).toBe('2026-07-05')
+  })
+
+  it('says only what does move with it (not drawn): guests, add-ons, or neither', () => {
+    const last = (booking: Parameters<typeof moveOf>[0]) => moveOf(booking)?.notice.split('Choose a new public session.')[1]
+    expect(last({ ...UPCOMING_BOOKING, addons: [] })).toBe(' Your guests move with it.')
+    expect(last({ ...UPCOMING_BOOKING, people: 1 })).toBe(' Your add-ons move with it.')
+    expect(last({ ...UPCOMING_BOOKING, people: 1, addons: [] })).toBe('')
+    expect(moveOf({ ...UPCOMING_BOOKING, people: 1, addons: [] })?.notice).toContain(' - 1 person. ')
+  })
+
+  it('offered while the Worker says so and the press is built: never inside 24 hours, a private session, checked in, cancelled, past, waiting for its payment or with one open', () => {
+    const hire = { ...UPCOMING_BOOKING, type: 'private' as const, offers: { ...UPCOMING_BOOKING.offers, move: false } }
+    for (const booking of [INSIDE_24_HOURS_BOOKING, hire, CHECKED_IN_BOOKING, JUST_CANCELLED_BOOKING, PAST_BOOKING, PAYMENT_NEEDED_BOOKING, PAYMENT_OPEN_BOOKING]) expect(moveOf(booking)).toBeNull()
+    expect(moveOf(UPCOMING_BOOKING, OFF)).toBeNull()
+  })
+})
+
+describe('Move: the popup (1135:10620)', () => {
+  const view = moveOf(UPCOMING_BOOKING)!
+  const peak = samplePublic('2026-11-14', '10:30', { band: 'Peak', price: '20.00' })
+  const rowsOf = (...asked: Parameters<typeof moveRows>) => moveRows(...asked).map((row) => [row.label, row.value])
+
+  it('Figma’s summary, note and button, word for word but for the site’s times (WQ69) and money (WQ123)', () => {
+    expect(rowsOf(view, peak, MOVE_QUOTE)).toEqual([
+      ['From', '08:00 - Thursday 12 November - Off-Peak'],
+      ['To', '10:30 - Saturday 14 November - Peak'],
+      ['People', '2'],
+      ['Price difference', '£5 to pay'],
+    ])
+    expect(moveNote(MOVE_QUOTE, ['Jim'])).toBe('Your session credit still covers your place. We’ll email Jim the new time. If a new time is cheaper, the difference goes to your store credit.')
+    expect(moveButtonWords(MOVE_QUOTE)).toBe('Confirm and pay £5')
+    expect(movedToast(MOVE_QUOTE.to.startsAt)).toBe('Booking moved to Saturday 14 November, 10:30')
+  })
+
+  it('until the Worker has answered, the session chosen and no figure; then the session as the Worker has it', () => {
+    expect(rowsOf(view, peak, null)).toEqual([
+      ['From', '08:00 - Thursday 12 November - Off-Peak'],
+      ['To', '10:30 - Saturday 14 November - Peak'],
+      ['People', '2'],
+      ['Price difference', null],
+    ])
+    expect(moveButtonWords(null)).toBe('Confirm')
+    expect(rowsOf(view, peak, { ...MOVE_QUOTE, to: { ...MOVE_QUOTE.to, band: 'Core' } })[1]).toEqual(['To', '10:30 - Saturday 14 November - Core'])
+  })
+
+  it('the same price and cheaper (G10, not drawn): nothing to pay, so it confirms; what a cheaper one gives back', () => {
+    expect(rowsOf(view, peak, MOVE_QUOTE_SAME).slice(-1)).toEqual([['Price difference', 'None']])
+    expect(rowsOf(view, peak, MOVE_QUOTE_CHEAPER).slice(-1)).toEqual([['Price difference', '£5 to your store credit']])
+    expect([moveButtonWords(MOVE_QUOTE_SAME), moveButtonWords(MOVE_QUOTE_CHEAPER)]).toEqual(['Confirm', 'Confirm'])
+    // Figma's sentence about a cheaper time says nothing once this one is: the cancel's, of what store credit can do.
+    expect(moveNote(MOVE_QUOTE_CHEAPER, ['Jim'])).toBe('Your session credit still covers your place. We’ll email Jim the new time. Store credit never expires and can be used on anything at checkout.')
+  })
+
+  it('until a session is chosen it is the one the booking is on', () => {
+    expect(moveFrom(view)).toEqual({ id: 'public-2026-11-12-08:00', service: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', band: 'Off-Peak' })
+    expect(rowsOf(view, moveFrom(view), null)[1]).toEqual(['To', '08:00 - Thursday 12 November - Off-Peak'])
+  })
+
+  it('the refusals that ask for the figures again are the Worker’s own for a move, each saying something has changed', () => {
+    expect([...MOVE_FIGURES_CHANGED].sort()).toEqual(['amount_changed', 'credit_changed', 'refund_changed'])
+    for (const reason of MOVE_FIGURES_CHANGED) expect(MOVE_REFUSAL_WORDS[reason]).toMatch(/ has changed since you opened this\. Please check /)
+    const others = Object.entries(MOVE_REFUSAL_WORDS).filter(([reason]) => !MOVE_FIGURES_CHANGED.has(reason))
+    expect(others.filter(([, words]) => words.includes('has changed since'))).toEqual([])
+  })
+
+  it('whom the move is sent to: guests by first name, nobody, no word of it; a place on no credit, none of that either', () => {
+    const sentence = 'If a new time is cheaper, the difference goes to your store credit.'
+    expect(moveNote({ ...MOVE_QUOTE, credit: null }, ['Jim', 'Ann'])).toBe(`We’ll email Jim and Ann the new time. ${sentence}`)
+    expect(moveNote({ ...MOVE_QUOTE, credit: null }, [])).toBe(sentence)
+  })
+
+  it.each<[BookingMoveCredit['kind'], BookingMoveCredit['outcome'], string]>([
+    ['session', 'kept', 'Your session credit still covers your place.'],
+    ['pass', 'kept', 'Your session pass still covers your place.'],
+    ['session', 'current_membership', 'A session credit from your current membership covers your place.'],
+    ['session', 'given_back', 'Your session credit can’t be used for this session, so it goes back to you and you pay for your place instead.'],
+    ['pass', 'given_back', 'Your session pass can’t be used for this session, so the session goes back on your pass and you pay for your place instead.'],
+    ['session', 'lost', 'Your session credit has expired, so it can’t be used for this session or given back. You pay for your place instead.'],
+    ['pass', 'lost', 'Your session pass has expired, so it can’t be used for this session or given back. You pay for your place instead.'],
+  ])('what becomes of their credit (Q34, Q54; only the first is drawn): %s %s', (kind, outcome, words) => {
+    expect(moveNote({ ...MOVE_QUOTE, credit: { kind, outcome } }, [])).toBe(`${words} If a new time is cheaper, the difference goes to your store credit.`)
+  })
+
+  it('another kind of session (not drawn) is named on both lines; one with no band has none', () => {
+    const plunge = samplePublic('2026-11-14', '10:30', { service: 'Cold Plunge', band: 'Peak' })
+    expect(rowsOf(view, plunge, null).slice(0, 2)).toEqual([
+      ['From', '08:00 - Thursday 12 November - Contrast Therapy - Off-Peak'],
+      ['To', '10:30 - Saturday 14 November - Cold Plunge - Peak'],
+    ])
+    expect(rowsOf({ ...view, band: null }, peak, { ...MOVE_QUOTE, to: { ...MOVE_QUOTE.to, band: null } }).slice(0, 2)).toEqual([
+      ['From', '08:00 - Thursday 12 November'],
+      ['To', '10:30 - Saturday 14 November'],
+    ])
+  })
+})
+
+describe('Move: asking, pressing and paying (WQ240)', () => {
+  const view = moveOf(UPCOMING_BOOKING)!
+  /** A session as the database writes one (the samples' are named by their day and time). */
+  const SESSION = '00000000-0000-4000-8000-0000000000a1'
+  const linesOf = async (answer: BookingMoveQuote) => {
+    const quote = await moveCallsOf({ ...NO_WRITES, bookingMoveQuote: async () => ({ kind: 'done', answer }) }, view, SESSION).quote('login', ASK)
+    if (quote.kind !== 'done') throw new Error('the quote answers')
+    return quote.answer.lines.map((line) => [line.label, line.value])
+  }
+
+  it('the quote: the session chosen and the ways to pay, to its booking; the pay step’s lines are the new time and the difference', async () => {
+    const bookingMoveQuote = vi.fn<AccountWrites['bookingMoveQuote']>(async () => ({ kind: 'done', answer: MOVE_QUOTE }))
+    const asked = { storeCredit: '5.00', giftCard: 'SEEDCARD' }
+    expect(await moveCallsOf({ ...NO_WRITES, bookingMoveQuote }, view, SESSION).quote('login', asked)).toEqual({
+      kind: 'done',
+      answer: {
+        lines: [
+          { key: 'session', label: 'Contrast Therapy', value: '10:30 - Saturday 14 November' },
+          { key: 'difference', label: 'Price difference', value: '£5' },
+        ],
+        pay: MOVE_QUOTE.pay,
+        agreed: { storeCreditBack: '0.00', credit: { kind: 'session', outcome: 'kept' } },
+      },
+    })
+    expect(bookingMoveQuote.mock.calls).toEqual([['login', 'booking-1', { session: SESSION, pay: asked }]])
+    expect(bookingMoveQuoteInputSchema.safeParse(bookingMoveQuote.mock.calls[0]?.[2]).success).toBe(true)
+  })
+
+  it('what the press sends back is always on screen: a credit that no longer covers the place is a line of its own; a price that has changed by then says so', async () => {
+    expect(await linesOf(MOVE_QUOTE_CREDIT_BACK)).toEqual([
+      ['Contrast Therapy', '10:30 - Saturday 14 November'],
+      ['Session credit', 'Returned'],
+      ['Price difference', '£25'],
+    ])
+    expect((await linesOf({ ...MOVE_QUOTE_CREDIT_BACK, credit: { kind: 'session', outcome: 'lost' } }))[1]).toEqual(['Session credit', 'Not returned'])
+    expect(await linesOf({ ...MOVE_QUOTE, credit: { kind: 'session', outcome: 'current_membership' } })).toHaveLength(2)
+    expect((await linesOf(MOVE_QUOTE_CHEAPER)).at(-1)).toEqual(['Price difference', '£5 to your store credit'])
+    expect((await linesOf(MOVE_QUOTE_SAME)).at(-1)).toEqual(['Price difference', 'None'])
+  })
+
+  it('the press: the same session, what the quote said of store credit and their credit, and the figures shown, under its key', async () => {
+    const bookingMove = vi.fn<AccountWrites['bookingMove']>(async () => ({ kind: 'done', answer: CHANGE_HELD }))
+    const calls = moveCallsOf({ ...NO_WRITES, bookingMoveQuote: async () => ({ kind: 'done', answer: MOVE_QUOTE_CREDIT_BACK }), bookingMove }, view, SESSION)
+    const quote = await calls.quote('login', ASK)
+    if (quote.kind !== 'done') throw new Error('the quote answers')
+    const sent = changePaySentOf(quote.answer.pay, 'saved_card')
+    expect(await calls.pay('login', 'press-key-0000000001', sent, quote.answer.agreed)).toEqual({ kind: 'done', answer: CHANGE_HELD })
+    expect(bookingMove.mock.calls).toEqual([
+      [
+        'login',
+        'press-key-0000000001',
+        'booking-1',
+        { session: SESSION, storeCreditBack: '0.00', credit: { kind: 'session', outcome: 'given_back' }, pay: { storeCredit: null, giftCard: null, payWith: 'saved_card', confirmed: { amountDue: '25.00', toPay: '25.00' } } },
+      ],
+    ])
+    expect(bookingMoveInputSchema.safeParse(bookingMove.mock.calls[0]?.[3]).success).toBe(true)
+  })
+
+  it('a cheaper one’s press sends the store credit they were shown it gives back', async () => {
+    const bookingMove = vi.fn<AccountWrites['bookingMove']>(async () => ({ kind: 'done', answer: CHANGE_MADE }))
+    const calls = moveCallsOf({ ...NO_WRITES, bookingMoveQuote: async () => ({ kind: 'done', answer: MOVE_QUOTE_CHEAPER }), bookingMove }, view, SESSION)
+    const quote = await calls.quote('login', ASK)
+    if (quote.kind !== 'done') throw new Error('the quote answers')
+    await calls.pay('login', 'press-key-0000000002', changePaySentOf(quote.answer.pay, 'saved_card'), quote.answer.agreed)
+    expect(bookingMove.mock.calls[0]?.[3]).toEqual({
+      session: SESSION,
+      storeCreditBack: '5.00',
+      credit: { kind: 'session', outcome: 'kept' },
+      pay: { storeCredit: null, giftCard: null, payWith: null, confirmed: { amountDue: '0.00', toPay: '0.00' } },
+    })
+  })
+
+  it('a refusal, no answer and a login it won’t take come as they are; how the payment ended is the one route every change shares', async () => {
+    const bookingPaymentFinish = vi.fn<AccountWrites['bookingPaymentFinish']>(async () => ({ kind: 'done', answer: CHANGE_PAID }))
+    for (const answer of [MOVE_ONE_PER_DAY, { kind: 'no_answer' }, { kind: 'signed_out' }] as const) {
+      expect(await moveCallsOf({ ...NO_WRITES, bookingMoveQuote: async () => answer }, view, SESSION).quote('login', ASK)).toEqual(answer)
+    }
+    expect(await moveCallsOf({ ...NO_WRITES, bookingPaymentFinish }, view, SESSION).finish('login', 'pending-1')).toEqual({ kind: 'done', answer: CHANGE_PAID })
   })
 })
 

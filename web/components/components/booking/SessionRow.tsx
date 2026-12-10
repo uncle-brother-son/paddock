@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-import { Button, SecondaryButton } from '@/components/ui/buttons/Button'
+import { Button, ButtonLabel, SecondaryButton, SMALL_SECONDARY_BUTTON } from '@/components/ui/buttons/Button'
 import { QuantityStepper } from '@/components/ui/form-controls/QuantityStepper'
 import type { PrivateSession, PublicSession } from '@/lib/book/api'
 import { FULLY_BOOKED, groupFor, groupLine, privateBand, rowPrice, sessionLength, sessionTime, spotsLine } from '@/lib/book/book'
@@ -43,6 +43,39 @@ function Details({ children }: { children: ReactNode }) {
   return <div className="flex flex-col gap-8 @min-[640px]:contents">{children}</div>
 }
 
+type WordsProps = {
+  session: PublicSession | PrivateSession
+  /** Under the service's name: "Off-Peak", "Private - Off-Peak". */
+  band: string
+  price: string
+  /** Under the price: "3 Spots Left", "1-6 People", "Fully booked". */
+  left: string
+  /** The price follows the stepper on a private session: said to a screen reader as it changes. */
+  priceChanges?: boolean
+}
+
+/** A row's three pairs of words: when it starts with its length, the service with its band, the price with what is left. */
+function Words({ session, band, price, left, priceChanges = false }: WordsProps) {
+  return (
+    <Details>
+      <div className={`${PAIR} ${TIME}`}>
+        <p className={FIRST}>
+          <time dateTime={session.startsAt}>{sessionTime(session.startsAt)}</time>
+        </p>
+        <p className={SECOND}>{sessionLength(session.minutes)}</p>
+      </div>
+      <div className={`${PAIR} ${SERVICE}`}>
+        <p className={FIRST}>{session.service}</p>
+        <p className={SECOND}>{band}</p>
+      </div>
+      <div aria-live={priceChanges ? 'polite' : undefined} className={`${PAIR} ${PRICE}`}>
+        <p className={FIRST}>{price}</p>
+        <p className={SECOND}>{left}</p>
+      </div>
+    </Details>
+  )
+}
+
 /**
  * The room a row's stepper and Book button take on one line, kept by a row that has neither (a full session, a row
  * still loading), so every row's columns line up. It is not seen, heard or reached.
@@ -55,6 +88,20 @@ function ActionsRoom() {
     </div>
   )
 }
+
+const MOVE_HERE = 'Move here'
+
+/** W92m: the same for a row of the Move panel, whose widest button is "Move here". */
+function MoveRoom() {
+  return (
+    <div aria-hidden="true" className="invisible hidden @min-[640px]:block">
+      <Button tabIndex={-1}>{MOVE_HERE}</Button>
+    </div>
+  )
+}
+
+/** What stands in the buttons' place, at the right of the room kept for them on one line; stacked, the row's whole width. */
+const IN_THE_ROOM = 'w-full @min-[640px]:absolute @min-[640px]:inset-y-0 @min-[640px]:right-0 @min-[640px]:w-auto'
 
 type SessionRowProps = {
   session: PublicSession | PrivateSession
@@ -94,27 +141,11 @@ export function SessionRow({ session, people, onPeople, onBook, asking = false }
   return (
     <li className={ROOM}>
       <div data-book="session" data-session={session.id} data-session-state={full ? 'full' : 'bookable'} className={`${ROW} ${full ? 'bg-surface-card-disabled' : 'bg-surface-card'}`}>
-        <Details>
-          <div className={`${PAIR} ${TIME}`}>
-            <p className={FIRST}>
-              <time dateTime={session.startsAt}>{time}</time>
-            </p>
-            <p className={SECOND}>{sessionLength(session.minutes)}</p>
-          </div>
-          <div className={`${PAIR} ${SERVICE}`}>
-            <p className={FIRST}>{session.service}</p>
-            <p className={SECOND}>{isPrivate ? privateBand(session.band) : session.band}</p>
-          </div>
-          {/* The price follows the stepper on a private session: said to a screen reader as it changes. */}
-          <div aria-live={isPrivate ? 'polite' : undefined} className={`${PAIR} ${PRICE}`}>
-            <p className={FIRST}>{price === undefined ? '' : rowPrice(price)}</p>
-            <p className={SECOND}>{left}</p>
-          </div>
-        </Details>
+        <Words session={session} band={isPrivate ? privateBand(session.band) : session.band} price={price === undefined ? '' : rowPrice(price)} left={left} priceChanges={isPrivate} />
         {full ? (
           <div className="relative flex @min-[640px]:shrink-0 @min-[640px]:justify-end">
             <ActionsRoom />
-            <SecondaryButton disabled className="w-full @min-[640px]:absolute @min-[640px]:inset-y-0 @min-[640px]:right-0 @min-[640px]:w-auto">
+            <SecondaryButton disabled className={IN_THE_ROOM}>
               Full
             </SecondaryButton>
           </div>
@@ -131,6 +162,51 @@ export function SessionRow({ session, people, onPeople, onBook, asking = false }
   )
 }
 
+type MoveSessionRowProps = {
+  session: PublicSession
+  /** The session the booking is on now. */
+  current: boolean
+  /** How many people the booking is for: they all move. */
+  people: number
+  onMove: () => void
+}
+
+/**
+ * W92m: Figma's SessionRow with one button, a public session in the panel where a booking is given a new time (Step=move,
+ * 1174:13345; on a phone 1177:20136): the same row, with "Move here" in place of the stepper and Book, since everyone on
+ * the booking moves. The session it is on now reads "Current" there: Type=secondary to look at, but nothing to press.
+ *
+ * Not drawn: a full session is a full row, as when booking. One with fewer spaces than the booking needs keeps its words
+ * ("1 Spot Left") with "Move here" disabled. The booking's own session says "Current" whatever is left on it.
+ */
+export function MoveSessionRow({ session, current, people, onMove }: MoveSessionRowProps) {
+  const taken = session.state === 'full' || session.mostPeople < 1
+  const full = taken && !current
+  return (
+    <li className={ROOM}>
+      <div data-book="session" data-session={session.id} data-session-state={current ? 'current' : full ? 'full' : 'bookable'} className={`${ROW} ${full ? 'bg-surface-card-disabled' : 'bg-surface-card'}`}>
+        <Words session={session} band={session.band} price={rowPrice(session.price)} left={taken ? FULLY_BOOKED : spotsLine(session.spotsLeft)} />
+        <div className="relative flex @min-[640px]:shrink-0 @min-[640px]:justify-end">
+          <MoveRoom />
+          {current ? (
+            <p className={`${SMALL_SECONDARY_BUTTON} ${IN_THE_ROOM}`}>
+              <ButtonLabel>Current</ButtonLabel>
+            </p>
+          ) : full ? (
+            <SecondaryButton disabled className={IN_THE_ROOM}>
+              Full
+            </SecondaryButton>
+          ) : (
+            <Button aria-label={`${MOVE_HERE}, ${sessionTime(session.startsAt)}`} disabled={session.mostPeople < people} onClick={onMove} className={IN_THE_ROOM}>
+              {MOVE_HERE}
+            </Button>
+          )}
+        </div>
+      </div>
+    </li>
+  )
+}
+
 /** A bar where words will be: Surface/Card, as wide and as tall as the words it stands for (Figma's "Skeleton": 9px tall). */
 function Bar({ words, className }: { words: string; className: string }) {
   return <p className={`${className} rounded-[2px] bg-surface-card text-transparent select-none`}>{words}</p>
@@ -140,9 +216,10 @@ function Bar({ words, className }: { words: string; className: string }) {
  * Figma "SessionRow", State=Loading: the row on Surface/Card Disabled with a bar for each of its words and one for
  * its buttons, while a day's sessions are read. The bars are the size of the words and the buttons of a row as it
  * comes (Figma's sizes are those of "08:00", "60 min" and the rest), so a row takes the same room before and after.
- * It is nothing to a screen reader: the list says that it is loading (BookSessions).
+ * It is nothing to a screen reader: the list says that it is loading (BookSessions). W92m: `moving`, a row of the Move
+ * panel, whose one button is smaller.
  */
-export function SessionRowLoading() {
+export function SessionRowLoading({ moving = false }: { moving?: boolean }) {
   const bar = (first: string, second: string, place: string) => (
     <div className={`${PAIR} ${place}`}>
       {/* Stacked, the first bar takes the room up to the second, as the words do. */}
@@ -159,7 +236,7 @@ export function SessionRowLoading() {
           {bar('£15', '3 Spots Left', PRICE)}
         </Details>
         <div className="rounded-[2px] bg-surface-card @min-[640px]:shrink-0">
-          <ActionsRoom />
+          {moving ? <MoveRoom /> : <ActionsRoom />}
           {/* Stacked, the bar is the row's width and a button's height. */}
           <div className="invisible @min-[640px]:hidden">
             <Button tabIndex={-1} className="w-full">

@@ -1,19 +1,22 @@
-import type { BookingAddOnChoice, BookingAddOnsQuote, BookingChangeOutput, BookingGuestInput, BookingGuestQuote } from '@/contracts/booking-changes'
+import type { BookingAddOnChoice, BookingAddOnsQuote, BookingChangeOutput, BookingGuestInput, BookingGuestQuote, BookingMoveQuote } from '@/contracts/booking-changes'
 import type { CustomerBookingDetail } from '@/contracts/customer-account'
+import type { PublicSession } from '@/lib/book/api'
 import type { BookAddOn } from '@/lib/book/book'
 import { CHECKOUT_COPY } from '@/lib/checkout/words'
-import { atLine, whenLine } from '@/lib/dates'
+import { atLine, dayTimeLine, londonDay, whenLine } from '@/lib/dates'
 import { looksLikeEmail } from '@/lib/frame/newsletter'
 import { pounds } from '@/lib/shop/money'
 
-import { sessionKindLine } from './bookings'
+import { joined, listed, sessionKindLine, someMoney } from './bookings'
+import { guestsOf, type CancelGuest } from './cancel'
 import type { ChangeLine, ChangePayCalls } from './change-pay'
 import { ACCOUNT_PRESSES, type AccountPresses } from './presses'
-import { ACCOUNT_BOOKINGS_COPY as COPY, ACCOUNT_BOOKING_CHANGE_COPY as WORDS } from './words'
+import { ACCOUNT_BOOKINGS_COPY as COPY, ACCOUNT_BOOKING_CHANGE_COPY as WORDS, ACCOUNT_CANCEL_COPY as CANCEL } from './words'
 import { readAs, type AccountWrites } from './writes'
 
 // W92lmn: the customer's own changes to a booking, as its page offers them (components/account/AccountBookingDetail.tsx):
-// Add add-ons (W92l: Figma's panel 1399:34483, then the pay popup 1399:34508) and Add Guest (WQ195, WQ245: not drawn).
+// Add add-ons (W92l: Figma's panel 1399:34483, then the pay popup 1399:34508), Move Booking (W92m: the panel where a new
+// time is chosen 1174:15819, then the popup 1135:10620) and Add Guest (WQ195, WQ245: not drawn).
 // What each shows and what it sends, without React. A change is offered only while the Worker's read says the page may
 // (`offers`: confirmed, not checked in, no payment open, before its cut-off, room for a guest) and its press is built
 // (lib/account/presses.ts); its quote and its press decide again, and say why not in the Worker's words. Every figure is
@@ -97,6 +100,125 @@ export function addOnsCallsOf(writes: AccountWrites, view: AddOnsView, chosen: r
         agreed: { credits: quote.credits },
       })),
     pay: (login, key, sent, agreed) => writes.bookingAddOns(login, key, view.bookingId, { addOns, credits: agreed.credits, pay: sent }),
+    finish: writes.bookingPaymentFinish,
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Move Booking (W92m)
+
+/** What the page's Move Booking press, the panel where a new time is chosen and its popup need. */
+export type MoveView = {
+  bookingId: string
+  session: ChangeSession
+  band: string | null
+  /** The session it is on, by the id the panel's day names it by: the row that reads "Current". */
+  sessionId: string
+  /** The London day it is on ("2026-11-12"): the day the panel opens on. */
+  day: string
+  people: number
+  /** The card over the day's sessions: which booking is moving, and what moves with it. */
+  notice: string
+  /** The guests a move emails the new time to: each with an address (`toldOf`, lib/account/cancel.ts). */
+  guests: CancelGuest[]
+}
+
+/** The session chosen, as its row has it: what the popup names until the Worker has answered. */
+export type MoveTo = Pick<PublicSession, 'id' | 'service' | 'startsAt'> & { band: string | null }
+
+/** The session a booking is on now, the same way: what stands until one is chosen. */
+export const moveFrom = (view: MoveView): MoveTo => ({ id: view.sessionId, service: view.session.service, startsAt: view.session.startsAt, band: view.band })
+
+/** A booking's Move Booking press, while the page may offer it. */
+export function moveOf(booking: CustomerBookingDetail, presses: AccountPresses = ACCOUNT_PRESSES): MoveView | null {
+  const day = londonDay(booking.startsAt)
+  if (!presses.move || !booking.offers.move || day === null) return null
+  const session = sessionOf(booking)
+  return {
+    bookingId: booking.bookingId,
+    session,
+    band: booking.band,
+    sessionId: booking.sessionId,
+    day,
+    people: booking.people,
+    notice: WORDS.movingNotice(joined([session.service, session.when, COPY.peopleCount(booking.people)]), booking.people > 1, booking.addons.length > 0),
+    guests: guestsOf(booking.places),
+  }
+}
+
+/** Whether a move costs something, so it goes on to be paid for (WQ240); any other is made by the popup's own button. */
+export const moveCosts = (quote: BookingMoveQuote): boolean => someMoney(quote.pay.amountDue)
+
+/** "£5 to pay" (drawn); "£5 to your store credit", "None" (G10). */
+const differenceWords = (quote: BookingMoveQuote): string =>
+  moveCosts(quote) ? WORDS.differenceToPay(pounds(quote.pay.amountDue)) : someMoney(quote.storeCreditBack) ? WORDS.differenceBack(pounds(quote.storeCreditBack)) : WORDS.noDifference
+
+/**
+ * The popup's summary: "From", "To", "People", "Price difference". Until the Worker has answered (`quote` null) it names the
+ * session chosen, with no figure. A move to another kind of session (not drawn; L-A19 allows any public one) names both.
+ */
+export function moveRows(view: MoveView, chosen: MoveTo, quote: BookingMoveQuote | null): ChangeLine[] {
+  const to = quote ? { service: quote.to.name, startsAt: quote.to.startsAt, band: quote.to.band } : chosen
+  const another = to.service !== view.session.service
+  return [
+    { key: 'from', label: WORDS.from, value: joined([view.session.when, another ? view.session.service : null, view.band]) },
+    { key: 'to', label: WORDS.to, value: joined([whenLine(to.startsAt), another ? to.service : null, to.band]) },
+    { key: 'people', label: WORDS.people, value: String(view.people) },
+    { key: 'difference', label: WORDS.priceDifference, value: quote && differenceWords(quote) },
+  ]
+}
+
+/**
+ * The popup's note (Figma: "Your session credit still covers your place. We’ll email Jim the new time. If a new time is
+ * cheaper, the difference goes to your store credit."): what becomes of the credit their place was booked with, when there
+ * is one; whom the new time is sent to (`told`); and where a difference goes, or, once this one is cheaper, what store
+ * credit can do (the cancel's own sentence).
+ */
+export function moveNote(quote: BookingMoveQuote, told: readonly string[]): string {
+  const { credit } = quote
+  return [
+    ...(credit ? [WORDS.moveCredit[credit.outcome][credit.kind]] : []),
+    ...(told.length > 0 ? [WORDS.emailNewTime(listed(told))] : []),
+    someMoney(quote.storeCreditBack) ? CANCEL.storeCreditNote : WORDS.ifCheaper,
+  ].join(' ')
+}
+
+/** The popup's button: "Confirm and pay £5", or "Confirm" with nothing to pay (G10), or until that is known. */
+export const moveButtonWords = (quote: BookingMoveQuote | null): string => (quote && moveCosts(quote) ? WORDS.confirmAndPay(pounds(quote.pay.amountDue)) : WORDS.confirmMove)
+
+/** The toast: "Booking moved to Saturday 14 November, 10:30". */
+export const movedToast = (startsAt: string): string => WORDS.moved(dayTimeLine(startsAt))
+
+/**
+ * The refusals of a move's press that say only that something it was shown has changed (the Worker's: server/rules/
+ * customer/change-words.ts): what it comes to is asked again, and the press can be made on that.
+ */
+export const MOVE_FIGURES_CHANGED: ReadonlySet<string> = new Set(['amount_changed', 'refund_changed', 'credit_changed'])
+
+/** What a move's press sends back of its quote beside how it is paid: what it gives back, and what becomes of their session credit. */
+export type MoveAgreed = Pick<BookingMoveQuote, 'storeCreditBack' | 'credit'>
+export const moveAgreed = (quote: BookingMoveQuote): MoveAgreed => ({ storeCreditBack: quote.storeCreditBack, credit: quote.credit })
+
+/**
+ * What the pay step says is paid for: the session at its new time, the difference, and their session credit when it no
+ * longer covers their place: what the press sends back of it is then always on screen, should it change after the popup.
+ */
+function movePayLines(quote: BookingMoveQuote): ChangeLine[] {
+  const { to, credit } = quote
+  const returned = credit?.outcome === 'given_back' ? CANCEL.returned : credit?.outcome === 'lost' ? CANCEL.notReturned : null
+  return [
+    { key: 'session', label: to.name, value: whenLine(to.startsAt) },
+    ...(returned ? [{ key: 'credit', label: CANCEL.sessionCredit, value: returned }] : []),
+    { key: 'difference', label: WORDS.priceDifference, value: moveCosts(quote) ? pounds(quote.pay.amountDue) : differenceWords(quote) },
+  ]
+}
+
+/** A move's calls, to the session chosen: the pay step's, and the popup's own press when there is nothing to pay. */
+export function moveCallsOf(writes: AccountWrites, view: MoveView, session: string): ChangePayCalls<BookingChangeOutput, MoveAgreed> {
+  return {
+    quote: async (login, ask) =>
+      readAs(await writes.bookingMoveQuote(login, view.bookingId, { session, pay: ask }), (quote) => ({ lines: movePayLines(quote), pay: quote.pay, agreed: moveAgreed(quote) })),
+    pay: (login, key, sent, agreed) => writes.bookingMove(login, key, view.bookingId, { session, ...agreed, pay: sent }),
     finish: writes.bookingPaymentFinish,
   }
 }

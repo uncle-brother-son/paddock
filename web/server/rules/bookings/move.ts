@@ -284,6 +284,12 @@ WHERE oli.booking_id = $1::uuid
 LIMIT 1`
 
 /**
+ * Whether a promo code took money off this booking, which then never moves. W92lmn: the customer's own page asks it too
+ * (customer/account-bookings.ts), so it never offers them a move that is always refused.
+ */
+export const promoOnBooking = async (db: Queryable, bookingId: string): Promise<boolean> => (await db.query(PROMO_ON_BOOKING_SQL, [bookingId])).length > 0
+
+/**
  * The checks and the price, in the old function's order: the booking (found, movable: confirmed or pending, never one
  * awaiting payment (W24a), not the same session, not paid with a promo code), the new session (found, the same type, open, not started), N1 (the one-booking-a-day rule, new
  * here, before anything costs money), the seat quote and the overlap check, then the price. Reads only; every refusal
@@ -298,8 +304,7 @@ async function priceTheMove(db: Queryable, booking: LoadedBooking | null, newSes
   if (booking.sessionId === newSessionId) throw refusalOf('CONFLICT', 'same_session')
   // A promo-discounted booking can never be moved: repricing from the new band would raise what was paid above what the
   // customer paid with the code. W86c2: a code on its own line (PROMO_ON_BOOKING_SQL), not anywhere on its order.
-  const promo = await db.query(PROMO_ON_BOOKING_SQL, [booking.id])
-  if (promo.length > 0) throw refusalOf('CONFLICT', 'promo_discounted_booking', MOVE_WORDS.promoDiscounted)
+  if (await promoOnBooking(db, booking.id)) throw refusalOf('CONFLICT', 'promo_discounted_booking', MOVE_WORDS.promoDiscounted)
   const newSession = (await db.query<NewSession>(NEW_SESSION_SQL, [newSessionId]))[0]
   if (!newSession) throw refusalOf('NOT_FOUND', 'session_not_found')
   if (newSession.booking_type !== booking.session.bookingType) throw refusalOf('CONFLICT', 'booking_type_mismatch', MOVE_WORDS.typeMismatch)

@@ -1,6 +1,6 @@
 import { AccountBar } from '@/components/components/booking/AccountBar'
 import { BookingCalendar } from '@/components/components/booking/BookingCalendar'
-import { SessionRow, SessionRowLoading } from '@/components/components/booking/SessionRow'
+import { MoveSessionRow, SessionRow, SessionRowLoading } from '@/components/components/booking/SessionRow'
 import { HELD, SessionsHeader } from '@/components/components/booking/SessionsHeader'
 import { SecondaryButton } from '@/components/ui/buttons/Button'
 import { Toggle } from '@/components/ui/form-controls/Toggle'
@@ -15,7 +15,8 @@ const LOADING_ROWS = 5
 /** A day's sessions as the step shows them: still being read, read, or not to be had. */
 export type DayRead = 'loading' | 'failed' | DaySessions
 
-type BookSessionsProps = {
+/** What the step is given whichever it is for. */
+type StepProps = {
   today: string
   month: string
   firstMonth: string
@@ -26,12 +27,19 @@ type BookSessionsProps = {
   onDay: (day: string) => void
   view: BookView
   onView: (view: BookView) => void
-  /** The private length chosen, in minutes; null takes the day's shortest. */
-  minutes: number | null
-  onMinutes: (minutes: number) => void
   sessions: DayRead
   /** The most people a booking of each kind may hold (W77a), once a day has been read; null before. */
   mostPeople: DaySessions['mostPeople'] | null
+  /** W93c: the panel's way out to another page (the frame's), for the account bar's Log out over an account page. */
+  onLeave?: (address: string) => void
+}
+
+/** Booking a session: how many people each row's stepper is on, its Book, and a private session's length. */
+type BookingProps = {
+  moving?: undefined
+  /** The private length chosen, in minutes; null takes the day's shortest. */
+  minutes: number | null
+  onMinutes: (minutes: number) => void
   /** How many people each session's stepper is on, by the session's id: 1 where none is noted. */
   people: Readonly<Record<string, number>>
   onPeople: (session: string, people: number) => void
@@ -42,9 +50,26 @@ type BookSessionsProps = {
   inBag?: boolean
   /** Day=in bag's "View your bag". */
   onViewBag?: () => void
-  /** W93c: the panel's way out to another page (the frame's), for the account bar's Log out over an account page. */
-  onLeave?: (address: string) => void
 }
+
+/** W92m: giving a booking the customer has a new time (Figma's Step=move): the card over the sessions, and each row's Move here. */
+type MovingProps = {
+  moving: {
+    /** "Moving your booking". */
+    title: string
+    /** Which booking, and what moves with it. */
+    words: string
+    /** In the list's place on the toggle's Private side: a booking only moves to a public session (L-A19). */
+    publicOnly: string
+    /** The session it is on now, by its id. */
+    current: string
+    /** How many people it is for. */
+    people: number
+    onMove: (session: PublicSession) => void
+  }
+}
+
+type BookSessionsProps = StepProps & (BookingProps | MovingProps)
 
 /**
  * The booking panel's sessions step (Figma "BookingPanel", Step=sessions, Member=no: public 1174:13206, private 60
@@ -69,20 +94,35 @@ type BookSessionsProps = {
  * W93a (WQ233): signed in, the bar under the calendar is "Logged in as" with Log out (AccountBar). W93c: over an
  * account page that Log out goes home first, by the panel's way out to another page (`onLeave`).
  *
+ * W92m: Step=move (1174:13345; on a phone 1177:20136), for the account's Move panel (components/account/MovePanel.tsx):
+ * a "Moving your booking" card (Surface/Card, 16px inside, its words 4px under its title) between the line and the list,
+ * 32px from each, and each row has Move here, or "Current" on the session the booking is on (MoveSessionRow). The toggle
+ * stays, as drawn; its Private side (not drawn) has the no-sessions card in the list's place, with the caller's words.
+ * The card stands over the no-sessions card too, so it is always there to say what is being moved.
+ *
  * Not built yet (WQ64; each waits for sign-in or the account):
  * - Member=yes: a row carries the member's line;
- * - Day=booked (1180:20312): the in-bag card with "View booking";
- * - Step=move (1174:13345): a "Moving your booking" card above the list, and each row's button reads "Move here".
+ * - Day=booked (1180:20312): the in-bag card with "View booking".
  */
 export function BookSessions(props: BookSessionsProps) {
-  const { day, view, sessions, mostPeople, people, inBag = false } = props
+  const { day, view, sessions, mostPeople, moving } = props
+  const booking = props.moving ? null : props
+  const inBag = booking?.inBag === true
   const read = typeof sessions === 'object' ? sessions : null
   const lengths = read?.private.filter((length) => length.sessions.length > 0) ?? []
-  const length = lengths.find((one) => one.minutes === props.minutes) ?? lengths[0] ?? null
+  const length = lengths.find((one) => one.minutes === booking?.minutes) ?? lengths[0] ?? null
   const shown: readonly (PublicSession | PrivateSession)[] = read ? (view === 'public' ? read.public : (length?.sessions ?? [])) : []
-  const none = inBag || (sessions !== 'loading' && shown.length === 0)
+  // Moving, the Private side has nothing to choose from, whatever the day holds.
+  const publicOnly = moving && view === 'private' ? moving.publicOnly : null
+  const none = inBag || publicOnly !== null || (sessions !== 'loading' && shown.length === 0)
   const most = mostPeople ? mostPeople[view] : null
   const [firstLength, ...moreLengths] = lengths.map((one) => ({ value: String(one.minutes), label: lengthLabel(one.minutes) }))
+  const movingCard = moving ? (
+    <div data-book="moving" className="flex shrink-0 flex-col gap-4 rounded-s bg-surface-card p-16">
+      <p className="text-label-12 text-text-primary">{moving.title}</p>
+      <p className="text-copy-12 text-text-muted-primary">{moving.words}</p>
+    </div>
+  ) : null
 
   return (
     <>
@@ -102,52 +142,58 @@ export function BookSessions(props: BookSessionsProps) {
 
       <div aria-hidden="true" className={FREE_TWO} />
       <section data-book="sessions" aria-label="Sessions" className={`col-span-6 flex min-h-0 flex-col ${THIRTEEN_COLUMNS} ${none ? 'gap-32' : 'gap-32 md:gap-12'}`}>
-        <SessionsHeader day={day} view={view} onView={props.onView} />
+        <SessionsHeader day={day} view={view} onView={props.onView} {...(moving ? { name: 'move-view' } : {})} />
 
         {/* From 768px this is what scrolls; it reaches 8px past its column each side so a focus ring at its edge is whole. */}
         <div data-lenis-prevent="" aria-busy={sessions === 'loading'} className="flex flex-col gap-32 md:-mx-8 md:min-h-0 md:flex-1 md:overflow-y-auto md:px-8">
           {inBag ? (
             <div data-book="in-bag" role="status" className="flex flex-col gap-16 rounded-s bg-surface-card py-16 pr-8 pl-16 md:flex-row md:items-center md:py-8">
               <p className="min-w-0 flex-1 text-copy-12 text-text-primary">{DAY_IN_BAG}</p>
-              {props.onViewBag ? (
-                <SecondaryButton onClick={props.onViewBag} className="w-full shrink-0 md:w-auto">
+              {booking?.onViewBag ? (
+                <SecondaryButton onClick={booking.onViewBag} className="w-full shrink-0 md:w-auto">
                   View your bag
                 </SecondaryButton>
               ) : null}
             </div>
           ) : none ? (
-            <p data-book="no-sessions" role="status" className="rounded-s bg-surface-card py-16 pr-8 pl-16 text-copy-12 text-text-primary md:py-8">
-              {sessions === 'failed' ? SESSIONS_NOT_READ : NO_SESSIONS}
-            </p>
+            <>
+              {movingCard}
+              <p data-book="no-sessions" role="status" className="rounded-s bg-surface-card py-16 pr-8 pl-16 text-copy-12 text-text-primary md:py-8">
+                {publicOnly ?? (sessions === 'failed' ? SESSIONS_NOT_READ : NO_SESSIONS)}
+              </p>
+            </>
           ) : (
             <>
               {/* Public's line is Copy 12 and Private's Copy 14, as drawn. It holds its place until the number is known. */}
               <p data-book="note" className={`shrink-0 text-text-muted-primary ${view === 'public' ? 'text-copy-12' : 'text-copy-14'}`}>
                 {most === null ? HELD : viewNote(view, most)}
               </p>
-              {view === 'private' && firstLength ? (
+              {movingCard}
+              {booking && view === 'private' && firstLength ? (
                 <Toggle
                   label="Length of session"
                   name="book-length"
                   value={String(length?.minutes ?? '')}
                   options={[firstLength, ...moreLengths]}
-                  onChange={(minutes) => props.onMinutes(Number(minutes))}
+                  onChange={(minutes) => booking.onMinutes(Number(minutes))}
                   className="shrink-0 self-start"
                 />
               ) : null}
               <ul data-book="session-list" className="flex shrink-0 flex-col gap-12 pb-32">
-                {sessions === 'loading'
-                  ? Array.from({ length: LOADING_ROWS }, (_, index) => <SessionRowLoading key={index} />)
-                  : shown.map((session) => (
+                {sessions === 'loading' ? Array.from({ length: LOADING_ROWS }, (_, index) => <SessionRowLoading key={index} moving={moving !== undefined} />) : null}
+                {moving ? read?.public.map((session) => <MoveSessionRow key={session.id} session={session} current={session.id === moving.current} people={moving.people} onMove={() => moving.onMove(session)} />) : null}
+                {booking
+                  ? shown.map((session) => (
                       <SessionRow
                         key={session.id}
                         session={session}
-                        people={people[session.id] ?? 1}
-                        onPeople={(to) => props.onPeople(session.id, to)}
-                        onBook={() => props.onBook(session)}
-                        asking={props.asking === session.id}
+                        people={booking.people[session.id] ?? 1}
+                        onPeople={(to) => booking.onPeople(session.id, to)}
+                        onBook={() => booking.onBook(session)}
+                        asking={booking.asking === session.id}
                       />
-                    ))}
+                    ))
+                  : null}
               </ul>
               {sessions === 'loading' ? <p className="sr-only" role="status">Loading sessions</p> : null}
             </>

@@ -186,6 +186,8 @@ export const customerBookingPlaceSchema = z.strictObject({
  * add-ons do, and isn't offered once the booking has as many people as one can (6 in a public session, 10 in a private).
  */
 export const customerBookingDetailSchema = customerBookingSchema.extend({
+  /** W92lmn (W92m): the session it is on, by the id the booking panel's day names it by: "Current" when a new time is chosen. */
+  sessionId: z.string(),
   places: z.array(customerBookingPlaceSchema),
   payments: z.array(customerBookingPaymentSchema),
   paidInAll: customerPaidInAllSchema,

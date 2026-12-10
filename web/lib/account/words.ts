@@ -155,11 +155,11 @@ export const ACCOUNT_CANCEL_COPY = {
   cancelEventBooking: 'Cancel event booking',
   /**
    * The note under a booking's buttons (CardFooter). Drawn: "You can move or cancel until 08:00 on Wednesday 11 November,
-   * 24 hours before your session. You can add add-ons until 06:00 on Thursday 12 November." Its move words wait for that
-   * press (W92m; WQ198): until then, not drawn, the cancel's alone. W92l: its second sentence is the add-ons' own
+   * 24 hours before your session. You can add add-ons until 06:00 on Thursday 12 November." W92m: where a move isn't
+   * offered (a private session), not drawn, the cancel's words alone. W92l: its second sentence is the add-ons' own
    * (ACCOUNT_BOOKING_CHANGE_COPY.addOnsUntil).
    */
-  bookingNote: (until: string): string => `You can cancel until ${until}, 24 hours before your session.`,
+  bookingNote: (until: string, move: boolean): string => `You can ${move ? 'move or cancel' : 'cancel'} until ${until}, 24 hours before your session.`,
   /**
    * The note under an event booking's buttons. Drawn: "You can cancel until 16:00 on Friday 25 December, 48 hours before
    * the event. £45.00 will be added to your store credit." Not drawn: a cut-off that is no whole number of hours before
@@ -977,8 +977,9 @@ export const ACCOUNT_CHANGE_PAY_COPY = {
 
 /**
  * W92lmn: the customer's own changes to a booking on its page, as Figma types them (02 Designs - Stage 1): Add add-ons
- * (W92l: the panel 1399:34483, the pay popup 1399:34508, the booking after 1399:34519, the toast 1180:24451). Add Guest
- * (WQ195) isn't drawn but for its button: its popup is the checkout's guest fields on the pay popup's surface (WQ245).
+ * (W92l: the panel 1399:34483, the pay popup 1399:34508, the booking after 1399:34519, the toast 1180:24451) and Move
+ * (W92m: the panel 1174:15819, on a phone 1177:20136; the popup 1135:10620, on a phone 1177:20372; the same toasts). Add
+ * Guest (WQ195) isn't drawn but for its button: its popup is the checkout's guest fields on the pay popup's surface (WQ245).
  * Words Figma doesn't give are marked "Not drawn" and listed in the W92lmn report (WQ139: drafts for Wayne). A refusal is
  * the Worker's own words (server/rules/customer/change-words.ts), shown as they come; money as WQ123 has it ("£3").
  */
@@ -1033,4 +1034,67 @@ export const ACCOUNT_BOOKING_CHANGE_COPY = {
   cancel: 'Cancel',
   /** The tick's, when it isn't ticked: the Worker's own (server/rules/orders/checkout-words.ts), held to it by a test. */
   confirmOver18: 'Please confirm everyone else is 18 or over.',
+
+  // --- Move: the card's button (1175:14194) and the toast.
+  moveBooking: 'Move Booking',
+  /** "Booking moved to Thursday 12 November, 08:00". */
+  moved: (when: string): string => `Booking moved to ${when}`,
+
+  // --- Move: choosing a new time (1174:15819; the card over the sessions 1174:13335).
+  /** Not drawn: the panel's name for a screen reader. */
+  movePanel: 'Choose a new time',
+  movingTitle: 'Moving your booking',
+  /**
+   * "Contrast Therapy - 08:00 - Thursday 12 November - 2 people. Choose a new public session. Your guests and add-ons move
+   * with it." Not drawn: its last sentence for a booking with guests alone, or add-ons alone; none with neither.
+   */
+  movingNotice: (booking: string, guests: boolean, addOns: boolean): string => {
+    const withIt = [...(guests ? ['guests'] : []), ...(addOns ? ['add-ons'] : [])]
+    return `${booking}. Choose a new public session.${withIt.length > 0 ? ` Your ${withIt.join(' and ')} move with it.` : ''}`
+  },
+  /** Not drawn: in the list's place on the toggle's Private side: only public sessions can be moved to (L-A19). */
+  movePublicOnly: 'You can only move to another public session.',
+
+  // --- Move: the popup (1135:10620).
+  moveTitle: 'Move booking',
+  from: 'From',
+  to: 'To',
+  people: 'People',
+  priceDifference: 'Price difference',
+  /** "£5 to pay". */
+  differenceToPay: (money: string): string => `${money} to pay`,
+  /** Not drawn (G10): a cheaper session, and one at the same price. */
+  differenceBack: (money: string): string => `${money} to your store credit`,
+  noDifference: 'None',
+  /**
+   * What becomes of the session credit their place was booked with (Q34, Q54). Drawn: a membership's, still covering it. The
+   * rest aren't: a pass's; a credit of their current membership in its place; one given back, or that has run out, since it
+   * can't be used for the new session and the place is paid for.
+   */
+  moveCredit: {
+    kept: { session: 'Your session credit still covers your place.', pass: 'Your session pass still covers your place.' },
+    current_membership: { session: 'A session credit from your current membership covers your place.', pass: 'A session credit from your current membership covers your place.' },
+    given_back: {
+      session: 'Your session credit can’t be used for this session, so it goes back to you and you pay for your place instead.',
+      pass: 'Your session pass can’t be used for this session, so the session goes back on your pass and you pay for your place instead.',
+    },
+    lost: {
+      session: 'Your session credit has expired, so it can’t be used for this session or given back. You pay for your place instead.',
+      pass: 'Your session pass has expired, so it can’t be used for this session or given back. You pay for your place instead.',
+    },
+  },
+  /** "We’ll email Jim the new time."; two or more (not drawn) named as a list is ("Jim and Ann"). */
+  emailNewTime: (names: string): string => `We’ll email ${names} the new time.`,
+  ifCheaper: 'If a new time is cheaper, the difference goes to your store credit.',
+  confirmAndPay: (amount: string): string => `Confirm and pay ${amount}`,
+  /** Not drawn (G10): the same button when there is nothing to pay. */
+  confirmMove: 'Confirm',
+  back: 'Back',
+  /** Not drawn: for a screen reader while the move is on its way (the button shows the loading ring). */
+  movingNow: 'Moving your booking',
+
+  // --- Move: paying for a dearer one (WQ240: the add-ons' pay popup; all Not drawn).
+  moveNote: 'Your booking moves to the new time once it’s paid for.',
+  /** The button when nothing is left for a card. */
+  movePay: 'Move booking',
 } as const

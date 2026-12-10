@@ -117,8 +117,8 @@ const summaryGaps = (card: HTMLElement): number[] => {
 // The list
 
 /**
- * Bookings, Upcoming (1060:7319): the heading, 16 on its line (W92f, WQ198: "Cancel a booking up to 24 hours before it
- * starts.", Figma's words without "Move or" until move is built); 32 on the tabs ("Upcoming (2)" chosen); 16 on the
+ * Bookings, Upcoming (1060:7319): the heading, 16 on its line ("Move or cancel a booking up to 24 hours before it
+ * starts.": Figma's words, whole since W92m, WQ198); 32 on the tabs ("Upcoming (2)" chosen); 16 on the
  * cards, 8 apart; 32 on New Booking. Each card is PurchaseCard Summary=yes: People, Waivers, Add-ons, Paid; Add to
  * calendar and View booking.
  */
@@ -128,7 +128,7 @@ export const Upcoming: Story = {
   play: async ({ canvas, canvasElement }) => {
     const heading = await canvas.findByRole('heading', { level: 1, name: 'Bookings' })
     await fontIn(heading)
-    const intro = canvas.getByText('Cancel a booking up to 24 hours before it starts.')
+    const intro = canvas.getByText('Move or cancel a booking up to 24 hours before it starts.')
     await expect(intro).toBe(canvasElement.querySelector('[data-page-intro] p'))
     await expect(gap(heading, intro)).toBe(16)
     const tabs = canvas.getByRole('radiogroup', { name: 'Bookings to show' })
@@ -322,8 +322,8 @@ export const Fault: Story = {
  * Booking detail, Upcoming (1060:7473): Back to Bookings, 32 on the card. The picture beside one column, 32 apart:
  * the title and its tag, the line of when, the arrival words; Who's coming (your place on a credit, Jim's waiver still
  * to come); Add-ons (ready on arrival); Payment (the card, the money and the credit beside it, WQ197, and the order).
- * Add to calendar, Cancel Booking (W92f) and View Order, in Figma's order; under them, 16 down, the note of when it can be
- * cancelled until (its move words wait for that press; Move is a later slice's). W92e: under Who's coming, 16 under its
+ * Add to calendar, Move Booking (W92m), Cancel Booking (W92f) and View Order, in Figma's order; under them, 16 down, the
+ * note of when it can be moved or cancelled until. W92e: under Who's coming, 16 under its
  * rows, the WaiverNote (its first sentence waits for the reminders, W92p) and 8 under it Resend waiver email. W92lmn: then
  * Add Guest, 16 under that, and Add Add-on 16 under the add-ons, each as wide as its words; the note says when add-ons
  * can be added until.
@@ -376,11 +376,14 @@ export const BookingUpcoming: Story = {
     await expect(Math.round(box(resend).left - box(card).left)).toBe(128)
     await expect(getComputedStyle(resend).textDecorationLine).toBe('underline')
     await expect(getComputedStyle(resend).color).toBe(getComputedStyle(waiverWords).color)
-    // W92f: Cancel Booking between the two (Figma 1060:7473); the note 16 under the buttons, in Copy 12 Text/Muted Primary.
+    // W92f, W92m: Move Booking and Cancel Booking between the two (Figma 1060:7473), 8 apart; the note 16 under the buttons,
+    // in Copy 12 Text/Muted Primary.
     const actions = card.querySelector('[data-detail-actions]') as HTMLElement
-    await expect([...actions.children].map((press) => press.textContent)).toEqual(['Add to calendar', 'Cancel Booking', 'View Order'])
+    const presses = [...actions.children] as HTMLElement[]
+    await expect(presses.map((press) => press.textContent)).toEqual(['Add to calendar', 'Move Booking', 'Cancel Booking', 'View Order'])
+    for (const [index, press] of presses.slice(1).entries()) await expect(Math.round(box(press).left - box(presses[index] as HTMLElement).right)).toBe(8)
     const changesNote = card.querySelector('[data-detail-note]') as HTMLElement
-    await expect(changesNote).toHaveTextContent(/^You can cancel until 08:00 on Wednesday 11 November, 24 hours before your session\. You can add add-ons until 06:00 on Thursday 12 November\.$/)
+    await expect(changesNote).toHaveTextContent(/^You can move or cancel until 08:00 on Wednesday 11 November, 24 hours before your session\. You can add add-ons until 06:00 on Thursday 12 November\.$/)
     await expect(gap(actions, changesNote)).toBe(16)
     await expect([getComputedStyle(changesNote).color, getComputedStyle(changesNote).fontSize]).toEqual([getComputedStyle(waiverWords).color, getComputedStyle(waiverWords).fontSize])
     await expect(Math.round(box(changesNote).left - box(card).left)).toBe(128)
@@ -391,9 +394,6 @@ export const BookingUpcoming: Story = {
       await expect(Math.round(box(press).left - box(card).left)).toBe(128)
       await expect(box(press).width).toBeLessThan(200)
     }
-    // Move is drawn too (W92m's).
-    await expect(canvas.queryByRole('button', { name: /move/i })).toBeNull()
-    await expect(canvas.queryByText(/you can move/i)).toBeNull()
   },
 }
 
@@ -404,13 +404,14 @@ export const BookingNothingOnSale: Story = {
   play: async ({ canvas, canvasElement }) => {
     await expect(await canvas.findByRole('button', { name: 'Add Guest' })).toBeVisible()
     await expect(canvas.queryByRole('button', { name: 'Add Add-on' })).toBeNull()
-    await expect(canvasElement.querySelector('[data-detail-note]')).toHaveTextContent(/^You can cancel until 08:00 on Wednesday 11 November, 24 hours before your session\.$/)
+    await expect(canvasElement.querySelector('[data-detail-note]')).toHaveTextContent(/^You can move or cancel until 08:00 on Wednesday 11 November, 24 hours before your session\.$/)
   },
 }
 
 /**
  * Not drawn (the W92k review's item 4): a payment for the booking is still being confirmed. Nothing can be changed until it
- * is done: no Cancel Booking, Add Guest or Add Add-on, and the note says why, alone. The waiver email can still be sent.
+ * is done: no Move Booking, Cancel Booking, Add Guest or Add Add-on, and the note says why, alone. The waiver email can
+ * still be sent.
  */
 export const BookingPaymentOpen: Story = {
   name: 'Booking, a payment being confirmed (not drawn)',
@@ -568,12 +569,15 @@ export const BookingUpcomingMobile: Story = {
     await expect(Math.round(box(overview).left - box(picture).right)).toBe(16)
     await expect(Math.round(box(people).left - box(card).left)).toBe(16)
     await expect(Math.round(box(people).top - Math.max(box(picture).bottom, box(overview).bottom))).toBe(16)
-    const [calendar, cancel, order] = [canvas.getByRole('button', { name: 'Add to calendar' }), canvas.getByRole('button', { name: 'Cancel Booking' }), canvas.getByRole('link', { name: 'View Order' })]
-    await expect([gap(calendar, cancel), gap(cancel, order)]).toEqual([8, 8])
-    for (const press of [calendar, cancel, order]) await expect(Math.round(box(press).width)).toBe(Math.round(box(card).width) - 32)
+    const [calendar, move, cancel, order] = [
+      ...['Add to calendar', 'Move Booking', 'Cancel Booking'].map((name) => canvas.getByRole('button', { name })),
+      canvas.getByRole('link', { name: 'View Order' }),
+    ] as [HTMLElement, HTMLElement, HTMLElement, HTMLElement]
+    await expect([gap(calendar, move), gap(move, cancel), gap(cancel, order)]).toEqual([8, 8, 8])
+    for (const press of [calendar, move, cancel, order]) await expect(Math.round(box(press).width)).toBe(Math.round(box(card).width) - 32)
     // W92f: the note 16 under the buttons, the card's width less its padding.
     const note = card.querySelector('[data-detail-note]') as HTMLElement
-    await expect(note).toHaveTextContent(/^You can cancel until 08:00 on Wednesday 11 November, 24 hours before your session\. You can add add-ons until 06:00 on Thursday 12 November\.$/)
+    await expect(note).toHaveTextContent(/^You can move or cancel until 08:00 on Wednesday 11 November, 24 hours before your session\. You can add add-ons until 06:00 on Thursday 12 November\.$/)
     await expect(gap(order, note)).toBe(16)
     // W92lmn: Add Guest and Add Add-on as wide as their words, at the sections' left, as drawn.
     for (const name of ['Add Guest', 'Add Add-on']) {
@@ -586,8 +590,8 @@ export const BookingUpcomingMobile: Story = {
 }
 
 /**
- * W92fg2 (WQ218, not drawn): less than 24 hours to go, and nothing else stopping a cancel. Cancel Booking is no longer
- * there; in its note's place (16 under the buttons, Copy 12 Text/Muted Primary, as "You can cancel until …") the words
+ * W92fg2 (WQ218, not drawn): less than 24 hours to go, and nothing else stopping a cancel. Cancel Booking (and, W92m,
+ * Move Booking) is no longer there; in its note's place (16 under the buttons, Copy 12 Text/Muted Primary) the words
  * say it can no longer be cancelled online, "contact us" a link to the Contact page (Link 12, the words' colour,
  * underlined). Its guest still has a waiver to sign: that part stays. W92lmn: so do Add Guest and Add Add-on (up to 2
  * hours before), and the note's words about add-ons follow.

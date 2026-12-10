@@ -131,7 +131,7 @@ const gone = async (place: HTMLElement) => waitFor(() => expect(getComputedStyle
 const sectionOf = (canvasElement: HTMLElement, key: string): HTMLElement => canvasElement.querySelector(`[data-detail-section="${key}"]`) as HTMLElement
 const noteOf = (canvasElement: HTMLElement): string | null => canvasElement.querySelector('[data-detail-note]')?.textContent ?? null
 
-const WHOLE_NOTE = 'You can cancel until 08:00 on Wednesday 11 November, 24 hours before your session. You can add add-ons until 06:00 on Thursday 12 November.'
+const WHOLE_NOTE = 'You can move or cancel until 08:00 on Wednesday 11 November, 24 hours before your session. You can add add-ons until 06:00 on Thursday 12 November.'
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The panel

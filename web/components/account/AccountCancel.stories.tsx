@@ -481,7 +481,7 @@ export const BookingInside24HoursMobile: Story = {
   },
 }
 
-/** A card payment for the booking still going through: the Worker's words. The page still offers Cancel. Left open. */
+/** A card payment for the booking still going through: the Worker's words. The page still offers Cancel (and Move). Left open. */
 export const BookingPaymentOpen: Story = {
   name: 'Booking, refused: a payment going through',
   ...bookingPage(),
@@ -491,7 +491,7 @@ export const BookingPaymentOpen: Story = {
     await expect(within(popup).getByRole('status')).toHaveTextContent(BOOKING_PAYMENT_OPEN.blocked?.message ?? '')
     await expect(buttonsOf(popup)).toEqual(['Keep booking'])
     await waitFor(() => expect(READ_BOOKING).toHaveBeenCalledTimes(2))
-    await expect(actionsOf(canvasElement)).toEqual(['Add to calendar', 'Cancel Booking', 'View Order'])
+    await expect(actionsOf(canvasElement)).toEqual(['Add to calendar', 'Move Booking', 'Cancel Booking', 'View Order'])
   },
 }
 

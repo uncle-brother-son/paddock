@@ -6,11 +6,14 @@
  *
  * Figma lets a figure wrap when the line is tight (Event booking, Upcoming, on a phone: "£20" over ".00"); here a figure
  * never wraps: the note moves under the name instead, 8px down, and wraps itself when it is longer than the line.
+ *
+ * W92m: `wraps`, a row whose value is words and not a figure (the move's "From": "08:00 - Thursday 12 November - Off-Peak"):
+ * they wrap where the line is too short for them, and the name, a word or two, doesn't.
  */
-export function DetailRow({ label, status, value }: { label: string; status: string | null; value: string | null }) {
+export function DetailRow({ label, status, value, wraps = false }: { label: string; status: string | null; value: string | null; wraps?: boolean }) {
   return (
     <li data-detail-row="" className="flex items-start gap-8">
-      <span className="flex min-w-0 flex-1 flex-wrap gap-8">
+      <span className={`flex gap-8 ${wraps ? 'shrink-0' : 'min-w-0 flex-1 flex-wrap'}`}>
         <span className="min-w-0 text-copy-12 text-text-primary">{label}</span>
         {status ? (
           <>
@@ -19,7 +22,7 @@ export function DetailRow({ label, status, value }: { label: string; status: str
           </>
         ) : null}
       </span>
-      {value ? <span className="shrink-0 text-right text-copy-12 whitespace-nowrap text-text-muted-primary">{value}</span> : null}
+      {value ? <span className={`text-right text-copy-12 text-text-muted-primary ${wraps ? 'min-w-0 flex-1' : 'shrink-0 whitespace-nowrap'}`}>{value}</span> : null}
     </li>
   )
 }

@@ -30,6 +30,8 @@ export const UPCOMING_BOOKING: CustomerBookingDetail = {
   tag: 'upcoming',
   payBy: null,
   calendar: calendar('booking-booking-1', 'Contrast Therapy', '2026-11-12T08:00:00+00:00', '2026-11-12T09:00:00+00:00'),
+  // W92m: that day's 08:00 as the booking panel's samples name it (sample-book.ts, samplePublic).
+  sessionId: 'public-2026-11-12-08:00',
   // W92e: Jim still to sign, with an email, before the session: Resend waiver email shows on his note.
   places: [
     { holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '15.00', paidBy: 'membership_credit', waiverSigned: true, guestId: 'guest-1', resendWaiver: false },
@@ -59,6 +61,7 @@ export const SECOND_BOOKING: CustomerBookingDetail = {
   addons: [{ name: 'One Towel Hire', sanityAddonId: 'addon-towel', quantity: 2, price: '6.00', credit: false, ready: false }],
   paid: { money: '231.00', credits: 0 },
   calendar: calendar('booking-booking-2', 'Contrast Therapy', '2026-11-20T18:00:00+00:00', '2026-11-20T19:30:00+00:00'),
+  sessionId: 'public-2026-11-20-18:00',
 }
 
 /** Past (Booking detail, Past 1122:14962: 29 October; Jim has signed; the towel has no note). */
@@ -161,6 +164,7 @@ export const PAYMENT_NEEDED_BOOKING: CustomerBookingDetail = {
   tag: 'payment_needed',
   payBy: '2026-11-12T12:00:00+00:00',
   calendar: calendar('booking-booking-5', 'Contrast Therapy', '2026-11-15T10:00:00+00:00', '2026-11-15T11:00:00+00:00'),
+  sessionId: 'public-2026-11-15-10:00',
   places: [{ holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '15.00', paidBy: 'membership_credit', waiverSigned: true, guestId: 'guest-8', resendWaiver: false }],
   payments: [{ orderId: 'order-5', orderNumber: 'PAD-10490', change: null, amount: '0.00', paidWith: [], card: null, sessionCredits: 1, addOnCredits: 0, addOnsOnly: false }],
   paidInAll: { amount: '0.00', sessionCredits: 1, addOnCredits: 0 },

@@ -44,7 +44,7 @@ export const orderAddress = (orderId: string): string => `${SECTION_PAGES.orders
 /** Whether a figure is more than nothing, asked of its digits: the site does no sums on money. */
 export const someMoney = (money: string): boolean => /[1-9]/.test(money)
 
-const joined = (parts: Array<string | null>): string => parts.filter((part): part is string => Boolean(part)).join(' - ')
+export const joined = (parts: Array<string | null>): string => parts.filter((part): part is string => Boolean(part)).join(' - ')
 
 const kindOf = (type: CustomerBooking['type']): string | null => (type === 'public' ? COPY.publicKind : type === 'private' ? COPY.privateKind : null)
 

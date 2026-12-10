@@ -640,6 +640,8 @@ describe('where it can be moved to (L-A19): any public session the website sells
     await run('promo', async (context) => {
       const bookingId = await booked(context, ID.customer, { booking: paidSeat([sam]), promoCode: PROMO.percent, ...onCard })
       await bothRefuse(context, bookingId, conflict('promo_discounted_booking', WORDS.movePromo))
+      // So their page never offers it: the refusal is for a page read before this.
+      expect((await readBooking(bookingId)).offers).toEqual({ move: false, cancel: true, addOns: true, addGuest: true })
     })
   })
 })
@@ -953,11 +955,13 @@ describe('the booking’s page after a move, and while one is waiting (the W92k 
   it('says a payment is waiting and offers nothing until it settles', async () => {
     await run('page-waiting', async (context) => {
       const bookingId = await samsSeat(context)
+      // The session it is on, by its own id: the page marks it "Current" when a new time is chosen.
+      expect((await readBooking(bookingId)).sessionId).toBe(ID.session)
       const payment = paymentOf(await moves(bookingId, ID.peakSession))
       expect(await readBooking(bookingId)).toMatchObject({ paymentOpen: true, offers: { move: false, cancel: false, addOns: false, addGuest: false } })
       context.stripe.confirmCardPayment(payment.paymentIntentId)
       await finishPayment(payment.pendingId)
-      expect(await readBooking(bookingId)).toMatchObject({ paymentOpen: false, offers: { move: true }, startsAt: '2026-11-14T18:00:00+00:00', paid: { money: '25.50' } })
+      expect(await readBooking(bookingId)).toMatchObject({ paymentOpen: false, offers: { move: true }, sessionId: ID.peakSession, startsAt: '2026-11-14T18:00:00+00:00', paid: { money: '25.50' } })
     })
   })
 

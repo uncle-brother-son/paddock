@@ -50,8 +50,8 @@ export type CancelView = {
   guests: CancelGuest[]
 }
 
-/** The places of guests (never the booker's own) with an address. */
-const guestsOf = (places: ReadonlyArray<{ holder: boolean; name: string; email: string | null }>): CancelGuest[] =>
+/** The places of guests (never the booker's own) with an address. W92m: whom a move emails its new time to, too. */
+export const guestsOf = (places: ReadonlyArray<{ holder: boolean; name: string; email: string | null }>): CancelGuest[] =>
   places.flatMap((place) => (!place.holder && place.email && place.email.trim() !== '' ? [{ firstName: firstNameOf(place.name), email: place.email }] : []))
 
 /**
@@ -108,8 +108,9 @@ const closedNote = (note: { before: string; link: string; after: string }): Note
 ]
 
 /**
- * A session booking's note under its buttons, while cancel is offered: "You can cancel until 08:00 on Wednesday 11
- * November, 24 hours before your session." W92fg2 (WQ218, not drawn): once only its 24 hours stop it (the Worker's
+ * A session booking's note under its buttons, while cancel is offered: "You can move or cancel until 08:00 on Wednesday
+ * 11 November, 24 hours before your session." (W92m: the cancel alone, not drawn, where a move isn't offered: a private
+ * session.) W92fg2 (WQ218, not drawn): once only its 24 hours stop it (the Worker's
  * `cancelClosed`), "It’s less than 24 hours until your session, so it can no longer be cancelled online. Please contact
  * us if you need help." Nothing otherwise, nor while the press isn't built.
  *
@@ -122,7 +123,7 @@ export function bookingNoteOf(booking: CustomerBookingDetail, presses: AccountPr
   // A payment can be open on a booking that is over or cancelled too, where there is no change to wait for.
   if (booking.paymentOpen && (booking.tag === 'upcoming' || booking.tag === 'payment_needed')) return plainNote(CHANGES.paymentOpen)
   const cancel = booking.offers.cancel
-    ? plainNote(WORDS.bookingNote(atLine(booking.cutoffs.moveOrCancel)))
+    ? plainNote(WORDS.bookingNote(atLine(booking.cutoffs.moveOrCancel), presses.move && booking.offers.move))
     : booking.cancelClosed === 'within_24_hours'
       ? closedNote(WORDS.bookingClosedNote)
       : null

@@ -10,6 +10,11 @@ type SessionsHeaderProps = {
   day: string | null
   view: BookView
   onView: (view: BookView) => void
+  /**
+   * W92m: the toggle's radio group, by a name of its own on the page. The booking panel, once opened, stays drawn under
+   * the account's Move panel, and two groups of one name would be one group: choosing in one would clear the other's.
+   */
+  name?: string
 }
 
 /**
@@ -17,7 +22,7 @@ type SessionsHeaderProps = {
  * Private toggle at its right. The toggle goes beneath the heading wherever the two don't fit on a line (Figma's
  * SessionsHeader wraps, 16px between its lines).
  */
-export function SessionsHeader({ day, view, onView }: SessionsHeaderProps) {
+export function SessionsHeader({ day, view, onView, name = 'book-view' }: SessionsHeaderProps) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-12 gap-y-16">
       {/* The heading names the day once one is chosen (WQ65: the first with a session to book), and its place is held until then. */}
@@ -30,7 +35,7 @@ export function SessionsHeader({ day, view, onView }: SessionsHeaderProps) {
       )}
       <Toggle
         label="Kind of session"
-        name="book-view"
+        name={name}
         value={view}
         options={[
           { value: 'public', label: 'Public' },

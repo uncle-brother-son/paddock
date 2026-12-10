@@ -8,7 +8,7 @@ import { useAccount } from '@/components/frame/useAccount'
 import { Overlay } from '@/components/ui/media/Overlay'
 import { usePopup } from '@/components/ui/usePopup'
 import { useTurnstile } from '@/components/modules/checkout/useTurnstile'
-import { BOOK_READS, type BookingDays, type BookReads, type DaySessions, type PrivateSession, type PublicSession } from '@/lib/book/api'
+import { BOOK_READS, type BookingDays, type BookReads, type PrivateSession, type PublicSession } from '@/lib/book/api'
 import { bookingSummary, chosenSession, londonToday, monthOf, sessionPicture, type BookAddOn, type BookView, type ChosenSession, type SessionPictures } from '@/lib/book/book'
 import { BOOK_NOW_WORDS, bookNowWay, confirmationAddress, placeBookNow, type BookNowDeps } from '@/lib/book/book-now'
 import type { CustomerOrderInput } from '@/contracts/website-order'
@@ -19,8 +19,9 @@ import { askBagQuote } from '@/lib/shop/bag-quote'
 import { signedInLogin } from '@/lib/sign-in/supabase'
 
 import { BookAddOns } from './BookAddOns'
-import { BookSessions, type DayRead } from './BookSessions'
+import { BookSessions } from './BookSessions'
 import { STEP_ROW } from './columns'
+import { useDaySessions } from './useDaySessions'
 
 /**
  * W87: a booking line of the bag the panel is opened for, from the bag's "Edit add-ons" (`start: 'add-ons'`) or
@@ -82,10 +83,6 @@ function BookFlow({ addOns, sessionPictures, reads, bookNow, today, editing, day
   // every day from today on can be chosen and a day with none says so itself.
   const [opening, setOpening] = useState<BookingDays | null>(null)
   const [day, setDay] = useState<string | null>(editDay)
-  // The last day read. A day is read again when Book is refused and on Change (`turn`); what it showed stays until the new answer.
-  const [read, setRead] = useState<{ day: string; sessions: DaySessions | null } | null>(null)
-  const [turn, setTurn] = useState(0)
-  const [mostPeople, setMostPeople] = useState<DaySessions['mostPeople'] | null>(null)
   const [people, setPeople] = useState<Readonly<Record<string, number>>>(edit ? { [edit.line.session]: edit.line.people } : {})
   const [asking, setAsking] = useState<string | null>(null)
   const [chosen, setChosen] = useState<ChosenSession | null>(null)
@@ -128,17 +125,8 @@ function BookFlow({ addOns, sessionPictures, reads, bookNow, today, editing, day
     return () => stop.abort()
   }, [edit, reads])
 
-  // The day's sessions, each time a day is chosen and each time it is asked for again.
-  useEffect(() => {
-    if (!day) return
-    const stop = new AbortController()
-    void reads.sessions(day, stop.signal).then((sessions) => {
-      if (stop.signal.aborted) return
-      setRead({ day, sessions })
-      if (sessions) setMostPeople(sessions.mostPeople)
-    })
-    return () => stop.abort()
-  }, [reads, day, turn])
+  // The day's sessions, each time a day is chosen, and again when Book is refused and on Change (`again`).
+  const { sessions, mostPeople, again } = useDaySessions(reads, day)
 
   // On a change of step focus goes to the step's start: "Your booking", or back to the session that was booked.
   useEffect(() => {
@@ -151,7 +139,6 @@ function BookFlow({ addOns, sessionPictures, reads, bookNow, today, editing, day
   // How far the calendar goes: the month of the last day sessions are made for (W77a's `lastDay`).
   const lastDay = opening ? opening.lastDay : null
   const lastMonth = lastDay && monthOf(lastDay) > thisMonth ? monthOf(lastDay) : thisMonth
-  const sessions: DayRead = !day || !read || read.day !== day ? 'loading' : (read.sessions ?? 'failed')
 
   const book = (session: PublicSession | PrivateSession) => {
     if (asking) return
@@ -167,7 +154,7 @@ function BookFlow({ addOns, sessionPictures, reads, bookNow, today, editing, day
         return
       }
       // It can't be booked for that many now (full, closed, or fewer spaces): the day is read again and shows why.
-      setTurn((now) => now + 1)
+      again()
     })
   }
 
@@ -261,7 +248,7 @@ function BookFlow({ addOns, sessionPictures, reads, bookNow, today, editing, day
           summary={bookingSummary(chosen, addOns, quantities)}
           onChange={() => {
             // Back to the sessions with the day and the people kept; the day is read again, since spaces are never held.
-            setTurn((now) => now + 1)
+            again()
             setStep('sessions')
           }}
           onAddToBag={toBag}
@@ -350,8 +337,9 @@ const CLOSING = 'duration-long'
  * The booking panel (W77; WQ64-WQ66; Figma "BookingPanel", 1174:13346, over a page 931:10453 and 1399:30343): a Dark
  * panel 12px inside every edge of the window over Wayne's Overlay, with Close at its top right (Figma's MenuButton:
  * 12px in from 768px, 24px down and 16px in on a phone). It holds two steps: the sessions (a calendar, and a day's
- * sessions to book), then the add-ons with "Your booking". For a visitor who isn't signed in; the member's, booked
- * and move states wait for the account (see BookSessions and BookingSummary). W87: a day with a session in the bag
+ * sessions to book), then the add-ons with "Your booking". For a visitor who isn't signed in; the member's and booked
+ * states wait for the account (see BookSessions and BookingSummary), and moving a booking is the account's own panel,
+ * with the same sessions step (W92m: components/account/MovePanel.tsx). W87: a day with a session in the bag
  * shows Day=in bag (WQ116), and the bag's "Edit add-ons" and "Choose another time" open it for that bag line.
  *
  * It slides straight up from below the window, with no fade of its own, while the shade fades in behind it, and

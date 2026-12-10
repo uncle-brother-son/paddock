@@ -5857,6 +5857,9 @@ route and again by the rule.
   them: a refused row would end the change it is written in, one already paid for included.
 - **While its payment is waiting** the booking read (`customer/account-bookings.ts`) says `paymentOpen`, by the staff
   page's own test, and offers nothing.
+- **The session it is on** is in that read too (`sessionId`): the page marks it "Current" when a new time is chosen.
+- **A booking that never moves online isn't offered a move** there: a private one, and one a discount code took money off
+  (`promoOnBooking`, the move's own check).
 - **What its order says.** The order holds the card's money only, as a desk payment's does, so a refund counts each part
   once. What store credit and a gift card paid is on the change's record, and the order page, the confirmation email and
   the booking's payments read it from there (`orders/order-view.ts`, `CHANGE_STORE_CREDIT_SQL`, `CHANGE_GIFT_CARD_SQL`; a

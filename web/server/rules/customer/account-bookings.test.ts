@@ -288,6 +288,9 @@ describe('W92a: GET bookings and GET bookings/:id', () => {
     expect(detail.storeCreditBack).toBeNull()
     expect(detail.cutoffs).toEqual({ moveOrCancel: '2026-11-11T08:00:00+00:00', addOns: '2026-11-12T06:00:00+00:00' })
     expect(detail.offers).toEqual({ move: true, cancel: true, addOns: true, addGuest: true })
+    // W92lmn: the session it is on, by the id the booking panel's day names it by ("Current" when a new time is chosen).
+    const [held] = await db.query<{ session_id: string }>('SELECT session_id FROM bookings WHERE id = $1', [upcoming])
+    expect(detail.sessionId).toBe(held?.session_id)
     expect(customerBookingDetailSchema.safeParse(detail).success).toBe(true)
   })
 
@@ -349,6 +352,22 @@ describe('W92a: GET bookings and GET bookings/:id', () => {
     expect(data(await bookingAs(paymentNeeded, SAM)).offers).toEqual({ move: false, cancel: false, addOns: false, addGuest: false })
     const hire = data(await bookingAs(privately, SAM))
     expect([hire.type, hire.offers]).toEqual(['private', { move: false, cancel: true, addOns: true, addGuest: true }])
+  })
+
+  it('W92lmn: a booking a discount code took money off is never offered a move, as the move refuses it (by the line the code was for, or any code on an order that kept no shares); the rest still is', async () => {
+    /** Kit's booking at 10:00 on a day in January and a T-shirt, on one order: its code, and what that took off each. */
+    const boughtWith = async (day: string, promoCode: string | null, offTheSeat: string, offTheShirt: string) => {
+      const id = await booking(kit, `2027-01-${day}T10:00:00`, [{ name: 'Kit Other' }], { price_paid: '20.00' })
+      const orderId = await order(kit, { order_total: '40.00', payment_method: 'card', promo_code: promoCode })
+      await line(orderId, { item_type: 'booking', booking_id: id, unit_price: '20.00', line_total: '20.00', discount_amount: offTheSeat })
+      await line(orderId, { item_type: 'product', unit_price: '20.00', line_total: '20.00', discount_amount: offTheShirt })
+      return data(await bookingAs(id, KIT)).offers
+    }
+    const everything = { move: true, cancel: true, addOns: true, addGuest: true }
+    expect(await boughtWith('11', null, '0.00', '0.00')).toEqual(everything)
+    expect(await boughtWith('12', 'SHIRT10', '0.00', '2.00')).toEqual(everything)
+    expect(await boughtWith('13', 'SEAT10', '2.00', '0.00')).toEqual({ ...everything, move: false })
+    expect(await boughtWith('14', 'OLD10', '0.00', '0.00')).toEqual({ ...everything, move: false })
   })
 
   it('W92lmn (WQ195): Add Guest goes once the booking has as many people as one can: 6 in a public session, 10 in a private', async () => {

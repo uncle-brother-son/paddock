@@ -27,7 +27,8 @@
 // L-A3 and L-A19: the cut-offs are the real moments 24 and 2 hours before the session's real start (across a clock
 // change too), written in London. What the page may offer now (`offers`) is the first cut, by the website cancel's own
 // 24-hour test (startsWithinRealHours, as bookings/cancel.ts); each change's own rule decides again under the booking's
-// lock when it is pressed, with its own words. An event booking's cancel is offered by the event's own rule (Q43:
+// lock when it is pressed, with its own words. W92lmn: a booking a discount code took money off never moves (bookings/move.ts),
+// so its move isn't offered either, as a private booking's isn't. An event booking's cancel is offered by the event's own rule (Q43:
 // event_cancellation_quote, the function the cancel itself asks), whole booking only (WQ196).
 //
 // W92f (the W92a report's 9): a cancelled booking's page says what came back with its cancel (`cameBack`: store credit
@@ -44,7 +45,8 @@
 // settles. Add Guest (WQ195) is offered beside the add-ons, and both close by the changes' own hours (customer-change.ts).
 // A booking's payments also list a move, or a Payment needed booking's payment, that wrote no order (nothing on a card),
 // and the read says what cheaper moves have put on store credit (`storeCreditBack`), so its figures still add up once the
-// booking has been changed.
+// booking has been changed. The page names the session it is on (`sessionId`), so it can be marked among the day's sessions
+// when a new time is chosen.
 import 'server-only'
 import type { CustomerBooking, CustomerBookingDetail, CustomerBookingsOutput, CustomerEventBooking, CustomerEventBookingDetail, CustomerEventBookingsOutput } from '@/contracts'
 import type { Queryable } from '@/server/db'
@@ -52,6 +54,7 @@ import { ApiError } from '@/server/http/errors'
 import { isUuid } from '@/server/rules/admin/locks'
 import { addonLinesOfBookings, getBookingDetail, getBookingRow, guestsOfBookings, listBookings, type BookingReader } from '@/server/rules/bookings/admin'
 import { CHANGE_CLOSES_HOURS } from '@/server/rules/bookings/customer-change'
+import { promoOnBooking } from '@/server/rules/bookings/move'
 import { BOOKING_CANCELLED, BOOKING_CANCELLED_CREDIT, BOOKING_MOVED } from '@/server/rules/bookings/refunds'
 import { EXTRA_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
 import { MAX_GUESTS_PER_PRIVATE_BOOKING, MAX_GUESTS_PER_PUBLIC_BOOKING } from '@/server/rules/orders/guest-validation'
@@ -429,13 +432,14 @@ export async function readCustomerBooking(db: Queryable, bookingId: string, cust
   const cancelClosed = booking.tag === 'upcoming' && open && !before(MOVE_OR_CANCEL_HOURS) ? 'within_24_hours' : null
   return {
     ...booking,
+    sessionId: row.session_id,
     places,
     payments,
     paidInAll: paidInAllOf(payments),
     storeCreditBack,
     cutoffs: { moveOrCancel: facts.move_or_cancel_until, addOns: facts.add_ons_until },
     offers: {
-      move: before(MOVE_OR_CANCEL_HOURS) && booking.type === 'public',
+      move: before(MOVE_OR_CANCEL_HOURS) && booking.type === 'public' && !(await promoOnBooking(db, booking.bookingId)),
       cancel: before(MOVE_OR_CANCEL_HOURS),
       addOns: before(ADD_ONS_HOURS),
       addGuest: before(CHANGE_CLOSES_HOURS.add_guest) && booking.people < mostPeople,

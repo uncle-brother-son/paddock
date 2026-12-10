@@ -1,8 +1,8 @@
 // WQ198 (4 Dec, a W92a follow-up): which of the account's change presses are built. Until a press is, the words that
 // offer it stay hidden: the Bookings intro ("Move or cancel a booking up to 24 hours before it starts.") and the Events
 // intro's cancel sentence ("Cancel before each event’s cut-off for store credit."). W92f (cancel online, bookings and
-// events) turns `cancel` on; W92m (move a booking), after it, `move`. The words follow (lib/account/words.ts); each
-// press itself is still its slice's to build.
+// events) turned `cancel` on, and W92m (move a booking) `move`. The words follow (lib/account/words.ts); each press
+// itself is still its slice's to build.
 
 //
 // W92d: the Dashboard's AttentionCards follow the same rule (each card shows its words; its button only once its press
@@ -15,10 +15,11 @@ export type AccountPresses = { cancel: boolean; move: boolean; payBooking: boole
 
 /**
  * W92f: cancel is built (bookings and event bookings, whole booking; the Worker's `customer_cancels` kind still decides).
- * W92lmn: Add Add-on (W92l) and Add Guest (WQ195) are built, on the booking's own page; the Worker's `website_flows`
- * kind, with staff's `booking_changes`, still decides: switched off, the Worker says so in its words when one is opened.
+ * W92lmn: Add Add-on (W92l), Add Guest (WQ195) and Move Booking (W92m) are built, on the booking's own page; the Worker's
+ * `website_flows` kind, with staff's `booking_changes`, still decides: switched off, the Worker says so in its words when
+ * one is opened.
  */
-export const ACCOUNT_PRESSES: AccountPresses = { cancel: true, move: false, payBooking: false, addOns: true, addGuest: true }
+export const ACCOUNT_PRESSES: AccountPresses = { cancel: true, move: true, payBooking: false, addOns: true, addGuest: true }
 
 /**
  * W92c: the Membership page's presses, drawn on MembershipCard (1104:19510) and built later: Cancel membership and Keep
