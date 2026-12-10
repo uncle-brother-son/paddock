@@ -19,7 +19,8 @@ import { CHANGE_CONFIRMING, CHANGE_NOT_PAID, CHANGE_PAID, CHANGE_PAY_QUOTES, CHA
 import { FULL_SECTIONS } from './sample-dashboard'
 
 // W92k (WQ240, WQ241, WQ245): the one step that pays for a change to a booking in the browser (ChangePayPopup), which
-// W92l to W92n's changes share: add-ons, a dearer move, a booking still waiting for its payment. No page opens it yet.
+// W92l to W92n's changes share: add-ons, a dearer move, a booking still waiting for its payment. The changes themselves,
+// from a booking's page to the booking after, have stories of their own (AccountAddOns, AccountAddGuest).
 // Figma draws the add-ons' popup with the saved card chosen (02 Designs - Stage 1: AddOnsPayModal 1399:34508), on a wide
 // window only. Every other state is built from the nearest drawn pattern, the checkout's own rows, and marked "not drawn".
 //
@@ -222,7 +223,7 @@ function ChangePage({ title, change, lines }: StoryChange) {
   const [calls] = useState<Calls>(() => ({
     quote: async (login, ask) => {
       const read = await QUOTE_CALL(login, ask)
-      return read.kind === 'done' ? done({ lines, pay: read.answer }) : read
+      return read.kind === 'done' ? done({ lines, pay: read.answer, agreed: null }) : read
     },
     pay: PAY_CALL,
     finish: FINISH_CALL,
@@ -737,6 +738,8 @@ export const NotConfirmed: Story = {
     await expect(cardWordsOf(popup)).toBeNull()
     await expect(world.stripe.asked).toEqual(['saved card payment'])
     await waitFor(() => expect(button(popup, 'Pay £15')).not.toHaveAttribute('aria-busy'))
+    // Answered, so another way to pay can be chosen.
+    await expect((partOf(popup, 'methods') as HTMLElement).inert).toBe(false)
   },
 }
 
@@ -772,8 +775,9 @@ export const StillConfirming: Story = {
 
 /**
  * The press got no answer: the change may have been made, so the words never say it wasn't, and the page reads the
- * booking again. Pressed again it goes under the same key and is answered with what the Worker did: one change, one
- * payment.
+ * booking again. Until it is answered it is the only press that can be sent: nothing in the ways to pay can be changed,
+ * which would make a new press of it. Pressed again it goes under the same key and is answered with what the Worker did:
+ * one change, one payment.
  */
 export const NoAnswer: Story = {
   name: 'No answer, then pressed again: one change, one payment (not drawn)',
@@ -787,6 +791,8 @@ export const NoAnswer: Story = {
     await expect(world.stripe.asked).toEqual([])
     // The figures aren't asked for again: the change may be held, and the Worker would refuse it.
     await expect(QUOTE_CALL).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(button(popup, 'Pay £15')).not.toHaveAttribute('aria-busy'))
+    await expect((partOf(popup, 'methods') as HTMLElement).inert).toBe(true)
 
     await userEvent.click(button(popup, 'Pay £15'))
     await paidAndGone(canvasElement, popup, 'Paid 15.00')

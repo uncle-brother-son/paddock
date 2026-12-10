@@ -11,10 +11,14 @@
 // membership (a membership cancelling) by `keepMembership` (W92g: built). A pass expiring has Book a Session, a link
 // that is there now.
 
-export type AccountPresses = { cancel: boolean; move: boolean; payBooking: boolean }
+export type AccountPresses = { cancel: boolean; move: boolean; payBooking: boolean; addOns: boolean; addGuest: boolean }
 
-/** W92f: cancel is built (bookings and event bookings, whole booking; the Worker's `customer_cancels` kind still decides). */
-export const ACCOUNT_PRESSES: AccountPresses = { cancel: true, move: false, payBooking: false }
+/**
+ * W92f: cancel is built (bookings and event bookings, whole booking; the Worker's `customer_cancels` kind still decides).
+ * W92lmn: Add Add-on (W92l) and Add Guest (WQ195) are built, on the booking's own page; the Worker's `website_flows`
+ * kind, with staff's `booking_changes`, still decides: switched off, the Worker says so in its words when one is opened.
+ */
+export const ACCOUNT_PRESSES: AccountPresses = { cancel: true, move: false, payBooking: false, addOns: true, addGuest: true }
 
 /**
  * W92c: the Membership page's presses, drawn on MembershipCard (1104:19510) and built later: Cancel membership and Keep

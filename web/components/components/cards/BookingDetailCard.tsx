@@ -26,7 +26,8 @@ import { PurchasePicture } from './PurchaseCard'
  * the section's column, 16px under its rows (`under`, by the section's key), with no other change to the card. W92e:
  * the WaiverNote with Resend waiver email, under Who's coming. W92f: the note under the buttons (Figma's CardFooter: the
  * buttons, then 16px on its words in Copy 12 Text/Muted Primary), `footnote`; W92fg2 (WQ218): words with a link in them
- * too (the page's: "contact us").
+ * too (the page's: "contact us"). W92l: Add Guest under the WaiverNote and Add Add-on under the add-ons, whose section may
+ * have no rows yet (not drawn).
  */
 export function BookingDetailCard({
   view,
@@ -62,11 +63,13 @@ export function BookingDetailCard({
               <h2 id={`detail-${section.key}`} className="text-label-12 text-text-primary">
                 {section.title}
               </h2>
-              <ul className="flex w-full flex-col gap-8">
-                {section.rows.map((row) => (
-                  <DetailRow key={row.key} label={row.label} status={row.status} value={row.value} />
-                ))}
-              </ul>
+              {section.rows.length > 0 ? (
+                <ul className="flex w-full flex-col gap-8">
+                  {section.rows.map((row) => (
+                    <DetailRow key={row.key} label={row.label} status={row.status} value={row.value} />
+                  ))}
+                </ul>
+              ) : null}
               {under[section.key] ?? null}
             </section>
           ))}

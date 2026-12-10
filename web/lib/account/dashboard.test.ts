@@ -16,7 +16,10 @@ import { attentionCard, DASHBOARD_PRESSES, dashboardView, type DashboardPresses,
  */
 const OFF = DASHBOARD_PRESSES
 /** Every press as drawn. */
-const ON: DashboardPresses = { account: { cancel: true, move: true, payBooking: true }, membership: { updateCard: true, cancelMembership: true, keepMembership: true, payNow: true } }
+const ON: DashboardPresses = {
+  account: { cancel: true, move: true, payBooking: true, addOns: true, addGuest: true },
+  membership: { updateCard: true, cancelMembership: true, keepMembership: true, payNow: true },
+}
 
 const statsOf = (view: DashboardView) => view.stats.map((stat) => [stat.kind, stat.title, stat.value, stat.notes, stat.link ? [stat.link.label, stat.link.href] : null])
 /** An item's button: a link's address; W92g's Keep my membership, the membership it keeps; W92h's `card` opens the card popup. */
@@ -130,7 +133,10 @@ describe('W92d: the Dashboard', () => {
       ['membership_cancelling', 'Membership ending', 'Your Core - 4 Sessions membership ends on 12 December 2026.', ['keep', 'Keep my membership', 'membership-cancelling-in-term']],
     ])
     // Each button waits for its own press only.
-    const NONE: DashboardPresses = { account: { cancel: false, move: false, payBooking: false }, membership: { updateCard: false, cancelMembership: false, keepMembership: false, payNow: false } }
+    const NONE: DashboardPresses = {
+      account: { cancel: false, move: false, payBooking: false, addOns: false, addGuest: false },
+      membership: { updateCard: false, cancelMembership: false, keepMembership: false, payNow: false },
+    }
     const only = (account: Partial<DashboardPresses['account']>, membership: Partial<DashboardPresses['membership']>): DashboardPresses => ({
       account: { ...NONE.account, ...account },
       membership: { ...NONE.membership, ...membership },
@@ -139,7 +145,7 @@ describe('W92d: the Dashboard', () => {
     expect(pressed(only({ payBooking: true }, {}))).toEqual([null, 'Pay now', null, null, null])
     expect(pressed(only({}, { updateCard: true }))).toEqual(['Update card (••••1234)', null, 'Replace card', null, null])
     expect(pressed(only({}, { keepMembership: true }))).toEqual([null, null, null, null, 'Keep my membership'])
-    expect(pressed(only({ cancel: true, move: true }, { cancelMembership: true, payNow: true }))).toEqual([null, null, null, null, null])
+    expect(pressed(only({ cancel: true, move: true, addOns: true, addGuest: true }, { cancelMembership: true, payNow: true }))).toEqual([null, null, null, null, null])
     // With no press built at all (WQ198), the failed payment's line doesn't send the customer to a card press either.
     expect(attentionOf(dashboardView(EVERY_ATTENTION, NONE)).map(([, , message, action]) => [message, action])).toEqual([
       ['We couldn’t take £45 on 12 November. We’ll try again on 13 November.', null],

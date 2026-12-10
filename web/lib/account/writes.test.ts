@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { ADD_ONS_QUOTE, CHANGE_HELD, CHANGE_MADE, GUEST_QUOTE, SESSION_FULL } from '@/components/account/sample-booking-changes'
 import { CHANGE_CONFIRMING, CHANGE_NOT_PAID, CHANGE_PAID } from '@/components/account/sample-change-pay'
 import {
   BOOKING_CANCELLED,
@@ -391,6 +392,45 @@ describe('the presses (ACCOUNT_WRITES)', () => {
     expect(await ACCOUNT_WRITES.bookingPaymentFinish('t', 'p')).toEqual({ kind: 'no_answer' })
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true, data: { pendingId: 'p', status: 'succeeded' } }), { status: 200 })))
     expect(await ACCOUNT_WRITES.bookingPaymentFinish('t', 'p')).toEqual({ kind: 'no_answer' })
+  })
+
+  it('W92lmn: add-ons and a guest, a quote and a press each: the quotes with the login and no key, the presses with theirs; each to its booking’s own address, naming no customer', async () => {
+    const answers: unknown[] = [ADD_ONS_QUOTE, CHANGE_HELD, GUEST_QUOTE, CHANGE_MADE]
+    const fetched = vi.fn(async () => new Response(JSON.stringify({ ok: true, data: answers.shift() }), { status: 200 }))
+    vi.stubGlobal('fetch', fetched)
+    const ask = { storeCredit: null, giftCard: null }
+    const pay = { ...ask, payWith: 'card' as const, confirmed: { amountDue: '15.00', toPay: '15.00' } }
+    const addOns = [{ addOn: 'towel-one', quantity: 1 }]
+    const guest = { name: 'Ann Test', email: 'ann@gmail.com', over18: true }
+    expect(await ACCOUNT_WRITES.bookingAddOnsQuote('login-token', 'booking/1', { addOns, pay: ask })).toEqual({ kind: 'done', answer: ADD_ONS_QUOTE })
+    expect(await ACCOUNT_WRITES.bookingAddOns('login-token', 'press-key-0000000001', 'booking/1', { addOns, credits: 0, pay })).toEqual({ kind: 'done', answer: CHANGE_HELD })
+    expect(await ACCOUNT_WRITES.bookingGuestQuote('login-token', 'booking/1', { pay: ask })).toEqual({ kind: 'done', answer: GUEST_QUOTE })
+    expect(await ACCOUNT_WRITES.bookingGuest('login-token', 'press-key-0000000002', 'booking/1', { ...guest, pay })).toEqual({ kind: 'done', answer: CHANGE_MADE })
+    const calls = fetched.mock.calls as unknown as [string, RequestInit][]
+    const login = { 'content-type': 'application/json', authorization: 'Bearer login-token' }
+    expect(calls.map(([address, init]) => [address, init.method, JSON.parse(String(init.body)), init.headers, init.cache])).toEqual([
+      ['/api/v1/customer/bookings/booking%2F1/addons/quote', 'POST', { addOns, pay: ask }, login, 'no-store'],
+      ['/api/v1/customer/bookings/booking%2F1/addons', 'POST', { addOns, credits: 0, pay }, { ...login, 'idempotency-key': 'press-key-0000000001' }, 'no-store'],
+      ['/api/v1/customer/bookings/booking%2F1/guests/quote', 'POST', { pay: ask }, login, 'no-store'],
+      ['/api/v1/customer/bookings/booking%2F1/guests', 'POST', { ...guest, pay }, { ...login, 'idempotency-key': 'press-key-0000000002' }, 'no-store'],
+    ])
+  })
+
+  it('W92lmn: their refusals as the Worker gives them: in its words with its reason and the field it names; “nothing was saved” (500 with a reason) is a refusal; any other fault is no answer', async () => {
+    const pay = { storeCredit: null, giftCard: null, payWith: null, confirmed: { amountDue: '0.00', toPay: '0.00' } }
+    const guest = { name: 'Ann Test', email: 'ann@gmail.com', over18: true, pay }
+    const answers = (status: number, body: unknown) => vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status })))
+    answers(409, refusal('CONFLICT', 'raw', { reason: SESSION_FULL.reason, message: SESSION_FULL.message }))
+    expect(await ACCOUNT_WRITES.bookingGuestQuote('t', 'b', { pay: { storeCredit: null, giftCard: null } })).toEqual(SESSION_FULL)
+    answers(400, refusal('VALIDATION', 'raw', { reason: 'required', message: 'Enter an email address.' }, 'email'))
+    expect(await ACCOUNT_WRITES.bookingGuest('t', 'k-0000000000000001', 'b', guest)).toEqual({ kind: 'refused', message: 'Enter an email address.', reason: 'required', field: 'email' })
+    answers(500, refusal('INTERNAL', 'raw', { reason: 'add_guest_not_saved', message: 'Something went wrong and nothing was added. You haven’t been charged. Please try again.' }))
+    expect(await ACCOUNT_WRITES.bookingAddOns('t', 'k-0000000000000002', 'b', { addOns: [{ addOn: 'towel-one', quantity: 1 }], credits: 0, pay })).toMatchObject({ kind: 'refused', reason: 'add_guest_not_saved' })
+    answers(500, refusal('INTERNAL', 'Something went wrong.', null))
+    expect(await ACCOUNT_WRITES.bookingAddOns('t', 'k-0000000000000003', 'b', { addOns: [{ addOn: 'towel-one', quantity: 1 }], credits: 0, pay })).toEqual({ kind: 'no_answer' })
+    // An answer that isn't the route's own (here a quote where the press's answer belongs) can't be read.
+    answers(200, { ok: true, data: ADD_ONS_QUOTE })
+    expect(await ACCOUNT_WRITES.bookingAddOns('t', 'k-0000000000000004', 'b', { addOns: [{ addOn: 'towel-one', quantity: 1 }], credits: 0, pay })).toEqual({ kind: 'no_answer' })
   })
 
   it('no answer when the fetch fails or its body isn’t JSON', async () => {

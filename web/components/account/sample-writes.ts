@@ -55,6 +55,10 @@ export const NO_WRITES: AccountWrites = {
   emailCheck: NO_ANSWER,
   emailSync: NO_ANSWER,
   bookingPaymentFinish: NO_ANSWER,
+  bookingAddOnsQuote: NO_ANSWER,
+  bookingAddOns: NO_ANSWER,
+  bookingGuestQuote: NO_ANSWER,
+  bookingGuest: NO_ANSWER,
 }
 
 /**

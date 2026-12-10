@@ -24,6 +24,7 @@ import {
   UPCOMING_EVENT,
   WITH_PAYMENT_NEEDED,
 } from '@/components/account/sample-bookings'
+import { AFTER_ADD_ONS, AFTER_GUEST } from '@/components/account/sample-booking-changes'
 import {
   customerBookingDetailSchema,
   customerBookingsOutputSchema,
@@ -149,17 +150,19 @@ describe('a list’s card (PurchaseCard, Summary=yes)', () => {
 
   it('WQ198: the intros offer only the presses built: cancel with W92f (built); move with W92m, after it', () => {
     // W92d: and the Dashboard's Pay now (a Payment needed booking) with W92n.
-    expect(ACCOUNT_PRESSES).toEqual({ cancel: true, move: false, payBooking: false })
+    // W92l and WQ195: and the booking page's own Add Add-on and Add Guest.
+    expect(ACCOUNT_PRESSES).toEqual({ cancel: true, move: false, payBooking: false, addOns: true, addGuest: true })
     expect([COPY.bookingsIntro(ACCOUNT_PRESSES), COPY.eventsIntro(ACCOUNT_PRESSES)]).toEqual([
       'Cancel a booking up to 24 hours before it starts.',
       'Your event bookings. Cancel before each event’s cut-off for store credit.',
     ])
-    const none = { cancel: false, move: false, payBooking: false }
+    const none = { cancel: false, move: false, payBooking: false, addOns: false, addGuest: false }
     expect([COPY.bookingsIntro(none), COPY.eventsIntro(none)]).toEqual([null, 'Your event bookings.'])
-    expect(COPY.bookingsIntro({ cancel: true, move: true, payBooking: false })).toBe('Move or cancel a booking up to 24 hours before it starts.')
-    expect(COPY.bookingsIntro({ cancel: false, move: true, payBooking: false })).toBeNull()
-    // Paying for a booking offers nothing in the lists' intros.
-    expect([COPY.bookingsIntro({ ...none, payBooking: true }), COPY.eventsIntro({ ...none, payBooking: true })]).toEqual([null, 'Your event bookings.'])
+    expect(COPY.bookingsIntro({ ...none, cancel: true, move: true })).toBe('Move or cancel a booking up to 24 hours before it starts.')
+    expect(COPY.bookingsIntro({ ...none, move: true })).toBeNull()
+    // Paying for a booking, its add-ons and its guests offer nothing in the lists' intros.
+    const others = { ...none, payBooking: true, addOns: true, addGuest: true }
+    expect([COPY.bookingsIntro(others), COPY.eventsIntro(others)]).toEqual([null, 'Your event bookings.'])
   })
 })
 
@@ -275,21 +278,66 @@ describe('a booking’s page (BookingDetailCard)', () => {
     expect(paid('0.00', 0, 0)).toBe('£0')
   })
 
-  it('payments: none (made and settled at the Paddock) is one Paid row; several, each with its order, oldest first', () => {
+  it('payments: none (made and settled at the Paddock) is one Paid row', () => {
     // No order: the list card's words (a booking the Worker makes always has its order; W92a report, WQ197).
     expect(rowsOf(bookingDetail({ ...UPCOMING_BOOKING, payments: [] }), 'payment')).toEqual([['Paid', null, '£18 + 1 credit']])
     expect(bookingDetail({ ...UPCOMING_BOOKING, payments: [] }).order).toBeNull()
-    const two = bookingDetail({
-      ...UPCOMING_BOOKING,
-      payments: [payment({ sessionCredits: 1 }), payment({ orderId: 'order-2', orderNumber: 'PAD-10500', amount: '5.00', paidWith: ['cash'], card: null })],
-    })
-    expect(rowsOf(two, 'payment')).toEqual([
-      ['Paid', '(Visa •••• 1234)', '£18 + 1 session credit'],
-      ['Order', null, 'PAD-10482'],
-      ['Paid', '(Cash)', '£5'],
-      ['Order', null, 'PAD-10500'],
+  })
+
+  it('W92l (1399:34549): more than one order, a row each, oldest first, what it was for after its number, then what they come to together', () => {
+    // Figma's, word for word but for the money (WQ123) and Bob's credit (WQ197).
+    const after = bookingDetail(AFTER_ADD_ONS)
+    expect(rowsOf(after, 'payment')).toEqual([
+      ['Order PAD-10482', '(Visa •••• 1234)', '£18 + 1 session credit'],
+      ['Order PAD-10519 - Add-ons', null, '£15'],
+      ['Total paid', null, '£33 + 1 session credit'],
     ])
-    expect(two.order).toBe('/account/orders/order-1')
+    // View Order still goes to the order that made the booking.
+    expect(after.order).toBe('/account/orders/order-1')
+    // The add-ons just bought are rows of their own, as drawn: never added to the towel that was there.
+    expect(rowsOf(after, 'addons')).toEqual([
+      ['One Towel Hire × 1', '(Ready on arrival)', '£3'],
+      ['One Towel Hire × 1', '(Ready on arrival)', '£3'],
+      ['Smoothie High Brown Knoll × 2', '(Ready on arrival)', '£12'],
+    ])
+    // A guest's own order (not drawn) is an order for a place: its number alone.
+    expect(rowsOf(bookingDetail(AFTER_GUEST), 'payment')?.[1]).toEqual(['Order PAD-10520', null, '£15'])
+  })
+
+  it('W92l: how each was paid stays beside its order; only "(Card)" alone, which says nothing, is left out (a card paid online has no brand held)', () => {
+    const how = (fields: Partial<CustomerBookingDetail['payments'][number]>) =>
+      rowsOf(bookingDetail({ ...UPCOMING_BOOKING, payments: [payment({ sessionCredits: 1 }), payment({ orderId: 'order-2', orderNumber: 'PAD-10500', amount: '5.00', card: null, ...fields })] }), 'payment')?.[1]?.[1]
+    expect(how({ paidWith: ['cash'] })).toBe('(Cash)')
+    expect(how({ paidWith: ['store_credit'] })).toBe('(Store credit)')
+    expect(how({ paidWith: ['store_credit', 'card'] })).toBe('(Store credit and card)')
+    expect(how({ paidWith: ['card'] })).toBeNull()
+    expect(how({ paidWith: ['card'], card: { brand: 'visa', last4: '4242', wallet: null } })).toBe('(Visa •••• 4242)')
+    // One order alone is as before, and says "(Card)".
+    expect(rowsOf(bookingDetail({ ...UPCOMING_BOOKING, payments: [payment({ card: null })] }), 'payment')?.[0]).toEqual(['Paid', '(Card)', '£18'])
+  })
+
+  it('W92l: the total is the Worker’s own (WQ123): figures that don’t add up are written as they came', () => {
+    const odd = { ...AFTER_ADD_ONS, paidInAll: { amount: '31.50', sessionCredits: 0, addOnCredits: 2 } }
+    expect(rowsOf(bookingDetail(odd), 'payment')?.at(-1)).toEqual(['Total paid', null, '£31.50 + 2 add-on credits'])
+    // What the booking is worth now (its list card's words) is another figure, and isn't shown here.
+    expect(rowsOf(bookingDetail({ ...odd, paid: { money: '1.00', credits: 9 } }), 'payment')?.at(-1)).toEqual(['Total paid', null, '£31.50 + 2 add-on credits'])
+  })
+
+  it('W92l: a cancelled booking with two orders ends with what came back, under the total', () => {
+    const cancelled = { ...AFTER_ADD_ONS, tag: 'cancelled' as const, cameBack: { storeCredit: '33.00', credit: 'membership_credit' as const, addOnCredits: 0 } }
+    expect(rowsOf(bookingDetail(cancelled), 'payment')?.slice(2)).toEqual([
+      ['Total paid', null, '£33 + 1 session credit'],
+      ['Added to your store credit', null, '£33'],
+      ['Session credit', null, 'Returned'],
+    ])
+  })
+
+  it('W92l: no add-ons yet: the section is there, with no rows, only while the page offers some (its Add Add-on button goes in it)', () => {
+    const none = { ...UPCOMING_BOOKING, addons: [] }
+    expect(bookingDetail(none).sections.map((section) => section.key)).toEqual(['people', 'payment'])
+    expect(bookingDetail(none, true).sections.map((section) => section.key)).toEqual(['people', 'addons', 'payment'])
+    expect(rowsOf(bookingDetail(none, true), 'addons')).toEqual([])
+    expect(rowsOf(bookingDetail(UPCOMING_BOOKING, true), 'addons')).toEqual([['One Towel Hire × 1', '(Ready on arrival)', '£3']])
   })
 
   it('places and add-ons: a pass credit is a session credit; no price recorded, no figure; add-on credits', () => {
@@ -567,6 +615,17 @@ describe('the pages’ own files', () => {
     for (const file of ['components/account/EmailChangePopup.tsx', 'lib/account/email-change.ts']) expect(PAGES).toContain(file)
     // W92k's.
     for (const file of ['components/account/ChangePayPopup.tsx', 'lib/account/change-pay.ts']) expect(PAGES).toContain(file)
+    // W92lmn's.
+    for (const file of [
+      'components/account/AddGuestPopup.tsx',
+      'components/account/AddOnsChange.tsx',
+      'components/account/AddOnsPanel.tsx',
+      'components/account/ChangePopup.tsx',
+      'components/account/sample-booking-changes.ts',
+      'lib/account/booking-changes.ts',
+    ]) {
+      expect(PAGES).toContain(file)
+    }
   })
 
   it('ask only this site, hold no server code, make no sum and log nothing', () => {
@@ -579,7 +638,7 @@ describe('the pages’ own files', () => {
     }
   })
 
-  it('the pages offer no change but W92e’s, W92f’s, W92g’s, W92h’s, W92i’s, W92j’s and W92k’s: only the cancels read what a change would use; only the presses post, from one file, to the customer’s own routes', () => {
+  it('the pages offer no change but W92e’s to W92l’s: only the cancels and the booking’s own changes read what a change would use; only the presses post, from one file, to the customer’s own routes', () => {
     for (const file of PAGES) {
       const text = code(file)
       // `offers` and `cutoffs` (and an event's `cancelUntil`) are for the change slices (W92l, W92m). W92c: a
@@ -595,6 +654,10 @@ describe('the pages’ own files', () => {
         // W92fg-fixes (the W92g report's noticed 1): the Membership card offers Cancel membership by W40's answer.
         expect(text.match(/\.offers\.\w+/g)).toEqual(['.offers.cancel'])
         expect(text, file).not.toMatch(/\.cutoffs\b|\.cancelUntil\b|\.complete\b/)
+      } else if (file === 'lib/account/booking-changes.ts') {
+        // W92lmn: Add add-ons and Add Guest, each by its own offer; the add-ons' cut-off is the panel's note's.
+        expect(text.match(/\.offers\.\w+|\.cutoffs\.\w+/g)?.sort()).toEqual(['.cutoffs.addOns', '.offers.addGuest', '.offers.addOns'])
+        expect(text, file).not.toMatch(/\.cancelUntil\b|\.complete\b/)
       } else {
         expect(text, file).not.toMatch(/\.offers\b|\.cutoffs\b|\.cancelUntil\b|\.complete\b/)
       }
@@ -609,9 +672,10 @@ describe('the pages’ own files', () => {
     const addresses = writes.match(/['`]\/api\/[^'`]*['`]/g) ?? []
     // W92h: the 13 before it, and the card's two. W92i: and the failed renewal's two (its quote, its payment), each its
     // membership's own. W92j: and Change email's two (the check before a code is sent, the record's update after it).
-    // W92k: and how a booking change's payment ended, its record's own.
-    expect(addresses).toHaveLength(20)
-    expect(addresses.slice(-7)).toEqual([
+    // W92k: and how a booking change's payment ended, its record's own. W92lmn: and the booking's own changes, a quote
+    // and a press each (add-ons, a guest).
+    expect(addresses).toHaveLength(24)
+    expect(addresses.slice(-11)).toEqual([
       "'/api/v1/customer/card/setup'",
       "'/api/v1/customer/card'",
       '`/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/retry-payment/quote`',
@@ -619,19 +683,25 @@ describe('the pages’ own files', () => {
       "'/api/v1/customer/email/check'",
       "'/api/v1/customer/email/sync'",
       '`/api/v1/customer/booking-payments/${encodeURIComponent(pendingId)}/finish`',
+      '`/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/addons/quote`',
+      '`/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/addons`',
+      '`/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/guests/quote`',
+      '`/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/guests`',
     ])
     for (const address of addresses) expect(address).toMatch(/^['`]\/api\/v1\/customer\//)
   })
 
-  it('W92k: what a change’s press sends is made in one place, from the Worker’s quote alone; no page opens the step yet', () => {
+  it('W92k: what a change’s press sends is made in one place, from the Worker’s quote alone; W92lmn: the booking page’s own changes open the step', () => {
     // The figures a press sends are read off the quote as they came (`changePaySentOf`), by the step alone.
     expect(PAGES.filter((file) => /\bchangePaySentOf\(/.test(code(file))).sort()).toEqual(['components/account/ChangePayPopup.tsx', 'lib/account/change-pay.ts'])
     const step = code('components/account/ChangePayPopup.tsx')
     expect(step.match(/changePaySentOf\([^)]*\)/g)).toEqual(['changePaySentOf(pay, payWith)', 'changePaySentOf(pay, payWith)'])
     expect(step.match(/const pay = [^\n]+/g)).toEqual(['const pay = shown?.pay ?? null'])
     expect(code('lib/account/change-pay.ts').match(/confirmed: \{[^}]*\}/g)).toEqual(['confirmed: { amountDue: pay.amountDue, toPay: pay.toPay }'])
-    // Dark until W92l: the step is opened by its own stories only.
-    expect(PAGES.filter((file) => /\bChangePay(Popup|Step)\b/.test(code(file)))).toEqual(['components/account/ChangePayPopup.tsx'])
+    // W92lmn: Add add-ons opens the popup after its panel; Add Guest holds the step after the guest's details.
+    expect(PAGES.filter((file) => /\bChangePay(Popup|Step)\b/.test(code(file))).sort()).toEqual(['components/account/AddGuestPopup.tsx', 'components/account/AddOnsChange.tsx', 'components/account/ChangePayPopup.tsx'])
+    // The add-on credits an add-ons press sends are the quote's on screen, never counted on the page (R7).
+    expect(code('lib/account/booking-changes.ts').match(/credits: [\w.]+/g)).toEqual(['credits: quote.credits', 'credits: agreed.credits'])
   })
 
   it('W92i: no page file says what a payment is for but the Worker’s quote: the amount a payment press sends is one the quote gave, and the card its brand and last four', () => {

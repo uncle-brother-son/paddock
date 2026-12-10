@@ -48,6 +48,9 @@ const joined = (parts: Array<string | null>): string => parts.filter((part): par
 
 const kindOf = (type: CustomerBooking['type']): string | null => (type === 'public' ? COPY.publicKind : type === 'private' ? COPY.privateKind : null)
 
+/** "60 min - Public - Off-Peak": a session's length, kind and band. */
+export const sessionKindLine = (booking: Pick<CustomerBooking, 'minutes' | 'type' | 'band'>): string => joined([COPY.minutes(booking.minutes), kindOf(booking.type), booking.band])
+
 /** "£18.00 + 1 credit" (WQ123 writes it "£18 + 1 credit"); "2 credits" with no money; "£0" with neither. */
 export function paidWords(paid: { money: string; credits: number }): string {
   if (paid.credits === 0) return pounds(paid.money)
@@ -82,7 +85,7 @@ export function bookingCard(booking: CustomerBooking): PurchaseCardView {
     title: booking.name,
     tag: BOOKING_TAGS[booking.tag],
     // "08:00 - Thursday 12 November - 60 min - Public - Off-Peak" (WQ69).
-    meta: joined([whenLine(booking.startsAt), COPY.minutes(booking.minutes), kindOf(booking.type), booking.band]),
+    meta: joined([whenLine(booking.startsAt), sessionKindLine(booking)]),
     rows: [
       { key: 'people', label: COPY.people, status: null, value: String(booking.people) },
       { key: 'waivers', label: COPY.waivers, status: null, value: COPY.signedOf(booking.waivers.signed, booking.waivers.of) },
@@ -210,10 +213,10 @@ export function orderPaidWords(payment: Pick<BookingPayment, 'amount' | 'session
 }
 
 /**
- * The Payment section: each order that paid for the booking, "Paid (Visa •••• 1234) £18 + 1 session credit" then
- * "Order PAD-10482", oldest first (several orders: not drawn); `paidOf` words each order's part. A booking no order paid
- * for (one made at the Paddock and settled there) has one Paid row, `none` (its list card's words). A Payment needed
- * booking's pay-by comes first (G8, not drawn).
+ * The Payment section: the order that paid for the booking, "Paid (Visa •••• 1234) £18 + 1 session credit" then "Order
+ * PAD-10482" (an event booking's several the same way, oldest first: not drawn; a session booking's are `ordersRows`);
+ * `paidOf` words each order's part. A booking no order paid for (one made at the Paddock and settled there) has one Paid
+ * row, `none` (its list card's words). A Payment needed booking's pay-by comes first (G8, not drawn).
  */
 function paymentRows<Payment extends CustomerPayment>(payments: Payment[], paidOf: (payment: Payment) => string, none: string, payBy: string | null): DetailRowView[] {
   const rows: DetailRowView[] =
@@ -224,6 +227,30 @@ function paymentRows<Payment extends CustomerPayment>(payments: Payment[], paidO
           { key: `order-${index}`, label: COPY.orderRow, status: null, value: payment.orderNumber },
         ])
   return [...payByRow(payBy), ...rows]
+}
+
+/**
+ * W92l (the booking after add-ons were added online, 1399:34549): a session booking more than one order paid for has a row
+ * for each, oldest first, "Order PAD-10482 (Visa •••• 1234) £18 + 1 session credit" and "Order PAD-10519 - Add-ons £15"
+ * (one that paid for add-ons alone), then "Total paid": what those orders come to together, the Worker's own sum
+ * (`paidInAll`). "(Card)" alone, which is all that is known of a card typed on the website, says nothing there and is left
+ * out, as Figma has it.
+ */
+function ordersRows(booking: CustomerBookingDetail): DetailRowView[] {
+  const howPaid = (payment: BookingPayment): string | null => {
+    const cardAlone = payment.paidWith.length === 1 && payment.paidWith[0] === 'card' && cardWords(payment.card) === null
+    return cardAlone ? null : paidWithWords(payment)
+  }
+  return [
+    ...payByRow(booking.payBy),
+    ...booking.payments.map((payment, index) => ({
+      key: `order-${index}`,
+      label: COPY.orderOf(payment.orderNumber, payment.addOnsOnly),
+      status: howPaid(payment),
+      value: orderPaidWords(payment),
+    })),
+    { key: 'total', label: COPY.totalPaid, status: null, value: orderPaidWords(booking.paidInAll) },
+  ]
 }
 
 /**
@@ -252,8 +279,11 @@ const waiverNote = accountWaiverNote
 
 const backTo = (list: string, ahead: boolean): string => (ahead ? list : `${list}${PAST_TAB}`)
 
-/** One session booking's page (Booking detail, Upcoming 1060:7473 and Past 1122:14962). */
-export function bookingDetail(booking: CustomerBookingDetail): BookingDetailView {
+/**
+ * One session booking's page (Booking detail, Upcoming 1060:7473 and Past 1122:14962). W92l: `offersAddOns`, the page
+ * draws Add Add-on, whose section is then there with nothing in it yet (not drawn).
+ */
+export function bookingDetail(booking: CustomerBookingDetail, offersAddOns = false): BookingDetailView {
   const ahead = booking.tag === 'upcoming' || booking.tag === 'payment_needed'
   const people: DetailRowView[] = booking.places.map((place, index) => {
     const credit = place.paidBy === 'membership_credit' || place.paidBy === 'session_pass_credit'
@@ -273,18 +303,19 @@ export function bookingDetail(booking: CustomerBookingDetail): BookingDetailView
     value: addon.credit ? COPY.addOnCredits(addon.quantity) : pounds(addon.price),
   }))
   const first = booking.payments[0]
+  const paid = booking.payments.length > 1 ? ordersRows(booking) : paymentRows(booking.payments, orderPaidWords, paidWords(booking.paid), booking.payBy)
   return {
     type: 'booking',
     title: booking.name,
     tag: BOOKING_TAGS[booking.tag],
-    meta: joined([whenLine(booking.startsAt), COPY.minutes(booking.minutes), kindOf(booking.type), booking.band, COPY.peopleCount(booking.people)]),
+    meta: joined([whenLine(booking.startsAt), sessionKindLine(booking), COPY.peopleCount(booking.people)]),
     // Not drawn: a cancelled booking has no arrival words.
     body: booking.tag === 'cancelled' ? null : COPY.arrive,
     sections: [
       { key: 'people', title: COPY.whosComing, rows: people },
-      // Not drawn: a booking with no add-ons has no Add-ons section (its Add Add-on button is W92l's).
-      ...(addons.length > 0 ? [{ key: 'addons' as const, title: COPY.addOnsTitle, rows: addons }] : []),
-      { key: 'payment', title: COPY.payment, rows: [...paymentRows(booking.payments, orderPaidWords, paidWords(booking.paid), booking.payBy), ...cameBackRows(booking.cameBack)] },
+      // Not drawn: a booking with no add-ons has no Add-ons section, but for its Add Add-on button (W92l).
+      ...(addons.length > 0 || offersAddOns ? [{ key: 'addons' as const, title: COPY.addOnsTitle, rows: addons }] : []),
+      { key: 'payment', title: COPY.payment, rows: [...paid, ...cameBackRows(booking.cameBack)] },
     ],
     pictureOf: booking.sanityServiceTypeId ? { kind: 'session', id: booking.sanityServiceTypeId } : null,
     calendar: booking.calendar,

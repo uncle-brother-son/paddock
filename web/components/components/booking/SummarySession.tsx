@@ -2,8 +2,8 @@ import type { BookingSummaryView } from '@/lib/book/book'
 
 type SummarySessionProps = {
   summary: Pick<BookingSummaryView, 'service' | 'startsAt' | 'when' | 'detail'>
-  /** Back to the sessions step, with the day and the people kept. */
-  onChange: () => void
+  /** Back to the sessions step, with the day and the people kept. W92l: left out, there is no "Change" (a booking already made). */
+  onChange?: () => void
 }
 
 /**
@@ -17,9 +17,11 @@ export function SummarySession({ summary, onChange }: SummarySessionProps) {
       <div className="flex items-center justify-between gap-8">
         <p className="min-w-0 text-label-12 text-text-primary">{summary.service}</p>
         {/* The link is as tall as its capitals: the press reaches 8px round it. */}
-        <button type="button" onClick={onChange} className="relative shrink-0 text-link-12 text-text-muted-primary after:absolute after:-inset-8">
-          Change<span className="sr-only"> the session</span>
-        </button>
+        {onChange ? (
+          <button type="button" onClick={onChange} className="relative shrink-0 text-link-12 text-text-muted-primary after:absolute after:-inset-8">
+            Change<span className="sr-only"> the session</span>
+          </button>
+        ) : null}
       </div>
       <p className="text-copy-12 text-text-primary">
         <time dateTime={summary.startsAt}>{summary.when}</time>

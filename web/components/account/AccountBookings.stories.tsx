@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { AccountContext, type Account } from '@/components/frame/useAccount'
+import { SAMPLE_ADD_ONS } from '@/components/modules/booking/sample-book'
 import type { CustomerBookingDetail, CustomerBookingsOutput, CustomerResendOutput } from '@/contracts/customer-account'
 import type { AccountRead } from '@/lib/account/api'
 import type { AccountWrite, AccountWrites } from '@/lib/account/writes'
@@ -12,6 +13,7 @@ import type { OrderPictures } from '@/lib/confirmation/pictures'
 import { AccountBooking } from './AccountBookingDetail'
 import { AccountBookings } from './AccountLists'
 import { AccountShell } from './AccountShell'
+import { PAYMENT_OPEN_BOOKING } from './sample-booking-changes'
 import {
   answered,
   CANCELLED_BOOKING,
@@ -71,8 +73,15 @@ const shown = (pathname: string, children: ReactNode, device: 'desktop' | 'mobil
 
 const list = (answer: CustomerBookingsOutput, initialTab: 'upcoming' | 'past' = 'upcoming') => <AccountBookings initialTab={initialTab} askPictures={PICTURES} token={TOKEN} ask={answered(answer)} />
 
-const detail = (booking: CustomerBookingDetail) => (
-  <AccountBooking bookingId={booking.bookingId} askPictures={PICTURES} token={TOKEN} ask={async (): Promise<AccountRead<CustomerBookingDetail>> => ({ kind: 'answer', answer: booking })} />
+/** A booking's page, with the add-ons on sale as its address reads them (none: the website sells none just now, or can't say). */
+const detail = (booking: CustomerBookingDetail, addOns = SAMPLE_ADD_ONS) => (
+  <AccountBooking
+    bookingId={booking.bookingId}
+    askPictures={PICTURES}
+    token={TOKEN}
+    ask={async (): Promise<AccountRead<CustomerBookingDetail>> => ({ kind: 'answer', answer: booking })}
+    addOns={addOns}
+  />
 )
 
 const box = (element: Element): DOMRect => element.getBoundingClientRect()
@@ -314,9 +323,10 @@ export const Fault: Story = {
  * the title and its tag, the line of when, the arrival words; Who's coming (your place on a credit, Jim's waiver still
  * to come); Add-ons (ready on arrival); Payment (the card, the money and the credit beside it, WQ197, and the order).
  * Add to calendar, Cancel Booking (W92f) and View Order, in Figma's order; under them, 16 down, the note of when it can be
- * cancelled until (its move and add-on words wait for those presses). Move, Add Guest and Add Add-on are later slices'.
- * W92e: under Who's coming, 16 under its rows, the WaiverNote (its first sentence waits for the reminders, W92p) and 8
- * under it Resend waiver email.
+ * cancelled until (its move words wait for that press; Move is a later slice's). W92e: under Who's coming, 16 under its
+ * rows, the WaiverNote (its first sentence waits for the reminders, W92p) and 8 under it Resend waiver email. W92lmn: then
+ * Add Guest, 16 under that, and Add Add-on 16 under the add-ons, each as wide as its words; the note says when add-ons
+ * can be added until.
  */
 export const BookingUpcoming: Story = {
   name: 'Booking, Upcoming',
@@ -369,14 +379,54 @@ export const BookingUpcoming: Story = {
     // W92f: Cancel Booking between the two (Figma 1060:7473); the note 16 under the buttons, in Copy 12 Text/Muted Primary.
     const actions = card.querySelector('[data-detail-actions]') as HTMLElement
     await expect([...actions.children].map((press) => press.textContent)).toEqual(['Add to calendar', 'Cancel Booking', 'View Order'])
-    const cancelNote = canvas.getByText('You can cancel until 08:00 on Wednesday 11 November, 24 hours before your session.')
-    await expect(gap(actions, cancelNote)).toBe(16)
-    await expect([getComputedStyle(cancelNote).color, getComputedStyle(cancelNote).fontSize]).toEqual([getComputedStyle(waiverWords).color, getComputedStyle(waiverWords).fontSize])
-    await expect(Math.round(box(cancelNote).left - box(card).left)).toBe(128)
-    // None of the other changes Figma draws (W92l, W92m; WQ195).
-    for (const words of [/move/i, /add guest/i, /add add-on/i]) await expect(canvas.queryByRole('button', { name: words })).toBeNull()
+    const changesNote = card.querySelector('[data-detail-note]') as HTMLElement
+    await expect(changesNote).toHaveTextContent(/^You can cancel until 08:00 on Wednesday 11 November, 24 hours before your session\. You can add add-ons until 06:00 on Thursday 12 November\.$/)
+    await expect(gap(actions, changesNote)).toBe(16)
+    await expect([getComputedStyle(changesNote).color, getComputedStyle(changesNote).fontSize]).toEqual([getComputedStyle(waiverWords).color, getComputedStyle(waiverWords).fontSize])
+    await expect(Math.round(box(changesNote).left - box(card).left)).toBe(128)
+    // W92lmn: the booking's own changes, each under its section's rows.
+    const [addGuest, addAddOn] = [within(people).getByRole('button', { name: 'Add Guest' }), addons.getByRole('button', { name: 'Add Add-on' })]
+    await expect([gap(waiver, addGuest), gap(addons.getAllByRole('listitem').at(-1) as HTMLElement, addAddOn)]).toEqual([16, 16])
+    for (const press of [addGuest, addAddOn]) {
+      await expect(Math.round(box(press).left - box(card).left)).toBe(128)
+      await expect(box(press).width).toBeLessThan(200)
+    }
+    // Move is drawn too (W92m's).
+    await expect(canvas.queryByRole('button', { name: /move/i })).toBeNull()
     await expect(canvas.queryByText(/you can move/i)).toBeNull()
   },
+}
+
+/** Not drawn: no add-on on sale (or the read couldn't say): no Add Add-on, and the note says nothing of add-ons. */
+export const BookingNothingOnSale: Story = {
+  name: 'Booking, no add-on on sale (not drawn)',
+  ...shown('/account/bookings/booking-1', detail(UPCOMING_BOOKING, [])),
+  play: async ({ canvas, canvasElement }) => {
+    await expect(await canvas.findByRole('button', { name: 'Add Guest' })).toBeVisible()
+    await expect(canvas.queryByRole('button', { name: 'Add Add-on' })).toBeNull()
+    await expect(canvasElement.querySelector('[data-detail-note]')).toHaveTextContent(/^You can cancel until 08:00 on Wednesday 11 November, 24 hours before your session\.$/)
+  },
+}
+
+/**
+ * Not drawn (the W92k review's item 4): a payment for the booking is still being confirmed. Nothing can be changed until it
+ * is done: no Cancel Booking, Add Guest or Add Add-on, and the note says why, alone. The waiver email can still be sent.
+ */
+export const BookingPaymentOpen: Story = {
+  name: 'Booking, a payment being confirmed (not drawn)',
+  ...shown('/account/bookings/booking-1', detail(PAYMENT_OPEN_BOOKING)),
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Contrast Therapy' })
+    const card = canvasElement.querySelector('[data-booking-detail]') as HTMLElement
+    await expect(within(card).getAllByRole('button').map((press) => press.textContent)).toEqual(['Resend waiver email', 'Add to calendar'])
+    await expect(card.querySelector('[data-detail-note]')).toHaveTextContent(/^A payment for this booking is still being confirmed\. You can change your booking once it’s done, usually within 15 minutes\.$/)
+  },
+}
+
+/** The same on a phone. */
+export const BookingPaymentOpenMobile: Story = {
+  name: 'Booking, a payment being confirmed, on a phone (not drawn)',
+  ...shown('/account/bookings/booking-1', detail(PAYMENT_OPEN_BOOKING), 'mobile'),
 }
 
 /** W92e: a booking's page whose Resend waiver email answers as `waiver` says. */
@@ -522,8 +572,15 @@ export const BookingUpcomingMobile: Story = {
     await expect([gap(calendar, cancel), gap(cancel, order)]).toEqual([8, 8])
     for (const press of [calendar, cancel, order]) await expect(Math.round(box(press).width)).toBe(Math.round(box(card).width) - 32)
     // W92f: the note 16 under the buttons, the card's width less its padding.
-    const note = canvas.getByText('You can cancel until 08:00 on Wednesday 11 November, 24 hours before your session.')
+    const note = card.querySelector('[data-detail-note]') as HTMLElement
+    await expect(note).toHaveTextContent(/^You can cancel until 08:00 on Wednesday 11 November, 24 hours before your session\. You can add add-ons until 06:00 on Thursday 12 November\.$/)
     await expect(gap(order, note)).toBe(16)
+    // W92lmn: Add Guest and Add Add-on as wide as their words, at the sections' left, as drawn.
+    for (const name of ['Add Guest', 'Add Add-on']) {
+      const press = canvas.getByRole('button', { name })
+      await expect(Math.round(box(press).left - box(card).left)).toBe(16)
+      await expect(box(press).width).toBeLessThan(box(calendar).width / 2)
+    }
     await expect(card.scrollWidth).toBe(card.clientWidth)
   },
 }
@@ -532,7 +589,8 @@ export const BookingUpcomingMobile: Story = {
  * W92fg2 (WQ218, not drawn): less than 24 hours to go, and nothing else stopping a cancel. Cancel Booking is no longer
  * there; in its note's place (16 under the buttons, Copy 12 Text/Muted Primary, as "You can cancel until …") the words
  * say it can no longer be cancelled online, "contact us" a link to the Contact page (Link 12, the words' colour,
- * underlined). Its guest still has a waiver to sign: that part stays.
+ * underlined). Its guest still has a waiver to sign: that part stays. W92lmn: so do Add Guest and Add Add-on (up to 2
+ * hours before), and the note's words about add-ons follow.
  */
 export const BookingInside24Hours: Story = {
   name: 'Booking, less than 24 hours to go (not drawn)',
@@ -543,7 +601,10 @@ export const BookingInside24Hours: Story = {
     const actions = card.querySelector('[data-detail-actions]') as HTMLElement
     await expect([...actions.children].map((press) => press.textContent)).toEqual(['Add to calendar', 'View Order'])
     const note = card.querySelector('[data-detail-note]') as HTMLElement
-    await expect(note).toHaveTextContent(/^It’s less than 24 hours until your session, so it can no longer be cancelled online\. Please contact us if you need help\.$/)
+    await expect(note).toHaveTextContent(
+      /^It’s less than 24 hours until your session, so it can no longer be cancelled online\. Please contact us if you need help\. You can add add-ons until 06:00 on Thursday 12 November\.$/
+    )
+    for (const name of ['Add Guest', 'Add Add-on']) await expect(canvas.getByRole('button', { name })).toBeVisible()
     await expect(gap(actions, note)).toBe(16)
     await expect(Math.round(box(note).left - box(card).left)).toBe(128)
     const contact = within(note).getByRole('link', { name: 'contact us' })

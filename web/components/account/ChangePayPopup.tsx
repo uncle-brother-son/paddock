@@ -1,11 +1,9 @@
 'use client'
 
 import { usePathname } from 'next/navigation'
-import { useCallback, useEffect, useId, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { Icon } from '@/components/brand/Icon'
 import { DetailRow } from '@/components/components/cards/DetailRow'
-import { FRAME_BUTTON, FrameButtonLabel } from '@/components/frame/FrameButton'
 import { useAccount } from '@/components/frame/useAccount'
 import { useGridColumns } from '@/components/layout/useGridColumns'
 import { AlternatePaymentMethods } from '@/components/modules/checkout/AlternatePaymentMethods'
@@ -14,9 +12,7 @@ import { PaymentMethods } from '@/components/modules/checkout/PaymentMethods'
 import { NothingLeftToPay } from '@/components/modules/checkout/PaymentSection'
 import { WalletButton } from '@/components/modules/checkout/WalletButton'
 import { BigButton, BigSecondaryButton } from '@/components/ui/buttons/Button'
-import { Overlay } from '@/components/ui/media/Overlay'
 import { BusyNote } from '@/components/ui/Spinner'
-import { usePopup } from '@/components/ui/usePopup'
 import type { BookingChangePayAsk, BookingChangePayInput } from '@/contracts/booking-payments'
 import {
   CHANGE_PRESS,
@@ -27,6 +23,7 @@ import {
   changeSheetFor,
   giftCardApplied,
   giftCardWords,
+  NOTHING_CHOSEN,
   payForChange,
   type ChangePayAnswer,
   type ChangePayCalls,
@@ -45,6 +42,7 @@ import { WALLETS, walletsOffered, wayToPay, type WalletsSaid } from '@/lib/check
 import { CHECKOUT_COPY, PAYMENT_WORDS } from '@/lib/checkout/words'
 import { pounds } from '@/lib/shop/money'
 
+import { ChangePopup, type ChangePopupParts } from './ChangePopup'
 import { loginToken, useAccountPress } from './useAccountPress'
 
 /** What the change being paid for says of itself, beside its lines (which come with its quote). */
@@ -55,10 +53,10 @@ export type ChangeToPayFor = {
   confirm: string
 }
 
-type ChangePayCommon<Answer extends ChangePayAnswer> = {
+type ChangePayCommon<Answer extends ChangePayAnswer, Agreed> = {
   open: boolean
   change: ChangeToPayFor
-  calls: ChangePayCalls<Answer>
+  calls: ChangePayCalls<Answer, Agreed>
   /** Stripe, as the checkout loads it (lib/checkout/stripe.ts); a story gives a fake. */
   seam?: PaymentSeam | undefined
   /** The login's token; a story gives its own. */
@@ -73,7 +71,7 @@ type ChangePayCommon<Answer extends ChangePayAnswer> = {
   onStale: () => void
 }
 
-type ChangePayPopupProps<Answer extends ChangePayAnswer> = ChangePayCommon<Answer> & {
+type ChangePayPopupProps<Answer extends ChangePayAnswer, Agreed> = ChangePayCommon<Answer, Agreed> & {
   /** The popup's title, the change's own ("Add add-ons"). */
   title: string
   onClose: () => void
@@ -84,101 +82,32 @@ type ChangePayPopupProps<Answer extends ChangePayAnswer> = ChangePayCommon<Answe
 /**
  * W92k (WQ240, WQ241, WQ245): Figma's "Add add-ons" pay popup (02 Designs - Stage 1: AddOnsPayModal 1399:34508, over its
  * page 1399:34496), for every change to a booking paid in the browser: add-ons, a dearer move, and a booking still waiting
- * for its payment (W92l to W92n). Dark, on Surface/Primary with 4px corners, 16px inside and 32px between its parts, Pay
- * and Back included (as drawn; the Cancel and card popups have 8 there): ModalHeader (its title in Label 12, Close at the
- * right), then the step (`ChangePayStep`). Not opened from any page yet: its stories only.
- *
- * The popup is the card popup's (CardPopup, W92h): a layer of its own with its shade, 16px in from a phone's sides and 80
- * down, 576 wide in the middle of a wider window (as drawn), scrolling when taller than the window, rising from below
- * while the shade fades in. Each opening starts afresh, and what it held (Stripe's fields, the wallets' buttons) goes once
- * it has slid shut. By the build standards (usePopup): focus moves to Close, and back to whatever opened it; the page
- * behind is inert; Esc, Close, Back and the shade close it, but not while a press is on its way (its answer must be seen).
+ * for its payment (W92l to W92n). The popup every change stands in (ChangePopup), 32px between its parts, Pay and Back
+ * included (as drawn; the Cancel and card popups have 8 there), holding the step alone (`ChangePayStep`). W92lmn: Add
+ * add-ons opens it once its panel has the choice (AddOnsChange); a change with a step of its own before this one holds
+ * the step in its own popup (AddGuestPopup).
  */
-export function ChangePayPopup<Answer extends ChangePayAnswer>({ open, title, onClose, onBack, ...step }: ChangePayPopupProps<Answer>) {
-  const titleId = useId()
-  const popup = useRef<HTMLDivElement>(null)
-  const closeButton = useRef<HTMLButtonElement>(null)
-  const [working, setWorking] = useState(false)
-  /** The popup's latest opening (0: never opened), so each is made afresh (state adjusted as the popup is drawn, as CardPopup's). */
-  const [turn, setTurn] = useState(open ? 1 : 0)
-  const [wasOpen, setWasOpen] = useState(open)
-  if (open !== wasOpen) {
-    setWasOpen(open)
-    if (open) setTurn(turn + 1)
-  }
-  /** The last opening that has slid shut: what it held is gone (kept apart from `turn`: CardPopup's W93a note). */
-  const [slidShut, setSlidShut] = useState(0)
-
-  const close = () => {
-    if (!working) onClose()
-  }
-  usePopup({ open, onClose: close, popup, firstFocus: closeButton })
-
+export function ChangePayPopup<Answer extends ChangePayAnswer, Agreed = null>({ open, title, onClose, onBack, ...step }: ChangePayPopupProps<Answer, Agreed>) {
   return (
-    // A layer of its own above the page (z-30), holding its own shade, as the sign-in popup's.
-    <div data-frame-popup="" data-change-pay="host" className="pointer-events-none fixed inset-0 z-30">
-      {/* The shade is drawn here; a press on it lands on the layer above it, which closes the popup as the shade would. */}
-      <Overlay open={open} opening="duration-long" />
-      {/* It scrolls (a popup taller than the window) only while open: shut, the popup waiting below the window would make
-          it a region to scroll with nothing in it to reach by keyboard (the page keeps the popup drawn, shut). */}
-      <div
-        data-lenis-prevent=""
-        data-change-pay="layer"
-        className={`absolute inset-0 z-30 flex flex-col ${open ? 'pointer-events-auto overflow-y-auto' : 'overflow-hidden'}`}
-        onClick={(event) => event.target === event.currentTarget && close()}
-      >
-        <div
-          ref={popup}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={titleId}
-          data-change-pay="popup"
-          // Shut, it waits below the window; shown at once on opening, so focus can move in, and hidden once it has slid away.
-          className={`mx-16 mt-80 mb-16 duration-long ease-smooth md:m-auto md:w-[576px] ${open ? 'visible translate-y-0 transition-[translate]' : 'invisible translate-y-[100dvh] transition-[translate,visibility]'}`}
-          // Slid shut, what it held goes (Stripe's fields with whatever was typed in them, the wallets' buttons).
-          onTransitionEnd={(event) => {
-            if (!open && event.target === event.currentTarget) setSlidShut(turn)
-          }}
-        >
-          <div data-theme="dark" data-change-pay="modal" className="flex flex-col gap-32 rounded-s bg-surface-primary p-16">
-            <div className="flex items-center justify-between gap-16">
-              <h2 id={titleId} className="text-label-12 text-text-primary">
-                {title}
-              </h2>
-              {/* Figma's CloseButton, as the toast's: 12px tall, the MenuButton centred in it (its padding reaching above and below). */}
-              <div className="flex h-12 shrink-0 items-center">
-                <button ref={closeButton} type="button" onClick={close} {...(working ? { 'aria-disabled': true } : {})} className={FRAME_BUTTON}>
-                  <Icon name="close" />
-                  <FrameButtonLabel>{WORDS.close}</FrameButtonLabel>
-                </button>
-              </div>
-            </div>
-            {turn > slidShut ? (
-              <ChangePayStep key={turn} {...step} open={open} working={working} onWorking={setWorking} popup={popup} closeButton={closeButton} onBack={onBack ?? onClose} onGone={onClose} />
-            ) : null}
-          </div>
-        </div>
-      </div>
-    </div>
+    <ChangePopup open={open} title={title} onClose={onClose}>
+      {(parts) => <ChangePayStep {...step} {...parts} open={open} onBack={onBack ?? onClose} onGone={onClose} />}
+    </ChangePopup>
   )
 }
 
-export type ChangePayStepProps<Answer extends ChangePayAnswer> = ChangePayCommon<Answer> & {
-  /** A press is on its way: the popup that holds the step can't be closed meanwhile. */
-  working: boolean
-  onWorking: (working: boolean) => void
-  /** The popup that holds the step and its Close: where the focus goes when what had it goes. */
-  popup: RefObject<HTMLElement | null>
-  closeButton: RefObject<HTMLButtonElement | null>
-  onBack: () => void
-  /** Closes the popup whatever it is doing: for a login the Worker won't take. */
-  onGone: () => void
-}
+export type ChangePayStepProps<Answer extends ChangePayAnswer, Agreed = null> = ChangePayCommon<Answer, Agreed> &
+  ChangePopupParts & {
+    onBack: () => void
+    /** Closes the popup whatever it is doing: for a login the Worker won't take, and for Back after a press with no answer. */
+    onGone: () => void
+  }
 
 /** What the step shows of the Worker's quote: being read; what there is to pay; why the change can't be made; or that it couldn't be read. */
-type Quote = { kind: 'asking' } | { kind: 'shown'; shown: ChangePayShown } | { kind: 'refused'; words: string } | { kind: 'fault' }
+type Quote<Agreed> = { kind: 'asking' } | { kind: 'shown'; shown: ChangePayShown<Agreed> } | { kind: 'refused'; words: string } | { kind: 'fault' }
 
-const NOTHING_CHOSEN: BookingChangePayAsk = { storeCredit: null, giftCard: null }
+/** What a press sends: how it is paid, and what else of the quote on screen the change sends back. */
+type Sent<Agreed> = { pay: BookingChangePayInput; agreed: Agreed }
+
 /** A change uses no session credit here (a booking's credits are its own quote's to say): only the store credit row of the checkout's credits is drawn. */
 const NO_CREDITS = { membership: null, sessionPass: null, addOns: null }
 const ALL_ALLOWED = { membership: true, sessionPass: true, addOns: true }
@@ -205,10 +134,28 @@ const ALL_ALLOWED = { membership: true, sessionPass: true, addOns: true }
  * Worker asked how it ended. Nothing is sent until Stripe is there to take a card, so no change is held that couldn't be
  * paid for. Not paid: the change was undone, the bank's own line stands under the card's fields (WQ174), and Pay is a new
  * press. Refused: the Worker's words, and what there is to pay is asked for again. No answer: the press keeps its key, so
- * the same press again gets what the Worker did and never a second change or a second payment. A login the Worker won't
- * take closes the popup, and the frame asks them to sign in.
+ * the same press again gets what the Worker did and never a second change or a second payment. Until that press is
+ * answered it is the only one that can be sent (W92lmn), since any other would be a new press and the change could be made
+ * twice: the ways to pay can't be changed, and Back closes the popup rather than going to the step before. A login the
+ * Worker won't take closes the popup, and the frame asks them to sign in.
  */
-export function ChangePayStep<Answer extends ChangePayAnswer>({ open, change, calls, seam = STRIPE_SEAM, token = loginToken, clock, working, onWorking, popup, closeButton, onBack, onGone, onPaid, onWaiting, onStale }: ChangePayStepProps<Answer>) {
+export function ChangePayStep<Answer extends ChangePayAnswer, Agreed = null>({
+  open,
+  change,
+  calls,
+  seam = STRIPE_SEAM,
+  token = loginToken,
+  clock,
+  working,
+  onWorking,
+  popup,
+  closeButton,
+  onBack,
+  onGone,
+  onPaid,
+  onWaiting,
+  onStale,
+}: ChangePayStepProps<Answer, Agreed>) {
   const account = useAccount()
   const press = useAccountPress(token)
   const device = useGridColumns() >= 24 ? 'desktop' : 'mobile'
@@ -217,9 +164,11 @@ export function ChangePayStep<Answer extends ChangePayAnswer>({ open, change, ca
   const running = useRef(false)
   /** What the last press or ask came to, in the Worker's words or the step's own. */
   const [notice, setNotice] = useState<string | null>(null)
+  /** The last press got no answer: the change may have been made. */
+  const [unanswered, setUnanswered] = useState(false)
 
   // --- What there is to pay: the Worker's quote, for what the customer has chosen to use.
-  const [quote, setQuote] = useState<Quote>({ kind: 'asking' })
+  const [quote, setQuote] = useState<Quote<Agreed>>({ kind: 'asking' })
   const [asking, setAsking] = useState(true)
   const [ask, setAsk] = useState(NOTHING_CHOSEN)
   /** The choice the figures on show answer. */
@@ -368,9 +317,9 @@ export function ChangePayStep<Answer extends ChangePayAnswer>({ open, change, ca
   }
 
   /** The press, with the figures the customer agreed to, to its end. */
-  const sendPay = async (sent: BookingChangePayInput, confirm: (payment: PaymentAsked) => Promise<StripeOutcome>) => {
+  const sendPay = async (sent: Sent<Agreed>, confirm: (payment: PaymentAsked) => Promise<StripeOutcome>) => {
     const end = await payForChange({
-      press: () => press.send(CHANGE_PRESS, sent, (login, key) => calls.pay(login, key, sent)),
+      press: () => press.send(CHANGE_PRESS, sent, (login, key) => calls.pay(login, key, sent.pay, sent.agreed)),
       confirm,
       // The login is read before each ask (it is renewed while they are with their bank).
       finish: async (pendingId) => {
@@ -380,6 +329,7 @@ export function ChangePayStep<Answer extends ChangePayAnswer>({ open, change, ca
       clock,
     })
     if (end === null) return
+    setUnanswered(end.kind === 'no_answer')
     if (end.kind === 'paid') return onPaid(end.answer)
     if (end.kind === 'waiting') return onWaiting(end.message)
     // The press has already asked the frame who is signed in (useAccountPress).
@@ -404,13 +354,13 @@ export function ChangePayStep<Answer extends ChangePayAnswer>({ open, change, ca
 
   const onPay = () => {
     // With a wallet chosen, the wallet's own button is the only way to pay (WQ128).
-    if (running.current || asking || !pay || walletInPlace !== null) return
+    if (running.current || asking || !shown || !pay || walletInPlace !== null) return
     start()
     if (problems.length > 0) {
       setChecked(true)
       return document.getElementById(fieldIdOf(problems[0]?.path ?? ''))?.focus()
     }
-    const sent = changePaySentOf(pay, payWith)
+    const sent = { pay: changePaySentOf(pay, payWith), agreed: shown.agreed }
     void run(async () => {
       // No change is held that couldn't then be paid for: Stripe must be there before a card is asked of it.
       if (pay.cardNeeded && !(await seam.ready())) return setNotice(PAYMENT_WORDS.cardUnavailable)
@@ -420,11 +370,11 @@ export function ChangePayStep<Answer extends ChangePayAnswer>({ open, change, ca
 
   // --- The wallet's own button. Its press is answered at once (Stripe allows a second); the change is made once the
   // customer has agreed in the sheet, with the figures the sheet was opened with.
-  const walletSent = useRef<BookingChangePayInput | null>(null)
+  const walletSent = useRef<Sent<Agreed> | null>(null)
   const onWalletPress = (): boolean => {
-    if (running.current || asking || !pay) return false
+    if (running.current || asking || !shown || !pay) return false
     start()
-    walletSent.current = changePaySentOf(pay, payWith)
+    walletSent.current = { pay: changePaySentOf(pay, payWith), agreed: shown.agreed }
     return true
   }
   const onWalletConfirm = async (agreed: WalletSheet) => {
@@ -470,9 +420,10 @@ export function ChangePayStep<Answer extends ChangePayAnswer>({ open, change, ca
               <DetailRow key={row.key} label={row.label} status={null} value={row.value} />
             ))}
           </ul>
-          {/* While a press is on its way nothing in it can be changed. A container by the card popup's name, which the
-              card's Expiry and Security code go by to stand one above the other where the popup is too narrow for them. */}
-          <div data-change-pay="methods" inert={working} className="@container/card-popup flex flex-col gap-16">
+          {/* While a press is on its way, or has had no answer, nothing in it can be changed. A container by the card
+              popup's name, which the card's Expiry and Security code go by to stand one above the other where the popup is
+              too narrow for them. */}
+          <div data-change-pay="methods" inert={working || unanswered} className="@container/card-popup flex flex-col gap-16">
             {pay.storeCredit && due ? (
               <AlternatePaymentMethods
                 credits={NO_CREDITS}
@@ -600,7 +551,7 @@ export function ChangePayStep<Answer extends ChangePayAnswer>({ open, change, ca
           )}
         </div>
       )}
-      <BigSecondaryButton onClick={onBack} disabled={working}>
+      <BigSecondaryButton onClick={unanswered ? onGone : onBack} disabled={working}>
         {WORDS.back}
       </BigSecondaryButton>
     </>

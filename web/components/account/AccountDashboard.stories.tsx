@@ -34,7 +34,10 @@ const signedIn = (sections: AccountSection[]): Account => ({
 const TOKEN = async (): Promise<string> => 'story-login'
 const PICTURES = async (): Promise<OrderPictures> => SAMPLE_ACCOUNT_PICTURES
 /** Every press as drawn (W92g's Keep my membership and W92h's card presses are built; Pay now not: lib/account/presses.ts). */
-const AS_DRAWN: DashboardPresses = { account: { cancel: true, move: true, payBooking: true }, membership: { updateCard: true, cancelMembership: true, keepMembership: true, payNow: true } }
+const AS_DRAWN: DashboardPresses = {
+  account: { cancel: true, move: true, payBooking: true, addOns: true, addGuest: true },
+  membership: { updateCard: true, cancelMembership: true, keepMembership: true, payNow: true },
+}
 /** W92h: the card popup's Stripe (never asked for here: the popup stays shut). */
 const NO_STRIPE = fakeStripe()
 

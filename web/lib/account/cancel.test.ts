@@ -12,6 +12,7 @@ import {
   UPCOMING_BOOKING,
   UPCOMING_EVENT,
 } from '@/components/account/sample-bookings'
+import { PAYMENT_OPEN_BOOKING } from '@/components/account/sample-booking-changes'
 import {
   BOOKING_CANCELLED,
   BOOKING_CHECKED_IN,
@@ -54,7 +55,7 @@ import {
   toldOf,
   type NoteView,
 } from './cancel'
-import type { AccountPresses } from './presses'
+import { ACCOUNT_PRESSES, type AccountPresses } from './presses'
 import type { AccountWrite, AccountWrites } from './writes'
 
 // W92f: what the account's booking and event booking pages say about cancelling online, from the Worker's reads and
@@ -62,7 +63,7 @@ import type { AccountWrite, AccountWrites } from './writes'
 // question, summary and note, its refusals, and the toast. Figma's words (1135:10658, 1060:7473, 1061:7499, 1180:24472)
 // word for word, money as WQ123 writes it ("£18" where Figma types "£18.00").
 
-const OFF: AccountPresses = { cancel: false, move: false, payBooking: false }
+const OFF: AccountPresses = { cancel: false, move: false, payBooking: false, addOns: false, addGuest: false }
 
 /** A note's words as they read, its links' words among them. */
 const said = (note: NoteView | null): string | null => (note === null ? null : note.map((part) => part.words).join(''))
@@ -130,6 +131,28 @@ describe('the Cancel press and its note (the detail cards, 1060:7473 and 1061:74
     for (const booking of [JUST_CANCELLED_EVENT, PAST_EVENT]) expect(eventNoteOf(booking)).toBeNull()
     // Nor while the press isn't built (WQ198: no word of a cancel the page can't make).
     expect([bookingNoteOf(INSIDE_24_HOURS_BOOKING, OFF), eventNoteOf(AFTER_CUTOFF_EVENT, OFF)]).toEqual([null, null])
+  })
+
+  it('W92l (1060:7473): while the page offers add-ons, the note says until when, after the cancel’s sentence, or after WQ218’s once cancelling has closed', () => {
+    const until = '06:00 on Thursday 12 November'
+    expect(said(bookingNoteOf(UPCOMING_BOOKING, ACCOUNT_PRESSES, until))).toBe(
+      'You can cancel until 08:00 on Wednesday 11 November, 24 hours before your session. You can add add-ons until 06:00 on Thursday 12 November.'
+    )
+    const closed = bookingNoteOf(INSIDE_24_HOURS_BOOKING, ACCOUNT_PRESSES, until)
+    expect(said(closed)).toBe('It’s less than 24 hours until your session, so it can no longer be cancelled online. Please contact us if you need help. You can add add-ons until 06:00 on Thursday 12 November.')
+    expect(closed?.filter((part) => part.href !== null)).toEqual([{ words: 'contact us', href: '/contact' }])
+    // No cancel to speak of (not a case the Worker gives today): its sentence alone, with no space before it.
+    expect(said(bookingNoteOf({ ...UPCOMING_BOOKING, offers: { ...UPCOMING_BOOKING.offers, cancel: false } }, ACCOUNT_PRESSES, until))).toBe('You can add add-ons until 06:00 on Thursday 12 November.')
+  })
+
+  it('W92l (the W92k review’s item 4, not drawn): while a payment for it is still being confirmed, the note says so and nothing else', () => {
+    const waiting = 'A payment for this booking is still being confirmed. You can change your booking once it’s done, usually within 15 minutes.'
+    expect(bookingNoteOf(PAYMENT_OPEN_BOOKING)).toEqual([{ words: waiting, href: null }])
+    expect(bookingCancelOf(PAYMENT_OPEN_BOOKING)).toBeNull()
+    // A Payment needed booking being paid for, too; never one that is over or cancelled, which can't be changed anyway.
+    expect(said(bookingNoteOf({ ...PAYMENT_OPEN_BOOKING, tag: 'payment_needed' }))).toBe(waiting)
+    for (const tag of ['past', 'cancelled'] as const) expect(bookingNoteOf({ ...PAYMENT_OPEN_BOOKING, tag })).toBeNull()
+    expect(bookingNoteOf(PAYMENT_OPEN_BOOKING, OFF)).toBeNull()
   })
 
   it('the guests told: each guest’s place with an address, never the booker’s own place, nor a guest at the booker’s address', () => {

@@ -12,8 +12,8 @@ import { pounds } from '@/lib/shop/money'
 
 import { firstNameOf, listed, someMoney } from './bookings'
 import { ACCOUNT_PRESSES, type AccountPresses } from './presses'
-import { ACCOUNT_BOOKINGS_COPY as COPY, ACCOUNT_CANCEL_COPY as WORDS } from './words'
-import type { AccountWrite, AccountWrites } from './writes'
+import { ACCOUNT_BOOKING_CHANGE_COPY as CHANGES, ACCOUNT_BOOKINGS_COPY as COPY, ACCOUNT_CANCEL_COPY as WORDS } from './words'
+import { readAs, type AccountWrite, type AccountWrites } from './writes'
 
 // W92f: cancelling online, as the account's booking and event booking pages offer it: the Cancel button and the note
 // under the card's buttons (Figma 1060:7473, 1061:7499), the Cancel booking popup (1135:10658; the event's, G9, in its
@@ -112,11 +112,23 @@ const closedNote = (note: { before: string; link: string; after: string }): Note
  * November, 24 hours before your session." W92fg2 (WQ218, not drawn): once only its 24 hours stop it (the Worker's
  * `cancelClosed`), "It’s less than 24 hours until your session, so it can no longer be cancelled online. Please contact
  * us if you need help." Nothing otherwise, nor while the press isn't built.
+ *
+ * W92l: `addOnsUntil`, while the page offers Add Add-on ("06:00 on Thursday 12 November"), adds Figma's second sentence
+ * after either: "You can add add-ons until 06:00 on Thursday 12 November." While a payment for the booking is still being
+ * confirmed (the W92k review's item 4; not drawn) the Worker offers no change at all, and the note says only that.
  */
-export function bookingNoteOf(booking: CustomerBookingDetail, presses: AccountPresses = ACCOUNT_PRESSES): NoteView | null {
+export function bookingNoteOf(booking: CustomerBookingDetail, presses: AccountPresses = ACCOUNT_PRESSES, addOnsUntil: string | null = null): NoteView | null {
   if (!presses.cancel) return null
-  if (booking.offers.cancel) return plainNote(WORDS.bookingNote(atLine(booking.cutoffs.moveOrCancel)))
-  return booking.cancelClosed === 'within_24_hours' ? closedNote(WORDS.bookingClosedNote) : null
+  // A payment can be open on a booking that is over or cancelled too, where there is no change to wait for.
+  if (booking.paymentOpen && (booking.tag === 'upcoming' || booking.tag === 'payment_needed')) return plainNote(CHANGES.paymentOpen)
+  const cancel = booking.offers.cancel
+    ? plainNote(WORDS.bookingNote(atLine(booking.cutoffs.moveOrCancel)))
+    : booking.cancelClosed === 'within_24_hours'
+      ? closedNote(WORDS.bookingClosedNote)
+      : null
+  if (addOnsUntil === null) return cancel
+  const addOns = CHANGES.addOnsUntil(addOnsUntil)
+  return cancel ? [...cancel, { words: ` ${addOns}`, href: null }] : plainNote(addOns)
 }
 
 /** How many whole hours before the event its cut-off is; null when it is none (its start, Q43, or part of an hour). */
@@ -224,10 +236,6 @@ export type CancelCalls = {
   quote: (login: string) => Promise<AccountWrite<CancelQuoteView>>
   cancel: (login: string, key: string, storeCredit: number) => Promise<AccountWrite<CancelDoneView>>
 }
-
-/** A press's answer with its Worker's answer read for the popup; anything else as it came. */
-const readAs = <Answer, View>(result: AccountWrite<Answer>, view: (answer: Answer) => View): AccountWrite<View> =>
-  result.kind === 'done' ? { kind: 'done', answer: view(result.answer) } : result
 
 /** The calls for a booking's cancel or an event booking's, by the page's presses (`writes`: a story gives its own). */
 export function cancelCallsOf(writes: AccountWrites, cancel: Pick<CancelView, 'kind' | 'id'>): CancelCalls {

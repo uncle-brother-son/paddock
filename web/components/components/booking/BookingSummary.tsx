@@ -5,11 +5,11 @@ import type { BookingSummaryView, SummaryLine } from '@/lib/book/book'
 
 import { SummarySession } from './SummarySession'
 
-/** Each of the summary's cards: Surface/Card with 4px corners, 12px inside each side. */
-const CARD = 'flex flex-col gap-24 rounded-s bg-surface-card px-12'
+/** Each of the summary's cards: Surface/Card with 4px corners, 12px inside each side. W92l: the add-ons panel's too. */
+export const SUMMARY_CARD = 'flex flex-col gap-24 rounded-s bg-surface-card px-12'
 
 /** Figma "SummaryRow" (1174:156): what a line is for, and its figure at the right in Label 12. Type=total: both in Label 12. */
-function SummaryRow({ line, total = false }: { line: Pick<SummaryLine, 'label' | 'value'>; total?: boolean }) {
+export function SummaryRow({ line, total = false }: { line: Pick<SummaryLine, 'label' | 'value'>; total?: boolean }) {
   return (
     <div className="flex items-center gap-8 text-text-primary">
       <dt className={`min-w-0 flex-1 ${total ? 'text-label-12' : 'text-copy-12'}`}>{line.label}</dt>
@@ -50,7 +50,7 @@ type BookingSummaryProps = {
 export function BookingSummary({ summary, onChange, onAddToBag, onBookNow, bookNowBusy = false, bookNowProblem = null, headingRef, className }: BookingSummaryProps) {
   return (
     <section data-book="summary" aria-label="Your booking" className={`flex flex-col gap-12 ${className ?? ''}`}>
-      <div className={`${CARD} py-16`}>
+      <div className={`${SUMMARY_CARD} py-16`}>
         {/* Focus by script only (the step's start), never in the Tab order; a heading shows no ring. */}
         <h2 ref={headingRef} tabIndex={-1} className="text-label-12 text-text-primary outline-none">
           Your Booking
@@ -62,7 +62,7 @@ export function BookingSummary({ summary, onChange, onAddToBag, onBookNow, bookN
       </div>
 
       {summary.addOns.length > 0 ? (
-        <div className={`${CARD} py-16`}>
+        <div className={`${SUMMARY_CARD} py-16`}>
           <h3 className="text-label-12 text-text-primary">Add-Ons</h3>
           <dl className="flex flex-col gap-8">
             {summary.addOns.map((line) => (
@@ -72,7 +72,7 @@ export function BookingSummary({ summary, onChange, onAddToBag, onBookNow, bookN
         </div>
       ) : null}
 
-      <div className={`${CARD} pt-16 pb-12`}>
+      <div className={`${SUMMARY_CARD} pt-16 pb-12`}>
         {/* The total follows the add-ons chosen: said to a screen reader as it changes. */}
         <dl aria-live="polite">
           <SummaryRow line={{ label: 'Total to pay', value: summary.total }} total />

@@ -1,5 +1,17 @@
 import type { z } from 'zod'
 
+import {
+  bookingAddOnsQuoteSchema,
+  bookingChangeOutputSchema,
+  bookingGuestQuoteSchema,
+  type BookingAddOnsInput,
+  type BookingAddOnsQuote,
+  type BookingAddOnsQuoteInput,
+  type BookingChangeOutput,
+  type BookingGuestInput,
+  type BookingGuestQuote,
+  type BookingGuestQuoteInput,
+} from '@/contracts/booking-changes'
 import { finishBookingPaymentOutputSchema, type FinishBookingPaymentOutput } from '@/contracts/booking-payments'
 import { customerDetailsOutputSchema, type CustomerDetailsOutput } from '@/contracts/checkout'
 import {
@@ -79,6 +91,10 @@ import { newPressKey } from '@/lib/press-key'
 // add-ons and a booking waiting for its payment share (their own quotes and presses are W92l to W92n's). Sent as a POST
 // with no key and nothing in its body: the Worker reads the payment from Stripe itself, finishes or undoes the change to
 // match, and answers the same when it is asked again.
+//
+// W92lmn: the changes themselves (contracts/booking-changes.ts): add-ons and a guest, a quote and a press each. A quote
+// is a read sent as a POST with no key: what the change costs this customer and how it can be paid, or why it can't be
+// made, in the Worker's words. A press goes with its key and the figures the quote gave, as they came (R7, Q18).
 
 export const ACCOUNT_WRITE_ADDRESS = {
   details: '/api/v1/customer/details',
@@ -101,6 +117,10 @@ export const ACCOUNT_WRITE_ADDRESS = {
   emailCheck: '/api/v1/customer/email/check',
   emailSync: '/api/v1/customer/email/sync',
   bookingPaymentFinish: (pendingId: string): string => `/api/v1/customer/booking-payments/${encodeURIComponent(pendingId)}/finish`,
+  bookingAddOnsQuote: (bookingId: string): string => `/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/addons/quote`,
+  bookingAddOns: (bookingId: string): string => `/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/addons`,
+  bookingGuestQuote: (bookingId: string): string => `/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/guests/quote`,
+  bookingGuest: (bookingId: string): string => `/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/guests`,
 } as const
 
 /**
@@ -234,6 +254,14 @@ export type AccountWrites = {
   emailSync: (login: string, key: string) => Promise<AccountWrite<CustomerEmailSyncOutput>>
   /** W92k: how the payment for a change to a booking ended, read from Stripe by the Worker. Safe to ask twice: no key. */
   bookingPaymentFinish: (login: string, pendingId: string) => Promise<AccountWrite<FinishBookingPaymentOutput>>
+  /** W92l: what these add-ons would cost the customer now and how that can be paid, or why they can't be added. A read: no key. */
+  bookingAddOnsQuote: (login: string, bookingId: string, input: BookingAddOnsQuoteInput) => Promise<AccountWrite<BookingAddOnsQuote>>
+  /** W92l: the add-ons, with the credits and the figures the quote gave (sent back as they came, R7). */
+  bookingAddOns: (login: string, key: string, bookingId: string, input: BookingAddOnsInput) => Promise<AccountWrite<BookingChangeOutput>>
+  /** W92lmn (WQ195): what one more person would cost now and how that can be paid, or why they can't be added. A read: no key. */
+  bookingGuestQuote: (login: string, bookingId: string, input: BookingGuestQuoteInput) => Promise<AccountWrite<BookingGuestQuote>>
+  /** W92lmn (WQ195): the guest, with the figures the quote gave (sent back as they came, R7). */
+  bookingGuest: (login: string, key: string, bookingId: string, input: BookingGuestInput) => Promise<AccountWrite<BookingChangeOutput>>
 }
 
 export const ACCOUNT_WRITES: AccountWrites = {
@@ -257,6 +285,10 @@ export const ACCOUNT_WRITES: AccountWrites = {
   emailCheck: (login, email) => press(ACCOUNT_WRITE_ADDRESS.emailCheck, { email }, login, null, customerEmailCheckOutputSchema),
   emailSync: (login, key) => press(ACCOUNT_WRITE_ADDRESS.emailSync, {}, login, key, customerEmailSyncOutputSchema),
   bookingPaymentFinish: (login, pendingId) => press(ACCOUNT_WRITE_ADDRESS.bookingPaymentFinish(pendingId), {}, login, null, finishBookingPaymentOutputSchema),
+  bookingAddOnsQuote: (login, bookingId, input) => press(ACCOUNT_WRITE_ADDRESS.bookingAddOnsQuote(bookingId), input, login, null, bookingAddOnsQuoteSchema),
+  bookingAddOns: (login, key, bookingId, input) => press(ACCOUNT_WRITE_ADDRESS.bookingAddOns(bookingId), input, login, key, bookingChangeOutputSchema),
+  bookingGuestQuote: (login, bookingId, input) => press(ACCOUNT_WRITE_ADDRESS.bookingGuestQuote(bookingId), input, login, null, bookingGuestQuoteSchema),
+  bookingGuest: (login, key, bookingId, input) => press(ACCOUNT_WRITE_ADDRESS.bookingGuest(bookingId), input, login, key, bookingChangeOutputSchema),
 }
 
 /**
@@ -284,6 +316,10 @@ export class PressKeys {
     this.kept.delete(press)
   }
 }
+
+/** A call's answer read for its page (`view`); anything else as it came. */
+export const readAs = <Answer, View>(result: AccountWrite<Answer>, view: (answer: Answer) => View): AccountWrite<View> =>
+  result.kind === 'done' ? { kind: 'done', answer: view(result.answer) } : result
 
 /** Whether a press's key is let go after this (an answer, or a key the Worker gave up on), or kept for the same press again. */
 export const letsKeyGo = (result: AccountWrite<unknown>): boolean => result.kind === 'done' || result.kind === 'refused' || result.kind === 'stuck'

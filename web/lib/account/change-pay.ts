@@ -19,24 +19,30 @@ import type { AccountWrite } from './writes'
 /** A line of what is being paid for: the change's own ("One Towel Hire × 1", "£3"), or one of the step's (`changePayRows`). */
 export type ChangeLine = { key: string; label: string; value: string | null }
 
-/** A change's quote as the step shows it: the change's own lines, and how it can be paid. */
-export type ChangePayShown = { lines: readonly ChangeLine[]; pay: BookingChangePayQuote }
+/**
+ * A change's quote as the step shows it: the change's own lines, how it can be paid, and what else of it the change's
+ * press sends back as it was shown (`agreed`: the add-on credits an add-ons quote used; null, nothing).
+ */
+export type ChangePayShown<Agreed = null> = { lines: readonly ChangeLine[]; pay: BookingChangePayQuote; agreed: Agreed }
 
 /** What a change's press answers: the payment for the browser to confirm, or null when nothing was left for a card and the change is made. */
 export type ChangePayAnswer = { payment: BookingChangePayment | null }
 
 /** What the step asks of the Worker. `quote` and `pay` are the change's own, bound to its booking by its page; `finish` is the one route all three share (writes.ts). */
-export type ChangePayCalls<Answer extends ChangePayAnswer> = {
+export type ChangePayCalls<Answer extends ChangePayAnswer, Agreed = null> = {
   /** What there is to pay now, with the store credit and gift card chosen, or why the change can't be made. A read: no key. */
-  quote: (login: string, ask: BookingChangePayAsk) => Promise<AccountWrite<ChangePayShown>>
-  /** The change, with the figures the customer was shown. */
-  pay: (login: string, key: string, sent: BookingChangePayInput) => Promise<AccountWrite<Answer>>
+  quote: (login: string, ask: BookingChangePayAsk) => Promise<AccountWrite<ChangePayShown<Agreed>>>
+  /** The change, with the figures the customer was shown: how it is paid, and what else of the quote it sends back. */
+  pay: (login: string, key: string, sent: BookingChangePayInput, agreed: Agreed) => Promise<AccountWrite<Answer>>
   /** How its payment ended, from Stripe, with the change finished or undone to match. Safe to ask twice: no key. */
   finish: (login: string, pendingId: string) => Promise<AccountWrite<FinishBookingPaymentOutput>>
 }
 
 /** The press's name, for its key (lib/account/writes.ts, `PressKeys`): one change at a time, its popup's own. */
 export const CHANGE_PRESS = 'change:pay'
+
+/** Nothing chosen to pay with: what the first quote is asked for (WQ129: store credit starts unticked). */
+export const NOTHING_CHOSEN: BookingChangePayAsk = { storeCredit: null, giftCard: null }
 
 /** How long the step waits after the stepper's last press before it asks the Worker again (the checkout's). */
 export const CHANGE_QUOTE_PAUSE_MS = 300

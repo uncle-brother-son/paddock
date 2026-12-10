@@ -104,6 +104,12 @@ export const ACCOUNT_BOOKINGS_COPY = {
   readyOnArrival: '(Ready on arrival)',
   paidRow: 'Paid',
   orderRow: 'Order',
+  /**
+   * W92l (1399:34549): a booking more than one order paid for has a row for each, and what they come to together: "Order
+   * PAD-10482", "Order PAD-10519 - Add-ons" (an order for add-ons alone), "Total paid".
+   */
+  orderOf: (orderNumber: string, addOnsOnly: boolean): string => (addOnsOnly ? `Order ${orderNumber} - Add-ons` : `Order ${orderNumber}`),
+  totalPaid: 'Total paid',
   viewOrder: 'View Order',
   /**
    * Not drawn: how an order paid, when it wasn't one card the website recorded ("(Store credit and Visa •••• 4444)",
@@ -142,8 +148,9 @@ export const ACCOUNT_CANCEL_COPY = {
   cancelEventBooking: 'Cancel event booking',
   /**
    * The note under a booking's buttons (CardFooter). Drawn: "You can move or cancel until 08:00 on Wednesday 11 November,
-   * 24 hours before your session. You can add add-ons until 06:00 on Thursday 12 November." Its move and add-on words
-   * wait for those presses (W92m, W92l; WQ198), so until then, not drawn: the cancel's sentence alone.
+   * 24 hours before your session. You can add add-ons until 06:00 on Thursday 12 November." Its move words wait for that
+   * press (W92m; WQ198): until then, not drawn, the cancel's alone. W92l: its second sentence is the add-ons' own
+   * (ACCOUNT_BOOKING_CHANGE_COPY.addOnsUntil).
    */
   bookingNote: (until: string): string => `You can cancel until ${until}, 24 hours before your session.`,
   /**
@@ -959,4 +966,64 @@ export const ACCOUNT_CHANGE_PAY_COPY = {
   stillConfirming: 'Your payment is still being confirmed. We’ll update your booking as soon as it’s done. You won’t be charged twice.',
   /** It wasn't paid, when the Worker gave no words of its own (as its own: `notPaid`). */
   notPaid: 'Your bank didn’t confirm the payment, so nothing has been charged and your booking hasn’t changed. Please try again or use another card.',
+} as const
+
+/**
+ * W92lmn: the customer's own changes to a booking on its page, as Figma types them (02 Designs - Stage 1): Add add-ons
+ * (W92l: the panel 1399:34483, the pay popup 1399:34508, the booking after 1399:34519, the toast 1180:24451). Add Guest
+ * (WQ195) isn't drawn but for its button: its popup is the checkout's guest fields on the pay popup's surface (WQ245).
+ * Words Figma doesn't give are marked "Not drawn" and listed in the W92lmn report (WQ139: drafts for Wayne). A refusal is
+ * the Worker's own words (server/rules/customer/change-words.ts), shown as they come; money as WQ123 has it ("£3").
+ */
+export const ACCOUNT_BOOKING_CHANGE_COPY = {
+  // --- The booking page: the buttons under Add-ons and Who's coming, the note's sentence, the toast.
+  addAddOn: 'Add Add-on',
+  addGuest: 'Add Guest',
+  /** The note's second sentence, after the cancel's (CardFooter). */
+  addOnsUntil: (until: string): string => `You can add add-ons until ${until}.`,
+  addOnsAdded: 'Add-ons added to your booking',
+  /** Not drawn. */
+  guestAdded: 'Guest added to your booking',
+  /**
+   * Not drawn (the W92k review's item 4): the note while a payment for the booking is still being confirmed, with every
+   * change hidden until it ends (Stripe's notice, or the Worker's own check 15 minutes after the press).
+   */
+  paymentOpen: 'A payment for this booking is still being confirmed. You can change your booking once it’s done, usually within 15 minutes.',
+
+  // --- The add-ons panel (1399:34483; its summary 1399:34495).
+  /** Not drawn: the panel's name for a screen reader (the pay popup's title after it). */
+  panel: 'Add add-ons',
+  close: 'Close',
+  yourBooking: 'Your booking',
+  you: 'You',
+  booked: 'Booked',
+  /** Figma draws "1 Guest"; more aren't drawn. */
+  guests: (count: number): string => (count === 1 ? '1 Guest' : `${count} Guests`),
+  toAdd: 'Add-ons to add',
+  addOnLine: (name: string, quantity: number): string => `${name} × ${quantity}`,
+  totalToPay: 'Total to pay',
+  continueToPayment: 'Continue to payment',
+  /** Not drawn: the same button when there is nothing to pay (an add-on credit covers it, a guest at no extra cost). */
+  carryOn: 'Continue',
+  panelNote: (until: string): string => `You can add add-ons until ${until}. Add-ons can’t be removed online.`,
+  /** Not drawn: for a screen reader while the Worker is asked what the choice comes to (the button shows the loading ring). */
+  checking: 'Checking the price',
+  /** Not drawn: the price couldn't be read, with a button to ask again. */
+  noPrice: 'We couldn’t check the price just now. Please try again.',
+  tryAgain: 'Try again',
+
+  // --- The add-ons' pay popup (1399:34508).
+  addOnsTitle: 'Add add-ons',
+  addOnsNote: 'Add-ons are paid as a separate order and show on your booking. They can’t be removed online.',
+  /** Not drawn: the button when nothing is left for a card. */
+  addOnsConfirm: 'Add add-ons',
+
+  // --- Add Guest's popup (all Not drawn).
+  guestTitle: 'Add a guest',
+  oneGuest: '1 guest',
+  guestNote: 'Your guest’s place is paid as a separate order and shows on your booking. Guests can’t be removed online.',
+  guestConfirm: 'Add guest',
+  cancel: 'Cancel',
+  /** The tick's, when it isn't ticked: the Worker's own (server/rules/orders/checkout-words.ts), held to it by a test. */
+  confirmOver18: 'Please confirm everyone else is 18 or over.',
 } as const

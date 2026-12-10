@@ -14,6 +14,8 @@ type AddOnCardProps = {
   /** How many are chosen: none shows "Add", any shows the stepper. */
   quantity: number
   onQuantity: (quantity: number) => void
+  /** W92l: the most of it that can be chosen, when it isn't the booking panel's (a booking's own changes take fewer). */
+  most?: number
 }
 
 /**
@@ -28,7 +30,7 @@ type AddOnCardProps = {
  *
  * The card's sale price (its `showSalePrice`) and any member's price wait: W77a gives a visitor's one price.
  */
-export function AddOnCard({ addOn, quantity, onQuantity }: AddOnCardProps) {
+export function AddOnCard({ addOn, quantity, onQuantity, most = MOST_OF_AN_ADD_ON }: AddOnCardProps) {
   const card = useRef<HTMLLIElement>(null)
   // Whether the control was swapped by a press inside this card: then focus goes to what took its place.
   const swapped = useRef(false)
@@ -71,7 +73,7 @@ export function AddOnCard({ addOn, quantity, onQuantity }: AddOnCardProps) {
         </div>
       </div>
       {added ? (
-        <QuantityStepper value={quantity} min={0} max={MOST_OF_AN_ADD_ON} onChange={change} label={`${addOn.name}: how many`} className="w-full" />
+        <QuantityStepper value={quantity} min={0} max={most} onChange={change} label={`${addOn.name}: how many`} className="w-full" />
       ) : (
         <SecondaryButton data-add="" aria-label={`Add ${addOn.name}`} onClick={() => change(1)} className="w-full">
           Add
