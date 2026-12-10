@@ -16,20 +16,23 @@
 // change and no change stands without its money (W02 findings 2 and 7; W05 review 3's R1a, R2c and R4-style faults).
 //
 // W92k: the booking's own customer can settle it too, on the website: the same C1, then the card's part paid in their
-// browser (`method: 'website'`, website-flow.ts). What differs for a customer is in customer-change.ts.
+// browser (`method: 'website'`, website-flow.ts). What differs for a customer is in customer-change.ts. W92lmn: they are
+// quoted by `quoteSettleForCustomer`, and told once it is confirmed (WQ247, email/change-emails.ts): the email is written
+// where it is, here when nothing is left for a card, else in C2.
 import 'server-only'
 import type { ApiErrorCode, SettleBookingInput, SettleBookingOutput } from '@/contracts'
 import { audit } from '@/server/audit'
-import type { Db, Tx } from '@/server/db'
+import type { Db, Queryable, Tx } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import type { StripeClient } from '@/server/stripe/client'
 import { stripeTiming } from '@/server/stripe/deadline'
+import { queueConfirmedEmail } from '@/server/rules/email/change-emails'
 import { amountChangedRefusal, cashDifferenceRefusal, exceedsAmount } from '@/server/rules/orders/amounts'
 import { COLLECT_DEADLINE_MS } from '@/server/rules/orders/collect-saved-card'
 import { FAILURE_MESSAGES as ORDER_WORDS, NO_SAVED_CARD_MESSAGE } from '@/server/rules/orders/failure-messages'
 import { FLOW_INTENT_UNCONFIRMED_MESSAGE, readFlow, undoFlowInTransaction } from '@/server/rules/orders/reader-flow'
 import { staffIdOf, type ClaimActor } from '@/server/rules/refunds/pipeline'
-import { changeChannel, checkCustomersPress, confirmedBy, isCustomer, theirBooking, websiteFlowMarks, type CustomerPressOptions } from './customer-change'
+import { changeChannel, checkCustomersPress, confirmedBy, customerMayPay, isCustomer, theirBooking, websiteFlowMarks, type CustomerPressOptions } from './customer-change'
 import {
   AMOUNT_CHANGED_MESSAGE,
   DECLINED_NOT_UNDONE_MESSAGE,
@@ -40,7 +43,7 @@ import {
   staffSees,
 } from './failure-messages'
 import { createFlowReaderIntent, recordFlowIntent, settleCardFlow, writeFlowRecord, type NewFlowRecord } from './flow'
-import { lockAndLoadBooking, paymentOpen } from './load-booking'
+import { loadBooking, lockAndLoadBooking, paymentOpen, type BookingSeat, type LoadedBooking } from './load-booking'
 import { claimGiftCard, claimStoreCredit, inC1, membershipAtThePress, partAmount, paymentOpenRefusal } from './money-in'
 import { refundClaimOpen } from './refunds'
 import { startOnTheWebsite, type WebsiteAnswer } from './website-flow'
@@ -91,12 +94,36 @@ interface FlowStarted {
   remainder: number
 }
 
-type Started = { kind: 'settled'; output: SettleBookingOutput } | ({ kind: 'card' | 'reader' | 'website' } & FlowStarted)
+type Started = { kind: 'settled'; output: SettleBookingOutput & WebsiteAnswer } | ({ kind: 'card' | 'reader' | 'website' } & FlowStarted)
+
+/** Seat 1 with the price it was booked at: the whole of what is due, never worked out again. */
+function pricedSeat1(booking: LoadedBooking): BookingSeat & { unitPrice: number } {
+  const seat1 = booking.seats[0]
+  if (!seat1 || seat1.unitPrice === null || !Number.isFinite(seat1.unitPrice) || seat1.unitPrice < 0) {
+    throw settleRefusal('CONFLICT', 'seat_price_missing', undefined)
+  }
+  return { ...seat1, unitPrice: seat1.unitPrice }
+}
 
 /**
- * C1, inside its transaction. The checks run in the old function's order: the booking, its status, seat 1's price, a
- * payment open on it, a refund still being checked (W26a), then the money (the cash figure first, the parts over the amount, a method, the reader with
- * nothing to take), then the confirmed figures (Q18). Every refusal throws, so nothing it did is kept.
+ * W92lmn (W92n): what the booking's own customer would pay to keep it. Read with no lock, and refused exactly as their
+ * press would be: C1's own checks, in its order.
+ */
+export async function quoteSettleForCustomer(db: Queryable, bookingId: string, customerId: string): Promise<{ amountDue: number }> {
+  const booking = await loadBooking(db, bookingId, 'together')
+  if (!booking || booking.customerId !== customerId) throw settleRefusal('NOT_FOUND', 'booking_not_found', undefined)
+  await customerMayPay(db, booking, settleRefusal)
+  const { unitPrice } = pricedSeat1(booking)
+  if (await refundClaimOpen(db, booking.id)) throw settleRefusal('CONFLICT', 'refund_open', REFUND_OPEN_MESSAGE)
+  return { amountDue: unitPrice }
+}
+
+/**
+ * C1, inside its transaction. The checks run in the old function's order, but for a payment open on the booking, asked
+ * first (W92lmn, the W92k review's item 7: while one is, the booking reads as confirmed): the booking, its status, seat
+ * 1's price, a refund still being checked (W26a), then the money (the cash figure first, the parts over the amount, a
+ * method, the reader with nothing to take), then the confirmed figures (Q18). Every refusal throws, so nothing it did is
+ * kept.
  */
 async function c1(tx: Tx, bookingId: string, input: SettleBookingInput, options: SettleOptions, keyLivemode: boolean | null): Promise<Started> {
   const payment = input.payment
@@ -105,22 +132,21 @@ async function c1(tx: Tx, bookingId: string, input: SettleBookingInput, options:
   // W92k: a customer's press on someone else's booking hears exactly what one that doesn't exist says.
   if (!loaded || !theirBooking(options.actor, loaded.booking.customerId)) throw settleRefusal('NOT_FOUND', 'booking_not_found', undefined)
   const { booking } = loaded
+  const customers = isCustomer(options.actor)
+  if (customers) await customerMayPay(tx, booking, settleRefusal)
+  else if (paymentOpen(booking)) throw paymentOpenRefusal(booking, settleRefusal)
   if (booking.status !== 'payment_needed') throw settleRefusal('CONFLICT', 'booking_not_payment_needed', undefined)
-  const seat1 = booking.seats[0]
-  if (!seat1 || seat1.unitPrice === null || !Number.isFinite(seat1.unitPrice) || seat1.unitPrice < 0) {
-    throw settleRefusal('CONFLICT', 'seat_price_missing', undefined)
-  }
+  const seat1 = pricedSeat1(booking)
   const amount = seat1.unitPrice
-  if (paymentOpen(booking)) throw paymentOpenRefusal(booking, settleRefusal)
   // W26a (audit A1; W21's rule, as Move and the removals): no payment is taken while a refund on the booking is still
   // being checked (a paid add-on removed from it), under the booking's lock.
-  if (await refundClaimOpen(tx, bookingId)) throw settleRefusal('CONFLICT', 'refund_open', REFUND_OPEN_MESSAGE)
+  if (await refundClaimOpen(tx, booking.id)) throw settleRefusal('CONFLICT', 'refund_open', REFUND_OPEN_MESSAGE)
 
   const giftCardAmount = partAmount(payment?.giftCard?.amount, 'gift_card_amount_invalid', settleRefusal)
   const storeCreditAmount = partAmount(payment?.storeCredit?.amount, 'store_credit_amount_invalid', settleRefusal)
   const method = payment?.method
   // W92k: in the customer's own browser. Staff never: for them it is refused below, as any method the desk doesn't have.
-  const inTheBrowser = method === 'website' && isCustomer(options.actor)
+  const inTheBrowser = method === 'website' && customers
   const remainder = Math.max(0, round2(amount - giftCardAmount - storeCreditAmount))
 
   // Q18 (D-plan 4.7): the old cash tick's figure still counts when the dialog sends no `figures.toCollect`.
@@ -255,14 +281,13 @@ async function c1(tx: Tx, bookingId: string, input: SettleBookingInput, options:
   })
 
   if (cardMoney && pendingId) return { kind: cardMoney, pendingId, amount, remainder }
-  return {
-    kind: 'settled',
-    output: {
-      settled: true,
-      booking: { id: updated.id, status: updated.status, redemption_source: updated.redemption_source, price_paid: updated.price_paid, payment_due_by: updated.payment_due_by },
-      amountCharged: amount,
-    },
+  const output: SettleBookingOutput = {
+    settled: true,
+    booking: { id: updated.id, status: updated.status, redemption_source: updated.redemption_source, price_paid: updated.price_paid, payment_due_by: updated.payment_due_by },
+    amountCharged: amount,
   }
+  // W92lmn (WQ247): confirmed here and now, so a customer's own owes its email here (a card's, in C2 once it has paid).
+  return { kind: 'settled', output: customers ? { ...output, emails: await queueConfirmedEmail(tx, { bookingId: booking.id, orderId: null, paid: amount }) } : output }
 }
 
 /** The booking as the old answer gave it, read after C2. */

@@ -287,7 +287,7 @@ describe('W92a: GET bookings and GET bookings/:id', () => {
     expect(detail.paidInAll).toEqual({ amount: '18.00', sessionCredits: 1, addOnCredits: 0 })
     expect(detail.storeCreditBack).toBeNull()
     expect(detail.cutoffs).toEqual({ moveOrCancel: '2026-11-11T08:00:00+00:00', addOns: '2026-11-12T06:00:00+00:00' })
-    expect(detail.offers).toEqual({ move: true, cancel: true, addOns: true, addGuest: true })
+    expect(detail.offers).toEqual({ pay: false, move: true, cancel: true, addOns: true, addGuest: true })
     // W92lmn: the session it is on, by the id the booking panel's day names it by ("Current" when a new time is chosen).
     const [held] = await db.query<{ session_id: string }>('SELECT session_id FROM bookings WHERE id = $1', [upcoming])
     expect(detail.sessionId).toBe(held?.session_id)
@@ -344,14 +344,14 @@ describe('W92a: GET bookings and GET bookings/:id', () => {
 
   it('L-A17: a cancelled booking opens tagged Cancelled, with what it held and nothing to offer', async () => {
     const detail = data(await bookingAs(cancelledAhead, SAM))
-    expect([detail.tag, detail.addons.length, detail.paid, detail.calendar, detail.offers]).toEqual(['cancelled', 1, { money: '23.00', credits: 0 }, null, { move: false, cancel: false, addOns: false, addGuest: false }])
+    expect([detail.tag, detail.addons.length, detail.paid, detail.calendar, detail.offers]).toEqual(['cancelled', 1, { money: '23.00', credits: 0 }, null, { pay: false, move: false, cancel: false, addOns: false, addGuest: false }])
   })
 
-  it('offers (the first cut): none once checked in or at Payment needed; a private booking is never moved online (L-A19)', async () => {
-    expect(data(await bookingAs(checkedIn, SAM)).offers).toEqual({ move: false, cancel: false, addOns: false, addGuest: false })
-    expect(data(await bookingAs(paymentNeeded, SAM)).offers).toEqual({ move: false, cancel: false, addOns: false, addGuest: false })
+  it('offers (the first cut): none once checked in; at Payment needed only to pay for it (W92n); a private booking is never moved online (L-A19)', async () => {
+    expect(data(await bookingAs(checkedIn, SAM)).offers).toEqual({ pay: false, move: false, cancel: false, addOns: false, addGuest: false })
+    expect(data(await bookingAs(paymentNeeded, SAM)).offers).toEqual({ pay: true, move: false, cancel: false, addOns: false, addGuest: false })
     const hire = data(await bookingAs(privately, SAM))
-    expect([hire.type, hire.offers]).toEqual(['private', { move: false, cancel: true, addOns: true, addGuest: true }])
+    expect([hire.type, hire.offers]).toEqual(['private', { pay: false, move: false, cancel: true, addOns: true, addGuest: true }])
   })
 
   it('W92lmn: a booking a discount code took money off is never offered a move, as the move refuses it (by the line the code was for, or any code on an order that kept no shares); the rest still is', async () => {
@@ -363,7 +363,7 @@ describe('W92a: GET bookings and GET bookings/:id', () => {
       await line(orderId, { item_type: 'product', unit_price: '20.00', line_total: '20.00', discount_amount: offTheShirt })
       return data(await bookingAs(id, KIT)).offers
     }
-    const everything = { move: true, cancel: true, addOns: true, addGuest: true }
+    const everything = { pay: false, move: true, cancel: true, addOns: true, addGuest: true }
     expect(await boughtWith('11', null, '0.00', '0.00')).toEqual(everything)
     expect(await boughtWith('12', 'SHIRT10', '0.00', '2.00')).toEqual(everything)
     expect(await boughtWith('13', 'SEAT10', '2.00', '0.00')).toEqual({ ...everything, move: false })
@@ -390,11 +390,11 @@ describe('W92a: GET bookings and GET bookings/:id', () => {
 
   it('W92lmn (the W92k review’s item 4): while a payment is open on a booking the read says so and offers nothing, whoever is taking it; settled, it offers what it did', async () => {
     const offered = data(await bookingAs(later, SAM))
-    expect([offered.paymentOpen, offered.offers]).toEqual([false, { move: true, cancel: true, addOns: true, addGuest: true }])
+    expect([offered.paymentOpen, offered.offers]).toEqual([false, { pay: false, move: true, cancel: true, addOns: true, addGuest: true }])
     for (const method of ['website', 'reader', 'card']) {
       const id = await insert(db, 'pending_reader_payments', { flow: 'add_guest', record_id: later, expected_amount: '5.00', snapshot: JSON.stringify({ worker: true, customer_id: sam, description: 'x', method }) })
       const waiting = data(await bookingAs(later, SAM))
-      expect([method, waiting.paymentOpen, waiting.offers, waiting.cancelClosed]).toEqual([method, true, { move: false, cancel: false, addOns: false, addGuest: false }, null])
+      expect([method, waiting.paymentOpen, waiting.offers, waiting.cancelClosed]).toEqual([method, true, { pay: false, move: false, cancel: false, addOns: false, addGuest: false }, null])
       for (const status of ['finalised', 'cancelled']) {
         await db.query('UPDATE pending_reader_payments SET status = $2 WHERE id = $1', [id, status])
         expect([method, status, data(await bookingAs(later, SAM)).paymentOpen]).toEqual([method, status, false])
@@ -443,11 +443,11 @@ describe('W92a: the cut-offs, L-A3 and L-A19 (a 23:30 session, both clock change
     at('2026-10-24T07:30:00Z') // 08:30 BST Saturday: a wall-clock count would already have closed at 08:00.
     const detail = data(await bookingAs(autumn, SAM))
     expect(detail.cutoffs).toEqual({ moveOrCancel: '2026-10-24T09:00:00+01:00', addOns: '2026-10-25T06:00:00+00:00' })
-    expect(detail.offers).toEqual({ move: true, cancel: true, addOns: true, addGuest: true })
+    expect(detail.offers).toEqual({ pay: false, move: true, cancel: true, addOns: true, addGuest: true })
     at('2026-10-24T08:00:00Z') // exactly 24 real hours before: still open, as the website cancel's own test says
-    expect(data(await bookingAs(autumn, SAM)).offers).toEqual({ move: true, cancel: true, addOns: true, addGuest: true })
+    expect(data(await bookingAs(autumn, SAM)).offers).toEqual({ pay: false, move: true, cancel: true, addOns: true, addGuest: true })
     at('2026-10-24T08:00:01Z')
-    expect(data(await bookingAs(autumn, SAM)).offers).toEqual({ move: false, cancel: false, addOns: true, addGuest: true })
+    expect(data(await bookingAs(autumn, SAM)).offers).toEqual({ pay: false, move: false, cancel: false, addOns: true, addGuest: true })
     at('2026-10-25T06:00:00Z')
     expect(data(await bookingAs(autumn, SAM)).offers).toMatchObject({ addOns: true, addGuest: true })
     at('2026-10-25T06:00:01Z')
@@ -460,7 +460,7 @@ describe('W92a: the cut-offs, L-A3 and L-A19 (a 23:30 session, both clock change
     expect(detail.cutoffs).toEqual({ moveOrCancel: '2027-03-27T07:00:00+00:00', addOns: '2027-03-28T06:00:00+01:00' })
     expect(detail.offers.cancel).toBe(true)
     at('2027-03-27T07:30:00Z') // 07:30 GMT Saturday: a wall-clock count (08:00) would still be open.
-    expect(data(await bookingAs(spring, SAM)).offers).toEqual({ move: false, cancel: false, addOns: true, addGuest: true })
+    expect(data(await bookingAs(spring, SAM)).offers).toEqual({ pay: false, move: false, cancel: false, addOns: true, addGuest: true })
     at('2027-03-28T05:00:00Z')
     expect(data(await bookingAs(spring, SAM)).offers.addOns).toBe(true)
     at('2027-03-28T05:00:01Z')

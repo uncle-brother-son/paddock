@@ -1,7 +1,7 @@
-import type { BookingAddOnsQuote, BookingChangePayAsk, BookingChangePayQuote, BookingChangePayment, BookingGuestQuote, BookingMoveQuote } from '@/contracts'
+import type { BookingAddOnsQuote, BookingChangePayAsk, BookingChangePayQuote, BookingChangePayment, BookingGuestQuote, BookingMoveQuote, BookingSettleQuote } from '@/contracts'
 import { changePaySentOf } from '@/lib/account/change-pay'
 import type { Db } from '@/server/db'
-import { ID, laterPublicSession, memberCredit, mo, paidSeat, publicOnCard, publicPeakOnCard, sam, seedCorePass, tieredPrivatePrices } from '../replay/scenarios'
+import { ID, lapsedSeat, laterPublicSession, memberCredit, mo, paidSeat, publicOnCard, publicPeakOnCard, sam, seedCorePass, sweepLapsed, tieredPrivatePrices } from '../replay/scenarios'
 import { holdSwitch, pressSwitch } from './booking-presses'
 import type { Scenario, ScenarioContext } from './run'
 import { LOGIN, minutesLater, signedIn, type Who } from './website-flow-presses'
@@ -29,6 +29,10 @@ const ROUTES = {
   move: {
     quote: () => import('@/app/api/v1/customer/bookings/[bookingId]/move/quote/route'),
     press: () => import('@/app/api/v1/customer/bookings/[bookingId]/move/route'),
+  },
+  settle: {
+    quote: () => import('@/app/api/v1/customer/bookings/[bookingId]/settle/quote/route'),
+    press: () => import('@/app/api/v1/customer/bookings/[bookingId]/settle/route'),
   },
 } as const
 type Change = keyof typeof ROUTES
@@ -82,6 +86,11 @@ async function addsAGuest({ call }: ScenarioContext, as: Who, bookingId: string,
 async function movesTo({ call }: ScenarioContext, as: Who, bookingId: string, session: string, { pay = ON_A_CARD, way = 'card' }: Paying = {}): Promise<unknown> {
   const quote = (await call('quoteOnline', { as, change: 'move', bookingId, body: { session, pay } })) as BookingMoveQuote
   return call('pressOnline', { as, change: 'move', bookingId, body: { session, storeCreditBack: quote.storeCreditBack, credit: quote.credit, pay: sent(quote, way) } })
+}
+/** Paying for one that is Payment needed. */
+async function paysFor({ call }: ScenarioContext, as: Who, bookingId: string, { pay = ON_A_CARD, way = 'card' }: Paying = {}): Promise<unknown> {
+  const quote = (await call('quoteOnline', { as, change: 'settle', bookingId, body: { pay } })) as BookingSettleQuote
+  return call('pressOnline', { as, change: 'settle', bookingId, body: { pay: sent(quote, way) } })
 }
 const sent = (quote: { pay: BookingChangePayQuote }, way: 'card' | 'saved_card') => changePaySentOf(quote.pay, way)
 
@@ -280,6 +289,120 @@ export const W92M_SCENARIOS: readonly Scenario[] = [
     seed: onTheWebsite((db) => laterPublicSession(db)),
     async run(context) {
       await movesTo(context, 'mo', await mosCreditSeat(context), ID.laterPublicSession)
+    },
+  },
+]
+
+const MOS_SUBSCRIPTION = 'sub_w92n'
+/** Mo signed in, with £10 in store credit. */
+const moWithCredit = onTheWebsite((db) => db.query('UPDATE customers SET store_credit_balance = 10 WHERE id = $1', [ID.member]))
+/** Mo's £20 credit seat, Payment needed since their membership's renewal failed, to be paid for within a day. */
+async function mosLapsedSeat({ call, db }: ScenarioContext): Promise<string> {
+  const bookingId = await lapsedSeat(call, db)
+  await db.query("UPDATE customer_memberships SET stripe_subscription_id = $1, subscription_status = 'past_due' WHERE id = $2", [MOS_SUBSCRIPTION, ID.membership])
+  return bookingId
+}
+/** Their renewal paid after all, as Stripe's notice writes it: the database's own function. */
+const renewalPaid = ({ db }: ScenarioContext) => db.query("SELECT public.membership_mark_paid($1, '2026-12-10 00:00:00+00'::timestamptz)", [MOS_SUBSCRIPTION])
+
+export const W92N_SCENARIOS: readonly Scenario[] = [
+  {
+    // £20 on a card typed in, and the page asks twice: one online order, the session credit given back, and “Your booking
+    // is confirmed” owed once.
+    name: 'w92n-settle-on-a-card',
+    seed: moWithCredit,
+    async run(context) {
+      const { call, stripe } = context
+      const payment = paymentFor(await paysFor(context, 'mo', await mosLapsedSeat(context)))
+      stripe.confirmCardPayment(payment.paymentIntentId)
+      await call('finishBookingPayment', { as: 'mo', pendingId: payment.pendingId })
+      await call('finishBookingPayment', { as: 'mo', pendingId: payment.pendingId })
+    },
+  },
+  {
+    // £5 of store credit, £8 left on a gift card and £7 on the saved card; the page never comes back, so Stripe's notice
+    // confirms it, and the page then finds it paid.
+    name: 'w92n-settle-three-ways-the-notice-then-the-page',
+    seed: onTheWebsite(async (db) => {
+      await db.query('UPDATE customers SET store_credit_balance = 10 WHERE id = $1', [ID.member])
+      await db.query('UPDATE gift_cards SET remaining_balance = 8 WHERE id = $1', [ID.giftCard])
+    }),
+    async run(context) {
+      const { call, stripe } = context
+      const payment = paymentFor(await paysFor(context, 'mo', await mosLapsedSeat(context), { pay: { storeCredit: '5.00', giftCard: 'seedcard' }, way: 'saved_card' }))
+      stripe.confirmCardPayment(payment.paymentIntentId)
+      await call('stripeNotice', { paymentIntentId: payment.paymentIntentId, eventId: 'evt_w92n_settle' })
+      await call('finishBookingPayment', { as: 'mo', pendingId: payment.pendingId })
+    },
+  },
+  {
+    // Nothing left for a card: confirmed in the press with no order (Wayne's Q36). The club then cancels: all of it to
+    // store credit, as none was paid on a card, and no session credit back, as it was given back when it was paid for.
+    name: 'w92n-settle-on-store-credit-and-a-gift-card-then-the-club-cancels',
+    seed: moWithCredit,
+    async run(context) {
+      const bookingId = await mosLapsedSeat(context)
+      await paysFor(context, 'mo', bookingId, { pay: { storeCredit: '5.00', giftCard: 'seedcard' } })
+      await context.call('refundBooking', { bookingId, refundMethod: 'card' })
+    },
+  },
+  {
+    // Declined: to be paid for by the same time, its credit still on it and their £5 back. Pressed again and paid.
+    name: 'w92n-settle-declined-then-paid',
+    seed: moWithCredit,
+    async run(context) {
+      const { call, stripe } = context
+      const bookingId = await mosLapsedSeat(context)
+      const pays = () => paysFor(context, 'mo', bookingId, { pay: { storeCredit: '5.00', giftCard: null } })
+      const first = paymentFor(await pays())
+      stripe.declineCardPayment(first.paymentIntentId)
+      await call('finishBookingPayment', { as: 'mo', pendingId: first.pendingId })
+      const second = paymentFor(await pays())
+      stripe.confirmCardPayment(second.paymentIntentId)
+      await call('finishBookingPayment', { as: 'mo', pendingId: second.pendingId })
+    },
+  },
+  {
+    // Pressed five minutes before its deadline and the tab closed. The lapse sweep leaves it alone while it waits; the
+    // 5-minute check puts it back, past its deadline; the next sweep cancels it. No email.
+    name: 'w92n-settle-abandoned-past-its-deadline-then-lapsed',
+    seed: moWithCredit,
+    async run(context) {
+      const { call } = context
+      const bookingId = await mosLapsedSeat(context)
+      minutesLater(24 * 60 - 5)
+      paymentFor(await paysFor(context, 'mo', bookingId, { pay: { storeCredit: '5.00', giftCard: null } }))
+      minutesLater(10)
+      await sweepLapsed(context)
+      minutesLater(10)
+      await call('fiveMinuteCheck', {})
+      await sweepLapsed(context)
+    },
+  },
+  {
+    // Their renewal is paid after all while theirs waits, and then theirs is paid: it stays paid for, and the session credit
+    // is theirs to use again.
+    name: 'w92n-settle-the-renewal-lands-meanwhile-then-paid',
+    seed: moWithCredit,
+    async run(context) {
+      const { call, stripe } = context
+      const payment = paymentFor(await paysFor(context, 'mo', await mosLapsedSeat(context)))
+      await renewalPaid(context)
+      stripe.confirmCardPayment(payment.paymentIntentId)
+      await call('finishBookingPayment', { as: 'mo', pendingId: payment.pendingId })
+    },
+  },
+  {
+    // The same, and theirs given up (the W92k review's item 1): the credit covers it again, so it is confirmed with nothing
+    // to pay, never left for the sweep to cancel.
+    name: 'w92n-settle-the-renewal-lands-meanwhile-then-abandoned',
+    seed: moWithCredit,
+    async run(context) {
+      const { call } = context
+      paymentFor(await paysFor(context, 'mo', await mosLapsedSeat(context), { pay: { storeCredit: '5.00', giftCard: null } }))
+      await renewalPaid(context)
+      minutesLater(20)
+      await call('fiveMinuteCheck', {})
     },
   },
 ]

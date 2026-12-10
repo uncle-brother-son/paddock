@@ -5201,7 +5201,7 @@ interface W36Steps {
  * W43: the sweep a lapse scenario runs: the side's own (the Worker's, sweep/lapse-presses.ts). W68: the database's, which
  * the old functions' recordings had, was dropped by migration 034, so a side without one can't run these scenarios.
  */
-function sweepLapsed({ side, db }: Pick<ScenarioContext, 'side' | 'db'>): Promise<void> {
+export function sweepLapsed({ side, db }: Pick<ScenarioContext, 'side' | 'db'>): Promise<void> {
   if (!side.lapseSweep) throw new Error(`The ${side.name} side has no lapse sweep to run.`)
   return side.lapseSweep(db)
 }

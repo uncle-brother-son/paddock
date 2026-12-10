@@ -786,8 +786,8 @@ describe('the booking’s page while a payment is waiting (the W92k review’s i
   it('says so and offers nothing until it settles, then offers everything again', async () => {
     await run('page-waiting', async (context) => {
       const bookingId = await samsSeat(context)
-      const everythingOffered = { move: true, cancel: true, addOns: true, addGuest: true }
-      const nothingOffered = { move: false, cancel: false, addOns: false, addGuest: false }
+      const everythingOffered = { pay: false, move: true, cancel: true, addOns: true, addGuest: true }
+      const nothingOffered = { pay: false, move: false, cancel: false, addOns: false, addGuest: false }
       expect(await readBooking(bookingId)).toMatchObject({ paymentOpen: false, offers: everythingOffered })
       const first = paymentOf(await addAddOns(bookingId, [towels(1)]))
       expect(await readBooking(bookingId)).toMatchObject({ paymentOpen: true, offers: nothingOffered, cancelClosed: null })

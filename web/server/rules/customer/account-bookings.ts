@@ -46,14 +46,15 @@
 // A booking's payments also list a move, or a Payment needed booking's payment, that wrote no order (nothing on a card),
 // and the read says what cheaper moves have put on store credit (`storeCreditBack`), so its figures still add up once the
 // booking has been changed. The page names the session it is on (`sessionId`), so it can be marked among the day's sessions
-// when a new time is chosen.
+// when a new time is chosen. Paying for one that is Payment needed (W92n) is offered until its pay-by or its session's
+// start, by the rule's own condition (customer-change.ts); its other changes wait until it is paid for.
 import 'server-only'
 import type { CustomerBooking, CustomerBookingDetail, CustomerBookingsOutput, CustomerEventBooking, CustomerEventBookingDetail, CustomerEventBookingsOutput } from '@/contracts'
 import type { Queryable } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import { isUuid } from '@/server/rules/admin/locks'
 import { addonLinesOfBookings, getBookingDetail, getBookingRow, guestsOfBookings, listBookings, type BookingReader } from '@/server/rules/bookings/admin'
-import { CHANGE_CLOSES_HOURS } from '@/server/rules/bookings/customer-change'
+import { CHANGE_CLOSES_HOURS, STILL_PAYABLE_SQL } from '@/server/rules/bookings/customer-change'
 import { promoOnBooking } from '@/server/rules/bookings/move'
 import { BOOKING_CANCELLED, BOOKING_CANCELLED_CREDIT, BOOKING_MOVED } from '@/server/rules/bookings/refunds'
 import { EXTRA_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
@@ -90,8 +91,9 @@ const notFound = (words: string): ApiError => new ApiError('NOT_FOUND', words, {
 
 /**
  * What the G reads don't give, for the customer's own bookings that no unpaid order holds (WQ103): the times in London,
- * the band, the picture's id, whether the session is still to start, the figures, the pay-by, the cut-offs, and which
- * add-on lines the booking holds with each line's price. `$1`: the customer; `$2`: one booking, or null for all.
+ * the band, the picture's id, whether the session is still to start, the figures, the pay-by and whether it can still be
+ * paid for, the cut-offs, and which add-on lines the booking holds with each line's price. `$1`: the customer; `$2`: one
+ * booking, or null for all.
  */
 const BOOKING_FACTS_SQL = `
 SELECT b.id, st.sanity_service_type_id,
@@ -101,7 +103,7 @@ SELECT b.id, st.sanity_service_type_id,
        (b.price_paid + COALESCE(ad.money, 0))::numeric(10,2)::text AS paid_money,
        ((SELECT count(*) FROM booking_guests bg WHERE bg.booking_id = b.id AND bg.pay_by IN ('membership_credit', 'session_pass_credit'))
         + COALESCE(ad.credits, 0))::int AS credits,
-       ${londonIsoOfMoment('b.payment_due_by')} AS pay_by,
+       ${londonIsoOfMoment('b.payment_due_by')} AS pay_by, ${STILL_PAYABLE_SQL} AS still_payable,
        ${londonIsoOfMoment(`${SESSION_REAL_START_SQL} - interval '${MOVE_OR_CANCEL_HOURS} hours'`)} AS move_or_cancel_until,
        ${londonIsoOfMoment(`${SESSION_REAL_START_SQL} - interval '${ADD_ONS_HOURS} hours'`)} AS add_ons_until,
        COALESCE(ad.lines, '[]'::json) AS addon_lines
@@ -136,6 +138,7 @@ interface BookingFacts {
   paid_money: string
   credits: number
   pay_by: string | null
+  still_payable: boolean
   move_or_cancel_until: string
   add_ons_until: string
   addon_lines: Array<{ id: string; price: string; sanity_addon_id: string | null }>
@@ -422,7 +425,8 @@ export async function readCustomerBooking(db: Queryable, bookingId: string, cust
   // start_time is its stored London digits, as startsWithinRealHours reads them.
   // W92lmn: and no payment open on it, the customer's own or one at the Paddock: until it settles every change is refused.
   const paymentOpen = detail.readerPaymentOpenMessage !== null
-  const open = row.status === 'confirmed' && row.checked_in_at === null && !paymentOpen
+  const changeable = row.checked_in_at === null && !paymentOpen
+  const open = row.status === 'confirmed' && changeable
   const before = (hours: number): boolean => open && !startsWithinRealHours(row.start_time, hours)
   const mostPeople = booking.type === 'private' ? MAX_GUESTS_PER_PRIVATE_BOOKING : MAX_GUESTS_PER_PUBLIC_BOOKING
   // W92f: what came back, on a cancelled booking only.
@@ -439,6 +443,7 @@ export async function readCustomerBooking(db: Queryable, bookingId: string, cust
     storeCreditBack,
     cutoffs: { moveOrCancel: facts.move_or_cancel_until, addOns: facts.add_ons_until },
     offers: {
+      pay: row.status === 'payment_needed' && changeable && facts.still_payable,
       move: before(MOVE_OR_CANCEL_HOURS) && booking.type === 'public' && !(await promoOnBooking(db, booking.bookingId)),
       cancel: before(MOVE_OR_CANCEL_HOURS),
       addOns: before(ADD_ONS_HOURS),

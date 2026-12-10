@@ -1003,8 +1003,8 @@ describe('finishing the payment (W92k): what Stripe says at each moment', () => 
 
 describe("the emails a paid change owes (W92lmn, the W92k review's item 3): written with it, whoever finishes it, so a page that never comes back costs nobody theirs", () => {
   const outbox = (db: Db) => db.query<{ key: string; recipient: string; order_id: string }>('SELECT key, recipient, order_id FROM email_outbox ORDER BY key')
-  const finishedBy: Record<string, (context: ScenarioContext, payment: Started) => Promise<unknown>> = {
-    'the page': (_context, payment) => finish(payment.pendingId, SAM),
+  const finishedBy: Record<string, (context: ScenarioContext, payment: Started, auth: string) => Promise<unknown>> = {
+    'the page': (_context, payment, auth) => finish(payment.pendingId, auth),
     'Stripe’s notice': (context, payment) => notify(context, payment.paymentIntentId),
     'the 5-minute check': (context) => (minutesOn(20), runReconcile(context)),
   }
@@ -1016,7 +1016,7 @@ describe("the emails a paid change owes (W92lmn, the W92k review's item 3): writ
       // Nothing is owed while it waits: it may never be paid.
       expect(await outbox(db)).toEqual([])
       stripe.confirmCardPayment(payment.paymentIntentId)
-      await finishedBy[who]?.(context, payment)
+      await finishedBy[who]?.(context, payment, SAM)
       const [order] = await ordersFor(db, payment.paymentIntentId)
       const [guest] = await db.query<{ id: string }>('SELECT id FROM booking_guests WHERE booking_id = $1 AND guest_name = $2', [payment.bookingId, bea.guestName])
       const owed = [
@@ -1024,7 +1024,22 @@ describe("the emails a paid change owes (W92lmn, the W92k review's item 3): writ
         { key: `order_confirmation:${order?.['id']}`, recipient: 'sam@example.com', order_id: order?.['id'] },
       ]
       expect(await outbox(db)).toEqual(owed)
-      for (const again of Object.values(finishedBy)) await again(context, payment)
+      for (const again of Object.values(finishedBy)) await again(context, payment, SAM)
+      expect(await outbox(db)).toEqual(owed)
+    })
+  })
+
+  it.each(Object.keys(finishedBy))('a Payment needed booking, finished by %s: “Your booking is confirmed”, once (WQ247)', async (who) => {
+    await run(`w92n-owed-${who}`, async (context) => {
+      const { db, stripe } = context
+      const payment = await started(context, SETTLE)
+      expect(await outbox(db)).toEqual([])
+      stripe.confirmCardPayment(payment.paymentIntentId)
+      await finishedBy[who]?.(context, payment, MO)
+      const [order] = await ordersFor(db, payment.paymentIntentId)
+      const owed = [{ key: `booking_confirmed:${payment.bookingId}`, recipient: 'mo@example.com', order_id: order?.['id'] }]
+      expect(await outbox(db)).toEqual(owed)
+      for (const again of Object.values(finishedBy)) await again(context, payment, MO)
       expect(await outbox(db)).toEqual(owed)
     })
   })

@@ -29,7 +29,7 @@ import { sendOptions, stripeTiming, type StripeTiming } from '@/server/stripe/de
 import { creditUsableAgain } from '@/server/rules/bookings/credit-usable'
 import { NOT_A_READER_FLOW_MESSAGE, WEBSITE_FLOW_NOT_THE_READERS_MESSAGE } from '@/server/rules/bookings/failure-messages'
 import { ADDON_CREDITS_BACK_SQL } from '@/server/rules/credits/addon-credits'
-import { queueAddedEmails, queueMovedEmails, type MovedByCustomer } from '@/server/rules/email/change-emails'
+import { queueAddedEmails, queueConfirmedEmail, queueMovedEmails, type MovedByCustomer } from '@/server/rules/email/change-emails'
 import { pence } from './collect-saved-card'
 import { lockForOrder } from './locks'
 import { isMissing, settleIntent, stripeMessage, type ReaderRouteOptions } from './reader-order'
@@ -483,6 +483,8 @@ export async function finaliseFlowInTransaction(
 async function queueChangeEmails(tx: Tx, row: FlowRow, orderId: string | null): Promise<void> {
   const { snapshot } = row
   if (row.flow === 'add_guest') await queueAddedEmails(tx, { orderId, guestId: snapshot.guest_row_id ?? null })
+  // All of what they paid (seat 1's price), whatever part of it was the card's.
+  if (row.flow === 'settle') await queueConfirmedEmail(tx, { bookingId: row.record_id, orderId, paid: snapshot.amount ?? 0 })
   if (row.flow === 'move' && snapshot.old_session_id) {
     const periodId = snapshot.release_credit_on_finalise ? (snapshot.old_credit_period_id ?? null) : null
     const passId = snapshot.release_session_pass_on_finalise ? (snapshot.old_redeemed_session_pass_id ?? null) : null

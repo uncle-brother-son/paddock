@@ -134,7 +134,7 @@ export const AFTER_MOVE_SAME: CustomerBookingDetail = movedTo(MOVE_QUOTE_SAME, '
 export const AFTER_MOVE_CHEAPER: CustomerBookingDetail = { ...AFTER_MOVE_SAME, payments: AFTER_MOVE.payments, paidInAll: AFTER_MOVE.paidInAll, storeCreditBack: '5.00' }
 
 /** UPCOMING_BOOKING while a payment for it is still being confirmed (the W92k review's item 4; not drawn): nothing is offered. */
-export const PAYMENT_OPEN_BOOKING: CustomerBookingDetail = { ...UPCOMING_BOOKING, offers: { move: false, cancel: false, addOns: false, addGuest: false }, paymentOpen: true }
+export const PAYMENT_OPEN_BOOKING: CustomerBookingDetail = { ...UPCOMING_BOOKING, offers: { pay: false, move: false, cancel: false, addOns: false, addGuest: false }, paymentOpen: true }
 
 // --- The refusals, in the Worker's words (server/rules/customer/change-words.ts; lib/account/booking-changes.test.ts holds them to it).
 

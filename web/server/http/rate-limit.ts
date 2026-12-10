@@ -44,11 +44,11 @@ export const CHECKOUT_LIMITER_BINDING = 'CHECKOUT_LIMITER'
  * may use up the checkout's own email check (`email`).
  *
  * W92lmn (the W92k review's item 2): the signed-in account's own changes to a booking, each press a payment Stripe is
- * asked for: `booking_add_ons` (POST customer/bookings/:id/addons), `booking_guest` (POST customer/bookings/:id/guests) and
- * `booking_move` (POST customer/bookings/:id/move).
+ * asked for: `booking_add_ons` (POST customer/bookings/:id/addons), `booking_guest` (POST customer/bookings/:id/guests),
+ * `booking_move` (POST customer/bookings/:id/move) and `booking_settle` (POST customer/bookings/:id/settle).
  * Their quotes aren't counted (reads), but a gift card code that isn't one is, in a quote or a press (CODE_LIMITER).
  */
-export const CHECKOUT_COUNTS = ['orders', 'email', 'card_setup', 'card_save', 'payment_retry', 'email_check', 'email_sync', 'booking_add_ons', 'booking_guest', 'booking_move'] as const
+export const CHECKOUT_COUNTS = ['orders', 'email', 'card_setup', 'card_save', 'payment_retry', 'email_check', 'email_sync', 'booking_add_ons', 'booking_guest', 'booking_move', 'booking_settle'] as const
 export type CheckoutCount = (typeof CHECKOUT_COUNTS)[number]
 
 /**

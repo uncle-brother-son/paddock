@@ -198,7 +198,8 @@ export const customerBookingDetailSchema = customerBookingSchema.extend({
    */
   storeCreditBack: money.nullable(),
   cutoffs: z.strictObject({ moveOrCancel: moment, addOns: moment }),
-  offers: z.strictObject({ move: z.boolean(), cancel: z.boolean(), addOns: z.boolean(), addGuest: z.boolean() }),
+  /** `pay` (W92n): a Payment needed booking that can still be paid for, before its pay-by and its start. The rest wait until it is. */
+  offers: z.strictObject({ pay: z.boolean(), move: z.boolean(), cancel: z.boolean(), addOns: z.boolean(), addGuest: z.boolean() }),
   /**
    * W92lmn (the W92k review's item 4): a payment for the booking is still being confirmed, the customer's own in their
    * browser or one being taken at the Paddock (the staff booking page's own test). Until it settles, within 15 minutes,

@@ -8,7 +8,7 @@
 // - what they confirmed: a press that says no amount due confirmed £0, so nothing they weren't shown is taken;
 // - the rows: the customer as the actor, `channel: 'customer'`, no staff member named;
 // - W92lmn: when they may (L-A3's cut-offs, L-A4's checked-in booking, and the booking's own state), asked by the change's
-//   quote and again by its press under the booking's lock (`customerMayChange`).
+//   quote and again by its press under the booking's lock (`customerMayChange`; `customerMayPay` for one Payment needed).
 //
 // The customer is the one the caller's options name: a route takes them from the sign-in's token, never from a body.
 // Their words for every refusal are customer/change-words.ts's, and their emails email/change-emails.ts's.
@@ -19,6 +19,7 @@ import type { ApiError } from '@/server/http/errors'
 import { websiteFlowsPathOff } from '@/server/rules/customer/account-switch'
 import { FAILURE_MESSAGES as ORDER_WORDS } from '@/server/rules/orders/failure-messages'
 import type { ClaimActor } from '@/server/rules/refunds/pipeline'
+import { LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
 import { startsWithinRealHours } from '@/server/rules/time/london-time'
 import type { WebsiteFlowSnapshot } from './flow'
 import { paymentOpen, sessionStartWallClock, type LoadedBooking } from './load-booking'
@@ -72,6 +73,15 @@ export type CustomerChange = 'add_ons' | 'add_guest' | 'move'
  */
 export const CHANGE_CLOSES_HOURS: Readonly<Record<CustomerChange, number>> = { add_ons: 2, add_guest: 2, move: 24 }
 
+/** What stops a customer whatever they press, the first that holds (`customerMayChange` has why in this order). */
+function refuseOutright(booking: LoadedBooking, refuse: Refuse): void {
+  if (booking.status === 'cancelled') throw refuse('CONFLICT', 'booking_cancelled', undefined)
+  if (paymentOpen(booking)) throw paymentOpenRefusal(booking, refuse)
+  if (booking.checkedIn) throw refuse('CONFLICT', 'checked_in', undefined)
+  if (booking.status === 'pending') throw refuse('CONFLICT', 'booking_pending', undefined)
+  if (booking.status !== 'confirmed' && booking.status !== 'payment_needed') throw refuse('CONFLICT', 'taken_place', undefined)
+}
+
 /**
  * W92lmn (L-A3, L-A4; the W92k review's item 7): whether the booking's own customer may make this change now, beside the
  * desk's own checks, which run straight after (a refund still being checked, the prices, the places). Asked by the
@@ -85,14 +95,33 @@ export const CHANGE_CLOSES_HOURS: Readonly<Record<CustomerChange, number>> = { a
  *  5. past the cut-off, its session having started included.
  */
 export async function customerMayChange(db: Queryable, booking: LoadedBooking, change: CustomerChange, refuse: Refuse): Promise<void> {
-  if (booking.status === 'cancelled') throw refuse('CONFLICT', 'booking_cancelled', undefined)
-  if (paymentOpen(booking)) throw paymentOpenRefusal(booking, refuse)
-  if (booking.checkedIn) throw refuse('CONFLICT', 'checked_in', undefined)
+  refuseOutright(booking, refuse)
   if (booking.status === 'payment_needed') throw refuse('CONFLICT', 'payment_needed', undefined)
-  if (booking.status === 'pending') throw refuse('CONFLICT', 'booking_pending', undefined)
-  if (booking.status !== 'confirmed') throw refuse('CONFLICT', 'taken_place', undefined)
   const start = await sessionStartWallClock(db, booking.id)
   if (start === null || startsWithinRealHours(start, CHANGE_CLOSES_HOURS[change])) throw refuse('CONFLICT', 'too_late', undefined)
+}
+
+/**
+ * W92lmn (W92n; WQ241): for a booking aliased `b` on its session `s`, neither its pay-by has come nor its session started.
+ * The pay-by is a real moment, read as the lapse sweep reads it (bookings/cancel.ts), so the two never both have a booking
+ * at its deadline; none at all holds it until its session. The start is London's wall clock. Beside its status, it is what
+ * the account's booking page offers Pay by.
+ */
+export const STILL_PAYABLE_SQL = `((b.payment_due_by IS NULL OR b.payment_due_by > now()) AND s.start_time > ${LONDON_WALL_CLOCK_NOW_SQL})`
+const PAYABLE_SQL = `SELECT ${STILL_PAYABLE_SQL} AS payable FROM bookings b JOIN sessions s ON s.id = b.session_id WHERE b.id = $1::uuid`
+
+/**
+ * W92lmn (W92n; L-A4, R9; the W92k review's item 7): whether the booking's own customer may pay for it now, one that is
+ * Payment needed: their membership no longer covers it. Asked by the quote, and by the press under the booking's lock,
+ * which the lapse sweep and the membership's own payment take too, so a booking is never both paid for and lapsed. What
+ * stops every change stops this, then one reason more: confirmed, with nothing to pay (paid for already, or covered
+ * again), or past its pay-by or its start.
+ */
+export async function customerMayPay(db: Queryable, booking: LoadedBooking, refuse: Refuse): Promise<void> {
+  refuseOutright(booking, refuse)
+  if (booking.status !== 'payment_needed') throw refuse('CONFLICT', 'booking_not_payment_needed', undefined)
+  const [row] = await db.query<{ payable: boolean }>(PAYABLE_SQL, [booking.id])
+  if (!row?.payable) throw refuse('CONFLICT', 'too_late', undefined)
 }
 
 /** What the press confirmed: a customer's that says no amount due confirmed £0, so any other amount is refused as changed. */

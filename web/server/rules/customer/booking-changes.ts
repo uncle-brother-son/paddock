@@ -1,7 +1,8 @@
-// Brief W92lmn (the W92 account plan's W92l and W92m; WQ195, WQ240; L-A3 to L-A5, L-A19, R7): the signed-in customer's own
-// changes to a booking they have, as the website's routes call them: add-ons, a guest, and a move. The rules are the
-// desk's own on the customer channel (bookings/add-guest.ts and move.ts, with bookings/customer-change.ts's checks): whose
-// booking, when it can be changed, the prices, the claims, the payment's record. This file only turns what the website
+// Brief W92lmn (the W92 account plan's W92l to W92n; WQ195, WQ240, WQ241; L-A3 to L-A5, L-A19, R7, R9): the signed-in
+// customer's own changes to a booking they have, as the website's routes call them: add-ons, a guest, a move, and paying for
+// one that is Payment needed. The rules are the desk's own on the customer channel (bookings/add-guest.ts, move.ts and
+// settle.ts, with bookings/customer-change.ts's checks): whose booking, when it can be changed, the prices, the claims, the
+// payment's record. This file only turns what the website
 // sends into what a rule takes, shapes the answers, and puts every refusal into the customer's words (change-words.ts):
 //  - an add-on is named by its Sanity id (the website holds no database ids);
 //  - which of their add-on credits are used is the Worker's choice, the checkout's own (orders/price-basket.ts,
@@ -26,6 +27,9 @@ import type {
   BookingMoveInput,
   BookingMoveQuote,
   BookingMoveQuoteInput,
+  BookingSettleInput,
+  BookingSettleQuote,
+  BookingSettleQuoteInput,
   CheckoutFieldReason,
   CustomerContext,
 } from '@/contracts'
@@ -35,6 +39,7 @@ import { ApiError } from '@/server/http/errors'
 import { checkoutAllowed, type CheckoutCount } from '@/server/http/rate-limit'
 import { addGuestToBooking, quoteAddGuestForCustomer, type AddGuestOptions } from '@/server/rules/bookings/add-guest'
 import { moveBooking, quoteMoveForCustomer } from '@/server/rules/bookings/move'
+import { quoteSettleForCustomer, settleBooking } from '@/server/rules/bookings/settle'
 import type { WebsiteAnswer } from '@/server/rules/bookings/website-flow'
 import { ownAddonMembershipSql } from '@/server/rules/credits/addon-credits'
 import { EMAIL, type CodeLimiter } from '@/server/rules/orders/checkout-quote'
@@ -46,7 +51,7 @@ import type { StripeClient } from '@/server/stripe/client'
 import { websiteFlowsGate } from './account-switch'
 import { forCustomer } from './cancels'
 import { amountOf, changePaySent, changeRefusal, quoteChangePay, type ChangePaySent } from './change-pay'
-import { ADD_ONS_REFUSAL_WORDS, CUSTOMER_CHANGE_WORDS, GUEST_REFUSAL_WORDS, MOVE_REFUSAL_WORDS } from './change-words'
+import { ADD_ONS_REFUSAL_WORDS, CUSTOMER_CHANGE_WORDS, GUEST_REFUSAL_WORDS, MOVE_REFUSAL_WORDS, SETTLE_REFUSAL_WORDS } from './change-words'
 
 /** What a press's route hands over beside its input. The customer is the token's. */
 export interface ChangePress {
@@ -299,4 +304,21 @@ export async function moveCustomerBooking(db: Db, bookingId: string, input: Book
       )
     )
   )
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Paying for a Payment needed booking (W92n)
+
+/** POST /api/v1/customer/bookings/:bookingId/settle/quote. */
+export async function quoteCustomerSettle(db: Db, bookingId: string, input: BookingSettleQuoteInput, customer: CustomerContext, limiter: CodeLimiter | null): Promise<BookingSettleQuote> {
+  return told(SETTLE_REFUSAL_WORDS, async () => {
+    const { amountDue } = await quoteSettleForCustomer(db, bookingId, customer.customerId)
+    return { bookingId, price: amountDue.toFixed(2), pay: await quoteChangePay(db, customer.customerId, amountDue, input.pay, limiter) }
+  })
+}
+
+/** POST /api/v1/customer/bookings/:bookingId/settle. */
+export async function settleCustomerBooking(db: Db, bookingId: string, input: BookingSettleInput, press: ChangePress): Promise<CustomerChangeDone> {
+  const pay = await changePaySent(db, input.pay, press.limiter)
+  return told(SETTLE_REFUSAL_WORDS, async () => doneOf(bookingId, await settleBooking(db, bookingId, { payment: pay.payment, figures: pay.figures }, ruleOptions(press, pay))))
 }

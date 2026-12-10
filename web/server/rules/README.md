@@ -5827,6 +5827,7 @@ route and again by the rule.
 | `addons/quote`, `addons` | add-ons (W92l) | 2 hours before the session starts |
 | `guests/quote`, `guests` | one guest (WQ195) | 2 hours before |
 | `move/quote`, `move` | to another public session (W92m) | 24 hours before the session it is on now |
+| `settle/quote`, `settle` | paying for one that is Payment needed (W92n) | at its pay-by, or when its session starts |
 
 ### What every change shares
 
@@ -5919,6 +5920,34 @@ Over `moveBooking` (W24), everyone on the booking and their add-ons with it.
 Tests: `customer/booking-changes-move.test.ts` (through the routes), `customer/booking-changes-move-postgres.test.ts` (a desk
 move and a desk cancel against an online move, each first, then free-running; two tabs), the sweep's `w92m-` scenarios, and
 W92k's own moves, whose seeds now have the timetable made.
+
+### Paying for a Payment needed booking (W92n, WQ241, WQ247)
+
+Over `settleBooking` (W19): a booking made on a session credit their membership no longer covers, paid for at the price its
+place was booked at, never worked out again. Nothing else on it changes, and nothing else on it can be changed until it is.
+
+- **When** (`bookings/customer-change.ts`, `customerMayPay`): what stops every change stops this, then one reason more: it
+  is confirmed (paid for already, or covered again), or its pay-by has come or its session has started (`STILL_PAYABLE_SQL`,
+  which is also what the account's booking page offers Pay by). The pay-by is a real moment read as the lapse sweep reads
+  it, so at its deadline a booking is the sweep's alone. A press begun before then is in time, even if it waits for the
+  booking's lock past it: Postgres's `now()` is when its transaction began.
+- **Beside the lapse sweep (W43):** both lock the booking. While its payment waits it reads as confirmed with no pay-by, so
+  the sweep leaves it alone; one given up after its deadline is put back, and the next sweep cancels it. Where the sweep is
+  itself waiting on the membership's payment being tried again (W47r-a's hour), the booking still can't be paid for past
+  its pay-by.
+- **Beside the membership's own payment (R9; `membership_mark_paid`):** landing first, it confirms the booking on its
+  credit, and the press is refused with nothing taken. Landing while theirs waits, it finds a confirmed booking and leaves
+  it: paid, it stays paid for and the credit is theirs to use; given up, the undo sees the membership is good again and
+  confirms it on its credit (the W92k review's item 1).
+- **A payment open on the booking is said first,** at the desk too (its item 7): a second Settle used to hear "no longer
+  awaiting payment" while the first one's was still being taken.
+- **The email:** `booking_confirmed` (WQ247), one a booking ever, however it was paid: once paid for it hangs on no
+  membership, so it can't be Payment needed again. Its figure is the whole price. Ended with nothing sent if the booking is
+  no longer confirmed when it comes to be sent.
+
+Tests: `customer/booking-changes-settle.test.ts` (through the routes), `customer/booking-changes-settle-postgres.test.ts` (the
+sweep at the deadline and the membership's payment, each first, then free-running; the desk's cancel; two tabs), and the
+sweep's `w92n-` scenarios.
 
 ### Migration 046 (written, not applied)
 

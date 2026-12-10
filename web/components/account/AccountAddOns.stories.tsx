@@ -401,7 +401,7 @@ export const MembersPrices: Story = {
 export const TooLate: Story = {
   name: 'Refused: less than 2 hours to go (not drawn)',
   ...on('desktop'),
-  beforeEach: changeWorld({ quote: [ADD_ONS_TOO_LATE], afterRefusal: { ...UPCOMING_BOOKING, offers: { move: false, cancel: false, addOns: false, addGuest: false } } }),
+  beforeEach: changeWorld({ quote: [ADD_ONS_TOO_LATE], afterRefusal: { ...UPCOMING_BOOKING, offers: { pay: false, move: false, cancel: false, addOns: false, addGuest: false } } }),
   play: async ({ canvas, canvasElement }) => {
     const panel = await opened(canvasElement)
     await userEvent.click(addOf(panel, 'One Towel Hire'))

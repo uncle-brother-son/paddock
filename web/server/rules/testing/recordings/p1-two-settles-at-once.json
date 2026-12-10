@@ -11,8 +11,8 @@
     },
     {
       "settled": false,
-      "reason": "booking_not_payment_needed",
-      "message": "This booking is no longer awaiting payment — refresh and check its status."
+      "reason": "card_payment_open",
+      "message": "A card payment on this booking is still being checked. Don't take payment again: use Resolve now on the Orders page after 15 minutes."
     },
     {
       "settled": true,
@@ -122,10 +122,10 @@
               "code": "CONFLICT",
               "details": {
                 "action": "settle",
-                "reason": "booking_not_payment_needed",
-                "message": "This booking is no longer awaiting payment — refresh and check its status."
+                "reason": "card_payment_open",
+                "message": "A card payment on this booking is still being checked. Don't take payment again: use Resolve now on the Orders page after 15 minutes."
               },
-              "message": "This booking is no longer awaiting payment — refresh and check its status."
+              "message": "A card payment on this booking is still being checked. Don't take payment again: use Resolve now on the Orders page after 15 minutes."
             },
             "requestId": "gone#6"
           },
@@ -366,7 +366,8 @@
           "updated_at": "<set>",
           "payment_method": null,
           "reader_payment": null,
-          "refund_owed_amount": "0.00"
+          "refund_owed_amount": "0.00",
+          "order_number": "10001"
         },
         {
           "id": "orders#2",
@@ -384,7 +385,8 @@
           "updated_at": "<set>",
           "payment_method": "card",
           "reader_payment": null,
-          "refund_owed_amount": "0.00"
+          "refund_owed_amount": "0.00",
+          "order_number": "10002"
         }
       ],
       "changed": [],

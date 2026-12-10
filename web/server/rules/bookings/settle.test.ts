@@ -359,6 +359,15 @@ describe('refusals, in the old order, with nothing written', () => {
     })
   })
 
+  it("W92lmn (the W92k review's item 7): while another Settle is being paid for the booking reads as confirmed, so a second press is told about that payment, not that the booking isn't waiting for one", async () => {
+    await onALapsedSeat(async ({ bookingId }) => {
+      const cash = { payment: { method: 'cash', confirmedCashAmount: 20 }, ...figures(20, 20) }
+      expect((await post(bookingId, { payment: { method: 'reader' }, ...figures(20, 20) })).body.data).toMatchObject({ settled: false })
+      expect(await booking(bookingId)).toMatchObject({ status: 'confirmed' })
+      expect(refused(await post(bookingId, cash))).toMatchObject({ status: 409, reason: 'reader_payment_open', message: READER_PAYMENT_OPEN_MESSAGE })
+    })
+  })
+
   it("W26a (audit A1): a refund still being checked on the booking: Take Payment is refused with W21's words and nothing is taken; once it is settled the payment goes through", async () => {
     await onALapsedSeat(async ({ bookingId }) => {
       const cash = { payment: { method: 'cash', confirmedCashAmount: 20 }, ...figures(20, 20) }

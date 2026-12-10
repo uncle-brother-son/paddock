@@ -285,6 +285,35 @@
       "removed": [],
       "tied": 0
     },
+    "email_outbox": {
+      "added": [
+        {
+          "id": "email_outbox#1",
+          "key": "booking_confirmed:bookings#1",
+          "kind": "booking_confirmed",
+          "order_id": "orders#2",
+          "subject_id": "bookings#1",
+          "recipient": "mo@example.com",
+          "details": {
+            "confirmed": {
+              "paid": "20.00"
+            }
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    },
     "order_line_items": {
       "added": [
         {

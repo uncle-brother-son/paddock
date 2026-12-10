@@ -133,7 +133,7 @@ const outcome = (promise: Promise<unknown>) =>
   )
 
 describe('two Settles at once on one booking (C1 takes the booking first)', () => {
-  it('both wait on the booking; one settles with one charge, the other is refused as no longer awaiting payment', async () => {
+  it('both wait on the booking; one settles with one charge, the other is refused: a payment open on it, or, its charge finished by then, no longer awaiting payment', async () => {
     const stripe = new FakeStripe({ idTag: crypto.randomUUID().slice(0, 8) })
     const { bookingId, customerId } = await lapsedSeat(stripe)
     const gate = await holding(first, (tx) => tx.query('SELECT id FROM bookings WHERE id = $1 FOR NO KEY UPDATE', [bookingId]))
@@ -144,7 +144,10 @@ describe('two Settles at once on one booking (C1 takes the booking first)', () =
     await gate.finish()
     const answers = await Promise.all([a, b])
     expect(answers.filter((answer) => 'settled' in answer)).toHaveLength(1)
-    expect(answers.filter((answer) => 'refused' in answer).map((answer) => (answer as { refused: string }).refused)).toEqual(['booking_not_payment_needed'])
+    const refused = answers.flatMap((answer) => ('refused' in answer ? [answer.refused] : []))
+    expect(refused).toHaveLength(1)
+    // W92lmn (the W92k review's item 7): the open payment is said first, while there is one.
+    expect(['card_payment_open', 'booking_not_payment_needed']).toContain(refused[0])
     expect(stripe.calls.filter((call) => call.method === 'paymentIntents.create')).toHaveLength(1)
     expect(await statusOf(bookingId)).toEqual({ status: 'confirmed', price_paid: '20.00' })
     expect(await cardOrders(customerId)).toBe(1)

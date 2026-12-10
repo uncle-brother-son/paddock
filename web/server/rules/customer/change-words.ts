@@ -1,10 +1,10 @@
 // Brief W92lmn (the W92 account plan's W92l to W92n; L-A3, L-A4; the W92k review's item 7): what a customer is told when
-// their own change to a booking they have can't be made: add-ons, a guest, a move. Plain words, no staff terms, and where
-// they can't put it right themselves, to get in touch. Drafts for Wayne (none of these is drawn), with the website's
-// curly apostrophes.
+// their own change to a booking they have can't be made: add-ons, a guest, a move, or paying for one that is Payment
+// needed. Plain words, no staff terms, and where they can't put it right themselves, to get in touch. Drafts for Wayne
+// (none of these is drawn), with the website's curly apostrophes.
 //
-// The rules refuse with the desk's reasons (bookings/add-guest.ts, move.ts) and the customer's own (bookings/customer-
-// change.ts); booking-changes.ts turns each into the words here. A reason with no words of its own gets `fallback`, so no staff
+// The rules refuse with the desk's reasons (bookings/add-guest.ts, move.ts, settle.ts) and the customer's own (bookings/
+// customer-change.ts); booking-changes.ts turns each into the words here. A reason with no words of its own gets `fallback`, so no staff
 // sentence ever reaches a customer. The payment's own refusals are in the customer's words already
 // (booking-payment-words.ts) and are left as they are.
 import 'server-only'
@@ -67,6 +67,20 @@ export const CUSTOMER_CHANGE_WORDS = {
   /** What becomes of the credit their place was booked with is no longer what they were shown. */
   moveCreditChanged: 'Your session credit has changed since you opened this. Please check and try again.',
   moveNotSaved: 'Something went wrong and your booking wasn’t moved. You haven’t been charged. Please try again.',
+
+  // --- Paying for a Payment needed booking. Nothing about it changes, so what every change says is worded for paying.
+  settlePaymentOpen: 'A payment for this booking is still being confirmed. Please check again in 15 minutes.',
+  settleRefundOpen: 'A refund on this booking is still being sorted out, so it can’t be paid for just now. Please try again later, or get in touch.',
+  settleCancelled: 'This booking has been cancelled, so it can’t be paid for. Please book again, or get in touch if you need help.',
+  settleCheckedIn: 'This booking has already been checked in, so it can’t be paid for online. Please get in touch if you need help.',
+  settleTakenPlace: 'This booking has already taken place, so it can’t be paid for online. Please get in touch if you need help.',
+  /** Paid for already, or covered by their membership again: its payment went through in the end. */
+  settleNothingToPay: 'This booking is already confirmed, so there’s nothing to pay.',
+  /** Past its pay-by, when it is cancelled, or its session has started. */
+  settleTooLate: 'The time to pay for this booking online has passed. Please get in touch and we’ll help.',
+  /** Its place has no price kept to charge. */
+  settleNotOnline: 'Sorry, we can’t take this payment online. Please get in touch and we’ll help.',
+  settleNotSaved: 'Something went wrong and your booking wasn’t paid for. You haven’t been charged. Please try again.',
 } as const
 
 type Words = Readonly<Record<string, string>>
@@ -152,4 +166,21 @@ export const MOVE_REFUSAL_WORDS: Words = {
   // A cheaper move gives back something else now: the desk's own reason for it.
   refund_changed: CUSTOMER_CHANGE_WORDS.amountChanged,
   move_not_saved: CUSTOMER_CHANGE_WORDS.moveNotSaved,
+}
+
+/** Paying for a Payment needed booking: the same. */
+export const SETTLE_REFUSAL_WORDS: Words = {
+  ...SHARED,
+  website_payment_open: CUSTOMER_CHANGE_WORDS.settlePaymentOpen,
+  card_payment_open: CUSTOMER_CHANGE_WORDS.settlePaymentOpen,
+  reader_payment_open: CUSTOMER_CHANGE_WORDS.settlePaymentOpen,
+  booking_pending: CUSTOMER_CHANGE_WORDS.settlePaymentOpen,
+  refund_open: CUSTOMER_CHANGE_WORDS.settleRefundOpen,
+  booking_cancelled: CUSTOMER_CHANGE_WORDS.settleCancelled,
+  checked_in: CUSTOMER_CHANGE_WORDS.settleCheckedIn,
+  taken_place: CUSTOMER_CHANGE_WORDS.settleTakenPlace,
+  booking_not_payment_needed: CUSTOMER_CHANGE_WORDS.settleNothingToPay,
+  too_late: CUSTOMER_CHANGE_WORDS.settleTooLate,
+  seat_price_missing: CUSTOMER_CHANGE_WORDS.settleNotOnline,
+  settle_not_saved: CUSTOMER_CHANGE_WORDS.settleNotSaved,
 }

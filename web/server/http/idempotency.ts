@@ -197,7 +197,8 @@ export async function pruneClientSecrets(db: Queryable): Promise<number> {
              -- W92lmn (the W92k review's item 5): a customer's own booking change keeps its PaymentIntent's, as their order does.
              OR endpoint LIKE 'POST /api/v1/customer/bookings/%/addons'
              OR endpoint LIKE 'POST /api/v1/customer/bookings/%/guests'
-             OR endpoint LIKE 'POST /api/v1/customer/bookings/%/move')
+             OR endpoint LIKE 'POST /api/v1/customer/bookings/%/move'
+             OR endpoint LIKE 'POST /api/v1/customer/bookings/%/settle')
         AND created_at < now() - make_interval(mins => $1)
         AND (response #> '{data,pendingReaderPayment,clientSecret}' IS NOT NULL OR response #> '{data,clientSecret}' IS NOT NULL
              OR response #> '{data,payment,clientSecret}' IS NOT NULL)

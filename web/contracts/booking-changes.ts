@@ -7,6 +7,7 @@ import { bookingChangePayAskSchema, bookingChangePayInputSchema, bookingChangePa
 //   addons/quote   addons     add-ons, until 2 hours before the session starts
 //   guests/quote   guests     one guest, until 2 hours before
 //   move/quote     move       to another public session, until 24 hours before the session it is on now
+//   settle/quote   settle     pay for one their membership no longer covers (Payment needed), before its pay-by and its start
 // A quote is a read: what the change would cost them and how it can be paid (booking-payments.ts), or the refusal its
 // press would get, in their words. A press (with an Idempotency-Key) makes the change at the figures it sends back, as
 // they were shown (R7, Q18), and answers the payment for the browser to confirm when something is left for a card.
@@ -157,3 +158,18 @@ export const bookingMoveInputSchema = z.strictObject({
 })
 export type BookingMoveInput = z.infer<typeof bookingMoveInputSchema>
 export const bookingMoveRouteInputSchema = bookingMoveInputSchema.extend({ bookingId: databaseId })
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Paying for a Payment needed booking (W92n; R9, WQ241)
+
+export const bookingSettleQuoteInputSchema = z.strictObject({ pay: bookingChangePayAskSchema })
+export type BookingSettleQuoteInput = z.infer<typeof bookingSettleQuoteInputSchema>
+export const bookingSettleQuoteRouteInputSchema = bookingSettleQuoteInputSchema.extend({ bookingId: databaseId })
+
+/** `price`: their own place, at what it cost when it was booked on the session credit that no longer covers it. */
+export const bookingSettleQuoteSchema = z.strictObject({ bookingId: z.string(), price: moneyText, pay: bookingChangePayQuoteSchema })
+export type BookingSettleQuote = z.infer<typeof bookingSettleQuoteSchema>
+
+export const bookingSettleInputSchema = z.strictObject({ pay: bookingChangePayInputSchema })
+export type BookingSettleInput = z.infer<typeof bookingSettleInputSchema>
+export const bookingSettleRouteInputSchema = bookingSettleInputSchema.extend({ bookingId: databaseId })
