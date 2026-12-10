@@ -3,23 +3,21 @@
 // intro's cancel sentence ("Cancel before each event’s cut-off for store credit."). W92f (cancel online, bookings and
 // events) turned `cancel` on, and W92m (move a booking) `move`. The words follow (lib/account/words.ts); each press
 // itself is still its slice's to build.
-
 //
 // W92d: the Dashboard's AttentionCards follow the same rule (each card shows its words; its button only once its press
-// is built): a Payment needed booking's Pay now waits for `payBooking` (W92n, paying a booking online); Replace card (a
-// card expiring) and a failed payment's Update card go by MEMBERSHIP_PRESSES.updateCard (W92h: built); Keep my
-// membership (a membership cancelling) by `keepMembership` (W92g: built). A pass expiring has Book a Session, a link
-// that is there now.
+// is built): a Payment needed booking's Pay now goes by `payBooking` (W92n: built); Replace card (a card expiring) and a
+// failed payment's Update card by MEMBERSHIP_PRESSES.updateCard (W92h: built); Keep my membership (a membership
+// cancelling) by `keepMembership` (W92g: built). A pass expiring has Book a Session, a link that is there now.
 
 export type AccountPresses = { cancel: boolean; move: boolean; payBooking: boolean; addOns: boolean; addGuest: boolean }
 
 /**
  * W92f: cancel is built (bookings and event bookings, whole booking; the Worker's `customer_cancels` kind still decides).
- * W92lmn: Add Add-on (W92l), Add Guest (WQ195) and Move Booking (W92m) are built, on the booking's own page; the Worker's
- * `website_flows` kind, with staff's `booking_changes`, still decides: switched off, the Worker says so in its words when
- * one is opened.
+ * W92lmn: Add Add-on (W92l), Add Guest (WQ195) and Move Booking (W92m) are built, on the booking's own page, and Pay now
+ * for a Payment needed booking (W92n), there and on the Dashboard; the Worker's `website_flows` kind, with staff's
+ * `booking_changes`, still decides: switched off, the Worker says so in its words when one is opened.
  */
-export const ACCOUNT_PRESSES: AccountPresses = { cancel: true, move: true, payBooking: false, addOns: true, addGuest: true }
+export const ACCOUNT_PRESSES: AccountPresses = { cancel: true, move: true, payBooking: true, addOns: true, addGuest: true }
 
 /**
  * W92c: the Membership page's presses, drawn on MembershipCard (1104:19510) and built later: Cancel membership and Keep

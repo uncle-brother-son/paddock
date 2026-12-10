@@ -9,10 +9,11 @@ import {
   JUST_CANCELLED_EVENT,
   PAST_BOOKING,
   PAST_EVENT,
+  PAYMENT_NEEDED_BOOKING,
   UPCOMING_BOOKING,
   UPCOMING_EVENT,
 } from '@/components/account/sample-bookings'
-import { PAYMENT_OPEN_BOOKING } from '@/components/account/sample-booking-changes'
+import { LAPSED_BOOKING, PAY_BY_PASSED_BOOKING, PAYMENT_OPEN_BOOKING, whilePaymentOpen } from '@/components/account/sample-booking-changes'
 import {
   BOOKING_CANCELLED,
   BOOKING_CHECKED_IN,
@@ -159,6 +160,24 @@ describe('the Cancel press and its note (the detail cards, 1060:7473 and 1061:74
     expect(said(bookingNoteOf({ ...PAYMENT_OPEN_BOOKING, tag: 'payment_needed' }))).toBe(waiting)
     for (const tag of ['past', 'cancelled'] as const) expect(bookingNoteOf({ ...PAYMENT_OPEN_BOOKING, tag })).toBeNull()
     expect(bookingNoteOf(PAYMENT_OPEN_BOOKING, OFF)).toBeNull()
+  })
+
+  it('W92n (G8, not drawn): a Payment needed booking’s note says until when it can be paid for, and what happens then; once that has passed, whom to ask', () => {
+    expect(bookingNoteOf(PAYMENT_NEEDED_BOOKING)).toEqual([{ words: 'Pay by 12:00 on Thursday 12 November to keep this booking. After that it will be cancelled.', href: null }])
+    // One with no pay-by kept can be paid for until its session starts.
+    expect(said(bookingNoteOf({ ...PAYMENT_NEEDED_BOOKING, payBy: null }))).toBe('Pay before your session starts to keep this booking.')
+    expect(bookingNoteOf(PAY_BY_PASSED_BOOKING)).toEqual([
+      { words: 'The time to pay for this booking online has passed. Please ', href: null },
+      { words: 'contact us', href: '/contact' },
+      { words: ' if you need help.', href: null },
+    ])
+    // While its payment is still being confirmed, only that; once it has been cancelled, nothing.
+    expect(said(bookingNoteOf(whilePaymentOpen(PAYMENT_NEEDED_BOOKING)))).toBe(said(bookingNoteOf(PAYMENT_OPEN_BOOKING)))
+    expect(bookingNoteOf(LAPSED_BOOKING)).toBeNull()
+    // Nor while the press isn't built (WQ198).
+    for (const booking of [PAYMENT_NEEDED_BOOKING, PAY_BY_PASSED_BOOKING]) expect([bookingNoteOf(booking, { ...ACCOUNT_PRESSES, payBooking: false }), bookingNoteOf(booking, OFF)]).toEqual([null, null])
+    // Paying is all it offers: no Cancel.
+    expect(bookingCancelOf(PAYMENT_NEEDED_BOOKING)).toBeNull()
   })
 
   it('the guests told: each guest’s place with an address, never the booker’s own place, nor a guest at the booker’s address', () => {

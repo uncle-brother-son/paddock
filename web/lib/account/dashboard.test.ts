@@ -10,10 +10,7 @@ import { attentionCard, DASHBOARD_PRESSES, dashboardView, type DashboardPresses,
 // for word (Dashboard (Full) 1080:7833, (Sparse) 1231:27378; Stat 1138:11298; AttentionCard 1236:4120; WQ123: "£30" for
 // Figma's "£30.00"); the words Figma doesn't draw are the lead's drafts (lib/account/words.ts).
 
-/**
- * The presses built today (lib/account/presses.ts): W92f's cancel; W92g's Cancel membership and Keep my membership;
- * W92h's Update card (and Replace card). Pay now (W92n) is not.
- */
+/** The presses built today (lib/account/presses.ts): every one, with W92n's Pay now. */
 const OFF = DASHBOARD_PRESSES
 /** Every press as drawn. */
 const ON: DashboardPresses = {
@@ -22,13 +19,15 @@ const ON: DashboardPresses = {
 }
 
 const statsOf = (view: DashboardView) => view.stats.map((stat) => [stat.kind, stat.title, stat.value, stat.notes, stat.link ? [stat.link.label, stat.link.href] : null])
-/** An item's button: a link's address; W92g's Keep my membership, the membership it keeps; W92h's `card` opens the card popup. */
+/** An item's button: a link's address; W92g's Keep my membership, the membership it keeps; W92n's Pay now, the booking it pays for; W92h's `card` opens the card popup. */
 const attentionOf = (view: DashboardView) =>
   view.attention.map((card) => [
     card.kind,
     card.title,
     card.message,
-    card.action ? [card.action.kind, card.action.label, card.action.kind === 'link' ? card.action.href : card.action.kind === 'keep' ? card.action.membershipId : null] : null,
+    card.action
+      ? [card.action.kind, card.action.label, card.action.kind === 'link' ? card.action.href : card.action.kind === 'keep' ? card.action.membershipId : card.action.kind === 'pay' ? card.action.booking : null]
+      : null,
   ])
 const rowsOf = (card: DashboardView['info']) => card.rows.map((row) => [row.label, row.value])
 
@@ -112,26 +111,21 @@ describe('W92d: the Dashboard', () => {
   })
 
   it('not drawn: every item that needs attention, in the Worker’s order, each button hidden until its press is built (WQ198)', () => {
+    const booking = { bookingId: 'booking-5', service: 'Contrast Therapy', when: '10:00 - Sunday 15 November' }
     expect(attentionOf(dashboardView(EVERY_ATTENTION))).toEqual([
       // The Membership card's first line (WQ194); the booking it flagged is the next item. W92h: Update card is built
       // (it opens the Update card popup), and with it the line's "Update your card to keep your membership.".
       ['payment_failed', 'Membership payment failed', 'We couldn’t take £45 on 12 November. We’ll try again on 13 November. Update your card to keep your membership.', ['card', 'Update card (••••1234)', null]],
-      // Pay now waits for W92n: the booking's words, no button.
-      ['payment_needed', 'Payment needed', 'Your Contrast Therapy booking at 10:00 - Sunday 15 November needs paying by 12:00 - Thursday 12 November.', null],
+      // W92n: Pay now is built, for the booking the item names (it opens the pay popup).
+      ['payment_needed', 'Payment needed', 'Your Contrast Therapy booking at 10:00 - Sunday 15 November needs paying by 12:00 - Thursday 12 November.', ['pay', 'Pay now', booking]],
       // W92h: Replace card is built (the same popup).
       ['card_expiring', 'Card expiring', 'Your Visa •••• 1234 expires at the end of November.', ['card', 'Replace card', null]],
       ['pass_expiring', 'Session Pass expiring soon', 'Your Session Pass expires on 12 January 2027', ['link', 'Book a Session', '/book']],
       // W92g: Keep my membership is built, for the membership the item names.
       ['membership_cancelling', 'Membership ending', 'Your Core - 4 Sessions membership ends on 12 December 2026.', ['keep', 'Keep my membership', 'membership-cancelling-in-term']],
     ])
-    // As drawn once every press is built: Pay now too (W92n), a press that does nothing yet.
-    expect(attentionOf(dashboardView(EVERY_ATTENTION, ON))).toEqual([
-      ['payment_failed', 'Membership payment failed', 'We couldn’t take £45 on 12 November. We’ll try again on 13 November. Update your card to keep your membership.', ['card', 'Update card (••••1234)', null]],
-      ['payment_needed', 'Payment needed', 'Your Contrast Therapy booking at 10:00 - Sunday 15 November needs paying by 12:00 - Thursday 12 November.', ['press', 'Pay now', null]],
-      ['card_expiring', 'Card expiring', 'Your Visa •••• 1234 expires at the end of November.', ['card', 'Replace card', null]],
-      ['pass_expiring', 'Session Pass expiring soon', 'Your Session Pass expires on 12 January 2027', ['link', 'Book a Session', '/book']],
-      ['membership_cancelling', 'Membership ending', 'Your Core - 4 Sessions membership ends on 12 December 2026.', ['keep', 'Keep my membership', 'membership-cancelling-in-term']],
-    ])
+    // Every press is built (W92n's was the last), so as drawn is as it is.
+    expect(attentionOf(dashboardView(EVERY_ATTENTION, ON))).toEqual(attentionOf(dashboardView(EVERY_ATTENTION)))
     // Each button waits for its own press only.
     const NONE: DashboardPresses = {
       account: { cancel: false, move: false, payBooking: false, addOns: false, addGuest: false },

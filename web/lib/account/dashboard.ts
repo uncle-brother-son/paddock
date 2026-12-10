@@ -5,6 +5,7 @@ import { dayMonthLine, MONTHS, whenLine, yearDayLine } from '@/lib/dates'
 import { BOOK_ADDRESS } from '@/lib/sanity/links'
 import { pounds } from '@/lib/shop/money'
 
+import { payBookingView, type PayBookingView } from './booking-changes'
 import { bookingCard, eventBookingCard } from './bookings'
 import { cardTurnOf, UPDATE_CARD_ONLY, type CardPopupTurn } from './card'
 import { failedPaymentLines, membershipAddOnCredits, membershipTag, membershipTitle, periodTag } from './membership'
@@ -32,16 +33,16 @@ export type StatView = { key: string; kind: 'store_credit' | 'membership' | 'pas
 /**
  * An AttentionCard's button: a link (Book a Session), or a press, shown only once its slice has built it (WQ198). W92g:
  * Keep my membership (`keep`, for its membership) is built. W92h: a failed payment's Update card and a card expiring's
- * Replace card (`card`) open the Update card popup. Pay now (`press`) does nothing yet (W92n). W92i: a `card` press says
- * which popup it opens (`opens`, lib/account/card.ts): a failed payment's, the one that also offers to pay the renewal
- * (WQ224), as Add card when the read names no card for the membership (the W92h report's noticed 5); a card expiring's,
- * Update card alone.
+ * Replace card (`card`) open the Update card popup. W92i: a `card` press says which popup it opens (`opens`,
+ * lib/account/card.ts): a failed payment's, the one that also offers to pay the renewal (WQ224), as Add card when the read
+ * names no card for the membership (the W92h report's noticed 5); a card expiring's, Update card alone. W92n: a Payment
+ * needed booking's Pay now (`pay`) opens the popup its page opens, for the booking the item names.
  */
 export type AttentionActionView =
   | { kind: 'link'; label: string; href: string }
   | { kind: 'keep'; label: string; membershipId: string }
   | { kind: 'card'; label: string; opens: CardPopupTurn }
-  | { kind: 'press'; label: string }
+  | { kind: 'pay'; label: string; booking: PayBookingView }
 
 /** Figma's AttentionCard (1236:4120): its title (Label 12), its message (Copy 12) and one button. */
 export type AttentionCardView = { key: string; kind: CustomerAttention['kind']; title: string; message: string; action: AttentionActionView | null }
@@ -136,7 +137,6 @@ const storeCreditStats = (storeCredit: string | null, sections: readonly Account
 const cardName = (card: { brand: string | null; last4: string }): string => cardWords(card) ?? COPY.yourCard
 
 export function attentionCard(item: CustomerAttention, presses: DashboardPresses): AttentionCardView {
-  const press = (built: boolean, label: string): AttentionActionView | null => (built ? { kind: 'press', label } : null)
   /** W92h: a press that opens the card popup; W92i: as `opens` says. */
   const cardPress = (built: boolean, label: string, opens: CardPopupTurn): AttentionActionView | null => (built ? { kind: 'card', label, opens } : null)
   switch (item.kind) {
@@ -159,7 +159,7 @@ export function attentionCard(item: CustomerAttention, presses: DashboardPresses
         kind: item.kind,
         title: COPY.paymentNeeded,
         message: COPY.bookingNeedsPaying(item.name, whenLine(item.startsAt), item.payBy ? whenLine(item.payBy) : null),
-        action: press(presses.account.payBooking, COPY.payNow),
+        action: presses.account.payBooking ? { kind: 'pay', label: COPY.payNow, booking: payBookingView(item) } : null,
       }
     case 'card_expiring': {
       const month = MONTHS[item.expMonth - 1] ?? null

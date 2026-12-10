@@ -8,7 +8,6 @@ import { AccountContext, type Account } from '@/components/frame/useAccount'
 import type { CustomerDashboardOutput, CustomerMembershipKeepOutput } from '@/contracts/customer-account'
 import type { AccountSection } from '@/contracts/sign-in'
 import type { AccountAsks, AccountRead } from '@/lib/account/api'
-import type { DashboardPresses } from '@/lib/account/dashboard'
 import type { AccountWrite, AccountWrites } from '@/lib/account/writes'
 import type { OrderPictures } from '@/lib/confirmation/pictures'
 
@@ -22,8 +21,8 @@ import { MEMBERSHIP_KEEP_STRIPE_REFUSED, MEMBERSHIP_KEPT, NO_WRITES } from './sa
 // Dashboard (Sparse) 1231:27378, on a phone 1231:28363) inside the account's layout, with Figma's samples
 // (components/account/sample-dashboard.ts) and what Figma doesn't draw. Money as the site writes it (WQ123): "£30" for
 // Figma's "£30.00". W92g built Keep my membership (Membership ending's button; its stories are at the end); W92h built
-// Replace card and Update card (they open the Update card popup: AccountCard.stories.tsx). Pay now isn't built yet
-// (W92n): the "as drawn" stories turn it on to show where it goes, and press nothing.
+// Replace card and Update card (they open the Update card popup: AccountCard.stories.tsx); W92n, Pay now (it opens the pay
+// popup: AccountPayBooking.stories.tsx).
 
 const signedIn = (sections: AccountSection[]): Account => ({
   state: { status: 'signed_in', me: { firstName: 'Bob', email: 'bob@gmail.com', sections } },
@@ -33,12 +32,7 @@ const signedIn = (sections: AccountSection[]): Account => ({
 
 const TOKEN = async (): Promise<string> => 'story-login'
 const PICTURES = async (): Promise<OrderPictures> => SAMPLE_ACCOUNT_PICTURES
-/** Every press as drawn (W92g's Keep my membership and W92h's card presses are built; Pay now not: lib/account/presses.ts). */
-const AS_DRAWN: DashboardPresses = {
-  account: { cancel: true, move: true, payBooking: true, addOns: true, addGuest: true },
-  membership: { updateCard: true, cancelMembership: true, keepMembership: true, payNow: true },
-}
-/** W92h: the card popup's Stripe (never asked for here: the popup stays shut). */
+/** W92h: the popups' Stripe (never asked for here: they stay shut). */
 const NO_STRIPE = fakeStripe()
 
 /** The account's layout with the customer's menu (the answer's sections, as W85a's who am I gives them). */
@@ -66,10 +60,10 @@ type Story = StoryObj<typeof meta>
 type Device = 'desktop' | 'mobile' | 'w320' | 'tablet' | 'w1024'
 
 // W92g: these press nothing; Keep my membership answers nothing here (NO_WRITES). Its own stories are at the end.
-const shown = (answer: CustomerDashboardOutput, device: Device = 'desktop', presses?: DashboardPresses) => ({
+const shown = (answer: CustomerDashboardOutput, device: Device = 'desktop') => ({
   render: () => (
     <Page sections={answer.sections}>
-      <AccountDashboard askPictures={PICTURES} token={TOKEN} ask={answered(answer)} writes={NO_WRITES} cardSeam={NO_STRIPE} {...(presses ? { presses } : {})} />
+      <AccountDashboard askPictures={PICTURES} token={TOKEN} ask={answered(answer)} writes={NO_WRITES} cardSeam={NO_STRIPE} />
     </Page>
   ),
   globals: { viewport: { value: device, isRotated: false } },
@@ -358,9 +352,8 @@ const EVERY_KIND = ['payment_failed', 'payment_needed', 'card_expiring', 'pass_e
 /**
  * Not drawn: every item that can need attention, in L-A14's order: a failed renewal (the Membership card's first line),
  * a Payment needed booking (also the next visit, tagged so), the card in its last month, a pass, a membership ending.
- * Pay now isn't built (W92n): the Payment needed item's words alone; the others have their press (W92h: Update card and
- * Replace card; Book a Session; W92g: Keep my membership). The memberships' stats: unlimited with its bonus add-on
- * credits and their reset day (W92c2a), "Payment failed", "Ends on …".
+ * Each has its press (W92h: Update card and Replace card; W92n: Pay now; Book a Session; W92g: Keep my membership). The
+ * memberships' stats: unlimited with its bonus add-on credits and their reset day (W92c2a), "Payment failed", "Ends on …".
  */
 export const EveryAttention: Story = {
   name: 'Every attention item (not drawn)',
@@ -376,8 +369,11 @@ export const EveryAttention: Story = {
       ['Session Pass expiring soon', 'Your Session Pass expires on 12 January 2027'],
       ['Membership ending', 'Your Core - 4 Sessions membership ends on 12 December 2026.'],
     ])
-    await expect(cards.map((card) => [...card.querySelectorAll('button, a')].map((press) => press.textContent))).toEqual([['Update card (••••1234)'], [], ['Replace card'], ['Book a Session'], ['Keep my membership']])
+    await expect(cards.map((card) => [...card.querySelectorAll('button, a')].map((press) => press.textContent))).toEqual([['Update card (••••1234)'], ['Pay now'], ['Replace card'], ['Book a Session'], ['Keep my membership']])
     await expect(within(cards[4] as HTMLElement).getByRole('button', { name: 'Keep my membership' })).toBeVisible()
+    // W92n: the booking's pay popup is drawn shut, with nothing in it yet.
+    const payPopups = all(canvasElement, '[data-change-pay="popup"]')
+    await expect(payPopups.map((popup) => [getComputedStyle(popup).visibility, popup.querySelector('h2')?.textContent, popup.querySelector('[data-change-pay="pay-place"]')])).toEqual([['hidden', 'Pay for booking', null]])
     const stats = all(canvasElement, '[data-stat]')
     await expect(stats.map(statWords)).toEqual([
       FULL_STATS[0],
@@ -398,7 +394,7 @@ export const EveryAttention: Story = {
   },
 }
 
-/** On a phone: the cards 358 wide, each press under its words (Payment needed has none yet); the stats one under another. */
+/** On a phone: the cards 358 wide, each press under its words; the stats one under another. */
 export const EveryAttentionMobile: Story = {
   name: 'Every attention item, on a phone (not drawn)',
   ...shown(EVERY_ATTENTION, 'mobile'),
@@ -430,7 +426,7 @@ export const FailedNoCard: Story = {
     await drawn(canvasElement)
     const cards = all(canvasElement, '[data-attention-card]')
     await expect([...(cards[0] as HTMLElement).querySelectorAll('h3, p')].map((part) => part.textContent)).toEqual(['Membership payment failed', FAILED_NO_CARD_WORDS])
-    await expect(cards.map((card) => [...card.querySelectorAll('button, a')].map((press) => press.textContent))).toEqual([['Add card'], [], ['Replace card'], ['Book a Session'], ['Keep my membership']])
+    await expect(cards.map((card) => [...card.querySelectorAll('button, a')].map((press) => press.textContent))).toEqual([['Add card'], ['Pay now'], ['Replace card'], ['Book a Session'], ['Keep my membership']])
     await expect(within(cards[0] as HTMLElement).getByRole('button', { name: 'Add card' })).toBeVisible()
   },
 }
@@ -448,10 +444,10 @@ export const FailedNoCardMobile: Story = {
   },
 }
 
-/** As drawn once built: Update card (••••1234) and Replace card (W92h: built), Pay now (not built), Keep my membership (W92g: built), each at the card's right. */
+/** Each press where AttentionCard draws one, at the card's right. */
 export const EveryAttentionAsDrawn: Story = {
-  name: 'Every attention item, the presses as drawn (not all built)',
-  ...shown(EVERY_ATTENTION, 'desktop', AS_DRAWN),
+  name: 'Every attention item, where its press is (not drawn)',
+  ...shown(EVERY_ATTENTION),
   play: async ({ canvasElement }) => {
     await drawn(canvasElement)
     const cards = all(canvasElement, '[data-attention-card]')
@@ -466,8 +462,8 @@ export const EveryAttentionAsDrawn: Story = {
 
 /** On a phone: each button under its words. */
 export const EveryAttentionAsDrawnMobile: Story = {
-  name: 'Every attention item, the presses as drawn, on a phone (not all built)',
-  ...shown(EVERY_ATTENTION, 'mobile', AS_DRAWN),
+  name: 'Every attention item, where its press is, on a phone (not drawn)',
+  ...shown(EVERY_ATTENTION, 'mobile'),
   play: async ({ canvasElement }) => {
     await drawn(canvasElement)
     for (const card of all(canvasElement, '[data-attention-card]')) {
@@ -480,13 +476,14 @@ export const EveryAttentionAsDrawnMobile: Story = {
   },
 }
 
-/** Not drawn: at 320. Nothing scrolls sideways; every card keeps to its width. */
+/** Not drawn: at 320. Nothing scrolls sideways; every card keeps to its width, and no title runs under its tag (W92n: Payment needed's goes under it). */
 export const Narrow: Story = {
-  name: 'Every attention item, the presses as drawn, at 320 (not drawn)',
-  ...shown(EVERY_ATTENTION, 'w320', AS_DRAWN),
+  name: 'Every attention item, at 320 (not drawn)',
+  ...shown(EVERY_ATTENTION, 'w320'),
   play: async ({ canvasElement }) => {
     await drawn(canvasElement)
     await noSidewaysScroll()
+    for (const title of all(canvasElement, '[data-purchase-card] h3')) await expect(title.scrollWidth).toBeLessThanOrEqual(title.clientWidth)
     for (const card of all(canvasElement, '[data-attention-card], [data-stat], [data-dashboard-card], [data-purchase-card]')) await expect(card.scrollWidth).toBe(card.clientWidth)
   },
 }

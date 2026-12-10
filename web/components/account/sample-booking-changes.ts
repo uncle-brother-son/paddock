@@ -1,15 +1,16 @@
-import type { BookingAddOnsQuote, BookingChangeOutput, BookingGuestQuote, BookingMoveQuote } from '@/contracts/booking-changes'
+import type { BookingAddOnsQuote, BookingChangeOutput, BookingGuestQuote, BookingMoveQuote, BookingSettleQuote } from '@/contracts/booking-changes'
 import type { BookingChangePayQuote } from '@/contracts/booking-payments'
 import type { CustomerBookingDetail } from '@/contracts/customer-account'
 
-import { UPCOMING_BOOKING } from './sample-bookings'
+import { PAYMENT_NEEDED_BOOKING, UPCOMING_BOOKING } from './sample-bookings'
 import { CHANGE_PAY_QUOTES, CHANGE_PAYMENT } from './sample-change-pay'
 import { refused } from './sample-writes'
 
 // W92lmn: the customer's own changes to a booking as the Worker answers them (contracts/booking-changes.ts), for the
 // stories and the tests: Add add-ons (W92l; Figma's samples, 1399:34495 and 1399:34508), Add Guest (WQ195, not drawn)
-// and a move (W92m; Figma's, 1135:10620), on UPCOMING_BOOKING (sample-bookings.ts). The add-ons and the sessions are the
-// booking panel's samples (sample-book.ts), by their ids there. No real customer, booking or payment is in any of them.
+// and a move (W92m; Figma's, 1135:10620), on UPCOMING_BOOKING (sample-bookings.ts); and paying for PAYMENT_NEEDED_BOOKING
+// (W92n, not drawn). The add-ons and the sessions are the booking panel's samples (sample-book.ts), by their ids there. No
+// real customer, booking or payment is in any of them.
 
 const BOOKING_ID = UPCOMING_BOOKING.bookingId
 
@@ -133,8 +134,50 @@ export const AFTER_MOVE_SAME: CustomerBookingDetail = movedTo(MOVE_QUOTE_SAME, '
 /** AFTER_MOVE read again after a cheaper move: what it gave back is under Payment, beside what was paid. */
 export const AFTER_MOVE_CHEAPER: CustomerBookingDetail = { ...AFTER_MOVE_SAME, payments: AFTER_MOVE.payments, paidInAll: AFTER_MOVE.paidInAll, storeCreditBack: '5.00' }
 
-/** UPCOMING_BOOKING while a payment for it is still being confirmed (the W92k review's item 4; not drawn): nothing is offered. */
-export const PAYMENT_OPEN_BOOKING: CustomerBookingDetail = { ...UPCOMING_BOOKING, offers: { pay: false, move: false, cancel: false, addOns: false, addGuest: false }, paymentOpen: true }
+const NOTHING_OFFERED: CustomerBookingDetail['offers'] = { pay: false, move: false, cancel: false, addOns: false, addGuest: false }
+
+/**
+ * A booking while a payment for it is still being confirmed (the W92k review's item 4; not drawn): nothing is offered. A
+ * Payment needed one is held as confirmed meanwhile, so it reads as Upcoming, with no pay-by.
+ */
+export const whilePaymentOpen = (booking: CustomerBookingDetail): CustomerBookingDetail => ({ ...booking, tag: 'upcoming', payBy: null, offers: NOTHING_OFFERED, paymentOpen: true })
+export const PAYMENT_OPEN_BOOKING: CustomerBookingDetail = whilePaymentOpen(UPCOMING_BOOKING)
+
+// --- Paying for a Payment needed booking (W92n; G8: not drawn).
+
+/** PAYMENT_NEEDED_BOOKING's own place, £15 as it cost when it was booked, with £12 of store credit to use and the saved Visa. */
+export const SETTLE_QUOTE: BookingSettleQuote = { bookingId: PAYMENT_NEEDED_BOOKING.bookingId, price: '15.00', pay: CHANGE_PAY_QUOTES.addOns }
+
+/**
+ * PAYMENT_NEEDED_BOOKING read again once its £15 was paid on a card: an ordinary booking, with the changes one offers, and
+ * the payment's order beside the one that made it (whose session credit is theirs to use again, so it paid nothing).
+ */
+export const AFTER_SETTLE: CustomerBookingDetail = {
+  ...PAYMENT_NEEDED_BOOKING,
+  tag: 'upcoming',
+  payBy: null,
+  paid: { money: '15.00', credits: 0 },
+  places: PAYMENT_NEEDED_BOOKING.places.map((place) => ({ ...place, paidBy: 'paid' as const })),
+  payments: [
+    { orderId: 'order-5', orderNumber: 'PAD-10490', change: null, amount: '0.00', paidWith: [], card: null, sessionCredits: 0, addOnCredits: 0, addOnsOnly: false },
+    { orderId: 'order-13', orderNumber: 'PAD-10522', change: null, amount: '15.00', paidWith: ['card'], card: null, sessionCredits: 0, addOnCredits: 0, addOnsOnly: false },
+  ],
+  paidInAll: { amount: '15.00', sessionCredits: 0, addOnCredits: 0 },
+  cutoffs: { moveOrCancel: '2026-11-14T10:00:00+00:00', addOns: '2026-11-15T08:00:00+00:00' },
+  offers: { pay: false, move: true, cancel: true, addOns: true, addGuest: true },
+}
+
+/** The same paid for with £12 of store credit and £3 of a gift card: no order is written, so its payment says what it was for. */
+export const AFTER_SETTLE_NO_CARD: CustomerBookingDetail = {
+  ...AFTER_SETTLE,
+  payments: AFTER_SETTLE.payments.map((paid, index) => (index === 0 ? paid : { ...paid, orderId: null, orderNumber: null, change: 'payment' as const, paidWith: ['store_credit' as const, 'gift_card' as const] })),
+}
+
+/** Its pay-by has gone by, and the Worker's sweep hasn't cancelled it yet: still Payment needed, and nothing is offered. */
+export const PAY_BY_PASSED_BOOKING: CustomerBookingDetail = { ...PAYMENT_NEEDED_BOOKING, offers: NOTHING_OFFERED }
+
+/** And once it has: cancelled, with nothing to give back (the credit was never theirs to use again). */
+export const LAPSED_BOOKING: CustomerBookingDetail = { ...PAY_BY_PASSED_BOOKING, tag: 'cancelled', payBy: null, calendar: null, cameBack: { storeCredit: null, credit: null, addOnCredits: 0 } }
 
 // --- The refusals, in the Worker's words (server/rules/customer/change-words.ts; lib/account/booking-changes.test.ts holds them to it).
 
@@ -155,5 +198,9 @@ export const MOVE_TOO_LATE = refused(
 /** What a cheaper session gives back isn't what they were shown: the amount's own words. */
 export const MOVE_REFUND_CHANGED = refused(CHANGE_AMOUNT_CHANGED.message, 'refund_changed')
 export const MOVE_CREDIT_CHANGED = refused('Your session credit has changed since you opened this. Please check and try again.', 'credit_changed')
+export const SETTLE_TOO_LATE = refused('The time to pay for this booking online has passed. Please get in touch and we’ll help.', 'too_late')
+export const SETTLE_CANCELLED = refused('This booking has been cancelled, so it can’t be paid for. Please book again, or get in touch if you need help.', 'booking_cancelled')
+/** Its membership's own payment went through in the end (or it has been paid for): there is nothing to pay. */
+export const SETTLE_NOTHING_TO_PAY = refused('This booking is already confirmed, so there’s nothing to pay.', 'booking_not_payment_needed')
 /** While `website_flows` or staff's `booking_changes` is off: each quote and press refuses so (booking-payment-words.ts). */
 export const CHANGES_OFF = refused('Sorry, we can’t make this change online right now. Please try again later, or get in touch and we’ll help.', 'switched_off')

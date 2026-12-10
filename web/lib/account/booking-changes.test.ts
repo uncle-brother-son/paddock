@@ -11,6 +11,8 @@ import {
   AFTER_MOVE,
   AFTER_MOVE_CHEAPER,
   AFTER_MOVE_SAME,
+  AFTER_SETTLE,
+  AFTER_SETTLE_NO_CARD,
   CHANGE_AMOUNT_CHANGED,
   CHANGE_HELD,
   CHANGE_MADE,
@@ -18,6 +20,7 @@ import {
   CHANGES_OFF,
   GUEST_QUOTE,
   GUEST_QUOTE_NOTHING,
+  LAPSED_BOOKING,
   MOVE_CREDIT_CHANGED,
   MOVE_ONE_PER_DAY,
   MOVE_QUOTE,
@@ -27,8 +30,14 @@ import {
   MOVE_REFUND_CHANGED,
   MOVE_SESSION_FULL,
   MOVE_TOO_LATE,
+  PAY_BY_PASSED_BOOKING,
   PAYMENT_OPEN_BOOKING,
   SESSION_FULL,
+  SETTLE_CANCELLED,
+  SETTLE_NOTHING_TO_PAY,
+  SETTLE_QUOTE,
+  SETTLE_TOO_LATE,
+  whilePaymentOpen,
 } from '@/components/account/sample-booking-changes'
 import { CHECKED_IN_BOOKING, INSIDE_24_HOURS_BOOKING, JUST_CANCELLED_BOOKING, PAST_BOOKING, PAYMENT_NEEDED_BOOKING, UPCOMING_BOOKING } from '@/components/account/sample-bookings'
 import { CHANGE_PAID } from '@/components/account/sample-change-pay'
@@ -45,12 +54,15 @@ import {
   bookingMoveInputSchema,
   bookingMoveQuoteInputSchema,
   bookingMoveQuoteSchema,
+  bookingSettleInputSchema,
+  bookingSettleQuoteInputSchema,
+  bookingSettleQuoteSchema,
   type BookingMoveCredit,
   type BookingMoveQuote,
 } from '@/contracts/booking-changes'
 import { customerBookingDetailSchema } from '@/contracts/customer-account'
 import { BOOKING_PAYMENT_WORDS } from '@/server/rules/customer/booking-payment-words'
-import { ADD_ONS_REFUSAL_WORDS, GUEST_REFUSAL_WORDS, MOVE_REFUSAL_WORDS } from '@/server/rules/customer/change-words'
+import { ADD_ONS_REFUSAL_WORDS, GUEST_REFUSAL_WORDS, MOVE_REFUSAL_WORDS, SETTLE_REFUSAL_WORDS } from '@/server/rules/customer/change-words'
 import { FIELD_WORDS } from '@/server/rules/orders/checkout-words'
 
 import {
@@ -74,16 +86,20 @@ import {
   moveOf,
   moveRows,
   NO_GUEST,
+  payBookingOf,
+  payBookingView,
+  settleCallsOf,
   type GuestFields,
 } from './booking-changes'
 import { changePaySentOf } from './change-pay'
-import type { AccountPresses } from './presses'
+import { ACCOUNT_PRESSES, type AccountPresses } from './presses'
+import { ACCOUNT_BOOKING_CHANGE_COPY as WORDS } from './words'
 import type { AccountWrites } from './writes'
 
 // W92lmn: what the booking page's own changes say and send, from the Worker's reads, quotes and presses: Add add-ons
-// (W92l: the panel 1399:34495, the pay popup 1399:34508), Add Guest (WQ195, WQ245: not drawn) and the move (W92m: the
-// panel 1174:15819, the popup 1135:10620). Money as WQ123 writes it ("£3" where Figma types "£3.00"), and every figure
-// the Worker's.
+// (W92l: the panel 1399:34495, the pay popup 1399:34508), Add Guest (WQ195, WQ245: not drawn), the move (W92m: the
+// panel 1174:15819, the popup 1135:10620), and paying for a Payment needed booking (W92n, G8: not drawn). Money as WQ123
+// writes it ("£3" where Figma types "£3.00"), and every figure the Worker's.
 
 const OFF: AccountPresses = { cancel: true, move: false, payBooking: false, addOns: false, addGuest: false }
 const ASK = { storeCredit: null, giftCard: null }
@@ -93,15 +109,71 @@ describe('the samples', () => {
     for (const quote of [ADD_ONS_QUOTE, ADD_ONS_QUOTE_CREDIT, ADD_ONS_QUOTE_NOTHING]) expect(bookingAddOnsQuoteSchema.safeParse(quote).success).toBe(true)
     for (const quote of [GUEST_QUOTE, GUEST_QUOTE_NOTHING]) expect(bookingGuestQuoteSchema.safeParse(quote).success).toBe(true)
     for (const quote of [MOVE_QUOTE, MOVE_QUOTE_SAME, MOVE_QUOTE_CHEAPER, MOVE_QUOTE_CREDIT_BACK]) expect(bookingMoveQuoteSchema.safeParse(quote).success).toBe(true)
+    expect(bookingSettleQuoteSchema.safeParse(SETTLE_QUOTE).success).toBe(true)
     for (const answer of [CHANGE_MADE, CHANGE_HELD]) expect(bookingChangeOutputSchema.safeParse(answer).success).toBe(true)
     for (const booking of [AFTER_ADD_ONS, AFTER_GUEST, AFTER_MOVE, AFTER_MOVE_SAME, AFTER_MOVE_CHEAPER, PAYMENT_OPEN_BOOKING]) expect(customerBookingDetailSchema.safeParse(booking).success).toBe(true)
+    for (const booking of [AFTER_SETTLE, AFTER_SETTLE_NO_CARD, PAY_BY_PASSED_BOOKING, LAPSED_BOOKING, whilePaymentOpen(PAYMENT_NEEDED_BOOKING)]) expect(customerBookingDetailSchema.safeParse(booking).success).toBe(true)
   })
 
   it('the refusals are in the Worker’s own words, each under the reason it gives them for', () => {
     for (const one of [ADD_ONS_TOO_LATE, ADD_ON_UNAVAILABLE, CHANGE_AMOUNT_CHANGED, CHANGE_PAYMENT_OPEN]) expect(one.message).toBe(ADD_ONS_REFUSAL_WORDS[one.reason])
     for (const one of [SESSION_FULL, CHANGE_AMOUNT_CHANGED]) expect(one.message).toBe(GUEST_REFUSAL_WORDS[one.reason])
     for (const one of [MOVE_ONE_PER_DAY, MOVE_SESSION_FULL, MOVE_TOO_LATE, MOVE_REFUND_CHANGED, MOVE_CREDIT_CHANGED, CHANGE_AMOUNT_CHANGED]) expect(one.message).toBe(MOVE_REFUSAL_WORDS[one.reason])
+    for (const one of [SETTLE_TOO_LATE, SETTLE_CANCELLED, SETTLE_NOTHING_TO_PAY, CHANGE_AMOUNT_CHANGED]) expect(one.message).toBe(SETTLE_REFUSAL_WORDS[one.reason])
     expect(CHANGES_OFF.message).toBe(BOOKING_PAYMENT_WORDS.switchedOff)
+  })
+})
+
+describe('Pay for a Payment needed booking (W92n, WQ241; G8: not drawn)', () => {
+  const view = payBookingOf(PAYMENT_NEEDED_BOOKING)!
+
+  it('offered while the Worker says so and the press is built, and it is all such a booking offers: never past its pay-by, nor while its payment is open, nor for any other booking', () => {
+    expect(view).toEqual({ bookingId: 'booking-5', service: 'Contrast Therapy', when: '10:00 - Sunday 15 November' })
+    expect([addOnsOf(PAYMENT_NEEDED_BOOKING), addGuestOf(PAYMENT_NEEDED_BOOKING), moveOf(PAYMENT_NEEDED_BOOKING)]).toEqual([null, null, null])
+    for (const booking of [PAY_BY_PASSED_BOOKING, whilePaymentOpen(PAYMENT_NEEDED_BOOKING), LAPSED_BOOKING, AFTER_SETTLE, UPCOMING_BOOKING, INSIDE_24_HOURS_BOOKING, CHECKED_IN_BOOKING, JUST_CANCELLED_BOOKING, PAST_BOOKING]) {
+      expect(payBookingOf(booking)).toBeNull()
+    }
+    expect(payBookingOf(PAYMENT_NEEDED_BOOKING, { ...ACCOUNT_PRESSES, payBooking: false })).toBeNull()
+    // The Dashboard's item names the same booking (it has no more of it than this).
+    expect(payBookingView({ bookingId: 'booking-5', name: 'Contrast Therapy', startsAt: PAYMENT_NEEDED_BOOKING.startsAt })).toEqual(view)
+  })
+
+  it('its words: the popup’s title and note, its button once nothing is left for a card, the toast', () => {
+    expect([WORDS.payTitle, WORDS.payNote, WORDS.payConfirm, WORDS.bookingPaid]).toEqual(['Pay for booking', 'Your booking is confirmed once it’s paid for.', 'Pay for booking', 'Booking confirmed'])
+  })
+
+  it('the quote: the ways to pay chosen, to its booking; the booking’s line, then their own place at the Worker’s figure', async () => {
+    const bookingSettleQuote = vi.fn<AccountWrites['bookingSettleQuote']>(async () => ({ kind: 'done', answer: { ...SETTLE_QUOTE, price: '20.50' } }))
+    const asked = { storeCredit: '12.00', giftCard: 'SEEDCARD' }
+    expect(await settleCallsOf({ ...NO_WRITES, bookingSettleQuote }, view).quote('login', asked)).toEqual({
+      kind: 'done',
+      answer: {
+        lines: [
+          { key: 'session', label: 'Contrast Therapy', value: '10:00 - Sunday 15 November' },
+          { key: 'place', label: 'Your place', value: '£20.50' },
+        ],
+        pay: SETTLE_QUOTE.pay,
+        agreed: null,
+      },
+    })
+    expect(bookingSettleQuote.mock.calls).toEqual([['login', 'booking-5', { pay: asked }]])
+    expect(bookingSettleQuoteInputSchema.safeParse(bookingSettleQuote.mock.calls[0]?.[2]).success).toBe(true)
+  })
+
+  it('the press: to its booking, with the figures shown and nothing else, under its key; how its payment ended is the one route every change shares', async () => {
+    const bookingSettle = vi.fn<AccountWrites['bookingSettle']>(async () => ({ kind: 'done', answer: CHANGE_HELD }))
+    const bookingPaymentFinish = vi.fn<AccountWrites['bookingPaymentFinish']>(async () => ({ kind: 'done', answer: CHANGE_PAID }))
+    const calls = settleCallsOf({ ...NO_WRITES, bookingSettle, bookingPaymentFinish }, view)
+    const sent = changePaySentOf(SETTLE_QUOTE.pay, 'saved_card')
+    expect(await calls.pay('login', 'press-key-0000000001', sent, null)).toEqual({ kind: 'done', answer: CHANGE_HELD })
+    expect(bookingSettle.mock.calls).toEqual([['login', 'press-key-0000000001', 'booking-5', { pay: { storeCredit: null, giftCard: null, payWith: 'saved_card', confirmed: { amountDue: '15.00', toPay: '15.00' } } }]])
+    expect(bookingSettleInputSchema.safeParse(bookingSettle.mock.calls[0]?.[3]).success).toBe(true)
+    expect(await calls.finish('login', 'pending-1')).toEqual({ kind: 'done', answer: CHANGE_PAID })
+    expect(bookingPaymentFinish.mock.calls).toEqual([['login', 'pending-1']])
+    // A refusal, no answer and a login it won't take come as they are.
+    for (const answer of [SETTLE_TOO_LATE, { kind: 'no_answer' }, { kind: 'signed_out' }] as const) {
+      expect(await settleCallsOf({ ...NO_WRITES, bookingSettleQuote: async () => answer }, view).quote('login', ASK)).toEqual(answer)
+    }
   })
 })
 

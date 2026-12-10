@@ -291,6 +291,22 @@ export const PaymentNeeded: Story = {
   },
 }
 
+/** On the narrowest phone (320): no room for the title and its tag on one line, so the tag goes under it (W92n). */
+export const PaymentNeededNarrow: Story = {
+  name: 'Bookings, Payment needed, at 320 (not drawn)',
+  ...shown('/account/bookings', list(WITH_PAYMENT_NEEDED), 'w320'),
+  play: async ({ canvas, canvasElement }) => {
+    await fontIn(await canvas.findByRole('heading', { level: 1, name: 'Bookings' }))
+    for (const card of cards(canvasElement)) {
+      const title = within(card).getByRole('heading', { level: 2 })
+      await expect(title.scrollWidth).toBeLessThanOrEqual(title.clientWidth)
+    }
+    const [first] = cards(canvasElement) as [HTMLElement]
+    await expect(box(within(first).getByText('Payment needed')).top).toBeGreaterThanOrEqual(box(within(first).getByRole('heading', { level: 2 })).bottom)
+    await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
+  },
+}
+
 /** Not drawn: no answer. The words and Try again, which asks again. */
 export const Fault: Story = {
   name: 'Bookings, no answer (not drawn)',
@@ -708,7 +724,7 @@ export const BookingCancelledMobile: Story = {
   ...shown('/account/bookings/booking-4', detail(CANCELLED_BOOKING), 'mobile'),
 }
 
-/** Not drawn (G8): waiting for a payment. Tagged Payment needed; Pay by first under Payment. */
+/** Not drawn (G8): waiting for a payment. Tagged Payment needed; Pay by first under Payment. W92n: its Pay now is AccountPayBooking.stories.tsx's. */
 export const BookingPaymentNeeded: Story = {
   name: 'Booking, Payment needed (not drawn)',
   ...shown('/account/bookings/booking-5', detail(PAYMENT_NEEDED_BOOKING)),

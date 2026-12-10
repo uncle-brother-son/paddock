@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { ADD_ONS_QUOTE, CHANGE_HELD, CHANGE_MADE, GUEST_QUOTE, MOVE_ONE_PER_DAY, MOVE_QUOTE, SESSION_FULL } from '@/components/account/sample-booking-changes'
+import { ADD_ONS_QUOTE, CHANGE_HELD, CHANGE_MADE, GUEST_QUOTE, MOVE_ONE_PER_DAY, MOVE_QUOTE, SESSION_FULL, SETTLE_QUOTE, SETTLE_TOO_LATE } from '@/components/account/sample-booking-changes'
 import { CHANGE_CONFIRMING, CHANGE_NOT_PAID, CHANGE_PAID } from '@/components/account/sample-change-pay'
 import {
   BOOKING_CANCELLED,
@@ -443,6 +443,33 @@ describe('the presses (ACCOUNT_WRITES)', () => {
     // Another route's answer can't be read as this one's.
     answer(200, { ok: true, data: GUEST_QUOTE })
     expect(await ACCOUNT_WRITES.bookingMoveQuote('t', 'b', { session, pay: ask })).toEqual({ kind: 'no_answer' })
+  })
+
+  it('W92n: paying for a Payment needed booking, a quote and a press: the quote with the login and no key, the press with its key and how it is paid; no price of the page’s own', async () => {
+    const answers: unknown[] = [SETTLE_QUOTE, CHANGE_HELD]
+    const fetched = vi.fn(async () => new Response(JSON.stringify({ ok: true, data: answers.shift() }), { status: 200 }))
+    vi.stubGlobal('fetch', fetched)
+    const ask = { storeCredit: '5.00', giftCard: null }
+    const pay = { ...ask, payWith: 'card' as const, confirmed: { amountDue: '15.00', toPay: '10.00' } }
+    expect(await ACCOUNT_WRITES.bookingSettleQuote('login-token', 'booking/1', { pay: ask })).toEqual({ kind: 'done', answer: SETTLE_QUOTE })
+    expect(await ACCOUNT_WRITES.bookingSettle('login-token', 'press-key-0000000001', 'booking/1', { pay })).toEqual({ kind: 'done', answer: CHANGE_HELD })
+    const calls = fetched.mock.calls as unknown as [string, RequestInit][]
+    const login = { 'content-type': 'application/json', authorization: 'Bearer login-token' }
+    expect(calls.map(([address, init]) => [address, init.method, JSON.parse(String(init.body)), init.headers, init.cache])).toEqual([
+      ['/api/v1/customer/bookings/booking%2F1/settle/quote', 'POST', { pay: ask }, login, 'no-store'],
+      ['/api/v1/customer/bookings/booking%2F1/settle', 'POST', { pay }, { ...login, 'idempotency-key': 'press-key-0000000001' }, 'no-store'],
+    ])
+    // Refused as the Worker says it; “nothing was saved” (500 with a reason) is a refusal, any other fault no answer.
+    const answer = (status: number, body: unknown) => vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status })))
+    answer(409, refusal('CONFLICT', 'raw', { reason: SETTLE_TOO_LATE.reason, message: SETTLE_TOO_LATE.message }))
+    expect(await ACCOUNT_WRITES.bookingSettleQuote('t', 'b', { pay: ask })).toEqual(SETTLE_TOO_LATE)
+    answer(500, refusal('INTERNAL', 'raw', { reason: 'settle_not_saved', message: 'Something went wrong and your booking wasn’t paid for. You haven’t been charged. Please try again.' }))
+    expect(await ACCOUNT_WRITES.bookingSettle('t', 'k-0000000000000002', 'b', { pay })).toMatchObject({ kind: 'refused', reason: 'settle_not_saved' })
+    answer(500, refusal('INTERNAL', 'Something went wrong.', null))
+    expect(await ACCOUNT_WRITES.bookingSettle('t', 'k-0000000000000003', 'b', { pay })).toEqual({ kind: 'no_answer' })
+    // Another route's answer can't be read as this one's.
+    answer(200, { ok: true, data: MOVE_QUOTE })
+    expect(await ACCOUNT_WRITES.bookingSettleQuote('t', 'b', { pay: ask })).toEqual({ kind: 'no_answer' })
   })
 
   it('W92lmn: their refusals as the Worker gives them: in its words with its reason and the field it names; “nothing was saved” (500 with a reason) is a refusal; any other fault is no answer', async () => {

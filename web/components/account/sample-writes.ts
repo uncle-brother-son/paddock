@@ -61,6 +61,8 @@ export const NO_WRITES: AccountWrites = {
   bookingGuest: NO_ANSWER,
   bookingMoveQuote: NO_ANSWER,
   bookingMove: NO_ANSWER,
+  bookingSettleQuote: NO_ANSWER,
+  bookingSettle: NO_ANSWER,
 }
 
 /**

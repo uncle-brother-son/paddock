@@ -19,13 +19,15 @@ import {
   MOVE_QUOTE,
   MOVE_QUOTE_SAME,
   MOVE_REFUND_CHANGED,
-  PAYMENT_OPEN_BOOKING,
+  SETTLE_QUOTE,
+  whilePaymentOpen,
 } from './sample-booking-changes'
 import { CHANGE_PAID, CHANGE_PAY_QUOTES, CHANGE_PAYMENT } from './sample-change-pay'
+import { BOOKING_PAID_FOR, BOOKING_TO_PAY } from './sample-dashboard'
 import { NO_WRITES } from './sample-writes'
 
-// W92lmn: the Worker and Stripe as the stories of a booking's own changes fake them (Add add-ons, Add Guest, Move), with a
-// note of what they were asked. Nothing here reaches either. It answers as the real one does: a quote for what is asked; a
+// W92lmn: the Worker and Stripe as the stories of a booking's own changes fake them (Add add-ons, Add Guest, Move, Pay now),
+// with a note of what they were asked. Nothing here reaches either. It answers as the real one does: a quote for what is asked; a
 // press only for the figures it would quote now (R7); the same press again with what it did the first time, and never a
 // second change; the booking's read as the change leaves it. The page under test is the real one.
 
@@ -41,6 +43,8 @@ export type ChangeScript = {
   after?: CustomerBookingDetail
   /** ...and once the Worker has refused a quote or a press (a session now full, a cut-off passed). */
   afterRefusal?: CustomerBookingDetail
+  /** W92n: the Dashboard can't be read again, after its first read. */
+  dashboardFails?: boolean
   /** The customer is a Herd member with an add-on credit to use. */
   member?: boolean
   /** What one more person on the booking costs, and how it can be paid. */
@@ -60,7 +64,7 @@ export type ChangeScript = {
 
 type World = {
   booking: CustomerBookingDetail
-  /** Each quote asked, in order: the add-ons chosen (none for a guest or a move), the session moved to, and how it would be paid. */
+  /** Each quote asked, in order: the add-ons chosen (none for any other change), the session moved to, and how it would be paid. */
   quotes: { login: string; bookingId: string; addOns: BookingAddOnChoice[] | null; session?: string; pay: BookingChangePayAsk }[]
   /** Each press sent, in order, under its key, whole as it was sent. */
   presses: { key: string; bookingId: string; sent: unknown }[]
@@ -68,7 +72,7 @@ type World = {
   made: Map<string, BookingChangeOutput>
   /** The payments whose end was asked. */
   finishes: string[]
-  /** How many times the booking was read. */
+  /** How many times the booking was read, or the Dashboard. */
   reads: number
   stripe: FakeStripe
   letGo: () => void
@@ -187,7 +191,7 @@ function pressed(key: string, bookingId: string, sent: { pay: BookingChangePayIn
   const answer: BookingChangeOutput = { bookingId, payment: now.cardNeeded ? { ...CHANGE_PAYMENT, amount: now.toPay, savedCard: sent.pay.payWith === 'saved_card' } : null }
   story.made.set(key, answer)
   // With no card to wait for, the change is made; with one, the booking is held as it is until its payment ends.
-  story.booking = answer.payment ? PAYMENT_OPEN_BOOKING : (script.after ?? AFTER_ADD_ONS)
+  story.booking = answer.payment ? whilePaymentOpen(story.booking) : (script.after ?? AFTER_ADD_ONS)
   return said === 'lost' ? NO_ANSWER : done(answer)
 }
 
@@ -206,6 +210,8 @@ export const CHANGE_WRITES: AccountWrites = {
     return { ...quote, pay: paidBy(quote.pay, input.pay) }
   }),
   bookingMove: async (_login, key, bookingId, input) => pressed(key, bookingId, input, moveQuote(input.session).pay, moveChanged(input)),
+  bookingSettleQuote: (login, bookingId, input) => quoted({ login, bookingId, addOns: null, pay: input.pay }, () => ({ ...SETTLE_QUOTE, pay: paidBy(SETTLE_QUOTE.pay, input.pay) })),
+  bookingSettle: async (_login, key, bookingId, input) => pressed(key, bookingId, input, SETTLE_QUOTE.pay),
   bookingPaymentFinish: async (_login, pendingId) => {
     story.finishes.push(pendingId)
     if (script.hold === 'finish') await gate
@@ -221,6 +227,13 @@ export const CHANGE_WRITES: AccountWrites = {
 export const READ_BOOKING: AccountAsks['booking'] = async () => {
   story.reads += 1
   return { kind: 'answer', answer: story.booking }
+}
+
+/** W92n: the Dashboard over the same booking: an item of its own while it waits to be paid for, only the next visit from the press that pays for it on. */
+export const READ_DASHBOARD: AccountAsks['dashboard'] = async () => {
+  story.reads += 1
+  if (script.dashboardFails && story.reads > 1) return { kind: 'fault' }
+  return { kind: 'answer', answer: story.booking.tag === 'payment_needed' ? BOOKING_TO_PAY : BOOKING_PAID_FOR }
 }
 
 /** Stripe as the step is given it: the story's own fake, whichever story is on. */

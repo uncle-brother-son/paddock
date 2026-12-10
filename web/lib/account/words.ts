@@ -590,7 +590,7 @@ export const ACCOUNT_DASHBOARD_COPY = {
   paymentNeeded: 'Payment needed',
   /** Not drawn (G8): "Your Contrast Therapy booking at 10:00 - Tuesday 8 December needs paying by 12:00 - Sunday 6 December." */
   bookingNeedsPaying: (name: string, when: string, payBy: string | null): string => `Your ${name} booking at ${when} needs paying${payBy ? ` by ${payBy}` : ''}.`,
-  /** Not drawn: Pay now (W92n), shown once it is built. */
+  /** Not drawn (W92n): the item's button, and the booking page's own. */
   payNow: 'Pay now',
   cardExpiring: 'Card expiring',
   /** "Your Visa •••• 1234 expires at the end of March." Not drawn: no month known ("expires soon"). */
@@ -1097,4 +1097,17 @@ export const ACCOUNT_BOOKING_CHANGE_COPY = {
   moveNote: 'Your booking moves to the new time once it’s paid for.',
   /** The button when nothing is left for a card. */
   movePay: 'Move booking',
+
+  // --- Pay for a Payment needed booking (W92n, WQ241; G8: all Not drawn). Its button is the Dashboard's "Pay now".
+  /** The booking page's note, while it can be paid for: "... by 12:00 on Thursday 12 November ...". */
+  payUntil: (by: string): string => `Pay by ${by} to keep this booking. After that it will be cancelled.`,
+  /** The same for one with no pay-by kept: it can be paid for until its session starts. */
+  payBeforeStart: 'Pay before your session starts to keep this booking.',
+  /** The note once its time to be paid for has passed: "contact us" is a link (WQ218's note's end). */
+  payClosedNote: { before: 'The time to pay for this booking online has passed. Please ', link: 'contact us', after: ' if you need help.' },
+  payTitle: 'Pay for booking',
+  payNote: 'Your booking is confirmed once it’s paid for.',
+  /** The popup's button when nothing is left for a card. */
+  payConfirm: 'Pay for booking',
+  bookingPaid: 'Booking confirmed',
 } as const

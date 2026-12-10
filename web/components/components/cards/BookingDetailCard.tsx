@@ -27,7 +27,8 @@ import { PurchasePicture } from './PurchaseCard'
  * the WaiverNote with Resend waiver email, under Who's coming. W92f: the note under the buttons (Figma's CardFooter: the
  * buttons, then 16px on its words in Copy 12 Text/Muted Primary), `footnote`; W92fg2 (WQ218): words with a link in them
  * too (the page's: "contact us"). W92l: Add Guest under the WaiverNote and Add Add-on under the add-ons, whose section may
- * have no rows yet (not drawn).
+ * have no rows yet (not drawn). W92n: where the title's longest word and its tag don't fit on one line ("Payment needed"
+ * on a 320 phone), the tag goes under the title, as PurchaseCard's does (not drawn).
  */
 export function BookingDetailCard({
   view,
@@ -50,8 +51,8 @@ export function BookingDetailCard({
       <div className="grid grid-cols-[96px_minmax(0,1fr)] items-start gap-x-16 gap-y-16 @min-[560px]:gap-y-32">
         <PurchasePicture picture={picture} className="@min-[560px]:row-span-2" />
         <div data-detail-overview="" className="flex min-w-0 flex-col gap-16">
-          <div className="flex items-start gap-8">
-            <h1 className="min-w-0 flex-1 text-label-12 text-text-primary">{view.title}</h1>
+          <div className="flex flex-wrap items-start gap-x-8 gap-y-12">
+            <h1 className="min-w-min flex-1 text-label-12 text-text-primary">{view.title}</h1>
             <StatusTag className="shrink-0">{view.tag}</StatusTag>
           </div>
           <p className="text-copy-12 text-text-muted-primary">{view.meta}</p>

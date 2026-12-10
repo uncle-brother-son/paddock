@@ -28,6 +28,9 @@ const PURCHASE_PICTURE_SIZES = '96px'
  * lists: the same card, whose list is plain lines of a label and its figure ("People 2", "Paid £18.00 + 1 credit"),
  * 8px apart, the figure at the right in Text/Muted Primary, wrapping when it is long; no note, no lines of words.
  * `titleAs`: its title's heading level (h3 under the confirmation's sections, h2 under a list page's own heading).
+ *
+ * W92n: where the title's longest word and its tag don't fit on one line ("Payment needed" on a 320 phone), the tag goes
+ * under the title (not drawn).
  */
 export function PurchaseCard({
   card,
@@ -49,8 +52,8 @@ export function PurchaseCard({
       <div className="flex items-start gap-16">
         <PurchasePicture picture={picture} />
         <div className="flex min-w-0 flex-1 flex-col items-start gap-16">
-          <div className="flex w-full items-start gap-8">
-            <Title className="min-w-0 flex-1 text-label-12 text-text-primary">{card.title}</Title>
+          <div className="flex w-full flex-wrap items-start gap-x-8 gap-y-12">
+            <Title className="min-w-min flex-1 text-label-12 text-text-primary">{card.title}</Title>
             <StatusTag className="shrink-0">{card.tag}</StatusTag>
           </div>
           {card.meta ? <p className="text-copy-12 text-text-muted-primary">{card.meta}</p> : null}

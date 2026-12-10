@@ -150,9 +150,8 @@ describe('a list’s card (PurchaseCard, Summary=yes)', () => {
   })
 
   it('WQ198: the intros offer only the presses built: cancel with W92f, move with W92m (both built)', () => {
-    // W92d: and the Dashboard's Pay now (a Payment needed booking) with W92n.
-    // W92l and WQ195: and the booking page's own Add Add-on and Add Guest.
-    expect(ACCOUNT_PRESSES).toEqual({ cancel: true, move: true, payBooking: false, addOns: true, addGuest: true })
+    // W92l and WQ195: and the booking page's own Add Add-on and Add Guest. W92n: and Pay now, there and on the Dashboard.
+    expect(ACCOUNT_PRESSES).toEqual({ cancel: true, move: true, payBooking: true, addOns: true, addGuest: true })
     expect([COPY.bookingsIntro(ACCOUNT_PRESSES), COPY.eventsIntro(ACCOUNT_PRESSES)]).toEqual([
       'Move or cancel a booking up to 24 hours before it starts.',
       'Your event bookings. Cancel before each event’s cut-off for store credit.',
@@ -663,15 +662,16 @@ describe('the pages’ own files', () => {
     }
   })
 
-  it('the pages offer no change but W92e’s to W92l’s: only the cancels and the booking’s own changes read what a change would use; only the presses post, from one file, to the customer’s own routes', () => {
+  it('the pages offer no change but W92e’s to W92n’s: only the cancels and the booking’s own changes read what a change would use; only the presses post, from one file, to the customer’s own routes', () => {
     for (const file of PAGES) {
       const text = code(file)
       // `offers` and `cutoffs` (and an event's `cancelUntil`) are for the change slices (W92l, W92m). W92c: a
       // membership's minimum term `complete` is for its cancel (W92g). W92f: the cancel's own file reads the cancel's.
       // W92g: the membership cancel's own file reads its quote's `complete` (the note's first sentence), nothing else.
       if (file === 'lib/account/cancel.ts') {
-        // W92m: and whether the booking can be moved, for the note the two share.
-        expect(text.match(/\.offers\.\w+|\.cutoffs\.\w+|\.cancelUntil\b/g)?.sort()).toEqual(['.cancelUntil', '.cancelUntil', '.cancelUntil', '.cutoffs.moveOrCancel', '.offers.cancel', '.offers.cancel', '.offers.cancel', '.offers.cancel', '.offers.move'])
+        // W92m: and whether the booking can be moved, for the note the two share; W92n: and whether it can still be paid
+        // for, for a Payment needed booking's.
+        expect(text.match(/\.offers\.\w+|\.cutoffs\.\w+|\.cancelUntil\b/g)?.sort()).toEqual(['.cancelUntil', '.cancelUntil', '.cancelUntil', '.cutoffs.moveOrCancel', '.offers.cancel', '.offers.cancel', '.offers.cancel', '.offers.cancel', '.offers.move', '.offers.pay'])
         expect(text, file).not.toMatch(/\.complete\b/)
       } else if (file === 'lib/account/membership-cancel.ts') {
         expect(text.match(/\.complete\b/g)).toEqual(['.complete'])
@@ -681,8 +681,8 @@ describe('the pages’ own files', () => {
         expect(text.match(/\.offers\.\w+/g)).toEqual(['.offers.cancel'])
         expect(text, file).not.toMatch(/\.cutoffs\b|\.cancelUntil\b|\.complete\b/)
       } else if (file === 'lib/account/booking-changes.ts') {
-        // W92lmn: Add add-ons, Add Guest and the move, each by its own offer; the add-ons' cut-off is the panel's note's.
-        expect(text.match(/\.offers\.\w+|\.cutoffs\.\w+/g)?.sort()).toEqual(['.cutoffs.addOns', '.offers.addGuest', '.offers.addOns', '.offers.move'])
+        // W92lmn: Add add-ons, Add Guest, the move and Pay now, each by its own offer; the add-ons' cut-off is the panel's note's.
+        expect(text.match(/\.offers\.\w+|\.cutoffs\.\w+/g)?.sort()).toEqual(['.cutoffs.addOns', '.offers.addGuest', '.offers.addOns', '.offers.move', '.offers.pay'])
         expect(text, file).not.toMatch(/\.cancelUntil\b|\.complete\b/)
       } else {
         expect(text, file).not.toMatch(/\.offers\b|\.cutoffs\b|\.cancelUntil\b|\.complete\b/)
@@ -699,9 +699,9 @@ describe('the pages’ own files', () => {
     // W92h: the 13 before it, and the card's two. W92i: and the failed renewal's two (its quote, its payment), each its
     // membership's own. W92j: and Change email's two (the check before a code is sent, the record's update after it).
     // W92k: and how a booking change's payment ended, its record's own. W92lmn: and the booking's own changes, a quote
-    // and a press each (add-ons, a guest, a move).
-    expect(addresses).toHaveLength(26)
-    expect(addresses.slice(-13)).toEqual([
+    // and a press each (add-ons, a guest, a move, paying for a Payment needed one).
+    expect(addresses).toHaveLength(28)
+    expect(addresses.slice(-15)).toEqual([
       "'/api/v1/customer/card/setup'",
       "'/api/v1/customer/card'",
       '`/api/v1/customer/memberships/${encodeURIComponent(membershipId)}/retry-payment/quote`',
@@ -715,6 +715,8 @@ describe('the pages’ own files', () => {
       '`/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/guests`',
       '`/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/move/quote`',
       '`/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/move`',
+      '`/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/settle/quote`',
+      '`/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/settle`',
     ])
     for (const address of addresses) expect(address).toMatch(/^['`]\/api\/v1\/customer\//)
   })
@@ -729,8 +731,15 @@ describe('the pages’ own files', () => {
     expect(step.match(/const pay = [^\n]+/g)).toEqual(['const pay = shown?.pay ?? null'])
     expect(code('lib/account/change-pay.ts').match(/confirmed: \{[^}]*\}/g)).toEqual(['confirmed: { amountDue: pay.amountDue, toPay: pay.toPay }'])
     // W92lmn: Add add-ons opens the popup after its panel, and a dearer move after its own popup; Add Guest holds the step
-    // after the guest's details.
-    expect(PAGES.filter((file) => /\bChangePay(Popup|Step)\b/.test(code(file))).sort()).toEqual(['components/account/AddGuestPopup.tsx', 'components/account/AddOnsChange.tsx', 'components/account/ChangePayPopup.tsx', 'components/account/MoveChange.tsx'])
+    // after the guest's details; a Payment needed booking's is the popup alone, the same one for its page and the Dashboard.
+    expect(PAGES.filter((file) => /\bChangePay(Popup|Step)\b/.test(code(file))).sort()).toEqual([
+      'components/account/AddGuestPopup.tsx',
+      'components/account/AddOnsChange.tsx',
+      'components/account/ChangePayPopup.tsx',
+      'components/account/MoveChange.tsx',
+      'components/account/PayBookingPopup.tsx',
+    ])
+    expect(PAGES.filter((file) => /\bPayBookingPopup\b/.test(code(file))).sort()).toEqual(['components/account/AccountBookingDetail.tsx', 'components/account/AccountDashboard.tsx', 'components/account/PayBookingPopup.tsx'])
     // The add-on credits an add-ons press sends are the quote's on screen, never counted on the page (R7).
     expect(code('lib/account/booking-changes.ts').match(/credits: [\w.]+/g)).toEqual(['credits: quote.credits', 'credits: agreed.credits'])
     // And what a move's press sends of store credit and their session credit (W92m).

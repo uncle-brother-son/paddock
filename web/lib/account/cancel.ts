@@ -117,11 +117,20 @@ const closedNote = (note: { before: string; link: string; after: string }): Note
  * W92l: `addOnsUntil`, while the page offers Add Add-on ("06:00 on Thursday 12 November"), adds Figma's second sentence
  * after either: "You can add add-ons until 06:00 on Thursday 12 November." While a payment for the booking is still being
  * confirmed (the W92k review's item 4; not drawn) the Worker offers no change at all, and the note says only that.
+ *
+ * W92n (G8, not drawn): a Payment needed booking offers Pay now and nothing else, so its note is about that alone: "Pay by
+ * 12:00 on Thursday 12 November to keep this booking. After that it will be cancelled."; once that has passed, that it
+ * can't be paid for online any more, in WQ218's shape.
  */
 export function bookingNoteOf(booking: CustomerBookingDetail, presses: AccountPresses = ACCOUNT_PRESSES, addOnsUntil: string | null = null): NoteView | null {
   if (!presses.cancel) return null
   // A payment can be open on a booking that is over or cancelled too, where there is no change to wait for.
   if (booking.paymentOpen && (booking.tag === 'upcoming' || booking.tag === 'payment_needed')) return plainNote(CHANGES.paymentOpen)
+  if (booking.tag === 'payment_needed') {
+    if (!presses.payBooking) return null
+    if (!booking.offers.pay) return closedNote(CHANGES.payClosedNote)
+    return plainNote(booking.payBy ? CHANGES.payUntil(atLine(booking.payBy)) : CHANGES.payBeforeStart)
+  }
   const cancel = booking.offers.cancel
     ? plainNote(WORDS.bookingNote(atLine(booking.cutoffs.moveOrCancel), presses.move && booking.offers.move))
     : booking.cancelClosed === 'within_24_hours'

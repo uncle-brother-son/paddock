@@ -16,11 +16,13 @@ import { readAs, type AccountWrites } from './writes'
 
 // W92lmn: the customer's own changes to a booking, as its page offers them (components/account/AccountBookingDetail.tsx):
 // Add add-ons (W92l: Figma's panel 1399:34483, then the pay popup 1399:34508), Move Booking (W92m: the panel where a new
-// time is chosen 1174:15819, then the popup 1135:10620) and Add Guest (WQ195, WQ245: not drawn).
+// time is chosen 1174:15819, then the popup 1135:10620) and Add Guest (WQ195, WQ245: not drawn); and Pay now for a Payment
+// needed booking (W92n, WQ241: not drawn), which the Dashboard offers too (lib/account/dashboard.ts).
 // What each shows and what it sends, without React. A change is offered only while the Worker's read says the page may
-// (`offers`: confirmed, not checked in, no payment open, before its cut-off, room for a guest) and its press is built
-// (lib/account/presses.ts); its quote and its press decide again, and say why not in the Worker's words. Every figure is
-// the Worker's, written with `pounds` (WQ123) and sent back as it came (R7): nothing is added up here.
+// (`offers`: confirmed, not checked in, no payment open, before its cut-off, room for a guest; Payment needed, for Pay now)
+// and its press is built (lib/account/presses.ts); its quote and its press decide again, and say why not in the Worker's
+// words. Every figure is the Worker's, written with `pounds` (WQ123) and sent back as it came (R7): nothing is added up
+// here.
 
 /** The booking's session, as the panel's summary and the popups name it. */
 export type ChangeSession = {
@@ -41,7 +43,7 @@ const sessionOf = (booking: CustomerBookingDetail): ChangeSession => ({
 })
 
 /** The line that says which booking is being changed, over what is paid for (Figma's first: "Contrast Therapy", its day). */
-const sessionLine = (session: ChangeSession): ChangeLine => ({ key: 'session', label: session.service, value: session.when })
+const sessionLine = (session: Pick<ChangeSession, 'service' | 'when'>): ChangeLine => ({ key: 'session', label: session.service, value: session.when })
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Add add-ons (W92l)
@@ -274,6 +276,37 @@ export function guestCallsOf(writes: AccountWrites, view: AddGuestView, fields: 
         agreed: null,
       })),
     pay: (login, key, sent) => writes.bookingGuest(login, key, view.bookingId, { ...guest, pay: sent }),
+    finish: writes.bookingPaymentFinish,
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Pay for a Payment needed booking (W92n, WQ241)
+
+/** What Pay now and its popup need, from the booking's page or the Dashboard's item: which booking, and the line that names it. */
+export type PayBookingView = { bookingId: string } & Pick<ChangeSession, 'service' | 'when'>
+
+export const payBookingView = (booking: Pick<CustomerBookingDetail, 'bookingId' | 'name' | 'startsAt'>): PayBookingView => ({
+  bookingId: booking.bookingId,
+  service: booking.name,
+  when: whenLine(booking.startsAt),
+})
+
+/** A booking's Pay now, while its page may offer it: Payment needed, before its pay-by and its start. */
+export function payBookingOf(booking: CustomerBookingDetail, presses: AccountPresses = ACCOUNT_PRESSES): PayBookingView | null {
+  return presses.payBooking && booking.offers.pay ? payBookingView(booking) : null
+}
+
+/** The pay step's calls: what is paid for is their own place, the one their session credit no longer covers, at the Worker's price. */
+export function settleCallsOf(writes: AccountWrites, view: PayBookingView): ChangePayCalls<BookingChangeOutput> {
+  return {
+    quote: async (login, ask) =>
+      readAs(await writes.bookingSettleQuote(login, view.bookingId, { pay: ask }), (quote) => ({
+        lines: [sessionLine(view), { key: 'place', label: COPY.yourPlace, value: pounds(quote.price) }],
+        pay: quote.pay,
+        agreed: null,
+      })),
+    pay: (login, key, sent) => writes.bookingSettle(login, key, view.bookingId, { pay: sent }),
     finish: writes.bookingPaymentFinish,
   }
 }

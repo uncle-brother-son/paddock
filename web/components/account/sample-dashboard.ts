@@ -126,6 +126,16 @@ export const EVERY_ATTENTION: CustomerDashboardOutput = {
   nextVisit: { ...PAY_FOR_BOOKING, daysAway: 3 },
 }
 
+/** W92n, not drawn: Dashboard (Full) with a booking waiting for its payment, listed first (L-A14); it is the next visit too. */
+export const BOOKING_TO_PAY: CustomerDashboardOutput = {
+  ...FULL_DASHBOARD,
+  attention: [{ kind: 'payment_needed', bookingId: PAY_FOR_BOOKING.bookingId, name: PAY_FOR_BOOKING.name, startsAt: PAY_FOR_BOOKING.startsAt, payBy: PAY_FOR_BOOKING.payBy }, ...FULL_DASHBOARD.attention],
+  nextVisit: { ...PAY_FOR_BOOKING, daysAway: 5 },
+}
+
+/** The same once it is paid for (or its payment is still being confirmed, when it is held as paid for): its item gone, the visit an ordinary one. */
+export const BOOKING_PAID_FOR: CustomerDashboardOutput = { ...FULL_DASHBOARD, nextVisit: { ...PAY_FOR_BOOKING, tag: 'upcoming', payBy: null, paid: { money: '15.00', credits: 0 }, daysAway: 5 } }
+
 /**
  * W92g, not drawn: Dashboard (Full) with its membership set to end (Figma's cancelling card, 12 November 2026): its stat
  * says so, and Membership ending, last, has Keep my membership.

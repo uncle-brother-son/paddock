@@ -13,12 +13,14 @@ import { SecondaryButton } from '@/components/ui/buttons/Button'
 import { BusyNote } from '@/components/ui/Spinner'
 import type { CustomerCardSaveOutput, CustomerMembership, CustomerPaymentRetryOutput } from '@/contracts/customer-account'
 import { ACCOUNT_ASKS, type AccountAsks } from '@/lib/account/api'
+import type { PayBookingView } from '@/lib/account/booking-changes'
 import { pictureAskOf, pictureFor } from '@/lib/account/bookings'
 import { cardRecurringOf, cardSavedToast, UPDATE_CARD_ONLY, type CardPopupMode, type CardPopupTurn } from '@/lib/account/card'
 import { cardPaidToast } from '@/lib/account/card-pay'
+import type { ChangePayClock } from '@/lib/account/change-pay'
 import { DASHBOARD_PRESSES, dashboardView, type AttentionActionView, type DashboardCardView, type DashboardPresses } from '@/lib/account/dashboard'
 import { keepPressOf, membershipKeptToast } from '@/lib/account/membership-cancel'
-import { ACCOUNT_BOOKINGS_COPY as BOOKINGS, ACCOUNT_MEMBERSHIP_CANCEL_COPY as CANCEL_WORDS, ACCOUNT_DASHBOARD_COPY as COPY } from '@/lib/account/words'
+import { ACCOUNT_BOOKING_CHANGE_COPY, ACCOUNT_BOOKINGS_COPY as BOOKINGS, ACCOUNT_MEMBERSHIP_CANCEL_COPY as CANCEL_WORDS, ACCOUNT_DASHBOARD_COPY as COPY } from '@/lib/account/words'
 import { ACCOUNT_WRITES, type AccountWrites } from '@/lib/account/writes'
 import type { PaymentSeam } from '@/lib/checkout/payment-seam'
 import type { PurchaseCardView } from '@/lib/confirmation/order'
@@ -27,6 +29,7 @@ import { BOOK_ADDRESS } from '@/lib/sanity/links'
 
 import { AddToCalendar, Fault, focusHeading, Loading, pressHasGone, SecondaryLink } from './account-parts'
 import { CardPopup } from './CardPopup'
+import { PayBookingPopup } from './PayBookingPopup'
 import { failedToast, useAccountPress } from './useAccountPress'
 import { useAccountRead, useCardPictures } from './useAccountRead'
 
@@ -35,6 +38,7 @@ import { useAccountRead, useCardPictures } from './useAccountRead'
 // read; this only lays it out as drawn. W92g: Membership ending's Keep my membership is sent from here, with its toast.
 // W92h: a failed payment's Update card and a card expiring's Replace card open the Update card popup (CardPopup).
 // W92i: each as its own press says to open it (lib/account/card.ts): a failed payment's also offers to pay the renewal.
+// W92n: a Payment needed booking's Pay now opens its pay popup, the one its own page opens (PayBookingPopup).
 
 /** W92g: Keep my membership, as the page gives it: sent at once; `busy`, the press on its way (W92e2: the others wait). */
 type KeepPress = { onKeep: (membershipId: string) => void; busy: string | null }
@@ -42,9 +46,9 @@ type KeepPress = { onKeep: (membershipId: string) => void; busy: string | null }
 /**
  * An AttentionCard's button: Book a Session (a link); Keep my membership (W92g), its button showing the loading ring
  * while it is on its way; Update card and Replace card (W92h), which open the page's card popup (`onCard`; W92i: as the
- * press itself says to open it); or a press, shown once built, which does nothing yet.
+ * press itself says to open it); or Pay now (W92n), which opens the pay popup of the booking its item names (`onPay`).
  */
-function AttentionAction({ action, keep, onCard }: { action: AttentionActionView; keep: KeepPress; onCard: (opens: CardPopupTurn) => void }) {
+function AttentionAction({ action, keep, onCard, onPay }: { action: AttentionActionView; keep: KeepPress; onCard: (opens: CardPopupTurn) => void; onPay: (booking: PayBookingView) => void }) {
   if (action.kind === 'link') return <SecondaryLink href={action.href}>{action.label}</SecondaryLink>
   if (action.kind === 'keep') {
     const busy = keep.busy === keepPressOf(action.membershipId)
@@ -57,14 +61,11 @@ function AttentionAction({ action, keep, onCard }: { action: AttentionActionView
       </>
     )
   }
-  if (action.kind === 'card') {
-    return (
-      <SecondaryButton onClick={() => onCard(action.opens)} disabled={keep.busy !== null}>
-        {action.label}
-      </SecondaryButton>
-    )
-  }
-  return <SecondaryButton>{action.label}</SecondaryButton>
+  return (
+    <SecondaryButton onClick={() => (action.kind === 'card' ? onCard(action.opens) : onPay(action.booking))} disabled={keep.busy !== null}>
+      {action.label}
+    </SecondaryButton>
+  )
 }
 
 /** Your next visit and Your next event: the lists' own card (PurchaseCard Summary=yes), with Add to calendar and its View button. */
@@ -138,8 +139,10 @@ type DashboardProps = {
   ask?: AccountAsks['dashboard']
   /** W92g: Keep my membership's press; a story gives its own. */
   writes?: AccountWrites
-  /** W92h: Stripe for the card popup (the checkout's, lib/checkout/stripe.ts); a story gives a fake. */
+  /** W92h: Stripe for the card popup (the checkout's, lib/checkout/stripe.ts), and W92n's pay popup; a story gives a fake. */
   cardSeam?: PaymentSeam
+  /** W92n: the time a payment for a booking is asked about; a story gives its own. */
+  clock?: ChangePayClock
 }
 
 /**
@@ -168,8 +171,13 @@ type DashboardProps = {
  * A payment with no answer has the Dashboard read again; when that fails too, the page says it couldn't be read, under
  * the popup, which keeps its words, the focus and its press's key (pressed again, the Worker answers what it did).
  * Closed with the button that opened it gone, the greeting takes the focus, rather than the page losing it.
+ *
+ * W92n (WQ241; not drawn, G8): a Payment needed booking's Pay now opens its pay popup here, as Update card opens its own
+ * (PayBookingPopup, as the booking's page has it). Paid for, the popup closes, the toast says "Booking confirmed" and the
+ * Dashboard is read again (the item goes); the same while its payment is still being confirmed, in the pay step's words.
+ * The popup stays through a read behind it, and the focus goes to the greeting, by the card popup's own rules.
  */
-export function AccountDashboard({ askPictures, token, presses = DASHBOARD_PRESSES, ask = ACCOUNT_ASKS.dashboard, writes = ACCOUNT_WRITES, cardSeam }: DashboardProps) {
+export function AccountDashboard({ askPictures, token, presses = DASHBOARD_PRESSES, ask = ACCOUNT_ASKS.dashboard, writes = ACCOUNT_WRITES, cardSeam, clock }: DashboardProps) {
   const { state: account } = useAccount()
   const { state, retry, refresh } = useAccountRead(ask, 'dashboard', token)
   const view = state.status === 'answer' ? dashboardView(state.answer, presses) : null
@@ -219,29 +227,32 @@ export function AccountDashboard({ askPictures, token, presses = DASHBOARD_PRESS
   if (state.status === 'answer' && state.answer.memberships !== answered) setAnswered(state.answer.memberships)
   /** W92i: what the card popup was last opened as (the pressed item's own: Add card or Update card, and its failed renewal to pay). */
   const [cardTurn, setCardTurn] = useState<CardPopupTurn>(UPDATE_CARD_ONLY)
-  /** W92i2: the press that opened the card popup (what had the focus as it was pressed). */
-  const cardOpener = useRef<Element | null>(null)
+  /** W92i2: the press that opened the popup that is open, the card's or a booking's (what had the focus as it was pressed). */
+  const opener = useRef<Element | null>(null)
   const openCard = (opens: CardPopupTurn) => {
-    cardOpener.current = document.activeElement
+    opener.current = document.activeElement
     setCardUsed(true)
     setCardTurn(opens)
     setCardOpen(true)
   }
-  // W92i2: the card popup closes. When the button that opened it has gone (the Dashboard couldn't be read again behind
-  // it, or read again no longer lists its item), the greeting takes the focus, by script only, rather than the page
-  // losing it. After the popup's own closing, which gives the focus back to what opened it (React runs the popup's
-  // effects before the page's).
+  // W92i2: a popup closes. When the button that opened it has gone (the Dashboard couldn't be read again behind it, or
+  // read again no longer lists its item), the greeting takes the focus, by script only, rather than the page losing it.
+  // After the popup's own closing, which gives the focus back to what opened it (React runs the popup's effects before
+  // the page's).
   const [greetingTurn, setGreetingTurn] = useState(0)
   useEffect(() => {
     if (greetingTurn === 0) return
     const heading = page.current?.querySelector('h1')
     if (heading) focusHeading(heading)
   }, [greetingTurn])
+  const popupClosed = () => {
+    const press = opener.current
+    opener.current = null
+    if (pressHasGone(press)) setGreetingTurn((now) => now + 1)
+  }
   const closeCard = () => {
     setCardOpen(false)
-    const press = cardOpener.current
-    cardOpener.current = null
-    if (pressHasGone(press)) setGreetingTurn((now) => now + 1)
+    popupClosed()
   }
   // `mode`: the popup it was opened as ("Card added" from Add card, the W92h report's noticed 5).
   const onCardSaved = (saved: CustomerCardSaveOutput, mode: CardPopupMode) => {
@@ -253,6 +264,28 @@ export function AccountDashboard({ askPictures, token, presses = DASHBOARD_PRESS
   const onCardPaid = (paid: CustomerPaymentRetryOutput) => {
     closeCard()
     show({ tone: 'success', words: cardPaidToast(paid) })
+    refresh()
+  }
+
+  // W92n: the pay popups, one for each booking with a Pay now (its press keys are that booking's), each drawn shut so it
+  // rises when pressed; and the last one opened, whatever becomes of its item or of the read, as the card popup is kept.
+  const [payFor, setPayFor] = useState<PayBookingView | null>(null)
+  const [payOpen, setPayOpen] = useState(false)
+  const toPay = (view?.attention ?? []).flatMap((item) => (item.action?.kind === 'pay' ? [item.action.booking] : []))
+  const payPopups = payFor === null || toPay.some((booking) => booking.bookingId === payFor.bookingId) ? toPay : [...toPay, payFor]
+  const openPay = (booking: PayBookingView) => {
+    opener.current = document.activeElement
+    setPayFor(booking)
+    setPayOpen(true)
+  }
+  const closePay = () => {
+    setPayOpen(false)
+    popupClosed()
+  }
+  /** The booking is paid for, or its payment is still being confirmed: the popup closes, the toast says which, and the Dashboard is read again (the item goes). */
+  const onBookingPaid = (words: string) => {
+    closePay()
+    show({ tone: 'success', words })
     refresh()
   }
 
@@ -282,7 +315,7 @@ export function AccountDashboard({ askPictures, token, presses = DASHBOARD_PRESS
                 <ul data-attention-list="" className="flex flex-col gap-8">
                   {view.attention.map((item) => (
                     <li key={item.key}>
-                      <AttentionCard kind={item.kind} title={item.title} message={item.message} action={item.action ? <AttentionAction action={item.action} keep={keep} onCard={openCard} /> : null} />
+                      <AttentionCard kind={item.kind} title={item.title} message={item.message} action={item.action ? <AttentionAction action={item.action} keep={keep} onCard={openCard} onPay={openPay} /> : null} />
                     </li>
                   ))}
                 </ul>
@@ -328,6 +361,21 @@ export function AccountDashboard({ askPictures, token, presses = DASHBOARD_PRESS
           onStale={refresh}
         />
       ) : null}
+      {payPopups.map((booking) => (
+        <PayBookingPopup
+          key={booking.bookingId}
+          open={payOpen && payFor?.bookingId === booking.bookingId}
+          view={booking}
+          writes={writes}
+          token={token}
+          seam={cardSeam}
+          clock={clock}
+          onClose={closePay}
+          onPaid={() => onBookingPaid(ACCOUNT_BOOKING_CHANGE_COPY.bookingPaid)}
+          onWaiting={onBookingPaid}
+          onStale={refresh}
+        />
+      ))}
     </>
   )
 }

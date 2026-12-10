@@ -5,6 +5,7 @@ import {
   bookingChangeOutputSchema,
   bookingGuestQuoteSchema,
   bookingMoveQuoteSchema,
+  bookingSettleQuoteSchema,
   type BookingAddOnsInput,
   type BookingAddOnsQuote,
   type BookingAddOnsQuoteInput,
@@ -15,6 +16,9 @@ import {
   type BookingMoveInput,
   type BookingMoveQuote,
   type BookingMoveQuoteInput,
+  type BookingSettleInput,
+  type BookingSettleQuote,
+  type BookingSettleQuoteInput,
 } from '@/contracts/booking-changes'
 import { finishBookingPaymentOutputSchema, type FinishBookingPaymentOutput } from '@/contracts/booking-payments'
 import { customerDetailsOutputSchema, type CustomerDetailsOutput } from '@/contracts/checkout'
@@ -96,9 +100,10 @@ import { newPressKey } from '@/lib/press-key'
 // with no key and nothing in its body: the Worker reads the payment from Stripe itself, finishes or undoes the change to
 // match, and answers the same when it is asked again.
 //
-// W92lmn: the changes themselves (contracts/booking-changes.ts): add-ons, a guest and a move, a quote and a press each. A
-// quote is a read sent as a POST with no key: what the change costs this customer and how it can be paid, or why it can't
-// be made, in the Worker's words. A press goes with its key and the figures the quote gave, as they came (R7, Q18).
+// W92lmn: the changes themselves (contracts/booking-changes.ts): add-ons, a guest, a move, and paying for a Payment needed
+// booking, a quote and a press each. A quote is a read sent as a POST with no key: what the change costs this customer and
+// how it can be paid, or why it can't be made, in the Worker's words. A press goes with its key and the figures the quote
+// gave, as they came (R7, Q18).
 
 export const ACCOUNT_WRITE_ADDRESS = {
   details: '/api/v1/customer/details',
@@ -127,6 +132,8 @@ export const ACCOUNT_WRITE_ADDRESS = {
   bookingGuest: (bookingId: string): string => `/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/guests`,
   bookingMoveQuote: (bookingId: string): string => `/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/move/quote`,
   bookingMove: (bookingId: string): string => `/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/move`,
+  bookingSettleQuote: (bookingId: string): string => `/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/settle/quote`,
+  bookingSettle: (bookingId: string): string => `/api/v1/customer/bookings/${encodeURIComponent(bookingId)}/settle`,
 } as const
 
 /**
@@ -272,6 +279,10 @@ export type AccountWrites = {
   bookingMoveQuote: (login: string, bookingId: string, input: BookingMoveQuoteInput) => Promise<AccountWrite<BookingMoveQuote>>
   /** W92m: the move, with the figures, the store credit and the session credit's outcome the quote gave (sent back as they came, R7). */
   bookingMove: (login: string, key: string, bookingId: string, input: BookingMoveInput) => Promise<AccountWrite<BookingChangeOutput>>
+  /** W92n: what a Payment needed booking comes to and how that can be paid, or why it can't be paid for here. A read: no key. */
+  bookingSettleQuote: (login: string, bookingId: string, input: BookingSettleQuoteInput) => Promise<AccountWrite<BookingSettleQuote>>
+  /** W92n: the booking paid for, with the figures the quote gave (sent back as they came, R7). */
+  bookingSettle: (login: string, key: string, bookingId: string, input: BookingSettleInput) => Promise<AccountWrite<BookingChangeOutput>>
 }
 
 export const ACCOUNT_WRITES: AccountWrites = {
@@ -301,6 +312,8 @@ export const ACCOUNT_WRITES: AccountWrites = {
   bookingGuest: (login, key, bookingId, input) => press(ACCOUNT_WRITE_ADDRESS.bookingGuest(bookingId), input, login, key, bookingChangeOutputSchema),
   bookingMoveQuote: (login, bookingId, input) => press(ACCOUNT_WRITE_ADDRESS.bookingMoveQuote(bookingId), input, login, null, bookingMoveQuoteSchema),
   bookingMove: (login, key, bookingId, input) => press(ACCOUNT_WRITE_ADDRESS.bookingMove(bookingId), input, login, key, bookingChangeOutputSchema),
+  bookingSettleQuote: (login, bookingId, input) => press(ACCOUNT_WRITE_ADDRESS.bookingSettleQuote(bookingId), input, login, null, bookingSettleQuoteSchema),
+  bookingSettle: (login, key, bookingId, input) => press(ACCOUNT_WRITE_ADDRESS.bookingSettle(bookingId), input, login, key, bookingChangeOutputSchema),
 }
 
 /**

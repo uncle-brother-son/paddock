@@ -6,13 +6,13 @@ import { BookingDetailCard } from '@/components/components/cards/BookingDetailCa
 import { ToastHost, useToast, type ToastMessage } from '@/components/components/feedback/Toast'
 import { BackLink } from '@/components/ui/navigation/BackLink'
 import { ACCOUNT_ASKS, type AccountAsks } from '@/lib/account/api'
-import { addGuestOf, addOnsOf, movedToast, moveOf, type AddGuestView, type AddOnsView, type MoveView } from '@/lib/account/booking-changes'
+import { addGuestOf, addOnsOf, movedToast, moveOf, payBookingOf, type AddGuestView, type AddOnsView, type MoveView, type PayBookingView } from '@/lib/account/booking-changes'
 import { bookingDetail, eventBookingDetail, pictureAskOf, pictureFor, resendWaiverWords, waiverNoteWords, type BookingDetailView, type WaiverResendView } from '@/lib/account/bookings'
 import { bookingCancelOf, bookingNoteOf, cancelCallsOf, cancelledToast, eventCancelOf, eventNoteOf, type CancelDoneView, type CancelView, type NoteView } from '@/lib/account/cancel'
 import type { ChangePayClock } from '@/lib/account/change-pay'
 import { ACCOUNT_PRESSES } from '@/lib/account/presses'
 import { SECTION_PAGES } from '@/lib/account/sections'
-import { ACCOUNT_BOOKING_CHANGE_COPY as CHANGES, ACCOUNT_DETAILS_COPY, ACCOUNT_BOOKINGS_COPY as COPY } from '@/lib/account/words'
+import { ACCOUNT_BOOKING_CHANGE_COPY as CHANGES, ACCOUNT_DASHBOARD_COPY, ACCOUNT_DETAILS_COPY, ACCOUNT_BOOKINGS_COPY as COPY } from '@/lib/account/words'
 import { ACCOUNT_WRITES, type AccountWrites } from '@/lib/account/writes'
 import type { BookReads } from '@/lib/book/api'
 import type { BookAddOn } from '@/lib/book/book'
@@ -24,6 +24,7 @@ import { AddGuestPopup } from './AddGuestPopup'
 import { AddOnsChange } from './AddOnsChange'
 import { CancelPopup } from './CancelPopup'
 import { MoveChange } from './MoveChange'
+import { PayBookingPopup } from './PayBookingPopup'
 import { failedToast, useAccountPress } from './useAccountPress'
 import { useAccountRead, useCardPictures, type AccountReadState } from './useAccountRead'
 
@@ -82,6 +83,8 @@ type ChangeProps = {
   onSale?: readonly BookAddOn[]
   addGuest?: AddGuestView | null
   move?: MoveView | null
+  /** W92n: a Payment needed booking's Pay now, the one change it offers. */
+  pay?: PayBookingView | null
   /** The sessions a booking can move to, and London's day: the site's; a story gives its own. */
   reads?: BookReads | undefined
   today?: string | undefined
@@ -129,8 +132,12 @@ function usePagePopup<View>(offered: View | null): { open: boolean; view: View |
  * W92lmn: Add Add-on, under the add-ons (W92l: AddOnsChange), and Add Guest, under Who's coming (WQ195: AddGuestPopup),
  * each 16px under its section's rows, as drawn; Move Booking, before Cancel (W92m: MoveChange). Once a change has gone
  * through its popup closes, the toast says so ("Add-ons added to your booking", "Booking moved to Saturday 14 November,
- * 10:30") and the booking is read again: the new add-ons and their order are in it (Figma's 1399:34519), or its new time. A payment still being confirmed closes the popup too, in its own words; the booking read again then offers
- * no change until it is done, and the note says why (the W92k review's item 4).
+ * 10:30") and the booking is read again: the new add-ons and their order are in it (Figma's 1399:34519), or its new time.
+ * A payment still being confirmed closes the popup too, in its own words; the booking read again then offers no change until
+ * it is done, and the note says why (the W92k review's item 4).
+ *
+ * W92n (WQ241; not drawn, G8): a Payment needed booking has Pay now, first of the card's buttons (PayBookingPopup), and
+ * the note says by when. Paid for, "Booking confirmed" in the toast, and it is read again as any other booking.
  */
 function DetailPage({
   words,
@@ -144,6 +151,7 @@ function DetailPage({
   onSale = NONE_ON_SALE,
   addGuest = null,
   move = null,
+  pay = null,
   reads,
   today,
   seam,
@@ -162,6 +170,7 @@ function DetailPage({
   const addingOns = usePagePopup(addOns)
   const addingGuest = usePagePopup(addGuest)
   const moving = usePagePopup(move)
+  const paying = usePagePopup(pay)
   // Once cancelled, the card's heading takes the focus: after the popup has given it back to the Cancel button (the
   // popup's own closing, an effect of the popup's: React runs those before the page's), which goes once read again. The
   // same when a popup closes after the page has stopped offering its press (a refusal read the booking again): the button
@@ -175,7 +184,7 @@ function DetailPage({
   // And when one of those buttons goes as the booking is read again (no longer offered: a popup found it changed, or the
   // booking is full, or its payment is still to be confirmed) with the focus on it, the focus goes to the card's heading
   // rather than being lost. Each press has a bit of its own here, so one going is seen whatever else has come or gone.
-  const offered = (cancel ? 1 : 0) | (addOns ? 2 : 0) | (addGuest ? 4 : 0) | (move ? 8 : 0)
+  const offered = (cancel ? 1 : 0) | (addOns ? 2 : 0) | (addGuest ? 4 : 0) | (move ? 8 : 0) | (pay ? 16 : 0)
   const wasOffered = useRef(offered)
   useEffect(() => {
     const went = (wasOffered.current & ~offered) !== 0
@@ -221,8 +230,9 @@ function DetailPage({
               addons: addOns ? <PagePress onPress={addingOns.show}>{CHANGES.addAddOn}</PagePress> : null,
             }}
             actions={
-              view.calendar || move || cancel || view.order ? (
+              pay || view.calendar || move || cancel || view.order ? (
                 <>
+                  {pay ? <PagePress onPress={paying.show}>{ACCOUNT_DASHBOARD_COPY.payNow}</PagePress> : null}
                   {view.calendar ? <AddToCalendar facts={view.calendar} /> : null}
                   {move ? <PagePress onPress={moving.show}>{CHANGES.moveBooking}</PagePress> : null}
                   {cancel ? <PagePress onPress={cancelling.show}>{cancel.button}</PagePress> : null}
@@ -308,6 +318,21 @@ function DetailPage({
           onStale={refresh}
         />
       ) : null}
+      {paying.view ? (
+        <PayBookingPopup
+          key={`pay:${paying.view.bookingId}`}
+          open={paying.open}
+          view={paying.view}
+          writes={writes}
+          token={token}
+          seam={seam}
+          clock={clock}
+          onClose={() => closeFrom(paying, pay !== null)}
+          onPaid={() => onChanged(paying, pay !== null, CHANGES.bookingPaid)}
+          onWaiting={(waiting) => onChanged(paying, pay !== null, waiting)}
+          onStale={refresh}
+        />
+      ) : null}
     </div>
   )
 }
@@ -359,6 +384,7 @@ export function AccountBooking({
       onSale={addOns}
       addGuest={state.status === 'answer' ? addGuestOf(state.answer) : null}
       move={state.status === 'answer' ? moveOf(state.answer) : null}
+      pay={state.status === 'answer' ? payBookingOf(state.answer) : null}
       reads={reads}
       today={today}
       seam={seam}
