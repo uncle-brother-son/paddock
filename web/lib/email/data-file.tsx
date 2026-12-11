@@ -1,9 +1,8 @@
-// Brief W92o (Q-A9 / WQ244): the readable half of "Download my data": one HTML file, attached to its email, that opens in
+// Brief W92o (Q-A8 / WQ244): the readable half of "Download my data": one HTML file, attached to its email, that opens in
 // any browser with no connection (no link, picture, font or script in it). Nothing is worked out here: it is given its
 // words and values (server/rules/customer/data-export.ts), and React writes each one as text, so nothing a customer ever
 // typed can become part of the page. Figma draws no such file: the emails' own colours and system fonts, sized to be read
 // on a phone and to print.
-import type { CSSProperties } from 'react'
 import { EMAIL_COLOURS } from './sign-in-code'
 
 export interface DataFileEntry {
@@ -21,16 +20,24 @@ export interface DataFileProps {
   notes: { title: string; lines: string[] }
 }
 
-const PAGE: CSSProperties = { backgroundColor: EMAIL_COLOURS.surface, color: EMAIL_COLOURS.text, fontFamily: "'Helvetica Neue', Helvetica, Arial, sans-serif", fontSize: '16px', lineHeight: '24px', margin: 0, padding: '32px 16px' }
-const COLUMN: CSSProperties = { maxWidth: '720px', margin: '0 auto' }
-const H1: CSSProperties = { fontFamily: "'Times New Roman', serif", fontWeight: 400, fontSize: '32px', lineHeight: '40px', margin: '0 0 16px' }
-const H2: CSSProperties = { fontFamily: "'Times New Roman', serif", fontWeight: 400, fontSize: '24px', lineHeight: '32px', margin: '40px 0 16px' }
-const H3: CSSProperties = { fontSize: '16px', lineHeight: '24px', fontWeight: 600, margin: '0 0 8px' }
-const ENTRY: CSSProperties = { backgroundColor: EMAIL_COLOURS.card, borderRadius: '4px', padding: '16px', margin: '0 0 8px' }
-const ROW: CSSProperties = { display: 'flex', flexWrap: 'wrap', columnGap: '16px', margin: '0 0 4px' }
-const LABEL: CSSProperties = { flex: '0 0 176px', color: EMAIL_COLOURS.muted }
-const VALUE: CSSProperties = { flex: '1 1 240px', margin: 0, overflowWrap: 'anywhere' }
-const PARAGRAPH: CSSProperties = { margin: '0 0 8px' }
+/**
+ * Written once, where an email must repeat its styles on every line (W92o3, S6): repeated here, they were three quarters of the
+ * file, and making it for a long visit history took all the memory a Worker has (customer/data-export-memory.test.ts).
+ */
+const STYLES = `
+body { margin: 0; padding: 32px 16px; background-color: ${EMAIL_COLOURS.surface}; color: ${EMAIL_COLOURS.text}; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; font-size: 16px; line-height: 24px; }
+main { max-width: 720px; margin: 0 auto; }
+h1, h2 { font-family: 'Times New Roman', serif; font-weight: 400; }
+h1 { margin: 0 0 16px; font-size: 32px; line-height: 40px; }
+h2 { margin: 40px 0 16px; font-size: 24px; line-height: 32px; }
+h3 { margin: 0 0 8px; font-size: 16px; line-height: 24px; font-weight: 600; }
+p { margin: 0 0 8px; }
+section > div { margin: 0 0 8px; padding: 16px; border-radius: 4px; background-color: ${EMAIL_COLOURS.card}; }
+dl { margin: 0; }
+dl > div { display: flex; flex-wrap: wrap; column-gap: 16px; margin: 0 0 4px; }
+dt { flex: 0 0 176px; color: ${EMAIL_COLOURS.muted}; }
+dd { flex: 1 1 240px; margin: 0; overflow-wrap: anywhere; }
+`
 
 export function DataFile({ title, intro, sections, notes }: DataFileProps) {
   return (
@@ -40,27 +47,26 @@ export function DataFile({ title, intro, sections, notes }: DataFileProps) {
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>{title}</title>
+        <style>{STYLES}</style>
       </head>
-      <body style={PAGE}>
-        <main style={COLUMN}>
-          <h1 style={H1}>{title}</h1>
+      <body>
+        <main>
+          <h1>{title}</h1>
           {intro.map((line, index) => (
-            <p key={index} style={PARAGRAPH}>
-              {line}
-            </p>
+            <p key={index}>{line}</p>
           ))}
           {sections.map((section) => (
             <section key={section.title}>
-              <h2 style={H2}>{section.title}</h2>
-              {section.entries.length === 0 ? <p style={PARAGRAPH}>{section.none}</p> : null}
+              <h2>{section.title}</h2>
+              {section.entries.length === 0 ? <p>{section.none}</p> : null}
               {section.entries.map((entry, index) => (
-                <div key={index} style={ENTRY}>
-                  {entry.title ? <h3 style={H3}>{entry.title}</h3> : null}
-                  <dl style={{ margin: 0 }}>
+                <div key={index}>
+                  {entry.title ? <h3>{entry.title}</h3> : null}
+                  <dl>
                     {entry.rows.map((row, at) => (
-                      <div key={at} style={ROW}>
-                        <dt style={LABEL}>{row.label}</dt>
-                        <dd style={VALUE}>{row.value}</dd>
+                      <div key={at}>
+                        <dt>{row.label}</dt>
+                        <dd>{row.value}</dd>
                       </div>
                     ))}
                   </dl>
@@ -69,11 +75,9 @@ export function DataFile({ title, intro, sections, notes }: DataFileProps) {
             </section>
           ))}
           <section>
-            <h2 style={H2}>{notes.title}</h2>
+            <h2>{notes.title}</h2>
             {notes.lines.map((line, index) => (
-              <p key={index} style={PARAGRAPH}>
-                {line}
-              </p>
+              <p key={index}>{line}</p>
             ))}
           </section>
         </main>

@@ -39,10 +39,11 @@
 // what to send (the kind, the order, the row it is about, the address), never the email: it is made when it is sent
 // (compose.ts), from the database as it is then. A gift card's code is in its own email and nowhere else (L12).
 //
-// Sending (drain.ts) claims rows a few at a time (FOR UPDATE SKIP LOCKED, and a short claim, so the drain after commit
-// and the 5-minute schedule never take the same row together), sends each with Resend's Idempotency-Key = the key, and
-// records how it went: sent; nothing to send (`skipped_reason`: the guest was removed, the booking cancelled...); or a
-// failed try, tried again later, and given up after EMAIL_MAX_ATTEMPTS, when it is listed for staff (stuck-list.ts).
+// Sending (drain.ts) claims one row at a time (FOR UPDATE SKIP LOCKED, and a short claim, so the drain after commit and
+// the 5-minute schedule never take the same row together), sends it with Resend's Idempotency-Key = the key, and records
+// how it went: sent; nothing to send (`skipped_reason`: the guest was removed, the booking cancelled...); or a failed try,
+// tried again later, and given up after EMAIL_MAX_ATTEMPTS, when it is listed for staff (stuck-list.ts). W92o3 (S6): so is
+// one whose sender stopped part way each time, which records nothing: it is given up as it is claimed once more.
 import 'server-only'
 import type { Queryable, Tx } from '@/server/db'
 import { EXTRA_WAIVER_OUTSTANDING_SQL, STANDARD_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
@@ -287,35 +288,50 @@ export async function queueGiftCardByHand(tx: Tx, giftCardId: string, orderId: s
  */
 export type OutboxFilter = { orderId: string } | { key: string } | { keys: readonly string[] } | { all: true }
 
+/** W92o3 (S6): every try used, and the last never said how it went: one that fails at its last try is given up there (FAILED_SQL). */
+const OUT_OF_TRIES_SQL = `x.attempts >= ${EMAIL_MAX_ATTEMPTS}`
+/** What such a row's last try said, in staff's line (emailNotSentWords). */
+const STOPPED_WORDS = 'nothing, because it stopped part way. The email may or may not have gone'
+
 /**
- * Claims up to `$1` owed rows that are due and not claimed by another sender, for EMAIL_CLAIM_MINUTES, counting the try
- * now (so a sender that stops mid-send has used one). FOR UPDATE SKIP LOCKED: two senders at once never take the same
- * row; the claim keeps it from the other until this one has recorded how it went.
+ * Claims the next owed row that is due and not claimed by another sender, for EMAIL_CLAIM_MINUTES, counting the try now
+ * (so a sender that stops mid-send has used one). FOR UPDATE SKIP LOCKED: two senders at once never take the same row; the
+ * claim keeps it from the other until this one has recorded how it went.
  *
  * W90b2 (S6): every try that records how it went clears its claim. So a row found with a claim that has run out is one
  * whose last sender stopped part way: it may have sent its request and never heard. That is noted on the row
  * (`details.unanswered`) as it is claimed again.
+ *
+ * W92o3 (the W92o review's S6): an email that stops its sender every time, as one too big for the Worker's memory does,
+ * never records a failed try. So it is given up here, as it would be claimed a seventh time, and staff's list has it. And
+ * it holds nothing else up: one row is claimed at a time, so the rows behind it lose no try to it, and a row whose last
+ * sender stopped comes after all the others.
  */
 const CLAIM_SQL = `
 UPDATE email_outbox x
-   SET claimed_until = now() + make_interval(mins => ${EMAIL_CLAIM_MINUTES}), attempts = x.attempts + 1,
+   SET claimed_until = CASE WHEN ${OUT_OF_TRIES_SQL} THEN NULL ELSE now() + make_interval(mins => ${EMAIL_CLAIM_MINUTES}) END,
+       attempts = CASE WHEN ${OUT_OF_TRIES_SQL} THEN x.attempts ELSE x.attempts + 1 END,
+       given_up_at = CASE WHEN ${OUT_OF_TRIES_SQL} THEN now() END,
+       last_error = CASE WHEN ${OUT_OF_TRIES_SQL} THEN '${STOPPED_WORDS}' ELSE x.last_error END,
        details = CASE WHEN x.claimed_until IS NOT NULL THEN x.details || ${UNANSWERED_SQL} ELSE x.details END
- WHERE x.id IN (
+ WHERE x.id = (
    SELECT id FROM email_outbox
     WHERE sent_at IS NULL AND skipped_reason IS NULL AND given_up_at IS NULL
       AND next_attempt_at <= now() AND (claimed_until IS NULL OR claimed_until <= now())
-      AND ($2::uuid IS NULL OR order_id = $2::uuid) AND ($3::text[] IS NULL OR key = ANY($3::text[]))
-    ORDER BY next_attempt_at, created_at, key
-    LIMIT $1
+      AND ($1::uuid IS NULL OR order_id = $1::uuid) AND ($2::text[] IS NULL OR key = ANY($2::text[]))
+    ORDER BY claimed_until IS NOT NULL, next_attempt_at, created_at, key
+    LIMIT 1
     FOR UPDATE SKIP LOCKED)
 RETURNING x.id, x.key, x.kind, x.order_id, x.subject_id, x.recipient, x.details, x.attempts,
-          to_char(x.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at`
+          to_char(x.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at, x.given_up_at IS NOT NULL AS given_up`
 
-export async function claimOwedEmails(db: Queryable, filter: OutboxFilter, limit: number): Promise<OutboxRow[]> {
+/** The next owed row, to send now; or, `given_up`, one that has just been given up instead. Null: none is due. */
+export async function claimOwedEmail(db: Queryable, filter: OutboxFilter): Promise<(OutboxRow & { given_up: boolean }) | null> {
   const orderId = 'orderId' in filter ? filter.orderId : null
   // One key is a list of one (W92f: the claim takes a list of keys).
   const keys = 'key' in filter ? [filter.key] : 'keys' in filter ? [...filter.keys] : null
-  return db.query<OutboxRow>(CLAIM_SQL, [limit, orderId, keys])
+  const [row] = await db.query<OutboxRow & { given_up: boolean }>(CLAIM_SQL, [orderId, keys])
+  return row ?? null
 }
 
 /** Sent (Resend's id when it gave one: none when it answered that the key had sent already). Only while still claimed by this try. */

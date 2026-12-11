@@ -124,6 +124,8 @@ function rowsOf(blocker: AccountCloseBlocker): CloseBlockerRow[] {
       return [{ key: blocker.kind, title: COPY.refundOnItsWay, lines: [], note: COPY.onceRefunded, link: CONTACT }]
     case 'payment_open':
       return [{ key: blocker.kind, title: COPY.paymentOnItsWay, lines: [], note: COPY.oncePaid, link: CONTACT }]
+    case 'payment_to_check':
+      return [{ key: blocker.kind, title: COPY.paymentToCheck, lines: [], note: COPY.contactUsFirst, link: CONTACT }]
   }
 }
 

@@ -1,4 +1,4 @@
-// Brief W92o (Q-A9 / WQ244; the W92 account plan's W92o): Download my data: a copy of what the club holds about the
+// Brief W92o (Q-A8 / WQ244; the W92 account plan's W92o): Download my data: a copy of what the club holds about the
 // signed-in customer, emailed to their account's address as two files, one to read and one for a computer (JSON).
 //
 //  - Asked for by a press, once an hour, counted under the customer's lock from the outbox's own rows (one that couldn't

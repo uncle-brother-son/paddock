@@ -635,9 +635,11 @@ ORDER BY at DESC`
  * W36 (lead call L7): one of those Stripe refused for good on a retry is `refused` too: listed, never retried. A
  * `refused` row is always written after the `left` row it follows, so where two share a moment (the tests' clock
  * ticks in whole milliseconds) the `refused` one is the latest.
+ * W92o3: `stripe_customer_id`, whose it is at Stripe (customer/close-blockers.ts). Null on a refunded membership's: the
+ * membership says whose that is.
  */
 export const SUBSCRIPTIONS_LEFT_SQL = `
-SELECT s.entity_id, s.at, s.details->>'subscriptionId' AS subscription_id,
+SELECT s.entity_id, s.at, s.details->>'subscriptionId' AS subscription_id, s.details->>'stripeCustomerId' AS stripe_customer_id,
        s.details->>'invoicePaymentIntentId' AS invoice_payment_intent_id, (s.details->>'amountPaid')::int AS amount_paid,
        s.details->>'state' AS state, s.details->>'found' AS found, s.details->>'claimId' AS claim_id,
        COALESCE(s.details->>'missing', '') = 'true' AS missing

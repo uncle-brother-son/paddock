@@ -1,4 +1,4 @@
-// Brief W92o (L-A9, L-A12; Q-A9; WQ244): the three emails of Close my account and Download my data, each written into the
+// Brief W92o (L-A9, L-A12; Q-A8; WQ244): the three emails of Close my account and Download my data, each written into the
 // outbox (outbox.ts) in its press's own transaction, so it exists exactly when the press did. Migration 047 lets the
 // table hold the kinds.
 //   account_close_code   the six digits, to the account's address. The digits are stored nowhere: the Worker's signing

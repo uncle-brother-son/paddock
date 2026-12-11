@@ -126,6 +126,7 @@
           "why": "email_owed"
         }
       ],
+      "addresses": [],
       "failed": []
     },
     {
@@ -149,12 +150,14 @@
         "10000000-0000-4000-8000-00000000000f"
       ],
       "waiting": [],
+      "addresses": [],
       "failed": []
     },
     {
       "logins": [],
       "anonymised": [],
       "waiting": [],
+      "addresses": [],
       "failed": []
     }
   ],

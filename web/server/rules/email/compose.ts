@@ -45,7 +45,7 @@ import type { Queryable } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import { ORDER_TOKEN_DAYS, signLinkToken, signWaiverLinkWith } from '@/server/http/link-token'
 import { CODE_MINUTES, CODE_TRIES } from '@/server/rules/customer/close-code'
-import { dataFileOf, dataHeldOn } from '@/server/rules/customer/data-export'
+import { dataFileOf, dataHeldOn, type HeldData } from '@/server/rules/customer/data-export'
 import { MINIMUM_TERM_MONTHS } from '@/server/rules/memberships/cancel'
 import { openSteps } from '@/server/rules/memberships/left'
 import { readOrderView } from '@/server/rules/orders/order-view'
@@ -1245,6 +1245,16 @@ async function accountClosed(db: Queryable, row: OutboxRow, config: EmailConfig)
 /** The names of the two files of a customer's data. */
 export const DATA_FILES = { toRead: 'your-paddock-data.html', forAComputer: 'your-paddock-data.json' } as const
 
+/** The file to read and the JSON, of the same data. */
+export async function dataFilesOf(held: HeldData): Promise<Attachment[]> {
+  const page = await render(createElement(DataFile, dataFileOf(held)))
+  return [
+    // A web page, not an email: `render`'s own doctype is the one emails need.
+    { filename: DATA_FILES.toRead, content: `<!DOCTYPE html>${page.slice(page.indexOf('<html'), page.lastIndexOf('</html>'))}</html>`, contentType: 'text/html; charset=utf-8' },
+    { filename: DATA_FILES.forAComputer, content: JSON.stringify(held, null, 2), contentType: 'application/json; charset=utf-8' },
+  ]
+}
+
 /**
  * W92o (WQ244): the copy of their data, made now and kept nowhere: the file to read and the JSON, of the same data, dated
  * the day they asked. Only to the address that is theirs still, and only while the account is open.
@@ -1259,7 +1269,7 @@ async function dataExport(db: Queryable, row: OutboxRow, config: EmailConfig): P
   if (customer.closed) return { kind: 'skip', reason: 'account_closed' }
   if (!customer.theirs) return { kind: 'skip', reason: 'address_changed' }
   const held = await dataHeldOn(db, row.subject_id, row.created_at)
-  const page = await render(createElement(DataFile, dataFileOf(held)))
+  const attachments = await dataFilesOf(held)
   const words = GENERIC_WORDS.dataExport
   const intro = words.intro(greeting(customer.first_name), yearDayLine(londonDay(held.askedAt) ?? ''))
   const props: GenericEmailProps = {
@@ -1273,11 +1283,6 @@ async function dataExport(db: Queryable, row: OutboxRow, config: EmailConfig): P
     ],
     help: false,
   }
-  const attachments: Attachment[] = [
-    // A web page, not an email: `render`'s own doctype is the one emails need.
-    { filename: DATA_FILES.toRead, content: `<!DOCTYPE html>${page.slice(page.indexOf('<html'), page.lastIndexOf('</html>'))}</html>`, contentType: 'text/html; charset=utf-8' },
-    { filename: DATA_FILES.forAComputer, content: JSON.stringify(held, null, 2), contentType: 'application/json; charset=utf-8' },
-  ]
   return { kind: 'email', email: { to: row.recipient, subject: words.subject, ...(await rendered(createElement(GenericEmail, props))), attachments } }
 }
 

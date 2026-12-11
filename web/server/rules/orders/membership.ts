@@ -919,13 +919,14 @@ export type SubscriptionLeftFound = SubscriptionPutBackReason | 'reconcile'
  * One `order.subscription_left` row. `left` (with what isn't confirmed yet) is listed by the stuck list until a
  * later row for the same subscription says `cancelled`, or the order's compensation is done with it. The row carries
  * what a later put-back needs (the subscription, its first invoice's PaymentIntent and what that took), so reconcile
- * can retry it from the row alone (W13c, L3).
+ * can retry it from the row alone (W13c, L3). W92o3 (the W92o review's S5): and the Stripe customer it is for, as the
+ * order that said so is usually gone: while it is listed, they can't close their account (customer/close-blockers.ts).
  */
 export function subscriptionLeftEntry(
   actor: CompensationOptions['actor'],
   requestId: string,
   orderId: string,
-  subscription: Pick<MadeSubscription, 'id' | 'invoicePaymentIntentId' | 'amountPaid'>,
+  subscription: Pick<MadeSubscription, 'id' | 'customer' | 'invoicePaymentIntentId' | 'amountPaid'>,
   found: SubscriptionLeftFound,
   refunded: Array<{ paymentIntentId: string; refundId: string | null; status?: string | null }>,
   left: string[],
@@ -942,6 +943,7 @@ export function subscriptionLeftEntry(
     details: {
       state: left.length === 0 ? 'cancelled' : refused ? 'refused' : 'left',
       subscriptionId: subscription.id,
+      stripeCustomerId: subscription.customer,
       invoicePaymentIntentId: subscription.invoicePaymentIntentId,
       amountPaid: subscription.amountPaid,
       found,
@@ -1054,7 +1056,7 @@ export async function retryLeftSubscription(
   } catch (err) {
     return { kind: 'left', left: [`subscription ${row.subscriptionId}: not read (${unclearOf(err)})`] }
   }
-  const subscription = { id: row.subscriptionId, invoicePaymentIntentId: row.invoicePaymentIntentId, amountPaid: row.amountPaid ?? 0 }
+  const subscription = { id: row.subscriptionId, customer: madeSubscription(now).customer, invoicePaymentIntentId: row.invoicePaymentIntentId, amountPaid: row.amountPaid ?? 0 }
   const refusedRow = (left: string[], refunded: Array<{ paymentIntentId: string; refundId: string | null; status?: string | null }>) =>
     db.transaction((tx) => audit.recordAll(tx, [subscriptionLeftEntry(options.actor, options.requestId, row.orderId, subscription, 'reconcile', refunded, left, true)]))
   if (now.metadata?.['order_id'] !== row.orderId) {

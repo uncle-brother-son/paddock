@@ -493,9 +493,12 @@ describe('migration 047 (brief W92o): an account its customer closes', () => {
     await db.query("UPDATE customers SET closed_at = now() - interval '2 hours' WHERE id = $1::uuid", [id])
     expect(await text(checkUnder(closed))).toBe('1')
     expect(await text(checkUnder(names)), 'closed today').toBe('0')
-    // W92o2: nothing is left to wait for once an account is closed (WQ253), so a week is long enough to say something is wrong.
-    await db.query("UPDATE customers SET closed_at = now() - interval '8 days' WHERE id = $1::uuid", [id])
-    expect(await text(checkUnder(names)), 'closed eight days ago').toBe('1')
+    // W92o2: no membership is left to wait for once an account is closed (WQ253). W92o3: at most the week staff are shown that
+    // the closing email couldn't be sent, so after eight days something is wrong.
+    await db.query("UPDATE customers SET closed_at = now() - interval '7 days 12 hours' WHERE id = $1::uuid", [id])
+    expect(await text(checkUnder(names)), 'closed a week ago, its email never sent').toBe('0')
+    await db.query("UPDATE customers SET closed_at = now() - interval '9 days' WHERE id = $1::uuid", [id])
+    expect(await text(checkUnder(names)), 'closed nine days ago').toBe('1')
     await db.query('UPDATE customers SET closed_email = NULL, anonymised_at = now() WHERE id = $1::uuid', [id])
     expect(await text(checkUnder(names)), 'its name taken away').toBe('0')
     for (const kind of NEW_KINDS) await db.query("INSERT INTO email_outbox (key, kind, given_up_at) VALUES ($1, $2, NULL), ($3, $2, now())", [`${kind}:owed`, kind, `${kind}:given-up`])

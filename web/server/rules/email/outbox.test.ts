@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { BagQuoteOutput, WaiverViewOutput, WebsiteOrderOutput, WebsiteOrderRefusalDetails, WebsiteSettleOutput } from '@/contracts'
 import { POST as customerOrderRoute } from '@/app/api/v1/customer/orders/route'
 import { POST as customerQuoteRoute } from '@/app/api/v1/customer/bag-quote/route'
@@ -310,7 +310,7 @@ describe('W89f: sending (drain.ts), after commit and by the schedule', () => {
     expect(sent).toHaveLength(2)
   })
 
-  it('9.3 race: the drain after commit and the schedule at once send each email once (the second finds every row claimed)', async () => {
+  it('9.3 race: the drain after commit and the schedule at once send each email once (the second takes only the rows the first hasn’t come to)', async () => {
     await endOthers()
     const order = await placed({ bookings: [booking(day(5), [you('Fay Race'), guest('Gil Race'), guest('Hal Race')])], contact: { email: emailFor('fay') } }, null)
     await paid(order)
@@ -322,9 +322,11 @@ describe('W89f: sending (drain.ts), after commit and by the schedule', () => {
       return { outcome: 'sent', id: `re_outer_${n}` }
     })
     await drainOutbox(db, outer.sender, CONFIG, { filter: { orderId: order.orderId }, limit: 20 })
-    expect(raced).toMatchObject({ claimed: 0 })
-    expect([outer.sent.length, inner.sent.length]).toEqual([3, 0])
-    expect((await rowsOf(order.orderId)).every((row) => row.sent && row.attempts === 1)).toBe(true)
+    expect(raced).toMatchObject({ claimed: 2, sent: 2 })
+    expect([outer.sent.length, inner.sent.length]).toEqual([1, 2])
+    const rows = await rowsOf(order.orderId)
+    expect([...outer.sent, ...inner.sent].map((one) => one.key).sort()).toEqual(rows.map((row) => row.key).sort())
+    expect(rows.every((row) => row.sent && row.attempts === 1)).toBe(true)
   })
 
   it('the 5-minute schedule sends what is owed, from its own env (no process.env), after reconcile', async () => {
@@ -413,7 +415,7 @@ describe('W89f: sending (drain.ts), after commit and by the schedule', () => {
       return { outcome: 'sent', id: 're_slow' }
     })
     const result = await drainOutbox(db, slow.sender, CONFIG, { filter: { orderId: late.orderId }, limit: 20, deadline: 6_000, now: () => clock })
-    expect([result.sent, result.busy, slow.sent.length]).toEqual([1, 1, 1])
+    expect([result.claimed, result.sent, slow.sent.length]).toEqual([1, 1, 1])
     expect((await rowsOf(late.orderId)).map((row) => [row.sent, row.attempts]).sort()).toEqual([
       [false, 0],
       [true, 1],
@@ -500,6 +502,64 @@ describe('W89f: sending (drain.ts), after commit and by the schedule', () => {
     await dueNow()
     await run(fresh, recordingSender(() => DOWN).sender)
     expect(await rowOf(fresh)).toMatchObject({ sent: false, attempts: 2, unanswered: null })
+  })
+
+  /** Nothing owed but copies of a customer's data under these keys, the first owed the longest. Gone when the test ends: the tests below read every email there is. */
+  async function onlyCopiesOwed(...keys: string[]): Promise<void> {
+    await endOthers()
+    onTestFinished(async () => void (await environment.database.pg.exec("RESET ROLE; DELETE FROM email_outbox WHERE key LIKE 'w92o3-%'; SET ROLE paddock_worker;")))
+    for (const [at, key] of keys.entries()) {
+      await db.query("INSERT INTO email_outbox (key, kind, subject_id, recipient, next_attempt_at) VALUES ($1, 'data_export', $2, 'sam@example.com', now() - make_interval(mins => $3::int))", [key, ID.customer, keys.length - at])
+    }
+  }
+
+  it('W92o3 (S6): a run takes no more than its count, the ones owed longest first; the rest are the next run’s, with no try used', async () => {
+    await onlyCopiesOwed('w92o3-first', 'w92o3-second', 'w92o3-third')
+    const { sender, sent } = recordingSender()
+    const run = () => drainOutbox(db, sender, CONFIG, { filter: { all: true }, limit: 2 })
+    expect(await run()).toMatchObject({ claimed: 2, sent: 2 })
+    expect(sent.map((one) => one.key)).toEqual(['w92o3-first', 'w92o3-second'])
+    expect(await db.query("SELECT attempts, claimed_until FROM email_outbox WHERE key = 'w92o3-third'")).toEqual([{ attempts: 0, claimed_until: null }])
+    expect(await run()).toMatchObject({ claimed: 1, sent: 1 })
+  })
+
+  it('W92o3 (S6): an email that stops its sender each time is given up the seventh time it is picked up, and listed for staff; the ones behind it go at the next run, and lose no try to it', async () => {
+    await onlyCopiesOwed('w92o3-too-big', 'w92o3-behind-it', 'w92o3-last')
+    /** A run of the schedule whose Worker runs out of memory at the first one: nothing after it happens, and nothing is recorded. Its claims then run out. */
+    const runThatStops = async (): Promise<string[]> => {
+      const asked: string[] = []
+      await new Promise<void>((over, failed) => {
+        const sender: EmailSender = {
+          send: ({ key }) => {
+            asked.push(key)
+            if (key !== 'w92o3-too-big') return Promise.resolve({ outcome: 'sent', id: `re_${key}` })
+            over()
+            return new Promise(() => {})
+          },
+        }
+        drainOutbox(db, sender, CONFIG, { filter: { all: true }, limit: 50 }).then(() => over(), failed)
+      })
+      await db.query("UPDATE email_outbox SET claimed_until = now() - interval '1 second' WHERE claimed_until IS NOT NULL")
+      return asked
+    }
+    const asked: string[][] = []
+    for (let n = 1; n <= EMAIL_MAX_ATTEMPTS; n += 1) asked.push(await runThatStops())
+    const how = () => db.query("SELECT key, attempts, sent_at IS NOT NULL AS sent, given_up_at IS NOT NULL AS given_up, last_error FROM email_outbox WHERE key LIKE 'w92o3-%' ORDER BY next_attempt_at")
+    const others = ['w92o3-behind-it', 'w92o3-last'].map((key) => ({ key, attempts: 1, sent: true, given_up: false, last_error: null }))
+    expect(await how()).toEqual([{ key: 'w92o3-too-big', attempts: 6, sent: false, given_up: false, last_error: null }, ...others])
+    const listed = async () => (await stuckList(db)).warnings.map((one) => one.warning).filter((words) => words.includes('the copy of their data'))
+    expect(await listed()).toEqual([])
+
+    // The seventh: not tried again, and staff are told who to contact.
+    const { sender, sent } = recordingSender()
+    expect(await drainOutbox(db, sender, CONFIG, { filter: { all: true }, limit: 50 })).toEqual({ claimed: 1, sent: 0, skipped: 0, failed: 0, givenUp: 1, busy: 0 })
+    expect(sent).toEqual([])
+    const said = 'nothing, because it stopped part way. The email may or may not have gone'
+    expect(await how()).toEqual([{ key: 'w92o3-too-big', attempts: 6, sent: false, given_up: true, last_error: said }, ...others])
+    expect(await listed()).toEqual([`We couldn't send the copy of their data a customer asked for to sam@example.com after 6 tries. The last try said: ${said}. Check the address with the customer and send them what they need by hand, or tell a manager.`])
+    expect(await drainOutbox(db, sender, CONFIG, { filter: { all: true }, limit: 50 })).toMatchObject({ claimed: 0, givenUp: 0 })
+    // It was owed first, and held the others up by one run, not by six.
+    expect(asked).toEqual([['w92o3-too-big'], ['w92o3-behind-it', 'w92o3-last', 'w92o3-too-big'], ...Array.from({ length: 4 }, () => ['w92o3-too-big'])])
   })
 
   it('the routes send after commit only when a Resend key is set; without one the rows wait (and no test can reach Resend)', async () => {
@@ -1196,6 +1256,21 @@ describe('W89f: Resend from the Worker (server/email/resend.ts)', () => {
     expect(first.url).toBe(RESEND_EMAILS_URL)
     expect(first.init.headers).toMatchObject({ Authorization: 'Bearer re_key', 'Idempotency-Key': 'order_confirmation:abc' })
     expect(JSON.parse(String(first.init.body))).toEqual({ from: RESEND_TEST_SENDER, to: ['bob@example.test'], subject: 'S', html: '<p>H</p>', text: 'H', reply_to: 'hello@paddock.test', attachments: [{ filename: 'a.ics', content: btoa('BEGIN:VCALENDAR'), content_type: 'text/calendar' }] })
+  })
+
+  it('W92o3 (S6): an attachment’s base64 is made in one step, and is the one it was a letter at a time: accents, an emoji, any length', async () => {
+    const files = ['', 'a', 'ab', 'abc', 'Zoë Öztürk – £44.50 at “Café Ørsted”', '🧖‍♀️ Sauna & Cold Plunge ☀️ 王', 'half of an emoji: \ud83e', JSON.stringify({ name: 'Renée 🧊', paid: '£20.00' }, null, 2).repeat(2_000)]
+    let body = ''
+    const sender = resendSender({
+      apiKey: 're_key',
+      fetch: async (_url, init) => {
+        body = String(init?.body)
+        return new Response(JSON.stringify({ id: 're_1' }))
+      },
+    })
+    await sender.send({ key: 'k', from: RESEND_TEST_SENDER, replyTo: null, to: 'bob@example.test', subject: 'S', html: 'H', text: 'H', attachments: files.map((content, n) => ({ filename: `${n}.txt`, content, contentType: 'text/plain; charset=utf-8' })) })
+    const aLetterAtATime = (text: string) => btoa(Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join(''))
+    expect((JSON.parse(body) as { attachments: Array<{ content: string }> }).attachments.map((file) => file.content)).toEqual(files.map(aLetterAtATime))
   })
 
   it("the settings: none without a key; the test sender until EMAIL_FROM is set; the live site unless EMAIL_SITE_URL is an https origin; a short secret isn't one", () => {

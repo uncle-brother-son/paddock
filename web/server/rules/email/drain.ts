@@ -1,10 +1,10 @@
 // Brief W89f item 3 (L13; WQ98 amended): sending what the outbox owes. Run straight after the transaction that wrote
-// the rows commits (the routes: drainAfterCommit in server/email/send-now.ts) and by the 5-minute schedule
+// the rows commits (the routes: sendOwedEmailsNow in server/email/resend.ts) and by the 5-minute schedule
 // (server/scheduled.ts), so a send that fails, or a Worker that stops mid-send, is picked up again.
 //
-// Each row is claimed first (outbox.ts: never two senders on one row), made into its email (compose.ts), and sent with
-// Resend's Idempotency-Key = the row's key, so a try whose answer was lost and is made again sends nothing more
-// (Resend keeps a key 24 hours; every retry here falls well inside them). How it went is recorded on the row:
+// Each row is claimed first (outbox.ts: never two senders on one row), one at a time, made into its email (compose.ts),
+// and sent with Resend's Idempotency-Key = the row's key, so a try whose answer was lost and is made again sends nothing
+// more (Resend keeps a key 24 hours; every retry here falls well inside them). How it went is recorded on the row:
 //  - sent (Resend's id);
 //  - Resend saying the key was used on a different request already (`sent_before`): sent, but only when an earlier try
 //    of this row went unanswered (below); otherwise a failed try;
@@ -13,7 +13,9 @@
 //    again by a later run (counted with `busy`);
 //  - Resend busy with the same key: let go and tried again a minute later, not counted;
 //  - anything else (no answer included): a failed try, tried again later, and given up after EMAIL_MAX_ATTEMPTS (or at
-//    once for an email Resend refuses for good, as an address that isn't one), when staff see it on the stuck list.
+//    once for an email Resend refuses for good, as an address that isn't one), when staff see it on the stuck list;
+//  - W92o3: nothing at all, when the Worker stopped part way (an email too big for its memory): the try is counted all the
+//    same, and once every try has gone so the claim itself gives the row up (outbox.ts).
 // A fault never stops the run: each row's own outcome is recorded and the next row is tried.
 //
 // W90b2 (the W90b review's S6): "this key was used on a different request" means an email went only if the earlier
@@ -26,7 +28,7 @@
 import 'server-only'
 import type { Db } from '@/server/db'
 import { composeEmail, type Attachment, type EmailConfig } from './compose'
-import { claimOwedEmails, markEmailFailed, markEmailSent, markEmailSkipped, releaseEmail, type OutboxFilter } from './outbox'
+import { claimOwedEmail, markEmailFailed, markEmailSent, markEmailSkipped, releaseEmail, type OutboxFilter } from './outbox'
 
 /** One email for the sender: its key is Resend's Idempotency-Key. */
 export interface SendRequest {
@@ -72,18 +74,18 @@ const explain = (err: unknown): string => (err instanceof Error ? `${err.name}: 
 
 /**
  * Sends up to `limit` owed rows (those of one order, one key, or any), each once. The schedule passes its own limit and
- * runs again 5 minutes later for the rest. Past `deadline` (ms; a route's answer shouldn't wait on Resend) the rows not
- * yet sent are let go, not counted, for the schedule.
+ * runs again 5 minutes later for the rest. Past `deadline` (ms; a route's answer shouldn't wait on Resend) no more are
+ * claimed: the rows not yet sent are the schedule's, with no try used.
  */
 export async function drainOutbox(db: Db, sender: EmailSender, config: DrainConfig, options: { filter: OutboxFilter; limit: number; deadline?: number; now?: () => number }): Promise<DrainResult> {
   const now = options.now ?? Date.now
   const result: DrainResult = { claimed: 0, sent: 0, skipped: 0, failed: 0, givenUp: 0, busy: 0 }
-  const rows = await claimOwedEmails(db, options.filter, options.limit)
-  result.claimed = rows.length
-  for (const row of rows) {
-    if (options.deadline !== undefined && now() > options.deadline) {
-      await releaseEmail(db, row.id, 'Left for the schedule: the press that owed it ran out of time.')
-      result.busy += 1
+  while (result.claimed < options.limit && (options.deadline === undefined || now() <= options.deadline)) {
+    const row = await claimOwedEmail(db, options.filter)
+    if (!row) break
+    result.claimed += 1
+    if (row.given_up) {
+      result.givenUp += 1
       continue
     }
     try {

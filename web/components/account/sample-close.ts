@@ -60,7 +60,10 @@ export const MEMBERSHIP_ENDING: CloseMembership = { kind: 'membership', membersh
 /** Its last day has gone by and Stripe still has it. */
 export const MEMBERSHIP_PAST_ITS_END: CloseMembership = { ...MEMBERSHIP_RENEWING, state: 'past_end' }
 
-/** The rows Figma doesn't draw (G12, WQ243, WQ253): money they owe, their memberships, money owed to them, and what is still on its way. */
+/**
+ * The rows Figma doesn't draw (G12, WQ243, WQ253): money they owe, their memberships, money owed to them, what is still on its
+ * way, and (W92o3) a payment staff have to check with them.
+ */
 export const CLOSE_MONEY_BLOCKERS: AccountCloseBlocker[] = [
   { kind: 'bookings_to_pay', bookings: [{ bookingId: 'booking-unpaid', name: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00' }] },
   {
@@ -73,6 +76,7 @@ export const CLOSE_MONEY_BLOCKERS: AccountCloseBlocker[] = [
   { kind: 'owed_to_you', amount: '20.00' },
   { kind: 'refund_open' },
   { kind: 'payment_open' },
+  { kind: 'payment_to_check' },
 ]
 
 /** The code is on its way: it works for ten minutes, and another can be asked for after one. */

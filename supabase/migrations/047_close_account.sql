@@ -3,10 +3,11 @@
 -- NOT APPLIED by W92o. The lead applies it, with Wayne's yes, BEFORE the W92o Worker is pushed (and so before
 -- ORDER_SWITCH names `customer_close`). It includes WQ242's function that removes one Supabase login, which Wayne has
 -- agreed to and should know is in here when he says yes.
--- WITHOUT 047 the W92o Worker's own schedule fails its closed-accounts step every 5 minutes (a line in its log, nothing
--- else: the rest of the run goes on), and, with `customer_close` on, nobody can read what closing would do, be emailed a
--- code, close an account or be sent their data. The Worker live today reads and writes none of it, so 047 can go on at
--- any time before the push.
+-- WITHOUT 047 every checkout by a signed-in customer fails, with `customer_close` on or off: their order reads `closed_at`
+-- with the name on their record (orders/website-order.ts). The W92o Worker's own schedule fails its closed-accounts step every 5
+-- minutes too (a line in its log: the rest of the run goes on) and, with `customer_close` on, nobody can read what closing
+-- would do, be emailed a code, close an account or be sent their data. A Worker from before W92o reads and writes none of
+-- it, so 047 can go on at any time before the push.
 -- APPLY IT AS ONE TRANSACTION (`apply_migration`, or the SQL editor's one multi-statement run).
 --
 -- Before:
@@ -97,10 +98,11 @@
 --     schedule tries each again every 5 minutes, so one here means Supabase's side refuses it: read the Worker's log):
 --         SELECT count(*) AS logins_left FROM public.customers WHERE closed_auth_user_id IS NOT NULL AND closed_at < now() - interval '1 hour';
 --     -> 0
---   * standing, once `customer_close` is on: closed accounts that still hold a name 7 days after the close (it goes within
---     minutes, so something is in the way that a person should look at: a booking or a membership staff put on the account
---     since, money owed to them, or no clear answer from Stripe, which the Worker's log names every 5 minutes):
---         SELECT count(*) AS names_left FROM public.customers WHERE closed_at < now() - interval '7 days' AND anonymised_at IS NULL;
+--   * standing, once `customer_close` is on: closed accounts that still hold a name 8 days after the close (it goes within
+--     minutes, or a week after the email that says it is closed was given up (W92o3), so something is in the way that a person
+--     should look at: a booking or a membership staff put on the account since, money owed to them, or no clear answer from
+--     Stripe, which the Worker's log names every 5 minutes):
+--         SELECT count(*) AS names_left FROM public.customers WHERE closed_at < now() - interval '8 days' AND anonymised_at IS NULL;
 --     -> 0
 --   * standing, once `customer_close` is on: the three kinds' emails owed and due, and those given up (each should be 0
 --     most of the time; a given-up one is on the staff Orders page's stuck list):

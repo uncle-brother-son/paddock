@@ -1354,7 +1354,10 @@ describe('W13a B1: the screen finalise of a reader membership racing reconcile',
       expect((await screen).body).toMatchObject({ ok: true, data: { finalised: false, reason: 'charged_without_order' } })
       const made = stripe.subscriptionsMade[0] as string
       expect(stripe.subscription(made)?.status).toBe('active')
-      expectLeftThenPutBack(await subscriptionLeftRows(orderId), made, 'order_gone', 'left')
+      const rows = await subscriptionLeftRows(orderId)
+      expectLeftThenPutBack(rows, made, 'order_gone', 'left')
+      // W92o3 (the W92o review's S5): each names the Stripe customer. Their order is gone, and nothing else says whose it is.
+      expect(rows.map((row) => row['stripeCustomerId'])).toEqual(['cus_seed', 'cus_seed'])
       expect((await stuckList(db)).warnings).toEqual([expect.objectContaining({ kind: 'order', id: orderId, warning: SUBSCRIPTION_LEFT_WORDS(made) })])
     })
   })
@@ -2098,6 +2101,8 @@ describe('W13c L3: reconcile retries a put-back left live', () => {
       const ran = await runReconcile(stripe)
       expect(ran.items).toEqual([expect.objectContaining({ kind: 'order', id: goneOrder, outcome: 'left', reason: 'subscription_not_this_order' })])
       expect(sentAfter(stripe, before)).toEqual(['subscriptions.retrieve'])
+      // W92o3 (S5): the row a run writes for a person names the Stripe customer too, read from Stripe.
+      expect(await subscriptionLeftRows(goneOrder)).toContainEqual(expect.objectContaining({ state: 'refused', subscriptionId: theirs, stripeCustomerId: 'cus_seed' }))
       expect(stripe.subscription(theirs)?.status).toBe('active')
       expect(paid.membershipSubscription?.subscriptionId).toBe(theirs)
       expect(stripe.netPence).toBe(6400)

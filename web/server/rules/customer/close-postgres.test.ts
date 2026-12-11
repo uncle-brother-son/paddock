@@ -15,6 +15,7 @@ import { checkCloseCode, CODE_TRIES, sendCloseCode } from './close-code'
 import { finishClosedAccounts } from './closed-accounts'
 import { askForDataExport } from './data-export'
 import { syncCustomerEmail } from './email-change'
+import { forgetOldAddresses } from './old-addresses'
 
 // Briefs W92o (the W92 account plan's R5, L-A12) and W92o2 (WQ253, WQ254) on real Postgres 17.6, each press on its own
 // connection, as two requests have: an account closed at the very moment staff book its customer in, a membership is put
@@ -260,7 +261,8 @@ const DONE = { answered: { answer: { closed: true }, emails: [expect.stringMatch
 /** What the 5-minute schedule's step keeps this customer's name for; nothing, once it has gone. */
 async function keptFor({ customer, stripe }: Scene) {
   await emailsGone(first)
-  const { waiting } = await finishClosedAccounts(first, stripe, { requestId: 'w92o-race', limit: 1_000, budgetMs: 60_000 })
+  const { waiting, failed } = await finishClosedAccounts(first, stripe, { requestId: 'w92o-race', limit: 1_000, budgetMs: 60_000 })
+  expect(failed).toEqual([])
   return waiting.filter((one) => one.customerId === customer.customerId).map((one) => one.why)
 }
 const askedOfStripe = ({ stripe }: Scene, method: string) => stripe.calls.filter((call) => call.method === method).length
@@ -443,4 +445,36 @@ it('a closed account’s name being taken away as staff sell it something: it wa
   expect(Object.keys(desk)).toEqual(['answered'])
   expect(run).toMatchObject({ answered: { failed: [], waiting: expect.arrayContaining([{ customerId: scene.customer.customerId, why: 'bookings' }]) } })
   expect(await first.query('SELECT first_name, anonymised_at FROM customers WHERE id = $1::uuid', [scene.customer.customerId])).toEqual([{ first_name: 'Sam', anonymised_at: null }])
+})
+
+it('W92o3 (S3): the addresses they had before, 90 days after the close: two runs at once take them off once', async () => {
+  const scene = await account()
+  const { customerId, email } = scene.customer
+  expect(await closing(scene, await readyToClose(scene))(first)).toEqual(DONE)
+  expect(await keptFor(scene)).toEqual([])
+  // As they stand 90 days later: changed a month before the close; a gift card to themselves from before that; Stripe's words.
+  const [before, guest] = [`before-${email}`, `guest-${email}`]
+  await first.query("UPDATE customers SET closed_at = now() - interval '90 days', anonymised_at = now() - interval '90 days' WHERE id = $1::uuid", [customerId])
+  const audited = (daysAgo: number, entity: string, id: string, action: string, details: Record<string, string>) =>
+    insert(first, 'audit_log', { at: new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1_000).toISOString(), actor_type: 'customer', actor_id: customerId, action, entity_type: entity, entity_id: id, details })
+  await audited(121, 'order', crypto.randomUUID(), 'order.undo', { why: `Finding the Stripe customer: Error: Invalid email address: ${before}.` })
+  await audited(120, 'customer', customerId, 'customer.email_changed', { from: before, to: email, changeId: 'w92o3' })
+  const giftCard = (to: string) => insert(first, 'gift_cards', { code: `W92O3${to.slice(0, 6)}${customerId.slice(0, 8)}`.toUpperCase(), type: 'monetary', origin: 'customer_purchase', original_value: '25.00', remaining_balance: '25.00', expiry_date: '2031-01-01', purchaser_id: customerId, recipient_name: 'Sam Test', recipient_email: to })
+  const [theirs, guests] = [await giftCard(before), await giftCard(guest)]
+
+  const run: Press = async (db) => ({ answered: { removed: await forgetOldAddresses(db, customerId, 'w92o3-race') } })
+  expect(await oneThenTheOther(run, run)).toEqual([{ answered: { removed: true } }, { answered: { removed: false } }])
+  const rows = await first.query<{ action: string; details: unknown }>("SELECT action, details FROM audit_log WHERE entity_id = $1 AND action IN ('customer.email_changed', 'customer.old_addresses_removed') ORDER BY action", [customerId])
+  expect(rows).toEqual([
+    { action: 'customer.email_changed', details: { changeId: 'w92o3' } },
+    { action: 'customer.old_addresses_removed', details: { how: 'account_closed' } },
+  ])
+  expect(await first.query("SELECT 1 FROM audit_log WHERE action = 'order.undo' AND details->>'why' = 'Finding the Stripe customer: Error: Invalid email address: an address'")).toHaveLength(1)
+  expect(await first.query('SELECT id::text AS id, recipient_email FROM gift_cards WHERE purchaser_id = $1::uuid ORDER BY recipient_email NULLS FIRST', [customerId])).toEqual([
+    { id: theirs, recipient_email: null },
+    { id: guests, recipient_email: guest },
+  ])
+  // And the schedule has nothing more to do for them.
+  const { addresses, failed } = await finishClosedAccounts(first, scene.stripe, { requestId: 'w92o3-race', limit: 1_000, budgetMs: 60_000 })
+  expect([addresses, failed]).toEqual([[], []])
 })

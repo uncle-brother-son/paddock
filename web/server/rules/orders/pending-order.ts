@@ -215,6 +215,19 @@ export const newsTicksOf = (saveIfNone: WebsiteSnapshot['save_if_none'] | undefi
 export type PendingSnapshot = CardSnapshot | ReaderSnapshot | WebsiteSnapshot
 
 /**
+ * W92o3 (the W92o review's S1): the snapshot as the record of a removed order keeps it (`order.undo`, and staff's close by
+ * hand): all of it but the mobile and the date of birth the customer typed at checkout. Nothing reads those two there, and
+ * the record is kept for good, past the day they close their account.
+ */
+export function snapshotForRecord(snapshot: PendingSnapshot | null): PendingSnapshot | null {
+  if (!snapshot || !('save_if_none' in snapshot) || !snapshot.save_if_none) return snapshot
+  const asked = { ...snapshot.save_if_none }
+  delete asked.phone
+  delete asked.date_of_birth
+  return { ...snapshot, save_if_none: asked }
+}
+
+/**
  * How long a pending order that isn't a Worker card or reader order counts as still being processed
  * (W03-decisions Q10, Q14). A Worker card or reader order counts until it is settled, however old. W89c (W89a plan L18):
  * a website order too.

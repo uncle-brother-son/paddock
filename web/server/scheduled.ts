@@ -86,8 +86,9 @@ export const SCHEDULED_DEPS: ScheduledDeps = {
  * few customers at a time), when the switch names `card_expiry_fill`, with reconcile's Stripe client. It logs a line
  * when it read anything, and a fault in it is logged and never stops the run.
  *
- * W92o (047): then the closed accounts: a login that couldn't be removed when its account was closed, and the name of each
- * closed account that nothing is owed on either way (customer/closed-accounts.ts). No switch: an account closed while
+ * W92o (047): then the closed accounts: a login that couldn't be removed when its account was closed, the name of each
+ * closed account that nothing is owed on either way (customer/closed-accounts.ts), and W92o3, 90 days after the close, the
+ * addresses its customer had before (customer/old-addresses.ts). No switch: an account closed while
  * `customer_close` was on is finished after it is off. It logs a line when it did anything or something failed (an account
  * that only waits is no line), and a fault in it is logged and never stops the run.
  */
@@ -149,7 +150,7 @@ export async function runScheduledReconcile(env: ScheduledEnv, scheduledTime: nu
     }
     try {
       const closed = deps.closedAccounts ? await deps.closedAccounts(db, stripe, { requestId }) : null
-      if (closed && closed.logins.length + closed.anonymised.length + closed.failed.length > 0) deps.log({ event: 'closed_accounts.run', requestId, ...closed })
+      if (closed && closed.logins.length + closed.anonymised.length + closed.addresses.length + closed.failed.length > 0) deps.log({ event: 'closed_accounts.run', requestId, ...closed })
     } catch (err) {
       deps.log({ event: 'closed_accounts.failed', requestId, error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) })
     }

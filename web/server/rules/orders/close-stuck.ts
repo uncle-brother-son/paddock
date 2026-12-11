@@ -81,7 +81,7 @@ import { sendOptions, stripeTiming, type StripeTiming } from '@/server/stripe/de
 import { CHANGED_ELSEWHERE, CHANGED_ELSEWHERE_DAYS, CHANGED_ELSEWHERE_WHERE, FINAL_FINDINGS, type ChangedElsewhereFinding } from './changed-elsewhere'
 import { lockForOrder } from './locks'
 import { SUBSCRIPTION_LEFT_ACTION } from './membership'
-import { heldBookingsOf, PROCESSING_MINUTES } from './pending-order'
+import { heldBookingsOf, PROCESSING_MINUTES, snapshotForRecord } from './pending-order'
 import { compensationDefiniteSql, HELD_ORDER_CLOSE_REASONS, SUBSCRIPTIONS_LEFT_SQL } from './stuck-list'
 import {
   bookingName,
@@ -572,7 +572,7 @@ async function closeHeldOrder(db: Db, orderId: string, why: string, options: Clo
       ...(compensating ? [{ ...closeEntry(options, orderId, byHand), action: 'order.compensate' }] : []),
       closeEntry(options, orderId, {
         ...base,
-        snapshot,
+        snapshot: snapshotForRecord(snapshot),
         parts: partsForRecord(parts),
         removed: done,
         givenBack,

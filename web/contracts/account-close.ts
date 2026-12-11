@@ -48,10 +48,16 @@ export const accountCloseBlockerSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('memberships_to_pay'), memberships: z.array(z.strictObject({ membershipId: z.string(), name: z.string() })) }),
   /** WQ243: money the club owes them (a refund that never reached them), over every order and booking. */
   z.strictObject({ kind: z.literal('owed_to_you'), amount: moneyText }),
-  /** A refund that is still being sent to them. */
+  /** A refund on its way to them: one still being sent, or (W92o3) a place they paid for at an event the club has called off. */
   z.strictObject({ kind: z.literal('refund_open') }),
   /** A payment of theirs that is still being taken (a checkout, or a change to a booking). */
   z.strictObject({ kind: z.literal('payment_open') }),
+  /**
+   * W92o3: a payment of theirs that the club has to settle with them, as it may have to go back: one taken after their
+   * membership had ended, one for a new payment date or a failed renewal that got no clear answer, or the first of a
+   * membership whose order came to nothing.
+   */
+  z.strictObject({ kind: z.literal('payment_to_check') }),
   /**
    * WQ253: a membership that hasn't ended, one entry each. `renewing`: no end is set (they cancel it first). `ending`: it
    * is set to end, on `endsOn`, the first day it no longer covers (null for the other two). `past_end`: that day has gone

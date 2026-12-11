@@ -11,19 +11,23 @@
 //         order was posted to, what they asked for with a booking, a gift card they sent to themselves, their address on
 //         the emails we sent them, and the answers kept a week against their own presses' keys.
 //     The record itself is never deleted: bookings, orders, payments and waivers stay on "Closed account". Guests they
-//     brought are other people, and stay as they are. Audit rows are never changed: the two that hold an address (an email
-//     changed, a sign-in refused) are the only trail if a stolen sign-in closed the account.
+//     brought are other people, and stay as they are; so does what staff typed (WQ256).
+//  3. W92o3: the addresses they had before that one, 90 days after the close (old-addresses.ts). Until then the audit rows
+//     that name them are the only trail if a stolen sign-in closed the account.
 //
-// It waits while anything that would have to be sorted out before a close is there again (close-blockers.ts: a booking or a
-// membership staff put on the record since, money the club owes them), and while an email is still owed to them. Stripe
-// first, then the one transaction, read again under the customer's lock: no clear answer from Stripe leaves the account
-// for the next run; a refusal for good (Stripe has no such customer, say) is kept on the audit row, and the rest is done.
+// The name waits while anything that would have to be sorted out before a close is there again (close-blockers.ts: a booking
+// or a membership staff put on the record since, money the club owes them), and while an email is still owed to them or staff
+// are still shown that the closing one couldn't be sent. Stripe first, then the one transaction, read again under the
+// customer's lock: no clear answer from Stripe leaves the account for the next run; a refusal for good (Stripe has no such
+// customer, say) is kept on the audit row, and the rest is done.
 import 'server-only'
 import { audit } from '@/server/audit'
 import type { Db, Queryable } from '@/server/db'
+import { EMAIL_LISTED_DAYS } from '@/server/rules/email/outbox'
 import type { StripeClient } from '@/server/stripe/client'
 import { readStripeFailure } from '@/server/stripe/outcome'
 import { readCloseBlockers } from './close-blockers'
+import { forgetAddress, forgetOldAddresses, OLD_ADDRESSES_DUE_SQL } from './old-addresses'
 
 /** A closed account's name and email were taken away: its details say what Stripe did. */
 export const ACCOUNT_ANONYMISED_ACTION = 'customer.account_anonymised'
@@ -60,10 +64,15 @@ export async function removeClosedLogin(db: Queryable, customerId: string): Prom
 
 // --- The name
 
+/**
+ * An email still owed to them. W92o3 (the W92o review's S2): or the one that says the account is closed was given up, for as
+ * long as staff are shown that (outbox.ts): it is the only thing that tells the owner if somebody else closed it, and the
+ * name and address are how staff can.
+ */
 const EMAIL_OWED_SQL = `
 SELECT 1 FROM email_outbox x JOIN customers c ON c.id = $1::uuid
- WHERE num_nonnulls(x.sent_at, x.skipped_reason, x.given_up_at) = 0
-   AND (x.subject_id = c.id OR lower(btrim(x.recipient)) = lower(btrim(c.closed_email)))
+ WHERE (num_nonnulls(x.sent_at, x.skipped_reason, x.given_up_at) = 0 AND (x.subject_id = c.id OR lower(btrim(x.recipient)) = lower(btrim(c.closed_email))))
+    OR (x.kind = 'account_closed' AND x.subject_id = c.id AND x.given_up_at > now() - make_interval(days => ${EMAIL_LISTED_DAYS}))
  LIMIT 1`
 
 /** Why an account has to keep its name for now; null: nothing is left to wait for. */
@@ -129,24 +138,18 @@ UPDATE orders
 
 const REQUESTS_SQL = 'UPDATE bookings SET special_requests = NULL WHERE customer_id = $1::uuid AND special_requests IS NOT NULL'
 
-/** Only one they sent to themselves: anyone else's is that person's, and their card goes on working. */
-const OWN_GIFT_CARDS_SQL = `
-UPDATE gift_cards gc SET recipient_name = NULL, recipient_email = NULL, gift_message = NULL
-  FROM customers c
- WHERE c.id = $1::uuid AND gc.purchaser_id = c.id AND lower(btrim(gc.recipient_email)) = lower(btrim(c.closed_email))`
-
 /**
  * The emails sent to them: the rows stay (what was sent, and when) without the address, or an error that could quote it.
  * Theirs by what the email is about (their record, a close code of theirs, their order, booking, event or membership), so
- * one sent to an address they have since changed is covered too; a guest's or a gift card's only when it went to their
- * own address.
+ * one sent to an address they have since changed is covered too. A guest's or a gift card's goes by its address
+ * (old-addresses.ts).
  */
 const EMAILS_SQL = `
 UPDATE email_outbox x SET recipient = NULL, last_error = NULL, details = x.details - 'emailChange'
   FROM customers c
  WHERE c.id = $1::uuid AND x.recipient IS NOT NULL AND x.created_at <= c.closed_at
    AND num_nonnulls(x.sent_at, x.skipped_reason, x.given_up_at) > 0
-   AND (x.subject_id = c.id OR lower(btrim(x.recipient)) = lower(btrim(c.closed_email))
+   AND (x.subject_id = c.id
      OR (x.kind = 'account_close_code' AND x.subject_id IN (SELECT k.id FROM account_close_codes k WHERE k.customer_id = c.id))
      OR (x.kind NOT IN ('guest_waiver', 'guest_waiver_signed', 'guest_booking_cancelled', 'guest_booking_moved', 'gift_card')
          AND (x.order_id IN (SELECT o.id FROM orders o WHERE o.customer_id = c.id)
@@ -159,7 +162,6 @@ UPDATE email_outbox x SET recipient = NULL, last_error = NULL, details = x.detai
  */
 const ANSWERS_SQL = "UPDATE api_idempotency SET response = '{}'::jsonb WHERE actor_type = 'customer' AND actor_id = $1::text AND status = 'done'"
 
-/** Last: the statements above go by the address the record still holds. */
 const RECORD_SQL = `
 UPDATE customers
    SET first_name = '${FIRST_NAME}', last_name = '${LAST_NAME}', closed_email = NULL, anonymised_at = now(),
@@ -168,7 +170,10 @@ UPDATE customers
  WHERE id = $1::uuid`
 
 /** In the order the rows are locked below. */
-const ANONYMISE = [DELIVERIES_SQL, REQUESTS_SQL, THEIR_OWN_PLACES_SQL, THEIR_OWN_EVENT_PLACES_SQL, OWN_GIFT_CARDS_SQL, EMAILS_SQL, ANSWERS_SQL, RECORD_SQL]
+const ANONYMISE = [DELIVERIES_SQL, REQUESTS_SQL, THEIR_OWN_PLACES_SQL, THEIR_OWN_EVENT_PLACES_SQL, EMAILS_SQL, ANSWERS_SQL, RECORD_SQL]
+const CLOSED_LOCK_SQL = `
+SELECT lower(btrim(closed_email)) AS address, closed_at::text AS closed_at FROM customers
+ WHERE id = $1::uuid AND closed_at IS NOT NULL AND anonymised_at IS NULL FOR UPDATE`
 
 type Anonymised = { done: true } | { done: false; why: string }
 
@@ -180,11 +185,12 @@ async function anonymise(db: Db, stripe: StripeClient, account: { id: string; st
     // LOCK_ORDER (orders/locks.ts): their orders, their bookings, then the customer, whose lock a sale made for them takes.
     await tx.query('SELECT id FROM orders WHERE customer_id = $1::uuid ORDER BY id FOR NO KEY UPDATE', [account.id])
     await tx.query('SELECT id FROM bookings WHERE customer_id = $1::uuid ORDER BY id FOR NO KEY UPDATE', [account.id])
-    const still = await tx.query('SELECT id FROM customers WHERE id = $1::uuid AND closed_at IS NOT NULL AND anonymised_at IS NULL FOR UPDATE', [account.id])
-    if (still.length === 0) return { done: false, why: 'not_closed' }
+    const [closed] = await tx.query<{ address: string | null; closed_at: string }>(CLOSED_LOCK_SQL, [account.id])
+    if (!closed) return { done: false, why: 'not_closed' }
     const why = await waitsFor(tx, account.id)
     if (why) return { done: false, why }
     for (const statement of ANONYMISE) await tx.query(statement, [account.id])
+    await forgetAddress(tx, account.id, closed.address ?? '', closed.closed_at)
     await audit.record(tx, {
       actorType: 'system',
       actorId: null,
@@ -200,7 +206,7 @@ async function anonymise(db: Db, stripe: StripeClient, account: { id: string; st
 
 // --- The run
 
-/** At most this many accounts' names a run, and none started once the run has taken this long (as the card-expiry fill's). */
+/** At most this many accounts a run at each step, and none started once the run has taken this long (as the card-expiry fill's). */
 export const CLOSED_ACCOUNTS_LIMIT = 20
 export const CLOSED_ACCOUNTS_BUDGET_MS = 20_000
 
@@ -214,8 +220,10 @@ export interface ClosedAccountsResult {
   anonymised: string[]
   /** Accounts that keep their name for now, and why. */
   waiting: Array<{ customerId: string; why: string }>
+  /** Accounts closed long enough ago that the addresses their customer had before were taken off too (old-addresses.ts). */
+  addresses: string[]
   /** Tried again by the next run. */
-  failed: Array<{ customerId: string; what: 'login' | 'name'; error: string }>
+  failed: Array<{ customerId: string; what: 'login' | 'name' | 'addresses'; error: string }>
 }
 
 /** One run. A fault on one account is named and never stops the others. */
@@ -224,7 +232,7 @@ export async function finishClosedAccounts(db: Db, stripe: StripeClient, options
   const started = now()
   const limit = options.limit ?? CLOSED_ACCOUNTS_LIMIT
   const inTime = () => now() - started < (options.budgetMs ?? CLOSED_ACCOUNTS_BUDGET_MS)
-  const result: ClosedAccountsResult = { logins: [], anonymised: [], waiting: [], failed: [] }
+  const result: ClosedAccountsResult = { logins: [], anonymised: [], waiting: [], addresses: [], failed: [] }
 
   for (const { id } of await db.query<{ id: string }>(LOGINS_SQL, [limit])) {
     if (!inTime()) break
@@ -244,6 +252,14 @@ export async function finishClosedAccounts(db: Db, stripe: StripeClient, options
       else result.waiting.push({ customerId: account.id, why: answer.why })
     } catch (err) {
       result.failed.push({ customerId: account.id, what: 'name', error: explain(err) })
+    }
+  }
+  for (const { id } of await db.query<{ id: string }>(OLD_ADDRESSES_DUE_SQL, [limit])) {
+    if (!inTime()) break
+    try {
+      if (await forgetOldAddresses(db, id, options.requestId)) result.addresses.push(id)
+    } catch (err) {
+      result.failed.push({ customerId: id, what: 'addresses', error: explain(err) })
     }
   }
   return result

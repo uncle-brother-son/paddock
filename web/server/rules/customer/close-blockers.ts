@@ -1,5 +1,5 @@
-// Brief W92o (the W92 account plan's W92o; G12; R5; WQ243) and W92o2 (WQ253, WQ254): what stands in the way of closing a
-// customer's account, and what closing it would lose them.
+// Brief W92o (the W92 account plan's W92o; G12; R5; WQ243), W92o2 (WQ253, WQ254) and W92o3 (the W92o review's S4 and S5):
+// what stands in the way of closing a customer's account, and what closing it would lose them.
 //
 // To sort out first, one entry for each row of the page:
 //  - bookings and event bookings still to come, by the same test as the account's Upcoming lists (account-bookings.ts);
@@ -13,8 +13,12 @@
 //    or Stripe was seen to have ended that (memberships/still-live.ts). One refunded at the desk says cancelled while
 //    Stripe still has its subscription (orders/refund-subscription.ts): that one hasn't ended either;
 //  - money the club owes them (WQ243: never closed over, whoever sorts it out): the figures staff's "Money still to
-//    refund" list reads (refunds/money-owed-list.ts), and a refund that is still being sent, which can end as money owed;
-//  - a payment of theirs still being taken: a checkout nobody has finished, or a change to a booking.
+//    refund" list reads (refunds/money-owed-list.ts), and a refund on its way: one still being sent, which can end as money
+//    owed, or a place they paid for at an event the club has called off, which staff refund one booking at a time (S4);
+//  - a payment of theirs still being taken: a checkout nobody has finished, or a change to a booking;
+//  - a payment of theirs that staff have to settle, which may have to go back (S5): one Stripe took after their membership
+//    had ended, one for a new payment date or a failed renewal that got no clear answer, or a subscription an undone order
+//    left at Stripe. Staff's own lists of them (orders/stuck-list.ts), from the moment the payment starts.
 // And nothing to sort out, only to wait for: the seven days after a change of the account's email (email-wait.ts, WQ254).
 //
 // One quote for the page's read, for the code before it is sent, and for the close itself under the customer's lock (a
@@ -24,6 +28,9 @@
 import 'server-only'
 import type { AccountCloseBlocker, AccountCloseQuote } from '@/contracts'
 import type { Queryable } from '@/server/db'
+import { INVOICES_PAID_AFTER_END_LISTED_SQL } from '@/server/rules/memberships/paid-after-end'
+import { PAYMENT_DATE_CHANGES_LISTED_SQL } from '@/server/rules/memberships/payment-date'
+import { PAYMENT_RETRIES_LISTED_SQL } from '@/server/rules/memberships/retry-payment'
 import { notSeenEndedSql } from '@/server/rules/memberships/still-live'
 import { ORDER_OWED_TOTAL_SQL } from '@/server/rules/orders/money-owed'
 import { SUBSCRIPTIONS_LEFT_SQL } from '@/server/rules/orders/stuck-list'
@@ -68,13 +75,24 @@ const refundOpen = (on: ClaimSubject, table: 'bookings' | 'orders' | 'event_book
             AND NOT EXISTS (SELECT 1 FROM audit_log f WHERE f.entity_type = a.entity_type AND f.entity_id = a.entity_id
                               AND f.action = '${on.finished}' AND f.details->>'claimId' = a.id::text))`
 
+/**
+ * A place the customer `c` paid for at an event the club has called off (events/cancel-event.ts). Calling it off refunds
+ * nobody: the booking stays confirmed, and no list of money owed has it, until staff refund it (events/cancel-places.ts).
+ */
+const PLACE_TO_REFUND = `EXISTS (
+         SELECT 1 FROM event_bookings eb
+           JOIN events e ON e.id = eb.event_id
+          WHERE eb.customer_id = c.id AND eb.status = 'confirmed' AND eb.price_paid > 0 AND e.cancelled_at IS NOT NULL
+            AND ${EVENT_BOOKING_NOT_UNPAID_SQL})`
+
 /** The money on the account, and whether any is moving. An order's money owed has its event bookings' in it. */
 const MONEY_SQL = `
 SELECT c.store_credit_balance::numeric(10,2)::text AS store_credit, (c.store_credit_balance > 0) AS has_credit,
        owed.amount::numeric(10,2)::text AS owed, (owed.amount > 0) AS is_owed,
        (${refundOpen(BOOKING_CLAIMS, 'bookings')}
         OR ${refundOpen(ORDER_CLAIMS, 'orders')}
-        OR ${refundOpen(EVENT_BOOKING_CLAIMS, 'event_bookings')}) AS refund_open,
+        OR ${refundOpen(EVENT_BOOKING_CLAIMS, 'event_bookings')}
+        OR ${PLACE_TO_REFUND}) AS refund_open,
        (EXISTS (SELECT 1 FROM orders uo WHERE uo.customer_id = c.id AND uo.payment_status = 'pending')
         OR EXISTS (SELECT 1 FROM pending_reader_payments p JOIN bookings b ON b.id = p.record_id WHERE b.customer_id = c.id AND p.status = 'pending')) AS payment_open
   FROM customers c
@@ -102,6 +120,19 @@ SELECT m.id::text AS id, mp.name, COALESCE(m.subscription_status = 'past_due', f
               OR (COALESCE(m.stripe_subscription_id, '') <> '' AND ${notSeenEndedSql('m')})))
         OR m.stripe_subscription_id IN (SELECT l.subscription_id FROM (${SUBSCRIPTIONS_LEFT_SQL}) l))
  ORDER BY m.start_date, m.created_at, m.id`
+
+/**
+ * S5: a payment of theirs on one of staff's lists (above). `$1`, the minutes those wait before they list one that hasn't
+ * answered, is 0 here; `$2`, one change alone, is null; `$3` is the customer. A subscription an undone order left has no
+ * membership, and its order is gone: its row says which Stripe customer it is for (orders/membership.ts).
+ */
+const TO_CHECK_SQL = `
+SELECT 1 FROM customers c
+ WHERE c.id = $3::uuid
+   AND (EXISTS (SELECT 1 FROM (${INVOICES_PAID_AFTER_END_LISTED_SQL}) l WHERE l.customer_id = c.id)
+     OR EXISTS (SELECT 1 FROM (${PAYMENT_RETRIES_LISTED_SQL}) l WHERE l.customer_id = c.id)
+     OR EXISTS (SELECT 1 FROM (${PAYMENT_DATE_CHANGES_LISTED_SQL}) l WHERE l.customer_id = c.id)
+     OR EXISTS (SELECT 1 FROM (${SUBSCRIPTIONS_LEFT_SQL}) l WHERE l.stripe_customer_id = c.stripe_customer_id))`
 
 interface MembershipRow {
   id: string
@@ -149,6 +180,7 @@ export async function readCloseBlockers(q: Queryable, customerId: string): Promi
   if (money.is_owed) blockers.push({ kind: 'owed_to_you', amount: money.owed })
   if (money.refund_open) blockers.push({ kind: 'refund_open' })
   if (money.payment_open) blockers.push({ kind: 'payment_open' })
+  if ((await q.query(TO_CHECK_SQL, [0, null, customerId])).length > 0) blockers.push({ kind: 'payment_to_check' })
   return blockers
 }
 

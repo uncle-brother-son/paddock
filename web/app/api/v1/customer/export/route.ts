@@ -7,7 +7,7 @@ import { ACCOUNT_CLOSE_WORDS, closeRefusal } from '@/server/rules/customer/close
 import { askForDataExport, readDataExport } from '@/server/rules/customer/data-export'
 
 /**
- * Brief W92o (Q-A9 / WQ244, WQ254): Download my data on the Preferences page: the latest copy the signed-in customer asked
+ * Brief W92o (Q-A8 / WQ244, WQ254): Download my data on the Preferences page: the latest copy the signed-in customer asked
  * for (sent, or still going), when they can ask for another, the day they can after a change of their email, and the
  * address it goes to. A read: nothing is written. Off unless ORDER_SWITCH names `customer_close` (the gate).
  */
@@ -17,7 +17,7 @@ export const GET = defineRoute(
 )
 
 /**
- * Brief W92o (Q-A9 / WQ244): a copy of what the club holds about the signed-in customer, emailed to their account's
+ * Brief W92o (Q-A8 / WQ244): a copy of what the club holds about the signed-in customer, emailed to their account's
  * address as a file to read and the same in JSON (customer/data-export.ts; the email is made as it is sent). Once an hour,
  * and refused for seven days after a change of the account's email (WQ254). The answer has none of the data in it.
  *

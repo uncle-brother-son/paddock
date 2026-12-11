@@ -10,7 +10,7 @@ import { inOpenTransaction, isDeadlock, type Db, type Tx } from '@/server/db'
 import { addonCreditLinesBackSql, addonCreditsBackFromLines, creditsNotBack, type AddonCreditLineBack } from '@/server/rules/credits/addon-credits'
 import { lockForOrder } from './locks'
 import { STRIPE_CUSTOMER_TO_DELETE } from './made-customer-stripe'
-import { heldBookingsOf, type PendingSnapshot } from './pending-order'
+import { heldBookingsOf, snapshotForRecord, type PendingSnapshot } from './pending-order'
 
 export type UndoOutcome =
   /**
@@ -531,8 +531,9 @@ export async function undoInTransaction(tx: Tx, orderId: string, options: UndoOp
   // the one the order's intent was made for; none: found by its tag.
   const stripeCustomerId = removedRows[0]?.stripe_customer_id ?? (record?.method === 'website' ? record.stripe_customer_id : null) ?? null
 
-  // 5. The record, with the full snapshot and what went, as the rows themselves are gone (W03-decisions Q20).
-  //    W13: after a compensation, what it cancelled and refunded first (order.compensate).
+  // 5. The record, with the snapshot and what went, as the rows themselves are gone (W03-decisions Q20; W92o3: but for
+  //    the mobile and date of birth the checkout asked for). W13: after a compensation, what it cancelled and refunded
+  //    first (order.compensate).
   const entry = { actorType: options.actor.type, actorId: options.actor.id, entityType: 'order', entityId: orderId, requestId: options.requestId }
   await audit.recordAll(tx, [
     ...(options.compensated ? [{ ...entry, action: 'order.compensate', details: options.compensated }] : []),
@@ -541,7 +542,7 @@ export async function undoInTransaction(tx: Tx, orderId: string, options: UndoOp
       action: 'order.undo',
       details: {
         why: options.why,
-        snapshot: order.reader_payment,
+        snapshot: snapshotForRecord(order.reader_payment),
         parts: partsForRecord(parts),
         removed: done,
         ...creditsBack,

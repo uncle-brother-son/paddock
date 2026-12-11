@@ -35,12 +35,11 @@ export const RESEND_TIMEOUT_MS = 10_000
 /** Resend's refusals that will never change for this email: given up at once and listed. */
 const FOR_GOOD: ReadonlySet<string> = new Set(['validation_error', 'invalid_from_address', 'missing_required_field', 'invalid_parameter', 'invalid_attachment'])
 
-const base64 = (text: string): string => {
-  const bytes = new TextEncoder().encode(text)
-  let binary = ''
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  return btoa(binary)
-}
+/**
+ * A file's text as Resend takes it, in one step. W92o3 (S6): built up a character at a time, the copy of a long visit
+ * history took more memory than the Worker is given (128 MB), which stopped it part way.
+ */
+const base64 = (text: string): string => Buffer.from(text, 'utf8').toString('base64')
 
 /** The sender for Resend's API. `fetch` given by tests only; under vitest the real one is refused. */
 export function resendSender(options: { apiKey: string; fetch?: typeof fetch; timeoutMs?: number }): EmailSender {

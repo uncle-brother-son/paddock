@@ -28,16 +28,18 @@ import {
   SOAP_ORDER as soapOrder,
   type Prepare,
 } from '@/server/rules/testing/close-account'
+import { callEventOff, PAYMENTS_TO_CHECK, refundTheirPlaces, retryNotAnswered } from '@/server/rules/testing/close-unsettled'
 import { insert } from '@/server/rules/testing/database'
 import { ID, MO_SUBSCRIPTION } from '@/server/rules/testing/replay/scenarios'
 import { startReplay, type ReplayEnvironment, type ScenarioContext } from '@/server/rules/testing/sweep/run'
 import type { FakeStripe } from '@/server/stripe/fake'
 import { EMAIL_CHANGE_REFUSED_ACTION } from './email-change'
 
-// Brief W92o (G12; R5; WQ243) and W92o2 (WQ253, WQ254): what a customer has to sort out before their account can be closed,
-// and what closing would lose them, through GET /api/v1/customer/close on the replay's live schema (migration 047 in it)
-// with the fake Stripe:
+// Brief W92o (G12; R5; WQ243), W92o2 (WQ253, WQ254) and W92o3 (S4, S5): what a customer has to sort out before their account
+// can be closed, and what closing would lose them, through GET /api/v1/customer/close on the replay's live schema (migration
+// 047 in it) with the fake Stripe:
 //  - each thing to sort out first, on its own and all together in the page's order, and what is not one of them;
+//  - money of theirs that staff still have to settle: a place at an event that was called off, a membership's payment;
 //  - a membership, until it has ended: here and in Stripe, so nothing can be charged after a close (WQ253);
 //  - a change of their email, for seven days of London's calendar (WQ254);
 //  - the pass sessions closing loses;
@@ -282,7 +284,7 @@ describe('GET /api/v1/customer/close: what has to be sorted out first', () => {
       expect((await blockersOf()).map((b) => b.kind)).toEqual(['bookings_to_pay'])
     }))
 
-  it('an event booking to come, or with no date yet; not once the event is off', () =>
+  it('an event booking to come, or with no date yet', () =>
     scene(async (context) => {
       await desk(context, placeInFull)
       const [booked] = await db.query<{ id: string }>('SELECT id::text AS id FROM event_bookings')
@@ -291,8 +293,34 @@ describe('GET /api/v1/customer/close: what has to be sorted out first', () => {
       expect(await blockersOf()).toEqual([{ kind: 'events', events: [{ eventBookingId: booked?.id, name: 'Full Moon Sauna', startsAt: null }] }])
       await db.query("UPDATE events SET starts_at = '2026-11-09 19:00:00+00', ends_at = '2026-11-09 21:00:00+00' WHERE id = $1", [ID.event])
       expect(await blockersOf()).toEqual([])
-      await db.query("UPDATE events SET starts_at = '2026-12-01 19:00:00+00', ends_at = '2026-12-01 21:00:00+00', cancelled_at = now() WHERE id = $1", [ID.event])
+    }))
+
+  it('W92o3 (S4): an event the club has called off, until staff have refunded their place: a refund on its way', () =>
+    scene(async (context) => {
+      await desk(context, placeInFull)
+      await callEventOff(db)
+      expect(await blockersOf()).toEqual([{ kind: 'refund_open' }])
+      // Whenever the event was to be: its day going by refunds nobody.
+      await db.query("UPDATE events SET starts_at = '2026-11-09 19:00:00+00', ends_at = '2026-11-09 21:00:00+00', refund_cutoff_at = NULL WHERE id = $1", [ID.event])
+      expect(await blockersOf()).toEqual([{ kind: 'refund_open' }])
+      // Nothing of Mo's is in Sam's way.
+      expect((await blockersOf(SAM)).map((one) => one.kind)).toEqual(['store_credit'])
+      await refundTheirPlaces(db, 40)
+      expect(await blockersOf()).toEqual([{ kind: 'store_credit', amount: '40.00' }])
+    }))
+
+  it('W92o3 (S4): only a place at it that was paid for, and is theirs', () =>
+    scene(async (context) => {
+      const placed = await desk(context, placeInFull)
+      await callEventOff(db)
+      await db.query('UPDATE event_bookings SET price_paid = 0')
       expect(await blockersOf()).toEqual([])
+      await db.query("UPDATE event_bookings SET price_paid = 40, status = 'cancelled'")
+      expect(await blockersOf()).toEqual([])
+      // Held by a checkout nobody has finished, it isn't theirs yet: that is a payment still being taken (WQ103).
+      await db.query("UPDATE event_bookings SET status = 'confirmed'")
+      await db.query("UPDATE orders SET payment_status = 'pending' WHERE id = $1", [placed.orderId])
+      expect(await blockersOf()).toEqual([{ kind: 'payment_open' }])
     }))
 
   it('an order with something still to collect or to post: only those things, newest order first', () =>
@@ -411,6 +439,18 @@ describe('GET /api/v1/customer/close: what has to be sorted out first', () => {
       expect(await blockersOf()).toEqual([{ kind: 'payment_open' }])
     }))
 
+  it.each(PAYMENTS_TO_CHECK)('W92o3 (S5): %s: we have to check it with them, until staff have settled it', (_what, comesUp) =>
+    scene(async ({ stripe }) => {
+      const settle = await comesUp(db)
+      expect(await blockersOf()).toEqual([{ kind: 'payment_to_check' }])
+      // Nothing of Mo's is in Sam's way, and Stripe is never asked.
+      expect((await blockersOf(SAM)).map((one) => one.kind)).toEqual(['store_credit'])
+      expect(stripe.calls).toEqual([])
+      await settle()
+      expect(await blockersOf()).toEqual([])
+    })
+  )
+
   it('all together, in the page’s order, with Stripe never asked', () =>
     memberScene(async (context) => {
       const ahead = await desk(context, seat)
@@ -421,7 +461,8 @@ describe('GET /api/v1/customer/close: what has to be sorted out first', () => {
       await db.query('UPDATE orders SET refund_owed_amount = 2 WHERE id = $1', [goods.orderId])
       await insert(db, 'audit_log', { actor_type: 'staff', actor_id: ID.staff, action: ORDER_CLAIMS.claimed, entity_type: ORDER_CLAIMS.entityType, entity_id: goods.orderId, details: { worker: true } })
       await insert(db, 'pending_reader_payments', { flow: 'move', record_id: ahead.bookingId, expected_amount: '5.00', snapshot: JSON.stringify({ worker: true, customer_id: ID.member, description: 'x', method: 'reader', request_id: 'w92o' }) })
-      expect((await blockersOf()).map((b) => b.kind)).toEqual(['bookings', 'events', 'orders', 'store_credit', 'memberships_to_pay', 'membership', 'owed_to_you', 'refund_open', 'payment_open'])
+      await retryNotAnswered(db)
+      expect((await blockersOf()).map((b) => b.kind)).toEqual(['bookings', 'events', 'orders', 'store_credit', 'memberships_to_pay', 'membership', 'owed_to_you', 'refund_open', 'payment_open', 'payment_to_check'])
       expect(context.stripe.calls).toEqual([])
       // None of it is Sam's to sort out: only the £30 of store credit Sam has.
       expect(await blockersOf(SAM)).toEqual([{ kind: 'store_credit', amount: '30.00' }])

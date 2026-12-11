@@ -277,7 +277,10 @@ export const BlockedMobile: Story = {
   },
 }
 
-/** Not drawn (G12, WQ243, WQ253): money owed either way, an order still to be sent, two memberships, and what is still on its way. */
+/**
+ * Not drawn (G12, WQ243, WQ253): money owed either way, an order still to be sent, two memberships, what is still on its way,
+ * and (W92o3) a payment staff have to check with them.
+ */
 export const BlockedMoney: Story = {
   name: 'Money owed first (not drawn)',
   ...DESKTOP,
@@ -293,6 +296,7 @@ export const BlockedMoney: Story = {
       ['We owe you £20', 'Please contact us first', 'Contact us'],
       ['A refund is on its way to you', 'You can close your account once it’s gone through.', 'Contact us'],
       ['A payment is still going through', 'You can close your account once it’s finished. Please try again in a few minutes.', 'Contact us'],
+      ['We need to check a payment with you', 'Please contact us first', 'Contact us'],
     ])
   },
 }

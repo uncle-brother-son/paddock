@@ -255,6 +255,23 @@ describe('held_order: changed_since (W12 review L2)', () => {
     })
   })
 
+  it('W92o3 (S1): a website order’s row keeps no phone or date of birth that the checkout asked for; the rest of its record is there', async () => {
+    await onASeed(async (stripe) => {
+      const orderId = await heldEverything(stripe)
+      await changedSince(stripe, orderId)
+      // As a website checkout leaves its order's record until it is paid for (website-order.ts).
+      const asked = { phone: '07700 900123', date_of_birth: '1985-05-05', address: true, email_news: true }
+      const [order] = await db.query<{ reader_payment: Record<string, unknown> }>('UPDATE orders SET reader_payment = reader_payment || $2::jsonb WHERE id = $1 RETURNING reader_payment', [
+        orderId,
+        { method: 'website', channel: 'customer', save_if_none: asked },
+      ])
+      expect(order?.reader_payment['save_if_none']).toEqual(asked)
+      expect(dataOf(await postClose({ kind: 'held_order', orderId, reason: WHY })).closed).toBe(true)
+      const [row] = await db.query<{ snapshot: Record<string, unknown> }>("SELECT details->'snapshot' AS snapshot FROM audit_log WHERE action = 'order.close' AND entity_id = $1", [orderId])
+      expect(row?.snapshot).toEqual({ ...order?.reader_payment, save_if_none: { address: true, email_news: true } })
+    })
+  })
+
   it("the booking moved and still live (old Move): its places, pass session and add-ons stay with it; the soap and the event place come back", async () => {
     await onASeed(async (stripe) => {
       stripe.failNext('paymentIntents.create', { kind: 'unreachable' })

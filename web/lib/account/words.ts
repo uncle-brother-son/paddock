@@ -1197,13 +1197,15 @@ export const ACCOUNT_CLOSE_COPY = {
   viewMembership: 'View membership',
   /** WQ243's words (not drawn). */
   weOweYou: (amount: string): string => `We owe you ${amount}`,
-  /** And under a membership whose end day has gone by while Stripe still has it. */
+  /** And under a membership whose end day has gone by while Stripe still has it, and under a payment to check. */
   contactUsFirst: 'Please contact us first',
-  /** Not drawn: a refund still being sent, and a payment still being taken. */
+  /** Not drawn: a refund on its way, and a payment still being taken. */
   refundOnItsWay: 'A refund is on its way to you',
   onceRefunded: 'You can close your account once it’s gone through.',
   paymentOnItsWay: 'A payment is still going through',
   oncePaid: 'You can close your account once it’s finished. Please try again in a few minutes.',
+  /** Not drawn (W92o3): a membership payment staff still have to settle. It may have been due, so this never says it goes back. */
+  paymentToCheck: 'We need to check a payment with you',
 
   // --- What closing does (1067:8100).
   confirmTitle: 'Close your account',

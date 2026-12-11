@@ -131,7 +131,7 @@ describe('what has to be sorted out first (1067:7981)', () => {
     ])
   })
 
-  it('not drawn (G12): money they owe; WQ243: "We owe you £X. Please contact us first"; and what is still on its way', () => {
+  it('not drawn (G12): money they owe; WQ243: "We owe you £X. Please contact us first"; what is still on its way; and (W92o3) a payment to check', () => {
     expect(rowsOf(CLOSE_MONEY_BLOCKERS).map(wordsOf)).toEqual([
       ['Payment needed', ['Contrast Therapy - 08:00 - Thursday 12 November'], 'Pay for it or cancel it first', 'View booking', '/account/bookings/booking-unpaid'],
       ['Shop order not yet sent', ['Order PAD-10491 - Cap × 2, Gift card £60'], 'You can close your account once it’s been sent.', 'View order', '/account/orders/order-10491'],
@@ -141,6 +141,7 @@ describe('what has to be sorted out first (1067:7981)', () => {
       ['We owe you £20', [], 'Please contact us first', 'Contact us', '/contact'],
       ['A refund is on its way to you', [], 'You can close your account once it’s gone through.', 'Contact us', '/contact'],
       ['A payment is still going through', [], 'You can close your account once it’s finished. Please try again in a few minutes.', 'Contact us', '/contact'],
+      ['We need to check a payment with you', [], 'Please contact us first', 'Contact us', '/contact'],
     ])
     const booking = (bookingId: string) => ({ bookingId, name: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00' })
     const membership = (membershipId: string, name: string) => ({ membershipId, name })

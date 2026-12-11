@@ -38,7 +38,7 @@ import { ACCOUNT_CLOSE_WORDS as WORDS, DATA_FILE_WORDS as FILE } from './close-w
 import { dataHeldOn, type HeldData } from './data-export'
 import { mendEmailAtSignIn, syncCustomerEmail } from './email-change'
 
-// Briefs W92o (WQ244; Q-A9) and W92o2 (WQ254): Download my data, through GET and POST /api/v1/customer/export on the
+// Briefs W92o (WQ244; Q-A8) and W92o2 (WQ254): Download my data, through GET and POST /api/v1/customer/export on the
 // replay's live schema (migration 047 in it):
 //  - the ask: one copy an hour, to the account's own address and nowhere else, once for one press, behind its switch and
 //    the limiter;

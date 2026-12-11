@@ -389,21 +389,24 @@ describe('the scheduled handler', () => {
     expect((await database.pg.query('SELECT id FROM auth.users WHERE id = $1', [login])).rows).toEqual([])
     await database.pg.exec('SET ROLE paddock_worker')
     expect([stripe.cardsOf('cus_w92o_scheduled'), stripe.customerState('cus_w92o_scheduled')]).toEqual([[], expect.objectContaining({ name: '', email: '' })])
-    expect(seen.logged.slice(1)).toEqual([{ event: 'closed_accounts.run', requestId: 'reconcile-2026-12-11T09:05:00.000Z', logins: [customerId], anonymised: [customerId], waiting: [], failed: [] }])
+    expect(seen.logged.slice(1)).toEqual([{ event: 'closed_accounts.run', requestId: 'reconcile-2026-12-11T09:05:00.000Z', logins: [customerId], anonymised: [customerId], waiting: [], addresses: [], failed: [] }])
     expect(JSON.stringify(seen.logged)).not.toContain('cleo@example.com')
   })
 
-  it('W92o: a step that throws is logged and never stops the run; one account that failed is a line, one that only waits is not', async () => {
+  it('W92o: a step that throws is logged and never stops the run; one account that failed is a line, one that only waits is not; W92o3: one whose old addresses went is', async () => {
     const seen = depsFor(new FakeStripe())
     const broken = await runScheduledReconcile(env, 0, { ...seen.deps, closedAccounts: async () => Promise.reject(new Error('the step broke')) })
     expect(broken).toMatchObject({ checked: 0, left: 0 })
     expect(seen.closed()).toBe(1)
-    const waits: ClosedAccountsResult = { logins: [], anonymised: [], waiting: [{ customerId: 'c1', why: 'owed_to_you' }], failed: [] }
+    const waits: ClosedAccountsResult = { logins: [], anonymised: [], waiting: [{ customerId: 'c1', why: 'owed_to_you' }], addresses: [], failed: [] }
     await runScheduledReconcile(env, 0, { ...seen.deps, closedAccounts: async () => waits })
     await runScheduledReconcile(env, 0, { ...seen.deps, closedAccounts: async () => ({ ...waits, failed: [{ customerId: 'c2', what: 'login', error: 'Error: no' }] }) })
+    await runScheduledReconcile(env, 0, { ...seen.deps, closedAccounts: async () => ({ ...waits, addresses: ['c3'] }) })
+    const line = { event: 'closed_accounts.run', requestId: 'reconcile-1970-01-01T00:00:00.000Z', ...waits }
     expect(seen.logged.filter((entry) => String(entry['event']).startsWith('closed_accounts'))).toEqual([
       { event: 'closed_accounts.failed', requestId: 'reconcile-1970-01-01T00:00:00.000Z', error: 'Error: the step broke' },
-      { event: 'closed_accounts.run', requestId: 'reconcile-1970-01-01T00:00:00.000Z', logins: [], anonymised: [], waiting: [{ customerId: 'c1', why: 'owed_to_you' }], failed: [{ customerId: 'c2', what: 'login', error: 'Error: no' }] },
+      { ...line, failed: [{ customerId: 'c2', what: 'login', error: 'Error: no' }] },
+      { ...line, addresses: ['c3'] },
     ])
   })
 

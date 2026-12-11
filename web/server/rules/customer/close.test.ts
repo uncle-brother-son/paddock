@@ -40,6 +40,7 @@ import {
   SOAP_ORDER,
   type Prepare,
 } from '@/server/rules/testing/close-account'
+import { callEventOff, paidAfterTheEnd } from '@/server/rules/testing/close-unsettled'
 import { insert } from '@/server/rules/testing/database'
 import { ID, MO_SUBSCRIPTION, whileFailing } from '@/server/rules/testing/replay/scenarios'
 import { startReplay, type ReplayEnvironment, type ScenarioContext } from '@/server/rules/testing/sweep/run'
@@ -566,6 +567,15 @@ const CAME_UP: Array<[what: string, kinds: string[], comesUp: (context: Scenario
     },
   ],
   ['a payment of theirs still being taken', ['payment_open'], async (context) => db.query("UPDATE orders SET payment_status = 'pending' WHERE id = $1", [(await desk(context, SOAP_ORDER)).orderId])],
+  [
+    'W92o3 (S4): an event of theirs called off, their place not refunded yet',
+    ['refund_open'],
+    async (context) => {
+      await desk(context, PLACE_IN_FULL)
+      await callEventOff(db)
+    },
+  ],
+  ['W92o3 (S5): a payment of theirs that staff have to check with them', ['payment_to_check'], () => paidAfterTheEnd(db)],
 ]
 
 describe('POST /api/v1/customer/close: something to sort out first, asked again by the press (R5)', () => {
