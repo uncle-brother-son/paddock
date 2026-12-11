@@ -17,16 +17,17 @@
 --   * customers has four more columns, all empty for every customer there is:
 --     - `closed_at`: when the customer closed their account. The row itself is never deleted: bookings, memberships and
 --       passes go with a deleted customer (their keys cascade), and orders, payments and signed waivers must be kept;
---     - `closed_email`: the email the account had, kept for its last receipts until it is anonymised. `email` (never empty,
---       and one a customer) is given `closed-<the customer's id>@closed.invalid` at the close, an address nothing can ever
---       be sent to, so the real one is free for a new account straight away;
+--     - `closed_email`: the email the account had, kept until it is anonymised. `email` (never empty, and one a customer) is
+--       given `closed-<the customer's id>@closed.invalid` at the close, an address nothing can ever be sent to, so the real
+--       one is free for a new account straight away;
 --     - `closed_auth_user_id`: the Supabase login still to remove. It empties itself once that login is gone, whoever
 --       removed it, so what is left to do is every row where it isn't empty;
---     - `anonymised_at`: when the name and `closed_email` were taken away: once the last membership payment has been
---       taken, or straight away when none is left.
---     Example: Bob closes his account on 1 November with one more payment of £45.00 to make on 12 November. His row keeps
---     his name, and `closed_email` his email, until that payment has been taken; then the row reads "Closed account", with
---     no email, and his bookings, orders and waivers stay on it.
+--     - `anonymised_at`: when the name and `closed_email` were taken away: as a rule within minutes of the close, once the
+--       email that says it is closed has gone. An account is closed only once every membership on it has ended and nothing
+--       is owed either way (WQ253, WQ243), so no payment is ever taken after it.
+--     Example: Bob's membership ends on 12 December and he closes his account on the 13th. His row keeps his name, and
+--     `closed_email` his email, for the few minutes until he has been emailed; then the row reads "Closed account", with no
+--     email, and his bookings, orders and waivers stay on it.
 --   * customers_closed_check holds the four to each other: an open account has none of the other three; a closed one is
 --     never linked to a login (so every customer route answers "not linked"); an anonymised one keeps no email. To open an
 --     account again by hand, empty all four in one statement.
@@ -96,10 +97,10 @@
 --     schedule tries each again every 5 minutes, so one here means Supabase's side refuses it: read the Worker's log):
 --         SELECT count(*) AS logins_left FROM public.customers WHERE closed_auth_user_id IS NOT NULL AND closed_at < now() - interval '1 hour';
 --     -> 0
---   * standing, once `customer_close` is on: closed accounts that still hold a name 90 days after the close (the last
---     membership payment of any plan is taken well before then, so something is in the way that needs a person: a payment
---     that failed, money owed to them, a booking made at the desk since):
---         SELECT count(*) AS names_left FROM public.customers WHERE closed_at < now() - interval '90 days' AND anonymised_at IS NULL;
+--   * standing, once `customer_close` is on: closed accounts that still hold a name 7 days after the close (it goes within
+--     minutes, so something is in the way that a person should look at: a booking or a membership staff put on the account
+--     since, money owed to them, or no clear answer from Stripe, which the Worker's log names every 5 minutes):
+--         SELECT count(*) AS names_left FROM public.customers WHERE closed_at < now() - interval '7 days' AND anonymised_at IS NULL;
 --     -> 0
 --   * standing, once `customer_close` is on: the three kinds' emails owed and due, and those given up (each should be 0
 --     most of the time; a given-up one is on the staff Orders page's stuck list):
@@ -116,9 +117,9 @@ ALTER TABLE public.customers ADD CONSTRAINT customers_closed_check CHECK ((close
 ALTER TABLE public.customers ADD CONSTRAINT customers_closed_auth_user_id_fkey FOREIGN KEY (closed_auth_user_id) REFERENCES auth.users (id) ON DELETE SET NULL;
 CREATE INDEX customers_closed_auth_user_id_idx ON public.customers (closed_auth_user_id) WHERE closed_auth_user_id IS NOT NULL;
 COMMENT ON COLUMN public.customers.closed_at IS 'When the customer closed their account on the website (W92o); empty while it is open. A closed row is never deleted and never linked to a login.';
-COMMENT ON COLUMN public.customers.closed_email IS 'The email a closed account had, kept for its last receipts until anonymised_at; `email` then holds closed-<id>@closed.invalid, so the real one is free for a new account.';
+COMMENT ON COLUMN public.customers.closed_email IS 'The email a closed account had, kept until anonymised_at; `email` then holds closed-<id>@closed.invalid, so the real one is free for a new account.';
 COMMENT ON COLUMN public.customers.closed_auth_user_id IS 'The Supabase login of a closed account that is still to be removed (remove_closed_customer_login); empties itself once that login is gone.';
-COMMENT ON COLUMN public.customers.anonymised_at IS 'When a closed account''s name and closed_email were taken away: once its last membership payment has been taken, or straight away when none is left.';
+COMMENT ON COLUMN public.customers.anonymised_at IS 'When a closed account''s name and closed_email were taken away: within minutes of the close, unless something has been put on it since or is owed on it.';
 
 CREATE TABLE public.account_close_codes (
   id uuid DEFAULT gen_random_uuid() NOT NULL PRIMARY KEY,
