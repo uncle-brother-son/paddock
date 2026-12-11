@@ -22,7 +22,7 @@
 //    figures, kept on the row); guest_booking_moved: each guest told the new time, nothing of the money. Only while the
 //    booking is still where that move took it. booking_confirmed (WQ247): a Payment needed booking its customer paid for.
 //  - W92o: account_close_code: the six digits a customer closes their account with, only while they still work;
-//    account_closed: what closing it did to their memberships and passes, to the address the account had (both kept on the
+//    account_closed: the account is closed, with the pass sessions lost, to the address the account had (both kept on the
 //    row); data_export (WQ244): the copy of their data, two files made now from the database (customer/data-export.ts).
 //    Nothing goes to the address a closed record is left with (`TO_NOBODY`).
 // A link's token is signed as at the row's own time, so every try makes the same email (Resend's key refuses a
@@ -243,21 +243,17 @@ export const GENERIC_WORDS = {
     notYou: 'If this wasn’t you:',
     staysOpen: 'Don’t share this code with anyone. Your account stays open unless it’s used.',
   },
-  /** W92o: the account is closed. A membership's end and its last payments are said as its own cancel's email says them (`membershipCancel`). */
+  /** W92o: the account is closed. Nothing of a membership: one has to have ended first (WQ253). */
   accountClosed: {
     subject: 'Your account is closed',
     title: 'Your account is closed',
     intro: (name: string) => `Hi ${name}, your account at The Paddock Wellness Club is closed. You can no longer sign in to it.`,
-    yourMembership: 'Your membership:',
-    yourMemberships: 'Your memberships:',
-    endsOn: (plan: string, day: string) => `Your ${plan} membership ends on ${day}.`,
     yourPass: 'Your pass:',
     yourPasses: 'Your passes:',
     sessionsLost: (count: number, pass: string) => `The ${count === 1 ? '1 session' : `${count} sessions`} left on your ${pass} pass can no longer be used.`,
     whatWeKeep: 'What we keep:',
     /** The Close account page's sentence (Figma 1067:8100). */
     records: 'We keep records of past orders, payments and signed waivers because the law requires it, but they won’t be linked to your name.',
-    keptUntil: (day: string) => `We keep your name, email and saved card only until your last membership payment on ${day}.`,
     removedNow: 'We’re removing your name, email and saved card now.',
     comingBack: 'Changed your mind?',
     welcomeBack: 'You’re always welcome back. You can create a new account any time.',
@@ -968,13 +964,6 @@ const daysLine = (days: readonly string[]): string => {
   return lines.length > 1 ? `${lines.slice(0, -1).join(', ')} and ${lines.at(-1) ?? ''}` : (lines[0] ?? '')
 }
 
-/** The payments still to take before a membership ends: how many, how much and when; or that there are none. */
-const paymentsLeftLine = (payments: ReadonlyArray<{ on: string; amount: string }>): string => {
-  const words = GENERIC_WORDS.membershipCancel
-  const [first] = payments
-  return first ? words.paymentsLeft(payments.length, pounds(first.amount), daysLine(payments.map((payment) => payment.on))) : words.noMorePayments
-}
-
 /**
  * W92g: a cancel date for this membership is still with Stripe: a step W40 left (memberships/left.ts) that hasn't closed,
  * whether its press may still be sending it, the automatic check has it, or Stripe refused it and it waits for a person.
@@ -1000,6 +989,7 @@ async function membershipCancelScheduled(db: Queryable, row: OutboxRow, config: 
   const words = GENERIC_WORDS.membershipCancel
   const endsOn = yearDayLine(facts.endsOn)
   const intro = words.endingIntro(greeting(m.first_name), m.name, endsOn)
+  const first = facts.payments[0]
   const props: GenericEmailProps = {
     site: config.site,
     preview: intro,
@@ -1009,7 +999,7 @@ async function membershipCancelScheduled(db: Queryable, row: OutboxRow, config: 
       {
         label: words.whatHappensNow,
         lines: [
-          paymentsLeftLine(facts.payments),
+          first ? words.paymentsLeft(facts.payments.length, pounds(first.amount), daysLine(facts.payments.map((payment) => payment.on))) : words.noMorePayments,
           words.creditsUntil,
           words.bookingsFrom(dayMonthLine(facts.endsOn)),
           words.changeYourMind,
@@ -1225,8 +1215,8 @@ async function accountCloseCode(db: Queryable, row: OutboxRow, config: EmailConf
 }
 
 /**
- * W92o: the account is closed. The address and what the close did are the row's own (the record has neither now); the first
- * name is still the record's: an email owed is one of the things its name waits for (customer/closed-accounts.ts).
+ * W92o: the account is closed. The address and the passes lost are the row's own (the record has the address no more); the
+ * first name is still the record's: an email owed is one of the things its name waits for (customer/closed-accounts.ts).
  */
 async function accountClosed(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
   const facts = row.details.closed
@@ -1236,23 +1226,15 @@ async function accountClosed(db: Queryable, row: OutboxRow, config: EmailConfig)
   if (!customer.closed) return { kind: 'skip', reason: 'not_closed' }
   const words = GENERIC_WORDS.accountClosed
   const intro = words.intro(greeting(customer.first_name))
-  const { memberships, passes, detailsKeptUntil } = facts
+  const { passes } = facts
   const props: GenericEmailProps = {
     site: config.site,
     preview: intro,
     title: words.title,
     paragraphs: [intro],
     sections: [
-      ...(memberships.length > 0
-        ? [
-            {
-              label: memberships.length === 1 ? words.yourMembership : words.yourMemberships,
-              lines: memberships.flatMap((m) => [words.endsOn(m.name, yearDayLine(m.endsOn)), paymentsLeftLine(m.paymentsLeft)]),
-            },
-          ]
-        : []),
       ...(passes.length > 0 ? [{ label: passes.length === 1 ? words.yourPass : words.yourPasses, lines: passes.map((pass) => words.sessionsLost(pass.sessionsLeft, pass.name)) }] : []),
-      { label: words.whatWeKeep, lines: [words.records, detailsKeptUntil ? words.keptUntil(yearDayLine(detailsKeptUntil)) : words.removedNow] },
+      { label: words.whatWeKeep, lines: [words.records, words.removedNow] },
       { label: words.comingBack, lines: [words.welcomeBack, words.notYou] },
     ],
     help: false,
@@ -1304,7 +1286,7 @@ const TO_NOBODY = '@closed.invalid'
 
 /**
  * The row's email as things are now: made, nothing to send, or a fault. A database fault throws (the drain counts the try).
- * W92o: nothing goes to a closed account's made-up address (staff cancelling a membership left on one, say, owes one).
+ * W92o: nothing goes to a closed account's made-up address (staff cancelling a membership they sold it since, say, owes one).
  */
 export async function composeEmail(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
   const made = await madeEmail(db, row, config)

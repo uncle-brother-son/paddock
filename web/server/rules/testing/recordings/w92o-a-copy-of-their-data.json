@@ -6,7 +6,8 @@
         "askedAt": "<time>",
         "sent": false
       },
-      "againAt": "<time>"
+      "againAt": "<time>",
+      "waitUntil": null
     },
     {
       "claimed": 1,
@@ -42,7 +43,8 @@
         "askedAt": "<time>",
         "sent": false
       },
-      "againAt": "<time>"
+      "againAt": "<time>",
+      "waitUntil": null
     },
     {
       "claimed": 1,
@@ -81,7 +83,8 @@
                 "sent": false,
                 "askedAt": "<time>"
               },
-              "againAt": "<time>"
+              "againAt": "<time>",
+              "waitUntil": null
             },
             "requestId": "gone#2"
           },
@@ -125,7 +128,8 @@
                 "sent": false,
                 "askedAt": "<time>"
               },
-              "againAt": "<time>"
+              "againAt": "<time>",
+              "waitUntil": null
             },
             "requestId": "gone#6"
           },

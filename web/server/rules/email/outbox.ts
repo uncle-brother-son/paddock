@@ -27,9 +27,9 @@
 //    change-emails.ts (not here, for the same reason) in the transaction that makes the change: the press's own, or the
 //    payment's finish. Migration 046 lets the table hold the three.
 //  - W92o (L-A9, L-A12, WQ244): a customer closing their account is owed the code they ask for (`account_close_code`) and,
-//    once it is closed, `account_closed` (to the address the account had, which the record no longer has, with what the
-//    close did to their memberships and passes in `details.closed`); one who asks for a copy of their data is owed
-//    `data_export`. Written by close-emails.ts. Migration 047 lets the table hold the three.
+//    once it is closed, `account_closed` (to the address the account had, which the record no longer has, with the passes
+//    whose sessions were lost in `details.closed`); one who asks for a copy of their data is owed `data_export`. Written
+//    by close-emails.ts. Migration 047 lets the table hold the three.
 // Staff orders owe nothing here (WQ137 is the website's checkout emails), so no staff recording moves. A staff cancel
 // owes nothing either: only the customer's own cancel online (W92g: and their own membership's cancel or keep; W92lmn:
 // and their own changes to a booking).
@@ -106,8 +106,8 @@ export interface OutboxRow {
    * Resend may hold this row's key from an email it did send. `cancel` (W92f): what a customer's cancel online gave back.
    * `membership` (W92g): what a customer's own Cancel membership set. `emailChange` (W92j): the address the customer's
    * email was changed to. `move` (W92lmn): where a customer's own move took the booking, and what it cost or gave back.
-   * `confirmed` (W92lmn): what they paid for a Payment needed booking. `closed` (W92o): what closing their account did to
-   * their memberships and passes.
+   * `confirmed` (W92lmn): what they paid for a Payment needed booking. `closed` (W92o): the passes whose sessions were lost
+   * when they closed their account.
    */
   details: {
     row?: WaiverRowKind

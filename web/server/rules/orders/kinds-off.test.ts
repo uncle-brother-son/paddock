@@ -104,14 +104,13 @@ describe('every switch kind off refuses or pauses (W68, H5)', () => {
       // W92h: the website's card presses need the desk's card_moves too (the same rule and card steps), so they stop with it.
       // W92i: the website's payment of a failed renewal needs the desk's payment_retries too (the same rule and record).
       // W92k: a booking change paid for in the browser needs the desk's booking_changes too (the same three rules).
-      // W92o: closing an account ends its memberships in Stripe, so it needs staff's membership_changes too.
+      // W92o2: closing an account (W92o) stands on its own kind alone: a membership ends before it, never in it (WQ253).
       const needsIt =
         (other === 'website_flows' && kind === 'booking_changes') ||
         (other === 'reader_flows' && (kind === 'booking_changes' || kind === 'reader')) ||
         (other === 'customer_memberships' && kind === 'membership_changes') ||
         (other === 'customer_cards' && kind === 'card_moves') ||
-        (other === 'customer_payments' && kind === 'payment_retries') ||
-        (other === 'customer_close' && kind === 'membership_changes')
+        (other === 'customer_payments' && kind === 'payment_retries')
       expect(await GATES[other](others), `${other} with ${kind} off`).toBe(needsIt ? EXPECTED[other] : null)
     }
   })

@@ -764,14 +764,7 @@ describe('the pages’ own files', () => {
   })
 
   it('W92o: what a close sends is made in one place, from the Worker’s quote alone (Q18), and only Close my account closes; the last page is the shell’s, shown before the sign-out', () => {
-    expect(code('lib/account/close.ts').match(/confirmed: \{[\s\S]*?\n {4}\}/g)).toEqual([
-      [
-        'confirmed: {',
-        '      memberships: memberships.map(({ membershipId, endsOn, paymentsLeft }) => ({ membershipId, endsOn, paymentsLeft })),',
-        '      passes: passes.map(({ passId, sessionsLeft }) => ({ passId, sessionsLeft })),',
-        '    }',
-      ].join('\n'),
-    ])
+    expect(code('lib/account/close.ts').match(/confirmed: \{[^\n]+/g)).toEqual(['confirmed: { passes: passes.map(({ passId, sessionsLeft }) => ({ passId, sessionsLeft })) },'])
     const page = code('components/account/AccountClose.tsx')
     expect(page.match(/confirmed: [\w.]+/g)).toEqual(['confirmed: view.confirmed'])
     expect(PAGES.filter((file) => /\bwrites\.close\(/.test(code(file)))).toEqual(['components/account/AccountClose.tsx'])

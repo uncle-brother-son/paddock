@@ -104,9 +104,9 @@ const billingOf = (facts: MembershipFacts): CustomerMembershipCancelQuote['billi
 
 /**
  * Monthly: the minimum term, complete once a cancel would end at the next renewal (the Membership page's rule: W40's end
- * day, Q33's term; the moment it ends at is Stripe's, `endOf`). W92o: closing the account says it the same way.
+ * day, Q33's term; the moment it ends at is Stripe's, `endOf`).
  */
-export function minimumTermOf(facts: MembershipFacts): CustomerMembershipCancelQuote['minimumTerm'] {
+function minimumTermOf(facts: MembershipFacts): CustomerMembershipCancelQuote['minimumTerm'] {
   if (billingOf(facts) === 'yearly') return null
   const next = facts.next_renewal_date
   return { months: MINIMUM_TERM_MONTHS, complete: next !== null && membershipEnd({ startDate: facts.start_date, nextRenewalDate: next, billingFrequency: facts.billing_frequency }).endDate === next }
@@ -115,9 +115,9 @@ export function minimumTermOf(facts: MembershipFacts): CustomerMembershipCancelQ
 /**
  * The figures a cancel of these facts gives (R7: the quote's and the press's alike): the day it ends, and each renewal
  * still to take before then at the plan's price for the billing (the Membership page's next payment). W92fg-s3: the
- * renewals are the end's own (`CancelEnd.paymentDays`: Stripe's, with a subscription). W92o: and closing the account's.
+ * renewals are the end's own (`CancelEnd.paymentDays`: Stripe's, with a subscription).
  */
-export function figuresOf(facts: CancellableFacts, end: CancelEnd): CustomerMembershipCancelFigures {
+function figuresOf(facts: CancellableFacts, end: CancelEnd): CustomerMembershipCancelFigures {
   const days = end.paymentDays
   const price = facts.price
   if (days.length > 0 && price === null) throw new Error(`Membership ${facts.id} has payments left and its plan has no price for its billing.`)

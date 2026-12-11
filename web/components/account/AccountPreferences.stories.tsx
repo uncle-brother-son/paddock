@@ -12,7 +12,7 @@ import type { AccountWrite, AccountWrites } from '@/lib/account/writes'
 import { AccountPreferences } from './AccountPreferences'
 import { AccountShell } from './AccountShell'
 import { answered } from './sample-bookings'
-import { CLOSE_OFF, COPY_ASKED, COPY_SENT, COPY_SENT_LONG_AGO, COPY_TOO_SOON, NO_COPY_YET } from './sample-close'
+import { CLOSE_OFF, COPY_ASKED, COPY_EMAIL_CHANGED, COPY_SENT, COPY_SENT_LONG_AGO, COPY_TOO_SOON, COPY_WAITS, NO_COPY_YET } from './sample-close'
 import { NO_WRITES, SWITCHED_OFF } from './sample-writes'
 
 // W92e: the account's Preferences (Figma 02 Designs - Stage 1, Light: 1062:8110, on a phone 1086:13060) inside the
@@ -93,6 +93,7 @@ const buttonsOf = (canvasElement: HTMLElement): HTMLElement => canvasElement.que
 const ASKED = 'We’ll email a copy of your data to bob@gmail.com in a few minutes'
 const ON_ITS_WAY = 'We’re putting your copy together. We’ll email it to bob@gmail.com in a few minutes.'
 const GONE = 'We’ve emailed you a copy of your data. You can ask for another after 10:00.'
+const WAIT = 'For your security, you can do this from 17 November 2026, 7 days after your email address was changed.'
 
 const box = (element: Element): DOMRect => element.getBoundingClientRect()
 const gap = (above: Element, below: Element): number => Math.round(box(below).top - box(above).bottom)
@@ -143,7 +144,7 @@ export const Preferences: Story = {
     await expect([gap(save, yourData), gap(yourData, words), gap(words, buttons)]).toEqual([64, 16, 16])
     await expect([getComputedStyle(yourData).fontSize, getComputedStyle(words).fontSize, words.querySelectorAll('br').length]).toEqual(['12px', '12px', 1])
     await expect(words).toHaveTextContent(
-      'Download a copy of the details, bookings and orders we hold for you, or close your account.Closing your account cancels any membership at the end of its term, and unused pass sessions are lost. Any upcoming bookings and store credit need to be sorted first.'
+      'Download a copy of the details, bookings and orders we hold for you, or close your account.You can close your account once any membership has ended, and unused pass sessions are lost. Any upcoming bookings and store credit need to be sorted first.'
     )
     const [copy, close] = [await download(canvasElement), canvas.getByRole('link', { name: 'Close my account' })]
     await expect([Math.round(box(close).left - box(copy).right), Math.round(box(close).top - box(copy).top), close.getAttribute('href')]).toEqual([8, 0, '/account/close'])
@@ -349,6 +350,49 @@ export const DataNoAnswer: Story = {
     await expect(await canvas.findByRole('status')).toHaveTextContent(ASKED)
     const [first, again] = ASK_FOR_COPY.mock.calls
     await expect(again?.[1]).toBe(first?.[1])
+  },
+}
+
+/**
+ * WQ254: the email was changed less than seven days ago: the day a copy can be asked for, and the account closed, under the
+ * two buttons before either is pressed. Download my data pressed: the same words, the Worker's, in the toast.
+ */
+export const DataEmailChanged: Story = {
+  name: 'Your data, seven days after a change of email (not drawn)',
+  ...shown(page(PREFERENCES, WITH_DATA)),
+  beforeEach: withData({ state: [{ kind: 'done', answer: COPY_WAITS }], press: [COPY_EMAIL_CHANGED] }),
+  play: async ({ canvas, canvasElement }) => {
+    await waitFor(() => expect(noteOf(canvasElement)).toHaveTextContent(WAIT))
+    await expect(gap(buttonsOf(canvasElement), noteOf(canvasElement) as HTMLElement)).toBe(16)
+    await userEvent.click(await download(canvasElement))
+    await expect(await canvas.findByRole('alert')).toHaveTextContent(WAIT)
+    await expect(noteOf(canvasElement)).toHaveTextContent(WAIT)
+  },
+}
+
+/** On a phone, the note under the buttons. */
+export const DataEmailChangedMobile: Story = {
+  name: 'Your data, seven days after a change of email (not drawn), on a phone',
+  ...shown(page(PREFERENCES, WITH_DATA), 'mobile'),
+  beforeEach: withData({ state: [{ kind: 'done', answer: COPY_WAITS }] }),
+  play: async ({ canvasElement }) => {
+    await waitFor(() => expect(noteOf(canvasElement)).toHaveTextContent(WAIT))
+    await expect(gap(buttonsOf(canvasElement), noteOf(canvasElement) as HTMLElement)).toBe(16)
+    await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
+  },
+}
+
+/** WQ254: changed on another device since the page was read: the press finds out, and the page then says it too. */
+export const DataEmailChangedSince: Story = {
+  name: 'Your data, the email changed since (not drawn)',
+  ...shown(page(PREFERENCES, WITH_DATA)),
+  beforeEach: withData({ state: [{ kind: 'done', answer: NO_COPY_YET }, { kind: 'done', answer: COPY_WAITS }], press: [COPY_EMAIL_CHANGED] }),
+  play: async ({ canvas, canvasElement }) => {
+    await waitFor(() => expect(COPY_STATE).toHaveBeenCalledTimes(1))
+    await expect(noteOf(canvasElement)).toBeNull()
+    await userEvent.click(await download(canvasElement))
+    await expect(await canvas.findByRole('alert')).toHaveTextContent(WAIT)
+    await waitFor(() => expect(noteOf(canvasElement)).toHaveTextContent(WAIT))
   },
 }
 

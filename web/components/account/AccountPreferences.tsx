@@ -102,8 +102,8 @@ function PreferencesSection({ start, token, writes, show }: { start: CustomerPre
  * within minutes (WQ244): a press with its key and nothing in its body. Close my account goes to its own page. Figma
  * draws the button only (G3). Not drawn: "We'll email a copy ..." in the page's toast once asked for; under the buttons,
  * 16px down in Copy 12 Text/Muted Primary, that the copy is on its way, then that it has gone and when another can be
- * asked for (one an hour); asked for sooner, the Worker's words in the toast. A read that fails leaves that note out: the
- * button still asks.
+ * asked for (one an hour), or, for seven days after a change of their email, the day one can be (WQ254); asked for sooner,
+ * the Worker's words in the toast. A read that fails leaves that note out: the button still asks.
  */
 function YourDataSection({ token, writes, show }: { token: Token; writes: AccountWrites; show: Show }) {
   const account = useAccount()
@@ -123,7 +123,7 @@ function YourDataSection({ token, writes, show }: { token: Token; writes: Accoun
       show({ tone: 'success', words: ACCOUNT_CLOSE_COPY.copyAsked(email) })
       return
     }
-    // Asked for already, here or on another device: where that copy has got to.
+    // Asked for already, or the email changed, here or on another device: how things now stand.
     if (result.kind === 'refused') {
       setAsked(null)
       refresh()

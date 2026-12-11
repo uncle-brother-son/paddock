@@ -16,6 +16,7 @@ import { AccountShell } from './AccountShell'
 import {
   blockedBy,
   CLOSE_BLOCKERS,
+  CLOSE_EMAIL_CHANGED,
   CLOSE_FIGURES_CHANGED,
   CLOSE_MONEY_BLOCKERS,
   CLOSE_NOW_BLOCKED,
@@ -23,9 +24,8 @@ import {
   CLOSE_QUOTE,
   CLOSE_QUOTE_BLOCKED,
   CLOSE_QUOTE_NOTHING,
-  CLOSE_QUOTE_PAID_UP,
-  CLOSE_QUOTE_PASS,
   CLOSE_QUOTE_SEVERAL,
+  CLOSE_QUOTE_WAITS,
   CLOSE_TRY_AGAIN,
   CLOSED,
   CODE_EXPIRED,
@@ -33,11 +33,16 @@ import {
   CODE_TOO_SOON,
   CODE_WRONG,
   CODES_ALL_SENT,
+  MEMBERSHIP_ENDING,
+  MEMBERSHIP_PAST_ITS_END,
+  MEMBERSHIP_RENEWING,
 } from './sample-close'
 
 // W92o: Close my account (Figma 02 Designs - Stage 1, Light: something to sort out first 1067:7981, on a phone
 // 1086:13564; what closing does 1067:8100, 1086:13791; enter code 1086:13933, 1086:14140; the account closed 1067:8329,
 // 1086:14302), inside the account's layout at its own address, with Figma's customer (components/account/sample-close.ts).
+// W92o2: less what Figma draws about a membership after the list, as one is in the way until it has ended (WQ253); and
+// the seven days after a change of email (WQ254), which it doesn't draw.
 // The Worker's three answers are the story's own, at once unless it says; who is signed in is the frame's, as on the site:
 // the close signs Bob out. The words are the lead's drafts where Figma has none (lib/account/words.ts).
 
@@ -272,10 +277,7 @@ export const BlockedMobile: Story = {
   },
 }
 
-/**
- * Not drawn (G12, WQ243): money owed either way, an order still to be sent, a membership that can't be cancelled just
- * now (the Worker's words), and what is still on its way.
- */
+/** Not drawn (G12, WQ243, WQ253): money owed either way, an order still to be sent, two memberships, and what is still on its way. */
 export const BlockedMoney: Story = {
   name: 'Money owed first (not drawn)',
   ...DESKTOP,
@@ -286,7 +288,8 @@ export const BlockedMoney: Story = {
       ['Payment needed', 'Pay for it or cancel it first', 'View booking'],
       ['Shop order not yet sent', 'You can close your account once it’s been sent.', 'View order'],
       ['Membership payment failed', 'Pay it or get in touch first', 'View membership'],
-      ['Your All-Access - Unlimited membership', 'Your payment date is being changed just now. Please try again in a few minutes.', 'View membership'],
+      ['Your Core - 4 Sessions membership', 'Cancel your membership first, then you can close your account once it has ended.', 'View membership'],
+      ['Your All-Access - Unlimited membership', 'Your membership ends on 12 December 2026. You can close your account after that.', 'View membership'],
       ['We owe you £20', 'Please contact us first', 'Contact us'],
       ['A refund is on its way to you', 'You can close your account once it’s gone through.', 'Contact us'],
       ['A payment is still going through', 'You can close your account once it’s finished. Please try again in a few minutes.', 'Contact us'],
@@ -315,31 +318,122 @@ export const BlockedOne: Story = {
   },
 }
 
+/** A membership's row: its title, what it says, and where its button goes. */
+const theRow = (page: HTMLElement): (string | null | undefined)[] => {
+  const row = part(page, '[data-close-blocker]')
+  const link = within(row).getByRole('link')
+  return [row.querySelector('h2')?.textContent, ...[...row.querySelectorAll('p')].map((words) => words.textContent), link.textContent, link.getAttribute('href')]
+}
+
+/** Not drawn (WQ253): a membership still renewing: it is cancelled first, on its own page, and the account closed once it has ended. */
+export const BlockedMembership: Story = {
+  name: 'A membership to cancel first (not drawn)',
+  ...DESKTOP,
+  beforeEach: fresh({ quote: [done(blockedBy([MEMBERSHIP_RENEWING]))] }),
+  play: async ({ canvasElement }) => {
+    const page = await showing(canvasElement, 'blocked')
+    await expect(theRow(page)).toEqual(['Your Core - 4 Sessions membership', 'Cancel your membership first, then you can close your account once it has ended.', 'View membership', '/account/membership'])
+    const row = part(page, '[data-close-blocker]')
+    await expect(gap(part(row, 'h2'), part(row, 'p'))).toBe(16)
+    await expect(within(page).queryByRole('button')).toBeNull()
+  },
+}
+
+export const BlockedMembershipMobile: Story = {
+  name: 'A membership to cancel first (not drawn), on a phone',
+  ...PHONE,
+  beforeEach: fresh({ quote: [done(blockedBy([MEMBERSHIP_RENEWING]))] }),
+  play: async ({ canvasElement }) => {
+    await showing(canvasElement, 'blocked')
+    await noSideways()
+  },
+}
+
+/** Not drawn (WQ253): cancelled already: the day it ends. */
+export const BlockedMembershipEnding: Story = {
+  name: 'A membership still to end (not drawn)',
+  ...DESKTOP,
+  beforeEach: fresh({ quote: [done(blockedBy([MEMBERSHIP_ENDING]))] }),
+  play: async ({ canvasElement }) => {
+    const page = await showing(canvasElement, 'blocked')
+    await expect(theRow(page)).toEqual(['Your All-Access - Unlimited membership', 'Your membership ends on 12 December 2026. You can close your account after that.', 'View membership', '/account/membership'])
+  },
+}
+
+/** Not drawn (WQ253): its last day has gone by and Stripe hasn't ended it: a person has to look. */
+export const BlockedMembershipPastItsEnd: Story = {
+  name: 'A membership past its end (not drawn)',
+  ...DESKTOP,
+  beforeEach: fresh({ quote: [done(blockedBy([MEMBERSHIP_PAST_ITS_END]))] }),
+  play: async ({ canvasElement }) => {
+    const page = await showing(canvasElement, 'blocked')
+    await expect(theRow(page)).toEqual(['Your Core - 4 Sessions membership', 'Please contact us first', 'Contact us', '/contact'])
+  },
+}
+
+const WAIT = 'For your security, you can do this from 17 November 2026, 7 days after your email address was changed.'
+
+/** Not drawn (WQ254): the email was changed less than seven days ago: the day it can be closed, and nothing else to do or press. */
+export const EmailChanged: Story = {
+  name: 'Seven days after a change of email (not drawn)',
+  ...DESKTOP,
+  beforeEach: fresh({ quote: [done(CLOSE_QUOTE_WAITS)] }),
+  play: async ({ canvas, canvasElement }) => {
+    const page = await showing(canvasElement, 'blocked')
+    await expect([title(page).textContent, part(intro(page), 'p').textContent]).toEqual(['Closing your account', WAIT])
+    await expect([page.querySelector('[data-close-blockers]'), within(page).queryByRole('button')]).toEqual([null, null])
+    await expect(canvas.getByRole('link', { name: 'Back to preferences' })).toBeVisible()
+  },
+}
+
+export const EmailChangedMobile: Story = {
+  name: 'Seven days after a change of email (not drawn), on a phone',
+  ...PHONE,
+  beforeEach: fresh({ quote: [done(CLOSE_QUOTE_WAITS)] }),
+  play: async ({ canvasElement }) => {
+    await showing(canvasElement, 'blocked')
+    await noSideways()
+  },
+}
+
+/** Not drawn (WQ254): and something to sort out meanwhile: both are said, so it can be done before that day. */
+export const EmailChangedAndMore: Story = {
+  name: 'A change of email, and something to sort out (not drawn)',
+  ...DESKTOP,
+  beforeEach: fresh({ quote: [done(blockedBy(CLOSE_BLOCKERS.slice(3), '2026-11-17'))] }),
+  play: async ({ canvasElement }) => {
+    const page = await showing(canvasElement, 'blocked')
+    await expect(part(intro(page), 'p')).toHaveTextContent(`There’s one thing to sort out before you can close your account. Once it’s sorted, come back here to close your account. ${WAIT}`)
+    await expect(page.querySelectorAll('[data-close-blocker]')).toHaveLength(1)
+  },
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // What closing does
 
 /**
- * Figma's page (1067:8152): the title and its line; the panel of what becomes of the membership and the pass; What we
- * keep, its words in Copy 14; then Confirm: the tick, where the code will go, and the two buttons 8 apart. 32 between
- * the parts, 16 inside them.
+ * Figma's page (1067:8152), less its membership (WQ253): the title and its line; the panel of what becomes of the pass;
+ * What we keep, its words in Copy 14; then Confirm: the tick, where the code will go, and the two buttons 8 apart. 32
+ * between the parts, 16 inside them.
  */
 export const Confirm: Story = {
   name: 'What closing does',
   ...DESKTOP,
   play: async ({ canvasElement }) => {
     const page = await showing(canvasElement, 'confirm')
-    await expect([title(page).textContent, part(intro(page), 'p').textContent]).toEqual(['Close your account', 'What happens to your membership and passes'])
+    await expect([title(page).textContent, part(intro(page), 'p').textContent]).toEqual(['Close your account', 'What happens to your passes'])
     const [panel, keep, form] = [part(page, '[data-close-panel]'), part(page, '[data-close-keep]'), part(page, '[data-close-form="confirm"]')]
     await expect(gaps(intro(page), panel, keep, form)).toEqual([32, 32, 32])
-    const items = [...panel.children] as [HTMLElement, HTMLElement]
-    await expect([Math.round(box(items[0]).top - box(panel).top), gap(items[0], items[1]), Math.round(box(panel).bottom - box(items[1]).bottom)]).toEqual([16, 32, 16])
-    await expect(gaps(...items[0].children)).toEqual([16])
+    const [lost] = [...panel.children] as [HTMLElement]
+    await expect([panel.children.length, Math.round(box(lost).top - box(panel).top), Math.round(box(panel).bottom - box(lost).bottom)]).toEqual([1, 16, 16])
+    await expect(gaps(...lost.children)).toEqual([16])
+    await expect([...lost.children].map((words) => words.textContent)).toEqual(['You’ll lose 3 sessions on your 5 Session - All-Access pass', 'Unused pass sessions can’t be refunded or transferred.'])
     const kept = part(keep, 'p')
     await expect([gap(part(keep, 'h2'), kept), styleOf(kept)]).toEqual([16, '14px'])
     const control = part(form, '[data-checkbox-control]')
     const [note, buttons] = [part(form, ':scope > p'), part(form, '[data-close-buttons]')]
     await expect(gaps(part(form, 'h2'), control, note, buttons)).toEqual([16, 16, 16])
-    await expect(tick(page)).not.toBeChecked()
+    await expect(within(form).getByRole('checkbox', { name: 'I understand I’ll lose my remaining pass sessions.' })).not.toBeChecked()
     await expect(note).toHaveTextContent('We’ll email a 6-digit code to bob@gmail.com to confirm it’s you.')
     const [send, stay] = [press(page, 'Send code'), press(page, 'Keep my account')]
     await expect(round(box(stay).left - box(send).right, box(stay).top - box(send).top)).toEqual([8, 0])
@@ -358,9 +452,9 @@ export const ConfirmMobile: Story = {
   },
 }
 
-/** G13: no membership and no pass: no line about them, no panel and no tick. The code alone confirms it. */
+/** G13: no pass: no line about one, no panel and no tick. The code alone confirms it. */
 export const ConfirmNothing: Story = {
-  name: 'What closing does, with no membership or pass (G13)',
+  name: 'What closing does, with no pass (G13)',
   ...DESKTOP,
   beforeEach: fresh({ quote: [done(CLOSE_QUOTE_NOTHING)] }),
   play: async ({ canvas, canvasElement }) => {
@@ -371,42 +465,19 @@ export const ConfirmNothing: Story = {
     await closeWith(await showing(canvasElement, 'code'))
     const last = await closedShown(canvasElement)
     await expect(within(last).getAllByRole('heading').map((heading) => heading.textContent)).toEqual(['Your account is closed', 'Changed your mind?'])
-    await expect(CLOSE).toHaveBeenCalledWith('story-login', expect.any(String), { code: '123456', confirmed: { memberships: [], passes: [] } })
+    await expect(CLOSE).toHaveBeenCalledWith('story-login', expect.any(String), { code: '123456', confirmed: { passes: [] } })
   },
 }
 
-/** G13: a pass alone. */
-export const ConfirmPass: Story = {
-  name: 'What closing does, with a pass alone (G13)',
-  ...DESKTOP,
-  beforeEach: fresh({ quote: [done(CLOSE_QUOTE_PASS)] }),
-  play: async ({ canvas, canvasElement }) => {
-    const page = await showing(canvasElement, 'confirm')
-    await expect(part(intro(page), 'p')).toHaveTextContent('What happens to your passes')
-    await expect(canvas.getByRole('checkbox', { name: 'I understand I’ll lose my remaining pass sessions.' })).toBeVisible()
-  },
-}
-
-/** G13: a membership alone, its minimum term complete: nothing more is taken (not drawn). */
-export const ConfirmPaidUp: Story = {
-  name: 'What closing does, nothing left to pay (not drawn)',
-  ...DESKTOP,
-  beforeEach: fresh({ quote: [done(CLOSE_QUOTE_PAID_UP)] }),
-  play: async ({ canvas, canvasElement }) => {
-    const page = await showing(canvasElement, 'confirm')
-    await expect(part(page, '[data-close-panel] p')).toHaveTextContent('There are no more payments to make. Your membership ends on 25 November 2026, but you won’t be able to book online once your account is closed.')
-    await expect(canvas.getByRole('checkbox', { name: 'I understand my membership will end on 25 November 2026.' })).toBeVisible()
-  },
-}
-
-/** Not drawn: two memberships (one set to end already) and two passes. */
+/** Not drawn: two passes, 32 apart on the panel. */
 export const ConfirmSeveral: Story = {
-  name: 'What closing does, with several (not drawn)',
+  name: 'What closing does, with two passes (not drawn)',
   ...PHONE,
   beforeEach: fresh({ quote: [done(CLOSE_QUOTE_SEVERAL)] }),
   play: async ({ canvasElement }) => {
     const page = await showing(canvasElement, 'confirm')
-    await expect([...part(page, '[data-close-panel]').children]).toHaveLength(4)
+    const items = [...part(page, '[data-close-panel]').children] as HTMLElement[]
+    await expect([items.length, ...gaps(...items)]).toEqual([2, 32])
     await noSideways()
   },
 }
@@ -667,7 +738,7 @@ export const Closed: Story = {
       true,
       {
         code: '123456',
-        confirmed: { memberships: [{ membershipId: 'membership-core', endsOn: '2026-12-12', paymentsLeft: [{ on: '2026-11-12', amount: '45.00' }] }], passes: [{ passId: 'pass-all-access', sessionsLeft: 3 }] },
+        confirmed: { passes: [{ passId: 'pass-all-access', sessionsLeft: 3 }] },
       },
     ])
     await waitFor(() => expect(LOG_OUT).toHaveBeenCalledTimes(1))
@@ -679,6 +750,8 @@ export const Closed: Story = {
     const [top, panel, home] = [part(page, '[data-page-intro]'), part(page, '[data-close-panel]'), within(page).getByRole('link', { name: 'Back to home' })]
     await expect(gaps(top, panel, home)).toEqual([32, 32])
     await expect(within(top).getByText('You’ve been signed out and we’ve sent a confirmation to bob@gmail.com.')).toBeVisible()
+    // WQ253: no membership's end, last payment or receipt to speak of.
+    await expect([...panel.children].map((one) => [...one.children].map((words) => words.textContent))).toEqual([['Changed your mind?', 'You’re always welcome back. Create a new account any time.']])
     await expect([home.getAttribute('href'), getComputedStyle(home).backgroundColor]).toEqual(['/', painted(home, 'bg-surface-secondary')])
     await expect([SIGN_IN.mock.calls.length, CHECK.mock.calls.length, getRouter().push.mock.calls.length]).toEqual([0, 0, 0])
     await expect(canvas.getAllByRole('heading', { level: 1 })).toHaveLength(1)
@@ -712,7 +785,7 @@ export const ClosedNoAnswer: Story = {
     await expect(typedCode(page)).toBe('123456')
     await userEvent.click(press(page, 'Close my account'))
     const last = await closedShown(canvasElement)
-    await expect(within(last).getByText(/Your last payment of £45 is taken on 12 November 2026/)).toBeVisible()
+    await expect(within(last).getByText('You’ve been signed out and we’ve sent a confirmation to bob@gmail.com.')).toBeVisible()
     await expect(CLOSE.mock.calls[1]?.[1]).toBe(CLOSE.mock.calls[0]?.[1])
     await waitFor(() => expect(LOG_OUT).toHaveBeenCalledTimes(1))
     await expect([CHECK.mock.calls.length, SIGN_IN.mock.calls.length]).toEqual([0, 0])
@@ -781,6 +854,20 @@ export const BlockedAtThePress: Story = {
   },
 }
 
+/** WQ254: the email changed on another device since the code was sent: refused, and the page is now the day it can be closed. */
+export const EmailChangedAtThePress: Story = {
+  name: 'The email changed since (not drawn)',
+  ...DESKTOP,
+  beforeEach: fresh({ close: [CLOSE_EMAIL_CHANGED] }),
+  play: async ({ canvasElement }) => {
+    await closeWith(await codeSent(canvasElement))
+    const page = await showing(canvasElement, 'blocked')
+    await expect(part(intro(page), 'p')).toHaveTextContent(WAIT)
+    await expect(title(page)).toHaveFocus()
+    await expect([page.querySelector('[data-close-form]'), QUOTE.mock.calls.length, LOG_OUT.mock.calls.length]).toEqual([null, 1, 0])
+  },
+}
+
 /**
  * Q18: what was confirmed has changed (a session used since): refused, and the page shows the figures as they now stand,
  * from the top, to be ticked afresh, with the Worker's words over them. Send code within the minute: the last code still
@@ -794,7 +881,7 @@ export const FiguresChanged: Story = {
     await closeWith(await codeSent(canvasElement))
     const page = await showing(canvasElement, 'confirm')
     const words = within(page).getByRole('alert')
-    await expect(words).toHaveTextContent('Your membership or passes have changed since you opened this. Please check them and confirm again.')
+    await expect(words).toHaveTextContent('Your passes have changed since you opened this. Please check them and confirm again.')
     await expect(gaps(intro(page), words, part(page, '[data-close-panel]'))).toEqual([32, 32])
     await expect(canvas.getByRole('heading', { level: 2, name: 'You’ll lose 2 sessions on your 5 Session - All-Access pass' })).toBeVisible()
     await expect(title(page)).toHaveFocus()

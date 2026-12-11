@@ -62,19 +62,22 @@ function Blockers({ rows }: { rows: readonly CloseBlockerRow[] }) {
 /**
  * Close my account (W92o; Figma 02 Designs - Stage 1), inside AccountShell, at /account/close. What it shows is the
  * Worker's quote (lib/account/close.ts):
- * - something to sort out first (1067:7981, on a phone 1086:13564; money owed, either way, is not drawn: G12, WQ243):
- *   the list, each thing with the button that goes to it;
- * - what closing does (1067:8100, 1086:13791): what becomes of the membership and the passes, what we keep, then Confirm:
- *   the tick, where the code will go, Send code and Keep my account. G13: with no membership and no pass there is no
- *   panel and no tick; the code alone confirms it;
+ * - something to sort out first (1067:7981, on a phone 1086:13564; not drawn: money owed, either way (G12, WQ243), and a
+ *   membership that hasn't ended (WQ253)): the list, each thing with the button that goes to it;
+ * - the account's email changed in the last seven days (WQ254, not drawn): the day it can be closed, in the sentence under
+ *   the title, with the list, if there is one, to sort out meanwhile;
+ * - what closing does (1067:8100, 1086:13791): the pass sessions lost, what we keep, then Confirm: the tick, where the code
+ *   will go, Send code and Keep my account. G13: with no pass there is no panel and no tick; the code alone confirms it.
+ *   What Figma says there of a membership is left out: nobody who still has one gets this far;
  * - enter code (1086:13933, 1086:14140), in Confirm's place once a code has gone: the six digits, "Sent to ..." with
  *   Resend code, that it can't be undone, and Close my account. The digits are never sent by themselves: the button
  *   closes the account;
  * - the account closed (1067:8329): AccountShell's (AccountClosed), as this page goes with the sign-in.
  *
- * The close sends the code and the figures shown, as they came (Q18). If they have changed, or something has come up since
- * (a booking made at the desk), the Worker refuses, and the page shows what it now says, from the top, to be confirmed
- * afresh. A refusal of the code is under its boxes; any other is over the buttons, in the Worker's words.
+ * The close sends the code and the passes shown, as they came (Q18). If they have changed, or something has come up since
+ * (a booking made at the desk, the email changed on another device), the Worker refuses, and the page shows what it now
+ * says, from the top, to be confirmed afresh. A refusal of the code is under its boxes; any other is over the buttons, in
+ * the Worker's words.
  *
  * No answer: the account may have closed, and the page says only that it couldn't confirm it. Pressed again, a press finds
  * out: once an account has closed its login is no customer's (`notLinked`), which, after a close of this page's own with
@@ -270,7 +273,7 @@ export function AccountClose({
         </p>
       ) : null}
 
-      {view?.kind === 'blocked' ? <Blockers rows={view.rows} /> : null}
+      {view?.kind === 'blocked' && view.rows.length > 0 ? <Blockers rows={view.rows} /> : null}
 
       {view?.kind === 'confirm' ? (
         <>

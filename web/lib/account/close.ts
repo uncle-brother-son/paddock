@@ -3,7 +3,6 @@ import {
   type AccountCloseBlocker,
   type AccountCloseCodeOutput,
   type AccountCloseConfirmed,
-  type AccountCloseMembership,
   type AccountClosePass,
   type AccountCloseQuote,
   type AccountExportState,
@@ -11,7 +10,7 @@ import {
 import { dayLine, inLondon, londonDay, whenLine, yearDayLine } from '@/lib/dates'
 import { pounds } from '@/lib/shop/money'
 
-import { bookingAddress, joined, listed, orderAddress } from './bookings'
+import { bookingAddress, joined, orderAddress } from './bookings'
 import { orderItemLine } from './orders'
 import { SECTION_PAGES } from './sections'
 import { ACCOUNT_CLOSE_COPY as COPY } from './words'
@@ -19,14 +18,15 @@ import type { AccountWrite } from './writes'
 
 // W92o: Close my account (Figma 02 Designs - Stage 1: blocked 1067:7981, confirm 1067:8100, enter code 1086:13933, closed
 // 1067:8329) and Preferences' Your data, as words, from the Worker's answers (contracts/account-close.ts) and nothing
-// else. What is in the way, how each membership ends, the payments still to take and the sessions lost are all the
-// Worker's (server/rules/customer/close.ts): the page makes no sum, decides nothing, and sends back with the code what it
-// showed, as it came (Q18). What the customer doesn't have isn't said (G13).
+// else. What is in the way, from which day the account can be closed and the sessions lost are all the Worker's
+// (server/rules/customer/close-blockers.ts): the page decides nothing, and sends back with the code what it showed, as it
+// came (Q18). What the customer doesn't have isn't said (G13). W92o2 (WQ253): a membership is in the way until it has
+// ended, so the pages after the list have nothing to say about one.
 
 /** Something to sort out first: its title, what it is about, what to do, and the button that goes there. */
 export type CloseBlockerRow = { key: string; title: string; lines: string[]; note: string; link: { href: string; words: string } }
 
-/** A titled sentence: what becomes of a membership or a pass, and on the last page what was. */
+/** A titled sentence: what becomes of a pass, and on the last page how to come back. */
 export type ClosePart = { key: string; title: string; body: string }
 
 /** The last page (Figma's "Your account is closed"): drawn once the account has gone, so it is worked out before. */
@@ -37,12 +37,12 @@ export type CloseView =
   | {
       kind: 'confirm'
       title: string
-      /** G13: none for a customer with no membership and no pass. */
+      /** G13: none for a customer with no pass. */
       intro: string | null
       happens: ClosePart[]
       /** What we keep. */
       keep: string
-      /** The tick's words; G13: none, and no tick, for a customer with no membership and no pass. */
+      /** The tick's words; G13: none, and no tick, for a customer with no pass. */
       tick: string | null
       /** Where the code goes. */
       email: string
@@ -112,9 +112,12 @@ function rowsOf(blocker: AccountCloseBlocker): CloseBlockerRow[] {
       const many = blocker.memberships.length > 1
       return [{ key: blocker.kind, title: COPY.paymentFailed(many), lines: blocker.memberships.map((membership) => membership.name), note: COPY.payFirst(many), link: MEMBERSHIP }]
     }
-    case 'membership':
-      // Why it can't be cancelled just now, in the Worker's words (the Membership page's).
-      return [{ key: `membership:${blocker.membershipId}`, title: COPY.yourMembership(blocker.name), lines: [], note: blocker.message, link: MEMBERSHIP }]
+    case 'membership': {
+      // WQ253: until it has ended. One whose end day has gone by while Stripe still has it needs a person.
+      const row = { key: `membership:${blocker.membershipId}`, title: COPY.yourMembership(blocker.name), lines: [] }
+      if (blocker.state === 'past_end') return [{ ...row, note: COPY.contactUsFirst, link: CONTACT }]
+      return [{ ...row, note: blocker.endsOn !== null ? COPY.membershipEnds(yearDayLine(blocker.endsOn)) : COPY.cancelMembershipFirst, link: MEMBERSHIP }]
+    }
     case 'owed_to_you':
       return [{ key: blocker.kind, title: COPY.weOweYou(pounds(blocker.amount)), lines: [], note: COPY.contactUsFirst, link: CONTACT }]
     case 'refund_open':
@@ -125,105 +128,44 @@ function rowsOf(blocker: AccountCloseBlocker): CloseBlockerRow[] {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// What closing does
-
-/** The payments' one amount, when they are all the same (the Worker gives the plan's price for each); null when not. */
-function oneAmount(payments: AccountCloseMembership['paymentsLeft']): string | null {
-  const [first] = payments
-  return first && payments.every((payment) => payment.amount === first.amount) ? pounds(first.amount) : null
-}
-
-const daysOf = (payments: AccountCloseMembership['paymentsLeft']): string => listed(payments.map((payment) => yearDayLine(payment.on)))
-/** "£45 on 12 November 2026 and £50 on 12 December 2026". */
-const eachOf = (payments: AccountCloseMembership['paymentsLeft']): string => listed(payments.map((payment) => COPY.paymentOn(pounds(payment.amount), yearDayLine(payment.on))))
-
-function chargedWords({ inMinimumTerm, paymentsLeft }: AccountCloseMembership): string {
-  if (paymentsLeft.length === 0) return COPY.noMorePayments
-  const amount = oneAmount(paymentsLeft)
-  if (amount === null) return COPY.chargedEach(inMinimumTerm, paymentsLeft.length, eachOf(paymentsLeft))
-  return paymentsLeft.length === 1 ? COPY.chargedLast(inMinimumTerm, amount, daysOf(paymentsLeft)) : COPY.chargedSeveral(inMinimumTerm, paymentsLeft.length, amount, daysOf(paymentsLeft))
-}
-
-const membershipPart = (membership: AccountCloseMembership): ClosePart => ({
-  key: `membership:${membership.membershipId}`,
-  title: membership.cancels ? COPY.willBeCancelled(membership.name) : COPY.alreadyEnding(membership.name),
-  body: `${chargedWords(membership)} ${COPY.endsButNoBooking(yearDayLine(membership.endsOn))}`,
-})
+// What closing does, and the account closed
 
 const passPart = (pass: AccountClosePass): ClosePart => ({ key: `pass:${pass.passId}`, title: COPY.losePass(pass.sessionsLeft, pass.name), body: COPY.unusedSessions })
 
-/** The days the memberships end, each once, in the order given. */
-const endDays = (memberships: readonly AccountCloseMembership[]): string => listed([...new Set(memberships.map((membership) => yearDayLine(membership.endsOn)))])
-
-// ---------------------------------------------------------------------------------------------------------------------
-// The account closed
-
-function takenWords({ paymentsLeft, endsOn }: AccountCloseMembership): string {
-  const ends = yearDayLine(endsOn)
-  if (paymentsLeft.length === 0) return COPY.noMorePaymentsEnds(ends)
-  const amount = oneAmount(paymentsLeft)
-  if (amount === null) return COPY.lastPaymentsEach(eachOf(paymentsLeft), ends)
-  return paymentsLeft.length === 1 ? COPY.lastPaymentTaken(amount, daysOf(paymentsLeft), ends) : COPY.lastPaymentsTaken(amount, daysOf(paymentsLeft), ends)
-}
-
-/** Their name, email and card go after the last payment of them all: said under the membership that payment is for. */
-function receiptWords({ paymentsLeft }: AccountCloseMembership, keptUntil: string | null): string | null {
-  if (paymentsLeft.length === 0) return null
-  const many = paymentsLeft.length > 1
-  return paymentsLeft.some((payment) => payment.on === keptUntil) ? COPY.receiptThenRemove(many) : COPY.receiptOnly(many)
-}
-
-function closedView(quote: AccountCloseQuote): ClosedView {
-  const { memberships, detailsKeptUntil } = quote
-  const many = memberships.length > 1
-  return {
-    intro: COPY.closedIntro(quote.email),
-    parts: [
-      ...memberships.map((membership) => {
-        const receipt = receiptWords(membership, detailsKeptUntil)
-        return {
-          key: `membership:${membership.membershipId}`,
-          title: many ? COPY.yourMembership(membership.name) : COPY.yourOneMembership,
-          body: receipt ? `${takenWords(membership)} ${receipt}` : takenWords(membership),
-        }
-      }),
-      {
-        key: 'changed-your-mind',
-        title: COPY.changedYourMind,
-        body: detailsKeptUntil !== null ? COPY.welcomeBackOrKeep(yearDayLine(detailsKeptUntil), many) : COPY.welcomeBack,
-      },
-    ],
-  }
-}
+const closedView = (quote: AccountCloseQuote): ClosedView => ({
+  intro: COPY.closedIntro(quote.email),
+  parts: [{ key: 'changed-your-mind', title: COPY.changedYourMind, body: COPY.welcomeBack }],
+})
 
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** What the page shows for the Worker's quote: the list to sort out first, or what closing does. */
+/**
+ * What the page shows for the Worker's quote: what is in the way, or what closing does. In the way: the list to sort out
+ * first, the day it can be closed after a change of email (WQ254), or both, so the list can be sorted out meanwhile.
+ */
 export function closeView(quote: AccountCloseQuote): CloseView {
   if (!quote.canClose) {
     const rows = quote.blockers.flatMap(rowsOf)
-    return { kind: 'blocked', title: COPY.blockedTitle, intro: rows.length === 1 ? COPY.blockedIntroOne : COPY.blockedIntro, rows }
+    const toSortOut = rows.length === 0 ? null : rows.length === 1 ? COPY.blockedIntroOne : COPY.blockedIntro
+    const wait = quote.waitUntil !== null ? COPY.emailChanged(yearDayLine(quote.waitUntil)) : null
+    return { kind: 'blocked', title: COPY.blockedTitle, intro: [toSortOut, wait].filter((words) => words !== null).join(' '), rows }
   }
-  const { memberships, passes, detailsKeptUntil } = quote
-  const something = memberships.length > 0 || passes.length > 0
+  const { passes } = quote
   return {
     kind: 'confirm',
     title: COPY.confirmTitle,
-    intro: something ? COPY.whatHappensTo(memberships.length, passes.length > 0) : null,
-    happens: [...memberships.map(membershipPart), ...passes.map(passPart)],
-    keep: detailsKeptUntil !== null ? `${COPY.weKeep} ${COPY.keptUntil(yearDayLine(detailsKeptUntil))}` : COPY.weKeep,
-    tick: something ? COPY.understand(passes.length > 0, memberships.length, endDays(memberships)) : null,
+    intro: passes.length > 0 ? COPY.whatHappens : null,
+    happens: passes.map(passPart),
+    keep: COPY.weKeep,
+    tick: passes.length > 0 ? COPY.understand : null,
     email: quote.email,
-    confirmed: {
-      memberships: memberships.map(({ membershipId, endsOn, paymentsLeft }) => ({ membershipId, endsOn, paymentsLeft })),
-      passes: passes.map(({ passId, sessionsLeft }) => ({ passId, sessionsLeft })),
-    },
+    confirmed: { passes: passes.map(({ passId, sessionsLeft }) => ({ passId, sessionsLeft })) },
     closed: closedView(quote),
   }
 }
 
 /** The reasons that give the quote as it now stands (`details.quote`): the page shows that one in place of its own. */
-const SHOWN_AGAIN: ReadonlySet<string> = new Set(['blocked', 'figures_changed'])
+const SHOWN_AGAIN: ReadonlySet<string> = new Set(['email_changed', 'blocked', 'figures_changed'])
 
 /** The quote a refusal gives, checked by its contract; null for any other refusal, or one that gave none it can read (the page then asks again). */
 export function refusedQuoteOf(result: AccountWrite<unknown>): AccountCloseQuote | null {
@@ -232,7 +174,7 @@ export function refusedQuoteOf(result: AccountWrite<unknown>): AccountCloseQuote
   return quote.success ? quote.data : null
 }
 
-/** Whether a refusal changes what the page shows: something to sort out, or figures no longer as they were confirmed. */
+/** Whether a refusal changes what the page shows: a wait, something to sort out, or passes no longer as they were confirmed. */
 export const showsAgain = (result: AccountWrite<unknown>): boolean => result.kind === 'refused' && result.reason !== null && SHOWN_AGAIN.has(result.reason)
 
 /** Whether the last code this page had sent can still be used (ten minutes, by the Worker's own `expiresAt`). `sent`: null when none was, or it can't be. */
@@ -242,10 +184,12 @@ export const codeStillStands = (sent: Pick<AccountCloseCodeOutput, 'expiresAt'> 
 // Your data
 
 /**
- * Under Preferences' Download my data (not drawn): a copy still to go, then that it has gone and when another can be
- * asked for; nothing before one was asked for, or once another can be (`againAt` null), as the page is drawn.
+ * Under Preferences' Download my data (not drawn): after a change of email, the day one can be asked for (WQ254), whatever
+ * became of the last; a copy still to go; then that it has gone and when another can be asked for. Nothing before one was
+ * asked for, or once another can be (`againAt` null), as the page is drawn.
  */
-export function dataCopyNote({ latest, againAt }: AccountExportState, email: string): string | null {
+export function dataCopyNote({ latest, againAt, waitUntil }: AccountExportState, email: string): string | null {
+  if (waitUntil !== null) return COPY.emailChanged(yearDayLine(waitUntil))
   if (!latest) return null
   if (!latest.sent) return COPY.copyOnItsWay(email)
   const again = againAt !== null ? inLondon(againAt) : null

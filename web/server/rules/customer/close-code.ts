@@ -10,14 +10,14 @@
 //    stays good until a close has used it (in the close's own transaction).
 //  - One a minute and five an hour, counted under the customer's lock, beside the route's own limiter: a code can't be
 //    asked for without end, and there are never more than 25 guesses an hour at one in a million.
-//  - Never sent while something has to be sorted out first (close-blockers.ts): the customer is told that instead.
+//  - Never sent while anything stands in the way of the close (close-blockers.ts): the customer is told that instead.
 import 'server-only'
 import type { AccountCloseCodeOutput, CustomerContext } from '@/contracts'
 import type { Db, Queryable, Tx } from '@/server/db'
 import { linkSigningSecret, signedBytes } from '@/server/http/link-token'
 import { closeCodeOf, queueCloseCodeEmail } from '@/server/rules/email/close-emails'
 import { londonIsoOfMoment } from './account-bookings'
-import { readCloseStanding, refusedByBlockers } from './close-blockers'
+import { readCloseQuote, refuseWhileStopped } from './close-blockers'
 import { inCloseTransaction, notLinked } from './close-press'
 import { ACCOUNT_CLOSE_WORDS as WORDS, closeRefusal } from './close-words'
 
@@ -68,8 +68,7 @@ export async function sendCloseCode(db: Db, press: { customer: CustomerContext }
   return inCloseTransaction(db, async (tx) => {
     const [row] = await tx.query<{ email: string; auth_user_id: string | null }>('SELECT email, auth_user_id::text AS auth_user_id FROM customers WHERE id = $1::uuid FOR NO KEY UPDATE', [customerId])
     if (!row || row.auth_user_id !== authUserId) throw notLinked()
-    const { blockers } = await readCloseStanding(tx, customerId)
-    if (blockers.length > 0) throw refusedByBlockers(row.email, blockers)
+    refuseWhileStopped(await readCloseQuote(tx, { customerId, email: row.email.trim() }))
 
     const before = await sentSoFar(tx, customerId)
     if (before.too_soon) {

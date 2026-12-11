@@ -398,12 +398,12 @@ describe('the scheduled handler', () => {
     const broken = await runScheduledReconcile(env, 0, { ...seen.deps, closedAccounts: async () => Promise.reject(new Error('the step broke')) })
     expect(broken).toMatchObject({ checked: 0, left: 0 })
     expect(seen.closed()).toBe(1)
-    const waits: ClosedAccountsResult = { logins: [], anonymised: [], waiting: [{ customerId: 'c1', why: 'payment_to_come' }], failed: [] }
+    const waits: ClosedAccountsResult = { logins: [], anonymised: [], waiting: [{ customerId: 'c1', why: 'owed_to_you' }], failed: [] }
     await runScheduledReconcile(env, 0, { ...seen.deps, closedAccounts: async () => waits })
     await runScheduledReconcile(env, 0, { ...seen.deps, closedAccounts: async () => ({ ...waits, failed: [{ customerId: 'c2', what: 'login', error: 'Error: no' }] }) })
     expect(seen.logged.filter((entry) => String(entry['event']).startsWith('closed_accounts'))).toEqual([
       { event: 'closed_accounts.failed', requestId: 'reconcile-1970-01-01T00:00:00.000Z', error: 'Error: the step broke' },
-      { event: 'closed_accounts.run', requestId: 'reconcile-1970-01-01T00:00:00.000Z', logins: [], anonymised: [], waiting: [{ customerId: 'c1', why: 'payment_to_come' }], failed: [{ customerId: 'c2', what: 'login', error: 'Error: no' }] },
+      { event: 'closed_accounts.run', requestId: 'reconcile-1970-01-01T00:00:00.000Z', logins: [], anonymised: [], waiting: [{ customerId: 'c1', why: 'owed_to_you' }], failed: [{ customerId: 'c2', what: 'login', error: 'Error: no' }] },
     ])
   })
 

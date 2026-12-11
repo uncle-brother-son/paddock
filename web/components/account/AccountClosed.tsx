@@ -29,9 +29,9 @@ export function CloseParts({ parts }: { parts: readonly ClosePart[] }) {
 /**
  * The account's last page (W92o; Figma "Your account is closed", 1067:8329, on a phone 1086:14302), drawn by AccountShell
  * in the account's place once it has closed: no menu, its column from the grid's 6th to the 20th; the title and where the
- * confirmation went, what becomes of the membership and how to come back on the panel, and Back to home (Button
- * Type=primary), 32px apart. It comes with no change of address, so it starts as a page's arrival does: from the top, its
- * heading focused.
+ * confirmation went, how to come back on the panel, and Back to home (Button Type=primary), 32px apart. Figma's part about a
+ * membership is left out: it had to have ended first (WQ253). It comes with no change of address, so it starts as a page's
+ * arrival does: from the top, its heading focused.
  */
 export function AccountClosed({ view }: { view: ClosedView }) {
   const heading = useRef<HTMLHeadingElement>(null)

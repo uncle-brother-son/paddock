@@ -45,13 +45,17 @@ const PAST_LAST_DAY = `
 cm.subscription_status IN ('active', 'past_due') AND COALESCE(cm.stripe_subscription_id, '') <> ''
   AND cm.cancel_effective_date < (now() AT TIME ZONE 'Europe/London')::date`
 
-/** Stripe was seen to have ended this membership's subscription: it never comes back, so there is nothing more to read or list. */
-const NOT_SEEN_ENDED = `
+/**
+ * Stripe was seen to have ended this membership's subscription: it never comes back, so there is nothing more to read or
+ * list. `m`: the membership's alias. W92o2: closing an account reads it too (customer/close-blockers.ts).
+ */
+export const notSeenEndedSql = (m: string): string => `
 NOT EXISTS (
     SELECT 1 FROM audit_log e
-    WHERE e.action = '${STILL_LIVE_ACTION}' AND e.entity_type = 'membership' AND e.entity_id = cm.id::text
-      AND e.details->>'subscriptionId' = cm.stripe_subscription_id AND e.details->>'state' = 'ended'
+    WHERE e.action = '${STILL_LIVE_ACTION}' AND e.entity_type = 'membership' AND e.entity_id = ${m}.id::text
+      AND e.details->>'subscriptionId' = ${m}.stripe_subscription_id AND e.details->>'state' = 'ended'
   )`
+const NOT_SEEN_ENDED = notSeenEndedSql('cm')
 
 /** The memberships to read Stripe for: past their last day by STILL_LIVE_AFTER_MINUTES, and not seen ended. Oldest last day first. */
 const DUE_SQL = `

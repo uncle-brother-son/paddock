@@ -1,22 +1,84 @@
 {
-  "scenario": "w92o-close-the-end-not-taken-by-stripe-the-check-sends-it-again",
+  "scenario": "w92o-close-a-membership-stripe-has-not-ended",
   "results": [
     {
       "email": "mo@example.com",
-      "canClose": true,
-      "blockers": [],
-      "memberships": [
+      "canClose": false,
+      "waitUntil": null,
+      "blockers": [
         {
+          "kind": "membership",
           "membershipId": "10000000-0000-4000-8000-000000000010",
           "name": "Core",
-          "cancels": true,
-          "inMinimumTerm": false,
-          "endsOn": "2026-12-10",
-          "paymentsLeft": []
+          "state": "past_end",
+          "endsOn": null
         }
       ],
-      "passes": [],
-      "detailsKeptUntil": null
+      "passes": []
+    },
+    {
+      "refused": {
+        "code": "CONFLICT",
+        "message": "There’s something to sort out before you can close your account. Please take a look and try again.",
+        "details": {
+          "reason": "blocked",
+          "message": "There’s something to sort out before you can close your account. Please take a look and try again.",
+          "quote": {
+            "email": "mo@example.com",
+            "canClose": false,
+            "waitUntil": null,
+            "blockers": [
+              {
+                "kind": "membership",
+                "membershipId": "10000000-0000-4000-8000-000000000010",
+                "name": "Core",
+                "state": "past_end",
+                "endsOn": null
+              }
+            ],
+            "passes": []
+          }
+        }
+      }
+    },
+    {
+      "checked": 1,
+      "finalised": 0,
+      "undone": 0,
+      "refunds": 0,
+      "left": 1,
+      "deferred": 0,
+      "stripeRefused": false,
+      "refundsWaiting": 0,
+      "paymentsWatched": 0,
+      "items": [
+        {
+          "kind": "step",
+          "id": "gone#5",
+          "outcome": "left",
+          "reason": "membership_still_live",
+          "detail": "membership 10000000-0000-4000-8000-000000000010 ended here on 2026-11-08, and Stripe shows its subscription sub_mo active: listed for a person"
+        }
+      ]
+    },
+    {
+      "checked": 0,
+      "finalised": 0,
+      "undone": 0,
+      "refunds": 0,
+      "left": 0,
+      "deferred": 0,
+      "stripeRefused": false,
+      "refundsWaiting": 0,
+      "paymentsWatched": 0,
+      "items": []
+    },
+    {
+      "email": "mo@example.com",
+      "canClose": true,
+      "waitUntil": null,
+      "blockers": [],
+      "passes": []
     },
     {
       "expiresAt": "<time>",
@@ -37,36 +99,6 @@
           "to": "mo@example.com",
           "subject": "Your account is closed",
           "attachments": []
-        }
-      ]
-    },
-    {
-      "logins": [],
-      "anonymised": [],
-      "waiting": [
-        {
-          "customerId": "10000000-0000-4000-8000-00000000000f",
-          "why": "membership"
-        }
-      ],
-      "failed": []
-    },
-    {
-      "checked": 1,
-      "finalised": 1,
-      "undone": 0,
-      "refunds": 0,
-      "left": 0,
-      "deferred": 0,
-      "stripeRefused": false,
-      "refundsWaiting": 0,
-      "paymentsWatched": 0,
-      "items": [
-        {
-          "kind": "step",
-          "id": "gone#4",
-          "outcome": "finalised",
-          "detail": "cancel_at on subscription sub_mo: sent"
         }
       ]
     },
@@ -93,38 +125,6 @@
         "id": "sub_mo"
       },
       "idempotencyKey": null
-    },
-    {
-      "method": "subscriptions.retrieve",
-      "params": {
-        "id": "sub_mo"
-      },
-      "idempotencyKey": null
-    },
-    {
-      "method": "subscriptions.update",
-      "params": {
-        "id": "sub_mo",
-        "cancel_at": 1796893200,
-        "proration_behavior": "none"
-      },
-      "idempotencyKey": "gone#4:cancel-at"
-    },
-    {
-      "method": "subscriptions.retrieve",
-      "params": {
-        "id": "sub_mo"
-      },
-      "idempotencyKey": null
-    },
-    {
-      "method": "subscriptions.update",
-      "params": {
-        "id": "sub_mo",
-        "cancel_at": 1796893200,
-        "proration_behavior": "none"
-      },
-      "idempotencyKey": "gone#4:cancel-at:gone#5"
     },
     {
       "method": "paymentMethods.list",
@@ -174,11 +174,22 @@
           "request_hash": "<sha-256>",
           "status": "done",
           "response": {},
-          "http_status": 200,
+          "http_status": 409,
           "created_at": "<set>"
         },
         {
           "key": "gone#2",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "endpoint": "POST /api/v1/customer/close/code",
+          "request_hash": "<sha-256>",
+          "status": "done",
+          "response": {},
+          "http_status": 200,
+          "created_at": "<set>"
+        },
+        {
+          "key": "gone#3",
           "actor_type": "customer",
           "actor_id": "10000000-0000-4000-8000-00000000000f",
           "endpoint": "POST /api/v1/customer/close",
@@ -198,86 +209,66 @@
         {
           "id": "audit_log#1",
           "at": "<set>",
-          "actor_type": "customer",
-          "actor_id": "10000000-0000-4000-8000-00000000000f",
-          "action": "customer.account_closed",
-          "entity_type": "customer",
-          "entity_id": "10000000-0000-4000-8000-00000000000f",
-          "request_id": "gone#3",
+          "actor_type": "system",
+          "actor_id": null,
+          "action": "membership.still_live_in_stripe",
+          "entity_type": "membership",
+          "entity_id": "10000000-0000-4000-8000-000000000010",
+          "request_id": "gone#4",
           "details": {
-            "how": "account",
-            "passes": [],
-            "channel": "customer",
-            "memberships": [
-              {
-                "endsOn": "2026-12-10",
-                "cancelled": true,
-                "membershipId": "10000000-0000-4000-8000-000000000010",
-                "paymentsLeft": 0
-              }
-            ],
-            "detailsKeptUntil": null
+            "state": "listed",
+            "lastDay": "2026-11-08",
+            "listingId": "gone#5",
+            "stripeEnds": null,
+            "stripeStatus": "active",
+            "subscriptionId": "sub_mo"
           }
         },
         {
           "id": "audit_log#2",
           "at": "<set>",
-          "actor_type": "customer",
-          "actor_id": "10000000-0000-4000-8000-00000000000f",
-          "action": "membership.cancel_scheduled",
-          "entity_type": "membership",
-          "entity_id": "10000000-0000-4000-8000-000000000010",
-          "request_id": "gone#3",
+          "actor_type": "system",
+          "actor_id": null,
+          "action": "order.reconcile",
+          "entity_type": "membership_step",
+          "entity_id": "gone#5",
+          "request_id": "gone#4",
           "details": {
-            "stepId": "gone#4",
-            "channel": "customer",
-            "endDate": "2026-12-10",
-            "cancelAt": 1796893200,
-            "subscriptionId": "sub_mo",
-            "cancelEffectiveDate": {
-              "after": "2026-12-09",
-              "before": null
-            }
+            "detail": "membership 10000000-0000-4000-8000-000000000010 ended here on 2026-11-08, and Stripe shows its subscription sub_mo active: listed for a person",
+            "reason": "membership_still_live",
+            "outcome": "left"
           }
         },
         {
           "id": "audit_log#3",
           "at": "<set>",
-          "actor_type": "customer",
-          "actor_id": "10000000-0000-4000-8000-00000000000f",
-          "action": "membership.step_left",
+          "actor_type": "system",
+          "actor_id": null,
+          "action": "membership.still_live_in_stripe",
           "entity_type": "membership",
           "entity_id": "10000000-0000-4000-8000-000000000010",
-          "request_id": "gone#3",
+          "request_id": "gone#6",
           "details": {
-            "kind": "cancel_at",
-            "want": {
-              "cancelAt": 1796893200
-            },
-            "state": "left",
-            "stepId": "gone#4",
+            "state": "ended",
+            "listingId": "gone#5",
+            "wasListed": true,
+            "stripeStatus": "canceled",
             "subscriptionId": "sub_mo"
           }
         },
         {
           "id": "audit_log#4",
           "at": "<set>",
-          "actor_type": "system",
-          "actor_id": null,
-          "action": "membership.step_left",
-          "entity_type": "membership",
-          "entity_id": "10000000-0000-4000-8000-000000000010",
-          "request_id": "gone#5",
+          "actor_type": "customer",
+          "actor_id": "10000000-0000-4000-8000-00000000000f",
+          "action": "customer.account_closed",
+          "entity_type": "customer",
+          "entity_id": "10000000-0000-4000-8000-00000000000f",
+          "request_id": "gone#7",
           "details": {
-            "kind": "cancel_at",
-            "sent": true,
-            "want": {
-              "cancelAt": 1796893200
-            },
-            "state": "done",
-            "detail": "sent",
-            "stepId": "gone#4",
-            "subscriptionId": "sub_mo"
+            "how": "account",
+            "passes": [],
+            "channel": "customer"
           }
         },
         {
@@ -285,24 +276,10 @@
           "at": "<set>",
           "actor_type": "system",
           "actor_id": null,
-          "action": "order.reconcile",
-          "entity_type": "membership_step",
-          "entity_id": "gone#4",
-          "request_id": "gone#5",
-          "details": {
-            "detail": "cancel_at on subscription sub_mo: sent",
-            "outcome": "finalised"
-          }
-        },
-        {
-          "id": "audit_log#6",
-          "at": "<set>",
-          "actor_type": "system",
-          "actor_id": null,
           "action": "customer.account_anonymised",
           "entity_type": "customer",
           "entity_id": "10000000-0000-4000-8000-00000000000f",
-          "request_id": "gone#6",
+          "request_id": "gone#8",
           "details": {
             "how": "account_closed",
             "stripe": {
@@ -314,21 +291,7 @@
       ],
       "changed": [],
       "removed": [],
-      "tied": 4
-    },
-    "customer_memberships": {
-      "added": [],
-      "changed": [
-        {
-          "id": "10000000-0000-4000-8000-000000000010",
-          "cancel_effective_date": [
-            null,
-            "2026-12-09"
-          ]
-        }
-      ],
-      "removed": [],
-      "tied": 0
+      "tied": 2
     },
     "customers": {
       "added": [],
@@ -413,18 +376,7 @@
           "recipient": null,
           "details": {
             "closed": {
-              "passes": [],
-              "memberships": [
-                {
-                  "name": "Core",
-                  "endsOn": "2026-12-10",
-                  "cancels": true,
-                  "membershipId": "10000000-0000-4000-8000-000000000010",
-                  "paymentsLeft": [],
-                  "inMinimumTerm": false
-                }
-              ],
-              "detailsKeptUntil": null
+              "passes": []
             }
           },
           "attempts": 1,

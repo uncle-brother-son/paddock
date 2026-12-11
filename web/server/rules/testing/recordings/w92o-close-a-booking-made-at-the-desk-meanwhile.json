@@ -4,19 +4,9 @@
     {
       "email": "mo@example.com",
       "canClose": true,
+      "waitUntil": null,
       "blockers": [],
-      "memberships": [
-        {
-          "membershipId": "10000000-0000-4000-8000-000000000010",
-          "name": "Core",
-          "cancels": true,
-          "inMinimumTerm": false,
-          "endsOn": "2026-12-10",
-          "paymentsLeft": []
-        }
-      ],
-      "passes": [],
-      "detailsKeptUntil": null
+      "passes": []
     },
     {
       "expiresAt": "<time>",
@@ -40,6 +30,7 @@
           "quote": {
             "email": "mo@example.com",
             "canClose": false,
+            "waitUntil": null,
             "blockers": [
               {
                 "kind": "bookings",
@@ -52,9 +43,7 @@
                 ]
               }
             ],
-            "memberships": [],
-            "passes": [],
-            "detailsKeptUntil": null
+            "passes": []
           }
         }
       }
@@ -68,13 +57,6 @@
     }
   ],
   "stripeCalls": [
-    {
-      "method": "subscriptions.retrieve",
-      "params": {
-        "id": "sub_mo"
-      },
-      "idempotencyKey": null
-    },
     {
       "method": "paymentIntents.create",
       "params": {
@@ -102,29 +84,6 @@
         }
       },
       "idempotencyKey": "audit_log#3:refund:orders#1"
-    },
-    {
-      "method": "subscriptions.retrieve",
-      "params": {
-        "id": "sub_mo"
-      },
-      "idempotencyKey": null
-    },
-    {
-      "method": "subscriptions.retrieve",
-      "params": {
-        "id": "sub_mo"
-      },
-      "idempotencyKey": null
-    },
-    {
-      "method": "subscriptions.update",
-      "params": {
-        "id": "sub_mo",
-        "cancel_at": 1796893200,
-        "proration_behavior": "none"
-      },
-      "idempotencyKey": "gone#11:cancel-at"
     }
   ],
   "tables": {
@@ -227,8 +186,7 @@
                     }
                   ],
                   "canClose": false,
-                  "memberships": [],
-                  "detailsKeptUntil": null
+                  "waitUntil": null
                 },
                 "reason": "blocked",
                 "message": "There’s something to sort out before you can close your account. Please take a look and try again."
@@ -466,82 +424,13 @@
           "details": {
             "how": "account",
             "passes": [],
-            "channel": "customer",
-            "memberships": [
-              {
-                "endsOn": "2026-12-10",
-                "cancelled": true,
-                "membershipId": "10000000-0000-4000-8000-000000000010",
-                "paymentsLeft": 0
-              }
-            ],
-            "detailsKeptUntil": null
-          }
-        },
-        {
-          "id": "audit_log#8",
-          "at": "<set>",
-          "actor_type": "customer",
-          "actor_id": "10000000-0000-4000-8000-00000000000f",
-          "action": "membership.cancel_scheduled",
-          "entity_type": "membership",
-          "entity_id": "10000000-0000-4000-8000-000000000010",
-          "request_id": "gone#10",
-          "details": {
-            "stepId": "gone#11",
-            "channel": "customer",
-            "endDate": "2026-12-10",
-            "cancelAt": 1796893200,
-            "subscriptionId": "sub_mo",
-            "cancelEffectiveDate": {
-              "after": "2026-12-09",
-              "before": null
-            }
-          }
-        },
-        {
-          "id": "audit_log#9",
-          "at": "<set>",
-          "actor_type": "customer",
-          "actor_id": "10000000-0000-4000-8000-00000000000f",
-          "action": "membership.step_left",
-          "entity_type": "membership",
-          "entity_id": "10000000-0000-4000-8000-000000000010",
-          "request_id": "gone#10",
-          "details": {
-            "kind": "cancel_at",
-            "want": {
-              "cancelAt": 1796893200
-            },
-            "state": "done",
-            "detail": "sent",
-            "stepId": "gone#11",
-            "subscriptionId": "sub_mo"
-          }
-        },
-        {
-          "id": "audit_log#10",
-          "at": "<set>",
-          "actor_type": "customer",
-          "actor_id": "10000000-0000-4000-8000-00000000000f",
-          "action": "membership.step_left",
-          "entity_type": "membership",
-          "entity_id": "10000000-0000-4000-8000-000000000010",
-          "request_id": "gone#10",
-          "details": {
-            "kind": "cancel_at",
-            "want": {
-              "cancelAt": 1796893200
-            },
-            "state": "left",
-            "stepId": "gone#11",
-            "subscriptionId": "sub_mo"
+            "channel": "customer"
           }
         }
       ],
       "changed": [],
       "removed": [],
-      "tied": 4
+      "tied": 0
     },
     "booking_guests": {
       "added": [
@@ -596,20 +485,6 @@
         }
       ],
       "changed": [],
-      "removed": [],
-      "tied": 0
-    },
-    "customer_memberships": {
-      "added": [],
-      "changed": [
-        {
-          "id": "10000000-0000-4000-8000-000000000010",
-          "cancel_effective_date": [
-            null,
-            "2026-12-09"
-          ]
-        }
-      ],
       "removed": [],
       "tied": 0
     },
@@ -688,18 +563,7 @@
           "recipient": "mo@example.com",
           "details": {
             "closed": {
-              "passes": [],
-              "memberships": [
-                {
-                  "name": "Core",
-                  "endsOn": "2026-12-10",
-                  "cancels": true,
-                  "membershipId": "10000000-0000-4000-8000-000000000010",
-                  "paymentsLeft": [],
-                  "inMinimumTerm": false
-                }
-              ],
-              "detailsKeptUntil": null
+              "passes": []
             }
           },
           "attempts": 0,

@@ -6014,30 +6014,31 @@ checkout commits, the add-ons first, then 20 rounds free-running), `customer/boo
 still goes), `customer/cancels.test.ts` (capitals), `bookings/website-flow.test.ts` and `bookings/settle.test.ts` (the words in
 Stripe), `lib/book/book.test.ts` (20, beside the contract and the bag).
 
-## Close my account, and Download my data, dark (W92o; migration 047)
+## Close my account, and Download my data, dark (W92o, W92o2; migration 047)
 
 Brief W92o, the Worker's part (backlog 21; the W92 account plan's W92o: Q-A7 to Q-A9, G3, G12, L-A8, L-A9, L-A12, R5; WQ242 to
-WQ244). Contracts: `contracts/account-close.ts`, exported last. Off until ORDER_SWITCH names `customer_close`; the close's three
-routes need `membership_changes` too (closing ends memberships in Stripe). Off: ACCOUNT_PATH_OFF, from the gate, before a press
-key is claimed (`customer/account-switch.ts`).
+WQ244), with W92o2's two rules: a membership has to have ended first (WQ253), and nothing in the seven days after a change of
+email (WQ254). Contracts: `contracts/account-close.ts`, exported last. Off until ORDER_SWITCH names `customer_close`, and nothing
+else: a close changes nothing in Stripe. Off: ACCOUNT_PATH_OFF, from the gate, before a press key is claimed
+(`customer/account-switch.ts`).
 
 | Route (`/api/v1/customer/…`) | What it is |
 |---|---|
-| GET `close` | what has to be sorted out first or, with nothing in the way, what closing would do |
+| GET `close` | what has to be sorted out first, the day it can be done after a change of email or, with neither, the pass sessions lost |
 | POST `close/code` | emails a 6-digit code (Send code, and Resend code) |
 | POST `close` | the close: the code, and what the page showed (Q18) |
-| GET `export` | the latest copy of their data they asked for, and when they can ask again |
+| GET `export` | the latest copy of their data they asked for, when they can ask again, and the day they can after a change of email |
 | POST `export` | emails them a copy |
 
 **Never a deleted row.** Bookings, memberships and passes go with a deleted customer, and orders, payments and signed waivers
-have to be kept. So the record is closed (047's four columns), and its name is taken away later. One statement in the Worker
-deletes a customer, the undo of an unpaid guest order's own record (`orders/undo-order.ts`), and a test reads the source and the
+have to be kept. So the record is closed (047's four columns), and its name is taken away straight after. One statement in the
+Worker deletes a customer, the undo of an unpaid guest order's own record (`orders/undo-order.ts`), and a test reads the source and the
 saved schema to hold it to that one.
 
 ### What has to be sorted out first (`customer/close-blockers.ts`)
 
 One list, asked by the page's read, before a code is sent, by the close itself under the customer's lock (R5), and before a
-closed account's name is taken away. With anything on it nothing else is said, and Stripe isn't asked.
+closed account's name is taken away. With anything on it nothing else is said. Nothing here asks Stripe.
 
 | Kind | What it holds |
 |---|---|
@@ -6049,7 +6050,24 @@ closed account's name is taken away. With anything on it nothing else is said, a
 | `owed_to_you` | money the club owes them (WQ243), on any order or booking; an event's is in its order's |
 | `refund_open` | a refund claimed and not finished: it can still end as money owed |
 | `payment_open` | a payment still being taken: an order not finished, or a change to a booking |
-| `membership` | one that can't be cancelled just now, by W40's own checks, in the Membership page's words |
+| `membership` | each one that hasn't ended (WQ253): `renewing`, `ending` with the day it ends, or `past_end` |
+
+**A membership is in the way until it has ended,** so nothing is ever taken after a close. It has ended when its row says cancelled,
+or when its last day has gone by and it has no subscription, or Stripe was seen to have ended that (`memberships/still-live.ts`).
+The day alone isn't enough: Stripe ends a cancelled one at its renewal moment, some hours into the day after the last, and one
+whose end never got to Stripe goes on being charged. Nor is the row alone: one refunded at the desk says cancelled while Stripe may
+still have its subscription (`orders/refund-subscription.ts`). With Stripe still holding its subscription, one whose end day has gone
+by and one refunded are both `past_end`, which the page words "Please contact us first"; staff have each in their stuck list. One
+whose payment failed has two rows, the payment and the membership: it has to be paid before it can be cancelled (W40).
+
+### The seven days after a change of email (`customer/email-wait.ts`, WQ254)
+
+The code and the copy go to the account's address, so somebody else at a sign-in left open could change that address to their own,
+then do either. So for seven days the code, the close and the copy are refused (`email_changed`), and the two reads answer the day
+that ends (`waitUntil`). It is read from the change's own audit row (`customer.email_changed`), which Change email writes and a
+sign-in that mends the record (L-A16) writes too; a refused change starts none. London's days: changed on the 10th, at any time, it
+ends as the 17th begins. It is said before anything to sort out, and before "one copy an hour"; and it is not on the list above, so
+a closed account's name never waits for it.
 
 ### The close (`customer/close.ts`)
 
@@ -6057,16 +6075,14 @@ closed account's name is taken away. With anything on it nothing else is said, a
    on the code's own row, committed by itself: a wrong one counts whatever happens next, and guesses sent together take turns.
    The table holds a keyed hash. The digits come from LINK_SIGNING_SECRET and the code's id (`email/close-emails.ts`), so every
    try at the email sends the same six, and the database alone can't give them away. One a minute, five an hour.
-2. **Stripe, read once** for each membership it would cancel, before any lock.
-3. **One transaction:** the customer's row FOR UPDATE, then their memberships in id order (LOCK_ORDER). The sign-in still theirs;
-   nothing to sort out first; what they confirmed still what closing does (else `figures_changed`, with the new figures); each
-   membership cancelled by W40's date and writes (`memberships/cancel.ts`, `recordCancelInClose`); the code used; the record
-   closed; an audit row (`customer.account_closed`, no address in it); `account_closed` owed to the address it had.
-4. **After the commit,** neither able to fail the press: the sign-in removed (WQ242), and each cancel sent to Stripe.
+2. **One transaction,** the customer's row FOR UPDATE first. The sign-in still theirs; nothing in the way; the passes they confirmed
+   still the ones lost (else `figures_changed`, with them as they now stand); the code used; the record closed; an audit row
+   (`customer.account_closed`, no address in it); `account_closed` owed to the address it had.
+3. **After the commit,** and not able to fail the press: the sign-in removed (WQ242).
 
 The record then: `closed_at`; the email in `closed_email`, with `closed-<id>@closed.invalid` in its place, so the real one is free
-for a new account at once (L-A8); the sign-in in `closed_auth_user_id`; the phone, date of birth, address and consents gone; and
-the saved card, unless a membership payment is still to be taken with it.
+for a new account at once (L-A8); the sign-in in `closed_auth_user_id`; and the phone, date of birth, address, consents and saved
+card gone.
 
 - **At the same moment as something else of theirs,** whichever has the customer's lock first wins. A booking made at the desk
   first is on the list, and the close is refused; one made after goes on the closed record (staff can still sell to it). A
@@ -6074,10 +6090,6 @@ the saved card, unless a membership payment is still to be taken with it.
   see it.
 - **The same press sent again** once it has closed the account is answered CUSTOMER_NOT_LINKED (UNAUTHORISED once its token has
   run out, within the hour) before its stored answer is looked at. After no answer, the page reads CUSTOMER_NOT_LINKED as closed.
-- **A membership Stripe refuses to end** is never put back, unlike a cancel of its own (W40): its owner has gone. The step stays
-  left, reconcile sends it again, and a second refusal is listed for staff.
-- **Bought or renewed since Stripe was read** (`stripe_unread`, `stripe_dates_differ`, seen only under the lock): `try_again`, and
-  the next press reads it afresh.
 
 ### Afterwards (`customer/closed-accounts.ts`)
 
@@ -6085,20 +6097,21 @@ Run by the 5-minute schedule (`server/scheduled.ts`), 20 accounts and 20 seconds
 account closed while the kind was on is finished after it is off.
 
 - **The sign-in,** where the press couldn't remove it.
-- **The name,** once nothing that would stop a close is there again, no membership has a payment to come or runs on with no end,
-  no membership step is open, and no email is owed to them: usually within ten minutes of the close, for someone with no payment
-  left. Stripe first: every saved card off, then the name, email, phone and address (no clear answer leaves it for the next run;
-  a refusal for good is kept on the audit row, `customer.account_anonymised`). Then one transaction: their own place on each
-  booking and event, the address an order was posted to, special requests, gift cards they sent to themselves, the address on the
-  emails sent to them, their own presses' stored answers, and the record itself ("Closed account", `anonymised_at`).
+- **The name,** once nothing that would have to be sorted out first is there again (a booking or a membership staff put on the record
+  since, say) and no email is owed to them: at the first run after the closing email has gone, so within minutes. Stripe first: every
+  saved card off, then the name, email, phone and address (no clear answer leaves it for the next run; a refusal for good is kept on
+  the audit row, `customer.account_anonymised`). Then one transaction: their own place on each booking and event, the address an
+  order was posted to, special requests, gift cards they sent to themselves, the address on the emails sent to them, their own
+  presses' stored answers, and the record itself ("Closed account", `anonymised_at`).
 - **Kept:** their bookings, orders, payments and signed waivers, with no name; guests, who are other people; audit rows, which are
   never changed.
 
 ### Download my data (`customer/data-export.ts`, WQ244)
 
-Once an hour, counted from the outbox's own rows. Made as it is sent (`email/compose.ts`) and kept nowhere: the row holds who asked
-and the address. Two files: `your-paddock-data.html` (`lib/email/data-file.tsx`: no link, picture, font or script) and
-`your-paddock-data.json`. HTML and not a PDF: no PDF library is installed.
+Once an hour, counted from the outbox's own rows, and not in the seven days after a change of email (above). Made as it is sent
+(`email/compose.ts`) and kept nowhere: the row holds who asked and the address. Two files: `your-paddock-data.html`
+(`lib/email/data-file.tsx`: no link, picture, font or script) and `your-paddock-data.json`. HTML and not a PDF: no PDF library is
+installed.
 
 What is in it is named field by field, from the account's own reads less their ids, and three statements for what no page shows
 (the record; each order's promo code, address and card; the waivers they signed). Never a staff note or name (special requests and
@@ -6114,10 +6127,11 @@ schedule's closed-accounts step fails every 5 minutes (a line of its own in the 
 before it reads none of it. Its Down refuses while any account is closed, or any email of the three kinds is there.
 
 Tests, through the real routes with the switch on (`testing/close-account.ts`): `customer/close-quote.test.ts` (each thing to sort
-out first, each way a membership ends), `customer/close.test.ts` (the close, each blocker met between the page and the press, each
-W40 refusal, the code, the figures, the presses again), `customer/close-postgres.test.ts` (on real Postgres: the sign-in removed and
-not, a desk booking and a website order at the same moment, two tabs, guesses together), `customer/closed-accounts.test.ts` (what it
-waits for, what it takes away, what it keeps, that nothing deletes a customer), `customer/data-export.test.ts` (what is in it, and
+out first, a membership until it has ended, the seven days), `customer/close.test.ts` (the close, each thing that can come up between
+the page and the press, a membership and the seven days at both presses, the code, the passes confirmed, the presses again),
+`customer/close-postgres.test.ts` (on real Postgres: the sign-in removed and not, and a desk booking, a website order, a membership
+or a change of email at the same moment, two tabs, guesses together), `customer/closed-accounts.test.ts` (what it waits for, what it
+takes away, what it keeps, that nothing deletes a customer), `customer/data-export.test.ts` (the seven days, what is in it, and
 what must not be), `customer/close-page.test.ts` (the website's own calls and figures, `lib/account/writes.ts` and
 `lib/account/close.ts`, answered by these routes), `testing/migration-047.test.ts`, and the sweep's `w92o-` scenarios
 (`testing/sweep/closing-presses.ts`).

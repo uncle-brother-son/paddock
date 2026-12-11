@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   blockedBy,
   CLOSE_BLOCKERS,
+  CLOSE_EMAIL_CHANGED,
   CLOSE_FIGURES_CHANGED,
   CLOSE_MONEY_BLOCKERS,
   CLOSE_NOW_BLOCKED,
@@ -10,33 +11,39 @@ import {
   CLOSE_QUOTE,
   CLOSE_QUOTE_BLOCKED,
   CLOSE_QUOTE_NOTHING,
-  CLOSE_QUOTE_PAID_UP,
-  CLOSE_QUOTE_PASS,
   CLOSE_QUOTE_SEVERAL,
+  CLOSE_QUOTE_WAITS,
   CLOSE_TRY_AGAIN,
   CODE_EXPIRED,
   CODE_TOO_SOON,
   CODE_WRONG,
   CODES_ALL_SENT,
   COPY_ASKED,
+  COPY_EMAIL_CHANGED,
   COPY_SENT,
   COPY_SENT_LONG_AGO,
   COPY_TOO_SOON,
-  CORE_IN_TERM,
+  COPY_WAITS,
+  MEMBERSHIP_ENDING,
+  MEMBERSHIP_PAST_ITS_END,
+  MEMBERSHIP_RENEWING,
   NO_COPY_YET,
 } from '@/components/account/sample-close'
 import { accountCloseConfirmedSchema, accountCloseQuoteSchema, accountExportSchema, accountExportStateSchema, type AccountCloseBlocker, type AccountCloseQuote } from '@/contracts/account-close'
 import { ACCOUNT_CLOSE_WORDS } from '@/server/rules/customer/close-words'
-import { CUSTOMER_MEMBERSHIP_WORDS } from '@/server/rules/customer/membership-words'
 
 import { closeView, codeStillStands, dataCopyNote, refusedQuoteOf, type CloseBlockerRow, type CloseView } from './close'
 import type { AccountWrite } from './writes'
 
 // W92o: what Close my account's four pages and Preferences' Your data say, from the Worker's answers (contracts/account-
 // close.ts): Figma's words (blocked 1067:7981, confirm 1067:8100, enter code 1086:13933, closed 1067:8329, Your data
-// 1062:8200) word for word but for the site's one way of writing a visit's time (WQ69), a membership's date with its year
-// (WQ69) and money (WQ123), and the few named in lib/account/words.ts; the rows and sentences Figma doesn't draw (G12,
-// G13, WQ243); and what the page sends back with the code, as it came (Q18).
+// 1062:8200) word for word but for the site's one way of writing a visit's time (WQ69), a date with its year (WQ69) and
+// money (WQ123), and the few named in lib/account/words.ts; the rows and sentences Figma doesn't draw (G12, G13, WQ243);
+// and what the page sends back with the code, as it came (Q18). W92o2: a membership is in the way until it has ended
+// (WQ253), so nothing Figma draws about one is on the pages that follow; and the seven days after a change of email
+// (WQ254).
+
+const WAIT = 'For your security, you can do this from 17 November 2026, 7 days after your email address was changed.'
 
 const rowsOf = (blockers: AccountCloseBlocker[]): CloseBlockerRow[] => {
   const view = closeView(blockedBy(blockers))
@@ -54,10 +61,10 @@ const confirmOf = (quote: AccountCloseQuote): Extract<CloseView, { kind: 'confir
 
 describe('the samples are what the Worker answers', () => {
   it('each quote and copy fits its contract, and each refusal is in the Worker’s own words', () => {
-    for (const quote of [CLOSE_QUOTE, CLOSE_QUOTE_BLOCKED, CLOSE_QUOTE_NOTHING, CLOSE_QUOTE_PASS, CLOSE_QUOTE_PAID_UP, CLOSE_QUOTE_SEVERAL, blockedBy(CLOSE_MONEY_BLOCKERS), CLOSE_NOW_BLOCKED.quote, CLOSE_FIGURES_CHANGED.quote]) {
+    for (const quote of [CLOSE_QUOTE, CLOSE_QUOTE_BLOCKED, CLOSE_QUOTE_NOTHING, CLOSE_QUOTE_SEVERAL, CLOSE_QUOTE_WAITS, blockedBy(CLOSE_MONEY_BLOCKERS), blockedBy([MEMBERSHIP_PAST_ITS_END]), CLOSE_NOW_BLOCKED.quote, CLOSE_FIGURES_CHANGED.quote, CLOSE_EMAIL_CHANGED.quote]) {
       expect(accountCloseQuoteSchema.parse(quote)).toEqual(quote)
     }
-    for (const copy of [NO_COPY_YET, COPY_SENT, COPY_SENT_LONG_AGO]) expect(accountExportSchema.parse(copy)).toEqual(copy)
+    for (const copy of [NO_COPY_YET, COPY_SENT, COPY_SENT_LONG_AGO, COPY_WAITS]) expect(accountExportSchema.parse(copy)).toEqual(copy)
     expect(accountExportStateSchema.parse(COPY_ASKED)).toEqual(COPY_ASKED)
     expect([CLOSE_OFF, CLOSE_NOW_BLOCKED, CLOSE_FIGURES_CHANGED, CODE_WRONG, CODE_EXPIRED, CODE_TOO_SOON, CODES_ALL_SENT, CLOSE_TRY_AGAIN, COPY_TOO_SOON].map((refusal) => refusal.message)).toEqual([
       ACCOUNT_CLOSE_WORDS.switchedOff,
@@ -70,8 +77,7 @@ describe('the samples are what the Worker answers', () => {
       ACCOUNT_CLOSE_WORDS.tryAgain,
       ACCOUNT_CLOSE_WORDS.exportTooSoon,
     ])
-    const stopped = CLOSE_MONEY_BLOCKERS.find((blocker) => blocker.kind === 'membership')
-    expect(stopped?.message).toBe(CUSTOMER_MEMBERSHIP_WORDS.paymentDateChanging)
+    for (const refusal of [CLOSE_EMAIL_CHANGED, COPY_EMAIL_CHANGED]) expect(refusal.message).toBe(ACCOUNT_CLOSE_WORDS.emailChanged('2026-11-17'))
   })
 })
 
@@ -130,7 +136,8 @@ describe('what has to be sorted out first (1067:7981)', () => {
       ['Payment needed', ['Contrast Therapy - 08:00 - Thursday 12 November'], 'Pay for it or cancel it first', 'View booking', '/account/bookings/booking-unpaid'],
       ['Shop order not yet sent', ['Order PAD-10491 - Cap × 2, Gift card £60'], 'You can close your account once it’s been sent.', 'View order', '/account/orders/order-10491'],
       ['Membership payment failed', ['Core - 4 Sessions'], 'Pay it or get in touch first', 'View membership', '/account/membership'],
-      ['Your All-Access - Unlimited membership', [], 'Your payment date is being changed just now. Please try again in a few minutes.', 'View membership', '/account/membership'],
+      ['Your Core - 4 Sessions membership', [], 'Cancel your membership first, then you can close your account once it has ended.', 'View membership', '/account/membership'],
+      ['Your All-Access - Unlimited membership', [], 'Your membership ends on 12 December 2026. You can close your account after that.', 'View membership', '/account/membership'],
       ['We owe you £20', [], 'Please contact us first', 'Contact us', '/contact'],
       ['A refund is on its way to you', [], 'You can close your account once it’s gone through.', 'Contact us', '/contact'],
       ['A payment is still going through', [], 'You can close your account once it’s finished. Please try again in a few minutes.', 'Contact us', '/contact'],
@@ -148,155 +155,69 @@ describe('what has to be sorted out first (1067:7981)', () => {
     ])
   })
 
-  it('every row has a key of its own, two memberships that can’t be cancelled included', () => {
-    const stopped = CLOSE_MONEY_BLOCKERS.find((blocker) => blocker.kind === 'membership')
-    if (stopped?.kind !== 'membership') throw new Error('the samples have moved')
-    const keys = rowsOf([...CLOSE_BLOCKERS, ...CLOSE_MONEY_BLOCKERS.filter((blocker) => blocker.kind !== 'orders'), { ...stopped, membershipId: 'another' }]).map((row) => row.key)
+  it('not drawn (WQ253): a membership is in the way until it has ended: cancel it first; the day it ends; or contact us, when that day has gone by', () => {
+    const title = 'Your Core - 4 Sessions membership'
+    expect(rowsOf([MEMBERSHIP_RENEWING]).map(wordsOf)).toEqual([[title, [], 'Cancel your membership first, then you can close your account once it has ended.', 'View membership', '/account/membership']])
+    expect(rowsOf([{ ...MEMBERSHIP_ENDING, name: 'Core - 4 Sessions' }]).map(wordsOf)).toEqual([[title, [], 'Your membership ends on 12 December 2026. You can close your account after that.', 'View membership', '/account/membership']])
+    expect(rowsOf([MEMBERSHIP_PAST_ITS_END]).map(wordsOf)).toEqual([[title, [], 'Please contact us first', 'Contact us', '/contact']])
+  })
+
+  it('every row has a key of its own, two memberships included', () => {
+    const keys = rowsOf([...CLOSE_BLOCKERS, ...CLOSE_MONEY_BLOCKERS.filter((blocker) => blocker.kind !== 'orders')]).map((row) => row.key)
+    expect(keys.filter((key) => key.startsWith('membership:'))).toHaveLength(2)
     expect(new Set(keys).size).toBe(keys.length)
+  })
+
+  it('not drawn (WQ254): after a change of email, the day it can be closed, alone; and after the usual words when there is something to sort out too', () => {
+    expect(closeView(CLOSE_QUOTE_WAITS)).toEqual({ kind: 'blocked', title: 'Closing your account', intro: WAIT, rows: [] })
+    const alone = closeView(blockedBy([MEMBERSHIP_RENEWING]))
+    const both = closeView(blockedBy([MEMBERSHIP_RENEWING], '2026-11-17'))
+    if (alone.kind !== 'blocked' || both.kind !== 'blocked') throw new Error('not blocked')
+    expect(both).toEqual({ ...alone, intro: `${alone.intro} ${WAIT}` })
   })
 })
 
 describe('what closing does (1067:8100), and what the page sends back', () => {
-  it('Figma’s customer, inside the minimum term with 3 sessions on a pass', () => {
+  it('Figma’s 3 sessions on a pass, and nothing of its membership: nobody with one gets here (WQ253)', () => {
     expect(confirmOf(CLOSE_QUOTE)).toMatchObject({
       title: 'Close your account',
-      intro: 'What happens to your membership and passes',
-      happens: [
-        {
-          title: 'Your Core - 4 Sessions membership will be cancelled',
-          body: 'You’re still in your minimum term, so you’ll be charged your last payment of £45 on 12 November 2026. Your membership ends on 12 December 2026, but you won’t be able to book online once your account is closed.',
-        },
-        { title: 'You’ll lose 3 sessions on your 5 Session - All-Access pass', body: 'Unused pass sessions can’t be refunded or transferred.' },
-      ],
-      // "and saved card", "so we can take it": the card stays for that payment (the brief), which Figma's words leave out.
-      keep: 'We remove your sign-in, contact details, saved address and saved cards, and stop all emails. We keep records of past orders, payments and signed waivers because the law requires it, but they won’t be linked to your name. Your name, email and saved card are kept only until your last membership payment on 12 November 2026, so we can take it and send your receipt.',
-      tick: 'I understand I’ll lose my remaining pass sessions and my membership will end on 12 December 2026.',
+      intro: 'What happens to your passes',
+      happens: [{ key: 'pass:pass-all-access', title: 'You’ll lose 3 sessions on your 5 Session - All-Access pass', body: 'Unused pass sessions can’t be refunded or transferred.' }],
+      keep: 'We remove your sign-in, contact details, saved address and saved cards, and stop all emails. We keep records of past orders, payments and signed waivers because the law requires it, but they won’t be linked to your name.',
+      tick: 'I understand I’ll lose my remaining pass sessions.',
       email: 'bob@gmail.com',
     })
   })
 
-  it('Q18: sends back the memberships, their ends and payments, and the passes as they came, and nothing more', () => {
+  it('Q18: sends back the passes as they came, and nothing more', () => {
     const { confirmed } = confirmOf(CLOSE_QUOTE)
-    expect(confirmed).toEqual({
-      memberships: [{ membershipId: 'membership-core', endsOn: '2026-12-12', paymentsLeft: [{ on: '2026-11-12', amount: '45.00' }] }],
-      passes: [{ passId: 'pass-all-access', sessionsLeft: 3 }],
-    })
+    expect(confirmed).toEqual({ passes: [{ passId: 'pass-all-access', sessionsLeft: 3 }] })
     // Strict: a name or an email sent along would be refused.
     expect(accountCloseConfirmedSchema.parse(confirmed)).toEqual(confirmed)
-    expect(confirmOf(CLOSE_QUOTE_NOTHING).confirmed).toEqual({ memberships: [], passes: [] })
-    expect(confirmOf(CLOSE_QUOTE_SEVERAL).confirmed.memberships.map((one) => one.membershipId)).toEqual(['membership-core', 'membership-yearly'])
+    expect(confirmOf(CLOSE_QUOTE_NOTHING).confirmed).toEqual({ passes: [] })
+    expect(confirmOf(CLOSE_QUOTE_SEVERAL).confirmed.passes.map((one) => one.passId)).toEqual(['pass-all-access', 'pass-core'])
   })
 
-  it('G13: with no membership and no pass there is no panel, no line about them and no tick; the last sentence of What we keep goes too', () => {
+  it('G13: with no pass there is no panel, no line about one and no tick', () => {
     const view = confirmOf(CLOSE_QUOTE_NOTHING)
-    expect([view.intro, view.happens, view.tick]).toEqual([null, [], null])
-    expect(view.keep).toBe(
-      'We remove your sign-in, contact details, saved address and saved cards, and stop all emails. We keep records of past orders, payments and signed waivers because the law requires it, but they won’t be linked to your name.'
-    )
+    expect([view.intro, view.happens, view.tick, view.keep]).toEqual([null, [], null, confirmOf(CLOSE_QUOTE).keep])
   })
 
-  it('G13: a pass alone, and a membership alone with nothing left to pay', () => {
-    const pass = confirmOf(CLOSE_QUOTE_PASS)
-    expect([pass.intro, pass.happens.map((item) => item.title), pass.tick]).toEqual([
-      'What happens to your passes',
-      ['You’ll lose 3 sessions on your 5 Session - All-Access pass'],
-      'I understand I’ll lose my remaining pass sessions.',
-    ])
-    const paidUp = confirmOf(CLOSE_QUOTE_PAID_UP)
-    expect([paidUp.intro, paidUp.happens, paidUp.tick]).toEqual([
-      'What happens to your membership',
-      [
-        {
-          key: 'membership:membership-core',
-          title: 'Your Core - 4 Sessions membership will be cancelled',
-          body: 'There are no more payments to make. Your membership ends on 25 November 2026, but you won’t be able to book online once your account is closed.',
-        },
-      ],
-      'I understand my membership will end on 25 November 2026.',
-    ])
-    expect(paidUp.keep).not.toContain('last membership payment')
-  })
-
-  it('not drawn: several memberships (one set to end already) and passes, one session left', () => {
+  it('not drawn: two passes, one with one session left', () => {
     const view = confirmOf(CLOSE_QUOTE_SEVERAL)
-    expect(view.intro).toBe('What happens to your memberships and passes')
-    expect(view.happens.map((item) => item.title)).toEqual([
-      'Your Core - 4 Sessions membership is already set to end',
-      'Your All-Access - Unlimited membership will be cancelled',
-      'You’ll lose 3 sessions on your 5 Session - All-Access pass',
-      'You’ll lose 1 session on your 10 Session - Core pass',
-    ])
-    expect(view.tick).toBe('I understand I’ll lose my remaining pass sessions and my memberships will end on 12 December 2026 and 1 October 2027.')
-    const sameDay = confirmOf({ ...CLOSE_QUOTE_SEVERAL, passes: [], memberships: CLOSE_QUOTE_SEVERAL.memberships.map((one) => ({ ...one, endsOn: '2026-12-12' })) })
-    expect(sameDay.tick).toBe('I understand my memberships will end on 12 December 2026.')
-  })
-
-  it('not drawn: several payments left, of one amount or of two, and a last payment outside the minimum term', () => {
-    const bodyWith = (change: Partial<typeof CORE_IN_TERM>) => confirmOf({ ...CLOSE_QUOTE, memberships: [{ ...CORE_IN_TERM, ...change }] }).happens[0]?.body
-    const ends = 'Your membership ends on 12 December 2026, but you won’t be able to book online once your account is closed.'
-    expect(bodyWith({ paymentsLeft: [{ on: '2026-11-12', amount: '45.00' }, { on: '2026-12-12', amount: '45.00' }] })).toBe(
-      `You’re still in your minimum term, so you’ll be charged 2 more payments of £45, on 12 November 2026 and 12 December 2026. ${ends}`
-    )
-    expect(bodyWith({ paymentsLeft: [{ on: '2026-11-12', amount: '45.00' }, { on: '2026-12-12', amount: '50.00' }] })).toBe(
-      `You’re still in your minimum term, so you’ll be charged 2 more payments: £45 on 12 November 2026 and £50 on 12 December 2026. ${ends}`
-    )
-    expect(bodyWith({ inMinimumTerm: false })).toBe(`You’ll be charged your last payment of £45 on 12 November 2026. ${ends}`)
-    expect(bodyWith({ inMinimumTerm: false, paymentsLeft: [{ on: '2026-11-12', amount: '45.50' }, { on: '2026-12-12', amount: '45.50' }] })).toBe(
-      `You’ll be charged 2 more payments of £45.50, on 12 November 2026 and 12 December 2026. ${ends}`
-    )
+    expect([view.intro, view.tick]).toEqual(['What happens to your passes', 'I understand I’ll lose my remaining pass sessions.'])
+    expect(view.happens.map((item) => item.title)).toEqual(['You’ll lose 3 sessions on your 5 Session - All-Access pass', 'You’ll lose 1 session on your 10 Session - Core pass'])
   })
 })
 
 describe('the account closed (1067:8329)', () => {
-  it('Figma’s customer: where the confirmation went, the last payment and the end, and how to come back', () => {
-    expect(confirmOf(CLOSE_QUOTE).closed).toEqual({
-      intro: 'You’ve been signed out and we’ve sent a confirmation to bob@gmail.com.',
-      parts: [
-        {
-          key: 'membership:membership-core',
-          title: 'Your membership',
-          body: 'Your last payment of £45 is taken on 12 November 2026 and your membership ends on 12 December 2026. We’ll email your receipt, then remove your name, email and saved card.',
-        },
-        {
-          key: 'changed-your-mind',
-          title: 'Changed your mind?',
-          // Figma's "before 12 December": by then their name and email have gone, so it is the day they are kept until.
-          body: 'You’re always welcome back. Create a new account any time, or contact us before 12 November 2026 if you’d like to keep your membership.',
-        },
-      ],
-    })
-  })
-
-  it('not drawn: no membership; one with nothing left to pay, whose name is removed at once, so nothing is promised about keeping it', () => {
-    const comeBack = { key: 'changed-your-mind', title: 'Changed your mind?', body: 'You’re always welcome back. Create a new account any time.' }
-    expect(confirmOf(CLOSE_QUOTE_NOTHING).closed.parts).toEqual([comeBack])
-    expect(confirmOf(CLOSE_QUOTE_PASS).closed.parts).toEqual([comeBack])
-    expect(confirmOf(CLOSE_QUOTE_PAID_UP).closed.parts).toEqual([
-      { key: 'membership:membership-core', title: 'Your membership', body: 'There are no more payments to make, and your membership ends on 25 November 2026.' },
-      comeBack,
-    ])
-  })
-
-  it('not drawn: several memberships are each named, and the name goes after the last payment of them all', () => {
-    const last = { on: '2026-12-01', amount: '60.00' }
-    const view = confirmOf({
-      ...CLOSE_QUOTE_SEVERAL,
-      memberships: [CORE_IN_TERM, { membershipId: 'membership-second', name: 'All-Access - 8 Sessions', cancels: true, inMinimumTerm: true, endsOn: '2027-01-01', paymentsLeft: [last] }],
-      detailsKeptUntil: last.on,
-    })
-    expect(view.closed.parts.slice(0, 2)).toEqual([
-      { key: 'membership:membership-core', title: 'Your Core - 4 Sessions membership', body: 'Your last payment of £45 is taken on 12 November 2026 and your membership ends on 12 December 2026. We’ll email your receipt.' },
-      {
-        key: 'membership:membership-second',
-        title: 'Your All-Access - 8 Sessions membership',
-        body: 'Your last payment of £60 is taken on 1 December 2026 and your membership ends on 1 January 2027. We’ll email your receipt, then remove your name, email and saved card.',
-      },
-    ])
-    expect(view.closed.parts[2]?.body).toBe('You’re always welcome back. Create a new account any time, or contact us before 1 December 2026 if you’d like to keep your memberships.')
-    const two = confirmOf({ ...CLOSE_QUOTE, memberships: [{ ...CORE_IN_TERM, paymentsLeft: [{ on: '2026-11-12', amount: '45.00' }, { on: '2026-12-12', amount: '45.00' }] }], detailsKeptUntil: '2026-12-12' })
-    expect(two.closed.parts[0]?.body).toBe(
-      'Your last payments of £45 are taken on 12 November 2026 and 12 December 2026, and your membership ends on 12 December 2026. We’ll email your receipts, then remove your name, email and saved card.'
-    )
+  it('where the confirmation went and how to come back: no membership, no payment and no receipt to say anything about', () => {
+    for (const quote of [CLOSE_QUOTE, CLOSE_QUOTE_NOTHING]) {
+      expect(confirmOf(quote).closed).toEqual({
+        intro: 'You’ve been signed out and we’ve sent a confirmation to bob@gmail.com.',
+        parts: [{ key: 'changed-your-mind', title: 'Changed your mind?', body: 'You’re always welcome back. Create a new account any time.' }],
+      })
+    }
   })
 })
 
@@ -304,9 +225,10 @@ describe('a refusal that gives the quote as it now stands', () => {
   it('is the list, or the new figures; anything else, or a quote that isn’t one, is none', () => {
     expect(refusedQuoteOf(CLOSE_NOW_BLOCKED)).toEqual(CLOSE_NOW_BLOCKED.quote)
     expect(refusedQuoteOf(CLOSE_FIGURES_CHANGED)).toEqual(CLOSE_FIGURES_CHANGED.quote)
+    expect(refusedQuoteOf(CLOSE_EMAIL_CHANGED)).toEqual(CLOSE_QUOTE_WAITS)
     expect(refusedQuoteOf({ ...CLOSE_FIGURES_CHANGED, quote: { ...CLOSE_QUOTE, passes: 'three' } })).toBeNull()
     expect(refusedQuoteOf({ ...CLOSE_FIGURES_CHANGED, quote: undefined } as unknown as AccountWrite<unknown>)).toBeNull()
-    // Only these two reasons show a new page: another refusal leaves the page as it is, whatever came with it.
+    // Only these three reasons show a new page: another refusal leaves the page as it is, whatever came with it.
     expect(refusedQuoteOf({ ...CODE_WRONG, quote: CLOSE_QUOTE })).toBeNull()
     expect(refusedQuoteOf({ kind: 'no_answer' })).toBeNull()
   })
@@ -329,6 +251,13 @@ describe('Download my data’s note (not drawn)', () => {
     expect(dataCopyNote(COPY_SENT, 'bob@gmail.com')).toBe('We’ve emailed you a copy of your data. You can ask for another after 10:00.')
     expect(dataCopyNote(COPY_SENT_LONG_AGO, 'bob@gmail.com')).toBeNull()
     // In summer, London's clock.
-    expect(dataCopyNote({ latest: { askedAt: '2026-07-10T09:00:00+00:00', sent: true }, againAt: '2026-07-10T10:00:00+00:00' }, 'bob@gmail.com')).toBe('We’ve emailed you a copy of your data. You can ask for another after 11:00.')
+    expect(dataCopyNote({ latest: { askedAt: '2026-07-10T09:00:00+00:00', sent: true }, againAt: '2026-07-10T10:00:00+00:00', waitUntil: null }, 'bob@gmail.com')).toBe('We’ve emailed you a copy of your data. You can ask for another after 11:00.')
+  })
+
+  it('WQ254: after a change of email, the day one can be asked for, whatever became of the last', () => {
+    expect(dataCopyNote(COPY_WAITS, 'bob@gmail.com')).toBe(WAIT)
+    expect(dataCopyNote({ ...COPY_SENT, waitUntil: '2026-11-17' }, 'bob@gmail.com')).toBe(WAIT)
+    // One still to go when the email changed is never sent, so it isn't said to be on its way.
+    expect(dataCopyNote({ ...COPY_ASKED, waitUntil: '2026-11-17' }, 'bob@gmail.com')).toBe(WAIT)
   })
 })

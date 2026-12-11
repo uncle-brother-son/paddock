@@ -2,8 +2,9 @@
 // signed-in customer, emailed to their account's address as two files, one to read and one for a computer (JSON).
 //
 //  - Asked for by a press, once an hour, counted under the customer's lock from the outbox's own rows (one that couldn't
-//    be sent, or was ended with nothing sent, doesn't count). Its email is queued in the press's transaction and sent
-//    straight after it, or within minutes by the schedule.
+//    be sent, or was ended with nothing sent, doesn't count), and not for seven days after a change of the account's email
+//    (email-wait.ts, WQ254). Its email is queued in the press's transaction and sent straight after it, or within minutes
+//    by the schedule.
 //  - Made as it is sent (email/compose.ts), from the database as it is then, and kept nowhere: the outbox row holds who
 //    asked and the address, never the data. Not sent once the account has closed or has another address.
 //  - What is in it is named here, field by field, and nothing else can be: the account's own reads (each limited to this
@@ -31,6 +32,7 @@ import { listCustomerPasses, readCustomerStoreCredit } from './account-money'
 import { listCustomerOrders } from './account-orders'
 import { inCloseTransaction, notLinked } from './close-press'
 import { ACCOUNT_CLOSE_WORDS, closeRefusal, DATA_FILE_WORDS as WORDS } from './close-words'
+import { emailWaitUntil } from './email-wait'
 import { BOOKING_NOT_UNPAID_SQL, EVENT_BOOKING_NOT_UNPAID_SQL, ORDER_WAS_PAID_SQL } from './sign-in'
 
 // --- Asking for it
@@ -46,7 +48,7 @@ SELECT ${londonIsoOfMoment('x.created_at')} AS asked_at, x.sent_at IS NOT NULL A
 
 async function stateOf(q: Queryable, customerId: string): Promise<AccountExportState> {
   const [latest] = await q.query<{ asked_at: string; sent: boolean; again_at: string | null }>(LATEST_SQL, [customerId])
-  return { latest: latest ? { askedAt: latest.asked_at, sent: latest.sent } : null, againAt: latest?.again_at ?? null }
+  return { latest: latest ? { askedAt: latest.asked_at, sent: latest.sent } : null, againAt: latest?.again_at ?? null, waitUntil: await emailWaitUntil(q, customerId) }
 }
 
 /** GET /api/v1/customer/export. */
@@ -60,7 +62,8 @@ export async function askForDataExport(db: Db, press: { customer: CustomerContex
   return inCloseTransaction(db, async (tx) => {
     const [row] = await tx.query<{ email: string; auth_user_id: string | null }>('SELECT email, auth_user_id::text AS auth_user_id FROM customers WHERE id = $1::uuid FOR NO KEY UPDATE', [customerId])
     if (!row || row.auth_user_id !== authUserId) throw notLinked()
-    const { againAt } = await stateOf(tx, customerId)
+    const { againAt, waitUntil } = await stateOf(tx, customerId)
+    if (waitUntil !== null) throw closeRefusal('CONFLICT', 'email_changed', ACCOUNT_CLOSE_WORDS.emailChanged(waitUntil))
     if (againAt !== null) throw closeRefusal('RATE_LIMITED', 'too_soon', ACCOUNT_CLOSE_WORDS.exportTooSoon, { againAt })
     const emails = await queueDataExportEmail(tx, customerId, row.email, press.pressKey)
     if (emails.length === 0) throw new Error(`No data email was written for customer ${customerId}.`)

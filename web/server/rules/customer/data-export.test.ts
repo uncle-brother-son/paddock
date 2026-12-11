@@ -20,6 +20,7 @@ import {
   everyRow,
   later,
   linesOf,
+  membershipOver,
   MO,
   NOBODY,
   PLACE,
@@ -35,11 +36,13 @@ import { ID, mo, PROMO, sam, whileFailing } from '@/server/rules/testing/replay/
 import { startReplay, type ReplayEnvironment, type ScenarioContext } from '@/server/rules/testing/sweep/run'
 import { ACCOUNT_CLOSE_WORDS as WORDS, DATA_FILE_WORDS as FILE } from './close-words'
 import { dataHeldOn, type HeldData } from './data-export'
+import { mendEmailAtSignIn, syncCustomerEmail } from './email-change'
 
-// Brief W92o (WQ244; Q-A9): Download my data, through GET and POST /api/v1/customer/export on the replay's live schema
-// (migration 047 in it):
+// Briefs W92o (WQ244; Q-A9) and W92o2 (WQ254): Download my data, through GET and POST /api/v1/customer/export on the
+// replay's live schema (migration 047 in it):
 //  - the ask: one copy an hour, to the account's own address and nowhere else, once for one press, behind its switch and
 //    the limiter;
+//  - none for seven days after that address changed, on Personal info or mended at a sign-in (WQ254);
 //  - what is in it, whole and by value: everything the club holds about them, with no staff note, no id of ours, Stripe's
 //    or Sanity's, no gift card's code, no guest's name, and nothing of another customer's;
 //  - the two files: one that opens with no connection and can't be written into by anything a customer typed, and the same
@@ -108,13 +111,13 @@ const minutesAfter = (from: string, to: string | null) => (Date.parse(to ?? '') 
 describe('asking for a copy', () => {
   it('one email owed, to the account’s own address, with none of the data in its row; the page says when another can be asked for', () =>
     scene(async () => {
-      expect(await state()).toEqual({ email: 'mo@example.com', latest: null, againAt: null })
+      expect(await state()).toEqual({ email: 'mo@example.com', latest: null, againAt: null, waitUntil: null })
       const key = crypto.randomUUID()
       const before = await everyRow(db)
       const answer = await ask({ key })
       expect(answer.status).toBe(200)
       const asked = accountExportStateSchema.parse(answer.body.data)
-      expect(asked).toEqual({ latest: { askedAt: expect.stringMatching(/^2026-11-10T09:00:0\d\+00:00$/), sent: false }, againAt: expect.any(String) })
+      expect(asked).toEqual({ latest: { askedAt: expect.stringMatching(/^2026-11-10T09:00:0\d\+00:00$/), sent: false }, againAt: expect.any(String), waitUntil: null })
       expect(minutesAfter(asked.latest?.askedAt ?? '', asked.againAt)).toBe(60)
       expect(await owed()).toEqual([{ key: dataExportKey(ID.member, key), kind: 'data_export', subject_id: ID.member, order_id: null, recipient: 'mo@example.com', details: {} }])
       expect(sends.asked).toEqual([[dataExportKey(ID.member, key)]])
@@ -123,7 +126,7 @@ describe('asking for a copy', () => {
       expect({ ...after, email_outbox: [] }).toEqual({ ...before, email_outbox: [] })
       expect(await state()).toEqual({ email: 'mo@example.com', ...asked })
       await db.query('UPDATE email_outbox SET sent_at = now()')
-      expect(await state()).toEqual({ email: 'mo@example.com', latest: { askedAt: asked.latest?.askedAt, sent: true }, againAt: asked.againAt })
+      expect(await state()).toEqual({ email: 'mo@example.com', latest: { askedAt: asked.latest?.askedAt, sent: true }, againAt: asked.againAt, waitUntil: null })
     }))
 
   it('the same press sent again after no answer sends no second copy', () =>
@@ -190,7 +193,7 @@ describe('asking for a copy', () => {
       await closeAs(db)
       expect(await ask()).toMatchObject({ status: 403, body: { error: { code: 'CUSTOMER_NOT_LINKED' } } })
       expect(await owed()).toEqual([])
-    }))
+    }, membershipOver))
 
   it('off while `customer_close` is, in the customer’s words, before the key is claimed', () =>
     scene(async () => {
@@ -234,6 +237,44 @@ describe('asking for a copy', () => {
       // The same press again finds out: nothing had been written, so it is asked for now.
       expect((await ask({ key })).status).toBe(200)
       expect(await owed()).toHaveLength(1)
+    }))
+})
+
+describe('seven days after a change of the account’s email (WQ254)', () => {
+  const NEW = 'mo.new@example.com'
+  const login = { authUserId: MO, email: NEW }
+  const onPersonalInfo: Prepare = async (on, stripe) =>
+    void (await syncCustomerEmail(on, { customerId: ID.member, login, requestId: crypto.randomUUID(), startedAt: Date.now(), stripe: () => stripe }))
+  const atASignIn: Prepare = async (on) => void (await mendEmailAtSignIn(on, { id: ID.member, email: 'mo@example.com' }, login, crypto.randomUUID()))
+  const refused = { status: 409, code: 'CONFLICT', reason: 'email_changed', words: WORDS.emailChanged('2026-11-17') }
+
+  it.each<[string, Prepare]>([
+    ['changed on Personal info', onPersonalInfo],
+    ['mended at a sign-in (L-A16: the change had got no further than the sign-in)', atASignIn],
+  ])('%s: no copy until the seventh day, which the page gives; then one, to the new address', (_what, changes) =>
+    scene(async ({ stripe }) => {
+      await changes(db, stripe)
+      expect(await state()).toEqual({ email: NEW, latest: null, againAt: null, waitUntil: '2026-11-17' })
+      const before = await everyRow(db)
+      expect(refusalOf(await ask())).toEqual(refused)
+      expect([await everyRow(db), sends.asked]).toEqual([before, []])
+      // Each call is a second after this: one on the sixth day, the rest on the seventh.
+      vi.setSystemTime(new Date('2026-11-16T23:59:58Z'))
+      expect(refusalOf(await ask())).toEqual(refused)
+      expect(await state()).toMatchObject({ email: NEW, waitUntil: null })
+      expect((await ask()).status).toBe(200)
+      expect((await owed()).map((row) => row.recipient)).toEqual([NEW])
+    })
+  )
+
+  it('said before the hour since the last one, which went to the address before', () =>
+    scene(async ({ stripe }) => {
+      const first = accountExportStateSchema.parse((await ask()).body.data)
+      later(60)
+      await onPersonalInfo(db, stripe)
+      expect(refusalOf(await ask())).toEqual(refused)
+      expect(await state()).toEqual({ email: NEW, latest: first.latest, againAt: first.againAt, waitUntil: '2026-11-17' })
+      expect((await owed()).map((row) => row.recipient)).toEqual(['mo@example.com'])
     }))
 })
 
@@ -680,7 +721,7 @@ describe('the files', () => {
       const { row } = await filesFor(MO)
       await happens()
       expect(await composed(db, row)).toEqual({ kind: 'skip', reason })
-    })
+    }, membershipOver)
   )
 })
 

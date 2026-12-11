@@ -4,19 +4,9 @@
     {
       "email": "mo@example.com",
       "canClose": true,
+      "waitUntil": null,
       "blockers": [],
-      "memberships": [
-        {
-          "membershipId": "10000000-0000-4000-8000-000000000010",
-          "name": "Core",
-          "cancels": true,
-          "inMinimumTerm": false,
-          "endsOn": "2026-12-10",
-          "paymentsLeft": []
-        }
-      ],
-      "passes": [],
-      "detailsKeptUntil": null
+      "passes": []
     },
     {
       "expiresAt": "<time>",
@@ -33,32 +23,22 @@
     {
       "refused": {
         "code": "CONFLICT",
-        "message": "Your membership or passes have changed since you opened this. Please check them and confirm again.",
+        "message": "Your passes have changed since you opened this. Please check them and confirm again.",
         "details": {
           "reason": "figures_changed",
-          "message": "Your membership or passes have changed since you opened this. Please check them and confirm again.",
+          "message": "Your passes have changed since you opened this. Please check them and confirm again.",
           "quote": {
             "email": "mo@example.com",
             "canClose": true,
+            "waitUntil": null,
             "blockers": [],
-            "memberships": [
-              {
-                "membershipId": "10000000-0000-4000-8000-000000000010",
-                "name": "Core",
-                "cancels": true,
-                "inMinimumTerm": false,
-                "endsOn": "2026-12-10",
-                "paymentsLeft": []
-              }
-            ],
             "passes": [
               {
                 "passId": "customer_session_passes#1",
                 "name": "Five Sessions",
                 "sessionsLeft": 5
               }
-            ],
-            "detailsKeptUntil": null
+            ]
           }
         }
       }
@@ -66,38 +46,21 @@
     {
       "email": "mo@example.com",
       "canClose": true,
+      "waitUntil": null,
       "blockers": [],
-      "memberships": [
-        {
-          "membershipId": "10000000-0000-4000-8000-000000000010",
-          "name": "Core",
-          "cancels": true,
-          "inMinimumTerm": false,
-          "endsOn": "2026-12-10",
-          "paymentsLeft": []
-        }
-      ],
       "passes": [
         {
           "passId": "customer_session_passes#1",
           "name": "Five Sessions",
           "sessionsLeft": 5
         }
-      ],
-      "detailsKeptUntil": null
+      ]
     },
     {
       "closed": true
     }
   ],
   "stripeCalls": [
-    {
-      "method": "subscriptions.retrieve",
-      "params": {
-        "id": "sub_mo"
-      },
-      "idempotencyKey": null
-    },
     {
       "method": "paymentIntents.create",
       "params": {
@@ -113,43 +76,6 @@
         }
       },
       "idempotencyKey": "orders#1:charge"
-    },
-    {
-      "method": "subscriptions.retrieve",
-      "params": {
-        "id": "sub_mo"
-      },
-      "idempotencyKey": null
-    },
-    {
-      "method": "subscriptions.retrieve",
-      "params": {
-        "id": "sub_mo"
-      },
-      "idempotencyKey": null
-    },
-    {
-      "method": "subscriptions.retrieve",
-      "params": {
-        "id": "sub_mo"
-      },
-      "idempotencyKey": null
-    },
-    {
-      "method": "subscriptions.retrieve",
-      "params": {
-        "id": "sub_mo"
-      },
-      "idempotencyKey": null
-    },
-    {
-      "method": "subscriptions.update",
-      "params": {
-        "id": "sub_mo",
-        "cancel_at": 1796893200,
-        "proration_behavior": "none"
-      },
-      "idempotencyKey": "gone#9:cancel-at"
     }
   ],
   "tables": {
@@ -245,22 +171,12 @@
                   ],
                   "blockers": [],
                   "canClose": true,
-                  "memberships": [
-                    {
-                      "name": "Core",
-                      "endsOn": "2026-12-10",
-                      "cancels": true,
-                      "membershipId": "10000000-0000-4000-8000-000000000010",
-                      "paymentsLeft": [],
-                      "inMinimumTerm": false
-                    }
-                  ],
-                  "detailsKeptUntil": null
+                  "waitUntil": null
                 },
                 "reason": "figures_changed",
-                "message": "Your membership or passes have changed since you opened this. Please check them and confirm again."
+                "message": "Your passes have changed since you opened this. Please check them and confirm again."
               },
-              "message": "Your membership or passes have changed since you opened this. Please check them and confirm again."
+              "message": "Your passes have changed since you opened this. Please check them and confirm again."
             },
             "requestId": "gone#6"
           },
@@ -355,94 +271,11 @@
                 "sessionsLeft": 5
               }
             ],
-            "channel": "customer",
-            "memberships": [
-              {
-                "endsOn": "2026-12-10",
-                "cancelled": true,
-                "membershipId": "10000000-0000-4000-8000-000000000010",
-                "paymentsLeft": 0
-              }
-            ],
-            "detailsKeptUntil": null
-          }
-        },
-        {
-          "id": "audit_log#4",
-          "at": "<set>",
-          "actor_type": "customer",
-          "actor_id": "10000000-0000-4000-8000-00000000000f",
-          "action": "membership.cancel_scheduled",
-          "entity_type": "membership",
-          "entity_id": "10000000-0000-4000-8000-000000000010",
-          "request_id": "gone#8",
-          "details": {
-            "stepId": "gone#9",
-            "channel": "customer",
-            "endDate": "2026-12-10",
-            "cancelAt": 1796893200,
-            "subscriptionId": "sub_mo",
-            "cancelEffectiveDate": {
-              "after": "2026-12-09",
-              "before": null
-            }
-          }
-        },
-        {
-          "id": "audit_log#5",
-          "at": "<set>",
-          "actor_type": "customer",
-          "actor_id": "10000000-0000-4000-8000-00000000000f",
-          "action": "membership.step_left",
-          "entity_type": "membership",
-          "entity_id": "10000000-0000-4000-8000-000000000010",
-          "request_id": "gone#8",
-          "details": {
-            "kind": "cancel_at",
-            "want": {
-              "cancelAt": 1796893200
-            },
-            "state": "done",
-            "detail": "sent",
-            "stepId": "gone#9",
-            "subscriptionId": "sub_mo"
-          }
-        },
-        {
-          "id": "audit_log#6",
-          "at": "<set>",
-          "actor_type": "customer",
-          "actor_id": "10000000-0000-4000-8000-00000000000f",
-          "action": "membership.step_left",
-          "entity_type": "membership",
-          "entity_id": "10000000-0000-4000-8000-000000000010",
-          "request_id": "gone#8",
-          "details": {
-            "kind": "cancel_at",
-            "want": {
-              "cancelAt": 1796893200
-            },
-            "state": "left",
-            "stepId": "gone#9",
-            "subscriptionId": "sub_mo"
+            "channel": "customer"
           }
         }
       ],
       "changed": [],
-      "removed": [],
-      "tied": 4
-    },
-    "customer_memberships": {
-      "added": [],
-      "changed": [
-        {
-          "id": "10000000-0000-4000-8000-000000000010",
-          "cancel_effective_date": [
-            null,
-            "2026-12-09"
-          ]
-        }
-      ],
       "removed": [],
       "tied": 0
     },
@@ -545,18 +378,7 @@
                   "passId": "customer_session_passes#1",
                   "sessionsLeft": 5
                 }
-              ],
-              "memberships": [
-                {
-                  "name": "Core",
-                  "endsOn": "2026-12-10",
-                  "cancels": true,
-                  "membershipId": "10000000-0000-4000-8000-000000000010",
-                  "paymentsLeft": [],
-                  "inMinimumTerm": false
-                }
-              ],
-              "detailsKeptUntil": null
+              ]
             }
           },
           "attempts": 0,

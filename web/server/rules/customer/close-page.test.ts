@@ -11,11 +11,14 @@ import {
   closeScene,
   desk,
   digitsSent,
-  inMinimumTerm,
+  emailChanged,
+  inTurn,
   later,
+  membershipEnding,
+  membershipOver,
   MO,
   NOBODY,
-  PLACE,
+  PLACE_IN_FULL,
   SAM,
   SEAT,
   SOAP_ORDER,
@@ -26,10 +29,10 @@ import { withSwitch } from '@/server/rules/testing/sweep/booking-presses'
 import { startReplay, type ReplayEnvironment, type ScenarioContext } from '@/server/rules/testing/sweep/run'
 import { ACCOUNT_CLOSE_WORDS as WORDS } from './close-words'
 
-// Brief W92o: the website's own calls (lib/account/writes.ts) answered by the Worker's own routes, so what the Close pages
-// and Preferences send, and how they read each answer, is held to what the Worker takes and gives, and not only to the
-// stories' samples. The address, the headers and the body are the page's, as a browser would send them; the database is
-// the replay's, with migration 047 in it. What each rule does is close-quote, close, closed-accounts and data-export's.
+// Briefs W92o and W92o2: the website's own calls (lib/account/writes.ts) answered by the Worker's own routes, so what the
+// Close pages and Preferences send, and how they read each answer, is held to what the Worker takes and gives, and not only
+// to the stories' samples. The address, the headers and the body are the page's, as a browser would send them; the database
+// is the replay's, with migration 047 in it. What each rule does is close-quote, close, closed-accounts and data-export's.
 
 vi.setConfig({ testTimeout: 120_000 })
 
@@ -85,17 +88,27 @@ beforeEach(() => {
   vi.stubGlobal('fetch', worker)
   return () => vi.unstubAllGlobals()
 })
-const scene = (work: (context: ScenarioContext) => Promise<void>, prepare?: Prepare) => closeScene(environment, work, prepare)
+/** Mo's membership has ended, as it must have before the account can be closed (WQ253); `memberScene`: still renewing. */
+const scene = (work: (context: ScenarioContext) => Promise<void>, prepare?: Prepare) => closeScene(environment, work, inTurn(membershipOver, prepare))
+const memberScene = (work: (context: ScenarioContext) => Promise<void>, prepare?: Prepare) => closeScene(environment, work, prepare)
+
+const ONE_THING = 'There’s one thing to sort out before you can close your account. Once it’s sorted, come back here to close your account.'
+const WAIT = 'For your security, you can do this from 17 November 2026, 7 days after your email address was changed.'
 
 const answered = <Answer>(result: AccountWrite<Answer>): Answer => {
   if (result.kind !== 'done') throw new Error(`Not answered: ${JSON.stringify(result)}`)
   return result.answer
 }
 type Confirm = Extract<CloseView, { kind: 'confirm' }>
+type Blocked = Extract<CloseView, { kind: 'blocked' }>
 /** The page read and drawn. */
 const shown = async (login: string): Promise<CloseView> => closeView(answered(await PAGE.closeQuote(login)))
 const toConfirm = (view: CloseView): Confirm => {
   if (view.kind !== 'confirm') throw new Error(`Something is in the way: ${JSON.stringify(view)}`)
+  return view
+}
+const inTheWay = (view: CloseView | null): Blocked => {
+  if (view?.kind !== 'blocked') throw new Error(`The page should show what is in the way: ${JSON.stringify(view)}`)
   return view
 }
 /** The page read, the code asked for and read from its email: what Close my account then sends. */
@@ -127,32 +140,41 @@ function commitUnanswered(saved: boolean): Db {
 const samSorted: Prepare = async (seedDb) => void (await seedDb.query('UPDATE customers SET store_credit_balance = 0 WHERE id = $1::uuid', [ID.customer]))
 
 describe('Close my account, pressed by the page itself', () => {
-  it('a membership with a payment still to take: what the page shows is what it sends back, and it closes', () =>
-    scene(async () => {
-      const { view, input } = await ready(MO)
-      expect(view).toMatchObject({
-        title: 'Close your account',
-        email: 'mo@example.com',
-        intro: 'What happens to your membership',
-        happens: [
-          {
-            title: 'Your Core membership will be cancelled',
-            body: 'You’re still in your minimum term, so you’ll be charged your last payment of £40 on 20 November 2026. Your membership ends on 20 December 2026, but you won’t be able to book online once your account is closed.',
-          },
-        ],
-        tick: 'I understand my membership will end on 20 December 2026.',
-      })
-      expect(view.keep).toContain('only until your last membership payment on 20 November 2026,')
-      expect(view.closed.intro).toContain('mo@example.com')
-      expect(heard(await pressed(MO, input))).toEqual({ kind: 'done', keyLetGo: true })
-      expect(await recordOf(ID.member)).toEqual({ closed: true, linked: false })
-    }, inMinimumTerm))
+  it('a membership (WQ253): cancelled first, then the day it ends, and nothing to press until it has', () =>
+    memberScene(async ({ stripe }) => {
+      const renewing = inTheWay(await shown(MO))
+      expect([renewing.title, renewing.intro]).toEqual(['Closing your account', ONE_THING])
+      expect(renewing.rows.map((row) => [row.title, row.lines, row.note, row.link])).toEqual([
+        ['Your Core membership', [], 'Cancel your membership first, then you can close your account once it has ended.', { words: 'View membership', href: '/account/membership' }],
+      ])
+      const asked = await PAGE.closeCode(MO, crypto.randomUUID())
+      expect([heard(asked).reason, refusedQuoteOf(asked)]).toEqual(['blocked', answered(await PAGE.closeQuote(MO))])
+      await membershipEnding('2026-12-09')(db, stripe)
+      expect(inTheWay(await shown(MO)).rows.map((row) => row.note)).toEqual(['Your membership ends on 10 December 2026. You can close your account after that.'])
+      await membershipEnding('2026-11-01')(db, stripe)
+      expect(inTheWay(await shown(MO)).rows.map((row) => [row.note, row.link.href])).toEqual([['Please contact us first', '/contact']])
+      await db.query("UPDATE customer_memberships SET subscription_status = 'cancelled' WHERE id = $1::uuid", [ID.membership])
+      expect((await shown(MO)).kind).toBe('confirm')
+    }))
+
+  it('a change of email (WQ254): the day it can be closed, on its own or over the rest', () =>
+    memberScene(async () => {
+      const both = inTheWay(await shown(MO))
+      expect([both.intro, both.rows.length]).toEqual([`${ONE_THING} ${WAIT}`, 1])
+      const asked = await PAGE.closeCode(MO, crypto.randomUUID())
+      expect(heard(asked)).toEqual({ kind: 'refused', keyLetGo: true, reason: 'email_changed', field: null, message: WAIT })
+      expect([showsAgain(asked), refusedQuoteOf(asked)]).toEqual([true, answered(await PAGE.closeQuote(MO))])
+      await db.query("UPDATE customer_memberships SET subscription_status = 'cancelled' WHERE id = $1::uuid", [ID.membership])
+      expect(inTheWay(await shown(MO))).toMatchObject({ intro: WAIT, rows: [] })
+    }, emailChanged('2026-11-10T08:30:00Z')))
 
   it('a pass and no membership', () =>
     scene(async () => {
       const { view, input } = await ready(SAM)
       expect(view.happens).toEqual([{ key: `pass:${ID.ownedPass}`, title: 'You’ll lose 3 sessions on your Five Sessions pass', body: 'Unused pass sessions can’t be refunded or transferred.' }])
-      expect(view.confirmed).toEqual({ memberships: [], passes: [{ passId: ID.ownedPass, sessionsLeft: 3 }] })
+      expect(view.confirmed).toEqual({ passes: [{ passId: ID.ownedPass, sessionsLeft: 3 }] })
+      expect([view.title, view.intro, view.email, view.tick]).toEqual(['Close your account', 'What happens to your passes', 'sam@example.com', 'I understand I’ll lose my remaining pass sessions.'])
+      expect(view.closed.intro).toContain('sam@example.com')
       expect(heard(await pressed(SAM, input))).toMatchObject({ kind: 'done' })
       expect(await recordOf(ID.customer)).toEqual({ closed: true, linked: false })
     }, samSorted))
@@ -192,8 +214,7 @@ describe('Close my account, pressed by the page itself', () => {
       expect(showsAgain(refused)).toBe(true)
       const quote = refusedQuoteOf(refused)
       expect(quote).toEqual(answered(await PAGE.closeQuote(MO)))
-      const view = quote && closeView(quote)
-      if (view?.kind !== 'blocked') throw new Error('the page should show the list')
+      const view = inTheWay(quote && closeView(quote))
       expect(view.rows.map((row) => [row.title, row.lines.length, row.link.words])).toEqual([
         ['Upcoming booking', 1, 'View bookings'],
         ['Shop order not yet collected', 1, 'View order'],
@@ -207,10 +228,9 @@ describe('Close my account, pressed by the page itself', () => {
 
   it('an event booked and money owed to them: their rows, in the Worker’s order and the page’s words', () =>
     scene(async (context) => {
-      await desk(context, PLACE)
+      await desk(context, PLACE_IN_FULL)
       await db.query('UPDATE orders SET refund_owed_amount = 12.50 WHERE customer_id = $1::uuid', [ID.member])
-      const view = await shown(MO)
-      if (view.kind !== 'blocked') throw new Error('the page should show the list')
+      const view = inTheWay(await shown(MO))
       expect(view.rows.map((row) => [row.title, row.lines, row.note, row.link.href])).toEqual([
         ['Upcoming event', ['Full Moon Sauna - Tuesday 1 December'], 'Attend it or cancel it first', '/account/events'],
         ['We owe you £12.50', [], 'Please contact us first', '/contact'],
@@ -257,6 +277,13 @@ describe('Close my account, pressed by the page itself', () => {
 })
 
 describe('Download my data, pressed by the page itself', () => {
+  it('a change of email (WQ254): the day it can be asked for, there before any press, and the same words when it is pressed', () =>
+    memberScene(async () => {
+      const state = answered(await PAGE.exportState(MO))
+      expect(dataCopyNote(state, state.email)).toBe(WAIT)
+      expect(heard(await PAGE.exportData(MO, crypto.randomUUID()))).toEqual({ kind: 'refused', keyLetGo: true, reason: 'email_changed', field: null, message: WAIT })
+    }, emailChanged('2026-11-10T08:30:00Z')))
+
   it('nothing said until one is asked for; then that it is on its way; then that it has gone, and when another can be', () =>
     scene(async () => {
       const before = answered(await PAGE.exportState(MO))

@@ -1,21 +1,24 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { AccountCloseBlocker } from '@/contracts'
 import type { Db } from '@/server/db'
+import { cancelMembership } from '@/server/rules/memberships/cancel'
+import { checkStillLive, STILL_LIVE_ACTION } from '@/server/rules/memberships/still-live'
 import { BOOKING_CLAIMS, EVENT_BOOKING_CLAIMS, ORDER_CLAIMS } from '@/server/rules/refunds/pipeline'
 import {
   CANDLE,
-  CANNOT_CANCEL_NOW,
   cash,
   closeScene,
-  dateChanging,
-  dated,
   desk,
-  inMinimumTerm,
+  emailChanged,
+  inTurn,
+  membershipEnding,
+  membershipOver,
   MO,
   MO_STRIPE,
   NOBODY,
-  onMembership as set,
+  onMembership,
   PLACE as place,
+  PLACE_IN_FULL as placeInFull,
   quoted,
   readQuote as read,
   SAM,
@@ -23,22 +26,24 @@ import {
   sessionOver,
   SOAP,
   SOAP_ORDER as soapOrder,
-  stillWithStripe,
   type Prepare,
 } from '@/server/rules/testing/close-account'
 import { insert } from '@/server/rules/testing/database'
-import { ID } from '@/server/rules/testing/replay/scenarios'
+import { ID, MO_SUBSCRIPTION } from '@/server/rules/testing/replay/scenarios'
 import { startReplay, type ReplayEnvironment, type ScenarioContext } from '@/server/rules/testing/sweep/run'
 import type { FakeStripe } from '@/server/stripe/fake'
-import { CUSTOMER_MEMBERSHIP_WORDS } from './membership-words'
+import { EMAIL_CHANGE_REFUSED_ACTION } from './email-change'
 
-// Brief W92o (G12; R5; WQ243): what a customer has to sort out before their account can be closed, and what closing would
-// do, through GET /api/v1/customer/close on the replay's live schema (migration 047 in it) with the fake Stripe:
+// Brief W92o (G12; R5; WQ243) and W92o2 (WQ253, WQ254): what a customer has to sort out before their account can be closed,
+// and what closing would lose them, through GET /api/v1/customer/close on the replay's live schema (migration 047 in it)
+// with the fake Stripe:
 //  - each thing to sort out first, on its own and all together in the page's order, and what is not one of them;
-//  - each membership's end and payments (W40's rule, as the Membership page's Cancel works them out), passes lost;
+//  - a membership, until it has ended: here and in Stripe, so nothing can be charged after a close (WQ253);
+//  - a change of their email, for seven days of London's calendar (WQ254);
+//  - the pass sessions closing loses;
 //  - only ever the signed-in customer's own;
-//  - a read: nothing is written, and Stripe isn't asked while anything has to be sorted out first;
-//  - the switch: `customer_close` and `membership_changes`.
+//  - a read: nothing is written, and Stripe is never asked;
+//  - the switch: `customer_close`, and no other kind.
 // Who Mo and Sam are, and the clock: testing/close-account.ts.
 
 vi.setConfig({ testTimeout: 120_000 })
@@ -63,102 +68,33 @@ beforeAll(async () => {
   holder.db = db
 })
 afterAll(() => environment.stop())
-const scene = (work: (context: ScenarioContext) => Promise<void>, prepare?: Prepare) => closeScene(environment, work, prepare)
+/** Mo's membership has ended, as it must have before anything else can be the only thing in the way (WQ253). */
+const scene = (work: (context: ScenarioContext) => Promise<void>, prepare?: Prepare) => closeScene(environment, work, inTurn(membershipOver, prepare))
+/** Mo's membership as it is for a member: £40 a month, next taken on 10 December. */
+const memberScene = (work: (context: ScenarioContext) => Promise<void>, prepare?: Prepare) => closeScene(environment, work, prepare)
 
 /** Only what has to be sorted out first, as the page has it; nothing else of the quote is given while there is any. */
 async function blockersOf(as: string = MO): Promise<AccountCloseBlocker[]> {
   const quote = await quoted(as)
-  expect(quote).toMatchObject({ canClose: quote.blockers.length === 0 })
-  if (quote.blockers.length > 0) expect(quote).toMatchObject({ memberships: [], passes: [], detailsKeptUntil: null })
+  expect(quote).toMatchObject({ canClose: quote.blockers.length === 0, waitUntil: null })
+  if (quote.blockers.length > 0) expect(quote.passes).toEqual([])
   return quote.blockers
 }
 
 const numberOf = async (orderId: string) => `PAD-${(await db.query<{ n: string }>('SELECT order_number::text AS n FROM orders WHERE id = $1', [orderId]))[0]?.n}`
-const stripeReads = (stripe: FakeStripe) => stripe.calls.filter((c) => c.method === 'subscriptions.retrieve').length
 const started = (bookingId: string | undefined) => sessionOver(db, bookingId)
 
 describe('GET /api/v1/customer/close: what closing would do', () => {
-  it('says how a running membership ends, with no payment left once its minimum term is complete', () =>
+  it('with nothing in the way and nothing to lose: only that the account can be closed', () =>
     scene(async ({ stripe }) => {
-      expect(await quoted()).toEqual({
-        email: 'mo@example.com',
-        canClose: true,
-        blockers: [],
-        memberships: [{ membershipId: ID.membership, name: 'Core', cancels: true, inMinimumTerm: false, endsOn: '2026-12-10', paymentsLeft: [] }],
-        passes: [],
-        detailsKeptUntil: null,
-      })
-      // The cancel's own read of Stripe, once; nothing else, and nothing sent.
-      expect(stripe.calls.filter((c) => c.method.startsWith('subscriptions.')).map((c) => c.method)).toEqual(['subscriptions.retrieve'])
-    }))
-
-  it('in the minimum term, says the payment still to be taken, and keeps the name and email until that day', () =>
-    scene(
-      async () => {
-        expect(await quoted()).toMatchObject({
-          canClose: true,
-          memberships: [{ cancels: true, inMinimumTerm: true, endsOn: '2026-12-20', paymentsLeft: [{ on: '2026-11-20', amount: '40.00' }] }],
-          detailsKeptUntil: '2026-11-20',
-        })
-      },
-      inMinimumTerm
-    ))
-
-  it('a yearly one ends at its renewal, with nothing more to pay', () =>
-    scene(
-      async () => {
-        expect(await quoted()).toMatchObject({ memberships: [{ cancels: true, inMinimumTerm: false, endsOn: '2027-06-01', paymentsLeft: [] }], detailsKeptUntil: null })
-      },
-      dated('2026-06-01', '2027-06-01', true)
-    ))
-
-  it('one set to end already is not cancelled again: its own last day, and any payment before it', () =>
-    scene(
-      async ({ stripe }) => {
-        expect(await quoted()).toMatchObject({
-          canClose: true,
-          memberships: [{ name: 'Core', cancels: false, inMinimumTerm: true, endsOn: '2026-12-20', paymentsLeft: [{ on: '2026-11-20', amount: '40.00' }] }],
-          detailsKeptUntil: '2026-11-20',
-        })
-        expect(stripeReads(stripe)).toBe(0)
-      },
-      async (seedDb, stripe) => {
-        await inMinimumTerm(seedDb, stripe)
-        await seedDb.query("UPDATE customer_memberships SET cancel_effective_date = '2026-12-19' WHERE id = $1", [ID.membership])
-      }
-    ))
-
-  it('with two of them, the name and email are kept until the later of their last payments', () =>
-    scene(
-      async () => {
-        expect(await quoted()).toMatchObject({
-          memberships: [{ paymentsLeft: [{ on: '2026-11-20' }] }, { endsOn: '2027-01-02', paymentsLeft: [{ on: '2026-12-02', amount: '40.00' }] }],
-          detailsKeptUntil: '2026-12-02',
-        })
-      },
-      async (seedDb, stripe) => {
-        await inMinimumTerm(seedDb, stripe)
-        await insert(seedDb, 'customer_memberships', { customer_id: ID.member, plan_id: ID.plan, start_date: '2026-11-02', next_renewal_date: '2026-12-02', subscription_status: 'active', billing_frequency: 'monthly', stripe_subscription_id: 'sub_second' })
-        stripe.addSubscription('sub_second', MO_STRIPE, 'price_seed_monthly')
-        stripe.setSubscription('sub_second', { anchor: Date.parse('2026-11-02T09:00:00Z') / 1000, periodEnd: Date.parse('2026-12-02T09:00:00Z') / 1000 })
-      }
-    ))
-
-  it('one whose last day has gone, or that was cancelled outright, has ended: it is not there at all', () =>
-    scene(async () => {
-      await db.query("UPDATE customer_memberships SET cancel_effective_date = '2026-11-09' WHERE id = $1", [ID.membership])
-      expect(await quoted()).toMatchObject({ canClose: true, memberships: [], detailsKeptUntil: null })
-      await db.query("UPDATE customer_memberships SET cancel_effective_date = NULL, subscription_status = 'cancelled' WHERE id = $1", [ID.membership])
-      expect(await quoted()).toMatchObject({ canClose: true, memberships: [], detailsKeptUntil: null })
-      // Its last day is today: it still runs.
-      await db.query("UPDATE customer_memberships SET cancel_effective_date = '2026-11-10', subscription_status = 'active', next_renewal_date = '2026-11-11' WHERE id = $1", [ID.membership])
-      expect(await quoted()).toMatchObject({ memberships: [{ cancels: false, endsOn: '2026-11-11', paymentsLeft: [] }] })
+      expect(await quoted()).toEqual({ email: 'mo@example.com', canClose: true, waitUntil: null, blockers: [], passes: [] })
+      expect(stripe.calls).toEqual([])
     }))
 
   it('lists each pass with sessions left, never a used up or an expired one', () =>
     scene(
       async () => {
-        expect(await quoted(SAM)).toMatchObject({ canClose: true, memberships: [], passes: [{ passId: ID.ownedPass, name: 'Five Sessions', sessionsLeft: 3 }] })
+        expect(await quoted(SAM)).toEqual({ email: 'sam@example.com', canClose: true, waitUntil: null, blockers: [], passes: [{ passId: ID.ownedPass, name: 'Five Sessions', sessionsLeft: 3 }] })
       },
       async (seedDb) => {
         await seedDb.query('UPDATE customers SET store_credit_balance = 0 WHERE id = $1', [ID.customer])
@@ -166,6 +102,161 @@ describe('GET /api/v1/customer/close: what closing would do', () => {
         await insert(seedDb, 'customer_session_passes', { customer_id: ID.customer, pass_type_id: ID.passType, sessions_remaining: 2, expiry_date: '2026-11-09' })
       }
     ))
+})
+
+// --- WQ253: nothing is ever charged after a close, so a membership has to have ended first
+
+/** Mo's membership as the page is given it. */
+const core = (state: 'renewing' | 'ending' | 'past_end', endsOn: string | null = null) => ({ kind: 'membership', membershipId: ID.membership, name: 'Core', state, endsOn })
+/** Stripe's own notice that the subscription has ended, as the webhook writes it. */
+const endedByStripe = (subscription: string) => db.query('SELECT public.membership_mark_cancelled_by_stripe($1)', [subscription])
+/** The 5-minute check's one read of a membership past its last day (memberships/still-live.ts), at 10 in the morning. */
+const checked = async (stripe: FakeStripe, lastDay: string) =>
+  (await checkStillLive(db, stripe, { membershipId: ID.membership, subscriptionId: MO_SUBSCRIPTION, lastDay }, { actor: { type: 'system', id: null }, requestId: 'w92o2' }, undefined, () => Date.parse('2026-11-10T10:00:00Z'))).kind
+
+describe('GET /api/v1/customer/close: a membership, until it has ended (WQ253)', () => {
+  it('one still renewing: cancelled first, and closed once it has ended; Stripe is never asked', () =>
+    memberScene(async ({ stripe }) => {
+      expect(await quoted()).toEqual({ email: 'mo@example.com', canClose: false, waitUntil: null, blockers: [core('renewing')], passes: [] })
+      expect(stripe.calls).toEqual([])
+      // Nothing of Mo's is in Sam's way.
+      expect((await blockersOf(SAM)).map((one) => one.kind)).toEqual(['store_credit'])
+    }))
+
+  it.each<[what: string, sql: string]>([
+    ['a yearly one', "UPDATE customer_memberships SET billing_frequency = 'yearly', next_renewal_date = '2027-01-10' WHERE id = $1"],
+    ['one in its minimum term', "UPDATE customer_memberships SET start_date = '2026-11-01', next_renewal_date = '2026-12-01' WHERE id = $1"],
+    ['one renewing today', "UPDATE customer_memberships SET next_renewal_date = '2026-11-10' WHERE id = $1"],
+    ['one that was paused', "UPDATE customer_memberships SET subscription_status = 'paused' WHERE id = $1"],
+    ['one with no status', 'UPDATE customer_memberships SET subscription_status = NULL WHERE id = $1'],
+    ['one with no subscription', 'UPDATE customer_memberships SET stripe_subscription_id = NULL WHERE id = $1'],
+  ])('%s is the same', (_what, sql) =>
+    memberScene(async () => {
+      expect(await blockersOf()).toEqual([core('renewing')])
+    }, onMembership(sql))
+  )
+
+  it('cancelled on the Membership page: the day it ends, and no sooner', () =>
+    memberScene(async ({ stripe }) => {
+      await cancelMembership(db, ID.membership, { actor: { channel: 'customer', id: ID.member }, requestId: crypto.randomUUID(), startedAt: Date.now(), stripe: () => stripe })
+      expect(await blockersOf()).toEqual([core('ending', '2026-12-10')])
+    }))
+
+  it('its last day, and the day after it while Stripe is ending it: still in the way, until Stripe says it has ended', () =>
+    memberScene(async () => {
+      await db.query("UPDATE customer_memberships SET cancel_effective_date = '2026-11-10' WHERE id = $1", [ID.membership])
+      expect(await blockersOf()).toEqual([core('ending', '2026-11-11')])
+      await db.query("UPDATE customer_memberships SET cancel_effective_date = '2026-11-09' WHERE id = $1", [ID.membership])
+      expect(await blockersOf()).toEqual([core('ending', '2026-11-10')])
+      await endedByStripe(MO_SUBSCRIPTION)
+      expect(await blockersOf()).toEqual([])
+    }))
+
+  it('past that day and not ended by Stripe (its end never got there): in the way, for us to sort out, until it has', () =>
+    memberScene(async ({ stripe }) => {
+      expect(await blockersOf()).toEqual([core('past_end')])
+      // The 5-minute check finds it still live, and lists it for staff.
+      expect(await checked(stripe, '2026-11-08')).toBe('listed')
+      expect(await blockersOf()).toEqual([core('past_end')])
+      // Ended in Stripe by staff, with its notice lost: the check's read of it is enough.
+      stripe.setSubscription(MO_SUBSCRIPTION, { status: 'canceled' })
+      expect(await checked(stripe, '2026-11-08')).toBe('ended')
+      expect(await blockersOf()).toEqual([])
+    }, membershipEnding('2026-11-08')))
+
+  it('what Stripe was seen to have ended is that subscription, not one the membership has had since', () =>
+    memberScene(async () => {
+      await insert(db, 'audit_log', { actor_type: 'system', action: STILL_LIVE_ACTION, entity_type: 'membership', entity_id: ID.membership, details: { state: 'ended', subscriptionId: 'sub_before' } })
+      expect(await blockersOf()).toEqual([core('past_end')])
+    }, membershipEnding('2026-11-08')))
+
+  it('one with no subscription ends with its last day: there is nothing for Stripe to end', () =>
+    memberScene(async () => {
+      await db.query("UPDATE customer_memberships SET stripe_subscription_id = NULL, cancel_effective_date = '2026-11-10' WHERE id = $1", [ID.membership])
+      expect(await blockersOf()).toEqual([core('ending', '2026-11-11')])
+      await db.query("UPDATE customer_memberships SET stripe_subscription_id = '', cancel_effective_date = '2026-11-09' WHERE id = $1", [ID.membership])
+      expect(await blockersOf()).toEqual([])
+    }))
+
+  it('one whose payment failed: money they owe, and a membership to cancel', () =>
+    memberScene(async () => {
+      await db.query("UPDATE customer_memberships SET subscription_status = 'past_due' WHERE id = $1", [ID.membership])
+      const owing = { kind: 'memberships_to_pay', memberships: [{ membershipId: ID.membership, name: 'Core' }] }
+      expect(await blockersOf()).toEqual([owing, core('renewing')])
+      // Cancelled before the payment failed: it still ends on its day.
+      await db.query("UPDATE customer_memberships SET cancel_effective_date = '2026-12-09' WHERE id = $1", [ID.membership])
+      expect(await blockersOf()).toEqual([owing, core('ending', '2026-12-10')])
+    }))
+
+  it('one refunded at the desk whose subscription Stripe still has: it can still charge, so it waits for staff', () =>
+    memberScene(async (context) => {
+      const { orderId } = await desk(context, soapOrder)
+      await db.query("UPDATE order_line_items SET fulfillment_status = 'fulfilled' WHERE order_id = $1", [orderId])
+      await db.query("UPDATE customer_memberships SET subscription_status = 'cancelled' WHERE id = $1", [ID.membership])
+      expect(await blockersOf()).toEqual([])
+      const left = (state: string) => insert(db, 'audit_log', { actor_type: 'system', action: 'order.subscription_left', entity_type: 'order', entity_id: orderId, details: { state, subscriptionId: MO_SUBSCRIPTION, invoicePaymentIntentId: null, amountPaid: 0, found: 'refund', refunded: [], left: [] } })
+      await left('left')
+      expect(await blockersOf()).toEqual([core('past_end')])
+      await left('refused')
+      expect(await blockersOf()).toEqual([core('past_end')])
+      await left('cancelled')
+      expect(await blockersOf()).toEqual([])
+    }))
+
+  it('two of them: a row each, in the Membership page’s order; one that has ended has none', () =>
+    memberScene(
+      async () => {
+        const second = { kind: 'membership', membershipId: expect.any(String), name: 'Core', state: 'renewing', endsOn: null }
+        expect(await blockersOf()).toEqual([core('ending', '2026-12-10'), second])
+        await endedByStripe(MO_SUBSCRIPTION)
+        expect(await blockersOf()).toEqual([second])
+      },
+      inTurn(membershipEnding('2026-12-09'), async (seedDb, stripe) => {
+        await insert(seedDb, 'customer_memberships', { customer_id: ID.member, plan_id: ID.plan, start_date: '2026-11-02', next_renewal_date: '2026-12-02', subscription_status: 'active', billing_frequency: 'monthly', stripe_subscription_id: 'sub_second' })
+        stripe.addSubscription('sub_second', MO_STRIPE, 'price_seed_monthly')
+      })
+    ))
+})
+
+// --- WQ254: whoever is signed in could have changed the address the code goes to
+
+describe('GET /api/v1/customer/close: after a change of email (WQ254)', () => {
+  const CLOSED_UNTIL_17TH = { email: 'mo@example.com', canClose: false, waitUntil: '2026-11-17', blockers: [], passes: [] }
+  const OPEN = { email: 'mo@example.com', canClose: true, waitUntil: null, blockers: [], passes: [] }
+
+  it('not for seven days: all of the sixth day after it, and then from the start of the seventh', () =>
+    scene(async () => {
+      expect(await quoted()).toEqual(CLOSED_UNTIL_17TH)
+      // Each read is a second after the time set here.
+      vi.setSystemTime(new Date('2026-11-16T23:59:58Z'))
+      expect(await quoted()).toEqual(CLOSED_UNTIL_17TH)
+      expect(await quoted()).toEqual(OPEN)
+    }, emailChanged('2026-11-10T08:30:00Z')))
+
+  it('the days are London’s: a change half an hour after midnight there is that day’s, whatever day it is in UTC', () =>
+    scene(async () => {
+      // 23:30 UTC on 30 June is 00:30 on 1 July, in summer time.
+      vi.setSystemTime(new Date('2026-07-07T22:59:58Z'))
+      expect(await quoted()).toMatchObject({ canClose: false, waitUntil: '2026-07-08' })
+      expect(await quoted()).toMatchObject({ canClose: true, waitUntil: null })
+    }, emailChanged('2026-06-30T23:30:00Z')))
+
+  it('the newest change is the one that counts', () =>
+    scene(async () => {
+      expect(await quoted()).toMatchObject({ waitUntil: '2026-11-15' })
+    }, inTurn(emailChanged('2026-11-08T12:00:00Z'), emailChanged('2026-11-05T12:00:00Z'))))
+
+  it('with something to sort out too, both are said', () =>
+    memberScene(async () => {
+      expect(await quoted()).toEqual({ email: 'mo@example.com', canClose: false, waitUntil: '2026-11-17', blockers: [core('renewing')], passes: [] })
+    }, emailChanged('2026-11-10T08:30:00Z')))
+
+  it('only a change of their own: not another customer’s, nor one that was refused', () =>
+    scene(async () => {
+      expect(await quoted()).toEqual(OPEN)
+    }, inTurn(emailChanged('2026-11-10T08:30:00Z', ID.customer), async (seedDb) =>
+      void (await insert(seedDb, 'audit_log', { actor_type: 'customer', actor_id: ID.member, action: EMAIL_CHANGE_REFUSED_ACTION, entity_type: 'customer', entity_id: ID.member, details: { reason: 'email_taken', from: 'mo@example.com', to: 'sam@example.com' } }))
+    )))
 })
 
 describe('GET /api/v1/customer/close: what has to be sorted out first', () => {
@@ -193,7 +284,7 @@ describe('GET /api/v1/customer/close: what has to be sorted out first', () => {
 
   it('an event booking to come, or with no date yet; not once the event is off', () =>
     scene(async (context) => {
-      await desk(context, place)
+      await desk(context, placeInFull)
       const [booked] = await db.query<{ id: string }>('SELECT id::text AS id FROM event_bookings')
       expect(await blockersOf()).toEqual([{ kind: 'events', events: [{ eventBookingId: booked?.id, name: 'Full Moon Sauna', startsAt: '2026-12-01T19:00:00+00:00' }] }])
       await db.query('UPDATE events SET active = false, starts_at = NULL, ends_at = NULL, refund_cutoff_at = NULL WHERE id = $1', [ID.event])
@@ -266,13 +357,6 @@ describe('GET /api/v1/customer/close: what has to be sorted out first', () => {
       expect(await blockersOf()).toEqual([{ kind: 'store_credit', amount: '0.05' }])
     }))
 
-  it('a membership whose payment failed: money they owe', () =>
-    scene(async ({ stripe }) => {
-      await db.query("UPDATE customer_memberships SET subscription_status = 'past_due' WHERE id = $1", [ID.membership])
-      expect(await blockersOf()).toEqual([{ kind: 'memberships_to_pay', memberships: [{ membershipId: ID.membership, name: 'Core' }] }])
-      expect(stripeReads(stripe)).toBe(0)
-    }))
-
   it('WQ243: money the club owes them, over a cancelled booking, an order and an event booking', () =>
     scene(async (context) => {
       const placed = await desk(context, seat)
@@ -280,7 +364,7 @@ describe('GET /api/v1/customer/close: what has to be sorted out first', () => {
       expect(await blockersOf()).toEqual([{ kind: 'owed_to_you', amount: '12.50' }])
       await db.query('UPDATE orders SET refund_owed_amount = 3.25 WHERE id = $1', [placed.orderId])
       expect(await blockersOf()).toEqual([{ kind: 'owed_to_you', amount: '15.75' }])
-      await desk(context, place)
+      await desk(context, placeInFull)
       await db.query("UPDATE event_bookings SET status = 'cancelled', cancelled_at = now(), refund_owed_amount = 20")
       expect(await blockersOf()).toEqual([{ kind: 'owed_to_you', amount: '35.75' }])
     }))
@@ -289,7 +373,7 @@ describe('GET /api/v1/customer/close: what has to be sorted out first', () => {
     scene(async (context) => {
       const placed = await desk(context, seat)
       await db.query("UPDATE bookings SET status = 'cancelled', cancelled_at = now() WHERE id = $1", [placed.bookingId ?? null])
-      await desk(context, place)
+      await desk(context, placeInFull)
       await db.query("UPDATE event_bookings SET status = 'cancelled', cancelled_at = now()")
       const [event] = await db.query<{ id: string }>('SELECT id::text AS id FROM event_bookings')
       expect(await blockersOf()).toEqual([])
@@ -321,14 +405,14 @@ describe('GET /api/v1/customer/close: what has to be sorted out first', () => {
       await db.query("UPDATE pending_reader_payments SET status = 'cancelled' WHERE id = $1", [open])
       expect(await blockersOf()).toEqual([])
       // Nor is an event place, or a membership, that a checkout still holds.
-      const held = await desk(context, place)
+      const held = await desk(context, placeInFull)
       await db.query("UPDATE orders SET payment_status = 'pending' WHERE id = $1", [held.orderId])
       await db.query("UPDATE customer_memberships SET subscription_status = 'past_due', order_line_item_id = (SELECT id FROM order_line_items WHERE order_id = $1) WHERE id = $2", [held.orderId, ID.membership])
       expect(await blockersOf()).toEqual([{ kind: 'payment_open' }])
     }))
 
   it('all together, in the page’s order, with Stripe never asked', () =>
-    scene(async (context) => {
+    memberScene(async (context) => {
       const ahead = await desk(context, seat)
       await desk(context, place)
       const goods = await desk(context, soapOrder)
@@ -337,45 +421,11 @@ describe('GET /api/v1/customer/close: what has to be sorted out first', () => {
       await db.query('UPDATE orders SET refund_owed_amount = 2 WHERE id = $1', [goods.orderId])
       await insert(db, 'audit_log', { actor_type: 'staff', actor_id: ID.staff, action: ORDER_CLAIMS.claimed, entity_type: ORDER_CLAIMS.entityType, entity_id: goods.orderId, details: { worker: true } })
       await insert(db, 'pending_reader_payments', { flow: 'move', record_id: ahead.bookingId, expected_amount: '5.00', snapshot: JSON.stringify({ worker: true, customer_id: ID.member, description: 'x', method: 'reader', request_id: 'w92o' }) })
-      expect((await blockersOf()).map((b) => b.kind)).toEqual(['bookings', 'events', 'orders', 'store_credit', 'memberships_to_pay', 'owed_to_you', 'refund_open', 'payment_open'])
-      expect(stripeReads(context.stripe)).toBe(0)
+      expect((await blockersOf()).map((b) => b.kind)).toEqual(['bookings', 'events', 'orders', 'store_credit', 'memberships_to_pay', 'membership', 'owed_to_you', 'refund_open', 'payment_open'])
+      expect(context.stripe.calls).toEqual([])
       // None of it is Sam's to sort out: only the £30 of store credit Sam has.
       expect(await blockersOf(SAM)).toEqual([{ kind: 'store_credit', amount: '30.00' }])
     }))
-
-  it('with one thing in the way, a membership that could be cancelled isn’t looked into: Stripe isn’t asked', () =>
-    scene(async (context) => {
-      await desk(context, seat)
-      expect((await blockersOf()).map((b) => b.kind)).toEqual(['bookings'])
-      expect(stripeReads(context.stripe)).toBe(0)
-    }))
-
-  it.each(CANNOT_CANCEL_NOW)('a membership that can’t be cancelled now (W40): %s', (_why, prepare, reason, message) =>
-    scene(async () => {
-      expect(await blockersOf()).toEqual([{ kind: 'membership', membershipId: ID.membership, name: 'Core', reason, message }])
-    }, prepare)
-  )
-
-  it('one set to end whose cancel is still with Stripe waits too: a refusal there would put it back', () =>
-    scene(
-      async () => {
-        expect(await blockersOf()).toEqual([{ kind: 'membership', membershipId: ID.membership, name: 'Core', reason: 'still_sending', message: CUSTOMER_MEMBERSHIP_WORDS.stillSending }])
-      },
-      async (seedDb, stripe) => {
-        await set("UPDATE customer_memberships SET cancel_effective_date = '2026-12-09' WHERE id = $1")(seedDb, stripe)
-        await stillWithStripe(seedDb, stripe)
-      }
-    ))
-  it('and one set to end whose payment date is being changed', () =>
-    scene(
-      async () => {
-        expect(await blockersOf()).toMatchObject([{ kind: 'membership', reason: 'payment_date_changing' }])
-      },
-      async (seedDb, stripe) => {
-        await set("UPDATE customer_memberships SET cancel_effective_date = '2026-12-09' WHERE id = $1")(seedDb, stripe)
-        await dateChanging(seedDb, stripe)
-      }
-    ))
 })
 
 describe('GET /api/v1/customer/close: who, and when', () => {
@@ -385,17 +435,13 @@ describe('GET /api/v1/customer/close: who, and when', () => {
       expect(await read({ as: NOBODY })).toMatchObject({ body: { error: { code: 'CUSTOMER_NOT_LINKED' } } })
     }))
 
-  it.each([
-    ['both', '', ['customer_close', 'membership_changes']],
-    ['its own kind', 'membership_changes', ['customer_close']],
-    ['the membership changes', 'customer_close', ['membership_changes']],
-  ])('off with %s off, in the customer’s words', (_what, switchOn, kinds) =>
-    scene(async ({ stripe }) => {
-      const answer = await read({ switchOn })
-      expect(answer).toMatchObject({ status: 501, body: { error: { code: 'ACCOUNT_PATH_OFF', details: { reason: 'switched_off', kinds } } } })
-      expect(stripeReads(stripe)).toBe(0)
-    })
-  )
+  it('off while `customer_close` is, in the customer’s words, whatever else is on', () =>
+    scene(async () => {
+      for (const switchOn of ['', 'membership_changes']) {
+        expect(await read({ switchOn })).toMatchObject({ status: 501, body: { error: { code: 'ACCOUNT_PATH_OFF', details: { reason: 'switched_off', kinds: ['customer_close'] } } } })
+      }
+      expect((await read({ switchOn: 'customer_close' })).status).toBe(200)
+    }))
 
   it('writes nothing', () =>
     scene(async (context) => {

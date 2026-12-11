@@ -4,16 +4,15 @@
     {
       "email": "sam@example.com",
       "canClose": true,
+      "waitUntil": null,
       "blockers": [],
-      "memberships": [],
       "passes": [
         {
           "passId": "10000000-0000-4000-8000-000000000017",
           "name": "Five Sessions",
           "sessionsLeft": 3
         }
-      ],
-      "detailsKeptUntil": null
+      ]
     },
     {
       "expiresAt": "<time>",
@@ -133,9 +132,7 @@
                 "sessionsLeft": 3
               }
             ],
-            "channel": "customer",
-            "memberships": [],
-            "detailsKeptUntil": null
+            "channel": "customer"
           }
         },
         {
@@ -249,9 +246,7 @@
                   "passId": "10000000-0000-4000-8000-000000000017",
                   "sessionsLeft": 3
                 }
-              ],
-              "memberships": [],
-              "detailsKeptUntil": null
+              ]
             }
           },
           "attempts": 1,

@@ -3,8 +3,8 @@
 // table hold the kinds.
 //   account_close_code   the six digits, to the account's address. The digits are stored nowhere: the Worker's signing
 //                        secret makes them from the code's id (`closeCodeOf`), so every try makes the same email;
-//   account_closed       "your account is closed", to the address the account had. The row keeps that address, and what the
-//                        close did to their memberships and passes: once the close commits the record has neither;
+//   account_closed       "your account is closed", to the address the account had. The row keeps that address, which the
+//                        record no longer has once the close commits, and the passes whose sessions went with it;
 //   data_export          the copy of everything the club holds about them (customer/data-export.ts), made when it is sent:
 //                        the row keeps only who asked and the address, never the data.
 // compose.ts makes the three. Kept out of outbox.ts, as the others are: this file imports nothing that can reach back.
@@ -28,8 +28,8 @@ export async function closeCodeOf(secret: string, codeId: string): Promise<strin
   return (new DataView(signed.buffer).getBigUint64(0) % BigInt(1_000_000)).toString().padStart(6, '0')
 }
 
-/** What the close did, for its email (the quote the customer confirmed): kept on the row in `details.closed`. */
-export type AccountClosedFacts = Pick<AccountCloseQuote, 'memberships' | 'passes' | 'detailsKeptUntil'>
+/** What went with the account, for its email (the quote the customer confirmed): kept on the row in `details.closed`. */
+export type AccountClosedFacts = Pick<AccountCloseQuote, 'passes'>
 
 /** `$1` the key, `$2` the subject, `$3` the address, `$4` `details`. */
 const queueSql = (kind: 'account_close_code' | 'account_closed' | 'data_export'): string => `

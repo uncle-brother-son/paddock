@@ -27,6 +27,7 @@
     {
       "email": "sam@example.com",
       "canClose": false,
+      "waitUntil": null,
       "blockers": [
         {
           "kind": "bookings",
@@ -72,9 +73,7 @@
           "amount": "30.00"
         }
       ],
-      "memberships": [],
-      "passes": [],
-      "detailsKeptUntil": null
+      "passes": []
     },
     {
       "refused": {
@@ -86,6 +85,7 @@
           "quote": {
             "email": "sam@example.com",
             "canClose": false,
+            "waitUntil": null,
             "blockers": [
               {
                 "kind": "bookings",
@@ -131,9 +131,7 @@
                 "amount": "30.00"
               }
             ],
-            "memberships": [],
-            "passes": [],
-            "detailsKeptUntil": null
+            "passes": []
           }
         }
       }
@@ -307,8 +305,7 @@
                     }
                   ],
                   "canClose": false,
-                  "memberships": [],
-                  "detailsKeptUntil": null
+                  "waitUntil": null
                 },
                 "reason": "blocked",
                 "message": "There’s something to sort out before you can close your account. Please take a look and try again."

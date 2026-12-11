@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ADD_ONS_QUOTE, CHANGE_HELD, CHANGE_MADE, GUEST_QUOTE, MOVE_ONE_PER_DAY, MOVE_QUOTE, SESSION_FULL, SETTLE_QUOTE, SETTLE_TOO_LATE } from '@/components/account/sample-booking-changes'
 import { CHANGE_CONFIRMING, CHANGE_NOT_PAID, CHANGE_PAID } from '@/components/account/sample-change-pay'
-import { CLOSE_FIGURES_CHANGED, CLOSE_NOW_BLOCKED, CLOSE_OFF, CLOSE_QUOTE, CLOSED, CODE_SENT, CODE_WRONG, CODES_ALL_SENT, COPY_ASKED, COPY_SENT, COPY_TOO_SOON } from '@/components/account/sample-close'
+import { CLOSE_EMAIL_CHANGED, CLOSE_FIGURES_CHANGED, CLOSE_NOW_BLOCKED, CLOSE_OFF, CLOSE_QUOTE, CLOSED, CODE_SENT, CODE_WRONG, CODES_ALL_SENT, COPY_ASKED, COPY_EMAIL_CHANGED, COPY_SENT, COPY_TOO_SOON } from '@/components/account/sample-close'
 import {
   BOOKING_CANCELLED,
   BOOKING_QUOTE,
@@ -512,10 +512,7 @@ describe('the presses (ACCOUNT_WRITES)', () => {
     const answers: unknown[] = [CLOSE_QUOTE, { expiresAt: '2099-01-01T09:10:00+00:00', againAt: '2099-01-01T09:01:00+00:00' }, { closed: true }]
     const fetched = vi.fn(async () => new Response(JSON.stringify({ ok: true, data: answers.shift() }), { status: 200 }))
     vi.stubGlobal('fetch', fetched)
-    const confirmed = {
-      memberships: [{ membershipId: 'membership-core', endsOn: '2026-12-12', paymentsLeft: [{ on: '2026-11-12', amount: '45.00' }] }],
-      passes: [{ passId: 'pass-all-access', sessionsLeft: 3 }],
-    }
+    const confirmed = { passes: [{ passId: 'pass-all-access', sessionsLeft: 3 }] }
     expect(await ACCOUNT_WRITES.closeQuote('login-token')).toEqual({ kind: 'done', answer: CLOSE_QUOTE })
     expect(await ACCOUNT_WRITES.closeCode('login-token', 'press-key-0000000001')).toEqual(CODE_SENT)
     expect(await ACCOUNT_WRITES.close('login-token', 'press-key-0000000002', { code: '123456', confirmed })).toEqual(CLOSED)
@@ -531,12 +528,14 @@ describe('the presses (ACCOUNT_WRITES)', () => {
     expect(accountCloseInputSchema.safeParse(JSON.parse(String(calls[2]?.[1].body))).success).toBe(true)
   })
 
-  it('W92o: their refusals as the Worker gives them: something to sort out, or figures changed, with the quote as it now stands; the code’s own by its field; too soon (429); the switch off (501); a fault, or an answer it can’t read, is no answer', async () => {
+  it('W92o: their refusals as the Worker gives them: something to sort out, the seven days after a change of email (WQ254), or figures changed, with the quote as it now stands; the code’s own by its field; too soon (429); the switch off (501); a fault, or an answer it can’t read, is no answer', async () => {
     const answer = (status: number, body: unknown) => vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status })))
-    const input = { code: '123456', confirmed: { memberships: [], passes: [] } }
-    answer(409, refusal('CONFLICT', 'raw', { reason: CLOSE_NOW_BLOCKED.reason, message: CLOSE_NOW_BLOCKED.message, quote: CLOSE_NOW_BLOCKED.quote }))
-    expect(await ACCOUNT_WRITES.closeCode('t', 'k-0000000000000001')).toEqual(CLOSE_NOW_BLOCKED)
-    expect(await ACCOUNT_WRITES.close('t', 'k-0000000000000002', input)).toEqual(CLOSE_NOW_BLOCKED)
+    const input = { code: '123456', confirmed: { passes: [] } }
+    for (const now of [CLOSE_NOW_BLOCKED, CLOSE_EMAIL_CHANGED]) {
+      answer(409, refusal('CONFLICT', 'raw', { reason: now.reason, message: now.message, quote: now.quote }))
+      expect(await ACCOUNT_WRITES.closeCode('t', 'k-0000000000000001')).toEqual(now)
+      expect(await ACCOUNT_WRITES.close('t', 'k-0000000000000002', input)).toEqual(now)
+    }
     answer(409, refusal('CONFLICT', 'raw', { reason: CLOSE_FIGURES_CHANGED.reason, message: CLOSE_FIGURES_CHANGED.message, quote: CLOSE_FIGURES_CHANGED.quote }))
     expect(await ACCOUNT_WRITES.close('t', 'k-0000000000000003', input)).toEqual(CLOSE_FIGURES_CHANGED)
     answer(400, refusal('VALIDATION', 'raw', { reason: CODE_WRONG.reason, message: CODE_WRONG.message }, 'code'))
@@ -569,6 +568,9 @@ describe('the presses (ACCOUNT_WRITES)', () => {
     const soon = refusal('RATE_LIMITED', 'raw', { reason: COPY_TOO_SOON.reason, message: COPY_TOO_SOON.message, againAt: '2026-11-10T10:00:00+00:00' })
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(soon), { status: 429 })))
     expect(await ACCOUNT_WRITES.exportData('t', 'k-0000000000000002')).toEqual(COPY_TOO_SOON)
+    const changed = refusal('CONFLICT', 'raw', { reason: COPY_EMAIL_CHANGED.reason, message: COPY_EMAIL_CHANGED.message })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(changed), { status: 409 })))
+    expect(await ACCOUNT_WRITES.exportData('t', 'k-0000000000000003')).toEqual(COPY_EMAIL_CHANGED)
   })
 
   it('no answer when the fetch fails or its body isn’t JSON', async () => {

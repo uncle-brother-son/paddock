@@ -140,12 +140,12 @@ import { ApiError } from '@/server/http/errors'
  * the website, or being sent a copy of what the club holds about them: what closing would do (GET
  * /api/v1/customer/close), the 6-digit code (POST /api/v1/customer/close/code), the close (POST /api/v1/customer/close)
  * and the copy (GET and POST /api/v1/customer/export). Each asks it in its gate (server/rules/customer/account-switch.ts),
- * before a press key is claimed; the close's three ask `membership_changes` too (closing ends the customer's memberships
- * in Stripe, as staff's Cancel membership does), so stopping that stops closing as well. Off until the lead adds it after
- * the batch's live check, with migration 047 applied; off, all five are refused (ACCOUNT_PATH_OFF) in the customer's words
- * with nothing read, written or sent. It turns nothing else on, and no other kind turns it on. The schedule never asks: an
- * account closed while it was on still has its sign-in removed and its name taken away once it is off
- * (server/rules/customer/closed-accounts.ts), and an email already owed is still sent.
+ * before a press key is claimed, and asks no other kind: a membership has to have ended before an account is closed
+ * (WQ253), so a close changes nothing in Stripe. Off until the lead adds it after the batch's live check, with migration
+ * 047 applied; off, all five are refused (ACCOUNT_PATH_OFF) in the customer's words with nothing read, written or sent. It
+ * turns nothing else on, and no other kind turns it on. The schedule never asks: an account closed while it was on still
+ * has its sign-in removed and its name taken away once it is off (server/rules/customer/closed-accounts.ts), and an email
+ * already owed is still sent.
  */
 export const ORDER_KINDS = [
   'no_stripe',

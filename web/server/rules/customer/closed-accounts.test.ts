@@ -5,7 +5,6 @@ import { POST as createRoute } from '@/app/api/v1/customer/sign-in/create/route'
 import { DbUnavailableError, type Db, type SqlParam, type Tx } from '@/server/db'
 import { fillCardExpiries } from '@/server/rules/customers/card-expiry-fill'
 import { accountClosedKey } from '@/server/rules/email/close-emails'
-import { openSteps } from '@/server/rules/memberships/left'
 import { reconcile } from '@/server/rules/orders/reconcile'
 import { BOOKING_CLAIMS } from '@/server/rules/refunds/pipeline'
 import {
@@ -19,12 +18,13 @@ import {
   desk,
   emailsGone,
   everyRow,
-  inMinimumTerm,
+  inTurn,
   later,
   loginIsThere,
+  membershipOver,
   MO,
   MO_STRIPE,
-  PLACE,
+  PLACE_IN_FULL,
   SAM,
   SEAT,
   sessionOver,
@@ -32,16 +32,17 @@ import {
   type Prepare,
 } from '@/server/rules/testing/close-account'
 import { insert } from '@/server/rules/testing/database'
-import { ID, mo, MO_SUBSCRIPTION } from '@/server/rules/testing/replay/scenarios'
+import { ID, mo } from '@/server/rules/testing/replay/scenarios'
 import { startReplay, type ReplayEnvironment, type ScenarioContext } from '@/server/rules/testing/sweep/run'
 import { fakeStripeErrors, type FakeStripe } from '@/server/stripe/fake'
 import { ACCOUNT_ANONYMISED_ACTION, finishClosedAccounts, removeClosedLogin, type ClosedAccountsResult } from './closed-accounts'
 
-// Brief W92o (L-A8, Q-A7; WQ242; migration 047): what the 5-minute schedule does for an account its customer has closed
-// (closed-accounts.ts), on the replay's live schema with the fake Stripe:
+// Briefs W92o (L-A8, Q-A7; WQ242; migration 047) and W92o2 (WQ253): what the 5-minute schedule does for an account its
+// customer has closed (closed-accounts.ts), on the replay's live schema with the fake Stripe:
 //  - the sign-in, when the press couldn't remove it;
-//  - the name and email, once the last membership payment has been taken (at once with none): everything that still says
-//    who they were, here and at Stripe, with bookings, orders, payments and signed waivers kept, and no row deleted;
+//  - the name and email, as soon as the closing email has gone and nothing has come up since (a membership has ended before
+//    an account can be closed, so no payment of one is waited for): everything that still says who they were, here and at
+//    Stripe, with bookings, orders, payments and signed waivers kept, and no row deleted;
 //  - each thing it waits for, and that a thing which comes up while Stripe is being asked is seen under the lock;
 //  - Stripe refusing, or not answering; one account's fault never another's; what a run may take.
 // Its place in the schedule is scheduled.test.ts's. Who Mo and Sam are, and the clock: testing/close-account.ts.
@@ -74,7 +75,8 @@ beforeAll(async () => {
 })
 afterAll(() => environment.stop())
 beforeEach(() => void (holder.db = db))
-const scene = (work: (context: ScenarioContext) => Promise<void>, prepare?: Prepare) => closeScene(environment, work, prepare)
+/** Mo's membership has ended, as it must have before the account can be closed (WQ253). */
+const scene = (work: (context: ScenarioContext) => Promise<void>, prepare?: Prepare) => closeScene(environment, work, inTurn(membershipOver, prepare))
 
 /** One run of the schedule's step, five minutes after whatever came before. */
 async function run(stripe: FakeStripe, options: Partial<Parameters<typeof finishClosedAccounts>[2]> = {}, on: Db = db): Promise<ClosedAccountsResult> {
@@ -93,6 +95,10 @@ const rows = <Row extends object = Record<string, unknown>>(sql: string, params:
 const anonymisedRows = () => rows<{ details: Record<string, unknown>; actor_type: string; entity_id: string }>('SELECT actor_type, entity_id, details FROM audit_log WHERE action = $1', [ACCOUNT_ANONYMISED_ACTION])
 const stripeCalls = (stripe: FakeStripe, method: string) => stripe.calls.filter((one) => one.method === method)
 const reconcileNow = (stripe: FakeStripe) => reconcile(db, stripe, { actor: { type: 'system', id: null }, requestId: crypto.randomUUID(), maxItems: 50, budgetMs: 60_000 })
+
+/** A membership staff sold them since they closed: £40 a month, next taken on 2 December. */
+const soldSince = () =>
+  insert(db, 'customer_memberships', { customer_id: ID.member, plan_id: ID.plan, start_date: '2026-11-02', next_renewal_date: '2026-12-02', subscription_status: 'active', billing_frequency: 'monthly', stripe_subscription_id: 'sub_since' })
 
 const GAIL = { name: 'Gail Guest', email: 'gail@example.com', dateOfBirth: '1991-02-03' }
 const OLD_ADDRESS = 'mo.old@example.com'
@@ -119,7 +125,7 @@ async function aLongHistory(context: ScenarioContext): Promise<{ bookingId: stri
   const bookingId = booked.bookingId ?? ''
   await db.query("UPDATE bookings SET special_requests = 'Please ring Mo on 07700 900123 when the bench is free' WHERE id = $1", [bookingId])
   await db.query("UPDATE booking_guests SET waiver_accepted = true, waiver_version = 'v3', waiver_accepted_at = '2026-11-01T09:00:00Z', waiver_method = 'email_link' WHERE booking_id = $1", [bookingId])
-  await desk(context, { event: { eventId: ID.event, accountHolderAttending: true, guestsOver18Confirmed: true, attendees: [{ ...mo, isAccountHolder: true }, GAIL] }, payment: cash(60) })
+  await desk(context, { event: { eventId: ID.event, accountHolderAttending: true, guestsOver18Confirmed: true, attendees: [{ ...mo, isAccountHolder: true }, GAIL] }, payment: cash(80) })
   await db.query("UPDATE events SET active = false, starts_at = '2026-11-09 19:00:00+00', ends_at = '2026-11-09 21:00:00+00', refund_cutoff_at = NULL WHERE id = $1", [ID.event])
   const [event] = await rows<{ id: string }>('SELECT id::text AS id FROM event_bookings WHERE customer_id = $1', [ID.member])
   const eventBookingId = event?.id ?? ''
@@ -147,9 +153,11 @@ async function aLongHistory(context: ScenarioContext): Promise<{ bookingId: stri
   // Sam's own.
   await sentEmail('membership_welcome', ID.ownedPass, 'sam@example.com')
 
-  // The change of address is the only trail a stolen sign-in would leave: its row is kept as it is.
-  await insert(db, 'audit_log', { actor_type: 'customer', actor_id: ID.member, action: 'customer.email_changed', entity_type: 'customer', entity_id: ID.member, details: { from: OLD_ADDRESS, to: 'mo@example.com', changeId: 'w92o-change' } })
-  await insert(db, 'audit_log', { actor_type: 'customer', actor_id: ID.member, action: 'customer.stripe_email_updated', entity_type: 'customer', entity_id: ID.member, details: { changeId: 'w92o-change', outcome: 'updated' } })
+  // The change of address is the only trail a stolen sign-in would leave: its row is kept as it is. Nothing can be closed
+  // for seven days after one (WQ254).
+  const changed = '2026-10-20T09:00:00Z'
+  await insert(db, 'audit_log', { at: changed, actor_type: 'customer', actor_id: ID.member, action: 'customer.email_changed', entity_type: 'customer', entity_id: ID.member, details: { from: OLD_ADDRESS, to: 'mo@example.com', changeId: 'w92o-change' } })
+  await insert(db, 'audit_log', { at: changed, actor_type: 'customer', actor_id: ID.member, action: 'customer.stripe_email_updated', entity_type: 'customer', entity_id: ID.member, details: { changeId: 'w92o-change', outcome: 'updated' } })
   // What one of their presses was answered, and one of Sam's.
   for (const [customer, name] of [[ID.member, 'Mo Member'], [ID.customer, 'Sam Test']] as const) {
     await db.query("INSERT INTO api_idempotency (key, actor_type, actor_id, endpoint, request_hash, status, response, http_status) VALUES ('w92o-details-saved', 'customer', $1, 'POST /api/v1/customer/details', 'x', 'done', $2::jsonb, 200)", [customer, { data: { name } }])
@@ -157,7 +165,7 @@ async function aLongHistory(context: ScenarioContext): Promise<{ bookingId: stri
   return { bookingId, eventBookingId, posted, online, toThemself, toGail }
 }
 
-describe('the name and the rest taken off a closed account, once nothing is left to wait for', () => {
+describe('the name and the rest taken off a closed account, as soon as nothing is left to wait for', () => {
   it('nothing that says who they were is left, here or at Stripe; what happened is all kept', () =>
     scene(async (context) => {
       const { stripe } = context
@@ -211,10 +219,9 @@ describe('the name and the rest taken off a closed account, once nothing is left
         ['membership_welcome', 'sam@example.com'],
       ])
 
-      // At Stripe: both cards taken off, the name, email, phone and address blank; the customer and their membership still there.
+      // At Stripe: both cards taken off, the name, email, phone and address blank; the customer still there.
       expect([stripe.cardsOf(MO_STRIPE), stripe.cardsOf('cus_seed')]).toEqual([[], ['pm_sam']])
       expect(stripe.customerState(MO_STRIPE)).toMatchObject({ name: '', email: '', phone: '', address: '', shipping: '', metadata: { supabase_customer_id: ID.member } })
-      expect(stripe.subscription(MO_SUBSCRIPTION)?.status).toBe('active')
       expect(stripe.calls.map((one) => one.method).filter((method) => /\.del$|subscriptions\.cancel|refunds/.test(method))).toEqual([])
 
       expect(await anonymisedRows()).toEqual([{ actor_type: 'system', entity_id: ID.member, details: { how: 'account_closed', stripe: { cards: 2, refused: [] } } }])
@@ -266,10 +273,7 @@ describe('the name and the rest taken off a closed account, once nothing is left
         expect(stripe.calls).toEqual([])
         expect((await anonymisedRows())[0]?.details).toEqual({ how: 'account_closed', stripe: null })
       },
-      async (seedDb) => {
-        await seedDb.query('UPDATE customers SET stripe_customer_id = NULL WHERE id = $1', [ID.member])
-        await seedDb.query('UPDATE customer_memberships SET stripe_subscription_id = NULL WHERE id = $1', [ID.membership])
-      }
+      async (seedDb) => void (await seedDb.query('UPDATE customers SET stripe_customer_id = NULL WHERE id = $1', [ID.member]))
     ))
 
   it('more cards than one page of Stripe’s list', () =>
@@ -283,51 +287,22 @@ describe('the name and the rest taken off a closed account, once nothing is left
       expect(stripeCalls(stripe, 'paymentMethods.list')).toHaveLength(2)
     }))
 
-  it('once it is done, nothing is ever sent to the made-up address: staff putting an end to a membership again owes an email with nobody to go to', () =>
+  it('once it is done, nothing is ever sent to the made-up address: a membership staff put on the record since owes an email with nobody to go to', () =>
     scene(async ({ stripe }) => {
       await closeAs(db)
       await emailsGone(db)
       await run(stripe)
-      await insert(db, 'email_outbox', { key: 'w92o-later', kind: 'membership_cancel_undone', subject_id: ID.membership, recipient: `closed-${ID.member}@closed.invalid` })
-      await db.query('UPDATE customer_memberships SET cancel_effective_date = NULL WHERE id = $1', [ID.membership])
+      await insert(db, 'email_outbox', { key: 'w92o-later', kind: 'membership_cancel_undone', subject_id: await soldSince(), recipient: `closed-${ID.member}@closed.invalid` })
       expect(await composed(db, 'w92o-later')).toEqual({ kind: 'skip', reason: 'account_closed' })
     }))
 })
 
 describe('what a closed account’s name waits for', () => {
-  it('the last membership payment: kept with the saved card until it has been taken, then gone', () =>
-    scene(async ({ stripe }) => {
-      stripe.addCard('pm_member', { last4: '4444', brand: 'visa' }, MO_STRIPE)
-      await closeAs(db)
-      await emailsGone(db)
-      expect(await run(stripe)).toEqual(waitsFor('payment_to_come'))
-      expect(await recordOf()).toMatchObject({ first_name: 'Mo', closed_email: 'mo@example.com', saved_payment_method_id: 'pm_member' })
-      expect(stripe.cardsOf(MO_STRIPE)).toEqual(['pm_member'])
-      // The payment on 20 November taken (the webhook moves the next one past the last day): nothing is left to take.
-      await db.query("UPDATE customer_memberships SET next_renewal_date = '2026-12-20' WHERE id = $1", [ID.membership])
-      expect(await run(stripe)).toEqual(ANONYMISED)
-      expect(await recordOf()).toMatchObject({ first_name: 'Closed', closed_email: null, saved_payment_method_id: null, saved_card_last4: null })
-      expect(stripe.cardsOf(MO_STRIPE)).toEqual([])
-      // The membership runs on to its last day.
-      expect(stripe.subscription(MO_SUBSCRIPTION)?.status).toBe('active')
-      expect(await rows('SELECT subscription_status, cancel_effective_date::text AS ends FROM customer_memberships WHERE id = $1', [ID.membership])).toEqual([{ subscription_status: 'active', ends: '2026-12-19' }])
-    }, inMinimumTerm))
-
-  it('that payment failing: a person has to be able to find them', () =>
-    scene(async ({ stripe }) => {
-      await closeAs(db)
-      await emailsGone(db)
-      await db.query("UPDATE customer_memberships SET subscription_status = 'past_due' WHERE id = $1", [ID.membership])
-      expect(await run(stripe)).toEqual(waitsFor('memberships_to_pay'))
-      // Settled, or ended by staff: then it goes.
-      await db.query("UPDATE customer_memberships SET subscription_status = 'cancelled' WHERE id = $1", [ID.membership])
-      expect(await run(stripe)).toEqual(ANONYMISED)
-    }, inMinimumTerm))
-
   it.each<[what: string, why: string, comesUp: (context: ScenarioContext) => Promise<unknown>]>([
-    ['a membership staff kept going', 'membership_running', () => db.query('UPDATE customer_memberships SET cancel_effective_date = NULL WHERE id = $1', [ID.membership])],
+    ['a membership sold to them at the desk since', 'membership', soldSince],
+    ['one whose payment then failed', 'memberships_to_pay', async () => db.query("UPDATE customer_memberships SET subscription_status = 'past_due' WHERE id = $1", [await soldSince()])],
     ['a booking made for them at the desk since', 'bookings', (context) => desk(context, SEAT)],
-    ['an event booking made for them since', 'events', (context) => desk(context, PLACE)],
+    ['an event booking made for them since', 'events', (context) => desk(context, PLACE_IN_FULL)],
     ['an order of theirs to hand over', 'orders', (context) => desk(context, SOAP_ORDER)],
     ['money the club owes them', 'owed_to_you', async (context) => db.query("UPDATE bookings SET status = 'cancelled', cancelled_at = now(), refund_owed_amount = 20 WHERE id = $1", [(await desk(context, SEAT)).bookingId ?? null])],
     [
@@ -352,41 +327,6 @@ describe('what a closed account’s name waits for', () => {
       expect(context.stripe.calls).toHaveLength(calls)
     })
   )
-
-  it('the membership’s end still to reach Stripe, until it has', () =>
-    scene(async ({ stripe }) => {
-      const noAnswer = { kind: 'error' as const, error: fakeStripeErrors.server() }
-      stripe.failNext('subscriptions.update', noAnswer)
-      await closeAs(db)
-      await emailsGone(db)
-      // Its own press may still be sending it.
-      expect(await run(stripe)).toEqual(waitsFor('membership'))
-      // Reconcile sends it again, with no answer either; then Stripe takes it.
-      later(11 * 60)
-      stripe.failNext('subscriptions.update', noAnswer)
-      await reconcileNow(stripe)
-      expect(await openSteps(db)).toHaveLength(1)
-      expect(await run(stripe)).toEqual(waitsFor('step_open'))
-      await reconcileNow(stripe)
-      expect(await openSteps(db)).toEqual([])
-      expect(await run(stripe)).toEqual(ANONYMISED)
-    }))
-
-  it('an end Stripe refused for good: a person sorts it out first', () =>
-    scene(async ({ stripe }) => {
-      const refuses = () => stripe.failNext('subscriptions.update', { kind: 'error', error: fakeStripeErrors.invalid('subscription_update_refused', 'This subscription cannot be updated right now.') })
-      refuses()
-      await closeAs(db)
-      await emailsGone(db)
-      later(16 * 60)
-      refuses()
-      await reconcileNow(stripe)
-      expect((await openSteps(db)).map((step) => [step.customerId, step.refused])).toEqual([[ID.member, true]])
-      for (let each = 0; each < 3; each += 1) {
-        expect(await run(stripe)).toEqual(waitsFor('step_open'))
-        later(16 * 60)
-      }
-    }))
 
   it('something that comes up while Stripe is being asked: seen under the lock, and the name kept', () =>
     scene(async (context) => {
@@ -574,7 +514,7 @@ it('nothing in the Worker or the database deletes a customer’s row, but the un
 })
 
 describe('the schedule’s other steps, on a closed account', () => {
-  it('find nothing to do or to list for one, its saved card cleared while its membership runs to its last day', () =>
+  it('find nothing to do or to list for one, before its name has gone or after', () =>
     scene(async ({ stripe }) => {
       await closeAs(db)
       later(30 * 60)
@@ -588,6 +528,5 @@ describe('the schedule’s other steps, on a closed account', () => {
       }
       expect(answers.flat()).toEqual([])
       expect(await recordOf()).toMatchObject({ first_name: 'Closed', saved_payment_method_id: null })
-      expect(await openSteps(db)).toEqual([])
     }))
 })

@@ -1120,12 +1120,22 @@ export const ACCOUNT_BOOKING_CHANGE_COPY = {
  * not "£45.00"). Words Figma doesn't give are marked "Not drawn", and the drawn ones that wouldn't be true, or have a
  * slip, "Changed": both are listed in the W92o report (WQ139: drafts for Wayne). A refusal is the Worker's own words
  * (server/rules/customer/close-words.ts), shown as they come.
+ *
+ * W92o2 (WQ253): a membership has to have ended before the account can be closed, so everything Figma types about one on
+ * the pages after the list (its last payment, the day it ends, the receipt) is left out: nobody with one sees them.
  */
 export const ACCOUNT_CLOSE_COPY = {
+  /**
+   * WQ254 (not drawn): the account's email changed in the last seven days: on the Close page, under Download my data, and
+   * what either press is refused with (server/rules/customer/close-words.ts takes it from here, so it is one sentence).
+   */
+  emailChanged: (day: string): string => `For your security, you can do this from ${day}, 7 days after your email address was changed.`,
+
   // --- Your data, on Preferences (1062:8200).
   yourData: 'Your data',
   yourDataWords: 'Download a copy of the details, bookings and orders we hold for you, or close your account.',
-  yourDataClosing: 'Closing your account cancels any membership at the end of its term, and unused pass sessions are lost. Any upcoming bookings and store credit need to be sorted first.',
+  /** Changed: Figma's "Closing your account cancels any membership at the end of its term" isn't so since WQ253. */
+  yourDataClosing: 'You can close your account once any membership has ended, and unused pass sessions are lost. Any upcoming bookings and store credit need to be sorted first.',
   download: 'Download my data',
   closeMyAccount: 'Close my account',
   /** Not drawn: Download my data pressed (Toast, Type=success), with no full stop, as the drawn toasts. */
@@ -1180,11 +1190,14 @@ export const ACCOUNT_CLOSE_COPY = {
   /** Not drawn (G12): a failed renewal, by the Dashboard's words. */
   paymentFailed: (many: boolean): string => (many ? 'Membership payments failed' : ACCOUNT_DASHBOARD_COPY.membershipPaymentFailed),
   payFirst: (many: boolean): string => (many ? 'Pay them or get in touch first' : 'Pay it or get in touch first'),
-  /** Not drawn: a membership that can't be cancelled just now, over the Worker's words for why. */
+  /** Not drawn (WQ253): a membership that hasn't ended, over what to do: still renewing, or already set to end. */
   yourMembership: (name: string): string => `Your ${name} membership`,
+  cancelMembershipFirst: 'Cancel your membership first, then you can close your account once it has ended.',
+  membershipEnds: (day: string): string => `Your membership ends on ${day}. You can close your account after that.`,
   viewMembership: 'View membership',
   /** WQ243's words (not drawn). */
   weOweYou: (amount: string): string => `We owe you ${amount}`,
+  /** And under a membership whose end day has gone by while Stripe still has it. */
   contactUsFirst: 'Please contact us first',
   /** Not drawn: a refund still being sent, and a payment still being taken. */
   refundOnItsWay: 'A refund is on its way to you',
@@ -1194,38 +1207,17 @@ export const ACCOUNT_CLOSE_COPY = {
 
   // --- What closing does (1067:8100).
   confirmTitle: 'Close your account',
-  /** "What happens to your membership and passes"; G13: only what the customer has. */
-  whatHappensTo: (memberships: number, passes: boolean): string =>
-    `What happens to your ${[...(memberships > 0 ? [memberships > 1 ? 'memberships' : 'membership'] : []), ...(passes ? ['passes'] : [])].join(' and ')}`,
-  willBeCancelled: (name: string): string => `Your ${name} membership will be cancelled`,
-  /** Not drawn: cancelled before, so closing changes nothing about it. */
-  alreadyEnding: (name: string): string => `Your ${name} membership is already set to end`,
-  /** "You’re still in your minimum term, so you’ll be charged your last payment of £45 on 12 November 2026." Not drawn: outside it. */
-  chargedLast: (inTerm: boolean, amount: string, day: string): string => `${inTerm ? 'You’re still in your minimum term, so you’ll' : 'You’ll'} be charged your last payment of ${amount} on ${day}.`,
-  /** Not drawn: more than one payment to take, of one amount... */
-  chargedSeveral: (inTerm: boolean, count: number, amount: string, days: string): string =>
-    `${inTerm ? 'You’re still in your minimum term, so you’ll' : 'You’ll'} be charged ${count} more payments of ${amount}, on ${days}.`,
-  /** ...or of several: "£45 on 12 November 2026 and £50 on 12 December 2026". */
-  chargedEach: (inTerm: boolean, count: number, payments: string): string => `${inTerm ? 'You’re still in your minimum term, so you’ll' : 'You’ll'} be charged ${count} more payments: ${payments}.`,
-  paymentOn: ACCOUNT_MEMBERSHIP_CANCEL_COPY.paymentOn,
-  /** Not drawn: nothing left to take. */
-  noMorePayments: 'There are no more payments to make.',
-  endsButNoBooking: (day: string): string => `Your membership ends on ${day}, but you won’t be able to book online once your account is closed.`,
+  /** Changed: Figma's "What happens to your membership and passes", less the membership. G13: only with a pass. */
+  whatHappens: 'What happens to your passes',
   /** "You’ll lose 3 sessions on your 5 Session - All-Access pass". */
   losePass: (sessions: number, name: string): string => `You’ll lose ${sessions === 1 ? '1 session' : `${sessions} sessions`} on your ${name} pass`,
   unusedSessions: 'Unused pass sessions can’t be refunded or transferred.',
   whatWeKeep: 'What we keep',
   weKeep:
     'We remove your sign-in, contact details, saved address and saved cards, and stop all emails. We keep records of past orders, payments and signed waivers because the law requires it, but they won’t be linked to your name.',
-  /**
-   * While a membership payment is still to be taken. Changed: Figma's "Your name and email are kept only until your last
-   * membership payment on 12 November, so we can send your receipt." leaves out the card, which that payment is taken from.
-   */
-  keptUntil: (day: string): string => `Your name, email and saved card are kept only until your last membership payment on ${day}, so we can take it and send your receipt.`,
   confirm: 'Confirm',
-  /** "I understand I’ll lose my remaining pass sessions and my membership will end on 12 December 2026."; G13: only what the customer has. */
-  understand: (passes: boolean, memberships: number, days: string): string =>
-    `I understand ${[...(passes ? ['I’ll lose my remaining pass sessions'] : []), ...(memberships > 0 ? [`my ${memberships > 1 ? 'memberships' : 'membership'} will end on ${days}`] : [])].join(' and ')}.`,
+  /** Changed: Figma's goes on "... and my membership will end on 12 December 2026". G13: only with a pass. */
+  understand: 'I understand I’ll lose my remaining pass sessions.',
   /** Not drawn: Send code pressed with the box unticked (the waiver page's sentence). */
   tickFirst: 'Please tick the box to confirm you understand.',
   willEmailCode: (email: string): string => `We’ll email a 6-digit code to ${email} to confirm it’s you.`,
@@ -1250,25 +1242,8 @@ export const ACCOUNT_CLOSE_COPY = {
   // --- The account closed (1067:8329).
   closedTitle: 'Your account is closed',
   closedIntro: (email: string): string => `You’ve been signed out and we’ve sent a confirmation to ${email}.`,
-  yourOneMembership: 'Your membership',
-  /** "Your last payment of £45 is taken on 12 November 2026 and your membership ends on 12 December 2026." */
-  lastPaymentTaken: (amount: string, day: string, ends: string): string => `Your last payment of ${amount} is taken on ${day} and your membership ends on ${ends}.`,
-  /** Not drawn: more than one payment to take, of one amount, or of several. */
-  lastPaymentsTaken: (amount: string, days: string, ends: string): string => `Your last payments of ${amount} are taken on ${days}, and your membership ends on ${ends}.`,
-  lastPaymentsEach: (payments: string, ends: string): string => `Your last payments are ${payments}, and your membership ends on ${ends}.`,
-  /** Not drawn: nothing left to take. */
-  noMorePaymentsEnds: (ends: string): string => `There are no more payments to make, and your membership ends on ${ends}.`,
-  /** Changed: "and saved card" (`keptUntil`). Not drawn: several receipts; another membership's payment still to come after this one's. */
-  receiptThenRemove: (many: boolean): string => `We’ll email your ${many ? 'receipts' : 'receipt'}, then remove your name, email and saved card.`,
-  receiptOnly: (many: boolean): string => `We’ll email your ${many ? 'receipts' : 'receipt'}.`,
   changedYourMind: 'Changed your mind?',
-  /**
-   * Changed: Figma's "or contact us before 12 December" is the membership's end, when the club no longer has their name or
-   * email to find them by (they go after the last payment), so it is the day they are kept until.
-   */
-  welcomeBackOrKeep: (day: string, many: boolean): string =>
-    `You’re always welcome back. Create a new account any time, or contact us before ${day} if you’d like to keep your ${many ? 'memberships' : 'membership'}.`,
-  /** Not drawn: no membership, or nothing left to pay (their name goes at once). */
+  /** Changed: Figma's goes on "... or contact us before 12 December if you’d like to keep your membership". */
   welcomeBack: 'You’re always welcome back. Create a new account any time.',
   backToHome: 'Back to home',
 } as const

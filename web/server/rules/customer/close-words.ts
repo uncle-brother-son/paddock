@@ -2,10 +2,12 @@
 // the Worker refuses a press, and the words of the data's own file. The customer's words, never staff's: drafted here, the
 // lead and Wayne settle them on the preview (WQ139). Curly apostrophes, as the account's other words
 // (words-apostrophes.test.ts holds this file to it). The page's own sentences (each thing to sort out first, what closing
-// does) are in lib/account/words.ts, from the facts the Worker answers; a membership that can't be cancelled just now keeps
-// the Membership page's words (membership-words.ts). The emails' words are with the other emails' (email/compose.ts).
+// does, and the day after a change of email, which a press is refused with too) are in lib/account/words.ts, from the facts
+// the Worker answers. The emails' words are with the other emails' (email/compose.ts).
 import 'server-only'
 import { ACCOUNT_CLOSE_REFUSALS, type AccountCloseRefusal, type AccountCloseRefusalReason, type ApiErrorCode } from '@/contracts'
+import { ACCOUNT_CLOSE_COPY } from '@/lib/account/words'
+import { yearDayLine } from '@/lib/dates'
 import { ApiError } from '@/server/http/errors'
 import { ACCOUNT_WORDS } from './account-words'
 import { CUSTOMER_EMAIL_WORDS } from './email-words'
@@ -14,12 +16,14 @@ import { CUSTOMER_EMAIL_WORDS } from './email-words'
 export const CLOSE_REFUSALS: readonly AccountCloseRefusalReason[] = ACCOUNT_CLOSE_REFUSALS
 
 export const ACCOUNT_CLOSE_WORDS = {
-  /** `customer_close` (or, for the close, `membership_changes`) off (L-A2): W92e's sentence. */
+  /** `customer_close` off (L-A2): W92e's sentence. */
   switchedOff: ACCOUNT_WORDS.switchedOff,
+  /** WQ254: the account's email changed in the last seven days. `waitUntil`: the first day this can be done (email-wait.ts). */
+  emailChanged: (waitUntil: string): string => ACCOUNT_CLOSE_COPY.emailChanged(yearDayLine(waitUntil)),
   /** Something came up since the page was opened (a booking made at the desk, say). Shown over the new list. */
   blocked: 'There’s something to sort out before you can close your account. Please take a look and try again.',
-  /** Q18: the memberships, their payments or the passes are no longer what the customer confirmed. Shown over the new figures. */
-  figuresChanged: 'Your membership or passes have changed since you opened this. Please check them and confirm again.',
+  /** Q18: the passes are no longer what the customer confirmed. Shown over the new figures. */
+  figuresChanged: 'Your passes have changed since you opened this. Please check them and confirm again.',
   /** Change email's sentence for a wrong code (drawn on the sign-in popup). */
   codeWrong: 'That code isn’t right or has expired. Check the latest email, or resend a new code.',
   /** No code that can be used: ten minutes have gone, or five wrong tries. */

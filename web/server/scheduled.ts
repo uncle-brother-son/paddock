@@ -87,7 +87,7 @@ export const SCHEDULED_DEPS: ScheduledDeps = {
  * when it read anything, and a fault in it is logged and never stops the run.
  *
  * W92o (047): then the closed accounts: a login that couldn't be removed when its account was closed, and the name of each
- * account whose last membership payment has been taken (customer/closed-accounts.ts). No switch: an account closed while
+ * closed account that nothing is owed on either way (customer/closed-accounts.ts). No switch: an account closed while
  * `customer_close` was on is finished after it is off. It logs a line when it did anything or something failed (an account
  * that only waits is no line), and a fault in it is logged and never stops the run.
  */

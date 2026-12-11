@@ -3,9 +3,9 @@
 // account closed while `customer_close` was on is finished whatever the switch says now.
 //
 //  1. The login, when the press that closed the account couldn't remove it: asked again every run until it is gone.
-//  2. The name. A closed record keeps its customer's name, and the email it had, until the last membership payment has
-//     been taken (a failed one needs a person who can be written to). Then both go, for good, and with them everything
-//     that still says who they were:
+//  2. The name. An account closes with nothing owed either way and no membership still to end (WQ253), so its customer's
+//     name, and the email it had, go at the first run after the email that says it is closed. For good, and with them
+//     everything that still says who they were:
 //       - at Stripe: every card still saved there, and the customer's name, email, phone and address;
 //       - here: their own place on each booking and event (its signed waiver stays: which one, and when), the address an
 //         order was posted to, what they asked for with a booking, a gift card they sent to themselves, their address on
@@ -14,18 +14,16 @@
 //     brought are other people, and stay as they are. Audit rows are never changed: the two that hold an address (an email
 //     changed, a sign-in refused) are the only trail if a stolen sign-in closed the account.
 //
-// It waits while anything that would stop a close is there again (close-blockers.ts: a booking made at the desk since, a
-// payment that failed, money the club owes them), while a membership has a payment to come or no end (staff kept it
-// going), while a change to one is still to reach Stripe, and while an email is still owed to them. Stripe first, then the
-// one transaction, read again under the customer's lock: no clear answer from Stripe leaves the account for the next run;
-// a refusal for good (Stripe has no such customer, say) is kept on the audit row, and the rest is done.
+// It waits while anything that would have to be sorted out before a close is there again (close-blockers.ts: a booking or a
+// membership staff put on the record since, money the club owes them), and while an email is still owed to them. Stripe
+// first, then the one transaction, read again under the customer's lock: no clear answer from Stripe leaves the account
+// for the next run; a refusal for good (Stripe has no such customer, say) is kept on the audit row, and the rest is done.
 import 'server-only'
 import { audit } from '@/server/audit'
 import type { Db, Queryable } from '@/server/db'
-import { openSteps } from '@/server/rules/memberships/left'
 import type { StripeClient } from '@/server/stripe/client'
 import { readStripeFailure } from '@/server/stripe/outcome'
-import { readCloseStanding } from './close-blockers'
+import { readCloseBlockers } from './close-blockers'
 
 /** A closed account's name and email were taken away: its details say what Stripe did. */
 export const ACCOUNT_ANONYMISED_ACTION = 'customer.account_anonymised'
@@ -39,7 +37,7 @@ const NAME = `${FIRST_NAME} ${LAST_NAME}`
 export const DETAILS_OFF_SQL = `phone = NULL, date_of_birth = NULL,
        address_line1 = NULL, address_line2 = NULL, city = NULL, postcode = NULL, country = DEFAULT,
        marketing_consent = false, birthday_marketing_consent = false, sms_consent_at = NULL, booking_reminders = false`
-/** And the saved card: at once when no membership payment is left to take with it, else with the name. */
+/** And the saved card, at the same two moments. */
 export const SAVED_CARD_OFF_SQL = 'saved_payment_method_id = NULL, saved_card_last4 = NULL, saved_card_brand = NULL, saved_card_exp_month = NULL, saved_card_exp_year = NULL'
 
 const explain = (err: unknown): string => (err instanceof Error ? `${err.name}: ${err.message}` : String(err))
@@ -70,24 +68,15 @@ SELECT 1 FROM email_outbox x JOIN customers c ON c.id = $1::uuid
 
 /** Why an account has to keep its name for now; null: nothing is left to wait for. */
 async function waitsFor(q: Queryable, customerId: string): Promise<string | null> {
-  const { blockers, running } = await readCloseStanding(q, customerId)
-  const [first] = blockers
+  const [first] = await readCloseBlockers(q, customerId)
   if (first) return first.kind
-  for (const one of running) {
-    if (one.cancels) return 'membership_running'
-    // Its next renewal moves past its last day once the last payment has been taken. YYYY-MM-DD compares in date order.
-    const { next_renewal_date: next, cancel_effective_date: lastDay } = one.facts
-    if (next !== null && lastDay !== null && next <= lastDay) return 'payment_to_come'
-  }
-  if ((await openSteps(q)).some((step) => step.customerId === customerId)) return 'step_open'
-  if ((await q.query(EMAIL_OWED_SQL, [customerId])).length > 0) return 'email_owed'
-  return null
+  return (await q.query(EMAIL_OWED_SQL, [customerId])).length > 0 ? 'email_owed' : null
 }
 
 /**
  * What Stripe still holds of them, taken off: every saved card (a replaced one stays attached until then: L11), and the
- * name, email, phone and address. The payments themselves stay, as they have to. The customer isn't deleted there: that
- * would end a membership still running to its last day. Throws when Stripe gave no clear answer.
+ * name, email, phone and address. The payments themselves stay, as they have to, and the customer isn't deleted there, so
+ * they can still be found together. Throws when Stripe gave no clear answer.
  */
 async function forgetAtStripe(stripe: StripeClient, stripeCustomerId: string): Promise<{ cards: number; refused: string[] }> {
   const refused: string[] = []
