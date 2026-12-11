@@ -23,6 +23,7 @@ import type { PaymentSeam } from '@/lib/checkout/payment-seam'
 import { Fault, focusHeading, Loading, pressHasGone, SecondaryLink } from './account-parts'
 import { CardPopup } from './CardPopup'
 import { MembershipCancelPopup } from './MembershipCancelPopup'
+import { MembershipPayments } from './MembershipPayments'
 import { failedToast, useAccountPress } from './useAccountPress'
 import { useAccountRead } from './useAccountRead'
 
@@ -270,23 +271,31 @@ type ReadProps = {
  * the popup, which keeps its words, the focus and its press's key (pressed again, the Worker answers what it did).
  * Closed with the button that opened it gone, the card's title takes the focus (the page's heading while no card is
  * drawn), rather than the page losing it.
+ *
+ * W94a (WQ255): under the cards, the payments taken for them, each with its receipt (MembershipPayments: its own read,
+ * Stripe's, so it can come after the cards). Not drawn. Read again once a failed renewal is paid from the card popup.
  */
 export function AccountMembership({
   token,
   rejoinAddress,
   presses = MEMBERSHIP_PRESSES,
   ask = ACCOUNT_ASKS.memberships,
+  askPayments = ACCOUNT_ASKS.membershipPayments,
   writes = ACCOUNT_WRITES,
   cardSeam,
 }: ReadProps & {
   rejoinAddress: string | null
   presses?: MembershipPresses
   ask?: AccountAsks['memberships']
+  /** W94a: the payments' read; a story gives its own. */
+  askPayments?: AccountAsks['membershipPayments']
   writes?: AccountWrites
   /** W92h: Stripe for the card popup (the checkout's, lib/checkout/stripe.ts); a story gives a fake. */
   cardSeam?: PaymentSeam
 }) {
   const { state, retry, refresh } = useAccountRead(ask, 'memberships', token)
+  /** W94a: how many times the payments have been read again (a renewal paid from the card popup). */
+  const [paymentsTurn, setPaymentsTurn] = useState(0)
   const cards = state.status === 'answer' ? accountMembershipCards(state.answer.memberships, presses, rejoinAddress) : null
   const { toast, show, close } = useToast()
   const keepPress = useAccountPress(token)
@@ -362,6 +371,7 @@ export function AccountMembership({
     closeCard()
     show({ tone: cardPaidTone(paid), words: cardPaidToast(paid) })
     refresh()
+    setPaymentsTurn((turn) => turn + 1)
   }
   const cardPresses: MembershipCardPresses = {
     onCancel: (membershipId) => {
@@ -395,6 +405,7 @@ export function AccountMembership({
             ))}
           </ul>
         ) : null}
+        {cards && cards.length > 0 ? <MembershipPayments key={paymentsTurn} token={token} ask={askPayments} /> : null}
         {cards && cards.length === 0 ? (
           <EmptyState title={COPY.noMembership} body={COPY.membershipShowsHere} action={rejoinAddress ? <SecondaryLink href={rejoinAddress}>{COPY.seeMemberships}</SecondaryLink> : null} />
         ) : null}

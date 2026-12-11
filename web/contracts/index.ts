@@ -52,3 +52,5 @@ export * from './booking-payments'
 export * from './booking-changes'
 // W92o: the customer's Close my account and Download my data, last, for the same reason.
 export * from './account-close'
+// W94a: the customer's membership payments and their receipts (WQ255), last, for the same reason.
+export * from './membership-payments'

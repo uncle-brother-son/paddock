@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { POST as addOnsRoute } from '@/app/api/v1/customer/bookings/[bookingId]/addons/route'
 import { POST as settleRoute } from '@/app/api/v1/customer/bookings/[bookingId]/settle/route'
@@ -12,6 +14,7 @@ import { PAYMENT_RETRY_ACTION, PAYMENT_RETRY_ENTITY } from '@/server/rules/membe
 import { CODE_WORDS } from '@/server/rules/orders/checkout-words'
 import { reconcile } from '@/server/rules/orders/reconcile'
 import { CHANGES_ON, dataOf, finishPayment, LOGINS_SQL, MO, ON_A_CARD, payingAs, paymentOf, post, readBooking, refusalOf, SAM, seedWithLogins, TOWEL, type Answer, type Press } from '@/server/rules/testing/customer-changes'
+import { cardTitleStyle, textStylesOf } from '@/server/rules/testing/email-styles'
 import { DOWN_046, SQL_046 } from '@/server/rules/testing/migration-046'
 import { KINDS_047 } from '@/server/rules/testing/migration-047'
 import { ID, lapsedSeat, memberCredit, mo, paidSeat, sam } from '@/server/rules/testing/replay/scenarios'
@@ -649,6 +652,14 @@ const linesOf = (text: string): string[] =>
     .split('\n')
     .map((line) => line.replaceAll(NO_BREAK_SPACE, ' ').trim())
     .filter((line) => line !== '')
+/** W94a: with W94A_EMAILS_OUT=<folder> set, an email is written there (HTML and text), for the pictures at 600 and 390 px. */
+function preview(name: string, email: ComposedEmail): void {
+  const out = process.env.W94A_EMAILS_OUT
+  if (!out) return
+  mkdirSync(out, { recursive: true })
+  writeFileSync(path.join(out, `${name}.html`), email.html)
+  writeFileSync(path.join(out, `${name}.txt`), `To: ${email.to}\nSubject: ${email.subject}\nAttachments: ${email.attachments.map((file) => file.filename).join(', ') || 'none'}\n\n${email.text}`)
+}
 
 describe('the email: “Your booking is confirmed” (WQ247; the W92k review’s item 3; migration 046)', () => {
   it('paid for on a card: owed by the finish and not before, with the payment’s order', async () => {
@@ -676,6 +687,9 @@ describe('the email: “Your booking is confirmed” (WQ247; the W92k review’s
         'If you have any questions, you can contact us by replying to this email.',
         '©2026 The Paddock Wellness Club',
       ])
+      // W94a item 3 (WQ257): the session's name drawn as the order confirmation's booking card draws its title.
+      expect(textStylesOf(theirs.html, 'Sauna')).toEqual([await cardTitleStyle()])
+      preview('booking-confirmed', theirs)
     })
   })
 

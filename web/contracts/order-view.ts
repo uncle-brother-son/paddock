@@ -57,8 +57,10 @@ export const orderViewAddonSchema = z.strictObject({
 /**
  * The facts Add to calendar needs (W89a plan 6.2): the .ics is made by the site's one small module from these, in the
  * browser and in the emails, with the club's address the site already holds. `endsAt` null: an event with no end.
+ * W94a (WQ257): `sequence`, the file's revision (SEQUENCE): the times the booking has been moved, 0 for an event, so a
+ * moved booking's file updates the entry its earlier file made (same `uid`).
  */
-export const calendarFactsSchema = z.strictObject({ uid: z.string(), title: z.string(), startsAt: moment, endsAt: moment.nullable() })
+export const calendarFactsSchema = z.strictObject({ uid: z.string(), title: z.string(), startsAt: moment, endsAt: moment.nullable(), sequence: z.number().int().min(0) })
 
 export const orderViewBookingSchema = z.strictObject({
   bookingId: z.string(),

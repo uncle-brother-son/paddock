@@ -166,7 +166,7 @@ const CONTRAST: OrderView['bookings'][number] = {
   paidTowards: null,
   hirePrice: null,
   addons: [{ name: 'One Towel Hire', sanityAddonId: 'addon-towel', quantity: 1, price: '3.00', credit: false, prepared: true, removed: false }],
-  calendar: { uid: 'booking-booking-1@thepaddockwellnessclub.co.uk', title: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', endsAt: '2026-11-12T09:00:00+00:00' },
+  calendar: { uid: 'booking-booking-1@thepaddockwellnessclub.co.uk', title: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', endsAt: '2026-11-12T09:00:00+00:00', sequence: 0 },
 }
 
 const confirmed = (orderId: string, orderNumber: string, order: OrderView): OrderViewOutput => ({ orderId, orderNumber, status: 'confirmed', order })
@@ -189,7 +189,7 @@ export const WEBSITE_ORDER: OrderViewOutput = confirmed(WEBSITE_ORDER_ID, 'PAD-1
         { holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '20.00', priceLevel: 'herd', waiverSigned: true, eventWaiverSigned: null, cancelled: false },
         { holder: false, name: 'Jim Test', email: 'jim@gmail.com', price: '25.00', priceLevel: 'public', waiverSigned: false, eventWaiverSigned: null, cancelled: false },
       ],
-      calendar: { uid: 'event-event-booking-1@thepaddockwellnessclub.co.uk', title: 'Aufguss Session with Henry', startsAt: '2026-12-27T16:00:00+00:00', endsAt: '2026-12-27T17:30:00+00:00' },
+      calendar: { uid: 'event-event-booking-1@thepaddockwellnessclub.co.uk', title: 'Aufguss Session with Henry', startsAt: '2026-12-27T16:00:00+00:00', endsAt: '2026-12-27T17:30:00+00:00', sequence: 0 },
     },
   ],
   products: [{ name: 'The Paddock T-Shirt', sanityProductId: 'tee-brown', size: 'Medium', quantity: 1, price: '45.00', fulfilled: false, refunded: false }],
@@ -224,7 +224,7 @@ export const DESK_ORDER: OrderViewOutput = confirmed(DESK_ORDER_ID, 'PAD-10023',
         { holder: false, name: 'Jim Test', email: 'jim@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: false },
       ],
       addons: [],
-      calendar: { uid: 'booking-booking-10023@thepaddockwellnessclub.co.uk', title: 'Contrast Therapy', startsAt: '2026-11-19T10:00:00+00:00', endsAt: '2026-11-19T11:00:00+00:00' },
+      calendar: { uid: 'booking-booking-10023@thepaddockwellnessclub.co.uk', title: 'Contrast Therapy', startsAt: '2026-11-19T10:00:00+00:00', endsAt: '2026-11-19T11:00:00+00:00', sequence: 0 },
     },
   ],
   standaloneAddOns: [
@@ -306,7 +306,7 @@ export const PRIVATE_HIRE_ORDER: OrderViewOutput = confirmed('order-10021', 'PAD
       seats: [{ holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: null, paidBy: 'paid', waiverSigned: false }],
       hirePrice: '105.00',
       addons: [{ name: 'High Brown Knoll', sanityAddonId: 'addon-smoothie', quantity: 1, price: '5.00', credit: false, prepared: true, removed: false }],
-      calendar: { uid: 'booking-booking-10021@thepaddockwellnessclub.co.uk', title: 'Contrast Therapy - Private 60 min', startsAt: '2026-10-23T11:45:00+01:00', endsAt: '2026-10-23T12:45:00+01:00' },
+      calendar: { uid: 'booking-booking-10021@thepaddockwellnessclub.co.uk', title: 'Contrast Therapy - Private 60 min', startsAt: '2026-10-23T11:45:00+01:00', endsAt: '2026-10-23T12:45:00+01:00', sequence: 0 },
     },
   ],
   totals: { ...NO_TOTALS, subtotal: '110.00', totalPaid: '110.00' },

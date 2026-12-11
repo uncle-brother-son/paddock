@@ -469,6 +469,42 @@ export const ACCOUNT_MEMBERSHIP_COPY = {
 } as const
 
 /**
+ * W94a (WQ255): the Membership page's payments, and a payment's receipt. Figma draws neither (no payment history and no
+ * receipt page anywhere in the account): the list is Store credit's History card (1062:7815), the receipt the order's
+ * (components/checkout/Receipt.tsx, whose words it shares: RECEIPT_COPY). All Not drawn: draft words for Wayne.
+ */
+export const MEMBERSHIP_PAYMENTS_COPY = {
+  // --- The list, under the membership cards.
+  payments: 'Payments',
+  /** What each payment was for, after the plan's name: "Core - 4 Sessions - Renewal". */
+  first: 'First payment',
+  renewal: 'Renewal',
+  planChange: 'Plan change',
+  paymentDateChange: 'Payment date change',
+  payment: 'Payment',
+  /** After the card it was taken from, once it has gone back since: "Visa •••• 4242 - Refunded". */
+  refunded: 'Refunded',
+  partRefunded: 'Part refunded',
+  viewReceipt: 'View receipt',
+  loading: 'Loading your payments',
+
+  // --- A payment's receipt (the rest is the order receipt's: RECEIPT_COPY).
+  /** Its reference, Stripe's invoice number. (Not named `…Number(`: the account pages' guard reads that as parsing.) */
+  receiptReference: (number: string): string => `Receipt number: ${number}`,
+  /** The time it paid for: "12 October 2026 to 12 November 2026". */
+  period: (from: string, until: string): string => `${from} to ${until}`,
+  /** A renewal, by how the membership is paid: "Monthly renewal". */
+  monthlyRenewal: 'Monthly renewal',
+  yearlyRenewal: 'Yearly renewal',
+  partlyRefunded: 'Part of this payment has since been refunded.',
+  refundedSince: 'This payment has since been refunded.',
+  backToMembership: 'Back to your membership',
+  loadingReceipt: 'Loading your receipt',
+  /** The Worker's words, when it gives none. */
+  notFound: 'We couldn’t find that receipt.',
+} as const
+
+/**
  * W92g: cancelling and keeping a membership online, as Figma types them (02 Designs - Stage 1: Cancel membership over its
  * page 1170:12340, on a phone 1177:20580, drawn for a membership with no more payments; MembershipCard's cancelling
  * state 1170:11890 with Keep my membership). Words Figma doesn't give are marked "Not drawn" and listed in the W92g

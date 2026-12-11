@@ -6163,3 +6163,70 @@ and figures, `lib/account/writes.ts` and `lib/account/close.ts`, answered by the
 `email/outbox-postgres.test.ts` (the two encodings, the seventh time, one at a time), `testing/migration-047.test.ts`,
 `testing/migration-048.test.ts`, and the sweep's `w92o-` scenarios (`testing/sweep/closing-presses.ts`). What staff still have to
 settle is `testing/close-unsettled.ts`'s.
+
+## Membership payments and their receipts in the account (W94a, WQ255)
+
+Brief W94a's first item: Stripe's own receipts go off at launch, so every membership payment Stripe takes is listed on the
+account's Membership page, each opening a receipt. Contracts: `contracts/membership-payments.ts`, exported last. Two reads, in
+`customer/membership-payments.ts`; nothing is written, here or in Stripe, so there is no switch and no migration.
+
+| Route (`/api/v1/customer/…`) | What it is |
+|---|---|
+| GET `membership-payments` | every payment for the customer's memberships, newest first, each with where its receipt is |
+| GET `membership-payments/:number` | one payment's receipt, by Stripe's number for its invoice ("TQVDRXF4-0032") |
+
+**Only Stripe holds them.** Nothing here writes a renewal down: the webhook's `invoice.paid` only marks the membership paid
+(`membership_mark_paid`), `stripe_webhook_events` keeps a notice's outcome and not its amount, card or period, and no audit row is
+written. So they are read from Stripe each time, as the Membership page already reads a failed payment's next try. A table would
+need a migration, a copy of every payment taken so far, and refund notices to keep it right; Stripe's figures are always current (a
+refund made in Stripe's dashboard included).
+
+**What is listed.** The first payment and a payment date change are orders: their lines, opening the order's own receipt. Then
+every invoice of each membership's subscription that Stripe shows paid by a payment it took: a renewal (one Stripe's retry or a
+press took later is the same invoice, one payment, dated the day it was taken), a plan change, anything else; and the first invoice
+too when no paid order sold the membership (an older sale). Never a failed attempt (its invoice isn't paid), an invoice paid with
+nothing taken (a coupon, the balance, W41's £0 one), or the first invoice an order took (the order's line is that payment). The card
+is the payment's charge's; refunded is that charge's `amount_refunded`, as part or all (no figure: L-A1).
+
+**Whose.** The token's customer, while the account is open (a closed account has none, and Stripe isn't asked), and only their
+memberships an unpaid order didn't sell (WQ103). Stripe is asked only for those memberships' subscriptions, so a number is found
+only among their own payments: another customer's is not found, in the same words as one that doesn't exist. A number of no
+invoice number's shape is refused before anything is read. No Stripe id reaches an answer; Stripe not answering in time fails the
+read (`PAYMENT_UNCONFIRMED`, the page offers Try again) rather than leave a payment out.
+
+**The website.** The Membership page lists them under the membership cards, drawn as Store credit's History card
+(`components/account/MembershipPayments.tsx`); a receipt is `/account/membership/receipts/<number>`, drawn on its own with the order
+receipt's parts (`components/checkout/ReceiptParts.tsx`, `components/account/MembershipReceipt.tsx`). Figma draws neither.
+
+Tests: `customer/membership-payments.test.ts` (on the live schema with the fake Stripe: every kind, a retried renewal, a plan change,
+part and full refunds, another customer's receipt refused, a closed account's none, Stripe not answering, and the website's own two
+asks, `lib/account/api.ts`, answered by these routes), `lib/account/membership-payments.test.ts` (the page's words and addresses)
+and the stories `components/account/MembershipPayments.stories.tsx` and `MembershipReceipt.stories.tsx`.
+
+## The moved emails' calendar file; the session's name in every booking email (W94a, WQ257)
+
+**One calendar entry per booking.** Every calendar file of a booking is made by `lib/calendar/ics.ts` from the same facts
+(`orders/order-view.ts`, `calendarFacts`): the order confirmation's attachment, the account's and a guest's waiver page's **Add to
+calendar**, and now `booking_moved` and `guest_booking_moved`, which attach the booking as it is now (only while its session is to
+come, as the confirmation does; `email/compose.ts`, `movedCalendar`). All carry the booking's own UID,
+`booking-<booking id>@thepaddockwellnessclub.co.uk` (an event's `event-<id>@…`), so a calendar that has the entry moves it rather than
+adding a second one.
+
+**SEQUENCE.** RFC 5545 has a calendar keep the newer of two files with one UID by its SEQUENCE, which RFC 5546 says must be there
+once it is above 0. A booking's is the count of its `booking.move` audit rows (`calendarRevisionSql`; written by every move,
+`bookings/move.ts`, or `bookings/refunds.ts` once a cheaper move's refund is settled, and never taken out), so it only goes up and
+needs no column; nothing else changes a booking's time (a session's start can't change while it has bookings). An event's is 0.
+DTSTAMP is when the email was owed (the outbox row's `created_at`), as before. The files have no ORGANIZER, as Add to calendar's
+never had (RFC 5546 lists one for PUBLISH; with it a calendar would show the entry as the club's invitation). The tests check the
+spec; that a real calendar moves its entry is for the live test.
+
+**The name.** Every booking email names its session (or event) as the order confirmation's booking card names it: Figma's Label 12,
+GT America Medium 12px, uppercase (`lib/email/parts.tsx`, `NamedLines`): booking_confirmed, both moved emails, the three
+cancellations through the generic format's `sections[].name`, and the guest waiver invite and signed copy, which Figma draws in
+Copy 14 (Wayne's choice, 11 Dec 2026). The name is its own line, 16 under the section's label and 16 over the time. The plain text
+is as it was (no casing there).
+
+Tests: `lib/calendar/ics.test.ts` (each file checked against RFC 5545: lines, folding, escaping, one UID, a UTC DTSTAMP, SEQUENCE),
+`customer/booking-changes-move.test.ts` (each moved email's file is Add to calendar's for the booking now, the confirmation's UID,
+SEQUENCE 1 then 2), `email/session-names.test.ts` and an assertion in each booking email's own test (the name's style is the card
+title's, read from the card: `testing/email-styles.ts`).

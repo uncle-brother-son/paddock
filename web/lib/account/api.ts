@@ -23,6 +23,7 @@ import {
   type CustomerPreferences,
   type CustomerStoreCreditOutput,
 } from '@/contracts/customer-account'
+import { membershipPaymentsOutputSchema, membershipReceiptOutputSchema, type MembershipPaymentsOutput, type MembershipReceiptOutput } from '@/contracts/membership-payments'
 import { orderViewOutputSchema, type OrderViewOutput } from '@/contracts/order-view'
 import { ORDER_VIEW_ADDRESS } from '@/lib/confirmation/api'
 
@@ -38,6 +39,9 @@ import { ORDER_VIEW_ADDRESS } from '@/lib/confirmation/api'
 // W92d: and the Dashboard's.
 //
 // W92e: and Personal info's (the checkout's own details read, contracts/checkout.ts) and Preferences'.
+//
+// W94a (WQ255): and the membership payments' (contracts/membership-payments.ts): the Membership page's list, and a
+// receipt's page.
 
 export const ACCOUNT_READ_ADDRESS = {
   bookings: '/api/v1/customer/bookings',
@@ -52,6 +56,8 @@ export const ACCOUNT_READ_ADDRESS = {
   dashboard: '/api/v1/customer/dashboard',
   details: '/api/v1/customer/details',
   preferences: '/api/v1/customer/preferences',
+  membershipPayments: '/api/v1/customer/membership-payments',
+  membershipReceipt: (number: string): string => `/api/v1/customer/membership-payments/${encodeURIComponent(number)}`,
 } as const
 
 /**
@@ -116,6 +122,10 @@ export type AccountAsks = {
   details: (login: string) => Promise<AccountRead<CustomerDetailsOutput>>
   /** W92e: Preferences' four (Birthday treat null without a date of birth, G16). */
   preferences: (login: string) => Promise<AccountRead<CustomerPreferences>>
+  /** W94a (WQ255): every payment for their memberships, newest first. */
+  membershipPayments: (login: string) => Promise<AccountRead<MembershipPaymentsOutput>>
+  /** W94a: one payment Stripe took for a membership, by its receipt's number. */
+  membershipReceipt: (login: string, number: string) => Promise<AccountRead<MembershipReceiptOutput>>
 }
 
 export const ACCOUNT_ASKS: AccountAsks = {
@@ -131,4 +141,6 @@ export const ACCOUNT_ASKS: AccountAsks = {
   dashboard: (login) => ask(ACCOUNT_READ_ADDRESS.dashboard, login, customerDashboardOutputSchema),
   details: (login) => ask(ACCOUNT_READ_ADDRESS.details, login, customerDetailsOutputSchema),
   preferences: (login) => ask(ACCOUNT_READ_ADDRESS.preferences, login, customerPreferencesSchema),
+  membershipPayments: (login) => ask(ACCOUNT_READ_ADDRESS.membershipPayments, login, membershipPaymentsOutputSchema),
+  membershipReceipt: (login, number) => ask(ACCOUNT_READ_ADDRESS.membershipReceipt(number), login, membershipReceiptOutputSchema),
 }

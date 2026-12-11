@@ -237,7 +237,19 @@ interface FakeRenewalInvoice {
    * own choice is the next day, which `setNextPaymentAttempt` changes.
    */
   next_payment_attempt: number | null
+  /**
+   * W94a (WQ255): why Stripe made it: a renewal's (`subscription_cycle`), or a plan change charged at once
+   * (`subscription_update`, `planChangeCharged`).
+   */
+  billing_reason: 'subscription_cycle' | 'subscription_update'
+  /** W94a: its number, given when it is finalised (null while a draft), as Stripe numbers an invoice. */
+  number: string | null
+  /** W94a: the time it is for (its one line's period, in seconds), as Stripe's line shows it. */
+  period: { start: number; end: number }
 }
+
+/** W94a: the number Stripe gives an invoice when it is finalised ("TQVDRXF4-0032" in Stripe; "FAKE-0007" here, from its id). */
+const invoiceNumberOf = (id: string): string => `FAKE-${id.slice(id.lastIndexOf('_') + 1)}`
 
 /**
  * W13a (S1): Stripe's minimum charge per currency, in its smallest unit (30p in GBP). An invoice whose amount due
@@ -508,7 +520,12 @@ export class FakeStripe implements StripeClient {
     sub.latest_invoice = this.nextId('in')
     // W47r: the draft itself, for the price's amount, so it can be finalised and paid (`renewalFails`, `invoices`).
     const price = this.pricesById.get(sub.items.data[0]?.price.id ?? '')
+    const first = sub.items.data[0]
     this.renewalInvoices.set(sub.latest_invoice, {
+      // W94a: a renewal's, for the period it starts; numbered when it is finalised.
+      billing_reason: 'subscription_cycle',
+      number: null,
+      period: { start: first?.current_period_start ?? seconds(), end: first?.current_period_end ?? seconds() },
       id: sub.latest_invoice,
       object: 'invoice',
       status: 'draft',
@@ -549,9 +566,84 @@ export class FakeStripe implements StripeClient {
     invoice.status = 'open'
     invoice.attempt_count = 1
     invoice.paymentIntent = intent.id
+    invoice.number = invoiceNumberOf(invoice.id)
     invoice.next_payment_attempt = seconds() + 86_400
     sub.status = 'past_due'
     return { invoice: invoice.id, paymentIntent: intent.id }
+  }
+
+  /**
+   * W94a (WQ255): the draft's hour is up and Stripe finalises the renewal's invoice and takes its charge at the first
+   * try, on the subscription's card: the invoice is paid and the subscription stays `active`. The subscription's newest
+   * invoice must be a draft made by `startRenewal`. Answers the invoice and its payment.
+   */
+  renewalPays(subscriptionId: string): { invoice: string; paymentIntent: string } {
+    const sub = this.subs.get(subscriptionId)
+    if (!sub) throw new Error(`The fake has no subscription ${subscriptionId}.`)
+    const invoice = this.renewalInvoice(sub.latest_invoice)
+    if (invoice.status !== 'draft') throw new Error(`The fake's invoice ${invoice.id} is ${invoice.status}: only a draft is finalised.`)
+    const intent = this.addIntent({ amount: invoice.amount_due, currency: invoice.currency, customer: invoice.customer, payment_method: sub.default_payment_method })
+    invoice.status = 'open'
+    invoice.attempt_count = 1
+    invoice.paymentIntent = intent.id
+    invoice.number = invoiceNumberOf(invoice.id)
+    this.takeInvoicePayment(invoice, sub.default_payment_method)
+    return { invoice: invoice.id, paymentIntent: intent.id }
+  }
+
+  /**
+   * W94a (WQ255): an open invoice (a renewal whose charge failed, `renewalFails`) marked paid outside Stripe: the
+   * dashboard's "Change invoice status" to Paid, or `paid_out_of_band`. Nothing is taken. As Stripe has shown it since API
+   * version 2025-03-31 (its changelog, read 11 Dec 2026): `amount_paid` counts the money paid outside it, and the invoice's
+   * PaymentIntents took nothing: the failed attempt's payment is left as it was (whether Stripe cancels it then is not
+   * modelled; either way it took nothing).
+   */
+  invoicePaidByHand(invoiceId: string): void {
+    const invoice = this.renewalInvoice(invoiceId)
+    if (invoice.status !== 'open') throw new Error(`The fake's invoice ${invoiceId} is ${invoice.status}: only an open one is marked paid.`)
+    invoice.status = 'paid'
+    invoice.amount_paid = invoice.amount_due
+    invoice.amount_remaining = 0
+    invoice.status_transitions.paid_at = seconds()
+    invoice.next_payment_attempt = null
+  }
+
+  /**
+   * W94a (WQ255): a plan change Stripe charged for at once: an invoice of its own (`subscription_update`, a proration's)
+   * for `amount` (pence), for the rest of the current period, finalised and paid at the first try on the subscription's
+   * card. It becomes the subscription's newest invoice, as in Stripe. Answers the invoice and its payment.
+   */
+  planChangeCharged(subscriptionId: string, amount: number): { invoice: string; paymentIntent: string } {
+    const sub = this.subs.get(subscriptionId)
+    if (!sub) throw new Error(`The fake has no subscription ${subscriptionId}.`)
+    const price = this.pricesById.get(sub.items.data[0]?.price.id ?? '')
+    const currency = String(price?.['currency'] ?? 'gbp')
+    const id = this.nextId('in')
+    const intent = this.addIntent({ amount, currency, customer: sub.customer, payment_method: sub.default_payment_method })
+    const invoice: FakeRenewalInvoice = {
+      id,
+      object: 'invoice',
+      status: 'open',
+      customer: sub.customer,
+      subscription: sub.id,
+      currency,
+      amount_due: amount,
+      amount_paid: 0,
+      amount_remaining: amount,
+      attempt_count: 1,
+      livemode: sub.livemode,
+      created: seconds(),
+      paymentIntent: intent.id,
+      status_transitions: { paid_at: null },
+      next_payment_attempt: null,
+      billing_reason: 'subscription_update',
+      number: invoiceNumberOf(id),
+      period: { start: seconds(), end: sub.items.data[0]?.current_period_end ?? seconds() },
+    }
+    this.renewalInvoices.set(id, invoice)
+    sub.latest_invoice = id
+    this.takeInvoicePayment(invoice, sub.default_payment_method)
+    return { invoice: id, paymentIntent: intent.id }
   }
 
   /** W92c (WQ194): when Stripe will next try an open invoice (seconds), or null: its last try has failed. */
@@ -1075,7 +1167,13 @@ export class FakeStripe implements StripeClient {
         const details = card
           ? { type: 'card', card: { brand: card.brand, last4: card.last4, wallet: card.wallet ? { type: card.wallet } : null, ...expiryOf(card) } }
           : { card_present }
-        const read = { ...intent, latest_charge: intent.latest_charge && { id: intent.latest_charge, created: this.tapTimes.get(intent.latest_charge) ?? intent.created, payment_method_details: details } }
+        // W94a (WQ255): and what of it was given back, or is on its way back (Stripe's `amount_refunded`: a refund that
+        // failed counts no more), which the customer's receipts read.
+        const refunded = this.refunded.get(intent.id) ?? 0
+        const read = {
+          ...intent,
+          latest_charge: intent.latest_charge && { id: intent.latest_charge, created: this.tapTimes.get(intent.latest_charge) ?? intent.created, payment_method_details: details, amount_refunded: refunded, refunded: refunded >= intent.amount_received },
+        }
         return expand === 'latest_charge' ? read : { ...read, payment_method: this.websitePaymentMethod(intent.payment_method) }
       }) as unknown as Promise<Stripe.PaymentIntent>,
 
@@ -1450,14 +1548,53 @@ export class FakeStripe implements StripeClient {
       }) as unknown as Promise<Stripe.ApiList<Stripe.Subscription>>,
   }
 
-  /** A renewal invoice as Stripe answers it: with its payments only when asked to include them. */
+  /**
+   * A renewal invoice as Stripe answers it: with its payments only when asked to include them. W94a: why it was made
+   * (`billing_reason`), its number, and its one line with the period it is for and its amount, as Stripe always gives.
+   */
   private publicInvoice(invoice: FakeRenewalInvoice, expand: readonly string[] | undefined) {
     if (expand && expand.join() !== 'payments') throw new Error('The fake has not modelled expanding anything of an invoice but payments.')
-    const { paymentIntent, subscription, ...rest } = invoice
+    const { paymentIntent, subscription, period, ...rest } = invoice
     const payments = paymentIntent
       ? [{ id: `inpay_${invoice.id}`, object: 'invoice_payment', is_default: true, status: invoice.status === 'paid' ? 'paid' : 'open', payment: { type: 'payment_intent', payment_intent: paymentIntent } }]
       : []
-    return { ...rest, billing_reason: 'subscription_cycle', parent: { subscription_details: { subscription } }, ...(expand ? { payments: list(payments) } : {}) }
+    const lines = list([{ id: `il_${invoice.id}`, object: 'line_item', amount: invoice.amount_due, currency: invoice.currency, period }])
+    return { ...rest, lines, parent: { subscription_details: { subscription } }, ...(expand ? { payments: list(payments) } : {}) }
+  }
+
+  /**
+   * W94a: the invoice a subscription was made with, as Stripe lists it: paid when it was made (the fake's subscriptions
+   * start paid), for the first period, with the payment that took its money, if any (none when a coupon paid it all).
+   */
+  private publicFirstInvoice(sub: FakeSubscription, expand: boolean) {
+    const price = this.pricesById.get(sub.items.data[0]?.price.id ?? '')
+    const currency = String(price?.['currency'] ?? 'gbp')
+    const interval = (price?.['recurring'] as { interval: string } | null | undefined)?.interval ?? 'month'
+    const { invoice } = sub
+    const intents = invoice.payments.data.map((payment) => payment.payment.payment_intent).filter((id): id is string => id !== null)
+    const payments = intents.map((id) => ({ id: `inpay_${invoice.id}`, object: 'invoice_payment', is_default: true, status: 'paid', payment: { type: 'payment_intent', payment_intent: id } }))
+    const period = { start: sub.created, end: periodEndFromAnchor(sub.created, interval, 1) }
+    return {
+      id: invoice.id,
+      object: 'invoice',
+      status: 'paid',
+      customer: sub.customer,
+      currency,
+      total: invoice.total,
+      amount_due: invoice.amount_due,
+      amount_paid: invoice.amount_paid,
+      amount_remaining: 0,
+      attempt_count: invoice.amount_paid > 0 ? 1 : 0,
+      livemode: sub.livemode,
+      created: sub.created,
+      status_transitions: { paid_at: sub.created },
+      next_payment_attempt: null,
+      billing_reason: 'subscription_create',
+      number: invoiceNumberOf(invoice.id),
+      lines: list([{ id: `il_${invoice.id}`, object: 'line_item', amount: invoice.total, currency, period }]),
+      parent: { subscription_details: { subscription: sub.id } },
+      ...(expand ? { payments: list(payments) } : {}),
+    }
   }
 
   /** As Stripe: an invoice made in the other mode is answered as missing (as an intent, W11a). Only renewal invoices are modelled. */
@@ -1523,6 +1660,33 @@ export class FakeStripe implements StripeClient {
         else this.takeInvoicePayment(invoice, card)
         return this.publicInvoice(invoice, undefined)
       }) as unknown as Promise<Stripe.Invoice>,
+
+    // W94a (WQ255): as Stripe lists them: newest first, a page at a time (10 unless `limit` says, `starting_after` the
+    // last one seen), only the key's own mode, by subscription, customer and status when asked, with their payments when
+    // asked (`data.payments`). Every invoice the fake holds: each subscription's first and the ones made after it.
+    list: (params) =>
+      this.run('invoices.list', params, undefined, () => {
+        const known = new Set(['subscription', 'customer', 'status', 'limit', 'starting_after', 'expand'])
+        const unknown = Object.keys(params ?? {}).filter((name) => !known.has(name))
+        if (unknown.length > 0) throw new Error(`The fake has not modelled listing invoices by ${unknown.join(', ')}.`)
+        if (params.expand && params.expand.join() !== 'data.payments') throw new Error('The fake has not modelled expanding anything of a listed invoice but its payments.')
+        const expand = params.expand !== undefined
+        const subs = [...this.subs.values()].filter((sub) => sub.livemode === (this.keyLivemode === true))
+        const all = [
+          ...subs.map((sub) => ({ sub: sub.id, customer: sub.customer, status: 'paid', created: sub.created, read: () => this.publicFirstInvoice(sub, expand) })),
+          ...[...this.renewalInvoices.values()]
+            .filter((invoice) => invoice.livemode === (this.keyLivemode === true))
+            .map((invoice) => ({ sub: invoice.subscription, customer: invoice.customer, status: invoice.status as string, created: invoice.created, read: () => this.publicInvoice(invoice, expand ? ['payments'] : undefined) })),
+        ]
+          .map((entry) => ({ ...entry, invoice: entry.read() }))
+          .filter((entry) => (!params.subscription || entry.sub === params.subscription) && (!params.customer || entry.customer === params.customer) && (!params.status || entry.status === params.status))
+          // Newest first; made in the same second, the later made first (the fake's ids count up).
+          .sort((a, b) => b.created - a.created || b.invoice.id.localeCompare(a.invoice.id))
+          .map((entry) => entry.invoice)
+        const from = params.starting_after ? all.findIndex((invoice) => invoice.id === params.starting_after) + 1 : 0
+        const limit = params.limit ?? 10
+        return { ...list(all.slice(from, from + limit)), has_more: from + limit < all.length }
+      }) as unknown as Promise<Stripe.ApiList<Stripe.Invoice>>,
   }
 
   readonly coupons: StripeClient['coupons'] = {

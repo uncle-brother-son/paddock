@@ -27,8 +27,9 @@ import { AccountDashboard } from './AccountDashboard'
 import { AccountDetails } from './AccountDetails'
 import { AccountMembership } from './AccountMembership'
 import { AccountShell } from './AccountShell'
-import { SAMPLE_ACCOUNT_PICTURES } from './sample-bookings'
+import { answered, SAMPLE_ACCOUNT_PICTURES } from './sample-bookings'
 import { EVERY_ATTENTION, FULL_DASHBOARD, FULL_SECTIONS } from './sample-dashboard'
+import { NO_PAYMENTS } from './sample-membership-payments'
 import { ACTIVE, ONE_ACTIVE, PAYMENT_FAILED } from './sample-memberships'
 import {
   CARD_CONFIRMED,
@@ -193,6 +194,8 @@ const SEAM: PaymentSeam = {
 
 const DETAILS_READ = fn<AccountAsks['details']>()
 const MEMBERSHIPS_READ = fn<AccountAsks['memberships']>()
+/** W94a: the Membership page's payments (none here); read again once a failed renewal is paid. */
+const PAYMENTS_READ = fn<AccountAsks['membershipPayments']>()
 const DASHBOARD_READ = fn<AccountAsks['dashboard']>()
 const SETUP_CALL = fn<AccountWrites['cardSetup']>()
 const SAVE_CALL = fn<AccountWrites['cardSave']>()
@@ -290,6 +293,8 @@ const fresh =
     })
     DASHBOARD_READ.mockReset()
     DASHBOARD_READ.mockImplementation(async () => ({ kind: 'answer', answer: world.dashboard }))
+    PAYMENTS_READ.mockReset()
+    PAYMENTS_READ.mockImplementation(answered(NO_PAYMENTS))
 
     const setups = script.setup ?? [done(CARD_SETUP)]
     let setupTurn = 0
@@ -363,7 +368,8 @@ type Device = 'desktop' | 'mobile' | 'w320' | 'w375'
 /** The three pages that open the popup, each at its own address (the address Stripe is given for a wallet's return). */
 const PAGES = {
   details: { pathname: '/account/details', page: <AccountDetails token={TOKEN} ask={DETAILS_READ} askMemberships={MEMBERSHIPS_READ} writes={WRITES} cardSeam={SEAM} /> },
-  membership: { pathname: '/account/membership', page: <AccountMembership token={TOKEN} rejoinAddress={REJOIN} ask={MEMBERSHIPS_READ} writes={WRITES} cardSeam={SEAM} /> },
+  // W94a: no payments, so the page is as before.
+  membership: { pathname: '/account/membership', page: <AccountMembership token={TOKEN} rejoinAddress={REJOIN} ask={MEMBERSHIPS_READ} askPayments={PAYMENTS_READ} writes={WRITES} cardSeam={SEAM} /> },
   dashboard: { pathname: '/account', page: <AccountDashboard askPictures={PICTURES} token={TOKEN} ask={DASHBOARD_READ} writes={WRITES} cardSeam={SEAM} /> },
 } as const
 
@@ -2022,6 +2028,8 @@ export const PaidWithSavedCard: Story = {
     await waitFor(() => expect(statusOf(canvasElement)).toBe('active'))
     await expect(membershipPresses(canvasElement)).toEqual(['Update card (••••1234)', 'Cancel membership'])
     await expect(MEMBERSHIPS_READ).toHaveBeenCalledTimes(2)
+    // W94a: and the payments, so the renewal just paid is listed with its receipt.
+    await waitFor(() => expect(PAYMENTS_READ).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(document.activeElement).toBe(cardTitle(canvasElement)))
     await slidAway(popup)
   },
@@ -2092,6 +2100,8 @@ export const PayDeclined: Story = {
     await settled(popup, PAY)
     await expect([chosenWay(popup), confirmOf(popup)]).toEqual(['saved_card', CONFIRM_VISA])
     await expect(sentCounts()).toEqual([0, 0, 1])
+    // W94a: nothing was paid, so the payments are not read again.
+    await expect(PAYMENTS_READ).toHaveBeenCalledTimes(1)
   },
 }
 

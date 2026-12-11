@@ -21,6 +21,9 @@
 //  - W92lmn: booking_moved: the customer's own move: the new time, the old one, and what it cost or gave back (the move's
 //    figures, kept on the row); guest_booking_moved: each guest told the new time, nothing of the money. Only while the
 //    booking is still where that move took it. booking_confirmed (WQ247): a Payment needed booking its customer paid for.
+//    W94a (WQ257): both moved emails attach the new time's .ics, the booking's own UID with its revision (movedCalendar);
+//    these three and the three cancellations name the session (or event) as the order confirmation's booking card names
+//    it, Label 12 (`sessionName`).
 //  - W92o: account_close_code: the six digits a customer closes their account with, only while they still work;
 //    account_closed: the account is closed, with the pass sessions lost, to the address the account had (both kept on the
 //    row); data_export (WQ244): the copy of their data, two files made now from the database (customer/data-export.ts).
@@ -48,8 +51,9 @@ import { CODE_MINUTES, CODE_TRIES } from '@/server/rules/customer/close-code'
 import { dataFileOf, dataHeldOn, type HeldData } from '@/server/rules/customer/data-export'
 import { MINIMUM_TERM_MONTHS } from '@/server/rules/memberships/cancel'
 import { openSteps } from '@/server/rules/memberships/left'
-import { readOrderView } from '@/server/rules/orders/order-view'
+import { calendarFacts, calendarRevisionSql, readOrderView } from '@/server/rules/orders/order-view'
 import { londonIso } from '@/server/rules/shop/events'
+import { LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
 import { readWaiverView } from '@/server/rules/waivers/guest-waiver'
 import { icsFile, icsFileName, type CalendarFacts } from '@/lib/calendar/ics'
 import { dayMonthLine, londonDay, whenLine, yearDayLine } from '@/lib/dates'
@@ -816,6 +820,12 @@ const momentLine = (startsAt: string | null, minutes: number | null): string =>
 /** A first name to greet with: the first word of what is held, else "there" (as the gift card greets). */
 const greeting = (name: string | null): string => name?.trim().split(/\s+/)[0] || 'there'
 
+/**
+ * W94a (WQ257): a booking email's session (or event) name, as its section's `name`: drawn as the order confirmation's
+ * booking card draws its title (generic-email.tsx). None when it has none, as a line with no words was left out before.
+ */
+const sessionName = (title: string | null): { name?: string } => (title ? { name: title } : {})
+
 /** What a cancel gave back, a line each, in the Cancel booking popup's order; then the popup's note on store credit. */
 function cameBackLines(facts: CancelledFacts | undefined): string[] {
   if (!facts) return []
@@ -904,7 +914,8 @@ async function bookingCancelled(db: Queryable, row: OutboxRow, config: EmailConf
     sections: [
       {
         label: kind === 'session' ? words.yourSession : words.yourEvent,
-        lines: [booking.title, momentLine(booking.starts_at, booking.minutes), ...(people ? [CARD_WORDS.people(people)] : [])].filter((line) => line !== ''),
+        ...sessionName(booking.title),
+        lines: [momentLine(booking.starts_at, booking.minutes), ...(people ? [CARD_WORDS.people(people)] : [])].filter((line) => line !== ''),
       },
       ...(back.length > 0 ? [{ label: words.whatComesBack, lines: back }] : []),
     ],
@@ -931,7 +942,7 @@ async function guestBookingCancelled(db: Queryable, row: OutboxRow, config: Emai
     preview: intro,
     title: words.guestTitle,
     paragraphs: [intro],
-    sections: [{ label: event ? words.yourEvent : words.yourSession, lines: [place.title, momentLine(place.starts_at, place.minutes)].filter((line) => line !== '') }],
+    sections: [{ label: event ? words.yourEvent : words.yourSession, ...sessionName(place.title), lines: [momentLine(place.starts_at, place.minutes)].filter((line) => line !== '') }],
     button: { label: words.button, href: `${config.site}/book` },
   }
   return { kind: 'email', email: { to: row.recipient, subject: words.guestSubject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
@@ -1059,7 +1070,9 @@ async function emailChangedNotice(db: Queryable, row: OutboxRow, config: EmailCo
 /** A changed booking's session, and the one a move took it from (`$2`; nothing of it on a payment's email). */
 const CHANGED_SESSION_FIELDS = `b.status, b.session_id, st.name AS title, ${londonIso('s.start_time')} AS starts_at,
        (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes, was_st.name AS was_title, ${londonIso('was.start_time')} AS was_at,
-       (EXTRACT(EPOCH FROM was.end_time - was.start_time) / 60)::int AS was_minutes`
+       (EXTRACT(EPOCH FROM was.end_time - was.start_time) / 60)::int AS was_minutes,
+       b.id AS booking_id, ${londonIso('s.end_time')} AS ends_at, ${calendarRevisionSql('b.id')} AS revision,
+       (s.start_time > ${LONDON_WALL_CLOCK_NOW_SQL}) AS upcoming`
 const CHANGED_SESSION_JOINS = `JOIN customers c ON c.id = b.customer_id
   JOIN sessions s ON s.id = b.session_id
   JOIN service_types st ON st.id = s.service_type_id
@@ -1095,17 +1108,40 @@ interface ChangedBookingRow {
   was_title: string | null
   was_at: string | null
   was_minutes: number | null
+  /** W94a (WQ257): for its calendar file: the booking's own id (a guest's row is their place's), its session's end, its revision, and whether it is still to come. */
+  booking_id: string
+  ends_at: string | null
+  revision: number
+  upcoming: boolean
 }
 
-/** The booking's session as it is now: what it is, when, and (the customer's own) how many. */
-const changedSessionLines = (booking: ChangedBookingRow): string[] =>
-  [booking.title, momentLine(booking.starts_at, booking.minutes), ...(booking.party_size ? [CARD_WORDS.people(booking.party_size)] : [])].filter((line) => line !== '')
+/**
+ * W94a (WQ257): a moved booking's calendar file, as the order confirmation attaches one (only while its session is still to
+ * come): made by the code Add to calendar uses on the account's pages, from the same facts (orders/order-view.ts,
+ * calendarFacts), so it has the booking's own UID, the one the confirmation's file and a guest's waiver page give, and its
+ * revision, one more for each move: a calendar takes it as the newer version and moves the entry. Stamped when the email
+ * was owed (DTSTAMP), as the confirmation's is.
+ */
+function movedCalendar(booking: ChangedBookingRow, stampedAt: string): Attachment[] {
+  if (!booking.upcoming || !booking.starts_at) return []
+  const file = calendarFile(calendarFacts('booking', booking.booking_id, booking.title, booking.starts_at, booking.ends_at, booking.revision), stampedAt)
+  return file ? [file] : []
+}
 
-/** Where the booking has moved to, and where it was: what it was as well, when the move changed that too. */
+/** The booking's session as it is now: what it is (its name), when, and (the customer's own) how many. */
+const changedSession = (booking: ChangedBookingRow): { name?: string; lines: string[] } => ({
+  ...sessionName(booking.title),
+  lines: [momentLine(booking.starts_at, booking.minutes), ...(booking.party_size ? [CARD_WORDS.people(booking.party_size)] : [])].filter((line) => line !== ''),
+})
+
+/**
+ * Where the booking has moved to, and where it was: what it was as well, when the move changed that too (a customer's
+ * move never does: the new session is the same type, bookings/move.ts).
+ */
 function movedSections(booking: ChangedBookingRow): NonNullable<GenericEmailProps['sections']> {
   const words = GENERIC_WORDS.bookingMoved
-  const was = booking.was_at ? [...(booking.was_title && booking.was_title !== booking.title ? [booking.was_title] : []), momentLine(booking.was_at, booking.was_minutes)] : []
-  return [{ label: words.newTime, lines: changedSessionLines(booking) }, ...(was.length > 0 ? [{ label: words.oldTime, lines: was }] : [])]
+  const wasName = booking.was_title && booking.was_title !== booking.title ? sessionName(booking.was_title) : {}
+  return [{ label: words.newTime, ...changedSession(booking) }, ...(booking.was_at ? [{ label: words.oldTime, ...wasName, lines: [momentLine(booking.was_at, booking.was_minutes)] }] : [])]
 }
 
 /** Why a move's email is ended with nothing sent: the booking cancelled since, or moved again (that move's own email says where). */
@@ -1136,7 +1172,7 @@ async function bookingMoved(db: Queryable, row: OutboxRow, config: EmailConfig):
     ],
     button: { label: words.button, href: `${config.site}/account/bookings/${row.subject_id}` },
   }
-  return { kind: 'email', email: { to: row.recipient, subject: words.subject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
+  return { kind: 'email', email: { to: row.recipient, subject: words.subject, ...(await rendered(createElement(GenericEmail, props))), attachments: movedCalendar(booking, row.created_at) } }
 }
 
 /** W92lmn: a guest told the booking they are on has moved ("Sam has moved the booking"): nothing of the money. */
@@ -1150,7 +1186,7 @@ async function guestBookingMoved(db: Queryable, row: OutboxRow, config: EmailCon
   const words = GENERIC_WORDS.bookingMoved
   const intro = words.guestIntro(greeting(place.name), place.booked_by?.trim() ?? '')
   const props: GenericEmailProps = { site: config.site, preview: intro, title: words.guestTitle, paragraphs: [intro], sections: movedSections(place) }
-  return { kind: 'email', email: { to: row.recipient, subject: words.guestSubject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
+  return { kind: 'email', email: { to: row.recipient, subject: words.guestSubject, ...(await rendered(createElement(GenericEmail, props))), attachments: movedCalendar(place, row.created_at) } }
 }
 
 /**
@@ -1172,7 +1208,7 @@ async function bookingConfirmed(db: Queryable, row: OutboxRow, config: EmailConf
     title: words.title,
     paragraphs: [intro],
     sections: [
-      { label: GENERIC_WORDS.cancelled.yourSession, lines: changedSessionLines(booking) },
+      { label: GENERIC_WORDS.cancelled.yourSession, ...changedSession(booking) },
       ...(someMoney(facts.paid) ? [{ label: GENERIC_WORDS.bookingMoved.whatYouPaid, lines: [pounds(facts.paid)] }] : []),
     ],
     button: { label: GENERIC_WORDS.bookingMoved.button, href: `${config.site}/account/bookings/${row.subject_id}` },

@@ -8,8 +8,9 @@
 //   same page, which has Add to calendar; the .ics is attached too), Before you arrive, Find us.
 // The template is given its words; when the session is ("08:00 - Thursday 12 November - 60 min") is written by the
 // composer with the site's one formatter (WQ69, which has no year: Figma's frames show one).
+// W94a (WQ257; Wayne, 11 Dec 2026): the session's (or event's) name in the booking card's Label 12, not Figma's Copy 14.
 import { Link, Text } from 'react-email'
-import { BeforeYouArrive, between, Block, EmailButton, EmailFrame, FindUs, HelpLine, Lines, SectionTitle, TEXT, Title, TRIM } from './parts'
+import { BeforeYouArrive, between, Block, EmailButton, EmailFrame, FindUs, HelpLine, Lines, NamedLines, SectionTitle, TEXT, Title, TRIM } from './parts'
 
 /** Figma's words, and the lead's drafts where Figma has none (WQ139). */
 export const WAIVER_EMAIL_WORDS = {
@@ -79,11 +80,17 @@ export function inviteBody(props: Pick<GuestWaiverInviteProps, 'kind' | 'eventWa
   return props.eventWaiver ? words.eventBodyWithOwnWaiver : words.eventBody
 }
 
+/**
+ * "Your session:" and the session, or the event. W94a (WQ257): its name drawn as the order confirmation's booking card
+ * draws its title (Label 12, uppercase), as every booking email draws it, where Figma's frames draw it in Copy 14: Wayne's
+ * choice when asked (11 Dec 2026). The time stays Copy 14.
+ */
 function Session({ kind, what, when, top }: { kind: 'session' | 'event'; what: string; when: string; top: number }) {
+  const lines = [when].filter((line) => line !== '')
   return (
     <Block top={top}>
       <SectionTitle>{kind === 'session' ? WAIVER_EMAIL_WORDS.yourSession : WAIVER_EMAIL_WORDS.yourEvent}</SectionTitle>
-      <Lines lines={[what, when].filter((line) => line !== '')} top={between('label12', 'copy14', 16)} />
+      {what ? <NamedLines name={what} lines={lines} /> : <Lines lines={lines} top={between('label12', 'copy14', 16)} />}
     </Block>
   )
 }

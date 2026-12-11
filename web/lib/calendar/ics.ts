@@ -5,6 +5,10 @@
 // The times are written in UTC (`20261112T080000Z`), which every calendar shows in its own time zone: a session at
 // 08:00 in London is 08:00 to anyone in the UK, summer or winter, as the Worker's moments carry London's offset. The
 // UID is the booking's or event's own, so a second file updates the same entry. The location is the club's address.
+//
+// W94a (WQ257): the moved emails attach the file too, and a calendar takes a file for an entry it holds as the newer
+// version only when its SEQUENCE is higher (RFC 5546 2.1.5): so each file carries the booking's revision, the times it
+// has been moved (the Worker counts them: orders/order-view.ts, calendarFacts), 0 for one never moved and for an event.
 
 /** What the Worker gives for one booking or event. */
 export interface CalendarFacts {
@@ -12,6 +16,8 @@ export interface CalendarFacts {
   title: string
   startsAt: string
   endsAt: string | null
+  /** W94a: its revision (SEQUENCE): the times it has been moved. */
+  sequence: number
 }
 
 /** "20261112T080000Z": a moment in UTC as iCalendar writes it; null for something that is no moment. */
@@ -56,6 +62,8 @@ export function icsFile(facts: CalendarFacts, place: { location: string; stamped
   const stamp = icsMoment(place.stampedAt)
   if (!start || !stamp) return null
   const end = facts.endsAt ? icsMoment(facts.endsAt) : null
+  // A count, as the spec has it; anything else (none can come through the Worker's contract) is the first revision.
+  const sequence = Number.isSafeInteger(facts.sequence) && facts.sequence > 0 ? facts.sequence : 0
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
@@ -65,6 +73,7 @@ export function icsFile(facts: CalendarFacts, place: { location: string; stamped
     'BEGIN:VEVENT',
     `UID:${facts.uid}`,
     `DTSTAMP:${stamp}`,
+    `SEQUENCE:${sequence}`,
     `DTSTART:${start}`,
     ...(end ? [`DTEND:${end}`] : []),
     `SUMMARY:${icsText(facts.title)}`,

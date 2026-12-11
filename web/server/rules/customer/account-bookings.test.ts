@@ -255,7 +255,7 @@ describe('W92a: GET bookings and GET bookings/:id', () => {
       paid: { money: '18.00', credits: 1 },
       tag: 'upcoming',
       payBy: null,
-      calendar: { uid: `booking-${upcoming}@thepaddockwellnessclub.co.uk`, title: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', endsAt: '2026-11-12T09:00:00+00:00' },
+      calendar: { uid: `booking-${upcoming}@thepaddockwellnessclub.co.uk`, title: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', endsAt: '2026-11-12T09:00:00+00:00', sequence: 0 },
     } satisfies CustomerBooking)
     // 90 minutes; the add-on on an order still being paid is neither listed nor counted (WQ103, for a line).
     const laterCard = list.upcoming.find((b) => b.bookingId === later)
@@ -728,7 +728,7 @@ describe('W92a: GET event-bookings and GET event-bookings/:id', () => {
       waivers: { signed: 1, of: 2 },
       paid: '45.00',
       tag: 'upcoming',
-      calendar: { uid: `event-${aufguss}@thepaddockwellnessclub.co.uk`, title: 'Aufguss Session with Henry', startsAt: '2026-12-27T16:00:00+00:00', endsAt: '2026-12-27T18:00:00+00:00' },
+      calendar: { uid: `event-${aufguss}@thepaddockwellnessclub.co.uk`, title: 'Aufguss Session with Henry', startsAt: '2026-12-27T16:00:00+00:00', endsAt: '2026-12-27T18:00:00+00:00', sequence: 0 },
     })
     // An event that asks no waiver says none; a cancelled booking counts the places cancelled with it, no calendar.
     expect(list.upcoming.find((b) => b.eventBookingId === noCutoff)?.waivers).toBeNull()

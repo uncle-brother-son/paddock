@@ -20,6 +20,21 @@ export const SECTION_PAGES: Record<AccountSection, { path: string; label: string
 /** W92o: Close my account's own page, reached from Preferences (its section in the menu: `sectionOf`). */
 export const CLOSE_ADDRESS = '/account/close'
 
+/**
+ * W94a (WQ255): a membership payment's receipt, by its number (Stripe's invoice number, "TQVDRXF4-0032"): a page of the
+ * Membership section (`sectionOf`), drawn as the order's receipt is, on its own (`isReceiptPage`).
+ */
+export const membershipReceiptAddress = (number: string): string => `${SECTION_PAGES.membership.path}/receipts/${encodeURIComponent(number)}`
+
+/**
+ * W94a: whether the page at a path is a membership payment's receipt, which AccountShell draws with no menu beside it, as
+ * the order's receipt is drawn (components/checkout/Receipt.tsx): so that only the receipt prints.
+ */
+export function isReceiptPage(path: string): boolean {
+  const parts = path.split(/[?#]/)[0]?.split('/') ?? []
+  return parts.length === 5 && parts[1] === 'account' && parts[2] === 'membership' && parts[3] === 'receipts' && (parts[4] ?? '') !== ''
+}
+
 /** The words for Log out (AccountNav; and the last choice of the phone's menu: Wayne, 30 Nov). */
 export const LOG_OUT = 'Log out'
 

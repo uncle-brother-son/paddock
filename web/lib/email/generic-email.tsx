@@ -7,10 +7,12 @@
 // The words are the lead's drafts (WQ139: Wayne approves them on the preview).
 // W89f2 (WQ147): an email can also show PurchaseCards, the order confirmation's own (the membership welcome's plan), 32
 // below the paragraphs.
+// W94a (WQ257): a booking's section names its session (or event) first, drawn as the order confirmation's booking card
+// draws its title (`name`, parts.tsx NamedLines): booking_confirmed, both moved emails and the three cancellations.
 import { Section, Text } from 'react-email'
 import { EMAIL_COLOURS } from './sign-in-code'
 import { PurchaseCards, type PurchaseCard } from './order-confirmation'
-import { between, Block, EmailButton, EmailFrame, HelpLine, Lines, px, SectionTitle, TEXT, Title, TRIM } from './parts'
+import { between, Block, EmailButton, EmailFrame, HelpLine, Lines, NamedLines, px, SectionTitle, TEXT, Title, TRIM } from './parts'
 
 export interface GenericEmailProps {
   site: string
@@ -21,8 +23,8 @@ export interface GenericEmailProps {
   code?: string
   /** W89f2: cards as the order confirmation draws them (never one with a gift card's code). */
   cards?: PurchaseCard[]
-  /** Sections, each a label over its lines. */
-  sections?: Array<{ label: string; lines: string[] }>
+  /** Sections, each a label over its lines; W94a (WQ257): a booking's names its session or event first (`name`). */
+  sections?: Array<{ label: string; name?: string; lines: string[] }>
   button?: { label: string; href: string }
   /** The help line ("reply to this email"); a staff email has none, nor W92j's notice of a changed email (its own last paragraph asks for the reply). */
   help?: boolean
@@ -44,7 +46,8 @@ function layout(props: GenericEmailProps): { paragraphs: number[]; code: number;
   const paragraphs = props.paragraphs.map(() => after('copy14'))
   const code = props.code ? after('box') : 0
   const cards = props.cards && props.cards.length > 0 ? after('box') : 0
-  const sections = (props.sections ?? []).map(() => after('label12', 'copy14'))
+  // W94a: a section with a name and no lines ends with the name (Label 12).
+  const sections = (props.sections ?? []).map((section) => after('label12', section.name && section.lines.length === 0 ? 'label12' : 'copy14'))
   const button = props.button ? after('button') : 0
   const end = 32 - bottomOf(last)
   const help = props.help === false ? 0 : after('copy12')
@@ -76,7 +79,7 @@ export function GenericEmail(props: GenericEmailProps) {
       {(props.sections ?? []).map((section, index) => (
         <Block key={index} top={tops.sections[index] ?? 0}>
           <SectionTitle>{section.label}</SectionTitle>
-          <Lines lines={section.lines} top={between('label12', 'copy14', 16)} />
+          {section.name ? <NamedLines name={section.name} lines={section.lines} /> : <Lines lines={section.lines} top={between('label12', 'copy14', 16)} />}
         </Block>
       ))}
       {props.button ? (

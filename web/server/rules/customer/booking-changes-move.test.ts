@@ -1,15 +1,21 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { POST as addOnsRoute } from '@/app/api/v1/customer/bookings/[bookingId]/addons/route'
 import { POST as moveRoute } from '@/app/api/v1/customer/bookings/[bookingId]/move/route'
 import { POST as moveQuoteRoute } from '@/app/api/v1/customer/bookings/[bookingId]/move/quote/route'
 import type { BookingChangeOutput, BookingChangePayAsk, BookingMoveCredit, BookingMoveQuote } from '@/contracts'
+import { icsFile } from '@/lib/calendar/ics'
+import { CLUB_ADDRESS } from '@/lib/email/parts'
 import type { Db } from '@/server/db'
 import { quoteCancel } from '@/server/rules/bookings/cancel'
 import { composeEmail, type ComposedEmail, type EmailConfig } from '@/server/rules/email/compose'
 import type { OutboxFilter, OutboxRow } from '@/server/rules/email/outbox'
 import { CODE_WORDS } from '@/server/rules/orders/checkout-words'
+import { readOrderView } from '@/server/rules/orders/order-view'
 import { dataOf, finishPayment, LOGINS_SQL, MO, ON_A_CARD, payingAs, paymentOf, post, readBooking, refusalOf, SAM, seedToMove, TOWEL, type Answer, type Press } from '@/server/rules/testing/customer-changes'
 import { insert } from '@/server/rules/testing/database'
+import { cardTitleStyle, textStylesOf } from '@/server/rules/testing/email-styles'
 import { DOWN_046, SQL_046 } from '@/server/rules/testing/migration-046'
 import { KINDS_047 } from '@/server/rules/testing/migration-047'
 import { ID, lastDayIs, memberCredit, mo, paidSeat, PROMO, sam, samsOtherBookingOn, seedCorePass } from '@/server/rules/testing/replay/scenarios'
@@ -777,6 +783,18 @@ async function emailOf(key: string): Promise<ComposedEmail> {
   if (made.kind !== 'email') throw new Error(`${key} made no email: ${JSON.stringify(made)}`)
   return made.email
 }
+/** An outbox row as the outbox sends it (its `created_at`, the calendar file's DTSTAMP). */
+const rowOf = async (key: string): Promise<OutboxRow> => {
+  const [row] = await db.query<OutboxRow>(ROW_SQL, [key])
+  if (!row) throw new Error(`No outbox row ${key}`)
+  return row
+}
+/** W94a: what the order confirmation attaches its booking's calendar file from: the order read's facts. */
+const orderCalendar = async (orderId: string | undefined, bookingId: string) =>
+  (await readOrderView(db, orderId ?? '', { customerId: ID.customer })).order?.bookings.find((booking) => booking.bookingId === bookingId)?.calendar
+const ICS_TYPE = 'text/calendar; charset=utf-8; method=PUBLISH'
+/** An .ics file's lines as a calendar reads them: each fold (CRLF and one space) joined back. */
+const unfolded = (file: string | undefined): string => (file ?? '').replace(/\r\n[ \t]/g, '')
 const NO_BREAK_SPACE = String.fromCodePoint(0xa0)
 /** The plain text a line at a time, blank lines left out, a no-break space read as a space. */
 const linesOf = (text: string): string[] =>
@@ -785,6 +803,15 @@ const linesOf = (text: string): string[] =>
     .map((line) => line.replaceAll(NO_BREAK_SPACE, ' ').trim())
     .filter((line) => line !== '')
 const FOOTER = ['If you have any questions, you can contact us by replying to this email.', '©2026 The Paddock Wellness Club']
+/** W94a: with W94A_EMAILS_OUT=<folder> set, an email is written there (HTML and text), for the pictures at 600 and 390 px. */
+function preview(name: string, email: ComposedEmail): void {
+  const out = process.env.W94A_EMAILS_OUT
+  if (!out) return
+  mkdirSync(out, { recursive: true })
+  writeFileSync(path.join(out, `${name}.html`), email.html)
+  writeFileSync(path.join(out, `${name}.txt`), `To: ${email.to}\nSubject: ${email.subject}\nAttachments: ${email.attachments.map((file) => file.filename).join(', ') || 'none'}\n\n${email.text}`)
+  for (const file of email.attachments) writeFileSync(path.join(out, `${name}-${file.filename}`), file.content)
+}
 
 describe('the emails (the W92k review’s item 3; migration 046)', () => {
   it('paid for on a card: owed by the finish and not before, to the customer and each guest, with the payment’s order', async () => {
@@ -801,7 +828,9 @@ describe('the emails (the W92k review’s item 3; migration 046)', () => {
       ])
       expect(sends.asked).toEqual([keys])
       const theirs = await emailOf(keys[0] as string)
-      expect(theirs).toMatchObject({ to: 'sam@example.com', subject: 'Your booking has moved', attachments: [] })
+      expect(theirs).toMatchObject({ to: 'sam@example.com', subject: 'Your booking has moved' })
+      // W94a (WQ257): the new time's calendar file (its own test below).
+      expect(theirs.attachments.map((file) => [file.filename, file.contentType])).toEqual([['sauna.ics', ICS_TYPE]])
       expect(linesOf(theirs.text)).toEqual([
         'https://paddock.test',
         'YOUR BOOKING HAS MOVED',
@@ -818,7 +847,8 @@ describe('the emails (the W92k review’s item 3; migration 046)', () => {
         ...FOOTER,
       ])
       const guests = await emailOf(keys[1] as string)
-      expect(guests).toMatchObject({ to: 'alex@example.com', subject: 'Your session at The Paddock has moved', attachments: [] })
+      expect(guests).toMatchObject({ to: 'alex@example.com', subject: 'Your session at The Paddock has moved' })
+      expect(guests.attachments.map((file) => [file.filename, file.contentType])).toEqual([['sauna.ics', ICS_TYPE]])
       expect(linesOf(guests.text)).toEqual([
         'https://paddock.test',
         'YOUR SESSION HAS MOVED',
@@ -830,6 +860,10 @@ describe('the emails (the W92k review’s item 3; migration 046)', () => {
         '10:00 - Thursday 12 November - 60 min',
         ...FOOTER,
       ])
+      // W94a item 3 (WQ257): the session's name drawn as the order confirmation's booking card draws its title.
+      for (const email of [theirs, guests]) expect(textStylesOf(email.html, 'Sauna')).toEqual([await cardTitleStyle()])
+      preview('booking-moved', theirs)
+      preview('guest-booking-moved', guests)
     })
   })
 
@@ -841,7 +875,10 @@ describe('the emails (the W92k review’s item 3; migration 046)', () => {
       expect(others).toEqual([])
       expect(row).toMatchObject({ kind: 'booking_moved', order_id: await madeBy(bookingId), details: { move: { to: ID.session, from: ID.peakSession, paid: '0.00', storeCredit: '5.50', credit: null } } })
       expect(sends.asked).toEqual([[row?.key]])
-      expect(linesOf((await emailOf(row?.key ?? '')).text).slice(3, -3)).toEqual([
+      const cheaper = await emailOf(row?.key ?? '')
+      expect(textStylesOf(cheaper.html, 'Sauna')).toEqual([await cardTitleStyle()])
+      preview('booking-moved-cheaper', cheaper)
+      expect(linesOf(cheaper.text).slice(3, -3)).toEqual([
         'Your new time:',
         'Sauna',
         '10:00 - Thursday 12 November - 60 min',
@@ -904,6 +941,65 @@ describe('the emails (the W92k review’s item 3; migration 046)', () => {
       expect(await told()).toEqual(['alex@example.com', 'sam@example.com'])
       await moves(bookingId, ID.session)
       expect(await told()).toEqual(['alex@example.com', 'alex@example.com', 'sam@example.com', 'sam@example.com'])
+    })
+  })
+
+  it('W94a (WQ257): each attaches the file Add to calendar makes for the booking now: its own UID (the confirmation’s too), so a calendar moves the entry; SEQUENCE one more for each move', async () => {
+    await run('emails-calendar', async (context) => {
+      const bookingId = await samsTwo(context)
+      // Mo's booking in the same session, never moved (made at the desk: no email owed).
+      const mos = await mosSeat(context)
+      const order = await madeBy(bookingId)
+      const uid = `booking-${bookingId}@thepaddockwellnessclub.co.uk`
+      // Before any move: the order's own facts (the confirmation attaches its file from them) and the account's, revision 0.
+      expect([(await readBooking(bookingId)).calendar, await orderCalendar(order, bookingId)]).toEqual([
+        { uid, title: 'Sauna', startsAt: '2026-11-12T10:00:00+00:00', endsAt: '2026-11-12T11:00:00+00:00', sequence: 0 },
+        { uid, title: 'Sauna', startsAt: '2026-11-12T10:00:00+00:00', endsAt: '2026-11-12T11:00:00+00:00', sequence: 0 },
+      ])
+      const filesOf = async (keys: readonly string[]) => Promise.all(keys.map(async (key) => ({ attachments: (await emailOf(key)).attachments, stampedAt: (await rowOf(key)).created_at })))
+      const told = new Set<string>()
+      const newKeys = async () => {
+        const fresh = (await outbox()).map((row) => row.key).filter((key) => !told.has(key))
+        for (const key of fresh) told.add(key)
+        return fresh
+      }
+
+      // Moved to Saturday's Peak session on a card: the customer's email and Alex's each attach the account's file for the
+      // booking as it is now, stamped when the email was owed.
+      await pays(context, await moves(bookingId, ID.peakSession))
+      const first = await newKeys()
+      const moved = { uid, title: 'Sauna', startsAt: '2026-11-14T18:00:00+00:00', endsAt: '2026-11-14T19:00:00+00:00', sequence: 1 }
+      expect([(await readBooking(bookingId)).calendar, await orderCalendar(order, bookingId)]).toEqual([moved, moved])
+      for (const { attachments, stampedAt } of await filesOf(first)) {
+        expect(attachments).toEqual([{ filename: 'sauna.ics', content: icsFile(moved, { location: CLUB_ADDRESS, stampedAt }), contentType: ICS_TYPE }])
+        // Read as a calendar reads it: a line over 75 octets (the UID, with its id) is folded (RFC 5545 3.1).
+        expect(unfolded(attachments[0]?.content)).toContain(`\r\nUID:${uid}\r\nDTSTAMP:`)
+        expect(unfolded(attachments[0]?.content)).toContain('\r\nSEQUENCE:1\r\nDTSTART:20261114T180000Z\r\nDTEND:20261114T190000Z\r\n')
+      }
+
+      // Moved back to Thursday (cheaper, to store credit): revision 2, the same UID.
+      vi.setSystemTime(Date.now() + 60_000)
+      await moves(bookingId, ID.session)
+      const second = await newKeys()
+      expect(second).toHaveLength(2)
+      const back = { uid, title: 'Sauna', startsAt: '2026-11-12T10:00:00+00:00', endsAt: '2026-11-12T11:00:00+00:00', sequence: 2 }
+      expect((await readBooking(bookingId)).calendar).toEqual(back)
+      // Only a booking's own moves count: Mo's, beside it, is still revision 0.
+      expect((await readBooking(mos, MO)).calendar).toEqual({ ...back, uid: `booking-${mos}@thepaddockwellnessclub.co.uk`, sequence: 0 })
+      for (const { attachments, stampedAt } of await filesOf(second)) {
+        expect(attachments).toEqual([{ filename: 'sauna.ics', content: icsFile(back, { location: CLUB_ADDRESS, stampedAt }), contentType: ICS_TYPE }])
+        expect(unfolded(attachments[0]?.content)).toContain(`\r\nUID:${uid}\r\n`)
+        expect(unfolded(attachments[0]?.content)).toContain('\r\nSEQUENCE:2\r\nDTSTART:20261112T100000Z\r\n')
+      }
+      // The first move's emails, not sent yet, now send nothing (that move's file would be out of date).
+      expect(await Promise.all(first.map(async (key) => (await composed(key)).kind))).toEqual(['skip', 'skip'])
+      // Composed once the session has started (a send tried again that late): the email, with no file, as the order
+      // confirmation attaches none for a booking no longer to come.
+      vi.setSystemTime(new Date('2026-11-12T10:00:01Z'))
+      for (const key of second) {
+        const late = await composed(key)
+        expect([late.kind, late.kind === 'email' ? late.email.attachments : null]).toEqual(['email', []])
+      }
     })
   })
 

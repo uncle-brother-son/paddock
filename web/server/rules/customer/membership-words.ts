@@ -40,6 +40,10 @@ export const CUSTOMER_MEMBERSHIP_WORDS = {
   stripeUnread: 'We couldn’t check your membership just now. Please try again in a few minutes.',
   /** W92fg-s3, the quote's: the membership's next payment date and Stripe's differ (a renewal landing, say). */
   stripeDatesDiffer: 'We can’t cancel your membership online just now. Please try again later, or get in touch and we’ll help.',
+  /** W94a (WQ255): a receipt that isn't theirs, isn't there, or isn't a payment: the same words for all. */
+  receiptNotFound: 'We couldn’t find that receipt.',
+  /** W94a (WQ255): Stripe, which holds the payments, couldn't be read just now. */
+  paymentsUnread: 'We couldn’t load your membership payments just now. Please try again in a few minutes.',
 } as const
 
 /** The customer's words for each refusal of a press (`cancel`, or `undo_cancel`: Keep my membership), by W40's reason. */

@@ -18,8 +18,9 @@ import { AccountPasses, AccountStoreCredit } from './AccountMoney'
 import { AccountOrder, AccountOrders } from './AccountOrders'
 import { AccountPreferences } from './AccountPreferences'
 import { AccountShell } from './AccountShell'
-import { SAMPLE_ACCOUNT_PICTURES, SAMPLE_BOOKINGS, SAMPLE_EVENT_BOOKINGS, UPCOMING_BOOKING, UPCOMING_EVENT } from './sample-bookings'
+import { answered, SAMPLE_ACCOUNT_PICTURES, SAMPLE_BOOKINGS, SAMPLE_EVENT_BOOKINGS, UPCOMING_BOOKING, UPCOMING_EVENT } from './sample-bookings'
 import { FULL_DASHBOARD, FULL_SECTIONS } from './sample-dashboard'
+import { NO_PAYMENTS } from './sample-membership-payments'
 import { ONE_ACTIVE } from './sample-memberships'
 import { SAMPLE_ORDERS, SAMPLE_PASSES, SAMPLE_STORE_CREDIT, WEBSITE_ORDER } from './sample-orders'
 
@@ -184,7 +185,7 @@ export const StoreCredit: Story = {
 const membership = readLater(ONE_ACTIVE)
 export const Membership: Story = {
   name: 'Membership: one heading throughout',
-  ...arrives('/account/membership', <AccountMembership token={TOKEN} rejoinAddress={null} ask={membership.ask} />, membership.give, false, 'Your membership'),
+  ...arrives('/account/membership', <AccountMembership token={TOKEN} rejoinAddress={null} ask={membership.ask} askPayments={answered(NO_PAYMENTS)} />, membership.give, false, 'Your membership'),
 }
 
 const preferences = readLater(PREFERENCES)

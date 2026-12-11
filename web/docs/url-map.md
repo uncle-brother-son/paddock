@@ -54,7 +54,8 @@ Agreed 4 Nov 2026; updated 24 Nov to match the Figma "00 Sitemap" page (Wayne's 
 | /account/events/[id] | Event booking | Detail | 1 | Cancel is a popup |
 | /account/orders | Orders | Listing | 1 | Shown after the first order |
 | /account/orders/[id] | Order | Detail | 1 | Download receipt, resend gift card |
-| /account/membership | Membership | Page | 1 | Popups: replace card, cancel. Change plan is stage 3. Stays after the membership ends |
+| /account/membership | Membership | Page | 1 | Popups: replace card, cancel. Change plan is stage 3. Stays after the membership ends. Payments with their receipts (W94a, WQ255) |
+| /account/membership/receipts/[number] | Membership receipt | Detail | 1 | A payment Stripe took (Stripe's invoice number). Printable, no menu, as an order's receipt (W94a, WQ255) |
 | /account/passes | Passes | Page | 1 | Shown once they have had a pass |
 | /account/store-credit | Store credit | Page | 1 | Shown once they have had store credit |
 | /account/details | Personal info | Page | 1 | Popups: change email, replace card (one saved card) |

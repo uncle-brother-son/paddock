@@ -137,6 +137,22 @@ export function Lines({ lines, top }: { lines: string[]; top: number }) {
   )
 }
 
+/**
+ * W94a (WQ257): a section's body that starts with its session's (or event's) name, on a line of its own, drawn as the
+ * order confirmation's booking card draws its title (Label 12, uppercase: Figma's PurchaseCard Title), 16 under the
+ * section's label as any body is; then its lines (Copy 14, 8 apart) 16 under the name, as the card's line is under its
+ * title. Figma draws no email with it: built from those two (the generic format's emails only; Wayne's eye, the W94a
+ * report).
+ */
+export function NamedLines({ name, lines }: { name: string; lines: string[] }) {
+  return (
+    <>
+      <Text style={{ ...TEXT.label12, paddingTop: px(between('label12', 'label12', 16)) }}>{name}</Text>
+      <Lines lines={lines} top={between('label12', 'copy14', 16)} />
+    </>
+  )
+}
+
 /** "Before you arrive:" and its points (Copy 14, a bullet each, 4 between). */
 export function BeforeYouArrive({ points, top }: { points: string[]; top: number }) {
   return (

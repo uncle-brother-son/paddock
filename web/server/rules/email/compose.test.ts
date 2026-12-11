@@ -31,7 +31,7 @@ const HIRE: OrderView['bookings'][number] = {
   paidTowards: null,
   hirePrice: '105.00',
   addons: [{ name: 'One Towel Hire', sanityAddonId: null, quantity: 2, price: '6.00', credit: false, prepared: true, removed: false }],
-  calendar: { uid: 'booking-booking-hire@example.test', title: 'Private Sauna Hire', startsAt: '2026-12-12T18:00:00+00:00', endsAt: '2026-12-12T20:00:00+00:00' },
+  calendar: { uid: 'booking-booking-hire@example.test', title: 'Private Sauna Hire', startsAt: '2026-12-12T18:00:00+00:00', endsAt: '2026-12-12T20:00:00+00:00', sequence: 0 },
 }
 
 const PUBLIC: OrderView['bookings'][number] = {

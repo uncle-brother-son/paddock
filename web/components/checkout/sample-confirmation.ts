@@ -25,7 +25,7 @@ const CONTRAST: OrderView['bookings'][number] = {
   paidTowards: null,
   hirePrice: null,
   addons: [{ name: 'One Towel Hire', sanityAddonId: 'addon-towel', quantity: 1, price: '3.00', credit: false, prepared: true, removed: false }],
-  calendar: { uid: 'booking-booking-1@thepaddockwellnessclub.co.uk', title: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', endsAt: '2026-11-12T09:00:00+00:00' },
+  calendar: { uid: 'booking-booking-1@thepaddockwellnessclub.co.uk', title: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', endsAt: '2026-11-12T09:00:00+00:00', sequence: 0 },
 }
 
 const AUFGUSS: OrderView['events'][number] = {
@@ -41,7 +41,7 @@ const AUFGUSS: OrderView['events'][number] = {
     { holder: true, name: 'Bob Test', email: 'bob@gmail.com', price: '25.00', priceLevel: 'public', waiverSigned: true, eventWaiverSigned: null, cancelled: false },
     { holder: false, name: 'Jim Test', email: 'jim@gmail.com', price: '25.00', priceLevel: 'public', waiverSigned: false, eventWaiverSigned: null, cancelled: false },
   ],
-  calendar: { uid: 'event-event-booking-1@thepaddockwellnessclub.co.uk', title: 'Aufguss Session with Henry', startsAt: '2026-12-27T16:00:00+00:00', endsAt: '2026-12-27T17:30:00+00:00' },
+  calendar: { uid: 'event-event-booking-1@thepaddockwellnessclub.co.uk', title: 'Aufguss Session with Henry', startsAt: '2026-12-27T16:00:00+00:00', endsAt: '2026-12-27T17:30:00+00:00', sequence: 0 },
 }
 
 const TEE: OrderView['products'][number] = { name: 'The Paddock T-Shirt', sanityProductId: 'tee-brown', size: 'Medium', quantity: 1, price: '45.00', fulfilled: false, refunded: false }

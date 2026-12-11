@@ -16,7 +16,7 @@ const BOOKING: WaiverBooking = {
   title: 'Contrast Therapy',
   when: '08:00 - Thursday 12 November',
   note: '60 min - Public - Booked by Bob Test',
-  calendar: { uid: 'booking-7c1f@thepaddockwellnessclub.co.uk', title: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', endsAt: '2026-11-12T09:00:00+00:00' },
+  calendar: { uid: 'booking-7c1f@thepaddockwellnessclub.co.uk', title: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', endsAt: '2026-11-12T09:00:00+00:00', sequence: 0 },
 }
 
 /** An event's booking, as the page makes it from the Worker's read (an event has no length or kind). */
@@ -24,7 +24,7 @@ const EVENT_BOOKING: WaiverBooking = {
   title: 'Aufguss Session with Henry',
   when: '16:00 - Sunday 27 December',
   note: 'Booked by Bob Test',
-  calendar: { uid: 'event-52aa@thepaddockwellnessclub.co.uk', title: 'Aufguss Session with Henry', startsAt: '2026-12-27T16:00:00+00:00', endsAt: null },
+  calendar: { uid: 'event-52aa@thepaddockwellnessclub.co.uk', title: 'Aufguss Session with Henry', startsAt: '2026-12-27T16:00:00+00:00', endsAt: null, sequence: 0 },
 }
 
 const meta = {

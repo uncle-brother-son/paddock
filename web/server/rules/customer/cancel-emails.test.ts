@@ -19,6 +19,7 @@ import { drainOutbox, type DrainConfig, type EmailSender, type SendRequest } fro
 import type { CancelledFacts } from '@/server/rules/email/cancel-emails'
 import type { OutboxFilter, OutboxRow } from '@/server/rules/email/outbox'
 import { pressBy } from '@/server/rules/testing/admin-race'
+import { cardTitleStyle, textStylesOf } from '@/server/rules/testing/email-styles'
 import { withSwitch } from '@/server/rules/testing/sweep/booking-presses'
 import { replay, startReplay, type ReplayEnvironment, type ScenarioContext } from '@/server/rules/testing/sweep/run'
 import { workerSide } from '@/server/rules/testing/sweep/worker'
@@ -323,6 +324,8 @@ describe("W92f (the W92 plan's 5.2): the emails a customer's own cancel owes, wr
       // Nothing of the money goes to a guest.
       expect(guest.text).not.toContain('£')
       expect(guest.text).not.toContain('store credit')
+      // W94a item 3 (WQ257): the session's name drawn as the order confirmation's booking card draws its title.
+      for (const email of [customer, guest]) expect(textStylesOf(email.html, 'Sauna')).toEqual([await cardTitleStyle()])
     })
   })
 
@@ -364,6 +367,7 @@ describe("W92f (the W92 plan's 5.2): the emails a customer's own cancel owes, wr
       expect(lines).toEqual(expect.arrayContaining(['Hi Mo, your booking at the Paddock is cancelled.', '1 person', 'What you get back:', 'Your session credit is back']))
       expect(email.text).not.toContain('£')
       expect(email.text).not.toContain('Store credit never expires')
+      expect(textStylesOf(email.html, 'Sauna')).toEqual([await cardTitleStyle()])
     })
   })
 
@@ -448,6 +452,8 @@ describe("W92f: an event booking's emails", () => {
         expect.arrayContaining(['Hi Alex, Sam Test has cancelled the booking, so your place is cancelled too. You don’t need to do anything.', 'Your event:', 'Full Moon Sauna', '19:00 - Tuesday 1 December'])
       )
       expect(guest.text).not.toContain('£')
+      // W94a item 3 (WQ257): the event's name drawn as the order confirmation's event card draws its title (the booking card's style).
+      for (const email of [customer, guest]) expect(textStylesOf(email.html, 'Full Moon Sauna')).toEqual([await cardTitleStyle()])
     })
   })
 

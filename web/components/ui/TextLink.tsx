@@ -19,6 +19,8 @@ type TextLinkProps = {
    */
   room?: TextLinkRoom
   className?: string
+  /** W94a: something done as it is pressed, before the link is followed (an order's receipt marks the tab, lib/account/receipt.ts), as the account's SecondaryLink has. */
+  onPress?: () => void
   children: ReactNode
 }
 
@@ -33,7 +35,7 @@ const ROOM_AFTER = { 0: '', 2: 'mr-2', 4: 'mr-4' } as const
  * keyboard focus (with the focus ring) over the short duration and the smooth curve. Cards, the menu, buttons and
  * the logo are links with designs of their own and do not use this.
  */
-export function TextLink({ href, size = 14, newTab = false, room, className, children }: TextLinkProps) {
+export function TextLink({ href, size = 14, newTab = false, room, className, onPress, children }: TextLinkProps) {
   const style = size === 'text' ? 'underline' : size === 12 ? 'text-link-12' : 'text-link-14'
   const roomed = room ? ` ${ROOM_BEFORE[room.before]} ${ROOM_AFTER[room.after]} focus-visible:outline-offset-1` : ''
   return (
@@ -41,6 +43,7 @@ export function TextLink({ href, size = 14, newTab = false, room, className, chi
       href={href}
       newTab={newTab}
       className={`${style} text-text-muted-primary transition-colors duration-short ease-smooth hover:text-text-primary focus-visible:text-text-primary${roomed} ${className ?? ''}`}
+      {...(onPress ? { onClick: onPress } : {})}
     >
       {children}
     </SiteLink>

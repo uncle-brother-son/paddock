@@ -28,7 +28,7 @@ import type { Db, Queryable } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import type { WaiverLinkKind } from '@/server/http/link-token'
 import { HOLD_BOOKING_OF_GUEST_SQL } from '@/server/rules/bookings/admin'
-import { calendarFacts } from '@/server/rules/orders/order-view'
+import { calendarFacts, calendarRevisionSql } from '@/server/rules/orders/order-view'
 import { HEALTH_AND_SAFETY_SLUG } from '@/server/rules/orders/waiver-version'
 import { WAIVER_WORDS } from '@/server/rules/orders/website-words'
 import { ENDED_SQL } from '@/server/rules/events/cancel-event'
@@ -67,7 +67,7 @@ SELECT bg.guest_name AS name, bg.guest_email AS email, ${HAS_ACCOUNT_SQL('bg.gue
        b.id AS booking_id, (b.status = 'cancelled') AS cancelled, btrim(c.first_name || ' ' || c.last_name) AS booked_by,
        st.name AS title, st.sanity_service_type_id AS sanity_id, st.booking_type, ${londonIso('s.start_time')} AS starts_at,
        ${londonIso('s.end_time')} AS ends_at, (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes,
-       (s.end_time <= ${LONDON_WALL_CLOCK_NOW_SQL}) AS ended
+       (s.end_time <= ${LONDON_WALL_CLOCK_NOW_SQL}) AS ended, ${calendarRevisionSql('b.id')} AS revision
   FROM booking_guests bg
   JOIN bookings b ON b.id = bg.booking_id
   JOIN customers c ON c.id = b.customer_id
@@ -107,7 +107,8 @@ interface PlaceRow {
   ends_at: string | null
   ended: boolean
 }
-type GuestRow = PlaceRow & { signed: boolean; booking_type: string | null; minutes: number }
+/** W94a: `revision`, the booking's calendar revision (orders/order-view.ts, calendarRevisionSql). */
+type GuestRow = PlaceRow & { signed: boolean; booking_type: string | null; minutes: number; revision: number }
 type AttendeeRow = PlaceRow & {
   standard_signed: boolean
   extra_signed: boolean
@@ -145,7 +146,7 @@ export async function readWaiverView(db: Queryable, row: WaiverRow): Promise<Wai
         endsAt: place.ends_at,
         minutes: place.minutes,
         type: place.booking_type === 'public' || place.booking_type === 'private' ? place.booking_type : null,
-        calendar: place.starts_at ? calendarFacts('booking', place.booking_id, place.title, place.starts_at, place.ends_at) : null,
+        calendar: place.starts_at ? calendarFacts('booking', place.booking_id, place.title, place.starts_at, place.ends_at, place.revision) : null,
       },
       waivers: {
         healthAndSafety: { slug: HEALTH_AND_SAFETY_SLUG, signed: place.signed ? { version: place.signed_version, at: place.signed_at } : null },
@@ -178,7 +179,7 @@ export async function readWaiverView(db: Queryable, row: WaiverRow): Promise<Wai
       endsAt: place.ends_at,
       minutes: null,
       type: null,
-      calendar: place.starts_at ? calendarFacts('event', place.booking_id, place.title, place.starts_at, place.ends_at) : null,
+      calendar: place.starts_at ? calendarFacts('event', place.booking_id, place.title, place.starts_at, place.ends_at, 0) : null,
     },
     waivers: {
       healthAndSafety: standardOnPage ? { slug: HEALTH_AND_SAFETY_SLUG, signed: place.standard_signed ? { version: place.signed_version, at: place.signed_at } : null } : null,

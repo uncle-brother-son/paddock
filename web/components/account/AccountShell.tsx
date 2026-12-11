@@ -8,7 +8,7 @@ import { Grid } from '@/components/layout/Grid'
 import { AccountNav } from '@/components/modules/account/AccountNav'
 import type { ClosedView } from '@/lib/account/close'
 import { accountPageDrawn, accountPageLeaving, leaveAccountPage } from '@/lib/account/leaving'
-import { ACCOUNT_ADDRESS, SECTION_PAGES, sectionOf } from '@/lib/account/sections'
+import { ACCOUNT_ADDRESS, isReceiptPage, SECTION_PAGES, sectionOf } from '@/lib/account/sections'
 import { signIn } from '@/lib/frame/sign-in'
 import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
 import type { Me } from '@/lib/sign-in/account'
@@ -39,6 +39,11 @@ import { AccountClosedContext } from './useAccountClosed'
  * W92o: an account just closed (Close my account, AccountClose.tsx) is shown its last page (AccountClosed), with no menu,
  * in place of the page that was pressed, and no sign-in is asked for. It stays until the customer goes to another page,
  * or someone signs in here again.
+ *
+ * W94a (WQ255): a membership payment's receipt (`isReceiptPage`) is drawn on its own, with no menu and none of the grid,
+ * as the order's receipt is (it draws its own page), so that only the receipt prints. Who may see it is as for any page of
+ * its section; from another account page the menu leaves with the page (lib/motion/page-transition.ts: no menu on the new
+ * page).
  */
 export function AccountShell({ children }: { children: ReactNode }) {
   const { state, logOut } = useAccount()
@@ -74,6 +79,16 @@ export function AccountShell({ children }: { children: ReactNode }) {
     leaveAccountPage()
     router.push('/', { transitionTypes: PAGE_TRANSITION_TYPES })
     await logOut()
+  }
+
+  if (lastPage === null && sections !== null && seen && section !== null && isReceiptPage(pathname)) {
+    return (
+      <AccountClosedContext value={showClosed}>
+        <div data-account="page" data-section={section} className="flex flex-1 flex-col">
+          {children}
+        </div>
+      </AccountClosedContext>
+    )
   }
 
   return (

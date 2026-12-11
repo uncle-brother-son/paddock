@@ -33,6 +33,7 @@ import 'server-only'
 import type { OrderView, OrderViewOutput } from '@/contracts'
 import type { Queryable } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
+import { BOOKING_MOVED } from '@/server/rules/bookings/refunds'
 import { MINIMUM_TERM_MONTHS } from '@/server/rules/memberships/cancel'
 import { EXTRA_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
 import { londonIso } from '@/server/rules/shop/events'
@@ -232,6 +233,17 @@ SELECT a.name, a.sanity_addon_id, l.quantity, l.line_total::text AS price, (l.re
  ORDER BY l.created_at, l.id`
 
 /**
+ * W94a (WQ257): a booking's calendar revision, the .ics SEQUENCE (an int): the times it has been moved, one `booking.move`
+ * row each (bookings/move.ts writes it with the move, or bookings/refunds.ts once a cheaper one's refund is settled). Only
+ * a move changes a booking's time (a session's own time can't change while it has bookings: sessions/admin.ts), and the
+ * rows are never taken out, so the count only goes up. A move undone after its row (a card refused) counts too: a
+ * revision with the old times, still newer than the file before it. `booking`: the booking's id, as SQL. Declared before
+ * the statements that use it (they are made when this file loads).
+ */
+export const calendarRevisionSql = (booking: string): string =>
+  `(SELECT count(*) FROM audit_log rev WHERE rev.action = '${BOOKING_MOVED}' AND rev.entity_type = 'booking' AND rev.entity_id = ${booking}::text)::int`
+
+/**
  * The session bookings this order made (its booking lines) or added to (its add-ons), soonest first. `own`: this
  * order made it, so its places are shown. W92b: the order that made a booking is the one with its first booking line
  * (as the account's booking payments say, WQ197); a later order with a booking line for it (at the Paddock: Add Guest,
@@ -242,6 +254,7 @@ SELECT a.name, a.sanity_addon_id, l.quantity, l.line_total::text AS price, (l.re
  */
 const BOOKINGS_SQL = `
 SELECT b.id, st.name, st.sanity_service_type_id, st.booking_type, ${londonIso('s.start_time')} AS starts_at, ${londonIso('s.end_time')} AS ends_at,
+       ${calendarRevisionSql('b.id')} AS revision,
        (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes, sb.name AS band, b.party_size, b.status,
        (b.status <> 'cancelled' AND s.start_time > ${LONDON_WALL_CLOCK_NOW_SQL}) AS upcoming,
        ${orderMadeBookingSql('$1::uuid', 'b.id')} AS own,
@@ -334,13 +347,16 @@ type CalendarFacts = OrderView['bookings'][number]['calendar']
 
 /**
  * Add to calendar's facts for one booking or event (W89a plan 6.2): its own id as the .ics UID (so a second download
- * updates the same entry), its name, and its times. Exported for the waiver read, which gives the same.
+ * updates the same entry), its name, and its times. Exported for the waiver read, which gives the same. W94a (WQ257):
+ * and its revision (`sequence`), as `calendarRevisionSql` counts it for a booking; an event is never moved: 0. The
+ * account's pages, the order confirmation and the moved emails (email/compose.ts) all make their file from these.
  */
-export const calendarFacts = (kind: 'booking' | 'event', id: string, title: string, startsAt: string, endsAt: string | null): CalendarFacts => ({
+export const calendarFacts = (kind: 'booking' | 'event', id: string, title: string, startsAt: string, endsAt: string | null, sequence: number): CalendarFacts => ({
   uid: `${kind}-${id}@thepaddockwellnessclub.co.uk`,
   title,
   startsAt,
   endsAt,
+  sequence,
 })
 
 /**
@@ -455,7 +471,7 @@ export async function readOrderView(db: Queryable, orderId: string, viewer: Orde
       addons: addons
         .filter((addon) => addon.booking_id === b.id)
         .map((addon) => ({ name: addon.name, sanityAddonId: addon.sanity_addon_id, quantity: addon.quantity, price: addon.price, credit: addon.credit, prepared: addon.prepared, removed: addon.removed })),
-      calendar: calendarFacts('booking', b.id, b.name, b.starts_at, b.ends_at),
+      calendar: calendarFacts('booking', b.id, b.name, b.starts_at, b.ends_at, b.revision),
     })),
     events: events.map((e) => ({
       eventBookingId: e.id,
@@ -478,7 +494,7 @@ export async function readOrderView(db: Queryable, orderId: string, viewer: Orde
           eventWaiverSigned: attendee.event_waiver_signed,
           cancelled: attendee.cancelled,
         })),
-      calendar: e.starts_at ? calendarFacts('event', e.id, e.name, e.starts_at, e.ends_at) : null,
+      calendar: e.starts_at ? calendarFacts('event', e.id, e.name, e.starts_at, e.ends_at, 0) : null,
     })),
     products: products.map((line) => ({
       name: line.product_name ?? '',
@@ -593,6 +609,8 @@ interface BookingRow {
   booking_type: string | null
   starts_at: string
   ends_at: string
+  /** W94a: its calendar revision (calendarRevisionSql). */
+  revision: number
   minutes: number
   band: string | null
   party_size: number

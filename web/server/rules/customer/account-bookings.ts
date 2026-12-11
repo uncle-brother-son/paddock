@@ -59,7 +59,7 @@ import { promoOnBooking } from '@/server/rules/bookings/move'
 import { BOOKING_CANCELLED, BOOKING_CANCELLED_CREDIT, BOOKING_MOVED } from '@/server/rules/bookings/refunds'
 import { EXTRA_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
 import { MAX_GUESTS_PER_PRIVATE_BOOKING, MAX_GUESTS_PER_PUBLIC_BOOKING } from '@/server/rules/orders/guest-validation'
-import { calendarFacts, CHANGE_GIFT_CARD_SQL, CHANGE_STORE_CREDIT_SQL, ORDER_PAID_BY_CARD_SQL } from '@/server/rules/orders/order-view'
+import { calendarFacts, calendarRevisionSql, CHANGE_GIFT_CARD_SQL, CHANGE_STORE_CREDIT_SQL, ORDER_PAID_BY_CARD_SQL } from '@/server/rules/orders/order-view'
 import { londonIso } from '@/server/rules/shop/events'
 import { LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
 import { startsWithinRealHours } from '@/server/rules/time/london-time'
@@ -97,7 +97,7 @@ const notFound = (words: string): ApiError => new ApiError('NOT_FOUND', words, {
  */
 const BOOKING_FACTS_SQL = `
 SELECT b.id, st.sanity_service_type_id,
-       ${londonIso('s.start_time')} AS starts_at, ${londonIso('s.end_time')} AS ends_at,
+       ${londonIso('s.start_time')} AS starts_at, ${londonIso('s.end_time')} AS ends_at, ${calendarRevisionSql('b.id')} AS revision,
        (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes, sb.name AS band,
        (s.start_time > ${LONDON_WALL_CLOCK_NOW_SQL}) AS to_start,
        (b.price_paid + COALESCE(ad.money, 0))::numeric(10,2)::text AS paid_money,
@@ -132,6 +132,8 @@ interface BookingFacts {
   sanity_service_type_id: string | null
   starts_at: string
   ends_at: string
+  /** W94a (WQ257): the calendar file's revision (orders/order-view.ts, calendarRevisionSql). */
+  revision: number
   minutes: number
   band: string | null
   to_start: boolean
@@ -354,7 +356,7 @@ function bookingOf(row: BookingRow, facts: BookingFacts, guests: readonly GuestR
     paid: { money: facts.paid_money, credits: facts.credits },
     tag,
     payBy: tag === 'payment_needed' ? facts.pay_by : null,
-    calendar: ahead ? calendarFacts('booking', row.id, row.service_type_name, facts.starts_at, facts.ends_at) : null,
+    calendar: ahead ? calendarFacts('booking', row.id, row.service_type_name, facts.starts_at, facts.ends_at, facts.revision) : null,
   }
 }
 
@@ -586,7 +588,7 @@ function eventBookingOf(row: EventBookingRow): CustomerEventBooking {
     waivers: row.asked > 0 ? { signed: row.signed, of: row.asked } : null,
     paid: row.paid,
     tag,
-    calendar: tag === 'upcoming' && row.starts_at ? calendarFacts('event', row.id, row.name, row.starts_at, row.ends_at) : null,
+    calendar: tag === 'upcoming' && row.starts_at ? calendarFacts('event', row.id, row.name, row.starts_at, row.ends_at, 0) : null,
   }
 }
 

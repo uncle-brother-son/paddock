@@ -262,7 +262,7 @@ const BOOKING: OrderView['bookings'][number] = {
     { name: 'Cold Brew', sanityAddonId: null, quantity: 2, price: '0.00', credit: true, prepared: false, removed: false },
     { name: 'Robe', sanityAddonId: null, quantity: 1, price: '5.00', credit: false, prepared: false, removed: true },
   ],
-  calendar: { uid: 'booking-b1@thepaddockwellnessclub.co.uk', title: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', endsAt: '2026-11-12T09:00:00+00:00' },
+  calendar: { uid: 'booking-b1@thepaddockwellnessclub.co.uk', title: 'Contrast Therapy', startsAt: '2026-11-12T08:00:00+00:00', endsAt: '2026-11-12T09:00:00+00:00', sequence: 0 },
 }
 const EVENT: OrderView['events'][number] = {
   eventBookingId: 'e1',
@@ -278,7 +278,7 @@ const EVENT: OrderView['events'][number] = {
     { holder: false, name: 'Jim Test', email: 'jim@example.com', price: '25.00', priceLevel: 'public', waiverSigned: true, eventWaiverSigned: true, cancelled: false },
     { holder: false, name: 'Gone Test', email: 'gone@example.com', price: '25.00', priceLevel: 'public', waiverSigned: false, eventWaiverSigned: null, cancelled: true },
   ],
-  calendar: { uid: 'event-e1@thepaddockwellnessclub.co.uk', title: 'Aufguss', startsAt: '2026-12-27T16:00:00+00:00', endsAt: null },
+  calendar: { uid: 'event-e1@thepaddockwellnessclub.co.uk', title: 'Aufguss', startsAt: '2026-12-27T16:00:00+00:00', endsAt: null, sequence: 0 },
 }
 
 describe('the cards, from the Worker’s read', () => {

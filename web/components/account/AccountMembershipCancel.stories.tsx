@@ -10,6 +10,8 @@ import type { AccountWrite, AccountWrites } from '@/lib/account/writes'
 
 import { AccountMembership } from './AccountMembership'
 import { AccountShell } from './AccountShell'
+import { answered } from './sample-bookings'
+import { NO_PAYMENTS } from './sample-membership-payments'
 import { ACTIVE, CANCELLING, ONE_ACTIVE, ONE_CANCELLING, ONE_IN_TERM, ONE_MOVED, ONE_YEARLY } from './sample-memberships'
 import {
   MEMBERSHIP_ALREADY_ENDING,
@@ -151,8 +153,9 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 const page = (device: 'desktop' | 'mobile' | 'w320' = 'desktop') => ({
-  // W92h: the card popup is drawn shut and never opened here; its Stripe is a fake all the same.
-  args: { children: <AccountMembership token={TOKEN} rejoinAddress={REJOIN} ask={READ} writes={WRITES} cardSeam={NO_STRIPE} /> },
+  // W92h: the card popup is drawn shut and never opened here; its Stripe is a fake all the same. W94a: no payments, so
+  // the page is as before.
+  args: { children: <AccountMembership token={TOKEN} rejoinAddress={REJOIN} ask={READ} askPayments={answered(NO_PAYMENTS)} writes={WRITES} cardSeam={NO_STRIPE} /> },
   globals: { viewport: { value: device, isRotated: false } },
 })
 

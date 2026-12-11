@@ -11,6 +11,7 @@ import type { AccountRead } from '@/lib/account/api'
 import { AccountMembership } from './AccountMembership'
 import { AccountShell } from './AccountShell'
 import { answered } from './sample-bookings'
+import { NO_PAYMENTS } from './sample-membership-payments'
 import { ACTIVE, BONUS_CREDITS, EVERY_STATE, NO_MEMBERSHIPS, NOT_DRAWN, ONE_ENDED, ONE_HERD, PAYMENT_FAILED, TWO_ENDED, TWO_RUNNING } from './sample-memberships'
 import { NO_WRITES } from './sample-writes'
 
@@ -56,9 +57,10 @@ const shown = (children: ReactNode, device: 'desktop' | 'mobile' | 'w320' = 'des
 })
 
 // W92g, W92h: nothing here presses Cancel membership, Keep my membership or Update card; their presses answer nothing
-// (NO_WRITES), and the card popup's Stripe is a fake.
+// (NO_WRITES), and the card popup's Stripe is a fake. W94a: no payments, so the page is as drawn (the payments' own
+// stories: MembershipPayments.stories.tsx).
 const page = (answer: CustomerMembershipsOutput, rejoinAddress: string | null = REJOIN) => (
-  <AccountMembership token={TOKEN} rejoinAddress={rejoinAddress} ask={answered(answer)} writes={NO_WRITES} cardSeam={NO_STRIPE} />
+  <AccountMembership token={TOKEN} rejoinAddress={rejoinAddress} ask={answered(answer)} askPayments={answered(NO_PAYMENTS)} writes={NO_WRITES} cardSeam={NO_STRIPE} />
 )
 
 const box = (element: Element): DOMRect => element.getBoundingClientRect()
