@@ -8,6 +8,7 @@ import { DOWN_044, DOWN_044_STATEMENTS, SQL_044 } from './migration-044'
 import { DOWN_045 } from './migration-045'
 import { DOWN_046 } from './migration-046'
 import { DOWN_047 } from './migration-047'
+import { DOWN_049 } from './migration-049'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 import { seed } from './replay/scenarios'
 
@@ -74,7 +75,9 @@ describe("migration 044 (briefs W92f and W92g): the email outbox holds a custome
     await seed(db, new FakeStripe())
     // W92j: the saved schema carries 045 too, which adds a twelfth kind to 044's check (migration-045.test.ts holds
     // that). Taken out first, by its own Down, so this file holds 044 as it was applied: the eleven kinds. W92lmn: and
-    // 046's three before it, the same way (migration-046.test.ts). W92o: and 047's three before those.
+    // 046's three before it, the same way (migration-046.test.ts). W92o: and 047's three before those. W92p: and 049's
+    // four (and its table) before those.
+    await pg.admin.begin((tx) => tx.unsafe(DOWN_049))
     await pg.admin.begin((tx) => tx.unsafe(DOWN_047))
     await pg.admin.begin((tx) => tx.unsafe(DOWN_046))
     await pg.admin.begin((tx) => tx.unsafe(DOWN_045))

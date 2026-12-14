@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { icsFile, icsFileName, icsMoment, icsText, type CalendarFacts } from './ics'
+import { problemsOf } from '@/server/rules/testing/ics-problems'
+import { icsCancelFile, icsFile, icsFileName, icsMoment, icsText, type CalendarFacts } from './ics'
 
 // Brief W89f (W89a plan 6.2): Add to calendar's file, from the Worker's calendar facts. W94a (WQ257): its SEQUENCE (a
 // moved booking's file updates the entry its first file made), and every kind of file held to the iCalendar spec as Apple
@@ -58,92 +59,35 @@ describe('the .ics file (plan 6.2)', () => {
     // A sequence that is no count (none can come through the Worker's contract) is written as 0, never as words a calendar refuses.
     for (const sequence of [-1, 1.5, Number.NaN]) expect(icsFile({ ...facts, sequence }, place)).toContain('\r\nSEQUENCE:0\r\n')
   })
-})
 
-/**
- * What RFC 5545 asks of a file, and RFC 5546 of a PUBLISH, as a list of what is wrong with it (none for a good file):
- * CRLF lines of at most 75 octets, folded with one space and never inside a character; content lines of a name, any
- * parameters and a value; one VCALENDAR (VERSION 2.0, a PRODID, METHOD PUBLISH) holding one VEVENT with one UID, one
- * UTC DTSTAMP, one DTSTART, at most one DTEND (after the start, with no DURATION), a SEQUENCE that is a count and is
- * there whenever it isn't 0 (`sequence`: the one the file was made with), one SUMMARY and at most one LOCATION, their
- * text escaped. RFC 5546's table also lists an ORGANIZER for PUBLISH: the club's files have none (as Add to calendar's
- * never had), so a calendar keeps the entry as the customer's own rather than an invitation from the club. This checks
- * the spec only; no real calendar opens a file here (W94a: left for the live test).
- */
-function problemsOf(file: string, sequence = 0): string[] {
-  const problems: string[] = []
-  if (!file.endsWith('\r\n')) problems.push('does not end with CRLF')
-  if (/\r(?!\n)|(?<!\r)\n/.test(file)) problems.push('a line break that is not CRLF')
-  const physical = file.replace(/\r\n$/, '').split(/\r\n/)
-  for (const line of physical) {
-    if (new TextEncoder().encode(line).length > 75) problems.push(`over 75 octets: ${line}`)
-    if (/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(line)) problems.push(`a character cut by a fold: ${line}`)
-    if (/[\u0000-\u0008\u000A-\u001F\u007F]/.test(line)) problems.push(`a control character: ${JSON.stringify(line)}`)
-  }
-  if (/^[ \t]/.test(physical[0] ?? '')) problems.push('begins with a folded line')
-  // Unfolded (3.1): a CRLF and one space or tab join two lines.
-  const lines = file.replace(/\r\n$/, '').replace(/\r\n[ \t]/g, '').split('\r\n')
-  const CONTENT_LINE = /^([A-Za-z0-9-]+)((?:;[A-Za-z0-9-]+=(?:"[^"]*"|[^";:,]*)(?:,(?:"[^"]*"|[^";:,]*))*)*):(.*)$/
-  const held: Record<'VCALENDAR' | 'VEVENT', Array<{ name: string; value: string }>> = { VCALENDAR: [], VEVENT: [] }
-  const open: string[] = []
-  let events = 0
-  let calendars = 0
-  for (const line of lines) {
-    const match = CONTENT_LINE.exec(line)
-    if (!match) {
-      problems.push(`not a content line: ${line}`)
-      continue
-    }
-    const name = (match[1] ?? '').toUpperCase()
-    const value = match[3] ?? ''
-    if (name === 'BEGIN') {
-      const expected = ['VCALENDAR', 'VEVENT'][open.length]
-      if (value !== expected) problems.push(`BEGIN:${value} where ${expected ?? 'nothing'} can begin`)
-      if (value === 'VEVENT') events += 1
-      if (value === 'VCALENDAR') calendars += 1
-      open.push(value)
-    } else if (name === 'END') {
-      if (open.pop() !== value) problems.push(`END:${value} closes nothing begun`)
-    } else {
-      const inside = open.at(-1)
-      if (inside === 'VCALENDAR' || inside === 'VEVENT') held[inside].push({ name, value })
-      else problems.push(`outside the calendar: ${line}`)
-    }
-  }
-  if (open.length > 0) problems.push(`never closed: ${open.join(', ')}`)
-  if (calendars !== 1 || lines[0] !== 'BEGIN:VCALENDAR' || lines.at(-1) !== 'END:VCALENDAR') problems.push('not one VCALENDAR')
-  if (events !== 1) problems.push(`${events} VEVENTs`)
-  const one = (component: 'VCALENDAR' | 'VEVENT', name: string, needed: boolean): string | null => {
-    const found = held[component].filter((property) => property.name === name)
-    if (needed ? found.length !== 1 : found.length > 1) problems.push(`${component} has ${found.length} ${name}`)
-    return found[0]?.value ?? null
-  }
-  if (one('VCALENDAR', 'VERSION', true) !== '2.0') problems.push('VERSION is not 2.0')
-  if (!one('VCALENDAR', 'PRODID', true)) problems.push('no PRODID')
-  const scale = one('VCALENDAR', 'CALSCALE', false)
-  if (scale !== null && scale !== 'GREGORIAN') problems.push(`CALSCALE ${scale}`)
-  if (one('VCALENDAR', 'METHOD', true) !== 'PUBLISH') problems.push('METHOD is not PUBLISH')
-  const UTC = /^\d{8}T\d{6}Z$/
-  if (!one('VEVENT', 'UID', true)) problems.push('no UID')
-  const stamp = one('VEVENT', 'DTSTAMP', true)
-  if (stamp !== null && !UTC.test(stamp)) problems.push(`DTSTAMP ${stamp} is not a UTC time`)
-  const start = one('VEVENT', 'DTSTART', true)
-  if (start !== null && !UTC.test(start)) problems.push(`DTSTART ${start} is not a UTC time`)
-  const end = one('VEVENT', 'DTEND', false)
-  if (end !== null && (!UTC.test(end) || end <= (start ?? ''))) problems.push(`DTEND ${end} is not a UTC time after DTSTART`)
-  if (end !== null && held.VEVENT.some((property) => property.name === 'DURATION')) problems.push('DTEND and DURATION')
-  const written = one('VEVENT', 'SEQUENCE', false)
-  if (written !== null && !/^(0|[1-9]\d*)$/.test(written)) problems.push(`SEQUENCE ${written} is not a count`)
-  // RFC 5546 3.2.1: there whenever it is more than 0 (with none, a calendar reads 0: RFC 5545 3.8.7.4).
-  if (Number(written ?? '0') !== sequence) problems.push(`SEQUENCE ${written ?? 'none'} where the file is revision ${sequence}`)
-  one('VEVENT', 'SUMMARY', true)
-  one('VEVENT', 'LOCATION', false)
-  for (const { name, value } of held.VEVENT.filter((property) => property.name === 'SUMMARY' || property.name === 'LOCATION')) {
-    if (/(?<!\\)(?:\\\\)*[;,]/.test(value)) problems.push(`${name} has a ; or , not escaped: ${value}`)
-    if (/\\(?![;,nN])/.test(value.replace(/\\\\/g, ''))) problems.push(`${name} has a \\ that escapes nothing: ${value}`)
-  }
-  return problems
-}
+  it('W92p (item 3): a cancel file: the same UID, METHOD:CANCEL, STATUS:CANCELLED, SEQUENCE one higher than the booking\'s revision; the times as they were', () => {
+    const cancelled = icsCancelFile({ ...facts, sequence: 2 }, place) as string
+    expect(cancelled.split('\r\n')).toEqual([
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//The Paddock Wellness Club//Bookings//EN',
+      'CALSCALE:GREGORIAN',
+      'METHOD:CANCEL',
+      'BEGIN:VEVENT',
+      'UID:booking-7f1c@thepaddockwellnessclub.co.uk',
+      'DTSTAMP:20261110T090000Z',
+      'SEQUENCE:3',
+      'DTSTART:20261112T080000Z',
+      'DTEND:20261112T090000Z',
+      'SUMMARY:Contrast Therapy',
+      'LOCATION:The Paddock\\, Old Town\\, Hebden Bridge\\, HX7 8SW',
+      'STATUS:CANCELLED',
+      'END:VEVENT',
+      'END:VCALENDAR',
+      '',
+    ])
+    // A booking never moved: its first file was SEQUENCE 0, so the cancel is 1. No start, no file.
+    expect(icsCancelFile(facts, place)).toContain('\r\nSEQUENCE:1\r\n')
+    expect(icsCancelFile({ ...facts, startsAt: 'not a time' }, place)).toBeNull()
+    // The publish file is as it was: no STATUS.
+    expect(icsFile(facts, place)).not.toContain('STATUS')
+  })
+})
 
 describe('W94a (WQ257): every file to the spec, as Apple Calendar reads it', () => {
   const files: Record<string, CalendarFacts> = {
@@ -161,6 +105,12 @@ describe('W94a (WQ257): every file to the spec, as Apple Calendar reads it', () 
     const file = icsFile(made, place)
     expect(file).not.toBeNull()
     expect(problemsOf(file as string, made.sequence)).toEqual([])
+  })
+
+  it.each(Object.entries(files))('W92p: %s, cancelled: no problem (CANCEL, STATUS:CANCELLED, SEQUENCE one higher)', (_name, made) => {
+    const file = icsCancelFile(made, place)
+    expect(file).not.toBeNull()
+    expect(problemsOf(file as string, made.sequence + 1, 'CANCEL')).toEqual([])
   })
 
   it('the check itself finds what is wrong (so a pass means something)', () => {
@@ -185,5 +135,12 @@ describe('W94a (WQ257): every file to the spec, as Apple Calendar reads it', () 
     // A moved booking's file with no SEQUENCE, or the first one's, would be taken as no newer than the entry it should move.
     expect(problemsOf(good.replace('SEQUENCE:0\r\n', ''), 1)).not.toEqual([])
     expect(problemsOf(good, 1)).not.toEqual([])
+    // W92p: a cancel with no STATUS, or one at the entry's own SEQUENCE, or a published file read as a cancel.
+    const cancel = icsCancelFile(facts, place) as string
+    expect(problemsOf(cancel, 1, 'CANCEL')).toEqual([])
+    expect(problemsOf(cancel.replace('STATUS:CANCELLED\r\n', ''), 1, 'CANCEL')).not.toEqual([])
+    expect(problemsOf(cancel, 0, 'CANCEL')).not.toEqual([])
+    expect(problemsOf(good, 0, 'CANCEL')).not.toEqual([])
+    expect(problemsOf(good.replace('END:VEVENT', 'STATUS:CONFIRMED\r\nEND:VEVENT'))).not.toEqual([])
   })
 })

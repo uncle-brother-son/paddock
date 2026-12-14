@@ -58,18 +58,33 @@ function fold(line: string): string {
  * (DTSTAMP): given, so the same booking makes the same file each time it is asked for.
  */
 export function icsFile(facts: CalendarFacts, place: { location: string; stampedAt: string }): string | null {
+  return calendarText(facts, place, 'PUBLISH')
+}
+
+/**
+ * W92p (item 3): the file a cancel email attaches: the booking's or event's own UID, so a calendar holding its entry
+ * takes it off; METHOD:CANCEL and STATUS:CANCELLED (RFC 5546 3.2.5); SEQUENCE one higher than the booking's revision
+ * (`facts.sequence`), as a calendar takes a cancel only when it is newer than the entry it holds. The times are the ones
+ * cancelled. Null when its start is no moment.
+ */
+export function icsCancelFile(facts: CalendarFacts, place: { location: string; stampedAt: string }): string | null {
+  return calendarText(facts, place, 'CANCEL')
+}
+
+function calendarText(facts: CalendarFacts, place: { location: string; stampedAt: string }, method: 'PUBLISH' | 'CANCEL'): string | null {
   const start = icsMoment(facts.startsAt)
   const stamp = icsMoment(place.stampedAt)
   if (!start || !stamp) return null
   const end = facts.endsAt ? icsMoment(facts.endsAt) : null
   // A count, as the spec has it; anything else (none can come through the Worker's contract) is the first revision.
-  const sequence = Number.isSafeInteger(facts.sequence) && facts.sequence > 0 ? facts.sequence : 0
+  const revision = Number.isSafeInteger(facts.sequence) && facts.sequence > 0 ? facts.sequence : 0
+  const sequence = method === 'CANCEL' ? revision + 1 : revision
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
     'PRODID:-//The Paddock Wellness Club//Bookings//EN',
     'CALSCALE:GREGORIAN',
-    'METHOD:PUBLISH',
+    `METHOD:${method}`,
     'BEGIN:VEVENT',
     `UID:${facts.uid}`,
     `DTSTAMP:${stamp}`,
@@ -78,6 +93,7 @@ export function icsFile(facts: CalendarFacts, place: { location: string; stamped
     ...(end ? [`DTEND:${end}`] : []),
     `SUMMARY:${icsText(facts.title)}`,
     `LOCATION:${icsText(place.location)}`,
+    ...(method === 'CANCEL' ? ['STATUS:CANCELLED'] : []),
     'END:VEVENT',
     'END:VCALENDAR',
   ]

@@ -26,6 +26,7 @@ const PUBLIC_ROUTES: readonly string[] = [
   'app/api/v1/shop/orders/[orderId]/settle/route.ts',
   'app/api/v1/shop/orders/[orderId]/view/route.ts',
   'app/api/v1/shop/orders/route.ts',
+  'app/api/v1/shop/reminders/stop/route.ts',
   'app/api/v1/shop/sessions/route.ts',
   'app/api/v1/shop/waivers/sign/route.ts',
   'app/api/v1/shop/waivers/view/route.ts',
@@ -56,6 +57,8 @@ const PUBLIC_WRITES: Readonly<Record<string, { guard: RegExp; idempotent: boolea
   'app/api/v1/shop/orders/[orderId]/settle/route.ts': { guard: /orderTokenFits\(input\.orderId, input\.token\)/, idempotent: false },
   // W89e (W89a plan 6.3, L11): a guest's Sign, which signs only the one row its waiver link opens, safe twice.
   'app/api/v1/shop/waivers/sign/route.ts': { guard: /const row = await waiverLinkFits\(input\.link\)\n {2}if \(!row\) return NO_LONGER_VALID/, idempotent: false },
+  // W92p (WQ261): a guest's "Don't send me reminders", which adds only the address of the one place its link opens, safe twice.
+  'app/api/v1/shop/reminders/stop/route.ts': { guard: /const place = await remindersLinkFits\(input\.link\)\n {2}if \(!place\) return \{ state: 'no_longer_valid' as const \}/, idempotent: false },
 }
 /** A file Next answers requests with, whatever its extension. */
 const ROUTE_FILE = /^route\.(ts|tsx|js|jsx|mjs|cjs|mts|cts)$/

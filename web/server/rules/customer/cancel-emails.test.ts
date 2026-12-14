@@ -183,6 +183,8 @@ async function emailOf(key: string): Promise<ComposedEmail> {
   if (made.kind !== 'email') throw new Error(`${key} made no email: ${JSON.stringify(made)}`)
   return made.email
 }
+/** W92p item 3: a cancel email's calendar file. */
+const CANCEL_TYPE = 'text/calendar; charset=utf-8; method=CANCEL'
 const NO_BREAK_SPACE = String.fromCodePoint(0xa0)
 /** The plain text a line at a time, blank lines left out, a no-break space read as a space. */
 const linesOf = (text: string): string[] =>
@@ -251,12 +253,12 @@ describe('W92f (the W92 plan\'s L-A4 and R3): a booking that has been checked in
     })
   })
 
-  it("staff's own cancel of a checked-in booking is as it was (the guard is the customer's only): Cancel & Refund to store credit goes through, and owes no email", async () => {
+  it("staff's own cancel of a checked-in booking is as it was (the guard is the customer's only): Cancel & Refund to store credit goes through; W92p (D1): and owes the cancel email, as every desk cancel does", async () => {
     await withBooking(onCard, async ({ bookingId, stripe }) => {
       await setBookingCheckedIn(db, bookingId, true, pressBy(ID.staff))
       await cancelAndRefund(db, bookingId, { refundMethod: 'credit', confirmed: { refund: 20 } }, { actor: { type: 'staff', id: ID.staff }, requestId: crypto.randomUUID(), stripe: () => stripe, canIssueRefunds: true })
       expect((await snapshot(bookingId)).booking).toMatchObject({ status: 'cancelled', checked_in: true })
-      expect(await outbox()).toEqual([])
+      expect((await outbox()).map((row) => row.key)).toEqual([`booking_cancelled:${bookingId}`])
     })
   })
 })
@@ -290,7 +292,10 @@ describe("W92f (the W92 plan's 5.2): the emails a customer's own cancel owes, wr
       // What they say (the lead's drafts).
       const customer = await emailOf(keys[0] as string)
       preview('booking-cancelled', customer)
-      expect(customer).toMatchObject({ to: 'sam@example.com', subject: 'Your booking is cancelled', attachments: [] })
+      expect(customer).toMatchObject({ to: 'sam@example.com', subject: 'Your booking is cancelled' })
+      // W92p item 3: the cancel file, with the booking's own UID (email/desk-emails.test.ts holds its lines).
+      expect(customer.attachments.map((file) => [file.filename, file.contentType])).toEqual([['sauna.ics', CANCEL_TYPE]])
+      expect(customer.attachments[0]?.content.replace(/\r\n[ \t]/g, '')).toContain(`\r\nUID:booking-${bookingId}@thepaddockwellnessclub.co.uk\r\n`)
       // A part a line: none runs into the next.
       expect(linesOf(customer.text)).toEqual([
         'https://paddock.test',
@@ -309,7 +314,8 @@ describe("W92f (the W92 plan's 5.2): the emails a customer's own cancel owes, wr
       ])
       const guest = await emailOf(keys[1] as string)
       preview('guest-booking-cancelled', guest)
-      expect(guest).toMatchObject({ to: 'alex@example.com', subject: 'Your place at The Paddock is cancelled', attachments: [] })
+      expect(guest).toMatchObject({ to: 'alex@example.com', subject: 'Your place at The Paddock is cancelled' })
+      expect(guest.attachments).toEqual(customer.attachments)
       expect(linesOf(guest.text)).toEqual([
         'https://paddock.test',
         'YOUR PLACE IS CANCELLED',
@@ -430,7 +436,10 @@ describe("W92f: an event booking's emails", () => {
 
       const customer = await emailOf(keys[0] as string)
       preview('event-booking-cancelled', customer)
-      expect(customer).toMatchObject({ to: 'sam@example.com', subject: 'Your event booking is cancelled', attachments: [] })
+      expect(customer).toMatchObject({ to: 'sam@example.com', subject: 'Your event booking is cancelled' })
+      // W92p item 3: the event's cancel file, with the event booking's own UID.
+      expect(customer.attachments.map((file) => [file.filename, file.contentType])).toEqual([['full-moon-sauna.ics', CANCEL_TYPE]])
+      expect(customer.attachments[0]?.content.replace(/\r\n[ \t]/g, '')).toContain(`\r\nUID:event-${eventBookingId}@thepaddockwellnessclub.co.uk\r\n`)
       expect(linesOf(customer.text)).toEqual([
         'https://paddock.test',
         'YOUR EVENT BOOKING IS CANCELLED',

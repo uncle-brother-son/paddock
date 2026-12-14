@@ -7,6 +7,7 @@ import { FakeStripe } from '@/server/stripe/fake'
 import { DOWN_045, DOWN_045_STATEMENTS, SQL_045 } from './migration-045'
 import { DOWN_046 } from './migration-046'
 import { DOWN_047 } from './migration-047'
+import { DOWN_049 } from './migration-049'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 import { seed } from './replay/scenarios'
 
@@ -82,7 +83,8 @@ describe('migration 045 (brief W92j): the email outbox holds the notice a change
     await seed(db, new FakeStripe())
     // W92lmn: the saved schema carries 046 too, which adds three kinds to 045's check (migration-046.test.ts holds that).
     // Taken out first, by its own Down, so this file holds 045 as it was applied: the twelve kinds. W92o: and 047's
-    // three before those.
+    // three before those. W92p: and 049's four (and its table) before those.
+    await pg.admin.begin((tx) => tx.unsafe(DOWN_049))
     await pg.admin.begin((tx) => tx.unsafe(DOWN_047))
     await pg.admin.begin((tx) => tx.unsafe(DOWN_046))
   }, 120_000)

@@ -47,6 +47,7 @@ import { adminRead } from '@/server/rules/admin/read'
 import { adminRefusal, requireAdminPermission, type AdminActor } from '@/server/rules/admin/refusal'
 import { fieldsStampSql, NO_ROW_STAMP } from '@/server/rules/admin/stamp'
 import { adminWrite, WRITES_ONLY_WHAT_WAS_PRESSED, type AdminWriteOptions } from '@/server/rules/admin/write'
+import { queueEventMovedEmails } from '@/server/rules/email/change-emails'
 import { EVENT_ADMIN_NEW_WORDS, EVENT_ADMIN_WORDS } from '@/server/rules/events/admin-failure-messages'
 
 type EventRow = EventListRouteOutput[number]
@@ -321,7 +322,9 @@ export function cutoffToKeep(inForce: number, asked: { refundCutoffAt: string | 
  *     the write. W52a (Q-a): unless the event itself is brought forward to before that cut-off, when the cut-off
  *     follows to the new start (cutoffToKeep);
  *  4. the row, with the table's constraints answered in the old words (`constraint`), and an `event.details_set`
- *     audit row with the event before and after and the places booked at the time.
+ *     audit row with the event before and after and the places booked at the time;
+ *  5. W92p (item 4): when its start or end changed, the emails each booker and attendee is owed, with the new
+ *     calendar file (email/change-emails.ts, queueEventMovedEmails), in the same transaction.
  */
 export async function setEventDetails(db: Db, input: EventDetailsRouteInput, options: AdminWriteOptions): Promise<EventDetailsRouteOutput> {
   const action: AdminAction = 'event.details_set'
@@ -408,6 +411,9 @@ export async function setEventDetails(db: Db, input: EventDetailsRouteInput, opt
             refund_cutoff_at: answered.refund_cutoff_at,
             places_booked: answered.places_booked,
           }
+          // W92p (item 4): a new start or end is a new revision of every place's calendar entry: each booker and each
+          // attendee with an email is told, with the new file (email/change-emails.ts). Before the audit row, which makes it.
+          if (after.starts_at !== before.starts_at || after.ends_at !== before.ends_at) await queueEventMovedEmails(tx, eventId, before.starts_at)
           return { after, answer: { updated: true, event: answered, stamp: String(stamp), ...(cutoffFollowed ? { cutoffFollowed: true as const } : {}) } }
         },
       },

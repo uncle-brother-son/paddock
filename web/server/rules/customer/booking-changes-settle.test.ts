@@ -17,6 +17,7 @@ import { CHANGES_ON, dataOf, finishPayment, LOGINS_SQL, MO, ON_A_CARD, payingAs,
 import { cardTitleStyle, textStylesOf } from '@/server/rules/testing/email-styles'
 import { DOWN_046, SQL_046 } from '@/server/rules/testing/migration-046'
 import { KINDS_047 } from '@/server/rules/testing/migration-047'
+import { KINDS_049 } from '@/server/rules/testing/migration-049'
 import { ID, lapsedSeat, memberCredit, mo, paidSeat, sam } from '@/server/rules/testing/replay/scenarios'
 import { replay, startReplay, type ReplayEnvironment, type ScenarioContext } from '@/server/rules/testing/sweep/run'
 import { workerSide } from '@/server/rules/testing/sweep/worker'
@@ -561,7 +562,9 @@ describe('beside the lapse sweep (R9; W47r-a’s one-hour hold)', () => {
       expect([await bookingOf(bookingId), await balanceOf(ID.member)]).toEqual([TO_PAY, '30.00'])
       await bothRefuse(context, bookingId, conflict('too_late', WORDS.settleTooLate))
       expect(await sweepNow()).toMatchObject({ lapsed: 1 })
-      expect([(await bookingOf(bookingId))?.status, await placesTaken(), await creditsUsed(), await outbox()]).toEqual(['cancelled', 0, 0, []])
+      expect([(await bookingOf(bookingId))?.status, await placesTaken(), await creditsUsed()]).toEqual(['cancelled', 0, 0])
+      // W92p (D1): the lapse's cancel owes the booker its email, as a desk or club cancel does; nothing else was queued.
+      expect((await outbox()).map((row) => [row.key, row.kind, row.subject_id])).toEqual([[`booking_cancelled:${bookingId}`, 'booking_cancelled', bookingId]])
     })
   })
 
@@ -743,7 +746,7 @@ describe('the email: “Your booking is confirmed” (WQ247; the W92k review’s
           if (dataOf(answer).payment) await pays(context, answer)
           expect([await bookingOf(bookingId), await outbox(), sends.asked.flat()]).toEqual([PAID, [], []])
         } finally {
-          await pg.exec(`RESET ROLE; ${SQL_046} ${KINDS_047} SET ROLE paddock_worker;`)
+          await pg.exec(`RESET ROLE; ${SQL_046} ${KINDS_047} ${KINDS_049} SET ROLE paddock_worker;`)
         }
       })
     }

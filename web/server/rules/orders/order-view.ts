@@ -35,6 +35,7 @@ import type { Queryable } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import { BOOKING_MOVED } from '@/server/rules/bookings/refunds'
 import { MINIMUM_TERM_MONTHS } from '@/server/rules/memberships/cancel'
+import { eventRevisionSql } from '@/server/rules/email/sql'
 import { EXTRA_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
 import { londonIso } from '@/server/rules/shop/events'
 import { LONDON_NOW_SQL, LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
@@ -243,6 +244,9 @@ SELECT a.name, a.sanity_addon_id, l.quantity, l.line_total::text AS price, (l.re
 export const calendarRevisionSql = (booking: string): string =>
   `(SELECT count(*) FROM audit_log rev WHERE rev.action = '${BOOKING_MOVED}' AND rev.entity_type = 'booking' AND rev.entity_id = ${booking}::text)::int`
 
+/** W92p (item 4): an event's calendar revision (email/sql.ts, where the queue of its moved emails reads it too). */
+export { eventRevisionSql }
+
 /**
  * The session bookings this order made (its booking lines) or added to (its add-ons), soonest first. `own`: this
  * order made it, so its places are shown. W92b: the order that made a booking is the one with its first booking line
@@ -297,7 +301,8 @@ const EVENTS_SQL = `
 SELECT eb.id, e.name, e.sanity_event_id, ${londonIso('e.starts_at')} AS starts_at, ${londonIso('e.ends_at')} AS ends_at,
        CASE WHEN eb.status = 'cancelled' THEN (SELECT count(*)::int FROM event_attendees ea WHERE ea.event_booking_id = eb.id AND ${PLACE_HELD_SQL})
             ELSE eb.places END AS places, eb.status,
-       (eb.status <> 'cancelled' AND e.starts_at IS NOT NULL AND e.starts_at > ${LONDON_WALL_CLOCK_NOW_SQL}) AS upcoming
+       (eb.status <> 'cancelled' AND e.starts_at IS NOT NULL AND e.starts_at > ${LONDON_WALL_CLOCK_NOW_SQL}) AS upcoming,
+       ${eventRevisionSql('e.id')} AS revision
   FROM order_line_items l
   JOIN event_bookings eb ON eb.id = l.event_booking_id
   JOIN events e ON e.id = eb.event_id
@@ -348,8 +353,9 @@ type CalendarFacts = OrderView['bookings'][number]['calendar']
 /**
  * Add to calendar's facts for one booking or event (W89a plan 6.2): its own id as the .ics UID (so a second download
  * updates the same entry), its name, and its times. Exported for the waiver read, which gives the same. W94a (WQ257):
- * and its revision (`sequence`), as `calendarRevisionSql` counts it for a booking; an event is never moved: 0. The
- * account's pages, the order confirmation and the moved emails (email/compose.ts) all make their file from these.
+ * and its revision (`sequence`), as `calendarRevisionSql` counts it for a booking; W92p (item 4): and `eventRevisionSql`
+ * for an event, whose start or end staff can change (it was 0 before). The account's pages, the order confirmation and
+ * the moved and cancel emails (email/compose.ts) all make their file from these.
  */
 export const calendarFacts = (kind: 'booking' | 'event', id: string, title: string, startsAt: string, endsAt: string | null, sequence: number): CalendarFacts => ({
   uid: `${kind}-${id}@thepaddockwellnessclub.co.uk`,
@@ -494,7 +500,7 @@ export async function readOrderView(db: Queryable, orderId: string, viewer: Orde
           eventWaiverSigned: attendee.event_waiver_signed,
           cancelled: attendee.cancelled,
         })),
-      calendar: e.starts_at ? calendarFacts('event', e.id, e.name, e.starts_at, e.ends_at, 0) : null,
+      calendar: e.starts_at ? calendarFacts('event', e.id, e.name, e.starts_at, e.ends_at, e.revision) : null,
     })),
     products: products.map((line) => ({
       name: line.product_name ?? '',
@@ -650,6 +656,8 @@ interface EventRow {
   places: number
   status: 'pending' | 'confirmed' | 'cancelled'
   upcoming: boolean
+  /** W92p: its calendar revision (eventRevisionSql). */
+  revision: number
 }
 
 interface AttendeeRow {

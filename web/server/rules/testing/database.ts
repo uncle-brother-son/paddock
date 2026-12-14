@@ -48,6 +48,8 @@ export const WORKER_ROLE_SQL = `
   DO $$ BEGIN IF to_regclass('public.email_outbox') IS NOT NULL THEN REVOKE DELETE ON public.email_outbox FROM paddock_worker; END IF; END $$;
   -- W92o: and 047 none on the close account codes.
   DO $$ BEGIN IF to_regclass('public.account_close_codes') IS NOT NULL THEN REVOKE DELETE ON public.account_close_codes FROM paddock_worker; END IF; END $$;
+  -- W92p: and 049 neither UPDATE nor DELETE on the addresses that asked for no reminders.
+  DO $$ BEGIN IF to_regclass('public.reminder_opt_outs') IS NOT NULL THEN REVOKE UPDATE, DELETE ON public.reminder_opt_outs FROM paddock_worker; END IF; END $$;
 `
 
 /**

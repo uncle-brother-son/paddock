@@ -92,6 +92,9 @@ import {
 } from './failure-messages'
 import { arrivedCardShortWords, arrivedRecordedOnWords } from '@/server/rules/refunds/failure-messages'
 import { claimWatchEntries, refundSeen, refundsForRow, type RefundSeen } from '@/server/rules/refunds/refund-watch'
+import { cancelledFacts, queueBookingCancelledEmails } from '@/server/rules/email/cancel-emails'
+import { queueMovedEmails } from '@/server/rules/email/change-emails'
+import { creditUsableAgain } from './credit-usable'
 import { lockAndLoadBooking, paymentOpen, type LoadedBooking } from './load-booking'
 import { lockForBooking } from './locks'
 import { inC1, paymentOpenRefusal } from './money-in'
@@ -1189,6 +1192,7 @@ export async function finishClaimInTransaction(tx: Tx, claim: Claim, outcome: Cl
     ...claimWatchEntries({ id: claim.id, on: 'booking', subjectId: claim.bookingId, livemode: details.livemode }, outcome.went, outcome.refunds, { actor: by.actor, requestId: by.requestId }),
   ]
   await audit.recordAll(tx, entries)
+  await queueDeskEmails(tx, claim, { cardRefunded, storeCredit, cash })
   const pricePaid = (await tx.query<{ price_paid: string }>('SELECT price_paid::text AS price_paid FROM bookings WHERE id = $1::uuid', [claim.bookingId]))[0]?.price_paid
   if (shares) {
     // W23: a cancel answers its seat money and its add-ons' money apart, as the old function and the add-ons' did.
@@ -1212,6 +1216,34 @@ export async function finishClaimInTransaction(tx: Tx, claim: Claim, outcome: Cl
     ...(balance !== undefined ? { storeCreditBalance: balance } : {}),
     ...(pricePaid !== undefined ? { pricePaid: Number.parseFloat(pricePaid) } : {}),
     ...(outcome.warning ? { warning: outcome.warning } : {}),
+  }
+}
+
+/**
+ * W92p (items 2 and 3, D1): the emails a claim made at the desk owes, in the transaction that finishes it, once what went
+ * where is known: a cancel's (staff's Cancel & Refund and Cancel & return credit, the club's, the lapse's) and a cheaper
+ * move's whose money went back to a card (one with none owes its emails in its own press: move.ts). A customer's own
+ * cancel or move online writes its emails itself (cancel.ts, move.ts), so its claim owes none here.
+ */
+async function queueDeskEmails(tx: Tx, claim: Claim, money: { cardRefunded: number; storeCredit: number; cash: number }): Promise<void> {
+  const { details } = claim
+  if (details.channel === 'customer') return
+  const cancel = details.cancel
+  if ((details.kind === 'cancel' || details.kind === 'cancel_credit') && cancel) {
+    // A credit or pass session is said to be back only when it can be used again (as the customer's own cancel says it).
+    const credit = cancel.creditUsableAgain === true ? (cancel.passReturned ? 'session_pass_credit' : 'membership_credit') : null
+    const addOnCredits = cancel.addons.reduce((total, line) => total + line.creditsReturned, 0)
+    await queueBookingCancelledEmails(tx, claim.bookingId, cancelledFacts({ storeCredit: money.storeCredit, card: money.cardRefunded, cash: money.cash }, { credit, addOnCredits }), cancel.clubCancelled ? 'club' : 'desk')
+    return
+  }
+  const move = details.move
+  if (details.kind === 'move' && move && details.plan.card.length > 0) {
+    let credit: 'membership_credit' | 'session_pass_credit' | null = null
+    if (move.creditReleased) {
+      if (move.oldRedemptionSource === 'session_pass_credit') credit = move.passReturned ? 'session_pass_credit' : null
+      else if (await creditUsableAgain(tx, { periodId: move.oldCreditPeriodId })) credit = 'membership_credit'
+    }
+    await queueMovedEmails(tx, { bookingId: claim.bookingId, moveId: claim.id, orderId: null, fromSessionId: move.oldSessionId, paid: 0, storeCredit: money.storeCredit, card: money.cardRefunded, credit })
   }
 }
 

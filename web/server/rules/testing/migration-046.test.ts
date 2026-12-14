@@ -6,6 +6,7 @@ import { EMAIL_KINDS } from '@/server/rules/email/outbox'
 import { FakeStripe } from '@/server/stripe/fake'
 import { DOWN_046, DOWN_046_STATEMENTS, SQL_046 } from './migration-046'
 import { DOWN_047 } from './migration-047'
+import { DOWN_049 } from './migration-049'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 import { seed } from './replay/scenarios'
 
@@ -83,6 +84,8 @@ describe('migration 046 (brief W92lmn): the email outbox holds the emails of a b
     await seed(db, new FakeStripe())
     // W92o: the saved schema carries 047 too, which adds three kinds to 046's check, and more besides
     // (migration-047.test.ts holds that). Taken out first, so this file holds 046 as it was applied: the fifteen kinds.
+    // W92p: and 049's four (and its table) before those (migration-049.test.ts).
+    await pg.admin.begin((tx) => tx.unsafe(DOWN_049))
     await pg.admin.begin((tx) => tx.unsafe(DOWN_047))
   }, 120_000)
   afterAll(() => pg.stop())

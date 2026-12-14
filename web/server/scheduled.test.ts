@@ -7,6 +7,7 @@ import { fixtures, insert, startTestDatabase, type TestDatabase } from '@/server
 import { lapseSweep, type LapseSweepOptions } from '@/server/rules/bookings/lapse-sweep'
 import { finishClosedAccounts, type ClosedAccountsResult } from '@/server/rules/customer/closed-accounts'
 import { fillCardExpiries, type CardExpiryFillOptions } from '@/server/rules/customers/card-expiry-fill'
+import { queueDueReminders } from '@/server/rules/email/reminders'
 import { reconcile, type ReconcileOptions } from '@/server/rules/orders/reconcile'
 import type { StripeClient } from '@/server/stripe/client'
 import { runScheduledReconcile, SCHEDULED_DEPS, withScheduled, type ScheduledDeps } from './scheduled'
@@ -412,6 +413,50 @@ describe('the scheduled handler', () => {
 
   it("W92o: the Worker's own deps include it", () => {
     expect(SCHEDULED_DEPS.closedAccounts).toBe(finishClosedAccounts)
+  })
+
+  // --- W92p (migration 049, WQ261): the booking reminders due, written just before the outbox is sent.
+
+  it("W92p: the reminders run after the closed accounts' step, before the outbox is sent, with the env's switch (never process.env); a line only when they wrote any", async () => {
+    const seen = depsFor(new FakeStripe())
+    const order: string[] = []
+    const asked: unknown[] = []
+    const deps: ScheduledDeps = {
+      ...seen.deps,
+      closedAccounts: async () => (order.push('closed'), { logins: [], anonymised: [], waiting: [], addresses: [], failed: [] }),
+      reminders: async (_db, options) => (order.push('reminders'), asked.push(options), { ran: true, keys: ['booking_reminder:b1:2026-12-12T10:00', 'guest_booking_reminder:g1:2026-12-12T10:00'] }),
+    }
+    await runScheduledReconcile({ ...env, ORDER_SWITCH: 'booking_reminders' }, Date.parse('2026-12-11T10:00:00Z'), deps)
+    expect(order).toEqual(['closed', 'reminders'])
+    expect(asked).toEqual([{ orderSwitch: 'booking_reminders' }])
+    expect(seen.logged.filter((entry) => String(entry['event']).startsWith('reminders'))).toEqual([{ event: 'reminders.queued', requestId: 'reconcile-2026-12-11T10:00:00.000Z', count: 2 }])
+    // None written: no line.
+    const quiet = depsFor(new FakeStripe())
+    await runScheduledReconcile(env, 0, { ...quiet.deps, reminders: async () => ({ ran: true, keys: [] }) })
+    expect(quiet.logged.map((entry) => entry['event'])).toEqual(['reconcile.run'])
+  })
+
+  it("W92p: with the switch not naming `booking_reminders`, the Worker's own step reads nothing and logs nothing", async () => {
+    const seen = depsFor(new FakeStripe())
+    const asked: string[] = []
+    const counting = Object.assign(Object.create(database.db) as Db, { query: async (sql: string) => (asked.push(sql), []), close: async () => {} })
+    const runs = await Promise.all([SCHEDULED_DEPS.reminders?.(counting, { orderSwitch: null }), SCHEDULED_DEPS.reminders?.(counting, { orderSwitch: 'lapse_sweep,card_moves' })])
+    expect(runs).toEqual([{ ran: false, keys: [] }, { ran: false, keys: [] }])
+    expect(asked).toEqual([])
+    await runScheduledReconcile({ ...env, ORDER_SWITCH: 'lapse_sweep' }, 0, { ...seen.deps, reminders: SCHEDULED_DEPS.reminders as NonNullable<ScheduledDeps['reminders']> })
+    expect(seen.logged.map((entry) => entry['event'])).toEqual(['reconcile.run'])
+  })
+
+  it('W92p: a reminders step that throws is logged and never stops the run (reconcile answered, the database closed)', async () => {
+    const seen = depsFor(new FakeStripe())
+    const result = await runScheduledReconcile(env, 0, { ...seen.deps, reminders: async () => Promise.reject(new Error('the reminders broke')) })
+    expect(result).toMatchObject({ checked: 0, left: 0 })
+    expect(seen.closed()).toBe(1)
+    expect(seen.logged.filter((entry) => String(entry['event']).startsWith('reminders'))).toEqual([{ event: 'reminders.failed', requestId: 'reconcile-1970-01-01T00:00:00.000Z', error: 'Error: the reminders broke' }])
+  })
+
+  it("W92p: the Worker's own deps include it", () => {
+    expect(SCHEDULED_DEPS.reminders).toBe(queueDueReminders)
   })
 })
 

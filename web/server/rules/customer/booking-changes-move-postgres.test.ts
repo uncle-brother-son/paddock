@@ -201,7 +201,8 @@ describe('a desk move against an online move (W92m, R2)', () => {
     expect(desk).toMatchObject({ answered: { moved: true } })
     expect(customer).toEqual({ refused: 'amount_changed' })
     expect(await left(scene)).toEqual({ on: 'desksPeak', status: 'confirmed', paid: '51.00', places: { desksPeak: 2 } })
-    expect([await balance(scene), await payments(scene), asked(scene), await moved(scene), await emails(scene)]).toEqual(['30.00', [], [4000], 1, 0])
+    // W92p item 2: the desk's move owes its own email now (one move, one email; the refused press owes none).
+    expect([await balance(scene), await payments(scene), asked(scene), await moved(scene), await emails(scene)]).toEqual(['30.00', [], [4000], 1, 1])
   })
 
   it('the customer first, with a card to pay: the desk waits, then is told a payment is open on the website; paid, the booking is where the customer put it', async () => {

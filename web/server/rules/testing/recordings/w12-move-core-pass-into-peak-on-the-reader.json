@@ -324,6 +324,39 @@
       "removed": [],
       "tied": 0
     },
+    "email_outbox": {
+      "added": [
+        {
+          "id": "email_outbox#1",
+          "key": "booking_moved:bookings#1:pending_reader_payments#1",
+          "kind": "booking_moved",
+          "order_id": "orders#2",
+          "subject_id": "bookings#1",
+          "recipient": "sam@example.com",
+          "details": {
+            "move": {
+              "to": "10000000-0000-4000-8000-00000000000e",
+              "from": "10000000-0000-4000-8000-000000000004",
+              "paid": "25.50",
+              "credit": "session_pass_credit",
+              "storeCredit": "0.00"
+            }
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    },
     "order_line_items": {
       "added": [
         {
@@ -397,7 +430,8 @@
           "updated_at": "<set>",
           "payment_method": null,
           "reader_payment": null,
-          "refund_owed_amount": "0.00"
+          "refund_owed_amount": "0.00",
+          "order_number": "10001"
         },
         {
           "id": "orders#2",
@@ -415,7 +449,8 @@
           "updated_at": "<set>",
           "payment_method": "reader",
           "reader_payment": null,
-          "refund_owed_amount": "0.00"
+          "refund_owed_amount": "0.00",
+          "order_number": "10002"
         }
       ],
       "changed": [],

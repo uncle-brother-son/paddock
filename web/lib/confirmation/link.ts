@@ -85,13 +85,29 @@ export function takeOrderToken(orderId: string): string | null {
  */
 const WAIVER_LINK = /^(guest|attendee)\.[^.\s]+\.\S+$/
 
-/** The waiver link the page was opened with: read from the address (then taken off it and kept in the tab), or the one the tab kept. */
-export function takeWaiverLink(): string | null {
+/** A link of a place's shape the page was opened with: read from the address (then taken off it and kept in the tab under `key`), or the one the tab kept. */
+function takePlaceLink(key: string): string | null {
   const link = window.location.hash.slice(1)
   if (link.length <= LONGEST && WAIVER_LINK.test(link)) {
     clearHash()
-    keep(WAIVER_LINK_KEY, link)
+    keep(key, link)
     return link
   }
-  return kept(WAIVER_LINK_KEY)
+  return kept(key)
+}
+
+/** The waiver link the page was opened with: read from the address (then taken off it and kept in the tab), or the one the tab kept. */
+export function takeWaiverLink(): string | null {
+  return takePlaceLink(WAIVER_LINK_KEY)
+}
+
+/** W92p: where the tab keeps the reminders link it was opened with. */
+export const REMINDERS_LINK_KEY = 'paddock-reminders-link'
+
+/**
+ * W92p (WQ261): a guest's "Don't send me reminders" link (`/reminders/stop#<guest|attendee>.<row id>.<token>`), which has
+ * a waiver link's shape (server/http/link-token.ts, signRemindersLinkWith), kept apart from it in the tab.
+ */
+export function takeRemindersLink(): string | null {
+  return takePlaceLink(REMINDERS_LINK_KEY)
 }

@@ -54,3 +54,5 @@ export * from './booking-changes'
 export * from './account-close'
 // W94a: the customer's membership payments and their receipts (WQ255), last, for the same reason.
 export * from './membership-payments'
+// W92p: a guest's "Don't send me reminders" (WQ261), last, for the same reason.
+export * from './reminders'

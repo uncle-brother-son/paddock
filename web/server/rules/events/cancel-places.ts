@@ -84,7 +84,7 @@ import {
   type StepEPlan,
 } from '@/server/rules/refunds/claims'
 import { CUSTOMER_CANCEL_WORDS } from '@/server/rules/customer/cancel-words'
-import { queueEventBookingCancelledEmails } from '@/server/rules/email/cancel-emails'
+import { cancelledFacts, queueEventBookingCancelledEmails } from '@/server/rules/email/cancel-emails'
 import { lockForRefund } from '@/server/rules/refunds/locks'
 import { claimRowsActor, EVENT_BOOKING_CLAIMS, heldAnswer, sendCardPart, staffIdOf, type CardPart, type ClaimActor } from '@/server/rules/refunds/pipeline'
 import { claimWatchEntries, refundSeen, refundsForRow, type RefundSeen } from '@/server/rules/refunds/refund-watch'
@@ -545,6 +545,7 @@ async function cancelR1(tx: Tx, eventBookingId: string, input: CancelEventPlaces
   if (!(value > 0) || !ids?.orderId || !ids.lineId) {
     await stampEventLine(tx, eventBookingId)
     await audit.recordAll(tx, [cancelRow(eventBookingId, { actorType: options.actor.type, actorId: options.actor.id }, options.requestId, { refund, reason, cancelled, amount: 0, cardRefunded: 0, storeCreditRefunded: 0, cashRefunded: 0, owed: 0 })])
+    await queueDeskEventEmails(tx, eventBookingId, cancelled, { storeCredit: 0, card: 0, cash: 0 })
     return {
       kind: 'done',
       output: { places: places.length, refundedAmount: 0, cardRefundedAmount: 0, storeCreditRefundedAmount: 0, ...(await listState(tx, eventBookingId, quote.eventId)) },
@@ -612,6 +613,17 @@ function cancelRow(
       ...(details.cashRefunded > 0 ? { cashRefunded: details.cashRefunded, handedOverBy: details.handedOverBy ?? null } : {}),
     },
   }
+}
+
+/**
+ * W92p (D1): the emails a cancel of event places made at the desk owes (staff's, or a whole event's the club cancelled),
+ * in the transaction that finishes it, once what went where is known: the customer's once the booking itself is cancelled,
+ * and each cancelled place's guest's. A customer's own cancel online writes its own (cancelEventPlacesForCustomer).
+ */
+async function queueDeskEventEmails(tx: Tx, eventBookingId: string, cancelled: EventPlacesCancelled, money: { storeCredit: number; card: number; cash: number }): Promise<void> {
+  if (cancelled.channel === 'customer') return
+  const placeIds = cancelled.places.map((place) => place.id)
+  await queueEventBookingCancelledEmails(tx, eventBookingId, placeIds, cancelledFacts(money, { credit: null, addOnCredits: 0, places: placeIds.length }), cancelled.eventCancelled ? 'club' : 'desk')
 }
 
 /** cancelEventPlaces's answer, in the old function's fields, from what R2 did (the list's state is added by the caller). */
@@ -734,6 +746,7 @@ export async function finishEventClaimInTransaction(tx: Tx, claim: EventBookingC
     // W32: a refund that hadn't succeeded yet is watched from the same transaction that records it as gone.
     ...claimWatchEntries({ id: claim.id, on: 'event_booking', subjectId: claim.eventBookingId, livemode: details.livemode }, outcome.went, outcome.refunds, { actor: by.actor, requestId: by.requestId }),
   ])
+  await queueDeskEventEmails(tx, claim.eventBookingId, cancelled, { storeCredit, card: cardRefunded, cash })
   return {
     places: cancelled.places.length,
     cardRefunded,

@@ -30,9 +30,9 @@
 //    once it is closed, `account_closed` (to the address the account had, which the record no longer has, with the passes
 //    whose sessions were lost in `details.closed`); one who asks for a copy of their data is owed `data_export`. Written
 //    by close-emails.ts. Migration 047 lets the table hold the three.
-// Staff orders owe nothing here (WQ137 is the website's checkout emails), so no staff recording moves. A staff cancel
-// owes nothing either: only the customer's own cancel online (W92g: and their own membership's cancel or keep; W92lmn:
-// and their own changes to a booking).
+// Staff orders owe nothing here (WQ137 is the website's checkout emails). W92p (D1, items 2 and 3): a cancel or a move
+// made at the desk owes the same emails as the customer's own (cancel-emails.ts, change-emails.ts), so the staff
+// recordings of those presses hold their rows; other desk changes owe nothing.
 //
 // Each row's key says which email it is (`order_confirmation:<order>`, `guest_waiver:<row>`, ...), unique, so a second
 // copy can't be written (ON CONFLICT DO NOTHING: T2 run twice, or a sign pressed twice, owes one email). The row holds
@@ -48,8 +48,9 @@ import 'server-only'
 import type { Queryable, Tx } from '@/server/db'
 import { EXTRA_WAIVER_OUTSTANDING_SQL, STANDARD_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
 import type { EmailChangeFacts } from './account-emails'
-import type { CancelledFacts } from './cancel-emails'
-import type { ConfirmedFacts, MovedFacts } from './change-emails'
+import type { CancelledBy, CancelledFacts } from './cancel-emails'
+import type { ConfirmedFacts, EventMovedFacts, MovedFacts } from './change-emails'
+import type { ReminderFacts } from './reminders'
 import type { AccountClosedFacts } from './close-emails'
 import type { MembershipCancelFacts } from './membership-emails'
 import { EMAIL_GIVEN } from './sql'
@@ -78,6 +79,11 @@ export const EMAIL_KINDS = [
   'account_close_code',
   'account_closed',
   'data_export',
+  // W92p: migration 049 adds these four.
+  'booking_reminder',
+  'guest_booking_reminder',
+  'event_moved',
+  'guest_event_moved',
 ] as const
 export type EmailKind = (typeof EMAIL_KINDS)[number]
 
@@ -112,11 +118,17 @@ export interface OutboxRow {
    */
   details: {
     row?: WaiverRowKind
+    /** W92p: on a guest's cancel email, who cancelled (left out when the booker did, online). */
+    by?: CancelledBy
     unanswered?: boolean
     cancel?: CancelledFacts
     membership?: MembershipCancelFacts
     emailChange?: EmailChangeFacts
     move?: MovedFacts
+    /** W92p: the revision an event's new time made (change-emails.ts). */
+    eventMove?: EventMovedFacts
+    /** W92p: the start a reminder is for (reminders.ts). */
+    reminder?: ReminderFacts
     confirmed?: ConfirmedFacts
     closed?: AccountClosedFacts
   }
@@ -422,6 +434,10 @@ export const EMAIL_KIND_WORDS: Readonly<Record<EmailKind, string>> = {
   account_close_code: 'the code a customer closes their account with',
   account_closed: 'the customer’s account closed email',
   data_export: 'the copy of their data a customer asked for',
+  booking_reminder: 'the customer’s booking reminder',
+  guest_booking_reminder: 'a guest’s booking reminder',
+  event_moved: 'the customer’s event moved email',
+  guest_event_moved: 'a guest’s event moved email',
 }
 
 /** The stuck list's line for an email given up: what, to whom, how many tries, Resend's last words, what to do. */

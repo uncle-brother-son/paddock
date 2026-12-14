@@ -3855,6 +3855,27 @@
    ]
   },
   {
+   "name": "reminder_opt_outs",
+   "columns": [
+    {
+     "name": "email",
+     "type": "text",
+     "notNull": true,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "created_at",
+     "type": "timestamp with time zone",
+     "notNull": true,
+     "default": "now()",
+     "generated": "",
+     "identity": ""
+    }
+   ]
+  },
+  {
    "name": "service_type_price_tiers",
    "columns": [
     {
@@ -5212,7 +5233,7 @@
    "table": "email_outbox",
    "name": "email_outbox_kind_check",
    "type": "c",
-   "definition": "CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text, 'booking_moved'::text, 'guest_booking_moved'::text, 'booking_confirmed'::text, 'account_close_code'::text, 'account_closed'::text, 'data_export'::text])))"
+   "definition": "CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text, 'booking_moved'::text, 'guest_booking_moved'::text, 'booking_confirmed'::text, 'account_close_code'::text, 'account_closed'::text, 'data_export'::text, 'booking_reminder'::text, 'guest_booking_reminder'::text, 'event_moved'::text, 'guest_event_moved'::text])))"
   },
   {
    "table": "email_outbox",
@@ -6089,6 +6110,18 @@
    "name": "promo_codes_restricted_customer_id_fkey",
    "type": "f",
    "definition": "FOREIGN KEY (restricted_customer_id) REFERENCES customers(id)"
+  },
+  {
+   "table": "reminder_opt_outs",
+   "name": "reminder_opt_outs_email_check",
+   "type": "c",
+   "definition": "CHECK (((email = lower(btrim(email))) AND (email <> ''::text)))"
+  },
+  {
+   "table": "reminder_opt_outs",
+   "name": "reminder_opt_outs_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (email)"
   },
   {
    "table": "service_type_price_tiers",

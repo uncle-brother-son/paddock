@@ -7,6 +7,7 @@ import { fillCardExpiries } from '@/server/rules/customers/card-expiry-fill'
 import { cardMovePathOff, membershipChangePathOff, paymentDatePathOff, paymentRetryPathOff } from '@/server/rules/memberships/membership-switch'
 import { accountClosePathOff, customerCardsPathOff, customerDetailsPathOff, customerEmailPathOff, customerMembershipsPathOff, customerPaymentsPathOff, websiteFlowsPathOff } from '@/server/rules/customer/account-switch'
 import { customerCancelPathOff } from '@/server/rules/customer/cancel-switch'
+import { queueDueReminders } from '@/server/rules/email/reminders'
 import { eventCancelPathOff, orderRefundPathOff } from '@/server/rules/refunds/refund-switch'
 import type { StripeClient } from '@/server/stripe/client'
 import { ORDER_KINDS, orderPathOff, type OrderKind } from './order-switch'
@@ -64,6 +65,13 @@ const GATES: Readonly<Record<OrderKind, (switchValue: string) => Promise<string 
   website_flows: (on) => websiteFlowsPathOff(on)?.code ?? null,
   // W92o (L-A2): Close my account (what it would do, the code and the close) and, on this kind alone, Download my data.
   customer_close: (on) => accountClosePathOff(on)?.code ?? null,
+  // W92p (049, WQ261): the booking reminders the 5-minute schedule writes. A database that notes anything asked: off, nothing is.
+  booking_reminders: async (on) => {
+    const asked: string[] = []
+    const db = { query: async (sql: string) => (asked.push(sql), []) } as unknown as Db
+    const run = await queueDueReminders(db, { orderSwitch: on })
+    return !run.ran && asked.length === 0 ? 'paused' : null
+  },
 }
 const EXPECTED: Readonly<Record<OrderKind, string>> = {
   no_stripe: 'ORDER_PATH_OFF',
@@ -90,6 +98,7 @@ const EXPECTED: Readonly<Record<OrderKind, string>> = {
   customer_email: 'ACCOUNT_PATH_OFF',
   website_flows: 'ACCOUNT_PATH_OFF',
   customer_close: 'ACCOUNT_PATH_OFF',
+  booking_reminders: 'paused',
 }
 
 describe('every switch kind off refuses or pauses (W68, H5)', () => {

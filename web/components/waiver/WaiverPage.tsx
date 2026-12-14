@@ -28,8 +28,8 @@ import { accountOffer, confirmWords, logInOffer, pictureEventOf, pictureSessionO
  * The header lies over the top of the page (fixed, see-through): its own height first, 57px on a phone and 73 from
  * 768px, then Figma's 80px above the page's words (as the checkout leaves it, components/checkout/Checkout.tsx).
  */
-const DESKTOP_TOP = 'pt-[calc(73px_+_var(--spacing-80))]'
-const PHONE_TOP = 'pt-[calc(57px_+_var(--spacing-80))]'
+export const DESKTOP_TOP = 'pt-[calc(73px_+_var(--spacing-80))]'
+export const PHONE_TOP = 'pt-[calc(57px_+_var(--spacing-80))]'
 
 /** The Health & Safety info page as Sanity holds it now, drawn on the server (app/waiver/page.tsx). */
 export type WaiverText = {
@@ -91,7 +91,7 @@ const NO_LONGER_VALID: WaiverViewOutput = { state: 'no_longer_valid', guest: nul
  * The eyebrow, the title (the page's h1) and the muted line under it, 24px apart (Figma "PageIntro"). `children`: a
  * line more under the note, in the intro's own rhythm (W90d4: the signed page's Log in line, which Figma doesn't draw).
  */
-function PageIntro({ eyebrow, title, note, heading, children }: { eyebrow: string; title: string; /** The muted line; empty, it is not drawn. */ note: string; heading: Ref<HTMLHeadingElement>; children?: ReactNode }) {
+export function PageIntro({ eyebrow, title, note, heading, children }: { eyebrow: string; title: string; /** The muted line; empty, it is not drawn. */ note: string; heading: Ref<HTMLHeadingElement>; children?: ReactNode }) {
   return (
     <div className="flex flex-col gap-24">
       <p className="text-label-12 text-text-primary">{eyebrow}</p>
@@ -129,7 +129,7 @@ function LogInLine({ email }: { email: string }) {
 }
 
 /** "Visit The Paddock": the small secondary button, as a link to the home page (Figma draws no destination). */
-function VisitThePaddock() {
+export function VisitThePaddock() {
   return (
     <SiteLink href="/" className={`${SMALL_SECONDARY_LINK} self-start`}>
       <ButtonLabel>{COPY.visit}</ButtonLabel>
@@ -137,8 +137,11 @@ function VisitThePaddock() {
   )
 }
 
-/** "Need help?" (Link no longer valid): a card with the club's address as a mail link, underlined in the sentence's own type. */
-function NeedHelp() {
+/**
+ * "Need help?" (Link no longer valid): a card with the club's address as a mail link, underlined in the sentence's own
+ * type. W92p: also the reminders page's (components/reminders/StopRemindersPage.tsx), with the intro and Visit The Paddock.
+ */
+export function NeedHelp() {
   return (
     <section aria-labelledby="waiver-need-help" data-waiver-help="" className="flex flex-col gap-16 rounded-s bg-surface-card p-16">
       <SectionTitle id="waiver-need-help">{COPY.needHelp}</SectionTitle>

@@ -28,7 +28,7 @@ import type { Db, Queryable } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import type { WaiverLinkKind } from '@/server/http/link-token'
 import { HOLD_BOOKING_OF_GUEST_SQL } from '@/server/rules/bookings/admin'
-import { calendarFacts, calendarRevisionSql } from '@/server/rules/orders/order-view'
+import { calendarFacts, calendarRevisionSql, eventRevisionSql } from '@/server/rules/orders/order-view'
 import { HEALTH_AND_SAFETY_SLUG } from '@/server/rules/orders/waiver-version'
 import { WAIVER_WORDS } from '@/server/rules/orders/website-words'
 import { ENDED_SQL } from '@/server/rules/events/cancel-event'
@@ -85,7 +85,8 @@ SELECT ea.name, ea.email, ${HAS_ACCOUNT_SQL('ea.email')} AS has_account,
        eb.id AS booking_id, (eb.status <> 'confirmed' OR ea.cancelled_at IS NOT NULL OR e.cancelled_at IS NOT NULL) AS cancelled,
        btrim(c.first_name || ' ' || c.last_name) AS booked_by,
        e.name AS title, e.sanity_event_id AS sanity_id, e.has_extra_waiver, e.extra_waiver_version, e.needs_disclaimer,
-       ${londonIso('e.starts_at')} AS starts_at, ${londonIso('e.ends_at')} AS ends_at, ${ENDED_SQL} AS ended
+       ${londonIso('e.starts_at')} AS starts_at, ${londonIso('e.ends_at')} AS ends_at, ${ENDED_SQL} AS ended,
+       ${eventRevisionSql('e.id')} AS revision
   FROM event_attendees ea
   JOIN event_bookings eb ON eb.id = ea.event_booking_id
   JOIN events e ON e.id = eb.event_id
@@ -118,6 +119,8 @@ type AttendeeRow = PlaceRow & {
   extra_waiver_version: string | null
   /** W90d4 (WQ178): the event asks for the Sauna & Cold Plunge Disclaimer (its own switch, events.needs_disclaimer). */
   needs_disclaimer: boolean
+  /** W92p: the event's calendar revision (orders/order-view.ts, eventRevisionSql). */
+  revision: number
 }
 
 export const NO_LONGER_VALID: WaiverViewOutput = { state: 'no_longer_valid', guest: null, bookedBy: null, booking: null, waivers: null }
@@ -179,7 +182,7 @@ export async function readWaiverView(db: Queryable, row: WaiverRow): Promise<Wai
       endsAt: place.ends_at,
       minutes: null,
       type: null,
-      calendar: place.starts_at ? calendarFacts('event', place.booking_id, place.title, place.starts_at, place.ends_at, 0) : null,
+      calendar: place.starts_at ? calendarFacts('event', place.booking_id, place.title, place.starts_at, place.ends_at, place.revision) : null,
     },
     waivers: {
       healthAndSafety: standardOnPage ? { slug: HEALTH_AND_SAFETY_SLUG, signed: place.standard_signed ? { version: place.signed_version, at: place.signed_at } : null } : null,

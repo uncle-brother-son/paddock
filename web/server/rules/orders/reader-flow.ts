@@ -471,14 +471,17 @@ export async function finaliseFlowInTransaction(
         ...customersChannel(snapshot),
       },
     }])
-    if (isWorkerWebsiteFlow(snapshot)) await queueChangeEmails(tx, row, orderId)
+    // W92p (item 2): a move made at the desk owes its emails too, once its payment has landed (a desk Add Guest or Settle
+    // owes none, as before).
+    if (isWorkerWebsiteFlow(snapshot) || row.flow === 'move') await queueChangeEmails(tx, row, orderId)
     return { finalised: true, alreadyFinalised: false, orderId }
   })
 }
 
 /**
  * W92lmn: the emails a customer's own change owes, its payment having landed, in the transaction that records it
- * (email/change-emails.ts). A move names what it gave back, held until now, only while it is theirs to use again.
+ * (email/change-emails.ts). A move names what it gave back, held until now, only while it is theirs to use again. W92p:
+ * also a desk move's (its caller passes no desk add_guest or settle).
  */
 async function queueChangeEmails(tx: Tx, row: FlowRow, orderId: string | null): Promise<void> {
   const { snapshot } = row

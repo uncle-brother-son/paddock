@@ -12,7 +12,14 @@
 // The routes then send them at once; any they can't, the 5-minute schedule sends. Never queued by a route: the webhook
 // and the 5-minute check finish a payment the page never came back from, and those customers are owed the same emails.
 //
-// A desk change owes nothing, as before: only a customer's own, online.
+// A desk change owes nothing, as before, but for a move: W92p (item 2) a move made at the desk owes `booking_moved` and
+// `guest_booking_moved` too, written in the same transactions (move.ts's C1; the flow's C2 for the saved card or the
+// reader; refunds.ts's R2 once a cheaper move's card refund is known), with what went back to the card. The 5-minute
+// schedule sends them: the staff routes send nothing now.
+//
+// W92p (item 4): an event whose start or end staff change owes `event_moved` to each booker and `guest_event_moved` to
+// each attendee with an email, with the event's new calendar file (the revision it makes), written in the edit's own
+// transaction (catalog/events.ts). Migration 049.
 //
 // Not outbox.ts's `queueOrderEmails`: that invites every guest who hasn't signed on any booking its order names, so a
 // change's order would send the booking's earlier guests their link again (or a first one, on a booking made at the desk).
@@ -24,7 +31,7 @@
 // the change is still made, and nobody is emailed about it.
 import 'server-only'
 import type { Tx } from '@/server/db'
-import { EMAIL_GIVEN, KIND_LIVE, NOT_THE_BOOKERS } from './sql'
+import { EMAIL_GIVEN, eventRevisionSql, KIND_LIVE, NOT_THE_BOOKERS } from './sql'
 
 /**
  * Add-ons or a guest added. `$1`: the change's own order, whose confirmation it is (null when nothing was paid: an add-on
@@ -67,6 +74,8 @@ export interface MovedFacts {
   paid?: string
   /** What went to their store credit, the same. */
   storeCredit?: string
+  /** W92p: a desk move's money that went back to the card, the same; left out when none did (online, never). */
+  card?: string
   /** The session credit or pass session given back that can be used again; null when none was (or it can't be). */
   credit?: 'membership_credit' | 'session_pass_credit' | null
 }
@@ -114,12 +123,20 @@ export interface MovedByCustomer {
   fromSessionId: string
   paid: number
   storeCredit: number
+  /** W92p: a desk move's money that went back to the card. */
+  card?: number
   credit: NonNullable<MovedFacts['credit']> | null
 }
 
-/** The emails a customer's own move owes, in the transaction that makes it. Answers the keys this call wrote. */
+/** The emails a move owes (the customer's own; W92p: or the desk's), in the transaction that makes it. Answers the keys this call wrote. */
 export async function queueMovedEmails(tx: Tx, move: MovedByCustomer): Promise<string[]> {
-  const theirs: Pick<MovedFacts, 'paid' | 'storeCredit' | 'credit'> = { paid: move.paid.toFixed(2), storeCredit: move.storeCredit.toFixed(2), credit: move.credit }
+  const card = move.card ?? 0
+  const theirs: Pick<MovedFacts, 'paid' | 'storeCredit' | 'card' | 'credit'> = {
+    paid: move.paid.toFixed(2),
+    storeCredit: move.storeCredit.toFixed(2),
+    ...(card > 0.005 ? { card: card.toFixed(2) } : {}),
+    credit: move.credit,
+  }
   return (await tx.query<{ key: string }>(QUEUE_MOVED_SQL, [move.bookingId, move.moveId, move.orderId, move.fromSessionId, theirs])).map((row) => row.key)
 }
 
@@ -140,6 +157,54 @@ SELECT 'booking_confirmed:' || b.id, 'booking_confirmed', COALESCE($2::uuid, ${M
  WHERE b.id = $1::uuid AND ${EMAIL_GIVEN('c.email')} AND ${KIND_LIVE('booking_confirmed')}
 ON CONFLICT (key) DO NOTHING
 RETURNING key`
+
+/**
+ * W92p (item 4): an event whose start or end staff changed (catalog/events.ts, setEventDetails), in the edit's own
+ * transaction, before its `event.details_set` row is written: so the revision the edit makes is the one counted now and
+ * one more. `$1`: the event; `$2`: its start before the change, kept for the email's "It was" line. `event_moved` to the customer of each confirmed event booking, and `guest_event_moved` to each
+ * of its attendees still on it with an email that isn't the booker's. Each is keyed by that revision, so a second change
+ * of its time is an email of its own and one change is never two. Nothing of the money: the price stays as it was.
+ */
+const QUEUE_EVENT_MOVED_SQL = `
+WITH eb AS (
+  SELECT eb.id, btrim(c.email) AS customer_email, ${eventRevisionSql('eb.event_id')} + 1 AS revision,
+         (SELECT l.order_id FROM order_line_items l WHERE l.event_booking_id = eb.id AND l.item_type = 'event' ORDER BY l.created_at, l.id LIMIT 1) AS order_id
+    FROM event_bookings eb JOIN customers c ON c.id = eb.customer_id
+   WHERE eb.event_id = $1::uuid AND eb.status = 'confirmed' AND c.closed_at IS NULL
+),
+owed AS (
+  SELECT 'event_moved:' || eb.id || ':' || eb.revision AS key, 'event_moved' AS kind, eb.id AS subject_id, eb.customer_email AS recipient,
+         jsonb_build_object('eventMove', jsonb_build_object('revision', eb.revision, 'was', $2::text)) AS details, eb.order_id, 0 AS sort
+    FROM eb
+   WHERE ${EMAIL_GIVEN('eb.customer_email')} AND ${KIND_LIVE('event_moved')}
+  UNION ALL
+  SELECT 'guest_event_moved:' || ea.id || ':' || eb.revision, 'guest_event_moved', ea.id, btrim(ea.email),
+         jsonb_build_object('row', 'attendee', 'eventMove', jsonb_build_object('revision', eb.revision, 'was', $2::text)), eb.order_id, 1
+    FROM eb
+    JOIN event_attendees ea ON ea.event_booking_id = eb.id
+   WHERE ea.cancelled_at IS NULL AND ea.attendee_type <> 'account_holder'
+     AND ${EMAIL_GIVEN('ea.email')} AND ${NOT_THE_BOOKERS('ea.email', 'eb.customer_email')}
+     AND ${KIND_LIVE('guest_event_moved')}
+)
+INSERT INTO email_outbox (key, kind, order_id, subject_id, recipient, details)
+SELECT key, kind, order_id, subject_id, recipient, details FROM owed ORDER BY sort, key
+ON CONFLICT (key) DO NOTHING
+RETURNING key`
+
+/** What an event's new time is, on its moved emails' rows (`details.eventMove`): the revision it made, and the start it had. */
+export interface EventMovedFacts {
+  revision: number
+  /** The start before the change, as the edit's `before` holds it (an ISO moment); null when it had none. */
+  was: string | null
+}
+
+/**
+ * The emails an event's new time owes, in the edit's transaction (before its audit row). `was`: its start before the
+ * change. Answers the keys this call wrote.
+ */
+export async function queueEventMovedEmails(tx: Tx, eventId: string, was: string | null): Promise<string[]> {
+  return (await tx.query<{ key: string }>(QUEUE_EVENT_MOVED_SQL, [eventId, was])).map((row) => row.key)
+}
 
 /** The email a customer's own payment for a Payment needed booking owes, in the transaction that confirms it. Answers its key. */
 export async function queueConfirmedEmail(tx: Tx, booking: { bookingId: string; orderId: string | null; paid: number }): Promise<string[]> {

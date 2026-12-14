@@ -1,8 +1,13 @@
 // Brief W92f (the W92 plan's 5.2): the emails a customer's own cancel online owes, written into the outbox (outbox.ts)
 // in the cancel's own transaction once it has done everything, so they exist exactly when the cancel does: the
 // customer's `booking_cancelled` or `event_booking_cancelled` (what came back), and `guest_booking_cancelled` to each
-// guest with an email on the places it cancelled. Migration 044 lets the table hold the three kinds. A staff cancel
-// owes nothing: only the customer's own cancel online.
+// guest with an email on the places it cancelled. Migration 044 lets the table hold the three kinds.
+//
+// W92p (D1, Wayne 14 Dec): a cancel made at the desk owes the same emails: staff's Cancel & Refund and Cancel & return
+// credit, the club's (Block Session / Block Day, a whole event) and the Payment needed lapse. Written in the transaction
+// that finishes the cancel (bookings/refunds.ts and events/cancel-places.ts, once the card's part is known; cancel.ts and
+// cancel-places.ts when nothing goes back), and sent by the 5-minute schedule (the staff routes send nothing now). A
+// guest's row says who cancelled (`by`), so a guest is never told the booker did it when staff or the club did.
 //
 // Kept out of outbox.ts on purpose. outbox.ts imports events/attendance.ts, whose own imports reach the cancels that
 // write these rows (attendance.ts -> cancel-event.ts -> cancel-places.ts); a cancel importing outbox.ts closed that
@@ -26,7 +31,25 @@ export interface CancelledFacts {
   addOnCredits: number
   /** An event booking's: the places this cancel took. Left out on a session booking, whose party a cancel leaves as it was. */
   places?: number
+  /** W92p: a desk cancel's money that went back to the card, as money text; left out when none did (online, never). */
+  card?: string
+  /** W92p: a desk cancel's cash handed back, as money text; left out when none was. */
+  cash?: string
 }
+
+/**
+ * W92p: who cancelled, on a guest's row: `desk` (staff, or the lapse of a booking not paid for in time) or `club` (Block
+ * Session / Block Day, a whole event). Left out when the booker cancelled online, as before.
+ */
+export type CancelledBy = 'desk' | 'club'
+
+/** W92p: the money facts as the emails keep them: card and cash only when some went that way. */
+export const cancelledFacts = (money: { storeCredit: number; card: number; cash: number }, rest: Omit<CancelledFacts, 'storeCredit' | 'card' | 'cash'>): CancelledFacts => ({
+  storeCredit: money.storeCredit.toFixed(2),
+  ...(money.card > 0.005 ? { card: money.card.toFixed(2) } : {}),
+  ...(money.cash > 0.005 ? { cash: money.cash.toFixed(2) } : {}),
+  ...rest,
+})
 
 /**
  * The emails a session booking cancelled online owes. `$1` the booking, `$2` what came back (`details.cancel`). The
@@ -48,7 +71,7 @@ owed AS (
     FROM b
    WHERE ${EMAIL_GIVEN('b.customer_email')}
   UNION ALL
-  SELECT 'guest_booking_cancelled:' || bg.id, 'guest_booking_cancelled', bg.id, btrim(bg.guest_email), '{"row": "guest"}'::jsonb, b.order_id, 1
+  SELECT 'guest_booking_cancelled:' || bg.id, 'guest_booking_cancelled', bg.id, btrim(bg.guest_email), '{"row": "guest"}'::jsonb || $3::jsonb, b.order_id, 1
     FROM b
     JOIN booking_guests bg ON bg.booking_id = b.id
    WHERE bg.guest_type <> 'account_holder' AND ${EMAIL_GIVEN('bg.guest_email')} AND ${NOT_THE_BOOKERS('bg.guest_email', 'b.customer_email')}
@@ -62,8 +85,8 @@ RETURNING key`
  * The emails a customer's own cancel of a session booking owes, written in the cancel's own transaction, after it has
  * done everything (bookings/cancel.ts, cancelForCustomer). Answers the keys this call wrote.
  */
-export async function queueBookingCancelledEmails(tx: Tx, bookingId: string, facts: CancelledFacts): Promise<string[]> {
-  return (await tx.query<{ key: string }>(QUEUE_BOOKING_CANCELLED_SQL, [bookingId, { ...facts }])).map((row) => row.key)
+export async function queueBookingCancelledEmails(tx: Tx, bookingId: string, facts: CancelledFacts, by?: CancelledBy): Promise<string[]> {
+  return (await tx.query<{ key: string }>(QUEUE_BOOKING_CANCELLED_SQL, [bookingId, { ...facts }, by ? { by } : {}])).map((row) => row.key)
 }
 
 /**
@@ -87,7 +110,7 @@ owed AS (
     FROM eb
    WHERE eb.status = 'cancelled' AND ${EMAIL_GIVEN('eb.customer_email')}
   UNION ALL
-  SELECT 'guest_booking_cancelled:' || ea.id, 'guest_booking_cancelled', ea.id, btrim(ea.email), '{"row": "attendee"}'::jsonb, eb.order_id, 1
+  SELECT 'guest_booking_cancelled:' || ea.id, 'guest_booking_cancelled', ea.id, btrim(ea.email), '{"row": "attendee"}'::jsonb || $4::jsonb, eb.order_id, 1
     FROM eb
     JOIN event_attendees ea ON ea.event_booking_id = eb.id
    WHERE ea.id = ANY($3::uuid[]) AND ea.cancelled_at IS NOT NULL AND ea.attendee_type <> 'account_holder'
@@ -102,6 +125,6 @@ RETURNING key`
  * The emails a customer's own cancel of event places owes, written in the cancel's own transaction after it has done
  * everything (events/cancel-places.ts, cancelEventPlacesForCustomer). Answers the keys this call wrote.
  */
-export async function queueEventBookingCancelledEmails(tx: Tx, eventBookingId: string, placeIds: readonly string[], facts: CancelledFacts): Promise<string[]> {
-  return (await tx.query<{ key: string }>(QUEUE_EVENT_BOOKING_CANCELLED_SQL, [eventBookingId, { ...facts }, [...placeIds]])).map((row) => row.key)
+export async function queueEventBookingCancelledEmails(tx: Tx, eventBookingId: string, placeIds: readonly string[], facts: CancelledFacts, by?: CancelledBy): Promise<string[]> {
+  return (await tx.query<{ key: string }>(QUEUE_EVENT_BOOKING_CANCELLED_SQL, [eventBookingId, { ...facts }, [...placeIds], by ? { by } : {}])).map((row) => row.key)
 }

@@ -13,6 +13,7 @@ import { lapseSweep } from '@/server/rules/bookings/lapse-sweep'
 import { finishClosedAccounts } from '@/server/rules/customer/closed-accounts'
 import { fillCardExpiries } from '@/server/rules/customers/card-expiry-fill'
 import { drainOutbox, type EmailSender } from '@/server/rules/email/drain'
+import { queueDueReminders } from '@/server/rules/email/reminders'
 import { reconcile, SCHEDULED_LIMITS, type ReconcileResult } from '@/server/rules/orders/reconcile'
 import { createStripeClient, ORDER_STRIPE_LIMITS, type StripeClient } from '@/server/stripe/client'
 
@@ -55,6 +56,8 @@ export interface ScheduledDeps {
   cardExpiryFill?: typeof fillCardExpiries
   /** W92o (047): what closed accounts still need, run after the fill (none: not run from here). */
   closedAccounts?: typeof finishClosedAccounts
+  /** W92p (049, WQ261): the booking reminders due, written just before the outbox is sent (none: not run from here). */
+  reminders?: typeof queueDueReminders
 }
 
 /** W89f: how many owed emails one run sends at most, and for how long (the rest are the next run's). */
@@ -72,6 +75,7 @@ export const SCHEDULED_DEPS: ScheduledDeps = {
   emailSender: (apiKey) => resendSender({ apiKey }),
   cardExpiryFill: fillCardExpiries,
   closedAccounts: finishClosedAccounts,
+  reminders: queueDueReminders,
 }
 
 /**
@@ -91,6 +95,10 @@ export const SCHEDULED_DEPS: ScheduledDeps = {
  * addresses its customer had before (customer/old-addresses.ts). No switch: an account closed while
  * `customer_close` was on is finished after it is off. It logs a line when it did anything or something failed (an account
  * that only waits is no line), and a fault in it is logged and never stops the run.
+ *
+ * W92p (049, WQ261): last, just before the outbox is sent, the booking reminders due (rules/email/reminders.ts), when the
+ * switch names `booking_reminders`, so each goes in the same run that owes it. It logs a line when it wrote any, and a
+ * fault in it is logged and never stops the run.
  */
 export async function runScheduledReconcile(env: ScheduledEnv, scheduledTime: number, deps: ScheduledDeps = SCHEDULED_DEPS): Promise<ReconcileResult | null> {
   const requestId = `reconcile-${new Date(scheduledTime).toISOString()}`
@@ -159,6 +167,14 @@ export async function runScheduledReconcile(env: ScheduledEnv, scheduledTime: nu
     deps.log({ event: 'reconcile.failed', requestId, error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) })
     throw err
   } finally {
+    // W92p (WQ261): the booking reminders due now, written into the outbox just before it is sent, even when reconcile
+    // failed. Off (the kind not named): it reads nothing and logs nothing. A fault is logged and never stops the run.
+    try {
+      const reminders = deps.reminders ? await deps.reminders(db, { orderSwitch: env.ORDER_SWITCH ?? null }) : null
+      if (reminders?.ran && reminders.keys.length > 0) deps.log({ event: 'reminders.queued', requestId, count: reminders.keys.length })
+    } catch (err) {
+      deps.log({ event: 'reminders.failed', requestId, error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) })
+    }
     // W89f (L13): what the outbox owes, after reconcile (whose T2s owe emails too), and even when reconcile failed. Unset
     // key: nothing is sent and nothing logged; the rows wait. A fault is logged and never stops the run.
     try {

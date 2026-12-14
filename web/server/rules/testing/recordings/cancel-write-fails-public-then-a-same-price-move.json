@@ -304,6 +304,63 @@
       "removed": [],
       "tied": 0
     },
+    "email_outbox": {
+      "added": [
+        {
+          "id": "email_outbox#1",
+          "key": "booking_moved:bookings#1:gone#7",
+          "kind": "booking_moved",
+          "order_id": "orders#1",
+          "subject_id": "bookings#1",
+          "recipient": "sam@example.com",
+          "details": {
+            "move": {
+              "to": "10000000-0000-4000-8000-000000000042",
+              "from": "10000000-0000-4000-8000-000000000004",
+              "paid": "0.00",
+              "credit": null,
+              "storeCredit": "0.00"
+            }
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#2",
+          "key": "guest_booking_moved:booking_guests#2:gone#7",
+          "kind": "guest_booking_moved",
+          "order_id": "orders#1",
+          "subject_id": "booking_guests#2",
+          "recipient": "alex@example.com",
+          "details": {
+            "row": "guest",
+            "move": {
+              "to": "10000000-0000-4000-8000-000000000042",
+              "from": "10000000-0000-4000-8000-000000000004"
+            }
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 2
+    },
     "order_line_items": {
       "added": [
         {
@@ -371,7 +428,8 @@
             "charge_payment_intent_id": "pi_fake_0002",
             "save_address_to_customer": false
           },
-          "refund_owed_amount": "0.00"
+          "refund_owed_amount": "0.00",
+          "order_number": "10001"
         }
       ],
       "changed": [],

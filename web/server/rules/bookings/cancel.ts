@@ -88,7 +88,7 @@ import { audit, type AuditEntry } from '@/server/audit'
 import type { Db, Queryable, Tx } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import { CUSTOMER_CANCEL_WORDS } from '@/server/rules/customer/cancel-words'
-import { queueBookingCancelledEmails } from '@/server/rules/email/cancel-emails'
+import { cancelledFacts, queueBookingCancelledEmails } from '@/server/rules/email/cancel-emails'
 import { PAYMENT_RETRY_HOLDS_LAPSE_MINUTES, RECENT_OPEN_RETRY_SQL } from '@/server/rules/memberships/retry-record'
 import { staffIdOf, type ClaimActor, type SystemActor } from '@/server/rules/refunds/pipeline'
 import { ADDON_CREDITS_BACK_WHILE_ACTIVE_SQL } from '@/server/rules/credits/addon-credits'
@@ -793,6 +793,13 @@ async function cancelR1(tx: Tx, input: R1Input, options: R1Options, livemode: bo
       },
       ...lapsedRow(0),
     ])
+    // W92p (D1): a desk cancel (staff, the club, the lapse) owes the cancel emails here, as one that gives money back owes
+    // them where its claim is finished (refunds.ts). A customer's own cancel online writes its own (cancelForCustomer).
+    if (!customer) {
+      const credit = result.creditUsableAgain ? (passReturned ? 'session_pass_credit' : 'membership_credit') : null
+      const addOnCredits = result.addons.reduce((count, line) => count + line.creditsReturned, 0)
+      await queueBookingCancelledEmails(tx, bookingId, cancelledFacts({ storeCredit: 0, card: 0, cash: 0 }, { credit, addOnCredits }), input.clubCancelled ? 'club' : 'desk')
+    }
     return { kind: 'done', output: { cardRefundedAmount: 0, storeCreditRefundedAmount: 0, ...(cancel.addons.length > 0 ? { addons: { cardRefundedAmount: 0, storeCreditRefundedAmount: 0 } } : {}) } }
   }
 

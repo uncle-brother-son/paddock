@@ -59,7 +59,7 @@ import { promoOnBooking } from '@/server/rules/bookings/move'
 import { BOOKING_CANCELLED, BOOKING_CANCELLED_CREDIT, BOOKING_MOVED } from '@/server/rules/bookings/refunds'
 import { EXTRA_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
 import { MAX_GUESTS_PER_PRIVATE_BOOKING, MAX_GUESTS_PER_PUBLIC_BOOKING } from '@/server/rules/orders/guest-validation'
-import { calendarFacts, calendarRevisionSql, CHANGE_GIFT_CARD_SQL, CHANGE_STORE_CREDIT_SQL, ORDER_PAID_BY_CARD_SQL } from '@/server/rules/orders/order-view'
+import { calendarFacts, calendarRevisionSql, CHANGE_GIFT_CARD_SQL, eventRevisionSql, CHANGE_STORE_CREDIT_SQL, ORDER_PAID_BY_CARD_SQL } from '@/server/rules/orders/order-view'
 import { londonIso } from '@/server/rules/shop/events'
 import { LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
 import { startsWithinRealHours } from '@/server/rules/time/london-time'
@@ -480,7 +480,7 @@ SELECT eb.id, e.name, e.sanity_event_id, ${londonIso('e.starts_at')} AS starts_a
        eb.price_paid::numeric(10,2)::text AS paid,
        COALESCE(pl.places, 0) AS places, COALESCE(pl.asked, 0) AS asked, COALESCE(pl.signed, 0) AS signed,
        COALESCE(pl.checked_in, false) AS checked_in,
-       ${londonIso('COALESCE(e.refund_cutoff_at, e.starts_at)')} AS cancel_until
+       ${londonIso('COALESCE(e.refund_cutoff_at, e.starts_at)')} AS cancel_until, ${eventRevisionSql('e.id')} AS revision
   FROM event_bookings eb
   JOIN events e ON e.id = eb.event_id
   LEFT JOIN LATERAL (
@@ -510,6 +510,8 @@ interface EventBookingRow {
   signed: number
   checked_in: boolean
   cancel_until: string | null
+  /** W92p: the event's calendar revision (orders/order-view.ts, eventRevisionSql). */
+  revision: number
 }
 
 /**
@@ -588,7 +590,7 @@ function eventBookingOf(row: EventBookingRow): CustomerEventBooking {
     waivers: row.asked > 0 ? { signed: row.signed, of: row.asked } : null,
     paid: row.paid,
     tag,
-    calendar: tag === 'upcoming' && row.starts_at ? calendarFacts('event', row.id, row.name, row.starts_at, row.ends_at, 0) : null,
+    calendar: tag === 'upcoming' && row.starts_at ? calendarFacts('event', row.id, row.name, row.starts_at, row.ends_at, row.revision) : null,
   }
 }
 

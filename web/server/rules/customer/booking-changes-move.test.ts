@@ -18,6 +18,7 @@ import { insert } from '@/server/rules/testing/database'
 import { cardTitleStyle, textStylesOf } from '@/server/rules/testing/email-styles'
 import { DOWN_046, SQL_046 } from '@/server/rules/testing/migration-046'
 import { KINDS_047 } from '@/server/rules/testing/migration-047'
+import { KINDS_049 } from '@/server/rules/testing/migration-049'
 import { ID, lastDayIs, memberCredit, mo, paidSeat, PROMO, sam, samsOtherBookingOn, seedCorePass } from '@/server/rules/testing/replay/scenarios'
 import { replay, startReplay, type ReplayEnvironment, type ScenarioContext } from '@/server/rules/testing/sweep/run'
 import { workerSide } from '@/server/rules/testing/sweep/worker'
@@ -1021,11 +1022,13 @@ describe('the emails (the W92k review’s item 3; migration 046)', () => {
     })
   })
 
-  it('a move made at the desk emails nobody, as before', async () => {
+  it('W92p item 2: a move made at the desk emails the customer and each guest too (email/desk-emails.test.ts holds the rest)', async () => {
     await run('emails-desk', async (context) => {
       const bookingId = await samsTwo(context)
       expect(await context.call('moveBooking', { bookingId, newSessionId: ID.laterPublicSession, confirmed: true, figures: { amountDue: 0 } })).toMatchObject({ moved: true })
-      expect(await outbox()).toEqual([])
+      expect((await outbox()).map((row) => row.kind)).toEqual(['booking_moved', 'guest_booking_moved'])
+      // The desk's answer carries no email keys: the staff routes send nothing now (the 5-minute schedule does).
+      expect(sends.asked).toEqual([])
     })
   })
 
@@ -1040,7 +1043,7 @@ describe('the emails (the W92k review’s item 3; migration 046)', () => {
         expect(dataOf(await moves(bookingId, ID.session)).payment).toBeNull()
         expect([(await bookingOf(bookingId))?.session, await outbox(), sends.asked.flat()]).toEqual([ID.session, [], []])
       } finally {
-        await pg.exec(`RESET ROLE; ${SQL_046} ${KINDS_047} SET ROLE paddock_worker;`)
+        await pg.exec(`RESET ROLE; ${SQL_046} ${KINDS_047} ${KINDS_049} SET ROLE paddock_worker;`)
       }
     })
   })

@@ -6,6 +6,7 @@ import { EMAIL_KINDS } from '@/server/rules/email/outbox'
 import { FakeStripe } from '@/server/stripe/fake'
 import { insert, startTestDatabase } from './database'
 import { DOWN_047, DOWN_047_STATEMENTS, LIVE_ROLES_SQL, SQL_047 } from './migration-047'
+import { DOWN_049 } from './migration-049'
 import { makeRace, Refused } from './race'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 import { ID, seed } from './replay/scenarios'
@@ -168,6 +169,9 @@ describe('migration 047 (brief W92o): an account its customer closes', () => {
       ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO service_role;
       ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT TRUNCATE, REFERENCES, TRIGGER ON TABLES TO anon, authenticated;
       GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;`)
+    // W92p: the saved schema carries 049 too, which adds four kinds after 047's and a table (migration-049.test.ts holds
+    // that). Taken out first, so this file holds 047 as it was applied: the eighteen kinds.
+    await pg.admin.begin((tx) => tx.unsafe(DOWN_049))
     // How the saved schema was given 047 (as W92d did for 043): with W92O_CATALOG_OUT set, the file is applied to this
     // throwaway Postgres if the saved schema doesn't have it, and the catalogue is written to that path for
     // `npm run schema:test -- --from <path>`. Never run against live.
@@ -241,9 +245,12 @@ describe('migration 047 (brief W92o): an account its customer closes', () => {
   })
 
   it("the saved schema carries 047 (its four columns last on customers), and its kinds are the Worker's own (outbox.ts EMAIL_KINDS, in its order); with its Down run the catalogue is 046's, to the last character; applied again it is the saved schema", async () => {
-    expect(EMAIL_KINDS).toEqual([...OLD_KINDS, ...NEW_KINDS])
+    // W92p: the Worker's list has 049's four after these; the first eighteen are 047's.
+    expect(EMAIL_KINDS.slice(0, 18)).toEqual([...OLD_KINDS, ...NEW_KINDS])
     const fresh = await startRealPostgres()
     try {
+      // W92p: and the saved schema 049's table and kinds, taken out of the copy compared with as they are here.
+      await fresh.admin.begin((tx) => tx.unsafe(DOWN_049))
       const raw = (await fresh.admin.unsafe(CATALOG_QUERY))[0]?.['catalog'] as Catalog | string
       const saved = typeof raw === 'string' ? (JSON.parse(raw) as Catalog) : raw
       expect(customersOf(saved).slice(-4).map(({ name, type, notNull, default: given }) => ({ name, type, notNull, default: given }))).toEqual([

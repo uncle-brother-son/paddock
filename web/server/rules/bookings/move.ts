@@ -701,7 +701,8 @@ async function moveC1(tx: Tx, input: C1Input, options: MoveOptions, keyLivemode:
   }
   // W92lmn: a customer hears that what they were shown has changed (what becomes of their credit, then the price) before
   // anything about how they pay for it: a move that cost nothing a minute ago had nothing to choose.
-  const credit = customers ? await movedCreditOf(tx, priced) : null
+  // W92p (item 2): worked out at the desk too, for the move's email.
+  const credit = await movedCreditOf(tx, priced)
   if (customers) {
     if (options.creditShown !== undefined && !sameCredit(options.creditShown, credit)) throw moveRefusal('CONFLICT', 'credit_changed', undefined)
     refuseAChangedAmount()
@@ -888,12 +889,13 @@ async function moveC1(tx: Tx, input: C1Input, options: MoveOptions, keyLivemode:
   const answer = (pricePaid: number | null): MoveBookingOutput => ({ moved: true, booking: { id: bookingId, price_paid: pricePaid } })
   /**
    * W92lmn: a customer's own move, made here and now, owes its emails here (one a card pays for, in C2 once it has). The
-   * credit is named only when it is theirs to use again.
+   * credit is named only when it is theirs to use again. W92p (item 2): a move made at the desk owes them too; its
+   * answer carries no keys (the staff routes send nothing now: the 5-minute schedule does).
    */
   const owes = async (moveId: string, paid: number, storeCredit: number): Promise<Pick<WebsiteAnswer, 'emails'>> => {
-    if (!customers) return {}
     const usable = credit?.outcome === 'given_back' ? (credit.kind === 'pass' ? 'session_pass_credit' : 'membership_credit') : null
-    return { emails: await queueMovedEmails(tx, { bookingId, moveId, orderId: null, fromSessionId: booking.sessionId, paid, storeCredit, credit: usable }) }
+    const emails = await queueMovedEmails(tx, { bookingId, moveId, orderId: null, fromSessionId: booking.sessionId, paid, storeCredit, credit: usable })
+    return customers ? { emails } : {}
   }
   if (refund > 0 && refundMethod) {
     // A cheaper move: the refund planned (card parts against the booking's orders newest first, the rest to store

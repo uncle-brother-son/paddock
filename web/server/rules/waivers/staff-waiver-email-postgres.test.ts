@@ -100,9 +100,15 @@ const afterTheCancelsLocks = (sql: string) => sql.includes('FROM (SELECT id, cus
 const cancelPlace = (db: Db, bookingId: string, attendeeId: string) =>
   outcomeOf(cancelEventPlaces(db, bookingId, { attendeeIds: [attendeeId], refund: 'none', confirmed: { refund: 0 } }, { actor: { type: 'staff', id: jo }, requestId: crypto.randomUUID(), canIssueRefunds: true }))
 
-/** The invites queued for a place: their keys, address, order and row. */
+/**
+ * The invites queued for a place: their keys, address, order and row. W92p (D1): only the invites, as a staff cancel of
+ * the place now owes the guest its cancel email too (`guest_booking_cancelled`), which is not this press's.
+ */
 const outboxOf = async (rowId: string) =>
-  first.query<{ key: string; recipient: string; order_id: string | null; row: string }>("SELECT key, recipient, order_id, details->>'row' AS row FROM email_outbox WHERE subject_id = $1 ORDER BY key", [rowId])
+  first.query<{ key: string; recipient: string; order_id: string | null; row: string }>(
+    "SELECT key, recipient, order_id, details->>'row' AS row FROM email_outbox WHERE subject_id = $1 AND kind = 'guest_waiver' ORDER BY key",
+    [rowId]
+  )
 /** The press's own audit rows on a place (a cancel writes its own, which aren't these). */
 const emailedRowsOf = async (rowId: string) =>
   (await first.query<{ action: string; actor_id: string }>("SELECT action, actor_id FROM audit_log WHERE entity_id = $1 AND action IN ('booking.guest_waiver_emailed', 'event_attendee.waiver_emailed') ORDER BY at, ctid", [rowId])).map((row) => [row.action, row.actor_id])

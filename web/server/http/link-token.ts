@@ -118,6 +118,29 @@ export async function signWaiverLinkWith(kind: WaiverLinkKind, rowId: string, se
   return `${kind}.${id}.${await signLinkToken(`waiver:${kind}`, id, WAIVER_TOKEN_DAYS, secret, now)}`
 }
 
+// Brief W92p (WQ261): a guest's "Don't send me reminders" link, one per place as a waiver link is, signed over
+// `reminders:<guest|attendee>:<row id>` (its own scope, so a waiver link never stops reminders and this never opens a
+// waiver), 400 days. The page's address: `/reminders/stop#<guest|attendee>.<row id>.<the token>`.
+
+/** A reminders link lasts as long as a waiver link. */
+export const REMINDERS_TOKEN_DAYS = 400
+
+/** The "Don't send me reminders" link for one place, with the secret given (the emails pass the Worker's own). */
+export async function signRemindersLinkWith(kind: WaiverLinkKind, rowId: string, secret: string, now?: number): Promise<string> {
+  const id = rowId.toLowerCase()
+  return `${kind}.${id}.${await signLinkToken(`reminders:${kind}`, id, REMINDERS_TOKEN_DAYS, secret, now)}`
+}
+
+/** The place a reminders link is for, or null, as `waiverLinkFits` answers for a waiver link. */
+export async function remindersLinkFits(link: string, now?: number): Promise<{ kind: WaiverLinkKind; rowId: string } | null> {
+  const secret = linkSigningSecret()
+  const parts = WAIVER_LINK.exec(link)
+  if (!secret || !parts) return null
+  const kind = parts[1] as WaiverLinkKind
+  const rowId = parts[2] as string
+  return (await linkTokenFits(`reminders:${kind}`, rowId, parts[3] as string, secret, now)) ? { kind, rowId } : null
+}
+
 /**
  * The row a waiver link opens, or null: not a link's shape, signed for another row or kind, changed, ended (400 days),
  * or the secret isn't set. The signature is checked by linkTokenFits (WebCrypto's verify: constant time).

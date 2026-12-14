@@ -571,6 +571,11 @@ CREATE TABLE public.promo_codes (
   updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
+CREATE TABLE public.reminder_opt_outs (
+  email text NOT NULL,
+  created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
 CREATE TABLE public.service_type_price_tiers (
   id uuid DEFAULT uuid_generate_v4() NOT NULL,
   service_type_id uuid NOT NULL,
@@ -1529,7 +1534,7 @@ ALTER TABLE public.customers ADD CONSTRAINT customers_store_credit_balance_nonne
 ALTER TABLE public.customers ADD CONSTRAINT customers_stripe_customer_id_key UNIQUE (stripe_customer_id);
 ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_attempts_check CHECK ((attempts >= 0));
 ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_key_key UNIQUE (key);
-ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_kind_check CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text, 'booking_moved'::text, 'guest_booking_moved'::text, 'booking_confirmed'::text, 'account_close_code'::text, 'account_closed'::text, 'data_export'::text])));
+ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_kind_check CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text, 'booking_moved'::text, 'guest_booking_moved'::text, 'booking_confirmed'::text, 'account_close_code'::text, 'account_closed'::text, 'data_export'::text, 'booking_reminder'::text, 'guest_booking_reminder'::text, 'event_moved'::text, 'guest_event_moved'::text])));
 ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_one_ending_check CHECK ((num_nonnulls(sent_at, skipped_reason, given_up_at) <= 1));
 ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_pkey PRIMARY KEY (id);
 ALTER TABLE public.event_attendees ADD CONSTRAINT event_attendees_attendee_type_check CHECK ((attendee_type = ANY (ARRAY['account_holder'::text, 'guest'::text])));
@@ -1639,6 +1644,8 @@ ALTER TABLE public.promo_codes ADD CONSTRAINT promo_codes_max_total_uses_check C
 ALTER TABLE public.promo_codes ADD CONSTRAINT promo_codes_min_spend_check CHECK (((min_spend IS NULL) OR (min_spend >= (0)::numeric)));
 ALTER TABLE public.promo_codes ADD CONSTRAINT promo_codes_percentage_max CHECK (((discount_type <> 'percentage'::text) OR (discount_value <= (100)::numeric)));
 ALTER TABLE public.promo_codes ADD CONSTRAINT promo_codes_pkey PRIMARY KEY (id);
+ALTER TABLE public.reminder_opt_outs ADD CONSTRAINT reminder_opt_outs_email_check CHECK (((email = lower(btrim(email))) AND (email <> ''::text)));
+ALTER TABLE public.reminder_opt_outs ADD CONSTRAINT reminder_opt_outs_pkey PRIMARY KEY (email);
 ALTER TABLE public.service_type_price_tiers ADD CONSTRAINT check_people_range CHECK ((min_people <= max_people));
 ALTER TABLE public.service_type_price_tiers ADD CONSTRAINT service_type_price_tiers_pkey PRIMARY KEY (id);
 ALTER TABLE public.service_type_price_tiers ADD CONSTRAINT service_type_price_tiers_service_band_min_key UNIQUE (service_type_id, band_id, min_people);
