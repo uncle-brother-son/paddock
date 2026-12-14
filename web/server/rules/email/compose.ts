@@ -14,7 +14,9 @@
 //    came back (the cancel's figures, kept on the row); guest_booking_cancelled: each guest told the booking they were
 //    on is cancelled. Only while the booking (or the place) is cancelled. W92p (D1, item 3): a desk cancel's too (what
 //    went to the card or in cash said as well; a guest told who cancelled), and each attaches the cancel's .ics (the
-//    booking's own UID, METHOD:CANCEL, SEQUENCE one higher: cancelCalendar) while the session is still to come.
+//    booking's own UID, METHOD:CANCEL, SEQUENCE one higher: cancelCalendar) while the session is still to come. W92q
+//    (WQ262): the customer told who cancelled (the desk, the club, the lapse); a guest taken off a booking that goes on
+//    (Remove Guest, whose place is gone: the row keeps the booking and the name; an event's places) told that instead.
 //  - W92g: membership_cancel_scheduled: the customer's own Cancel membership, the day it ends and the payments still
 //    to take (the cancel's figures, kept on the row), only while the cancel stands as it was made;
 //    membership_cancel_undone: their Keep my membership, with the next payment, only while it is no longer set to end.
@@ -171,6 +173,15 @@ export const GENERIC_WORDS = {
     eventSubject: 'Your event booking is cancelled',
     eventTitle: 'Your event booking is cancelled',
     eventIntro: (name: string) => `Hi ${name}, your event booking at the Paddock is cancelled.`,
+    /**
+     * W92q (WQ262): the customer told who cancelled when it wasn't them (their own cancel online keeps the two above):
+     * staff, the club (Block Session / Block Day, a whole event), or the Payment needed lapse. Drafts for Wayne.
+     */
+    bookingIntroDesk: (name: string) => `Hi ${name}, your booking at the Paddock has been cancelled by our team.`,
+    eventIntroDesk: (name: string) => `Hi ${name}, your event booking at the Paddock has been cancelled by our team.`,
+    bookingIntroClub: (name: string) => `Hi ${name}, we’re sorry, but the Paddock has had to cancel this session, so your booking is cancelled.`,
+    eventIntroClub: (name: string) => `Hi ${name}, we’re sorry, but the Paddock has had to cancel this event, so your booking is cancelled.`,
+    bookingIntroLapse: (name: string) => `Hi ${name}, your booking at the Paddock has been released, as it wasn’t paid for by its deadline.`,
     /** To each guest with an email on the places cancelled (the plan's "Bob cancelled the booking"). */
     guestSubject: 'Your place at The Paddock is cancelled',
     guestTitle: 'Your place is cancelled',
@@ -180,6 +191,12 @@ export const GENERIC_WORDS = {
     /** W92p (D1): the club cancelled it (Block Session / Block Day, a whole event). Drafts for Wayne. */
     guestIntroClubSession: (guest: string) => `Hi ${guest}, the Paddock has had to cancel this session, so your place is cancelled. You don’t need to do anything.`,
     guestIntroClubEvent: (guest: string) => `Hi ${guest}, the Paddock has had to cancel this event, so your place is cancelled. You don’t need to do anything.`,
+    /**
+     * W92q (WQ262): a guest taken off a booking that goes on (Remove Guest at the desk, or some places of an event booking
+     * cancelled), not told the booking is cancelled: by the desk, or by the booker online. Drafts for Wayne.
+     */
+    guestIntroRemovedDesk: (guest: string, bookedBy: string) => `Hi ${guest}, you’ve been taken off the booking ${bookedBy} made, so your place is cancelled. You don’t need to do anything.`,
+    guestIntroRemoved: (guest: string, bookedBy: string) => `Hi ${guest}, ${bookedBy} has taken you off their booking, so your place is cancelled. You don’t need to do anything.`,
     /** As the waiver emails head the session or the event. */
     yourSession: 'Your session:',
     yourEvent: 'Your event:',
@@ -913,7 +930,7 @@ SELECT (eb.status = 'cancelled') AS cancelled, c.first_name, e.name AS title, ${
 
 /** A guest's place a `guest_booking_cancelled` row is about (a session guest's), with who booked it. */
 const CANCELLED_GUEST_SQL = `
-SELECT bg.guest_name AS name, (b.status = 'cancelled') AS cancelled, btrim(c.first_name || ' ' || c.last_name) AS booked_by,
+SELECT bg.guest_name AS name, (b.status = 'cancelled') AS cancelled, false AS taken_off, btrim(c.first_name || ' ' || c.last_name) AS booked_by,
        st.name AS title, ${londonIso('s.start_time')} AS starts_at, (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes,
        ${SESSION_CALENDAR_FIELDS}
   FROM booking_guests bg
@@ -923,15 +940,34 @@ SELECT bg.guest_name AS name, (b.status = 'cancelled') AS cancelled, btrim(c.fir
   JOIN service_types st ON st.id = s.service_type_id
  WHERE bg.id = $1::uuid`
 
-/** The same for an event attendee's place: cancelled once the place itself is. */
+/**
+ * The same for an event attendee's place: cancelled once the place itself is. W92q (WQ262): taken off when the booking
+ * goes on without it (some of its places cancelled), so the guest isn't told the booking is cancelled.
+ */
 const CANCELLED_ATTENDEE_SQL = `
-SELECT ea.name, (ea.cancelled_at IS NOT NULL) AS cancelled, btrim(c.first_name || ' ' || c.last_name) AS booked_by,
+SELECT ea.name, (ea.cancelled_at IS NOT NULL) AS cancelled, (eb.status <> 'cancelled') AS taken_off, btrim(c.first_name || ' ' || c.last_name) AS booked_by,
        e.name AS title, ${londonIso('e.starts_at')} AS starts_at, NULL::int AS minutes, ${EVENT_CALENDAR_FIELDS}
   FROM event_attendees ea
   JOIN event_bookings eb ON eb.id = ea.event_booking_id
   JOIN events e ON e.id = eb.event_id
   JOIN customers c ON c.id = eb.customer_id
  WHERE ea.id = $1::uuid`
+
+/**
+ * W92q (WQ262): a session guest taken off the booking (Remove Guest): their place's row is gone, so the booking is the
+ * row's `details.removed.booking` (`$1`) and their name is kept there too. Still taken off while no place has the
+ * row's id (`$2`) again; the booking's session as it is now, and its calendar file's UID and revision, as a cancel's.
+ */
+const REMOVED_GUEST_SQL = `
+SELECT NOT EXISTS (SELECT 1 FROM booking_guests bg WHERE bg.id = $2::uuid) AS cancelled, true AS taken_off,
+       btrim(c.first_name || ' ' || c.last_name) AS booked_by,
+       st.name AS title, ${londonIso('s.start_time')} AS starts_at, (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes,
+       ${SESSION_CALENDAR_FIELDS}
+  FROM bookings b
+  JOIN customers c ON c.id = b.customer_id
+  JOIN sessions s ON s.id = b.session_id
+  JOIN service_types st ON st.id = s.service_type_id
+ WHERE b.id = $1::uuid`
 
 /** W92p: what a cancel email's calendar file is made from (SESSION_CALENDAR_FIELDS, EVENT_CALENDAR_FIELDS). */
 interface CancelledCalendarRow {
@@ -967,8 +1003,7 @@ async function bookingCancelled(db: Queryable, row: OutboxRow, config: EmailConf
   if (!booking) return { kind: 'skip', reason: 'booking_gone' }
   if (!booking.cancelled) return { kind: 'skip', reason: 'not_cancelled' }
   const words = GENERIC_WORDS.cancelled
-  const name = greeting(booking.first_name)
-  const intro = kind === 'session' ? words.bookingIntro(name) : words.eventIntro(name)
+  const intro = bookingCancelledIntro(row.details.by, greeting(booking.first_name), kind === 'event')
   // A session's people are its party (a cancel leaves it as it was); an event's, the places this cancel took.
   const people = booking.party_size ?? facts?.places ?? null
   const back = cameBackLines(facts)
@@ -991,26 +1026,51 @@ async function bookingCancelled(db: Queryable, row: OutboxRow, config: EmailConf
   return { kind: 'email', email: { to: row.recipient, subject, ...(await rendered(createElement(GenericEmail, props))), attachments: cancelledCalendar(booking, kind === 'event', row.created_at) } }
 }
 
-/** A guest's cancel email's first line: who cancelled (W92p: the desk, or the club; online, the booker). */
-function guestCancelledIntro(by: OutboxRow['details']['by'], guest: string, bookedBy: string, event: boolean): string {
+/**
+ * W92q (WQ262): the customer's cancel email's first line: who cancelled when it wasn't them (the desk, the club, the
+ * Payment needed lapse); their own cancel online (no `by`) keeps today's words. Only a session booking lapses.
+ */
+function bookingCancelledIntro(by: OutboxRow['details']['by'], name: string, event: boolean): string {
+  const words = GENERIC_WORDS.cancelled
+  if (by === 'club') return event ? words.eventIntroClub(name) : words.bookingIntroClub(name)
+  if (by === 'lapse' && !event) return words.bookingIntroLapse(name)
+  if (by === 'desk' || by === 'lapse') return event ? words.eventIntroDesk(name) : words.bookingIntroDesk(name)
+  return event ? words.eventIntro(name) : words.bookingIntro(name)
+}
+
+/**
+ * A guest's cancel email's first line: who cancelled (W92p: the desk, or the club; online, the booker). A lapse is told
+ * as a desk cancel (W92p's D5). W92q (WQ262): a guest taken off a booking that goes on is told that, by whom.
+ */
+function guestCancelledIntro(by: OutboxRow['details']['by'], guest: string, bookedBy: string, event: boolean, takenOff: boolean): string {
   const words = GENERIC_WORDS.cancelled
   if (by === 'club') return event ? words.guestIntroClubEvent(guest) : words.guestIntroClubSession(guest)
-  if (by === 'desk') return words.guestIntroDesk(guest, bookedBy)
+  const desk = by === 'desk' || by === 'lapse'
+  if (takenOff) return desk ? words.guestIntroRemovedDesk(guest, bookedBy) : words.guestIntroRemoved(guest, bookedBy)
+  if (desk) return words.guestIntroDesk(guest, bookedBy)
   return words.guestIntro(guest, bookedBy)
+}
+
+type CancelledPlaceRow = CancelledCalendarRow & { name?: string | null; cancelled: boolean; taken_off: boolean; booked_by: string | null; minutes: number | null }
+
+/** The place a guest's cancel email is about: an attendee's, a session guest's, or (W92q) a session guest taken off. */
+async function cancelledPlace(db: Queryable, row: OutboxRow, subjectId: string): Promise<CancelledPlaceRow | undefined> {
+  const removed = row.details.removed
+  if (row.details.row === 'attendee') return (await db.query<CancelledPlaceRow>(CANCELLED_ATTENDEE_SQL, [subjectId]))[0]
+  if (!removed) return (await db.query<CancelledPlaceRow>(CANCELLED_GUEST_SQL, [subjectId]))[0]
+  const [place] = await db.query<CancelledPlaceRow>(REMOVED_GUEST_SQL, [removed.booking, subjectId])
+  return place ? { ...place, name: removed.name } : undefined
 }
 
 /** A guest told that the booking they were on is cancelled ("Bob has cancelled the booking"): nothing of the money. */
 async function guestBookingCancelled(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
   if (!row.subject_id || !row.recipient) return { kind: 'skip', reason: 'no_row' }
   const event = row.details.row === 'attendee'
-  const [place] = await db.query<CancelledCalendarRow & { name: string | null; cancelled: boolean; booked_by: string | null; minutes: number | null }>(
-    event ? CANCELLED_ATTENDEE_SQL : CANCELLED_GUEST_SQL,
-    [row.subject_id]
-  )
+  const place = await cancelledPlace(db, row, row.subject_id)
   if (!place) return { kind: 'skip', reason: 'place_gone' }
   if (!place.cancelled) return { kind: 'skip', reason: 'not_cancelled' }
   const words = GENERIC_WORDS.cancelled
-  const intro = guestCancelledIntro(row.details.by, greeting(place.name), place.booked_by?.trim() ?? '', event)
+  const intro = guestCancelledIntro(row.details.by, greeting(place.name ?? null), place.booked_by?.trim() ?? '', event, place.taken_off)
   const props: GenericEmailProps = {
     site: config.site,
     preview: intro,

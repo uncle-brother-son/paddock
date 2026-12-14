@@ -739,6 +739,7 @@
           "subject_id": "bookings#1",
           "recipient": "mo@example.com",
           "details": {
+            "by": "desk",
             "cancel": {
               "card": "42.18",
               "credit": null,

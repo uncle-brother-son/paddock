@@ -48,7 +48,7 @@ import 'server-only'
 import type { Queryable, Tx } from '@/server/db'
 import { EXTRA_WAIVER_OUTSTANDING_SQL, STANDARD_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
 import type { EmailChangeFacts } from './account-emails'
-import type { CancelledBy, CancelledFacts } from './cancel-emails'
+import type { CancelledBy, CancelledFacts, RemovedGuestFacts } from './cancel-emails'
 import type { ConfirmedFacts, EventMovedFacts, MovedFacts } from './change-emails'
 import type { ReminderFacts } from './reminders'
 import type { AccountClosedFacts } from './close-emails'
@@ -118,8 +118,10 @@ export interface OutboxRow {
    */
   details: {
     row?: WaiverRowKind
-    /** W92p: on a guest's cancel email, who cancelled (left out when the booker did, online). */
+    /** W92p: on a guest's cancel email, who cancelled (left out when the booker did, online). W92q: on the customer's too. */
     by?: CancelledBy
+    /** W92q: on a session guest's cancel email when they were taken off the booking (Remove Guest): their place is gone. */
+    removed?: RemovedGuestFacts
     unanswered?: boolean
     cancel?: CancelledFacts
     membership?: MembershipCancelFacts

@@ -842,6 +842,7 @@
           "subject_id": "event_bookings#1",
           "recipient": "sam@example.com",
           "details": {
+            "by": "club",
             "cancel": {
               "card": "40.00",
               "credit": null,
@@ -889,6 +890,7 @@
           "subject_id": "event_bookings#2",
           "recipient": "mo@example.com",
           "details": {
+            "by": "club",
             "cancel": {
               "credit": null,
               "places": 1,

@@ -798,7 +798,8 @@ async function cancelR1(tx: Tx, input: R1Input, options: R1Options, livemode: bo
     if (!customer) {
       const credit = result.creditUsableAgain ? (passReturned ? 'session_pass_credit' : 'membership_credit') : null
       const addOnCredits = result.addons.reduce((count, line) => count + line.creditsReturned, 0)
-      await queueBookingCancelledEmails(tx, bookingId, cancelledFacts({ storeCredit: 0, card: 0, cash: 0 }, { credit, addOnCredits }), input.clubCancelled ? 'club' : 'desk')
+      // W92q (WQ262): who cancelled, for the customer's words as well as each guest's.
+      await queueBookingCancelledEmails(tx, bookingId, cancelledFacts({ storeCredit: 0, card: 0, cash: 0 }, { credit, addOnCredits }), lapse ? 'lapse' : input.clubCancelled ? 'club' : 'desk')
     }
     return { kind: 'done', output: { cardRefundedAmount: 0, storeCreditRefundedAmount: 0, ...(cancel.addons.length > 0 ? { addons: { cardRefundedAmount: 0, storeCreditRefundedAmount: 0 } } : {}) } }
   }

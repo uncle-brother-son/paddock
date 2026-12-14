@@ -251,6 +251,7 @@
           "subject_id": "bookings#1",
           "recipient": "sam@example.com",
           "details": {
+            "by": "club",
             "cancel": {
               "credit": "session_pass_credit",
               "storeCredit": "0.00",

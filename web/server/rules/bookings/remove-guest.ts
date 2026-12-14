@@ -19,6 +19,8 @@
 // session (startsWithinRealHours, the add-on's check) the guest is removed with nothing back: the quote is £0, the
 // place is still released, no claim, no Issue refunds needed, and `booking.guest_remove` names the reason. Part refund
 // gives something back if staff want to.
+// W92q (WQ262): the guest taken off is emailed (`guest_booking_cancelled`, with the cancel's calendar file) when they have
+// an address that isn't the booker's, in the transaction that makes the removal final.
 import 'server-only'
 import type { ApiErrorCode, RemoveGuestInput, RemoveGuestOutput, RemoveGuestQuote } from '@/contracts'
 import { audit } from '@/server/audit'
@@ -32,6 +34,7 @@ import {
   removeGuestRefundFailedMessage,
   staffSees,
 } from './failure-messages'
+import { queueRemovedGuestEmail } from '@/server/rules/email/cancel-emails'
 import { startsWithinRealHours } from '@/server/rules/time/london-time'
 import { loadBooking, lockAndLoadBooking, paymentOpen, sessionStartWallClock, type LoadedBooking } from './load-booking'
 import { loadBookingLines } from './money-left'
@@ -91,11 +94,13 @@ interface GuestRow {
   booking_id: string
   guest_type: string
   guest_name: string
+  /** W92q: where their email goes when they are taken off. */
+  guest_email: string | null
   unit_price: string | null
   pay_by: string | null
 }
 
-const GUEST_SQL = 'SELECT id, booking_id, guest_type, guest_name, unit_price::text AS unit_price, pay_by FROM booking_guests WHERE id = $1::uuid'
+const GUEST_SQL = 'SELECT id, booking_id, guest_type, guest_name, guest_email, unit_price::text AS unit_price, pay_by FROM booking_guests WHERE id = $1::uuid'
 
 async function readGuest(db: Queryable, guestId: string, lock: boolean): Promise<GuestRow | null> {
   return (await db.query<GuestRow>(lock ? `${GUEST_SQL} FOR UPDATE` : GUEST_SQL, [guestId]))[0] ?? null
@@ -245,6 +250,10 @@ async function removeR1(
     await tx.query('UPDATE sessions SET total_booked = GREATEST(total_booked - 1, 0), updated_at = now() WHERE id = $1::uuid', [booking.sessionId])
   }
   await tx.query('UPDATE bookings SET party_size = GREATEST(party_size - 1, 1), price_paid = price_paid - $1::numeric, updated_at = now() WHERE id = $2::uuid', [give, bookingId])
+  // W92q (WQ262): the guest is emailed that they were taken off, in the transaction that makes it final: this one when
+  // nothing goes back to a card (no refund, or store credit, finished below in this transaction). With a card part the
+  // refund's finish writes it (refunds.ts, queueDeskEmails), as a first part refused puts the guest back.
+  if (!plan || plan.card.length === 0) await queueRemovedGuestEmail(tx, bookingId, { id: guestId, name: guest.guest_name, email: guest.guest_email })
 
   if (!plan || !method) {
     // Nothing goes back (a credit, pre-band or private seat, nothing left on the booking, or inside 24 hours): no

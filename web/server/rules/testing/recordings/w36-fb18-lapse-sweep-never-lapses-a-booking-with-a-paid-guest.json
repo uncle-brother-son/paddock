@@ -314,6 +314,7 @@
           "subject_id": "bookings#1",
           "recipient": "mo@example.com",
           "details": {
+            "by": "lapse",
             "cancel": {
               "credit": "membership_credit",
               "storeCredit": "20.00",
@@ -338,7 +339,7 @@
           "subject_id": "booking_guests#2",
           "recipient": "alex@example.com",
           "details": {
-            "by": "desk",
+            "by": "lapse",
             "row": "guest"
           },
           "attempts": 0,

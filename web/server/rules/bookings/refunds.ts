@@ -92,7 +92,7 @@ import {
 } from './failure-messages'
 import { arrivedCardShortWords, arrivedRecordedOnWords } from '@/server/rules/refunds/failure-messages'
 import { claimWatchEntries, refundSeen, refundsForRow, type RefundSeen } from '@/server/rules/refunds/refund-watch'
-import { cancelledFacts, queueBookingCancelledEmails } from '@/server/rules/email/cancel-emails'
+import { cancelledFacts, queueBookingCancelledEmails, queueRemovedGuestEmail } from '@/server/rules/email/cancel-emails'
 import { queueMovedEmails } from '@/server/rules/email/change-emails'
 import { creditUsableAgain } from './credit-usable'
 import { lockAndLoadBooking, paymentOpen, type LoadedBooking } from './load-booking'
@@ -1223,7 +1223,8 @@ export async function finishClaimInTransaction(tx: Tx, claim: Claim, outcome: Cl
  * W92p (items 2 and 3, D1): the emails a claim made at the desk owes, in the transaction that finishes it, once what went
  * where is known: a cancel's (staff's Cancel & Refund and Cancel & return credit, the club's, the lapse's) and a cheaper
  * move's whose money went back to a card (one with none owes its emails in its own press: move.ts). A customer's own
- * cancel or move online writes its emails itself (cancel.ts, move.ts), so its claim owes none here.
+ * cancel or move online writes its emails itself (cancel.ts, move.ts), so its claim owes none here. W92q (WQ262): and a
+ * Remove Guest's with money back to a card, to the guest taken off.
  */
 async function queueDeskEmails(tx: Tx, claim: Claim, money: { cardRefunded: number; storeCredit: number; cash: number }): Promise<void> {
   const { details } = claim
@@ -1233,7 +1234,19 @@ async function queueDeskEmails(tx: Tx, claim: Claim, money: { cardRefunded: numb
     // A credit or pass session is said to be back only when it can be used again (as the customer's own cancel says it).
     const credit = cancel.creditUsableAgain === true ? (cancel.passReturned ? 'session_pass_credit' : 'membership_credit') : null
     const addOnCredits = cancel.addons.reduce((total, line) => total + line.creditsReturned, 0)
-    await queueBookingCancelledEmails(tx, claim.bookingId, cancelledFacts({ storeCredit: money.storeCredit, card: money.cardRefunded, cash: money.cash }, { credit, addOnCredits }), cancel.clubCancelled ? 'club' : 'desk')
+    // W92q (WQ262): who cancelled, for the customer's words as well as each guest's.
+    const by = cancel.lapse ? 'lapse' : cancel.clubCancelled ? 'club' : 'desk'
+    await queueBookingCancelledEmails(tx, claim.bookingId, cancelledFacts({ storeCredit: money.storeCredit, card: money.cardRefunded, cash: money.cash }, { credit, addOnCredits }), by)
+    return
+  }
+  // W92q (WQ262): a guest taken off with money back to a card is owed their email here, once the removal is final (a
+  // first card part refused puts them back, and this is never reached). Their place's row is gone: its copy in the
+  // claim (`restore`, kept only when a card part was planned) gives the address. With no card part, the removal's own
+  // press wrote it (remove-guest.ts), so it isn't written twice.
+  const guest = details.guest
+  if (details.kind === 'remove_guest' && guest?.restore && details.plan.card.length > 0) {
+    const email = guest.restore['guest_email']
+    await queueRemovedGuestEmail(tx, claim.bookingId, { id: guest.id, name: guest.name, email: typeof email === 'string' ? email : null })
     return
   }
   const move = details.move

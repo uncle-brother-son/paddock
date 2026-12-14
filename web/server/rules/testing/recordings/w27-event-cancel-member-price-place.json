@@ -620,6 +620,7 @@
           "subject_id": "event_bookings#1",
           "recipient": "mo@example.com",
           "details": {
+            "by": "desk",
             "cancel": {
               "credit": null,
               "places": 1,

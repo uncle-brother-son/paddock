@@ -368,6 +368,38 @@
       "removed": [],
       "tied": 0
     },
+    "email_outbox": {
+      "added": [
+        {
+          "id": "email_outbox#1",
+          "key": "guest_booking_cancelled:gone#4",
+          "kind": "guest_booking_cancelled",
+          "order_id": "orders#1",
+          "subject_id": "gone#4",
+          "recipient": "alex@example.com",
+          "details": {
+            "by": "desk",
+            "row": "guest",
+            "removed": {
+              "name": "Alex Guest",
+              "booking": "bookings#1"
+            }
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 0
+    },
     "order_line_items": {
       "added": [
         {
@@ -435,7 +467,8 @@
             "charge_payment_intent_id": "pi_fake_0002",
             "save_address_to_customer": false
           },
-          "refund_owed_amount": "0.00"
+          "refund_owed_amount": "0.00",
+          "order_number": "10001"
         }
       ],
       "changed": [],

@@ -794,6 +794,31 @@
           "skipped_reason": null,
           "given_up_at": null,
           "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#4",
+          "key": "guest_booking_cancelled:gone#6",
+          "kind": "guest_booking_cancelled",
+          "order_id": "orders#1",
+          "subject_id": "gone#6",
+          "recipient": "bea@example.com",
+          "details": {
+            "by": "desk",
+            "row": "guest",
+            "removed": {
+              "name": "Bea Guest",
+              "booking": "bookings#1"
+            }
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
         }
       ],
       "changed": [],

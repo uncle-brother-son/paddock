@@ -470,6 +470,8 @@ describe("W92f: an event booking's emails", () => {
     await onAnEventOrder(async ({ eventBookingId, places: [, alexPlace] }) => {
       expect((await cancelEvent(eventBookingId, [alexPlace as string], 40)).body.data).toMatchObject({ cancelled: true, places: 1, bookingCancelled: false })
       expect((await outbox()).map((row) => row.key)).toEqual([`guest_booking_cancelled:${alexPlace}`])
+      // W92q (WQ262): the booking goes on, so Alex is told Sam took them off it, not that Sam cancelled the booking.
+      expect(linesOf((await emailOf(`guest_booking_cancelled:${alexPlace}`)).text)).toContain('Hi Alex, Sam Test has taken you off their booking, so your place is cancelled. You don’t need to do anything.')
       expect((await cancelEvent(eventBookingId, undefined, 40)).body.data).toMatchObject({ cancelled: true, places: 1, bookingCancelled: true })
       expect(await outbox()).toEqual([
         expect.objectContaining({ key: `event_booking_cancelled:${eventBookingId}`, details: { cancel: { storeCredit: '40.00', credit: null, addOnCredits: 0, places: 1 } } }),

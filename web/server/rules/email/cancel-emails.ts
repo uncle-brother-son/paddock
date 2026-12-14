@@ -9,6 +9,9 @@
 // cancel-places.ts when nothing goes back), and sent by the 5-minute schedule (the staff routes send nothing now). A
 // guest's row says who cancelled (`by`), so a guest is never told the booker did it when staff or the club did.
 //
+// W92q (WQ262): the customer's row says who cancelled too (`by`: the desk, the club, or the lapse), and a guest taken off
+// a session booking at the desk (Remove Guest) is owed their `guest_booking_cancelled` (queueRemovedGuestEmail).
+//
 // Kept out of outbox.ts on purpose. outbox.ts imports events/attendance.ts, whose own imports reach the cancels that
 // write these rows (attendance.ts -> cancel-event.ts -> cancel-places.ts); a cancel importing outbox.ts closed that
 // circle, and whenever attendance.ts was loaded first outbox.ts built its order SQL before attendance.ts's constants
@@ -38,10 +41,19 @@ export interface CancelledFacts {
 }
 
 /**
- * W92p: who cancelled, on a guest's row: `desk` (staff, or the lapse of a booking not paid for in time) or `club` (Block
- * Session / Block Day, a whole event). Left out when the booker cancelled online, as before.
+ * W92p: who cancelled, on a guest's row: `desk` (staff) or `club` (Block Session / Block Day, a whole event). Left out
+ * when the booker cancelled online, as before. W92q (WQ262): on the booker's row too, and `lapse` for the Payment needed
+ * lapse (a booking not paid for by its deadline), which a guest is told as a desk cancel (W92p's D5).
  */
-export type CancelledBy = 'desk' | 'club'
+export type CancelledBy = 'desk' | 'club' | 'lapse'
+
+/** W92q (WQ262): a session guest taken off a booking at the desk: their place's row is gone, so the row keeps these. */
+export interface RemovedGuestFacts {
+  /** The booking they were taken off. */
+  booking: string
+  /** Their name, as the place had it. */
+  name: string
+}
 
 /** W92p: the money facts as the emails keep them: card and cash only when some went that way. */
 export const cancelledFacts = (money: { storeCredit: number; card: number; cash: number }, rest: Omit<CancelledFacts, 'storeCredit' | 'card' | 'cash'>): CancelledFacts => ({
@@ -52,7 +64,8 @@ export const cancelledFacts = (money: { storeCredit: number; card: number; cash:
 })
 
 /**
- * The emails a session booking cancelled online owes. `$1` the booking, `$2` what came back (`details.cancel`). The
+ * The emails a session booking cancelled online owes. `$1` the booking, `$2` what came back (`details.cancel`), `$3` who
+ * cancelled (`{"by": ...}`, or `{}` online; W92q: on the customer's row as well as each guest's). The
  * customer's `booking_cancelled:<booking>`, to their address when they have one; each guest's
  * `guest_booking_cancelled:<place>` (never the booker's own place), to the address their waiver went to. The order is
  * the one that made the booking, as the signed copy's. Only a booking that is cancelled: inside the cancel's own
@@ -67,7 +80,7 @@ WITH b AS (
 ),
 owed AS (
   SELECT 'booking_cancelled:' || b.id AS key, 'booking_cancelled' AS kind, b.id AS subject_id, b.customer_email AS recipient,
-         jsonb_build_object('cancel', $2::jsonb) AS details, b.order_id, 0 AS sort
+         jsonb_build_object('cancel', $2::jsonb) || $3::jsonb AS details, b.order_id, 0 AS sort
     FROM b
    WHERE ${EMAIL_GIVEN('b.customer_email')}
   UNION ALL
@@ -91,7 +104,7 @@ export async function queueBookingCancelledEmails(tx: Tx, bookingId: string, fac
 
 /**
  * The emails an event booking's places cancelled online owe. `$1` the event booking, `$2` what came back, `$3` the
- * places this cancel took. The customer's `event_booking_cancelled:<event booking>` only once the booking itself is
+ * places this cancel took, `$4` who cancelled (as the session's `$3`). The customer's `event_booking_cancelled:<event booking>` only once the booking itself is
  * cancelled (the website cancels the whole booking, WQ196; one place of several cancelled by a request of its own
  * leaves the booking, and the customer's email, for the cancel that ends it); each of those places' guests'
  * `guest_booking_cancelled:<place>` (never the booker's own place), to the address on the place. The order is the
@@ -106,7 +119,7 @@ WITH eb AS (
 ),
 owed AS (
   SELECT 'event_booking_cancelled:' || eb.id AS key, 'event_booking_cancelled' AS kind, eb.id AS subject_id, eb.customer_email AS recipient,
-         jsonb_build_object('cancel', $2::jsonb) AS details, eb.order_id, 0 AS sort
+         jsonb_build_object('cancel', $2::jsonb) || $4::jsonb AS details, eb.order_id, 0 AS sort
     FROM eb
    WHERE eb.status = 'cancelled' AND ${EMAIL_GIVEN('eb.customer_email')}
   UNION ALL
@@ -127,4 +140,34 @@ RETURNING key`
  */
 export async function queueEventBookingCancelledEmails(tx: Tx, eventBookingId: string, placeIds: readonly string[], facts: CancelledFacts, by?: CancelledBy): Promise<string[]> {
   return (await tx.query<{ key: string }>(QUEUE_EVENT_BOOKING_CANCELLED_SQL, [eventBookingId, { ...facts }, [...placeIds], by ? { by } : {}])).map((row) => row.key)
+}
+
+/**
+ * W92q (WQ262): the email a guest taken off a session booking at the desk is owed: `guest_booking_cancelled:<place>`, to
+ * the address the place had, when it had one and it isn't the booker's (as a cancel's guest rows). The place's row is
+ * deleted by the removal, so the row keeps the booking and the guest's name (`details.removed`); the order is the one
+ * that made the booking, as a cancel's. `$1` the booking, `$2` the place, `$3` its address, `$4` the guest's name.
+ */
+const QUEUE_REMOVED_GUEST_SQL = `
+WITH b AS (
+  SELECT b.id, btrim(c.email) AS customer_email,
+         (SELECT l.order_id FROM order_line_items l WHERE l.booking_id = b.id AND l.item_type = 'booking' ORDER BY l.created_at, l.id LIMIT 1) AS order_id
+    FROM bookings b JOIN customers c ON c.id = b.customer_id
+   WHERE b.id = $1::uuid
+)
+INSERT INTO email_outbox (key, kind, order_id, subject_id, recipient, details)
+SELECT 'guest_booking_cancelled:' || $2::uuid, 'guest_booking_cancelled', b.order_id, $2::uuid, btrim($3::text),
+       jsonb_build_object('row', 'guest', 'by', 'desk', 'removed', jsonb_build_object('booking', b.id, 'name', $4::text))
+  FROM b
+ WHERE ${EMAIL_GIVEN('$3::text')} AND ${NOT_THE_BOOKERS('$3::text', 'b.customer_email')}
+ON CONFLICT (key) DO NOTHING
+RETURNING key`
+
+/**
+ * W92q (WQ262): the removed guest's email, written in the transaction that makes the removal final (bookings/remove-guest.ts
+ * when nothing goes back to a card, refunds.ts's finish when something does), so a removal undone (its first card part
+ * refused, the guest put back) owes nothing. Answers the keys this call wrote.
+ */
+export async function queueRemovedGuestEmail(tx: Tx, bookingId: string, guest: { id: string; name: string; email: string | null }): Promise<string[]> {
+  return (await tx.query<{ key: string }>(QUEUE_REMOVED_GUEST_SQL, [bookingId, guest.id, guest.email, guest.name])).map((row) => row.key)
 }

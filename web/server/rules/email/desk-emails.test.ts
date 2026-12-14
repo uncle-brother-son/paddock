@@ -235,7 +235,8 @@ describe('W92p item 3 and D1: every cancel email attaches the cancel file; desk 
       const keys = [`booking_cancelled:${bookingId}`, `guest_booking_cancelled:${alexs}`] as const
       const order = await madeBy(bookingId)
       expect(await outbox()).toEqual([
-        { key: keys[0], kind: 'booking_cancelled', recipient: 'sam@example.com', order_id: order, subject_id: bookingId, details: { cancel: { storeCredit: '40.00', credit: null, addOnCredits: 0 } } },
+        // W92q (WQ262): the customer's row says who cancelled too.
+        { key: keys[0], kind: 'booking_cancelled', recipient: 'sam@example.com', order_id: order, subject_id: bookingId, details: { cancel: { storeCredit: '40.00', credit: null, addOnCredits: 0 }, by: 'desk' } },
         { key: keys[1], kind: 'guest_booking_cancelled', recipient: 'alex@example.com', order_id: order, subject_id: alexs, details: { row: 'guest', by: 'desk' } },
       ])
       expect(await outboxWrittenBy()).toEqual([await rowWrittenBy('booking', bookingId, 'booking.cancel')])
@@ -254,7 +255,7 @@ describe('W92p item 3 and D1: every cancel email attaches the cancel file; desk 
     await run('desk-cancel-card', async (context) => {
       const bookingId = await samsSeat(context)
       await cancelAndRefund(db, bookingId, { refundMethod: 'card', confirmed: { refund: 20 } }, context.staff)
-      expect(await outbox()).toEqual([expect.objectContaining({ key: `booking_cancelled:${bookingId}`, details: { cancel: { storeCredit: '0.00', card: '20.00', credit: null, addOnCredits: 0 } } })])
+      expect(await outbox()).toEqual([expect.objectContaining({ key: `booking_cancelled:${bookingId}`, details: { cancel: { storeCredit: '0.00', card: '20.00', credit: null, addOnCredits: 0 }, by: 'desk' } })])
       expect(await outboxWrittenBy()).toEqual([await rowWrittenBy('booking', bookingId, 'booking.cancel')])
       expect(linesOf((await emailOf(`booking_cancelled:${bookingId}`)).text)).toEqual(expect.arrayContaining(['What you get back:', '£20 back to your card']))
     })
@@ -264,7 +265,7 @@ describe('W92p item 3 and D1: every cancel email attaches the cancel file; desk 
     await run('desk-cancel-return-credit', async (context) => {
       const bookingId = await mosSeat(context)
       await cancelCredit(db, bookingId, {}, context.staff)
-      expect(await outbox()).toEqual([expect.objectContaining({ key: `booking_cancelled:${bookingId}`, recipient: 'mo@example.com', details: { cancel: { storeCredit: '0.00', credit: 'membership_credit', addOnCredits: 0 } } })])
+      expect(await outbox()).toEqual([expect.objectContaining({ key: `booking_cancelled:${bookingId}`, recipient: 'mo@example.com', details: { cancel: { storeCredit: '0.00', credit: 'membership_credit', addOnCredits: 0 }, by: 'desk' } })])
     })
   })
 
@@ -274,7 +275,7 @@ describe('W92p item 3 and D1: every cancel email attaches the cancel file; desk 
       await cancelAndRefund(db, bookingId, { refundMethod: 'credit', confirmed: { refund: 40 }, clubCancelled: true }, context.staff)
       const alexs = await guestRow(bookingId, 'Alex Guest')
       expect((await outbox()).map((row) => [row.key, row.details])).toEqual([
-        [`booking_cancelled:${bookingId}`, { cancel: { storeCredit: '40.00', credit: null, addOnCredits: 0 } }],
+        [`booking_cancelled:${bookingId}`, { cancel: { storeCredit: '40.00', credit: null, addOnCredits: 0 }, by: 'club' }],
         [`guest_booking_cancelled:${alexs}`, { row: 'guest', by: 'club' }],
       ])
       expect(linesOf((await emailOf(`guest_booking_cancelled:${alexs}`)).text)).toContain('Hi Alex, the Paddock has had to cancel this session, so your place is cancelled. You don’t need to do anything.')
@@ -319,7 +320,7 @@ describe('W92p item 3 and D1: every cancel email attaches the cancel file; desk 
       const { eventBookingId, alexPlace } = await samsEvent(context)
       await cancelEventPlaces(db, eventBookingId, { refund: 'card', confirmed: { refund: 80 } }, context.staff)
       expect((await outbox()).map((row) => [row.key, row.details])).toEqual([
-        [`event_booking_cancelled:${eventBookingId}`, { cancel: { storeCredit: '0.00', card: '80.00', credit: null, addOnCredits: 0, places: 2 } }],
+        [`event_booking_cancelled:${eventBookingId}`, { cancel: { storeCredit: '0.00', card: '80.00', credit: null, addOnCredits: 0, places: 2 }, by: 'desk' }],
         [`guest_booking_cancelled:${alexPlace}`, { row: 'attendee', by: 'desk' }],
       ])
       expect(await outboxWrittenBy()).toEqual([await rowWrittenBy('event_booking', eventBookingId, 'event_booking.cancel_places')])
@@ -340,7 +341,7 @@ describe('W92p item 3 and D1: every cancel email attaches the cancel file; desk 
       await db.query("UPDATE events SET active = false, cancelled_at = now(), cancelled_by = $2::uuid, cancel_reason = 'Storm' WHERE id = $1::uuid", [ID.event, ID.staff])
       await cancelEventPlaces(db, eventBookingId, { refund: 'credit', wholeEvent: true, confirmed: { refund: 80 } }, context.staff)
       expect((await outbox()).map((row) => [row.key, row.details])).toEqual([
-        [`event_booking_cancelled:${eventBookingId}`, { cancel: { storeCredit: '80.00', credit: null, addOnCredits: 0, places: 2 } }],
+        [`event_booking_cancelled:${eventBookingId}`, { cancel: { storeCredit: '80.00', credit: null, addOnCredits: 0, places: 2 }, by: 'club' }],
         [`guest_booking_cancelled:${alexPlace}`, { row: 'attendee', by: 'club' }],
       ])
       expect(linesOf((await emailOf(`guest_booking_cancelled:${alexPlace}`)).text)).toContain('Hi Alex, the Paddock has had to cancel this event, so your place is cancelled. You don’t need to do anything.')

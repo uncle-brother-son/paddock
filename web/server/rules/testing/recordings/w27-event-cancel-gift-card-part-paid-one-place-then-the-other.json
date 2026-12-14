@@ -702,6 +702,7 @@
           "subject_id": "event_bookings#1",
           "recipient": "sam@example.com",
           "details": {
+            "by": "desk",
             "cancel": {
               "credit": null,
               "places": 1,
