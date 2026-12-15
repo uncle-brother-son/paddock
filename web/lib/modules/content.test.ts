@@ -91,6 +91,14 @@ describe("Sanity's answer for a page", () => {
       ['as1', 'articleImageSplit'],
       ['as2', 'articleImageSplit'],
       ['as3', 'articleImageSplit'],
+      // W98: ./experience.test.ts reads these.
+      ['fa1', 'facilities'],
+      ['fa2', 'facilities'],
+      ['af1', 'addOnFeature'],
+      ['af2', 'addOnFeature'],
+      ['bs1', 'backgroundScroll'],
+      ['bs2', 'backgroundScroll'],
+      ['tb2', 'textBlock'],
     ])
     expect(JSON.stringify(answers.contentPage)).not.toContain('somethingNew')
   })

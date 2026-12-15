@@ -93,10 +93,10 @@ const onOneLine = (text: HTMLElement) => {
   return width
 }
 
-/** Which of Figma's two arrangements a card is in: the spaces on the name's line at the card's right (desktop), or 8px under the name at its left (mobile). */
+/** Which of Figma's two arrangements a card is in: the spaces on the name's line, 8px in from the card's right (desktop; W98, WQ295), or 8px under the name at its left (mobile). */
 const arrangementOf = (card: Element) => {
   const [name, spaces] = [box(nameOf(card)), box(spacesOf(card))]
-  if (Math.abs(spaces.top - name.top) < 1 && Math.round(box(card).right - spaces.right) === 0) return 'desktop'
+  if (Math.abs(spaces.top - name.top) < 1 && Math.round(box(card).right - spaces.right) === 8) return 'desktop'
   if (Math.round(spaces.top - name.bottom) === 8 && Math.round(spaces.left - box(card).left) === 0) return 'mobile'
   return 'neither'
 }

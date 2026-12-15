@@ -157,7 +157,8 @@ describe('GalleryScroll (WQ271)', () => {
 describe('the page draws each of them', () => {
   const pageModules = read('components/modules/PageModules.tsx')
 
-  it.each(['ArticleHeader', 'ArticleCopy', 'ArticleImage', 'ArticleImagePair', 'ArticleImageSplit', 'TextMediaSmoothie', 'GalleryScroll'])('%s', (name) => {
+  // W98: and The Experience's three.
+  it.each(['ArticleHeader', 'ArticleCopy', 'ArticleImage', 'ArticleImagePair', 'ArticleImageSplit', 'TextMediaSmoothie', 'GalleryScroll', 'Facilities', 'AddOnFeature', 'BackgroundScroll'])('%s', (name) => {
     expect(pageModules).toContain(`<${name} key={one.key} {...one.content}`)
   })
 

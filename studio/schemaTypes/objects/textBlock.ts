@@ -1,10 +1,13 @@
-import { defineField, defineType } from 'sanity'
+import { defineArrayMember, defineField, defineType } from 'sanity'
 import { TextIcon } from '@sanity/icons'
 import { sectionFields, sectionFieldset } from '../fields/sectionSettings'
 
 /**
  * A page module: TextBlock (W80; Figma "TextBlock"): a heading, text and an optional button, at the left, the centre
  * or the right of the page. Each of the three is optional.
+ *
+ * W98 (WQ294): an optional list. With one the text and the button are at the left, larger, and the list at the right;
+ * without one the block is as it was.
  */
 export const textBlock = defineType({
   name: 'textBlock',
@@ -45,6 +48,13 @@ export const textBlock = defineType({
         direction: 'horizontal',
       },
       initialValue: 'secondary',
+    }),
+    defineField({
+      name: 'list',
+      title: 'List',
+      type: 'array',
+      description: 'Optional. Short lines at the right; the text is then at the left and larger',
+      of: [defineArrayMember({ type: 'string' })],
     }),
     ...sectionFields(),
   ],

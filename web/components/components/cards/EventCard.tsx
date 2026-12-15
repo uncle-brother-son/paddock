@@ -18,7 +18,8 @@ type EventCardProps = {
 
 /**
  * Figma "EventCard" (04 Components, 329:7587; W78b, WQ77: Wayne's updated card): the picture, 4 by 5 with 4px corners
- * on Object/Product BG; beneath it, 8px apart, three lines:
+ * on Object/Product BG; beneath it, 8px apart, three lines, 8px in from the card's right edge (W98, WQ295: as Figma
+ * draws all six of its variants, and as a product's and a post's card):
  * - the name in Copy 14 with the spaces left in Copy 12, Text/Muted Primary;
  * - the date and time in Copy 12 (WQ69: the site's one form, "16:00 - Tuesday 27 October");
  * - the price in Copy 12, and on Type=members only (an event only a member can book now) "Members Only" 8px after it.
@@ -27,7 +28,7 @@ type EventCardProps = {
  * Out" where the spaces were, in Label 12, Text/Primary, and the price struck through in Text/Muted Primary.
  *
  * Its two arrangements are Figma's Device, and differ in the first line only. Device=desktop (329:7588, 1802:11329):
- * the spaces are on the name's line, at the card's right; the name has the rest of the line and goes on to a second
+ * the spaces are on the name's line, at the words' right; the name has the rest of the line and goes on to a second
  * when it is longer, so nothing runs past the card's edge at any width. Device=mobile (1051:24234, 1802:11338, drawn
  * 183 wide): the spaces are 8px under the name, at the left.
  *
@@ -71,7 +72,7 @@ export function EventCard({ card, device, sizes = EVENT_CARD_SIZES, priority = f
             </picture>
           ) : null}
         </div>
-        <div className="flex flex-col gap-8">
+        <div data-event="words" className="flex flex-col gap-8 pr-8">
           {/* Desktop: the name has the line but for the spaces, which keep their own width; a longer name goes on to
               another line beside them (a word longer than the line breaks). Mobile: one under the other, 8px apart. */}
           <p data-event="name-and-spaces" className={`flex items-start gap-8 ${line}`}>

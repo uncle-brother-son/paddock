@@ -151,7 +151,7 @@ const splitSideAt = (field: string): string => `select(defined(${field}) => ${fi
 
 /** The kinds of module the site draws. */
 const MODULE_TYPES =
-  '["heroMedia", "upcomingEvents", "pageHeader", "galleryCarousel", "accordionList", "textMediaSticky", "textBlock", "sectionSpacer", "memberships", "sessionPasses", "galleryScroll", "textMediaSmoothie", "articleHeader", "articleCopy", "articleImage", "articleImagePair", "articleImageSplit"]'
+  '["heroMedia", "upcomingEvents", "pageHeader", "galleryCarousel", "accordionList", "textMediaSticky", "textBlock", "sectionSpacer", "memberships", "sessionPasses", "galleryScroll", "textMediaSmoothie", "articleHeader", "articleCopy", "articleImage", "articleImagePair", "articleImageSplit", "facilities", "addOnFeature", "backgroundScroll"]'
 
 /**
  * W73b: a page's modules, top to bottom, each with the fields of its own kind. A kind the site doesn't know is left
@@ -173,6 +173,10 @@ const MODULE_TYPES =
  * W95 (WQ268-WQ272): GalleryScroll, TextMediaSmoothie and the article modules, which a content page and a blog post can
  * both hold, and PageHeader's large image with its small one (`largeMedia`, `smallMedia`: each null without one). A
  * GalleryScroll item is there only with its file, and its note is read with it, so the two can't come apart.
+ *
+ * W98 (WQ291-WQ294): Facilities (its rows, each with its own media), AddOnFeature and BackgroundScroll, and TextBlock's
+ * list. AddOnFeature's items are Add-on documents: each one's name and its first image, the picture the rest of the site
+ * shows for it (ADDONS_QUERY); one that isn't published is left out.
  */
 const MODULES = `coalesce(modules[_type in ${MODULE_TYPES}]{
   "type": _type,
@@ -208,7 +212,8 @@ const MODULES = `coalesce(modules[_type in ${MODULE_TYPES}]{
     "text": ${richTextAt('text')},
     "button": ${moduleButtonAt('button')},
     "align": select(alignment in ["center", "right"] => alignment, "left"),
-    "buttonStyle": select(buttonStyle == "primary" => "primary", "secondary")
+    "buttonStyle": select(buttonStyle == "primary" => "primary", "secondary"),
+    "list": coalesce(list[defined(@)], [])
   },
   _type == "heroMedia" => {
     "media": select(defined(media) => media{"item": ${MEDIA}}.item, null),
@@ -247,6 +252,19 @@ const MODULES = `coalesce(modules[_type in ${MODULE_TYPES}]{
     "left": ${splitSideAt('left')},
     "right": ${splitSideAt('right')},
     "padding": coalesce(padding, false)
+  },
+  _type == "facilities" => {
+    "rows": coalesce(rows[]{"key": _key, title, "text": ${richTextAt('text')}, "media": ${mediaAt('media')}}, [])
+  },
+  _type == "addOnFeature" => {
+    heading,
+    suffix,
+    "items": coalesce(addons[defined(@->name)]{"key": _key, ...@->{name, "picture": ${pictureAt('images[0]')}}}, [])
+  },
+  _type == "backgroundScroll" => {
+    "background": ${mediaAt('background')},
+    line,
+    "pictures": coalesce(pictures[]{"key": _key, "media": ${MEDIA}}[defined(media)], [])
   }
 }, [])`
 

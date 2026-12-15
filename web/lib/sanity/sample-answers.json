@@ -1027,7 +1027,8 @@
           }
         },
         "align": "center",
-        "buttonStyle": "secondary"
+        "buttonStyle": "secondary",
+        "list": []
       },
       {
         "type": "textBlock",
@@ -1046,7 +1047,8 @@
           }
         },
         "align": "right",
-        "buttonStyle": "secondary"
+        "buttonStyle": "secondary",
+        "list": []
       },
       {
         "type": "textBlock",
@@ -1074,7 +1076,8 @@
         ],
         "button": null,
         "align": "left",
-        "buttonStyle": "secondary"
+        "buttonStyle": "secondary",
+        "list": []
       },
       {
         "type": "sectionSpacer",
@@ -1276,7 +1279,8 @@
           }
         },
         "align": "left",
-        "buttonStyle": "primary"
+        "buttonStyle": "primary",
+        "list": []
       },
       {
         "type": "galleryScroll",
@@ -1810,6 +1814,273 @@
         },
         "right": null,
         "padding": false
+      },
+      {
+        "type": "facilities",
+        "key": "fa1",
+        "theme": "dark",
+        "sectionId": "facilities",
+        "rows": [
+          {
+            "key": "f1",
+            "title": "The Hot & Cold Ritual",
+            "text": [
+              {
+                "_type": "block",
+                "_key": "fa",
+                "style": "normal",
+                "listItem": null,
+                "level": null,
+                "children": [
+                  {
+                    "_type": "span",
+                    "_key": "fas",
+                    "text": "Rooted in centuries of tradition.",
+                    "marks": []
+                  }
+                ],
+                "markDefs": []
+              },
+              {
+                "_type": "block",
+                "_key": "fb",
+                "style": "normal",
+                "listItem": null,
+                "level": null,
+                "children": [
+                  {
+                    "_type": "span",
+                    "_key": "fbs",
+                    "text": "It's your ritual, at your pace.",
+                    "marks": []
+                  }
+                ],
+                "markDefs": []
+              }
+            ],
+            "media": {
+              "kind": "image",
+              "image": {
+                "ref": "image-hero-1600x900-jpg",
+                "width": 1600,
+                "height": 900,
+                "alt": "Picture hero",
+                "crop": null,
+                "hotspot": null
+              }
+            }
+          },
+          {
+            "key": "f2",
+            "title": "Our Finnish Sauna",
+            "text": [
+              {
+                "_type": "block",
+                "_key": "fc",
+                "style": "normal",
+                "listItem": null,
+                "level": null,
+                "children": [
+                  {
+                    "_type": "span",
+                    "_key": "fcs",
+                    "text": "Step inside.",
+                    "marks": []
+                  }
+                ],
+                "markDefs": []
+              }
+            ],
+            "media": {
+              "kind": "video",
+              "url": "https://cdn.sanity.io/files/p/d/vid.mp4",
+              "mobileUrl": null,
+              "poster": {
+                "ref": "image-hero-1600x900-jpg",
+                "width": 1600,
+                "height": 900,
+                "alt": "",
+                "crop": null,
+                "hotspot": null
+              },
+              "mobilePoster": null,
+              "description": "Steam",
+              "captionsUrl": "https://cdn.sanity.io/files/p/d/cap.vtt",
+              "hasSound": false
+            }
+          },
+          {
+            "key": "f3",
+            "title": " ",
+            "text": [],
+            "media": null
+          },
+          {
+            "key": "f4",
+            "title": "Space to Slow Down",
+            "text": [],
+            "media": null
+          }
+        ]
+      },
+      {
+        "type": "facilities",
+        "key": "fa2",
+        "theme": null,
+        "sectionId": null,
+        "rows": []
+      },
+      {
+        "type": "addOnFeature",
+        "key": "af1",
+        "theme": null,
+        "sectionId": null,
+        "heading": "Our Smoothies",
+        "suffix": " Smoothie ",
+        "items": [
+          {
+            "key": "ad1",
+            "name": "High Brown Knoll",
+            "picture": {
+              "ref": "image-tall-900x1600-jpg",
+              "width": 900,
+              "height": 1600,
+              "alt": "Picture tall",
+              "crop": null,
+              "hotspot": null
+            }
+          },
+          {
+            "key": "ad2",
+            "name": "Tom Tittiman Smoothie",
+            "picture": null
+          },
+          {
+            "key": "ad4",
+            "name": "Lumb Falls",
+            "picture": null
+          }
+        ]
+      },
+      {
+        "type": "addOnFeature",
+        "key": "af2",
+        "theme": null,
+        "sectionId": null,
+        "heading": "Nothing chosen",
+        "suffix": null,
+        "items": []
+      },
+      {
+        "type": "backgroundScroll",
+        "key": "bs1",
+        "theme": "mud",
+        "sectionId": null,
+        "background": {
+          "kind": "image",
+          "image": {
+            "ref": "image-hero-1600x900-jpg",
+            "width": 1600,
+            "height": 900,
+            "alt": "Picture hero",
+            "crop": null,
+            "hotspot": null
+          }
+        },
+        "line": " Rooted in the Yorkshire Countryside ",
+        "pictures": [
+          {
+            "key": "ba",
+            "media": {
+              "kind": "image",
+              "image": {
+                "ref": "image-tall-900x1600-jpg",
+                "width": 900,
+                "height": 1600,
+                "alt": "Picture tall",
+                "crop": null,
+                "hotspot": null
+              }
+            }
+          },
+          {
+            "key": "bc",
+            "media": {
+              "kind": "video",
+              "url": "https://cdn.sanity.io/files/p/d/vid.mp4",
+              "mobileUrl": null,
+              "poster": {
+                "ref": "image-hero-1600x900-jpg",
+                "width": 1600,
+                "height": 900,
+                "alt": "",
+                "crop": null,
+                "hotspot": null
+              },
+              "mobilePoster": null,
+              "description": "Steam",
+              "captionsUrl": "https://cdn.sanity.io/files/p/d/cap.vtt",
+              "hasSound": false
+            }
+          }
+        ]
+      },
+      {
+        "type": "backgroundScroll",
+        "key": "bs2",
+        "theme": null,
+        "sectionId": null,
+        "background": null,
+        "line": "No background",
+        "pictures": [
+          {
+            "key": "bd",
+            "media": {
+              "kind": "image",
+              "image": {
+                "ref": "image-tall-900x1600-jpg",
+                "width": 900,
+                "height": 1600,
+                "alt": "Picture tall",
+                "crop": null,
+                "hotspot": null
+              }
+            }
+          }
+        ]
+      },
+      {
+        "type": "textBlock",
+        "key": "tb2",
+        "theme": null,
+        "sectionId": null,
+        "heading": null,
+        "text": [
+          {
+            "_type": "block",
+            "_key": "tl",
+            "style": "normal",
+            "listItem": null,
+            "level": null,
+            "children": [
+              {
+                "_type": "span",
+                "_key": "tls",
+                "text": "The Paddock is more than a sauna.",
+                "marks": []
+              }
+            ],
+            "markDefs": []
+          }
+        ],
+        "button": null,
+        "align": "right",
+        "buttonStyle": "secondary",
+        "list": [
+          "Changing facilities",
+          " ",
+          "Showers and toilets "
+        ]
       }
     ],
     "seo": {

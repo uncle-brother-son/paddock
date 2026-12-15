@@ -16,6 +16,9 @@ import {
 } from '@/lib/modules/article'
 import {
   accordionListContent,
+  addOnFeatureContent,
+  backgroundScrollContent,
+  facilitiesContent,
   galleryCarouselContent,
   galleryScrollContent,
   pageHeaderContent,
@@ -24,6 +27,9 @@ import {
   textMediaSmoothieContent,
   textMediaStickyContent,
   type AccordionListContent,
+  type AddOnFeatureContent,
+  type BackgroundScrollContent,
+  type FacilitiesContent,
   type GalleryCarouselContent,
   type GalleryScrollContent,
   type PageHeaderContent,
@@ -37,11 +43,14 @@ import { DEFAULT_SECTION_IDS, themeOf, type SectionSettings } from '@/lib/module
 import type { PageModule, RichText } from '@/lib/sanity/schemas'
 
 import { AccordionList } from './content/AccordionList'
+import { AddOnFeature } from './content/AddOnFeature'
 import { ArticleCopy } from './content/ArticleCopy'
 import { ArticleHeader } from './content/ArticleHeader'
 import { ArticleImage } from './content/ArticleImage'
 import { ArticleImagePair } from './content/ArticleImagePair'
 import { ArticleImageSplit } from './content/ArticleImageSplit'
+import { BackgroundScroll } from './content/BackgroundScroll'
+import { Facilities } from './content/Facilities'
 import { GalleryCarousel } from './content/GalleryCarousel'
 import { GalleryScroll } from './content/GalleryScroll'
 import { HeroMedia } from './content/HeroMedia'
@@ -74,6 +83,9 @@ type Shown = { key: string } & (
   | { kind: 'articleImage'; content: ArticleImageContent }
   | { kind: 'articleImagePair'; content: ArticleImagePairContent }
   | { kind: 'articleImageSplit'; content: ArticleImageSplitContent }
+  | { kind: 'facilities'; content: FacilitiesContent }
+  | { kind: 'addOnFeature'; content: AddOnFeatureContent }
+  | { kind: 'backgroundScroll'; content: BackgroundScrollContent }
 )
 
 /** What a module is on the page, or nothing: a module with nothing to show yet takes no room. `post`: the blog post it is on. */
@@ -141,6 +153,18 @@ function shownOf(module: PageModule, post: PostArticle | null): Shown[] {
       const content = articleImageSplitContent(module)
       return content ? [{ key, kind: 'articleImageSplit', content }] : []
     }
+    case 'facilities': {
+      const content = facilitiesContent(module)
+      return content ? [{ key, kind: 'facilities', content }] : []
+    }
+    case 'addOnFeature': {
+      const content = addOnFeatureContent(module)
+      return content ? [{ key, kind: 'addOnFeature', content }] : []
+    }
+    case 'backgroundScroll': {
+      const content = backgroundScrollContent(module)
+      return content ? [{ key, kind: 'backgroundScroll', content }] : []
+    }
   }
 }
 
@@ -151,7 +175,7 @@ const pageThemeOf = (one: Shown) => (one.kind === 'hero' ? null : themeOf('conte
  * A page's modules, top to bottom, as an editor ordered them in Sanity (W73b). Each kind of module has its own
  * component here: HeroMedia, the Upcoming Events list (W75), W80's content modules (PageHeader, GalleryCarousel,
  * AccordionList, TextMediaSticky, TextBlock, SectionSpacer), W81's Memberships and SessionPasses, and W95's
- * GalleryScroll, TextMediaSmoothie and article modules. A module with
+ * GalleryScroll, TextMediaSmoothie and article modules, and W98's Facilities, AddOnFeature and BackgroundScroll. A module with
  * nothing to show yet takes no room: a HeroMedia with no picture or video, an events list with no upcoming event, a
  * text module with no words, a Memberships or SessionPasses module with no card on sale.
  *
@@ -238,6 +262,12 @@ export function PageModules({ modules, heading, colour = 'light', post = null, f
         return <ArticleImagePair key={one.key} {...one.content} />
       case 'articleImageSplit':
         return <ArticleImageSplit key={one.key} {...one.content} />
+      case 'facilities':
+        return <Facilities key={one.key} {...one.content} />
+      case 'addOnFeature':
+        return <AddOnFeature key={one.key} {...one.content} />
+      case 'backgroundScroll':
+        return <BackgroundScroll key={one.key} {...one.content} />
     }
   }
   return (

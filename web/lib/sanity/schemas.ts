@@ -200,7 +200,7 @@ const textMediaStickyModuleSchema = z.object({
 })
 export type TextMediaStickyModule = z.infer<typeof textMediaStickyModuleSchema>
 
-/** TextBlock (W80): a heading, text and an optional button (W95: light or dark), at the left, the centre or the right. */
+/** TextBlock (W80): a heading, text and an optional button (W95: light or dark), at the left, the centre or the right. W98 (WQ294): `list`, the lines of its list, none without one. */
 const textBlockModuleSchema = z.object({
   type: z.literal('textBlock'),
   key: z.string(),
@@ -210,6 +210,7 @@ const textBlockModuleSchema = z.object({
   button: moduleButtonSchema.nullable(),
   align: z.enum(['left', 'center', 'right']),
   buttonStyle: z.enum(['primary', 'secondary']),
+  list: z.array(z.string()),
 })
 export type TextBlockModule = z.infer<typeof textBlockModuleSchema>
 
@@ -300,6 +301,37 @@ const articleImageSplitModuleSchema = z.object({
 })
 export type ArticleImageSplitModule = z.infer<typeof articleImageSplitModuleSchema>
 
+/** Facilities (W98, WQ291): its rows in order, each with a title, text and its own picture or video. */
+const facilitiesModuleSchema = z.object({
+  type: z.literal('facilities'),
+  key: z.string(),
+  ...sectionSettings,
+  rows: z.array(z.object({ key: z.string(), title: text, text: richTextSchema, media: mediaSchema.nullable() })),
+})
+export type FacilitiesModule = z.infer<typeof facilitiesModuleSchema>
+
+/** AddOnFeature (W98, WQ292): a label, and Add-ons in order, each with its name and its first picture. `suffix`: a word after each name. */
+const addOnFeatureModuleSchema = z.object({
+  type: z.literal('addOnFeature'),
+  key: z.string(),
+  ...sectionSettings,
+  heading: text,
+  suffix: text,
+  items: z.array(z.object({ key: z.string(), name: z.string(), picture: pictureSchema.nullable() })),
+})
+export type AddOnFeatureModule = z.infer<typeof addOnFeatureModuleSchema>
+
+/** BackgroundScroll (W98, WQ293): a background across the window with a line on it, and the pictures that pass over it. */
+const backgroundScrollModuleSchema = z.object({
+  type: z.literal('backgroundScroll'),
+  key: z.string(),
+  ...sectionSettings,
+  background: mediaSchema.nullable(),
+  line: text,
+  pictures: z.array(z.object({ key: z.string(), media: mediaSchema })),
+})
+export type BackgroundScrollModule = z.infer<typeof backgroundScrollModuleSchema>
+
 /** One module of a page. Each kind of module is one more member here. */
 export const moduleSchema = z.discriminatedUnion('type', [
   heroMediaModuleSchema,
@@ -319,6 +351,9 @@ export const moduleSchema = z.discriminatedUnion('type', [
   articleImageModuleSchema,
   articleImagePairModuleSchema,
   articleImageSplitModuleSchema,
+  facilitiesModuleSchema,
+  addOnFeatureModuleSchema,
+  backgroundScrollModuleSchema,
 ])
 export type PageModule = z.infer<typeof moduleSchema>
 

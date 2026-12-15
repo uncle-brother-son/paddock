@@ -3,6 +3,7 @@ import { expect } from 'storybook/test'
 
 import { painted } from '@/components/ui/story-kit'
 
+import { MORE_THAN_A_SAUNA } from './sample-experience'
 import { box, DESKTOP, fontsIn, inDark, MOBILE, near, SAMPLE_BUTTON, SAMPLE_TEXT } from './story-parts'
 import { TextBlock } from './TextBlock'
 
@@ -118,6 +119,42 @@ export const TextOnly: Story = {
     // Figma's H2 has 8px between paragraphs, beyond the line's own height.
     await expect(getComputedStyle(second!).marginTop).toBe('8px')
     await expect(box(second!).top - box(first!).bottom).toBe(8)
+  },
+}
+
+/**
+ * W98 (WQ294; Figma's The Experience, 1360:43883): a list. The words at the left in H1 (24, 810 wide) with 16px between
+ * paragraphs, the button 80px under them; the list at the eighteenth column (1019), in Copy 14 with bullets, 4px between its
+ * lines, level with the words. Figma's own are 24 and 809, and 1016.
+ */
+export const WithAList: Story = {
+  name: 'With a list',
+  globals: DESKTOP,
+  args: { heading: null, ...MORE_THAN_A_SAUNA, theme: 'dark' },
+  play: async ({ canvas, canvasElement }) => {
+    const { section, text, button } = parts(canvasElement)
+    const list = canvas.getByRole('list')
+    await fontsIn(text, list)
+    await expect([near(box(text).left), getComputedStyle(text).fontSize, near(box(text).right)]).toEqual([24, '28px', 834])
+    await expect([getComputedStyle(text.querySelectorAll('p')[1]!).marginTop, near(box(button).top - box(text).bottom)]).toEqual(['16px', 80])
+    await expect([near(box(list).left), near(box(list).width), getComputedStyle(list).fontSize, getComputedStyle(list).listStyleType]).toEqual([1019, 405, '14px', 'disc'])
+    await expect([near(box(text).top - box(section).top), near(box(list).top - box(section).top)]).toEqual([120, 120])
+    await expect(canvas.getAllByRole('listitem').map((item) => item.textContent)).toEqual(MORE_THAN_A_SAUNA.list)
+    await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
+  },
+}
+
+/** Below 768px, where Figma draws no list, it is under the words and the button, 80px apart. */
+export const WithAListMobile: Story = {
+  name: 'With a list (mobile)',
+  globals: MOBILE,
+  args: { heading: null, ...MORE_THAN_A_SAUNA },
+  play: async ({ canvas, canvasElement }) => {
+    const { text, button } = parts(canvasElement)
+    const list = canvas.getByRole('list')
+    await fontsIn(text, list)
+    await expect([near(box(text).left), near(box(list).left), near(box(list).width), near(box(list).top - box(button).bottom)]).toEqual([16, 16, 358, 80])
+    await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
   },
 }
 

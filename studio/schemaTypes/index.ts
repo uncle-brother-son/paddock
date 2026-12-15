@@ -20,11 +20,14 @@ import { navigation } from './navigation'
 import { shopSettings } from './shopSettings'
 import { eventsSettings } from './eventsSettings'
 import { accordionItem, accordionList } from './objects/accordionList'
+import { addOnFeature } from './objects/addOnFeature'
 import { articleCopy, articleText } from './objects/articleCopy'
 import { articleHeader } from './objects/articleHeader'
 import { articleImage } from './objects/articleImage'
 import { articleImagePair } from './objects/articleImagePair'
 import { articleImageSplit, splitSide } from './objects/articleImageSplit'
+import { backgroundScroll } from './objects/backgroundScroll'
+import { facilities, facilityRow } from './objects/facilities'
 import { galleryCarousel } from './objects/galleryCarousel'
 import { galleryScroll, galleryScrollItem } from './objects/galleryScroll'
 import { heroMedia } from './objects/heroMedia'
@@ -115,4 +118,9 @@ export const schemaTypes = [
   articleImagePair,
   splitSide,
   articleImageSplit,
+  // 05 Modules > Content, W98
+  facilityRow,
+  facilities,
+  addOnFeature,
+  backgroundScroll,
 ]

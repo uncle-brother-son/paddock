@@ -58,11 +58,12 @@ const expectStyles = async (card: HTMLElement) => {
 
 /**
  * Device=desktop's arrangement (329:7588, 1802:11329): 8px under the picture the name at the card's left with the
- * spaces on its line at the card's right; 8px under that line the date; 8px under the date the price.
+ * spaces on its line, 8px in from the card's right (W98, WQ295: Figma's padding on the words); 8px under that line the
+ * date; 8px under the date the price.
  */
 const expectDesktopArrangement = async (card: HTMLElement) => {
   const { frame, name, spaces, when, price } = partsOf(card)
-  await expect([Math.round(box(name).left - box(frame).left), Math.round(box(frame).right - box(spaces).right)]).toEqual([0, 0])
+  await expect([Math.round(box(name).left - box(frame).left), Math.round(box(frame).right - box(spaces).right)]).toEqual([0, 8])
   await expect([Math.round(box(name).top - box(frame).bottom), Math.round(box(spaces).top - box(frame).bottom)]).toEqual([8, 8])
   // The name has the line's width but for the spaces and the 8px between them.
   await expect(Math.round(box(spaces).left - box(name).right)).toBe(8)
@@ -99,8 +100,8 @@ const cardIn = (canvasElement: HTMLElement) => canvasElement.querySelector('[dat
 /**
  * Figma "EventCard", Device=desktop, Type=default (329:7588; W78b, WQ77): the picture 4 by 5 with 4px corners on
  * Object/Product BG; 8px beneath it the name in Copy 14 with the spaces left in Copy 12, Text/Muted Primary, at the
- * card's right; 8px beneath them the date and time in Copy 12 (WQ69's form); 8px beneath that the price in Copy 12.
- * The text reaches the card's edges. The whole card is one link to the event.
+ * card's right, 8px in; 8px beneath them the date and time in Copy 12 (WQ69's form); 8px beneath that the price in Copy 12.
+ * The text starts at the card's left edge. The whole card is one link to the event.
  */
 export const Default: Story = {
   name: 'Device=desktop, Type=default',

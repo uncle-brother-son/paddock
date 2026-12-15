@@ -34,11 +34,13 @@ export function ParagraphWords({ paragraph }: { paragraph: Paragraph }) {
  * mobile draws it, 1678:6640). It is the first thing inside, floated to the left with its capitals level with the
  * text's, so the first line's words start after it and the lines below run the text's whole width. It is the real
  * heading, read before the text; no space is typed into the words for it.
+ *
+ * `apart` (W98): 16px between its paragraphs in place of 8, as Figma sets a TextBlock that has a list.
  */
-export function LeadText({ paragraphs, size = 'h2', runIn, className }: { paragraphs: Paragraph[]; size?: 'h2' | 'h1'; runIn?: ReactNode; className?: string }) {
+export function LeadText({ paragraphs, size = 'h2', runIn, apart = false, className }: { paragraphs: Paragraph[]; size?: 'h2' | 'h1'; runIn?: ReactNode; apart?: boolean; className?: string }) {
   if (paragraphs.length === 0) return null
   return (
-    <div data-module-text="" className={`${size === 'h1' ? 'text-h1' : 'text-h2'} text-text-primary [&>p+p]:mt-8 ${className ?? ''}`}>
+    <div data-module-text="" className={`${size === 'h1' ? 'text-h1' : 'text-h2'} text-text-primary ${apart ? '[&>p+p]:mt-16' : '[&>p+p]:mt-8'} ${className ?? ''}`}>
       {runIn}
       {paragraphs.map((paragraph) => (
         <p key={paragraph.key}>

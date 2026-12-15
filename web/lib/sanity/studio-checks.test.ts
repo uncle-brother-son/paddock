@@ -358,6 +358,10 @@ describe('W73b: HeroMedia is a module of a page', () => {
       'textBlock',
       'textMediaSticky',
       'textMediaSmoothie',
+      // W98
+      'facilities',
+      'addOnFeature',
+      'backgroundScroll',
       'accordionList',
       // W81
       'memberships',

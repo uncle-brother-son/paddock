@@ -3,6 +3,9 @@ import { linkHref } from '@/lib/sanity/links'
 import { stillOf, videoOf, type ScreenVideo } from '@/lib/sanity/media'
 import type {
   AccordionListModule,
+  AddOnFeatureModule,
+  BackgroundScrollModule,
+  FacilitiesModule,
   GalleryCarouselModule,
   GalleryScrollModule,
   Media,
@@ -16,12 +19,13 @@ import type {
   TextMediaStickyModule,
 } from '@/lib/sanity/schemas'
 
-import type { HeroMediaPicture } from './hero-media'
+import { HERO_RATIO, type HeroMediaPicture } from './hero-media'
 import { sectionIdOf, type SectionSettings } from './section'
 
 // W80: what the content modules show (PageHeader, GalleryCarousel, AccordionList, TextMediaSticky, TextBlock), made
 // from Sanity's answer. Nothing here reads Sanity. A module with nothing to show is null: it takes no room. W95:
-// TextMediaSmoothie and GalleryScroll too; the article modules are in ./article.ts.
+// TextMediaSmoothie and GalleryScroll too; the article modules are in ./article.ts. W98: Facilities, AddOnFeature and
+// BackgroundScroll.
 
 /** What a module's section is given (WQ81, WQ83): its theme, and its id when it is one. */
 export const sectionSettings = (module: Pick<PageModule, 'theme' | 'sectionId'>): SectionSettings => ({ theme: module.theme, sectionId: sectionIdOf(module.sectionId) })
@@ -212,14 +216,17 @@ export type TextBlockContent = SectionSettings & {
   align: TextBlockModule['align']
   /** W95: Figma's Button, Type=secondary (the light one, when it isn't said) or Type=primary (the dark one). */
   buttonStyle?: TextBlockModule['buttonStyle']
+  /** W98 (WQ294): the lines of its list; a block with none says nothing of it. */
+  list?: string[]
 }
 
 export function textBlockContent(module: TextBlockModule): TextBlockContent | null {
   const heading = module.heading?.trim() || null
   const text = paragraphsOf(module.text)
   const button = moduleButton(module.button)
-  if (!heading && text.length === 0 && !button) return null
-  return { ...sectionSettings(module), heading, text, button, align: module.align, buttonStyle: module.buttonStyle }
+  const list = module.list.map((line) => line.trim()).filter((line) => line !== '')
+  if (!heading && text.length === 0 && !button && list.length === 0) return null
+  return { ...sectionSettings(module), heading, text, button, align: module.align, buttonStyle: module.buttonStyle, ...(list.length > 0 ? { list } : {}) }
 }
 
 export type TextMediaSmoothieContent = SectionSettings & {
@@ -269,4 +276,61 @@ export function galleryScrollContent(module: GalleryScrollModule): GalleryScroll
 export function galleryColumns<Item>(items: readonly Item[]): [left: Item[], right: Item[]] {
   const left = Math.ceil(items.length / 2)
   return [items.slice(0, left), items.slice(left)]
+}
+
+/** Figma's picture in a Facilities row (W98, WQ291): 5 by 4, 700 by 560 on a desktop and 390 by 312 on a phone. */
+const FACILITY_RATIO = 5 / 4
+
+export type FacilityRow = { key: string; title: string | null; text: Paragraph[]; media: ModulePicture | null }
+
+export type FacilitiesContent = SectionSettings & { rows: FacilityRow[] }
+
+/** Facilities: its rows in order, however many. A row with nothing in it is left out. */
+export function facilitiesContent(module: FacilitiesModule): FacilitiesContent | null {
+  const rows = module.rows.flatMap((row): FacilityRow[] => {
+    const title = row.title?.trim() || null
+    const text = paragraphsOf(row.text)
+    const media = row.media ? moduleMedia(row.media, FACILITY_RATIO) : null
+    return title || text.length > 0 || media ? [{ key: row.key, title, text, media }] : []
+  })
+  return rows.length > 0 ? { ...sectionSettings(module), rows } : null
+}
+
+/** One Add-on of an AddOnFeature (W98, WQ292): its name as it is shown, and its first picture, 4 by 5. */
+export type AddOnFeatureItem = { key: string; name: string; picture: HeroMediaPicture | null }
+
+export type AddOnFeatureContent = SectionSettings & { heading: string | null; items: AddOnFeatureItem[] }
+
+/** A name with the editor's word after it ("Lumb Falls" and "Smoothie"), once: a name that ends with it already is left as it is. */
+function withSuffix(name: string, suffix: string): string {
+  return !suffix || name.toLowerCase().endsWith(suffix.toLowerCase()) ? name : `${name} ${suffix}`
+}
+
+export function addOnFeatureContent(module: AddOnFeatureModule): AddOnFeatureContent | null {
+  const suffix = module.suffix?.trim() ?? ''
+  const items = module.items.flatMap(({ key, name, picture }): AddOnFeatureItem[] => {
+    if (!name.trim()) return []
+    const sized = picture ? sizedImage(picture, UPRIGHT_RATIO, MEDIA_WIDTHS) : null
+    return [{ key, name: withSuffix(name.trim(), suffix), picture: picture && sized ? { desktop: sized, mobile: sized, alt: picture.alt } : null }]
+  })
+  return items.length > 0 ? { ...sectionSettings(module), heading: module.heading?.trim() || null, items } : null
+}
+
+export type BackgroundScrollContent = SectionSettings & {
+  /** Across the whole window: cut as a HeroMedia's is, 16 by 9 from 768px and 9 by 16 below. */
+  background: ModulePicture
+  line: string | null
+  /** What passes over it, in order, each 4 by 5. */
+  pictures: Array<ModulePicture & { key: string }>
+}
+
+/** BackgroundScroll (W98, WQ293). With no background there is nothing to scroll over, and no module. */
+export function backgroundScrollContent(module: BackgroundScrollModule): BackgroundScrollContent | null {
+  if (!module.background) return null
+  return {
+    ...sectionSettings(module),
+    background: moduleMedia(module.background, HERO_RATIO.desktop, HERO_RATIO.mobile),
+    line: module.line?.trim() || null,
+    pictures: module.pictures.map(({ key, media }) => ({ key, ...moduleMedia(media, UPRIGHT_RATIO) })),
+  }
 }

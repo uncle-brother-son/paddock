@@ -5,16 +5,20 @@ import { expect } from 'storybook/test'
 import type { GalleryCarouselItem, GalleryScrollItem, ModulePicture } from '@/lib/modules/content'
 
 import { AccordionList } from './content/AccordionList'
+import { AddOnFeature } from './content/AddOnFeature'
 import { ArticleCopy } from './content/ArticleCopy'
 import { ArticleHeader } from './content/ArticleHeader'
 import { ArticleImage } from './content/ArticleImage'
 import { ArticleImagePair } from './content/ArticleImagePair'
 import { ArticleImageSplit } from './content/ArticleImageSplit'
+import { BackgroundScroll } from './content/BackgroundScroll'
+import { Facilities } from './content/Facilities'
 import { GalleryCarousel } from './content/GalleryCarousel'
 import { GalleryScroll } from './content/GalleryScroll'
 import { HeroMedia } from './content/HeroMedia'
 import { PageHeader } from './content/PageHeader'
 import { ANTIDOTE, MUCK_IN, paragraphs, POST_DATE, POST_INTRO, POST_TITLE, richText, sampleMedia, SEASONS, SEASONS_CHANGE, WOODS } from './content/sample-article'
+import { COUNTRYSIDE, FACILITY_ROWS, MORE_THAN_A_SAUNA, SMOOTHIES } from './content/sample-experience'
 import { SAMPLE_PICTURE } from './content/sample-media'
 import { SectionSpacer } from './content/SectionSpacer'
 import { box, DESKTOP, MOBILE, near } from './content/story-parts'
@@ -24,7 +28,8 @@ import { TextMediaSticky } from './content/TextMediaSticky'
 
 // W95: each content page of Figma's 03 Designs - Stage 2 made from the modules alone, in Figma's order and with Figma's
 // words, as an editor will make it in Sanity: Exclusive Hire (2167:35727), Smoothies (1340:36858), Our Story
-// (1483:5646) and the Blog post mockup (1340:37261), with their phones. The pictures are stand-ins.
+// (1483:5646) and the Blog post mockup (1340:37261), with their phones. W98: and The Experience (1340:35856). The pictures
+// are stand-ins.
 
 const meta = {
   title: 'Modules/Content pages',
@@ -213,6 +218,26 @@ const blogPost = (
 )
 const POST_KINDS = ['article-header', 'hero', 'article-copy', 'article-image-pair', 'article-copy', 'article-image', 'text-block', 'article-image-split']
 
+const theExperience = (
+  <>
+    <PageHeader
+      title="The Experience"
+      intro={paragraphs('A Different Kind of Escape. No distractions. No rush. Just good company, open countryside and the simple pleasure of hot and cold.')}
+      layout="split"
+      buttons={[]}
+      {...PLAIN}
+    />
+    {hero}
+    <Facilities rows={FACILITY_ROWS} {...PLAIN} />
+    <AddOnFeature heading="Our Smoothies" items={SMOOTHIES} {...PLAIN} reducedMotion={false} />
+    <BackgroundScroll background={{ picture: SAMPLE_PICTURE, video: null }} {...COUNTRYSIDE} theme="dark" sectionId={null} reducedMotion={false} />
+    <TextBlock heading={null} {...MORE_THAN_A_SAUNA} align="left" theme="dark" sectionId={null} />
+  </>
+)
+const EXPERIENCE_KINDS = ['page-header', 'hero', 'facilities', 'add-on-feature', 'background-scroll', 'text-block']
+
+export const TheExperience: Story = page(DESKTOP, theExperience, EXPERIENCE_KINDS)
+export const TheExperienceMobile: Story = { ...page(MOBILE, theExperience, EXPERIENCE_KINDS), name: 'The Experience (mobile)' }
 export const ExclusiveHire: Story = page(DESKTOP, exclusiveHire, HIRE_KINDS)
 export const ExclusiveHireMobile: Story = { ...page(MOBILE, exclusiveHire, HIRE_KINDS), name: 'Exclusive Hire (mobile)' }
 export const Smoothies: Story = page(DESKTOP, smoothies, SMOOTHIE_KINDS)
