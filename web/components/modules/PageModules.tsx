@@ -176,9 +176,13 @@ const pageThemeOf = (one: Shown) => (one.kind === 'hero' ? null : themeOf('conte
  *
  * W95 (WQ272): a blog post is built from the same modules. `post`: its own title, category and date, which its
  * ArticleHeader shows where the editor typed none there. Left out on a content page.
+ *
+ * W97 (WQ288): `foot`, a blog post's previous and next posts, is drawn after its modules as one more of them (so a
+ * hero that ends the post has a module to go under, as any other).
  */
-export function PageModules({ modules, heading, colour = 'light', post = null }: { modules: PageModule[]; heading: string; colour?: PageColourName; post?: PostArticle | null }) {
+export function PageModules({ modules, heading, colour = 'light', post = null, foot = null }: { modules: PageModule[]; heading: string; colour?: PageColourName; post?: PostArticle | null; foot?: ArticleImageSplitContent | null }) {
   const shown = inPageColour(modules, colour).flatMap((module) => shownOf(module, post))
+  if (foot) shown.push({ key: 'post-neighbours', kind: 'articleImageSplit', content: foot })
   const firstEvents = shown.findIndex((one) => one.kind === 'events')
   const firstMemberships = shown.findIndex((one) => one.kind === 'memberships')
   const firstPasses = shown.findIndex((one) => one.kind === 'passes')

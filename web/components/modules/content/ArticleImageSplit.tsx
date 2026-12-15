@@ -35,6 +35,8 @@ type ArticleImageSplitProps = ArticleImageSplitContent & {
  * other below it, each with or without a message over it.
  * - Padding=no: they meet, edge to edge of the window, with square corners.
  * - Padding=yes: 16px at each side and 8px between them, with 4px corners.
+ * - W97 (WQ288): every blog post ends with one, Padding=no, of its previous and next posts. With two posts there is
+ *   only the other one: it is the left half and the right is empty (each half is 4 by 5, so one can't fill the row).
  */
 export function ArticleImageSplit({ sides, padding, theme, sectionId, reducedMotion }: ArticleImageSplitProps) {
   return (

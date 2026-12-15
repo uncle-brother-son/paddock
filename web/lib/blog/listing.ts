@@ -102,12 +102,15 @@ export const blogAddress = ({ category = null, sort = DEFAULT_SORT, page = 1 }: 
 
 export type BlogListing = { cards: ArticleCardView[]; count: number; page: number; pages: number; category: BlogCategoryOption | null; sort: BlogSort }
 
+/** Oldest first, by the moment each was published: the list's order, and a post's previous and next (lib/blog/neighbours.ts). */
+export const byPublished = (a: BlogPostCard, b: BlogPostCard): number => Date.parse(a.publishedAt) - Date.parse(b.publishedAt)
+
 /** One page of the blog: the category's posts by the moment each was published. */
 export function blogListing({ posts, categories, query }: { posts: BlogPostCard[]; categories: BlogCategoryOption[]; query: BlogQuery }): BlogListing {
   const category = categories.find((option) => option.slug === query.category) ?? null
   const inCategory = category ? posts.filter((post) => post.category?.id === category.id) : posts
   const direction = query.sort === 'oldest' ? 1 : -1
-  const sorted = [...inCategory].sort((a, b) => (Date.parse(a.publishedAt) - Date.parse(b.publishedAt)) * direction)
+  const sorted = [...inCategory].sort((a, b) => byPublished(a, b) * direction)
   const { items, ...place } = pageOf(sorted, query.page)
   return { cards: items.map(postCard), ...place, category, sort: query.sort }
 }

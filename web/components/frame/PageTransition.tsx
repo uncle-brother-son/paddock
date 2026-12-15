@@ -26,6 +26,10 @@ type RunningTransition = { ready: Promise<unknown>; finished: Promise<unknown>; 
 /** A Back or Forward step the site is animating: the browser's own restoring of the scroll, and the end of the step. */
 type HeldStep = { scroll: () => void; release: () => void }
 
+/** The browser's Navigation API, where it has one (TypeScript's own DOM types have none yet). */
+type Navigation = EventTarget & { currentEntry: { key: string } | null }
+const navigationOf = (win: Window): Navigation | undefined => (win as Window & { navigation?: Navigation }).navigation
+
 const runningTransition = (): RunningTransition | null => (document as Document & { activeViewTransition?: RunningTransition | null }).activeViewTransition ?? null
 
 /**
@@ -78,11 +82,57 @@ function scrollToTop(lenis: ReturnType<typeof useLenis>, then: () => void): () =
   return forget
 }
 
+/** How far down the window can go on the page as it now is. */
+const furthest = () => document.documentElement.scrollHeight - window.innerHeight
+
+/**
+ * W97: puts the window at a place on the page that is now there. Lenis is told to measure the page first: it learns a
+ * page's height a quarter of a second after it changes, and cuts a place further down than the height it knows (the
+ * last page's) to that page's foot.
+ */
+function putWindowAt(place: number, lenis: ReturnType<typeof useLenis>) {
+  if (lenis) {
+    lenis.resize()
+    lenis.scrollTo(place, { immediate: true, force: true })
+  } else window.scrollTo(0, place)
+}
+
+/** What a visitor does that takes the window over. */
+const TAKES_OVER = ['wheel', 'touchmove', 'pointerdown', 'keydown'] as const
+
+/**
+ * W97: Back or Forward to a page that is still too short to reach the place it was left at (an account list being read
+ * again): as the page grows the window goes as far towards that place as it can, and this ends once it is there, or as
+ * soon as the visitor does anything, so the window is never moved under them. The function it gives back ends it too.
+ */
+function returnAsPageGrows(place: number, page: Element, lenis: ReturnType<typeof useLenis>): () => void {
+  const grown = new ResizeObserver(() => {
+    if (!page.isConnected) return end()
+    const reach = Math.min(place, furthest())
+    // Either side of it: the browser keeps the footer in view as the page grows above it, and so goes past the place.
+    if (Math.abs(reach - window.scrollY) > 1) {
+      document.documentElement.style.setProperty(PAGE_IN_ABOVE, `${reach}px`)
+      putWindowAt(reach, lenis)
+    }
+    if (reach === place) end()
+  })
+  function end() {
+    grown.disconnect()
+    for (const type of TAKES_OVER) window.removeEventListener(type, end, true)
+  }
+  for (const type of TAKES_OVER) window.addEventListener(type, end, { capture: true, passive: true })
+  grown.observe(page)
+  return end
+}
+
 /**
  * What happens on arriving at a page by a navigation inside the site (never on the first load):
  * - a link: the new page starts at its top, with Lenis told so (it would otherwise glide on towards where it was
- *   heading on the old page). Back and Forward arrive where the browser puts them (W78a: for a step the site
- *   animates, the browser is asked to put the window there as the new page comes in), and only stop a glide;
+ *   heading on the old page);
+ * - Back and Forward: the page is where it was left (W97: the place is noted as each page is left, by its entry in the
+ *   history), and goes on to it as it grows when it arrives too short for it (`returnAsPageGrows`). An entry with no
+ *   place noted (a browser without the Navigation API) is where the browser puts it (W78a: for a step the site
+ *   animates, the browser is asked to put the window there as the new page comes in);
  * - a link to a place on the page (its address ends in #events): the page starts at its top all the same, and
  *   scrolls to that place once the page transition has ended (W75; WQ60);
  * - focus moves to the new page's h1 (or to main when it has none), without scrolling, so a keyboard or a screen
@@ -99,10 +149,14 @@ function usePageArrival(page: string) {
   const byHistory = useRef(false)
   // W78a (WQ68): the Back or Forward step now under way that the site animates itself, until its page has arrived.
   const step = useRef<HeldStep | null>(null)
-  // W78b (WQ52): forgets the scroll to the top of a page that arrived in place, while it is still under way.
+  // W78b (WQ52): forgets the scroll to the top of a page that arrived in place, while it is still under way; and (W97)
+  // a page's return to its place as it grows.
   const forgetScroll = useRef(NOTHING_TO_FORGET)
+  // W97: how far down the window was when each entry of the history was last left, by the entry's key.
+  const leftAt = useRef(new Map<string, number>())
 
   useEffect(() => {
+    const navigation = navigationOf(window)
     let endedByPress = false
     // W77: Back from the booking panel's own history step stays on the page (WQ64): no page arrives, so nothing is noted
     // for the next one that does.
@@ -115,6 +169,9 @@ function usePageArrival(page: string) {
       const stepEvent = event as Event & HistoryStepEvent
       // Next writes its own note on the entry it has arrived at (a `replace` of the same address): not a new step.
       if (stepEvent.navigationType === 'replace') return
+      // The entry being left is still the current one, and its page is still there.
+      const leaving = navigation?.currentEntry?.key
+      if (leaving) leftAt.current.set(leaving, window.scrollY)
       step.current?.release()
       step.current = null
       if (!animatesHistoryStep(stepEvent, arrived.current, window.matchMedia(REDUCED_MOTION).matches)) return
@@ -138,7 +195,6 @@ function usePageArrival(page: string) {
         window.dispatchEvent(replay)
       })
     }
-    const navigation = (window as Window & { navigation?: EventTarget }).navigation
     navigation?.addEventListener('navigate', holdStep)
     if (navigation) window.addEventListener('popstate', holdPopstate, true)
     const endTransition = () => {
@@ -188,15 +244,17 @@ function usePageArrival(page: string) {
     // by itself afterwards. Asked for every arrival, so what a link said is never left for a later page.
     const saidInPlace = takeArrivalInPlace(page)
     const inPlace = saidInPlace && !byHistory.current
-    const top = byHistory.current || inPlace ? window.scrollY : 0
+    // W97: where this entry was left; null for a link, and for an entry with no place noted.
+    const entry = navigationOf(window)?.currentEntry?.key
+    const place = byHistory.current && entry ? (leftAt.current.get(entry) ?? null) : null
+    const top = place !== null ? Math.min(place, furthest()) : byHistory.current || inPlace ? window.scrollY : 0
     document.documentElement.style.setProperty(PAGE_IN_ABOVE, `${top}px`)
     // W75 (WQ60): a link that names a place on the new page. Back and Forward keep the place the browser puts them.
     const placeId = byHistory.current ? null : hashId(window.location.hash)
     byHistory.current = false
-    if (lenis) lenis.scrollTo(top, { immediate: true, force: true })
-    else if (top === 0) window.scrollTo(0, 0)
-    const place = placeId ? document.getElementById(placeId) : null
-    if (place) scrollToPlace(place, lenis)
+    putWindowAt(top, lenis)
+    const named = placeId ? document.getElementById(placeId) : null
+    if (named) scrollToPlace(named, lenis)
     // W90c5 (WQ167): the window is where this page will be seen: an info menu kept from the last page stays kept only
     // if this page's is in the window.
     settleKeptAcrossPages()
@@ -212,7 +270,10 @@ function usePageArrival(page: string) {
     // An earlier page's scroll to its top, still under way, is that page's: this one starts afresh.
     forgetScroll.current()
     // WQ52: the page that came in place scrolls to its top, and only then does focus go to its heading (the product's name).
-    forgetScroll.current = inPlace ? scrollToTop(lenis, toHeading) : NOTHING_TO_FORGET
+    const arriving = main?.closest('[data-page-transition]')
+    if (inPlace) forgetScroll.current = scrollToTop(lenis, toHeading)
+    else if (place !== null && place > top && arriving) forgetScroll.current = returnAsPageGrows(place, arriving, lenis)
+    else forgetScroll.current = NOTHING_TO_FORGET
     if (!inPlace) toHeading()
   }, [page, lenis])
 }

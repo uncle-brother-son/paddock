@@ -209,7 +209,9 @@ export function settleKeptAcrossPages(): void {
 //     page as it always does, and React animates it as it does a link's;
 //   - the browser puts the window where that entry was left straight after `popstate`, which would move the page
 //     still on screen. So the step is intercepted with its scrolling kept back (`scroll: 'manual'`), and the browser
-//     is asked to do it (`NavigateEvent.scroll()`: its own restoring, to its own place) once the new page is in.
+//     is asked to do it (`NavigateEvent.scroll()`: its own restoring, to its own place) once the new page is in. W97:
+//     the site also notes the place itself as each entry is left, and puts the window there: the browser's restoring
+//     comes at a moment of its own, and can't reach a place further down than the page is tall when it arrives.
 // A browser without the Navigation API, reduced motion, and a step the browser animated itself (a phone's swipe:
 // `hasUAVisualTransition`) are left exactly as the browser and React do them: at once.
 

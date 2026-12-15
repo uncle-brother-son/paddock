@@ -150,9 +150,10 @@ describe('what is animated, and when', () => {
 
     it('the step is intercepted with its scrolling and focus kept back, and only where the browser has the Navigation API', () => {
       expect(component).toContain("stepEvent.intercept({ scroll: 'manual', focusReset: 'manual', handler: () => arrival })")
-      expect(component).toMatch(/const navigation = \(window as Window & \{ navigation\?: EventTarget \}\)\.navigation\s+navigation\?\.addEventListener\('navigate', holdStep\)\s+if \(navigation\) window\.addEventListener\('popstate', holdPopstate, true\)/)
+      expect(component).toContain('const navigation = navigationOf(window)')
+      expect(component).toMatch(/navigation\?\.addEventListener\('navigate', holdStep\)\s+if \(navigation\) window\.addEventListener\('popstate', holdPopstate, true\)/)
       // Next's own note on the entry it arrived at is not a new step.
-      expect(component).toMatch(/if \(stepEvent\.navigationType === 'replace'\) return\s+step\.current\?\.release\(\)/)
+      expect(component).toMatch(/if \(stepEvent\.navigationType === 'replace'\) return\s+[\s\S]*?step\.current\?\.release\(\)/)
     })
 
     it('its popstate is kept from Next and given to it again in a task of its own, with the same state', () => {
@@ -160,13 +161,22 @@ describe('what is animated, and when', () => {
     })
 
     it('the browser restores the scroll itself once the new page is in, before the place is read, and the step is over', () => {
-      expect(component).toMatch(/const held = step\.current\s+step\.current = null\s+if \(held && byHistory\.current\) \{\s+try \{\s+held\.scroll\(\)\s+\} catch \{[\s\S]*?\}\s+\}\s+held\?\.release\(\)\s+[\s\S]*?const top = byHistory\.current \|\| inPlace \? window\.scrollY : 0/)
+      expect(component).toMatch(/const held = step\.current\s+step\.current = null\s+if \(held && byHistory\.current\) \{\s+try \{\s+held\.scroll\(\)\s+\} catch \{[\s\S]*?\}\s+\}\s+held\?\.release\(\)\s+[\s\S]*?byHistory\.current \|\| inPlace \? window\.scrollY : 0/)
+    })
+
+    // W97: until then Lenis cut the place down to the last page's height, and Back came to rest near the top. What it
+    // does is watched in components/frame/PageReturns.stories.tsx (Frame/Back to a page).
+    it('W97: the place of each entry is noted as it is left, by its key, and the window is put there on coming back', () => {
+      expect(component).toMatch(/if \(stepEvent\.navigationType === 'replace'\) return\s+(?:\/\/[^\n]*\s+)+const leaving = navigation\?\.currentEntry\?\.key\s+if \(leaving\) leftAt\.current\.set\(leaving, window\.scrollY\)/)
+      expect(component).toContain('const place = byHistory.current && entry ? (leftAt.current.get(entry) ?? null) : null')
+      // Lenis measures the new page before it is given a place on it.
+      expect(component).toMatch(/lenis\.resize\(\)\s+lenis\.scrollTo\(place, \{ immediate: true, force: true \}\)/)
     })
   })
 
   it('on arriving: the top of the new page (Lenis told), and focus on its h1, or main', () => {
-    expect(component).toContain('const top = byHistory.current || inPlace ? window.scrollY : 0')
-    expect(component).toContain('lenis.scrollTo(top, { immediate: true, force: true })')
+    expect(component).toContain('const top = place !== null ? Math.min(place, furthest()) : byHistory.current || inPlace ? window.scrollY : 0')
+    expect(component).toMatch(/byHistory\.current = false\s+putWindowAt\(top, lenis\)/)
     expect(component).toContain('const toHeading = () => (heading ?? main)?.focus({ preventScroll: true })')
     expect(component).toMatch(/if \(!inPlace\) toHeading\(\)\n  \}, \[page, lenis\]\)/)
   })
@@ -176,8 +186,8 @@ describe('what is animated, and when', () => {
   // (briefs/W78b-logs/tools/swatch-scroll.cjs in the staff app's repo).
   it('WQ52: a page that arrives in place stays where the window is, scrolls to its top by itself, and only then gives its heading focus', () => {
     // Asked for every arrival, so it is never left for a later page; Back and Forward never arrive in place.
-    expect(component).toMatch(/const saidInPlace = takeArrivalInPlace\(page\)\s+const inPlace = saidInPlace && !byHistory\.current\s+const top = byHistory\.current \|\| inPlace \? window\.scrollY : 0/)
-    expect(component).toMatch(/forgetScroll\.current\(\)\s+\/\/[^\n]*\n\s+forgetScroll\.current = inPlace \? scrollToTop\(lenis, toHeading\) : NOTHING_TO_FORGET/)
+    expect(component).toMatch(/const saidInPlace = takeArrivalInPlace\(page\)\s+const inPlace = saidInPlace && !byHistory\.current\s/)
+    expect(component).toMatch(/forgetScroll\.current\(\)\s+\/\/[^\n]*\n[^\n]*\n\s+if \(inPlace\) forgetScroll\.current = scrollToTop\(lenis, toHeading\)/)
     // Lenis takes the long duration and the smooth curve from the tokens, and says when it has arrived; a wheel or a
     // touch that takes the scroll over ends it too. With reduced motion (no Lenis) it jumps, and focus goes at once.
     expect(component).toContain('lenis.scrollTo(0, { duration: DURATION_LONG, easing: EASE_SMOOTH, force: true, onComplete: end })')
@@ -190,7 +200,7 @@ describe('what is animated, and when', () => {
   it('WQ60: a link that names a place on the new page scrolls there after the page transition, smoothly with Lenis; Back and Forward never', () => {
     expect([hashId('#events'), hashId('events'), hashId('#caf%C3%A9'), hashId(''), hashId('#'), hashId('#%E0%A4%A')]).toEqual(['events', 'events', 'café', null, null, null])
     // The place is read before the page is put at its top, and never for Back or Forward.
-    expect(component).toMatch(/const placeId = byHistory\.current \? null : hashId\(window\.location\.hash\)\s+byHistory\.current = false\s+if \(lenis\) lenis\.scrollTo\(top, \{ immediate: true, force: true \}\)\s+else if \(top === 0\) window\.scrollTo\(0, 0\)\s+const place = placeId \? document\.getElementById\(placeId\) : null\s+if \(place\) scrollToPlace\(place, lenis\)/)
+    expect(component).toMatch(/const placeId = byHistory\.current \? null : hashId\(window\.location\.hash\)\s+byHistory\.current = false\s+putWindowAt\(top, lenis\)\s+const named = placeId \? document\.getElementById\(placeId\) : null\s+if \(named\) scrollToPlace\(named, lenis\)/)
     // After the transition, whether it ended by itself or was cut short; with no transition, at once.
     expect(component).toMatch(/const running = runningTransition\(\)\s+if \(running\) running\.finished\.then\(go, go\)\s+else go\(\)/)
     // Lenis takes the long duration and the smooth curve from the tokens; with reduced motion (no Lenis) it jumps.
@@ -229,7 +239,7 @@ describe('the movement, in the stylesheet', () => {
   it('WQ68: what of the page coming lies above the window is not drawn while it moves; a link arrives with none', () => {
     expect(PAGE_IN_ABOVE).toBe('--page-in-above')
     // Written once the browser has put the window where the entry was left, and before the new page is pictured.
-    expect(read('components/frame/PageTransition.tsx')).toMatch(/held\?\.release\(\)\s+[\s\S]*?const top = byHistory\.current \|\| inPlace \? window\.scrollY : 0\s+document\.documentElement\.style\.setProperty\(PAGE_IN_ABOVE, `\$\{top\}px`\)/)
+    expect(read('components/frame/PageTransition.tsx')).toMatch(/held\?\.release\(\)\s+[\s\S]*?const top = [^\n]*byHistory\.current \|\| inPlace \? window\.scrollY : 0\s+document\.documentElement\.style\.setProperty\(PAGE_IN_ABOVE, `\$\{top\}px`\)/)
   })
 
   // W74d (WQ57): each page's background stays solid and still. Watched in a browser: the Frame / Page transition
@@ -436,7 +446,7 @@ describe('the movement, in the stylesheet', () => {
       // After the window has been put where this page is seen (a link's top; where Back or Forward left it), in the
       // same moment, which is before the browser pictures the new page.
       const arrival = read('components/frame/PageTransition.tsx')
-      expect(arrival).toMatch(/if \(lenis\) lenis\.scrollTo\(top, \{ immediate: true, force: true \}\)\s+else if \(top === 0\) window\.scrollTo\(0, 0\)\s+const place = placeId \? document\.getElementById\(placeId\) : null\s+if \(place\) scrollToPlace\(place, lenis\)\s+\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*settleKeptAcrossPages\(\)/)
+      expect(arrival).toMatch(/putWindowAt\(top, lenis\)\s+const named = placeId \? document\.getElementById\(placeId\) : null\s+if \(named\) scrollToPlace\(named, lenis\)\s+\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*settleKeptAcrossPages\(\)/)
       expect(arrival.match(/settleKeptAcrossPages\(/g)).toHaveLength(1)
     })
 

@@ -69,7 +69,8 @@ export type MediaMessage = { heading: string | null; text: string | null; button
 
 export type ArticleImageSide = { media: ModulePicture; message: MediaMessage | null }
 
-export type ArticleImageSplitContent = SectionSettings & { sides: [ArticleImageSide, ArticleImageSide]; padding: boolean }
+/** An editor's module always has both sides. One alone is the foot of a post when there are two posts (lib/blog/neighbours.ts). */
+export type ArticleImageSplitContent = SectionSettings & { sides: [ArticleImageSide, ArticleImageSide] | [ArticleImageSide]; padding: boolean }
 
 function splitSide(side: SplitSide | null): ArticleImageSide | null {
   if (!side?.media) return null

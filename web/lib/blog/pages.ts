@@ -18,12 +18,17 @@ export const readBlogSettings = cache(async (): Promise<BlogSettings | null> => 
   return readSanity('blogSettings')
 })
 
+/** Every published post as its card needs it: the blog's list, and what a post's previous and next are found in (W97). */
+export const readBlogPosts = cache(async (): Promise<BlogPostCard[]> => {
+  await connection()
+  return readSanity('blogPosts')
+})
+
 export type Blog = { settings: BlogSettings | null; posts: BlogPostCard[]; categories: BlogCategoryOption[] }
 
 /** The whole blog: its settings, every post as its card needs it, and the categories that hold one. */
 export const readBlog = cache(async (): Promise<Blog> => {
-  await connection()
-  const [posts, settings] = await Promise.all([readSanity('blogPosts'), readBlogSettings()])
+  const [posts, settings] = await Promise.all([readBlogPosts(), readBlogSettings()])
   return { settings, posts, categories: blogCategories(posts) }
 })
 

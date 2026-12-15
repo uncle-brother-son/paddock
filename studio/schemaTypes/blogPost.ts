@@ -67,7 +67,7 @@ export const blogPost = defineType({
       name: 'modules',
       title: 'Modules',
       type: 'array',
-      description: 'The post, top to bottom. An empty Article Header shows the title, category and date above',
+      description: 'The post, top to bottom. An empty Article Header shows the title, category and date above. The site adds the previous and next posts at the end, so no Article Image Split is needed for them',
       of: PAGE_MODULES,
     }),
     defineField({ name: 'seo', title: 'SEO', type: 'seo' }),

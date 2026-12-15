@@ -28,6 +28,8 @@ export const articleImageSplit = defineType({
   title: 'Article Image Split',
   type: 'object',
   icon: InlineElementIcon,
+  // W97 (WQ288): the site draws those itself (web/lib/blog/neighbours.ts).
+  description: 'Two pictures or videos side by side, each with a message if you like. Not needed at the end of a blog post: every post already ends with the previous and next posts',
   fieldsets: [sectionFieldset],
   fields: [
     defineField({ name: 'left', title: 'Left', type: 'splitSide', description: 'On a phone, the first one' }),
