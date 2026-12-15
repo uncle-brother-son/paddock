@@ -29,6 +29,8 @@
 //
 // W92lmn: the order of a change its customer paid for online says what their store credit and gift card paid too
 // (CHANGE_STORE_CREDIT_SQL), though the order itself holds the card's money alone.
+//
+// W94b (WQ263): and the VAT included in it, for the receipt (`totals.vatIncluded`: ORDER_VATABLE_PENCE_SQL, then vat.ts).
 import 'server-only'
 import type { OrderView, OrderViewOutput } from '@/contracts'
 import type { Queryable } from '@/server/db'
@@ -39,6 +41,7 @@ import { eventRevisionSql } from '@/server/rules/email/sql'
 import { EXTRA_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
 import { londonIso } from '@/server/rules/shop/events'
 import { LONDON_NOW_SQL, LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
+import { vatIncluded } from './vat'
 import { ORDER_VIEW_WORDS } from './website-words'
 
 /** Who is reading: the signed-in customer (their own orders only), or a guest whose link token the route checked. */
@@ -77,6 +80,17 @@ export const CHANGE_STORE_CREDIT_SQL = changePaidSql("(f.snapshot->>'store_credi
 export const CHANGE_GIFT_CARD_SQL = changePaidSql("(f.snapshot->'gift_card'->>'amount')::numeric")
 
 /**
+ * W94b (WQ263): what the order (`o`) charged for what carries VAT, in whole pence, from a `sums` holding the gift cards
+ * it sold and a change's store credit and gift card: every line and its postage after the discount (the subtotal less
+ * the discount, plus the postage, as the receipt shows them), less the gift cards sold (no VAT until one is spent; a
+ * promo code never takes anything off one, so the discount is all on lines that carry VAT). What paid it (a card, store
+ * credit, a gift card spent) changes nothing, and nor does a refund since: the order's own figures are as at the sale.
+ * A place on a credit is a line of £0.00, so it adds nothing. The VAT in it is `vatIncluded`'s (vat.ts), on the whole.
+ */
+const ORDER_VATABLE_PENCE_SQL =
+  '(GREATEST(o.order_total + sums.change_store_credit + sums.change_gift_card - COALESCE(o.discount_amount, 0) - sums.gift_cards_sold, 0) * 100)::int'
+
+/**
  * W92b: whether the order `orderId` made the booking `bookingId` (SQL expressions): it has the booking's first booking
  * line, as the account's booking payments count a booking's credits (WQ197). A later order with a booking line for it
  * paid towards it (at the Paddock: Add Guest, a payment taken by card, a move to a dearer session).
@@ -111,7 +125,8 @@ sums AS (
     ${ORDER_STORE_CREDIT_TAKEN_SQL} AS store_credit,
     ${ORDER_GIFT_CARDS_TAKEN_SQL} AS gift_cards,
     ${CHANGE_STORE_CREDIT_SQL} AS change_store_credit,
-    ${CHANGE_GIFT_CARD_SQL} AS change_gift_card
+    ${CHANGE_GIFT_CARD_SQL} AS change_gift_card,
+    COALESCE((SELECT sum(l.line_total) FROM order_line_items l WHERE l.order_id = o.id AND l.item_type = 'gift_card'), 0)::numeric(10,2) AS gift_cards_sold
   FROM o
 )
 SELECT o.id, 'PAD-' || o.order_number AS order_number, o.payment_status, ${utcIso('o.created_at')} AS placed_at,
@@ -121,6 +136,7 @@ SELECT o.id, 'PAD-' || o.order_number AS order_number, o.payment_status, ${utcIs
        CASE WHEN sums.has_postage THEN sums.postage::text END AS postage,
        (sums.store_credit + sums.change_store_credit)::numeric(10,2)::text AS store_credit,
        ${ORDER_TOTAL_PAID_SQL}::text AS total_paid,
+       ${ORDER_VATABLE_PENCE_SQL} AS vatable_pence,
        (SELECT a.details->'postage'->>'method' FROM audit_log a
          WHERE a.action = 'order.create' AND a.entity_type = 'order' AND a.entity_id = o.id::text
          ORDER BY a.at LIMIT 1) AS postage_method,
@@ -150,6 +166,8 @@ interface OrderRow {
   postage: string | null
   store_credit: string
   total_paid: string
+  /** W94b: ORDER_VATABLE_PENCE_SQL. */
+  vatable_pence: number
   postage_method: string | null
   channel: 'online' | 'paddock'
   paid_by: 'card' | 'cash' | null
@@ -546,6 +564,7 @@ export async function readOrderView(db: Queryable, orderId: string, viewer: Orde
       storeCredit: row.store_credit,
       giftCards: giftCardsUsed.map((used) => ({ last4: used.last4, amount: used.amount })),
       totalPaid: row.total_paid,
+      vatIncluded: vatIncluded(row.vatable_pence),
     },
     card,
   }

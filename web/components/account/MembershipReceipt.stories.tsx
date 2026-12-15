@@ -82,7 +82,9 @@ export const Renewal: Story = {
     await expect(cells(receipt, 'data-receipt-totals')).toEqual(['Total paid', '£45'])
     await expect(receipt.querySelector('[data-receipt-paid-by]')?.textContent).toBe('Paid by Visa •••• 4242')
     await expect(within(receipt).queryByText(/refunded/)).toBeNull()
-    await expect(within(receipt).queryByText(/VAT/)).toBeNull()
+    // W94b (WQ258, WQ263): a full VAT receipt, as the order's: the VAT number under the address, the VAT under the total.
+    await expect(within(receipt).getByText('VAT no. GB510107360')).toBeVisible()
+    await expect(receipt.querySelector('[data-receipt-vat]')?.textContent).toBe('Includes VAT at 20%: £7.50')
     // The order receipt's column: no wider than 692, in the middle of the page.
     const column = receipt.firstElementChild as HTMLElement
     await expect(Math.round(box(column).width)).toBe(692)
@@ -112,6 +114,8 @@ export const PlanChangeRefunded: Story = {
     await expect(within(receipt).getByText('20 November 2026 to 12 December 2026')).toBeVisible()
     await expect(cells(receipt, 'data-receipt-line')).toEqual(['Plan change', '£14'])
     await expect(cells(receipt, 'data-receipt-totals')).toEqual(['Total paid', '£14'])
+    // W94b: the VAT as at the payment, refunded since or not.
+    await expect(receipt.querySelector('[data-receipt-vat]')?.textContent).toBe('Includes VAT at 20%: £2.33')
     await expect(within(receipt).getByText('This payment has since been refunded.')).toBeVisible()
   },
 }

@@ -6330,3 +6330,32 @@ Down), `lib/email/sign-in-code.test.ts`, `lib/email/reset-password.test.ts`, `or
 `components/checkout/Confirmation.stories.tsx` (`ClosedAccount`), `components/ui/form-controls/FieldRing.stories.tsx`,
 `components/components/feedback/Toast.stories.tsx`, `components/modules/account/AccountNav.stories.tsx` and the account pages'
 own (`components/account/*.stories.tsx`).
+
+## VAT on the receipts (W94b; WQ258, WQ258a, WQ263)
+
+Both receipts (an order's, and a membership payment's from W94a) are full VAT receipts: the club's VAT number under its address
+("VAT no. GB510107360") and, under the total, the VAT included ("Includes VAT at 20%: £7.50"). The number and the rate are
+constants in `lib/vat.ts`, the one place both the receipts' words and the Worker read them (not a setting: a change there changes
+every receipt, past sales' included). Every price includes VAT at 20%; a gift card sold carries none (it is due when the card is
+spent). Nothing is written and nothing moves: two reads gained a figure, so there is no switch and no migration.
+
+**The figure is the Worker's** (the site makes no sum): `vatIncluded` on the order read's totals (`contracts/order-view.ts`) and on
+the membership receipt (`contracts/membership-payments.ts`), null when nothing on it carries VAT. One helper works it out for both,
+`orders/vat.ts`: amount × rate / (100 + rate), a sixth at 20%, in whole pence, to the penny, half up, once on the receipt's whole
+VAT-able amount (never line by line, which can differ by a penny). An order's VAT-able amount is Postgres's sum
+(`ORDER_VATABLE_PENCE_SQL` in `orders/order-view.ts`): its lines and postage after the discount, plus what a change paid online took
+in store credit or a gift card (as the subtotal counts it), less the gift cards it sold (a promo code never discounts one). A
+membership payment's is Stripe's `total` for the invoice (after any discount, before the customer's Stripe balance paid any of it).
+
+**What doesn't change it.** How it was paid (a card, store credit, a gift card spent, the Stripe balance); a refund since (the
+receipt shows VAT as at the sale, and its refund line says so as before: no credit notes); a place paid with a membership or pass
+credit has no price on that receipt, so it adds nothing (its VAT was on the membership or the pass). A receipt with nothing
+VAT-able (a gift card alone, places on credits alone) says "No VAT on this receipt". The confirmation page, the account's order
+page and the emails don't show it.
+
+Tests: `orders/vat.test.ts` (the helper: half up, whole pence), `orders/order-vat.test.ts` (on the live schema, each figure checked by
+hand: a plain booking, a discounted order, a gift card with other things, a gift card alone, rounding on the whole, store credit and
+a gift card spent, credit places, a part refund), `customer/membership-payments.test.ts` (each receipt's VAT; the Stripe balance
+paying part), `customer/booking-changes-add.test.ts` (a change paid online in parts), `lib/confirmation/confirmation.test.ts` and
+`lib/account/membership-payments.test.ts` (the words), and the stories `components/checkout/Receipt.stories.tsx` and
+`components/account/MembershipReceipt.stories.tsx`.

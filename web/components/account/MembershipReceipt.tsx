@@ -2,7 +2,7 @@
 
 import { useRef } from 'react'
 
-import { ReceiptFigure, ReceiptLine, ReceiptPaidBy, ReceiptPresses, ReceiptSheet, ReceiptState, ReceiptTop, ReceiptTotal } from '@/components/checkout/ReceiptParts'
+import { ReceiptFigure, ReceiptLine, ReceiptPaidBy, ReceiptPresses, ReceiptSheet, ReceiptState, ReceiptTop, ReceiptTotal, ReceiptTotals } from '@/components/checkout/ReceiptParts'
 import { BackLink } from '@/components/ui/navigation/BackLink'
 import { ACCOUNT_ASKS, type AccountAsks } from '@/lib/account/api'
 import { membershipReceiptView } from '@/lib/account/membership-payments'
@@ -19,8 +19,9 @@ import { useAccountRead } from './useAccountRead'
  * it is the order's receipt (components/checkout/Receipt.tsx), from the same parts, on a page of its own (AccountShell
  * draws no menu beside it: `isReceiptPage`), in Light: the club and its address, "Receipt", its number (Stripe's invoice
  * number, as Stripe's own emails give it) with the day it was taken, who it was for, one line (the plan, the time it paid
- * for, what it was with its figure), "Total paid", how it was paid, and whether it has gone back since. No VAT line: the
- * order's receipt has none. On paper only the receipt is there.
+ * for, what it was with its figure), "Total paid", how it was paid, and whether it has gone back since. W94b (WQ263): with
+ * the order receipt's VAT number and VAT line (the Worker's figure, on what the invoice charged). On paper only the
+ * receipt is there.
  *
  * Only the signed-in customer's own: anyone else's, a number that is no payment's, a failed try and a closed account's are
  * "not found", in the Worker's words. Not drawn: that, Stripe not answering (Try again), and the read, as the account's
@@ -55,9 +56,9 @@ export function MembershipReceipt({
           </div>
 
           <div className="flex flex-col gap-32 break-inside-avoid">
-            <dl data-receipt-totals="" className="flex flex-col gap-8">
+            <ReceiptTotals vat={view.vat}>
               <ReceiptTotal label={view.total.label} value={view.total.value} />
-            </dl>
+            </ReceiptTotals>
             <ReceiptPaidBy paidBy={view.paidBy} refundNote={view.refundNote} />
           </div>
 

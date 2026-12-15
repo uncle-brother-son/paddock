@@ -259,6 +259,13 @@ export const orderViewTotalsSchema = z.strictObject({
   giftCards: z.array(z.strictObject({ last4: z.string(), amount: money })),
   /** What the card (or wallet) paid: "Total paid (Visa •••• 1234)". */
   totalPaid: money,
+  /**
+   * W94b (WQ263): the VAT included in what the order charged for what it sold, as at the sale (a refund since changes
+   * nothing): a sixth (20%, lib/vat.ts) of its lines and postage after the discount, the gift cards it sold left out
+   * (VAT is due when one is spent). How it was paid changes nothing. Null when nothing on it carries VAT (only gift
+   * cards sold, or places on credits alone: their VAT was on the membership or the pass). The receipt shows it.
+   */
+  vatIncluded: money.nullable(),
 })
 
 export const orderViewSchema = z.strictObject({

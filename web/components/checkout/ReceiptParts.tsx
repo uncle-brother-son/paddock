@@ -44,6 +44,7 @@ export function ReceiptSheet({ children }: { children: ReactNode }) {
 /**
  * The top: the club and its address, "Receipt", its reference ("Order number: PAD-10482") with its date, and who it was for.
  * W92z2 (N-closed-order-link): no email line for an order whose customer has closed their account (the read gives none).
+ * W94b (WQ258a): the club's VAT number under its address, as the address is written (not drawn: Figma draws no receipt).
  */
 export function ReceiptTop({ reference, date, firstName, email }: { reference: string; date: string | null; firstName: string | null; email: string | null }) {
   return (
@@ -51,6 +52,9 @@ export function ReceiptTop({ reference, date, firstName, email }: { reference: s
       <div className="flex flex-col gap-8">
         <p className="text-label-12 text-text-primary">{COPY.club}</p>
         <p className="text-copy-12 text-text-muted-primary">{CLUB_ADDRESS}</p>
+        <p data-receipt-vat-number="" className="text-copy-12 text-text-muted-primary">
+          {COPY.vatNumber}
+        </p>
       </div>
       <h1 className="text-h1 text-text-primary">{COPY.receipt}</h1>
       <div className="flex flex-col gap-8">
@@ -82,6 +86,23 @@ export function ReceiptTotal({ label, value }: { label: string; value: string })
     <div className="mt-4 flex items-start gap-8">
       <dt className="min-w-0 flex-1 text-copy-14 text-text-primary">{label}</dt>
       <dd className="shrink-0 text-copy-14 whitespace-nowrap text-text-primary">{value}</dd>
+    </div>
+  )
+}
+
+/**
+ * W94b (WQ263): the totals (`children`: their figures, the total last) and, 8px under the total, the VAT line
+ * ("Includes VAT at 20%: £7.50", or "No VAT on this receipt"), muted as the address is (not drawn: Figma draws no receipt).
+ */
+export function ReceiptTotals({ vat, children }: { vat: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-8">
+      <dl data-receipt-totals="" className="flex flex-col gap-8">
+        {children}
+      </dl>
+      <p data-receipt-vat="" className="text-copy-12 text-text-muted-primary">
+        {vat}
+      </p>
     </div>
   )
 }

@@ -35,6 +35,8 @@ export const RENEWAL_RECEIPT: MembershipReceiptOutput = {
   card: VISA,
   refund: 'none',
   customer: { firstName: 'Bob', email: 'bob@gmail.com' },
+  // W94b (WQ263): the Worker's VAT, £45.00 / 6.
+  vatIncluded: '7.50',
 }
 
 /** The plan change on 20 November, refunded in full since: the rest of the month it paid for. */
@@ -46,6 +48,7 @@ export const PLAN_CHANGE_RECEIPT: MembershipReceiptOutput = {
   period: { from: '2026-11-20', until: '2026-12-12' },
   amount: '14.00',
   refund: 'full',
+  vatIncluded: '2.33',
 }
 
 /** A yearly renewal on Apple Pay, part refunded since. */
@@ -58,4 +61,5 @@ export const YEARLY_RECEIPT: MembershipReceiptOutput = {
   amount: '540.00',
   card: { brand: 'mastercard', last4: '4444', wallet: 'apple_pay' },
   refund: 'part',
+  vatIncluded: '90.00',
 }

@@ -36,6 +36,7 @@ import type { Queryable } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import { londonDateOfSeconds } from '@/server/rules/memberships/payment-date'
 import { ORDER_PAID_BY_CARD_SQL } from '@/server/rules/orders/order-view'
+import { vatIncluded } from '@/server/rules/orders/vat'
 import type { StripeClient } from '@/server/stripe/client'
 import { sendOptions, stripeTiming, type StripeTiming } from '@/server/stripe/deadline'
 import { CUSTOMER_MEMBERSHIP_WORDS as WORDS } from './membership-words'
@@ -320,5 +321,8 @@ export async function readMembershipReceipt(db: Queryable, customerId: string, n
     card: taken.card,
     refund: refundOf(taken.refunded, invoice.amount_paid),
     customer: { firstName: row.first_name, email: row.email },
+    // W94b (WQ263): on what the invoice charged (its total, after any discount, before the customer's Stripe balance
+    // paid any of it), as at the payment.
+    vatIncluded: vatIncluded(invoice.total),
   }
 }

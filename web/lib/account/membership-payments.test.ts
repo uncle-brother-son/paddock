@@ -53,14 +53,16 @@ describe('W94a: a membership payment’s receipt', () => {
       meta: '12 November 2026 to 12 December 2026',
       row: { label: 'Monthly renewal', value: '£45' },
       total: { label: 'Total paid', value: '£45' },
+      // W94b (WQ263): the Worker's figure, £45.00 / 6.
+      vat: 'Includes VAT at 20%: £7.50',
       paidBy: 'Paid by Visa •••• 4242',
       refundNote: null,
     })
   })
 
-  it('a plan change refunded since; a yearly renewal on Apple Pay, part refunded since', () => {
-    expect(membershipReceiptView(PLAN_CHANGE_RECEIPT)).toMatchObject({ meta: '20 November 2026 to 12 December 2026', row: { label: 'Plan change', value: '£14' }, total: { value: '£14' }, refundNote: 'This payment has since been refunded.' })
-    expect(membershipReceiptView(YEARLY_RECEIPT)).toMatchObject({ title: 'All-Access', row: { label: 'Yearly renewal', value: '£540' }, paidBy: 'Paid by Apple Pay', refundNote: 'Part of this payment has since been refunded.' })
+  it('a plan change refunded since; a yearly renewal on Apple Pay, part refunded since (W94b: each with its VAT as at the payment, £14.00 / 6 and £540.00 / 6)', () => {
+    expect(membershipReceiptView(PLAN_CHANGE_RECEIPT)).toMatchObject({ meta: '20 November 2026 to 12 December 2026', row: { label: 'Plan change', value: '£14' }, total: { value: '£14' }, vat: 'Includes VAT at 20%: £2.33', refundNote: 'This payment has since been refunded.' })
+    expect(membershipReceiptView(YEARLY_RECEIPT)).toMatchObject({ title: 'All-Access', row: { label: 'Yearly renewal', value: '£540' }, vat: 'Includes VAT at 20%: £90', paidBy: 'Paid by Apple Pay', refundNote: 'Part of this payment has since been refunded.' })
   })
 
   it('a first payment Stripe took, with no card’s details and no period read; a renewal of a plan with no billing kept', () => {

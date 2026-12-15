@@ -49,7 +49,9 @@ const GIFT: OrderView['giftCards'][number] = { amount: '60.00', format: 'digital
 const POSTED: OrderView['delivery'] = { method: 'standard', address: { name: 'Bob Test', line1: '12 Market Street', line2: null, city: 'Hebden Bridge', postcode: 'HX7 6AA', country: 'GB' } }
 const VISA: OrderView['card'] = { brand: 'visa', last4: '1234', wallet: null }
 
-const NO_TOTALS: OrderView['totals'] = { subtotal: '0.00', discount: '0.00', promoCode: null, postage: null, sessionCredits: 0, addOnCredits: 0, storeCredit: '0.00', giftCards: [], totalPaid: '0.00' }
+// W94b (WQ263): each sample's VAT is the Worker's rule worked by hand: a sixth of the subtotal less the discount, plus
+// postage, less the gift cards sold, half up to the penny.
+const NO_TOTALS: OrderView['totals'] = { subtotal: '0.00', discount: '0.00', promoCode: null, postage: null, sessionCredits: 0, addOnCredits: 0, storeCredit: '0.00', giftCards: [], totalPaid: '0.00', vatIncluded: null }
 
 const ORDER: OrderView = {
   placedAt: '2026-11-01T10:15:00Z',
@@ -82,7 +84,8 @@ export const GUEST_ORDER: OrderViewOutput = confirmed({
   products: [TEE],
   giftCards: [GIFT],
   delivery: POSTED,
-  totals: { ...NO_TOTALS, subtotal: '188.00', postage: { method: 'standard', amount: '5.00' }, totalPaid: '193.00' },
+  // VAT: (£188 + £5 − the £60 gift card) / 6 = £133 / 6 = £22.1666… → £22.17.
+  totals: { ...NO_TOTALS, subtotal: '188.00', postage: { method: 'standard', amount: '5.00' }, totalPaid: '193.00', vatIncluded: '22.17' },
 })
 
 /** Figma "Member with new membership" (988:6527; phone 1177:19346): the session's own place is paid with the new membership's credit. */
@@ -106,7 +109,8 @@ export const MEMBER_ORDER: OrderViewOutput = confirmed({
     },
   ],
   bookings: [{ ...CONTRAST, seats: [{ ...CONTRAST.seats[0]!, price: '0.00', paidBy: 'membership_credit' }, CONTRAST.seats[1]!] }],
-  totals: { ...NO_TOTALS, subtotal: '63.00', sessionCredits: 1, storeCredit: '12.00', totalPaid: '51.00' },
+  // VAT: £63 / 6 = £10.50 (the store credit that paid £12 of it changes nothing; the credit place adds nothing).
+  totals: { ...NO_TOTALS, subtotal: '63.00', sessionCredits: 1, storeCredit: '12.00', totalPaid: '51.00', vatIncluded: '10.50' },
 })
 
 /** Not drawn: products and a gift card alone (nobody is booked in), collected from the club, part paid by a gift card and a code. */
@@ -115,16 +119,25 @@ export const MERCH_ORDER: OrderViewOutput = confirmed({
   products: [TEE, { ...TEE, name: 'The Paddock Cap', sanityProductId: 'cap-moss', size: null, quantity: 2, price: '50.00', fulfilled: true }],
   giftCards: [{ ...GIFT, format: 'physical', sentBy: 'collect', recipientName: null, recipientEmail: null, withMessage: false, giftCardId: 'gift-card-3', resend: false }],
   delivery: { method: 'collect', address: null },
-  totals: { ...NO_TOTALS, subtotal: '155.00', discount: '15.50', promoCode: 'WELCOME10', giftCards: [{ last4: '7K2M', amount: '20.00' }], totalPaid: '119.50' },
+  // VAT: (£155 − £15.50 − the £60 gift card) / 6 = £79.50 / 6 = £13.25.
+  totals: { ...NO_TOTALS, subtotal: '155.00', discount: '15.50', promoCode: 'WELCOME10', giftCards: [{ last4: '7K2M', amount: '20.00' }], totalPaid: '119.50', vatIncluded: '13.25' },
 })
 
 /** Not drawn: a session pass alone, paid in full by store credit (no card took anything). */
 export const PASS_ORDER: OrderViewOutput = confirmed({
   ...ORDER,
   passes: [{ name: 'Core - 5 Session Pass', level: 'core', sanityPassTypeId: 'pass-core-5', price: '70.00', sessions: 5, sessionsLeft: 5, expiryDate: '2027-05-01', expired: false }],
-  totals: { ...NO_TOTALS, subtotal: '70.00', storeCredit: '70.00', totalPaid: '0.00' },
+  // VAT: £70 / 6 = £11.6666… → £11.67, though store credit paid it all.
+  totals: { ...NO_TOTALS, subtotal: '70.00', storeCredit: '70.00', totalPaid: '0.00', vatIncluded: '11.67' },
   paidBy: null,
   card: null,
+})
+
+/** W94b (not drawn): a digital gift card alone. Nothing on it carries VAT (that is due when the card is spent). */
+export const GIFT_CARD_ORDER: OrderViewOutput = confirmed({
+  ...ORDER,
+  giftCards: [GIFT],
+  totals: { ...NO_TOTALS, subtotal: '60.00', totalPaid: '60.00', vatIncluded: null },
 })
 
 /** The Worker's own words while a payment is still being confirmed, and for one that wasn't completed (website-words.ts). */

@@ -10,7 +10,8 @@ import { CLUB_MAP } from './calendar'
 import { helpEmail } from './help'
 import { ORDER_TOKEN_MARK, orderTokenKey, takeOrderToken, takeWaiverLink, WAIVER_LINK_KEY } from './link'
 import { asksForPictures } from './pictures'
-import { attendeeWaivers, beforeYouArrive, cardWords,confirmationSections, confirmationTotals, hasVisit, pictureAsk } from './order'
+import { attendeeWaivers, beforeYouArrive, cardWords,confirmationSections, confirmationTotals, hasVisit, pictureAsk, receiptVatLine } from './order'
+import { RECEIPT_COPY } from './words'
 
 // W90c: the confirmation page, the receipt and a guest's waiver page. Three things are held here: the link's token
 // reaches the Worker only in a request's body (brief item 4: "a test that no request made by these pages carries the
@@ -219,7 +220,7 @@ describe('the link in the address', () => {
   })
 })
 
-const NO_TOTALS: OrderView['totals'] = { subtotal: '0.00', discount: '0.00', promoCode: null, postage: null, sessionCredits: 0, addOnCredits: 0, storeCredit: '0.00', giftCards: [], totalPaid: '0.00' }
+const NO_TOTALS: OrderView['totals'] = { subtotal: '0.00', discount: '0.00', promoCode: null, postage: null, sessionCredits: 0, addOnCredits: 0, storeCredit: '0.00', giftCards: [], totalPaid: '0.00', vatIncluded: null }
 const ORDER: OrderView = {
   placedAt: '2026-11-01T10:15:00Z',
   payment: 'paid',
@@ -445,7 +446,7 @@ describe('the cards, from the Worker’s read', () => {
   it('the totals are the Worker’s figures, in the email’s order; the card is named only when it paid something', () => {
     const totals = confirmationTotals({
       ...ORDER,
-      totals: { subtotal: '188.00', discount: '18.80', promoCode: 'WELCOME10', postage: { method: 'standard', amount: '5.00' }, sessionCredits: 1, addOnCredits: 2, storeCredit: '12.00', giftCards: [{ last4: '7K2M', amount: '20.00' }], totalPaid: '142.20' },
+      totals: { subtotal: '188.00', discount: '18.80', promoCode: 'WELCOME10', postage: { method: 'standard', amount: '5.00' }, sessionCredits: 1, addOnCredits: 2, storeCredit: '12.00', giftCards: [{ last4: '7K2M', amount: '20.00' }], totalPaid: '142.20', vatIncluded: '29.03' },
     })
     expect(totals.rows.map((row) => [row.label, row.value])).toEqual([
       ['Subtotal', '£188'],
@@ -461,6 +462,12 @@ describe('the cards, from the Worker’s read', () => {
     const nothing = confirmationTotals({ ...ORDER, totals: { ...NO_TOTALS, subtotal: '70.00', storeCredit: '70.00' } })
     expect([nothing.rows.map((row) => row.label), nothing.total.note, nothing.total.value, nothing.somethingPaid]).toEqual([['Subtotal', 'Store credit'], null, '£0', false])
     expect([cardWords({ brand: 'visa', last4: '1234', wallet: 'apple_pay' }), cardWords({ brand: null, last4: '1234' }), cardWords({ brand: 'amex', last4: null }), cardWords(null)]).toEqual(['Apple Pay', 'Card •••• 1234', 'Amex', null])
+  })
+
+  it('W94b (WQ263): the receipt’s VAT line is the Worker’s figure, written the site’s one way; with none, that there is none. The club’s VAT number goes under its address', () => {
+    expect([receiptVatLine('3.16'), receiptVatLine('7.50'), receiptVatLine('205.76')]).toEqual(['Includes VAT at 20%: £3.16', 'Includes VAT at 20%: £7.50', 'Includes VAT at 20%: £205.76'])
+    expect(receiptVatLine(null)).toBe('No VAT on this receipt')
+    expect(RECEIPT_COPY.vatNumber).toBe('VAT no. GB510107360')
   })
 
   it('"Before you arrive" is for a visit; the guests’ point only with a guest who was emailed', () => {

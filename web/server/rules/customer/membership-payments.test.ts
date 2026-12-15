@@ -153,7 +153,10 @@ beforeAll(async () => {
   at('2026-12-10T11:00:00Z')
   await stripe.refunds.create({ payment_intent: october.paymentIntent, amount: 1000 }, { idempotencyKey: 'w94a-refund-october' })
   await stripe.refunds.create({ payment_intent: planChange.paymentIntent }, { idempotencyKey: 'w94a-refund-plan-change' })
-  // Kit's: joined 15 September (no order behind it), renewed 15 October.
+  // Kit's: joined 15 September (no order behind it), renewed 15 October. W94b: £5.00 of credit on his Stripe balance
+  // paid part of the first invoice (£45.00), so Stripe took £40.00.
+  at('2026-09-14T10:00:00Z')
+  await stripe.customers.createBalanceTransaction(KIT_STRIPE, { amount: -500, currency: 'gbp' }, { idempotencyKey: 'w94b-kit-credit' })
   at('2026-09-15T10:00:00Z')
   const subK = (await stripe.subscriptions.create({ customer: KIT_STRIPE, items: [{ price: PRICE }] }, { idempotencyKey: 'w94a-kit' })).id
   n.kitFirst = await numberOf(firstInvoiceOf(subK))
@@ -297,7 +300,8 @@ afterAll(async () => {
 })
 
 /** Sam's receipt with the numbers, card and refund it should have. */
-const samsReceipt = (fields: Pick<MembershipReceiptOutput, 'number' | 'kind' | 'paidOn' | 'period' | 'amount' | 'card' | 'refund'>): MembershipReceiptOutput => ({
+/** W94b (WQ263): and its VAT, a sixth of what the invoice charged, checked by hand in each test. */
+const samsReceipt = (fields: Pick<MembershipReceiptOutput, 'number' | 'kind' | 'paidOn' | 'period' | 'amount' | 'card' | 'refund' | 'vatIncluded'>): MembershipReceiptOutput => ({
   name: 'Foal - Core',
   billing: 'monthly',
   customer: { firstName: 'Sam', email: SAM_EMAIL },
@@ -412,27 +416,27 @@ describe('W94a: GET membership-payments (WQ255)', () => {
 })
 
 describe('W94a: GET membership-payments/:number, the receipt (WQ255)', () => {
-  it('a renewal taken at the first try, part refunded since: the plan, the period it paid for, the amount, the card, and that part of it went back', async () => {
+  it('a renewal taken at the first try, part refunded since: the plan, the period it paid for, the amount, the card, and that part of it went back; W94b: its VAT as at the payment, £45.00 / 6 = £7.50', async () => {
     const answer = data(await receiptOf(n.october, SAM_LOGIN))
     expect(membershipReceiptOutputSchema.parse(answer)).toEqual(answer)
-    expect(answer).toEqual(samsReceipt({ number: n.october, kind: 'renewal', paidOn: '2026-10-12', period: { from: '2026-10-12', until: '2026-11-12' }, amount: '45.00', card: VISA_4242, refund: 'part' }))
+    expect(answer).toEqual(samsReceipt({ number: n.october, kind: 'renewal', paidOn: '2026-10-12', period: { from: '2026-10-12', until: '2026-11-12' }, amount: '45.00', card: VISA_4242, refund: 'part', vatIncluded: '7.50' }))
   })
 
   it('a renewal that failed and was taken two days later by a retry: one payment, dated the day it was taken', async () => {
     expect(data(await receiptOf(n.november, SAM_LOGIN))).toEqual(
-      samsReceipt({ number: n.november, kind: 'renewal', paidOn: '2026-11-14', period: { from: '2026-11-12', until: '2026-12-12' }, amount: '45.00', card: VISA_4242, refund: 'none' })
+      samsReceipt({ number: n.november, kind: 'renewal', paidOn: '2026-11-14', period: { from: '2026-11-12', until: '2026-12-12' }, amount: '45.00', card: VISA_4242, refund: 'none', vatIncluded: '7.50' })
     )
   })
 
-  it('a plan change Stripe charged for, refunded in full since: the rest of the period it paid for', async () => {
+  it('a plan change Stripe charged for, refunded in full since: the rest of the period it paid for; W94b: £14.00 / 6 = £2.3333… → £2.33, as at the payment', async () => {
     expect(data(await receiptOf(n.planChange, SAM_LOGIN))).toEqual(
-      samsReceipt({ number: n.planChange, kind: 'plan_change', paidOn: '2026-11-20', period: { from: '2026-11-20', until: '2026-12-12' }, amount: '14.00', card: VISA_4242, refund: 'full' })
+      samsReceipt({ number: n.planChange, kind: 'plan_change', paidOn: '2026-11-20', period: { from: '2026-11-20', until: '2026-12-12' }, amount: '14.00', card: VISA_4242, refund: 'full', vatIncluded: '2.33' })
     )
   })
 
   it("the first payment of a membership no order sold, which Stripe took itself", async () => {
     expect(data(await receiptOf(n.legacyFirst, SAM_LOGIN))).toEqual(
-      samsReceipt({ number: n.legacyFirst, kind: 'first', paidOn: '2026-09-20', period: { from: '2026-09-20', until: '2026-10-20' }, amount: '45.00', card: null, refund: 'none' })
+      samsReceipt({ number: n.legacyFirst, kind: 'first', paidOn: '2026-09-20', period: { from: '2026-09-20', until: '2026-10-20' }, amount: '45.00', card: null, refund: 'none', vatIncluded: '7.50' })
     )
   })
 
@@ -441,6 +445,10 @@ describe('W94a: GET membership-payments/:number, the receipt (WQ255)', () => {
     for (const refused of refusals) expect([refused.status, refused.body.error?.code, refused.body.error?.message]).toEqual([404, 'NOT_FOUND', WORDS.receiptNotFound])
     // And Kit's own is his.
     expect(data(await receiptOf(n.kitRenewal, KIT_LOGIN))).toMatchObject({ number: n.kitRenewal, kind: 'renewal', paidOn: '2026-10-15', customer: { firstName: 'Kit' } })
+  })
+
+  it("W94b (WQ263): how a payment was paid doesn't change its VAT. Kit's first invoice was £45.00, £5.00 of it paid by his Stripe credit: Stripe took £40.00, and the VAT is on the £45.00 charged, £45.00 / 6 = £7.50 (not £40.00 / 6 = £6.67)", async () => {
+    expect(data(await receiptOf(n.kitFirst, KIT_LOGIN))).toMatchObject({ number: n.kitFirst, kind: 'first', amount: '40.00', vatIncluded: '7.50' })
   })
 
   it("Lou's November renewal reads; not found, in the same words: her £0 first invoice, the renewal marked paid outside Stripe, and the membership in a checkout not paid yet", async () => {

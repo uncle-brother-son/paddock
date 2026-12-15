@@ -7,7 +7,8 @@ import type { OrderView, OrderViewOutput } from '@/contracts/order-view'
 // Figma's words are its own (an add-on's category, a pass's name). The desk orders are made on the live desk orders'
 // shapes (briefs/W92b-report.md lists them by number), with made-up people.
 
-const NO_TOTALS: OrderView['totals'] = { subtotal: '0.00', discount: '0.00', promoCode: null, postage: null, sessionCredits: 0, addOnCredits: 0, storeCredit: '0.00', giftCards: [], totalPaid: '0.00' }
+// W94b: `vatIncluded` is the receipt's alone (the account's order page doesn't show it), so these samples leave it null.
+const NO_TOTALS: OrderView['totals'] = { subtotal: '0.00', discount: '0.00', promoCode: null, postage: null, sessionCredits: 0, addOnCredits: 0, storeCredit: '0.00', giftCards: [], totalPaid: '0.00', vatIncluded: null }
 
 const BASE: OrderView = {
   placedAt: '2026-11-10T10:15:00Z',

@@ -1559,7 +1559,9 @@ export class FakeStripe implements StripeClient {
       ? [{ id: `inpay_${invoice.id}`, object: 'invoice_payment', is_default: true, status: invoice.status === 'paid' ? 'paid' : 'open', payment: { type: 'payment_intent', payment_intent: paymentIntent } }]
       : []
     const lines = list([{ id: `il_${invoice.id}`, object: 'line_item', amount: invoice.amount_due, currency: invoice.currency, period }])
-    return { ...rest, lines, parent: { subscription_details: { subscription } }, ...(expand ? { payments: list(payments) } : {}) }
+    // W94b: its total, as Stripe always gives (the receipt's VAT is on it): the fake applies no coupon or balance to a
+    // renewal or a plan change, so it is what was due.
+    return { ...rest, total: invoice.amount_due, lines, parent: { subscription_details: { subscription } }, ...(expand ? { payments: list(payments) } : {}) }
   }
 
   /**

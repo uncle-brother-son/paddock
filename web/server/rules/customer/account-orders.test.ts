@@ -492,7 +492,8 @@ describe('W92b: GET orders, and the order page on every shape an order at the Pa
     const cash = await page(o.deskCash)
     expect([cash.channel, cash.paidBy, cash.card, cash.payment]).toEqual(['paddock', 'cash', null, 'paid'])
     expect(cash.bookings.map((b) => [b.people, b.seats.map((s) => [s.name, s.price, s.paidBy]), b.paidTowards])).toEqual([[1, [['Sam Test', '20.00', 'paid']], null]])
-    expect(cash.totals).toEqual({ subtotal: '20.00', discount: '0.00', promoCode: null, postage: null, sessionCredits: 0, addOnCredits: 0, storeCredit: '0.00', giftCards: [], totalPaid: '20.00' })
+    // W94b (WQ263): £20.00 / 6 = £3.33.
+    expect(cash.totals).toEqual({ subtotal: '20.00', discount: '0.00', promoCode: null, postage: null, sessionCredits: 0, addOnCredits: 0, storeCredit: '0.00', giftCards: [], totalPaid: '20.00', vatIncluded: '3.33' })
     const reader = await page(o.reader)
     expect([reader.channel, reader.paidBy, reader.card]).toEqual(['paddock', 'card', null])
     expect(reader.products).toEqual([{ name: 'The Paddock Mug', sanityProductId: 'mug', size: null, quantity: 1, price: '15.00', fulfilled: true, refunded: false }])

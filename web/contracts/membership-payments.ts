@@ -74,5 +74,11 @@ export const membershipReceiptOutputSchema = z.strictObject({
   card: paymentCardSchema.nullable(),
   refund: z.enum(MEMBERSHIP_PAYMENT_REFUNDS),
   customer: z.strictObject({ firstName: z.string().nullable(), email: z.string() }),
+  /**
+   * W94b (WQ263): the VAT included in what the invoice charged (Stripe's total, after any discount, before the
+   * customer's Stripe balance: how it was paid changes nothing), as at the payment: a sixth (20%, lib/vat.ts). Null
+   * when it charged nothing.
+   */
+  vatIncluded: money.nullable(),
 })
 export type MembershipReceiptOutput = z.infer<typeof membershipReceiptOutputSchema>

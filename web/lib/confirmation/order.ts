@@ -6,7 +6,7 @@ import type { CardPicture } from '@/lib/shop/cards'
 import { pounds } from '@/lib/shop/money'
 
 import type { OrderPictures } from './pictures'
-import { CONFIRMATION_COPY as COPY } from './words'
+import { CONFIRMATION_COPY as COPY, RECEIPT_COPY } from './words'
 
 // W90c: what the confirmation page and the receipt draw, made from the Worker's order read (W89e: contracts/
 // order-view.ts) and nothing else. Words only: every figure is the Worker's (Postgres's sums), written the site's one
@@ -387,6 +387,12 @@ export function confirmationTotals(order: OrderView): ConfirmationTotals {
     somethingPaid: someMoney(totals.totalPaid),
   }
 }
+
+/**
+ * W94b (WQ263): the receipt's line under its total, the order's and a membership payment's alike: the VAT the Worker
+ * worked out ("Includes VAT at 20%: £7.50"), or, with nothing on it that carries VAT (null), that there is none.
+ */
+export const receiptVatLine = (vatIncluded: string | null): string => (vatIncluded === null ? RECEIPT_COPY.noVat : RECEIPT_COPY.vatIncluded(pounds(vatIncluded)))
 
 /**
  * A card with its picture, once Sanity has answered: a product's (and its colour, which joins its line: "Brown -

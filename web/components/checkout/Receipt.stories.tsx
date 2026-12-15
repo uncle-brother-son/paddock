@@ -8,7 +8,7 @@ import type { OrderViewOutput } from '@/contracts/order-view'
 import type { OrderAsk, OrderRead } from '@/lib/confirmation/api'
 
 import { Receipt } from './Receipt'
-import { GUEST_ORDER, MEMBER_ORDER, PASS_ORDER, PENDING_ORDER, SAMPLE_ORDER_ID } from './sample-confirmation'
+import { GIFT_CARD_ORDER, GUEST_ORDER, MEMBER_ORDER, PASS_ORDER, PENDING_ORDER, SAMPLE_ORDER_ID } from './sample-confirmation'
 
 // W90c (WQ134): the order's printable receipt. Figma draws none: it is the confirmation's column and type, in Light so
 // it prints dark on white. Each story answers the order read itself, as the confirmation's stories do.
@@ -73,6 +73,9 @@ export const GuestReceipt: Story = {
     await expect(canvas.getByText('08:00 - Thursday 12 November - 60 min - Public - Off-Peak - 2 people')).toBeVisible()
     await expect(canvas.getByText('One Towel Hire × 1')).toBeVisible()
     await expect(cells(canvasElement, 'data-receipt-totals')).toEqual(['Subtotal', '£188', 'Standard UK Delivery', '£5', 'Total paid', '£193'])
+    // W94b (WQ258, WQ263): a full VAT receipt: the club's VAT number under its address, the VAT under the total.
+    await expect(canvas.getByText('VAT no. GB510107360')).toBeVisible()
+    await expect(canvasElement.querySelector('[data-receipt-vat]')?.textContent).toBe('Includes VAT at 20%: £22.17')
     await expect(canvasElement.querySelector('[data-receipt-paid-by]')?.textContent).toBe('Paid by Visa •••• 1234')
     // In Light, so it prints as dark words on white; and its two buttons are not printed.
     await expect((canvasElement.querySelector('[data-receipt]') as HTMLElement).dataset.theme).toBe('light')
@@ -117,6 +120,21 @@ export const NothingByCard: Story = {
   play: async ({ canvas, canvasElement }) => {
     await canvas.findByRole('heading', { level: 1, name: 'Receipt' })
     await expect(canvasElement.querySelector('[data-receipt-paid-by]')?.textContent).toBe('No card payment was taken for this order.')
+    // W94b (WQ263): how it was paid changes nothing: the pass carries VAT all the same.
+    await expect(canvasElement.querySelector('[data-receipt-vat]')?.textContent).toBe('Includes VAT at 20%: £11.67')
+  },
+}
+
+/** W94b (WQ263, not drawn): a gift card alone carries no VAT (it is due when the card is spent): the receipt says so. */
+export const GiftCardAlone: Story = {
+  name: 'A gift card alone: no VAT',
+  args: { answer: GIFT_CARD_ORDER, who: BOB, link: null },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Receipt' })
+    await expect(canvas.getByText('VAT no. GB510107360')).toBeVisible()
+    await expect(cells(canvasElement, 'data-receipt-totals')).toEqual(['Subtotal', '£60', 'Total paid', '£60'])
+    await expect(canvasElement.querySelector('[data-receipt-vat]')?.textContent).toBe('No VAT on this receipt')
   },
 }
 

@@ -61,7 +61,8 @@ const ORDER: OrderView = {
   standaloneAddOns: [],
   giftCards: [],
   delivery: null,
-  totals: { subtotal: '111.00', discount: '0.00', promoCode: null, postage: null, sessionCredits: 0, addOnCredits: 0, storeCredit: '0.00', giftCards: [], totalPaid: '111.00' },
+  // W94b: the receipt's figure (£111.00 / 6 = £18.50); the email doesn't show it.
+  totals: { subtotal: '111.00', discount: '0.00', promoCode: null, postage: null, sessionCredits: 0, addOnCredits: 0, storeCredit: '0.00', giftCards: [], totalPaid: '111.00', vatIncluded: '18.50' },
   card: { brand: 'visa', last4: '1234', wallet: null },
 }
 

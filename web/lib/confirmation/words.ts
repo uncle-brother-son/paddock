@@ -6,6 +6,8 @@
 // `CARD_WORDS`), so the page and the email read the same. The Worker's own words (still being confirmed, not paid, a
 // waiver that changed) are shown as they come, never rewritten here.
 
+import { VAT_NUMBER, VAT_RATE_PERCENT } from '@/lib/vat'
+
 export const CONFIRMATION_COPY = {
   /** Not drawn: the browser tab's title. */
   pageTitle: 'Order confirmation',
@@ -169,6 +171,12 @@ export const RECEIPT_COPY = {
   nothingByCard: 'No card payment was taken for this order.',
   partlyRefunded: 'Part of this order has since been refunded.',
   refunded: 'This order has since been refunded.',
+  /** W94b (WQ258a): under the club's name and address. */
+  vatNumber: `VAT no. ${VAT_NUMBER}`,
+  /** W94b (WQ263): under the total, the Worker's figure ("Includes VAT at 20%: £7.50"). */
+  vatIncluded: (amount: string): string => `Includes VAT at ${VAT_RATE_PERCENT}%: ${amount}`,
+  /** W94b: a receipt on which nothing carries VAT (a gift card alone, places on credits alone). */
+  noVat: 'No VAT on this receipt',
   print: 'Print or save as PDF',
   backToOrder: 'Back to your order',
 } as const

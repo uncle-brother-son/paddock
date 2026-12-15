@@ -336,7 +336,8 @@ describe('adding add-ons (W92l)', () => {
       expect(order).toMatchObject({ source: 'online', method: 'card', total: '11.00' })
       // The order holds the card's £11 (as a desk payment's does), but what they read is the whole £20 and how it was paid.
       const view = await orderSeen(order?.id)
-      expect(view.totals).toEqual({ ...NO_EXTRAS_PAID, subtotal: '20.00', storeCredit: '3.00', giftCards: [{ last4: 'CARD', amount: '6.00' }], totalPaid: '11.00' })
+      // W94b (WQ263): the VAT is on the whole £20 charged, however paid: £20.00 / 6 = £3.33 (not £11.00 / 6).
+      expect(view.totals).toEqual({ ...NO_EXTRAS_PAID, subtotal: '20.00', storeCredit: '3.00', giftCards: [{ last4: 'CARD', amount: '6.00' }], totalPaid: '11.00', vatIncluded: '3.33' })
       expect(view.bookings.map((b) => [b.paidTowards, b.seats, b.addons.map((addOn) => [addOn.name, addOn.quantity, addOn.price])])).toEqual([[null, [], [['Towel', 4, '20.00']]]])
       const page = await readBooking(bookingId)
       expect(page.payments.at(-1)).toMatchObject({ orderId: order?.id, amount: '20.00', paidWith: ['store_credit', 'gift_card', 'card'], addOnsOnly: true })
@@ -350,7 +351,8 @@ describe('adding add-ons (W92l)', () => {
       const bookingId = await samsSeat(context)
       expect(dataOf(await addAddOns(bookingId, [towels(2)], { pay: { storeCredit: '4.00', giftCard: 'SEEDCARD' } })).payment).toBeNull()
       const [order] = await changeOrders(bookingId)
-      expect((await orderSeen(order?.id)).totals).toEqual({ ...NO_EXTRAS_PAID, subtotal: '10.00', storeCredit: '4.00', giftCards: [{ last4: 'CARD', amount: '6.00' }], totalPaid: '0.00' })
+      // W94b: £10.00 / 6 = £1.6666… → £1.67.
+      expect((await orderSeen(order?.id)).totals).toEqual({ ...NO_EXTRAS_PAID, subtotal: '10.00', storeCredit: '4.00', giftCards: [{ last4: 'CARD', amount: '6.00' }], totalPaid: '0.00', vatIncluded: '1.67' })
       expect((await readBooking(bookingId)).payments.at(-1)).toMatchObject({ orderId: order?.id, amount: '10.00', paidWith: ['store_credit', 'gift_card'] })
     })
   })
@@ -480,7 +482,8 @@ describe('adding a guest (WQ195)', () => {
       expect(dataOf(await finishPayment(payment.pendingId)).status).toBe('paid')
       const [order] = await changeOrders(bookingId)
       const view = await orderSeen(order?.id)
-      expect([view.totals, view.bookings.map((b) => [b.paidTowards, b.seats, b.addons])]).toEqual([{ ...NO_EXTRAS_PAID, subtotal: '20.00', storeCredit: '5.00', totalPaid: '15.00' }, [['20.00', [], []]]])
+      // W94b: £20.00 / 6 = £3.33, the store credit's £5 counted.
+      expect([view.totals, view.bookings.map((b) => [b.paidTowards, b.seats, b.addons])]).toEqual([{ ...NO_EXTRAS_PAID, subtotal: '20.00', storeCredit: '5.00', totalPaid: '15.00', vatIncluded: '3.33' }, [['20.00', [], []]]])
       const page = await readBooking(bookingId)
       expect([page.paid.money, page.payments.map((paid) => [paid.amount, paid.paidWith, paid.addOnsOnly])]).toEqual(['40.00', [['20.00', ['card'], false], ['20.00', ['store_credit', 'card'], false]]])
       expect(page.paidInAll).toEqual({ amount: '40.00', sessionCredits: 0, addOnCredits: 0 })

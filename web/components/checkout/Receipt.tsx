@@ -4,13 +4,13 @@ import { useRouter } from 'next/navigation'
 import { useEffect, useSyncExternalStore } from 'react'
 
 import { receiptBackToAccount } from '@/lib/account/receipt'
-import { cardWords, confirmationSections, confirmationTotals } from '@/lib/confirmation/order'
+import { cardWords, confirmationSections, confirmationTotals, receiptVatLine } from '@/lib/confirmation/order'
 import { CONFIRMATION_COPY, RECEIPT_COPY as COPY } from '@/lib/confirmation/words'
 import { londonDay, yearDayLine } from '@/lib/dates'
 import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
 import { confirmationAddress } from '@/lib/routes/checkout'
 
-import { ReceiptFigure, ReceiptLine, ReceiptPaidBy, ReceiptPresses, ReceiptSheet, ReceiptTop, ReceiptTotal, ReceiptWaiting } from './ReceiptParts'
+import { ReceiptFigure, ReceiptLine, ReceiptPaidBy, ReceiptPresses, ReceiptSheet, ReceiptTop, ReceiptTotal, ReceiptTotals, ReceiptWaiting } from './ReceiptParts'
 import { useOrderRead, type OrderReadSeams } from './useOrderRead'
 
 export type ReceiptProps = OrderReadSeams & {
@@ -33,6 +33,9 @@ const NO_CHANGES = (): (() => void) => () => undefined
  * the confirmation page's to show: the receipt goes there.
  *
  * W94a: its parts are ReceiptParts.tsx's, which a membership payment's receipt draws too (WQ255); the page is as it was.
+ *
+ * W94b (WQ258, WQ263): a full VAT receipt: the club's VAT number under its address, and under the total the VAT the
+ * Worker worked out, as at the sale ("Includes VAT at 20%: £7.50"; "No VAT on this receipt" with nothing that carries it).
  */
 export function Receipt({ orderId, ...seams }: ReceiptProps) {
   const router = useRouter()
@@ -77,12 +80,12 @@ export function Receipt({ orderId, ...seams }: ReceiptProps) {
       </div>
 
       <div className="flex flex-col gap-32 break-inside-avoid">
-        <dl data-receipt-totals="" className="flex flex-col gap-8">
+        <ReceiptTotals vat={receiptVatLine(order.totals.vatIncluded)}>
           {totals.rows.map((row) => (
             <ReceiptFigure key={row.key} label={row.label} value={row.value} />
           ))}
           <ReceiptTotal label={totals.total.label} value={totals.total.value} />
-        </dl>
+        </ReceiptTotals>
         <ReceiptPaidBy paidBy={paidBy} refundNote={order.payment === 'refunded' ? COPY.refunded : order.payment === 'partially_refunded' ? COPY.partlyRefunded : null} />
       </div>
 

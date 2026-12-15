@@ -1,5 +1,5 @@
 import type { MembershipPayment, MembershipReceiptOutput } from '@/contracts/membership-payments'
-import { cardWords } from '@/lib/confirmation/order'
+import { cardWords, receiptVatLine } from '@/lib/confirmation/order'
 import { CONFIRMATION_COPY, RECEIPT_COPY } from '@/lib/confirmation/words'
 import { slashedDayLine, yearDayLine } from '@/lib/dates'
 import { receiptAddress } from '@/lib/routes/checkout'
@@ -67,6 +67,8 @@ export type MembershipReceiptView = {
   meta: string | null
   row: { label: string; value: string }
   total: { label: string; value: string }
+  /** W94b (WQ263): under the total, "Includes VAT at 20%: £7.50" (the Worker's figure), or "No VAT on this receipt". */
+  vat: string
   /** "Paid by Visa •••• 4242"; "Paid by card" with no card's details to name. */
   paidBy: string
   /** Gone back since, in whole or in part; null if not. */
@@ -90,6 +92,7 @@ export function membershipReceiptView(answer: MembershipReceiptOutput): Membersh
     meta: answer.period ? COPY.period(yearDayLine(answer.period.from), yearDayLine(answer.period.until)) : null,
     row: { label: rowLabel(answer), value: amount },
     total: { label: CONFIRMATION_COPY.totalPaid, value: amount },
+    vat: receiptVatLine(answer.vatIncluded),
     paidBy: card ? RECEIPT_COPY.paidBy(card) : RECEIPT_COPY.paidByCard,
     refundNote: answer.refund === 'full' ? COPY.refundedSince : answer.refund === 'part' ? COPY.partlyRefunded : null,
   }
