@@ -15,7 +15,7 @@ type UpSellRowProps =
       type: 'events'
       /** The next upcoming events, never the page's own, up to three. */
       cards: EventCardView[]
-      /** Where "All Events" goes: the events list (`/exclusive-hire#events`); null while no page holds it, and the link is not drawn. */
+      /** Where "All Events" goes: the events list (`/events`, W95); with null the link is not drawn. */
       allHref: string | null
     }
 

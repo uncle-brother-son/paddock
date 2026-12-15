@@ -237,6 +237,28 @@
           "captionsUrl": "https://cdn.sanity.io/files/p/d/cap.vtt",
           "hasSound": false
         }
+      },
+      {
+        "key": "12",
+        "label": "Events",
+        "link": {
+          "destination": "events",
+          "document": null,
+          "url": null,
+          "sectionId": null
+        },
+        "thumbnail": null
+      },
+      {
+        "key": "13",
+        "label": "Blog",
+        "link": {
+          "destination": "blog",
+          "document": null,
+          "url": null,
+          "sectionId": null
+        },
+        "thumbnail": null
       }
     ],
     "footerGroups": [
@@ -621,7 +643,9 @@
               "sectionId": null
             }
           }
-        ]
+        ],
+        "largeMedia": null,
+        "smallMedia": null
       },
       {
         "type": "pageHeader",
@@ -631,7 +655,9 @@
         "title": "Only a title",
         "intro": [],
         "layout": "split",
-        "buttons": []
+        "buttons": [],
+        "largeMedia": null,
+        "smallMedia": null
       },
       {
         "type": "galleryCarousel",
@@ -945,7 +971,8 @@
             "sectionId": "passes"
           }
         },
-        "align": "center"
+        "align": "center",
+        "buttonStyle": "secondary"
       },
       {
         "type": "textBlock",
@@ -963,7 +990,8 @@
             "sectionId": null
           }
         },
-        "align": "right"
+        "align": "right",
+        "buttonStyle": "secondary"
       },
       {
         "type": "textBlock",
@@ -990,7 +1018,8 @@
           }
         ],
         "button": null,
-        "align": "left"
+        "align": "left",
+        "buttonStyle": "secondary"
       },
       {
         "type": "sectionSpacer",
@@ -1075,6 +1104,657 @@
         "theme": null,
         "sectionId": null,
         "heading": null
+      },
+      {
+        "type": "pageHeader",
+        "key": "ph1",
+        "theme": null,
+        "sectionId": null,
+        "title": "Our Story",
+        "intro": [
+          {
+            "_type": "block",
+            "_key": "o1",
+            "style": "normal",
+            "listItem": null,
+            "level": null,
+            "children": [
+              {
+                "_type": "span",
+                "_key": "o1s",
+                "text": "Born from a simple idea.",
+                "marks": []
+              }
+            ],
+            "markDefs": []
+          }
+        ],
+        "layout": "split",
+        "buttons": [],
+        "largeMedia": {
+          "kind": "image",
+          "image": {
+            "ref": "image-hero-1600x900-jpg",
+            "width": 1600,
+            "height": 900,
+            "alt": "Picture hero",
+            "crop": null,
+            "hotspot": null
+          }
+        },
+        "smallMedia": {
+          "kind": "video",
+          "url": "https://cdn.sanity.io/files/p/d/vid.mp4",
+          "mobileUrl": null,
+          "poster": {
+            "ref": "image-hero-1600x900-jpg",
+            "width": 1600,
+            "height": 900,
+            "alt": "",
+            "crop": null,
+            "hotspot": null
+          },
+          "mobilePoster": null,
+          "description": "Steam",
+          "captionsUrl": "https://cdn.sanity.io/files/p/d/cap.vtt",
+          "hasSound": false
+        }
+      },
+      {
+        "type": "pageHeader",
+        "key": "ph2",
+        "theme": null,
+        "sectionId": null,
+        "title": "Small alone",
+        "intro": [],
+        "layout": "split",
+        "buttons": [],
+        "largeMedia": null,
+        "smallMedia": {
+          "kind": "image",
+          "image": {
+            "ref": "image-tall-900x1600-jpg",
+            "width": 900,
+            "height": 1600,
+            "alt": "Picture tall",
+            "crop": null,
+            "hotspot": null
+          }
+        }
+      },
+      {
+        "type": "pageHeader",
+        "key": "ph3",
+        "theme": null,
+        "sectionId": null,
+        "title": "Large alone",
+        "intro": [],
+        "layout": "split",
+        "buttons": [],
+        "largeMedia": {
+          "kind": "image",
+          "image": {
+            "ref": "image-hero-1600x900-jpg",
+            "width": 1600,
+            "height": 900,
+            "alt": "Picture hero",
+            "crop": null,
+            "hotspot": null
+          }
+        },
+        "smallMedia": null
+      },
+      {
+        "type": "textBlock",
+        "key": "tb1",
+        "theme": null,
+        "sectionId": null,
+        "heading": "Simply add them on",
+        "text": [],
+        "button": {
+          "text": "Book",
+          "link": {
+            "destination": "book",
+            "document": null,
+            "url": null,
+            "sectionId": null
+          }
+        },
+        "align": "left",
+        "buttonStyle": "primary"
+      },
+      {
+        "type": "galleryScroll",
+        "key": "gs1",
+        "theme": null,
+        "sectionId": "farm",
+        "items": [
+          {
+            "key": "n1",
+            "note": "Note for the hero",
+            "media": {
+              "kind": "image",
+              "image": {
+                "ref": "image-hero-1600x900-jpg",
+                "width": 1600,
+                "height": 900,
+                "alt": "Picture hero",
+                "crop": null,
+                "hotspot": null
+              }
+            }
+          },
+          {
+            "key": "n2",
+            "note": "Note for the tall",
+            "media": {
+              "kind": "image",
+              "image": {
+                "ref": "image-tall-900x1600-jpg",
+                "width": 900,
+                "height": 1600,
+                "alt": "Picture tall",
+                "crop": null,
+                "hotspot": null
+              }
+            }
+          },
+          {
+            "key": "n3",
+            "note": null,
+            "media": {
+              "kind": "image",
+              "image": {
+                "ref": "image-thumb-600x400-jpg",
+                "width": 600,
+                "height": 400,
+                "alt": "Picture thumb",
+                "crop": null,
+                "hotspot": null
+              }
+            }
+          },
+          {
+            "key": "n5",
+            "note": "Note for the film",
+            "media": {
+              "kind": "video",
+              "url": "https://cdn.sanity.io/files/p/d/vid.mp4",
+              "mobileUrl": null,
+              "poster": {
+                "ref": "image-hero-1600x900-jpg",
+                "width": 1600,
+                "height": 900,
+                "alt": "",
+                "crop": null,
+                "hotspot": null
+              },
+              "mobilePoster": null,
+              "description": "Steam",
+              "captionsUrl": "https://cdn.sanity.io/files/p/d/cap.vtt",
+              "hasSound": false
+            }
+          },
+          {
+            "key": "n6",
+            "note": "Note for the last",
+            "media": {
+              "kind": "image",
+              "image": {
+                "ref": "image-hero-1600x900-jpg",
+                "width": 1600,
+                "height": 900,
+                "alt": "Picture hero again",
+                "crop": null,
+                "hotspot": null
+              }
+            }
+          }
+        ]
+      },
+      {
+        "type": "galleryScroll",
+        "key": "gs2",
+        "theme": null,
+        "sectionId": null,
+        "items": []
+      },
+      {
+        "type": "textMediaSmoothie",
+        "key": "sm1",
+        "theme": null,
+        "sectionId": null,
+        "name": "High Brown Knoll.",
+        "text": [
+          {
+            "_type": "block",
+            "_key": "z1",
+            "style": "normal",
+            "listItem": null,
+            "level": null,
+            "children": [
+              {
+                "_type": "span",
+                "_key": "z1s",
+                "text": "Named after the hill.",
+                "marks": []
+              }
+            ],
+            "markDefs": []
+          }
+        ],
+        "ingredients": "Chocolate, Banana, Supernova, Peanut Butter",
+        "media": {
+          "kind": "video",
+          "url": "https://cdn.sanity.io/files/p/d/vid.mp4",
+          "mobileUrl": null,
+          "poster": {
+            "ref": "image-hero-1600x900-jpg",
+            "width": 1600,
+            "height": 900,
+            "alt": "",
+            "crop": null,
+            "hotspot": null
+          },
+          "mobilePoster": null,
+          "description": "Steam",
+          "captionsUrl": "https://cdn.sanity.io/files/p/d/cap.vtt",
+          "hasSound": false
+        },
+        "flip": false
+      },
+      {
+        "type": "textMediaSmoothie",
+        "key": "sm2",
+        "theme": "mud",
+        "sectionId": null,
+        "name": "Tom Tittiman",
+        "text": [
+          {
+            "_type": "block",
+            "_key": "z2",
+            "style": "normal",
+            "listItem": null,
+            "level": null,
+            "children": [
+              {
+                "_type": "span",
+                "_key": "z2s",
+                "text": "Named after the wood.",
+                "marks": []
+              }
+            ],
+            "markDefs": []
+          }
+        ],
+        "ingredients": null,
+        "media": {
+          "kind": "image",
+          "image": {
+            "ref": "image-tall-900x1600-jpg",
+            "width": 900,
+            "height": 1600,
+            "alt": "Picture tall",
+            "crop": null,
+            "hotspot": null
+          }
+        },
+        "flip": true
+      },
+      {
+        "type": "textMediaSmoothie",
+        "key": "sm3",
+        "theme": null,
+        "sectionId": null,
+        "name": null,
+        "text": [],
+        "ingredients": null,
+        "media": null,
+        "flip": false
+      },
+      {
+        "type": "articleHeader",
+        "key": "ah1",
+        "theme": null,
+        "sectionId": null,
+        "title": "More Than Hot & Cold",
+        "intro": [
+          {
+            "_type": "block",
+            "_key": "v1",
+            "style": "normal",
+            "listItem": null,
+            "level": null,
+            "children": [
+              {
+                "_type": "span",
+                "_key": "v1s",
+                "text": "A traditional whisking ritual.",
+                "marks": []
+              }
+            ],
+            "markDefs": []
+          }
+        ],
+        "category": "Wellness",
+        "date": "2026-10-25"
+      },
+      {
+        "type": "articleHeader",
+        "key": "ah2",
+        "theme": null,
+        "sectionId": null,
+        "title": null,
+        "intro": [],
+        "category": null,
+        "date": null
+      },
+      {
+        "type": "articleCopy",
+        "key": "ac1",
+        "theme": null,
+        "sectionId": null,
+        "texts": [
+          {
+            "key": "at1",
+            "heading": "Stepping into the Woods",
+            "text": [
+              {
+                "_type": "block",
+                "_key": "w1",
+                "style": "normal",
+                "listItem": null,
+                "level": null,
+                "children": [
+                  {
+                    "_type": "span",
+                    "_key": "w1s",
+                    "text": "We walked in.",
+                    "marks": []
+                  }
+                ],
+                "markDefs": []
+              }
+            ],
+            "align": "left"
+          },
+          {
+            "key": "at2",
+            "heading": null,
+            "text": [
+              {
+                "_type": "block",
+                "_key": "w2",
+                "style": "normal",
+                "listItem": null,
+                "level": null,
+                "children": [
+                  {
+                    "_type": "span",
+                    "_key": "w2s",
+                    "text": "A quiet moment.",
+                    "marks": []
+                  }
+                ],
+                "markDefs": []
+              }
+            ],
+            "align": "center"
+          },
+          {
+            "key": "at3",
+            "heading": null,
+            "text": [
+              {
+                "_type": "block",
+                "_key": "w3",
+                "style": "normal",
+                "listItem": null,
+                "level": null,
+                "children": [
+                  {
+                    "_type": "span",
+                    "_key": "w3s",
+                    "text": " ",
+                    "marks": []
+                  }
+                ],
+                "markDefs": []
+              }
+            ],
+            "align": "left"
+          }
+        ]
+      },
+      {
+        "type": "articleCopy",
+        "key": "ac2",
+        "theme": null,
+        "sectionId": null,
+        "texts": []
+      },
+      {
+        "type": "articleImage",
+        "key": "ai1",
+        "theme": null,
+        "sectionId": null,
+        "media": {
+          "kind": "image",
+          "image": {
+            "ref": "image-hero-1600x900-jpg",
+            "width": 1600,
+            "height": 900,
+            "alt": "Picture hero",
+            "crop": null,
+            "hotspot": null
+          }
+        },
+        "flip": true
+      },
+      {
+        "type": "articleImage",
+        "key": "ai2",
+        "theme": null,
+        "sectionId": null,
+        "media": null,
+        "flip": false
+      },
+      {
+        "type": "articleImagePair",
+        "key": "ap1",
+        "theme": null,
+        "sectionId": null,
+        "largeMedia": {
+          "kind": "image",
+          "image": {
+            "ref": "image-tall-900x1600-jpg",
+            "width": 900,
+            "height": 1600,
+            "alt": "Picture tall",
+            "crop": null,
+            "hotspot": null
+          }
+        },
+        "smallMedia": {
+          "kind": "video",
+          "url": "https://cdn.sanity.io/files/p/d/vid.mp4",
+          "mobileUrl": null,
+          "poster": {
+            "ref": "image-hero-1600x900-jpg",
+            "width": 1600,
+            "height": 900,
+            "alt": "",
+            "crop": null,
+            "hotspot": null
+          },
+          "mobilePoster": null,
+          "description": "Steam",
+          "captionsUrl": "https://cdn.sanity.io/files/p/d/cap.vtt",
+          "hasSound": false
+        },
+        "flip": false
+      },
+      {
+        "type": "articleImagePair",
+        "key": "ap2",
+        "theme": null,
+        "sectionId": null,
+        "largeMedia": {
+          "kind": "image",
+          "image": {
+            "ref": "image-tall-900x1600-jpg",
+            "width": 900,
+            "height": 1600,
+            "alt": "Picture tall",
+            "crop": null,
+            "hotspot": null
+          }
+        },
+        "smallMedia": null,
+        "flip": true
+      },
+      {
+        "type": "articleImagePair",
+        "key": "ap3",
+        "theme": null,
+        "sectionId": null,
+        "largeMedia": null,
+        "smallMedia": {
+          "kind": "image",
+          "image": {
+            "ref": "image-tall-900x1600-jpg",
+            "width": 900,
+            "height": 1600,
+            "alt": "Picture tall",
+            "crop": null,
+            "hotspot": null
+          }
+        },
+        "flip": false
+      },
+      {
+        "type": "articleImageSplit",
+        "key": "as1",
+        "theme": null,
+        "sectionId": null,
+        "left": {
+          "media": {
+            "kind": "image",
+            "image": {
+              "ref": "image-tall-900x1600-jpg",
+              "width": 900,
+              "height": 1600,
+              "alt": "Picture tall",
+              "crop": null,
+              "hotspot": null
+            }
+          },
+          "heading": "Muck In",
+          "text": "Get the behind the scenes of a modern working farm",
+          "button": {
+            "text": "Read more",
+            "link": {
+              "destination": "shop",
+              "document": null,
+              "url": null,
+              "sectionId": null
+            }
+          }
+        },
+        "right": {
+          "media": {
+            "kind": "image",
+            "image": {
+              "ref": "image-tall-900x1600-jpg",
+              "width": 900,
+              "height": 1600,
+              "alt": "Picture tall",
+              "crop": null,
+              "hotspot": null
+            }
+          },
+          "heading": "Seasons Change",
+          "text": null,
+          "button": {
+            "text": "Read more",
+            "link": {
+              "destination": "page",
+              "document": null,
+              "url": null,
+              "sectionId": null
+            }
+          }
+        },
+        "padding": false
+      },
+      {
+        "type": "articleImageSplit",
+        "key": "as2",
+        "theme": null,
+        "sectionId": null,
+        "left": {
+          "media": {
+            "kind": "image",
+            "image": {
+              "ref": "image-tall-900x1600-jpg",
+              "width": 900,
+              "height": 1600,
+              "alt": "Picture tall",
+              "crop": null,
+              "hotspot": null
+            }
+          },
+          "heading": null,
+          "text": null,
+          "button": null
+        },
+        "right": {
+          "media": {
+            "kind": "video",
+            "url": "https://cdn.sanity.io/files/p/d/vid.mp4",
+            "mobileUrl": null,
+            "poster": {
+              "ref": "image-hero-1600x900-jpg",
+              "width": 1600,
+              "height": 900,
+              "alt": "",
+              "crop": null,
+              "hotspot": null
+            },
+            "mobilePoster": null,
+            "description": "Steam",
+            "captionsUrl": "https://cdn.sanity.io/files/p/d/cap.vtt",
+            "hasSound": false
+          },
+          "heading": " ",
+          "text": null,
+          "button": null
+        },
+        "padding": true
+      },
+      {
+        "type": "articleImageSplit",
+        "key": "as3",
+        "theme": null,
+        "sectionId": null,
+        "left": {
+          "media": {
+            "kind": "image",
+            "image": {
+              "ref": "image-tall-900x1600-jpg",
+              "width": 900,
+              "height": 1600,
+              "alt": "Picture tall",
+              "crop": null,
+              "hotspot": null
+            }
+          },
+          "heading": null,
+          "text": null,
+          "button": null
+        },
+        "right": null,
+        "padding": false
       }
     ],
     "seo": {
@@ -1979,6 +2659,8 @@
     "seo": null
   },
   "eventsSettings": {
+    "title": "Our Events",
+    "intro": "What is on at the farm.",
     "termsSummary": [
       {
         "_type": "block",
@@ -2084,7 +2766,12 @@
         ],
         "markDefs": []
       }
-    ]
+    ],
+    "seo": {
+      "title": "Events at The Paddock",
+      "description": null,
+      "shareImage": null
+    }
   },
   "giftCard": {
     "id": "gift",
@@ -2151,11 +2838,6 @@
   "movedSlug": {
     "slug": "exclusive-hire",
     "isHome": false
-  },
-  "eventsListPage": {
-    "slug": "exclusive-hire",
-    "isHome": false,
-    "sectionId": null
   },
   "addons": [
     {
@@ -2364,5 +3046,157 @@
     "slug": "memberships-and-passes",
     "isHome": false,
     "sectionId": "join"
+  },
+  "blogPosts": [
+    {
+      "id": "post-whisking",
+      "title": "More Than Hot & Cold",
+      "slug": "more-than-hot-and-cold",
+      "publishedAt": "2026-10-25T09:00:00.000Z",
+      "excerpt": "How a traditional whisking ritual changed my view of sauna culture.",
+      "category": {
+        "id": "cat-sauna",
+        "title": "Sauna",
+        "slug": "sauna",
+        "order": 2
+      },
+      "media": {
+        "kind": "image",
+        "image": {
+          "ref": "image-tall-900x1600-jpg",
+          "width": 900,
+          "height": 1600,
+          "alt": "Picture tall",
+          "crop": null,
+          "hotspot": null
+        }
+      }
+    },
+    {
+      "id": "post-farm",
+      "title": "Muck In",
+      "slug": "muck-in",
+      "publishedAt": "2026-09-01T08:00:00.000Z",
+      "excerpt": "Behind the scenes of a modern working farm.",
+      "category": {
+        "id": "cat-farm",
+        "title": "The Farm",
+        "slug": "the-farm",
+        "order": 1
+      },
+      "media": {
+        "kind": "video",
+        "url": "https://cdn.sanity.io/files/p/d/vid.mp4",
+        "mobileUrl": null,
+        "poster": {
+          "ref": "image-hero-1600x900-jpg",
+          "width": 1600,
+          "height": 900,
+          "alt": "",
+          "crop": null,
+          "hotspot": null
+        },
+        "mobilePoster": null,
+        "description": "Steam",
+        "captionsUrl": "https://cdn.sanity.io/files/p/d/cap.vtt",
+        "hasSound": false
+      }
+    },
+    {
+      "id": "post-plain",
+      "title": "No category",
+      "slug": "no-category",
+      "publishedAt": "2026-08-01T08:00:00.000Z",
+      "excerpt": "Plain.",
+      "category": null,
+      "media": {
+        "kind": "image",
+        "image": {
+          "ref": "image-tall-900x1600-jpg",
+          "width": 900,
+          "height": 1600,
+          "alt": "Picture tall",
+          "crop": null,
+          "hotspot": null
+        }
+      }
+    }
+  ],
+  "blogPost": {
+    "id": "post-whisking",
+    "title": "More Than Hot & Cold",
+    "slug": "more-than-hot-and-cold",
+    "publishedAt": "2026-10-25T09:00:00.000Z",
+    "excerpt": "How a traditional whisking ritual changed my view of sauna culture.",
+    "category": {
+      "id": "cat-sauna",
+      "title": "Sauna",
+      "slug": "sauna",
+      "order": 2
+    },
+    "media": {
+      "kind": "image",
+      "image": {
+        "ref": "image-tall-900x1600-jpg",
+        "width": 900,
+        "height": 1600,
+        "alt": "Picture tall",
+        "crop": null,
+        "hotspot": null
+      }
+    },
+    "modules": [
+      {
+        "type": "articleHeader",
+        "key": "a",
+        "theme": null,
+        "sectionId": null,
+        "title": null,
+        "intro": [],
+        "category": null,
+        "date": null
+      },
+      {
+        "type": "articleCopy",
+        "key": "b",
+        "theme": null,
+        "sectionId": null,
+        "texts": [
+          {
+            "key": "b1",
+            "heading": "Stepping into the Woods",
+            "text": [
+              {
+                "_type": "block",
+                "_key": "c1",
+                "style": "normal",
+                "listItem": null,
+                "level": null,
+                "children": [
+                  {
+                    "_type": "span",
+                    "_key": "c1s",
+                    "text": "We walked in.",
+                    "marks": []
+                  }
+                ],
+                "markDefs": []
+              }
+            ],
+            "align": "left"
+          }
+        ]
+      }
+    ],
+    "seo": {
+      "title": null,
+      "description": "Whisking at The Paddock.",
+      "shareImage": null
+    }
+  },
+  "blogSettings": {
+    "title": "Blog",
+    "intro": "Stories from the farm.",
+    "seo": null
   }
 }

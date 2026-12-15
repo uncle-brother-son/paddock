@@ -19,11 +19,11 @@ const PLACE = {
 
 /**
  * TextBlock (W80; Figma "TextBlock", 1627:11922): a heading in Label 12, text in H2 and a button (Button,
- * Type=secondary), 40px apart, with 120px above and below (80px below 768px). Orientation=left, right or center:
+ * Type=secondary, or Type=primary when the editor chose the dark one: W95), 40px apart, with 120px above and below (80px below 768px). Orientation=left, right or center:
  * left and right are both set from the left, at the left or the right of the page; center is centred. Each of the
  * three parts can be left out (Figma's Show Header, Show Copy, Show Button).
  */
-export function TextBlock({ heading, text, button, align, theme, sectionId }: TextBlockContent) {
+export function TextBlock({ heading, text, button, align, buttonStyle = 'secondary', theme, sectionId }: TextBlockContent) {
   const headingId = useId()
   return (
     <ModuleSection module="text-block" theme={theme} sectionId={sectionId} data-orientation={align} {...(heading ? { 'aria-labelledby': headingId } : {})} className="py-80 md:py-120">
@@ -35,7 +35,7 @@ export function TextBlock({ heading, text, button, align, theme, sectionId }: Te
             </h2>
           ) : null}
           <LeadText paragraphs={text} />
-          {button ? <ModuleButtonLink button={button} /> : null}
+          {button ? <ModuleButtonLink button={button} kind={buttonStyle} /> : null}
         </div>
       </Grid>
     </ModuleSection>

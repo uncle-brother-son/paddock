@@ -1,17 +1,34 @@
 import type { ReactNode } from 'react'
 
+import type { PostArticle } from '@/lib/blog/listing'
 import { EVENTS_LIST_ID } from '@/lib/events/event'
+import {
+  articleCopyContent,
+  articleHeaderContent,
+  articleImageContent,
+  articleImagePairContent,
+  articleImageSplitContent,
+  type ArticleCopyContent,
+  type ArticleHeaderContent,
+  type ArticleImageContent,
+  type ArticleImagePairContent,
+  type ArticleImageSplitContent,
+} from '@/lib/modules/article'
 import {
   accordionListContent,
   galleryCarouselContent,
+  galleryScrollContent,
   pageHeaderContent,
   sectionSettings,
   textBlockContent,
+  textMediaSmoothieContent,
   textMediaStickyContent,
   type AccordionListContent,
   type GalleryCarouselContent,
+  type GalleryScrollContent,
   type PageHeaderContent,
   type TextBlockContent,
+  type TextMediaSmoothieContent,
   type TextMediaStickyContent,
 } from '@/lib/modules/content'
 import { heroMediaContent, type HeroMediaContent } from '@/lib/modules/hero-media'
@@ -19,11 +36,18 @@ import { DEFAULT_SECTION_IDS, themeOf, type SectionSettings } from '@/lib/module
 import type { PageModule, RichText } from '@/lib/sanity/schemas'
 
 import { AccordionList } from './content/AccordionList'
+import { ArticleCopy } from './content/ArticleCopy'
+import { ArticleHeader } from './content/ArticleHeader'
+import { ArticleImage } from './content/ArticleImage'
+import { ArticleImagePair } from './content/ArticleImagePair'
+import { ArticleImageSplit } from './content/ArticleImageSplit'
 import { GalleryCarousel } from './content/GalleryCarousel'
+import { GalleryScroll } from './content/GalleryScroll'
 import { HeroMedia } from './content/HeroMedia'
 import { PageHeader } from './content/PageHeader'
 import { SectionSpacer } from './content/SectionSpacer'
 import { TextBlock } from './content/TextBlock'
+import { TextMediaSmoothie } from './content/TextMediaSmoothie'
 import { TextMediaSticky } from './content/TextMediaSticky'
 import { MembershipsModule, SessionPassesModule } from './MembershipsModule'
 import { PageTheme } from './PageTheme'
@@ -41,10 +65,17 @@ type Shown = { key: string } & (
   | { kind: 'spacer'; section: SectionSettings }
   | { kind: 'memberships'; heading: string | null; note: RichText; section: SectionSettings }
   | { kind: 'passes'; heading: string | null; section: SectionSettings }
+  | { kind: 'galleryScroll'; content: GalleryScrollContent }
+  | { kind: 'smoothie'; content: TextMediaSmoothieContent }
+  | { kind: 'articleHeader'; content: ArticleHeaderContent }
+  | { kind: 'articleCopy'; content: ArticleCopyContent }
+  | { kind: 'articleImage'; content: ArticleImageContent }
+  | { kind: 'articleImagePair'; content: ArticleImagePairContent }
+  | { kind: 'articleImageSplit'; content: ArticleImageSplitContent }
 )
 
-/** What a module is on the page, or nothing: a module with nothing to show yet takes no room. */
-function shownOf(module: PageModule): Shown[] {
+/** What a module is on the page, or nothing: a module with nothing to show yet takes no room. `post`: the blog post it is on. */
+function shownOf(module: PageModule, post: PostArticle | null): Shown[] {
   const { key } = module
   switch (module.type) {
     case 'heroMedia': {
@@ -80,6 +111,34 @@ function shownOf(module: PageModule): Shown[] {
       return [{ key, kind: 'memberships', heading: module.heading, note: module.note, section: sectionSettings(module) }]
     case 'sessionPasses':
       return [{ key, kind: 'passes', heading: module.heading, section: sectionSettings(module) }]
+    case 'galleryScroll': {
+      const content = galleryScrollContent(module)
+      return content ? [{ key, kind: 'galleryScroll', content }] : []
+    }
+    case 'textMediaSmoothie': {
+      const content = textMediaSmoothieContent(module)
+      return content ? [{ key, kind: 'smoothie', content }] : []
+    }
+    case 'articleHeader': {
+      const content = articleHeaderContent(module, post)
+      return content ? [{ key, kind: 'articleHeader', content }] : []
+    }
+    case 'articleCopy': {
+      const content = articleCopyContent(module)
+      return content ? [{ key, kind: 'articleCopy', content }] : []
+    }
+    case 'articleImage': {
+      const content = articleImageContent(module)
+      return content ? [{ key, kind: 'articleImage', content }] : []
+    }
+    case 'articleImagePair': {
+      const content = articleImagePairContent(module)
+      return content ? [{ key, kind: 'articleImagePair', content }] : []
+    }
+    case 'articleImageSplit': {
+      const content = articleImageSplitContent(module)
+      return content ? [{ key, kind: 'articleImageSplit', content }] : []
+    }
   }
 }
 
@@ -89,17 +148,18 @@ const pageThemeOf = (one: Shown) => (one.kind === 'hero' ? null : themeOf('conte
 /**
  * A page's modules, top to bottom, as an editor ordered them in Sanity (W73b). Each kind of module has its own
  * component here: HeroMedia, the Upcoming Events list (W75), W80's content modules (PageHeader, GalleryCarousel,
- * AccordionList, TextMediaSticky, TextBlock, SectionSpacer) and W81's Memberships and SessionPasses. A module with
+ * AccordionList, TextMediaSticky, TextBlock, SectionSpacer), W81's Memberships and SessionPasses, and W95's
+ * GalleryScroll, TextMediaSmoothie and article modules. A module with
  * nothing to show yet takes no room: a HeroMedia with no picture or video, an events list with no upcoming event, a
  * text module with no words, a Memberships or SessionPasses module with no card on sale.
  *
  * Every module's section has its Section ID as its id, when an editor gave it one (WQ83). The page's first events
- * list with none of its own carries the id `events`, which is where an Event page's "All Events" scrolls to (WQ60:
- * /exclusive-hire#events). W81: in the same way the page's first Memberships module is `memberships` and its first
+ * list with none of its own carries the id `events`, for a link to that section (an Event page's "All Events" goes to
+ * the events list's own page, /events, since W95). W81: in the same way the page's first Memberships module is `memberships` and its first
  * SessionPasses module `passes` (`DEFAULT_SECTION_IDS`), which is where PageHeader's two buttons go.
  *
- * `heading` is the page's one h1. The page's first PageHeader with a title draws it: that title is the h1 (a later
- * PageHeader's is an h2). On a page with none it is there for screen readers and search engines only, and changes
+ * `heading` is the page's one h1. The page's first PageHeader or ArticleHeader with a title draws it: that title is the
+ * h1 (a later one's is an h2). On a page with none it is there for screen readers and search engines only, and changes
  * nothing on screen: inside the first hero when the page starts with one, so the hero stays the page's first section
  * (the header takes its mode from it).
  *
@@ -110,13 +170,16 @@ const pageThemeOf = (one: Shown) => (one.kind === 'hero' ? null : themeOf('conte
  * after the other with nothing round them, so each is a sibling of the hero before it, and the stylesheet goes by
  * that (app/globals.css: a hero with a module after it has room to hold in, and every module after a hero is drawn
  * over it and painted). Never wrap a module, or the modules, in an element of their own.
+ *
+ * W95 (WQ272): a blog post is built from the same modules. `post`: its own title, category and date, which its
+ * ArticleHeader shows where the editor typed none there. Left out on a content page.
  */
-export function PageModules({ modules, heading }: { modules: PageModule[]; heading: string }) {
-  const shown = modules.flatMap(shownOf)
+export function PageModules({ modules, heading, post = null }: { modules: PageModule[]; heading: string; post?: PostArticle | null }) {
+  const shown = modules.flatMap((module) => shownOf(module, post))
   const firstEvents = shown.findIndex((one) => one.kind === 'events')
   const firstMemberships = shown.findIndex((one) => one.kind === 'memberships')
   const firstPasses = shown.findIndex((one) => one.kind === 'passes')
-  const titled = shown.findIndex((one) => one.kind === 'pageHeader' && one.content.title !== null)
+  const titled = shown.findIndex((one) => (one.kind === 'pageHeader' || one.kind === 'articleHeader') && one.content.title !== null)
   const h1 = titled < 0 ? <h1 className="sr-only">{heading}</h1> : null
   const startsWithHero = shown[0]?.kind === 'hero'
   const draw = (one: Shown, index: number): ReactNode => {
@@ -154,6 +217,20 @@ export function PageModules({ modules, heading }: { modules: PageModule[]; headi
         )
       case 'passes':
         return <SessionPassesModule key={one.key} heading={one.heading} theme={one.section.theme} sectionId={one.section.sectionId ?? (index === firstPasses ? DEFAULT_SECTION_IDS.sessionPasses : null)} />
+      case 'galleryScroll':
+        return <GalleryScroll key={one.key} {...one.content} />
+      case 'smoothie':
+        return <TextMediaSmoothie key={one.key} {...one.content} />
+      case 'articleHeader':
+        return <ArticleHeader key={one.key} {...one.content} headingLevel={index === titled ? 1 : 2} />
+      case 'articleCopy':
+        return <ArticleCopy key={one.key} {...one.content} />
+      case 'articleImage':
+        return <ArticleImage key={one.key} {...one.content} />
+      case 'articleImagePair':
+        return <ArticleImagePair key={one.key} {...one.content} />
+      case 'articleImageSplit':
+        return <ArticleImageSplit key={one.key} {...one.content} />
     }
   }
   return (

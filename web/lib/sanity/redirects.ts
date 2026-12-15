@@ -13,13 +13,14 @@ import { readSanity } from './read'
 // checked again here), and the Studio takes a slug out of a document's old slugs when the document goes back to it.
 
 /** Where a document with a slug lives on the site. */
-export type SluggedPlace = 'page' | 'info' | 'product' | 'event'
+export type SluggedPlace = 'page' | 'info' | 'product' | 'event' | 'post'
 
 const PLACES: Record<SluggedPlace, { type: string; address: (slug: string) => string }> = {
   page: { type: 'contentPage', address: (slug) => `/${slug}` },
   info: { type: 'infoPage', address: (slug) => `/info/${slug}` },
   product: { type: 'product', address: (slug) => `/shop/${slug}` },
   event: { type: 'event', address: (slug) => `/events/${slug}` },
+  post: { type: 'blogPost', address: (slug) => `/blog/${slug}` },
 }
 
 /**

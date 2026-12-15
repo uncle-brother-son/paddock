@@ -29,7 +29,7 @@ type HeldStep = { scroll: () => void; release: () => void }
 const runningTransition = (): RunningTransition | null => (document as Document & { activeViewTransition?: RunningTransition | null }).activeViewTransition ?? null
 
 /**
- * W75 (WQ60): scrolls the page to a place on it that a link named ("All Events", to /exclusive-hire#events), once
+ * W75 (WQ60): scrolls the page to a place on it that a link named (/exclusive-hire#events), once
  * the page transition has ended: smoothly with Lenis, over the long duration with the smooth curve; with reduced
  * motion on (Lenis is not running) it jumps there. A frame is waited first, so a transition that is starting is seen.
  */

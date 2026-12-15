@@ -31,6 +31,21 @@ export const textBlock = defineType({
       },
       initialValue: 'left',
     }),
+    // W95: both are drawn (the Smoothies page's and the blog post's button is the dark one).
+    defineField({
+      name: 'buttonStyle',
+      title: 'Button Style',
+      type: 'string',
+      options: {
+        list: [
+          { title: 'Light', value: 'secondary' },
+          { title: 'Dark', value: 'primary' },
+        ],
+        layout: 'radio',
+        direction: 'horizontal',
+      },
+      initialValue: 'secondary',
+    }),
     ...sectionFields(),
   ],
   preview: {

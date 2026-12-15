@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ShopEventState } from '@/contracts/shop'
+import { EVENTS_ADDRESS } from '@/lib/sanity/links'
 import answers from '@/lib/sanity/sample-answers.json'
 import type { EventCard as SanityEventCard } from '@/lib/sanity/schemas'
 import type { ShopEvent } from '@/lib/shop/read'
 
 import { eventAvailabilityAddress, eventAvailabilityFrom } from './availability'
-import { EVENTS_LIST_ID, eventCard, eventLive, eventPrice, eventsListAddress, OTHER_EVENTS_LENGTH, otherEvents, upcomingCards } from './event'
+import { EVENTS_LIST_ID, eventCard, eventLive, eventPrice, OTHER_EVENTS_LENGTH, otherEvents, upcomingCards } from './event'
 import { CARD_MEMBERS_ONLY, cardSpaces, EVENT_CANCELLED, spacesLine } from './format'
 
 // Brief W75: what an Event page and an EventCard write. Every date is UK time whatever the server's own zone, and
@@ -131,10 +132,9 @@ describe('the cards of a list', () => {
     expect(otherEvents(cards.slice(0, 1), 'a')).toEqual([])
   })
 
-  it('"All Events" goes to the events list on the page that holds it, by that page\'s own slug', () => {
+  it('a page\'s first Upcoming Events module is `events` unless an editor says otherwise; the list itself is at /events (W95, WQ267)', () => {
     expect(EVENTS_LIST_ID).toBe('events')
-    expect(eventsListAddress({ slug: 'exclusive-hire', isHome: false })).toBe('/exclusive-hire#events')
-    expect(eventsListAddress({ slug: 'home', isHome: true })).toBe('/#events')
+    expect(EVENTS_ADDRESS).toBe('/events')
   })
 })
 

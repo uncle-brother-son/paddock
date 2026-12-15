@@ -16,5 +16,6 @@ export const icons = {
   "plus": { width: 9, height: 9, ids: false, body: "<path d=\"M9 3.9H5.1V0H3.9V3.9H0V5.1H3.9V9H5.1V5.1H9V3.9Z\" fill=\"currentColor\"/>" },
   "quantity": { width: 9, height: 13, ids: false, body: "<path d=\"M7.22 8.60999L4.54 11.3L1.85 8.60999L1 9.45999L4.54 13L8.07 9.45999L7.22 8.60999Z\" fill=\"currentColor\"/><path d=\"M1.85 4.38L4.54 1.7L7.22 4.38L8.07 3.54L4.54 0L1 3.54L1.85 4.38Z\" fill=\"currentColor\"/>" },
   "search": { width: 9, height: 9, ids: false, body: "<path d=\"M5.5 0C3.57 0 2 1.57 2 3.5C2 4.25 2.24 4.94 2.64 5.51L0 8.15L0.85 9L3.49 6.36C4.06 6.76 4.75 7 5.5 7C7.43 7 9 5.43 9 3.5C9 1.57 7.43 0 5.5 0ZM5.5 6C4.12 6 3 4.88 3 3.5C3 2.12 4.12 1 5.5 1C6.88 1 8 2.12 8 3.5C8 4.88 6.88 6 5.5 6Z\" fill=\"currentColor\"/>" },
+  "share": { width: 9, height: 9, ids: false, body: "<path d=\"M1.672 2.828L4.5 0L7.328 2.828L6.48 3.677L5.1 2.297V6H3.9V2.297L2.52 3.677L1.672 2.828ZM0 7.8V5H1.2V7.8H7.8V5H9V9H7.8H1.2H0V7.8Z\" fill=\"currentColor\"/>" },
   "tick": { width: 9, height: 9, ids: false, body: "<path d=\"M7.895 1.245L3.085 6.055L1.105 4.075L0.255005 4.925L3.085 7.755L8.745 2.095L7.895 1.245Z\" fill=\"currentColor\"/>" },
 } as const

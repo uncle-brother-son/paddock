@@ -5,6 +5,10 @@ import type { Link } from './schemas'
 /** The gift card's page (WQ19): the site's own address, with no slug to pick. */
 export const GIFT_CARD_ADDRESS = '/shop/gift-card'
 
+/** The events list and the blog (W95, WQ267): the site's own addresses, as the Shop's. */
+export const EVENTS_ADDRESS = '/events'
+export const BLOG_ADDRESS = '/blog'
+
 /**
  * The booking panel's link (docs/url-map.md: /book?date=&type=). The panel opens over whatever page the visitor is
  * on: every link to it inside the site asks for the panel first (components/ui/SiteLink.tsx). Followed (a new tab, a
@@ -27,6 +31,10 @@ export function linkHref(link: Link): string | null {
       return '/shop'
     case 'giftCard':
       return GIFT_CARD_ADDRESS
+    case 'events':
+      return EVENTS_ADDRESS
+    case 'blog':
+      return BLOG_ADDRESS
     case 'book':
       return BOOK_ADDRESS
     case 'external':

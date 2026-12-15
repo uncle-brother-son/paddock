@@ -185,7 +185,7 @@ describe('what is animated, and when', () => {
     expect(component).toMatch(/window\.addEventListener\('wheel', end, \{ capture: true, passive: true \}\)\s+window\.addEventListener\('touchmove', end, \{ capture: true, passive: true \}\)/)
   })
 
-  // W75 (WQ60): "All Events" goes to /exclusive-hire#events. The page arrives at its top as every page does, and
+  // W75 (WQ60): a link to /exclusive-hire#events ("All Events", until W95 gave the list a page). The page arrives at its top as every page does, and
   // scrolls to the list once the page transition has ended. Watched in a browser on the built site for the report.
   it('WQ60: a link that names a place on the new page scrolls there after the page transition, smoothly with Lenis; Back and Forward never', () => {
     expect([hashId('#events'), hashId('events'), hashId('#caf%C3%A9'), hashId(''), hashId('#'), hashId('#%E0%A4%A')]).toEqual(['events', 'events', 'café', null, null, null])

@@ -9,8 +9,8 @@ import type { ShopEvent } from '@/lib/shop/read'
 // Brief W75, item 5: what /events/[slug] answers, and what the events list shows. An event's page shows when it is
 // published in Sanity and in the Worker's read by its id (on sale; a started and a cancelled one too, WQ59); an old
 // slug is a permanent redirect (W72a), anything else a 404. Sanity is stood in for by the samples its own engine made
-// (lib/sanity/sample-answers.json: the Solstice event, Events settings, the page that holds the list), the Worker's
-// reads by events made here.
+// (lib/sanity/sample-answers.json: the Solstice event, Events settings), the Worker's reads by events made here. W95:
+// and what the events list at /events is made of.
 
 const fetched = vi.hoisted(() => vi.fn())
 const readShopEvents = vi.hoisted(() => vi.fn())
@@ -29,7 +29,7 @@ vi.mock('@/server/rules/shop/booking', () => ({ readShopAddons: vi.fn() }))
 // W81: and the memberships and passes.
 vi.mock('@/server/rules/shop/memberships', () => ({ readShopMemberships: vi.fn() }))
 
-const { findEventPage, readEventsListAddress, readUpcomingEventCards } = await import('./pages')
+const { findEventPage, readEventsCatalogue, readUpcomingEventCards } = await import('./pages')
 
 const onSale = (over: Partial<ShopEvent> = {}): ShopEvent => ({
   sanityId: 'event-1',
@@ -45,13 +45,12 @@ const onSale = (over: Partial<ShopEvent> = {}): ShopEvent => ({
 })
 
 /** Sanity, answering by the query it is sent. */
-const sanity = ({ events = {}, moved = {}, listPage = answers.eventsListPage }: { events?: Record<string, unknown>; moved?: Record<string, { slug: string; isHome: boolean }>; listPage?: unknown } = {}) => {
+const sanity = ({ events = {}, moved = {} }: { events?: Record<string, unknown>; moved?: Record<string, { slug: string; isHome: boolean }> } = {}) => {
   fetched.mockImplementation(async (query: string, params: { slug?: string; type?: string }) => {
     if (query === reads.movedSlug.query) return moved[`${params.type} ${params.slug}`] ?? null
     if (query === reads.event.query) return events[params.slug ?? ''] ?? null
     if (query === reads.eventCards.query) return answers.eventCards
     if (query === reads.eventsSettings.query) return answers.eventsSettings
-    if (query === reads.eventsListPage.query) return listPage
     throw new Error(`A read the events' pages should not make: ${query.slice(0, 60)}`)
   })
 }
@@ -83,7 +82,6 @@ describe('an event, at /events/[slug]', () => {
     expect(page?.view.description).toEqual(answers.event.description)
     expect(page?.view.terms).toEqual(answers.eventsSettings.termsSummary)
     expect(page?.view.extraWaiver).toBe(answers.event.extraWaiver?.trim() || null)
-    expect(page?.listAddress).toBe('/exclusive-hire#events')
   })
 
   it.each(['started', 'cancelled', 'sold_out', 'members_only', 'not_released_yet'] as const)('one that is %s still has its page, in that state (WQ59)', async (state) => {
@@ -128,10 +126,9 @@ describe('an event, at /events/[slug]', () => {
     expect((await findEventPage('solstice-2026')).page?.others).toEqual([])
   })
 
-  it('"All Events" has nowhere to go until a page holds the events list', async () => {
-    sanity({ events: { 'solstice-2026': answers.event }, listPage: null })
-    expect((await findEventPage('solstice-2026')).page?.listAddress).toBeNull()
-    expect(await readEventsListAddress()).toBeNull()
+  it('"All Events" goes to the events list (W95, WQ267)', () => {
+    const web = path.resolve(__dirname, '../..')
+    for (const page of ['app/events/[slug]/page.tsx', 'app/account/events/page.tsx']) expect(readFileSync(path.join(web, page), 'utf8'), page).toContain('listAddress={EVENTS_ADDRESS}')
   })
 })
 
@@ -154,11 +151,18 @@ describe('the events list (the Upcoming Events module)', () => {
     await expect(readUpcomingEventCards()).rejects.toThrow('The database connection is not set up')
   })
 
-  it('its page is found in Sanity by the module it holds: the address is made from that page\'s slug', async () => {
+  it('W95: /events is the same events with Events settings\' title, intro and SEO; one that has started since the list was kept is gone', async () => {
     sanity()
-    expect(answers.eventsListPage).toEqual({ slug: 'exclusive-hire', isHome: false, sectionId: null })
-    expect(await readEventsListAddress()).toBe('/exclusive-hire#events')
-    expect(reads.eventsListPage.query).toContain('count(modules[_type == "upcomingEvents"]) > 0')
+    const later = new Date(Date.now() + 60_000).toISOString()
+    const earlier = new Date(Date.now() - 60_000).toISOString()
+    readShopEvents.mockResolvedValue([onSale({ startsAt: later })])
+    const { settings, items } = await readEventsCatalogue()
+    expect([settings?.title, settings?.intro, settings?.seo?.title]).toEqual(['Our Events', 'What is on at the farm.', 'Events at The Paddock'])
+    expect(items.map((item) => [item.card.id, item.pence])).toEqual([['event-1', 2500]])
+    readShopEvents.mockResolvedValue([onSale({ startsAt: earlier })])
+    expect((await readEventsCatalogue()).items).toEqual([])
+    readShopEvents.mockRejectedValue(new Error('The database connection is not set up'))
+    await expect(readEventsCatalogue()).rejects.toThrow('The database connection is not set up')
   })
 
   it('the module is drawn by PageModules, and the page\'s first carries the id "events"', () => {

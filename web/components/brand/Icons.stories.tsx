@@ -5,7 +5,7 @@ import { BothModes, Named } from './BothModes'
 import { Icon, ICON_NAMES } from './Icon'
 
 /** The Figma variant's name on the 02 Icons page: `burger-close` is "Type=burger close". */
-const figmaName = (name: string) => `Type=${name.replace(/-/g, ' ')}`
+const figmaName = (name: string) => (name === 'share' ? 'ShareButton (its own icon)' : `Type=${name.replace(/-/g, ' ')}`)
 
 const meta = {
   title: 'Brand/Icons',
@@ -32,8 +32,9 @@ export const All: Story = {
   ),
   play: async ({ canvasElement }) => {
     const drawn = [...canvasElement.querySelectorAll('svg')]
-    // The 16 Figma icons, twice (Light and Dark), each at its file's own size and hidden from a screen reader.
-    await expect(drawn).toHaveLength(32)
+    // The 16 icons of Figma's 02 Icons page and ShareButton's (W95), twice (Light and Dark), each at its file's own size
+    // and hidden from a screen reader.
+    await expect(drawn).toHaveLength(34)
     for (const svg of drawn) await expect(svg.getAttribute('aria-hidden')).toBe('true')
     const sizes = new Set(drawn.map((svg) => `${svg.getBoundingClientRect().width}x${svg.getBoundingClientRect().height}`))
     await expect([...sizes].sort()).toEqual(['10x9', '24x9', '9x13', '9x9'])

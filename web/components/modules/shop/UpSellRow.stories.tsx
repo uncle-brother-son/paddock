@@ -32,7 +32,7 @@ export const Desktop: Story = {
     const heading = canvas.getByRole('heading', { level: 2, name: 'Other Events' })
     await expect([Math.round(box(heading).left), Math.round(box(heading).top - box(section).top)]).toEqual([24, 160])
     const all = canvas.getByRole('link', { name: 'All Events' })
-    await expect(all.getAttribute('href')).toBe('/exclusive-hire#events')
+    await expect(all.getAttribute('href')).toBe('/events')
     // Its label ends 8px inside the grid's edge, on the heading's line; its press reaches 8px round the label.
     const label = within(all).getByText('All Events')
     await expect([Math.round(box(label).right), Math.round(box(all).right)]).toEqual([1408, 1416])

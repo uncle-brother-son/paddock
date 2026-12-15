@@ -30,6 +30,9 @@ export const box = (element: Element): DOMRect => element.getBoundingClientRect(
 /** To a hundredth of a pixel: Figma's halves and quarters (506.25) are kept, a browser's long tails are not. */
 export const near = (value: number): number => Math.round(value * 100) / 100
 
+/** To a tenth: a browser lays a shape out in 64ths of a pixel, so a height worked out from a width (371.2) comes out as 371.19. */
+export const tenth = (value: number): number => Math.round(value * 10) / 10
+
 /** The site's fonts are in before anything is measured: a line of capitals is a pixel shorter in a fallback font. */
 export async function fontsIn(...texts: Element[]): Promise<void> {
   await document.fonts.ready

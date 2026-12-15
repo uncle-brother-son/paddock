@@ -44,7 +44,7 @@ const INTRO = async (sanityEventId: string): Promise<{ intro: string | null }> =
 /** W92e: an event guest's Resend waiver email press (the story says how it answers). */
 const ATTENDEE_WAIVER = fn<AccountWrites['attendeeWaiver']>(async () => SENT)
 /** WQ60: the events list, on the page that holds the Upcoming Events module. */
-const EVENTS_LIST = '/exclusive-hire#events'
+const EVENTS_LIST = '/events'
 
 const meta = {
   title: 'Account/Events',

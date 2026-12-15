@@ -62,8 +62,12 @@ const LOOKUPS: Array<[SluggedPlace, string, string | null]> = [
   // Two documents with one old slug: the one changed last.
   ['event', 'shared-old', '/events/b-new'],
   ['event', 'winter-dip', '/events/winter-swim'],
+  // W95: a blog post's old slug; a draft's moves nobody, and an event's is not a post's.
+  ['post', 'whisking', '/blog/more-than-hot-and-cold'],
+  ['post', 'draft-post', null],
+  ['post', 'solstice', null],
 ]
-const TYPES: Record<SluggedPlace, string> = { page: 'contentPage', info: 'infoPage', product: 'product', event: 'event' }
+const TYPES: Record<SluggedPlace, string> = { page: 'contentPage', info: 'infoPage', product: 'product', event: 'event', post: 'blogPost' }
 
 describe('the cases', () => {
   it('were made by the query the site sends', () => {
@@ -133,7 +137,7 @@ describe('no loop', () => {
   })
 
   it('no lookup ever gives the address it was asked for', async () => {
-    const ADDRESS: Record<SluggedPlace, (slug: string) => string> = { page: (slug) => `/${slug}`, info: (slug) => `/info/${slug}`, product: (slug) => `/shop/${slug}`, event: (slug) => `/events/${slug}` }
+    const ADDRESS: Record<SluggedPlace, (slug: string) => string> = { page: (slug) => `/${slug}`, info: (slug) => `/info/${slug}`, product: (slug) => `/shop/${slug}`, event: (slug) => `/events/${slug}`, post: (slug) => `/blog/${slug}` }
     for (const [place, type] of Object.entries(TYPES) as Array<[SluggedPlace, string]>) {
       for (const { slug } of cases.movedSlug.cases.filter((one) => one.type === type)) {
         expect(await movedAddress(place, slug), `${place} ${slug}`).not.toBe(ADDRESS[place](slug))

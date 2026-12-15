@@ -1,7 +1,8 @@
-import { defineArrayMember, defineField, defineType } from 'sanity'
+import { defineField, defineType } from 'sanity'
 import { DocumentIcon } from '@sanity/icons'
 import { checkSlug } from '../lib/checks'
 import { isSlugFree } from '../lib/slugs'
+import { PAGE_MODULES } from './fields/pageModules'
 import { previousSlugs } from './fields/previousSlugs'
 import { NO_THUMBNAIL_AT_FIRST, thumbnail, THUMBNAIL_PREVIEW, thumbnailMedia } from './fields/thumbnail'
 import { NO_SEO_AT_FIRST } from './objects/seo'
@@ -35,18 +36,7 @@ export const contentPage = defineType({
       title: 'Modules',
       type: 'array',
       description: 'What the page shows, top to bottom. Every module has Section settings at its foot: a theme for its section, and an ID a link can scroll to',
-      of: [
-        defineArrayMember({ type: 'heroMedia' }),
-        defineArrayMember({ type: 'pageHeader' }),
-        defineArrayMember({ type: 'galleryCarousel' }),
-        defineArrayMember({ type: 'textBlock' }),
-        defineArrayMember({ type: 'textMediaSticky' }),
-        defineArrayMember({ type: 'accordionList' }),
-        defineArrayMember({ type: 'memberships' }),
-        defineArrayMember({ type: 'sessionPasses' }),
-        defineArrayMember({ type: 'upcomingEvents' }),
-        defineArrayMember({ type: 'sectionSpacer' }),
-      ],
+      of: PAGE_MODULES,
     }),
     defineField({ name: 'seo', title: 'SEO', type: 'seo' }),
   ],

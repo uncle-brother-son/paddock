@@ -1,11 +1,25 @@
 import type { ReactNode } from 'react'
 
-import { ButtonLabel, SMALL_SECONDARY_LINK } from '@/components/ui/buttons/Button'
+import { ButtonLabel, SMALL_PRIMARY_BUTTON, SMALL_SECONDARY_LINK } from '@/components/ui/buttons/Button'
 import { SiteLink } from '@/components/ui/SiteLink'
 import { TextLink } from '@/components/ui/TextLink'
 import type { ModuleButton, Paragraph } from '@/lib/modules/content'
 
 // W80: what the content modules share: their large text and their button.
+
+/** One paragraph's words: plain, or with its links, each a TextLink in the paragraph's own type. */
+export function ParagraphWords({ paragraph }: { paragraph: Paragraph }) {
+  if (!paragraph.parts) return paragraph.text
+  return paragraph.parts.map((part) =>
+    part.href ? (
+      <TextLink key={part.key} href={part.href} size="text">
+        {part.text}
+      </TextLink>
+    ) : (
+      <span key={part.key}>{part.text}</span>
+    ),
+  )
+}
 
 /**
  * A module's large text, in Figma's H2 (or H1: TextMediaSticky's big size). Figma sets its paragraphs as one text
@@ -28,17 +42,7 @@ export function LeadText({ paragraphs, size = 'h2', runIn, className }: { paragr
       {runIn}
       {paragraphs.map((paragraph) => (
         <p key={paragraph.key}>
-          {paragraph.parts
-            ? paragraph.parts.map((part) =>
-                part.href ? (
-                  <TextLink key={part.key} href={part.href} size="text">
-                    {part.text}
-                  </TextLink>
-                ) : (
-                  <span key={part.key}>{part.text}</span>
-                ),
-              )
-            : paragraph.text}
+          <ParagraphWords paragraph={paragraph} />
         </p>
       ))}
     </div>
@@ -46,12 +50,12 @@ export function LeadText({ paragraphs, size = 'h2', runIn, className }: { paragr
 }
 
 /**
- * A module's button: Figma's Button, Type=secondary, Big=No (329:8561), as a link. A link to a section of the page
+ * A module's button: Figma's Button, Type=secondary, Big=No (329:8561), as a link, or Type=primary (329:8563, W95). A link to a section of the page
  * scrolls there, and one to the booking panel opens it (SiteLink).
  */
-export function ModuleButtonLink({ button, className }: { button: ModuleButton; className?: string }) {
+export function ModuleButtonLink({ button, kind = 'secondary', className }: { button: ModuleButton; kind?: 'primary' | 'secondary'; className?: string }) {
   return (
-    <SiteLink href={button.href} className={`${SMALL_SECONDARY_LINK} ${className ?? ''}`}>
+    <SiteLink href={button.href} className={`${kind === 'primary' ? SMALL_PRIMARY_BUTTON : SMALL_SECONDARY_LINK} ${className ?? ''}`}>
       <ButtonLabel>{button.text}</ButtonLabel>
     </SiteLink>
   )

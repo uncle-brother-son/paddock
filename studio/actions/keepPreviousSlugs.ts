@@ -12,7 +12,7 @@ import {previousSlugsAfter, sameSlugs} from '../lib/checks'
 // slug with a 301 to the current address (web/lib/sanity/redirects.ts).
 
 /** The document types with an address of their own. The gift card's is the site's (/shop/gift-card): it has no slug. */
-const KEEPS_PREVIOUS_SLUGS = ['contentPage', 'infoPage', 'product', 'event']
+const KEEPS_PREVIOUS_SLUGS = ['contentPage', 'infoPage', 'product', 'event', 'blogPost']
 
 export const keepsPreviousSlugs = (type: string): boolean => KEEPS_PREVIOUS_SLUGS.includes(type)
 

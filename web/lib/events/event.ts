@@ -1,5 +1,4 @@
 import type { ShopEventAvailabilityRouteOutput, ShopEventState } from '@/contracts/shop'
-import { sectionIdOf } from '@/lib/modules/section'
 import type { Event, EventCard as SanityEventCard, EventsSettings, RichText } from '@/lib/sanity/schemas'
 import { cardPictures, type CardPicture } from '@/lib/shop/cards'
 import { inPence, pounds } from '@/lib/shop/money'
@@ -14,7 +13,10 @@ import { cardSoldOut, cardSpaces } from './format'
 // (name, words, pictures) and the Worker's (W75a: date, spaces, state, prices). Nothing here reads either, and every
 // price is one W75a's read gave: this only writes them as the designs do.
 
-/** The id of the events list's section (WQ60): what "All Events" scrolls to, as `/exclusive-hire#events`. */
+/**
+ * The id of a page's first Upcoming Events module (WQ60) when an editor gives it none: a link to "A section on this
+ * page" can go to it. "All Events" goes to the events list's own page since W95 (WQ267: /events).
+ */
 export const EVENTS_LIST_ID = 'events'
 
 /**
@@ -141,10 +143,3 @@ export const OTHER_EVENTS_LENGTH = 3
 
 /** Other events (WQ17): the next upcoming events, soonest first, never this one, up to the row's length. */
 export const otherEvents = (cards: EventCardView[], id: string, length: number = OTHER_EVENTS_LENGTH): EventCardView[] => cards.filter((card) => card.id !== id).slice(0, length)
-
-/**
- * Where "All Events" goes: the events list on the page that holds it (WQ60), the address made from Sanity's own slug.
- * W80 (WQ83): the list is `events` unless an editor gave it a Section ID of its own, which is then where the link goes.
- */
-export const eventsListAddress = (page: { slug: string; isHome: boolean; sectionId?: string | null }): string =>
-  `${page.isHome ? '/' : `/${page.slug}`}#${sectionIdOf(page.sectionId) ?? EVENTS_LIST_ID}`

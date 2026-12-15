@@ -53,7 +53,8 @@ describe('section settings: a theme and a Section ID on every module', () => {
   })
 
   it('a page can hold each of them, and every module is registered', () => {
-    const page = studioFile('schemaTypes/contentPage.ts')
+    // W95: the one list a page and a blog post both offer.
+    const page = studioFile('schemaTypes/fields/pageModules.ts')
     const index = studioFile('schemaTypes/index.ts')
     for (const name of MODULES) {
       expect(page, name).toContain(`defineArrayMember({ type: '${name}' })`)

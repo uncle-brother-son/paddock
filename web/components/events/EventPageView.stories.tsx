@@ -75,7 +75,7 @@ export const Open: Story = {
     // Other events, with "All Events" to the events list.
     const others = within(part(canvasElement, 'others'))
     await expect(others.getByRole('heading', { level: 2, name: 'Other Events' })).toBeVisible()
-    await expect(others.getByRole('link', { name: 'All Events' }).getAttribute('href')).toBe('/exclusive-hire#events')
+    await expect(others.getByRole('link', { name: 'All Events' }).getAttribute('href')).toBe('/events')
     await expect([...part(canvasElement, 'others').querySelectorAll('[data-event="card"]')]).toHaveLength(3)
   },
 }

@@ -362,7 +362,8 @@ describe('the Studio', () => {
   it('has the two card documents and the two modules, registered, on a page and in the desk beside the plans', () => {
     const index = studioFile('schemaTypes/index.ts')
     for (const name of ['membershipCard', 'sessionPassCard', 'planBenefit', 'memberships', 'sessionPasses']) expect(index, name).toMatch(new RegExp(`\\n  ${name},\\n`))
-    const page = studioFile('schemaTypes/contentPage.ts')
+    // W95: a page's modules are one list, which a blog post offers too.
+    const page = studioFile('schemaTypes/fields/pageModules.ts')
     for (const name of ['memberships', 'sessionPasses']) {
       expect(page, name).toContain(`defineArrayMember({ type: '${name}' })`)
       const schema = studioFile(`schemaTypes/objects/${name}.ts`)
@@ -374,7 +375,8 @@ describe('the Studio', () => {
     const desk = studioFile('structure.ts')
     for (const type of ['membershipCard', 'membershipPlan', 'sessionPassCard', 'sessionPassType']) expect(desk, type).toContain(`S.documentTypeList('${type}')`)
     expect(desk.indexOf("S.documentTypeList('membershipCard')")).toBeLessThan(desk.indexOf("S.documentTypeList('membershipPlan')"))
-    expect(desk.match(/defaultOrdering\(\[\{field: 'order', direction: 'asc'\}\]\)/g)).toHaveLength(3)
+    // The two lists of cards and the product categories; W95: and the blog's categories.
+    expect(desk.match(/defaultOrdering\(\[\{field: 'order', direction: 'asc'\}\]\)/g)).toHaveLength(4)
   })
 
   it('a Membership has its name, line, two plans, benefits, Herd benefits and order; a Session Pass its name, line, two passes and order', () => {

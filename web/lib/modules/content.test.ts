@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { childNamed, readGlobalsCss, ruleNamed } from '@/lib/design/read-stylesheet'
 import { themeVariable } from '@/lib/design/token-names'
 import tokens from '@/lib/design/figma-tokens.json'
-import { EVENTS_LIST_ID, eventsListAddress } from '@/lib/events/event'
+import { EVENTS_LIST_ID } from '@/lib/events/event'
 import { linkHref } from '@/lib/sanity/links'
 import answers from '@/lib/sanity/sample-answers.json'
 import { contentPageSchema, type PageModule } from '@/lib/sanity/schemas'
@@ -68,6 +68,28 @@ describe("Sanity's answer for a page", () => {
       ['mb2', 'memberships'],
       ['sp1', 'sessionPasses'],
       ['sp2', 'sessionPasses'],
+      // W95: ./article.test.ts reads these.
+      ['ph1', 'pageHeader'],
+      ['ph2', 'pageHeader'],
+      ['ph3', 'pageHeader'],
+      ['tb1', 'textBlock'],
+      ['gs1', 'galleryScroll'],
+      ['gs2', 'galleryScroll'],
+      ['sm1', 'textMediaSmoothie'],
+      ['sm2', 'textMediaSmoothie'],
+      ['sm3', 'textMediaSmoothie'],
+      ['ah1', 'articleHeader'],
+      ['ah2', 'articleHeader'],
+      ['ac1', 'articleCopy'],
+      ['ac2', 'articleCopy'],
+      ['ai1', 'articleImage'],
+      ['ai2', 'articleImage'],
+      ['ap1', 'articleImagePair'],
+      ['ap2', 'articleImagePair'],
+      ['ap3', 'articleImagePair'],
+      ['as1', 'articleImageSplit'],
+      ['as2', 'articleImageSplit'],
+      ['as3', 'articleImageSplit'],
     ])
     expect(JSON.stringify(answers.contentPage)).not.toContain('somethingNew')
   })
@@ -138,11 +160,8 @@ describe('a Section ID and a link to it (WQ83)', () => {
     expect(sectionLink).toContain('place.focus({ preventScroll: true })')
   })
 
-  it("the events list keeps `events` unless an editor gave it an id of its own, and All Events goes where it is", () => {
-    expect(eventsListAddress({ slug: 'exclusive-hire', isHome: false })).toBe(`/exclusive-hire#${EVENTS_LIST_ID}`)
-    expect(eventsListAddress({ slug: 'exclusive-hire', isHome: false, sectionId: null })).toBe('/exclusive-hire#events')
-    expect(eventsListAddress({ slug: 'exclusive-hire', isHome: false, sectionId: 'whats-on' })).toBe('/exclusive-hire#whats-on')
-    expect(eventsListAddress({ slug: 'home', isHome: true, sectionId: 'Not an id' })).toBe('/#events')
+  it("a page's first events list keeps `events` unless an editor gave it an id of its own", () => {
+    expect(EVENTS_LIST_ID).toBe('events')
     const pageModules = read('components/modules/PageModules.tsx')
     expect(pageModules).toContain('id={one.section.sectionId ?? (index === firstEvents ? EVENTS_LIST_ID : null)}')
   })
@@ -275,14 +294,14 @@ describe('what each module shows', () => {
     expect(textBlockContent({ ...byKey('k3', 'textBlock'), text: [] })).toBeNull()
   })
 
-  it('PageModules draws each kind with its own component, and the page\'s h1 is the first PageHeader\'s title', () => {
+  it('PageModules draws each kind with its own component, and the page\'s h1 is the first PageHeader\'s or ArticleHeader\'s title', () => {
     const pageModules = read('components/modules/PageModules.tsx')
     for (const component of ['HeroMedia', 'UpcomingEventsModule', 'PageHeader', 'GalleryCarousel', 'AccordionList', 'TextMediaSticky', 'TextBlock', 'SectionSpacer']) {
       expect(pageModules, component).toMatch(new RegExp(`return (\\(\\s+// [^\\n]+\\s+)?<${component} key=\\{one\\.key\\}`))
     }
-    expect(pageModules).toContain("const titled = shown.findIndex((one) => one.kind === 'pageHeader' && one.content.title !== null)")
+    expect(pageModules).toContain("const titled = shown.findIndex((one) => (one.kind === 'pageHeader' || one.kind === 'articleHeader') && one.content.title !== null)")
     expect(pageModules).toContain('const h1 = titled < 0 ? <h1 className="sr-only">{heading}</h1> : null')
-    expect(pageModules).toContain('<PageHeader key={one.key} {...one.content} headingLevel={index === titled ? 1 : 2} />')
+    for (const header of ['PageHeader', 'ArticleHeader']) expect(pageModules).toContain(`<${header} key={one.key} {...one.content} headingLevel={index === titled ? 1 : 2} />`)
   })
 })
 

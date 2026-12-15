@@ -8,15 +8,12 @@
 // home page with the booking panel open; a link to it inside the site opens the panel where the visitor is). W85:
 // /account (the account's pages) and /auth (/auth/confirm, the email link page) are built. W90a: /checkout is built.
 // W90c: its confirmation beneath it (/checkout/confirmation/<order>, with the receipt) and a guest's waiver page
-// (/waiver) are built.
+// (/waiver) are built. W95: the events list (/events) and the blog (/blog, /blog/<slug>) are built, so every address is.
 
-export const NOT_BUILT_ADDRESSES = ['/blog', '/events'] as const
+export const NOT_BUILT_ADDRESSES: readonly string[] = []
 
-/**
- * W75: a not-built address whose pages beneath it are built. An event's page (/events/<slug>) is there and is fetched
- * ahead as any built page; /events itself has no page yet (the events list is on Exclusive Hire: WQ60).
- */
-export const BUILT_BENEATH: readonly string[] = ['/events']
+/** W75: a not-built address whose pages beneath it are built (the events, until W95 gave /events its page). */
+export const BUILT_BENEATH: readonly string[] = []
 
 /**
  * Whether an address of the site has a page to open: any but a not-built address, or one beneath it

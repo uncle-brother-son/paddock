@@ -4,6 +4,7 @@ import { expect, userEvent, waitFor } from 'storybook/test'
 import { painted } from '@/components/ui/story-kit'
 
 import { PageHeader } from './PageHeader'
+import { paragraphs, sampleMedia } from './sample-article'
 import { box, DESKTOP, fontsIn, inDark, MOBILE, near, SAMPLE_TEXT } from './story-parts'
 
 // Figma "PageHeader" (05 Modules > Content, 1460:12636): a story for each of Figma's four variants, under Figma's
@@ -220,5 +221,119 @@ export const ThemeAndSectionId: Story = {
     await expect([section.dataset.theme, section.id, section.hasAttribute('data-page-themed')]).toEqual(['mud', 'top', true])
     await expect(getComputedStyle(section).backgroundColor).toBe('rgb(110, 98, 88)')
     await expect(getComputedStyle(title).color).toBe('rgb(255, 255, 255)')
+  },
+}
+
+/** Our Story's words (Figma 1483:5646), under which the large image stands. */
+const STORY_INTRO = paragraphs(
+  'The Paddock Wellness Club was born from a simple idea: to create a space where people can escape the pace of everyday life, reconnect with nature and take a little time for themselves.',
+  'Our story begins on our family farm, nestled in the hills above Hebden Bridge. The farm has been in our family since the 1940s, with generations dedicated to working the land, raising livestock and breeding Welsh ponies for over 50 years.',
+)
+
+/** The large image and its small one (W95, WQ269), each with its own words, so a story can tell them apart. */
+const WITH_LARGE_IMAGE = {
+  title: 'Our Story',
+  intro: STORY_INTRO,
+  layout: 'stacked' as const,
+  buttons: [],
+  largeMedia: { picture: { desktop: sampleMedia(600, 400).picture.desktop, mobile: sampleMedia(400, 500).picture.mobile, alt: 'The farm' }, video: null },
+  smallMedia: sampleMedia(400, 500, 'Henry'),
+  reducedMotion: true,
+}
+
+const mediaIn = (canvasElement: HTMLElement) => {
+  const { section } = parts(canvasElement)
+  return {
+    section,
+    large: section.querySelector('[data-page-header="large"] [data-module-media]') as HTMLElement,
+    small: section.querySelector('[data-page-header="small"] [data-module-media]') as HTMLElement | null,
+  }
+}
+
+const placeOf = (element: Element) => [near(box(element).left), near(box(element).width), near(box(element).height)]
+
+/**
+ * Our Story's top (1483:5646), one module: the stacked header and, under it, the large image (ArticleImage,
+ * Device=desktop, Big=yes) from the window's edge, 1011 by 674; the small one 228 by 285 from the grid's 20th column
+ * (1137), 289px down. The section ends at the large image's foot.
+ */
+export const DesktopLargeImage: Story = {
+  name: 'Device=desktop, with a large image',
+  globals: DESKTOP,
+  args: WITH_LARGE_IMAGE,
+  play: async ({ canvas, canvasElement }) => {
+    const { section, large, small } = mediaIn(canvasElement)
+    const { title, text } = parts(canvasElement)
+    await fontsIn(title, text)
+    await expect(placeOf(large)).toEqual([0, 1011, 674])
+    await expect([...placeOf(small!), near(box(small!).top - box(section).top)]).toEqual([1137, 228, 285, 289])
+    await expect([near(box(text).left), near(box(text).width), near(box(title).top - box(section).top), near(box(section).bottom - box(large).bottom)]).toEqual([75, 732, 240, 0])
+    await expect(near(box(large).top - box(text).bottom)).toBe(216)
+    await expect([canvas.getByRole('img', { name: 'The farm' }), canvas.getByRole('img', { name: 'Henry' })]).toEqual([large.querySelector('img'), small!.querySelector('img')])
+    await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
+  },
+}
+export const DesktopLargeImageDark: Story = { ...inDark(DesktopLargeImage), name: 'Device=desktop, with a large image (Dark)' }
+
+/** Our Story (mobile) (1340:37401): under the words the small one, 236 by 295 to the window's right edge, and 80px under it the large one, the window's whole width, 4 by 5. */
+export const MobileLargeImage: Story = {
+  name: 'Device=mobile, with a large image',
+  globals: MOBILE,
+  args: WITH_LARGE_IMAGE,
+  play: async ({ canvasElement }) => {
+    const { section, large, small } = mediaIn(canvasElement)
+    const { title, text } = parts(canvasElement)
+    await fontsIn(title, text)
+    await expect([placeOf(small!), placeOf(large)]).toEqual([[154, 236, 295], [0, 390, 487.5]])
+    await expect([near(box(small!).top - box(text).bottom), near(box(large).top - box(small!).bottom), near(box(section).bottom - box(large).bottom)]).toEqual([160, 80, 0])
+    await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
+  },
+}
+export const MobileLargeImageDark: Story = { ...inDark(MobileLargeImage), name: 'Device=mobile, with a large image (Dark)' }
+
+/**
+ * WQ269: the small one stays 289px under the window's top while the words go and the large image scrolls past, until
+ * the large image's foot has come up to its own; then it goes with it, never over the next module.
+ */
+export const TheSmallOneSticks: Story = {
+  name: 'The small picture sticks to the large one’s foot',
+  globals: DESKTOP,
+  args: WITH_LARGE_IMAGE,
+  render: (args) => (
+    <>
+      <PageHeader {...args} />
+      <div data-next="" className="h-[1400px]" />
+    </>
+  ),
+  play: async ({ canvasElement }) => {
+    const { large, small } = mediaIn(canvasElement)
+    await document.fonts.ready
+    const scrollLargeTo = async (bottom: number) => {
+      window.scrollTo(0, window.scrollY + box(large).bottom - bottom)
+      await waitFor(() => expect(Math.abs(box(large).bottom - bottom)).toBeLessThan(1))
+    }
+    try {
+      await expect(near(box(small!).top)).toBe(289)
+      // Beside the large image, whose foot is still below its own (289 + 285 = 574).
+      await scrollLargeTo(800)
+      await expect(near(box(small!).top)).toBe(289)
+      await scrollLargeTo(580)
+      await expect(near(box(small!).top)).toBe(289)
+      await scrollLargeTo(400)
+      await expect([Math.round(box(small!).bottom), Math.round(box(canvasElement.querySelector('[data-next]')!).top)]).toEqual([400, 400])
+    } finally {
+      window.scrollTo(0, 0)
+    }
+  },
+}
+
+/** With the large image alone the words keep their own column, and nothing sticks. */
+export const LargeImageOnly: Story = {
+  name: 'With a large image and no small one',
+  globals: DESKTOP,
+  args: { ...WITH_LARGE_IMAGE, smallMedia: null },
+  play: async ({ canvasElement }) => {
+    const { large, small } = mediaIn(canvasElement)
+    await expect([small, ...placeOf(large), near(box(parts(canvasElement).text).width)]).toEqual([null, 0, 1011, 674, 732])
   },
 }

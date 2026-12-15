@@ -98,12 +98,17 @@ describe('W72a: galleries and categories', () => {
     // (briefs/W90d4-logs/item3/tools/gen-line-picture-samples.mjs).
     // W92b: and the page that holds the Session Passes cards (briefs/W92b-logs/tools/gen-passes-page-sample.mjs).
     // W92c: and the page that holds the Membership cards (briefs/W92c-logs/tools/gen-memberships-page-sample.mjs).
+    // W95: and the blog's three and Events settings (briefs/W95-logs/tools/gen-page-samples.mjs, over the pages' modules
+    // too); the read of the page that holds the events list is gone, since the list has a page of its own (WQ267).
     expect(Object.keys(madeFrom).sort()).toEqual([
       'addons',
+      'blogPost',
+      'blogPosts',
+      'blogSettings',
       'contentPage',
       'event',
       'eventCards',
-      'eventsListPage',
+      'eventsSettings',
       'giftCard',
       'homePage',
       'infoPage',
@@ -210,15 +215,17 @@ describe('W72a: galleries and categories', () => {
     expect(reads[name].query).toContain('images[0]')
   })
 
-  // W75 (WQ60): the page that holds the Upcoming Events list, found by its module. Its sample was made by the real
-  // engine (briefs/W75-logs/tools/gen-samples.mjs, in the staff app repo) over five pages: the home page (no list), a
-  // draft that holds one, a page with no address that holds one, Exclusive Hire (two lists), and a newer page with one.
-  it('W75: the events list is on the first-made published page that holds the module, by its own slug', () => {
-    // W80 (WQ83): with the Section ID an editor gave its list, which is none here: the list is `events`.
-    expect(answers.eventsListPage).toEqual({ slug: 'exclusive-hire', isHome: false, sectionId: null })
-    expect(reads.eventsListPage.query).toContain('!(_id in path("drafts.**"))')
-    expect(reads.eventsListPage.query).toContain('defined(slug.current)')
-    expect(reads.eventsListPage.query).toContain('order(_createdAt asc)[0]')
+  // W95: the blog's samples were made over three published posts, one with a video and one with no category, a draft and
+  // one with no address (briefs/W95-logs/tools/gen-page-samples.mjs, in the staff app repo).
+  it('W95: the blog is the published posts that have an address, newest first, each with its category; a post has its modules', () => {
+    expect(answers.blogPosts.map((post) => [post.slug, post.category?.title ?? null, post.media?.kind])).toEqual([
+      ['more-than-hot-and-cold', 'Sauna', 'image'],
+      ['muck-in', 'The Farm', 'video'],
+      ['no-category', null, 'image'],
+    ])
+    expect(answers.blogPost.modules.map((module) => module.type)).toEqual(['articleHeader', 'articleCopy'])
+    for (const name of ['blogPosts', 'blogPost'] as const) expect(reads[name].query).toContain('!(_id in path("drafts.**"))')
+    expect(answers.blogSettings).toEqual({ title: 'Blog', intro: 'Stories from the farm.', seo: null })
   })
 
   // W92b: the page that holds the Session Passes cards, where the account's "Buy a pass" goes, found as the events
@@ -407,7 +414,7 @@ describe('W73b: HeroMedia module', () => {
       expect(query).not.toContain('"hero":')
       expect(query).not.toContain('hero.media')
       expect(query).toContain(
-        'modules[_type in ["heroMedia", "upcomingEvents", "pageHeader", "galleryCarousel", "accordionList", "textMediaSticky", "textBlock", "sectionSpacer", "memberships", "sessionPasses"]]',
+        'modules[_type in ["heroMedia", "upcomingEvents", "pageHeader", "galleryCarousel", "accordionList", "textMediaSticky", "textBlock", "sectionSpacer", "memberships", "sessionPasses", "galleryScroll", "textMediaSmoothie", "articleHeader", "articleCopy", "articleImage", "articleImagePair", "articleImageSplit"]]',
       )
       // W83: the module's old name (`hero`, before W79) is no longer read: no document holds it.
       expect(query).toContain('"type": _type,')
@@ -499,6 +506,8 @@ describe('linkHref', () => {
       ['The Experience', '/the-experience'],
       ['Manage Cookies', '/info/manage-cookies'],
       ['Gift Cards', '/shop/gift-card'],
+      ['Events', '/events'],
+      ['Blog', '/blog'],
       ['Terms', '/info/terms'],
       ['Outside', 'https://example.com'],
     ])

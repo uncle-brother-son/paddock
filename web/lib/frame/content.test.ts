@@ -34,12 +34,15 @@ describe('the menu', () => {
       ['The Experience', '/the-experience', false],
       ['Manage Cookies', '/info/manage-cookies', false],
       ['Gift Cards', '/shop/gift-card', false],
+      // W95 (WQ267): the events list and the blog.
+      ['Events', '/events', false],
+      ['Blog', '/blog', false],
     ])
   })
 
   it("the hover picture is the linked page's thumbnail, cropped 4 by 5 from Sanity's CDN; a page with none and an event have none", () => {
-    // W84: the shop (third) and the gift card (last) have thumbnails of their own, below.
-    expect(menuLinks.map((link) => link.thumbnail !== null)).toEqual([false, true, true, false, true, false, true])
+    // W84: the shop (third) and the gift card (seventh) have thumbnails of their own, below. W95: the events list and the blog have none.
+    expect(menuLinks.map((link) => link.thumbnail !== null)).toEqual([false, true, true, false, true, false, true, false, false])
     expect(menuLinks[1]!.thumbnail!.videoUrl).toBeNull()
     const thumbnail = menuLinks[1]!.thumbnail!.picture
     expect([thumbnail.width, thumbnail.height]).toEqual([240, 300])
@@ -91,6 +94,8 @@ describe('the menu', () => {
       ['The Experience', true],
       ['Manage Cookies', false],
       ['Gift Cards', false],
+      ['Events', false],
+      ['Blog', false],
     ])
   })
 })
@@ -155,7 +160,7 @@ describe('with nothing in Sanity yet', () => {
 
   it('one document without the other is fine', () => {
     expect(frameContent(settings, null, '2026').menuLinks).toEqual([])
-    expect(frameContent(null, navigation, '2026').menuLinks).toHaveLength(7)
+    expect(frameContent(null, navigation, '2026').menuLinks).toHaveLength(9)
   })
 })
 

@@ -1,7 +1,7 @@
 import { icons } from './art/icons'
 import { BrandSvg } from './BrandSvg'
 
-/** The 16 icons of Figma's 02 Icons page, by their Figma names ("Type=burger close" is `burger-close`). */
+/** The 16 icons of Figma's 02 Icons page, by their Figma names ("Type=burger close" is `burger-close`), and ShareButton's (W95). */
 export type IconName = keyof typeof icons
 
 export const ICON_NAMES = Object.keys(icons) as IconName[]

@@ -2,10 +2,12 @@ import { createClient } from '@sanity/client'
 import { z } from 'zod'
 import {
   ADDONS_QUERY,
+  BLOG_POST_QUERY,
+  BLOG_POSTS_QUERY,
+  BLOG_SETTINGS_QUERY,
   CONTENT_PAGE_QUERY,
   EVENT_CARDS_QUERY,
   EVENT_QUERY,
-  EVENTS_LIST_PAGE_QUERY,
   EVENTS_SETTINGS_QUERY,
   GIFT_CARD_QUERY,
   HOME_PAGE_QUERY,
@@ -26,10 +28,12 @@ import {
 } from './queries'
 import {
   addonsSchema,
+  blogPostSchema,
+  blogPostsSchema,
+  blogSettingsSchema,
   contentPageSchema,
   eventCardsSchema,
   eventSchema,
-  eventsListPageSchema,
   eventsSettingsSchema,
   firstPicturesSchema,
   giftCardSchema,
@@ -68,7 +72,10 @@ export const reads = {
   eventCards: read(EVENT_CARDS_QUERY, eventCardsSchema),
   event: read(EVENT_QUERY, eventSchema.nullable()),
   eventsSettings: read(EVENTS_SETTINGS_QUERY, eventsSettingsSchema.nullable()),
-  eventsListPage: read(EVENTS_LIST_PAGE_QUERY, eventsListPageSchema.nullable()),
+  // W95: the blog's list, a post at /blog/[slug], and the list's own title, intro and SEO.
+  blogPosts: read(BLOG_POSTS_QUERY, blogPostsSchema),
+  blogPost: read(BLOG_POST_QUERY, blogPostSchema.nullable()),
+  blogSettings: read(BLOG_SETTINGS_QUERY, blogSettingsSchema.nullable()),
   // W92b: where the account's "Buy a pass" goes.
   passesPage: read(PASSES_PAGE_QUERY, passesPageSchema.nullable()),
   // W92c: where the account's "Rejoin" goes.
@@ -86,7 +93,7 @@ export const reads = {
 type Reads = typeof reads
 
 /** The reads of one document by its address, which take its slug. */
-type BySlug = 'contentPage' | 'infoPage' | 'product' | 'event'
+type BySlug = 'contentPage' | 'infoPage' | 'product' | 'event' | 'blogPost'
 
 /** W72a: the read of where an old slug went takes the slug and the document type it was a slug of. */
 type ByOldSlug = 'movedSlug'

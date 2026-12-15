@@ -25,13 +25,10 @@ describe('the list of pages not built yet', () => {
     expect({ address, listed }).toEqual({ address, listed: !isBuilt(address) })
   })
 
-  // W75: /events/[slug] is built and /events is not (the events list is on Exclusive Hire: WQ60).
-  it('an address that is built only beneath itself is on the list, has its folder, and has no page of its own', () => {
-    expect(BUILT_BENEATH).toEqual(['/events'])
-    for (const address of BUILT_BENEATH) {
-      expect((NOT_BUILT_ADDRESSES as readonly string[]).includes(address), address).toBe(true)
-      expect([hasFolder(address), existsSync(inApp(address, 'page.tsx')), existsSync(inApp(address, '[slug]', 'page.tsx'))], address).toEqual([true, false, true])
-    }
+  // W95 (WQ267, WQ272): /events was built beneath itself only until then, and /blog not at all.
+  it('the events list, the blog and a post have their pages, so nothing is on either list', () => {
+    for (const address of ['/events', '/blog']) expect([existsSync(inApp(address, 'page.tsx')), existsSync(inApp(address, '[slug]', 'page.tsx'))], address).toEqual([true, true])
+    expect([NOT_BUILT_ADDRESSES, BUILT_BENEATH]).toEqual([[], []])
   })
 
   it("holds only the site's own addresses, or one beneath one of them", () => {
@@ -64,11 +61,6 @@ describe('the list of pages not built yet', () => {
 })
 
 describe('whether an address has a page to open', () => {
-  it.each(['/events', '/events?month=12', '/events#list', '/blog', '/blog/a-post'])(
-    '%s: not yet',
-    (href) => expect(isBuiltAddress(href)).toBe(false),
-  )
-
   it.each([
     '/',
     '/shop',
@@ -83,10 +75,15 @@ describe('whether an address has a page to open', () => {
     '/account',
     '/account/orders/12',
     '/auth/confirm?token_hash=abc&type=email',
-    // W75: an event's page, and the events list on the page that holds it.
+    // W75: an event's page, and a section of a page. W95: the events list, the blog and a post.
     '/events/winter-solstice',
     '/events/winter-solstice?from=email',
     '/exclusive-hire#events',
+    '/events',
+    '/events?sort=price-asc&page=2',
+    '/blog',
+    '/blog?category=sauna',
+    '/blog/a-post',
     // W76: the gift card's page, in either format.
     '/shop/gift-card',
     '/shop/gift-card?format=physical',

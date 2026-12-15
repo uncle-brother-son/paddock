@@ -130,5 +130,5 @@ export const SAMPLE_EVENT_LIST: EventCardView[] = [
   SAMPLE_EVENT_CARDS.summer,
 ]
 
-/** Where "All Events" goes in the stories: the events list on Exclusive Hire (WQ60). */
-export const SAMPLE_LIST_ADDRESS = '/exclusive-hire#events'
+/** Where "All Events" goes in the stories: the events list (W95, WQ267). */
+export const SAMPLE_LIST_ADDRESS = '/events'

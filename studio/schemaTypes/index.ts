@@ -12,13 +12,21 @@ import { productFamily } from './productFamily'
 import { sizeGuide } from './sizeGuide'
 import { contentPage } from './contentPage'
 import { infoPage } from './infoPage'
+import { blogCategory } from './blogCategory'
 import { blogPost } from './blogPost'
+import { blogSettings } from './blogSettings'
 import { siteSettings } from './siteSettings'
 import { navigation } from './navigation'
 import { shopSettings } from './shopSettings'
 import { eventsSettings } from './eventsSettings'
 import { accordionItem, accordionList } from './objects/accordionList'
+import { articleCopy, articleText } from './objects/articleCopy'
+import { articleHeader } from './objects/articleHeader'
+import { articleImage } from './objects/articleImage'
+import { articleImagePair } from './objects/articleImagePair'
+import { articleImageSplit, splitSide } from './objects/articleImageSplit'
 import { galleryCarousel } from './objects/galleryCarousel'
+import { galleryScroll, galleryScrollItem } from './objects/galleryScroll'
 import { heroMedia } from './objects/heroMedia'
 import { infoSection, infoSectionText } from './objects/infoSection'
 import { leadText } from './objects/leadText'
@@ -34,6 +42,7 @@ import { sectionSpacer } from './objects/sectionSpacer'
 import { seo } from './objects/seo'
 import { sessionPasses } from './objects/sessionPasses'
 import { textBlock } from './objects/textBlock'
+import { textMediaSmoothie } from './objects/textMediaSmoothie'
 import { textMediaSticky } from './objects/textMediaSticky'
 import { upcomingEvents } from './objects/upcomingEvents'
 
@@ -53,6 +62,8 @@ export const schemaTypes = [
   contentPage,
   infoPage,
   blogPost,
+  // W95: a post's category
+  blogCategory,
   productFamily,
   sizeGuide,
   // W81 (WQ84): the cards the site shows for the memberships and the passes. The webhook reads neither.
@@ -64,6 +75,7 @@ export const schemaTypes = [
   navigation,
   shopSettings,
   eventsSettings,
+  blogSettings,
 
   // Building blocks
   picture,
@@ -92,4 +104,15 @@ export const schemaTypes = [
   // 05 Modules > Content, W81
   memberships,
   sessionPasses,
+  // 05 Modules > Content, W95
+  galleryScrollItem,
+  galleryScroll,
+  textMediaSmoothie,
+  articleHeader,
+  articleText,
+  articleCopy,
+  articleImage,
+  articleImagePair,
+  splitSide,
+  articleImageSplit,
 ]

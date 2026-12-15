@@ -28,7 +28,7 @@ const VerticalWaves = (props: ComponentProps<typeof Waves>) =>
   })
 
 /** The single documents: one of each, whose id is its type's name. */
-const SINGLETONS = ['siteSettings', 'navigation', 'shopSettings', 'eventsSettings']
+const SINGLETONS = ['siteSettings', 'navigation', 'shopSettings', 'eventsSettings', 'blogSettings']
 
 export const isSingleton = (type: string): boolean => SINGLETONS.includes(type)
 
@@ -132,7 +132,17 @@ export const structure: StructureResolver = (S) =>
       S.listItem()
         .title('Events')
         .icon(CalendarDays)
-        .child(S.documentTypeList('event').title('Events')),
+        .child(
+          S.list()
+            .title('Events')
+            .items([
+              S.listItem()
+                .title('Events')
+                .icon(CalendarDays)
+                .child(S.documentTypeList('event').title('Events')),
+              single(S, 'eventsSettings', 'Events Settings', SlidersHorizontal),
+            ]),
+        ),
       S.divider(),
       S.listItem()
         .title('Pages')
@@ -149,7 +159,29 @@ export const structure: StructureResolver = (S) =>
       S.listItem()
         .title('Blog')
         .icon(Newspaper)
-        .child(S.documentTypeList('blogPost').title('Blog')),
+        .child(
+          S.list()
+            .title('Blog')
+            .items([
+              S.listItem()
+                .title('Posts')
+                .icon(Newspaper)
+                .child(
+                  S.documentTypeList('blogPost')
+                    .title('Posts')
+                    .defaultOrdering([{field: 'publishedAt', direction: 'desc'}]),
+                ),
+              S.listItem()
+                .title('Categories')
+                .icon(ListFilter)
+                .child(
+                  S.documentTypeList('blogCategory')
+                    .title('Categories')
+                    .defaultOrdering([{field: 'order', direction: 'asc'}]),
+                ),
+              single(S, 'blogSettings', 'Blog Settings', SlidersHorizontal),
+            ]),
+        ),
       S.listItem()
         .title('Settings')
         .icon(Settings)
@@ -160,7 +192,6 @@ export const structure: StructureResolver = (S) =>
               single(S, 'siteSettings', 'Site Settings', SlidersHorizontal),
               single(S, 'navigation', 'Navigation', Menu),
               single(S, 'shopSettings', 'Shop Settings', ShoppingBag),
-              single(S, 'eventsSettings', 'Events Settings', CalendarDays),
             ]),
         ),
     ])

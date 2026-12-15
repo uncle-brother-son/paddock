@@ -71,8 +71,10 @@ describe('W83: a new document has no empty share picture', () => {
   // takes it away again, as a page's thumbnail is (briefs/W83-logs/initial-values-2.txt: Sanity's own resolver).
   it('every document type with an SEO block starts without one', () => {
     const withSeo = SCHEMA_FILES.filter((file) => /type: 'seo'/.test(studioFile(`schemaTypes/${file}`)))
-    expect(withSeo).toEqual(['contentPage.ts', 'event.ts', 'giftCardType.ts', 'infoPage.ts', 'product.ts', 'shopSettings.ts', 'siteSettings.ts'])
-    for (const file of withSeo.filter((one) => one !== 'siteSettings.ts')) expect(studioFile(`schemaTypes/${file}`), file).toMatch(/initialValue: (NO_SEO_AT_FIRST|\{ \.\.\.NO_(MENU_)?THUMBNAIL_AT_FIRST, \.\.\.NO_SEO_AT_FIRST \}),/)
+    // W95: and the blog's three and Events Settings; a new blog post also starts with an Article Header, and the two
+    // lists' settings with a title.
+    expect(withSeo).toEqual(['blogPost.ts', 'blogSettings.ts', 'contentPage.ts', 'event.ts', 'eventsSettings.ts', 'giftCardType.ts', 'infoPage.ts', 'product.ts', 'shopSettings.ts', 'siteSettings.ts'])
+    for (const file of withSeo.filter((one) => one !== 'siteSettings.ts')) expect(studioFile(`schemaTypes/${file}`), file).toMatch(/initialValue: (NO_SEO_AT_FIRST|\{ (\.\.\.NO_(MENU_)?THUMBNAIL_AT_FIRST|modules: \[\{ _type: 'articleHeader' \}\]|title: '[^']+'), \.\.\.NO_SEO_AT_FIRST \}),/)
     expect(studioFile('schemaTypes/siteSettings.ts')).toContain('initialValue: { defaultSeo: undefined },')
     expect(studioFile('schemaTypes/objects/seo.ts')).toContain('export const NO_SEO_AT_FIRST = { seo: undefined }')
   })
@@ -158,16 +160,19 @@ describe('links and buttons', () => {
       ['An event', 'event'],
       ['The shop', 'shop'],
       ['The gift card', 'giftCard'],
+      // W95 (WQ267).
+      ['The events list', 'events'],
+      ['The blog', 'blog'],
       ['The booking panel', 'book'],
       ['A section on this page', 'section'],
       ['An outside address', 'external'],
     ])
-    for (const destination of ['giftCard', 'book']) {
+    for (const destination of ['giftCard', 'events', 'blog', 'book']) {
       expect(checkLinkSet({ destination })).toBe(true)
       for (const part of ['page', 'event', 'external'] as const) expect(checkLinkPart(part, undefined, { destination })).toBe(true)
     }
     // The menu's list of links names where each of them goes.
-    expect(studioFile('schemaTypes/objects/navLink.ts')).toContain("giftCard: 'The gift card', book: 'The booking panel'")
+    expect(studioFile('schemaTypes/objects/navLink.ts')).toContain("giftCard: 'The gift card', events: 'The events list', blog: 'The blog', book: 'The booking panel'")
   })
 
   // W90c4: publishing a mailto: or tel: address was refused (string.url.scheme-not-allowed). The rule was an array of
@@ -315,18 +320,29 @@ describe('W73b: HeroMedia is a module of a page', () => {
   it('a page has no `hero` field of its own; HeroMedia is the first kind of module, beside Upcoming Events', () => {
     const page = studioFile('schemaTypes/contentPage.ts')
     expect(page).not.toMatch(/name: 'hero'/)
+    // W95: the list is a file of its own, which a blog post offers too.
+    expect(page).toContain('of: PAGE_MODULES,')
+    const offered = studioFile('schemaTypes/fields/pageModules.ts')
     // W80: and the content modules, in the order an editor is offered them.
-    expect([...page.matchAll(/defineArrayMember\(\{ type: '([a-zA-Z]+)' \}\)/g)].map((match) => match[1])).toEqual([
+    expect([...offered.matchAll(/defineArrayMember\(\{ type: '([a-zA-Z]+)' \}\)/g)].map((match) => match[1])).toEqual([
       'heroMedia',
       'pageHeader',
       'galleryCarousel',
+      'galleryScroll',
       'textBlock',
       'textMediaSticky',
+      'textMediaSmoothie',
       'accordionList',
       // W81
       'memberships',
       'sessionPasses',
       'upcomingEvents',
+      // W95
+      'articleHeader',
+      'articleCopy',
+      'articleImage',
+      'articleImagePair',
+      'articleImageSplit',
       'sectionSpacer',
     ])
     expect(studioFile('schemaTypes/infoPage.ts')).not.toMatch(/hero/)
@@ -452,7 +468,7 @@ describe('W72a: a slug in use, or in any document\'s old slugs, cannot be taken 
   })
 
   it('the Studio: each type with an address checks it that way, keeps a hidden read-only list, and Publish and Duplicate are the ones that keep and drop it', () => {
-    for (const file of ['contentPage.ts', 'infoPage.ts', 'product.ts', 'event.ts']) {
+    for (const file of ['contentPage.ts', 'infoPage.ts', 'product.ts', 'event.ts', 'blogPost.ts']) {
       const source = studioFile(`schemaTypes/${file}`)
       expect(source, file).toContain('isUnique: isSlugFree')
       expect(source, file).toMatch(/\n {4}previousSlugs,\n/)
@@ -462,7 +478,7 @@ describe('W72a: a slug in use, or in any document\'s old slugs, cannot be taken 
     expect(field).toContain('hidden: true')
     expect(field).toContain('readOnly: true')
     const action = studioFile('actions/keepPreviousSlugs.ts')
-    expect(action).toContain("const KEEPS_PREVIOUS_SLUGS = ['contentPage', 'infoPage', 'product', 'event']")
+    expect(action).toContain("const KEEPS_PREVIOUS_SLUGS = ['contentPage', 'infoPage', 'product', 'event', 'blogPost']")
     expect(action).toContain('const after = previousSlugsAfter(before, published?.slug?.current, draft.slug?.current)')
     // The list is patched before the original publish runs, so the publish carries it.
     expect(action.indexOf('patch.execute([{set: {previousSlugs: after}}])')).toBeGreaterThan(0)
@@ -487,6 +503,7 @@ describe('W72a: a slug in use, or in any document\'s old slugs, cannot be taken 
       }),
     )
     expect(sources).toEqual({
+      'blogCategory.ts': "'title'",
       'blogPost.ts': "'title'",
       'contentPage.ts': "'title'",
       'event.ts': "'name'",
@@ -495,7 +512,7 @@ describe('W72a: a slug in use, or in any document\'s old slugs, cannot be taken 
       'productCategory.ts': "'title'",
     })
     // Each keeps the words it may not use (studio/lib/checks.ts), with Generate there or not.
-    for (const [file, kind] of [['contentPage.ts', 'page'], ['event.ts', 'page'], ['infoPage.ts', 'info'], ['product.ts', 'product'], ['productCategory.ts', 'category']]) {
+    for (const [file, kind] of [['contentPage.ts', 'page'], ['event.ts', 'page'], ['infoPage.ts', 'info'], ['product.ts', 'product'], ['productCategory.ts', 'category'], ['blogCategory.ts', 'category'], ['blogPost.ts', 'post']]) {
       expect(studioFile(`schemaTypes/${file}`), file).toContain(`.custom((slug) => checkSlug(slug?.current, '${kind}'))`)
     }
   })

@@ -15,15 +15,16 @@ Agreed 4 Nov 2026; updated 24 Nov to match the Figma "00 Sitemap" page (Wayne's 
 | 0 | / | Home | Page | Public | 1 | |
 | 1 | /experience | The Experience | Page | Public | 2 | |
 | 3 | /memberships | Bookings & Memberships | Page | Public | 1 | Monthly / yearly toggle. Add to bag. Design still in progress (parked) |
-| 4 | /exclusive-hire | Exclusive Hire | Page & Listing | Public | 1 | Content page; stage 1 builds only its Upcoming Events list module: every upcoming event on sale, soonest first, whole card links to the event, sold out shown. No categories or filters (WQ17). Other content modules later |
+| 4 | /exclusive-hire | Exclusive Hire | Page & Listing | Public | 1 | Content page; built from the content modules like every other (WQ267). The Upcoming Events module can be on it, as on any page; the events list has its own page |
+| 4.0 | /events | Events | Listing | Public | 2 | Every event on sale that has not started (sold out shown), soonest first, 12 a page. Sort only, no categories: ?sort=&page= (W95, WQ267). Title, intro and SEO in Events Settings |
 | 4.1 | /events/[slug] | Event | Detail | Public | 1 | One Sanity event per date; slug typed by editors, unique (WQ17). Sanity content + events table. Add to bag. Price personalised (backend log 30) |
 | 5 | /smoothies | Smoothies | Page | Public | 2 | |
 | 6 | /shop | Shop | Listing | Public | 1 | Filter by dynamic categories (empty ones hidden), sort, pages (WQ6, WQ7). The gift card shows here too (WQ19) |
 | 6.1 | /shop/[slug] | Product | Detail | Public | 1 | One page per colour; slug from name + colour (WQ6). Sizes, member price |
 | 6.2 | /shop/gift-card | Gift card | Detail | Public | 1 | Amount, how it is sent, recipient (WQ19) |
-| 8 | /blog | Blog | Listing | Public | 2 | |
-| 8.1 | /blog/[slug] | Blog post | Detail | Public | 2 | |
-| 9 | /about | About | Page | Public | 2 | Footer link "Our Story" |
+| 8 | /blog | Blog | Listing | Public | 2 | Every published post, newest first, 12 a page: ?category=&sort=&page= (W95, WQ272). Title, intro and SEO in Blog Settings |
+| 8.1 | /blog/[slug] | Blog post | Detail | Public | 2 | Built from modules, the article ones among them. An old slug redirects (308) |
+| 9 | /about | Our Story | Page | Public | 2 | Footer link "Our Story". Content modules |
 | 10 | /contact | Contact | Page | Public | 2 | |
 
 ## Booking and checkout

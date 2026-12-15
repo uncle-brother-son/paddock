@@ -11,6 +11,10 @@ type ModuleMediaProps = {
   video: ScreenVideo | null
   /** How wide it is drawn from 768px (`33vw`), so a screen fetches a picture of its own size. */
   desktopSizes: string
+  /** The same below 768px, where it is not the whole window's width. */
+  mobileSizes?: string
+  /** W95: square corners (an ArticleImageSplit that meets edge to edge), in place of the 4px ones. */
+  square?: boolean
   /** Its shape and place: `aspect-4/5 w-full`. */
   className?: string
   /** For Storybook and tests: reduced motion on or off, whatever the visitor's own setting. */
@@ -23,11 +27,11 @@ type ModuleMediaProps = {
  * it is on screen, each width of screen fetches only its own file and poster, and it has Pause, and the sound button
  * when it has sound, 16px inside its bottom right corner.
  */
-export function ModuleMedia({ picture, video, desktopSizes, className, reducedMotion: reducedMotionSet }: ModuleMediaProps) {
+export function ModuleMedia({ picture, video, desktopSizes, mobileSizes, square = false, className, reducedMotion: reducedMotionSet }: ModuleMediaProps) {
   const visitorReducedMotion = usePrefersReducedMotion()
   return (
-    <div data-module-media={video ? 'video' : 'image'} className={`relative overflow-clip rounded-s bg-object-product-bg ${className ?? ''}`}>
-      <HeroMediaFill picture={picture} video={video} priority={false} reducedMotion={reducedMotionSet ?? visitorReducedMotion} desktopSizes={desktopSizes} />
+    <div data-module-media={video ? 'video' : 'image'} className={`relative overflow-clip bg-object-product-bg ${square ? '' : 'rounded-s'} ${className ?? ''}`}>
+      <HeroMediaFill picture={picture} video={video} priority={false} reducedMotion={reducedMotionSet ?? visitorReducedMotion} desktopSizes={desktopSizes} {...(mobileSizes ? { mobileSizes } : {})} />
     </div>
   )
 }

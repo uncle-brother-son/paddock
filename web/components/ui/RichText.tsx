@@ -67,8 +67,11 @@ function grouped(blocks: RichTextBlocks): Array<{ key: string; list: boolean; bl
  *
  * W74: `spacing="panel"` is the Product Info Panel's, as Figma draws rich text there (1402:53320): 32px between a
  * paragraph and a list, and 4px between a bullet and its words.
+ *
+ * W95: `spacing="article"` is an article's (Figma's ArticleText, 1663:6197): its lists as an info page's sections have
+ * them (components/info/SectionText.tsx), the bullet 8px in and 4px from its words.
  */
-export function RichText({ blocks, className, spacing = 'page' }: { blocks: RichTextBlocks; className?: string; spacing?: 'page' | 'panel' }) {
+export function RichText({ blocks, className, spacing = 'page' }: { blocks: RichTextBlocks; className?: string; spacing?: 'page' | 'panel' | 'article' }) {
   const panel = spacing === 'panel'
   return (
     <div className={`flex flex-col ${panel ? 'gap-32' : 'gap-16'} ${className ?? ''}`}>
@@ -76,7 +79,7 @@ export function RichText({ blocks, className, spacing = 'page' }: { blocks: Rich
         group.list ? (
           <ul key={group.key} className="flex flex-col gap-12">
             {group.blocks.map((block) => (
-              <li key={block._key} className={`flex items-start ${panel ? 'gap-4' : 'gap-8'}`}>
+              <li key={block._key} className={`flex items-start ${spacing === 'article' ? 'gap-4 pl-8' : panel ? 'gap-4' : 'gap-8'}`}>
                 <Icon name="bullet" />
                 <p className="text-copy-14">
                   <Spans block={block} />

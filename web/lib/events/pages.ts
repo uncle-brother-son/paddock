@@ -7,9 +7,10 @@ import { movedAddress } from '@/lib/sanity/redirects'
 import type { Event, EventsSettings } from '@/lib/sanity/schemas'
 import { readShopEventKept, readShopEventsKept } from '@/lib/shop/read'
 
-import { eventsListAddress, eventView, otherEvents, upcomingCards, type EventCardView, type EventView } from './event'
+import { eventView, otherEvents, upcomingCards, type EventCardView, type EventView } from './event'
+import { eventItems, type EventItem } from './listing'
 
-// W75: what an event at /events/[slug] and the events list (the Upcoming Events module) are made of. Names, words and
+// W75: what an event at /events/[slug], the events list at /events (W95) and the Upcoming Events module are made of. Names, words and
 // pictures are Sanity's; dates, spaces, states and prices are the Worker's (lib/shop/read.ts, at most a minute old).
 // Each is read once for a request, though a route asks twice: for its title and for the page itself.
 
@@ -29,11 +30,13 @@ export const readUpcomingEventCards = cache(async (): Promise<EventCardView[]> =
   return upcomingCards({ content, upcoming })
 })
 
-/** Where "All Events" goes (WQ60): the events list on the page that holds the module, or null while no page does. */
-export const readEventsListAddress = cache(async (): Promise<string | null> => {
+export type EventsCatalogue = { settings: EventsSettings | null; items: EventItem[] }
+
+/** W95 (WQ267): the events list at /events: Events settings, and every event on sale that has not started, soonest first. */
+export const readEventsCatalogue = cache(async (): Promise<EventsCatalogue> => {
   await connection()
-  const page = await readSanity('eventsListPage')
-  return page ? eventsListAddress(page) : null
+  const [content, upcoming, settings] = await Promise.all([readSanity('eventCards'), readShopEventsKept(), readEventsSettings()])
+  return { settings, items: eventItems({ content, upcoming, now: Date.now() }) }
 })
 
 export type EventPage = {
@@ -42,8 +45,6 @@ export type EventPage = {
   view: EventView
   /** The Other events row; empty hides it. */
   others: EventCardView[]
-  /** "All Events"; null hides the link. */
-  listAddress: string | null
 }
 
 /**
@@ -58,7 +59,7 @@ export const findEventPage = cache(async (slug: string): Promise<Found<EventPage
     const movedTo = await movedAddress('event', slug)
     return movedTo ? { page: null, movedTo } : { page: null, movedTo: null }
   }
-  const [onSale, settings, cards, listAddress] = await Promise.all([readShopEventKept(event.id), readEventsSettings(), readUpcomingEventCards(), readEventsListAddress()])
+  const [onSale, settings, cards] = await Promise.all([readShopEventKept(event.id), readEventsSettings(), readUpcomingEventCards()])
   if (!onSale) return { page: null, movedTo: null }
-  return { page: { event, view: eventView({ event, onSale, settings }), others: otherEvents(cards, event.id), listAddress }, movedTo: null }
+  return { page: { event, view: eventView({ event, onSale, settings }), others: otherEvents(cards, event.id) }, movedTo: null }
 })

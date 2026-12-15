@@ -139,9 +139,15 @@ const MODULE_BUTTON = `{text, "link": link${LINK}}`
 
 const moduleButtonAt = (field: string): string => `select(defined(${field}.text) && defined(${field}.link.destination) => ${field}${MODULE_BUTTON}, null)`
 
+/** A module's picture or video (null with none, or one with no file). */
+const mediaAt = (field: string): string => `select(defined(${field}) => ${field}{"item": ${MEDIA}}.item, null)`
+
+/** W95: one half of an ArticleImageSplit: its picture or video and the words of its message, each null without one. */
+const splitSideAt = (field: string): string => `select(defined(${field}) => ${field}{"media": ${mediaAt('media')}, heading, text, "button": ${moduleButtonAt('button')}}, null)`
+
 /** The kinds of module the site draws. */
 const MODULE_TYPES =
-  '["heroMedia", "upcomingEvents", "pageHeader", "galleryCarousel", "accordionList", "textMediaSticky", "textBlock", "sectionSpacer", "memberships", "sessionPasses"]'
+  '["heroMedia", "upcomingEvents", "pageHeader", "galleryCarousel", "accordionList", "textMediaSticky", "textBlock", "sectionSpacer", "memberships", "sessionPasses", "galleryScroll", "textMediaSmoothie", "articleHeader", "articleCopy", "articleImage", "articleImagePair", "articleImageSplit"]'
 
 /**
  * W73b: a page's modules, top to bottom, each with the fields of its own kind. A kind the site doesn't know is left
@@ -159,6 +165,10 @@ const MODULE_TYPES =
  *
  * W81: the Memberships and Session Passes modules. An editor gives each its heading, and Memberships the note under
  * its cards; the cards themselves are the Membership and Session Pass documents (the two queries after the pages').
+ *
+ * W95 (WQ268-WQ272): GalleryScroll, TextMediaSmoothie and the article modules, which a content page and a blog post can
+ * both hold, and PageHeader's large image with its small one (`largeMedia`, `smallMedia`: each null without one). A
+ * GalleryScroll item is there only with its file, and its note is read with it, so the two can't come apart.
  */
 const MODULES = `coalesce(modules[_type in ${MODULE_TYPES}]{
   "type": _type,
@@ -169,7 +179,9 @@ const MODULES = `coalesce(modules[_type in ${MODULE_TYPES}]{
     title,
     "intro": ${richTextAt('intro')},
     "layout": select(layout == "stacked" => "stacked", "split"),
-    "buttons": coalesce(buttons[defined(text) && defined(link.destination)]{"key": _key, text, "link": link${LINK}}, [])
+    "buttons": coalesce(buttons[defined(text) && defined(link.destination)]{"key": _key, text, "link": link${LINK}}, []),
+    "largeMedia": ${mediaAt('largeMedia')},
+    "smallMedia": ${mediaAt('smallMedia')}
   },
   _type == "galleryCarousel" => {
     "items": coalesce(items[]{"key": _key, "media": ${MEDIA}}[defined(media)], [])
@@ -191,7 +203,8 @@ const MODULES = `coalesce(modules[_type in ${MODULE_TYPES}]{
     heading,
     "text": ${richTextAt('text')},
     "button": ${moduleButtonAt('button')},
-    "align": select(alignment in ["center", "right"] => alignment, "left")
+    "align": select(alignment in ["center", "right"] => alignment, "left"),
+    "buttonStyle": select(buttonStyle == "primary" => "primary", "secondary")
   },
   _type == "heroMedia" => {
     "media": select(defined(media) => media{"item": ${MEDIA}}.item, null),
@@ -205,7 +218,32 @@ const MODULES = `coalesce(modules[_type in ${MODULE_TYPES}]{
   },
   _type == "upcomingEvents" => {heading},
   _type == "memberships" => {heading, "note": ${richTextAt('note')}},
-  _type == "sessionPasses" => {heading}
+  _type == "sessionPasses" => {heading},
+  _type == "galleryScroll" => {
+    "items": coalesce(items[]{"key": _key, note, "media": ${mediaAt('media')}}[defined(media)], [])
+  },
+  _type == "textMediaSmoothie" => {
+    name,
+    "text": ${richTextAt('text')},
+    ingredients,
+    "media": ${mediaAt('media')},
+    "flip": coalesce(flip, false)
+  },
+  _type == "articleHeader" => {title, "intro": ${richTextAt('intro')}, category, date},
+  _type == "articleCopy" => {
+    "texts": coalesce(texts[]{"key": _key, heading, "text": ${richTextAt('text')}, "align": select(alignment == "center" => "center", "left")}, [])
+  },
+  _type == "articleImage" => {"media": ${mediaAt('media')}, "flip": coalesce(flip, false)},
+  _type == "articleImagePair" => {
+    "largeMedia": ${mediaAt('largeMedia')},
+    "smallMedia": ${mediaAt('smallMedia')},
+    "flip": coalesce(flip, false)
+  },
+  _type == "articleImageSplit" => {
+    "left": ${splitSideAt('left')},
+    "right": ${splitSideAt('right')},
+    "padding": coalesce(padding, false)
+  }
 }, [])`
 
 const CONTENT_PAGE = `{
@@ -316,21 +354,28 @@ export const EVENT_QUERY = `*[_type == "event" && ${PUBLISHED} && slug.current =
   ${EVENT_CARD}, "description": ${richTextAt('description')}, extraWaiver, "seo": ${seoAt('seo')}
 }`
 
-export const EVENTS_SETTINGS_QUERY = `*[_id == "eventsSettings"][0]{"termsSummary": ${richTextAt('termsSummary')}}`
+/** Events settings: the terms summary every event shows (WQ17), and the events list's own title, intro and SEO (W95). */
+export const EVENTS_SETTINGS_QUERY = `*[_id == "eventsSettings"][0]{title, intro, "termsSummary": ${richTextAt('termsSummary')}, "seo": ${seoAt('seo')}}`
 
-/**
- * W75 (WQ60): the page that holds the Upcoming Events list, which is where an Event page's "All Events" goes
- * (/exclusive-hire#events: the slug is Sanity's, never typed into the site). The first made, should two pages hold one.
- * W80 (WQ83): `sectionId` is the Section ID an editor gave that page's first list, null with none: the list is then
- * `events`, as it always was.
- */
-export const EVENTS_LIST_PAGE_QUERY = `*[_type == "contentPage" && ${PUBLISHED} && defined(slug.current) && count(modules[_type == "upcomingEvents"]) > 0]
-  | order(_createdAt asc)[0]{"slug": slug.current, "isHome": ${IS_HOME}, "sectionId": modules[_type == "upcomingEvents"][0].sectionId}`
+/** W95 (WQ272): a post of the blog as its card shows it. Its category is a document of its own, as a product's. */
+const BLOG_POST_CARD = `"id": _id, title, "slug": slug.current, publishedAt, excerpt, ${CATEGORY}, "media": ${mediaAt('featuredImage')}`
+
+/** Every post with an address, newest first. */
+export const BLOG_POSTS_QUERY = `*[_type == "blogPost" && ${PUBLISHED} && defined(slug.current)] | order(publishedAt desc){${BLOG_POST_CARD}}`
+
+/** The post at /blog/[slug] ($slug), with its modules as a content page's are read. */
+export const BLOG_POST_QUERY = `*[_type == "blogPost" && ${PUBLISHED} && slug.current == $slug][0]{
+  ${BLOG_POST_CARD},
+  "modules": ${MODULES},
+  "seo": ${seoAt('seo')}
+}`
+
+export const BLOG_SETTINGS_QUERY = `*[_id == "blogSettings"][0]{title, intro, "seo": ${seoAt('seo')}}`
 
 /**
  * W92b: the page that holds the Session Passes cards, which is where the account's "Buy a pass" goes
- * (/memberships-and-passes#passes: the slug is Sanity's, never typed into the site), found as the events list's page
- * is: the first made, should two pages hold them, with the Section ID an editor gave its first SessionPasses module
+ * (/memberships-and-passes#passes: the slug is Sanity's, never typed into the site), found by the module it holds:
+ * the first made, should two pages hold them, with the Section ID an editor gave its first SessionPasses module
  * (null with none: it is then `passes`, W81's).
  */
 export const PASSES_PAGE_QUERY = `*[_type == "contentPage" && ${PUBLISHED} && defined(slug.current) && count(modules[_type == "sessionPasses"]) > 0]

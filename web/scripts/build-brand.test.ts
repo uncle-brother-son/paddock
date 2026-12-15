@@ -21,9 +21,9 @@ describe('the brand data files', () => {
     for (const [file, text] of Object.entries(made)) expect(readFileSync(path.join(WEB, file), 'utf8'), file).toBe(text)
   })
 
-  it("the icons are Figma's 16", () => {
+  it("the icons are Figma's 16, and ShareButton's own (W95: 2207:39251)", () => {
     expect(namesIn('icons')).toEqual(
-      ['arrow', 'audio-off', 'audio-on', 'bullet', 'burger', 'burger-close', 'chevron', 'close', 'info', 'minus', 'pause', 'play', 'plus', 'quantity', 'search', 'tick'].sort(),
+      ['arrow', 'audio-off', 'audio-on', 'bullet', 'burger', 'burger-close', 'chevron', 'close', 'info', 'minus', 'pause', 'play', 'plus', 'quantity', 'search', 'share', 'tick'].sort(),
     )
   })
 

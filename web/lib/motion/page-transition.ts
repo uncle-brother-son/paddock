@@ -237,7 +237,7 @@ export function animatesHistoryStep(step: Pick<HistoryStepEvent, 'navigationType
   }
 }
 
-// W75 (WQ60): a link to a place on another page ("All Events", to /exclusive-hire#events). The new page arrives at its
+// W75 (WQ60): a link to a place on another page (/exclusive-hire#events). The new page arrives at its
 // top as every page does, and once the page transition has ended it scrolls to that place.
 
 /** The id a hash names ("#events" is `events`), or null: no hash, an empty one, or one that can't be read. */

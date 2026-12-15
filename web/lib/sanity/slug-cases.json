@@ -146,6 +146,29 @@
         "type": "event",
         "slug": "b-new",
         "answer": null
+      },
+      {
+        "type": "blogPost",
+        "slug": "whisking",
+        "answer": {
+          "slug": "more-than-hot-and-cold",
+          "isHome": false
+        }
+      },
+      {
+        "type": "blogPost",
+        "slug": "more-than-hot-and-cold",
+        "answer": null
+      },
+      {
+        "type": "blogPost",
+        "slug": "draft-post",
+        "answer": null
+      },
+      {
+        "type": "blogPost",
+        "slug": "solstice",
+        "answer": null
       }
     ]
   },

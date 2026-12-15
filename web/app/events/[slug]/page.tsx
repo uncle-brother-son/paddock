@@ -4,6 +4,7 @@ import { notFound, permanentRedirect } from 'next/navigation'
 import { EventPageView } from '@/components/events/EventPageView'
 import { findEventPage } from '@/lib/events/pages'
 import { readSiteSettings } from '@/lib/frame/read'
+import { EVENTS_ADDRESS } from '@/lib/sanity/links'
 import { pageMetadata } from '@/lib/seo/metadata'
 import { firstPicture, metaDescription, plainText } from '@/lib/shop/product'
 
@@ -37,5 +38,5 @@ export default async function EventPage({ params }: Props) {
   const { page, movedTo } = await findEventPage(slug)
   if (movedTo) permanentRedirect(movedTo)
   if (!page) notFound()
-  return <EventPageView view={page.view} others={page.others} listAddress={page.listAddress} />
+  return <EventPageView view={page.view} others={page.others} listAddress={EVENTS_ADDRESS} />
 }

@@ -54,9 +54,10 @@ const linkedDocumentSchema = z.object({
  * Where a link goes. `linkHref` (./links.ts) makes the address, or null for a link to hide. W73b: `giftCard` is
  * /shop/gift-card, and `book` is the booking panel, whose link is /book. W80 (WQ83): `section` is a section of the
  * page the link is on, by its Section ID (`sectionId`, null for every other destination): its link is `#` and the id.
+ * W95 (WQ267): `events` is the events list, /events, and `blog` the blog, /blog.
  */
 export const linkSchema = z.object({
-  destination: z.enum(['page', 'event', 'shop', 'giftCard', 'book', 'section', 'external']),
+  destination: z.enum(['page', 'event', 'shop', 'giftCard', 'events', 'blog', 'book', 'section', 'external']),
   document: linkedDocumentSchema.nullable(),
   url: text,
   sectionId: text,
@@ -146,7 +147,10 @@ const upcomingEventsModuleSchema = z.object({ type: z.literal('upcomingEvents'),
 const moduleButtonSchema = z.object({ text: z.string(), link: linkSchema })
 export type ModuleButtonLink = z.infer<typeof moduleButtonSchema>
 
-/** PageHeader (W80): the page's title and intro, side by side or stacked, and up to two buttons (the first two are drawn). */
+/**
+ * PageHeader (W80): the page's title and intro, side by side or stacked, and up to two buttons (the first two are
+ * drawn). W95 (WQ269): its large image underneath and the small one that sticks beside it, each null without one.
+ */
 const pageHeaderModuleSchema = z.object({
   type: z.literal('pageHeader'),
   key: z.string(),
@@ -155,6 +159,8 @@ const pageHeaderModuleSchema = z.object({
   intro: richTextSchema,
   layout: z.enum(['split', 'stacked']),
   buttons: z.array(moduleButtonSchema.extend({ key: z.string() })),
+  largeMedia: mediaSchema.nullable(),
+  smallMedia: mediaSchema.nullable(),
 })
 export type PageHeaderModule = z.infer<typeof pageHeaderModuleSchema>
 
@@ -192,7 +198,7 @@ const textMediaStickyModuleSchema = z.object({
 })
 export type TextMediaStickyModule = z.infer<typeof textMediaStickyModuleSchema>
 
-/** TextBlock (W80): a heading, text and an optional button, at the left, the centre or the right. */
+/** TextBlock (W80): a heading, text and an optional button (W95: light or dark), at the left, the centre or the right. */
 const textBlockModuleSchema = z.object({
   type: z.literal('textBlock'),
   key: z.string(),
@@ -201,6 +207,7 @@ const textBlockModuleSchema = z.object({
   text: richTextSchema,
   button: moduleButtonSchema.nullable(),
   align: z.enum(['left', 'center', 'right']),
+  buttonStyle: z.enum(['primary', 'secondary']),
 })
 export type TextBlockModule = z.infer<typeof textBlockModuleSchema>
 
@@ -218,6 +225,79 @@ export type MembershipsModule = z.infer<typeof membershipsModuleSchema>
 const sessionPassesModuleSchema = z.object({ type: z.literal('sessionPasses'), key: z.string(), ...sectionSettings, heading: text })
 export type SessionPassesModule = z.infer<typeof sessionPassesModuleSchema>
 
+/** GalleryScroll (W95, WQ271): its pictures and videos in order, each with its own note; one with no file is left out. */
+const galleryScrollModuleSchema = z.object({
+  type: z.literal('galleryScroll'),
+  key: z.string(),
+  ...sectionSettings,
+  items: z.array(z.object({ key: z.string(), note: text, media: mediaSchema })),
+})
+export type GalleryScrollModule = z.infer<typeof galleryScrollModuleSchema>
+
+/** TextMediaSmoothie (W95, WQ270): a smoothie's name, text and ingredients beside a picture or video; flipped or not. */
+const textMediaSmoothieModuleSchema = z.object({
+  type: z.literal('textMediaSmoothie'),
+  key: z.string(),
+  ...sectionSettings,
+  name: text,
+  text: richTextSchema,
+  ingredients: text,
+  media: mediaSchema.nullable(),
+  flip: z.boolean(),
+})
+export type TextMediaSmoothieModule = z.infer<typeof textMediaSmoothieModuleSchema>
+
+/** ArticleHeader (W95): `date` is a day ("2026-10-25"). On a blog post what is empty is the post's own (lib/modules/article.ts). */
+const articleHeaderModuleSchema = z.object({
+  type: z.literal('articleHeader'),
+  key: z.string(),
+  ...sectionSettings,
+  title: text,
+  intro: richTextSchema,
+  category: text,
+  date: text,
+})
+export type ArticleHeaderModule = z.infer<typeof articleHeaderModuleSchema>
+
+/** ArticleCopy (W95): the written part of an article, its texts in order, each with or without a sub-heading. */
+const articleCopyModuleSchema = z.object({
+  type: z.literal('articleCopy'),
+  key: z.string(),
+  ...sectionSettings,
+  texts: z.array(z.object({ key: z.string(), heading: text, text: richTextSchema, align: z.enum(['left', 'center']) })),
+})
+export type ArticleCopyModule = z.infer<typeof articleCopyModuleSchema>
+
+/** ArticleImage (W95): one picture or video, at the right or (flipped) the left. */
+const articleImageModuleSchema = z.object({ type: z.literal('articleImage'), key: z.string(), ...sectionSettings, media: mediaSchema.nullable(), flip: z.boolean() })
+export type ArticleImageModule = z.infer<typeof articleImageModuleSchema>
+
+/** ArticleImagePair (W95): a large picture or video, and a small one that sticks beside it (null without one). */
+const articleImagePairModuleSchema = z.object({
+  type: z.literal('articleImagePair'),
+  key: z.string(),
+  ...sectionSettings,
+  largeMedia: mediaSchema.nullable(),
+  smallMedia: mediaSchema.nullable(),
+  flip: z.boolean(),
+})
+export type ArticleImagePairModule = z.infer<typeof articleImagePairModuleSchema>
+
+/** One half of an ArticleImageSplit (W95): its picture or video, and the words drawn over it, if any. */
+const splitSideSchema = z.object({ media: mediaSchema.nullable(), heading: text, text, button: moduleButtonSchema.nullable() })
+export type SplitSide = z.infer<typeof splitSideSchema>
+
+/** ArticleImageSplit (W95): two pictures or videos side by side; `padding` is Figma's Padding=yes. */
+const articleImageSplitModuleSchema = z.object({
+  type: z.literal('articleImageSplit'),
+  key: z.string(),
+  ...sectionSettings,
+  left: splitSideSchema.nullable(),
+  right: splitSideSchema.nullable(),
+  padding: z.boolean(),
+})
+export type ArticleImageSplitModule = z.infer<typeof articleImageSplitModuleSchema>
+
 /** One module of a page. Each kind of module is one more member here. */
 export const moduleSchema = z.discriminatedUnion('type', [
   heroMediaModuleSchema,
@@ -230,6 +310,13 @@ export const moduleSchema = z.discriminatedUnion('type', [
   sectionSpacerModuleSchema,
   membershipsModuleSchema,
   sessionPassesModuleSchema,
+  galleryScrollModuleSchema,
+  textMediaSmoothieModuleSchema,
+  articleHeaderModuleSchema,
+  articleCopyModuleSchema,
+  articleImageModuleSchema,
+  articleImagePairModuleSchema,
+  articleImageSplitModuleSchema,
 ])
 export type PageModule = z.infer<typeof moduleSchema>
 
@@ -334,23 +421,44 @@ export const eventCardsSchema = z.array(eventCardSchema)
 export const eventSchema = eventCardSchema.extend({ description: richTextSchema, extraWaiver: text, seo: seoSchema.nullable() })
 export type Event = z.infer<typeof eventSchema>
 
-export const eventsSettingsSchema = z.object({ termsSummary: richTextSchema })
+/** `title`, `intro` and `seo` (W95) are the events list's (/events); the title is null on a document saved before it had one. */
+export const eventsSettingsSchema = z.object({ title: text, intro: text, termsSummary: richTextSchema, seo: seoSchema.nullable() })
 export type EventsSettings = z.infer<typeof eventsSettingsSchema>
 
+/** W95 (WQ272): a post of the blog as its card shows it. `media` is its featured picture or video. */
+const blogPostCardSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  slug: z.string(),
+  publishedAt: z.string(),
+  excerpt: text,
+  category: categorySchema.nullable(),
+  media: mediaSchema.nullable(),
+})
+export type BlogPostCard = z.infer<typeof blogPostCardSchema>
+
+export const blogPostsSchema = z.array(blogPostCardSchema)
+
+/** A post at /blog/[slug]: its card, and its modules as a content page's. */
+export const blogPostSchema = blogPostCardSchema.extend({ modules: z.array(moduleSchema), seo: seoSchema.nullable() })
+export type BlogPost = z.infer<typeof blogPostSchema>
+
+export const blogSettingsSchema = z.object({ title: text, intro: text, seo: seoSchema.nullable() })
+export type BlogSettings = z.infer<typeof blogSettingsSchema>
+
 /**
- * W75 (WQ60): the page that holds the Upcoming Events list: its slug, and whether it is the page Site settings picks as
- * home. W80 (WQ83): `sectionId` is the Section ID an editor gave that list, or null: it is then `events`.
+ * A page found by a module it holds: its slug, whether it is the page Site settings picks as home, and the Section ID an
+ * editor gave that module (null with none: it then has its own default id).
  */
-export const eventsListPageSchema = z.object({ slug: z.string(), isHome: z.boolean(), sectionId: text })
-export type EventsListPage = z.infer<typeof eventsListPageSchema>
+const modulePageSchema = z.object({ slug: z.string(), isHome: z.boolean(), sectionId: text })
 
-/** W92b: the page that holds the Session Passes cards (the account's "Buy a pass"): as the events list's page. */
-export const passesPageSchema = eventsListPageSchema
-export type PassesPage = EventsListPage
+/** W92b: the page that holds the Session Passes cards (the account's "Buy a pass"). */
+export const passesPageSchema = modulePageSchema
+export type PassesPage = z.infer<typeof passesPageSchema>
 
-/** W92c: the page that holds the Membership cards (the account's "Rejoin"): as the events list's page. */
-export const membershipsPageSchema = eventsListPageSchema
-export type MembershipsPage = EventsListPage
+/** W92c: the page that holds the Membership cards (the account's "Rejoin"). */
+export const membershipsPageSchema = modulePageSchema
+export type MembershipsPage = z.infer<typeof membershipsPageSchema>
 
 /**
  * `terms` still holds its {validity} placeholder: the page fills it from the staff app's expiry setting. The two

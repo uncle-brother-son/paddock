@@ -61,6 +61,16 @@ export function checkPhoneVideo(video: Asset): Verdict {
   return /-mp4$/i.test(video?.asset?._ref ?? '') ? true : 'This is not an MP4 file. Upload an MP4.'
 }
 
+/** A media block as these checks read it. */
+export type MediaValue = { kind?: string; image?: Asset; video?: Asset } | undefined
+
+const hasMedia = (media: MediaValue): boolean => hasAsset(media?.kind === 'video' ? media.video : media?.image)
+
+/** W95 (WQ269): a Page Header's small picture sticks beside its large image: with no large image it is not drawn. */
+export function checkHeaderSmallMedia(small: MediaValue, large: MediaValue): Verdict {
+  return !hasMedia(small) || hasMedia(large) ? true : 'This is only shown with a Large Image. Add one above, or take this away.'
+}
+
 export function checkPoster(poster: Asset, kind: string | undefined): Verdict {
   return kind !== 'video' || hasAsset(poster) ? true : 'Add the picture shown before the video plays.'
 }
@@ -152,7 +162,8 @@ export function checkSectionLink(link: LinkTo | undefined, documentType: string 
   if (link?.destination !== 'section') return true
   const id = link.sectionId?.trim()
   if (!id) return true
-  if (documentType !== 'contentPage') return 'Only a link on a page built from modules can go to one of its sections.'
+  // W95: a blog post is built from modules too.
+  if (documentType !== 'contentPage' && documentType !== 'blogPost') return 'Only a link on a page built from modules can go to one of its sections.'
   const shape = checkSectionId(id)
   if (shape !== true) return shape
   return sectionIdsOf(modules).some((section) => section.id === id) ? true : `No section on this page has the ID "${id}". Give it to a module, in its Section settings.`

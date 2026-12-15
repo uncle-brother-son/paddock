@@ -85,6 +85,18 @@ export const DesktopCenterDark: Story = { ...inDark(DesktopCenter), name: 'Devic
 export const MobileCenter: Story = { ...variant(MOBILE, 'center', 16, 358, 80), name: 'Device=mobile, Orientation=center' }
 export const MobileCenterDark: Story = { ...inDark(MobileCenter), name: 'Device=mobile, Orientation=center (Dark)' }
 
+/** W95: the dark button of Figma's Smoothies (1340:36858) and Blog post mockup (1666:6630): Button, Type=primary. */
+export const PrimaryButton: Story = {
+  name: 'With the primary button',
+  globals: DESKTOP,
+  args: { align: 'center', buttonStyle: 'primary' },
+  play: async ({ canvasElement }) => {
+    const { section, text, button } = parts(canvasElement)
+    await expect([getComputedStyle(button).backgroundColor, getComputedStyle(button).color]).toEqual([painted(section, 'bg-surface-secondary'), painted(section, 'text-text-secondary', 'color')])
+    await expect(near(box(button).top - box(text).bottom)).toBe(40)
+  },
+}
+
 /** Figma's Show Header, Show Copy and Show Button: each part can be left out. Here only the text, in two paragraphs 8px apart beyond their lines. */
 export const TextOnly: Story = {
   name: 'Show Header=no, Show Button=no',
