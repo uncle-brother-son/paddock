@@ -18,5 +18,14 @@ export function pounds(money: string): string {
   return pennies === '00' ? `£${whole}` : `£${whole}.${pennies}`
 }
 
+/**
+ * W94b (WQ265, Wayne): the receipts' VAT line alone always writes its pence ("£90.00", "£1,308.50"), thousands marked
+ * as `pounds` marks them. Every other figure on the site, the receipts' own included, is `pounds`.
+ */
+export function poundsWithPence(money: string): string {
+  const { whole, pennies } = parts(money)
+  return `£${whole}.${pennies}`
+}
+
 /** A price as whole pence, to sort by: as text "100.00" would come before "28.00". */
 export const inPence = (money: string): number => Math.round(Number(money) * 100)

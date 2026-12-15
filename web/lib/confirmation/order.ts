@@ -3,7 +3,7 @@ import { ACCOUNT_BOOKINGS_COPY as ACCOUNT } from '@/lib/account/words'
 import type { CalendarFacts } from '@/lib/calendar/ics'
 import { whenLine, yearDayLine } from '@/lib/dates'
 import type { CardPicture } from '@/lib/shop/cards'
-import { pounds } from '@/lib/shop/money'
+import { pounds, poundsWithPence } from '@/lib/shop/money'
 
 import type { OrderPictures } from './pictures'
 import { CONFIRMATION_COPY as COPY, RECEIPT_COPY } from './words'
@@ -391,8 +391,9 @@ export function confirmationTotals(order: OrderView): ConfirmationTotals {
 /**
  * W94b (WQ263): the receipt's line under its total, the order's and a membership payment's alike: the VAT the Worker
  * worked out ("Includes VAT at 20%: £7.50"), or, with nothing on it that carries VAT (null), that there is none.
+ * WQ265 (Wayne): always with its pence ("£90.00", never "£90"), on this line only.
  */
-export const receiptVatLine = (vatIncluded: string | null): string => (vatIncluded === null ? RECEIPT_COPY.noVat : RECEIPT_COPY.vatIncluded(pounds(vatIncluded)))
+export const receiptVatLine = (vatIncluded: string | null): string => (vatIncluded === null ? RECEIPT_COPY.noVat : RECEIPT_COPY.vatIncluded(poundsWithPence(vatIncluded)))
 
 /**
  * A card with its picture, once Sanity has answered: a product's (and its colour, which joins its line: "Brown -

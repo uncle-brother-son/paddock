@@ -128,6 +128,8 @@ export const YearlyMobile: Story = {
   play: async ({ canvasElement }) => {
     const receipt = await receiptOf(canvasElement)
     await expect(cells(receipt, 'data-receipt-line')).toEqual(['Yearly renewal', '£540'])
+    // WQ265: the VAT line always with its pence, while the renewal's own figure stays "£540".
+    await expect(receipt.querySelector('[data-receipt-vat]')?.textContent).toBe('Includes VAT at 20%: £90.00')
     await expect(receipt.querySelector('[data-receipt-paid-by]')?.textContent).toBe('Paid by Apple Pay')
     await expect(within(receipt).getByText('Part of this payment has since been refunded.')).toBeVisible()
     await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)

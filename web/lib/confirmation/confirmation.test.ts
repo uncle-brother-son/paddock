@@ -464,8 +464,9 @@ describe('the cards, from the Worker’s read', () => {
     expect([cardWords({ brand: 'visa', last4: '1234', wallet: 'apple_pay' }), cardWords({ brand: null, last4: '1234' }), cardWords({ brand: 'amex', last4: null }), cardWords(null)]).toEqual(['Apple Pay', 'Card •••• 1234', 'Amex', null])
   })
 
-  it('W94b (WQ263): the receipt’s VAT line is the Worker’s figure, written the site’s one way; with none, that there is none. The club’s VAT number goes under its address', () => {
+  it('W94b (WQ263, WQ265): the receipt’s VAT line is the Worker’s figure, always with its pence (“£90.00”, never “£90”: only this line), thousands marked as the site marks them; with none, that there is none. The club’s VAT number goes under its address', () => {
     expect([receiptVatLine('3.16'), receiptVatLine('7.50'), receiptVatLine('205.76')]).toEqual(['Includes VAT at 20%: £3.16', 'Includes VAT at 20%: £7.50', 'Includes VAT at 20%: £205.76'])
+    expect([receiptVatLine('90.00'), receiptVatLine('5.00'), receiptVatLine('0.01'), receiptVatLine('1308.50'), receiptVatLine('1000.00')]).toEqual(['Includes VAT at 20%: £90.00', 'Includes VAT at 20%: £5.00', 'Includes VAT at 20%: £0.01', 'Includes VAT at 20%: £1,308.50', 'Includes VAT at 20%: £1,000.00'])
     expect(receiptVatLine(null)).toBe('No VAT on this receipt')
     expect(RECEIPT_COPY.vatNumber).toBe('VAT no. GB510107360')
   })
