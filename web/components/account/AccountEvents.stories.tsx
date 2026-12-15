@@ -1,4 +1,4 @@
-import { fontOf, roomBesideLink } from '@/components/ui/story-kit'
+import { fontOf, roomBesideLink, toastSaid } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { ReactNode } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
@@ -269,7 +269,8 @@ export const EventUpcoming: Story = {
     const section = card.querySelector('[data-detail-section="people"]') as HTMLElement
     const waiver = section.querySelector('[data-waiver-note]') as HTMLElement
     await expect(gap(section.querySelector('ul') as HTMLElement, waiver)).toBe(16)
-    const waiverWords = within(waiver).getByText('If Jim hasn’t signed before the event, they can sign when they arrive.')
+    // W92z2 (N-screens 1): Figma's own sentence, as Jim's reminder is still to come (the Worker's `reminderToCome`).
+    const waiverWords = within(waiver).getByText('We’ll remind Jim before the event. If they haven’t signed by then, they can sign when they arrive.')
     await expect(gap(waiverWords, within(waiver).getByRole('button', { name: 'Resend waiver email' }))).toBe(4)
   },
 }
@@ -292,14 +293,14 @@ export const EventResendWaiver: Story = {
       writes={{ ...NO_WRITES, attendeeWaiver: ATTENDEE_WAIVER }}
     />
   ),
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement }) => {
     ATTENDEE_WAIVER.mockReset()
     ATTENDEE_WAIVER.mockResolvedValueOnce(SWITCHED_OFF).mockResolvedValue(SENT)
     const resend = await canvas.findByRole('button', { name: 'Resend waiver email' })
     await userEvent.click(resend)
-    await expect(await canvas.findByRole('alert')).toHaveTextContent('Sorry, we can’t make this change online right now. Please try again later.')
+    await expect(await toastSaid(canvasElement, 'alert')).toHaveTextContent('Sorry, we can’t make this change online right now. Please try again later.')
     await userEvent.click(resend)
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Waiver email sent to Jim')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Waiver email sent to Jim')
     const [first, second] = ATTENDEE_WAIVER.mock.calls as [[string, string, string], [string, string, string]]
     await expect([first[2], second[2]]).toEqual(['attendee-2', 'attendee-2'])
     // A refusal is an answer: the press after it is a new one, with a key of its own.
@@ -416,5 +417,87 @@ export const EventFree: Story = {
     await expect(people.getByText('£0')).toBeVisible()
     await expect(canvas.getByRole('button', { name: 'Cancel event booking' })).toBeVisible()
     await expect(canvasElement.querySelector('[data-detail-note]')).toHaveTextContent(/^You can cancel until 09:00 on Saturday 9 January\.$/)
+  },
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// W92z2 (the W92z audit's N-screens 8): states that had no story
+
+/** Not drawn: the list being read. The page's heading, the loading ring and, for a screen reader, its words. */
+export const EventsLoading: Story = {
+  name: 'Events, being read (not drawn) (W92z2)',
+  ...shown(
+    '/account/events',
+    <AccountEvents initialTab="upcoming" listAddress={EVENTS_LIST} askPictures={PICTURES} token={TOKEN} ask={() => new Promise<AccountRead<CustomerEventBookingsOutput>>(() => undefined)} />
+  ),
+  play: async ({ canvas, canvasElement }) => {
+    await expect(await canvas.findByText('Loading your event bookings')).toBeInTheDocument()
+    await expect(canvas.getByRole('heading', { level: 1 })).toBeVisible()
+    await expect(canvasElement.querySelector('[data-account-read="loading"]')).not.toBeNull()
+  },
+}
+
+/** Not drawn: no answer for the list. The words, read out as they come, and Try again, which asks again. */
+export const EventsFault: Story = {
+  name: 'Events, no answer (not drawn) (W92z2)',
+  ...shown('/account/events', null),
+  render: (args) => {
+    let asked = 0
+    const ask = async (): Promise<AccountRead<CustomerEventBookingsOutput>> => (asked++ === 0 ? { kind: 'fault' } : { kind: 'answer', answer: SAMPLE_EVENT_BOOKINGS })
+    return (
+      <AccountContext value={ACCOUNT}>
+        <main className="flex min-h-dvh flex-col">
+          <AccountShell {...args}>
+            <AccountEvents initialTab="upcoming" listAddress={EVENTS_LIST} askPictures={PICTURES} token={TOKEN} ask={ask} />
+          </AccountShell>
+        </main>
+      </AccountContext>
+    )
+  },
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByRole('alert')).toHaveTextContent('We couldn’t load this just now. Please try again.')
+    await userEvent.click(canvas.getByRole('button', { name: 'Try again' }))
+    await expect(await canvas.findByRole('radio', { name: 'Upcoming (2)' })).toBeChecked()
+  },
+}
+
+/** Not drawn: an event booking's page being read. */
+export const EventBookingLoading: Story = {
+  name: 'Event booking, being read (not drawn) (W92z2)',
+  ...shown(
+    '/account/events/event-booking-1',
+    <AccountEventBooking eventBookingId="event-booking-1" askPictures={PICTURES} askIntro={INTRO} token={TOKEN} ask={() => new Promise<AccountRead<CustomerEventBookingDetail>>(() => undefined)} />
+  ),
+  play: async ({ canvas, canvasElement }) => {
+    await expect(await canvas.findByText('Loading your event booking')).toBeInTheDocument()
+    await expect(canvas.getByRole('heading', { level: 1 })).toBeVisible()
+    await expect(canvasElement.querySelector('[data-account-read="loading"]')).not.toBeNull()
+  },
+}
+
+/** Not drawn: an event booking that isn't this customer's (or isn't there): the Worker's words, and the way back. */
+export const EventBookingNotFound: Story = {
+  name: 'Event booking, not found (not drawn) (W92z2)',
+  ...shown(
+    '/account/events/event-booking-9',
+    <AccountEventBooking eventBookingId="event-booking-9" askPictures={PICTURES} askIntro={INTRO} token={TOKEN} ask={async () => ({ kind: 'not_found', message: 'We couldn’t find that event booking.' })} />
+  ),
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText('We couldn’t find that event booking.')).toBeVisible()
+    await expect(canvas.getByRole('heading', { level: 1 })).toBeVisible()
+    await expect(canvas.getByRole('link', { name: 'Back to events' })).toHaveAttribute('href', '/account/events')
+  },
+}
+
+/** Not drawn: no answer for an event booking's page. The words, read out as they come, and Try again. */
+export const EventBookingFault: Story = {
+  name: 'Event booking, no answer (not drawn) (W92z2)',
+  ...shown(
+    '/account/events/event-booking-1',
+    <AccountEventBooking eventBookingId="event-booking-1" askPictures={PICTURES} askIntro={INTRO} token={TOKEN} ask={async () => ({ kind: 'fault' })} />
+  ),
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByRole('alert')).toHaveTextContent('We couldn’t load this just now. Please try again.')
+    await expect(canvas.getByRole('button', { name: 'Try again' })).toBeVisible()
   },
 }

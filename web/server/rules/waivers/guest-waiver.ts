@@ -34,8 +34,10 @@ import { WAIVER_WORDS } from '@/server/rules/orders/website-words'
 import { ENDED_SQL } from '@/server/rules/events/cancel-event'
 import { EXTRA_WAIVER_OUTSTANDING_SQL, HOLD_EVENTS_OF_ATTENDEES_SQL, STANDARD_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
 import { queueSignedWaiverEmail } from '@/server/rules/email/outbox'
+import { OWN_CALENDAR_ENTRY } from '@/server/rules/email/sql'
 import { londonIso } from '@/server/rules/shop/events'
 import { LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
+import { placeCalendarFacts, type CalendarFacts } from '@/lib/calendar/ics'
 
 /** The method a waiver signed from the guest's link records (waivers/methods.ts: the customer channel's one). */
 export const GUEST_WAIVER_METHOD = 'email_link'
@@ -67,7 +69,8 @@ SELECT bg.guest_name AS name, bg.guest_email AS email, ${HAS_ACCOUNT_SQL('bg.gue
        b.id AS booking_id, (b.status = 'cancelled') AS cancelled, btrim(c.first_name || ' ' || c.last_name) AS booked_by,
        st.name AS title, st.sanity_service_type_id AS sanity_id, st.booking_type, ${londonIso('s.start_time')} AS starts_at,
        ${londonIso('s.end_time')} AS ends_at, (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes,
-       (s.end_time <= ${LONDON_WALL_CLOCK_NOW_SQL}) AS ended, ${calendarRevisionSql('b.id')} AS revision
+       (s.end_time <= ${LONDON_WALL_CLOCK_NOW_SQL}) AS ended, ${calendarRevisionSql('b.id')} AS revision,
+       ${OWN_CALENDAR_ENTRY('bg.guest_type', 'bg.guest_email', 'btrim(c.email)')} AS own_entry
   FROM booking_guests bg
   JOIN bookings b ON b.id = bg.booking_id
   JOIN customers c ON c.id = b.customer_id
@@ -86,7 +89,8 @@ SELECT ea.name, ea.email, ${HAS_ACCOUNT_SQL('ea.email')} AS has_account,
        btrim(c.first_name || ' ' || c.last_name) AS booked_by,
        e.name AS title, e.sanity_event_id AS sanity_id, e.has_extra_waiver, e.extra_waiver_version, e.needs_disclaimer,
        ${londonIso('e.starts_at')} AS starts_at, ${londonIso('e.ends_at')} AS ends_at, ${ENDED_SQL} AS ended,
-       ${eventRevisionSql('e.id')} AS revision
+       ${eventRevisionSql('e.id')} AS revision,
+       ${OWN_CALENDAR_ENTRY('ea.attendee_type', 'ea.email', 'btrim(c.email)')} AS own_entry
   FROM event_attendees ea
   JOIN event_bookings eb ON eb.id = ea.event_booking_id
   JOIN events e ON e.id = eb.event_id
@@ -107,6 +111,8 @@ interface PlaceRow {
   starts_at: string | null
   ends_at: string | null
   ended: boolean
+  /** W92z2 (M-cal-uid): the place's calendar files are an entry of its own (email/sql.ts, OWN_CALENDAR_ENTRY). */
+  own_entry: boolean
 }
 /** W94a: `revision`, the booking's calendar revision (orders/order-view.ts, calendarRevisionSql). */
 type GuestRow = PlaceRow & { signed: boolean; booking_type: string | null; minutes: number; revision: number }
@@ -126,6 +132,15 @@ type AttendeeRow = PlaceRow & {
 export const NO_LONGER_VALID: WaiverViewOutput = { state: 'no_longer_valid', guest: null, bookedBy: null, booking: null, waivers: null }
 
 const firstNameOf = (name: string): string => name.trim().split(/\s+/)[0] ?? ''
+
+/**
+ * W92z2 (the W92z audit's M-cal-uid): Add to calendar's facts for a place's page, and for its signed copy's file
+ * (email/compose.ts makes it from this read). A guest's or attendee's place with an address of its own is its own
+ * calendar entry (`place-<id>`), the one its reminder, its moved email and its cancel then change, so that a cancel for
+ * one place never takes another's entry. Any other place (the booker's own, one with the booker's address or none)
+ * keeps the booking's entry, as before: no guest email ever goes to it, and the booker's own files change that one.
+ */
+const pageCalendar = (place: PlaceRow, rowId: string, facts: CalendarFacts | null): CalendarFacts | null => (facts && place.own_entry ? placeCalendarFacts(facts, rowId) : facts)
 
 /** The guest as their page shows them: their own name and email, and whether that email already has an account (WQ179). */
 const guestOf = (place: PlaceRow): NonNullable<WaiverViewOutput['guest']> => ({ firstName: firstNameOf(place.name), name: place.name, email: place.email, hasAccount: place.has_account })
@@ -149,7 +164,7 @@ export async function readWaiverView(db: Queryable, row: WaiverRow): Promise<Wai
         endsAt: place.ends_at,
         minutes: place.minutes,
         type: place.booking_type === 'public' || place.booking_type === 'private' ? place.booking_type : null,
-        calendar: place.starts_at ? calendarFacts('booking', place.booking_id, place.title, place.starts_at, place.ends_at, place.revision) : null,
+        calendar: pageCalendar(place, row.rowId, place.starts_at ? calendarFacts('booking', place.booking_id, place.title, place.starts_at, place.ends_at, place.revision) : null),
       },
       waivers: {
         healthAndSafety: { slug: HEALTH_AND_SAFETY_SLUG, signed: place.signed ? { version: place.signed_version, at: place.signed_at } : null },
@@ -182,7 +197,7 @@ export async function readWaiverView(db: Queryable, row: WaiverRow): Promise<Wai
       endsAt: place.ends_at,
       minutes: null,
       type: null,
-      calendar: place.starts_at ? calendarFacts('event', place.booking_id, place.title, place.starts_at, place.ends_at, place.revision) : null,
+      calendar: pageCalendar(place, row.rowId, place.starts_at ? calendarFacts('event', place.booking_id, place.title, place.starts_at, place.ends_at, place.revision) : null),
     },
     waivers: {
       healthAndSafety: standardOnPage ? { slug: HEALTH_AND_SAFETY_SLUG, signed: place.standard_signed ? { version: place.signed_version, at: place.signed_at } : null } : null,

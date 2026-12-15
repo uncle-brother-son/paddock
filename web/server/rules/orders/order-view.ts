@@ -94,6 +94,9 @@ export const GIFT_CARD_FULFILLED_SQL = "((gc.fulfillment_method = 'shipping' AND
  * order took are summed here. W92b: where it was bought, and what took the money left to pay: a card when the order
  * took one; otherwise cash when it was recorded as cash, or as split (a gift card beside other money) with no card, as
  * the refund figures count the cash an order took (orders/refund-lines.ts, Q42). Nothing left to pay: neither.
+ * W92z2 (the W92z audit's N-closed-order-link): no email once the customer's account is closed (`closed_at`). The order
+ * is kept and its emailed link still opens it (400 days), but the record's address is then one nothing can be sent to
+ * (customer/close.ts), and that is never answered as theirs.
  */
 const ORDER_SQL = `
 WITH o AS (
@@ -113,7 +116,7 @@ sums AS (
 )
 SELECT o.id, 'PAD-' || o.order_number AS order_number, o.payment_status, ${utcIso('o.created_at')} AS placed_at,
        o.promo_code, COALESCE(o.discount_amount, 0)::numeric(10,2)::text AS discount, o.shipping_address, o.reader_payment->'card' AS card,
-       c.first_name, c.email, c.saved_card_brand, c.saved_card_last4,
+       c.first_name, CASE WHEN c.closed_at IS NULL THEN c.email END AS email, c.saved_card_brand, c.saved_card_last4,
        (o.order_total - sums.postage + sums.change_store_credit + sums.change_gift_card)::numeric(10,2)::text AS subtotal,
        CASE WHEN sums.has_postage THEN sums.postage::text END AS postage,
        (sums.store_credit + sums.change_store_credit)::numeric(10,2)::text AS store_credit,
@@ -139,7 +142,8 @@ interface OrderRow {
   shipping_address: Record<string, unknown> | null
   card: { brand?: string | null; last4?: string | null; wallet?: string | null } | null
   first_name: string
-  email: string
+  /** Null: the customer's account is closed (W92z2). */
+  email: string | null
   saved_card_brand: string | null
   saved_card_last4: string | null
   subtotal: string

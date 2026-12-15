@@ -16,7 +16,7 @@ import { cardPaidToast, cardPaidTone } from '@/lib/account/card-pay'
 import { accountMembershipCards, membershipHeading, type MembershipActionView, type MembershipCardView, type MembershipPeriodView, type MembershipRowView } from '@/lib/account/membership'
 import { keepPressOf, membershipCancelCallsOf, membershipCancelledToast, membershipKeptToast } from '@/lib/account/membership-cancel'
 import { MEMBERSHIP_PRESSES, type MembershipPresses } from '@/lib/account/presses'
-import { ACCOUNT_MEMBERSHIP_CANCEL_COPY as CANCEL_WORDS, ACCOUNT_MEMBERSHIP_COPY as COPY } from '@/lib/account/words'
+import { ACCOUNT_MEMBERSHIP_CANCEL_COPY as CANCEL_WORDS, ACCOUNT_MEMBERSHIP_COPY as COPY, saidWithoutDots } from '@/lib/account/words'
 import { ACCOUNT_WRITES, type AccountWrites } from '@/lib/account/writes'
 import type { PaymentSeam } from '@/lib/checkout/payment-seam'
 
@@ -159,14 +159,17 @@ function Action({ action, membershipId, rejoinAddress, presses }: { action: Memb
     )
   }
   const Drawn = action.primary ? Button : SecondaryButton
+  // W92z2 (the W92z audit's N-screens 6): "Update card (••••1234)" is said "Update card ending 1234"; drawn as it was.
+  const said = saidWithoutDots(action.words)
+  const name = said ? { 'aria-label': said } : {}
   if (presses && action.kind === 'update_card') {
     return (
-      <Drawn onClick={() => presses.onUpdateCard(action.opens, membershipId)} disabled={presses.busy !== null}>
+      <Drawn onClick={() => presses.onUpdateCard(action.opens, membershipId)} disabled={presses.busy !== null} {...name}>
         {action.words}
       </Drawn>
     )
   }
-  return <Drawn>{action.words}</Drawn>
+  return <Drawn {...name}>{action.words}</Drawn>
 }
 
 /**

@@ -193,7 +193,7 @@ export const PaymentsLoading: Story = {
   beforeEach: reads(() => new Promise(() => undefined)),
   play: async ({ canvas, canvasElement }) => {
     const card = await canvas.findByRole('region', { name: 'Payments' })
-    await expect(within(card).getByText('Loading your payments')).toBeInTheDocument()
+    await expect(await within(card).findByText('Loading your payments')).toBeInTheDocument()
     await expect(canvasElement.querySelectorAll('[data-membership-card]')).toHaveLength(1)
     await expect(card.dataset.membershipPayments).toBe('loading')
   },

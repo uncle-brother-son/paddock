@@ -57,6 +57,7 @@ import { addonLinesOfBookings, getBookingDetail, getBookingRow, guestsOfBookings
 import { CHANGE_CLOSES_HOURS, STILL_PAYABLE_SQL } from '@/server/rules/bookings/customer-change'
 import { promoOnBooking } from '@/server/rules/bookings/move'
 import { BOOKING_CANCELLED, BOOKING_CANCELLED_CREDIT, BOOKING_MOVED } from '@/server/rules/bookings/refunds'
+import { guestRemindersToCome } from '@/server/rules/email/reminders'
 import { EXTRA_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
 import { MAX_GUESTS_PER_PRIVATE_BOOKING, MAX_GUESTS_PER_PUBLIC_BOOKING } from '@/server/rules/orders/guest-validation'
 import { calendarFacts, calendarRevisionSql, CHANGE_GIFT_CARD_SQL, eventRevisionSql, CHANGE_STORE_CREDIT_SQL, ORDER_PAID_BY_CARD_SQL } from '@/server/rules/orders/order-view'
@@ -393,7 +394,7 @@ export async function listCustomerBookings(db: Queryable, customerId: string): P
  * GET /api/v1/customer/bookings/:bookingId: one of the customer's session bookings, with its places, its payments, its
  * cut-offs and what the page may offer. Not found when it isn't theirs, doesn't exist, or an unpaid order holds it.
  */
-export async function readCustomerBooking(db: Queryable, bookingId: string, customerId: string): Promise<CustomerBookingDetail> {
+export async function readCustomerBooking(db: Queryable, bookingId: string, customerId: string, options: { orderSwitch: string | undefined | null }): Promise<CustomerBookingDetail> {
   const missing = () => notFound(CUSTOMER_CANCEL_WORDS.bookingNotFound)
   if (!isUuid(bookingId)) throw missing()
   const reader: BookingReader = { channel: 'customer', customerId }
@@ -412,6 +413,8 @@ export async function readCustomerBooking(db: Queryable, bookingId: string, cust
   // rule sends it (waivers/staff-waiver-email.ts): a guest's place, not signed, with an email. W92lmn2 (the W92lmn review's
   // S2): and with no payment open, as a guest being added is on the booking before their place is paid for.
   const toCome = booking.tag === 'upcoming' || booking.tag === 'payment_needed'
+  // W92z2 (N-screens 1): the guests a reminder is still to be written for, by the reminder queue's own conditions.
+  const reminders = await guestRemindersToCome(db, { kind: 'session', id: bookingId }, options)
 
   // The account holder's place first, then as written (the G read's seat order).
   const places = [...detail.guests]
@@ -425,6 +428,7 @@ export async function readCustomerBooking(db: Queryable, bookingId: string, cust
       waiverSigned: guest.waiver_accepted === true,
       guestId: guest.id,
       resendWaiver: toCome && !paymentOpen && guest.guest_type !== 'account_holder' && guest.waiver_accepted !== true && Boolean(guest.guest_email?.trim()),
+      reminderToCome: reminders.has(guest.id),
     }))
 
   // L-A3, L-A19, L-A4: the first cut, by the website cancel's own test on the session's stored start. The G row's
@@ -611,7 +615,7 @@ export async function listCustomerEventBookings(db: Queryable, customerId: strin
  * GET /api/v1/customer/event-bookings/:eventBookingId: one of the customer's event bookings, with its places, its
  * payments and its cut-off. Not found when it isn't theirs, doesn't exist, or an unpaid order holds it.
  */
-export async function readCustomerEventBooking(db: Queryable, eventBookingId: string, customerId: string): Promise<CustomerEventBookingDetail> {
+export async function readCustomerEventBooking(db: Queryable, eventBookingId: string, customerId: string, options: { orderSwitch: string | undefined | null }): Promise<CustomerEventBookingDetail> {
   const missing = () => notFound(CUSTOMER_CANCEL_WORDS.eventBookingNotFound)
   if (!isUuid(eventBookingId)) throw missing()
   const row = (await db.query<EventBookingRow>(EVENT_BOOKINGS_SQL, [customerId, eventBookingId]))[0]
@@ -632,6 +636,8 @@ export async function readCustomerEventBooking(db: Queryable, eventBookingId: st
   // (waivers/staff-waiver-email.ts): a guest's place with something to sign (the disclaimer the event asks for, or its
   // own waiver at its current version) and an email.
   const toCome = booking.tag === 'upcoming' && row.status === 'confirmed'
+  // W92z2 (N-screens 1): the guests a reminder is still to be written for, by the reminder queue's own conditions.
+  const reminders = await guestRemindersToCome(db, { kind: 'event', id: eventBookingId }, options)
   return {
     ...booking,
     attendees: places.map((place) => ({
@@ -644,6 +650,7 @@ export async function readCustomerEventBooking(db: Queryable, eventBookingId: st
       eventWaiverSigned: place.event_waiver_signed,
       attendeeId: place.id,
       resendWaiver: toCome && !place.holder && (place.waiver_signed === false || place.event_waiver_signed === false) && Boolean(place.email?.trim()),
+      reminderToCome: reminders.has(place.id),
     })),
     payments,
     cancelUntil: row.cancel_until,

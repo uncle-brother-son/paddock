@@ -183,9 +183,9 @@ describe('the Cancel press and its note (the detail cards, 1060:7473 and 1061:74
   it('the guests told: each guest’s place with an address, never the booker’s own place, nor a guest at the booker’s address', () => {
     const places: (typeof UPCOMING_BOOKING)['places'] = [
       ...UPCOMING_BOOKING.places,
-      { holder: false, name: 'Ann Test', email: ' BOB@gmail.com ', price: '15.00', paidBy: 'paid', waiverSigned: true, guestId: 'guest-9', resendWaiver: false },
-      { holder: false, name: 'Sam', email: null, price: '15.00', paidBy: 'paid', waiverSigned: true, guestId: 'guest-10', resendWaiver: false },
-      { holder: false, name: 'Kim Test', email: 'kim@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: true, guestId: 'guest-11', resendWaiver: false },
+      { holder: false, name: 'Ann Test', email: ' BOB@gmail.com ', price: '15.00', paidBy: 'paid', waiverSigned: true, guestId: 'guest-9', resendWaiver: false, reminderToCome: false },
+      { holder: false, name: 'Sam', email: null, price: '15.00', paidBy: 'paid', waiverSigned: true, guestId: 'guest-10', resendWaiver: false, reminderToCome: false },
+      { holder: false, name: 'Kim Test', email: 'kim@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: true, guestId: 'guest-11', resendWaiver: false, reminderToCome: false },
     ]
     const guests = bookingCancelOf({ ...UPCOMING_BOOKING, places })?.guests ?? []
     expect(guests.map((guest) => guest.firstName)).toEqual(['Jim', 'Ann', 'Kim'])

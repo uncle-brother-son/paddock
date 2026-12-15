@@ -118,12 +118,14 @@ export function MovePanel({ open, today, reads = BOOK_READS, ...choice }: Omit<C
           // Shut, it waits just below the window; shown at once on opening, so Close can take the focus, and hidden once it has slid away.
           className={`absolute inset-12 flex flex-col overflow-clip rounded-s bg-surface-primary pt-64 duration-long ease-smooth md:pt-80 ${open ? 'visible translate-y-0 transition-[translate]' : 'invisible translate-y-[calc(100%_+_var(--spacing-12))] transition-[translate,visibility]'}`}
         >
-          {visit > 0 ? <MoveChoice key={visit} {...choice} reads={reads} today={now} /> : null}
-          {/* Its words are its name: "Close". Outside what scrolls, so it stays put. */}
+          {/* Its words are its name: "Close". Outside what scrolls, so it stays put. W92z2 (the W92z audit's M-a11y 7): the
+              first thing in the panel, as it is the first to have the focus: Tab then goes on into the panel (it was the
+              last, so Tab left the page), and a screen reader reads it first. Placed by itself, it stands where it stood. */}
           <button ref={close} type="button" onClick={choice.onClose} className={`absolute top-24 right-16 md:top-12 md:right-12 ${FRAME_BUTTON}`}>
             <Icon name="close" />
             <FrameButtonLabel>{WORDS.close}</FrameButtonLabel>
           </button>
+          {visit > 0 ? <MoveChoice key={visit} {...choice} reads={reads} today={now} /> : null}
         </div>
       </div>
     </div>

@@ -5233,7 +5233,7 @@
    "table": "email_outbox",
    "name": "email_outbox_kind_check",
    "type": "c",
-   "definition": "CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text, 'booking_moved'::text, 'guest_booking_moved'::text, 'booking_confirmed'::text, 'account_close_code'::text, 'account_closed'::text, 'data_export'::text, 'booking_reminder'::text, 'guest_booking_reminder'::text, 'event_moved'::text, 'guest_event_moved'::text])))"
+   "definition": "CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text, 'booking_moved'::text, 'guest_booking_moved'::text, 'booking_confirmed'::text, 'account_close_code'::text, 'account_closed'::text, 'data_export'::text, 'booking_reminder'::text, 'guest_booking_reminder'::text, 'event_moved'::text, 'guest_event_moved'::text, 'booking_guest_removed'::text, 'event_places_removed'::text])))"
   },
   {
    "table": "email_outbox",
@@ -6710,6 +6710,11 @@
    "name": "claim_event_places",
    "identity": "p_event_id uuid, p_places integer",
    "definition": "CREATE OR REPLACE FUNCTION public.claim_event_places(p_event_id uuid, p_places integer)\n RETURNS boolean\n LANGUAGE sql\nAS $function$\n  WITH u AS (\n    UPDATE public.events SET places_booked = places_booked + p_places, updated_at = now()\n    WHERE id = p_event_id AND active AND cancelled_at IS NULL AND places_booked + p_places <= capacity\n    RETURNING id\n  ) SELECT EXISTS (SELECT 1 FROM u);\n$function$\n"
+  },
+  {
+   "name": "custom_access_token_hook",
+   "identity": "event jsonb",
+   "definition": "CREATE OR REPLACE FUNCTION public.custom_access_token_hook(event jsonb)\n RETURNS jsonb\n LANGUAGE sql\n STABLE\n SET search_path TO ''\nAS $function$\n  SELECT CASE\n    WHEN event->>'authentication_method' = 'password'\n      OR EXISTS (\n        SELECT 1\n        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(event->'claims'->'amr') = 'array' THEN event->'claims'->'amr' ELSE '[]'::jsonb END) AS entry\n        WHERE entry->>'method' = 'password' OR entry = '\"password\"'::jsonb\n      )\n    THEN jsonb_build_object('error', jsonb_build_object('http_code', 403, 'message', 'Passwords are not used for The Paddock. Sign in with the code we email you.'))\n    ELSE event\n  END\n$function$\n"
   },
   {
    "name": "enforce_one_booking_per_customer_day",

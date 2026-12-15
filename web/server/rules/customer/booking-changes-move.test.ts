@@ -19,6 +19,7 @@ import { cardTitleStyle, textStylesOf } from '@/server/rules/testing/email-style
 import { DOWN_046, SQL_046 } from '@/server/rules/testing/migration-046'
 import { KINDS_047 } from '@/server/rules/testing/migration-047'
 import { KINDS_049 } from '@/server/rules/testing/migration-049'
+import { KINDS_050 } from '@/server/rules/testing/migration-050'
 import { ID, lastDayIs, memberCredit, mo, paidSeat, PROMO, sam, samsOtherBookingOn, seedCorePass } from '@/server/rules/testing/replay/scenarios'
 import { replay, startReplay, type ReplayEnvironment, type ScenarioContext } from '@/server/rules/testing/sweep/run'
 import { workerSide } from '@/server/rules/testing/sweep/worker'
@@ -901,6 +902,21 @@ describe('the emails (the W92k review’s item 3; migration 046)', () => {
     })
   })
 
+  // W92z2 (N-emails 1; a planted bug no test caught): the press itself writes these rows (bookings/move.ts), where the
+  // desk's are marked `by: desk`. The customer's own never are: their guest is told the booker moved it.
+  it('with no card needed, their own move is never marked as the desk’s: the guest is told the booker moved it', async () => {
+    await run('emails-own-move-not-the-desks', async (context) => {
+      const bookingId = await samsTwo(context)
+      expect(dataOf(await moves(bookingId, ID.laterPublicSession)).payment).toBeNull()
+      const rows = await outbox()
+      expect(rows.map((row) => [row.kind, 'by' in row.details])).toEqual([
+        ['booking_moved', false],
+        ['guest_booking_moved', false],
+      ])
+      expect(linesOf((await emailOf(rows[1]?.key ?? '')).text)[2]).toBe('Hi Alex, Sam Test has moved the booking, so your session is at a new time.')
+    })
+  })
+
   it('a credit given back is said when it can be used again, and never when it can’t', async () => {
     const creditOf = async () => (await outbox())[0]?.details['move'] as { credit: unknown } | undefined
     await run('emails-credit-on-store-credit', async (context) => {
@@ -957,7 +973,11 @@ describe('the emails (the W92k review’s item 3; migration 046)', () => {
         { uid, title: 'Sauna', startsAt: '2026-11-12T10:00:00+00:00', endsAt: '2026-11-12T11:00:00+00:00', sequence: 0 },
         { uid, title: 'Sauna', startsAt: '2026-11-12T10:00:00+00:00', endsAt: '2026-11-12T11:00:00+00:00', sequence: 0 },
       ])
-      const filesOf = async (keys: readonly string[]) => Promise.all(keys.map(async (key) => ({ attachments: (await emailOf(key)).attachments, stampedAt: (await rowOf(key)).created_at })))
+      const filesOf = async (keys: readonly string[]) => Promise.all(keys.map(async (key) => ({ key, attachments: (await emailOf(key)).attachments, stampedAt: (await rowOf(key)).created_at })))
+      // W92z2 (the W92z audit's M-cal-uid): Alex's files are their own place's entry (`place-<id>`), at the booking's
+      // revision; Sam's are the booking's, as before.
+      const [alexs] = await db.query<{ id: string }>("SELECT id FROM booking_guests WHERE booking_id = $1::uuid AND guest_name = 'Alex Guest'", [bookingId])
+      const uidFor = (key: string) => (key.startsWith('guest_') ? `place-${alexs?.id}@thepaddockwellnessclub.co.uk` : uid)
       const told = new Set<string>()
       const newKeys = async () => {
         const fresh = (await outbox()).map((row) => row.key).filter((key) => !told.has(key))
@@ -971,12 +991,17 @@ describe('the emails (the W92k review’s item 3; migration 046)', () => {
       const first = await newKeys()
       const moved = { uid, title: 'Sauna', startsAt: '2026-11-14T18:00:00+00:00', endsAt: '2026-11-14T19:00:00+00:00', sequence: 1 }
       expect([(await readBooking(bookingId)).calendar, await orderCalendar(order, bookingId)]).toEqual([moved, moved])
-      for (const { attachments, stampedAt } of await filesOf(first)) {
-        expect(attachments).toEqual([{ filename: 'sauna.ics', content: icsFile(moved, { location: CLUB_ADDRESS, stampedAt }), contentType: ICS_TYPE }])
+      expect(first.map((key) => key.split(':')[0]).sort()).toEqual(['booking_moved', 'guest_booking_moved'])
+      for (const { key, attachments, stampedAt } of await filesOf(first)) {
+        expect(attachments).toEqual([{ filename: 'sauna.ics', content: icsFile({ ...moved, uid: uidFor(key) }, { location: CLUB_ADDRESS, stampedAt }), contentType: ICS_TYPE }])
         // Read as a calendar reads it: a line over 75 octets (the UID, with its id) is folded (RFC 5545 3.1).
-        expect(unfolded(attachments[0]?.content)).toContain(`\r\nUID:${uid}\r\nDTSTAMP:`)
+        expect(unfolded(attachments[0]?.content)).toContain(`\r\nUID:${uidFor(key)}\r\nDTSTAMP:`)
         expect(unfolded(attachments[0]?.content)).toContain('\r\nSEQUENCE:1\r\nDTSTART:20261114T180000Z\r\nDTEND:20261114T190000Z\r\n')
       }
+      // W92z2 (the W92z audit's M-two-moves): those two went (the 5-minute send), so the next move's emails start from
+      // this time. (Had they not gone, the move back would be told to Sam as "moved and moved back" with its money, and
+      // to Alex not at all: email/move-emails.test.ts.)
+      for (const key of first) await db.query("UPDATE email_outbox SET sent_at = now(), provider_id = 'w92z2-test', claimed_until = NULL WHERE key = $1", [key])
 
       // Moved back to Thursday (cheaper, to store credit): revision 2, the same UID.
       vi.setSystemTime(Date.now() + 60_000)
@@ -987,12 +1012,12 @@ describe('the emails (the W92k review’s item 3; migration 046)', () => {
       expect((await readBooking(bookingId)).calendar).toEqual(back)
       // Only a booking's own moves count: Mo's, beside it, is still revision 0.
       expect((await readBooking(mos, MO)).calendar).toEqual({ ...back, uid: `booking-${mos}@thepaddockwellnessclub.co.uk`, sequence: 0 })
-      for (const { attachments, stampedAt } of await filesOf(second)) {
-        expect(attachments).toEqual([{ filename: 'sauna.ics', content: icsFile(back, { location: CLUB_ADDRESS, stampedAt }), contentType: ICS_TYPE }])
-        expect(unfolded(attachments[0]?.content)).toContain(`\r\nUID:${uid}\r\n`)
+      for (const { key, attachments, stampedAt } of await filesOf(second)) {
+        expect(attachments).toEqual([{ filename: 'sauna.ics', content: icsFile({ ...back, uid: uidFor(key) }, { location: CLUB_ADDRESS, stampedAt }), contentType: ICS_TYPE }])
+        expect(unfolded(attachments[0]?.content)).toContain(`\r\nUID:${uidFor(key)}\r\n`)
         expect(unfolded(attachments[0]?.content)).toContain('\r\nSEQUENCE:2\r\nDTSTART:20261112T100000Z\r\n')
       }
-      // The first move's emails, not sent yet, now send nothing (that move's file would be out of date).
+      // The first move's emails, made again now (a send tried again), send nothing (that move's file would be out of date).
       expect(await Promise.all(first.map(async (key) => (await composed(key)).kind))).toEqual(['skip', 'skip'])
       // Composed once the session has started (a send tried again that late): the email, with no file, as the order
       // confirmation attaches none for a booking no longer to come.
@@ -1014,7 +1039,12 @@ describe('the emails (the W92k review’s item 3; migration 046)', () => {
       await moves(bookingId, ID.session)
       expect(await why()).toEqual(['moved_again', 'moved_again'])
       await moves(bookingId, ID.laterPublicSession)
-      expect(await why()).toEqual(['email', 'email'])
+      // W92z2 (the W92z audit's M-two-moves): back where the first move took it, by a third move with rows of its own:
+      // the first move's rows still end with nothing sent, and the newest rows are the one email, from the time they
+      // were last told (before, both went, saying the same new time twice). email/move-emails.test.ts holds the rule.
+      expect(await why()).toEqual(['moved_again', 'moved_again'])
+      const newest = await db.query<{ key: string }>("SELECT key FROM email_outbox WHERE (details->'move'->>'revision')::int = 3 ORDER BY kind")
+      expect(await Promise.all(newest.map(async (row) => (await composed(row.key)).kind))).toEqual(['email', 'email'])
       await db.query("UPDATE bookings SET status = 'cancelled', cancelled_at = now() WHERE id = $1::uuid", [bookingId])
       expect(await why()).toEqual(['booking_cancelled', 'booking_cancelled'])
       await db.query("DELETE FROM booking_guests WHERE booking_id = $1::uuid AND guest_name = 'Alex Guest'", [bookingId])
@@ -1043,7 +1073,7 @@ describe('the emails (the W92k review’s item 3; migration 046)', () => {
         expect(dataOf(await moves(bookingId, ID.session)).payment).toBeNull()
         expect([(await bookingOf(bookingId))?.session, await outbox(), sends.asked.flat()]).toEqual([ID.session, [], []])
       } finally {
-        await pg.exec(`RESET ROLE; ${SQL_046} ${KINDS_047} ${KINDS_049} SET ROLE paddock_worker;`)
+        await pg.exec(`RESET ROLE; ${SQL_046} ${KINDS_047} ${KINDS_049} ${KINDS_050} SET ROLE paddock_worker;`)
       }
     })
   })

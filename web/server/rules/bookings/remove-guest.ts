@@ -253,7 +253,11 @@ async function removeR1(
   // W92q (WQ262): the guest is emailed that they were taken off, in the transaction that makes it final: this one when
   // nothing goes back to a card (no refund, or store credit, finished below in this transaction). With a card part the
   // refund's finish writes it (refunds.ts, queueDeskEmails), as a first part refused puts the guest back.
-  if (!plan || plan.card.length === 0) await queueRemovedGuestEmail(tx, bookingId, { id: guestId, name: guest.guest_name, email: guest.guest_email })
+  // W92z2 (N-emails 5): the booker is told too, with what came back: here, all of it store credit (given below, in
+  // this transaction) or nothing.
+  if (!plan || plan.card.length === 0) {
+    await queueRemovedGuestEmail(tx, bookingId, { id: guestId, name: guest.guest_name, email: guest.guest_email }, { storeCredit: plan ? round2(plan.storeCredit) : 0, card: 0 })
+  }
 
   if (!plan || !method) {
     // Nothing goes back (a credit, pre-band or private seat, nothing left on the booking, or inside 24 hours): no

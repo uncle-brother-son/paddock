@@ -1242,11 +1242,12 @@ async function queueDeskEmails(tx: Tx, claim: Claim, money: { cardRefunded: numb
   // W92q (WQ262): a guest taken off with money back to a card is owed their email here, once the removal is final (a
   // first card part refused puts them back, and this is never reached). Their place's row is gone: its copy in the
   // claim (`restore`, kept only when a card part was planned) gives the address. With no card part, the removal's own
-  // press wrote it (remove-guest.ts), so it isn't written twice.
+  // press wrote it (remove-guest.ts), so it isn't written twice. W92z2 (N-emails 5): the booker's too, with what went
+  // back to the card and what to store credit (a card part that never went is owed on the booking: not said as back).
   const guest = details.guest
   if (details.kind === 'remove_guest' && guest?.restore && details.plan.card.length > 0) {
     const email = guest.restore['guest_email']
-    await queueRemovedGuestEmail(tx, claim.bookingId, { id: guest.id, name: guest.name, email: typeof email === 'string' ? email : null })
+    await queueRemovedGuestEmail(tx, claim.bookingId, { id: guest.id, name: guest.name, email: typeof email === 'string' ? email : null }, { storeCredit: money.storeCredit, card: money.cardRefunded })
     return
   }
   const move = details.move
@@ -1256,7 +1257,8 @@ async function queueDeskEmails(tx: Tx, claim: Claim, money: { cardRefunded: numb
       if (move.oldRedemptionSource === 'session_pass_credit') credit = move.passReturned ? 'session_pass_credit' : null
       else if (await creditUsableAgain(tx, { periodId: move.oldCreditPeriodId })) credit = 'membership_credit'
     }
-    await queueMovedEmails(tx, { bookingId: claim.bookingId, moveId: claim.id, orderId: null, fromSessionId: move.oldSessionId, paid: 0, storeCredit: money.storeCredit, card: money.cardRefunded, credit })
+    // W92z2 (N-emails 1): only a move made at the desk gets here (a customer's own never refunds to a card, and returned above).
+    await queueMovedEmails(tx, { bookingId: claim.bookingId, moveId: claim.id, orderId: null, fromSessionId: move.oldSessionId, paid: 0, storeCredit: money.storeCredit, card: money.cardRefunded, credit, by: 'desk' })
   }
 }
 

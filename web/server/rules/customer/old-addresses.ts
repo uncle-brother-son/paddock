@@ -14,7 +14,8 @@
 //
 // Kept (WQ256): a reason or a note that staff typed, whatever is in it. And what isn't theirs: an address somebody else gave
 // for them (a place on another customer's booking, a gift card bought for them, another customer's refused change), and
-// anything about whoever has had the same address since.
+// anything about whoever has had the same address since, or had it before them (W92z2: an email, or Stripe's words, from
+// before the address became theirs; SINCE_SQL).
 import 'server-only'
 import { audit } from '@/server/audit'
 import type { Db, Tx } from '@/server/db'
@@ -54,13 +55,31 @@ UPDATE audit_log a SET details = a.details #- '{guest,restore,guest_email}'
    AND lower(btrim(a.details #>> '{guest,restore,guest_email}')) = $2::text`
 
 /**
- * An email sent to it: that it was sent, and when, stays. Any from while it was theirs, and any since about something of
+ * W92z2 (the W92z audit's N-old-addresses): when an address (`$2`) became the customer's (`$1`), as SQL. One record at a
+ * time has an address, so somebody else may have had it before them, and what that person was sent is theirs to keep.
+ *  - The address the record began with: when the record was made. That is one no change of theirs ever gave them, or one
+ *    they changed away from before any change gave it back (so a spell away and back is theirs from the start).
+ *  - Any other: their first change to it (the `customer.email_changed` row whose `to` it is).
+ * Never null for a customer that exists. Read before the trail's own addresses are taken off (TRAIL_SQL, below).
+ * Not told apart: somebody who had it in between, while this customer had another and before they came back to it.
+ */
+const SINCE_SQL = `(SELECT CASE WHEN trail.first_to IS NULL OR trail.first_from < trail.first_to THEN c.created_at ELSE trail.first_to END
+          FROM customers c,
+               (SELECT min(g.at) FILTER (WHERE lower(btrim(g.details->>'to')) = $2::text) AS first_to,
+                       min(g.at) FILTER (WHERE lower(btrim(g.details->>'from')) = $2::text) AS first_from
+                  FROM audit_log g
+                 WHERE g.action = '${EMAIL_CHANGED_ACTION}' AND g.entity_type = 'customer' AND g.entity_id = $1::text) trail
+         WHERE c.id = $1::uuid)`
+
+/**
+ * An email sent to it: that it was sent, and when, stays. Any from while it was theirs (W92z2: from when it became theirs,
+ * SINCE_SQL, until `$3`; never one an earlier holder of the address was sent), and any at any time about something of
  * theirs: a place or a gift card keeps the address it was given. One still to go never reaches here.
  */
 const EMAILS_SQL = `
 UPDATE email_outbox x SET recipient = NULL, last_error = NULL, details = x.details - 'emailChange'
  WHERE lower(btrim(x.recipient)) = $2::text AND num_nonnulls(x.sent_at, x.skipped_reason, x.given_up_at) > 0
-   AND (x.created_at <= $3::timestamptz
+   AND ((x.created_at >= ${SINCE_SQL} AND x.created_at <= $3::timestamptz)
      OR x.order_id IN (SELECT o.id FROM orders o WHERE o.customer_id = $1::uuid)
      OR x.subject_id IN (SELECT bg.id FROM booking_guests bg JOIN bookings b ON b.id = bg.booking_id WHERE b.customer_id = $1::uuid
                          UNION ALL SELECT ea.id FROM event_attendees ea JOIN event_bookings eb ON eb.id = ea.event_booking_id WHERE eb.customer_id = $1::uuid))`
@@ -68,19 +87,23 @@ UPDATE email_outbox x SET recipient = NULL, last_error = NULL, details = x.detai
 /**
  * Stripe's words, quoting it ("Invalid email address: …"), as why an order was undone or a payment on a booking cancelled.
  * Found as a whole word, so never inside somebody else's longer one. What staff typed starts "Closed by hand:"
- * (orders/close-stuck.ts) and is kept.
+ * (orders/close-stuck.ts) and is kept. W92z2: only those written while it was theirs (from SINCE_SQL until `$3`), so
+ * never one about an earlier holder of the address.
  */
 const QUOTES_SQL = `
 UPDATE audit_log a SET details = jsonb_set(a.details, '{why}', to_jsonb(regexp_replace(a.details->>'why', '[^[:space:]]+@[^[:space:]]+', 'an address', 'g')))
- WHERE a.action IN ('order.undo', 'reader_payment.cancel') AND a.at <= $2::timestamptz AND a.details->>'why' NOT LIKE 'Closed by hand:%'
-   AND EXISTS (SELECT 1 FROM regexp_split_to_table(lower(a.details->>'why'), '[[:space:]]+') AS word WHERE btrim(word, '.,;:!?"''()<>[]') = $1::text)`
+ WHERE a.action IN ('order.undo', 'reader_payment.cancel') AND a.at >= ${SINCE_SQL} AND a.at <= $3::timestamptz AND a.details->>'why' NOT LIKE 'Closed by hand:%'
+   AND EXISTS (SELECT 1 FROM regexp_split_to_table(lower(a.details->>'why'), '[[:space:]]+') AS word WHERE btrim(word, '.,;:!?"''()<>[]') = $2::text)`
 
-/** Takes one address of theirs off everything that is theirs, and off what was written about it while it was (`until`). */
+/**
+ * Takes one address of theirs off everything that is theirs, and off what was written about it while it was: from when it
+ * became theirs (W92z2, SINCE_SQL) until `until`.
+ */
 export async function forgetAddress(tx: Tx, customerId: string, address: string, until: string): Promise<void> {
   if (!address.includes('@')) return
   for (const statement of [GUESTS_SQL, ATTENDEES_SQL, GIFT_CARDS_SQL, REMOVED_GUESTS_SQL]) await tx.query(statement, [customerId, address])
   await tx.query(EMAILS_SQL, [customerId, address, until])
-  await tx.query(QUOTES_SQL, [address, until])
+  await tx.query(QUOTES_SQL, [customerId, address, until])
 }
 
 // --- The ones they had before

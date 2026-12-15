@@ -126,6 +126,9 @@ const sentEmail = (kind: string, subject: string, recipient: string, more: Recor
 async function aLongHistory(context: ScenarioContext): Promise<{ bookingId: string; eventBookingId: string; posted: string; online: string; toThemself: string; toGail: string }> {
   const { stripe } = context
   await db.query("UPDATE customers SET phone = '07700 900123', address_line1 = '1 Mill Lane', address_line2 = 'Top floor', city = 'Hebden Bridge', postcode = 'HX7 1AA', waiver_accepted = true, waiver_version = 'v3', waiver_accepted_at = '2026-01-10T09:00:00Z' WHERE id = $1", [ID.member])
+  // W92z2: the record is older than anything it was sent, as every real one is (the seed makes it at the replay's clock,
+  // 10 November 2026). An address is theirs from when the record was made, or from the change that gave it to them.
+  await db.query("UPDATE customers SET created_at = '2025-01-10T09:00:00Z' WHERE id = $1", [ID.member])
   await stripe.customers.update(MO_STRIPE, { name: 'Mo Member', email: 'mo@example.com', phone: '07700 900123', address: { line1: '1 Mill Lane', postal_code: 'HX7 1AA' }, metadata: { supabase_customer_id: ID.member } })
   stripe.addCard('pm_member', { last4: '4444', brand: 'visa', exp_month: 4, exp_year: 2028 }, MO_STRIPE)
   stripe.addCard('pm_replaced', { last4: '1111', brand: 'visa', exp_month: 1, exp_year: 2026 }, MO_STRIPE)
@@ -682,6 +685,167 @@ describe('W92o3 (S3): an address they had before is the only trail of a stolen s
       expect(failed).toEqual({ ...DONE_NOTHING, failed: [{ customerId: ID.member, what: 'addresses', error: expect.stringContaining('The database is not answering.') }] })
       expect(await everyRow(db)).toEqual(before)
       expect(await run(stripe)).toEqual(ADDRESSES_GONE)
+    }))
+})
+
+// --- W92z2 (the W92z audit's N-old-addresses): an address is theirs only from when it became theirs
+//
+// One record at a time has an address, so one a closed account's customer had may have been somebody else's before them.
+// Closing took the address off every email sent to it before the close (or before they changed away from it), and off
+// Stripe's words quoting it then, whoever that was for. Now only from when it became theirs: when the record was made, for
+// the address it began with; the change that gave it to them, for any other.
+
+/** An email sent on a day (09:00 UTC), as its row is kept. */
+const sentOn = (day: string, kind: string, recipient: string, more: Record<string, unknown> = {}) =>
+  sentEmail(kind, crypto.randomUUID(), recipient, { created_at: `${day}T09:00:00Z`, sent_at: `${day}T09:00:00Z`, ...more })
+/** A customer's change of email on a day (09:00 UTC), as email-change.ts records it. */
+const changedOn = (day: string, customerId: string, from: string, to: string) =>
+  audited(EMAIL_CHANGED_ACTION, ['customer', customerId], `${day}T09:00:00Z`, { channel: 'customer', how: 'account', from, to, changeId: `w92z2-${day}` }, { actor_type: 'customer', actor_id: customerId })
+/** Stripe's words quoting an address on a day (09:00 UTC), as why an order was undone. */
+const quotedOn = (day: string, address: string) => undone('order.undo', `${day}T09:00:00Z`, refusedBy(address))
+/** Every email but the close's own two, oldest first: its day, its kind, and where its row still says it went. */
+const emailsLeft = async () =>
+  (
+    await rows<{ day: string; kind: string; recipient: string | null }>(
+      "SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day, kind, recipient FROM email_outbox WHERE kind NOT IN ('account_close_code', 'account_closed') ORDER BY created_at, kind"
+    )
+  ).map((one) => [one.day, one.kind, one.recipient])
+/** Every quote of Stripe's, oldest first: its day, and the address it still names ("an address" once it is taken off). */
+const quotesLeft = async () =>
+  (await rows<{ day: string; why: string }>("SELECT to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day, details->>'why' AS why FROM audit_log WHERE action = 'order.undo' ORDER BY at, ctid")).map((one) => [
+    one.day,
+    one.why.split('Invalid email address: ')[1],
+  ])
+
+describe('W92z2 (N-old-addresses): an address is theirs from when it became theirs; whoever had it before them keeps what they were sent', () => {
+  it("the address the account closes with was Sam's before a change gave it to them: Sam's emails and Stripe's words from then are kept as they were; theirs go, from the moment of the change", () =>
+    scene(async ({ stripe }) => {
+      const SHARED = 'shared@example.com'
+      await db.query("UPDATE customers SET created_at = '2025-01-10T09:00:00Z' WHERE id = $1", [ID.member])
+      // Sam had it until 1 April 2026: an email that took two tries, Stripe's words, and the notice of his change.
+      await sentOn('2026-03-01', 'booking_confirmed', SHARED, { attempts: 2, last_error: `Resend refused ${SHARED}` })
+      await quotedOn('2026-03-02', SHARED)
+      await changedOn('2026-04-01', ID.customer, SHARED, 'sam@example.com')
+      await sentEmail('email_changed_notice', ID.customer, SHARED, { created_at: '2026-04-01T09:00:00Z', sent_at: '2026-04-01T09:00:00Z', details: { emailChange: { to: 'sam@example.com' } } })
+      // What Mo was sent at the address they began with, while it was theirs.
+      await sentOn('2026-05-01', 'booking_confirmed', 'mo@example.com')
+      await quotedOn('2026-05-02', 'mo@example.com')
+      // Mo took Sam's old one on 1 June 2026: the change's row, the record, and what went there from that moment on.
+      await changedOn('2026-06-01', ID.member, 'mo@example.com', SHARED)
+      await db.query('UPDATE customers SET email = $1 WHERE id = $2', [SHARED, ID.member])
+      await sentOn('2026-06-01', 'membership_welcome', SHARED)
+      await sentOn('2026-07-01', 'booking_confirmed', SHARED, { attempts: 2, last_error: `Resend refused ${SHARED}` })
+      await quotedOn('2026-07-02', SHARED)
+
+      // With the name: the address it closed with, from the change that made it theirs. Sam's are untouched.
+      await closedAndNamed(stripe)
+      expect(await emailsLeft()).toEqual([
+        ['2026-03-01', 'booking_confirmed', SHARED],
+        ['2026-04-01', 'email_changed_notice', SHARED],
+        ['2026-05-01', 'booking_confirmed', 'mo@example.com'],
+        ['2026-06-01', 'membership_welcome', null],
+        ['2026-07-01', 'booking_confirmed', null],
+      ])
+      expect(await rows("SELECT kind, last_error, details->'emailChange' AS change FROM email_outbox WHERE recipient = $1 ORDER BY created_at", [SHARED])).toEqual([
+        { kind: 'booking_confirmed', last_error: `Resend refused ${SHARED}`, change: null },
+        { kind: 'email_changed_notice', last_error: null, change: { to: 'sam@example.com' } },
+      ])
+      expect(await quotesLeft()).toEqual([
+        ['2026-03-02', SHARED],
+        ['2026-05-02', 'mo@example.com'],
+        ['2026-07-02', 'an address'],
+      ])
+
+      // 90 days on: the address they began with, from when the record was made. Sam's are still as they were, and they are
+      // all that names the address now.
+      later(91 * DAYS)
+      expect(await run(stripe)).toEqual(ADDRESSES_GONE)
+      expect(await emailsLeft()).toEqual([
+        ['2026-03-01', 'booking_confirmed', SHARED],
+        ['2026-04-01', 'email_changed_notice', SHARED],
+        ['2026-05-01', 'booking_confirmed', null],
+        ['2026-06-01', 'membership_welcome', null],
+        ['2026-07-01', 'booking_confirmed', null],
+      ])
+      expect(await quotesLeft()).toEqual([
+        ['2026-03-02', SHARED],
+        ['2026-05-02', 'an address'],
+        ['2026-07-02', 'an address'],
+      ])
+      expect(await saying(/shared@example\.com/)).toEqual([EMAIL_CHANGED_ACTION, 'email_outbox: booking_confirmed', 'email_outbox: email_changed_notice', 'order.undo'])
+      expect(await saying(/\bmo@example\.com/)).toEqual([])
+    }))
+
+  it('an address they began with, left and came back to is theirs from when the record was made; one a change gave them, from that change: each to the moment, and not a day before', () =>
+    scene(async ({ stripe }) => {
+      const FIRST = 'mo@example.com'
+      const OTHER = 'mo.other@example.com'
+      await db.query("UPDATE customers SET created_at = '2025-01-10T09:00:00Z' WHERE id = $1", [ID.member])
+      // Before the record was made, and before the change that gave them the other: somebody else's.
+      await sentOn('2025-01-09', 'booking_confirmed', FIRST)
+      await quotedOn('2025-01-09', FIRST)
+      await sentOn('2025-12-31', 'booking_confirmed', OTHER)
+      await quotedOn('2025-12-31', OTHER)
+      // Theirs: FIRST from the record's own moment until 1 February 2026 and again from 1 March; OTHER between the two.
+      await sentOn('2025-01-10', 'membership_welcome', FIRST)
+      await quotedOn('2025-01-10', FIRST)
+      await sentOn('2025-06-01', 'booking_confirmed', FIRST)
+      await quotedOn('2025-06-02', FIRST)
+      await changedOn('2026-02-01', ID.member, FIRST, OTHER)
+      await sentOn('2026-02-01', 'membership_welcome', OTHER)
+      await quotedOn('2026-02-01', OTHER)
+      await sentOn('2026-02-15', 'booking_confirmed', OTHER)
+      await quotedOn('2026-02-16', OTHER)
+      await changedOn('2026-03-01', ID.member, OTHER, FIRST)
+      await sentOn('2026-04-01', 'booking_confirmed', FIRST)
+      // OTHER, once it was theirs no longer.
+      await sentOn('2026-05-01', 'booking_confirmed', OTHER)
+      await quotedOn('2026-05-02', OTHER)
+
+      // With the name: the address it closed with, for both spells, from the record's own moment.
+      await closedAndNamed(stripe)
+      expect(await emailsLeft()).toEqual([
+        ['2025-01-09', 'booking_confirmed', FIRST],
+        ['2025-01-10', 'membership_welcome', null],
+        ['2025-06-01', 'booking_confirmed', null],
+        ['2025-12-31', 'booking_confirmed', OTHER],
+        ['2026-02-01', 'membership_welcome', OTHER],
+        ['2026-02-15', 'booking_confirmed', OTHER],
+        ['2026-04-01', 'booking_confirmed', null],
+        ['2026-05-01', 'booking_confirmed', OTHER],
+      ])
+      expect(await quotesLeft()).toEqual([
+        ['2025-01-09', FIRST],
+        ['2025-01-10', 'an address'],
+        ['2025-06-02', 'an address'],
+        ['2025-12-31', OTHER],
+        ['2026-02-01', OTHER],
+        ['2026-02-16', OTHER],
+        ['2026-05-02', OTHER],
+      ])
+
+      // 90 days on: the one a change gave them, from that change's own moment until the change away from it.
+      later(91 * DAYS)
+      expect(await run(stripe)).toEqual(ADDRESSES_GONE)
+      expect(await emailsLeft()).toEqual([
+        ['2025-01-09', 'booking_confirmed', FIRST],
+        ['2025-01-10', 'membership_welcome', null],
+        ['2025-06-01', 'booking_confirmed', null],
+        ['2025-12-31', 'booking_confirmed', OTHER],
+        ['2026-02-01', 'membership_welcome', null],
+        ['2026-02-15', 'booking_confirmed', null],
+        ['2026-04-01', 'booking_confirmed', null],
+        ['2026-05-01', 'booking_confirmed', OTHER],
+      ])
+      expect(await quotesLeft()).toEqual([
+        ['2025-01-09', FIRST],
+        ['2025-01-10', 'an address'],
+        ['2025-06-02', 'an address'],
+        ['2025-12-31', OTHER],
+        ['2026-02-01', 'an address'],
+        ['2026-02-16', 'an address'],
+        ['2026-05-02', OTHER],
+      ])
     }))
 })
 

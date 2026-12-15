@@ -7,6 +7,7 @@ import { useAccount } from '@/components/frame/useAccount'
 import { BigButton, BigSecondaryButton } from '@/components/ui/buttons/Button'
 import { Checkbox } from '@/components/ui/form-controls/Checkbox'
 import { TextInput } from '@/components/ui/form-controls/Field'
+import { THERE_WHEN_EMPTY } from '@/components/ui/said'
 import { BusyNote } from '@/components/ui/Spinner'
 import type { BookingGuestQuote } from '@/contracts/booking-changes'
 import { guestCallsOf, guestPriceLine, guestProblems, guestSessionLine, NO_GUEST, type AddGuestView, type GuestFields } from '@/lib/account/booking-changes'
@@ -108,12 +109,19 @@ function GuestSteps({ open, view, writes, token = loginToken, seam, clock, onClo
     )
   }
 
+  // W92z2 (the W92z audit's M-a11y 1): the element a refusal's words are put into. It is there from the popup's opening
+  // (the same element under the form and in its place: its key), so a screen reader reads the words out as they
+  // arrive; made together with its words, as it was, it was often skipped. Empty, it takes no room (THERE_WHEN_EMPTY).
+  const refusal = (
+    <p key="refusal" role="status" {...(asked.kind === 'refused' ? { 'data-add-guest': 'refused' } : {})} className={`${THERE_WHEN_EMPTY} text-copy-14 text-text-primary`}>
+      {asked.kind === 'refused' ? asked.words : null}
+    </p>
+  )
+
   if (asked.kind === 'refused') {
     return (
       <>
-        <p role="status" data-add-guest="refused" className="text-copy-14 text-text-primary">
-          {asked.words}
-        </p>
+        {refusal}
         <BigSecondaryButton onClick={onClose}>{WORDS.close}</BigSecondaryButton>
       </>
     )
@@ -137,6 +145,7 @@ function GuestSteps({ open, view, writes, token = loginToken, seam, clock, onClo
 
   return (
     <>
+      {refusal}
       <ul data-add-guest="summary" className="flex flex-col gap-4 rounded-s bg-surface-card p-16">
         {[guestSessionLine(view), guestPriceLine(quote)].map((row) => (
           <DetailRow key={row.key} label={row.label} status={null} value={row.value} />

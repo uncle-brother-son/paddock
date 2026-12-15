@@ -3,7 +3,7 @@ import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { AccountContext, type Account } from '@/components/frame/useAccount'
 import { SAMPLE_ADD_ONS } from '@/components/modules/booking/sample-book'
-import { fontOf } from '@/components/ui/story-kit'
+import { fieldRings, fontOf, heardNow, toastSaid, whenWordsArrive } from '@/components/ui/story-kit'
 import { CHECKOUT_COPY } from '@/lib/checkout/words'
 import type { OrderPictures } from '@/lib/confirmation/pictures'
 
@@ -312,6 +312,28 @@ export const SessionFullWords: Story = {
   },
 }
 
+/**
+ * W92z2 (M-a11y 1): the refusal is read out. The popup's status element is there from its opening, drawn and empty
+ * while the price is asked, so a screen reader already knows it when the Worker's words are put into it (made together
+ * with its words, as it was, it was often skipped). Empty, it takes no room: the summary is 32 under the title.
+ */
+export const SessionFullReadOut: Story = {
+  name: 'Refused: read out (its status is there before its words)',
+  ...on('desktop'),
+  beforeEach: changeWorld({ hold: 1, quote: [SESSION_FULL], afterRefusal: FULL }),
+  play: async ({ canvasElement }) => {
+    const popup = await opened(canvasElement)
+    const status = within(popup).getByRole('status')
+    await expect([status.textContent, heardNow(status), box(status).height]).toEqual(['', true, 0])
+    await expect(gap(modalOf(popup).firstElementChild as HTMLElement, partOf(popup, 'summary') as HTMLElement)).toBe(32)
+    story.letGo()
+    await waitFor(() => expect(status).toHaveTextContent(SESSION_FULL.message))
+    // The element that was there, and the popup's only one: the words were put into it.
+    await expect([status.getAttribute('data-add-guest'), within(popup).getAllByRole('status')]).toEqual(['refused', [status]])
+    await expect(gap(modalOf(popup).firstElementChild as HTMLElement, status)).toBe(32)
+  },
+}
+
 /** No answer: the words over the button, which asks again and keeps the focus; what was typed stays. */
 export const NoPrice: Story = {
   name: 'The price couldn’t be checked',
@@ -397,12 +419,12 @@ export const Added: Story = {
   name: 'Paid: the booking after',
   ...on('desktop'),
   beforeEach: changeWorld({ after: AFTER_GUEST }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement)
     await typeAnn(popup)
     await paying(popup)
     await userEvent.click(button(popup, 'Pay £15'))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Guest added to your booking')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Guest added to your booking')
     await expect(story.presses.map((press) => press.sent)).toEqual([
       { name: 'Ann Test', email: 'ann@gmail.com', over18: true, pay: { storeCredit: null, giftCard: null, payWith: 'saved_card', confirmed: { amountDue: '15.00', toPay: '15.00' } } },
     ])
@@ -420,19 +442,42 @@ export const Added: Story = {
   },
 }
 
+/**
+ * W92z2 (M-a11y 2): the page is given back before the toast speaks: its words arrive in the page behind the popup,
+ * which the open popup holds inert (a screen reader doesn't read what arrives in an inert part). Asked at the very
+ * moment the words arrive.
+ */
+export const AddedToastHeard: Story = {
+  name: 'Paid: the page is given back before the toast speaks',
+  ...on('desktop'),
+  beforeEach: changeWorld({ after: AFTER_GUEST, hold: 'finish' }),
+  play: async ({ canvasElement }) => {
+    const popup = await opened(canvasElement)
+    await typeAnn(popup)
+    await paying(popup)
+    await userEvent.click(button(popup, 'Pay £15'))
+    await waitFor(() => expect(story.finishes).toHaveLength(1))
+    const said = canvasElement.querySelector('[data-toast-said="status"]') as HTMLElement
+    await expect([said.textContent, heardNow(said)]).toEqual(['', false])
+    const arrives = whenWordsArrive(said)
+    story.letGo()
+    await expect(await arrives).toEqual({ words: 'Guest added to your booking', heard: true })
+  },
+}
+
 /** A private hire whose price doesn't change for one more person: £0, Continue, then Add guest with no card. */
 export const NothingToPay: Story = {
   name: 'Nothing to pay',
   ...on('desktop'),
   beforeEach: changeWorld({ guest: GUEST_QUOTE_NOTHING, after: AFTER_GUEST }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement)
     await waitFor(() => expect(rowsOf(partOf(popup, 'summary') as HTMLElement)[1]).toEqual(['1 guest', '£0']))
     await typeAnn(popup)
     await paying(popup, 'Continue')
     await expect(within(popup).getByText('No card is needed. Press Add guest to confirm.')).toBeVisible()
     await userEvent.click(button(popup, 'Add guest'))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Guest added to your booking')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Guest added to your booking')
     await expect(story.presses.map((press) => press.sent)).toEqual([
       { name: 'Ann Test', email: 'ann@gmail.com', over18: true, pay: { storeCredit: null, giftCard: null, payWith: null, confirmed: { amountDue: '0.00', toPay: '0.00' } } },
     ])
@@ -469,15 +514,37 @@ export const StillConfirming: Story = {
   name: 'Its payment is still being confirmed',
   ...on('mobile'),
   beforeEach: changeWorld({ finish: [CHANGE_CONFIRMING] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement, 80)
     await typeAnn(popup)
     await paying(popup)
     await userEvent.click(button(popup, 'Pay £15'))
-    await expect(await canvas.findByRole('status')).toHaveTextContent(CHANGE_CONFIRMING.message ?? '')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent(CHANGE_CONFIRMING.message ?? '')
     await expect(canvasElement.querySelector('[data-toast="info"]')).toHaveTextContent(CHANGE_CONFIRMING.message ?? '')
     await waitFor(() => expect(within(canvasElement).queryByRole('button', { name: 'Add Guest' })).toBeNull())
     await gone(popup)
     await noSideways()
   },
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// W92z2: the W92z audit's M-a11y 6
+
+/**
+ * The keyboard's ring on the popup's fields (2px, 2px out) is there and whole: nothing they stand in cuts it off.
+ */
+const ringsWhole = (device: 'desktop' | 'mobile' | 'w320'): Pick<Story, 'globals' | 'beforeEach' | 'play'> => ({
+  ...on(device),
+  beforeEach: changeWorld(),
+  play: async ({ canvasElement }) => {
+    const popup = await opened(canvasElement, device === 'desktop' ? 'middle' : 80)
+    await waitFor(() => expect(button(popup, 'Continue to payment')).not.toHaveAttribute('aria-busy'))
+    // By keyboard: Tab says so.
+    await userEvent.tab()
+    await expect(fieldRings(popup)).toEqual(['First name', 'Last name', 'Email'].map((field) => ({ field, ring: 'solid 2px 2px', cutOffBy: [] })))
+  },
+})
+
+export const RingsWhole: Story = { name: 'The keyboard’s ring on the fields is whole (W92z2)', ...ringsWhole('desktop') }
+export const RingsWholeMobile: Story = { name: 'The keyboard’s ring on the fields is whole, on a phone (W92z2)', ...ringsWhole('mobile') }
+export const RingsWholeNarrow: Story = { name: 'The keyboard’s ring on the fields is whole, at 320 (W92z2)', ...ringsWhole('w320') }

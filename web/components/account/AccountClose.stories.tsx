@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { AccountContext, type Account, type AccountState } from '@/components/frame/useAccount'
-import { fontOf, painted, zoomedInto } from '@/components/ui/story-kit'
+import { fieldRings, fontOf, heardNow, painted, zoomedInto } from '@/components/ui/story-kit'
 import type { AccountCloseCodeOutput, AccountCloseOutput, AccountCloseQuote } from '@/contracts/account-close'
 import { CLOSE_ADDRESS } from '@/lib/account/sections'
 import type { AccountWrite, AccountWrites } from '@/lib/account/writes'
@@ -973,7 +973,7 @@ export const Loading: Story = {
   beforeEach: fresh({ hold: 'quote' }),
   play: async ({ canvas, canvasElement }) => {
     const page = await showing(canvasElement, 'loading')
-    await expect(canvas.getByText('Checking your account')).toBeInTheDocument()
+    await expect(await canvas.findByText('Checking your account')).toBeInTheDocument()
     await expect([title(page).textContent, title(page).className]).toEqual(['Close your account', 'sr-only'])
     await expect(gap(canvas.getByRole('link', { name: 'Back to preferences' }), part(page, '[data-account-read="loading"]'))).toBeLessThanOrEqual(32)
   },
@@ -1006,3 +1006,37 @@ export const SwitchedOff: Story = {
     await expect(canvas.getByRole('link', { name: 'Back to preferences' })).toBeVisible()
   },
 }
+
+/**
+ * W92z2 (the W92z audit's M-a11y 3): where the code's message goes is in the page, drawn and empty, before its words
+ * (it was not displayed until it had them, which a screen reader often skips). Empty, it takes no room.
+ */
+export const CodeMessagePlace: Story = {
+  name: 'Enter code: the message’s place is there before its words (W92z2)',
+  ...DESKTOP,
+  beforeEach: fresh(),
+  play: async ({ canvasElement }) => {
+    const page = await codeSent(canvasElement)
+    const place = part(page, '[data-code-input]').nextElementSibling as HTMLElement
+    await expect([place.getAttribute('aria-live'), place.textContent, heardNow(place), Math.round(box(place).height)]).toEqual(['assertive', '', true, 0])
+  },
+}
+
+/**
+ * W92z2 (the W92z audit's M-a11y 6): the keyboard's ring round each of the code's six boxes (2px, 2px out) is there and
+ * whole: nothing they stand in cuts it off.
+ */
+const codeRings = (device: typeof DESKTOP): Pick<Story, 'globals' | 'beforeEach' | 'play'> => ({
+  ...device,
+  beforeEach: fresh(),
+  play: async ({ canvasElement }) => {
+    const page = await codeSent(canvasElement)
+    // By keyboard: Tab says so.
+    await userEvent.tab()
+    const rings = fieldRings(part(page, '[data-code-input]'))
+    await expect(rings.map((ring) => [ring.field, ring.ring, ring.cutOffBy])).toEqual([1, 2, 3, 4, 5, 6].map((digit) => [`Digit ${digit} of 6`, 'solid 2px 2px', []]))
+  },
+})
+
+export const CodeRingsWhole: Story = { name: 'Enter code: the keyboard’s ring on each box is whole (W92z2)', ...codeRings(DESKTOP) }
+export const CodeRingsWholeMobile: Story = { name: 'Enter code: the keyboard’s ring on each box is whole, on a phone (W92z2)', ...codeRings(PHONE) }

@@ -1,4 +1,4 @@
-import { fontOf } from '@/components/ui/story-kit'
+import { fontOf, heardNow, toastSaid, whenWordsArrive } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { ReactNode } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
@@ -151,8 +151,11 @@ const fontIn = async (words: Element) => {
 const popupOf = (canvasElement: HTMLElement): HTMLElement => canvasElement.querySelector('[data-cancel="popup"]') as HTMLElement
 const modalOf = (popup: HTMLElement): HTMLElement => popup.querySelector('[data-cancel="modal"]') as HTMLElement
 const stepOf = (popup: HTMLElement): string | null => modalOf(popup).getAttribute('data-step')
-/** The popup's parts top to bottom (the notes for a screen reader take no room). */
-const partsOf = (popup: HTMLElement): HTMLElement[] => [...modalOf(popup).children].filter((part): part is HTMLElement => part instanceof HTMLElement && !part.hasAttribute('data-busy-note'))
+/** The popup's parts top to bottom (the notes for a screen reader take no room; nor, W92z2, does its status while it is empty). */
+const partsOf = (popup: HTMLElement): HTMLElement[] =>
+  [...modalOf(popup).children].filter(
+    (part): part is HTMLElement => part instanceof HTMLElement && !part.hasAttribute('data-busy-note') && !(part.getAttribute('role') === 'status' && part.textContent === '')
+  )
 /** Each DetailRow's label and value. */
 const rowsOf = (list: Element): (string | null)[][] => [...list.querySelectorAll('[data-detail-row]')].map((row) => [...row.children].map((part) => part.textContent))
 const buttonsOf = (popup: HTMLElement): (string | null)[] => [...(popup.querySelector('[data-cancel="buttons"]') as HTMLElement).children].map((button) => button.textContent)
@@ -387,7 +390,7 @@ export const BookingCancelled: Story = {
     await expect(stepOf(popup)).toBe('quote')
 
     held.answer()
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Booking cancelled. £18 added to your store credit')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Booking cancelled. £18 added to your store credit')
     const toast = canvasElement.querySelector('[data-toast="success"]') as HTMLElement
     await waitFor(() => expect([Math.round(box(toast).left), Math.round(box(toast).width), Math.round(box(toast).top)]).toEqual([1440 - 12 - 405, 405, 12]), { timeout: 3000 })
 
@@ -425,12 +428,47 @@ export const BookingCancelledMobile: Story = {
   play: async ({ canvas, canvasElement }) => {
     const popup = await opened(canvasElement, 'Cancel Booking')
     await userEvent.click(within(popup).getByRole('button', { name: 'Cancel booking' }))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Booking cancelled. £18 added to your store credit')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Booking cancelled. £18 added to your store credit')
     const toast = canvasElement.querySelector('[data-toast="success"]') as HTMLElement
     await waitFor(() => expect([Math.round(box(toast).left), Math.round(box(toast).width), Math.round(box(toast).top)]).toEqual([12, 390 - 24, 12]), { timeout: 3000 })
     await waitFor(() => expect(canvas.getByText('Cancelled')).toBeVisible())
     await waitFor(() => expect(getComputedStyle(popup).visibility).toBe('hidden'), { timeout: 3000 })
     await noSideways()
+  },
+}
+
+/**
+ * W92z2 (M-a11y 2): the page is given back before the toast speaks. The toast's words arrive in the page behind the
+ * popup, which the open popup holds inert, and a screen reader doesn't read what arrives in an inert part. The popup
+ * used to give the page back a moment after the words (in its effect's clean-up, 7-12 ms later). Asked at the very
+ * moment the words arrive: the element they are put into is heard.
+ */
+export const BookingCancelledToastHeard: Story = {
+  name: 'Booking, cancelled: the page is given back before the toast speaks',
+  ...bookingPage(),
+  beforeEach: () => {
+    freshWorker()
+    BOOKING_QUOTE_CALL.mockResolvedValue(done(BOOKING_QUOTE))
+    BOOKING_CANCEL_CALL.mockImplementation(
+      () =>
+        new Promise<AccountWrite<CustomerBookingCancelOutput>>((resolve) => {
+          held.answer = () => {
+            now.booking = JUST_CANCELLED_BOOKING
+            resolve(done(BOOKING_CANCELLED))
+          }
+        })
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const popup = await opened(canvasElement, 'Cancel Booking')
+    await userEvent.click(within(popup).getByRole('button', { name: 'Cancel booking' }))
+    await waitFor(() => expect(BOOKING_CANCEL_CALL).toHaveBeenCalledTimes(1))
+    const said = canvasElement.querySelector('[data-toast-said="status"]') as HTMLElement
+    // While the popup is open the page behind it, where the toast speaks, is inert.
+    await expect([said.textContent, heardNow(said)]).toEqual(['', false])
+    const arrives = whenWordsArrive(said)
+    held.answer()
+    await expect(await arrives).toEqual({ words: 'Booking cancelled. £18 added to your store credit', heard: true })
   },
 }
 
@@ -565,7 +603,7 @@ export const BookingFiguresChanged: Story = {
       return done({ ...BOOKING_CANCELLED, storeCreditRefunded: 15, storeCreditBalance: 40 })
     })
   },
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement, 'Cancel Booking')
     const inside = within(popup)
     const confirm = inside.getByRole('button', { name: 'Cancel booking' })
@@ -580,7 +618,7 @@ export const BookingFiguresChanged: Story = {
     await expect(document.activeElement).toBe(confirm)
 
     await userEvent.click(confirm)
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Booking cancelled. £15 added to your store credit')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Booking cancelled. £15 added to your store credit')
     const [first, second] = BOOKING_CANCEL_CALL.mock.calls as [[string, string, string, number], [string, string, string, number]]
     await expect([first[3], second[3]]).toEqual([18, 15])
     await expect(second[1]).not.toBe(first[1])
@@ -674,7 +712,7 @@ export const BookingNoAnswer: Story = {
       return done(BOOKING_CANCELLED)
     })
   },
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement, 'Cancel Booking')
     const inside = within(popup)
     const confirm = inside.getByRole('button', { name: 'Cancel booking' })
@@ -683,7 +721,7 @@ export const BookingNoAnswer: Story = {
     await expect(stepOf(popup)).toBe('quote')
     await expect(document.activeElement).toBe(confirm)
     await userEvent.click(confirm)
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Booking cancelled. £18 added to your store credit')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Booking cancelled. £18 added to your store credit')
     const [first, second] = BOOKING_CANCEL_CALL.mock.calls as [[string, string, string, number], [string, string, string, number]]
     await expect(second[1]).toBe(first[1])
   },
@@ -742,6 +780,72 @@ export const BookingQuoteFaultShown: Story = {
   play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement, 'Cancel Booking')
     await expect(stepOf(popup)).toBe('fault')
+  },
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// W92z2 (M-a11y 1): a refusal, or a quote that couldn't be read, is read out by a screen reader
+
+/** A quote the story answers when it is ready (to see the popup while its quote is being read). */
+const quoteHeld = (answer: () => Awaited<ReturnType<AccountWrites['bookingCancelQuote']>>) => () => {
+  freshWorker()
+  BOOKING_QUOTE_CALL.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        held.answer = () => resolve(answer())
+      })
+  )
+}
+
+/** Presses the page's Cancel button and gives the popup while its quote is still being read (the story holds it). */
+async function openedAsking(canvasElement: HTMLElement, button: string): Promise<HTMLElement> {
+  await userEvent.click(await within(canvasElement).findByRole('button', { name: button }))
+  const popup = popupOf(canvasElement)
+  await waitFor(() => expect(BOOKING_QUOTE_CALL).toHaveBeenCalledTimes(1))
+  await expect(stepOf(popup)).toBe('asking')
+  return popup
+}
+
+/**
+ * W92z2 (M-a11y 1): a refusal is read out. The popup's status element is there from its opening, drawn and empty while
+ * the quote is read, so a screen reader already knows it when the Worker's words are put into it (made together with
+ * its words, as it was, it was often skipped: "Cancel booking, dialog, Close" and no reason). Empty, it takes no room.
+ */
+export const BookingRefusedReadOut: Story = {
+  name: 'Booking, refused: read out (its status is there before its words)',
+  ...bookingPage(),
+  beforeEach: quoteHeld(() => {
+    now.booking = INSIDE_24_HOURS_BOOKING
+    return done(BOOKING_INSIDE_24_HOURS)
+  }),
+  play: async ({ canvasElement }) => {
+    const popup = await openedAsking(canvasElement, 'Cancel Booking')
+    const status = within(popup).getByRole('status')
+    await expect([status.textContent, heardNow(status), box(status).height]).toEqual(['', true, 0])
+    held.answer()
+    await waitFor(() => expect(status).toHaveTextContent(BOOKING_INSIDE_24_HOURS.blocked?.message ?? ''))
+    // The element that was there, and the popup's only one: the words were put into it.
+    await expect([stepOf(popup), status.getAttribute('data-cancel'), within(popup).getAllByRole('status')]).toEqual(['refused', 'refused', [status]])
+    await expect(within(popup).getByRole('status')).toBe(status)
+  },
+}
+
+/** W92z2 (M-a11y 1): the same for a quote that couldn't be read: its words arrive in the status that was there. */
+export const BookingQuoteFaultReadOut: Story = {
+  name: 'Booking, the quote got no answer: read out (not drawn)',
+  ...bookingPage(),
+  beforeEach: quoteHeld(() => ({ kind: 'no_answer' })),
+  play: async ({ canvasElement }) => {
+    const popup = await openedAsking(canvasElement, 'Cancel Booking')
+    const status = within(popup).getByRole('status')
+    await expect([status.textContent, heardNow(status), box(status).height]).toEqual(['', true, 0])
+    held.answer()
+    await waitFor(() => expect(status).toHaveTextContent('We couldn’t check this booking just now. Please try again.'))
+    await expect([stepOf(popup), status.getAttribute('data-cancel')]).toEqual(['fault', 'fault'])
+    await expect(within(popup).getByRole('status')).toBe(status)
+    // Try again asks again: the status empties (still there), and the figures come.
+    await userEvent.click(within(popup).getByRole('button', { name: 'Try again' }))
+    await expect([status.textContent, heardNow(status)]).toEqual(['', true])
   },
 }
 
@@ -806,7 +910,7 @@ export const EventCancelled: Story = {
   play: async ({ canvas, canvasElement }) => {
     const popup = await opened(canvasElement, 'Cancel event booking')
     await userEvent.click(within(popup).getByRole('button', { name: 'Cancel event booking' }))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Event booking cancelled. £45 added to your store credit')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Event booking cancelled. £45 added to your store credit')
     const [login, key, eventBookingId, storeCredit] = EVENT_CANCEL_CALL.mock.calls[0] as [string, string, string, number]
     await expect([login, eventBookingId, storeCredit]).toEqual(['story-login', 'event-booking-1', 45])
     await expect(key.length).toBeGreaterThanOrEqual(16)
@@ -866,7 +970,7 @@ export const EventFiguresChanged: Story = {
       return done({ ...EVENT_CANCELLED, storeCreditRefunded: 40, storeCreditBalance: 65 })
     })
   },
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement, 'Cancel event booking')
     const inside = within(popup)
     const confirm = inside.getByRole('button', { name: 'Cancel event booking' })
@@ -877,7 +981,7 @@ export const EventFiguresChanged: Story = {
     await expect(stepOf(popup)).toBe('quote')
 
     await userEvent.click(confirm)
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Event booking cancelled. £40 added to your store credit')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Event booking cancelled. £40 added to your store credit')
     const [first, second] = EVENT_CANCEL_CALL.mock.calls as [[string, string, string, number], [string, string, string, number]]
     await expect([first[3], second[3]]).toEqual([45, 40])
     await expect(second[1]).not.toBe(first[1])

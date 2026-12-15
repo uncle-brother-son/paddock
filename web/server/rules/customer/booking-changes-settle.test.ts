@@ -18,6 +18,7 @@ import { cardTitleStyle, textStylesOf } from '@/server/rules/testing/email-style
 import { DOWN_046, SQL_046 } from '@/server/rules/testing/migration-046'
 import { KINDS_047 } from '@/server/rules/testing/migration-047'
 import { KINDS_049 } from '@/server/rules/testing/migration-049'
+import { KINDS_050 } from '@/server/rules/testing/migration-050'
 import { ID, lapsedSeat, memberCredit, mo, paidSeat, sam } from '@/server/rules/testing/replay/scenarios'
 import { replay, startReplay, type ReplayEnvironment, type ScenarioContext } from '@/server/rules/testing/sweep/run'
 import { workerSide } from '@/server/rules/testing/sweep/worker'
@@ -746,7 +747,7 @@ describe('the email: “Your booking is confirmed” (WQ247; the W92k review’s
           if (dataOf(answer).payment) await pays(context, answer)
           expect([await bookingOf(bookingId), await outbox(), sends.asked.flat()]).toEqual([PAID, [], []])
         } finally {
-          await pg.exec(`RESET ROLE; ${SQL_046} ${KINDS_047} ${KINDS_049} SET ROLE paddock_worker;`)
+          await pg.exec(`RESET ROLE; ${SQL_046} ${KINDS_047} ${KINDS_049} ${KINDS_050} SET ROLE paddock_worker;`)
         }
       })
     }

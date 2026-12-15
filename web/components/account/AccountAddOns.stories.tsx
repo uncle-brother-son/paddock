@@ -3,7 +3,7 @@ import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { AccountContext, type Account } from '@/components/frame/useAccount'
 import { SAMPLE_ADD_ONS } from '@/components/modules/booking/sample-book'
-import { fontOf } from '@/components/ui/story-kit'
+import { fontOf, heardNow, toastSaid, whenWordsArrive } from '@/components/ui/story-kit'
 import type { CustomerBookingDetail } from '@/contracts/customer-account'
 import type { OrderPictures } from '@/lib/confirmation/pictures'
 
@@ -135,6 +135,47 @@ const WHOLE_NOTE = 'You can move or cancel until 08:00 on Wednesday 11 November,
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The panel
+
+/** What Tab stops at inside a place, in the order it reaches them. */
+const stopsIn = (place: HTMLElement): HTMLElement[] =>
+  [...place.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')].filter(
+    (stop) => getComputedStyle(stop).visibility === 'visible' && stop.getClientRects().length > 0
+  )
+
+/**
+ * W92z2 (M-a11y 7): Close is the first thing the panel has, as it is the first thing it gives the focus to. It was the
+ * last, so the first Tab left the page for the browser, and a screen reader read Close after everything else. It is
+ * placed by itself, so it stands where it stood: `at` from the panel's top and right, with nothing over it.
+ */
+const closeComesFirst =
+  (at: [number, number]): NonNullable<Story['play']> =>
+  async ({ canvasElement }) => {
+    const panel = await opened(canvasElement)
+    const close = within(panel).getByRole('button', { name: 'Close' })
+    await expect(document.activeElement).toBe(close)
+    await expect(round(box(close).top - box(panel).top, box(panel).right - box(close).right)).toEqual(at)
+    await expect(close.contains(document.elementFromPoint(box(close).left + box(close).width / 2, box(close).top + box(close).height / 2))).toBe(true)
+    await expect(stopsIn(panel)[0]).toBe(close)
+    // Tab goes on into the panel, and Shift+Tab comes back to Close.
+    await userEvent.tab()
+    await expect([panel.contains(document.activeElement), document.activeElement === close]).toEqual([true, false])
+    await userEvent.tab({ shift: true })
+    await expect(document.activeElement).toBe(close)
+  }
+
+export const PanelCloseFirst: Story = {
+  name: 'Add add-ons: Close is the first stop',
+  ...on('desktop'),
+  beforeEach: changeWorld(),
+  play: closeComesFirst([12, 12]),
+}
+
+export const PanelCloseFirstMobile: Story = {
+  name: 'Add add-ons, on a phone: Close is the first stop',
+  ...on('mobile'),
+  beforeEach: changeWorld(),
+  play: closeComesFirst([24, 16]),
+}
 
 /**
  * Figma's panel (1399:34483) with its choice: 12 inside the window's every edge over the shade, "Close" at its top right;
@@ -557,12 +598,12 @@ export const Paid: Story = {
   name: 'Paid: the booking after',
   ...on('desktop'),
   beforeEach: changeWorld(),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const panel = await opened(canvasElement)
     await figmasChoice(panel)
     const popup = await paying(canvasElement, panel)
     await userEvent.click(within(popup).getByRole('button', { name: 'Pay £15' }))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Add-ons added to your booking')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Add-ons added to your booking')
     await expect(story.presses).toHaveLength(1)
     await expect(story.presses[0]).toMatchObject({
       bookingId: 'booking-1',
@@ -598,17 +639,40 @@ export const Paid: Story = {
   },
 }
 
+/**
+ * W92z2 (M-a11y 2): the page is given back before the toast speaks: its words arrive in the page behind the popup,
+ * which the open popup holds inert (a screen reader doesn't read what arrives in an inert part). Asked at the very
+ * moment the words arrive.
+ */
+export const PaidToastHeard: Story = {
+  name: 'Paid: the page is given back before the toast speaks',
+  ...on('desktop'),
+  beforeEach: changeWorld({ hold: 'finish' }),
+  play: async ({ canvasElement }) => {
+    const panel = await opened(canvasElement)
+    await figmasChoice(panel)
+    const popup = await paying(canvasElement, panel)
+    await userEvent.click(within(popup).getByRole('button', { name: 'Pay £15' }))
+    await waitFor(() => expect(story.finishes).toHaveLength(1))
+    const said = canvasElement.querySelector('[data-toast-said="status"]') as HTMLElement
+    await expect([said.textContent, heardNow(said)]).toEqual(['', false])
+    const arrives = whenWordsArrive(said)
+    story.letGo()
+    await expect(await arrives).toEqual({ words: 'Add-ons added to your booking', heard: true })
+  },
+}
+
 /** The same, on a phone: the toast 12 in from the top and each side; the buttons under their sections, as wide as their words. */
 export const PaidMobile: Story = {
   name: 'Paid: the booking after, on a phone (not drawn)',
   ...on('mobile'),
   beforeEach: changeWorld(),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const panel = await opened(canvasElement)
     await figmasChoice(panel)
     const popup = await paying(canvasElement, panel)
     await userEvent.click(within(popup).getByRole('button', { name: 'Pay £15' }))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Add-ons added to your booking')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Add-ons added to your booking')
     const toast = canvasElement.querySelector('[data-toast="success"]') as HTMLElement
     await waitFor(() => expect(round(box(toast).left, box(toast).width, box(toast).top)).toEqual([12, 390 - 24, 12]), { timeout: 3000 })
     await waitFor(() => expect(rowsOf(sectionOf(canvasElement, 'payment'))).toHaveLength(3))
@@ -626,14 +690,14 @@ export const WithStoreCredit: Story = {
   name: 'Paid with store credit and the saved card',
   ...on('desktop'),
   beforeEach: changeWorld(),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const panel = await opened(canvasElement)
     await figmasChoice(panel)
     const popup = await paying(canvasElement, panel)
     await userEvent.click(within(popup).getByRole('checkbox', { name: 'Store Credit' }))
     await waitFor(() => expect(within(popup).getByRole('button', { name: 'Pay £3' })).not.toHaveAttribute('aria-busy'))
     await userEvent.click(within(popup).getByRole('button', { name: 'Pay £3' }))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Add-ons added to your booking')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Add-ons added to your booking')
     await expect(story.presses).toHaveLength(1)
     await expect(story.presses[0]?.sent).toMatchObject({ credits: 0, pay: { storeCredit: '12.00', giftCard: null, payWith: 'saved_card', confirmed: { amountDue: '15.00', toPay: '3.00' } } })
   },
@@ -655,7 +719,7 @@ export const OnACredit: Story = {
   name: 'An add-on credit: nothing to pay (not drawn)',
   ...on('desktop'),
   beforeEach: changeWorld({ member: true, after: AFTER_CREDIT }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const panel = await opened(canvasElement)
     await userEvent.click(addOf(panel, 'One Towel Hire'))
     await waitFor(() => expect(linesOf(panel).slice(2)).toEqual([['One Towel Hire × 1', '1 add-on credit'], ['Total to pay', '£0']]))
@@ -669,7 +733,7 @@ export const OnACredit: Story = {
     await expect(within(popup).getByText('No card is needed. Press Add add-ons to confirm.')).toBeVisible()
     await expect(within(popup).queryByRole('radio')).toBeNull()
     await userEvent.click(within(popup).getByRole('button', { name: 'Add add-ons' }))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Add-ons added to your booking')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Add-ons added to your booking')
     await expect(story.presses.map((press) => press.sent)).toEqual([
       { addOns: [{ addOn: 'towel-one', quantity: 1 }], credits: 1, pay: { storeCredit: null, giftCard: null, payWith: null, confirmed: { amountDue: '0.00', toPay: '0.00' } } },
     ])
@@ -698,7 +762,7 @@ export const StillConfirming: Story = {
     await figmasChoice(panel)
     const popup = await paying(canvasElement, panel)
     await userEvent.click(within(popup).getByRole('button', { name: 'Pay £15' }))
-    await expect(await canvas.findByRole('status')).toHaveTextContent(CHANGE_CONFIRMING.message ?? '')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent(CHANGE_CONFIRMING.message ?? '')
     await expect(canvasElement.querySelector('[data-toast="info"]')).toHaveTextContent(CHANGE_CONFIRMING.message ?? '')
     await waitFor(() => expect(noteOf(canvasElement)).toBe('A payment for this booking is still being confirmed. You can change your booking once it’s done, usually within 15 minutes.'))
     await gone(popup)

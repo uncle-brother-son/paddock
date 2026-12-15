@@ -689,6 +689,76 @@ describe('Preferences (W92e)', () => {
   })
 })
 
+// Brief W92z2 (the W92z audit's N-emails 6; Wayne, 14 Dec 2026): ticking Booking reminders back ON takes back an earlier
+// "Don't send me reminders" for the customer's own address (reminder_opt_outs, which a guest's reminder link writes), in
+// the save's own transaction. Migration 050 gives the Worker the right to take a row off that list: before it, the save
+// asks the database first and leaves the list alone, so saving Preferences never fails for it.
+describe('W92z2 (N-emails 6): Booking reminders ticked back on takes back "Don’t send me reminders" for the customer’s own address', () => {
+  const sent = (switches: Record<string, boolean>, seen: CustomerPreferences) => ({ ...switches, seen })
+  const off = { emailNews: false, textMessages: false, birthdayTreat: false, bookingReminders: false }
+  const on = { ...off, bookingReminders: true }
+  const SOMEONE_ELSE = 'someone.else@example.com'
+  const BOBS = 'w92e-bob@example.com'
+  const optOuts = async () => (await db.query<{ email: string }>('SELECT email FROM reminder_opt_outs ORDER BY email')).map((row) => row.email)
+  /** As the database's owner: the list itself, and the Worker's right to take a row off it (never what database.ts happens to give). */
+  const asOwner = (sql: string) => database.pg.exec(`RESET ROLE; ${sql} SET ROLE paddock_worker;`)
+  const how = { channel: 'customer', how: 'account' }
+  const reminderRows = async () => (await auditRows()).filter((row) => row.action === 'customer.booking_reminders').map((row) => row.details)
+
+  beforeEach(async () => {
+    await asOwner(`TRUNCATE public.reminder_opt_outs; GRANT DELETE ON public.reminder_opt_outs TO paddock_worker; INSERT INTO public.reminder_opt_outs (email) VALUES ('${BOBS}'), ('${SOMEONE_ELSE}');`)
+  })
+  afterEach(async () => {
+    await asOwner('TRUNCATE public.reminder_opt_outs; GRANT DELETE ON public.reminder_opt_outs TO paddock_worker;')
+  })
+
+  it('turned off, the opt-out stays; turned back on, it goes: their own address only (however the record types it), and the tick’s audit row says so', async () => {
+    // The record's address as an older record may hold it: not in small letters.
+    await db.query("UPDATE customers SET email = 'W92E-Bob@Example.com' WHERE id = $1::uuid", [bob])
+    answered(await savePreferences(BOB, sent(off, BOB_SEEN)))
+    expect(await optOuts()).toEqual([SOMEONE_ELSE, BOBS])
+    const saved = answered(await savePreferences(BOB, sent(on, off)))
+    expect(saved.bookingReminders).toBe(true)
+    expect(await optOuts()).toEqual([SOMEONE_ELSE])
+    expect(await reminderRows()).toEqual([
+      { ...how, bookingReminders: false },
+      { ...how, bookingReminders: true, optOutCleared: true },
+    ])
+  })
+
+  it('with nothing to take back, the tick’s row is as it always was; another switch saved alone leaves the list as it is', async () => {
+    await asOwner(`DELETE FROM public.reminder_opt_outs WHERE email = '${BOBS}';`)
+    answered(await savePreferences(BOB, sent(off, BOB_SEEN)))
+    answered(await savePreferences(BOB, sent(on, off)))
+    expect(await reminderRows()).toEqual([{ ...how, bookingReminders: false }, { ...how, bookingReminders: true }])
+    // Email news turned on, Booking reminders as the page showed it (on): Bob's opt-out, put back, is not this save's.
+    await asOwner(`INSERT INTO public.reminder_opt_outs (email) VALUES ('${BOBS}');`)
+    answered(await savePreferences(BOB, sent({ ...on, emailNews: true }, on)))
+    expect(await optOuts()).toEqual([SOMEONE_ELSE, BOBS])
+  })
+
+  it('the same transaction as the tick: a save the database rolls back takes nothing off the list', async () => {
+    answered(await savePreferences(BOB, sent(off, BOB_SEEN)))
+    await asOwner(`CREATE FUNCTION w92z2_refuse() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN RAISE EXCEPTION 'refused for the test' USING ERRCODE = '23514'; END $$;
+      CREATE TRIGGER w92z2_refuse BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION w92z2_refuse();`)
+    try {
+      expect(refusal(await savePreferences(BOB, sent(on, off)))).toMatchObject({ status: 409, reason: 'try_again' })
+    } finally {
+      await asOwner('DROP TRIGGER w92z2_refuse ON audit_log; DROP FUNCTION w92z2_refuse();')
+    }
+    expect([(await rowOf(bob))['booking_reminders'], await optOuts()]).toEqual([false, [SOMEONE_ELSE, BOBS]])
+  })
+
+  it('before migration 050 (the Worker may not take a row off the list): the save still succeeds, the tick is on, the opt-out stays, and the row doesn’t say it was cleared', async () => {
+    await asOwner('REVOKE DELETE ON public.reminder_opt_outs FROM paddock_worker;')
+    answered(await savePreferences(BOB, sent(off, BOB_SEEN)))
+    const saved = answered(await savePreferences(BOB, sent(on, off)))
+    expect([saved.bookingReminders, (await rowOf(bob))['booking_reminders']]).toEqual([true, true])
+    expect(await optOuts()).toEqual([SOMEONE_ELSE, BOBS])
+    expect(await reminderRows()).toEqual([{ ...how, bookingReminders: false }, { ...how, bookingReminders: true }])
+  })
+})
+
 describe("W92f (the W92e34 review's S1): a save the database rolled back is a definite refusal (`try_again`), so the page's next press has a new key", () => {
   /**
    * Postgres refusing the save's audit row with `code` (its SQLSTATE), as it raises a lock timeout, a statement timeout or

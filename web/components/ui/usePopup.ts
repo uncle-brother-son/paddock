@@ -1,7 +1,7 @@
 'use client'
 
 import { useLenis } from 'lenis/react'
-import { useEffect, useRef, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 
 /**
  * W85: the popups open now, the newest last. Sign-in can open over the booking panel (its AccountBar's Log in): Esc
@@ -45,6 +45,11 @@ type Popup = {
  * inert and the page does not scroll (Lenis stopped; the popup itself carries `data-lenis-prevent`); Esc closes it;
  * on closing focus goes back to whatever opened it. The menu (components/frame/Menu.tsx) follows the same rules by
  * itself: it sits outside the page and makes the page's own parts inert by name.
+ *
+ * W92z2 (the W92z audit's M-a11y 2): on closing, the page is given back (no longer inert) as the page changes, not a
+ * moment later. What closes a popup often shows a toast in the same change ("Booking cancelled"), and its words
+ * arrive in the page behind: a screen reader doesn't read what arrives in an inert part. The rest of the closing (the
+ * scroll, the focus going back) stays where it was, after the change.
  */
 export function usePopup({ open, onClose, popup, firstFocus }: Popup): void {
   const lenis = useLenis()
@@ -55,6 +60,18 @@ export function usePopup({ open, onClose, popup, firstFocus }: Popup): void {
     close.current = onClose
   }, [onClose])
 
+  // What this popup holds inert while it is open.
+  const held = useRef<HTMLElement[]>([])
+  // W92z2 (M-a11y 2): given back in a layout effect's clean-up, which runs as the page changes (the effect below made
+  // them inert, and its own clean-up, which runs a moment after the change, finds them given back already).
+  useLayoutEffect(() => {
+    if (!open) return
+    return () => {
+      for (const element of held.current) element.inert = false
+      held.current = []
+    }
+  }, [open, popup])
+
   useEffect(() => {
     const panel = popup.current
     if (!open || !panel) return
@@ -63,6 +80,7 @@ export function usePopup({ open, onClose, popup, firstFocus }: Popup): void {
     // A popup already open beneath this one is made inert with the rest, and given back as it was on closing.
     const behind = everythingElse(panel)
     for (const element of behind) element.inert = true
+    held.current = behind
     openPopups.push(panel)
     document.documentElement.classList.add('overflow-hidden')
     lenis?.stop()
@@ -73,7 +91,9 @@ export function usePopup({ open, onClose, popup, firstFocus }: Popup): void {
     }
     document.addEventListener('keydown', onKey)
     return () => {
-      for (const element of behind) element.inert = false
+      // Given back already when the popup has closed (above); still to do when only this effect runs again.
+      for (const element of held.current) element.inert = false
+      held.current = []
       openPopups.splice(openPopups.indexOf(panel), 1)
       if (openPopups.length === 0) {
         document.documentElement.classList.remove('overflow-hidden')

@@ -4,7 +4,7 @@ import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { AccountContext, type Account } from '@/components/frame/useAccount'
 import { SAMPLE_ADD_ONS, sampleDaySessions, sampleReads } from '@/components/modules/booking/sample-book'
-import { fontOf } from '@/components/ui/story-kit'
+import { fontOf, heardNow, toastSaid, whenWordsArrive } from '@/components/ui/story-kit'
 import type { DaySessions } from '@/lib/book/api'
 import type { OrderPictures } from '@/lib/confirmation/pictures'
 
@@ -286,6 +286,47 @@ export const PanelMobile: Story = {
     await expect(choice.scrollWidth).toBe(choice.clientWidth)
     await noSideways()
   },
+}
+
+/** What Tab stops at inside a place, in the order it reaches them. */
+const stopsIn = (place: HTMLElement): HTMLElement[] =>
+  [...place.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')].filter(
+    (stop) => getComputedStyle(stop).visibility === 'visible' && stop.getClientRects().length > 0
+  )
+
+/**
+ * W92z2 (M-a11y 7): Close is the first thing the panel has, as it is the first thing it gives the focus to. It was the
+ * last, so the first Tab left the page for the browser, and a screen reader read Close after everything else. It is
+ * placed by itself, so it stands where it stood: `at` from the panel's top and right, with nothing over it.
+ */
+const closeComesFirst =
+  (at: [number, number]): NonNullable<Story['play']> =>
+  async ({ canvasElement }) => {
+    const panel = await opened(canvasElement)
+    const close = within(panel).getByRole('button', { name: 'Close' })
+    await expect(document.activeElement).toBe(close)
+    await expect(round(box(close).top - box(panel).top, box(panel).right - box(close).right)).toEqual(at)
+    await expect(close.contains(document.elementFromPoint(box(close).left + box(close).width / 2, box(close).top + box(close).height / 2))).toBe(true)
+    await expect(stopsIn(panel)[0]).toBe(close)
+    // Tab goes on into the panel, and Shift+Tab comes back to Close.
+    await userEvent.tab()
+    await expect([panel.contains(document.activeElement), document.activeElement === close]).toEqual([true, false])
+    await userEvent.tab({ shift: true })
+    await expect(document.activeElement).toBe(close)
+  }
+
+export const PanelCloseFirst: Story = {
+  name: 'Choosing a new time: Close is the first stop',
+  ...on('desktop'),
+  beforeEach: changeWorld(),
+  play: closeComesFirst([12, 12]),
+}
+
+export const PanelCloseFirstMobile: Story = {
+  name: 'Choosing a new time, on a phone: Close is the first stop',
+  ...on('mobile'),
+  beforeEach: changeWorld(),
+  play: closeComesFirst([24, 16]),
 }
 
 /** The same, scrolled to the card and the sessions. Left open. */
@@ -636,13 +677,13 @@ export const Moved: Story = {
   name: 'Paid: the booking at its new time',
   ...on('desktop'),
   beforeEach: changeWorld({ after: AFTER_MOVE }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await figmasMove(canvasElement, await opened(canvasElement))
     await quoted(popup)
     await userEvent.click(within(popup).getByRole('button', { name: 'Confirm and pay £5' }))
     const pay = await paying(canvasElement)
     await userEvent.click(within(pay).getByRole('button', { name: 'Pay £5' }))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Booking moved to Saturday 14 November, 10:30')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Booking moved to Saturday 14 November, 10:30')
     await expect(story.presses).toHaveLength(1)
     await expect(story.presses[0]).toMatchObject({
       bookingId: 'booking-1',
@@ -674,12 +715,36 @@ export const Moved: Story = {
   },
 }
 
+/**
+ * W92z2 (M-a11y 2): the page is given back before the toast speaks: its words arrive in the page behind the popup,
+ * which the open popup holds inert (a screen reader doesn't read what arrives in an inert part). Asked at the very
+ * moment the words arrive.
+ */
+export const MovedToastHeard: Story = {
+  name: 'Paid: the page is given back before the toast speaks',
+  ...on('desktop'),
+  beforeEach: changeWorld({ after: AFTER_MOVE, hold: 'finish' }),
+  play: async ({ canvasElement }) => {
+    const popup = await figmasMove(canvasElement, await opened(canvasElement))
+    await quoted(popup)
+    await userEvent.click(within(popup).getByRole('button', { name: 'Confirm and pay £5' }))
+    const pay = await paying(canvasElement)
+    await userEvent.click(within(pay).getByRole('button', { name: 'Pay £5' }))
+    await waitFor(() => expect(story.finishes).toHaveLength(1))
+    const toast = canvasElement.querySelector('[data-toast-said="status"]') as HTMLElement
+    await expect([toast.textContent, heardNow(toast)]).toEqual(['', false])
+    const arrives = whenWordsArrive(toast)
+    story.letGo()
+    await expect(await arrives).toEqual({ words: 'Booking moved to Saturday 14 November, 10:30', heard: true })
+  },
+}
+
 /** The £5 on store credit (WQ240): nothing is left for a card, so the button makes the move, and Stripe is never asked. */
 export const OnStoreCredit: Story = {
   name: 'The difference on store credit (not drawn)',
   ...on('mobile'),
   beforeEach: changeWorld({ after: AFTER_MOVE }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await figmasMove(canvasElement, await opened(canvasElement))
     await quoted(popup)
     await userEvent.click(within(popup).getByRole('button', { name: 'Confirm and pay £5' }))
@@ -689,7 +754,7 @@ export const OnStoreCredit: Story = {
     await waitFor(() => expect(move).not.toHaveAttribute('aria-busy'))
     await expect(within(pay).getByText('No card is needed. Press Move booking to confirm.')).toBeVisible()
     await userEvent.click(move)
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Booking moved to Saturday 14 November, 10:30')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Booking moved to Saturday 14 November, 10:30')
     await expect(story.presses.map((press) => press.sent)).toEqual([
       { session: SATURDAY, storeCreditBack: '0.00', credit: { kind: 'session', outcome: 'kept' }, pay: { storeCredit: '5.00', giftCard: null, payWith: null, confirmed: { amountDue: '5.00', toPay: '0.00' } } },
     ])
@@ -712,7 +777,7 @@ export const StillConfirming: Story = {
     await userEvent.click(within(popup).getByRole('button', { name: 'Confirm and pay £5' }))
     const pay = await paying(canvasElement)
     await userEvent.click(within(pay).getByRole('button', { name: 'Pay £5' }))
-    await expect(await canvas.findByRole('status')).toHaveTextContent(CHANGE_CONFIRMING.message ?? '')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent(CHANGE_CONFIRMING.message ?? '')
     await expect(canvasElement.querySelector('[data-toast="info"]')).toHaveTextContent(CHANGE_CONFIRMING.message ?? '')
     await waitFor(() => expect(noteOf(canvasElement)).toContain('A payment for this booking is still being confirmed.'))
     await gone(pay)
@@ -732,7 +797,7 @@ export const SamePrice: Story = {
   name: 'The same price: moved by Confirm (not drawn)',
   ...on('desktop'),
   beforeEach: changeWorld({ after: AFTER_MOVE_SAME }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await toFriday(canvasElement, await opened(canvasElement))
     await quoted(popup)
     await expect(summaryOf(popup)).toEqual([
@@ -743,7 +808,7 @@ export const SamePrice: Story = {
     ])
     await expect(buttonWords(popup)).toEqual(['Confirm', 'Back'])
     await userEvent.click(within(popup).getByRole('button', { name: 'Confirm' }))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Booking moved to Friday 13 November, 09:15')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Booking moved to Friday 13 November, 09:15')
     await expect(story.presses.map((press) => press.sent)).toEqual([
       { session: FRIDAY, storeCreditBack: '0.00', credit: { kind: 'session', outcome: 'kept' }, pay: { storeCredit: null, giftCard: null, payWith: null, confirmed: { amountDue: '0.00', toPay: '0.00' } } },
     ])
@@ -796,11 +861,11 @@ export const MovedCheaper: Story = {
   name: 'Moved to a cheaper session (not drawn)',
   ...on('desktop'),
   beforeEach: changeWorld({ booking: AFTER_MOVE, after: AFTER_MOVE_CHEAPER, moves: { [FRIDAY]: [MOVE_QUOTE_CHEAPER] } }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await toFriday(canvasElement, await opened(canvasElement))
     await quoted(popup)
     await userEvent.click(within(popup).getByRole('button', { name: 'Confirm' }))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Booking moved to Friday 13 November, 09:15')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Booking moved to Friday 13 November, 09:15')
     await expect(story.presses[0]?.sent).toMatchObject({ session: FRIDAY, storeCreditBack: '5.00', pay: { payWith: null } })
     await waitFor(() => expect(whenOf(canvasElement)).toContain('09:15 - Friday 13 November'))
     await expect(rowsOf(sectionOf(canvasElement, 'payment')).at(-1)).toEqual(['Added to your store credit (Booking moved)', '£5'])
@@ -860,6 +925,27 @@ export const Refused: Story = {
     await toFriday(canvasElement, panel)
     await quoted(popup)
     await expect([said(popup, 'refused'), buttonWords(popup)]).toEqual([null, ['Confirm', 'Back']])
+  },
+}
+
+/**
+ * W92z2 (M-a11y 1): the refusal is read out. The popup's status element is there from its opening, drawn and empty
+ * while the move is checked, so a screen reader already knows it when the Worker's words are put into it (made together
+ * with its words, as it was, it was often skipped). Empty, it takes no room.
+ */
+export const RefusedReadOut: Story = {
+  name: 'Refused: read out (its status is there before its words)',
+  ...on('desktop'),
+  beforeEach: changeWorld({ hold: 1, quote: [MOVE_ONE_PER_DAY] }),
+  play: async ({ canvasElement }) => {
+    const panel = await opened(canvasElement)
+    const popup = await figmasMove(canvasElement, panel)
+    const status = within(popup).getByRole('status')
+    await expect([status.textContent, heardNow(status), box(status).height]).toEqual(['', true, 0])
+    story.letGo()
+    await waitFor(() => expect(status).toHaveTextContent(MOVE_ONE_PER_DAY.message))
+    // The element that was there, and the popup's only one: the words were put into it.
+    await expect([status.getAttribute('data-move'), within(popup).getAllByRole('status')]).toEqual(['refused', [status]])
   },
 }
 
@@ -939,7 +1025,7 @@ export const ChangedAtPress: Story = {
   name: 'What it comes to has changed at Confirm (not drawn)',
   ...on('desktop'),
   beforeEach: changeWorld({ booking: AFTER_MOVE, after: AFTER_MOVE_CHEAPER, moves: { [FRIDAY]: [MOVE_QUOTE_SAME, MOVE_QUOTE_CHEAPER] }, press: [MOVE_REFUND_CHANGED] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await toFriday(canvasElement, await opened(canvasElement))
     await quoted(popup)
     await expect(summaryOf(popup).at(-1)).toEqual(['Price difference', 'None'])
@@ -948,7 +1034,7 @@ export const ChangedAtPress: Story = {
     await waitFor(() => expect(summaryOf(popup).at(-1)).toEqual(['Price difference', '£5 to your store credit']))
     await waitFor(() => expect(buttonsOf(popup)[0]).not.toHaveAttribute('aria-busy'))
     await userEvent.click(within(popup).getByRole('button', { name: 'Confirm' }))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Booking moved to Friday 13 November, 09:15')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Booking moved to Friday 13 November, 09:15')
     await expect(story.presses.map((press) => (press.sent as { storeCreditBack: string }).storeCreditBack)).toEqual(['0.00', '5.00'])
     await expect(new Set(story.presses.map((press) => press.key)).size).toBe(2)
     await expect(story.made.size).toBe(1)
@@ -980,7 +1066,7 @@ export const NoAnswer: Story = {
   name: 'No answer, then the same press again',
   ...on('desktop'),
   beforeEach: changeWorld({ after: AFTER_MOVE_SAME, press: ['lost'] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await toFriday(canvasElement, await opened(canvasElement))
     await quoted(popup)
     await userEvent.click(within(popup).getByRole('button', { name: 'Confirm' }))
@@ -988,7 +1074,7 @@ export const NoAnswer: Story = {
     await waitFor(() => expect(whenOf(canvasElement)).toContain('09:15 - Friday 13 November'))
     await expect([summaryOf(popup)[1], story.quotes.length]).toEqual([['To', '09:15 - Friday 13 November - Off-Peak'], 1])
     await userEvent.click(within(popup).getByRole('button', { name: 'Confirm' }))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Booking moved to Friday 13 November, 09:15')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Booking moved to Friday 13 November, 09:15')
     await expect(story.presses).toHaveLength(2)
     await expect(story.presses[1]).toEqual(story.presses[0])
     await expect(story.made.size).toBe(1)

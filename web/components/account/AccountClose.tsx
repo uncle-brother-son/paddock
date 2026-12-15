@@ -9,6 +9,7 @@ import { Button, SecondaryButton } from '@/components/ui/buttons/Button'
 import { Checkbox } from '@/components/ui/form-controls/Checkbox'
 import { CODE_LENGTH, CodeInput } from '@/components/ui/form-controls/CodeInput'
 import { BackLink } from '@/components/ui/navigation/BackLink'
+import { THERE_WHEN_EMPTY } from '@/components/ui/said'
 import { BusyNote } from '@/components/ui/Spinner'
 import type { AccountCloseCodeOutput, AccountCloseQuote } from '@/contracts/account-close'
 import { closeView, codeStillStands, refusedQuoteOf, showsAgain, type CloseBlockerRow, type ClosedView } from '@/lib/account/close'
@@ -305,7 +306,8 @@ export function AccountClose({
                   invalid={codeWords !== null}
                   {...(codeWords ? { describedBy: codeWordsId } : {})}
                 />
-                <div aria-live="assertive" className="empty:hidden">
+                {/* W92z2 (the W92z audit's M-a11y 3): in the page before its words; empty, it takes no room. */}
+                <div aria-live="assertive" className={THERE_WHEN_EMPTY}>
                   {codeWords ? (
                     <p id={codeWordsId} data-close-code-error="" className="text-copy-12 text-text-error">
                       {codeWords}

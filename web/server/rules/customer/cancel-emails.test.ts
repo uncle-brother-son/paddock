@@ -315,7 +315,13 @@ describe("W92f (the W92 plan's 5.2): the emails a customer's own cancel owes, wr
       const guest = await emailOf(keys[1] as string)
       preview('guest-booking-cancelled', guest)
       expect(guest).toMatchObject({ to: 'alex@example.com', subject: 'Your place at The Paddock is cancelled' })
-      expect(guest.attachments).toEqual(customer.attachments)
+      // W92z2 (the W92z audit's M-cal-uid): the guest's cancel file is the customer's but for its UID: their own place's
+      // entry (the one their waiver page and reminder gave them), never the booking's. Compared as a calendar reads them
+      // (a folded UID line put back together).
+      const unfoldedFile = (file: { filename: string; content: string; contentType: string }) => ({ ...file, content: file.content.replace(/\r\n[ \t]/g, '') })
+      const asAlexs = (content: string) => content.replace(`UID:booking-${bookingId}@`, `UID:place-${alexPlace}@`)
+      expect(guest.attachments.map(unfoldedFile)).toEqual(customer.attachments.map(unfoldedFile).map((file) => ({ ...file, content: asAlexs(file.content) })))
+      expect(guest.attachments[0]?.content).toContain(`\r\nUID:place-${alexPlace}@thepaddockwellnessclub.co.uk\r\n`)
       expect(linesOf(guest.text)).toEqual([
         'https://paddock.test',
         'YOUR PLACE IS CANCELLED',

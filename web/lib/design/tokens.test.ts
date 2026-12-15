@@ -102,18 +102,20 @@ describe('colours: the palette and the four theme modes are Figma\'s (W71, item 
     expect(readFileSync(path.join(WEB, 'app/globals.css'), 'utf8').match(/::selection \{/g)).toHaveLength(1)
   })
 
-  it('W73 (WQ12): the focus ring is 2px of Text/Primary with a 2px gap, for the keyboard only', () => {
+  it('W73 (WQ12): the focus ring is 2px of Text/Primary with a 2px gap, for the keyboard only; W92z2: on a field too', () => {
     // W74c (Wayne, 25 Nov): never after a pointer, whatever the browser makes of the focus (a clicked <select> counts
     // as keyboard focus to it). components/frame/InputKind.tsx notes the last input on <html>.
-    const ring = ruleNamed(css, ':root:not([data-input="pointer"]) :where(a, button, summary, [tabindex]:not([tabindex="-1"])):focus-visible').declarations
+    // W92z2 (the W92z audit's M-a11y 6; Wayne's yes, 14 Dec): the one rule names a field too (input, textarea, select).
+    const RINGED = ':where(a, button, summary, input, textarea, select, [tabindex]:not([tabindex="-1"])):focus-visible'
+    const ring = ruleNamed(css, `:root:not([data-input="pointer"]) ${RINGED}`).declarations
     expect(ring).toEqual({ outline: 'var(--spacing-2) solid var(--color-text-primary)', 'outline-offset': 'var(--spacing-2)' })
     expect(theme['--spacing-2']).toBe('2px')
     // After a pointer the same controls have no ring, the browser's own included.
-    expect(ruleNamed(css, ':root[data-input="pointer"] :where(a, button, summary, [tabindex]:not([tabindex="-1"])):focus-visible').declarations).toEqual({ 'outline-style': 'none' })
+    expect(ruleNamed(css, `:root[data-input="pointer"] ${RINGED}`).declarations).toEqual({ 'outline-style': 'none' })
     const stylesheet = readFileSync(path.join(WEB, 'app/globals.css'), 'utf8')
     // No ring for a mouse or a finger: nothing styles plain `:focus`, but for the one rule that gives a field the browser
-    // filled in its designed focus fill (Level 3, 28 Nov: a field's own focus state, as Figma's Input; never a ring), and
-    // that rule sets nothing but the fill.
+    // filled in its designed focus fill (Level 3, 28 Nov: a field's own focus state, as Figma's Input), and that rule
+    // sets nothing but the fill.
     const autofillFocus = /:is\(input, textarea, select\):is\(:autofill, :-webkit-autofill\):focus \{\n {2}--autofill-fill: var\(--color-surface-card-selected\);\n\}\n/
     expect(stylesheet).toMatch(autofillFocus)
     expect(stylesheet.replace(autofillFocus, '')).not.toMatch(/:focus(?!-visible)/)
@@ -130,6 +132,17 @@ describe('colours: the palette and the four theme modes are Figma\'s (W71, item 
     const noter = read('components/frame/InputKind.tsx')
     expect(noter).toContain("window.addEventListener('keydown', key, true)")
     expect(noter).toContain("window.addEventListener('pointerdown', pointer, true)")
+    // W92z2 (M-a11y 6): a field shows the ring itself: none sets it aside any more (they were `outline-none`), so it
+    // is there in the error state too. A field drawn with a button in its box shows it round the box, through its own
+    // variant: the same rule, for the field's focus alone (the button in the box shows its own ring).
+    expect(stylesheet).toContain('@custom-variant has-field-focus (:root:not([data-input="pointer"]) &:has(:is(input, textarea):focus-visible));')
+    for (const file of ['components/ui/form-controls/Field.tsx', 'components/ui/form-controls/CodeInput.tsx']) expect(read(file), file).not.toContain('outline-none')
+    for (const file of ['components/ui/form-controls/InputWithSubmit.tsx', 'components/ui/form-controls/PriceStepper.tsx']) {
+      expect(read(file), file).toContain('has-field-focus:outline-2 has-field-focus:outline-offset-2 has-field-focus:outline-text-primary')
+    }
+    // Typing into a field that was clicked is writing, not getting about by keyboard: there only Tab is. Without this
+    // a mouse's or a finger's visitor would see the ring as soon as they typed.
+    expect(noter).toContain("if (event.key !== 'Tab' && typedInto(event.target)) return")
   })
 
   it('W74c (WQ51): a button label gives way to another only under a mouse, never for touch, the keyboard or reduced motion', () => {

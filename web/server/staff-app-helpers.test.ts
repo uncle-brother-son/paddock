@@ -5272,6 +5272,21 @@ describe('staff app helpers', () => {
           expect(source).toMatch(/function resetAndClose\(\) \{\s+if \(cancelledOnClose\.current\) \{\s+cancelledOnClose\.current = false\s+onCancelled\(bookingId\)/)
         })
 
+        // Brief W92z2 (the audit's N-staff-words): the rules are checked as the box opens (the quote), not when it is
+        // submitted: a refusal shows at once, in red, with Cancel Booking greyed. The words above it said the opposite,
+        // and told staff to press a button they couldn't press.
+        it("Cancel & Return Credit's words say when a booking can be cancelled there, and that the reason shows with Cancel Booking greyed: not that the rules are checked on submit", () => {
+          const source = read('CancelCreditBookingDialog')
+          expect(source).toContain(
+            `"Cancelling this credit-paid booking frees its credit. It can be cancelled here while it is confirmed or pending, at least 24 hours before the session, with no paid guests on it. If it can't, the reason shows below and Cancel Booking stays greyed."`
+          )
+          expect(source).not.toMatch(/checked when you submit|any rejection will be shown/)
+          // What the words describe: the quote's refusal shown as soon as it is known, above the button it greys.
+          expect(source).toMatch(/\{press\.quote\?\.blocked \? \(/)
+          expect(source).toContain('<div>{press.quote.blocked.message}</div>')
+          expect(source).toMatch(/disabled=\{!press\.canConfirm\}>\s+\{press\.submitting \? 'Cancelling\.\.\.' : 'Cancel Booking'\}/)
+        })
+
         it('Cancel Booking stays open on a warning, and only reloads on close', () => {
           const source = read('CancelPaymentNeededDialog')
           expect(source).toMatch(/if \(response\.warning\) \{\s+setDone\(\{ summary, notes: response\.addons\?\.notes \?\? \[\], warning: response\.warning \}\)\s+return\s+\}/)

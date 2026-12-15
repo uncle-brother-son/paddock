@@ -494,7 +494,9 @@ async function queueChangeEmails(tx: Tx, row: FlowRow, orderId: string | null): 
     let credit: MovedByCustomer['credit'] = null
     if (await creditUsableAgain(tx, { periodId })) credit = 'membership_credit'
     else if (await creditUsableAgain(tx, { passId })) credit = 'session_pass_credit'
-    await queueMovedEmails(tx, { bookingId: row.record_id, moveId: row.id, orderId, fromSessionId: snapshot.old_session_id, paid: snapshot.price_paid_change ?? 0, storeCredit: 0, credit })
+    // W92z2 (N-emails 1): a desk move's rows say so (the saved card or the reader), so a guest isn't told the booker moved it.
+    const by = isWorkerWebsiteFlow(snapshot) ? {} : { by: 'desk' as const }
+    await queueMovedEmails(tx, { bookingId: row.record_id, moveId: row.id, orderId, fromSessionId: snapshot.old_session_id, paid: snapshot.price_paid_change ?? 0, storeCredit: 0, credit, ...by })
   }
 }
 

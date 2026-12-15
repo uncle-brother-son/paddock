@@ -3,6 +3,7 @@
 import { useId, type ComponentPropsWithoutRef, type MouseEvent } from 'react'
 
 import { Icon } from '@/components/brand/Icon'
+import { THERE_WHEN_EMPTY } from '@/components/ui/said'
 import { BusyNote, Spinner } from '@/components/ui/Spinner'
 
 import { TYPED_TEXT } from './typed-text'
@@ -38,7 +39,10 @@ type InputWithSubmitProps = Omit<ComponentPropsWithoutRef<'input'>, 'value' | 'o
  *
  * It goes inside the caller's <form>: the arrow is that form's submit button. By the build standards
  * (docs/build-standards.md, section 1: Forms) the prompt is also the field's hidden label, and the message is tied
- * to the field and read out at once.
+ * to the field and read out at once. W92z2 (the W92z audit's M-a11y 3): the message's place is in the page before
+ * there is a message (it was not displayed until it had one, which a screen reader often skips); empty, it takes no
+ * room. M-a11y 6: the keyboard's focus ring goes round the whole box while the field has the focus (`has-field-focus`,
+ * app/globals.css); the arrow shows its own.
  */
 export function InputWithSubmit({ label, value, onValue, submitLabel, error = null, sending = false, sendingWords = 'Sending', id, className, type = 'text', ...rest }: InputWithSubmitProps) {
   // Always made (hooks are called the same way every time); the caller's id, when given, is used instead.
@@ -48,7 +52,7 @@ export function InputWithSubmit({ label, value, onValue, submitLabel, error = nu
   return (
     <div data-input-with-submit="" className={`flex flex-col gap-8 ${className ?? ''}`}>
       <div
-        className={`flex items-center rounded-s py-6 pr-6 pl-16 transition-colors duration-short ease-smooth ${error ? 'bg-surface-card-error' : 'bg-surface-card has-[input:focus]:bg-surface-card-selected'}`}
+        className={`flex items-center rounded-s py-6 pr-6 pl-16 transition-colors duration-short ease-smooth has-field-focus:outline-2 has-field-focus:outline-offset-2 has-field-focus:outline-text-primary ${error ? 'bg-surface-card-error' : 'bg-surface-card has-[input:focus]:bg-surface-card-selected'}`}
       >
         <label htmlFor={fieldId} className="sr-only">
           {label}
@@ -81,7 +85,7 @@ export function InputWithSubmit({ label, value, onValue, submitLabel, error = nu
         </button>
       </div>
       <BusyNote busy={sending} words={sendingWords} />
-      <div aria-live="assertive" className="empty:hidden">
+      <div aria-live="assertive" className={THERE_WHEN_EMPTY}>
         {error ? (
           <p id={messageId} className="px-16 pb-4 text-copy-12 text-text-error">
             {error}

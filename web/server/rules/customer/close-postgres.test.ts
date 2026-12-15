@@ -454,9 +454,13 @@ it('W92o3 (S3): the addresses they had before, 90 days after the close: two runs
   expect(await keptFor(scene)).toEqual([])
   // As they stand 90 days later: changed a month before the close; a gift card to themselves from before that; Stripe's words.
   const [before, guest] = [`before-${email}`, `guest-${email}`]
-  await first.query("UPDATE customers SET closed_at = now() - interval '90 days', anonymised_at = now() - interval '90 days' WHERE id = $1::uuid", [customerId])
+  // W92z2 (N-old-addresses): the record is 200 days old, older than anything it was sent, as every real one is: an address
+  // is theirs from when the record was made, or from the change that gave it to them.
+  await first.query("UPDATE customers SET created_at = now() - interval '200 days', closed_at = now() - interval '90 days', anonymised_at = now() - interval '90 days' WHERE id = $1::uuid", [customerId])
   const audited = (daysAgo: number, entity: string, id: string, action: string, details: Record<string, string>) =>
     insert(first, 'audit_log', { at: new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1_000).toISOString(), actor_type: 'customer', actor_id: customerId, action, entity_type: entity, entity_id: id, details })
+  // W92z2: Stripe's words about the same address from before the record was made are whoever had it before them's, and stay.
+  await audited(201, 'order', crypto.randomUUID(), 'order.undo', { why: `Finding the Stripe customer: Error: Invalid email address: ${before}.` })
   await audited(121, 'order', crypto.randomUUID(), 'order.undo', { why: `Finding the Stripe customer: Error: Invalid email address: ${before}.` })
   await audited(120, 'customer', customerId, 'customer.email_changed', { from: before, to: email, changeId: 'w92o3' })
   const giftCard = (to: string) => insert(first, 'gift_cards', { code: `W92O3${to.slice(0, 6)}${customerId.slice(0, 8)}`.toUpperCase(), type: 'monetary', origin: 'customer_purchase', original_value: '25.00', remaining_balance: '25.00', expiry_date: '2031-01-01', purchaser_id: customerId, recipient_name: 'Sam Test', recipient_email: to })
@@ -470,6 +474,7 @@ it('W92o3 (S3): the addresses they had before, 90 days after the close: two runs
     { action: 'customer.old_addresses_removed', details: { how: 'account_closed' } },
   ])
   expect(await first.query("SELECT 1 FROM audit_log WHERE action = 'order.undo' AND details->>'why' = 'Finding the Stripe customer: Error: Invalid email address: an address'")).toHaveLength(1)
+  expect(await first.query("SELECT 1 FROM audit_log WHERE action = 'order.undo' AND details->>'why' = $1", [`Finding the Stripe customer: Error: Invalid email address: ${before}.`])).toHaveLength(1)
   expect(await first.query('SELECT id::text AS id, recipient_email FROM gift_cards WHERE purchaser_id = $1::uuid ORDER BY recipient_email NULLS FIRST', [customerId])).toEqual([
     { id: theirs, recipient_email: null },
     { id: guests, recipient_email: guest },

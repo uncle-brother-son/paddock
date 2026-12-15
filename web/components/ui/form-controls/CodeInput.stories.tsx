@@ -76,8 +76,13 @@ export const Default: Story = {
     // The colour is read before the wait: `painted` changes the document, and a wait looks again at every change.
     const withFocus = painted(found[0]!, 'bg-surface-card-selected')
     await waitFor(() => expect(getComputedStyle(first).backgroundColor).toBe(withFocus))
-    // A field shows its designed focus state in place of the ring.
+    // W92z2 (the W92z audit's M-a11y 6): beside its designed focus state a field shows the keyboard's ring: never after
+    // a pointer, and after a key (Tab away and back) 2px of it.
+    await userEvent.click(first)
     await expect(getComputedStyle(first).outlineStyle).toBe('none')
+    await userEvent.tab()
+    await userEvent.tab({ shift: true })
+    await expect([document.activeElement === first, getComputedStyle(first).outlineStyle, getComputedStyle(first).outlineWidth]).toEqual([true, 'solid', '2px'])
   },
 }
 

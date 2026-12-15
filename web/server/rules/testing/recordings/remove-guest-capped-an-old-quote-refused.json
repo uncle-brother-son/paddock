@@ -771,6 +771,37 @@
       "added": [
         {
           "id": "email_outbox#1",
+          "key": "booking_guest_removed:gone#6",
+          "kind": "booking_guest_removed",
+          "order_id": "orders#1",
+          "subject_id": "bookings#1",
+          "recipient": "sam@example.com",
+          "details": {
+            "by": "desk",
+            "cancel": {
+              "card": "10.00",
+              "credit": null,
+              "storeCredit": "0.00",
+              "addOnCredits": 0
+            },
+            "removed": {
+              "name": "Bea Guest",
+              "booking": "bookings#1",
+              "session": "10000000-0000-4000-8000-000000000004"
+            }
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#2",
           "key": "guest_booking_cancelled:gone#6",
           "kind": "guest_booking_cancelled",
           "order_id": "orders#1",
@@ -781,7 +812,8 @@
             "row": "guest",
             "removed": {
               "name": "Bea Guest",
-              "booking": "bookings#1"
+              "booking": "bookings#1",
+              "session": "10000000-0000-4000-8000-000000000004"
             }
           },
           "attempts": 0,
@@ -797,7 +829,7 @@
       ],
       "changed": [],
       "removed": [],
-      "tied": 0
+      "tied": 2
     },
     "order_line_items": {
       "added": [

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import { DetailRow } from '@/components/components/cards/DetailRow'
 import { useAccount } from '@/components/frame/useAccount'
 import { BigButton, BigSecondaryButton } from '@/components/ui/buttons/Button'
+import { THERE_WHEN_EMPTY } from '@/components/ui/said'
 import { BusyNote } from '@/components/ui/Spinner'
 import type { BookingMoveQuote } from '@/contracts/booking-changes'
 import { MOVE_FIGURES_CHANGED, moveAgreed, moveButtonWords, moveCallsOf, moveCosts, moveNote, moveRows, type MoveTo, type MoveView } from '@/lib/account/booking-changes'
@@ -132,11 +133,13 @@ function MoveSteps({ open, view, to, canChoose, writes, token, onPay, onMoved, o
 
   return (
     <>
-      {asked.kind === 'refused' ? (
-        <p role="status" data-move="refused" className="text-copy-14 text-text-primary">
-          {asked.words}
-        </p>
-      ) : (
+      {/* W92z2 (the W92z audit's M-a11y 1): the element a refusal's words are put into, in the summary's place. It is
+          there from the popup's opening, so a screen reader reads the words out as they arrive; made together with its
+          words, as it was, it was often skipped. Empty, it takes no room (THERE_WHEN_EMPTY). */}
+      <p role="status" {...(asked.kind === 'refused' ? { 'data-move': 'refused' } : {})} className={`${THERE_WHEN_EMPTY} text-copy-14 text-text-primary`}>
+        {asked.kind === 'refused' ? asked.words : null}
+      </p>
+      {asked.kind === 'refused' ? null : (
         <ul data-move="summary" className="flex flex-col gap-4 rounded-s bg-surface-card p-16">
           {moveRows(view, to, quote).map((row) => (
             <DetailRow key={row.key} label={row.label} status={null} value={row.value} wraps={WORDY.includes(row.key)} />

@@ -4,7 +4,7 @@ import { POST as setupRoute } from '@/app/api/v1/customer/card/setup/route'
 import { POST as deskSaveRoute } from '@/app/api/v1/staff/customers/[customerId]/saved-card/route'
 import { customerCardRefusalSchema, customerCardSaveOutputSchema, customerCardSetupOutputSchema } from '@/contracts'
 import { letsKeyGo, readAccountWrite } from '@/lib/account/writes'
-import { DbCommitUnknownError, type Db, type SqlParam, type Tx } from '@/server/db'
+import { DbCommitUnknownError, DbError, type Db, type SqlParam, type Tx } from '@/server/db'
 import { CLIENT_SECRET_WINDOW_MINUTES, pruneClientSecrets } from '@/server/http/idempotency'
 import { CARD_SAVED_ACTION, INVOICE_DEFAULT_ACTION } from '@/server/rules/customers/saved-card'
 import { STEP_LEFT_ACTION, stepKey } from '@/server/rules/memberships/left'
@@ -17,6 +17,7 @@ import { workerSide } from '@/server/rules/testing/sweep/worker'
 import { ID, MO_SUBSCRIPTION, seed, whileFailing } from '@/server/rules/testing/replay/scenarios'
 import { replayStripe } from '@/server/rules/testing/replay/stripe-binding'
 import { fakeStripeErrors, type FakeStripe } from '@/server/stripe/fake'
+import { CARD_SETUP_ACTION } from './card'
 import { CUSTOMER_CARD_WORDS as WORDS } from './card-words'
 import { readCustomerDetails } from './details'
 
@@ -202,6 +203,13 @@ async function tapped(stripe: FakeStripe, stripeCustomer: string, card: string):
   stripe.completeReaderSetup(intent.id, { generatedCard: card })
   return intent.id
 }
+/**
+ * W92z2 (N-routes 1): a card-save put on record by hand as one the customer's own POST card/setup made, for the shapes
+ * that press never makes (kept for use while they are there only; a reader's tap), so the save's later checks are still
+ * reached for them.
+ */
+const putOnRecord = (setupIntentId: string, customerId: string = ID.member) =>
+  insert(db, 'audit_log', { actor_type: 'customer', actor_id: customerId, action: CARD_SETUP_ACTION, entity_type: 'customer', entity_id: customerId, details: { setupIntentId } })
 
 /**
  * A refusal as the website gets it: status, code, reason, words; the words are the message itself, the details are the
@@ -553,13 +561,13 @@ describe("R1 / FB17: only the customer's own card-save; the customer is the toke
       // Sam's own popup: his card-save, confirmed. Mo posts its id.
       const sams = await confirmed(stripe, { last4: '9999' }, { as: SAM })
       const before = await untouched(stripe)
-      const reads = callsOf(stripe, 'setupIntents.retrieve').length
+      const sent = stripe.calls.length
       expect(refusal(await save(sams))).toEqual(notFound)
       expect(refusal(await save('seti_nothere0001'))).toEqual(notFound)
       expect(await untouched(stripe)).toEqual(before)
-      // One read of each, and nothing after it: not the card, not a subscription.
-      expect(callsOf(stripe, 'setupIntents.retrieve')).toHaveLength(reads + 2)
-      expect(methods(stripe, /^(paymentMethods\.|subscriptions\.)/)).toEqual([])
+      // W92z2 (N-routes 1): neither is a card-save her own press made, so Stripe is asked for neither (before, one read
+      // of each): not the card-save, not the card, not a subscription.
+      expect(stripe.calls).toHaveLength(sent)
       // It is still Sam's to save.
       expect((await save(sams, { as: SAM })).body.data).toMatchObject({ card: { last4: '9999' } })
       expect(await cardOf()).toEqual(MOS_OLD_CARD)
@@ -632,6 +640,132 @@ describe("R1 / FB17: only the customer's own card-save; the customer is the toke
   })
 })
 
+// Brief W92z2 (the W92z audit's N-routes 1). The save asked Stripe for whatever card-save id it was sent, and only then
+// refused one that wasn't the customer's. Now POST card/setup puts each card-save it makes on record (one audit row on
+// the customer's own record: the customer as the actor, the card-save's id) before it answers the client secret, and
+// POST card reads from Stripe only a card-save on that record for the signed-in customer. Any other id is not found, in
+// the same words as ever, before Stripe is asked anything.
+describe("W92z2 (N-routes 1): only a card-save the customer's own POST card/setup made is ever read from Stripe", () => {
+  const records = async () => (await audited(CARD_SETUP_ACTION)).map((row) => [row.actor_type, row.actor_id, row.entity_type, row.entity_id, row.details])
+  const auditRows = async () => (await db.query<{ n: number }>('SELECT count(*)::int AS n FROM audit_log'))[0]?.n
+  /** Everything a refused save may not touch: what `untouched` reads, every audit row, and every call to Stripe of any kind. */
+  const nothingAtAll = async (stripe: FakeStripe) => ({ ...(await untouched(stripe)), auditRows: await auditRows(), stripeCalls: stripe.calls.length })
+
+  it('the setup press records the card-save it made, as the customer, on their own record; a press Stripe refused records nothing, and the same press again nothing more', async () => {
+    await onMo(async (stripe) => {
+      expect(await records()).toEqual([])
+      stripe.failNext('setupIntents.create', { kind: 'error', error: fakeStripeErrors.invalid('parameter_invalid', 'Stripe said no to this card-save.') })
+      expect(refusal(await setup())).toEqual(blocked('try_again', WORDS.tryAgain))
+      expect(await records()).toEqual([])
+
+      const key = crypto.randomUUID()
+      const mos = cardSaveOf(stripe, await setup({ key }))
+      expect(await records()).toEqual([['customer', ID.member, 'customer', ID.member, { setupIntentId: mos }]])
+      expect((await setup({ key })).replayed).toBe(true)
+      const sams = cardSaveOf(stripe, await setup({ as: SAM }))
+      expect(await records()).toEqual([
+        ['customer', ID.member, 'customer', ID.member, { setupIntentId: mos }],
+        ['customer', ID.customer, 'customer', ID.customer, { setupIntentId: sams }],
+      ])
+      // Recording is all it adds: no card, no step, nothing sent to change Stripe.
+      expect(await cardOf()).toEqual(MOS_OLD_CARD)
+      expect(methods(stripe, /^(subscriptions\.|customers\.update|setupIntents\.retrieve)/)).toEqual([])
+    })
+  })
+
+  it("Stripe is never asked about a card-save her own press didn't make: another customer's, a made-up one, one made for her own Stripe customer by the desk's reader or straight in Stripe, and her own id recorded under anything but her own card-save's record; all not found, in the same words, with nothing written", async () => {
+    await onMo(async (stripe) => {
+      const sams = await confirmed(stripe, { last4: '9999' }, { as: SAM })
+      // Made for Mo's own Stripe customer, confirmed, its card kept for later and attached: everything the save checks
+      // at Stripe would pass. But no press of hers made it.
+      const straight = await stripe.setupIntents.create({ customer: MO_STRIPE, payment_method_types: ['card'], usage: 'off_session', metadata: { supabase_customer_id: ID.member, flow: 'account_card' } })
+      stripe.confirmCardSetup(straight.id, { last4: '7777' })
+      const tap = await tapped(stripe, MO_STRIPE, 'pm_mos_reader_card')
+      // The desk saved its tap for her: a `customer.card_saved` row on her record names that card-save's id.
+      expect((await deskSave(tap)).status).toBe(200)
+      expect((await audited(CARD_SAVED_ACTION)).map((row) => [row.entity_id, row.details['setupIntentId']])).toEqual([[ID.member, tap]])
+      // Rows that each miss the record by one thing only: Sam's own record of his card-save (the customer); her id on a
+      // record of another kind of thing; the card-save's id under another key.
+      const other = await stripe.setupIntents.create({ customer: MO_STRIPE, payment_method_types: ['card'], usage: 'off_session' })
+      stripe.confirmCardSetup(other.id)
+      await insert(db, 'audit_log', { actor_type: 'customer', actor_id: ID.member, action: CARD_SETUP_ACTION, entity_type: 'order', entity_id: ID.member, details: { setupIntentId: other.id } })
+      const keyed = await stripe.setupIntents.create({ customer: MO_STRIPE, payment_method_types: ['card'], usage: 'off_session' })
+      stripe.confirmCardSetup(keyed.id)
+      await insert(db, 'audit_log', { actor_type: 'customer', actor_id: ID.member, action: CARD_SETUP_ACTION, entity_type: 'customer', entity_id: ID.member, details: { setup_intent_id: keyed.id, replaced: keyed.id } })
+
+      const before = await nothingAtAll(stripe)
+      for (const [name, id] of [
+        ["Sam's own", sams],
+        ['made up', 'seti_nothere0001'],
+        ['made straight in Stripe for her Stripe customer', straight.id],
+        ["the desk's tap, saved for her", tap],
+        ['on a record of another kind of thing', other.id],
+        ['under another key of the record', keyed.id],
+      ] as const) {
+        expect(refusal(await save(id)), name).toEqual(notFound)
+        expect(await nothingAtAll(stripe), name).toEqual(before)
+      }
+
+      // Her own press's card-save is read (once) and saved; Sam's is still his to save, and Mo's record doesn't make hers his.
+      const mos = await confirmed(stripe, { last4: '1234' })
+      const reads = callsOf(stripe, 'setupIntents.retrieve').length
+      expect((await save(mos)).body.data).toMatchObject({ card: { last4: '1234' }, confirming: null })
+      expect(callsOf(stripe, 'setupIntents.retrieve')).toHaveLength(reads + 1)
+      const sent = stripe.calls.length
+      expect(refusal(await save(mos, { as: SAM }))).toEqual(notFound)
+      expect(stripe.calls).toHaveLength(sent)
+      expect((await save(sams, { as: SAM })).body.data).toMatchObject({ card: { last4: '9999' } })
+    })
+  })
+
+  it("the record can't be written: no secret is answered (a definite refusal, in the website's words), so a card-save off the record can never be confirmed by the page; its id is not found; the next press works", async () => {
+    await onMo(async (stripe) => {
+      const made: string[] = []
+      const create = stripe.setupIntents.create
+      stripe.setupIntents.create = async (params, options) => {
+        const answer = await create(params, options)
+        made.push(answer.id)
+        return answer
+      }
+      const refused = await whileFailing(db, { table: 'audit_log', event: 'INSERT', when: `NEW.action = '${CARD_SETUP_ACTION}'` }, () => setup())
+      stripe.setupIntents.create = create
+      expect(refusal(refused)).toEqual(blocked('try_again', WORDS.tryAgain))
+      expect(JSON.stringify(refused.body)).not.toMatch(/seti_|_secret|connection lost/)
+      // Stripe made it, once (not sent again: the fault was the record's, not Stripe's); nobody was given its secret.
+      expect(made).toHaveLength(1)
+      const [orphan] = made as [string]
+      expect(await records()).toEqual([])
+      // Even confirmed (which only its secret could do), it is no card-save of hers to save: not found, Stripe not asked.
+      stripe.confirmCardSetup(orphan)
+      const before = await nothingAtAll(stripe)
+      expect(refusal(await save(orphan))).toEqual(notFound)
+      expect(await nothingAtAll(stripe)).toEqual(before)
+
+      // The next press (a new key, as the page takes after a refusal) makes another, records it, and it saves.
+      const next = await confirmed(stripe)
+      expect(await records()).toEqual([['customer', ID.member, 'customer', ID.member, { setupIntentId: next }]])
+      expect((await save(next)).body.data).toMatchObject({ confirming: null })
+    })
+  })
+
+  it("the record can't be read: a definite refusal (try again) with Stripe not asked and nothing saved; the next press saves", async () => {
+    await onMo(async (stripe) => {
+      const id = await confirmed(stripe)
+      const before = await nothingAtAll(stripe)
+      const real = db.query.bind(db)
+      const unread = vi.spyOn(db, 'query').mockImplementation((async (sql: string, params?: readonly SqlParam[]) => {
+        if (sql.includes(`a.action = '${CARD_SETUP_ACTION}'`)) throw new DbError('The database could not be reached.', 'connection lost')
+        return real(sql, params)
+      }) as Db['query'])
+      const refused = await save(id)
+      unread.mockRestore()
+      expect(refusal(refused)).toEqual(blocked('try_again', WORDS.tryAgain))
+      expect(await nothingAtAll(stripe)).toEqual(before)
+      expect((await save(id)).body.data).toMatchObject({ confirming: null })
+    })
+  })
+})
+
 describe("a card-save that can't be saved: not confirmed, or a card that can't be charged later; nothing saved", () => {
   it('not succeeded (never confirmed, declined by the bank, cancelled, still waiting on the bank): refused as not confirmed', async () => {
     await onMo(async (stripe) => {
@@ -665,12 +799,15 @@ describe("a card-save that can't be saved: not confirmed, or a card that can't b
       expect(refusal(await save(loose))).toEqual(blocked('not_reusable', WORDS.notReusable))
 
       // Her own, succeeded and attached, but made for use while she is there only: Stripe wouldn't charge it for a renewal.
+      // (W92z2: her own press never makes one, so it is put on record by hand; off it, it is not found: the test below.)
       const onSession = await stripe.setupIntents.create({ customer: MO_STRIPE, payment_method_types: ['card'], usage: 'on_session' })
       stripe.confirmCardSetup(onSession.id)
+      await putOnRecord(onSession.id)
       expect(refusal(await save(onSession.id))).toEqual(blocked('not_reusable', WORDS.notReusable))
 
       // A tap on the reader is saved by the desk's reading (the card Stripe generates from it), never by this one.
       const tap = await tapped(stripe, MO_STRIPE, 'pm_mos_reader_card')
+      await putOnRecord(tap)
       const refused = await save(tap)
       expect(refusal(refused)).toEqual(blocked('not_reusable', WORDS.notReusable))
       // The desk's sentence (with its Stripe ids) never reaches the page.

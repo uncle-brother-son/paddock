@@ -57,8 +57,9 @@ export const orderViewAddonSchema = z.strictObject({
 /**
  * The facts Add to calendar needs (W89a plan 6.2): the .ics is made by the site's one small module from these, in the
  * browser and in the emails, with the club's address the site already holds. `endsAt` null: an event with no end.
- * W94a (WQ257): `sequence`, the file's revision (SEQUENCE): the times the booking has been moved, 0 for an event, so a
- * moved booking's file updates the entry its earlier file made (same `uid`).
+ * W94a (WQ257): `sequence`, the file's revision (SEQUENCE): the times the booking has been moved, so a moved booking's
+ * file updates the entry its earlier file made (same `uid`). W92p (item 4): for an event, the times staff have changed
+ * its start or its end (the event's own revision; before W92p it was always 0).
  */
 export const calendarFactsSchema = z.strictObject({ uid: z.string(), title: z.string(), startsAt: moment, endsAt: moment.nullable(), sequence: z.number().int().min(0) })
 
@@ -273,8 +274,12 @@ export const orderViewSchema = z.strictObject({
    * as the refund figures count it). Null when nothing was left to pay, or the order recorded neither.
    */
   paidBy: z.enum(['card', 'cash']).nullable(),
-  /** "Thank you, Bob": the customer's first name, and where the confirmation went. */
-  customer: z.strictObject({ firstName: z.string(), email: z.string() }),
+  /**
+   * "Thank you, Bob": the customer's first name, and where the confirmation went. W92z2 (the W92z audit's
+   * N-closed-order-link): `email` is null once the customer's account is closed. The record then holds an address
+   * nothing can be sent to, which is never answered: a page says nothing went anywhere, and offers no account with it.
+   */
+  customer: z.strictObject({ firstName: z.string(), email: z.string().nullable() }),
   memberships: z.array(orderViewMembershipSchema),
   /** W92b: the membership lines that sold no membership of their own (a payment date change, older Paddock sales). */
   membershipCharges: z.array(orderViewMembershipChargeSchema),

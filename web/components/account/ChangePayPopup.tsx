@@ -12,6 +12,7 @@ import { PaymentMethods } from '@/components/modules/checkout/PaymentMethods'
 import { NothingLeftToPay } from '@/components/modules/checkout/PaymentSection'
 import { WalletButton } from '@/components/modules/checkout/WalletButton'
 import { BigButton, BigSecondaryButton } from '@/components/ui/buttons/Button'
+import { THERE_WHEN_EMPTY } from '@/components/ui/said'
 import { BusyNote } from '@/components/ui/Spinner'
 import type { BookingChangePayAsk, BookingChangePayInput } from '@/contracts/booking-payments'
 import {
@@ -401,6 +402,8 @@ export function ChangePayStep<Answer extends ChangePayAnswer, Agreed = null>({
   const busy = working || asking
   const busyWords = working ? (cardAsked ? WORDS.paying : (change.confirming ?? WORDS.confirming)) : WORDS.checking
   const shownNotice = notice ?? (walletGone ? PAYMENT_WORDS.walletGone(walletGone === 'apple_pay' ? CHECKOUT_COPY.applePay : CHECKOUT_COPY.googlePay) : null)
+  /** What the step's status says: why the change can't be made, or that the figures couldn't be read; nothing otherwise. */
+  const said = quote.kind === 'refused' ? quote.words : quote.kind === 'fault' ? WORDS.noQuote : null
 
   return (
     <>
@@ -410,11 +413,12 @@ export function ChangePayStep<Answer extends ChangePayAnswer, Agreed = null>({
           {WORDS.checkingLine}
         </p>
       ) : null}
-      {quote.kind === 'refused' || quote.kind === 'fault' ? (
-        <p role="status" data-change-pay={quote.kind} className="text-copy-14 text-text-primary">
-          {quote.kind === 'refused' ? quote.words : WORDS.noQuote}
-        </p>
-      ) : null}
+      {/* W92z2 (the W92z audit's M-a11y 1): the element a refusal's words, or a fault's, are put into. It is there from
+          the step's opening, so a screen reader reads them out as they arrive; made together with its words, as it was,
+          it was often skipped. Empty, it takes no room (THERE_WHEN_EMPTY). */}
+      <p role="status" {...(said ? { 'data-change-pay': quote.kind } : {})} className={`${THERE_WHEN_EMPTY} text-copy-14 text-text-primary`}>
+        {said}
+      </p>
       {shown && pay ? (
         <>
           <ul data-change-pay="summary" className="flex flex-col gap-4 rounded-s bg-surface-card p-16">

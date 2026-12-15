@@ -689,6 +689,7 @@
           "subject_id": "bookings#1",
           "recipient": "mo@example.com",
           "details": {
+            "by": "desk",
             "move": {
               "to": "10000000-0000-4000-8000-00000000000e",
               "from": "10000000-0000-4000-8000-000000000004",
@@ -715,6 +716,7 @@
           "subject_id": "booking_guests#2",
           "recipient": "alex@example.com",
           "details": {
+            "by": "desk",
             "row": "guest",
             "move": {
               "to": "10000000-0000-4000-8000-00000000000e",

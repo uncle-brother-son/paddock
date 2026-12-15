@@ -58,7 +58,7 @@ type SectionProps = {
  * field could change nothing: the address is the sign-in's, changed only by the code). So the field itself is the
  * press: a button drawn as the Input, Surface/Card Selected under a mouse (a secondary button's hover), named "Change
  * email: <the address>" for a screen reader, with the note read after it. It is a button, so with the keyboard's focus
- * it shows the site's ring (docs/build-standards.md: only a field shows its designed focus state instead). While
+ * it shows the site's ring (as a field does too since W92z2, beside its designed focus state: the W92z audit's M-a11y 6). While
  * another of the page's presses is on its way it can't be pressed (W92e2).
  */
 function EmailPress({ email, onPress, unavailable, stuck }: { email: string; onPress: () => void; unavailable: boolean; stuck: NoteView | null }) {
@@ -202,11 +202,23 @@ function AddressSection({ details, onSaved, show, press, writes }: SectionProps)
     })
   }
 
+  // W92z2 (the W92z audit's M-a11y 5): Remove goes with the address it removed. Pressed by keyboard it had the focus,
+  // which the page then lost: the Delivery address heading takes it (by script only, as the Saved card heading does
+  // when Add card goes). Counted, so each removal moves it once.
+  const heading = useRef<HTMLHeadingElement>(null)
+  const [toHeading, setToHeading] = useState(0)
+  useEffect(() => {
+    if (toHeading > 0 && heading.current) focusHeading(heading.current)
+  }, [toHeading])
+
   const send = async (remove: boolean) => {
     const input = remove ? { address: null } : addressInputOf(form)
     const result = await press.send(remove ? 'remove-address' : 'address', input, (login, key) => writes.address(login, key, input))
     if (result === null) return
     if (result.kind === 'done') {
+      // Asked while Remove is still there: whether it (a button of this form) has the focus.
+      const focused = document.activeElement
+      if (remove && focused instanceof HTMLButtonElement && focused.closest('[data-account-form="address"]')) setToHeading((times) => times + 1)
       onSaved(result.answer)
       setForm(remove ? NO_ADDRESS : addressFormOf(result.answer))
       setErrors({})
@@ -229,7 +241,7 @@ function AddressSection({ details, onSaved, show, press, writes }: SectionProps)
       }}
       className="flex w-full flex-col items-start gap-16"
     >
-      <h2 id="account-address" className="text-label-12 text-text-primary">
+      <h2 id="account-address" ref={heading} className="text-label-12 text-text-primary">
         {COPY.deliveryAddress}
       </h2>
       <div className="flex w-full flex-col gap-8">

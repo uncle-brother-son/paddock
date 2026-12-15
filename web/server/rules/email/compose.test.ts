@@ -101,3 +101,26 @@ describe("W92e2 (W92b report 16.8): the confirmation email's private hire", () =
     expect(lines).toContain('Private hire £105')
   })
 })
+
+// W92z2 (the W92z audit's N-closed-order-link): the order read gives no email for a customer whose account is closed
+// (contracts/order-view.ts), and a digital gift card bought for themselves named that address on its "Sent to" line.
+// With no address to name, the line is left out; a card for someone else still names where it went.
+describe('W92z2 (N-closed-order-link): a digital gift card’s "Sent to" line on an order whose customer has no address', () => {
+  const CARD: OrderView['giftCards'][number] = { amount: '25.00', format: 'digital', sentBy: 'email', fulfilled: false, recipientName: null, recipientEmail: null, withMessage: false, refunded: false, giftCardId: 'gift-1', resend: true }
+  const GIFT: OrderView = { ...ORDER, bookings: [], giftCards: [CARD] }
+  const CLOSED: OrderView = { ...GIFT, customer: { firstName: 'Bob', email: null } }
+  const sentTo = (order: OrderView) => orderConfirmationProps(order, { orderNumber: 'PAD-10021' }, LINKS).cards.find((card) => card.title === 'Gift Card')?.lines
+
+  it('bought for themselves: their own address; with none on the order (the account closed), no line at all', async () => {
+    expect(sentTo(GIFT)).toEqual([{ text: 'Sent to bob@gmail.com' }])
+    expect(sentTo(CLOSED)).toEqual([])
+    const html = await render(createElement(OrderConfirmationEmail, orderConfirmationProps(CLOSED, { orderNumber: 'PAD-10021' }, LINKS)))
+    expect(plainTextOf(html)).not.toMatch(/Sent to|null|undefined/)
+  })
+
+  it('bought for someone else: their name and address, with the message said, whether or not the buyer still has an address', () => {
+    const forJo = { ...CARD, recipientName: 'Jo Test', recipientEmail: 'jo@example.com', withMessage: true }
+    expect(sentTo({ ...GIFT, giftCards: [forJo] })).toEqual([{ text: 'Sent to Jo Test at jo@example.com with your message' }])
+    expect(sentTo({ ...CLOSED, giftCards: [forJo] })).toEqual([{ text: 'Sent to Jo Test at jo@example.com with your message' }])
+  })
+})

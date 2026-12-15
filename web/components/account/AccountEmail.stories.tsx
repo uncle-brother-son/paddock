@@ -1,4 +1,4 @@
-import { fontOf } from '@/components/ui/story-kit'
+import { fontOf, heardNow, ringCutOffBy, toastSaid, toastSaysNow, whenWordsArrive } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
@@ -373,7 +373,7 @@ async function justOpened(canvasElement: HTMLElement, popup: HTMLElement) {
 /** The change made: the popup gone, "Email updated" in the toast, the email showing the new address with the focus back on it. */
 async function changed(canvasElement: HTMLElement, popup: HTMLElement) {
   await slidAway(popup)
-  await expect(await within(canvasElement).findByRole('status')).toHaveTextContent('Email updated')
+  await expect(await toastSaid(canvasElement)).toHaveTextContent('Email updated')
   const press = await emailPress(canvasElement, NEW)
   await expect(press).toBeVisible()
   await waitFor(() => expect(document.activeElement).toBe(press))
@@ -1064,7 +1064,7 @@ export const TakenAfterCodeClosed: Story = {
     await waitFor(() => expect(CHECK).toHaveBeenCalledTimes(1))
     const press = await emailPress(canvasElement, BOB)
     await waitFor(() => expect(document.activeElement).toBe(press))
-    await expect(within(canvasElement).queryByRole('status')).toBeNull()
+    await expect(toastSaysNow(canvasElement)).toBe('')
     await expect(canvasElement.querySelector('[data-toast]')).toBeNull()
     await waitFor(() => expect(stuckNote(canvasElement)).toHaveTextContent(STUCK_WORDS))
     await expect(press.getAttribute('aria-describedby')).toContain((stuckNote(canvasElement) as HTMLElement).id)
@@ -1112,7 +1112,7 @@ export const SignedOutAtUpdate: Story = {
     await typeCode(popup)
     await slidAway(popup)
     await expect(CHECK).toHaveBeenCalledTimes(1)
-    await expect(within(canvasElement).queryByRole('status')).toBeNull()
+    await expect(toastSaysNow(canvasElement)).toBe('')
   },
 }
 
@@ -1152,3 +1152,74 @@ export const Closes: Story = {
     await expect(canvasElement.querySelector('[data-toast]')).toBeNull()
   },
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// W92z2: the W92z audit's M-a11y 3, 4 and 6
+
+/** Where the code's message goes: the element a screen reader listens to, under the six boxes. */
+const codeMessagePlace = (popup: HTMLElement): HTMLElement => (codeBoxes(popup)[0] as HTMLElement).closest('[data-code-input]')?.nextElementSibling as HTMLElement
+
+/**
+ * M-a11y 3: a wrong code is read out, and the first box takes the focus (as Close your account's). The message's place
+ * is in the page, drawn and empty, before its words: it was not displayed until it had them, which a screen reader
+ * often skips. Empty, it takes no room: the row under the boxes is 32 beneath them, as drawn.
+ */
+export const WrongCodeReadOut: Story = {
+  name: 'Code popup, wrong code: read out, and the first box has the focus (W92z2)',
+  ...on(),
+  beforeEach: fresh({ confirm: ['wrong'] }),
+  play: async ({ canvasElement }) => {
+    const popup = await codeSent(canvasElement)
+    const place = codeMessagePlace(popup)
+    await expect([place.getAttribute('aria-live'), place.textContent, heardNow(place), Math.round(box(place).height)]).toEqual(['assertive', '', true, 0])
+    await expect(gap(codeBoxes(popup)[0] as HTMLElement, partOf(popup, 'sent-row') as HTMLElement)).toBe(32)
+    const arrives = whenWordsArrive(place)
+    await typeCode(popup, '111111')
+    await expect(await arrives).toEqual({ words: WRONG_CODE, heard: true })
+    await waitFor(() => expect(document.activeElement).toBe(codeBoxes(popup)[0]))
+  },
+}
+
+/** M-a11y 4: Resend code pressed by keyboard. Its link goes ("Code sent" stands there), so the first box takes the focus: it used to drop to the page. */
+export const ResentByKeyboard: Story = {
+  name: 'Code popup, code resent by keyboard: the first box has the focus (W92z2)',
+  ...on(),
+  beforeEach: fresh(),
+  play: async ({ canvasElement }) => {
+    const popup = await codeSent(canvasElement)
+    within(popup).getByRole('button', { name: 'Resend code' }).focus()
+    await userEvent.keyboard('{Enter}')
+    await within(popup).findByText('Code sent')
+    await waitFor(() => expect(document.activeElement).toBe(codeBoxes(popup)[0]))
+  },
+}
+
+/**
+ * M-a11y 6: the keyboard's ring on the popup's fields (2px, 2px out) is whole: nothing they stand in cuts it off. The
+ * new email's field, then each of the code's six boxes.
+ */
+const ringsWhole = (device: 'desktop' | 'mobile' | 'w320'): Pick<Story, 'globals' | 'beforeEach' | 'play'> => ({
+  globals: { viewport: { value: device, isRotated: false } },
+  beforeEach: fresh(),
+  play: async ({ canvasElement }) => {
+    const ringOf = (field: Element): string[] => [getComputedStyle(field).outlineStyle, getComputedStyle(field).outlineWidth, getComputedStyle(field).outlineOffset]
+    const popup = await opened(canvasElement)
+    await risen(popup, device === 'desktop' ? 'desktop' : 'mobile')
+    // By keyboard: Tab says so, and the field then has the focus.
+    await userEvent.tab()
+    const field = newEmailField(popup)
+    field.focus()
+    await expect([ringOf(field), ringCutOffBy(field)]).toEqual([['solid', '2px', '2px'], []])
+    await sendTyped(popup)
+    await within(popup).findByRole('group', { name: 'Code from your email' })
+    await userEvent.tab()
+    for (const one of codeBoxes(popup)) {
+      one.focus()
+      await expect([ringOf(one), ringCutOffBy(one)]).toEqual([['solid', '2px', '2px'], []])
+    }
+  },
+})
+
+export const RingsWhole: Story = { name: 'The keyboard’s ring on the fields is whole (W92z2)', ...ringsWhole('desktop') }
+export const RingsWholeMobile: Story = { name: 'The keyboard’s ring on the fields is whole, on a phone (W92z2)', ...ringsWhole('mobile') }
+export const RingsWholeNarrow: Story = { name: 'The keyboard’s ring on the fields is whole, at 320 (W92z2)', ...ringsWhole('w320') }

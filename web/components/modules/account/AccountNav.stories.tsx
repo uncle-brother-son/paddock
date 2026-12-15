@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
-import { expect, fn, userEvent } from 'storybook/test'
+import { getRouter } from '@storybook/nextjs-vite/navigation.mock'
+import { expect, fireEvent, fn, userEvent } from 'storybook/test'
 
 import { painted } from '@/components/ui/story-kit'
 import { ACCOUNT_SECTIONS } from '@/contracts/sign-in'
@@ -85,5 +86,106 @@ export const AllMobile: Story = {
     const select = canvas.getByRole('combobox', { name: 'Account section' })
     await expect((select as HTMLSelectElement).options).toHaveLength(ACCOUNT_SECTIONS.length + 1)
     await expect(canvasElement.querySelector('[data-select] span')?.textContent).toBe('Store credit')
+  },
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// W92z2: the W92z audit's M-a11y 8 (WCAG 3.2.2) and N-screens 6
+
+/**
+ * What a key does to the closed list on Windows: it changes the list's value at once (on a Mac it opens the list
+ * instead), so a story says it by hand: the key, and the change it made.
+ */
+const keyChangesTo = async (select: HTMLElement, value: string, key = 'ArrowDown') => {
+  await fireEvent.keyDown(select, { key })
+  await fireEvent.change(select, { target: { value } })
+  await fireEvent.keyUp(select, { key })
+}
+const ALL_FROM = (active: 'bookings' | 'preferences') => ({ globals: MOBILE, parameters: { layout: 'fullscreen' }, args: { sections: [...ACCOUNT_SECTIONS], active } })
+const wentTo = (): unknown[] => getRouter().push.mock.calls.map((call) => call[0])
+
+/** An arrow key on the closed list doesn't change the page: the choice waits for Enter. */
+export const MobileArrowWaits: Story = {
+  name: 'On a phone, an arrow key changes nothing until Enter (W92z2)',
+  ...ALL_FROM('bookings'),
+  play: async ({ canvas, args }) => {
+    getRouter().push.mockClear()
+    const select = canvas.getByRole('combobox', { name: 'Account section' })
+    select.focus()
+    await keyChangesTo(select, 'events')
+    await keyChangesTo(select, 'orders')
+    await expect([wentTo(), (select as HTMLSelectElement).value]).toEqual([[], 'orders'])
+    await userEvent.keyboard('{Enter}')
+    await expect(wentTo()).toEqual(['/account/orders'])
+    await expect(args.onLogOut).not.toHaveBeenCalled()
+  },
+}
+
+/** ...or for the focus to leave the menu. */
+export const MobileArrowThenLeaves: Story = {
+  name: 'On a phone, an arrow key then leaving the menu goes to the section (W92z2)',
+  ...ALL_FROM('bookings'),
+  play: async ({ canvas }) => {
+    getRouter().push.mockClear()
+    const select = canvas.getByRole('combobox', { name: 'Account section' })
+    select.focus()
+    await keyChangesTo(select, 'events')
+    await expect(wentTo()).toEqual([])
+    await userEvent.tab()
+    await expect(wentTo()).toEqual(['/account/events'])
+  },
+}
+
+/** From Preferences one Down arrow reaches Log out: it never logs out by itself, nor does leaving the menu; Enter does. */
+export const MobileArrowNeverLogsOut: Story = {
+  name: 'On a phone, an arrow key never logs out: Enter does (W92z2)',
+  ...ALL_FROM('preferences'),
+  play: async ({ canvas, args }) => {
+    getRouter().push.mockClear()
+    const select = canvas.getByRole('combobox', { name: 'Account section' })
+    select.focus()
+    await keyChangesTo(select, LOG_OUT_CHOICE)
+    await expect(args.onLogOut).not.toHaveBeenCalled()
+    // Leaving the menu doesn't log out: the menu shows the page's section again.
+    await userEvent.tab()
+    await expect(args.onLogOut).not.toHaveBeenCalled()
+    await expect((select as HTMLSelectElement).value).toBe('preferences')
+    select.focus()
+    await keyChangesTo(select, LOG_OUT_CHOICE)
+    await userEvent.keyboard('{Enter}')
+    await expect(args.onLogOut).toHaveBeenCalledTimes(1)
+    await expect(wentTo()).toEqual([])
+  },
+}
+
+/**
+ * A choice made by pointer or touch goes at once, as before; so does one made in the open list a while after the key
+ * that opened it (a Mac's way).
+ */
+export const MobilePointerGoesAtOnce: Story = {
+  name: 'On a phone, a choice by pointer or touch goes at once (W92z2)',
+  ...ALL_FROM('bookings'),
+  play: async ({ canvas }) => {
+    getRouter().push.mockClear()
+    const select = canvas.getByRole('combobox', { name: 'Account section' })
+    await userEvent.selectOptions(select, 'orders')
+    await expect(wentTo()).toEqual(['/account/orders'])
+    // The key that opens the list, then, longer after it than a key's own change takes, a choice made in the list.
+    await fireEvent.keyDown(select, { key: 'ArrowDown' })
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    await fireEvent.change(select, { target: { value: 'events' } })
+    await expect(wentTo()).toEqual(['/account/orders', '/account/events'])
+  },
+}
+
+/** N-screens 6: a section's name for a screen reader is its words as written, not the capitals the list is drawn in. */
+export const NamesNotCapitals: Story = {
+  name: 'The sections’ names are not capitals (W92z2)',
+  globals: DESKTOP,
+  args: { sections: [...ACCOUNT_SECTIONS], active: 'bookings' },
+  play: async ({ canvas }) => {
+    const links = canvas.getAllByRole('link')
+    await expect(getComputedStyle(links[0] as HTMLElement).textTransform).toBe('uppercase')
+    await expect(links.map((link) => link.getAttribute('aria-label'))).toEqual(links.map((link) => link.textContent))
   },
 }

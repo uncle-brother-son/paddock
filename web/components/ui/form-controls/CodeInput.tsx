@@ -37,6 +37,8 @@ type CodeInputProps = {
  * Six real fields under one group's name (docs/build-standards.md, section 1: Forms): a digit typed moves on to the
  * next field, Backspace clears a field and then goes back, Left and Right move between them, and a code pasted or
  * filled in by the phone ("one-time-code") fills them all. Anything that is not a digit is left out.
+ *
+ * W92z2 (the W92z audit's M-a11y 6): each field shows the keyboard's focus ring (app/globals.css), refused or not.
  */
 export function CodeInput({ label, value, onValue, invalid = false, describedBy, id, about, className }: CodeInputProps) {
   const fields = useRef<(HTMLInputElement | null)[]>([])
@@ -108,7 +110,7 @@ export function CodeInput({ label, value, onValue, invalid = false, describedBy,
           onPaste={(event) => onPaste(index, event)}
           // Its words are Copy 14 untrimmed (16px under 768px: WQ252), and its height is set from the capitals, as an
           // Input's (Field.tsx).
-          className={`block h-[calc(1cap_+_var(--spacing-32))] w-full min-w-0 flex-1 rounded-s pr-6 pl-8 text-center ${TYPED_TEXT} text-text-primary outline-none transition-colors duration-short ease-smooth ${invalid ? 'bg-surface-card-error' : 'bg-surface-card focus:bg-surface-card-selected'}`}
+          className={`block h-[calc(1cap_+_var(--spacing-32))] w-full min-w-0 flex-1 rounded-s pr-6 pl-8 text-center ${TYPED_TEXT} text-text-primary transition-colors duration-short ease-smooth ${invalid ? 'bg-surface-card-error' : 'bg-surface-card focus:bg-surface-card-selected'}`}
         />
       ))}
     </div>

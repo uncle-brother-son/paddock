@@ -6,6 +6,9 @@ import { z } from 'zod'
 //
 // In a file of its own, exported last from index.ts, so the types printed for the staff app (workerContracts.ts) only
 // gain these: declared earlier, its literal unions change the order the older types' unions are printed in.
+//
+// W92z2 (the W92z audit's N-routes 2): every input here is strict, `confirmed` too: a key it doesn't know is refused
+// (400), as on the other customer routes, where it used to be dropped without a word.
 
 /**
  * A booking's own id, in small letters as the database writes one (W92lmn2; booking-changes.ts does the same): the
@@ -18,12 +21,12 @@ export const customerCancelBlockedSchema = z.object({ reason: z.string(), messag
 export type CustomerCancelBlocked = z.infer<typeof customerCancelBlockedSchema>
 
 /** What the customer saw on the quote and now confirms (Q18): required, checked to half a penny. £0 when nothing comes back. */
-export const customerCancelConfirmedSchema = z.object({ storeCredit: z.number().optional() })
+export const customerCancelConfirmedSchema = z.strictObject({ storeCredit: z.number().optional() })
 export type CustomerCancelConfirmed = z.infer<typeof customerCancelConfirmedSchema>
 
 // POST /api/v1/customer/bookings/:bookingId/cancel/quote
 
-export const customerBookingCancelQuoteRouteInputSchema = z.object({ bookingId: id })
+export const customerBookingCancelQuoteRouteInputSchema = z.strictObject({ bookingId: id })
 
 export const customerBookingCancelQuoteSchema = z.object({
   bookingId: id,
@@ -47,7 +50,7 @@ export type CustomerBookingCancelQuote = z.infer<typeof customerBookingCancelQuo
 
 // POST /api/v1/customer/bookings/:bookingId/cancel (Idempotency-Key required)
 
-export const customerBookingCancelInputSchema = z.object({ confirmed: customerCancelConfirmedSchema.optional() })
+export const customerBookingCancelInputSchema = z.strictObject({ confirmed: customerCancelConfirmedSchema.optional() })
 export type CustomerBookingCancelInput = z.infer<typeof customerBookingCancelInputSchema>
 export const customerBookingCancelRouteInputSchema = customerBookingCancelInputSchema.extend({ bookingId: id })
 
@@ -68,8 +71,8 @@ export type CustomerBookingCancelOutput = z.infer<typeof customerBookingCancelOu
 
 // POST /api/v1/customer/event-bookings/:eventBookingId/cancel/quote
 
-/** `attendeeIds`: the places to cancel; left out, every place the booking has left. Loose: the rule answers in words. */
-export const customerEventCancelQuoteInputSchema = z.object({ attendeeIds: z.array(z.string()).optional() })
+/** `attendeeIds`: the places to cancel; left out, every place the booking has left. Any text is taken as an id: the rule answers in words. */
+export const customerEventCancelQuoteInputSchema = z.strictObject({ attendeeIds: z.array(z.string()).optional() })
 export const customerEventCancelQuoteRouteInputSchema = customerEventCancelQuoteInputSchema.extend({ eventBookingId: id })
 
 export const customerEventCancelQuoteSchema = z.object({
@@ -89,7 +92,7 @@ export type CustomerEventCancelQuote = z.infer<typeof customerEventCancelQuoteSc
 
 // POST /api/v1/customer/event-bookings/:eventBookingId/cancel (Idempotency-Key required)
 
-export const customerEventCancelInputSchema = z.object({
+export const customerEventCancelInputSchema = z.strictObject({
   attendeeIds: z.array(z.string()).optional(),
   confirmed: customerCancelConfirmedSchema.optional(),
 })

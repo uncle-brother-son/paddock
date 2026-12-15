@@ -800,6 +800,24 @@ AS $function$
   ) SELECT EXISTS (SELECT 1 FROM u);
 $function$;
 
+CREATE OR REPLACE FUNCTION public.custom_access_token_hook(event jsonb)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$
+  SELECT CASE
+    WHEN event->>'authentication_method' = 'password'
+      OR EXISTS (
+        SELECT 1
+        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(event->'claims'->'amr') = 'array' THEN event->'claims'->'amr' ELSE '[]'::jsonb END) AS entry
+        WHERE entry->>'method' = 'password' OR entry = '"password"'::jsonb
+      )
+    THEN jsonb_build_object('error', jsonb_build_object('http_code', 403, 'message', 'Passwords are not used for The Paddock. Sign in with the code we email you.'))
+    ELSE event
+  END
+$function$;
+
 CREATE OR REPLACE FUNCTION public.enforce_one_booking_per_customer_day()
  RETURNS trigger
  LANGUAGE plpgsql
@@ -1534,7 +1552,7 @@ ALTER TABLE public.customers ADD CONSTRAINT customers_store_credit_balance_nonne
 ALTER TABLE public.customers ADD CONSTRAINT customers_stripe_customer_id_key UNIQUE (stripe_customer_id);
 ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_attempts_check CHECK ((attempts >= 0));
 ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_key_key UNIQUE (key);
-ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_kind_check CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text, 'booking_moved'::text, 'guest_booking_moved'::text, 'booking_confirmed'::text, 'account_close_code'::text, 'account_closed'::text, 'data_export'::text, 'booking_reminder'::text, 'guest_booking_reminder'::text, 'event_moved'::text, 'guest_event_moved'::text])));
+ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_kind_check CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text, 'booking_moved'::text, 'guest_booking_moved'::text, 'booking_confirmed'::text, 'account_close_code'::text, 'account_closed'::text, 'data_export'::text, 'booking_reminder'::text, 'guest_booking_reminder'::text, 'event_moved'::text, 'guest_event_moved'::text, 'booking_guest_removed'::text, 'event_places_removed'::text])));
 ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_one_ending_check CHECK ((num_nonnulls(sent_at, skipped_reason, given_up_at) <= 1));
 ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_pkey PRIMARY KEY (id);
 ALTER TABLE public.event_attendees ADD CONSTRAINT event_attendees_attendee_type_check CHECK ((attendee_type = ANY (ARRAY['account_holder'::text, 'guest'::text])));

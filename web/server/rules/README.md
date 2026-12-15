@@ -6210,7 +6210,7 @@ and the stories `components/account/MembershipPayments.stories.tsx` and `Members
 calendar**, and now `booking_moved` and `guest_booking_moved`, which attach the booking as it is now (only while its session is to
 come, as the confirmation does; `email/compose.ts`, `movedCalendar`). All carry the booking's own UID,
 `booking-<booking id>@thepaddockwellnessclub.co.uk` (an event's `event-<id>@…`), so a calendar that has the entry moves it rather than
-adding a second one.
+adding a second one. (Since W92z2 a guest's or attendee's own files carry their place's UID instead: the last section.)
 
 **SEQUENCE.** RFC 5545 has a calendar keep the newer of two files with one UID by its SEQUENCE, which RFC 5546 says must be there
 once it is above 0. A booking's is the count of its `booking.move` audit rows (`calendarRevisionSql`; written by every move,
@@ -6230,3 +6230,103 @@ Tests: `lib/calendar/ics.test.ts` (each file checked against RFC 5545: lines, fo
 `customer/booking-changes-move.test.ts` (each moved email's file is Add to calendar's for the booking now, the confirmation's UID,
 SEQUENCE 1 then 2), `email/session-names.test.ts` and an assertion in each booking email's own test (the name's style is the card
 title's, read from the card: `testing/email-styles.ts`).
+
+## The W92z audit's fixes (W92z2; WQ264; migration 050)
+
+**No account with a password (S-presignup, WQ264).** Supabase's public key lets anyone call `signUp` with someone's email and a
+password of their own. Supabase then emails "Confirm signup" to that address, and the old template's button confirmed the account
+for whoever pressed it, leaving it with a password the caller knows. Two fixes, either enough alone. (a) "Confirm signup" carries
+the code only: `lib/email/sign-in-code.tsx`, `ConfirmSignupEmail`, the sign-in email with no button (the HTML Supabase holds is
+written by `sign-in-code.test.ts`; Magic Link keeps its button). (b) Supabase's Custom Access Token hook,
+`public.custom_access_token_hook(jsonb)` (050; run by `supabase_auth_admin` alone, reads no table), refuses a token whose
+`authentication_method` is `password`, and the refresh of a session a password made (`claims.amr`). Every way the site signs in
+is `otp` (the emailed code, the Magic Link button through `/auth/confirm`, Change email's code) or `token_refresh` of one, so none
+is refused. The hook does nothing until it is switched on in Supabase's dashboard (Authentication, Hooks), and while it is on the
+function must stay (a missing one fails every sign-in). "Reset Password" is the club's words with no link and no code
+(`lib/email/reset-password.tsx`).
+
+**Rights (M-herd-rpc).** 050 takes EXECUTE on `refresh_herd_flags()` and `rls_auto_enable()` from PUBLIC, anon and authenticated
+(the hourly job and the Worker keep theirs), and every right anon and authenticated held on tables in public (row level security
+doesn't stop a TRUNCATE). A function a later migration makes in public is still everyone's to run unless that migration takes it
+from PUBLIC: a per-schema default can only add to Postgres's own.
+
+**What a customer route tells and takes.** An order that is gone tells how it ended only to the customer who placed it
+(`orders/website-settle.ts`, `goneOrderEnding`: unless the gone order's `order.create` row is the asker's, the signed-in read
+answers as for a made-up id). `POST card/setup` records the card-save it made (an audit row, `customer.card_setup`, with the
+setup's id) before it answers the secret, and `POST card` reads that record first: Stripe is never asked about a card-save this
+customer's own press didn't make (`customer/card.ts`). Every input under `app/api/v1/customer` is strict all the way down, so a
+key the route doesn't name is a 400 (`server/customer-route-inputs.test.ts` fails on a loose one). A customer is signed in by the
+Authorization header alone; Supabase's cookie alone is 401 (`server/auth/customer.test.ts`).
+
+**A closed account's order.** The order read gives no email for a customer whose account is closed (`orders/order-view.ts`;
+`customer.email` is null in the contract): never the record's made-up address, nor the one they had. The confirmation page then
+leaves out "Sent to" and Save your details, the receipt its email line, and the order's emails the gift card's "Sent to" line
+and the address after the name in the club's new-order email (`email/compose.ts`, `sentToLines`). When a closed record's old
+address is forgotten, only rows from when that address became theirs are touched (`customer/old-addresses.ts`, `SINCE_SQL`):
+whoever had it before keeps what they were sent.
+
+**Who is signed in (M-popup).** `components/frame/SignInHost.tsx` notes who is signed in where it learns it (`check`, `logOut`),
+before the state is set, so a press straight after a new login reads the new answer. Its outside calls are one prop (`calls`), as
+Checkout's `auth` is; `SignInNewLogin.stories.tsx` runs a new login through the real host.
+
+**A move's email (M-two-moves, M-end-only).** A moved email is built from the oldest change that person was never emailed about
+(`email/compose.ts`, `moveTrail`): "It was" is the time they were last told, and the money is that of every move since
+(`movesTogether`). An earlier row with a later one beside it ends `moved_again`; back at the time they were last told with no
+money moved, nothing is sent (`moved_back`); with money paid or given back on the way, the booker is told the money in words of
+its own. A row waits, uncounted (as a membership email does while Stripe has its change), while a later move is still being paid
+for or refunded, and while an earlier row is with a sender at that moment. A booking's second and later moves keep their number on
+the row (`details.move.revision`). An event whose finishing time alone changed is told that, with the end on both lines
+(`details.eventMove.wasEnd`, `spanLine`). A desk move's rows are marked `by: 'desk'`, and a guest is then told the booking has
+moved, not that the booker moved it.
+
+**A calendar entry per place (M-cal-uid).** A guest or attendee whose address isn't the booker's has an entry of their own:
+every file they are given (the waiver page and the signed copy, a moved email, a reminder, a cancel) carries
+`place-<place id>@thepaddockwellnessclub.co.uk` (`lib/calendar/ics.ts`, `placeCalendarFacts`; `email/sql.ts`,
+`OWN_CALENDAR_ENTRY`), so taking one guest off never removes another's entry at a shared address, and a guest added back is a new
+entry. The booker's files, and those of a guest with no address or the booker's, keep the booking's UID. SEQUENCE is still the
+booking's or event's revision, a cancel one more. Files sent before this carry the booking's UID and are not moved by the new ones.
+
+**The desk takes a guest or some places off (N-emails 2 and 5).** The booker is emailed who and what came back
+(`booking_guest_removed`, keyed by the place; `event_places_removed`, keyed by the event booking and the press's first place;
+both in 050's check and written only once it names them, `KIND_LIVE`): from Remove Guest's own transaction when nothing goes to a
+card, else from the refund that finishes it; never for a removal undone, a whole cancel, or the customer's own cancel online. The
+removed guest's own row keeps the session they were taken off (`details.removed.session`), so a later move doesn't change what
+their email says.
+
+**Reminders (N-emails 6 and 7; N-screens 1).** A guest whose address is an open account's own with Booking reminders off gets no
+guest reminder, asked when it is owed and again when it is sent (`email/reminders.ts`, `OWN_REMINDERS_OFF`). Booking reminders
+ticked back on takes that address off "Don’t send me reminders" (`customer/account-details.ts`; it asks the database first
+whether it may delete, which 050 grants, and the audit row says `optOutCleared`). No session reminder is queued while a cheaper move's
+card refund is still to be recorded (its refund claim open: `email/sql.ts`, `MOVE_CLAIM_OPEN`): the booking is on its new session
+before the move's own record is written, and a reminder then would go before the email that says it moved. The queue's conditions are named pieces
+(`SESSION_OWED`, `EVENT_OWED`, `GUEST_OWED`, `ATTENDEE_OWED`) that the booking reads share (`guestRemindersToCome`): each place
+of a customer's booking says `reminderToCome`, and the page's "We’ll remind Jim before your session." shows only when one is
+still to come for every guest it names.
+
+**Smaller.** The email-changed notice shows the new address masked to the old inbox (`email/masked-address.ts`:
+"b***@example.com"). The signed waiver copy's plain text ends its line with the link (no full stop a mail app could take into
+the address).
+
+**The account pages by keyboard and screen reader (M-a11y 1 to 8; N-screens 5 and 6).** Screens only: no rule changed, and no
+words on screen. An element a screen reader listens to is in the page, drawn, before its words arrive (`components/ui/said.ts`,
+`THERE_WHEN_EMPTY`; a page's loading line through `components/ui/useWordsOnceThere.ts`), and a page's Fault is an alert. A popup
+gives the page back in a layout effect's clean-up (`components/ui/usePopup.ts`), so the toast that follows it is heard. A toast's
+words are said once, without "Close", by two always-there elements of its host (`components/components/feedback/Toast.tsx`), and a
+toast stays until it is closed while the keyboard is in use. A field shows the keyboard's ring beside its designed focus state
+(`app/globals.css`; Wayne, 14 Dec 2026); a key typed into a field is not keyboard use, but for Tab
+(`components/frame/InputKind.tsx`). The phone's account menu goes at once for a pointer or a choice in its open list, and after a
+key only on Enter or on leaving it; Log out only on Enter (`components/modules/account/AccountNav.tsx`). After a wrong code or a
+code sent again the first box takes the focus; after Remove address, the Delivery address heading. Close is the first thing in
+the Move and Add add-ons panels. "Update card (••••1234)" is said "Update card ending 1234" (`lib/account/words.ts`,
+`saidWithoutDots`).
+
+Tests: `testing/migration-050.test.ts` (on a real Postgres: the hook as Supabase calls it, every right before and after, the
+Down), `lib/email/sign-in-code.test.ts`, `lib/email/reset-password.test.ts`, `orders/website-order.test.ts` (M-settle),
+`customer/card.test.ts`, `server/customer-route-inputs.test.ts`, `server/auth/customer.test.ts`, `orders/order-view-closed.test.ts`,
+`customer/closed-accounts.test.ts`, `email/move-emails.test.ts`, `email/place-calendar.test.ts`,
+`email/taken-off-emails.test.ts`, `email/guest-reminders-off.test.ts`, `email/masked-address.test.ts`,
+`customer/account-details.test.ts`, `customer/account-bookings.test.ts`, `lib/account/said.test.ts`,
+`lib/design/tokens.test.ts`, and the stories `components/frame/SignInNewLogin.stories.tsx`,
+`components/checkout/Confirmation.stories.tsx` (`ClosedAccount`), `components/ui/form-controls/FieldRing.stories.tsx`,
+`components/components/feedback/Toast.stories.tsx`, `components/modules/account/AccountNav.stories.tsx` and the account pages'
+own (`components/account/*.stories.tsx`).

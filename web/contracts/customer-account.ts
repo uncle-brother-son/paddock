@@ -33,8 +33,11 @@ const money = z.string()
 /** A moment, ISO with London's offset then ("2026-11-12T08:00:00+00:00"). */
 const moment = z.string()
 
-/** A list's read: nothing is sent (the customer is the token's), as `GET me`. */
-export const customerAccountListInputSchema = z.object({})
+/**
+ * A list's read: nothing is sent (the customer is the token's), as `GET me`. W92z2 (the W92z audit's N-routes 2):
+ * strict, so anything in the query (a `customerId`, an `email`) is refused (400), where it used to be dropped.
+ */
+export const customerAccountListInputSchema = z.strictObject({})
 
 /**
  * One order that paid for a booking or an event booking ("Paid (Visa •••• 1234) £18.00", "Order PAD-10482"): every
@@ -176,6 +179,15 @@ export const customerBookingPlaceSchema = z.strictObject({
    * hold, with L-A10's limits (once in 10 minutes, 5 in a day) and its own words.
    */
   resendWaiver: z.boolean(),
+  /**
+   * W92z2 (the W92z audit's N-screens 1): whether a booking reminder is still to be written for this place, as things
+   * stand: a guest's (never the booker's own), by the reminder queue's own conditions (email/reminders.ts): a confirmed
+   * booking that reached its session 24 hours or more before it, the guest on it that early, with an email that isn't
+   * the booker's, nor one that asked for no reminders, nor an account's own with its Booking reminders tick off, and
+   * `booking_reminders` on. False once it is written, and from the session's start. The page's WaiverNote says "We’ll
+   * remind Jim before your session." only for places that have it.
+   */
+  reminderToCome: z.boolean(),
 })
 
 /**
@@ -288,6 +300,13 @@ export const customerEventPlaceSchema = z.strictObject({
    * event still to come. The press decides again under the event's hold, with L-A10's limits and its own words.
    */
   resendWaiver: z.boolean(),
+  /**
+   * W92z2 (N-screens 1): whether a booking reminder is still to be written for this place, as a session booking's place
+   * has it: a guest's place still on a confirmed booking of an event not called off, on it 24 hours or more before the
+   * event's time as it now stands, with an email that isn't the booker's, nor one that asked for none, nor an account's
+   * own with its Booking reminders tick off.
+   */
+  reminderToCome: z.boolean(),
 })
 
 /**
@@ -952,6 +971,8 @@ export type CustomerMembershipRefusal = z.infer<typeof customerMembershipRefusal
 // press key is claimed. W92i2: then each press is counted against the caller's address (10 a minute, each press its own
 // count); past it, RATE_LIMITED, reason `too_many_tries`, also before the key. Refusals in the website's words
 // (`customerCardRefusalSchema`); the route layer's own come as the checkout's do (`websiteOrderRefusalDetailsSchema`).
+// W92z2 (the W92z audit's N-routes 1): the save reads from Stripe only a card-save that POST card/setup made for this
+// customer (kept on record when it is made); any other id is `card_not_found` before Stripe is asked.
 
 /** POST card/setup: nothing is sent. */
 export const customerCardSetupInputSchema = z.strictObject({})

@@ -1,3 +1,5 @@
+import type { KeyboardEvent } from 'react'
+
 import { Icon } from '@/components/brand/Icon'
 
 /** One choice of the list: what the browser's list shows, and the value it stands for. */
@@ -13,6 +15,9 @@ type SelectProps = {
   disabled?: boolean
   name?: string
   autoComplete?: string
+  /** W92z2: a key pressed on the list, and the focus leaving it (the account's menu waits for Enter after a key). */
+  onKeyDown?: (event: KeyboardEvent<HTMLSelectElement>) => void
+  onBlur?: () => void
   className?: string
 }
 
@@ -29,7 +34,7 @@ type SelectProps = {
  * opens the browser's own list, on a phone its own picker, and the keyboard works as on any select. Figma draws it
  * no focus state, so it gets the keyboard's ring, round what is seen (`has-keyboard-focus`, app/globals.css).
  */
-export function Select({ label, value, options, onValue, disabled = false, name, autoComplete, className }: SelectProps) {
+export function Select({ label, value, options, onValue, disabled = false, name, autoComplete, onKeyDown, onBlur, className }: SelectProps) {
   const chosen = options.find((option) => option.value === value)
   return (
     <div data-select="" className={`rounded-s bg-surface-primary ${className ?? ''}`}>
@@ -47,6 +52,8 @@ export function Select({ label, value, options, onValue, disabled = false, name,
           {...(name ? { name } : {})}
           {...(autoComplete ? { autoComplete } : {})}
           onChange={(event) => onValue(event.target.value)}
+          {...(onKeyDown ? { onKeyDown } : {})}
+          {...(onBlur ? { onBlur } : {})}
           // Copy 16: a phone zooms into a field whose words are smaller than 16px, seen or not.
           className={`absolute inset-0 size-full appearance-none text-copy-16 opacity-0 ${disabled ? 'cursor-default' : 'cursor-pointer'}`}
         >

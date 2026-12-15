@@ -136,6 +136,8 @@ const unfolded = (file: string | undefined): string => (file ?? '').replace(/\r\
 const MOVED_TYPE = 'text/calendar; charset=utf-8; method=PUBLISH'
 const CANCEL_TYPE = 'text/calendar; charset=utf-8; method=CANCEL'
 const bookingUid = (bookingId: string) => `booking-${bookingId}@thepaddockwellnessclub.co.uk`
+/** W92z2 (M-cal-uid): a guest's or an attendee's files are their own place's entry, never the booking's. */
+const placeUid = (placeId: string) => `place-${placeId}@thepaddockwellnessclub.co.uk`
 /** Sam's session on 12 Nov as Add to calendar gives it, at a revision. */
 const thursday = (bookingId: string, sequence: number): CalendarFacts => ({ uid: bookingUid(bookingId), title: 'Sauna', startsAt: '2026-11-12T10:00:00+00:00', endsAt: '2026-11-12T11:00:00+00:00', sequence })
 /** The cancel file an email owed at `key` should attach for `facts` (stamped when the email was owed). */
@@ -152,16 +154,18 @@ describe('W92p item 2: a move made at the desk emails the customer and each gues
       const alexs = await guestRow(bookingId, 'Alex Guest')
       const moved = { to: ID.laterPublicSession, from: ID.session }
       const order = await madeBy(bookingId)
+      // W92z2 (N-emails 1): a desk move's rows say the desk made it (`by`), so the guest isn't told the booker did.
       expect(await outbox()).toEqual([
-        { key: moveKey('booking_moved', bookingId), kind: 'booking_moved', recipient: 'sam@example.com', order_id: order, subject_id: bookingId, details: { move: { ...moved, paid: '0.00', storeCredit: '0.00', credit: null } } },
-        { key: moveKey('guest_booking_moved', alexs), kind: 'guest_booking_moved', recipient: 'alex@example.com', order_id: order, subject_id: alexs, details: { row: 'guest', move: moved } },
+        { key: moveKey('booking_moved', bookingId), kind: 'booking_moved', recipient: 'sam@example.com', order_id: order, subject_id: bookingId, details: { by: 'desk', move: { ...moved, paid: '0.00', storeCredit: '0.00', credit: null } } },
+        { key: moveKey('guest_booking_moved', alexs), kind: 'guest_booking_moved', recipient: 'alex@example.com', order_id: order, subject_id: alexs, details: { row: 'guest', by: 'desk', move: moved } },
       ])
       // One transaction wrote the move's own row and both emails.
       expect(await outboxWrittenBy()).toEqual([await rowWrittenBy('booking', bookingId, 'booking.move')])
       for (const row of await outbox()) {
         const email = await emailOf(row.key)
         expect(email.attachments.map((file) => [file.filename, file.contentType])).toEqual([['sauna.ics', MOVED_TYPE]])
-        expect(unfolded(email.attachments[0]?.content)).toContain(`\r\nUID:${bookingUid(bookingId)}\r\n`)
+        // W92z2 (M-cal-uid): Sam's file is the booking's entry, Alex's their own place's.
+        expect(unfolded(email.attachments[0]?.content)).toContain(`\r\nUID:${row.kind === 'guest_booking_moved' ? placeUid(alexs) : bookingUid(bookingId)}\r\n`)
         expect(unfolded(email.attachments[0]?.content)).toContain('\r\nSEQUENCE:1\r\nDTSTART:20261120T100000Z\r\n')
       }
       expect(linesOf((await emailOf((await outbox())[0]?.key ?? '')).text).slice(2, 9)).toEqual([
@@ -245,7 +249,8 @@ describe('W92p item 3 and D1: every cancel email attaches the cancel file; desk 
       const content = unfolded(theirs.attachments[0]?.content)
       for (const line of ['METHOD:CANCEL', `UID:${bookingUid(bookingId)}`, 'SEQUENCE:1', 'DTSTART:20261112T100000Z', 'STATUS:CANCELLED']) expect(content).toContain(`\r\n${line}\r\n`)
       const guests = await emailOf(keys[1])
-      expect(guests.attachments).toEqual([await cancelFileFor(keys[1], thursday(bookingId, 0))])
+      // W92z2 (M-cal-uid): Alex's cancel file is for their own place's entry.
+      expect(guests.attachments).toEqual([await cancelFileFor(keys[1], { ...thursday(bookingId, 0), uid: placeUid(alexs) })])
       // Staff cancelled it: Alex isn't told Sam did.
       expect(linesOf(guests.text)).toContain('Hi Alex, the booking Sam Test made is cancelled, so your place is cancelled too. You don’t need to do anything.')
     })
@@ -328,7 +333,9 @@ describe('W92p item 3 and D1: every cancel email attaches the cancel file; desk 
         const email = await emailOf(key)
         expect(email.attachments.map((file) => [file.filename, file.contentType])).toEqual([['full-moon-sauna.ics', CANCEL_TYPE]])
         const content = unfolded(email.attachments[0]?.content)
-        for (const line of ['METHOD:CANCEL', `UID:event-${eventBookingId}@thepaddockwellnessclub.co.uk`, 'SEQUENCE:1', 'DTSTART:20261201T190000Z', 'STATUS:CANCELLED']) expect(content).toContain(`\r\n${line}\r\n`)
+        // W92z2 (M-cal-uid): the booker's file is the event booking's entry, the guest's their own place's.
+        const uid = key.startsWith('guest_') ? placeUid(alexPlace) : `event-${eventBookingId}@thepaddockwellnessclub.co.uk`
+        for (const line of ['METHOD:CANCEL', `UID:${uid}`, 'SEQUENCE:1', 'DTSTART:20261201T190000Z', 'STATUS:CANCELLED']) expect(content).toContain(`\r\n${line}\r\n`)
       }
       expect(linesOf((await emailOf(`event_booking_cancelled:${eventBookingId}`)).text)).toEqual(expect.arrayContaining(['2 people', '£80 back to your card']))
     })

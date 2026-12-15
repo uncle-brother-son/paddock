@@ -175,13 +175,16 @@ describe('link on sign-in (POST /api/v1/customer/sign-in/link)', () => {
     expect((await me(first.token)).status).toBe(200)
   })
 
-  it('the email is the token\'s, never the body\'s: an email sent in the body is not read', async () => {
+  it('the email is the token\'s, never the body\'s: an email sent in the body is refused before anything is read (W92z2: it was not read)', async () => {
     const sam = (await customersOf('sam@example.com'))[0]
     const login = await newLogin('someone.else@example.com')
+    // W92z2 (the W92z audit's N-routes 2): link takes no body, and a key it doesn't take is refused, in the website's words.
     const answer = await link(login.token, { email: 'sam@example.com' })
-    expect(answer.body.data).toEqual({ status: 'needs_details' })
+    expect([answer.status, answer.body.error?.code, answer.body.data ?? null]).toEqual([400, 'VALIDATION', null])
     expect((await customersOf('sam@example.com'))[0]?.auth_user_id).toBe(sam?.auth_user_id ?? null)
     expect(sam?.id).toBe(ID.customer)
+    // Asked as the site asks, the login is its own email's: no customer yet.
+    expect((await link(login.token)).body.data).toEqual({ status: 'needs_details' })
   })
 
   it('no sign-in: refused before anything is read', async () => {
@@ -330,9 +333,13 @@ describe('create on sign-up (POST /api/v1/customer/sign-in/create)', () => {
     expect((await customersOf('create.taken@example.com')).map((row) => row.auth_user_id)).toEqual([first.id])
   })
 
-  it("the email is the token's: an email in the body is not read, and makes no customer of its own", async () => {
+  it("the email is the token's: an email in the body is refused and makes no customer (W92z2: it was not read); without it, the customer made is the token's email's", async () => {
     const login = await newLogin('token.email@example.com')
-    const answer = await create(login.token, { firstName: 'Tee', lastName: 'Oken', email: 'body.email@example.com' })
+    // W92z2 (the W92z audit's N-routes 2): a key create doesn't take is refused before anything is written, in the website's words.
+    const withAnEmail = await create(login.token, { firstName: 'Tee', lastName: 'Oken', email: 'body.email@example.com' })
+    expect([withAnEmail.status, withAnEmail.body.error?.code, withAnEmail.body.data ?? null]).toEqual([400, 'VALIDATION', null])
+    expect([await customersOf('body.email@example.com'), await customersOf('token.email@example.com')]).toEqual([[], []])
+    const answer = await create(login.token, { firstName: 'Tee', lastName: 'Oken' })
     expect(answer.body.data).toMatchObject({ change: 'created', customer: { email: 'token.email@example.com' } })
     expect(await customersOf('body.email@example.com')).toEqual([])
   })

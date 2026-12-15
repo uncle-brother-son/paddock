@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, waitFor } from 'storybook/test'
 
-import { CLEAR, InBothModes, inEachMode, painted } from '@/components/ui/story-kit'
+import { CLEAR, heardNow, InBothModes, inEachMode, painted } from '@/components/ui/story-kit'
 
 import { TextInput } from './Field'
 import { InputWithSubmit } from './InputWithSubmit'
@@ -205,6 +205,23 @@ export const DescendersWhole: Story = {
       await expect([field.selectionStart, field.selectionEnd]).toEqual([0, 4])
       await expect(field.scrollTop).toBe(0)
       await expect(field.getBoundingClientRect().top).toBe(own.top)
+    }
+  },
+}
+
+/**
+ * W92z2 (the W92z audit's M-a11y 3): where the message goes is in the page, drawn and empty, before there is one (it was
+ * not displayed until it had words, which a screen reader often skips). Empty, it takes no room: the component is as
+ * tall as its box.
+ */
+export const MessagePlace: Story = {
+  name: 'State=empty: the message’s place is there before its words (W92z2)',
+  play: async ({ canvasElement }) => {
+    for (const field of fields(canvasElement)) {
+      const whole = field.closest('[data-input-with-submit]') as HTMLElement
+      const place = whole.querySelector('[aria-live="assertive"]') as HTMLElement
+      await expect([place.textContent, heardNow(place), Math.round(place.getBoundingClientRect().height)]).toEqual(['', true, 0])
+      await expect(Math.round(whole.getBoundingClientRect().height)).toBe(Math.round(boxOf(field).getBoundingClientRect().height))
     }
   },
 }

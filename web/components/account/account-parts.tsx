@@ -6,6 +6,7 @@ import { SecondaryButton, SMALL_SECONDARY_LINK } from '@/components/ui/buttons/B
 import { SiteLink } from '@/components/ui/SiteLink'
 import { BusyNote, Spinner, SpinnerOver } from '@/components/ui/Spinner'
 import { TextLink, type TextLinkRoom } from '@/components/ui/TextLink'
+import { useWordsOnceThere } from '@/components/ui/useWordsOnceThere'
 import type { NoteView } from '@/lib/account/cancel'
 import { ACCOUNT_BOOKINGS_COPY as COPY } from '@/lib/account/words'
 import type { CalendarFacts } from '@/lib/calendar/ics'
@@ -55,12 +56,19 @@ function KeptInLabel({ children }: { children: ReactNode }) {
 }
 
 /**
+ * W92z2 (the W92z audit's N-screens 6): a press's words as written are its name for a screen reader. Label 12 is drawn
+ * in capitals by the stylesheet, and a screen reader given only those reads "CANCEL BOOKING" as capitals (some spell a
+ * short word out letter by letter).
+ */
+const namedAsWritten = (children: ReactNode): { 'aria-label'?: string } => (typeof children === 'string' ? { 'aria-label': children } : {})
+
+/**
  * A button drawn as a link: "View booking", "View Order", "Book a session", "New Booking". W92b: `onPress`, something
  * done as it is pressed before the link is followed (Download receipt marks the tab: lib/account/receipt.ts).
  */
 export function SecondaryLink({ href, onPress, children }: { href: string; onPress?: () => void; children: ReactNode }) {
   return (
-    <SiteLink href={href} className={KEPT_IN} {...(onPress ? { onClick: onPress } : {})}>
+    <SiteLink href={href} className={KEPT_IN} {...namedAsWritten(children)} {...(onPress ? { onClick: onPress } : {})}>
       <KeptInLabel>{children}</KeptInLabel>
     </SiteLink>
   )
@@ -74,7 +82,7 @@ export function AddToCalendar({ facts }: { facts: CalendarFacts }) {
 /** W92f: a press among a card's buttons, drawn as they are (Cancel Booking, which opens its popup). */
 export function PagePress({ onPress, children }: { onPress: () => void; children: ReactNode }) {
   return (
-    <button type="button" className={KEPT_IN} onClick={onPress}>
+    <button type="button" className={KEPT_IN} onClick={onPress} {...namedAsWritten(children)}>
       <KeptInLabel>{children}</KeptInLabel>
     </button>
   )
@@ -124,12 +132,15 @@ export function PressLink({
 
 /**
  * Not drawn: the page is being read. The loading ring (WQ109) in Text/Muted Primary, and the words for a screen reader.
+ * W92z2 (the W92z audit's N-screens 5): the words are put into their element a moment after it is in the page
+ * (useWordsOnceThere), so a screen reader reads them out; they used to come together with it, and were often skipped.
  */
 export function Loading({ words }: { words: string }) {
+  const said = useWordsOnceThere(words)
   return (
     <div data-account-read="loading" className="text-text-muted-primary">
       <Spinner />
-      <BusyNote busy words={words} />
+      <BusyNote busy={said !== ''} words={said} />
     </div>
   )
 }
@@ -196,6 +207,8 @@ export class HeadingKeepsFocus extends Component<{ page: RefObject<HTMLElement |
  * again goes as the page reads again, taking the button with it, so it first gives the focus to the page's heading (the
  * first in AccountShell's page, the one the page's arrival focuses), as the arrival does; else the focus would be lost
  * to the document's body. A page that shows another heading once read then gives that one the focus (HeadingKeepsFocus).
+ * W92z2 (the W92z audit's M-a11y 1): the words are an alert, which a screen reader reads out as it comes into the page.
+ * They were a status, which is often skipped when it is made together with its words, as this one always is.
  */
 export function Fault({ onRetry }: { onRetry: () => void }) {
   const fault = useRef<HTMLDivElement>(null)
@@ -206,7 +219,7 @@ export function Fault({ onRetry }: { onRetry: () => void }) {
   }
   return (
     <div ref={fault} data-account-read="fault" className="flex flex-col items-start gap-16">
-      <p role="status" className="text-copy-14 text-text-primary">
+      <p role="alert" className="text-copy-14 text-text-primary">
         {COPY.fault}
       </p>
       <SecondaryButton onClick={retry}>{COPY.tryAgain}</SecondaryButton>

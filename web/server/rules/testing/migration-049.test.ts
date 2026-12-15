@@ -7,6 +7,7 @@ import { FakeStripe } from '@/server/stripe/fake'
 import { startTestDatabase } from './database'
 import { LIVE_ROLES_SQL } from './migration-047'
 import { DOWN_049, DOWN_049_STATEMENTS, SQL_049 } from './migration-049'
+import { DOWN_050 } from './migration-050'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 import { seed } from './replay/scenarios'
 
@@ -124,6 +125,10 @@ describe('migration 049 (brief W92p): the booking reminders and an event\'s new 
       ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO service_role;
       ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT TRUNCATE, REFERENCES, TRIGGER ON TABLES TO anon, authenticated;
       GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;`)
+    // W92z2: the saved schema carries 050 too, which adds two kinds after 049's and lets the Worker delete an opt-out
+    // (migration-050.test.ts holds that). Taken out first, by its own Down, so this file holds 049 as it was applied: the
+    // twenty-two kinds, and no DELETE. (050's Down leaves the hook's function, which 049 has nothing to do with.)
+    await pg.admin.begin((tx) => tx.unsafe(DOWN_050))
     // How the saved schema was given 049 (as W92o did for 047): with W92P_CATALOG_OUT set, the file is applied to this
     // throwaway Postgres if the saved schema doesn't have it, and the catalogue is written to that path for
     // `npm run schema:test -- --from <path>`. Never run against live.
@@ -172,9 +177,11 @@ describe('migration 049 (brief W92p): the booking reminders and an event\'s new 
   })
 
   it("the saved schema carries 049, and its kinds are the Worker's own (outbox.ts EMAIL_KINDS, in its order); with its Down run the catalogue is 047's, to the last character; applied again it is the saved schema", async () => {
-    expect(EMAIL_KINDS).toEqual([...OLD_KINDS, ...NEW_KINDS])
+    expect(EMAIL_KINDS.slice(0, 22)).toEqual([...OLD_KINDS, ...NEW_KINDS])
     const fresh = await startRealPostgres()
     try {
+      // W92z2: the saved schema as 049 left it, 050's two kinds out (as in beforeAll).
+      await fresh.admin.begin((tx) => tx.unsafe(DOWN_050))
       const raw = (await fresh.admin.unsafe(CATALOG_QUERY))[0]?.['catalog'] as Catalog | string
       const saved = typeof raw === 'string' ? (JSON.parse(raw) as Catalog) : raw
       expect(saved.tables.find((one) => one.name === OPT_OUTS)?.columns.map((column) => [column.name, column.type, column.notNull])).toEqual([
@@ -268,14 +275,14 @@ describe('migration 049 (brief W92p): the booking reminders and an event\'s new 
     expect(await db.query<{ key: string }>('SELECT key FROM email_outbox')).toEqual([{ key: 'data_export:kept' }])
   })
 
-  it("the test databases' Worker role matches live on the opt-out table, set up afresh: no UPDATE or DELETE (database.ts, WORKER_ROLE_SQL)", async () => {
+  it("the test databases' Worker role matches live on the opt-out table, set up afresh: no UPDATE (database.ts, WORKER_ROLE_SQL; the DELETE 049 held back is 050's to give: migration-050.test.ts)", async () => {
     const lite = await startTestDatabase({ schema: 'live' })
     try {
       expect(
         await lite.db.query(
-          "SELECT has_table_privilege('paddock_worker', 'public.reminder_opt_outs', 'INSERT') AS i, has_table_privilege('paddock_worker', 'public.reminder_opt_outs', 'UPDATE') AS u, has_table_privilege('paddock_worker', 'public.reminder_opt_outs', 'DELETE') AS d"
+          "SELECT has_table_privilege('paddock_worker', 'public.reminder_opt_outs', 'INSERT') AS i, has_table_privilege('paddock_worker', 'public.reminder_opt_outs', 'UPDATE') AS u"
         )
-      ).toEqual([{ i: true, u: false, d: false }])
+      ).toEqual([{ i: true, u: false }])
     } finally {
       await lite.stop()
     }

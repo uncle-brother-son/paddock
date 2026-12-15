@@ -193,6 +193,44 @@ export const GuestPhone: Story = {
   },
 }
 
+/**
+ * W92z2 (the W92z audit's N-closed-order-link). Not drawn: an old emailed link opened after its customer closed their
+ * account. The Worker's read gives no email then (the record's address is one nothing can be sent to), so the page says
+ * nothing of where the confirmation went and offers no account with it: no "We've sent a confirmation to …" and no
+ * "Save your details". Everything else is the guest's page as it was.
+ */
+const CLOSED_ACCOUNT_ORDER: OrderViewOutput = { ...GUEST_ORDER, order: { ...(GUEST_ORDER.order as OrderView), customer: { firstName: 'Bob', email: null } } }
+export const ClosedAccount: Story = {
+  name: 'W92z2, not drawn: by its link after the account was closed: no “sent to” line, no Save your details',
+  args: { answers: [CLOSED_ACCOUNT_ORDER] },
+  globals: DESKTOP,
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Thank you, Bob. You’re booked in.' })
+    // The order number is there, alone in its block: nothing says where a confirmation went.
+    const number = canvas.getByText('Order number: PAD-10482')
+    await expect(number).toBeVisible()
+    await expect([...(number.parentElement as HTMLElement).children]).toHaveLength(1)
+    await expect(canvas.queryByText(/We’ve sent a confirmation to/)).toBeNull()
+    // No account is offered with an address nothing can reach: no card, no button, and sign-in is never asked for.
+    await expect(canvasElement.querySelector('[data-save-your-details]')).toBeNull()
+    await expect(canvas.queryByRole('heading', { level: 2, name: 'Save your details' })).toBeNull()
+    await expect(canvas.queryByRole('button', { name: 'Create an account' })).toBeNull()
+    await expect(askedNow().signIns).toEqual([])
+    // Nothing on the page reads as a missing value, or as the record's made-up address.
+    await expect(canvasElement.textContent ?? '').not.toMatch(/null|undefined|closed\.invalid/)
+    // The rest is the guest's page as it was: the same cards (a gift card sent to someone else still says where), the
+    // totals, the receipt, Before you arrive, and Back to home alone.
+    await expect([...canvasElement.querySelectorAll('[data-purchase-card]')].map((card) => card.getAttribute('data-purchase-card'))).toEqual(['booking', 'event', 'merch', 'giftcard'])
+    await expect(section(canvasElement, 'order').getByText('Sent to Sam at sam@gmail.com with your message')).toBeVisible()
+    await expect(totalsOf(canvasElement)).toEqual(['Subtotal', '£188', 'Standard UK Delivery', '£5', 'Total paid (Visa •••• 1234)', '£193'])
+    await expect(canvas.getByRole('link', { name: 'Download receipt' })).toHaveAttribute('href', `/checkout/confirmation/${SAMPLE_ORDER_ID}/receipt`)
+    await expect(canvas.getByRole('heading', { level: 2, name: 'Before you arrive:' })).toBeVisible()
+    await expect(canvas.getByRole('link', { name: 'Back to home' })).toHaveAttribute('href', '/')
+    await expect(canvas.queryByRole('link', { name: 'Go to your account' })).toBeNull()
+    await expect(askedNow().orders).toEqual([{ orderId: SAMPLE_ORDER_ID, by: 'link', token: 'guest-token-1' }])
+  },
+}
+
 /** Figma "Member with new membership" (988:6527): a signed-in customer's own order. */
 export const MemberWithNewMembership: Story = {
   name: 'Member with new membership',

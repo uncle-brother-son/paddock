@@ -146,6 +146,8 @@ const linesOf = (text: string): string[] =>
 const unfolded = (file: string | undefined): string => (file ?? '').replace(/\r\n[ \t]/g, '')
 const CANCEL_TYPE = 'text/calendar; charset=utf-8; method=CANCEL'
 const bookingUid = (bookingId: string) => `booking-${bookingId}@thepaddockwellnessclub.co.uk`
+/** W92z2 (M-cal-uid): a guest's or an attendee's files are their own place's entry, never the booking's. */
+const placeUid = (placeId: string) => `place-${placeId}@thepaddockwellnessclub.co.uk`
 /** Sam's session on 12 Nov as Add to calendar (and the guest's waiver email) gives it, at a revision. */
 const thursday = (bookingId: string, sequence: number): CalendarFacts => ({ uid: bookingUid(bookingId), title: 'Sauna', startsAt: '2026-11-12T10:00:00+00:00', endsAt: '2026-11-12T11:00:00+00:00', sequence })
 const cancelFileFor = async (key: string, facts: CalendarFacts) => ({ filename: 'sauna.ics', content: icsCancelFile(facts, { location: CLUB_ADDRESS, stampedAt: (await rowOf(key)).created_at }), contentType: CANCEL_TYPE })
@@ -154,14 +156,19 @@ const REMOVED_AT_THE_DESK = 'Hi Alex, you’ve been taken off the booking Sam Te
 // ---------------------------------------------------------------------------------------------------------------------
 
 describe('W92q item 1: Remove Guest at the desk emails the removed guest', () => {
-  it('to store credit (finished in the press): the guest’s email, by the transaction that removed them, keeping the booking and their name; the cancel file with the booking’s UID (SEQUENCE 1)', async () => {
+  it('to store credit (finished in the press): the guest’s email, by the transaction that removed them, keeping the booking, their name and the session; the cancel file for their own place’s entry (SEQUENCE 1)', async () => {
     await run('remove-guest-store-credit', async (context) => {
       const bookingId = await samsTwo(context)
       const alexs = await guestRow(bookingId, 'Alex Guest')
       expect(await removeAtTheDesk(context, alexs, 'credit')).toMatchObject({ removed: true, storeCreditRefundedAmount: 20 })
       const key = `guest_booking_cancelled:${alexs}`
+      // W92z2 (N-emails 2): the session they were taken off is kept too. (N-emails 5): the booker is told, by the same
+      // transaction (taken-off-emails.test.ts has that email's own tests).
+      const removed = { booking: bookingId, name: 'Alex Guest', session: ID.session }
+      const order = await madeBy(bookingId)
       expect(await outbox()).toEqual([
-        { key, kind: 'guest_booking_cancelled', recipient: 'alex@example.com', order_id: await madeBy(bookingId), subject_id: alexs, details: { row: 'guest', by: 'desk', removed: { booking: bookingId, name: 'Alex Guest' } } },
+        { key: `booking_guest_removed:${alexs}`, kind: 'booking_guest_removed', recipient: 'sam@example.com', order_id: order, subject_id: bookingId, details: { by: 'desk', cancel: { storeCredit: '20.00', credit: null, addOnCredits: 0 }, removed } },
+        { key, kind: 'guest_booking_cancelled', recipient: 'alex@example.com', order_id: order, subject_id: alexs, details: { row: 'guest', by: 'desk', removed } },
       ])
       expect(await outboxWrittenBy()).toEqual([await rowWrittenBy('booking', bookingId, 'booking.guest_remove')])
       const email = await emailOf(key)
@@ -169,9 +176,10 @@ describe('W92q item 1: Remove Guest at the desk emails the removed guest', () =>
       expect(email.subject).toBe('Your place at The Paddock is cancelled')
       expect(linesOf(email.text).slice(1, 6)).toEqual(['YOUR PLACE IS CANCELLED', REMOVED_AT_THE_DESK, 'Your session:', 'Sauna', '10:00 - Thursday 12 November - 60 min'])
       expect(email.text).not.toContain('£')
-      expect(email.attachments).toEqual([await cancelFileFor(key, thursday(bookingId, 0))])
+      // W92z2 (M-cal-uid): the CANCEL is for Alex's own place's entry, never the booking's (which Sam and Jo keep).
+      expect(email.attachments).toEqual([await cancelFileFor(key, { ...thursday(bookingId, 0), uid: placeUid(alexs) })])
       const content = email.attachments[0]?.content ?? ''
-      for (const line of ['METHOD:CANCEL', `UID:${bookingUid(bookingId)}`, 'SEQUENCE:1', 'DTSTART:20261112T100000Z', 'STATUS:CANCELLED']) expect(unfolded(content)).toContain(`\r\n${line}\r\n`)
+      for (const line of ['METHOD:CANCEL', `UID:${placeUid(alexs)}`, 'SEQUENCE:1', 'DTSTART:20261112T100000Z', 'STATUS:CANCELLED']) expect(unfolded(content)).toContain(`\r\n${line}\r\n`)
       // The .ics validator, on the very file the email attaches.
       expect(problemsOf(content, 1, 'CANCEL')).toEqual([])
     })
@@ -182,7 +190,11 @@ describe('W92q item 1: Remove Guest at the desk emails the removed guest', () =>
       const bookingId = await samsTwo(context)
       const alexs = await guestRow(bookingId, 'Alex Guest')
       expect(await removeAtTheDesk(context, alexs, 'card')).toMatchObject({ removed: true, cardRefundedAmount: 20 })
-      expect((await outbox()).map((row) => [row.key, row.details])).toEqual([[`guest_booking_cancelled:${alexs}`, { row: 'guest', by: 'desk', removed: { booking: bookingId, name: 'Alex Guest' } }]])
+      const removed = { booking: bookingId, name: 'Alex Guest', session: ID.session }
+      expect((await outbox()).map((row) => [row.key, row.details])).toEqual([
+        [`booking_guest_removed:${alexs}`, { by: 'desk', cancel: { storeCredit: '0.00', card: '20.00', credit: null, addOnCredits: 0 }, removed }],
+        [`guest_booking_cancelled:${alexs}`, { row: 'guest', by: 'desk', removed }],
+      ])
       // R2 writes the removal's own row; R1 wrote the claim, in a transaction before it.
       const finished = await rowWrittenBy('booking', bookingId, 'booking.guest_remove')
       expect(await outboxWrittenBy()).toEqual([finished])
@@ -208,33 +220,33 @@ describe('W92q item 1: Remove Guest at the desk emails the removed guest', () =>
       const alexs = await guestRow(bookingId, 'Alex Guest')
       vi.setSystemTime(new Date('2026-11-11T12:00:00Z'))
       expect(await removeAtTheDesk(context, alexs)).toMatchObject({ removed: true, refundedAmount: 0 })
-      expect((await outbox()).map((row) => row.key)).toEqual([`guest_booking_cancelled:${alexs}`])
+      expect((await outbox()).map((row) => row.key)).toEqual([`booking_guest_removed:${alexs}`, `guest_booking_cancelled:${alexs}`])
       expect(await outboxWrittenBy()).toEqual([await rowWrittenBy('booking', bookingId, 'booking.guest_remove')])
-      expect((await emailOf(`guest_booking_cancelled:${alexs}`)).attachments).toEqual([await cancelFileFor(`guest_booking_cancelled:${alexs}`, thursday(bookingId, 0))])
+      expect((await emailOf(`guest_booking_cancelled:${alexs}`)).attachments).toEqual([await cancelFileFor(`guest_booking_cancelled:${alexs}`, { ...thursday(bookingId, 0), uid: placeUid(alexs) })])
     })
   })
 
-  it('a guest with no email, or with the booker’s own address: none owed', async () => {
+  it('a guest with no email, or with the booker’s own address: none owed to the guest (W92z2, N-emails 5: the booker’s own is, once)', async () => {
     await run('remove-guest-no-email', async (context) => {
       const bookingId = await samsTwo(context)
       const alexs = await guestRow(bookingId, 'Alex Guest')
       await db.query('UPDATE booking_guests SET guest_email = NULL WHERE id = $1::uuid', [alexs])
       expect(await removeAtTheDesk(context, alexs, 'credit')).toMatchObject({ removed: true })
-      expect(await outbox()).toEqual([])
+      expect((await outbox()).map((row) => [row.key, row.recipient])).toEqual([[`booking_guest_removed:${alexs}`, 'sam@example.com']])
     })
     await run('remove-guest-blank-email', async (context) => {
       const bookingId = await samsTwo(context)
       const alexs = await guestRow(bookingId, 'Alex Guest')
       await db.query("UPDATE booking_guests SET guest_email = '  ' WHERE id = $1::uuid", [alexs])
       expect(await removeAtTheDesk(context, alexs, 'card')).toMatchObject({ removed: true })
-      expect(await outbox()).toEqual([])
+      expect((await outbox()).map((row) => [row.key, row.recipient])).toEqual([[`booking_guest_removed:${alexs}`, 'sam@example.com']])
     })
     await run('remove-guest-bookers-email', async (context) => {
       const bookingId = await samsTwo(context)
       const alexs = await guestRow(bookingId, 'Alex Guest')
       await db.query("UPDATE booking_guests SET guest_email = ' SAM@example.com' WHERE id = $1::uuid", [alexs])
       expect(await removeAtTheDesk(context, alexs, 'card')).toMatchObject({ removed: true })
-      expect(await outbox()).toEqual([])
+      expect((await outbox()).map((row) => [row.key, row.recipient])).toEqual([[`booking_guest_removed:${alexs}`, 'sam@example.com']])
     })
   })
 
@@ -253,11 +265,16 @@ describe('W92q item 1: Remove Guest at the desk emails the removed guest', () =>
     await run('remove-attendee', async (context) => {
       const { eventBookingId, alexPlace } = await samsEvent(context)
       await cancelEventPlaces(db, eventBookingId, { refund: 'credit', attendeeIds: [alexPlace], confirmed: { refund: 40 } }, context.staff)
-      expect((await outbox()).map((row) => [row.key, row.details])).toEqual([[`guest_booking_cancelled:${alexPlace}`, { row: 'attendee', by: 'desk' }]])
+      // W92z2 (N-emails 5): the booker is told a place came off too (taken-off-emails.test.ts has that email's own tests).
+      expect((await outbox()).map((row) => [row.key, row.details])).toEqual([
+        [`event_places_removed:${eventBookingId}:${alexPlace}`, { by: 'desk', cancel: { storeCredit: '40.00', credit: null, addOnCredits: 0, places: 1 }, placesRemoved: [alexPlace] }],
+        [`guest_booking_cancelled:${alexPlace}`, { row: 'attendee', by: 'desk' }],
+      ])
       const email = await emailOf(`guest_booking_cancelled:${alexPlace}`)
       expect(linesOf(email.text)).toContain(REMOVED_AT_THE_DESK)
       const content = email.attachments[0]?.content ?? ''
-      expect(unfolded(content)).toContain(`\r\nUID:event-${eventBookingId}@thepaddockwellnessclub.co.uk\r\n`)
+      // W92z2 (M-cal-uid): the CANCEL is for Alex's own place's entry.
+      expect(unfolded(content)).toContain(`\r\nUID:${placeUid(alexPlace)}\r\n`)
       expect(problemsOf(content, 1, 'CANCEL')).toEqual([])
     })
   })

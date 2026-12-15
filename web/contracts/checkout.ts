@@ -5,7 +5,8 @@ import { z } from 'zod'
 // later the account's Personal info. In its own file, exported last from index.ts, so the staff app's generated types
 // keep the order of every earlier union.
 
-export const customerDetailsInputSchema = z.object({})
+/** Nothing is sent (the customer is the token's). W92z2 (N-routes 2): strict, so anything in the query is refused (400). */
+export const customerDetailsInputSchema = z.strictObject({})
 
 export const customerDetailsOutputSchema = z.object({
   firstName: z.string(),

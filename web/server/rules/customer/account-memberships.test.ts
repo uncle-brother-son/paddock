@@ -523,8 +523,13 @@ describe('W92c: GET memberships', () => {
     }
   })
 
-  it("R1: the customer is always the token's: another customer's id sent is ignored, and no token is refused", async () => {
-    const kits = data(await get<CustomerMembershipsOutput>(`memberships?customerId=${sam}`, KIT))
+  it("R1: the customer is always the token's: another customer's id sent is refused before anything is read (W92z2: it was ignored), and no token is refused", async () => {
+    // W92z2 (the W92z audit's N-routes 2): the route takes nothing, and a key it doesn't take is refused, in the website's words.
+    const asked = await get<CustomerMembershipsOutput>(`memberships?customerId=${sam}`, KIT)
+    expect(asked.status).toBe(400)
+    expect(JSON.stringify(asked.body)).toContain('"code":"VALIDATION"')
+    expect(JSON.stringify(asked.body)).not.toContain(m.active)
+    const kits = data(await get<CustomerMembershipsOutput>('memberships', KIT))
     expect(kits.memberships.map((one) => one.membershipId)).toEqual([m.kits])
     expect(JSON.stringify(kits)).not.toContain(m.active)
     expect((await get('memberships', null)).status).toBe(401)

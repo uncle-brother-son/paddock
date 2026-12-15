@@ -12,7 +12,7 @@ import { looksLikeEmail, subscribeToNewsletter } from '@/lib/frame/newsletter'
 import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
 import { askCreate, askLink, askMe, type Linked, type Outcome } from '@/lib/sign-in/account'
 import { FINISH_SIGN_IN } from '@/lib/sign-in/next'
-import { noteKeepSignedIn, sendCode, signedInLogin, signOutHere, verifyCode, watchSignIn } from '@/lib/sign-in/supabase'
+import { noteKeepSignedIn, sendCode, signedInLogin, signOutHere, verifyCode, watchSignIn, type SendResult, type VerifyResult } from '@/lib/sign-in/supabase'
 import { whoIsSignedIn, type WhoCalls } from '@/lib/sign-in/who'
 import { SIGN_IN_COPY as COPY } from '@/lib/sign-in/words'
 
@@ -39,8 +39,17 @@ function createRefusal(field: string | null, message: string): { errors: CreateE
  * Who is signed in on this device is lib/sign-in/who.ts's to work out (W85; W92j: a sign-in that has moved on from its
  * record's address asks the Worker's link once more, where the Worker mends it), with the frame's own calls: this
  * browser's login, W85a's who am I and link, and log out here.
+ *
+ * W92z2: with Supabase's other three (its first word on this browser's session and each sign-in or out after it, the
+ * code sent, the code checked) they are the frame's `calls`: the real ones, unless a story gives its own, as the
+ * checkout's `auth` is (components/checkout/Checkout.tsx). Create your account's own call is not among them.
  */
-const WHO_CALLS: WhoCalls = { login: signedInLogin, me: askMe, link: askLink, signOut: signOutHere }
+export type SignInCalls = WhoCalls & {
+  watch: (changed: () => void) => () => void
+  sendCode: (email: string, returnTo: string) => Promise<SendResult>
+  verifyCode: (email: string, code: string) => Promise<VerifyResult>
+}
+const REAL_CALLS: SignInCalls = { login: signedInLogin, me: askMe, link: askLink, signOut: signOutHere, watch: watchSignIn, sendCode, verifyCode }
 
 /** Where the popup starts: Create your account for a login with no customer yet, else the email. */
 type Opening = { request: SignInRequest; step: SignInStep; email: string; emailError: string | null }
@@ -50,16 +59,20 @@ type Opening = { request: SignInRequest; step: SignInStep; email: string; emailE
  * gives everything inside the frame `useAccount()`, listens on the one `signIn()` seam (lib/frame/sign-in.ts), and
  * draws SignInPopup after the page and the booking panel, so it sits over both.
  */
-export function SignInHost({ legalPages = NO_LEGAL_PAGES, children }: { legalPages?: LegalPages; children: ReactNode }) {
+export function SignInHost({ legalPages = NO_LEGAL_PAGES, calls = REAL_CALLS, children }: { legalPages?: LegalPages; calls?: SignInCalls; children: ReactNode }) {
   const [state, setState] = useState<AccountState>({ status: 'checking' })
   const [opening, setOpening] = useState<Opening | null>(null)
+  // Who is signed in, as the frame last learned it, for the listener below. W92z2 (the W92z audit's M-popup): noted where
+  // it is learned, in `check` and `logOut`, the only two places `state` is set, and no longer by an effect once the frame
+  // had been drawn again. A page's own effect runs before the frame's (AccountShell's, asking for a sign-in when who is
+  // signed in changes), as do the lines after a caller's `await check()` (the checkout's code box): each was read who was
+  // signed in before, and a new login was shown the email step where Create your account belonged. (Kept beside the two
+  // notes, that effect could also put an older answer back for a moment when two looks land together.)
   const stateRef = useRef(state)
-  useEffect(() => {
-    stateRef.current = state
-  }, [state])
 
   const check = useCallback(async (): Promise<AccountState> => {
-    const { state: now, refusal } = await whoIsSignedIn(WHO_CALLS)
+    const { state: now, refusal } = await whoIsSignedIn(calls)
+    stateRef.current = now
     setState(now)
     // Back from the email's link (/auth/confirm): what is left to do is shown at once.
     if (sessionStorage.getItem(FINISH_SIGN_IN) !== null) {
@@ -68,10 +81,10 @@ export function SignInHost({ legalPages = NO_LEGAL_PAGES, children }: { legalPag
       else if (refusal) setOpening({ request: {}, step: 'email', email: '', emailError: refusal })
     }
     return now
-  }, [])
+  }, [calls])
 
   // The first look (Supabase's first word on this browser's session), then again whenever it signs in or out.
-  useEffect(() => watchSignIn(() => void check()), [check])
+  useEffect(() => calls.watch(() => void check()), [calls, check])
 
   useEffect(
     () =>
@@ -84,16 +97,19 @@ export function SignInHost({ legalPages = NO_LEGAL_PAGES, children }: { legalPag
   )
 
   const logOut = useCallback(async () => {
-    await signOutHere()
-    setState({ status: 'signed_out' })
-  }, [])
+    await calls.signOut()
+    // W92z2: noted at once, as in `check`: a sign-in asked for straight after is the email step, not the login that has gone.
+    const now: AccountState = { status: 'signed_out' }
+    stateRef.current = now
+    setState(now)
+  }, [calls])
 
   const account = useMemo<Account>(() => ({ state, check, logOut }), [state, check, logOut])
 
   return (
     <AccountContext value={account}>
       {children}
-      <SignInPopup opening={opening} onDone={() => setOpening(null)} check={check} status={state.status} legalPages={legalPages} />
+      <SignInPopup opening={opening} onDone={() => setOpening(null)} check={check} calls={calls} status={state.status} legalPages={legalPages} />
     </AccountContext>
   )
 }
@@ -104,6 +120,8 @@ type SignInPopupProps = {
   /** Shut it (closed, or signed in). */
   onDone: () => void
   check: () => Promise<AccountState>
+  /** The frame's calls (W92z2). */
+  calls: SignInCalls
   /** Who is signed in, marked on the popup's layer for tests (`data-account`). */
   status: AccountState['status']
   legalPages: LegalPages
@@ -124,7 +142,7 @@ type SignInPopupProps = {
  * the step's first field; the page (and the booking panel, when it opened over it) is inert and still; Esc, Close and
  * the shade close it; focus goes back to what opened it.
  */
-function SignInPopup({ opening, onDone, check, status, legalPages }: SignInPopupProps) {
+function SignInPopup({ opening, onDone, check, calls, status, legalPages }: SignInPopupProps) {
   const router = useRouter()
   const pathname = usePathname()
   const titleId = useId()
@@ -210,8 +228,8 @@ function SignInPopup({ opening, onDone, check, status, legalPages }: SignInPopup
 
   /** After the code: W85a's link, and what it says next. */
   const afterCode = async () => {
-    const login = await signedInLogin()
-    const linked: Outcome<Linked> = login ? await askLink(login.token) : { kind: 'signed_out' }
+    const login = await calls.login()
+    const linked: Outcome<Linked> = login ? await calls.link(login.token) : { kind: 'signed_out' }
     if (linked.kind === 'ok') {
       if (linked.answer.status === 'linked') return signedIn()
       setStep('create')
@@ -219,7 +237,7 @@ function SignInPopup({ opening, onDone, check, status, legalPages }: SignInPopup
       return
     }
     if (linked.kind === 'refused') {
-      await signOutHere()
+      await calls.signOut()
       void check()
       setStep('email')
       setEmailError(linked.refusal.message)
@@ -229,7 +247,7 @@ function SignInPopup({ opening, onDone, check, status, legalPages }: SignInPopup
   }
 
   const sendTo = async (): Promise<'sent' | string> => {
-    const result = await sendCode(email, request?.next ?? pathname)
+    const result = await calls.sendCode(email, request?.next ?? pathname)
     if (result === 'sent') return 'sent'
     return result === 'too_soon' ? COPY.tooSoon : result === 'invalid_email' ? COPY.invalidEmail : COPY.fault
   }
@@ -283,7 +301,7 @@ function SignInPopup({ opening, onDone, check, status, legalPages }: SignInPopup
     setCodeError(null)
     if (typed.length < 6 || !start('check')) return
     noteKeepSignedIn(keepSignedIn)
-    const result = await verifyCode(email, typed)
+    const result = await calls.verifyCode(email, typed)
     if (result === 'signed_in') await afterCode()
     else if (result === 'wrong') setWrong(true)
     else setCodeError(result === 'too_soon' ? COPY.tooSoon : COPY.fault)
@@ -306,7 +324,7 @@ function SignInPopup({ opening, onDone, check, status, legalPages }: SignInPopup
     if (!start('create')) return
     setCreateErrors({})
     setCreateError(null)
-    const login = await signedInLogin()
+    const login = await calls.login()
     const made: Outcome<Linked> = login
       ? await askCreate(login.token, { firstName: account.firstName, lastName: account.lastName, phone: account.mobile.trim() || null, marketingConsent: account.news })
       : { kind: 'signed_out' }
@@ -319,7 +337,7 @@ function SignInPopup({ opening, onDone, check, status, legalPages }: SignInPopup
     finish()
     if (made.kind === 'refused') {
       if (made.refusal.reason === 'email_linked_elsewhere') {
-        await signOutHere()
+        await calls.signOut()
         void check()
       }
       const { errors, general } = createRefusal(made.refusal.field, made.refusal.message)

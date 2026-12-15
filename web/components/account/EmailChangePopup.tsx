@@ -10,6 +10,7 @@ import { BigButton, BigSecondaryButton } from '@/components/ui/buttons/Button'
 import { CodeInput } from '@/components/ui/form-controls/CodeInput'
 import { TextInput } from '@/components/ui/form-controls/Field'
 import { Overlay } from '@/components/ui/media/Overlay'
+import { THERE_WHEN_EMPTY } from '@/components/ui/said'
 import { BusyNote } from '@/components/ui/Spinner'
 import { usePopup } from '@/components/ui/usePopup'
 import { afterEmailCheck, afterEmailCodeSent, afterEmailSync, codeStillStands, type EmailChangeSeam } from '@/lib/account/email-change'
@@ -105,6 +106,13 @@ export function EmailChangePopup({ open, calls, seam = SUPABASE, token = loginTo
   const [wrong, setWrong] = useState(false)
   const [codeError, setCodeError] = useState<string | null>(null)
   const [resent, setResent] = useState(false)
+  // W92z2 (the W92z audit's M-a11y 3 and 4): counts the times the first of the six boxes is to take the focus: a code
+  // refused (the focus was left in the sixth), and a code sent again (its link goes while "Code sent" stands there,
+  // and the focus went with it). As Close your account does (AccountClose.tsx).
+  const [toBoxes, setToBoxes] = useState(0)
+  useEffect(() => {
+    if (toBoxes > 0) popup.current?.querySelector<HTMLInputElement>('[data-code-input] input')?.focus()
+  }, [toBoxes])
   const [unfinished, setUnfinished] = useState<{ words: string; again: boolean } | null>(null)
   /** The sign-in has the new address (the code confirmed, or it had it already): closing now leaves the record to be mended. */
   const [signInChanged, setSignInChanged] = useState(false)
@@ -233,7 +241,11 @@ export function EmailChangePopup({ open, calls, seam = SUPABASE, token = loginTo
         setSignInChanged(true)
         return await sync(sentTo)
       }
-      if (checked === 'wrong') return setWrong(true)
+      if (checked === 'wrong') {
+        setWrong(true)
+        setToBoxes((times) => times + 1)
+        return
+      }
       setCodeError(checked === 'too_soon' ? COPY.tooSoon : COPY.checkFault)
     } finally {
       end()
@@ -255,6 +267,7 @@ export function EmailChangePopup({ open, calls, seam = SUPABASE, token = loginTo
       setCode('')
       setWrong(false)
       setResent(true)
+      setToBoxes((times) => times + 1)
     } finally {
       end()
     }
@@ -354,7 +367,9 @@ export function EmailChangePopup({ open, calls, seam = SUPABASE, token = loginTo
               <>
                 <div className="flex flex-col gap-8">
                   <CodeInput label={COPY.code} value={code} onValue={(typed) => void onCode(typed)} invalid={wrong} {...(codeMessage ? { describedBy: messageId } : {})} />
-                  <div aria-live="assertive" className="empty:hidden">
+                  {/* W92z2 (M-a11y 3): in the page before its words (it was not displayed until it had them, which a
+                      screen reader often skips); empty, it takes no room. */}
+                  <div aria-live="assertive" className={THERE_WHEN_EMPTY}>
                     {codeMessage ? (
                       <p id={messageId} data-email-change="code-error" className="text-copy-12 text-text-error">
                         {codeMessage}

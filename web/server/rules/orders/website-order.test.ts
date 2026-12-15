@@ -2228,3 +2228,95 @@ describe('W92lmn2: an order still being paid for holds the membership or pass it
     expect(told(await quoteAdds(HAL, own))).toEqual(STILL_PAYING)
   })
 })
+
+// W92z2 (the W92z audit's M-settle): the signed-in customer's settle of an order that is gone. Its answer came from the
+// order's audit rows by its id alone, before any check of whose it was: another customer's undone order was told in its
+// owner's words, and an id that never existed got 200 "nothing has been charged" where another customer's order that
+// still exists gets 404. Each test has customers of its own.
+describe('W92z2 (M-settle): an order that is gone tells only its own customer how it ended', () => {
+  const person = (n: number, first: string) => ({ auth: `33000000-0000-4000-8000-00000000c30${n}`, id: `10000000-0000-4000-8000-00000000c30${n}`, first, name: `${first} Gone` })
+  const UNA = person(1, 'Una')
+  const VIC = person(2, 'Vic')
+  const WES = person(3, 'Wes')
+  const XAN = person(4, 'Xan')
+  const NOT_FOUND = [404, 'NOT_FOUND', SETTLE_WORDS.not_found]
+  const agreedAll = { terms: true, safety: true, membership: true }
+  const monthlyCore = { membershipPlan: 'core-plan', billing: 'monthly' as const }
+
+  beforeAll(async () => {
+    const people = [UNA, VIC, WES, XAN]
+    await environment.database.pg.exec(`RESET ROLE; INSERT INTO auth.users (id) VALUES ${people.map((one) => `('${one.auth}')`).join(', ')}; SET ROLE paddock_worker;`)
+    for (const one of people) {
+      await insert(db, 'customers', { id: one.id, first_name: one.first, last_name: 'Gone', email: `${one.first.toLowerCase()}.gone@example.test`, auth_user_id: one.auth })
+    }
+  })
+
+  /** What the customer's settle route answers: its status with the answer, or with the refusal's code and words. */
+  const told = async (orderId: string, as: string) => {
+    const answer = await settle(orderId, as)
+    return answer.body.ok ? [answer.status, answer.body.data] : [answer.status, answer.body.error?.code, answer.body.error?.message]
+  }
+  const ended = (orderId: string, message: string) => [200, { orderId, status: 'not_paid', message }]
+  /** What a settle that is refused must leave as it was: every audit row, and what Stripe has been asked. */
+  const touched = async () => [await count('SELECT id FROM audit_log'), stripe.calls.length]
+
+  it("undone with nothing taken, then its payment landing late: its owner hears each ending; another customer's settle of it and a made-up id are both not found, in the same words, with nothing written and Stripe not asked", async () => {
+    const start = new Date(Date.UTC(2027, 0, 5, 10))
+    const session = await insert(db, 'sessions', { service_type_id: ID.serviceType, type: 'public', capacity: 10, band_id: ID.band, start_time: start.toISOString(), end_time: new Date(start.getTime() + 3_600_000).toISOString() })
+    const order = await placed({ bookings: [booking(session, 1, { guests: [you(UNA.name)] })] }, UNA.auth)
+    const intent = order.payment?.paymentIntentId as string
+    const madeUp = crypto.randomUUID()
+    // While it exists (still being paid for): another customer's settle is not found, as it always was.
+    expect(await told(order.orderId, VIC.auth)).toEqual(NOT_FOUND)
+    // Undone with its intent still open (as only a fault could leave it): gone, and nothing was taken.
+    await undoOrder(db, order.orderId, { actor: { type: 'system', id: null }, requestId: 'w92z2-undone', why: 'A test: undone with its intent open.' })
+    expect(await orderOf(order.orderId)).toBeUndefined()
+    expect(await told(order.orderId, UNA.auth)).toEqual(ended(order.orderId, SETTLE_WORDS.not_paid))
+    // Three rows that make the made-up id no order of Vic's, each missing one thing only: another action of his on it,
+    // another kind of record, and an `order.create` written at the desk by a member of staff whose id is his.
+    await insert(db, 'audit_log', { actor_type: 'customer', actor_id: VIC.id, action: 'order.paid', entity_type: 'order', entity_id: madeUp })
+    await insert(db, 'audit_log', { actor_type: 'customer', actor_id: VIC.id, action: 'order.create', entity_type: 'booking', entity_id: madeUp })
+    await insert(db, 'audit_log', { actor_type: 'staff', actor_id: VIC.id, action: 'order.create', entity_type: 'order', entity_id: madeUp })
+    const before = await touched()
+    expect(await told(order.orderId, VIC.auth)).toEqual(NOT_FOUND)
+    expect(await told(madeUp, VIC.auth)).toEqual(NOT_FOUND)
+    expect(await told(madeUp, UNA.auth)).toEqual(NOT_FOUND)
+    expect(await touched()).toEqual(before)
+    // Then the payment goes through, and Stripe's notice records it for the late refund (as the webhook's route settles).
+    stripe.confirmCardPayment(intent)
+    expect(await settleWebsiteOrder(db, stripe, order.orderId, { actor: { type: 'system', id: null }, requestId: 'w92z2-notice', caller: 'webhook', paymentIntentId: intent })).toMatchObject({
+      status: 'not_paid',
+      reason: 'charged_without_order',
+    })
+    expect(await told(order.orderId, UNA.auth)).toEqual(ended(order.orderId, SETTLE_WORDS.refunding))
+    const after = await touched()
+    expect(await told(order.orderId, VIC.auth)).toEqual(NOT_FOUND)
+    expect(await touched()).toEqual(after)
+  })
+
+  it('a membership that could not be set up (refunded, or with only its card saved): asked again once the order is gone, each is told to its owner alone', async () => {
+    // Refunded: the card paid but Stripe didn't keep it for the renewals, so the press that found that refunded it and
+    // undid the order.
+    const refunded = await placed({ membership: monthlyCore, buyer: { dateOfBirth: '1990-01-01' }, agreed: agreedAll }, WES.auth)
+    stripe.confirmCardPayment(refunded.payment?.paymentIntentId as string, { attached: false })
+    expect(await told(refunded.orderId, WES.auth)).toEqual(ended(refunded.orderId, SETTLE_WORDS.membership_refunded))
+    expect(await orderOf(refunded.orderId)).toBeUndefined()
+    // The page kept its id and asks again: the same words to its owner, not found to anyone else.
+    expect(await told(refunded.orderId, WES.auth)).toEqual(ended(refunded.orderId, SETTLE_WORDS.membership_refunded))
+    expect(await told(refunded.orderId, XAN.auth)).toEqual(NOT_FOUND)
+    // Nothing to pay today (a gift card covers it), its card saved, the plan's Stripe price archived before settle.
+    await db.query("INSERT INTO gift_cards (code, type, original_value, remaining_balance, origin, expiry_date) VALUES ('PWC-W92Z2040', 'monetary', '40.00', '40.00', 'customer_purchase', '2030-01-01')")
+    const saved = await placed({ membership: monthlyCore, codes: ['PWC-W92Z2040'], buyer: { dateOfBirth: '1990-01-01' }, agreed: agreedAll }, XAN.auth)
+    expect(saved.payment?.kind).toBe('setup')
+    stripe.confirmCardSetup(saved.payment?.setupIntentId as string)
+    stripe.addPrice('price_seed_monthly', 4000, 'month', 'gbp', false)
+    try {
+      expect(await told(saved.orderId, XAN.auth)).toEqual(ended(saved.orderId, SETTLE_WORDS.membership_not_set_up))
+    } finally {
+      stripe.addPrice('price_seed_monthly', 4000, 'month')
+    }
+    expect(await orderOf(saved.orderId)).toBeUndefined()
+    expect(await told(saved.orderId, XAN.auth)).toEqual(ended(saved.orderId, SETTLE_WORDS.membership_not_set_up))
+    expect(await told(saved.orderId, WES.auth)).toEqual(NOT_FOUND)
+  })
+})

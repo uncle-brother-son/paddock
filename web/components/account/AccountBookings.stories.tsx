@@ -1,4 +1,4 @@
-import { fontOf, roomBesideLink } from '@/components/ui/story-kit'
+import { fontOf, roomBesideLink, toastSaid } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { ReactNode } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
@@ -384,9 +384,10 @@ export const BookingUpcoming: Story = {
     await expect(canvas.getByRole('button', { name: 'Add to calendar' })).toBeVisible()
     await expect(canvas.getByRole('link', { name: 'View Order' })).toHaveAttribute('href', '/account/orders/order-1')
     // W92e: the WaiverNote, 16 under the rows, its press 8 under its words, both Copy 12 / Link 12 Text/Muted Primary.
+    // W92z2 (N-screens 1): Figma's own sentence, as Jim's reminder is still to come (the Worker's `reminderToCome`).
     const waiver = people.querySelector('[data-waiver-note]') as HTMLElement
     await expect(gap(jim, waiver)).toBe(16)
-    const waiverWords = within(waiver).getByText('If Jim hasn’t signed before your session, they can sign when they arrive.')
+    const waiverWords = within(waiver).getByText('We’ll remind Jim before your session. If they haven’t signed by then, they can sign when they arrive.')
     const resend = within(waiver).getByRole('button', { name: 'Resend waiver email' })
     await expect(gap(waiverWords, resend)).toBe(8)
     await expect(Math.round(box(resend).left - box(card).left)).toBe(128)
@@ -472,13 +473,14 @@ export const BookingResendWaiver: Story = {
     GUEST_WAIVER.mockReset()
     GUEST_WAIVER.mockResolvedValue(SENT)
     await userEvent.click(await canvas.findByRole('button', { name: 'Resend waiver email' }))
-    const words = await canvas.findByRole('status')
-    await expect(words).toHaveTextContent('Waiver email sent to Jim')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Waiver email sent to Jim')
     await expect(GUEST_WAIVER).toHaveBeenCalledTimes(1)
     const [login, key, guestId] = GUEST_WAIVER.mock.calls[0] as [string, string, string]
     await expect([login, guestId]).toEqual(['story-login', 'guest-2'])
     await expect(key.length).toBeGreaterThanOrEqual(16)
     const toast = canvasElement.querySelector('[data-toast="success"]') as HTMLElement
+    // The words as drawn (W92z2: what a screen reader is told is ToastHost's own element, asked above).
+    const words = within(toast).getByText('Waiver email sent to Jim').closest('p') as HTMLElement
     // Once it has slid in.
     await waitFor(() => expect([Math.round(box(toast).left), Math.round(box(toast).width), Math.round(box(toast).top)]).toEqual([1440 - 12 - 405, 405, 12]), { timeout: 3000 })
     await expect([Math.round(box(words).left - box(toast).left), Math.round(box(words).top - box(toast).top)]).toEqual([16, 20])
@@ -496,7 +498,7 @@ export const BookingResendWaiverMobile: Story = {
     GUEST_WAIVER.mockReset()
     GUEST_WAIVER.mockResolvedValue(SENT)
     await userEvent.click(await canvas.findByRole('button', { name: 'Resend waiver email' }))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Waiver email sent to Jim')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Waiver email sent to Jim')
     const toast = canvasElement.querySelector('[data-toast="success"]') as HTMLElement
     await waitFor(() => expect([Math.round(box(toast).left), Math.round(box(toast).width), Math.round(box(toast).top)]).toEqual([12, 390 - 24, 12]), { timeout: 3000 })
   },
@@ -513,17 +515,23 @@ export const BookingResendWaiverRefused: Story = {
     GUEST_WAIVER.mockReset()
     GUEST_WAIVER.mockResolvedValue(refused('We sent Jim’s waiver email in the last 10 minutes. Please wait a little before sending it again.', 'sent_recently'))
     await userEvent.click(await canvas.findByRole('button', { name: 'Resend waiver email' }))
-    await expect(await canvas.findByRole('alert')).toHaveTextContent('We sent Jim’s waiver email in the last 10 minutes. Please wait a little before sending it again.')
+    await expect(await toastSaid(canvasElement, 'alert')).toHaveTextContent('We sent Jim’s waiver email in the last 10 minutes. Please wait a little before sending it again.')
     await expect(canvasElement.querySelector('[data-toast="error"]')).not.toBeNull()
   },
 }
 
-/** W92e2: Figma's upcoming booking with a second guest still to sign, Amy (not drawn: a press each, named). */
+/**
+ * W92e2: Figma's upcoming booking with a second guest still to sign, Amy (not drawn: a press each, named). W92z2
+ * (N-screens 1): Amy has no reminder to come (added inside the 24 hours, say), so the note promises none to either.
+ */
 const TWO_TO_SIGN: CustomerBookingDetail = {
   ...UPCOMING_BOOKING,
   people: 3,
   waivers: { signed: 1, of: 3 },
-  places: [...UPCOMING_BOOKING.places, { holder: false, name: 'Amy Test', email: 'amy@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: false, guestId: 'guest-9', resendWaiver: true }],
+  places: [
+    ...UPCOMING_BOOKING.places,
+    { holder: false, name: 'Amy Test', email: 'amy@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: false, guestId: 'guest-9', resendWaiver: true, reminderToCome: false },
+  ],
 }
 
 /**
@@ -542,7 +550,7 @@ export const BookingResendWaiverOneAtATime: Story = {
       writes={{ ...NO_WRITES, guestWaiver: GUEST_WAIVER }}
     />
   ),
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement }) => {
     let answer: (result: AccountWrite<CustomerResendOutput>) => void = () => {}
     GUEST_WAIVER.mockReset()
     GUEST_WAIVER.mockImplementationOnce(
@@ -553,6 +561,8 @@ export const BookingResendWaiverOneAtATime: Story = {
     ).mockResolvedValue(SENT)
     const jim = await canvas.findByRole('button', { name: 'Resend waiver email to Jim' })
     const amy = canvas.getByRole('button', { name: 'Resend waiver email to Amy' })
+    // W92z2: a reminder is to come for Jim alone, so the note promises none (not drawn).
+    await expect(canvas.getByText('If Jim and Amy haven’t signed before your session, they can sign when they arrive.')).toBeVisible()
     await userEvent.click(jim)
     await waitFor(() => expect(jim).toHaveAttribute('aria-busy', 'true'))
     await expect(amy).toHaveAttribute('aria-disabled', 'true')
@@ -561,7 +571,7 @@ export const BookingResendWaiverOneAtATime: Story = {
     await expect(GUEST_WAIVER).toHaveBeenCalledTimes(1)
 
     answer(SENT)
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Waiver email sent to Jim')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Waiver email sent to Jim')
     await waitFor(() => expect(amy).not.toHaveAttribute('aria-disabled'))
     await userEvent.click(amy)
     await waitFor(() => expect(GUEST_WAIVER).toHaveBeenCalledTimes(2))
@@ -795,3 +805,67 @@ export const BookingFault: Story = {
     await expect(canvas.getByRole('button', { name: 'Try again' })).toBeVisible()
   },
 }
+
+/**
+ * W92z2 (the W92z audit's N-screens 6): a press's name for a screen reader is its words as written ("Cancel Booking"),
+ * not the capitals they are drawn in. Every press of the booking's card.
+ */
+export const BookingPressNames: Story = {
+  name: 'Booking, the presses’ names are not capitals (W92z2)',
+  ...shown('/account/bookings/booking-1', detail(UPCOMING_BOOKING)),
+  play: async ({ canvas }) => {
+    const cancel = await canvas.findByRole('button', { name: 'Cancel Booking' })
+    const presses = [...(cancel.parentElement as HTMLElement).querySelectorAll('a, button')]
+    await expect(presses.length).toBeGreaterThanOrEqual(3)
+    await expect(getComputedStyle(cancel.firstElementChild as HTMLElement).textTransform).toBe('uppercase')
+    await expect(presses.map((press) => press.getAttribute('aria-label'))).toEqual(presses.map((press) => press.textContent))
+  },
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// W92z2 (the W92z audit's N-screens 8): states that had no story
+
+/** Not drawn: the list being read. The page's heading, the loading ring and, for a screen reader, its words. */
+export const BookingsLoading: Story = {
+  name: 'Bookings, being read (not drawn) (W92z2)',
+  ...shown('/account/bookings', <AccountBookings askPictures={PICTURES} token={TOKEN} ask={() => new Promise<AccountRead<CustomerBookingsOutput>>(() => undefined)} />),
+  play: async ({ canvas, canvasElement }) => {
+    await expect(await canvas.findByText('Loading your bookings')).toBeInTheDocument()
+    await expect(canvas.getByRole('heading', { level: 1 })).toBeVisible()
+    await expect(canvasElement.querySelector('[data-account-read="loading"]')).not.toBeNull()
+  },
+}
+
+/** Not drawn: a booking's page being read. */
+export const BookingLoading: Story = {
+  name: 'Booking, being read (not drawn) (W92z2)',
+  ...shown('/account/bookings/booking-1', <AccountBooking bookingId="booking-1" askPictures={PICTURES} token={TOKEN} ask={() => new Promise<AccountRead<CustomerBookingDetail>>(() => undefined)} />),
+  play: async ({ canvas, canvasElement }) => {
+    await expect(await canvas.findByText('Loading your booking')).toBeInTheDocument()
+    await expect(canvas.getByRole('heading', { level: 1 })).toBeVisible()
+    await expect(canvasElement.querySelector('[data-account-read="loading"]')).not.toBeNull()
+  },
+}
+
+/** Ten upcoming bookings, a day apart, each like one of Figma's two. */
+const TEN_UPCOMING: CustomerBookingsOutput = {
+  upcoming: Array.from({ length: 10 }, (_, index) => {
+    const like = SAMPLE_BOOKINGS.upcoming[index % 2] as CustomerBookingsOutput['upcoming'][number]
+    const day = String(12 + index)
+    return { ...like, bookingId: `booking-of-ten-${index + 1}`, startsAt: `2026-11-${day}T08:00:00+00:00`, endsAt: `2026-11-${day}T09:00:00+00:00` }
+  }),
+  past: SAMPLE_BOOKINGS.past,
+}
+
+/** Not drawn: ten upcoming bookings. The tab counts them, each has its card, and nothing scrolls sideways. */
+const tenUpcoming = (device: 'mobile' | 'w320'): Pick<Story, 'args' | 'parameters' | 'globals' | 'play'> => ({
+  ...shown('/account/bookings', list(TEN_UPCOMING), device),
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByRole('radio', { name: 'Upcoming (10)' })).toBeChecked()
+    await expect(canvas.getAllByRole('link', { name: 'View booking' })).toHaveLength(10)
+    await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
+  },
+})
+
+export const TenUpcomingMobile: Story = { name: 'Bookings, ten upcoming, on a phone (not drawn) (W92z2)', ...tenUpcoming('mobile') }
+export const TenUpcomingNarrow: Story = { name: 'Bookings, ten upcoming, at 320 (not drawn) (W92z2)', ...tenUpcoming('w320') }

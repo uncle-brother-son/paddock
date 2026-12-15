@@ -489,6 +489,36 @@
       "added": [
         {
           "id": "email_outbox#1",
+          "key": "event_places_removed:event_bookings#1:event_attendees#2",
+          "kind": "event_places_removed",
+          "order_id": "orders#1",
+          "subject_id": "event_bookings#1",
+          "recipient": "sam@example.com",
+          "details": {
+            "by": "desk",
+            "cancel": {
+              "card": "40.00",
+              "credit": null,
+              "places": 1,
+              "storeCredit": "0.00",
+              "addOnCredits": 0
+            },
+            "placesRemoved": [
+              "event_attendees#2"
+            ]
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#2",
           "key": "guest_booking_cancelled:event_attendees#2",
           "kind": "guest_booking_cancelled",
           "order_id": "orders#1",
@@ -511,7 +541,7 @@
       ],
       "changed": [],
       "removed": [],
-      "tied": 0
+      "tied": 2
     },
     "event_attendees": {
       "added": [

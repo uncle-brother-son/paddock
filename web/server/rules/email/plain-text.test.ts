@@ -1,4 +1,7 @@
+import { createElement } from 'react'
+import { render } from 'react-email'
 import { describe, expect, it } from 'vitest'
+import { SignedWaiverCopyEmail } from '@/lib/email/waiver-emails'
 import { plainTextOf } from './compose'
 
 // Brief W90d3 (W90d2 noticed 1): the emails' plain-text version, a piece at a time. A mail client that shows no HTML
@@ -89,6 +92,18 @@ describe("W90d3: the emails' plain-text version (compose.ts, plainTextOf)", () =
   it('a link inside a sentence stays in its sentence, as before: its words, its address, then the sentence carries on', () => {
     const text = plainTextOf('<p>You can view the waiver you signed <a href="https://paddock.test/waiver#guest.2f5e.v1.1828861200.oT1A3zTw" style="text-decoration:underline" target="_blank">here</a>.</p>')
     expect(text).toBe('You can view the waiver you signed here https://paddock.test/waiver#guest.2f5e.v1.1828861200.oT1A3zTw.')
+  })
+
+  it('W92z2 (N-emails 3): the signed waiver copy, from its own template: the page keeps "here." and the text’s line ends with the link', async () => {
+    const waiverUrl = 'https://paddock.test/waiver#guest.2f5e.v1.1828861200.oT1A3zTw'
+    const html = await render(createElement(SignedWaiverCopyEmail, { site: 'https://paddock.test', guestFirstName: 'Jim', kind: 'session', what: 'Contrast Therapy', when: '08:00 - Thursday 12 November - 60 min', waiverUrl }))
+    const lines = plainTextOf(html).split('\n').map((line) => line.trim())
+    expect(lines).toContain(`You can view the waiver you signed here ${waiverUrl}`)
+    // Every line that holds the link ends with it (the sentence's, and Add to calendar's).
+    const withLink = lines.filter((line) => line.includes(waiverUrl))
+    expect(withLink).toHaveLength(2)
+    for (const line of withLink) expect(line.endsWith(waiverUrl)).toBe(true)
+    expect(html.replace(/<!-- -->/g, '')).toContain('>here</a><span data-skip-in-text="true">.</span>')
   })
 
   it('what the plain text never shows is still left out: pictures, and the preview line', () => {

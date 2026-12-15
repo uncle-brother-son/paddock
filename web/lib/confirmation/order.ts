@@ -313,8 +313,11 @@ export function confirmationSections(order: OrderView, signedIn: boolean, forAcc
     })
   )
 
-  const giftCards = order.giftCards.map(
-    (g, index): PurchaseCardView => ({
+  const giftCards = order.giftCards.map((g, index): PurchaseCardView => {
+    // Where a digital one went: its recipient's address, else the buyer's own. W92z2: the read gives no email for a
+    // customer whose account is closed, so one they sent to themself then names no address (no line).
+    const sentTo = g.recipientEmail ?? order.customer.email
+    return {
       ...NO_EXTRAS,
       key: `gift-card-${index}`,
       type: 'giftcard',
@@ -326,14 +329,16 @@ export function confirmationSections(order: OrderView, signedIn: boolean, forAcc
       lines: g.refunded
         ? []
         : g.format === 'digital'
-          ? [{ text: COPY.sentToRecipient(g.recipientEmail ? g.recipientName : null, g.recipientEmail ?? order.customer.email, g.withMessage), muted: false }]
+          ? sentTo
+            ? [{ text: COPY.sentToRecipient(g.recipientEmail ? g.recipientName : null, sentTo, g.withMessage), muted: false }]
+            : []
           : forAccount && g.fulfilled
             ? g.sentBy === 'post'
               ? sentLines(order.delivery)
               : []
             : deliveryLines(order.delivery),
-    })
-  )
+    }
+  })
 
   const visits = [...bookings, ...events]
   const sections: ConfirmationSection[] = [

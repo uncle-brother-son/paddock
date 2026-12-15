@@ -5,7 +5,7 @@ import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 import { fakeStripe, type FakeStripe, type FakeStripeScript } from '@/components/checkout/sample-payment'
 import { AccountContext, type Account } from '@/components/frame/useAccount'
 import { Button } from '@/components/ui/buttons/Button'
-import { fontOf } from '@/components/ui/story-kit'
+import { fieldRings, fontOf, heardNow } from '@/components/ui/story-kit'
 import type { BookingChangePayAsk, BookingChangePayInput, BookingChangePayQuote, FinishBookingPaymentOutput } from '@/contracts/booking-payments'
 import type { ChangeLine, ChangePayAnswer, ChangePayCalls, ChangePayClock } from '@/lib/account/change-pay'
 import { ACCOUNT_CHANGE_PAY_COPY as WORDS } from '@/lib/account/words'
@@ -291,8 +291,12 @@ const noSideways = async () => expect(document.documentElement.scrollWidth).toBe
 const popupOf = (canvasElement: HTMLElement): HTMLElement => canvasElement.querySelector('[data-change-pay="popup"]') as HTMLElement
 const partOf = (within_: HTMLElement, name: string): HTMLElement | null => within_.querySelector<HTMLElement>(`[data-change-pay="${name}"]`)
 const modalOf = (popup: HTMLElement): HTMLElement => partOf(popup, 'modal') as HTMLElement
-/** The popup's parts top to bottom: its header, the summary, the ways to pay, the note, a notice, Pay's place and Back. */
-const partsOf = (popup: HTMLElement): HTMLElement[] => [...modalOf(popup).children].filter((part): part is HTMLElement => part instanceof HTMLElement)
+/**
+ * The popup's parts top to bottom: its header, the summary, the ways to pay, the note, a notice, Pay's place and Back.
+ * W92z2: not its status while that is empty (it is there for a screen reader, and takes no room).
+ */
+const partsOf = (popup: HTMLElement): HTMLElement[] =>
+  [...modalOf(popup).children].filter((part): part is HTMLElement => part instanceof HTMLElement && !(part.getAttribute('role') === 'status' && part.textContent === ''))
 const partNames = (popup: HTMLElement): (string | null)[] => partsOf(popup).map((part) => part.getAttribute('data-change-pay'))
 /** The summary's rows, as read: what each is, and its figure. */
 const rowsOf = (popup: HTMLElement): (string | null)[][] => [...(partOf(popup, 'summary')?.querySelectorAll('[data-detail-row]') ?? [])].map((row) => [...row.children].map((words) => words.textContent))
@@ -1238,6 +1242,43 @@ export const CantBeChanged: Story = {
   },
 }
 
+/**
+ * W92z2 (M-a11y 1): a refusal, or figures that couldn't be read, are read out. The step's status element is there from
+ * its opening, drawn and empty while the figures are read, so a screen reader already knows it when the words are put
+ * into it (made together with its words, as it was, it was often skipped). Empty, it takes no room: the quiet line is
+ * 32 under the title, as the words then are.
+ */
+const readOut =
+  (words: string, kind: 'refused' | 'fault'): NonNullable<Story['play']> =>
+  async ({ canvasElement }) => {
+    await userEvent.click(await within(canvasElement).findByRole('button', { name: 'Add add-ons' }))
+    const popup = popupOf(canvasElement)
+    await waitFor(() => expect(partOf(popup, 'checking')).not.toBeNull())
+    const header = modalOf(popup).firstElementChild as HTMLElement
+    const status = within(popup).getByRole('status')
+    await expect([status.textContent, heardNow(status), box(status).height]).toEqual(['', true, 0])
+    await expect(gap(header, partOf(popup, 'checking') as HTMLElement)).toBe(32)
+    held.answer()
+    await waitFor(() => expect(status).toHaveTextContent(words))
+    // The element that was there, and the popup's only one: the words were put into it.
+    await expect([status.getAttribute('data-change-pay'), within(popup).getAllByRole('status')]).toEqual([kind, [status]])
+    await expect(gap(header, status)).toBe(32)
+  }
+
+export const CantBeChangedReadOut: Story = {
+  name: 'The change can’t be made: read out (its status is there before its words)',
+  ...on('desktop'),
+  beforeEach: fresh({ quote: [CANT_CHANGE], hold: 'quote' }),
+  play: readOut(CANT_CHANGE.message, 'refused'),
+}
+
+export const QuoteFaultReadOut: Story = {
+  name: 'What there is to pay couldn’t be read: read out (not drawn)',
+  ...on('desktop'),
+  beforeEach: fresh({ quote: [NO_ANSWER], hold: 'quote' }),
+  play: readOut(WORDS.noQuote, 'fault'),
+}
+
 /** What there is to pay couldn't be read: the words, and Try again asks again. */
 export const QuoteNoAnswer: Story = {
   name: 'What there is to pay couldn’t be read, then asked again (not drawn)',
@@ -1388,3 +1429,25 @@ export const Closing: Story = {
     await expect(toldOf(canvasElement)).toBeNull()
   },
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// W92z2: the W92z audit's M-a11y 6
+
+/**
+ * The keyboard's ring on the gift card's field is there and whole: round the field's whole box (it holds the arrow),
+ * 2px and 2px out, and nothing it stands in cuts it off.
+ */
+const giftCardRing = (device: 'desktop' | 'mobile' | 'w320'): Pick<Story, 'globals' | 'beforeEach' | 'play'> => ({
+  ...on(device),
+  beforeEach: fresh(),
+  play: async ({ canvasElement }) => {
+    const popup = await opened(canvasElement)
+    // By keyboard: Tab says so.
+    await userEvent.tab()
+    await expect(fieldRings(partOf(popup, 'gift-card') as HTMLElement)).toEqual([{ field: 'Gift card code', ring: 'solid 2px 2px', cutOffBy: [] }])
+  },
+})
+
+export const GiftCardRing: Story = { name: 'The keyboard’s ring on the gift card’s field is whole (W92z2)', ...giftCardRing('desktop') }
+export const GiftCardRingMobile: Story = { name: 'The keyboard’s ring on the gift card’s field is whole, on a phone (W92z2)', ...giftCardRing('mobile') }
+export const GiftCardRingNarrow: Story = { name: 'The keyboard’s ring on the gift card’s field is whole, at 320 (W92z2)', ...giftCardRing('w320') }

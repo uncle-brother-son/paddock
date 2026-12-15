@@ -382,6 +382,27 @@ UPDATE customers
        booking_reminders = COALESCE($5::boolean, booking_reminders)
  WHERE id = $1::uuid`
 
+/**
+ * W92z2 (the W92z audit's N-emails 6; Wayne, 14 Dec 2026): Booking reminders ticked back ON takes back an earlier "Don't
+ * send me reminders" for the customer's own address (reminder_opt_outs, which a guest's reminder link writes: 049), so the
+ * tick means what it says for the reminders they get as someone's guest too. The Worker may take a row off that list only
+ * once migration 050 is applied, and Postgres refuses a DELETE it has no right to whatever its WHERE says (ending the
+ * whole save): so the save asks first, in a statement of its own, and leaves the list alone when the answer is no.
+ */
+const MAY_CLEAR_OPT_OUT_SQL = `SELECT has_table_privilege(current_user, 'public.reminder_opt_outs', 'DELETE') AS may`
+/** The customer's own address off the list, matched as the list holds one (trimmed, small letters). `$1`: the customer. */
+const CLEAR_OPT_OUT_SQL = `
+DELETE FROM reminder_opt_outs o USING customers c
+ WHERE c.id = $1::uuid AND o.email = lower(btrim(c.email))
+RETURNING o.email`
+
+/** Inside the save's transaction: whether an opt-out went. Never a refusal of the save (above). */
+async function optOutCleared(tx: Tx, customerId: string): Promise<boolean> {
+  const [right] = await tx.query<{ may: boolean }>(MAY_CLEAR_OPT_OUT_SQL)
+  if (right?.may !== true) return false
+  return (await tx.query<{ email: string }>(CLEAR_OPT_OUT_SQL, [customerId])).length > 0
+}
+
 /** A switch the customer changed on the page: what it sent, unlike what the page showed. Null: left (or left out). */
 const changedOnPage = (sent: boolean | undefined, seen: boolean | null): boolean | null => (sent !== undefined && sent !== seen ? sent : null)
 
@@ -410,9 +431,14 @@ export async function saveCustomerPreferences(db: Db, customerId: string, input:
       details: { channel: 'customer', how: 'account', ...details },
     })
     const writes = changed.map((one) => ({ ...one, value: one.to !== null && one.to !== row[one.held] ? one.to : null }))
-    const entries: AuditEntry[] = writes.flatMap((one) => (one.value === null ? [] : [entry(one.action, { [one.detail]: one.value })]))
-    if (entries.length === 0) return
+    if (writes.every((one) => one.value === null)) return
     await tx.query(PREFERENCES_UPDATE_SQL, [customerId, ...writes.map((one) => one.value)])
+    // W92z2 (N-emails 6): Booking reminders written ON takes the customer's address off "Don't send me reminders", and
+    // its own audit row says when one went (`optOutCleared`), so the list's history can be read.
+    const cleared = writes.some((one) => one.name === 'bookingReminders' && one.value === true) && (await optOutCleared(tx, customerId))
+    const entries: AuditEntry[] = writes.flatMap((one) =>
+      one.value === null ? [] : [entry(one.action, { [one.detail]: one.value, ...(one.name === 'bookingReminders' && cleared ? { optOutCleared: true } : {}) })]
+    )
     await audit.recordAll(tx, entries)
   })
   return readCustomerPreferences(db, customerId)

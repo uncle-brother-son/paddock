@@ -14,7 +14,7 @@ Written 23 Nov 2026 for Claude Code and reviewers. Every page, component and mod
 
 **Keyboard and focus**
 - Everything usable with the mouse is usable with the keyboard, in a sensible order.
-- Focus style: inputs use their designed focus state. Buttons, links, cards and every other control get a keyboard-only ring (WQ12): 2px in Text/Primary (Sand Light in Dark mode) with a 2px gap. Mouse and touch users never see it, a list chosen from with the mouse included (Wayne, 25 Nov): the ring follows what was last used, a key or a pointer, not `:focus-visible` alone, which counts a clicked `select` as the keyboard's. Never `outline: none` with nothing in its place for the keyboard.
+- Focus style: inputs use their designed focus state and, for the keyboard only, the same ring as below, in the error state too (W92z2, the W92z audit's M-a11y 6; Wayne, 14 Dec 2026): a key typed into a field is not keyboard use, but for Tab. Buttons, links, cards and every other control get a keyboard-only ring (WQ12): 2px in Text/Primary (Sand Light in Dark mode) with a 2px gap. Mouse and touch users never see it, a list chosen from with the mouse included (Wayne, 25 Nov): the ring follows what was last used, a key or a pointer, not `:focus-visible` alone, which counts a clicked `select` as the keyboard's. Never `outline: none` with nothing in its place for the keyboard.
 - Nothing is hidden behind the sticky header when focused (2.2: focus not obscured).
 
 **Popups (menu, booking panel, bag, sign-in, product info panel, size guide, confirm dialogs)**

@@ -8,6 +8,7 @@ import { FRAME_BUTTON, FrameButtonLabel } from '@/components/frame/FrameButton'
 import { useAccount } from '@/components/frame/useAccount'
 import { BigButton, BigSecondaryButton } from '@/components/ui/buttons/Button'
 import { Overlay } from '@/components/ui/media/Overlay'
+import { THERE_WHEN_EMPTY } from '@/components/ui/said'
 import { BusyNote } from '@/components/ui/Spinner'
 import { usePopup } from '@/components/ui/usePopup'
 import { cancelNote, cancelRows, changedQuoteOf, FIGURES_CHANGED, toldOf, type CancelCalls, type CancelDoneView, type CancelQuoteView, type CancelView } from '@/lib/account/cancel'
@@ -154,6 +155,8 @@ export function CancelPopup({ open, view, calls, token = loginToken, onClose, on
   const booker = account.state.status === 'signed_in' ? account.state.me.email : null
   const rows = step.kind === 'quote' ? cancelRows(step.quote) : []
   const note = step.kind === 'quote' ? cancelNote(step.quote, toldOf(view.guests, booker)) : null
+  /** What the popup's status says: why it can't be cancelled, or that the quote couldn't be read; nothing otherwise. */
+  const said = step.kind === 'refused' ? step.words : step.kind === 'fault' ? WORDS.noQuote : null
 
   return (
     // A layer of its own above the page (z-30), holding its own shade, as the sign-in popup's.
@@ -190,18 +193,19 @@ export function CancelPopup({ open, view, calls, token = loginToken, onClose, on
                 </button>
               </div>
             </div>
-            {step.kind === 'refused' ? (
-              <p role="status" data-cancel="refused" className="text-copy-14 text-text-primary">
-                {step.words}
-              </p>
-            ) : (
-              <p className="text-copy-14 text-text-primary">{view.question}</p>
-            )}
+            {step.kind === 'refused' ? null : <p className="text-copy-14 text-text-primary">{view.question}</p>}
             {changed && step.kind !== 'refused' ? (
               <p role="alert" data-cancel="changed" className="text-copy-12 text-text-error">
                 {changed}
               </p>
             ) : null}
+            {/* W92z2 (M-a11y 1): the one element a refusal's words (in the question's place) or a fault's (under the
+                question) are put into: there from the opening, so a screen reader reads them out as they arrive. Empty,
+                it takes no room (THERE_WHEN_EMPTY). In either step nothing else is drawn between the question and the
+                buttons, so the words are where they were. */}
+            <p role="status" {...(said ? { 'data-cancel': step.kind } : {})} className={`${THERE_WHEN_EMPTY} text-copy-14 text-text-primary`}>
+              {said}
+            </p>
             {rows.length > 0 ? (
               <ul data-cancel="summary" className="flex flex-col gap-4 rounded-s bg-surface-card p-16">
                 {rows.map((row) => (
@@ -212,11 +216,6 @@ export function CancelPopup({ open, view, calls, token = loginToken, onClose, on
             {note ? (
               <p data-cancel="note" className="text-copy-12 text-text-muted-primary">
                 {note}
-              </p>
-            ) : null}
-            {step.kind === 'fault' ? (
-              <p role="status" data-cancel="fault" className="text-copy-14 text-text-primary">
-                {WORDS.noQuote}
               </p>
             ) : null}
             {pressError ? (

@@ -1,10 +1,11 @@
 // Brief W85a item 5 (backend log 9, 27), rebuilt at Level 3 (Wayne, 28 Nov) from Figma 05 Emails "Sign-in code" as he
 // updated it: desktop 1322:3780, mobile 1932:39373; Header 1932:39358 (the full "THE paddock WELLNESS CLUB" wordmark,
 // no links beside it) and Footer 1932:39368 (the copyright line only). No "Your code" label. Supabase sends it
-// (through Resend, its custom SMTP) for two of its templates, Magic Link and Confirm signup, with its own Go template
-// fields left in the HTML for it to fill: {{ .Token }} (the 6-digit code), {{ .TokenHash }}, {{ .SiteURL }},
-// {{ .RedirectTo }}. It is rendered once to HTML (sign-in-code.test.ts, SIGN_IN_EMAIL_OUT) and pasted into Supabase:
-// nothing renders it at run time.
+// (through Resend, its custom SMTP) for two of its templates, with its own Go template fields left in the HTML for it
+// to fill: {{ .Token }} (the 6-digit code), {{ .TokenHash }}, {{ .SiteURL }}, {{ .RedirectTo }}. Magic Link is the
+// email as drawn (`SignInCodeEmail`); Confirm signup is the same with the code only, no button (W92z2:
+// `ConfirmSignupEmail`, below). Each is rendered once to HTML (sign-in-code.test.ts, SIGN_IN_EMAIL_OUT) and pasted into
+// Supabase: nothing renders it at run time.
 //
 // Email clients: inline styles only (no <style> block, so no media queries), tables for layout (react-email's
 // Container, Section), solid colours (Outlook has no rgba: Surface/Card and Text/Muted Primary are mixed onto
@@ -46,6 +47,17 @@ export const SIGN_IN_EMAIL_WORDS = {
   ignore: 'If you didn’t ask to sign in, you can ignore this email.',
   copyright: '©2026 The Paddock Wellness Club',
 } as const
+
+/** W92z2 (WQ264): Confirm signup's words: the sign-in email's own, less the line about its button and the button's. */
+export const CONFIRM_SIGNUP_EMAIL_WORDS = {
+  title: SIGN_IN_EMAIL_WORDS.title,
+  intro: SIGN_IN_EMAIL_WORDS.intro,
+  ignore: SIGN_IN_EMAIL_WORDS.ignore,
+  copyright: SIGN_IN_EMAIL_WORDS.copyright,
+} as const
+
+/** Confirm signup's subject: the sign-in email's. To the reader it is the same email: their sign-in code. */
+export const CONFIRM_SIGNUP_SUBJECT = SIGN_IN_SUBJECT
 
 /**
  * The wordmark (Figma's Header: "THE paddock WELLNESS CLUB", drawn 283.6 by 34.4) on the site, as a PNG three times its
@@ -152,7 +164,8 @@ const px = (value: number): string => `${value}px`
 /** A block of the content with the space above it that Figma's gap leaves once the line's own space is taken off. */
 const gapAbove = (above: number): CSSProperties => ({ padding: `${px(above)} ${px(MARGIN)} 0` })
 
-export function SignInCodeEmail() {
+/** `button`: false leaves out the line "Or sign in with this button." and the button (Confirm signup, below). */
+export function SignInCodeEmail({ button = true }: { button?: boolean }) {
   const site = SUPABASE_FIELDS.siteUrl
   return (
     // W90d2 (WQ176): the outside is every email's (EmailWindow, above): the background fills the mail window.
@@ -180,18 +193,24 @@ export function SignInCodeEmail() {
           <Text style={{ ...h1, padding: `${px(16 - TRIM.h1.top)} 16px ${px(16 - TRIM.h1.bottom)}` }}>{SUPABASE_FIELDS.token}</Text>
         </Section>
       </Section>
-      <Section style={gapAbove(GAP - TRIM.copy12.top)}>
-        <Text style={copy12}>{SIGN_IN_EMAIL_WORDS.orButton}</Text>
-      </Section>
+      {button && (
+        <Section style={gapAbove(GAP - TRIM.copy12.top)}>
+          <Text style={copy12}>{SIGN_IN_EMAIL_WORDS.orButton}</Text>
+        </Section>
+      )}
       {/* Button Type=primary: 32 each side, 12 above and below its words, 4px corners. */}
-      <Section style={gapAbove(GAP - TRIM.copy12.bottom)}>
-        <Button
-          href={SIGN_IN_LINK}
-          style={{ ...label12, color: EMAIL_COLOURS.buttonText, backgroundColor: EMAIL_COLOURS.button, borderRadius: '4px', padding: `${px(12 - TRIM.label12.top)} 32px ${px(12 - TRIM.label12.bottom)}`, display: 'inline-block' }}
-        >
-          {SIGN_IN_EMAIL_WORDS.button}
-        </Button>
-      </Section>
+      {button && (
+        <Section style={gapAbove(GAP - TRIM.copy12.bottom)}>
+          <Button
+            href={SIGN_IN_LINK}
+            style={{ ...label12, color: EMAIL_COLOURS.buttonText, backgroundColor: EMAIL_COLOURS.button, borderRadius: '4px', padding: `${px(12 - TRIM.label12.top)} 32px ${px(12 - TRIM.label12.bottom)}`, display: 'inline-block' }}
+          >
+            {SIGN_IN_EMAIL_WORDS.button}
+          </Button>
+        </Section>
+      )}
+      {/* The last line: 32 below the button, or below the code's box where there is no button (as the change-of-email
+          email, email-change-code.tsx, which is this email less its button too). */}
       <Section style={{ ...gapAbove(GAP - TRIM.copy12.top), paddingBottom: px(GAP - TRIM.copy12.bottom) }}>
         <Text style={copy12}>{SIGN_IN_EMAIL_WORDS.ignore}</Text>
       </Section>
@@ -202,6 +221,24 @@ export function SignInCodeEmail() {
       </Section>
     </EmailWindow>
   )
+}
+
+/**
+ * Brief W92z2 item 1a (WQ264; the audit's S-presignup): Supabase's "Confirm signup" template: the sign-in email with
+ * the code only.
+ *
+ * Supabase sends Confirm signup to an address that has never signed in. That is a customer asking for a code for the
+ * first time, and it is also anybody at all signing that address up through Supabase's own API, with a password of
+ * their choosing. A Sign in button there confirmed the login in one press by a person who had asked for nothing, and
+ * the stranger's password then signed in as them. A code does nothing until it is typed where somebody asked to sign
+ * in, so this email shows the code and has no button and no link that signs in. Magic Link, which only an address that
+ * has signed in before is sent, keeps the button (`SignInCodeEmail`). The other half is migration 050's hook, which
+ * refuses every sign-in by password.
+ *
+ * Figma draws no such email: it is the drawn one less two blocks, laid out as the change-of-email email already is.
+ */
+export function ConfirmSignupEmail() {
+  return <SignInCodeEmail button={false} />
 }
 
 export default SignInCodeEmail

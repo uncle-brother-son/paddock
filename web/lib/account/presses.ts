@@ -62,9 +62,3 @@ export const MEMBERSHIP_PRESSES: MembershipPresses = { updateCard: true, cancelM
 export type DetailsPresses = { replaceCard: boolean; changeEmail: boolean }
 
 export const DETAILS_PRESSES: DetailsPresses = { replaceCard: true, changeEmail: true }
-
-/**
- * W92e: whether the guests' waiver reminders are sent (W92p, L-A13). Until they are, the WaiverNote over Resend waiver
- * email promises none (its first sentence, "We’ll remind Jim before your session.", waits: lib/account/words.ts).
- */
-export const GUEST_WAIVER_REMINDERS = false

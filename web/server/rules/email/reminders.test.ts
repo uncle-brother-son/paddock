@@ -139,6 +139,8 @@ const unfolded = (file: string | undefined): string => (file ?? '').replace(/\r\
 const PUBLISH = 'text/calendar; charset=utf-8; method=PUBLISH'
 const bookingUid = (bookingId: string) => `booking-${bookingId}@thepaddockwellnessclub.co.uk`
 const eventUid = (eventBookingId: string) => `event-${eventBookingId}@thepaddockwellnessclub.co.uk`
+/** W92z2 (M-cal-uid): a guest's or an attendee's files are their own place's entry, never the booking's. */
+const placeUid = (placeId: string) => `place-${placeId}@thepaddockwellnessclub.co.uk`
 /** The one file an email attaches: published, to the spec at `sequence`, with these lines. */
 function oneFile(email: ComposedEmail, sequence: number, lines: string[]): void {
   expect(email.attachments.map((file) => file.contentType)).toEqual([PUBLISH])
@@ -293,6 +295,29 @@ describe('W92p item 1: who is owed a reminder, and when', () => {
     })
   })
 
+  // W92z2 (a planted bug no test caught): the booker's own place keeps the address they booked with. Once it is no longer
+  // the account's (they changed their email since), only "not a guest's place" stops it being reminded as a guest's, at an
+  // address they have left.
+  it("the booker's own place never gets a guest's reminder, whatever address is on it (a session's, an event's)", async () => {
+    await run('reminder-holders-own-place', async (context) => {
+      const bookingId = await samsTwo(context)
+      const alexs = await guestRow(bookingId, 'Alex Guest')
+      await db.query("UPDATE booking_guests SET guest_email = 'sam.before@example.com' WHERE booking_id = $1::uuid AND guest_type = 'account_holder'", [bookingId])
+      expect(await db.query("SELECT guest_email FROM booking_guests WHERE booking_id = $1::uuid AND guest_type = 'account_holder'", [bookingId])).toEqual([{ guest_email: 'sam.before@example.com' }])
+      at('2026-11-11T10:00:00Z')
+      expect(await queue()).toEqual([`booking_reminder:${bookingId}:2026-11-12T10:00`, `guest_booking_reminder:${alexs}:2026-11-12T10:00`])
+      expect((await owed('%reminder')).map((row) => row.recipient)).toEqual(['sam@example.com', 'alex@example.com'])
+    })
+    await run('reminder-holders-own-event-place', async (context) => {
+      const { eventBookingId, alexPlace } = await samsEvent(context)
+      await db.query("UPDATE event_attendees SET email = 'sam.before@example.com' WHERE event_booking_id = $1::uuid AND attendee_type = 'account_holder'", [eventBookingId])
+      expect(await db.query("SELECT email FROM event_attendees WHERE event_booking_id = $1::uuid AND attendee_type = 'account_holder'", [eventBookingId])).toEqual([{ email: 'sam.before@example.com' }])
+      at('2026-11-30T19:00:00Z')
+      expect(await queue()).toEqual([`booking_reminder:${eventBookingId}:2026-12-01T19:00`, `guest_booking_reminder:${alexPlace}:2026-12-01T19:00`])
+      expect((await owed('%reminder')).map((row) => row.recipient)).toEqual(['sam@example.com', 'alex@example.com'])
+    })
+  })
+
   it('the switch not naming `booking_reminders`: nothing read, nothing written', async () => {
     await run('reminder-switch-off', async (context) => {
       await samsTwo(context)
@@ -396,7 +421,8 @@ describe('W92p item 1: what the reminder says', () => {
       expect(stop).toBe(await signRemindersLinkWith('guest', alexs, CONFIG.linkSecret as string, Date.parse((await rowOf(key as string)).created_at)))
       expect(lines.some((line) => line.startsWith('View your booking'))).toBe(false)
       preview('02-reminder-guest-session', email)
-      oneFile(email, 0, [`UID:${bookingUid(bookingId)}`, 'SEQUENCE:0'])
+      // W92z2 (M-cal-uid): Alex's own place's entry.
+      oneFile(email, 0, [`UID:${placeUid(alexs)}`, 'SEQUENCE:0'])
       // Signed since: no waiver line, no button.
       await db.query('UPDATE booking_guests SET waiver_accepted = true WHERE id = $1', [alexs])
       const signed = await emailOf(key as string)
@@ -424,7 +450,8 @@ describe('W92p item 1: events', () => {
       expect(linesOf(email.text)).toEqual(expect.arrayContaining(['Full Moon Sauna', '2 people']))
       preview('03-reminder-booker-event', email)
       oneFile(email, 0, [`UID:${eventUid(eventBookingId)}`, 'SEQUENCE:0', 'DTSTART:20261201T190000Z'])
-      oneFile(await emailOf(keys[1] as string), 0, [`UID:${eventUid(eventBookingId)}`])
+      // W92z2 (M-cal-uid): the attendee's file is their own place's entry.
+      oneFile(await emailOf(keys[1] as string), 0, [`UID:${placeUid(alexPlace)}`])
     })
     await run('reminder-event-place-cancelled-later', async (context) => {
       const { eventBookingId, alexPlace } = await samsEvent(context)
@@ -463,9 +490,11 @@ describe('W92p item 4: an event whose time staff change emails each attendee its
       const { eventBookingId, alexPlace } = await samsEvent(context)
       await editEvent(context, { startsAt: '2026-12-02T18:30:00.000Z', endsAt: '2026-12-02T20:30:00.000Z' })
       const rows = await owed('%event_moved')
+      // W92z2 (M-end-only): the row keeps the end it had too (`wasEnd`), so a change of the end alone can be said.
+      const eventMove = { revision: 1, was: '2026-12-01T19:00:00.000Z', wasEnd: '2026-12-01T21:00:00.000Z' }
       expect(rows).toEqual([
-        { key: `event_moved:${eventBookingId}:1`, kind: 'event_moved', recipient: 'sam@example.com', order_id: expect.any(String), subject_id: eventBookingId, details: { eventMove: { revision: 1, was: '2026-12-01T19:00:00.000Z' } } },
-        { key: `guest_event_moved:${alexPlace}:1`, kind: 'guest_event_moved', recipient: 'alex@example.com', order_id: expect.any(String), subject_id: alexPlace, details: { row: 'attendee', eventMove: { revision: 1, was: '2026-12-01T19:00:00.000Z' } } },
+        { key: `event_moved:${eventBookingId}:1`, kind: 'event_moved', recipient: 'sam@example.com', order_id: expect.any(String), subject_id: eventBookingId, details: { eventMove } },
+        { key: `guest_event_moved:${alexPlace}:1`, kind: 'guest_event_moved', recipient: 'alex@example.com', order_id: expect.any(String), subject_id: alexPlace, details: { row: 'attendee', eventMove } },
       ])
       // The edit's own transaction wrote them.
       const [edit] = await db.query<{ txn: string }>("SELECT xmin::text AS txn FROM audit_log WHERE action = 'event.details_set' ORDER BY at DESC, ctid DESC LIMIT 1")
@@ -481,7 +510,8 @@ describe('W92p item 4: an event whose time staff change emails each attendee its
       const guests = await emailOf(`guest_event_moved:${alexPlace}:1`)
       expect(guests.subject).toBe('Your event at The Paddock has moved')
       expect(linesOf(guests.text)).toContain('Hi Alex, the event Sam Test booked you on has moved to a new time.')
-      oneFile(guests, 1, [`UID:${eventUid(eventBookingId)}`, 'SEQUENCE:1'])
+      // W92z2 (M-cal-uid): the attendee's moved file is their own place's entry, at the event's revision.
+      oneFile(guests, 1, [`UID:${placeUid(alexPlace)}`, 'SEQUENCE:1'])
       preview('04-event-moved-booker', email)
       preview('05-event-moved-guest', guests)
       // Moved again: revision 2 owed; the first edit's emails are not sent (a newer one is owed).

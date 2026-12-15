@@ -33,6 +33,10 @@
 // Staff orders owe nothing here (WQ137 is the website's checkout emails). W92p (D1, items 2 and 3): a cancel or a move
 // made at the desk owes the same emails as the customer's own (cancel-emails.ts, change-emails.ts), so the staff
 // recordings of those presses hold their rows; other desk changes owe nothing.
+//  - W92z2 (N-emails 5; Wayne, 14 Dec): the desk taking a guest off a session booking owes the BOOKER
+//    `booking_guest_removed`, and taking some (not all) of an event booking's places off owes them
+//    `event_places_removed`: who was taken off and what came back, written by cancel-emails.ts in the transaction that
+//    makes the removal final. Migration 050 lets the table hold the two.
 //
 // Each row's key says which email it is (`order_confirmation:<order>`, `guest_waiver:<row>`, ...), unique, so a second
 // copy can't be written (ON CONFLICT DO NOTHING: T2 run twice, or a sign pressed twice, owes one email). The row holds
@@ -84,6 +88,9 @@ export const EMAIL_KINDS = [
   'guest_booking_reminder',
   'event_moved',
   'guest_event_moved',
+  // W92z2 (N-emails 5): migration 050 adds these two, last and in this order.
+  'booking_guest_removed',
+  'event_places_removed',
 ] as const
 export type EmailKind = (typeof EMAIL_KINDS)[number]
 
@@ -122,6 +129,8 @@ export interface OutboxRow {
     by?: CancelledBy
     /** W92q: on a session guest's cancel email when they were taken off the booking (Remove Guest): their place is gone. */
     removed?: RemovedGuestFacts
+    /** W92z2 (N-emails 5): on the booker's `event_places_removed`: the places the desk's press took off their event booking. */
+    placesRemoved?: string[]
     unanswered?: boolean
     cancel?: CancelledFacts
     membership?: MembershipCancelFacts
@@ -440,6 +449,8 @@ export const EMAIL_KIND_WORDS: Readonly<Record<EmailKind, string>> = {
   guest_booking_reminder: 'a guest’s booking reminder',
   event_moved: 'the customer’s event moved email',
   guest_event_moved: 'a guest’s event moved email',
+  booking_guest_removed: 'the customer’s guest taken off email',
+  event_places_removed: 'the customer’s event places taken off email',
 }
 
 /** The stuck list's line for an email given up: what, to whom, how many tries, Resend's last words, what to do. */

@@ -1,6 +1,8 @@
 import { beforeAll, describe, it, expect, vi } from 'vitest'
-import type { Queryable } from '@/server/db'
+import { z } from 'zod'
+import type { Db, Queryable } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
+import { testRouteFactory } from '@/server/http/test-helpers'
 import { authenticateCustomer, authenticateSignIn, createSignInVerifier, createTokenVerifier, type TokenVerifier } from './customer'
 
 const SUPABASE_URL = 'https://test-project.supabase.co'
@@ -267,5 +269,97 @@ describe('authenticateSignIn (W85a)', () => {
     const err = await authenticateSignIn(bearer(token), signInVerifier({ status: 503 }).verify).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(Error)
     expect(err).not.toBeInstanceOf(ApiError)
+  })
+})
+
+// W92z2 (the W92z audit's N-routes 3): a customer route takes the sign-in from the Authorization header and from nowhere
+// else. A browser sends a site's cookies with a request another site makes for it, but never that header, so no other
+// site can press anything for a signed-in customer (no CSRF check is needed because of it). A later move of these routes
+// to Supabase's cookie must fail here first.
+describe("a request with only Supabase's session cookie, and no Authorization header (W92z2, N-routes 3)", () => {
+  const EMAIL = 'sam@example.com'
+  const NOT_SIGNED_IN = ['UNAUTHORISED', 401, 'Please sign in to continue.']
+
+  /**
+   * A valid token as a browser would carry it in cookies: Supabase's session cookie as @supabase/ssr writes it (whole,
+   * and in two chunks), the session as plain JSON (its older form), the two-cookie form older helpers used, and cookies
+   * named as the header is.
+   */
+  function cookiesOf(token: string): string[] {
+    const session = JSON.stringify({ access_token: token, token_type: 'bearer', expires_in: 3600, refresh_token: 'refresh-1', user: { id: AUTH_USER, email: EMAIL } })
+    const encoded = `base64-${base64url(session)}`
+    const half = Math.ceil(encoded.length / 2)
+    return [
+      `sb-test-project-auth-token=${encoded}`,
+      `sb-test-project-auth-token.0=${encoded.slice(0, half)}; sb-test-project-auth-token.1=${encoded.slice(half)}`,
+      `sb-test-project-auth-token=${encodeURIComponent(session)}`,
+      `sb-access-token=${token}; sb-refresh-token=refresh-1`,
+      `authorization=${encodeURIComponent(`Bearer ${token}`)}; Authorization=Bearer ${token}`,
+    ]
+  }
+
+  /** The sign-in routes' real check, with what it asked Supabase for. */
+  function signInCheck(): { verify: ReturnType<typeof createSignInVerifier>; asked: string[] } {
+    const asked: string[] = []
+    const fakeFetch = (async (input: RequestInfo | URL) => {
+      const url = String(input)
+      asked.push(url)
+      if (url.endsWith('/.well-known/jwks.json')) return Response.json({ keys: [{ ...publicJwk, kid: KID, alg: 'ES256', use: 'sig' }] })
+      if (url.endsWith('/auth/v1/user')) {
+        return Response.json({ id: AUTH_USER, aud: 'authenticated', email: EMAIL, email_confirmed_at: '2026-11-27T10:00:00Z', app_metadata: { provider: 'email', providers: ['email'] } })
+      }
+      return Response.json({ msg: 'not here' }, { status: 404 })
+    }) as typeof fetch
+    return { verify: createSignInVerifier(SUPABASE_URL, 'anon-key', fakeFetch), asked }
+  }
+
+  it('both checks refuse it (401, "Please sign in to continue."), with the database and Supabase never asked; the same token in the header is taken', async () => {
+    const token = await signToken(signingKey.privateKey, { ...validClaims(), email: EMAIL })
+    for (const cookie of cookiesOf(token)) {
+      const headers = new Headers({ cookie })
+      expect(headers.get('cookie')).toBe(cookie)
+      const db = fakeDb()
+      const customer = await failure(authenticateCustomer(headers, db, verifier()))
+      expect([cookie.slice(0, 28), customer.code, customer.status, customer.message]).toEqual([cookie.slice(0, 28), ...NOT_SIGNED_IN])
+      expect(db.query).not.toHaveBeenCalled()
+      const { verify, asked } = signInCheck()
+      const signIn = await failure(authenticateSignIn(headers, verify))
+      expect([cookie.slice(0, 28), signIn.code, signIn.status, signIn.message]).toEqual([cookie.slice(0, 28), ...NOT_SIGNED_IN])
+      expect(asked).toEqual([])
+    }
+    // The token itself is good: in the header, both checks take it.
+    expect((await authenticateCustomer(bearer(token), fakeDb(), verifier())).customerId).toBe('customer-1')
+    expect(await authenticateSignIn(bearer(token), signInCheck().verify)).toEqual({ authUserId: AUTH_USER, email: EMAIL })
+  })
+
+  it('through a route, the whole path: a customer route and a sign-in route answer 401 and their handlers never run; with the header they run', async () => {
+    const token = await signToken(signingKey.privateKey, { ...validClaims(), email: EMAIL })
+    const db = fakeDb()
+    let ran = 0
+    const { defineRoute } = testRouteFactory(db as unknown as Db, { tokenVerifier: () => verifier(), signInVerifier: () => signInCheck().verify })
+    const nothing = z.strictObject({})
+    const done = z.strictObject({ done: z.literal(true) })
+    const handler = async () => {
+      ran += 1
+      return { done: true as const }
+    }
+    const routes = [defineRoute({ auth: 'customer', input: nothing, output: done }, handler), defineRoute({ auth: 'customer_sign_in', input: nothing, output: done }, handler)]
+    const press = async (route: (request: Request) => Promise<Response>, headers: Record<string, string>) => {
+      const request = new Request('https://worker.test/api/v1/customer/anything', { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: '{}' })
+      const response = await route(request)
+      const body = (await response.json()) as { ok: boolean; error?: { code: string; message: string } }
+      return { sent: request.headers.get('cookie'), answer: [body.error?.code ?? null, response.status, body.error?.message ?? null] }
+    }
+    for (const route of routes) {
+      for (const cookie of cookiesOf(token)) {
+        const pressed = await press(route, { cookie })
+        // The request really carried the cookie (a test that dropped it would prove nothing).
+        expect(pressed.sent).toBe(cookie)
+        expect([cookie.slice(0, 28), ...pressed.answer]).toEqual([cookie.slice(0, 28), ...NOT_SIGNED_IN])
+      }
+    }
+    expect([ran, db.query.mock.calls.length]).toEqual([0, 0])
+    for (const route of routes) expect((await press(route, { authorization: `Bearer ${token}` })).answer).toEqual([null, 200, null])
+    expect(ran).toBe(2)
   })
 })

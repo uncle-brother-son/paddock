@@ -429,6 +429,19 @@ describe('the cards, from the Worker’s read', () => {
     ])
   })
 
+  it('W92z2 (N-closed-order-link): the read gives no email once the account is closed: a gift card sent to the buyer themself names no address, and one sent to someone else is as it was', () => {
+    const toSam = { amount: '60.00', format: 'digital', sentBy: 'email', fulfilled: false, recipientName: 'Sam', recipientEmail: 'sam@example.com', withMessage: true, refunded: false, giftCardId: 'gc1', resend: true } as const
+    const toThemself = { ...toSam, amount: '30.00', recipientName: null, recipientEmail: null, giftCardId: 'gc2' } as const
+    const linesOf = (order: OrderView) => (confirmationSections(order, false)[0]?.cards ?? []).map((card) => [card.tag, card.rows[0]?.value, card.lines.map((line) => line.text)])
+    const closed: OrderView = { ...ORDER, customer: { firstName: 'Bob', email: null }, giftCards: [toSam, toThemself] }
+    expect(linesOf(closed)).toEqual([
+      ['Sent', '£60', ['Sent to Sam at sam@example.com with your message']],
+      ['Sent', '£30', []],
+    ])
+    // With the account open, as it was: the buyer's own address.
+    expect(linesOf({ ...closed, customer: ORDER.customer })[1]).toEqual(['Sent', '£30', ['Sent to bob@example.com with your message']])
+  })
+
   it('the totals are the Worker’s figures, in the email’s order; the card is named only when it paid something', () => {
     const totals = confirmationTotals({
       ...ORDER,

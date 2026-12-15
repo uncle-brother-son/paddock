@@ -768,9 +768,10 @@ export const ACCOUNT_DETAILS_COPY = {
   sendingEmail: 'Sending the email',
   /**
    * The WaiverNote above the Resend press. Figma's: "We’ll remind Jim before your session. If he hasn’t signed by then,
-   * he can sign when he arrives." (the event's: "before the event"), the guest's pronoun G18's "they". Its first
-   * sentence waits for the reminders (W92p, `GUEST_WAIVER_REMINDERS`); until then, not drawn: "If Jim hasn’t signed
-   * before your session, they can sign when they arrive."
+   * he can sign when he arrives." (the event's: "before the event"), the guest's pronoun G18's "they". W92z2 (the W92z
+   * audit's N-screens 1): its first sentence only when a reminder is still to come for every guest named (`reminders`:
+   * the Worker's `reminderToCome`, lib/account/bookings.ts); otherwise, not drawn: "If Jim hasn’t signed before your
+   * session, they can sign when they arrive."
    */
   waiverNote: (names: string, many: boolean, event: boolean, reminders: boolean): string =>
     reminders
@@ -1285,3 +1286,13 @@ export const ACCOUNT_CLOSE_COPY = {
   welcomeBack: 'You’re always welcome back. Create a new account any time.',
   backToHome: 'Back to home',
 } as const
+
+/**
+ * W92z2 (the W92z audit's N-screens 6): a press named with a card's dots ("Update card (••••1234)"), as a screen reader
+ * is to say it: "Update card ending 1234" (the dots are read out one by one, or not at all). Null when the words have
+ * no dots: they are their own name. The words drawn don't change.
+ */
+export function saidWithoutDots(words: string): string | null {
+  const said = words.replace(/ \(••••(\d{4})\)/g, ' ending $1')
+  return said === words ? null : said
+}

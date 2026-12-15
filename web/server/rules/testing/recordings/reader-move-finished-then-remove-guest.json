@@ -729,6 +729,7 @@
           "subject_id": "bookings#1",
           "recipient": "sam@example.com",
           "details": {
+            "by": "desk",
             "move": {
               "to": "10000000-0000-4000-8000-00000000000e",
               "from": "10000000-0000-4000-8000-000000000004",
@@ -755,6 +756,7 @@
           "subject_id": "booking_guests#2",
           "recipient": "alex@example.com",
           "details": {
+            "by": "desk",
             "row": "guest",
             "move": {
               "to": "10000000-0000-4000-8000-00000000000e",
@@ -779,6 +781,7 @@
           "subject_id": "gone#6",
           "recipient": "bea@example.com",
           "details": {
+            "by": "desk",
             "row": "guest",
             "move": {
               "to": "10000000-0000-4000-8000-00000000000e",
@@ -797,6 +800,37 @@
         },
         {
           "id": "email_outbox#4",
+          "key": "booking_guest_removed:gone#6",
+          "kind": "booking_guest_removed",
+          "order_id": "orders#1",
+          "subject_id": "bookings#1",
+          "recipient": "sam@example.com",
+          "details": {
+            "by": "desk",
+            "cancel": {
+              "card": "25.50",
+              "credit": null,
+              "storeCredit": "0.00",
+              "addOnCredits": 0
+            },
+            "removed": {
+              "name": "Bea Guest",
+              "booking": "bookings#1",
+              "session": "10000000-0000-4000-8000-00000000000e"
+            }
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#5",
           "key": "guest_booking_cancelled:gone#6",
           "kind": "guest_booking_cancelled",
           "order_id": "orders#1",
@@ -807,7 +841,8 @@
             "row": "guest",
             "removed": {
               "name": "Bea Guest",
-              "booking": "bookings#1"
+              "booking": "bookings#1",
+              "session": "10000000-0000-4000-8000-00000000000e"
             }
           },
           "attempts": 0,
@@ -823,7 +858,7 @@
       ],
       "changed": [],
       "removed": [],
-      "tied": 3
+      "tied": 5
     },
     "order_line_items": {
       "added": [

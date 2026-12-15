@@ -5,7 +5,8 @@
 //   off) says that alone (`disclaimer: false`, `inviteBody`).
 // - "Signed waiver copy" (desktop 1218:361, mobile 1218:370): the session, "You can view the waiver you signed here."
 //   with "here" a link to the waiver page in its signed state (WQ135: no attachment of the waiver), ADD TO CALENDAR (the
-//   same page, which has Add to calendar; the .ics is attached too), Before you arrive, Find us.
+//   same page, which has Add to calendar; the .ics is attached too), Before you arrive, Find us. W92z2 (N-emails 3):
+//   its plain-text line ends with the link (the full stop after "here" is shown, and not written after the address).
 // The template is given its words; when the session is ("08:00 - Thursday 12 November - 60 min") is written by the
 // composer with the site's one formatter (WQ69, which has no year: Figma's frames show one).
 // W94a (WQ257; Wayne, 11 Dec 2026): the session's (or event's) name in the booking card's Label 12, not Figma's Copy 14.
@@ -146,7 +147,10 @@ export function SignedWaiverCopyEmail(props: SignedWaiverCopyProps) {
           <Link href={props.waiverUrl} style={{ ...TEXT.copy14, textDecoration: 'underline' }}>
             {words.viewLink}
           </Link>
-          {words.viewAfter}
+          {/* W92z2 (the W92z audit's N-emails 3): the full stop is shown as before, and left out of the plain-text version,
+              whose line then ends with the link: a mail program that makes its own link from the text could take a "."
+              after the address into it, and the Worker refuses a link its signature doesn't end. */}
+          <span data-skip-in-text="true">{words.viewAfter}</span>
         </Text>
       </Block>
       <Block top={32 - TRIM.copy14.bottom}>

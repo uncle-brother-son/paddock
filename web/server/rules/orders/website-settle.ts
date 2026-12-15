@@ -64,7 +64,10 @@ export interface WebsiteSettleOptions {
   timing?: StripeTiming | undefined
   /** ORDER_SWITCH for T2's `card_moves` (reconcile passes its run's); absent, T2 reads the environment. */
   orderSwitch?: string | null | undefined
-  /** The page's customer: an order of anyone else's is answered as no website order (the route says not found). */
+  /**
+   * The page's customer: an order of anyone else's is answered as no website order (the route says not found). W92z2
+   * (M-settle): so is an order that is gone, unless it was theirs, and an id that never was an order.
+   */
   ownedBy?: string | undefined
   /**
    * Stripe's notice: the payment it is about. For an order already undone, that payment is read live, and a success is
@@ -568,9 +571,16 @@ async function settleWebsiteSetup(db: Db, stripe: StripeClient, orderId: string,
  * first: its refund is the one the late refund then finds made, under the same key. W89e (W89d2 needs-decision 1, the
  * lead's yes): a compensation done that refunded nothing (a membership with nothing to pay today, only its card saved)
  * is `membership_not_set_up`, the words the press that compensated answered.
+ *
+ * W92z2 (the W92z audit's M-settle): `theirs` is whether the gone order was the asking customer's own (`$2`): its
+ * `order.create` row, T1's (website-order.ts), is written as that customer. The signed-in customer's page is told an
+ * ending only for an order of their own; anyone else's order, and an id that was never an order, are not theirs.
  */
 const GONE_ORDER_ENDING_SQL = `
 SELECT
+  EXISTS (SELECT 1 FROM audit_log a
+          WHERE a.action = 'order.create' AND a.entity_type = 'order' AND a.entity_id = $1
+            AND a.actor_type = 'customer' AND a.actor_id = $2) AS theirs,
   EXISTS (SELECT 1 FROM audit_log a
           WHERE a.action = 'order.compensate' AND a.entity_type = 'order' AND a.entity_id = $1
             AND a.details->>'state' = 'done' AND jsonb_array_length(COALESCE(a.details->'refunded', '[]'::jsonb)) > 0) AS refunded,
@@ -580,8 +590,15 @@ SELECT
   EXISTS (SELECT 1 FROM audit_log a
           WHERE a.action = 'order.charge_without_order' AND a.entity_type = 'order' AND a.entity_id = $1) AS charged_without_order`
 
-async function goneOrderEnding(db: Db, orderId: string): Promise<WebsiteSettleOutcome> {
-  const [ended] = await db.query<{ refunded: boolean; not_set_up: boolean; charged_without_order: boolean }>(GONE_ORDER_ENDING_SQL, [orderId])
+/**
+ * How an order that is gone ended. `ownedBy` (the signed-in customer's page): an order that wasn't theirs, or an id that
+ * never was an order, is no website order of theirs (not found), as another customer's order that still exists is, so
+ * the answer never says whether an order existed, nor how someone else's ended (M-settle). With no `ownedBy` (a guest's
+ * page, whose link token proved the order; reconcile) the ending is told as before.
+ */
+async function goneOrderEnding(db: Db, orderId: string, ownedBy: string | undefined): Promise<WebsiteSettleOutcome> {
+  const [ended] = await db.query<{ theirs: boolean; refunded: boolean; not_set_up: boolean; charged_without_order: boolean }>(GONE_ORDER_ENDING_SQL, [orderId, ownedBy ?? null])
+  if (ownedBy !== undefined && !ended?.theirs) return { status: 'not_website' }
   if (ended?.refunded) return { status: 'not_paid', reason: 'refunded' }
   if (ended?.not_set_up) return { status: 'not_paid', reason: 'membership_not_set_up' }
   if (ended?.charged_without_order) return { status: 'not_paid', reason: 'charged_without_order' }
@@ -592,7 +609,8 @@ async function goneOrderEnding(db: Db, orderId: string): Promise<WebsiteSettleOu
 export async function settleWebsiteOrder(db: Db, stripe: StripeClient, orderId: string, options: WebsiteSettleOptions): Promise<WebsiteSettleOutcome> {
   const row = await readWebsiteOrder(db, orderId)
   // W89d2 (S2): the page (either route) settling an order another press refunded and undid hears what happened to it.
-  if (!row) return options.paymentIntentId ? paidForUndoneOrder(db, stripe, orderId, options.paymentIntentId, options) : goneOrderEnding(db, orderId)
+  // W92z2 (M-settle): the signed-in customer's page only when the order was theirs.
+  if (!row) return options.paymentIntentId ? paidForUndoneOrder(db, stripe, orderId, options.paymentIntentId, options) : goneOrderEnding(db, orderId, options.ownedBy)
   const record = row.reader_payment
   // A website order: its record says so, or (nothing was left to pay, so it has none) it came from the website.
   const website = record?.method === 'website' || (record === null && row.order_source === 'online')

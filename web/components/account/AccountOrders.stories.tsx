@@ -1,4 +1,4 @@
-import { fontOf } from '@/components/ui/story-kit'
+import { fontOf, heardNow, toastSaid, toastSaysNow, whenPartSpeaks } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { ReactNode } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
@@ -215,6 +215,54 @@ export const OrdersFault: Story = {
   },
 }
 
+/** The first read fails; the next waits for ever (the page is being read again). */
+const faultThenReading = (args: { children?: ReactNode }) => {
+  let asked = 0
+  const ask = (): Promise<AccountRead<CustomerOrdersOutput>> => (asked++ === 0 ? Promise.resolve({ kind: 'fault' }) : new Promise(() => undefined))
+  return (
+    <AccountContext value={ACCOUNT}>
+      <main className="flex min-h-dvh flex-col">
+        <AccountShell {...args}>
+          <AccountOrders token={TOKEN} ask={ask} />
+        </AccountShell>
+      </main>
+    </AccountContext>
+  )
+}
+
+/**
+ * W92z2 (M-a11y 1): the page's fault is read out. It comes together with its words, so it is an alert, which a screen
+ * reader reads as it arrives (a status made at that moment is often skipped).
+ */
+export const OrdersFaultReadOut: Story = {
+  name: 'Orders, no answer: read out (not drawn)',
+  ...shown('/account/orders', null),
+  render: faultThenReading,
+  play: async ({ canvas, canvasElement }) => {
+    const alert = await canvas.findByRole('alert')
+    await expect(alert).toHaveTextContent('We couldn’t load this just now. Please try again.')
+    await expect(alert.parentElement).toBe(canvasElement.querySelector('[data-account-read="fault"]'))
+    await expect(heardNow(alert)).toBe(true)
+  },
+}
+
+/**
+ * W92z2 (N-screens 5): the words of a page being read are put into an element that is already in the page, empty, so a
+ * screen reader reads them out. Asked as Try again has the page read again.
+ */
+export const OrdersReadAgainSaid: Story = {
+  name: 'Orders, read again: the loading words are put into an element already there (not drawn)',
+  ...shown('/account/orders', null),
+  render: faultThenReading,
+  play: async ({ canvas, canvasElement }) => {
+    const again = await canvas.findByRole('button', { name: 'Try again' })
+    await expect(canvasElement.querySelector('[data-account-read="loading"]')).toBeNull()
+    const loading = whenPartSpeaks(canvasElement, '[data-account-read="loading"] [data-busy-note]')
+    await userEvent.click(again)
+    await expect(await loading).toEqual({ words: 'Loading your orders', thereFirst: true })
+  },
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // An order's page
 
@@ -323,7 +371,7 @@ export const WebsiteOrderResendGiftCard: Story = {
     '/account/orders/order-10482',
     <AccountOrder orderId={WEBSITE_ORDER.orderId} helpEmail={HELP} askPictures={PICTURES} token={TOKEN} ask={answered(WEBSITE_ORDER)} writes={{ ...NO_WRITES, giftCard: GIFT_CARD }} />
   ),
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement }) => {
     GIFT_CARD.mockReset()
     GIFT_CARD.mockResolvedValueOnce(SENT)
       .mockResolvedValueOnce(refused('This gift card has been sent 3 times today. Please try again tomorrow.', 'daily_limit'))
@@ -331,15 +379,15 @@ export const WebsiteOrderResendGiftCard: Story = {
       .mockResolvedValue(SENT)
     const resend = await canvas.findByRole('button', { name: 'Resend gift card' })
     await userEvent.click(resend)
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Gift card sent to Sam')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Gift card sent to Sam')
     const [, firstKey, orderId, giftCardId] = GIFT_CARD.mock.calls[0] as [string, string, string, string]
     await expect([orderId, giftCardId]).toEqual([WEBSITE_ORDER.orderId, 'gift-card-1'])
     await userEvent.click(resend)
-    await expect(await canvas.findByRole('alert')).toHaveTextContent('This gift card has been sent 3 times today. Please try again tomorrow.')
+    await expect(await toastSaid(canvasElement, 'alert')).toHaveTextContent('This gift card has been sent 3 times today. Please try again tomorrow.')
     await userEvent.click(resend)
-    await waitFor(() => expect(canvas.getByRole('alert')).toHaveTextContent('Couldn’t send the email. Please try again.'))
+    await waitFor(() => expect(toastSaysNow(canvasElement)).toBe('Couldn’t send the email. Please try again.'))
     await userEvent.click(resend)
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Gift card sent to Sam')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Gift card sent to Sam')
     const keys = GIFT_CARD.mock.calls.map((call) => call[1])
     // A new key after an answer (the first, the refusal); the same one again after no answer.
     await expect(new Set([firstKey, keys[1], keys[2]]).size).toBe(3)
@@ -372,7 +420,7 @@ export const WebsiteOrderResendOneAtATime: Story = {
     '/account/orders/order-10482',
     <AccountOrder orderId={WEBSITE_ORDER.orderId} helpEmail={HELP} askPictures={PICTURES} token={TOKEN} ask={answered(TWO_GIFT_CARDS)} writes={{ ...NO_WRITES, giftCard: GIFT_CARD }} />
   ),
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement }) => {
     let answer: (result: AccountWrite<CustomerResendOutput>) => void = () => {}
     GIFT_CARD.mockReset()
     GIFT_CARD.mockImplementationOnce(
@@ -390,7 +438,7 @@ export const WebsiteOrderResendOneAtATime: Story = {
     await expect(GIFT_CARD).toHaveBeenCalledTimes(1)
 
     answer(SENT)
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Gift card sent to Sam')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Gift card sent to Sam')
     await waitFor(() => expect(lee).not.toHaveAttribute('aria-disabled'))
     await userEvent.click(lee)
     await waitFor(() => expect(GIFT_CARD).toHaveBeenCalledTimes(2))
@@ -584,3 +632,39 @@ export const OrderFault: Story = {
     await expect(canvas.getByRole('button', { name: 'Try again' })).toBeVisible()
   },
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// W92z2 (the W92z audit's N-screens 8): states that had no story
+
+/** Not drawn: an order's page being read. The page's heading, the loading ring and, for a screen reader, its words. */
+export const OrderLoading: Story = {
+  name: 'Order, being read (not drawn) (W92z2)',
+  ...shown(
+    '/account/orders/order-10482',
+    <AccountOrder orderId="order-10482" helpEmail={HELP} askPictures={PICTURES} token={TOKEN} ask={() => new Promise<AccountRead<OrderViewOutput>>(() => undefined)} />
+  ),
+  play: async ({ canvas, canvasElement }) => {
+    await expect(await canvas.findByText('Loading your order')).toBeInTheDocument()
+    await expect(canvas.getByRole('heading', { level: 1 })).toBeVisible()
+    await expect(canvasElement.querySelector('[data-account-read="loading"]')).not.toBeNull()
+  },
+}
+
+const LONG_PRODUCT = 'The Paddock Heavyweight Organic Cotton Long-Sleeved Embroidered Anniversary T-Shirt (Limited Edition, Charcoal)'
+const LONG_PRODUCT_ORDER: OrderViewOutput = WEBSITE_ORDER.order
+  ? { ...WEBSITE_ORDER, order: { ...WEBSITE_ORDER.order, products: WEBSITE_ORDER.order.products.map((product) => ({ ...product, name: LONG_PRODUCT })) } }
+  : WEBSITE_ORDER
+
+/** Not drawn: a product with a long name. Its card keeps to the page: nothing scrolls sideways. */
+const longProduct = (device: 'mobile' | 'w320'): Pick<Story, 'args' | 'parameters' | 'globals' | 'play'> => ({
+  ...shown('/account/orders/order-10482', page(LONG_PRODUCT_ORDER), device),
+  play: async ({ canvas, canvasElement }) => {
+    await fontIn(await canvas.findByRole('heading', { level: 1, name: 'Order number: PAD-10482' }))
+    await expect(canvas.getAllByText(LONG_PRODUCT, { exact: false }).length).toBeGreaterThan(0)
+    await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
+    for (const card of purchaseCards(canvasElement)) await expect(card.scrollWidth).toBe(card.clientWidth)
+  },
+})
+
+export const LongProductMobile: Story = { name: 'Order, a long product name, on a phone (not drawn) (W92z2)', ...longProduct('mobile') }
+export const LongProductNarrow: Story = { name: 'Order, a long product name, at 320 (not drawn) (W92z2)', ...longProduct('w320') }

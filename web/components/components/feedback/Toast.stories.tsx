@@ -1,11 +1,11 @@
 import { icons } from '@/components/brand/art/icons'
-import { fontOf } from '@/components/ui/story-kit'
+import { fontOf, heardNow, toastSaid } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { DURATION_LONG, EASE_SMOOTH_CSS } from '@/lib/motion/tokens'
 
-import { Toast, ToastHost, useToast, type ToastMessage } from './Toast'
+import { Toast, TOAST_MS, ToastHost, useToast, type ToastMessage } from './Toast'
 
 // W92e: Figma "Toast" (04 Components > Feedback, 1241:27194; each account slice's own words on a phone, 1180:24451) on
 // its own: the account page's column on a desktop (881 wide at 1440) and a phone's whole width (390). W92f (WQ210):
@@ -64,7 +64,8 @@ const GOLD = 'rgb(189, 155, 93)'
 export const Success: Story = {
   play: async (context) => {
     const { toast, text, close } = await drawn(context, 'Details saved')
-    await expect(within(toast).getByRole('status')).toHaveTextContent('Details saved')
+    // W92z2: the drawn toast says nothing to a screen reader by itself (ToastHost's two elements do).
+    await expect(toast.querySelectorAll('[role], [aria-live]')).toHaveLength(0)
     await expect(round(box(toast).height)).toEqual([52])
     await expect(iconOf(toast)).toBe('tick')
     await expect(getComputedStyle(text).color).toBe(getComputedStyle(close).color)
@@ -73,13 +74,13 @@ export const Success: Story = {
   },
 }
 
-/** Type=error (1180:24451's last): the ⓘ, the words in Text/Error, said at once to a screen reader (alert). */
+/** Type=error (1180:24451's last): the ⓘ, the words in Text/Error (said at once to a screen reader by ToastHost: 'On a page, an error'). */
 export const Failed: Story = {
   name: 'Error',
   args: { tone: 'error', words: 'Couldn’t save your changes. Please try again.' },
   play: async (context) => {
     const { toast, text, close } = await drawn(context, 'Couldn’t save your changes. Please try again.')
-    await expect(within(toast).getByRole('alert')).toHaveTextContent('Couldn’t save your changes. Please try again.')
+    await expect(toast.querySelectorAll('[role], [aria-live]')).toHaveLength(0)
     await expect(iconOf(toast)).toBe('info')
     await expect(getComputedStyle(text).color).not.toBe(getComputedStyle(close).color)
   },
@@ -89,14 +90,15 @@ const WAITING = 'Your payment is still being confirmed. We’ll update your book
 
 /**
  * W92lmn2 (WQ249): not good news yet, and nothing gone wrong: a payment still being confirmed. It has Type=error's ⓘ and
- * gold (Figma draws no third Type), and a screen reader is told it in turn (status), not at once as an error is.
+ * gold (Figma draws no third Type), and a screen reader is told it in turn (status), not at once as an error is
+ * ('On a page, info' below).
  */
 export const Info: Story = {
   name: 'Info (not drawn)',
   args: { tone: 'info', words: WAITING },
   play: async (context) => {
     const { toast, text } = await drawn(context, WAITING)
-    await expect(within(toast).getByRole('status')).toHaveTextContent(WAITING)
+    await expect(toast.querySelectorAll('[role], [aria-live]')).toHaveLength(0)
     await expect([iconOf(toast), getComputedStyle(text).color]).toEqual(['info', GOLD])
   },
 }
@@ -168,17 +170,18 @@ const at = async (host: HTMLElement, slide: Slide[], ms: number) => {
 }
 
 /**
- * W92fg-fixes (the W92fg review's S2): the region a screen reader listens to (aria-live polite, as before WQ210) is
- * always exposed, toast or none, so the words that arrive in it are read: never hidden, never aria-hidden, holding the
- * toast that slides; its own place still (only the toast moves); it takes no presses. The toast's words keep their roles
- * (status, or alert for an error).
+ * W92fg-fixes (the W92fg review's S2): the region is always exposed, toast or none: never hidden, never aria-hidden,
+ * holding the toast that slides; its own place still (only the toast moves); it takes no presses. W92z2 (N-screens 5):
+ * what a screen reader listens to is no longer the region itself (it held Close) but the two elements in it, which are
+ * heard the whole time, so the words that arrive in one of them are read.
  */
 const regionExposed = async (canvasElement: HTMLElement) => {
   const region = canvasElement.querySelector('[data-toast-region]') as HTMLElement
   const host = canvasElement.querySelector('[data-toast-host]') as HTMLElement
   const style = getComputedStyle(region)
-  await expect([region.getAttribute('aria-live'), style.visibility, style.display, region.closest('[aria-hidden="true"]'), region.contains(host)]).toEqual([
-    'polite',
+  const said = [...region.querySelectorAll('[data-toast-said]')]
+  await expect([said.map((one) => heardNow(one)), style.visibility, style.display, region.closest('[aria-hidden="true"]'), region.contains(host)]).toEqual([
+    [true, true],
     'visible',
     'block',
     null,
@@ -206,9 +209,9 @@ const slides = (place: { left: number; width: number }): Play => async ({ args, 
   await regionExposed(canvasElement)
   await userEvent.click(canvas.getByRole('button', { name: 'Show the toast' }))
   await expect(host.dataset.toastHost).toBe('in')
-  // Its words arrive in the region that was already exposed, with their role as before.
+  // Its words arrive in an element that was already heard: the one read at once for an error, the one read in turn otherwise.
   await regionExposed(canvasElement)
-  await expect(within(canvasElement.querySelector('[data-toast-region]') as HTMLElement).getByRole(args.tone === 'error' ? 'alert' : 'status')).toHaveTextContent(args.words)
+  await expect(await toastSaid(canvasElement, args.tone === 'error' ? 'alert' : 'status')).toHaveTextContent(args.words)
   // The bag's motion: the long duration and the one curve.
   const style = getComputedStyle(host)
   await expect([style.transitionProperty, style.transitionDuration, style.transitionTimingFunction]).toEqual(['translate', `${DURATION_LONG}s`, EASE_SMOOTH_CSS])
@@ -256,6 +259,125 @@ export const OnAPageOnAPhone: Story = {
   ...onAPage('mobile'),
   args: { tone: 'success', words: 'Booking cancelled. £18.00 added to your store credit' },
   play: slides({ left: 12, width: 390 - 24 }),
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// W92z2 (the W92z audit's N-screens 5): what a toast says to a screen reader, and how long it stays
+
+/** The two elements a screen reader listens to: one read in turn (status), one read at once (alert). */
+const saidOf = (canvasElement: HTMLElement) => {
+  const region = canvasElement.querySelector('[data-toast-region]') as HTMLElement
+  return { region, said: [...region.querySelectorAll<HTMLElement>('[data-toast-said]')] }
+}
+
+/** Everything in the toast's region that a screen reader reads out by itself. */
+const readOutIn = (region: HTMLElement): Element[] => [...region.querySelectorAll('[aria-live], [role="status"], [role="alert"], [role="log"]')]
+
+/**
+ * W92z2 (N-screens 5): one element for the words, with Close outside it. The two a screen reader listens to (in turn,
+ * and at once for an error) are in the page from the start, drawn and empty, and nothing else in the region is read out
+ * by itself: not the region (it held Close, so every toast was read with "Close" on the end), nor the drawn words. A
+ * message's words are put into the one for its tone, and taken out when the toast closes.
+ */
+const saidOnce = (tone: 'status' | 'alert'): Play => async ({ args, canvas, canvasElement }) => {
+  const { region, said } = saidOf(canvasElement)
+  await expect(said.map((one) => [one.dataset.toastSaid, one.getAttribute('aria-live'), one.getAttribute('aria-atomic')])).toEqual([
+    ['status', 'polite', 'true'],
+    ['alert', 'assertive', 'true'],
+  ])
+  await expect(said.map((one) => [heardNow(one), one.textContent])).toEqual([
+    [true, ''],
+    [true, ''],
+  ])
+  await expect([region.hasAttribute('aria-live'), readOutIn(region)]).toEqual([false, said])
+
+  await userEvent.click(canvas.getByRole('button', { name: 'Show the toast' }))
+  // The words, once, in the element for their tone (the same elements as before); the other says nothing.
+  await expect(said.map((one) => (one.dataset.toastSaid === tone ? one.textContent === args.words : one.textContent === ''))).toEqual([true, true])
+  await expect([readOutIn(region), said.every((one) => one.isConnected)]).toEqual([said, true])
+  const toast = region.querySelector('[data-toast]') as HTMLElement
+  const close = within(toast).getByRole('button', { name: 'Close' })
+  await expect(within(toast).getByText(args.words)).toBeVisible()
+  await expect(said.some((one) => one.contains(close) || one.contains(toast))).toBe(false)
+
+  await userEvent.click(close)
+  await expect(said.map((one) => one.textContent)).toEqual(['', ''])
+}
+
+/** A message that isn't an error is read in turn. */
+export const OnAPageSaid: Story = {
+  name: 'On a page: read out once, Close not read with it',
+  ...onAPage('desktop'),
+  play: saidOnce('status'),
+}
+
+/** An error is read at once, and once: its words are in the one element for errors (they were an alert inside a polite region). */
+export const OnAPageSaidError: Story = {
+  name: 'On a page, an error: read out at once, and once',
+  ...onAPage('desktop'),
+  args: { tone: 'error', words: 'Couldn’t save your changes. Please try again.' },
+  play: saidOnce('alert'),
+}
+
+/** `info` (a payment still being confirmed) is read in turn, as good news is: it isn't an error. */
+export const OnAPageSaidInfo: Story = {
+  name: 'On a page, info: read out in turn',
+  ...onAPage('desktop'),
+  args: { tone: 'info', words: WAITING },
+  play: saidOnce('status'),
+}
+
+/** The same message shown again is said again (a second press that fails the same way). */
+export const OnAPageSaidAgain: Story = {
+  name: 'On a page: the same message again is read out again',
+  ...onAPage('desktop'),
+  play: async ({ args, canvas, canvasElement }) => {
+    const [status] = saidOf(canvasElement).said as [HTMLElement]
+    await userEvent.click(canvas.getByRole('button', { name: 'Show the toast' }))
+    await expect(status).toHaveTextContent(args.words)
+    const first = status.firstChild
+    await userEvent.click(canvas.getByRole('button', { name: 'Show the toast' }))
+    await expect(status).toHaveTextContent(args.words)
+    // New words in the page for the second showing (a screen reader reads what is put in, not what stays).
+    await expect(status.firstChild).not.toBe(first)
+  },
+}
+
+const longerThanAToastStays = () => new Promise((later) => setTimeout(later, TOAST_MS + 400))
+
+/**
+ * W92z2 (N-screens 5): shown after a key (the press was made with the keyboard), the toast stays until it is closed: its
+ * Close is the last Tab stop of the page, and couldn't be reached before it went. Still up after the time a toast
+ * stays; Tab reaches Close, and Enter closes it.
+ */
+export const OnAPageKeptForAKeyboard: Story = {
+  name: 'On a page, after a key: kept until it is closed',
+  ...onAPage('desktop'),
+  play: async ({ canvas, canvasElement }) => {
+    const host = canvasElement.querySelector('[data-toast-host]') as HTMLElement
+    canvas.getByRole('button', { name: 'Show the toast' }).focus()
+    await userEvent.keyboard('{Enter}')
+    await expect([document.documentElement.dataset.input, host.dataset.toastHost]).toEqual(['key', 'in'])
+    await longerThanAToastStays()
+    await expect(host.dataset.toastHost).toBe('in')
+    await userEvent.tab()
+    await expect(document.activeElement).toBe(within(host).getByRole('button', { name: 'Close' }))
+    await userEvent.keyboard('{Enter}')
+    await expect(host.dataset.toastHost).toBe('out')
+  },
+}
+
+/** Shown after a mouse or a finger, it still goes by itself, as before. */
+export const OnAPageGoesForAPointer: Story = {
+  name: 'On a page, after a pointer: goes by itself',
+  ...onAPage('desktop'),
+  play: async ({ canvas, canvasElement }) => {
+    const host = canvasElement.querySelector('[data-toast-host]') as HTMLElement
+    await userEvent.click(canvas.getByRole('button', { name: 'Show the toast' }))
+    await expect([document.documentElement.dataset.input, host.dataset.toastHost]).toEqual(['pointer', 'in'])
+    await longerThanAToastStays()
+    await expect(host.dataset.toastHost).toBe('out')
+  },
 }
 
 /**

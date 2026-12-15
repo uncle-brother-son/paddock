@@ -80,7 +80,7 @@ export const AFTER_GUEST: CustomerBookingDetail = {
   people: 3,
   waivers: { signed: 1, of: 3 },
   paid: { money: '33.00', credits: 1 },
-  places: [...UPCOMING_BOOKING.places, { holder: false, name: 'Ann Test', email: 'ann@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: false, guestId: 'guest-20', resendWaiver: true }],
+  places: [...UPCOMING_BOOKING.places, { holder: false, name: 'Ann Test', email: 'ann@gmail.com', price: '15.00', paidBy: 'paid', waiverSigned: false, guestId: 'guest-20', resendWaiver: true, reminderToCome: true }],
   payments: [BOBS_ORDER, { orderId: 'order-11', orderNumber: 'PAD-10520', change: null, amount: '15.00', paidWith: ['card'], card: null, sessionCredits: 0, addOnCredits: 0, addOnsOnly: false }],
   paidInAll: { amount: '33.00', sessionCredits: 1, addOnCredits: 0 },
 }

@@ -1,4 +1,4 @@
-import { fontOf } from '@/components/ui/story-kit'
+import { fontOf, toastSaid } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { ReactNode } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
@@ -421,14 +421,14 @@ export const NothingKept: Story = {
 export const SaveDetails: Story = {
   name: 'Personal info, Save details',
   ...shown(page(DETAILS, { ...NO_WRITES, details: SAVE_DETAILS })),
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement }) => {
     SAVE_DETAILS.mockReset()
     SAVE_DETAILS.mockImplementation(async (_login, _key, input) => ({ kind: 'done', answer: { ...DETAILS, phone: (input.phone ?? '').trim() || null } }))
     const mobile = await canvas.findByRole('textbox', { name: 'Mobile number' })
     await userEvent.clear(mobile)
     await userEvent.type(mobile, '07700 900456 ')
     await userEvent.click(canvas.getByRole('button', { name: 'Save details' }))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Details saved')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Details saved')
     await expect(SAVE_DETAILS).toHaveBeenCalledTimes(1)
     const [login, key, input] = SAVE_DETAILS.mock.calls[0] as Parameters<AccountWrites['details']>
     await expect([login, input]).toEqual(['story-login', { firstName: 'Bob', lastName: 'Test', phone: '07700 900456 ', seen: { firstName: 'Bob', lastName: 'Test', phone: '07700 900123' } }])
@@ -446,7 +446,7 @@ export const SaveDetails: Story = {
 export const SaveDetailsSendsWhatItShowed: Story = {
   name: 'Personal info, Save details sends what the form showed',
   ...shown(page(DETAILS, { ...NO_WRITES, details: SAVE_DETAILS, address: SAVE_ADDRESS })),
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement }) => {
     SAVE_ADDRESS.mockReset()
     SAVE_ADDRESS.mockResolvedValue({ kind: 'done', answer: { ...DETAILS, phone: '07700 900777' } })
     SAVE_DETAILS.mockReset()
@@ -455,7 +455,7 @@ export const SaveDetailsSendsWhatItShowed: Story = {
     const mobile = canvas.getByRole('textbox', { name: 'Mobile number' })
     // Save address answers with the mobile changed elsewhere; the details form still shows the one it showed.
     await userEvent.click(canvas.getByRole('button', { name: 'Save address' }))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Address saved')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Address saved')
     await expect(mobile).toHaveValue('07700 900123')
     await userEvent.clear(first)
     await userEvent.type(first, 'Rob')
@@ -501,11 +501,11 @@ export const SaveDetailsRefused: Story = {
 export const SwitchedOff: Story = {
   name: 'Personal info, switched off',
   ...shown(page(DETAILS, { ...NO_WRITES, address: SAVE_ADDRESS })),
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement }) => {
     SAVE_ADDRESS.mockReset()
     SAVE_ADDRESS.mockResolvedValue(SWITCHED_OFF)
     await userEvent.click(await canvas.findByRole('button', { name: 'Save address' }))
-    await expect(await canvas.findByRole('alert')).toHaveTextContent('Sorry, we can’t make this change online right now. Please try again later.')
+    await expect(await toastSaid(canvasElement, 'alert')).toHaveTextContent('Sorry, we can’t make this change online right now. Please try again later.')
     await expect(canvas.getByRole('textbox', { name: 'Address' })).toHaveValue('12 Market Street')
   },
 }
@@ -546,7 +546,7 @@ export const OnePressAtATime: Story = {
     await expect([canvas.queryByRole('dialog'), getComputedStyle(emailPopup).visibility]).toEqual([null, 'hidden'])
 
     answer({ kind: 'done', answer: DETAILS })
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Details saved')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Details saved')
     await waitFor(() => expect(saveAddress).toBeEnabled())
     await expect(remove).toBeEnabled()
     await expect(email).not.toHaveAttribute('aria-disabled')
@@ -559,11 +559,11 @@ export const OnePressAtATime: Story = {
 export const RemoveAddress: Story = {
   name: 'Personal info, Remove address',
   ...shown(page(DETAILS, { ...NO_WRITES, address: SAVE_ADDRESS })),
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement }) => {
     SAVE_ADDRESS.mockReset()
     SAVE_ADDRESS.mockResolvedValue({ kind: 'done', answer: { ...DETAILS, address: null } })
     await userEvent.click(await canvas.findByRole('button', { name: 'Remove' }))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Address removed')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Address removed')
     await expect((SAVE_ADDRESS.mock.calls[0] as Parameters<AccountWrites['address']>)[2]).toEqual({ address: null })
     await expect(canvas.getByRole('textbox', { name: 'Address' })).toHaveValue('')
     await expect(canvas.queryByRole('button', { name: 'Remove' })).toBeNull()
@@ -577,7 +577,7 @@ export const Loading: Story = {
   play: async ({ canvas }) => {
     await expect(await canvas.findByRole('heading', { level: 1, name: 'Personal info' })).toBeVisible()
     // The spinner, and its words for a screen reader.
-    await expect(canvas.getByText('Loading your details')).toBeInTheDocument()
+    await expect(await canvas.findByText('Loading your details')).toBeInTheDocument()
   },
 }
 
@@ -588,3 +588,48 @@ export const Fault: Story = {
     await expect(await canvas.findByRole('button', { name: 'Try again' })).toBeVisible()
   },
 }
+
+/**
+ * W92z2 (the W92z audit's M-a11y 5): Remove pressed by keyboard. The button goes with the address it removed, so the
+ * Delivery address heading takes the focus (by script only): it used to drop to the page.
+ */
+export const RemoveAddressFocus: Story = {
+  name: 'Personal info, Remove address: the focus goes to the Delivery address heading (W92z2)',
+  ...shown(page(DETAILS, { ...NO_WRITES, address: SAVE_ADDRESS })),
+  play: async ({ canvas, canvasElement }) => {
+    SAVE_ADDRESS.mockReset()
+    SAVE_ADDRESS.mockResolvedValue({ kind: 'done', answer: { ...DETAILS, address: null } })
+    const remove = await canvas.findByRole('button', { name: 'Remove' })
+    remove.focus()
+    await userEvent.keyboard('{Enter}')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Address removed')
+    await waitFor(() => expect(document.activeElement).toBe(canvasElement.querySelector('#account-address')))
+  },
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// W92z2 (the W92z audit's N-screens 8): long content
+
+const LONG_DETAILS: CustomerDetailsOutput = {
+  ...DETAILS,
+  firstName: 'Maximilian-Alexander',
+  lastName: 'Featherstonehaugh-Cholmondeley',
+  email: 'maximilian.alexander.featherstonehaugh-cholmondeley@a-very-long-mail-domain-name.example.co.uk',
+  address: { line1: 'Flat 27, The Old Fustian Weaving Mill Apartments, 148-152 Upper Lumbutts Lane', line2: 'Mankinholes with Lumbutts and Harvelin Park', city: 'Llanfairpwllgwyngyllgogerychwyrndrobwll', postcode: 'HX7 6AA' },
+}
+
+/** Not drawn: a long name, email and address. Each field holds its own words; nothing scrolls the page sideways. */
+const longDetails = (device: 'mobile' | 'w320'): Pick<Story, 'args' | 'globals' | 'play'> => ({
+  args: { children: page(LONG_DETAILS) },
+  globals: { viewport: { value: device, isRotated: false } },
+  play: async ({ canvas, canvasElement }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Personal info' })
+    await waitFor(() => expect(canvasElement.querySelector('[data-account-form="address"] input')).not.toBeNull())
+    await expect((canvasElement.querySelector('[data-account-form="address"] input') as HTMLInputElement).value).toBe(LONG_DETAILS.address?.line1)
+    await expect(canvasElement).toHaveTextContent(LONG_DETAILS.email)
+    await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
+  },
+})
+
+export const LongDetailsMobile: Story = { name: 'Personal info, a long name, email and address, on a phone (not drawn) (W92z2)', ...longDetails('mobile') }
+export const LongDetailsNarrow: Story = { name: 'Personal info, a long name, email and address, at 320 (not drawn) (W92z2)', ...longDetails('w320') }

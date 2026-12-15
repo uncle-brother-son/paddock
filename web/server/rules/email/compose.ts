@@ -37,6 +37,8 @@
 //    account_closed: the account is closed, with the pass sessions lost, to the address the account had (both kept on the
 //    row); data_export (WQ244): the copy of their data, two files made now from the database (customer/data-export.ts).
 //    Nothing goes to the address a closed record is left with (`TO_NOBODY`).
+//  - W92z2 (N-emails 5): booking_guest_removed / event_places_removed: the booker told who the desk took off their
+//    booking (a guest; some of an event booking's places) and what came back, whatever has happened to it since.
 // A link's token is signed as at the row's own time, so every try makes the same email (Resend's key refuses a
 // different one for the same key: drain.ts).
 // W90b2 (the W90b review's S5; the lead's call): a link's token goes after `#`, never in the path or the query:
@@ -65,8 +67,8 @@ import { calendarFacts, calendarRevisionSql, eventRevisionSql, readOrderView } f
 import { londonIso } from '@/server/rules/shop/events'
 import { LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
 import { readWaiverView } from '@/server/rules/waivers/guest-waiver'
-import { icsCancelFile, icsFile, icsFileName, type CalendarFacts } from '@/lib/calendar/ics'
-import { dayMonthLine, londonDay, whenLine, yearDayLine } from '@/lib/dates'
+import { icsCancelFile, icsFile, icsFileName, placeCalendarFacts, type CalendarFacts } from '@/lib/calendar/ics'
+import { dayMonthLine, inLondon, londonDay, whenLine, yearDayLine } from '@/lib/dates'
 import { DataFile } from '@/lib/email/data-file'
 import { GenericEmail, type GenericEmailProps } from '@/lib/email/generic-email'
 import { OrderConfirmationEmail, ORDER_CONFIRMATION_WORDS, type CardRow, type OrderConfirmationProps, type PurchaseCard } from '@/lib/email/order-confirmation'
@@ -77,8 +79,10 @@ import { pounds } from '@/lib/shop/money'
 import type { CancelledFacts } from './cancel-emails'
 import type { MovedFacts } from './change-emails'
 import { closeCodeOf } from './close-emails'
+import { maskedAddress } from './masked-address'
 import type { OutboxRow } from './outbox'
-import { START_KEY_SQL } from './reminders'
+import { OWN_REMINDERS_OFF, START_KEY_SQL } from './reminders'
+import { MOVE_CLAIM_OPEN } from './sql'
 import { NO_PICTURES, readEmailPictures, type EmailPicture, type PictureAnswer, type PictureAsk, type PictureFetch, type SanityPlace } from './pictures'
 
 /** What the emails need from outside the database: the site's address for links and pictures, and the Worker's settings. */
@@ -212,6 +216,19 @@ export const GENERIC_WORDS = {
     button: 'Book a session',
   },
   /**
+   * W92z2 (N-emails 5; Wayne, 14 Dec): the booker told when the desk takes a guest off their session booking, or some of
+   * their event booking's places (all of them is a cancel, with its own email). Drafts for Wayne (neither is drawn): who
+   * was taken off, the session or event, and what came back, said as a cancel's email says it (`cancelled`).
+   */
+  takenOff: {
+    guestSubject: 'A guest has been taken off your booking',
+    guestTitle: 'A guest has been taken off your booking',
+    guestIntro: (name: string) => `Hi ${name}, our team has taken a guest off your booking at the Paddock.`,
+    placesSubject: (count: number) => (count === 1 ? 'A place has been taken off your event booking' : 'Places have been taken off your event booking'),
+    placesIntro: (name: string, count: number) => `Hi ${name}, our team has taken ${count === 1 ? 'a place' : `${count} places`} off your event booking at the Paddock.`,
+    who: 'Taken off:',
+  },
+  /**
    * W92g: a customer's own Cancel membership and Keep my membership (drafts for Wayne: no membership email is drawn). The
    * day it ends and the payments left are said as the Cancel membership popup says them (Figma 1170:12354; the lead's
    * G20 sentence for the payments), the day being the first day it no longer covers, as the popup's.
@@ -260,6 +277,15 @@ export const GENERIC_WORDS = {
     guestSubject: 'Your session at The Paddock has moved',
     guestTitle: 'Your session has moved',
     guestIntro: (guest: string, bookedBy: string) => `Hi ${guest}, ${bookedBy} has moved the booking, so your session is at a new time.`,
+    /** W92z2 (N-emails 1): a move made at the desk, where the booker moved nothing. Draft for Wayne. */
+    guestIntroDesk: (guest: string, bookedBy: string) => `Hi ${guest}, the booking ${bookedBy} made has moved to a new time.`,
+    /**
+     * W92z2 (M-two-moves): moved and moved back before any email went, with money paid or given back on the way: the
+     * customer is told the money, and that the time is the one they knew. Drafts for Wayne.
+     */
+    backSubject: 'Your booking was moved and moved back',
+    backTitle: 'Your booking was moved and moved back',
+    backIntro: (name: string) => `Hi ${name}, your booking at the Paddock was moved and then moved back, so it is at the time it was before.`,
     newTime: 'Your new time:',
     oldTime: 'It was:',
     whatYouPaid: 'What you paid:',
@@ -276,6 +302,15 @@ export const GENERIC_WORDS = {
     guestSubject: 'Your event at The Paddock has moved',
     guestTitle: 'Your event has moved',
     guestIntro: (guest: string, bookedBy: string) => `Hi ${guest}, the event ${bookedBy} booked you on has moved to a new time.`,
+    /**
+     * W92z2 (M-end-only): the finishing time alone changed, and the start is the one they knew: said as that, with the
+     * end shown on both lines. Drafts for Wayne.
+     */
+    endSubject: 'Your event’s finishing time has changed',
+    endTitle: 'Your event’s finishing time has changed',
+    endIntro: (name: string) => `Hi ${name}, the finishing time of your event at the Paddock has changed. It starts at the same time as before.`,
+    endGuestSubject: 'Your event at The Paddock has a new finishing time',
+    endGuestIntro: (guest: string, bookedBy: string) => `Hi ${guest}, the finishing time of the event ${bookedBy} booked you on has changed. It starts at the same time as before.`,
   },
   /** W92lmn (WQ247, whose words the subject is): a Payment needed booking its customer paid for online. Draft for Wayne. */
   bookingConfirmed: {
@@ -456,6 +491,16 @@ export function confirmationPictureAsk(order: OrderView): PictureAsk {
 const GIFT_CARD_TITLE = 'Gift Card'
 
 /** The order confirmation's props from the order read: words only, no sums (the read's are Postgres's). */
+/**
+ * A digital gift card's "Sent to" line: the recipient's address, or the buyer's own. W92z2 (the W92z audit's
+ * N-closed-order-link made the order's customer address null once their account is closed): with no address to name,
+ * the line is left out, never "Sent to null".
+ */
+function sentToLines(card: OrderView['giftCards'][number], buyer: string | null): Array<{ text: string }> {
+  const email = card.recipientEmail ?? buyer
+  return email === null ? [] : [{ text: CARD_WORDS.sentTo(card.recipientEmail ? card.recipientName : null, email, card.withMessage) }]
+}
+
 export function orderConfirmationProps(
   order: OrderView,
   head: { orderNumber: string },
@@ -544,7 +589,7 @@ export function orderConfirmationProps(
       tag: g.format === 'digital' ? CARD_WORDS.sent : CARD_WORDS.preparing,
       rows: [{ name: g.format === 'digital' ? CARD_WORDS.digital : CARD_WORDS.physical, value: pounds(g.amount) }],
       // Where it went, never its code (L12).
-      lines: g.format === 'digital' ? [{ text: CARD_WORDS.sentTo(g.recipientEmail ? g.recipientName : null, g.recipientEmail ?? order.customer.email, g.withMessage) }] : deliveryLines(order.delivery),
+      lines: g.format === 'digital' ? sentToLines(g, order.customer.email) : deliveryLines(order.delivery),
     })),
   ]
   const totals = order.totals
@@ -658,6 +703,14 @@ const cancelCalendar = (facts: CalendarFacts | null, upcoming: boolean, stampedA
   const content = facts && upcoming ? icsCancelFile(facts, { location: CLUB_ADDRESS, stampedAt }) : null
   return facts && content ? [{ filename: icsFileName(facts.title), content, contentType: 'text/calendar; charset=utf-8; method=CANCEL' }] : []
 }
+
+/**
+ * W92z2 (the W92z audit's M-cal-uid): whose calendar entry an email's file is. A guest's or an attendee's email
+ * (`placeId`: the place the row is about) carries their own place's UID (lib/calendar/ics.ts, placeCalendarFacts), the
+ * one their waiver page and signed copy gave them (waivers/guest-waiver.ts); the booker's keeps the booking's. So the
+ * cancel a guest taken off is sent can't take the entry of anyone else on the booking, whatever address they share.
+ */
+const entryOf = (facts: CalendarFacts, placeId: string | null): CalendarFacts => (placeId ? placeCalendarFacts(facts, placeId) : facts)
 
 /** The pictures an email asks for, as the config says to read them: best-effort, never an error (pictures.ts). */
 const picturesFor = (config: EmailConfig, ask: PictureAsk): Promise<PictureAnswer> =>
@@ -853,7 +906,8 @@ async function staffNewOrder(db: Queryable, row: OutboxRow, config: EmailConfig)
     site: config.site,
     preview: words.intro(read.orderNumber, name),
     title: words.title,
-    paragraphs: [words.intro(read.orderNumber, `${name} (${order.customer.email})`)],
+    // W92z2: the order's customer address is null once their account is closed (N-closed-order-link): the name alone then.
+    paragraphs: [words.intro(read.orderNumber, order.customer.email ? `${name} (${order.customer.email})` : name)],
     sections: [
       { label: words.toFulfil, lines: things },
       {
@@ -957,6 +1011,9 @@ SELECT ea.name, (ea.cancelled_at IS NOT NULL) AS cancelled, (eb.status <> 'cance
  * W92q (WQ262): a session guest taken off the booking (Remove Guest): their place's row is gone, so the booking is the
  * row's `details.removed.booking` (`$1`) and their name is kept there too. Still taken off while no place has the
  * row's id (`$2`) again; the booking's session as it is now, and its calendar file's UID and revision, as a cancel's.
+ * W92z2 (N-emails 2): the session is the one they were taken off (`$3`, the row's `details.removed.session`), wherever the
+ * booking has moved to since: its name, its time, and the times their cancel file takes out of their calendar. A row
+ * written before the session was kept (`$3` null) reads the booking's session as it is, as before.
  */
 const REMOVED_GUEST_SQL = `
 SELECT NOT EXISTS (SELECT 1 FROM booking_guests bg WHERE bg.id = $2::uuid) AS cancelled, true AS taken_off,
@@ -965,7 +1022,7 @@ SELECT NOT EXISTS (SELECT 1 FROM booking_guests bg WHERE bg.id = $2::uuid) AS ca
        ${SESSION_CALENDAR_FIELDS}
   FROM bookings b
   JOIN customers c ON c.id = b.customer_id
-  JOIN sessions s ON s.id = b.session_id
+  JOIN sessions s ON s.id = COALESCE($3::uuid, b.session_id)
   JOIN service_types st ON st.id = s.service_type_id
  WHERE b.id = $1::uuid`
 
@@ -988,9 +1045,12 @@ interface CancelledBookingRow extends CancelledCalendarRow {
   party_size: number | null
 }
 
-/** W92p (item 3): the file a cancel email attaches, as the booking stood when it was cancelled. */
-const cancelledCalendar = (row: CancelledCalendarRow, event: boolean, stampedAt: string): Attachment[] =>
-  cancelCalendar(row.starts_at ? calendarFacts(event ? 'event' : 'booking', row.calendar_id, row.title, row.starts_at, row.ends_at, row.revision) : null, row.upcoming, stampedAt)
+/**
+ * W92p (item 3): the file a cancel email attaches, as the booking stood when it was cancelled. W92z2 (M-cal-uid): a
+ * guest's (`placeId`) takes off their own place's entry and no other.
+ */
+const cancelledCalendar = (row: CancelledCalendarRow, event: boolean, stampedAt: string, placeId: string | null = null): Attachment[] =>
+  cancelCalendar(row.starts_at ? entryOf(calendarFacts(event ? 'event' : 'booking', row.calendar_id, row.title, row.starts_at, row.ends_at, row.revision), placeId) : null, row.upcoming, stampedAt)
 
 /**
  * The customer's email after their own cancel online: the session (or event), when, how many, and what came back.
@@ -1058,7 +1118,7 @@ async function cancelledPlace(db: Queryable, row: OutboxRow, subjectId: string):
   const removed = row.details.removed
   if (row.details.row === 'attendee') return (await db.query<CancelledPlaceRow>(CANCELLED_ATTENDEE_SQL, [subjectId]))[0]
   if (!removed) return (await db.query<CancelledPlaceRow>(CANCELLED_GUEST_SQL, [subjectId]))[0]
-  const [place] = await db.query<CancelledPlaceRow>(REMOVED_GUEST_SQL, [removed.booking, subjectId])
+  const [place] = await db.query<CancelledPlaceRow>(REMOVED_GUEST_SQL, [removed.booking, subjectId, removed.session ?? null])
   return place ? { ...place, name: removed.name } : undefined
 }
 
@@ -1079,7 +1139,77 @@ async function guestBookingCancelled(db: Queryable, row: OutboxRow, config: Emai
     sections: [{ label: event ? words.yourEvent : words.yourSession, ...sessionName(place.title), lines: [momentLine(place.starts_at, place.minutes)].filter((line) => line !== '') }],
     button: { label: words.button, href: `${config.site}/book` },
   }
-  return { kind: 'email', email: { to: row.recipient, subject: words.guestSubject, ...(await rendered(createElement(GenericEmail, props))), attachments: cancelledCalendar(place, event, row.created_at) } }
+  return { kind: 'email', email: { to: row.recipient, subject: words.guestSubject, ...(await rendered(createElement(GenericEmail, props))), attachments: cancelledCalendar(place, event, row.created_at, row.subject_id) } }
+}
+
+// --- W92z2 (N-emails 5): the booker told what the desk took off their booking
+
+/**
+ * The booking a `booking_guest_removed` row is about: whether it is cancelled by now, the customer's first name, and the
+ * session the guest was taken off (`$2`, the row's `details.removed.session`), wherever the booking has moved to since.
+ */
+const GUEST_REMOVED_BOOKING_SQL = `
+SELECT (b.status = 'cancelled') AS cancelled, c.first_name, st.name AS title, ${londonIso('s.start_time')} AS starts_at,
+       (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes
+  FROM bookings b
+  JOIN customers c ON c.id = b.customer_id
+  JOIN sessions s ON s.id = COALESCE($2::uuid, b.session_id)
+  JOIN service_types st ON st.id = s.service_type_id
+ WHERE b.id = $1::uuid`
+
+/** The event booking an `event_places_removed` row is about, with the names on the places that press took (`$2`). */
+const PLACES_REMOVED_BOOKING_SQL = `
+SELECT (eb.status = 'cancelled') AS cancelled, c.first_name, e.name AS title, ${londonIso('e.starts_at')} AS starts_at, NULL::int AS minutes,
+       ARRAY(SELECT ea.name FROM event_attendees ea WHERE ea.event_booking_id = eb.id AND ea.id = ANY($2::uuid[]) ORDER BY ea.created_at, ea.name, ea.id) AS names
+  FROM event_bookings eb
+  JOIN events e ON e.id = eb.event_id
+  JOIN customers c ON c.id = eb.customer_id
+ WHERE eb.id = $1::uuid`
+
+interface TakenOffRow {
+  cancelled: boolean
+  first_name: string | null
+  title: string
+  starts_at: string | null
+  minutes: number | null
+  names?: string[]
+}
+
+/**
+ * W92z2 (N-emails 5): the booker's email after the desk took a guest off their session booking (`event` false) or some
+ * of their event booking's places: who, the session or event, and what came back (the removal's figures, kept on the
+ * row). It says what happened, so it goes whatever has happened since (the booking moved, or cancelled: that has its own
+ * email, with its own money); it has no calendar file, as the booking's time is as it was. "View your booking" only while
+ * there is a booking to open.
+ */
+async function takenOffBooking(db: Queryable, row: OutboxRow, config: EmailConfig, event: boolean): Promise<Composed> {
+  if (!row.subject_id || !row.recipient) return { kind: 'skip', reason: 'no_row' }
+  const removed = row.details.removed
+  const places = row.details.placesRemoved ?? []
+  if (event ? places.length === 0 : !removed) return { kind: 'skip', reason: 'no_row' }
+  const [booking] = event
+    ? await db.query<TakenOffRow>(PLACES_REMOVED_BOOKING_SQL, [row.subject_id, places])
+    : await db.query<TakenOffRow>(GUEST_REMOVED_BOOKING_SQL, [row.subject_id, removed?.session ?? null])
+  if (!booking) return { kind: 'skip', reason: 'booking_gone' }
+  const words = GENERIC_WORDS.takenOff
+  const cancelled = GENERIC_WORDS.cancelled
+  const names = event ? (booking.names ?? []) : removed ? [removed.name] : []
+  const intro = event ? words.placesIntro(greeting(booking.first_name), places.length) : words.guestIntro(greeting(booking.first_name))
+  const subject = event ? words.placesSubject(places.length) : words.guestSubject
+  const back = cameBackLines(row.details.cancel)
+  const props: GenericEmailProps = {
+    site: config.site,
+    preview: intro,
+    title: event ? subject : words.guestTitle,
+    paragraphs: [intro],
+    sections: [
+      ...(names.length > 0 ? [{ label: words.who, lines: names }] : []),
+      { label: event ? cancelled.yourEvent : cancelled.yourSession, ...sessionName(booking.title), lines: [momentLine(booking.starts_at, booking.minutes)].filter((line) => line !== '') },
+      ...(back.length > 0 ? [{ label: cancelled.whatComesBack, lines: back }] : []),
+    ],
+    ...(booking.cancelled ? {} : { button: { label: GENERIC_WORDS.bookingMoved.button, href: `${config.site}/account/${event ? 'events' : 'bookings'}/${row.subject_id}` } }),
+  }
+  return { kind: 'email', email: { to: row.recipient, subject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
 }
 
 // --- W92g: a customer's own Cancel membership and Keep my membership
@@ -1194,19 +1324,28 @@ async function emailChangedNotice(db: Queryable, row: OutboxRow, config: EmailCo
   const [customer] = await db.query<{ first_name: string | null }>('SELECT first_name FROM customers WHERE id = $1::uuid', [row.subject_id])
   if (!customer) return { kind: 'skip', reason: 'no_row' }
   const words = GENERIC_WORDS.emailChanged
-  const intro = words.intro(greeting(customer.first_name), changedTo)
+  // W92z2 (the W92z audit's N-emails 4; Wayne, 14 Dec): the new address masked ("s***@example.com"): the old inbox
+  // can tell it isn't theirs, and never learns the address. The whole one is nowhere in the email.
+  const intro = words.intro(greeting(customer.first_name), maskedAddress(changedTo))
   const props: GenericEmailProps = { site: config.site, preview: intro, title: words.title, paragraphs: [intro, words.fromNowOn, words.notYou], help: false }
   return { kind: 'email', email: { to: row.recipient, subject: words.subject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
 }
 
 // --- W92lmn: a customer's own move, and a Payment needed booking they paid for
 
-/** A changed booking's session, and the one a move took it from (`$2`; nothing of it on a payment's email). */
+/**
+ * A changed booking's session, and the one a move took it from (`$2`; nothing of it on a payment's email). W92z2
+ * (M-two-moves): `move_open`: a move of it is still being paid for (a card's or the reader's payment not yet finished or
+ * undone) or refunded (a cheaper move's card refund not yet recorded): the booking is on that move's session, and that
+ * move has written no email of its own yet.
+ */
 const CHANGED_SESSION_FIELDS = `b.status, b.session_id, st.name AS title, ${londonIso('s.start_time')} AS starts_at,
        (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes, was_st.name AS was_title, ${londonIso('was.start_time')} AS was_at,
        (EXTRACT(EPOCH FROM was.end_time - was.start_time) / 60)::int AS was_minutes,
        b.id AS booking_id, ${londonIso('s.end_time')} AS ends_at, ${calendarRevisionSql('b.id')} AS revision,
-       (s.start_time > ${LONDON_WALL_CLOCK_NOW_SQL}) AS upcoming`
+       (s.start_time > ${LONDON_WALL_CLOCK_NOW_SQL}) AS upcoming,
+       (EXISTS (SELECT 1 FROM pending_reader_payments paying WHERE paying.record_id = b.id AND paying.flow = 'move' AND paying.status = 'pending')
+         OR ${MOVE_CLAIM_OPEN('b.id')}) AS move_open`
 const CHANGED_SESSION_JOINS = `JOIN customers c ON c.id = b.customer_id
   JOIN sessions s ON s.id = b.session_id
   JOIN service_types st ON st.id = s.service_type_id
@@ -1247,6 +1386,66 @@ interface ChangedBookingRow {
   ends_at: string | null
   revision: number
   upcoming: boolean
+  /** W92z2: a move of it is still being paid for or refunded (CHANGED_SESSION_FIELDS). */
+  move_open: boolean
+}
+
+/**
+ * W92z2 (M-two-moves): one person's moved rows (a kind's rows for one booking, one place or one event booking), in the
+ * order their changes were made: by the change's own number (`revision`; a booking's first move and a row written before
+ * it was kept have none, and read first), then as written. `being_sent`: a sender holds it at this moment (outbox.ts,
+ * claimOwedEmail), so whether its email goes isn't known yet.
+ */
+const MOVE_TRAIL_SQL = `
+SELECT o.key, o.details, (o.sent_at IS NOT NULL) AS sent,
+       (o.sent_at IS NULL AND o.skipped_reason IS NULL AND o.given_up_at IS NULL AND o.claimed_until IS NOT NULL AND o.claimed_until > now()) AS being_sent
+  FROM email_outbox o
+ WHERE o.kind = $1::text AND o.subject_id = $2::uuid
+ ORDER BY COALESCE((o.details->'move'->>'revision')::int, (o.details->'eventMove'->>'revision')::int, 0), o.created_at, o.key`
+
+interface MoveTrail {
+  /** A later change has a row of its own: that one says where things are now, and what this one never got to say. */
+  later: boolean
+  /** The earlier rows that never went, back to the last one that did, oldest first: the changes this person was never told. */
+  untold: Array<OutboxRow['details']>
+  /** One of those is with a sender at this moment. */
+  waiting: boolean
+}
+
+/**
+ * W92z2 (M-two-moves): what a moved row finds beside it. A move's email is built from the oldest change not yet emailed
+ * to that person: two moves inside one 5-minute send were told as one move from the middle time, with the first move's
+ * money never said (the W92z audit). A row that ended with nothing sent (moved again, given up on) is still untold; a row
+ * that went ends the walk back: they know that time.
+ */
+async function moveTrail(db: Queryable, row: OutboxRow): Promise<MoveTrail> {
+  const rows = await db.query<{ key: string; details: OutboxRow['details']; sent: boolean; being_sent: boolean }>(MOVE_TRAIL_SQL, [row.kind, row.subject_id])
+  const at = rows.findIndex((one) => one.key === row.key)
+  const untold: Array<OutboxRow['details']> = []
+  let waiting = false
+  for (const one of at < 0 ? [] : rows.slice(0, at).reverse()) {
+    if (one.sent) break
+    waiting ||= one.being_sent
+    untold.unshift(one.details)
+  }
+  return { later: at >= 0 && at < rows.length - 1, untold, waiting }
+}
+
+/** As pence, so a few moves' money adds up exactly. */
+const penceOf = (money: string | undefined): number => Math.round(Number(money ?? '0') * 100) || 0
+
+/**
+ * W92z2 (M-two-moves): the money of the moves a person was never told, the newest last, as one move's: everything paid,
+ * everything given back, and the credit or pass session one of them gave back.
+ */
+function movesTogether(moves: MovedFacts[]): { paid: string; storeCredit: string; card: string; credit: NonNullable<MovedFacts['credit']> | null } {
+  const total = (pick: (move: MovedFacts) => string | undefined): string => (moves.reduce((sum, move) => sum + penceOf(pick(move)), 0) / 100).toFixed(2)
+  return {
+    paid: total((move) => move.paid),
+    storeCredit: total((move) => move.storeCredit),
+    card: total((move) => move.card),
+    credit: moves.find((move) => move.credit)?.credit ?? null,
+  }
 }
 
 /**
@@ -1254,11 +1453,12 @@ interface ChangedBookingRow {
  * come): made by the code Add to calendar uses on the account's pages, from the same facts (orders/order-view.ts,
  * calendarFacts), so it has the booking's own UID, the one the confirmation's file and a guest's waiver page give, and its
  * revision, one more for each move: a calendar takes it as the newer version and moves the entry. Stamped when the email
- * was owed (DTSTAMP), as the confirmation's is.
+ * was owed (DTSTAMP), as the confirmation's is. W92z2 (M-cal-uid): a guest's (`placeId`) is their own place's entry, the
+ * one their waiver page gave them, at the same revision.
  */
-function movedCalendar(booking: ChangedBookingRow, stampedAt: string): Attachment[] {
+function movedCalendar(booking: ChangedBookingRow, stampedAt: string, placeId: string | null = null): Attachment[] {
   if (!booking.upcoming || !booking.starts_at) return []
-  const file = calendarFile(calendarFacts('booking', booking.booking_id, booking.title, booking.starts_at, booking.ends_at, booking.revision), stampedAt)
+  const file = calendarFile(entryOf(calendarFacts('booking', booking.booking_id, booking.title, booking.starts_at, booking.ends_at, booking.revision), placeId), stampedAt)
   return file ? [file] : []
 }
 
@@ -1278,62 +1478,101 @@ function movedSections(booking: ChangedBookingRow): NonNullable<GenericEmailProp
   return [{ label: words.newTime, ...changedSession(booking) }, ...(booking.was_at ? [{ label: words.oldTime, ...wasName, lines: [momentLine(booking.was_at, booking.was_minutes)] }] : [])]
 }
 
-/** Why a move's email is ended with nothing sent: the booking cancelled since, or moved again (that move's own email says where). */
-const movedSince = (booking: ChangedBookingRow, move: MovedFacts): string | null =>
-  booking.status === 'cancelled' ? 'booking_cancelled' : booking.session_id !== move.to ? 'moved_again' : null
+/** Why a moved row waits (kept on the row as its last note, as a membership email's wait is): said so a person reading the outbox can follow it. */
+const LATER_MOVE_OPEN: Composed = { kind: 'wait', why: 'A later move of this booking is still being paid for or refunded: the email waits for how that ends.' }
+const EARLIER_MOVE_BEING_SENT: Composed = { kind: 'wait', why: 'An earlier change’s email is being sent at this moment: this one waits to see whether it went.' }
 
-/** W92lmn: the customer's email after their own move online: the new time, the old one, what they paid or were given back. */
+/**
+ * Why a move's row makes no email now: the booking cancelled since, or moved again (that move's own email says where).
+ * W92z2 (M-two-moves): moved again is a later move's row (which also says what this one never did), or the booking
+ * elsewhere with no move in the way. Elsewhere with a move still being paid for or refunded, the row waits: paid or
+ * recorded, that move writes its own rows and this one ends; undone, the booking is back here and this email is owed.
+ * And it waits while an earlier row is with a sender: sent, they know that time; not, this email says it.
+ */
+function movedSince(booking: ChangedBookingRow, move: MovedFacts, trail: MoveTrail): Composed | null {
+  if (booking.status === 'cancelled') return { kind: 'skip', reason: 'booking_cancelled' }
+  if (trail.later) return { kind: 'skip', reason: 'moved_again' }
+  if (booking.session_id !== move.to) return booking.move_open ? LATER_MOVE_OPEN : { kind: 'skip', reason: 'moved_again' }
+  return trail.waiting ? EARLIER_MOVE_BEING_SENT : null
+}
+
+/** W92z2: the moves a person was never told (the rows that never went), oldest first, then this row's own. */
+const untoldMoves = (trail: MoveTrail, move: MovedFacts): MovedFacts[] => [...trail.untold.flatMap((details) => (details.move ? [details.move] : [])), move]
+
+/**
+ * W92lmn: the customer's email after their own move online: the new time, the old one, what they paid or were given back.
+ * W92z2 (M-two-moves): built from the oldest move they were never emailed about: "It was" is the time they were last
+ * told, and the money is that of every move since. Back at that time with no money moved, nothing is sent
+ * (`moved_back`); back there with money paid or given back on the way, they are told the money in words of its own.
+ */
 async function bookingMoved(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
   const move = row.details.move
   if (!row.subject_id || !row.recipient || !move) return { kind: 'skip', reason: 'no_row' }
-  const [booking] = await db.query<ChangedBookingRow>(CHANGED_BOOKING_SQL, [row.subject_id, move.from])
+  const trail = await moveTrail(db, row)
+  const moves = untoldMoves(trail, move)
+  const told = moves[0]?.from ?? move.from
+  const [booking] = await db.query<ChangedBookingRow>(CHANGED_BOOKING_SQL, [row.subject_id, told])
   if (!booking) return { kind: 'skip', reason: 'booking_gone' }
-  const since = movedSince(booking, move)
-  if (since) return { kind: 'skip', reason: since }
+  const since = movedSince(booking, move, trail)
+  if (since) return since
   const words = GENERIC_WORDS.bookingMoved
-  const intro = words.intro(greeting(booking.name))
-  const paid = move.paid ?? '0.00'
-  const back = cameBackLines({ storeCredit: move.storeCredit ?? '0.00', ...(move.card ? { card: move.card } : {}), credit: move.credit ?? null, addOnCredits: 0 })
+  const money = movesTogether(moves)
+  const back = cameBackLines({ storeCredit: money.storeCredit, ...(someMoney(money.card) ? { card: money.card } : {}), credit: money.credit, addOnCredits: 0 })
+  const movedBack = booking.session_id === told
+  if (movedBack && !someMoney(money.paid) && back.length === 0) return { kind: 'skip', reason: 'moved_back' }
+  const intro = movedBack ? words.backIntro(greeting(booking.name)) : words.intro(greeting(booking.name))
   const props: GenericEmailProps = {
     site: config.site,
     preview: intro,
-    title: words.title,
+    title: movedBack ? words.backTitle : words.title,
     paragraphs: [intro],
     sections: [
-      ...movedSections(booking),
-      ...(someMoney(paid) ? [{ label: words.whatYouPaid, lines: [pounds(paid)] }] : []),
+      ...(movedBack ? [{ label: GENERIC_WORDS.cancelled.yourSession, ...changedSession(booking) }] : movedSections(booking)),
+      ...(someMoney(money.paid) ? [{ label: words.whatYouPaid, lines: [pounds(money.paid)] }] : []),
       ...(back.length > 0 ? [{ label: GENERIC_WORDS.cancelled.whatComesBack, lines: back }] : []),
     ],
     button: { label: words.button, href: `${config.site}/account/bookings/${row.subject_id}` },
   }
-  return { kind: 'email', email: { to: row.recipient, subject: words.subject, ...(await rendered(createElement(GenericEmail, props))), attachments: movedCalendar(booking, row.created_at) } }
+  const subject = movedBack ? words.backSubject : words.subject
+  return { kind: 'email', email: { to: row.recipient, subject, ...(await rendered(createElement(GenericEmail, props))), attachments: movedCalendar(booking, row.created_at) } }
 }
 
-/** W92lmn: a guest told the booking they are on has moved ("Sam has moved the booking"): nothing of the money. */
+/**
+ * W92lmn: a guest told the booking they are on has moved ("Sam has moved the booking"): nothing of the money. W92z2: from
+ * the time they were last told, as the customer's (M-two-moves; back at it, nothing is sent: a guest has no money to be
+ * told); a move made at the desk isn't said to be the booker's (N-emails 1).
+ */
 async function guestBookingMoved(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
   const move = row.details.move
   if (!row.subject_id || !row.recipient || !move) return { kind: 'skip', reason: 'no_row' }
-  const [place] = await db.query<ChangedBookingRow>(MOVED_GUEST_SQL, [row.subject_id, move.from])
+  const trail = await moveTrail(db, row)
+  const told = untoldMoves(trail, move)[0]?.from ?? move.from
+  const [place] = await db.query<ChangedBookingRow>(MOVED_GUEST_SQL, [row.subject_id, told])
   if (!place) return { kind: 'skip', reason: 'place_gone' }
-  const since = movedSince(place, move)
-  if (since) return { kind: 'skip', reason: since }
+  const since = movedSince(place, move, trail)
+  if (since) return since
+  if (place.session_id === told) return { kind: 'skip', reason: 'moved_back' }
   const words = GENERIC_WORDS.bookingMoved
-  const intro = words.guestIntro(greeting(place.name), place.booked_by?.trim() ?? '')
+  const bookedBy = place.booked_by?.trim() ?? ''
+  const intro = row.details.by === 'desk' ? words.guestIntroDesk(greeting(place.name), bookedBy) : words.guestIntro(greeting(place.name), bookedBy)
   const props: GenericEmailProps = { site: config.site, preview: intro, title: words.guestTitle, paragraphs: [intro], sections: movedSections(place) }
-  return { kind: 'email', email: { to: row.recipient, subject: words.guestSubject, ...(await rendered(createElement(GenericEmail, props))), attachments: movedCalendar(place, row.created_at) } }
+  return { kind: 'email', email: { to: row.recipient, subject: words.guestSubject, ...(await rendered(createElement(GenericEmail, props))), attachments: movedCalendar(place, row.created_at, row.subject_id) } }
 }
 
 // --- W92p (item 4): an event whose start or end staff changed
 
 /**
  * The event booking (or an attendee's place on it) an `event_moved` row is about, as it is now. `$1`: the event booking
- * (`booking`) or the place (`attendee`); `$2`: the start it had (the row's `was`), shown as London's time.
+ * (`booking`) or the place (`attendee`); `$2`: the start it had (the row's `was`), shown as London's time. W92z2: `$3`:
+ * the end it had (`wasEnd`), the same; and whether the start and the end are now the ones it had then.
  */
 const movedEventSql = (of: 'booking' | 'attendee'): string => `
 SELECT ${of === 'booking' ? 'c.first_name' : 'ea.name'} AS name, btrim(c.first_name || ' ' || c.last_name) AS booked_by,
        ${of === 'booking' ? 'eb.places' : 'NULL::int'} AS places,
        (eb.status <> 'confirmed' ${of === 'attendee' ? 'OR ea.cancelled_at IS NOT NULL' : ''} OR e.cancelled_at IS NOT NULL) AS cancelled,
-       e.name AS title, ${londonIso('e.starts_at')} AS starts_at, ${londonIso('$2::timestamptz')} AS was_at, ${EVENT_CALENDAR_FIELDS}
+       e.name AS title, ${londonIso('e.starts_at')} AS starts_at, ${londonIso('$2::timestamptz')} AS was_at, ${londonIso('$3::timestamptz')} AS was_ends_at,
+       (e.starts_at IS NOT DISTINCT FROM $2::timestamptz) AS start_as_told, (e.ends_at IS NOT DISTINCT FROM $3::timestamptz) AS end_as_told,
+       ${EVENT_CALENDAR_FIELDS}
   FROM ${of === 'booking' ? 'event_bookings eb' : 'event_attendees ea JOIN event_bookings eb ON eb.id = ea.event_booking_id'}
   JOIN events e ON e.id = eb.event_id
   JOIN customers c ON c.id = eb.customer_id
@@ -1348,6 +1587,22 @@ interface MovedEventRow extends CancelledCalendarRow {
   places: number | null
   cancelled: boolean
   was_at: string | null
+  /** W92z2: the end it had, and whether its start and its end are now what they were then (movedEventSql). */
+  was_ends_at: string | null
+  start_as_told: boolean
+  end_as_told: boolean
+}
+
+/**
+ * W92z2 (M-end-only): an event's time with its end, for a change of the finishing time alone: "19:00 - 21:30 - Tuesday
+ * 1 December". With no end, the start as every email says it; an end on another day says its own day ("23:00 - Tuesday
+ * 1 December to 01:00 - Wednesday 2 December").
+ */
+function spanLine(startsAt: string, endsAt: string | null): string {
+  const [from, to] = [inLondon(startsAt), endsAt ? inLondon(endsAt) : null]
+  if (!from || !to) return whenLine(startsAt)
+  const sameDay = from.day === to.day && from.month === to.month && from.year === to.year
+  return sameDay ? `${from.time} - ${to.time} - ${from.weekday} ${from.day} ${from.month}` : `${whenLine(startsAt)} to ${whenLine(endsAt ?? '')}`
 }
 
 /**
@@ -1355,31 +1610,46 @@ interface MovedEventRow extends CancelledCalendarRow {
  * from GENERIC_WORDS.bookingMoved, drafts for Wayne), nothing of the money (the price stays as it was), with the event's
  * calendar file at its new revision. Ended with nothing sent when the place or the event is cancelled since, when its time
  * changed again (that change's own email says where), or when it has started.
+ * W92z2 (M-two-moves): "It was" is the time this person was last told: the one before the oldest change they were never
+ * emailed about (moveTrail). Back at that time, start and end, nothing is sent (`moved_back`: staff correcting a slip).
+ * (M-end-only) The start as they knew it and only the end different: said as a new finishing time, with the end shown on
+ * both lines; the file goes as for any change. A row written before the end was kept keeps the words it had.
  */
 async function eventMoved(db: Queryable, row: OutboxRow, config: EmailConfig, attendee: boolean): Promise<Composed> {
   const move = row.details.eventMove
   if (!row.subject_id || !row.recipient || !move) return { kind: 'skip', reason: 'no_row' }
-  const [event] = await db.query<MovedEventRow>(attendee ? MOVED_ATTENDEE_SQL : MOVED_EVENT_BOOKING_SQL, [row.subject_id, move.was])
+  const trail = await moveTrail(db, row)
+  const told = trail.untold.find((details) => details.eventMove)?.eventMove ?? move
+  const endKnown = told.wasEnd !== undefined
+  const [event] = await db.query<MovedEventRow>(attendee ? MOVED_ATTENDEE_SQL : MOVED_EVENT_BOOKING_SQL, [row.subject_id, told.was, told.wasEnd ?? null])
   if (!event) return { kind: 'skip', reason: attendee ? 'place_gone' : 'booking_gone' }
   if (event.cancelled) return { kind: 'skip', reason: 'booking_cancelled' }
   if (event.revision !== move.revision) return { kind: 'skip', reason: 'moved_again' }
   if (!event.upcoming || !event.starts_at) return { kind: 'skip', reason: 'event_started' }
+  if (trail.waiting) return EARLIER_MOVE_BEING_SENT
+  const endOnly = endKnown && event.start_as_told
+  if (endOnly && event.end_as_told) return { kind: 'skip', reason: 'moved_back' }
   const words = GENERIC_WORDS.eventMoved
-  const intro = attendee ? words.guestIntro(greeting(event.name), event.booked_by?.trim() ?? '') : words.intro(greeting(event.name))
+  const [guest, bookedBy] = [greeting(event.name), event.booked_by?.trim() ?? '']
+  const intro = attendee ? (endOnly ? words.endGuestIntro(guest, bookedBy) : words.guestIntro(guest, bookedBy)) : endOnly ? words.endIntro(guest) : words.intro(guest)
   const moved = GENERIC_WORDS.bookingMoved
+  const nowLine = endOnly ? spanLine(event.starts_at, event.ends_at) : momentLine(event.starts_at, null)
+  const wasLine = event.was_at ? (endOnly ? spanLine(event.was_at, event.was_ends_at) : momentLine(event.was_at, null)) : null
   const props: GenericEmailProps = {
     site: config.site,
     preview: intro,
-    title: attendee ? words.guestTitle : words.title,
+    title: endOnly ? words.endTitle : attendee ? words.guestTitle : words.title,
     paragraphs: [intro],
     sections: [
-      { label: moved.newTime, ...sessionName(event.title), lines: [momentLine(event.starts_at, null), ...(event.places ? [CARD_WORDS.people(event.places)] : [])].filter((line) => line !== '') },
-      ...(event.was_at ? [{ label: moved.oldTime, lines: [momentLine(event.was_at, null)] }] : []),
+      { label: moved.newTime, ...sessionName(event.title), lines: [nowLine, ...(event.places ? [CARD_WORDS.people(event.places)] : [])].filter((line) => line !== '') },
+      ...(wasLine ? [{ label: moved.oldTime, lines: [wasLine] }] : []),
     ],
     ...(attendee ? {} : { button: { label: moved.button, href: `${config.site}/account/events/${row.subject_id}` } }),
   }
-  const file = calendarFile(calendarFacts('event', event.calendar_id, event.title, event.starts_at, event.ends_at, event.revision), row.created_at)
-  return { kind: 'email', email: { to: row.recipient, subject: attendee ? words.guestSubject : words.subject, ...(await rendered(createElement(GenericEmail, props))), attachments: file ? [file] : [] } }
+  const subject = endOnly ? (attendee ? words.endGuestSubject : words.endSubject) : attendee ? words.guestSubject : words.subject
+  // W92z2 (M-cal-uid): an attendee's file is their own place's entry; the booker's, the event booking's.
+  const file = calendarFile(entryOf(calendarFacts('event', event.calendar_id, event.title, event.starts_at, event.ends_at, event.revision), attendee ? row.subject_id : null), row.created_at)
+  return { kind: 'email', email: { to: row.recipient, subject, ...(await rendered(createElement(GenericEmail, props))), attachments: file ? [file] : [] } }
 }
 
 // --- W92p (item 1, WQ261): the booking reminder, 24 hours before (email/reminders.ts writes them)
@@ -1408,7 +1678,7 @@ const REMINDER_EVENT_JOINS = `JOIN events e ON e.id = eb.event_id
 const REMINDER_BOOKING_SQL = `
 SELECT c.first_name AS name, b.party_size AS people, own.id AS own_id, (own.id IS NOT NULL AND own.waiver_accepted IS NOT TRUE) AS own_unsigned,
        (SELECT count(*) FROM booking_guests g WHERE g.booking_id = b.id AND g.guest_type <> 'account_holder' AND g.waiver_accepted IS NOT TRUE)::int AS guests_unsigned,
-       false AS opted_out, ${REMINDER_SESSION_FIELDS}
+       false AS opted_out, false AS own_reminders_off, ${REMINDER_SESSION_FIELDS}
   FROM bookings b
   ${REMINDER_SESSION_JOINS}
   LEFT JOIN LATERAL (SELECT bg.id, bg.waiver_accepted FROM booking_guests bg WHERE bg.booking_id = b.id AND bg.guest_type = 'account_holder' ORDER BY bg.created_at, bg.id LIMIT 1) own ON true
@@ -1416,16 +1686,20 @@ SELECT c.first_name AS name, b.party_size AS people, own.id AS own_id, (own.id I
 const REMINDER_EVENT_BOOKING_SQL = `
 SELECT c.first_name AS name, eb.places AS people, own.id AS own_id, COALESCE(own.unsigned, false) AS own_unsigned,
        (SELECT count(*) FROM event_attendees ea WHERE ea.event_booking_id = eb.id AND ea.attendee_type <> 'account_holder' AND ea.cancelled_at IS NULL AND ${ATTENDEE_UNSIGNED_SQL})::int AS guests_unsigned,
-       false AS opted_out, ${reminderEventFields('')}
+       false AS opted_out, false AS own_reminders_off, ${reminderEventFields('')}
   FROM event_bookings eb
   ${REMINDER_EVENT_JOINS}
   LEFT JOIN LATERAL (SELECT ea.id, ${ATTENDEE_UNSIGNED_SQL} AS unsigned FROM event_attendees ea
                       WHERE ea.event_booking_id = eb.id AND ea.attendee_type = 'account_holder' AND ea.cancelled_at IS NULL ORDER BY ea.created_at, ea.id LIMIT 1) own ON true
  WHERE eb.id = $1::uuid`
-/** A guest's: their own place and its waiver, and whether their address has asked for no reminders since. `$1`: the place. */
+/**
+ * A guest's: their own place and its waiver, and whether their address has asked for no reminders since. `$1`: the place.
+ * W92z2 (N-emails 6): and whether that address is an open account's own with its Booking reminders tick off now.
+ */
 const REMINDER_GUEST_SQL = `
 SELECT bg.guest_name AS name, NULL::int AS people, bg.id AS own_id, (bg.waiver_accepted IS NOT TRUE) AS own_unsigned, 0 AS guests_unsigned,
-       EXISTS (SELECT 1 FROM reminder_opt_outs o WHERE o.email = lower(btrim(bg.guest_email))) AS opted_out, ${REMINDER_SESSION_FIELDS}
+       EXISTS (SELECT 1 FROM reminder_opt_outs o WHERE o.email = lower(btrim(bg.guest_email))) AS opted_out,
+       ${OWN_REMINDERS_OFF('bg.guest_email')} AS own_reminders_off, ${REMINDER_SESSION_FIELDS}
   FROM booking_guests bg
   JOIN bookings b ON b.id = bg.booking_id
   ${REMINDER_SESSION_JOINS}
@@ -1433,6 +1707,7 @@ SELECT bg.guest_name AS name, NULL::int AS people, bg.id AS own_id, (bg.waiver_a
 const REMINDER_ATTENDEE_SQL = `
 SELECT ea.name, NULL::int AS people, ea.id AS own_id, ${ATTENDEE_UNSIGNED_SQL} AS own_unsigned, 0 AS guests_unsigned,
        EXISTS (SELECT 1 FROM reminder_opt_outs o WHERE o.email = lower(btrim(ea.email))) AS opted_out,
+       ${OWN_REMINDERS_OFF('ea.email')} AS own_reminders_off,
        ${reminderEventFields(' AND ea.cancelled_at IS NULL')}
   FROM event_attendees ea
   JOIN event_bookings eb ON eb.id = ea.event_booking_id
@@ -1446,6 +1721,8 @@ interface ReminderRow extends CancelledCalendarRow {
   own_unsigned: boolean
   guests_unsigned: number
   opted_out: boolean
+  /** W92z2 (N-emails 6): a guest's address is an open account's own, with its Booking reminders tick off (never the booker's row). */
+  own_reminders_off: boolean
   confirmed: boolean
   minutes: number | null
   start_key: string
@@ -1473,6 +1750,8 @@ async function reminder(db: Queryable, row: OutboxRow, config: EmailConfig, gues
   if (found.closed) return { kind: 'skip', reason: 'account_closed' }
   if (!guest && !found.booking_reminders) return { kind: 'skip', reason: 'reminders_off' }
   if (guest && found.opted_out) return { kind: 'skip', reason: 'opted_out' }
+  // W92z2 (N-emails 6; Wayne, 14 Dec): a guest who has an account with Booking reminders off gets none as a guest either.
+  if (guest && found.own_reminders_off) return { kind: 'skip', reason: 'reminders_off' }
   if (!config.linkSecret) return linkMissing
   const words = REMINDER_EMAIL_WORDS
   const kind = event ? 'event' : 'session'
@@ -1493,7 +1772,8 @@ async function reminder(db: Queryable, row: OutboxRow, config: EmailConfig, gues
     button,
     stopUrl: guest ? `${config.site}/reminders/stop#${await signRemindersLinkWith(placeKind, row.subject_id, config.linkSecret, at)}` : null,
   }
-  const file = calendarFile(calendarFacts(event ? 'event' : 'booking', found.calendar_id, found.title, found.starts_at, found.ends_at, found.revision), row.created_at)
+  // W92z2 (M-cal-uid): a guest's file is their own place's entry; the booker's, the booking's.
+  const file = calendarFile(entryOf(calendarFacts(event ? 'event' : 'booking', found.calendar_id, found.title, found.starts_at, found.ends_at, found.revision), guest ? row.subject_id : null), row.created_at)
   return { kind: 'email', email: { to: row.recipient, subject: words.subject(kind), ...(await rendered(createElement(ReminderEmail, props))), attachments: file ? [file] : [] } }
 }
 
@@ -1691,5 +1971,9 @@ async function madeEmail(db: Queryable, row: OutboxRow, config: EmailConfig): Pr
       return accountClosed(db, row, config)
     case 'data_export':
       return dataExport(db, row, config)
+    case 'booking_guest_removed':
+      return takenOffBooking(db, row, config, false)
+    case 'event_places_removed':
+      return takenOffBooking(db, row, config, true)
   }
 }

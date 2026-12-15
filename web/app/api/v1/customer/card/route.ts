@@ -26,6 +26,10 @@ import { createStripeClient, ORDER_STRIPE_LIMITS } from '@/server/stripe/client'
  * address, server/http/rate-limit.ts), in the gate after the switch: past it, RATE_LIMITED (`too_many_tries`) with
  * nothing read from Stripe, nothing saved and the key unused. Its own count, not the card-save's or the payment's, so a
  * card Stripe has just confirmed is never left unsaved because of the presses before it.
+ *
+ * W92z2 (the W92z audit's N-routes 1): only a card-save POST card/setup made for this customer (its record, an audit row)
+ * is read from Stripe at all. Any other id (another customer's, the desk's, one made up) is not found, in the same
+ * words, before Stripe is asked anything.
  */
 export const POST = defineRoute(
   {

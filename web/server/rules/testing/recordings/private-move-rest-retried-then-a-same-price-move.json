@@ -750,6 +750,7 @@
           "subject_id": "bookings#1",
           "recipient": "sam@example.com",
           "details": {
+            "by": "desk",
             "move": {
               "to": "10000000-0000-4000-8000-000000000041",
               "card": "30.00",
@@ -777,6 +778,7 @@
           "subject_id": "booking_guests#2",
           "recipient": "alex@example.com",
           "details": {
+            "by": "desk",
             "row": "guest",
             "move": {
               "to": "10000000-0000-4000-8000-000000000041",
@@ -801,11 +803,13 @@
           "subject_id": "bookings#1",
           "recipient": "sam@example.com",
           "details": {
+            "by": "desk",
             "move": {
               "to": "10000000-0000-4000-8000-00000000001c",
               "from": "10000000-0000-4000-8000-000000000041",
               "paid": "0.00",
               "credit": null,
+              "revision": 2,
               "storeCredit": "0.00"
             }
           },
@@ -827,10 +831,12 @@
           "subject_id": "booking_guests#2",
           "recipient": "alex@example.com",
           "details": {
+            "by": "desk",
             "row": "guest",
             "move": {
               "to": "10000000-0000-4000-8000-00000000001c",
-              "from": "10000000-0000-4000-8000-000000000041"
+              "from": "10000000-0000-4000-8000-000000000041",
+              "revision": 2
             }
           },
           "attempts": 0,

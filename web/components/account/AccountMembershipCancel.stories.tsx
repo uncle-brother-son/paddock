@@ -1,4 +1,4 @@
-import { fontOf } from '@/components/ui/story-kit'
+import { fontOf, heardNow, saidName, toastSaid, whenWordsArrive } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
@@ -172,8 +172,11 @@ const popupOf = (canvasElement: HTMLElement): HTMLElement => canvasElement.query
 const modalOf = (popup: HTMLElement): HTMLElement => popup.querySelector('[data-membership-cancel="modal"]') as HTMLElement
 const stepOf = (popup: HTMLElement): string | null => modalOf(popup).getAttribute('data-step')
 const partOf = (popup: HTMLElement, name: string): HTMLElement => popup.querySelector(`[data-membership-cancel="${name}"]`) as HTMLElement
-/** The popup's parts top to bottom (the notes for a screen reader take no room). */
-const partsOf = (popup: HTMLElement): HTMLElement[] => [...modalOf(popup).children].filter((part): part is HTMLElement => part instanceof HTMLElement && !part.hasAttribute('data-busy-note'))
+/** The popup's parts top to bottom (the notes for a screen reader take no room; nor, W92z2, does its status while it is empty). */
+const partsOf = (popup: HTMLElement): HTMLElement[] =>
+  [...modalOf(popup).children].filter(
+    (part): part is HTMLElement => part instanceof HTMLElement && !part.hasAttribute('data-busy-note') && !(part.getAttribute('role') === 'status' && part.textContent === '')
+  )
 /** Each DetailRow's label and value. */
 const rowsOf = (list: Element): (string | null)[][] => [...list.querySelectorAll('[data-detail-row]')].map((row) => [...row.children].map((part) => part.textContent))
 const buttonsOf = (popup: HTMLElement): (string | null)[] => [...partOf(popup, 'buttons').children].map((button) => button.textContent)
@@ -186,7 +189,7 @@ const titleOf = (canvasElement: HTMLElement): HTMLElement => within(cardOf(canva
 /** The card's button, once the memberships are read and its font is in. */
 async function cardButton(canvasElement: HTMLElement, name: string): Promise<HTMLElement> {
   await waitFor(() => expect(cardOf(canvasElement)).not.toBeNull())
-  const press = await within(cardOf(canvasElement)).findByRole('button', { name })
+  const press = await within(cardOf(canvasElement)).findByRole('button', { name: saidName(name) })
   await fontIn(press)
   return press
 }
@@ -462,7 +465,7 @@ export const Cancelled: Story = {
         })
     )
   },
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement)
     const inside = within(popup)
     const confirm = inside.getByRole('button', { name: 'Cancel membership' })
@@ -483,7 +486,7 @@ export const Cancelled: Story = {
     await expect(stepOf(popup)).toBe('quote')
 
     held.answer()
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Membership cancelled. It ends on 12 November 2026')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Membership cancelled. It ends on 12 November 2026')
     await toastAt(canvasElement, 'success', 'desktop')
     await waitFor(() => expect(pressesOf(canvasElement)).toEqual(['Update card (••••1234)', 'Keep my membership']))
     await expect(tagOf(canvasElement)).toBe('Ends 12 November')
@@ -499,14 +502,47 @@ export const CancelledMobile: Story = {
   name: 'Cancelled, on a phone',
   ...page('mobile'),
   beforeEach: cancelGoesThrough(),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement)
     await userEvent.click(within(popup).getByRole('button', { name: 'Cancel membership' }))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Membership cancelled. It ends on 12 November 2026')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Membership cancelled. It ends on 12 November 2026')
     await toastAt(canvasElement, 'success', 'mobile')
     await waitFor(() => expect(pressesOf(canvasElement)).toEqual(['Update card (••••1234)', 'Keep my membership']))
     await waitFor(() => expect(getComputedStyle(popup).visibility).toBe('hidden'), { timeout: 3000 })
     await noSideways()
+  },
+}
+
+/**
+ * W92z2 (M-a11y 2): the page is given back before the toast speaks: its words arrive in the page behind the popup,
+ * which the open popup holds inert (a screen reader doesn't read what arrives in an inert part). Asked at the very
+ * moment the words arrive.
+ */
+export const CancelledToastHeard: Story = {
+  name: 'Cancelled: the page is given back before the toast speaks',
+  ...page(),
+  beforeEach: () => {
+    freshWorker(ONE_ACTIVE)
+    QUOTE_CALL.mockResolvedValue(done(MEMBERSHIP_QUOTE))
+    CANCEL_CALL.mockImplementation(
+      () =>
+        new Promise<AccountWrite<CustomerMembershipCancelOutput>>((resolve) => {
+          held.answer = () => {
+            now.memberships = SET_TO_END
+            resolve(done(MEMBERSHIP_CANCELLED))
+          }
+        })
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const popup = await opened(canvasElement)
+    await userEvent.click(within(popup).getByRole('button', { name: 'Cancel membership' }))
+    await waitFor(() => expect(CANCEL_CALL).toHaveBeenCalledTimes(1))
+    const said = canvasElement.querySelector('[data-toast-said="status"]') as HTMLElement
+    await expect([said.textContent, heardNow(said)]).toEqual(['', false])
+    const arrives = whenWordsArrive(said)
+    held.answer()
+    await expect(await arrives).toEqual({ words: 'Membership cancelled. It ends on 12 November 2026', heard: true })
   },
 }
 
@@ -515,10 +551,10 @@ export const OnePaymentLeftCancelled: Story = {
   name: 'One more payment to make, cancelled (G20, not drawn)',
   ...page(),
   beforeEach: cancelGoesThrough(ONE_IN_TERM, MEMBERSHIP_QUOTE_IN_TERM, { membershipId: 'membership-in-term', endsOn: '2026-12-12', confirming: null }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement)
     await userEvent.click(within(popup).getByRole('button', { name: 'Cancel membership' }))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Membership cancelled. It ends on 12 December 2026')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Membership cancelled. It ends on 12 December 2026')
     const [, , membershipId, confirmed] = CANCEL_CALL.mock.calls[0] as Parameters<AccountWrites['membershipCancel']>
     await expect([membershipId, confirmed]).toEqual(['membership-in-term', { endsOn: '2026-12-12', paymentsLeft: [{ on: '2026-11-12', amount: '45.00' }] }])
   },
@@ -532,10 +568,10 @@ export const CancelledConfirming: Story = {
   name: 'Cancelled, Stripe’s answer not clear (not drawn)',
   ...page(),
   beforeEach: cancelGoesThrough(ONE_ACTIVE, MEMBERSHIP_QUOTE, MEMBERSHIP_CANCELLED_CONFIRMING),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement)
     await userEvent.click(within(popup).getByRole('button', { name: 'Cancel membership' }))
-    await expect(await canvas.findByRole('status')).toHaveTextContent(
+    await expect(await toastSaid(canvasElement)).toHaveTextContent(
       'Membership cancelled. It ends on 12 November 2026. We’re confirming this with our payment provider.'
     )
     await toastAt(canvasElement, 'success', 'desktop')
@@ -547,10 +583,10 @@ export const CancelledConfirmingMobile: Story = {
   name: 'Cancelled, Stripe’s answer not clear, on a phone (not drawn)',
   ...page('mobile'),
   beforeEach: cancelGoesThrough(ONE_ACTIVE, MEMBERSHIP_QUOTE, MEMBERSHIP_CANCELLED_CONFIRMING),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement)
     await userEvent.click(within(popup).getByRole('button', { name: 'Cancel membership' }))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('We’re confirming this with our payment provider.')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('We’re confirming this with our payment provider.')
     await toastAt(canvasElement, 'success', 'mobile')
     await noSideways()
   },
@@ -739,7 +775,7 @@ export const FiguresChanged: Story = {
       return done({ ...MEMBERSHIP_CANCELLED, endsOn: '2026-11-15' })
     })
   },
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement)
     const inside = within(popup)
     await userEvent.click(inside.getByRole('button', { name: 'Cancel membership' }))
@@ -750,7 +786,7 @@ export const FiguresChanged: Story = {
     await expect(stepOf(popup)).toBe('quote')
 
     await userEvent.click(inside.getByRole('button', { name: 'Cancel membership' }))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Membership cancelled. It ends on 15 November 2026')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Membership cancelled. It ends on 15 November 2026')
     const [first, second] = CANCEL_CALL.mock.calls as [Parameters<AccountWrites['membershipCancel']>, Parameters<AccountWrites['membershipCancel']>]
     await expect([first[3], second[3]]).toEqual([
       { endsOn: '2026-11-12', paymentsLeft: [] },
@@ -815,7 +851,7 @@ export const NoAnswer: Story = {
       return done(MEMBERSHIP_CANCELLED)
     })
   },
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement)
     const inside = within(popup)
     const confirm = inside.getByRole('button', { name: 'Cancel membership' })
@@ -824,7 +860,7 @@ export const NoAnswer: Story = {
     await expect(stepOf(popup)).toBe('quote')
     await expect(document.activeElement).toBe(confirm)
     await userEvent.click(confirm)
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Membership cancelled. It ends on 12 November 2026')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Membership cancelled. It ends on 12 November 2026')
     const [first, second] = CANCEL_CALL.mock.calls as [Parameters<AccountWrites['membershipCancel']>, Parameters<AccountWrites['membershipCancel']>]
     await expect(second[1]).toBe(first[1])
   },
@@ -846,7 +882,7 @@ export const TryAgain: Story = {
       return done(MEMBERSHIP_CANCELLED)
     })
   },
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement)
     const inside = within(popup)
     const confirm = inside.getByRole('button', { name: 'Cancel membership' })
@@ -856,7 +892,7 @@ export const TryAgain: Story = {
     await expect(buttonsOf(popup)).toEqual(['Cancel membership', 'Keep membership'])
     await expect(partsOf(popup).map((part) => part.getAttribute('data-membership-cancel'))).toEqual([null, 'question', 'summary', 'note', 'no-answer', 'buttons'])
     await userEvent.click(confirm)
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Membership cancelled. It ends on 12 November 2026')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Membership cancelled. It ends on 12 November 2026')
     const [first, second] = CANCEL_CALL.mock.calls as [Parameters<AccountWrites['membershipCancel']>, Parameters<AccountWrites['membershipCancel']>]
     await expect(second[1]).not.toBe(first[1])
   },
@@ -916,6 +952,67 @@ export const QuoteFaultShown: Story = {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// W92z2 (M-a11y 1): a refusal, or a quote that couldn't be read, is read out by a screen reader
+
+/** A quote the story answers when it is ready (to see the popup while its quote is being read). */
+const quoteHeld = (answer: AccountWrite<CustomerMembershipCancelQuote>) => () => {
+  freshWorker(ONE_ACTIVE)
+  QUOTE_CALL.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        held.answer = () => resolve(answer)
+      })
+  )
+}
+
+/** Presses the card's Cancel membership and gives the popup while its quote is still being read (the story holds it). */
+async function openedAsking(canvasElement: HTMLElement): Promise<HTMLElement> {
+  await userEvent.click(await cardButton(canvasElement, 'Cancel membership'))
+  const popup = popupOf(canvasElement)
+  await waitFor(() => expect(QUOTE_CALL).toHaveBeenCalledTimes(1))
+  await expect(stepOf(popup)).toBe('asking')
+  return popup
+}
+
+/**
+ * W92z2 (M-a11y 1): a refusal is read out. The popup's status element is there from its opening, drawn and empty while
+ * the quote is read, so a screen reader already knows it when the Worker's words are put into it (made together with
+ * its words, as it was, it was often skipped). Empty, it takes no room.
+ */
+export const RefusedReadOut: Story = {
+  name: 'Refused: read out (its status is there before its words)',
+  ...page(),
+  beforeEach: quoteHeld(done(MEMBERSHIP_RENEWS_TODAY)),
+  play: async ({ canvasElement }) => {
+    const popup = await openedAsking(canvasElement)
+    const status = within(popup).getByRole('status')
+    await expect([status.textContent, heardNow(status), box(status).height]).toEqual(['', true, 0])
+    held.answer()
+    await waitFor(() => expect(status).toHaveTextContent(MEMBERSHIP_RENEWS_TODAY.blocked?.message ?? ''))
+    // The element that was there, and the popup's only one: the words were put into it.
+    await expect([stepOf(popup), status.getAttribute('data-membership-cancel'), within(popup).getAllByRole('status')]).toEqual(['refused', 'refused', [status]])
+  },
+}
+
+/** W92z2 (M-a11y 1): the same for a quote that couldn't be read: its words arrive in the status that was there. */
+export const QuoteFaultReadOut: Story = {
+  name: 'The quote got no answer: read out (not drawn)',
+  ...page(),
+  beforeEach: quoteHeld({ kind: 'no_answer' }),
+  play: async ({ canvasElement }) => {
+    const popup = await openedAsking(canvasElement)
+    const status = within(popup).getByRole('status')
+    await expect([status.textContent, heardNow(status), box(status).height]).toEqual(['', true, 0])
+    held.answer()
+    await waitFor(() => expect(status).toHaveTextContent('We couldn’t check your membership just now. Please try again.'))
+    await expect([stepOf(popup), status.getAttribute('data-membership-cancel'), within(popup).getAllByRole('status')]).toEqual(['fault', 'fault', [status]])
+    // Try again asks again: the status empties (still there, still heard).
+    await userEvent.click(within(popup).getByRole('button', { name: 'Try again' }))
+    await expect([status.textContent, heardNow(status)]).toEqual(['', true])
+  },
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Keep my membership (the cancelling card, 1170:11890; not drawn: no popup for it, the toasts)
 
 /**
@@ -934,7 +1031,7 @@ export const CancellingCard: Story = {
     const parts = [...card.children] as HTMLElement[]
     await expect(gap(parts.at(-2) as HTMLElement, parts.at(-1) as HTMLElement)).toBe(32)
     await expect(Math.round(box(keep).height)).toBe(33)
-    const update = within(card).getByRole('button', { name: 'Update card (••••1234)' })
+    const update = within(card).getByRole('button', { name: 'Update card ending 1234' })
     await expect([Math.round(box(keep).left - box(update).right), Math.round(box(update).top)]).toEqual([8, Math.round(box(keep).top)])
     await expect(KEEP_CALL).not.toHaveBeenCalled()
   },
@@ -971,7 +1068,7 @@ export const Kept: Story = {
         })
     )
   },
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const keep = await cardButton(canvasElement, 'Keep my membership')
     await userEvent.click(keep)
     await waitFor(() => expect(KEEP_CALL).toHaveBeenCalledTimes(1))
@@ -983,7 +1080,7 @@ export const Kept: Story = {
     await expect([...cardOf(canvasElement).querySelectorAll('[data-busy-note]')].map((busy) => busy.textContent)).toEqual(['Keeping your membership'])
 
     held.answer()
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Membership kept')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Membership kept')
     await toastAt(canvasElement, 'success', 'desktop')
     await waitFor(() => expect(pressesOf(canvasElement)).toEqual(['Update card (••••1234)', 'Cancel membership']))
     await expect(tagOf(canvasElement)).toBe('Active')
@@ -996,9 +1093,9 @@ export const KeptMobile: Story = {
   name: 'Kept, on a phone',
   ...page('mobile'),
   beforeEach: keepGoesThrough(),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     await userEvent.click(await cardButton(canvasElement, 'Keep my membership'))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Membership kept')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Membership kept')
     await toastAt(canvasElement, 'success', 'mobile')
     await waitFor(() => expect(pressesOf(canvasElement)).toEqual(['Update card (••••1234)', 'Cancel membership']))
     await noSideways()
@@ -1010,9 +1107,9 @@ export const KeptConfirming: Story = {
   name: 'Kept, Stripe’s answer not clear (not drawn)',
   ...page(),
   beforeEach: keepGoesThrough(MEMBERSHIP_KEPT_CONFIRMING),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     await userEvent.click(await cardButton(canvasElement, 'Keep my membership'))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Membership kept. We’re confirming this with our payment provider.')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Membership kept. We’re confirming this with our payment provider.')
     await toastAt(canvasElement, 'success', 'desktop')
   },
 }
@@ -1025,10 +1122,10 @@ export const KeepRefused: Story = {
   name: 'Keep refused: the payment provider said no',
   ...page(),
   beforeEach: keepRefused(MEMBERSHIP_KEEP_STRIPE_REFUSED),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const keep = await cardButton(canvasElement, 'Keep my membership')
     await userEvent.click(keep)
-    await expect(await canvas.findByRole('alert')).toHaveTextContent('We couldn’t keep your membership just now, so it’s still set to end. Please try again, or get in touch and we’ll help.')
+    await expect(await toastSaid(canvasElement, 'alert')).toHaveTextContent('We couldn’t keep your membership just now, so it’s still set to end. Please try again, or get in touch and we’ll help.')
     await toastAt(canvasElement, 'error', 'desktop')
     await waitFor(() => expect(READ).toHaveBeenCalledTimes(2))
     await expect(pressesOf(canvasElement)).toEqual(['Update card (••••1234)', 'Keep my membership'])
@@ -1043,9 +1140,9 @@ export const KeepRefusedMobile: Story = {
   name: 'Keep refused: the payment provider said no, on a phone',
   ...page('mobile'),
   beforeEach: keepRefused(MEMBERSHIP_KEEP_STRIPE_REFUSED),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     await userEvent.click(await cardButton(canvasElement, 'Keep my membership'))
-    await expect(await canvas.findByRole('alert')).toHaveTextContent(MEMBERSHIP_KEEP_STRIPE_REFUSED.message)
+    await expect(await toastSaid(canvasElement, 'alert')).toHaveTextContent(MEMBERSHIP_KEEP_STRIPE_REFUSED.message)
     await toastAt(canvasElement, 'error', 'mobile')
     await noSideways()
   },
@@ -1056,9 +1153,9 @@ export const KeepStillSending: Story = {
   name: 'Keep refused: the last change still being confirmed',
   ...page(),
   beforeEach: keepRefused(MEMBERSHIP_KEEP_STILL_SENDING),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     await userEvent.click(await cardButton(canvasElement, 'Keep my membership'))
-    await expect(await canvas.findByRole('alert')).toHaveTextContent('We’re still confirming your last change with our payment provider. Please try again in 15 minutes.')
+    await expect(await toastSaid(canvasElement, 'alert')).toHaveTextContent('We’re still confirming your last change with our payment provider. Please try again in 15 minutes.')
   },
 }
 
@@ -1070,9 +1167,9 @@ export const NothingToKeep: Story = {
   name: 'Keep refused: nothing to keep',
   ...page(),
   beforeEach: keepRefused(MEMBERSHIP_NOTHING_TO_KEEP, RUNNING_AGAIN),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     await userEvent.click(await cardButton(canvasElement, 'Keep my membership'))
-    await expect(await canvas.findByRole('alert')).toHaveTextContent('Your membership isn’t set to end, so there’s nothing to keep.')
+    await expect(await toastSaid(canvasElement, 'alert')).toHaveTextContent('Your membership isn’t set to end, so there’s nothing to keep.')
     await waitFor(() => expect(pressesOf(canvasElement)).toEqual(['Update card (••••1234)', 'Cancel membership']))
     await waitFor(() => expect(document.activeElement).toBe(titleOf(canvasElement)))
   },
@@ -1083,9 +1180,9 @@ export const KeepSwitchedOff: Story = {
   name: 'Keep refused: switched off',
   ...page(),
   beforeEach: keepRefused(MEMBERSHIPS_OFF),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     await userEvent.click(await cardButton(canvasElement, 'Keep my membership'))
-    await expect(await canvas.findByRole('alert')).toHaveTextContent('Sorry, we can’t make this change online right now. Please try again later.')
+    await expect(await toastSaid(canvasElement, 'alert')).toHaveTextContent('Sorry, we can’t make this change online right now. Please try again later.')
     await expect(pressesOf(canvasElement)).toEqual(['Update card (••••1234)', 'Keep my membership'])
   },
 }
@@ -1104,13 +1201,13 @@ export const KeepNoAnswer: Story = {
       return done(MEMBERSHIP_KEPT)
     })
   },
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const keep = await cardButton(canvasElement, 'Keep my membership')
     await userEvent.click(keep)
-    await expect(await canvas.findByRole('alert')).toHaveTextContent('We couldn’t confirm keeping your membership just now. Please try again.')
+    await expect(await toastSaid(canvasElement, 'alert')).toHaveTextContent('We couldn’t confirm keeping your membership just now. Please try again.')
     await expect(READ).toHaveBeenCalledTimes(1)
     await userEvent.click(keep)
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Membership kept')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Membership kept')
     const [first, second] = KEEP_CALL.mock.calls as [Parameters<AccountWrites['membershipKeep']>, Parameters<AccountWrites['membershipKeep']>]
     await expect(second[1]).toBe(first[1])
     await waitFor(() => expect(pressesOf(canvasElement)).toEqual(['Update card (••••1234)', 'Cancel membership']))
@@ -1125,8 +1222,8 @@ export const KeepNoAnswerShown: Story = {
     freshWorker(ONE_CANCELLING)
     KEEP_CALL.mockResolvedValue({ kind: 'no_answer' })
   },
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     await userEvent.click(await cardButton(canvasElement, 'Keep my membership'))
-    await expect(await canvas.findByRole('alert')).toHaveTextContent('We couldn’t confirm keeping your membership just now. Please try again.')
+    await expect(await toastSaid(canvasElement, 'alert')).toHaveTextContent('We couldn’t confirm keeping your membership just now. Please try again.')
   },
 }

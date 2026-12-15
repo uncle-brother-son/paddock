@@ -890,11 +890,12 @@ async function moveC1(tx: Tx, input: C1Input, options: MoveOptions, keyLivemode:
   /**
    * W92lmn: a customer's own move, made here and now, owes its emails here (one a card pays for, in C2 once it has). The
    * credit is named only when it is theirs to use again. W92p (item 2): a move made at the desk owes them too; its
-   * answer carries no keys (the staff routes send nothing now: the 5-minute schedule does).
+   * answer carries no keys (the staff routes send nothing now: the 5-minute schedule does). W92z2 (N-emails 1): and its
+   * rows say the desk made it, so a guest isn't told the booker did.
    */
   const owes = async (moveId: string, paid: number, storeCredit: number): Promise<Pick<WebsiteAnswer, 'emails'>> => {
     const usable = credit?.outcome === 'given_back' ? (credit.kind === 'pass' ? 'session_pass_credit' : 'membership_credit') : null
-    const emails = await queueMovedEmails(tx, { bookingId, moveId, orderId: null, fromSessionId: booking.sessionId, paid, storeCredit, credit: usable })
+    const emails = await queueMovedEmails(tx, { bookingId, moveId, orderId: null, fromSessionId: booking.sessionId, paid, storeCredit, credit: usable, ...(customers ? {} : { by: 'desk' as const }) })
     return customers ? { emails } : {}
   }
   if (refund > 0 && refundMethod) {

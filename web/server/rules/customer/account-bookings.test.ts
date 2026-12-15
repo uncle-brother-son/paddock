@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GET as bookingRoute } from '@/app/api/v1/customer/bookings/[bookingId]/route'
 import { GET as bookingsRoute } from '@/app/api/v1/customer/bookings/route'
 import { GET as eventBookingRoute } from '@/app/api/v1/customer/event-bookings/[eventBookingId]/route'
@@ -15,6 +15,7 @@ import {
   type CustomerEventBookingsOutput,
 } from '@/contracts'
 import type { Db } from '@/server/db'
+import { queueDueReminders } from '@/server/rules/email/reminders'
 import { fixtures, insert, startTestDatabase, type TestDatabase } from '@/server/rules/testing/database'
 import { startsWithinRealHours } from '@/server/rules/time/london-time'
 import { CUSTOMER_CANCEL_WORDS } from './cancel-words'
@@ -273,8 +274,8 @@ describe('W92a: GET bookings and GET bookings/:id', () => {
     const detail = data(await bookingAs(upcoming, SAM))
     // W92e: each place's id, and Resend waiver email for Jim alone (a guest still to sign, with an address, before the visit).
     expect(detail.places).toEqual([
-      { holder: true, name: 'Sam Test', email: null, price: '0.00', paidBy: 'membership_credit', waiverSigned: true, guestId: expect.any(String), resendWaiver: false },
-      { holder: false, name: 'Jim Test', email: 'jim@example.test', price: '15.00', paidBy: 'paid', waiverSigned: false, guestId: expect.any(String), resendWaiver: true },
+      { holder: true, name: 'Sam Test', email: null, price: '0.00', paidBy: 'membership_credit', waiverSigned: true, guestId: expect.any(String), resendWaiver: false, reminderToCome: false },
+      { holder: false, name: 'Jim Test', email: 'jim@example.test', price: '15.00', paidBy: 'paid', waiverSigned: false, guestId: expect.any(String), resendWaiver: true, reminderToCome: false },
     ])
     const guestIds = await db.query<{ id: string }>("SELECT id FROM booking_guests WHERE booking_id = $1 ORDER BY (guest_type = 'account_holder') DESC, created_at", [upcoming])
     expect(detail.places.map((place) => place.guestId)).toEqual(guestIds.map((row) => row.id))
@@ -740,9 +741,9 @@ describe('W92a: GET event-bookings and GET event-bookings/:id', () => {
     const detail = data(await eventBookingAs(aufguss, SAM))
     // W92e: each place's id, and Resend waiver email for Jim alone (still to sign, with an address, before the event).
     expect(detail.attendees).toEqual([
-      { holder: true, name: 'Sam Test', email: null, price: '20.00', priceLevel: 'herd', waiverSigned: true, eventWaiverSigned: true, attendeeId: expect.any(String), resendWaiver: false },
+      { holder: true, name: 'Sam Test', email: null, price: '20.00', priceLevel: 'herd', waiverSigned: true, eventWaiverSigned: true, attendeeId: expect.any(String), resendWaiver: false, reminderToCome: false },
       // Jim signed the event's waiver at an older version: not signed now.
-      { holder: false, name: 'Jim Test', email: 'jim@example.test', price: '25.00', priceLevel: 'public', waiverSigned: false, eventWaiverSigned: false, attendeeId: expect.any(String), resendWaiver: true },
+      { holder: false, name: 'Jim Test', email: 'jim@example.test', price: '25.00', priceLevel: 'public', waiverSigned: false, eventWaiverSigned: false, attendeeId: expect.any(String), resendWaiver: true, reminderToCome: false },
     ])
     const attendeeIds = await db.query<{ id: string }>(
       "SELECT ea.id FROM event_attendees ea JOIN event_bookings eb ON eb.id = ea.event_booking_id WHERE eb.id = $1 ORDER BY (ea.attendee_type = 'account_holder') DESC, ea.created_at",
@@ -923,5 +924,245 @@ describe('W92fg2 (WQ218): cancelClosed, when the cut-off alone stops Cancel (the
     expect(await eventAt(gone, '2026-12-23T12:00:00Z')).toEqual(['cancelled', false, null])
     const calledOff = await eventBooking(await event('Off Night', '2026-12-26T18:00:00', { refund_cutoff_at: '2026-12-24T18:00:00Z', cancelled_at: '2026-12-01T10:00:00Z', cancel_reason: STAFF_REASON }))
     expect(await eventAt(calledOff, '2026-12-25T12:00:00Z')).toEqual(['cancelled', false, null])
+  })
+})
+
+// Brief W92z2 (the W92z audit's N-screens 1): the page's WaiverNote may say "We’ll remind Jim before your session." only
+// for a guest a reminder is still to be written for. Each read says so place by place (`reminderToCome`), by the
+// reminder queue's own conditions (email/reminders.ts). The queue itself is run here at the moment each is due, so what
+// the page promises is exactly what is then written. The other tests in this file run with no `booking_reminders` in
+// ORDER_SWITCH, where the read names nobody.
+describe('W92z2 (N-screens 1): reminderToCome, a guest whose reminder is still to be written', () => {
+  // A customer of their own, each booking on a day of its own, in February 2027 (London on GMT: its wall clock is UTC's).
+  const RAY = '44000000-0000-4000-8000-0000009222a1'
+  const RAY_EMAIL = 'w92z2-ray@example.com'
+  const ON = { orderSwitch: 'booking_reminders' }
+  let ray = ''
+
+  beforeAll(async () => {
+    await database.pg.exec(`RESET ROLE; INSERT INTO auth.users (id) VALUES ('${RAY}'); SET ROLE paddock_worker;`)
+    ray = await fixtures.customer(db, { first_name: 'Ray', last_name: 'Booker', email: RAY_EMAIL, auth_user_id: RAY })
+    await db.query("INSERT INTO reminder_opt_outs (email) VALUES ('cat.w92z2@example.test')")
+    // N-emails 6: two guests with accounts of their own, Tam's with its Booking reminders tick off, Una's with it on.
+    await fixtures.customer(db, { first_name: 'Tam', last_name: 'Off', email: 'tam.w92z2@example.test', booking_reminders: false })
+    await fixtures.customer(db, { first_name: 'Una', last_name: 'On', email: 'una.w92z2@example.test', booking_reminders: true })
+  })
+  beforeEach(() => {
+    vi.stubEnv('ORDER_SWITCH', 'booking_reminders')
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  /** A session booking's places as the page reads them: [name, reminderToCome]. */
+  const flags = async (id: string) => {
+    const detail = data(await bookingAs(id, RAY))
+    expect(customerBookingDetailSchema.safeParse(detail).success).toBe(true)
+    return detail.places.map((place) => [place.name, place.reminderToCome])
+  }
+  const named = async (id: string) =>
+    data(await bookingAs(id, RAY))
+      .places.filter((place) => place.reminderToCome)
+      .map((place) => place.guestId)
+      .sort()
+  /** The same for an event booking's places. */
+  const eventFlags = async (id: string) => {
+    const detail = data(await eventBookingAs(id, RAY))
+    expect(customerEventBookingDetailSchema.safeParse(detail).success).toBe(true)
+    return detail.attendees.map((place) => [place.name, place.reminderToCome])
+  }
+  const eventNamed = async (id: string) =>
+    data(await eventBookingAs(id, RAY))
+      .attendees.filter((place) => place.reminderToCome)
+      .map((place) => place.attendeeId)
+      .sort()
+  /** One run of the 5-minute queue: the guests' places it writes a reminder for, of `places`. */
+  const written = async (places: readonly string[]) =>
+    (await queueDueReminders(db, ON)).keys
+      .filter((key) => key.startsWith('guest_booking_reminder:'))
+      .map((key) => key.split(':')[1] ?? '')
+      .filter((place) => places.includes(place))
+      .sort()
+  const guestsOf = async (bookingId: string) => (await db.query<{ id: string }>('SELECT id FROM booking_guests WHERE booking_id = $1::uuid', [bookingId])).map((row) => row.id)
+  const attendeesOf = async (eventBookingId: string) => (await db.query<{ id: string }>('SELECT id FROM event_attendees WHERE event_booking_id = $1::uuid', [eventBookingId])).map((row) => row.id)
+
+  it("a session booking: only a guest the queue will write one for (an email that isn't the booker's, nor one that asked for none, nor an account's own with its Booking reminders tick off, on the booking 24 hours or more before); the queue then writes exactly those, and none is named once written", async () => {
+    at(NOW)
+    const ahead = await booking(ray, '2027-02-01T10:00:00', [
+      { name: 'Ray Booker', email: RAY_EMAIL },
+      { name: 'Jim Guest', email: 'jim.w92z2@example.test' },
+      // A reminder isn't only about the waiver: a guest who has signed is still reminded.
+      { name: 'Mae Signed', email: 'mae.w92z2@example.test', signed: true },
+      { name: 'Kim Nomail' },
+      { name: 'Bob Booker', email: ' W92Z2-Ray@Example.com ' },
+      { name: 'Cat Stopped', email: ' Cat.W92z2@Example.test' },
+      { name: 'Tam Off', email: 'TAM.w92z2@example.test ' },
+      { name: 'Una On', email: 'una.w92z2@example.test' },
+    ])
+    expect(await flags(ahead)).toEqual([
+      ['Ray Booker', false],
+      ['Jim Guest', true],
+      ['Mae Signed', true],
+      ['Kim Nomail', false],
+      ['Bob Booker', false],
+      ['Cat Stopped', false],
+      ['Tam Off', false],
+      ['Una On', true],
+    ])
+    // 24 hours before: the queue writes for exactly the places the read named a moment earlier, and the read names none after.
+    at('2027-01-31T10:00:00Z')
+    const promised = await named(ahead)
+    expect(promised).toHaveLength(3)
+    expect(await written(await guestsOf(ahead))).toEqual(promised)
+    expect((await flags(ahead)).map(([, toCome]) => toCome)).toEqual([false, false, false, false, false, false, false, false])
+
+    // A guest added inside the 24 hours is too late for one; the guest already on it is still owed theirs until the run.
+    at(NOW)
+    const grown = await booking(ray, '2027-02-05T10:00:00', [{ name: 'Ray Booker' }, { name: 'Ida Guest', email: 'ida.w92z2@example.test' }], { party_size: 3 })
+    at('2027-02-04T12:00:00Z')
+    await insert(db, 'booking_guests', { booking_id: grown, guest_type: 'additional_guest', guest_name: 'Dan Late', guest_email: 'dan.w92z2@example.test', date_of_birth: GUEST_BIRTHDAY, unit_price: '20.00', pay_by: 'paid', waiver_accepted: false })
+    expect(await flags(grown)).toEqual([
+      ['Ray Booker', false],
+      ['Ida Guest', true],
+      ['Dan Late', false],
+    ])
+    const owed = await named(grown)
+    expect(await written(await guestsOf(grown))).toEqual(owed)
+    expect((await flags(grown)).map(([, toCome]) => toCome)).toEqual([false, false, false])
+  })
+
+  it('none on a booking no reminder is owed on (made inside its 24 hours, Payment needed, cancelled), as the queue then writes none; and none while ORDER_SWITCH does not name `booking_reminders`', async () => {
+    at(NOW)
+    const withJim = (email: string) => [{ name: 'Ray Booker' }, { name: 'Jim Guest', email }]
+    const late = await booking(ray, '2027-02-08T10:00:00', withJim('jim.late@example.test'), { created_at: '2027-02-07T12:00:00Z' })
+    const owing = await booking(ray, '2027-02-09T10:00:00', withJim('jim.owing@example.test'), { status: 'payment_needed', payment_due_by: '2027-02-08T12:00:00Z' })
+    const cancelled = await booking(ray, '2027-02-10T10:00:00', withJim('jim.cancelled@example.test'), { status: 'cancelled', cancelled_at: '2026-11-09T10:00:00Z' })
+    const fine = await booking(ray, '2027-02-11T10:00:00', withJim('jim.fine@example.test'))
+    for (const id of [late, owing, cancelled]) expect(await flags(id)).toEqual([['Ray Booker', false], ['Jim Guest', false]])
+    expect(await flags(fine)).toEqual([['Ray Booker', false], ['Jim Guest', true]])
+
+    // The switch naming other kinds, or nothing: the read names nobody.
+    for (const value of ['customer_details,website_flows', '']) {
+      vi.stubEnv('ORDER_SWITCH', value)
+      expect(await flags(fine)).toEqual([['Ray Booker', false], ['Jim Guest', false]])
+    }
+    vi.stubEnv('ORDER_SWITCH', 'booking_reminders')
+
+    // The queue agrees, an hour into each one's 24 hours.
+    for (const [id, moment] of [
+      [late, '2027-02-07T11:00:00Z'],
+      [owing, '2027-02-08T11:00:00Z'],
+      [cancelled, '2027-02-09T11:00:00Z'],
+    ] as const) {
+      at(moment)
+      expect(await written(await guestsOf(id))).toEqual([])
+    }
+    // And for the one that is owed, it writes the place the read named.
+    at('2027-02-10T11:00:00Z')
+    const promised = await named(fine)
+    expect(promised).toHaveLength(1)
+    expect(await written(await guestsOf(fine))).toEqual(promised)
+
+    // One the queue never reached (say reminders were off through its 24 hours): still to come up to its start, where
+    // a run would still write it; from its start, no longer, and a run writes none.
+    at(NOW)
+    const missed = await booking(ray, '2027-02-12T10:00:00', withJim('jim.missed@example.test'))
+    at('2027-02-12T09:59:59Z')
+    expect(await named(missed)).toHaveLength(1)
+    at('2027-02-12T10:00:00Z')
+    expect(await named(missed)).toEqual([])
+    expect(await written(await guestsOf(missed))).toEqual([])
+  })
+
+  it("an event booking: the same for each place on it: a guest's, with an email that isn't the booker's nor one that asked for none, not cancelled, on it 24 hours or more before; none on a cancelled booking, a cancelled event, a booking made inside the 24 hours or an event moved to its time inside them", async () => {
+    at(NOW)
+    const event = (name: string, starts: string, row: Record<string, unknown> = {}) =>
+      fixtures.event(db, { name, starts_at: `${starts}Z`, ends_at: new Date(new Date(`${starts}Z`).getTime() + 7_200_000).toISOString(), refund_cutoff_at: null, active: false, ...row })
+    type Attending = { name: string; email?: string; cancelledAt?: string; createdAt?: string }
+    const eventBooking = async (eventId: string, places: Attending[], row: Record<string, unknown> = {}): Promise<string> => {
+      const id = await insert(db, 'event_bookings', { event_id: eventId, customer_id: ray, places: places.filter((place) => !place.cancelledAt).length, status: 'confirmed', price_paid: '0.00', ...row })
+      for (const [i, place] of places.entries()) {
+        await insert(db, 'event_attendees', {
+          event_booking_id: id,
+          attendee_type: i === 0 ? 'account_holder' : 'guest',
+          name: place.name,
+          email: place.email ?? null,
+          date_of_birth: EVENT_BIRTHDAY,
+          unit_price: '30.00',
+          price_level: 'public',
+          cancelled_at: place.cancelledAt ?? null,
+          created_at: place.createdAt ?? `2026-11-01T09:00:0${i}Z`,
+        })
+      }
+      return id
+    }
+    const moon = await eventBooking(await event('W92z2 Moon', '2027-02-15T19:00:00'), [
+      { name: 'Ray Booker', email: RAY_EMAIL },
+      { name: 'Jim Guest', email: 'jim.moon@example.test' },
+      { name: 'Bob Booker', email: RAY_EMAIL.toUpperCase() },
+      { name: 'Cat Stopped', email: 'CAT.w92z2@example.test' },
+      { name: 'Cal Gone', email: 'cal.moon@example.test', cancelledAt: '2026-11-05T10:00:00Z' },
+      { name: 'Dan Late', email: 'dan.moon@example.test', createdAt: '2027-02-15T08:00:00Z' },
+      { name: 'Kim Nomail' },
+      { name: 'Tam Off', email: ' Tam.W92z2@example.test' },
+      { name: 'Una On', email: 'UNA.w92z2@example.test' },
+    ])
+    expect((await eventFlags(moon)).filter(([, toCome]) => toCome).map(([name]) => name)).toEqual(['Jim Guest', 'Una On'])
+    at('2027-02-14T19:00:00Z')
+    const promised = await eventNamed(moon)
+    expect(promised).toHaveLength(2)
+    expect(await written(await attendeesOf(moon))).toEqual(promised)
+    expect(await eventNamed(moon)).toEqual([])
+
+    at(NOW)
+    const gone = await eventBooking(await event('W92z2 Gone', '2027-02-18T19:00:00'), [{ name: 'Ray Booker' }, { name: 'Jim Guest', email: 'jim.gone@example.test' }], { status: 'cancelled', cancelled_at: '2026-11-09T10:00:00Z' })
+    const calledOff = await eventBooking(await event('W92z2 Off', '2027-02-20T19:00:00', { cancelled_at: '2026-11-08T10:00:00Z', cancel_reason: STAFF_REASON }), [{ name: 'Ray Booker' }, { name: 'Jim Guest', email: 'jim.off@example.test' }])
+    for (const id of [gone, calledOff]) expect(await eventNamed(id)).toEqual([])
+    vi.stubEnv('ORDER_SWITCH', '')
+    const sun = await eventBooking(await event('W92z2 Sun', '2027-02-22T19:00:00'), [{ name: 'Ray Booker' }, { name: 'Jim Guest', email: 'jim.sun@example.test' }])
+    expect(await eventNamed(sun)).toEqual([])
+    vi.stubEnv('ORDER_SWITCH', 'booking_reminders')
+    expect(await eventNamed(sun)).toHaveLength(1)
+    // Still to come up to the event's start (a run then would still write it); from its start, no longer.
+    at('2027-02-22T18:59:59Z')
+    expect(await eventNamed(sun)).toHaveLength(1)
+    at('2027-02-22T19:00:00Z')
+    expect(await eventNamed(sun)).toEqual([])
+    expect(await written(await attendeesOf(sun))).toEqual([])
+    at(NOW)
+
+    // On the event's time as it now stands 24 hours or more before: not a booking made inside them, nor one whose event
+    // was moved to its time inside them; an edit that left the times alone changes nothing. The queue agrees with each.
+    const pair = (email: string) => [{ name: 'Ray Booker' }, { name: 'Jim Guest', email }]
+    const hours = (starts: string, add: number) => new Date(new Date(`${starts}Z`).getTime() + add * 3_600_000).toISOString()
+    const edited = (eventId: string, when: string, before: string, after: string) =>
+      insert(db, 'audit_log', {
+        at: when,
+        actor_type: 'staff',
+        action: 'event.details_set',
+        entity_type: 'event',
+        entity_id: eventId,
+        details: { before: { starts_at: hours(before, 0), ends_at: hours(before, 2) }, after: { starts_at: hours(after, 0), ends_at: hours(after, 2) } },
+      })
+    const lastMinute = await eventBooking(await event('W92z2 Last', '2027-02-24T19:00:00'), pair('jim.last@example.test'), { created_at: '2027-02-23T20:00:00Z' })
+    const shiftedEvent = await event('W92z2 Shifted', '2027-02-26T19:00:00')
+    const shifted = await eventBooking(shiftedEvent, pair('jim.shifted@example.test'))
+    await edited(shiftedEvent, '2027-02-25T20:00:00Z', '2027-02-27T19:00:00', '2027-02-26T19:00:00')
+    const renamedEvent = await event('W92z2 Renamed', '2027-02-28T19:00:00')
+    const renamed = await eventBooking(renamedEvent, pair('jim.renamed@example.test'))
+    await edited(renamedEvent, '2027-02-27T20:00:00Z', '2027-02-28T19:00:00', '2027-02-28T19:00:00')
+    for (const id of [lastMinute, shifted]) expect(await eventNamed(id)).toEqual([])
+    expect(await eventNamed(renamed)).toHaveLength(1)
+    for (const [id, moment] of [
+      [lastMinute, '2027-02-23T21:00:00Z'],
+      [shifted, '2027-02-25T21:00:00Z'],
+    ] as const) {
+      at(moment)
+      expect(await written(await attendeesOf(id))).toEqual([])
+    }
+    at('2027-02-27T21:00:00Z')
+    const owed = await eventNamed(renamed)
+    expect(owed).toHaveLength(1)
+    expect(await written(await attendeesOf(renamed))).toEqual(owed)
   })
 })

@@ -19,6 +19,10 @@ import { createStripeClient, ORDER_STRIPE_LIMITS } from '@/server/stripe/client'
  * W92i2 (the batch 3 review's S2): each card-save asked for is a card that can be confirmed with the bank, so the press
  * is counted in the checkout's limiter under its own name (`card_setup`: 10 a minute an address, server/http/rate-limit.ts),
  * in the gate after the switch: past it, RATE_LIMITED (`too_many_tries`) with nothing asked of Stripe and the key unused.
+ *
+ * W92z2 (the W92z audit's N-routes 1): each card-save made is put on record for the customer (one audit row) before its
+ * secret is answered, and POST card reads from Stripe only a card-save on that record. One that couldn't be recorded
+ * answers no secret (`try_again`).
  */
 export const POST = defineRoute(
   {

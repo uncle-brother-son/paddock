@@ -3,7 +3,7 @@ import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { AccountContext, type Account } from '@/components/frame/useAccount'
 import { SAMPLE_ADD_ONS } from '@/components/modules/booking/sample-book'
-import { fontOf } from '@/components/ui/story-kit'
+import { fontOf, heardNow, toastSaid, whenWordsArrive } from '@/components/ui/story-kit'
 import type { CustomerDashboardOutput } from '@/contracts/customer-account'
 import type { AccountAsks } from '@/lib/account/api'
 import type { OrderPictures } from '@/lib/confirmation/pictures'
@@ -296,7 +296,7 @@ export const Paid: Story = {
     await userEvent.click(button(popup, 'Pay £15'))
     await waitFor(() => expect(busyWordsOf(popup)).toBe('Taking your payment'))
     story.letGo()
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Booking confirmed')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Booking confirmed')
     await expect(story.presses.map((press) => [press.bookingId, press.sent])).toEqual([['booking-5', ON_THE_SAVED_CARD]])
     await expect((story.presses[0]?.key ?? '').length).toBeGreaterThanOrEqual(16)
     await expect(story.finishes).toEqual([CHANGE_PAYMENT.pendingId])
@@ -315,6 +315,27 @@ export const Paid: Story = {
 }
 
 /**
+ * W92z2 (M-a11y 2): the page is given back before the toast speaks: its words arrive in the page behind the popup,
+ * which the open popup holds inert (a screen reader doesn't read what arrives in an inert part). Asked at the very
+ * moment the words arrive.
+ */
+export const PaidToastHeard: Story = {
+  name: 'Paid: the page is given back before the toast speaks',
+  ...on('desktop'),
+  beforeEach: payWorld({ hold: 'finish' }),
+  play: async ({ canvasElement }) => {
+    const popup = await opened(canvasElement)
+    await userEvent.click(button(popup, 'Pay £15'))
+    await waitFor(() => expect(story.finishes).toHaveLength(1))
+    const said = canvasElement.querySelector('[data-toast-said="status"]') as HTMLElement
+    await expect([said.textContent, heardNow(said)]).toEqual(['', false])
+    const arrives = whenWordsArrive(said)
+    story.letGo()
+    await expect(await arrives).toEqual({ words: 'Booking confirmed', heard: true })
+  },
+}
+
+/**
  * Store credit and a gift card pay all of it: no card, so the button says what it does, and Stripe is asked to take nothing
  * (only the wallets' buttons are told of the £3 the store credit alone left). While it is on its way a screen reader is told
  * the booking is being confirmed (W92lmn2), not a change to it. There is no order for such a payment (Q36), so the booking's
@@ -324,7 +345,7 @@ export const PaidWithNoCard: Story = {
   name: 'Paid with store credit and a gift card (not drawn)',
   ...on('desktop'),
   beforeEach: payWorld({ after: AFTER_SETTLE_NO_CARD, hold: 'press' }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement)
     await userEvent.click(within(popup).getByRole('checkbox', { name: 'Store Credit' }))
     await waitFor(() => expect(button(popup, 'Pay £3')).not.toHaveAttribute('aria-busy'))
@@ -338,7 +359,7 @@ export const PaidWithNoCard: Story = {
     await userEvent.click(button(popup, 'Pay for booking'))
     await waitFor(() => expect(busyWordsOf(popup)).toBe('Confirming your booking'))
     story.letGo()
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Booking confirmed')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Booking confirmed')
     await expect(story.presses.map((press) => press.sent)).toEqual([
       { pay: { storeCredit: '12.00', giftCard: { code: 'PADDOCKPKDS', amount: '3.00' }, payWith: null, confirmed: { amountDue: '15.00', toPay: '0.00' } } },
     ])
@@ -357,10 +378,10 @@ export const StillConfirming: Story = {
   name: 'Its payment is still being confirmed (not drawn)',
   ...on('mobile'),
   beforeEach: payWorld({ finish: [CHANGE_CONFIRMING] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement, 80)
     await userEvent.click(button(popup, 'Pay £15'))
-    await expect(await canvas.findByRole('status')).toHaveTextContent(CHANGE_CONFIRMING.message ?? '')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent(CHANGE_CONFIRMING.message ?? '')
     await expect(canvasElement.querySelector('[data-toast="info"]')).toHaveTextContent(CHANGE_CONFIRMING.message ?? '')
     await waitFor(() => expect(noteOf(canvasElement)).toHaveTextContent('A payment for this booking is still being confirmed. You can change your booking once it’s done, usually within 15 minutes.'))
     await expect(actionsIn(canvasElement).map((press) => press.textContent)).toEqual(['Add to calendar', 'View Order'])
@@ -435,13 +456,13 @@ export const NoAnswer: Story = {
   name: 'No answer, then the same press again (not drawn)',
   ...on('desktop'),
   beforeEach: payWorld({ press: ['lost'] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement)
     await userEvent.click(button(popup, 'Pay £15'))
     await waitFor(() => expect(saidIn(popup, 'notice')).toBe('We couldn’t confirm that this went through. Please try again.'))
     await waitFor(() => expect(button(popup, 'Pay £15')).not.toHaveAttribute('aria-busy'))
     await userEvent.click(button(popup, 'Pay £15'))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Booking confirmed')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Booking confirmed')
     await expect(story.presses).toHaveLength(2)
     await expect(story.presses[1]).toEqual(story.presses[0])
     await expect(story.made.size).toBe(1)
@@ -479,12 +500,12 @@ export const DashboardPaid: Story = {
   ...on('desktop'),
   ...dashboard(),
   beforeEach: payWorld(),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const visit = () => canvasElement.querySelector('[data-dashboard-section="next-visit"]') as HTMLElement
     const popup = await opened(canvasElement)
     await expect(within(visit()).getByText('Payment needed')).toBeInTheDocument()
     await userEvent.click(button(popup, 'Pay £15'))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Booking confirmed')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Booking confirmed')
     await expect(story.presses.map((press) => [press.bookingId, press.sent])).toEqual([['booking-5', ON_THE_SAVED_CARD]])
     await waitFor(() => expect(itemsOf(canvasElement)).toEqual(['card_expiring', 'pass_expiring']))
     await expect(within(visit()).getByText('In 5 days')).toBeVisible()
@@ -499,10 +520,10 @@ export const DashboardStillConfirming: Story = {
   ...on('mobile'),
   ...dashboard(),
   beforeEach: payWorld({ finish: [CHANGE_CONFIRMING] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement, 80)
     await userEvent.click(button(popup, 'Pay £15'))
-    await expect(await canvas.findByRole('status')).toHaveTextContent(CHANGE_CONFIRMING.message ?? '')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent(CHANGE_CONFIRMING.message ?? '')
     await expect(canvasElement.querySelector('[data-toast="info"]')).toHaveTextContent(CHANGE_CONFIRMING.message ?? '')
     await waitFor(() => expect(itemsOf(canvasElement)).toEqual(['card_expiring', 'pass_expiring']))
     await gone(popup)

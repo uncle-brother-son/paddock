@@ -1,4 +1,4 @@
-import { fontOf } from '@/components/ui/story-kit'
+import { fontOf, saidName, toastSaid, toastSaysNow } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { ReactNode } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
@@ -409,7 +409,7 @@ const fieldsOf = (popup: HTMLElement): string[] => [...popup.querySelectorAll<HT
 const errorsOf = (popup: HTMLElement): (string | null)[] => [...popup.querySelectorAll('[data-field-error]')].map((error) => error.textContent)
 const saveButton = (popup: HTMLElement): HTMLElement => within(popup).getByRole('button', { name: 'Save card' })
 /** W92i: the popup's main button by its words while it offers a payment ("Save card and pay £45", "Pay £45"). */
-const mainButton = (popup: HTMLElement, name: string): HTMLElement => within(popup).getByRole('button', { name })
+const mainButton = (popup: HTMLElement, name: string): HTMLElement => within(popup).getByRole('button', { name: saidName(name) })
 /** W92i: what the popup offers of the failed renewal: `asking` while its quote is read, then `pay` or `none`; null when it wasn't opened for one. */
 const offerOf = (popup: HTMLElement): string | null => partOf(popup, 'buttons')?.getAttribute('data-offer') ?? null
 /** W92i: once the quote has been read. */
@@ -450,7 +450,7 @@ const savedCardOf = (canvasElement: HTMLElement): (string | null)[] | null => {
 
 /** Presses what opens the popup (by its name) and gives the popup once its fields are there. */
 async function opened(canvasElement: HTMLElement, name: string): Promise<HTMLElement> {
-  const press = await within(canvasElement).findByRole('button', { name })
+  const press = await within(canvasElement).findByRole('button', { name: saidName(name) })
   await fontIn(press)
   await userEvent.click(press)
   const popup = popupOf(canvasElement)
@@ -760,7 +760,7 @@ export const Replaced: Story = {
     await expect(savedCardOf(canvasElement)).toEqual(['Visa •••• 1234', 'Expires 08/28'])
     await saveTyped(popup)
 
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Card replaced')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Card replaced')
     await toastAt(canvasElement, 'success', 'desktop')
     await expect(SETUP_CALL).toHaveBeenCalledTimes(1)
     await expect(SAVE_CALL).toHaveBeenCalledTimes(1)
@@ -783,10 +783,10 @@ export const ReplacedMobile: Story = {
   name: 'A new card saved, on a phone',
   ...on('details', 'mobile'),
   beforeEach: fresh(),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement, 'Replace card')
     await saveTyped(popup)
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Card replaced')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Card replaced')
     await toastAt(canvasElement, 'success', 'mobile')
     await expect(savedCardOf(canvasElement)).toEqual(['Mastercard •••• 4444', 'Expires 04/30'])
     await slidAway(popup)
@@ -808,7 +808,7 @@ export const Added: Story = {
     await expect(savedCardOf(canvasElement)).toBeNull()
     await saveTyped(popup)
 
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Card added')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Card added')
     await expect(savedCardOf(canvasElement)).toEqual(['Mastercard •••• 4444', 'Expires 04/30'])
     await expect(cardSection(canvasElement).querySelector('[data-add-card-tile]')).toBeNull()
     await expect(canvas.queryByRole('button', { name: 'Add card' })).toBeNull()
@@ -829,10 +829,10 @@ export const AddedMobile: Story = {
   name: 'A first card saved, on a phone (not drawn)',
   ...on('details', 'mobile'),
   beforeEach: fresh({ details: NO_CARD }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement, 'Add card')
     await saveTyped(popup)
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Card added')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Card added')
     await toastAt(canvasElement, 'success', 'mobile')
     await expect(savedCardOf(canvasElement)).toEqual(['Mastercard •••• 4444', 'Expires 04/30'])
     await slidAway(popup)
@@ -848,10 +848,10 @@ export const SavedConfirming: Story = {
   name: 'Saved, a membership still being moved to it (not drawn)',
   ...on('details'),
   beforeEach: fresh({ save: [done(CARD_SAVED_CONFIRMING)] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement, 'Replace card')
     await saveTyped(popup)
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Card replaced. We’re confirming this with our payment provider.')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Card replaced. We’re confirming this with our payment provider.')
     await expect(savedCardOf(canvasElement)).toEqual(['Mastercard •••• 4444', 'Expires 04/30'])
     await slidAway(popup)
   },
@@ -1004,7 +1004,7 @@ export const SetupNoAnswer: Story = {
   name: 'The first press gets no answer (not drawn)',
   ...on('details'),
   beforeEach: fresh({ setup: [NO_ANSWER, done(CARD_SETUP)] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement, 'Replace card')
     await saveTyped(popup)
     await waitFor(() => expect(noticeOf(popup)).toBe('We couldn’t start saving your card just now. Nothing has changed. Please try again.'))
@@ -1013,7 +1013,7 @@ export const SetupNoAnswer: Story = {
 
     await waitFor(() => expect(saveButton(popup)).not.toHaveAttribute('aria-busy'))
     await userEvent.click(saveButton(popup))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Card replaced')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Card replaced')
     const keys = SETUP_CALL.mock.calls.map((call) => call[1])
     await expect([keys.length, keys[0] === keys[1]]).toEqual([2, true])
     await expect(world.stripe.asked).toEqual(['card setup Bob Test HX7 6AA'])
@@ -1024,19 +1024,19 @@ export const SetupNoAnswer: Story = {
 /** A save refused with words that end that card-save: the popup stays, nothing is saved, and the next press starts a new one. */
 const refusedThenNew = (refusal: AccountWrite<CustomerCardSaveOutput>, words: string): Pick<Story, 'beforeEach' | 'play'> => ({
   beforeEach: fresh({ save: [refusal, done(CARD_SAVED)] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement, 'Replace card')
     await saveTyped(popup)
     await waitFor(() => expect(noticeOf(popup)).toBe(words))
     await expect(getComputedStyle(popup).visibility).toBe('visible')
     await expect(savedCardOf(canvasElement)).toEqual(['Visa •••• 1234', 'Expires 08/28'])
-    await expect(canvas.queryByRole('status')).toBeNull()
+    await expect(toastSaysNow(canvasElement)).toBe('')
     // What was typed is still there, to change or send again.
     await expect(within(popup).getByRole('textbox', { name: 'Name on card' })).toHaveValue('Bob Test')
 
     await waitFor(() => expect(saveButton(popup)).not.toHaveAttribute('aria-busy'))
     await userEvent.click(saveButton(popup))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Card replaced')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Card replaced')
     // A new card-save: the Worker asked again under a new key, the card given to Stripe again.
     const keys = SETUP_CALL.mock.calls.map((call) => call[1])
     await expect([keys.length, keys[0] === keys[1]]).toEqual([2, false])
@@ -1075,14 +1075,14 @@ export const TryAgain: Story = {
   name: 'Refused: try again, and only the save goes again (not drawn)',
   ...on('details'),
   beforeEach: fresh({ save: [CARD_TRY_AGAIN, done(CARD_SAVED)] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement, 'Replace card')
     await saveTyped(popup)
     await waitFor(() => expect(noticeOf(popup)).toBe('We couldn’t save your card just now. Nothing has changed. Please try again.'))
 
     await waitFor(() => expect(saveButton(popup)).not.toHaveAttribute('aria-busy'))
     await userEvent.click(saveButton(popup))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Card replaced')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Card replaced')
     await expect(SETUP_CALL).toHaveBeenCalledTimes(1)
     await expect(world.stripe.asked).toEqual(['card setup Bob Test HX7 6AA'])
     const saves = SAVE_CALL.mock.calls as Parameters<AccountWrites['cardSave']>[]
@@ -1103,7 +1103,7 @@ export const SaveNoAnswer: Story = {
   name: 'The save gets no answer, and had gone through (not drawn)',
   ...on('details'),
   beforeEach: fresh({ details: NO_CARD, save: ['lost', done(CARD_SAVED)] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement, 'Add card')
     await saveTyped(popup)
     await waitFor(() => expect(noticeOf(popup)).toBe('We couldn’t confirm that your card was saved. Please try again.'))
@@ -1111,11 +1111,11 @@ export const SaveNoAnswer: Story = {
     await expect(DETAILS_READ).toHaveBeenCalledTimes(2)
     // Still the popup that was opened, over the page as it now is.
     await expect(within(canvasElement).getByRole('dialog', { name: 'Add card' })).toBe(popup)
-    await expect(canvas.queryByRole('status')).toBeNull()
+    await expect(toastSaysNow(canvasElement)).toBe('')
 
     await waitFor(() => expect(saveButton(popup)).not.toHaveAttribute('aria-busy'))
     await userEvent.click(saveButton(popup))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Card added')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Card added')
     await expect(SETUP_CALL).toHaveBeenCalledTimes(1)
     await expect(world.stripe.asked).toEqual(['card setup Bob Test HX7 6AA'])
     const saves = SAVE_CALL.mock.calls as Parameters<AccountWrites['cardSave']>[]
@@ -1195,7 +1195,7 @@ export const WalletChosen: Story = {
   name: 'A wallet chosen: its own button in Save card’s place (not drawn)',
   ...on('details'),
   beforeEach: fresh(),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement, 'Replace card')
     await userEvent.click(await within(popup).findByRole('radio', { name: 'Apple Pay' }))
     const button = await walletButton(popup, 'apple_pay')
@@ -1213,7 +1213,7 @@ export const WalletChosen: Story = {
     await expect(SETUP_CALL).not.toHaveBeenCalled()
 
     await userEvent.click(button)
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Card replaced')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Card replaced')
     await expect(world.stripe.asked).toEqual(['sheet setup 0', 'wallet setup'])
     await expect(SETUP_CALL).toHaveBeenCalledTimes(1)
     await expect((SAVE_CALL.mock.calls as Parameters<AccountWrites['cardSave']>[]).map((call) => call[2])).toEqual(['seti_story1'])
@@ -1248,7 +1248,7 @@ export const Member: Story = {
   name: 'A member: Apple Pay is told of the renewals (not drawn)',
   ...on('details', 'desktop', MEMBER),
   beforeEach: fresh({ memberships: { memberships: [RENEWING] }, hold: 'memberships' }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement, 'Replace card')
     await waitFor(() => expect(MEMBERSHIPS_READ.mock.calls).toEqual([['story-login']]))
     await stripeHasSaid()
@@ -1259,7 +1259,7 @@ export const Member: Story = {
     await userEvent.click(await within(popup).findByRole('radio', { name: 'Apple Pay' }))
     await expect(waysOf(popup)).toEqual(['card', 'apple_pay', 'google_pay'])
     await userEvent.click(await walletButton(popup, 'apple_pay'))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Card replaced')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Card replaced')
     await expect(world.stripe.asked).toEqual(['sheet setup 0 recurring', 'wallet setup'])
     await expect(world.walletOptions.apple_pay?.recurring()).toEqual({
       description: 'Core - 4 Sessions',
@@ -1354,7 +1354,7 @@ export const Saving: Story = {
   name: 'While the card is being saved (not drawn)',
   ...on('details'),
   beforeEach: fresh({ hold: 'save' }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement, 'Replace card')
     await saveTyped(popup)
     await waitFor(() => expect(SAVE_CALL).toHaveBeenCalledTimes(1))
@@ -1376,7 +1376,7 @@ export const Saving: Story = {
     await expect(world.stripe.asked).toEqual(['card setup Bob Test HX7 6AA'])
 
     held.answer()
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Card replaced')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Card replaced')
     await slidAway(popup)
   },
 }
@@ -1458,7 +1458,7 @@ async function movedWhileShut(popup: HTMLElement) {
  * does. Left open, for the a11y check.
  */
 async function wholeAfterAMove(canvasElement: HTMLElement, name: string) {
-  await within(canvasElement).findByRole('button', { name })
+  await within(canvasElement).findByRole('button', { name: saidName(name) })
   await movedWhileShut(popupOf(canvasElement))
   for (let opening = 1; opening <= 2; opening += 1) {
     const popup = await opened(canvasElement, name)
@@ -1512,11 +1512,11 @@ export const FromMembership: Story = {
     await expect(world.walletOptions.apple_pay?.returnTo).toBe('/account/membership')
     await saveTyped(popup)
 
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Card replaced')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Card replaced')
     await toastAt(canvasElement, 'success', 'desktop')
     await waitFor(() => expect(membershipPresses(canvasElement)).toEqual(['Update card (••••4444)', 'Cancel membership']))
     await expect(MEMBERSHIPS_READ).toHaveBeenCalledTimes(2)
-    await waitFor(() => expect(document.activeElement).toBe(canvas.getByRole('button', { name: 'Update card (••••4444)' })))
+    await waitFor(() => expect(document.activeElement).toBe(canvas.getByRole('button', { name: 'Update card ending 4444' })))
     await slidAway(popup)
     await expect(canvasElement.querySelector('[data-membership-list]')?.closest('[inert]')).toBeNull()
   },
@@ -1527,12 +1527,12 @@ export const FromMembershipMobile: Story = {
   name: 'From the Membership card, on a phone',
   ...on('membership', 'mobile'),
   beforeEach: fresh(),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement, 'Update card (••••1234)')
     await within(popup).findByRole('radio', { name: 'Google Pay' })
     await drawnOnPhone(popup, ['line', 'methods', 'buttons'])
     await saveTyped(popup)
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Card replaced')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Card replaced')
     await toastAt(canvasElement, 'success', 'mobile')
     await waitFor(() => expect(membershipPresses(canvasElement)).toEqual(['Update card (••••4444)', 'Cancel membership']))
     await slidAway(popup)
@@ -1549,7 +1549,7 @@ export const FromFailedPayment: Story = {
   name: 'From a failed payment’s card, paying switched off: saved, and still owed (no payment taken)',
   ...on('membership'),
   beforeEach: fresh({ memberships: { memberships: [PAYMENT_FAILED] }, quote: [PAYMENTS_OFF] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const tag = () => membershipCard(canvasElement).querySelector('[data-status-tag]')?.textContent
     const popup = await opened(canvasElement, 'Update card (••••1234)')
     await quoteRead(popup, 'none')
@@ -1563,7 +1563,7 @@ export const FromFailedPayment: Story = {
     await expect(MEMBERSHIPS_READ).toHaveBeenCalledTimes(1)
     await saveTyped(popup)
 
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Card replaced')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Card replaced')
     await waitFor(() => expect(membershipPresses(canvasElement)).toEqual(['Update card (••••4444)']))
     await expect(tag()).toBe('Payment failed')
     // Only the two card presses were sent: nothing that pays.
@@ -1600,7 +1600,7 @@ export const FromDashboardExpiring: Story = {
     await expect(world.walletOptions.apple_pay?.returnTo).toBe('/account')
     await saveTyped(popup)
 
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Card replaced')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Card replaced')
     await toastAt(canvasElement, 'success', 'desktop')
     await waitFor(() => expect(attentionTitles(canvasElement)).toEqual(['Session Pass expiring soon']))
     await expect(DASHBOARD_READ).toHaveBeenCalledTimes(2)
@@ -1622,7 +1622,7 @@ export const FromDashboardExpiringMobile: Story = {
     await within(popup).findByRole('radio', { name: 'Google Pay' })
     await drawnOnPhone(popup, ['line', 'methods', 'buttons'])
     await saveTyped(popup)
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Card replaced')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Card replaced')
     await toastAt(canvasElement, 'success', 'mobile')
     await waitFor(() => expect(attentionTitles(canvasElement)).toEqual(['Session Pass expiring soon']))
     await slidAway(popup)
@@ -1647,9 +1647,9 @@ export const FromDashboardFailed: Story = {
     await quoteRead(popup, 'none')
     await saveTyped(popup)
 
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Card replaced')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Card replaced')
     await waitFor(() => expect(attentionTitles(canvasElement)).toEqual(before.filter((title) => title !== 'Card expiring')))
-    await waitFor(() => expect(document.activeElement).toBe(canvas.getByRole('button', { name: 'Update card (••••4444)' })))
+    await waitFor(() => expect(document.activeElement).toBe(canvas.getByRole('button', { name: 'Update card ending 4444' })))
     await expect(canvasElement.querySelector('[data-attention-card="payment_failed"]')).not.toBeNull()
     await expect(PAY_CALL).not.toHaveBeenCalled()
     await slidAway(popup)
@@ -1715,7 +1715,7 @@ const partsApart = async (popup: HTMLElement, parts: string[]) => {
  * with a saved card that can pay they go as the quote is read.
  */
 async function openedToPay(canvasElement: HTMLElement, name = 'Update card (••••1234)', offer: 'pay' | 'none' = 'pay'): Promise<HTMLElement> {
-  const press = await within(canvasElement).findByRole('button', { name })
+  const press = await within(canvasElement).findByRole('button', { name: saidName(name) })
   await fontIn(press)
   await userEvent.click(press)
   const popup = popupOf(canvasElement)
@@ -1730,7 +1730,7 @@ async function openedToPay(canvasElement: HTMLElement, name = 'Update card (•�
  * the device has them, so there is a choice of ways to wait for.
  */
 async function openedAsking(canvasElement: HTMLElement, name = 'Update card (••••1234)', wallets = true): Promise<HTMLElement> {
-  const press = await within(canvasElement).findByRole('button', { name })
+  const press = await within(canvasElement).findByRole('button', { name: saidName(name) })
   await fontIn(press)
   await userEvent.click(press)
   const popup = popupOf(canvasElement)
@@ -1954,14 +1954,14 @@ export const SavedAndPaid: Story = {
   name: 'Save card and pay: the card saved, then the payment taken (not drawn)',
   ...on('membership'),
   beforeEach: fresh(FAILING),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await openedToPay(canvasElement)
     await expect(statusOf(canvasElement)).toBe('payment_failed')
     await chooseNew(popup)
     await typeCard(popup)
     await userEvent.click(mainButton(popup, SAVE_AND_PAY))
 
-    await expect(await canvas.findByRole('status')).toHaveTextContent(PAID_TOAST)
+    await expect(await toastSaid(canvasElement)).toHaveTextContent(PAID_TOAST)
     await toastAt(canvasElement, 'success', 'desktop')
     await expect(sentCounts()).toEqual([1, 1, 1])
     await expect(paymentsSent()).toEqual([['story-login', 'membership-failed', { amount: '45.00', card: MASTERCARD }]])
@@ -1985,12 +1985,12 @@ export const SavedAndPaidMobile: Story = {
   name: 'Save card and pay, on a phone (not drawn)',
   ...on('membership', 'mobile'),
   beforeEach: fresh(FAILING),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await openedToPay(canvasElement)
     await chooseNew(popup)
     await typeCard(popup)
     await userEvent.click(mainButton(popup, SAVE_AND_PAY))
-    await expect(await canvas.findByRole('status')).toHaveTextContent(PAID_TOAST)
+    await expect(await toastSaid(canvasElement)).toHaveTextContent(PAID_TOAST)
     await toastAt(canvasElement, 'success', 'mobile')
     await waitFor(() => expect(statusOf(canvasElement)).toBe('active'))
     await expect(sentCounts()).toEqual([1, 1, 1])
@@ -2009,7 +2009,7 @@ export const PaidWithSavedCard: Story = {
   name: 'Pay with the saved card: Pay £45 (not drawn)',
   ...on('membership'),
   beforeEach: fresh(FAILING),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await openedToPay(canvasElement)
     await expect(chosenWay(popup)).toBe('saved_card')
     await expect(fieldsOf(popup)).toEqual([])
@@ -2020,7 +2020,7 @@ export const PaidWithSavedCard: Story = {
     await expect(round(box(pay).width, box(pay).height)).toEqual([544, 40])
     await userEvent.click(pay)
 
-    await expect(await canvas.findByRole('status')).toHaveTextContent(PAID_TOAST)
+    await expect(await toastSaid(canvasElement)).toHaveTextContent(PAID_TOAST)
     await toastAt(canvasElement, 'success', 'desktop')
     await expect(sentCounts()).toEqual([0, 0, 1])
     await expect(paymentsSent()).toEqual([['story-login', 'membership-failed', { amount: '45.00', card: VISA }]])
@@ -2064,10 +2064,10 @@ export const PaidWithSavedCardMobile: Story = {
   name: 'Paid with the saved card, on a phone (not drawn)',
   ...on('membership', 'mobile'),
   beforeEach: fresh(FAILING),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await openedToPay(canvasElement)
     await userEvent.click(mainButton(popup, PAY))
-    await expect(await canvas.findByRole('status')).toHaveTextContent(PAID_TOAST)
+    await expect(await toastSaid(canvasElement)).toHaveTextContent(PAID_TOAST)
     await toastAt(canvasElement, 'success', 'mobile')
     await waitFor(() => expect(statusOf(canvasElement)).toBe('active'))
     await expect(paymentsSent()).toEqual([['story-login', 'membership-failed', { amount: '45.00', card: VISA }]])
@@ -2085,14 +2085,14 @@ export const PayDeclined: Story = {
   name: 'Declined: the bank’s words, and nothing changed (not drawn)',
   ...on('membership'),
   beforeEach: fresh({ ...FAILING, pay: [PAY_DECLINED] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await openedToPay(canvasElement)
     await userEvent.click(mainButton(popup, PAY))
     await waitFor(() => expect(noticeOf(popup)).toBe(DECLINED_WORDS))
     await expect(within(popup).getByRole('alert')).toHaveTextContent(DECLINED_WORDS)
     await partsApart(popup, ['line', 'methods', 'confirm', 'notice', 'buttons'])
     await expect(getComputedStyle(popup).visibility).toBe('visible')
-    await expect(canvas.queryByRole('status')).toBeNull()
+    await expect(toastSaysNow(canvasElement)).toBe('')
 
     await waitFor(() => expect(MEMBERSHIPS_READ).toHaveBeenCalledTimes(2))
     await expect(statusOf(canvasElement)).toBe('payment_failed')
@@ -2110,7 +2110,7 @@ export const PayDeclinedMobile: Story = {
   name: 'Declined, then paid on the next press, on a phone (not drawn)',
   ...on('membership', 'mobile'),
   beforeEach: fresh({ ...FAILING, pay: [PAY_DECLINED] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await openedToPay(canvasElement)
     await userEvent.click(mainButton(popup, PAY))
     await waitFor(() => expect(noticeOf(popup)).toBe(DECLINED_WORDS))
@@ -2121,7 +2121,7 @@ export const PayDeclinedMobile: Story = {
 
     await settled(popup, PAY)
     await userEvent.click(mainButton(popup, PAY))
-    await expect(await canvas.findByRole('status')).toHaveTextContent(PAID_TOAST)
+    await expect(await toastSaid(canvasElement)).toHaveTextContent(PAID_TOAST)
     const keys = paymentKeys()
     await expect([keys.length, keys[0] === keys[1]]).toEqual([2, false])
     await waitFor(() => expect(statusOf(canvasElement)).toBe('active'))
@@ -2138,7 +2138,7 @@ export const PayBankConfirmation: Story = {
   name: '3D Secure: Your bank wants to confirm this payment (not drawn)',
   ...on('membership'),
   beforeEach: fresh({ ...FAILING, pay: [PAY_BANK_CONFIRMATION], quote: [done(PAY_QUOTE), done(PAY_QUOTE_BANK_CONFIRMATION)] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await openedToPay(canvasElement)
     await userEvent.click(mainButton(popup, PAY))
     await waitFor(() => expect(noticeOf(popup)).toBe(BANK_WORDS))
@@ -2150,7 +2150,7 @@ export const PayBankConfirmation: Story = {
     await partsApart(popup, ['line', 'methods', 'notice', 'buttons'])
     await expect(statusOf(canvasElement)).toBe('payment_failed')
     await expect(sentCounts()).toEqual([0, 0, 1])
-    await expect(canvas.queryByRole('status')).toBeNull()
+    await expect(toastSaysNow(canvasElement)).toBe('')
     // The focus stays in the popup (the saved card's choice went).
     await expect(popup.contains(document.activeElement)).toBe(true)
   },
@@ -2164,7 +2164,7 @@ export const PayBankConfirmationMobile: Story = {
   name: '3D Secure after the card was saved, on a phone (not drawn)',
   ...on('membership', 'mobile'),
   beforeEach: fresh({ ...FAILING, pay: [PAY_BANK_CONFIRMATION], quote: [done(PAY_QUOTE), done(PAY_QUOTE_BANK_CONFIRMATION)] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await openedToPay(canvasElement)
     await chooseNew(popup)
     await typeCard(popup)
@@ -2177,7 +2177,7 @@ export const PayBankConfirmationMobile: Story = {
     await expect(sentCounts()).toEqual([1, 1, 1])
     await waitFor(() => expect(membershipPresses(canvasElement)).toEqual(['Update card (••••4444)']))
     await expect(statusOf(canvasElement)).toBe('payment_failed')
-    await expect(canvas.queryByRole('status')).toBeNull()
+    await expect(toastSaysNow(canvasElement)).toBe('')
     // New Card again is another card: its fields are empty.
     await expect(await within(popup).findByRole('textbox', { name: 'Name on card' })).toHaveValue('')
     await expect(await within(popup).findByRole('textbox', { name: 'Card number' })).toHaveValue('')
@@ -2195,14 +2195,14 @@ export const SavedNotPaid: Story = {
   name: 'Card saved but the payment refused: said so, then Pay £45 with it (not drawn)',
   ...on('membership'),
   beforeEach: fresh({ ...FAILING, pay: [PAY_DECLINED] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await openedToPay(canvasElement)
     await chooseNew(popup)
     await typeCard(popup)
     await userEvent.click(mainButton(popup, SAVE_AND_PAY))
     await waitFor(() => expect(noticeOf(popup)).toBe(`Your card is saved, but we couldn’t take your payment. ${DECLINED_WORDS}`))
     await expect(getComputedStyle(popup).visibility).toBe('visible')
-    await expect(canvas.queryByRole('status')).toBeNull()
+    await expect(toastSaysNow(canvasElement)).toBe('')
     await expect([waysOf(popup), chosenWay(popup)]).toEqual([['saved_card', 'card', 'apple_pay', 'google_pay'], 'saved_card'])
     await expect(within(popup).getByRole('radio', { name: SAVED_MASTERCARD })).toBeChecked()
     await expect(fieldsOf(popup)).toEqual([])
@@ -2215,7 +2215,7 @@ export const SavedNotPaid: Story = {
 
     await settled(popup, PAY)
     await userEvent.click(mainButton(popup, PAY))
-    await expect(await canvas.findByRole('status')).toHaveTextContent(PAID_TOAST)
+    await expect(await toastSaid(canvasElement)).toHaveTextContent(PAID_TOAST)
     // Only the payment went again, under a new key: the card was given to Stripe once.
     await expect(sentCounts()).toEqual([1, 1, 2])
     await expect(world.stripe.asked).toEqual(['card setup Bob Test HX7 6AA'])
@@ -2260,7 +2260,7 @@ export const SavedNotReady: Story = {
   name: 'Card saved, not ready to charge yet: kept on offer, then Pay £45 once it is (not drawn)',
   ...on('membership'),
   beforeEach: fresh({ ...FAILING, save: [done(CARD_SAVED_CONFIRMING)], stepOpen: true }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await openedToPay(canvasElement)
     await chooseNew(popup)
     await typeCard(popup)
@@ -2275,7 +2275,7 @@ export const SavedNotReady: Story = {
     await expect([within(popup).queryByRole('button', { name: SAVE_AND_PAY }), within(popup).queryByRole('button', { name: 'Save card' })]).toEqual([null, null])
     await partsApart(popup, ['line', 'methods', 'confirm', 'notice', 'buttons'])
     await expect(getComputedStyle(popup).visibility).toBe('visible')
-    await expect(canvas.queryByRole('status')).toBeNull()
+    await expect(toastSaysNow(canvasElement)).toBe('')
     await waitFor(() => expect(membershipPresses(canvasElement)).toEqual(['Update card (••••4444)']))
     await expect(statusOf(canvasElement)).toBe('payment_failed')
     await expect(sentCounts()).toEqual([1, 1, 1])
@@ -2291,7 +2291,7 @@ export const SavedNotReady: Story = {
     // Stripe has moved the membership to the card.
     cardStepDone()
     await userEvent.click(mainButton(popup, PAY))
-    await expect(await canvas.findByRole('status')).toHaveTextContent(PAID_TOAST)
+    await expect(await toastSaid(canvasElement)).toHaveTextContent(PAID_TOAST)
     await expect(sentCounts()).toEqual([1, 1, 3])
     await expect(world.stripe.asked).toEqual(['card setup Bob Test HX7 6AA'])
     const sent = ['story-login', 'membership-failed', { amount: '45.00', card: MASTERCARD }]
@@ -2333,7 +2333,7 @@ export const CardRefusedNoPayment: Story = {
   name: 'The bank refuses the new card: nothing saved, no payment sent (not drawn)',
   ...on('membership'),
   beforeEach: fresh({ ...FAILING, stripe: { card: CARD_DECLINED } }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await openedToPay(canvasElement)
     await chooseNew(popup)
     await typeCard(popup)
@@ -2343,7 +2343,7 @@ export const CardRefusedNoPayment: Story = {
     await expect(sentCounts()).toEqual([1, 0, 0])
     await expect(world.stripe.asked).toEqual(['card setup Bob Test HX7 6AA'])
     await expect([noticeOf(popup), confirmOf(popup)]).toEqual([null, CONFIRM_NEW])
-    await expect(canvas.queryByRole('status')).toBeNull()
+    await expect(toastSaysNow(canvasElement)).toBe('')
     await expect([statusOf(canvasElement), membershipPresses(canvasElement)]).toEqual(['payment_failed', ['Update card (••••1234)']])
     await expect(MEMBERSHIPS_READ).toHaveBeenCalledTimes(1)
   },
@@ -2358,7 +2358,7 @@ export const SaveRefusedNoPayment: Story = {
   name: 'The Worker refuses to save the new card: no payment sent (not drawn)',
   ...on('membership'),
   beforeEach: fresh({ ...FAILING, save: [CARD_NOT_REUSABLE] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await openedToPay(canvasElement)
     await chooseNew(popup)
     await typeCard(popup)
@@ -2368,7 +2368,7 @@ export const SaveRefusedNoPayment: Story = {
     await expect(sentCounts()).toEqual([1, 1, 0])
     await expect([chosenWay(popup), confirmOf(popup)]).toEqual(['card', CONFIRM_NEW])
     await expect(within(popup).getByRole('radio', { name: SAVED_VISA })).not.toBeChecked()
-    await expect(canvas.queryByRole('status')).toBeNull()
+    await expect(toastSaysNow(canvasElement)).toBe('')
     await expect([statusOf(canvasElement), membershipPresses(canvasElement)]).toEqual(['payment_failed', ['Update card (••••1234)']])
   },
 }
@@ -2383,7 +2383,7 @@ export const SaveNoAnswerThenPaid: Story = {
   name: 'The save gets no answer on the way to a payment: no payment until the card is saved (not drawn)',
   ...on('membership'),
   beforeEach: fresh({ ...FAILING, save: ['lost', done(CARD_SAVED)] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await openedToPay(canvasElement)
     await chooseNew(popup)
     await typeCard(popup)
@@ -2391,11 +2391,11 @@ export const SaveNoAnswerThenPaid: Story = {
     await waitFor(() => expect(noticeOf(popup)).toBe('We couldn’t confirm that your card was saved. Please try again.'))
     await settled(popup, SAVE_AND_PAY)
     await expect(sentCounts()).toEqual([1, 1, 0])
-    await expect(canvas.queryByRole('status')).toBeNull()
+    await expect(toastSaysNow(canvasElement)).toBe('')
     await expect(statusOf(canvasElement)).toBe('payment_failed')
 
     await userEvent.click(mainButton(popup, SAVE_AND_PAY))
-    await expect(await canvas.findByRole('status')).toHaveTextContent(PAID_TOAST)
+    await expect(await toastSaid(canvasElement)).toHaveTextContent(PAID_TOAST)
     await expect(sentCounts()).toEqual([1, 2, 1])
     await expect(world.stripe.asked).toEqual(['card setup Bob Test HX7 6AA'])
     const saves = SAVE_CALL.mock.calls as Parameters<AccountWrites['cardSave']>[]
@@ -2430,9 +2430,9 @@ export const AddFromMembership: Story = {
     await expect([offerOf(popup), QUOTE_CALL.mock.calls.length]).toEqual([null, 0])
     await saveTyped(popup)
 
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Card added')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Card added')
     await waitFor(() => expect(membershipPresses(canvasElement)).toEqual(['Update card (••••4444)', 'Cancel membership']))
-    await waitFor(() => expect(document.activeElement).toBe(canvas.getByRole('button', { name: 'Update card (••••4444)' })))
+    await waitFor(() => expect(document.activeElement).toBe(canvas.getByRole('button', { name: 'Update card ending 4444' })))
     await slidAway(popup)
     await expect(PAY_CALL).not.toHaveBeenCalled()
   },
@@ -2443,13 +2443,13 @@ export const AddFromMembershipMobile: Story = {
   name: 'From the Membership card with no card named, on a phone',
   ...on('membership', 'mobile'),
   beforeEach: fresh({ memberships: { memberships: [{ ...ACTIVE, card: null }] } }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement, 'Add card')
     await within(popup).findByRole('radio', { name: 'Google Pay' })
     await expect(within(canvasElement).getByRole('dialog', { name: 'Add card' })).toBe(popup)
     await drawnOnPhone(popup, ['methods', 'buttons'])
     await saveTyped(popup)
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Card added')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Card added')
     await toastAt(canvasElement, 'success', 'mobile')
     await waitFor(() => expect(membershipPresses(canvasElement)).toEqual(['Update card (••••4444)', 'Cancel membership']))
     await slidAway(popup)
@@ -2477,7 +2477,7 @@ export const AddAndPay: Story = {
     await typeCard(popup)
     await userEvent.click(mainButton(popup, SAVE_AND_PAY))
 
-    await expect(await canvas.findByRole('status')).toHaveTextContent(PAID_TOAST)
+    await expect(await toastSaid(canvasElement)).toHaveTextContent(PAID_TOAST)
     await expect(sentCounts()).toEqual([1, 1, 1])
     await expect(paymentsSent()).toEqual([['story-login', 'membership-failed', { amount: '45.00', card: MASTERCARD }]])
     await waitFor(() => expect(statusOf(canvasElement)).toBe('active'))
@@ -2520,7 +2520,7 @@ export const PaidFromDashboard: Story = {
     await expect(chosenWay(popup)).toBe('saved_card')
     await userEvent.click(mainButton(popup, PAY))
 
-    await expect(await canvas.findByRole('status')).toHaveTextContent(PAID_TOAST)
+    await expect(await toastSaid(canvasElement)).toHaveTextContent(PAID_TOAST)
     await toastAt(canvasElement, 'success', 'desktop')
     await expect(paymentsSent()).toEqual([['story-login', 'membership-failed', { amount: '45.00', card: VISA }]])
     await waitFor(() => expect(attentionTitles(canvasElement)).toEqual(before.filter((title) => title !== 'Membership payment failed')))
@@ -2546,7 +2546,7 @@ export const PaidFromDashboardMobile: Story = {
     await chooseNew(popup)
     await typeCard(popup)
     await userEvent.click(mainButton(popup, SAVE_AND_PAY))
-    await expect(await canvas.findByRole('status')).toHaveTextContent(PAID_TOAST)
+    await expect(await toastSaid(canvasElement)).toHaveTextContent(PAID_TOAST)
     await toastAt(canvasElement, 'success', 'mobile')
     await waitFor(() => expect(attentionTitles(canvasElement)).toEqual(before.filter((title) => title !== 'Membership payment failed' && title !== 'Card expiring')))
     await expect(sentCounts()).toEqual([1, 1, 1])
@@ -2942,7 +2942,7 @@ export const WalletPays: Story = {
   name: 'A wallet while a payment is offered: its line names the amount (not drawn)',
   ...on('membership'),
   beforeEach: fresh(FAILING),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await openedToPay(canvasElement)
     await userEvent.click(within(popup).getByRole('radio', { name: 'Google Pay' }))
     const button = await walletButton(popup, 'google_pay')
@@ -2951,7 +2951,7 @@ export const WalletPays: Story = {
     await expect(within(popup).queryByRole('button', { name: SAVE_AND_PAY })).toBeNull()
     await userEvent.click(button)
 
-    await expect(await canvas.findByRole('status')).toHaveTextContent(PAID_TOAST)
+    await expect(await toastSaid(canvasElement)).toHaveTextContent(PAID_TOAST)
     // The sheet is for saving a card (nothing to pay in it); the payment is the Worker's, from the card it saved.
     await expect(world.stripe.asked.map((asked) => asked.replace(' recurring', ''))).toEqual(['sheet setup 0', 'wallet setup'])
     await expect(sentCounts()).toEqual([1, 1, 1])
@@ -2970,7 +2970,7 @@ export const PayingNow: Story = {
   name: 'While the payment is being taken (not drawn)',
   ...on('membership'),
   beforeEach: fresh({ ...FAILING, hold: 'pay' }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await openedToPay(canvasElement)
     const pay = mainButton(popup, PAY)
     await userEvent.click(pay)
@@ -2990,7 +2990,7 @@ export const PayingNow: Story = {
     await expect(sentCounts()).toEqual([0, 0, 1])
 
     held.answer()
-    await expect(await canvas.findByRole('status')).toHaveTextContent(PAID_TOAST)
+    await expect(await toastSaid(canvasElement)).toHaveTextContent(PAID_TOAST)
     await slidAway(popup)
   },
 }
@@ -3004,7 +3004,7 @@ export const NothingToPayHere: Story = {
   name: 'Nothing to pay from here: the Worker’s words, and the popup only saves a card (not drawn)',
   ...on('membership'),
   beforeEach: fresh({ ...FAILING, quote: [done(PAY_QUOTE_STILL_CONFIRMING)] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await openedToPay(canvasElement, 'Update card (••••1234)', 'none')
     const words = 'We’re still confirming your last payment with our payment provider. You don’t need to pay again.'
     await expect(noticeOf(popup)).toBe(words)
@@ -3015,7 +3015,7 @@ export const NothingToPayHere: Story = {
     await waitFor(() => expect(MEMBERSHIPS_READ).toHaveBeenCalledTimes(2))
 
     await saveTyped(popup)
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Card replaced')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Card replaced')
     await expect(sentCounts()).toEqual([1, 1, 0])
     await slidAway(popup)
   },
@@ -3105,7 +3105,7 @@ export const FiguresChanged: Story = {
   name: 'The amount changed since it was shown: refused, with the new figures (not drawn)',
   ...on('membership'),
   beforeEach: fresh(FAILING),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await openedToPay(canvasElement)
     world.renewal = { ...world.renewal, owed: '44.12' }
     await userEvent.click(mainButton(popup, PAY))
@@ -3115,10 +3115,10 @@ export const FiguresChanged: Story = {
     await expect(within(popup).queryByRole('button', { name: PAY })).toBeNull()
     await expect(QUOTE_CALL).toHaveBeenCalledTimes(1)
     await expect(statusOf(canvasElement)).toBe('payment_failed')
-    await expect(canvas.queryByRole('status')).toBeNull()
+    await expect(toastSaysNow(canvasElement)).toBe('')
 
     await userEvent.click(mainButton(popup, 'Pay £44.12'))
-    await expect(await canvas.findByRole('status')).toHaveTextContent(PAID_TOAST)
+    await expect(await toastSaid(canvasElement)).toHaveTextContent(PAID_TOAST)
     await expect(paymentsSent()).toEqual([
       ['story-login', 'membership-failed', { amount: '45.00', card: VISA }],
       ['story-login', 'membership-failed', { amount: '44.12', card: VISA }],
@@ -3137,19 +3137,19 @@ export const PayNoAnswer: Story = {
   name: 'The payment gets no answer, and had gone through (not drawn)',
   ...on('membership'),
   beforeEach: fresh({ ...FAILING, pay: ['lost'] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await openedToPay(canvasElement)
     await userEvent.click(mainButton(popup, PAY))
     await waitFor(() => expect(noticeOf(popup)).toBe('We couldn’t confirm that your payment was taken. Please try again.'))
     await expect(getComputedStyle(popup).visibility).toBe('visible')
-    await expect(canvas.queryByRole('status')).toBeNull()
+    await expect(toastSaysNow(canvasElement)).toBe('')
     await waitFor(() => expect(statusOf(canvasElement)).toBe('active'))
     // No answer is no news of what the Worker would offer: the quote isn't asked again, and the offer stands.
     await expect(QUOTE_CALL).toHaveBeenCalledTimes(1)
 
     await settled(popup, PAY)
     await userEvent.click(mainButton(popup, PAY))
-    await expect(await canvas.findByRole('status')).toHaveTextContent(PAID_TOAST)
+    await expect(await toastSaid(canvasElement)).toHaveTextContent(PAID_TOAST)
     const keys = paymentKeys()
     await expect([keys.length, keys[0] === keys[1]]).toEqual([2, true])
     await expect(paymentsSent()[1]).toEqual(paymentsSent()[0])
@@ -3289,10 +3289,10 @@ export const PaidUpdating: Story = {
   name: 'Paid, the membership still being brought up to date: the Worker’s words (not drawn)',
   ...on('membership'),
   beforeEach: fresh({ ...FAILING, pay: [done(PAID_UPDATING)] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await openedToPay(canvasElement)
     await userEvent.click(mainButton(popup, PAY))
-    const toast = await canvas.findByRole('status')
+    const toast = await toastSaid(canvasElement)
     await expect(toast).toHaveTextContent('Your payment has gone through. We’re bringing your membership up to date.')
     await expect(toast).not.toHaveTextContent('active again')
     await toastAt(canvasElement, 'info', 'desktop')
@@ -3352,13 +3352,13 @@ export const SignedOutOnSave: Story = {
   name: 'Signed out on Save card: the popup closes (noticed 9)',
   ...on('details'),
   beforeEach: fresh({ setup: [{ kind: 'signed_out' }] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await opened(canvasElement, 'Replace card')
     await saveTyped(popup)
     await slidAway(popup)
     await expect(CHECK).toHaveBeenCalledTimes(1)
     await expect([SETUP_CALL.mock.calls.length, SAVE_CALL.mock.calls.length, world.stripe.asked]).toEqual([1, 0, []])
-    await expect(canvas.queryByRole('status')).toBeNull()
+    await expect(toastSaysNow(canvasElement)).toBe('')
     await expect(savedCardOf(canvasElement)).toEqual(['Visa •••• 1234', 'Expires 08/28'])
     await expect(cardSection(canvasElement).closest('[inert]')).toBeNull()
   },
@@ -3369,7 +3369,7 @@ export const SignedOutOnTheSave: Story = {
   name: 'Signed out as the card is saved: the popup closes, no payment sent (noticed 9)',
   ...on('membership'),
   beforeEach: fresh({ ...FAILING, save: [{ kind: 'signed_out' }] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await openedToPay(canvasElement)
     await chooseNew(popup)
     await typeCard(popup)
@@ -3377,7 +3377,7 @@ export const SignedOutOnTheSave: Story = {
     await slidAway(popup)
     await expect(CHECK).toHaveBeenCalledTimes(1)
     await expect(sentCounts()).toEqual([1, 1, 0])
-    await expect(canvas.queryByRole('status')).toBeNull()
+    await expect(toastSaysNow(canvasElement)).toBe('')
     await expect(statusOf(canvasElement)).toBe('payment_failed')
   },
 }
@@ -3387,13 +3387,13 @@ export const SignedOutOnPay: Story = {
   name: 'Signed out on the payment: the popup closes (noticed 9)',
   ...on('membership'),
   beforeEach: fresh({ ...FAILING, pay: [{ kind: 'signed_out' }] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const popup = await openedToPay(canvasElement)
     await userEvent.click(mainButton(popup, PAY))
     await slidAway(popup)
     await expect(CHECK).toHaveBeenCalledTimes(1)
     await expect(sentCounts()).toEqual([0, 0, 1])
-    await expect(canvas.queryByRole('status')).toBeNull()
+    await expect(toastSaysNow(canvasElement)).toBe('')
     await expect(statusOf(canvasElement)).toBe('payment_failed')
   },
 }

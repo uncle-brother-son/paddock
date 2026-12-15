@@ -8,6 +8,7 @@ import { FRAME_BUTTON, FrameButtonLabel } from '@/components/frame/FrameButton'
 import { useAccount } from '@/components/frame/useAccount'
 import { BigButton, BigSecondaryButton } from '@/components/ui/buttons/Button'
 import { Overlay } from '@/components/ui/media/Overlay'
+import { THERE_WHEN_EMPTY } from '@/components/ui/said'
 import { BusyNote } from '@/components/ui/Spinner'
 import { usePopup } from '@/components/ui/usePopup'
 import type { CustomerMembershipCancelOutput } from '@/contracts/customer-account'
@@ -155,6 +156,9 @@ export function MembershipCancelPopup({ open, membershipId, calls, token = login
     if (result.kind === 'stuck') onStale()
   }
 
+  /** What the popup's status says: why it can't be cancelled, or that the quote couldn't be read; nothing otherwise. */
+  const said = step.kind === 'refused' ? step.words : step.kind === 'fault' ? WORDS.noQuote : null
+
   return (
     // A layer of its own above the page (z-30), holding its own shade, as the sign-in popup's.
     <div data-frame-popup="" data-membership-cancel="host" className="pointer-events-none fixed inset-0 z-30">
@@ -190,11 +194,12 @@ export function MembershipCancelPopup({ open, membershipId, calls, token = login
                 </button>
               </div>
             </div>
-            {step.kind === 'refused' ? (
-              <p role="status" data-membership-cancel="refused" className="text-copy-14 text-text-primary">
-                {step.words}
-              </p>
-            ) : null}
+            {/* W92z2 (M-a11y 1): the one element a refusal's words, or a fault's, are put into: there from the opening,
+                so a screen reader reads them out as they arrive. Empty, it takes no room (THERE_WHEN_EMPTY). In either
+                step nothing else is drawn between the title and the buttons, so the words are where they were. */}
+            <p role="status" {...(said ? { 'data-membership-cancel': step.kind } : {})} className={`${THERE_WHEN_EMPTY} text-copy-14 text-text-primary`}>
+              {said}
+            </p>
             {step.kind === 'quote' ? (
               <p data-membership-cancel="question" className="text-copy-14 text-text-primary">
                 {step.quote.question}
@@ -215,11 +220,6 @@ export function MembershipCancelPopup({ open, membershipId, calls, token = login
             {step.kind === 'quote' ? (
               <p data-membership-cancel="note" className="text-copy-12 text-text-muted-primary">
                 {step.quote.note}
-              </p>
-            ) : null}
-            {step.kind === 'fault' ? (
-              <p role="status" data-membership-cancel="fault" className="text-copy-14 text-text-primary">
-                {WORDS.noQuote}
               </p>
             ) : null}
             {pressError ? (

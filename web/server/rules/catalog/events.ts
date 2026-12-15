@@ -413,7 +413,8 @@ export async function setEventDetails(db: Db, input: EventDetailsRouteInput, opt
           }
           // W92p (item 4): a new start or end is a new revision of every place's calendar entry: each booker and each
           // attendee with an email is told, with the new file (email/change-emails.ts). Before the audit row, which makes it.
-          if (after.starts_at !== before.starts_at || after.ends_at !== before.ends_at) await queueEventMovedEmails(tx, eventId, before.starts_at)
+          // W92z2 (M-end-only): the end it had goes with the start, so a change of the finishing time alone is told as that.
+          if (after.starts_at !== before.starts_at || after.ends_at !== before.ends_at) await queueEventMovedEmails(tx, eventId, before.starts_at, before.ends_at)
           return { after, answer: { updated: true, event: answered, stamp: String(stamp), ...(cutoffFollowed ? { cutoffFollowed: true as const } : {}) } }
         },
       },

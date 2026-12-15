@@ -1,4 +1,4 @@
-import { fontOf } from '@/components/ui/story-kit'
+import { fontOf, toastSaid } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { ReactNode } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
@@ -606,7 +606,7 @@ export const KeepMembership: Story = {
     await expect(statWords(all(canvasElement, '[data-stat]')[1] as HTMLElement)).toEqual(['Core - 4 Sessions - Monthly', '2 of 4 left', 'Ends on 12 November 2026', 'Manage Membership'])
 
     await userEvent.click(keep)
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Membership kept')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Membership kept')
     const [login, key, membershipId] = KEEP_CALL.mock.calls[0] as Parameters<AccountWrites['membershipKeep']>
     await expect([login, membershipId]).toEqual(['story-login', 'membership-cancelling'])
     await expect(key.length).toBeGreaterThanOrEqual(16)
@@ -626,14 +626,14 @@ export const KeepMembershipMobile: Story = {
   name: 'Membership ending, kept, on a phone (not drawn)',
   ...keepShown('mobile'),
   beforeEach: keepGoesThrough,
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     await drawn(canvasElement)
     const card = endingOf(canvasElement) as HTMLElement
     const keep = within(card).getByRole('button', { name: 'Keep my membership' })
     await expect(gap(the(card, '[data-attention-words]'), keep)).toBe(16)
     await expect(Math.round(box(keep).left - box(card).left)).toBe(16)
     await userEvent.click(keep)
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Membership kept')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Membership kept')
     const toast = the(canvasElement, '[data-toast="success"]')
     await waitFor(() => expect([Math.round(box(toast).left), Math.round(box(toast).width), Math.round(box(toast).top)]).toEqual([12, 390 - 24, 12]), { timeout: 3000 })
     await waitFor(() => expect(endingOf(canvasElement)).toBeNull())
@@ -646,11 +646,56 @@ export const KeepMembershipRefused: Story = {
   name: 'Membership ending, Keep refused (not drawn)',
   ...keepShown(),
   beforeEach: () => keepWorker(async () => MEMBERSHIP_KEEP_STRIPE_REFUSED),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     await drawn(canvasElement)
     await userEvent.click(within(endingOf(canvasElement) as HTMLElement).getByRole('button', { name: 'Keep my membership' }))
-    await expect(await canvas.findByRole('alert')).toHaveTextContent('We couldn’t keep your membership just now, so it’s still set to end. Please try again, or get in touch and we’ll help.')
+    await expect(await toastSaid(canvasElement, 'alert')).toHaveTextContent('We couldn’t keep your membership just now, so it’s still set to end. Please try again, or get in touch and we’ll help.')
     await waitFor(() => expect(DASHBOARD_READ).toHaveBeenCalledTimes(2))
     await expect(within(endingOf(canvasElement) as HTMLElement).getByRole('button', { name: 'Keep my membership' })).toBeVisible()
   },
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// W92z2 (the W92z audit's N-screens 8): long content
+
+const LONG_FIRST_NAME = 'Maximilian-Alexander'
+const LONG_INFO: CustomerDashboardOutput = {
+  ...FULL_DASHBOARD,
+  firstName: LONG_FIRST_NAME,
+  info: { ...FULL_DASHBOARD.info, firstName: LONG_FIRST_NAME, lastName: 'Featherstonehaugh-Cholmondeley', email: 'maximilian.alexander.featherstonehaugh-cholmondeley@a-very-long-mail-domain-name.example.co.uk', address: { line1: 'Flat 27, The Old Fustian Weaving Mill Apartments, 148-152 Upper Lumbutts Lane', line2: 'Mankinholes with Lumbutts and Harvelin Park', city: 'Llanfairpwllgwyngyllgogerychwyrndrobwll', postcode: 'HX7 6AA' } },
+}
+const LONG_NAMED: Account = { ...signedIn(LONG_INFO.sections), state: { status: 'signed_in', me: { firstName: LONG_FIRST_NAME, email: LONG_INFO.info.email, sections: LONG_INFO.sections } } }
+
+/**
+ * Not drawn: a long first name in the greeting, and a long name, email and address in Your Info. The greeting wraps;
+ * Your Info's long values do not, and the page scrolls sideways (see the play: reported, not restyled).
+ */
+const longInfo = (device: 'mobile' | 'w320'): Pick<Story, 'render' | 'globals' | 'play'> => ({
+  render: () => (
+    <AccountContext value={LONG_NAMED}>
+      <main className="flex min-h-dvh flex-col">
+        <AccountShell>
+          <AccountDashboard askPictures={PICTURES} token={TOKEN} ask={answered(LONG_INFO)} writes={NO_WRITES} cardSeam={NO_STRIPE} />
+        </AccountShell>
+      </main>
+    </AccountContext>
+  ),
+  globals: { viewport: { value: device, isRotated: false } },
+  play: async ({ canvasElement }) => {
+    await drawn(canvasElement)
+    await expect(the(canvasElement, '[data-account="dashboard"] h1')).toHaveTextContent(LONG_FIRST_NAME)
+    await expect(canvasElement).toHaveTextContent(LONG_INFO.info.email)
+    const past = all(canvasElement, '[data-account="dashboard"] *')
+      .filter((part) => part.children.length === 0 && box(part).right > window.innerWidth + 1)
+      .map((part) => part.textContent)
+    // W92z2: NOT as it should be, and not restyled here (WQ8: reported for Wayne's eye in the W92z2 report). Your Info
+    // keeps each value on one line, so a long one reaches past the window's right edge and the page scrolls sideways
+    // (593 wide at 390 and at 320; at 320 the name does too). Once the values are held in (wrapped or cut short, as
+    // Wayne chooses), `past` is empty and these two lines become `noSidewaysScroll()`.
+    await expect(past).toEqual(expect.arrayContaining([LONG_INFO.info.email, 'Flat 27, The Old Fustian Weaving Mill Apartments, 148-152 Upper Lumbutts Lane, HX7 6AA']))
+    await expect(document.documentElement.scrollWidth).toBeGreaterThan(document.documentElement.clientWidth)
+  },
+})
+
+export const LongInfoMobile: Story = { name: 'Dashboard, a long name, email and address, on a phone (not drawn) (W92z2)', ...longInfo('mobile') }
+export const LongInfoNarrow: Story = { name: 'Dashboard, a long name, email and address, at 320 (not drawn) (W92z2)', ...longInfo('w320') }

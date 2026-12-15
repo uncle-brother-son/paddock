@@ -80,6 +80,9 @@ const HomeLink = () => (
  * signed-in customer whose order it is, or anyone holding the order's link, whose token the page reads from the address
  * after `#`, takes off the address and sends only in a request's body (lib/confirmation/link.ts). The states Figma
  * doesn't draw (still being confirmed, not found, no link, no answer) are the page's own plain block.
+ *
+ * W92z2 (the W92z audit's N-closed-order-link): an order whose customer has since closed their account is read with no
+ * email. Its page is the same, less where the confirmation went and "Save your details".
  */
 export function Confirmation({ orderId, helpEmail, askPictures, ...seams }: ConfirmationProps) {
   const router = useRouter()
@@ -172,7 +175,8 @@ function Confirmed({ state, orderId, helpEmail, askPictures, signedOut }: { stat
           <h1 className="text-h1 text-text-primary">{hasVisit(order) ? COPY.bookedIn(order.customer.firstName) : COPY.thankYou(order.customer.firstName)}</h1>
           <div className="flex flex-col gap-8">
             <p className="text-label-12 text-text-primary">{COPY.orderLine(orderNumber)}</p>
-            <p className="text-copy-12 text-text-muted-primary">{COPY.sentTo(order.customer.email)}</p>
+            {/* W92z2: no address once the customer's account is closed (the Worker's read gives none): the line is left out. */}
+            {order.customer.email ? <p className="text-copy-12 text-text-muted-primary">{COPY.sentTo(order.customer.email)}</p> : null}
           </div>
 
           {sections.map((section) => (
@@ -249,8 +253,11 @@ function Confirmed({ state, orderId, helpEmail, askPictures, signedOut }: { stat
           </div>
         ) : null}
 
-        {/* A guest's page (read by its link, with nobody signed in on this browser). */}
-        {!own && signedOut ? <SaveYourDetails email={order.customer.email} body={COPY.saveYourDetailsBody(order.customer.email)} /> : null}
+        {/*
+          A guest's page (read by its link, with nobody signed in on this browser). W92z2: never for an order whose
+          customer has closed their account (no email on the read): there is no address to send a code to.
+        */}
+        {!own && signedOut && order.customer.email ? <SaveYourDetails email={order.customer.email} body={COPY.saveYourDetailsBody(order.customer.email)} /> : null}
 
         <div className="flex flex-wrap gap-16">
           {own ? (

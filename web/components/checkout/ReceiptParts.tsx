@@ -41,8 +41,11 @@ export function ReceiptSheet({ children }: { children: ReactNode }) {
   )
 }
 
-/** The top: the club and its address, "Receipt", its reference ("Order number: PAD-10482") with its date, and who it was for. */
-export function ReceiptTop({ reference, date, firstName, email }: { reference: string; date: string | null; firstName: string | null; email: string }) {
+/**
+ * The top: the club and its address, "Receipt", its reference ("Order number: PAD-10482") with its date, and who it was for.
+ * W92z2 (N-closed-order-link): no email line for an order whose customer has closed their account (the read gives none).
+ */
+export function ReceiptTop({ reference, date, firstName, email }: { reference: string; date: string | null; firstName: string | null; email: string | null }) {
   return (
     <div className="flex flex-col gap-32">
       <div className="flex flex-col gap-8">
@@ -57,7 +60,7 @@ export function ReceiptTop({ reference, date, firstName, email }: { reference: s
       <div className="flex flex-col gap-8">
         <p className="text-label-12 text-text-primary">{COPY.billedTo}</p>
         <p className="text-copy-12 text-text-muted-primary">{firstName}</p>
-        <p className="text-copy-12 text-text-muted-primary">{email}</p>
+        {email ? <p className="text-copy-12 text-text-muted-primary">{email}</p> : null}
       </div>
     </div>
   )

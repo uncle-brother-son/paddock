@@ -19,6 +19,7 @@ import { DOWN_045, SQL_045 } from '@/server/rules/testing/migration-045'
 import { SQL_046 } from '@/server/rules/testing/migration-046'
 import { KINDS_047 } from '@/server/rules/testing/migration-047'
 import { KINDS_049 } from '@/server/rules/testing/migration-049'
+import { KINDS_050 } from '@/server/rules/testing/migration-050'
 import { ID, seed } from '@/server/rules/testing/replay/scenarios'
 import { replayStripe } from '@/server/rules/testing/replay/stripe-binding'
 import { withSwitch } from '@/server/rules/testing/sweep/booking-presses'
@@ -495,8 +496,9 @@ describe("the record given the sign-in's address (POST /api/v1/customer/email/sy
       expect([await emailOf(bob.id), await noticesOf(bob.id), sends.asked]).toEqual(['bob.no045.new@example.com', [], []])
       expect(stripeUpdates(bob.stripeCustomer).map((one) => one.email)).toEqual(['bob.no045.new@example.com'])
     } finally {
-      // W92lmn: and 046 after it, which adds three kinds to 045's check, as the saved schema has it; W92o: and 047's three.
-      await database.pg.exec(`RESET ROLE; BEGIN; ${SQL_045} ${SQL_046} ${KINDS_047} ${KINDS_049} COMMIT; SET ROLE paddock_worker;`)
+      // W92lmn: and 046 after it, which adds three kinds to 045's check, as the saved schema has it; W92o: and 047's three;
+      // W92p: 049's four; W92z2: 050's two.
+      await database.pg.exec(`RESET ROLE; BEGIN; ${SQL_045} ${SQL_046} ${KINDS_047} ${KINDS_049} ${KINDS_050} COMMIT; SET ROLE paddock_worker;`)
     }
     // With 045 back, the next change owes its notice again.
     expect((await sync(bob.as('bob.no045.newer@example.com'))).body.data).toMatchObject({ changed: true })
@@ -601,12 +603,15 @@ describe('the notice to the old address (kind email_changed_notice; WQ238)', () 
     expect(linesOf(made.email.text)).toEqual([
       'https://paddock.test',
       'YOUR EMAIL ADDRESS WAS CHANGED',
-      'Hi Bob, the email address for your account at The Paddock Wellness Club was changed to bob.notice.new@example.com.',
+      // W92z2 (the W92z audit's N-emails 4; Wayne, 14 Dec): the new address masked, so the old inbox never learns it.
+      'Hi Bob, the email address for your account at The Paddock Wellness Club was changed to b***@example.com.',
       'From now on, we’ll send your booking and order emails there, and it’s the address to sign in with.',
       'If this wasn’t you, reply to this email straight away and we’ll help.',
       '©2026 The Paddock Wellness Club',
     ])
     expect(made.email.html).not.toMatch(/\/account/)
+    // W92z2 (N-emails 4): the whole new address is nowhere in the email, as a page or as text.
+    for (const part of [made.email.html, made.email.text, made.email.subject]) expect(part).not.toContain('bob.notice.new')
     // The only link is the wordmark's, to the site's front page.
     expect([...made.email.html.matchAll(/<a [^>]*href="([^"]*)"/g)].map(([, href]) => href)).toEqual(['https://paddock.test'])
 

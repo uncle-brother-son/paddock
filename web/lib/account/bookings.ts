@@ -7,7 +7,6 @@ import type { RichText } from '@/lib/sanity/schemas'
 import type { CardPicture } from '@/lib/shop/cards'
 import { pounds } from '@/lib/shop/money'
 
-import { GUEST_WAIVER_REMINDERS } from './presses'
 import { SECTION_PAGES } from './sections'
 import { ACCOUNT_CANCEL_COPY, ACCOUNT_DETAILS_COPY, ACCOUNT_BOOKINGS_COPY as COPY } from './words'
 
@@ -21,8 +20,8 @@ import { ACCOUNT_CANCEL_COPY, ACCOUNT_DETAILS_COPY, ACCOUNT_BOOKINGS_COPY as COP
 // Cancel, Add add-ons, Add Guest) and the words that go with them (the cut-off note) are their own slices' (W92f, W92l,
 // W92m; Add Guest WQ195): W92f's Cancel and its note are lib/account/cancel.ts's. The lists' intros offer a change only
 // once its press is built (WQ198, lib/account/presses.ts). W92e: Resend waiver email and its WaiverNote are
-// (`waiverResends`, `waiverNoteWords`). W92f: a cancelled booking's Payment section ends with what came back
-// (`cameBackRows`).
+// (`waiverResends`, `waiverNoteWords`); W92z2: the note promises a reminder only where the Worker says one is still to
+// come. W92f: a cancelled booking's Payment section ends with what came back (`cameBackRows`).
 
 /** How an order paid, in money: an event booking's payment, and a session booking's less its credits. */
 type CustomerPayment = CustomerEventBookingDetail['payments'][number]
@@ -145,9 +144,11 @@ export type DetailSectionView = { key: 'people' | 'addons' | 'payment'; title: s
 /**
  * W92e: a guest whose waiver email can be sent again (the Worker's `resendWaiver`: still to sign, with an email, the
  * booking or event still to come and not cancelled): a session guest's place (`guest`) or an event's (`attendee`),
- * with the first name the WaiverNote and the toast give them ("Jim").
+ * with the first name the WaiverNote and the toast give them ("Jim"). W92z2 (the W92z audit's N-screens 1): `reminder`
+ * is whether a booking reminder is still to be written for them (the Worker's `reminderToCome`, by the reminder queue's
+ * own conditions): the WaiverNote promises one only then.
  */
-export type WaiverResendView = { kind: 'guest' | 'attendee'; id: string; firstName: string }
+export type WaiverResendView = { kind: 'guest' | 'attendee'; id: string; firstName: string; reminder: boolean }
 
 export type BookingDetailView = {
   type: 'booking' | 'event'
@@ -175,10 +176,14 @@ export const firstNameOf = (name: string): string => name.trim().split(/\s+/)[0]
 /**
  * The WaiverNote over Resend waiver email (Figma: "We’ll remind Jim before your session. If he hasn’t signed by then,
  * he can sign when he arrives."; an event's "before the event"), with G18's "they", its guests named as a list is
- * ("Jim", "Jim and Ann", "Jim, Ann and Sam"), and its first sentence only once the reminders are sent (W92p;
- * lib/account/words.ts).
+ * ("Jim", "Jim and Ann", "Jim, Ann and Sam"). W92z2 (N-screens 1): its first sentence only when a reminder is still to
+ * come for every guest it names (the Worker says so place by place: none for a guest added inside the 24 hours, an
+ * address that asked for none or whose own account has Booking reminders off, the booker's own address, or a booking
+ * no reminder is owed on); with one of them without, the sentence that promises nothing, for them all
+ * (lib/account/words.ts).
  */
-export function waiverNoteWords(resends: WaiverResendView[], event: boolean, reminders: boolean = GUEST_WAIVER_REMINDERS): string {
+export function waiverNoteWords(resends: WaiverResendView[], event: boolean): string {
+  const reminders = resends.length > 0 && resends.every((resend) => resend.reminder)
   return ACCOUNT_DETAILS_COPY.waiverNote(listed(resends.map((resend) => resend.firstName)), resends.length > 1, event, reminders)
 }
 
@@ -338,7 +343,9 @@ export function bookingDetail(booking: CustomerBookingDetail, offersAddOns = fal
     calendar: booking.calendar,
     order: first ? orderAddress(first) : null,
     back: backTo(SECTION_PAGES.bookings.path, ahead),
-    waiverResends: booking.places.filter((place) => place.resendWaiver && !place.holder).map((place) => ({ kind: 'guest', id: place.guestId, firstName: firstNameOf(place.name) })),
+    waiverResends: booking.places
+      .filter((place) => place.resendWaiver && !place.holder)
+      .map((place) => ({ kind: 'guest', id: place.guestId, firstName: firstNameOf(place.name), reminder: place.reminderToCome })),
   }
 }
 
@@ -379,7 +386,7 @@ export function eventBookingDetail(booking: CustomerEventBookingDetail, intro: s
     back: backTo(SECTION_PAGES.events.path, ahead),
     waiverResends: booking.attendees
       .filter((attendee) => attendee.resendWaiver && !attendee.holder)
-      .map((attendee) => ({ kind: 'attendee', id: attendee.attendeeId, firstName: firstNameOf(attendee.name) })),
+      .map((attendee) => ({ kind: 'attendee', id: attendee.attendeeId, firstName: firstNameOf(attendee.name), reminder: attendee.reminderToCome })),
   }
 }
 

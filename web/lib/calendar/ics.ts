@@ -4,7 +4,8 @@
 //
 // The times are written in UTC (`20261112T080000Z`), which every calendar shows in its own time zone: a session at
 // 08:00 in London is 08:00 to anyone in the UK, summer or winter, as the Worker's moments carry London's offset. The
-// UID is the booking's or event's own, so a second file updates the same entry. The location is the club's address.
+// UID is the booking's or event's own, so a second file updates the same entry (W92z2: a guest's files carry their own
+// place's instead, `placeCalendarFacts`). The location is the club's address.
 //
 // W94a (WQ257): the moved emails attach the file too, and a calendar takes a file for an entry it holds as the newer
 // version only when its SEQUENCE is higher (RFC 5546 2.1.5): so each file carries the booking's revision, the times it
@@ -18,6 +19,20 @@ export interface CalendarFacts {
   endsAt: string | null
   /** W94a: its revision (SEQUENCE): the times it has been moved. */
   sequence: number
+}
+
+/**
+ * W92z2 (the W92z audit's M-cal-uid): the same booking or event as a guest's or an attendee's OWN calendar entry: the UID
+ * is their place's (`place-<id>@…`, the domain kept), everything else the booking's. Every file one guest is given
+ * carries it (the waiver page's Add to calendar, the signed copy, the reminder, the moved email, the cancel), while the
+ * booker's files keep the booking's own. So a cancel for one place can never take the entry of someone else on the
+ * booking out of a calendar they share, nor of the same person added back later as a new place. This replaces W92q's
+ * D3 (a guest's files carried the booking's UID). The SEQUENCE is still the booking's revision, so each place's files
+ * only ever go up.
+ */
+export function placeCalendarFacts(facts: CalendarFacts, placeId: string): CalendarFacts {
+  const at = facts.uid.indexOf('@')
+  return { ...facts, uid: `place-${placeId}${at === -1 ? '' : facts.uid.slice(at)}` }
 }
 
 /** "20261112T080000Z": a moment in UTC as iCalendar writes it; null for something that is no moment. */

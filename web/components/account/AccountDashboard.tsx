@@ -20,7 +20,7 @@ import { cardPaidToast, cardPaidTone } from '@/lib/account/card-pay'
 import type { ChangePayClock } from '@/lib/account/change-pay'
 import { DASHBOARD_PRESSES, dashboardView, type AttentionActionView, type DashboardCardView, type DashboardPresses } from '@/lib/account/dashboard'
 import { keepPressOf, membershipKeptToast } from '@/lib/account/membership-cancel'
-import { ACCOUNT_BOOKING_CHANGE_COPY, ACCOUNT_BOOKINGS_COPY as BOOKINGS, ACCOUNT_MEMBERSHIP_CANCEL_COPY as CANCEL_WORDS, ACCOUNT_DASHBOARD_COPY as COPY } from '@/lib/account/words'
+import { ACCOUNT_BOOKING_CHANGE_COPY, ACCOUNT_BOOKINGS_COPY as BOOKINGS, ACCOUNT_MEMBERSHIP_CANCEL_COPY as CANCEL_WORDS, ACCOUNT_DASHBOARD_COPY as COPY, saidWithoutDots } from '@/lib/account/words'
 import { ACCOUNT_WRITES, type AccountWrites } from '@/lib/account/writes'
 import type { PaymentSeam } from '@/lib/checkout/payment-seam'
 import type { PurchaseCardView } from '@/lib/confirmation/order'
@@ -61,8 +61,10 @@ function AttentionAction({ action, keep, onCard, onPay }: { action: AttentionAct
       </>
     )
   }
+  // W92z2 (the W92z audit's N-screens 6): "Update card (••••1234)" is said "Update card ending 1234"; drawn as it was.
+  const said = saidWithoutDots(action.label)
   return (
-    <SecondaryButton onClick={() => (action.kind === 'card' ? onCard(action.opens) : onPay(action.booking))} disabled={keep.busy !== null}>
+    <SecondaryButton onClick={() => (action.kind === 'card' ? onCard(action.opens) : onPay(action.booking))} disabled={keep.busy !== null} {...(said ? { 'aria-label': said } : {})}>
       {action.label}
     </SecondaryButton>
   )

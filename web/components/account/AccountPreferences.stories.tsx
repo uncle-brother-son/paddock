@@ -1,4 +1,4 @@
-import { fontOf } from '@/components/ui/story-kit'
+import { fontOf, toastSaid } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { ReactNode } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
@@ -187,14 +187,14 @@ export const NoBirthdayTreat: Story = {
 export const SavePreferences: Story = {
   name: 'Preferences, Save preferences',
   ...shown(page(PREFERENCES, { ...NO_WRITES, preferences: SAVE })),
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement }) => {
     SAVE.mockClear()
     await userEvent.click(await canvas.findByRole('checkbox', { name: 'Email me news, events and offers' }))
     await userEvent.click(canvas.getByRole('checkbox', { name: 'Text me news, events and offers' }))
     await userEvent.click(canvas.getByRole('checkbox', { name: 'Email me a reminder the day before my booking' }))
     await expect(SAVE).not.toHaveBeenCalled()
     await userEvent.click(canvas.getByRole('button', { name: 'Save preferences' }))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Preferences saved')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Preferences saved')
     const [login, key, input] = SAVE.mock.calls[0] as Parameters<AccountWrites['preferences']>
     const firstSaved = { emailNews: false, textMessages: true, birthdayTreat: true, bookingReminders: false }
     await expect([login, input]).toEqual(['story-login', { ...firstSaved, seen: PREFERENCES }])
@@ -214,14 +214,14 @@ export const SavePreferences: Story = {
 export const SwitchedOff: Story = {
   name: 'Preferences, switched off',
   ...shown(page(PREFERENCES, { ...NO_WRITES, preferences: SAVE })),
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement }) => {
     SAVE.mockClear()
     SAVE.mockResolvedValueOnce(SWITCHED_OFF)
     const texts = await canvas.findByRole('checkbox', { name: 'Text me news, events and offers' })
     await userEvent.click(texts)
     await expect(texts).toBeChecked()
     await userEvent.click(canvas.getByRole('button', { name: 'Save preferences' }))
-    await expect(await canvas.findByRole('alert')).toHaveTextContent('Sorry, we can’t make this change online right now. Please try again later.')
+    await expect(await toastSaid(canvasElement, 'alert')).toHaveTextContent('Sorry, we can’t make this change online right now. Please try again later.')
     await expect(texts).not.toBeChecked()
   },
 }
@@ -233,16 +233,16 @@ export const SwitchedOff: Story = {
 export const NoAnswer: Story = {
   name: 'Preferences, no answer',
   ...shown(page(PREFERENCES, { ...NO_WRITES, preferences: SAVE })),
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement }) => {
     SAVE.mockClear()
     SAVE.mockResolvedValueOnce({ kind: 'no_answer' })
     const texts = await canvas.findByRole('checkbox', { name: 'Text me news, events and offers' })
     await userEvent.click(texts)
     await userEvent.click(canvas.getByRole('button', { name: 'Save preferences' }))
-    await expect(await canvas.findByRole('alert')).toHaveTextContent('Couldn’t save your changes. Please try again.')
+    await expect(await toastSaid(canvasElement, 'alert')).toHaveTextContent('Couldn’t save your changes. Please try again.')
     await expect(texts).toBeChecked()
     await userEvent.click(canvas.getByRole('button', { name: 'Save preferences' }))
-    await expect(await canvas.findByRole('status')).toHaveTextContent('Preferences saved')
+    await expect(await toastSaid(canvasElement)).toHaveTextContent('Preferences saved')
     const [first, again] = SAVE.mock.calls as Parameters<AccountWrites['preferences']>[]
     await expect([again?.[1], again?.[2]]).toEqual([first?.[1], first?.[2]])
   },
@@ -271,9 +271,9 @@ export const DataAskedFor: Story = {
   name: 'Your data, a copy asked for (not drawn)',
   ...shown(page(PREFERENCES, WITH_DATA)),
   beforeEach: withData(),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     await userEvent.click(await download(canvasElement))
-    await expect(await canvas.findByRole('status')).toHaveTextContent(ASKED)
+    await expect(await toastSaid(canvasElement)).toHaveTextContent(ASKED)
     const note = noteOf(canvasElement) as HTMLElement
     await expect(note).toHaveTextContent(ON_ITS_WAY)
     await expect([gap(buttonsOf(canvasElement), note), getComputedStyle(note).fontSize]).toEqual([16, '12px'])
@@ -294,7 +294,7 @@ export const DataBeingAskedFor: Story = {
     await expect(canvas.getByText('Asking for your copy')).toBeInTheDocument()
     await userEvent.click(press)
     held.answer()
-    await expect(await canvas.findByRole('status')).toHaveTextContent(ASKED)
+    await expect(await toastSaid(canvasElement)).toHaveTextContent(ASKED)
     await expect(ASK_FOR_COPY).toHaveBeenCalledTimes(1)
   },
 }
@@ -304,10 +304,10 @@ export const DataSent: Story = {
   name: 'Your data, a copy sent, and another too soon (not drawn)',
   ...shown(page(PREFERENCES, WITH_DATA)),
   beforeEach: withData({ state: [{ kind: 'done', answer: COPY_SENT }], press: [COPY_TOO_SOON] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     await waitFor(() => expect(noteOf(canvasElement)).toHaveTextContent(GONE))
     await userEvent.click(await download(canvasElement))
-    await expect(await canvas.findByRole('alert')).toHaveTextContent('You can ask for one copy an hour. Please try again a little later.')
+    await expect(await toastSaid(canvasElement, 'alert')).toHaveTextContent('You can ask for one copy an hour. Please try again a little later.')
     await waitFor(() => expect(COPY_STATE).toHaveBeenCalledTimes(2))
     await expect(noteOf(canvasElement)).toHaveTextContent(GONE)
   },
@@ -342,12 +342,12 @@ export const DataNoAnswer: Story = {
   name: 'Your data, no answer (not drawn)',
   ...shown(page(PREFERENCES, WITH_DATA)),
   beforeEach: withData({ press: [{ kind: 'no_answer' }, { kind: 'done', answer: COPY_ASKED }] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     await userEvent.click(await download(canvasElement))
-    await expect(await canvas.findByRole('alert')).toHaveTextContent('We couldn’t confirm that your copy is on its way. Please try again.')
+    await expect(await toastSaid(canvasElement, 'alert')).toHaveTextContent('We couldn’t confirm that your copy is on its way. Please try again.')
     await expect(noteOf(canvasElement)).toBeNull()
     await userEvent.click(await download(canvasElement))
-    await expect(await canvas.findByRole('status')).toHaveTextContent(ASKED)
+    await expect(await toastSaid(canvasElement)).toHaveTextContent(ASKED)
     const [first, again] = ASK_FOR_COPY.mock.calls
     await expect(again?.[1]).toBe(first?.[1])
   },
@@ -361,11 +361,11 @@ export const DataEmailChanged: Story = {
   name: 'Your data, seven days after a change of email (not drawn)',
   ...shown(page(PREFERENCES, WITH_DATA)),
   beforeEach: withData({ state: [{ kind: 'done', answer: COPY_WAITS }], press: [COPY_EMAIL_CHANGED] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     await waitFor(() => expect(noteOf(canvasElement)).toHaveTextContent(WAIT))
     await expect(gap(buttonsOf(canvasElement), noteOf(canvasElement) as HTMLElement)).toBe(16)
     await userEvent.click(await download(canvasElement))
-    await expect(await canvas.findByRole('alert')).toHaveTextContent(WAIT)
+    await expect(await toastSaid(canvasElement, 'alert')).toHaveTextContent(WAIT)
     await expect(noteOf(canvasElement)).toHaveTextContent(WAIT)
   },
 }
@@ -387,11 +387,11 @@ export const DataEmailChangedSince: Story = {
   name: 'Your data, the email changed since (not drawn)',
   ...shown(page(PREFERENCES, WITH_DATA)),
   beforeEach: withData({ state: [{ kind: 'done', answer: NO_COPY_YET }, { kind: 'done', answer: COPY_WAITS }], press: [COPY_EMAIL_CHANGED] }),
-  play: async ({ canvas, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     await waitFor(() => expect(COPY_STATE).toHaveBeenCalledTimes(1))
     await expect(noteOf(canvasElement)).toBeNull()
     await userEvent.click(await download(canvasElement))
-    await expect(await canvas.findByRole('alert')).toHaveTextContent(WAIT)
+    await expect(await toastSaid(canvasElement, 'alert')).toHaveTextContent(WAIT)
     await waitFor(() => expect(noteOf(canvasElement)).toHaveTextContent(WAIT))
   },
 }
@@ -403,7 +403,7 @@ export const DataSwitchedOff: Story = {
   beforeEach: withData({ state: [CLOSE_OFF], press: [CLOSE_OFF] }),
   play: async ({ canvas, canvasElement }) => {
     await userEvent.click(await download(canvasElement))
-    await expect(await canvas.findByRole('alert')).toHaveTextContent('Sorry, we can’t make this change online right now. Please try again later.')
+    await expect(await toastSaid(canvasElement, 'alert')).toHaveTextContent('Sorry, we can’t make this change online right now. Please try again later.')
     await expect(noteOf(canvasElement)).toBeNull()
     await expect(canvas.getByRole('link', { name: 'Close my account' })).toBeVisible()
   },
@@ -417,7 +417,7 @@ export const NothingRead: Story = {
   play: async ({ canvas, canvasElement }) => {
     await expect(await canvas.findByRole('button', { name: 'Try again' })).toBeVisible()
     await userEvent.click(await download(canvasElement))
-    await expect(await canvas.findByText(ASKED)).toBeVisible()
+    await expect(await toastSaid(canvasElement)).toHaveTextContent(ASKED)
     await expect(noteOf(canvasElement)).toHaveTextContent(ON_ITS_WAY)
   },
 }

@@ -37,8 +37,11 @@ export const customerSignInLinkedSchema = z.object({
 export type CustomerSignInLinked = z.infer<typeof customerSignInLinkedSchema>
 
 // POST /api/v1/customer/sign-in/link (no body; the email is the token's)
+//
+// W92z2 (the W92z audit's N-routes 2): this file's three inputs are strict: a key they don't know (an `email`, a
+// `customerId`) is refused (400), as on the other customer routes, where it used to be dropped without a word.
 
-export const customerSignInLinkInputSchema = z.object({})
+export const customerSignInLinkInputSchema = z.strictObject({})
 
 /** `needs_details`: no customer has this email, so the site shows Create your account (then create). */
 export const customerSignInLinkOutputSchema = z.discriminatedUnion('status', [customerSignInLinkedSchema, z.object({ status: z.literal('needs_details') })])
@@ -53,7 +56,7 @@ export type CustomerSignInLinkOutput = z.infer<typeof customerSignInLinkOutputSc
  * (`customers.marketing_consent`); left out is no. A customer found instead (made meanwhile) keeps their details, but
  * a tick turns their consent on (never off; W85 Level 3).
  */
-export const customerSignInCreateInputSchema = z.object({
+export const customerSignInCreateInputSchema = z.strictObject({
   firstName: z.string().nullish(),
   lastName: z.string().nullish(),
   phone: z.string().nullish(),
@@ -80,7 +83,7 @@ export type CustomerSignInCreateOutput = z.infer<typeof customerSignInCreateOutp
 export const ACCOUNT_SECTIONS = ['dashboard', 'bookings', 'events', 'orders', 'membership', 'passes', 'store_credit', 'details', 'preferences'] as const
 export type AccountSection = (typeof ACCOUNT_SECTIONS)[number]
 
-export const customerMeInputSchema = z.object({})
+export const customerMeInputSchema = z.strictObject({})
 
 export const customerMeOutputSchema = z.object({
   firstName: z.string(),

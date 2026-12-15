@@ -8,9 +8,13 @@
 //                     tagged with the customer and `flow: 'account_card'` (never `website`: the webhook acts on that, for
 //                     orders), under a Stripe key from the customer and this press's own key, so a press sent twice can't
 //                     make two. Sent once more when Stripe's answer isn't clear. Answers the client secret only. Moves no
-//                     money, and writes nothing but the Stripe customer's id on a row that had none.
+//                     money, and writes nothing but the Stripe customer's id on a row that had none and (W92z2) the
+//                     card-save's record: one audit row on the customer's own record (CARD_SETUP_ACTION, the card-save's
+//                     id), written before the secret is answered; when it can't be written no secret is answered.
 //   POST card         `saveOwnCard`: the card-save the page confirmed with Stripe, by its id.
 //                       1. the customer's Stripe customer, from their row (the token's customer; none: not found)
+//                       1b. W92z2 (the W92z audit's N-routes 1): the card-save must be on record as one POST card/setup
+//                          made for this customer; any other id is not found here, before Stripe is asked anything
 //                       2. the card-save read from Stripe, with its card
 //                       3. refused unless it is that Stripe customer's (FB17; another customer's, and one that isn't
 //                          there, are not found in the same words: R1), Stripe confirmed it (`succeeded`), and its card
@@ -32,6 +36,7 @@
 import 'server-only'
 import Stripe from 'stripe'
 import { CUSTOMER_CARD_REFUSALS, type CustomerCardSaveInput, type CustomerCardSaveOutput, type CustomerCardSetupOutput, type CustomerContext } from '@/contracts'
+import { audit } from '@/server/audit'
 import { DbError, postgresRefusal, type Db } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
 import { stripeIdempotencyKey } from '@/server/http/idempotency'
@@ -57,7 +62,19 @@ export interface CustomerCardPress {
 /** The tag on the account's own card-saves in Stripe. The checkout's are `website`, which the webhook acts on. */
 export const ACCOUNT_CARD_FLOW = 'account_card'
 
+/**
+ * W92z2 (the W92z audit's N-routes 1): the audit row POST card/setup writes for each card-save it makes, on the
+ * customer's own record (the customer as the actor; `details.setupIntentId`). POST card reads from Stripe only a
+ * card-save that has one for the signed-in customer.
+ */
+export const CARD_SETUP_ACTION = 'customer.card_setup'
+
 const STRIPE_CUSTOMER_SQL = 'SELECT stripe_customer_id FROM customers WHERE id = $1::uuid'
+
+/** W92z2 (N-routes 1): whether POST card/setup made this card-save for this customer (its record: CARD_SETUP_ACTION). Fixed text. */
+const OWN_CARD_SAVE_SQL = `SELECT 1 FROM audit_log a
+ WHERE a.action = '${CARD_SETUP_ACTION}' AND a.entity_type = 'customer' AND a.entity_id = $1::text AND a.details->>'setupIntentId' = $2::text
+ LIMIT 1`
 
 const explain = (err: unknown): string => (err instanceof Error ? `${err.name}: ${err.message}` : String(err))
 const idOf = (value: string | { id: string } | null | undefined): string | null => (typeof value === 'string' ? value : (value?.id ?? null))
@@ -97,16 +114,30 @@ export async function setUpCustomerCard(db: Db, press: CustomerCardPress): Promi
   const key = stripeIdempotencyKey(customerId, `card-setup.${press.pressKey.replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 48)}`)
   let last = ''
   for (let attempt = 1; attempt <= 2; attempt += 1) {
+    let made: Stripe.SetupIntent
     try {
-      const made = await press.stripe.setupIntents.create(request, sendOptions(timing, { idempotencyKey: key }))
-      if (made.client_secret) return { clientSecret: made.client_secret }
-      last = `Stripe's card-save ${made.id} came with no client secret.`
-      break
+      made = await press.stripe.setupIntents.create(request, sendOptions(timing, { idempotencyKey: key }))
     } catch (err) {
       last = explain(err)
       // Not sent (too little time left), or Stripe said no: the same request again would be answered the same.
       if (err instanceof NoTimeLeft || readStripeFailure(err).outcome === 'definite') break
+      continue
     }
+    if (!made.client_secret) {
+      last = `Stripe's card-save ${made.id} came with no client secret.`
+      break
+    }
+    // W92z2 (N-routes 1): on record as this customer's before its secret is answered, so POST card can tell it is theirs
+    // without asking Stripe. Not recorded (whatever failed): no secret is answered, so nobody can confirm it, and the
+    // refusal is a definite one (the page's next press makes another).
+    try {
+      await db.transaction((tx) =>
+        audit.record(tx, { actorType: 'customer', actorId: customerId, action: CARD_SETUP_ACTION, entityType: 'customer', entityId: customerId, requestId: press.requestId, details: { setupIntentId: made.id } })
+      )
+    } catch (err) {
+      throw tryAgain(`The card-save ${made.id} was made for ${customerId} but couldn't be put on record, so its secret wasn't answered: ${explain(err)}`)
+    }
+    return { clientSecret: made.client_secret }
   }
   // A card-save Stripe may have made after all is never confirmed by anyone: it takes nothing and saves nothing.
   throw tryAgain(`No card-save was given to ${customerId}: ${last}`)
@@ -126,6 +157,17 @@ async function readOwnCard(db: Db, stripe: StripeClient, customerId: string, set
   }
   // No Stripe customer: no card-save can be theirs (POST card/setup makes the Stripe customer first). None is made here.
   if (!stripeCustomerId) throw notFound(`Customer ${customerId} has no Stripe customer, so the card-save ${setupIntentId} isn't theirs.`)
+
+  // W92z2 (N-routes 1): only a card-save POST card/setup made for this customer is read from Stripe. Any other id
+  // (another customer's, the desk's, one made in Stripe some other way, one made up) is not found, in the same words,
+  // before Stripe is asked anything.
+  let onRecord: boolean
+  try {
+    onRecord = (await db.query(OWN_CARD_SAVE_SQL, [customerId, setupIntentId])).length > 0
+  } catch (err) {
+    throw err instanceof DbError || postgresRefusal(err) ? tryAgain(`The record of the customer's card-saves couldn't be read: ${explain(err)}`) : err
+  }
+  if (!onRecord) throw notFound(`The card-save ${setupIntentId} is not one POST card/setup made for customer ${customerId}: Stripe wasn't asked.`)
 
   let read: Stripe.SetupIntent
   try {

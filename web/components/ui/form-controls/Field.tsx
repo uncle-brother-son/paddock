@@ -15,13 +15,14 @@ import { TYPED_TEXT } from './typed-text'
 //
 // By the build standards (docs/build-standards.md, section 1: Forms) the prompt inside the field is also its hidden
 // label, the message is tied to the field (`aria-describedby`, `aria-invalid`) and read out when it appears, and a
-// field shows its designed focus state in place of the focus ring.
+// field shows its designed focus state. W92z2 (the W92z audit's M-a11y 6; Wayne, 14 Dec): and, for the keyboard
+// only, the site's focus ring as well (app/globals.css), in its error state too: it sets no outline of its own aside.
 
 /**
  * What both fields share. Their words are Copy 14 untrimmed (16px under 768px: WQ252, typed-text.ts): a field draws its
  * own line, so its height is set from the capitals below.
  */
-const FIELD = `block w-full rounded-s pl-16 ${TYPED_TEXT} text-text-primary outline-none transition-colors duration-short ease-smooth placeholder:text-text-muted-primary`
+const FIELD = `block w-full rounded-s pl-16 ${TYPED_TEXT} text-text-primary transition-colors duration-short ease-smooth placeholder:text-text-muted-primary`
 
 const fill = (wrong: boolean): string => (wrong ? 'bg-surface-card-error' : 'bg-surface-card focus:bg-surface-card-selected')
 

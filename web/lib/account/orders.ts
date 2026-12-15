@@ -118,6 +118,9 @@ function giftCardResends(order: OrderView): OrderPageView['giftCardResends'] {
   order.giftCards.forEach((card, index) => {
     if (!card.resend || card.giftCardId === null) return
     const sentTo = card.recipientEmail ? card.recipientName?.trim() || card.recipientEmail : order.customer.email
+    // W92z2: the read gives no email once the account is closed. The account's own page is never a closed customer's
+    // (a closed account can't be signed in to), so this only satisfies the type: no Resend without somewhere to name.
+    if (sentTo === null) return
     resends[`gift-card-${index}`] = { giftCardId: card.giftCardId, sentTo }
   })
   return resends

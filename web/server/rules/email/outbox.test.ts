@@ -940,7 +940,8 @@ describe("W89f: a guest's waiver emails (WQ135) and Sign's version (the lead's c
     const copy = sent[0]
     expect([copy?.to, copy?.subject]).toEqual(['bea@example.test', 'Your waiver is signed'])
     expect(copy?.html).toContain('Thanks Bea, you’re all set for your session at the Paddock.')
-    expect(copy?.html.replace(/<!-- -->/g, '')).toMatch(/You can view the waiver you signed <a href="https:\/\/paddock\.test\/waiver#guest\.[^"]+"[^>]*>here<\/a>\./)
+    // W92z2 (N-emails 3): the full stop is still shown, in a piece the plain-text version leaves out.
+    expect(copy?.html.replace(/<!-- -->/g, '')).toMatch(/You can view the waiver you signed <a href="https:\/\/paddock\.test\/waiver#guest\.[^"]+"[^>]*>here<\/a><span data-skip-in-text="true">\.<\/span>/)
     expect(copy?.html).not.toContain('/waiver/')
     expect(copy?.attachments.map((file) => file.filename)).toEqual(['contrast-therapy.ics'])
     // A cancelled booking: the sign writes nothing, owes nothing.
@@ -1220,9 +1221,11 @@ describe("W90d3 (W90d2 noticed 1): every email's plain-text version", () => {
     for (const line of ['The Paddock Candle Preparing', '× 1 £20', 'Gift Card Preparing', 'Physical £30', 'Subtotal £50', `Discount (${PROMO.percent}) −£2`, 'Express UK Delivery £9.95']) expect(confirmation, line).toContain(line)
     const staff = linesOf((await emailOf(`staff_new_order:${posted.orderId}`)).text)
     for (const line of ['The Paddock Candle × 1', 'Gift card £30 (physical)', 'Express UK Delivery', '12 Market Street']) expect(staff, line).toContain(line)
-    // A link inside a sentence is not a button: it stays in its sentence, the full stop after it.
+    // A link inside a sentence is not a button: it stays in its sentence. W92z2 (the W92z audit's N-emails 3): and the
+    // line ends with the link, as a button's does: the page's full stop after "here" isn't written after the address,
+    // where a mail client could take it into the link (the Worker refuses a link whose signature doesn't end it).
     const copy = (await emailOf(await pick('guest_waiver_signed', 'zed@example.test'))).text
-    expect(copy).toMatch(/^You can view the waiver you signed here https:\/\/paddock\.test\/waiver#guest\.[0-9a-f-]{36}\.v1\.\d+\.[A-Za-z0-9_-]{43}\.$/m)
+    expect(copy).toMatch(/^You can view the waiver you signed here https:\/\/paddock\.test\/waiver#guest\.[0-9a-f-]{36}\.v1\.\d+\.[A-Za-z0-9_-]{43}$/m)
     expect(copy).toMatch(/^Add to calendar https:\/\/paddock\.test\/waiver#guest\.[0-9a-f-]{36}\.v1\.\d+\.[A-Za-z0-9_-]{43}$/m)
   })
 })

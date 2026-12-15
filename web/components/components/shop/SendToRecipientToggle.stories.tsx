@@ -80,9 +80,10 @@ export const Ticked: Story = {
     await expect([message.tagName, getComputedStyle(message).resize]).toEqual(['TEXTAREA', 'none'])
     const counter = canvas.getByText('150 characters left')
     await expect([Math.round(box(counter).top - box(message).bottom), getComputedStyle(counter).paddingLeft]).toEqual([8, '16px'])
-    // A field's focus state is its own: Surface/Card Selected in place of the ring.
+    // A field's focus state is its own: Surface/Card Selected. No ring after a pointer (W92z2, M-a11y 6: the keyboard's
+    // ring is on a field too, after a key only; its stories are FieldRing.stories.tsx).
     const resting = getComputedStyle(email).backgroundColor
-    name.focus()
+    await userEvent.click(name)
     await expect(getComputedStyle(name).outlineStyle).toBe('none')
     await expect(getComputedStyle(email).backgroundColor).toBe(resting)
     await userEvent.type(name, 'Sam')

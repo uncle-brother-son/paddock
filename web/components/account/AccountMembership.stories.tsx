@@ -1,4 +1,4 @@
-import { fontOf } from '@/components/ui/story-kit'
+import { fontOf, saidName } from '@/components/ui/story-kit'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { ReactNode } from 'react'
 import { expect, fn, waitFor, within } from 'storybook/test'
@@ -178,7 +178,7 @@ export const MembershipAsDrawn: Story = {
     await drawn(canvasElement)
     const [card] = cards(canvasElement) as [HTMLElement]
     await expect(cardSpacing(card)).toEqual([16, 32, 32, 32, 32, 16])
-    const update = within(card).getByRole('button', { name: 'Update card (••••1234)' })
+    const update = within(card).getByRole('button', { name: 'Update card ending 1234' })
     const cancel = within(card).getByRole('button', { name: 'Cancel membership' })
     await expect(Math.round(box(cancel).left - box(update).right)).toBe(8)
     await expect(Math.round(box(update).top)).toBe(Math.round(box(cancel).top))
@@ -194,7 +194,7 @@ export const MembershipAsDrawnMobile: Story = {
   play: async ({ canvasElement }) => {
     await drawn(canvasElement)
     const [card] = cards(canvasElement) as [HTMLElement]
-    const update = within(card).getByRole('button', { name: 'Update card (••••1234)' })
+    const update = within(card).getByRole('button', { name: 'Update card ending 1234' })
     const cancel = within(card).getByRole('button', { name: 'Cancel membership' })
     await expect(gap(update, cancel)).toBe(8)
     await expect(Math.round(box(cancel).left)).toBe(Math.round(box(update).left))
@@ -270,7 +270,7 @@ export const EveryStateAsDrawn: Story = {
       [],
     ])
     const [active, , failed] = cards(canvasElement) as [HTMLElement, HTMLElement, HTMLElement]
-    const look = (card: HTMLElement, name: string) => getComputedStyle(within(card).getByRole('button', { name })).backgroundColor
+    const look = (card: HTMLElement, name: string) => getComputedStyle(within(card).getByRole('button', { name: saidName(name) })).backgroundColor
     await expect(look(failed, 'Update card (••••1234)')).not.toBe(look(active, 'Update card (••••1234)'))
     await expect(look(active, 'Cancel membership')).toBe(getComputedStyle(within(cards(canvasElement)[4] as HTMLElement).getByRole('button', { name: 'Keep my membership' })).backgroundColor)
   },
@@ -476,7 +476,7 @@ export const NoCardSaved: Story = {
       '1 booking needs paying by 18:00 - Saturday 14 November.',
     ])
     await expect(active.querySelector('[data-payment-failed-note]')).toBeNull()
-    const look = (card: HTMLElement, name: string) => getComputedStyle(within(card).getByRole('button', { name })).backgroundColor
+    const look = (card: HTMLElement, name: string) => getComputedStyle(within(card).getByRole('button', { name: saidName(name) })).backgroundColor
     await expect(look(active, 'Add card')).toBe(look(active, 'Cancel membership'))
     await expect(look(failed, 'Add card')).not.toBe(look(active, 'Add card'))
     await expect(Math.round(box(within(active).getByRole('button', { name: 'Add card' })).height)).toBe(33)
@@ -535,5 +535,19 @@ export const Fault: Story = {
   play: async ({ canvas }) => {
     await expect(await canvas.findByText('We couldn’t load this just now. Please try again.')).toBeVisible()
     await expect(canvas.getByRole('button', { name: 'Try again' })).toBeVisible()
+  },
+}
+
+/**
+ * W92z2 (the W92z audit's N-screens 6): Update card's name for a screen reader has no dots ("ending 1234": a screen
+ * reader reads out each dot, or nothing at all); the words drawn are unchanged.
+ */
+export const UpdateCardSaid: Story = {
+  name: 'Membership, Update card: said without the dots (W92z2)',
+  ...shown(page(ONE_HERD)),
+  play: async ({ canvasElement }) => {
+    await drawn(canvasElement)
+    const [card] = cards(canvasElement) as [HTMLElement]
+    await expect(within(card).getByRole('button', { name: 'Update card ending 1234' })).toHaveTextContent('Update card (••••1234)')
   },
 }

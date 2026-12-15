@@ -65,7 +65,7 @@ describe('the checkout emails in mail clients (W89f item 4)', () => {
     }
     inOrder((await confirmation()).replaceAll('&amp;', '&'), ['Thanks for your order', 'Here’s everything in your order.', 'We’ll email you tracking details', 'View your order', 'Order number: PAD-10482', 'Contrast Therapy', 'Subtotal', 'Total paid', 'Download receipt', 'Get help with this order', 'Before you arrive:', 'Find us at:', CLUB_ADDRESS, SHARED_WORDS.help])
     inOrder(await invite(), ['Sign your waiver', 'Hi Jim, Bob Test has booked you into a session at the Paddock.', 'Your session:', 'Contrast Therapy', 'Everyone needs to sign a waiver before their session. It only takes a minute.', 'Sign waiver', 'Before you arrive:', 'Find us at:', SHARED_WORDS.help])
-    inOrder((await signed()).replace(/<!-- -->/g, ''), ['Your waiver is signed', 'Thanks Jim, you’re all set for your session at the Paddock.', 'Your session:', 'You can view the waiver you signed', '>here</a>.', 'Add to calendar', 'Before you arrive:', 'Find us at:'])
+    inOrder((await signed()).replace(/<!-- -->/g, ''), ['Your waiver is signed', 'Thanks Jim, you’re all set for your session at the Paddock.', 'Your session:', 'You can view the waiver you signed', '>here</a><span data-skip-in-text="true">.</span>', 'Add to calendar', 'Before you arrive:', 'Find us at:'])
     expect(await invite()).toContain(`href="${CLUB_MAP_URL.replaceAll('&', '&amp;')}"`)
   })
 })

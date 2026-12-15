@@ -357,10 +357,14 @@ body {
 /*
  * The keyboard focus ring (WQ12): 2px in Text/Primary with a 2px gap, on every link, button and other control,
  * for the keyboard only; a mouse or a finger never shows it. `:where` keeps it weightless, so a component can still
- * set its own. A field shows its designed focus state instead.
+ * set its own. W92z2 (the W92z audit's M-a11y 6; Wayne, 14 Dec): a field shows it too (an input, a textarea, a
+ * select), beside its designed focus state and in its error state: before, only a fill a shade darker said where the
+ * keyboard was. A field drawn with a button in its box (InputWithSubmit, PriceStepper) shows it round the box, by the
+ * `has-field-focus:` variant below.
  *
  * `:focus-visible` alone is not enough (W74c; Wayne, 25 Nov): a browser counts a <select> as keyboard focus even
- * when it is clicked, and focus moved by script (into a popup, back to what opened it) can count too. So
+ * when it is clicked, a field that is typed into always, and focus moved by script (into a popup, back to what
+ * opened it) can count too. So
  * components/frame/InputKind.tsx notes on <html> what the visitor last used, a key or a pointer, and the ring is
  * drawn only when that was not a pointer. Before that script runs, and with no script, it is `:focus-visible` as the
  * browser has it. A component that draws the ring on something else (round a hidden <select> or radio) uses the
@@ -369,12 +373,12 @@ body {
  * After a pointer the same controls show no ring at all: without the second rule the browser would draw its own
  * there (where it still counts the focus as the keyboard's), in place of the one above.
  */
-:root:not([data-input="pointer"]) :where(a, button, summary, [tabindex]:not([tabindex="-1"])):focus-visible {
+:root:not([data-input="pointer"]) :where(a, button, summary, input, textarea, select, [tabindex]:not([tabindex="-1"])):focus-visible {
   outline: var(--spacing-2) solid var(--color-text-primary);
   outline-offset: var(--spacing-2);
 }
 
-:root[data-input="pointer"] :where(a, button, summary, [tabindex]:not([tabindex="-1"])):focus-visible {
+:root[data-input="pointer"] :where(a, button, summary, input, textarea, select, [tabindex]:not([tabindex="-1"])):focus-visible {
   outline-style: none;
 }
 
@@ -411,6 +415,14 @@ main:has(> [data-module="hero"]) ~ footer {
  * size's radio), which draws the focus ring in its place. As the ring above: only when the visitor last used a key.
  */
 @custom-variant has-keyboard-focus (:root:not([data-input="pointer"]) &:has(:focus-visible));
+
+/*
+ * `has-field-focus:` (W92z2, the W92z audit's M-a11y 6): for the box of a field drawn with a button inside it
+ * (InputWithSubmit's arrow, PriceStepper's halves). The ring goes round the box while the field itself has the
+ * keyboard's focus, and not while the button has (that shows its own). As the ring above: only when the visitor
+ * last used a key.
+ */
+@custom-variant has-field-focus (:root:not([data-input="pointer"]) &:has(:is(input, textarea):focus-visible));
 
 /*
  * Font families. next/font (app/fonts.ts) sets --font-primary (GT Sectra Fine) and --font-secondary (GT America) on
