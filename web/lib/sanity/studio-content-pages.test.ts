@@ -52,6 +52,24 @@ describe('the new modules', () => {
   })
 })
 
+describe('W95b (WQ273): a page has a colour', () => {
+  const page = studioFile('schemaTypes/contentPage.ts')
+
+  it('Page Colour is Light or Mud, Light at first, said in one line; a blog post has none', () => {
+    const field = /defineField\(\{\s+name: 'pageColour',[\s\S]*?\n {4}\}\),/.exec(page)?.[0] ?? ''
+    expect(field).toMatch(/title: 'Page Colour',\s+type: 'string',/)
+    expect([...field.matchAll(/\{ title: '(\w+)', value: '(\w+)' \}/g)].map((match) => [match[1], match[2]])).toEqual([
+      ['Light', 'light'],
+      ['Mud', 'mud'],
+    ])
+    expect(field).toContain("initialValue: 'light',")
+    const description = /description: (?:'([^']+)'|"([^"]+)"),/.exec(field)
+    expect((description?.[1] ?? description?.[2] ?? '').length).toBeGreaterThan(0)
+    expect((description?.[1] ?? description?.[2] ?? '').length).toBeLessThanOrEqual(90)
+    expect(studioFile('schemaTypes/blogPost.ts')).not.toContain('pageColour')
+  })
+})
+
 describe('the blog', () => {
   const post = studioFile('schemaTypes/blogPost.ts')
 

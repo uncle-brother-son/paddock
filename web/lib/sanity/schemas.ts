@@ -41,10 +41,10 @@ export type Media = z.infer<typeof mediaSchema>
 
 /**
  * The linked document of a link: null when it isn't published. `isHome` when it is the page Site settings picks.
- * `thumbnail` (W82, WQ90): a page's picture or video for the menu; an event has none.
+ * `thumbnail` (W82, WQ90): a page's picture or video for the menu; an event and a blog post (W95b) have none.
  */
 const linkedDocumentSchema = z.object({
-  type: z.enum(['contentPage', 'infoPage', 'event']),
+  type: z.enum(['contentPage', 'infoPage', 'event', 'blogPost']),
   slug: z.string(),
   isHome: z.boolean(),
   thumbnail: mediaSchema.nullable(),
@@ -54,10 +54,11 @@ const linkedDocumentSchema = z.object({
  * Where a link goes. `linkHref` (./links.ts) makes the address, or null for a link to hide. W73b: `giftCard` is
  * /shop/gift-card, and `book` is the booking panel, whose link is /book. W80 (WQ83): `section` is a section of the
  * page the link is on, by its Section ID (`sectionId`, null for every other destination): its link is `#` and the id.
- * W95 (WQ267): `events` is the events list, /events, and `blog` the blog, /blog.
+ * W95 (WQ267): `events` is the events list, /events, and `blog` the blog, /blog. W95b: `blogPost` is one post,
+ * /blog/[slug], by its document, as `event` is.
  */
 export const linkSchema = z.object({
-  destination: z.enum(['page', 'event', 'shop', 'giftCard', 'events', 'blog', 'book', 'section', 'external']),
+  destination: z.enum(['page', 'event', 'blogPost', 'shop', 'giftCard', 'events', 'blog', 'book', 'section', 'external']),
   document: linkedDocumentSchema.nullable(),
   url: text,
   sectionId: text,
@@ -111,7 +112,8 @@ const navLinkSchema = z.object({ key: z.string(), label: z.string(), link: linkS
 export type NavLink = z.infer<typeof navLinkSchema>
 /**
  * A menu link. `thumbnail` (W84, WQ92): the shop's own thumbnail on a link to the shop, the gift card's on a link to
- * the gift card, null on any other link (a page's is its document's: `link.document.thumbnail`).
+ * the gift card, and (W95b) Events Settings' and Blog Settings' on a link to the events list and to the blog; null on
+ * any other link (a page's is its document's: `link.document.thumbnail`).
  */
 const menuLinkSchema = navLinkSchema.extend({ thumbnail: mediaSchema.nullable() })
 /** `footerGroups`: the footer's columns of links, left to right (W73). */
@@ -326,6 +328,8 @@ export const contentPageSchema = z.object({
   slug: z.string(),
   isHome: z.boolean(),
   thumbnail: mediaSchema.nullable(),
+  /** W95b (WQ273): the whole page's colour, header and footer included (lib/modules/page-colour.ts). */
+  colour: z.enum(['light', 'mud']),
   modules: z.array(moduleSchema),
   seo: seoSchema.nullable(),
 })

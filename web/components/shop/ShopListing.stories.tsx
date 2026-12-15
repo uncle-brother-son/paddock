@@ -180,6 +180,19 @@ export const PageTwo: Story = {
   },
 }
 
+/** W95b (WQ275): with nothing on sale, no count: one line in place of the cards. */
+export const NothingOnSale: Story = {
+  name: 'Nothing on sale',
+  globals: { viewport: { value: 'desktop', isRotated: false } },
+  args: { listing: listingFor({}, []), categories: [] },
+  play: async ({ canvas, canvasElement }) => {
+    await expect(canvas.getByText('Nothing in the shop just yet. Check back soon.')).toBeVisible()
+    // Nor anything to choose from or sort (Wayne, 15 Dec).
+    await expect([canvas.queryByText('Sort'), canvas.queryByText('All')]).toEqual([null, null])
+    await expect([canvas.queryByText(/Items?$/), cardsIn(canvasElement).length, canvasElement.querySelector('section ul'), canvas.queryByRole('navigation', { name: 'Pages' })]).toEqual([null, 0, null, null])
+  },
+}
+
 /** A shop with one product: "1 Item", one card in the first of the four places, and no pages. */
 export const OneProduct: Story = {
   name: 'One product',

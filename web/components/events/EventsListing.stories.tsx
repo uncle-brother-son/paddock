@@ -88,14 +88,16 @@ export const Sorted: Story = {
   },
 }
 
-/** With nothing on: the title, "0 Items" and no cards. With one: "1 Item". */
+/** W95b (WQ275): with nothing on, no count: one line in place of the cards. With one: "1 Item". */
 export const NothingOn: Story = {
   name: 'Nothing on',
   globals: DESKTOP,
   args: { listing: listingFor({}, []) },
   play: async ({ canvas, canvasElement }) => {
-    await expect(canvas.getByText('0 Items')).toBeVisible()
-    await expect([cardsIn(canvasElement).length, canvasElement.querySelector('section ul')]).toEqual([0, null])
+    await expect(canvas.getByText('Nothing on just yet. Check back soon.')).toBeVisible()
+    // Nor anything to sort (Wayne, 15 Dec).
+    await expect(canvas.queryByText('Sort')).toBeNull()
+    await expect([canvas.queryByText(/Items?$/), cardsIn(canvasElement).length, canvasElement.querySelector('section ul')]).toEqual([null, 0, null])
   },
 }
 

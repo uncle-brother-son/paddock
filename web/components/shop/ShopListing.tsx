@@ -59,6 +59,7 @@ export function ShopListing({ title, listing, categories }: ShopListingProps) {
             ))
           : null
       }
+      empty="Nothing in the shop just yet. Check back soon."
       page={page}
       pages={pages}
       hrefOf={(to) => shopAddress({ category: chosen, sort, page: to })}

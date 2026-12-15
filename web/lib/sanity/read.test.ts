@@ -482,14 +482,35 @@ describe('W84: the thumbnails of the shop and the gift card', () => {
   })
 
   it('every other menu link has none of its own, and a footer link is not asked for one', () => {
-    expect(menuLinks.filter((link) => link.thumbnail !== null).map((link) => link.label)).toEqual(['Shop', 'Gift Cards'])
+    // W95b: and the events list and the blog, below.
+    expect(menuLinks.filter((link) => link.thumbnail !== null).map((link) => link.label)).toEqual(['Shop', 'Gift Cards', 'Events', 'Blog'])
     for (const link of footerLinks) expect(link).not.toHaveProperty('thumbnail')
+  })
+
+  // W95b: made again (briefs/W95b-logs/tools/gen-page-samples.mjs) over Events Settings with a picture and Blog Settings with a video.
+  it("W95b: a link to the events list has Events Settings' Thumbnail, and one to the blog Blog Settings'", () => {
+    expect(own('Events')).toMatchObject({ kind: 'image', image: { ref: 'image-tall-900x1600-jpg' } })
+    expect(own('Blog')).toMatchObject({ kind: 'video', url: 'https://cdn.sanity.io/files/p/d/vid.mp4', poster: { ref: 'image-hero-1600x900-jpg' } })
+    for (const [destination, id] of [['events', 'eventsSettings'], ['blog', 'blogSettings']]) {
+      expect(reads.navigation.query).toContain(`link.destination == "${destination}" => *[_id == "${id}"][0]{"thumbnail": select(\n  defined(thumbnail) => thumbnail{"item": `)
+    }
   })
 
   it('a menu link without the field does not fit: the answer is refused', () => {
     const [first, ...rest] = answers.navigation.menuLinks
     const withoutIt = { key: first!.key, label: first!.label, link: first!.link }
     expect(reads.navigation.schema.safeParse({ ...answers.navigation, menuLinks: [withoutIt, ...rest] }).success).toBe(false)
+  })
+})
+
+// W95b (WQ273): a content page's colour. The sample page was given Mud; the home page's was never chosen.
+describe("W95b: a page's colour", () => {
+  it('is Mud when an editor chose it, and Light when nothing was chosen; any other word is refused', () => {
+    expect([answers.contentPage.colour, answers.homePage.colour]).toEqual(['mud', 'light'])
+    for (const name of ['contentPage', 'homePage'] as const) expect(reads[name].query).toContain('"colour": select(pageColour == "mud" => "mud", "light")')
+    expect(reads.contentPage.schema.safeParse({ ...answers.contentPage, colour: 'fjord' }).success).toBe(false)
+    // A blog post has none.
+    expect(reads.blogPost.query).not.toContain('pageColour')
   })
 })
 
@@ -508,6 +529,9 @@ describe('linkHref', () => {
       ['Gift Cards', '/shop/gift-card'],
       ['Events', '/events'],
       ['Blog', '/blog'],
+      // W95b: a blog post, and one that is only a draft.
+      ['Muck In', '/blog/muck-in'],
+      ['A post not published', null],
       ['Terms', '/info/terms'],
       ['Outside', 'https://example.com'],
     ])

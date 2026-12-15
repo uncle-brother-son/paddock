@@ -80,13 +80,15 @@ export const Filtered: Story = {
   },
 }
 
-/** Before the first post: the title, "0 Items" and no cards. */
+/** W95b (WQ275): before the first post, no count: one line in place of the cards. */
 export const NoPosts: Story = {
   name: 'No posts yet',
   globals: DESKTOP,
   args: { listing: sampleBlogListing({}, []), categories: [] },
   play: async ({ canvas, canvasElement }) => {
-    await expect(canvas.getByText('0 Items')).toBeVisible()
-    await expect([cardsIn(canvasElement).length, canvasElement.querySelector('section ul'), canvas.queryByRole('navigation', { name: 'Pages' })]).toEqual([0, null, null])
+    await expect(canvas.getByText('No stories yet. Check back soon.')).toBeVisible()
+    // Nor anything to sort (Wayne, 15 Dec).
+    await expect(canvas.queryByText('Sort')).toBeNull()
+    await expect([canvas.queryByText(/Items?$/), cardsIn(canvasElement).length, canvasElement.querySelector('section ul'), canvas.queryByRole('navigation', { name: 'Pages' })]).toEqual([null, 0, null, null])
   },
 }

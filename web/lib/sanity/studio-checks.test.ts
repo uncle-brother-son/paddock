@@ -74,7 +74,7 @@ describe('W83: a new document has no empty share picture', () => {
     // W95: and the blog's three and Events Settings; a new blog post also starts with an Article Header, and the two
     // lists' settings with a title.
     expect(withSeo).toEqual(['blogPost.ts', 'blogSettings.ts', 'contentPage.ts', 'event.ts', 'eventsSettings.ts', 'giftCardType.ts', 'infoPage.ts', 'product.ts', 'shopSettings.ts', 'siteSettings.ts'])
-    for (const file of withSeo.filter((one) => one !== 'siteSettings.ts')) expect(studioFile(`schemaTypes/${file}`), file).toMatch(/initialValue: (NO_SEO_AT_FIRST|\{ (\.\.\.NO_(MENU_)?THUMBNAIL_AT_FIRST|modules: \[\{ _type: 'articleHeader' \}\]|title: '[^']+'), \.\.\.NO_SEO_AT_FIRST \}),/)
+    for (const file of withSeo.filter((one) => one !== 'siteSettings.ts')) expect(studioFile(`schemaTypes/${file}`), file).toMatch(/initialValue: (NO_SEO_AT_FIRST|\{ ((title: '[^']+', )?\.\.\.NO_(MENU_)?THUMBNAIL_AT_FIRST|modules: \[\{ _type: 'articleHeader' \}\]), \.\.\.NO_SEO_AT_FIRST \}),/)
     expect(studioFile('schemaTypes/siteSettings.ts')).toContain('initialValue: { defaultSeo: undefined },')
     expect(studioFile('schemaTypes/objects/seo.ts')).toContain('export const NO_SEO_AT_FIRST = { seo: undefined }')
   })
@@ -122,6 +122,16 @@ describe('W84 (WQ92): the thumbnails of the shop and the gift card', () => {
     expect(fields).toContain('export const NO_MENU_THUMBNAIL_AT_FIRST = { menuThumbnail: undefined }')
   })
 
+  // W95b: the events list and the blog, as the Shop: a Thumbnail in each one's settings, empty on a new document.
+  it('W95b: Events Settings and Blog Settings each have a Thumbnail, made as the shop\'s is', () => {
+    expect(fields).toContain("export const eventsThumbnail = menuPicture('thumbnail', 'Thumbnail', 'the events list')")
+    expect(fields).toContain("export const blogThumbnail = menuPicture('thumbnail', 'Thumbnail', 'the blog')")
+    expect(studioFile('schemaTypes/eventsSettings.ts')).toMatch(/\n {4}eventsThumbnail,\n/)
+    expect(studioFile('schemaTypes/blogSettings.ts')).toMatch(/\n {4}blogThumbnail,\n/)
+    expect(studioFile('schemaTypes/eventsSettings.ts')).toContain("initialValue: { title: 'Our Events', ...NO_THUMBNAIL_AT_FIRST, ...NO_SEO_AT_FIRST },")
+    expect(studioFile('schemaTypes/blogSettings.ts')).toContain("initialValue: { title: 'Blog', ...NO_THUMBNAIL_AT_FIRST, ...NO_SEO_AT_FIRST },")
+  })
+
   // The gift card's first gallery picture stays its shop and staff-app picture: the Worker's Sanity webhook reads the
   // galleries (scripts/check-fast-level.mjs: WEBHOOK_FIELDS), and never the Menu Thumbnail.
   it("the Worker's Sanity webhook reads neither field", () => {
@@ -158,6 +168,8 @@ describe('links and buttons', () => {
     expect([...source.matchAll(/\{ title: '([^']+)', value: '([^']+)' \}/g)].map((match) => [match[1], match[2]])).toEqual([
       ['A page', 'page'],
       ['An event', 'event'],
+      // W95b: as an event.
+      ['A blog post', 'blogPost'],
       ['The shop', 'shop'],
       ['The gift card', 'giftCard'],
       // W95 (WQ267).
@@ -173,6 +185,18 @@ describe('links and buttons', () => {
     }
     // The menu's list of links names where each of them goes.
     expect(studioFile('schemaTypes/objects/navLink.ts')).toContain("giftCard: 'The gift card', events: 'The events list', blog: 'The blog', book: 'The booking panel'")
+  })
+
+  it('W95b: a link can go to a blog post: picked as an event is, by a weak reference, with a post to choose', () => {
+    const source = studioFile('schemaTypes/objects/linkTo.ts')
+    expect(source).toMatch(/name: 'blogPost',\s+title: 'Blog Post',\s+type: 'reference',\s+to: \[\{ type: 'blogPost' \}\],\s+weak: true,\s+description: 'Hidden on the site until the post is published',\s+hidden: \(\{ parent \}\) => linkOf\(parent\)\?\.destination !== 'blogPost',\s+validation: \(rule\) => rule\.custom\(\(value, context\) => checkLinkPart\('blogPost', value, linkOf\(context\.parent\)\)\),/)
+    expect(checkLinkPart('blogPost', undefined, { destination: 'blogPost' })).toBe('Choose the blog post.')
+    expect(checkLinkPart('blogPost', { _ref: 'x' }, { destination: 'blogPost' })).toBe(true)
+    expect(checkLinkPart('blogPost', undefined, { destination: 'blog' })).toBe(true)
+    // The menu's list of links names the post.
+    const nav = studioFile('schemaTypes/objects/navLink.ts')
+    expect(nav).toContain("blogPost: 'link.blogPost.title'")
+    expect(nav).toContain('const goesTo: Record<string, string | undefined> = { page, event, blogPost, shop:')
   })
 
   // W90c4: publishing a mailto: or tel: address was refused (string.url.scheme-not-allowed). The rule was an array of
@@ -276,6 +300,8 @@ describe('links and buttons', () => {
       const descriptions = [...media.matchAll(/^\s+description: (?:'([^']+)'|"([^"]+)"),$/gm)].map((match) => match[1] ?? match[2] ?? '')
       expect(descriptions).toHaveLength(7)
       for (const description of descriptions) expect(description.length, description).toBeLessThanOrEqual(90)
+      // W95b: shorter, with everything W94c's said: the size, the format, and the pixels for each use.
+      for (const part of ['under 5 MB', 'H.264', '1080 × 1350', 'galleries', 'modules', '1920 × 1080', 'hero']) expect(descriptions[0]!.toLowerCase()).toContain(part.toLowerCase())
     })
   })
 

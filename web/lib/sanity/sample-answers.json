@@ -247,13 +247,66 @@
           "url": null,
           "sectionId": null
         },
-        "thumbnail": null
+        "thumbnail": {
+          "kind": "image",
+          "image": {
+            "ref": "image-tall-900x1600-jpg",
+            "width": 900,
+            "height": 1600,
+            "alt": "Picture tall",
+            "crop": null,
+            "hotspot": null
+          }
+        }
       },
       {
         "key": "13",
         "label": "Blog",
         "link": {
           "destination": "blog",
+          "document": null,
+          "url": null,
+          "sectionId": null
+        },
+        "thumbnail": {
+          "kind": "video",
+          "url": "https://cdn.sanity.io/files/p/d/vid.mp4",
+          "mobileUrl": null,
+          "poster": {
+            "ref": "image-hero-1600x900-jpg",
+            "width": 1600,
+            "height": 900,
+            "alt": "",
+            "crop": null,
+            "hotspot": null
+          },
+          "mobilePoster": null,
+          "description": "Steam",
+          "captionsUrl": "https://cdn.sanity.io/files/p/d/cap.vtt",
+          "hasSound": false
+        }
+      },
+      {
+        "key": "14",
+        "label": "Muck In",
+        "link": {
+          "destination": "blogPost",
+          "document": {
+            "type": "blogPost",
+            "slug": "muck-in",
+            "isHome": false,
+            "thumbnail": null
+          },
+          "url": null,
+          "sectionId": null
+        },
+        "thumbnail": null
+      },
+      {
+        "key": "15",
+        "label": "A post not published",
+        "link": {
+          "destination": "blogPost",
           "document": null,
           "url": null,
           "sectionId": null
@@ -319,6 +372,7 @@
     "slug": "home",
     "isHome": true,
     "thumbnail": null,
+    "colour": "light",
     "modules": [
       {
         "type": "heroMedia",
@@ -388,6 +442,7 @@
         }
       }
     },
+    "colour": "mud",
     "modules": [
       {
         "type": "heroMedia",

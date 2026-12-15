@@ -1,5 +1,6 @@
 import { defineField, defineType } from 'sanity'
 import { CalendarIcon } from '@sanity/icons'
+import { eventsThumbnail, NO_THUMBNAIL_AT_FIRST } from './fields/thumbnail'
 import { NO_SEO_AT_FIRST } from './objects/seo'
 
 // One document (WQ17 item 5). W95 (WQ267): and what the events list at /events says about itself.
@@ -8,7 +9,7 @@ export const eventsSettings = defineType({
   title: 'Events Settings',
   type: 'document',
   icon: CalendarIcon,
-  initialValue: { title: 'Our Events', ...NO_SEO_AT_FIRST },
+  initialValue: { title: 'Our Events', ...NO_THUMBNAIL_AT_FIRST, ...NO_SEO_AT_FIRST },
   fields: [
     defineField({
       name: 'title',
@@ -18,6 +19,7 @@ export const eventsSettings = defineType({
       validation: (rule) => rule.required(),
     }),
     defineField({ name: 'intro', title: 'Intro', type: 'text', rows: 3, description: 'Not drawn on the page: search results and link previews use it when the SEO description is empty' }),
+    eventsThumbnail,
     defineField({
       name: 'termsSummary',
       title: 'Event Terms Summary',

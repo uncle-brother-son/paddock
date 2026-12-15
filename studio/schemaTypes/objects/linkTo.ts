@@ -5,11 +5,11 @@ import { checkLinkPart, checkSectionLink, LINK_SCHEMES, type LinkTo, type PageMo
 const linkOf = (parent: unknown): LinkTo | undefined => parent as LinkTo | undefined
 
 /**
- * Where a link goes: a page, an event, the shop, the gift card, the booking panel or an outside address. The
+ * Where a link goes: a page, an event, a blog post, the shop, the gift card, the booking panel or an outside address. The
  * references are weak, so a page that isn't published yet can be linked (the site hides the link until it is) and a
  * linked page can still be unpublished. The gift card's address is the site's own (/shop/gift-card, WQ19), and the
  * booking panel opens over whatever page the visitor is on (its link is /book), so neither has anything to pick (W73b).
- * Nor have the events list (/events) and the blog (/blog): W95.
+ * Nor have the events list (/events) and the blog (/blog): W95. W95b: a blog post (/blog/[slug]) is picked as an event is.
  * W80 (WQ83): "A section on this page" goes to the module of the same page that has that Section ID, and the page
  * scrolls there. It is checked against the page's own modules, so it only works for a link on a page built from them.
  */
@@ -27,6 +27,7 @@ export const linkTo = defineType({
         list: [
           { title: 'A page', value: 'page' },
           { title: 'An event', value: 'event' },
+          { title: 'A blog post', value: 'blogPost' },
           { title: 'The shop', value: 'shop' },
           { title: 'The gift card', value: 'giftCard' },
           { title: 'The events list', value: 'events' },
@@ -57,6 +58,16 @@ export const linkTo = defineType({
       description: 'Hidden on the site until the event is published',
       hidden: ({ parent }) => linkOf(parent)?.destination !== 'event',
       validation: (rule) => rule.custom((value, context) => checkLinkPart('event', value, linkOf(context.parent))),
+    }),
+    defineField({
+      name: 'blogPost',
+      title: 'Blog Post',
+      type: 'reference',
+      to: [{ type: 'blogPost' }],
+      weak: true,
+      description: 'Hidden on the site until the post is published',
+      hidden: ({ parent }) => linkOf(parent)?.destination !== 'blogPost',
+      validation: (rule) => rule.custom((value, context) => checkLinkPart('blogPost', value, linkOf(context.parent))),
     }),
     defineField({
       name: 'sectionId',

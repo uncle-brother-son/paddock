@@ -32,6 +32,7 @@ import {
   type TextMediaStickyContent,
 } from '@/lib/modules/content'
 import { heroMediaContent, type HeroMediaContent } from '@/lib/modules/hero-media'
+import { inPageColour, type PageColourName } from '@/lib/modules/page-colour'
 import { DEFAULT_SECTION_IDS, themeOf, type SectionSettings } from '@/lib/modules/section'
 import type { PageModule, RichText } from '@/lib/sanity/schemas'
 
@@ -50,6 +51,7 @@ import { TextBlock } from './content/TextBlock'
 import { TextMediaSmoothie } from './content/TextMediaSmoothie'
 import { TextMediaSticky } from './content/TextMediaSticky'
 import { MembershipsModule, SessionPassesModule } from './MembershipsModule'
+import { PageColour } from './PageColour'
 import { PageTheme } from './PageTheme'
 import { UpcomingEventsModule } from './UpcomingEventsModule'
 
@@ -164,7 +166,8 @@ const pageThemeOf = (one: Shown) => (one.kind === 'hero' ? null : themeOf('conte
  * (the header takes its mode from it).
  *
  * WQ87: when a module has a theme, `PageTheme` watches the page, and the whole page fades to the theme of the
- * section at the middle of the window.
+ * section at the middle of the window. W95b (WQ273): a page with a `colour` of its own is that colour throughout, its
+ * header and footer included (`PageColour`), so no section's theme is used and nothing fades.
  *
  * W93b (WQ236): the module after a HeroMedia slides up over it. Nothing is said here: the modules are drawn one
  * after the other with nothing round them, so each is a sibling of the hero before it, and the stylesheet goes by
@@ -174,8 +177,8 @@ const pageThemeOf = (one: Shown) => (one.kind === 'hero' ? null : themeOf('conte
  * W95 (WQ272): a blog post is built from the same modules. `post`: its own title, category and date, which its
  * ArticleHeader shows where the editor typed none there. Left out on a content page.
  */
-export function PageModules({ modules, heading, post = null }: { modules: PageModule[]; heading: string; post?: PostArticle | null }) {
-  const shown = modules.flatMap((module) => shownOf(module, post))
+export function PageModules({ modules, heading, colour = 'light', post = null }: { modules: PageModule[]; heading: string; colour?: PageColourName; post?: PostArticle | null }) {
+  const shown = inPageColour(modules, colour).flatMap((module) => shownOf(module, post))
   const firstEvents = shown.findIndex((one) => one.kind === 'events')
   const firstMemberships = shown.findIndex((one) => one.kind === 'memberships')
   const firstPasses = shown.findIndex((one) => one.kind === 'passes')
@@ -238,6 +241,7 @@ export function PageModules({ modules, heading, post = null }: { modules: PageMo
       {startsWithHero ? null : h1}
       {shown.map(draw)}
       {shown.some((one) => pageThemeOf(one) !== null) ? <PageTheme /> : null}
+      {colour === 'light' ? null : <PageColour colour={colour} />}
     </>
   )
 }

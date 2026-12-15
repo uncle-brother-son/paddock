@@ -31,6 +31,23 @@ export const contentPage = defineType({
     }),
     previousSlugs,
     thumbnail,
+    // W95b (WQ273, Wayne, 15 Dec): the Smoothies page is Mud from its header to its footer, as Figma draws it, where a
+    // module's own Theme (WQ87) only colours the page while that module is at the middle of the window. None is Light.
+    defineField({
+      name: 'pageColour',
+      title: 'Page Colour',
+      type: 'string',
+      description: "Mud is for the whole page, header and footer too. Its sections' own themes are not used",
+      options: {
+        list: [
+          { title: 'Light', value: 'light' },
+          { title: 'Mud', value: 'mud' },
+        ],
+        layout: 'radio',
+        direction: 'horizontal',
+      },
+      initialValue: 'light',
+    }),
     defineField({
       name: 'modules',
       title: 'Modules',

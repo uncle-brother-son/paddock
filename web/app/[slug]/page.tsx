@@ -24,5 +24,5 @@ export default async function ContentPage({ params }: Props) {
   const { page, movedTo } = await findContentPage(slug)
   if (movedTo) permanentRedirect(movedTo)
   if (!page) notFound()
-  return <PageModules modules={page.modules} heading={page.title} />
+  return <PageModules modules={page.modules} heading={page.title} colour={page.colour} />
 }

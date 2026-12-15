@@ -21,7 +21,7 @@ export const BOOK_ADDRESS = '/book'
 export const isBookAddress = (href: string): boolean => href === BOOK_ADDRESS || href.startsWith(`${BOOK_ADDRESS}?`)
 
 /**
- * The address a link goes to, or null for a link the site hides: its page or event isn't published (WQ24). W80
+ * The address a link goes to, or null for a link the site hides: its page, event or blog post isn't published (WQ24). W80
  * (WQ83): a link to a section of the page it is on is `#` and the section's id ("#memberships"), which
  * components/ui/SiteLink.tsx scrolls to; one whose id is not an id is hidden.
  */
@@ -42,10 +42,12 @@ export function linkHref(link: Link): string | null {
     case 'section':
       return sectionAddress(link.sectionId)
     case 'page':
-    case 'event': {
+    case 'event':
+    case 'blogPost': {
       const linked = link.document
       if (!linked) return null
       if (linked.type === 'event') return `/events/${linked.slug}`
+      if (linked.type === 'blogPost') return `${BLOG_ADDRESS}/${linked.slug}`
       if (linked.type === 'infoPage') return `/info/${linked.slug}`
       return linked.isHome ? '/' : `/${linked.slug}`
     }

@@ -47,6 +47,7 @@ export function BlogListing({ title, listing, categories }: BlogListingProps) {
             ))
           : null
       }
+      empty="No stories yet. Check back soon."
       page={page}
       pages={pages}
       hrefOf={(to) => blogAddress({ category: chosen, sort, page: to })}

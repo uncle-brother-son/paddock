@@ -25,6 +25,7 @@ export function EventsListing({ title, listing }: { title: string; listing: List
             ))
           : null
       }
+      empty="Nothing on just yet. Check back soon."
       page={page}
       pages={pages}
       hrefOf={(to) => eventsAddress({ sort, page: to })}

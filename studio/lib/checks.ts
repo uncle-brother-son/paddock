@@ -79,7 +79,7 @@ export function checkVideoDescription(description: string | undefined, kind: str
   return kind !== 'video' || description?.trim() ? true : 'Say what the video shows, for people who cannot see it.'
 }
 
-export type LinkTo = { destination?: string; page?: { _ref?: string }; event?: { _ref?: string }; url?: string; sectionId?: string }
+export type LinkTo = { destination?: string; page?: { _ref?: string }; event?: { _ref?: string }; blogPost?: { _ref?: string }; url?: string; sectionId?: string }
 
 /**
  * W90c4: what an outside address may start with (a web page, an email address, a phone number) and nothing else. The
@@ -95,12 +95,13 @@ export function checkLinkSet(link: LinkTo | undefined): Verdict {
 }
 
 /** The part of a link its destination needs. */
-export function checkLinkPart(part: 'page' | 'event' | 'external' | 'section', value: { _ref?: string } | string | undefined, link: LinkTo | undefined): Verdict {
+export function checkLinkPart(part: 'page' | 'event' | 'blogPost' | 'external' | 'section', value: { _ref?: string } | string | undefined, link: LinkTo | undefined): Verdict {
   if (link?.destination !== part) return true
   const filled = typeof value === 'string' ? value.trim() !== '' : Boolean(value?._ref)
   if (filled) return true
   if (part === 'external') return 'Type the address.'
   if (part === 'section') return "Type the section's ID."
+  if (part === 'blogPost') return 'Choose the blog post.'
   return part === 'page' ? 'Choose the page.' : 'Choose the event.'
 }
 

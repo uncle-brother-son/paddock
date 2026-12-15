@@ -22,7 +22,8 @@ import {
   textBlockContent,
   textMediaStickyContent,
 } from './content'
-import { isSectionAddress, PAGE_THEME, PAGE_THEMED, SECTION_ID_PATTERN, SECTION_THEMES, sectionAddress, sectionIdOf, THEME_FADE, themeOf } from './section'
+import { inPageColour } from './page-colour'
+import { isSectionAddress, PAGE_COLOUR, PAGE_THEME, PAGE_THEMED, SECTION_ID_PATTERN, SECTION_THEMES, sectionAddress, sectionIdOf, THEME_FADE, themeOf } from './section'
 
 // Brief W80: the content modules (PageHeader, GalleryCarousel, AccordionList, TextMediaSticky, TextBlock,
 // SectionSpacer), every module's theme and Section ID (WQ81, WQ83), and the page's fade (WQ87). The page sample is
@@ -353,6 +354,40 @@ describe("the page's theme (WQ87)", () => {
     expect(read('lib/motion/page-transition.ts')).toContain("const themed = [...(page.matches('[data-theme]') ? [page] : []), ...page.querySelectorAll<HTMLElement>('[data-theme]')]")
     // The header reads the page's theme through a section that follows it.
     expect(read('components/frame/Header.tsx')).toContain('const watched = holder?.hasAttribute(PAGE_THEMED) ? holder.closest<HTMLElement>(`[${PAGE_THEME}]`) : null')
+  })
+})
+
+describe("a page's colour (W95b, WQ273)", () => {
+  const themes = (list: PageModule[]) => list.map((module) => module.theme)
+
+  it('Light: the modules are as they were', () => {
+    expect(inPageColour(modules, 'light')).toBe(modules)
+  })
+
+  it("Mud: no section has a theme of its own, so nothing on the page fades; a HeroMedia is Mud unless an editor gave it a theme", () => {
+    const mud = inPageColour(modules, 'mud')
+    expect(mud.map((module) => module.key)).toEqual(modules.map((module) => module.key))
+    // The sample's sections had Dark, Fjord and Mud among them.
+    expect(new Set(themes(modules.filter((module) => module.type !== 'heroMedia')))).toEqual(new Set([null, 'mud', 'dark', 'fjord']))
+    expect(new Set(themes(mud.filter((module) => module.type !== 'heroMedia')))).toEqual(new Set([null]))
+    const heroes = (list: PageModule[]) => Object.fromEntries(list.filter((module) => module.type === 'heroMedia').map((module) => [module.key, module.theme]))
+    expect(heroes(modules)).toMatchObject({ h1: null, h8: 'light' })
+    expect(heroes(mud)).toMatchObject({ h1: 'mud', h8: 'light' })
+    // Nothing else of a module changes, and the page's own list is left alone.
+    expect(mud.map((module) => ({ ...module, theme: null }))).toEqual(modules.map((module) => ({ ...module, theme: null })))
+  })
+
+  it('the two pages built from modules hand theirs over; the colour is written on the page element, which holds the footer, and the header looks again', () => {
+    expect(PAGE_COLOUR).toBe('data-page-colour')
+    expect(read('app/[slug]/page.tsx')).toContain('<PageModules modules={page.modules} heading={page.title} colour={page.colour} />')
+    expect(read('app/page.tsx')).toContain("colour={page?.colour ?? 'light'}")
+    const pageModules = read('components/modules/PageModules.tsx')
+    expect(pageModules).toContain('const shown = inPageColour(modules, colour).flatMap((module) => shownOf(module, post))')
+    expect(pageModules).toContain("{colour === 'light' ? null : <PageColour colour={colour} />}")
+    const marker = read('components/modules/PageColour.tsx')
+    expect(marker).toContain("closest<HTMLElement>('[data-page-transition]')")
+    expect(marker).toContain('page.dataset.theme = colour')
+    expect(marker).toContain('window.dispatchEvent(new Event(PAGE_THEME_EVENT))')
   })
 })
 

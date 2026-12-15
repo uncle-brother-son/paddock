@@ -25,11 +25,16 @@ export const thumbnail = menuPicture('thumbnail', 'Thumbnail', 'this page')
 export const shopThumbnail = menuPicture('thumbnail', 'Thumbnail', 'the shop')
 export const giftCardMenuThumbnail = menuPicture('menuThumbnail', 'Menu Thumbnail', 'the gift card')
 
+/** W95b: the events list (/events) and the blog (/blog) are not pages either: Events Settings' and Blog Settings' Thumbnail. */
+export const eventsThumbnail = menuPicture('thumbnail', 'Thumbnail', 'the events list')
+export const blogThumbnail = menuPicture('thumbnail', 'Thumbnail', 'the blog')
+
 /**
  * The thumbnail starts empty on a new page. Sanity fills a new document's fields from their types' defaults, and the
  * media block's (Kind: Image) would give every new page an empty picture that may not be published ("Add a
  * picture."). A document's own initial value is laid over those defaults, so this one takes the thumbnail away again.
- * W84: Shop Settings starts the same way, and the gift card without its Menu Thumbnail.
+ * W84: Shop Settings starts the same way, and the gift card without its Menu Thumbnail; W95b: Events Settings and
+ * Blog Settings too.
  */
 export const NO_THUMBNAIL_AT_FIRST = { thumbnail: undefined }
 export const NO_MENU_THUMBNAIL_AT_FIRST = { menuThumbnail: undefined }

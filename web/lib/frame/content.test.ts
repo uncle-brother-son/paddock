@@ -37,12 +37,14 @@ describe('the menu', () => {
       // W95 (WQ267): the events list and the blog.
       ['Events', '/events', false],
       ['Blog', '/blog', false],
+      // W95b: a blog post; the one that is only a draft is hidden.
+      ['Muck In', '/blog/muck-in', false],
     ])
   })
 
-  it("the hover picture is the linked page's thumbnail, cropped 4 by 5 from Sanity's CDN; a page with none and an event have none", () => {
-    // W84: the shop (third) and the gift card (seventh) have thumbnails of their own, below. W95: the events list and the blog have none.
-    expect(menuLinks.map((link) => link.thumbnail !== null)).toEqual([false, true, true, false, true, false, true, false, false])
+  it("the hover picture is the linked page's thumbnail, cropped 4 by 5 from Sanity's CDN; a page with none, an event and a blog post have none", () => {
+    // W84: the shop (third) and the gift card (seventh) have thumbnails of their own, below; W95b: so have the events list and the blog (eighth, ninth).
+    expect(menuLinks.map((link) => link.thumbnail !== null)).toEqual([false, true, true, false, true, false, true, true, true, false])
     expect(menuLinks[1]!.thumbnail!.videoUrl).toBeNull()
     const thumbnail = menuLinks[1]!.thumbnail!.picture
     expect([thumbnail.width, thumbnail.height]).toEqual([240, 300])
@@ -83,7 +85,20 @@ describe('the menu', () => {
     for (const part of ['rect=0,78,900,1125', 'w=240', 'h=300']) expect(thumbnail.picture.src).toContain(part)
   })
 
-  it('W84: with neither field filled in, the shop and the gift card show no picture, as before', () => {
+  it("W95b: the events list shows Events Settings' Thumbnail and the blog Blog Settings' (a video here), each drawn as the shop's is", () => {
+    const [events, blog] = [menuLinks[7]!, menuLinks[8]!]
+    expect([events.href, blog.href]).toEqual(['/events', '/blog'])
+    expect(events.thumbnail!.videoUrl).toBeNull()
+    expect(events.thumbnail!.picture.src).toMatch(/^https:\/\/cdn\.sanity\.io\/images\/project\/production\/tall-900x1600\.jpg\?/)
+    expect(blog.thumbnail!.videoUrl).toBe('https://cdn.sanity.io/files/p/d/vid.mp4')
+    expect(blog.thumbnail!.picture.src).toMatch(/^https:\/\/cdn\.sanity\.io\/images\/project\/production\/hero-1600x900\.jpg\?/)
+    for (const { thumbnail } of [events, blog]) {
+      expect([thumbnail!.picture.width, thumbnail!.picture.height]).toEqual([240, 300])
+      for (const part of ['w=240', 'h=300', 'fit=crop']) expect(thumbnail!.picture.src).toContain(part)
+    }
+  })
+
+  it('W84: with no field filled in, the shop, the gift card, the events list and the blog show no picture', () => {
     const empty = { ...navigation, menuLinks: navigation.menuLinks.map((link) => ({ ...link, thumbnail: null })) }
     const links = frameContent(settings, empty, '2026').menuLinks
     expect(links.map((link) => [link.label, link.thumbnail !== null])).toEqual([
@@ -96,6 +111,7 @@ describe('the menu', () => {
       ['Gift Cards', false],
       ['Events', false],
       ['Blog', false],
+      ['Muck In', false],
     ])
   })
 })
@@ -160,7 +176,7 @@ describe('with nothing in Sanity yet', () => {
 
   it('one document without the other is fine', () => {
     expect(frameContent(settings, null, '2026').menuLinks).toEqual([])
-    expect(frameContent(null, navigation, '2026').menuLinks).toHaveLength(9)
+    expect(frameContent(null, navigation, '2026').menuLinks).toHaveLength(10)
   })
 })
 

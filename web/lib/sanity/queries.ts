@@ -72,6 +72,7 @@ const LINK = `{
   "document": select(
     destination == "page" => page->{"type": _type, "slug": slug.current, "isHome": ${IS_HOME}, "thumbnail": ${thumbnailAt('thumbnail')}},
     destination == "event" => event->{"type": _type, "slug": slug.current, "isHome": false, "thumbnail": null},
+    destination == "blogPost" => blogPost->{"type": _type, "slug": slug.current, "isHome": false, "thumbnail": null},
     null
   ),
   "url": select(destination == "external" => url, null),
@@ -120,11 +121,14 @@ const NAV_LINKS = `{"key": _key, label, "link": link${LINK}}`
 /**
  * W84 (WQ92): a menu link with the thumbnail of the shop or of the gift card, which are not pages: a link to the
  * shop has Shop Settings' Thumbnail, a link to the gift card the gift card's Menu Thumbnail (the gift card the site
- * shows: the first made, as GIFT_CARD_QUERY). Null for any other link: a page's thumbnail is its document's (LINK).
+ * shows: the first made, as GIFT_CARD_QUERY). W95b: a link to the events list has Events Settings' Thumbnail, one to
+ * the blog Blog Settings'. Null for any other link: a page's thumbnail is its document's (LINK).
  */
 const MENU_LINKS = `{"key": _key, label, "link": link${LINK}, "thumbnail": select(
   link.destination == "shop" => *[_id == "shopSettings"][0]{"thumbnail": ${thumbnailAt('thumbnail')}}.thumbnail,
   link.destination == "giftCard" => (*[_type == "giftCardType" && ${PUBLISHED}] | order(_createdAt asc))[0]{"thumbnail": ${thumbnailAt('menuThumbnail')}}.thumbnail,
+  link.destination == "events" => *[_id == "eventsSettings"][0]{"thumbnail": ${thumbnailAt('thumbnail')}}.thumbnail,
+  link.destination == "blog" => *[_id == "blogSettings"][0]{"thumbnail": ${thumbnailAt('thumbnail')}}.thumbnail,
   null
 )}`
 
@@ -246,12 +250,14 @@ const MODULES = `coalesce(modules[_type in ${MODULE_TYPES}]{
   }
 }, [])`
 
+/** W95b (WQ273): `colour` is the page's own (Page Colour): Mud, or Light for Light and for none chosen. */
 const CONTENT_PAGE = `{
   "id": _id,
   title,
   "slug": slug.current,
   "isHome": ${IS_HOME},
   "thumbnail": ${thumbnailAt('thumbnail')},
+  "colour": select(pageColour == "mud" => "mud", "light"),
   "modules": ${MODULES},
   "seo": ${seoAt('seo')}
 }`

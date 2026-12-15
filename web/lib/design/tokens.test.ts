@@ -62,8 +62,15 @@ describe('colours: the palette and the four theme modes are Figma\'s (W71, item 
 
   // W73: every mode but Light is also what the see-through header takes while the page's first section has it
   // (before the page's script has run; components/frame/Header.tsx). Light needs none: it is <html>'s own.
-  const themeSelector = (mode: string): string =>
-    mode === 'light' ? '[data-theme="light"]' : `[data-theme="${mode}"], :root:has(#main > [data-theme="${mode}"]:first-child) [data-header-theme="page"]`
+  // W95b (WQ273): Mud is also a whole page's colour (components/modules/PageColour.tsx): the page's element takes it, and
+  // the header over it, before the script has run. A first section with a mode of its own (an id) still wins the header.
+  const themeSelector = (mode: string): string => {
+    if (mode === 'light') return '[data-theme="light"]'
+    const first = `:root:has(#main > [data-theme="${mode}"]:first-child) [data-header-theme="page"]`
+    return mode === 'mud'
+      ? `[data-theme="mud"], [data-page-transition]:has([data-page-colour="mud"]), ${first}, :root:has([data-page-colour="mud"]) [data-header-theme="page"]`
+      : `[data-theme="${mode}"], ${first}`
+  }
 
   it('the modes are Light, Dark, Fjord and Mud', () => {
     expect(tokens.themeModes.map((mode) => mode.toLowerCase())).toEqual([...THEME_MODES])
@@ -192,7 +199,7 @@ describe('colours: the palette and the four theme modes are Figma\'s (W71, item 
     const body = ruleNamed(css, 'body').declarations
     expect(body['background-color']).toBe('var(--color-surface-primary)')
     expect(body.color).toBe('var(--color-text-primary)')
-    expect(ruleNamed(css, '[data-theme]').declarations.color).toBe('var(--color-text-primary)')
+    expect(ruleNamed(css, '[data-theme], [data-page-transition]:has([data-page-colour])').declarations.color).toBe('var(--color-text-primary)')
     expect(readFileSync(path.join(WEB, 'app/layout.tsx'), 'utf8')).toMatch(/<html lang="en-GB" data-theme="light"/)
   })
 })

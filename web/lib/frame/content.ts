@@ -15,11 +15,12 @@ export type FrameLink = { key: string; label: string; href: string; outside: boo
  * What the desktop menu shows while a link is hovered: its page's thumbnail (WQ24). W82 (WQ90): a picture, or a
  * video: `picture` is then its poster and `videoUrl` its file. The menu shows it from 768px only, so it is the
  * film's desktop file and poster (WQ35). W84 (WQ92): a link to the shop shows Shop Settings' Thumbnail and a link to
- * the gift card the gift card's Menu Thumbnail, each the same way as a page's.
+ * the gift card the gift card's Menu Thumbnail, each the same way as a page's; W95b: a link to the events list
+ * Events Settings' Thumbnail, and one to the blog Blog Settings'.
  */
 export type MenuThumbnail = { picture: SizedImage; videoUrl: string | null }
 
-/** A menu link, with its hover picture or video (null: its page, the shop or the gift card has none; an event and an outside address never have one). */
+/** A menu link, with its hover picture or video (null: its page, the shop, the gift card, the events list or the blog has none; an event, a blog post and an outside address never have one). */
 export type FrameMenuLink = FrameLink & { thumbnail: MenuThumbnail | null }
 
 export type FrameFooterGroup = { key: string; links: FrameLink[] }
@@ -59,7 +60,7 @@ const menuThumbnail = (media: Media): MenuThumbnail => ({
   videoUrl: videoOf(media)?.url ?? null,
 })
 
-/** A link the site shows, or null for one it hides: its page or event isn't published (WQ24), or it has no address. */
+/** A link the site shows, or null for one it hides: its page, event or blog post isn't published (WQ24), or it has no address. */
 function frameLink({ key, label, link }: NavLink): FrameLink | null {
   const href = linkHref(link)
   return href ? { key, label, href, outside: isOutside(link) } : null
@@ -76,7 +77,7 @@ export function frameContent(settings: SiteSettings | null, navigation: Navigati
     (navigation?.menuLinks ?? []).map((navLink) => {
       const link = frameLink(navLink)
       if (!link) return null
-      // A page's thumbnail comes with its document; the shop's and the gift card's with the menu link itself (W84).
+      // A page's thumbnail comes with its document; the shop's, the gift card's (W84), the events list's and the blog's (W95b) with the menu link itself.
       const thumbnail = navLink.link.document?.thumbnail ?? navLink.thumbnail
       return { ...link, thumbnail: thumbnail ? menuThumbnail(thumbnail) : null }
     }),

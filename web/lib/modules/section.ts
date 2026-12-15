@@ -50,6 +50,9 @@ export const PAGE_THEME = 'data-page-theme'
 /** Sent to the window when the page's theme has changed, so the header looks again at what lies beneath it. */
 export const PAGE_THEME_EVENT = 'paddock:page-theme'
 
+/** W95b (WQ273): on what components/modules/PageColour.tsx draws: the whole page's colour, when an editor chose one. */
+export const PAGE_COLOUR = 'data-page-colour'
+
 /** On the header while its change of theme is the page's own fade, so it fades with the page (app/globals.css). */
 export const THEME_FADE = 'data-theme-fade'
 

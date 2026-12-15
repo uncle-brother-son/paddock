@@ -52,7 +52,8 @@ type TextMediaStickyProps = TextMediaStickyContent & {
  * From 768px the words and the picture share a row, and the words stick: they start level with the picture's top
  * and, once the page has scrolled them to 80px under the window's top, stay there until the picture has passed
  * (Figma's StickyColumn: the copy 80px above its place with 80px of padding). It is the browser's own sticking.
- * Below 768px nothing sticks: the words, then 80px under them the picture.
+ * Below 768px nothing sticks: the words, then 80px under them the picture. Nor does it (W95b) for a visitor who
+ * asked for less motion: the words stay level with the picture's top.
  */
 export function TextMediaSticky({ heading, text, button, media, size, flip, theme, sectionId, reducedMotion }: TextMediaStickyProps) {
   const headingId = useId()
@@ -77,7 +78,7 @@ export function TextMediaSticky({ heading, text, button, media, size, flip, them
     >
       <Grid className="gap-y-80">
         <div className={`md:row-start-1 ${place.copy}`}>
-          <div data-text-media="copy" className={`flex flex-col items-start md:sticky md:top-80 ${big ? 'gap-80' : 'gap-40'}`}>
+          <div data-text-media="copy" className={`flex flex-col items-start md:motion-safe:sticky md:top-80 ${big ? 'gap-80' : 'gap-40'}`}>
             {headingElement && !runIn ? headingElement : null}
             <LeadText paragraphs={text} size={big ? 'h1' : 'h2'} {...(runIn ? { runIn: headingElement } : {})} />
             {button ? <ModuleButtonLink button={button} /> : null}

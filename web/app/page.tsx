@@ -17,5 +17,5 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function Home() {
   const [page, settings] = await Promise.all([readHomePage(), readSiteSettings()])
   // With no home page picked or published yet the frame still stands, round a page with only its heading.
-  return <PageModules modules={page?.modules ?? []} heading={settings?.siteName ?? SITE_NAME} />
+  return <PageModules modules={page?.modules ?? []} heading={settings?.siteName ?? SITE_NAME} colour={page?.colour ?? 'light'} />
 }

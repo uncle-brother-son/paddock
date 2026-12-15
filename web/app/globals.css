@@ -227,7 +227,8 @@
 /*
  * Theme modes. `data-theme` on any element sets the theme colours for everything inside it, so a section switches
  * mode by attribute; <html> carries "light". Fjord and Mud are for content sections only, never forms or error
- * messages (Wayne, 24 Nov).
+ * messages (Wayne, 24 Nov); but the footer, with its newsletter form, is Fjord under an info page (W90c2) and Mud
+ * under a page whose Page Colour is Mud (W95b, WQ273), as Figma draws them.
  *
  * W73: the header is see-through and lies over the top of the page, so it takes the mode of the section beneath
  * it. Before the page's script has run, that is the page's first section (`#main`'s first child): the second
@@ -298,8 +299,16 @@
   --color-selection-text: var(--color-black);
 }
 
+/*
+ * W95b (WQ273, Wayne, 15 Dec): Mud is also a whole page's colour, when an editor gave the page it (Page Colour;
+ * components/modules/PageColour.tsx): the page's element, which holds main and the footer, and the header over it.
+ * These two are for before the script has run, so the page never shows Light first. A first section with a mode of
+ * its own (a HeroMedia) still gives the header its mode: its selector names an id.
+ */
 [data-theme="mud"],
-:root:has(#main > [data-theme="mud"]:first-child) [data-header-theme="page"] {
+[data-page-transition]:has([data-page-colour="mud"]),
+:root:has(#main > [data-theme="mud"]:first-child) [data-header-theme="page"],
+:root:has([data-page-colour="mud"]) [data-header-theme="page"] {
   --color-surface-primary: var(--color-mud);
   --color-surface-secondary: var(--color-sand-light);
   --color-surface-panel: var(--color-mud);
@@ -321,7 +330,8 @@
 }
 
 /* Text takes its colour from the nearest mode, so words inside a section that switches mode switch with it. */
-[data-theme] {
+[data-theme],
+[data-page-transition]:has([data-page-colour]) {
   color: var(--color-text-primary);
 }
 

@@ -161,11 +161,12 @@ describe('the page draws each of them', () => {
     expect(pageModules).toContain(`<${name} key={one.key} {...one.content}`)
   })
 
-  it('nothing sticks for a visitor who asked for less motion: every new sticky part is `motion-safe`', () => {
-    for (const name of ['PageHeader', 'ArticleImagePair', 'TextMediaSmoothie', 'GalleryScroll']) {
+  it('nothing sticks for a visitor who asked for less motion: every sticky part of a module is `motion-safe`', () => {
+    // W95b: and the older TextMediaSticky's words.
+    for (const name of ['PageHeader', 'ArticleImagePair', 'TextMediaSmoothie', 'GalleryScroll', 'TextMediaSticky']) {
       const source = read(`components/modules/content/${name}.tsx`).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
       expect(source, name).toMatch(/md:motion-safe:sticky/)
-      expect(source.replaceAll('md:motion-safe:sticky', ''), name).not.toMatch(/\bsticky\b/)
+      expect(source.replaceAll('md:motion-safe:sticky', ''), name).not.toMatch(/(?<![\w-])sticky\b/)
     }
   })
 })

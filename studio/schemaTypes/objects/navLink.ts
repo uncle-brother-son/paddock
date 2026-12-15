@@ -23,9 +23,9 @@ export const navLink = defineType({
     }),
   ],
   preview: {
-    select: { title: 'label', destination: 'link.destination', page: 'link.page.title', event: 'link.event.name', url: 'link.url' },
-    prepare({ title, destination, page, event, url }) {
-      const goesTo: Record<string, string | undefined> = { page, event, shop: 'Shop', giftCard: 'The gift card', events: 'The events list', blog: 'The blog', book: 'The booking panel', external: url }
+    select: { title: 'label', destination: 'link.destination', page: 'link.page.title', event: 'link.event.name', blogPost: 'link.blogPost.title', url: 'link.url' },
+    prepare({ title, destination, page, event, blogPost, url }) {
+      const goesTo: Record<string, string | undefined> = { page, event, blogPost, shop: 'Shop', giftCard: 'The gift card', events: 'The events list', blog: 'The blog', book: 'The booking panel', external: url }
       return { title, subtitle: goesTo[destination ?? ''] }
     },
   },

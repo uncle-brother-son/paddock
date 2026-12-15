@@ -62,7 +62,7 @@ export const media = defineType({
       type: 'file',
       fieldset: 'video',
       options: { accept: 'video/mp4' },
-      description: 'Short and compressed: under 5 MB, H.264. 1080 × 1350 for galleries and modules, 1920 × 1080 for a hero',
+      description: 'Under 5 MB, H.264. 1080 × 1350 for galleries and modules, 1920 × 1080 for a hero',
       hidden: isNotVideo,
       validation: (rule) => rule.custom((value, context) => checkMediaVideo(value, kindOf(context.parent))),
     }),
