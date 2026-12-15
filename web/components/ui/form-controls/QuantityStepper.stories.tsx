@@ -108,7 +108,7 @@ export const KeyboardToTheMost: Story = {
     await expect(number).toHaveTextContent('8')
     await expect(plus).toHaveFocus()
     await expect([plus.getAttribute('aria-disabled'), plus.disabled]).toEqual(['true', false])
-    // It fades over the short duration. The colour is read before the wait: `painted` changes the document.
+    // It fades over the long duration. The colour is read before the wait: `painted` changes the document.
     const muted = painted(stepper, 'text-text-muted-primary', 'color')
     await waitFor(() => expect(getComputedStyle(plus).color).toBe(muted))
     await userEvent.keyboard('{Enter}')

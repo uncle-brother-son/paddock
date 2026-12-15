@@ -19,7 +19,7 @@ export function ArticleCard({ card, sizes = ARTICLE_CARD_SIZES, priority = false
   const { picture } = card
   return (
     <article data-blog="card">
-      <SiteLink href={card.href} className="flex flex-col gap-12 text-text-primary transition-colors duration-short ease-smooth hover:text-text-muted-primary focus-visible:text-text-muted-primary">
+      <SiteLink href={card.href} className="flex flex-col gap-12 text-text-primary transition-colors duration-long ease-smooth hover:text-text-muted-primary focus-visible:text-text-muted-primary">
         <div className="relative aspect-4/5 w-full overflow-clip rounded-s bg-object-product-bg">
           {picture ? (
             // In a <picture> so React writes no preload link for it (W83), as a ProductCard's.

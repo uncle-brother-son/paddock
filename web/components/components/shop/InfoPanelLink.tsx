@@ -10,7 +10,7 @@ export function InfoPanelLink({ onClick, children }: { onClick: () => void; chil
       type="button"
       aria-haspopup="dialog"
       onClick={onClick}
-      className="relative block text-left text-label-12 text-text-primary transition-colors duration-short ease-smooth after:absolute after:inset-x-0 after:-inset-y-8 hover:text-text-muted-primary"
+      className="relative block text-left text-label-12 text-text-primary transition-colors duration-long ease-smooth after:absolute after:inset-x-0 after:-inset-y-8 hover:text-text-muted-primary"
     >
       {children}
     </button>

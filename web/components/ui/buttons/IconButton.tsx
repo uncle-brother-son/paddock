@@ -9,7 +9,7 @@ import { Icon, type IconName } from '@/components/brand/Icon'
 // on Text/Muted Primary, and on Text/Primary under a mouse.
 
 /** Style=page without its padding or its hover: what a button and a link drawn as one share. */
-export const ICON_BUTTON_PAGE = 'flex items-center justify-center rounded-s text-text-primary transition-colors duration-short ease-smooth'
+export const ICON_BUTTON_PAGE = 'flex items-center justify-center rounded-s text-text-primary transition-colors duration-long ease-smooth'
 
 /** State=hover of Style=page, for a link drawn as an IconButton (a button's own is below: never while disabled). */
 export const ICON_BUTTON_PAGE_HOVER = 'hover:bg-surface-card-selected'
@@ -23,7 +23,7 @@ export const ICON_BUTTON_PAGE_BUTTON = `${ICON_BUTTON_PAGE} enabled:not-aria-dis
 
 const PAGE = ICON_BUTTON_PAGE_BUTTON
 
-const IMAGE = 'flex items-center justify-center rounded-s bg-text-muted-primary p-8 text-text-secondary transition-colors duration-short ease-smooth hover:bg-text-primary'
+const IMAGE = 'flex items-center justify-center rounded-s bg-text-muted-primary p-8 text-text-secondary transition-colors duration-long ease-smooth hover:bg-text-primary'
 
 type IconButtonProps = Omit<ComponentPropsWithRef<'button'>, 'children' | 'aria-label'> & {
   icon: IconName

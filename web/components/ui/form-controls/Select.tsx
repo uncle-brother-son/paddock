@@ -39,7 +39,7 @@ export function Select({ label, value, options, onValue, disabled = false, name,
   return (
     <div data-select="" className={`rounded-s bg-surface-primary ${className ?? ''}`}>
       <div
-        className={`relative flex h-[calc(1cap_+_var(--spacing-32))] items-center rounded-s py-6 pr-6 pl-16 text-copy-14 [text-box-trim:none] transition-colors duration-short ease-smooth has-keyboard-focus:outline-2 has-keyboard-focus:outline-offset-2 has-keyboard-focus:outline-text-primary ${disabled ? 'bg-surface-card-disabled text-text-muted-primary' : 'bg-surface-card text-text-primary hover:bg-surface-card-selected'}`}
+        className={`relative flex h-[calc(1cap_+_var(--spacing-32))] items-center rounded-s py-6 pr-6 pl-16 text-copy-14 [text-box-trim:none] transition-colors duration-long ease-smooth has-keyboard-focus:outline-2 has-keyboard-focus:outline-offset-2 has-keyboard-focus:outline-text-primary ${disabled ? 'bg-surface-card-disabled text-text-muted-primary' : 'bg-surface-card text-text-primary hover:bg-surface-card-selected'}`}
       >
         <span className="min-w-0 flex-1 overflow-x-clip text-copy-14 text-ellipsis whitespace-nowrap">{chosen ? chosen.label : label}</span>
         <span className="flex aspect-square h-full shrink-0 items-center justify-center rounded-s bg-surface-card">

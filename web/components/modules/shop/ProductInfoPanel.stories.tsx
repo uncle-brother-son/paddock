@@ -51,7 +51,7 @@ const expectTabColours = async (panel: Panel) => {
   const tabs = panel.getAllByRole('tab')
   const [primary, muted] = [painted(tabs[0]!, 'text-text-primary', 'color'), painted(tabs[0]!, 'text-text-muted-primary', 'color')]
   await expect(primary).not.toBe(muted)
-  // A tab's colour changes over the short duration: wait until each has reached its own.
+  // A tab's colour changes over the long duration: wait until each has reached its own.
   await waitFor(() => expect(tabs.map((tab) => getComputedStyle(tab).color)).toEqual(tabs.map((tab) => (tab.getAttribute('aria-selected') === 'true' ? primary : muted))))
   await expect(tabs.map((tab) => [getComputedStyle(tab).fontSize, getComputedStyle(tab).textTransform, getComputedStyle(tab).fontWeight])).toEqual(tabs.map(() => ['12px', 'uppercase', '500']))
 }

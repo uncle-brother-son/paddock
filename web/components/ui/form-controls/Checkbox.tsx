@@ -34,7 +34,7 @@ export function CheckboxControl({ checked, disabled = false, wrong = false, chil
       className={`group/control relative flex size-20 shrink-0 items-center justify-center rounded-s transition-colors duration-short ease-smooth has-keyboard-focus:outline-2 has-keyboard-focus:outline-offset-2 has-keyboard-focus:outline-text-primary ${fill}`}
     >
       {children}
-      <Icon name="tick" className={`size-12 transition-opacity duration-short ease-smooth ${tick}`} />
+      <Icon name="tick" className={`size-12 transition-opacity duration-long ease-smooth ${tick}`} />
     </span>
   )
 }

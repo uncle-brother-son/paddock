@@ -87,7 +87,7 @@ function LinkButton({ onClick, disabled = false, ring = false, children }: { onC
     )
   }
   return (
-    <button type="button" onClick={onClick} aria-disabled={disabled} className="text-link-12 text-text-muted-primary transition-colors duration-short ease-smooth hover:text-text-primary">
+    <button type="button" onClick={onClick} aria-disabled={disabled} className="text-link-12 text-text-muted-primary transition-colors duration-long ease-smooth hover:text-text-primary">
       {children}
     </button>
   )

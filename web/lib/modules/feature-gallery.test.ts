@@ -85,7 +85,7 @@ describe('its sizes and its movement', () => {
 
   it('the shade is hidden only where the main pointer is a mouse, and shows there for a pointer or the keyboard', () => {
     const shade = ruleNamed(css, '@utility feature-shade')
-    expect(shade.declarations).toEqual({ 'transition-property': 'opacity', 'transition-duration': 'var(--duration-short)', 'transition-timing-function': 'var(--ease-smooth)' })
+    expect(shade.declarations).toEqual({ 'transition-property': 'opacity', 'transition-duration': 'var(--duration-long)', 'transition-timing-function': 'var(--ease-smooth)' })
     const mouse = childNamed(shade, '@media (hover: hover) and (pointer: fine)')
     expect(childNamed(mouse, '&:not([data-shown])').declarations).toEqual({ opacity: '0' })
   })

@@ -26,7 +26,7 @@ type FooterProps = {
  */
 function FooterLink({ link }: { link: FrameLink }) {
   return (
-    <SiteLink href={link.href} className="relative block text-label-12 text-text-primary transition-colors duration-short ease-smooth after:absolute after:inset-x-0 after:-inset-y-8 hover:text-text-muted-primary focus-visible:text-text-muted-primary"
+    <SiteLink href={link.href} className="relative block text-label-12 text-text-primary transition-colors duration-long ease-smooth after:absolute after:inset-x-0 after:-inset-y-8 hover:text-text-muted-primary focus-visible:text-text-muted-primary"
     >
       {link.label}
     </SiteLink>

@@ -24,7 +24,7 @@ export function Attribute({ children, onRemove, removeWord = 'Remove', className
       type="button"
       data-attribute=""
       onClick={onRemove}
-      className={`inline-flex items-start gap-4 rounded-s bg-surface-card p-8 text-text-primary transition-colors duration-short ease-smooth hover:bg-surface-card-selected ${className ?? ''}`}
+      className={`inline-flex items-start gap-4 rounded-s bg-surface-card p-8 text-text-primary transition-colors duration-long ease-smooth hover:bg-surface-card-selected ${className ?? ''}`}
       {...rest}
     >
       <span className="text-label-12 whitespace-nowrap">

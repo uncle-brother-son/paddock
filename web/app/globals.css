@@ -139,6 +139,8 @@
    * these four numbers only. Every panel opens and closes on it, in the same time each way (WQ223, Wayne, 8 Dec: the
    * reverse curve W92y gave the booking panel's closing is gone).
    *
+   * A hover fades over the long duration (W101, WQ307, Wayne, 15 Dec; it was the short one): lib/motion/hover-fades.test.ts.
+   *
    * --intro-wait and --intro-pause are the intro's two holds, waits between two animations, never an animation's
    * duration: the first on the full panel (W88, WQ126: Figma's prototype, Intro 1 waits 0.4 s; it was WQ53's 480), the
    * second on the logo and the location before the mask (WQ53, as the prototype's Intro 3: 0.48 s).
@@ -697,8 +699,8 @@ main:has(> [data-module="hero"]) ~ footer {
 
 /*
  * HeroMedia's button (W73b; WQ24; Wayne, 24 Nov). components/modules/content/HeroMedia.tsx puts this on it, and `data-shown` when
- * it is to be seen. Its fade takes the short duration with the smooth curve. Its place has no transition (WQ80): it
- * is under the pointer at every move, with no glide behind it.
+ * it is to be seen. Its fade takes the long duration, as every hover's (W101), with the smooth curve. Its place has no
+ * transition (WQ80): it is under the pointer at every move, with no glide behind it.
  *
  * On a device whose main pointer is a mouse (fine, and able to hover) it is hidden, and can't be pressed, until it
  * is shown: while the pointer is over the hero, or while it has keyboard focus. On every other device (a phone, a
@@ -706,11 +708,11 @@ main:has(> [data-module="hero"]) ~ footer {
  *
  * Reduced motion: the site's rule at the foot of this file makes every transition instant. A fade is not movement
  * (docs/build-standards.md: "a short fade or none"), and the button moves nowhere with reduced motion on, so its
- * fade is kept.
+ * fade is kept, over the short duration.
  */
 @utility hero-button {
   transition-property: opacity;
-  transition-duration: var(--duration-short);
+  transition-duration: var(--duration-long);
   transition-timing-function: var(--ease-smooth);
 
   @media (hover: hover) and (pointer: fine) {
@@ -732,7 +734,7 @@ main:has(> [data-module="hero"]) ~ footer {
  */
 @utility feature-shade {
   transition-property: opacity;
-  transition-duration: var(--duration-short);
+  transition-duration: var(--duration-long);
   transition-timing-function: var(--ease-smooth);
 
   @media (hover: hover) and (pointer: fine) {
@@ -1251,7 +1253,7 @@ main:has(> [data-module="hero"]) ~ footer {
  *     watched. It follows the page's theme in place of its own, so there is one colour on screen at a time. Before
  *     the script has run, and without it, the section stands on its own theme's colour.
  *   - `[data-page-blending]`: the page's element and the header while their colours move. A button, a link or a field
- *     fades its own colours over the short duration (for a pointer over it), and would fade after these too, always a
+ *     fades its own colours by itself (over the long duration for a pointer over it), and would fade after these too, always a
  *     little behind the scroll: that is off for as long as they move.
  */
 @property --color-surface-primary {
@@ -1437,7 +1439,7 @@ main:has(> [data-module="hero"]) ~ footer {
   letter-spacing: inherit;
 }
 
-/* The two durations as utilities, for a CSS transition: `transition-opacity duration-short ease-smooth`. */
+/* The two durations as utilities, for a CSS transition: `transition-colors duration-long ease-smooth` (a hover's fade). */
 @utility duration-short {
   --tw-duration: var(--duration-short);
   transition-duration: var(--duration-short);

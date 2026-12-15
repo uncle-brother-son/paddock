@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, userEvent, waitFor } from 'storybook/test'
 
-import { DURATION_SHORT } from '@/lib/motion/tokens'
+import { DURATION_LONG } from '@/lib/motion/tokens'
 
 import { TextLink } from './TextLink'
 
@@ -26,7 +26,7 @@ export const Link14: Story = {
     const muted = style.color
     await expect(style.textDecorationLine).toBe('underline')
     await expect(style.fontSize).toBe('14px')
-    await expect(style.transitionDuration).toBe(`${DURATION_SHORT}s`)
+    await expect(style.transitionDuration).toBe(`${DURATION_LONG}s`)
     await expect(style.outlineStyle).toBe('none')
     await expect(link.getAttribute('target')).toBeNull()
 

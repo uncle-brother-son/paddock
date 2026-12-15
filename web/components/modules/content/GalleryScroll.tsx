@@ -78,7 +78,7 @@ export function GalleryScroll({ items, theme, sectionId, reducedMotion }: Galler
                 {noted.map((item, index) => (
                   <Fragment key={item.key}>
                     {index > 0 ? ', ' : null}
-                    <span data-gallery-note={item.key} className={`transition-colors duration-short ease-smooth ${item.key === active ? 'text-text-primary' : ''}`}>
+                    <span data-gallery-note={item.key} className={`transition-colors duration-long ease-smooth ${item.key === active ? 'text-text-primary' : ''}`}>
                       {item.note}
                     </span>
                   </Fragment>

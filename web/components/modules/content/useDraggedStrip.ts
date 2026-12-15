@@ -58,7 +58,7 @@ type DraggedStrip = {
   endless?: boolean
   /**
    * W100: a press that leaves the strip before it has become a drag is over. Without it the strip follows the mouse when
-   * it comes back, though no button is pressed. GalleryCarousel still does that: brief W100 was not to change it.
+   * it comes back, though no button is pressed. Both rows ask for it (GalleryCarousel since W101).
    */
   pressEndsOutside?: boolean
 }

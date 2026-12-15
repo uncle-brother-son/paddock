@@ -121,7 +121,7 @@ export function PressLink({
         onClick={still ? undefined : onPress}
         {...(busy ? { 'aria-busy': true } : {})}
         {...(still ? { 'aria-disabled': true } : {})}
-        className={`relative shrink-0 text-left ${plain ? 'text-copy-12' : 'text-link-12'} text-text-muted-primary transition-colors duration-short ease-smooth after:absolute after:-inset-8 ${still ? 'cursor-default' : 'hover:text-text-primary'}`}
+        className={`relative shrink-0 text-left ${plain ? 'text-copy-12' : 'text-link-12'} text-text-muted-primary transition-colors duration-long ease-smooth after:absolute after:-inset-8 ${still ? 'cursor-default' : 'hover:text-text-primary'}`}
       >
         {busy ? <SpinnerOver inline>{children}</SpinnerOver> : children}
       </button>

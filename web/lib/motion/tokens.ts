@@ -55,11 +55,11 @@ export function EASE_SMOOTH(progress: number): number {
   return MOVEMENT.at(t)
 }
 
-/** Hovers, and the info panels with their shade. Seconds. */
+/** The info panels with their shade, and a control's own change (a toggle's slide, a chevron's turn). Seconds. */
 export const DURATION_SHORT = 0.32
 
 /**
- * Page transitions, each of the intro's three transitions, and (W88, WQ126: Figma's prototype runs each on its Slow
+ * Every hover's fade (W101, WQ307), page transitions, each of the intro's three transitions, and (W88, WQ126: Figma's prototype runs each on its Slow
  * spring for 667 ms, and this is the nearer) the menu, its hover, the bag and sign-in, each with its shade; the
  * booking panel and its shade both ways at every width (W92y, WQ220; WQ223: on the smooth curve both ways, as every
  * panel). Seconds.

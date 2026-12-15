@@ -75,7 +75,7 @@ function EmailPress({ email, onPress, unavailable, stuck }: { email: string; onP
         // The Input's own box and words (components/ui/form-controls/Field.tsx): Copy 14 untrimmed (16px under 768px, as
         // the fields beside it: WQ252), its height from the capitals. No `outline-none`: the keyboard's ring is the
         // site's own (app/globals.css).
-        className={`relative block h-[calc(1cap_+_var(--spacing-32))] w-full overflow-hidden rounded-s bg-surface-card pr-6 pl-16 text-left ${TYPED_TEXT} whitespace-nowrap text-text-primary transition-colors duration-short ease-smooth ${unavailable ? 'cursor-default' : 'hover:bg-surface-card-selected'}`}
+        className={`relative block h-[calc(1cap_+_var(--spacing-32))] w-full overflow-hidden rounded-s bg-surface-card pr-6 pl-16 text-left ${TYPED_TEXT} whitespace-nowrap text-text-primary transition-colors duration-long ease-smooth ${unavailable ? 'cursor-default' : 'hover:bg-surface-card-selected'}`}
       >
         <span className="sr-only">{EMAIL.press}: </span>
         {email}

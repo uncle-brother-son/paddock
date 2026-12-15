@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, userEvent, waitFor } from 'storybook/test'
 
 import { SAMPLE_CARDS } from '@/components/shop/sample-shop'
-import { DURATION_SHORT } from '@/lib/motion/tokens'
+import { DURATION_LONG } from '@/lib/motion/tokens'
 
 import { ProductCard } from './ProductCard'
 
@@ -109,7 +109,7 @@ export const Hover: Story = {
     const sizes = strip(canvasElement)
     await waitFor(() => expect(getComputedStyle(sizes).opacity).toBe('1'))
     await expect(getComputedStyle(sizes).pointerEvents).toBe('auto')
-    await expect(getComputedStyle(sizes).transitionDuration).toContain(`${DURATION_SHORT}s`)
+    await expect(getComputedStyle(sizes).transitionDuration).toContain(`${DURATION_LONG}s`)
     const frame = (canvasElement.querySelector('img') as HTMLElement).closest('picture')!.parentElement as HTMLElement
     await waitFor(() => expect([Math.round(box(sizes).left - box(frame).left), Math.round(box(frame).right - box(sizes).right), Math.round(box(frame).bottom - box(sizes).bottom)]).toEqual([4, 4, 4]))
     // The second picture is in the page now, over the first.

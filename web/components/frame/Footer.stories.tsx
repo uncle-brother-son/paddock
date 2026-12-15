@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, userEvent, waitFor, within } from 'storybook/test'
 
-import { DURATION_SHORT } from '@/lib/motion/tokens'
+import { DURATION_LONG } from '@/lib/motion/tokens'
 
 import { Footer } from './Footer'
 import { EMPTY_FRAME, SAMPLE_FRAME } from './sample-content'
@@ -45,7 +45,7 @@ export const Global: Story = {
 }
 
 /**
- * A footer link is Text/Primary and turns Text/Muted Primary on hover and on keyboard focus, over the short duration
+ * A footer link is Text/Primary and turns Text/Muted Primary on hover and on keyboard focus, over the long duration
  * with the smooth curve (Wayne, 24 Nov). Hover one, or Tab to it.
  */
 export const LinkHoverAndFocus: Story = {
@@ -57,7 +57,7 @@ export const LinkHoverAndFocus: Story = {
     const muted = getComputedStyle(canvas.getByText('©2026 The Paddock Wellness Club')).color
     // W90a3: each colour read waits for the colour to settle (a run of many stories at once can read one mid-fade).
     await waitFor(() => expect(getComputedStyle(first).color).toBe(primary))
-    await expect([getComputedStyle(first).transitionProperty.includes('color'), getComputedStyle(first).transitionDuration]).toEqual([true, `${DURATION_SHORT}s`])
+    await expect([getComputedStyle(first).transitionProperty.includes('color'), getComputedStyle(first).transitionDuration]).toEqual([true, `${DURATION_LONG}s`])
 
     // The keyboard: Text/Muted Primary (the copyright line's colour), with the focus ring; the others stay as they were.
     // Tab goes through the newsletter field and its arrow first.

@@ -24,7 +24,7 @@ export function ToggleSimple({ on, onChange, label, name, className }: ToggleSim
   return (
     <span
       data-toggle-simple=""
-      className={`relative inline-flex h-20 w-40 shrink-0 items-center rounded-s p-2 transition-colors duration-short ease-smooth has-keyboard-focus:outline-2 has-keyboard-focus:outline-offset-2 has-keyboard-focus:outline-text-primary ${on ? 'bg-text-primary' : 'bg-surface-card hover:bg-surface-card-selected'} ${className ?? ''}`}
+      className={`relative inline-flex h-20 w-40 shrink-0 items-center rounded-s p-2 transition-colors duration-long ease-smooth has-keyboard-focus:outline-2 has-keyboard-focus:outline-offset-2 has-keyboard-focus:outline-text-primary ${on ? 'bg-text-primary' : 'bg-surface-card hover:bg-surface-card-selected'} ${className ?? ''}`}
     >
       <span aria-hidden="true" className={`size-16 rounded-s transition-[translate,background-color] duration-short ease-smooth ${on ? 'translate-x-20 bg-surface-primary' : 'bg-text-primary'}`} />
       <input

@@ -115,7 +115,7 @@ export function ProductInfoPanel({ open, tabs, tab, onTab, onClose, label = 'Pro
               tabIndex={one.id === current ? 0 : -1}
               onClick={() => onTab(one.id)}
               // The label is as tall as its capitals: the press reaches 8px round it.
-              className={`relative shrink-0 text-label-12 whitespace-nowrap transition-colors duration-short ease-smooth after:absolute after:-inset-8 ${one.id === current ? 'text-text-primary' : 'text-text-muted-primary hover:text-text-primary'}`}
+              className={`relative shrink-0 text-label-12 whitespace-nowrap transition-colors duration-long ease-smooth after:absolute after:-inset-8 ${one.id === current ? 'text-text-primary' : 'text-text-muted-primary hover:text-text-primary'}`}
             >
               {one.label}
             </button>

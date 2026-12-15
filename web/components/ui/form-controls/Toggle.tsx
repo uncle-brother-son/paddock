@@ -65,7 +65,7 @@ export function Toggle<Value extends string>({ label, name, value, options, onCh
       role="radiogroup"
       aria-label={label}
       data-toggle=""
-      className={`relative inline-flex items-center rounded-s bg-surface-card transition-colors duration-short ease-smooth hover:bg-surface-card-selected ${className ?? ''}`}
+      className={`relative inline-flex items-center rounded-s bg-surface-card transition-colors duration-long ease-smooth hover:bg-surface-card-selected ${className ?? ''}`}
     >
       {selected ? (
         <span

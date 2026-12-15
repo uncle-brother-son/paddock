@@ -171,10 +171,10 @@ describe('W73b Level 3: where the button is, in the stylesheet', () => {
   const css = readFileSync(path.resolve(__dirname, '../../app/globals.css'), 'utf8')
   const rule = /@utility hero-button \{[\s\S]*?\n\}\n/.exec(css)?.[0] ?? ''
 
-  it('its fade takes the short duration with the smooth curve; its place has no transition (WQ80: it follows the pointer directly)', () => {
+  it('its fade takes the long duration (W101, WQ307) with the smooth curve; its place has no transition (WQ80: it follows the pointer directly)', () => {
     expect(rule).toContain('transition-property: opacity;')
     expect(rule).not.toMatch(/transition-property:[^;]*translate/)
-    expect(rule).toContain('transition-duration: var(--duration-short);')
+    expect(rule).toContain('transition-duration: var(--duration-long);')
     expect(rule).toContain('transition-timing-function: var(--ease-smooth);')
   })
 

@@ -543,7 +543,7 @@ export const ConfirmPressesRingClearsTheWords: Story = {
       const style = getComputedStyle(press)
       // 1px out: the press's own letters are inside its box, so the ring is 1px clear of them.
       await expect([style.outlineStyle, style.outlineWidth, style.outlineOffset]).toEqual(['solid', '2px', '1px'])
-      // The site's colour: Text/Primary, the colour a focused press turns (over the short duration).
+      // The site's colour: Text/Primary, the colour a focused press turns (over the long duration).
       await waitFor(() => expect(style.outlineColor).toBe(style.color))
       await expect([style.marginLeft, style.marginRight], name).toEqual(['2px', roomAfter])
       measured[name] = ringClearance(press)

@@ -42,7 +42,7 @@ export function CalendarDay({ day, state, tabStop, onChoose }: CalendarDayProps)
       onClick={() => {
         if (state !== 'past') onChoose(day)
       }}
-      className={`${SQUARE} rounded-s transition-colors duration-short ease-smooth ${look}`}
+      className={`${SQUARE} rounded-s transition-colors duration-long ease-smooth ${look}`}
     >
       {Number(day.slice(8))}
     </button>

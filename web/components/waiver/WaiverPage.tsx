@@ -147,7 +147,7 @@ export function NeedHelp() {
       <SectionTitle id="waiver-need-help">{COPY.needHelp}</SectionTitle>
       <p className="text-copy-14 text-text-muted-primary">
         {COPY.contactBefore}
-        <a href={`mailto:${COPY.helpEmail}`} className="underline transition-colors duration-short ease-smooth hover:text-text-primary">
+        <a href={`mailto:${COPY.helpEmail}`} className="underline transition-colors duration-long ease-smooth hover:text-text-primary">
           {COPY.helpEmail}
         </a>
         {COPY.contactAfter}

@@ -19,7 +19,7 @@ const SIZES = { desktop: '55vw', mobile: '66vw' } as const
 /**
  * FeaturedCard (W100, WQ302; Figma 04 Components > Cards, 1982:52080): a large picture or video, 3 by 2 from 768px and
  * 2 by 3 below it, and over its middle its name (H2, in the Dark mode, on Object/Dark Shade).
- * - With a mouse the shade and the name fade in, over the short duration, while the card is pointed at or the keyboard
+ * - With a mouse the shade and the name fade in, over the long duration, while the card is pointed at or the keyboard
  *   has reached something in it. On a touch screen they are always there (`feature-shade` in app/globals.css).
  * - A card that goes somewhere is one link, as large as the card and named by the card's name, with the focus ring inside
  *   its edge. A video's own buttons stay above it and can be pressed. One that goes nowhere is a plain picture.

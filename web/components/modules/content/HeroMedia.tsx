@@ -271,7 +271,7 @@ type HeroMediaProps = HeroMediaContent & {
  *
  * The button (WQ24; Wayne, 24 Nov). Its resting place is towards the bottom, centred.
  * - With a mouse (a device whose main pointer is fine and can hover: the `hero-button` utility in app/globals.css)
- *   it is hidden until the pointer is over the hero. It fades in where the pointer is (the short duration, the
+ *   it is hidden until the pointer is over the hero. It fades in where the pointer is (the long duration, the
  *   smooth curve), follows it directly, under the pointer at every move with no easing (WQ80), never past the
  *   hero's edges, and fades out where it is when the
  *   pointer leaves, or comes over the video's own buttons so they can be pressed. It never waits at its resting

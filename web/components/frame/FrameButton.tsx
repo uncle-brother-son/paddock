@@ -7,10 +7,10 @@ import { SiteLink } from '@/components/ui/SiteLink'
 // everything in it in Text/Muted Primary (one of several that is not the one chosen).
 
 /** State=default, and State=hover under a mouse. */
-export const FRAME_BUTTON = 'flex items-center gap-8 rounded-s p-8 text-text-primary transition-colors duration-short ease-smooth hover:bg-surface-card-selected'
+export const FRAME_BUTTON = 'flex items-center gap-8 rounded-s p-8 text-text-primary transition-colors duration-long ease-smooth hover:bg-surface-card-selected'
 
 /** State=not selected (324:5630): the same, its icons and words muted. */
-export const FRAME_BUTTON_NOT_SELECTED = 'flex items-center gap-8 rounded-s p-8 text-text-muted-primary transition-colors duration-short ease-smooth hover:bg-surface-card-selected'
+export const FRAME_BUTTON_NOT_SELECTED = 'flex items-center gap-8 rounded-s p-8 text-text-muted-primary transition-colors duration-long ease-smooth hover:bg-surface-card-selected'
 
 type Selected = {
   /** False for Figma's State=not selected: one of several that is not the one chosen. Left out, it is State=default. */

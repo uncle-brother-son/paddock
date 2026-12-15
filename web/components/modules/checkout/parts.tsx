@@ -26,7 +26,7 @@ export function LinkButton({ onClick, children, className, disabled = false }: {
       type="button"
       onClick={onClick}
       aria-disabled={disabled || undefined}
-      className={`relative shrink-0 text-left text-link-12 whitespace-nowrap text-text-muted-primary transition-colors duration-short ease-smooth after:absolute after:-inset-8 hover:text-text-primary ${className ?? ''}`}
+      className={`relative shrink-0 text-left text-link-12 whitespace-nowrap text-text-muted-primary transition-colors duration-long ease-smooth after:absolute after:-inset-8 hover:text-text-primary ${className ?? ''}`}
     >
       {children}
     </button>
@@ -57,7 +57,7 @@ export function InlineLinkButton({ onClick, tightRing = false, roomAfter = 4, ch
         event.preventDefault()
         onClick()
       }}
-      className={`cursor-pointer underline text-text-muted-primary transition-colors duration-short ease-smooth hover:text-text-primary focus-visible:text-text-primary${tightRing ? ` ml-2 ${roomAfter === 2 ? 'mr-2' : 'mr-4'} focus-visible:outline-offset-1` : ''}`}
+      className={`cursor-pointer underline text-text-muted-primary transition-colors duration-long ease-smooth hover:text-text-primary focus-visible:text-text-primary${tightRing ? ` ml-2 ${roomAfter === 2 ? 'mr-2' : 'mr-4'} focus-visible:outline-offset-1` : ''}`}
     >
       {children}
     </button>

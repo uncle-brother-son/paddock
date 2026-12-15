@@ -251,6 +251,28 @@ export const DraggedByAMouse: Story = {
   },
 }
 
+/**
+ * W101: a press that leaves the row before it has become a drag, and is let go of outside it: the mouse comes back with
+ * no button pressed, and the row does not follow it. A new press then drags it as any other.
+ */
+export const APressThatLeaves: Story = {
+  name: 'A press that leaves the row is over',
+  globals: DESKTOP,
+  play: async ({ canvasElement }) => {
+    const { strip } = parts(canvasElement)
+    await scrolls(strip)
+    await fireEvent.pointerDown(strip, pointer(700))
+    await fireEvent.pointerOut(strip, { ...pointer(700), relatedTarget: document.body })
+    await fireEvent.pointerOver(strip, { ...pointer(700), relatedTarget: document.body })
+    await fireEvent.pointerMove(strip, pointer(500))
+    await expect([strip.scrollLeft, ...snapping(strip)]).toEqual([0, false, 'x mandatory'])
+    await fireEvent.pointerDown(strip, pointer(700))
+    await fireEvent.pointerMove(strip, pointer(500))
+    await expect(strip.scrollLeft).toBe(200)
+    await fireEvent.pointerUp(strip, pointer(500))
+  },
+}
+
 const wait = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds))
 
 /** Drags the strip with a mouse from `from` to `to` (the pointer's places), holds it still, and lets go: no speed, so no glide. */

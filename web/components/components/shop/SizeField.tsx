@@ -32,7 +32,7 @@ export function SizeField({ id, sizes, picked, wrong, onSizeGuide, onPick }: Siz
             type="button"
             aria-haspopup="dialog"
             onClick={onSizeGuide}
-            className="relative shrink-0 text-link-12 whitespace-nowrap text-text-muted-primary transition-colors duration-short ease-smooth after:absolute after:-inset-8 hover:text-text-primary focus-visible:text-text-primary"
+            className="relative shrink-0 text-link-12 whitespace-nowrap text-text-muted-primary transition-colors duration-long ease-smooth after:absolute after:-inset-8 hover:text-text-primary focus-visible:text-text-primary"
           >
             Size guide
           </button>

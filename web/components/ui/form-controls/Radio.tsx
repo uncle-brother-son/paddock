@@ -34,7 +34,7 @@ export function Radio({ name, value, checked, onChange, label, className, disabl
       data-radio=""
       className={`group/radio relative flex size-20 shrink-0 items-center justify-center rounded-full transition-colors duration-short ease-smooth has-keyboard-focus:outline-2 has-keyboard-focus:outline-offset-2 has-keyboard-focus:outline-text-primary ${fill} ${className ?? ''}`}
     >
-      <span aria-hidden="true" className={`size-1/2 rounded-full transition-[opacity,background-color] duration-short ease-smooth ${dot}`} />
+      <span aria-hidden="true" className={`size-1/2 rounded-full transition-[opacity,background-color] duration-long ease-smooth ${dot}`} />
       <input
         type="radio"
         name={name}

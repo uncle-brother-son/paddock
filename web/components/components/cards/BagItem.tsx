@@ -11,7 +11,7 @@ import type { BagPicture } from '@/lib/shop/bag'
 export const BAG_PICTURE_SIZES = '96px'
 
 /** Figma's Link 12 in the muted colour (Edit add-ons, Remove, Choose another time), with its tap area round it. */
-const LINK = 'relative shrink-0 text-left text-link-12 text-text-muted-primary transition-colors duration-short ease-smooth after:absolute after:-inset-8 hover:text-text-primary'
+const LINK = 'relative shrink-0 text-left text-link-12 text-text-muted-primary transition-colors duration-long ease-smooth after:absolute after:-inset-8 hover:text-text-primary'
 
 type BagItemProps = {
   line: BagLineView
@@ -177,7 +177,7 @@ export function BagItem({ line, picture, onCount, onRemove, onEditAddOns, onAnot
                     aria-expanded={message}
                     aria-controls={messageId}
                     onClick={() => setMessage((open) => !open)}
-                    className="relative border-b border-dashed border-text-muted-primary pb-2 text-copy-12 text-text-muted-primary transition-colors duration-short ease-smooth after:absolute after:-inset-8 hover:text-text-primary"
+                    className="relative border-b border-dashed border-text-muted-primary pb-2 text-copy-12 text-text-muted-primary transition-colors duration-long ease-smooth after:absolute after:-inset-8 hover:text-text-primary"
                   >
                     See message
                   </button>

@@ -30,7 +30,7 @@ export function SizeButton({ size, available, selected, className, ...rest }: Si
       type="button"
       disabled={!available}
       {...(selected === undefined ? {} : { 'aria-pressed': selected })}
-      className={`relative flex min-w-0 flex-1 items-center justify-center rounded-s py-8 transition-colors duration-short ease-smooth ${look} ${className ?? ''}`}
+      className={`relative flex min-w-0 flex-1 items-center justify-center rounded-s py-8 transition-colors duration-long ease-smooth ${look} ${className ?? ''}`}
       {...rest}
     >
       <span className="text-copy-12 whitespace-nowrap">{size}</span>
@@ -63,7 +63,7 @@ export function SizeOption({ name, size, available, selected, onSelect, describe
       : 'cursor-pointer bg-surface-card text-text-primary hover:bg-surface-card-selected'
   return (
     <label
-      className={`relative flex min-w-0 flex-1 items-center justify-center rounded-s py-16 transition-colors duration-short ease-smooth has-keyboard-focus:outline-2 has-keyboard-focus:outline-offset-2 has-keyboard-focus:outline-text-primary ${look}`}
+      className={`relative flex min-w-0 flex-1 items-center justify-center rounded-s py-16 transition-colors duration-long ease-smooth has-keyboard-focus:outline-2 has-keyboard-focus:outline-offset-2 has-keyboard-focus:outline-text-primary ${look}`}
     >
       <input
         type="radio"

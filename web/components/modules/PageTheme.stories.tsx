@@ -216,7 +216,7 @@ export const AndBackToLight: Story = {
 }
 
 /**
- * Stopped half way, it stays half way: nothing is timed. A button fades to its hover colour over the short duration, and
+ * Stopped half way, it stays half way: nothing is timed. A button fades to its hover colour over the long duration, and
  * would fade after the page too, behind the scroll: while the page's colours move it doesn't, so it is where the page
  * is as soon as the frame is drawn, and its own fade is back once the page has stopped.
  */

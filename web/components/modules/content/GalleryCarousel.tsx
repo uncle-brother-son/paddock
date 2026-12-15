@@ -59,7 +59,7 @@ type GalleryCarouselProps = GalleryCarouselContent & {
 export function GalleryCarousel({ items, theme, sectionId, reducedMotion: reducedMotionSet, label = 'Gallery' }: GalleryCarouselProps) {
   const visitorReducedMotion = usePrefersReducedMotion()
   const reducedMotion = reducedMotionSet ?? visitorReducedMotion
-  const { strip, moves, cursor } = useDraggedStrip({ several: items.length > 1, reducedMotion })
+  const { strip, moves, cursor } = useDraggedStrip({ several: items.length > 1, reducedMotion, pressEndsOutside: true })
 
   return (
     <ModuleSection module="gallery-carousel" theme={theme} sectionId={sectionId} className="@container">

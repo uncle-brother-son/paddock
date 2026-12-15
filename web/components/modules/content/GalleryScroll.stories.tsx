@@ -117,11 +117,11 @@ export const PointedAt: Story = {
     // Each in turn, in both columns: the note is the one of that very picture.
     for (const figure of figures) {
       await userEvent.hover(figure)
-      await waitFor(() => expect(black()).toEqual([figure.dataset.galleryItem]))
+      await waitFor(() => expect(black()).toEqual([figure.dataset.galleryItem]), { timeout: 3000 })
       await expect(figure.querySelector('img')!.getAttribute('alt')).toBe(`Picture ${figure.dataset.galleryItem}`)
       await userEvent.unhover(figure)
     }
-    await waitFor(() => expect(black()).toEqual([]))
+    await waitFor(() => expect(black()).toEqual([]), { timeout: 3000 })
   },
 }
 
@@ -136,10 +136,10 @@ export const WithTheKeyboard: Story = {
       for (const key of ['one', 'two', 'three']) {
         await userEvent.tab()
         await expect((document.activeElement as HTMLElement).dataset.galleryItem).toBe(key)
-        await waitFor(() => expect(black()).toEqual([key]))
+        await waitFor(() => expect(black()).toEqual([key]), { timeout: 3000 })
       }
       figures[2]!.blur()
-      await waitFor(() => expect(black()).toEqual([]))
+      await waitFor(() => expect(black()).toEqual([]), { timeout: 3000 })
     } finally {
       window.scrollTo(0, 0)
     }
@@ -192,7 +192,7 @@ export const SomeNotes: Story = {
     await userEvent.hover(figures[0]!)
     await expect(black()).toEqual([])
     await userEvent.hover(figures[1]!)
-    await waitFor(() => expect(black()).toEqual(['two']))
+    await waitFor(() => expect(black()).toEqual(['two']), { timeout: 3000 })
     await userEvent.unhover(figures[1]!)
   },
 }

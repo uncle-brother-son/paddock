@@ -20,7 +20,7 @@ const PRIMARY = 'bg-surface-secondary text-text-secondary'
 const SECONDARY = 'bg-surface-card text-text-primary'
 
 /** State=hover of a secondary button: never while it is disabled. */
-const SECONDARY_HOVER = 'transition-colors duration-short ease-smooth enabled:hover:bg-surface-card-selected'
+const SECONDARY_HOVER = 'transition-colors duration-long ease-smooth enabled:hover:bg-surface-card-selected'
 
 /** State=disabled, the same for both types. */
 const DISABLED = 'disabled:cursor-default disabled:bg-surface-card-disabled disabled:text-text-muted-primary'
@@ -48,7 +48,7 @@ export const SMALL_SECONDARY_BUTTON = `${SMALL} ${SECONDARY} ${DISABLED}`
  * W80: Type=secondary, Big=No as a class, for a link drawn as the button (a content module's button), with its
  * State=hover under a mouse. A link is never disabled.
  */
-export const SMALL_SECONDARY_LINK = `${SMALL} ${SECONDARY} transition-colors duration-short ease-smooth hover:bg-surface-card-selected`
+export const SMALL_SECONDARY_LINK = `${SMALL} ${SECONDARY} transition-colors duration-long ease-smooth hover:bg-surface-card-selected`
 
 const look = (kind: ButtonType, big: boolean, loading: boolean): string => `${big ? BIG : SMALL} ${loading ? LOADING[kind] : kind === 'primary' ? PRIMARY : `${SECONDARY} ${SECONDARY_HOVER}`} ${DISABLED}`
 

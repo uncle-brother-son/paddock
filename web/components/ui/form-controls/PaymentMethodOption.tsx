@@ -30,7 +30,7 @@ type PaymentMethodOptionProps = {
 export function PaymentMethodOption({ name, value, selected, onSelect, children, className, marks = null }: PaymentMethodOptionProps) {
   const fill = selected ? 'bg-surface-card-selected' : 'bg-surface-card hover:bg-surface-card-selected'
   return (
-    <label data-payment-method="" className={`flex cursor-pointer items-center gap-12 p-16 transition-colors duration-short ease-smooth ${fill} ${className ?? ''}`}>
+    <label data-payment-method="" className={`flex cursor-pointer items-center gap-12 p-16 transition-colors duration-long ease-smooth ${fill} ${className ?? ''}`}>
       <Radio name={name} value={value} checked={selected} onChange={onSelect} />
       <span className="min-w-0 flex-1 text-copy-14 text-text-primary">{children}</span>
       {marks !== null ? (
