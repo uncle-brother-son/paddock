@@ -189,7 +189,7 @@ const pageThemeOf = (one: Shown) => (one.kind === 'hero' ? null : themeOf('conte
  * nothing on screen: inside the first hero when the page starts with one, so the hero stays the page's first section
  * (the header takes its mode from it).
  *
- * WQ87: when a module has a theme, `PageTheme` watches the page, and the whole page fades to the theme of the
+ * WQ87, WQ299: when a module has a theme, `PageTheme` watches the page, and the whole page goes to the theme of the
  * section at the middle of the window. W95b (WQ273): a page with a `colour` of its own is that colour throughout, its
  * header and footer included (`PageColour`), so no section's theme is used and nothing fades.
  *

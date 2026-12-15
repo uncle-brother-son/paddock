@@ -717,14 +717,15 @@ main:has(> [data-module="hero"]) ~ footer {
 /*
  * A HeroMedia holds still while the page's next module slides up over it (W93b; WQ236, Wayne, 9 Dec), wherever it
  * is on the page and at every width. It is the browser's own sticky positioning: nothing listens to the scroll, and
- * nothing animates (so reduced motion changes nothing).
+ * nothing animates. With reduced motion it does not hold (W99, Wayne, 15 Dec): it scrolls away as any section does,
+ * because a held layer is then given no room to hold in, as a hero with no module after it is given none.
  *
  *   - `hero-slot`: the hero's section (components/modules/content/HeroMedia.tsx). It is the hero's place in the page,
  *     as tall as the hero, and scrolls as any section does; its bottom edge is the top of the module after it. It is
  *     a size container, so what is inside can read the hero's height (`100cqh`).
  *   - `hero-track`: the room a held layer has to hold in. With a module after the hero it is twice the hero's
- *     height, reaching down behind what follows; with none it is the hero's own height, so there is nowhere to hold
- *     and the hero just scrolls.
+ *     height, reaching down behind what follows; with none, or with reduced motion (`data-hero-still` is a story's own), it
+ *     is the hero's own height, so there is nowhere to hold and the hero just scrolls.
  *   - `hero-stage`: a held layer (the picture, the video, the button: one each, all held alike), as large as the
  *     hero. It scrolls with the page until the hero's bottom edge reaches the window's bottom; a hero shorter than
  *     the window, until its top edge reaches the window's top (`top`: 0, or the window's height less the hero's when
@@ -754,8 +755,10 @@ main:has(> [data-module="hero"]) ~ footer {
   height: 100%;
   pointer-events: none;
 
-  [data-module="hero"]:has(~ [data-module]) & {
-    height: 200%;
+  @media (prefers-reduced-motion: no-preference) {
+    [data-module="hero"]:not([data-hero-still]):has(~ [data-module]) & {
+      height: 200%;
+    }
   }
 }
 
@@ -766,8 +769,10 @@ main:has(> [data-module="hero"]) ~ footer {
   height: 100%;
   overflow: clip;
 
-  [data-module="hero"]:has(~ [data-module]) & {
-    height: 50%;
+  @media (prefers-reduced-motion: no-preference) {
+    [data-module="hero"]:not([data-hero-still]):has(~ [data-module]) & {
+      height: 50%;
+    }
   }
 }
 
@@ -1143,24 +1148,21 @@ main:has(> [data-module="hero"]) ~ footer {
 }
 
 /*
- * The page's theme (W80; WQ87, Wayne, 27 Nov): when a section in another theme reaches the middle of the window, the
- * whole page (its background, its words, the header) fades to that theme over the long duration with the smooth
- * curve, and back when the section has passed. components/modules/PageTheme.tsx watches the page and writes the
- * theme on the page's element as `data-theme`, with `data-page-theme` beside it.
+ * The page's theme (W80; WQ87, Wayne, 27 Nov; W99, WQ299, 15 Dec): as a section in another theme scrolls up the
+ * window, the whole page (its background, its words, the header) is blended to that theme in step with the scroll.
+ * components/modules/PageTheme.tsx watches the page and puts the blended colours on the page's element, each theme
+ * colour by its own name, with `data-theme` and `data-page-theme` beside them; the header wears the same ones
+ * (components/frame/Header.tsx). Nothing here is timed.
  *
- * A fade of a whole theme is a fade of its colours, wherever they are used. So each theme colour is registered as a
- * colour (a browser can then move one from a value to another), and the element whose theme changes moves them all:
- * everything inside it, whatever it paints with them, follows. A browser that can't shows the new theme at once.
+ * Each theme colour is registered as a colour: the page's element works out a blend (`color-mix()`) once, and everything
+ * inside it, whatever it paints with it, is given the colour that comes out.
  *
- *   - `[data-page-theme="live"]`: the page's element, from its second look on (the first puts the page in the theme
- *     it opens on, with no fade).
- *   - `[data-theme-fade]`: the header, while its change of theme is the page's own fade. It also slides away and
- *     back (its `translate`), which keeps the short duration.
  *   - `[data-page-theme] [data-page-themed]`: a module's section with a theme of its own, on a page whose theme is
  *     watched. It follows the page's theme in place of its own, so there is one colour on screen at a time. Before
  *     the script has run, and without it, the section stands on its own theme's colour.
- *
- * Reduced motion: the site's rule at the foot of this file makes the change instant.
+ *   - `[data-page-blending]`: the page's element and the header while their colours move. A button, a link or a field
+ *     fades its own colours over the short duration (for a pointer over it), and would fade after these too, always a
+ *     little behind the scroll: that is off for as long as they move.
  */
 @property --color-surface-primary {
   syntax: "<color>";
@@ -1270,23 +1272,8 @@ main:has(> [data-module="hero"]) ~ footer {
   initial-value: transparent;
 }
 
-[data-page-theme="live"],
-[data-theme-fade] {
-  --theme-fade: var(--duration-long) var(--ease-smooth);
-  --theme-fade-colours:
-    --color-surface-primary var(--theme-fade), --color-surface-secondary var(--theme-fade), --color-surface-panel var(--theme-fade),
-    --color-surface-card var(--theme-fade), --color-surface-card-selected var(--theme-fade), --color-surface-card-disabled var(--theme-fade),
-    --color-surface-card-error var(--theme-fade), --color-text-primary var(--theme-fade), --color-text-secondary var(--theme-fade),
-    --color-text-muted-primary var(--theme-fade), --color-text-muted-secondary var(--theme-fade), --color-text-error var(--theme-fade),
-    --color-object-dark-shade var(--theme-fade), --color-object-dark-dark-shade var(--theme-fade), --color-object-light-shade var(--theme-fade),
-    --color-object-product-bg var(--theme-fade), --color-selection-surface var(--theme-fade), --color-selection-text var(--theme-fade);
-  transition: var(--theme-fade-colours);
-}
-
-[data-theme-fade] {
-  transition:
-    translate var(--duration-short) var(--ease-smooth),
-    var(--theme-fade-colours);
+[data-page-blending] :is(.transition-colors, [class*="background-color]"]) {
+  transition-property: none;
 }
 
 [data-page-theme] [data-page-themed] {

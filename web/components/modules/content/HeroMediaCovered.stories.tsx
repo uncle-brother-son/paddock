@@ -39,6 +39,8 @@ type StoryArgs = {
   header: boolean
   /** As on a touch screen: the hero's button always at its resting place. */
   touch: boolean
+  /** As for a visitor who asked for less motion. */
+  still?: boolean
 }
 
 /** One film for every screen, with sound, once it has been made (a second or so). */
@@ -56,10 +58,10 @@ function useSampleFilm(): ScreenVideo | null {
   return url ? { url, phoneUrl: null, description: 'A sample video', captionsUrl: null, hasSound: true } : null
 }
 
-function SamplePage({ place, next, little, header, touch }: StoryArgs) {
+function SamplePage({ place, next, little, header, touch, still = false }: StoryArgs) {
   const film = useSampleFilm()
   if (!film) return <p className="p-16 text-copy-14">Making a sample video…</p>
-  const hero = <HeroMedia picture={{ ...SAMPLE_PICTURE, alt: film.description }} video={film} button={BOOK} reducedMotion={false} touch={touch} priority={place === 'first'} />
+  const hero = <HeroMedia picture={{ ...SAMPLE_PICTURE, alt: film.description }} video={film} button={BOOK} reducedMotion={still} touch={touch} priority={place === 'first'} />
   const before = (
     <>
       <PageHeader title="Exclusive Hire" intro={SAMPLE_TEXT} layout="split" buttons={[]} theme={null} sectionId={null} />
@@ -338,6 +340,35 @@ export const LastOnThePage: Story = {
       await expect(video.paused).toBe(false)
       await scrollTo(hold.top + hold.height + 8)
       await waitFor(() => expect(video.paused).toBe(true))
+    } finally {
+      window.scrollTo(0, 0)
+    }
+  },
+}
+
+/**
+ * With reduced motion a hero does not hold, though a module follows it (W99): it is always where the page has it, the
+ * module after it straight after its bottom edge, and the two go up the window together.
+ */
+export const ReducedMotion: Story = {
+  name: 'Reduced motion: it scrolls away',
+  args: { place: 'middle', still: true },
+  play: async ({ canvasElement }) => {
+    try {
+      // The video waits for its play button, so it is the picture that says the page is ready.
+      await waitFor(() => expect(canvasElement.querySelector('[data-hero-stage]')).not.toBeNull(), { timeout: 10_000 })
+      await fontsIn(...canvasElement.querySelectorAll('main h1, main h2, main p'))
+      const hero = canvasElement.querySelector('[data-module="hero"]') as HTMLElement
+      const stages = [...hero.querySelectorAll<HTMLElement>('[data-hero-stage]')]
+      const next = hero.nextElementSibling as HTMLElement
+      const hold = holdOf(hero)
+      // Before it would have held, as it would have begun to, and part of the way through: never anywhere but its place.
+      for (const on of [-200, 0, 100, Math.round(hold.height * 0.4), Math.round(hold.height * 0.8)]) {
+        await scrollTo(hold.from + on)
+        for (const one of stages) await expect([near(boxOf(one).top), near(boxOf(one).height)]).toEqual([near(boxOf(hero).top), near(hold.height)])
+        await expect(near(boxOf(hero).top)).toBe(near(hold.top - window.scrollY))
+        await expect(near(boxOf(next).top)).toBe(near(boxOf(hero).bottom))
+      }
     } finally {
       window.scrollTo(0, 0)
     }

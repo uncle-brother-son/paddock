@@ -195,7 +195,8 @@ describe('W93b (WQ236): a HeroMedia holds while the next module slides over it',
   const css = readFileSync(path.resolve(__dirname, '../../app/globals.css'), 'utf8')
   const hero = readFileSync(path.resolve(__dirname, '../../components/modules/content/HeroMedia.tsx'), 'utf8')
   const utility = (name: string) => new RegExp(`@utility ${name} \\{[\\s\\S]*?\\n\\}\\n`).exec(css)?.[0] ?? ''
-  const follows = String.raw`\[data-module="hero"\]:has\(~ \[data-module\]\) & \{`
+  // W99: and only for a visitor who has not asked for less motion.
+  const follows = String.raw`@media \(prefers-reduced-motion: no-preference\) \{\s*\[data-module="hero"\]:not\(\[data-hero-still\]\):has\(~ \[data-module\]\) & \{`
 
   it("it is the browser's sticky positioning: held at the window's top, or with its bottom edge at the window's bottom when it is the taller", () => {
     const stage = utility('hero-stage')
@@ -208,7 +209,7 @@ describe('W93b (WQ236): a HeroMedia holds while the next module slides over it',
     for (const rule of [stage, utility('hero-track'), utility('hero-slot')]) expect(rule).not.toMatch(/transition|animation|opacity|filter|transform|translate|scale/)
   })
 
-  it('it has room to hold in only when a module follows it: a hero with none after it just scrolls', () => {
+  it('it has room to hold in only when a module follows it, and never with reduced motion: it then just scrolls', () => {
     expect(utility('hero-track')).toMatch(new RegExp(String.raw`height: 100%;\s*pointer-events: none;\s*${follows}\s*height: 200%;`))
     expect(utility('hero-stage')).toMatch(new RegExp(String.raw`height: 100%;\s*overflow: clip;\s*${follows}\s*height: 50%;`))
   })

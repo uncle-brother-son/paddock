@@ -6,7 +6,8 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Icon } from '@/components/brand/Icon'
 import { Grid } from '@/components/layout/Grid'
 import type { FrameMenuLink } from '@/lib/frame/content'
-import { PAGE_THEME, PAGE_THEME_EVENT, PAGE_THEMED, THEME_FADE } from '@/lib/modules/section'
+import { coloursOn, wearColours } from '@/lib/modules/page-blend'
+import { PAGE_THEME, PAGE_THEME_EVENT, PAGE_THEMED } from '@/lib/modules/section'
 import { isCheckoutPath } from '@/lib/routes/checkout'
 import { BOOK_ADDRESS } from '@/lib/sanity/links'
 
@@ -19,9 +20,10 @@ import { useFramePanels } from './useFramePanels'
  * not the header itself or a popup. The header is see-through, so its words take that mode's Text/Primary.
  *
  * W80 (WQ87): while a page's theme is watched (components/modules/PageTheme.tsx), a module's section follows the
- * page's theme in place of its own, so the mode beneath is the page's. `fromPage` says the mode is the page's own.
+ * page's theme in place of its own, so the mode beneath is the page's. `page` is then the page's element, whose colours
+ * the header wears too (W99).
  */
-function themeBeneath(header: HTMLElement): { theme: string; fromPage: boolean } {
+function themeBeneath(header: HTMLElement): { theme: string; page: HTMLElement | null } {
   const height = header.offsetHeight / 2
   // W73b: while a page transition runs, the pages can't be found by where they are on screen (the browser shows
   // pictures of them, not the pages themselves). Then it is the section of the page at that height, by its place.
@@ -36,7 +38,7 @@ function themeBeneath(header: HTMLElement): { theme: string; fromPage: boolean }
   const holder = beneath?.closest<HTMLElement>('[data-theme]')
   const watched = holder?.hasAttribute(PAGE_THEMED) ? holder.closest<HTMLElement>(`[${PAGE_THEME}]`) : null
   const from = watched ?? holder
-  return { theme: from?.dataset.theme ?? 'light', fromPage: Boolean(from?.hasAttribute(PAGE_THEME)) }
+  return { theme: from?.dataset.theme ?? 'light', page: from?.hasAttribute(PAGE_THEME) ? from : null }
 }
 
 type HeaderProps = {
@@ -69,9 +71,6 @@ export function Header({ variant: asked = 'global', logo, menuLinks, menuReduced
   const [away, setAway] = useState(false)
   // Until the first look at the page, the stylesheet gives the header the first section's mode (app/globals.css).
   const [theme, setTheme] = useState<string | null>(null)
-  // W80 (WQ87): a change from one of the page's themes to another is the page's own fade, and the header fades with it.
-  const [fading, setFading] = useState(false)
-  const lastFromPage = useRef(false)
   // The menu is open on the page it was opened on: going to another page closes it.
   const [menuOpenOn, setMenuOpenOn] = useState<string | null>(null)
   const menuOpen = menuOpenOn === pathname
@@ -91,8 +90,8 @@ export function Header({ variant: asked = 'global', logo, menuLinks, menuReduced
       last = now
       const beneath = themeBeneath(bar)
       setTheme(beneath.theme)
-      setFading(lastFromPage.current && beneath.fromPage)
-      lastFromPage.current = beneath.fromPage
+      // W99 (WQ299): over the page itself, the page's own colours as they are now: between two themes, part way, with it.
+      wearColours(bar, beneath.page ? coloursOn(beneath.page) : null)
     }
     const lookSoon = () => {
       if (frame === 0) frame = requestAnimationFrame(look)
@@ -134,7 +133,6 @@ export function Header({ variant: asked = 'global', logo, menuLinks, menuReduced
         ref={header}
         inert={menuOpen}
         {...(theme ? { 'data-theme': theme } : { 'data-header-theme': 'page' })}
-        {...(fading ? { [THEME_FADE]: '' } : {})}
         // Keyboard focus landing on it brings it back, so what has focus is never out of sight.
         onFocusCapture={() => setAway(false)}
         // W73b: it stays where it is while one page gives way to the next (`frame-fixed-header` in app/globals.css).

@@ -291,6 +291,7 @@ type HeroMediaProps = HeroMediaContent & {
  * is covered. A hero with no module after it just scrolls. It is the stylesheet's doing (`hero-slot`, `hero-track`
  * and `hero-stage` in app/globals.css, where it is described): the section is the hero's place in the page and
  * scrolls with it, and the picture, the video and the button are each in a layer the stylesheet holds (`Held`).
+ * - With reduced motion nothing holds and nothing is slid over: the hero scrolls away as any section does (W99).
  * - The video's buttons are not held: they stand on the section, so they ride 16px above the module coming up.
  * - The button is held, at its resting place or where the pointer left it, and is covered with the picture. The
  *   pointer over the module that covers the hero is the pointer leaving it. Reached by the keyboard while it is
@@ -370,6 +371,8 @@ export function HeroMedia({ picture, video, button, theme, sectionId, priority =
       {...(sectionId ? { id: sectionId } : {})}
       data-theme={theme ?? 'dark'}
       data-module="hero"
+      // A story with reduced motion on: as the stylesheet answers the visitor's own setting (`hero-track`).
+      {...(reducedMotionSet ? { 'data-hero-still': '' } : {})}
       onPointerMove={button ? pointerOver : undefined}
       onPointerDown={button ? pointerOver : undefined}
       onPointerLeave={button ? pointerGone : undefined}

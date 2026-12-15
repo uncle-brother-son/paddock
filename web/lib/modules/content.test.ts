@@ -23,7 +23,7 @@ import {
   textMediaStickyContent,
 } from './content'
 import { inPageColour } from './page-colour'
-import { isSectionAddress, PAGE_COLOUR, PAGE_THEME, PAGE_THEMED, SECTION_ID_PATTERN, SECTION_THEMES, sectionAddress, sectionIdOf, THEME_FADE, themeOf } from './section'
+import { isSectionAddress, PAGE_COLOUR, PAGE_THEME, PAGE_THEMED, SECTION_ID_PATTERN, SECTION_THEMES, sectionAddress, sectionIdOf, themeOf } from './section'
 
 // Brief W80: the content modules (PageHeader, GalleryCarousel, AccordionList, TextMediaSticky, TextBlock,
 // SectionSpacer), every module's theme and Section ID (WQ81, WQ83), and the page's fade (WQ87). The page sample is
@@ -318,22 +318,21 @@ describe("the page's theme (WQ87)", () => {
   const css = readGlobalsCss()
   const themeColours = [...Object.keys(tokens.theme).map(themeVariable), '--color-selection-surface', '--color-selection-text']
 
-  it('every theme colour is registered as a colour, so a browser can fade it', () => {
+  it('every theme colour is registered as a colour, so a blend is worked out once, on the page, and all inside it take what comes out', () => {
     expect(themeColours).toHaveLength(18)
     for (const colour of themeColours) {
       expect(ruleNamed(css, `@property ${colour}`).declarations, colour).toEqual({ syntax: '"<color>"', inherits: 'true', 'initial-value': 'transparent' })
     }
-    // And nothing else is: only the theme's colours move.
+    // And nothing else is.
     expect(css.rules.filter((rule) => rule.header.startsWith('@property ')).map((rule) => rule.header)).toEqual(themeColours.map((colour) => `@property ${colour}`))
   })
 
-  it('the page, and the header with it, fade every one of them over the long duration with the smooth curve', () => {
-    const fade = ruleNamed(css, `[${PAGE_THEME}="live"], [${THEME_FADE}]`).declarations
-    expect(fade['--theme-fade']).toBe('var(--duration-long) var(--ease-smooth)')
-    expect(fade['--theme-fade-colours']!.split(',').map((one) => one.trim())).toEqual(themeColours.map((colour) => `${colour} var(--theme-fade)`))
-    expect(fade.transition).toBe('var(--theme-fade-colours)')
-    // The header also slides away and back, which keeps the short duration.
-    expect(ruleNamed(css, `[${THEME_FADE}]`).declarations.transition!.replace(/\s+/g, ' ')).toBe('translate var(--duration-short) var(--ease-smooth), var(--theme-fade-colours)')
+  it('WQ299: no clock moves them: no rule gives the page, or the header, a transition of its theme', () => {
+    const source = readFileSync(path.join(WEB, 'app/globals.css'), 'utf8')
+    expect(source).not.toMatch(/theme-fade|transition[^;{}]*--color-/)
+    expect(read('components/frame/Header.tsx')).not.toMatch(/theme-fade|THEME_FADE/)
+    // The header still slides away and back over the short duration.
+    expect(read('components/frame/Header.tsx')).toContain('text-text-primary transition-transform duration-short ease-smooth')
   })
 
   it("while the page is watched, a module's section follows the page's theme in place of its own: every colour is the page's", () => {
@@ -351,16 +350,19 @@ describe("the page's theme (WQ87)", () => {
     const pageModules = read('components/modules/PageModules.tsx')
     expect(pageModules).toContain("const pageThemeOf = (one: Shown) => (one.kind === 'hero' ? null : themeOf('content' in one ? one.content.theme : one.section.theme))")
     expect(pageModules).toContain('{shown.some((one) => pageThemeOf(one) !== null) ? <PageTheme /> : null}')
-    expect([PAGE_THEME, PAGE_THEMED, THEME_FADE]).toEqual(['data-page-theme', 'data-page-themed', 'data-theme-fade'])
+    expect([PAGE_THEME, PAGE_THEMED]).toEqual(['data-page-theme', 'data-page-themed'])
   })
 
-  it('the first look fades nothing, and a page being left keeps its theme and its background stays still', () => {
+  it('a frame of scrolling measures nothing, and a page being left keeps its colours and its background stays still', () => {
     const watcher = read('components/modules/PageTheme.tsx')
-    expect(watcher).toMatch(/page\.setAttribute\(PAGE_THEME, 'first'\)\s+page\.dataset\.theme = theme\s+\/\/ [^\n]+\s+void page\.offsetHeight\s+page\.setAttribute\(PAGE_THEME, 'live'\)/)
-    expect(watcher).toContain('if (page.hasAttribute(PAGE_LEAVING)) return')
+    expect(watcher).toContain("window.addEventListener('scroll', follow, { passive: true })")
+    const follow = watcher.slice(watcher.indexOf('const follow = () => {'), watcher.indexOf('const sections = () =>'))
+    expect(follow).toContain('if (page.hasAttribute(PAGE_LEAVING)) return')
+    expect(follow).not.toMatch(/getBoundingClientRect|offset(Height|Top)|scrollHeight|querySelector/)
     // The page's own themed background is the first of the still surfaces (lib/motion/page-transition.ts).
     expect(read('lib/motion/page-transition.ts')).toContain("const themed = [...(page.matches('[data-theme]') ? [page] : []), ...page.querySelectorAll<HTMLElement>('[data-theme]')]")
     // The header reads the page's theme through a section that follows it.
+    expect(read('components/frame/Header.tsx')).toContain('wearColours(bar, beneath.page ? coloursOn(beneath.page) : null)')
     expect(read('components/frame/Header.tsx')).toContain('const watched = holder?.hasAttribute(PAGE_THEMED) ? holder.closest<HTMLElement>(`[${PAGE_THEME}]`) : null')
   })
 })

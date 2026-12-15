@@ -4,7 +4,7 @@ import { checkSectionId, checkSectionIdUnique, type PageModuleValue } from '../.
 /**
  * W80 (WQ81, WQ83): what every module of a page can be given, in one closed group at the foot of the module:
  * - a Theme for its section (Light, Dark, Fjord or Mud; none is Light), so a run of modules can sit on one colour.
- *   WQ87: when a section in another theme reaches the middle of the screen, the whole page fades to that theme;
+ *   WQ87, WQ299: as a section in another theme scrolls up the screen, the whole page changes to that theme with it;
  * - a Section ID, which is the section's anchor on the site: a link's "A section on this page" goes to it.
  * A module's type lists `sectionFieldset` in its `fieldsets` and ends its fields with `...sectionFields()`.
  */
@@ -34,7 +34,7 @@ export const sectionFields = (words: SectionWords = {}) => [
     fieldset: SECTION_FIELDSET,
     description:
       words.theme ??
-      'The colours of this section. Leave empty for Light. Give the same theme to the modules next to it and they sit on one colour; when a section in another theme reaches the middle of the screen, the whole page fades to it',
+      'The colours of this section. Leave empty for Light. Give the same theme to the modules next to it and they sit on one colour; as a section in another theme scrolls up the screen, the whole page changes to it',
     options: { list: THEMES, layout: 'radio', direction: 'horizontal' },
   }),
   defineField({
