@@ -151,7 +151,7 @@ const splitSideAt = (field: string): string => `select(defined(${field}) => ${fi
 
 /** The kinds of module the site draws. */
 const MODULE_TYPES =
-  '["heroMedia", "upcomingEvents", "pageHeader", "galleryCarousel", "accordionList", "textMediaSticky", "textBlock", "sectionSpacer", "memberships", "sessionPasses", "galleryScroll", "textMediaSmoothie", "articleHeader", "articleCopy", "articleImage", "articleImagePair", "articleImageSplit", "facilities", "addOnFeature", "backgroundScroll"]'
+  '["heroMedia", "upcomingEvents", "pageHeader", "galleryCarousel", "accordionList", "textMediaSticky", "textBlock", "sectionSpacer", "memberships", "sessionPasses", "galleryScroll", "textMediaSmoothie", "articleHeader", "articleCopy", "articleImage", "articleImagePair", "articleImageSplit", "facilities", "addOnFeature", "backgroundScroll", "featureGallery"]'
 
 /**
  * W73b: a page's modules, top to bottom, each with the fields of its own kind. A kind the site doesn't know is left
@@ -177,6 +177,8 @@ const MODULE_TYPES =
  * W98 (WQ291-WQ294): Facilities (its rows, each with its own media), AddOnFeature and BackgroundScroll, and TextBlock's
  * list. AddOnFeature's items are Add-on documents: each one's name and its first image, the picture the rest of the site
  * shows for it (ADDONS_QUERY); one that isn't published is left out.
+ *
+ * W100 (WQ302): FeatureGallery's cards: one is there only with its file; its link is null with none chosen.
  */
 const MODULES = `coalesce(modules[_type in ${MODULE_TYPES}]{
   "type": _type,
@@ -265,6 +267,11 @@ const MODULES = `coalesce(modules[_type in ${MODULE_TYPES}]{
     "background": ${mediaAt('background')},
     line,
     "pictures": coalesce(pictures[]{"key": _key, "media": ${MEDIA}}[defined(media)], [])
+  },
+  _type == "featureGallery" => {
+    heading,
+    "cards": coalesce(cards[]{"key": _key, name, "media": ${mediaAt('media')}, "link": select(defined(link.destination) => link${LINK}, null)}[defined(media)], []),
+    "button": ${moduleButtonAt('button')}
   }
 }, [])`
 

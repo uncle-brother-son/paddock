@@ -28,6 +28,7 @@ import { articleImagePair } from './objects/articleImagePair'
 import { articleImageSplit, splitSide } from './objects/articleImageSplit'
 import { backgroundScroll } from './objects/backgroundScroll'
 import { facilities, facilityRow } from './objects/facilities'
+import { featuredCard, featureGallery } from './objects/featureGallery'
 import { galleryCarousel } from './objects/galleryCarousel'
 import { galleryScroll, galleryScrollItem } from './objects/galleryScroll'
 import { heroMedia } from './objects/heroMedia'
@@ -123,4 +124,7 @@ export const schemaTypes = [
   facilities,
   addOnFeature,
   backgroundScroll,
+  // 05 Modules > Content, W100
+  featuredCard,
+  featureGallery,
 ]

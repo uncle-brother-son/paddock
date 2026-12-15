@@ -4,7 +4,7 @@ import { glideSeconds } from './glide'
 import { DURATION_LONG, DURATION_SHORT } from './tokens'
 
 // W84 Level 3 (Wayne, 27 Nov): a glide's length of time follows how far it is sent, so it sets off at the speed the
-// strip was let go of at (components/modules/content/GalleryCarousel.tsx).
+// strip was let go of at (components/modules/content/useDraggedStrip.ts).
 
 describe("a glide's duration", () => {
   it('sent as far as it would have gone by itself, it is the long duration', () => {

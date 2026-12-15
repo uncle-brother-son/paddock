@@ -99,6 +99,9 @@ describe("Sanity's answer for a page", () => {
       ['bs1', 'backgroundScroll'],
       ['bs2', 'backgroundScroll'],
       ['tb2', 'textBlock'],
+      // W100: ./feature-gallery.test.ts reads these.
+      ['fg1', 'featureGallery'],
+      ['fg2', 'featureGallery'],
     ])
     expect(JSON.stringify(answers.contentPage)).not.toContain('somethingNew')
   })
@@ -434,8 +437,10 @@ describe('the GalleryCarousel (WQ82)', () => {
   })
 
   it('Lenis leaves a sideways gesture over it to the browser, and the glide is the tail of the one curve', () => {
-    const carousel = read('components/modules/content/GalleryCarousel.tsx')
-    expect(carousel).toContain('data-lenis-prevent-horizontal=""')
+    // W100: how it is moved is a file of its own, which FeatureGallery moves by too.
+    const carousel = read('components/modules/content/useDraggedStrip.ts')
+    expect(read('components/modules/content/GalleryCarousel.tsx')).toContain('useDraggedStrip({ several: items.length > 1, reducedMotion })')
+    expect(carousel).toContain("'data-lenis-prevent-horizontal': '',")
     expect(carousel).toContain("import { DURATION_LONG, EASE_SMOOTH } from '@/lib/motion/tokens'")
     expect(carousel).toContain('if (reducedMotion || Math.abs(end - from) < 1) {')
     // W84 (WQ93): a release with no speed (a pointer taken away, held still) no longer stays where it is: it goes to
@@ -449,22 +454,19 @@ describe('the GalleryCarousel (WQ82)', () => {
     expect([strip.declarations['scroll-snap-type'], strip.declarations['scroll-padding-inline-start']]).toEqual(['x mandatory', 'var(--grid-margin)'])
     // While a mouse drags it, it glides or a key moves it, the snapping is off: it would pull every place script sets.
     expect(childNamed(strip, '&[data-script-moves]').declarations).toEqual({ 'scroll-snap-type': 'none' })
-    const carousel = read('components/modules/content/GalleryCarousel.tsx')
+    const carousel = read('components/modules/content/useDraggedStrip.ts')
     expect(carousel).toContain("const SCRIPT_MOVES = 'data-script-moves'")
     // A release with no speed goes to the nearest place from where it is. No place is past the strip's end.
-    expect(carousel).toContain('if (speed === 0) {\n      moveTo(nearestStop(element, at), false)')
+    expect(carousel).toContain('if (speed === 0) {\n      moveTo(nearestStop(stopsOf(element), at), false)')
     expect(carousel).toContain('return placesOf(element).map((place) => Math.min(place, end))')
   })
 
   it('WQ97: let go of while moving, it always carries on to the next picture that way, over a time in step with how far that is', () => {
-    const carousel = read('components/modules/content/GalleryCarousel.tsx')
-    // The next place ahead of where it was let go of (a pixel's slack), or the strip's end; going back, the last one
-    // behind, or the start. Never the nearest, which can be behind the release.
-    expect(carousel).toContain('const to = nextStop(element, at, speed > 0)')
-    expect(carousel).toContain(
-      'return onwards ? (stops.find((place) => place > from + 1) ?? element.scrollWidth - element.clientWidth) : ([...stops].reverse().find((place) => place < from - 1) ?? 0)',
-    )
-    expect(carousel).not.toContain('nearestStop(element, element.scrollLeft + distance)')
+    const carousel = read('components/modules/content/useDraggedStrip.ts')
+    // The next place ahead of where it was let go of, or the strip's end; going back, the last one behind, or the start
+    // (lib/motion/strip.ts; its sums are tested in ./loop.test.ts). Never the nearest, which can be behind the release.
+    expect(carousel).toContain('const to = nextStop(stopsOf(element), at, speed > 0, element.scrollWidth - element.clientWidth)')
+    expect(carousel).not.toContain('element.scrollLeft + distance')
     // W84 noticed 2: the glide's time follows the distance it is sent (lib/motion/glide.ts, with its own test), so it
     // sets off at the hand's speed. `natural` is how far it would have gone by itself over the long duration.
     expect(carousel).toContain('const natural = (Math.abs(speed) * DURATION_LONG * 1000 * (1 - GLIDE.done)) / GLIDE.speed')

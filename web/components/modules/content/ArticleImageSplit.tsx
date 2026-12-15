@@ -7,7 +7,11 @@ import { ModuleSection } from './ModuleSection'
 /**
  * The words over a picture (Figma's Media, Show Message=true): Object/Dark Shade over the whole of it and, at its
  * middle, the heading (H2), a line (Copy 14) and a MenuButton, 24px apart and at most 346px wide, in the Dark mode.
- * A video's own buttons stay above it.
+ *
+ * W100 (WQ303): with a button, the whole of it is the button's link: the link's `after` covers the message, which covers
+ * the picture. So a press anywhere follows it, pointing anywhere shows the button's hover, and a screen reader and the
+ * keyboard still meet one link, named by the button's words, with the focus ring on the button. Nothing between the two
+ * may be placed (`relative`), or the `after` would stop there. A video's own buttons stay above it and can be pressed.
  */
 function Message({ heading, text, button }: MediaMessage) {
   return (
@@ -16,7 +20,7 @@ function Message({ heading, text, button }: MediaMessage) {
         {heading ? <h2 className="text-h2">{heading}</h2> : null}
         {text ? <p className="text-copy-14">{text}</p> : null}
         {button ? (
-          <FrameLink href={button.href}>
+          <FrameLink href={button.href} className="after:absolute after:inset-0">
             <FrameButtonLabel>{button.text}</FrameButtonLabel>
           </FrameLink>
         ) : null}

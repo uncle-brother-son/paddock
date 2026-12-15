@@ -205,6 +205,14 @@
    */
   --plan-card-columns: 5;
   --plan-cards-share: 0;
+
+  /*
+   * W100: the FeatureGallery's cards (Figma "FeatureGallery", 1978:51583; the `feature-strip` utility below): how many
+   * of the grid's columns a card is wide, and how many empty ones stand between two. The Mobile frame's here, the
+   * Desktop frame's from 768px.
+   */
+  --feature-card-columns: 4;
+  --feature-gap-columns: 0;
 }
 
 @media (width >= 48rem) {
@@ -221,6 +229,9 @@
     --gallery-gap-columns: 1;
 
     --plan-cards-share: 1;
+
+    --feature-card-columns: 13;
+    --feature-gap-columns: 1;
   }
 }
 
@@ -715,6 +726,28 @@ main:has(> [data-module="hero"]) ~ footer {
 }
 
 /*
+ * A FeaturedCard's shade and name (W100, WQ302; Figma 1982:52080; components/components/cards/FeaturedCard.tsx). On a
+ * device whose main pointer is a mouse they fade in while the card is pointed at, or while the keyboard is on something in
+ * it. On every other device (a phone, a tablet) nothing hides them. `data-shown` is a story's own.
+ */
+@utility feature-shade {
+  transition-property: opacity;
+  transition-duration: var(--duration-short);
+  transition-timing-function: var(--ease-smooth);
+
+  @media (hover: hover) and (pointer: fine) {
+    &:not([data-shown]) {
+      opacity: 0;
+    }
+
+    [data-featured-card]:hover &,
+    [data-featured-card]:has(:focus-visible) & {
+      opacity: 1;
+    }
+  }
+}
+
+/*
  * A HeroMedia holds still while the page's next module slides up over it (W93b; WQ236, Wayne, 9 Dec), wherever it
  * is on the page and at every width. It is the browser's own sticky positioning: nothing listens to the scroll, and
  * nothing animates. With reduced motion it does not hold (W99, Wayne, 15 Dec): it scrolls away as any section does,
@@ -1090,6 +1123,63 @@ main:has(> [data-module="hero"]) ~ footer {
   width: var(--gallery-span);
   aspect-ratio: var(--gallery-shape);
   scroll-snap-align: start;
+}
+
+/*
+ * The FeatureGallery (W100, WQ302; Figma "FeatureGallery", 1978:51583: desktop 1978:51581, mobile 1978:51582).
+ * components/modules/content/FeatureGallery.tsx puts `feature-strip` on the strip that scrolls sideways, `feature-row` on
+ * the run of empty places inside it, `feature-slot` on each place and `feature-card` on each card. The module's section is
+ * a size container, so 100cqw is its width and a column here is a column of the page grid, as in the GalleryCarousel.
+ *   - A card is 13 of the 24 columns wide (4 of 6 below 768px), with one empty column and its two gutters between two
+ *     (the gutter alone below). The row has room at each end for its first and its last place to stand in the middle.
+ *   - It rests with a card in the middle: the browser's own scroll snapping, off while script moves the strip
+ *     (`data-script-moves`), as the GalleryCarousel's.
+ *   - A card lies over its place, the one numbered --feature-slot, which the component moves on as the row goes round: it
+ *     has no transition, as it only ever changes sides out of sight. The cards lie under the strip's own layer, so its
+ *     focus ring is drawn over them, and the empty places over them let a press through.
+ */
+@utility feature-strip {
+  --feature-column: calc((100cqw - 2 * var(--grid-margin) - (var(--grid-columns) - 1) * var(--grid-gutter)) / var(--grid-columns));
+  --feature-card: calc(var(--feature-card-columns) * var(--feature-column) + (var(--feature-card-columns) - 1) * var(--grid-gutter));
+  --feature-gap: calc(var(--feature-gap-columns) * (var(--feature-column) + var(--grid-gutter)) + var(--grid-gutter));
+  --feature-side: calc((100cqw - var(--feature-card)) / 2);
+  position: relative;
+  isolation: isolate;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+
+  &[data-script-moves] {
+    scroll-snap-type: none;
+  }
+}
+
+@utility feature-row {
+  display: flex;
+  column-gap: var(--feature-gap);
+  width: max-content;
+  padding-inline: var(--feature-side);
+  pointer-events: none;
+}
+
+@utility feature-slot {
+  flex: none;
+  width: var(--feature-card);
+  scroll-snap-align: center;
+}
+
+@utility feature-card {
+  position: absolute;
+  top: 0;
+  left: var(--feature-side);
+  z-index: -1;
+  width: var(--feature-card);
+  translate: calc(var(--feature-slot) * (var(--feature-card) + var(--feature-gap)));
 }
 
 /*

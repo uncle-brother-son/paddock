@@ -414,7 +414,7 @@ describe('W73b: HeroMedia module', () => {
       expect(query).not.toContain('"hero":')
       expect(query).not.toContain('hero.media')
       expect(query).toContain(
-        'modules[_type in ["heroMedia", "upcomingEvents", "pageHeader", "galleryCarousel", "accordionList", "textMediaSticky", "textBlock", "sectionSpacer", "memberships", "sessionPasses", "galleryScroll", "textMediaSmoothie", "articleHeader", "articleCopy", "articleImage", "articleImagePair", "articleImageSplit", "facilities", "addOnFeature", "backgroundScroll"]]',
+        'modules[_type in ["heroMedia", "upcomingEvents", "pageHeader", "galleryCarousel", "accordionList", "textMediaSticky", "textBlock", "sectionSpacer", "memberships", "sessionPasses", "galleryScroll", "textMediaSmoothie", "articleHeader", "articleCopy", "articleImage", "articleImagePair", "articleImageSplit", "facilities", "addOnFeature", "backgroundScroll", "featureGallery"]]',
       )
       // W83: the module's old name (`hero`, before W79) is no longer read: no document holds it.
       expect(query).toContain('"type": _type,')

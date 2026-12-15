@@ -9,6 +9,7 @@ export const PAGE_MODULES = [
   defineArrayMember({ type: 'pageHeader' }),
   defineArrayMember({ type: 'galleryCarousel' }),
   defineArrayMember({ type: 'galleryScroll' }),
+  defineArrayMember({ type: 'featureGallery' }),
   defineArrayMember({ type: 'textBlock' }),
   defineArrayMember({ type: 'textMediaSticky' }),
   defineArrayMember({ type: 'textMediaSmoothie' }),

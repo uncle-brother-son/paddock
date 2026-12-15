@@ -332,6 +332,17 @@ const backgroundScrollModuleSchema = z.object({
 })
 export type BackgroundScrollModule = z.infer<typeof backgroundScrollModuleSchema>
 
+/** FeatureGallery (W100, WQ302): a small heading, its cards in order, each with its name and perhaps where it goes, and a button. */
+const featureGalleryModuleSchema = z.object({
+  type: z.literal('featureGallery'),
+  key: z.string(),
+  ...sectionSettings,
+  heading: text,
+  cards: z.array(z.object({ key: z.string(), name: text, media: mediaSchema, link: linkSchema.nullable() })),
+  button: moduleButtonSchema.nullable(),
+})
+export type FeatureGalleryModule = z.infer<typeof featureGalleryModuleSchema>
+
 /** One module of a page. Each kind of module is one more member here. */
 export const moduleSchema = z.discriminatedUnion('type', [
   heroMediaModuleSchema,
@@ -354,6 +365,7 @@ export const moduleSchema = z.discriminatedUnion('type', [
   facilitiesModuleSchema,
   addOnFeatureModuleSchema,
   backgroundScrollModuleSchema,
+  featureGalleryModuleSchema,
 ])
 export type PageModule = z.infer<typeof moduleSchema>
 

@@ -129,7 +129,7 @@ describe("WQ88: the spring is gone, and the bezier's numbers are written in two 
 
   it('Motion, Lenis and every script that moves something take the curve from tokens.ts', () => {
     expect(read('components/providers/MotionProviders.tsx')).toContain('transition={{ duration: DURATION_SHORT, ease: EASE_SMOOTH }}')
-    for (const file of ['components/frame/PageTransition.tsx', 'components/ui/SectionLink.tsx', 'components/modules/content/GalleryCarousel.tsx']) {
+    for (const file of ['components/frame/PageTransition.tsx', 'components/ui/SectionLink.tsx', 'components/modules/content/useDraggedStrip.ts']) {
       expect(read(file), file).toMatch(/import \{[^}]*\bEASE_SMOOTH\b[^}]*\} from '@\/lib\/motion\/tokens'/)
     }
   })

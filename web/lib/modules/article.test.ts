@@ -158,7 +158,7 @@ describe('the page draws each of them', () => {
   const pageModules = read('components/modules/PageModules.tsx')
 
   // W98: and The Experience's three.
-  it.each(['ArticleHeader', 'ArticleCopy', 'ArticleImage', 'ArticleImagePair', 'ArticleImageSplit', 'TextMediaSmoothie', 'GalleryScroll', 'Facilities', 'AddOnFeature', 'BackgroundScroll'])('%s', (name) => {
+  it.each(['ArticleHeader', 'ArticleCopy', 'ArticleImage', 'ArticleImagePair', 'ArticleImageSplit', 'TextMediaSmoothie', 'GalleryScroll', 'Facilities', 'AddOnFeature', 'BackgroundScroll', 'FeatureGallery'])('%s', (name) => {
     expect(pageModules).toContain(`<${name} key={one.key} {...one.content}`)
   })
 

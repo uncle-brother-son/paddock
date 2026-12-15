@@ -19,6 +19,7 @@ import {
   addOnFeatureContent,
   backgroundScrollContent,
   facilitiesContent,
+  featureGalleryContent,
   galleryCarouselContent,
   galleryScrollContent,
   pageHeaderContent,
@@ -30,6 +31,7 @@ import {
   type AddOnFeatureContent,
   type BackgroundScrollContent,
   type FacilitiesContent,
+  type FeatureGalleryContent,
   type GalleryCarouselContent,
   type GalleryScrollContent,
   type PageHeaderContent,
@@ -51,6 +53,7 @@ import { ArticleImagePair } from './content/ArticleImagePair'
 import { ArticleImageSplit } from './content/ArticleImageSplit'
 import { BackgroundScroll } from './content/BackgroundScroll'
 import { Facilities } from './content/Facilities'
+import { FeatureGallery } from './content/FeatureGallery'
 import { GalleryCarousel } from './content/GalleryCarousel'
 import { GalleryScroll } from './content/GalleryScroll'
 import { HeroMedia } from './content/HeroMedia'
@@ -86,6 +89,7 @@ type Shown = { key: string } & (
   | { kind: 'facilities'; content: FacilitiesContent }
   | { kind: 'addOnFeature'; content: AddOnFeatureContent }
   | { kind: 'backgroundScroll'; content: BackgroundScrollContent }
+  | { kind: 'featureGallery'; content: FeatureGalleryContent }
 )
 
 /** What a module is on the page, or nothing: a module with nothing to show yet takes no room. `post`: the blog post it is on. */
@@ -165,6 +169,10 @@ function shownOf(module: PageModule, post: PostArticle | null): Shown[] {
       const content = backgroundScrollContent(module)
       return content ? [{ key, kind: 'backgroundScroll', content }] : []
     }
+    case 'featureGallery': {
+      const content = featureGalleryContent(module)
+      return content ? [{ key, kind: 'featureGallery', content }] : []
+    }
   }
 }
 
@@ -174,10 +182,10 @@ const pageThemeOf = (one: Shown) => (one.kind === 'hero' ? null : themeOf('conte
 /**
  * A page's modules, top to bottom, as an editor ordered them in Sanity (W73b). Each kind of module has its own
  * component here: HeroMedia, the Upcoming Events list (W75), W80's content modules (PageHeader, GalleryCarousel,
- * AccordionList, TextMediaSticky, TextBlock, SectionSpacer), W81's Memberships and SessionPasses, and W95's
- * GalleryScroll, TextMediaSmoothie and article modules, and W98's Facilities, AddOnFeature and BackgroundScroll. A module with
- * nothing to show yet takes no room: a HeroMedia with no picture or video, an events list with no upcoming event, a
- * text module with no words, a Memberships or SessionPasses module with no card on sale.
+ * AccordionList, TextMediaSticky, TextBlock, SectionSpacer), W81's Memberships and SessionPasses, W95's
+ * GalleryScroll, TextMediaSmoothie and article modules, W98's Facilities, AddOnFeature and BackgroundScroll, and W100's
+ * FeatureGallery. A module with nothing to show yet takes no room: a HeroMedia with no picture or video, an events list
+ * with no upcoming event, a text module with no words, a Memberships or SessionPasses module with no card on sale.
  *
  * Every module's section has its Section ID as its id, when an editor gave it one (WQ83). The page's first events
  * list with none of its own carries the id `events`, for a link to that section (an Event page's "All Events" goes to
@@ -268,6 +276,8 @@ export function PageModules({ modules, heading, colour = 'light', post = null, f
         return <AddOnFeature key={one.key} {...one.content} />
       case 'backgroundScroll':
         return <BackgroundScroll key={one.key} {...one.content} />
+      case 'featureGallery':
+        return <FeatureGallery key={one.key} {...one.content} />
     }
   }
   return (

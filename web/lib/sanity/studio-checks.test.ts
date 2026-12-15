@@ -355,6 +355,8 @@ describe('W73b: HeroMedia is a module of a page', () => {
       'pageHeader',
       'galleryCarousel',
       'galleryScroll',
+      // W100
+      'featureGallery',
       'textBlock',
       'textMediaSticky',
       'textMediaSmoothie',

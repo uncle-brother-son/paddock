@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
-import { expect } from 'storybook/test'
+import { expect, userEvent, waitFor } from 'storybook/test'
 
 import { painted } from '@/components/ui/story-kit'
 
@@ -80,6 +80,53 @@ export const MobileDark: Story = { ...inDark(Mobile), name: 'Device=mobile, Padd
 export const MobilePadding: Story = { ...variant(MOBILE, true, [[16, 0, 358], [16, 455.5, 358]]), name: 'Device=mobile, Padding=yes' }
 export const MobilePaddingDark: Story = { ...inDark(MobilePadding), name: 'Device=mobile, Padding=yes (Dark)' }
 
+/** Every corner of a half, 2px in, and its middle: what a press there lands on. */
+const pressed = (side: HTMLElement) => {
+  const { left, right, top, bottom, width, height } = box(side)
+  return ([[left + 2, top + 2], [right - 2, top + 2], [left + width / 2, top + height / 2], [left + 2, bottom - 2], [right - 2, bottom - 2]] as const).map(([x, y]) => document.elementFromPoint(x, y))
+}
+
+/**
+ * W100 (WQ303): the whole half is the button's link, and the only one it has: pointed at anywhere, the button shows its
+ * hover (here both do: the State switch points at all of it). Reached by the keyboard, the button has the focus ring.
+ */
+export const WholeHalfIsALink: Story = {
+  name: 'The whole half is its link: pointed at, and reached by the keyboard',
+  globals: { ...MOBILE, pseudo: 'hover' },
+  play: async ({ canvas, canvasElement }) => {
+    const { sides } = parts(canvasElement)
+    const links = canvas.getAllByRole('link')
+    await expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([['Read more', '/blog/muck-in'], ['Read more', '/blog/seasons-change']])
+    for (const [index, side] of sides.entries()) {
+      side.scrollIntoView({ block: 'center' })
+      await expect(new Set(pressed(side))).toEqual(new Set([links[index]]))
+    }
+    window.scrollTo(0, 0)
+    await waitFor(() => expect(getComputedStyle(links[0]!).backgroundColor).toBe(painted(links[0]!, 'bg-surface-card-selected')))
+    await userEvent.tab()
+    await expect(document.activeElement).toBe(links[0])
+    await expect([getComputedStyle(links[0]!).outlineStyle, getComputedStyle(links[0]!).outlineWidth, getComputedStyle(links[0]!).outlineColor]).toEqual(['solid', '2px', painted(links[0]!, 'text-text-primary', 'color')])
+    await userEvent.tab()
+    await expect(document.activeElement).toBe(links[1])
+    window.scrollTo(0, 0)
+  },
+}
+
+/** A video's own buttons stay above the link, so they can be pressed; the rest of the half is the link. */
+export const AVideoKeepsItsButtons: Story = {
+  name: 'A video with a link keeps its own buttons',
+  globals: MOBILE,
+  args: {
+    sides: [{ media: { ...sampleMedia(400, 500, 'A film'), video: { url: 'https://example.invalid/w100.mp4', phoneUrl: null, description: 'A film', captionsUrl: null, hasSound: false } }, message: MUCK_IN }],
+  },
+  play: async ({ canvas, canvasElement }) => {
+    const play = canvas.getByRole('button', { name: 'Play video' })
+    const { left, top, width, height } = box(play)
+    await expect(play.contains(document.elementFromPoint(left + width / 2, top + height / 2))).toBe(true)
+    await expect(pressed(parts(canvasElement).sides[0]!).slice(0, 4)).toEqual(Array.from({ length: 4 }, () => canvas.getByRole('link')))
+  },
+}
+
 /** A side with no message is its picture alone. */
 export const OneMessage: Story = {
   name: 'One side with a message',
@@ -88,6 +135,8 @@ export const OneMessage: Story = {
   play: async ({ canvas, canvasElement }) => {
     const { sides, messages } = parts(canvasElement)
     await expect([messages.length, sides[1]!.contains(messages[0]!)]).toEqual([1, true])
+    // W100: and with no button, no link, and nothing over it.
     await expect(canvas.queryByRole('link')).toBeNull()
+    await expect(pressed(sides[0]!).map((element) => element?.tagName)).toEqual(Array.from({ length: 5 }, () => 'IMG'))
   },
 }

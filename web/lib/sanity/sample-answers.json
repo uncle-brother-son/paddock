@@ -2081,6 +2081,164 @@
           " ",
           "Showers and toilets "
         ]
+      },
+      {
+        "type": "featureGallery",
+        "key": "fg1",
+        "theme": "dark",
+        "sectionId": "our-facilities",
+        "heading": " Our Facilities ",
+        "cards": [
+          {
+            "key": "c1",
+            "name": " Finnish Sauna ",
+            "media": {
+              "kind": "image",
+              "image": {
+                "ref": "image-hero-1600x900-jpg",
+                "width": 1600,
+                "height": 900,
+                "alt": "Picture hero",
+                "crop": null,
+                "hotspot": null
+              }
+            },
+            "link": {
+              "destination": "page",
+              "document": {
+                "type": "contentPage",
+                "slug": "the-experience",
+                "isHome": false,
+                "thumbnail": {
+                  "kind": "video",
+                  "url": "https://cdn.sanity.io/files/p/d/vid.mp4",
+                  "mobileUrl": null,
+                  "poster": {
+                    "ref": "image-tall-900x1600-jpg",
+                    "width": 900,
+                    "height": 1600,
+                    "alt": "",
+                    "crop": null,
+                    "hotspot": {
+                      "x": 0.5,
+                      "y": 0.4,
+                      "width": 0.6,
+                      "height": 0.6
+                    }
+                  },
+                  "mobilePoster": null,
+                  "description": "Steam",
+                  "captionsUrl": "https://cdn.sanity.io/files/p/d/cap.vtt",
+                  "hasSound": false
+                }
+              },
+              "url": null,
+              "sectionId": null
+            }
+          },
+          {
+            "key": "c2",
+            "name": "The Cold Plunges",
+            "media": {
+              "kind": "video",
+              "url": "https://cdn.sanity.io/files/p/d/vid.mp4",
+              "mobileUrl": "https://cdn.sanity.io/files/p/d/tall.mp4",
+              "poster": {
+                "ref": "image-hero-1600x900-jpg",
+                "width": 1600,
+                "height": 900,
+                "alt": "",
+                "crop": null,
+                "hotspot": null
+              },
+              "mobilePoster": {
+                "ref": "image-tall-900x1600-jpg",
+                "width": 900,
+                "height": 1600,
+                "alt": "",
+                "crop": null,
+                "hotspot": {
+                  "x": 0.5,
+                  "y": 0.4,
+                  "width": 0.6,
+                  "height": 0.6
+                }
+              },
+              "description": "Steam",
+              "captionsUrl": "https://cdn.sanity.io/files/p/d/cap.vtt",
+              "hasSound": false
+            },
+            "link": null
+          },
+          {
+            "key": "c3",
+            "name": "The Cafe",
+            "media": {
+              "kind": "image",
+              "image": {
+                "ref": "image-tall-900x1600-jpg",
+                "width": 900,
+                "height": 1600,
+                "alt": "Picture tall",
+                "crop": null,
+                "hotspot": null
+              }
+            },
+            "link": {
+              "destination": "page",
+              "document": null,
+              "url": null,
+              "sectionId": null
+            }
+          },
+          {
+            "key": "c4",
+            "name": " ",
+            "media": {
+              "kind": "image",
+              "image": {
+                "ref": "image-tall-900x1600-jpg",
+                "width": 900,
+                "height": 1600,
+                "alt": "Picture tall",
+                "crop": null,
+                "hotspot": null
+              }
+            },
+            "link": {
+              "destination": "shop",
+              "document": null,
+              "url": null,
+              "sectionId": null
+            }
+          }
+        ],
+        "button": {
+          "text": "Find out more",
+          "link": {
+            "destination": "section",
+            "document": null,
+            "url": null,
+            "sectionId": "facilities"
+          }
+        }
+      },
+      {
+        "type": "featureGallery",
+        "key": "fg2",
+        "theme": null,
+        "sectionId": null,
+        "heading": "No card yet",
+        "cards": [],
+        "button": {
+          "text": "Shop",
+          "link": {
+            "destination": "shop",
+            "document": null,
+            "url": null,
+            "sectionId": null
+          }
+        }
       }
     ],
     "seo": {

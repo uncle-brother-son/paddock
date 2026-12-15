@@ -6,6 +6,7 @@ import type {
   AddOnFeatureModule,
   BackgroundScrollModule,
   FacilitiesModule,
+  FeatureGalleryModule,
   GalleryCarouselModule,
   GalleryScrollModule,
   Media,
@@ -25,7 +26,7 @@ import { sectionIdOf, type SectionSettings } from './section'
 // W80: what the content modules show (PageHeader, GalleryCarousel, AccordionList, TextMediaSticky, TextBlock), made
 // from Sanity's answer. Nothing here reads Sanity. A module with nothing to show is null: it takes no room. W95:
 // TextMediaSmoothie and GalleryScroll too; the article modules are in ./article.ts. W98: Facilities, AddOnFeature and
-// BackgroundScroll.
+// BackgroundScroll. W100: FeatureGallery.
 
 /** What a module's section is given (WQ81, WQ83): its theme, and its id when it is one. */
 export const sectionSettings = (module: Pick<PageModule, 'theme' | 'sectionId'>): SectionSettings => ({ theme: module.theme, sectionId: sectionIdOf(module.sectionId) })
@@ -333,4 +334,25 @@ export function backgroundScrollContent(module: BackgroundScrollModule): Backgro
     line: module.line?.trim() || null,
     pictures: module.pictures.map(({ key, media }) => ({ key, ...moduleMedia(media, UPRIGHT_RATIO) })),
   }
+}
+
+/** Figma's FeaturedCard (W100): 3 by 2 from 768px (759 by 506) and 2 by 3 below it (236 by 354; Wayne, 15 Dec). */
+const FEATURED_CARD_RATIO = { desktop: 3 / 2, mobile: 2 / 3 } as const
+
+/** One card of a FeatureGallery: its picture or video, its name, and where the whole card goes, if anywhere. */
+export type FeaturedCardContent = ModulePicture & { key: string; name: string | null; href: string | null }
+
+export type FeatureGalleryContent = SectionSettings & { heading: string | null; cards: FeaturedCardContent[]; button: ModuleButton | null }
+
+/**
+ * FeatureGallery (W100, WQ302). With no card there is no module, whatever its heading and button. A card with no name is
+ * its picture alone: the name is the link's words, so with none it is no link either. One to a page that isn't published
+ * goes nowhere (WQ24).
+ */
+export function featureGalleryContent(module: FeatureGalleryModule): FeatureGalleryContent | null {
+  const cards = module.cards.map(({ key, name: typed, media, link }): FeaturedCardContent => {
+    const name = typed?.trim() || null
+    return { key, name, href: name && link ? linkHref(link) : null, ...moduleMedia(media, FEATURED_CARD_RATIO.desktop, FEATURED_CARD_RATIO.mobile) }
+  })
+  return cards.length > 0 ? { ...sectionSettings(module), heading: module.heading?.trim() || null, cards, button: moduleButton(module.button) } : null
 }
