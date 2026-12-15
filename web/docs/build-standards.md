@@ -62,7 +62,7 @@ Written 23 Nov 2026 for Claude Code and reviewers. Every page, component and mod
 - With reduced motion on, the poster image shows and the video doesn't play.
 - A video that plays for more than 5 seconds gets a pause control. Designed (W73b, HeroMedia module): Figma's IconButton, Style=image, two of them at the bottom right of the picture, sound and Pause; each shows what a press will do.
 - A video with speech needs captions (a WebVTT file uploaded next to it).
-- File size: Sanity serves one file to everyone, so editors keep videos short and compressed (guide: under 10 MB, 1080 px wide, H.264). Sanity's file field shows the limit; the site never preloads a video below the fold.
+- File size: Sanity serves one file to everyone, so editors keep videos short and compressed (guide: under 5 MB (sizes as the field says), H.264). Sanity's file field shows the limit; the site never preloads a video below the fold.
 
 **Images and icons**
 - Alt text is required in Sanity on every content image (already enforced). Decorative images get `alt=""`.
