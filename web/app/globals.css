@@ -215,6 +215,13 @@
    */
   --feature-card-columns: 4;
   --feature-gap-columns: 0;
+
+  /*
+   * W107 (WQ328): the room at the top of the window that a header which stays on screen takes, for whatever sticks
+   * beneath it. The header measures itself and sets it on <html> (lib/frame/header-room.ts); a header that slides away
+   * takes none.
+   */
+  --header-room: 0px;
 }
 
 @media (width >= 48rem) {

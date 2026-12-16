@@ -121,7 +121,8 @@ export const SITE_SETTINGS_QUERY = `*[_id == "siteSettings"][0]{
   "socialLinks": socialLinks{tiktok, instagram, facebook},
   newsletterHeading,
   newsletterText,
-  copyrightName
+  copyrightName,
+  "keepHeader": coalesce(keepHeader, false)
 }`
 
 const NAV_LINKS = `{"key": _key, label, "link": link${LINK}}`

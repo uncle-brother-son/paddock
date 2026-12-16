@@ -44,7 +44,7 @@ export function TextMediaSmoothie({ name, text, ingredients, media, flip, theme,
     >
       <Grid className="gap-y-32">
         <div className={`col-span-full md:col-span-10 md:row-start-1 ${place.copy}`}>
-          <div data-smoothie="copy" className="grid grid-cols-6 gap-x-8 gap-y-40 md:motion-safe:sticky md:top-80 md:grid-cols-10">
+          <div data-smoothie="copy" className="grid grid-cols-6 gap-x-8 gap-y-40 md:motion-safe:sticky md:top-[max(80px,var(--header-room))] md:grid-cols-10">
             {name || first ? (
               <div data-smoothie="text" className="col-span-full text-h1 text-text-muted-primary [&>p+p]:mt-8">
                 {name ? (

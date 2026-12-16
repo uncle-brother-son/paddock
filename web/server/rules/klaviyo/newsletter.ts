@@ -7,7 +7,8 @@
 // an email. Counted in the table, one press at a time for one address. A made-up address (shared.ts) is answered as any
 // other is and never sent.
 //
-// It is no customer's consent: an account's own Email news and offers isn't changed by it.
+// Signing up is no customer's consent: anyone can type anyone's address. Pressing the link in Klaviyo's email is: the run then
+// turns Email news and offers on in the account with that address (W107, people.ts).
 import 'server-only'
 import { NEWSLETTER_INVALID_EMAIL, NEWSLETTER_NOT_SET_UP, NEWSLETTER_TOO_MANY } from '@/lib/frame/newsletter'
 import type { Db } from '@/server/db'

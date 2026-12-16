@@ -1,5 +1,5 @@
-// W98: what AddOnFeature and BackgroundScroll show, from where the page is scrolled to. Plain sums: the components measure
-// the page and write what these answer.
+// W98: what AddOnFeature and BackgroundScroll show, and (W107) how far Facilities' rows are held back, from where the page
+// is scrolled to. Plain sums: the components measure the page and write what these answer.
 
 /** WQ292: how much scrolling each Add-on is held for, in windows: half a window each, the last one too. */
 export const HOLD_PER_ITEM = 0.5
@@ -33,4 +33,22 @@ export function backgroundOpacity({ top, height, windowHeight }: { top: number; 
   if (reached <= from) return 1
   if (reached >= to) return 0
   return (to - reached) / (to - from)
+}
+
+/** W107 (WQ328): how fast a Facilities row that has reached the top goes, beside the page: oddritualgolf.com's. */
+export const ROW_SPEED = 0.65
+
+/**
+ * How far down a row of Facilities is held from where it would be, so that it goes at `ROW_SPEED` and the next row, still at
+ * the page's own speed, slides over its lower part. It starts as the row's top reaches `edge` (the top of the window, or the
+ * foot of a header that stays); a row taller than the room under that starts later, as its foot reaches the window's, so
+ * every part of it can be seen. It ends as the row's foot goes off the top of the window: the row is then held back no
+ * further. `top`: where the row would be, down the window, with nothing holding it.
+ */
+export function rowLag({ top, height, edge, windowHeight }: { top: number; height: number; edge: number; windowHeight: number }): number {
+  const from = Math.min(edge, windowHeight - height)
+  const passed = from - top
+  if (passed <= 0) return 0
+  const gone = (from + height) / ROW_SPEED
+  return (1 - ROW_SPEED) * Math.min(passed, gone)
 }

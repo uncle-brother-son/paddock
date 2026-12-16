@@ -1,11 +1,12 @@
 'use client'
 
 import { usePathname } from 'next/navigation'
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import { Icon } from '@/components/brand/Icon'
 import { Grid } from '@/components/layout/Grid'
 import type { FrameMenuLink } from '@/lib/frame/content'
+import { setHeaderRoom } from '@/lib/frame/header-room'
 import { coloursOn, wearColours } from '@/lib/modules/page-blend'
 import { PAGE_THEME, PAGE_THEME_EVENT, PAGE_THEMED } from '@/lib/modules/section'
 import { isCheckoutPath } from '@/lib/routes/checkout'
@@ -47,6 +48,8 @@ type HeaderProps = {
   /** The logo with its link home, drawn on the server (components/frame/HeaderLogo.tsx). */
   logo: ReactNode
   menuLinks: FrameMenuLink[]
+  /** W107 (WQ328): Site Settings' "Keep the header on screen": it never slides away. Off, it does as the page goes down. */
+  stays?: boolean
   /** For Storybook and tests: reduced motion on or off for the menu's thumbnails (W82), whatever the visitor's own setting. */
   menuReducedMotion?: boolean
 }
@@ -58,8 +61,11 @@ type HeaderProps = {
  * section beneath it. Book and Account are links, to /book and /account. A click on Book goes to useFramePanels
  * first, as every link to /book does (components/ui/SiteLink.tsx): inside the frame the booking panel opens over the
  * page (W77); with no panel to open the link is followed. Bag asks useFramePanels too, and opens nothing yet.
+ *
+ * W107 (WQ328): with `stays` it is always there, see-through and in the colour of what is beneath it as ever, and it
+ * says how tall it is, for what sticks to the top of the window to leave it that room (lib/frame/header-room.ts).
  */
-export function Header({ variant: asked = 'global', logo, menuLinks, menuReducedMotion }: HeaderProps) {
+export function Header({ variant: asked = 'global', logo, menuLinks, stays = false, menuReducedMotion }: HeaderProps) {
   const header = useRef<HTMLElement>(null)
   const burger = useRef<HTMLButtonElement>(null)
   const menuId = useId()
@@ -74,6 +80,19 @@ export function Header({ variant: asked = 'global', logo, menuLinks, menuReduced
   // The menu is open on the page it was opened on: going to another page closes it.
   const [menuOpenOn, setMenuOpenOn] = useState<string | null>(null)
   const menuOpen = menuOpenOn === pathname
+
+  useLayoutEffect(() => {
+    const bar = header.current
+    if (!bar || !stays) return
+    const measure = () => setHeaderRoom(bar.offsetHeight)
+    measure()
+    const sizes = new ResizeObserver(measure)
+    sizes.observe(bar)
+    return () => {
+      sizes.disconnect()
+      setHeaderRoom(null)
+    }
+  }, [stays])
 
   useEffect(() => {
     let last = window.scrollY
@@ -136,7 +155,7 @@ export function Header({ variant: asked = 'global', logo, menuLinks, menuReduced
         // Keyboard focus landing on it brings it back, so what has focus is never out of sight.
         onFocusCapture={() => setAway(false)}
         // W73b: it stays where it is while one page gives way to the next (`frame-fixed-header` in app/globals.css).
-        className={`frame-fixed-header fixed inset-x-0 top-0 z-10 text-text-primary transition-transform duration-short ease-smooth ${away && !menuOpen ? '-translate-y-full' : ''}`}
+        className={`frame-fixed-header fixed inset-x-0 top-0 z-10 text-text-primary transition-transform duration-short ease-smooth ${away && !menuOpen && !stays ? '-translate-y-full' : ''}`}
       >
         <Grid className="items-center py-16 md:py-24">
           {/* The logo is taller than the row of buttons, which sets the header's height: it sits centred on the row and overlaps it above and below, as drawn. */}

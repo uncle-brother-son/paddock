@@ -2,6 +2,9 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { ReactNode } from 'react'
 import { expect } from 'storybook/test'
 
+import { Header } from '@/components/frame/Header'
+import { HeaderLogo } from '@/components/frame/HeaderLogo'
+import { SAMPLE_FRAME } from '@/components/frame/sample-content'
 import type { GalleryCarouselItem, GalleryScrollItem, ModulePicture } from '@/lib/modules/content'
 
 import { AccordionList } from './content/AccordionList'
@@ -235,6 +238,58 @@ const theExperience = (
   </>
 )
 const EXPERIENCE_KINDS = ['page-header', 'hero', 'facilities', 'add-on-feature', 'background-scroll', 'text-block']
+
+/**
+ * W107 (WQ328): everything that sticks on a content page, under a header that stays or (`stays` off) one that slides away.
+ * Each part is read every 20px of its module's way through the window; where it was most often is where it is held. Background Scroll's
+ * picture fills the window either way, behind the see-through header (Wayne, 16 Dec).
+ */
+const sticking = (globals: typeof DESKTOP, stays: boolean, places: [module: string, top: number][]): Story => ({
+  globals,
+  render: () => (
+    <>
+      <Header stays={stays} logo={<HeaderLogo animated={false} />} menuLinks={SAMPLE_FRAME.menuLinks} />
+      <main>
+        <PageHeader title="A page" intro={[]} layout="stacked" buttons={[]} largeMedia={UPRIGHT} smallMedia={UPRIGHT} {...PLAIN} reducedMotion={false} />
+        <TextMediaSticky heading="Words" text={paragraphs('One line.')} button={null} media={UPRIGHT} size="small" flip={false} {...PLAIN} />
+        <TextMediaSmoothie name="A smoothie" text={paragraphs('One line.')} ingredients={null} media={UPRIGHT} flip={false} {...PLAIN} />
+        <ArticleImagePair large={UPRIGHT} small={sampleMedia(400, 200)} flip={false} {...PLAIN} />
+        <GalleryScroll items={['one', 'two', 'three'].map((key) => ({ key, ...UPRIGHT, shape: 'portrait' as const, note: `Note ${key}` }))} {...PLAIN} />
+        <AddOnFeature heading="Our Smoothies" items={SMOOTHIES} {...PLAIN} />
+        <BackgroundScroll background={{ picture: SAMPLE_PICTURE, video: null }} {...COUNTRYSIDE} theme="dark" sectionId={null} />
+      </main>
+    </>
+  ),
+  play: async ({ canvasElement }) => {
+    await document.fonts.ready
+    const stuck = [...canvasElement.querySelectorAll<HTMLElement>('main *')].filter((element) => getComputedStyle(element).position === 'sticky')
+    const found = stuck.map((element): [string, number] => {
+      const section = element.closest('[data-module]') as HTMLElement
+      const from = window.scrollY + box(section).top - window.innerHeight
+      const seen = new Map<number, number>()
+      for (let on = 0; on < box(section).height + window.innerHeight; on += 20) {
+        window.scrollTo(0, from + on)
+        const top = Math.round(box(element).top)
+        seen.set(top, (seen.get(top) ?? 0) + 1)
+      }
+      window.scrollTo(0, 0)
+      return [section.dataset.module!, [...seen].reduce((most, one) => (one[1] > most[1] ? one : most))[0]]
+    })
+    await expect(found).toEqual(places)
+  },
+})
+export const WhatSticksUnderAHeaderThatStays: Story = {
+  ...sticking(DESKTOP, true, [['page-header', 289], ['text-media-sticky', 80], ['text-media-smoothie', 80], ['article-image-pair', 89], ['gallery-scroll', 73], ['add-on-feature', 73], ['background-scroll', 0]]),
+  name: 'What sticks, under a header that stays',
+}
+export const WhatSticksWithTheHeaderAway: Story = {
+  ...sticking(DESKTOP, false, [['page-header', 289], ['text-media-sticky', 80], ['text-media-smoothie', 80], ['article-image-pair', 16], ['gallery-scroll', 0], ['add-on-feature', 0], ['background-scroll', 0]]),
+  name: 'What sticks, with a header that slides away',
+}
+export const WhatSticksUnderAHeaderThatStaysMobile: Story = {
+  ...sticking(MOBILE, true, [['add-on-feature', 57], ['background-scroll', 0]]),
+  name: 'What sticks, under a header that stays (mobile)',
+}
 
 export const TheExperience: Story = page(DESKTOP, theExperience, EXPERIENCE_KINDS)
 export const TheExperienceMobile: Story = { ...page(MOBILE, theExperience, EXPERIENCE_KINDS), name: 'The Experience (mobile)' }

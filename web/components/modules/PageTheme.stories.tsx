@@ -316,9 +316,9 @@ export const ReducedMotion: Story = {
 }
 
 /**
- * The end of The Experience: Facilities, whose rows stack, then Background Scroll and a Text Block on Dark. The page goes
+ * The end of The Experience: Facilities, whose rows slide over each other, then Background Scroll and a Text Block on Dark. The page goes
  * to Dark as Background Scroll comes up, behind its picture, which is whole all the while; so when the picture starts to
- * go (WQ293) what is under it is Dark already. The stacked rows, each on the page's own colour, go with the page.
+ * go (WQ293) what is under it is Dark already. The rows, each on the page's own colour, go with the page.
  */
 export const FacilitiesThenBackgroundScroll: Story = {
   name: 'Facilities, then Background Scroll',

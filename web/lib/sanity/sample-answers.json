@@ -46,7 +46,8 @@
     },
     "newsletterHeading": "News",
     "newsletterText": "Join",
-    "copyrightName": "The Paddock"
+    "copyrightName": "The Paddock",
+    "keepHeader": false
   },
   "navigation": {
     "menuLinks": [

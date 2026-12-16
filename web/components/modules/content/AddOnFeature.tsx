@@ -3,6 +3,7 @@
 import { useLenis } from 'lenis/react'
 import { useCallback, useId, useRef, useState, type CSSProperties } from 'react'
 
+import { headerRoom } from '@/lib/frame/header-room'
 import type { AddOnFeatureContent } from '@/lib/modules/content'
 import { currentItem, HOLD_PER_ITEM, middleOfItem } from '@/lib/modules/scroll'
 import { usePrefersReducedMotion } from '@/lib/motion/reduced-motion'
@@ -19,11 +20,12 @@ type AddOnFeatureProps = AddOnFeatureContent & {
 
 /**
  * How it is held, only for a visitor who has not asked for less motion: the track is a window tall and half a window more
- * for each Add-on, and the stage stays in the window while the track passes.
+ * for each Add-on, and the stage stays in the window while the track passes. Under a header that stays (W107) the window is
+ * what is left beneath it, and a phone's 64px over the label, which are there for the header, are not left twice.
  */
 const HELD = {
-  track: 'motion-safe:h-[calc(100svh*(1+var(--held)))]',
-  stage: 'motion-safe:sticky motion-safe:top-0 motion-safe:h-svh motion-safe:overflow-clip motion-safe:py-0 motion-safe:pt-64 motion-safe:pb-40 md:motion-safe:py-0',
+  track: 'motion-safe:h-[calc(100svh*(1+var(--held))-var(--header-room))]',
+  stage: 'motion-safe:sticky motion-safe:top-(--header-room) motion-safe:h-[calc(100svh-var(--header-room))] motion-safe:overflow-clip motion-safe:py-0 motion-safe:pt-[max(0px,calc(64px-var(--header-room)))] motion-safe:pb-40 md:motion-safe:py-0',
   pictures: 'motion-safe:relative motion-safe:block motion-safe:aspect-4/5 motion-safe:min-h-0 motion-safe:overflow-clip motion-safe:rounded-s md:motion-safe:max-h-[80svh]',
   picture: 'motion-safe:absolute motion-safe:inset-0 motion-safe:transition-opacity motion-safe:duration-short motion-safe:ease-smooth',
   shape: 'motion-safe:aspect-auto motion-safe:h-full',
@@ -60,9 +62,9 @@ export function AddOnFeature({ heading, items, theme, sectionId, reducedMotion: 
   const stage = useRef<HTMLDivElement>(null)
   const [current, setCurrent] = useState(0)
 
-  /** The track's top, down the window, and how far the page scrolls for one Add-on. */
+  /** The track's top, down from where the stage is held, and how far the page scrolls for one Add-on. */
   const measure = useCallback(() => {
-    const top = track.current?.getBoundingClientRect().top ?? 0
+    const top = (track.current?.getBoundingClientRect().top ?? 0) - headerRoom()
     const room = (track.current?.offsetHeight ?? 0) - (stage.current?.offsetHeight ?? 0)
     return { top, room, step: room / items.length }
   }, [items.length])

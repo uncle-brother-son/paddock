@@ -501,7 +501,7 @@ describe('the scheduled handler', () => {
 
   // --- W106 (migration 054): Klaviyo.
 
-  const NOTHING: KlaviyoRun = { ran: true, left: 0, told: 0, queued: 0, sent: 0, skipped: 0, givenUp: 0, failed: [] }
+  const NOTHING: KlaviyoRun = { ran: true, left: 0, told: 0, queued: 0, sent: 0, skipped: 0, givenUp: 0, confirmed: 0, failed: [] }
 
   it('W106: Klaviyo is last, after the emails are sent, with the key from the env (never process.env); a line only when the run did anything', async () => {
     vi.stubEnv('KLAVIYO_PRIVATE_KEY', 'not this one')
@@ -520,7 +520,7 @@ describe('the scheduled handler', () => {
       await run()
       const requestId = 'reconcile-1970-01-01T00:00:00.000Z'
       expect(order).toEqual(['club', 'pk_from_the_env', requestId])
-      expect(seen.logged.at(-1)).toEqual({ event: 'klaviyo.run', requestId, left: 0, told: 2, queued: 0, sent: 0, skipped: 0, givenUp: 0, failed: [{ what: 'order', error: 'Klaviyo 503' }] })
+      expect(seen.logged.at(-1)).toEqual({ event: 'klaviyo.run', requestId, left: 0, told: 2, queued: 0, sent: 0, skipped: 0, givenUp: 0, confirmed: 0, failed: [{ what: 'order', error: 'Klaviyo 503' }] })
       answer = NOTHING
       seen.logged.length = 0
       await run()

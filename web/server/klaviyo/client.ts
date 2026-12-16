@@ -12,6 +12,10 @@
 //  - `event`: something a customer did. `uniqueId` sent twice for the same profile and event is recorded once.
 //  - `requestDeletion`: the profile and everything on it, deleted for good. Klaviyo does it within days, by itself.
 //  - `unsubscribesSince`: who unsubscribed, or marked an email as spam, on or after a moment.
+//  - `confirmedSince`: who is on the list because they pressed the link in the email that asks them to confirm (W107), of
+//    those who joined it on or after a moment. Klaviyo can't be asked for them by their consent, only for who joined when,
+//    so each one's consent is looked at here: subscribed, by double opt-in, and not gone since. Somebody staff added to the
+//    list, or imported, never confirmed anything and isn't one of them.
 //
 // How a call went says what to do about it: `again` (it may work later) and `stop` (nothing else will work now either: no
 // answer, too many calls, or the key refused). The error's words are Klaviyo's, with any address taken out, so they can be
@@ -25,7 +29,7 @@ export const KLAVIYO_LIST = 'SzMHJt'
 
 /** How long one call may take before it counts as no answer. */
 export const KLAVIYO_TIMEOUT_MS = 10_000
-/** How many pages of unsubscribes one read takes at most (100 people each); the rest are the next run's. */
+/** How many pages of people one read takes at most (100 each). More than that fails the read, and the run says so. */
 const MOST_PAGES = 50
 
 export type KlaviyoRefusal = {
@@ -51,7 +55,8 @@ export interface KlaviyoEvent {
   value?: number
 }
 
-export interface KlaviyoUnsubscribe {
+/** Somebody who unsubscribed, or who confirmed a sign-up. */
+export interface KlaviyoPerson {
   email: string
   /** When, ISO. */
   at: string
@@ -65,7 +70,8 @@ export interface KlaviyoClient {
   event(event: KlaviyoEvent): Promise<KlaviyoAnswer>
   known(email: string): Promise<KlaviyoAnswer<boolean>>
   requestDeletion(email: string): Promise<KlaviyoAnswer>
-  unsubscribesSince(since: string): Promise<KlaviyoAnswer<KlaviyoUnsubscribe[]>>
+  unsubscribesSince(since: string): Promise<KlaviyoAnswer<KlaviyoPerson[]>>
+  confirmedSince(since: string): Promise<KlaviyoAnswer<KlaviyoPerson[]>>
 }
 
 /** The private key as the environment holds it; null when there is none (nothing is sent to Klaviyo or read from it). */
@@ -87,10 +93,15 @@ const consenting = (email: string, consent: 'SUBSCRIBED' | 'UNSUBSCRIBED') => ({
 /** The reasons on a profile that are the person's own doing. A bounce or staff's own suppression says nothing about consent. */
 const THEIR_OWN = new Set(['UNSUBSCRIBE', 'SPAM_COMPLAINT'])
 
-/** When somebody last left, of what a profile says; null when they didn't, or not since then. */
-function lastLeft(profile: unknown, since: number): KlaviyoUnsubscribe | null {
+/** What a profile says of itself, and of its consent to marketing emails. */
+function read(profile: unknown): { attributes: Record<string, unknown>; marketing: Record<string, unknown> } {
   const attributes = record(record(profile).attributes)
-  const marketing = record(record(record(attributes.subscriptions).email).marketing)
+  return { attributes, marketing: record(record(record(attributes.subscriptions).email).marketing) }
+}
+
+/** When somebody last left, of what a profile says; null when they didn't, or not since then. */
+function lastLeft(profile: unknown, since: number): KlaviyoPerson | null {
+  const { attributes, marketing } = read(profile)
   const list = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.map(record) : [])
   const left = [...list(marketing.suppression), ...list(marketing.list_suppressions).filter((one) => one.list_id === KLAVIYO_LIST)]
     .filter((one) => THEIR_OWN.has(text(one.reason)) && Date.parse(text(one.timestamp)) >= since)
@@ -98,6 +109,16 @@ function lastLeft(profile: unknown, since: number): KlaviyoUnsubscribe | null {
     .sort((a, b) => Date.parse(b) - Date.parse(a))
   const email = text(attributes.email)
   return left[0] && email ? { email, at: left[0] } : null
+}
+
+/** When somebody on the list confirmed, of what a profile says: the later of joining it and their consent. Null when they never did, or have left since. */
+function confirmed(profile: unknown): KlaviyoPerson | null {
+  const { attributes, marketing } = read(profile)
+  // Klaviyo's `double_optin` is true only for somebody who was sent the email that asks them to confirm, and did.
+  if (marketing.consent !== 'SUBSCRIBED' || marketing.double_optin !== true) return null
+  const at = [text(attributes.joined_group_at), text(marketing.consent_timestamp)].filter((one) => !Number.isNaN(Date.parse(one))).sort((a, b) => Date.parse(b) - Date.parse(a))[0]
+  const email = text(attributes.email)
+  return at && email && !lastLeft(profile, Date.parse(at)) ? { email, at } : null
 }
 
 /** The client for Klaviyo's API. `fetch` given by tests only; under vitest the real one is refused. */
@@ -138,14 +159,14 @@ export function klaviyoClient(options: { apiKey: string; fetch?: typeof fetch; t
     return answer.ok ? DONE : answer
   }
 
-  /** Everyone `filter` finds, a page at a time. The next page's address is Klaviyo's own, and followed nowhere else. */
-  async function profiles(filter: string, sort: string): Promise<KlaviyoAnswer<unknown[]>> {
-    const first = new URL(`${KLAVIYO_API}/api/profiles`)
-    for (const [name, value] of [['additional-fields[profile]', 'subscriptions'], ['fields[profile]', 'email,subscriptions'], ['filter', filter], ['sort', sort], ['page[size]', '100']] as const) first.searchParams.set(name, value)
+  /** Everyone `filter` finds (of everybody, or of a list's people), a page at a time. The next page's address is Klaviyo's own, and followed nowhere else. */
+  async function profiles(filter: string, sort: string, path = 'profiles', fields = 'email,subscriptions'): Promise<KlaviyoAnswer<unknown[]>> {
+    const first = new URL(`${KLAVIYO_API}/api/${path}`)
+    for (const [name, value] of [['additional-fields[profile]', 'subscriptions'], ['fields[profile]', fields], ['filter', filter], ['sort', sort], ['page[size]', '100']] as const) first.searchParams.set(name, value)
     const found: unknown[] = []
     let next: string | null = first.toString()
     for (let page = 0; next !== null; page += 1) {
-      if (page >= MOST_PAGES) return { ok: false, again: true, stop: false, error: `Klaviyo has more than ${MOST_PAGES} pages of unsubscribes to read` }
+      if (page >= MOST_PAGES) return { ok: false, again: true, stop: false, error: `Klaviyo has more than ${MOST_PAGES} pages of people to read` }
       if (new URL(next).origin !== KLAVIYO_API) return { ok: false, again: true, stop: false, error: "Klaviyo's next page is not at Klaviyo" }
       const answer = await call(next)
       if (!answer.ok) return answer
@@ -183,7 +204,7 @@ export function klaviyoClient(options: { apiKey: string; fetch?: typeof fetch; t
     },
     requestDeletion: (email) => post('data-privacy-deletion-jobs', 'data-privacy-deletion-job', { profile: { data: { type: 'profile', attributes: { email } } } }),
     async unsubscribesSince(since) {
-      const last = new Map<string, KlaviyoUnsubscribe>()
+      const last = new Map<string, KlaviyoPerson>()
       const marketing = 'subscriptions.email.marketing'
       for (const where of ['suppression', 'list_suppressions'] as const) {
         const field = `${marketing}.${where}.timestamp`
@@ -198,6 +219,10 @@ export function klaviyoClient(options: { apiKey: string; fetch?: typeof fetch; t
         }
       }
       return { ok: true, data: [...last.values()] }
+    },
+    async confirmedSince(since) {
+      const answer = await profiles(`greater-or-equal(joined_group_at,${since})`, 'joined_group_at', `lists/${KLAVIYO_LIST}/profiles`, 'email,joined_group_at,subscriptions')
+      return answer.ok ? { ok: true, data: answer.data.map(confirmed).filter((one) => one !== null) } : answer
     },
   }
 }

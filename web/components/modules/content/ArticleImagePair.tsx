@@ -21,7 +21,7 @@ type ArticleImagePairProps = ArticleImagePairContent & {
 
 /**
  * ArticleImagePair (W95; Figma 1663:6421): a large picture or video, 4 by 5, and a small one (Figma's Show Sticky
- * Media) that, from 768px, stays 16px under the window's top until the large one's foot has come up to its own. It is
+ * Media) that, from 768px, stays 16px under the window's top (W107: under a header that stays) until the large one's foot has come up to its own. It is
  * the browser's own sticking, inside the row the large one makes; a visitor who asked for less motion gets the small
  * one at the row's top, where it scrolls with the page. Below 768px nothing sticks: the two are 80px apart. No room of
  * its own above or below.
@@ -37,7 +37,7 @@ export function ArticleImagePair({ large, small, flip, theme, sectionId, reduced
         </div>
         {small ? (
           <div data-pair="small" className={`col-span-4 md:col-span-5 md:row-start-1 ${place.small}`}>
-            <div className="md:motion-safe:sticky md:top-16">
+            <div className="md:motion-safe:sticky md:top-[calc(16px+var(--header-room))]">
               <ModuleMedia {...small} desktopSizes="20vw" mobileSizes="66vw" className="aspect-4/5 w-full" {...motion} />
             </div>
           </div>

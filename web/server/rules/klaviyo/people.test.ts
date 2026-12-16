@@ -260,6 +260,181 @@ describe('an unsubscribe in Klaviyo turns news off here', () => {
   })
 })
 
+describe('a sign-up confirmed in Klaviyo ticks news here (W107, item 3)', () => {
+  const minutesAgo = (minutes: number) => minutesFromNow(-minutes)
+  const consents = async (id: string) => (await db.query<Record<string, unknown>>('SELECT marketing_consent AS news, birthday_marketing_consent AS birthday, sms_consent_at AS texts FROM customers WHERE id = $1::uuid', [id]))[0]
+  const lines = () => db.query<Record<string, unknown>>("SELECT actor_type, actor_id, action, entity_type, entity_id, details FROM audit_log ORDER BY at, ctid")
+  /** Their footer sign-up, then the press on the link in Klaviyo's email. */
+  const confirms = async (email: string, at: string) => {
+    await klaviyo.client.subscribe(email, 'Website footer')
+    klaviyo.confirm(email, at)
+  }
+
+  it('signing up changes nothing; confirming does, with a line that says Klaviyo, and nothing else of theirs', async () => {
+    const bea = await customer({ marketing_consent: false, birthday_marketing_consent: false, date_of_birth: '1990-03-04' })
+    await klaviyo.client.subscribe(BEA, 'Website footer')
+    expect(await run()).toMatchObject({ confirmed: 0, failed: [] })
+    expect(await wantsNews(bea)).toBe(false)
+    klaviyo.confirm(BEA, minutesAgo(1))
+    expect(await run()).toMatchObject({ confirmed: 1, failed: [] })
+    expect(await consents(bea)).toEqual({ news: true, birthday: false, texts: null })
+    expect(await lines()).toEqual([{ actor_type: 'system', actor_id: null, action: 'customer.marketing_consent', entity_type: 'customer', entity_id: bea, details: { channel: 'klaviyo', how: 'confirmed', marketingConsent: true } }])
+  })
+
+  it('once: Klaviyo isn’t told it back (no second email asking them to confirm), and later runs change nothing', async () => {
+    await customer({ marketing_consent: false })
+    await confirms(BEA, minutesAgo(1))
+    await run()
+    klaviyo.calls = []
+    expect(await run()).toMatchObject({ confirmed: 0, told: 0, failed: [] })
+    expect(klaviyo.calls.filter((call) => call.startsWith('POST'))).toEqual([])
+    expect(await lines()).toHaveLength(1)
+  })
+
+  it('whatever the capitals, in the account or at Klaviyo', async () => {
+    const bea = await customer({ email: 'Bea@PaddockGuests.co.uk', marketing_consent: false })
+    await confirms(BEA, minutesAgo(1))
+    klaviyo.profile(BEA).typed = 'BEA@paddockguests.co.uk'
+    expect(await run()).toMatchObject({ confirmed: 1 })
+    expect(await wantsNews(bea)).toBe(true)
+  })
+
+  it('not an address with no account, a closed one’s, or another customer’s', async () => {
+    const cat = await customer({ email: 'cat@paddockguests.co.uk', marketing_consent: false })
+    const closed = await customer({ marketing_consent: false })
+    // As a close leaves it but for the address, to show that being closed is what is looked at.
+    await db.query('UPDATE customers SET closed_at = now() WHERE id = $1', [closed])
+    await confirms(BEA, minutesAgo(1))
+    await confirms('nobody@paddockguests.co.uk', minutesAgo(1))
+    expect(await run()).toMatchObject({ confirmed: 0, failed: [] })
+    expect([await wantsNews(cat), await wantsNews(closed)]).toEqual([false, false])
+  })
+
+  it('one who confirmed before opening the account: ticked too, as Klaviyo does email them', async () => {
+    await confirms(BEA, minutesAgo(60 * 24 * 3))
+    await run()
+    const bea = await customer({ marketing_consent: false })
+    expect(await run()).toMatchObject({ confirmed: 1 })
+    expect(await wantsNews(bea)).toBe(true)
+  })
+
+  it('unticked in the account afterwards, it stays off, though the confirmation is still read: before Klaviyo is told, while it is slow to take it, and after', async () => {
+    const bea = await customer({ marketing_consent: false })
+    await confirms(BEA, minutesAgo(1))
+    await run()
+    await change(bea, 'marketing_consent = false')
+    // Klaviyo away, so it isn't told: still off.
+    klaviyo.next = [null, null, { status: 400 }]
+    expect(await run()).toMatchObject({ told: 0, confirmed: 0 })
+    expect(await wantsNews(bea)).toBe(false)
+    await waited()
+    expect(await run()).toMatchObject({ told: 1, confirmed: 0 })
+    expect(klaviyo.profile(BEA).news).toBe('off')
+    // Klaviyo still says they are on, as while its own job waits its turn.
+    Object.assign(klaviyo.profile(BEA), { news: 'on', unsubscribes: [] })
+    expect(await run()).toMatchObject({ confirmed: 0 })
+    expect(await wantsNews(bea)).toBe(false)
+  })
+
+  it('ticked in the account, confirmed, then unticked before the next run: off', async () => {
+    const bea = await customer()
+    await run()
+    klaviyo.confirm(BEA)
+    await change(bea, 'marketing_consent = false')
+    klaviyo.next = [null, null, { status: 400 }]
+    expect(await run()).toMatchObject({ confirmed: 0 })
+    expect(await wantsNews(bea)).toBe(false)
+  })
+
+  it('a “no” on record here since they confirmed stands, though Klaviyo was never told of them', async () => {
+    const bea = await customer({ marketing_consent: false })
+    await confirms(BEA, minutesAgo(2))
+    await insert(db, 'audit_log', { at: minutesAgo(1), actor_type: 'customer', actor_id: bea, action: 'customer.marketing_consent', entity_type: 'customer', entity_id: bea, details: { channel: 'customer', marketingConsent: false } })
+    expect(await run()).toMatchObject({ confirmed: 0 })
+    expect(await wantsNews(bea)).toBe(false)
+  })
+
+  it('one who had said no, then signs up in the footer and confirms: on again', async () => {
+    const bea = await customer()
+    await run()
+    await change(bea, 'marketing_consent = false')
+    await run()
+    await insert(db, 'audit_log', { at: minutesAgo(5), actor_type: 'customer', actor_id: bea, action: 'customer.marketing_consent', entity_type: 'customer', entity_id: bea, details: { channel: 'customer', marketingConsent: false } })
+    await confirms(BEA, minutesFromNow(1))
+    expect(await run()).toMatchObject({ confirmed: 1 })
+    expect(await wantsNews(bea)).toBe(true)
+  })
+
+  it('an unsubscribe in Klaviyo after that turns it off here again, and it stays off', async () => {
+    const bea = await customer({ marketing_consent: false })
+    await confirms(BEA, minutesAgo(2))
+    await run()
+    klaviyo.leaves(BEA, minutesAgo(1))
+    expect(await run()).toMatchObject({ left: 1, confirmed: 0 })
+    expect(await run()).toMatchObject({ left: 0, confirmed: 0 })
+    expect(await wantsNews(bea)).toBe(false)
+  })
+
+  it('unticked after a confirmed sign-up, Klaviyo is told, as for any other', async () => {
+    const bea = await customer({ marketing_consent: false })
+    await confirms(BEA, minutesAgo(1))
+    await run()
+    await change(bea, 'marketing_consent = false')
+    expect(await run()).toMatchObject({ told: 1 })
+    expect(klaviyo.profile(BEA).news).toBe('off')
+  })
+
+  it('the read failing holds up nothing else, whatever Klaviyo says, and the next run that can finds them', async () => {
+    const bea = await customer({ marketing_consent: false })
+    await customer({ email: 'cat@paddockguests.co.uk' })
+    await confirms(BEA, minutesAgo(1))
+    const { client } = klaviyo
+    const refused = { ok: false as const, again: true, stop: true, error: 'Klaviyo 403 not_allowed' }
+    expect(await run({ ...client, confirmedSince: async () => refused })).toMatchObject({ told: 1, confirmed: 0, failed: [{ what: 'confirmed', error: 'Klaviyo 403 not_allowed' }] })
+    expect(await wantsNews(bea)).toBe(false)
+    expect(await run()).toMatchObject({ confirmed: 1, failed: [] })
+  })
+
+  it('each read goes back 30 days', async () => {
+    const asked: string[] = []
+    const { client } = klaviyo
+    await run({ ...client, confirmedSince: (since) => (asked.push(since), client.confirmedSince(since)) })
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/)
+    expect(Math.round((Date.now() - Date.parse(asked[0] as string)) / 86_400_000)).toBe(30)
+  })
+
+  it('news off and the birthday treat on, so known to Klaviyo already: ticked, and the birthday stays as it was told', async () => {
+    const bea = await customer({ marketing_consent: false, birthday_marketing_consent: true, date_of_birth: '1990-03-04' })
+    await run()
+    await confirms(BEA, minutesAgo(1))
+    expect(await run()).toMatchObject({ confirmed: 1, told: 0 })
+    expect(await consents(bea)).toMatchObject({ news: true, birthday: true })
+    expect(await person(bea)).toMatchObject({ email: BEA, subscribed: true, birthday: '1990-03-04' })
+  })
+
+  it('a new address Klaviyo is still to be told of waits for that, so the old one is still taken off', async () => {
+    const bea = await customer({ marketing_consent: false, birthday_marketing_consent: true, date_of_birth: '1990-03-04' })
+    await run()
+    await change(bea, "email = 'bea.new@paddockguests.co.uk'")
+    await confirms('bea.new@paddockguests.co.uk', minutesAgo(1))
+    klaviyo.next = [null, null, { status: 400 }]
+    expect(await run()).toMatchObject({ confirmed: 0 })
+    expect(await person(bea)).toMatchObject({ email: BEA, subscribed: false })
+    await waited()
+    expect(await run()).toMatchObject({ told: 1, confirmed: 1 })
+    expect(klaviyo.profile(BEA).properties).toEqual({})
+    expect(await person(bea)).toMatchObject({ email: 'bea.new@paddockguests.co.uk', subscribed: true, old_emails: [BEA] })
+  })
+
+  it('a made-up address is left alone', async () => {
+    const bea = await customer({ email: 'bea@example.com', marketing_consent: false })
+    klaviyo.confirm('bea@example.com', minutesAgo(1))
+    expect(await run()).toMatchObject({ confirmed: 0 })
+    expect(await wantsNews(bea)).toBe(false)
+  })
+})
+
 describe('an account closed', () => {
   const closed = async (id: string, email: string) =>
     db.transaction(async (tx) => {

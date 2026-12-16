@@ -112,6 +112,8 @@ export const siteSettingsSchema = z.object({
   newsletterHeading: text,
   newsletterText: text,
   copyrightName: text,
+  /** W107 (WQ328): the header stays on screen as the page is scrolled; off until an editor turns it on. */
+  keepHeader: z.boolean(),
 })
 export type SiteSettings = z.infer<typeof siteSettingsSchema>
 

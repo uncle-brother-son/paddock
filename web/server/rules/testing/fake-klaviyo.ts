@@ -12,9 +12,16 @@ export interface FakeProfile {
   news: 'never' | 'waiting' | 'on' | 'off'
   suppressed: boolean
   properties: Record<string, unknown>
+  /** When they last joined the list, and when their consent was recorded; null for neither yet. */
+  joined: string | null
+  consentAt: string | null
+  /** Klaviyo's own: true only when they were sent the email that asks them to confirm, and confirmed. */
+  doubleOptIn: boolean
   /** Who unsubscribed them, and when: ours through the API, or themselves from an email. */
   unsubscribes: { reason: string; timestamp: string; list: string | null }[]
   source?: string
+  /** The address as Klaviyo holds it, when its capitals are other than ours. */
+  typed?: string
 }
 export interface FakeEvent {
   name: string
@@ -41,17 +48,21 @@ export class FakeKlaviyo {
   /** How many people a page of `GET /api/profiles` holds. */
   pageSize = 100
 
-  readonly client: KlaviyoClient = klaviyoClient({ apiKey: FAKE_KEY, fetch: (address, options) => this.fetch(String(address), options) })
+  readonly client: KlaviyoClient = klaviyoClient({ apiKey: FAKE_KEY, fetch: (address, options) => this.answer(String(address), options) })
 
   profile(email: string): FakeProfile {
     const key = email.toLowerCase()
-    const found = this.profiles.get(key) ?? { news: 'never', suppressed: false, properties: {}, unsubscribes: [] }
+    const found = this.profiles.get(key) ?? { news: 'never', suppressed: false, properties: {}, joined: null, consentAt: null, doubleOptIn: false, unsubscribes: [] }
     this.profiles.set(key, found)
     return found
   }
   /** They press the link in the email that asks them to confirm. */
-  confirm(email: string): void {
-    this.profile(email).news = 'on'
+  confirm(email: string, at = new Date().toISOString()): void {
+    Object.assign(this.profile(email), { news: 'on', joined: at, consentAt: at, doubleOptIn: true, unsubscribes: [] })
+  }
+  /** Staff put them on the list in Klaviyo: by hand (no consent), or with an import that says they consented. Neither asks them to confirm. */
+  putOnList(email: string, consented: boolean, at = new Date().toISOString()): void {
+    Object.assign(this.profile(email), { news: consented ? 'on' : 'never', joined: at, consentAt: consented ? at : null })
   }
   /** They unsubscribe from an email (or mark it as spam): from everything, or from a list alone. */
   leaves(email: string, at: string, reason = 'UNSUBSCRIBE', list: string | null = null): void {
@@ -63,7 +74,8 @@ export class FakeKlaviyo {
     return this.events.filter((event) => event.name === name)
   }
 
-  private async fetch(address: string, options: RequestInit | undefined): Promise<Response> {
+  /** What Klaviyo answers a call with. */
+  async answer(address: string, options: RequestInit | undefined): Promise<Response> {
     const url = new URL(address)
     const method = options?.method ?? 'GET'
     const headers = new Headers(options?.headers)
@@ -77,6 +89,8 @@ export class FakeKlaviyo {
     if (instead === 'none') throw new TypeError('fetch failed')
     if (instead) return refusal(instead.status, instead.detail ?? 'Told to', instead.headers)
     if (method === 'GET' && path === 'profiles') return this.list(url)
+    const list = /^lists\/([^/]+)\/profiles$/.exec(path)
+    if (method === 'GET' && list) return this.onList(String(list[1]), url)
     if (method !== 'POST' || headers.get('content-type') !== 'application/vnd.api+json') return refusal(415, 'Not JSON:API')
     const body = JSON.parse(String(options?.body)) as Body
     const attributes = body.data.attributes
@@ -134,6 +148,47 @@ export class FakeKlaviyo {
       default:
         return refusal(404, `No ${path} of type ${body.data.type}`)
     }
+  }
+
+  /**
+   * `GET /api/lists/<id>/profiles`: who is on the list, a page at a time. Held to what Klaviyo's definition allows (revision
+   * 2026-10-15): the list's own people are filtered by when they joined and by nothing of their consent, sorted by that alone,
+   * at most 100 a page, and their subscriptions come only when asked for. One sent the confirming email isn't on it yet. One
+   * who has unsubscribed is kept on it here, so that a read that trusts the list alone is caught.
+   */
+  private onList(list: string, url: URL): Response {
+    if (list !== KLAVIYO_LIST) return refusal(404, 'A list with that id does not exist.')
+    const known = new Set(['additional-fields[profile]', 'fields[profile]', 'filter', 'page[cursor]', 'page[size]', 'sort'])
+    const unknown = [...url.searchParams.keys()].find((name) => !known.has(name))
+    if (unknown) return refusal(400, `'${unknown}' is not a valid parameter.`)
+    const given = (name: string) => (url.searchParams.get(name) ?? '').split(',').filter(Boolean)
+    const fields = given('fields[profile]')
+    const field = fields.find((name) => !['email', 'joined_group_at', 'subscriptions', 'created', 'updated'].includes(name))
+    if (field) return refusal(400, `'${field}' is not a valid field.`)
+    const sort = url.searchParams.get('sort') ?? 'joined_group_at'
+    if (!/^-?joined_group_at$/.test(sort)) return refusal(400, `'${sort}' is not a valid sort field.`)
+    const size = Number(url.searchParams.get('page[size]') ?? 20)
+    if (!Number.isInteger(size) || size < 1 || size > 100) return refusal(400, 'Page size must be an integer between 1 and 100.')
+    const filter = url.searchParams.get('filter')
+    const since = filter === null ? '1970-01-01T00:00:00Z' : /^greater-or-equal\(joined_group_at,(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d))\)$/.exec(filter)?.[1]
+    if (!since) return refusal(400, `Invalid filter: ${filter}`)
+    const there = [...this.profiles]
+      .filter(([, profile]) => profile.joined !== null && Date.parse(profile.joined) >= Date.parse(since))
+      .sort(([, a], [, b]) => (Date.parse(String(a.joined)) - Date.parse(String(b.joined))) * (sort.startsWith('-') ? -1 : 1))
+    const page = Math.min(size, this.pageSize)
+    const from = Number(url.searchParams.get('page[cursor]') ?? 0)
+    const next = new URL(url)
+    next.searchParams.set('page[cursor]', String(from + page))
+    return Response.json({
+      data: there.slice(from, from + page).map(([email, profile]) => {
+        const told = (one: boolean) => profile.unsubscribes.filter((left) => (left.list !== null) === one).map((left) => ({ reason: left.reason, timestamp: left.timestamp, ...(one ? { list_id: left.list } : {}) }))
+        const consent = { never: 'NEVER_SUBSCRIBED', waiting: 'NEVER_SUBSCRIBED', on: 'SUBSCRIBED', off: 'UNSUBSCRIBED' }[profile.news]
+        const marketing = { can_receive_email_marketing: !profile.suppressed && told(false).length === 0, consent, consent_timestamp: profile.consentAt, double_optin: profile.news === 'never' ? null : profile.doubleOptIn, suppression: told(false), list_suppressions: told(true) }
+        const all = { email: profile.typed ?? email, joined_group_at: profile.joined, ...(given('additional-fields[profile]').includes('subscriptions') ? { subscriptions: { email: { marketing } } } : {}) }
+        return { type: 'profile', id: email, attributes: Object.fromEntries(Object.entries(all).filter(([name]) => fields.length === 0 || name === 'joined_group_at' || fields.includes(name))) }
+      }),
+      links: { next: from + page < there.length ? next.toString() : null },
+    })
   }
 
   /** `GET /api/profiles`: the one filter each read uses, a page at a time. */

@@ -40,6 +40,15 @@ export const siteSettings = defineType({
       description: 'The home page, and any page with nothing of its own',
       group: 'site',
     }),
+    // W107 (WQ328).
+    defineField({
+      name: 'keepHeader',
+      title: 'Keep the header on screen',
+      type: 'boolean',
+      group: 'site',
+      description: 'On: the header always stays at the top. Off: it slides away as you scroll down and comes back when you scroll up.',
+      initialValue: false,
+    }),
     defineField({
       name: 'homePage',
       title: 'Home Page',

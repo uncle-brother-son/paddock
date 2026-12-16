@@ -24,8 +24,8 @@ export const facilityRow = defineType({
 type Row = { title?: string }
 
 /**
- * A page module: Facilities (W98, WQ291; Figma "Facilities"): rows of a title, text and a picture or video, which stack
- * like cards as the page is scrolled: each holds near the top while the next slides up over it.
+ * A page module: Facilities (W98, W107, WQ328; Figma "Facilities"): rows of a title, text and a picture or video. A row
+ * leaving at the top goes slower than the page, and the next slides up over it.
  */
 export const facilities = defineType({
   name: 'facilities',
@@ -38,7 +38,7 @@ export const facilities = defineType({
       name: 'rows',
       title: 'Rows',
       type: 'array',
-      description: 'As many as you like. Each stays in place while the next slides up over it',
+      description: 'As many as you like. As each one leaves at the top, the next slides up over it',
       of: [defineArrayMember({ type: 'facilityRow' })],
       validation: (rule) => rule.min(1),
     }),

@@ -113,10 +113,20 @@ describe("TextBlock's list (WQ294)", () => {
 
 describe('with reduced motion', () => {
   it('nothing sticks or is pulled up: every such class is `motion-safe`', () => {
-    for (const name of ['Facilities', 'AddOnFeature', 'BackgroundScroll']) {
+    for (const name of ['AddOnFeature', 'BackgroundScroll']) {
       const source = read(`components/modules/content/${name}.tsx`).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
       expect(source, name).toContain('motion-safe:sticky')
       expect(source.replaceAll('motion-safe:sticky', ''), name).not.toMatch(/(?<![\w-])sticky\b/)
     }
+  })
+
+  it('W107 (WQ328): nothing in Facilities sticks for anyone, and a row is only ever moved by a transform', () => {
+    const source = read('components/modules/content/Facilities.tsx').replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+    expect(source).not.toMatch(/\bsticky\b/)
+    expect([...source.matchAll(/\.style\.(\w+)/g)].map((found) => found[1])).toEqual(['transform', 'transform'])
+    // Every row a layer from the start cost Chromium two to four frames on the page's first scroll (measured, W107). The 3D
+    // transform makes a row one while it is held back, and no longer.
+    expect(source).not.toContain('will-change')
+    expect(source).toContain('`translate3d(0, ${lag}px, 0)`')
   })
 })

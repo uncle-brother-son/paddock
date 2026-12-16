@@ -44,7 +44,8 @@ const NOT_HELD = { section: '', background: '', pictures: '' } as const
  * section's own colour: its theme's.
  *
  * The background and the line are in the Dark mode whatever the section's theme, so the line and the header over it are
- * light on the picture. Once it has gone it is not there at all, and the header takes the section's mode.
+ * light on the picture. Once it has gone it is not there at all, and the header takes the section's mode. Under a header
+ * that stays (W107) it still fills the window, behind the header, as HeroMedia does (Wayne, 16 Dec).
  *
  * With reduced motion nothing stays, fades or passes over anything: the background with its line, then the pictures.
  */

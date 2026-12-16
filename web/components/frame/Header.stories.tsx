@@ -133,6 +133,82 @@ export const AwayOnTheWayDown: Story = {
   },
 }
 
+/** The room what sticks leaves for the header (lib/frame/header-room.ts), as a stylesheet reads it. */
+const roomForIt = () => getComputedStyle(document.documentElement).getPropertyValue('--header-room')
+
+/**
+ * W107 (WQ328), Site Settings' "Keep the header on screen": it never slides away, up or down the page. It stays see-through
+ * and takes the colour of what is beneath it, as the other does, and says how tall it is, for what sticks under it.
+ */
+const staying = (value: 'desktop' | 'mobile', height: number): Story => ({
+  args: { stays: true },
+  globals: { viewport: { value, isRotated: false } },
+  play: async ({ canvasElement }) => {
+    const header = headerIn(canvasElement)
+    const there = () => [header.getBoundingClientRect().top, getComputedStyle(header).translate, getComputedStyle(header).backgroundColor]
+    const here = [0, 'none', 'rgba(0, 0, 0, 0)']
+    await document.fonts.ready
+    await waitFor(() => expect(header.dataset.theme).toBe('dark'), { timeout: 3000 })
+    await waitFor(() => expect(roomForIt()).toBe(`${header.offsetHeight}px`))
+    await expect(Math.abs(header.offsetHeight - height)).toBeLessThanOrEqual(1)
+    try {
+      for (const top of [400, 900]) {
+        await scrollTo(top)
+        // The header has looked at the page (its colour says so) and is where it was, with nothing on its way.
+        if (top > 800) await waitFor(() => expect(header.dataset.theme).toBe('light'), { timeout: 3000 })
+        for (let drawn = 0; drawn < 5; drawn += 1) {
+          await expect(there()).toEqual(here)
+          await new Promise((done) => requestAnimationFrame(done))
+        }
+      }
+      await scrollTo(0)
+      await waitFor(() => expect(header.dataset.theme).toBe('dark'), { timeout: 3000 })
+      await expect(there()).toEqual(here)
+    } finally {
+      window.scrollTo(0, 0)
+    }
+  },
+})
+export const Stays: Story = { ...staying('desktop', 73), name: 'Kept on screen' }
+export const StaysOnAPhone: Story = { ...staying('mobile', 57), name: 'Kept on screen, on a phone' }
+
+/** The checkout's header stays too. */
+export const CheckoutStays: Story = {
+  name: 'Checkout, kept on screen',
+  args: { variant: 'checkout', stays: true, logo: <HeaderLogo animated={false} /> },
+  globals: { viewport: { value: 'desktop', isRotated: false } },
+  play: async ({ canvasElement }) => {
+    const header = headerIn(canvasElement)
+    try {
+      await scrollTo(900)
+      await waitFor(() => expect(header.dataset.theme).toBe('light'), { timeout: 3000 })
+      await expect([header.getBoundingClientRect().top, getComputedStyle(header).translate]).toEqual([0, 'none'])
+      await scrollTo(0)
+      await waitFor(() => expect(header.dataset.theme).toBe('dark'), { timeout: 3000 })
+    } finally {
+      window.scrollTo(0, 0)
+    }
+  },
+}
+
+/** Off (an editor has not turned it on): nothing leaves room for a header that slides away, whatever it was before. */
+export const NoRoomWhenItSlidesAway: Story = {
+  name: 'No room kept for one that slides away',
+  tags: ['!dev'],
+  globals: { viewport: { value: 'desktop', isRotated: false } },
+  play: async ({ canvasElement }) => {
+    const header = headerIn(canvasElement)
+    await expect(roomForIt()).toBe('0px')
+    try {
+      await scrollTo(900)
+      await waitFor(() => expect(header.getBoundingClientRect().bottom).toBeLessThanOrEqual(0), { timeout: 3000 })
+      await expect(roomForIt()).toBe('0px')
+    } finally {
+      window.scrollTo(0, 0)
+    }
+  },
+}
+
 /** Keyboard focus landing on the header while it is away brings it back: what has focus is never out of sight. */
 export const BackForTheKeyboard: Story = {
   name: 'Back for the keyboard',

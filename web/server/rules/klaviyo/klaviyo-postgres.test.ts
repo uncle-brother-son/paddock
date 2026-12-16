@@ -95,6 +95,66 @@ describe('two at once', () => {
   })
 })
 
+describe('a sign-up confirmed in Klaviyo (W107, item 3)', () => {
+  const lines = (id: string) => first.query('SELECT details FROM audit_log WHERE entity_id = $1', [id])
+
+  it('two runs at once tick each customer once between them, with one line each', async () => {
+    const ids: string[] = []
+    for (let n = 0; n < 8; n += 1) {
+      ids.push(await fixtures.customer(first, { email: `P${n}@paddockguests.co.uk`, marketing_consent: false }))
+      klaviyo.confirm(`p${n}@paddockguests.co.uk`, new Date(Date.now() - 60_000).toISOString())
+    }
+    const [a, b] = await Promise.all([run(first), run(second)])
+    if (!a.ran || !b.ran) throw new Error('A run did nothing.')
+    expect([a.confirmed + b.confirmed, a.failed, b.failed]).toEqual([8, [], []])
+    for (const id of ids) expect(await lines(id)).toEqual([{ details: { channel: 'klaviyo', how: 'confirmed', marketingConsent: true } }])
+    expect(await first.query('SELECT count(*)::int AS on FROM customers WHERE marketing_consent')).toEqual([{ on: 8 }])
+    expect(await run(first)).toMatchObject({ confirmed: 0, told: 0 })
+  })
+
+  it('an account closing as the run finds it is left closed, and nothing is written down of it again', async () => {
+    const bea = await fixtures.customer(first, { email: 'bea@paddockguests.co.uk', marketing_consent: false })
+    klaviyo.confirm('bea@paddockguests.co.uk', new Date(Date.now() - 60_000).toISOString())
+    const closing = deferred()
+    const commit = deferred()
+    const close = first.transaction(async (tx) => {
+      await tx.query("UPDATE customers SET closed_at = now(), closed_email = email, email = 'closed-' || id || '@closed.invalid' WHERE id = $1", [bea])
+      await removeFromKlaviyo(tx, bea, 'bea@paddockguests.co.uk')
+      closing.resolve()
+      await commit.promise
+    })
+    await closing.promise
+    const other = run(second)
+    await expect.poll(async () => (await pg.admin.unsafe('SELECT 1 FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0')).length, { timeout: 5_000 }).toBe(1)
+    commit.resolve()
+    await close
+    expect(await other).toMatchObject({ confirmed: 0, failed: [] })
+    expect(await first.query('SELECT marketing_consent AS news FROM customers WHERE id = $1', [bea])).toEqual([{ news: false }])
+    expect(await first.query('SELECT 1 FROM klaviyo_people')).toEqual([])
+    expect(await lines(bea)).toEqual([])
+  })
+
+  it('unticked in the account as the run finds it (on, then off, while it waits): the “no” stands', async () => {
+    const bea = await fixtures.customer(first, { email: 'bea@paddockguests.co.uk', marketing_consent: false })
+    klaviyo.confirm('bea@paddockguests.co.uk', new Date(Date.now() - 60_000).toISOString())
+    const pressed = deferred()
+    const commit = deferred()
+    const press = first.transaction(async (tx) => {
+      await tx.query('UPDATE customers SET marketing_consent = false WHERE id = $1', [bea])
+      await tx.query("INSERT INTO audit_log (actor_type, actor_id, action, entity_type, entity_id, details) VALUES ('customer', $1, 'customer.marketing_consent', 'customer', $1, $2::text::jsonb)", [bea, JSON.stringify({ channel: 'customer', marketingConsent: false })])
+      pressed.resolve()
+      await commit.promise
+    })
+    await pressed.promise
+    const other = run(second)
+    await expect.poll(async () => (await pg.admin.unsafe('SELECT 1 FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0')).length, { timeout: 5_000 }).toBe(1)
+    commit.resolve()
+    await press
+    expect(await other).toMatchObject({ confirmed: 0, failed: [] })
+    expect(await first.query('SELECT marketing_consent AS news FROM customers WHERE id = $1', [bea])).toEqual([{ news: false }])
+  })
+})
+
 it('consent, birthday, a new address, an unsubscribe and a close, through the Worker’s driver', async () => {
   const bea = await fixtures.customer(first, { email: 'Bea@paddockguests.co.uk', marketing_consent: true, birthday_marketing_consent: true, date_of_birth: '1990-03-04' })
   expect(await run(first)).toMatchObject({ told: 1, failed: [] })

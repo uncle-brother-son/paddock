@@ -72,8 +72,8 @@ export function GalleryScroll({ items, theme, sectionId, reducedMotion }: Galler
       <Grid className="gap-y-32">
         {noted.length > 0 ? (
           <div aria-hidden="true" className="hidden md:col-span-4 md:col-start-1 md:row-start-1 md:motion-safe:block">
-            {/* Figma's box is 800 tall in a window of 900: in a shorter one it is the window's height, so the notes are always in sight. */}
-            <p data-gallery-notes="" className="flex h-[min(800px,100vh)] flex-col justify-end pb-32 md:motion-safe:sticky md:top-0">
+            {/* Figma's box is 800 tall in a window of 900: in a shorter one it is the window's height (less a header that stays, W107), so the notes are always in sight. */}
+            <p data-gallery-notes="" className="flex h-[min(800px,calc(100vh-var(--header-room)))] flex-col justify-end pb-32 md:motion-safe:sticky md:top-(--header-room)">
               <span className="text-copy-14 text-text-muted-primary">
                 {noted.map((item, index) => (
                   <Fragment key={item.key}>

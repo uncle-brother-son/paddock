@@ -31,7 +31,7 @@ export const CLAIM = "interval '5 minutes'"
 export const waitMinutes = (attempts: number, most: number, askedSeconds = 0): number => Math.max(Math.min(5 * 2 ** Math.min(attempts - 1, 20), most), Math.ceil(askedSeconds / 60))
 
 export interface Failure {
-  what: 'unsubscribes' | 'consent' | 'newsletter' | 'order' | 'remove'
+  what: 'unsubscribes' | 'confirmed' | 'consent' | 'newsletter' | 'order' | 'remove'
   /** Klaviyo's words with any address taken out (server/klaviyo/client.ts). */
   error: string
 }

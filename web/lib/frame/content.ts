@@ -42,6 +42,8 @@ export type FrameContent = {
    * isn't picked or isn't published, and the popup then shows its words with no link.
    */
   legalPages: { terms: string | null; privacy: string | null }
+  /** W107 (WQ328): Site settings' "Keep the header on screen": the header never slides away as the page is scrolled. */
+  headerStays: boolean
 }
 
 const infoAddress = (page: { slug: string } | null | undefined): string | null => (page ? `/info/${page.slug}` : null)
@@ -103,6 +105,7 @@ export function frameContent(settings: SiteSettings | null, navigation: Navigati
       copyright: `©${year} ${settings?.copyrightName ?? settings?.siteName ?? SITE_NAME}`,
     },
     legalPages: { terms: infoAddress(settings?.termsPage), privacy: infoAddress(settings?.privacyPage) },
+    headerStays: settings?.keepHeader ?? false,
   }
 }
 

@@ -102,6 +102,67 @@ describe('who has unsubscribed', () => {
   })
 })
 
+describe('who has confirmed (W107, item 3)', () => {
+  it('one who pressed the link in Klaviyo’s email, at the moment they did; not one still to press it', async () => {
+    await klaviyo.client.subscribe(BEA, 'Website footer')
+    expect(await klaviyo.client.confirmedSince('2026-11-10T00:00:00Z')).toEqual({ ok: true, data: [] })
+    klaviyo.confirm(BEA, '2026-11-10T09:00:00+00:00')
+    expect(await klaviyo.client.confirmedSince('2026-11-10T00:00:00Z')).toEqual({ ok: true, data: [{ email: BEA, at: '2026-11-10T09:00:00+00:00' }] })
+    expect(klaviyo.calls.at(-1)).toBe(`GET lists/${KLAVIYO_LIST}/profiles`)
+  })
+
+  it('being on the list is not enough: not one staff put there, by hand or with an import, nor one who has left since', async () => {
+    const at = '2026-11-10T09:00:00Z'
+    klaviyo.putOnList('hand@paddockguests.co.uk', false, at)
+    klaviyo.putOnList('import@paddockguests.co.uk', true, at)
+    for (const name of ['left', 'list', 'spam', 'bounce']) klaviyo.confirm(`${name}@paddockguests.co.uk`, at)
+    klaviyo.leaves('left@paddockguests.co.uk', '2026-11-10T10:00:00Z')
+    // Unsubscribed, were Klaviyo to list no reason for it.
+    klaviyo.confirm('quiet@paddockguests.co.uk', at)
+    klaviyo.profile('quiet@paddockguests.co.uk').news = 'off'
+    // As Klaviyo would answer were the consent slower to change than the suppression.
+    for (const [name, reason, list] of [['list', 'UNSUBSCRIBE', KLAVIYO_LIST], ['spam', 'SPAM_COMPLAINT', null], ['bounce', 'HARD_BOUNCE', null]] as const) {
+      klaviyo.leaves(`${name}@paddockguests.co.uk`, '2026-11-10T10:00:00Z', reason, list)
+      klaviyo.profile(`${name}@paddockguests.co.uk`).news = 'on'
+    }
+    // A bounce says nothing about what they want.
+    expect(await klaviyo.client.confirmedSince('2026-11-10T00:00:00Z')).toEqual({ ok: true, data: [{ email: 'bounce@paddockguests.co.uk', at }] })
+  })
+
+  it('a consent given again after they joined counts from then, and one who joined before the moment asked is not read', async () => {
+    klaviyo.confirm(BEA, '2026-11-10T09:00:00Z')
+    klaviyo.profile(BEA).consentAt = '2026-11-12T09:00:00Z'
+    // An unsubscribe from before they confirmed, were Klaviyo still to list it: no answer to what they said since.
+    klaviyo.profile(BEA).unsubscribes = [{ reason: 'UNSUBSCRIBE', timestamp: '2026-11-11T09:00:00Z', list: null }]
+    klaviyo.confirm('before@paddockguests.co.uk', '2026-11-09T09:00:00Z')
+    expect(await klaviyo.client.confirmedSince('2026-11-10T00:00:00Z')).toEqual({ ok: true, data: [{ email: BEA, at: '2026-11-12T09:00:00Z' }] })
+  })
+
+  it('every page is read, and a page that fails fails the read', async () => {
+    klaviyo.pageSize = 2
+    for (const [index, name] of ['a', 'b', 'c', 'd', 'e'].entries()) klaviyo.confirm(`${name}@paddockguests.co.uk`, `2026-11-10T09:00:0${index}Z`)
+    const all = await klaviyo.client.confirmedSince('2026-11-10T00:00:00Z')
+    expect(all.ok && all.data.map((one) => one.email[0])).toEqual(['a', 'b', 'c', 'd', 'e'])
+    klaviyo.next = [null, { status: 503 }]
+    expect(await klaviyo.client.confirmedSince('2026-11-10T00:00:00Z')).toMatchObject({ ok: false, again: true, stop: true })
+  })
+
+  it('the stand-in refuses what Klaviyo does: another list, a filter or a sort it has not, too long a page', async () => {
+    const ask = async (path: string) => {
+      let status = 0
+      await klaviyoClient({ apiKey: FAKE_KEY, fetch: async (_address, options) => {
+        const answer = await klaviyo.answer(`https://a.klaviyo.com/api/${path}`, options)
+        status = answer.status
+        return answer
+      } }).known(BEA)
+      return status
+    }
+    const list = `lists/${KLAVIYO_LIST}/profiles`
+    expect(await ask(list)).toBe(200)
+    for (const path of ['lists/Other/profiles', `${list}?filter=equals(subscriptions.email.marketing.consent,"SUBSCRIBED")`, `${list}?filter=greater-or-equal(joined_group_at,yesterday)`, `${list}?filter=greater-or-equal(created,2026-11-10T00:00:00Z)`, `${list}?sort=created`, `${list}?page[size]=200`, `${list}?fields[profile]=consent`, `${list}?since=1`]) expect(await ask(path), path).toBeGreaterThanOrEqual(400)
+  })
+})
+
 describe('how a call went', () => {
   it.each([
     ['no answer', 'none' as const, { again: true, stop: true }],

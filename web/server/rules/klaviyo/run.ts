@@ -3,14 +3,16 @@
 // cleared, and the orders to tell it of written down (orders.ts). Then, in order:
 //  1. who unsubscribed in Klaviyo, so nobody is told on again who has just left (people.ts);
 //  2. every customer whose consent, birthday or address isn't what Klaviyo was told (people.ts);
-//  3. everything the outbox owes (queue.ts).
+//  3. everything the outbox owes (queue.ts);
+//  4. who confirmed a sign-up in Klaviyo (people.ts, W107). Last, so that Klaviyo has been told of every "no" said here first,
+//     and so that a read it won't answer holds up nothing.
 // No key (KLAVIYO_PRIVATE_KEY), or migration 054 not in: nothing is asked, sent or written, and it answers which is missing.
 // An answer that nothing else would get past either (no answer, too many calls, the key refused) ends the run there.
 import 'server-only'
 import type { Db } from '@/server/db'
 import type { KlaviyoClient } from '@/server/klaviyo/client'
 import { queueOrders } from './orders'
-import { readUnsubscribes, tellConsents } from './people'
+import { readConfirmed, readUnsubscribes, tellConsents } from './people'
 import { clearSignUps, sendOwed } from './queue'
 import { klaviyoTables, type Budget, type Failure } from './shared'
 
@@ -31,13 +33,15 @@ export type KlaviyoRun =
       sent: number
       skipped: number
       givenUp: number
+      /** Customers whose news was turned on here by a sign-up they confirmed in Klaviyo (W107). */
+      confirmed: number
       failed: Failure[]
     }
 
 export async function runKlaviyo(db: Db, { client, requestId, deadline = Date.now() + KLAVIYO_RUN_BUDGET_MS }: { client: KlaviyoClient | null; requestId: string; deadline?: number }): Promise<KlaviyoRun> {
   if (!client) return { ran: false, missing: 'KLAVIYO_PRIVATE_KEY' }
   if (!(await klaviyoTables(db))) return { ran: false, missing: 'migration 054' }
-  const done = { ran: true as const, left: 0, told: 0, queued: 0, sent: 0, skipped: 0, givenUp: 0, failed: [] as Failure[] }
+  const done = { ran: true as const, left: 0, told: 0, queued: 0, sent: 0, skipped: 0, givenUp: 0, confirmed: 0, failed: [] as Failure[] }
   await clearSignUps(db)
   done.queued = await queueOrders(db)
   const budget: Budget = { left: KLAVIYO_RUN_LIMIT, deadline }
@@ -54,5 +58,12 @@ export async function runKlaviyo(db: Db, { client, requestId, deadline = Date.no
   if (consents.stopped) return done
 
   const owed = await sendOwed(db, client, budget)
-  return { ...done, sent: owed.sent, skipped: owed.skipped, givenUp: owed.givenUp, failed: [...done.failed, ...owed.failed] }
+  Object.assign(done, { sent: owed.sent, skipped: owed.skipped, givenUp: owed.givenUp })
+  done.failed.push(...owed.failed)
+  if (Date.now() > deadline) return done
+
+  const confirmed = await readConfirmed(db, client, requestId)
+  done.confirmed = confirmed.confirmed
+  done.failed.push(...confirmed.failed)
+  return done
 }

@@ -15,11 +15,18 @@
 // plan. `unsubscribes_read_to` moves on only after a whole read, and each read starts a little before it. One made before
 // we last told Klaviyo they want news is no answer to that, so a tick made again afterwards stands. A bounce changes
 // nothing. The birthday treat is its own consent and stays.
+//
+// And a sign-up confirmed in Klaviyo (W107; Wayne, 16 Dec 2026) turns Email news and offers on here, with an audit row:
+// somebody who typed their address in the footer and pressed the link in Klaviyo's email has said they want news, so their
+// account says so too. Signing up alone changes nothing, and neither does being put on the list by staff. It only ever turns
+// that one consent on. Each run reads everybody who joined the list in the last 30 days, so one who opens their account after
+// confirming is ticked as well, and nothing has to remember how far it read. Reading the same confirmation again never undoes
+// a later "no": see SAID_NO_SQL.
 import 'server-only'
 import type { Db } from '@/server/db'
 import { audit } from '@/server/audit'
-import type { KlaviyoAnswer, KlaviyoClient, KlaviyoRefusal, KlaviyoUnsubscribe } from '@/server/klaviyo/client'
-import { CLAIM, MADE_UP_ADDRESS, mayGoOn, plain, waitMinutes, type Budget, type Failure } from './shared'
+import type { KlaviyoAnswer, KlaviyoClient, KlaviyoPerson, KlaviyoRefusal } from '@/server/klaviyo/client'
+import { CLAIM, isMadeUp, MADE_UP_ADDRESS, mayGoOn, plain, waitMinutes, type Budget, type Failure } from './shared'
 
 /** Where they signed up, as Klaviyo shows it on the profile. */
 const SOURCE = 'Website account'
@@ -155,7 +162,18 @@ const LOCK_SQL = 'SELECT marketing_consent AS news FROM customers WHERE id = $1:
 const LEFT_SQL = 'UPDATE klaviyo_people SET subscribed = false WHERE customer_id = $1::uuid AND email = $2::text AND subscribed AND told_at < $3::timestamptz RETURNING customer_id'
 const NEWS_OFF_SQL = 'UPDATE customers SET marketing_consent = false WHERE id = $1::uuid'
 
-async function turnOff(db: Db, left: KlaviyoUnsubscribe, requestId: string): Promise<number> {
+/** The audit row for news turned on or off here by what they did in Klaviyo. */
+const saidInKlaviyo = (customerId: string, requestId: string, said: { how: 'unsubscribed'; marketingConsent: false } | { how: 'confirmed'; marketingConsent: true }) => ({
+  actorType: 'system' as const,
+  actorId: null,
+  action: 'customer.marketing_consent',
+  entityType: 'customer',
+  entityId: customerId,
+  requestId,
+  details: { channel: 'klaviyo', ...said },
+})
+
+async function turnOff(db: Db, left: KlaviyoPerson, requestId: string): Promise<number> {
   const email = plain(left.email)
   let off = 0
   for (const { customer_id: customerId } of await db.query<{ customer_id: string }>(WHO_SQL, [email, left.at])) {
@@ -165,15 +183,7 @@ async function turnOff(db: Db, left: KlaviyoUnsubscribe, requestId: string): Pro
       const [person] = await tx.query(LEFT_SQL, [customerId, email, left.at])
       if (!person || !customer.news) return 0
       await tx.query(NEWS_OFF_SQL, [customerId])
-      await audit.record(tx, {
-        actorType: 'system',
-        actorId: null,
-        action: 'customer.marketing_consent',
-        entityType: 'customer',
-        entityId: customerId,
-        requestId,
-        details: { channel: 'klaviyo', how: 'unsubscribed', marketingConsent: false },
-      })
+      await audit.record(tx, saidInKlaviyo(customerId, requestId, { how: 'unsubscribed', marketingConsent: false }))
       return 1
     })
   }
@@ -190,4 +200,51 @@ export async function readUnsubscribes(db: Db, client: KlaviyoClient, requestId:
   for (const one of answer.data) left += await turnOff(db, one, requestId)
   await db.query(READ_TO_SQL, [from.started])
   return { left, failed: [], stopped: false }
+}
+
+// --- A sign-up confirmed in Klaviyo (W107)
+
+/** How far back each read of who joined the list goes. */
+const CONFIRMED_WITHIN_DAYS = 30
+const TO_TICK_SQL = 'SELECT id, lower(btrim(email)) AS email FROM customers WHERE lower(btrim(email)) = ANY ($1::text[]) AND closed_at IS NULL AND marketing_consent IS NOT TRUE ORDER BY id'
+const STILL_TO_TICK_SQL = 'SELECT id FROM customers WHERE id = $1::uuid AND lower(btrim(email)) = $2::text AND closed_at IS NULL AND marketing_consent IS NOT TRUE FOR UPDATE'
+/**
+ * Asked under the customer's lock: whether their news being off is an answer given since they confirmed. It is when
+ *  - Klaviyo was last told they want news, so it was turned off here since, and Klaviyo is still to hear of it;
+ *  - Klaviyo was told of them after they confirmed, and told no;
+ *  - a "no" of theirs is on record since they confirmed.
+ * A change of address Klaviyo is still to be told of waits for that too, or the old address would never be taken off.
+ */
+const SAID_NO_SQL = `
+SELECT EXISTS (SELECT 1 FROM klaviyo_people p WHERE p.customer_id = $1::uuid AND (p.subscribed OR p.told_at >= $3::timestamptz OR p.email <> $2::text))
+    OR EXISTS (SELECT 1 FROM audit_log a WHERE a.action = 'customer.marketing_consent' AND a.entity_type = 'customer' AND a.entity_id = $1::uuid::text
+                  AND a.details ->> 'marketingConsent' = 'false' AND a.at >= $3::timestamptz) AS since`
+const NEWS_ON_SQL = 'UPDATE customers SET marketing_consent = true WHERE id = $1::uuid'
+/** Klaviyo knows already, so the run doesn't tell it (it would ask them to confirm again), and an unsubscribe from now on counts. */
+const KNOWS_SQL = `
+INSERT INTO klaviyo_people (customer_id, email, subscribed, told_at) VALUES ($1::uuid, $2::text, true, $3::timestamptz)
+ON CONFLICT (customer_id) DO UPDATE SET subscribed = true, told_at = EXCLUDED.told_at`
+
+/** Reads who confirmed a sign-up in Klaviyo in the last 30 days, and turns their news on here, where they have an open account and haven't said no since. */
+export async function readConfirmed(db: Db, client: KlaviyoClient, requestId: string): Promise<{ confirmed: number; failed: Failure[] }> {
+  const since = new Date(Date.now() - CONFIRMED_WITHIN_DAYS * 24 * 60 * 60_000).toISOString().replace(/\.\d+Z$/, 'Z')
+  const answer = await client.confirmedSince(since)
+  if (!answer.ok) return { confirmed: 0, failed: [{ what: 'confirmed', error: answer.error }] }
+  const when = new Map(answer.data.filter((one) => !isMadeUp(one.email)).map((one) => [plain(one.email), one.at]))
+  if (when.size === 0) return { confirmed: 0, failed: [] }
+  let confirmed = 0
+  for (const { id, email } of await db.query<{ id: string; email: string }>(TO_TICK_SQL, [[...when.keys()]])) {
+    const at = when.get(email)
+    if (at === undefined) continue
+    confirmed += await db.transaction(async (tx) => {
+      if (!(await tx.query(STILL_TO_TICK_SQL, [id, email]))[0]) return 0
+      const [no] = await tx.query<{ since: boolean }>(SAID_NO_SQL, [id, email, at])
+      if (no?.since !== false) return 0
+      await tx.query(NEWS_ON_SQL, [id])
+      await tx.query(KNOWS_SQL, [id, email, at])
+      await audit.record(tx, saidInKlaviyo(id, requestId, { how: 'confirmed', marketingConsent: true }))
+      return 1
+    })
+  }
+  return { confirmed, failed: [] }
 }

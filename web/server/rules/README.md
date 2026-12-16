@@ -6515,9 +6515,15 @@ money knows of Klaviyo. In order:
    the list, double opt-in. Off: no marketing at all. The birthday treat with a date of birth: `Birthday` and `Birthday treat` on the profile.
 3. **What `klaviyo_outbox` owes** (`queue.ts`): footer sign-ups, closed accounts, orders, each row claimed first, tried again 5 minutes
    later, doubling. A sign-up or an order is given up after 7 days; a closed account's removal never is.
+4. **A sign-up confirmed in Klaviyo** (W107, `people.ts`) turns `customers.marketing_consent` on in the open account with that address
+   (any capitals), with an audit row (`customer.marketing_consent`, `channel: 'klaviyo'`, `how: 'confirmed'`). It reads who joined the club's
+   list in the last 30 days, and counts only those Klaviyo says are subscribed by double opt-in and haven't left since: not somebody
+   who is still to confirm, nor one staff added or imported. It never turns anything off, and never touches the birthday treat. A "no"
+   since they confirmed stands: an audit row that says so, Klaviyo told no after it, or Klaviyo still to be told. Klaviyo isn't told it back.
 
 **The footer's sign-up** (`newsletter.ts`, `POST /api/v1/shop/newsletter`): kept, then sent at once with 5 seconds to answer; Klaviyo away, the
-run sends it. Five a London day for an address. It is no customer's consent, and an account's own tick isn't changed by it.
+run sends it. Five a London day for an address. Signing up changes no account's tick (anyone can type anyone's address);
+confirming it does (4 above).
 
 **A closed account** (`closed.ts`): the close writes every address down in its own transaction (`customer/close.ts`); the run
 unsubscribes and suppresses each, then 15 minutes later asks Klaviyo to delete the profile, and clears the addresses.
