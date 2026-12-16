@@ -184,9 +184,12 @@ export function klaviyoClient(options: { apiKey: string; fetch?: typeof fetch; t
     requestDeletion: (email) => post('data-privacy-deletion-jobs', 'data-privacy-deletion-job', { profile: { data: { type: 'profile', attributes: { email } } } }),
     async unsubscribesSince(since) {
       const last = new Map<string, KlaviyoUnsubscribe>()
+      const marketing = 'subscriptions.email.marketing'
       for (const where of ['suppression', 'list_suppressions'] as const) {
-        const field = `subscriptions.email.marketing.${where}.timestamp`
-        const answer = await profiles(`greater-or-equal(${field},${since})`, field)
+        const field = `${marketing}.${where}.timestamp`
+        const recent = `greater-or-equal(${field},${since})`
+        // Klaviyo answers about a list's own only when the list is named ("You must specify a list id.": the first run on live).
+        const answer = await profiles(where === 'suppression' ? recent : `and(equals(${marketing}.list_suppressions.list_id,"${KLAVIYO_LIST}"),${recent})`, field)
         if (!answer.ok) return answer
         for (const profile of answer.data) {
           const left = lastLeft(profile, Date.parse(since))

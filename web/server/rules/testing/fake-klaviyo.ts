@@ -144,10 +144,14 @@ export class FakeKlaviyo {
       const found = this.profiles.has(String(one[1]).toLowerCase())
       return Response.json({ data: found ? [{ type: 'profile', id: '1', attributes: { email: one[1] } }] : [], links: { next: null } })
     }
-    const since = /^greater-or-equal\(subscriptions\.email\.marketing\.(suppression|list_suppressions)\.timestamp,([^)]+)\)$/.exec(filter)
+    const everything = /^greater-or-equal\(subscriptions\.email\.marketing\.suppression\.timestamp,([^)]+)\)$/.exec(filter)
+    const oneList = /^and\(equals\(subscriptions\.email\.marketing\.list_suppressions\.list_id,"([^"]+)"\),greater-or-equal\(subscriptions\.email\.marketing\.list_suppressions\.timestamp,([^)]+)\)\)$/.exec(filter)
+    // As the real Klaviyo answered on live, 16 Dec 2026: a list's suppressions are asked of one list at a time.
+    if (!oneList && filter.includes('list_suppressions')) return refusal(400, 'You must specify a list id.')
+    const since = oneList?.[2] ?? everything?.[1]
     if (!since || url.searchParams.get('additional-fields[profile]') !== 'subscriptions') return refusal(400, `Not a filter: ${filter}`)
-    const inList = since[1] === 'list_suppressions'
-    const matching = [...this.profiles].filter(([, profile]) => profile.unsubscribes.some((left) => (left.list !== null) === inList && Date.parse(left.timestamp) >= Date.parse(String(since[2]))))
+    const asked = oneList?.[1] ?? null
+    const matching = [...this.profiles].filter(([, profile]) => profile.unsubscribes.some((left) => left.list === asked && Date.parse(left.timestamp) >= Date.parse(since)))
     const from = Number(url.searchParams.get('page[cursor]') ?? 0)
     const next = new URL(url)
     next.searchParams.set('page[cursor]', String(from + this.pageSize))
