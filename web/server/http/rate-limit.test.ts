@@ -84,7 +84,8 @@ describe('the checkout limit (CHECKOUT_LIMITER)', () => {
   // Brief W92i2 (the batch 3 review's S2): the account's card presses and its payment of a failed renewal.
   it("W92i2 (S2): what it counts is this list, each under its own name, so each has its own 10 a minute: a card-save asked for, a card saved and a failed renewal paid never use up each other's presses, nor the checkout's", async () => {
     // W92j: Change email's check and its sync, each its own count, after the five there were. W92lmn: then each change a
-    // customer makes to a booking of theirs. W92o: then closing an account, its code, and the copy of their data.
+    // customer makes to a booking of theirs. W92o: then closing an account, its code, and the copy of their data. W102:
+    // then the Contact page's form.
     expect(CHECKOUT_COUNTS).toEqual([
       'orders',
       'email',
@@ -100,6 +101,7 @@ describe('the checkout limit (CHECKOUT_LIMITER)', () => {
       'close_code',
       'close_account',
       'data_export',
+      'contact',
     ])
     const keys: string[] = []
     // The save's count is past its limit, and no other.
@@ -122,8 +124,9 @@ describe('the checkout limit (CHECKOUT_LIMITER)', () => {
       'close_code:203.0.113.9',
       'close_account:203.0.113.9',
       'data_export:203.0.113.9',
+      'contact:203.0.113.9',
     ])
-    expect(allowed).toEqual([true, true, true, false, true, true, true, true, true, true, true, true, true, true])
+    expect(allowed).toEqual([true, true, true, false, true, true, true, true, true, true, true, true, true, true, true])
   })
 
   // Brief W92j: the checkout's own email check (`email:`) and the account's (`email_check:`) are counted apart, so a

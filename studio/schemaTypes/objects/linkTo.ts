@@ -1,6 +1,6 @@
 import { defineField, defineType } from 'sanity'
 import { LinkIcon } from '@sanity/icons'
-import { checkLinkPart, checkSectionLink, LINK_SCHEMES, type LinkTo, type PageModuleValue } from '../../lib/checks'
+import { checkLinkPart, checkSectionLink, CONTACT_SUBJECT_CHOICES, goesToContactPage, LINK_SCHEMES, type LinkTo, type PageModuleValue } from '../../lib/checks'
 
 const linkOf = (parent: unknown): LinkTo | undefined => parent as LinkTo | undefined
 
@@ -12,6 +12,8 @@ const linkOf = (parent: unknown): LinkTo | undefined => parent as LinkTo | undef
  * Nor have the events list (/events) and the blog (/blog): W95. W95b: a blog post (/blog/[slug]) is picked as an event is.
  * W80 (WQ83): "A section on this page" goes to the module of the same page that has that Section ID, and the page
  * scrolls there. It is checked against the page's own modules, so it only works for a link on a page built from them.
+ * W102: a link to the Contact page can pick the subject its form opens with; on any other link the field isn't shown, and
+ * the site reads nothing from it.
  */
 export const linkTo = defineType({
   name: 'linkTo',
@@ -48,6 +50,14 @@ export const linkTo = defineType({
       description: 'Hidden on the site until the page is published',
       hidden: ({ parent }) => linkOf(parent)?.destination !== 'page',
       validation: (rule) => rule.custom((value, context) => checkLinkPart('page', value, linkOf(context.parent))),
+    }),
+    defineField({
+      name: 'contactSubject',
+      title: 'Contact Form Subject',
+      type: 'string',
+      description: 'Optional. The Contact page opens with this subject already chosen in its form',
+      options: { list: CONTACT_SUBJECT_CHOICES },
+      hidden: ({ parent }) => !goesToContactPage(linkOf(parent)),
     }),
     defineField({
       name: 'event',

@@ -8,6 +8,7 @@
 // `email` on the email check, so a token from one can't be spent on the other) and for one of the site's own pages
 // (`hostname`: the preview host, `localhost` off the Worker, and the hosts in TURNSTILE_HOSTNAMES, where the live domain
 // goes at go-live).
+// W102: `contact`, the Contact page's form.
 import 'server-only'
 
 export const TURNSTILE_HEADER = 'turnstile-token'
@@ -15,7 +16,7 @@ export const TURNSTILE_HEADER = 'turnstile-token'
 const SITEVERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify'
 
 /** The widget's `action` for each check: the page gives its widget the same name (W90b). */
-export type TurnstileAction = 'pay' | 'email'
+export type TurnstileAction = 'pay' | 'email' | 'contact'
 
 /** The preview's host (web/CLAUDE.md), always accepted while it is the site's address. */
 export const PREVIEW_HOST = 'paddock.paddock-55d.workers.dev'

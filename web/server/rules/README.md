@@ -6359,3 +6359,27 @@ a gift card spent, credit places, a part refund), `customer/membership-payments.
 paying part), `customer/booking-changes-add.test.ts` (a change paid online in parts), `lib/confirmation/confirmation.test.ts` and
 `lib/account/membership-payments.test.ts` (the words), and the stories `components/checkout/Receipt.stories.tsx` and
 `components/account/MembershipReceipt.stories.tsx`.
+
+## The Contact page's messages (W102, migration 051)
+
+`POST /api/v1/shop/contact`, public and with a press key. In order: the limit on the caller's address (`CHECKOUT_LIMITER`, counted
+as `contact`), Turnstile (the widget's action is `contact`, so a token made for another form is refused), then
+`contact/messages.ts`. One transaction saves the message (`contact_messages`) and owes its two emails, so a message its sender is
+told was sent is one the club has; the emails are sent straight after and by the 5-minute schedule, and one given up is on the
+staff stuck list. Any refusal reads the same on the page: "Sorry, your message didn't send" and the club's email address.
+
+**The limit on an email address** is five messages a London day, as a guest's waiver email has, whatever capitals it is typed with:
+anyone can type anyone's address, and each message emails that address. Presses for one address wait for each other (an advisory
+lock), so six at once save five. There is no ten-minute wait between two: a second message is usually what they forgot.
+
+**The emails.** `contact_message` goes to Site Settings' Email as Sanity had it when Send was pressed (`contact/club-email.ts`; with
+none there, to `EMAIL_REPLY_TO`), with the sender as its reply-to and every field in it. `contact_message_received` goes to the
+sender: that it arrived, and the subject they chose from the form's seven (`lib/contact/subjects.ts`). It never holds a word they
+typed, so the form can't be used to send somebody else a message.
+
+**Kept 12 months.** `purge_contact_messages()` runs nightly at 03:35 UTC as the database's own user and deletes older messages with
+their two outbox rows. The Worker's role can read and add a message, never change or delete one. Closing an account doesn't reach
+them: a message belongs to an email address, not to a customer.
+
+Tests: `contact/messages.test.ts`, `testing/migration-051.test.ts`, `lib/contact/*.test.ts` and the stories
+`components/modules/content/ContactForm.stories.tsx`.

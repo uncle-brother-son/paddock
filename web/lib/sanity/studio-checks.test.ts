@@ -369,6 +369,8 @@ describe('W73b: HeroMedia is a module of a page', () => {
       'memberships',
       'sessionPasses',
       'upcomingEvents',
+      // W102
+      'contactForm',
       // W95
       'articleHeader',
       'articleCopy',

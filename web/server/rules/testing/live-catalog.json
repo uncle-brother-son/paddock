@@ -965,6 +965,75 @@
    ]
   },
   {
+   "name": "contact_messages",
+   "columns": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "notNull": true,
+     "default": "gen_random_uuid()",
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "name",
+     "type": "text",
+     "notNull": true,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "email",
+     "type": "text",
+     "notNull": true,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "mobile",
+     "type": "text",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "subject",
+     "type": "text",
+     "notNull": true,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "order_number",
+     "type": "text",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "message",
+     "type": "text",
+     "notNull": true,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "created_at",
+     "type": "timestamp with time zone",
+     "notNull": true,
+     "default": "now()",
+     "generated": "",
+     "identity": ""
+    }
+   ]
+  },
+  {
    "name": "customer_memberships",
    "columns": [
     {
@@ -5098,6 +5167,12 @@
    "definition": "PRIMARY KEY (closed_on)"
   },
   {
+   "table": "contact_messages",
+   "name": "contact_messages_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (id)"
+  },
+  {
    "table": "customer_memberships",
    "name": "customer_memberships_addon_credits_remaining_check",
    "type": "c",
@@ -5233,7 +5308,7 @@
    "table": "email_outbox",
    "name": "email_outbox_kind_check",
    "type": "c",
-   "definition": "CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text, 'booking_moved'::text, 'guest_booking_moved'::text, 'booking_confirmed'::text, 'account_close_code'::text, 'account_closed'::text, 'data_export'::text, 'booking_reminder'::text, 'guest_booking_reminder'::text, 'event_moved'::text, 'guest_event_moved'::text, 'booking_guest_removed'::text, 'event_places_removed'::text])))"
+   "definition": "CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text, 'booking_moved'::text, 'guest_booking_moved'::text, 'booking_confirmed'::text, 'account_close_code'::text, 'account_closed'::text, 'data_export'::text, 'booking_reminder'::text, 'guest_booking_reminder'::text, 'event_moved'::text, 'guest_event_moved'::text, 'booking_guest_removed'::text, 'event_places_removed'::text, 'contact_message'::text, 'contact_message_received'::text])))"
   },
   {
    "table": "email_outbox",
@@ -6785,6 +6860,11 @@
    "name": "purge_api_idempotency",
    "identity": "",
    "definition": "CREATE OR REPLACE FUNCTION public.purge_api_idempotency()\n RETURNS integer\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'public'\nAS $function$\nDECLARE n integer;\nBEGIN\n  DELETE FROM api_idempotency WHERE created_at < now() - interval '7 days';\n  GET DIAGNOSTICS n = ROW_COUNT;\n  RETURN n;\nEND $function$\n"
+  },
+  {
+   "name": "purge_contact_messages",
+   "identity": "",
+   "definition": "CREATE OR REPLACE FUNCTION public.purge_contact_messages()\n RETURNS integer\n LANGUAGE plpgsql\n SET search_path TO ''\nAS $function$\nDECLARE n integer;\nBEGIN\n  WITH old AS (\n    DELETE FROM public.contact_messages WHERE created_at < now() - interval '12 months' RETURNING id\n  ), emails AS (\n    DELETE FROM public.email_outbox o USING old WHERE o.subject_id = old.id AND o.kind IN ('contact_message', 'contact_message_received')\n  )\n  SELECT count(*) INTO n FROM old;\n  RETURN n;\nEND\n$function$\n"
   },
   {
    "name": "quote_booking",

@@ -1,4 +1,4 @@
-import type { KeyboardEvent } from 'react'
+import { useId, type KeyboardEvent, type Ref } from 'react'
 
 import { Icon } from '@/components/brand/Icon'
 
@@ -13,6 +13,14 @@ type SelectProps = {
   options: readonly SelectOption[]
   onValue: (value: string) => void
   disabled?: boolean
+  /**
+   * W102: what is wrong with the choice, in words, or null for nothing: given at all, the list can be wrong, and has a
+   * place under it for the words. Left out, it is a list with nothing to go wrong (the account's menu).
+   */
+  error?: string | null
+  /** W102: a screen reader is told a choice has to be made. */
+  required?: boolean
+  ref?: Ref<HTMLSelectElement>
   name?: string
   autoComplete?: string
   /** W92z2: a key pressed on the list, and the focus leaving it (the account's menu waits for Enter after a key). */
@@ -33,20 +41,29 @@ type SelectProps = {
  * The control drawn is a real <select> lying unseen over it, as the Shop's ALL and SORT have (ShopSelect): a press
  * opens the browser's own list, on a phone its own picker, and the keyboard works as on any select. Figma draws it
  * no focus state, so it gets the keyboard's ring, round what is seen (`has-keyboard-focus`, app/globals.css).
+ *
+ * W102: nor does Figma draw it wrong. Wayne (15 Dec): as the fields are (./Field.tsx): Surface/Card Error, with the
+ * message beneath in Copy 12 and Text/Error, 8px under it and 16px in, tied to the list and read out as it comes.
  */
-export function Select({ label, value, options, onValue, disabled = false, name, autoComplete, onKeyDown, onBlur, className }: SelectProps) {
+export function Select({ label, value, options, onValue, disabled = false, error, required = false, ref, name, autoComplete, onKeyDown, onBlur, className }: SelectProps) {
+  const errorId = `${useId()}-error`
   const chosen = options.find((option) => option.value === value)
-  return (
-    <div data-select="" className={`rounded-s bg-surface-primary ${className ?? ''}`}>
+  const fill = disabled ? 'bg-surface-card-disabled text-text-muted-primary' : error ? 'bg-surface-card-error text-text-primary' : 'bg-surface-card text-text-primary hover:bg-surface-card-selected'
+  const list = (
+    <div data-select="" className={`rounded-s bg-surface-primary ${error === undefined ? (className ?? '') : ''}`}>
       <div
-        className={`relative flex h-[calc(1cap_+_var(--spacing-32))] items-center rounded-s py-6 pr-6 pl-16 text-copy-14 [text-box-trim:none] transition-colors duration-long ease-smooth has-keyboard-focus:outline-2 has-keyboard-focus:outline-offset-2 has-keyboard-focus:outline-text-primary ${disabled ? 'bg-surface-card-disabled text-text-muted-primary' : 'bg-surface-card text-text-primary hover:bg-surface-card-selected'}`}
+        className={`relative flex h-[calc(1cap_+_var(--spacing-32))] items-center rounded-s py-6 pr-6 pl-16 text-copy-14 [text-box-trim:none] transition-colors duration-long ease-smooth has-keyboard-focus:outline-2 has-keyboard-focus:outline-offset-2 has-keyboard-focus:outline-text-primary ${fill}`}
       >
         <span className="min-w-0 flex-1 overflow-x-clip text-copy-14 text-ellipsis whitespace-nowrap">{chosen ? chosen.label : label}</span>
         <span className="flex aspect-square h-full shrink-0 items-center justify-center rounded-s bg-surface-card">
           <Icon name="chevron" />
         </span>
         <select
+          ref={ref}
           aria-label={label}
+          {...(required ? { required } : {})}
+          {...(error === undefined ? {} : { 'aria-invalid': error !== null })}
+          {...(error ? { 'aria-describedby': errorId } : {})}
           value={value}
           disabled={disabled}
           {...(name ? { name } : {})}
@@ -69,6 +86,19 @@ export function Select({ label, value, options, onValue, disabled = false, name,
             </option>
           ))}
         </select>
+      </div>
+    </div>
+  )
+  if (error === undefined) return list
+  return (
+    <div data-field="" className={`flex flex-col ${error ? 'pb-4' : ''} ${className ?? ''}`}>
+      {list}
+      <div aria-live="polite">
+        {error ? (
+          <p id={errorId} data-field-error="" className="mt-8 px-16 text-copy-12 text-text-error">
+            {error}
+          </p>
+        ) : null}
       </div>
     </div>
   )

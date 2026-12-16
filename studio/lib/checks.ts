@@ -1,5 +1,6 @@
 // What the Studio refuses, as plain functions: each answers true, or the words an editor sees. No Sanity import here,
 // so web/lib/sanity/studio-checks.test.ts can test them (the website's build has no Studio packages).
+import { CONTACT_PAGE_ID, CONTACT_SUBJECTS } from '../../web/lib/contact/subjects'
 import { HEALTH_AND_SAFETY_SLUG } from '../../web/lib/info/health-and-safety'
 import { DEFAULT_SECTION_IDS, SECTION_ID_PATTERN } from '../../web/lib/modules/section'
 import { slugProblem, type SlugPlace } from '../../web/lib/routes/reserved-slugs'
@@ -88,6 +89,12 @@ export type LinkTo = { destination?: string; page?: { _ref?: string }; event?: {
  * refused (`string.url.scheme-not-allowed`).
  */
 export const LINK_SCHEMES = ['https', 'http', 'mailto', 'tel']
+
+/** W102: the contact form's subjects, as the Studio lists them on a link to the Contact page. */
+export const CONTACT_SUBJECT_CHOICES = CONTACT_SUBJECTS.map(({ id, label }) => ({ title: label, value: id }))
+
+/** W102: whether a link goes to the Contact page: only then can it pick the form's subject. */
+export const goesToContactPage = (link: LinkTo | undefined): boolean => link?.destination === 'page' && link.page?._ref === CONTACT_PAGE_ID
 
 /** A link that has to go somewhere. */
 export function checkLinkSet(link: LinkTo | undefined): Verdict {

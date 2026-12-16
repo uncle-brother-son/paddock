@@ -27,6 +27,7 @@ import { articleImage } from './objects/articleImage'
 import { articleImagePair } from './objects/articleImagePair'
 import { articleImageSplit, splitSide } from './objects/articleImageSplit'
 import { backgroundScroll } from './objects/backgroundScroll'
+import { contactForm } from './objects/contactForm'
 import { facilities, facilityRow } from './objects/facilities'
 import { featuredCard, featureGallery } from './objects/featureGallery'
 import { galleryCarousel } from './objects/galleryCarousel'
@@ -127,4 +128,6 @@ export const schemaTypes = [
   // 05 Modules > Content, W100
   featuredCard,
   featureGallery,
+  // W102: the Contact page's form
+  contactForm,
 ]

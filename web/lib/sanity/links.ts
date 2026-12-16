@@ -1,3 +1,4 @@
+import { CONTACT_SUBJECT_PARAM, contactSubjectFrom } from '@/lib/contact/subjects'
 import { sectionAddress } from '@/lib/modules/section'
 
 import type { Link } from './schemas'
@@ -23,7 +24,9 @@ export const isBookAddress = (href: string): boolean => href === BOOK_ADDRESS ||
 /**
  * The address a link goes to, or null for a link the site hides: its page, event or blog post isn't published (WQ24). W80
  * (WQ83): a link to a section of the page it is on is `#` and the section's id ("#memberships"), which
- * components/ui/SiteLink.tsx scrolls to; one whose id is not an id is hidden.
+ * components/ui/SiteLink.tsx scrolls to; one whose id is not an id is hidden. W102: a link to the Contact page with a
+ * subject picked carries it ("/contact?subject=exclusive-hire"), and its form opens on that subject; one the form doesn't
+ * have is left off.
  */
 export function linkHref(link: Link): string | null {
   switch (link.destination) {
@@ -49,7 +52,8 @@ export function linkHref(link: Link): string | null {
       if (linked.type === 'event') return `/events/${linked.slug}`
       if (linked.type === 'blogPost') return `${BLOG_ADDRESS}/${linked.slug}`
       if (linked.type === 'infoPage') return `/info/${linked.slug}`
-      return linked.isHome ? '/' : `/${linked.slug}`
+      const subject = link.destination === 'page' ? contactSubjectFrom(link.subject) : null
+      return `${linked.isHome ? '/' : `/${linked.slug}`}${subject ? `?${CONTACT_SUBJECT_PARAM}=${subject}` : ''}`
     }
   }
 }

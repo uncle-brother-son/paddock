@@ -382,8 +382,8 @@ describe('N-emails 5 (events): the desk takes some of a booking’s places off, 
 })
 
 describe('N-emails 5: the two kinds', () => {
-  it('are the last two the outbox names, in migration 050’s order, each with its words for the stuck list', () => {
-    expect(EMAIL_KINDS.slice(-2)).toEqual(['booking_guest_removed', 'event_places_removed'])
+  it('are the twenty-third and twenty-fourth the outbox names, in migration 050’s order, each with its words for the stuck list', () => {
+    expect(EMAIL_KINDS.slice(22, 24)).toEqual(['booking_guest_removed', 'event_places_removed'])
     expect([EMAIL_KIND_WORDS['booking_guest_removed' as keyof typeof EMAIL_KIND_WORDS], EMAIL_KIND_WORDS['event_places_removed' as keyof typeof EMAIL_KIND_WORDS]]).toEqual([
       'the customer’s guest taken off email',
       'the customer’s event places taken off email',

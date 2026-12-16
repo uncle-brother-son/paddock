@@ -115,6 +115,29 @@ export const Disabled: Story = {
   },
 }
 
+/**
+ * Not in Figma (brief W102; Wayne, 15 Dec: as the fields are): nothing chosen where a choice is needed. Surface/Card
+ * Error, also under a mouse (drawn here as under one), and the words beneath in Copy 12 and Text/Error, 8px under it and
+ * 16px in, tied to the list. The fields' own error is Field.stories.tsx's.
+ */
+export const Wrong: Story = {
+  name: 'State=error',
+  args: { error: 'Please choose a subject.', required: true },
+  globals: { pseudo: 'hover' },
+  play: async ({ canvasElement }) => {
+    await document.fonts.ready
+    for (const row of rows(canvasElement)) {
+      await expect(getComputedStyle(row).backgroundColor).toBe(painted(row, 'bg-surface-card-error'))
+      const select = row.querySelector('select')!
+      await expect([select.getAttribute('aria-invalid'), select.required]).toEqual(['true', true])
+      await expect(select).toHaveAccessibleDescription('Please choose a subject.')
+      const words = row.closest('[data-field]')!.querySelector('[data-field-error]') as HTMLElement
+      await expect([getComputedStyle(words).color, getComputedStyle(words).fontSize]).toEqual([painted(row, 'text-text-error', 'color'), '12px'])
+      await expect([Math.round(words.getBoundingClientRect().top - row.getBoundingClientRect().bottom), getComputedStyle(words).paddingLeft]).toEqual([8, '16px'])
+    }
+  },
+}
+
 /** Choosing: the browser's own list, by the keyboard or a press; the words drawn are those of the choice made. */
 export const Choosing: Story = {
   play: async ({ canvasElement, args }) => {

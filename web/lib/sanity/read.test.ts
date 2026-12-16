@@ -123,6 +123,8 @@ describe('W72a: galleries and categories', () => {
       'serviceTypePictures',
       'sessionPassCards',
       'shopSettings',
+      // W102: an Email and a Maps Link (briefs/W102-logs/tools/gen-page-samples.mjs).
+      'siteSettings',
     ])
     // W90c2: W90c's read of its own for a guest's waiver page is gone: the info page's read carries the waiver's date.
     expect(Object.keys(reads)).not.toContain('waiverPage')
@@ -414,7 +416,7 @@ describe('W73b: HeroMedia module', () => {
       expect(query).not.toContain('"hero":')
       expect(query).not.toContain('hero.media')
       expect(query).toContain(
-        'modules[_type in ["heroMedia", "upcomingEvents", "pageHeader", "galleryCarousel", "accordionList", "textMediaSticky", "textBlock", "sectionSpacer", "memberships", "sessionPasses", "galleryScroll", "textMediaSmoothie", "articleHeader", "articleCopy", "articleImage", "articleImagePair", "articleImageSplit", "facilities", "addOnFeature", "backgroundScroll", "featureGallery"]]',
+        'modules[_type in ["heroMedia", "upcomingEvents", "pageHeader", "galleryCarousel", "accordionList", "textMediaSticky", "textBlock", "sectionSpacer", "memberships", "sessionPasses", "galleryScroll", "textMediaSmoothie", "articleHeader", "articleCopy", "articleImage", "articleImagePair", "articleImageSplit", "facilities", "addOnFeature", "backgroundScroll", "featureGallery", "contactForm"]]',
       )
       // W83: the module's old name (`hero`, before W79) is no longer read: no document holds it.
       expect(query).toContain('"type": _type,')

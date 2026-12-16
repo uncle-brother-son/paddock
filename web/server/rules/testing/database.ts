@@ -51,6 +51,8 @@ export const WORKER_ROLE_SQL = `
   -- W92p: and 049 no UPDATE on the addresses that asked for no reminders. W92z2: 050 gives the DELETE 049 held back
   -- (ticking Booking reminders back on clears an opt-out), so it stays.
   DO $$ BEGIN IF to_regclass('public.reminder_opt_outs') IS NOT NULL THEN REVOKE UPDATE ON public.reminder_opt_outs FROM paddock_worker; END IF; END $$;
+  -- W102: and 051 neither on the contact form's messages.
+  DO $$ BEGIN IF to_regclass('public.contact_messages') IS NOT NULL THEN REVOKE UPDATE, DELETE ON public.contact_messages FROM paddock_worker; END IF; END $$;
 `
 
 /**

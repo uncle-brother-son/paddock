@@ -52,8 +52,11 @@ export const CHECKOUT_LIMITER_BINDING = 'CHECKOUT_LIMITER'
  * `close_account` (POST customer/close: a guess at that code each press) and `data_export` (POST customer/export). Each has
  * a closer limit of its own in the database as well (one code a minute and five an hour, five wrong tries a code, one copy
  * an hour), for one customer whatever address they ask from.
+ *
+ * W102: the Contact page's form (`contact`, POST shop/contact), beside Turnstile and the form's own limit on the email
+ * address given (server/rules/contact/messages.ts).
  */
-export const CHECKOUT_COUNTS = ['orders', 'email', 'card_setup', 'card_save', 'payment_retry', 'email_check', 'email_sync', 'booking_add_ons', 'booking_guest', 'booking_move', 'booking_settle', 'close_code', 'close_account', 'data_export'] as const
+export const CHECKOUT_COUNTS = ['orders', 'email', 'card_setup', 'card_save', 'payment_retry', 'email_check', 'email_sync', 'booking_add_ons', 'booking_guest', 'booking_move', 'booking_settle', 'close_code', 'close_account', 'data_export', 'contact'] as const
 export type CheckoutCount = (typeof CHECKOUT_COUNTS)[number]
 
 /**

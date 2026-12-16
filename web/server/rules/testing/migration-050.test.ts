@@ -7,6 +7,7 @@ import { FakeStripe } from '@/server/stripe/fake'
 import { startTestDatabase } from './database'
 import { LIVE_ROLES_SQL } from './migration-047'
 import { AUTH_ROLE_SQL, DOWN_050, DOWN_050_STATEMENTS, HOOK_FUNCTION, HOOK_REFUSAL, SQL_050 } from './migration-050'
+import { DOWN_051 } from './migration-051'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 import { seed } from './replay/scenarios'
 
@@ -228,6 +229,9 @@ describe('migration 050 (brief W92z2): no sign-in by password, unused rights tak
 
   beforeAll(async () => {
     pg = await startRealPostgres()
+    // W102: 051's table and its two kinds, the last in the check, are in the saved schema too (migration-051.test.ts holds
+    // that). Taken out first, by its own Down, so this file holds 050 as it was applied.
+    await pg.admin.begin((tx) => tx.unsafe(DOWN_051))
     db = pg.connect()
     await seed(db, new FakeStripe())
     // Live's roles (047's four and Supabase Auth's own), a role with nothing (it stands for PUBLIC: any role at all), one
@@ -299,9 +303,10 @@ describe('migration 050 (brief W92z2): no sign-in by password, unused rights tak
   })
 
   it("the saved schema carries 050: the hook's function and the twenty-four kinds, which are the Worker's own (outbox.ts EMAIL_KINDS, in its order); with its Down run the catalogue is 049's but for the hook's function, which stays; applied again it is the saved schema, to the last character", async () => {
-    expect(EMAIL_KINDS).toEqual([...OLD_KINDS, ...NEW_KINDS])
+    expect(EMAIL_KINDS.slice(0, 24)).toEqual([...OLD_KINDS, ...NEW_KINDS])
     const fresh = await startRealPostgres()
     try {
+      await fresh.admin.begin((tx) => tx.unsafe(DOWN_051))
       const raw = (await fresh.admin.unsafe(CATALOG_QUERY))[0]?.['catalog'] as Catalog | string
       const saved = typeof raw === 'string' ? (JSON.parse(raw) as Catalog) : raw
       expect(saved.constraints.find((one) => one.name === KIND_CHECK)?.definition).toBe(NEW_DEFINITION)

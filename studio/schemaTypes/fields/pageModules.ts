@@ -20,6 +20,7 @@ export const PAGE_MODULES = [
   defineArrayMember({ type: 'memberships' }),
   defineArrayMember({ type: 'sessionPasses' }),
   defineArrayMember({ type: 'upcomingEvents' }),
+  defineArrayMember({ type: 'contactForm' }),
   defineArrayMember({ type: 'articleHeader' }),
   defineArrayMember({ type: 'articleCopy' }),
   defineArrayMember({ type: 'articleImage' }),

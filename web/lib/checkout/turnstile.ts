@@ -1,5 +1,5 @@
-// W90a (WQ4; W89a plan L4, L20; W89c2 S7): Cloudflare Turnstile in the browser, for the two checks the Worker gates
-// with it: Pay (`pay`) and the email check (`email`). Each check has a widget of its own with its own `action`, since a
+// W90a (WQ4; W89a plan L4, L20; W89c2 S7): Cloudflare Turnstile in the browser, for the checks the Worker gates with
+// it: Pay (`pay`), the email check (`email`) and (W102) the Contact page's form (`contact`). Each check has a widget of its own with its own `action`, since a
 // token made for one is refused on the other, and a token can be redeemed once: each press asks for a fresh one.
 //
 // The site key is a build variable (`NEXT_PUBLIC_TURNSTILE_SITE_KEY`, W89a plan 10.4: Wayne sets the widget up in
@@ -11,7 +11,7 @@
 // The widget is drawn only when Cloudflare needs the visitor to do something (`appearance: 'interaction-only'`), so
 // the checkout looks as Figma draws it unless a check is asked for.
 
-export type TurnstileAction = 'pay' | 'email'
+export type TurnstileAction = 'pay' | 'email' | 'contact'
 
 /** The build variable's value (Next writes it in at build time). */
 export const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? ''

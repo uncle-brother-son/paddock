@@ -55,13 +55,15 @@ const linkedDocumentSchema = z.object({
  * /shop/gift-card, and `book` is the booking panel, whose link is /book. W80 (WQ83): `section` is a section of the
  * page the link is on, by its Section ID (`sectionId`, null for every other destination): its link is `#` and the id.
  * W95 (WQ267): `events` is the events list, /events, and `blog` the blog, /blog. W95b: `blogPost` is one post,
- * /blog/[slug], by its document, as `event` is.
+ * /blog/[slug], by its document, as `event` is. W102: `subject`, only on a link to the Contact page that has one, is the
+ * subject its form opens with, as an editor picked it (./links.ts takes only one the form has).
  */
 export const linkSchema = z.object({
   destination: z.enum(['page', 'event', 'blogPost', 'shop', 'giftCard', 'events', 'blog', 'book', 'section', 'external']),
   document: linkedDocumentSchema.nullable(),
   url: text,
   sectionId: text,
+  subject: z.string().optional(),
 })
 export type Link = z.infer<typeof linkSchema>
 
@@ -99,7 +101,11 @@ export const siteSettingsSchema = z.object({
   privacyPage: infoPageLinkSchema.nullable(),
   shippingReturnsPage: infoPageLinkSchema.nullable(),
   address: z.object({ line1: text, line2: text, town: text, county: text, postcode: text }).nullable(),
+  /** W102: the club's public email address, under the contact form; the form's messages go to it (server/rules/contact/club-email.ts). */
+  email: text,
   phone: text,
+  /** W102: the club on a map; with none, the site searches Google Maps for the address (lib/contact/info.ts). */
+  mapsLink: text,
   openingHours: z.array(z.object({ days: z.array(z.string()), opens: z.string(), closes: z.string() })),
   socialLinks: z.object({ tiktok: text, instagram: text, facebook: text }).nullable(),
   newsletterHeading: text,
@@ -216,6 +222,9 @@ export type TextBlockModule = z.infer<typeof textBlockModuleSchema>
 
 /** SectionSpacer (W80): empty space; it has only what every module has. */
 const sectionSpacerModuleSchema = z.object({ type: z.literal('sectionSpacer'), key: z.string(), ...sectionSettings })
+
+/** ContactForm (W102): the form and, from Site settings, the club's email, phone and address; it has only what every module has. */
+const contactFormModuleSchema = z.object({ type: z.literal('contactForm'), key: z.string(), ...sectionSettings })
 
 /**
  * Memberships (W81): the Membership cards under the Monthly / Yearly switch. An editor gives it a heading (for
@@ -366,6 +375,7 @@ export const moduleSchema = z.discriminatedUnion('type', [
   addOnFeatureModuleSchema,
   backgroundScrollModuleSchema,
   featureGalleryModuleSchema,
+  contactFormModuleSchema,
 ])
 export type PageModule = z.infer<typeof moduleSchema>
 

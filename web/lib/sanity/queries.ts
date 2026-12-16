@@ -67,6 +67,11 @@ const thumbnailAt = (field: string): string => `select(
 /** A product's (or the gift card's) category (W72a; WQ7): null when it has none, or its category isn't published. */
 const CATEGORY = `"category": category->{"id": _id, title, "slug": slug.current, order}`
 
+/**
+ * Where a link goes. W102: `subject` is there only on a link to the Contact page with a Contact Form Subject picked, so one
+ * picked before the link was moved to another page is left behind (the id is lib/contact/subjects.ts CONTACT_PAGE_ID:
+ * this file imports nothing).
+ */
 const LINK = `{
   destination,
   "document": select(
@@ -76,7 +81,8 @@ const LINK = `{
     null
   ),
   "url": select(destination == "external" => url, null),
-  "sectionId": select(destination == "section" => sectionId, null)
+  "sectionId": select(destination == "section" => sectionId, null),
+  destination == "page" && page._ref == "page-contact" && defined(contactSubject) => {"subject": contactSubject}
 }`
 
 /** A block of rich text; `style` is how its own style is read. */
@@ -108,7 +114,9 @@ export const SITE_SETTINGS_QUERY = `*[_id == "siteSettings"][0]{
   "privacyPage": privacyPage->${INFO_PAGE_LINK},
   "shippingReturnsPage": shippingReturnsPage->${INFO_PAGE_LINK},
   "address": address{line1, line2, town, county, postcode},
+  email,
   phone,
+  mapsLink,
   "openingHours": coalesce(openingHours[]{"days": coalesce(days, []), opens, closes}, []),
   "socialLinks": socialLinks{tiktok, instagram, facebook},
   newsletterHeading,
@@ -151,7 +159,7 @@ const splitSideAt = (field: string): string => `select(defined(${field}) => ${fi
 
 /** The kinds of module the site draws. */
 const MODULE_TYPES =
-  '["heroMedia", "upcomingEvents", "pageHeader", "galleryCarousel", "accordionList", "textMediaSticky", "textBlock", "sectionSpacer", "memberships", "sessionPasses", "galleryScroll", "textMediaSmoothie", "articleHeader", "articleCopy", "articleImage", "articleImagePair", "articleImageSplit", "facilities", "addOnFeature", "backgroundScroll", "featureGallery"]'
+  '["heroMedia", "upcomingEvents", "pageHeader", "galleryCarousel", "accordionList", "textMediaSticky", "textBlock", "sectionSpacer", "memberships", "sessionPasses", "galleryScroll", "textMediaSmoothie", "articleHeader", "articleCopy", "articleImage", "articleImagePair", "articleImageSplit", "facilities", "addOnFeature", "backgroundScroll", "featureGallery", "contactForm"]'
 
 /**
  * W73b: a page's modules, top to bottom, each with the fields of its own kind. A kind the site doesn't know is left

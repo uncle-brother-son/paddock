@@ -56,3 +56,5 @@ export * from './account-close'
 export * from './membership-payments'
 // W92p: a guest's "Don't send me reminders" (WQ261), last, for the same reason.
 export * from './reminders'
+// W102: a message sent with the Contact page's form, last, for the same reason.
+export * from './contact'

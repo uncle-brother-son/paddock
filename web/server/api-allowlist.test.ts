@@ -22,6 +22,7 @@ const PUBLIC_ROUTES: readonly string[] = [
   'app/api/v1/shop/booking-days/route.ts',
   'app/api/v1/shop/booking-quote/route.ts',
   'app/api/v1/shop/checkout/email/route.ts',
+  'app/api/v1/shop/contact/route.ts',
   'app/api/v1/shop/event-availability/route.ts',
   'app/api/v1/shop/orders/[orderId]/settle/route.ts',
   'app/api/v1/shop/orders/[orderId]/view/route.ts',
@@ -48,8 +49,9 @@ const PUBLIC_LINK_READS: Readonly<Record<string, RegExp>> = {
 }
 /**
  * W89c (W89a plan L4, L11): the only public routes that write, each guarded by what it names here: a guest's order
- * (WQ140: always a new email), behind Turnstile, the one public route with a press key; and its settle, which only ever
- * finishes or undoes the one order its link token opens. W89e: a guest's waiver Sign, only the row its link opens.
+ * (WQ140: always a new email), behind Turnstile, with a press key; and its settle, which only ever finishes or undoes
+ * the one order its link token opens. W89e: a guest's waiver Sign, only the row its link opens. W102: the Contact page's
+ * form, behind Turnstile, the other with a press key.
  */
 const PUBLIC_WRITES: Readonly<Record<string, { guard: RegExp; idempotent: boolean }>> = {
   // W89c2 (W89c review S3, S7): Turnstile, for Pay's widget, inside the route's gate (run before its press key is claimed).
@@ -58,6 +60,7 @@ const PUBLIC_WRITES: Readonly<Record<string, { guard: RegExp; idempotent: boolea
   // W89e (W89a plan 6.3, L11): a guest's Sign, which signs only the one row its waiver link opens, safe twice.
   'app/api/v1/shop/waivers/sign/route.ts': { guard: /const row = await waiverLinkFits\(input\.link\)\n {2}if \(!row\) return NO_LONGER_VALID/, idempotent: false },
   // W92p (WQ261): a guest's "Don't send me reminders", which adds only the address of the one place its link opens, safe twice.
+  'app/api/v1/shop/contact/route.ts': { guard: /\bgate: async \(request\) => \{(?:(?!\n {4}\},)[\s\S])*checkoutAllowed\(request, 'contact'\)(?:(?!\n {4}\},)[\s\S])*turnstilePasses\(request, 'contact'\)/, idempotent: true },
   'app/api/v1/shop/reminders/stop/route.ts': { guard: /const place = await remindersLinkFits\(input\.link\)\n {2}if \(!place\) return \{ state: 'no_longer_valid' as const \}/, idempotent: false },
 }
 /** A file Next answers requests with, whatever its extension. */
@@ -86,7 +89,8 @@ describe('the only routes are app/api/v1 and the two webhooks (W70a, L4)', () =>
     expect(routes.filter((file) => !/^app\/api\/v1\/(staff|customer)\//.test(file))).toEqual(PUBLIC_ROUTES)
     expect(routes.filter((file) => asksNoSignIn(sourceOf(file)))).toEqual(PUBLIC_ROUTES)
     // W86e: the bag quote is a POST (a bag is a body), and still only a read: never idempotent, so it can't be a write.
-    // W89c (L4): the two public writes are named, each with its guard, and only the guest's order takes a press key.
+    // W89c (L4): the public writes are named, each with its guard; only the guest's order and (W102) the contact form's
+    // message take a press key.
     for (const file of PUBLIC_ROUTES) {
       const write = PUBLIC_WRITES[file]
       const post = PUBLIC_POST_READS.includes(file) || write !== undefined
@@ -99,7 +103,7 @@ describe('the only routes are app/api/v1 and the two webhooks (W70a, L4)', () =>
     }
     expect(Object.keys(PUBLIC_WRITES).filter((file) => !PUBLIC_ROUTES.includes(file))).toEqual([])
     expect(Object.keys(PUBLIC_LINK_READS).filter((file) => !PUBLIC_POST_READS.includes(file))).toEqual([])
-    expect(Object.entries(PUBLIC_WRITES).filter(([, write]) => write.idempotent).map(([file]) => file)).toEqual(['app/api/v1/shop/orders/route.ts'])
+    expect(Object.entries(PUBLIC_WRITES).filter(([, write]) => write.idempotent).map(([file]) => file)).toEqual(['app/api/v1/shop/orders/route.ts', 'app/api/v1/shop/contact/route.ts'])
     // Every route says who it answers as a literal in its own file, so the check above can't be stepped round.
     expect(routes.filter((file) => !/\bauth\s*:\s*'(staff|staff_sign_in|customer|customer_sign_in|public)'/.test(sourceOf(file)))).toEqual([])
     // W85a: a login with no customer yet is answered only by the two sign-in routes, both under customer/.

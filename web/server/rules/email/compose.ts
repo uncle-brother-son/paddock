@@ -39,6 +39,10 @@
 //    Nothing goes to the address a closed record is left with (`TO_NOBODY`).
 //  - W92z2 (N-emails 5): booking_guest_removed / event_places_removed: the booker told who the desk took off their
 //    booking (a guest; some of an event booking's places) and what came back, whatever has happened to it since.
+//  - W102: contact_message: a message sent with the Contact page's form, every field, to the email in Site Settings (kept
+//    on the row; the club's reply-to address when there was none), whose replies go to the sender;
+//    contact_message_received: the sender told it arrived. It never repeats what they wrote, nor the name they gave: anyone
+//    can type anyone's address into the form.
 // A link's token is signed as at the row's own time, so every try makes the same email (Resend's key refuses a
 // different one for the same key: drain.ts).
 // W90b2 (the W90b review's S5; the lead's call): a link's token goes after `#`, never in the path or the query:
@@ -68,6 +72,7 @@ import { londonIso } from '@/server/rules/shop/events'
 import { LONDON_WALL_CLOCK_NOW_SQL } from '@/server/rules/time/london-day-sql'
 import { readWaiverView } from '@/server/rules/waivers/guest-waiver'
 import { icsCancelFile, icsFile, icsFileName, placeCalendarFacts, type CalendarFacts } from '@/lib/calendar/ics'
+import { contactSubjectLabel } from '@/lib/contact/subjects'
 import { dayMonthLine, inLondon, londonDay, whenLine, yearDayLine } from '@/lib/dates'
 import { DataFile } from '@/lib/email/data-file'
 import { GenericEmail, type GenericEmailProps } from '@/lib/email/generic-email'
@@ -114,6 +119,8 @@ export interface ComposedEmail {
   html: string
   text: string
   attachments: Attachment[]
+  /** W102: where replies go, when it isn't the club's address: a contact form message's sender. */
+  replyTo?: string
 }
 
 /** The row's email, nothing to send (and why, kept on the row), or a fault to try again (`retry`) or to give up on. */
@@ -355,6 +362,26 @@ export const GENERIC_WORDS = {
     forAComputer: (file: string) => `${file}: the same, for a computer to read.`,
     notYou: 'If you didn’t ask for this:',
     tellUs: 'Reply to this email straight away and we’ll help.',
+  },
+  /** W102: a message sent with the Contact page's form, to the club. Plain, as the new order to fulfil's. */
+  contactMessage: {
+    subject: (about: string, name: string) => `Contact form: ${about} from ${name}`,
+    title: 'New message from the website',
+    intro: (name: string) => `${name} has sent a message with the contact form. Reply to this email to answer them.`,
+    name: 'Name:',
+    email: 'Email:',
+    mobile: 'Mobile number:',
+    subjectLabel: 'Subject:',
+    orderNumber: 'Order number:',
+    message: 'Message:',
+    notGiven: 'Not given',
+  },
+  /** W102: and to its sender (the brief's words). */
+  contactReceived: {
+    subject: 'We’ve got your message',
+    title: 'We’ve got your message',
+    intro: 'Thanks for getting in touch. We’ll reply within two working days.',
+    subjectLabel: 'Subject:',
   },
 } as const
 
@@ -921,6 +948,56 @@ async function staffNewOrder(db: Queryable, row: OutboxRow, config: EmailConfig)
     help: false,
   }
   return { kind: 'email', email: { to: config.staffAddress, subject: words.subject(read.orderNumber), ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
+}
+
+// --- W102: a message sent with the Contact page's form
+
+interface ContactMessageRow {
+  name: string
+  email: string
+  mobile: string | null
+  subject: string
+  order_number: string | null
+  message: string
+}
+const CONTACT_MESSAGE_SQL = 'SELECT name, email, mobile, subject, order_number, message FROM contact_messages WHERE id = $1::uuid'
+
+/** To the club: every field, with replies going to whoever wrote. */
+async function contactMessage(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  if (!row.subject_id) return { kind: 'skip', reason: 'no_row' }
+  const to = row.recipient ?? config.clubAddress
+  if (!to) return { kind: 'fault', error: 'Site Settings had no Email when this was sent, and EMAIL_REPLY_TO is not set: there is no club address to send it to.', retry: true }
+  const [sent] = await db.query<ContactMessageRow>(CONTACT_MESSAGE_SQL, [row.subject_id])
+  if (!sent) return { kind: 'skip', reason: 'no_row' }
+  const words = GENERIC_WORDS.contactMessage
+  const about = contactSubjectLabel(sent.subject) ?? sent.subject
+  const props: GenericEmailProps = {
+    site: config.site,
+    preview: words.intro(sent.name),
+    title: words.title,
+    paragraphs: [words.intro(sent.name)],
+    sections: [
+      { label: words.name, lines: [sent.name] },
+      { label: words.email, lines: [sent.email] },
+      { label: words.mobile, lines: [sent.mobile ?? words.notGiven] },
+      { label: words.subjectLabel, lines: [about] },
+      { label: words.orderNumber, lines: [sent.order_number ?? words.notGiven] },
+      { label: words.message, lines: sent.message.split(/\r\n|\r|\n/).filter((line) => line.trim() !== '') },
+    ],
+    help: false,
+  }
+  return { kind: 'email', email: { to, replyTo: sent.email, subject: words.subject(about, sent.name), ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
+}
+
+/** To whoever wrote: that it arrived, and the subject they chose. Nothing they typed is in it. */
+async function contactReceived(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  if (!row.subject_id || !row.recipient) return { kind: 'skip', reason: 'no_row' }
+  const [sent] = await db.query<{ subject: string }>('SELECT subject FROM contact_messages WHERE id = $1::uuid', [row.subject_id])
+  if (!sent) return { kind: 'skip', reason: 'no_row' }
+  const words = GENERIC_WORDS.contactReceived
+  const about = contactSubjectLabel(sent.subject)
+  const props: GenericEmailProps = { site: config.site, preview: words.intro, title: words.title, paragraphs: [words.intro], ...(about ? { sections: [{ label: words.subjectLabel, lines: [about] }] } : {}) }
+  return { kind: 'email', email: { to: row.recipient, subject: words.subject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
 }
 
 // --- W92f: a customer's own cancel online
@@ -1975,5 +2052,9 @@ async function madeEmail(db: Queryable, row: OutboxRow, config: EmailConfig): Pr
       return takenOffBooking(db, row, config, false)
     case 'event_places_removed':
       return takenOffBooking(db, row, config, true)
+    case 'contact_message':
+      return contactMessage(db, row, config)
+    case 'contact_message_received':
+      return contactReceived(db, row, config)
   }
 }

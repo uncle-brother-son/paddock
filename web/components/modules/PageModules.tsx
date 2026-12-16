@@ -63,6 +63,7 @@ import { TextBlock } from './content/TextBlock'
 import { TextMediaSmoothie } from './content/TextMediaSmoothie'
 import { TextMediaSticky } from './content/TextMediaSticky'
 import { MembershipsModule, SessionPassesModule } from './MembershipsModule'
+import { ContactFormModule } from './ContactFormModule'
 import { PageColour } from './PageColour'
 import { PageTheme } from './PageTheme'
 import { UpcomingEventsModule } from './UpcomingEventsModule'
@@ -90,6 +91,7 @@ type Shown = { key: string } & (
   | { kind: 'addOnFeature'; content: AddOnFeatureContent }
   | { kind: 'backgroundScroll'; content: BackgroundScrollContent }
   | { kind: 'featureGallery'; content: FeatureGalleryContent }
+  | { kind: 'contactForm'; section: SectionSettings }
 )
 
 /** What a module is on the page, or nothing: a module with nothing to show yet takes no room. `post`: the blog post it is on. */
@@ -173,6 +175,8 @@ function shownOf(module: PageModule, post: PostArticle | null): Shown[] {
       const content = featureGalleryContent(module)
       return content ? [{ key, kind: 'featureGallery', content }] : []
     }
+    case 'contactForm':
+      return [{ key, kind: 'contactForm', section: sectionSettings(module) }]
   }
 }
 
@@ -183,8 +187,8 @@ const pageThemeOf = (one: Shown) => (one.kind === 'hero' ? null : themeOf('conte
  * A page's modules, top to bottom, as an editor ordered them in Sanity (W73b). Each kind of module has its own
  * component here: HeroMedia, the Upcoming Events list (W75), W80's content modules (PageHeader, GalleryCarousel,
  * AccordionList, TextMediaSticky, TextBlock, SectionSpacer), W81's Memberships and SessionPasses, W95's
- * GalleryScroll, TextMediaSmoothie and article modules, W98's Facilities, AddOnFeature and BackgroundScroll, and W100's
- * FeatureGallery. A module with nothing to show yet takes no room: a HeroMedia with no picture or video, an events list
+ * GalleryScroll, TextMediaSmoothie and article modules, W98's Facilities, AddOnFeature and BackgroundScroll, W100's
+ * FeatureGallery, and W102's ContactForm. A module with nothing to show yet takes no room: a HeroMedia with no picture or video, an events list
  * with no upcoming event, a text module with no words, a Memberships or SessionPasses module with no card on sale.
  *
  * Every module's section has its Section ID as its id, when an editor gave it one (WQ83). The page's first events
@@ -278,6 +282,8 @@ export function PageModules({ modules, heading, colour = 'light', post = null, f
         return <BackgroundScroll key={one.key} {...one.content} />
       case 'featureGallery':
         return <FeatureGallery key={one.key} {...one.content} />
+      case 'contactForm':
+        return <ContactFormModule key={one.key} {...one.section} />
     }
   }
   return (

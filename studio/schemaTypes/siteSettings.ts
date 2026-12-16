@@ -64,6 +64,22 @@ export const siteSettings = defineType({
         defineField({ name: 'postcode', title: 'Postcode', type: 'string' }),
       ],
     }),
+    defineField({
+      name: 'mapsLink',
+      title: 'Maps Link',
+      type: 'url',
+      group: 'contact',
+      description: 'Optional. Where the address under the contact form goes, for example a Google Maps share link. Leave empty and it searches Google Maps for the address',
+      validation: (rule) => rule.uri({ scheme: ['https'] }),
+    }),
+    defineField({
+      name: 'email',
+      title: 'Email',
+      type: 'string',
+      group: 'contact',
+      description: 'The public contact address, shown under the contact form. Messages sent with the form go here too',
+      validation: (rule) => rule.email(),
+    }),
     defineField({ name: 'phone', title: 'Phone', type: 'string', group: 'contact' }),
     defineField({
       name: 'openingHours',

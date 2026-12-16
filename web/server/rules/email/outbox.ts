@@ -37,6 +37,9 @@
 //    `booking_guest_removed`, and taking some (not all) of an event booking's places off owes them
 //    `event_places_removed`: who was taken off and what came back, written by cancel-emails.ts in the transaction that
 //    makes the removal final. Migration 050 lets the table hold the two.
+//  - W102: a message sent with the Contact page's form owes the club `contact_message` and its sender
+//    `contact_message_received`, written by contact-emails.ts in the transaction that saves it. Migration 051 lets the
+//    table hold the two, and deletes them with their message after 12 months.
 //
 // Each row's key says which email it is (`order_confirmation:<order>`, `guest_waiver:<row>`, ...), unique, so a second
 // copy can't be written (ON CONFLICT DO NOTHING: T2 run twice, or a sign pressed twice, owes one email). The row holds
@@ -91,6 +94,9 @@ export const EMAIL_KINDS = [
   // W92z2 (N-emails 5): migration 050 adds these two, last and in this order.
   'booking_guest_removed',
   'event_places_removed',
+  // W102: migration 051 adds these two, last and in this order.
+  'contact_message',
+  'contact_message_received',
 ] as const
 export type EmailKind = (typeof EMAIL_KINDS)[number]
 
@@ -451,6 +457,8 @@ export const EMAIL_KIND_WORDS: Readonly<Record<EmailKind, string>> = {
   guest_event_moved: 'a guest’s event moved email',
   booking_guest_removed: 'the customer’s guest taken off email',
   event_places_removed: 'the customer’s event places taken off email',
+  contact_message: 'a message from the website’s contact form',
+  contact_message_received: 'the “We’ve got your message” email',
 }
 
 /** The stuck list's line for an email given up: what, to whom, how many tries, Resend's last words, what to do. */
@@ -458,5 +466,8 @@ export function emailNotSentWords(row: Pick<GivenUpEmail, 'kind' | 'recipient' |
   const to = row.recipient ? ` to ${row.recipient}` : ''
   const why = row.last_error ? ` The last try said: ${row.last_error}.` : ''
   const resend = row.kind === 'gift_card' ? ' To send a gift card again, its code is on the Gift cards page: never read it out to anyone but the person it is for.' : ''
-  return `We couldn't send ${EMAIL_KIND_WORDS[row.kind]}${to} after ${row.attempts} ${row.attempts === 1 ? 'try' : 'tries'}.${why} Check the address with the customer and send them what they need by hand, or tell a manager.${resend}`
+  const what = `We couldn't send ${EMAIL_KIND_WORDS[row.kind]}${to} after ${row.attempts} ${row.attempts === 1 ? 'try' : 'tries'}.${why}`
+  // W102: the club's own email. There is no customer's address to check; what matters is that someone wrote and hasn't been read.
+  if (row.kind === 'contact_message') return `${what} The message is saved, but nobody at the club has seen it: tell a manager, so it can be found and answered.`
+  return `${what} Check the address with the customer and send them what they need by hand, or tell a manager.${resend}`
 }

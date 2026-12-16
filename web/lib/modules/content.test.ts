@@ -102,6 +102,11 @@ describe("Sanity's answer for a page", () => {
       // W100: ./feature-gallery.test.ts reads these.
       ['fg1', 'featureGallery'],
       ['fg2', 'featureGallery'],
+      // W102: ../contact/contact-page.test.ts reads these.
+      ['cs1', 'textBlock'],
+      ['cs2', 'textBlock'],
+      ['cf1', 'contactForm'],
+      ['cf2', 'contactForm'],
     ])
     expect(JSON.stringify(answers.contentPage)).not.toContain('somethingNew')
   })
