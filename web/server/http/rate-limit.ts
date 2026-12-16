@@ -55,8 +55,11 @@ export const CHECKOUT_LIMITER_BINDING = 'CHECKOUT_LIMITER'
  *
  * W102: the Contact page's form (`contact`, POST shop/contact), beside Turnstile and the form's own limit on the email
  * address given (server/rules/contact/messages.ts).
+ *
+ * W106: the footer's newsletter sign-up (`newsletter`, POST shop/newsletter), guarded as the Contact form is
+ * (server/rules/klaviyo/newsletter.ts).
  */
-export const CHECKOUT_COUNTS = ['orders', 'email', 'card_setup', 'card_save', 'payment_retry', 'email_check', 'email_sync', 'booking_add_ons', 'booking_guest', 'booking_move', 'booking_settle', 'close_code', 'close_account', 'data_export', 'contact'] as const
+export const CHECKOUT_COUNTS = ['orders', 'email', 'card_setup', 'card_save', 'payment_retry', 'email_check', 'email_sync', 'booking_add_ons', 'booking_guest', 'booking_move', 'booking_settle', 'close_code', 'close_account', 'data_export', 'contact', 'newsletter'] as const
 export type CheckoutCount = (typeof CHECKOUT_COUNTS)[number]
 
 /**

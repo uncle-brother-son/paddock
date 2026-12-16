@@ -23,6 +23,8 @@ import { InfoPopup, type InfoDocument } from '@/components/info/InfoPopup'
 import { goToField, type CheckoutNoticeContent } from '@/components/modules/checkout/CheckoutNotice'
 import type { BagQuoteInput } from '@/contracts/bag'
 import { LinkButton } from '@/components/modules/checkout/parts'
+import { bagItems, itemOf, journeyOf, lineItems } from '@/lib/analytics/items'
+import { noteOrder } from '@/lib/analytics/purchase'
 import { askDetails as askDetailsRoute, askEmailOnFile, type AskDetails, type AskEmail } from '@/lib/checkout/api'
 import { KEPT_STORAGE_KEYS } from '@/lib/checkout/attempt'
 import { cardFieldProblems, EMPTY_CARD } from '@/lib/checkout/card-fields'
@@ -43,12 +45,14 @@ import { signIn } from '@/lib/frame/sign-in'
 import { looksLikeEmail } from '@/lib/frame/newsletter'
 import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
 import { confirmationAddress } from '@/lib/routes/checkout'
-import { BAG_LIMITS, bagStore, chooseOffer, setCount, type BagItem } from '@/lib/shop/bag'
+import { BAG_LIMITS, bagStore, chooseOffer, offerChosenIn, setCount, type BagItem } from '@/lib/shop/bag'
 import { askBagQuote, type AskBagQuote, type BagQuote } from '@/lib/shop/bag-quote'
 import { pounds } from '@/lib/shop/money'
 import { noteKeepSignedIn, sendCode as sendCodeRoute, signedInLogin, verifyCode as verifyCodeRoute, type SendResult, type VerifyResult } from '@/lib/sign-in/supabase'
 import { SIGN_IN_COPY } from '@/lib/sign-in/words'
 import { waiverParagraphs } from '@/lib/waiver/view'
+
+import { useCheckoutSteps } from './useCheckoutSteps'
 
 /** How long "Code sent" stands in Resend code's place (as the sign-in popup's: 6 seconds). */
 const RESENT_FOR_MS = 6000
@@ -664,6 +668,29 @@ export function Checkout({
   const [checked, setChecked] = useState(checkedAtFirst)
   const errorAt = (path: string): string | null => (checked ? problemAt(problems, path) : null)
 
+  // --- W106: the steps done, as Google Analytics is told them (./useCheckoutSteps.ts): never what was typed.
+  /** An account was made on the way through: the sign-in asked for its details. */
+  const [accountMade, setAccountMade] = useState(false)
+  if (status === 'needs_details' && !accountMade) setAccountMade(true)
+  /** The Worker's answer names what is missing; a name still blank is enough by itself. */
+  const partyOwes = problems.some((problem) => /^(bookings|events)\./.test(problem.path)) || own.names.some((person) => person.path !== 'buyer' && person.firstName.trim() === '')
+  const parties = [
+    ...keptBookings.flatMap((index) => (bookingItems[index] ? [partyOf(bookingItems[index].lineId, bookingItems[index].people)] : [])),
+    ...keptEvents.flatMap((index) => (eventItems[index] ? [partyOf(eventItems[index].lineId, eventItems[index].places)] : [])),
+  ]
+  const offerTaken = offerChosenIn(items) && offerChosen ? offerChosen : null
+  const steps = useCheckoutSteps({
+    journey: journeyOf(items.flatMap((item) => lineItems(item, null))),
+    bag: quote && fresh && keptCount !== 0 ? bagItems(items, quote) : null,
+    contact: signedIn ? (accountMade ? 'account_made' : 'signed_in') : flow === 'guest' && checkedEmail !== null && checkedEmail === fields.email.trim().toLowerCase() ? 'guest' : null,
+    shipping: checkout?.delivery.posted && fields.address.postcode.trim() !== '' && !problems.some((problem) => problem.path.startsWith('delivery.')) ? fields.postage : null,
+    guests: parties.length > 0 && !partyOwes ? parties.reduce((sum, party) => sum + party.people.length - (party.attending ? 1 : 0), 0) : null,
+    offerShown: checkout?.membershipOffer.show === true && offers.length > 0,
+    offerTaken: offerTaken ? itemOf(offerTaken.kind, { id: offerTaken.kind === 'pass' ? offerTaken.pass : offerTaken.plan, name: offerTaken.show.name, quantity: 1 }) : null,
+    // A card typed in, once nothing of it is missing; any other way once it is picked (one already picked for them: as they pay).
+    payment: cardAsked && (typingCard ? cardProblems.length === 0 : fields.payWith === payWith) ? payWith : null,
+  })
+
   // --- The codes field.
   const [codeTyped, setCodeTyped] = useState('')
   const [codeTried, setCodeTried] = useState<string | null>(null)
@@ -728,6 +755,7 @@ export function Checkout({
     // page's own press already running says nothing (Pay is locked while it runs).
     if (result.kind === 'busy') return result.otherTab ? setPressNotice({ type: 'words', message: PAY.otherTab }) : undefined
     // Paid: the bag is emptied (the press does it), and the order's confirmation is next.
+    if (result.kind === 'paid' || result.kind === 'pending') noteOrder(result.orderId)
     if (result.kind === 'paid') return toConfirmation(result.orderId, result.token)
     // Still being confirmed after 30 seconds (W89a plan L21): the confirmation's pending state asks again, and says so.
     if (result.kind === 'pending') {
@@ -794,7 +822,10 @@ export function Checkout({
       await earlier?.catch(() => undefined)
       workStarted()
       try {
-        show(await machine.settleAttempt(token), NONE_KEPT)
+        const settled = await machine.settleAttempt(token)
+        // W106: a payment its bank didn't confirm, come back to.
+        if (settled.kind === 'not_paid') steps.failed('not_confirmed')
+        show(settled, NONE_KEPT)
       } finally {
         workEnded()
       }
@@ -856,6 +887,7 @@ export function Checkout({
     }
     // No order is placed that couldn't then be paid: Stripe must be there before a card is asked for.
     if (now.cardNeeded && !(await seam.ready())) {
+      steps.failed('card_unavailable')
       setPressNotice({ type: 'words', message: PAY.cardUnavailable })
       return null
     }
@@ -868,9 +900,12 @@ export function Checkout({
     await bagStore.persist.rehydrate()
     if (JSON.stringify(bagStore.getState().items) !== JSON.stringify(items)) return null
     setLocked(true)
+    steps.pressed(now.cardNeeded ? payWith : null)
     try {
       // W90b2 (item 15): the bag lines this order holds go with the press: paid, those leave the bag and no others.
       const result = await machine.placeOrder({ signedIn, body, lines: orderLines({ input, items, ...keptLines }), turnstileToken, loginToken: token, confirm })
+      const failed = failedReason(result)
+      if (failed) steps.failed(failed)
       show(result, kept)
       return result
     } finally {
@@ -927,6 +962,7 @@ export function Checkout({
     try {
       const submitted = await sheet.submit()
       if (!submitted.ok) {
+        steps.failed('wallet_failed')
         setPressNotice({ type: 'words', message: submitted.message ?? PAY.walletFailed })
         return
       }
@@ -1302,6 +1338,13 @@ export function Checkout({
       <InfoPopup documents={documents} open={infoOpen} onClose={() => setInfoOpen(null)} />
     </div>
   )
+}
+
+/** W106: why a press came to nothing, as a code for Google Analytics; null for one that didn't fail. */
+function failedReason(result: PressResult): string | null {
+  if (result.kind === 'not_paid') return result.cardWords === null ? 'not_confirmed' : 'card_refused'
+  if (result.kind === 'refused') return result.refusal.reason ?? 'refused'
+  return result.kind === 'no_answer' ? 'no_answer' : null
 }
 
 /** What the account holder's own fields show: the account's (signed in), or a guest's email from Contact. */

@@ -1,6 +1,8 @@
 import { useId } from 'react'
 
+import { ListSeen } from '@/components/analytics/ListSeen'
 import { Grid } from '@/components/layout/Grid'
+import { eventCardItem } from '@/lib/analytics/items'
 import type { EventCardView } from '@/lib/events/event'
 import type { SectionTheme } from '@/lib/modules/section'
 
@@ -55,6 +57,7 @@ export function UpcomingEvents({ cards, heading, id, theme }: UpcomingEventsProp
           </li>
         ))}
       </Grid>
+      <ListSeen name="Upcoming events" cards={cards.map(eventCardItem)} />
     </ModuleSection>
   )
 }

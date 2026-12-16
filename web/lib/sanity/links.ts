@@ -18,6 +18,12 @@ export const BLOG_ADDRESS = '/blog'
  */
 export const BOOK_ADDRESS = '/book'
 
+/**
+ * W106: the address of a "Cookie settings" link: no place on a page, but the cookie banner's Manage preferences, which
+ * components/ui/SiteLink.tsx opens over the page the visitor is on (lib/consent/consent.ts).
+ */
+export const COOKIE_SETTINGS_ADDRESS = '#cookie-settings'
+
 /** Whether an address is the booking panel's, with or without what to open it on (?date=, ?type=). */
 export const isBookAddress = (href: string): boolean => href === BOOK_ADDRESS || href.startsWith(`${BOOK_ADDRESS}?`)
 
@@ -40,6 +46,8 @@ export function linkHref(link: Link): string | null {
       return BLOG_ADDRESS
     case 'book':
       return BOOK_ADDRESS
+    case 'cookieSettings':
+      return COOKIE_SETTINGS_ADDRESS
     case 'external':
       return link.url
     case 'section':

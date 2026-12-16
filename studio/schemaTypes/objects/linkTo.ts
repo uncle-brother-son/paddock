@@ -9,6 +9,7 @@ const linkOf = (parent: unknown): LinkTo | undefined => parent as LinkTo | undef
  * references are weak, so a page that isn't published yet can be linked (the site hides the link until it is) and a
  * linked page can still be unpublished. The gift card's address is the site's own (/shop/gift-card, WQ19), and the
  * booking panel opens over whatever page the visitor is on (its link is /book), so neither has anything to pick (W73b).
+ * W106: nor has "Cookie settings", which opens the cookie banner's preferences over whatever page the visitor is on.
  * Nor have the events list (/events) and the blog (/blog): W95. W95b: a blog post (/blog/[slug]) is picked as an event is.
  * W80 (WQ83): "A section on this page" goes to the module of the same page that has that Section ID, and the page
  * scrolls there. It is checked against the page's own modules, so it only works for a link on a page built from them.
@@ -35,6 +36,7 @@ export const linkTo = defineType({
           { title: 'The events list', value: 'events' },
           { title: 'The blog', value: 'blog' },
           { title: 'The booking panel', value: 'book' },
+          { title: 'Cookie settings (opens the preferences panel)', value: 'cookieSettings' },
           { title: 'A section on this page', value: 'section' },
           { title: 'An outside address', value: 'external' },
         ],

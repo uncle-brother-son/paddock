@@ -930,6 +930,11 @@ main:has(> [data-module="hero"]) ~ footer {
   view-transition-name: frame-header;
 }
 
+/* W106: the cookie banner, at the window's foot, the same way. */
+@utility frame-fixed-cookies {
+  view-transition-name: frame-cookies;
+}
+
 @utility frame-fixed-menu {
   view-transition-name: frame-menu;
 }
@@ -939,6 +944,7 @@ main:has(> [data-module="hero"]) ~ footer {
 }
 
 ::view-transition-group(frame-header),
+::view-transition-group(frame-cookies),
 ::view-transition-group(frame-menu),
 ::view-transition-group(frame-bag) {
   animation: none;
@@ -946,12 +952,14 @@ main:has(> [data-module="hero"]) ~ footer {
 }
 
 ::view-transition-old(frame-header),
+::view-transition-old(frame-cookies),
 ::view-transition-old(frame-menu),
 ::view-transition-old(frame-bag) {
   display: none;
 }
 
 ::view-transition-new(frame-header),
+::view-transition-new(frame-cookies),
 ::view-transition-new(frame-menu),
 ::view-transition-new(frame-bag) {
   animation: none;

@@ -5,11 +5,12 @@ import type { ComponentPropsWithoutRef, MouseEvent } from 'react'
 
 import { useFramePanels } from '@/components/frame/useFramePanels'
 import { ACCOUNT_ADDRESS } from '@/lib/account/sections'
+import { openCookieSettings } from '@/lib/consent/consent'
 import { isSectionAddress } from '@/lib/modules/section'
 import { arriveInPlace, PAGE_AT_ONCE_TYPES, PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
 import { isBuiltAddress } from '@/lib/routes/not-built'
 import { insideAddress, isOutsideAddress, leavesTheSite, NEW_TAB_WORDS } from '@/lib/routes/outside'
-import { isBookAddress } from '@/lib/sanity/links'
+import { COOKIE_SETTINGS_ADDRESS, isBookAddress } from '@/lib/sanity/links'
 
 import { SectionLink } from './SectionLink'
 
@@ -65,6 +66,9 @@ const pathOf = (href: string): string => href.split(/[?#]/)[0] ?? href
  * W93c: a page of this site typed in full (`https://www.thepaddockwellnessclub.co.uk/shop`: the club's domain with or
  * without `www.`, or the Worker's own host) is that page (`/shop`), followed as any link inside the site: the same
  * tab, nothing added for a screen reader, Next's <Link>, and /book and /account ask for their panel as ever.
+ *
+ * W106: a "Cookie settings" link (linkTo's destination; `#cookie-settings`) opens the cookie banner's Manage preferences
+ * over the page (components/frame/CookieBanner.tsx): it goes nowhere, and the address stays as it is.
  */
 export function SiteLink({ href: given, newTab = false, transition = true, onClick, children, ...rest }: SiteLinkProps) {
   // W93c: the address as the site follows it; everything below reads this one.
@@ -73,6 +77,19 @@ export function SiteLink({ href: given, newTab = false, transition = true, onCli
   const opensTab = newTab || isOutsideAddress(href)
   const tab = opensTab ? { target: '_blank', rel: 'noopener noreferrer' } : {}
   const heard = opensTab ? <span className="sr-only"> {NEW_TAB_WORDS}</span> : null
+  if (href === COOKIE_SETTINGS_ADDRESS) {
+    const open = (event: MouseEvent<HTMLAnchorElement>) => {
+      onClick?.(event)
+      if (event.defaultPrevented) return
+      event.preventDefault()
+      openCookieSettings()
+    }
+    return (
+      <a href={href} aria-haspopup="dialog" onClick={open} {...rest}>
+        {children}
+      </a>
+    )
+  }
   if (isSectionAddress(href)) {
     return (
       <SectionLink href={href} onClick={onClick} {...tab} {...rest}>

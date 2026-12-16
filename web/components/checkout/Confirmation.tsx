@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 
+import { useTrackOnce } from '@/components/analytics/useTracked'
 import { Icon } from '@/components/brand/Icon'
 import { PurchaseCard } from '@/components/components/cards/PurchaseCard'
 import { useAccount } from '@/components/frame/useAccount'
@@ -12,6 +13,7 @@ import { ButtonLabel, SecondaryButton, SMALL_PRIMARY_BUTTON, SMALL_SECONDARY_LIN
 import { SiteLink } from '@/components/ui/SiteLink'
 import { BusyNote } from '@/components/ui/Spinner'
 import { ACCOUNT_ADDRESS } from '@/lib/account/sections'
+import { reportPurchase } from '@/lib/analytics/purchase'
 import { saveCalendarFile } from '@/lib/confirmation/calendar'
 import { beforeYouArrive, confirmationSections, confirmationTotals, hasVisit, pictureAsk, picturedCard, type PurchaseCardView } from '@/lib/confirmation/order'
 import { asksForPictures, NO_PICTURES, type AskPictures, type OrderPictures } from '@/lib/confirmation/pictures'
@@ -136,6 +138,8 @@ type ConfirmedState = Extract<OrderState, { status: 'confirmed' }>
 
 function Confirmed({ state, orderId, helpEmail, askPictures, signedOut }: { state: ConfirmedState; orderId: string; helpEmail: string | null; askPictures: AskPictures; signedOut: boolean }) {
   const { order, orderNumber } = state.answer
+  // W106: the purchase, once for an order this browser placed (lib/analytics/purchase.ts).
+  useTrackOnce(orderId, () => reportPurchase(orderId, order))
   /** Read with the customer's own login: their account's buttons show. By a link, none does. */
   const own = state.by === 'login'
   const sections = confirmationSections(order, own)

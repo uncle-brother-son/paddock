@@ -2,10 +2,13 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 
+import { useTrackOnce } from '@/components/analytics/useTracked'
 import { BigButton } from '@/components/ui/buttons/Button'
 import { QuantityStepper } from '@/components/ui/form-controls/QuantityStepper'
 import { Toggle } from '@/components/ui/form-controls/Toggle'
 import type { ShopAvailabilityRouteOutput, ShopEventAvailabilityRouteOutput } from '@/contracts/shop'
+import { track } from '@/lib/analytics/ga'
+import { itemOf, withValue } from '@/lib/analytics/items'
 import { readEventAvailability } from '@/lib/events/availability'
 import { eventLive, type EventPrice, type EventView } from '@/lib/events/event'
 import { EVENT_CANCELLED, spacesLine } from '@/lib/events/format'
@@ -156,13 +159,20 @@ function ProductBox({ product, readSizes = readAvailability, id, onSizeGuide }: 
   const picked = named.find((size) => size.size === chosen && size.available) ?? null
   const needsSize = named.length > 0 && picked === null
   const wrong = asked && needsSize && !soldOut
+  // W106: the product as Google Analytics knows it, at the price shown.
+  const item = itemOf('shop', { id: product.id, name: product.name, price: (picked?.price ?? product.price).now, quantity: 1, variant: picked?.size })
+  useTrackOnce(product.id, () => track('view_item', withValue([item])))
+  const pick = (size: string) => {
+    setChosen(size)
+    track('item_option_chosen', { item_id: product.id, item_name: product.name, option: 'size', choice: size, journey: 'shop' })
+  }
 
   const add = () => {
     if (soldOut) return
     if (needsSize) return setAsked(true)
     const size = picked?.size ?? null
     // WQ125: the line links back to this page, this colour's.
-    addToBag({ product: product.id, size }, { name: product.name, detail: productDetail(product.colourName, size), picture: product.picture ?? null, href: thisPage() })
+    if (addToBag({ product: product.id, size }, { name: product.name, detail: productDetail(product.colourName, size), picture: product.picture ?? null, href: thisPage() })) track('add_to_cart', withValue([item]))
   }
 
   return (
@@ -191,7 +201,7 @@ function ProductBox({ product, readSizes = readAvailability, id, onSizeGuide }: 
 
       {product.colourName || product.colours.length > 0 ? <ColourField colourName={product.colourName} colours={product.colours} /> : null}
 
-      {named.length > 0 ? <SizeField id={id} sizes={named} picked={picked?.size ?? null} wrong={wrong} onSizeGuide={onSizeGuide} onPick={setChosen} /> : null}
+      {named.length > 0 ? <SizeField id={id} sizes={named} picked={picked?.size ?? null} wrong={wrong} onSizeGuide={onSizeGuide} onPick={pick} /> : null}
 
       <div className="flex flex-col gap-24">
         {/* WQ51: with a size still to pick, a mouse over the button slides "Select size" in over its label. */}
@@ -239,6 +249,13 @@ function EventBox({ event, readLive = readEventAvailability }: EventCallToAction
   const chosen = Math.max(1, Math.min(quantity, spacesLeft))
   const line = open || membersOnly ? spacesLine(spacesLeft) : state === 'cancelled' ? EVENT_CANCELLED : null
 
+  // W106: the event as Google Analytics knows it, for the places chosen.
+  const item = itemOf('event', { id: event.id, name: event.name, price: price.now, quantity: chosen })
+  useTrackOnce(event.id, () => track('view_item', withValue([{ ...item, quantity: 1 }])))
+  const add = () => {
+    if (addToBag({ event: event.id, quantity: chosen }, { name: event.name, detail: null, picture: event.picture ?? null, startsAt: event.startsAt, href: thisPage() })) track('add_to_cart', withValue([item]))
+  }
+
   return (
     <div className="flex flex-col gap-32">
       <div className="flex flex-col gap-24">
@@ -256,7 +273,7 @@ function EventBox({ event, readLive = readEventAvailability }: EventCallToAction
           {open ? (
             <>
               <QuantityStepper value={chosen} max={spacesLeft} onChange={setQuantity} label="Number of places" />
-              <BigButton className="min-w-0 flex-1" onClick={() => addToBag({ event: event.id, quantity: chosen }, { name: event.name, detail: null, picture: event.picture ?? null, startsAt: event.startsAt, href: thisPage() })}>
+              <BigButton className="min-w-0 flex-1" onClick={add}>
                 Add to bag
               </BigButton>
             </>
@@ -311,6 +328,18 @@ function GiftCardBox({ giftCard, format, onFormat }: GiftCardCallToAction) {
   const amountWrong = amount.wrong ?? (asked && amount.empty ? OTHER_PROMPT : null)
   const nothingToBuy = choice === null
   const hoverLabel = nothingToBuy ? null : missingLabel({ amount, recipient: gift ? recipient : null })
+  const price = priceShown(amount, giftCard.amounts)
+
+  // W106: the gift card as Google Analytics knows it: its amount and how it is sent, never who it is for.
+  const item = itemOf('gift_card', { id: giftCard.id, name: giftCard.name, price, quantity: 1, variant: format })
+  useTrackOnce(giftCard.id, () => track('view_item', withValue([item])))
+  const choseOption = (option: 'amount' | 'format', value: string) => track('item_option_chosen', { item_id: giftCard.id, item_name: giftCard.name, option, choice: value, journey: 'gift_card' })
+  const choose = (next: NonNullable<typeof choice>) => {
+    setChoice(next)
+    // Typing in Other is one choice, not one for each figure typed.
+    if (next.kind === 'preset') choseOption('amount', next.amount)
+    else if (choice?.kind !== 'other') choseOption('amount', 'other')
+  }
 
   const add = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -322,7 +351,7 @@ function GiftCardBox({ giftCard, format, onFormat }: GiftCardCallToAction) {
       return
     }
     setAsked(false)
-    addToBag(
+    const added = addToBag(
       {
         giftCard: giftCard.id,
         format,
@@ -331,9 +360,8 @@ function GiftCardBox({ giftCard, format, onFormat }: GiftCardCallToAction) {
       },
       { name: giftCard.name, detail: FORMAT_LABELS[format], picture: giftCard.picture ?? null, href: giftCardAddress(format) },
     )
+    if (added) track('add_to_cart', withValue([item]))
   }
-
-  const price = priceShown(amount, giftCard.amounts)
 
   return (
     <form noValidate onSubmit={add} className="flex flex-col gap-32">
@@ -348,9 +376,9 @@ function GiftCardBox({ giftCard, format, onFormat }: GiftCardCallToAction) {
         </div>
       </div>
 
-      <Toggle label="How it is sent" name="format" value={format} options={FORMAT_OPTIONS} onChange={onFormat} className="self-start" />
+      <Toggle label="How it is sent" name="format" value={format} options={FORMAT_OPTIONS} onChange={(value) => (onFormat(value), choseOption('format', value))} className="self-start" />
 
-      {nothingToBuy ? null : <AmountField amounts={giftCard.amounts} other={other !== null} choice={choice} onChoice={setChoice} wrong={amountWrong} fieldRef={amountField} />}
+      {nothingToBuy ? null : <AmountField amounts={giftCard.amounts} other={other !== null} choice={choice} onChoice={(next) => next && choose(next)} wrong={amountWrong} fieldRef={amountField} />}
 
       {format === DIGITAL ? (
         <SendToRecipientToggle

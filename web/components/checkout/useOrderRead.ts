@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { useAccount } from '@/components/frame/useAccount'
 import type { OrderViewOutput } from '@/contracts/order-view'
+import { noteOrder } from '@/lib/analytics/purchase'
 import { browserStorage, KEPT_STORAGE_KEYS, readAttempt } from '@/lib/checkout/attempt'
 import { checkoutPress, SETTLE_EVERY_MS, SETTLE_FOR_MS, type PressDeps } from '@/lib/checkout/place-order'
 import { PAYMENT_WORDS } from '@/lib/checkout/words'
@@ -130,6 +131,8 @@ export function useOrderRead(orderId: string, { ask = askOrder, token = loginTok
       const first = await read()
       if (stopped) return
       const ours = readAttempt(storage())?.orderId === orderId
+      // W106: an order this browser placed, come back to from the customer's bank.
+      if (ours) noteOrder(orderId)
       let pending = shown(first, true)
       if (ours) {
         // This browser still keeps the order's own attempt: settled by the checkout's own helper, so a paid order's

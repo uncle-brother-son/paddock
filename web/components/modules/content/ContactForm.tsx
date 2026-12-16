@@ -13,6 +13,8 @@ import { SiteLink } from '@/components/ui/SiteLink'
 import { BusyNote } from '@/components/ui/Spinner'
 import { TextLink } from '@/components/ui/TextLink'
 import { CONTACT_LIMITS } from '@/contracts/contact'
+import { track } from '@/lib/analytics/ga'
+import { journeyOfSubject } from '@/lib/analytics/page'
 import {
   CONTACT_COPY as COPY,
   contactErrors,
@@ -184,6 +186,8 @@ function Form({ clubEmail, clubPhone, send, askToken }: FormProps) {
       setFailed(true)
       return
     }
+    // W106: what it was about, and nothing else of it.
+    track('generate_lead', { subject: fields.subject, journey: journeyOfSubject(fields.subject) })
     setSentTo({ firstName: firstNameOf(fields.name), email: fields.email.trim() })
   }
 

@@ -60,3 +60,5 @@ export * from './reminders'
 export * from './contact'
 // W104: Ready to collect on an order, and the club's new booking emails on or off, last, for the same reason.
 export * from './club-emails'
+// W106: the footer's newsletter sign-up, last, for the same reason.
+export * from './newsletter'

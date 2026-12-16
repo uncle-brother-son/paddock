@@ -3,6 +3,8 @@
 import { useState } from 'react'
 
 import { SiteLink } from '@/components/ui/SiteLink'
+import { track } from '@/lib/analytics/ga'
+import { itemOf, withValue } from '@/lib/analytics/items'
 import { addToBag, bagPicture, productDetail } from '@/lib/shop/bag'
 import { LISTING_CARD_SIZES, type ShopCard } from '@/lib/shop/cards'
 
@@ -37,6 +39,10 @@ export function ProductCard({ card, sizes = LISTING_CARD_SIZES, priority = false
   const meet = () => setMet(true)
   const { picture, hoverPicture, price } = card
   const shown = 'group-hover:opacity-100 group-has-[:focus-visible]:opacity-100'
+  const add = (size: string) => {
+    if (!addToBag({ product: card.id, size }, { name: card.name, detail: productDetail(card.colourName, size), picture: bagPicture(picture), href: card.href })) return
+    track('add_to_cart', withValue([itemOf('shop', { id: card.id, name: card.name, price: price.now, quantity: 1, variant: size })]))
+  }
 
   return (
     <article className={`group relative flex flex-col gap-8 ${className ?? ''}`} onPointerEnter={meet} onFocus={meet}>
@@ -108,7 +114,7 @@ export function ProductCard({ card, sizes = LISTING_CARD_SIZES, priority = false
             className={`absolute inset-x-4 bottom-4 flex translate-y-8 rounded-s bg-surface-primary p-2 opacity-0 transition-[opacity,translate] duration-long ease-smooth group-hover:pointer-events-auto group-hover:translate-y-0 group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:translate-y-0 ${shown}`}
           >
             {card.sizes.map(({ size, available }) => (
-              <SizeButton key={size} size={size} available={available} aria-label={sizeName(size, available)} onClick={() => addToBag({ product: card.id, size }, { name: card.name, detail: productDetail(card.colourName, size), picture: bagPicture(picture), href: card.href })} />
+              <SizeButton key={size} size={size} available={available} aria-label={sizeName(size, available)} onClick={() => add(size)} />
             ))}
           </div>
         </div>

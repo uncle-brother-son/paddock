@@ -112,6 +112,10 @@ beforeEach(() => {
   limiter.counted.length = 0
   limiter.full.clear()
 })
+/** W106: the addresses Klaviyo is still to be asked to take out, and whom it was told about. */
+const klaviyoOwes = () => db.query<{ key: string; emails: string[] }>('SELECT key, emails FROM klaviyo_outbox ORDER BY key')
+const klaviyoPeople = async () => (await db.query<{ customer_id: string }>('SELECT customer_id::text AS customer_id FROM klaviyo_people ORDER BY customer_id')).map((row) => row.customer_id)
+
 /** Mo's membership has ended, as it must have before the account can be closed (WQ253). */
 const scene = (work: (context: ScenarioContext) => Promise<void>, prepare?: Prepare) => closeScene(environment, work, inTurn(membershipOver, prepare))
 
@@ -520,6 +524,20 @@ describe('POST /api/v1/customer/close: the account closed', () => {
       expect(await messages()).toEqual([sams])
       expect((await outbox()).filter((row) => row.kind.startsWith('contact_message')).map((row) => row.subject_id)).toEqual([sams, sams])
     }))
+
+  it('W106: every address Klaviyo may know them by is owed its removal by the same transaction, and they are no longer one it is told of; a refused close owes nothing', () =>
+    scene(
+      async () => {
+        await db.query("INSERT INTO klaviyo_people (customer_id, email, subscribed, old_emails) VALUES ($1, 'mo@paddockguests.co.uk', true, ARRAY['mo.first@paddockguests.co.uk']), ($2, 'sam@paddockguests.co.uk', true, '{}')", [ID.member, ID.customer])
+        const ready = await readyToClose(db)
+        expect((await pressClose({ ...ready, code: ready.code === '000000' ? '111111' : '000000' })).status).not.toBe(200)
+        expect([await klaviyoOwes(), (await klaviyoPeople()).length]).toEqual([[], 2])
+        expect((await pressClose(ready)).status).toBe(200)
+        expect(await klaviyoOwes()).toEqual([{ key: `remove:${ID.member}`, emails: ['mo.now@paddockguests.co.uk', 'mo@paddockguests.co.uk', 'mo.first@paddockguests.co.uk'] }])
+        expect(await klaviyoPeople()).toEqual([ID.customer])
+      },
+      async (seedDb) => void (await seedDb.query("UPDATE customers SET email = 'Mo.Now@paddockguests.co.uk' WHERE id = $1", [ID.member]))
+    ))
 
   it('every one of their pages is closed to the old sign-in at once, the same press too', () =>
     scene(async () => {

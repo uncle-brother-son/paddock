@@ -403,7 +403,6 @@ export const GENERIC_WORDS = {
     subject: (kind: 'session' | 'event') => `Please sign your waiver before your ${kind}`,
     title: 'Your waiver still needs signing',
     intro: (name: string, kind: 'session' | 'event', today: boolean) => `Hi ${name}, your ${kind} at the Paddock is ${today ? 'today' : 'tomorrow'} and you haven’t signed your waiver yet.`,
-    why: 'Before you come:',
     everyone: (kind: 'session' | 'event') => `Everyone needs to sign one before ${kind === 'session' ? 'their session' : 'the event'}. It only takes a minute.`,
   },
 } as const
@@ -1819,7 +1818,6 @@ async function reminder(db: Queryable, row: OutboxRow, config: EmailConfig, gues
     intro,
     what: found.title,
     lines: [momentLine(found.starts_at, found.minutes), ...(found.people ? [CARD_WORDS.people(found.people)] : [])].filter((line) => line !== ''),
-    waiverLabel: toSign ? signing.why : null,
     waiverLine,
     button,
     stopUrl: guest ? `${config.site}/reminders/stop#${await signRemindersLinkWith(placeKind, id, config.linkSecret, at)}` : null,

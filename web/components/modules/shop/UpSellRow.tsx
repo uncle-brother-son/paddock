@@ -1,8 +1,10 @@
+import { ListSeen } from '@/components/analytics/ListSeen'
 import { EventCard } from '@/components/components/cards/EventCard'
 import { ProductCard } from '@/components/components/cards/ProductCard'
 import { FRAME_BUTTON, FrameButtonLabel } from '@/components/frame/FrameButton'
 import { Grid } from '@/components/layout/Grid'
 import { SiteLink } from '@/components/ui/SiteLink'
+import { eventCardItem, productCardItem } from '@/lib/analytics/items'
 import type { EventCardView } from '@/lib/events/event'
 import { ROW_CARD_SIZES, type ShopCard } from '@/lib/shop/cards'
 import { SHOP_ADDRESS } from '@/lib/shop/listing'
@@ -74,6 +76,7 @@ export function UpSellRow(props: UpSellRowProps) {
           ))}
         </Grid>
       )}
+      <ListSeen name={products ? 'Similar merch' : 'Other events'} cards={props.type === 'products' ? props.cards.map(productCardItem) : props.cards.map(eventCardItem)} />
     </section>
   )
 }

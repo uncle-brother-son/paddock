@@ -2622,6 +2622,237 @@
    ]
   },
   {
+   "name": "klaviyo_outbox",
+   "columns": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "notNull": true,
+     "default": "gen_random_uuid()",
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "key",
+     "type": "text",
+     "notNull": true,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "kind",
+     "type": "text",
+     "notNull": true,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "order_id",
+     "type": "uuid",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "emails",
+     "type": "text[]",
+     "notNull": true,
+     "default": "'{}'::text[]",
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "step",
+     "type": "text",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "attempts",
+     "type": "integer",
+     "notNull": true,
+     "default": "0",
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "last_error",
+     "type": "text",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "next_attempt_at",
+     "type": "timestamp with time zone",
+     "notNull": true,
+     "default": "now()",
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "claimed_until",
+     "type": "timestamp with time zone",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "sent_at",
+     "type": "timestamp with time zone",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "skipped_reason",
+     "type": "text",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "given_up_at",
+     "type": "timestamp with time zone",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "created_at",
+     "type": "timestamp with time zone",
+     "notNull": true,
+     "default": "now()",
+     "generated": "",
+     "identity": ""
+    }
+   ]
+  },
+  {
+   "name": "klaviyo_people",
+   "columns": [
+    {
+     "name": "customer_id",
+     "type": "uuid",
+     "notNull": true,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "email",
+     "type": "text",
+     "notNull": true,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "subscribed",
+     "type": "boolean",
+     "notNull": true,
+     "default": "false",
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "birthday",
+     "type": "date",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "old_emails",
+     "type": "text[]",
+     "notNull": true,
+     "default": "'{}'::text[]",
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "told_at",
+     "type": "timestamp with time zone",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "attempts",
+     "type": "integer",
+     "notNull": true,
+     "default": "0",
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "last_error",
+     "type": "text",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "next_attempt_at",
+     "type": "timestamp with time zone",
+     "notNull": true,
+     "default": "now()",
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "claimed_until",
+     "type": "timestamp with time zone",
+     "notNull": false,
+     "default": null,
+     "generated": "",
+     "identity": ""
+    }
+   ]
+  },
+  {
+   "name": "klaviyo_settings",
+   "columns": [
+    {
+     "name": "id",
+     "type": "boolean",
+     "notNull": true,
+     "default": "true",
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "events_from",
+     "type": "timestamp with time zone",
+     "notNull": true,
+     "default": "now()",
+     "generated": "",
+     "identity": ""
+    },
+    {
+     "name": "unsubscribes_read_to",
+     "type": "timestamp with time zone",
+     "notNull": true,
+     "default": "now()",
+     "generated": "",
+     "identity": ""
+    }
+   ]
+  },
+  {
    "name": "membership_band_terms",
    "columns": [
     {
@@ -5704,6 +5935,78 @@
    "definition": "CHECK ((type = ANY (ARRAY['monetary'::text, 'session_based'::text])))"
   },
   {
+   "table": "klaviyo_outbox",
+   "name": "klaviyo_outbox_attempts_check",
+   "type": "c",
+   "definition": "CHECK ((attempts >= 0))"
+  },
+  {
+   "table": "klaviyo_outbox",
+   "name": "klaviyo_outbox_key_key",
+   "type": "u",
+   "definition": "UNIQUE (key)"
+  },
+  {
+   "table": "klaviyo_outbox",
+   "name": "klaviyo_outbox_kind_check",
+   "type": "c",
+   "definition": "CHECK ((kind = ANY (ARRAY['newsletter'::text, 'order'::text, 'remove'::text])))"
+  },
+  {
+   "table": "klaviyo_outbox",
+   "name": "klaviyo_outbox_one_ending_check",
+   "type": "c",
+   "definition": "CHECK ((num_nonnulls(sent_at, skipped_reason, given_up_at) <= 1))"
+  },
+  {
+   "table": "klaviyo_outbox",
+   "name": "klaviyo_outbox_order_check",
+   "type": "c",
+   "definition": "CHECK (((kind = 'order'::text) = (order_id IS NOT NULL)))"
+  },
+  {
+   "table": "klaviyo_outbox",
+   "name": "klaviyo_outbox_order_id_fkey",
+   "type": "f",
+   "definition": "FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE"
+  },
+  {
+   "table": "klaviyo_outbox",
+   "name": "klaviyo_outbox_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (id)"
+  },
+  {
+   "table": "klaviyo_people",
+   "name": "klaviyo_people_attempts_check",
+   "type": "c",
+   "definition": "CHECK ((attempts >= 0))"
+  },
+  {
+   "table": "klaviyo_people",
+   "name": "klaviyo_people_customer_id_fkey",
+   "type": "f",
+   "definition": "FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE"
+  },
+  {
+   "table": "klaviyo_people",
+   "name": "klaviyo_people_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (customer_id)"
+  },
+  {
+   "table": "klaviyo_settings",
+   "name": "klaviyo_settings_id_check",
+   "type": "c",
+   "definition": "CHECK (id)"
+  },
+  {
+   "table": "klaviyo_settings",
+   "name": "klaviyo_settings_pkey",
+   "type": "p",
+   "definition": "PRIMARY KEY (id)"
+  },
+  {
    "table": "membership_band_terms",
    "name": "membership_band_terms_band_id_fkey",
    "type": "f",
@@ -6786,6 +7089,18 @@
   {
    "name": "idx_variants_sku",
    "definition": "CREATE INDEX idx_variants_sku ON public.product_variants USING btree (sku)"
+  },
+  {
+   "name": "klaviyo_outbox_emails_idx",
+   "definition": "CREATE INDEX klaviyo_outbox_emails_idx ON public.klaviyo_outbox USING btree (created_at) WHERE (emails <> '{}'::text[])"
+  },
+  {
+   "name": "klaviyo_outbox_order_id_idx",
+   "definition": "CREATE INDEX klaviyo_outbox_order_id_idx ON public.klaviyo_outbox USING btree (order_id)"
+  },
+  {
+   "name": "klaviyo_outbox_owed_idx",
+   "definition": "CREATE INDEX klaviyo_outbox_owed_idx ON public.klaviyo_outbox USING btree (next_attempt_at) WHERE ((sent_at IS NULL) AND (skipped_reason IS NULL) AND (given_up_at IS NULL))"
   },
   {
    "name": "membership_payment_date_changes_membership_idx",

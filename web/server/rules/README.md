@@ -6493,5 +6493,38 @@ flagging, from:
 key, one a place ever): in C1 when nothing is left for a card, in C2 once the saved card or the reader has paid, never for one undone. The
 booker is sent nothing new. The 5-minute schedule sends it.
 
+**The waiver reminder's own line** (W106) is a plain line, as the booking reminder's is: no label over it.
+
 Tests: `email/reminders.test.ts`, `email/payment-emails.test.ts`, `memberships/no-subscription.test.ts`,
 `orders/membership-refund.test.ts`, `bookings/website-flow.test.ts`, `bookings/add-guest.test.ts`, and the sweep's recordings.
+
+## Klaviyo (W106; migration 054)
+
+The club's marketing emails are Klaviyo's. Only the Worker talks to it (`server/klaviyo/client.ts`, plain fetch, the secret
+`KLAVIYO_PRIVATE_KEY`); the site carries no Klaviyo script. `rules/klaviyo/run.ts` is the last part of the 5-minute schedule, in a
+try of its own. Without the key, or without 054, nothing is sent, read or written, one line is logged (`klaviyo.not_set_up`), and
+the footer's sign-up says it isn't open yet.
+
+**Found by the schedule, not written by each press**, as W104's emails are: a tick is made in many places, and nothing that takes
+money knows of Klaviyo. In order:
+
+1. **An unsubscribe made in Klaviyo** (an email's link, or marked as spam) turns `customers.marketing_consent` off, with an audit row
+   (`customer.marketing_consent`, `channel: 'klaviyo'`). Read by the run (`people.ts`): Klaviyo's webhooks come only with a dearer plan. One made
+   before we last told Klaviyo they want news is no answer to that. A bounce changes nothing.
+2. **Consent, birthday and address** (`people.ts`): each open customer beside `klaviyo_people`, what Klaviyo was last told. News on:
+   the list, double opt-in. Off: no marketing at all. The birthday treat with a date of birth: `Birthday` and `Birthday treat` on the profile.
+3. **What `klaviyo_outbox` owes** (`queue.ts`): footer sign-ups, closed accounts, orders, each row claimed first, tried again 5 minutes
+   later, doubling. A sign-up or an order is given up after 7 days; a closed account's removal never is.
+
+**The footer's sign-up** (`newsletter.ts`, `POST /api/v1/shop/newsletter`): kept, then sent at once with 5 seconds to answer; Klaviyo away, the
+run sends it. Five a London day for an address. It is no customer's consent, and an account's own tick isn't changed by it.
+
+**A closed account** (`closed.ts`): the close writes every address down in its own transaction (`customer/close.ts`); the run
+unsubscribes and suppresses each, then 15 minutes later asks Klaviyo to delete the profile, and clears the addresses.
+
+**An order** (`orders.ts`): paid, placed since 054 and within 7 days, by a customer who wants news, asked again as it is sent: `Placed
+Order`, `Ordered Product`, `Booked Session`, `Booked Event`. Not by a member of staff's address (any capitals, any `+tag`) or a made-up one
+(`shared.ts`). No name, order number or guest's details. Each event has an id of its own, so sending an order again adds nothing.
+
+Tests: `klaviyo/*.test.ts` (`klaviyo-postgres.test.ts`: two runs at once), `server/klaviyo/client.test.ts`, `customer/close.test.ts`,
+`testing/migration-054.test.ts`, `server/scheduled.test.ts`, with `testing/fake-klaviyo.ts`. No test can reach the real Klaviyo.

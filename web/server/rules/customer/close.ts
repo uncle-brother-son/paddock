@@ -25,6 +25,7 @@ import type { AccountCloseConfirmed, AccountCloseInput, AccountCloseOutput, Acco
 import { audit } from '@/server/audit'
 import type { Db, Tx } from '@/server/db'
 import { queueAccountClosedEmail } from '@/server/rules/email/close-emails'
+import { removeFromKlaviyo } from '@/server/rules/klaviyo/closed'
 import { readCloseQuote, refuseWhileStopped } from './close-blockers'
 import { checkCloseCode, spendCloseCode } from './close-code'
 import { beforeWriting, inCloseTransaction, notLinked } from './close-press'
@@ -82,6 +83,8 @@ async function writeClose(tx: Tx, codeId: string, confirmed: AccountCloseConfirm
   await spendCloseCode(tx, codeId)
   await tx.query(CLOSE_SQL, [customerId])
   await tx.query(MESSAGES_OFF_SQL, [customerId])
+  // W106: and out of Klaviyo, which the 5-minute schedule does: every address it may know them by is written down now.
+  await removeFromKlaviyo(tx, customerId, row.email)
 
   const entry = (action: string, details: Record<string, unknown>) => ({
     actorType: 'customer' as const,

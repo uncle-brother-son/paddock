@@ -1,0 +1,133 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { FAKE_KEY, FakeKlaviyo } from '@/server/rules/testing/fake-klaviyo'
+import { KLAVIYO_LIST, klaviyoClient, klaviyoKey } from './client'
+
+// Brief W106 (part 3): what is sent to Klaviyo and how its answers are read. The stand-in (testing/fake-klaviyo.ts)
+// refuses a call whose key, revision, list or shape isn't Klaviyo's, so a call that passes here is one Klaviyo takes.
+
+const BEA = 'bea@paddockguests.co.uk'
+
+let klaviyo: FakeKlaviyo
+beforeEach(() => {
+  klaviyo = new FakeKlaviyo()
+})
+
+describe('what is sent', () => {
+  it('a sign-up goes on the list and waits for them to confirm; one who had unsubscribed may be emailed again', async () => {
+    klaviyo.leaves(BEA, '2026-11-01T00:00:00Z')
+    expect(await klaviyo.client.subscribe(BEA, 'Website footer')).toEqual({ ok: true, data: null })
+    expect(klaviyo.profile(BEA)).toMatchObject({ news: 'waiting', suppressed: false, unsubscribes: [], source: 'Website footer' })
+    expect(klaviyo.calls).toEqual(['POST profile-subscription-bulk-create-jobs'])
+  })
+
+  it('an unsubscribe, a suppression, a birthday set and taken away, and a deletion', async () => {
+    await klaviyo.client.unsubscribe(BEA)
+    expect(klaviyo.profile(BEA).news).toBe('off')
+    await klaviyo.client.suppress(BEA)
+    expect(klaviyo.profile(BEA).suppressed).toBe(true)
+    await klaviyo.client.setProperties(BEA, { set: { Birthday: '1990-03-04', 'Birthday treat': true } })
+    expect(klaviyo.profile(BEA).properties).toEqual({ Birthday: '1990-03-04', 'Birthday treat': true })
+    await klaviyo.client.setProperties(BEA, { unset: ['Birthday', 'Birthday treat'] })
+    expect(klaviyo.profile(BEA).properties).toEqual({})
+    expect(await klaviyo.client.requestDeletion(BEA)).toEqual({ ok: true, data: null })
+    expect(klaviyo.deleted).toEqual([BEA])
+  })
+
+  it('an unsubscribe never names the list (Klaviyo would then take them off that one alone)', async () => {
+    const bodies: string[] = []
+    const client = klaviyoClient({ apiKey: FAKE_KEY, fetch: async (_address, options) => (bodies.push(String(options?.body)), new Response(null, { status: 202 })) })
+    await client.unsubscribe(BEA)
+    await client.subscribe(BEA, 'Website footer')
+    expect(bodies.map((body) => body.includes(KLAVIYO_LIST))).toEqual([false, true])
+  })
+
+  it('an event with its value in pounds, recorded once for its id', async () => {
+    const event = { name: 'Placed Order', email: BEA, time: '2026-11-10T09:00:00Z', uniqueId: 'order-1', value: 45.5, properties: { OrderId: 'order-1' } }
+    await klaviyo.client.event(event)
+    await klaviyo.client.event(event)
+    expect(klaviyo.events).toEqual([{ name: 'Placed Order', email: BEA, time: '2026-11-10T09:00:00Z', id: 'order-1', value: 45.5, currency: 'GBP', properties: { OrderId: 'order-1' } }])
+    await klaviyo.client.event({ name: 'Booked Session', email: BEA, time: '2026-11-10T09:00:00Z', uniqueId: 'booking-1', properties: {} })
+    expect(klaviyo.events[1]).toMatchObject({ value: undefined, currency: undefined })
+  })
+
+  it('whether an address is known', async () => {
+    expect(await klaviyo.client.known(BEA)).toEqual({ ok: true, data: false })
+    klaviyo.profile(BEA)
+    expect(await klaviyo.client.known(BEA)).toEqual({ ok: true, data: true })
+  })
+})
+
+describe('who has unsubscribed', () => {
+  it('from everything or from the club’s list, or marked an email as spam; not a bounce, a suppression by staff, another list, or anything before the moment asked', async () => {
+    klaviyo.leaves('all@paddockguests.co.uk', '2026-11-10T09:00:00+00:00')
+    klaviyo.leaves('list@paddockguests.co.uk', '2026-11-10T10:00:00+00:00', 'UNSUBSCRIBE', KLAVIYO_LIST)
+    klaviyo.leaves('spam@paddockguests.co.uk', '2026-11-10T11:00:00+00:00', 'SPAM_COMPLAINT')
+    klaviyo.leaves('bounce@paddockguests.co.uk', '2026-11-10T11:00:00+00:00', 'HARD_BOUNCE')
+    klaviyo.leaves('staff@paddockguests.co.uk', '2026-11-10T11:00:00+00:00', 'USER_SUPPRESSED')
+    klaviyo.leaves('other@paddockguests.co.uk', '2026-11-10T11:00:00+00:00', 'UNSUBSCRIBE', 'Another')
+    klaviyo.leaves('before@paddockguests.co.uk', '2026-11-09T11:00:00+00:00')
+    expect(await klaviyo.client.unsubscribesSince('2026-11-10T00:00:00.000Z')).toEqual({
+      ok: true,
+      data: [
+        { email: 'all@paddockguests.co.uk', at: '2026-11-10T09:00:00+00:00' },
+        { email: 'spam@paddockguests.co.uk', at: '2026-11-10T11:00:00+00:00' },
+        { email: 'list@paddockguests.co.uk', at: '2026-11-10T10:00:00+00:00' },
+      ],
+    })
+  })
+
+  it('one who unsubscribed, came back and unsubscribed again is told of at their last', async () => {
+    klaviyo.leaves(BEA, '2026-11-10T09:00:00Z')
+    klaviyo.leaves(BEA, '2026-11-10T12:00:00Z')
+    expect(await klaviyo.client.unsubscribesSince('2026-11-10T00:00:00Z')).toEqual({ ok: true, data: [{ email: BEA, at: '2026-11-10T12:00:00Z' }] })
+  })
+
+  it('every page is read, and a page that fails fails the read', async () => {
+    klaviyo.pageSize = 2
+    for (const name of ['a', 'b', 'c', 'd', 'e']) klaviyo.leaves(`${name}@paddockguests.co.uk`, '2026-11-10T09:00:00Z')
+    const all = await klaviyo.client.unsubscribesSince('2026-11-10T00:00:00Z')
+    expect(all.ok && all.data.map((one) => one.email[0])).toEqual(['a', 'b', 'c', 'd', 'e'])
+    klaviyo.next = [null, { status: 503 }]
+    expect(await klaviyo.client.unsubscribesSince('2026-11-10T00:00:00Z')).toMatchObject({ ok: false, again: true, stop: true })
+  })
+
+  it('the key is never sent anywhere but Klaviyo, whatever the next page’s address says', async () => {
+    const asked: string[] = []
+    const client = klaviyoClient({
+      apiKey: FAKE_KEY,
+      fetch: async (address) => (asked.push(new URL(String(address)).origin), Response.json({ data: [], links: { next: 'https://elsewhere.example/api/profiles' } })),
+    })
+    expect(await client.unsubscribesSince('2026-11-10T00:00:00Z')).toMatchObject({ ok: false })
+    expect(asked).toEqual(['https://a.klaviyo.com'])
+  })
+})
+
+describe('how a call went', () => {
+  it.each([
+    ['no answer', 'none' as const, { again: true, stop: true }],
+    ['too many calls', { status: 429, headers: { 'retry-after': '12' } }, { again: true, stop: true, waitSeconds: 12 }],
+    ['Klaviyo failing', { status: 500 }, { again: true, stop: true }],
+    ['the key refused', { status: 401 }, { again: true, stop: true }],
+    ['the key not allowed', { status: 403 }, { again: true, stop: true }],
+    ['an address it won’t take', { status: 400 }, { again: false, stop: false }],
+    ['not found', { status: 404 }, { again: false, stop: false }],
+  ])('%s', async (_what, instead, expected) => {
+    klaviyo.next = [instead]
+    expect(await klaviyo.client.subscribe(BEA, 'Website footer')).toMatchObject({ ok: false, ...expected })
+  })
+
+  it('says why in Klaviyo’s words, without the address or the key', async () => {
+    klaviyo.next = [{ status: 400, detail: `${BEA} is not a valid email (key ${FAKE_KEY})` }]
+    const answer = await klaviyo.client.subscribe(BEA, 'Website footer')
+    expect(answer).toMatchObject({ ok: false, error: 'Klaviyo 400 told_to: [address] is not a valid email (key [key])' })
+  })
+})
+
+it('the key comes from the environment, trimmed; none or a blank one is none', () => {
+  expect(klaviyoKey({ KLAVIYO_PRIVATE_KEY: ' pk_1 ' })).toBe('pk_1')
+  for (const env of [{}, { KLAVIYO_PRIVATE_KEY: '' }, { KLAVIYO_PRIVATE_KEY: '  ' }]) expect(klaviyoKey(env)).toBeNull()
+})
+
+it('under a test no real Klaviyo is ever asked', () => {
+  expect(() => klaviyoClient({ apiKey: FAKE_KEY })).toThrow(/No real Klaviyo/)
+})

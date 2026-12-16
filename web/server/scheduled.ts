@@ -7,6 +7,7 @@
 import 'server-only'
 import { createDb, type Db } from '@/server/db'
 import { createPostgresDriver } from '@/server/db/postgres-driver'
+import { klaviyoClient, klaviyoKey, type KlaviyoClient } from '@/server/klaviyo/client'
 import { emailSettings, resendSender, type EmailEnv } from '@/server/email/resend'
 import { pruneClientSecrets } from '@/server/http/idempotency'
 import { lapseSweep } from '@/server/rules/bookings/lapse-sweep'
@@ -16,6 +17,7 @@ import { queueClubEmails } from '@/server/rules/email/club-emails'
 import { drainOutbox, type EmailSender } from '@/server/rules/email/drain'
 import { queueDueEmails } from '@/server/rules/email/due-emails'
 import { queueDueReminders } from '@/server/rules/email/reminders'
+import { runKlaviyo } from '@/server/rules/klaviyo/run'
 import { reconcile, SCHEDULED_LIMITS, type ReconcileResult } from '@/server/rules/orders/reconcile'
 import { createStripeClient, ORDER_STRIPE_LIMITS, type StripeClient } from '@/server/stripe/client'
 
@@ -33,6 +35,8 @@ export interface ScheduledEnv extends EmailEnv {
    * W92d: and for `card_expiry_fill`, which turns the run's card-expiry fill on (rules/customers/card-expiry-fill.ts).
    */
   ORDER_SWITCH?: string
+  /** W106: Klaviyo's private key (rules/klaviyo/run.ts). Unset: nothing is sent to Klaviyo or read from it. */
+  KLAVIYO_PRIVATE_KEY?: string
 }
 
 export interface ScheduledController {
@@ -64,6 +68,9 @@ export interface ScheduledDeps {
   dueEmails?: typeof queueDueEmails
   /** W104 (053): and the club's own: the next day's summary, what needs a person, new bookings (none: not run from here). */
   clubEmails?: typeof queueClubEmails
+  /** W106 (054): Klaviyo's part, last of all (none: not run from here), and the client it is given. */
+  klaviyo?: typeof runKlaviyo
+  klaviyoClient?: (apiKey: string) => KlaviyoClient
 }
 
 /** W89f: how many owed emails one run sends at most, and for how long (the rest are the next run's). */
@@ -84,6 +91,8 @@ export const SCHEDULED_DEPS: ScheduledDeps = {
   reminders: queueDueReminders,
   dueEmails: queueDueEmails,
   clubEmails: queueClubEmails,
+  klaviyo: runKlaviyo,
+  klaviyoClient: (apiKey) => klaviyoClient({ apiKey }),
 }
 
 /**
@@ -111,6 +120,9 @@ export const SCHEDULED_DEPS: ScheduledDeps = {
  * W104 (053): then, in the same place, the customers' emails owed by a date or by what has happened
  * (rules/email/due-emails.ts) and the club's own (rules/email/club-emails.ts). No switch: each reads nothing until
  * migration 053 is applied. Each logs a line when it wrote any or any of its reads failed, and never stops the run.
+ *
+ * W106 (054): and last of all, once the emails have gone, Klaviyo (rules/klaviyo/run.ts). It logs a line when it did anything
+ * or anything failed, and one every run while its key or migration 054 is missing. It never stops the run.
  */
 export async function runScheduledReconcile(env: ScheduledEnv, scheduledTime: number, deps: ScheduledDeps = SCHEDULED_DEPS): Promise<ReconcileResult | null> {
   const requestId = `reconcile-${new Date(scheduledTime).toISOString()}`
@@ -206,6 +218,18 @@ export async function runScheduledReconcile(env: ScheduledEnv, scheduledTime: nu
       }
     } catch (err) {
       deps.log({ event: 'email.failed', requestId, error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) })
+    }
+    // W106: after everything the club and its customers wait for, since Klaviyo may be slow to answer.
+    try {
+      const key = klaviyoKey(env)
+      const told = deps.klaviyo ? await deps.klaviyo(db, { client: key && deps.klaviyoClient ? deps.klaviyoClient(key) : null, requestId }) : null
+      if (told && !told.ran) deps.log({ event: 'klaviyo.not_set_up', what: 'run', requestId, missing: told.missing })
+      if (told) {
+        const { ran, ...counts } = told
+        if (ran && Object.values(counts).some((count) => (typeof count === 'number' ? count : count.length) > 0)) deps.log({ event: 'klaviyo.run', requestId, ...counts })
+      }
+    } catch (err) {
+      deps.log({ event: 'klaviyo.failed', requestId, error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) })
     }
     await db.close()
   }

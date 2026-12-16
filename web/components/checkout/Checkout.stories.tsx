@@ -4,12 +4,14 @@ import { ReactLenis, type LenisRef } from 'lenis/react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { expect, fireEvent, fn, userEvent, waitFor, within } from 'storybook/test'
 
+import { heardEvents, heardNames, heardText, listenToAnalytics } from '@/components/analytics/story-ear'
 import { AccountContext, type Account, type AccountState } from '@/components/frame/useAccount'
 import { InfoParts } from '@/components/info/InfoParts'
 import { HEALTH_AND_SAFETY, TERMS } from '@/components/info/sample-info'
 import { OverlayTexture } from '@/components/ui/media/Overlay'
 import { zoomedInto } from '@/components/ui/story-kit'
 import type { BagQuoteInput, BagQuoteOutput } from '@/contracts/bag'
+import { PURCHASES_KEY } from '@/lib/analytics/purchase'
 import type { CustomerDetails } from '@/lib/checkout/api'
 import { ATTEMPT_STORAGE_KEY, PRESS_STORAGE_KEY } from '@/lib/checkout/attempt'
 import { NO_PERSON, partyFor, type CheckoutFields } from '@/lib/checkout/form'
@@ -971,6 +973,9 @@ const typeCard = async (canvas: Canvas, number = '4242 4242 4242 4242') => {
   await userEvent.type(canvas.getByRole('textbox', { name: 'Security code' }), '123')
 }
 
+/** A T-shirt's card that the bank refuses. */
+const CARD_DECLINED_ARGS: Frame = { bag: TEE_BAG, quote: TEE_QUOTE, newEmail: true, initial: READY_TO_PAY, stripe: () => fakeStripe({ card: { cardWords: 'Your card was declined.' } }), orders: () => fakeOrders({ order: [AWAITING_PAYMENT], settle: [settled('not_paid', NOT_PAID)] }) }
+
 /** Paid by card: the press goes with its key and Turnstile's token, Stripe confirms the card, settle says paid, the bag is emptied and the page goes to the confirmation. */
 export const PayByCardPaid: Story = {
   name: 'Pay by card: paid, the bag emptied (W90b)',
@@ -994,6 +999,72 @@ export const PayByCardPaid: Story = {
     // The guest's token goes in settle's body, never its address; the attempt is let go once paid.
     await expect(settle?.body).toBe(JSON.stringify({ token: 'guest-token-1' }))
     await expect(orders.kept.has(ATTEMPT_STORAGE_KEY)).toBe(false)
+  },
+}
+
+/**
+ * W106: the checkout as Google Analytics is told of it: each step once, in order, with what is in the bag and the Worker's
+ * total, and the order noted as this browser's for its purchase. Nothing typed is sent, nor the order's id.
+ */
+export const AnalyticsOfAPaidOrder: Story = {
+  name: 'W106: paid by card, each step sent once',
+  args: PayByCardPaid.args,
+  globals: DESKTOP,
+  beforeEach: () => {
+    window.localStorage.removeItem(PURCHASES_KEY)
+    return listenToAnalytics()
+  },
+  play: async ({ canvas }) => {
+    try {
+      await typeCard(canvas)
+      await waitFor(() => expect(heardNames()).toContain('add_payment_info'))
+      await userEvent.click(canvas.getByRole('button', { name: 'Pay Now' }))
+      await waitFor(() => expect(getRouter().push).toHaveBeenLastCalledWith(...CONFIRMATION))
+      // The email was in the field already, so here it is checked only as Pay is pressed: after the card, not before it.
+      await expect(heardNames()).toEqual(['begin_checkout', 'add_payment_info', 'checkout_contact_done', 'pay_pressed'])
+      const tee = { item_id: 'product-tee-brown', item_name: 'The Paddock T-Shirt', item_category: 'shop', item_variant: 'Medium', price: 45, quantity: 1 }
+      await expect(heardEvents('begin_checkout')).toEqual([{ name: 'begin_checkout', currency: 'GBP', value: 45, items: [tee], journey: 'shop' }])
+      await expect(heardEvents('checkout_contact_done')).toEqual([{ name: 'checkout_contact_done', contact: 'guest', journey: 'shop' }])
+      await expect(heardEvents('add_payment_info')).toEqual([{ name: 'add_payment_info', currency: 'GBP', value: 45, items: [tee], payment_type: 'card', journey: 'shop' }])
+      await expect(heardEvents('pay_pressed')).toEqual([{ name: 'pay_pressed', currency: 'GBP', value: 45, payment_type: 'card', journey: 'shop' }])
+      await expect(JSON.parse(window.localStorage.getItem(PURCHASES_KEY) ?? '[]')).toEqual([['order-1', 'placed']])
+      await expect(heardText()).not.toMatch(/sam|example\.com|HX7|4242|order-1|PAD-/i)
+    } finally {
+      window.localStorage.removeItem(PURCHASES_KEY)
+    }
+  },
+}
+
+/** W106: a card the bank refuses: a reason code, never the bank's words, and no purchase to report. */
+export const AnalyticsOfADeclinedCard: Story = {
+  name: 'W106: a card refused, sent as a reason code',
+  args: CARD_DECLINED_ARGS,
+  globals: DESKTOP,
+  beforeEach: () => {
+    window.localStorage.removeItem(PURCHASES_KEY)
+    return listenToAnalytics()
+  },
+  play: async ({ canvas }) => {
+    await typeCard(canvas, '4000 0000 0000 0002')
+    await userEvent.click(canvas.getByRole('button', { name: 'Pay Now' }))
+    await waitFor(() => expect(heardEvents('payment_failed')).toEqual([{ name: 'payment_failed', reason: 'card_refused', journey: 'shop' }]))
+    await expect(heardText()).not.toContain('declined')
+    await expect(window.localStorage.getItem(PURCHASES_KEY)).toBeNull()
+  },
+}
+
+/** W106: something posted, people coming and a membership offered: the steps only such a bag has. */
+export const AnalyticsOfEverySection: Story = {
+  name: 'W106: delivery and the offer, sent as steps',
+  args: NewAllSections.args,
+  globals: DESKTOP,
+  beforeEach: () => listenToAnalytics(),
+  play: async ({ canvas }) => {
+    await canvas.findByRole('button', { name: 'Pay Now' })
+    await waitFor(() => expect(heardNames()).toEqual(['begin_checkout', 'add_shipping_info', 'membership_offer_shown']))
+    await expect(heardEvents('add_shipping_info')[0]).toMatchObject({ shipping_tier: 'standard', currency: 'GBP', journey: 'session' })
+    await expect(heardEvents('membership_offer_shown')).toEqual([{ name: 'membership_offer_shown', journey: 'session' }])
+    await expect(heardText()).not.toMatch(/Market|HX7|Hebden/)
   },
 }
 
@@ -1061,7 +1132,7 @@ const CARD_REFUSED = 'Nothing has been charged. Please try again or use another 
  */
 export const CardDeclined: Story = {
   name: 'Card declined: the bank’s words under the card, “Nothing has been charged” above Pay (W90b, WQ174)',
-  args: { ...PayByCardPaid.args, stripe: () => fakeStripe({ card: { cardWords: 'Your card was declined.' } }), orders: () => fakeOrders({ order: [AWAITING_PAYMENT], settle: [settled('not_paid', NOT_PAID)] }) },
+  args: CARD_DECLINED_ARGS,
   globals: DESKTOP,
   play: async ({ canvas, canvasElement }) => {
     await typeCard(canvas, '4000 0000 0000 0002')

@@ -4,7 +4,6 @@ import answers from '@/lib/sanity/sample-answers.json'
 import { navigationSchema, siteSettingsSchema } from '@/lib/sanity/schemas'
 
 import { frameContent, londonYear } from './content'
-import { looksLikeEmail, NEWSLETTER_INVALID_EMAIL, NEWSLETTER_NOT_SET_UP, subscribeToNewsletter } from './newsletter'
 
 // Brief W73, items 4, 5 and 7: what the header, the menu and the footer show, from Sanity's Site settings and
 // Navigation documents (the samples lib/sanity/read.test.ts holds, made by Sanity's own query engine).
@@ -186,20 +185,5 @@ describe('the year in the copyright line', () => {
     expect(londonYear(new Date('2027-01-01T00:00:00Z'))).toBe('2027')
     // British Summer Time: 23:30 UTC on 30 June is already 1 July in London, the same year either way.
     expect(londonYear(new Date('2027-06-30T23:30:00Z'))).toBe('2027')
-  })
-})
-
-describe('the newsletter sign-up (not set up yet)', () => {
-  it('signs nobody up: a real address is answered "not set up"', async () => {
-    expect(await subscribeToNewsletter('bob@example.com')).toEqual({ ok: false, message: NEWSLETTER_NOT_SET_UP })
-  })
-
-  it.each(['', 'bob', 'bob@', 'bob@example', '@example.com', 'bob @example.com'])('%j is not an email address', async (value) => {
-    expect(looksLikeEmail(value)).toBe(false)
-    expect(await subscribeToNewsletter(value)).toEqual({ ok: false, message: NEWSLETTER_INVALID_EMAIL })
-  })
-
-  it('spaces round an address are let through', () => {
-    expect(looksLikeEmail('  bob@example.co.uk ')).toBe(true)
   })
 })

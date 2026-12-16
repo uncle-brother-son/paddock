@@ -5,6 +5,7 @@ import { fontVariables } from '../app/fonts'
 import '../app/globals.css'
 import { InputKind } from '../components/frame/InputKind'
 import { MotionProviders } from '../components/providers/MotionProviders'
+import { choiceCookie, choiceOf, NOTHING_ALLOWED } from '../lib/consent/choice'
 import tokens from '../lib/design/figma-tokens.json'
 import { THEME_MODES, type ThemeMode } from '../lib/design/token-names'
 import { forcePseudoStates, PSEUDO_ATTRIBUTE, PSEUDO_STATES, type PseudoState } from './pseudo-states'
@@ -61,6 +62,13 @@ const withTheme: Decorator = (Story, context) => {
 }
 
 const preview: Preview = {
+  // W106: a visitor who has made their cookie choice, so the cookie banner isn't up over a story of the whole frame. Its
+  // own stories (components/frame/CookieBanner.stories.tsx) start without one.
+  beforeEach: () => {
+    const now = Date.now()
+    document.cookie = choiceCookie(choiceOf(NOTHING_ALLOWED, now), now, false)
+  },
+
   decorators: [withTheme],
 
   globalTypes: {

@@ -525,7 +525,6 @@ describe('W105 item 1: a guest gets one reminder: to sign their waiver while it 
         'Your session:',
         'Sauna',
         '10:00 - Thursday 12 November - 60 min',
-        'Before you come:',
         'Everyone needs to sign one before their session. It only takes a minute.',
         `Sign waiver ${CONFIG.site}/waiver#${await signWaiverLinkWith('guest', alexs, CONFIG.linkSecret as string, await linkDate(key))}`,
         'Before you arrive:',
@@ -536,6 +535,9 @@ describe('W105 item 1: a guest gets one reminder: to sign their waiver while it 
         'If you have any questions, you can contact us by replying to this email.',
         `Don’t want these reminders? Don’t send me reminders ${CONFIG.site}/reminders/stop#${await signRemindersLinkWith('guest', alexs, CONFIG.linkSecret as string, await linkDate(key))}`,
       ])
+      // W106: its sentence is a plain line, as the booking reminder's: no label of its own over it, beside "Before you arrive:".
+      const labels = linesOf(email.text).filter((line) => line.endsWith(':'))
+      expect(labels).toEqual(['Your session:', 'Before you arrive:', 'Find us at:'])
       oneFile(email, 0, [`UID:${placeUid(alexs)}`, 'SEQUENCE:0', 'DTSTART:20261112T100000Z', 'DTEND:20261112T110000Z', 'SUMMARY:Sauna'])
       // Never once the session has begun.
       at('2026-11-12T10:00:00Z')
@@ -595,7 +597,6 @@ describe('W105 item 1: a guest gets one reminder: to sign their waiver while it 
         'Hi Alex, your event at the Paddock is tomorrow and you haven’t signed your waiver yet.',
         'Your event:',
         'Full Moon Sauna',
-        'Before you come:',
         'Everyone needs to sign one before the event. It only takes a minute.',
         `Sign waiver ${CONFIG.site}/waiver#${await signWaiverLinkWith('attendee', alexPlace, CONFIG.linkSecret as string, await linkDate(key as string))}`,
         'Before you arrive:',

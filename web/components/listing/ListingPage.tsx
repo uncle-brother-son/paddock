@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react'
 
+import { ListSeen } from '@/components/analytics/ListSeen'
 import { Grid } from '@/components/layout/Grid'
 import { Pagination } from '@/components/ui/navigation/Pagination'
+import type { ListedCard } from '@/lib/analytics/items'
 import { itemCount } from '@/lib/listing/listing'
 
 type ListingPageProps = {
@@ -15,6 +17,8 @@ type ListingPageProps = {
   controls: ReactNode
   /** The cards, each in an <li> with its columns; null with none. */
   cards: ReactNode
+  /** W106: the same cards as things to buy, for Google Analytics; left out for a list of nothing to buy (the blog). */
+  listed?: { name: string; cards: readonly ListedCard[] }
   /** W95b (WQ275): the one line shown in place of the count, the controls and the cards when there is nothing in the list. */
   empty: string
   page: number
@@ -29,7 +33,7 @@ type ListingPageProps = {
  * With nothing in it (W95b; Figma draws no such list), the title and one line in H2, the size of a content page's
  * intro: no count, and no ALL or SORT, as there is nothing to sort (Wayne, 15 Dec, from pictures).
  */
-export function ListingPage({ name, title, count, controls, cards, empty, page, pages, hrefOf }: ListingPageProps) {
+export function ListingPage({ name, title, count, controls, cards, listed, empty, page, pages, hrefOf }: ListingPageProps) {
   return (
     <section {...{ [`data-${name}`]: 'listing' }} className="flex flex-col gap-80 pt-160 pb-120 md:pt-240">
       <Grid>
@@ -56,6 +60,7 @@ export function ListingPage({ name, title, count, controls, cards, empty, page, 
         </Grid>
       )}
       <Pagination page={page} pages={pages} hrefOf={hrefOf} />
+      {listed ? <ListSeen name={listed.name} cards={listed.cards} /> : null}
     </section>
   )
 }

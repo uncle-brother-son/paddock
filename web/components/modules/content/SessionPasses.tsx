@@ -2,7 +2,10 @@
 
 import { useId, useState } from 'react'
 
+import { ListSeen } from '@/components/analytics/ListSeen'
 import { MembershipPlanCard } from '@/components/components/memberships/MembershipPlanCard'
+import { track } from '@/lib/analytics/ga'
+import { planItem, withValue } from '@/lib/analytics/items'
 import { chosenLevel, type OfferLevel, type SessionPassesContent } from '@/lib/memberships/cards'
 import { addToBag, bagPicture, thisPage, type BagLine, type BagShow } from '@/lib/shop/bag'
 
@@ -60,10 +63,16 @@ export function SessionPasses({ heading, cards, theme, sectionId, onAdd = addToB
                 headingLevel={heading ? 3 : 2}
                 offers={card.offers.map((offer) => ({ value: offer.level, offer: offer.name, info: offer.description, price: offer.price }))}
                 chosen={level}
-                onChoose={(value) => setLevels((now) => ({ ...now, [card.id]: value as OfferLevel }))}
+                onChoose={(value) => {
+                  setLevels((now) => ({ ...now, [card.id]: value as OfferLevel }))
+                  const offer = card.offers.find((one) => one.level === value)
+                  if (offer) track('item_option_chosen', { item_id: offer.pass, item_name: card.name, option: 'plan', choice: offer.name, journey: 'pass' })
+                }}
                 onAdd={() => {
                   // WQ125: the line links back to the page these cards are on (Memberships & Passes).
-                  if (chosen) onAdd({ sessionPass: chosen.pass }, { name: `${chosen.name} - ${card.name}`, detail: null, note: chosen.validFor, picture: bagPicture(chosen.picture), href: thisPage() })
+                  if (!chosen) return
+                  onAdd({ sessionPass: chosen.pass }, { name: `${chosen.name} - ${card.name}`, detail: null, note: chosen.validFor, picture: bagPicture(chosen.picture), href: thisPage() })
+                  track('add_to_cart', withValue([planItem('pass', card, { id: chosen.pass, level: chosen.level, price: chosen.price })]))
                 }}
                 features={chosen ? [{ key: 'valid', text: chosen.validFor }] : []}
               />
@@ -71,6 +80,7 @@ export function SessionPasses({ heading, cards, theme, sectionId, onAdd = addToB
           }
         })}
       />
+      <ListSeen name="Session passes" cards={cards.flatMap((card) => card.offers.map((offer) => ({ item: planItem('pass', card, { id: offer.pass, level: offer.level, price: offer.price }) })))} />
     </ModuleSection>
   )
 }

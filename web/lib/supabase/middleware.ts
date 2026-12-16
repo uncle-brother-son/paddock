@@ -1,7 +1,22 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 
+import { choiceCookie, COOKIE_CHOICE, standingChoice } from '@/lib/consent/choice'
+
 import { forThisDevice, keepsSignedIn } from './keep-signed-in'
+
+/**
+ * W106: the visitor's cookie choice, sent back as it is with what is left of its 12 months, as a page is loaded. Safari
+ * keeps a cookie a page's script wrote for 7 days at most, so without this its visitors would be asked again every week.
+ * Only a page load (`Sec-Fetch-Dest: document`), never an API route's answer.
+ */
+function keepCookieChoice(request: NextRequest, response: NextResponse): void {
+  if (request.headers.get('sec-fetch-dest') !== 'document' || request.nextUrl.pathname.startsWith('/api/')) return
+  const now = Date.now()
+  const choice = standingChoice(request.cookies.get(COOKIE_CHOICE)?.value, now)
+  // Written whole, not through `cookies.set`, which would escape the value's signs: the page reads it as it wrote it.
+  if (choice) response.headers.append('Set-Cookie', choiceCookie(choice, now, request.nextUrl.protocol === 'https:'))
+}
 
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
@@ -48,5 +63,6 @@ export async function updateSession(request: NextRequest) {
   //   return NextResponse.redirect(url)
   // }
 
+  keepCookieChoice(request, supabaseResponse)
   return supabaseResponse
 }

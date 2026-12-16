@@ -49,6 +49,9 @@ export function addDays(day: string, by: number): string {
   return moved.toISOString().slice(0, 10)
 }
 
+/** How many days on one day is from another: 0 for the same day. */
+export const daysBetween = (from: string, to: string): number => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000)
+
 /** The calendar's title: "November 2026". */
 export function monthTitle(month: string): string {
   const [year, number] = partsOf(month)

@@ -4,6 +4,9 @@ import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 
+import { useTrackOnce } from '@/components/analytics/useTracked'
+import { track } from '@/lib/analytics/ga'
+import { bagItems, lineItems, withValue } from '@/lib/analytics/items'
 import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
 
 import { BagDrawer, type BagQuoteState, type KeptReduction } from '@/components/modules/bag/BagDrawer'
@@ -52,9 +55,13 @@ export function BagPanel({ open, onClose, onEditBooking, ask = askBagQuote, toke
   const [reductions, setReductions] = useState<Readonly<Record<string, KeptReduction>>>({})
   // Each opening starts afresh: reductions kept from an earlier look are let go.
   const [wasOpen, setWasOpen] = useState(open)
+  const [opening, setOpening] = useState(0)
   if (open !== wasOpen) {
     setWasOpen(open)
-    if (open) setReductions({})
+    if (open) {
+      setReductions({})
+      setOpening(opening + 1)
+    }
   }
 
   // `asked` is the bag and the sign-in as one question: each new question is asked, and an old answer is never taken
@@ -81,6 +88,15 @@ export function BagPanel({ open, onClose, onEditBooking, ask = askBagQuote, toke
 
   const state: BagQuoteState = { status: answered.asked !== asked ? 'loading' : answered.failed ? 'failed' : 'ready', quote: answered.quote }
 
+  // W106: the bag seen, once an opening, with the Worker's prices; and a line taken out of it.
+  const priced = state.status === 'ready' ? state.quote : null
+  useTrackOnce(open && !empty && priced ? `opening ${opening}` : null, () => priced !== null && track('view_cart', bagItems(items, priced)))
+  const remove = (lineId: string) => {
+    const item = items.find((one) => one.lineId === lineId)
+    if (item) track('remove_from_cart', withValue(lineItems(item, answered.quote)))
+    removeFromBag(lineId)
+  }
+
   return (
     <BagDrawer
       open={open}
@@ -89,7 +105,7 @@ export function BagPanel({ open, onClose, onEditBooking, ask = askBagQuote, toke
       quote={state}
       reductions={reductions}
       onCount={setCount}
-      onRemove={removeFromBag}
+      onRemove={remove}
       onEditAddOns={(lineId) => onEditBooking(lineId, 'add-ons')}
       onAnotherTime={(lineId) => onEditBooking(lineId, 'sessions')}
       // W90a: the bag closes and the checkout comes in with the page transition (already there: the bag just closes).

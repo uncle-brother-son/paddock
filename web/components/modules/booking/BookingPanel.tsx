@@ -8,8 +8,11 @@ import { useAccount } from '@/components/frame/useAccount'
 import { Overlay } from '@/components/ui/media/Overlay'
 import { usePopup } from '@/components/ui/usePopup'
 import { useTurnstile } from '@/components/modules/checkout/useTurnstile'
+import { track } from '@/lib/analytics/ga'
+import { bookingItems, withValue } from '@/lib/analytics/items'
+import { noteOrder } from '@/lib/analytics/purchase'
 import { BOOK_READS, type BookingDays, type BookReads, type PrivateSession, type PublicSession } from '@/lib/book/api'
-import { bookingSummary, chosenSession, londonToday, monthOf, sessionPicture, type BookAddOn, type BookView, type ChosenSession, type SessionPictures } from '@/lib/book/book'
+import { bookingSummary, chosenSession, dayName, daysBetween, londonToday, monthOf, sessionPicture, sessionTime, type BookAddOn, type BookView, type ChosenSession, type SessionPictures } from '@/lib/book/book'
 import { BOOK_NOW_WORDS, bookNowWay, confirmationAddress, placeBookNow, type BookNowDeps } from '@/lib/book/book-now'
 import type { CustomerOrderInput } from '@/contracts/website-order'
 import { londonDay } from '@/lib/dates'
@@ -136,6 +139,16 @@ function BookFlow({ addOns, sessionPictures, reads, bookNow, today, editing, day
     else (content.current?.querySelector<HTMLElement>(`[data-session="${cameFrom.current ?? ''}"] button[aria-label^="Book"]`) ?? content.current?.querySelector<HTMLElement>('[data-day][tabindex="0"]'))?.focus()
   }, [step])
 
+  // W106: what Google Analytics is told of the visitor's choices here: never who they are.
+  const journey = view === 'private' ? 'private_hire' : 'session'
+  const addedItems = () => (chosen ? bookingItems(chosen, addOns.flatMap(({ id, name, price }) => ((quantities[id] ?? 0) > 0 ? [{ id, name, price, quantity: quantities[id] ?? 0 }] : []))) : [])
+  const trackAdded = () => {
+    const items = addedItems()
+    if (!chosen) return
+    track('book_party_set', { party_size: chosen.people, add_ons: Object.values(quantities).reduce((sum, count) => sum + count, 0), journey: chosen.view === 'private' ? 'private_hire' : 'session' })
+    track('add_to_cart', withValue(items))
+  }
+
   // How far the calendar goes: the month of the last day sessions are made for (W77a's `lastDay`).
   const lastDay = opening ? opening.lastDay : null
   const lastMonth = lastDay && monthOf(lastDay) > thisMonth ? monthOf(lastDay) : thisMonth
@@ -150,6 +163,7 @@ function BookFlow({ addOns, sessionPictures, reads, bookNow, today, editing, day
       if (booked) {
         cameFrom.current = session.id
         setChosen(booked)
+        track('book_session_chosen', { view, session_name: session.service, session_time: sessionTime(session.startsAt), minutes: session.minutes, band: session.band, journey })
         setStep('add-ons')
         return
       }
@@ -187,7 +201,9 @@ function BookFlow({ addOns, sessionPictures, reads, bookNow, today, editing, day
       if (replaceBooking(edit.lineId, booking, show)) onSaved?.()
       return
     }
-    if (addToBag(booking, show)) onAdded?.()
+    if (!addToBag(booking, show)) return
+    trackAdded()
+    onAdded?.()
   }
 
   // W90a2 (WQ149): Book now. The session goes into the bag and the page to the checkout, unless the Worker says this
@@ -201,6 +217,7 @@ function BookFlow({ addOns, sessionPictures, reads, bookNow, today, editing, day
   const toCheckout = (booked: BookingLine, show: BagShow) => {
     // Opened for a bag line, the line is saved back; otherwise added as Add to bag adds it, opening nothing.
     const saved = edit ? replaceBooking(edit.lineId, booked, show) : addBookingForCheckout(booked, show)
+    if (saved && !edit) trackAdded()
     if (saved) onLeave?.(CHECKOUT_PAGE)
   }
   const bookNowPress = async () => {
@@ -228,8 +245,11 @@ function BookFlow({ addOns, sessionPictures, reads, bookNow, today, editing, day
         return
       }
       kept.current = null
-      if (answer.kind === 'booked') onLeave?.(confirmationAddress(answer.orderId))
-      else toCheckout(booked, show)
+      if (answer.kind === 'booked') {
+        trackAdded()
+        noteOrder(answer.orderId)
+        onLeave?.(confirmationAddress(answer.orderId))
+      } else toCheckout(booked, show)
     } finally {
       setBooking(false)
     }
@@ -265,9 +285,15 @@ function BookFlow({ addOns, sessionPictures, reads, bookNow, today, editing, day
           lastMonth={lastMonth}
           onMonth={setMonth}
           day={day}
-          onDay={setDay}
+          onDay={(next) => {
+            setDay(next)
+            track('book_day_chosen', { weekday: dayName(next).split(' ')[0] ?? '', days_ahead: daysBetween(today, next), journey })
+          }}
           view={view}
-          onView={setView}
+          onView={(next) => {
+            setView(next)
+            track('book_view_chosen', { view: next, journey: next === 'private' ? 'private_hire' : 'session' })
+          }}
           minutes={minutes}
           onMinutes={setMinutes}
           sessions={sessions}

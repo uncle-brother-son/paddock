@@ -2,10 +2,12 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Db } from '@/server/db'
+import { FakeKlaviyo } from '@/server/rules/testing/fake-klaviyo'
 import { FakeStripe } from '@/server/stripe/fake'
 import { fixtures, insert, startTestDatabase, type TestDatabase } from '@/server/rules/testing/database'
 import { lapseSweep, type LapseSweepOptions } from '@/server/rules/bookings/lapse-sweep'
 import { finishClosedAccounts, type ClosedAccountsResult } from '@/server/rules/customer/closed-accounts'
+import { runKlaviyo, type KlaviyoRun } from '@/server/rules/klaviyo/run'
 import { fillCardExpiries, type CardExpiryFillOptions } from '@/server/rules/customers/card-expiry-fill'
 import { queueClubEmails } from '@/server/rules/email/club-emails'
 import { queueDueEmails } from '@/server/rules/email/due-emails'
@@ -495,6 +497,59 @@ describe('the scheduled handler', () => {
 
   it("W104: the Worker's own deps include them", () => {
     expect([SCHEDULED_DEPS.dueEmails, SCHEDULED_DEPS.clubEmails]).toEqual([queueDueEmails, queueClubEmails])
+  })
+
+  // --- W106 (migration 054): Klaviyo.
+
+  const NOTHING: KlaviyoRun = { ran: true, left: 0, told: 0, queued: 0, sent: 0, skipped: 0, givenUp: 0, failed: [] }
+
+  it('W106: Klaviyo is last, after the emails are sent, with the key from the env (never process.env); a line only when the run did anything', async () => {
+    vi.stubEnv('KLAVIYO_PRIVATE_KEY', 'not this one')
+    try {
+      const seen = depsFor(new FakeStripe())
+      const order: string[] = []
+      const { client } = new FakeKlaviyo()
+      let answer: KlaviyoRun = { ...NOTHING, told: 2, failed: [{ what: 'order', error: 'Klaviyo 503' }] }
+      const run = () =>
+        runScheduledReconcile({ ...env, KLAVIYO_PRIVATE_KEY: ' pk_from_the_env ' }, 0, {
+          ...seen.deps,
+          clubEmails: async () => (order.push('club'), { ran: true, keys: [], failed: [] }),
+          klaviyoClient: (key) => (order.push(key), client),
+          klaviyo: async (_db, options) => (order.push(options.requestId), expect(options.client).toBe(client), answer),
+        })
+      await run()
+      const requestId = 'reconcile-1970-01-01T00:00:00.000Z'
+      expect(order).toEqual(['club', 'pk_from_the_env', requestId])
+      expect(seen.logged.at(-1)).toEqual({ event: 'klaviyo.run', requestId, left: 0, told: 2, queued: 0, sent: 0, skipped: 0, givenUp: 0, failed: [{ what: 'order', error: 'Klaviyo 503' }] })
+      answer = NOTHING
+      seen.logged.length = 0
+      await run()
+      expect(seen.logged.map((entry) => entry['event'])).toEqual(['reconcile.run'])
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('W106: with no key, one line says so, nothing is asked, and the run is as it was', async () => {
+    const seen = depsFor(new FakeStripe())
+    const made = vi.fn()
+    const result = await runScheduledReconcile(env, 0, { ...seen.deps, klaviyoClient: made, klaviyo: runKlaviyo })
+    expect(result).toMatchObject({ checked: 0, left: 0 })
+    expect(made).not.toHaveBeenCalled()
+    expect(seen.logged.slice(1)).toEqual([{ event: 'klaviyo.not_set_up', what: 'run', requestId: 'reconcile-1970-01-01T00:00:00.000Z', missing: 'KLAVIYO_PRIVATE_KEY' }])
+  })
+
+  it('W106: a fault in it is logged and never stops the run; the database is closed', async () => {
+    const seen = depsFor(new FakeStripe())
+    const result = await runScheduledReconcile(env, 0, { ...seen.deps, klaviyo: async () => Promise.reject(new Error('it broke')) })
+    expect(result).toMatchObject({ checked: 0, left: 0 })
+    expect(seen.closed()).toBe(1)
+    expect(seen.logged.slice(1)).toEqual([{ event: 'klaviyo.failed', requestId: 'reconcile-1970-01-01T00:00:00.000Z', error: 'Error: it broke' }])
+  })
+
+  it("W106: the Worker's own deps include it", () => {
+    expect(SCHEDULED_DEPS.klaviyo).toBe(runKlaviyo)
+    expect(SCHEDULED_DEPS.klaviyoClient).toBeTypeOf('function')
   })
 })
 

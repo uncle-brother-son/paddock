@@ -2,10 +2,13 @@
 
 import { useId, useState } from 'react'
 
+import { ListSeen } from '@/components/analytics/ListSeen'
 import { MembershipPlanCard } from '@/components/components/memberships/MembershipPlanCard'
 import { Grid } from '@/components/layout/Grid'
 import { Toggle } from '@/components/ui/form-controls/Toggle'
 import { RichText } from '@/components/ui/RichText'
+import { track } from '@/lib/analytics/ga'
+import { planItem, withValue } from '@/lib/analytics/items'
 import { BILLING_NAMES, billingsOf, cardsFor, chosenLevel, hasWords, HERD_BENEFITS_TITLE, saveUpToLine, type Billing, type MembershipsContent, type OfferLevel } from '@/lib/memberships/cards'
 import { addToBag, thisPage, type BagLine, type BagShow } from '@/lib/shop/bag'
 
@@ -78,7 +81,10 @@ export function Memberships({ heading, saveUpTo, cards, note, theme, sectionId, 
               { value: first, label: BILLING_NAMES[first] },
               { value: second, label: BILLING_NAMES[second] },
             ]}
-            onChange={setPicked}
+            onChange={(value) => {
+              setPicked(value)
+              track('item_option_chosen', { item_id: 'memberships', item_name: 'Memberships', option: 'billing', choice: value, journey: 'membership' })
+            }}
           />
           {saveUpTo === null ? null : (
             <p data-memberships="saving" className="text-copy-14 text-text-muted-primary">
@@ -102,10 +108,16 @@ export function Memberships({ heading, saveUpTo, cards, note, theme, sectionId, 
                 headingLevel={heading ? 3 : 2}
                 offers={card.offers.map((offer) => ({ value: offer.level, offer: offer.name, info: offer.description, price: offer.price, comparePrice: offer.before }))}
                 chosen={level}
-                onChoose={(value) => setLevels((now) => ({ ...now, [card.id]: value as OfferLevel }))}
+                onChoose={(value) => {
+                  setLevels((now) => ({ ...now, [card.id]: value as OfferLevel }))
+                  const offer = card.offers.find((one) => one.level === value)
+                  if (offer) track('item_option_chosen', { item_id: offer.plan, item_name: card.name, option: 'plan', choice: offer.name, journey: 'membership' })
+                }}
                 onAdd={() => {
                   // WQ125: the line links back to the page these cards are on (Memberships & Passes).
-                  if (chosen) onAdd({ membershipPlan: chosen.plan, billing }, { name: `${chosen.name} - ${card.name}`, detail: card.line, picture: null, href: thisPage() })
+                  if (!chosen) return
+                  onAdd({ membershipPlan: chosen.plan, billing }, { name: `${chosen.name} - ${card.name}`, detail: card.line, picture: null, href: thisPage() })
+                  track('add_to_cart', withValue([planItem('membership', card, { id: chosen.plan, level: chosen.level, price: chosen.price }, billing)]))
                 }}
                 features={card.benefits}
                 herdFeatures={card.herdBenefits}
@@ -120,6 +132,7 @@ export function Memberships({ heading, saveUpTo, cards, note, theme, sectionId, 
           <RichText blocks={note} className="col-span-full text-center text-text-muted-primary md:col-span-12 md:col-start-7" />
         </Grid>
       ) : null}
+      <ListSeen name="Memberships" cards={shown.flatMap((card) => card.offers.map((offer) => ({ item: planItem('membership', card, { id: offer.plan, level: offer.level, price: offer.price }, billing) })))} />
     </ModuleSection>
   )
 }

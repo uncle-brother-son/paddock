@@ -3,8 +3,10 @@ import { getRouter } from '@storybook/nextjs-vite/navigation.mock'
 import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
+import { heardEvents, heardNames, heardText, listenToAnalytics } from '@/components/analytics/story-ear'
 import { AccountContext, type Account, type AccountState } from '@/components/frame/useAccount'
 import type { OrderView, OrderViewOutput } from '@/contracts/order-view'
+import { PURCHASES_KEY } from '@/lib/analytics/purchase'
 import { ORDER_VIEW_ADDRESS, type OrderAsk, type OrderRead } from '@/lib/confirmation/api'
 import { orderTokenKey } from '@/lib/confirmation/link'
 import type { OrderPictures, OrderPicturesAsk } from '@/lib/confirmation/pictures'
@@ -105,6 +107,43 @@ const PHONE = { viewport: { value: 'mobile', isRotated: false }, theme: 'dark' }
 const box = (element: Element): DOMRect => element.getBoundingClientRect()
 const section = (canvasElement: HTMLElement, key: string) => within(canvasElement.querySelector(`[data-confirmation-section="${key}"]`) as HTMLElement)
 const totalsOf = (canvasElement: HTMLElement): string[] => [...(canvasElement.querySelector('[data-confirmation-totals]') as HTMLElement).querySelectorAll('dt, dd')].map((cell) => cell.textContent ?? '')
+
+const withPurchases = (kept: unknown) => () => {
+  window.localStorage.setItem(PURCHASES_KEY, JSON.stringify(kept))
+  const stop = listenToAnalytics()
+  return () => {
+    stop()
+    window.localStorage.removeItem(PURCHASES_KEY)
+  }
+}
+
+/** W106: the purchase of an order this browser placed, with the order's own figures: its id, never its number, and nobody's details. */
+export const AnalyticsOfThePurchase: Story = {
+  name: 'W106: the purchase, sent for an order placed here',
+  args: { answers: [GUEST_ORDER] },
+  globals: DESKTOP,
+  beforeEach: withPurchases([[SAMPLE_ORDER_ID, 'placed']]),
+  play: async ({ canvas }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Thank you, Bob. You’re booked in.' })
+    await waitFor(() => expect(heardNames()).toEqual(['purchase']))
+    await expect(heardEvents('purchase')[0]).toMatchObject({ transaction_id: SAMPLE_ORDER_ID, value: 188, shipping: 5, currency: 'GBP', journey: 'session' })
+    await expect(heardText()).not.toMatch(/PAD|Bob|Jim|gmail|Market|token/)
+    await expect(JSON.parse(window.localStorage.getItem(PURCHASES_KEY) ?? '')).toEqual([[SAMPLE_ORDER_ID, 'sent']])
+  },
+}
+
+/** W106: the same page refreshed, or the order opened from its email on another device: nothing more is sent. */
+export const AnalyticsOfThePageAgain: Story = {
+  name: 'W106: the page refreshed, no second purchase',
+  args: { answers: [GUEST_ORDER] },
+  globals: DESKTOP,
+  beforeEach: withPurchases([[SAMPLE_ORDER_ID, 'sent']]),
+  play: async ({ canvas }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Thank you, Bob. You’re booked in.' })
+    await new Promise((done) => window.setTimeout(done, 100))
+    await expect(heardNames()).toEqual([])
+  },
+}
 
 /** Figma "Guest" (988:6076): a guest's page, opened by its link. */
 export const Guest: Story = {

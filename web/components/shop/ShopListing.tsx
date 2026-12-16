@@ -1,5 +1,6 @@
 import { ProductCard } from '@/components/components/cards/ProductCard'
 import { ListingPage } from '@/components/listing/ListingPage'
+import { productCardItem } from '@/lib/analytics/items'
 import type { ShopCategoryOption } from '@/lib/shop/cards'
 import { shopAddress, SHOP_SORTS, type ShopListing as Listing } from '@/lib/shop/listing'
 
@@ -59,6 +60,7 @@ export function ShopListing({ title, listing, categories }: ShopListingProps) {
             ))
           : null
       }
+      listed={{ name: 'Shop', cards: cards.map(productCardItem) }}
       empty="Nothing in the shop just yet. Check back soon."
       page={page}
       pages={pages}

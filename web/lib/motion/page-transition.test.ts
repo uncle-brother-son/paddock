@@ -276,7 +276,10 @@ describe('the movement, in the stylesheet', () => {
   it('the header, the menu and (W88, WQ125) the bag are layers of their own above the two pages, shown live', () => {
     expect(css).toMatch(/@utility frame-fixed-header \{\s*view-transition-name: frame-header;\s*\}/)
     expect(css).toMatch(/@utility frame-fixed-bag \{\s*view-transition-name: frame-bag;\s*\}/)
-    expect(css).toMatch(/::view-transition-group\(frame-header\),\s*::view-transition-group\(frame-menu\),\s*::view-transition-group\(frame-bag\) \{\s*animation: none;\s*z-index: 1;\s*\}/)
+    // W106: and the cookie banner.
+    expect(css).toMatch(/@utility frame-fixed-cookies \{\s*view-transition-name: frame-cookies;\s*\}/)
+    expect(read('components/frame/CookieBanner.tsx')).toContain('frame-fixed-cookies fixed ')
+    expect(css).toMatch(/::view-transition-group\(frame-header\),\s*::view-transition-group\(frame-cookies\),\s*::view-transition-group\(frame-menu\),\s*::view-transition-group\(frame-bag\) \{\s*animation: none;\s*z-index: 1;\s*\}/)
     expect(read('components/frame/Header.tsx')).toContain('frame-fixed-header fixed inset-x-0 top-0 z-10')
     expect(read('components/frame/Menu.tsx')).toContain('frame-fixed-menu fixed inset-x-0 top-0 z-30')
     expect(read('components/modules/bag/BagDrawer.tsx')).toContain('frame-fixed-bag fixed inset-12 z-30')
@@ -290,7 +293,7 @@ describe('the movement, in the stylesheet', () => {
     // Only the two pages, the header, the menu and the bag have a place in a view transition; and (W90c5, WQ167) the
     // info pages' menu, between two info pages only; and (W92e3, WQ207) the account's menu, between two account pages.
     const named = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/view-transition-name: ([a-z-]+);/g)].map(([, name]) => name).sort()
-    expect(named).toEqual(['account-menu', 'frame-bag', 'frame-header', 'frame-menu', 'info-menu', 'none'])
+    expect(named).toEqual(['account-menu', 'frame-bag', 'frame-cookies', 'frame-header', 'frame-menu', 'info-menu', 'none'])
   })
 
   // W90c5 (WQ167): from one info page to another the info pages' menu stays where it is, and only the rest of the

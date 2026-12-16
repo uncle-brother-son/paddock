@@ -1,6 +1,7 @@
 import { EventCard } from '@/components/components/cards/EventCard'
 import { ListingPage } from '@/components/listing/ListingPage'
 import { ShopSelect } from '@/components/shop/ShopSelect'
+import { eventCardItem } from '@/lib/analytics/items'
 import { eventsAddress, EVENTS_SORTS, type EventsListing as Listing } from '@/lib/events/listing'
 
 /**
@@ -25,6 +26,7 @@ export function EventsListing({ title, listing }: { title: string; listing: List
             ))
           : null
       }
+      listed={{ name: 'Events', cards: cards.map(eventCardItem) }}
       empty="Nothing on just yet. Check back soon."
       page={page}
       pages={pages}

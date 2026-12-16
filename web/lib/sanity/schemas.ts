@@ -56,10 +56,11 @@ const linkedDocumentSchema = z.object({
  * page the link is on, by its Section ID (`sectionId`, null for every other destination): its link is `#` and the id.
  * W95 (WQ267): `events` is the events list, /events, and `blog` the blog, /blog. W95b: `blogPost` is one post,
  * /blog/[slug], by its document, as `event` is. W102: `subject`, only on a link to the Contact page that has one, is the
- * subject its form opens with, as an editor picked it (./links.ts takes only one the form has).
+ * subject its form opens with, as an editor picked it (./links.ts takes only one the form has). W106: `cookieSettings` opens
+ * the cookie banner's preferences.
  */
 export const linkSchema = z.object({
-  destination: z.enum(['page', 'event', 'blogPost', 'shop', 'giftCard', 'events', 'blog', 'book', 'section', 'external']),
+  destination: z.enum(['page', 'event', 'blogPost', 'shop', 'giftCard', 'events', 'blog', 'book', 'cookieSettings', 'section', 'external']),
   document: linkedDocumentSchema.nullable(),
   url: text,
   sectionId: text,

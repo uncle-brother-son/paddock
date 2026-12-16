@@ -176,6 +176,8 @@ describe('links and buttons', () => {
       ['The events list', 'events'],
       ['The blog', 'blog'],
       ['The booking panel', 'book'],
+      // W106.
+      ['Cookie settings (opens the preferences panel)', 'cookieSettings'],
       ['A section on this page', 'section'],
       ['An outside address', 'external'],
     ])

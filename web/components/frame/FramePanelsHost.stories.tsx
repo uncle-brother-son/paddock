@@ -4,11 +4,13 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { AccountShell } from '@/components/account/AccountShell'
+import { heardEvents, heardNames, heardText, listenToAnalytics } from '@/components/analytics/story-ear'
 import { checkoutAnswer } from '@/components/checkout/sample-checkout'
 import { SAMPLE_ADD_ONS, SAMPLE_SERVICE_TYPE, SAMPLE_SESSION_PICTURES, SAMPLE_TODAY, sampleReads } from '@/components/modules/booking/sample-book'
 import { Button } from '@/components/ui/buttons/Button'
 import { OverlayTexture } from '@/components/ui/media/Overlay'
 import type { BagQuoteOutput } from '@/contracts/bag'
+import { PURCHASES_KEY } from '@/lib/analytics/purchase'
 import type { BookNowDeps } from '@/lib/book/book-now'
 import { listenForSignIn } from '@/lib/frame/sign-in'
 import { bagStore } from '@/lib/shop/bag'
@@ -166,6 +168,59 @@ export const BookNowGoesToTheCheckout: Story = {
       await expect(shown(context.canvasElement.querySelector('[data-bag="drawer"]') as HTMLElement)).toBe('hidden')
     } finally {
       next.stop()
+    }
+  },
+}
+
+const CONTRAST = { item_id: 'service-contrast', item_name: 'Contrast Therapy', item_category: 'session', item_variant: 'Off-Peak' }
+
+/**
+ * W106: the booking panel as Google Analytics is told of it, step by step: opened, public or private, the day, the
+ * session, who is coming, and the booking in the bag. Nothing is sent for what the visitor didn't choose.
+ */
+export const AnalyticsOfABooking: Story = {
+  name: 'W106: each step of a booking, as it is sent',
+  args: { bookNow: { token: async () => null, ask: async () => null, place: async () => ({ kind: 'refused' }) } },
+  beforeEach: () => listenToAnalytics(),
+  play: async ({ canvasElement }) => {
+    const panel = panelOf(canvasElement)
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Open the booking panel' }))
+    await waitFor(() => expect(heardEvents()).toEqual([{ name: 'book_open', opened_from: 'address', journey: 'session' }]))
+    await userEvent.click(await waitFor(() => within(panel).getByRole('radio', { name: 'Private' }), { timeout: 3000 }))
+    await expect(heardEvents().at(-1)).toEqual({ name: 'book_view_chosen', view: 'private', journey: 'private_hire' })
+    await userEvent.click(within(panel).getByRole('radio', { name: 'Public' }))
+    await userEvent.click(within(panel).getByRole('button', { name: /13 November/ }))
+    await expect(heardEvents().at(-1)).toEqual({ name: 'book_day_chosen', weekday: 'Friday', days_ahead: 1, journey: 'session' })
+    await userEvent.click(await waitFor(() => within(panel).getByRole('button', { name: 'Book 08:00' }), { timeout: 3000 }))
+    await waitFor(() => expect(heardEvents().at(-1)).toEqual({ name: 'book_session_chosen', view: 'public', session_name: 'Contrast Therapy', session_time: '08:00', minutes: 60, band: 'Off-Peak', journey: 'session' }))
+    const summary = await waitFor(() => within(panel).getByRole('region', { name: 'Your booking' }))
+    await userEvent.click(within(summary).getByRole('button', { name: 'Add to bag' }))
+    await waitFor(() => expect(heardEvents('add_to_cart')).toEqual([{ name: 'add_to_cart', currency: 'GBP', value: 15, items: [{ ...CONTRAST, price: 15, quantity: 1 }], journey: 'session' }]))
+    await expect(heardNames().slice(0, 7)).toEqual(['book_open', 'book_view_chosen', 'book_view_chosen', 'book_day_chosen', 'book_session_chosen', 'book_party_set', 'add_to_cart'])
+    await expect(heardEvents('book_party_set')).toEqual([{ name: 'book_party_set', party_size: 1, add_ons: 0, journey: 'session' }])
+    await waitFor(() => expect(shown(panel)).toBe('hidden'), { timeout: 3000 })
+  },
+}
+
+/** W106: an order placed at once by Book now: the booking is sent as added, and the order is this browser's to report. */
+export const AnalyticsOfBookNow: Story = {
+  name: 'W106: Book now placing the order is noted for its purchase',
+  args: BookNowGoesToTheConfirmation.args,
+  beforeEach: () => {
+    window.localStorage.removeItem(PURCHASES_KEY)
+    return listenToAnalytics()
+  },
+  play: async (context) => {
+    const next = nextRouter()
+    try {
+      await pressBookNow(context)
+      await waitFor(() => expect(next.arrived).toEqual(['/checkout/confirmation/order-1']), { timeout: 3000 })
+      await expect(heardEvents('add_to_cart')).toMatchObject([{ value: 15, journey: 'session' }])
+      await expect(JSON.parse(window.localStorage.getItem(PURCHASES_KEY) ?? '[]')).toEqual([['order-1', 'placed']])
+      await expect(heardText()).not.toContain('order-1')
+    } finally {
+      next.stop()
+      window.localStorage.removeItem(PURCHASES_KEY)
     }
   },
 }

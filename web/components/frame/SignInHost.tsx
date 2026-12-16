@@ -8,7 +8,7 @@ import { Overlay } from '@/components/ui/media/Overlay'
 import { usePopup } from '@/components/ui/usePopup'
 import type { FrameContent } from '@/lib/frame/content'
 import { listenForSignIn, type SignInRequest } from '@/lib/frame/sign-in'
-import { looksLikeEmail, subscribeToNewsletter } from '@/lib/frame/newsletter'
+import { looksLikeEmail } from '@/lib/frame/newsletter'
 import { PAGE_TRANSITION_TYPES } from '@/lib/motion/page-transition'
 import { askCreate, askLink, askMe, type Linked, type Outcome } from '@/lib/sign-in/account'
 import { FINISH_SIGN_IN } from '@/lib/sign-in/next'
@@ -329,8 +329,6 @@ function SignInPopup({ opening, onDone, check, calls, status, legalPages }: Sign
       ? await askCreate(login.token, { firstName: account.firstName, lastName: account.lastName, phone: account.mobile.trim() || null, marketingConsent: account.news })
       : { kind: 'signed_out' }
     if (made.kind === 'ok') {
-      // Kept for the newsletter's own sign-up (Klaviyo, later): the tick itself is saved by the Worker.
-      if (account.news && login) void subscribeToNewsletter(login.email)
       finish()
       return signedIn()
     }

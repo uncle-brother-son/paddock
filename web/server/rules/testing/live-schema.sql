@@ -386,6 +386,42 @@ CREATE TABLE public.gift_cards (
   shipped_by uuid
 );
 
+CREATE TABLE public.klaviyo_outbox (
+  id uuid DEFAULT gen_random_uuid() NOT NULL,
+  key text NOT NULL,
+  kind text NOT NULL,
+  order_id uuid,
+  emails text[] DEFAULT '{}'::text[] NOT NULL,
+  step text,
+  attempts integer DEFAULT 0 NOT NULL,
+  last_error text,
+  next_attempt_at timestamp with time zone DEFAULT now() NOT NULL,
+  claimed_until timestamp with time zone,
+  sent_at timestamp with time zone,
+  skipped_reason text,
+  given_up_at timestamp with time zone,
+  created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+CREATE TABLE public.klaviyo_people (
+  customer_id uuid NOT NULL,
+  email text NOT NULL,
+  subscribed boolean DEFAULT false NOT NULL,
+  birthday date,
+  old_emails text[] DEFAULT '{}'::text[] NOT NULL,
+  told_at timestamp with time zone,
+  attempts integer DEFAULT 0 NOT NULL,
+  last_error text,
+  next_attempt_at timestamp with time zone DEFAULT now() NOT NULL,
+  claimed_until timestamp with time zone
+);
+
+CREATE TABLE public.klaviyo_settings (
+  id boolean DEFAULT true NOT NULL,
+  events_from timestamp with time zone DEFAULT now() NOT NULL,
+  unsubscribes_read_to timestamp with time zone DEFAULT now() NOT NULL
+);
+
 CREATE TABLE public.membership_band_terms (
   id uuid DEFAULT uuid_generate_v4() NOT NULL,
   membership_level text NOT NULL,
@@ -1653,6 +1689,16 @@ ALTER TABLE public.gift_cards ADD CONSTRAINT gift_cards_fulfillment_method_check
 ALTER TABLE public.gift_cards ADD CONSTRAINT gift_cards_origin_check CHECK ((origin = ANY (ARRAY['customer_purchase'::text, 'issued_as_credit'::text])));
 ALTER TABLE public.gift_cards ADD CONSTRAINT gift_cards_pkey PRIMARY KEY (id);
 ALTER TABLE public.gift_cards ADD CONSTRAINT gift_cards_type_check CHECK ((type = ANY (ARRAY['monetary'::text, 'session_based'::text])));
+ALTER TABLE public.klaviyo_outbox ADD CONSTRAINT klaviyo_outbox_attempts_check CHECK ((attempts >= 0));
+ALTER TABLE public.klaviyo_outbox ADD CONSTRAINT klaviyo_outbox_key_key UNIQUE (key);
+ALTER TABLE public.klaviyo_outbox ADD CONSTRAINT klaviyo_outbox_kind_check CHECK ((kind = ANY (ARRAY['newsletter'::text, 'order'::text, 'remove'::text])));
+ALTER TABLE public.klaviyo_outbox ADD CONSTRAINT klaviyo_outbox_one_ending_check CHECK ((num_nonnulls(sent_at, skipped_reason, given_up_at) <= 1));
+ALTER TABLE public.klaviyo_outbox ADD CONSTRAINT klaviyo_outbox_order_check CHECK (((kind = 'order'::text) = (order_id IS NOT NULL)));
+ALTER TABLE public.klaviyo_outbox ADD CONSTRAINT klaviyo_outbox_pkey PRIMARY KEY (id);
+ALTER TABLE public.klaviyo_people ADD CONSTRAINT klaviyo_people_attempts_check CHECK ((attempts >= 0));
+ALTER TABLE public.klaviyo_people ADD CONSTRAINT klaviyo_people_pkey PRIMARY KEY (customer_id);
+ALTER TABLE public.klaviyo_settings ADD CONSTRAINT klaviyo_settings_id_check CHECK (id);
+ALTER TABLE public.klaviyo_settings ADD CONSTRAINT klaviyo_settings_pkey PRIMARY KEY (id);
 ALTER TABLE public.membership_band_terms ADD CONSTRAINT membership_band_terms_discount_percent_check CHECK (((discount_percent >= (0)::numeric) AND (discount_percent <= (100)::numeric)));
 ALTER TABLE public.membership_band_terms ADD CONSTRAINT membership_band_terms_membership_level_band_id_key UNIQUE (membership_level, band_id);
 ALTER TABLE public.membership_band_terms ADD CONSTRAINT membership_band_terms_membership_level_check CHECK ((membership_level = ANY (ARRAY['core'::text, 'all_access'::text])));
@@ -1818,6 +1864,8 @@ ALTER TABLE public.gift_card_redemptions ADD CONSTRAINT gift_card_redemptions_gi
 ALTER TABLE public.gift_cards ADD CONSTRAINT gift_cards_picked_up_by_fkey FOREIGN KEY (picked_up_by) REFERENCES staff(id);
 ALTER TABLE public.gift_cards ADD CONSTRAINT gift_cards_purchaser_id_fkey FOREIGN KEY (purchaser_id) REFERENCES customers(id);
 ALTER TABLE public.gift_cards ADD CONSTRAINT gift_cards_shipped_by_fkey FOREIGN KEY (shipped_by) REFERENCES staff(id);
+ALTER TABLE public.klaviyo_outbox ADD CONSTRAINT klaviyo_outbox_order_id_fkey FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE;
+ALTER TABLE public.klaviyo_people ADD CONSTRAINT klaviyo_people_customer_id_fkey FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE;
 ALTER TABLE public.membership_band_terms ADD CONSTRAINT membership_band_terms_band_id_fkey FOREIGN KEY (band_id) REFERENCES session_bands(id) ON DELETE CASCADE;
 ALTER TABLE public.membership_band_terms ADD CONSTRAINT membership_band_terms_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES staff(id);
 ALTER TABLE public.membership_credit_adjustments ADD CONSTRAINT membership_credit_adjustments_membership_id_fkey FOREIGN KEY (membership_id) REFERENCES customer_memberships(id) ON DELETE CASCADE;
@@ -1915,6 +1963,9 @@ CREATE INDEX idx_staff_role ON public.staff USING btree (role);
 CREATE INDEX idx_stock_adjustments_variant_created ON public.stock_adjustments USING btree (variant_id, created_at DESC);
 CREATE INDEX idx_variants_product ON public.product_variants USING btree (product_id);
 CREATE INDEX idx_variants_sku ON public.product_variants USING btree (sku);
+CREATE INDEX klaviyo_outbox_emails_idx ON public.klaviyo_outbox USING btree (created_at) WHERE (emails <> '{}'::text[]);
+CREATE INDEX klaviyo_outbox_order_id_idx ON public.klaviyo_outbox USING btree (order_id);
+CREATE INDEX klaviyo_outbox_owed_idx ON public.klaviyo_outbox USING btree (next_attempt_at) WHERE ((sent_at IS NULL) AND (skipped_reason IS NULL) AND (given_up_at IS NULL));
 CREATE INDEX membership_payment_date_changes_membership_idx ON public.membership_payment_date_changes USING btree (membership_id, created_at DESC);
 CREATE UNIQUE INDEX orders_stripe_payment_intent_id_key ON public.orders USING btree (stripe_payment_intent_id) WHERE (stripe_payment_intent_id IS NOT NULL);
 CREATE INDEX pending_reader_payments_record_idx ON public.pending_reader_payments USING btree (record_id);

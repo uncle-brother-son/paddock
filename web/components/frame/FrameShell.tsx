@@ -3,6 +3,9 @@ import type { ReactNode } from 'react'
 import type { BookAddOn, SessionPictures } from '@/lib/book/book'
 import type { FrameContent } from '@/lib/frame/content'
 
+import { Analytics } from '@/components/analytics/Analytics'
+
+import { CookieBanner } from './CookieBanner'
 import { Footer } from './Footer'
 import { FooterForPage } from './FooterForPage'
 import { FramePanelsHost } from './FramePanelsHost'
@@ -48,7 +51,11 @@ export function FrameShell({
   return (
     <SignInHost legalPages={content.legalPages}>
       <FramePanelsHost bookAddOns={bookAddOns} bookPictures={bookPictures}>
+        {/* W106: before the page, so a page's view is sent before anything the page itself sends. */}
+        <Analytics />
         <SkipLink />
+        {/* W106: the cookie banner, over the page and under every popup; second for the Tab key, after "Skip to content". */}
+        <CookieBanner privacyHref={content.legalPages.privacy} />
         <Header variant={variant} logo={<HeaderLogo animated={variant === 'global'} />} menuLinks={content.menuLinks} />
         <PageTransition>
           <main id="main" tabIndex={-1} data-behind-popups="" className="flex flex-1 flex-col outline-none">

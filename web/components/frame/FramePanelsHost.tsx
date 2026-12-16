@@ -4,8 +4,11 @@ import { usePathname, useRouter } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 
+import { useTrackOnce } from '@/components/analytics/useTracked'
 import { BookingPanel, type BookEdit } from '@/components/modules/booking/BookingPanel'
 import { ACCOUNT_ADDRESS } from '@/lib/account/sections'
+import { pressedFrom } from '@/lib/analytics/cta'
+import { track } from '@/lib/analytics/ga'
 import type { BookAddOn, SessionPictures } from '@/lib/book/book'
 import { londonDay } from '@/lib/dates'
 import { signIn } from '@/lib/frame/sign-in'
@@ -106,8 +109,12 @@ export function FramePanelsHost({ bookAddOns, bookPictures, book, children }: { 
   // Whether the bag opens once the booking panel has gone (its history step is taken back first).
   const [after, setAfter] = useState<'bag' | null>(null)
   const [bookWasOpen, setBookWasOpen] = useState(bookOpen)
+  // W106: which opening of the booking panel this is, and what it was opened from, each told of once.
+  const [bookOpening, setBookOpening] = useState(0)
+  useTrackOnce(bookOpen ? `opening ${bookOpening}` : null, () => track('book_open', { opened_from: editing ? 'bag' : pressedFrom(), journey: 'session' }))
   if (bookOpen !== bookWasOpen) {
     setBookWasOpen(bookOpen)
+    if (bookOpen) setBookOpening(bookOpening + 1)
     if (!bookOpen) {
       setEditing(null)
       if (after === 'bag') setHandOver('waiting')
