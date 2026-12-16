@@ -869,6 +869,44 @@
       "added": [
         {
           "id": "email_outbox#1",
+          "key": "guest_waiver:booking_guests#2",
+          "kind": "guest_waiver",
+          "order_id": "orders#1",
+          "subject_id": "booking_guests#2",
+          "recipient": "alex@example.com",
+          "details": {
+            "row": "guest"
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#2",
+          "key": "order_confirmation:orders#1",
+          "kind": "order_confirmation",
+          "order_id": "orders#1",
+          "subject_id": "orders#1",
+          "recipient": "sam@example.com",
+          "details": {},
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#3",
           "key": "booking_moved:bookings#1:pending_reader_payments#2",
           "kind": "booking_moved",
           "order_id": "orders#3",
@@ -895,7 +933,7 @@
           "created_at": "<set>"
         },
         {
-          "id": "email_outbox#2",
+          "id": "email_outbox#4",
           "key": "guest_booking_moved:booking_guests#2:pending_reader_payments#2",
           "kind": "guest_booking_moved",
           "order_id": "orders#3",
@@ -920,7 +958,7 @@
           "created_at": "<set>"
         },
         {
-          "id": "email_outbox#3",
+          "id": "email_outbox#5",
           "key": "guest_booking_moved:booking_guests#3:pending_reader_payments#2",
           "kind": "guest_booking_moved",
           "order_id": "orders#3",
@@ -945,7 +983,7 @@
           "created_at": "<set>"
         },
         {
-          "id": "email_outbox#4",
+          "id": "email_outbox#6",
           "key": "booking_cancelled:bookings#1",
           "kind": "booking_cancelled",
           "order_id": "orders#1",
@@ -971,7 +1009,7 @@
           "created_at": "<set>"
         },
         {
-          "id": "email_outbox#5",
+          "id": "email_outbox#7",
           "key": "guest_booking_cancelled:booking_guests#2",
           "kind": "guest_booking_cancelled",
           "order_id": "orders#1",
@@ -992,7 +1030,7 @@
           "created_at": "<set>"
         },
         {
-          "id": "email_outbox#6",
+          "id": "email_outbox#8",
           "key": "guest_booking_cancelled:booking_guests#3",
           "kind": "guest_booking_cancelled",
           "order_id": "orders#1",
@@ -1015,7 +1053,7 @@
       ],
       "changed": [],
       "removed": [],
-      "tied": 6
+      "tied": 8
     },
     "order_line_items": {
       "added": [

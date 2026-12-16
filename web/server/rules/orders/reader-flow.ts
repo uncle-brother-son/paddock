@@ -30,6 +30,7 @@ import { creditUsableAgain } from '@/server/rules/bookings/credit-usable'
 import { NOT_A_READER_FLOW_MESSAGE, WEBSITE_FLOW_NOT_THE_READERS_MESSAGE } from '@/server/rules/bookings/failure-messages'
 import { ADDON_CREDITS_BACK_SQL } from '@/server/rules/credits/addon-credits'
 import { queueAddedEmails, queueConfirmedEmail, queueMovedEmails, type MovedByCustomer } from '@/server/rules/email/change-emails'
+import { queueBookingsToPay } from '@/server/rules/email/payment-emails'
 import { pence } from './collect-saved-card'
 import { lockForOrder } from './locks'
 import { isMissing, settleIntent, stripeMessage, type ReaderRouteOptions } from './reader-order'
@@ -554,7 +555,9 @@ async function membershipChangedMeanwhile(tx: Tx, row: FlowRow, membershipId: st
       [row.record_id, now.last_day]
     )
   } else if (now.status === 'past_due' && now.subscription) {
-    await tx.query('SELECT public.membership_mark_payment_failed($1::text)', [now.subscription])
+    const [answer] = await tx.query<{ data: unknown }>('SELECT public.membership_mark_payment_failed($1::text) AS data', [now.subscription])
+    // W103: the failure's own email couldn't name this booking (it was held then), so its customer is told of it now.
+    await queueBookingsToPay(tx, now.subscription, answer?.data)
   } else if (now.status === 'cancelled') {
     await tx.query("SELECT public.flag_uncovered_credit_bookings($1::uuid, COALESCE($2::date, (now() AT TIME ZONE 'Europe/London')::date - 1))", [membershipId, now.last_day])
   }

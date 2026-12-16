@@ -1,4 +1,5 @@
 import type { Db, SqlParam } from '@/server/db'
+import { queueBookingsToPay } from '@/server/rules/email/payment-emails'
 import type { RpcClient } from './dispatch'
 
 // New in W66 (H-plan 4.2, H8, N1): the Stripe webhook's database steps on the Worker's own connection, in place of
@@ -10,7 +11,9 @@ import type { RpcClient } from './dispatch'
 //   them). Each call is its own transaction of one statement, as PostgREST made it: the function locks the membership's
 //   row itself (`FOR UPDATE`) and the lock ends with the call. No Stripe read is ever made inside one. W66a (the W66
 //   review's F1): through `db.transaction`, so the server's own limits hold (a lock waited for 5 seconds, a statement 8)
-//   and end the call before the client's 10 seconds: a call answered as failed has been undone, and can't land later;
+//   and end the call before the client's 10 seconds: a call answered as failed has been undone, and can't land later.
+//   W103: a failed payment that leaves bookings to be paid for owes the member their email in that same transaction
+//   (payment-emails.ts), so the bookings are flagged and the email owed, or neither;
 // - `recordOutcome` / `recordError`: the row's outcome when the handler ends. As the client's update, only the
 //   fields given are written: an error leaves `detail` as it was.
 // The role (`paddock_worker`) holds INSERT and UPDATE on `stripe_webhook_events` and EXECUTE on the four functions
@@ -65,9 +68,13 @@ export function membershipFunctions(db: Db): RpcClient {
       const given = Object.keys(params).sort().join(', ')
       if (given !== [...known.params].sort().join(', ')) return { data: null, error: new Error(`${fn} takes (${known.params.join(', ')}), not (${given}).`) }
       try {
-        const rows = await db.transaction((tx) => tx.query<{ data: unknown }>(known.sql, known.params.map((name) => (params[name] ?? null) as SqlParam)))
-        const data = rows[0]?.data ?? null
-        return { data: typeof data === 'string' ? JSON.parse(data) : data, error: null }
+        const data = await db.transaction(async (tx) => {
+          const answered = (await tx.query<{ data: unknown }>(known.sql, known.params.map((name) => (params[name] ?? null) as SqlParam)))[0]?.data ?? null
+          const answer: unknown = typeof answered === 'string' ? JSON.parse(answered) : answered
+          if (fn === 'membership_mark_payment_failed') await queueBookingsToPay(tx, String(params['p_stripe_subscription_id']), answer)
+          return answer
+        })
+        return { data, error: null }
       } catch (err) {
         return { data: null, error: err }
       }

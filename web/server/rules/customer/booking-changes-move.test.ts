@@ -15,6 +15,7 @@ import { CODE_WORDS } from '@/server/rules/orders/checkout-words'
 import { readOrderView } from '@/server/rules/orders/order-view'
 import { dataOf, finishPayment, LOGINS_SQL, MO, ON_A_CARD, payingAs, paymentOf, post, readBooking, refusalOf, SAM, seedToMove, TOWEL, type Answer, type Press } from '@/server/rules/testing/customer-changes'
 import { insert } from '@/server/rules/testing/database'
+import { NOT_THE_DESK_ORDERS_OWN } from '@/server/rules/testing/desk-order-emails'
 import { cardTitleStyle, textStylesOf } from '@/server/rules/testing/email-styles'
 import { DOWN_046, SQL_046 } from '@/server/rules/testing/migration-046'
 import { KINDS_047 } from '@/server/rules/testing/migration-047'
@@ -202,7 +203,8 @@ interface Owed {
   subject_id: string | null
   details: Record<string, unknown>
 }
-const outbox = () => db.query<Owed>('SELECT key, kind, recipient, order_id, subject_id, details FROM email_outbox ORDER BY kind, key')
+const OUTBOX_SQL = `SELECT key, kind, recipient, order_id, subject_id, details FROM email_outbox WHERE ${NOT_THE_DESK_ORDERS_OWN} ORDER BY kind, key`
+const outbox = () => db.query<Owed>(OUTBOX_SQL)
 
 /** Every row a move can touch, so a refusal can be held to have changed none. */
 async function everything(): Promise<Record<string, unknown>> {

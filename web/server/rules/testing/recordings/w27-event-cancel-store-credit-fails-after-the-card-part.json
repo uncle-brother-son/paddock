@@ -31,6 +31,7 @@
         "cancel_reason": null,
         "order_id": "orders#1",
         "refund_owed_amount": "0.00",
+        "order_number": "PAD-10001",
         "attendees": [
           {
             "id": "event_attendees#1",
@@ -238,6 +239,7 @@
                 "price_paid": "80.00",
                 "customer_id": "10000000-0000-4000-8000-000000000005",
                 "cancelled_at": "<time>",
+                "order_number": "PAD-10001",
                 "cancel_reason": null,
                 "customer_email": "sam@example.com",
                 "customer_phone": null,
@@ -398,6 +400,51 @@
       "removed": [],
       "tied": 0
     },
+    "email_outbox": {
+      "added": [
+        {
+          "id": "email_outbox#1",
+          "key": "guest_waiver:event_attendees#2",
+          "kind": "guest_waiver",
+          "order_id": "orders#1",
+          "subject_id": "event_attendees#2",
+          "recipient": "alex@example.com",
+          "details": {
+            "row": "attendee"
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#2",
+          "key": "order_confirmation:orders#1",
+          "kind": "order_confirmation",
+          "order_id": "orders#1",
+          "subject_id": "orders#1",
+          "recipient": "sam@example.com",
+          "details": {},
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 2
+    },
     "event_attendees": {
       "added": [
         {
@@ -548,7 +595,8 @@
             "charge_payment_intent_id": "pi_fake_0002",
             "save_address_to_customer": false
           },
-          "refund_owed_amount": "0.00"
+          "refund_owed_amount": "0.00",
+          "order_number": "10001"
         }
       ],
       "changed": [],

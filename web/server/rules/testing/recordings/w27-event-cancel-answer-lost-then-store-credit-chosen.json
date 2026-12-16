@@ -370,6 +370,44 @@
       "added": [
         {
           "id": "email_outbox#1",
+          "key": "guest_waiver:event_attendees#2",
+          "kind": "guest_waiver",
+          "order_id": "orders#1",
+          "subject_id": "event_attendees#2",
+          "recipient": "alex@example.com",
+          "details": {
+            "row": "attendee"
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#2",
+          "key": "order_confirmation:orders#1",
+          "kind": "order_confirmation",
+          "order_id": "orders#1",
+          "subject_id": "orders#1",
+          "recipient": "sam@example.com",
+          "details": {},
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#3",
           "key": "event_places_removed:event_bookings#1:event_attendees#1",
           "kind": "event_places_removed",
           "order_id": "orders#1",
@@ -401,7 +439,7 @@
       ],
       "changed": [],
       "removed": [],
-      "tied": 0
+      "tied": 2
     },
     "event_attendees": {
       "added": [

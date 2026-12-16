@@ -1,4 +1,5 @@
 import Stripe from 'stripe'
+import type { MembershipPaymentEvent } from '@/server/rules/email/payment-emails'
 import { readStripeFailure } from '@/server/stripe/outcome'
 
 export interface DispatchResult {
@@ -479,6 +480,14 @@ export type FinishWebsiteChange = (pendingId: string, paymentIntentId: string) =
 /** W92k: the method that payment names in its metadata, beside its flow (bookings/flow.ts, websiteFlowIntentRequest). */
 export const WEBSITE_METHOD = 'website'
 
+/**
+ * W103 (WQ315): owes the member the email for a try of their payment that failed, or for a membership Stripe ended because
+ * none was paid (server/rules/email/payment-emails.ts), once for each however often Stripe sends the notice. Given by the
+ * route; a caller that gives none (a test of something else) owes none. A failure to write throws, so the notice is an
+ * error and Stripe sends it again: the membership's own change, made before it, is made again and changes nothing.
+ */
+export type OweMembershipPayment = (event: MembershipPaymentEvent) => Promise<string | null>
+
 /** The reasons a website payment's finish is a fault (the database, or Stripe not answering the read), not an answer. */
 const NOT_FINISHED_YET = ['finalise_failed', 'unclear', 'undo_failed']
 
@@ -489,7 +498,8 @@ export async function dispatchStripeEvent(
   list?: ListPaidAfterEnd,
   syncCancelDate?: SyncCancelDate,
   settleWebsite?: SettleWebsitePayment,
-  finishWebsiteChange?: FinishWebsiteChange
+  finishWebsiteChange?: FinishWebsiteChange,
+  oweEmail?: OweMembershipPayment
 ): Promise<DispatchResult> {
   // W46b (S1): the event's own mode, as Stripe signed it. Anything but `false` is treated as live.
   const livemode = event.livemode
@@ -567,6 +577,19 @@ export async function dispatchStripeEvent(
         latest = subscription
         return paymentWrite(subscriptionId, subscription, invoice.id)
       })
+      // W103: the membership is past due here, for this try: its member is told, once for a try. Not when the read after
+      // the write found it paid (the answer is then the payment's), and not for a membership that has ended here.
+      if (oweEmail && invoice.id && result.detail?.['action'] === 'past_due') {
+        await oweEmail({
+          kind: 'failed',
+          subscriptionId,
+          invoice: invoice.id,
+          attempt: invoice.attempt_count,
+          amount: (invoice.amount_remaining / 100).toFixed(2),
+          failedAt: unixSecondsToIso(event.created),
+          nextTryAt: invoice.next_payment_attempt ? unixSecondsToIso(invoice.next_payment_attempt) : null,
+        })
+      }
       // W47r-d (brief item 1, "every caller of membership_mark_paid"): the read after the write found the payment had
       // gone through, and the paid write it then made answered `ignored_cancelled`: the membership has ended here
       // (with migration 031, its last day has passed). Money was taken for it, so it is listed by the same line as
@@ -581,6 +604,9 @@ export async function dispatchStripeEvent(
       // is still true however late it is handled.
       const subscription = event.data.object as Stripe.Subscription
       const data = await call(functions, { fn: 'membership_mark_cancelled_by_stripe', params: { p_stripe_subscription_id: subscription.id } })
+      // W103: Stripe's own reason. `payment_failed`: it gave up on the payment. A cancel anybody asked for, here or in
+      // Stripe, is `cancellation_requested`, and owes nothing here.
+      if (oweEmail && subscription.cancellation_details?.reason === 'payment_failed') await oweEmail({ kind: 'ended', subscriptionId: subscription.id })
       return { outcome: isRecord(data) && data.found === false ? 'ignored' : 'processed', detail: isRecord(data) ? data : null }
     }
 

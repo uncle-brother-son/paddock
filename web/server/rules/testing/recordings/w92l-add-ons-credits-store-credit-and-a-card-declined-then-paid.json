@@ -575,6 +575,24 @@
       "added": [
         {
           "id": "email_outbox#1",
+          "key": "order_confirmation:orders#1",
+          "kind": "order_confirmation",
+          "order_id": "orders#1",
+          "subject_id": "orders#1",
+          "recipient": "mo@example.com",
+          "details": {},
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#2",
           "key": "order_confirmation:orders#2",
           "kind": "order_confirmation",
           "order_id": "orders#2",

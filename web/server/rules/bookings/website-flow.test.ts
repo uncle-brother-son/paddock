@@ -13,6 +13,7 @@ import { closeStuckItem } from '@/server/rules/orders/close-stuck'
 import { finaliseFlowInTransaction, readFlow, undoFlowInTransaction } from '@/server/rules/orders/reader-flow'
 import { reconcile } from '@/server/rules/orders/reconcile'
 import { STUCK_WORDS, stuckList } from '@/server/rules/orders/stuck-list'
+import { NOT_THE_DESK_ORDERS_OWN } from '@/server/rules/testing/desk-order-emails'
 import { bea, ID, lapsedSeat, memberCredit, publicOnCard, seed, timetableMade, whileFailing } from '@/server/rules/testing/replay/scenarios'
 import { finishOnTheReader, postFlowStep, type Pending } from '@/server/rules/testing/sweep/flow-presses'
 import { replay, startReplay, type ReplayEnvironment, type Scenario, type ScenarioContext } from '@/server/rules/testing/sweep/run'
@@ -1009,7 +1010,10 @@ describe('finishing the payment (W92k): what Stripe says at each moment', () => 
 })
 
 describe("the emails a paid change owes (W92lmn, the W92k review's item 3): written with it, whoever finishes it, so a page that never comes back costs nobody theirs", () => {
-  const outbox = (db: Db) => db.query<{ key: string; recipient: string; order_id: string }>('SELECT key, recipient, order_id FROM email_outbox ORDER BY key')
+  // W103: the booking itself was made at the desk, and that order owes its own emails (email/desk-orders.test.ts): left out here.
+  const OUTBOX_SQL = `SELECT key, recipient, order_id FROM email_outbox WHERE ${NOT_THE_DESK_ORDERS_OWN} ORDER BY key`
+  const outbox = (db: Db) =>
+    db.query<{ key: string; recipient: string; order_id: string }>(OUTBOX_SQL)
   const finishedBy: Record<string, (context: ScenarioContext, payment: Started, auth: string) => Promise<unknown>> = {
     'the page': (_context, payment, auth) => finish(payment.pendingId, auth),
     'Stripe’s notice': (context, payment) => notify(context, payment.paymentIntentId),
@@ -1255,6 +1259,8 @@ describe("the membership changed while the change waited, and the change was the
       await givenUp(context, payment)
       const after = await bookingRow(db, bookingId)
       expect(after).toMatchObject({ status: 'payment_needed', redemption_source: 'membership_credit', on_membership: true, due: expect.any(String) as string })
+      // W103: the failure couldn't name this booking (it was held then), so its customer is told of it now, once.
+      expect(await db.query("SELECT recipient, details->'toPay'->'bookings' AS bookings FROM email_outbox WHERE kind = 'booking_payment_needed'")).toEqual([{ recipient: 'mo@example.com', bookings: [bookingId] }])
     })
   })
 

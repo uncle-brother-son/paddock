@@ -110,6 +110,49 @@
       "removed": [],
       "tied": 0
     },
+    "email_outbox": {
+      "added": [
+        {
+          "id": "email_outbox#1",
+          "key": "gift_card:gift_cards#1",
+          "kind": "gift_card",
+          "order_id": "orders#1",
+          "subject_id": "gift_cards#1",
+          "recipient": "sam@example.com",
+          "details": {},
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#2",
+          "key": "order_confirmation:orders#1",
+          "kind": "order_confirmation",
+          "order_id": "orders#1",
+          "subject_id": "orders#1",
+          "recipient": "sam@example.com",
+          "details": {},
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 2
+    },
     "gift_cards": {
       "added": [
         {
@@ -190,7 +233,8 @@
           "updated_at": "<set>",
           "payment_method": "cash",
           "reader_payment": null,
-          "refund_owed_amount": "0.00"
+          "refund_owed_amount": "0.00",
+          "order_number": "10001"
         }
       ],
       "changed": [],

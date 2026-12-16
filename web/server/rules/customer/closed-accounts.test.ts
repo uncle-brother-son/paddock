@@ -156,7 +156,9 @@ async function aLongHistory(context: ScenarioContext): Promise<{ bookingId: stri
   const toThemself = await giftCard('W92OSELF', { name: 'Mo Member', email: 'Mo@example.com' }, 'For me, from Mo')
   const toGail = await giftCard('W92OGAIL', GAIL, 'Happy birthday')
 
-  // The emails they were sent, one to the address they had before; and Gail's.
+  // The emails they were sent, one to the address they had before; and Gail's. Written here, each as a row sent long ago is
+  // kept, in place of those the desk's orders have just owed (W103).
+  await asOwner(db, 'DELETE FROM public.email_outbox')
   const [gail] = await rows<{ id: string }>("SELECT id::text AS id FROM booking_guests WHERE booking_id = $1 AND guest_type <> 'account_holder'", [bookingId])
   await sentEmail('order_confirmation', posted, OLD_ADDRESS, { order_id: posted })
   await sentEmail('booking_confirmed', bookingId, OLD_ADDRESS, { attempts: 2, last_error: `Resend refused ${OLD_ADDRESS}` })
@@ -607,6 +609,7 @@ describe('W92o3 (S3): an address they had before is the only trail of a stolen s
       const { bookingId } = await aLongHistory(context)
       // Sam has it now: an order's email, and a guest's of a booking and of an event of theirs.
       const sams = (await desk(context, { ...SOAP_ORDER, customerId: ID.customer })).orderId
+      await asOwner(db, `DELETE FROM public.email_outbox WHERE order_id = '${sams}'`)
       await sentEmail('order_confirmation', sams, OLD_ADDRESS, { ...SENT_SINCE, order_id: sams })
       const samsBooking = await insert(db, 'bookings', { customer_id: ID.customer, session_id: (await rows<{ id: string }>('SELECT session_id::text AS id FROM bookings WHERE id = $1', [bookingId]))[0]?.id, price_paid: '20.00', status: 'completed' })
       await sentEmail('guest_waiver', await insert(db, 'booking_guests', { booking_id: samsBooking, guest_name: 'Sam’s guest', guest_email: OLD_ADDRESS }), OLD_ADDRESS, SENT_SINCE)

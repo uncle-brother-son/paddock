@@ -404,7 +404,8 @@ describe('before anything is touched', () => {
     // BEGIN with the transaction's time limits (one round trip, W06 N2), the locks, the facts, the
     // booking, the order, the audit rows, COMMIT. W86c1: the lock statement reads lists (`s.ids`), and every booking is
     // one statement, so a basket of several bookings costs no more (the W86c1 case below).
-    const T1 = ['BEGIN; SELECT', 'SELECT s.ids', 'WITH london', 'WITH clock', 'WITH clock', 'WITH clock', 'COMMIT']
+    // W103 (WQ315): and the order's emails ('WITH o'), one statement however many it owes, as nothing here waits for Stripe.
+    const T1 = ['BEGIN; SELECT', 'SELECT s.ids', 'WITH london', 'WITH clock', 'WITH clock', 'WITH clock', 'WITH o', 'COMMIT']
     const ROUTE = ['SELECT id,', 'INSERT INTO', ...T1, 'BEGIN; SELECT', 'UPDATE api_idempotency', 'COMMIT']
 
     it('a typical basket: a cash booking with a guest and an add-on', async () => {
@@ -412,7 +413,7 @@ describe('before anything is touched', () => {
       const { result, statements } = await counting(() => postOrder(orderInput(cashBooking)))
       expect(result.body.ok).toBe(true)
       expect(statements).toEqual(ROUTE)
-      expect(statements).toHaveLength(12)
+      expect(statements).toHaveLength(13)
     })
 
     it('the worst basket in scope: a credit seat, a guest, two add-on credits and a standalone add-on, the same', async () => {
@@ -500,7 +501,7 @@ describe('before anything is touched', () => {
     // W86c1 (the ~20 ms rule): three bookings, two gift cards bought, two used and a product cost T1 no more than one
     // booking: the locks, the facts, the order, the bookings and the audit rows are one statement each, whatever the
     // basket holds. T1 is still 7 statements (BEGIN and COMMIT included), the route 12.
-    it("W86c1, three bookings, two gift cards bought and two used, and a soap: still T1's seven statements", async () => {
+    it("W86c1, three bookings, two gift cards bought and two used, and a soap: still T1's eight statements", async () => {
       await freshSeed()
       for (const day of [15, 16, 17]) {
         await insert(db, 'sessions', { id: `10000000-0000-4000-8000-0000000086d${day - 14}`, service_type_id: ID.serviceType, type: 'public', capacity: 10, band_id: ID.band, start_time: `2026-11-${day} 10:00:00+00`, end_time: `2026-11-${day} 11:00:00+00` })
@@ -517,7 +518,7 @@ describe('before anything is touched', () => {
       const { result, statements } = await counting(() => postOrder(orderInput(input)))
       expect(result.body).toMatchObject({ ok: true, data: { bookingIds: [expect.any(String), expect.any(String), expect.any(String)] } })
       expect(statements).toEqual(ROUTE)
-      expect(T1).toHaveLength(7)
+      expect(T1).toHaveLength(8)
     })
   })
 })

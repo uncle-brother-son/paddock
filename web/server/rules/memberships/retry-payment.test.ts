@@ -2405,7 +2405,8 @@ describe('W47r-b: an invoice paid after its subscription had ended is always lis
     // W47r-e, a named difference: the call also gives the handler the update notice's write (cancel-wins.test.ts holds it).
     // W89c, a named difference: and the website order's settle (website-order.test.ts holds it).
     // W92k, a named difference: and the website booking change's finish (bookings/website-flow.test.ts holds it).
-    expect(route).toContain('createStripeClient(process.env.STRIPE_SECRET_KEY, READ_STRIPE_LIMITS), list, syncCancelDate, settleWebsite, finishWebsiteChange)')
+    // W103, a named difference: and what owes a member the email for a payment that failed (email/payment-emails.test.ts).
+    expect(route).toContain('createStripeClient(process.env.STRIPE_SECRET_KEY, READ_STRIPE_LIMITS), list, syncCancelDate, settleWebsite, finishWebsiteChange, oweEmail)')
     expect(route.match(/openRequestDb\(\)/g)).toHaveLength(1)
     expect(route.indexOf('openRequestDb()')).toBeGreaterThan(route.indexOf('constructEventAsync('))
     expect(route.match(/await closeRequestDb\(db\)/g)).toHaveLength(1)

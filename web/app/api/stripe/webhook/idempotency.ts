@@ -1,6 +1,6 @@
 import Stripe from 'stripe'
 import type { WebhookStore } from './database'
-import { dispatchStripeEvent, type FinishWebsiteChange, type ListPaidAfterEnd, type SettleWebsitePayment, type SubscriptionReader, type SyncCancelDate } from './dispatch'
+import { dispatchStripeEvent, type FinishWebsiteChange, type ListPaidAfterEnd, type OweMembershipPayment, type SettleWebsitePayment, type SubscriptionReader, type SyncCancelDate } from './dispatch'
 
 export interface ProcessResult {
   status: number
@@ -21,6 +21,7 @@ const message = (err: unknown): string => (err instanceof Error ? err.message : 
 // and is answered here exactly as that error was.
 // W89c: `settleWebsite` finishes a website order on `payment_intent.succeeded` (dispatch.ts): a fault throws the same way.
 // W92k: so does `finishWebsiteChange`, for a change to a booking a customer paid for on the website.
+// W103: and `oweEmail`, which owes a member the email for a payment that failed.
 export async function processWebhookEvent(
   event: Stripe.Event,
   store: WebhookStore,
@@ -28,7 +29,8 @@ export async function processWebhookEvent(
   list?: ListPaidAfterEnd,
   syncCancelDate?: SyncCancelDate,
   settleWebsite?: SettleWebsitePayment,
-  finishWebsiteChange?: FinishWebsiteChange
+  finishWebsiteChange?: FinishWebsiteChange,
+  oweEmail?: OweMembershipPayment
 ): Promise<ProcessResult> {
   // Step 1: claim this event id. ON CONFLICT DO NOTHING — a conflict just means we've seen this
   // event before, which the lookup below distinguishes from a fresh claim.
@@ -59,7 +61,7 @@ export async function processWebhookEvent(
   }
 
   try {
-    const result = await dispatchStripeEvent(event, store, stripe, list, syncCancelDate, settleWebsite, finishWebsiteChange)
+    const result = await dispatchStripeEvent(event, store, stripe, list, syncCancelDate, settleWebsite, finishWebsiteChange, oweEmail)
 
     // As before W66: the handler's writes are made, so a failure to record the outcome is logged and the event is
     // still answered 200 (its row is left unfinished, and a delivery Stripe sends again is handled afresh).

@@ -503,12 +503,12 @@ describe('N-emails 1: a move made at the desk says so on its rows, and a guest i
     await run('desk-by-saved-card', async (context) => {
       const bookingId = await samsTwo(context)
       await deskMove(context, bookingId, ID.peakSession, { payment: { method: 'card' }, figures: { amountDue: 11, toCollect: 11 } })
-      expect((await db.query<{ by: string | null }>("SELECT details->>'by' AS by FROM email_outbox ORDER BY kind")).map((row) => row.by)).toEqual(['desk', 'desk'])
+      expect((await db.query<{ by: string | null }>("SELECT details->>'by' AS by FROM email_outbox WHERE kind LIKE '%booking_moved' ORDER BY kind")).map((row) => row.by)).toEqual(['desk', 'desk'])
     })
     await run('desk-by-card-refund', async (context) => {
       const bookingId = await samsTwo(context, ID.peakSession)
       await deskMove(context, bookingId, ID.session, { refundMethod: 'card', figures: { amountDue: -11 } })
-      expect((await db.query<{ by: string | null; card: string | null }>("SELECT details->>'by' AS by, details->'move'->>'card' AS card FROM email_outbox ORDER BY kind")).map((row) => [row.by, row.card])).toEqual([
+      expect((await db.query<{ by: string | null; card: string | null }>("SELECT details->>'by' AS by, details->'move'->>'card' AS card FROM email_outbox WHERE kind LIKE '%booking_moved' ORDER BY kind")).map((row) => [row.by, row.card])).toEqual([
         ['desk', '11.00'],
         ['desk', null],
       ])

@@ -2,12 +2,13 @@ import { NextRequest, NextResponse } from 'next/server'
 import Stripe from 'stripe'
 import { closeRequestDb, openRequestDb } from '@/server/db/connection'
 import { finishWebsiteFlow } from '@/server/rules/bookings/website-flow'
+import { oweMembershipPayment } from '@/server/rules/email/payment-emails'
 import { syncCancelDateUnlessWanted } from '@/server/rules/memberships/cancel-kept'
 import { listPaidAfterEnd } from '@/server/rules/memberships/paid-after-end'
 import { settleWebsiteOrder } from '@/server/rules/orders/website-settle'
 import { createStripeClient, ORDER_STRIPE_LIMITS, READ_STRIPE_LIMITS } from '@/server/stripe/client'
 import { webhookStore } from './database'
-import type { FinishWebsiteChange, ListPaidAfterEnd, SettleWebsitePayment, SyncCancelDate } from './dispatch'
+import type { FinishWebsiteChange, ListPaidAfterEnd, OweMembershipPayment, SettleWebsitePayment, SyncCancelDate } from './dispatch'
 import { processWebhookEvent } from './idempotency'
 
 function getStripe() {
@@ -77,7 +78,10 @@ export async function POST(request: NextRequest) {
     // (bookings/website-flow.ts), under the same limits.
     const finishWebsiteChange: FinishWebsiteChange = (pendingId, paymentIntentId) =>
       finishWebsiteFlow(db, createStripeClient(process.env.STRIPE_SECRET_KEY, ORDER_STRIPE_LIMITS), pendingId, { actor: { type: 'system', id: null }, requestId: event.id, caller: 'webhook', paymentIntentId })
-    const result = await processWebhookEvent(event, webhookStore(db), createStripeClient(process.env.STRIPE_SECRET_KEY, READ_STRIPE_LIMITS), list, syncCancelDate, settleWebsite, finishWebsiteChange)
+    // W103 (WQ315): the emails a member is owed for a payment that failed, and for a membership that ended for want of one
+    // (email/payment-emails.ts). Sent by the 5-minute schedule, so Stripe isn't kept waiting for its answer.
+    const oweEmail: OweMembershipPayment = (owed) => oweMembershipPayment(db, owed)
+    const result = await processWebhookEvent(event, webhookStore(db), createStripeClient(process.env.STRIPE_SECRET_KEY, READ_STRIPE_LIMITS), list, syncCancelDate, settleWebsite, finishWebsiteChange, oweEmail)
     return NextResponse.json(result.body, { status: result.status })
   } finally {
     await closeRequestDb(db)

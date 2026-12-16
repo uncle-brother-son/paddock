@@ -86,6 +86,13 @@ export const DATA_FILE_WORDS = {
   signed: 'Signed',
   version: 'Version',
 
+  /** W103 (WQ313): the messages sent with the contact form from the account's email. */
+  contactMessages: 'Messages you’ve sent us',
+  noContactMessages: 'No messages.',
+  sent: 'Sent',
+  orderNumber: 'Order number',
+  message: 'Message',
+
   /** What the file leaves out, said at its end. */
   leftOut: 'What isn’t in this copy',
   leftOutGuests: 'The names and details of anyone you booked for: they’re counted, not named.',

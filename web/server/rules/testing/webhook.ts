@@ -60,7 +60,7 @@ export function webhookClient(db: Db): WebhookStore & { calls: WebhookRpcCall[];
 
 // W46b (W46 review S1): an event says which mode it was made in, and the handlers go by it. These are test-mode
 // events, as the fake Stripe's key is; `asLive` gives the same event as live Stripe would send it.
-const eventOf = (type: string, object: unknown): Stripe.Event => ({ id: `evt_${crypto.randomUUID()}`, type, livemode: false, data: { object } }) as unknown as Stripe.Event
+const eventOf = (type: string, object: unknown): Stripe.Event => ({ id: `evt_${crypto.randomUUID()}`, type, livemode: false, created: Math.floor(Date.now() / 1000), data: { object } }) as unknown as Stripe.Event
 
 /** The same event (the same id) as Stripe sends it in live mode. */
 export const asLive = (event: Stripe.Event): Stripe.Event => ({ ...event, livemode: true })
@@ -88,13 +88,17 @@ export function subscriptionUpdatedEvent(subscriptionId: string, snapshot: { can
 export function invoiceEvent(
   type: 'invoice.paid' | 'invoice.payment_failed',
   subscriptionId: string,
-  invoice: { id: string; periodStart?: number; periodEnd: number; billingReason?: Stripe.Invoice.BillingReason; amountPaid?: number }
+  invoice: { id: string; periodStart?: number; periodEnd: number; billingReason?: Stripe.Invoice.BillingReason; amountPaid?: number; attempt?: number; amountRemaining?: number; nextTry?: number | null }
 ): Stripe.Event {
   return eventOf(type, {
     id: invoice.id,
     object: 'invoice',
     billing_reason: invoice.billingReason ?? 'subscription_cycle',
     amount_paid: invoice.amountPaid ?? 0,
+    // W103: the try, as a failed payment's notice gives it.
+    attempt_count: invoice.attempt ?? 1,
+    amount_remaining: invoice.amountRemaining ?? (type === 'invoice.paid' ? 0 : 4000),
+    next_payment_attempt: invoice.nextTry ?? null,
     parent: { subscription_details: { subscription: subscriptionId } },
     lines: { data: [{ period: { ...(invoice.periodStart === undefined ? {} : { start: invoice.periodStart }), end: invoice.periodEnd } }] },
   })

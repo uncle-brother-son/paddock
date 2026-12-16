@@ -36,7 +36,7 @@ section > div { margin: 0 0 8px; padding: 16px; border-radius: 4px; background-c
 dl { margin: 0; }
 dl > div { display: flex; flex-wrap: wrap; column-gap: 16px; margin: 0 0 4px; }
 dt { flex: 0 0 176px; color: ${EMAIL_COLOURS.muted}; }
-dd { flex: 1 1 240px; margin: 0; overflow-wrap: anywhere; }
+dd { flex: 1 1 240px; margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
 `
 
 export function DataFile({ title, intro, sections, notes }: DataFileProps) {

@@ -50,6 +50,7 @@ const heldAfter = (visits: number): HeldData => {
     events: [],
     orders: all.map((one) => one.order),
     waivers: all.map((one) => one.waiver),
+    contactMessages: [],
   }
 }
 

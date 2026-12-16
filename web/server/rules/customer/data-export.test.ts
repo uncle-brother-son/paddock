@@ -337,6 +337,15 @@ async function twoHistories(context: ScenarioContext): Promise<void> {
   await place(ID.customer, { products: [{ productVariantId: ID.mugVariant, quantity: 1, unitPrice: 15, systemUnitPrice: 15 }], promoCode: PROMO.fixed, payment: cash(10) })
   await insert(db, 'store_credit_transactions', { customer_id: ID.customer, amount: '30.00', balance_after: '30.00', reason: 'refund', booking_id: sams.bookingId, created_at: '2026-10-03T09:00:00Z' })
 
+  // W103 (WQ313): messages sent with the contact form, which asks nobody to sign in: two from Mo's email, one in capitals; one from Sam's.
+  for (const [email, subject, orderNumber, message, createdAt] of [
+    ['mo@example.com', 'events', null, 'Is the Full Moon Sauna outside?', '2026-03-02T12:00:00Z'],
+    [' Mo@Example.COM', 'gift-cards-shop', 'PAD-10004', 'My candle came broken.\n\nCan I swap it?', '2026-07-01T08:30:00Z'],
+    ['sam@example.com', 'other', null, 'Where do I park the van?', '2026-03-03T12:00:00Z'],
+  ] as const) {
+    await insert(db, 'contact_messages', { name: 'Typed Name', email, mobile: '07700 900111', subject, order_number: orderNumber, message, created_at: createdAt })
+  }
+
   // What staff write, everywhere they can; and the ids of other places.
   for (const [table, column] of STAFF_WRITE) {
     // eslint-disable-next-line no-restricted-syntax -- test data only: the tables and columns are the literals in STAFF_WRITE
@@ -445,6 +454,10 @@ const MO_HOLDS = {
     { waiver: 'club', signedFor: MOON, version: 'v3', signedAt: '2026-11-09T18:20:00+00:00' },
     { waiver: 'event', signedFor: MOON, version: 'moon-1', signedAt: '2026-11-09T18:21:00+00:00' },
   ],
+  contactMessages: [
+    { sentAt: '2026-03-02T12:00:00+00:00', subject: 'Events', orderNumber: null, message: 'Is the Full Moon Sauna outside?' },
+    { sentAt: '2026-07-01T09:30:00+01:00', subject: 'Gift cards & shop', orderNumber: 'PAD-10004', message: 'My candle came broken.\n\nCan I swap it?' },
+  ],
 }
 
 /** The same as the page to read has it: each section's title after "==", then its entries and facts. */
@@ -547,6 +560,16 @@ Event Waiver - Full Moon Sauna
 Signed for: Full Moon Sauna, 19:00 - Tuesday 1 December 2026
 Signed: 18:21 - Monday 9 November 2026
 Version: moon-1
+== Messages you’ve sent us
+Events
+Sent: 12:00 - Monday 2 March 2026
+Message: Is the Full Moon Sauna outside?
+Gift cards & shop
+Sent: 09:30 - Wednesday 1 July 2026
+Order number: PAD-10004
+Message: My candle came broken.
+
+Can I swap it?
 == What isn’t in this copy
 The names and details of anyone you booked for: they’re counted, not named.
 The codes of gift cards you’ve bought, and who they were for.
@@ -566,7 +589,7 @@ describe('what is in it', () => {
   it('in words, as the account’s pages say it', () =>
     scene(async (context) => {
       await twoHistories(context)
-      expect(wordsOf((await filesFor(MO)).page)).toEqual(MO_READS.split('\n'))
+      expect(wordsOf((await filesFor(MO)).page).join('\n')).toBe(MO_READS)
     }))
 
   it('no staff note, no id of ours, Stripe’s or Sanity’s, no gift card’s code or who it was for, no guest’s name, and no order nobody paid for', () =>
@@ -585,6 +608,8 @@ describe('what is in it', () => {
         ['a guest', /Gail|gail@|1991/],
         ['an unpaid order', /PAD-10006|Unpaid Road|LS1|44\.95/],
         ['a phone kept for an order that hasn’t been paid', /900999/],
+        // The contact form's own name and number: anyone can type them, with anyone's email.
+        ['what else was typed into the contact form', /Typed Name|900111/],
       ]
       for (const [what, pattern] of leftOut) expect(held.match(pattern) ?? `no row has ${what}`, what).not.toBe(`no row has ${what}`)
       const { page, json, email } = await filesFor(MO)
@@ -610,8 +635,8 @@ describe('what is in it', () => {
   it('nothing of another customer’s is in it, either way round; their own is', () =>
     scene(async (context) => {
       await twoHistories(context)
-      const MOS = ['Mo', 'Member', 'mo@example.com', '07700 900123', '1 Mill Lane', 'HX7 1AA', 'Candle', 'ALLTEN', 'Towel', 'PAD-10004', '22.95', '60.00', 'v3', 'moon-1']
-      const SAMS = ['Sam', 'sam@example.com', '07700 900456', '22 Station Road', 'OL14 5AB', 'Mug', 'FIVER', 'Robe', 'PAD-10009', '30.00', '80.00', '61.00', 'v2', 'moon-2']
+      const MOS = ['Mo', 'Member', 'mo@example.com', '07700 900123', '1 Mill Lane', 'HX7 1AA', 'Candle', 'ALLTEN', 'Towel', 'PAD-10004', '22.95', '60.00', 'v3', 'moon-1', 'My candle came broken']
+      const SAMS = ['Sam', 'sam@example.com', '07700 900456', '22 Station Road', 'OL14 5AB', 'Mug', 'FIVER', 'Robe', 'PAD-10009', '30.00', '80.00', '61.00', 'v2', 'moon-2', 'Where do I park the van']
       const named = (words: string[], content: string) => words.filter((word) => new RegExp(`(?<![\\w.])${word.replace(/[.+]/g, '\\$&')}(?![\\w])`).test(content))
       for (const [who, own, others] of [[MO, MOS, SAMS], [SAM, SAMS, MOS]] as const) {
         const { json, page, email } = await filesFor(who)
@@ -627,10 +652,10 @@ describe('what is in it', () => {
         expect(held).toMatchObject({
           details: { phone: null, address: null, savedCard: null, dateOfBirth: null },
           preferences: { emailNews: false, textNews: false, textNewsSince: null, birthdayTreat: false, bookingReminders: true },
-          memberships: [], passes: [], storeCredit: { balance: '0.00', history: [] }, bookings: [], events: [], orders: [], waivers: [],
+          memberships: [], passes: [], storeCredit: { balance: '0.00', history: [] }, bookings: [], events: [], orders: [], waivers: [], contactMessages: [],
         })
         const words = wordsOf(page)
-        expect([FILE.memberships, 'Session passes', FILE.bookings, FILE.events, 'Orders', FILE.waivers].map((title) => part(words, title))).toEqual([FILE.noMemberships, FILE.noPasses, FILE.noBookings, FILE.noEvents, FILE.noOrders, FILE.noWaivers].map((none) => [none]))
+        expect([FILE.memberships, 'Session passes', FILE.bookings, FILE.events, 'Orders', FILE.waivers, FILE.contactMessages].map((title) => part(words, title))).toEqual([FILE.noMemberships, FILE.noPasses, FILE.noBookings, FILE.noEvents, FILE.noOrders, FILE.noWaivers, FILE.noContactMessages].map((none) => [none]))
       },
       async (seedDb) => {
         await seedDb.query('DELETE FROM customer_session_passes WHERE customer_id = $1', [ID.customer])

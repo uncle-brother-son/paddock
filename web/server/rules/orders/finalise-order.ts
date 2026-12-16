@@ -629,10 +629,10 @@ export async function finaliseOrder(db: Db, orderId: string, paymentIntent: Stri
       // W92e2: the consents the checkout's ticks turned on (the customer's own choice, whoever settles the order).
       ...newsConsentEntries(order.customer_id, options.requestId, consentsOn, 'checkout', orderId),
     ])
-    // W89f (L13): a website order's emails (its confirmation, each guest's waiver invite, a gift card, a membership's
-    // welcome, the staff's new order to fulfil) are owed from here, in this transaction: an order that rolls back owes
-    // none. Staff orders owe none (WQ137 is the website's checkout).
-    if (record.method === 'website') await queueOrderEmails(tx, orderId)
+    // W89f (L13): the order's emails (its confirmation, each guest's waiver invite, a gift card, a membership's welcome,
+    // a website order's new order to fulfil) are owed from here, in this transaction: an order that rolls back owes none.
+    // W103 (WQ315): an order made at the desk owes the customer the same, however it was paid.
+    await queueOrderEmails(tx, orderId)
     // W42a: every live membership of the customer's, the one just written included, is to renew on their saved card
     // as it is now (read under the locks: a card replaced since the order was placed is the one that counts).
     const cardSteps = followsCard ? await followSavedCard(tx, order.customer_id, { actor: options.actor, requestId: options.requestId }) : null

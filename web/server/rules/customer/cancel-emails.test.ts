@@ -19,6 +19,7 @@ import { drainOutbox, type DrainConfig, type EmailSender, type SendRequest } fro
 import type { CancelledFacts } from '@/server/rules/email/cancel-emails'
 import type { OutboxFilter, OutboxRow } from '@/server/rules/email/outbox'
 import { pressBy } from '@/server/rules/testing/admin-race'
+import { NOT_THE_DESK_ORDERS_OWN, OUTBOX_WRITTEN_BY_SQL } from '@/server/rules/testing/desk-order-emails'
 import { cardTitleStyle, textStylesOf } from '@/server/rules/testing/email-styles'
 import { withSwitch } from '@/server/rules/testing/sweep/booking-presses'
 import { replay, startReplay, type ReplayEnvironment, type ScenarioContext } from '@/server/rules/testing/sweep/run'
@@ -150,9 +151,10 @@ function refusedWith(answer: Answer, code: string, reason: string, message: stri
 // --- What the tests read
 
 type Owed = { key: string; kind: string; recipient: string | null; subject_id: string | null; order_id: string | null; details: Record<string, unknown> }
-const outbox = () => db.query<Owed>('SELECT key, kind, recipient, subject_id, order_id, details FROM email_outbox ORDER BY kind, key')
+const OUTBOX_SQL = `SELECT key, kind, recipient, subject_id, order_id, details FROM email_outbox WHERE ${NOT_THE_DESK_ORDERS_OWN} ORDER BY kind, key`
+const outbox = () => db.query<Owed>(OUTBOX_SQL)
 /** The transactions that wrote the outbox's rows (Postgres's own xmin). */
-const outboxWrittenBy = async () => [...new Set((await db.query<{ txn: string }>('SELECT xmin::text AS txn FROM email_outbox')).map((row) => row.txn))]
+const outboxWrittenBy = async () => [...new Set((await db.query<{ txn: string }>(OUTBOX_WRITTEN_BY_SQL)).map((row) => row.txn))]
 /** The transaction that wrote a cancel's own audit row. */
 const cancelWrittenBy = async (entityType: string, entityId: string, action: string) =>
   (await db.query<{ txn: string }>('SELECT xmin::text AS txn FROM audit_log WHERE entity_type = $1 AND entity_id = $2 AND action = $3', [entityType, entityId, action]))[0]?.txn
@@ -501,7 +503,7 @@ function deadlockingTheFirstCancel(cancelled: (tx: Tx) => Promise<boolean>): { f
     return db.transaction(async (tx) => {
       const out = await work(tx)
       if (!(await cancelled(tx))) return out
-      seen.push((await tx.query<{ key: string }>('SELECT key FROM email_outbox ORDER BY key')).map((row) => row.key))
+      seen.push((await tx.query<{ key: string }>("SELECT key FROM email_outbox WHERE kind LIKE '%cancelled' ORDER BY key")).map((row) => row.key))
       throw new DbTimeoutError('The database took too long to respond.', '40P01: deadlock detected')
     })
   }) as Db['transaction']

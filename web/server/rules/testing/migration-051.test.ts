@@ -6,6 +6,7 @@ import { EMAIL_KINDS } from '@/server/rules/email/outbox'
 import { startTestDatabase } from './database'
 import { LIVE_ROLES_SQL } from './migration-047'
 import { CRON_SQL, DOWN_051, DOWN_051_STATEMENTS, SQL_051 } from './migration-051'
+import { DOWN_052 } from './migration-052'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 
 // Brief W102: migration 051 makes the table the website's contact form saves its messages in, lets the email outbox hold
@@ -21,7 +22,7 @@ const KIND_CHECK = 'email_outbox_kind_check'
 const TABLE = 'contact_messages'
 const PURGE = 'purge_contact_messages'
 const NEW_KINDS = ['contact_message', 'contact_message_received'] as const
-const OLD_KINDS = EMAIL_KINDS.filter((kind) => !(NEW_KINDS as readonly string[]).includes(kind))
+const OLD_KINDS = EMAIL_KINDS.slice(0, 24)
 const listOf = (kinds: readonly string[]): string => kinds.map((kind) => `'${kind}'::text`).join(', ')
 const OLD_DEFINITION = `CHECK ((kind = ANY (ARRAY[${listOf(OLD_KINDS)}])))`
 const NEW_DEFINITION = `CHECK ((kind = ANY (ARRAY[${listOf([...OLD_KINDS, ...NEW_KINDS])}])))`
@@ -88,6 +89,9 @@ describe("migration 051 (brief W102): the contact form's messages", () => {
 
   beforeAll(async () => {
     pg = await startRealPostgres()
+    // W103: 052's three kinds, the last in the check, and its function are in the saved schema too (migration-052.test.ts
+    // holds that). Taken out first, by its own Down, so this file holds 051 as it was applied.
+    await pg.admin.begin((tx) => tx.unsafe(DOWN_052))
     db = pg.connect()
     // Live's roles, and its default rights for a table postgres makes in public, as 050 left them: the Worker's role may
     // change and delete, and service_role may do anything. 051's own REVOKEs must hold against them.
@@ -128,9 +132,10 @@ describe("migration 051 (brief W102): the contact form's messages", () => {
   })
 
   it("the saved schema carries it, and its kinds are the Worker's own (outbox.ts EMAIL_KINDS, in its order); with its Down run the catalogue is 050's; applied again it is the saved schema", async () => {
-    expect(EMAIL_KINDS).toEqual([...OLD_KINDS, ...NEW_KINDS])
+    expect(EMAIL_KINDS.slice(0, 26)).toEqual([...OLD_KINDS, ...NEW_KINDS])
     const fresh = await startRealPostgres()
     try {
+      await fresh.admin.begin((tx) => tx.unsafe(DOWN_052))
       const saved = await catalog(fresh)
       expect(saved.tables.find((one) => one.name === TABLE)?.columns.map((column) => [column.name, column.type, column.notNull])).toEqual([
         ['id', 'uuid', true],

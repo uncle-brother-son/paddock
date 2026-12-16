@@ -502,6 +502,25 @@ describe('POST /api/v1/customer/close: the account closed', () => {
       }
     }))
 
+  it('the messages sent with the contact form from their email go with it, in any capitals, with their emails’ rows; nobody else’s do (WQ313)', () =>
+    scene(async () => {
+      const message = async (email: string) => {
+        const id = await insert(db, 'contact_messages', { name: 'Anyone', email, subject: 'other', message: 'Hello' })
+        for (const kind of ['contact_message', 'contact_message_received']) await insert(db, 'email_outbox', { key: `${kind}:${id}`, kind, subject_id: id, recipient: email })
+        return id
+      }
+      for (const email of ['mo@example.com', 'MO@Example.com', ' mo@example.com ']) await message(email)
+      const sams = await message('sam@example.com')
+      const ready = await readyToClose(db)
+      const messages = async () => (await db.query<{ id: string }>('SELECT id::text AS id FROM contact_messages')).map((row) => row.id)
+      // A close that fails leaves them all.
+      await whileFailing(db, { table: 'email_outbox', event: 'INSERT', when: "NEW.kind = 'account_closed'" }, () => pressClose(ready))
+      expect(await messages()).toHaveLength(4)
+      expect((await pressClose(ready)).status).toBe(200)
+      expect(await messages()).toEqual([sams])
+      expect((await outbox()).filter((row) => row.kind.startsWith('contact_message')).map((row) => row.subject_id)).toEqual([sams, sams])
+    }))
+
   it('every one of their pages is closed to the old sign-in at once, the same press too', () =>
     scene(async () => {
       const ready = await readyToClose(db)

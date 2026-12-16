@@ -37,6 +37,7 @@ import { DbCommitUnknownError, DbError, inOpenTransaction, isDeadlock, postgresR
 import { ApiError } from '@/server/http/errors'
 import { bonusPerLine } from '@/server/rules/credits/addon-credits'
 import { sendCardSteps } from '@/server/rules/customers/card-steps'
+import { queueOrderEmails } from '@/server/rules/email/outbox'
 import { addMonthsToIsoDate } from '@/server/rules/time/london-time'
 import type { StripeClient } from '@/server/stripe/client'
 import { stripeTiming, type StripeTiming } from '@/server/stripe/deadline'
@@ -1366,6 +1367,9 @@ async function prepare(tx: Tx, input: PlaceOrderInput, options: PlaceOrderOption
       ? []
       : [{ ...actor, action: 'order.paid', details: { method: paymentMethod, collected, giftCard: giftCardApplied, storeCredit: storeCreditApplied } }]),
   ])
+  // W103 (WQ315): nothing for Stripe to take, so the order is paid here: its emails are owed by this transaction. One that
+  // waits for a card or the reader owes them once T2 marks it paid (finalise-order.ts).
+  if (!snapshot) await queueOrderEmails(tx, orderId)
 
   return {
     orderId,

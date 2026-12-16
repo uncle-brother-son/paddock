@@ -3875,8 +3875,8 @@ gains one field (below).
 ## The checkout emails: the outbox, Resend from the Worker, migration 040 (W89f)
 
 Brief W89f (the W89a plan's W89f row; 6.2, 6.3, 6.4; L11, L12, L13; WQ98 amended, WQ135, WQ137, WQ139, WQ145). Six
-emails, owed through an outbox and sent by the Worker. The staff routes and their statements are as they were: staff
-orders owe no email (WQ137 is the website's checkout), so no recording moves.
+emails, owed through an outbox and sent by the Worker. Until W103 an order made at the desk owed none of them (WQ137 was the
+website's checkout); it owes the customer the same now (the last section).
 
 - **Migration 040** (`supabase/migrations/040_email_outbox.sql`; written, applied by the lead before this Worker is
   pushed; the saved schema carries it): `email_outbox`, one row per email owed, its `key` unique
@@ -6378,8 +6378,43 @@ sender: that it arrived, and the subject they chose from the form's seven (`lib/
 typed, so the form can't be used to send somebody else a message.
 
 **Kept 12 months.** `purge_contact_messages()` runs nightly at 03:35 UTC as the database's own user and deletes older messages with
-their two outbox rows. The Worker's role can read and add a message, never change or delete one. Closing an account doesn't reach
-them: a message belongs to an email address, not to a customer.
+their two outbox rows. The Worker's role can read and add a message, never change or delete one. A message belongs to an email
+address, not to a customer, so nothing on it names one; closing an account deletes those sent from its email (W103, below).
 
 Tests: `contact/messages.test.ts`, `testing/migration-051.test.ts`, `lib/contact/*.test.ts` and the stories
 `components/modules/content/ContactForm.stories.tsx`.
+
+## Desk orders' emails, payment problem emails, a closed account's messages (W103; WQ313, WQ315; migration 052)
+
+**An order made at the desk owes the emails a website order does** (`email/outbox.ts`, `queueOrderEmails`): the confirmation, each
+guest's waiver invite, each digital gift card, the membership's welcome; never the staff's "new order to fulfil". Owed in the
+transaction that marks the order paid: T1 (`orders/place-order.ts`) with nothing for Stripe to take (cash, store credit, a gift card,
+credits), T2 (`orders/finalise-order.ts`) for a saved card and the reader. What goes to the customer is owed only while their record
+has an email; a guest's waiver, and a gift card for somebody else, go all the same. The 5-minute schedule sends them. One statement
+more in each transaction. The account holder's own place is sent nothing: staff record that waiver on the booking.
+
+**A membership payment that fails** (`email/payment-emails.ts`, three kinds):
+
+- `booking_payment_needed`: the credit bookings one failure flagged, in one email, each with its own pay-by time (`payment_due_by`:
+  72 hours on, or the session's start when sooner). Written in the transaction that flags them, for the bookings stamped with that
+  transaction's own `now()`, so one flagged before is never named again. The webhook, "Try the payment again now" and a reader flow
+  undone on a past-due membership all come this way. `database.ts` runs it inside `membership_mark_payment_failed`'s transaction.
+- `membership_payment_failed`: one for each invoice and try (`attempt_count`), so a notice sent twice owes one, and so does a press of
+  "Try the payment again now" that fails (Stripe doesn't count it as a try).
+- `membership_ended`: `customer.subscription.deleted` whose own reason is `payment_failed`, and only for a membership over here. A
+  cancel anybody asked for is `cancellation_requested`, and already has its email.
+
+The last two are written after the membership's own change, each in a transaction of its own; a failure there fails the notice, and
+Stripe sends it again. All three are made as they are sent: one no longer true (paid since, ended since, a later try failed since, no
+booking left to pay for) ends with nothing sent. A member whose later try is paid is told nothing more: their bookings are confirmed
+again, as the first email said they would be.
+
+**Closing an account deletes its contact messages** with their two outbox rows, in the closing transaction
+(`delete_closed_customer_contact_messages`, migration 052: a function that goes by `closed_email`, so the Worker still has no right to
+delete a message or an email). Download my data lists them ("Messages you've sent us").
+
+**In tests**, a scene that starts with a desk order has that order's emails in its outbox: read past them with
+`NOT_THE_DESK_ORDERS_OWN` (`testing/desk-order-emails.ts`).
+
+Tests: `email/desk-orders.test.ts`, `email/payment-emails.test.ts` (through the webhook route), `testing/migration-052.test.ts`,
+`customer/close.test.ts`, `customer/data-export.test.ts`.

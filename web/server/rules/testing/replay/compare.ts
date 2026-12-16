@@ -182,13 +182,16 @@ function normaliseRow(table: string, row: Row, labeller: Labeller): Row {
   return Object.fromEntries(Object.entries(row).map(([column, value]) => [column, labeller.column(info.columns.get(column) ?? 'text', value, column)]))
 }
 
-/** Rows with the same created_at have no real order, so they are put in a fixed one. */
-function settleTies(rows: Row[], orderedBy: string | null, seedIds: ReadonlySet<string>): Row[] {
+/**
+ * Rows with the same created_at have no real order, so they are put in a fixed one. `twin` orders two that differ only by
+ * their generated ids.
+ */
+function settleTies(rows: Row[], orderedBy: string | null, seedIds: ReadonlySet<string>, twin: (row: Row) => string = () => ''): Row[] {
   if (orderedBy === null) return rows
   const fingerprint = (row: Row) => JSON.stringify(row, (_, value: unknown) => (typeof value === 'string' ? value.replace(UUID, (raw) => (seedIds.has(raw.toLowerCase()) ? raw : '')) : value))
   const groups = new Map<unknown, Row[]>()
   for (const row of rows) groups.set(row[orderedBy], [...(groups.get(row[orderedBy]) ?? []), row])
-  return [...groups.values()].flatMap((group) => [...group].sort((a, b) => fingerprint(a).localeCompare(fingerprint(b))))
+  return [...groups.values()].flatMap((group) => [...group].sort((a, b) => fingerprint(a).localeCompare(fingerprint(b)) || twin(a).localeCompare(twin(b))))
 }
 
 function countTied(rows: readonly Row[], orderedBy: string | null): number {
@@ -222,7 +225,9 @@ export function buildRecording(run: RawRun): Recording {
   // Label every new row before normalising any, so a foreign key finds its label whichever table
   // comes first.
   const labeller = new Labeller(seedIds, showsStaffSetTimes(run.scenario))
-  for (const [table, rows] of newRows) {
+  // W103: the emails last. Two places under one email address (w06-a-full-public-party) owe two invites that differ only by
+  // the place each is for, so those are put in the order of the places' own labels, or the recording would change by chance.
+  const label = (table: string, rows: readonly Row[]): void => {
     const info = TABLES.get(table)
     rows.forEach((row, index) => {
       const id = row['id']
@@ -232,6 +237,10 @@ export function buildRecording(run: RawRun): Recording {
       }
     })
   }
+  for (const [table, rows] of newRows) if (table !== 'email_outbox') label(table, rows)
+  const emails = settleTies(newRows.get('email_outbox') ?? [], 'created_at', seedIds, (row) => labeller.text(String(row['key'])))
+  newRows.set('email_outbox', emails)
+  label('email_outbox', emails)
 
   const tables: Record<string, TableChange> = {}
   for (const [table, rows] of newRows) {

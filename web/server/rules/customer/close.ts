@@ -17,7 +17,8 @@
 //      the customer confirmed still the ones lost, else refused with them as they now stand; the code used; the record
 //      closed: the login unlinked, so every customer route answers "not linked" at once, the email moved aside, so its owner
 //      can open a new account with it straight away (L-A8), and the phone, date of birth, address, consents and saved card
-//      taken off; an audit row; "your account is closed" queued to the old address;
+//      taken off; the contact form messages sent from that email deleted, with their emails' rows (W103, WQ313); an audit
+//      row; "your account is closed" queued to the old address;
 //   3. after the commit, and not able to fail the press: the login removed (WQ242).
 import 'server-only'
 import type { AccountCloseConfirmed, AccountCloseInput, AccountCloseOutput, AccountCloseQuote, CustomerContext } from '@/contracts'
@@ -62,6 +63,13 @@ UPDATE customers
        ${SAVED_CARD_OFF_SQL}
  WHERE id = $1::uuid`
 
+/**
+ * W103 (WQ313): the contact form's messages sent from the address the record had, in any capitals, with their two outbox rows
+ * each. The database's own function (migration 052), which goes by `closed_email`, so it runs after CLOSE_SQL and can delete
+ * nothing for an open account; the Worker has no right to delete a message itself.
+ */
+const MESSAGES_OFF_SQL = 'SELECT public.delete_closed_customer_contact_messages($1::uuid)'
+
 /** The transaction. Answers the emails it owes. */
 async function writeClose(tx: Tx, codeId: string, confirmed: AccountCloseConfirmed, press: ClosePress): Promise<string[]> {
   const { customerId, authUserId } = press.customer
@@ -73,6 +81,7 @@ async function writeClose(tx: Tx, codeId: string, confirmed: AccountCloseConfirm
   if (!confirmedAsNow(quote, confirmed)) throw closeRefusal('CONFLICT', 'figures_changed', WORDS.figuresChanged, { quote })
   await spendCloseCode(tx, codeId)
   await tx.query(CLOSE_SQL, [customerId])
+  await tx.query(MESSAGES_OFF_SQL, [customerId])
 
   const entry = (action: string, details: Record<string, unknown>) => ({
     actorType: 'customer' as const,

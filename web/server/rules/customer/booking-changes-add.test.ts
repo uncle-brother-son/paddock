@@ -11,6 +11,7 @@ import { quoteCancel } from '@/server/rules/bookings/cancel'
 import { CODE_WORDS, FIELD_WORDS } from '@/server/rules/orders/checkout-words'
 import { readOrderView } from '@/server/rules/orders/order-view'
 import { CHANGES_ON, dataOf, finishPayment, LOGINS_SQL, MO, ON_A_CARD, payingAs, paymentOf, post, readBooking, refusalOf, ROBE, SAM, seedWithLogins, TOWEL, type Answer, type Press } from '@/server/rules/testing/customer-changes'
+import { NOT_THE_DESK_ORDERS_OWN } from '@/server/rules/testing/desk-order-emails'
 import { ID, memberCredit, mo, paidSeat, sam, tieredPrivatePrices } from '@/server/rules/testing/replay/scenarios'
 import { replay, startReplay, type ReplayEnvironment, type ScenarioContext } from '@/server/rules/testing/sweep/run'
 import { workerSide } from '@/server/rules/testing/sweep/worker'
@@ -140,7 +141,8 @@ const addonCredits = async (membershipId: string = ID.membership) =>
 const balanceOf = async (customerId: string) => (await db.query<{ balance: string }>('SELECT store_credit_balance::text AS balance FROM customers WHERE id = $1::uuid', [customerId]))[0]?.balance
 const giftCardLeft = async () => (await db.query<{ left: string }>('SELECT remaining_balance::text AS left FROM gift_cards WHERE id = $1::uuid', [ID.giftCard]))[0]?.left
 const placesTaken = async (sessionId: string) => (await db.query<{ taken: number }>('SELECT total_booked AS taken FROM sessions WHERE id = $1::uuid', [sessionId]))[0]?.taken
-const outbox = () => db.query<{ key: string; kind: string; recipient: string | null; order_id: string | null }>('SELECT key, kind, recipient, order_id FROM email_outbox ORDER BY kind, key')
+const OUTBOX_SQL = `SELECT key, kind, recipient, order_id FROM email_outbox WHERE ${NOT_THE_DESK_ORDERS_OWN} ORDER BY kind, key`
+const outbox = () => db.query<{ key: string; kind: string; recipient: string | null; order_id: string | null }>(OUTBOX_SQL)
 const changeOrders = (bookingId: string) =>
   db.query<{ id: string; source: string; method: string | null; total: string }>(
     `SELECT DISTINCT o.id, o.order_source AS source, o.payment_method AS method, o.order_total::text AS total, o.created_at FROM orders o
@@ -378,7 +380,7 @@ describe('adding add-ons (W92l)', () => {
       context.stripe.declineCardPayment(payment.paymentIntentId)
       expect(dataOf(await finishPayment(payment.pendingId, MO))).toEqual({ pendingId: payment.pendingId, status: 'not_paid', message: BOOKING_PAYMENT_WORDS.notPaid })
       const after = await everything()
-      expect([after['addon_order_lines'], after['email_outbox'], after['orders'], sends.asked]).toEqual([before['addon_order_lines'], [], before['orders'], []])
+      expect([after['addon_order_lines'], after['email_outbox'], after['orders'], sends.asked]).toEqual([before['addon_order_lines'], before['email_outbox'], before['orders'], []])
       expect(await addonCredits()).toEqual({ period: 2, bonus: 0 })
     })
   })
@@ -850,7 +852,7 @@ describe('the booking’s page while a payment is waiting (the W92k review’s i
       // Paid for, she is sent the booking's own invite at once (the finish queues it), so the next may go ten minutes on.
       vi.setSystemTime(Date.now() + 10 * 60_000)
       expect(dataOf(await resend(guestId))).toEqual({ status: 'sent' })
-      expect((await outbox()).filter((row) => row.kind === 'guest_waiver').map((row) => row.recipient)).toEqual(['bea@example.com', 'bea@example.com'])
+      expect(await db.query("SELECT recipient FROM email_outbox WHERE kind = 'guest_waiver'")).toEqual([{ recipient: 'bea@example.com' }, { recipient: 'bea@example.com' }])
     })
   })
 })

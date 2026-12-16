@@ -8,8 +8,8 @@
 //  - Made as it is sent (email/compose.ts), from the database as it is then, and kept nowhere: the outbox row holds who
 //    asked and the address, never the data. Not sent once the account has closed or has another address.
 //  - What is in it is named here, field by field, and nothing else can be: the account's own reads (each limited to this
-//    customer, with nothing an unpaid order holds: WQ103), less their ids, and three statements of its own for what no page
-//    shows. So there is no staff note or name in it (special requests and cancel reasons are staff's notes: L-A1), no
+//    customer, with nothing an unpaid order holds: WQ103), less their ids, and four statements of its own for what no page
+//    shows (W103, WQ313: the messages they sent us with the contact form among them, found by the account's email). So there is no staff note or name in it (special requests and cancel reasons are staff's notes: L-A1), no
 //    Stripe, Sanity or database id, no gift card's code (L12), and nothing of another customer's. A guest they brought is
 //    another person: counted, never named. The file says what it leaves out.
 import 'server-only'
@@ -20,6 +20,7 @@ import { orderItemLine, signedPounds, storeCreditWords } from '@/lib/account/ord
 import { ACCOUNT_BOOKINGS_COPY as BOOKINGS, ACCOUNT_DETAILS_COPY as DETAILS, ACCOUNT_MEMBERSHIP_COPY as MEMBERSHIP, ACCOUNT_MONEY_COPY as MONEY, ACCOUNT_ORDERS_COPY as ORDERS } from '@/lib/account/words'
 import { CHECKOUT_COPY } from '@/lib/checkout/words'
 import { cardWords } from '@/lib/confirmation/order'
+import { contactSubjectLabel } from '@/lib/contact/subjects'
 import { inLondon, londonDay, orderDayLine, yearDayLine } from '@/lib/dates'
 import type { DataFileEntry, DataFileProps } from '@/lib/email/data-file'
 import { pounds } from '@/lib/shop/money'
@@ -160,6 +161,24 @@ SELECT w.waiver, w.name, w.starts_at, w.version, ${londonIsoOfMoment('w.at')} AS
   ) w
  ORDER BY w.at NULLS FIRST, w.sort, w.starts_at`
 
+interface ContactMessageRow {
+  sent_at: string
+  subject: string
+  order_number: string | null
+  message: string
+}
+
+/**
+ * W103 (WQ313): the messages sent with the website's contact form from this account's email, in any capitals, oldest first
+ * (each is kept 12 months: migration 051). The form asks nobody to sign in, so the email is all that says whose one is.
+ */
+const CONTACT_MESSAGES_SQL = `
+SELECT ${londonIsoOfMoment('m.created_at')} AS sent_at, m.subject, ${given('m.order_number')} AS order_number, m.message
+  FROM contact_messages m
+  JOIN customers c ON lower(btrim(m.email)) = lower(btrim(c.email))
+ WHERE c.id = $1::uuid
+ ORDER BY m.created_at, m.id`
+
 const bookingOf = (b: CustomerBooking) => ({
   name: b.name,
   startsAt: b.startsAt,
@@ -228,6 +247,7 @@ export async function dataHeldOn(db: Queryable, customerId: string, askedAt: str
   const { orders } = await listCustomerOrders(db, customerId)
   const orderFacts = new Map((await db.query<OrderFactsRow>(ORDER_FACTS_SQL, [customerId])).map((row) => [row.id, row]))
   const waivers = await db.query<WaiverRow>(WAIVERS_SQL, [customerId])
+  const contactMessages = await db.query<ContactMessageRow>(CONTACT_MESSAGES_SQL, [customerId])
   const { line1, line2, city, postcode, country } = record
   return {
     askedAt: record.asked_at,
@@ -265,6 +285,7 @@ export async function dataHeldOn(db: Queryable, customerId: string, askedAt: str
     events: [...events.upcoming, ...events.past].map(eventOf),
     orders: orders.map((order) => orderOf(order, orderFacts.get(order.orderId))),
     waivers: waivers.map((w) => ({ waiver: w.waiver, signedFor: w.name === null ? null : { name: w.name, startsAt: w.starts_at }, version: w.version, signedAt: w.signed_at })),
+    contactMessages: contactMessages.map((m) => ({ sentAt: m.sent_at, subject: contactSubjectLabel(m.subject) ?? m.subject, orderNumber: m.order_number, message: m.message })),
   }
 }
 export type HeldData = Awaited<ReturnType<typeof dataHeldOn>>
@@ -375,6 +396,13 @@ const waiverEntry = (w: HeldData['waivers'][number]): DataFileEntry =>
     [WORDS.version, w.version],
   ])
 
+const contactMessageEntry = (m: HeldData['contactMessages'][number]): DataFileEntry =>
+  entry(m.subject, [
+    [WORDS.sent, momentWords(m.sentAt)],
+    [WORDS.orderNumber, m.orderNumber],
+    [WORDS.message, m.message],
+  ])
+
 export function dataFileOf(held: HeldData): DataFileProps {
   const { storeCredit } = held
   return {
@@ -394,6 +422,7 @@ export function dataFileOf(held: HeldData): DataFileProps {
       { title: WORDS.events, none: WORDS.noEvents, entries: held.events.map(eventEntry) },
       { title: ORDERS.ordersTitle, none: WORDS.noOrders, entries: held.orders.map(orderEntry) },
       { title: WORDS.waivers, none: WORDS.noWaivers, entries: held.waivers.map(waiverEntry) },
+      { title: WORDS.contactMessages, none: WORDS.noContactMessages, entries: held.contactMessages.map(contactMessageEntry) },
     ],
     notes: { title: WORDS.leftOut, lines: [WORDS.leftOutGuests, WORDS.leftOutGiftCards, WORDS.leftOutCard, WORDS.leftOutNotes, WORDS.askUs] },
   }

@@ -7,6 +7,7 @@ import { composeEmail, type ComposedEmail, type EmailConfig } from '@/server/rul
 import { EMAIL_KINDS, EMAIL_KIND_WORDS, type OutboxRow } from '@/server/rules/email/outbox'
 import { cancelEventPlaces, cancelEventPlacesForCustomer } from '@/server/rules/events/cancel-places'
 import { LOGINS_SQL, seedToMove } from '@/server/rules/testing/customer-changes'
+import { NOT_THE_DESK_ORDERS_OWN, OUTBOX_WRITTEN_BY_SQL } from '@/server/rules/testing/desk-order-emails'
 import { DOWN_050, KINDS_050 } from '@/server/rules/testing/migration-050'
 import { ID, paidSeat, sam } from '@/server/rules/testing/replay/scenarios'
 import { replayStripe } from '@/server/rules/testing/replay/stripe-binding'
@@ -117,9 +118,10 @@ interface Owed {
   subject_id: string | null
   details: Record<string, unknown>
 }
-const outbox = () => db.query<Owed>('SELECT key, kind, recipient, order_id, subject_id, details FROM email_outbox ORDER BY kind, key')
+const OUTBOX_SQL = `SELECT key, kind, recipient, order_id, subject_id, details FROM email_outbox WHERE ${NOT_THE_DESK_ORDERS_OWN} ORDER BY kind, key`
+const outbox = () => db.query<Owed>(OUTBOX_SQL)
 const keysOwed = async () => (await outbox()).map((row) => row.key)
-const outboxWrittenBy = async () => [...new Set((await db.query<{ txn: string }>('SELECT xmin::text AS txn FROM email_outbox')).map((row) => row.txn))]
+const outboxWrittenBy = async () => [...new Set((await db.query<{ txn: string }>(OUTBOX_WRITTEN_BY_SQL)).map((row) => row.txn))]
 const rowWrittenBy = async (entityType: string, entityId: string, action: string) =>
   (await db.query<{ txn: string }>('SELECT xmin::text AS txn FROM audit_log WHERE entity_type = $1 AND entity_id = $2 AND action = $3 ORDER BY at DESC, ctid DESC LIMIT 1', [entityType, entityId, action]))[0]?.txn
 const madeBy = async (bookingId: string) => (await db.query<{ id: string }>("SELECT order_id AS id FROM order_line_items WHERE booking_id = $1::uuid AND item_type = 'booking' ORDER BY created_at, id LIMIT 1", [bookingId]))[0]?.id

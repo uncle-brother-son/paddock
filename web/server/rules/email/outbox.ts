@@ -1,10 +1,12 @@
 // Brief W89f (the W89a plan's L13, 6.4; WQ137): the emails the Worker owes, through an outbox (migration 040).
 //
 // A row is written in the same transaction as what owes the email, so an order that rolls back owes nothing:
-//  - a website order marked paid (T2, finalise-order.ts; or T1 with nothing to pay, website-order.ts) owes its order
-//    confirmation, each guest's waiver invite (each guest who gave an email and hasn't signed: the event's waiver too),
-//    each digital gift card it bought (to its recipient, or the buyer when it is for them), the welcome for a membership
-//    it sold, and the staff's "new order to fulfil" when it holds a product or a physical gift card;
+//  - an order marked paid (T2, finalise-order.ts; or T1 with nothing for Stripe to take, place-order.ts and
+//    website-order.ts) owes its order confirmation, each guest's waiver invite (each guest who gave an email and hasn't
+//    signed: the event's waiver too), each digital gift card it bought (to its recipient, or the buyer when it is for
+//    them), the welcome for a membership it sold, and, for a website order, the staff's "new order to fulfil" when it holds
+//    a product or a physical gift card. W103 (WQ315): an order made at the desk owes the same as a website's but the last:
+//    the person who made it is at the club. What is sent to the customer is owed only while their record has an email;
 //  - a guest's waiver signed by their link owes them the signed copy (waivers/guest-waiver.ts), written only when the
 //    guarded statement signed a row;
 //  - W90d5 (WQ187): staff pressing Send waiver email on a guest's place owe that guest the invite again
@@ -30,16 +32,20 @@
 //    once it is closed, `account_closed` (to the address the account had, which the record no longer has, with the passes
 //    whose sessions were lost in `details.closed`); one who asks for a copy of their data is owed `data_export`. Written
 //    by close-emails.ts. Migration 047 lets the table hold the three.
-// Staff orders owe nothing here (WQ137 is the website's checkout emails). W92p (D1, items 2 and 3): a cancel or a move
-// made at the desk owes the same emails as the customer's own (cancel-emails.ts, change-emails.ts), so the staff
-// recordings of those presses hold their rows; other desk changes owe nothing.
+// W92p (D1, items 2 and 3): a cancel or a move made at the desk owes the same emails as the customer's own
+// (cancel-emails.ts, change-emails.ts), so the staff recordings of those presses hold their rows, as (W103) those of every
+// order made at the desk hold the order's; other desk changes owe nothing.
 //  - W92z2 (N-emails 5; Wayne, 14 Dec): the desk taking a guest off a session booking owes the BOOKER
 //    `booking_guest_removed`, and taking some (not all) of an event booking's places off owes them
 //    `event_places_removed`: who was taken off and what came back, written by cancel-emails.ts in the transaction that
 //    makes the removal final. Migration 050 lets the table hold the two.
 //  - W102: a message sent with the Contact page's form owes the club `contact_message` and its sender
 //    `contact_message_received`, written by contact-emails.ts in the transaction that saves it. Migration 051 lets the
-//    table hold the two, and deletes them with their message after 12 months.
+//    table hold the two, and deletes them with their message after 12 months. W103: closing an account deletes the ones
+//    sent from its email at once (migration 052, customer/close.ts).
+//  - W103 (WQ315): a membership payment that fails. `booking_payment_needed`: the bookings one failure left to be paid for;
+//    `membership_payment_failed`: each try of Stripe's that failed; `membership_ended`: Stripe ended the membership because
+//    none was paid. Written by payment-emails.ts. Migration 052 lets the table hold the three.
 //
 // Each row's key says which email it is (`order_confirmation:<order>`, `guest_waiver:<row>`, ...), unique, so a second
 // copy can't be written (ON CONFLICT DO NOTHING: T2 run twice, or a sign pressed twice, owes one email). The row holds
@@ -60,6 +66,7 @@ import type { ConfirmedFacts, EventMovedFacts, MovedFacts } from './change-email
 import type { ReminderFacts } from './reminders'
 import type { AccountClosedFacts } from './close-emails'
 import type { MembershipCancelFacts } from './membership-emails'
+import type { BookingsToPayFacts, PaymentFailedFacts } from './payment-emails'
 import { EMAIL_GIVEN } from './sql'
 
 export const EMAIL_KINDS = [
@@ -97,6 +104,10 @@ export const EMAIL_KINDS = [
   // W102: migration 051 adds these two, last and in this order.
   'contact_message',
   'contact_message_received',
+  // W103: migration 052 adds these three, last and in this order.
+  'booking_payment_needed',
+  'membership_payment_failed',
+  'membership_ended',
 ] as const
 export type EmailKind = (typeof EMAIL_KINDS)[number]
 
@@ -127,7 +138,8 @@ export interface OutboxRow {
    * `membership` (W92g): what a customer's own Cancel membership set. `emailChange` (W92j): the address the customer's
    * email was changed to. `move` (W92lmn): where a customer's own move took the booking, and what it cost or gave back.
    * `confirmed` (W92lmn): what they paid for a Payment needed booking. `closed` (W92o): the passes whose sessions were lost
-   * when they closed their account.
+   * when they closed their account. `toPay` and `paymentFailed` (W103): the bookings a failed renewal left to be paid for,
+   * and the try that failed.
    */
   details: {
     row?: WaiverRowKind
@@ -148,6 +160,8 @@ export interface OutboxRow {
     reminder?: ReminderFacts
     confirmed?: ConfirmedFacts
     closed?: AccountClosedFacts
+    toPay?: BookingsToPayFacts
+    paymentFailed?: PaymentFailedFacts
   }
   attempts: number
   created_at: string
@@ -157,20 +171,23 @@ export interface OutboxRow {
 const UNANSWERED_SQL = `'{"unanswered": true}'::jsonb`
 
 /**
- * Every email a website order owes once paid, one statement. `$1` the order. A guest's waiver only for a guest who gave
+ * Every email an order owes once paid, one statement. `$1` the order. W103: what goes to the customer's own address only
+ * when their record has one (a digital gift card for somebody else goes to them all the same, and so does a guest's
+ * waiver), and the staff's new order to fulfil only for a website order. A guest's waiver only for a guest who gave
  * an email and hasn't signed (an attendee: with the event's own waiver outstanding too), on a booking or event booking
- * this order made; never the account holder's own place (they signed at checkout). DISTINCT ON the key: a booking with
+ * this order made; never the account holder's own place (they sign at checkout or at the desk). DISTINCT ON the key: a booking with
  * two lines names its guests once. W90d4 (WQ178): an attendee's standard waiver counts only on an event that asks for
  * the Sauna & Cold Plunge Disclaimer (STANDARD_WAIVER_OUTSTANDING_SQL), so an event with its switch off and no waiver
  * of its own owes its guests no waiver email at all.
  */
 const QUEUE_ORDER_SQL = `
 WITH o AS (
-  SELECT o.id, btrim(c.email) AS customer_email FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = $1::uuid
+  SELECT o.id, NULLIF(btrim(c.email), '') AS customer_email, o.order_source FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = $1::uuid
 ),
 owed AS (
   SELECT 'order_confirmation:' || o.id AS key, 'order_confirmation' AS kind, o.id AS subject_id, o.customer_email AS recipient, '{}'::jsonb AS details, 0 AS sort
     FROM o
+   WHERE o.customer_email IS NOT NULL
   UNION ALL
   SELECT 'guest_waiver:' || bg.id, 'guest_waiver', bg.id, btrim(bg.guest_email), '{"row": "guest"}'::jsonb, 1
     FROM o
@@ -191,16 +208,18 @@ owed AS (
     FROM o
     JOIN order_line_items l ON l.order_id = o.id AND l.item_type = 'gift_card'
     JOIN gift_cards gc ON gc.id = l.gift_card_id
-   WHERE gc.fulfillment_method = 'digital'
+   WHERE gc.fulfillment_method = 'digital' AND (${EMAIL_GIVEN('gc.recipient_email')} OR o.customer_email IS NOT NULL)
   UNION ALL
   SELECT 'membership_welcome:' || m.id, 'membership_welcome', m.id, o.customer_email, '{}'::jsonb, 4
     FROM o
     JOIN order_line_items l ON l.order_id = o.id AND l.item_type = 'membership'
     JOIN customer_memberships m ON m.order_line_item_id = l.id
+   WHERE o.customer_email IS NOT NULL
   UNION ALL
   SELECT 'staff_new_order:' || o.id, 'staff_new_order', o.id, NULL, '{}'::jsonb, 5
     FROM o
-   WHERE EXISTS (SELECT 1 FROM order_line_items l LEFT JOIN gift_cards gc ON gc.id = l.gift_card_id
+   WHERE o.order_source = 'online'
+     AND EXISTS (SELECT 1 FROM order_line_items l LEFT JOIN gift_cards gc ON gc.id = l.gift_card_id
                   WHERE l.order_id = o.id AND (l.item_type = 'product' OR (l.item_type = 'gift_card' AND gc.fulfillment_method IN ('pickup', 'shipping'))))
 )
 INSERT INTO email_outbox (key, kind, order_id, subject_id, recipient, details)
@@ -209,7 +228,7 @@ ON CONFLICT (key) DO NOTHING
 RETURNING key`
 
 /**
- * W89f: the emails a website order owes once paid, written in the caller's transaction (T2, or T1 with nothing to pay),
+ * W89f: the emails an order owes once paid, written in the caller's transaction (T2, or T1 with nothing to pay),
  * so they exist exactly when the order is paid. Safe twice: a key already written is left as it is. Answers the keys
  * this call wrote.
  */
@@ -459,6 +478,9 @@ export const EMAIL_KIND_WORDS: Readonly<Record<EmailKind, string>> = {
   event_places_removed: 'the customer’s event places taken off email',
   contact_message: 'a message from the website’s contact form',
   contact_message_received: 'the “We’ve got your message” email',
+  booking_payment_needed: 'the customer’s booking needs paying for email',
+  membership_payment_failed: 'the customer’s membership payment failed email',
+  membership_ended: 'the customer’s membership ended email',
 }
 
 /** The stuck list's line for an email given up: what, to whom, how many tries, Resend's last words, what to do. */

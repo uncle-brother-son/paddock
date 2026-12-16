@@ -43,6 +43,10 @@
 //    on the row; the club's reply-to address when there was none), whose replies go to the sender;
 //    contact_message_received: the sender told it arrived. It never repeats what they wrote, nor the name they gave: anyone
 //    can type anyone's address into the form.
+//  - W103 (WQ315), a membership payment that failed (payment-emails.ts): booking_payment_needed: the bookings it left to be
+//    paid for, each with its pay-by time, those still to pay when it is sent; membership_payment_failed: what wasn't taken,
+//    which try it was and the next, only while the membership still owes it and no later try has failed; membership_ended:
+//    Stripe gave up, so it has ended: the credits gone, and its bookings still to be paid for.
 // A link's token is signed as at the row's own time, so every try makes the same email (Resend's key refuses a
 // different one for the same key: drain.ts).
 // W90b2 (the W90b review's S5; the lead's call): a link's token goes after `#`, never in the path or the query:
@@ -383,6 +387,47 @@ export const GENERIC_WORDS = {
     intro: 'Thanks for getting in touch. We’ll reply within two working days.',
     subjectLabel: 'Subject:',
   },
+  /**
+   * W103 (WQ315): the three emails about a membership payment that failed. Drafts for Wayne (none is drawn), in the words of
+   * the account's Membership page (lib/account/words.ts). A session is headed as a cancel's email heads it (`cancelled`).
+   */
+  bookingsToPay: {
+    subject: (count: number) => (count === 1 ? 'Your booking needs paying for' : 'Your bookings need paying for'),
+    intro: (name: string, plan: string, count: number) =>
+      count === 1
+        ? `Hi ${name}, we couldn’t take the payment for your ${plan} membership, so this booking, made with its credits, now needs paying for.`
+        : `Hi ${name}, we couldn’t take the payment for your ${plan} membership, so these ${count} bookings, made with its credits, now need paying for.`,
+    payBy: (when: string) => `Pay by ${when}`,
+    whatToDo: 'What to do:',
+    payOrLose: (count: number) =>
+      count === 1 ? 'Pay for it in your account. If it isn’t paid for in time, it will be cancelled.' : 'Pay for each one in your account. Any not paid for in time will be cancelled.',
+    orMembership: (count: number) => `If your membership payment goes through first, ${count === 1 ? 'your booking is' : 'your bookings are'} confirmed again and there’s nothing to pay.`,
+    button: (count: number) => (count === 1 ? 'View your booking' : 'View your bookings'),
+  },
+  paymentFailed: {
+    subject: 'We couldn’t take your membership payment',
+    title: 'We couldn’t take your membership payment',
+    intro: (name: string, amount: string, plan: string, day: string) => `Hi ${name}, we couldn’t take ${amount} for your ${plan} membership on ${day}.`,
+    whatHappensNow: 'What happens now:',
+    /** "That was our first try." */
+    thatWas: (attempt: number) => `That was our ${['first', 'second', 'third', 'fourth', 'fifth'][attempt - 1] ?? `${attempt}th`} try.`,
+    nextTry: (day: string) => `We’ll try again on ${day}.`,
+    lastTry: 'That was our last try, so your membership is about to end.',
+    toPutRight: 'To put it right, update your card in your account. You can pay there straight away.',
+    button: 'Update your card',
+  },
+  membershipEnded: {
+    subject: 'Your membership has ended',
+    title: 'Your membership has ended',
+    intro: (name: string, plan: string) => `Hi ${name}, your ${plan} membership has ended because we couldn’t take the payment for it.`,
+    whatThisMeans: 'What this means:',
+    noMorePayments: 'We won’t try to take any more payments for it.',
+    creditsGone: 'Any credits you had left can no longer be used.',
+    bookingsToPay: (count: number) =>
+      count === 1 ? 'The booking below was made with its credits. If it isn’t paid for in time, it will be cancelled.' : 'The bookings below were made with its credits. Any not paid for in time will be cancelled.',
+    comeBack: 'You can rejoin any time, from your account.',
+    button: 'Rejoin',
+  },
 } as const
 
 /** Lines a card or an email shares (drafts where Figma has none). */
@@ -413,6 +458,11 @@ export const CARD_WORDS = {
   postage: 'Postage',
   digital: 'Digital',
   physical: 'Physical',
+  /** W103: an add-on sold on its own at the desk, and what paid for an order when no card's details are known, as the confirmation page words them. */
+  paid: 'Paid',
+  refunded: 'Refunded',
+  cardPaid: 'Card',
+  cashPaid: 'Cash',
   sentTo: (name: string | null, email: string, withMessage: boolean) => `Sent to ${name ?? email}${name ? ` at ${email}` : ''}${withMessage ? ' with your message' : ''}`,
   subtotal: 'Subtotal',
   discount: (code: string | null) => (code ? `Discount (${code})` : 'Discount'),
@@ -609,6 +659,12 @@ export function orderConfirmationProps(
       lines: deliveryLines(order.delivery),
       ...pictured(p.sanityProductId ? pictures.products.get(p.sanityProductId) : null, p.name),
     })),
+    // W103: an add-on sold on its own (at the desk only), as the confirmation page shows it (lib/confirmation/order.ts).
+    ...order.standaloneAddOns.map((a): PurchaseCard => ({
+      title: a.name,
+      tag: a.refunded ? CARD_WORDS.refunded : CARD_WORDS.paid,
+      rows: [{ name: `× ${a.quantity}`, value: pounds(a.price) }],
+    })),
     ...order.giftCards.map((g): PurchaseCard => ({
       title: GIFT_CARD_TITLE,
       // The gallery of its format, as the bag shows it; the picture's words are Sanity's or the title, never its code.
@@ -629,7 +685,8 @@ export function orderConfirmationProps(
     ...(someMoney(totals.storeCredit) ? [{ name: CARD_WORDS.storeCredit, value: minus(totals.storeCredit) }] : []),
     ...totals.giftCards.map((used) => ({ name: CARD_WORDS.giftCard(used.last4), value: minus(used.amount) })),
   ]
-  const card = cardWords(order.card)
+  // W103: with no card's details known (cash, or an older card payment), what paid, as the confirmation page says it.
+  const card = cardWords(order.card) ?? (order.paidBy === 'card' ? CARD_WORDS.cardPaid : order.paidBy === 'cash' ? CARD_WORDS.cashPaid : null)
   // W90d4 (WQ178): an event's guest counts only when their place is asked for a waiver: one asked for none (the
   // event's disclaimer switched off, no waiver of its own) is emailed no link, so the line would not be true for them.
   const asked = (a: { waiverSigned: boolean | null; eventWaiverSigned: boolean | null }) => a.waiverSigned !== null || a.eventWaiverSigned !== null
@@ -1884,6 +1941,122 @@ async function bookingConfirmed(db: Queryable, row: OutboxRow, config: EmailConf
   return { kind: 'email', email: { to: row.recipient, subject: words.subject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
 }
 
+// --- W103: a membership payment that failed
+
+/**
+ * The bookings made with a membership's credits (`$1`) that still have to be paid for, soonest first: those `$2` names, or
+ * (null) every one. One paid for, confirmed again, cancelled or past its pay-by time since isn't there.
+ */
+const BOOKINGS_TO_PAY_SQL = `
+SELECT b.id, st.name AS title, ${londonIso('s.start_time')} AS starts_at, (EXTRACT(EPOCH FROM s.end_time - s.start_time) / 60)::int AS minutes,
+       to_char(b.payment_due_by AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS pay_by
+  FROM bookings b
+  JOIN sessions s ON s.id = b.session_id
+  JOIN service_types st ON st.id = s.service_type_id
+ WHERE b.redeemed_membership_id = $1::uuid AND b.redemption_source = 'membership_credit' AND b.status = 'payment_needed'
+   AND b.payment_due_by > now() AND ($2::uuid[] IS NULL OR b.id = ANY($2::uuid[]))
+ ORDER BY s.start_time, b.id`
+
+interface BookingToPayRow {
+  id: string
+  title: string
+  starts_at: string
+  minutes: number | null
+  pay_by: string
+}
+
+/** A section for each: its session, when it is, and when it has to be paid for by. */
+const toPaySections = (bookings: readonly BookingToPayRow[]): NonNullable<GenericEmailProps['sections']> =>
+  bookings.map((booking) => ({
+    label: GENERIC_WORDS.cancelled.yourSession,
+    ...sessionName(booking.title),
+    lines: [momentLine(booking.starts_at, booking.minutes), GENERIC_WORDS.bookingsToPay.payBy(whenLine(booking.pay_by))],
+  }))
+
+/** W103: the bookings a failed renewal left to be paid for. Ended with nothing sent when none of them still has to be. */
+async function bookingPaymentNeeded(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  const facts = row.details.toPay
+  if (!row.subject_id || !row.recipient || !facts) return { kind: 'skip', reason: 'no_row' }
+  const [m] = await db.query<MembershipNowRow>(MEMBERSHIP_NOW_SQL, [row.subject_id])
+  if (!m) return { kind: 'skip', reason: 'membership_gone' }
+  const bookings = await db.query<BookingToPayRow>(BOOKINGS_TO_PAY_SQL, [row.subject_id, facts.bookings])
+  const [only] = bookings
+  if (!only) return { kind: 'skip', reason: 'nothing_to_pay' }
+  const words = GENERIC_WORDS.bookingsToPay
+  const count = bookings.length
+  const intro = words.intro(greeting(m.first_name), m.name, count)
+  const props: GenericEmailProps = {
+    site: config.site,
+    preview: intro,
+    title: words.subject(count),
+    paragraphs: [intro],
+    sections: [...toPaySections(bookings), { label: words.whatToDo, lines: [words.payOrLose(count), ...(m.subscription_status === 'past_due' ? [words.orMembership(count)] : [])] }],
+    button: { label: words.button(count), href: `${config.site}/account/bookings${count === 1 ? `/${only.id}` : ''}` },
+  }
+  return { kind: 'email', email: { to: row.recipient, subject: words.subject(count), ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
+}
+
+/** A later try for the same invoice (`$1`) than `$2` has failed too: its own email says where things stand. */
+const LATER_TRY_SQL = `
+SELECT 1 AS later FROM email_outbox
+ WHERE kind = 'membership_payment_failed' AND subject_id = $3::uuid AND details->'paymentFailed'->>'invoice' = $1::text
+   AND (details->'paymentFailed'->>'attempt')::int > $2::int LIMIT 1`
+
+/**
+ * W103: a try of the member's payment that failed, which it was, and the next (or that it was the last). Ended with nothing
+ * sent once the membership no longer owes it (paid, or ended: each has its own email), or a later try has failed. A next
+ * try that has come and gone by the time this is sent isn't named.
+ */
+async function membershipPaymentFailed(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  const facts = row.details.paymentFailed
+  if (!row.subject_id || !row.recipient || !facts) return { kind: 'skip', reason: 'no_row' }
+  const [m] = await db.query<MembershipNowRow>(MEMBERSHIP_NOW_SQL, [row.subject_id])
+  if (!m) return { kind: 'skip', reason: 'membership_gone' }
+  if (m.subscription_status !== 'past_due') return { kind: 'skip', reason: 'no_longer_owed' }
+  if ((await db.query(LATER_TRY_SQL, [facts.invoice, facts.attempt, row.subject_id])).length > 0) return { kind: 'skip', reason: 'later_try' }
+  const words = GENERIC_WORDS.paymentFailed
+  const dayOf = (moment: string): string => dayMonthLine(londonDay(moment) ?? '')
+  const intro = words.intro(greeting(m.first_name), pounds(facts.amount), m.name, dayOf(facts.failedAt))
+  const ahead = facts.nextTryAt !== null && Date.parse(facts.nextTryAt) > Date.now()
+  const props: GenericEmailProps = {
+    site: config.site,
+    preview: intro,
+    title: words.title,
+    paragraphs: [intro],
+    sections: [
+      {
+        label: words.whatHappensNow,
+        lines: [facts.nextTryAt === null ? words.lastTry : [words.thatWas(facts.attempt), ...(ahead ? [words.nextTry(dayOf(facts.nextTryAt))] : [])].join(' '), words.toPutRight],
+      },
+    ],
+    button: { label: words.button, href: `${config.site}/account/membership` },
+  }
+  return { kind: 'email', email: { to: row.recipient, subject: words.subject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
+}
+
+/** W103: Stripe ended the membership because no try was paid: what that means, and its bookings still to be paid for. */
+async function membershipEnded(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  if (!row.subject_id || !row.recipient) return { kind: 'skip', reason: 'no_row' }
+  const [m] = await db.query<MembershipNowRow>(MEMBERSHIP_NOW_SQL, [row.subject_id])
+  if (!m) return { kind: 'skip', reason: 'membership_gone' }
+  if (m.subscription_status !== 'cancelled') return { kind: 'skip', reason: 'not_ended' }
+  const bookings = await db.query<BookingToPayRow>(BOOKINGS_TO_PAY_SQL, [row.subject_id, null])
+  const words = GENERIC_WORDS.membershipEnded
+  const intro = words.intro(greeting(m.first_name), m.name)
+  const props: GenericEmailProps = {
+    site: config.site,
+    preview: intro,
+    title: words.title,
+    paragraphs: [intro],
+    sections: [
+      { label: words.whatThisMeans, lines: [words.noMorePayments, words.creditsGone, ...(bookings.length > 0 ? [words.bookingsToPay(bookings.length)] : []), words.comeBack] },
+      ...toPaySections(bookings),
+    ],
+    button: { label: words.button, href: `${config.site}/account/membership` },
+  }
+  return { kind: 'email', email: { to: row.recipient, subject: words.subject, ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
+}
+
 // --- W92o: closing an account, and the copy of a customer's data
 
 /** A code's row, with what its email must still be true of: `works`, it can be used; `newest`, no later code has replaced it. `$2`: the row's address. */
@@ -2056,5 +2229,11 @@ async function madeEmail(db: Queryable, row: OutboxRow, config: EmailConfig): Pr
       return contactMessage(db, row, config)
     case 'contact_message_received':
       return contactReceived(db, row, config)
+    case 'booking_payment_needed':
+      return bookingPaymentNeeded(db, row, config)
+    case 'membership_payment_failed':
+      return membershipPaymentFailed(db, row, config)
+    case 'membership_ended':
+      return membershipEnded(db, row, config)
   }
 }

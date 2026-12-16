@@ -20,7 +20,8 @@
         "has_extra_waiver": true,
         "refund_cutoff_at": "2026-11-09T19:00:00.000Z",
         "cancelled_at": null,
-        "cancel_reason": null
+        "cancel_reason": null,
+        "needs_disclaimer": true
       },
       "checkInWindow": "open",
       "bookings": [
@@ -39,6 +40,7 @@
           "cancel_reason": null,
           "order_id": "orders#1",
           "refund_owed_amount": "0.00",
+          "order_number": "PAD-10001",
           "refund_open": false,
           "attendees": [
             {
@@ -195,6 +197,51 @@
       "removed": [],
       "tied": 0
     },
+    "email_outbox": {
+      "added": [
+        {
+          "id": "email_outbox#1",
+          "key": "guest_waiver:event_attendees#2",
+          "kind": "guest_waiver",
+          "order_id": "orders#1",
+          "subject_id": "event_attendees#2",
+          "recipient": "alex@example.com",
+          "details": {
+            "row": "attendee"
+          },
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        },
+        {
+          "id": "email_outbox#2",
+          "key": "order_confirmation:orders#1",
+          "kind": "order_confirmation",
+          "order_id": "orders#1",
+          "subject_id": "orders#1",
+          "recipient": "sam@example.com",
+          "details": {},
+          "attempts": 0,
+          "last_error": null,
+          "next_attempt_at": "<set>",
+          "claimed_until": null,
+          "sent_at": null,
+          "provider_id": null,
+          "skipped_reason": null,
+          "given_up_at": null,
+          "created_at": "<set>"
+        }
+      ],
+      "changed": [],
+      "removed": [],
+      "tied": 2
+    },
     "event_attendees": {
       "added": [
         {
@@ -345,7 +392,8 @@
           "updated_at": "<set>",
           "payment_method": "cash",
           "reader_payment": null,
-          "refund_owed_amount": "0.00"
+          "refund_owed_amount": "0.00",
+          "order_number": "10001"
         }
       ],
       "changed": [],
