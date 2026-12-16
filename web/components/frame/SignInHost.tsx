@@ -6,6 +6,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNod
 import { SignInModal, type CreateErrors, type NewAccount, type SignInBusy, type SignInStep } from '@/components/modules/sign-in/SignInModal'
 import { Overlay } from '@/components/ui/media/Overlay'
 import { usePopup } from '@/components/ui/usePopup'
+import { track } from '@/lib/analytics/ga'
 import type { FrameContent } from '@/lib/frame/content'
 import { listenForSignIn, type SignInRequest } from '@/lib/frame/sign-in'
 import { looksLikeEmail } from '@/lib/frame/newsletter'
@@ -329,6 +330,8 @@ function SignInPopup({ opening, onDone, check, calls, status, legalPages }: Sign
       ? await askCreate(login.token, { firstName: account.firstName, lastName: account.lastName, phone: account.mobile.trim() || null, marketingConsent: account.news })
       : { kind: 'signed_out' }
     if (made.kind === 'ok') {
+      // W109: the one place a website account is made.
+      track('account_created', { journey: 'other' })
       finish()
       return signedIn()
     }

@@ -3,7 +3,7 @@ import { getRouter } from '@storybook/nextjs-vite/navigation.mock'
 import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { heardEvents, heardNames, heardText, listenToAnalytics } from '@/components/analytics/story-ear'
+import { heardByMeta, heardEvents, heardNames, heardText, listenToAnalytics } from '@/components/analytics/story-ear'
 import { AccountContext, type Account, type AccountState } from '@/components/frame/useAccount'
 import type { OrderView, OrderViewOutput } from '@/contracts/order-view'
 import { PURCHASES_KEY } from '@/lib/analytics/purchase'
@@ -108,9 +108,9 @@ const box = (element: Element): DOMRect => element.getBoundingClientRect()
 const section = (canvasElement: HTMLElement, key: string) => within(canvasElement.querySelector(`[data-confirmation-section="${key}"]`) as HTMLElement)
 const totalsOf = (canvasElement: HTMLElement): string[] => [...(canvasElement.querySelector('[data-confirmation-totals]') as HTMLElement).querySelectorAll('dt, dd')].map((cell) => cell.textContent ?? '')
 
-const withPurchases = (kept: unknown) => () => {
+const withPurchases = (kept: unknown, performance = true, advertising = false) => () => {
   window.localStorage.setItem(PURCHASES_KEY, JSON.stringify(kept))
-  const stop = listenToAnalytics()
+  const stop = listenToAnalytics(performance, advertising)
   return () => {
     stop()
     window.localStorage.removeItem(PURCHASES_KEY)
@@ -128,6 +128,23 @@ export const AnalyticsOfThePurchase: Story = {
     await waitFor(() => expect(heardNames()).toEqual(['purchase']))
     await expect(heardEvents('purchase')[0]).toMatchObject({ transaction_id: SAMPLE_ORDER_ID, value: 188, shipping: 5, currency: 'GBP', journey: 'session' })
     await expect(heardText()).not.toMatch(/PAD|Bob|Jim|gmail|Market|token/)
+    await expect(JSON.parse(window.localStorage.getItem(PURCHASES_KEY) ?? '')).toEqual([[SAMPLE_ORDER_ID, 'google']])
+    await expect(heardByMeta()).toEqual([])
+  },
+}
+
+/** W109: the same purchase for the Meta Pixel, with the order's number as the event's id; both are told, each once. */
+export const MetaOfThePurchase: Story = {
+  name: 'W109: the purchase, sent to the Meta Pixel as well',
+  args: { answers: [GUEST_ORDER] },
+  globals: DESKTOP,
+  beforeEach: withPurchases([[SAMPLE_ORDER_ID, 'placed']], true, true),
+  play: async ({ canvas }) => {
+    await canvas.findByRole('heading', { level: 1, name: 'Thank you, Bob. You’re booked in.' })
+    await waitFor(() => expect(heardByMeta()).toMatchObject([{ name: 'Purchase', params: { value: 188, currency: 'GBP', num_items: 7 }, eventId: GUEST_ORDER.orderNumber }]))
+    await expect(JSON.stringify(heardByMeta())).not.toMatch(/Bob|Jim|gmail|Market|token/)
+    await expect(heardNames()).toEqual(['purchase'])
+    await expect(heardText()).not.toContain('PAD')
     await expect(JSON.parse(window.localStorage.getItem(PURCHASES_KEY) ?? '')).toEqual([[SAMPLE_ORDER_ID, 'sent']])
   },
 }
@@ -137,11 +154,11 @@ export const AnalyticsOfThePageAgain: Story = {
   name: 'W106: the page refreshed, no second purchase',
   args: { answers: [GUEST_ORDER] },
   globals: DESKTOP,
-  beforeEach: withPurchases([[SAMPLE_ORDER_ID, 'sent']]),
+  beforeEach: withPurchases([[SAMPLE_ORDER_ID, 'sent']], true, true),
   play: async ({ canvas }) => {
     await canvas.findByRole('heading', { level: 1, name: 'Thank you, Bob. You’re booked in.' })
     await new Promise((done) => window.setTimeout(done, 100))
-    await expect(heardNames()).toEqual([])
+    await expect([heardNames(), heardByMeta()]).toEqual([[], []])
   },
 }
 

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
 import { AccountShell } from '@/components/account/AccountShell'
-import { heardEvents, heardNames, heardText, listenToAnalytics } from '@/components/analytics/story-ear'
+import { heardByMeta, heardEvents, heardNames, heardText, listenToAnalytics } from '@/components/analytics/story-ear'
 import { checkoutAnswer } from '@/components/checkout/sample-checkout'
 import { SAMPLE_ADD_ONS, SAMPLE_SERVICE_TYPE, SAMPLE_SESSION_PICTURES, SAMPLE_TODAY, sampleReads } from '@/components/modules/booking/sample-book'
 import { Button } from '@/components/ui/buttons/Button'
@@ -181,7 +181,7 @@ const CONTRAST = { item_id: 'service-contrast', item_name: 'Contrast Therapy', i
 export const AnalyticsOfABooking: Story = {
   name: 'W106: each step of a booking, as it is sent',
   args: { bookNow: { token: async () => null, ask: async () => null, place: async () => ({ kind: 'refused' }) } },
-  beforeEach: () => listenToAnalytics(),
+  beforeEach: () => listenToAnalytics(true, true),
   play: async ({ canvasElement }) => {
     const panel = panelOf(canvasElement)
     await userEvent.click(within(canvasElement).getByRole('button', { name: 'Open the booking panel' }))
@@ -198,6 +198,11 @@ export const AnalyticsOfABooking: Story = {
     await waitFor(() => expect(heardEvents('add_to_cart')).toEqual([{ name: 'add_to_cart', currency: 'GBP', value: 15, items: [{ ...CONTRAST, price: 15, quantity: 1 }], journey: 'session' }]))
     await expect(heardNames().slice(0, 7)).toEqual(['book_open', 'book_view_chosen', 'book_view_chosen', 'book_day_chosen', 'book_session_chosen', 'book_party_set', 'add_to_cart'])
     await expect(heardEvents('book_party_set')).toEqual([{ name: 'book_party_set', party_size: 1, add_ons: 0, journey: 'session' }])
+    // W109: the Meta Pixel is told of two of them.
+    await expect(heardByMeta()).toEqual([
+      { name: 'ViewContent', params: { content_type: 'product', content_name: 'Book a session' } },
+      { name: 'AddToCart', params: { content_ids: ['service-contrast'], content_type: 'product', content_name: 'Contrast Therapy', value: 15, currency: 'GBP' } },
+    ])
     await waitFor(() => expect(shown(panel)).toBe('hidden'), { timeout: 3000 })
   },
 }

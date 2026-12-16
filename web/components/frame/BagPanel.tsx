@@ -90,7 +90,7 @@ export function BagPanel({ open, onClose, onEditBooking, ask = askBagQuote, toke
 
   // W106: the bag seen, once an opening, with the Worker's prices; and a line taken out of it.
   const priced = state.status === 'ready' ? state.quote : null
-  useTrackOnce(open && !empty && priced ? `opening ${opening}` : null, () => priced !== null && track('view_cart', bagItems(items, priced)))
+  useTrackOnce(open && !empty && priced ? `opening ${opening}` : null, (to) => priced !== null && track('view_cart', bagItems(items, priced), to))
   const remove = (lineId: string) => {
     const item = items.find((one) => one.lineId === lineId)
     if (item) track('remove_from_cart', withValue(lineItems(item, answered.quote)))

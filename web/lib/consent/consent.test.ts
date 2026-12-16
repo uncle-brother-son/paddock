@@ -51,14 +51,14 @@ afterEach(() => {
 describe('the choice, as the cookie keeps it', () => {
   it('holds the categories, the moment and the version, plain to read, and reads back as it was', () => {
     const choice = choiceOf({ performance: true, advertising: false }, NOW)
-    expect(choiceValue(choice)).toBe('v=1&at=2026-12-16T14:00:00.000Z&performance=1&advertising=0')
+    expect(choiceValue(choice)).toBe('v=2&at=2026-12-16T14:00:00.000Z&performance=1&advertising=0')
     expect(choiceFrom(choiceValue(choice))).toEqual({ version: COOKIE_CHOICE_VERSION, at: '2026-12-16T14:00:00.000Z', performance: true, advertising: false })
   })
 
   it('is one first-party cookie for the whole site, for 12 months, and only over https there', () => {
     expect(COOKIE_CHOICE).toBe('paddock-cookie-choice')
     const choice = choiceOf(EVERYTHING_ALLOWED, NOW)
-    expect(choiceCookie(choice, NOW, true)).toBe(`paddock-cookie-choice=v=1&at=2026-12-16T14:00:00.000Z&performance=1&advertising=1; Path=/; Max-Age=${365 * 86_400}; SameSite=Lax; Secure`)
+    expect(choiceCookie(choice, NOW, true)).toBe(`paddock-cookie-choice=v=2&at=2026-12-16T14:00:00.000Z&performance=1&advertising=1; Path=/; Max-Age=${365 * 86_400}; SameSite=Lax; Secure`)
     expect(choiceCookie(choice, NOW, false)).not.toContain('Secure')
   })
 
@@ -77,6 +77,8 @@ describe('the choice, as the cookie keeps it', () => {
     const value = choiceValue({ ...choiceOf(EVERYTHING_ALLOWED, NOW), version: COOKIE_CHOICE_VERSION + 1 })
     expect(standingChoice(value, NOW)).toBeNull()
     expect(standingChoice(value.replace(/^v=\d+/, 'v=0'), NOW)).toBeNull()
+    // W109: one made when Performance alone was asked about, an "Accept all" as it was kept then.
+    expect(standingChoice('v=1&at=2026-12-16T13:00:00.000Z&performance=1&advertising=1', NOW)).toBeNull()
   })
 
   it("a moment that hasn't come is no choice: a clock put right can't keep one past its 12 months", () => {
@@ -125,7 +127,7 @@ describe('when the banner comes up', () => {
     askIfNeeded()
     expect(view()).toBe('ask')
 
-    for (const kept of [choiceOf(EVERYTHING_ALLOWED, at('2025-12-16T14:00:00.000Z')), { ...choiceOf(EVERYTHING_ALLOWED, NOW), version: 0 }]) {
+    for (const kept of [choiceOf(EVERYTHING_ALLOWED, at('2025-12-16T14:00:00.000Z')), { ...choiceOf(EVERYTHING_ALLOWED, NOW), version: 1 }]) {
       consentStore.setState({ choice: null, view: 'shut', from: 'banner' })
       browser({ [COOKIE_CHOICE]: choiceValue(kept) })
       readChoice()
@@ -202,10 +204,10 @@ describe('when the banner comes up', () => {
 })
 
 describe('the Advertising row', () => {
-  it('is hidden until there is a Meta Pixel ID; its choice is kept all the same', () => {
+  it('is shown: the site has a Meta Pixel, in its code and not a setting (W109)', () => {
     vi.stubEnv('NEXT_PUBLIC_META_PIXEL_ID', '')
-    expect(hasAdvertising()).toBe(false)
-    expect([hasAdvertising(undefined), hasAdvertising(' '), hasAdvertising('soon'), hasAdvertising('123456789012345')]).toEqual([false, false, false, true])
+    expect(hasAdvertising()).toBe(true)
+    expect(['', ' ', 'soon', '1232994682245352'].map((id) => hasAdvertising(id))).toEqual([false, false, false, true])
     expect(choiceValue(choiceOf(EVERYTHING_ALLOWED, NOW))).toContain('advertising=1')
   })
 })

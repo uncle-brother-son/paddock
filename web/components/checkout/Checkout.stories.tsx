@@ -4,7 +4,7 @@ import { ReactLenis, type LenisRef } from 'lenis/react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { expect, fireEvent, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { heardEvents, heardNames, heardText, listenToAnalytics } from '@/components/analytics/story-ear'
+import { heardByMeta, heardEvents, heardNames, heardText, listenToAnalytics } from '@/components/analytics/story-ear'
 import { AccountContext, type Account, type AccountState } from '@/components/frame/useAccount'
 import { InfoParts } from '@/components/info/InfoParts'
 import { HEALTH_AND_SAFETY, TERMS } from '@/components/info/sample-info'
@@ -1029,6 +1029,31 @@ export const AnalyticsOfAPaidOrder: Story = {
       await expect(heardEvents('pay_pressed')).toEqual([{ name: 'pay_pressed', currency: 'GBP', value: 45, payment_type: 'card', journey: 'shop' }])
       await expect(JSON.parse(window.localStorage.getItem(PURCHASES_KEY) ?? '[]')).toEqual([['order-1', 'placed']])
       await expect(heardText()).not.toMatch(/sam|example\.com|HX7|4242|order-1|PAD-/i)
+    } finally {
+      window.localStorage.removeItem(PURCHASES_KEY)
+    }
+  },
+}
+
+/** W109: the same for a visitor who allows both: the Meta Pixel's two steps, each once, and Google Analytics' own as before. */
+export const MetaOfAPaidOrder: Story = {
+  name: 'W109: paid by card, the Meta Pixel’s two steps',
+  args: PayByCardPaid.args,
+  globals: DESKTOP,
+  beforeEach: () => {
+    window.localStorage.removeItem(PURCHASES_KEY)
+    return listenToAnalytics(true, true)
+  },
+  play: async ({ canvas }) => {
+    try {
+      await typeCard(canvas)
+      await userEvent.click(canvas.getByRole('button', { name: 'Pay Now' }))
+      await waitFor(() => expect(getRouter().push).toHaveBeenLastCalledWith(...CONFIRMATION))
+      await expect(heardByMeta()).toEqual([
+        { name: 'InitiateCheckout', params: { value: 45, currency: 'GBP', num_items: 1, content_ids: ['product-tee-brown'] } },
+        { name: 'AddPaymentInfo', params: { value: 45, currency: 'GBP' } },
+      ])
+      await expect(heardNames()).toEqual(['begin_checkout', 'add_payment_info', 'checkout_contact_done', 'pay_pressed'])
     } finally {
       window.localStorage.removeItem(PURCHASES_KEY)
     }

@@ -37,7 +37,7 @@ export function ListSeen({ name, cards }: ListSeenProps) {
     return () => watch.disconnect()
   }, [])
 
-  useTrackOnce(seen && items.length > 0 ? items.map((item) => item.item_id).join(' ') : null, () => track('view_item_list', { item_list_name: name, items, journey }))
+  useTrackOnce(seen && items.length > 0 ? items.map((item) => item.item_id).join(' ') : null, (to) => track('view_item_list', { item_list_name: name, items, journey }, to))
 
   const latest = useRef<(href: string) => void>(() => undefined)
   useEffect(() => {

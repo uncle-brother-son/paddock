@@ -111,7 +111,7 @@ export function FramePanelsHost({ bookAddOns, bookPictures, book, children }: { 
   const [bookWasOpen, setBookWasOpen] = useState(bookOpen)
   // W106: which opening of the booking panel this is, and what it was opened from, each told of once.
   const [bookOpening, setBookOpening] = useState(0)
-  useTrackOnce(bookOpen ? `opening ${bookOpening}` : null, () => track('book_open', { opened_from: editing ? 'bag' : pressedFrom(), journey: 'session' }))
+  useTrackOnce(bookOpen ? `opening ${bookOpening}` : null, (to) => track('book_open', { opened_from: editing ? 'bag' : pressedFrom(), journey: 'session' }, to))
   if (bookOpen !== bookWasOpen) {
     setBookWasOpen(bookOpen)
     if (bookOpen) setBookOpening(bookOpening + 1)

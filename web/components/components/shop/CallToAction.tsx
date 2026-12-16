@@ -161,7 +161,7 @@ function ProductBox({ product, readSizes = readAvailability, id, onSizeGuide }: 
   const wrong = asked && needsSize && !soldOut
   // W106: the product as Google Analytics knows it, at the price shown.
   const item = itemOf('shop', { id: product.id, name: product.name, price: (picked?.price ?? product.price).now, quantity: 1, variant: picked?.size })
-  useTrackOnce(product.id, () => track('view_item', withValue([item])))
+  useTrackOnce(product.id, (to) => track('view_item', withValue([item]), to))
   const pick = (size: string) => {
     setChosen(size)
     track('item_option_chosen', { item_id: product.id, item_name: product.name, option: 'size', choice: size, journey: 'shop' })
@@ -251,7 +251,7 @@ function EventBox({ event, readLive = readEventAvailability }: EventCallToAction
 
   // W106: the event as Google Analytics knows it, for the places chosen.
   const item = itemOf('event', { id: event.id, name: event.name, price: price.now, quantity: chosen })
-  useTrackOnce(event.id, () => track('view_item', withValue([{ ...item, quantity: 1 }])))
+  useTrackOnce(event.id, (to) => track('view_item', withValue([{ ...item, quantity: 1 }]), to))
   const add = () => {
     if (addToBag({ event: event.id, quantity: chosen }, { name: event.name, detail: null, picture: event.picture ?? null, startsAt: event.startsAt, href: thisPage() })) track('add_to_cart', withValue([item]))
   }
@@ -332,7 +332,7 @@ function GiftCardBox({ giftCard, format, onFormat }: GiftCardCallToAction) {
 
   // W106: the gift card as Google Analytics knows it: its amount and how it is sent, never who it is for.
   const item = itemOf('gift_card', { id: giftCard.id, name: giftCard.name, price, quantity: 1, variant: format })
-  useTrackOnce(giftCard.id, () => track('view_item', withValue([item])))
+  useTrackOnce(giftCard.id, (to) => track('view_item', withValue([item]), to))
   const choseOption = (option: 'amount' | 'format', value: string) => track('item_option_chosen', { item_id: giftCard.id, item_name: giftCard.name, option, choice: value, journey: 'gift_card' })
   const choose = (next: NonNullable<typeof choice>) => {
     setChoice(next)

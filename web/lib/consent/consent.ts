@@ -3,7 +3,7 @@ import { createStore } from 'zustand/vanilla'
 import { COOKIE_CHOICE, choiceCookie, choiceOf, cookieValue, stillStands, standingChoice, type CookieCategories, type CookieChoice } from './choice'
 
 // W106: the visitor's cookie choice in the browser, and the cookie banner's state (components/frame/CookieBanner.tsx).
-// Whatever needs a visitor's yes (Google Analytics in lib/analytics; the Meta Pixel when there is one) asks `allows`
+// Whatever needs a visitor's yes (Google Analytics and the Meta Pixel, both in lib/analytics) asks `allows`
 // here and nowhere else. Until the cookie has been read, and with no choice that stands, the answer is no.
 
 /** What the banner shows: nothing, its default view, or Manage preferences. */

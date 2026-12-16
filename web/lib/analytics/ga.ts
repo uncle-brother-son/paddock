@@ -1,11 +1,16 @@
 import { allows } from '@/lib/consent/consent'
 
+import { deleteCookies } from './cookies'
 import { cleanEvent, type AnalyticsEvents, type EventName, type Journey } from './events'
+import { sendToMeta, viewMetaPage } from './meta'
 import { pageLocation, referrerOf } from './page'
 
 // Brief W106, part 2: Google Analytics in the browser. Nothing of Google's is loaded, and nothing is sent, until the
 // visitor has allowed performance cookies (lib/consent/consent.ts); turned off again, it stops at once and its cookies
 // are deleted. This file is the only one that speaks to it: everything else calls `track`.
+//
+// Brief W109: `track` and `viewPage` tell the Meta Pixel too (./meta.ts), of the events it has one for. Each service has
+// the visitor's own yes, and neither waits for the other's.
 
 type GoogleWindow = Window & { dataLayer?: unknown[] } & Record<`ga-disable-${string}`, boolean | undefined>
 const googleWindow = (): GoogleWindow => window as unknown as GoogleWindow
@@ -83,32 +88,27 @@ export function startAnalytics(): void {
   gtag('consent', 'update', { analytics_storage: 'granted' })
 }
 
-/** The domains a cookie of this site can be on: "www.example.co.uk", "example.co.uk", "co.uk" (which a browser ignores). */
-const domainsOf = (hostname: string): string[] => {
-  const parts = hostname.split('.')
-  return parts.slice(0, -1).map((_, index) => parts.slice(index).join('.'))
-}
-
 /** Stops sending and deletes Google's cookies: called whenever performance cookies are not allowed. */
 export function stopAnalytics(): void {
   const id = measurementId()
   if (id) googleWindow()[`ga-disable-${id}`] = true
   if (started) gtag('consent', 'update', { analytics_storage: 'denied' })
-  for (const pair of document.cookie.split('; ')) {
-    const name = pair.split('=')[0] ?? ''
-    if (!/^_ga(_|$)/.test(name)) continue
-    const gone = `${name}=; Path=/; Max-Age=0`
-    document.cookie = gone
-    for (const domain of domainsOf(window.location.hostname)) document.cookie = `${gone}; Domain=${domain}`
-  }
+  deleteCookies(/^_ga(_|$)/)
 }
 
+/** Who an event is for: Google Analytics (performance cookies) or the Meta Pixel (advertising cookies). */
+export type Service = 'google' | 'meta'
+export const SERVICES: readonly Service[] = ['google', 'meta']
+
 /**
- * Sends an event, if the visitor allows it: whether it did. The address goes with each one, so an event sent as a page
- * changes is never put down to the page before.
+ * Sends an event to each service the visitor allows, or to `to` alone: whether it went to any. Google Analytics is given
+ * the address with each one, so an event sent as a page changes is never put down to the page before. `metaEventId`: an
+ * order's number with its purchase, for Meta alone.
  */
-export function track<Name extends EventName>(name: Name, params: AnalyticsEvents[Name] & { journey: Journey }): boolean {
-  return sendFrom(typeof window === 'undefined' ? null : hereNow(), name, params)
+export function track<Name extends EventName>(name: Name, params: AnalyticsEvents[Name] & { journey: Journey }, to?: Service, metaEventId?: string): boolean {
+  const google = to !== 'meta' && sendFrom(typeof window === 'undefined' ? null : hereNow(), name, params)
+  const meta = to !== 'google' && sendToMeta(name, cleanEvent(name, params), metaEventId)
+  return google || meta
 }
 
 function sendFrom<Name extends EventName>(from: ReturnType<typeof hereNow> | null, name: Name, params: Partial<AnalyticsEvents[Name]> & { journey: Journey }): boolean {
@@ -129,6 +129,7 @@ function sendFrom<Name extends EventName>(from: ReturnType<typeof hereNow> | nul
  * most, and goes without one sooner only when the visitor has already moved on.
  */
 export function viewPage(page: string, journey: Journey): void {
+  viewMetaPage(page)
   if (viewed === page || !allows('performance')) return
   if (!heard && !measurementId()) return
   untitled?.()

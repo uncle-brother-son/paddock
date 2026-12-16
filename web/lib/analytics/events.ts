@@ -1,6 +1,7 @@
 // Brief W106, part 2: every event the site sends Google Analytics, and everything each one may carry. An event or a
 // parameter that isn't in this file can't be sent (`cleanEvent`). Never a name, an email address, a phone number or an
-// order number: prices, item names and choices only. What each means: docs/analytics.md.
+// order number: prices, item names and choices only. What each means: docs/analytics.md. W109: the Meta Pixel's events
+// are made from these, cleaned the same way (./meta.ts); an order's number goes to Meta with its purchase, never here.
 
 /** What the visitor is doing. `other`: nothing of these (the About page, the blog). */
 export const JOURNEYS = ['session', 'private_hire', 'event', 'membership', 'pass', 'gift_card', 'shop', 'other'] as const
@@ -59,6 +60,8 @@ export type AnalyticsEvents = {
   // Asking and signing up.
   sign_up: { method: 'newsletter' }
   generate_lead: { subject: string }
+  /** W109: a new website account (the Meta Pixel's CompleteRegistration). */
+  account_created: Record<never, never>
 }
 
 export type EventName = keyof AnalyticsEvents
@@ -91,6 +94,7 @@ export const EVENT_PARAMS: { readonly [Name in EventName]: readonly (keyof Analy
   payment_failed: ['reason'],
   sign_up: ['method'],
   generate_lead: ['subject'],
+  account_created: [],
 }
 
 const ITEM_PARAMS: readonly (keyof AnalyticsItem)[] = ['item_id', 'item_name', 'item_category', 'item_variant', 'price', 'quantity', 'item_list_name', 'index']

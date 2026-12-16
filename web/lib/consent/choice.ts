@@ -1,21 +1,24 @@
 // W106: a visitor's cookie choice: what they allowed, when, and which set of categories they were asked about. It is kept
 // in one first-party cookie (strictly necessary: it holds the answer itself), which the site reads in the browser and the
-// Worker can read on any request. Nothing is imported here, so middleware.ts stays light (lib/supabase/middleware.ts).
+// Worker can read on any request. Only the site's own facts are imported here (lib/site.ts, which imports nothing), so
+// middleware.ts stays light (lib/supabase/middleware.ts).
+import { META_PIXEL_ID } from '@/lib/site'
 
 /** The cookie's name, as the Manage Cookies page lists it. */
 export const COOKIE_CHOICE = 'paddock-cookie-choice'
 
 /**
  * The set of categories a visitor is asked about. Raise it when a category is added, taken away or comes to mean
- * something else: everyone whose choice was made for an older set is then asked again.
+ * something else: everyone whose choice was made for an older set is then asked again. 1: Performance alone was shown
+ * (W106). 2: Advertising too, with the Meta Pixel (W109); an "Accept all" from before was never a yes to that.
  */
-export const COOKIE_CHOICE_VERSION = 1
+export const COOKIE_CHOICE_VERSION = 2
 
 /** The categories a visitor chooses. Strictly necessary cookies are always on, so they are no choice. */
 export type CookieCategories = {
   /** Performance: Google Analytics. */
   performance: boolean
-  /** Advertising: the Meta Pixel, once there is one. */
+  /** Advertising: the Meta Pixel. */
   advertising: boolean
 }
 
@@ -39,7 +42,7 @@ export function choiceEnds(choice: Pick<CookieChoice, 'at'>): number {
 /** Whether a choice still stands: made for today's categories, not in the future, and less than 12 months ago. */
 export const stillStands = (choice: CookieChoice, now: number): boolean => choice.version === COOKIE_CHOICE_VERSION && Date.parse(choice.at) <= now + 86_400_000 && now < choiceEnds(choice)
 
-/** The cookie's value: `v=1&at=2026-12-16T14:00:00.000Z&performance=1&advertising=0`. Plain to read, and nothing in it needs escaping. */
+/** The cookie's value: `v=2&at=2026-12-16T14:00:00.000Z&performance=1&advertising=0`. Plain to read, and nothing in it needs escaping. */
 export const choiceValue = (choice: CookieChoice): string => `v=${choice.version}&at=${choice.at}&performance=${choice.performance ? 1 : 0}&advertising=${choice.advertising ? 1 : 0}`
 
 const VALUE = /^v=(\d{1,6})&at=(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)&performance=([01])&advertising=([01])$/
@@ -76,8 +79,5 @@ export function cookieValue(cookies: string, name: string): string | null {
   return null
 }
 
-/**
- * Whether the Advertising row is shown: only once there is a Meta Pixel (`NEXT_PUBLIC_META_PIXEL_ID`, empty until
- * then). Its choice is kept all the same (above), so turning the Pixel on needs only its ID and its code.
- */
-export const hasAdvertising = (pixelId: string | undefined = process.env.NEXT_PUBLIC_META_PIXEL_ID): boolean => /^\d{5,}$/.test(pixelId?.trim() ?? '')
+/** Whether the Advertising row is shown: while the site has a Meta Pixel (lib/site.ts). */
+export const hasAdvertising = (pixelId: string = META_PIXEL_ID): boolean => /^\d{5,}$/.test(pixelId)

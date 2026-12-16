@@ -2,8 +2,11 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, userEvent, waitFor } from 'storybook/test'
 
 import { AccountShell } from '@/components/account/AccountShell'
+import { heardByMeta, heardNames, listenToAnalytics } from '@/components/analytics/story-ear'
 import { OverlayTexture } from '@/components/ui/media/Overlay'
 import { signIn } from '@/lib/frame/sign-in'
+import { CREATE_ADDRESS } from '@/lib/sign-in/account'
+import { SIGN_IN_COPY } from '@/lib/sign-in/words'
 
 import { SignInHost, type SignInCalls } from './SignInHost'
 import { useAccount } from './useAccount'
@@ -248,6 +251,46 @@ export const AnUnfinishedLogin: Story = {
   },
   play: async () => {
     await expectCreateAfter()
+  },
+}
+
+/**
+ * W109: the account made here is told to Google Analytics and the Meta Pixel (CompleteRegistration), once each, and only
+ * when it was made: not by a press the Worker refuses. Nothing typed goes anywhere but to the Worker.
+ */
+export const TheAccountMade: Story = {
+  name: 'W109: the account made, sent once to each service',
+  args: { children: <AccountPage /> },
+  parameters: { nextjs: { appDirectory: true, navigation: { pathname: '/account' } } },
+  beforeEach: () => {
+    fake.signedIn = true
+    const stop = listenToAnalytics(true, true)
+    const real = window.fetch
+    const answers = [
+      { status: 422, body: { ok: false, error: { code: 'VALIDATION', field: 'firstName', message: 'Please enter your first name.' } } },
+      { status: 200, body: { ok: true, data: { status: 'linked', customer: { firstName: 'Bob' } } } },
+    ]
+    window.fetch = async (...asked) => {
+      if (asked[0] !== CREATE_ADDRESS) return real(...asked)
+      const answer = answers.shift()
+      return new Response(JSON.stringify(answer?.body ?? {}), { status: answer?.status ?? 500 })
+    }
+    return () => {
+      window.fetch = real
+      stop()
+    }
+  },
+  play: async ({ canvas }) => {
+    await expectCreateAfter()
+    await userEvent.type(canvas.getByRole('textbox', { name: SIGN_IN_COPY.lastName }), 'Test')
+    await userEvent.click(canvas.getByRole('button', { name: SIGN_IN_COPY.create }))
+    await canvas.findByText('Please enter your first name.')
+    await expect(heardByMeta()).toEqual([])
+    await expect(heardNames()).toEqual([])
+    await userEvent.type(canvas.getByRole('textbox', { name: SIGN_IN_COPY.firstName }), 'Bob')
+    await userEvent.click(canvas.getByRole('button', { name: SIGN_IN_COPY.create }))
+    await waitFor(() => expect(heardByMeta()).toEqual([{ name: 'CompleteRegistration', params: {} }]), { timeout: 3000 })
+    await expect(heardNames()).toEqual(['account_created'])
   },
 }
 

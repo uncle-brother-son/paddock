@@ -97,7 +97,7 @@ function Manage({ headingId, advertising, closeRef }: { headingId: string; adver
 type CookieBannerProps = {
   /** The Privacy policy's address (Site settings' page); null while it isn't published: its words then have no link. */
   privacyHref: string | null
-  /** Whether the Advertising row is shown: once there is a Meta Pixel. Stories and tests say; the site asks its setting. */
+  /** Whether the Advertising row is shown: while the site has a Meta Pixel (lib/site.ts). Stories and tests say. */
   advertising?: boolean
 }
 

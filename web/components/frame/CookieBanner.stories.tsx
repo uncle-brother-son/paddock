@@ -184,7 +184,7 @@ const manageView = (width: number, height: number, advertising: boolean, row: bo
 
 export const ManageDesktop: Story = { ...manageView(640, 355, true, true), name: 'State=manage, desktop' }
 export const ManagePhone: Story = { ...manageView(358, 608, true, false), name: 'State=manage, phone' }
-/** As the site is until there is a Meta Pixel: no Advertising row, so 84 shorter on a phone, and 67 on desktop. */
+/** As the site was before its Meta Pixel (W109), and would be without one: no Advertising row, so 84 shorter on a phone, and 67 on desktop. */
 export const ManageNoPixelDesktop: Story = { ...manageView(640, 288, false, true), name: 'State=manage with no Meta Pixel ID, desktop' }
 export const ManageNoPixelPhone: Story = { ...manageView(358, 524, false, false), name: 'State=manage with no Meta Pixel ID, phone' }
 
@@ -347,7 +347,7 @@ export const SlidesUpAndAway: Story = {
 
 /** In the whole frame: over the header and the page, and inert under an open popup (here the menu), whose shade covers it. */
 const underTheMenu = (globals: Story['globals']): Story => ({
-  args: { frame: true, advertising: false },
+  args: { frame: true },
   globals: globals ?? {},
   play: async ({ canvasElement, canvas }) => {
     const { banner, inside } = await there(canvasElement)
@@ -359,6 +359,8 @@ const underTheMenu = (globals: Story['globals']): Story => ({
     await expect(banner.contains(document.activeElement)).toBe(true)
     // In the preferences, the menu opened over them: Escape is the menu's.
     await userEvent.click(press(inside, 'Manage preferences'))
+    // W109: the site's own banner has the Advertising row, as it has a Meta Pixel.
+    await expect(inside.getByRole('switch', { name: 'Advertising cookies' })).not.toBeChecked()
     await fireEvent.click(canvas.getByRole('button', { name: 'Menu' }))
     await waitFor(() => expect(canvas.getByRole('dialog', { name: 'Menu' })).toBeVisible())
     await expect(banner.inert).toBe(true)

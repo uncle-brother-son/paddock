@@ -455,18 +455,19 @@ describe('the journey of an address', () => {
 
 describe('a purchase', () => {
   const ORDER_ID = '0b8f6a52-6c1e-4a3b-9d2f-1f5c7e9a0b11'
-  const order = GUEST_ORDER.order!
+  /** To Google Analytics (to Meta: ./meta.test.ts). */
+  const report = () => reportPurchase(ORDER_ID, 'PAD-10482', GUEST_ORDER.order!, 'google')
 
   it('once for an order placed here: not again on a refresh, or back from the bank', () => {
     const page = browser()
     choose(YES)
     noteOrder(ORDER_ID)
-    expect(reportPurchase(ORDER_ID, order)).toBe(true)
-    expect(reportPurchase(ORDER_ID, order)).toBe(false)
+    expect(report()).toBe(true)
+    expect(report()).toBe(false)
     // The page loaded again, the order noted again as it is settled on the way back.
     forgetAnalytics()
     noteOrder(ORDER_ID)
-    expect(reportPurchase(ORDER_ID, order)).toBe(false)
+    expect(report()).toBe(false)
     expect(page.events('purchase')).toHaveLength(1)
     expect(page.events('purchase')[0]).toMatchObject({ transaction_id: ORDER_ID, value: 188, currency: 'GBP', shipping: 5, journey: 'session' })
     expect(JSON.stringify(page.calls())).not.toContain('PAD-10482')
@@ -475,7 +476,7 @@ describe('a purchase', () => {
   it('not for an order this browser never placed (its email opened on another device)', () => {
     const page = browser()
     choose(YES)
-    expect(reportPurchase(ORDER_ID, order)).toBe(false)
+    expect(report()).toBe(false)
     expect(page.events('purchase')).toEqual([])
   })
 
@@ -483,10 +484,10 @@ describe('a purchase', () => {
     const page = browser()
     choose(NO)
     noteOrder(ORDER_ID)
-    expect(reportPurchase(ORDER_ID, order)).toBe(false)
+    expect(report()).toBe(false)
     expect(JSON.parse(page.kept.get(PURCHASES_KEY) ?? '')).toEqual([[ORDER_ID, 'placed']])
     choose(YES)
-    expect(reportPurchase(ORDER_ID, order)).toBe(true)
+    expect(report()).toBe(true)
     expect(page.events('purchase')).toHaveLength(1)
   })
 
@@ -500,7 +501,7 @@ describe('a purchase', () => {
         throw new Error('full')
       },
     }
-    expect(reportPurchase(ORDER_ID, order)).toBe(false)
+    expect(report()).toBe(false)
     expect(page.events('purchase')).toEqual([])
   })
 })

@@ -138,8 +138,8 @@ type ConfirmedState = Extract<OrderState, { status: 'confirmed' }>
 
 function Confirmed({ state, orderId, helpEmail, askPictures, signedOut }: { state: ConfirmedState; orderId: string; helpEmail: string | null; askPictures: AskPictures; signedOut: boolean }) {
   const { order, orderNumber } = state.answer
-  // W106: the purchase, once for an order this browser placed (lib/analytics/purchase.ts).
-  useTrackOnce(orderId, () => reportPurchase(orderId, order))
+  // W106: the purchase, once for an order this browser placed (lib/analytics/purchase.ts); W109: once to each service.
+  useTrackOnce(orderId, (to) => reportPurchase(orderId, orderNumber, order, to))
   /** Read with the customer's own login: their account's buttons show. By a link, none does. */
   const own = state.by === 'login'
   const sections = confirmationSections(order, own)
