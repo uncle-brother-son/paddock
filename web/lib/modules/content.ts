@@ -279,8 +279,8 @@ export function galleryColumns<Item>(items: readonly Item[]): [left: Item[], rig
   return [items.slice(0, left), items.slice(left)]
 }
 
-/** Figma's picture in a Facilities row (W98, WQ291): 5 by 4, 700 by 560 on a desktop and 390 by 312 on a phone. */
-const FACILITY_RATIO = 5 / 4
+/** Figma's picture in a Facilities row (W108, WQ335): 3 by 2, 700 by 466.67 on a desktop and 390 by 260 on a phone. */
+const FACILITY_RATIO = 3 / 2
 
 export type FacilityRow = { key: string; title: string | null; text: Paragraph[]; media: ModulePicture | null }
 

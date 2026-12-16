@@ -41,6 +41,8 @@ describe("The Experience page's modules in the Studio", () => {
       ['rows', 'array'],
     ])
     expect(source).toMatch(/name: 'rows',[\s\S]*?of: \[defineArrayMember\(\{ type: 'facilityRow' \}\)\],\s+validation: \(rule\) => rule\.min\(1\),/)
+    // W108 (WQ335): the shape the editor is told is the shape it is shown in.
+    expect(source).toContain("name: 'media', title: 'Image or Video', type: 'media', description: 'Shown 3 by 2 (landscape) on every screen'")
   })
 
   it('AddOnFeature: the editor picks Add-ons, each once, at least one; the label and the word after each name are typed', () => {
@@ -61,6 +63,9 @@ describe("The Experience page's modules in the Studio", () => {
       ['pictures', 'array'],
     ])
     expect(source).toContain("of: [defineArrayMember({ type: 'media' })],")
+    // W108 (WQ336): where the line is, and what the pictures do.
+    expect(source).toContain("'A few words in small capitals, kept in the middle of the screen over the pictures'")
+    expect(source).toContain("'They float up between the background and the Line, at either side in turn. Shown 4 by 5'")
   })
 
   it('TextBlock has an optional list of lines', () => {

@@ -155,6 +155,61 @@ describe('a sign-up confirmed in Klaviyo (W107, item 3)', () => {
   })
 })
 
+describe('an account opened (W108): its address asked about', () => {
+  const LONG_AGO = () => new Date(Date.now() - 40 * 86_400_000).toISOString()
+
+  it('two runs at once ask about each new account once between them, and tick it once', async () => {
+    const ids: string[] = []
+    for (let n = 0; n < 8; n += 1) {
+      klaviyo.confirm(`p${n}@paddockguests.co.uk`, LONG_AGO())
+      ids.push(await fixtures.customer(first, { email: `P${n}@paddockguests.co.uk`, marketing_consent: false }))
+    }
+    const asked: string[] = []
+    const client = { ...klaviyo.client, confirmedAt: (email: string) => (asked.push(email), klaviyo.client.confirmedAt(email)) }
+    const [a, b] = await Promise.all([first, second].map((db) => runKlaviyo(db, { client, requestId: 'r' })))
+    if (!a?.ran || !b?.ran) throw new Error('A run did nothing.')
+    expect([a.asked + b.asked, a.confirmed + b.confirmed, a.failed, b.failed]).toEqual([8, 8, [], []])
+    expect([...asked].sort()).toEqual(ids.map((_, n) => `p${n}@paddockguests.co.uk`))
+    for (const id of ids) expect(await first.query('SELECT details FROM audit_log WHERE entity_id = $1', [id])).toEqual([{ details: { channel: 'klaviyo', how: 'confirmed', marketingConsent: true } }])
+    expect(await run(first)).toMatchObject({ asked: 0, confirmed: 0, told: 0 })
+  })
+
+  it('an account closing as the run finds it: nobody is asked, and its address isn’t written down again', async () => {
+    klaviyo.confirm('bea@paddockguests.co.uk', LONG_AGO())
+    const bea = await fixtures.customer(first, { email: 'bea@paddockguests.co.uk', marketing_consent: false })
+    const closing = deferred()
+    const commit = deferred()
+    const close = first.transaction(async (tx) => {
+      await tx.query("UPDATE customers SET closed_at = now(), closed_email = email, email = 'closed-' || id || '@closed.invalid' WHERE id = $1", [bea])
+      await removeFromKlaviyo(tx, bea, 'bea@paddockguests.co.uk')
+      closing.resolve()
+      await commit.promise
+    })
+    await closing.promise
+    const other = run(second)
+    await expect.poll(async () => (await pg.admin.unsafe('SELECT 1 FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0')).length, { timeout: 5_000 }).toBe(1)
+    commit.resolve()
+    await close
+    expect(await other).toMatchObject({ asked: 0, confirmed: 0, failed: [] })
+    expect(await first.query('SELECT 1 FROM klaviyo_people')).toEqual([])
+    expect(await first.query('SELECT marketing_consent AS news FROM customers WHERE id = $1', [bea])).toEqual([{ news: false }])
+  })
+
+  it('unticked while Klaviyo is being asked: the “no” stands', async () => {
+    klaviyo.confirm('bea@paddockguests.co.uk', LONG_AGO())
+    const bea = await fixtures.customer(first, { email: 'bea@paddockguests.co.uk', marketing_consent: false })
+    const client = {
+      ...klaviyo.client,
+      confirmedAt: async (email: string) => {
+        await first.query("INSERT INTO audit_log (actor_type, actor_id, action, entity_type, entity_id, details) VALUES ('customer', $1, 'customer.marketing_consent', 'customer', $1, $2::text::jsonb)", [bea, JSON.stringify({ channel: 'customer', marketingConsent: false })])
+        return klaviyo.client.confirmedAt(email)
+      },
+    }
+    expect(await runKlaviyo(second, { client, requestId: 'r' })).toMatchObject({ asked: 1, confirmed: 0, failed: [] })
+    expect(await first.query('SELECT marketing_consent AS news FROM customers WHERE id = $1', [bea])).toEqual([{ news: false }])
+  })
+})
+
 it('consent, birthday, a new address, an unsubscribe and a close, through the Worker’s driver', async () => {
   const bea = await fixtures.customer(first, { email: 'Bea@paddockguests.co.uk', marketing_consent: true, birthday_marketing_consent: true, date_of_birth: '1990-03-04' })
   expect(await run(first)).toMatchObject({ told: 1, failed: [] })

@@ -1,5 +1,5 @@
-// W98: what AddOnFeature and BackgroundScroll show, and (W107) how far Facilities' rows are held back, from where the page
-// is scrolled to. Plain sums: the components measure the page and write what these answer.
+// W98: what AddOnFeature and BackgroundScroll show, (W107) how far Facilities' rows are held back and (W108) how far
+// BackgroundScroll's pictures have floated, from where the page is scrolled to. Plain sums: the components measure the page and write what these answer.
 
 /** WQ292: how much scrolling each Add-on is held for, in windows: half a window each, the last one too. */
 export const HOLD_PER_ITEM = 0.5
@@ -33,6 +33,24 @@ export function backgroundOpacity({ top, height, windowHeight }: { top: number; 
   if (reached <= from) return 1
   if (reached >= to) return 0
   return (to - reached) / (to - from)
+}
+
+/**
+ * W108 (WQ336): how fast each of BackgroundScroll's pictures goes, beside the page, over and over in this order as their
+ * places are. `wide`, from 768px: the two sides are apart, so a picture has only the one two on from it to keep clear of.
+ * `narrow`: they are in one column, 64px apart, so each goes nearly as the next does, and two never meet on any phone.
+ */
+export const PICTURE_SPEEDS = { wide: [0.85, 1.1, 1, 1.2], narrow: [0.95, 1.05, 1.15, 1.05] } as const
+
+/**
+ * How far down a picture of BackgroundScroll is moved from where it stands, so that it goes at `speed`. In the middle of
+ * the window it is where it stands; off either edge of the window it is moved no further, so however long the module, a
+ * picture is never far from its place. `top`: where it would be, down the window, with nothing moving it.
+ */
+export function floatOffset({ top, height, windowHeight, speed }: { top: number; height: number; windowHeight: number; speed: number }): number {
+  const below = top + height / 2 - windowHeight / 2
+  const gone = (windowHeight + height) / 2 / speed
+  return (speed - 1) * Math.min(Math.max(below, -gone), gone)
 }
 
 /** W107 (WQ328): how fast a Facilities row that has reached the top goes, beside the page: oddritualgolf.com's. */

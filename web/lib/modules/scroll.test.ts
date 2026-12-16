@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { backgroundOpacity, currentItem, HOLD_PER_ITEM, middleOfItem } from './scroll'
+import { backgroundOpacity, currentItem, floatOffset, HOLD_PER_ITEM, middleOfItem, PICTURE_SPEEDS } from './scroll'
 
 // Brief W98: what AddOnFeature shows and how far BackgroundScroll's background has faded, from where the page is
 // scrolled to. Plain numbers in and out: nothing here reads a page.
@@ -27,6 +27,62 @@ describe("AddOnFeature: the current item, from how far the page has scrolled sin
   it('a press on a name goes to the middle of its stretch, which is that item', () => {
     for (const index of [0, 1, 2]) expect(at(middleOfItem(index, 450))).toBe(index)
     expect(middleOfItem(1, 450)).toBe(675)
+  })
+})
+
+describe('BackgroundScroll: each picture floats at a speed of its own (W108, WQ336)', () => {
+  // A picture 432 tall in a window 900 tall: in the middle of it at 234.
+  const drawn = (top: number, speed: number, height = 432, windowHeight = 900) => top + floatOffset({ top, height, windowHeight, speed })
+
+  it('the speeds are fixed, between 0.85 and 1.2 of the scroll, and no picture goes at the speed of the one beside it', () => {
+    expect(PICTURE_SPEEDS).toEqual({ wide: [0.85, 1.1, 1, 1.2], narrow: [0.95, 1.05, 1.15, 1.05] })
+    for (const speeds of Object.values(PICTURE_SPEEDS)) speeds.forEach((speed, index) => expect(speed).not.toBe(speeds[(index + 1) % speeds.length]))
+  })
+
+  it('in the middle of the window a picture is where Figma has it; scrolled 100 further it has gone 100 of its speed', () => {
+    for (const speed of [0.85, 1, 1.2]) {
+      expect(drawn(234, speed)).toBeCloseTo(234, 8)
+      for (const top of [600, 234, 0, -200]) expect(drawn(top, speed) - drawn(top - 100, speed)).toBeCloseTo(100 * speed, 8)
+    }
+  })
+
+  it('it has that speed for as long as any of it is in the window, and off either edge is moved no further', () => {
+    for (const speed of [0.85, 0.95, 1.1, 1.2]) {
+      let before = drawn(5000, speed)
+      for (let top = 4999; top > -5000; top -= 1) {
+        const now = drawn(top, speed)
+        if (Math.min(before, now) < 899 && Math.max(before, now) > -431) expect(before - now, `${speed} at ${top}`).toBeCloseTo(speed, 8)
+        before = now
+      }
+      expect(floatOffset({ top: 5000, height: 432, windowHeight: 900, speed })).toBeCloseTo((speed - 1) * (666 / speed), 8)
+      expect(floatOffset({ top: -5000, height: 432, windowHeight: 900, speed })).toBeCloseTo((1 - speed) * (666 / speed), 8)
+    }
+  })
+
+  /** The least room there is between a picture and the next one down its column, while both are in the window. `first`: the first one's top. */
+  const leastRoom = (speeds: readonly number[], next: number, { height, down, windowHeight }: { height: number; down: number; windowHeight: number }) => {
+    let least = Infinity
+    speeds.forEach((speed, index) => {
+      for (let top = windowHeight * 2; top > -windowHeight * 2; top -= 1) {
+        const foot = drawn(top, speed, height, windowHeight) + height
+        const below = drawn(top + down, speeds[(index + next) % speeds.length]!, height, windowHeight)
+        if (foot > 0 && below < windowHeight) least = Math.min(least, below - foot)
+      }
+    })
+    return Math.round(least)
+  }
+
+  it('no two meet: on a phone, where each is 64 under the last, there is always some of that left', () => {
+    // Four of the six columns wide, 4 by 5, and 64 under it.
+    const room = (height: number, windowHeight: number) => leastRoom(PICTURE_SPEEDS.narrow, 1, { height, down: height + 64, windowHeight })
+    expect([room(295, 844), room(295, 667), room(328, 932), room(237, 568)]).toEqual([22, 31, 17, 37])
+    expect(room(609, 1024)).toBeGreaterThan(8)
+  })
+
+  it('nor from 768px, where the two sides are apart and the next on the same side is two on', () => {
+    const room = (height: number, windowHeight: number) => leastRoom(PICTURE_SPEEDS.wide, 2, { height, down: height + 240 + 64, windowHeight })
+    expect(room(432.5, 900)).toBeGreaterThan(150)
+    expect([room(225, 1024), room(432.5, 1300), room(775, 1440)].filter((least) => least < 64)).toEqual([])
   })
 })
 

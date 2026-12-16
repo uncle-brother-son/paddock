@@ -4,8 +4,8 @@ import { sectionFields, sectionFieldset } from '../fields/sectionSettings'
 
 /**
  * A page module: BackgroundScroll (W98, WQ293; Figma's The Experience): a picture or video that fills the screen with a
- * short line on it, and stays there while other pictures scroll up over it. As they pass, it fades away to the colour of
- * the section's theme.
+ * short line on it, and stays there while other pictures float up over it, behind the line (W108, WQ336). As they pass, it
+ * fades away to the colour of the section's theme.
  */
 export const backgroundScroll = defineType({
   name: 'backgroundScroll',
@@ -21,12 +21,12 @@ export const backgroundScroll = defineType({
       description: 'Fills the screen, then fades to the colour of the Theme in Section settings',
       validation: (rule) => rule.required(),
     }),
-    defineField({ name: 'line', title: 'Line', type: 'string', description: 'A few words in small capitals, in the middle of the background' }),
+    defineField({ name: 'line', title: 'Line', type: 'string', description: 'A few words in small capitals, kept in the middle of the screen over the pictures' }),
     defineField({
       name: 'pictures',
       title: 'Images and Videos',
       type: 'array',
-      description: 'They scroll up over the background, at the left and the right in turn. Shown 4 by 5',
+      description: 'They float up between the background and the Line, at either side in turn. Shown 4 by 5',
       of: [defineArrayMember({ type: 'media' })],
     }),
     ...sectionFields(),

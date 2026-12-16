@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, fn, userEvent, waitFor } from 'storybook/test'
 
 import { fakeStripe } from '@/components/checkout/sample-payment'
-import { painted } from '@/components/ui/story-kit'
+import { painted, whenStill } from '@/components/ui/story-kit'
 import type { BagCheckoutAnswer } from '@/contracts/bag'
 
 import { AlternatePaymentMethods, type AlternatePaymentMethodsProps } from './AlternatePaymentMethods'
@@ -134,8 +134,11 @@ export const CardFieldsFromStripe: Story = {
     await expect(Math.round(box.getBoundingClientRect().height)).toBe(Math.round(name.getBoundingClientRect().height))
     await expect(getComputedStyle(box).backgroundColor).toBe(painted(box, 'bg-surface-card'))
     await userEvent.click(number)
-    const focused = painted(box, 'bg-surface-card-selected')
-    await waitFor(() => expect(getComputedStyle(box).backgroundColor).toBe(focused))
+    await expect(number).toHaveFocus()
+    // The box has been told, and its colour has finished fading (W108: waited for itself, however slowly the browser draws).
+    await waitFor(() => expect(box).toHaveClass('bg-surface-card-selected'))
+    await whenStill(box)
+    await expect(getComputedStyle(box).backgroundColor).toBe(painted(box, 'bg-surface-card-selected'))
     // The three boxes are where Stripe's fields are, and nothing of a card is a field of the page's own.
     await expect(canvasElement.querySelectorAll('[data-stripe-field] [data-fake-stripe]')).toHaveLength(3)
   },

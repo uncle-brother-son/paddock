@@ -21,8 +21,8 @@ type FacilitiesProps = FacilitiesContent & {
 type Measured = { rows: { element: HTMLElement; top: number; height: number; lag: number }[]; edge: number; windowHeight: number }
 
 /**
- * Facilities (W98, W107; Figma 1899:9112): rows of a title in H2, text in Copy 14 and a picture or video of their own, 5 by
- * 4, one under the other.
+ * Facilities (W98, W107, W108; Figma 1899:9112): rows of a title in H2, text in Copy 14 and a picture or video of their
+ * own, 3 by 2 on every screen (WQ335), one under the other.
  *
  * WQ328 (Wayne, 16 Dec; it was a pinned stack, WQ291), as oddritualgolf.com's rows go: a row scrolls with the page until its
  * top reaches the top of the window, or the foot of a header that stays; then it goes on at 0.65 of the scroll, and the next
@@ -142,7 +142,7 @@ export function Facilities({ rows, theme, sectionId, reducedMotion: reducedMotio
               </div>
               {row.media ? (
                 <div className="md:col-span-12">
-                  <ModuleMedia {...row.media} desktopSizes="50vw" square className="aspect-5/4 w-full" {...(reducedMotionSet === undefined ? {} : { reducedMotion: reducedMotionSet })} />
+                  <ModuleMedia {...row.media} desktopSizes="50vw" square className="aspect-3/2 w-full" {...(reducedMotionSet === undefined ? {} : { reducedMotion: reducedMotionSet })} />
                 </div>
               ) : null}
             </div>

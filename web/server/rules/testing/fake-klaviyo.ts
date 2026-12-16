@@ -152,7 +152,7 @@ export class FakeKlaviyo {
 
   /**
    * `GET /api/lists/<id>/profiles`: who is on the list, a page at a time. Held to what Klaviyo's definition allows (revision
-   * 2026-10-15): the list's own people are filtered by when they joined and by nothing of their consent, sorted by that alone,
+   * 2026-10-15): the list's own people are filtered by when they joined, or by one address (W108), and by nothing of their consent, sorted by joining alone,
    * at most 100 a page, and their subscriptions come only when asked for. One sent the confirming email isn't on it yet. One
    * who has unsubscribed is kept on it here, so that a read that trusts the list alone is caught.
    */
@@ -170,10 +170,11 @@ export class FakeKlaviyo {
     const size = Number(url.searchParams.get('page[size]') ?? 20)
     if (!Number.isInteger(size) || size < 1 || size > 100) return refusal(400, 'Page size must be an integer between 1 and 100.')
     const filter = url.searchParams.get('filter')
-    const since = filter === null ? '1970-01-01T00:00:00Z' : /^greater-or-equal\(joined_group_at,(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d))\)$/.exec(filter)?.[1]
+    const only = filter === null ? null : (/^equals\(email,"([^"]+)"\)$/.exec(filter)?.[1] ?? null)
+    const since = filter === null || only !== null ? '1970-01-01T00:00:00Z' : /^greater-or-equal\(joined_group_at,(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d))\)$/.exec(filter)?.[1]
     if (!since) return refusal(400, `Invalid filter: ${filter}`)
     const there = [...this.profiles]
-      .filter(([, profile]) => profile.joined !== null && Date.parse(profile.joined) >= Date.parse(since))
+      .filter(([email, profile]) => profile.joined !== null && Date.parse(profile.joined) >= Date.parse(since) && (only === null || email === only.toLowerCase()))
       .sort(([, a], [, b]) => (Date.parse(String(a.joined)) - Date.parse(String(b.joined))) * (sort.startsWith('-') ? -1 : 1))
     const page = Math.min(size, this.pageSize)
     const from = Number(url.searchParams.get('page[cursor]') ?? 0)

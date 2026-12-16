@@ -6520,10 +6520,15 @@ money knows of Klaviyo. In order:
    list in the last 30 days, and counts only those Klaviyo says are subscribed by double opt-in and haven't left since: not somebody
    who is still to confirm, nor one staff added or imported. It never turns anything off, and never touches the birthday treat. A "no"
    since they confirmed stands: an audit row that says so, Klaviyo told no after it, or Klaviyo still to be told. Klaviyo isn't told it back.
+5. **An account opened, or its address changed, long after that** (W108, `people.ts`): with its news off, Klaviyo is asked about that one
+   address, once, by the run and never by the press, and it is ticked as in 4, with the same audit row and the same rule about a "no".
+   A changed address is asked about as Klaviyo is told of the change (2); a new account last of all, with what is left of the run's 50,
+   so an import holds nothing up. The account's `klaviyo_people` row is what says it was asked; a question Klaviyo didn't answer is
+   asked again. Accounts from before 054 whose address hasn't changed since are never asked about.
 
 **The footer's sign-up** (`newsletter.ts`, `POST /api/v1/shop/newsletter`): kept, then sent at once with 5 seconds to answer; Klaviyo away, the
 run sends it. Five a London day for an address. Signing up changes no account's tick (anyone can type anyone's address);
-confirming it does (4 above).
+confirming it does (4 and 5 above).
 
 **A closed account** (`closed.ts`): the close writes every address down in its own transaction (`customer/close.ts`); the run
 unsubscribes and suppresses each, then 15 minutes later asks Klaviyo to delete the profile, and clears the addresses.

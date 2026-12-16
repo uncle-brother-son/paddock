@@ -4,7 +4,7 @@ import { paragraphs, sampleMedia } from './sample-article'
 
 // For the stories only (W98): the words of Figma's The Experience (1340:35856), and pictures drawn on the spot.
 
-const row = (key: string, title: string, ...text: string[]): FacilityRow => ({ key, title, text: paragraphs(...text), media: sampleMedia(500, 400, title) })
+const row = (key: string, title: string, ...text: string[]): FacilityRow => ({ key, title, text: paragraphs(...text), media: sampleMedia(600, 400, title) })
 
 export const FACILITY_ROWS: FacilityRow[] = [
   row(

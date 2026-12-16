@@ -11,7 +11,7 @@ export const facilityRow = defineType({
   fields: [
     defineField({ name: 'title', title: 'Title', type: 'string', description: 'For example "Our Finnish Sauna"' }),
     defineField({ name: 'text', title: 'Text', type: 'leadText' }),
-    defineField({ name: 'media', title: 'Image or Video', type: 'media', description: 'Shown 5 by 4 (landscape) on every screen' }),
+    defineField({ name: 'media', title: 'Image or Video', type: 'media', description: 'Shown 3 by 2 (landscape) on every screen' }),
   ],
   preview: {
     select: { title: 'title', kind: 'media.kind', image: 'media.image', poster: 'media.poster' },

@@ -16,6 +16,8 @@
 //    those who joined it on or after a moment. Klaviyo can't be asked for them by their consent, only for who joined when,
 //    so each one's consent is looked at here: subscribed, by double opt-in, and not gone since. Somebody staff added to the
 //    list, or imported, never confirmed anything and isn't one of them.
+//  - `confirmedAt`: the same of one address, however long ago it joined (W108): when, or null. The list's own people can be
+//    asked for by their address too.
 //
 // How a call went says what to do about it: `again` (it may work later) and `stop` (nothing else will work now either: no
 // answer, too many calls, or the key refused). The error's words are Klaviyo's, with any address taken out, so they can be
@@ -72,6 +74,7 @@ export interface KlaviyoClient {
   requestDeletion(email: string): Promise<KlaviyoAnswer>
   unsubscribesSince(since: string): Promise<KlaviyoAnswer<KlaviyoPerson[]>>
   confirmedSince(since: string): Promise<KlaviyoAnswer<KlaviyoPerson[]>>
+  confirmedAt(email: string): Promise<KlaviyoAnswer<string | null>>
 }
 
 /** The private key as the environment holds it; null when there is none (nothing is sent to Klaviyo or read from it). */
@@ -178,6 +181,12 @@ export function klaviyoClient(options: { apiKey: string; fetch?: typeof fetch; t
     return { ok: true, data: found }
   }
 
+  /** Who `filter` finds of the people on the club's list, as each stands now: null for one who never confirmed, or has left. */
+  const onTheList = async (filter: string): Promise<KlaviyoAnswer<(KlaviyoPerson | null)[]>> => {
+    const answer = await profiles(filter, 'joined_group_at', `lists/${KLAVIYO_LIST}/profiles`, 'email,joined_group_at,subscriptions')
+    return answer.ok ? { ok: true, data: answer.data.map(confirmed) } : answer
+  }
+
   return {
     subscribe: (email, source) =>
       post('profile-subscription-bulk-create-jobs', 'profile-subscription-bulk-create-job', { custom_source: source, profiles: { data: [consenting(email, 'SUBSCRIBED')] } }, { relationships: { list: { data: { type: 'list', id: KLAVIYO_LIST } } } }),
@@ -221,8 +230,13 @@ export function klaviyoClient(options: { apiKey: string; fetch?: typeof fetch; t
       return { ok: true, data: [...last.values()] }
     },
     async confirmedSince(since) {
-      const answer = await profiles(`greater-or-equal(joined_group_at,${since})`, 'joined_group_at', `lists/${KLAVIYO_LIST}/profiles`, 'email,joined_group_at,subscriptions')
-      return answer.ok ? { ok: true, data: answer.data.map(confirmed).filter((one) => one !== null) } : answer
+      const answer = await onTheList(`greater-or-equal(joined_group_at,${since})`)
+      return answer.ok ? { ok: true, data: answer.data.filter((one) => one !== null) } : answer
+    },
+    async confirmedAt(email) {
+      const answer = await onTheList(`equals(email,${JSON.stringify(email)})`)
+      if (!answer.ok) return answer
+      return { ok: true, data: answer.data.find((one) => one?.email.trim().toLowerCase() === email.trim().toLowerCase())?.at ?? null }
     },
   }
 }

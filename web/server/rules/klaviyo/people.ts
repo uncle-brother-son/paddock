@@ -22,9 +22,17 @@
 // that one consent on. Each run reads everybody who joined the list in the last 30 days, so one who opens their account after
 // confirming is ticked as well, and nothing has to remember how far it read. Reading the same confirmation again never undoes
 // a later "no": see SAID_NO_SQL.
+//
+// One who confirmed longer ago than that and only now opens an account, or changes its address to the one they confirmed
+// (W108; WQ335), is found by asking Klaviyo about that one address, once, with their news off. A changed address, and one
+// Klaviyo is to be told of for the first time anyway (the birthday treat), is asked about as Klaviyo is told of it (`tell`);
+// any other new account by `askAboutNew`, last of all, so that many at once (an import) hold up nothing Klaviyo is owed.
+// Their row in `klaviyo_people` is what remembers that it was asked: a question Klaviyo didn't answer leaves the row with its
+// failed tries counted, and is asked again.
 import 'server-only'
 import type { Db } from '@/server/db'
 import { audit } from '@/server/audit'
+import { EMAIL_CHANGED_ACTION } from '@/server/rules/customer/email-stripe'
 import type { KlaviyoAnswer, KlaviyoClient, KlaviyoPerson, KlaviyoRefusal } from '@/server/klaviyo/client'
 import { CLAIM, isMadeUp, MADE_UP_ADDRESS, mayGoOn, plain, waitMinutes, type Budget, type Failure } from './shared'
 
@@ -46,7 +54,7 @@ const DIFFERENT = `
       CROSS JOIN LATERAL (SELECT btrim(c.email) LIKE '%_@_%' AND btrim(c.email) !~* $1::text AS address) AS real
      WHERE c.closed_at IS NULL
   )
-  SELECT w.id, w.email
+  SELECT w.id, w.email, (p.customer_id IS NULL OR p.attempts > 0) AS unsettled
     FROM wanted w
     LEFT JOIN klaviyo_people p ON p.customer_id = w.id
    WHERE (CASE WHEN p.customer_id IS NULL THEN w.news OR w.birthday IS NOT NULL
@@ -54,9 +62,26 @@ const DIFFERENT = `
      AND (p.customer_id IS NULL OR (p.next_attempt_at <= now() AND (p.claimed_until IS NULL OR p.claimed_until <= now())))
    ORDER BY p.next_attempt_at NULLS FIRST, w.id
    LIMIT 1`
+/**
+ * Who there is nothing to tell of, and Klaviyo is still to be asked about (W108): news off, and either no row yet (opened, or
+ * its address changed, since Klaviyo was joined: `events_from`) or a row whose question failed.
+ */
+const TO_ASK = `
+  SELECT c.id, lower(btrim(c.email)) AS email, true AS unsettled
+    FROM customers c
+    CROSS JOIN klaviyo_settings s
+    LEFT JOIN klaviyo_people p ON p.customer_id = c.id
+   WHERE c.closed_at IS NULL AND c.marketing_consent IS NOT TRUE AND btrim(c.email) LIKE '%_@_%' AND btrim(c.email) !~* $1::text
+     AND (CASE WHEN p.customer_id IS NULL
+               THEN c.created_at >= s.events_from
+                    OR EXISTS (SELECT 1 FROM audit_log a WHERE a.action = '${EMAIL_CHANGED_ACTION}' AND a.entity_type = 'customer' AND a.entity_id = c.id::text AND a.at >= s.events_from)
+               ELSE p.attempts > 0 AND p.told_at IS NULL AND p.next_attempt_at <= now() AND (p.claimed_until IS NULL OR p.claimed_until <= now()) END)
+   ORDER BY p.next_attempt_at NULLS FIRST, c.id
+   LIMIT 1`
+/** Never for an account closed meanwhile, waited for if it is closing now: its address would be written down again with nothing left to clear it. */
 const CLAIM_SQL = `
 INSERT INTO klaviyo_people AS p (customer_id, email, attempts, claimed_until)
-VALUES ($1::uuid, $2::text, 1, now() + ${CLAIM})
+SELECT c.id, $2::text, 1, now() + ${CLAIM} FROM customers c WHERE c.id = $1::uuid AND c.closed_at IS NULL FOR KEY SHARE
 ON CONFLICT (customer_id) DO UPDATE SET attempts = p.attempts + 1, claimed_until = now() + ${CLAIM}
  WHERE p.next_attempt_at <= now() AND (p.claimed_until IS NULL OR p.claimed_until <= now())
 RETURNING p.attempts`
@@ -65,7 +90,7 @@ const BOTH_SQL = `
 SELECT lower(btrim(c.email)) AS email,
        (c.closed_at IS NULL AND c.marketing_consent AND real.address) AS news,
        CASE WHEN c.closed_at IS NULL AND c.birthday_marketing_consent AND real.address THEN c.date_of_birth::text END AS birthday,
-       p.email AS told_email, p.subscribed AS told_news, p.birthday::text AS told_birthday,
+       p.email AS told_email, p.subscribed AS told_news, p.birthday::text AS told_birthday, p.told_at::text AS told_at, (c.closed_at IS NOT NULL) AS closed,
        EXISTS (SELECT 1 FROM customers other WHERE lower(btrim(other.email)) = p.email AND other.id <> c.id AND other.closed_at IS NULL AND (other.marketing_consent OR other.birthday_marketing_consent)) AS old_is_anothers
   FROM customers c
   CROSS JOIN LATERAL (SELECT btrim(c.email) LIKE '%_@_%' AND btrim(c.email) !~* $2::text AS address) AS real
@@ -84,24 +109,40 @@ interface Both {
   told_email: string
   told_news: boolean
   told_birthday: string | null
+  told_at: string | null
+  closed: boolean
   old_is_anothers: boolean
 }
 
 const NO_BIRTHDAY = { unset: ['Birthday', 'Birthday treat'] }
 
-/** Tells Klaviyo what is different about one customer, a call at a time; the first refusal ends it. */
-async function tell(db: Db, client: KlaviyoClient, customerId: string, both: Both): Promise<KlaviyoRefusal | null> {
+/** What was asked of Klaviyo about the customers a run took, beside what it was told. */
+interface Asked {
+  /** Addresses asked about, and answered. */
+  asked: number
+  /** Those ticked here for it. */
+  confirmed: number
+}
+
+/**
+ * Tells Klaviyo what is different about one customer, a call at a time; the first refusal ends it. An address that is new to
+ * their row, with their news off, is asked about first (W108): whether it confirmed a sign-up. `unsettled`: nothing has been
+ * finished for this row yet, so what it holds of them is no answer.
+ */
+async function tell(db: Db, client: KlaviyoClient, customerId: string, both: Both, unsettled: boolean, requestId: string, done: Asked): Promise<(KlaviyoRefusal & { what: 'consent' | 'confirmed' }) | null> {
   let { told_news: news, told_birthday: birthday } = both
-  const told = async (call: () => Promise<KlaviyoAnswer>, sql: string, values: readonly (string | null)[], at: readonly string[] = []): Promise<KlaviyoRefusal | null> => {
+  const told = async (call: () => Promise<KlaviyoAnswer>, sql: string, values: readonly (string | null)[], at: readonly string[] = []): Promise<(KlaviyoRefusal & { what: 'consent' }) | null> => {
     const answer = await call()
-    if (!answer.ok) return answer
+    if (!answer.ok) return { ...answer, what: 'consent' }
     await db.query(sql, [customerId, ...values, ...at])
     return null
   }
   // The moment before the call: an unsubscribe made while it is being answered is later than what we said.
   const now = () => [new Date().toISOString()]
+  const moved = both.told_email !== both.email
+  const firstTime = unsettled && both.told_at === null && !news && birthday === null
 
-  if (both.told_email !== both.email) {
+  if (moved) {
     const old = both.told_email
     if (news) {
       const refused = await told(async () => (both.old_is_anothers ? { ok: true, data: null } : client.unsubscribe(old)), NEWS_TOLD_SQL, ['false'], now())
@@ -113,8 +154,17 @@ async function tell(db: Db, client: KlaviyoClient, customerId: string, both: Bot
       if (refused) return refused
       birthday = null
     }
-    await db.query(MOVED_SQL, [customerId, both.email])
   }
+  // Before the row takes the new address: a question that fails is then asked again with the change.
+  let confirmedAt: string | null = null
+  if ((moved || firstTime) && !both.news && !both.closed && !isMadeUp(both.email)) {
+    const answer = await client.confirmedAt(both.email)
+    if (!answer.ok) return { ...answer, what: 'confirmed' }
+    done.asked += 1
+    confirmedAt = answer.data
+  }
+  if (moved) await db.query(MOVED_SQL, [customerId, both.email])
+  if (confirmedAt !== null) done.confirmed += await turnOn(db, { id: customerId, email: both.email, at: confirmedAt }, requestId)
   if (news !== both.news) {
     const refused = await told(() => (both.news ? client.subscribe(both.email, SOURCE) : client.unsubscribe(both.email)), NEWS_TOLD_SQL, [String(both.news)], now())
     if (refused) return refused
@@ -126,31 +176,39 @@ async function tell(db: Db, client: KlaviyoClient, customerId: string, both: Bot
   return null
 }
 
-/** Tells Klaviyo of every customer who differs from what it was told. `stopped`: nothing else is worth asking now. */
-export async function tellConsents(db: Db, client: KlaviyoClient, budget: Budget): Promise<{ told: number; failed: Failure[]; stopped: boolean }> {
+/** Takes the customers `find` finds, one at a time. `stopped`: nothing else is worth asking now. */
+async function take(db: Db, client: KlaviyoClient, budget: Budget, requestId: string, find: string): Promise<Asked & { told: number; failed: Failure[]; stopped: boolean }> {
   const failed: Failure[] = []
+  const done: Asked = { asked: 0, confirmed: 0 }
   let told = 0
   while (mayGoOn(budget)) {
     budget.left -= 1
-    const [next] = await db.query<{ id: string; email: string }>(DIFFERENT, [MADE_UP_ADDRESS])
+    const [next] = await db.query<{ id: string; email: string; unsettled: boolean }>(find, [MADE_UP_ADDRESS])
     if (!next) break
     const [claimed] = await db.query<{ attempts: number }>(CLAIM_SQL, [next.id, next.email])
-    // Another run's now.
+    // Another run's now, or the account has just been closed.
     if (!claimed) continue
     const [both] = await db.query<Both>(BOTH_SQL, [next.id, MADE_UP_ADDRESS])
     if (!both) continue
-    const refused = await tell(db, client, next.id, both)
+    const differs = both.told_email !== both.email || both.told_news !== both.news || both.told_birthday !== both.birthday
+    const refused = await tell(db, client, next.id, both, next.unsettled, requestId, done)
     if (!refused) {
       await db.query(DONE_SQL, [next.id])
-      told += 1
+      if (differs) told += 1
       continue
     }
     await db.query(FAILED_SQL, [next.id, refused.error, refused.again ? waitMinutes(claimed.attempts, LONGEST_WAIT, refused.waitSeconds) : REFUSED_WAIT])
-    failed.push({ what: 'consent', error: refused.error })
-    if (refused.stop) return { told, failed, stopped: true }
+    failed.push({ what: refused.what, error: refused.error })
+    if (refused.stop) return { ...done, told, failed, stopped: true }
   }
-  return { told, failed, stopped: false }
+  return { ...done, told, failed, stopped: false }
 }
+
+/** Tells Klaviyo of every customer who differs from what it was told, asking about an address new to it on the way. */
+export const tellConsents = (db: Db, client: KlaviyoClient, budget: Budget, requestId: string) => take(db, client, budget, requestId, DIFFERENT)
+
+/** Asks Klaviyo about each account opened since the last run, there being nothing to tell it of them (W108). */
+export const askAboutNew = (db: Db, client: KlaviyoClient, budget: Budget, requestId: string) => take(db, client, budget, requestId, TO_ASK)
 
 // --- An unsubscribe made in Klaviyo
 
@@ -225,26 +283,29 @@ const KNOWS_SQL = `
 INSERT INTO klaviyo_people (customer_id, email, subscribed, told_at) VALUES ($1::uuid, $2::text, true, $3::timestamptz)
 ON CONFLICT (customer_id) DO UPDATE SET subscribed = true, told_at = EXCLUDED.told_at`
 
+/** Turns on the news of a customer whose address confirmed a sign-up in Klaviyo at `at`, unless it is on, they have moved or closed, or have said no since. Answers how many it turned on. */
+const turnOn = (db: Db, { id, email, at }: { id: string; email: string; at: string }, requestId: string): Promise<number> =>
+  db.transaction(async (tx) => {
+    if (!(await tx.query(STILL_TO_TICK_SQL, [id, email]))[0]) return 0
+    const [no] = await tx.query<{ since: boolean }>(SAID_NO_SQL, [id, email, at])
+    if (no?.since !== false) return 0
+    await tx.query(NEWS_ON_SQL, [id])
+    await tx.query(KNOWS_SQL, [id, email, at])
+    await audit.record(tx, saidInKlaviyo(id, requestId, { how: 'confirmed', marketingConsent: true }))
+    return 1
+  })
+
 /** Reads who confirmed a sign-up in Klaviyo in the last 30 days, and turns their news on here, where they have an open account and haven't said no since. */
-export async function readConfirmed(db: Db, client: KlaviyoClient, requestId: string): Promise<{ confirmed: number; failed: Failure[] }> {
+export async function readConfirmed(db: Db, client: KlaviyoClient, requestId: string): Promise<{ confirmed: number; failed: Failure[]; stopped: boolean }> {
   const since = new Date(Date.now() - CONFIRMED_WITHIN_DAYS * 24 * 60 * 60_000).toISOString().replace(/\.\d+Z$/, 'Z')
   const answer = await client.confirmedSince(since)
-  if (!answer.ok) return { confirmed: 0, failed: [{ what: 'confirmed', error: answer.error }] }
+  if (!answer.ok) return { confirmed: 0, failed: [{ what: 'confirmed', error: answer.error }], stopped: answer.stop }
   const when = new Map(answer.data.filter((one) => !isMadeUp(one.email)).map((one) => [plain(one.email), one.at]))
-  if (when.size === 0) return { confirmed: 0, failed: [] }
+  if (when.size === 0) return { confirmed: 0, failed: [], stopped: false }
   let confirmed = 0
   for (const { id, email } of await db.query<{ id: string; email: string }>(TO_TICK_SQL, [[...when.keys()]])) {
     const at = when.get(email)
-    if (at === undefined) continue
-    confirmed += await db.transaction(async (tx) => {
-      if (!(await tx.query(STILL_TO_TICK_SQL, [id, email]))[0]) return 0
-      const [no] = await tx.query<{ since: boolean }>(SAID_NO_SQL, [id, email, at])
-      if (no?.since !== false) return 0
-      await tx.query(NEWS_ON_SQL, [id])
-      await tx.query(KNOWS_SQL, [id, email, at])
-      await audit.record(tx, saidInKlaviyo(id, requestId, { how: 'confirmed', marketingConsent: true }))
-      return 1
-    })
+    if (at !== undefined) confirmed += await turnOn(db, { id, email, at }, requestId)
   }
-  return { confirmed, failed: [] }
+  return { confirmed, failed: [], stopped: false }
 }

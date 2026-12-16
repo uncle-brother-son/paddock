@@ -12,7 +12,8 @@ import { Facilities } from './Facilities'
 import { FACILITY_ROWS } from './sample-experience'
 import { box, DESKTOP, fontsIn, inDark, MOBILE, near } from './story-parts'
 
-// Figma "Facilities" (1899:9112; The Experience, 1340:35856): its two variants in Light and Dark, then the rows held
+// Figma "Facilities" (1899:9112; The Experience, 1340:35856; its pictures 3 by 2 since W108, WQ335): its two variants in
+// Light and Dark, then the rows held
 // back as they leave, the next sliding over each (W107, WQ328), under a header that stays, with the site's smooth scroll,
 // with the keyboard, and with reduced motion.
 
@@ -25,6 +26,9 @@ const meta = {
 
 export default meta
 type Story = StoryObj<typeof meta>
+
+/** Figma's row on a desktop is as tall as its picture: 700 by 466.67, 3 by 2. */
+const ROW = 1400 / 3
 
 const parts = (canvasElement: HTMLElement) => {
   const section = canvasElement.querySelector('[data-module="facilities"]') as HTMLElement
@@ -47,7 +51,7 @@ const scrollInto = async (section: HTMLElement, down: number) => {
 
 /**
  * Device=desktop (1899:9111): the first row 200px down; the title at 16, the text on six columns from the sixth, the
- * picture on the last twelve, 700 by 560; a hairline over the words, which start 32px under it.
+ * picture on the last twelve, 700 by 466.67; a hairline over the words, which start 32px under it.
  */
 export const Desktop: Story = {
   name: 'Device=desktop',
@@ -57,9 +61,9 @@ export const Desktop: Story = {
     const { title, text, media, line } = inRow(rows[0]!)
     await fontsIn(title, text)
     await expect([near(box(rows[0]!).top - box(section).top), near(box(section).bottom - box(rows[3]!).bottom)]).toEqual([200, 80])
-    await expect(rows.map((row) => near(box(row).height))).toEqual([560, 560, 560, 560])
+    await expect(rows.map((row) => Math.abs(box(row).height - ROW) < 0.1)).toEqual([true, true, true, true])
     await expect([near(box(title).left), near(box(text).left), near(box(text).width)]).toEqual([16, 311, 346])
-    await expect([near(box(media).left), near(box(media).width), near(box(media).height), getComputedStyle(media).borderRadius]).toEqual([724, 700, 560, '0px'])
+    await expect([near(box(media).left), near(box(media).width), Math.round(box(media).height * 10) / 10, getComputedStyle(media).borderRadius]).toEqual([724, 700, 466.7, '0px'])
     await expect([Math.round(box(title).top - box(rows[0]!).top), Math.round(box(text).top - box(rows[0]!).top)]).toEqual([32, 32])
     await expect([near(box(line).top - box(rows[0]!).top), near(box(line).left), near(box(line).right), getComputedStyle(line).borderTopColor]).toEqual([0, 16, 716, painted(section, 'text-text-muted-primary', 'color')])
     await expect([getComputedStyle(title).fontSize, getComputedStyle(text).fontSize]).toEqual(['24px', '14px'])
@@ -69,7 +73,7 @@ export const Desktop: Story = {
 }
 export const DesktopDark: Story = { ...inDark(Desktop), name: 'Device=desktop (Dark)' }
 
-/** Device=mobile (1899:9113): 64px over the title, the title, 32px, the text, 32px, then the picture across the window, 390 by 312; no hairline. */
+/** Device=mobile (1899:9113): 64px over the title, the title, 32px, the text, 32px, then the picture across the window, 390 by 260; no hairline. */
 export const Mobile: Story = {
   name: 'Device=mobile',
   globals: MOBILE,
@@ -80,7 +84,7 @@ export const Mobile: Story = {
     await expect(near(box(title).top - box(section).top)).toBe(144)
     await expect([near(box(title).left), near(box(text).left), near(box(text).width)]).toEqual([16, 16, 358])
     await expect([near(box(title).top - box(rows[0]!).top), near(box(text).top - box(title).bottom), near(box(media).top - box(text).bottom)]).toEqual([64, 32, 32])
-    await expect([near(box(media).left), near(box(media).width), near(box(media).height)]).toEqual([0, 390, 312])
+    await expect([near(box(media).left), near(box(media).width), near(box(media).height)]).toEqual([0, 390, 260])
     await expect(near(box(rows[1]!).top - box(rows[0]!).bottom)).toBe(0)
     await expect(getComputedStyle(line).display).toBe('none')
     await expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth)
@@ -240,13 +244,13 @@ const withALink = (lines: number) =>
 export const KeyboardFindsACoveredRow: Story = {
   name: 'The keyboard brings a covered row back',
   globals: DESKTOP,
-  args: { rows: withALink(17) },
+  args: { rows: withALink(14) },
   render: onAPage,
   play: async ({ canvas, canvasElement }) => {
     const { section, rows } = parts(canvasElement)
     const link = canvas.getByRole('link', { name: 'saunas' })
     await fontsIn(link)
-    await expect(near(box(rows[0]!).height)).toBe(560)
+    await expect(Math.abs(box(rows[0]!).height - ROW)).toBeLessThan(0.1)
     try {
       await scrollInto(section, 200 + 300)
       // In the window, and under the next row: a browser by itself would leave it there.
@@ -254,7 +258,7 @@ export const KeyboardFindsACoveredRow: Story = {
       await expect([box(link).top > 0, box(link).bottom > box(rows[1]!).top]).toEqual([true, true])
       link.focus({ preventScroll: true })
       await expect(link).toHaveFocus()
-      await waitFor(() => expect([Math.round(box(rows[0]!).top), Math.round(box(rows[1]!).top)]).toEqual([0, 560]))
+      await waitFor(() => expect([Math.round(box(rows[0]!).top), Math.round(box(rows[1]!).top)]).toEqual([0, 467]))
     } finally {
       link.blur()
       window.scrollTo(0, 0)
@@ -273,12 +277,12 @@ export const KeyboardFindsARowThatHasGone: Story = {
     const link = canvas.getByRole('link', { name: 'saunas' })
     const whole = () => [Math.round(box(rows[0]!).top), Math.round(box(rows[1]!).top)]
     try {
-      for (const down of [200 + 2 * 560, 200 + 400]) {
+      for (const down of [200 + 2 * ROW, 200 + 400]) {
         await scrollInto(section, down)
         link.blur()
         link.focus({ preventScroll: true })
         await expect(link).toHaveFocus()
-        await waitFor(() => expect(whole()).toEqual([0, 560]))
+        await waitFor(() => expect(whole()).toEqual([0, 467]))
       }
       // In sight, though its row is held back: nothing moves.
       link.blur()

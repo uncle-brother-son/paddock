@@ -52,9 +52,9 @@ describe('Facilities (WQ291)', () => {
     expect(facilitiesContent({ ...four, rows: four.rows.slice(2, 3) })).toBeNull()
   })
 
-  it("the picture is 5 by 4 on every screen: Figma's box is 700 by 560 on a desktop and 390 by 312 on a phone", () => {
+  it("the picture is 3 by 2 on every screen (WQ335): Figma's box is 700 by 466.67 on a desktop and 390 by 260 on a phone", () => {
     const { picture } = content().rows[0]!.media!
-    expect([shapeAsked(picture.desktop.src), shapeAsked(picture.mobile.src)]).toEqual([1.25, 1.25])
+    expect([shapeAsked(picture.desktop.src), shapeAsked(picture.mobile.src)]).toEqual([1.5, 1.5])
   })
 })
 
@@ -118,6 +118,13 @@ describe('with reduced motion', () => {
       expect(source, name).toContain('motion-safe:sticky')
       expect(source.replaceAll('motion-safe:sticky', ''), name).not.toMatch(/(?<![\w-])sticky\b/)
     }
+  })
+
+  it('W108 (WQ336): the pictures of BackgroundScroll are only ever moved by a transform, and its line stays only for a visitor with motion', () => {
+    const source = read('components/modules/content/BackgroundScroll.tsx').replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+    expect([...new Set([...source.matchAll(/\.style\.(\w+)/g)].map((found) => found[1]))].sort()).toEqual(['color', 'opacity', 'transform', 'visibility'])
+    expect(source).not.toContain('will-change')
+    expect(source.match(/motion-safe:sticky/g)).toHaveLength(2)
   })
 
   it('W107 (WQ328): nothing in Facilities sticks for anyone, and a row is only ever moved by a transform', () => {

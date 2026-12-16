@@ -147,6 +147,34 @@ describe('who has confirmed (W107, item 3)', () => {
     expect(await klaviyo.client.confirmedSince('2026-11-10T00:00:00Z')).toMatchObject({ ok: false, again: true, stop: true })
   })
 
+  it('W108: one address, asked about by itself: when they confirmed, however long ago; null for nobody, one still to confirm, one staff added, and one who has left', async () => {
+    klaviyo.confirm('other@paddockguests.co.uk', '2026-11-10T09:00:00Z')
+    expect(await klaviyo.client.confirmedAt(BEA)).toEqual({ ok: true, data: null })
+    await klaviyo.client.subscribe(BEA, 'Website footer')
+    expect(await klaviyo.client.confirmedAt(BEA)).toEqual({ ok: true, data: null })
+    klaviyo.putOnList('import@paddockguests.co.uk', true)
+    expect(await klaviyo.client.confirmedAt('import@paddockguests.co.uk')).toEqual({ ok: true, data: null })
+    klaviyo.confirm(BEA, '2020-01-02T09:00:00Z')
+    klaviyo.calls = []
+    expect(await klaviyo.client.confirmedAt(BEA)).toEqual({ ok: true, data: '2020-01-02T09:00:00Z' })
+    expect(klaviyo.calls).toEqual([`GET lists/${KLAVIYO_LIST}/profiles`])
+    klaviyo.profile(BEA).typed = 'Bea@PaddockGuests.co.uk'
+    expect(await klaviyo.client.confirmedAt(BEA)).toEqual({ ok: true, data: '2020-01-02T09:00:00Z' })
+    klaviyo.leaves(BEA, '2020-01-03T09:00:00Z')
+    expect(await klaviyo.client.confirmedAt(BEA)).toEqual({ ok: true, data: null })
+  })
+
+  it('W108: an answer about somebody else is no answer about this address, and a refusal is one', async () => {
+    const person = { type: 'profile', id: '1', attributes: { email: 'other@paddockguests.co.uk', joined_group_at: '2026-11-10T09:00:00Z', subscriptions: { email: { marketing: { consent: 'SUBSCRIBED', double_optin: true, consent_timestamp: '2026-11-10T09:00:00Z' } } } } }
+    const asked: string[] = []
+    const client = klaviyoClient({ apiKey: FAKE_KEY, fetch: async (address) => (asked.push(new URL(String(address)).searchParams.get('filter') ?? ''), Response.json({ data: [person], links: { next: null } })) })
+    expect(await client.confirmedAt('bea+news@paddockguests.co.uk')).toEqual({ ok: true, data: null })
+    expect(asked).toEqual(['equals(email,"bea+news@paddockguests.co.uk")'])
+    expect(await client.confirmedAt('other@paddockguests.co.uk')).toEqual({ ok: true, data: '2026-11-10T09:00:00Z' })
+    klaviyo.next = [{ status: 503 }]
+    expect(await klaviyo.client.confirmedAt(BEA)).toMatchObject({ ok: false, again: true, stop: true })
+  })
+
   it('the stand-in refuses what Klaviyo does: another list, a filter or a sort it has not, too long a page', async () => {
     const ask = async (path: string) => {
       let status = 0

@@ -5,6 +5,7 @@ import { expect, fireEvent, userEvent, waitFor } from 'storybook/test'
 import { Header } from '@/components/frame/Header'
 import { HeaderLogo } from '@/components/frame/HeaderLogo'
 import { SAMPLE_FRAME } from '@/components/frame/sample-content'
+import { whenStill } from '@/components/ui/story-kit'
 import type { HeroMediaButton } from '@/lib/modules/hero-media'
 import type { ScreenVideo } from '@/lib/sanity/media'
 
@@ -88,6 +89,25 @@ const pointAway = (hero: HTMLElement) => fireEvent.pointerOut(hero, { pointerTyp
 const isSeen = (button: HTMLElement) => getComputedStyle(button).opacity === '1'
 const isUnseen = (button: HTMLElement) => getComputedStyle(button).opacity === '0'
 
+/** The button is wanted, and once its fade has ended it is wholly there; or it is not, and is wholly gone. */
+const fadesIn = async (button: HTMLElement) => {
+  await expect(button.hasAttribute('data-shown')).toBe(true)
+  await whenStill(button)
+  await expect(isSeen(button)).toBe(true)
+}
+const fadesOut = async (button: HTMLElement) => {
+  await expect(button.hasAttribute('data-shown')).toBe(false)
+  await whenStill(button)
+  await expect(isUnseen(button)).toBe(true)
+}
+
+/** Does something to a video, and waits for the video to say it has started, or stopped. */
+const untilVideo = async (video: HTMLVideoElement, says: 'playing' | 'pause', press: () => Promise<void>) => {
+  const said = new Promise((done) => video.addEventListener(says, done, { once: true }))
+  await press()
+  await said
+}
+
 /** These stories are run on a device whose pointer is a mouse: there the button hides until it is wanted. */
 const hasAMouse = () => window.matchMedia('(hover: hover) and (pointer: fine)').matches
 
@@ -145,8 +165,7 @@ export const ButtonFollowingThePointer: Story = {
     // It fades in where the pointer is: there at once, with no glide from its resting place.
     pointAt(hero, 1000, 300)
     await expect(middle(button)).toEqual([1000, 300])
-    await expect(button.hasAttribute('data-shown')).toBe(true)
-    await waitFor(() => expect(isSeen(button)).toBe(true))
+    await fadesIn(button)
     // It follows the pointer directly (WQ80): only its fade has a transition, and within one frame of a move its
     // middle is at the pointer, with no easing behind it.
     await expect(getComputedStyle(button).transitionProperty).toBe('opacity')
@@ -163,15 +182,14 @@ export const ButtonFollowingThePointer: Story = {
     // The pointer leaves: it fades out where it is.
     const left = middle(button)
     pointAway(hero)
-    await expect(button.hasAttribute('data-shown')).toBe(false)
-    await waitFor(() => expect(isUnseen(button)).toBe(true))
+    await fadesOut(button)
     await expect(middle(button)).toEqual(left)
     // Back over the hero somewhere else: it is put there at once, then fades in.
     pointAt(hero, 300, 500)
     await expect(middle(button)).toEqual([300, 500])
-    await waitFor(() => expect(isSeen(button)).toBe(true))
+    await fadesIn(button)
     pointAway(hero)
-    await waitFor(() => expect(isUnseen(button)).toBe(true))
+    await fadesOut(button)
 
     // The keyboard: it fades in at its resting place, centred and 120px above the hero's bottom, and stays while focused.
     const rest = restOf(button)
@@ -180,18 +198,18 @@ export const ButtonFollowingThePointer: Story = {
     await expect(link).toHaveFocus()
     await expect(middle(button)).toEqual(rest)
     await expect(Math.round(hero.getBoundingClientRect().bottom - button.getBoundingClientRect().bottom)).toBe(120)
-    await waitFor(() => expect(isSeen(button)).toBe(true))
+    await fadesIn(button)
     pointAt(hero, 500, 500)
     pointAway(hero)
     await expect([button.style.translate, button.hasAttribute('data-shown')]).toEqual(['', true])
     // Focus moves on: it fades out.
     await userEvent.tab()
-    await waitFor(() => expect(isUnseen(button)).toBe(true))
+    await fadesOut(button)
     // A finger, on a device that has a mouse too: the button is wanted at its resting place, and stays when the finger lifts.
     pointAt(hero, 200, 200, 'touch')
     await expect(middle(button)).toEqual(rest)
     fireEvent.pointerOut(hero, { pointerType: 'touch' })
-    await waitFor(() => expect(isSeen(button)).toBe(true))
+    await fadesIn(button)
   },
 }
 
@@ -236,19 +254,18 @@ export const ButtonAndTheHeader: Story = {
 
     // Over the hero: the button is under the pointer.
     moveTo(720, 500)
-    await expect(button.hasAttribute('data-shown')).toBe(true)
-    await waitFor(() => expect(isSeen(button)).toBe(true))
+    await fadesIn(button)
     // Up and across onto Book, a step at a time.
     const [toX, toY] = middle(book) as [number, number]
-    // A mouse's moves are a few pixels each, so the pointer stays over the button as it goes, as it does by hand.
+    // A mouse's moves are a few pixels each, so the pointer stays over the button as it goes, as it does by hand. Nothing is
+    // waited for between them (W108): the button is put under the pointer by the move itself, and `elementFromPoint` answers
+    // for the page as it then is, drawn or not.
     for (let step = 1; step <= 200; step += 1) {
       moveTo(Math.round(720 + ((toX - 720) * step) / 200), Math.round(500 + ((toY - 500) * step) / 200))
-      await nextFrame()
     }
     // The pointer is over Book itself, not over the hero's button: the button has faded out, and Book can be pressed.
     await expect(book.contains(document.elementFromPoint(toX, toY))).toBe(true)
-    await expect(button.hasAttribute('data-shown')).toBe(false)
-    await waitFor(() => expect(isUnseen(button)).toBe(true))
+    await fadesOut(button)
     // Every header button: the one under the pointer is the header's, never the hero's.
     for (const control of [canvas.getByRole('button', { name: 'Menu' }), book, canvas.getByRole('link', { name: 'Account' }), canvas.getByRole('button', { name: 'Bag' })]) {
       const [x, y] = middle(control) as [number, number]
@@ -291,14 +308,15 @@ export const Video: Story = {
     // Over the video's buttons the hero's button is out of the way: it fades out where it was.
     const button = buttonIn(canvasElement)
     pointAt(hero, 1000, 300)
-    await waitFor(() => expect(isSeen(button)).toBe(true))
+    await fadesIn(button)
     fireEvent.pointerMove(pause, { clientX: pauseBox.left + 14, clientY: pauseBox.top + 14, pointerType: 'mouse' })
-    await waitFor(() => expect(isUnseen(button)).toBe(true))
+    await fadesOut(button)
     await expect(middle(button)).toEqual([1000, 300])
-    await userEvent.click(pause)
-    await waitFor(() => expect(video.paused).toBe(true))
-    await userEvent.click(await canvas.findByRole('button', { name: 'Play video' }))
-    await waitFor(() => expect(video.paused).toBe(false))
+    await untilVideo(video, 'pause', () => userEvent.click(pause))
+    await expect(video.paused).toBe(true)
+    const play = await canvas.findByRole('button', { name: 'Play video' })
+    await untilVideo(video, 'playing', () => userEvent.click(play))
+    await expect(video.paused).toBe(false)
     await userEvent.click(sound)
     await waitFor(() => expect(video.muted).toBe(false))
     await userEvent.click(await canvas.findByRole('button', { name: 'Mute video' }))
@@ -378,20 +396,20 @@ export const ReducedMotion: Story = {
     // Hidden; over the hero it fades in at its resting place, wherever the pointer goes; off the hero it fades out.
     await expect(isUnseen(button)).toBe(true)
     pointAt(hero, 1000, 300)
-    await waitFor(() => expect(isSeen(button)).toBe(true))
+    await fadesIn(button)
     pointAt(hero, 400, 200)
     await expect([button.style.translate, middle(button)]).toEqual(['', rest])
     pointAway(hero)
-    await waitFor(() => expect(isUnseen(button)).toBe(true))
+    await fadesOut(button)
     // The keyboard brings it in too: Tab reaches the video's Play, then the button.
     await userEvent.tab()
     await expect(play).toHaveFocus()
     await userEvent.tab()
     await expect(link).toHaveFocus()
-    await waitFor(() => expect(isSeen(button)).toBe(true))
+    await fadesIn(button)
     await expect(middle(button)).toEqual(rest)
-    await userEvent.click(play)
-    await waitFor(() => expect(video.paused).toBe(false))
+    await untilVideo(video, 'playing', () => userEvent.click(play))
+    await expect(video.paused).toBe(false)
     // Its button turns to Pause once the video is really playing.
     await expect(await canvas.findByRole('button', { name: 'Pause video' })).toBeVisible()
   },

@@ -6,7 +6,7 @@ import { ROW_SPEED, rowLag } from './scroll'
 // numbers in and out: nothing here reads a page.
 
 describe('Facilities: a row that has reached the top goes on at 0.65 of the scroll (WQ328)', () => {
-  // Figma's row, 560 tall, in a window 900 tall. `top`: where the row would be with nothing holding it back.
+  // A row 560 tall in a window 900 tall. `top`: where the row would be with nothing holding it back.
   const lag = (top: number, edge = 0, height = 560, windowHeight = 900) => rowLag({ top, height, edge, windowHeight })
   /** Where its top is seen. */
   const seen = (top: number, edge = 0, height = 560, windowHeight = 900) => top + lag(top, edge, height, windowHeight)

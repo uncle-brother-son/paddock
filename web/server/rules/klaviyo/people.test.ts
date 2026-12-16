@@ -435,6 +435,196 @@ describe('a sign-up confirmed in Klaviyo ticks news here (W107, item 3)', () => 
   })
 })
 
+describe('an account opened, or its address changed: Klaviyo is asked about that address once (W108)', () => {
+  const NEW = 'bea.new@paddockguests.co.uk'
+  const daysAgo = (days: number) => minutesFromNow(-days * 24 * 60)
+  /** The addresses Klaviyo is asked about by themselves, in order. */
+  let asked: string[]
+  let client: typeof klaviyo.client
+  beforeEach(() => {
+    asked = []
+    const real = klaviyo.client
+    client = { ...real, confirmedAt: (email) => (asked.push(email), real.confirmedAt(email)) }
+  })
+  const lines = () => db.query<Record<string, unknown>>('SELECT actor_type, actor_id, action, entity_type, entity_id, details FROM audit_log ORDER BY at, ctid')
+  const saidNo = (id: string, at: string) => insert(db, 'audit_log', { at, actor_type: 'customer', actor_id: id, action: 'customer.marketing_consent', entity_type: 'customer', entity_id: id, details: { channel: 'customer', marketingConsent: false } })
+  /** As Change email leaves it (customer/email-change.ts). */
+  const moves = async (id: string, from: string, to: string) => {
+    await db.query('UPDATE customers SET email = $2::text WHERE id = $1::uuid', [id, to])
+    await insert(db, 'audit_log', { at: new Date().toISOString(), actor_type: 'customer', actor_id: id, action: 'customer.email_changed', entity_type: 'customer', entity_id: id, details: { channel: 'customer', from, to } })
+  }
+
+  it('one who confirmed long before opening the account: ticked by the next run, with the same line, and nothing else of theirs', async () => {
+    klaviyo.confirm(BEA, daysAgo(40))
+    const bea = await customer({ email: 'Bea@PaddockGuests.co.uk', marketing_consent: false })
+    expect(await run(client)).toMatchObject({ asked: 1, confirmed: 1, told: 0, failed: [] })
+    expect(asked).toEqual([BEA])
+    expect(await db.query('SELECT marketing_consent AS news, birthday_marketing_consent AS birthday, sms_consent_at AS texts FROM customers WHERE id = $1::uuid', [bea])).toEqual([{ news: true, birthday: false, texts: null }])
+    expect(await lines()).toEqual([{ actor_type: 'system', actor_id: null, action: 'customer.marketing_consent', entity_type: 'customer', entity_id: bea, details: { channel: 'klaviyo', how: 'confirmed', marketingConsent: true } }])
+    // Klaviyo isn't told it back (no second email asking them to confirm), and isn't asked again.
+    klaviyo.calls = []
+    expect(await run(client)).toMatchObject({ asked: 0, confirmed: 0, told: 0 })
+    expect([asked, klaviyo.calls.filter((call) => call.startsWith('POST'))]).toEqual([[BEA], []])
+  })
+
+  it('nobody Klaviyo can say confirmed is ticked: unknown there, still to confirm, put there by staff, or gone since; each is asked about once', async () => {
+    const emails = ['unknown', 'waiting', 'staff', 'left'].map((name) => `${name}@paddockguests.co.uk`)
+    await klaviyo.client.subscribe('waiting@paddockguests.co.uk', 'Website footer')
+    klaviyo.putOnList('staff@paddockguests.co.uk', true, daysAgo(40))
+    klaviyo.confirm('left@paddockguests.co.uk', daysAgo(40))
+    klaviyo.leaves('left@paddockguests.co.uk', daysAgo(35))
+    const ids: string[] = []
+    for (const email of emails) ids.push(await customer({ email, marketing_consent: false }))
+    expect(await run(client)).toMatchObject({ asked: 4, confirmed: 0, told: 0, failed: [] })
+    expect([...asked].sort()).toEqual([...emails].sort())
+    expect(await run(client)).toMatchObject({ asked: 0 })
+    expect(asked).toHaveLength(4)
+    for (const id of ids) expect(await wantsNews(id)).toBe(false)
+    expect(await lines()).toEqual([])
+  })
+
+  it('one asked about and not ticked who confirms later is ticked then, and one who ticks the box themselves goes on the list as anybody does', async () => {
+    const bea = await customer({ marketing_consent: false })
+    const cat = await customer({ email: 'cat@paddockguests.co.uk', marketing_consent: false })
+    await run(client)
+    klaviyo.confirm(BEA)
+    await change(cat, 'marketing_consent = true')
+    expect(await run(client)).toMatchObject({ asked: 0, confirmed: 1, told: 1 })
+    expect(await wantsNews(bea)).toBe(true)
+    expect(klaviyo.profile('cat@paddockguests.co.uk').news).toBe('waiting')
+  })
+
+  it('not one who wants news already, whose account is closed, whose address is made up, or who was here before Klaviyo was', async () => {
+    await customer()
+    const closed = await customer({ email: 'closed@paddockguests.co.uk', marketing_consent: false })
+    await change(closed, 'closed_at = now()')
+    await customer({ email: 'bea@example.com', marketing_consent: false })
+    klaviyo.confirm('before@paddockguests.co.uk', daysAgo(40))
+    const before = await customer({ email: 'before@paddockguests.co.uk', marketing_consent: false })
+    await change(before, "created_at = now() - interval '2 days'")
+    expect(await run(client)).toMatchObject({ asked: 0, confirmed: 0 })
+    expect(asked).toEqual([])
+    expect(await wantsNews(before)).toBe(false)
+  })
+
+  it('an address changed: the new one is asked about, once, whether or not Klaviyo knew of them', async () => {
+    const bea = await customer({ marketing_consent: false, birthday_marketing_consent: true, date_of_birth: '1990-03-04' })
+    const old = await customer({ email: 'old@paddockguests.co.uk', marketing_consent: false })
+    await change(old, "created_at = now() - interval '2 days'")
+    await run(client)
+    for (const email of [NEW, 'old.new@paddockguests.co.uk']) klaviyo.confirm(email, daysAgo(40))
+    asked = []
+    await moves(bea, BEA, NEW)
+    await moves(old, 'old@paddockguests.co.uk', 'old.new@paddockguests.co.uk')
+    expect(await run(client)).toMatchObject({ asked: 2, confirmed: 2, told: 1, failed: [] })
+    expect([...asked].sort()).toEqual([NEW, 'old.new@paddockguests.co.uk'])
+    expect([await wantsNews(bea), await wantsNews(old)]).toEqual([true, true])
+    // The old address is still taken off, and the birthday goes with them.
+    expect(klaviyo.profile(BEA).properties).toEqual({})
+    expect(klaviyo.profile(NEW).properties).toEqual({ Birthday: '1990-03-04', 'Birthday treat': true })
+    expect(await person(bea)).toMatchObject({ email: NEW, subscribed: true, birthday: '1990-03-04', old_emails: [BEA] })
+    expect(await run(client)).toMatchObject({ asked: 0, confirmed: 0, told: 0 })
+  })
+
+  it('an address changed after the first was asked about and not found is asked about too', async () => {
+    const bea = await customer({ marketing_consent: false })
+    await run(client)
+    await moves(bea, BEA, NEW)
+    klaviyo.confirm(NEW, daysAgo(40))
+    expect(await run(client)).toMatchObject({ asked: 1, confirmed: 1 })
+    expect(asked).toEqual([BEA, NEW])
+    expect(await wantsNews(bea)).toBe(true)
+  })
+
+  it('wanting news as the address changes, nothing is asked: they are told of as before', async () => {
+    const bea = await customer()
+    await run(client)
+    await moves(bea, BEA, NEW)
+    expect(await run(client)).toMatchObject({ asked: 0, told: 1 })
+    expect(klaviyo.profile(NEW).news).toBe('waiting')
+  })
+
+  it('a “no” of theirs since they confirmed stands: on the account they opened, and when its address changes', async () => {
+    klaviyo.confirm(BEA, daysAgo(40))
+    klaviyo.confirm(NEW, daysAgo(40))
+    const bea = await customer({ marketing_consent: false })
+    await saidNo(bea, daysAgo(1))
+    expect(await run(client)).toMatchObject({ asked: 1, confirmed: 0 })
+    await moves(bea, BEA, NEW)
+    expect(await run(client)).toMatchObject({ asked: 1, confirmed: 0 })
+    expect(await wantsNews(bea)).toBe(false)
+  })
+
+  it('unticked and moved before Klaviyo has heard of either: told no of the old address, and the new one isn’t ticked', async () => {
+    klaviyo.confirm(NEW, daysAgo(40))
+    const bea = await customer()
+    await run(client)
+    await change(bea, 'marketing_consent = false')
+    await moves(bea, BEA, NEW)
+    expect(await run(client)).toMatchObject({ asked: 1, confirmed: 0, told: 1 })
+    expect(klaviyo.profile(BEA).news).toBe('off')
+    expect(await wantsNews(bea)).toBe(false)
+  })
+
+  it('a birthday treat ticked as the account is opened: asked about all the same, and the birthday goes', async () => {
+    klaviyo.confirm(BEA, daysAgo(40))
+    const bea = await customer({ marketing_consent: false, birthday_marketing_consent: true, date_of_birth: '1990-03-04' })
+    expect(await run(client)).toMatchObject({ asked: 1, confirmed: 1, told: 1, failed: [] })
+    expect(await wantsNews(bea)).toBe(true)
+    expect(klaviyo.profile(BEA).properties).toEqual({ Birthday: '1990-03-04', 'Birthday treat': true })
+    expect(klaviyo.calls.filter((call) => call.startsWith('POST'))).toEqual(['POST profile-import'])
+  })
+
+  it('a birthday treat ticked after they were asked about: they aren’t asked about again', async () => {
+    const bea = await customer({ marketing_consent: false, date_of_birth: '1990-03-04' })
+    await run(client)
+    await change(bea, 'birthday_marketing_consent = true')
+    expect(await run(client)).toMatchObject({ asked: 0, told: 1 })
+    expect(asked).toEqual([BEA])
+  })
+
+  it('Klaviyo not answering: nothing is lost, it waits its turn, and is asked again', async () => {
+    klaviyo.confirm(BEA, daysAgo(40))
+    const bea = await customer({ marketing_consent: false })
+    const away = { ok: false as const, again: true, stop: true, error: 'Klaviyo 503' }
+    expect(await run({ ...client, confirmedAt: async () => away })).toMatchObject({ asked: 0, confirmed: 0, failed: [{ what: 'confirmed', error: 'Klaviyo 503' }] })
+    expect(await person(bea)).toMatchObject({ attempts: 1, waiting: true, last_error: 'Klaviyo 503' })
+    expect(await run(client)).toMatchObject({ asked: 0, confirmed: 0 })
+    await waited()
+    expect(await run(client)).toMatchObject({ asked: 1, confirmed: 1, failed: [] })
+    expect(await person(bea)).toMatchObject({ subscribed: true, attempts: 0, waiting: false, last_error: null })
+  })
+
+  it('the same for a changed address: the question failed, the change itself waits, and is done whole the next time', async () => {
+    const bea = await customer({ marketing_consent: false, birthday_marketing_consent: true, date_of_birth: '1990-03-04' })
+    await run(client)
+    klaviyo.confirm(NEW, daysAgo(40))
+    await moves(bea, BEA, NEW)
+    expect(await run({ ...client, confirmedAt: async () => ({ ok: false, again: false, stop: false, error: 'Klaviyo 400' }) })).toMatchObject({ told: 0, failed: [{ what: 'confirmed', error: 'Klaviyo 400' }] })
+    expect(await person(bea)).toMatchObject({ email: BEA, waiting: true })
+    await waited()
+    expect(await run(client)).toMatchObject({ asked: 1, confirmed: 1, told: 1, failed: [] })
+    expect(await person(bea)).toMatchObject({ email: NEW, subscribed: true, birthday: '1990-03-04', old_emails: [BEA] })
+  })
+
+  it('the read of everybody who confirmed failing for good reason (Klaviyo away) ends the run: nobody is asked about', async () => {
+    await customer({ marketing_consent: false })
+    expect(await run({ ...client, confirmedSince: async () => ({ ok: false, again: true, stop: true, error: 'Klaviyo 503' }) })).toMatchObject({ asked: 0, failed: [{ what: 'confirmed', error: 'Klaviyo 503' }] })
+    expect(asked).toEqual([])
+  })
+
+  it('last of all, with what is left of the run: many opened at once (an import) hold up nothing Klaviyo is owed', async () => {
+    await db.query("INSERT INTO customers (first_name, last_name, email, marketing_consent) SELECT 'A', 'Member', 'm' || n || '@paddockguests.co.uk', false FROM generate_series(1, 55) AS n")
+    const cat = await customer({ email: 'cat@paddockguests.co.uk' })
+    await insert(db, 'klaviyo_outbox', { key: 'newsletter:1', kind: 'newsletter', emails: ['dee@paddockguests.co.uk'] })
+    // Fifty in all: one told, one sent, and each of those two's last look, which found nobody else.
+    expect(await run(client)).toMatchObject({ told: 1, sent: 1, asked: 46, failed: [] })
+    expect((await person(cat))?.subscribed).toBe(true)
+    expect(await run(client)).toMatchObject({ told: 0, asked: 9 })
+    expect(new Set(asked).size).toBe(55)
+  })
+})
+
 describe('an account closed', () => {
   const closed = async (id: string, email: string) =>
     db.transaction(async (tx) => {

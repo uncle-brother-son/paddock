@@ -41,6 +41,15 @@ export function painted(beside: Element, className: string, property: 'backgroun
 export const CLEAR = 'rgba(0, 0, 0, 0)'
 
 /**
+ * W108: once nothing on an element is fading or moving. It waits for the element's own transitions to end, not for a time: with
+ * every story running at once the browser draws about ten frames a second, and a fade then ends well after its time. Never
+ * on something that moves for ever.
+ */
+export async function whenStill(element: Element): Promise<void> {
+  for (let running = element.getAnimations(); running.length > 0; running = element.getAnimations()) await Promise.allSettled(running.map((one) => one.finished))
+}
+
+/**
  * An element's font as `document.fonts.check` and `document.fonts.load` take it: its style, weight, size and family.
  * Not `getComputedStyle(element).font`: since W92x (WQ217) every element has `font-variant-numeric: lining-nums
  * proportional-nums` from <body>, which the `font` shorthand can't say, so the browser reports it as '' (and

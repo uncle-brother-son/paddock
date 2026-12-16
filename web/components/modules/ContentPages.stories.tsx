@@ -279,15 +279,15 @@ const sticking = (globals: typeof DESKTOP, stays: boolean, places: [module: stri
   },
 })
 export const WhatSticksUnderAHeaderThatStays: Story = {
-  ...sticking(DESKTOP, true, [['page-header', 289], ['text-media-sticky', 80], ['text-media-smoothie', 80], ['article-image-pair', 89], ['gallery-scroll', 73], ['add-on-feature', 73], ['background-scroll', 0]]),
+  ...sticking(DESKTOP, true, [['page-header', 289], ['text-media-sticky', 80], ['text-media-smoothie', 80], ['article-image-pair', 89], ['gallery-scroll', 73], ['add-on-feature', 73], ['background-scroll', 0], ['background-scroll', 0]]),
   name: 'What sticks, under a header that stays',
 }
 export const WhatSticksWithTheHeaderAway: Story = {
-  ...sticking(DESKTOP, false, [['page-header', 289], ['text-media-sticky', 80], ['text-media-smoothie', 80], ['article-image-pair', 16], ['gallery-scroll', 0], ['add-on-feature', 0], ['background-scroll', 0]]),
+  ...sticking(DESKTOP, false, [['page-header', 289], ['text-media-sticky', 80], ['text-media-smoothie', 80], ['article-image-pair', 16], ['gallery-scroll', 0], ['add-on-feature', 0], ['background-scroll', 0], ['background-scroll', 0]]),
   name: 'What sticks, with a header that slides away',
 }
 export const WhatSticksUnderAHeaderThatStaysMobile: Story = {
-  ...sticking(MOBILE, true, [['add-on-feature', 57], ['background-scroll', 0]]),
+  ...sticking(MOBILE, true, [['add-on-feature', 57], ['background-scroll', 0], ['background-scroll', 0]]),
   name: 'What sticks, under a header that stays (mobile)',
 }
 
