@@ -491,6 +491,17 @@ describe('W105 item 1: a guest gets one reminder: to sign their waiver while it 
   const sign = (place: string, signed = true) => db.query('UPDATE booking_guests SET waiver_accepted = $1, waiver_accepted_at = CASE WHEN $1 THEN now() END WHERE id = $2', [signed, place])
   const WAIVER_SUBJECT = 'Please sign your waiver before your session'
   const REMINDER_SUBJECT = 'Your session at The Paddock is tomorrow'
+  /** Each of these begins a line of the email's text (a bullet's after its dot), in this order. */
+  function inOrder(email: ComposedEmail, starts: string[]): void {
+    const lines = linesOf(email.text).map((line) => line.replace(/^•\s*/, ''))
+    let from = 0
+    for (const start of starts) {
+      const found = lines.findIndex((line, index) => index >= from && line.startsWith(start))
+      expect(found, `"${start}" after line ${from} of:\n${lines.join('\n')}`).toBeGreaterThanOrEqual(from)
+      from = found + 1
+    }
+  }
+  const linkDate = async (key: string) => Date.parse((await rowOf(key)).created_at)
 
   it('not signed: the waiver reminder alone, with their own link, and no booking reminder beside it from any part of the schedule', async () => {
     await run('one-reminder-unsigned', async (context) => {
@@ -505,8 +516,27 @@ describe('W105 item 1: a guest gets one reminder: to sign their waiver while it 
       const email = await emailOf(rows[0]?.key as string)
       preview('06-guest-unsigned-tomorrow', email)
       expect([email.to, email.subject]).toEqual(['alex@example.com', WAIVER_SUBJECT])
-      expect(linesOf(email.text)).toContain('Hi Alex, your session at the Paddock is tomorrow and you haven’t signed your waiver yet.')
-      expect(email.text).toContain(`${CONFIG.site}/waiver#guest.${alexs}.`)
+      // W105b (Wayne, 16 Dec 2026): its own opening and button first, then all that the booking reminder carries: what to bring,
+      // the address, their own link to stop reminders, and the calendar file (their own place's entry).
+      const key = rows[0]?.key as string
+      inOrder(email, [
+        'YOUR WAIVER STILL NEEDS SIGNING',
+        'Hi Alex, your session at the Paddock is tomorrow and you haven’t signed your waiver yet.',
+        'Your session:',
+        'Sauna',
+        '10:00 - Thursday 12 November - 60 min',
+        'Before you come:',
+        'Everyone needs to sign one before their session. It only takes a minute.',
+        `Sign waiver ${CONFIG.site}/waiver#${await signWaiverLinkWith('guest', alexs, CONFIG.linkSecret as string, await linkDate(key))}`,
+        'Before you arrive:',
+        'Arrive 10 minutes before your session to check in.',
+        'Bring swimwear and a water bottle. Towels and robes can be hired.',
+        'Find us at:',
+        'The Paddock, Old Town, Hebden Bridge, HX7 8SW',
+        'If you have any questions, you can contact us by replying to this email.',
+        `Don’t want these reminders? Don’t send me reminders ${CONFIG.site}/reminders/stop#${await signRemindersLinkWith('guest', alexs, CONFIG.linkSecret as string, await linkDate(key))}`,
+      ])
+      oneFile(email, 0, [`UID:${placeUid(alexs)}`, 'SEQUENCE:0', 'DTSTART:20261112T100000Z', 'DTEND:20261112T110000Z', 'SUMMARY:Sauna'])
       // Never once the session has begun.
       at('2026-11-12T10:00:00Z')
       expect(await composed(rows[0]?.key as string)).toEqual({ kind: 'skip', reason: 'started' })
@@ -559,8 +589,24 @@ describe('W105 item 1: a guest gets one reminder: to sign their waiver while it 
       const unsigned = await emailOf(key as string)
       preview('07-guest-unsigned-event', unsigned)
       expect(unsigned.subject).toBe('Please sign your waiver before your event')
-      expect(linesOf(unsigned.text).some((line) => line.includes('Full Moon Sauna'))).toBe(true)
-      expect(unsigned.text).toContain(`${CONFIG.site}/waiver#attendee.${alexPlace}.`)
+      // W105b: an event's the same, in an event's own words.
+      inOrder(unsigned, [
+        'YOUR WAIVER STILL NEEDS SIGNING',
+        'Hi Alex, your event at the Paddock is tomorrow and you haven’t signed your waiver yet.',
+        'Your event:',
+        'Full Moon Sauna',
+        'Before you come:',
+        'Everyone needs to sign one before the event. It only takes a minute.',
+        `Sign waiver ${CONFIG.site}/waiver#${await signWaiverLinkWith('attendee', alexPlace, CONFIG.linkSecret as string, await linkDate(key as string))}`,
+        'Before you arrive:',
+        'Arrive 10 minutes before your event starts to check in.',
+        'Bring swimwear and a water bottle. Towels and robes can be hired.',
+        'Find us at:',
+        'The Paddock, Old Town, Hebden Bridge, HX7 8SW',
+        'If you have any questions, you can contact us by replying to this email.',
+        `Don’t want these reminders? Don’t send me reminders ${CONFIG.site}/reminders/stop#${await signRemindersLinkWith('attendee', alexPlace, CONFIG.linkSecret as string, await linkDate(key as string))}`,
+      ])
+      oneFile(unsigned, 0, [`UID:${placeUid(alexPlace)}`, 'SEQUENCE:0', 'DTSTART:20261201T190000Z', 'SUMMARY:Full Moon Sauna'])
       await db.query('UPDATE events SET needs_disclaimer = false WHERE id = $1', [ID.event])
       expect((await emailOf(key as string)).subject).toBe('Your event at The Paddock is tomorrow')
     })

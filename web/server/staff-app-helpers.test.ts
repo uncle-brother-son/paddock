@@ -1607,7 +1607,7 @@ describe('staff app helpers', () => {
         const same = { startsAt: '2026-12-01T19:00', endsAt: '2026-12-01T21:00', refundCutoffAt: '2026-11-30T19:00' }
         const line = (ev: Record<string, unknown>, form: Record<string, string>) => eventEditNotices(ev, form).dateChanged
         const reminder = "The date or time is changing and 2 places are booked. Saving emails everyone booked who gave an email address."
-        const QA = "The event is moving earlier than its refund cut-off, so the cut-off moves to the new start. Tell the attendees, and refund anyone who can't come."
+        const QA = "The event is moving earlier than its refund cut-off, so the cut-off moves to the new start. Refund anyone who can't come."
         const QB = "The refund cut-off doesn't move with the date: move it later if attendees should keep the same notice."
         expect([EVENT_MOVING_BEFORE_CUTOFF_NOTICE, CUTOFF_STAYS_NOTICE]).toEqual([QA, QB])
 

@@ -1789,56 +1789,44 @@ async function remindedOf(db: Queryable, row: OutboxRow, guest: boolean): Promis
 /** W105 (item 2): the start is today in London, as the email is made: one that goes late never says tomorrow. */
 const startsToday = (startsAt: string): boolean => londonDay(new Date().toISOString()) === londonDay(startsAt)
 
-/** A reminder, the booker's (`guest` false) or a guest's: W105 (WQ317), a guest's while they have a waiver to sign is that. */
+/**
+ * A reminder, the booker's (`guest` false) or a guest's. W105 (WQ317): a guest's while they have a waiver to sign is that
+ * (`toSign`): its own subject, title and opening. W105b (Wayne, 16 Dec 2026): and the rest as any guest's reminder has it:
+ * what to bring, the address, the calendar file and their "Don't send me reminders" link.
+ */
 async function reminder(db: Queryable, row: OutboxRow, config: EmailConfig, guest: boolean): Promise<Composed> {
   const read = await remindedOf(db, row, guest)
   if ('kind' in read) return read
   const { found, event, id, to } = read
   if (!config.linkSecret) return linkMissing
-  if (guest && found.own_unsigned) return waiverStillToSign(read, row, config.site, config.linkSecret)
   const words = REMINDER_EMAIL_WORDS
+  const signing = GENERIC_WORDS.waiverReminder
+  const toSign = guest && found.own_unsigned
   const kind = event ? 'event' : 'session'
   const today = startsToday(found.starts_at)
   const at = Date.parse(row.created_at)
   const placeKind = event ? 'attendee' : 'guest'
   const ownWaiver = found.own_unsigned && found.own_id ? `${config.site}/waiver#${await signWaiverLinkWith(placeKind, found.own_id, config.linkSecret, at)}` : null
   const bookingPage = `${config.site}/account/${event ? 'events' : 'bookings'}/${id}`
-  const waiverLine = ownWaiver ? words.waiver(kind) : !guest && found.guests_unsigned > 0 ? words.guestsWaivers(found.guests_unsigned) : null
+  const waiverLine = toSign ? signing.everyone(kind) : ownWaiver ? words.waiver(kind) : !guest && found.guests_unsigned > 0 ? words.guestsWaivers(found.guests_unsigned) : null
   const button = ownWaiver ? { label: words.signWaiver, href: ownWaiver } : guest ? null : { label: words.viewBooking, href: bookingPage }
-  const intro = guest ? words.guestIntro(greeting(found.name), found.booked_by?.trim() ?? '', kind, today) : words.intro(greeting(found.name), kind, today)
+  const name = greeting(found.name)
+  const intro = toSign ? signing.intro(name, kind, today) : guest ? words.guestIntro(name, found.booked_by?.trim() ?? '', kind, today) : words.intro(name, kind, today)
   const props: ReminderEmailProps = {
     site: config.site,
     kind,
-    title: words.title(today),
+    title: toSign ? signing.title : words.title(today),
     intro,
     what: found.title,
     lines: [momentLine(found.starts_at, found.minutes), ...(found.people ? [CARD_WORDS.people(found.people)] : [])].filter((line) => line !== ''),
+    waiverLabel: toSign ? signing.why : null,
     waiverLine,
     button,
     stopUrl: guest ? `${config.site}/reminders/stop#${await signRemindersLinkWith(placeKind, id, config.linkSecret, at)}` : null,
   }
   // W92z2 (M-cal-uid): a guest's file is their own place's entry; the booker's, the booking's.
   const file = calendarFile(entryOf(calendarFacts(event ? 'event' : 'booking', found.calendar_id, found.title, found.starts_at, found.ends_at, found.revision), guest ? id : null), row.created_at)
-  return { kind: 'email', email: { to, subject: words.subject(kind, today), ...(await rendered(createElement(ReminderEmail, props))), attachments: file ? [file] : [] } }
-}
-
-/** W104 (item 14): what a guest's reminder says while their waiver is still to sign, with their own link. */
-async function waiverStillToSign({ found, event, id, to }: Reminded, row: OutboxRow, site: string, linkSecret: string): Promise<Composed> {
-  const words = GENERIC_WORDS.waiverReminder
-  const kind = event ? 'event' : 'session'
-  const intro = words.intro(greeting(found.name), kind, startsToday(found.starts_at))
-  const props: GenericEmailProps = {
-    site,
-    preview: intro,
-    title: words.title,
-    paragraphs: [intro],
-    sections: [
-      { label: event ? GENERIC_WORDS.cancelled.yourEvent : GENERIC_WORDS.cancelled.yourSession, ...sessionName(found.title), lines: [momentLine(found.starts_at, found.minutes)] },
-      { label: words.why, lines: [words.everyone(kind)] },
-    ],
-    button: { label: WAIVER_EMAIL_WORDS.invite.button, href: `${site}/waiver#${await signWaiverLinkWith(event ? 'attendee' : 'guest', id, linkSecret, Date.parse(row.created_at))}` },
-  }
-  return { kind: 'email', email: { to, subject: words.subject(kind), ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
+  return { kind: 'email', email: { to, subject: toSign ? signing.subject(kind) : words.subject(kind, today), ...(await rendered(createElement(ReminderEmail, props))), attachments: file ? [file] : [] } }
 }
 
 const bookingReminder = (db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> => reminder(db, row, config, false)

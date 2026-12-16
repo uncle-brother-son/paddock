@@ -27,7 +27,7 @@
 //    follows it: it becomes the new start, never earlier than it. Only in that case: the cut-off box itself still
 //    can't be moved earlier, and a later date never pulls the cut-off earlier. Example: places sold under a cut-off of
 //    14 June 18:00 on an event on 15 June 18:00; the club brings the event forward to 14 June 09:00; the edit saves
-//    and the cut-off is 14 June 09:00. The dialog tells staff to tell the attendees and refund anyone who can't come.
+//    and the cut-off is 14 June 09:00. The dialog tells staff to refund anyone who can't come.
 //  - Q-b: a postponement leaves the cut-off where it is (the dialog reminds staff it doesn't move with the date).
 //  - S1: the refusal names the earliest cut-off as the dialog's box can hold it, rounded UP to the next whole minute
 //    when the cut-off in force has seconds (a hand correction in SQL can leave them; the dialog writes whole

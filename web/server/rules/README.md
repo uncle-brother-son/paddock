@@ -6473,7 +6473,8 @@ Tests: `email/due-emails.test.ts`, `email/club-emails.test.ts`, `email/payment-e
 which email it is decided as it is sent: the waiver to sign while theirs is unsigned, or else the booking's. A guest who signs in between
 gets the booking's; one who signs after it has gone gets nothing more. Nothing writes the kind `guest_waiver_reminder` any more (it stays in
 the table's check); a row of it still waiting ends with nothing sent (`one_reminder`). So the waiver reminder is now behind
-`booking_reminders` in ORDER_SWITCH, as every reminder is.
+`booking_reminders` in ORDER_SWITCH, as every reminder is. W105b: the waiver reminder has its own subject, title and opening, then all
+that a guest's booking reminder has: what to bring, the address, the calendar file and their "Don't send me reminders" link.
 
 **"Today"**: a reminder sent on the day itself says so, by London's date as the email is made (subject, title and line).
 
