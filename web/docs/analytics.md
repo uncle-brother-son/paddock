@@ -1,6 +1,8 @@
 # What the site sends Google Analytics (W106)
 
-The property's measurement ID is the build variable `NEXT_PUBLIC_GA_ID`; without it nothing here does anything. The code is
+The property's measurement ID is in the code (`GA_MEASUREMENT_ID`, `lib/site.ts`; public). `next.config.ts` writes it into every
+production build as `NEXT_PUBLIC_GA_ID`, over any set where it is built; `next dev` has one only if `.env.local` does, and without
+one nothing here does anything. The code is
 `lib/analytics/` (`events.ts` is the whole list: an event or a parameter that isn't in it can't be sent) and
 `components/analytics/`. Only `lib/analytics/ga.ts` speaks to Google; everything else calls `track`.
 

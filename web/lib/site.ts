@@ -8,6 +8,12 @@ export const LIVE_HOST = 'thepaddockwellnessclub.co.uk'
 
 export const SITE_URL = `https://${LIVE_HOST}`
 
+/**
+ * Google Analytics' measurement ID (W106 release; Wayne, 16 Dec: in the code, not a Cloudflare setting). Public: it is in
+ * the page of anyone who allows performance cookies. next.config.ts gives it to every production build.
+ */
+export const GA_MEASUREMENT_ID = 'G-2LZ7LCVXWZ'
+
 /** True only for the live domain itself. A port is ignored, as Next ignores it when it matches a host rule. */
 export function isLiveHost(host: string | null | undefined): boolean {
   if (!host) return false

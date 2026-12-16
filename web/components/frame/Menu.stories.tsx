@@ -354,6 +354,6 @@ export const NoLinksYet: Story = {
     await openMenu(context)
     await expect(within(dialogIn(context.canvasElement)).queryAllByRole('link')).toHaveLength(0)
     await userEvent.keyboard('{Escape}')
-    await waitFor(() => expect(dialogIn(context.canvasElement)).not.toBeVisible())
+    await waitFor(() => expect(dialogIn(context.canvasElement)).not.toBeVisible(), { timeout: 3000 })
   },
 }

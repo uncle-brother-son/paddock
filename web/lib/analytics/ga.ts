@@ -10,7 +10,7 @@ import { pageLocation, referrerOf } from './page'
 type GoogleWindow = Window & { dataLayer?: unknown[] } & Record<`ga-disable-${string}`, boolean | undefined>
 const googleWindow = (): GoogleWindow => window as unknown as GoogleWindow
 
-/** The site's measurement ID (a build variable), or null where there is none: then nothing here does anything. */
+/** The site's measurement ID (written in by a production build: next.config.ts), or null where there is none: then nothing here does anything. */
 export function measurementId(): string | null {
   const id = process.env.NEXT_PUBLIC_GA_ID?.trim() ?? ''
   return /^G-[A-Z0-9]{6,20}$/.test(id) ? id : null

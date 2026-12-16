@@ -6,7 +6,7 @@ import { flushSync } from 'react-dom'
 import { useTurnstile } from '@/components/modules/checkout/useTurnstile'
 import { InputWithSubmit } from '@/components/ui/form-controls/InputWithSubmit'
 import { track } from '@/lib/analytics/ga'
-import { looksLikeEmail, NEWSLETTER_INVALID_EMAIL, NEWSLETTER_NOT_CHECKED, subscribeToNewsletter, type NewsletterResult, type SubscribeToNewsletter } from '@/lib/frame/newsletter'
+import { looksLikeEmail, NEWSLETTER_CHECK_EMAIL, NEWSLETTER_INVALID_EMAIL, NEWSLETTER_NOT_CHECKED, subscribeToNewsletter, type NewsletterResult, type SubscribeToNewsletter } from '@/lib/frame/newsletter'
 import { newPressKey } from '@/lib/press-key'
 
 /** The field's prompt, and the same words as its hidden label (docs/build-standards.md, section 1: Forms). */
@@ -22,7 +22,8 @@ type NewsletterFormProps = {
 /**
  * The footer's newsletter field (W73): Figma "InputWithSubmit" (components/ui/form-controls/InputWithSubmit.tsx) in its designed
  * states: empty, focus, filled and error, the message tied to the field and read out at once. Figma draws no success
- * state: a sign-up that works empties the field and says so to a screen reader only, until one is designed.
+ * state: a sign-up that works empties the field and says "Check your email to confirm." where the message goes (W106
+ * release; Wayne, 16 Dec), and tells a screen reader they are signed up, just before it.
  *
  * W106: it signs them up for real (lib/frame/newsletter.ts), behind Cloudflare's Turnstile. The footer is on every page,
  * so its check (and Cloudflare's script with it) comes only once somebody is in the field.
@@ -71,6 +72,9 @@ export function NewsletterForm({ subscribe = subscribeToNewsletter, askToken }: 
   return (
     // `post`: pressed before the page is ready, the browser sends the form itself, and must never put it in the address.
     <form method="post" onSubmit={submit} onFocus={() => setChecked(true)} noValidate>
+      <p aria-live="polite" className="sr-only">
+        {done ? 'Thank you. You are signed up.' : ''}
+      </p>
       <InputWithSubmit
         label={PROMPT}
         submitLabel="Sign up"
@@ -82,14 +86,13 @@ export function NewsletterForm({ subscribe = subscribeToNewsletter, askToken }: 
         onValue={(value) => {
           setEmail(value)
           setError(null)
+          setDone(false)
         }}
         error={error}
+        done={done ? NEWSLETTER_CHECK_EMAIL : null}
         sending={sending}
       />
       {checked ? turnstile.box : null}
-      <p aria-live="polite" className="sr-only">
-        {done ? 'Thank you. You are signed up.' : ''}
-      </p>
     </form>
   )
 }

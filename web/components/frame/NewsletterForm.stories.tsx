@@ -1,7 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, fn, userEvent, waitFor } from 'storybook/test'
 
-import { NEWSLETTER_INVALID_EMAIL, NEWSLETTER_NO_ANSWER, NEWSLETTER_NOT_SET_UP, type SubscribeToNewsletter } from '@/lib/frame/newsletter'
+import { heardNow, painted } from '@/components/ui/story-kit'
+import { NEWSLETTER_INVALID_EMAIL, NEWSLETTER_NO_ANSWER, NEWSLETTER_NOT_SET_UP, NEWSLETTER_TOO_MANY, type SubscribeToNewsletter } from '@/lib/frame/newsletter'
 
 import { NewsletterForm } from './NewsletterForm'
 
@@ -120,18 +121,74 @@ export const NotChecked: Story = {
   },
 }
 
+/** The same address signed up as often as it can be in a day: the Worker's own words for it. */
+export const TooMany: Story = {
+  name: 'Error: too many tries today',
+  parameters: { a11y: { config: { rules: [{ id: 'color-contrast', enabled: false }] } } },
+  args: { subscribe: fn<SubscribeToNewsletter>(async () => ({ ok: false, message: NEWSLETTER_TOO_MANY })), askToken: fn(async () => 'a-token') },
+  play: async ({ canvas }) => {
+    await userEvent.type(field(canvas), 'bob@example.com{Enter}')
+    await expect(await canvas.findByText('Too many tries with this email address today. Please try again tomorrow.')).toBeVisible()
+    await expect(field(canvas).getAttribute('aria-invalid')).toBe('true')
+  },
+}
+
 /**
- * Tests only: a sign-up that works. Figma draws no success state yet, so the field empties and a screen reader is
- * told; nothing else changes on screen until one is designed.
+ * A sign-up that works (W106 release; Wayne, 16 Dec: not drawn in Figma): the field empties and "Check your email to
+ * confirm." stands where its message does, in the footer's Copy 12, since Klaviyo emails them to confirm. A screen
+ * reader hears both lines. It goes as soon as something is typed again, or the next one is sent.
  */
 export const SignedUp: Story = {
   name: 'Signed up',
-  tags: ['!dev'],
-  play: async ({ canvas, args }) => {
+  args: { subscribe: fn<SubscribeToNewsletter>(async () => ({ ok: true })), askToken: fn(async () => 'a-token') },
+  play: async ({ canvas, canvasElement, args }) => {
+    const said = () => canvas.queryByText('Check your email to confirm.')
+    const heard = () => canvas.getByText('Thank you. You are signed up.')
+    await expect(said()).toBeNull()
+    // Its place is there, and heard, before its words are (components/ui/said.ts).
+    const place = canvasElement.querySelector('[data-input-with-submit] [aria-live="polite"][data-done]') as HTMLElement
+    await expect([place.textContent, heardNow(place), Math.round(place.getBoundingClientRect().height)]).toEqual(['', true, 0])
+
     await userEvent.type(field(canvas), 'bob@example.com{Enter}')
-    await waitFor(() => expect(field(canvas)).toHaveValue(''))
+    await waitFor(() => expect(said()).toBeVisible())
+    await expect(field(canvas)).toHaveValue('')
     await expect(args.subscribe).toHaveBeenCalledTimes(1)
-    await expect(args.subscribe).toHaveBeenCalledWith('bob@example.com', { key: expect.any(String), turnstile: expect.any(String) })
-    await expect(canvas.getByText('Thank you. You are signed up.')).toBeInTheDocument()
+    await expect(args.subscribe).toHaveBeenCalledWith('bob@example.com', { key: expect.any(String), turnstile: 'a-token' })
+    await expect(heard()).toBeInTheDocument()
+
+    // Where the error stands (8px under the field, 16px in, 4px beneath), in the card's own words' style and colour.
+    const line = said() as HTMLElement
+    const box = field(canvas).parentElement as HTMLElement
+    await expect(place.contains(line)).toBe(true)
+    await expect(Math.round(line.getBoundingClientRect().top - box.getBoundingClientRect().bottom)).toBe(8)
+    const style = getComputedStyle(line)
+    await expect([style.fontSize, style.paddingLeft, style.paddingBottom]).toEqual(['12px', '16px', '4px'])
+    await expect(style.color).toBe(painted(line, 'text-text-primary', 'color'))
+    await expect(field(canvas).getAttribute('aria-invalid')).toBe('false')
+
+    // Typing again clears it; signed up again, it is back.
+    await userEvent.type(field(canvas), 'j')
+    await waitFor(() => expect(said()).toBeNull())
+    await userEvent.type(field(canvas), 'im@example.com{Enter}')
+    await waitFor(() => expect(said()).toBeVisible())
+    await expect(args.subscribe).toHaveBeenCalledTimes(2)
+  },
+}
+
+/** Signed up once, then a second address that doesn't go through: the error stands alone. */
+export const SignedUpThenNot: Story = {
+  name: 'Signed up, then one that doesn’t go through',
+  tags: ['!dev'],
+  parameters: { a11y: { config: { rules: [{ id: 'color-contrast', enabled: false }] } } },
+  args: {
+    subscribe: fn<SubscribeToNewsletter>(async (email) => (email.startsWith('bob') ? { ok: true } : { ok: false, message: NEWSLETTER_NO_ANSWER, again: true })),
+    askToken: fn(async () => 'a-token'),
+  },
+  play: async ({ canvas }) => {
+    await userEvent.type(field(canvas), 'bob@example.com{Enter}')
+    await expect(await canvas.findByText('Check your email to confirm.')).toBeVisible()
+    await userEvent.type(field(canvas), 'jim@example.com{Enter}')
+    await expect(await canvas.findByText(NEWSLETTER_NO_ANSWER)).toBeVisible()
+    await expect(canvas.queryByText('Check your email to confirm.')).toBeNull()
   },
 }

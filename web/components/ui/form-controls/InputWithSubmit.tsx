@@ -18,6 +18,11 @@ type InputWithSubmitProps = Omit<ComponentPropsWithoutRef<'input'>, 'value' | 'o
   /** What is wrong, in words; null or left out when nothing is. */
   error?: string | null
   /**
+   * W106 release: what went well, in words, where the message goes; null when there is nothing to say. Left out by a field
+   * that never says so, which then has no place for it.
+   */
+  done?: string | null
+  /**
    * While what was sent is on its way: the arrow can't be pressed again yet. WQ109: the loading ring takes the arrow's
    * place (the button keeps its size), the button is `aria-busy`, and a screen reader hears `sendingWords`.
    */
@@ -42,9 +47,10 @@ type InputWithSubmitProps = Omit<ComponentPropsWithoutRef<'input'>, 'value' | 'o
  * to the field and read out at once. W92z2 (the W92z audit's M-a11y 3): the message's place is in the page before
  * there is a message (it was not displayed until it had one, which a screen reader often skips); empty, it takes no
  * room. M-a11y 6: the keyboard's focus ring goes round the whole box while the field has the focus (`has-field-focus`,
- * app/globals.css); the arrow shows its own.
+ * app/globals.css); the arrow shows its own. W106 release (Wayne, 16 Dec; not drawn): `done`, in the message's place and
+ * its Copy 12, in Text/Primary; a message shows instead of it, never beside it.
  */
-export function InputWithSubmit({ label, value, onValue, submitLabel, error = null, sending = false, sendingWords = 'Sending', id, className, type = 'text', ...rest }: InputWithSubmitProps) {
+export function InputWithSubmit({ label, value, onValue, submitLabel, error = null, done, sending = false, sendingWords = 'Sending', id, className, type = 'text', ...rest }: InputWithSubmitProps) {
   // Always made (hooks are called the same way every time); the caller's id, when given, is used instead.
   const ownId = useId()
   const fieldId = id ?? ownId
@@ -92,6 +98,11 @@ export function InputWithSubmit({ label, value, onValue, submitLabel, error = nu
           </p>
         ) : null}
       </div>
+      {done === undefined ? null : (
+        <div aria-live="polite" data-done="" className={THERE_WHEN_EMPTY}>
+          {done && !error ? <p className="px-16 pb-4 text-copy-12 text-text-primary">{done}</p> : null}
+        </div>
+      )}
     </div>
   )
 }

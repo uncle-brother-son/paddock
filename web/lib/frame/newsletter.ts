@@ -25,6 +25,9 @@ export const NEWSLETTER_NOT_CHECKED = "We couldn't check this was you. Please tr
 /** Shown under the field once one address has been signed up as often as it can be in a day. */
 export const NEWSLETTER_TOO_MANY = 'Too many tries with this email address today. Please try again tomorrow.'
 
+/** Shown under the field once a sign-up has gone through (Wayne, 16 Dec): Klaviyo emails them to confirm. */
+export const NEWSLETTER_CHECK_EMAIL = 'Check your email to confirm.'
+
 /** One thing before the @, and a dot somewhere after it: enough to catch a slip. The real check is the confirming email. */
 export const looksLikeEmail = (value: string): boolean => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim())
 

@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 import { publishableKeyProblem } from "./lib/checkout/publishable-key";
-import { LIVE_HOST_RULE, NOINDEX_HEADER } from "./lib/site";
+import { GA_MEASUREMENT_ID, LIVE_HOST_RULE, NOINDEX_HEADER } from "./lib/site";
 
 // W90b2 (the W90b review's S9): a `NEXT_PUBLIC_…` value is written into the page's script for anyone to read, so the
 // build stops here when `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` is set to anything but a publishable key (a secret key
@@ -15,6 +15,10 @@ const nextConfig: NextConfig = {
   // React Compiler: automatic memoisation (docs/build-standards.md, section 6: Performance). Requires
   // babel-plugin-react-compiler in devDependencies.
   reactCompiler: true,
+  // W106 release: the club's own measurement ID in every production build, over any set where it is built (.env.local
+  // can hold another property's). `next dev` and the tests get none from here. Not in `.env.production`: the repo's
+  // .gitignore leaves that file out, and .env.local would win over it.
+  env: process.env.NODE_ENV === "production" ? { NEXT_PUBLIC_GA_ID: GA_MEASUREMENT_ID } : {},
   // Left out of Next's bundle so OpenNext's Worker build picks the package's own `workerd` entry
   // (which uses Cloudflare sockets) instead of the Node one.
   serverExternalPackages: ["postgres"],
