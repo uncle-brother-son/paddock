@@ -8,7 +8,7 @@
 // old screens moved out of pending while their payment was unconfirmed, with what reconcile found in Stripe.
 // W13a: a membership subscription left live for an order that was gone (B1c), with the warnings, until put back.
 import 'server-only'
-import type { Db } from '@/server/db'
+import type { Queryable } from '@/server/db'
 import { CHANGED_ELSEWHERE, CHANGED_ELSEWHERE_DAYS, CHANGED_ELSEWHERE_WHERE, changedElsewhereWords, FINAL_FINDINGS, type ChangedElsewhereFinding } from './changed-elsewhere'
 import { CHANGED_SINCE_MESSAGE } from './failure-messages'
 import { isWorkerCardFlow, isWorkerFlow, isWorkerWebsiteFlow, type FlowSnapshot } from './reader-flow'
@@ -481,7 +481,7 @@ const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
  * The orders' numbers by id, as a field to spread into an item: `{ orderNumber: 'PAD-10053' }`, or nothing for an id
  * that names no order (or isn't one: an email's key), so an item that names no order keeps the shape it had.
  */
-async function orderNumbers(db: Db, ids: ReadonlyArray<string | null | undefined>): Promise<(id: string | null | undefined) => { orderNumber?: string }> {
+async function orderNumbers(db: Queryable, ids: ReadonlyArray<string | null | undefined>): Promise<(id: string | null | undefined) => { orderNumber?: string }> {
   const wanted = [...new Set(ids.filter((id): id is string => typeof id === 'string' && UUID_TEXT.test(id)))]
   const rows = wanted.length > 0 ? await db.query<{ id: string; number: string | null }>(ORDER_NUMBERS_SQL, [wanted]) : []
   const numbers = new Map(rows.map((row) => [row.id.toLowerCase(), row.number]))
@@ -723,7 +723,7 @@ function reasonFor(madeByWorker: boolean, last: Last | null): string {
   return 'waiting'
 }
 
-export async function stuckList(db: Db, { olderThanMinutes = RECONCILE_WINDOW_MINUTES, now = Date.now }: { olderThanMinutes?: number; now?: () => number } = {}): Promise<StuckListOutput> {
+export async function stuckList(db: Queryable, { olderThanMinutes = RECONCILE_WINDOW_MINUTES, now = Date.now }: { olderThanMinutes?: number; now?: () => number } = {}): Promise<StuckListOutput> {
   const ageMinutes = (iso: string | null): number => (iso ? Math.max(0, Math.round((now() - new Date(iso).getTime()) / 60000)) : 0)
   const iso = (value: unknown): string => (value instanceof Date ? value.toISOString() : String(value ?? ''))
   // W36: memberships' Stripe steps still open (read once: W46 sets the wishes not left again against them).

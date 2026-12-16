@@ -88,13 +88,15 @@ export function subscriptionUpdatedEvent(subscriptionId: string, snapshot: { can
 export function invoiceEvent(
   type: 'invoice.paid' | 'invoice.payment_failed',
   subscriptionId: string,
-  invoice: { id: string; periodStart?: number; periodEnd: number; billingReason?: Stripe.Invoice.BillingReason; amountPaid?: number; attempt?: number; amountRemaining?: number; nextTry?: number | null }
+  invoice: { id: string; periodStart?: number; periodEnd: number; billingReason?: Stripe.Invoice.BillingReason; number?: string; amountPaid?: number; attempt?: number; amountRemaining?: number; nextTry?: number | null }
 ): Stripe.Event {
   return eventOf(type, {
     id: invoice.id,
     object: 'invoice',
     billing_reason: invoice.billingReason ?? 'subscription_cycle',
     amount_paid: invoice.amountPaid ?? 0,
+    // W104: Stripe's own number for it, which its receipt in the account is found by.
+    ...(invoice.number === undefined ? {} : { number: invoice.number }),
     // W103: the try, as a failed payment's notice gives it.
     attempt_count: invoice.attempt ?? 1,
     amount_remaining: invoice.amountRemaining ?? (type === 'invoice.paid' ? 0 : 4000),

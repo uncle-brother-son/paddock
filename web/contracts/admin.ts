@@ -666,6 +666,9 @@ export const ADMIN_ACTIONS = [
   // W90d5 (WQ187): Send waiver email, a guest's waiver invite sent by hand (waivers/staff-waiver-email.ts).
   'booking.guest_waiver_emailed',
   'event_attendee.waiver_emailed',
+  // W104: Ready to collect on an order (orders/ready-to-collect.ts), and the new booking emails on or off (email/settings.ts).
+  'order.ready_to_collect',
+  'email_settings.set',
 ] as const
 export const adminActionSchema = z.enum(ADMIN_ACTIONS)
 export type AdminAction = z.infer<typeof adminActionSchema>

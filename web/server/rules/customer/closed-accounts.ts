@@ -140,7 +140,7 @@ const REQUESTS_SQL = 'UPDATE bookings SET special_requests = NULL WHERE customer
 
 /**
  * The emails sent to them: the rows stay (what was sent, and when) without the address, or an error that could quote it.
- * Theirs by what the email is about (their record, a close code of theirs, their order, booking, event or membership), so
+ * Theirs by what the email is about (their record, a close code of theirs, their order, booking, event, membership or, W104, pass), so
  * one sent to an address they have since changed is covered too. A guest's or a gift card's goes by its address
  * (old-addresses.ts).
  */
@@ -154,7 +154,7 @@ UPDATE email_outbox x SET recipient = NULL, last_error = NULL, details = x.detai
      OR (x.kind NOT IN ('guest_waiver', 'guest_waiver_signed', 'guest_booking_cancelled', 'guest_booking_moved', 'gift_card')
          AND (x.order_id IN (SELECT o.id FROM orders o WHERE o.customer_id = c.id)
            OR x.subject_id IN (SELECT b.id FROM bookings b WHERE b.customer_id = c.id UNION ALL SELECT eb.id FROM event_bookings eb WHERE eb.customer_id = c.id
-                               UNION ALL SELECT m.id FROM customer_memberships m WHERE m.customer_id = c.id))))`
+                               UNION ALL SELECT m.id FROM customer_memberships m WHERE m.customer_id = c.id UNION ALL SELECT p.id FROM customer_session_passes p WHERE p.customer_id = c.id))))`
 
 /**
  * What their own presses were answered (their details, an address), kept a week for the same press sent again: nobody

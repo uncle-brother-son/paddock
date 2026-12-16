@@ -167,6 +167,9 @@ async function aLongHistory(context: ScenarioContext): Promise<{ bookingId: stri
   await sentEmail('gift_card', toThemself, 'mo@example.com', { order_id: posted })
   await sentEmail('gift_card', toGail, GAIL.email, { order_id: posted })
   await sentEmail('guest_waiver', gail?.id ?? '', GAIL.email, { order_id: posted, details: { row: 'guest' } })
+  // W104: about a pass of theirs that came with no order, to an address they had before any other here.
+  const usedUp = await insert(db, 'customer_session_passes', { customer_id: ID.member, pass_type_id: ID.passType, sessions_remaining: 0, purchase_date: '2026-01-10', expiry_date: '2030-01-01' })
+  await sentEmail('pass_used_up', usedUp, 'mo.long.ago@example.com')
   // Sam's own.
   await sentEmail('membership_welcome', ID.ownedPass, 'sam@example.com')
 

@@ -7,6 +7,7 @@ import { startTestDatabase } from './database'
 import { LIVE_ROLES_SQL } from './migration-047'
 import { CRON_SQL, DOWN_051, DOWN_051_STATEMENTS, SQL_051 } from './migration-051'
 import { DOWN_052 } from './migration-052'
+import { DOWN_053 } from './migration-053'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 
 // Brief W102: migration 051 makes the table the website's contact form saves its messages in, lets the email outbox hold
@@ -90,7 +91,9 @@ describe("migration 051 (brief W102): the contact form's messages", () => {
   beforeAll(async () => {
     pg = await startRealPostgres()
     // W103: 052's three kinds, the last in the check, and its function are in the saved schema too (migration-052.test.ts
-    // holds that). Taken out first, by its own Down, so this file holds 051 as it was applied.
+    // holds that), and W104's 053 after it. Taken out first, the latest first, each by its own Down, so this file holds 051
+    // as it was applied.
+    await pg.admin.begin((tx) => tx.unsafe(DOWN_053))
     await pg.admin.begin((tx) => tx.unsafe(DOWN_052))
     db = pg.connect()
     // Live's roles, and its default rights for a table postgres makes in public, as 050 left them: the Worker's role may
@@ -135,6 +138,7 @@ describe("migration 051 (brief W102): the contact form's messages", () => {
     expect(EMAIL_KINDS.slice(0, 26)).toEqual([...OLD_KINDS, ...NEW_KINDS])
     const fresh = await startRealPostgres()
     try {
+      await fresh.admin.begin((tx) => tx.unsafe(DOWN_053))
       await fresh.admin.begin((tx) => tx.unsafe(DOWN_052))
       const saved = await catalog(fresh)
       expect(saved.tables.find((one) => one.name === TABLE)?.columns.map((column) => [column.name, column.type, column.notNull])).toEqual([

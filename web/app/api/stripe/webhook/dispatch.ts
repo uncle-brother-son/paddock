@@ -1,5 +1,6 @@
 import Stripe from 'stripe'
 import type { MembershipPaymentEvent } from '@/server/rules/email/payment-emails'
+import { londonDay } from '@/lib/dates'
 import { readStripeFailure } from '@/server/stripe/outcome'
 
 export interface DispatchResult {
@@ -459,6 +460,13 @@ export async function recordInvoicePaid(
   return { ...result, detail: { ...result.detail, paid_after_end: await paidAfterEnd(stripe, subscriptionId, read.subscription, invoiceId, livemode, list, true) } }
 }
 
+/** W104: the days a renewal paid for, London's, as its receipt shows them (customer/membership-payments.ts): its lines' first day, and the day after their last. */
+function paidFor(invoice: Stripe.Invoice): { from: string | null; until: string | null } {
+  const periods = (invoice.lines?.data ?? []).map((line) => line.period).filter((period): period is Stripe.InvoiceLineItem.Period => Boolean(period))
+  if (periods.length === 0) return { from: null, until: null }
+  return { from: londonDay(unixSecondsToIso(Math.min(...periods.map((period) => period.start)))), until: londonDay(unixSecondsToIso(Math.max(...periods.map((period) => period.end)))) }
+}
+
 /**
  * W89c (W89a plan 3.6): finishes a website order whose payment Stripe says succeeded: the order's one settle
  * (server/rules/orders/website-settle.ts), which reads the payment live and acts on a success only, and records one for an
@@ -547,7 +555,14 @@ export async function dispatchStripeEvent(
       // W47r: the handler's steps from here on are `recordInvoicePaid`, unchanged, so that "Try the payment again now"
       // (server/rules/memberships/retry-payment.ts) records a payment by the very same rule.
       // W47r-b: `list` is the line for a person when the invoice was paid after its subscription had ended.
-      return recordInvoicePaid(stripe, functions, subscriptionId, invoice.id, livemode, list)
+      const result = await recordInvoicePaid(stripe, functions, subscriptionId, invoice.id, livemode, list)
+      // W104 (item 1): a renewal Stripe took, recorded on its membership: its member is sent the receipt, once for an
+      // invoice. Only a renewal's own (`subscription_cycle`): the first payment returned above, and a payment date change
+      // or a nothing-to-pay invoice is no renewal. One that isn't recorded (ended here, or not the newest) owes nothing.
+      if (oweEmail && invoice.id && invoice.billing_reason === 'subscription_cycle' && invoice.amount_paid > 0 && result.detail?.['action'] === 'reactivated') {
+        await oweEmail({ kind: 'renewed', subscriptionId, invoice: invoice.id, number: invoice.number ?? null, amount: (invoice.amount_paid / 100).toFixed(2), ...paidFor(invoice) })
+      }
+      return result
     }
 
     case 'invoice.payment_failed': {

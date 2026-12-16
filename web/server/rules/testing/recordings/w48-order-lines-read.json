@@ -144,7 +144,8 @@
       "paid_total": "45.00",
       "paid_adds_up": true,
       "given_back_as_store_credit": "0.00",
-      "delivery": null
+      "delivery": null,
+      "collect": null
     },
     {
       "success": true,
@@ -440,6 +441,10 @@
         },
         "postage": "standard",
         "charge": "4.95"
+      },
+      "collect": {
+        "still_here": true,
+        "ready_at": null
       }
     },
     {
@@ -543,7 +548,8 @@
       "paid_total": "80.00",
       "paid_adds_up": true,
       "given_back_as_store_credit": "0.00",
-      "delivery": null
+      "delivery": null,
+      "collect": null
     },
     {
       "thrown": "That order is no longer in the booking system. Reload the page."

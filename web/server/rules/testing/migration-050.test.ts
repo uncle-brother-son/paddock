@@ -9,6 +9,7 @@ import { LIVE_ROLES_SQL } from './migration-047'
 import { AUTH_ROLE_SQL, DOWN_050, DOWN_050_STATEMENTS, HOOK_FUNCTION, HOOK_REFUSAL, SQL_050 } from './migration-050'
 import { DOWN_051 } from './migration-051'
 import { DOWN_052 } from './migration-052'
+import { DOWN_053 } from './migration-053'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 import { seed } from './replay/scenarios'
 
@@ -231,8 +232,9 @@ describe('migration 050 (brief W92z2): no sign-in by password, unused rights tak
   beforeAll(async () => {
     pg = await startRealPostgres()
     // W102: 051's table and its two kinds, the last in the check, are in the saved schema too (migration-051.test.ts holds
-    // that), and W103's 052 after it. Taken out first, the latest first, each by its own Down, so this file holds 050 as
-    // it was applied.
+    // that), and W103's 052 and W104's 053 after it. Taken out first, the latest first, each by its own Down, so this file
+    // holds 050 as it was applied.
+    await pg.admin.begin((tx) => tx.unsafe(DOWN_053))
     await pg.admin.begin((tx) => tx.unsafe(DOWN_052))
     await pg.admin.begin((tx) => tx.unsafe(DOWN_051))
     db = pg.connect()
@@ -309,6 +311,7 @@ describe('migration 050 (brief W92z2): no sign-in by password, unused rights tak
     expect(EMAIL_KINDS.slice(0, 24)).toEqual([...OLD_KINDS, ...NEW_KINDS])
     const fresh = await startRealPostgres()
     try {
+      await fresh.admin.begin((tx) => tx.unsafe(DOWN_053))
       await fresh.admin.begin((tx) => tx.unsafe(DOWN_052))
       await fresh.admin.begin((tx) => tx.unsafe(DOWN_051))
       const raw = (await fresh.admin.unsafe(CATALOG_QUERY))[0]?.['catalog'] as Catalog | string

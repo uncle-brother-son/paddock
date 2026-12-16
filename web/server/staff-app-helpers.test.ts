@@ -6237,6 +6237,51 @@ describe('staff app helpers', () => {
     })
   })
 
+  // Brief W104 (items 9 and 17): Ready to collect on an order, and the switch for the new booking emails. The rules are
+  // held in server/rules/orders/ready-to-collect.test.ts and server/rules/email/club-emails.test.ts.
+  describe('W104: Ready to collect, and the new booking emails switch', () => {
+    const ORDER = '55555555-5555-4555-8555-555555555555'
+    const fn = async (name: string) => (await import(/* @vite-ignore */ path.join(appDir, 'backend/paddock', name))).default as (req: { params?: Record<string, unknown>; user: typeof user }) => Promise<unknown>
+    const sent = () => rawRequest.mock.calls[0]?.[0] as { path: string; method: string; body?: unknown; headers: Record<string, string> }
+    const read = (file: string) => readFileSync(path.join(appDir, 'frontend', file), 'utf8')
+
+    it("Ready to collect asks only the Worker, under the button's key; a refusal is data in the Worker's words; only no answer is thrown", async () => {
+      const words = 'Marked ready. The customer will get an email in the next few minutes.'
+      rawRequest.mockResolvedValue(success({ order_id: ORDER, ready_at: '2026-12-16T10:00:00.000Z', message: words }))
+      expect(await (await fn('markOrderReady'))({ params: { orderId: ORDER, idempotencyKey: 'press-key-from-the-button' }, user })).toEqual({ ready: true, readyAt: '2026-12-16T10:00:00.000Z', message: words })
+      expect(sent()).toMatchObject({ method: 'POST', path: `/api/v1/staff/orders/${ORDER}/ready`, body: {}, headers: { 'X-Staff-Email': user.email, 'Idempotency-Key': 'press-key-from-the-button' } })
+      const message = 'This order has already been marked ready to collect.'
+      rawRequest.mockResolvedValue({ data: { ok: false, error: { code: 'CONFLICT', message, details: { reason: 'already_ready', message, action: 'order.ready_to_collect' } }, requestId: 'worker-request' } })
+      expect(await (await fn('markOrderReady'))({ params: { orderId: ORDER }, user })).toEqual({ ready: false, reason: 'already_ready', message })
+      rawRequest.mockRejectedValue(new Error('socket hang up'))
+      await expect((await fn('markOrderReady'))({ params: { orderId: ORDER }, user })).rejects.toThrow('the customer is only ever emailed once')
+    })
+
+    it('the button: one key per press, kept after no answer; when it was marked, in its place; shown only for a paid order with something to collect', () => {
+      const button = read('components/OrderReadyButton.tsx')
+      expect(button).toMatch(/pressKey\.current \?\?= crypto\.randomUUID\(\)\s+try \{\s+const result: MarkOrderReadyResult = await markReady\(\{ orderId, idempotencyKey: pressKey\.current \}, \{ skipCache: true \}\)\s+\/\/ [^\n]*\n\s+pressKey\.current = null/)
+      expect(button.slice(button.indexOf('} catch (err) {'), button.indexOf('} finally {'))).not.toContain('pressKey.current')
+      expect(button.indexOf('if (collect.ready_at) return <Badge')).toBeGreaterThan(0)
+      expect(button.indexOf('if (!collect.still_here) return null')).toBeGreaterThan(button.indexOf('if (collect.ready_at)'))
+      expect(read('components/OrderLineItemsTable.tsx')).toContain('{detail.collect && orderRefundable ? <OrderReadyButton orderId={orderId} collect={detail.collect} onChanged={refresh} /> : null}')
+    })
+
+    it('the switch: read and set through the Worker, each press its own key; a refusal is thrown in its words; drawn greyed without Manage pricing', async () => {
+      rawRequest.mockResolvedValue(success({ newBookingEmails: true }))
+      expect(await (await fn('getEmailSettings'))({ user })).toEqual({ newBookingEmails: true })
+      expect(sent()).toMatchObject({ method: 'GET', path: '/api/v1/staff/email-settings' })
+      rawRequest.mockReset()
+      rawRequest.mockResolvedValue(success({ newBookingEmails: false }))
+      expect(await (await fn('setNewBookingEmails'))({ params: { newBookingEmails: false }, user })).toEqual({ newBookingEmails: false })
+      expect(sent()).toMatchObject({ method: 'POST', path: '/api/v1/staff/email-settings', body: { newBookingEmails: false } })
+      rawRequest.mockResolvedValue(refusal('FORBIDDEN', 'No Manage pricing here.'))
+      await expect((await fn('setNewBookingEmails'))({ params: { newBookingEmails: true }, user })).rejects.toThrow(new Error('No Manage pricing here.'))
+      const pricing = read('pages/PricingAdminPage.tsx')
+      expect(pricing).toContain('<ClubEmailsSection canManage={canManage} />')
+      expect(pricing).toContain('<Switch checked={on === true} disabled={!canManage || on === null || saving} onCheckedChange={(checked) => void handleSwitch(checked)} />')
+    })
+  })
+
   // Brief W90d5 (item 2, WQ187; item 4): Send waiver email is a thin call to the Worker's two routes, every answer as
   // data but no answer; the button keeps its key after no answer and makes a new one after any answer; the two screens
   // offer it only on a place that still owes a waiver, before the session or event ends. And the events list's badge.

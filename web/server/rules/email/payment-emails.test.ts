@@ -13,6 +13,7 @@ import { ID, MO_SUBSCRIPTION, seed, whileFailing } from '@/server/rules/testing/
 import { replayStripe } from '@/server/rules/testing/replay/stripe-binding'
 import { replay, startReplay, type ReplayEnvironment } from '@/server/rules/testing/sweep/run'
 import { workerSide } from '@/server/rules/testing/sweep/worker'
+import { CLOSE_ACCOUNT_SQL, keepEmail } from '@/server/rules/testing/outbox-emails'
 import { invoiceEvent, subscriptionUpdatedEvent } from '@/server/rules/testing/webhook'
 import type { FakeStripe } from '@/server/stripe/fake'
 
@@ -114,6 +115,8 @@ const owed = async () => (await db.query<{ line: string }>("SELECT kind || ' -> 
 const NEEDED = 'booking_payment_needed -> mo@example.com'
 const FAILED = 'membership_payment_failed -> mo@example.com'
 const ENDED = 'membership_ended -> mo@example.com'
+// W104 (item 1): the renewal's own receipt, once Stripe has taken it.
+const RENEWED = 'membership_renewed -> mo@example.com'
 
 const CONFIG: EmailConfig = { sanity: null, site: 'https://paddock.test', linkSecret: 'w103-the-link-signing-secret-for-these-tests-only', clubAddress: 'hello@paddock.test', staffAddress: 'orders@paddock.test' }
 const made = async (kind: string, index = 0) => {
@@ -258,7 +261,7 @@ describe('a renewal fails (WQ315)', () => {
     })
   })
 
-  it('paid before the next try: the emails still waiting are ended with nothing sent, nothing more is owed, and next month’s failure is a new one', async () => {
+  it('paid before the next try: the emails still waiting are ended with nothing sent, only the receipt is owed (W104), and next month’s failure is a new one', async () => {
     await run('paid', async (stripe) => {
       const fifteenth = await creditBooking('2026-12-15')
       at(FAILURE)
@@ -268,7 +271,7 @@ describe('a renewal fails (WQ315)', () => {
       stripe.setSubscription(MO_SUBSCRIPTION, { status: 'active', periodEnd: NEXT_END })
       expect(await post(paid(stripe))).toBe(200)
       expect((await db.query<{ status: string }>('SELECT status FROM bookings WHERE id = $1', [fifteenth]))[0]?.status).toBe('confirmed')
-      expect(await owed()).toEqual([NEEDED, FAILED])
+      expect(await owed()).toEqual([NEEDED, FAILED, RENEWED])
       expect(await made('booking_payment_needed')).toEqual({ kind: 'skip', reason: 'nothing_to_pay' })
       expect(await made('membership_payment_failed')).toEqual({ kind: 'skip', reason: 'no_longer_owed' })
 
@@ -278,7 +281,7 @@ describe('a renewal fails (WQ315)', () => {
       stripe.startRenewal(MO_SUBSCRIPTION, february)
       stripe.setSubscription(MO_SUBSCRIPTION, { status: 'past_due' })
       await post(invoiceEvent('invoice.payment_failed', MO_SUBSCRIPTION, { id: stripe.latestInvoice(MO_SUBSCRIPTION), periodStart: NEXT_END, periodEnd: february, attempt: 1, nextTry: seconds('2027-01-11T14:00:00Z') }))
-      expect((await owed()).sort()).toEqual([NEEDED, NEEDED, FAILED, FAILED])
+      expect((await owed()).sort()).toEqual([NEEDED, NEEDED, FAILED, FAILED, RENEWED])
     })
   })
 
@@ -336,6 +339,75 @@ describe('a renewal fails (WQ315)', () => {
       expect(await owed()).toEqual([])
       expect(await db.transaction((tx) => queueBookingsToPay(tx, 'sub_nobody', { bookings_flagged: 1 }))).toBeNull()
       expect(await oweMembershipPayment(db, { kind: 'failed', subscriptionId: 'sub_nobody', invoice: 'in_x', attempt: 1, amount: '40.00', failedAt: FAILURE, nextTryAt: null })).toBeNull()
+    })
+  })
+})
+
+describe('W104 item 1: a renewal Stripe took', () => {
+  const NUMBER = 'PADMEM-0007'
+  const taken = (stripe: FakeStripe, more: Partial<Parameters<typeof invoiceEvent>[2]> = {}) =>
+    invoiceEvent('invoice.paid', MO_SUBSCRIPTION, { id: stripe.latestInvoice(MO_SUBSCRIPTION), number: NUMBER, periodStart: RENEWS, periodEnd: NEXT_END, amountPaid: 4000, ...more })
+  const renews = (stripe: FakeStripe) => {
+    at('2026-12-10T01:00:00.000Z')
+    stripe.startRenewal(MO_SUBSCRIPTION, NEXT_END)
+    stripe.setSubscription(MO_SUBSCRIPTION, { status: 'active', periodEnd: NEXT_END })
+  }
+
+  it('its receipt, once for an invoice however often Stripe tells of it: the plan, the amount, the days it paid for and the next payment', async () => {
+    await run('renewed', async (stripe) => {
+      renews(stripe)
+      const notice = taken(stripe)
+      expect(await post(notice)).toBe(200)
+      expect(await post(notice)).toBe(200)
+      at('2026-12-10T02:00:00.000Z')
+      expect(await post(taken(stripe))).toBe(200)
+      expect(await owed()).toEqual([RENEWED])
+      const email = await emailOf('membership_renewed')
+      keepEmail('01-membership-renewed', email)
+      expect(email.subject).toBe('Your membership has renewed')
+      expect(linesOf(email)).toEqual(expect.arrayContaining(['Hi Mo, thank you. We’ve taken £40 for your Core membership.', '10 December 2026 to 10 January 2027', `Receipt number: ${NUMBER}`, '£40 on 10 January 2027']))
+      expect(email.html).toContain(`href="https://paddock.test/account/membership/receipts/${NUMBER}"`)
+    })
+  })
+
+  it('none for the first payment, a payment date change’s invoice, one with nothing to pay, or a member whose row has ended here', async () => {
+    for (const [name, more] of [['first', { billingReason: 'subscription_create' }], ['date-change', { billingReason: 'subscription_update' }], ['nothing', { amountPaid: 0 }]] as const) {
+      await run(`renewed-not-${name}`, async (stripe) => {
+        renews(stripe)
+        expect(await post(taken(stripe, more))).toBe(200)
+        expect(await owed()).toEqual([])
+      })
+    }
+    await run('renewed-not-ended', async (stripe) => {
+      renews(stripe)
+      await db.query("UPDATE customer_memberships SET subscription_status = 'cancelled', cancel_effective_date = '2026-12-09' WHERE id = $1", [ID.membership])
+      expect(await post(taken(stripe))).toBe(200)
+      expect(await owed()).toEqual([])
+    })
+  })
+
+  it('none to a closed account, whether it closed before the renewal or before the email went', async () => {
+    await run('renewed-closed-before', async (stripe) => {
+      await db.query(CLOSE_ACCOUNT_SQL, [ID.member])
+      renews(stripe)
+      expect(await post(taken(stripe))).toBe(200)
+      expect(await owed()).toEqual([])
+    })
+    await run('renewed-closed-after', async (stripe) => {
+      renews(stripe)
+      await post(taken(stripe))
+      await db.query(CLOSE_ACCOUNT_SQL, [ID.member])
+      expect(await made('membership_renewed')).toEqual({ kind: 'skip', reason: 'account_closed' })
+    })
+  })
+
+  it('the receipt can’t be written: the notice is an error, so Stripe sends it again, and then it is', async () => {
+    await run('renewed-fails', async (stripe) => {
+      renews(stripe)
+      await whileFailing(db, { table: 'email_outbox', event: 'INSERT', when: "NEW.kind = 'membership_renewed'" }, async () => expect(await post(taken(stripe))).toBe(500))
+      expect(await owed()).toEqual([])
+      expect(await post(taken(stripe))).toBe(200)
+      expect(await owed()).toEqual([RENEWED])
     })
   })
 })

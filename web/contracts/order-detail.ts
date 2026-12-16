@@ -103,6 +103,16 @@ export const orderDetailDeliverySchema = z.object({
 })
 export type OrderDetailDelivery = z.infer<typeof orderDetailDeliverySchema>
 
+/**
+ * W104: what the order has to hand over at the club (products not posted, physical gift cards to pick up): whether any
+ * of it is still here, and when staff marked it ready (`POST orders/:orderId/ready`), which emailed the customer.
+ */
+export const orderDetailCollectSchema = z.object({
+  still_here: z.boolean(),
+  ready_at: z.string().nullable(),
+})
+export type OrderDetailCollect = z.infer<typeof orderDetailCollectSchema>
+
 export const orderDetailRouteOutputSchema = z.object({
   order_id: z.string(),
   /** "PAD-10053". */
@@ -122,5 +132,7 @@ export const orderDetailRouteOutputSchema = z.object({
   given_back_as_store_credit: z.string(),
   /** Null when the order has no product and no delivery address. */
   delivery: orderDetailDeliverySchema.nullable(),
+  /** W104: null when the order has nothing to hand over at the club, or isn't paid. */
+  collect: orderDetailCollectSchema.nullable(),
 })
 export type OrderDetailRouteOutput = z.infer<typeof orderDetailRouteOutputSchema>

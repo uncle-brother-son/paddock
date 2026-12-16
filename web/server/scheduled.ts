@@ -12,7 +12,9 @@ import { pruneClientSecrets } from '@/server/http/idempotency'
 import { lapseSweep } from '@/server/rules/bookings/lapse-sweep'
 import { finishClosedAccounts } from '@/server/rules/customer/closed-accounts'
 import { fillCardExpiries } from '@/server/rules/customers/card-expiry-fill'
+import { queueClubEmails } from '@/server/rules/email/club-emails'
 import { drainOutbox, type EmailSender } from '@/server/rules/email/drain'
+import { queueDueEmails } from '@/server/rules/email/due-emails'
 import { queueDueReminders } from '@/server/rules/email/reminders'
 import { reconcile, SCHEDULED_LIMITS, type ReconcileResult } from '@/server/rules/orders/reconcile'
 import { createStripeClient, ORDER_STRIPE_LIMITS, type StripeClient } from '@/server/stripe/client'
@@ -58,6 +60,10 @@ export interface ScheduledDeps {
   closedAccounts?: typeof finishClosedAccounts
   /** W92p (049, WQ261): the booking reminders due, written just before the outbox is sent (none: not run from here). */
   reminders?: typeof queueDueReminders
+  /** W104 (053): the customers' emails owed by a date or by what has happened, written after the reminders (none: not run from here). */
+  dueEmails?: typeof queueDueEmails
+  /** W104 (053): and the club's own: the next day's summary, what needs a person, new bookings (none: not run from here). */
+  clubEmails?: typeof queueClubEmails
 }
 
 /** W89f: how many owed emails one run sends at most, and for how long (the rest are the next run's). */
@@ -76,6 +82,8 @@ export const SCHEDULED_DEPS: ScheduledDeps = {
   cardExpiryFill: fillCardExpiries,
   closedAccounts: finishClosedAccounts,
   reminders: queueDueReminders,
+  dueEmails: queueDueEmails,
+  clubEmails: queueClubEmails,
 }
 
 /**
@@ -99,6 +107,10 @@ export const SCHEDULED_DEPS: ScheduledDeps = {
  * W92p (049, WQ261): last, just before the outbox is sent, the booking reminders due (rules/email/reminders.ts), when the
  * switch names `booking_reminders`, so each goes in the same run that owes it. It logs a line when it wrote any, and a
  * fault in it is logged and never stops the run.
+ *
+ * W104 (053): then, in the same place, the customers' emails owed by a date or by what has happened
+ * (rules/email/due-emails.ts) and the club's own (rules/email/club-emails.ts). No switch: each reads nothing until
+ * migration 053 is applied. Each logs a line when it wrote any or any of its reads failed, and never stops the run.
  */
 export async function runScheduledReconcile(env: ScheduledEnv, scheduledTime: number, deps: ScheduledDeps = SCHEDULED_DEPS): Promise<ReconcileResult | null> {
   const requestId = `reconcile-${new Date(scheduledTime).toISOString()}`
@@ -174,6 +186,15 @@ export async function runScheduledReconcile(env: ScheduledEnv, scheduledTime: nu
       if (reminders?.ran && reminders.keys.length > 0) deps.log({ event: 'reminders.queued', requestId, count: reminders.keys.length })
     } catch (err) {
       deps.log({ event: 'reminders.failed', requestId, error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) })
+    }
+    // W104 (053): what else is owed, each in a try of its own, as the reminders are.
+    for (const [name, queue] of [['due_emails', deps.dueEmails], ['club_emails', deps.clubEmails]] as const) {
+      try {
+        const owed = queue ? await queue(db) : null
+        if (owed?.ran && owed.keys.length + owed.failed.length > 0) deps.log({ event: `${name}.queued`, requestId, count: owed.keys.length, failed: owed.failed })
+      } catch (err) {
+        deps.log({ event: `${name}.failed`, requestId, error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) })
+      }
     }
     // W89f (L13): what the outbox owes, after reconcile (whose T2s owe emails too), and even when reconcile failed. Unset
     // key: nothing is sent and nothing logged; the rows wait. A fault is logged and never stops the run.

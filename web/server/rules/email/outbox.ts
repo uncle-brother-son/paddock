@@ -46,6 +46,10 @@
 //  - W103 (WQ315): a membership payment that fails. `booking_payment_needed`: the bookings one failure left to be paid for;
 //    `membership_payment_failed`: each try of Stripe's that failed; `membership_ended`: Stripe ended the membership because
 //    none was paid. Written by payment-emails.ts. Migration 052 lets the table hold the three.
+//  - W104: what the 5-minute schedule finds owed, from dates and from what is on record: the customers' and guests'
+//    (due-emails.ts) and the club's own (club-emails.ts: the next day's summary, something that needs a person, a new
+//    private hire or event booking). A renewal's receipt (`membership_renewed`) is the webhook's (payment-emails.ts).
+//    Migration 053 lets the table hold the eighteen.
 //
 // Each row's key says which email it is (`order_confirmation:<order>`, `guest_waiver:<row>`, ...), unique, so a second
 // copy can't be written (ON CONFLICT DO NOTHING: T2 run twice, or a sign pressed twice, owes one email). The row holds
@@ -61,12 +65,14 @@ import 'server-only'
 import type { Queryable, Tx } from '@/server/db'
 import { EXTRA_WAIVER_OUTSTANDING_SQL, STANDARD_WAIVER_OUTSTANDING_SQL } from '@/server/rules/events/attendance'
 import type { EmailChangeFacts } from './account-emails'
+import type { AlertFacts, NewBookingFacts, SummaryFacts } from './club-emails'
 import type { CancelledBy, CancelledFacts, RemovedGuestFacts } from './cancel-emails'
 import type { ConfirmedFacts, EventMovedFacts, MovedFacts } from './change-emails'
 import type { ReminderFacts } from './reminders'
 import type { AccountClosedFacts } from './close-emails'
+import type { CardExpiringFacts, ExpiryFacts, ExtensionFacts, PaymentDateFacts, PriceChangeFacts, RefundFacts, RenewalSoonFacts, StoreCreditFacts } from './due-emails'
 import type { MembershipCancelFacts } from './membership-emails'
-import type { BookingsToPayFacts, PaymentFailedFacts } from './payment-emails'
+import type { BookingsToPayFacts, PaymentFailedFacts, RenewedFacts } from './payment-emails'
 import { EMAIL_GIVEN } from './sql'
 
 export const EMAIL_KINDS = [
@@ -108,6 +114,25 @@ export const EMAIL_KINDS = [
   'booking_payment_needed',
   'membership_payment_failed',
   'membership_ended',
+  // W104: migration 053 adds these eighteen, last and in this order.
+  'membership_renewed',
+  'membership_renewal_soon',
+  'card_expiring',
+  'payment_date_changed',
+  'membership_price_changed',
+  'herd_joined',
+  'refund_confirmation',
+  'store_credit_added',
+  'order_ready',
+  'order_posted',
+  'pass_expiring',
+  'pass_used_up',
+  'gift_card_expiring',
+  'gift_card_extended',
+  'guest_waiver_reminder',
+  'staff_daily_summary',
+  'staff_alert',
+  'staff_new_booking',
 ] as const
 export type EmailKind = (typeof EMAIL_KINDS)[number]
 
@@ -162,6 +187,20 @@ export interface OutboxRow {
     closed?: AccountClosedFacts
     toPay?: BookingsToPayFacts
     paymentFailed?: PaymentFailedFacts
+    /** W104: what each of its emails is about: ids, days and amounts, never a name or an address (a closed account's rows are kept). */
+    renewed?: RenewedFacts
+    renewal?: RenewalSoonFacts
+    card?: CardExpiringFacts
+    paymentDate?: PaymentDateFacts
+    price?: PriceChangeFacts
+    refund?: RefundFacts
+    credit?: StoreCreditFacts
+    /** A pass's or a gift card's. */
+    expiry?: ExpiryFacts
+    extended?: ExtensionFacts
+    summary?: SummaryFacts
+    alert?: AlertFacts
+    newBooking?: NewBookingFacts
   }
   attempts: number
   created_at: string
@@ -481,15 +520,35 @@ export const EMAIL_KIND_WORDS: Readonly<Record<EmailKind, string>> = {
   booking_payment_needed: 'the customer’s booking needs paying for email',
   membership_payment_failed: 'the customer’s membership payment failed email',
   membership_ended: 'the customer’s membership ended email',
+  membership_renewed: 'the customer’s membership renewal receipt',
+  membership_renewal_soon: 'the customer’s membership renews soon email',
+  card_expiring: 'the customer’s saved card expiring email',
+  payment_date_changed: 'the customer’s payment date changed email',
+  membership_price_changed: 'the customer’s membership price change email',
+  herd_joined: 'the customer’s joined the Herd email',
+  refund_confirmation: 'the customer’s refund email',
+  store_credit_added: 'the customer’s store credit added email',
+  order_ready: 'the customer’s order ready to collect email',
+  order_posted: 'the customer’s order posted email',
+  pass_expiring: 'the customer’s pass expiring email',
+  pass_used_up: 'the customer’s pass used up email',
+  gift_card_expiring: 'a gift card expiring email',
+  gift_card_extended: 'a gift card extended email',
+  guest_waiver_reminder: 'a guest’s waiver reminder',
+  staff_daily_summary: 'the club’s daily summary',
+  staff_alert: 'the club’s needs attention email',
+  staff_new_booking: 'the club’s new booking email',
 }
 
 /** The stuck list's line for an email given up: what, to whom, how many tries, Resend's last words, what to do. */
 export function emailNotSentWords(row: Pick<GivenUpEmail, 'kind' | 'recipient' | 'attempts' | 'last_error'>): string {
   const to = row.recipient ? ` to ${row.recipient}` : ''
-  const why = row.last_error ? ` The last try said: ${row.last_error}.` : ''
+  const why = row.last_error ? ` The last try said: ${row.last_error.replace(/[.\s]+$/, '')}.` : ''
   const resend = row.kind === 'gift_card' ? ' To send a gift card again, its code is on the Gift cards page: never read it out to anyone but the person it is for.' : ''
   const what = `We couldn't send ${EMAIL_KIND_WORDS[row.kind]}${to} after ${row.attempts} ${row.attempts === 1 ? 'try' : 'tries'}.${why}`
   // W102: the club's own email. There is no customer's address to check; what matters is that someone wrote and hasn't been read.
   if (row.kind === 'contact_message') return `${what} The message is saved, but nobody at the club has seen it: tell a manager, so it can be found and answered.`
+  // W104: the club's own again: what it would have said is in the staff app.
+  if (row.kind === 'staff_daily_summary' || row.kind === 'staff_alert' || row.kind === 'staff_new_booking') return `${what} It was for the club: look in the staff app for what it would have told you, and tell a manager if it happens again.`
   return `${what} Check the address with the customer and send them what they need by hand, or tell a manager.${resend}`
 }

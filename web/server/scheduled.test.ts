@@ -7,6 +7,8 @@ import { fixtures, insert, startTestDatabase, type TestDatabase } from '@/server
 import { lapseSweep, type LapseSweepOptions } from '@/server/rules/bookings/lapse-sweep'
 import { finishClosedAccounts, type ClosedAccountsResult } from '@/server/rules/customer/closed-accounts'
 import { fillCardExpiries, type CardExpiryFillOptions } from '@/server/rules/customers/card-expiry-fill'
+import { queueClubEmails } from '@/server/rules/email/club-emails'
+import { queueDueEmails } from '@/server/rules/email/due-emails'
 import { queueDueReminders } from '@/server/rules/email/reminders'
 import { reconcile, type ReconcileOptions } from '@/server/rules/orders/reconcile'
 import type { StripeClient } from '@/server/stripe/client'
@@ -458,6 +460,42 @@ describe('the scheduled handler', () => {
   it("W92p: the Worker's own deps include it", () => {
     expect(SCHEDULED_DEPS.reminders).toBe(queueDueReminders)
   })
+
+  // --- W104 (migration 053): the customers' emails owed by a date or by what has happened, and the club's own.
+
+  it('W104: after the reminders, the emails due and then the club’s; a line for each that wrote any or failed at any, and none otherwise', async () => {
+    const seen = depsFor(new FakeStripe())
+    const order: string[] = []
+    const failed = [{ kind: 'pass_expiring', error: 'Error: no such luck' }]
+    await runScheduledReconcile(env, 0, {
+      ...seen.deps,
+      reminders: async () => (order.push('reminders'), { ran: true, keys: [] }),
+      dueEmails: async () => (order.push('due'), { ran: true, keys: ['herd_joined:m1'], failed }),
+      clubEmails: async () => (order.push('club'), { ran: true, keys: ['staff_daily_summary:2026-12-17', 'staff_alert:webhook_quiet:never'], failed: [] }),
+    })
+    expect(order).toEqual(['reminders', 'due', 'club'])
+    const requestId = 'reconcile-1970-01-01T00:00:00.000Z'
+    expect(seen.logged.slice(1)).toEqual([
+      { event: 'due_emails.queued', requestId, count: 1, failed },
+      { event: 'club_emails.queued', requestId, count: 2, failed: [] },
+    ])
+    const quiet = depsFor(new FakeStripe())
+    await runScheduledReconcile(env, 0, { ...quiet.deps, dueEmails: async () => ({ ran: false, keys: [], failed: [] }), clubEmails: async () => ({ ran: true, keys: [], failed: [] }) })
+    expect(quiet.logged.map((entry) => entry['event'])).toEqual(['reconcile.run'])
+  })
+
+  it('W104: one that throws is logged, and neither the other nor the run is stopped', async () => {
+    const seen = depsFor(new FakeStripe())
+    const result = await runScheduledReconcile(env, 0, { ...seen.deps, dueEmails: async () => Promise.reject(new Error('the emails broke')), clubEmails: async () => ({ ran: true, keys: ['staff_daily_summary:2026-12-17'], failed: [] }) })
+    expect(result).toMatchObject({ checked: 0, left: 0 })
+    expect(seen.closed()).toBe(1)
+    const requestId = 'reconcile-1970-01-01T00:00:00.000Z'
+    expect(seen.logged.slice(1)).toEqual([{ event: 'due_emails.failed', requestId, error: 'Error: the emails broke' }, { event: 'club_emails.queued', requestId, count: 1, failed: [] }])
+  })
+
+  it("W104: the Worker's own deps include them", () => {
+    expect([SCHEDULED_DEPS.dueEmails, SCHEDULED_DEPS.clubEmails]).toEqual([queueDueEmails, queueClubEmails])
+  })
 })
 
 describe('the wiring', () => {
@@ -483,7 +521,7 @@ describe('the wiring', () => {
   })
 
   it('W89f2: the emails never ask react-email for `pretty`, which needs the Prettier aliased away', () => {
-    for (const file of ['server/rules/email/compose.ts', 'lib/email/order-confirmation.tsx', 'lib/email/generic-email.tsx', 'lib/email/waiver-emails.tsx', 'lib/email/parts.tsx']) {
+    for (const file of ['server/rules/email/compose.ts', 'server/rules/email/compose-parts.ts', 'server/rules/email/compose-due.ts', 'server/rules/email/compose-club.ts', 'lib/email/order-confirmation.tsx', 'lib/email/generic-email.tsx', 'lib/email/waiver-emails.tsx', 'lib/email/parts.tsx']) {
       expect(read(file)).not.toMatch(/\bpretty\b/)
     }
   })

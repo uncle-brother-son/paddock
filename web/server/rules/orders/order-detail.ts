@@ -22,6 +22,8 @@
 //  - Delivery or collection (gap 5). An order with a delivery address is posted (Standard or Express, from its
 //    `order.create` row, the one place that is recorded); an order with a product and no address is collected at the
 //    club. Its postage line is the delivery charge, named with the method.
+//  - W104: what it hands over at the club, whether any is still here, and when staff pressed Ready to collect
+//    (ready-to-collect.ts): what the panel's button is drawn from.
 import 'server-only'
 import type { OrderDetailDelivery, OrderDetailLine, OrderDetailPayment, OrderDetailPlace, OrderDetailRouteOutput } from '@/contracts'
 import type { Queryable } from '@/server/db'
@@ -32,6 +34,7 @@ import type { AdminActor } from '@/server/rules/admin/refusal'
 import { loadOrderCardPortion } from '@/server/rules/bookings/money-left'
 import { addonRefundSummary, listOrderLines, staffReader } from './admin'
 import { ORDER_DETAIL_WORDS } from './admin-failure-messages'
+import { COLLECTS_SQL, PAID_ORDER_SQL, READY_AT_SQL, STILL_HERE_SQL } from './ready-to-collect'
 import { orderCashFigures } from './refund-lines'
 
 const WORDS = ORDER_DETAIL_WORDS
@@ -132,6 +135,9 @@ SELECT mp.name AS plan_name, SUM(aol.quantity)::int AS credits
  WHERE aol.order_id = $1::uuid AND aol.redemption_source = 'membership_credit'
  GROUP BY mp.name
  ORDER BY mp.name`
+
+/** W104: what the order hands over at the club, and when it was marked ready. No row when there is nothing, or it isn't paid. */
+const COLLECT_SQL = `SELECT ${STILL_HERE_SQL} AS still_here, ${READY_AT_SQL} AS ready_at FROM orders o WHERE o.id = $1::uuid AND ${PAID_ORDER_SQL} AND ${COLLECTS_SQL}`
 
 interface OrderRow extends Record<string, unknown> {
   id: string
@@ -366,6 +372,7 @@ export async function orderDetail(db: Queryable, orderId: string, actor: AdminAc
     : lines.some((line) => line.item_type === 'product')
       ? { method: 'collection', address: null, postage: null, charge }
       : null
+  const [collect] = await read<{ still_here: boolean; ready_at: string | null }>(COLLECT_SQL, ['ready_at'])
 
   return {
     order_id: order.id,
@@ -380,5 +387,6 @@ export async function orderDetail(db: Queryable, orderId: string, actor: AdminAc
     paid_adds_up: same(paidTotal, orderTotal - discount),
     given_back_as_store_credit: money(amount(order.given_back_as_store_credit)),
     delivery,
+    collect: collect ?? null,
   }
 }

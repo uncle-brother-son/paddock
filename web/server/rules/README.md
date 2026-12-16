@@ -2004,7 +2004,7 @@ Dark: no route, nothing switched, no screen changed. What W49 to W57 build on (G
   staff app function per old function). Each answer is the old function's own, in its field names; each input is
   loose where the old function answered for itself (a word from a set is any text, a number may be empty), so the
   rule refuses in the old words. `adminRefusalDetailsSchema` is every step G refusal's `details` (the reason, the
-  words, the action); `ADMIN_ACTIONS` the audit actions (G-plan 4.6's 39; 43 since W90d5, counted by
+  words, the action); `ADMIN_ACTIONS` the audit actions (G-plan 4.6's 39; 43 since W90d5, 45 since W104, counted by
   `admin/helpers.test.ts`). `replay/w48-contracts.test.ts` holds the
   file to every call the 271 step G scenarios make of the old functions.
 - **Words**, moved word for word and unused yet: `staff/failure-messages.ts`, `catalog/failure-messages.ts` (with
@@ -6418,3 +6418,52 @@ delete a message or an email). Download my data lists them ("Messages you've sen
 
 Tests: `email/desk-orders.test.ts`, `email/payment-emails.test.ts` (through the webhook route), `testing/migration-052.test.ts`,
 `customer/close.test.ts`, `customer/data-export.test.ts`.
+
+## The rest of the emails: what is owed by a date, by what has happened, and to the club (W104; WQ311, WQ312; migration 053)
+
+Eighteen kinds, all the generic email (`lib/email/generic-email.tsx`), all through the outbox. Their words are drafts for Wayne and
+the club (`DUE_WORDS` in `email/compose-due.ts`, `CLUB_WORDS` in `email/compose-club.ts`).
+
+**Found by the 5-minute schedule, not written by each press** (`email/due-emails.ts`, `email/club-emails.ts`; `scheduled.ts`, after the
+reminders and before the outbox is sent). What an email is about is already on record (an audit row, a date on the membership, the pass
+or the gift card), so no press changed, and a run that was missed is made up by the next. Each key names what it is about, so it is
+owed once however many runs see it. Nothing from before 053 was applied (`email_settings.emails_from`) or more than 7 days old is owed.
+One statement for each kind, each in a try of its own; a fault is logged and leaves the others owed. Without 053 nothing is read.
+Only the renewal's receipt (`membership_renewed`) is the webhook's (`email/payment-emails.ts`): `subscription_cycle` invoices with money
+taken, once for an invoice.
+
+| Kind | Owed | Once for |
+| --- | --- | --- |
+| `membership_renewal_soon` | a yearly membership, 7 days before it renews | each renewal |
+| `card_expiring` | from the first of the month before the saved card's last, to a member with a payment to come | a card |
+| `payment_date_changed` | the change is done | a change |
+| `membership_price_changed` | Stripe has moved the member to the plan's new price; waits (`wait`) while a step is unsettled | a change |
+| `herd_joined` | `is_herd` turned true (053 gave those already in it an ended row) | a membership |
+| `refund_confirmation` | a part refund, Refund the rest, an add-on removed, an order's lines refunded | a refund |
+| `store_credit_added` | staff added it by hand | a press |
+| `order_ready` | `order.ready_to_collect` (below) | an order |
+| `order_posted` | every line of a posted order ticked, and the last tick has stood 2 minutes | an order |
+| `pass_expiring` / `pass_used_up` | 14 days before, with sessions left / the last session used and paid for | a pass's date / a pass |
+| `gift_card_expiring` / `gift_card_extended` | 30 days before, with a balance / staff extended it or brought it back | a card's date / a press |
+| `guest_waiver_reminder` | 24 hours before, on the reminders' own conditions (`reminders.ts`), still to sign | a place and its start |
+| `staff_daily_summary` | from 18:00 London's time, for the next day; a missed run still owes it until 09:00 | a day |
+| `staff_alert` | a problem the staff app's lists already find, and (the one new check) Stripe's notices stopping | a problem, and once more a day later |
+| `staff_new_booking` | a private hire or event booking, while `email_settings.new_booking_emails` is on | a booking |
+
+Emails owed by a date wait for 09:00 in London. Each is asked again as it is sent: one no longer so ends with nothing sent.
+
+**Where refunds are told of.** A cancel, a guest or an event's places taken off and a move each owe an email that says the money
+already, so their refunds owe no `refund_confirmation`. Cash handed back owes none.
+
+**A gift card's emails go to whoever holds it**: the person it was sent to, or else its buyer while their account is open. Their rows
+name an order only when the holder is the buyer (`customer/closed-accounts.ts` finds a closed account's emails by its orders).
+
+**Ready to collect** (`orders/ready-to-collect.ts`, `POST orders/:orderId/ready`): any active staff member, once for an order, no undo.
+Its audit row is the record: the order detail's `collect` and the email both read it. **The club's setting** (`email/settings.ts`,
+`GET` and `POST email-settings`): Manage pricing to change it; turned on again, it starts with the bookings made from then on. Both press
+through the admin helpers, so `ADMIN_ACTIONS` gains `order.ready_to_collect` and `email_settings.set` (45 in all).
+
+`email/compose-parts.ts` holds what the three composers share, moved out of `compose.ts`, which passes these kinds to them.
+
+Tests: `email/due-emails.test.ts`, `email/club-emails.test.ts`, `email/payment-emails.test.ts`, `orders/ready-to-collect.test.ts`,
+`testing/migration-053.test.ts`, `server/scheduled.test.ts`, and the staff app's side in `server/staff-app-helpers.test.ts`.

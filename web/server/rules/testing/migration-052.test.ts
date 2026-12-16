@@ -6,6 +6,7 @@ import { EMAIL_KINDS } from '@/server/rules/email/outbox'
 import { fixtures } from './database'
 import { LIVE_ROLES_SQL } from './migration-047'
 import { DOWN_052, DOWN_052_STATEMENTS, SQL_052 } from './migration-052'
+import { DOWN_053 } from './migration-053'
 import { startRealPostgres, type RealPostgres } from './real-postgres'
 
 // Brief W103: migration 052 lets the email outbox hold the three emails about a membership payment that failed (051's
@@ -85,6 +86,9 @@ describe('migration 052 (brief W103): the payment emails, and a closed accountâ€
 
   beforeAll(async () => {
     pg = await startRealPostgres()
+    // W104: 053's eighteen kinds, the last in the check, and its table are in the saved schema too (migration-053.test.ts
+    // holds that). Taken out first, by its own Down, so this file holds 052 as it was applied.
+    await pg.admin.begin((tx) => tx.unsafe(DOWN_053))
     db = pg.connect()
     // Live's roles, and its default rights for a function postgres makes in public (read on 16 Dec 2026), on top of
     // Postgres's own, which give every new function to everyone. 052's own REVOKE must hold against them.
@@ -122,6 +126,7 @@ describe('migration 052 (brief W103): the payment emails, and a closed accountâ€
     expect(EMAIL_KINDS.slice(0, 29)).toEqual([...OLD_KINDS, ...NEW_KINDS])
     const fresh = await startRealPostgres()
     try {
+      await fresh.admin.begin((tx) => tx.unsafe(DOWN_053))
       const saved = await catalog(fresh)
       expect(saved.constraints.find((one) => one.name === KIND_CHECK)?.definition).toBe(NEW_DEFINITION)
       expect(await catalog()).toEqual(saved)

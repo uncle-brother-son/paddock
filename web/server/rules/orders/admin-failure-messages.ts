@@ -63,6 +63,19 @@ export const ORDER_PAYMENT_METHOD_LABELS = {
   nothingToPay: 'Nothing to pay',
 } as const
 
+/**
+ * W104 (item 9): Ready to collect (orders/ready-to-collect.ts). Drafts for Wayne: there was no such press before.
+ */
+export const ORDER_READY_WORDS = {
+  done: 'Marked ready. The customer will get an email in the next few minutes.',
+  doneNoEmail: 'Marked ready. There is no email address to write to, so let the customer know yourself.',
+  notFound: 'That order is no longer in the booking system. Reload the page.',
+  alreadyReady: 'This order has already been marked ready to collect.',
+  notPaid: "This order hasn't been paid for, so it can't be marked ready to collect.",
+  nothingToCollect: 'This order has nothing to collect at the club.',
+  alreadyCollected: 'Everything on this order has already been handed over.',
+} as const
+
 const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`
 
 /**

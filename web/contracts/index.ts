@@ -58,3 +58,5 @@ export * from './membership-payments'
 export * from './reminders'
 // W102: a message sent with the Contact page's form, last, for the same reason.
 export * from './contact'
+// W104: Ready to collect on an order, and the club's new booking emails on or off, last, for the same reason.
+export * from './club-emails'

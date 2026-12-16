@@ -47,6 +47,8 @@
 //    paid for, each with its pay-by time, those still to pay when it is sent; membership_payment_failed: what wasn't taken,
 //    which try it was and the next, only while the membership still owes it and no later try has failed; membership_ended:
 //    Stripe gave up, so it has ended: the credits gone, and its bookings still to be paid for.
+//  - W104: guest_waiver_reminder: a guest's waiver still to sign, the day before, with their own link. Every other email
+//    W104 adds is made in compose-due.ts (the customers') and compose-club.ts (the club's own).
 // A link's token is signed as at the row's own time, so every try makes the same email (Resend's key refuses a
 // different one for the same key: drain.ts).
 // W90b2 (the W90b review's S5; the lead's call): a link's token goes after `#`, never in the path or the query:
@@ -60,8 +62,8 @@
 // answer was lost and is made again differently is answered "key already used" by Resend, which drain.ts reads as sent
 // only when an earlier try of that row had no answer (W90b2, S6), so it is still sent once.
 import 'server-only'
-import { createElement, type ReactElement } from 'react'
-import { render, toPlainText } from 'react-email'
+import { createElement } from 'react'
+import { render } from 'react-email'
 import type { OrderView, WaiverViewOutput } from '@/contracts'
 import type { Queryable } from '@/server/db'
 import { ApiError } from '@/server/http/errors'
@@ -85,6 +87,8 @@ import { CLUB_ADDRESS } from '@/lib/email/parts'
 import { ReminderEmail, REMINDER_EMAIL_WORDS, type ReminderEmailProps } from '@/lib/email/reminder-email'
 import { GuestWaiverInviteEmail, SignedWaiverCopyEmail, WAIVER_EMAIL_WORDS } from '@/lib/email/waiver-emails'
 import { pounds } from '@/lib/shop/money'
+import { CLUB_COMPOSERS } from './compose-club'
+import { DUE_COMPOSERS } from './compose-due'
 import type { CancelledFacts } from './cancel-emails'
 import type { MovedFacts } from './change-emails'
 import { closeCodeOf } from './close-emails'
@@ -92,51 +96,11 @@ import { maskedAddress } from './masked-address'
 import type { OutboxRow } from './outbox'
 import { OWN_REMINDERS_OFF, START_KEY_SQL } from './reminders'
 import { MOVE_CLAIM_OPEN } from './sql'
-import { NO_PICTURES, readEmailPictures, type EmailPicture, type PictureAnswer, type PictureAsk, type PictureFetch, type SanityPlace } from './pictures'
+import { cardWords, greeting, linkMissing, momentLine, rendered, sessionName, someMoney, titleCase, type Attachment, type Composed, type EmailConfig } from './compose-parts'
+import { NO_PICTURES, readEmailPictures, type EmailPicture, type PictureAnswer, type PictureAsk } from './pictures'
 
-/** What the emails need from outside the database: the site's address for links and pictures, and the Worker's settings. */
-export interface EmailConfig {
-  /** W89f2: where the cards' pictures are read (Sanity's project and dataset); null: every box empty. */
-  sanity: SanityPlace | null
-  /** W89f2, tests only: Sanity's answer for the pictures, in place of the real read; and its time limit. */
-  pictureFetch?: PictureFetch
-  pictureTimeoutMs?: number
-  /** The site's origin, no trailing slash ("https://thepaddockwellnessclub.co.uk"; a test copy's own on the preview). */
-  site: string
-  /** LINK_SIGNING_SECRET: the order's and the waivers' links. Unset, no email with a link can be made (tried again). */
-  linkSecret: string | null
-  /** The club's address: replies go there, and Get help with this order writes to it (L23). */
-  clubAddress: string | null
-  /** Where the staff's "new order to fulfil" goes. */
-  staffAddress: string | null
-}
-
-export interface Attachment {
-  filename: string
-  content: string
-  contentType: string
-}
-
-export interface ComposedEmail {
-  to: string
-  subject: string
-  html: string
-  text: string
-  attachments: Attachment[]
-  /** W102: where replies go, when it isn't the club's address: a contact form message's sender. */
-  replyTo?: string
-}
-
-/** The row's email, nothing to send (and why, kept on the row), or a fault to try again (`retry`) or to give up on. */
-/**
- * `wait` (W92g): not yet, and not a failed try: what the email says isn't settled (a membership's change still with
- * Stripe). The drain lets the row go uncounted, and a later run makes it again.
- */
-export type Composed =
-  | { kind: 'email'; email: ComposedEmail }
-  | { kind: 'skip'; reason: string }
-  | { kind: 'fault'; error: string; retry: boolean }
-  | { kind: 'wait'; why: string }
+export { plainTextOf } from './compose-parts'
+export type { Attachment, Composed, ComposedEmail, EmailConfig } from './compose-parts'
 
 /** The lead's drafts for the generic-format emails (WQ139: Wayne approves them on the preview). */
 export const GENERIC_WORDS = {
@@ -428,6 +392,14 @@ export const GENERIC_WORDS = {
     comeBack: 'You can rejoin any time, from your account.',
     button: 'Rejoin',
   },
+  /** W104 (item 14): a guest's waiver still to sign, the day before (or that day, when a run was missed). Drafts for Wayne. */
+  waiverReminder: {
+    subject: (kind: 'session' | 'event') => `Please sign your waiver before your ${kind}`,
+    title: 'Your waiver still needs signing',
+    intro: (name: string, kind: 'session' | 'event', today: boolean) => `Hi ${name}, your ${kind} at the Paddock is ${today ? 'today' : 'tomorrow'} and you haven’t signed your waiver yet.`,
+    why: 'Before you come:',
+    everyone: (kind: 'session' | 'event') => `Everyone needs to sign one before ${kind === 'session' ? 'their session' : 'the event'}. It only takes a minute.`,
+  },
 } as const
 
 /** Lines a card or an email shares (drafts where Figma has none). */
@@ -477,17 +449,6 @@ export const CARD_WORDS = {
 } as const
 
 const minus = (money: string): string => `−${pounds(money)}`
-const someMoney = (money: string): boolean => Number(money) > 0
-const titleCase = (word: string): string => (word ? word.charAt(0).toUpperCase() + word.slice(1) : word)
-/** "Visa •••• 4242", "Apple Pay"; null when there is no card. */
-function cardWords(card: { brand: string | null; last4: string | null; wallet?: string | null } | null): string | null {
-  if (!card) return null
-  if (card.wallet === 'apple_pay') return 'Apple Pay'
-  if (card.wallet === 'google_pay') return 'Google Pay'
-  if (!card.last4) return card.brand ? titleCase(card.brand) : null
-  return `${card.brand ? titleCase(card.brand) : 'Card'} •••• ${card.last4}`
-}
-
 /** Where a posted or collected thing goes, as a card's lines. */
 function deliveryLines(delivery: OrderView['delivery']): Array<{ text: string; muted?: boolean }> {
   if (!delivery) return []
@@ -708,70 +669,6 @@ export function orderConfirmationProps(
   }
 }
 
-/**
- * What html-to-text (which react-email's `toPlainText` is, and which ships no types) hands a formatter: the element, the
- * walk over its children, and the text being built.
- */
-interface TextBuilder {
-  /** Adds words to the line being built. White space alone adds one space before the next word, never two, never at a line's end. */
-  addInline: (text: string) => void
-  openBlock: (options: { leadingLineBreaks: number }) => void
-  closeBlock: (options: { trailingLineBreaks: number }) => void
-  /** Every formatter by its name, html-to-text's own among them (`anchor`: a link's words, then its address). */
-  options: { formatters: { anchor: TextFormatter } }
-}
-type TextFormatter = (element: { children: unknown[] }, walk: (nodes: unknown[], builder: TextBuilder) => void, builder: TextBuilder, options: Record<string, unknown>) => void
-
-/** Its words stand a space apart from what is before it and after it on the line. */
-const apart: TextFormatter = (element, walk, builder) => {
-  builder.addInline(' ')
-  walk(element.children, builder)
-  builder.addInline(' ')
-}
-
-/** A link on a line of its own, written as every link is (its words, then its address): the address ends the line. */
-const linkOnItsOwnLine: TextFormatter = (element, walk, builder, options) => {
-  builder.openBlock({ leadingLineBreaks: 1 })
-  builder.options.formatters.anchor(element, walk, builder, options)
-  builder.closeBlock({ trailingLineBreaks: 1 })
-}
-
-/**
- * W90d3 (W90d2 noticed 1): how the emails' HTML reads as plain text, for a mail client that shows no HTML. The emails
- * are laid out with tables (lib/email), and to the text version a table's rows and cells were nothing: a row's cells,
- * a table's rows and two buttons side by side all ran into one line ("Subtotal£145Standard UK Delivery£4.95",
- * "…#token=abcGet help with this order"). A client that makes its own links from the text then took the next words
- * into the address. So the text is told what those pieces are:
- *  - a table row is a line of its own, and its cells stand a space apart ("Subtotal £145", "• Arrive 10 minutes…");
- *  - a part of a cell that the HTML sets apart with padding of its own (the muted note beside a name) stands apart too;
- *  - a link that stands by itself in a cell (a button, the header's wordmark) is a line of its own, so nothing follows
- *    its address but the line's end.
- * A link inside a sentence stays in its sentence, as it was. The HTML is not changed, and no table is drawn as a grid.
- */
-const PLAIN_TEXT = {
-  formatters: { apart, linkOnItsOwnLine },
-  selectors: [
-    { selector: 'tr', format: 'block', options: { leadingLineBreaks: 1, trailingLineBreaks: 1 } },
-    // A table's first row starts as far below what is above it as the table itself does (html-to-text's own 2 for a table), so every gap between two blocks is as it was.
-    { selector: 'tr:first-child', format: 'block', options: { leadingLineBreaks: 2, trailingLineBreaks: 1 } },
-    { selector: 'td', format: 'apart' },
-    { selector: 'th', format: 'apart' },
-    { selector: 'td > span', format: 'apart' },
-    // As react-email writes every link (its `plainTextSelectors`): no brackets round the address, and no address after words that are the address.
-    { selector: 'td > a', format: 'linkOnItsOwnLine', options: { linkBrackets: false, hideLinkHrefIfSameAsText: true } },
-  ],
-}
-
-/** An email's plain-text version, from its HTML: what a mail client that shows no HTML shows. */
-export function plainTextOf(html: string): string {
-  return toPlainText(html, PLAIN_TEXT)
-}
-
-async function rendered(element: ReactElement): Promise<{ html: string; text: string }> {
-  const html = await render(element)
-  return { html, text: plainTextOf(html) }
-}
-
 const calendarFile = (facts: CalendarFacts, stampedAt: string): Attachment | null => {
   const content = icsFile(facts, { location: CLUB_ADDRESS, stampedAt })
   return content ? { filename: icsFileName(facts.title), content, contentType: 'text/calendar; charset=utf-8; method=PUBLISH' } : null
@@ -801,7 +698,6 @@ const picturesFor = (config: EmailConfig, ask: PictureAsk): Promise<PictureAnswe
   readEmailPictures(config.sanity, ask, { ...(config.pictureFetch ? { fetch: config.pictureFetch } : {}), ...(config.pictureTimeoutMs !== undefined ? { timeoutMs: config.pictureTimeoutMs } : {}) })
 
 const notFound = (err: unknown): boolean => err instanceof ApiError && err.code === 'NOT_FOUND'
-const linkMissing: Composed = { kind: 'fault', error: 'LINK_SIGNING_SECRET is not set: the email has links that can’t be signed.', retry: true }
 
 async function orderConfirmation(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
   if (!row.order_id || !row.recipient) return { kind: 'skip', reason: 'no_order' }
@@ -1058,19 +954,6 @@ async function contactReceived(db: Queryable, row: OutboxRow, config: EmailConfi
 }
 
 // --- W92f: a customer's own cancel online
-
-/** When a session or an event is, as the waiver emails say it: "08:00 - Thursday 12 November - 60 min". */
-const momentLine = (startsAt: string | null, minutes: number | null): string =>
-  [startsAt ? whenLine(startsAt) : null, minutes ? `${minutes} min` : null].filter((part): part is string => Boolean(part)).join(' - ')
-
-/** A first name to greet with: the first word of what is held, else "there" (as the gift card greets). */
-const greeting = (name: string | null): string => name?.trim().split(/\s+/)[0] || 'there'
-
-/**
- * W94a (WQ257): a booking email's session (or event) name, as its section's `name`: drawn as the order confirmation's
- * booking card draws its title (generic-email.tsx). None when it has none, as a line with no words was left out before.
- */
-const sessionName = (title: string | null): { name?: string } => (title ? { name: title } : {})
 
 /** What a cancel gave back, a line each, in the Cancel booking popup's order; then the popup's note on store credit. */
 function cameBackLines(facts: CancelledFacts | undefined): string[] {
@@ -1866,12 +1749,12 @@ interface ReminderRow extends CancelledCalendarRow {
 }
 
 /**
- * A reminder, the booker's (`guest` false) or a guest's: as it is now. Ended with nothing sent when the booking (or the
+ * The place (or the booking) a reminder is about, as it is now, or why there is nothing to send. Ended when the booking (or the
  * place, or the event) is cancelled, when it has moved from the start the reminder is for (a reminder for its new start
  * is owed by itself), when the start has passed, when the booker has turned their reminders off or closed their account,
  * or when a guest's address has asked for none since it was owed.
  */
-async function reminder(db: Queryable, row: OutboxRow, config: EmailConfig, guest: boolean): Promise<Composed> {
+async function remindedOf(db: Queryable, row: OutboxRow, guest: boolean): Promise<{ found: ReminderRow & { starts_at: string }; event: boolean; id: string; to: string } | Composed> {
   const facts = row.details.reminder
   if (!row.subject_id || !row.recipient || !facts) return { kind: 'skip', reason: 'no_row' }
   const event = facts.kind === 'event'
@@ -1886,13 +1769,21 @@ async function reminder(db: Queryable, row: OutboxRow, config: EmailConfig, gues
   if (guest && found.opted_out) return { kind: 'skip', reason: 'opted_out' }
   // W92z2 (N-emails 6; Wayne, 14 Dec): a guest who has an account with Booking reminders off gets none as a guest either.
   if (guest && found.own_reminders_off) return { kind: 'skip', reason: 'reminders_off' }
+  return { found: { ...found, starts_at: found.starts_at }, event, id: row.subject_id, to: row.recipient }
+}
+
+/** A reminder, the booker's (`guest` false) or a guest's. */
+async function reminder(db: Queryable, row: OutboxRow, config: EmailConfig, guest: boolean): Promise<Composed> {
+  const read = await remindedOf(db, row, guest)
+  if ('kind' in read) return read
+  const { found, event, id, to } = read
   if (!config.linkSecret) return linkMissing
   const words = REMINDER_EMAIL_WORDS
   const kind = event ? 'event' : 'session'
   const at = Date.parse(row.created_at)
   const placeKind = event ? 'attendee' : 'guest'
   const ownWaiver = found.own_unsigned && found.own_id ? `${config.site}/waiver#${await signWaiverLinkWith(placeKind, found.own_id, config.linkSecret, at)}` : null
-  const bookingPage = `${config.site}/account/${event ? 'events' : 'bookings'}/${row.subject_id}`
+  const bookingPage = `${config.site}/account/${event ? 'events' : 'bookings'}/${id}`
   const waiverLine = ownWaiver ? words.waiver(kind) : !guest && found.guests_unsigned > 0 ? words.guestsWaivers(found.guests_unsigned) : null
   const button = ownWaiver ? { label: words.signWaiver, href: ownWaiver } : guest ? null : { label: words.viewBooking, href: bookingPage }
   const intro = guest ? words.guestIntro(greeting(found.name), found.booked_by?.trim() ?? '', kind) : words.intro(greeting(found.name), kind)
@@ -1904,11 +1795,35 @@ async function reminder(db: Queryable, row: OutboxRow, config: EmailConfig, gues
     lines: [momentLine(found.starts_at, found.minutes), ...(found.people ? [CARD_WORDS.people(found.people)] : [])].filter((line) => line !== ''),
     waiverLine,
     button,
-    stopUrl: guest ? `${config.site}/reminders/stop#${await signRemindersLinkWith(placeKind, row.subject_id, config.linkSecret, at)}` : null,
+    stopUrl: guest ? `${config.site}/reminders/stop#${await signRemindersLinkWith(placeKind, id, config.linkSecret, at)}` : null,
   }
   // W92z2 (M-cal-uid): a guest's file is their own place's entry; the booker's, the booking's.
-  const file = calendarFile(entryOf(calendarFacts(event ? 'event' : 'booking', found.calendar_id, found.title, found.starts_at, found.ends_at, found.revision), guest ? row.subject_id : null), row.created_at)
-  return { kind: 'email', email: { to: row.recipient, subject: words.subject(kind), ...(await rendered(createElement(ReminderEmail, props))), attachments: file ? [file] : [] } }
+  const file = calendarFile(entryOf(calendarFacts(event ? 'event' : 'booking', found.calendar_id, found.title, found.starts_at, found.ends_at, found.revision), guest ? id : null), row.created_at)
+  return { kind: 'email', email: { to, subject: words.subject(kind), ...(await rendered(createElement(ReminderEmail, props))), attachments: file ? [file] : [] } }
+}
+
+/** W104 (item 14): a guest's waiver still to sign, 24 hours before, with their own link. Not once they have signed it. */
+async function guestWaiverReminder(db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> {
+  const read = await remindedOf(db, row, true)
+  if ('kind' in read) return read
+  const { found, event, id, to } = read
+  if (!found.own_unsigned) return { kind: 'skip', reason: 'already_signed' }
+  if (!config.linkSecret) return linkMissing
+  const words = GENERIC_WORDS.waiverReminder
+  const kind = event ? 'event' : 'session'
+  const intro = words.intro(greeting(found.name), kind, londonDay(new Date().toISOString()) === londonDay(found.starts_at))
+  const props: GenericEmailProps = {
+    site: config.site,
+    preview: intro,
+    title: words.title,
+    paragraphs: [intro],
+    sections: [
+      { label: event ? GENERIC_WORDS.cancelled.yourEvent : GENERIC_WORDS.cancelled.yourSession, ...sessionName(found.title), lines: [momentLine(found.starts_at, found.minutes)] },
+      { label: words.why, lines: [words.everyone(kind)] },
+    ],
+    button: { label: WAIVER_EMAIL_WORDS.invite.button, href: `${config.site}/waiver#${await signWaiverLinkWith(event ? 'attendee' : 'guest', id, config.linkSecret, Date.parse(row.created_at))}` },
+  }
+  return { kind: 'email', email: { to, subject: words.subject(kind), ...(await rendered(createElement(GenericEmail, props))), attachments: [] } }
 }
 
 const bookingReminder = (db: Queryable, row: OutboxRow, config: EmailConfig): Promise<Composed> => reminder(db, row, config, false)
@@ -2235,5 +2150,13 @@ async function madeEmail(db: Queryable, row: OutboxRow, config: EmailConfig): Pr
       return membershipPaymentFailed(db, row, config)
     case 'membership_ended':
       return membershipEnded(db, row, config)
+    case 'guest_waiver_reminder':
+      return guestWaiverReminder(db, row, config)
+    case 'staff_daily_summary':
+    case 'staff_alert':
+    case 'staff_new_booking':
+      return CLUB_COMPOSERS[row.kind](db, row, config)
+    default:
+      return DUE_COMPOSERS[row.kind](db, row, config)
   }
 }

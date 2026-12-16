@@ -245,6 +245,14 @@ CREATE TABLE public.email_outbox (
   created_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
+CREATE TABLE public.email_settings (
+  id boolean DEFAULT true NOT NULL,
+  emails_from timestamp with time zone DEFAULT now() NOT NULL,
+  new_booking_emails boolean DEFAULT true NOT NULL,
+  new_booking_emails_from timestamp with time zone DEFAULT now() NOT NULL,
+  updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
 CREATE TABLE public.event_attendees (
   id uuid DEFAULT uuid_generate_v4() NOT NULL,
   event_booking_id uuid NOT NULL,
@@ -1601,9 +1609,11 @@ ALTER TABLE public.customers ADD CONSTRAINT customers_store_credit_balance_nonne
 ALTER TABLE public.customers ADD CONSTRAINT customers_stripe_customer_id_key UNIQUE (stripe_customer_id);
 ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_attempts_check CHECK ((attempts >= 0));
 ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_key_key UNIQUE (key);
-ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_kind_check CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text, 'booking_moved'::text, 'guest_booking_moved'::text, 'booking_confirmed'::text, 'account_close_code'::text, 'account_closed'::text, 'data_export'::text, 'booking_reminder'::text, 'guest_booking_reminder'::text, 'event_moved'::text, 'guest_event_moved'::text, 'booking_guest_removed'::text, 'event_places_removed'::text, 'contact_message'::text, 'contact_message_received'::text, 'booking_payment_needed'::text, 'membership_payment_failed'::text, 'membership_ended'::text])));
+ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_kind_check CHECK ((kind = ANY (ARRAY['order_confirmation'::text, 'guest_waiver'::text, 'guest_waiver_signed'::text, 'gift_card'::text, 'membership_welcome'::text, 'staff_new_order'::text, 'booking_cancelled'::text, 'event_booking_cancelled'::text, 'guest_booking_cancelled'::text, 'membership_cancel_scheduled'::text, 'membership_cancel_undone'::text, 'email_changed_notice'::text, 'booking_moved'::text, 'guest_booking_moved'::text, 'booking_confirmed'::text, 'account_close_code'::text, 'account_closed'::text, 'data_export'::text, 'booking_reminder'::text, 'guest_booking_reminder'::text, 'event_moved'::text, 'guest_event_moved'::text, 'booking_guest_removed'::text, 'event_places_removed'::text, 'contact_message'::text, 'contact_message_received'::text, 'booking_payment_needed'::text, 'membership_payment_failed'::text, 'membership_ended'::text, 'membership_renewed'::text, 'membership_renewal_soon'::text, 'card_expiring'::text, 'payment_date_changed'::text, 'membership_price_changed'::text, 'herd_joined'::text, 'refund_confirmation'::text, 'store_credit_added'::text, 'order_ready'::text, 'order_posted'::text, 'pass_expiring'::text, 'pass_used_up'::text, 'gift_card_expiring'::text, 'gift_card_extended'::text, 'guest_waiver_reminder'::text, 'staff_daily_summary'::text, 'staff_alert'::text, 'staff_new_booking'::text])));
 ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_one_ending_check CHECK ((num_nonnulls(sent_at, skipped_reason, given_up_at) <= 1));
 ALTER TABLE public.email_outbox ADD CONSTRAINT email_outbox_pkey PRIMARY KEY (id);
+ALTER TABLE public.email_settings ADD CONSTRAINT email_settings_id_check CHECK (id);
+ALTER TABLE public.email_settings ADD CONSTRAINT email_settings_pkey PRIMARY KEY (id);
 ALTER TABLE public.event_attendees ADD CONSTRAINT event_attendees_attendee_type_check CHECK ((attendee_type = ANY (ARRAY['account_holder'::text, 'guest'::text])));
 ALTER TABLE public.event_attendees ADD CONSTRAINT event_attendees_cancelled_value_check CHECK ((cancelled_value >= (0)::numeric));
 ALTER TABLE public.event_attendees ADD CONSTRAINT event_attendees_card_refunded_amount_check CHECK ((card_refunded_amount >= (0)::numeric));

@@ -8,8 +8,10 @@
 //  - `membership_payment_failed`: one for each try of Stripe's that failed, keyed by the invoice and the try, so a notice
 //    Stripe sends twice owes one.
 //  - `membership_ended`: Stripe ended the subscription because no try was paid. Once for a membership.
+//  - W104 (item 1): `membership_renewed`: a renewal Stripe took, with its receipt, once for an invoice. Never the first
+//    payment (the order that took it has its own confirmation and welcome), nor an invoice nothing was taken for.
 //
-// The last two are written by the webhook (`oweMembershipPayment`) after the membership's own change is made, each in a
+// The last three are written by the webhook (`oweMembershipPayment`) after the membership's own change is made, each in a
 // transaction of its own: if it fails, the notice fails, Stripe sends it again, and the change made twice is no change.
 // compose.ts reads the bookings, the plan and where the membership stands as the email is sent, and sends nothing that
 // is no longer so (paid since, or ended since).
@@ -34,6 +36,17 @@ export interface PaymentFailedFacts {
   /** When it failed, and when Stripe tries next; null when that was the last. ISO moments. */
   failedAt: string
   nextTryAt: string | null
+}
+
+/** W104 (item 1): on a `membership_renewed` row: the renewal Stripe took, and the days it paid for (London's). */
+export interface RenewedFacts {
+  invoice: string
+  /** Stripe's invoice number, which its receipt in the account is found by; null when it has none. */
+  number: string | null
+  amount: string
+  from: string | null
+  /** The day after the last one paid for, as the receipt shows it: the next payment's day. */
+  until: string | null
 }
 
 /**
@@ -98,13 +111,31 @@ SELECT 'membership_ended:' || m.id, 'membership_ended', l.order_id, m.id, btrim(
 ON CONFLICT (key) DO NOTHING
 RETURNING key`
 
-/** What the webhook found: a try that failed, or a subscription Stripe ended for want of payment. */
-export type MembershipPaymentEvent = ({ kind: 'failed'; subscriptionId: string } & PaymentFailedFacts) | { kind: 'ended'; subscriptionId: string }
+/** W104 (item 1): `$1` the subscription, `$2` the renewal's facts. Once for an invoice, whichever notice or press recorded it. */
+const QUEUE_RENEWED_SQL = `
+INSERT INTO email_outbox (key, kind, order_id, subject_id, recipient, details)
+SELECT 'membership_renewed:' || ($2::jsonb->>'invoice'), 'membership_renewed', l.order_id, m.id, btrim(c.email), jsonb_build_object('renewed', $2::jsonb)
+  FROM customer_memberships m
+  JOIN customers c ON c.id = m.customer_id
+  LEFT JOIN order_line_items l ON l.id = m.order_line_item_id
+ WHERE m.stripe_subscription_id = $1::text AND c.closed_at IS NULL AND ${EMAIL_GIVEN('c.email')} AND ${KIND_LIVE('membership_renewed')}
+ON CONFLICT (key) DO NOTHING
+RETURNING key`
+
+/** What the webhook found: a try that failed, a subscription Stripe ended for want of payment, or (W104) a renewal paid. */
+export type MembershipPaymentEvent =
+  | ({ kind: 'failed'; subscriptionId: string } & PaymentFailedFacts)
+  | { kind: 'ended'; subscriptionId: string }
+  | ({ kind: 'renewed'; subscriptionId: string } & RenewedFacts)
 
 /** The email that event owes. Answers the key written, or null (written already, no address, or not one to tell them of). */
 export function oweMembershipPayment(db: Db, event: MembershipPaymentEvent): Promise<string | null> {
   return db.transaction(async (tx) => {
     if (event.kind === 'ended') return (await tx.query<{ key: string }>(QUEUE_ENDED_SQL, [event.subscriptionId]))[0]?.key ?? null
+    if (event.kind === 'renewed') {
+      const { invoice, number, amount, from, until } = event
+      return (await tx.query<{ key: string }>(QUEUE_RENEWED_SQL, [event.subscriptionId, { invoice, number, amount, from, until }]))[0]?.key ?? null
+    }
     const facts: PaymentFailedFacts = { invoice: event.invoice, attempt: event.attempt, amount: event.amount, failedAt: event.failedAt, nextTryAt: event.nextTryAt }
     return (await tx.query<{ key: string }>(QUEUE_FAILED_SQL, [event.subscriptionId, { ...facts }]))[0]?.key ?? null
   })
